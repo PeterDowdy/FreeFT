@@ -3039,7 +3039,7 @@ void SinglePlayerMode::tick(double time_diff) {
 									campaignState().scrip += 500;
 								}
 								syncSquadToCampaignState();
-								finalizeMissionDebrief(cur_map, true);
+								finalizeMissionDebrief(cur_map, false);
 								printf("Exit zone reached! Advancing to %s\n", next.c_str());
 								m_pending_next_map = std::move(next);
 							}

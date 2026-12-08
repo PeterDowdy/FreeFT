@@ -49,7 +49,7 @@ vector<string> discoverMaps(const fs::path &maps_dir) {
 		if(!entry.is_regular_file(ec))
 			continue;
 		string ext = toLowerExt(entry.path());
-		if(ext == ".mod" || ext == ".xml") {
+		if(ext == ".mod" || (ext == ".xml" && !entry.path().filename().string().ends_with(".sp.xml"))) {
 			fs::path rel = fs::relative(entry.path(), maps_dir, ec);
 			if(!ec)
 				maps.push_back(rel.generic_string());

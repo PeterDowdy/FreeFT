@@ -4,6 +4,7 @@
 #include "game/level.h"
 #include "res_manager.h"
 #include <algorithm>
+#include <filesystem>
 #include <fwk/io/file_system.h>
 #include <zlib.h>
 
@@ -106,6 +107,18 @@ Ex<void> Level::load(ZStr map_name) {
 	}
 
 	EXPECT(tile_map.loadFromXML(doc));
+	if(!file_name.ends_with(".mod") && !doc.child("entity_map") && file_name.ends_with(".xml")) {
+		string sp_rel = file_name.substr(0, file_name.size() - 4) + ".sp.xml";
+		string sp_full = format("%%", res_mgr.dataPath(), sp_rel);
+		std::error_code ec;
+		if(std::filesystem::exists(sp_full, ec)) {
+			auto sp_data = res_mgr.getOther(sp_rel);
+			if(!sp_data.empty()) {
+				auto sp_doc = EX_PASS(XmlDocument::make(sp_data));
+				return entity_map.loadFromXML(sp_doc);
+			}
+		}
+	}
 	return entity_map.loadFromXML(doc);
 }
 

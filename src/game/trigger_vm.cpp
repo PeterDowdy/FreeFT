@@ -424,6 +424,21 @@ void TriggerVM::loadForMap(ZStr map_name) {
 		return;
 
 	auto script_node = ex_doc->child("trigger_script");
+	XmlDocument sp_doc_holder;
+	if(!script_node && Str(map_name).endsWith(".xml")) {
+		string mstr(map_name);
+		string sp_rel = format("maps/%.sp.xml", mstr.substr(0, mstr.size() - 4));
+		string sp_full = format("%%", res_mgr.dataPath(), sp_rel);
+		if(std::filesystem::exists(sp_full, ec)) {
+			auto sp_data = res_mgr.getOther(sp_rel);
+			if(!sp_data.empty()) {
+				if(auto ex_sp = XmlDocument::make(sp_data)) {
+					sp_doc_holder = std::move(*ex_sp);
+					script_node = sp_doc_holder.child("trigger_script");
+				}
+			}
+		}
+	}
 	if(!script_node)
 		return;
 

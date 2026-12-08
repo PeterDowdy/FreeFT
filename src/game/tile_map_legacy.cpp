@@ -243,11 +243,16 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	removeSuffix(base_map_name, ".mis");
 	removeSuffix(base_map_name, ".xml");
 
-	bool is_mod_base = (base_map_name == "mission02" || base_map_name == "mission05" ||
-						base_map_name == "mission06" || base_map_name == "lost vault");
+	bool is_campaign_mod_base =
+		(base_map_name == "mission02" || base_map_name == "mission05" || base_map_name == "mission06");
+	bool is_mod_base = is_campaign_mod_base || (base_map_name == "lost vault");
 	bool is_bunker = (base_map_name.size() >= 6 && base_map_name.compare(0, 6, "bunker") == 0);
 
-	if(!is_mod_base && box_min.x != INT_MAX && out.dimensions().x >= 2 && out.dimensions().y >= 2) {
+	XmlDocument sp_doc;
+	XmlDocument &ed_doc = is_campaign_mod_base ? sp_doc : doc;
+
+	if((!is_mod_base || is_campaign_mod_base) && box_min.x != INT_MAX && out.dimensions().x >= 2 &&
+	   out.dimensions().y >= 2) {
 		auto readI32 = [&](int off) -> i32 {
 			i32 v = 0;
 			memcpy(&v, bytes.data() + off, 4);
@@ -764,8 +769,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					float3 zsize(fx1 - fx0, fy1 - fy0, fz1 - fz0);
 
 					string lo_zname = toLower(zname);
-					if(lo_zname.find("exit") != string::npos || lo_zname == "end_zone" ||
-					   lo_zname == "endzone") {
+					bool is_true_exit = (lo_zname == "exit" || lo_zname == "end_zone" ||
+										 lo_zname == "endzone" ||
+										 lo_zname.find("exitgrid") != string::npos ||
+										 lo_zname.find("exit_grid") != string::npos ||
+										 lo_zname.find("exit_zone") != string::npos ||
+										 lo_zname.find("exit_map") != string::npos ||
+										 lo_zname.find("map_exit") != string::npos ||
+										 lo_zname.find("bunker_exit") != string::npos ||
+										 lo_zname.find("mission_exit") != string::npos ||
+										 lo_zname.find("exit_area") != string::npos);
+					if(is_true_exit) {
 						has_exit_zone = true;
 						string target_map = is_bunker ? string("") : computeExitTargetMap(base_map_name);
 						string ztag = is_bunker ? string("BunkerExit") : std::move(zname);
@@ -1018,7 +1032,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		int entity_count = (int)(doors.size() + containers.size() + turrets.size() + actors.size() +
 								 triggers.size());
 		if(entity_count > 0) {
-			auto emap = doc.addChild("entity_map");
+			auto emap = ed_doc.addChild("entity_map");
 			emap.addAttrib("size", out.dimensions());
 			emap.addAttrib("entity_count", entity_count);
 
@@ -1107,7 +1121,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("faction_id", a.faction_id);
 				node.addAttrib("sound_variation", 0);
 				if(!a.tag.empty())
-					node.addAttrib("tag", doc.own(a.tag));
+					node.addAttrib("tag", ed_doc.own(a.tag));
 
 				if(!a.items.empty()) {
 					auto inv = node.addChild("inventory");
@@ -1129,9 +1143,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(t.damage != 0)
 					node.addAttrib("damage", t.damage);
 				if(!t.tag.empty())
-					node.addAttrib("tag", doc.own(t.tag));
+					node.addAttrib("tag", ed_doc.own(t.tag));
 				if(!t.target_map.empty())
-					node.addAttrib("target_map", doc.own(t.target_map));
+					node.addAttrib("target_map", ed_doc.own(t.target_map));
 			}
 		}
 
@@ -1402,25 +1416,28 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 
 			if(!parsed_triggers.empty()) {
-				auto tscript = doc.addChild("trigger_script");
+				auto tscript = ed_doc.addChild("trigger_script");
 				for(const auto &tr : parsed_triggers) {
 					auto tnode = tscript.addChild("tr");
-					tnode.addAttrib("name", doc.own(tr.name));
+					tnode.addAttrib("name", ed_doc.own(tr.name));
 					tnode.addAttrib("rep", tr.repeatable ? 1 : 0);
 					for(const auto &op : tr.ops) {
 						auto onode = tnode.addChild("op");
 						onode.addAttrib("kind", op.is_cond ? "cond" : "act");
-						onode.addAttrib("name", doc.own(op.name));
+						onode.addAttrib("name", ed_doc.own(op.name));
 						if(!op.p1.empty())
-							onode.addAttrib("p1", doc.own(op.p1));
+							onode.addAttrib("p1", ed_doc.own(op.p1));
 						if(!op.p2.empty())
-							onode.addAttrib("p2", doc.own(op.p2));
+							onode.addAttrib("p2", ed_doc.own(op.p2));
 						if(op.has_v)
 							onode.addAttrib("v", op.v);
 					}
 				}
 			}
 		}
+
+		if(is_campaign_mod_base && (sp_doc.child("entity_map") || sp_doc.child("trigger_script")))
+			sp_doc.save(format("data/maps/%.sp.xml", base_map_name)).check();
 	}
 
 	return doc.save(sr_out);
