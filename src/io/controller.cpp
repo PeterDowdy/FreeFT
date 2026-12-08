@@ -142,16 +142,27 @@ static bool parseBool(const string &s, bool &out) {
 	return false;
 }
 
-static string localeFileForMap(Str map_name) {
+static vector<string> localeFilesForMap(Str map_name) {
 	if(map_name == "tut1.xml")
-		return "locale/missions/tutorial1/tutorial1.txt";
+		return {"locale/missions/tutorial1/tutorial1.txt"};
 	if(map_name == "tut2a.xml")
-		return "locale/missions/tutorial2/tut2a.txt";
+		return {"locale/missions/tutorial2/tut2a.txt"};
 	if(map_name == "tut2b.xml")
-		return "locale/missions/tutorial2/tut2b.txt";
+		return {"locale/missions/tutorial2/tut2b.txt"};
 	if(map_name == "tut2c.xml")
-		return "locale/missions/tutorial2/tut2c.txt";
-	return "";
+		return {"locale/missions/tutorial2/tut2c.txt"};
+	string name(map_name);
+	if(name.starts_with("mission")) {
+		string stem = name;
+		size_t dot = stem.rfind('.');
+		if(dot != string::npos)
+			stem = stem.substr(0, dot);
+		return {
+			"locale/missions/core/" + stem + ".txt",
+			"locale/missions/" + stem + "/" + stem + ".txt",
+		};
+	}
+	return {};
 }
 
 static string readLocaleFileBytes(const fs::path &path) {
@@ -305,7 +316,9 @@ struct MerchantItemDef {
 	int cost;
 };
 
-static constexpr MerchantItemDef s_merchant_items[9] = {
+static constexpr int s_merchant_item_count = 11;
+
+static constexpr MerchantItemDef s_merchant_items[s_merchant_item_count] = {
 	{"AK-47", "ak47", ProtoId::weapon, 1, 400},
 	{"Laser Rifle", "laser_rifle", ProtoId::weapon, 1, 900},
 	{"Plasma Rifle", "plasma_rifle", ProtoId::weapon, 1, 1400},
@@ -315,6 +328,8 @@ static constexpr MerchantItemDef s_merchant_items[9] = {
 	{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
 	{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
 	{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
+	{"Stimpak", "stimpak", ProtoId::other, 1, 100},
+	{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
 };
 
 struct VehicleDef {
@@ -336,19 +351,37 @@ struct WorldMapNode {
 	float nx, ny;
 };
 
-static constexpr WorldMapNode s_world_map_nodes[8] = {
-	{"Bunker Alpha", "Home Base", "bunker01.xml", 0.14f, 0.28f},
-	{"Brahmin Wood", "Mission 1", "mission01.xml", 0.26f, 0.48f},
-	{"Freeport", "Mission 2", "mission02.mod", 0.37f, 0.26f},
-	{"Rock Falls", "Mission 3", "mission03.xml", 0.50f, 0.48f},
-	{"Macomb", "Mission 4", "mission04.xml", 0.43f, 0.76f},
-	{"Preoria", "Mission 5", "mission05.mod", 0.64f, 0.68f},
-	{"Quincy", "Mission 6", "mission06.mod", 0.76f, 0.44f},
-	{"Bunker Beta", "Forward Base", "bunker02.xml", 0.87f, 0.25f},
+static constexpr int s_world_map_pages_count = 2;
+static constexpr int s_world_map_nodes_per_page = 9;
+
+static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
+	{
+		{"Bunker Alpha", "Home Base", "bunker01.xml", 0.12f, 0.22f},
+		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.25f, 0.48f},
+		{"Freeport", "Mission 02", "mission02.mod", 0.32f, 0.18f},
+		{"Rock Falls", "Mission 03", "mission03.xml", 0.46f, 0.42f},
+		{"Macomb", "Mission 04", "mission04.xml", 0.35f, 0.76f},
+		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.58f, 0.18f},
+		{"Preoria", "Mission 05", "mission05.mod", 0.62f, 0.72f},
+		{"Quincy", "Mission 06", "mission06.mod", 0.76f, 0.48f},
+		{"Mardin", "Mission 07", "mission07.xml", 0.87f, 0.22f},
+	},
+	{
+		{"St. Louis", "Mission 08", "mission08.xml", 0.12f, 0.24f},
+		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.24f, 0.56f},
+		{"Jefferson", "Mission 09", "mission09.xml", 0.34f, 0.20f},
+		{"Kansas City", "Mission 10", "mission10.xml", 0.46f, 0.50f},
+		{"Osceola", "Mission 11", "mission11.xml", 0.38f, 0.78f},
+		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.58f, 0.22f},
+		{"Springfield", "Mission 15", "mission15.xml", 0.64f, 0.74f},
+		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.78f, 0.46f},
+		{"Cheyenne / Vault 0", "Mission 26", "mission26.xml", 0.86f, 0.18f},
+	},
 };
 
-static constexpr int s_world_map_routes[][2] = {
-	{0, 1}, {1, 2}, {2, 3}, {1, 3}, {3, 4}, {4, 5}, {3, 5}, {5, 6}, {6, 7}, {2, 7},
+static constexpr int s_world_map_routes[s_world_map_pages_count][10][2] = {
+	{{0, 1}, {1, 2}, {2, 3}, {1, 3}, {3, 4}, {3, 5}, {4, 6}, {5, 7}, {6, 7}, {7, 8}},
+	{{0, 1}, {0, 2}, {1, 3}, {2, 3}, {3, 4}, {2, 5}, {3, 5}, {4, 6}, {5, 7}, {7, 8}},
 };
 
 static bool pointInRect(float2 p, const FRect &r) {
@@ -363,21 +396,74 @@ static FRect centeredPanelRect(float2 vp_size, float desired_w, float desired_h)
 }
 
 static FRect worldMapAreaRect(const FRect &panel) {
-	return FRect(float2(panel.x() + 20.0f, panel.y() + 68.0f),
-				 float2(panel.ex() - 20.0f, panel.ey() - 62.0f));
+	return FRect(float2(panel.x() + 20.0f, panel.y() + 94.0f),
+				 float2(panel.ex() - 20.0f, panel.ey() - 60.0f));
 }
 
-static float2 worldMapNodePos(const FRect &map_rect, int idx) {
-	const auto &n = s_world_map_nodes[idx];
+static FRect worldMapPageButtonRect(const FRect &panel, int page) {
+	float btn_w = 240.0f;
+	float x = panel.x() + 20.0f + float(page) * (btn_w + 10.0f);
+	return FRect(float2(x, panel.y() + 60.0f), float2(x + btn_w, panel.y() + 86.0f));
+}
+
+static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
+	int p = clamp(page, 0, s_world_map_pages_count - 1);
+	int i = clamp(idx, 0, s_world_map_nodes_per_page - 1);
+	const auto &n = s_world_map_pages[p][i];
 	return float2(map_rect.x() + n.nx * map_rect.width(), map_rect.y() + n.ny * map_rect.height());
 }
 
-static int findCurrentWorldMapNode(Str map_name) {
-	for(int i = 0; i < 8; i++) {
-		if(map_name == s_world_map_nodes[i].map_file)
+static string mapStem(Str map_name) {
+	string s(map_name);
+	size_t dot = s.rfind('.');
+	return dot == string::npos ? s : s.substr(0, dot);
+}
+
+static bool mapNamesMatch(Str a, Str b) {
+	if(a == b)
+		return true;
+	return !a.empty() && !b.empty() && mapStem(a) == mapStem(b);
+}
+
+static bool isMissionCompleted(const std::set<string> &completed, const char *map_file) {
+	if(completed.count(map_file) > 0)
+		return true;
+	string stem = mapStem(map_file);
+	for(const auto &c : completed) {
+		if(mapStem(c) == stem)
+			return true;
+	}
+	return false;
+}
+
+static int findWorldMapPageForMap(Str map_name) {
+	for(int p = 0; p < s_world_map_pages_count; p++) {
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+			if(mapNamesMatch(map_name, s_world_map_pages[p][i].map_file))
+				return p;
+		}
+	}
+	return 0;
+}
+
+static int findCurrentWorldMapNode(Str map_name, int page) {
+	int p = clamp(page, 0, s_world_map_pages_count - 1);
+	for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+		if(mapNamesMatch(map_name, s_world_map_pages[p][i].map_file))
 			return i;
 	}
 	return 0;
+}
+
+static string missionDisplayTitle(Str map_name) {
+	for(int p = 0; p < s_world_map_pages_count; p++) {
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+			const auto &node = s_world_map_pages[p][i];
+			if(mapNamesMatch(map_name, node.map_file))
+				return stdFormat("%s - %s", node.subtitle, node.name);
+		}
+	}
+	return stdFormat("Mission Briefing - %s", string(map_name).c_str());
 }
 
 static int itemSellPrice(ItemType type) {
@@ -488,6 +574,14 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 				lookupLocale("MISSION_TUT2C_BRIEF",
 							 "Eliminate all enemy forces to complete tactical training and report "
 							 "to Bunker Alpha."));
+		} else if(string(map_name).starts_with("mission")) {
+			string title = missionDisplayTitle(map_name);
+			string fallback = stdFormat(
+				"%s\n\nObjective: Neutralize all hostile forces in the sector and reach the Exit "
+				"Grid to return to your Brotherhood Bunker.\n\nControls: [U] Use Stimpak | [P] "
+				"Tactical Pause | [1-6/0] Squad | [M] World Map | [F9/F10] Quick Save/Load",
+				title.c_str());
+			showDialogue(title, lookupLocaleContaining("BRIEF", fallback));
 		}
 	}
 }
@@ -573,6 +667,8 @@ void Controller::openHubModal(HubModal modal) {
 	m_travel_progress = 0.0f;
 	if(modal == HubModal::merchant)
 		m_merchant_sell_mode = false;
+	if(modal == HubModal::world_map)
+		m_world_map_page = findWorldMapPageForMap(m_world->mapName());
 }
 
 void Controller::closeHubModal() {
@@ -706,7 +802,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			auto &inv = const_cast<ActorInventory &>(actor->inventory());
 			if(!m_merchant_sell_mode) {
-				if(idx < 0 || idx >= 9)
+				if(idx < 0 || idx >= s_merchant_item_count)
 					return;
 				const auto &item_def = s_merchant_items[idx];
 				if(state.scrip < item_def.cost) {
@@ -725,7 +821,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				state.scrip -= item_def.cost;
 				m_modal_status = stdFormat("Purchased %s!", item_def.display_name);
 			} else {
-				if(idx < 0 || idx >= inv.size() || idx >= 9)
+				if(idx < 0 || idx >= inv.size() || idx >= s_merchant_item_count)
 					return;
 				const auto &entry = inv[idx];
 				int price = itemSellPrice(entry.item.type());
@@ -743,9 +839,17 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			}
 		}
+		if(event.keyDown('0')) {
+			handleMerchantRow(9);
+			return;
+		}
+		if(event.keyDown('-')) {
+			handleMerchantRow(10);
+			return;
+		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 680.0f, 480.0f);
+			FRect panel = centeredPanelRect(vp_size, 680.0f, 540.0f);
 			FRect buy_tab(float2(panel.x() + 20.0f, panel.y() + 50.0f),
 						  float2(panel.x() + 140.0f, panel.y() + 78.0f));
 			FRect sell_tab(float2(panel.x() + 148.0f, panel.y() + 50.0f),
@@ -760,9 +864,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_modal_status.clear();
 				return;
 			}
-			float row_y = panel.y() + 90.0f;
-			float row_h = 33.0f;
-			for(int i = 0; i < 9; i++) {
+			float row_y = panel.y() + 86.0f;
+			float row_h = 31.0f;
+			for(int i = 0; i < s_merchant_item_count; i++) {
 				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
 						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 4.0f) + row_h));
 				if(pointInRect(mpos, row)) {
@@ -816,27 +920,41 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		if(m_travel_active)
 			return;
 
+		if(event.keyDown(InputKey::tab)) {
+			m_world_map_page = (m_world_map_page + 1) % s_world_map_pages_count;
+			m_modal_status.clear();
+			return;
+		}
+
 		auto startTravel = [&](int target_idx) {
-			if(target_idx < 0 || target_idx >= 8)
+			if(target_idx < 0 || target_idx >= s_world_map_nodes_per_page)
 				return;
-			const auto &dest = s_world_map_nodes[target_idx];
-			if(Str(m_world->mapName()) == dest.map_file) {
+			const auto &dest = s_world_map_pages[m_world_map_page][target_idx];
+			if(mapNamesMatch(m_world->mapName(), dest.map_file)) {
 				m_modal_status = stdFormat("Already at %s.", dest.name);
 				return;
 			}
-			if(!mapFileExists(dest.map_file)) {
-				m_modal_status = stdFormat("Map '%s' not found under data/maps/.", dest.map_file);
-				return;
+			string resolved_map = dest.map_file;
+			if(!mapFileExists(resolved_map)) {
+				string alt = mapStem(resolved_map) +
+							 (resolved_map.ends_with(".mod") ? ".xml" : ".mod");
+				if(mapFileExists(alt)) {
+					resolved_map = alt;
+				} else {
+					m_modal_status =
+						stdFormat("Map '%s' not found under data/maps/.", dest.map_file);
+					return;
+				}
 			}
-			m_travel_from_idx = findCurrentWorldMapNode(m_world->mapName());
+			m_travel_from_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
 			m_travel_to_idx = target_idx;
-			m_travel_target_map = dest.map_file;
+			m_travel_target_map = resolved_map;
 			m_travel_progress = 0.0f;
 			m_travel_active = true;
 			m_modal_status = stdFormat("Traveling to %s...", dest.name);
 		};
 
-		for(int i = 0; i < 8; i++) {
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			if(event.keyDown('1' + i)) {
 				startTravel(i);
 				return;
@@ -844,10 +962,17 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
+			FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
+			for(int p = 0; p < s_world_map_pages_count; p++) {
+				if(pointInRect(mpos, worldMapPageButtonRect(panel, p))) {
+					m_world_map_page = p;
+					m_modal_status.clear();
+					return;
+				}
+			}
 			FRect map_rect = worldMapAreaRect(panel);
-			for(int i = 0; i < 8; i++) {
-				float2 npos = worldMapNodePos(map_rect, i);
+			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+				float2 npos = worldMapNodePos(map_rect, m_world_map_page, i);
 				FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
 				FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
 				if(pointInRect(mpos, hit_box) || pointInRect(mpos, label_box)) {
@@ -861,19 +986,26 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 
 void Controller::loadLocaleStrings() {
 	m_locale_strings.clear();
-	string rel = localeFileForMap(m_world->mapName());
-	if(rel.empty())
+	auto candidates = localeFilesForMap(m_world->mapName());
+	if(candidates.empty())
 		return;
 
 	std::error_code ec;
-	fs::path path = fs::path(ResManager::instance().dataPath()) / rel;
-	if(!fs::exists(path, ec) || !fs::is_regular_file(path, ec)) {
-		fs::path fallback = fs::path("data") / rel;
-		if(fs::exists(fallback, ec) && fs::is_regular_file(fallback, ec))
-			path = fallback;
-		else
-			return;
+	fs::path path;
+	for(const auto &rel : candidates) {
+		fs::path p1 = fs::path(ResManager::instance().dataPath()) / rel;
+		if(fs::exists(p1, ec) && fs::is_regular_file(p1, ec)) {
+			path = p1;
+			break;
+		}
+		fs::path p2 = fs::path("data") / rel;
+		if(fs::exists(p2, ec) && fs::is_regular_file(p2, ec)) {
+			path = p2;
+			break;
+		}
 	}
+	if(path.empty())
+		return;
 
 	string content = readLocaleFileBytes(path);
 	if(!content.empty())
@@ -885,6 +1017,57 @@ string Controller::lookupLocale(const string &key, const string &fallback) const
 	if(it != m_locale_strings.end() && !it->second.empty())
 		return it->second;
 	return fallback;
+}
+
+string Controller::lookupLocaleContaining(const string &needle, const string &fallback) const {
+	string upper_needle = needle;
+	for(char &c : upper_needle)
+		c = (char)std::toupper((unsigned char)c);
+
+	for(const auto &kv : m_locale_strings) {
+		if(kv.second.empty())
+			continue;
+		string upper_key = kv.first;
+		for(char &c : upper_key)
+			c = (char)std::toupper((unsigned char)c);
+		if(upper_key.find(upper_needle) != string::npos)
+			return kv.second;
+	}
+	return fallback;
+}
+
+void Controller::showHudNotification(string text, float duration) {
+	m_hud_toast = std::move(text);
+	m_hud_toast_timer = duration;
+}
+
+void Controller::quickSaveCampaign() {
+	if(SinglePlayerMode::saveCampaign(m_world->mapName())) {
+		printf("Campaign saved to data/campaign_save.xml\n");
+		showHudNotification("Campaign saved to data/campaign_save.xml");
+	} else {
+		printf("Error: failed to save campaign to data/campaign_save.xml\n");
+		showHudNotification("Failed to save campaign to data/campaign_save.xml");
+	}
+}
+
+void Controller::quickLoadCampaign() {
+	string target_map;
+	if(!SinglePlayerMode::loadCampaign(target_map)) {
+		printf("No saved campaign found at data/campaign_save.xml\n");
+		showHudNotification("No saved campaign found at data/campaign_save.xml");
+		return;
+	}
+	if(!mapFileExists(target_map)) {
+		string msg = stdFormat("Saved map '%s' not found under data/maps/", target_map.c_str());
+		printf("%s\n", msg.c_str());
+		showHudNotification(std::move(msg));
+		return;
+	}
+	m_requested_map = target_map;
+	string msg = stdFormat("Loaded campaign: %s", target_map.c_str());
+	printf("%s\n", msg.c_str());
+	showHudNotification(std::move(msg));
 }
 
 void Controller::showDialogue(string title, string text) {
@@ -912,6 +1095,25 @@ void Controller::dismissDialogue() { m_dialogue_open = false; }
 void Controller::handleSpeechTag(const string &tag) {
 	if(tag == "OPEN_WORLD_MAP") {
 		openHubModal(HubModal::world_map);
+		return;
+	}
+	if(tag == "MISSION_COMPLETE") {
+		string title = missionDisplayTitle(m_world->mapName()) + " - Mission Complete";
+		string debrief = lookupLocaleContaining(
+			"DEBRIEF",
+			"All hostile forces in the sector have been neutralized! Outstanding work, Warrior.");
+		debrief += "\n\nReward: +500 Brotherhood Scrip awarded!\nStep into the Exit Grid or press "
+				   "[M] to open the World Map and return to your Bunker.";
+		showDialogue(std::move(title), std::move(debrief));
+		return;
+	}
+	if(tag == "CAMPAIGN_VICTORY") {
+		showDialogue(
+			"CAMPAIGN VICTORY - VAULT 0",
+			"Congratulations, Warrior!\n\nYou have breached Cheyenne Mountain, defeated the "
+			"Calculator's forces within Vault 0, and secured the future of the Midwest "
+			"Brotherhood of Steel.\n\nAll 5 Acts of the campaign are complete. Press [M] to "
+			"revisit any location on the World Map or [ESC] to continue exploring.");
 		return;
 	}
 	Str map_name = m_world->mapName();
@@ -1099,6 +1301,20 @@ void Controller::onInput(const InputEvent &event) {
 	} else if(event.keyDown('r')) {
 		if(m_pc_controller)
 			m_pc_controller->reload();
+	} else if(event.keyDown('u') && singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode()) {
+			int healed = 0;
+			string item_name;
+			if(sp->useStimpak(actor, &healed, &item_name)) {
+				string msg = stdFormat("Used %s (+%d HP)", item_name.c_str(), healed);
+				printf("%s\n", msg.c_str());
+				showHudNotification(std::move(msg));
+			} else {
+				string msg = "No Stimpaks in inventory / already at full HP";
+				printf("%s\n", msg.c_str());
+				showHudNotification(std::move(msg));
+			}
+		}
 	} else if(event.keyDown(InputKey::space) || event.keyDown(InputKey::home)) {
 		centerCameraOnPC();
 	} else if(event.keyDown(InputKey::tab)) {
@@ -1114,6 +1330,10 @@ void Controller::onInput(const InputEvent &event) {
 		cycleMap(-1);
 	} else if(event.keyDown(InputKey::f7) && m_world->mode() == World::Mode::single_player) {
 		cycleHudLayer();
+	} else if(event.keyDown(InputKey::f9) && singlePlayerMode()) {
+		quickSaveCampaign();
+	} else if(event.keyDown(InputKey::f10) && singlePlayerMode()) {
+		quickLoadCampaign();
 	}
 
 	if(event.isMouseOverEvent() && mouse_over_hud) {
@@ -1284,6 +1504,12 @@ void Controller::update(double time_diff) {
 		}
 	}
 
+	if(m_hud_toast_timer > 0.0f) {
+		m_hud_toast_timer = max(0.0f, m_hud_toast_timer - float(time_diff));
+		if(m_hud_toast_timer <= 0.0f)
+			m_hud_toast.clear();
+	}
+
 	m_console->update(time_diff);
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
@@ -1414,13 +1640,14 @@ void Controller::update(double time_diff) {
 				   "  kill_all                  - kill all non-player living actors (SP)\n"
 				   "  god [0|1]                 - toggle invulnerability (SP)\n"
 				   "  heal                      - restore player HP to max (SP)\n"
+				   "  save / load               - save or load campaign (F9/F10, SP)\n"
 				   "  center                    - center camera on player\n"
 				   "  debug <0|1>               - toggle debug overlay\n"
 				   "  navi_debug <0|1>          - toggle navigation debug\n"
 				   "  ai_debug <0|1>            - toggle AI debug\n"
 				   "  time_mul <float>          - set simulation time multiplier (0..10)\n"
 				   "  see_all <0|1>             - toggle visibility fog-of-war\n"
-				   "SP QA hotkeys: F5=next map, F6=prev map, F7=cycle HUD layers\n");
+				   "SP hotkeys: U=stimpak, M=world map, F5/F6=cycle map, F7=HUD, F9/F10=save/load\n");
 		} else if(cmd == "maps") {
 			auto maps = discoverMaps();
 			if(maps.empty()) {
@@ -1636,6 +1863,16 @@ void Controller::update(double time_diff) {
 			} else {
 				printf("heal is only available for a living player in single player mode\n");
 			}
+		} else if(cmd == "save") {
+			if(is_sp && singlePlayerMode())
+				quickSaveCampaign();
+			else
+				printf("save is only available in single player mode\n");
+		} else if(cmd == "load") {
+			if(is_sp && singlePlayerMode())
+				quickLoadCampaign();
+			else
+				printf("load is only available in single player mode\n");
 		} else if(cmd == "center") {
 			centerCameraOnPC();
 		} else if(strings.size() == 2) {
@@ -1684,6 +1921,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawSquadBar(canvas);
 	drawObjectiveHud(canvas);
 	drawBunkerTopBar(canvas);
+	drawHudNotification(canvas);
 	drawTacticalPauseBadge(canvas);
 	drawHubModal(canvas);
 	drawDialogueOverlay(canvas);
@@ -1870,7 +2108,9 @@ void Controller::drawObjectiveHud(Canvas2D &canvas) const {
 		return;
 
 	string map_name = m_world->mapName();
-	if(!map_name.starts_with("tut"))
+	bool is_tut = map_name.starts_with("tut");
+	bool is_mission = map_name.starts_with("mission");
+	if(!is_tut && !is_mission)
 		return;
 
 	string obj_text;
@@ -1880,6 +2120,15 @@ void Controller::drawObjectiveHud(Canvas2D &canvas) const {
 								 sp->initialEnemies());
 		else
 			obj_text = "Objective: Reach Exit Grid";
+	} else if(is_mission) {
+		if(sp->isMissionComplete()) {
+			obj_text = "Mission Complete! (+500 Scrip) - [M] World Map";
+		} else if(sp->initialEnemies() > 0) {
+			obj_text = stdFormat("Enemies: %d/%d remaining | Reach Exit Grid", sp->livingEnemies(),
+								 sp->initialEnemies());
+		} else {
+			obj_text = "Objective: Reach Exit Grid";
+		}
 	} else if(sp->isMissionComplete()) {
 		obj_text = "Mission Complete! Advancing...";
 	} else {
@@ -1901,6 +2150,29 @@ void Controller::drawObjectiveHud(Canvas2D &canvas) const {
 	canvas.addRect(box, border);
 	font.draw(canvas, float2(box.x() + pad_x, box.y() + pad_y),
 			  {(IColor)FColor(0.95f, 0.95f, 0.85f, 1.0f), ColorId::black}, obj_text);
+}
+
+void Controller::drawHudNotification(Canvas2D &canvas) const {
+	if(m_hud_toast.empty() || m_hud_toast_timer <= 0.0f)
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	float alpha = clamp(m_hud_toast_timer / 0.5f, 0.0f, 1.0f);
+	float2 text_size = float2(font.evalExtents(m_hud_toast).size());
+	float2 vp_size = float2(canvas.viewport().size());
+	float pad_x = 14.0f, pad_y = 6.0f;
+	float w = text_size.x + pad_x * 2.0f;
+	float h = text_size.y + pad_y * 2.0f;
+	float x = (vp_size.x - w) * 0.5f;
+	float y = vp_size.y - h - 110.0f;
+	FRect box(float2(x, y), float2(x + w, y + h));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(box, FColor(0.04f, 0.07f, 0.05f, 0.88f * alpha));
+	canvas.addRect(box, FColor(0.45f, 0.95f, 0.55f, 0.95f * alpha));
+	font.draw(canvas, float2(x + pad_x, y + pad_y),
+			  {(IColor)FColor(0.95f, 0.98f, 0.88f, alpha), (IColor)FColor(0.0f, 0.0f, 0.0f, alpha)},
+			  m_hud_toast);
 }
 
 void Controller::drawTacticalPauseBadge(Canvas2D &canvas) const {
@@ -2098,7 +2370,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 680.0f, 480.0f);
+	FRect panel = centeredPanelRect(vp_size, 680.0f, 540.0f);
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
@@ -2133,11 +2405,18 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(sell_tab.ex() + 16.0f, panel.y() + 56.0f),
 			  {(IColor)FColor(0.65f, 0.75f, 0.65f, 0.9f), ColorId::black}, "[TAB] Switch Mode");
 
-	float row_y = panel.y() + 90.0f;
-	float row_h = 33.0f;
+	float row_y = panel.y() + 86.0f;
+	float row_h = 31.0f;
+	auto keyLabel = [](int i) -> string {
+		if(i < 9)
+			return stdFormat("%d", i + 1);
+		if(i == 9)
+			return "0";
+		return "-";
+	};
 
 	if(!m_merchant_sell_mode) {
-		for(int i = 0; i < 9; i++) {
+		for(int i = 0; i < s_merchant_item_count; i++) {
 			const auto &item_def = s_merchant_items[i];
 			FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
 					  float2(panel.ex() - 20.0f, row_y + i * (row_h + 4.0f) + row_h));
@@ -2150,12 +2429,12 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 			canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
 										  FColor(0.35f, 0.42f, 0.38f, 0.75f));
 
-			string left = stdFormat("[%d] %s", i + 1, item_def.display_name);
+			string left = stdFormat("[%s] %s", keyLabel(i).c_str(), item_def.display_name);
 			string right = stdFormat("%d Scrip", item_def.cost);
 			float2 right_sz = float2(font.evalExtents(right).size());
-			font.draw(canvas, float2(row.x() + 12.0f, row.y() + 8.0f),
+			font.draw(canvas, float2(row.x() + 12.0f, row.y() + 7.0f),
 					  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-			font.draw(canvas, float2(row.ex() - right_sz.x - 12.0f, row.y() + 8.0f),
+			font.draw(canvas, float2(row.ex() - right_sz.x - 12.0f, row.y() + 7.0f),
 					  {(IColor)(can_afford ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
 											 FColor(0.95f, 0.40f, 0.35f, 1.0f)),
 					   ColorId::black},
@@ -2169,7 +2448,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 					  "No unequipped items in active squad member's pack.");
 		} else {
 			const auto &inv = actor->inventory();
-			int count = min(inv.size(), 9);
+			int count = min(inv.size(), s_merchant_item_count);
 			for(int i = 0; i < count; i++) {
 				const auto &entry = inv[i];
 				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
@@ -2183,14 +2462,15 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 											  FColor(0.35f, 0.42f, 0.38f, 0.75f));
 
 				string iname = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-				string left = entry.count > 1 ?
-								  stdFormat("[%d] %s (x%d)", i + 1, iname.c_str(), entry.count) :
-								  stdFormat("[%d] %s", i + 1, iname.c_str());
+				string left =
+					entry.count > 1 ?
+						stdFormat("[%s] %s (x%d)", keyLabel(i).c_str(), iname.c_str(), entry.count) :
+						stdFormat("[%s] %s", keyLabel(i).c_str(), iname.c_str());
 				string right = stdFormat("+%d Scrip", itemSellPrice(entry.item.type()));
 				float2 right_sz = float2(font.evalExtents(right).size());
-				font.draw(canvas, float2(row.x() + 12.0f, row.y() + 8.0f),
+				font.draw(canvas, float2(row.x() + 12.0f, row.y() + 7.0f),
 						  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-				font.draw(canvas, float2(row.ex() - right_sz.x - 12.0f, row.y() + 8.0f),
+				font.draw(canvas, float2(row.ex() - right_sz.x - 12.0f, row.y() + 7.0f),
 						  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, right);
 			}
 		}
@@ -2200,7 +2480,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-9 or Click] Trade | [ESC] Close";
+	string footer = "[1-9, 0, - or Click] Trade | [ESC] Close";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
@@ -2279,8 +2559,9 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
+	FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
 	FRect map_rect = worldMapAreaRect(panel);
+	int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
@@ -2291,10 +2572,36 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
-	string info = stdFormat("Transport: %s  |  Squad: %d/6  |  Scrip: %d", state.vehicle.c_str(),
-							sp ? sp->pcCount() : 1, state.scrip);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 38.0f),
+	string info = stdFormat("Transport: %s  |  Squad: %d/6  |  Scrip: %d  |  Completed: %d",
+							state.vehicle.c_str(), sp ? sp->pcCount() : 1, state.scrip,
+							(int)state.completed_missions.size());
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 36.0f),
 			  {(IColor)FColor(0.55f, 0.92f, 0.55f, 1.0f), ColorId::black}, info);
+
+	// Page / Region toggle buttons
+	static const char *s_page_labels[s_world_map_pages_count] = {
+		"[Page 1: Midwest Act I-II]",
+		"[Page 2: Vault 0 Act III-V]",
+	};
+	for(int p = 0; p < s_world_map_pages_count; p++) {
+		FRect btn = worldMapPageButtonRect(panel, p);
+		bool active = (p == page);
+		bool hovered = !m_travel_active && pointInRect(mpos, btn);
+		canvas.setMaterial({});
+		canvas.addFilledRect(btn, active  ? FColor(0.14f, 0.24f, 0.13f, 0.96f) :
+								  hovered ? FColor(0.10f, 0.16f, 0.10f, 0.92f) :
+											FColor(0.05f, 0.08f, 0.06f, 0.85f));
+		canvas.addRect(btn, active	? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
+							hovered ? FColor(0.55f, 0.92f, 0.55f, 0.90f) :
+									  FColor(0.35f, 0.45f, 0.38f, 0.80f));
+		font.draw(canvas, float2(btn.x() + 10.0f, btn.y() + 5.0f),
+				  {(IColor)(active ? FColor(1.0f, 0.94f, 0.55f, 1.0f) :
+									 FColor(0.75f, 0.82f, 0.75f, 0.92f)),
+				   ColorId::black},
+				  s_page_labels[p]);
+	}
+	font.draw(canvas, float2(worldMapPageButtonRect(panel, 1).ex() + 14.0f, panel.y() + 65.0f),
+			  {(IColor)FColor(0.65f, 0.78f, 0.65f, 0.9f), ColorId::black}, "[TAB] Switch Region");
 
 	// Dark green Pip-Boy grid background
 	canvas.setMaterial({});
@@ -2311,19 +2618,19 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addSegment(float2(map_rect.x(), y), float2(map_rect.ex(), y), grid_col);
 	}
 
-	// Route lines connecting locations
+	// Route lines connecting locations on current page
 	float prev_w = canvas.segmentWidth();
 	canvas.setSegmentWidth(1.5f);
-	for(const auto &edge : s_world_map_routes) {
-		float2 p0 = worldMapNodePos(map_rect, edge[0]);
-		float2 p1 = worldMapNodePos(map_rect, edge[1]);
+	for(const auto &edge : s_world_map_routes[page]) {
+		float2 p0 = worldMapNodePos(map_rect, page, edge[0]);
+		float2 p1 = worldMapNodePos(map_rect, page, edge[1]);
 		canvas.addSegment(p0, p1, FColor(0.22f, 0.62f, 0.28f, 0.65f));
 	}
 
 	// Active overland travel route + moving green squad dot
 	if(m_travel_active) {
-		float2 p_from = worldMapNodePos(map_rect, m_travel_from_idx);
-		float2 p_to = worldMapNodePos(map_rect, m_travel_to_idx);
+		float2 p_from = worldMapNodePos(map_rect, page, m_travel_from_idx);
+		float2 p_to = worldMapNodePos(map_rect, page, m_travel_to_idx);
 		float t = clamp(m_travel_progress, 0.0f, 1.0f);
 		float2 cur_pos = p_from + (p_to - p_from) * t;
 		canvas.setSegmentWidth(2.5f);
@@ -2336,26 +2643,29 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 
 	// Location nodes
 	Str cur_map = m_world->mapName();
-	for(int i = 0; i < 8; i++) {
-		const auto &node = s_world_map_nodes[i];
-		float2 npos = worldMapNodePos(map_rect, i);
-		bool is_current = (cur_map == node.map_file);
+	for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+		const auto &node = s_world_map_pages[page][i];
+		float2 npos = worldMapNodePos(map_rect, page, i);
+		bool is_current = mapNamesMatch(cur_map, node.map_file);
 		bool is_target = m_travel_active && m_travel_to_idx == i;
+		bool is_done = isMissionCompleted(state.completed_missions, node.map_file);
 		FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
 		FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
 		bool hovered = !m_travel_active && (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
 
 		FColor node_col = is_current ? FColor(1.0f, 0.88f, 0.30f, 1.0f) :
 						  is_target	 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
+						  is_done	 ? FColor(0.35f, 1.0f, 0.65f, 1.0f) :
 						  hovered	 ? FColor(0.75f, 1.0f, 0.70f, 1.0f) :
 									   FColor(0.32f, 0.85f, 0.40f, 0.95f);
 
 		canvas.setMaterial({});
 		canvas.addFilledRect(FRect(npos - float2(6.0f, 6.0f), npos + float2(6.0f, 6.0f)), node_col);
-		if(is_current || hovered || is_target)
+		if(is_current || hovered || is_target || is_done)
 			canvas.addEllipse(npos, float2(13.0f, 13.0f), node_col, 20);
 
-		string label = stdFormat("[%d] %s", i + 1, node.name);
+		string label = is_done ? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
+								 stdFormat("[%d] %s", i + 1, node.name);
 		float2 label_sz = float2(font.evalExtents(label).size());
 		float lx = clamp(npos.x - label_sz.x * 0.5f, map_rect.x() + 4.0f,
 						 map_rect.ex() - label_sz.x - 4.0f);
@@ -2374,7 +2684,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 36.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-8 or Click Location] Travel | [ESC] Close";
+	string footer = "[1-9 or Click] Travel | [TAB] Region | [ESC] Close";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 36.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);

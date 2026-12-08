@@ -59,6 +59,7 @@ class Controller {
 	void drawCursorIndicator(Canvas2D &) const;
 	void drawSquadBar(Canvas2D &) const;
 	void drawObjectiveHud(Canvas2D &) const;
+	void drawHudNotification(Canvas2D &) const;
 	void drawTacticalPauseBadge(Canvas2D &) const;
 	void drawDialogueOverlay(Canvas2D &) const;
 	void drawBunkerTopBar(Canvas2D &) const;
@@ -78,9 +79,13 @@ class Controller {
 	void cycleHudLayer();
 	void loadLocaleStrings();
 	string lookupLocale(const string &key, const string &fallback) const;
+	string lookupLocaleContaining(const string &needle, const string &fallback) const;
 	void showDialogue(string title, string text);
 	void dismissDialogue();
 	void handleSpeechTag(const string &tag);
+	void showHudNotification(string text, float duration = 3.5f);
+	void quickSaveCampaign();
+	void quickLoadCampaign();
 
 	void openHubModal(HubModal modal);
 	void closeHubModal();
@@ -152,12 +157,15 @@ class Controller {
 
 	HubModal m_hub_modal = HubModal::none;
 	bool m_merchant_sell_mode = false;
+	int m_world_map_page = 0;
 	string m_modal_status;
 	bool m_travel_active = false;
 	float m_travel_progress = 0.0f;
 	int m_travel_from_idx = 0;
 	int m_travel_to_idx = 0;
 	string m_travel_target_map;
+	string m_hud_toast;
+	float m_hud_toast_timer = 0.0f;
 };
 
 }

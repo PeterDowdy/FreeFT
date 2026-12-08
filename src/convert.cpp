@@ -313,6 +313,7 @@ void convertAll(const char *fot_path, const string &filter) {
 	std::map<string, string> files[arraySize(s_paths)];
 	bool only_archives = 0;
 	unsigned long long bytes = 0;
+	string lo_filter = toLower(filter);
 
 	for(int n = 0; n < all_files.size(); n++) {
 		for(int t = 0; t < arraySize(s_paths); t++) {
@@ -321,12 +322,14 @@ void convertAll(const char *fot_path, const string &filter) {
 
 			string name = all_files[n].path.relative(core_path);
 			string orig_name = name;
+			string lo_name = toLower(name);
 
-			if(name.find(filter) == string::npos)
+			if(!lo_filter.empty() && lo_name.find(lo_filter) == string::npos)
 				continue;
 
-			if(removePrefix(name, s_paths[t].prefix)) {
-				string lo_name = toLower(name);
+			if(removePrefix(lo_name, s_paths[t].prefix)) {
+				name = name.substr(name.size() - lo_name.size());
+				lo_name = toLower(name);
 				if(removeSuffix(lo_name, s_old_suffix[s_paths[t].type])) {
 					name.resize(lo_name.size());
 					files[t][name] = orig_name;
@@ -352,7 +355,7 @@ void convertAll(const char *fot_path, const string &filter) {
 
 		for(auto it = files[t].begin(); it != files[t].end(); ++it) {
 			auto src_path = format("%/%", core_path, it->second);
-			auto dst_path = format("%/%%", s_new_path[type], it->first, s_new_suffix[type]);
+			auto dst_path = string(s_new_path[type]) + it->first + s_new_suffix[type];
 			auto [src_size, dst_size] = convertResource(type, src_path, dst_path, src_path);
 
 			if(type != ResTypeId::tile || bytes > 1024 * 1024) {
@@ -411,7 +414,7 @@ void convertAll(const char *fot_path, const string &filter) {
 				archive.readFile(n, data);
 
 				char dst_path[512];
-				snprintf(dst_path, sizeof(dst_path), "%s/%s%s", s_new_path[type], name.c_str(),
+				snprintf(dst_path, sizeof(dst_path), "%s%s%s", s_new_path[type], name.c_str(),
 						 s_new_suffix[type]);
 
 				FilePath dir = FilePath(dst_path).parent();
@@ -490,6 +493,10 @@ int main(int argc, char **argv) {
 		if(path.empty())
 			path = "refs/sound/game/";
 		convertDir<ResTypeId::sound>(path.c_str(), "data/sounds/", ".wav", ".wav", 1, filter);
+	} else if(command == "locale") {
+		if(path.empty())
+			path = "refs/locale/";
+		convertDir<ResTypeId::locale>(path.c_str(), "data/locale/", ".txt", ".txt", 1, filter);
 	}
 
 	else if(command == "all") {

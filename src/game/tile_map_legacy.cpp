@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 #include <cstring>
 #include <fwk/io/file_stream.h>
 #include <fwk/io/gzip_stream.h>
@@ -184,10 +185,21 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				is_black_tile[n] = true;
 		}
 
+		string base_map_name_early(map_name);
+		std::replace(base_map_name_early.begin(), base_map_name_early.end(), '\\', '/');
+		if(auto slash = base_map_name_early.rfind('/'); slash != string::npos)
+			base_map_name_early = base_map_name_early.substr(slash + 1);
+		base_map_name_early = toLower(base_map_name_early);
+		removeSuffix(base_map_name_early, ".mis");
+		removeSuffix(base_map_name_early, ".xml");
+		bool skip_black_filter =
+			(base_map_name_early == "mission02" || base_map_name_early == "mission05" ||
+			 base_map_name_early == "mission06" || base_map_name_early == "lost vault");
+
 		printf("Constructing... from: %d elements\n", (int)instances.size());
 		for(int n = 0; n < (int)instances.size(); n++) {
 			Instance &inst = instances[n];
-			if(is_black_tile[inst.tile_id] && (inst.pos.y - box_min.y) >= 20)
+			if(!skip_black_filter && is_black_tile[inst.tile_id] && (inst.pos.y - box_min.y) >= 20)
 				continue;
 
 			float3 pos = float3(inst.pos - box_min);
@@ -231,11 +243,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	removeSuffix(base_map_name, ".mis");
 	removeSuffix(base_map_name, ".xml");
 
-	bool skip_entities =
-		(base_map_name == "mission02" || base_map_name == "mission05" || base_map_name == "mission06");
+	bool is_mod_base = (base_map_name == "mission02" || base_map_name == "mission05" ||
+						base_map_name == "mission06" || base_map_name == "lost vault");
 	bool is_bunker = (base_map_name.size() >= 6 && base_map_name.compare(0, 6, "bunker") == 0);
 
-	if(!skip_entities && box_min.x != INT_MAX && out.dimensions().x >= 2 && out.dimensions().y >= 2) {
+	if(!is_mod_base && box_min.x != INT_MAX && out.dimensions().x >= 2 && out.dimensions().y >= 2) {
 		auto readI32 = [&](int off) -> i32 {
 			i32 v = 0;
 			memcpy(&v, bytes.data() + off, 4);
@@ -273,6 +285,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			float angle;
 			const char *proto_id;
 		};
+		struct TurretSpec {
+			float3 pos;
+			float angle;
+			const char *proto_id;
+		};
 		struct ActorSpec {
 			float3 pos;
 			float angle;
@@ -289,8 +306,137 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string target_map;
 		};
 
+		auto mapActorProto = [](const string &lo_path, const string &lo_sprite) -> const char * {
+			string lo = lo_path + " " + lo_sprite;
+			if(lo.find("raidermalehuge") != string::npos)
+				return "raider_huge";
+			if(lo.find("raiderfemale") != string::npos)
+				return "raider_female";
+			if(lo.find("raider") != string::npos)
+				return "raider_male";
+			if(lo.find("reaverfemale") != string::npos)
+				return "reaver_female";
+			if(lo.find("reaver") != string::npos)
+				return "reaver_male";
+			if(lo.find("mutantdog") != string::npos || lo.find("dog") != string::npos)
+				return "dog";
+			if(lo.find("mutant") != string::npos)
+				return "mutant";
+			if(lo.find("ghoul") != string::npos)
+				return "ghoul";
+			if(lo.find("deathclaw") != string::npos || lo.find("critters/sdc") != string::npos ||
+			   lo.find("critters/bdc") != string::npos)
+				return "deathclaw";
+			if(lo.find("wolf") != string::npos)
+				return "wolf";
+			if(lo.find("brahmin") != string::npos)
+				return "brahmin";
+			if(lo.find("scorpion") != string::npos || lo.find("critter") != string::npos ||
+			   lo.find("wasp") != string::npos || lo.find("giantrat") != string::npos)
+				return "rad_scorpion";
+			if(lo.find("scurry") != string::npos)
+				return "robot_scurry";
+			if(lo.find("security") != string::npos)
+				return "robot_security";
+			if(lo.find("hover") != string::npos)
+				return "robot_hover";
+			if(lo.find("behemoth") != string::npos || lo.find("loadlifter") != string::npos ||
+			   lo.find("robots/mtt") != string::npos)
+				return "robot_behemoth";
+			if(lo.find("robot") != string::npos)
+				return "robot";
+			if(lo.find("boselder") != string::npos)
+				return "bos_elder";
+			if(lo.find("bosscribe") != string::npos)
+				return "bos_scribe";
+			if(lo.find("citizen") != string::npos)
+				return (lo.find("female") != string::npos) ? "citizen_female" : "citizen_male";
+			if(lo.find("bospower") != string::npos || lo.find("metalmale") != string::npos ||
+			   lo.find("sarge") != string::npos || lo.find("dummy") != string::npos)
+				return "male";
+			if(lo.find("tribalfemale") != string::npos || lo.find("female") != string::npos)
+				return "female";
+			return "male";
+		};
+
+		auto mapWeaponProto = [](const string &lo_path, const char *proto_id) -> vector<ItemSpec> {
+			if(lo_path.find("dummy") != string::npos)
+				return {};
+			if(strcmp(proto_id, "rad_scorpion") == 0 || strcmp(proto_id, "deathclaw") == 0 ||
+			   strcmp(proto_id, "dog") == 0 || strcmp(proto_id, "wolf") == 0 ||
+			   strcmp(proto_id, "brahmin") == 0)
+				return {};
+
+			if(lo_path.find("rocket") != string::npos || lo_path.find("bazooka") != string::npos)
+				return {{"weapon", "rocket_launcher", 1}, {"ammo", "rocket_ap", 10}};
+			if(lo_path.find("flamer") != string::npos)
+				return {{"weapon", "flamer", 1}};
+			if(lo_path.find("gatling") != string::npos)
+				return {{"weapon", "gatling_laser", 1}, {"ammo", "fusion_cell", 120}};
+			if(lo_path.find("minigun") != string::npos || lo_path.find("heavy") != string::npos ||
+			   strcmp(proto_id, "robot_behemoth") == 0)
+				return {{"weapon", "minigun", 1}, {"ammo", "762mm", 150}};
+			if(lo_path.find("gauss") != string::npos)
+				return {{"weapon", "gauss_rifle", 1}, {"ammo", "762mm", 60}};
+			if(lo_path.find("plasma") != string::npos)
+				return {{"weapon", "plasma_rifle", 1}, {"ammo", "fusion_cell", 60}};
+			if(lo_path.find("pulse") != string::npos)
+				return {{"weapon", "pulse_rifle", 1}, {"ammo", "fusion_cell", 60}};
+			if(lo_path.find("laser") != string::npos || strcmp(proto_id, "robot") == 0 ||
+			   strcmp(proto_id, "robot_hover") == 0 || strcmp(proto_id, "robot_scurry") == 0)
+				return {{"weapon", "laser_rifle", 1}, {"ammo", "fusion_cell", 80}};
+			if(lo_path.find("sniper") != string::npos)
+				return {{"weapon", "sniper_rifle", 1}, {"ammo", "762mm", 60}};
+			if(lo_path.find("shotgun") != string::npos)
+				return {{"weapon", "shotgun", 1}, {"ammo", "762mm", 60}};
+			if(lo_path.find("rifle") != string::npos || lo_path.find("ak47") != string::npos ||
+			   strcmp(proto_id, "mutant") == 0 || strcmp(proto_id, "reaver_male") == 0 ||
+			   strcmp(proto_id, "reaver_female") == 0)
+				return {{"weapon", "ak47", 1}, {"ammo", "762mm", 90}};
+			if(lo_path.find("smg") != string::npos || lo_path.find("uzi") != string::npos ||
+			   strcmp(proto_id, "robot_security") == 0)
+				return {{"weapon", "uzi", 1}, {"ammo", "9mm_ball", 90}};
+			if(lo_path.find("moron") != string::npos || lo_path.find("club") != string::npos ||
+			   lo_path.find("melee") != string::npos)
+				return {{"weapon", "club", 1}};
+			if(lo_path.find("knife") != string::npos || lo_path.find("blade") != string::npos)
+				return {{"weapon", "knife", 1}};
+			if(lo_path.find("spear") != string::npos)
+				return {{"weapon", "spear", 1}};
+
+			return {{"weapon", "beretta", 1}, {"ammo", "9mm_ball", 60}};
+		};
+
+		auto computeExitTargetMap = [](const string &mname) -> string {
+			if(mname == "tut1")
+				return "tut2a.xml";
+			if(mname == "tut2a")
+				return "tut2b.xml";
+			if(mname == "tut2b")
+				return "tut2c.xml";
+			if(mname == "tut2c")
+				return "bunker01.xml";
+			if(mname.size() == 9 && mname.compare(0, 7, "mission") == 0) {
+				int num = atoi(mname.c_str() + 7);
+				if(num >= 1 && num <= 4)
+					return "bunker01.xml";
+				if(num >= 5 && num <= 8)
+					return "bunker02.xml";
+				if(num >= 9 && num <= 12)
+					return "bunker03.xml";
+				if(num >= 15 && num <= 19)
+					return "bunker04.xml";
+				if(num >= 21 && num <= 25)
+					return "bunker05.xml";
+				if(num == 26)
+					return "VICTORY";
+			}
+			return "";
+		};
+
 		vector<DoorSpec> doors;
 		vector<ContainerSpec> containers;
+		vector<TurretSpec> turrets;
 		vector<ActorSpec> actors;
 		vector<float3> player_char_spawns;
 		vector<float3> sp_spawn_positions;
@@ -406,12 +552,14 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string lo_tag = toLower(tag_name);
 				string lo_combined = lo_path + " " + lo_sprite;
 
-				bool is_character = (lo_path.find("characters/") != string::npos ||
-									 lo_path.find("critters/") != string::npos ||
-									 lo_path.find("robots/") != string::npos ||
-									 lo_sprite.find("sprites/characters/") != string::npos ||
-									 lo_sprite.find("sprites/critters/") != string::npos ||
-									 lo_sprite.find("sprites/robots/") != string::npos);
+				bool is_turret = (lo_path.find("turret") != string::npos ||
+								  lo_sprite.find("turret") != string::npos);
+				bool is_character = !is_turret && (lo_path.find("characters/") != string::npos ||
+												   lo_path.find("critters/") != string::npos ||
+												   lo_path.find("robots/") != string::npos ||
+												   lo_sprite.find("sprites/characters/") != string::npos ||
+												   lo_sprite.find("sprites/critters/") != string::npos ||
+												   lo_sprite.find("sprites/robots/") != string::npos);
 
 				if(lo_path.find("singleplayerspawn") != string::npos) {
 					sp_spawn_positions.push_back(float3(fx, fy, fz));
@@ -427,57 +575,35 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				   lo_path.find("effects/") != string::npos)
 					continue;
 
-				if(is_character) {
-					const char *proto_id = "male";
-					if(lo_combined.find("raidermalehuge") != string::npos)
-						proto_id = "raider_huge";
-					else if(lo_combined.find("raiderfemale") != string::npos)
-						proto_id = "raider_female";
-					else if(lo_combined.find("raider") != string::npos)
-						proto_id = "raider_male";
-					else if(lo_combined.find("mutant") != string::npos)
-						proto_id = "mutant";
-					else if(lo_combined.find("ghoul") != string::npos)
-						proto_id = "ghoul";
-					else if(lo_combined.find("robot") != string::npos)
-						proto_id = "robot";
-					else if(lo_combined.find("wolf") != string::npos ||
-							lo_combined.find("scorpion") != string::npos ||
-							lo_combined.find("critter") != string::npos)
-						proto_id = "rad_scorpion";
-					else if(lo_combined.find("bospower") != string::npos ||
-							lo_combined.find("metalmale") != string::npos ||
-							lo_combined.find("sarge") != string::npos)
-						proto_id = "male";
-					else if(lo_combined.find("bosscribe") != string::npos ||
-							lo_combined.find("boselder") != string::npos ||
-							lo_combined.find("tribalfemale") != string::npos ||
-							lo_combined.find("female") != string::npos)
-						proto_id = "female";
-					else if(lo_combined.find("dummy") != string::npos)
-						proto_id = "male";
+				if(is_turret) {
+					const char *proto_id =
+						(lo_combined.find("popup") != string::npos) ? "popup" : "generic";
+					turrets.push_back(TurretSpec{float3(fx, fy, fz), angle, proto_id});
+				} else if(is_character) {
+					const char *proto_id = mapActorProto(lo_path, lo_sprite);
 
 					int faction_id = 2;
-					if(is_bunker || player_index == 5 || tag_name == "Elder" || lo_tag == "elder" ||
-					   lo_path.find("elder") != string::npos)
+					bool is_hostile_race = (lo_combined.find("raider") != string::npos ||
+											lo_combined.find("reaver") != string::npos ||
+											lo_combined.find("mutant") != string::npos ||
+											lo_combined.find("robot") != string::npos);
+					string lo_tag_path = lo_tag + " " + lo_path;
+					bool is_friendly_role =
+						(lo_tag_path.find("elder") != string::npos ||
+						 lo_tag_path.find("prisoner") != string::npos ||
+						 lo_tag_path.find("hostage") != string::npos ||
+						 lo_tag_path.find("tribal") != string::npos ||
+						 lo_tag_path.find("citizen") != string::npos ||
+						 lo_tag_path.find("villager") != string::npos ||
+						 lo_tag_path.find("shaman") != string::npos ||
+						 lo_tag_path.find("mayor") != string::npos ||
+						 lo_tag_path.find("bos") != string::npos);
+					if(is_bunker || player_index == 5 || (is_friendly_role && !is_hostile_race))
 						faction_id = 0;
 
 					ActorSpec spec{float3(fx, fy, fz), angle, proto_id, faction_id, tag_name, {}};
-					if(faction_id != 0) {
-						if(lo_combined.find("dummy") != string::npos) {
-							// Unarmed target dummy
-						} else if(strcmp(proto_id, "rad_scorpion") == 0) {
-							// Uses _scorpion_claws
-						} else if(lo_path.find("sniper") != string::npos) {
-							spec.items.push_back({"weapon", "ak47", 1});
-							spec.items.push_back({"ammo", "762mm", 90});
-						} else if(lo_path.find("moron") != string::npos) {
-							spec.items.push_back({"weapon", "club", 1});
-						} else {
-							spec.items.push_back({"weapon", "beretta", 1});
-							spec.items.push_back({"ammo", "9mm_ball", 60});
-						}
-					}
+					if(faction_id != 0)
+						spec.items = mapWeaponProto(lo_path, proto_id);
 					actors.push_back(std::move(spec));
 				} else if(lo_path.find("door") != string::npos ||
 						  lo_sprite.find("door") != string::npos) {
@@ -527,6 +653,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		}
 
 		// Scan all <world_zone>\0 blocks
+		bool has_exit_zone = false;
 		int wz_pos = findTag("<world_zone>\0", 13, 0);
 		while(wz_pos != -1) {
 			int cur = wz_pos + 13;
@@ -559,19 +686,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					float3 zsize(fx1 - fx0, fy1 - fy0, fz1 - fz0);
 
 					string lo_zname = toLower(zname);
-					if(lo_zname.find("exitgrid") != string::npos ||
-					   lo_zname.find("exit") != string::npos) {
-						string target_map;
-						if(base_map_name == "tut1")
-							target_map = "tut2a.xml";
-						else if(base_map_name == "tut2a")
-							target_map = "tut2b.xml";
-						else if(base_map_name == "tut2b")
-							target_map = "tut2c.xml";
-						else if(base_map_name == "tut2c")
-							target_map = "bunker01.xml";
-						triggers.push_back(
-							TriggerSpec{zpos, zsize, "exit_zone", std::move(zname), std::move(target_map)});
+					if(lo_zname.find("exit") != string::npos || lo_zname == "end_zone" ||
+					   lo_zname == "endzone") {
+						has_exit_zone = true;
+						string target_map = is_bunker ? string("") : computeExitTargetMap(base_map_name);
+						string ztag = is_bunker ? string("BunkerExit") : std::move(zname);
+						triggers.push_back(TriggerSpec{zpos, zsize, "exit_zone", std::move(ztag),
+													   std::move(target_map)});
 					} else if(base_map_name == "tut1" &&
 							  (zname == "Room1Dummy2" || zname == "Room2" || zname == "Room3" ||
 							   zname == "Room4" || zname == "SneakZone" || zname == "BOSElder")) {
@@ -582,10 +703,18 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			wz_pos = findTag("<world_zone>\0", 13, wz_pos + 13);
 		}
 
-		if(base_map_name == "bunker01") {
-			float ex = std::clamp(70.0f, 0.0f, std::max(0.0f, map_w - 1.0f));
-			float ey = 2.0f;
-			float ez = std::clamp(278.0f, 0.0f, std::max(0.0f, map_h - 1.0f));
+		if(is_bunker && !has_exit_zone) {
+			float ex = 0.0f, ey = 2.0f, ez = 0.0f;
+			if(base_map_name == "bunker01") {
+				ex = std::clamp(70.0f, 0.0f, std::max(0.0f, map_w - 1.0f));
+				ez = std::clamp(278.0f, 0.0f, std::max(0.0f, map_h - 1.0f));
+			} else {
+				float3 base_sp =
+					!spawns.empty() ? spawns.front() : float3(map_w * 0.5f, 2.0f, map_h * 0.5f);
+				ex = std::clamp(base_sp.x + 30.0f, 0.0f, std::max(0.0f, map_w - 20.0f));
+				ey = std::max(0.0f, base_sp.y);
+				ez = std::clamp(base_sp.z + 30.0f, 0.0f, std::max(0.0f, map_h - 20.0f));
+			}
 			float bx = std::min(20.0f, map_w - ex);
 			float by = 10.0f;
 			float bz = std::min(20.0f, map_h - ez);
@@ -593,8 +722,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				TriggerSpec{float3(ex, ey, ez), float3(bx, by, bz), "exit_zone", "BunkerExit", ""});
 		}
 
-		int entity_count =
-			(int)(doors.size() + containers.size() + actors.size() + triggers.size());
+		int entity_count = (int)(doors.size() + containers.size() + turrets.size() + actors.size() +
+								 triggers.size());
 		if(entity_count > 0) {
 			auto emap = doc.addChild("entity_map");
 			emap.addAttrib("size", out.dimensions());
@@ -609,7 +738,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("proto_id", d.proto_id);
 			}
 
-			for(const auto &c : containers) {
+			for(size_t ci = 0; ci < containers.size(); ci++) {
+				const auto &c = containers[ci];
 				auto node = emap.addChild("container");
 				node.addAttrib("pos", c.pos);
 				if(c.angle != 0.0f)
@@ -617,18 +747,61 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("proto_type", "container");
 				node.addAttrib("proto_id", c.proto_id);
 
+				vector<ItemSpec> loot;
+				if(strcmp(c.proto_id, "pot") == 0) {
+					loot = {{"other", "stimpak", 1}, {"ammo", "9mm_ball", 40}, {"weapon", "knife", 1}};
+				} else if(strcmp(c.proto_id, "safe") == 0) {
+					loot = {{"other", "stimpak", 3},
+							{"weapon", "laser_rifle", 1},
+							{"ammo", "fusion_cell", 80},
+							{"armour", "metal_armour", 1}};
+				} else {
+					switch(ci % 4) {
+					case 0:
+						loot = {{"other", "stimpak", 2},
+								{"weapon", "uzi", 1},
+								{"ammo", "9mm_ball", 120},
+								{"armour", "leather_armour", 1}};
+						break;
+					case 1:
+						loot = {{"other", "stimpak", 2},
+								{"weapon", "shotgun", 1},
+								{"ammo", "762mm", 60},
+								{"weapon", "knife", 1}};
+						break;
+					case 2:
+						loot = {{"other", "stimpak", 2},
+								{"weapon", "ak47", 1},
+								{"ammo", "762mm", 90},
+								{"armour", "metal_armour", 1}};
+						break;
+					default:
+						loot = {{"other", "stimpak", 2},
+								{"weapon", "sniper_rifle", 1},
+								{"ammo", "762mm", 60},
+								{"weapon", "beretta", 1},
+								{"ammo", "9mm_ball", 60}};
+						break;
+					}
+				}
+
 				auto inv = node.addChild("inventory");
-				inv.addAttrib("count", 4);
-				auto addItem = [&](const char *ptype, const char *pid, int cnt) {
+				inv.addAttrib("count", (int)loot.size());
+				for(const auto &it : loot) {
 					auto item = inv.addChild("item");
-					item.addAttrib("proto_type", ptype);
-					item.addAttrib("proto_id", pid);
-					item.addAttrib("count", cnt);
-				};
-				addItem("weapon", "uzi", 1);
-				addItem("ammo", "9mm_ball", 120);
-				addItem("weapon", "knife", 1);
-				addItem("armour", "leather_armour", 1);
+					item.addAttrib("proto_type", it.proto_type);
+					item.addAttrib("proto_id", it.proto_id);
+					item.addAttrib("count", it.count);
+				}
+			}
+
+			for(const auto &tu : turrets) {
+				auto node = emap.addChild("turret");
+				node.addAttrib("pos", tu.pos);
+				if(tu.angle != 0.0f)
+					node.addAttrib("angle", tu.angle);
+				node.addAttrib("proto_type", "turret");
+				node.addAttrib("proto_id", tu.proto_id);
 			}
 
 			for(const auto &a : actors) {

@@ -26,6 +26,8 @@ class SinglePlayerMode : public GameMode {
 	void tick(double time_diff) override;
 
 	static string nextCampaignMap(Str current_map);
+	static bool saveCampaign(const string &current_map);
+	static bool loadCampaign(string &out_map);
 	string consumeNextMap();
 	string consumeSpeechTag();
 
@@ -38,6 +40,7 @@ class SinglePlayerMode : public GameMode {
 	bool recruitMember(const string &name, int cost);
 	bool dismissMember(const string &name);
 	void healSquad();
+	bool useStimpak(Actor *actor, int *out_healed = nullptr, string *out_item_name = nullptr);
 
 	int livingEnemies() const { return m_living_enemies; }
 	int initialEnemies() const { return m_initial_enemies; }
@@ -52,6 +55,7 @@ class SinglePlayerMode : public GameMode {
 
 	string m_pending_next_map;
 	bool m_mission_complete = false;
+	bool m_victory_triggered = false;
 	double m_complete_timer = 0.0;
 	int m_initial_enemies = 0;
 	int m_living_enemies = 0;

@@ -19,6 +19,7 @@
 /*.exe.manifest
 /data/demo
 /data/config.xml
+/data/campaign_save.xml
 /data/tiles
 /data/sprites
 /data/sounds
