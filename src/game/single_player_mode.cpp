@@ -4,11 +4,13 @@
 #include "game/single_player_mode.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/brain.h"
 #include "game/door.h"
 #include "game/trigger.h"
 #include "game/world.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -323,8 +325,11 @@ static bool parseFloatStrict(const string &val, float &out) {
 }
 
 bool SinglePlayerMode::saveCampaign(const string &current_map) {
-	if(s_active_instance)
+	if(s_active_instance) {
 		s_active_instance->syncSquadToCampaignState();
+		if(string(s_active_instance->m_world.mapName()) == current_map)
+			s_active_instance->saveWorldDelta();
+	}
 
 	namespace fs = std::filesystem;
 	std::error_code ec;
@@ -394,6 +399,22 @@ bool SinglePlayerMode::saveCampaign(const string &current_map) {
 		file << "    </soldier>\n";
 	}
 	file << "  </soldiers>\n";
+	if(!state.world_delta.map_name.empty() && state.world_delta.map_name == current_map) {
+		file << "  <world_delta>\n";
+		file << "    <map_name>" << xmlEscape(state.world_delta.map_name) << "</map_name>\n";
+		for(const auto &kv : state.world_delta.pc_positions) {
+			file << "    <pc_pos>" << xmlEscape(kv.first) << "|" << kv.second.x << " "
+				 << kv.second.y << " " << kv.second.z << "</pc_pos>\n";
+		}
+		for(const auto &p : state.world_delta.dead_actor_positions)
+			file << "    <dead_actor>" << p.x << " " << p.y << " " << p.z << "</dead_actor>\n";
+		for(const auto &p : state.world_delta.open_door_positions)
+			file << "    <open_door>" << p.x << " " << p.y << " " << p.z << "</open_door>\n";
+		for(const auto &p : state.world_delta.inactive_trigger_positions)
+			file << "    <inactive_trigger>" << p.x << " " << p.y << " " << p.z
+				 << "</inactive_trigger>\n";
+		file << "  </world_delta>\n";
+	}
 	file << "</campaign>\n";
 	return file.good();
 }
@@ -410,11 +431,21 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 	string parsed_map;
 
 	bool in_soldier = false;
+	bool in_world_delta = false;
 	string cur_soldier_name;
 	SoldierRPG cur_soldier;
 
 	string line;
 	while(std::getline(file, line)) {
+		if(line.find("<world_delta>") != string::npos) {
+			in_world_delta = true;
+			loaded.world_delta = WorldDeltaState();
+			continue;
+		}
+		if(line.find("</world_delta>") != string::npos) {
+			in_world_delta = false;
+			continue;
+		}
 		if(line.find("<soldier>") != string::npos) {
 			in_soldier = true;
 			cur_soldier_name.clear();
@@ -429,6 +460,36 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 		}
 
 		string val;
+		if(in_world_delta) {
+			if(extractXmlTag(line, "map_name", val)) {
+				loaded.world_delta.map_name = std::move(val);
+			} else if(extractXmlTag(line, "pc_pos", val)) {
+				size_t sep = val.rfind('|');
+				if(sep != string::npos && sep > 0 && sep + 1 < val.size()) {
+					string pc_name = val.substr(0, sep);
+					std::istringstream iss(val.substr(sep + 1));
+					float x = 0.0f, y = 0.0f, z = 0.0f;
+					if(iss >> x >> y >> z)
+						loaded.world_delta.pc_positions[std::move(pc_name)] = float3(x, y, z);
+				}
+			} else if(extractXmlTag(line, "dead_actor", val)) {
+				std::istringstream iss(val);
+				int x = 0, y = 0, z = 0;
+				if(iss >> x >> y >> z)
+					loaded.world_delta.dead_actor_positions.emplace_back(x, y, z);
+			} else if(extractXmlTag(line, "open_door", val)) {
+				std::istringstream iss(val);
+				int x = 0, y = 0, z = 0;
+				if(iss >> x >> y >> z)
+					loaded.world_delta.open_door_positions.emplace_back(x, y, z);
+			} else if(extractXmlTag(line, "inactive_trigger", val)) {
+				std::istringstream iss(val);
+				int x = 0, y = 0, z = 0;
+				if(iss >> x >> y >> z)
+					loaded.world_delta.inactive_trigger_positions.emplace_back(x, y, z);
+			}
+			continue;
+		}
 		if(in_soldier) {
 			if(extractXmlTag(line, "name", val)) {
 				cur_soldier_name = std::move(val);
@@ -704,6 +765,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	for(int i = 0; i < (int)spawn_names.size(); i++) {
 		SoldierRPG &rpg = soldierRPG(spawn_names[i]);
 		rpg.ap = rpg.max_ap;
+		rpg.in_vehicle = false;
 		ActorInventory inv =
 			rpg.saved_hp > 0 ? buildInventoryFromSnapshot(rpg) : defaultSquadInventory();
 		respawnPC(PCIndex(0, i), m_pc_spawn_zones[i % (int)m_pc_spawn_zones.size()], inv);
@@ -716,6 +778,76 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 				if(delta != 0)
 					adjustActorHP(actor, delta);
 			}
+		}
+	}
+
+	int restored_dead_enemies = 0;
+	{
+		auto &delta = campaignState().world_delta;
+		if(!delta.map_name.empty() && delta.map_name == map_name) {
+			for(int i = 0; i < pcCount(); i++) {
+				if(PlayableCharacter *p = pcAt(i)) {
+					auto it = delta.pc_positions.find(p->character().name());
+					if(it != delta.pc_positions.end()) {
+						if(Actor *actor = m_world.refEntity<Actor>(p->entityRef())) {
+							actor->setPos(it->second);
+							actor->fixPosition();
+						}
+					}
+				}
+			}
+
+			vector<EntityRef> to_remove;
+			for(int n = 0; n < m_world.entityCount(); n++) {
+				Actor *actor = m_world.refEntity<Actor>(n);
+				if(!actor || actor->factionId() <= 0 || actor->isDead())
+					continue;
+				for(const int3 &dp : delta.dead_actor_positions) {
+					float3 target_pos(float(dp.x), float(dp.y), float(dp.z));
+					if(distance(actor->pos(), target_pos) <= 4.0f) {
+						to_remove.push_back(actor->ref());
+						m_removed_actor_positions.push_back(dp);
+						break;
+					}
+				}
+			}
+			for(const EntityRef &ref : to_remove) {
+				m_world.removeEntity(ref);
+				restored_dead_enemies++;
+			}
+
+			Actor *leader_actor = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
+			for(int n = 0; n < m_world.entityCount(); n++) {
+				Door *door = m_world.refEntity<Door>(n);
+				if(!door || door->isOpened())
+					continue;
+				for(const int3 &dp : delta.open_door_positions) {
+					float3 target_pos(float(dp.x), float(dp.y), float(dp.z));
+					if(distance(door->pos(), target_pos) <= 4.0f) {
+						door->interact(leader_actor);
+						break;
+					}
+				}
+			}
+
+			for(int n = 0; n < m_world.entityCount(); n++) {
+				Trigger *trigger = m_world.refEntity<Trigger>(n);
+				if(!trigger || !trigger->isActive())
+					continue;
+				for(const int3 &tp : delta.inactive_trigger_positions) {
+					float3 target_pos(float(tp.x), float(tp.y), float(tp.z));
+					if(distance(trigger->pos(), target_pos) <= 4.0f) {
+						trigger->setActive(false);
+						break;
+					}
+				}
+			}
+
+			delta.map_name.clear();
+			delta.pc_positions.clear();
+			delta.dead_actor_positions.clear();
+			delta.open_door_positions.clear();
+			delta.inactive_trigger_positions.clear();
 		}
 	}
 
@@ -733,6 +865,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			m_initial_vips++;
 	}
 	m_living_enemies = m_initial_enemies;
+	m_initial_enemies += restored_dead_enemies;
 	m_living_vips = m_initial_vips;
 	m_initial_objectives = remainingObjectives();
 
@@ -750,6 +883,14 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			string text = tag.substr(15);
 			if(!text.empty())
 				m_script_objectives.push_back(std::move(text));
+		} else if(tag == "SCRIPT_RULE:REINFORCE") {
+			m_has_reinforce_rule = true;
+		} else if(tag.starts_with("SCRIPT_RULE:WORLD_TEXT:")) {
+			string key = tag.substr(23);
+			if(!key.empty())
+				m_world_text_rules.push_back(std::move(key));
+		} else if(tag == "SCRIPT_RULE:KEY_DOORS") {
+			m_has_key_doors_rule = true;
 		}
 	}
 }
@@ -1335,8 +1476,36 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	if(!actor || actor->isDead() || !rpg)
 		return false;
 
-	if(rpg->in_vehicle) {
-		rpg->in_vehicle = false;
+	if(m_vehicle.active || rpg->in_vehicle) {
+		static const float3 s_exit_offsets[6] = {
+			float3(0.0f, 0.0f, 0.0f),   float3(4.0f, 0.0f, 0.0f),
+			float3(-4.0f, 0.0f, 0.0f),  float3(0.0f, 0.0f, 4.0f),
+			float3(0.0f, 0.0f, -4.0f),  float3(4.0f, 0.0f, 4.0f),
+		};
+		int slot = 0;
+		for(int i = 0; i < pcCount(); i++) {
+			PlayableCharacter *p = pcAt(i);
+			if(!p)
+				continue;
+			soldierRPG(p->character().name()).in_vehicle = false;
+			Actor *pax = m_world.refEntity<Actor>(p->entityRef());
+			if(pax && !pax->isDead()) {
+				if(i != m_active_pc) {
+					float3 offset = s_exit_offsets[min(slot + 1, 5)];
+					float3 dest = m_vehicle.active ? (m_vehicle.pos + offset) : (actor->pos() + offset);
+					FBox dest_box(dest, dest + pax->bboxSize());
+					if(m_world.isInside(dest_box))
+						pax->setPos(dest);
+					else
+						pax->setPos(actor->pos());
+					pax->fixPosition();
+					pax->setOrder(POrder(new IdleOrder()), true);
+					slot++;
+				}
+			}
+		}
+		m_vehicle.active = false;
+		m_vehicle.passenger_pcs.clear();
 		campaignState().vehicle = "None (On Foot)";
 		pushToast("Disembarked vehicle");
 		return true;
@@ -1361,10 +1530,36 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 		return false;
 	}
 
+	string vtype = !best_vehicle->tag().empty() ? best_vehicle->tag() : string("Hummer");
+	m_vehicle.active = true;
+	m_vehicle.type = vtype;
+	m_vehicle.pos = actor->pos();
+	m_vehicle.dir_angle = actor->dirAngle();
+	m_vehicle.hp = 250;
+	m_vehicle.max_hp = 250;
+	m_vehicle.passenger_pcs.clear();
+
+	// Driver (active PC) first, then all other living squad PCs
+	m_vehicle.passenger_pcs.push_back(m_active_pc);
 	rpg->in_vehicle = true;
-	string vname = !best_vehicle->tag().empty() ? best_vehicle->tag() : string("Brotherhood Hummer");
-	campaignState().vehicle = vname;
-	pushToast("Boarded " + vname + "!");
+	for(int i = 0; i < pcCount(); i++) {
+		if(i == m_active_pc)
+			continue;
+		PlayableCharacter *p = pcAt(i);
+		if(!p)
+			continue;
+		Actor *pax = m_world.refEntity<Actor>(p->entityRef());
+		if(!pax || pax->isDead())
+			continue;
+		soldierRPG(p->character().name()).in_vehicle = true;
+		m_vehicle.passenger_pcs.push_back(i);
+		pax->setOrder(POrder(new IdleOrder()), true);
+		pax->setPos(m_vehicle.pos);
+		pax->setDirAngle(m_vehicle.dir_angle);
+	}
+
+	campaignState().vehicle = vtype;
+	pushToast("Boarded " + vtype + " (" + std::to_string(m_vehicle.passenger_pcs.size()) + " crew)!");
 	return true;
 }
 
@@ -1525,6 +1720,41 @@ void SinglePlayerMode::syncSquadToCampaignState() {
 				continue;
 			string key = itemTypePrefix(entry.item.type()) + ":" + entry.item.id();
 			rpg.saved_items.emplace_back(std::move(key), entry.count);
+		}
+	}
+}
+
+void SinglePlayerMode::saveWorldDelta() {
+	WorldDeltaState &delta = campaignState().world_delta;
+	delta.map_name = m_world.mapName();
+	delta.pc_positions.clear();
+	delta.dead_actor_positions = m_removed_actor_positions;
+	delta.open_door_positions.clear();
+	delta.inactive_trigger_positions.clear();
+
+	auto client_it = m_clients.find(0);
+	if(client_it != m_clients.end()) {
+		for(const auto &pc_entry : client_it->second.pcs) {
+			const Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+			if(actor && !actor->isDead())
+				delta.pc_positions[pc_entry.character().name()] = actor->pos();
+		}
+	}
+
+	auto roundPos = [](const float3 &p) -> int3 {
+		return int3((int)std::lround(p.x), (int)std::lround(p.y), (int)std::lround(p.z));
+	};
+
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		if(const Actor *actor = m_world.refEntity<Actor>(n)) {
+			if(actor->factionId() > 0 && actor->isDead())
+				delta.dead_actor_positions.push_back(roundPos(actor->pos()));
+		} else if(const Door *door = m_world.refEntity<Door>(n)) {
+			if(door->isOpened())
+				delta.open_door_positions.push_back(roundPos(door->pos()));
+		} else if(const Trigger *trigger = m_world.refEntity<Trigger>(n)) {
+			if(!trigger->isActive())
+				delta.inactive_trigger_positions.push_back(roundPos(trigger->pos()));
 		}
 	}
 }
@@ -1856,6 +2086,70 @@ void SinglePlayerMode::tick(double time_diff) {
 	if(m_barrier_toast_cooldown > 0.0)
 		m_barrier_toast_cooldown = max(0.0, m_barrier_toast_cooldown - time_diff);
 
+	m_mission_elapsed += time_diff;
+
+	if(m_vehicle.active) {
+		Actor *driver = nullptr;
+		int driver_idx = -1;
+		if(m_active_pc >= 0 && m_active_pc < pcCount()) {
+			if(PlayableCharacter *p = pcAt(m_active_pc)) {
+				Actor *cand = m_world.refEntity<Actor>(p->entityRef());
+				if(cand && !cand->isDead() &&
+				   std::find(m_vehicle.passenger_pcs.begin(), m_vehicle.passenger_pcs.end(),
+							 m_active_pc) != m_vehicle.passenger_pcs.end()) {
+					driver = cand;
+					driver_idx = m_active_pc;
+				}
+			}
+		}
+
+		vector<int> alive_passengers;
+		for(int idx : m_vehicle.passenger_pcs) {
+			if(idx < 0 || idx >= pcCount())
+				continue;
+			PlayableCharacter *p = pcAt(idx);
+			if(!p)
+				continue;
+			Actor *pax = m_world.refEntity<Actor>(p->entityRef());
+			if(!pax || pax->isDead()) {
+				soldierRPG(p->character().name()).in_vehicle = false;
+				continue;
+			}
+			alive_passengers.push_back(idx);
+			if(!driver) {
+				driver = pax;
+				driver_idx = idx;
+			}
+		}
+		m_vehicle.passenger_pcs = std::move(alive_passengers);
+
+		if(!driver) {
+			m_vehicle.active = false;
+			m_vehicle.passenger_pcs.clear();
+			campaignState().vehicle = "None (On Foot)";
+		} else {
+			m_vehicle.pos = driver->pos();
+			m_vehicle.dir_angle = driver->dirAngle();
+			for(int idx : m_vehicle.passenger_pcs) {
+				if(idx == driver_idx)
+					continue;
+				if(PlayableCharacter *p = pcAt(idx)) {
+					if(Actor *pax = m_world.refEntity<Actor>(p->entityRef())) {
+						if(pax->currentOrder() == OrderTypeId::move)
+							pax->setOrder(POrder(new IdleOrder()), true);
+						pax->setPos(m_vehicle.pos);
+						pax->setDirAngle(m_vehicle.dir_angle);
+					}
+				}
+			}
+		}
+	}
+
+	if(!m_world_text_announced && !m_world_text_rules.empty() && m_mission_elapsed >= 3.0) {
+		m_world_text_announced = true;
+		pushToast(m_world_text_rules[0]);
+	}
+
 	if(m_mission_timer > 0.0) {
 		m_mission_timer -= time_diff;
 		if(m_mission_timer <= 0.0) {
@@ -1887,6 +2181,86 @@ void SinglePlayerMode::tick(double time_diff) {
 		awardXP(killed * 75, "Enemy eliminated");
 	}
 	m_living_enemies = living;
+
+	if(m_has_reinforce_rule && !m_reinforce_triggered && m_initial_enemies >= 4 &&
+	   m_living_enemies <= m_initial_enemies / 2 && m_living_enemies > 0) {
+		m_reinforce_triggered = true;
+
+		const Actor *template_enemy = nullptr;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			const Actor *a = m_world.refEntity<Actor>(n);
+			if(a && a->factionId() > 0 && !a->isDead()) {
+				template_enemy = a;
+				break;
+			}
+		}
+
+		const Proto &reinforce_proto = template_enemy ? (const Proto &)*template_enemy->proto().actor :
+														getProto("rad_scorpion", ProtoId::actor);
+		ActorInventory template_inv = template_enemy ? template_enemy->inventory() : ActorInventory();
+		int reinforce_faction = template_enemy ? template_enemy->factionId() : 1;
+
+		const NaviMap *navi = m_world.naviMap(2);
+		if(navi && navi->quadCount() > 0) {
+			int2 dims = m_world.tileMap().dimensions();
+			float2 map_center(float(dims.x) * 0.5f, float(dims.y) * 0.5f);
+			vector<Pair<float, int>> perimeter_quads;
+			for(int q = 0; q < navi->quadCount(); q++) {
+				const auto &quad = (*navi)[q];
+				if(quad.is_disabled || quad.rect.width() < 4 || quad.rect.height() < 4)
+					continue;
+				float dsq = distanceSq(float2(quad.rect.center()), map_center);
+				perimeter_quads.emplace_back(dsq, q);
+			}
+			std::sort(perimeter_quads.begin(), perimeter_quads.end(),
+					  [](const Pair<float, int> &a, const Pair<float, int> &b) {
+						  return a.first > b.first;
+					  });
+
+			for(int spawned_idx = 0; spawned_idx < 2; spawned_idx++) {
+				ActorInventory inv = template_inv;
+				PEntity ent(new Actor(reinforce_proto, inv));
+				float3 bbox_size = ent->bboxSize();
+				float3 spawn_pos(0.0f, 0.0f, 0.0f);
+				bool found = false;
+
+				for(const auto &pq : perimeter_quads) {
+					const auto &quad = (*navi)[pq.second];
+					float y = float(quad.max_height);
+					int step_x = max(2, (int)std::ceil(bbox_size.x));
+					int step_z = max(2, (int)std::ceil(bbox_size.z));
+					for(int z = quad.rect.y(); z < quad.rect.ey() && !found; z += step_z) {
+						for(int x = quad.rect.x(); x < quad.rect.ex(); x += step_x) {
+							float3 cand(float(x), y, float(z));
+							float3 test_pos = cand + float3(0.0f, 1.0f, 0.0f);
+							FBox bbox(test_pos, test_pos + bbox_size);
+							if(m_world.isInside(bbox) &&
+							   m_world.findAny(bbox, {Flags::all | Flags::colliding}).empty()) {
+								spawn_pos = cand;
+								found = true;
+								break;
+							}
+						}
+					}
+					if(found)
+						break;
+				}
+
+				if(found) {
+					ent->setPos(spawn_pos);
+					EntityRef ref = m_world.addEntity(std::move(ent));
+					if(Actor *reinforce_actor = m_world.refEntity<Actor>(ref)) {
+						reinforce_actor->fixPosition();
+						reinforce_actor->setFactionId(reinforce_faction);
+						reinforce_actor->attachAI<ActorBrain>(&m_world);
+						m_living_enemies++;
+					}
+				}
+			}
+		}
+
+		pushToast("Enemy reinforcements inbound!");
+	}
 
 	if(is_mission && living_vips < m_living_vips) {
 		int lost = m_living_vips - living_vips;
@@ -2013,7 +2387,8 @@ void SinglePlayerMode::tick(double time_diff) {
 				} else if(trigger->classId() == TriggerClassId::speech_zone) {
 					const string &stag = trigger->tag();
 					if(!stag.empty() && !stag.starts_with("MISSION_TIMER:") &&
-					   !stag.starts_with("OBJECTIVE_TEXT:") && stag != m_last_speech_zone &&
+					   !stag.starts_with("OBJECTIVE_TEXT:") && !stag.starts_with("SCRIPT_RULE:") &&
+					   stag != m_last_speech_zone &&
 					   overlaps(actor_box, trigger->boundingBox())) {
 						m_last_speech_zone = stag;
 						m_pending_speech_tag = stag;

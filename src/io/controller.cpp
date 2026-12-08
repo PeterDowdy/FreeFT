@@ -11,6 +11,7 @@
 #include "game/item.h"
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
+#include "game/sprite.h"
 #include "game/turret.h"
 #include "game/visibility.h"
 #include "gfx/scene_renderer.h"
@@ -29,6 +30,9 @@
 #include <type_traits>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
+#include <fwk/gfx/image.h>
+#include <fwk/vulkan/vulkan_device.h>
+#include <fwk/vulkan/vulkan_image.h>
 #include <fwk/vulkan/vulkan_window.h>
 
 using namespace game;
@@ -716,6 +720,26 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	m_target_info = make_shared<hud::HudTargetInfo>(FRect(target_info_size));
 	m_target_info->setVisible(false, false);
 	m_world_map_tex = res::getGuiTexture("back/WorldMap");
+	{
+		std::error_code ec;
+		vector<fs::path> terrain_candidates = {
+			fs::path(ResManager::instance().dataPath()) / "gui" / "back" / "bos.png",
+			fs::path("data/gui/back/bos.png"),
+		};
+		for(const auto &cand : terrain_candidates) {
+			if(!fs::exists(cand, ec) || !fs::is_regular_file(cand, ec))
+				continue;
+			auto img = fwk::Image::load(cand.generic_string());
+			if(img && m_gfx_device.device_ref) {
+				auto vk_img = VulkanImage::createAndUpload(*m_gfx_device.device_ref, *img);
+				if(vk_img) {
+					m_world_terrain_tex = VulkanImageView::create(*vk_img);
+					if(m_world_terrain_tex)
+						break;
+				}
+			}
+		}
+	}
 
 	m_game_mode = m_world->gameMode();
 	ASSERT(m_game_mode);
@@ -1734,8 +1758,10 @@ void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 }
 
 void Controller::quickSaveCampaign() {
-	if(auto *sp = singlePlayerMode())
+	if(auto *sp = singlePlayerMode()) {
 		sp->syncSquadToCampaignState();
+		sp->saveWorldDelta();
+	}
 	if(SinglePlayerMode::saveCampaign(m_world->mapName())) {
 		printf("Campaign saved to data/campaign_save.xml\n");
 		showHudNotification("Campaign saved to data/campaign_save.xml");
@@ -2802,10 +2828,110 @@ void Controller::update(double time_diff) {
 
 void Controller::updateView(double time_diff) { m_viewer.update(time_diff); }
 
+static string vehicleSpriteNameForType(const string &type) {
+	string low = toLowerCopy(type);
+	if(low == "hummer" || low.find("hummer") != string::npos)
+		return "Vehicles/Hummer";
+	if(low == "nukeapc" || low.find("nuke") != string::npos)
+		return "Vehicles/NukeAPC";
+	if(low == "apc" || low.find("armored") != string::npos)
+		return "Vehicles/APC";
+	if(low == "buggy" || low.find("buggy") != string::npos)
+		return "Vehicles/Buggy";
+	if(low == "scouter" || low.find("scout") != string::npos)
+		return "Vehicles/Scouter";
+	if(low == "tank" || low.find("tank") != string::npos)
+		return "Vehicles/Tank";
+	return type.empty() ? "" : ("Vehicles/" + type);
+}
+
+static bool tryAddVehicleSpriteToScene(SceneRenderer &scene_renderer, const string &vehicle_type,
+									   const float3 &pos, float dir_angle) {
+	string sprite_name = vehicleSpriteNameForType(vehicle_type);
+	if(sprite_name.empty())
+		return false;
+
+	std::error_code ec;
+	fs::path sp_path = fs::path("data/sprites") / (sprite_name + ".sprite");
+	fs::path res_sp_path =
+		fs::path(ResManager::instance().dataPath()) / "sprites" / (sprite_name + ".sprite");
+	if(!fs::exists(sp_path, ec) && !fs::exists(res_sp_path, ec))
+		return false;
+
+	int idx = Sprite::find(sprite_name);
+	if(!Sprite::isValidIndex(idx))
+		return false;
+
+	(void)Sprite::getPartial(sprite_name);
+	const Sprite &spr = Sprite::get(idx);
+	if(spr.isPartial() || spr.size() <= 0 || spr.imageCount() <= 0 || spr.paletteCount() <= 0)
+		return false;
+
+	int seq_id = spr.findSequence("Stand");
+	if(seq_id < 0)
+		seq_id = spr.findSequence("Idle");
+	if(seq_id < 0)
+		seq_id = 0;
+
+	int chosen_seq = -1;
+	int chosen_frame = -1;
+	auto trySeq = [&](int s) -> bool {
+		if(s < 0 || s >= spr.size())
+			return false;
+		if(spr.dirCount(s) <= 0 || spr.frameCount(s) <= 0)
+			return false;
+		int pal_id = spr[s].palette_id;
+		if(pal_id < 0 || pal_id >= spr.paletteCount())
+			return false;
+		for(int f = 0; f < spr.frameCount(s); f++) {
+			int img_base = spr.frame(s, f).id;
+			if(img_base >= 0 && img_base < spr.imageCount()) {
+				chosen_seq = s;
+				chosen_frame = f;
+				return true;
+			}
+		}
+		return false;
+	};
+
+	if(!trySeq(seq_id)) {
+		for(int s = 0; s < spr.size(); s++) {
+			if(trySeq(s))
+				break;
+		}
+	}
+	if(chosen_seq < 0 || chosen_frame < 0)
+		return false;
+
+	int dir_count = spr.dirCount(chosen_seq);
+	int dir_id = spr.findDir(chosen_seq, dir_angle);
+	dir_id = ((dir_id % dir_count) + dir_count) % dir_count;
+	if(spr.frame(chosen_seq, chosen_frame).id + dir_id >= spr.imageCount())
+		dir_id = 0;
+
+	IRect rect = spr.getRect(chosen_seq, chosen_frame, dir_id);
+	if(rect.empty())
+		return false;
+	FRect tex_rect;
+	auto tex = spr.getFrame(chosen_seq, chosen_frame, dir_id, tex_rect);
+	if(!tex)
+		return false;
+
+	int3 bsz = spr.bboxSize();
+	FBox bbox(float3(0.0f, 0.0f, 0.0f),
+			  float3(float(max(1, bsz.x)), float(max(1, bsz.y)), float(max(1, bsz.z))));
+	return scene_renderer.add(tex, rect, pos, bbox, ColorId::white, tex_rect, false);
+}
+
 void Controller::draw(Canvas2D &canvas) const {
 	auto viewport = canvas.viewport();
 	SceneRenderer scene_renderer(viewport, m_view_pos);
 	m_viewer.addToRender(scene_renderer);
+
+	if(const auto *sp = singlePlayerMode(); sp && sp->vehicleState().active) {
+		const auto &vs = sp->vehicleState();
+		tryAddVehicleSpriteToScene(scene_renderer, vs.type, vs.pos, vs.dir_angle);
+	}
 
 	if(!m_isect.empty())
 		scene_renderer.addBox(m_world->refBBox(m_isect), ColorId::yellow);
@@ -3173,9 +3299,56 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 		canvas.addFilledEllipse(proj_pt, float2(4.5f, 4.5f), core, 16);
 	}
 
-	// 2. Drivable vehicle tactical armored hull outline + mounted badge around active PC
-	const auto *rpg = asPtr(sp->activeSoldierRPG());
-	if(rpg && rpg->in_vehicle && m_pc) {
+	// 2. Active vehicle entity armored silhouette/hull + rich tactical HUD badge
+	const auto &vs = sp->vehicleState();
+	if(vs.active) {
+		float2 veh_center = worldToScreen(vs.pos) - float2(m_view_pos);
+		FRect hull(veh_center - float2(44.0f, 24.0f), veh_center + float2(44.0f, 24.0f));
+		FRect inner_hull(hull.min() + float2(4.0f, 4.0f), hull.max() - float2(4.0f, 4.0f));
+
+		bool occupied = !vs.passenger_pcs.empty();
+		canvas.setMaterial({});
+		canvas.addFilledRect(hull, occupied ? FColor(0.14f, 0.22f, 0.12f, 0.34f) :
+											  FColor(0.12f, 0.16f, 0.14f, 0.28f));
+		float prev_w = canvas.segmentWidth();
+		canvas.setSegmentWidth(2.0f);
+		canvas.addRect(hull, occupied ? FColor(0.55f, 0.92f, 0.42f, 0.95f) :
+										FColor(0.55f, 0.78f, 0.65f, 0.85f));
+		canvas.addRect(inner_hull, FColor(0.85f, 0.78f, 0.30f, 0.82f));
+		float2 dir_vec(std::cos(vs.dir_angle), std::sin(vs.dir_angle) * 0.5f);
+		canvas.addSegment(veh_center, veh_center + dir_vec * 28.0f,
+						  FColor(0.98f, 0.86f, 0.35f, 0.95f));
+		canvas.setSegmentWidth(prev_w);
+
+		// Corner wheel / armor plate blocks
+		float2 wh(8.0f, 6.0f);
+		FColor wheel_col(0.20f, 0.24f, 0.18f, 0.92f);
+		canvas.addFilledRect(FRect(hull.min() - float2(2.0f, 2.0f), hull.min() + wh), wheel_col);
+		canvas.addFilledRect(
+			FRect(float2(hull.ex() - wh.x, hull.y() - 2.0f),
+				  float2(hull.ex() + 2.0f, hull.y() + wh.y)),
+			wheel_col);
+		canvas.addFilledRect(
+			FRect(float2(hull.x() - 2.0f, hull.ey() - wh.y),
+				  float2(hull.x() + wh.x, hull.ey() + 2.0f)),
+			wheel_col);
+		canvas.addFilledRect(FRect(hull.max() - wh, hull.max() + float2(2.0f, 2.0f)), wheel_col);
+
+		string type_upper = vs.type.empty() ? string("VEHICLE") : vs.type;
+		for(char &c : type_upper)
+			c = (char)std::toupper((unsigned char)c);
+		string badge = stdFormat("[%s: %d/6 seats | HP %d/%d | RMB Cannon]", type_upper.c_str(),
+								 (int)vs.passenger_pcs.size(), vs.hp, vs.max_hp);
+		auto &font = res::getFont("liberation_16");
+		float2 bsz = float2(font.evalExtents(badge).size());
+		float bx = hull.center().x - bsz.x * 0.5f;
+		float by = hull.y() - bsz.y - 12.0f;
+		FRect brect(float2(bx - 6.0f, by - 3.0f), float2(bx + bsz.x + 6.0f, by + bsz.y + 3.0f));
+		canvas.addFilledRect(brect, FColor(0.05f, 0.09f, 0.05f, 0.92f));
+		canvas.addRect(brect, FColor(0.95f, 0.84f, 0.32f, 0.95f));
+		font.draw(canvas, float2(bx, by),
+				  {(IColor)FColor(1.0f, 0.92f, 0.45f, 1.0f), ColorId::black}, badge);
+	} else if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->in_vehicle && m_pc) {
 		const Actor *pc_actor = m_world->refEntity<Actor>(m_pc->entityRef());
 		if(pc_actor && !pc_actor->isDead()) {
 			FRect bbox_screen = worldToScreen(pc_actor->boundingBox()) - float2(m_view_pos);
@@ -3658,13 +3831,24 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				  fr_label);
 	}
 
-	// Dark green Pip-Boy grid background + retail WorldMap artwork
+	// Dark green Pip-Boy grid background + retail WorldMap artwork + decoded bos.cam terrain
 	canvas.setMaterial({});
 	canvas.addFilledRect(map_rect, FColor(0.02f, 0.09f, 0.04f, 0.95f));
 	if(m_world_map_tex) {
 		canvas.setMaterial(m_world_map_tex);
 		canvas.addFilledRect(map_rect, FColor(0.85f, 0.92f, 0.85f, 0.95f));
 		canvas.setMaterial({});
+	}
+	if(m_world_terrain_tex) {
+		FRect terrain_rect(
+			float2(map_rect.x() + map_rect.width() * 0.04f,
+				   map_rect.y() + map_rect.height() * 0.06f),
+			float2(map_rect.x() + map_rect.width() * 0.77f,
+				   map_rect.y() + map_rect.height() * 0.94f));
+		canvas.setMaterial(m_world_terrain_tex);
+		canvas.addFilledRect(terrain_rect, FColor(0.92f, 0.98f, 0.92f, 0.96f));
+		canvas.setMaterial({});
+		canvas.addRect(terrain_rect, FColor(0.24f, 0.62f, 0.30f, 0.75f));
 	}
 	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
 

@@ -190,6 +190,7 @@ class Controller {
 	audio::PPlayback m_voiceover;
 	VideoPlayer m_video_player;
 	PVImageView m_world_map_tex;
+	PVImageView m_world_terrain_tex;
 
 	// Character creation modal state (F4)
 	string m_cc_name = "Rex";

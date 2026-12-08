@@ -4,15 +4,20 @@
 #include "game/sprite.h"
 #include "game/tile.h"
 #include "game/tile_map.h"
+#include "gfx/packed_texture.h"
 
+#include <fwk/gfx/image.h>
 #include <fwk/io/file_stream.h>
 #include <fwk/io/file_system.h>
+#include <fwk/io/memory_stream.h>
 #include <fwk/sys/expected.h>
 #include <fwk/sys/on_fail.h>
 
 #include <algorithm>
+#include <cstring>
 #include <set>
 #include <zip.h>
+#include <zlib.h>
 
 using game::Sprite;
 using game::Tile;
@@ -123,17 +128,81 @@ struct SoundProxy {
 	void setResourceName(const char *) {}
 };
 
-DEFINE_ENUM(ResTypeId, sprite, tile, map, sound, image, music, vo, locale, movie, archive);
+static Ex<void> savePNG(const Image &img, FileStream &svr) {
+	int w = img.width(), h = img.height();
+	EXPECT(w > 0 && h > 0);
+
+	auto writeBE32 = [](u8 *dst, u32 v) {
+		dst[0] = u8((v >> 24) & 0xff);
+		dst[1] = u8((v >> 16) & 0xff);
+		dst[2] = u8((v >> 8) & 0xff);
+		dst[3] = u8(v & 0xff);
+	};
+
+	auto writeChunk = [&](const char type[4], const u8 *data, u32 len) {
+		u8 hdr[8];
+		writeBE32(hdr, len);
+		memcpy(hdr + 4, type, 4);
+		svr.saveData(cspan(reinterpret_cast<const char *>(hdr), 8));
+		if(len > 0)
+			svr.saveData(cspan(reinterpret_cast<const char *>(data), (int)len));
+		uLong crc = crc32(0L, Z_NULL, 0);
+		crc = crc32(crc, reinterpret_cast<const Bytef *>(type), 4);
+		if(len > 0)
+			crc = crc32(crc, data, len);
+		u8 crc_buf[4];
+		writeBE32(crc_buf, u32(crc));
+		svr.saveData(cspan(reinterpret_cast<const char *>(crc_buf), 4));
+	};
+
+	static const u8 kPngSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+	svr.saveData(cspan(reinterpret_cast<const char *>(kPngSig), 8));
+
+	u8 ihdr[13];
+	writeBE32(ihdr + 0, u32(w));
+	writeBE32(ihdr + 4, u32(h));
+	ihdr[8] = 8;  // bit depth
+	ihdr[9] = 6;  // color type: RGBA
+	ihdr[10] = 0; // compression
+	ihdr[11] = 0; // filter
+	ihdr[12] = 0; // interlace
+	writeChunk("IHDR", ihdr, 13);
+
+	vector<u8> raw(size_t(h) * (1 + size_t(w) * 4));
+	for(int y = 0; y < h; y++) {
+		u8 *dst = raw.data() + size_t(y) * (1 + size_t(w) * 4);
+		dst[0] = 0; // filter type None
+		auto row = img.row<IColor>(y);
+		for(int x = 0; x < w; x++) {
+			dst[1 + x * 4 + 0] = row[x].r;
+			dst[1 + x * 4 + 1] = row[x].g;
+			dst[1 + x * 4 + 2] = row[x].b;
+			dst[1 + x * 4 + 3] = row[x].a;
+		}
+	}
+
+	uLongf comp_len = compressBound(uLong(raw.size()));
+	vector<u8> comp(comp_len);
+	int zret = compress2(comp.data(), &comp_len, raw.data(), uLong(raw.size()), Z_DEFAULT_COMPRESSION);
+	if(zret != Z_OK)
+		return ERROR("zlib compress2 failed with code %d", zret);
+
+	writeChunk("IDAT", comp.data(), u32(comp_len));
+	writeChunk("IEND", nullptr, 0);
+	return {};
+}
+
+DEFINE_ENUM(ResTypeId, sprite, tile, map, sound, image, music, vo, locale, movie, campaign, archive);
 
 static const EnumMap<ResTypeId, const char *> s_old_suffix = {
-	{".spr", ".til", ".mis", ".wav", ".zar", ".mp3", ".mp3", ".txt", ".bik", ".bos"}};
+	{".spr", ".til", ".mis", ".wav", ".zar", ".mp3", ".mp3", ".txt", ".bik", ".cam", ".bos"}};
 
 static const EnumMap<ResTypeId, const char *> s_new_suffix = {
-	{".sprite", ".tile", ".xml", ".wav", ".zar", ".mp3", ".mp3", ".txt", ".bik", nullptr}};
+	{".sprite", ".tile", ".xml", ".wav", ".zar", ".mp3", ".mp3", ".txt", ".bik", ".png", nullptr}};
 
 static const EnumMap<ResTypeId, const char *> s_new_path = {
 	{"data/sprites/", "data/tiles/", "data/maps/", "data/sounds/", "data/gui/", "data/music/",
-	 "data/music/locale/", "data/locale/", "data/movies/", nullptr}};
+	 "data/music/locale/", "data/locale/", "data/movies/", "data/gui/back/", nullptr}};
 
 template <class InputStream>
 Ex<void> convertResource(ResTypeId type, InputStream &ldr, FileStream &svr, Str name) {
@@ -150,6 +219,81 @@ Ex<void> convertResource(ResTypeId type, InputStream &ldr, FileStream &svr, Str 
 		res.save(svr);
 	} else if(type == ResTypeId::map) {
 		EXPECT(TileMap::legacyConvert(ldr, svr, name));
+	} else if(type == ResTypeId::campaign) {
+		vector<char> raw(ldr.size());
+		ldr.loadData(raw);
+
+		i32 cols = 65, rows = 34;
+		if(raw.size() >= 23 && memcmp(raw.data(), "<campaign>\0", 11) == 0) {
+			i32 hcols = 0, hrows = 0;
+			memcpy(&hcols, raw.data() + 15, 4);
+			memcpy(&hrows, raw.data() + 19, 4);
+			if(hcols > 0 && hcols <= 256 && hrows > 0 && hrows <= 256) {
+				cols = hcols;
+				rows = hrows;
+			}
+		}
+
+		int max_tiles = cols * rows;
+		vector<int> offsets;
+		offsets.reserve(max_tiles);
+		for(int i = 0; i + 6 <= (int)raw.size() && (int)offsets.size() < max_tiles; i++) {
+			if(memcmp(raw.data() + i, "<zar>\0", 6) == 0) {
+				offsets.push_back(i);
+				i += 5;
+			}
+		}
+
+		constexpr int kTileOut = 16;
+		Image out_img(int2(cols * kTileOut, rows * kTileOut), IColor(0, 0, 0, 255));
+		auto dst_pix = out_img.pixels<IColor>();
+
+		for(int idx = 0; idx < (int)offsets.size(); idx++) {
+			int off = offsets[idx];
+			auto tile_sr = memoryLoader(cspan(raw.data() + off, (int)raw.size() - off));
+			Palette pal;
+			auto packed = PackedTexture::legacyLoad(tile_sr, pal);
+			if(!packed || packed->empty() || pal.empty())
+				continue;
+
+			Image tile_img;
+			packed->toTexture(tile_img, pal.data(), pal.size());
+			int tw = tile_img.width(), th = tile_img.height();
+			if(tw <= 0 || th <= 0)
+				continue;
+
+			auto src_pix = tile_img.pixels<IColor>();
+			// Retail bos.cam tiles are stored column-major (col = idx / rows, row = idx % rows)
+			int col = idx / rows;
+			int row = idx % rows;
+			if(col >= cols || row >= rows)
+				continue;
+			int ox = col * kTileOut;
+			int oy = row * kTileOut;
+
+			for(int dy = 0; dy < kTileOut; dy++) {
+				int sy0 = (dy * th) / kTileOut;
+				int sy1 = std::max(sy0 + 1, ((dy + 1) * th) / kTileOut);
+				for(int dx = 0; dx < kTileOut; dx++) {
+					int sx0 = (dx * tw) / kTileOut;
+					int sx1 = std::max(sx0 + 1, ((dx + 1) * tw) / kTileOut);
+					int r = 0, g = 0, b = 0, cnt = 0;
+					for(int sy = sy0; sy < sy1 && sy < th; sy++) {
+						for(int sx = sx0; sx < sx1 && sx < tw; sx++) {
+							IColor c = src_pix(sx, sy);
+							r += c.r;
+							g += c.g;
+							b += c.b;
+							cnt++;
+						}
+					}
+					if(cnt > 0)
+						dst_pix(ox + dx, oy + dy) = IColor(r / cnt, g / cnt, b / cnt, 255);
+				}
+			}
+		}
+
+		EXPECT(savePNG(out_img, svr));
 	} else if(type == ResTypeId::image || type == ResTypeId::music || type == ResTypeId::vo ||
 			  type == ResTypeId::locale || type == ResTypeId::movie) {
 		vector<char> buffer;
@@ -251,6 +395,7 @@ static ResPath s_paths[] = {{"tiles/", ResTypeId::tile},
 							{"campaigns/missions/demo/", ResTypeId::map},
 							{"campaigns/missions/random/", ResTypeId::map},
 							{"campaigns/missions/special/", ResTypeId::map},
+							{"campaigns/", ResTypeId::campaign},
 							{"missions/", ResTypeId::map},
 							{"sound/game/", ResTypeId::sound},
 							{"gui/", ResTypeId::image},

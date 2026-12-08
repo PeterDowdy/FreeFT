@@ -800,7 +800,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				TriggerSpec{float3(ex, ey, ez), float3(bx, by, bz), "exit_zone", "BunkerExit", ""});
 		}
 
-		// Scan binary <TriggerManager>\0 section for mission timers and named objective keys
+		// Scan binary <TriggerManager>\0 section for mission timers, objectives, and script rules
 		int tm_pos = findTag("<TriggerManager>\0", 17, 0);
 		if(tm_pos != -1) {
 			auto readI16 = [&](int off) -> i16 {
@@ -810,8 +810,18 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			};
 
 			vector<string> objective_keys;
+			vector<string> world_text_keys;
 			vector<std::pair<string, int>> timer_durations;
 			vector<string> shown_timers;
+			bool has_key_doors = false;
+			bool has_reinforce = false;
+
+			auto isPrintableAscii = [](const string &s) -> bool {
+				for(unsigned char ch : s)
+					if(ch < 32 || ch >= 127)
+						return false;
+				return !s.empty();
+			};
 
 			int tm_start = tm_pos + 17;
 			int pos = tm_start;
@@ -823,16 +833,40 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					continue;
 				}
 
-				int action_kind = 0; // 1 = Add Objective, 2 = Set Timer, 3 = Show Timer
-				if(pos >= tm_start + 17 && readI32(pos - 17) == 13 &&
-				   memcmp(bytes.data() + pos - 13, "Add Objective", 13) == 0)
+				string action_name;
+				for(int back = 4; back <= 48; back++) {
+					if(pos - back - 4 < tm_start)
+						break;
+					if(readI32(pos - back - 4) == back) {
+						string candidate(bytes.data() + pos - back, back);
+						if(isPrintableAscii(candidate)) {
+							action_name = std::move(candidate);
+							break;
+						}
+					}
+				}
+
+				int action_kind = 0; // 1 = Add Objective, 2 = Set Timer, 3 = Show Timer, 4 = Display World Text
+				if(action_name == "Add Objective")
 					action_kind = 1;
-				else if(pos >= tm_start + 13 && readI32(pos - 13) == 9 &&
-						memcmp(bytes.data() + pos - 9, "Set Timer", 9) == 0)
+				else if(action_name == "Set Timer")
 					action_kind = 2;
-				else if(pos >= tm_start + 14 && readI32(pos - 14) == 10 &&
-						memcmp(bytes.data() + pos - 10, "Show Timer", 10) == 0)
+				else if(action_name == "Show Timer")
 					action_kind = 3;
+				else if(action_name == "Display World Text")
+					action_kind = 4;
+
+				if(!action_name.empty()) {
+					string lo_action = toLower(action_name);
+					if(lo_action.find("lock/unlock door") != string::npos ||
+					   lo_action.find("lock door") != string::npos ||
+					   lo_action.find("unlock door") != string::npos)
+						has_key_doors = true;
+					if(lo_action.find("spawn") != string::npos ||
+					   lo_action.find("reinforce") != string::npos ||
+					   lo_action.find("enable") != string::npos)
+						has_reinforce = true;
+				}
 
 				if(action_kind == 0) {
 					pos += 8;
@@ -848,6 +882,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				int cur = pos + 12;
 				bool parsed_ok = true;
 				string obj_key;
+				string world_text_key;
 				string timer_name;
 				int timer_secs = -1;
 				bool descending = true;
@@ -887,6 +922,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 								timer_name = std::move(sval);
 							else if(action_kind == 3 && fname == "Timer")
 								timer_name = std::move(sval);
+							else if(action_kind == 4 &&
+									(fname == "Text Label" || world_text_key.empty()))
+								world_text_key = std::move(sval);
 						}
 					} else if(action_kind == 2 && vtype == 22 && vsize == 5) {
 						i16 min_val = readI16(cur + 1);
@@ -910,17 +948,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				pos = cur;
 
 				if(action_kind == 1 && !obj_key.empty() && objective_keys.size() < 3) {
-					bool printable = true;
-					for(unsigned char ch : obj_key) {
-						if(ch < 32 || ch >= 127) {
-							printable = false;
-							break;
-						}
-					}
-					if(printable &&
+					if(isPrintableAscii(obj_key) &&
 					   std::find(objective_keys.begin(), objective_keys.end(), obj_key) ==
 						   objective_keys.end())
 						objective_keys.push_back(std::move(obj_key));
+				} else if(action_kind == 4 && !world_text_key.empty() && world_text_keys.size() < 2) {
+					if(isPrintableAscii(world_text_key) &&
+					   std::find(world_text_keys.begin(), world_text_keys.end(), world_text_key) ==
+						   world_text_keys.end())
+						world_text_keys.push_back(std::move(world_text_key));
 				} else if(action_kind == 2 && descending && timer_secs > 0) {
 					bool updated = false;
 					for(auto &td : timer_durations) {
@@ -961,6 +997,21 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			for(const auto &key : objective_keys) {
 				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
 											   "speech_zone", "OBJECTIVE_TEXT:" + key, ""});
+			}
+
+			for(const auto &key : world_text_keys) {
+				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
+											   "speech_zone", "SCRIPT_RULE:WORLD_TEXT:" + key, ""});
+			}
+
+			if(has_key_doors) {
+				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
+											   "speech_zone", "SCRIPT_RULE:KEY_DOORS", ""});
+			}
+
+			if(has_reinforce) {
+				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
+											   "speech_zone", "SCRIPT_RULE:REINFORCE", ""});
 			}
 		}
 

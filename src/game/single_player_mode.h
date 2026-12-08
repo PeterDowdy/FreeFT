@@ -44,6 +44,23 @@ struct SoldierRPG {
 	vector<Pair<string, int>> saved_items;
 };
 
+struct VehicleState {
+	bool active = false;
+	string type = "Hummer";
+	float3 pos = float3(0, 0, 0);
+	float dir_angle = 0.0f;
+	int hp = 250, max_hp = 250;
+	vector<int> passenger_pcs;
+};
+
+struct WorldDeltaState {
+	string map_name;
+	std::map<string, float3> pc_positions;
+	vector<int3> dead_actor_positions;
+	vector<int3> open_door_positions;
+	vector<int3> inactive_trigger_positions;
+};
+
 struct CampaignState {
 	int scrip = 2500;
 	vector<string> squad_roster = {"Rex"};
@@ -54,6 +71,7 @@ struct CampaignState {
 	string rank = "Initiate";
 	std::map<string, SoldierRPG> soldiers;
 	CombatMode combat_mode = CombatMode::real_time;
+	WorldDeltaState world_delta;
 };
 
 class SinglePlayerMode : public GameMode {
@@ -107,9 +125,11 @@ class SinglePlayerMode : public GameMode {
 	bool toggleNearbySwitch();
 	bool sabotageNearbyObjective();
 	bool boardNearbyVehicle();
+	const VehicleState &vehicleState() const { return m_vehicle; }
 	bool useRadAway(Actor *actor);
 	bool useChem(Actor *actor, const string &chem_id = "");
 	void syncSquadToCampaignState();
+	void saveWorldDelta();
 	string consumeToast();
 	int remainingObjectives() const;
 
@@ -160,6 +180,14 @@ class SinglePlayerMode : public GameMode {
 	std::deque<string> m_toasts;
 
 	vector<PendingGrenade> m_grenades;
+	VehicleState m_vehicle;
+	vector<int3> m_removed_actor_positions;
+	bool m_has_reinforce_rule = false;
+	bool m_reinforce_triggered = false;
+	bool m_has_key_doors_rule = false;
+	vector<string> m_world_text_rules;
+	bool m_world_text_announced = false;
+	double m_mission_elapsed = 0.0;
 	bool m_enemy_turn = false;
 	double m_enemy_turn_timer = 0.0;
 	vector<EntityRef> m_enemy_turn_queue;
