@@ -36,13 +36,23 @@ class Controller {
 	string consumeRequestedMap();
 
 	double timeMultiplier() const {
-		return (m_tactical_pause || m_dialogue_open) ? 0.0 : m_time_multiplier;
+		return (m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none) ?
+				   0.0 :
+				   m_time_multiplier;
 	}
 	void setTimeMultiplier(double mul) { m_time_multiplier = mul; }
 	void centerCameraOnPC();
 	static void setProfilerStats(string);
 
   protected:
+	enum class HubModal {
+		none,
+		world_map,
+		recruit,
+		merchant,
+		mechanic,
+	};
+
 	void updatePC();
 	void onInput(const InputEvent &);
 	void drawDebugInfo(Canvas2D &) const;
@@ -51,10 +61,17 @@ class Controller {
 	void drawObjectiveHud(Canvas2D &) const;
 	void drawTacticalPauseBadge(Canvas2D &) const;
 	void drawDialogueOverlay(Canvas2D &) const;
+	void drawBunkerTopBar(Canvas2D &) const;
+	void drawHubModal(Canvas2D &) const;
+	void drawRecruitModal(Canvas2D &) const;
+	void drawMerchantModal(Canvas2D &) const;
+	void drawMechanicModal(Canvas2D &) const;
+	void drawWorldMapModal(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
 	game::SinglePlayerMode *singlePlayerMode() const;
+	bool isBunkerMap() const;
 	game::Actor *getActor();
 	void healActor(game::Actor *);
 	void cycleMap(int delta);
@@ -64,6 +81,13 @@ class Controller {
 	void showDialogue(string title, string text);
 	void dismissDialogue();
 	void handleSpeechTag(const string &tag);
+
+	void openHubModal(HubModal modal);
+	void closeHubModal();
+	void triggerBunkerMedic();
+	void triggerBunkerBriefing();
+	bool handleBunkerTopBarClick(float2 pos);
+	void handleHubModalInput(const InputEvent &);
 
 	struct ShownMessage {
 		ShownMessage() : anim_time(0.0f) {}
@@ -125,6 +149,15 @@ class Controller {
 	string m_dialogue_title;
 	string m_dialogue_text;
 	std::map<string, string> m_locale_strings;
+
+	HubModal m_hub_modal = HubModal::none;
+	bool m_merchant_sell_mode = false;
+	string m_modal_status;
+	bool m_travel_active = false;
+	float m_travel_progress = 0.0f;
+	int m_travel_from_idx = 0;
+	int m_travel_to_idx = 0;
+	string m_travel_target_map;
 };
 
 }

@@ -3,9 +3,16 @@
 
 #include "game/single_player_mode.h"
 #include "game/actor.h"
+#include "game/all_orders.h"
 #include "game/world.h"
+#include <algorithm>
 
 namespace game {
+
+CampaignState &SinglePlayerMode::campaignState() {
+	static CampaignState s_state;
+	return s_state;
+}
 
 string SinglePlayerMode::nextCampaignMap(Str current_map) {
 	if(current_map == "tut1.xml")
@@ -19,8 +26,50 @@ string SinglePlayerMode::nextCampaignMap(Str current_map) {
 	return "";
 }
 
+ActorInventory SinglePlayerMode::defaultSquadInventory() {
+	ActorInventory inventory;
+	inventory.add(findProto("plasma_rifle", ProtoId::weapon), 1);
+	inventory.add(findProto("laser_rifle", ProtoId::weapon), 1);
+	inventory.add(findProto("heavy_laser_rifle", ProtoId::weapon), 1);
+	inventory.add(findProto("uzi", ProtoId::weapon), 1);
+	inventory.add(findProto("rocket_launcher", ProtoId::weapon), 1);
+	inventory.add(findProto("ak47", ProtoId::weapon), 1);
+	inventory.add(findProto("beretta", ProtoId::weapon), 1);
+	inventory.add(findProto("gatling_laser", ProtoId::weapon), 1);
+	inventory.add(findProto("m60", ProtoId::weapon), 1);
+	inventory.add(findProto("pulse_rifle", ProtoId::weapon), 1);
+
+	inventory.add(findProto("leather_armour", ProtoId::armour), 1);
+	inventory.add(findProto("power_armour", ProtoId::armour), 1);
+	inventory.add(findProto("metal_armour", ProtoId::armour), 1);
+	inventory.add(findProto("mutant_armour", ProtoId::armour), 1);
+	inventory.add(findProto("ghoul_armour", ProtoId::armour), 1);
+
+	inventory.add(findProto("762mm", ProtoId::ammo), 250);
+	inventory.add(findProto("9mm_ap", ProtoId::ammo), 100);
+	inventory.add(findProto("9mm_ball", ProtoId::ammo), 100);
+	inventory.add(findProto("9mm_jhp", ProtoId::ammo), 100);
+	inventory.add(findProto("rocket_ap", ProtoId::ammo), 100);
+	inventory.add(findProto("fusion_cell", ProtoId::ammo), 300);
+
+	int armour_id = inventory.find(findProto("leather_armour", ProtoId::armour));
+	if(armour_id != -1)
+		inventory.equip(armour_id);
+	int weapon_id = inventory.find(findProto("uzi", ProtoId::weapon));
+	if(weapon_id != -1)
+		inventory.equip(weapon_id);
+	int ammo_id = inventory.find(findProto("9mm_ball", ProtoId::ammo));
+	if(ammo_id != -1)
+		inventory.equip(ammo_id, 30);
+	return inventory;
+}
+
 SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode(world, 0) {
-	if(Str(m_world.mapName()) != "tut1.xml")
+	string map_name = m_world.mapName();
+	bool is_bunker = map_name.starts_with("bunker");
+	bool is_tut = map_name.starts_with("tut");
+
+	if(map_name != "tut1.xml" && !is_bunker)
 		attachAIs();
 
 	ASSERT(!world.isServer() && !world.isClient());
@@ -77,13 +126,27 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		}
 		zones.push_back(spawn_zone);
 	}
+	m_pc_spawn_zones = zones;
 
 	static const char *s_squad_names[6] = {"Rex", "Stitch", "Farsight", "Jax", "Ice", "Fargo"};
 
+	vector<string> spawn_names;
+	if(is_tut) {
+		for(int i = 0; i < (int)zones.size() && i < 6; i++)
+			spawn_names.push_back(s_squad_names[i]);
+	} else {
+		auto &roster = campaignState().squad_roster;
+		if(roster.empty())
+			roster.push_back("Rex");
+		int count = min((int)roster.size(), 6);
+		for(int i = 0; i < count; i++)
+			spawn_names.push_back(roster[i]);
+	}
+
 	GameClient client;
-	client.nick_name = s_squad_names[0];
-	for(int i = 0; i < (int)zones.size(); i++) {
-		Character member(s_squad_names[i], "CORE_prefab2", "male");
+	client.nick_name = spawn_names.empty() ? string("Rex") : spawn_names[0];
+	for(const auto &name : spawn_names) {
+		Character member(name, "CORE_prefab2", "male");
 		client.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 	}
 	m_clients[0] = client;
@@ -92,45 +155,9 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	m_pc = pc(PCIndex(0, 0));
 	DASSERT(m_pc);
 
-	ActorInventory inventory;
-	{
-		inventory.add(findProto("plasma_rifle", ProtoId::weapon), 1);
-		inventory.add(findProto("laser_rifle", ProtoId::weapon), 1);
-		inventory.add(findProto("heavy_laser_rifle", ProtoId::weapon), 1);
-		inventory.add(findProto("uzi", ProtoId::weapon), 1);
-		inventory.add(findProto("rocket_launcher", ProtoId::weapon), 1);
-		inventory.add(findProto("ak47", ProtoId::weapon), 1);
-		inventory.add(findProto("beretta", ProtoId::weapon), 1);
-		inventory.add(findProto("gatling_laser", ProtoId::weapon), 1);
-		inventory.add(findProto("m60", ProtoId::weapon), 1);
-		inventory.add(findProto("pulse_rifle", ProtoId::weapon), 1);
-
-		inventory.add(findProto("leather_armour", ProtoId::armour), 1);
-		inventory.add(findProto("power_armour", ProtoId::armour), 1);
-		inventory.add(findProto("metal_armour", ProtoId::armour), 1);
-		inventory.add(findProto("mutant_armour", ProtoId::armour), 1);
-		inventory.add(findProto("ghoul_armour", ProtoId::armour), 1);
-
-		inventory.add(findProto("762mm", ProtoId::ammo), 250);
-		inventory.add(findProto("9mm_ap", ProtoId::ammo), 100);
-		inventory.add(findProto("9mm_ball", ProtoId::ammo), 100);
-		inventory.add(findProto("9mm_jhp", ProtoId::ammo), 100);
-		inventory.add(findProto("rocket_ap", ProtoId::ammo), 100);
-		inventory.add(findProto("fusion_cell", ProtoId::ammo), 300);
-
-		int armour_id = inventory.find(findProto("leather_armour", ProtoId::armour));
-		if(armour_id != -1)
-			inventory.equip(armour_id);
-		int weapon_id = inventory.find(findProto("uzi", ProtoId::weapon));
-		if(weapon_id != -1)
-			inventory.equip(weapon_id);
-		int ammo_id = inventory.find(findProto("9mm_ball", ProtoId::ammo));
-		if(ammo_id != -1)
-			inventory.equip(ammo_id, 30);
-	}
-
-	for(int i = 0; i < (int)zones.size(); i++)
-		respawnPC(PCIndex(0, i), zones[i], inventory);
+	ActorInventory inventory = defaultSquadInventory();
+	for(int i = 0; i < (int)spawn_names.size(); i++)
+		respawnPC(PCIndex(0, i), m_pc_spawn_zones[i % (int)m_pc_spawn_zones.size()], inventory);
 
 	m_initial_enemies = 0;
 	for(int n = 0; n < m_world.entityCount(); n++) {
@@ -139,6 +166,80 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			m_initial_enemies++;
 	}
 	m_living_enemies = m_initial_enemies;
+}
+
+bool SinglePlayerMode::recruitMember(const string &name, int cost) {
+	auto &state = campaignState();
+	if(pcCount() >= 6 || state.scrip < cost || m_pc_spawn_zones.empty())
+		return false;
+	if(std::find(state.squad_roster.begin(), state.squad_roster.end(), name) !=
+	   state.squad_roster.end())
+		return false;
+
+	auto client_it = m_clients.find(0);
+	if(client_it == m_clients.end())
+		return false;
+
+	state.scrip -= cost;
+	state.squad_roster.push_back(name);
+
+	int new_idx = (int)client_it->second.pcs.size();
+	Character member(name, "CORE_prefab2", "male");
+	client_it->second.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
+
+	EntityRef zone = m_pc_spawn_zones[new_idx % (int)m_pc_spawn_zones.size()];
+	respawnPC(PCIndex(0, new_idx), zone, defaultSquadInventory());
+	m_pc = pc(PCIndex(0, m_active_pc));
+	return true;
+}
+
+bool SinglePlayerMode::dismissMember(const string &name) {
+	auto &state = campaignState();
+	auto it = std::find(state.squad_roster.begin(), state.squad_roster.end(), name);
+	if(it == state.squad_roster.end() || it == state.squad_roster.begin())
+		return false;
+
+	state.squad_roster.erase(it);
+
+	auto client_it = m_clients.find(0);
+	if(client_it != m_clients.end()) {
+		auto &pcs = client_it->second.pcs;
+		for(int i = 1; i < (int)pcs.size(); i++) {
+			if(pcs[i].character().name() == name) {
+				if(pcs[i].entityRef())
+					m_world.removeEntity(pcs[i].entityRef());
+				pcs.erase(pcs.begin() + i);
+				break;
+			}
+		}
+	}
+
+	int count = pcCount();
+	m_active_pc = count > 0 ? clamp(m_active_pc, 0, count - 1) : 0;
+	m_pc = count > 0 ? pc(PCIndex(0, m_active_pc)) : nullptr;
+	return true;
+}
+
+void SinglePlayerMode::healSquad() {
+	auto client_it = m_clients.find(0);
+	if(client_it == m_clients.end())
+		return;
+
+	for(const auto &pc_entry : client_it->second.pcs) {
+		Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+		if(!actor || actor->isDead())
+			continue;
+		int max_hp = int(actor->proto().actor->hit_points);
+		int missing = max_hp - actor->hitPoints();
+		if(missing > 0) {
+			float damage_res =
+				clamp(1.0f - actor->inventory().armour().proto().damage_resistance, 0.01f, 1.0f);
+			float heal_damage = -(float(missing) + 0.5f) / damage_res;
+			actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0), actor->ref());
+			if(actor->currentOrder() == OrderTypeId::get_hit)
+				actor->setOrder(POrder(new IdleOrder()), true);
+		}
+	}
 }
 
 string SinglePlayerMode::consumeNextMap() {
@@ -181,6 +282,7 @@ void SinglePlayerMode::tick(double time_diff) {
 	}
 	m_living_enemies = living;
 
+	bool overlapping_bunker_exit = false;
 	auto client_it = m_clients.find(0);
 	if(client_it != m_clients.end()) {
 		for(const auto &pc_entry : client_it->second.pcs) {
@@ -195,13 +297,21 @@ void SinglePlayerMode::tick(double time_diff) {
 					continue;
 
 				if(trigger->classId() == TriggerClassId::exit_zone) {
-					if(m_pending_next_map.empty() && overlaps(actor_box, trigger->boundingBox())) {
-						string next = !trigger->targetMap().empty() ?
-										  trigger->targetMap() :
-										  nextCampaignMap(m_world.mapName());
-						if(!next.empty()) {
-							printf("Exit zone reached! Advancing to %s\n", next.c_str());
-							m_pending_next_map = std::move(next);
+					if(overlaps(actor_box, trigger->boundingBox())) {
+						if(trigger->tag() == "BunkerExit") {
+							overlapping_bunker_exit = true;
+							if(!m_in_bunker_exit) {
+								m_in_bunker_exit = true;
+								m_pending_speech_tag = "OPEN_WORLD_MAP";
+							}
+						} else if(m_pending_next_map.empty()) {
+							string next = !trigger->targetMap().empty() ?
+											  trigger->targetMap() :
+											  nextCampaignMap(m_world.mapName());
+							if(!next.empty()) {
+								printf("Exit zone reached! Advancing to %s\n", next.c_str());
+								m_pending_next_map = std::move(next);
+							}
 						}
 					}
 				} else if(trigger->classId() == TriggerClassId::speech_zone) {
@@ -214,6 +324,8 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 		}
 	}
+	if(!overlapping_bunker_exit)
+		m_in_bunker_exit = false;
 
 	Str map_name = m_world.mapName();
 	bool is_combat_tut =
@@ -222,6 +334,7 @@ void SinglePlayerMode::tick(double time_diff) {
 		m_mission_complete = true;
 		m_complete_timer = 2.5;
 		m_pending_speech_tag = "SUCCESS";
+		campaignState().completed_missions.insert(string(map_name));
 	}
 
 	if(m_mission_complete && m_pending_next_map.empty()) {

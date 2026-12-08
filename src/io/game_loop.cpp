@@ -65,10 +65,6 @@ GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main)
 GameLoop::~GameLoop() {}
 
 bool GameLoop::onTick(double time_diff) {
-	double multiplier = m_world && !m_world->isClient() && !m_world->isServer() && m_controller ?
-							m_controller->timeMultiplier() :
-							1.0;
-
 	if(m_controller)
 		m_controller->update(time_diff);
 
@@ -94,6 +90,11 @@ bool GameLoop::onTick(double time_diff) {
 			}
 		}
 	}
+
+	double multiplier = m_world && !m_world->isClient() && !m_world->isServer() && m_controller ?
+							m_controller->timeMultiplier() :
+							1.0;
+
 	if(m_server)
 		m_server->beginFrame();
 	if(m_client)

@@ -41,6 +41,7 @@ Actor::Actor(CXmlNode node)
 	m_inventory.setDummyWeapon(Weapon(*m_actor.punch_weapon));
 	m_sound_variation = node.attrib<int>("sound_variation") % m_actor.sounds.size();
 	m_faction_id = node.attrib<int>("faction_id");
+	m_tag = string(node.tryAttrib("tag", ""));
 	m_hit_points = m_actor.hit_points;
 	animate(Action::idle);
 }
@@ -96,12 +97,15 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_faction_id = rhs.m_faction_id;
 	m_sound_variation = rhs.m_sound_variation;
 	m_hit_points = rhs.m_hit_points;
+	m_tag = rhs.m_tag;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
 	auto node = EntityImpl::save(parent);
 	node.addAttrib("faction_id", m_faction_id);
 	node.addAttrib("sound_variation", m_sound_variation);
+	if(!m_tag.empty())
+		node.addAttrib("tag", node.own(m_tag));
 	if(!m_inventory.empty())
 		m_inventory.save(node.addChild("inventory"));
 	return node;

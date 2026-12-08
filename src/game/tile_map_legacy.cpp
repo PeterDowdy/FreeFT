@@ -176,9 +176,19 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		print("Map dimensions: (% - %)\n", box_min, box_max);
 		out.resize((box_max - box_min).xz());
 
+		vector<bool> is_black_tile(names.size(), false);
+		for(int n = 0; n < (int)names.size(); n++) {
+			string lo_name = toLower(names[n]);
+			std::replace(lo_name.begin(), lo_name.end(), '\\', '/');
+			if(lo_name.find("black/") != string::npos)
+				is_black_tile[n] = true;
+		}
+
 		printf("Constructing... from: %d elements\n", (int)instances.size());
 		for(int n = 0; n < (int)instances.size(); n++) {
 			Instance &inst = instances[n];
+			if(is_black_tile[inst.tile_id] && (inst.pos.y - box_min.y) >= 20)
+				continue;
 
 			float3 pos = float3(inst.pos - box_min);
 			TileParams &params = tile_params[inst.tile_id];
@@ -223,6 +233,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 	bool skip_entities =
 		(base_map_name == "mission02" || base_map_name == "mission05" || base_map_name == "mission06");
+	bool is_bunker = (base_map_name.size() >= 6 && base_map_name.compare(0, 6, "bunker") == 0);
 
 	if(!skip_entities && box_min.x != INT_MAX && out.dimensions().x >= 2 && out.dimensions().y >= 2) {
 		auto readI32 = [&](int off) -> i32 {
@@ -267,6 +278,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			float angle;
 			const char *proto_id;
 			int faction_id;
+			string tag;
 			vector<ItemSpec> items;
 		};
 		struct TriggerSpec {
@@ -396,7 +408,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 				bool is_character = (lo_path.find("characters/") != string::npos ||
 									 lo_path.find("critters/") != string::npos ||
-									 lo_path.find("robots/") != string::npos);
+									 lo_path.find("robots/") != string::npos ||
+									 lo_sprite.find("sprites/characters/") != string::npos ||
+									 lo_sprite.find("sprites/critters/") != string::npos ||
+									 lo_sprite.find("sprites/robots/") != string::npos);
 
 				if(lo_path.find("singleplayerspawn") != string::npos) {
 					sp_spawn_positions.push_back(float3(fx, fy, fz));
@@ -412,7 +427,60 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				   lo_path.find("effects/") != string::npos)
 					continue;
 
-				if(lo_path.find("door") != string::npos || lo_sprite.find("door") != string::npos) {
+				if(is_character) {
+					const char *proto_id = "male";
+					if(lo_combined.find("raidermalehuge") != string::npos)
+						proto_id = "raider_huge";
+					else if(lo_combined.find("raiderfemale") != string::npos)
+						proto_id = "raider_female";
+					else if(lo_combined.find("raider") != string::npos)
+						proto_id = "raider_male";
+					else if(lo_combined.find("mutant") != string::npos)
+						proto_id = "mutant";
+					else if(lo_combined.find("ghoul") != string::npos)
+						proto_id = "ghoul";
+					else if(lo_combined.find("robot") != string::npos)
+						proto_id = "robot";
+					else if(lo_combined.find("wolf") != string::npos ||
+							lo_combined.find("scorpion") != string::npos ||
+							lo_combined.find("critter") != string::npos)
+						proto_id = "rad_scorpion";
+					else if(lo_combined.find("bospower") != string::npos ||
+							lo_combined.find("metalmale") != string::npos ||
+							lo_combined.find("sarge") != string::npos)
+						proto_id = "male";
+					else if(lo_combined.find("bosscribe") != string::npos ||
+							lo_combined.find("boselder") != string::npos ||
+							lo_combined.find("tribalfemale") != string::npos ||
+							lo_combined.find("female") != string::npos)
+						proto_id = "female";
+					else if(lo_combined.find("dummy") != string::npos)
+						proto_id = "male";
+
+					int faction_id = 2;
+					if(is_bunker || player_index == 5 || tag_name == "Elder" || lo_tag == "elder" ||
+					   lo_path.find("elder") != string::npos)
+						faction_id = 0;
+
+					ActorSpec spec{float3(fx, fy, fz), angle, proto_id, faction_id, tag_name, {}};
+					if(faction_id != 0) {
+						if(lo_combined.find("dummy") != string::npos) {
+							// Unarmed target dummy
+						} else if(strcmp(proto_id, "rad_scorpion") == 0) {
+							// Uses _scorpion_claws
+						} else if(lo_path.find("sniper") != string::npos) {
+							spec.items.push_back({"weapon", "ak47", 1});
+							spec.items.push_back({"ammo", "762mm", 90});
+						} else if(lo_path.find("moron") != string::npos) {
+							spec.items.push_back({"weapon", "club", 1});
+						} else {
+							spec.items.push_back({"weapon", "beretta", 1});
+							spec.items.push_back({"ammo", "9mm_ball", 60});
+						}
+					}
+					actors.push_back(std::move(spec));
+				} else if(lo_path.find("door") != string::npos ||
+						  lo_sprite.find("door") != string::npos) {
 					const char *proto_id = "bos_interior";
 					if(lo_combined.find("door2") != string::npos ||
 					   lo_combined.find("slide") != string::npos)
@@ -442,52 +510,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						proto_id = "pot";
 
 					containers.push_back(ContainerSpec{float3(fx, fy, fz), angle, proto_id});
-				} else if(is_character) {
-					const char *proto_id = "male";
-					if(lo_combined.find("raidermalehuge") != string::npos)
-						proto_id = "raider_huge";
-					else if(lo_combined.find("raiderfemale") != string::npos)
-						proto_id = "raider_female";
-					else if(lo_combined.find("raider") != string::npos)
-						proto_id = "raider_male";
-					else if(lo_combined.find("mutant") != string::npos)
-						proto_id = "mutant";
-					else if(lo_combined.find("ghoul") != string::npos)
-						proto_id = "ghoul";
-					else if(lo_combined.find("robot") != string::npos)
-						proto_id = "robot";
-					else if(lo_combined.find("wolf") != string::npos ||
-							lo_combined.find("scorpion") != string::npos ||
-							lo_combined.find("critter") != string::npos)
-						proto_id = "rad_scorpion";
-					else if(lo_combined.find("boselder") != string::npos ||
-							lo_combined.find("female") != string::npos)
-						proto_id = "female";
-					else if(lo_combined.find("dummy") != string::npos)
-						proto_id = "male";
-
-					int faction_id = 2;
-					if(player_index == 5 || tag_name == "Elder" || lo_tag == "elder" ||
-					   lo_path.find("elder") != string::npos)
-						faction_id = 0;
-
-					ActorSpec spec{float3(fx, fy, fz), angle, proto_id, faction_id, {}};
-					if(faction_id != 0) {
-						if(lo_combined.find("dummy") != string::npos) {
-							// Unarmed target dummy
-						} else if(strcmp(proto_id, "rad_scorpion") == 0) {
-							// Uses _scorpion_claws
-						} else if(lo_path.find("sniper") != string::npos) {
-							spec.items.push_back({"weapon", "ak47", 1});
-							spec.items.push_back({"ammo", "762mm", 90});
-						} else if(lo_path.find("moron") != string::npos) {
-							spec.items.push_back({"weapon", "club", 1});
-						} else {
-							spec.items.push_back({"weapon", "beretta", 1});
-							spec.items.push_back({"ammo", "9mm_ball", 60});
-						}
-					}
-					actors.push_back(std::move(spec));
 				}
 			}
 		}
@@ -560,6 +582,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			wz_pos = findTag("<world_zone>\0", 13, wz_pos + 13);
 		}
 
+		if(base_map_name == "bunker01") {
+			float ex = std::clamp(70.0f, 0.0f, std::max(0.0f, map_w - 1.0f));
+			float ey = 2.0f;
+			float ez = std::clamp(278.0f, 0.0f, std::max(0.0f, map_h - 1.0f));
+			float bx = std::min(20.0f, map_w - ex);
+			float by = 10.0f;
+			float bz = std::min(20.0f, map_h - ez);
+			triggers.push_back(
+				TriggerSpec{float3(ex, ey, ez), float3(bx, by, bz), "exit_zone", "BunkerExit", ""});
+		}
+
 		int entity_count =
 			(int)(doors.size() + containers.size() + actors.size() + triggers.size());
 		if(entity_count > 0) {
@@ -607,6 +640,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("proto_id", a.proto_id);
 				node.addAttrib("faction_id", a.faction_id);
 				node.addAttrib("sound_variation", 0);
+				if(!a.tag.empty())
+					node.addAttrib("tag", doc.own(a.tag));
 
 				if(!a.items.empty()) {
 					auto inv = node.addChild("inventory");
