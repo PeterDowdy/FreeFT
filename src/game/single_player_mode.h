@@ -4,9 +4,35 @@
 #pragma once
 
 #include "game/game_mode.h"
+#include <deque>
+#include <map>
 #include <set>
 
 namespace game {
+
+enum class CombatMode { real_time, ctb, turn_based };
+
+enum class AimZone { torso, head, eyes, arms, legs };
+
+struct SoldierRPG {
+	static constexpr int skill_count = 15;
+	static const char *skillName(int idx);
+
+	int str = 6, per = 6, end = 6, cha = 5, intel = 6, agi = 7, lck = 5;
+	int level = 1, xp = 0, skill_points = 0;
+	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
+	int radiation = 0;
+	bool crippled_leg = false, crippled_arm = false, sneaking = false, overwatch = false,
+		 in_vehicle = false;
+	float ap = 10.0f, max_ap = 10.0f;
+	vector<string> perks;
+
+	// Persistent gear snapshot
+	int saved_hp = -1;
+	string equipped_weapon, equipped_armour, equipped_ammo;
+	int equipped_ammo_count = 0;
+	vector<Pair<string, int>> saved_items;
+};
 
 struct CampaignState {
 	int scrip = 2500;
@@ -14,11 +40,16 @@ struct CampaignState {
 	string vehicle = "None (On Foot)";
 	bool owns_apc = false;
 	std::set<string> completed_missions;
+	int karma = 0;
+	string rank = "Initiate";
+	std::map<string, SoldierRPG> soldiers;
+	CombatMode combat_mode = CombatMode::real_time;
 };
 
 class SinglePlayerMode : public GameMode {
   public:
 	SinglePlayerMode(World &world, Character character);
+	~SinglePlayerMode() override;
 
 	static CampaignState &campaignState();
 
@@ -42,12 +73,37 @@ class SinglePlayerMode : public GameMode {
 	void healSquad();
 	bool useStimpak(Actor *actor, int *out_healed = nullptr, string *out_item_name = nullptr);
 
+	SoldierRPG &soldierRPG(const string &name);
+	SoldierRPG *activeSoldierRPG();
+	const SoldierRPG *activeSoldierRPG() const;
+	void awardXP(int amount, const char *reason = nullptr);
+	bool spendSkillPoint(const string &name, int skill_index);
+	bool spendAP(float cost);
+	void endTurn();
+	void setCombatMode(CombatMode mode);
+	CombatMode combatMode() const;
+
+	bool toggleSneak();
+	bool toggleOverwatch();
+	bool throwGrenade(const float3 &target_pos);
+	bool disarmNearbyTrap();
+	bool toggleNearbySwitch();
+	bool boardNearbyVehicle();
+	bool useRadAway(Actor *actor);
+	void syncSquadToCampaignState();
+	string consumeToast();
+	int remainingObjectives() const;
+
 	int livingEnemies() const { return m_living_enemies; }
 	int initialEnemies() const { return m_initial_enemies; }
 	bool isMissionComplete() const { return m_mission_complete; }
 
   private:
 	static ActorInventory defaultSquadInventory();
+	static ActorInventory buildInventoryFromSnapshot(const SoldierRPG &rpg);
+	void pushToast(string msg);
+
+	static SinglePlayerMode *s_active_instance;
 
 	PlayableCharacter *m_pc = nullptr;
 	int m_active_pc = 0;
@@ -64,6 +120,9 @@ class SinglePlayerMode : public GameMode {
 	string m_pending_speech_tag;
 	string m_active_notification;
 	bool m_in_bunker_exit = false;
+	bool m_in_radiation_zone = false;
+	double m_rad_accum = 0.0;
+	std::deque<string> m_toasts;
 };
 
 }

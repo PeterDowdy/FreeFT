@@ -7,7 +7,7 @@ namespace game {
 
 Trigger::Trigger(TriggerClassId class_id, const FBox &box)
 	: Entity(Sprite::getDummy()), m_class_id(class_id), m_faction_id(0), m_spawn_delay(0.0f),
-	  m_spawn_limit(0) {
+	  m_spawn_limit(0), m_active(true), m_damage(0) {
 	setBox(box);
 }
 
@@ -19,17 +19,19 @@ Trigger::Trigger(CXmlNode node) : Entity(Sprite::getDummy(), node) {
 	m_spawn_limit = node.attrib<int>("spawn_limit", 0);
 	m_target_map = string(node.tryAttrib("target_map", ""));
 	m_tag = string(node.tryAttrib("tag", ""));
+	m_active = node.attrib<int>("active", 1) != 0;
+	m_damage = node.attrib<int>("damage", 0);
 }
 
 Trigger::Trigger(MemoryStream &sr) : Entity(Sprite::getDummy(), sr) {
 	sr >> m_box_size >> m_class_id >> m_faction_id >> m_spawn_delay >> m_spawn_limit >>
-		m_target_map >> m_tag;
+		m_target_map >> m_tag >> m_active >> m_damage;
 }
 
 void Trigger::save(MemoryStream &sr) const {
 	Entity::save(sr);
 	sr << m_box_size << m_class_id << m_faction_id << m_spawn_delay << m_spawn_limit <<
-		m_target_map << m_tag;
+		m_target_map << m_tag << m_active << m_damage;
 }
 
 XmlNode Trigger::save(XmlNode parent) const {
@@ -46,6 +48,10 @@ XmlNode Trigger::save(XmlNode parent) const {
 		out.addAttrib("target_map", out.own(m_target_map));
 	if(!m_tag.empty())
 		out.addAttrib("tag", out.own(m_tag));
+	if(!m_active)
+		out.addAttrib("active", 0);
+	if(m_damage != 0)
+		out.addAttrib("damage", m_damage);
 	return out;
 }
 

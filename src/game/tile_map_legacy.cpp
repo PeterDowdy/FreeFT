@@ -304,6 +304,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			const char *class_name;
 			string tag;
 			string target_map;
+			int damage = 0;
 		};
 
 		auto mapActorProto = [](const string &lo_path, const string &lo_sprite) -> const char * {
@@ -570,16 +571,31 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					continue;
 				}
 
-				if(lo_path.find("lights/") != string::npos ||
-				   lo_path.find("misc/") != string::npos ||
-				   lo_path.find("effects/") != string::npos)
+				auto addPointTrigger = [&](float3 center, float3 size, const char *class_name,
+										   string trig_tag, int damage = 0) {
+					float sx = std::clamp(center.x - size.x * 0.5f, 0.0f,
+										  std::max(0.0f, map_w - size.x));
+					float sy = std::max(0.0f, center.y);
+					float sz = std::clamp(center.z - size.z * 0.5f, 0.0f,
+										  std::max(0.0f, map_h - size.z));
+					float bx = std::min(size.x, map_w - sx);
+					float by = size.y;
+					float bz = std::min(size.z, map_h - sz);
+					triggers.push_back(TriggerSpec{float3(sx, sy, sz), float3(bx, by, bz),
+												   class_name, std::move(trig_tag), "", damage});
+				};
+
+				if(lo_path.find("lights/") != string::npos)
 					continue;
 
-				if(is_turret) {
+				bool is_misc_or_effect = (lo_path.find("misc/") != string::npos ||
+										  lo_path.find("effects/") != string::npos);
+
+				if(is_turret && !is_misc_or_effect) {
 					const char *proto_id =
 						(lo_combined.find("popup") != string::npos) ? "popup" : "generic";
 					turrets.push_back(TurretSpec{float3(fx, fy, fz), angle, proto_id});
-				} else if(is_character) {
+				} else if(is_character && !is_misc_or_effect) {
 					const char *proto_id = mapActorProto(lo_path, lo_sprite);
 
 					int faction_id = 2;
@@ -605,8 +621,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					if(faction_id != 0)
 						spec.items = mapWeaponProto(lo_path, proto_id);
 					actors.push_back(std::move(spec));
-				} else if(lo_path.find("door") != string::npos ||
-						  lo_sprite.find("door") != string::npos) {
+				} else if(!is_misc_or_effect && (lo_path.find("door") != string::npos ||
+												  lo_sprite.find("door") != string::npos)) {
 					const char *proto_id = "bos_interior";
 					if(lo_combined.find("door2") != string::npos ||
 					   lo_combined.find("slide") != string::npos)
@@ -619,10 +635,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						proto_id = "fence";
 
 					doors.push_back(DoorSpec{float3(fx, fy, fz), angle, proto_id});
-				} else if(lo_combined.find("container") != string::npos ||
-						  lo_combined.find("locker") != string::npos ||
-						  lo_combined.find("safe") != string::npos ||
-						  lo_combined.find("pot") != string::npos) {
+				} else if(!is_misc_or_effect &&
+						  (lo_combined.find("container") != string::npos ||
+						   lo_combined.find("locker") != string::npos ||
+						   lo_combined.find("safe") != string::npos ||
+						   lo_combined.find("pot") != string::npos)) {
 					const char *proto_id = "locker01";
 					if(lo_combined.find("locker02") != string::npos)
 						proto_id = "locker02";
@@ -636,6 +653,67 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						proto_id = "pot";
 
 					containers.push_back(ContainerSpec{float3(fx, fy, fz), angle, proto_id});
+				} else if(lo_path.find("trap") != string::npos ||
+						  lo_path.find("mine") != string::npos) {
+					string trig_tag = !tag_name.empty() ?
+										  tag_name :
+										  (!display_name.empty() ? display_name : string("Trap"));
+					addPointTrigger(float3(fx, fy, fz), float3(8.0f, 6.0f, 8.0f), "trap_zone",
+									std::move(trig_tag), 35);
+				} else if(lo_path.find("radiation") != string::npos ||
+						  lo_path.find("radzone") != string::npos) {
+					addPointTrigger(float3(fx, fy, fz), float3(18.0f, 10.0f, 18.0f),
+									"radiation_zone", "Radiation", 10);
+				} else if(lo_path.find("switch") != string::npos ||
+						  lo_path.find("console") != string::npos ||
+						  lo_path.find("terminal") != string::npos ||
+						  lo_path.find("alarm") != string::npos) {
+					string trig_tag = !tag_name.empty() ?
+										  tag_name :
+										  (!display_name.empty() ? display_name : string("Switch"));
+					addPointTrigger(float3(fx, fy, fz), float3(8.0f, 8.0f, 8.0f), "switch_zone",
+									std::move(trig_tag));
+				} else if(lo_path.find("force") != string::npos ||
+						  lo_path.find("barrier") != string::npos) {
+					string trig_tag =
+						!tag_name.empty() ?
+							tag_name :
+							(!display_name.empty() ? display_name : string("ForceBarrier"));
+					addPointTrigger(float3(fx, fy, fz), float3(10.0f, 10.0f, 10.0f),
+									"force_barrier", std::move(trig_tag));
+				} else if((lo_path.find("vehicles/") != string::npos ||
+						   lo_path.find("hummer") != string::npos ||
+						   lo_path.find("buggy") != string::npos ||
+						   lo_path.find("apc") != string::npos ||
+						   lo_path.find("scouter") != string::npos ||
+						   lo_path.find("tank") != string::npos) &&
+						  lo_path.find("robot") == string::npos) {
+					string veh_tag = "Hummer";
+					if(lo_path.find("nuke") != string::npos)
+						veh_tag = "NukeAPC";
+					else if(lo_path.find("hummer") != string::npos)
+						veh_tag = "Hummer";
+					else if(lo_path.find("buggy") != string::npos)
+						veh_tag = "Buggy";
+					else if(lo_path.find("apc") != string::npos)
+						veh_tag = "APC";
+					else if(lo_path.find("scouter") != string::npos)
+						veh_tag = "Scouter";
+					else if(lo_path.find("tank") != string::npos)
+						veh_tag = "Tank";
+					addPointTrigger(float3(fx, fy, fz), float3(14.0f, 10.0f, 14.0f),
+									"vehicle_zone", std::move(veh_tag));
+				} else if(lo_path.find("generator") != string::npos ||
+						  lo_path.find("powernode") != string::npos ||
+						  lo_path.find("turbine") != string::npos ||
+						  lo_path.find("jammer") != string::npos ||
+						  lo_path.find("bomb") != string::npos) {
+					string trig_tag =
+						!tag_name.empty() ?
+							tag_name :
+							(!display_name.empty() ? display_name : string("Objective"));
+					addPointTrigger(float3(fx, fy, fz), float3(12.0f, 10.0f, 12.0f),
+									"objective_zone", std::move(trig_tag));
 				}
 			}
 		}
@@ -833,6 +911,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("pos", t.pos);
 				node.addAttrib("class", t.class_name);
 				node.addAttrib("box_size", t.box_size);
+				if(t.damage != 0)
+					node.addAttrib("damage", t.damage);
 				if(!t.tag.empty())
 					node.addAttrib("tag", doc.own(t.tag));
 				if(!t.target_map.empty())

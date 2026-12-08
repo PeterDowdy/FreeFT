@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "audio/device.h"
 #include "game/game_mode.h"
 #include "game/visibility.h"
 #include "game/world.h"
@@ -51,6 +52,9 @@ class Controller {
 		recruit,
 		merchant,
 		mechanic,
+		char_sheet,
+		encounter_prompt,
+		ending_choice,
 	};
 
 	void updatePC();
@@ -58,6 +62,7 @@ class Controller {
 	void drawDebugInfo(Canvas2D &) const;
 	void drawCursorIndicator(Canvas2D &) const;
 	void drawSquadBar(Canvas2D &) const;
+	void drawTacticalStatusStrip(Canvas2D &) const;
 	void drawObjectiveHud(Canvas2D &) const;
 	void drawHudNotification(Canvas2D &) const;
 	void drawTacticalPauseBadge(Canvas2D &) const;
@@ -68,6 +73,9 @@ class Controller {
 	void drawMerchantModal(Canvas2D &) const;
 	void drawMechanicModal(Canvas2D &) const;
 	void drawWorldMapModal(Canvas2D &) const;
+	void drawCharSheetModal(Canvas2D &) const;
+	void drawEncounterPromptModal(Canvas2D &) const;
+	void drawEndingChoiceModal(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
@@ -84,6 +92,8 @@ class Controller {
 	void dismissDialogue();
 	void handleSpeechTag(const string &tag);
 	void showHudNotification(string text, float duration = 3.5f);
+	void tryPlayBriefingVoiceover(Str map_name);
+	void stopVoiceover();
 	void quickSaveCampaign();
 	void quickLoadCampaign();
 
@@ -160,12 +170,16 @@ class Controller {
 	int m_world_map_page = 0;
 	string m_modal_status;
 	bool m_travel_active = false;
+	bool m_travel_encounter_checked = false;
 	float m_travel_progress = 0.0f;
 	int m_travel_from_idx = 0;
 	int m_travel_to_idx = 0;
 	string m_travel_target_map;
+	string m_encounter_map;
 	string m_hud_toast;
 	float m_hud_toast_timer = 0.0f;
+	int m_aim_zone = 0; // 0=torso, 1=head, 2=eyes, 3=arms, 4=legs
+	audio::PPlayback m_voiceover;
 };
 
 }

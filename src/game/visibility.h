@@ -60,10 +60,13 @@ class WorldViewer {
 	void setSeeAll(bool see_all) { m_see_all = see_all; }
 	void setHideOccluders(bool hide);
 	bool hideOccluders() const { return m_hide_occluders; }
+	void setRoofCutaway(bool enabled) { m_roof_cutaway = enabled; }
+	bool roofCutaway() const { return m_roof_cutaway; }
 
   protected:
 	bool isMovable(const Entity &entity) const;
 	bool isOccluderVisible(int occluder_id) const;
+	bool isRoofCutawayActive() const;
 	void applyOccluderVisibility();
 
 	vector<VisEntity> m_entities;
@@ -76,6 +79,7 @@ class WorldViewer {
 	bool m_see_all;
 	bool m_hide_occluders;
 	bool m_occluders_dirty;
+	bool m_roof_cutaway = true;
 };
 
 }

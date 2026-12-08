@@ -10,7 +10,8 @@ namespace game {
 
 WorldViewer::WorldViewer(PWorld world, EntityRef spectator)
 	: m_world(world), m_spectator(spectator), m_occluder_config(world->tileMap().occluderMap()),
-	  m_see_all(false), m_hide_occluders(false), m_occluders_dirty(false) {
+	  m_cur_pos(0, 0, 0), m_eye_pos(0, 0, 0), m_see_all(false), m_hide_occluders(false),
+	  m_occluders_dirty(false), m_roof_cutaway(true) {
 	DASSERT(m_world);
 }
 
@@ -36,6 +37,25 @@ bool WorldViewer::isOccluderVisible(int occluder_id) const {
 	if(m_hide_occluders && occluder_id >= 0)
 		return false;
 	return m_occluder_config.isVisible(occluder_id);
+}
+
+bool WorldViewer::isRoofCutawayActive() const {
+	if(!m_roof_cutaway || !m_spectator)
+		return false;
+	if(m_hide_occluders)
+		return true;
+
+	const TileMap &tile_map = m_world->tileMap();
+	float cutaway_y = m_cur_pos.y + 14.0f;
+	FBox overhead_box(float3(m_cur_pos.x - 64.0f, cutaway_y, m_cur_pos.z - 64.0f),
+					  float3(m_cur_pos.x + 64.0f, (float)Grid::max_height, m_cur_pos.z + 64.0f));
+	vector<int> overhead;
+	tile_map.findAll(overhead, overhead_box, -1, Flags::all | Flags::visible);
+	for(int idx : overhead) {
+		if(tile_map[idx].bbox.y() > cutaway_y)
+			return true;
+	}
+	return false;
 }
 
 void WorldViewer::applyOccluderVisibility() {
@@ -214,8 +234,15 @@ void WorldViewer::addToRender(SceneRenderer &renderer) const {
 	const TileMap &tile_map = m_world->tileMap();
 	tile_map.findAll(inds, renderer.targetRect(), Flags::all | Flags::visible);
 
-	for(int n = 0; n < inds.size(); n++)
-		tile_map[inds[n]].ptr->addToRender(renderer, (int3)tile_map[inds[n]].bbox.min());
+	bool apply_cutaway = isRoofCutawayActive();
+	float cutaway_y = m_cur_pos.y + 14.0f;
+
+	for(int n = 0; n < inds.size(); n++) {
+		const auto &desc = tile_map[inds[n]];
+		if(apply_cutaway && desc.bbox.y() > cutaway_y)
+			continue;
+		desc.ptr->addToRender(renderer, (int3)desc.bbox.min());
+	}
 
 	for(int n = 0; n < (int)m_entities.size(); n++) {
 		const VisEntity &vis_entity = m_entities[n];
@@ -247,10 +274,15 @@ Intersection WorldViewer::pixelIntersect(const int2 &screen_pos, const FindFilte
 		tile_map.findAll(inds, IRect(screen_pos, screen_pos + int2(1, 1)),
 						 filter.flags() | Flags::visible);
 
+		bool apply_cutaway = isRoofCutawayActive();
+		float cutaway_y = m_cur_pos.y + 14.0f;
+
 		for(int i = 0; i < (int)inds.size(); i++) {
 			const auto &desc = tile_map[inds[i]];
 
 			FBox bbox = desc.bbox;
+			if(apply_cutaway && bbox.y() > cutaway_y)
+				continue;
 
 			if(out.empty() || drawingOrder(bbox, out_bbox) == 1)
 				if(desc.ptr->testPixel(screen_pos - worldToScreen((int3)bbox.min()))) {

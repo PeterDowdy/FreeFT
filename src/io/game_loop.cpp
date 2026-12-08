@@ -81,6 +81,8 @@ bool GameLoop::onTick(double time_diff) {
 				printf("Error: Cannot switch map without graphics device\n");
 			} else {
 				printf("Hot-switching singleplayer map to '%s'\n", requested_map.c_str());
+				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode()))
+					sp->syncSquadToCampaignState();
 				m_controller.reset();
 				m_world.reset(new World(requested_map, World::Mode::single_player));
 				m_world->assignGameMode<SinglePlayerMode>(

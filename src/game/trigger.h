@@ -7,7 +7,8 @@
 
 namespace game {
 
-DEFINE_ENUM(TriggerClassId, generic, spawn_zone, exit_zone, speech_zone);
+DEFINE_ENUM(TriggerClassId, generic, spawn_zone, exit_zone, speech_zone, trap_zone, radiation_zone,
+			switch_zone, force_barrier, vehicle_zone, objective_zone);
 
 class Trigger : public Entity {
   public:
@@ -48,12 +49,20 @@ class Trigger : public Entity {
 	void setTag(string tag) { m_tag = std::move(tag); }
 	const string &tag() const { return m_tag; }
 
+	bool isActive() const { return m_active; }
+	void setActive(bool active) { m_active = active; }
+
+	int damage() const { return m_damage; }
+	void setDamage(int dmg) { m_damage = dmg; }
+
   private:
 	TriggerClassId m_class_id;
 	int m_faction_id, m_spawn_limit;
 	float m_spawn_delay;
 	float3 m_box_size;
 	string m_target_map, m_tag;
+	bool m_active = true;
+	int m_damage = 0;
 };
 
 }

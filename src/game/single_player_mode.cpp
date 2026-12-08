@@ -4,14 +4,202 @@
 #include "game/single_player_mode.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/door.h"
+#include "game/trigger.h"
 #include "game/world.h"
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 
 namespace game {
+
+SinglePlayerMode *SinglePlayerMode::s_active_instance = nullptr;
+
+const char *SoldierRPG::skillName(int idx) {
+	static const char *s_names[skill_count] = {
+		"Small Guns", "Big Guns", "Energy Weapons", "Melee",    "Throwing",
+		"First Aid",  "Doctor",   "Sneak",          "Lockpick", "Traps",
+		"Science",    "Repair",   "Pilot",          "Barter",   "Outdoorsman",
+	};
+	if(idx < 0 || idx >= skill_count)
+		return "Unknown";
+	return s_names[idx];
+}
+
+static SoldierRPG makeDefaultSoldierRPG(const string &name) {
+	SoldierRPG rpg;
+	if(name == "Rex") {
+		rpg.str = 7;
+		rpg.per = 7;
+		rpg.end = 7;
+		rpg.cha = 6;
+		rpg.intel = 6;
+		rpg.agi = 8;
+		rpg.lck = 5;
+		int sk[SoldierRPG::skill_count] = {70, 35, 45, 45, 40, 40, 25, 45,
+										   35, 40, 30, 35, 35, 35, 45};
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = sk[i];
+	} else if(name == "Stitch") {
+		rpg.str = 5;
+		rpg.per = 6;
+		rpg.end = 6;
+		rpg.cha = 6;
+		rpg.intel = 8;
+		rpg.agi = 7;
+		rpg.lck = 6;
+		int sk[SoldierRPG::skill_count] = {55, 20, 35, 30, 30, 80, 75, 35,
+										   35, 35, 55, 45, 25, 40, 35};
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = sk[i];
+	} else if(name == "Farsight") {
+		rpg.str = 5;
+		rpg.per = 9;
+		rpg.end = 5;
+		rpg.cha = 4;
+		rpg.intel = 7;
+		rpg.agi = 9;
+		rpg.lck = 7;
+		int sk[SoldierRPG::skill_count] = {85, 25, 40, 30, 40, 35, 25, 75,
+										   50, 55, 35, 30, 30, 25, 65};
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = sk[i];
+	} else if(name == "Jax") {
+		rpg.str = 9;
+		rpg.per = 6;
+		rpg.end = 8;
+		rpg.cha = 4;
+		rpg.intel = 5;
+		rpg.agi = 6;
+		rpg.lck = 5;
+		int sk[SoldierRPG::skill_count] = {50, 85, 30, 65, 70, 30, 20, 25,
+										   25, 55, 20, 50, 40, 20, 35};
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = sk[i];
+	} else if(name == "Ice") {
+		rpg.str = 6;
+		rpg.per = 8;
+		rpg.end = 6;
+		rpg.cha = 5;
+		rpg.intel = 8;
+		rpg.agi = 7;
+		rpg.lck = 6;
+		int sk[SoldierRPG::skill_count] = {55, 30, 80, 30, 35, 40, 35, 45,
+										   70, 50, 75, 65, 35, 35, 30};
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = sk[i];
+	} else if(name == "Fargo") {
+		rpg.str = 8;
+		rpg.per = 6;
+		rpg.end = 8;
+		rpg.cha = 5;
+		rpg.intel = 6;
+		rpg.agi = 7;
+		rpg.lck = 5;
+		int sk[SoldierRPG::skill_count] = {60, 60, 30, 65, 45, 35, 25, 30,
+										   40, 45, 35, 80, 85, 30, 45};
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = sk[i];
+	} else if(name == "Rebecca") {
+		rpg.str = 5;
+		rpg.per = 8;
+		rpg.end = 6;
+		rpg.cha = 7;
+		rpg.intel = 7;
+		rpg.agi = 9;
+		rpg.lck = 6;
+		int sk[SoldierRPG::skill_count] = {70, 20, 40, 40, 45, 45, 30, 85,
+										   80, 75, 45, 40, 35, 60, 50};
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = sk[i];
+	}
+	rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
+	rpg.ap = rpg.max_ap;
+	return rpg;
+}
+
+static string combatModeToString(CombatMode mode) {
+	switch(mode) {
+	case CombatMode::real_time:
+		return "real_time";
+	case CombatMode::ctb:
+		return "ctb";
+	case CombatMode::turn_based:
+		return "turn_based";
+	}
+	return "real_time";
+}
+
+static CombatMode combatModeFromString(const string &str) {
+	if(str == "ctb")
+		return CombatMode::ctb;
+	if(str == "turn_based")
+		return CombatMode::turn_based;
+	return CombatMode::real_time;
+}
+
+static string brotherhoodRankForLevel(int level) {
+	if(level >= 13)
+		return "Paladin";
+	if(level >= 10)
+		return "Knight";
+	if(level >= 7)
+		return "Junior Knight";
+	if(level >= 5)
+		return "Senior Initiate";
+	if(level >= 3)
+		return "Apprentice";
+	return "Initiate";
+}
+
+static string itemTypePrefix(ItemType type) {
+	switch(type) {
+	case ItemType::weapon:
+		return "weapon";
+	case ItemType::armour:
+		return "armour";
+	case ItemType::ammo:
+		return "ammo";
+	case ItemType::other:
+		return "other";
+	}
+	return "other";
+}
+
+static bool parseSavedItemKey(const string &key, ProtoId &out_proto, string &out_id) {
+	size_t colon = key.find(':');
+	if(colon == string::npos || colon + 1 >= key.size())
+		return false;
+	string prefix = key.substr(0, colon);
+	out_id = key.substr(colon + 1);
+	if(prefix == "weapon")
+		out_proto = ProtoId::weapon;
+	else if(prefix == "armour")
+		out_proto = ProtoId::armour;
+	else if(prefix == "ammo")
+		out_proto = ProtoId::ammo;
+	else if(prefix == "other")
+		out_proto = ProtoId::other;
+	else
+		return false;
+	return true;
+}
+
+static void adjustActorHP(Actor *actor, int delta_hp) {
+	if(!actor || actor->isDead() || delta_hp == 0)
+		return;
+	float damage_res =
+		clamp(1.0f - actor->inventory().armour().proto().damage_resistance, 0.01f, 1.0f);
+	float raw_damage = delta_hp > 0 ? -(float(delta_hp) + 0.5f) / damage_res :
+									  (float(-delta_hp) + 0.5f) / damage_res;
+	actor->onImpact(DamageType::laser, raw_damage, float3(0, 0, 0), actor->ref());
+	if(actor->currentOrder() == OrderTypeId::get_hit)
+		actor->setOrder(POrder(new IdleOrder()), true);
+}
 
 CampaignState &SinglePlayerMode::campaignState() {
 	static CampaignState s_state;
@@ -110,7 +298,34 @@ static bool extractXmlTag(const string &line, const string &tag, string &out_val
 	return true;
 }
 
+static bool parseIntStrict(const string &val, int &out) {
+	if(val.empty())
+		return false;
+	char *end = nullptr;
+	long v = std::strtol(val.c_str(), &end, 10);
+	if(end && *end == '\0') {
+		out = (int)v;
+		return true;
+	}
+	return false;
+}
+
+static bool parseFloatStrict(const string &val, float &out) {
+	if(val.empty())
+		return false;
+	char *end = nullptr;
+	float v = std::strtof(val.c_str(), &end);
+	if(end && *end == '\0') {
+		out = v;
+		return true;
+	}
+	return false;
+}
+
 bool SinglePlayerMode::saveCampaign(const string &current_map) {
+	if(s_active_instance)
+		s_active_instance->syncSquadToCampaignState();
+
 	namespace fs = std::filesystem;
 	std::error_code ec;
 	fs::path save_path("data/campaign_save.xml");
@@ -126,6 +341,9 @@ bool SinglePlayerMode::saveCampaign(const string &current_map) {
 	file << "<campaign>\n";
 	file << "  <current_map>" << xmlEscape(current_map) << "</current_map>\n";
 	file << "  <scrip>" << state.scrip << "</scrip>\n";
+	file << "  <karma>" << state.karma << "</karma>\n";
+	file << "  <rank>" << xmlEscape(state.rank) << "</rank>\n";
+	file << "  <combat_mode>" << combatModeToString(state.combat_mode) << "</combat_mode>\n";
 	file << "  <vehicle>" << xmlEscape(state.vehicle) << "</vehicle>\n";
 	file << "  <owns_apc>" << (state.owns_apc ? 1 : 0) << "</owns_apc>\n";
 	file << "  <squad_roster>\n";
@@ -136,6 +354,46 @@ bool SinglePlayerMode::saveCampaign(const string &current_map) {
 	for(const auto &mission : state.completed_missions)
 		file << "    <mission>" << xmlEscape(mission) << "</mission>\n";
 	file << "  </completed_missions>\n";
+	file << "  <soldiers>\n";
+	for(const auto &kv : state.soldiers) {
+		const string &sname = kv.first;
+		const SoldierRPG &s = kv.second;
+		file << "    <soldier>\n";
+		file << "      <name>" << xmlEscape(sname) << "</name>\n";
+		file << "      <special>" << s.str << " " << s.per << " " << s.end << " " << s.cha << " "
+			 << s.intel << " " << s.agi << " " << s.lck << "</special>\n";
+		file << "      <level>" << s.level << "</level>\n";
+		file << "      <xp>" << s.xp << "</xp>\n";
+		file << "      <skill_points>" << s.skill_points << "</skill_points>\n";
+		file << "      <skills>";
+		for(int i = 0; i < SoldierRPG::skill_count; i++) {
+			if(i > 0)
+				file << " ";
+			file << s.skills[i];
+		}
+		file << "</skills>\n";
+		file << "      <radiation>" << s.radiation << "</radiation>\n";
+		file << "      <crippled_leg>" << (s.crippled_leg ? 1 : 0) << "</crippled_leg>\n";
+		file << "      <crippled_arm>" << (s.crippled_arm ? 1 : 0) << "</crippled_arm>\n";
+		file << "      <ap>" << s.ap << "</ap>\n";
+		file << "      <max_ap>" << s.max_ap << "</max_ap>\n";
+		file << "      <perks>\n";
+		for(const auto &perk : s.perks)
+			file << "        <perk>" << xmlEscape(perk) << "</perk>\n";
+		file << "      </perks>\n";
+		file << "      <saved_hp>" << s.saved_hp << "</saved_hp>\n";
+		file << "      <equipped_weapon>" << xmlEscape(s.equipped_weapon) << "</equipped_weapon>\n";
+		file << "      <equipped_armour>" << xmlEscape(s.equipped_armour) << "</equipped_armour>\n";
+		file << "      <equipped_ammo>" << xmlEscape(s.equipped_ammo) << "</equipped_ammo>\n";
+		file << "      <equipped_ammo_count>" << s.equipped_ammo_count << "</equipped_ammo_count>\n";
+		file << "      <saved_items>\n";
+		for(const auto &item : s.saved_items)
+			file << "        <saved_item>" << xmlEscape(item.first) << "|" << item.second
+				 << "</saved_item>\n";
+		file << "      </saved_items>\n";
+		file << "    </soldier>\n";
+	}
+	file << "  </soldiers>\n";
 	file << "</campaign>\n";
 	return file.good();
 }
@@ -148,18 +406,95 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 	CampaignState loaded;
 	loaded.squad_roster.clear();
 	loaded.completed_missions.clear();
+	loaded.soldiers.clear();
 	string parsed_map;
+
+	bool in_soldier = false;
+	string cur_soldier_name;
+	SoldierRPG cur_soldier;
 
 	string line;
 	while(std::getline(file, line)) {
+		if(line.find("<soldier>") != string::npos) {
+			in_soldier = true;
+			cur_soldier_name.clear();
+			cur_soldier = SoldierRPG();
+			continue;
+		}
+		if(line.find("</soldier>") != string::npos) {
+			if(in_soldier && !cur_soldier_name.empty())
+				loaded.soldiers[cur_soldier_name] = std::move(cur_soldier);
+			in_soldier = false;
+			continue;
+		}
+
 		string val;
+		if(in_soldier) {
+			if(extractXmlTag(line, "name", val)) {
+				cur_soldier_name = std::move(val);
+			} else if(extractXmlTag(line, "special", val)) {
+				std::istringstream iss(val);
+				iss >> cur_soldier.str >> cur_soldier.per >> cur_soldier.end >> cur_soldier.cha >>
+					cur_soldier.intel >> cur_soldier.agi >> cur_soldier.lck;
+			} else if(extractXmlTag(line, "level", val)) {
+				parseIntStrict(val, cur_soldier.level);
+			} else if(extractXmlTag(line, "xp", val)) {
+				parseIntStrict(val, cur_soldier.xp);
+			} else if(extractXmlTag(line, "skill_points", val)) {
+				parseIntStrict(val, cur_soldier.skill_points);
+			} else if(extractXmlTag(line, "skills", val)) {
+				std::istringstream iss(val);
+				for(int i = 0; i < SoldierRPG::skill_count; i++) {
+					int sk = cur_soldier.skills[i];
+					if(iss >> sk)
+						cur_soldier.skills[i] = sk;
+				}
+			} else if(extractXmlTag(line, "radiation", val)) {
+				parseIntStrict(val, cur_soldier.radiation);
+			} else if(extractXmlTag(line, "crippled_leg", val)) {
+				cur_soldier.crippled_leg = (val == "1" || val == "true");
+			} else if(extractXmlTag(line, "crippled_arm", val)) {
+				cur_soldier.crippled_arm = (val == "1" || val == "true");
+			} else if(extractXmlTag(line, "ap", val)) {
+				parseFloatStrict(val, cur_soldier.ap);
+			} else if(extractXmlTag(line, "max_ap", val)) {
+				parseFloatStrict(val, cur_soldier.max_ap);
+			} else if(extractXmlTag(line, "perk", val)) {
+				if(!val.empty())
+					cur_soldier.perks.push_back(std::move(val));
+			} else if(extractXmlTag(line, "saved_hp", val)) {
+				parseIntStrict(val, cur_soldier.saved_hp);
+			} else if(extractXmlTag(line, "equipped_weapon", val)) {
+				cur_soldier.equipped_weapon = std::move(val);
+			} else if(extractXmlTag(line, "equipped_armour", val)) {
+				cur_soldier.equipped_armour = std::move(val);
+			} else if(extractXmlTag(line, "equipped_ammo", val)) {
+				cur_soldier.equipped_ammo = std::move(val);
+			} else if(extractXmlTag(line, "equipped_ammo_count", val)) {
+				parseIntStrict(val, cur_soldier.equipped_ammo_count);
+			} else if(extractXmlTag(line, "saved_item", val)) {
+				size_t sep = val.rfind('|');
+				if(sep != string::npos && sep > 0 && sep + 1 < val.size()) {
+					string item_key = val.substr(0, sep);
+					int count = 0;
+					if(parseIntStrict(val.substr(sep + 1), count) && count > 0)
+						cur_soldier.saved_items.emplace_back(std::move(item_key), count);
+				}
+			}
+			continue;
+		}
+
 		if(extractXmlTag(line, "current_map", val)) {
 			parsed_map = std::move(val);
 		} else if(extractXmlTag(line, "scrip", val)) {
-			char *end = nullptr;
-			long v = std::strtol(val.c_str(), &end, 10);
-			if(end && *end == '\0')
-				loaded.scrip = (int)v;
+			parseIntStrict(val, loaded.scrip);
+		} else if(extractXmlTag(line, "karma", val)) {
+			parseIntStrict(val, loaded.karma);
+		} else if(extractXmlTag(line, "rank", val)) {
+			if(!val.empty())
+				loaded.rank = std::move(val);
+		} else if(extractXmlTag(line, "combat_mode", val)) {
+			loaded.combat_mode = combatModeFromString(val);
 		} else if(extractXmlTag(line, "vehicle", val)) {
 			loaded.vehicle = std::move(val);
 		} else if(extractXmlTag(line, "owns_apc", val)) {
@@ -179,6 +514,8 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 		loaded.squad_roster.push_back("Rex");
 	if(loaded.vehicle.empty())
 		loaded.vehicle = "None (On Foot)";
+	if(loaded.rank.empty())
+		loaded.rank = "Initiate";
 
 	campaignState() = std::move(loaded);
 	out_map = std::move(parsed_map);
@@ -213,6 +550,8 @@ ActorInventory SinglePlayerMode::defaultSquadInventory() {
 
 	if(auto p = findProto("stimpak", ProtoId::other))
 		inventory.add(p, 2);
+	if(auto p = findProto("rad_away", ProtoId::other))
+		inventory.add(p, 1);
 
 	int armour_id = inventory.find(findProto("leather_armour", ProtoId::armour));
 	if(armour_id != -1)
@@ -226,7 +565,52 @@ ActorInventory SinglePlayerMode::defaultSquadInventory() {
 	return inventory;
 }
 
+ActorInventory SinglePlayerMode::buildInventoryFromSnapshot(const SoldierRPG &rpg) {
+	if(rpg.saved_items.empty() && rpg.equipped_weapon.empty() && rpg.equipped_armour.empty() &&
+	   rpg.equipped_ammo.empty())
+		return defaultSquadInventory();
+
+	ActorInventory inventory;
+	for(const auto &entry : rpg.saved_items) {
+		ProtoId proto_id = ProtoId::other;
+		string item_id;
+		if(!parseSavedItemKey(entry.first, proto_id, item_id) || entry.second <= 0)
+			continue;
+		ProtoIndex pidx = findProto(item_id, proto_id);
+		if(pidx.isValid())
+			inventory.add(Item(pidx), entry.second);
+	}
+
+	if(!rpg.equipped_armour.empty()) {
+		ProtoIndex pidx = findProto(rpg.equipped_armour, ProtoId::armour);
+		if(pidx.isValid()) {
+			int id = inventory.add(Item(pidx), 1);
+			if(id != -1)
+				inventory.equip(id);
+		}
+	}
+	if(!rpg.equipped_weapon.empty()) {
+		ProtoIndex pidx = findProto(rpg.equipped_weapon, ProtoId::weapon);
+		if(pidx.isValid()) {
+			int id = inventory.add(Item(pidx), 1);
+			if(id != -1)
+				inventory.equip(id);
+		}
+	}
+	if(!rpg.equipped_ammo.empty() && rpg.equipped_ammo_count > 0) {
+		ProtoIndex pidx = findProto(rpg.equipped_ammo, ProtoId::ammo);
+		if(pidx.isValid()) {
+			int id = inventory.add(Item(pidx), rpg.equipped_ammo_count);
+			if(id != -1)
+				inventory.equip(id, rpg.equipped_ammo_count);
+		}
+	}
+	return inventory;
+}
+
 SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode(world, 0) {
+	s_active_instance = this;
+
 	string map_name = m_world.mapName();
 	bool is_bunker = map_name.starts_with("bunker");
 	bool is_tut = map_name.starts_with("tut");
@@ -317,9 +701,23 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	m_pc = pc(PCIndex(0, 0));
 	DASSERT(m_pc);
 
-	ActorInventory inventory = defaultSquadInventory();
-	for(int i = 0; i < (int)spawn_names.size(); i++)
-		respawnPC(PCIndex(0, i), m_pc_spawn_zones[i % (int)m_pc_spawn_zones.size()], inventory);
+	for(int i = 0; i < (int)spawn_names.size(); i++) {
+		SoldierRPG &rpg = soldierRPG(spawn_names[i]);
+		rpg.ap = rpg.max_ap;
+		ActorInventory inv =
+			rpg.saved_hp > 0 ? buildInventoryFromSnapshot(rpg) : defaultSquadInventory();
+		respawnPC(PCIndex(0, i), m_pc_spawn_zones[i % (int)m_pc_spawn_zones.size()], inv);
+
+		if(PlayableCharacter *p = pcAt(i)) {
+			if(Actor *actor = m_world.refEntity<Actor>(p->entityRef())) {
+				int max_hp = int(actor->proto().actor->hit_points) + (rpg.level - 1) * 10;
+				int target_hp = rpg.saved_hp > 0 ? clamp(rpg.saved_hp, 1, max_hp) : max_hp;
+				int delta = target_hp - actor->hitPoints();
+				if(delta != 0)
+					adjustActorHP(actor, delta);
+			}
+		}
+	}
 
 	m_initial_enemies = 0;
 	for(int n = 0; n < m_world.entityCount(); n++) {
@@ -328,6 +726,491 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			m_initial_enemies++;
 	}
 	m_living_enemies = m_initial_enemies;
+}
+
+SinglePlayerMode::~SinglePlayerMode() {
+	if(s_active_instance == this)
+		s_active_instance = nullptr;
+}
+
+SoldierRPG &SinglePlayerMode::soldierRPG(const string &name) {
+	auto &soldiers = campaignState().soldiers;
+	auto it = soldiers.find(name);
+	if(it == soldiers.end())
+		it = soldiers.emplace(name, makeDefaultSoldierRPG(name)).first;
+	return it->second;
+}
+
+SoldierRPG *SinglePlayerMode::activeSoldierRPG() {
+	if(!m_pc)
+		return nullptr;
+	return &soldierRPG(m_pc->character().name());
+}
+
+const SoldierRPG *SinglePlayerMode::activeSoldierRPG() const {
+	if(!m_pc)
+		return nullptr;
+	const auto &soldiers = campaignState().soldiers;
+	auto it = soldiers.find(m_pc->character().name());
+	return it != soldiers.end() ? &it->second : nullptr;
+}
+
+void SinglePlayerMode::pushToast(string msg) {
+	if(msg.empty())
+		return;
+	if(m_toasts.size() >= 16)
+		m_toasts.pop_front();
+	m_toasts.push_back(std::move(msg));
+}
+
+string SinglePlayerMode::consumeToast() {
+	if(m_toasts.empty())
+		return "";
+	string out = std::move(m_toasts.front());
+	m_toasts.pop_front();
+	return out;
+}
+
+void SinglePlayerMode::awardXP(int amount, const char *reason) {
+	if(amount <= 0)
+		return;
+
+	static const char *s_perk_pool[] = {
+		"Awareness",  "Toughness", "Bonus Rate of Fire", "Sniper",
+		"Action Boy", "Lifegiver", "Better Criticals",   "Slayer",
+	};
+
+	auto &state = campaignState();
+	vector<Pair<string, Actor *>> recipients;
+	auto client_it = m_clients.find(0);
+	if(client_it != m_clients.end()) {
+		for(const auto &pc_entry : client_it->second.pcs) {
+			Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+			if(actor && !actor->isDead())
+				recipients.emplace_back(pc_entry.character().name(), actor);
+		}
+	}
+	if(recipients.empty()) {
+		for(const auto &name : state.squad_roster)
+			recipients.emplace_back(name, nullptr);
+	}
+
+	int highest_level = 1;
+	bool leveled_any = false;
+	for(const auto &rec : recipients) {
+		SoldierRPG &rpg = soldierRPG(rec.first);
+		rpg.xp += amount;
+
+		while(rpg.xp >= rpg.level * 1000) {
+			rpg.level++;
+			rpg.skill_points += 15;
+			leveled_any = true;
+
+			if(rec.second && !rec.second->isDead())
+				adjustActorHP(rec.second, 10);
+
+			string gained_perk;
+			if(rpg.level % 3 == 0) {
+				for(const char *perk_name : s_perk_pool) {
+					if(std::find(rpg.perks.begin(), rpg.perks.end(), perk_name) ==
+					   rpg.perks.end()) {
+						rpg.perks.push_back(perk_name);
+						gained_perk = perk_name;
+						if(string(perk_name) == "Action Boy") {
+							rpg.max_ap += 2.0f;
+							rpg.ap = min(rpg.max_ap, rpg.ap + 2.0f);
+						}
+						break;
+					}
+				}
+			}
+
+			string toast = rec.first + " reached Level " + std::to_string(rpg.level) +
+						   "! (+15 SP, +10 HP)";
+			if(!gained_perk.empty())
+				toast += " [Perk: " + gained_perk + "]";
+			pushToast(std::move(toast));
+		}
+
+		if(rpg.level > highest_level)
+			highest_level = rpg.level;
+	}
+
+	string new_rank = brotherhoodRankForLevel(highest_level);
+	if(new_rank != state.rank) {
+		state.rank = new_rank;
+		pushToast("Promoted to Brotherhood " + new_rank + "!");
+	}
+
+	if(!leveled_any && reason && reason[0] != '\0')
+		pushToast("+" + std::to_string(amount) + " XP (" + string(reason) + ")");
+}
+
+bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
+	if(skill_index < 0 || skill_index >= SoldierRPG::skill_count)
+		return false;
+	SoldierRPG &rpg = soldierRPG(name);
+	if(rpg.skill_points <= 0 || rpg.skills[skill_index] >= 200)
+		return false;
+	rpg.skill_points -= 1;
+	rpg.skills[skill_index] = min(200, rpg.skills[skill_index] + 5);
+	return true;
+}
+
+bool SinglePlayerMode::spendAP(float cost) {
+	if(campaignState().combat_mode == CombatMode::real_time)
+		return true;
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!rpg)
+		return false;
+	if(rpg->ap < cost) {
+		pushToast("Not enough AP!");
+		return false;
+	}
+	rpg->ap = max(0.0f, rpg->ap - cost);
+	return true;
+}
+
+void SinglePlayerMode::endTurn() {
+	auto client_it = m_clients.find(0);
+	if(client_it != m_clients.end()) {
+		for(const auto &pc_entry : client_it->second.pcs) {
+			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+			rpg.ap = rpg.max_ap;
+		}
+	}
+	if(campaignState().combat_mode == CombatMode::turn_based)
+		pushToast("New Turn — Squad AP refilled");
+}
+
+void SinglePlayerMode::setCombatMode(CombatMode mode) {
+	campaignState().combat_mode = mode;
+	if(mode != CombatMode::real_time) {
+		auto client_it = m_clients.find(0);
+		if(client_it != m_clients.end()) {
+			for(const auto &pc_entry : client_it->second.pcs) {
+				SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+				if(rpg.ap <= 0.0f)
+					rpg.ap = rpg.max_ap;
+				else
+					rpg.ap = min(rpg.ap, rpg.max_ap);
+			}
+		}
+	}
+	if(mode == CombatMode::real_time)
+		pushToast("Combat Mode: Real-Time");
+	else if(mode == CombatMode::ctb)
+		pushToast("Combat Mode: Continuous Turn-Based (CTB)");
+	else
+		pushToast("Combat Mode: Turn-Based");
+}
+
+CombatMode SinglePlayerMode::combatMode() const { return campaignState().combat_mode; }
+
+bool SinglePlayerMode::toggleSneak() {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!actor || actor->isDead() || !rpg)
+		return false;
+
+	rpg->sneaking = !rpg->sneaking;
+	if(actor->canChangeStance())
+		actor->setOrder(POrder(new ChangeStanceOrder(rpg->sneaking ? Stance::crouch : Stance::stand)),
+						true);
+	pushToast(m_pc->character().name() + (rpg->sneaking ? " entered Sneak mode" : " exited Sneak mode"));
+	return rpg->sneaking;
+}
+
+bool SinglePlayerMode::toggleOverwatch() {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!actor || actor->isDead() || !rpg)
+		return false;
+
+	rpg->overwatch = !rpg->overwatch;
+	pushToast(m_pc->character().name() + (rpg->overwatch ? " Overwatch ON" : " Overwatch OFF"));
+	return rpg->overwatch;
+}
+
+bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	if(!actor || actor->isDead())
+		return false;
+
+	if(!spendAP(4.0f))
+		return false;
+
+	constexpr float blast_radius = 22.0f;
+	int hit_count = 0;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *other = m_world.refEntity<Actor>(n);
+		if(!other || other->factionId() <= 0 || other->isDead())
+			continue;
+		float d = min(distance(other->pos(), target_pos),
+					  distance(other->boundingBox().center(), target_pos));
+		if(d <= blast_radius) {
+			float3 dir = other->pos() - target_pos;
+			float len = length(dir);
+			float3 force = len > 0.001f ? (dir / len) * 20.0f : float3(0.0f, 10.0f, 0.0f);
+			other->onImpact(DamageType::explosive, 80.0f, force, actor->ref());
+			hit_count++;
+		}
+	}
+
+	int obj_disabled = 0;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::objective_zone || !trigger->isActive())
+			continue;
+		if(distance(trigger->boundingBox().center(), target_pos) <= blast_radius) {
+			trigger->setActive(false);
+			obj_disabled++;
+		}
+	}
+
+	if(obj_disabled > 0) {
+		awardXP(obj_disabled * 150, "Objective destroyed");
+		pushToast("Objective destroyed!");
+	} else if(hit_count > 0) {
+		pushToast("Frag grenade detonated! (" + std::to_string(hit_count) + " hostiles hit)");
+	} else {
+		pushToast("Frag grenade detonated!");
+	}
+	return true;
+}
+
+bool SinglePlayerMode::disarmNearbyTrap() {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!actor || actor->isDead() || !rpg)
+		return false;
+
+	Trigger *best_trap = nullptr;
+	float best_dist = 24.0f;
+	FBox actor_box = actor->boundingBox();
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::trap_zone || !trigger->isActive())
+			continue;
+		float d = distance(actor_box, trigger->boundingBox());
+		if(d <= best_dist) {
+			best_dist = d;
+			best_trap = trigger;
+		}
+	}
+
+	if(!best_trap) {
+		pushToast("No armed trap nearby");
+		return false;
+	}
+
+	int traps_skill = rpg->skills[9] + rpg->per * 2;
+	if(traps_skill >= 25) {
+		best_trap->setActive(false);
+		awardXP(50, "Trap disarmed");
+		pushToast("Trap disarmed! (+50 XP)");
+		return true;
+	}
+
+	int dmg = best_trap->damage() > 0 ? best_trap->damage() : 35;
+	actor->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f), best_trap->ref());
+	best_trap->setActive(false);
+	pushToast("Failed to disarm trap!");
+	return false;
+}
+
+bool SinglePlayerMode::toggleNearbySwitch() {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	if(!actor || actor->isDead())
+		return false;
+
+	Trigger *best_switch = nullptr;
+	float best_dist = 24.0f;
+	FBox actor_box = actor->boundingBox();
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::switch_zone)
+			continue;
+		float d = distance(actor_box, trigger->boundingBox());
+		if(d <= best_dist) {
+			best_dist = d;
+			best_switch = trigger;
+		}
+	}
+
+	if(!best_switch) {
+		pushToast("No switch or terminal nearby");
+		return false;
+	}
+
+	float3 sw_pos = best_switch->boundingBox().center();
+	Trigger *best_barrier = nullptr;
+	float best_barrier_dist = 1e9f;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::force_barrier)
+			continue;
+		float d = distance(sw_pos, trigger->boundingBox().center());
+		if(!best_switch->tag().empty() && trigger->tag() == best_switch->tag())
+			d *= 0.1f;
+		if(d < best_barrier_dist) {
+			best_barrier_dist = d;
+			best_barrier = trigger;
+		}
+	}
+
+	Door *best_door = nullptr;
+	float best_door_dist = 1e9f;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Door *door = m_world.refEntity<Door>(n);
+		if(!door)
+			continue;
+		float d = distance(sw_pos, door->boundingBox().center());
+		if(d < best_door_dist) {
+			best_door_dist = d;
+			best_door = door;
+		}
+	}
+
+	if(best_barrier && (!best_door || best_barrier_dist <= best_door_dist)) {
+		bool next_active = !best_barrier->isActive();
+		best_barrier->setActive(next_active);
+		pushToast(next_active ? "Force barrier activated" : "Force barrier deactivated!");
+	} else if(best_door) {
+		best_door->interact(actor);
+		pushToast("Switch toggled nearby door!");
+	} else {
+		pushToast("Switch toggled!");
+	}
+
+	if(best_switch->isActive()) {
+		best_switch->setActive(false);
+		awardXP(40, "Switch activated");
+	}
+	return true;
+}
+
+bool SinglePlayerMode::boardNearbyVehicle() {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!actor || actor->isDead() || !rpg)
+		return false;
+
+	if(rpg->in_vehicle) {
+		rpg->in_vehicle = false;
+		campaignState().vehicle = "None (On Foot)";
+		pushToast("Disembarked vehicle");
+		return true;
+	}
+
+	Trigger *best_vehicle = nullptr;
+	float best_dist = 28.0f;
+	FBox actor_box = actor->boundingBox();
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::vehicle_zone)
+			continue;
+		float d = distance(actor_box, trigger->boundingBox());
+		if(d <= best_dist) {
+			best_dist = d;
+			best_vehicle = trigger;
+		}
+	}
+
+	if(!best_vehicle) {
+		pushToast("No vehicle nearby");
+		return false;
+	}
+
+	rpg->in_vehicle = true;
+	string vname = !best_vehicle->tag().empty() ? best_vehicle->tag() : string("Brotherhood Hummer");
+	campaignState().vehicle = vname;
+	pushToast("Boarded " + vname + "!");
+	return true;
+}
+
+bool SinglePlayerMode::useRadAway(Actor *actor) {
+	if(!actor || actor->isDead())
+		return false;
+
+	string soldier_name;
+	PCIndex pc_idx = findPC(actor->ref());
+	if(PlayableCharacter *p = pc(pc_idx))
+		soldier_name = p->character().name();
+	else if(m_pc)
+		soldier_name = m_pc->character().name();
+	if(soldier_name.empty())
+		return false;
+
+	SoldierRPG &rpg = soldierRPG(soldier_name);
+	if(rpg.radiation <= 0)
+		return false;
+
+	ProtoIndex pidx = findProto("rad_away", ProtoId::other);
+	if(!pidx.isValid())
+		return false;
+
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	int entry_id = inv.find(Item(pidx));
+	if(entry_id == -1)
+		return false;
+
+	inv.remove(entry_id, 1);
+	rpg.radiation = max(0, rpg.radiation - 50);
+	pushToast("Used RadAway (-50 RAD)");
+	return true;
+}
+
+void SinglePlayerMode::syncSquadToCampaignState() {
+	auto client_it = m_clients.find(0);
+	if(client_it == m_clients.end())
+		return;
+
+	for(const auto &pc_entry : client_it->second.pcs) {
+		const Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+		if(!actor || actor->isDead())
+			continue;
+
+		SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+		rpg.saved_hp = max(1, actor->hitPoints());
+
+		const ActorInventory &inv = actor->inventory();
+		rpg.equipped_weapon = inv.weapon().isDummy() ? string() : inv.weapon().id();
+		rpg.equipped_armour = inv.armour().isDummy() ? string() : inv.armour().id();
+		rpg.equipped_ammo = inv.ammo().item.isDummy() ? string() : inv.ammo().item.id();
+		rpg.equipped_ammo_count = inv.ammo().item.isDummy() ? 0 : inv.ammo().count;
+
+		rpg.saved_items.clear();
+		for(int i = 0; i < inv.size(); i++) {
+			const auto &entry = inv[i];
+			if(entry.item.isDummy() || entry.count <= 0)
+				continue;
+			string key = itemTypePrefix(entry.item.type()) + ":" + entry.item.id();
+			rpg.saved_items.emplace_back(std::move(key), entry.count);
+		}
+	}
+}
+
+int SinglePlayerMode::remainingObjectives() const {
+	int count = 0;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(trigger && trigger->classId() == TriggerClassId::objective_zone && trigger->isActive())
+			count++;
+	}
+	return count;
 }
 
 bool SinglePlayerMode::recruitMember(const string &name, int cost) {
@@ -349,8 +1232,13 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost) {
 	Character member(name, "CORE_prefab2", "male");
 	client_it->second.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 
+	SoldierRPG &rpg = soldierRPG(name);
+	rpg.ap = rpg.max_ap;
+	ActorInventory inv =
+		rpg.saved_hp > 0 ? buildInventoryFromSnapshot(rpg) : defaultSquadInventory();
+
 	EntityRef zone = m_pc_spawn_zones[new_idx % (int)m_pc_spawn_zones.size()];
-	respawnPC(PCIndex(0, new_idx), zone, defaultSquadInventory());
+	respawnPC(PCIndex(0, new_idx), zone, inv);
 	m_pc = pc(PCIndex(0, m_active_pc));
 	return true;
 }
@@ -361,6 +1249,7 @@ bool SinglePlayerMode::dismissMember(const string &name) {
 	if(it == state.squad_roster.end() || it == state.squad_roster.begin())
 		return false;
 
+	syncSquadToCampaignState();
 	state.squad_roster.erase(it);
 
 	auto client_it = m_clients.find(0);
@@ -391,16 +1280,15 @@ void SinglePlayerMode::healSquad() {
 		Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
 		if(!actor || actor->isDead())
 			continue;
-		int max_hp = int(actor->proto().actor->hit_points);
+		SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+		rpg.radiation = 0;
+		rpg.crippled_leg = false;
+		rpg.crippled_arm = false;
+
+		int max_hp = int(actor->proto().actor->hit_points) + (rpg.level - 1) * 10;
 		int missing = max_hp - actor->hitPoints();
-		if(missing > 0) {
-			float damage_res =
-				clamp(1.0f - actor->inventory().armour().proto().damage_resistance, 0.01f, 1.0f);
-			float heal_damage = -(float(missing) + 0.5f) / damage_res;
-			actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0), actor->ref());
-			if(actor->currentOrder() == OrderTypeId::get_hit)
-				actor->setOrder(POrder(new IdleOrder()), true);
-		}
+		if(missing > 0)
+			adjustActorHP(actor, missing);
 	}
 }
 
@@ -408,7 +1296,12 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	if(!actor || actor->isDead())
 		return false;
 
-	int max_hp = int(actor->proto().actor->hit_points);
+	int level_bonus = 0;
+	PCIndex pc_idx = findPC(actor->ref());
+	if(PlayableCharacter *p = pc(pc_idx))
+		level_bonus = (soldierRPG(p->character().name()).level - 1) * 10;
+
+	int max_hp = int(actor->proto().actor->hit_points) + level_bonus;
 	int missing = max_hp - actor->hitPoints();
 	if(missing <= 0)
 		return false;
@@ -435,12 +1328,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 
 		inv.remove(entry_id, 1);
 		int heal_amount = min(missing, med.heal_hp);
-		float damage_res =
-			clamp(1.0f - actor->inventory().armour().proto().damage_resistance, 0.01f, 1.0f);
-		float heal_damage = -(float(heal_amount) + 0.5f) / damage_res;
-		actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0), actor->ref());
-		if(actor->currentOrder() == OrderTypeId::get_hit)
-			actor->setOrder(POrder(new IdleOrder()), true);
+		adjustActorHP(actor, heal_amount);
 
 		if(out_healed)
 			*out_healed = heal_amount;
@@ -489,19 +1377,55 @@ void SinglePlayerMode::tick(double time_diff) {
 		if(actor && actor->factionId() > 0 && !actor->isDead())
 			living++;
 	}
+	if(living < m_living_enemies) {
+		int killed = m_living_enemies - living;
+		awardXP(killed * 75, "Enemy eliminated");
+	}
 	m_living_enemies = living;
 
 	bool overlapping_bunker_exit = false;
+	bool overlapping_radiation = false;
 	auto client_it = m_clients.find(0);
 	if(client_it != m_clients.end()) {
 		for(const auto &pc_entry : client_it->second.pcs) {
-			const Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+			Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
 			if(!actor || actor->isDead())
 				continue;
 
+			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+
+			// Regenerate AP in CTB mode
+			if(campaignState().combat_mode == CombatMode::ctb)
+				rpg.ap = min(rpg.max_ap, rpg.ap + float(time_diff) * (1.2f + float(rpg.agi) * 0.15f));
+
+			// Overwatch auto-fire when idle
+			if(rpg.overwatch && actor->currentOrder() == OrderTypeId::idle) {
+				bool can_fire =
+					campaignState().combat_mode == CombatMode::real_time || rpg.ap >= 3.0f;
+				if(can_fire) {
+					Actor *closest_hostile = nullptr;
+					float closest_dist = 65.0f;
+					for(int n = 0; n < m_world.entityCount(); n++) {
+						Actor *other = m_world.refEntity<Actor>(n);
+						if(!other || other->factionId() <= 0 || other->isDead())
+							continue;
+						float d = distance(actor->pos(), other->pos());
+						if(d <= closest_dist) {
+							closest_dist = d;
+							closest_hostile = other;
+						}
+					}
+					if(closest_hostile) {
+						actor->setOrder(POrder(new AttackOrder(none, closest_hostile->ref())), true);
+						if(campaignState().combat_mode != CombatMode::real_time)
+							rpg.ap = max(0.0f, rpg.ap - 3.0f);
+					}
+				}
+			}
+
 			FBox actor_box = actor->boundingBox();
 			for(int n = 0; n < m_world.entityCount(); n++) {
-				const Trigger *trigger = m_world.refEntity<Trigger>(n);
+				Trigger *trigger = m_world.refEntity<Trigger>(n);
 				if(!trigger)
 					continue;
 
@@ -525,6 +1449,7 @@ void SinglePlayerMode::tick(double time_diff) {
 									campaignState().completed_missions.insert(cur_map);
 									campaignState().scrip += 500;
 								}
+								syncSquadToCampaignState();
 								if(!m_victory_triggered) {
 									m_victory_triggered = true;
 									m_pending_speech_tag = "CAMPAIGN_VICTORY";
@@ -537,6 +1462,7 @@ void SinglePlayerMode::tick(double time_diff) {
 									campaignState().completed_missions.insert(cur_map);
 									campaignState().scrip += 500;
 								}
+								syncSquadToCampaignState();
 								printf("Exit zone reached! Advancing to %s\n", next.c_str());
 								m_pending_next_map = std::move(next);
 							}
@@ -548,12 +1474,39 @@ void SinglePlayerMode::tick(double time_diff) {
 						m_last_speech_zone = trigger->tag();
 						m_pending_speech_tag = trigger->tag();
 					}
+				} else if(trigger->classId() == TriggerClassId::trap_zone && trigger->isActive()) {
+					if(!rpg.sneaking && overlaps(actor_box, trigger->boundingBox())) {
+						int dmg = trigger->damage() > 0 ? trigger->damage() : 35;
+						actor->onImpact(DamageType::explosive, float(dmg),
+										float3(0.0f, 8.0f, 0.0f), trigger->ref());
+						trigger->setActive(false);
+						pushToast("Triggered mine/trap!");
+					}
+				} else if(trigger->classId() == TriggerClassId::radiation_zone &&
+						  trigger->isActive()) {
+					if(overlaps(actor_box, trigger->boundingBox())) {
+						overlapping_radiation = true;
+						if(!m_in_radiation_zone) {
+							m_in_radiation_zone = true;
+							pushToast("Entering radiation zone!");
+						}
+						m_rad_accum += time_diff;
+						if(m_rad_accum >= 0.5) {
+							int ticks = int(m_rad_accum / 0.5);
+							m_rad_accum -= double(ticks) * 0.5;
+							rpg.radiation = min(1000, rpg.radiation + ticks);
+						}
+					}
 				}
 			}
 		}
 	}
 	if(!overlapping_bunker_exit)
 		m_in_bunker_exit = false;
+	if(!overlapping_radiation) {
+		m_in_radiation_zone = false;
+		m_rad_accum = 0.0;
+	}
 
 	Str map_name = m_world.mapName();
 	string map_str(map_name);
@@ -572,6 +1525,8 @@ void SinglePlayerMode::tick(double time_diff) {
 		   campaignState().completed_missions.end()) {
 			campaignState().completed_missions.insert(map_str);
 			campaignState().scrip += 500;
+			campaignState().karma += 10;
+			awardXP(250, "Mission complete");
 		}
 		if(map_str.starts_with("mission26")) {
 			m_victory_triggered = true;
@@ -586,6 +1541,7 @@ void SinglePlayerMode::tick(double time_diff) {
 		if(m_complete_timer <= 0.0) {
 			string next = nextCampaignMap(map_name);
 			if(!next.empty()) {
+				syncSquadToCampaignState();
 				printf("Mission complete! Advancing to %s\n", next.c_str());
 				m_pending_next_map = std::move(next);
 			}
