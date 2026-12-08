@@ -100,6 +100,9 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 		if(!m_pc_controller)
 			return false;
 
+		if(m_hud_char_icon.get() == source) {
+			handleEvent(HudEvent::center_camera);
+		}
 		if(isOneOf(source, m_hud_stances) && m_pc_controller->canChangeStance()) {
 			m_pc_controller->setStance((Stance)event.value);
 		}

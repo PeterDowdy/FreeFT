@@ -54,27 +54,42 @@ bool HudEditBox::onInput(const InputEvent &event) {
 			setInputFocus(false);
 			handleEvent(this, HudEvent::text_modified, m_id);
 			handled = true;
-		} else if(isEnabled()) {
+		} else {
 			if(event.type() == InputEventType::key_char) {
 				int key = event.keyChar();
 				if(isValidChar(key) && (int)m_text.size() < m_max_size)
 					m_text.insert(m_cursor_pos++, 1,
 								  m_mode == mode_locase_nick ? tolower(key) : key);
-			} else if(event.keyDown(InputKey::end))
+				handled = true;
+			} else if(event.keyDown(InputKey::end)) {
 				m_cursor_pos = (int)m_text.size();
-			else if(event.keyDown(InputKey::home))
+				handled = true;
+			} else if(event.keyDown(InputKey::home)) {
 				m_cursor_pos = 0;
-			else if(event.keyDownAuto(InputKey::right) && m_cursor_pos < (int)m_text.size())
-				m_cursor_pos++;
-			else if(event.keyDownAuto(InputKey::left) && m_cursor_pos > 0)
-				m_cursor_pos--;
-			else if(event.keyDownAuto(InputKey::del) && (int)m_text.size() > m_cursor_pos)
-				m_text.erase(m_cursor_pos, 1);
-			else if(event.keyDownAuto(InputKey::backspace) && m_cursor_pos > 0 && !m_text.empty())
-				m_text.erase(--m_cursor_pos, 1);
+				handled = true;
+			} else if(event.keyDownAuto(InputKey::right)) {
+				if(m_cursor_pos < (int)m_text.size())
+					m_cursor_pos++;
+				handled = true;
+			} else if(event.keyDownAuto(InputKey::left)) {
+				if(m_cursor_pos > 0)
+					m_cursor_pos--;
+				handled = true;
+			} else if(event.keyDownAuto(InputKey::del)) {
+				if((int)m_text.size() > m_cursor_pos)
+					m_text.erase(m_cursor_pos, 1);
+				handled = true;
+			} else if(event.keyDownAuto(InputKey::backspace)) {
+				if(m_cursor_pos > 0 && !m_text.empty())
+					m_text.erase(--m_cursor_pos, 1);
+				handled = true;
+			} else if(event.isKeyEvent()) {
+				handled = true;
+			}
 		}
 		if(event.mouseButtonPressed(InputButton::left) && isMouseOver(event)) {
 			setCursorPos(float2(event.mousePos() - (int2)rect().min()));
+			handled = true;
 		}
 	}
 
@@ -82,7 +97,9 @@ bool HudEditBox::onInput(const InputEvent &event) {
 }
 
 bool HudEditBox::isValidChar(int key) {
-	if(m_mode == mode_normal || m_mode == mode_console)
+	if(m_mode == mode_console)
+		return key >= 32 && key < 128 && key != '`';
+	else if(m_mode == mode_normal)
 		return key >= 32 && key < 128;
 	else if(m_mode == mode_nick || m_mode == mode_locase_nick)
 		return (key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z') ||

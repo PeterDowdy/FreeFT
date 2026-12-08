@@ -137,6 +137,21 @@ Ex<int> exMain(int argc, char **argv) {
 		main_loop.reset(new io::MainMenuLoop(*gfx_device));
 	}
 
+	if(console_mode && !gfx_device) {
+		double last_time = getTime() - 1.0 / 60.0;
+		while(true) {
+			double time = getTime();
+			double time_diff = time - last_time;
+			last_time = time;
+			if(s_is_closing)
+				main_loop->exit();
+			if(!main_loop->tick(time_diff))
+				break;
+			sleep(0.01);
+		}
+		return 0;
+	}
+
 	GameApp app(*gfx_device, std::move(main_loop));
 	gfx_device->window_ref->runMainLoop(&GameApp::mainLoop, &app);
 

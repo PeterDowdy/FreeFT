@@ -77,11 +77,20 @@ bool Hud::onEvent(const HudEvent &event) {
 		if(m_selected_layer != layer_none)
 			setVisible(true, true);
 		return true;
+	} else if(event.type == HudEvent::center_camera) {
+		m_center_camera_requested = true;
+		return true;
 	} else if(event.type == HudEvent::exit) {
 		m_exit_value = 1 + event.value;
 	}
 
 	return false;
+}
+
+bool Hud::consumeCenterCameraRequest() {
+	bool requested = m_center_camera_requested;
+	m_center_camera_requested = false;
+	return requested;
 }
 
 void Hud::showLayer(int layer_id) { handleEvent(HudEvent::layer_changed, layer_id); }

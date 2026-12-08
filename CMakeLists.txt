@@ -385,8 +385,13 @@ set(LIBS_convert freeft_io freeft_game freeft_gfx freeft_sys freeft_base
      zip ${CRYPTO_LIBS} libfwk)
 freeft_add_executable(convert convert.cpp)
 
+set(LIBS_freeft_tests freeft_game freeft_net freeft_gfx freeft_audio freeft_sys freeft_base libfwk
+    ${OPENAL_LIB} mpg123 vorbisfile vorbis ogg)
+freeft_add_executable(freeft_tests tests.cpp)
+
 if(WIN32)
 	target_link_libraries(freeft PRIVATE shlwapi ws2_32)
+	target_link_libraries(freeft_tests PRIVATE shlwapi ws2_32)
 endif()
 
 #ifdef FWK_PLATFORM_WINDOWS

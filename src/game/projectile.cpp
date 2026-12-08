@@ -55,7 +55,16 @@ void Projectile::nextFrame() {
 
 void Projectile::addToRender(SceneRenderer &out, Color color) const {
 	FColor fcolor(color);
-	float alpha = m_speed == 0.0f ? 1.0f : clamp((m_distance - 10.0f) * 0.05f, 0.0f, 1.0f);
+	float alpha = 1.0f;
+	if(m_speed != 0.0f) {
+		float fade_in = clamp((m_distance - 10.0f) * 0.05f, 0.0f, 1.0f);
+		float fade_out = 1.0f;
+		if(m_proto.max_range > 0.0f) {
+			float fade_dist = max(10.0f, m_proto.max_range * 0.15f);
+			fade_out = clamp((m_proto.max_range - m_distance) / fade_dist, 0.0f, 1.0f);
+		}
+		alpha = min(fade_in, fade_out);
+	}
 	fcolor.a *= alpha;
 	Entity::addToRender(out, Color(fcolor));
 }
@@ -78,9 +87,10 @@ void Projectile::think() {
 	m_distance += length(new_pos - pos());
 	setPos(new_pos);
 
-	//TODO: also remove when is out of map
-	if(m_distance > m_proto.max_range)
+	if(m_distance > m_proto.max_range || !world()->tileMap().isInside(new_pos)) {
 		remove();
+		return;
+	}
 
 	if(isect.distance() < ray_pos) {
 		makeImpact(new_pos, isect);

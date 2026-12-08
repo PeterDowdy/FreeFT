@@ -40,7 +40,15 @@ void EntityMap::updateOccluderId(int object_id) {
 	DASSERT(object.ptr);
 
 	FBox bbox = object.ptr->boundingBox();
-	bbox = {bbox.x(), 0.0f, bbox.z(), bbox.ex(), max(0.0f, bbox.y()), bbox.ez()};
+	if(bbox.empty()) {
+		object.occluder_id = -1;
+		return;
+	}
+	float min_x = min(bbox.x(), bbox.ex());
+	float max_x = max(bbox.x(), bbox.ex());
+	float min_z = min(bbox.z(), bbox.ez());
+	float max_z = max(bbox.z(), bbox.ez());
+	bbox = {min_x, 0.0f, min_z, max_x, max(0.0f, bbox.y()), max_z};
 
 	vector<int> temp;
 	temp.reserve(128);
@@ -79,8 +87,9 @@ int EntityMap::add(Dynamic<Entity> &&ptr, int index) {
 
 void EntityMap::remove(int index) {
 	DASSERT(index >= 0 && index < size());
+	Entity *ptr = (*this)[index].ptr;
 	Grid::remove(index);
-	delete(*this)[index].ptr;
+	delete ptr;
 }
 
 void EntityMap::update(int index) {

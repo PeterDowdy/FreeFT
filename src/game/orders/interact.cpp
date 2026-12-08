@@ -27,7 +27,7 @@ bool Actor::handleOrder(InteractOrder &order, EntityEvent event, const EntityEve
 	if(event == EntityEvent::init_order) {
 		Entity *target = refEntity(order.m_target);
 		if(!target)
-			return false;
+			return failOrder();
 
 		if(!order.m_mode) {
 			if(target->typeId() == EntityId::item)
@@ -35,15 +35,20 @@ bool Actor::handleOrder(InteractOrder &order, EntityEvent event, const EntityEve
 			else
 				order.m_mode = InteractionMode::normal;
 		}
+		if(order.m_mode == InteractionMode::pickup && target->typeId() != EntityId::item)
+			return failOrder();
 
-		IBox my_box(boundingBox());
+		IBox my_box = encloseIntegral(boundingBox());
 		IBox other_box = encloseIntegral(target->boundingBox());
 
 		if(areAdjacent(*this, *target)) {
 			Action::Type action = order.m_mode == InteractionMode::pickup ? Action::pickup :
 								  other_box.ey() < my_box.ey() * 2 / 3	  ? Action::magic_low :
 																			Action::magic;
-			animate(action);
+			if(!animate(action)) {
+				if(action != Action::magic_low || !animate(Action::magic))
+					return failOrder();
+			}
 			lookAt((float3)other_box.center());
 		} else {
 			if(order.m_is_followup) {
@@ -51,13 +56,14 @@ bool Actor::handleOrder(InteractOrder &order, EntityEvent event, const EntityEve
 				return failOrder();
 			} else {
 				int3 target_pos;
-				if(world()->findClosestPos(target_pos, (int3)pos(), other_box, ref())) {
+				if(world() && world()->findClosestPos(target_pos, (int3)pos(), other_box, ref())) {
 					order.m_is_followup = true;
 					POrder move_order(new MoveOrder(target_pos, true));
 					move_order->setFollowup(POrder(order.clone()));
 					setOrder(std::move(move_order));
+					return false;
 				}
-				return false;
+				return failOrder();
 			}
 		}
 	}
@@ -69,7 +75,8 @@ bool Actor::handleOrder(InteractOrder &order, EntityEvent event, const EntityEve
 			//TODO: what will happen if two actors will pickup at the same time?
 
 			target->remove();
-			m_inventory.add(item, count);
+			if(count > 0 && !item.isDummy())
+				m_inventory.add(item, count);
 		}
 	}
 	if(event == EntityEvent::anim_finished) {

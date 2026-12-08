@@ -202,15 +202,17 @@ bool Turret::animate(TurretAction action) {
 	m_action = action;
 	playSequence(seq_id);
 	return true;
-
-	return true;
 }
 
 void Turret::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness) {
 	if(isClient())
 		return;
 
-	Ray3F best_ray = *computeBestShootingRay(target_box, weapon).asRay();
+	auto seg = computeBestShootingRay(target_box, weapon);
+	auto ray_opt = seg.asRay();
+	if(!ray_opt)
+		return;
+	Ray3F best_ray = *ray_opt;
 
 	if(randomness > 0.0f) {
 		float3 dir = normalize(perturbVector(best_ray.dir(), random(), random(), randomness));

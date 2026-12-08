@@ -1,6 +1,8 @@
 /build
 /dependencies
 /editor
+/freeft
+/freeft_tests
 /game
 /client
 /server
@@ -21,6 +23,7 @@
 /data/music
 /data/maps/*.xml
 /data/maps/*/*.xml
+/data/maps/core
 /data/gui
 /media
 /.vscode

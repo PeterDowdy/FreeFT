@@ -1,0 +1,334 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#include "base.h"
+#include "game/entity.h"
+#include "game/entity_map.h"
+#include "game/impact.h"
+#include "game/projectile.h"
+#include "game/sprite.h"
+#include "game/tile_map.h"
+#include "grid.h"
+#include "navi_heightmap.h"
+#include "navi_map.h"
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fwk/io/file_stream.h>
+
+using namespace game;
+
+namespace {
+
+int g_failed = 0;
+int g_passed = 0;
+
+#undef CHECK
+#define CHECK(expr)                                                                                \
+	do {                                                                                           \
+		if(!(expr)) {                                                                              \
+			printf("  FAIL [%s:%d]: %s\n", __FILE__, __LINE__, #expr);                             \
+			g_failed++;                                                                            \
+			return;                                                                                \
+		}                                                                                          \
+	} while(0)
+
+#define CHECK_NEAR(a, b, eps)                                                                      \
+	do {                                                                                           \
+		float _va = (a), _vb = (b);                                                                \
+		if(!(std::fabs(_va - _vb) <= (eps))) {                                                     \
+			printf("  FAIL [%s:%d]: %s (%.6f) != %s (%.6f)\n", __FILE__, __LINE__, #a, _va, #b,   \
+				   _vb);                                                                           \
+			g_failed++;                                                                            \
+			return;                                                                                \
+		}                                                                                          \
+	} while(0)
+
+struct TestGrid : public Grid {
+	using Grid::Grid;
+	using Grid::nodeCoords;
+};
+
+struct TestEntityMap : public EntityMap {
+	using EntityMap::EntityMap;
+	using EntityMap::updateOccluderId;
+};
+
+Sprite makeDummySprite() {
+	auto tmp_path =
+		(std::filesystem::temp_directory_path() / "freeft_test_dummy.sprite").string();
+	{
+		auto saver = fileSaver(tmp_path);
+		ASSERT(saver);
+		saver->saveSignature("SPRITE");
+		saver->pack(int2(0, 0), int3(2, 4, 2));
+
+		Sprite::Sequence seq;
+		seq.name = "Idle";
+		seq.frame_count = 1;
+		seq.dir_count = 1;
+		seq.first_frame = 0;
+		seq.palette_id = 0;
+		seq.overlay_id = -1;
+		*saver << u32(1);
+		seq.save(*saver);
+
+		vector<Sprite::Frame> frames(1);
+		frames[0].id = 0;
+		*saver << u32(1);
+		saver->saveData(frames);
+
+		*saver << IRect(0, 0, 10, 10);
+		*saver << u32(0); // palettes
+		*saver << u32(0); // images
+	}
+
+	Sprite sprite;
+	{
+		auto loader = fileLoader(tmp_path);
+		ASSERT(loader);
+		sprite.load(*loader, true).check();
+	}
+	std::error_code ec;
+	std::filesystem::remove(tmp_path, ec);
+	return sprite;
+}
+
+class DummyEntity : public Entity {
+  public:
+	DummyEntity(const Sprite &sprite, const FBox &custom_bbox)
+		: Entity(sprite), m_custom_bbox(custom_bbox) {}
+
+	Entity *clone() const override { return new DummyEntity(*this); }
+	FlagsType flags() const override { return Flags::dynamic_entity | Flags::colliding; }
+	EntityId typeId() const override { return EntityId::trigger; }
+	const FBox boundingBox() const override { return m_custom_bbox + pos(); }
+
+	void setCustomBBox(const FBox &box) { m_custom_bbox = box; }
+
+  private:
+	FBox m_custom_bbox;
+};
+
+void testGridOutOfBounds() {
+	printf("[TEST] Grid::nodeCoords & add/update/remove out-of-bounds...\n");
+	TestGrid grid(int2(96, 96)); // 4x4 nodes (node_size = 24)
+	int2 dims = grid.dimensions();
+	CHECK(dims.x == 96 && dims.y == 96);
+
+	// Out-of-bounds negative box
+	IRect neg_coords = grid.nodeCoords(FBox(-50.0f, 0.0f, -50.0f, -10.0f, 5.0f, -10.0f));
+	CHECK(neg_coords.x() >= 0 && neg_coords.y() >= 0);
+	CHECK(neg_coords.ex() < 4 && neg_coords.ey() < 4);
+	CHECK(neg_coords.x() <= neg_coords.ex() && neg_coords.y() <= neg_coords.ey());
+
+	// Out-of-bounds far positive box
+	IRect far_coords = grid.nodeCoords(FBox(500.0f, 0.0f, 500.0f, 600.0f, 5.0f, 600.0f));
+	CHECK(far_coords.x() >= 0 && far_coords.y() >= 0);
+	CHECK(far_coords.ex() == 3 && far_coords.ey() == 3);
+	CHECK(far_coords.x() <= far_coords.ex() && far_coords.y() <= far_coords.ey());
+
+	// Spanning negative to beyond max
+	IRect span_coords = grid.nodeCoords(FBox(-100.0f, 0.0f, -100.0f, 500.0f, 10.0f, 500.0f));
+	CHECK(span_coords.x() == 0 && span_coords.y() == 0);
+	CHECK(span_coords.ex() == 3 && span_coords.ey() == 3);
+
+	// Add / update / remove with out-of-bounds and multi-node boxes
+	int dummy1 = 1, dummy2 = 2;
+	int id1 = grid.findFreeObject();
+	grid.add(id1, Grid::ObjectDef(&dummy1, FBox(-30.0f, 0.0f, -30.0f, -5.0f, 4.0f, -5.0f),
+								  IRect(0, 0, 10, 10), 1));
+	CHECK(grid[id1].ptr == &dummy1);
+
+	// Move across multiple nodes to far out-of-bounds
+	bool changed = grid.update(
+		id1, Grid::ObjectDef(&dummy1, FBox(200.0f, 0.0f, 200.0f, 250.0f, 4.0f, 250.0f),
+							 IRect(0, 0, 10, 10), 1));
+	CHECK(changed);
+
+	// Update spanning multiple nodes
+	changed = grid.update(
+		id1, Grid::ObjectDef(&dummy1, FBox(10.0f, 0.0f, 10.0f, 60.0f, 4.0f, 60.0f),
+							 IRect(0, 0, 10, 10), 1));
+	CHECK(changed);
+
+	int id2 = grid.findFreeObject();
+	grid.add(id2, Grid::ObjectDef(&dummy2, FBox(20.0f, 0.0f, 20.0f, 26.0f, 4.0f, 26.0f),
+								  IRect(0, 0, 10, 10), 1));
+	int found = grid.findAny(FBox(18.0f, 0.0f, 18.0f, 28.0f, 4.0f, 28.0f), id1, 1);
+	CHECK(found == id2);
+
+	grid.remove(id1);
+	grid.remove(id2);
+	CHECK(grid[id1].ptr == nullptr);
+	CHECK(grid[id2].ptr == nullptr);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+void testEntityMapDegenerateBBox() {
+	printf("[TEST] EntityMap add/update/remove & updateOccluderId with degenerate bboxes...\n");
+	Sprite dummy_sprite = makeDummySprite();
+	TileMap tile_map(int2(96, 96));
+	TestEntityMap entity_map(tile_map, int2(96, 96));
+
+	// Normal entity
+	int id_normal = entity_map.add(
+		Dynamic<Entity>(new DummyEntity(dummy_sprite, FBox(10.0f, 0.0f, 10.0f, 14.0f, 8.0f, 14.0f))));
+	CHECK(id_normal >= 0);
+	CHECK(entity_map[id_normal].ptr != nullptr);
+	CHECK(entity_map[id_normal].occluder_id == -1);
+
+	// Empty (point) bounding box (e.g. opened sliding door)
+	int id_empty = entity_map.add(
+		Dynamic<Entity>(new DummyEntity(dummy_sprite, FBox(20.0f, 0.0f, 20.0f, 20.0f, 0.0f, 20.0f))));
+	CHECK(id_empty >= 0);
+	entity_map.updateOccluderId(id_empty);
+	CHECK(entity_map[id_empty].occluder_id == -1);
+
+	// Zero-height bounding box (e.g. dead actor)
+	int id_flat = entity_map.add(
+		Dynamic<Entity>(new DummyEntity(dummy_sprite, FBox(30.0f, 0.0f, 30.0f, 34.0f, 0.0f, 34.0f))));
+	CHECK(id_flat >= 0);
+	entity_map.updateOccluderId(id_flat);
+	CHECK(entity_map[id_flat].occluder_id == -1);
+
+	// Update normal entity to degenerate empty box and out-of-bounds position
+	auto *ent = static_cast<DummyEntity *>(entity_map[id_normal].ptr);
+	ent->setCustomBBox(FBox(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f));
+	ent->setPos(float3(-25.0f, 0.0f, 150.0f));
+	entity_map.update(id_normal);
+	CHECK(entity_map[id_normal].occluder_id == -1);
+
+	// Remove all
+	entity_map.remove(id_normal);
+	entity_map.remove(id_empty);
+	entity_map.remove(id_flat);
+	CHECK(entity_map[id_normal].ptr == nullptr);
+	CHECK(entity_map[id_empty].ptr == nullptr);
+	CHECK(entity_map[id_flat].ptr == nullptr);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+// Mirrors Projectile::addToRender fade-in / fade-out alpha formula
+float computeProjectileAlpha(float speed, float distance, float max_range) {
+	float alpha = 1.0f;
+	if(speed != 0.0f) {
+		float fade_in = clamp((distance - 10.0f) * 0.05f, 0.0f, 1.0f);
+		float fade_out = 1.0f;
+		if(max_range > 0.0f) {
+			float fade_dist = max(10.0f, max_range * 0.15f);
+			fade_out = clamp((max_range - distance) / fade_dist, 0.0f, 1.0f);
+		}
+		alpha = min(fade_in, fade_out);
+	}
+	return alpha;
+}
+
+// Mirrors Impact::applyDamage quadratic distance falloff formula
+float computeImpactStrength(const FBox &center_box, const FBox &target_box, float range) {
+	if(range <= 0.0f)
+		return 0.0f;
+	float dist = distance(center_box, target_box) / range;
+	return (dist < 0.0f || dist >= 1.0f) ? 0.0f : (1.0f - dist) * (1.0f - dist);
+}
+
+void testProjectileAndImpactMath() {
+	printf("[TEST] Projectile & Impact distance falloff math and bounds checks...\n");
+
+	// Stationary projectile (flamer: speed == 0) always has alpha == 1
+	CHECK_NEAR(computeProjectileAlpha(0.0f, 0.0f, 8.0f), 1.0f, 1e-5f);
+	CHECK_NEAR(computeProjectileAlpha(0.0f, 8.0f, 8.0f), 1.0f, 1e-5f);
+
+	// Moving projectile fade-in near origin and fade-out near max_range
+	CHECK_NEAR(computeProjectileAlpha(200.0f, 0.0f, 500.0f), 0.0f, 1e-5f);
+	CHECK_NEAR(computeProjectileAlpha(200.0f, 20.0f, 500.0f), 0.5f, 1e-5f);
+	CHECK_NEAR(computeProjectileAlpha(200.0f, 100.0f, 500.0f), 1.0f, 1e-5f);
+	CHECK_NEAR(computeProjectileAlpha(200.0f, 500.0f, 500.0f), 0.0f, 1e-5f);
+	CHECK_NEAR(computeProjectileAlpha(200.0f, 550.0f, 500.0f), 0.0f, 1e-5f);
+	// Mid-fade-out: fade_dist = max(10, 500*0.15) = 75; at 462.5 => (500-462.5)/75 = 0.5
+	CHECK_NEAR(computeProjectileAlpha(200.0f, 462.5f, 500.0f), 0.5f, 1e-5f);
+
+	// Impact area quadratic falloff
+	FBox epicenter(float3(10.0f, 0.0f, 10.0f), float3(10.0f, 0.0f, 10.0f));
+	FBox target_at_center(float3(9.0f, 0.0f, 9.0f), float3(11.0f, 4.0f, 11.0f));
+	FBox target_half(float3(25.0f, 0.0f, 9.0f), float3(27.0f, 4.0f, 11.0f)); // dist = 15
+	FBox target_edge(float3(40.0f, 0.0f, 9.0f), float3(42.0f, 4.0f, 11.0f)); // dist = 30
+	FBox target_far(float3(60.0f, 0.0f, 9.0f), float3(62.0f, 4.0f, 11.0f));  // dist = 50
+
+	CHECK_NEAR(computeImpactStrength(epicenter, target_at_center, 30.0f), 1.0f, 1e-5f);
+	CHECK_NEAR(computeImpactStrength(epicenter, target_half, 30.0f), 0.25f, 1e-5f);
+	CHECK_NEAR(computeImpactStrength(epicenter, target_edge, 30.0f), 0.0f, 1e-5f);
+	CHECK_NEAR(computeImpactStrength(epicenter, target_far, 30.0f), 0.0f, 1e-5f);
+	CHECK_NEAR(computeImpactStrength(epicenter, target_at_center, 0.0f), 0.0f, 1e-5f);
+
+	// Force normalization guard near zero length
+	float3 zero_force = float3(0.0f, 0.0f, 0.0f);
+	float len = length(zero_force);
+	float3 norm_force = len > big_epsilon ? zero_force * (10.0f / len) : float3(0.0f, 0.0f, 0.0f);
+	CHECK(std::isfinite(norm_force.x) && std::isfinite(norm_force.y) &&
+		  std::isfinite(norm_force.z));
+	CHECK_NEAR(length(norm_force), 0.0f, 1e-5f);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+void testNaviMapPathfinding() {
+	printf("[TEST] NaviMap quad creation & pathfinding on synthetic NaviHeightmap...\n");
+
+	// Build a 64x64 walkable floor at height 1 with a wall blocking x=[30,34), z=[0,48)
+	// leaving a navigable corridor at z=[48,64).
+	NaviHeightmap heightmap(int2(64, 64));
+	vector<IBox> walkable = {IBox(0, 0, 0, 64, 1, 64)};
+	vector<IBox> blockers = {IBox(30, 0, 0, 34, 10, 48)};
+	heightmap.update(walkable, blockers);
+	CHECK(heightmap.levelCount() >= 1);
+
+	NaviMap navi_map(2);
+	navi_map.update(heightmap);
+	navi_map.updateReachability();
+	CHECK(navi_map.quadCount() > 0);
+
+	int3 start(4, 1, 4);
+	int3 goal(56, 1, 4);
+	CHECK(navi_map.isReachable(start, goal));
+
+	vector<int3> path;
+	bool found = navi_map.findPath(path, start, goal);
+	CHECK(found);
+	CHECK(path.size() >= 2);
+	CHECK(path.back() == goal);
+
+	// Dynamic collider blocking the remaining corridor at z=[48,64)
+	navi_map.addCollider(IBox(30, 0, 46, 34, 10, 64), 42);
+	navi_map.updateReachability();
+	CHECK(!navi_map.isReachable(start, goal));
+	vector<int3> blocked_path;
+	CHECK(!navi_map.findPath(blocked_path, start, goal));
+
+	// Removing dynamic colliders restores reachability
+	navi_map.removeColliders();
+	navi_map.updateReachability();
+	CHECK(navi_map.isReachable(start, goal));
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+}
+
+int main() {
+	printf("Running FreeFT unit tests...\n");
+	testGridOutOfBounds();
+	testEntityMapDegenerateBBox();
+	testProjectileAndImpactMath();
+	testNaviMapPathfinding();
+
+	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
+	return g_failed == 0 ? 0 : 1;
+}

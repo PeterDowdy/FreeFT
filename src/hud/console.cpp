@@ -20,18 +20,21 @@ HudConsole::~HudConsole() {}
 
 void HudConsole::setVisible(bool is_visible, bool animate) {
 	HudWidget::setVisible(is_visible, animate);
+	if(is_visible)
+		m_edit_box->setText("");
 	m_edit_box->setInputFocus(is_visible);
 }
 
 bool HudConsole::onInput(const InputEvent &event) {
+	if(!m_is_visible)
+		return false;
+
 	if(event.keyDown('`') || (event.mouseButtonDown(InputButton::left) && !isMouseOver(event))) {
 		setVisible(false);
 		return true;
 	}
-	if(isVisible() && event.key() >= 32 && event.key() <= 127)
+	if(event.isKeyEvent())
 		return true;
-
-	//TODO: fixme
 
 	return false;
 }

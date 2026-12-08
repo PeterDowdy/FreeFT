@@ -35,7 +35,7 @@ GameLoop::GameLoop(GfxDevice *gfx_device, net::PServer &&server, bool from_main)
 	m_server = std::move(server);
 	m_world = m_server->world();
 
-	if(!m_server->config().m_console_mode) {
+	if(!m_server->config().m_console_mode && gfx_device && m_world) {
 		DASSERT(gfx_device);
 		m_controller.reset(new Controller(*gfx_device, m_world, m_config.profiler_on));
 	}
@@ -62,7 +62,7 @@ GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main)
 GameLoop::~GameLoop() {}
 
 bool GameLoop::onTick(double time_diff) {
-	double multiplier = !m_world->isClient() && !m_world->isServer() && m_controller ?
+	double multiplier = m_world && !m_world->isClient() && !m_world->isServer() && m_controller ?
 							m_controller->timeMultiplier() :
 							1.0;
 
@@ -74,7 +74,8 @@ bool GameLoop::onTick(double time_diff) {
 	if(m_client)
 		m_client->beginFrame();
 
-	m_world->simulate(time_diff * multiplier);
+	if(m_world)
+		m_world->simulate(time_diff * multiplier);
 
 	if(m_server)
 		m_server->finishFrame();
@@ -83,11 +84,15 @@ bool GameLoop::onTick(double time_diff) {
 	if(m_controller)
 		m_controller->updateView(time_diff);
 
-	if(m_mode == mode_normal && m_controller) {
-		int exit_request = m_controller->exitRequested();
-		if(exit_request) {
+	if(m_mode == mode_normal) {
+		int exit_request = m_controller ? m_controller->exitRequested() : 0;
+		bool client_disconnected =
+			m_client && (m_client->mode() == net::Client::Mode::disconnected ||
+						 m_client->mode() == net::Client::Mode::timeout);
+		if(exit_request || client_disconnected) {
 			m_mode = mode_transitioning;
-			bool to_main = exit_request == 1 && m_from_main_menu;
+			bool to_main = (exit_request == 1 || (!exit_request && client_disconnected)) &&
+						   m_from_main_menu;
 			m_next_mode = to_main ? mode_exiting_to_main : mode_exiting_to_system;
 
 			if(to_main)

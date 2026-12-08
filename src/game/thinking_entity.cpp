@@ -158,12 +158,29 @@ Segment3F ThinkingEntity::computeBestShootingRay(const FBox &target_box, const W
 	float3 center = shooting_box.center();
 	float3 dir = normalize(target_box.center() - center);
 
-	float3 source;
+	float3 source = center;
 	{
 		vector<float3> sources = genPointsOnPlane(shooting_box, dir, 5, true);
 		vector<float3> targets = genPointsOnPlane(target_box, -dir, 5, false);
 		DASSERT(!sources.empty());
 		DASSERT(!targets.empty());
+
+		// Filter out candidate muzzle points that are separated from the actor's center by a wall/obstacle
+		vector<float3> valid_sources;
+		valid_sources.reserve(sources.size());
+		for(const auto &src_pt : sources) {
+			if(distanceSq(center, src_pt) < big_epsilon * big_epsilon) {
+				valid_sources.push_back(src_pt);
+				continue;
+			}
+			Intersection wall_check =
+				world()->trace(Segment3F(center, src_pt), {Flags::tile | Flags::colliding, ref()});
+			if(wall_check.empty())
+				valid_sources.push_back(src_pt);
+		}
+		if(valid_sources.empty())
+			valid_sources.push_back(center);
+		sources.swap(valid_sources);
 
 		int best_source = -1, best_hits = 0;
 		float best_dist = 0.0f;

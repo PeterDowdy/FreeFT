@@ -43,6 +43,7 @@ struct HudEvent {
 		item_unequip,
 		item_drop,
 		item_focused,
+		center_camera,
 		exit
 	};
 

@@ -10,6 +10,7 @@
 #include "game/game_mode.h"
 #include "game/item.h"
 #include "game/pc_controller.h"
+#include "game/turret.h"
 #include "game/visibility.h"
 #include "gfx/scene_renderer.h"
 #include "hud/console.h"
@@ -34,8 +35,10 @@ void Controller::setProfilerStats(string stats) { s_profiler_stats = std::move(s
 
 Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	: m_gfx_device(gfx_device), m_world(world), m_viewer(world), m_view_pos(0, 0),
-	  m_show_debug_info(debug_info), m_debug_navi(false), m_debug_ai(false), m_is_exiting(0),
-	  m_time_multiplier(1.0), m_screen_ray(float3(), float3(0, 0, 1)) {
+	  m_last_mouse_pos(0, 0), m_time_multiplier(1.0), m_debug_ai(false), m_debug_navi(false),
+	  m_show_debug_info(debug_info), m_peek_occluders(false), m_cursor_mode(CursorMode::none),
+	  m_show_cursor_hit_chance(false), m_cursor_hit_chance(0.0f),
+	  m_screen_ray(float3(), float3(0, 0, 1)), m_is_exiting(0) {
 	DASSERT(world);
 	int2 resolution = m_gfx_device.window_ref->size();
 	m_console = std::make_shared<hud::HudConsole>(resolution);
@@ -47,8 +50,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	ASSERT(m_game_mode);
 	updatePC();
 
-	if(const Actor *actor = getActor())
-		m_view_pos = int2(worldToScreen(actor->pos())) - resolution / 2;
+	centerCameraOnPC();
 	m_last_look_at = float3(0, 0, 0);
 
 	if(m_world->isClient())
@@ -56,6 +58,13 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 }
 
 Controller::~Controller() {}
+
+void Controller::centerCameraOnPC() {
+	if(const Actor *actor = getActor()) {
+		int2 resolution = m_gfx_device.window_ref->size();
+		m_view_pos = int2(worldToScreen(actor->pos())) - resolution / 2;
+	}
+}
 
 // TODO: better name
 void Controller::updatePC() {
@@ -116,14 +125,28 @@ void Controller::onInput(const InputEvent &event) {
 		m_hud->showLayer(hud::layer_class);
 	else if(event.keyDown('s'))
 		m_hud->showLayer(hud::layer_stats);
-	else if(event.keyDown('q'))
-		m_pc_controller->setStance(Stance::stand);
-	else if(event.keyDown('a'))
-		m_pc_controller->setStance(Stance::crouch);
-	else if(event.keyDown('z'))
-		m_pc_controller->setStance(Stance::prone);
-	else if(event.keyDown('r'))
-		m_pc_controller->reload();
+	else if(event.keyDown('q')) {
+		if(m_pc_controller)
+			m_pc_controller->setStance(Stance::stand);
+	} else if(event.keyDown('a')) {
+		if(m_pc_controller)
+			m_pc_controller->setStance(Stance::crouch);
+	} else if(event.keyDown('z')) {
+		if(m_pc_controller)
+			m_pc_controller->setStance(Stance::prone);
+	} else if(event.keyDown('r')) {
+		if(m_pc_controller)
+			m_pc_controller->reload();
+	} else if(event.keyDown(InputKey::space) || event.keyDown(InputKey::home)) {
+		centerCameraOnPC();
+	} else if(event.keyDown(InputKey::tab)) {
+		m_peek_occluders = !m_peek_occluders;
+		m_viewer.setHideOccluders(m_peek_occluders);
+	} else if(event.keyDown(InputKey::lalt)) {
+		m_viewer.setHideOccluders(true);
+	} else if(event.keyUp(InputKey::lalt)) {
+		m_viewer.setHideOccluders(m_peek_occluders);
+	}
 
 	if(event.isMouseOverEvent() && mouse_over_hud) {
 		m_isect = m_full_isect = Intersection();
@@ -181,13 +204,18 @@ void Controller::onInput(const InputEvent &event) {
 				mode = AttackMode::kick;
 		}
 
-		if(!m_isect.empty()) {
-			Entity *entity = m_world->refEntity(m_isect);
+		const Intersection &target_isect = !m_isect.empty() ? m_isect : m_full_isect;
+		if(!target_isect.empty()) {
+			Entity *entity = m_world->refEntity(target_isect);
 			if(entity) {
 				m_world->sendOrder(new AttackOrder(mode, entity->ref()), m_actor_ref);
-			} else
-				m_world->sendOrder(new AttackOrder(mode, m_screen_ray.at(m_isect.distance())),
-								   m_actor_ref);
+			} else {
+				float dist = target_isect.distance();
+				float3 target_pos = (dist < (float)inf && dist > (float)-inf) ?
+										m_screen_ray.at(dist) :
+										m_viewer.refBBox(target_isect).center();
+				m_world->sendOrder(new AttackOrder(mode, target_pos), m_actor_ref);
+			}
 		}
 	} else if(event.keyDown('T') && !m_isect.empty() && actor) {
 		float3 pos = m_screen_ray.at(m_isect.distance());
@@ -223,6 +251,8 @@ void Controller::update(double time_diff) {
 
 	m_console->update(time_diff);
 	m_hud->update(time_diff);
+	if(m_hud->consumeCenterCameraRequest())
+		centerCameraOnPC();
 	m_target_info->update(time_diff);
 
 	if(GameMode *game_mode = m_world->gameMode()) {
@@ -235,7 +265,9 @@ void Controller::update(double time_diff) {
 	}
 
 	{
-		Actor *target_actor = m_world->refEntity<Actor>(m_isect);
+		Entity *target_entity = m_world->refEntity(m_isect);
+		Actor *target_actor = dynamic_cast<Actor *>(target_entity);
+		Turret *target_turret = dynamic_cast<Turret *>(target_entity);
 		float2 info_size = m_target_info->rect().size();
 		float2 pos = (float2)m_last_mouse_pos - float2(info_size.x * 0.5f, info_size.y + 30.0f);
 		pos.x = clamp(pos.x, 0.0f, (float)resolution.x - info_size.x);
@@ -244,11 +276,13 @@ void Controller::update(double time_diff) {
 		m_target_info->setPos(pos);
 
 		float hit_chance = 0.0f;
+		bool has_ranged_weapon = false;
 		if(actor) {
 			const Weapon &weapon = actor->inventory().weapon();
-			if(!m_isect.empty() && weapon.hasRangedAttack()) {
+			has_ranged_weapon = weapon.hasRangedAttack();
+			if(!m_isect.empty() && has_ranged_weapon) {
 				FBox bbox = m_viewer.refBBox(m_isect);
-				hit_chance = actor->estimateHitChance(actor->inventory().weapon(), bbox);
+				hit_chance = actor->estimateHitChance(weapon, bbox);
 			}
 		}
 
@@ -264,15 +298,52 @@ void Controller::update(double time_diff) {
 				}
 		}
 
-		if(pc) {
+		bool show_target_info = false;
+		if(pc && target_actor) {
 			m_target_info->setCharacter(make_shared<Character>(pc->character()));
 			m_target_info->setHealth(target_actor->hitPoints() /
 									 target_actor->proto().actor->hit_points);
 			m_target_info->setHitChance(hit_chance);
-			m_target_info->setName(m_game_mode->client(target_actor->clientId())->nick_name);
+			const GameClient *target_client = m_game_mode->client(target_actor->clientId());
+			m_target_info->setName(target_client ? target_client->nick_name :
+												   target_actor->proto().id);
+			show_target_info = true;
+		} else if(target_actor && !target_actor->isDead()) {
+			m_target_info->setCharacter(nullptr);
+			m_target_info->setStats({target_actor->proto().id, -1, 0, 0});
+			float max_hp = target_actor->proto().actor->hit_points;
+			m_target_info->setHealth(max_hp > 0.0f ? target_actor->hitPoints() / max_hp : 0.0f);
+			m_target_info->setHitChance(hit_chance);
+			m_target_info->setName(target_actor->proto().id);
+			show_target_info = true;
+		} else if(target_turret && !target_turret->isDead()) {
+			m_target_info->setCharacter(nullptr);
+			m_target_info->setStats({target_turret->proto().id, -1, 0, 0});
+			float max_hp = target_turret->proto().hit_points;
+			m_target_info->setHealth(max_hp > 0.0f ? target_turret->hitPoints() / max_hp : 0.0f);
+			m_target_info->setHitChance(hit_chance);
+			m_target_info->setName(target_turret->proto().id);
+			show_target_info = true;
 		}
 
-		m_target_info->setVisible(pc != nullptr);
+		m_target_info->setVisible(show_target_info);
+
+		bool is_attackable =
+			(target_actor && !target_actor->isDead()) || (target_turret && !target_turret->isDead());
+		bool is_interactable =
+			target_entity &&
+			(target_entity->flags() & (Flags::door | Flags::container | Flags::item));
+		bool is_destructible = target_entity && (target_entity->flags() & Flags::door);
+
+		if(is_attackable)
+			m_cursor_mode = CursorMode::attack;
+		else if(is_interactable)
+			m_cursor_mode = CursorMode::interact;
+		else
+			m_cursor_mode = CursorMode::none;
+
+		m_show_cursor_hit_chance = has_ranged_weapon && (is_attackable || is_destructible);
+		m_cursor_hit_chance = m_show_cursor_hit_chance ? hit_chance : 0.0f;
 	}
 
 	while(true) {
@@ -281,6 +352,45 @@ void Controller::update(double time_diff) {
 			break;
 
 		auto strings = fromString<vector<string>>(command);
+		if(strings.empty())
+			continue;
+
+		if(strings.size() == 1) {
+			if(strings[0] == "help") {
+				printf("Available commands:\n"
+					   "  help              - show this help\n"
+					   "  heal              - restore player HP to max (single player)\n"
+					   "  center            - center camera on player\n"
+					   "  debug <0|1>       - toggle debug overlay\n"
+					   "  navi_debug <0|1>  - toggle navigation debug\n"
+					   "  ai_debug <0|1>    - toggle AI debug\n"
+					   "  time_mul <float>  - set simulation time multiplier (0..10)\n"
+					   "  see_all <0|1>     - toggle visibility fog-of-war\n");
+			} else if(strings[0] == "heal") {
+				if(m_world->mode() == World::Mode::single_player && actor) {
+					int max_hp = int(actor->proto().actor->hit_points);
+					int missing = max_hp - actor->hitPoints();
+					if(missing > 0) {
+						float damage_res =
+							clamp(1.0f - actor->inventory().armour().proto().damage_resistance,
+								  0.01f, 1.0f);
+						float heal_damage = -(float(missing) + 0.5f) / damage_res;
+						actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0),
+										actor->ref());
+						actor->setOrder(POrder(new IdleOrder()), true);
+					}
+					printf("Player healed to %d/%d HP\n", actor->hitPoints(), max_hp);
+				} else {
+					printf("heal is only available for a living player in single player mode\n");
+				}
+			} else if(strings[0] == "center") {
+				centerCameraOnPC();
+			} else {
+				printf("Invalid command: %s\n", strings[0].c_str());
+			}
+			continue;
+		}
+
 		if(strings.size() != 2) {
 			printf("Invalid command: %s\n", command.c_str());
 			continue;
@@ -325,6 +435,7 @@ void Controller::draw(Canvas2D &canvas) const {
 
 	m_hud->draw(canvas);
 	m_target_info->draw(canvas);
+	drawCursorIndicator(canvas);
 	m_console->draw(canvas);
 
 	if(!m_main_message.empty()) {
@@ -334,6 +445,52 @@ void Controller::draw(Canvas2D &canvas) const {
 		auto text_color = (IColor)mulAlpha(ColorId::white, m_main_message.anim_time);
 		auto shadow_color = (IColor)mulAlpha(ColorId::black, m_main_message.anim_time);
 		font.draw(canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
+	}
+}
+
+void Controller::drawCursorIndicator(Canvas2D &canvas) const {
+	if(m_cursor_mode == CursorMode::none && !m_show_cursor_hit_chance)
+		return;
+
+	float2 center = float2(m_last_mouse_pos);
+
+	if(m_cursor_mode != CursorMode::none) {
+		FColor reticle_color = m_cursor_mode == CursorMode::attack ?
+								   FColor(1.0f, 0.25f, 0.2f, 0.9f) :
+								   FColor(0.2f, 0.9f, 1.0f, 0.9f);
+		canvas.setMaterial({});
+		float prev_width = canvas.segmentWidth();
+		canvas.setSegmentWidth(1.5f);
+		canvas.addSegment(center + float2(-10.0f, 0.0f), center + float2(-4.0f, 0.0f),
+						  reticle_color);
+		canvas.addSegment(center + float2(4.0f, 0.0f), center + float2(10.0f, 0.0f), reticle_color);
+		canvas.addSegment(center + float2(0.0f, -10.0f), center + float2(0.0f, -4.0f),
+						  reticle_color);
+		canvas.addSegment(center + float2(0.0f, 4.0f), center + float2(0.0f, 10.0f), reticle_color);
+		canvas.addEllipse(center, float2(7.0f, 7.0f), mulAlpha(reticle_color, 0.65f), 20);
+		canvas.setSegmentWidth(prev_width);
+	}
+
+	if(m_show_cursor_hit_chance) {
+		auto &font = res::getFont("liberation_16");
+		float clamped = clamp(m_cursor_hit_chance, 0.0f, 1.0f);
+		string pct_text = stdFormat("%.0f%%", clamped * 100.0f);
+		float2 text_size = float2(font.evalExtents(pct_text).size());
+		float2 vp_size = float2(canvas.viewport().size());
+
+		float2 badge_pos = center + float2(14.0f, -text_size.y - 8.0f);
+		badge_pos.x = clamp(badge_pos.x, 4.0f, max(4.0f, vp_size.x - text_size.x - 12.0f));
+		badge_pos.y = clamp(badge_pos.y, 4.0f, max(4.0f, vp_size.y - text_size.y - 8.0f));
+
+		FRect badge_rect(badge_pos - float2(4.0f, 2.0f), badge_pos + text_size + float2(4.0f, 2.0f));
+		FColor badge_accent = clamped >= 0.7f  ? FColor(0.35f, 1.0f, 0.45f, 0.95f) :
+							  clamped >= 0.35f ? FColor(1.0f, 0.85f, 0.25f, 0.95f) :
+												 FColor(1.0f, 0.35f, 0.25f, 0.95f);
+
+		canvas.setMaterial({});
+		canvas.addFilledRect(badge_rect, FColor(0.05f, 0.05f, 0.08f, 0.78f));
+		canvas.addRect(badge_rect, mulAlpha(badge_accent, 0.75f));
+		font.draw(canvas, badge_pos, {(IColor)badge_accent, ColorId::black}, pct_text);
 	}
 }
 

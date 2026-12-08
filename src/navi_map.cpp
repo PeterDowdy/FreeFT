@@ -503,8 +503,10 @@ bool NaviMap::findClosestPos(int3 &out, const int3 &pos, int source_height,
 }
 
 void NaviMap::findQuads(const IBox &box, vector<int> &out, bool cheap_filter) const {
+	if(m_size.x <= 0 || m_size.y <= 0)
+		return;
 	int2 min_sector = vmax(box.min().xz() / sector_size, int2(0, 0));
-	int2 max_sector = vmin(box.max().xz() / sector_size, m_size);
+	int2 max_sector = vmin(box.max().xz() / sector_size, m_size - int2(1, 1));
 
 	for(int x = min_sector.x; x <= max_sector.x; x++)
 		for(int y = min_sector.y; y <= max_sector.y; y++) {

@@ -61,14 +61,16 @@ void Impact::applyDamage() {
 				continue;
 
 			float dist = distance(FBox(center, center), entity->boundingBox()) / m_proto.range;
-			float strength = dist < 0.0f ? 0.0f : (1 - dist) * (1.0f - dist);
+			float strength =
+				(dist < 0.0f || dist >= 1.0f) ? 0.0f : (1.0f - dist) * (1.0f - dist);
 
 			if(strength > 0.0f) {
 				if(distance(center, entity->boundingBox().center()) < big_epsilon) {
 					entity->onImpact(m_proto.damage_type, strength * m_proto.damage * m_damage_mod,
 									 float3(), m_source);
 				} else {
-					Segment3F segment(center, entity->boundingBox().center());
+					float3 los_origin = center + float3(0.0f, 0.25f, 0.0f);
+					Segment3F segment(los_origin, entity->boundingBox().center());
 
 					if(!trace(segment, {Flags::tile | Flags::colliding, entities[n]})) {
 						//TODO: decrease damage if blocked by another entity
@@ -89,7 +91,8 @@ void Impact::applyDamage() {
 
 			if(m_proto.type == ImpactType::ranged || dist <= m_proto.range) {
 				float3 force = target->boundingBox().center() - source->boundingBox().center();
-				force = force * m_proto.force / length(force);
+				float len = length(force);
+				force = len > big_epsilon ? force * (m_proto.force / len) : float3(0, 0, 0);
 
 				target->onImpact(m_proto.damage_type, m_proto.damage * m_damage_mod, force,
 								 m_source);

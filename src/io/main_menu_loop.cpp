@@ -12,6 +12,7 @@
 #include "sys/gfx_device.h"
 #include "ui/file_dialog.h"
 #include "ui/image_button.h"
+#include "ui/message_box.h"
 
 #include <fwk/io/file_system.h>
 #include <fwk/vulkan/vulkan_window.h>
@@ -105,6 +106,44 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			m_multi_menu = make_shared<hud::MultiPlayerMenu>(rect, window_size);
 			m_sub_menu = m_multi_menu;
 			//	m_mode = mode_starting_multi;
+		} else if(ev.source == m_options.get()) {
+			int2 res = m_gfx_device.window_ref->size();
+			bool fullscreen = m_gfx_device.window_ref->isFullscreen();
+			string text = format(
+				"Options\n\n"
+				"Resolution: %x% (%)\n\n"
+				"Controls:\n"
+				"LMB: Move / Interact / Attack\n"
+				"RMB: Attack mode   MMB / Ctrl+LMB: Pan camera\n"
+				"H: HUD   I: Inventory   C: Character   V: Class\n"
+				"S: Stats   O: Options   Q/A/Z: Stance   R: Reload\n"
+				"`: Console",
+				res.x, res.y, fullscreen ? "Fullscreen" : "Windowed");
+			auto &font = res::getFont(WindowStyle::fonts[1]);
+			IRect extents = font.evalExtents(text);
+			int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
+						  min(rect().height() - 40, max(160, extents.height() + 60)));
+			int2 pos = center();
+			m_message_box = make_shared<ui::MessageBox>(
+				IRect(pos - box_size / 2, pos + box_size / 2), text.c_str(), MessageBoxMode::ok);
+			attach(m_message_box, true);
+			m_mode = mode_dialog;
+		} else if(ev.source == m_credits.get()) {
+			const char *text =
+				"FreeFT\n\n"
+				"Author: Krzysztof Jakubowski (nadult)\n\n"
+				"Inspired by Fallout Tactics: Brotherhood of Steel\n"
+				"by Micro Forte & 14 Degrees East\n\n"
+				"Built with libfwk, Vulkan, SDL2, OpenAL & FreeType";
+			auto &font = res::getFont(WindowStyle::fonts[1]);
+			IRect extents = font.evalExtents(text);
+			int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
+						  min(rect().height() - 40, max(160, extents.height() + 60)));
+			int2 pos = center();
+			m_message_box = make_shared<ui::MessageBox>(
+				IRect(pos - box_size / 2, pos + box_size / 2), text, MessageBoxMode::ok);
+			attach(m_message_box, true);
+			m_mode = mode_dialog;
 		} else if(ev.source == m_exit.get()) {
 			stopMusic();
 			m_mode = mode_transitioning;
@@ -135,6 +174,10 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		}
 
 		m_mode = ev.value ? mode_loading : mode_normal;
+	} else if(ev.type == Event::window_closed && m_message_box.get() == ev.source) {
+		m_message_box.reset();
+		m_mode = mode_normal;
+		return true;
 	}
 
 	return false;

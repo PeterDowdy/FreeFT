@@ -71,10 +71,12 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 		//TODO: this is a skill, should be randomized a bit
 		if(const Actor *atarget = refEntity<Actor>(order.m_target)) {
-			for(int n = 0; n < 4; n++) {
-				float dist = distance(boundingBox(), target_box);
-				float tdist = weapon.estimateProjectileTime(dist);
-				target_box = target->boundingBox() + atarget->estimateMove(tdist);
+			if(const ProjectileProto *proj = weapon.projectileProto(); proj && proj->speed > 0.0f) {
+				for(int n = 0; n < 4; n++) {
+					float dist = distance(boundingBox(), target_box);
+					float tdist = weapon.estimateProjectileTime(dist);
+					target_box = target->boundingBox() + atarget->estimateMove(tdist);
+				}
 			}
 		}
 		order.m_target_pos = target_box.center();
@@ -122,7 +124,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		}
 		if(event == EntityEvent::next_frame && order.m_burst_mode) {
 			order.m_burst_mode++;
-			if(weapon.needAmmo() && m_inventory.useAmmo(1))
+			if(!weapon.needAmmo() || m_inventory.useAmmo(1))
 				fireProjectile(target_box, weapon, inaccuracy * (1.0f + 0.1f * order.m_burst_mode));
 			if(order.m_burst_mode > weapon.proto().burst_ammo)
 				order.m_burst_mode = 0;
@@ -165,10 +167,12 @@ bool Turret::handleOrder(AttackOrder &order, EntityEvent event, const EntityEven
 
 		//TODO: this is a skill, should be randomized a bit
 		if(const Actor *atarget = refEntity<Actor>(order.m_target)) {
-			for(int n = 0; n < 4; n++) {
-				float dist = distance(boundingBox(), target_box);
-				float tdist = weapon.estimateProjectileTime(dist);
-				target_box = target->boundingBox() + atarget->estimateMove(tdist);
+			if(const ProjectileProto *proj = weapon.projectileProto(); proj && proj->speed > 0.0f) {
+				for(int n = 0; n < 4; n++) {
+					float dist = distance(boundingBox(), target_box);
+					float tdist = weapon.estimateProjectileTime(dist);
+					target_box = target->boundingBox() + atarget->estimateMove(tdist);
+				}
 			}
 		}
 		order.m_target_pos = target_box.center();

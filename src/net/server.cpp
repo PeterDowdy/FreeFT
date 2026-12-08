@@ -57,9 +57,18 @@ Server::Server(const ServerConfig &config)
 }
 
 Server::~Server() {
-	//TODO: inform clients that server is closing
-	//TODO: proper error handling
+	for(int n = 0; n < (int)m_clients.size(); n++) {
+		const ClientInfo &client = m_clients[n];
+		if(!client.isValid() || client.host_id >= numRemoteHosts())
+			continue;
+		if(RemoteHost *host = getRemoteHost(client.host_id)) {
+			beginSending(client.host_id);
+			host->enqueUChunk({}, ChunkType::leave, 0, 0);
+			finishSending();
+		}
+	}
 
+	//TODO: proper error handling
 	OutPacket out({0, -1, -1, PacketFlag::lobby});
 	out << LobbyChunkId::server_down;
 	sendLobbyPacket(out.data());
@@ -81,6 +90,8 @@ void Server::disconnectClient(int client_id) {
 }
 
 void Server::handleHostReceiving(RemoteHost &host, int client_id) {
+	if(!m_world)
+		return;
 	ClientInfo &client = m_clients[client_id];
 
 	char buffer[limits::packet_size];
@@ -133,7 +144,8 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 				   client.nick_name.c_str(), host.address().toString().c_str());
 		} else if(chunk.type() == ChunkType::level_loaded &&
 				  client.mode == ClientMode::connecting) {
-			m_game_mode->onClientConnected(client_id, client.nick_name);
+			if(m_game_mode)
+				m_game_mode->onClientConnected(client_id, client.nick_name);
 
 			//TODO: timeout for level_loaded?
 			client.mode = ClientMode::connected;
@@ -151,6 +163,8 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 }
 
 void Server::handleHostSending(RemoteHost &host, int client_id) {
+	if(!m_world)
+		return;
 	ClientInfo &client = m_clients[client_id];
 	beginSending(client.host_id);
 
@@ -249,9 +263,11 @@ void Server::finishFrame() {
 		return;
 	m_timestamp++;
 
-	for(int h = 0; h < (int)m_clients.size(); h++)
-		if(m_clients[h].mode == ClientMode::to_be_removed)
-			m_game_mode->onClientDisconnected(h);
+	if(m_game_mode) {
+		for(int h = 0; h < (int)m_clients.size(); h++)
+			if(m_clients[h].mode == ClientMode::to_be_removed)
+				m_game_mode->onClientDisconnected(h);
+	}
 
 	for(int h = 0; h < numRemoteHosts(); h++) {
 		RemoteHost *host = getRemoteHost(h);
@@ -274,15 +290,19 @@ void Server::finishFrame() {
 	for(int h = 0; h < (int)m_clients.size(); h++) {
 		ClientInfo &client = m_clients[h];
 		if(client.mode == ClientMode::to_be_removed) {
-			printf("Client disconnected: %s\n", getRemoteHost(h)->address().toString().c_str());
-			removeRemoteHost(h);
+			if(h < numRemoteHosts()) {
+				if(RemoteHost *host = getRemoteHost(h))
+					printf("Client disconnected: %s\n", host->address().toString().c_str());
+				removeRemoteHost(h);
+			}
 			client.mode = ClientMode::invalid;
+			client.host_id = -1;
 		}
 	}
 
 	m_replication_list.clear();
 
-	if(m_current_time >= m_lobby_timeout) {
+	if(m_current_time >= m_lobby_timeout && m_game_mode) {
 		OutPacket out({0, -1, -1, PacketFlag::lobby});
 		ServerStatusChunk chunk;
 		chunk.address = Address();
@@ -302,6 +322,8 @@ void Server::finishFrame() {
 
 void Server::setWorld(PWorld world) {
 	DASSERT(world);
+	if(!world)
+		return;
 
 	//TODO: different modes
 	world->assignGameMode<DeathMatchServer>();
@@ -319,7 +341,8 @@ void Server::replicateEntity(int entity_id) { m_replication_list.emplace_back(en
 void Server::sendMessage(CSpan<char> data, int target_id) {
 	for(int c = 0; c < (int)m_clients.size(); c++) {
 		const ClientInfo &client = m_clients[c];
-		if(client.isValid() && (target_id == -1 || c == target_id)) {
+		if(client.isValid() && (target_id == -1 || c == target_id) &&
+		   client.host_id < numRemoteHosts()) {
 			RemoteHost *host = getRemoteHost(client.host_id);
 			if(host)
 				host->enqueChunk(data, ChunkType::message, 1);

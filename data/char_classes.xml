@@ -1,6 +1,6 @@
 <char_class tier="0" name="Civilian" actors="">
 	<inventory />
-</char>
+</char_class>
 
 <char_class tier="0" name="Infantry" actors="male female">
 	<inventory>
@@ -18,6 +18,49 @@
 		<weapon proto_id="m60" />
 		<armour proto_id="mutant_armour" />
 		<ammo proto_id="762mm" count="300" />
+
+		<item proto_type="weapon" proto_id="rocket_launcher" />
+		<item proto_type="ammo" proto_id="rocket_ap" count="10" />
+	</inventory>
+</char_class>
+
+<char_class tier="1" name="Heavy Sniper" actors="mutant">
+	<inventory>
+		<weapon proto_id="heavy_laser_rifle" />
+		<armour proto_id="mutant_armour" />
+		<ammo proto_id="fusion_cell" count="100" />
+
+		<item proto_type="weapon" proto_id="rocket_launcher" />
+		<item proto_type="ammo" proto_id="rocket_ap" count="10" />
+	</inventory>
+</char_class>
+
+<char_class tier="1" name="Heavy Gunner" actors="mutant">
+	<inventory>
+		<weapon proto_id="light_minigun" />
+		<armour proto_id="mutant_armour" />
+		<ammo proto_id="762mm" count="400" />
+
+		<item proto_type="weapon" proto_id="rocket_launcher" />
+		<item proto_type="ammo" proto_id="rocket_ap" count="10" />
+	</inventory>
+</char_class>
+
+<char_class tier="1" name="Pyro" actors="mutant">
+	<inventory>
+		<weapon proto_id="flamer" />
+		<armour proto_id="mutant_armour" />
+
+		<item proto_type="weapon" proto_id="rocket_launcher" />
+		<item proto_type="ammo" proto_id="rocket_ap" count="10" />
+	</inventory>
+</char_class>
+
+<char_class tier="2" name="Laser Gunner" actors="mutant">
+	<inventory>
+		<weapon proto_id="gatling_laser" />
+		<armour proto_id="mutant_armour" />
+		<ammo proto_id="fusion_cell" count="360" />
 
 		<item proto_type="weapon" proto_id="rocket_launcher" />
 		<item proto_type="ammo" proto_id="rocket_ap" count="10" />

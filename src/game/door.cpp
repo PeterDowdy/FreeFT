@@ -100,18 +100,25 @@ void Door::initialize() {
 }
 
 void Door::initializeOpenDir() {
+	if(classId() == DoorClassId::sliding) {
+		m_open_in_dir = float2(0.0f, 0.0f);
+		return;
+	}
+
 	float3 center = computeBBox(DoorState::closed).center();
 
 	if(classId() == DoorClassId::rotating_in)
 		m_open_in_dir = (computeBBox(DoorState::opening_in).center() - center).xz();
 	else
 		m_open_in_dir = -(computeBBox(DoorState::opening_out).center() - center).xz();
-	m_open_in_dir = m_open_in_dir / length(m_open_in_dir);
+	float len = length(m_open_in_dir);
+	m_open_in_dir = len > big_epsilon ? m_open_in_dir / len : float2(0.0f, 0.0f);
 }
 
 void Door::setDirAngle(float angle) {
 	Entity::setDirAngle(angle);
 	m_bbox = computeBBox(m_state);
+	initializeOpenDir();
 }
 
 void Door::setKey(const Item &key) {
@@ -159,16 +166,19 @@ void Door::changeState(DoorState target) {
 		return;
 
 	FBox bbox = computeBBox(result);
-	bbox = bbox.inset(float3(1.1f, 0.1f, 1.1f));
+	FBox check_bbox = bbox.inset(float3(1.1f, 0.1f, 1.1f));
 
-	bool is_colliding = (bool)findAny(bbox + pos(), {Flags::entity | Flags::colliding, ref()});
+	bool is_colliding =
+		(bool)findAny(check_bbox + pos(), {Flags::entity | Flags::colliding, ref()});
 
 	if(is_colliding && classId() == DoorClassId::rotating && m_state == DoorState::closed &&
 	   target == DoorState::opened_in) {
 		target = DoorState::opened_out;
 		result = DoorState::opening_out;
 		bbox = computeBBox(result);
-		is_colliding = (bool)findAny(bbox + pos(), {Flags::entity | Flags::colliding, ref()});
+		check_bbox = bbox.inset(float3(1.1f, 0.1f, 1.1f));
+		is_colliding =
+			(bool)findAny(check_bbox + pos(), {Flags::entity | Flags::colliding, ref()});
 	}
 	if(!is_colliding) {
 		m_bbox = bbox;
@@ -213,7 +223,8 @@ void Door::think() {
 
 	if(m_update_anim) {
 		replicate();
-		playSequence(m_proto.seq_ids[m_state]);
+		if(m_proto.seq_ids[m_state] != -1)
+			playSequence(m_proto.seq_ids[m_state]);
 		m_update_anim = false;
 	}
 	if(classId() == DoorClassId::sliding && m_state == DoorState::opened_in &&
@@ -242,9 +253,9 @@ void Door::onAnimFinished() {
 }
 
 void Door::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source) {
-	if(!isOpened() && damage_type == DamageType::bludgeoning) {
+	if(!isOpened() && damage_type == DamageType::bludgeoning && classId() != DoorClassId::sliding) {
 		float door_force = dot(force.xz(), m_open_in_dir);
-		if(fabs(door_force) >= 8.0f && classId() != DoorClassId::sliding) {
+		if(fabs(door_force) >= 8.0f) {
 			bool opening_in = door_force > 0.0f;
 
 			if(classId() == DoorClassId::rotating_in && !opening_in)

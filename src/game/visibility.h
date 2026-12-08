@@ -58,9 +58,13 @@ class WorldViewer {
 	Intersection trace(const Segment3F &segment, const FindFilter &filter = FindFilter()) const;
 
 	void setSeeAll(bool see_all) { m_see_all = see_all; }
+	void setHideOccluders(bool hide);
+	bool hideOccluders() const { return m_hide_occluders; }
 
   protected:
 	bool isMovable(const Entity &entity) const;
+	bool isOccluderVisible(int occluder_id) const;
+	void applyOccluderVisibility();
 
 	vector<VisEntity> m_entities;
 	OccluderConfig m_occluder_config;
@@ -70,6 +74,8 @@ class WorldViewer {
 	EntityRef m_spectator;
 	float3 m_cur_pos, m_eye_pos;
 	bool m_see_all;
+	bool m_hide_occluders;
+	bool m_occluders_dirty;
 };
 
 }

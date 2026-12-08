@@ -25,6 +25,7 @@ class Hud : public HudWidget {
 	HudMainPanel *mainPanel() { return m_main_panel.get(); }
 
 	int exitRequested() const { return m_exit_value; }
+	bool consumeCenterCameraRequest();
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -35,6 +36,7 @@ class Hud : public HudWidget {
   private:
 	int m_selected_layer;
 	int m_exit_value;
+	bool m_center_camera_requested = false;
 	PHudMainPanel m_main_panel;
 	PHudLayer m_layers[layer_count];
 };

@@ -201,9 +201,12 @@ void Grid::updateNode(int id) const {
 }
 
 const IRect Grid::nodeCoords(const FBox &box) const {
-	auto pmin = worldToGrid(vmax(int2(0, 0), int2(box.x(), box.z())));
-	auto pmax = worldToGrid(int2(box.ex() - big_epsilon, box.ez() - big_epsilon));
-	pmax = vmin(vmax(pmin, pmax), m_size - int2(1, 1));
+	if(m_size.x <= 0 || m_size.y <= 0)
+		return IRect(0, 0, 0, 0);
+	int2 max_node = m_size - int2(1, 1);
+	auto pmin = vmin(worldToGrid(vmax(int2(0, 0), int2(box.x(), box.z()))), max_node);
+	auto pmax = worldToGrid(vmax(int2(0, 0), int2(box.ex() - big_epsilon, box.ez() - big_epsilon)));
+	pmax = vmin(vmax(pmin, pmax), max_node);
 	return IRect(pmin, pmax);
 }
 

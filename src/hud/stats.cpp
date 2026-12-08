@@ -14,8 +14,8 @@ HudStats::HudStats(const FRect &target_rect) : HudLayer(target_rect) {
 
 	FRect sub_rect(rect().size());
 	sub_rect = {{sub_rect.x(), sub_rect.y() + topOffset()}, sub_rect.max()};
-	sub_rect = sub_rect.inset(float2(layer_spacing, layer_spacing));
-	sub_rect = {sub_rect.min(), {sub_rect.ex(), sub_rect.y() + 300.0f}};
+	sub_rect = sub_rect.inset(float2(spacing, spacing));
+	sub_rect = {sub_rect.min(), {sub_rect.ex(), sub_rect.y() + 240.0f}};
 
 	m_grid = make_shared<HudGrid>(sub_rect);
 	m_grid->addColumn("Nick name", 120.0f);

@@ -10,7 +10,7 @@ namespace game {
 
 WorldViewer::WorldViewer(PWorld world, EntityRef spectator)
 	: m_world(world), m_spectator(spectator), m_occluder_config(world->tileMap().occluderMap()),
-	  m_see_all(false) {
+	  m_see_all(false), m_hide_occluders(false), m_occluders_dirty(false) {
 	DASSERT(m_world);
 }
 
@@ -23,6 +23,32 @@ void WorldViewer::setSpectator(EntityRef spectator) {
 		return;
 	m_spectator = spectator;
 	m_entities.clear();
+}
+
+void WorldViewer::setHideOccluders(bool hide) {
+	if(m_hide_occluders == hide)
+		return;
+	m_hide_occluders = hide;
+	applyOccluderVisibility();
+}
+
+bool WorldViewer::isOccluderVisible(int occluder_id) const {
+	if(m_hide_occluders && occluder_id >= 0)
+		return false;
+	return m_occluder_config.isVisible(occluder_id);
+}
+
+void WorldViewer::applyOccluderVisibility() {
+	if(m_hide_occluders) {
+		OccluderConfig hidden_config(m_world->tileMap().occluderMap());
+		int count = m_world->tileMap().occluderMap().size();
+		for(int n = 0; n < count; n++)
+			hidden_config.setVisible(n, false);
+		m_world->tileMap().updateVisibility(hidden_config);
+	} else {
+		m_world->tileMap().updateVisibility(m_occluder_config);
+	}
+	m_occluders_dirty = false;
 }
 
 bool WorldViewer::isMovable(const Entity &entity) const {
@@ -46,6 +72,8 @@ void WorldViewer::update(double time_diff) {
 			vis_entity.mode = entity ? VisEntity::visible : VisEntity::invisible;
 			vis_entity.occluder_id = -1;
 		}
+		if(m_occluders_dirty)
+			applyOccluderVisibility();
 		return;
 	}
 
@@ -138,8 +166,8 @@ void WorldViewer::update(double time_diff) {
 		}
 	}
 
-	if(m_occluder_config.update(spectator->boundingBox()))
-		m_world->tileMap().updateVisibility(m_occluder_config);
+	if(m_occluder_config.update(spectator->boundingBox()) || m_occluders_dirty)
+		applyOccluderVisibility();
 }
 
 const FBox WorldViewer::refBBox(ObjectRef ref) const {
@@ -204,7 +232,7 @@ void WorldViewer::addToRender(SceneRenderer &renderer) const {
 								   vis_entity.shadow.get() :
 								   m_world->refEntity(vis_entity.ref);
 
-		if(entity && m_occluder_config.isVisible(vis_entity.occluder_id))
+		if(entity && isOccluderVisible(vis_entity.occluder_id))
 			entity->addToRender(renderer, (IColor)FColor(1.0f, 1.0f, 1.0f, blend_value));
 	}
 }
@@ -237,7 +265,7 @@ Intersection WorldViewer::pixelIntersect(const int2 &screen_pos, const FindFilte
 
 		for(int n = 0; n < (int)m_entities.size(); n++) {
 			const Entity *entity = refEntity(n);
-			if(!entity || !m_occluder_config.isVisible(m_entities[n].occluder_id) ||
+			if(!entity || !isOccluderVisible(m_entities[n].occluder_id) ||
 			   !Flags::test(entity->flags(), filter.flags()) || n == ignore_index)
 				continue;
 			if(!entity->testPixel(screen_pos))
@@ -268,7 +296,7 @@ Intersection WorldViewer::trace(const Segment3F &segment, const FindFilter &filt
 
 		for(int n = 0; n < (int)m_entities.size(); n++) {
 			const Entity *entity = refEntity(n);
-			if(!entity || !m_occluder_config.isVisible(m_entities[n].occluder_id) ||
+			if(!entity || !isOccluderVisible(m_entities[n].occluder_id) ||
 			   !Flags::test(entity->flags(), filter.flags()) || n == ignore_index)
 				continue;
 

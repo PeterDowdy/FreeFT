@@ -29,12 +29,14 @@ class Controller {
 
 	double timeMultiplier() const { return m_time_multiplier; }
 	void setTimeMultiplier(double mul) { m_time_multiplier = mul; }
+	void centerCameraOnPC();
 	static void setProfilerStats(string);
 
   protected:
 	void updatePC();
 	void onInput(const InputEvent &);
 	void drawDebugInfo(Canvas2D &) const;
+	void drawCursorIndicator(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
@@ -67,9 +69,20 @@ class Controller {
 	int2 m_view_pos;
 	int2 m_last_mouse_pos;
 
+	enum class CursorMode {
+		none,
+		attack,
+		interact,
+	};
+
 	double m_time_multiplier;
 	bool m_debug_ai, m_debug_navi;
 	bool m_show_debug_info;
+	bool m_peek_occluders;
+
+	CursorMode m_cursor_mode;
+	bool m_show_cursor_hit_chance;
+	float m_cursor_hit_chance;
 
 	Ray3F m_screen_ray;
 	game::Intersection m_isect, m_full_isect;

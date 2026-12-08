@@ -3,6 +3,8 @@
 
 #include "net/client.h"
 
+#include <cstdio>
+
 #include "game/actor.h"
 #include "game/world.h"
 #include "net/host.h"
@@ -91,7 +93,10 @@ void Client::disconnect() {
 Client::~Client() { disconnect(); }
 
 void Client::setWorld(game::PWorld world) {
-	DASSERT(m_mode == Mode::waiting_for_world_update);
+	if(m_mode != Mode::waiting_for_world_update) {
+		m_world = world;
+		return;
+	}
 
 	if(world->mapName() == m_level_info.map_name) {
 		if(m_level_info.game_mode == GameModeId::death_match)
@@ -108,6 +113,16 @@ void Client::beginFrame() {
 	if(m_server_id == -1)
 		return;
 	RemoteHost *host = getRemoteHost(m_server_id);
+	if(!host)
+		return;
+
+	auto handleServerDisconnect = [&]() {
+		printf("Disconnected by server.\n");
+		removeRemoteHost(m_server_id);
+		m_server_id = -1;
+		m_client_id = -1;
+		m_mode = Mode::disconnected;
+	};
 
 	if(m_mode == Mode::connecting) {
 		while(const Chunk *chunk_ptr = host->getIChunk()) {
@@ -118,11 +133,27 @@ void Client::beginFrame() {
 				m_client_id = decodeInt(chunk);
 				m_level_info.load(chunk);
 				m_mode = Mode::waiting_for_world_update;
+				break;
 			} else if(chunk.type() == ChunkType::join_refuse) {
 				chunk >> m_refuse_reason;
 				removeRemoteHost(m_server_id);
 				m_server_id = -1;
 				m_mode = Mode::refused;
+				return;
+			} else if(chunk.type() == ChunkType::leave) {
+				handleServerDisconnect();
+				return;
+			}
+		}
+	}
+
+	if(m_mode == Mode::waiting_for_world_update) {
+		while(const Chunk *chunk_ptr = host->getIChunk()) {
+			InChunk chunk(*chunk_ptr);
+
+			if(chunk.type() == ChunkType::leave) {
+				handleServerDisconnect();
+				return;
 			}
 		}
 	}
@@ -148,8 +179,13 @@ void Client::beginFrame() {
 				//TODO: message about changed map first?
 				m_world.reset();
 				break;
-			} else if(chunk.type() == ChunkType::message)
-				m_world->onMessage(chunk, -1);
+			} else if(chunk.type() == ChunkType::message) {
+				if(m_world)
+					m_world->onMessage(chunk, -1);
+			} else if(chunk.type() == ChunkType::leave) {
+				handleServerDisconnect();
+				return;
+			}
 		}
 	}
 }
@@ -161,6 +197,12 @@ void Client::finishFrame() {
 		return;
 
 	RemoteHost *host = getRemoteHost(m_server_id);
+	if(!host) {
+		m_server_id = -1;
+		m_client_id = -1;
+		m_mode = Mode::disconnected;
+		return;
+	}
 	beginSending(m_server_id);
 
 	if(m_mode == Mode::playing) {
@@ -169,6 +211,15 @@ void Client::finishFrame() {
 
 			if(chunk.type() == ChunkType::entity_delete || chunk.type() == ChunkType::entity_full)
 				entityUpdate(chunk);
+			else if(chunk.type() == ChunkType::leave) {
+				finishSending();
+				printf("Disconnected by server.\n");
+				removeRemoteHost(m_server_id);
+				m_server_id = -1;
+				m_client_id = -1;
+				m_mode = Mode::disconnected;
+				return;
+			}
 		}
 	}
 
@@ -195,6 +246,8 @@ void Client::entityUpdate(InChunk &chunk) {
 
 void Client::sendMessage(CSpan<char> data, int target_id) {
 	DASSERT(target_id == -1);
+	if(m_server_id == -1)
+		return;
 	RemoteHost *server = getRemoteHost(m_server_id);
 	if(server)
 		server->enqueChunk(data, ChunkType::message, 1);

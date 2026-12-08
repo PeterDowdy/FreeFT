@@ -34,6 +34,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	ui::PImageButton m_exit;
 
 	ui::PFileDialog m_file_dialog;
+	ui::PMessageBox m_message_box;
 
 	hud::PMultiPlayerMenu m_multi_menu;
 	//	hud::PSinglePlayerMenu m_single_menu;
@@ -47,6 +48,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 		mode_starting_multi,
 		mode_starting_server,
 		mode_loading,
+		mode_dialog,
 		mode_quitting,
 	} m_mode,
 		m_next_mode;

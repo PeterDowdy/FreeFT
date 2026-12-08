@@ -59,7 +59,7 @@ void Container::initialize() {
 	m_update_anim = false;
 	m_state = m_target_state =
 		m_proto.is_always_opened ? ContainerState::opened : ContainerState::closed;
-	if(!m_proto.is_always_opened)
+	if(!m_proto.is_always_opened && m_proto.seq_ids[m_state] != -1)
 		playSequence(m_proto.seq_ids[m_state], false);
 }
 
@@ -113,7 +113,8 @@ void Container::think() {
 	}
 	if(m_update_anim) {
 		replicate();
-		playSequence(m_proto.seq_ids[m_state]);
+		if(m_proto.seq_ids[m_state] != -1)
+			playSequence(m_proto.seq_ids[m_state]);
 		m_update_anim = false;
 	}
 }
