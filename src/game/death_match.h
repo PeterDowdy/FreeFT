@@ -8,7 +8,21 @@
 
 namespace game {
 
-class DeathMatchServer : public GameModeServer {
+struct ReplicatedVehicle {
+	int client_id = -1;
+	string type;
+	float3 pos = float3(0.0f, 0.0f, 0.0f);
+	float dir_angle = 0.0f;
+	int hp = 250;
+};
+
+class DeathMatch {
+  public:
+	virtual ~DeathMatch() = default;
+	virtual vector<ReplicatedVehicle> activeVehicles() const = 0;
+};
+
+class DeathMatchServer : public GameModeServer, public DeathMatch {
   public:
 	static constexpr int respawn_delay = 5;
 	static constexpr double objective_cooldown = 5.0;
@@ -24,6 +38,7 @@ class DeathMatchServer : public GameModeServer {
 
 	void tick(double time_diff) override;
 	void onMessage(MemoryStream &, MessageId, int source_id) override;
+	vector<ReplicatedVehicle> activeVehicles() const override;
 
 	struct ClientInfo {
 		ClientInfo();
@@ -35,6 +50,10 @@ class DeathMatchServer : public GameModeServer {
 		int team_id;
 		int max_pcs;
 		bool is_respawning;
+		bool in_vehicle = false;
+		string vehicle_type;
+		float vehicle_angle = 0.0f;
+		int vehicle_hp = 250;
 	};
 
   private:
@@ -54,9 +73,13 @@ class DeathMatchServer : public GameModeServer {
 	std::map<int, ClientInfo> m_client_infos;
 	std::map<int, double> m_objective_cooldowns;
 	std::map<pair<int, int>, ScavengerTrack> m_scavenger_tracks;
+	std::map<int, EntityRef> m_vehicle_drivers;
+	std::map<int, double> m_vehicle_ram_cooldowns;
+	std::map<int, double> m_vehicle_sync_timers;
+	std::map<int, float3> m_vehicle_last_pos;
 };
 
-class DeathMatchClient : public GameModeClient {
+class DeathMatchClient : public GameModeClient, public DeathMatch {
   public:
 	typedef DeathMatchServer::ClientInfo ClientInfo;
 
@@ -65,6 +88,7 @@ class DeathMatchClient : public GameModeClient {
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	void tick(double time_diff) override;
 	void onMessage(MemoryStream &, MessageId, int source_id) override;
+	vector<ReplicatedVehicle> activeVehicles() const override;
 
 	const vector<GameClientStats> stats() const override;
 	const UserMessage userMessage(UserMessageType) override;

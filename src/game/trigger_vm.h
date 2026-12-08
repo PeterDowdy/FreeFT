@@ -1,0 +1,70 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+#include "game/base.h"
+#include <map>
+#include <set>
+
+namespace game {
+
+class World;
+class SinglePlayerMode;
+
+struct TriggerOp {
+	bool is_condition = false;
+	string name;
+	string p1;
+	string p2;
+	int v = 0;
+};
+
+struct TriggerRule {
+	string name;
+	bool repeatable = false;
+	bool enabled = true;
+	bool fired = false;
+	bool executing = false;
+	int action_pc = 0;
+	double wait_remaining = 0.0;
+	double cooldown = 0.0;
+	vector<TriggerOp> conditions;
+	vector<TriggerOp> actions;
+};
+
+struct TriggerTimer {
+	double remaining = 0.0;
+	bool active = false;
+	bool paused = false;
+	bool expired = false;
+	bool descending = true;
+};
+
+class TriggerVM {
+  public:
+	TriggerVM() = default;
+
+	void loadForMap(ZStr map_name);
+	void tick(double dt, World &world, SinglePlayerMode &sp);
+
+	int triggerCount() const { return (int)m_triggers.size(); }
+	int firedCount() const { return m_fired_count; }
+	bool isMinimapJammed() const { return m_minimap_jammed; }
+
+  private:
+	bool evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
+	void execAction(const TriggerOp &op, World &world, SinglePlayerMode &sp);
+
+	vector<TriggerRule> m_triggers;
+	std::map<string, int> m_vars;
+	std::map<string, TriggerTimer> m_timers;
+	std::map<string, int> m_object_states;
+	std::map<string, string> m_speech_bindings;
+	std::set<string> m_speeches_fired;
+	std::set<string> m_completed_objectives;
+	int m_fired_count = 0;
+	bool m_minimap_jammed = false;
+};
+
+}

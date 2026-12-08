@@ -7,6 +7,7 @@
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
+#include "game/death_match.h"
 #include "game/game_mode.h"
 #include "game/item.h"
 #include "game/pc_controller.h"
@@ -2948,6 +2949,9 @@ void Controller::draw(Canvas2D &canvas) const {
 	if(const auto *sp = singlePlayerMode(); sp && sp->vehicleState().active) {
 		const auto &vs = sp->vehicleState();
 		tryAddVehicleSpriteToScene(scene_renderer, vs.type, vs.pos, vs.dir_angle);
+	} else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode)) {
+		for(const auto &rv : dm->activeVehicles())
+			tryAddVehicleSpriteToScene(scene_renderer, rv.type, rv.pos, rv.dir_angle);
 	}
 
 	if(!m_isect.empty())
@@ -3296,8 +3300,55 @@ void Controller::drawEnemyTurnBanner(Canvas2D &canvas) const {
 
 void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
-	if(!sp)
+	if(!sp) {
+		const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
+		if(!dm)
+			return;
+		auto &font = res::getFont("liberation_16");
+		for(const auto &rv : dm->activeVehicles()) {
+			float2 veh_center = worldToScreen(rv.pos) - float2(m_view_pos);
+			FRect hull(veh_center - float2(44.0f, 24.0f), veh_center + float2(44.0f, 24.0f));
+			FRect inner_hull(hull.min() + float2(4.0f, 4.0f), hull.max() - float2(4.0f, 4.0f));
+
+			canvas.setMaterial({});
+			canvas.addFilledRect(hull, FColor(0.14f, 0.22f, 0.12f, 0.34f));
+			float prev_w = canvas.segmentWidth();
+			canvas.setSegmentWidth(2.0f);
+			canvas.addRect(hull, FColor(0.55f, 0.92f, 0.42f, 0.95f));
+			canvas.addRect(inner_hull, FColor(0.85f, 0.78f, 0.30f, 0.82f));
+			float2 dir_vec(std::cos(rv.dir_angle), std::sin(rv.dir_angle) * 0.5f);
+			canvas.addSegment(veh_center, veh_center + dir_vec * 28.0f,
+							  FColor(0.98f, 0.86f, 0.35f, 0.95f));
+			canvas.setSegmentWidth(prev_w);
+
+			float2 wh(8.0f, 6.0f);
+			FColor wheel_col(0.20f, 0.24f, 0.18f, 0.92f);
+			canvas.addFilledRect(FRect(hull.min() - float2(2.0f, 2.0f), hull.min() + wh), wheel_col);
+			canvas.addFilledRect(
+				FRect(float2(hull.ex() - wh.x, hull.y() - 2.0f),
+					  float2(hull.ex() + 2.0f, hull.y() + wh.y)),
+				wheel_col);
+			canvas.addFilledRect(
+				FRect(float2(hull.x() - 2.0f, hull.ey() - wh.y),
+					  float2(hull.x() + wh.x, hull.ey() + 2.0f)),
+				wheel_col);
+			canvas.addFilledRect(FRect(hull.max() - wh, hull.max() + float2(2.0f, 2.0f)), wheel_col);
+
+			string type_upper = rv.type.empty() ? string("VEHICLE") : rv.type;
+			for(char &c : type_upper)
+				c = (char)std::toupper((unsigned char)c);
+			string badge = stdFormat("[%s | HP %d/250]", type_upper.c_str(), rv.hp);
+			float2 bsz = float2(font.evalExtents(badge).size());
+			float bx = hull.center().x - bsz.x * 0.5f;
+			float by = hull.y() - bsz.y - 12.0f;
+			FRect brect(float2(bx - 6.0f, by - 3.0f), float2(bx + bsz.x + 6.0f, by + bsz.y + 3.0f));
+			canvas.addFilledRect(brect, FColor(0.05f, 0.09f, 0.05f, 0.92f));
+			canvas.addRect(brect, FColor(0.95f, 0.84f, 0.32f, 0.95f));
+			font.draw(canvas, float2(bx, by),
+					  {(IColor)FColor(1.0f, 0.92f, 0.45f, 1.0f), ColorId::black}, badge);
+		}
 		return;
+	}
 
 	// 1. Arcing grenades (bright pulsing green/orange projectile + ground shadow)
 	for(const auto &g : sp->activeGrenades()) {

@@ -1134,6 +1134,293 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("target_map", doc.own(t.target_map));
 			}
 		}
+
+		// Export full <Trigger>\0 bytecode from <TriggerManager>\0 into sibling <trigger_script>
+		if(tm_pos != -1) {
+			auto readI16Local = [&](int off) -> i16 {
+				i16 v = 0;
+				memcpy(&v, bytes.data() + off, 2);
+				return v;
+			};
+			auto sanitizeAscii = [](const string &s) -> string {
+				string out;
+				out.reserve(s.size());
+				for(unsigned char ch : s) {
+					if(ch >= 32 && ch < 127)
+						out.push_back((char)ch);
+				}
+				return out;
+			};
+			auto isPrintable = [](const string &s) -> bool {
+				if(s.empty())
+					return false;
+				for(unsigned char ch : s)
+					if(ch < 32 || ch >= 127)
+						return false;
+				return true;
+			};
+			auto isConditionOp = [](const string &op_name) -> bool {
+				string lo = toLower(op_name);
+				return lo == "variable" || lo == "speech occured" || lo == "speech occurred" ||
+					   lo == "quantity - unit" || lo == "quantity - player" ||
+					   lo == "quantity - team" || lo == "quantity - vehicle" ||
+					   lo == "quantity - mission" || lo == "quantity - inventory" ||
+					   lo == "quantity - entity" || lo == "check object script state" ||
+					   lo == "player move state" || lo == "all alive at exit grid" ||
+					   lo == "unit in zone" || lo == "team in zone" || lo == "player in zone" ||
+					   lo == "entity in zone" || lo == "vehicle in zone" || lo == "timer" ||
+					   lo == "check timer" || lo == "timer expired" || lo == "always" ||
+					   lo == "true" || lo == "never" || lo == "false" || lo == "random" ||
+					   lo == "chance" || lo == "health" || lo == "unit health" ||
+					   lo == "check health" || lo == "door state" || lo == "is door open" ||
+					   lo == "switch state" || lo == "check switch" || lo == "item in inventory" ||
+					   lo == "has item" || lo == "unit alive" || lo == "unit dead" ||
+					   lo == "is alive" || lo == "is dead" || lo == "objective complete" ||
+					   lo == "check objective" || lo == "mission variable" ||
+					   lo == "campaign variable" || lo == "global variable" ||
+					   lo == "team alignment" || lo == "check team alignment" ||
+					   lo == "skill check" || lo == "difficulty" || lo == "time of day" ||
+					   lo == "combat mode";
+			};
+
+			struct ParsedOp {
+				bool is_cond = false;
+				string name;
+				string p1;
+				string p2;
+				int v = 0;
+				bool has_v = false;
+			};
+			struct ParsedTrigger {
+				string name;
+				bool repeatable = false;
+				vector<ParsedOp> ops;
+			};
+
+			int tm_start = tm_pos + 17;
+			int tm_end = (int)bytes.size();
+
+			vector<int> trig_starts;
+			int search_pos = tm_start;
+			while(search_pos < tm_end) {
+				int tp = findTag("<Trigger>\0", 10, search_pos);
+				if(tp == -1)
+					break;
+				trig_starts.push_back(tp);
+				search_pos = tp + 10;
+			}
+
+			vector<ParsedTrigger> parsed_triggers;
+			for(size_t ti = 0; ti < trig_starts.size(); ti++) {
+				int t_start = trig_starts[ti];
+				int t_end = (ti + 1 < trig_starts.size()) ? trig_starts[ti + 1] : tm_end;
+
+				ParsedTrigger ptrig;
+				ptrig.name = "Trigger_" + std::to_string(ti);
+
+				// Locate first <esh>\01\0 in this trigger block to bound header scan
+				int first_esh = t_end;
+				for(int scan = t_start + 10; scan <= t_end - 8; scan++) {
+					if(memcmp(bytes.data() + scan, "<esh>\0", 6) == 0 && bytes[scan + 6] == '1' &&
+					   bytes[scan + 7] == '\0') {
+						first_esh = scan;
+						break;
+					}
+				}
+
+				// Skip "<Trigger>\0" + version string (e.g. "4\0")
+				int hdr = t_start + 10;
+				if(hdr + 2 <= first_esh && bytes[hdr] >= '0' && bytes[hdr] <= '9' &&
+				   bytes[hdr + 1] == '\0')
+					hdr += 2;
+
+				// Extract length-prefixed trigger name from header before first <esh>
+				for(int h = hdr; h + 4 < first_esh; h++) {
+					i32 nlen = readI32(h);
+					if(nlen >= 1 && nlen <= 128 && h + 4 + nlen <= first_esh) {
+						string cand(bytes.data() + h + 4, nlen);
+						while(!cand.empty() && cand.back() == '\0')
+							cand.pop_back();
+						if(isPrintable(cand)) {
+							ptrig.name = std::move(cand);
+							int after_name = h + 4 + nlen;
+							if(after_name + 2 <= first_esh) {
+								unsigned char b0 = (unsigned char)bytes[after_name];
+								unsigned char b1 = (unsigned char)bytes[after_name + 1];
+								if(b0 <= 1 && b1 <= 1)
+									ptrig.repeatable = (b1 != 0);
+							}
+							break;
+						}
+					}
+				}
+
+				// Scan all <esh>\01\0 condition/action blocks in [t_start, t_end)
+				int pos = t_start + 10;
+				while(pos <= t_end - 12) {
+					if(memcmp(bytes.data() + pos, "<esh>\0", 6) != 0 || bytes[pos + 6] != '1' ||
+					   bytes[pos + 7] != '\0') {
+						pos++;
+						continue;
+					}
+
+					i32 nfields = readI32(pos + 8);
+					if(nfields < 0 || nfields > 256) {
+						pos += 8;
+						continue;
+					}
+
+					// Look backward for length-prefixed op name immediately preceding <esh>\01\0
+					string op_name;
+					for(int back = 3; back <= 64; back++) {
+						if(pos - back - 4 < t_start)
+							break;
+						if(readI32(pos - back - 4) == back) {
+							string cand(bytes.data() + pos - back, back);
+							while(!cand.empty() && cand.back() == '\0')
+								cand.pop_back();
+							if(isPrintable(cand)) {
+								op_name = std::move(cand);
+								break;
+							}
+						}
+					}
+
+					int cur = pos + 12;
+					bool parsed_ok = true;
+					ParsedOp pop;
+					pop.name = sanitizeAscii(op_name);
+					pop.is_cond = isConditionOp(pop.name);
+
+					bool has_num_v = false;
+					int num_v = 0;
+					bool has_bool_v = false;
+					int bool_v = 0;
+
+					for(int f = 0; f < nfields; f++) {
+						if(cur + 4 > t_end) {
+							parsed_ok = false;
+							break;
+						}
+						i32 name_len = readI32(cur);
+						cur += 4;
+						if(name_len < 0 || name_len > 256 || cur + name_len + 8 > t_end) {
+							parsed_ok = false;
+							break;
+						}
+						string fname(bytes.data() + cur, name_len);
+						while(!fname.empty() && fname.back() == '\0')
+							fname.pop_back();
+						cur += name_len;
+						i32 vtype = readI32(cur);
+						cur += 4;
+						i32 vsize = readI32(cur);
+						cur += 4;
+						if(vsize < 0 || cur + vsize > t_end) {
+							parsed_ok = false;
+							break;
+						}
+
+						string lo_fname = toLower(fname);
+						if((vtype == 4 || vtype == 8 || vtype == 9) && vsize >= 4) {
+							i32 slen = readI32(cur);
+							if(slen >= 0 && 4 + slen <= vsize) {
+								string sval(bytes.data() + cur + 4, slen);
+								while(!sval.empty() && sval.back() == '\0')
+									sval.pop_back();
+								sval = sanitizeAscii(sval);
+								if(!sval.empty()) {
+									bool is_primary =
+										(lo_fname == "add objective" ||
+										 lo_fname == "complete objective" ||
+										 lo_fname == "text label" || lo_fname == "variable" ||
+										 lo_fname == "variable name" || lo_fname == "timer" ||
+										 lo_fname == "to timer" || lo_fname == "unit" ||
+										 lo_fname == "entity" || lo_fname == "tag" ||
+										 lo_fname == "door" || lo_fname == "speech" ||
+										 lo_fname == "mission");
+									if(is_primary) {
+										if(!pop.p1.empty() && pop.p2.empty())
+											pop.p2 = std::move(pop.p1);
+										pop.p1 = std::move(sval);
+									} else if(pop.p1.empty()) {
+										pop.p1 = std::move(sval);
+									} else if(pop.p2.empty()) {
+										pop.p2 = std::move(sval);
+									}
+								}
+							}
+						} else if(vtype == 3 && vsize >= 4) {
+							if(!has_num_v) {
+								num_v = readI32(cur);
+								has_num_v = true;
+							}
+						} else if(vtype == 2 && vsize == 4) {
+							if(!has_num_v) {
+								float fv = readF32(cur);
+								num_v = (int)(fv >= 0.0f ? fv + 0.5f : fv - 0.5f);
+								has_num_v = true;
+							}
+						} else if(vtype == 22 && vsize == 5) {
+							i16 min_val = readI16Local(cur + 1);
+							i16 max_val = readI16Local(cur + 3);
+							num_v = std::max((int)min_val, (int)max_val);
+							has_num_v = true;
+						} else if(vtype == 1 && vsize >= 1) {
+							int bv = (bytes[cur] != 0) ? 1 : 0;
+							if(lo_fname == "repeatable" || lo_fname == "repeat")
+								ptrig.repeatable = (bv != 0);
+							if(!has_bool_v) {
+								bool_v = bv;
+								has_bool_v = true;
+							}
+						}
+
+						cur += vsize;
+					}
+
+					if(!parsed_ok) {
+						pos += 8;
+						continue;
+					}
+					pos = cur;
+
+					if(has_num_v) {
+						pop.v = num_v;
+						pop.has_v = true;
+					} else if(has_bool_v) {
+						pop.v = bool_v;
+						pop.has_v = true;
+					}
+
+					if(!pop.name.empty())
+						ptrig.ops.push_back(std::move(pop));
+				}
+
+				if(!ptrig.ops.empty())
+					parsed_triggers.push_back(std::move(ptrig));
+			}
+
+			if(!parsed_triggers.empty()) {
+				auto tscript = doc.addChild("trigger_script");
+				for(const auto &tr : parsed_triggers) {
+					auto tnode = tscript.addChild("tr");
+					tnode.addAttrib("name", doc.own(tr.name));
+					tnode.addAttrib("rep", tr.repeatable ? 1 : 0);
+					for(const auto &op : tr.ops) {
+						auto onode = tnode.addChild("op");
+						onode.addAttrib("kind", op.is_cond ? "cond" : "act");
+						onode.addAttrib("name", doc.own(op.name));
+						if(!op.p1.empty())
+							onode.addAttrib("p1", doc.own(op.p1));
+						if(!op.p2.empty())
+							onode.addAttrib("p2", doc.own(op.p2));
+						if(op.has_v)
+							onode.addAttrib("v", op.v);
+					}
+				}
+			}
+		}
 	}
 
 	return doc.save(sr_out);

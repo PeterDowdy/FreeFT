@@ -103,6 +103,7 @@ set(HEADERS_freeft_game
     game/tile.h
     game/tile_map.h
     game/trigger.h
+    game/trigger_vm.h
     game/turret.h
     game/visibility.h
     game/weapon.h
@@ -143,6 +144,7 @@ set(SOURCES_freeft_game
     game/tile_map.cpp
     game/tile_map_legacy.cpp
     game/trigger.cpp
+    game/trigger_vm.cpp
     game/turret.cpp
     game/visibility.cpp
     game/weapon.cpp

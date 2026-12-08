@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/game_mode.h"
+#include "game/trigger_vm.h"
 #include <deque>
 #include <map>
 #include <set>
@@ -134,6 +135,7 @@ class SinglePlayerMode : public GameMode {
 	bool useUtilityItem(Actor *actor);
 	void syncSquadToCampaignState();
 	void saveWorldDelta();
+	void pushToast(string msg);
 	string consumeToast();
 	int remainingObjectives() const;
 
@@ -142,6 +144,10 @@ class SinglePlayerMode : public GameMode {
 	void setMissionTimer(double seconds);
 	double missionTimer() const { return m_mission_timer; }
 	const vector<string> &scriptObjectives() const { return m_script_objectives; }
+	void addScriptObjective(const string &obj);
+	void completeScriptObjective(const string &obj);
+	void triggerMissionComplete(const string &next_map = "");
+	const TriggerVM &triggerVM() const { return m_trigger_vm; }
 
 	int livingEnemies() const { return m_living_enemies; }
 	int initialEnemies() const { return m_initial_enemies; }
@@ -153,7 +159,6 @@ class SinglePlayerMode : public GameMode {
   private:
 	static ActorInventory defaultSquadInventory();
 	static ActorInventory buildInventoryFromSnapshot(const SoldierRPG &rpg);
-	void pushToast(string msg);
 
 	static SinglePlayerMode *s_active_instance;
 
@@ -197,6 +202,7 @@ class SinglePlayerMode : public GameMode {
 	vector<EntityRef> m_enemy_turn_queue;
 	int m_enemy_turn_idx = 0;
 	double m_enemy_unit_timer = 0.0;
+	TriggerVM m_trigger_vm;
 };
 
 }

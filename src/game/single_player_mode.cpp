@@ -893,6 +893,8 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			m_has_key_doors_rule = true;
 		}
 	}
+
+	m_trigger_vm.loadForMap(m_world.mapName());
 }
 
 SinglePlayerMode::~SinglePlayerMode() {
@@ -936,6 +938,45 @@ string SinglePlayerMode::consumeToast() {
 	string out = std::move(m_toasts.front());
 	m_toasts.pop_front();
 	return out;
+}
+
+void SinglePlayerMode::addScriptObjective(const string &obj) {
+	if(obj.empty())
+		return;
+	if(std::find(m_script_objectives.begin(), m_script_objectives.end(), obj) ==
+	   m_script_objectives.end())
+		m_script_objectives.push_back(obj);
+}
+
+void SinglePlayerMode::completeScriptObjective(const string &obj) {
+	if(obj.empty())
+		return;
+	auto it = std::find(m_script_objectives.begin(), m_script_objectives.end(), obj);
+	if(it != m_script_objectives.end())
+		m_script_objectives.erase(it);
+}
+
+void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
+	if(m_mission_complete)
+		return;
+	m_mission_complete = true;
+	string cur_map = m_world.mapName();
+	if(cur_map.starts_with("mission") &&
+	   campaignState().completed_missions.find(cur_map) ==
+		   campaignState().completed_missions.end()) {
+		campaignState().completed_missions.insert(cur_map);
+		campaignState().scrip += 500;
+		campaignState().karma += 10;
+		awardXP(250, "Mission complete");
+	}
+	if(next_map == "VICTORY" || cur_map.starts_with("mission26")) {
+		m_victory_triggered = true;
+		m_pending_speech_tag = "CAMPAIGN_VICTORY";
+	} else {
+		m_pending_speech_tag = "MISSION_COMPLETE";
+		if(!next_map.empty() && m_pending_next_map.empty())
+			m_pending_next_map = next_map;
+	}
 }
 
 void SinglePlayerMode::awardXP(int amount, const char *reason) {
@@ -2354,6 +2395,8 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 	}
 
+	m_trigger_vm.tick(time_diff, m_world, *this);
+
 	Str map_name = m_world.mapName();
 	string map_str(map_name);
 	bool is_combat_tut =
@@ -2548,7 +2591,7 @@ void SinglePlayerMode::tick(double time_diff) {
 				if(!trigger)
 					continue;
 
-				if(trigger->classId() == TriggerClassId::exit_zone) {
+				if(trigger->classId() == TriggerClassId::exit_zone && trigger->isActive()) {
 					if(overlaps(actor_box, trigger->boundingBox())) {
 						if(trigger->tag() == "BunkerExit") {
 							overlapping_bunker_exit = true;
