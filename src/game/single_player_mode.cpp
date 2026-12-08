@@ -1505,6 +1505,7 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 			}
 		}
 		m_vehicle.active = false;
+		m_vehicle.ram_cooldown = 0.0;
 		m_vehicle.passenger_pcs.clear();
 		campaignState().vehicle = "None (On Foot)";
 		pushToast("Disembarked vehicle");
@@ -1537,6 +1538,7 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	m_vehicle.dir_angle = actor->dirAngle();
 	m_vehicle.hp = 250;
 	m_vehicle.max_hp = 250;
+	m_vehicle.ram_cooldown = 0.0;
 	m_vehicle.passenger_pcs.clear();
 
 	// Driver (active PC) first, then all other living squad PCs
@@ -1692,6 +1694,157 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		return tryMentats();
 
 	return tryBuffout() || tryMentats();
+}
+
+bool SinglePlayerMode::useUtilityItem(Actor *actor) {
+	if(!actor || actor->isDead())
+		return false;
+
+	string soldier_name;
+	PCIndex pc_idx = findPC(actor->ref());
+	if(PlayableCharacter *p = pc(pc_idx))
+		soldier_name = p->character().name();
+	else if(m_pc)
+		soldier_name = m_pc->character().name();
+	if(soldier_name.empty())
+		return false;
+
+	SoldierRPG &rpg = soldierRPG(soldier_name);
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+
+	// Skill books (+5 permanent skill)
+	struct SkillBook {
+		const char *proto_id;
+		const char *display_name;
+		int skill_idx;
+	};
+	static constexpr SkillBook s_skill_books[5] = {
+		{"guns_and_bullets", "Guns and Bullets", 0},
+		{"first_aid_book", "First Aid Book", 5},
+		{"scout_handbook", "Scout Handbook", 14},
+		{"big_book_of_science", "Big Book of Science", 10},
+		{"deans_electronics", "Dean's Electronics", 11},
+	};
+	for(const auto &book : s_skill_books) {
+		ProtoIndex proto = findProto(book.proto_id, ProtoId::other);
+		if(proto.isValid()) {
+			int entry_id = inv.find(Item(proto));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				rpg.skills[book.skill_idx] = min(200, rpg.skills[book.skill_idx] + 5);
+				pushToast(string("Read ") + book.display_name + ": +5 " +
+						  SoldierRPG::skillName(book.skill_idx) + "!");
+				return true;
+			}
+		}
+	}
+
+	int max_hp = int(actor->proto().actor->hit_points) + (rpg.level - 1) * 10;
+	int missing = max(0, max_hp - actor->hitPoints());
+
+	// Trauma Kit (+60 HP, cures crippled limbs)
+	if(missing > 0 || rpg.crippled_leg || rpg.crippled_arm) {
+		ProtoIndex proto = findProto("trauma_kit", ProtoId::other);
+		if(proto.isValid()) {
+			int entry_id = inv.find(Item(proto));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				rpg.crippled_leg = false;
+				rpg.crippled_arm = false;
+				int heal = min(60, missing);
+				if(heal > 0)
+					adjustActorHP(actor, heal);
+				pushToast("Used Trauma Kit (cured limbs, +" + std::to_string(heal) + " HP)!");
+				return true;
+			}
+		}
+	}
+
+	// Nuka-Cola (+15 HP)
+	if(missing > 0) {
+		ProtoIndex proto = findProto("nuka_cola", ProtoId::other);
+		if(proto.isValid()) {
+			int entry_id = inv.find(Item(proto));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				int heal = min(15, missing);
+				if(heal > 0)
+					adjustActorHP(actor, heal);
+				pushToast("Drank Nuka-Cola (+15 HP)!");
+				return true;
+			}
+		}
+	}
+
+	// Stealth Boy (activates sneaking + 30s stealth boost)
+	if(rpg.stealth_boy_timer <= 0.0) {
+		ProtoIndex proto = findProto("stealth_boy", ProtoId::other);
+		if(proto.isValid()) {
+			int entry_id = inv.find(Item(proto));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				rpg.sneaking = true;
+				if(actor->canChangeStance())
+					actor->setOrder(POrder(new ChangeStanceOrder(Stance::crouch)), true);
+				rpg.stealth_boy_sneak_bonus = min(50, max(0, 200 - rpg.skills[7]));
+				rpg.skills[7] += rpg.stealth_boy_sneak_bonus;
+				rpg.stealth_boy_timer = 30.0;
+				pushToast("Stealth Boy activated (30s)!");
+				return true;
+			}
+		}
+	}
+
+	// Frag Mine (plants armed trap_zone at PC's feet)
+	{
+		ProtoIndex proto = findProto("mine_frag", ProtoId::other);
+		if(proto.isValid()) {
+			int entry_id = inv.find(Item(proto));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				float3 p = actor->pos();
+				FBox mine_box(p + float3(-2.5f, 0.0f, -2.5f), p + float3(2.5f, 4.0f, 2.5f));
+				PEntity ent(new Trigger(TriggerClassId::trap_zone, mine_box));
+				auto *mine = static_cast<Trigger *>(ent.get());
+				mine->setActive(true);
+				mine->setDamage(65);
+				mine->setTag("PlayerMine");
+				m_world.addEntity(std::move(ent));
+				pushToast("Planted Frag Mine!");
+				return true;
+			}
+		}
+	}
+
+	// Buffout / Mentats delegation
+	{
+		ProtoIndex proto = findProto("buffout", ProtoId::other);
+		if(proto.isValid() && inv.find(Item(proto)) != -1) {
+			if(useChem(actor, "buffout"))
+				return true;
+		}
+	}
+	{
+		ProtoIndex proto = findProto("mentats", ProtoId::other);
+		if(proto.isValid() && inv.find(Item(proto)) != -1) {
+			if(useChem(actor, "mentats"))
+				return true;
+		}
+	}
+
+	// Geiger Counter (non-consumable, checked last)
+	{
+		ProtoIndex proto = findProto("geiger_counter", ProtoId::other);
+		if(proto.isValid() && inv.find(Item(proto)) != -1) {
+			char buf[64];
+			std::snprintf(buf, sizeof(buf), "Geiger Counter: Rad %d (%s)", rpg.radiation,
+						  (m_in_radiation_zone || rpg.radiation > 0) ? "Elevated" : "Safe");
+			pushToast(buf);
+			return true;
+		}
+	}
+
+	return false;
 }
 
 void SinglePlayerMode::syncSquadToCampaignState() {
@@ -2125,11 +2278,54 @@ void SinglePlayerMode::tick(double time_diff) {
 
 		if(!driver) {
 			m_vehicle.active = false;
+			m_vehicle.ram_cooldown = 0.0;
 			m_vehicle.passenger_pcs.clear();
 			campaignState().vehicle = "None (On Foot)";
 		} else {
+			float3 prev_pos = m_vehicle.pos;
 			m_vehicle.pos = driver->pos();
-			m_vehicle.dir_angle = driver->dirAngle();
+
+			// Smoothly interpolate vehicle heading toward driver's dirAngle at 3.0 rad/s
+			constexpr float kPi = 3.14159265358979323846f;
+			constexpr float kTwoPi = 6.28318530717958647692f;
+			float delta = std::fmod(driver->dirAngle() - m_vehicle.dir_angle, kTwoPi);
+			if(delta > kPi)
+				delta -= kTwoPi;
+			else if(delta < -kPi)
+				delta += kTwoPi;
+			float max_step = 3.0f * float(time_diff);
+			if(std::fabs(delta) <= max_step)
+				m_vehicle.dir_angle = driver->dirAngle();
+			else
+				m_vehicle.dir_angle += (delta > 0.0f ? max_step : -max_step);
+			m_vehicle.dir_angle = std::fmod(m_vehicle.dir_angle, kTwoPi);
+			if(m_vehicle.dir_angle < 0.0f)
+				m_vehicle.dir_angle += kTwoPi;
+
+			// Ramming momentum: damage living hostiles within 10 units when moving rapidly
+			if(m_vehicle.ram_cooldown > 0.0)
+				m_vehicle.ram_cooldown = max(0.0, m_vehicle.ram_cooldown - time_diff);
+			if(m_vehicle.ram_cooldown <= 0.0 && distance(driver->pos(), prev_pos) > 0.2f) {
+				bool rammed = false;
+				for(int n = 0; n < m_world.entityCount(); n++) {
+					Actor *other = m_world.refEntity<Actor>(n);
+					if(!other || other->factionId() <= 0 || other->isDead())
+						continue;
+					if(distance(m_vehicle.pos, other->pos()) <= 10.0f) {
+						float3 push_dir = other->pos() - m_vehicle.pos;
+						float len = length(push_dir);
+						float3 force =
+							len > 0.001f ? (push_dir / len) * 20.0f : float3(0.0f, 8.0f, 0.0f);
+						other->onImpact(DamageType::bludgeoning, 20.0f, force, driver->ref());
+						rammed = true;
+					}
+				}
+				if(rammed) {
+					m_vehicle.ram_cooldown = 1.0;
+					pushToast("Vehicle rammed hostile! (20 dmg)");
+				}
+			}
+
 			for(int idx : m_vehicle.passenger_pcs) {
 				if(idx == driver_idx)
 					continue;
@@ -2307,6 +2503,15 @@ void SinglePlayerMode::tick(double time_diff) {
 					pushToast(pc_entry.character().name() + ": Mentats wore off");
 				}
 			}
+			if(rpg.stealth_boy_timer > 0.0) {
+				rpg.stealth_boy_timer -= time_diff;
+				if(rpg.stealth_boy_timer <= 0.0) {
+					rpg.stealth_boy_timer = 0.0;
+					rpg.skills[7] = max(0, rpg.skills[7] - rpg.stealth_boy_sneak_bonus);
+					rpg.stealth_boy_sneak_bonus = 0;
+					pushToast(pc_entry.character().name() + ": Stealth Boy wore off");
+				}
+			}
 
 			// Regenerate AP in CTB mode
 			if(campaignState().combat_mode == CombatMode::ctb)
@@ -2394,7 +2599,8 @@ void SinglePlayerMode::tick(double time_diff) {
 						m_pending_speech_tag = stag;
 					}
 				} else if(trigger->classId() == TriggerClassId::trap_zone && trigger->isActive()) {
-					if(!rpg.sneaking && overlaps(actor_box, trigger->boundingBox())) {
+					if(trigger->tag() != "PlayerMine" && !rpg.sneaking &&
+					   overlaps(actor_box, trigger->boundingBox())) {
 						int dmg = trigger->damage() > 0 ? trigger->damage() : 35;
 						actor->onImpact(DamageType::explosive, float(dmg),
 										float3(0.0f, 8.0f, 0.0f), trigger->ref());
@@ -2459,6 +2665,28 @@ void SinglePlayerMode::tick(double time_diff) {
 	if(!overlapping_radiation) {
 		m_in_radiation_zone = false;
 		m_rad_accum = 0.0;
+	}
+
+	// Detonate player-planted mines when living hostiles step on them
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::trap_zone || !trigger->isActive() ||
+		   trigger->tag() != "PlayerMine")
+			continue;
+		FBox mine_box = trigger->boundingBox();
+		for(int k = 0; k < m_world.entityCount(); k++) {
+			Actor *hostile = m_world.refEntity<Actor>(k);
+			if(!hostile || hostile->factionId() <= 0 || hostile->isDead())
+				continue;
+			if(overlaps(hostile->boundingBox(), mine_box)) {
+				int dmg = trigger->damage() > 0 ? trigger->damage() : 65;
+				hostile->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 10.0f, 0.0f),
+								  trigger->ref());
+				trigger->setActive(false);
+				pushToast("Enemy triggered Frag Mine!");
+				break;
+			}
+		}
 	}
 
 	if(is_combat_tut && m_initial_enemies > 0 && m_living_enemies == 0 && !m_mission_complete) {

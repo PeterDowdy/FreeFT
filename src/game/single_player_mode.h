@@ -33,8 +33,10 @@ struct SoldierRPG {
 	double rad_resist_timer = 0.0;
 	double buffout_timer = 0.0;
 	double mentats_timer = 0.0;
+	double stealth_boy_timer = 0.0;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
+	int stealth_boy_sneak_bonus = 0;
 	vector<string> perks;
 
 	// Persistent gear snapshot
@@ -50,6 +52,7 @@ struct VehicleState {
 	float3 pos = float3(0, 0, 0);
 	float dir_angle = 0.0f;
 	int hp = 250, max_hp = 250;
+	double ram_cooldown = 0.0;
 	vector<int> passenger_pcs;
 };
 
@@ -128,6 +131,7 @@ class SinglePlayerMode : public GameMode {
 	const VehicleState &vehicleState() const { return m_vehicle; }
 	bool useRadAway(Actor *actor);
 	bool useChem(Actor *actor, const string &chem_id = "");
+	bool useUtilityItem(Actor *actor);
 	void syncSquadToCampaignState();
 	void saveWorldDelta();
 	string consumeToast();

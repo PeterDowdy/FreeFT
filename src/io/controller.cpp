@@ -362,26 +362,26 @@ static constexpr int s_world_map_nodes_per_page = 9;
 
 static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
 	{
-		{"Bunker Alpha", "Home Base", "bunker01.xml", 0.12f, 0.22f},
-		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.25f, 0.48f},
-		{"Freeport", "Mission 02", "mission02.mod", 0.32f, 0.18f},
-		{"Rock Falls", "Mission 03", "mission03.xml", 0.46f, 0.42f},
-		{"Macomb", "Mission 04", "mission04.xml", 0.35f, 0.76f},
-		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.58f, 0.18f},
-		{"Preoria", "Mission 05", "mission05.mod", 0.62f, 0.72f},
-		{"Quincy", "Mission 06", "mission06.mod", 0.76f, 0.48f},
-		{"Mardin", "Mission 07", "mission07.xml", 0.87f, 0.22f},
+		{"Bunker Alpha", "Home Base", "bunker01.xml", 0.09f, 0.22f},
+		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.19f, 0.48f},
+		{"Freeport", "Mission 02", "mission02.mod", 0.25f, 0.18f},
+		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
+		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
+		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.46f, 0.18f},
+		{"Preoria", "Mission 05", "mission05.mod", 0.49f, 0.72f},
+		{"Quincy", "Mission 06", "mission06.mod", 0.60f, 0.48f},
+		{"Mardin", "Mission 07", "mission07.xml", 0.69f, 0.22f},
 	},
 	{
-		{"St. Louis", "Mission 08", "mission08.xml", 0.12f, 0.24f},
-		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.24f, 0.56f},
-		{"Jefferson", "Mission 09", "mission09.xml", 0.34f, 0.20f},
-		{"Kansas City", "Mission 10", "mission10.xml", 0.46f, 0.50f},
-		{"Osceola", "Mission 11", "mission11.xml", 0.38f, 0.78f},
-		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.58f, 0.22f},
-		{"Springfield", "Mission 15", "mission15.xml", 0.64f, 0.74f},
-		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.78f, 0.46f},
-		{"Cheyenne / Vault 0", "Mission 26", "mission26.xml", 0.86f, 0.18f},
+		{"St. Louis", "Mission 08", "mission08.xml", 0.09f, 0.24f},
+		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.19f, 0.56f},
+		{"Jefferson", "Mission 09", "mission09.xml", 0.27f, 0.20f},
+		{"Kansas City", "Mission 10", "mission10.xml", 0.36f, 0.50f},
+		{"Osceola", "Mission 11", "mission11.xml", 0.30f, 0.78f},
+		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.46f, 0.22f},
+		{"Springfield", "Mission 15", "mission15.xml", 0.51f, 0.74f},
+		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.62f, 0.46f},
+		{"Cheyenne / Vault 0", "Mission 26", "mission26.xml", 0.68f, 0.18f},
 	},
 };
 
@@ -889,7 +889,7 @@ void Controller::openHubModal(HubModal modal) {
 		m_world_map_page = findWorldMapPageForMap(m_world->mapName());
 		int cur_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
 		const auto &node = s_world_map_pages[m_world_map_page][cur_idx];
-		m_free_roam_pos = float2(node.nx, node.ny);
+		m_free_roam_pos = float2(clamp(node.nx, 0.05f, 0.75f), clamp(node.ny, 0.08f, 0.92f));
 		m_free_roam_target = m_free_roam_pos;
 		m_free_roam_enc_dist = 0.0f;
 		m_free_roam_near_node = cur_idx;
@@ -1327,10 +1327,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					}
 				}
 				if(pointInRect(mpos, map_rect)) {
-					float nx = clamp((mpos.x - map_rect.x()) / max(1.0f, map_rect.width()), 0.02f,
-									 0.98f);
-					float ny = clamp((mpos.y - map_rect.y()) / max(1.0f, map_rect.height()), 0.02f,
-									 0.98f);
+					float nx = clamp((mpos.x - map_rect.x()) / max(1.0f, map_rect.width()), 0.05f,
+									 0.75f);
+					float ny = clamp((mpos.y - map_rect.y()) / max(1.0f, map_rect.height()), 0.08f,
+									 0.92f);
 					m_free_roam_target = float2(nx, ny);
 					m_modal_status = "Driving across the Midwest Wasteland...";
 					return;
@@ -2122,6 +2122,11 @@ void Controller::onInput(const InputEvent &event) {
 		cycleMap(-1);
 	} else if(event.keyDown(InputKey::f7) && m_world->mode() == World::Mode::single_player) {
 		cycleHudLayer();
+	} else if(event.keyDown(InputKey::f8) && singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode()) {
+			if(!sp->useUtilityItem(getActor()))
+				showHudNotification("No utility item (book/mine/chem/stealth boy) in inventory");
+		}
 	} else if(event.keyDown(InputKey::f9) && singlePlayerMode()) {
 		quickSaveCampaign();
 	} else if(event.keyDown(InputKey::f10) && singlePlayerMode()) {
@@ -2371,6 +2376,8 @@ void Controller::update(double time_diff) {
 		if(dist > 0.002f) {
 			float step = min(dist, speed * float(time_diff));
 			m_free_roam_pos += (delta / dist) * step;
+			m_free_roam_pos.x = clamp(m_free_roam_pos.x, 0.05f, 0.75f);
+			m_free_roam_pos.y = clamp(m_free_roam_pos.y, 0.08f, 0.92f);
 			revealWorldFogAround(m_world_map_page, m_free_roam_pos);
 			m_free_roam_enc_dist += step;
 
@@ -2559,6 +2566,7 @@ void Controller::update(double time_diff) {
 				   "  kill_all                  - kill all non-player living actors (SP)\n"
 				   "  god [0|1]                 - toggle invulnerability (SP)\n"
 				   "  heal                      - restore player HP to max (SP)\n"
+				   "  use_item                  - use utility item (book/mine/chem/stealth boy) (F8, SP)\n"
 				   "  save / load               - save or load campaign (F9/F10, SP)\n"
 				   "  play_movie <name>         - play Bink .bik cutscene from data/movies/\n"
 				   "  center                    - center camera on player\n"
@@ -2569,7 +2577,7 @@ void Controller::update(double time_diff) {
 				   "  see_all <0|1>             - toggle visibility fog-of-war\n"
 				   "SP hotkeys: F2=combat mode, ENTER=end turn, Y=aim zone, X=sneak, W=overwatch,\n"
 				   "  G=grenade, E=trap/switch/vehicle, F3=RadAway, F4=char create, U=stimpak,\n"
-				   "  L=char sheet, M=world map, F5/F6=cycle map, F7=HUD, F9/F10=save/load\n");
+				   "  L=char sheet, M=world map, F5/F6=cycle map, F7=HUD, F8=use item, F9/F10=save/load\n");
 		} else if(cmd == "maps") {
 			auto maps = discoverMaps();
 			if(maps.empty()) {
@@ -2784,6 +2792,15 @@ void Controller::update(double time_diff) {
 				printf("Player healed to %d/%d HP\n", actor->hitPoints(), max_hp);
 			} else {
 				printf("heal is only available for a living player in single player mode\n");
+			}
+		} else if(cmd == "use_item") {
+			if(auto *sp = singlePlayerMode(); is_sp && sp) {
+				if(!sp->useUtilityItem(getActor())) {
+					printf("No utility item (book/mine/chem/stealth boy) in inventory\n");
+					showHudNotification("No utility item (book/mine/chem/stealth boy) in inventory");
+				}
+			} else {
+				printf("use_item is only available in single player mode\n");
 			}
 		} else if(cmd == "save") {
 			if(is_sp && singlePlayerMode())
@@ -3945,15 +3962,17 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		string label = is_done ? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
 								 stdFormat("[%d] %s", i + 1, node.name);
 		float2 label_sz = float2(font.evalExtents(label).size());
-		float lx = clamp(npos.x - label_sz.x * 0.5f, map_rect.x() + 4.0f,
-						 map_rect.ex() - label_sz.x - 4.0f);
+		float crt_left = map_rect.x() + map_rect.width() * 0.045f;
+		float crt_right = map_rect.x() + map_rect.width() * 0.765f;
+		float lx = clamp(npos.x - label_sz.x * 0.5f, crt_left,
+						 max(crt_left, crt_right - label_sz.x));
 		float ly = npos.y + 12.0f;
 		font.draw(canvas, float2(lx, ly), {(IColor)node_col, ColorId::black}, label);
 
 		string sub = is_current ? stdFormat("%s (HERE)", node.subtitle) : string(node.subtitle);
 		float2 sub_sz = float2(font.evalExtents(sub).size());
-		float sx = clamp(npos.x - sub_sz.x * 0.5f, map_rect.x() + 4.0f,
-						 map_rect.ex() - sub_sz.x - 4.0f);
+		float sx = clamp(npos.x - sub_sz.x * 0.5f, crt_left,
+						 max(crt_left, crt_right - sub_sz.x));
 		font.draw(canvas, float2(sx, ly + 16.0f),
 				  {(IColor)FColor(0.55f, 0.78f, 0.58f, 0.90f), ColorId::black}, sub);
 	}
