@@ -235,6 +235,7 @@ set(HEADERS_freeft_io
     io/game_loop.h
     io/loop.h
     io/main_menu_loop.h
+    io/video_player.h
 )
 
 set(SOURCES_freeft_io
@@ -242,6 +243,7 @@ set(SOURCES_freeft_io
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp
+    io/video_player.cpp
 )
 
 set(HEADERS_freeft_net

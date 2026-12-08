@@ -14,6 +14,11 @@ enum class CombatMode { real_time, ctb, turn_based };
 
 enum class AimZone { torso, head, eyes, arms, legs };
 
+struct PendingGrenade {
+	float3 start_pos, target_pos, cur_pos;
+	float elapsed = 0.0f, duration = 0.65f;
+};
+
 struct SoldierRPG {
 	static constexpr int skill_count = 15;
 	static const char *skillName(int idx);
@@ -82,10 +87,17 @@ class SinglePlayerMode : public GameMode {
 	void endTurn();
 	void setCombatMode(CombatMode mode);
 	CombatMode combatMode() const;
+	bool isEnemyTurn() const { return m_enemy_turn; }
+	float enemyTurnRemaining() const { return float(m_enemy_turn_timer); }
 
 	bool toggleSneak();
 	bool toggleOverwatch();
 	bool throwGrenade(const float3 &target_pos);
+	const vector<PendingGrenade> &activeGrenades() const { return m_grenades; }
+	void applyAimedShotBonus(Actor *target, AimZone zone);
+	bool fireVehicleCannon(const float3 &target_pos);
+	void customizeLeader(const string &name, int s, int p, int e, int c, int i, int a, int l,
+						 int tag0, int tag1, int tag2);
 	bool disarmNearbyTrap();
 	bool toggleNearbySwitch();
 	bool sabotageNearbyObjective();
@@ -138,6 +150,10 @@ class SinglePlayerMode : public GameMode {
 	bool m_in_radiation_zone = false;
 	double m_rad_accum = 0.0;
 	std::deque<string> m_toasts;
+
+	vector<PendingGrenade> m_grenades;
+	bool m_enemy_turn = false;
+	double m_enemy_turn_timer = 0.0;
 };
 
 }

@@ -123,17 +123,17 @@ struct SoundProxy {
 	void setResourceName(const char *) {}
 };
 
-DEFINE_ENUM(ResTypeId, sprite, tile, map, sound, image, music, vo, locale, archive);
+DEFINE_ENUM(ResTypeId, sprite, tile, map, sound, image, music, vo, locale, movie, archive);
 
 static const EnumMap<ResTypeId, const char *> s_old_suffix = {
-	{".spr", ".til", ".mis", ".wav", ".zar", ".mp3", ".mp3", ".txt", ".bos"}};
+	{".spr", ".til", ".mis", ".wav", ".zar", ".mp3", ".mp3", ".txt", ".bik", ".bos"}};
 
 static const EnumMap<ResTypeId, const char *> s_new_suffix = {
-	{".sprite", ".tile", ".xml", ".wav", ".zar", ".mp3", ".mp3", ".txt", nullptr}};
+	{".sprite", ".tile", ".xml", ".wav", ".zar", ".mp3", ".mp3", ".txt", ".bik", nullptr}};
 
 static const EnumMap<ResTypeId, const char *> s_new_path = {
 	{"data/sprites/", "data/tiles/", "data/maps/", "data/sounds/", "data/gui/", "data/music/",
-	 "data/music/locale/", "data/locale/", nullptr}};
+	 "data/music/locale/", "data/locale/", "data/movies/", nullptr}};
 
 template <class InputStream>
 Ex<void> convertResource(ResTypeId type, InputStream &ldr, FileStream &svr, Str name) {
@@ -151,7 +151,7 @@ Ex<void> convertResource(ResTypeId type, InputStream &ldr, FileStream &svr, Str 
 	} else if(type == ResTypeId::map) {
 		EXPECT(TileMap::legacyConvert(ldr, svr, name));
 	} else if(type == ResTypeId::image || type == ResTypeId::music || type == ResTypeId::vo ||
-			  type == ResTypeId::locale) {
+			  type == ResTypeId::locale || type == ResTypeId::movie) {
 		vector<char> buffer;
 		buffer.resize(ldr.size());
 		ldr.loadData(buffer);
@@ -257,6 +257,7 @@ static ResPath s_paths[] = {{"tiles/", ResTypeId::tile},
 							{"music/", ResTypeId::music},
 							{"locale/", ResTypeId::vo},
 							{"locale/", ResTypeId::locale},
+							{"movie/", ResTypeId::movie},
 							{"", ResTypeId::archive}};
 
 class Archive {

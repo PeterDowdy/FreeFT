@@ -1,0 +1,40 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+#include "base.h"
+#include <cstdio>
+#include <fwk/gfx/canvas_2d.h>
+#include <fwk/vulkan/vulkan_image.h>
+
+namespace io {
+
+class VideoPlayer {
+  public:
+	VideoPlayer();
+	~VideoPlayer();
+	VideoPlayer(const VideoPlayer &) = delete;
+	void operator=(const VideoPlayer &) = delete;
+
+	bool open(const string &bik_path, int target_w = 640, int target_h = 480);
+	void close();
+	bool isPlaying() const { return m_playing; }
+	void update(double time_diff);
+	void draw(Canvas2D &canvas, const FRect &dest_rect) const;
+	const string &currentPath() const { return m_path; }
+
+  private:
+	bool readAndUploadFrame();
+
+	FILE *m_pipe = nullptr;
+	PVImageView m_tex_view;
+	PodVector<u8> m_frame_buf;
+	string m_path;
+	int m_width = 0;
+	int m_height = 0;
+	double m_frame_accum = 0.0;
+	bool m_playing = false;
+};
+
+}

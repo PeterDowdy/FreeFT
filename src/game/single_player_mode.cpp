@@ -881,6 +881,15 @@ bool SinglePlayerMode::spendAP(float cost) {
 }
 
 void SinglePlayerMode::endTurn() {
+	if(campaignState().combat_mode == CombatMode::turn_based) {
+		if(!m_enemy_turn) {
+			m_enemy_turn = true;
+			m_enemy_turn_timer = 1.6;
+			pushToast("Enemy Turn...");
+		}
+		return;
+	}
+
 	auto client_it = m_clients.find(0);
 	if(client_it != m_clients.end()) {
 		for(const auto &pc_entry : client_it->second.pcs) {
@@ -888,12 +897,14 @@ void SinglePlayerMode::endTurn() {
 			rpg.ap = rpg.max_ap;
 		}
 	}
-	if(campaignState().combat_mode == CombatMode::turn_based)
-		pushToast("New Turn — Squad AP refilled");
 }
 
 void SinglePlayerMode::setCombatMode(CombatMode mode) {
 	campaignState().combat_mode = mode;
+	if(mode != CombatMode::turn_based) {
+		m_enemy_turn = false;
+		m_enemy_turn_timer = 0.0;
+	}
 	if(mode != CombatMode::real_time) {
 		auto client_it = m_clients.find(0);
 		if(client_it != m_clients.end()) {
@@ -955,8 +966,61 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	if(!spendAP(4.0f))
 		return false;
 
-	constexpr float blast_radius = 22.0f;
-	int hit_count = 0;
+	PendingGrenade grenade;
+	grenade.start_pos = actor->pos();
+	grenade.target_pos = target_pos;
+	grenade.cur_pos = grenade.start_pos;
+	grenade.elapsed = 0.0f;
+	grenade.duration = 0.65f;
+	m_grenades.push_back(grenade);
+
+	pushToast("Frag grenade thrown!");
+	return true;
+}
+
+void SinglePlayerMode::applyAimedShotBonus(Actor *target, AimZone zone) {
+	if(!target || target->isDead() || zone == AimZone::torso)
+		return;
+
+	EntityRef source_ref = m_pc ? m_pc->entityRef() : EntityRef();
+	switch(zone) {
+	case AimZone::head:
+		target->onImpact(DamageType::bullet, 25.0f, float3(0.0f, 0.0f, 0.0f), source_ref);
+		pushToast("Aimed Headshot! (+25 dmg)");
+		break;
+	case AimZone::eyes:
+		target->onImpact(DamageType::bullet, 45.0f, float3(0.0f, 0.0f, 0.0f), source_ref);
+		pushToast("Critical Eye Shot! (+45 dmg)");
+		break;
+	case AimZone::legs:
+		target->onImpact(DamageType::bullet, 10.0f, float3(0.0f, 0.0f, 0.0f), source_ref);
+		if(!target->isDead())
+			target->setOrder(POrder(new IdleOrder()), true);
+		pushToast("Crippled Enemy Legs!");
+		break;
+	case AimZone::arms:
+		target->onImpact(DamageType::bullet, 10.0f, float3(0.0f, 0.0f, 0.0f), source_ref);
+		if(!target->isDead())
+			target->setOrder(POrder(new IdleOrder()), true);
+		pushToast("Crippled Enemy Arms!");
+		break;
+	case AimZone::torso:
+		break;
+	}
+}
+
+bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!actor || actor->isDead() || !rpg || !rpg->in_vehicle)
+		return false;
+
+	if(!spendAP(4.0f))
+		return false;
+
+	constexpr float blast_radius = 24.0f;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Actor *other = m_world.refEntity<Actor>(n);
 		if(!other || other->factionId() <= 0 || other->isDead())
@@ -966,9 +1030,8 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 		if(d <= blast_radius) {
 			float3 dir = other->pos() - target_pos;
 			float len = length(dir);
-			float3 force = len > 0.001f ? (dir / len) * 20.0f : float3(0.0f, 10.0f, 0.0f);
-			other->onImpact(DamageType::explosive, 80.0f, force, actor->ref());
-			hit_count++;
+			float3 force = len > 0.001f ? (dir / len) * 28.0f : float3(0.0f, 12.0f, 0.0f);
+			other->onImpact(DamageType::explosive, 110.0f, force, actor->ref());
 		}
 	}
 
@@ -986,12 +1049,67 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	if(obj_disabled > 0) {
 		awardXP(obj_disabled * 150, "Objective destroyed");
 		pushToast("Objective destroyed!");
-	} else if(hit_count > 0) {
-		pushToast("Frag grenade detonated! (" + std::to_string(hit_count) + " hostiles hit)");
-	} else {
-		pushToast("Frag grenade detonated!");
 	}
+	pushToast("Vehicle cannon fired!");
 	return true;
+}
+
+void SinglePlayerMode::customizeLeader(const string &name, int s, int p, int e, int c, int i, int a,
+									   int l, int tag0, int tag1, int tag2) {
+	auto &state = campaignState();
+	if(state.squad_roster.empty())
+		state.squad_roster.push_back("Rex");
+
+	string old_name = state.squad_roster[0];
+	string leader_name = name.empty() ? old_name : name;
+	if((int)leader_name.size() > Character::max_name_size)
+		leader_name.resize(Character::max_name_size);
+
+	if(leader_name != old_name) {
+		SoldierRPG prev = soldierRPG(old_name);
+		state.squad_roster[0] = leader_name;
+		state.soldiers[leader_name] = std::move(prev);
+
+		auto client_it = m_clients.find(0);
+		if(client_it != m_clients.end() && !client_it->second.pcs.empty()) {
+			auto &pc0 = client_it->second.pcs[0];
+			EntityRef ref = pc0.entityRef();
+			int cls = pc0.classId();
+			pc0 = PlayableCharacter(Character(leader_name, "CORE_prefab2", "male"), cls);
+			pc0.setEntityRef(ref);
+			client_it->second.nick_name = leader_name;
+			m_pc = pc(PCIndex(0, m_active_pc));
+		}
+	}
+
+	SoldierRPG &rpg = soldierRPG(leader_name);
+	rpg.str = clamp(s, 1, 10);
+	rpg.per = clamp(p, 1, 10);
+	rpg.end = clamp(e, 1, 10);
+	rpg.cha = clamp(c, 1, 10);
+	rpg.intel = clamp(i, 1, 10);
+	rpg.agi = clamp(a, 1, 10);
+	rpg.lck = clamp(l, 1, 10);
+	rpg.max_ap = clamp(5.0f + float(rpg.agi) * 0.5f, 6.0f, 12.0f);
+	rpg.ap = rpg.max_ap;
+
+	int tags[3] = {tag0, tag1, tag2};
+	for(int t = 0; t < 3; t++) {
+		int idx = tags[t];
+		if(idx < 0 || idx >= SoldierRPG::skill_count)
+			continue;
+		bool duplicate = false;
+		for(int prev = 0; prev < t; prev++) {
+			if(tags[prev] == idx) {
+				duplicate = true;
+				break;
+			}
+		}
+		if(!duplicate)
+			rpg.skills[idx] = min(200, rpg.skills[idx] + 20);
+	}
+
+	pushToast("Character profile updated!");
 }
 
 bool SinglePlayerMode::disarmNearbyTrap() {
@@ -1423,7 +1541,87 @@ PlayableCharacter *SinglePlayerMode::pcAt(int index) { return pc(PCIndex(0, inde
 const PlayableCharacter *SinglePlayerMode::pcAt(int index) const { return pc(PCIndex(0, index)); }
 
 void SinglePlayerMode::tick(double time_diff) {
+	auto freezeHostiles = [&]() {
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Actor *actor = m_world.refEntity<Actor>(n);
+			if(!actor || actor->factionId() <= 0 || actor->isDead())
+				continue;
+			auto ord = actor->currentOrder();
+			if(ord == OrderTypeId::move || ord == OrderTypeId::attack || ord == OrderTypeId::track)
+				actor->setOrder(POrder(new IdleOrder()), true);
+		}
+	};
+
+	if(combatMode() == CombatMode::turn_based && !m_enemy_turn)
+		freezeHostiles();
+
 	GameMode::tick(time_diff);
+
+	if(combatMode() == CombatMode::turn_based) {
+		if(!m_enemy_turn) {
+			freezeHostiles();
+		} else {
+			m_enemy_turn_timer -= time_diff;
+			if(m_enemy_turn_timer <= 0.0) {
+				m_enemy_turn = false;
+				m_enemy_turn_timer = 0.0;
+				auto client_it = m_clients.find(0);
+				if(client_it != m_clients.end()) {
+					for(const auto &pc_entry : client_it->second.pcs) {
+						SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+						rpg.ap = rpg.max_ap;
+					}
+				}
+				freezeHostiles();
+				pushToast("Player Turn - AP Refilled!");
+			}
+		}
+	}
+
+	// Advance arcing grenade projectiles
+	for(size_t i = 0; i < m_grenades.size();) {
+		auto &g = m_grenades[i];
+		g.elapsed += float(time_diff);
+		float t = clamp(g.duration > 0.0f ? g.elapsed / g.duration : 1.0f, 0.0f, 1.0f);
+		g.cur_pos = g.start_pos + (g.target_pos - g.start_pos) * t +
+					float3(0.0f, 14.0f * 4.0f * t * (1.0f - t), 0.0f);
+		if(g.elapsed >= g.duration) {
+			constexpr float blast_radius = 22.0f;
+			EntityRef source_ref = m_pc ? m_pc->entityRef() : EntityRef();
+			for(int n = 0; n < m_world.entityCount(); n++) {
+				Actor *other = m_world.refEntity<Actor>(n);
+				if(!other || other->factionId() <= 0 || other->isDead())
+					continue;
+				float d = min(distance(other->pos(), g.target_pos),
+							  distance(other->boundingBox().center(), g.target_pos));
+				if(d <= blast_radius) {
+					float3 dir = other->pos() - g.target_pos;
+					float len = length(dir);
+					float3 force = len > 0.001f ? (dir / len) * 20.0f : float3(0.0f, 10.0f, 0.0f);
+					other->onImpact(DamageType::explosive, 80.0f, force, source_ref);
+				}
+			}
+			int obj_disabled = 0;
+			for(int n = 0; n < m_world.entityCount(); n++) {
+				Trigger *trigger = m_world.refEntity<Trigger>(n);
+				if(!trigger || trigger->classId() != TriggerClassId::objective_zone ||
+				   !trigger->isActive())
+					continue;
+				if(distance(trigger->boundingBox().center(), g.target_pos) <= blast_radius) {
+					trigger->setActive(false);
+					obj_disabled++;
+				}
+			}
+			if(obj_disabled > 0) {
+				awardXP(obj_disabled * 150, "Objective destroyed");
+				pushToast("Objective destroyed!");
+			}
+			pushToast("Frag grenade detonated!");
+			m_grenades.erase(m_grenades.begin() + i);
+		} else {
+			i++;
+		}
+	}
 
 	if(m_barrier_toast_cooldown > 0.0)
 		m_barrier_toast_cooldown = max(0.0, m_barrier_toast_cooldown - time_diff);
