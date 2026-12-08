@@ -31,3 +31,5 @@
 /.vscode
 *.swp
 *.vim
+__pycache__/
+*.pyc
