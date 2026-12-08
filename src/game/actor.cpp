@@ -3,6 +3,7 @@
 
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/single_player_mode.h"
 #include "game/game_mode.h"
 #include "game/projectile.h"
 #include "game/sprite.h"
@@ -215,6 +216,10 @@ DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &for
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source) {
 	float damage_res = clamp(1.0f - m_inventory.armour().proto().damage_resistance, 0.0f, 1.0f);
 	damage *= damage_res;
+	if(damage > 0.0f) {
+		if(const auto *sp = SinglePlayerMode::activeInstance())
+			damage *= sp->rpgDefenseMultiplier(ref());
+	}
 
 	if(isDying()) {
 		m_hit_points -= int(damage);
@@ -481,9 +486,15 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 #endif
 
 	//TODO: spawned projectiles should be centered
-	if(const ProjectileProto *proj_proto = weapon.projectileProto())
+	if(const ProjectileProto *proj_proto = weapon.projectileProto()) {
+		float dmg_mod = weapon.proto().damage_mod;
+		if(const auto *sp = SinglePlayerMode::activeInstance()) {
+			bool crit = false;
+			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
+		}
 		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
-								 ref(), weapon.proto().damage_mod);
+								 ref(), dmg_mod);
+	}
 }
 
 void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
@@ -492,6 +503,10 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 	if(target) {
 		const Armour &armour = m_inventory.armour();
 		float damage_mod = weapon.proto().damage_mod * armour.proto().melee_mod;
+		if(const auto *sp = SinglePlayerMode::activeInstance()) {
+			bool crit = false;
+			damage_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
+		}
 		addNewEntity<Impact>(pos(), *weapon.proto().impact, ref(), target, damage_mod);
 	}
 }
@@ -542,6 +557,8 @@ float Actor::accuracy(const Weapon &weapon) const {
 		accuracy *= 1.5f;
 
 	//TODO: increased accuracy, when player is not rotating for some time
+	if(const auto *sp = SinglePlayerMode::activeInstance())
+		accuracy *= sp->rpgAccuracyMultiplier(ref(), weapon);
 
 	return accuracy;
 }

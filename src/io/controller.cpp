@@ -3860,7 +3860,13 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 	vector<string> wrapped_lines;
 	float body_h = 0.0f;
 	for(const string &raw : sp->debriefLines()) {
-		string w = raw.empty() ? string(" ") : wrapText(font, raw, inner_w);
+		string resolved = raw;
+		if(!raw.empty() && !m_locale_strings.empty()) {
+			auto it = m_locale_strings.find(toLower(raw));
+			if(it != m_locale_strings.end() && !it->second.empty())
+				resolved = it->second;
+		}
+		string w = resolved.empty() ? string(" ") : wrapText(font, resolved, inner_w);
 		float2 sz = float2(font.evalExtents(w).size());
 		body_h += max(18.0f, sz.y) + 6.0f;
 		wrapped_lines.push_back(std::move(w));

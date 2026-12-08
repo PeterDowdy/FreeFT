@@ -573,6 +573,24 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 			cur = it->second;
 		else
 			cur = sp.scriptVar(op.p1, 0);
+
+		string p2_lo = toLower(op.p2);
+		if(p2_lo == "t" || p2_lo == "true" || p2_lo == "yes" || p2_lo == "on")
+			return cur != 0;
+		if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
+			return cur == 0;
+		if(!p2_lo.empty() && p2_lo != "=" && p2_lo != "==" && p2_lo != "!=" && p2_lo != "<>" &&
+		   p2_lo != ">" && p2_lo != ">=" && p2_lo != "<" && p2_lo != "<=" &&
+		   p2_lo.find("equal") == string::npos && p2_lo.find("greater") == string::npos &&
+		   p2_lo.find("less") == string::npos && p2_lo.find("at least") == string::npos &&
+		   p2_lo.find("at most") == string::npos) {
+			// Literal non-operator string value: require var to be set and non-zero (or matching int)
+			char *end = nullptr;
+			long expected = std::strtol(op.p2.c_str(), &end, 10);
+			if(end && end != op.p2.c_str() && *end == '\0')
+				return cur == (int)expected;
+			return it != m_vars.end() && cur != 0;
+		}
 		return compareInt(cur, op.v, op.p2);
 	}
 
@@ -608,6 +626,8 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 	}
 
 	if(lo == "quantity - unit" || lo == "quantity - entity" || lo == "quantity - mission") {
+		if(op.p1.empty() && op.p2.empty() && op.v == 0)
+			return false;
 		int count = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
@@ -838,8 +858,14 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 
 	if(lo == "set variable") {
 		if(!op.p1.empty()) {
-			m_vars[op.p1] = op.v;
-			sp.setScriptVar(op.p1, op.v);
+			int val = op.v;
+			string p2_lo = toLower(op.p2);
+			if(p2_lo == "t" || p2_lo == "true" || p2_lo == "yes" || p2_lo == "on")
+				val = 1;
+			else if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
+				val = 0;
+			m_vars[op.p1] = val;
+			sp.setScriptVar(op.p1, val);
 		}
 		return;
 	}

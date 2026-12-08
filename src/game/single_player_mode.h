@@ -102,6 +102,7 @@ class SinglePlayerMode : public GameMode {
 	~SinglePlayerMode() override;
 
 	static CampaignState &campaignState();
+	static SinglePlayerMode *activeInstance() { return s_active_instance; }
 
 	GameModeId typeId() const override { return GameModeId::single_player; }
 	void tick(double time_diff) override;
@@ -126,6 +127,11 @@ class SinglePlayerMode : public GameMode {
 	SoldierRPG &soldierRPG(const string &name);
 	SoldierRPG *activeSoldierRPG();
 	const SoldierRPG *activeSoldierRPG() const;
+	const SoldierRPG *soldierRPGForEntity(EntityRef ref) const;
+	float rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const;
+	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
+							  bool &out_crit) const;
+	float rpgDefenseMultiplier(EntityRef ref) const;
 	void awardXP(int amount, const char *reason = nullptr);
 	bool spendSkillPoint(const string &name, int skill_index);
 	bool spendAP(float cost);

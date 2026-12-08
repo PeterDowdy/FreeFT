@@ -865,6 +865,98 @@ const SoldierRPG *SinglePlayerMode::activeSoldierRPG() const {
 	return it != soldiers.end() ? &it->second : nullptr;
 }
 
+const SoldierRPG *SinglePlayerMode::soldierRPGForEntity(EntityRef ref) const {
+	if(!ref)
+		return nullptr;
+	PCIndex idx = findPC(ref);
+	if(!isValidIndex(idx))
+		return nullptr;
+	const PlayableCharacter *p = pc(idx);
+	if(!p)
+		return nullptr;
+	const auto &soldiers = campaignState().soldiers;
+	auto it = soldiers.find(p->character().name());
+	return it != soldiers.end() ? &it->second : nullptr;
+}
+
+static int weaponSkillForProto(const SoldierRPG &rpg, const Weapon &weapon) {
+	// 0:Small Guns, 1:Big Guns, 2:Energy Weapons, 3:Unarmed, 4:Melee Weapons, 5:Throwing
+	if(weapon.isDummy())
+		return rpg.skills[3];
+	const auto &wp = weapon.proto();
+	if(wp.class_id == WeaponClass::unarmed)
+		return rpg.skills[3];
+	if(wp.class_id == WeaponClass::club || wp.class_id == WeaponClass::knife ||
+	   wp.class_id == WeaponClass::spear)
+		return max(rpg.skills[4], rpg.skills[3]);
+	if(wp.class_id == WeaponClass::heavy || wp.class_id == WeaponClass::minigun ||
+	   wp.class_id == WeaponClass::rocket)
+		return rpg.skills[1];
+	string ammo = toLower(wp.ammo_class_id);
+	string id = toLower(weapon.id());
+	if(ammo.find("cell") != string::npos || id.find("laser") != string::npos ||
+	   id.find("plasma") != string::npos || id.find("pulse") != string::npos ||
+	   id.find("gauss") != string::npos)
+		return max(rpg.skills[2], rpg.skills[0]);
+	return rpg.skills[0];
+}
+
+static bool hasPerkName(const SoldierRPG &rpg, const char *name) {
+	for(const auto &p : rpg.perks)
+		if(p == name)
+			return true;
+	return false;
+}
+
+float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return 1.0f;
+	int skill = weaponSkillForProto(*rpg, weapon);
+	int eff_per = rpg->per + (rpg->mentats_timer > 0.0 ? 2 : 0);
+	float mult = 1.0f + max(0, skill - 50) * 0.015f + max(0, eff_per - 5) * 0.12f;
+	if(hasPerkName(*rpg, "Sharpshooter"))
+		mult *= 1.35f;
+	if(rpg->crippled_arm)
+		mult *= 0.65f;
+	return clamp(mult, 0.5f, 8.0f);
+}
+
+float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
+											bool &out_crit) const {
+	out_crit = false;
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return 1.0f;
+	int skill = weaponSkillForProto(*rpg, weapon);
+	float mult = 1.0f + max(0, skill - 50) * 0.0025f;
+	if(hasPerkName(*rpg, "Bonus Ranged Damage") || hasPerkName(*rpg, "Bonus HtH Damage"))
+		mult *= 1.25f;
+
+	float crit_chance = float(rpg->lck) * 0.02f;
+	if(hasPerkName(*rpg, "Sniper"))
+		crit_chance += 0.30f + float(rpg->lck) * 0.05f;
+	if(hasPerkName(*rpg, "Finesse"))
+		crit_chance += 0.10f;
+	crit_chance = clamp(crit_chance, 0.02f, 0.95f);
+
+	if(rand01 < crit_chance) {
+		out_crit = true;
+		mult *= hasPerkName(*rpg, "Better Criticals") ? 2.5f : 2.0f;
+	}
+	return mult;
+}
+
+float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return 1.0f;
+	float mult = 1.0f - max(0, rpg->end - 5) * 0.03f;
+	if(hasPerkName(*rpg, "Toughness"))
+		mult *= 0.85f;
+	return clamp(mult, 0.45f, 1.0f);
+}
+
 void SinglePlayerMode::pushToast(string msg) {
 	if(msg.empty())
 		return;
@@ -1123,7 +1215,8 @@ void SinglePlayerMode::awardXP(int amount, const char *reason) {
 		SoldierRPG &rpg = soldierRPG(rec.first);
 		rpg.xp += amount;
 
-		while(rpg.xp >= rpg.level * 1000) {
+		while(rpg.level < 99 &&
+			  (long long)rpg.xp >= (long long)rpg.level * (long long)(rpg.level + 1) * 500LL) {
 			rpg.level++;
 			rpg.skill_points += 15;
 			leveled_any = true;
