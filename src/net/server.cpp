@@ -18,7 +18,14 @@ using namespace net;
 
 namespace net {
 
-ServerConfig::ServerConfig() : m_console_mode(false), m_port(0), m_max_players(16) {}
+static bool isValidGameModeName(const string &mode) {
+	return mode == "deathmatch" || mode == "skirmish" || mode == "ctf" || mode == "assault" ||
+		   mode == "scavenger";
+}
+
+ServerConfig::ServerConfig()
+	: m_console_mode(false), m_game_mode_name("deathmatch"), m_port(0), m_max_players(16),
+	  m_squad_size(1) {}
 
 ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	if(auto attrib = node.tryAttrib("max_players")) {
@@ -33,6 +40,12 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	}
 	if(auto attrib = node.tryAttrib("password"))
 		m_password = attrib;
+	if(auto attrib = node.tryAttrib("mode")) {
+		string mode(attrib);
+		m_game_mode_name = isValidGameModeName(mode) ? mode : "deathmatch";
+	}
+	if(auto attrib = node.tryAttrib("squad_size"))
+		m_squad_size = clamp(fromString<int>(attrib), 1, 4);
 	m_map_name = node.attrib("map_name");
 	m_server_name = node.attrib("name");
 
@@ -49,11 +62,18 @@ void ServerConfig::save(XmlNode &node) {
 	node.addAttrib("max_players", m_max_players);
 	node.addAttrib("console_mode", m_console_mode);
 	node.addAttrib("password", node.own(m_password));
+	node.addAttrib("mode", node.own(m_game_mode_name));
+	node.addAttrib("squad_size", m_squad_size);
 }
 
 Server::Server(const ServerConfig &config)
 	: LocalHost(Address(config.m_port)), m_config(config), m_game_mode(nullptr) {
+	if(!isValidGameModeName(m_config.m_game_mode_name))
+		m_config.m_game_mode_name = "deathmatch";
+	m_config.m_squad_size = clamp(m_config.m_squad_size, 1, 4);
 	m_lobby_timeout = m_current_time = getTime();
+	printf("Creating server: %s (map: %s, mode: %s, squad: %d)\n", m_config.m_server_name.c_str(),
+		   m_config.m_map_name.c_str(), m_config.m_game_mode_name.c_str(), m_config.m_squad_size);
 }
 
 Server::~Server() {
@@ -327,8 +347,7 @@ void Server::setWorld(PWorld world) {
 	if(!world)
 		return;
 
-	//TODO: different modes
-	world->assignGameMode<DeathMatchServer>();
+	world->assignGameMode<DeathMatchServer>(m_config.m_game_mode_name, m_config.m_squad_size);
 
 	//TODO send level_info to clients
 	m_world = world;

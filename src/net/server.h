@@ -23,7 +23,9 @@ class ServerConfig {
 	string m_map_name;
 	string m_server_name;
 	string m_password;
+	string m_game_mode_name = "deathmatch";
 	int m_port, m_max_players;
+	int m_squad_size = 1;
 };
 
 class Server : public net::LocalHost, game::Replicator {

@@ -720,12 +720,21 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	}
 
 	m_initial_enemies = 0;
+	m_initial_vips = 0;
+	bool is_mission = map_name.starts_with("mission");
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const Actor *actor = m_world.refEntity<Actor>(n);
-		if(actor && actor->factionId() > 0 && !actor->isDead())
+		if(!actor || actor->isDead())
+			continue;
+		if(actor->factionId() > 0)
 			m_initial_enemies++;
+		else if(is_mission && actor->factionId() == 0 && !actor->tag().empty() &&
+				!isValidIndex(findPC(actor->ref())))
+			m_initial_vips++;
 	}
 	m_living_enemies = m_initial_enemies;
+	m_living_vips = m_initial_vips;
+	m_initial_objectives = remainingObjectives();
 }
 
 SinglePlayerMode::~SinglePlayerMode() {
@@ -1049,6 +1058,8 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 	}
 
 	if(!best_switch) {
+		if(sabotageNearbyObjective())
+			return true;
 		pushToast("No switch or terminal nearby");
 		return false;
 	}
@@ -1082,7 +1093,9 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		}
 	}
 
-	if(best_barrier && (!best_door || best_barrier_dist <= best_door_dist)) {
+	bool barrier_tag_match =
+		best_barrier && !best_switch->tag().empty() && best_barrier->tag() == best_switch->tag();
+	if(best_barrier && (barrier_tag_match || !best_door || best_barrier_dist <= best_door_dist)) {
 		bool next_active = !best_barrier->isActive();
 		best_barrier->setActive(next_active);
 		pushToast(next_active ? "Force barrier activated" : "Force barrier deactivated!");
@@ -1097,6 +1110,36 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		best_switch->setActive(false);
 		awardXP(40, "Switch activated");
 	}
+	return true;
+}
+
+bool SinglePlayerMode::sabotageNearbyObjective() {
+	if(!m_pc)
+		return false;
+	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	if(!actor || actor->isDead())
+		return false;
+
+	Trigger *best_obj = nullptr;
+	float best_dist = 28.0f;
+	FBox actor_box = actor->boundingBox();
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::objective_zone || !trigger->isActive())
+			continue;
+		float d = distance(actor_box, trigger->boundingBox());
+		if(d <= best_dist) {
+			best_dist = d;
+			best_obj = trigger;
+		}
+	}
+
+	if(!best_obj)
+		return false;
+
+	best_obj->setActive(false);
+	awardXP(150);
+	pushToast("Objective neutralized (+150 XP)!");
 	return true;
 }
 
@@ -1211,6 +1254,17 @@ int SinglePlayerMode::remainingObjectives() const {
 			count++;
 	}
 	return count;
+}
+
+void SinglePlayerMode::setScriptVar(const string &name, int val) { m_script_vars[name] = val; }
+
+int SinglePlayerMode::scriptVar(const string &name, int default_val) const {
+	auto it = m_script_vars.find(name);
+	return it != m_script_vars.end() ? it->second : default_val;
+}
+
+void SinglePlayerMode::setMissionTimer(double seconds) {
+	m_mission_timer = seconds > 0.0 ? seconds : -1.0;
 }
 
 bool SinglePlayerMode::recruitMember(const string &name, int cost) {
@@ -1371,17 +1425,47 @@ const PlayableCharacter *SinglePlayerMode::pcAt(int index) const { return pc(PCI
 void SinglePlayerMode::tick(double time_diff) {
 	GameMode::tick(time_diff);
 
+	if(m_barrier_toast_cooldown > 0.0)
+		m_barrier_toast_cooldown = max(0.0, m_barrier_toast_cooldown - time_diff);
+
+	if(m_mission_timer > 0.0) {
+		m_mission_timer -= time_diff;
+		if(m_mission_timer <= 0.0) {
+			m_mission_timer = -1.0;
+			pushToast("Mission timer expired!");
+		}
+	}
+
+	Str map_name = m_world.mapName();
+	string map_str(map_name);
+	bool is_combat_tut =
+		map_name == "tut2a.xml" || map_name == "tut2b.xml" || map_name == "tut2c.xml";
+	bool is_mission = map_str.starts_with("mission");
+
 	int living = 0;
+	int living_vips = 0;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const Actor *actor = m_world.refEntity<Actor>(n);
-		if(actor && actor->factionId() > 0 && !actor->isDead())
+		if(!actor || actor->isDead())
+			continue;
+		if(actor->factionId() > 0)
 			living++;
+		else if(is_mission && actor->factionId() == 0 && !actor->tag().empty() &&
+				!isValidIndex(findPC(actor->ref())))
+			living_vips++;
 	}
 	if(living < m_living_enemies) {
 		int killed = m_living_enemies - living;
 		awardXP(killed * 75, "Enemy eliminated");
 	}
 	m_living_enemies = living;
+
+	if(is_mission && living_vips < m_living_vips) {
+		int lost = m_living_vips - living_vips;
+		campaignState().karma -= 15 * lost;
+		pushToast("Warning: Friendly VIP casualty! (-15 Karma)");
+	}
+	m_living_vips = living_vips;
 
 	bool overlapping_bunker_exit = false;
 	bool overlapping_radiation = false;
@@ -1444,6 +1528,7 @@ void SinglePlayerMode::tick(double time_diff) {
 							if(next == "VICTORY") {
 								string cur_map = m_world.mapName();
 								if(cur_map.starts_with("mission") && m_living_enemies == 0 &&
+								   remainingObjectives() == 0 &&
 								   campaignState().completed_missions.find(cur_map) ==
 									   campaignState().completed_missions.end()) {
 									campaignState().completed_missions.insert(cur_map);
@@ -1457,6 +1542,7 @@ void SinglePlayerMode::tick(double time_diff) {
 							} else if(!next.empty()) {
 								string cur_map = m_world.mapName();
 								if(cur_map.starts_with("mission") && m_living_enemies == 0 &&
+								   remainingObjectives() == 0 &&
 								   campaignState().completed_missions.find(cur_map) ==
 									   campaignState().completed_missions.end()) {
 									campaignState().completed_missions.insert(cur_map);
@@ -1497,6 +1583,39 @@ void SinglePlayerMode::tick(double time_diff) {
 							rpg.radiation = min(1000, rpg.radiation + ticks);
 						}
 					}
+				} else if(trigger->classId() == TriggerClassId::force_barrier &&
+						  trigger->isActive()) {
+					FBox barrier_box = trigger->boundingBox();
+					if(overlaps(actor_box, barrier_box)) {
+						if(actor->currentOrder() == OrderTypeId::move)
+							actor->setOrder(POrder(new IdleOrder()), true);
+
+						float push_neg_x = actor_box.max().x - barrier_box.min().x;
+						float push_pos_x = barrier_box.max().x - actor_box.min().x;
+						float push_neg_z = actor_box.max().z - barrier_box.min().z;
+						float push_pos_z = barrier_box.max().z - actor_box.min().z;
+
+						float best_push = push_neg_x;
+						float3 push(-(push_neg_x + 0.5f), 0.0f, 0.0f);
+						if(push_pos_x < best_push) {
+							best_push = push_pos_x;
+							push = float3(push_pos_x + 0.5f, 0.0f, 0.0f);
+						}
+						if(push_neg_z < best_push) {
+							best_push = push_neg_z;
+							push = float3(0.0f, 0.0f, -(push_neg_z + 0.5f));
+						}
+						if(push_pos_z < best_push)
+							push = float3(0.0f, 0.0f, push_pos_z + 0.5f);
+
+						actor->setPos(actor->pos() + push);
+						actor_box = actor->boundingBox();
+
+						if(m_barrier_toast_cooldown <= 0.0) {
+							pushToast("Force barrier active - find a switch/console [E]!");
+							m_barrier_toast_cooldown = 2.0;
+						}
+					}
 				}
 			}
 		}
@@ -1508,18 +1627,13 @@ void SinglePlayerMode::tick(double time_diff) {
 		m_rad_accum = 0.0;
 	}
 
-	Str map_name = m_world.mapName();
-	string map_str(map_name);
-	bool is_combat_tut =
-		map_name == "tut2a.xml" || map_name == "tut2b.xml" || map_name == "tut2c.xml";
-	bool is_mission = map_str.starts_with("mission");
-
 	if(is_combat_tut && m_initial_enemies > 0 && m_living_enemies == 0 && !m_mission_complete) {
 		m_mission_complete = true;
 		m_complete_timer = 2.5;
 		m_pending_speech_tag = "SUCCESS";
 		campaignState().completed_missions.insert(map_str);
-	} else if(is_mission && m_initial_enemies > 0 && m_living_enemies == 0 && !m_mission_complete) {
+	} else if(is_mission && (m_initial_enemies > 0 || m_initial_objectives > 0) &&
+			  m_living_enemies == 0 && remainingObjectives() == 0 && !m_mission_complete) {
 		m_mission_complete = true;
 		if(campaignState().completed_missions.find(map_str) ==
 		   campaignState().completed_missions.end()) {
@@ -1527,6 +1641,11 @@ void SinglePlayerMode::tick(double time_diff) {
 			campaignState().scrip += 500;
 			campaignState().karma += 10;
 			awardXP(250, "Mission complete");
+			if(m_initial_vips > 0 && m_living_vips == m_initial_vips) {
+				campaignState().karma += 20;
+				awardXP(250);
+				pushToast("All VIPs survived! +250 XP, +20 Karma");
+			}
 		}
 		if(map_str.starts_with("mission26")) {
 			m_victory_triggered = true;

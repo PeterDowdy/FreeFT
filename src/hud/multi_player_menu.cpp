@@ -345,6 +345,7 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 	out.addFilledRect(back_quad, mulAlpha(ColorId::black, m_visible_time * 0.8f));
 	HudLayer::onDraw(out);
 
+	bool drew_message = false;
 	if(!m_message.empty()) {
 		double msg_time = getTime() - m_message_time;
 		double alpha = min(1.0, 5.0 - msg_time);
@@ -353,7 +354,15 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 			FontStyle style{(IColor)mulAlpha(m_message_color, alpha),
 							(IColor)mulAlpha(ColorId::black, alpha), HAlign::left, VAlign::bottom};
 			m_font->draw(out, rect() + float2(spacing, 0.0f), style, m_message);
+			drew_message = true;
 		}
+	}
+	if(!drew_message) {
+		double hint_alpha = (double)m_visible_time * 0.8;
+		FontStyle style{(IColor)mulAlpha(ColorId::white, hint_alpha),
+						(IColor)mulAlpha(ColorId::black, hint_alpha), HAlign::left, VAlign::bottom};
+		m_font->draw(out, rect() + float2(spacing, 0.0f), style,
+					 "Modes: deathmatch | skirmish | ctf | assault | scavenger (squad 1-4)");
 	}
 }
 

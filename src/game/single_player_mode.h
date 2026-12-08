@@ -88,14 +88,23 @@ class SinglePlayerMode : public GameMode {
 	bool throwGrenade(const float3 &target_pos);
 	bool disarmNearbyTrap();
 	bool toggleNearbySwitch();
+	bool sabotageNearbyObjective();
 	bool boardNearbyVehicle();
 	bool useRadAway(Actor *actor);
 	void syncSquadToCampaignState();
 	string consumeToast();
 	int remainingObjectives() const;
 
+	void setScriptVar(const string &name, int val);
+	int scriptVar(const string &name, int default_val = 0) const;
+	void setMissionTimer(double seconds);
+	double missionTimer() const { return m_mission_timer; }
+
 	int livingEnemies() const { return m_living_enemies; }
 	int initialEnemies() const { return m_initial_enemies; }
+	int initialVips() const { return m_initial_vips; }
+	int livingVips() const { return m_living_vips; }
+	int initialObjectives() const { return m_initial_objectives; }
 	bool isMissionComplete() const { return m_mission_complete; }
 
   private:
@@ -115,6 +124,12 @@ class SinglePlayerMode : public GameMode {
 	double m_complete_timer = 0.0;
 	int m_initial_enemies = 0;
 	int m_living_enemies = 0;
+	std::map<string, int> m_script_vars;
+	double m_mission_timer = -1.0;
+	int m_initial_vips = 0;
+	int m_living_vips = 0;
+	int m_initial_objectives = 0;
+	double m_barrier_toast_cooldown = 0.0;
 
 	string m_last_speech_zone;
 	string m_pending_speech_tag;
