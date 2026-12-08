@@ -32,6 +32,7 @@ class GameLoop : public Loop {
 
 	bool m_from_main_menu;
 	Config m_config;
+	GfxDevice *m_gfx_device = nullptr;
 
 	net::PClient m_client;
 	net::PServer m_server;

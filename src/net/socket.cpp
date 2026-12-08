@@ -30,9 +30,7 @@ namespace net {
 
 static void toSockAddr(const Address &in, sockaddr_in *out) {
 	memset(out, 0, sizeof(sockaddr_in));
-#ifdef _WIN32
 	out->sin_family = AF_INET;
-#endif
 	out->sin_addr.s_addr = htonl(in.ip);
 	out->sin_port = htons(in.port);
 }

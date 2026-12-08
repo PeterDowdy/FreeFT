@@ -31,7 +31,7 @@ namespace {
 
 	void logChunk(ChunkType chunk_type, int id, int size) {
 #ifdef LOGGING
-		s_log_info.chunks.push_back(make_pair(id, (int)chunk_type));
+		s_log_info.chunks.push_back(std::make_pair(id, (int)chunk_type));
 #endif
 	}
 
@@ -85,8 +85,8 @@ RemoteHost::RemoteHost(const Address &address, int max_bytes_per_frame, int curr
 double RemoteHost::timeout() const { return getTime() - m_last_time_received; }
 
 void RemoteHost::sendPacket() {
-	logEnd(m_out_packet.size());
-	m_socket->send(m_out_packet.data(), m_address);
+	logEnd((int)m_out_packet.pos());
+	m_socket->send({m_out_packet.data().data(), (int)m_out_packet.pos()}, m_address);
 }
 
 void RemoteHost::newPacket(bool is_first) {
@@ -94,7 +94,7 @@ void RemoteHost::newPacket(bool is_first) {
 	Packet &packet = m_packets[packet_idx];
 
 	m_out_packet_id++;
-	m_out_packet.seek(0);
+	m_out_packet = memorySaver(limits::packet_size);
 	DASSERT(m_out_packet.isValid());
 	PacketInfo(m_out_packet_id, m_current_id, m_remote_id, mask(is_first, PacketFlag::first))
 		.save(m_out_packet);
@@ -304,6 +304,8 @@ void RemoteHost::handlePacket(InPacket &packet) {
 	if(packet.packetId() < m_in_packet_id)
 		return;
 	m_in_packet_id = packet.packetId();
+	if(packet.pos() == 0)
+		packet.seek(PacketInfo::header_size);
 
 	logBegin(false, m_address, packet.packetId());
 

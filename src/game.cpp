@@ -123,6 +123,7 @@ Ex<int> exMain(int argc, char **argv) {
 		if(console_mode) {
 			handleCtrlC(ctrlCHandler);
 			printf("Press Ctrl+C to exit...\n");
+			fflush(stdout);
 		}
 	} else if(!map_name.empty()) {
 		DASSERT(gfx_device);

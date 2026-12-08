@@ -5,9 +5,7 @@
 
 namespace net {
 
-Chunk::Chunk() : m_left_over(nullptr), m_type(ChunkType::invalid), m_data_size(0) {
-	DASSERT((long long)this % 128 == 0);
-}
+Chunk::Chunk() : m_left_over(nullptr), m_type(ChunkType::invalid), m_data_size(0) {}
 
 Chunk::~Chunk() {
 	if(m_left_over)
@@ -68,7 +66,7 @@ vector<char> Chunk::data() const {
 	copy(out, cspan(m_data, min((int)sizeof(m_data), (int)m_data_size)));
 	if(m_data_size > (int)sizeof(m_data)) {
 		DASSERT(m_left_over);
-		memcpy(out.data(), m_left_over, m_data_size - (int)sizeof(m_data));
+		memcpy(out.data() + sizeof(m_data), m_left_over, m_data_size - (int)sizeof(m_data));
 	}
 	vector<char> vout;
 	out.unsafeSwap(vout);

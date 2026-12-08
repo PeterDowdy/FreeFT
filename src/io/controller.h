@@ -16,6 +16,9 @@ class HudTargetInfo;
 
 namespace io {
 
+vector<string> discoverMaps();
+bool mapFileExists(const string &map_name);
+
 class Controller {
   public:
 	Controller(GfxDevice &, game::PWorld world, bool debug_info);
@@ -26,6 +29,7 @@ class Controller {
 	void draw(Canvas2D &) const;
 
 	int exitRequested() const { return m_is_exiting; }
+	string consumeRequestedMap();
 
 	double timeMultiplier() const { return m_time_multiplier; }
 	void setTimeMultiplier(double mul) { m_time_multiplier = mul; }
@@ -41,6 +45,9 @@ class Controller {
 	void sendOrder(game::POrder &&);
 
 	game::Actor *getActor();
+	void healActor(game::Actor *);
+	void cycleMap(int delta);
+	void cycleHudLayer();
 
 	struct ShownMessage {
 		ShownMessage() : anim_time(0.0f) {}
@@ -92,6 +99,9 @@ class Controller {
 	ShownMessage m_main_message;
 
 	int m_is_exiting;
+	bool m_god_mode;
+	int m_hud_cycle_step;
+	string m_requested_map;
 };
 
 }

@@ -16,8 +16,13 @@
 #include "hud/console.h"
 #include "hud/hud.h"
 #include "hud/target_info.h"
+#include "res_manager.h"
 #include "sys/gfx_device.h"
 
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <filesystem>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
 #include <fwk/vulkan/vulkan_window.h>
@@ -31,6 +36,110 @@ static const float2 target_info_size(200.0f, 80.0f);
 
 static string s_profiler_stats;
 
+namespace fs = std::filesystem;
+
+static fs::path mapsRootDir() {
+	std::error_code ec;
+	fs::path res_maps = fs::path(ResManager::instance().dataPath()) / "maps";
+	if(fs::exists(res_maps, ec) && fs::is_directory(res_maps, ec))
+		return res_maps;
+	fs::path local_maps("data/maps");
+	if(fs::exists(local_maps, ec) && fs::is_directory(local_maps, ec))
+		return local_maps;
+	return res_maps;
+}
+
+bool mapFileExists(const string &map_name) {
+	if(map_name.empty())
+		return false;
+	std::error_code ec;
+	fs::path root = mapsRootDir();
+	fs::path full = root / map_name;
+	if(!fs::exists(full, ec) || !fs::is_regular_file(full, ec))
+		return false;
+	if(map_name.size() > 4 && map_name.ends_with(".mod")) {
+		string base_xml = map_name.substr(0, map_name.size() - 4) + ".xml";
+		fs::path base_full = root / base_xml;
+		if(!fs::exists(base_full, ec) || !fs::is_regular_file(base_full, ec))
+			return false;
+	}
+	return true;
+}
+
+vector<string> discoverMaps() {
+	vector<string> maps;
+	std::error_code ec;
+	fs::path root = mapsRootDir();
+	if(!fs::exists(root, ec) || !fs::is_directory(root, ec))
+		return maps;
+
+	for(fs::recursive_directory_iterator it(root, ec), end; it != end && !ec; it.increment(ec)) {
+		if(!it->is_regular_file(ec))
+			continue;
+		string ext = it->path().extension().string();
+		for(char &c : ext)
+			c = (char)std::tolower((unsigned char)c);
+		if(ext == ".mod" || ext == ".xml") {
+			fs::path rel = fs::relative(it->path(), root, ec);
+			if(!ec)
+				maps.push_back(rel.generic_string());
+		}
+	}
+
+	std::sort(maps.begin(), maps.end());
+	return maps;
+}
+
+static vector<string> splitWhitespace(const string &str) {
+	vector<string> out;
+	size_t i = 0, n = str.size();
+	while(i < n) {
+		while(i < n && std::isspace((unsigned char)str[i]))
+			i++;
+		if(i >= n)
+			break;
+		size_t start = i;
+		while(i < n && !std::isspace((unsigned char)str[i]))
+			i++;
+		out.push_back(str.substr(start, i - start));
+	}
+	return out;
+}
+
+static bool parseInt(const string &s, int &out) {
+	if(s.empty())
+		return false;
+	char *end = nullptr;
+	long val = std::strtol(s.c_str(), &end, 10);
+	if(!end || *end != '\0')
+		return false;
+	out = (int)val;
+	return true;
+}
+
+static bool parseFloat(const string &s, float &out) {
+	if(s.empty())
+		return false;
+	char *end = nullptr;
+	float val = std::strtof(s.c_str(), &end);
+	if(!end || *end != '\0')
+		return false;
+	out = val;
+	return true;
+}
+
+static bool parseBool(const string &s, bool &out) {
+	if(s == "1" || s == "true" || s == "on") {
+		out = true;
+		return true;
+	}
+	if(s == "0" || s == "false" || s == "off") {
+		out = false;
+		return true;
+	}
+	return false;
+}
+
 void Controller::setProfilerStats(string stats) { s_profiler_stats = std::move(stats); }
 
 Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
@@ -38,7 +147,8 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	  m_last_mouse_pos(0, 0), m_time_multiplier(1.0), m_debug_ai(false), m_debug_navi(false),
 	  m_show_debug_info(debug_info), m_peek_occluders(false), m_cursor_mode(CursorMode::none),
 	  m_show_cursor_hit_chance(false), m_cursor_hit_chance(0.0f),
-	  m_screen_ray(float3(), float3(0, 0, 1)), m_is_exiting(0) {
+	  m_screen_ray(float3(), float3(0, 0, 1)), m_is_exiting(0), m_god_mode(false),
+	  m_hud_cycle_step(0) {
 	DASSERT(world);
 	int2 resolution = m_gfx_device.window_ref->size();
 	m_console = std::make_shared<hud::HudConsole>(resolution);
@@ -58,6 +168,60 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 }
 
 Controller::~Controller() {}
+
+string Controller::consumeRequestedMap() {
+	string out = std::move(m_requested_map);
+	m_requested_map.clear();
+	return out;
+}
+
+void Controller::healActor(Actor *actor) {
+	if(!actor || actor->isDead())
+		return;
+	int max_hp = int(actor->proto().actor->hit_points);
+	int missing = max_hp - actor->hitPoints();
+	if(missing > 0) {
+		float damage_res =
+			clamp(1.0f - actor->inventory().armour().proto().damage_resistance, 0.01f, 1.0f);
+		float heal_damage = -(float(missing) + 0.5f) / damage_res;
+		actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0), actor->ref());
+		if(actor->currentOrder() == OrderTypeId::get_hit)
+			actor->setOrder(POrder(new IdleOrder()), true);
+	}
+}
+
+void Controller::cycleMap(int delta) {
+	if(m_world->mode() != World::Mode::single_player) {
+		printf("Map switching is only available in single player mode\n");
+		return;
+	}
+	auto maps = discoverMaps();
+	if(maps.empty()) {
+		printf("No maps found under data/maps/\n");
+		return;
+	}
+	string current = m_world->mapName();
+	int cur_idx = -1;
+	for(int i = 0; i < (int)maps.size(); i++) {
+		if(maps[i] == current) {
+			cur_idx = i;
+			break;
+		}
+	}
+	int next_idx = cur_idx >= 0 ? (cur_idx + delta + (int)maps.size()) % (int)maps.size() :
+								  (delta >= 0 ? 0 : (int)maps.size() - 1);
+	m_requested_map = maps[next_idx];
+	printf("Switching to map [%d/%d]: %s\n", next_idx, (int)maps.size(), m_requested_map.c_str());
+}
+
+void Controller::cycleHudLayer() {
+	static const int s_cycle_layers[] = {hud::layer_inventory, hud::layer_character,
+										 hud::layer_class, hud::layer_options, hud::layer_none};
+	static const int s_cycle_count = (int)(sizeof(s_cycle_layers) / sizeof(s_cycle_layers[0]));
+	int layer = s_cycle_layers[m_hud_cycle_step % s_cycle_count];
+	m_hud_cycle_step = (m_hud_cycle_step + 1) % s_cycle_count;
+	m_hud->showLayer(layer);
+}
 
 void Controller::centerCameraOnPC() {
 	if(const Actor *actor = getActor()) {
@@ -111,6 +275,9 @@ void Controller::onInput(const InputEvent &event) {
 	if(actor && actor->isDead())
 		actor = nullptr;
 
+	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
+		healActor(actor);
+
 	if(event.keyDown('`'))
 		m_console->setVisible(m_console->isVisible() ^ 1);
 	else if(event.keyDown('h'))
@@ -146,6 +313,12 @@ void Controller::onInput(const InputEvent &event) {
 		m_viewer.setHideOccluders(true);
 	} else if(event.keyUp(InputKey::lalt)) {
 		m_viewer.setHideOccluders(m_peek_occluders);
+	} else if(event.keyDown(InputKey::f5) && m_world->mode() == World::Mode::single_player) {
+		cycleMap(1);
+	} else if(event.keyDown(InputKey::f6) && m_world->mode() == World::Mode::single_player) {
+		cycleMap(-1);
+	} else if(event.keyDown(InputKey::f7) && m_world->mode() == World::Mode::single_player) {
+		cycleHudLayer();
 	}
 
 	if(event.isMouseOverEvent() && mouse_over_hud) {
@@ -242,6 +415,9 @@ void Controller::update(double time_diff) {
 
 	if(actor && actor->isDead())
 		actor = nullptr;
+
+	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
+		healActor(actor);
 
 	if(!m_is_exiting) {
 		for(auto event : m_gfx_device.window_ref->inputEvents())
@@ -351,64 +527,268 @@ void Controller::update(double time_diff) {
 		if(command.empty())
 			break;
 
-		auto strings = fromString<vector<string>>(command);
+		auto strings = splitWhitespace(command);
 		if(strings.empty())
 			continue;
 
-		if(strings.size() == 1) {
-			if(strings[0] == "help") {
-				printf("Available commands:\n"
-					   "  help              - show this help\n"
-					   "  heal              - restore player HP to max (single player)\n"
-					   "  center            - center camera on player\n"
-					   "  debug <0|1>       - toggle debug overlay\n"
-					   "  navi_debug <0|1>  - toggle navigation debug\n"
-					   "  ai_debug <0|1>    - toggle AI debug\n"
-					   "  time_mul <float>  - set simulation time multiplier (0..10)\n"
-					   "  see_all <0|1>     - toggle visibility fog-of-war\n");
-			} else if(strings[0] == "heal") {
-				if(m_world->mode() == World::Mode::single_player && actor) {
-					int max_hp = int(actor->proto().actor->hit_points);
-					int missing = max_hp - actor->hitPoints();
-					if(missing > 0) {
-						float damage_res =
-							clamp(1.0f - actor->inventory().armour().proto().damage_resistance,
-								  0.01f, 1.0f);
-						float heal_damage = -(float(missing) + 0.5f) / damage_res;
-						actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0),
-										actor->ref());
-						actor->setOrder(POrder(new IdleOrder()), true);
-					}
-					printf("Player healed to %d/%d HP\n", actor->hitPoints(), max_hp);
-				} else {
-					printf("heal is only available for a living player in single player mode\n");
-				}
-			} else if(strings[0] == "center") {
-				centerCameraOnPC();
+		const string &cmd = strings[0];
+		bool is_sp = m_world->mode() == World::Mode::single_player;
+
+		if(cmd == "help") {
+			printf("Available commands:\n"
+				   "  help                      - show this help\n"
+				   "  maps                      - list discovered maps with 0-based index\n"
+				   "  map <name_or_index>       - switch to map by name or index (SP)\n"
+				   "  mission <N>               - switch to missionNN.mod or missionNN.xml (SP)\n"
+				   "  bunker <N>                - switch to bunkerNN.xml (SP)\n"
+				   "  tut <id>                  - switch to tut<id>.xml (SP)\n"
+				   "  next_map / prev_map       - cycle to next/previous map (SP, F5/F6)\n"
+				   "  ui <target>               - inv|char|class|stats|options|none|hud_on|hud_off|menu\n"
+				   "  spawn <proto_id> [count]  - spawn 1..10 enemy actors near cursor/player (SP)\n"
+				   "  tp <x> <y> <z>            - teleport player to coordinates (SP)\n"
+				   "  kill_all                  - kill all non-player living actors (SP)\n"
+				   "  god [0|1]                 - toggle invulnerability (SP)\n"
+				   "  heal                      - restore player HP to max (SP)\n"
+				   "  center                    - center camera on player\n"
+				   "  debug <0|1>               - toggle debug overlay\n"
+				   "  navi_debug <0|1>          - toggle navigation debug\n"
+				   "  ai_debug <0|1>            - toggle AI debug\n"
+				   "  time_mul <float>          - set simulation time multiplier (0..10)\n"
+				   "  see_all <0|1>             - toggle visibility fog-of-war\n"
+				   "SP QA hotkeys: F5=next map, F6=prev map, F7=cycle HUD layers\n");
+		} else if(cmd == "maps") {
+			auto maps = discoverMaps();
+			if(maps.empty()) {
+				printf("No maps found under data/maps/\n");
 			} else {
-				printf("Invalid command: %s\n", strings[0].c_str());
+				for(int i = 0; i < (int)maps.size(); i++)
+					printf("[%d] %s\n", i, maps[i].c_str());
 			}
-			continue;
-		}
+		} else if(cmd == "map") {
+			if(!is_sp) {
+				printf("map is only available in single player mode\n");
+			} else if(strings.size() != 2) {
+				printf("Usage: map <name_or_index>\n");
+			} else {
+				int idx = -1;
+				if(parseInt(strings[1], idx)) {
+					auto maps = discoverMaps();
+					if(idx >= 0 && idx < (int)maps.size()) {
+						m_requested_map = maps[idx];
+						printf("Switching to map [%d]: %s\n", idx, m_requested_map.c_str());
+					} else {
+						printf("Error: map index %d out of range (0..%d)\n", idx,
+							   (int)maps.size() - 1);
+					}
+				} else if(mapFileExists(strings[1])) {
+					m_requested_map = strings[1];
+				} else if(mapFileExists(strings[1] + ".mod")) {
+					m_requested_map = strings[1] + ".mod";
+				} else if(mapFileExists(strings[1] + ".xml")) {
+					m_requested_map = strings[1] + ".xml";
+				} else {
+					printf("Error: map '%s' not found under data/maps/\n", strings[1].c_str());
+				}
+			}
+		} else if(cmd == "mission") {
+			int num = -1;
+			if(!is_sp) {
+				printf("mission is only available in single player mode\n");
+			} else if(strings.size() != 2 || !parseInt(strings[1], num) || num < 0) {
+				printf("Usage: mission <N>\n");
+			} else {
+				string mod_name = stdFormat("mission%02d.mod", num);
+				string xml_name = stdFormat("mission%02d.xml", num);
+				if(mapFileExists(mod_name))
+					m_requested_map = mod_name;
+				else if(mapFileExists(xml_name))
+					m_requested_map = xml_name;
+				else
+					printf("Error: neither '%s' nor '%s' found under data/maps/\n",
+						   mod_name.c_str(), xml_name.c_str());
+			}
+		} else if(cmd == "bunker") {
+			int num = -1;
+			if(!is_sp) {
+				printf("bunker is only available in single player mode\n");
+			} else if(strings.size() != 2 || !parseInt(strings[1], num) || num < 0) {
+				printf("Usage: bunker <N>\n");
+			} else {
+				string xml_name = stdFormat("bunker%02d.xml", num);
+				if(mapFileExists(xml_name))
+					m_requested_map = xml_name;
+				else
+					printf("Error: '%s' not found under data/maps/\n", xml_name.c_str());
+			}
+		} else if(cmd == "tut") {
+			if(!is_sp) {
+				printf("tut is only available in single player mode\n");
+			} else if(strings.size() != 2) {
+				printf("Usage: tut <id>\n");
+			} else {
+				string xml_name = "tut" + strings[1] + ".xml";
+				if(mapFileExists(xml_name))
+					m_requested_map = xml_name;
+				else
+					printf("Error: '%s' not found under data/maps/\n", xml_name.c_str());
+			}
+		} else if(cmd == "next_map") {
+			cycleMap(1);
+		} else if(cmd == "prev_map") {
+			cycleMap(-1);
+		} else if(cmd == "ui") {
+			if(strings.size() != 2) {
+				printf("Usage: ui <inv|char|class|stats|options|none|hud_on|hud_off|menu>\n");
+			} else {
+				const string &target = strings[1];
+				if(target == "inv")
+					m_hud->showLayer(hud::layer_inventory);
+				else if(target == "char")
+					m_hud->showLayer(hud::layer_character);
+				else if(target == "class")
+					m_hud->showLayer(hud::layer_class);
+				else if(target == "stats")
+					m_hud->showLayer(hud::layer_stats);
+				else if(target == "options")
+					m_hud->showLayer(hud::layer_options);
+				else if(target == "none") {
+					m_hud_cycle_step = 0;
+					m_hud->showLayer(hud::layer_none);
+				} else if(target == "hud_on")
+					m_hud->setVisible(true);
+				else if(target == "hud_off")
+					m_hud->setVisible(false);
+				else if(target == "menu")
+					m_is_exiting = 1;
+				else
+					printf("Invalid ui target: %s\n", target.c_str());
+			}
+		} else if(cmd == "spawn") {
+			if(!is_sp) {
+				printf("spawn is only available in single player mode\n");
+			} else if(strings.size() < 2 || strings.size() > 3) {
+				printf("Usage: spawn <proto_id> [count]\n");
+			} else {
+				int count = 1;
+				if(strings.size() == 3) {
+					if(!parseInt(strings[2], count)) {
+						printf("Invalid spawn count: %s\n", strings[2].c_str());
+						continue;
+					}
+					count = clamp(count, 1, 10);
+				}
+				ProtoIndex proto_idx = findProto(strings[1], ProtoId::actor);
+				if(!proto_idx.isValid()) {
+					printf("Error: unknown actor proto '%s'\n", strings[1].c_str());
+					continue;
+				}
+				const Proto &proto = getProto(proto_idx);
 
-		if(strings.size() != 2) {
+				float3 base_pos(0.0f, 0.0f, 0.0f);
+				bool have_pos = false;
+				if(!m_isect.empty() && m_isect.distance() < (float)inf &&
+				   m_isect.distance() > (float)-inf) {
+					base_pos = m_screen_ray.at(m_isect.distance());
+					have_pos = true;
+				} else if(actor) {
+					base_pos = actor->pos() + float3(6.0f, 0.0f, 6.0f);
+					have_pos = true;
+				}
+				if(!have_pos) {
+					printf("Error: no valid cursor or player position to spawn at\n");
+					continue;
+				}
+
+				int spawned_count = 0;
+				for(int i = 0; i < count; i++) {
+					float3 offset(float(i % 3) * 4.0f, 0.0f, float(i / 3) * 4.0f);
+					float3 spawn_pos = base_pos + offset;
+					EntityRef ref = m_world->addNewEntity<Actor>(spawn_pos, proto);
+					if(Actor *spawned = m_world->refEntity<Actor>(ref)) {
+						spawned->setFactionId(1);
+						spawned->fixPosition();
+						spawned->attachAI<ActorBrain>(m_world.get());
+						spawned_count++;
+					}
+				}
+				printf("Spawned %d '%s' actor(s) near (%.1f, %.1f, %.1f)\n", spawned_count,
+					   strings[1].c_str(), base_pos.x, base_pos.y, base_pos.z);
+			}
+		} else if(cmd == "tp") {
+			float x = 0.0f, y = 0.0f, z = 0.0f;
+			if(!is_sp || !actor) {
+				printf("tp is only available for a living player in single player mode\n");
+			} else if(strings.size() != 4 || !parseFloat(strings[1], x) ||
+					  !parseFloat(strings[2], y) || !parseFloat(strings[3], z)) {
+				printf("Usage: tp <x> <y> <z>\n");
+			} else {
+				actor->setPos(float3(x, y, z));
+				actor->fixPosition();
+				centerCameraOnPC();
+				printf("Teleported player to (%.1f, %.1f, %.1f)\n", actor->pos().x, actor->pos().y,
+					   actor->pos().z);
+			}
+		} else if(cmd == "kill_all") {
+			if(!is_sp) {
+				printf("kill_all is only available in single player mode\n");
+			} else {
+				int killed = 0;
+				for(int n = 0; n < m_world->entityCount(); n++) {
+					Actor *other = m_world->refEntity<Actor>(n);
+					if(!other || other->ref() == m_actor_ref || other->isDead() ||
+					   other->isDying())
+						continue;
+					other->onImpact(DamageType::laser, 1e6f, float3(0, 0, 0), m_actor_ref);
+					if(!other->isDead() && !other->isDying())
+						m_world->removeEntity(other->ref());
+					killed++;
+				}
+				printf("Killed %d non-player actor(s)\n", killed);
+			}
+		} else if(cmd == "god") {
+			if(!is_sp) {
+				printf("god is only available in single player mode\n");
+			} else if(strings.size() == 1) {
+				m_god_mode = !m_god_mode;
+				printf("God mode: %s\n", m_god_mode ? "ON" : "OFF");
+			} else if(strings.size() == 2) {
+				bool enabled = false;
+				if(!parseBool(strings[1], enabled)) {
+					printf("Usage: god [0|1]\n");
+				} else {
+					m_god_mode = enabled;
+					printf("God mode: %s\n", m_god_mode ? "ON" : "OFF");
+				}
+			} else {
+				printf("Usage: god [0|1]\n");
+			}
+		} else if(cmd == "heal") {
+			if(is_sp && actor) {
+				int max_hp = int(actor->proto().actor->hit_points);
+				healActor(actor);
+				printf("Player healed to %d/%d HP\n", actor->hitPoints(), max_hp);
+			} else {
+				printf("heal is only available for a living player in single player mode\n");
+			}
+		} else if(cmd == "center") {
+			centerCameraOnPC();
+		} else if(strings.size() == 2) {
+			const char *param = strings[1].c_str();
+			if(cmd == "debug")
+				m_show_debug_info = fromString<bool>(param);
+			else if(cmd == "navi_debug")
+				m_debug_navi = fromString<bool>(param);
+			else if(cmd == "ai_debug")
+				m_debug_ai = fromString<bool>(param);
+			else if(cmd == "time_mul")
+				m_time_multiplier = clamp(fromString<float>(param), 0.0f, 10.0f);
+			else if(cmd == "see_all")
+				m_viewer.setSeeAll(fromString<bool>(param));
+			else
+				printf("Invalid command: %s\n", cmd.c_str());
+		} else {
 			printf("Invalid command: %s\n", command.c_str());
-			continue;
 		}
-		const char *param = strings[1].c_str();
-
-		if(strings[0] == "debug")
-			m_show_debug_info = fromString<bool>(param);
-		else if(strings[0] == "navi_debug")
-			m_debug_navi = fromString<bool>(param);
-		else if(strings[0] == "ai_debug")
-			m_debug_ai = fromString<bool>(param);
-		else if(strings[0] == "time_mul")
-			m_time_multiplier = clamp(fromString<float>(param), 0.0f, 10.0f);
-		else if(strings[0] == "see_all")
-			m_viewer.setSeeAll(fromString<bool>(param));
-		else
-			printf("Invalid command: %s\n", strings[0].c_str());
 	}
 }
 

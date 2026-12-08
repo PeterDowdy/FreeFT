@@ -32,6 +32,7 @@ GameLoop::GameLoop(const char *config_name, bool from_main)
 GameLoop::GameLoop(GfxDevice *gfx_device, net::PServer &&server, bool from_main)
 	: GameLoop("server", from_main) {
 	DASSERT(server && server->world());
+	m_gfx_device = gfx_device;
 	m_server = std::move(server);
 	m_world = m_server->world();
 
@@ -44,6 +45,7 @@ GameLoop::GameLoop(GfxDevice *gfx_device, net::PServer &&server, bool from_main)
 GameLoop::GameLoop(GfxDevice &gfx_device, net::PClient &&client, bool from_main)
 	: GameLoop("client", from_main) {
 	DASSERT(client && client->world());
+	m_gfx_device = &gfx_device;
 	m_client = std::move(client);
 	m_world = m_client->world();
 
@@ -54,6 +56,7 @@ GameLoop::GameLoop(GfxDevice &gfx_device, net::PClient &&client, bool from_main)
 GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main)
 	: GameLoop("game", from_main) {
 	DASSERT(world && world->mode() == World::Mode::single_player);
+	m_gfx_device = &gfx_device;
 	m_world = world;
 	m_world->assignGameMode<SinglePlayerMode>(Character("Player", "CORE_prefab2", "male"));
 	m_controller.reset(new Controller(gfx_device, m_world, m_config.profiler_on));
@@ -66,9 +69,26 @@ bool GameLoop::onTick(double time_diff) {
 							m_controller->timeMultiplier() :
 							1.0;
 
-	//TODO: handle change of map
 	if(m_controller)
 		m_controller->update(time_diff);
+
+	if(m_world && !m_world->isClient() && !m_world->isServer() && m_controller) {
+		string requested_map = m_controller->consumeRequestedMap();
+		if(!requested_map.empty()) {
+			if(!mapFileExists(requested_map)) {
+				printf("Error: Map '%s' not found under data/maps/\n", requested_map.c_str());
+			} else if(!m_gfx_device) {
+				printf("Error: Cannot switch map without graphics device\n");
+			} else {
+				printf("Hot-switching singleplayer map to '%s'\n", requested_map.c_str());
+				m_controller.reset();
+				m_world.reset(new World(requested_map, World::Mode::single_player));
+				m_world->assignGameMode<SinglePlayerMode>(
+					Character("Player", "CORE_prefab2", "male"));
+				m_controller.reset(new Controller(*m_gfx_device, m_world, m_config.profiler_on));
+			}
+		}
+	}
 	if(m_server)
 		m_server->beginFrame();
 	if(m_client)

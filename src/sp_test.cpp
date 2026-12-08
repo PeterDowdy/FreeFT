@@ -1,0 +1,368 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#include "audio/device.h"
+#include "base.h"
+#include "game/actor.h"
+#include "game/all_orders.h"
+#include "game/base.h"
+#include "game/character.h"
+#include "game/single_player_mode.h"
+#include "game/world.h"
+#include "navi_map.h"
+#include "res_manager.h"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+using namespace game;
+
+namespace {
+
+namespace fs = std::filesystem;
+
+string toLowerExt(const fs::path &p) {
+	string ext = p.extension().string();
+	for(char &c : ext)
+		c = (char)std::tolower((unsigned char)c);
+	return ext;
+}
+
+vector<string> discoverMaps(const fs::path &maps_dir) {
+	vector<string> maps;
+	std::error_code ec;
+	if(!fs::exists(maps_dir, ec) || !fs::is_directory(maps_dir, ec))
+		return maps;
+
+	for(const auto &entry : fs::recursive_directory_iterator(maps_dir, ec)) {
+		if(ec)
+			break;
+		if(!entry.is_regular_file(ec))
+			continue;
+		string ext = toLowerExt(entry.path());
+		if(ext == ".mod" || ext == ".xml") {
+			fs::path rel = fs::relative(entry.path(), maps_dir, ec);
+			if(!ec)
+				maps.push_back(rel.generic_string());
+		}
+	}
+
+	std::sort(maps.begin(), maps.end());
+	return maps;
+}
+
+bool pickReachableTarget(const NaviMap &navi, const int3 &actor_pos, int3 &out_target) {
+	int best_quad = -1;
+	float best_score = -1.0f;
+
+	for(int q = 0; q < navi.quadCount(); q++) {
+		const auto &quad = navi[q];
+		if(quad.is_disabled || quad.rect.width() < 2 || quad.rect.height() < 2)
+			continue;
+		int2 center = quad.rect.center();
+		int3 candidate(center.x, (int)quad.min_height, center.y);
+		float dist = distance(float3(actor_pos), float3(candidate));
+		if(dist < 4.0f)
+			continue;
+		if(!navi.isReachable(actor_pos, candidate))
+			continue;
+
+		// Prefer a reachable target at a moderate distance (around 12-40 units)
+		float score = 1.0f / (1.0f + std::fabs(dist - 20.0f));
+		if(score > best_score) {
+			best_score = score;
+			best_quad = q;
+			out_target = candidate;
+		}
+	}
+
+	return best_quad != -1;
+}
+
+struct MapResult {
+	string map_name;
+	bool passed = false;
+	double load_ms = 0.0;
+	double sim_ms = 0.0;
+	int entity_count = 0;
+	int navi_quads = 0;
+	string note;
+};
+
+MapResult testMap(const string &map_name, int total_ticks) {
+	MapResult res;
+	res.map_name = map_name;
+
+	constexpr double dt = 1.0 / 60.0;
+
+	try {
+		auto t_load_start = std::chrono::steady_clock::now();
+		World world(map_name, World::Mode::single_player);
+		world.assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		auto t_load_end = std::chrono::steady_clock::now();
+		res.load_ms =
+			std::chrono::duration<double, std::milli>(t_load_end - t_load_start).count();
+
+		GameMode *mode = world.gameMode();
+		if(!mode) {
+			res.note = "gameMode() is null";
+			return res;
+		}
+
+		const PlayableCharacter *pc = mode->pc(PCIndex(0, 0));
+		if(!pc) {
+			res.note = "player PC (0,0) not found";
+			return res;
+		}
+
+		EntityRef actor_ref = pc->entityRef();
+		Actor *actor = actor_ref ? world.refEntity<Actor>(actor_ref) : nullptr;
+		if(!actor) {
+			res.note = "player Actor not spawned";
+			return res;
+		}
+		if(actor->isDead() || actor->isDying() || actor->hitPoints() <= 0) {
+			res.note = "player Actor not alive at spawn";
+			return res;
+		}
+
+		res.entity_count = world.entityCount();
+		const NaviMap *navi = world.naviMap(actor_ref);
+		res.navi_quads = navi ? navi->quadCount() : 0;
+
+		auto t_sim_start = std::chrono::steady_clock::now();
+		int ticks_done = 0;
+
+		auto stepTicks = [&](int count) {
+			int n = std::min(count, std::max(0, total_ticks - ticks_done));
+			for(int i = 0; i < n; i++) {
+				world.simulate(dt);
+				ticks_done++;
+			}
+		};
+
+		// 1. Exercise stance changes (crouch -> stand)
+		world.sendOrder(new ChangeStanceOrder(Stance::crouch), actor_ref);
+		stepTicks(8);
+
+		world.sendOrder(new ChangeStanceOrder(Stance::stand), actor_ref);
+		stepTicks(8);
+
+		// 2. Pick a reachable walkable target from NaviMap and issue MoveOrder
+		actor = world.refEntity<Actor>(actor_ref);
+		navi = actor ? world.naviMap(actor_ref) : nullptr;
+		int3 move_target(0, 0, 0);
+		bool has_move_target = false;
+		if(actor && navi) {
+			has_move_target = pickReachableTarget(*navi, (int3)actor->pos(), move_target);
+			if(has_move_target)
+				world.sendOrder(new MoveOrder(move_target, true), actor_ref);
+		}
+		stepTicks(14);
+
+		// 3. Equip a ranged weapon (and ammo if needed), then issue a ranged AttackOrder
+		actor = world.refEntity<Actor>(actor_ref);
+		if(actor && !actor->isDead() && !actor->isDying()) {
+			const auto &inv = actor->inventory();
+			if(!inv.weapon().hasRangedAttack()) {
+				for(int i = 0; i < inv.size(); i++) {
+					if(inv[i].item.type() == ItemType::weapon) {
+						Weapon w(inv[i].item);
+						if(w.hasRangedAttack() && actor->canEquipItem(w)) {
+							world.sendOrder(new EquipItemOrder(w), actor_ref);
+							break;
+						}
+					}
+				}
+			}
+
+			actor = world.refEntity<Actor>(actor_ref);
+			if(actor && actor->inventory().weapon().needAmmo() &&
+			   actor->inventory().ammo().count == 0) {
+				int ammo_idx = actor->inventory().findAmmo(actor->inventory().weapon());
+				if(ammo_idx != -1) {
+					world.sendOrder(new EquipItemOrder(actor->inventory()[ammo_idx].item),
+									actor_ref);
+					stepTicks(10);
+				}
+			}
+
+			actor = world.refEntity<Actor>(actor_ref);
+			if(actor && !actor->isDead() && !actor->isDying()) {
+				float3 attack_pos = has_move_target ?
+										float3(move_target) + float3(0.0f, 4.0f, 0.0f) :
+										actor->pos() + float3(20.0f, 4.0f, 0.0f);
+				world.sendOrder(new AttackOrder(AttackMode::single, attack_pos), actor_ref);
+			}
+		}
+
+		// 4. Simulate any remaining ticks
+		stepTicks(total_ticks - ticks_done);
+
+		auto t_sim_end = std::chrono::steady_clock::now();
+		res.sim_ms = std::chrono::duration<double, std::milli>(t_sim_end - t_sim_start).count();
+
+		res.entity_count = world.entityCount();
+		if(!world.refEntity<Actor>(actor_ref)) {
+			res.note = "player Actor disappeared during simulation";
+			return res;
+		}
+
+		res.passed = true;
+		res.note = has_move_target ? "ok" : "ok (no distant navi target)";
+	} catch(const std::exception &ex) {
+		res.note = string("exception: ") + ex.what();
+	} catch(...) {
+		res.note = "unknown exception";
+	}
+
+	return res;
+}
+
+void printUsage(const char *prog) {
+	printf("Usage: %s [options]\n"
+		   "Options:\n"
+		   "  --list           Print all discovered maps under data/maps/ and exit 0\n"
+		   "  --map <name>     Test only the specified map (relative to data/maps/)\n"
+		   "  --all            Test all discovered maps (default if --map not given)\n"
+		   "  --ticks <N>      Simulation ticks per map at 1/60s (default: 60)\n"
+		   "  --max-maps <N>   Optional cap on number of maps tested\n"
+		   "  --help, -h       Show this help message\n",
+		   prog);
+}
+
+}
+
+int main(int argc, char **argv) {
+	bool list_only = false;
+	bool test_all = false;
+	string single_map;
+	int ticks = 60;
+	int max_maps = -1;
+
+	for(int a = 1; a < argc; a++) {
+		if(strcmp(argv[a], "--list") == 0) {
+			list_only = true;
+		} else if(strcmp(argv[a], "--all") == 0) {
+			test_all = true;
+		} else if(strcmp(argv[a], "--map") == 0) {
+			if(a + 1 >= argc) {
+				fprintf(stderr, "Error: --map requires an argument\n");
+				return 1;
+			}
+			single_map = argv[++a];
+		} else if(strcmp(argv[a], "--ticks") == 0) {
+			if(a + 1 >= argc) {
+				fprintf(stderr, "Error: --ticks requires an argument\n");
+				return 1;
+			}
+			ticks = atoi(argv[++a]);
+			if(ticks < 1) {
+				fprintf(stderr, "Error: --ticks must be >= 1\n");
+				return 1;
+			}
+		} else if(strcmp(argv[a], "--max-maps") == 0) {
+			if(a + 1 >= argc) {
+				fprintf(stderr, "Error: --max-maps requires an argument\n");
+				return 1;
+			}
+			max_maps = atoi(argv[++a]);
+			if(max_maps < 1) {
+				fprintf(stderr, "Error: --max-maps must be >= 1\n");
+				return 1;
+			}
+		} else if(strcmp(argv[a], "--help") == 0 || strcmp(argv[a], "-h") == 0) {
+			printUsage(argv[0]);
+			return 0;
+		} else {
+			fprintf(stderr, "Error: unknown option '%s'\n", argv[a]);
+			printUsage(argv[0]);
+			return 1;
+		}
+	}
+
+	(void)test_all;
+
+	audio::initSoundMap();
+	ResManager res_mgr(none, true);
+
+	fs::path maps_dir = fs::path(res_mgr.dataPath()) / "maps";
+	std::error_code ec;
+	if(!fs::exists(maps_dir, ec))
+		maps_dir = fs::path("data/maps");
+
+	vector<string> discovered = discoverMaps(maps_dir);
+
+	if(list_only) {
+		for(const auto &m : discovered)
+			printf("%s\n", m.c_str());
+		return 0;
+	}
+
+	vector<string> maps_to_test;
+	if(!single_map.empty()) {
+		maps_to_test.push_back(single_map);
+	} else {
+		maps_to_test = discovered;
+		if(max_maps > 0 && (int)maps_to_test.size() > max_maps)
+			maps_to_test.resize((size_t)max_maps);
+	}
+
+	if(maps_to_test.empty()) {
+		fprintf(stderr, "Error: no maps found under %s\n", maps_dir.string().c_str());
+		return 1;
+	}
+
+	game::loadData(true);
+
+	printf("\nRunning FreeFT singleplayer QA harness (%zu map%s, %d ticks/map)...\n",
+		   maps_to_test.size(), maps_to_test.size() == 1 ? "" : "s", ticks);
+
+	vector<MapResult> results;
+	results.reserve(maps_to_test.size());
+
+	int passed = 0;
+	int failed = 0;
+	double total_load_ms = 0.0;
+	double total_sim_ms = 0.0;
+
+	for(size_t i = 0; i < maps_to_test.size(); i++) {
+		printf("[%zu/%zu] Testing %s...\n", i + 1, maps_to_test.size(), maps_to_test[i].c_str());
+		fflush(stdout);
+
+		MapResult r = testMap(maps_to_test[i], ticks);
+		if(r.passed)
+			passed++;
+		else
+			failed++;
+		total_load_ms += r.load_ms;
+		total_sim_ms += r.sim_ms;
+		results.push_back(std::move(r));
+	}
+
+	printf("\n%-42s %-6s %10s %10s %8s %9s  %s\n", "Map", "Status", "Load(ms)", "Sim(ms)",
+		   "Entities", "NaviQuads", "Notes");
+	printf("%-42s %-6s %10s %10s %8s %9s  %s\n",
+		   "------------------------------------------", "------", "----------", "----------",
+		   "--------", "---------", "--------------------");
+
+	for(const auto &r : results) {
+		printf("%-42s %-6s %10.1f %10.1f %8d %9d  %s\n", r.map_name.c_str(),
+			   r.passed ? "PASS" : "FAIL", r.load_ms, r.sim_ms, r.entity_count, r.navi_quads,
+			   r.note.c_str());
+	}
+
+	printf("\nTotals: %d maps, %d passed, %d failed (load: %.1f ms, sim: %.1f ms)\n",
+		   (int)results.size(), passed, failed, total_load_ms, total_sim_ms);
+
+	return failed == 0 ? 0 : 1;
+}

@@ -135,7 +135,7 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 				if(m_world->refEntity(n))
 					client.update_map[n] = true;
 
-			auto temp = memorySaver(buffer);
+			auto temp = memorySaver();
 			encodeInt(temp, client_id);
 			LevelInfoChunk{m_world->mapName(), m_world->gameModeId()}.save(temp);
 			host.enqueChunk(temp.data(), ChunkType::join_accept, 0);
@@ -192,7 +192,7 @@ void Server::handleHostSending(RemoteHost &host, int client_id) {
 			if(map[idx]) {
 				const Entity *entity = m_world->refEntity(idx);
 
-				auto temp = memorySaver(buffer);
+				auto temp = memorySaver();
 				if(entity) {
 					temp << entity->typeId();
 					entity->save(temp);

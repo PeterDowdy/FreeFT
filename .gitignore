@@ -3,6 +3,8 @@
 /editor
 /freeft
 /freeft_tests
+/freeft_sp_test
+/freeft_mp_stress
 /game
 /client
 /server

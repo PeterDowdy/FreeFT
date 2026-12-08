@@ -45,7 +45,7 @@ struct InPacket : public MemoryStream {
 	InPacket &operator=(InPacket &&);
 
 	int currentId() const { return info.current_id; }
-	int packetId() const { return info.packet_id; }
+	SeqNumber packetId() const { return info.packet_id; }
 	PacketFlags flags() const { return info.flags; }
 	int decodeInt() { return ::decodeInt(*this); }
 
