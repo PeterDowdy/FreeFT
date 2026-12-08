@@ -183,7 +183,7 @@ class RemoteHost {
 //TODO: network data verification (so that the game won't crash under any circumstances)
 class LocalHost {
   public:
-	static constexpr int max_remote_hosts = 32, max_unverified_hosts = 4;
+	static constexpr int max_remote_hosts = 36, max_unverified_hosts = 4;
 
 	LocalHost(const net::Address &address);
 

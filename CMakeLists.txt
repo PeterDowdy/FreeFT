@@ -397,11 +397,16 @@ set(LIBS_freeft_mp_stress freeft_net freeft_game freeft_gfx freeft_audio freeft_
     ${OPENAL_LIB} mpg123 vorbisfile vorbis ogg)
 freeft_add_executable(freeft_mp_stress mp_stress.cpp)
 
+set(LIBS_lobby_server freeft_net freeft_game freeft_gfx freeft_audio freeft_sys freeft_base libfwk
+    ${OPENAL_LIB} mpg123 vorbisfile vorbis ogg)
+freeft_add_executable(lobby_server lobby_server.cpp)
+
 if(WIN32)
 	target_link_libraries(freeft PRIVATE shlwapi ws2_32)
 	target_link_libraries(freeft_tests PRIVATE shlwapi ws2_32)
 	target_link_libraries(freeft_sp_test PRIVATE shlwapi ws2_32)
 	target_link_libraries(freeft_mp_stress PRIVATE shlwapi ws2_32)
+	target_link_libraries(lobby_server PRIVATE shlwapi ws2_32)
 endif()
 
 #ifdef FWK_PLATFORM_WINDOWS

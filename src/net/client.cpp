@@ -26,6 +26,8 @@ bool Client::getLobbyData(vector<ServerStatusChunk> &out) {
 	bool any_packets = false;
 
 	while(getLobbyPacket(packet)) {
+		if(packet.pos() == 0)
+			packet.seek(PacketInfo::header_size);
 		// TODO: verify that this is ok
 		// TODO: validation in net module needs rethinking
 		LobbyChunkId chunk_id;

@@ -10,6 +10,8 @@
 #include "game/turret.h"
 #include "game/world.h"
 #include "net/base.h"
+#include <algorithm>
+#include <cmath>
 
 namespace game {
 
@@ -127,7 +129,8 @@ game::EntityRef GameMode::findSpawnZone(int faction_id) const {
 EntityRef GameMode::spawnActor(EntityRef spawn_zone_ref, const Proto &proto,
 							   const ActorInventory &inv) {
 	const Trigger *spawn_zone = m_world.refEntity<Trigger>(spawn_zone_ref);
-	DASSERT(spawn_zone);
+	if(!spawn_zone)
+		return EntityRef();
 
 	ActorInventory temp = inv;
 	PEntity entity = (PEntity) new Actor(proto, temp);
@@ -136,20 +139,123 @@ EntityRef GameMode::spawnActor(EntityRef spawn_zone_ref, const Proto &proto,
 	float3 bbox_size = entity->bboxSize();
 	spawn_box = {spawn_box.min(), spawn_box.max() - float3(bbox_size.x, 0, bbox_size.z)};
 
-	float3 spawn_pos;
-	int it = 0, it_max = 100;
-	for(; it < it_max; it++) {
-		spawn_pos = spawn_box.min() +
-					float3(frand() * spawn_box.width(), 1.0f, frand() * spawn_box.depth());
-		FBox bbox(spawn_pos, spawn_pos + bbox_size);
-		ObjectRef isect = m_world.findAny(bbox, {Flags::all | Flags::colliding});
+	const int2 map_dims = m_world.tileMap().dimensions();
+	const float max_x = max(1.0f, (float)map_dims.x - bbox_size.x - 1.0f);
+	const float max_z = max(1.0f, (float)map_dims.y - bbox_size.z - 1.0f);
 
-		if(isect.empty()) {
-			spawn_pos.y -= 1.0f;
+	auto trySpawnAt = [&](const float3 &candidate) -> bool {
+		float3 test_pos = candidate + float3(0.0f, 1.0f, 0.0f);
+		FBox bbox(test_pos, test_pos + bbox_size);
+		if(!m_world.isInside(bbox))
+			return false;
+		ObjectRef isect = m_world.findAny(bbox, {Flags::all | Flags::colliding});
+		return isect.empty();
+	};
+
+	float3 spawn_pos;
+	bool found = false;
+
+	// 1. Primary: random attempts inside the Trigger spawn zone box.
+	int it_max = 100;
+	for(int it = 0; it < it_max; it++) {
+		float3 candidate = spawn_box.min() +
+						   float3(frand() * spawn_box.width(), 0.0f, frand() * spawn_box.depth());
+		if(trySpawnAt(candidate)) {
+			spawn_pos = candidate;
+			found = true;
 			break;
 		}
 	}
-	if(it == it_max)
+
+	const float3 zone_center = spawn_zone->boundingBox().center();
+	const float base_y = spawn_box.min().y;
+	const NaviMap *navi = m_world.naviMap(2);
+
+	// 2. Fallback 1: deterministic expanding ring search around the spawn zone center.
+	if(!found) {
+		for(int radius = 8; radius <= 80 && !found; radius += 4) {
+			constexpr int num_angles = 16;
+			for(int a = 0; a < num_angles; a++) {
+				float angle = (float)a * (2.0f * pi / (float)num_angles);
+				float x = clamp(zone_center.x + std::cos(angle) * (float)radius, 1.0f, max_x);
+				float z = clamp(zone_center.z + std::sin(angle) * (float)radius, 1.0f, max_z);
+
+				float y = base_y;
+				if(navi) {
+					int qid = navi->findQuad(int3((int)x, (int)base_y + 2, (int)z));
+					if(qid < 0)
+						qid = navi->findQuad(int3((int)x, 255, (int)z));
+					if(qid < 0)
+						continue;
+					y = (float)(*navi)[qid].max_height;
+				}
+
+				float3 candidate(x, y, z);
+				if(trySpawnAt(candidate)) {
+					spawn_pos = candidate;
+					found = true;
+					break;
+				}
+			}
+		}
+	}
+
+	// 3. Fallback 2: scan walkable quads on naviMap(2) sorted by distance to spawn zone center.
+	if(!found && navi && navi->quadCount() > 0) {
+		vector<pair<float, int>> quads;
+		quads.reserve(navi->quadCount());
+		float2 center_xz(zone_center.x, zone_center.z);
+
+		for(int q = 0; q < navi->quadCount(); q++) {
+			const NaviMap::Quad &quad = (*navi)[q];
+			if(quad.is_disabled)
+				continue;
+
+			float2 qcenter = float2(quad.rect.center());
+			quads.emplace_back(distanceSq(qcenter, center_xz), q);
+		}
+
+		std::sort(quads.begin(), quads.end(),
+				  [](const pair<float, int> &a, const pair<float, int> &b) {
+					  return a.first < b.first;
+				  });
+
+		int step_x = max(2, (int)std::ceil(bbox_size.x));
+		int step_z = max(2, (int)std::ceil(bbox_size.z));
+
+		for(const auto &entry : quads) {
+			const NaviMap::Quad &quad = (*navi)[entry.second];
+			float y = (float)quad.max_height;
+
+			// Test quad center first.
+			float cx = clamp((float)quad.rect.center().x - bbox_size.x * 0.5f, (float)quad.rect.x(),
+							 max((float)quad.rect.x(), (float)quad.rect.ex() - bbox_size.x));
+			float cz = clamp((float)quad.rect.center().y - bbox_size.z * 0.5f, (float)quad.rect.y(),
+							 max((float)quad.rect.y(), (float)quad.rect.ey() - bbox_size.z));
+			float3 center_cand(cx, y, cz);
+			if(trySpawnAt(center_cand)) {
+				spawn_pos = center_cand;
+				found = true;
+				break;
+			}
+
+			// Scan grid positions inside the quad.
+			for(int z = quad.rect.y(); z < quad.rect.ey() && !found; z += step_z) {
+				for(int x = quad.rect.x(); x < quad.rect.ex(); x += step_x) {
+					float3 candidate((float)x, y, (float)z);
+					if(trySpawnAt(candidate)) {
+						spawn_pos = candidate;
+						found = true;
+						break;
+					}
+				}
+			}
+			if(found)
+				break;
+		}
+	}
+
+	if(!found)
 		return EntityRef();
 
 	entity->setPos(spawn_pos);
@@ -168,8 +274,17 @@ bool GameMode::respawnPC(const PCIndex &index, EntityRef spawn_zone, const Actor
 		m_world.removeEntity(pc->entityRef());
 
 	EntityRef actor_ref = spawnActor(spawn_zone, pc->character().proto(), inv);
-	if(!actor_ref)
+	if(!actor_ref) {
+		pc->setEntityRef(EntityRef());
+		if(m_world.isServer()) {
+			auto temp = memorySaver();
+			temp << MessageId::update_client;
+			encodeInt(temp, index.client_id);
+			m_clients[index.client_id].save(temp);
+			m_world.sendMessage(temp.data(), -1);
+		}
 		return false;
+	}
 
 	pc->setEntityRef(actor_ref);
 	Actor *actor = m_world.refEntity<Actor>(actor_ref);

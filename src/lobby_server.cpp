@@ -5,10 +5,14 @@
 #include "net/socket.h"
 #include "sys/config.h"
 
+#ifdef _WIN32
 #include <fwk/libs_msvc.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <list>
 #include <map>
 #include <memory.h>
@@ -55,6 +59,8 @@ class LobbyServer {
 				break;
 			if(result == RecvResult::invalid || !(packet.info.flags & PacketFlag::lobby))
 				continue;
+			if(packet.pos() == 0)
+				packet.seek(PacketInfo::header_size);
 
 			{ // TODO: proper error handling
 				LobbyChunkId chunk_id;

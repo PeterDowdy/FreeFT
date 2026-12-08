@@ -99,7 +99,7 @@ bool parseAddress(const string &spec, net::Address &out) {
 
 void printUsage(const char *prog) {
 	printf("Usage: %s [options]\n"
-		   "  --clients <N>       Number of clients (default: 8, max: 16)\n"
+		   "  --clients <N>       Number of clients (default: 8, max: 32)\n"
 		   "  --ticks <N>         Number of simulation ticks (default: 300)\n"
 		   "  --map <name>        Map name for self-hosted mode (default: mission02.mod)\n"
 		   "  --port <port>       UDP port for self-hosted server (default: 27150)\n"
@@ -170,8 +170,8 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 		}
 	}
 
-	if(opts.clients < 1 || opts.clients > 16) {
-		fprintf(stderr, "--clients must be between 1 and 16 (got %d)\n", opts.clients);
+	if(opts.clients < 1 || opts.clients > 32) {
+		fprintf(stderr, "--clients must be between 1 and 32 (got %d)\n", opts.clients);
 		return false;
 	}
 	if(opts.ticks < 1) {
@@ -259,7 +259,7 @@ int main(int argc, char **argv) {
 		net::ServerConfig cfg;
 		cfg.m_console_mode = true;
 		cfg.m_port = opts.port;
-		cfg.m_max_players = max(16, opts.clients);
+		cfg.m_max_players = min(32, max(16, opts.clients));
 		cfg.m_map_name = opts.map;
 		cfg.m_server_name = "StressServer";
 

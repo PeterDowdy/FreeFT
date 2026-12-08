@@ -30,6 +30,7 @@ class MultiPlayerMenu : public HudLayer {
 
 	const string cellText(int server_id, int col_id) const;
 	void setMessage(const string &, Color color);
+	void connectToAddress(const net::Address &address);
 
 	void updateLobbyData();
 	void updateGrid();
@@ -41,6 +42,7 @@ class MultiPlayerMenu : public HudLayer {
 
 	PHudEditBox m_nick_name;
 	PHudEditBox m_password;
+	PHudEditBox m_direct_address;
 
 	string m_message;
 	Color m_message_color;

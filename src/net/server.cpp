@@ -23,7 +23,7 @@ ServerConfig::ServerConfig() : m_console_mode(false), m_port(0), m_max_players(1
 ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	if(auto attrib = node.tryAttrib("max_players")) {
 		m_max_players = fromString<int>(attrib);
-		ASSERT(m_max_players >= 1 && m_max_players <= Server::max_remote_hosts);
+		ASSERT(m_max_players >= 1 && m_max_players <= 32);
 	}
 	if(auto attrib = node.tryAttrib("console_mode"))
 		m_console_mode = fromString<bool>(attrib);
@@ -144,14 +144,14 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 				   client.nick_name.c_str(), host.address().toString().c_str());
 		} else if(chunk.type() == ChunkType::level_loaded &&
 				  client.mode == ClientMode::connecting) {
-			if(m_game_mode)
-				m_game_mode->onClientConnected(client_id, client.nick_name);
-
 			//TODO: timeout for level_loaded?
 			client.mode = ClientMode::connected;
 			client.is_loading_level = false;
 			client.notify_others = true;
 			host.verify(true);
+
+			if(m_game_mode)
+				m_game_mode->onClientConnected(client_id, client.nick_name);
 			break;
 		} else if(chunk.type() == ChunkType::leave) {
 			disconnectClient(client_id);
@@ -225,6 +225,8 @@ void Server::beginFrame() {
 	LocalHost::receive();
 
 	while(getLobbyPacket(packet)) {
+		if(packet.pos() == 0)
+			packet.seek(PacketInfo::header_size);
 		LobbyChunkId id;
 		packet >> id;
 		Address target;
@@ -341,8 +343,8 @@ void Server::replicateEntity(int entity_id) { m_replication_list.emplace_back(en
 void Server::sendMessage(CSpan<char> data, int target_id) {
 	for(int c = 0; c < (int)m_clients.size(); c++) {
 		const ClientInfo &client = m_clients[c];
-		if(client.isValid() && (target_id == -1 || c == target_id) &&
-		   client.host_id < numRemoteHosts()) {
+		if(client.isValid() && client.mode == ClientMode::connected && !client.is_loading_level &&
+		   (target_id == -1 || c == target_id) && client.host_id < numRemoteHosts()) {
 			RemoteHost *host = getRemoteHost(client.host_id);
 			if(host)
 				host->enqueChunk(data, ChunkType::message, 1);

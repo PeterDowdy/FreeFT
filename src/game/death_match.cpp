@@ -31,25 +31,35 @@ void DeathMatchServer::tick(double time_diff) {
 
 		EntityRef actor_ref = pcs.empty() ? EntityRef() : pcs.front().entityRef();
 		const Actor *actor = m_world.refEntity<Actor>(actor_ref);
+		if(!pcs.empty() && actor_ref && !actor) {
+			pcs[0].setEntityRef(EntityRef());
+			replicateClient(client_id);
+		}
+
 		bool needs_respawn = (!actor || actor->isDead()) && !pcs.empty();
 		bool notify_client = false;
 
-		if(needs_respawn && !info.is_respawning) {
+		if(!needs_respawn) {
+			if(info.is_respawning) {
+				info.is_respawning = false;
+				notify_client = true;
+			}
+		} else if(!info.is_respawning) {
 			info.is_respawning = true;
 			info.next_respawn_time = respawn_delay + time_diff;
 			notify_client = true;
 		}
 
-		if(info.is_respawning) {
+		if(info.is_respawning && !pcs.empty()) {
 			info.next_respawn_time -= time_diff;
-			if(info.next_respawn_time < 0.0f) {
+			if(info.next_respawn_time <= 0.0) {
 				const ActorInventory &inv = pcs[0].characterClass().inventory(true);
 				if(respawnPC(PCIndex(client_id, 0), findSpawnZone(0), inv)) {
 					replicateClient(client_id);
 					info.is_respawning = false;
 				} else {
-					info.next_respawn_time = respawn_delay;
-					// TODO: notify client that there was a problem while trying to respawn
+					info.is_respawning = true;
+					info.next_respawn_time = 0.25;
 				}
 
 				notify_client = true;

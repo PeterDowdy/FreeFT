@@ -398,7 +398,7 @@ void RemoteHost::finishReceiving() {
 	std::sort(m_current_ichunk_indices.begin(), m_current_ichunk_indices.end(),
 			  OrderIChunks(m_chunks.data()));
 	std::merge(m_ichunk_indices.begin(), m_ichunk_indices.end(), m_current_ichunk_indices.begin(),
-			   m_current_ichunk_indices.end(), temp.begin());
+			   m_current_ichunk_indices.end(), temp.begin(), OrderIChunks(m_chunks.data()));
 	temp.swap(m_ichunk_indices);
 	m_current_ichunk_indices.clear();
 
@@ -410,6 +410,9 @@ void RemoteHost::finishReceiving() {
 		if(channel.last_ichunk_id == chunk.m_chunk_id) {
 			channel.last_ichunk_id++;
 			INSERT(m_out_ichunks, idx);
+			m_ichunk_indices[n] = -1;
+		} else if(chunk.m_chunk_id < channel.last_ichunk_id) {
+			freeChunk(idx);
 			m_ichunk_indices[n] = -1;
 		}
 	}
@@ -577,7 +580,7 @@ void LocalHost::receive() {
 		int remote_id = packet.info.current_id;
 		int current_id = packet.info.remote_id;
 
-		if(current_id == -1 && m_unverified_count < max_unverified_hosts) {
+		if(current_id == -1) {
 			for(int r = 0; r < (int)m_remote_hosts.size(); r++) {
 				if(m_remote_hosts[r] && m_remote_hosts[r]->address() == source) {
 					current_id = r;
@@ -585,9 +588,12 @@ void LocalHost::receive() {
 				}
 			}
 
-			//TODO: blacklist filtering?
-			current_id = addRemoteHost(source, remote_id);
-			m_unverified_count++;
+			if(current_id == -1 && m_unverified_count < max_unverified_hosts) {
+				//TODO: blacklist filtering?
+				current_id = addRemoteHost(source, remote_id);
+				if(current_id != -1)
+					m_unverified_count++;
+			}
 		}
 
 		if(current_id >= 0 && current_id < numRemoteHosts()) {

@@ -7,6 +7,7 @@
 #include "hud/edit_box.h"
 #include "hud/grid.h"
 #include "net/client.h"
+#include "net/socket.h"
 #include "sys/config.h"
 
 #include <fwk/gfx/canvas_2d.h>
@@ -24,6 +25,42 @@ namespace {
 	static const Color s_error_color =
 		(Color)lerp((FColor)ColorId::red, (FColor)ColorId::white, 0.5f);
 
+	Address parseDirectAddress(const string &str) {
+		constexpr int default_port = 54321;
+		size_t start = 0;
+		while(start < str.size() && (str[start] == ' ' || str[start] == '\t'))
+			start++;
+		size_t end = str.size();
+		while(end > start && (str[end - 1] == ' ' || str[end - 1] == '\t'))
+			end--;
+		string trimmed = str.substr(start, end - start);
+		if(trimmed.empty())
+			return Address();
+
+		string host = trimmed;
+		int port = default_port;
+		auto colon = trimmed.rfind(':');
+		if(colon != string::npos) {
+			host = trimmed.substr(0, colon);
+			string port_str = trimmed.substr(colon + 1);
+			if(port_str.empty())
+				return Address();
+			for(char c : port_str)
+				if(c < '0' || c > '9')
+					return Address();
+			port = atoi(port_str.c_str());
+			if(port <= 0 || port > 65535)
+				return Address();
+		}
+		if(host.empty())
+			return Address();
+
+		auto ip = net::resolveName(host);
+		if(!ip)
+			return Address();
+		return Address(*ip, (u16)port);
+	}
+
 }
 
 enum ButtonType {
@@ -32,8 +69,10 @@ enum ButtonType {
 	button_down,
 	button_refresh,
 	button_connect,
+	button_direct_connect,
 	button_password,
 	button_nickname,
+	button_direct_address,
 };
 
 MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
@@ -88,8 +127,19 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_nick_name->setLabel("Nick: ");
 	m_nick_name->setText("random_dude");
 
+	FRect direct_rect(float2(290, s_button_size.y));
+	direct_rect += float2(spacing, spacing * 2 + topOffset() + s_button_size.y);
+	m_direct_address = make_shared<HudEditBox>(direct_rect, 64, HudEditBox::mode_normal);
+	m_direct_address->setLabel("Direct: ");
+	m_direct_address->setText("127.0.0.1:54321");
+
+	FRect direct_btn_rect(float2(90, s_button_size.y));
+	direct_btn_rect += float2(direct_rect.ex() + spacing * 2, direct_rect.y());
+	PHudButton button_direct_connect = make_shared<HudClickButton>(direct_btn_rect);
+	button_direct_connect->setLabel("Connect");
+
 	FRect sub_rect(rect.size());
-	sub_rect = sub_rect.inset(float2(spacing, spacing * 2 + topOffset() + s_button_size.y),
+	sub_rect = sub_rect.inset(float2(spacing, spacing * 3 + topOffset() + s_button_size.y * 2),
 							  float2(spacing, spacing * 2 + s_button_size.y));
 	m_grid = make_shared<HudGrid>(sub_rect);
 
@@ -105,8 +155,10 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_buttons.push_back(button_down);
 	m_buttons.push_back(button_refresh);
 	m_buttons.push_back(button_connect);
+	m_buttons.push_back(button_direct_connect);
 	m_buttons.push_back(m_password);
 	m_buttons.push_back(m_nick_name);
+	m_buttons.push_back(m_direct_address);
 
 	for(auto &button : m_buttons) {
 		button->setButtonStyle(HudButtonStyle::small);
@@ -142,19 +194,15 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 			m_please_refresh = true;
 		}
 		if(event.source == m_buttons[button_connect] && m_client) {
-			if(m_grid->selectedRow() != -1 && getTime() - m_last_connect_time > 1.0) {
-				if(m_nick_name->text().size() < net::limits::min_nick_name_size) {
-					setMessage(format("Nick name should have at least % characters",
-									  (int)net::limits::min_nick_name_size),
-							   s_error_color);
-				} else {
-					Address address = m_servers[m_grid->selectedRow()].address;
-					if(address.isValid()) {
-						m_last_connect_time = getTime();
-						m_client->connect(address, m_nick_name->text(), m_password->text());
-						m_waiting_to_connect = true;
-					}
-				}
+			if(m_grid->selectedRow() != -1)
+				connectToAddress(m_servers[m_grid->selectedRow()].address);
+		}
+		if(event.source == m_buttons[button_direct_connect] && m_client) {
+			Address address = parseDirectAddress(m_direct_address->text());
+			if(!address.isValid()) {
+				setMessage("Invalid server address (use host[:port])", s_error_color);
+			} else {
+				connectToAddress(address);
 			}
 		}
 
@@ -164,11 +212,31 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 	return false;
 }
 
+void MultiPlayerMenu::connectToAddress(const Address &address) {
+	if(!m_client || getTime() - m_last_connect_time <= 1.0)
+		return;
+
+	if(m_nick_name->text().size() < net::limits::min_nick_name_size) {
+		setMessage(format("Nick name should have at least % characters",
+						  (int)net::limits::min_nick_name_size),
+				   s_error_color);
+		return;
+	}
+
+	if(address.isValid()) {
+		m_last_connect_time = getTime();
+		m_client->connect(address, m_nick_name->text(), m_password->text());
+		m_waiting_to_connect = true;
+		setMessage(format("Connecting to %...", address.toString()), ColorId::white);
+	}
+}
+
 void MultiPlayerMenu::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
 	updateLobbyData();
 
 	m_buttons[button_connect]->setGreyed(!m_client || m_grid->selectedRow() == -1);
+	m_buttons[button_direct_connect]->setGreyed(!m_client || m_direct_address->text().empty());
 	m_buttons[button_up]->setGreyed(m_grid->scrollPos() == 0);
 	m_buttons[button_down]->setGreyed(m_grid->scrollPos() + m_grid->numVisibleRows() >=
 									  m_grid->numRows());

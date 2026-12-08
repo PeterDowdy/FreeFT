@@ -5,7 +5,9 @@
 #include "game/base.h"
 #include "io/game_loop.h"
 #include "io/main_menu_loop.h"
+#include "net/client.h"
 #include "net/server.h"
+#include "net/socket.h"
 #include "res_manager.h"
 #include "sys/config.h"
 #include "sys/gfx_device.h"
@@ -15,6 +17,31 @@
 using namespace game;
 
 static bool s_is_closing = false;
+
+static Ex<net::Address> parseConnectAddress(const string &str) {
+	constexpr int default_port = 54321;
+	string host = str;
+	int port = default_port;
+
+	auto colon = str.rfind(':');
+	if(colon != string::npos) {
+		host = str.substr(0, colon);
+		string port_str = str.substr(colon + 1);
+		if(port_str.empty())
+			return FWK_ERROR("Invalid port in address '%'", str);
+		for(char c : port_str)
+			if(c < '0' || c > '9')
+				return FWK_ERROR("Invalid port in address '%'", str);
+		port = atoi(port_str.c_str());
+		if(port <= 0 || port > 65535)
+			return FWK_ERROR("Port out of range in address '%'", str);
+	}
+	if(host.empty())
+		return FWK_ERROR("Empty host in address '%'", str);
+
+	u32 ip = EX_PASS(net::resolveName(host));
+	return net::Address(ip, (u16)port);
+}
 
 void ctrlCHandler() {
 	printf("Closing...\n");
@@ -60,6 +87,8 @@ Ex<int> exMain(int argc, char **argv) {
 
 	net::ServerConfig server_config;
 	string map_name;
+	string connect_addr;
+	string nick_name = "Player";
 	bool init_audio = true;
 
 	for(int a = 1; a < argc; a++) {
@@ -88,6 +117,12 @@ Ex<int> exMain(int argc, char **argv) {
 			ASSERT(server_config.isValid());
 			init_audio = false;
 			a++;
+		} else if(strcmp(argv[a], "-connect") == 0) {
+			ASSERT(a + 1 < argc);
+			connect_addr = argv[++a];
+		} else if(strcmp(argv[a], "-nick") == 0) {
+			ASSERT(a + 1 < argc);
+			nick_name = argv[++a];
 		} else {
 			map_name = argv[a];
 		}
@@ -125,6 +160,36 @@ Ex<int> exMain(int argc, char **argv) {
 			printf("Press Ctrl+C to exit...\n");
 			fflush(stdout);
 		}
+	} else if(!connect_addr.empty()) {
+		DASSERT(gfx_device);
+		auto addr = EX_PASS(parseConnectAddress(connect_addr));
+		printf("Connecting to %s as '%s'...\n", addr.toString().c_str(), nick_name.c_str());
+		fflush(stdout);
+
+		net::PClient client(new net::Client());
+		client->connect(addr, nick_name, "");
+
+		double start_time = getTime();
+		while(client->mode() == net::Client::Mode::connecting) {
+			client->beginFrame();
+			client->finishFrame();
+			if(getTime() - start_time > 10.0)
+				return FWK_ERROR("Timed out connecting to %", addr.toString());
+			sleep(0.01);
+		}
+
+		if(client->mode() == net::Client::Mode::refused)
+			return FWK_ERROR("Connection refused by %: %", addr.toString(),
+							 net::describe(client->refuseReason()));
+		if(client->mode() != net::Client::Mode::waiting_for_world_update)
+			return FWK_ERROR("Failed to connect to %", addr.toString());
+
+		string level_map = client->levelInfo().map_name;
+		printf("Connected! Loading map: %s\n", level_map.c_str());
+		fflush(stdout);
+		PWorld world(new World(level_map, World::Mode::client));
+		client->setWorld(world);
+		main_loop.reset(new io::GameLoop(*gfx_device, std::move(client), false));
 	} else if(!map_name.empty()) {
 		DASSERT(gfx_device);
 		printf("Loading map: %s\n", map_name.c_str());
