@@ -196,13 +196,7 @@ static bool parseSavedItemKey(const string &key, ProtoId &out_proto, string &out
 static void adjustActorHP(Actor *actor, int delta_hp) {
 	if(!actor || actor->isDead() || delta_hp == 0)
 		return;
-	float damage_res =
-		clamp(1.0f - actor->inventory().armour().proto().damage_resistance, 0.01f, 1.0f);
-	float raw_damage = delta_hp > 0 ? -(float(delta_hp) + 0.5f) / damage_res :
-									  (float(-delta_hp) + 0.5f) / damage_res;
-	actor->onImpact(DamageType::laser, raw_damage, float3(0, 0, 0), actor->ref());
-	if(actor->currentOrder() == OrderTypeId::get_hit)
-		actor->setOrder(POrder(new IdleOrder()), true);
+	actor->adjustHitPoints(delta_hp);
 }
 
 CampaignState &SinglePlayerMode::campaignState() {
@@ -685,6 +679,14 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	bool is_bunker = map_name.starts_with("bunker");
 	bool is_tut = map_name.starts_with("tut");
 
+	// Peaceful livestock (Brahmin) should never be hostile or block mission completion
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		if(Actor *actor = m_world.refEntity<Actor>(n)) {
+			if(actor->factionId() > 0 && toLower(actor->proto().id) == "brahmin")
+				actor->setFactionId(0);
+		}
+	}
+
 	if(map_name != "tut1.xml" && !is_bunker)
 		attachAIs();
 
@@ -811,6 +813,33 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	m_initial_enemies += restored_dead_enemies;
 	m_living_vips = m_initial_vips;
 	m_initial_objectives = remainingObjectives();
+
+	// Ensure every campaign mission has a reachable Exit Grid (14 retail maps omit explicit exit_zone)
+	if(is_mission) {
+		bool has_exit = false;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			const Trigger *tr = m_world.refEntity<Trigger>(n);
+			if(tr && tr->classId() == TriggerClassId::exit_zone) {
+				has_exit = true;
+				break;
+			}
+		}
+		if(!has_exit && !m_pc_spawn_zones.empty()) {
+			if(const Trigger *sp_tr = m_world.refEntity<Trigger>(m_pc_spawn_zones[0])) {
+				FBox sbox = sp_tr->boundingBox();
+				float3 sc = sbox.center();
+				float gy = sbox.min().y;
+				FBox ebox(float3(sc.x - 7.0f, gy, sc.z - 7.0f),
+						  float3(sc.x + 7.0f, gy + 12.0f, sc.z + 7.0f));
+				PEntity exit_ent(new Trigger(TriggerClassId::exit_zone, ebox));
+				if(Trigger *etr = dynamic_cast<Trigger *>(exit_ent.get())) {
+					etr->setTag("MissionExit");
+					etr->setActive(m_living_enemies == 0);
+				}
+				m_world.addEntity(std::move(exit_ent));
+			}
+		}
+	}
 
 	// Consume parsed <TriggerManager> metadata from speech_zone triggers
 	for(int n = 0; n < m_world.entityCount(); n++) {
@@ -2957,6 +2986,17 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			}
 
+			if(m_living_enemies == 0 && remainingObjectives() == 0) {
+				for(int n = 0; n < m_world.entityCount(); n++) {
+					Trigger *tr = m_world.refEntity<Trigger>(n);
+					if(tr && tr->classId() == TriggerClassId::exit_zone && !tr->isActive() &&
+					   tr->tag() == "MissionExit") {
+						tr->setActive(true);
+						pushToast("Area cleared! Exit Grid active — return to Exit Grid to complete mission.");
+					}
+				}
+			}
+
 			FBox actor_box = actor->boundingBox();
 			for(int n = 0; n < m_world.entityCount(); n++) {
 				Trigger *trigger = m_world.refEntity<Trigger>(n);
@@ -2999,6 +3039,7 @@ void SinglePlayerMode::tick(double time_diff) {
 									campaignState().scrip += 500;
 								}
 								syncSquadToCampaignState();
+								finalizeMissionDebrief(cur_map, true);
 								printf("Exit zone reached! Advancing to %s\n", next.c_str());
 								m_pending_next_map = std::move(next);
 							}
