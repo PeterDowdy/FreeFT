@@ -450,8 +450,11 @@ void TriggerVM::loadForMap(ZStr map_name) {
 		for(auto op_node = tr_node.child("op"); op_node; op_node = op_node.sibling("op")) {
 			TriggerOp op;
 			string kind = string(op_node.tryAttrib("kind", "act"));
-			op.is_condition = (kind == "cond");
 			op.name = string(op_node.tryAttrib("name", ""));
+			string op_lo = toLower(op.name);
+			op.is_condition =
+				(kind == "cond" || op_lo == "object script state" || op_lo == "can see" ||
+				 op_lo == "skill use occured" || op_lo == "skill use occurred");
 			op.p1 = string(op_node.tryAttrib("p1", ""));
 			op.p2 = string(op_node.tryAttrib("p2", ""));
 			op.v = op_node.tryAttrib<int>("v", 0);
@@ -765,10 +768,14 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		return false;
 	}
 
-	if(lo == "check object script state" || lo == "switch state" || lo == "check switch") {
+	if(lo == "check object script state" || lo == "object script state" || lo == "switch state" ||
+	   lo == "check switch") {
+		if(op.p1.empty())
+			return false;
 		auto it = m_object_states.find(op.p1);
-		int state = (it != m_object_states.end()) ? it->second : 0;
-		return compareInt(state, op.v, op.p2);
+		if(it == m_object_states.end())
+			return false;
+		return compareInt(it->second, op.v, op.p2);
 	}
 
 	if(lo == "timer" || lo == "check timer" || lo == "timer expired") {

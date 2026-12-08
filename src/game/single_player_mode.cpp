@@ -801,7 +801,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	bool is_mission = map_name.starts_with("mission");
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const Actor *actor = m_world.refEntity<Actor>(n);
-		if(!actor || actor->isDead())
+		if(!actor || actor->isDead() || actor->isDying())
 			continue;
 		if(actor->factionId() > 0)
 			m_initial_enemies++;
@@ -814,30 +814,37 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	m_living_vips = m_initial_vips;
 	m_initial_objectives = remainingObjectives();
 
-	// Ensure every campaign mission has a reachable Exit Grid (14 retail maps omit explicit exit_zone)
+	// Ensure every campaign mission has a reachable Exit Grid (14 retail maps omit explicit exit_zone),
+	// and never allow an exit_zone overlapping spawn to prematurely end the mission on frame 0.
 	if(is_mission) {
 		bool has_exit = false;
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			const Trigger *tr = m_world.refEntity<Trigger>(n);
-			if(tr && tr->classId() == TriggerClassId::exit_zone) {
-				has_exit = true;
-				break;
+		FBox spawn_box;
+		bool has_spawn_box = false;
+		if(!m_pc_spawn_zones.empty()) {
+			if(const Trigger *sp_tr = m_world.refEntity<Trigger>(m_pc_spawn_zones[0])) {
+				spawn_box = sp_tr->boundingBox();
+				has_spawn_box = true;
 			}
 		}
-		if(!has_exit && !m_pc_spawn_zones.empty()) {
-			if(const Trigger *sp_tr = m_world.refEntity<Trigger>(m_pc_spawn_zones[0])) {
-				FBox sbox = sp_tr->boundingBox();
-				float3 sc = sbox.center();
-				float gy = sbox.min().y;
-				FBox ebox(float3(sc.x - 7.0f, gy, sc.z - 7.0f),
-						  float3(sc.x + 7.0f, gy + 12.0f, sc.z + 7.0f));
-				PEntity exit_ent(new Trigger(TriggerClassId::exit_zone, ebox));
-				if(Trigger *etr = dynamic_cast<Trigger *>(exit_ent.get())) {
-					etr->setTag("MissionExit");
-					etr->setActive(m_living_enemies == 0);
-				}
-				m_world.addEntity(std::move(exit_ent));
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Trigger *tr = m_world.refEntity<Trigger>(n);
+			if(tr && tr->classId() == TriggerClassId::exit_zone) {
+				has_exit = true;
+				if(m_living_enemies > 0 && has_spawn_box && overlaps(spawn_box, tr->boundingBox()))
+					tr->setActive(false);
 			}
+		}
+		if(!has_exit && has_spawn_box) {
+			float3 sc = spawn_box.center();
+			float gy = spawn_box.min().y;
+			FBox ebox(float3(sc.x - 7.0f, gy, sc.z - 7.0f),
+					  float3(sc.x + 7.0f, gy + 12.0f, sc.z + 7.0f));
+			PEntity exit_ent(new Trigger(TriggerClassId::exit_zone, ebox));
+			if(Trigger *etr = dynamic_cast<Trigger *>(exit_ent.get())) {
+				etr->setTag("MissionExit");
+				etr->setActive(false);
+			}
+			m_world.addEntity(std::move(exit_ent));
 		}
 	}
 
@@ -2808,7 +2815,7 @@ void SinglePlayerMode::tick(double time_diff) {
 	int living_vips = 0;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const Actor *actor = m_world.refEntity<Actor>(n);
-		if(!actor || actor->isDead())
+		if(!actor || actor->isDead() || actor->isDying())
 			continue;
 		if(actor->factionId() > 0)
 			living++;
@@ -2987,14 +2994,17 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 
 			if(m_living_enemies == 0 && remainingObjectives() == 0) {
+				bool activated_any = false;
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					Trigger *tr = m_world.refEntity<Trigger>(n);
 					if(tr && tr->classId() == TriggerClassId::exit_zone && !tr->isActive() &&
-					   tr->tag() == "MissionExit") {
+					   tr->tag() != "BunkerExit") {
 						tr->setActive(true);
-						pushToast("Area cleared! Exit Grid active — return to Exit Grid to complete mission.");
+						activated_any = true;
 					}
 				}
+				if(activated_any)
+					pushToast("Area cleared! Exit Grid active — return to Exit Grid to complete mission.");
 			}
 
 			FBox actor_box = actor->boundingBox();
