@@ -3,6 +3,7 @@
 
 #include "game/trigger_vm.h"
 
+#include "audio/device.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
@@ -15,8 +16,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <sstream>
 #include <fwk/io/xml.h>
 
 namespace game {
@@ -194,7 +197,200 @@ const Proto *resolveSpawnProto(const string &hint) {
 	return nullptr;
 }
 
+string escapeVmField(const string &in) {
+	string out;
+	out.reserve(in.size());
+	for(unsigned char c : in) {
+		if(c == '%' || c == ';' || c == '=' || c == ',' || c == ':' || c == '\n' || c == '\r') {
+			char buf[4];
+			std::snprintf(buf, sizeof(buf), "%%%02X", (unsigned)c);
+			out += buf;
+		} else {
+			out.push_back((char)c);
+		}
+	}
+	return out;
+}
+
+string unescapeVmField(const string &in) {
+	string out;
+	out.reserve(in.size());
+	for(size_t i = 0; i < in.size(); i++) {
+		if(in[i] == '%' && i + 2 < in.size()) {
+			char hex[3] = {in[i + 1], in[i + 2], '\0'};
+			char *end = nullptr;
+			long v = std::strtol(hex, &end, 16);
+			if(end && *end == '\0') {
+				out.push_back((char)v);
+				i += 2;
+				continue;
+			}
+		}
+		out.push_back(in[i]);
+	}
+	return out;
+}
+
+vector<string> splitChar(const string &s, char delim) {
+	vector<string> out;
+	size_t start = 0;
+	while(start <= s.size()) {
+		size_t pos = s.find(delim, start);
+		if(pos == string::npos) {
+			out.push_back(s.substr(start));
+			break;
+		}
+		out.push_back(s.substr(start, pos - start));
+		start = pos + 1;
+	}
+	return out;
+}
+
 } // namespace
+
+void TriggerVM::addDebriefLine(const string &line) {
+	if(line.empty())
+		return;
+	if(std::find(m_debrief_lines.begin(), m_debrief_lines.end(), line) == m_debrief_lines.end())
+		m_debrief_lines.push_back(line);
+}
+
+string TriggerVM::serializeState() const {
+	std::ostringstream oss;
+	bool first = true;
+	auto emitSep = [&]() {
+		if(!first)
+			oss << ';';
+		first = false;
+	};
+
+	emitSep();
+	oss << "M:" << m_fired_count << ',' << (m_minimap_jammed ? 1 : 0);
+
+	for(const auto &kv : m_vars) {
+		emitSep();
+		oss << "V:" << escapeVmField(kv.first) << '=' << kv.second;
+	}
+	for(const auto &kv : m_timers) {
+		const TriggerTimer &tm = kv.second;
+		emitSep();
+		oss << "T:" << escapeVmField(kv.first) << '=' << tm.remaining << ',' << (tm.active ? 1 : 0)
+			<< ',' << (tm.paused ? 1 : 0) << ',' << (tm.expired ? 1 : 0) << ','
+			<< (tm.descending ? 1 : 0);
+	}
+	for(size_t i = 0; i < m_triggers.size(); i++) {
+		const TriggerRule &r = m_triggers[i];
+		if(r.fired || !r.enabled) {
+			emitSep();
+			oss << "R:" << i << '=' << (r.fired ? 1 : 0) << ',' << (r.enabled ? 1 : 0);
+		}
+	}
+	for(const auto &kv : m_object_states) {
+		emitSep();
+		oss << "O:" << escapeVmField(kv.first) << '=' << kv.second;
+	}
+	for(const auto &s : m_speeches_fired) {
+		emitSep();
+		oss << "S:" << escapeVmField(s);
+	}
+	for(const auto &c : m_completed_objectives) {
+		emitSep();
+		oss << "C:" << escapeVmField(c);
+	}
+	for(const auto &d : m_debrief_lines) {
+		emitSep();
+		oss << "D:" << escapeVmField(d);
+	}
+	return oss.str();
+}
+
+void TriggerVM::deserializeState(const string &data) {
+	if(data.empty())
+		return;
+
+	m_vars.clear();
+	m_timers.clear();
+	m_object_states.clear();
+	m_speeches_fired.clear();
+	m_completed_objectives.clear();
+	m_debrief_lines.clear();
+	m_fired_count = 0;
+	m_minimap_jammed = false;
+	for(auto &rule : m_triggers) {
+		rule.fired = false;
+		rule.enabled = true;
+		rule.executing = false;
+		rule.action_pc = 0;
+		rule.wait_remaining = 0.0;
+		rule.cooldown = 0.0;
+	}
+
+	auto tokens = splitChar(data, ';');
+	for(const string &tok : tokens) {
+		if(tok.size() < 2 || tok[1] != ':')
+			continue;
+		char kind = tok[0];
+		string payload = tok.substr(2);
+		if(kind == 'M') {
+			auto parts = splitChar(payload, ',');
+			if(parts.size() >= 2) {
+				m_fired_count = std::atoi(parts[0].c_str());
+				m_minimap_jammed = (std::atoi(parts[1].c_str()) != 0);
+			}
+		} else if(kind == 'V') {
+			size_t eq = payload.find('=');
+			if(eq != string::npos) {
+				string k = unescapeVmField(payload.substr(0, eq));
+				int v = std::atoi(payload.substr(eq + 1).c_str());
+				if(!k.empty())
+					m_vars[std::move(k)] = v;
+			}
+		} else if(kind == 'T') {
+			size_t eq = payload.find('=');
+			if(eq != string::npos) {
+				string k = unescapeVmField(payload.substr(0, eq));
+				auto parts = splitChar(payload.substr(eq + 1), ',');
+				if(!k.empty() && parts.size() >= 5) {
+					TriggerTimer tm;
+					tm.remaining = std::strtod(parts[0].c_str(), nullptr);
+					tm.active = (std::atoi(parts[1].c_str()) != 0);
+					tm.paused = (std::atoi(parts[2].c_str()) != 0);
+					tm.expired = (std::atoi(parts[3].c_str()) != 0);
+					tm.descending = (std::atoi(parts[4].c_str()) != 0);
+					m_timers[std::move(k)] = tm;
+				}
+			}
+		} else if(kind == 'R') {
+			size_t eq = payload.find('=');
+			if(eq != string::npos) {
+				int idx = std::atoi(payload.substr(0, eq).c_str());
+				auto parts = splitChar(payload.substr(eq + 1), ',');
+				if(idx >= 0 && idx < (int)m_triggers.size() && parts.size() >= 2) {
+					m_triggers[idx].fired = (std::atoi(parts[0].c_str()) != 0);
+					m_triggers[idx].enabled = (std::atoi(parts[1].c_str()) != 0);
+				}
+			}
+		} else if(kind == 'O') {
+			size_t eq = payload.find('=');
+			if(eq != string::npos) {
+				string k = unescapeVmField(payload.substr(0, eq));
+				int v = std::atoi(payload.substr(eq + 1).c_str());
+				if(!k.empty())
+					m_object_states[std::move(k)] = v;
+			}
+		} else if(kind == 'S') {
+			string s = unescapeVmField(payload);
+			if(!s.empty())
+				m_speeches_fired.insert(std::move(s));
+		} else if(kind == 'C') {
+			string c = unescapeVmField(payload);
+			if(!c.empty())
+				m_completed_objectives.insert(std::move(c));
+		} else if(kind == 'D') {
+			addDebriefLine(unescapeVmField(payload));
+		}
+	}
+}
 
 void TriggerVM::loadForMap(ZStr map_name) {
 	m_triggers.clear();
@@ -204,6 +400,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_speech_bindings.clear();
 	m_speeches_fired.clear();
 	m_completed_objectives.clear();
+	m_debrief_lines.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
 
@@ -681,7 +878,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		return;
 	}
 
-	if(lo == "add experience") {
+	if(lo == "add experience" || lo == "add experience to player") {
 		int xp = op.v > 0 ? op.v : 100;
 		sp.awardXP(xp, op.p1.empty() ? "Mission event" : op.p1.c_str());
 		return;
@@ -955,13 +1152,13 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		return;
 	}
 
-	if(lo == "modify recruitpool") {
+	if(lo == "modify recruitpool" || lo == "modify recruitpool list") {
 		m_vars["recruit_pool"] += (op.v != 0 ? op.v : 1);
 		sp.pushToast("Brotherhood Recruit Pool updated.");
 		return;
 	}
 
-	if(lo == "modify quartermaster") {
+	if(lo == "modify quartermaster" || lo == "add items to quartermaster list") {
 		int bonus = op.v > 0 ? op.v : 250;
 		SinglePlayerMode::campaignState().scrip += bonus;
 		sp.pushToast("Quartermaster requisition updated (+" + std::to_string(bonus) + " Scrip)");
@@ -980,10 +1177,205 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		return;
 	}
 
-	if(lo == "modify karma" || lo == "modify reputation") {
-		SinglePlayerMode::campaignState().karma += op.v;
-		if(op.v != 0)
-			sp.pushToast("Karma " + string(op.v > 0 ? "+" : "") + std::to_string(op.v));
+	if(lo == "jam/unjam minimap") {
+		m_minimap_jammed = (op.v != 0);
+		sp.pushToast(m_minimap_jammed ? "Warning: Minimap signal jammed!" :
+										"Minimap signal restored.");
+		return;
+	}
+
+	if(lo == "modify karma" || lo == "modify reputation" || lo == "add reputation") {
+		int delta = (op.v != 0) ? op.v : 5;
+		SinglePlayerMode::campaignState().karma += delta;
+		sp.pushToast("Karma " + string(delta > 0 ? "+" : "") + std::to_string(delta));
+		return;
+	}
+
+	if(lo == "play wav") {
+		string snd = !op.p1.empty() ? op.p1 : op.p2;
+		if(!snd.empty()) {
+			string stem = toLower(std::filesystem::path(snd).stem().string());
+			if(!stem.empty())
+				audio::playSound(stem.c_str(), 1.0f);
+		}
+		return;
+	}
+
+	if(lo == "play bink movie") {
+		string mv = !op.p1.empty() ? op.p1 : op.p2;
+		if(!mv.empty()) {
+			m_vars["last_bink_movie"] = 1;
+			sp.pushToast("Playing briefing video: " + mv);
+		}
+		return;
+	}
+
+	if(lo == "give item from npc to human") {
+		string item_name = !op.p2.empty() ? op.p2 : op.p1;
+		if(!item_name.empty()) {
+			ProtoIndex pid = findProto(item_name.c_str(), ProtoId::weapon);
+			if(!pid.isValid())
+				pid = findProto(item_name.c_str(), ProtoId::ammo);
+			if(!pid.isValid())
+				pid = findProto(item_name.c_str(), ProtoId::armour);
+			if(!pid.isValid())
+				pid = findProto(item_name.c_str(), ProtoId::other);
+			if(pid.isValid()) {
+				if(PlayableCharacter *p = sp.pcAt(sp.activePCIndex())) {
+					if(Actor *pc = world.refEntity<Actor>(p->entityRef()))
+						pc->giveItem(Item(pid), op.v > 0 ? op.v : 1);
+				}
+			}
+			sp.pushToast("Received item: " + item_name);
+		}
+		return;
+	}
+
+	if(lo == "goto mission") {
+		sp.triggerMissionComplete(!op.p1.empty() ? op.p1 : "NEXT");
+		return;
+	}
+
+	if(lo == "set mission state") {
+		m_vars["mission_state"] = op.v;
+		if(!op.p1.empty())
+			m_vars["mission_state_" + op.p1] = op.v;
+		if(ciContains(op.p1, "complete") || ciContains(op.p1, "win"))
+			sp.triggerMissionComplete(op.p1);
+		return;
+	}
+
+	if(lo == "set random encounter enable") {
+		m_vars["random_encounters_enabled"] = (op.v != 0) ? 1 : 0;
+		return;
+	}
+
+	if(lo == "player move state - stationary" || lo == "player move state - deactivate") {
+		bool deactivate = (lo == "player move state - deactivate");
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead() || a->factionId() == 0)
+				continue;
+			if(op.p1.empty() || actorMatchesTag(a, op.p1)) {
+				a->setOrder(POrder(new IdleOrder()));
+				if(deactivate)
+					m_object_states["deactivated_" + a->tag()] = 1;
+			}
+		}
+		return;
+	}
+
+	if(lo == "player priority - move state" || lo == "player priority - aggression" ||
+	   lo == "player priority - mobility" || lo == "player priority - kill player" ||
+	   lo == "player priority - kill unit") {
+		bool hostile_prio = (lo == "player priority - aggression" ||
+							 lo == "player priority - kill player" ||
+							 lo == "player priority - kill unit");
+		if(hostile_prio && !op.p1.empty()) {
+			for(int n = 0; n < world.entityCount(); n++) {
+				Actor *a = world.refEntity<Actor>(n);
+				if(a && !a->isDead() && actorMatchesTag(a, op.p1) && a->factionId() == 0)
+					continue;
+				if(a && !a->isDead() && actorMatchesTag(a, op.p1))
+					a->setFactionId(2);
+			}
+		}
+		m_vars["ai_priority_" + op.p1] = op.v;
+		return;
+	}
+
+	if(lo == "change player") {
+		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 0);
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(a && !a->isDead() && !op.p1.empty() && actorMatchesTag(a, op.p1))
+				a->setFactionId(new_faction);
+		}
+		return;
+	}
+
+	if(lo == "center view") {
+		if(!op.p1.empty())
+			m_vars["center_view_" + op.p1] = 1;
+		return;
+	}
+
+	if(lo == "set death text") {
+		if(!op.p1.empty())
+			m_speech_bindings["death_" + op.p1] = op.p2;
+		return;
+	}
+
+	if(lo == "gui open") {
+		if(!op.p1.empty())
+			sp.pushToast("Interface: " + op.p1);
+		return;
+	}
+
+	if(lo == "can see" || lo == "skill use occured") {
+		if(!op.p1.empty())
+			m_vars["event_" + op.p1] = 1;
+		return;
+	}
+
+	if(lo == "add text to debrief text list") {
+		string line = !op.p1.empty() ? op.p1 : op.p2;
+		if(!line.empty())
+			addDebriefLine(line);
+		return;
+	}
+
+	if(lo == "display debrief window and text") {
+		if(!m_debrief_lines.empty())
+			sp.openDebrief();
+		return;
+	}
+
+	if(lo == "player move state - waypoint" || lo == "player move state - patrol") {
+		const Trigger *zone = findZoneTrigger(world, op.p2.empty() ? op.p1 : op.p2);
+		if(!zone && !op.p1.empty() && !op.p2.empty())
+			zone = findZoneTrigger(world, op.p1);
+
+		auto computeWaypointForActor = [&](const Actor *a) -> float3 {
+			if(zone)
+				return zone->boundingBox().center();
+			static const float3 kFallbackOffsets[] = {
+				float3(12.0f, 0.0f, 0.0f),  float3(-12.0f, 0.0f, 0.0f),
+				float3(0.0f, 0.0f, 12.0f),  float3(0.0f, 0.0f, -12.0f),
+				float3(8.0f, 0.0f, 8.0f),   float3(-8.0f, 0.0f, -8.0f),
+			};
+			for(const float3 &off : kFallbackOffsets) {
+				float3 cand = a->pos() + off;
+				FBox test_box(cand + float3(0.0f, 1.0f, 0.0f),
+							  cand + float3(0.0f, 1.0f, 0.0f) + a->bboxSize());
+				if(world.isInside(test_box))
+					return cand;
+			}
+			return a->pos() + float3(8.0f, 0.0f, 0.0f);
+		};
+
+		int registered = 0;
+		if(!op.p1.empty()) {
+			for(int n = 0; n < world.entityCount(); n++) {
+				Actor *a = world.refEntity<Actor>(n);
+				if(!a || a->isDead())
+					continue;
+				if(actorMatchesTag(a, op.p1)) {
+					sp.registerPatrolWaypoint(a->ref(), computeWaypointForActor(a));
+					registered++;
+				}
+			}
+		}
+		if(registered == 0) {
+			for(int n = 0; n < world.entityCount(); n++) {
+				Actor *a = world.refEntity<Actor>(n);
+				if(!a || a->isDead())
+					continue;
+				if(a->factionId() > 0 || !a->tag().empty()) {
+					sp.registerPatrolWaypoint(a->ref(), computeWaypointForActor(a));
+				}
+			}
+		}
 		return;
 	}
 }

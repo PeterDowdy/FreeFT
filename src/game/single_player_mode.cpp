@@ -2,9 +2,11 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/single_player_mode.h"
+#include "audio/device.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
+#include "game/container.h"
 #include "game/door.h"
 #include "game/trigger.h"
 #include "game/world.h"
@@ -413,6 +415,9 @@ bool SinglePlayerMode::saveCampaign(const string &current_map) {
 		for(const auto &p : state.world_delta.inactive_trigger_positions)
 			file << "    <inactive_trigger>" << p.x << " " << p.y << " " << p.z
 				 << "</inactive_trigger>\n";
+		if(!state.world_delta.trigger_vm_state.empty())
+			file << "    <trigger_vm_state>" << xmlEscape(state.world_delta.trigger_vm_state)
+				 << "</trigger_vm_state>\n";
 		file << "  </world_delta>\n";
 	}
 	file << "</campaign>\n";
@@ -487,6 +492,8 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 				int x = 0, y = 0, z = 0;
 				if(iss >> x >> y >> z)
 					loaded.world_delta.inactive_trigger_positions.emplace_back(x, y, z);
+			} else if(extractXmlTag(line, "trigger_vm_state", val)) {
+				loaded.world_delta.trigger_vm_state = std::move(val);
 			}
 			continue;
 		}
@@ -566,6 +573,8 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 		} else if(extractXmlTag(line, "mission", val)) {
 			if(!val.empty())
 				loaded.completed_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "trigger_vm_state", val)) {
+			loaded.world_delta.trigger_vm_state = std::move(val);
 		}
 	}
 
@@ -781,75 +790,9 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		}
 	}
 
-	int restored_dead_enemies = 0;
-	{
-		auto &delta = campaignState().world_delta;
-		if(!delta.map_name.empty() && delta.map_name == map_name) {
-			for(int i = 0; i < pcCount(); i++) {
-				if(PlayableCharacter *p = pcAt(i)) {
-					auto it = delta.pc_positions.find(p->character().name());
-					if(it != delta.pc_positions.end()) {
-						if(Actor *actor = m_world.refEntity<Actor>(p->entityRef())) {
-							actor->setPos(it->second);
-							actor->fixPosition();
-						}
-					}
-				}
-			}
+	m_trigger_vm.loadForMap(m_world.mapName());
 
-			vector<EntityRef> to_remove;
-			for(int n = 0; n < m_world.entityCount(); n++) {
-				Actor *actor = m_world.refEntity<Actor>(n);
-				if(!actor || actor->factionId() <= 0 || actor->isDead())
-					continue;
-				for(const int3 &dp : delta.dead_actor_positions) {
-					float3 target_pos(float(dp.x), float(dp.y), float(dp.z));
-					if(distance(actor->pos(), target_pos) <= 4.0f) {
-						to_remove.push_back(actor->ref());
-						m_removed_actor_positions.push_back(dp);
-						break;
-					}
-				}
-			}
-			for(const EntityRef &ref : to_remove) {
-				m_world.removeEntity(ref);
-				restored_dead_enemies++;
-			}
-
-			Actor *leader_actor = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
-			for(int n = 0; n < m_world.entityCount(); n++) {
-				Door *door = m_world.refEntity<Door>(n);
-				if(!door || door->isOpened())
-					continue;
-				for(const int3 &dp : delta.open_door_positions) {
-					float3 target_pos(float(dp.x), float(dp.y), float(dp.z));
-					if(distance(door->pos(), target_pos) <= 4.0f) {
-						door->interact(leader_actor);
-						break;
-					}
-				}
-			}
-
-			for(int n = 0; n < m_world.entityCount(); n++) {
-				Trigger *trigger = m_world.refEntity<Trigger>(n);
-				if(!trigger || !trigger->isActive())
-					continue;
-				for(const int3 &tp : delta.inactive_trigger_positions) {
-					float3 target_pos(float(tp.x), float(tp.y), float(tp.z));
-					if(distance(trigger->pos(), target_pos) <= 4.0f) {
-						trigger->setActive(false);
-						break;
-					}
-				}
-			}
-
-			delta.map_name.clear();
-			delta.pc_positions.clear();
-			delta.dead_actor_positions.clear();
-			delta.open_door_positions.clear();
-			delta.inactive_trigger_positions.clear();
-		}
-	}
+	int restored_dead_enemies = applyWorldDelta();
 
 	m_initial_enemies = 0;
 	m_initial_vips = 0;
@@ -893,8 +836,6 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			m_has_key_doors_rule = true;
 		}
 	}
-
-	m_trigger_vm.loadForMap(m_world.mapName());
 }
 
 SinglePlayerMode::~SinglePlayerMode() {
@@ -956,6 +897,177 @@ void SinglePlayerMode::completeScriptObjective(const string &obj) {
 		m_script_objectives.erase(it);
 }
 
+void SinglePlayerMode::finalizeMissionDebrief(const string &map_str, bool is_victory) {
+	m_debrief_title = is_victory ? string("Campaign Victory") : ("Mission Complete: " + map_str);
+	if(m_trigger_vm.debriefLines().empty()) {
+		m_trigger_vm.addDebriefLine("Operation Area: " + map_str);
+		if(m_initial_enemies > 0) {
+			int neutralized = max(0, m_initial_enemies - m_living_enemies);
+			m_trigger_vm.addDebriefLine("Hostiles Neutralized: " + std::to_string(neutralized) +
+										" / " + std::to_string(m_initial_enemies));
+		}
+		if(m_initial_vips > 0) {
+			m_trigger_vm.addDebriefLine("VIPs Survived: " + std::to_string(m_living_vips) + " / " +
+										std::to_string(m_initial_vips));
+		}
+		if(map_str.starts_with("mission"))
+			m_trigger_vm.addDebriefLine("Reward: +500 Brotherhood Scrip, +250 XP");
+	}
+	m_debrief_pending = true;
+}
+
+const vector<string> &SinglePlayerMode::debriefLines() const { return m_trigger_vm.debriefLines(); }
+
+void SinglePlayerMode::dismissDebrief() { m_debrief_pending = false; }
+
+void SinglePlayerMode::openDebrief(const string &title) {
+	if(!title.empty())
+		m_debrief_title = title;
+	else if(m_debrief_title.empty())
+		m_debrief_title = "Mission Debrief: " + string(m_world.mapName());
+	m_debrief_pending = true;
+}
+
+bool SinglePlayerMode::isInCombat() const {
+	if(m_enemy_turn)
+		return true;
+	if(combatMode() != CombatMode::real_time && m_living_enemies > 0)
+		return true;
+
+	vector<float3> pc_positions;
+	for(int i = 0; i < pcCount(); i++) {
+		const PlayableCharacter *p = pcAt(i);
+		if(!p)
+			continue;
+		const Actor *a = m_world.refEntity<Actor>(p->entityRef());
+		if(a && !a->isDead())
+			pc_positions.push_back(a->pos());
+	}
+	if(pc_positions.empty())
+		return false;
+
+	constexpr float kCombatRange = 24.0f;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Actor *actor = m_world.refEntity<Actor>(n);
+		if(!actor || actor->factionId() <= 0 || actor->isDead())
+			continue;
+		for(const float3 &pc_pos : pc_positions) {
+			if(distance(actor->pos(), pc_pos) <= kCombatRange)
+				return true;
+		}
+	}
+	return false;
+}
+
+void SinglePlayerMode::registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos) {
+	if(!actor_ref || isValidIndex(findPC(actor_ref)))
+		return;
+	const Actor *actor = m_world.refEntity<Actor>(actor_ref);
+	if(!actor || actor->isDead())
+		return;
+
+	for(auto &route : m_patrol_routes) {
+		if(route.actor_ref == actor_ref) {
+			route.waypoint_pos = waypoint_pos;
+			route.going_to_waypoint = true;
+			route.wait_timer = 0.0;
+			return;
+		}
+	}
+
+	PatrolRoute route;
+	route.actor_ref = actor_ref;
+	route.home_pos = actor->pos();
+	route.waypoint_pos = waypoint_pos;
+	route.going_to_waypoint = true;
+	route.wait_timer = 0.0;
+	m_patrol_routes.push_back(route);
+}
+
+void SinglePlayerMode::applyExplosionBreach(const float3 &pos, float radius, float damage) {
+	if(radius <= 0.0f)
+		return;
+
+	Actor *leader = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	EntityRef source_ref = leader ? leader->ref() : EntityRef();
+
+	int breached_doors = 0;
+	int breached_barriers = 0;
+	int breached_objects = 0;
+	int breached_objectives = 0;
+
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		if(Door *door = m_world.refEntity<Door>(n)) {
+			if(door->isOpened())
+				continue;
+			float d = min(distance(door->pos(), pos), distance(door->boundingBox().center(), pos));
+			if(d <= radius) {
+				door->setKey(Item());
+				door->onImpact(DamageType::explosive, damage, float3(0.0f, 8.0f, 0.0f), source_ref);
+				if(!door->isOpened())
+					door->interact(leader);
+				breached_doors++;
+			}
+		} else if(Trigger *tr = m_world.refEntity<Trigger>(n)) {
+			if(!tr->isActive())
+				continue;
+			float d = distance(tr->boundingBox().center(), pos);
+			if(d > radius)
+				continue;
+			string lo_tag = toLower(tr->tag());
+			if(tr->classId() == TriggerClassId::force_barrier ||
+			   lo_tag.find("barrier") != string::npos) {
+				tr->setActive(false);
+				breached_barriers++;
+			} else if(tr->classId() == TriggerClassId::objective_zone) {
+				tr->setActive(false);
+				breached_objectives++;
+				breached_objects++;
+			} else if(tr->classId() == TriggerClassId::trap_zone) {
+				tr->setActive(false);
+				breached_objects++;
+			}
+		} else if(Container *cont = m_world.refEntity<Container>(n)) {
+			if(cont->isOpened())
+				continue;
+			float d = min(distance(cont->pos(), pos), distance(cont->boundingBox().center(), pos));
+			if(d <= radius) {
+				cont->setKey(Item());
+				cont->open();
+				breached_objects++;
+			}
+		}
+	}
+
+	if(breached_objectives > 0)
+		awardXP(breached_objectives * 150, "Objective breached");
+
+	int total = breached_doors + breached_barriers + breached_objects;
+	if(total > 0) {
+		string msg = "Explosion breached ";
+		bool need_comma = false;
+		if(breached_doors > 0) {
+			msg += std::to_string(breached_doors) + (breached_doors == 1 ? " door" : " doors");
+			need_comma = true;
+		}
+		if(breached_barriers > 0) {
+			if(need_comma)
+				msg += ", ";
+			msg += std::to_string(breached_barriers) +
+				   (breached_barriers == 1 ? " barrier" : " barriers");
+			need_comma = true;
+		}
+		if(breached_objects > 0) {
+			if(need_comma)
+				msg += ", ";
+			msg += std::to_string(breached_objects) +
+				   (breached_objects == 1 ? " target" : " targets");
+		}
+		msg += "!";
+		pushToast(std::move(msg));
+	}
+}
+
 void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 	if(m_mission_complete)
 		return;
@@ -969,7 +1081,8 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 		campaignState().karma += 10;
 		awardXP(250, "Mission complete");
 	}
-	if(next_map == "VICTORY" || cur_map.starts_with("mission26")) {
+	bool is_victory = (next_map == "VICTORY" || cur_map.starts_with("mission26"));
+	if(is_victory) {
 		m_victory_triggered = true;
 		m_pending_speech_tag = "CAMPAIGN_VICTORY";
 	} else {
@@ -977,6 +1090,7 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 		if(!next_map.empty() && m_pending_next_map.empty())
 			m_pending_next_map = next_map;
 	}
+	finalizeMissionDebrief(cur_map, is_victory);
 }
 
 void SinglePlayerMode::awardXP(int amount, const char *reason) {
@@ -1298,6 +1412,8 @@ bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
 		awardXP(obj_disabled * 150, "Objective destroyed");
 		pushToast("Objective destroyed!");
 	}
+	applyExplosionBreach(target_pos, blast_radius, 110.0f);
+	audio::playSound("bigexplode", 1.0f);
 	pushToast("Vehicle cannon fired!");
 	return true;
 }
@@ -1506,6 +1622,7 @@ bool SinglePlayerMode::sabotageNearbyObjective() {
 	best_obj->setActive(false);
 	awardXP(150);
 	pushToast("Objective neutralized (+150 XP)!");
+	applyExplosionBreach(best_obj->boundingBox().center(), 14.0f, 90.0f);
 	return true;
 }
 
@@ -1836,21 +1953,21 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 		}
 	}
 
-	// Frag Mine (plants armed trap_zone at PC's feet)
+	// Frag Mine (plants armed proximity PlacedMine at PC's feet)
 	{
 		ProtoIndex proto = findProto("mine_frag", ProtoId::other);
 		if(proto.isValid()) {
 			int entry_id = inv.find(Item(proto));
 			if(entry_id != -1) {
 				inv.remove(entry_id, 1);
-				float3 p = actor->pos();
-				FBox mine_box(p + float3(-2.5f, 0.0f, -2.5f), p + float3(2.5f, 4.0f, 2.5f));
-				PEntity ent(new Trigger(TriggerClassId::trap_zone, mine_box));
-				auto *mine = static_cast<Trigger *>(ent.get());
-				mine->setActive(true);
-				mine->setDamage(65);
-				mine->setTag("PlayerMine");
-				m_world.addEntity(std::move(ent));
+				PlacedMine mine;
+				mine.pos = actor->pos();
+				mine.owner_faction = actor->factionId();
+				mine.radius = 16.0f;
+				mine.damage = 75.0f;
+				mine.armed = false;
+				mine.arm_timer = 1.5f;
+				m_placed_mines.push_back(mine);
 				pushToast("Planted Frag Mine!");
 				return true;
 			}
@@ -1951,7 +2068,87 @@ void SinglePlayerMode::saveWorldDelta() {
 				delta.inactive_trigger_positions.push_back(roundPos(trigger->pos()));
 		}
 	}
+	delta.trigger_vm_state = m_trigger_vm.serializeState();
 }
+
+int SinglePlayerMode::applyWorldDelta() {
+	int restored_dead_enemies = 0;
+	auto &delta = campaignState().world_delta;
+	string map_name = m_world.mapName();
+	if(delta.map_name.empty() || delta.map_name != map_name)
+		return 0;
+
+	for(int i = 0; i < pcCount(); i++) {
+		if(PlayableCharacter *p = pcAt(i)) {
+			auto it = delta.pc_positions.find(p->character().name());
+			if(it != delta.pc_positions.end()) {
+				if(Actor *actor = m_world.refEntity<Actor>(p->entityRef())) {
+					actor->setPos(it->second);
+					actor->fixPosition();
+				}
+			}
+		}
+	}
+
+	vector<EntityRef> to_remove;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *actor = m_world.refEntity<Actor>(n);
+		if(!actor || actor->factionId() <= 0 || actor->isDead())
+			continue;
+		for(const int3 &dp : delta.dead_actor_positions) {
+			float3 target_pos(float(dp.x), float(dp.y), float(dp.z));
+			if(distance(actor->pos(), target_pos) <= 4.0f) {
+				to_remove.push_back(actor->ref());
+				m_removed_actor_positions.push_back(dp);
+				break;
+			}
+		}
+	}
+	for(const EntityRef &ref : to_remove) {
+		m_world.removeEntity(ref);
+		restored_dead_enemies++;
+	}
+
+	Actor *leader_actor = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Door *door = m_world.refEntity<Door>(n);
+		if(!door || door->isOpened())
+			continue;
+		for(const int3 &dp : delta.open_door_positions) {
+			float3 target_pos(float(dp.x), float(dp.y), float(dp.z));
+			if(distance(door->pos(), target_pos) <= 4.0f) {
+				door->interact(leader_actor);
+				break;
+			}
+		}
+	}
+
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || !trigger->isActive())
+			continue;
+		for(const int3 &tp : delta.inactive_trigger_positions) {
+			float3 target_pos(float(tp.x), float(tp.y), float(tp.z));
+			if(distance(trigger->pos(), target_pos) <= 4.0f) {
+				trigger->setActive(false);
+				break;
+			}
+		}
+	}
+
+	if(!delta.trigger_vm_state.empty())
+		m_trigger_vm.deserializeState(delta.trigger_vm_state);
+
+	delta.map_name.clear();
+	delta.pc_positions.clear();
+	delta.dead_actor_positions.clear();
+	delta.open_door_positions.clear();
+	delta.inactive_trigger_positions.clear();
+	delta.trigger_vm_state.clear();
+	return restored_dead_enemies;
+}
+
+void SinglePlayerMode::loadWorldDelta() { applyWorldDelta(); }
 
 int SinglePlayerMode::remainingObjectives() const {
 	int count = 0;
@@ -2270,6 +2467,8 @@ void SinglePlayerMode::tick(double time_diff) {
 				awardXP(obj_disabled * 150, "Objective destroyed");
 				pushToast("Objective destroyed!");
 			}
+			applyExplosionBreach(g.target_pos, blast_radius, 80.0f);
+			audio::playSound("grenadeexplode", 1.0f);
 			pushToast("Frag grenade detonated!");
 			m_grenades.erase(m_grenades.begin() + i);
 		} else {
@@ -2396,6 +2595,86 @@ void SinglePlayerMode::tick(double time_diff) {
 	}
 
 	m_trigger_vm.tick(time_diff, m_world, *this);
+
+	// Advance NPC patrol waypoints when idle and not in combat
+	if(!m_patrol_routes.empty() && combatMode() != CombatMode::turn_based && !isInCombat()) {
+		for(size_t i = 0; i < m_patrol_routes.size();) {
+			PatrolRoute &route = m_patrol_routes[i];
+			Actor *actor = m_world.refEntity<Actor>(route.actor_ref);
+			if(!actor || actor->isDead()) {
+				m_patrol_routes.erase(m_patrol_routes.begin() + i);
+				continue;
+			}
+			if(route.wait_timer > 0.0)
+				route.wait_timer = max(0.0, route.wait_timer - time_diff);
+			if(actor->currentOrder() == OrderTypeId::idle && route.wait_timer <= 0.0) {
+				float3 target = route.going_to_waypoint ? route.waypoint_pos : route.home_pos;
+				if(distance(actor->pos(), target) <= 4.0f) {
+					route.going_to_waypoint = !route.going_to_waypoint;
+					route.wait_timer = 2.0;
+				} else {
+					int3 dest((int)std::lround(target.x), (int)std::lround(target.y),
+							  (int)std::lround(target.z));
+					actor->setOrder(POrder(new MoveOrder(dest, false)), false);
+					route.wait_timer = 1.5;
+				}
+			}
+			i++;
+		}
+	}
+
+	// Update proximity landmines
+	for(size_t i = 0; i < m_placed_mines.size();) {
+		PlacedMine &mine = m_placed_mines[i];
+		if(!mine.armed) {
+			mine.arm_timer -= float(time_diff);
+			if(mine.arm_timer <= 0.0f) {
+				mine.arm_timer = 0.0f;
+				mine.armed = true;
+			}
+			i++;
+			continue;
+		}
+
+		bool triggered = false;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Actor *actor = m_world.refEntity<Actor>(n);
+			if(!actor || actor->isDead() || actor->factionId() == mine.owner_faction)
+				continue;
+			float d = min(distance(actor->pos(), mine.pos),
+						  distance(actor->boundingBox().center(), mine.pos));
+			if(d <= 2.5f) {
+				triggered = true;
+				break;
+			}
+		}
+
+		if(triggered) {
+			EntityRef source_ref = m_pc ? m_pc->entityRef() : EntityRef();
+			for(int n = 0; n < m_world.entityCount(); n++) {
+				Actor *other = m_world.refEntity<Actor>(n);
+				if(!other || other->isDead())
+					continue;
+				float d = min(distance(other->pos(), mine.pos),
+							  distance(other->boundingBox().center(), mine.pos));
+				if(d <= mine.radius) {
+					float falloff = clamp(1.0f - d / (mine.radius * 1.25f), 0.35f, 1.0f);
+					float3 dir = other->pos() - mine.pos;
+					float len = length(dir);
+					float3 force =
+						len > 0.001f ? (dir / len) * 22.0f : float3(0.0f, 10.0f, 0.0f);
+					other->onImpact(DamageType::explosive, mine.damage * falloff, force,
+									source_ref);
+				}
+			}
+			audio::playSound("grenadeexplode", 1.0f);
+			applyExplosionBreach(mine.pos, mine.radius, mine.damage);
+			pushToast("Frag Mine detonated!");
+			m_placed_mines.erase(m_placed_mines.begin() + i);
+		} else {
+			i++;
+		}
+	}
 
 	Str map_name = m_world.mapName();
 	string map_str(map_name);
@@ -2752,12 +3031,14 @@ void SinglePlayerMode::tick(double time_diff) {
 				pushToast("All VIPs survived! +250 XP, +20 Karma");
 			}
 		}
-		if(map_str.starts_with("mission26")) {
+		bool is_victory = map_str.starts_with("mission26");
+		if(is_victory) {
 			m_victory_triggered = true;
 			m_pending_speech_tag = "CAMPAIGN_VICTORY";
 		} else {
 			m_pending_speech_tag = "MISSION_COMPLETE";
 		}
+		finalizeMissionDebrief(map_str, is_victory);
 	}
 
 	if(is_combat_tut && m_mission_complete && m_pending_next_map.empty()) {

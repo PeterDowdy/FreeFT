@@ -48,6 +48,13 @@ class TriggerVM {
 	void loadForMap(ZStr map_name);
 	void tick(double dt, World &world, SinglePlayerMode &sp);
 
+	string serializeState() const;
+	void deserializeState(const string &data);
+
+	const vector<string> &debriefLines() const { return m_debrief_lines; }
+	void addDebriefLine(const string &line);
+	void clearDebriefLines() { m_debrief_lines.clear(); }
+
 	int triggerCount() const { return (int)m_triggers.size(); }
 	int firedCount() const { return m_fired_count; }
 	bool isMinimapJammed() const { return m_minimap_jammed; }
@@ -63,6 +70,7 @@ class TriggerVM {
 	std::map<string, string> m_speech_bindings;
 	std::set<string> m_speeches_fired;
 	std::set<string> m_completed_objectives;
+	vector<string> m_debrief_lines;
 	int m_fired_count = 0;
 	bool m_minimap_jammed = false;
 };

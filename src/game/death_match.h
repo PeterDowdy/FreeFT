@@ -14,12 +14,19 @@ struct ReplicatedVehicle {
 	float3 pos = float3(0.0f, 0.0f, 0.0f);
 	float dir_angle = 0.0f;
 	int hp = 250;
+	int seat = 0;
+	int vehicle_id = 0;
+	bool has_cannon = false;
+	float cannon_cooldown = 0.0f;
 };
 
 class DeathMatch {
   public:
+	using ReplicatedVehicle = ::game::ReplicatedVehicle;
+
 	virtual ~DeathMatch() = default;
 	virtual vector<ReplicatedVehicle> activeVehicles() const = 0;
+	virtual bool fireClientVehicleCannon(int client_id, const float3 &target_pos) { return false; }
 };
 
 class DeathMatchServer : public GameModeServer, public DeathMatch {
@@ -39,6 +46,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void tick(double time_diff) override;
 	void onMessage(MemoryStream &, MessageId, int source_id) override;
 	vector<ReplicatedVehicle> activeVehicles() const override;
+	bool fireClientVehicleCannon(int client_id, const float3 &target_pos) override;
 
 	struct ClientInfo {
 		ClientInfo();
@@ -54,6 +62,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		string vehicle_type;
 		float vehicle_angle = 0.0f;
 		int vehicle_hp = 250;
+		int vehicle_seat = 0;
+		int vehicle_id = 0;
+		float vehicle_cannon_cooldown = 0.0f;
 	};
 
   private:
@@ -63,6 +74,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	};
 
 	int clientTeamFaction(int client_id) const;
+	int findOpenSeat(int vehicle_id) const;
+	void dismountClient(int client_id, bool replicate_self);
 	void onClientConnected(int client_id, const string &nick_name) override;
 	void onClientDisconnected(int client_id) override;
 	void onKill(EntityRef target, EntityRef killer) override;
@@ -70,6 +83,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 
 	string m_mode_name;
 	int m_squad_size;
+	int m_next_vehicle_id = 1;
 	std::map<int, ClientInfo> m_client_infos;
 	std::map<int, double> m_objective_cooldowns;
 	std::map<pair<int, int>, ScavengerTrack> m_scavenger_tracks;
@@ -89,6 +103,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	void tick(double time_diff) override;
 	void onMessage(MemoryStream &, MessageId, int source_id) override;
 	vector<ReplicatedVehicle> activeVehicles() const override;
+	bool fireClientVehicleCannon(int client_id, const float3 &target_pos) override;
 
 	const vector<GameClientStats> stats() const override;
 	const UserMessage userMessage(UserMessageType) override;

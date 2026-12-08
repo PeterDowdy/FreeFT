@@ -754,6 +754,9 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 		m_hud->showLayer(hud::layer_character);
 
 	if(singlePlayerMode()) {
+		m_fow_enabled = true;
+		initFogOfWar();
+		updateFogOfWar();
 		loadLocaleStrings();
 		Str map_name = m_world->mapName();
 		if(map_name == "tut1.xml") {
@@ -802,6 +805,15 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 Controller::~Controller() {
 	m_video_player.close();
 	stopVoiceover();
+	stopBackgroundMusic(0.4f);
+}
+
+double Controller::timeMultiplier() const {
+	const auto *sp = singlePlayerMode();
+	if(m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none ||
+	   m_video_player.isPlaying() || (sp && sp->isDebriefPending()))
+		return 0.0;
+	return m_time_multiplier;
 }
 
 string Controller::consumeRequestedMap() {
@@ -1680,6 +1692,183 @@ void Controller::stopVoiceover() {
 	}
 }
 
+void Controller::stopBackgroundMusic(float blend_out) {
+	if(m_bgm) {
+		m_bgm->stop(blend_out);
+		m_bgm.reset();
+	}
+	m_bgm_track.clear();
+}
+
+static string resolveMusicPath(const string &rel_path) {
+	if(rel_path.empty())
+		return {};
+	std::error_code ec;
+	if(fs::exists(rel_path, ec) && fs::is_regular_file(rel_path, ec))
+		return rel_path;
+	if(rel_path.starts_with("data/")) {
+		fs::path alt = fs::path(ResManager::instance().dataPath()) / rel_path.substr(5);
+		if(fs::exists(alt, ec) && fs::is_regular_file(alt, ec))
+			return alt.generic_string();
+	}
+	return {};
+}
+
+string Controller::selectDesiredMusicTrack() const {
+	if(m_hub_modal == HubModal::world_map)
+		return "data/music/gui/MX_MENU_WORLDMAP1.mp3";
+
+	if(isBunkerMap())
+		return "data/music/mission/MX_ENV_BOS1.mp3";
+
+	string low = toLowerCopy(string(m_world->mapName()));
+	auto hasAny = [&](std::initializer_list<const char *> needles) {
+		for(const char *n : needles)
+			if(low.find(n) != string::npos)
+				return true;
+		return false;
+	};
+
+	if(const auto *sp = singlePlayerMode(); sp && sp->isInCombat()) {
+		if(hasAny({"mut", "mission10", "mission11", "mission12", "mission13", "mission14",
+				   "osceola", "stlouis", "jefferson", "kansas"}))
+			return "data/music/battle/MX_BA_MUT.mp3";
+		if(hasAny({"rob", "calc", "mission18", "mission19", "mission20", "mission21", "mission22",
+				   "cheyenne", "vault0"}))
+			return "data/music/battle/MX_BA_ROB.mp3";
+		if(hasAny({"reav", "mission15", "mission16", "mission17", "newton", "coldwater", "canyon"}))
+			return "data/music/battle/MX_BA_REA.mp3";
+		if(hasAny({"raid", "mission01", "mission02", "mission03", "mission04", "brahmin",
+				   "freeport", "rockfalls", "macomb"}))
+			return "data/music/battle/MX_BA_RAI.mp3";
+		if(hasAny({"gho", "mission05", "mission06", "mission07", "quincy", "gravestone"}))
+			return "data/music/battle/MX_BA_GHO.mp3";
+		return "data/music/battle/MX_BA_GEN.mp3";
+	}
+
+	if(hasAny({"calc", "vault", "mission20", "mission21", "mission22"}))
+		return "data/music/mission/MX_ENV_CAL1.mp3";
+	if(hasAny({"mnt", "cheyenne", "canyon", "mission17", "mission18", "mission19"}))
+		return "data/music/mission/MX_ENV_MNT1.mp3";
+	if(hasAny({"fac", "coldwater", "newton", "peoria", "mission08", "mission09", "mission14",
+			   "mission15", "mission16"}))
+		return "data/music/mission/MX_ENV_FAC1.mp3";
+	if(hasAny({"urb", "quincy", "stlouis", "kansas", "jefferson", "macomb", "mission05",
+			   "mission06", "mission07", "mission10", "mission11", "mission12", "mission13"}))
+		return "data/music/mission/MX_ENV_URB1.mp3";
+	return "data/music/mission/MX_ENV_DES1.mp3";
+}
+
+void Controller::updateBackgroundMusic(double /*time_diff*/) {
+	if(!audio::isInitialized())
+		return;
+	if(m_video_player.isPlaying()) {
+		if(m_bgm)
+			stopBackgroundMusic(0.4f);
+		return;
+	}
+
+	string desired = selectDesiredMusicTrack();
+	if(desired != m_bgm_track) {
+		if(m_bgm) {
+			m_bgm->stop(0.8f);
+			m_bgm.reset();
+		}
+		m_bgm_track = desired;
+		string path = resolveMusicPath(desired);
+		if(!path.empty())
+			m_bgm = audio::playMusic(path, 0.55f);
+	} else if(!m_bgm || !m_bgm->isPlaying()) {
+		string path = resolveMusicPath(m_bgm_track);
+		if(!path.empty())
+			m_bgm = audio::playMusic(path, 0.55f);
+	}
+}
+
+void Controller::initFogOfWar() {
+	if(!m_world)
+		return;
+	int2 dims = m_world->tileMap().dimensions();
+	if(dims.x <= 0 || dims.y <= 0) {
+		m_fow_w = 0;
+		m_fow_h = 0;
+		m_fow_grid.clear();
+		return;
+	}
+	m_fow_w = clamp(int(std::ceil(float(dims.x) / s_fow_cell_size)), 1, 512);
+	m_fow_h = clamp(int(std::ceil(float(dims.y) / s_fow_cell_size)), 1, 512);
+	m_fow_grid.assign(size_t(m_fow_w) * size_t(m_fow_h), uint8_t(0));
+	m_fow_accum = 1.0;
+}
+
+void Controller::updateFogOfWar() {
+	if(!m_fow_enabled || !m_world)
+		return;
+	if(m_fow_grid.empty()) {
+		initFogOfWar();
+		if(m_fow_grid.empty())
+			return;
+	}
+
+	for(uint8_t &cell : m_fow_grid)
+		if(cell == 2)
+			cell = 1;
+
+	auto revealFromActor = [&](const Actor *a, int pe) {
+		if(!a || a->isDead())
+			return;
+		float3 pos = a->pos();
+		m_fow_ground_y = pos.y;
+		float radius = 18.0f + float(clamp(pe, 1, 10)) * 2.2f;
+		float radius_sq = radius * radius;
+		float3 eye = pos + float3(0.0f, 3.0f, 0.0f);
+
+		int min_cx = clamp(int(std::floor((pos.x - radius) / s_fow_cell_size)), 0, m_fow_w - 1);
+		int max_cx = clamp(int(std::floor((pos.x + radius) / s_fow_cell_size)), 0, m_fow_w - 1);
+		int min_cz = clamp(int(std::floor((pos.z - radius) / s_fow_cell_size)), 0, m_fow_h - 1);
+		int max_cz = clamp(int(std::floor((pos.z + radius) / s_fow_cell_size)), 0, m_fow_h - 1);
+
+		for(int cz = min_cz; cz <= max_cz; cz++) {
+			float wz = (float(cz) + 0.5f) * s_fow_cell_size;
+			float dz = wz - pos.z;
+			float dz2 = dz * dz;
+			for(int cx = min_cx; cx <= max_cx; cx++) {
+				uint8_t &cell = m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
+				if(cell == 2)
+					continue;
+				float wx = (float(cx) + 0.5f) * s_fow_cell_size;
+				float dx = wx - pos.x;
+				float dist_sq = dx * dx + dz2;
+				if(dist_sq > radius_sq)
+					continue;
+				if(dist_sq <= 25.0f) {
+					cell = 2;
+					continue;
+				}
+				float3 target(wx, pos.y + 1.5f, wz);
+				Intersection hit =
+					m_world->trace(Segment3F(eye, target), {Flags::wall_tile, a->ref()});
+				if(hit.empty())
+					cell = 2;
+			}
+		}
+	};
+
+	if(auto *sp = singlePlayerMode()) {
+		for(int i = 0; i < sp->pcCount(); i++) {
+			const PlayableCharacter *member = sp->pcAt(i);
+			const Actor *a = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+			if(!a || a->isDead())
+				continue;
+			const auto &rpg = sp->soldierRPG(member->character().name());
+			int pe = rpg.per + rpg.mentats_per_bonus;
+			revealFromActor(a, pe);
+		}
+	} else if(const Actor *a = getActor()) {
+		revealFromActor(a, 6);
+	}
+}
+
 void Controller::tryPlayBriefingVoiceover(Str map_name) {
 	stopVoiceover();
 	string path = findBriefingVoiceoverPath(map_name);
@@ -1943,6 +2132,17 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
+	if(auto *sp = singlePlayerMode(); sp && sp->isDebriefPending()) {
+		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
+			m_console->setVisible(m_console->isVisible() ^ 1);
+		} else if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+				  event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) ||
+				  event.mouseButtonDown(InputButton::left)) {
+			sp->dismissDebrief();
+		}
+		return;
+	}
+
 	if(m_hub_modal != HubModal::none) {
 		handleHubModalInput(event);
 		return;
@@ -2121,8 +2321,43 @@ void Controller::onInput(const InputEvent &event) {
 		cycleMap(1);
 	} else if(event.keyDown(InputKey::f6) && m_world->mode() == World::Mode::single_player) {
 		cycleMap(-1);
-	} else if(event.keyDown(InputKey::f7) && m_world->mode() == World::Mode::single_player) {
-		cycleHudLayer();
+	} else if(event.keyDown(InputKey::f7)) {
+		m_fow_enabled = !m_fow_enabled;
+		if(m_fow_enabled) {
+			if(m_fow_grid.empty())
+				initFogOfWar();
+			updateFogOfWar();
+		}
+		showHudNotification(m_fow_enabled ? "Fog of War: ON" : "Fog of War: OFF");
+	} else if(event.keyDown('f') && !singlePlayerMode()) {
+		if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
+			int local_client_id = -1;
+			if(actor)
+				local_client_id = actor->clientId();
+			else if(m_actor_ref)
+				local_client_id = m_game_mode->findPC(m_actor_ref).client_id;
+			if(local_client_id >= 0) {
+				bool in_armed_vehicle = false;
+				for(const auto &rv : dm->activeVehicles()) {
+					if(rv.client_id == local_client_id && rv.has_cannon) {
+						in_armed_vehicle = true;
+						break;
+					}
+				}
+				if(in_armed_vehicle) {
+					const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
+					float3 target_pos =
+						actor ? actor->pos() + float3(8.0f, 0.0f, 0.0f) : float3(0, 0, 0);
+					if(!isect.empty() && isect.distance() < (float)inf &&
+					   isect.distance() > (float)-inf)
+						target_pos = m_screen_ray.at(isect.distance());
+					if(dm->fireClientVehicleCannon(local_client_id, target_pos))
+						showHudNotification("Vehicle cannon fired!");
+					else
+						showHudNotification("Vehicle cannon recharging");
+				}
+			}
+		}
 	} else if(event.keyDown(InputKey::f8) && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
 			if(!sp->useUtilityItem(getActor()))
@@ -2327,6 +2562,16 @@ void Controller::update(double time_diff) {
 
 	if(m_video_player.isPlaying())
 		m_video_player.update(time_diff);
+
+	updateBackgroundMusic(time_diff);
+
+	if(m_fow_enabled) {
+		m_fow_accum += time_diff;
+		if(m_fow_accum >= 0.2) {
+			m_fow_accum = 0.0;
+			updateFogOfWar();
+		}
+	}
 
 	if(m_travel_active) {
 		m_travel_progress += float(time_diff) / 0.7f;
@@ -2576,9 +2821,10 @@ void Controller::update(double time_diff) {
 				   "  ai_debug <0|1>            - toggle AI debug\n"
 				   "  time_mul <float>          - set simulation time multiplier (0..10)\n"
 				   "  see_all <0|1>             - toggle visibility fog-of-war\n"
+				   "  fow [0|1]                 - toggle Fog of War shroud overlay (F7)\n"
 				   "SP hotkeys: F2=combat mode, ENTER=end turn, Y=aim zone, X=sneak, W=overwatch,\n"
 				   "  G=grenade, E=trap/switch/vehicle, F3=RadAway, F4=char create, U=stimpak,\n"
-				   "  L=char sheet, M=world map, F5/F6=cycle map, F7=HUD, F8=use item, F9/F10=save/load\n");
+				   "  L=char sheet, M=world map, F5/F6=cycle map, F7=FoW, F8=use item, F9/F10=save/load\n");
 		} else if(cmd == "maps") {
 			auto maps = discoverMaps();
 			if(maps.empty()) {
@@ -2824,6 +3070,27 @@ void Controller::update(double time_diff) {
 			}
 		} else if(cmd == "center") {
 			centerCameraOnPC();
+		} else if(cmd == "fow") {
+			if(strings.size() == 1) {
+				m_fow_enabled = !m_fow_enabled;
+			} else if(strings.size() == 2) {
+				bool enabled = false;
+				if(!parseBool(strings[1], enabled)) {
+					printf("Usage: fow [0|1]\n");
+					continue;
+				}
+				m_fow_enabled = enabled;
+			} else {
+				printf("Usage: fow [0|1]\n");
+				continue;
+			}
+			if(m_fow_enabled) {
+				if(m_fow_grid.empty())
+					initFogOfWar();
+				updateFogOfWar();
+			}
+			printf("Fog of War: %s\n", m_fow_enabled ? "ON" : "OFF");
+			showHudNotification(m_fow_enabled ? "Fog of War: ON" : "Fog of War: OFF");
 		} else if(strings.size() == 2) {
 			const char *param = strings[1].c_str();
 			if(cmd == "debug")
@@ -2964,6 +3231,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	}
 	m_last_path.visualize(3, scene_renderer);
 	scene_renderer.render(canvas);
+	drawFogOfWar(canvas);
 	drawWorldOverlays(canvas);
 
 	if(m_show_debug_info)
@@ -2980,6 +3248,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawEnemyTurnBanner(canvas);
 	drawHubModal(canvas);
 	drawDialogueOverlay(canvas);
+	drawDebriefModal(canvas);
 	drawCursorIndicator(canvas);
 
 	if(m_video_player.isPlaying()) {
@@ -3016,6 +3285,8 @@ void Controller::draw(Canvas2D &canvas) const {
 
 void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	if(m_hub_modal != HubModal::none || m_dialogue_open)
+		return;
+	if(const auto *sp = singlePlayerMode(); sp && sp->isDebriefPending())
 		return;
 	if(m_cursor_mode == CursorMode::none && !m_show_cursor_hit_chance)
 		return;
@@ -3337,7 +3608,16 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 			string type_upper = rv.type.empty() ? string("VEHICLE") : rv.type;
 			for(char &c : type_upper)
 				c = (char)std::toupper((unsigned char)c);
-			string badge = stdFormat("[%s | HP %d/250]", type_upper.c_str(), rv.hp);
+			const char *seat_role = (rv.seat == 0) ? "DRIVER" : "PASSENGER";
+			string cannon_suffix;
+			if(rv.has_cannon) {
+				if(rv.cannon_cooldown > 0.05f)
+					cannon_suffix = stdFormat(" | CANNON %.1fs", rv.cannon_cooldown);
+				else
+					cannon_suffix = " | [F] CANNON";
+			}
+			string badge = stdFormat("[%s | %s | HP %d/250%s]", type_upper.c_str(), seat_role,
+									 rv.hp, cannon_suffix.c_str());
 			float2 bsz = float2(font.evalExtents(badge).size());
 			float bx = hull.center().x - bsz.x * 0.5f;
 			float by = hull.y() - bsz.y - 12.0f;
@@ -3365,6 +3645,26 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 									 FColor(0.55f, 1.0f, 0.55f, 1.0f);
 		canvas.addEllipse(proj_pt, float2(7.5f + pulse * 3.0f, 7.5f + pulse * 3.0f), glow, 16);
 		canvas.addFilledEllipse(proj_pt, float2(4.5f, 4.5f), core, 16);
+	}
+
+	// 1b. Placed proximity landmines (tactical ground marker + armed indicator)
+	if(!sp->placedMines().empty()) {
+		auto &mine_font = res::getFont("liberation_12");
+		for(const auto &m : sp->placedMines()) {
+			float2 pt = worldToScreen(m.pos) - float2(m_view_pos);
+			bool friendly = (m.owner_faction == 0);
+			FColor ring_col = friendly ?
+								  (m.armed ? FColor(1.0f, 0.72f, 0.18f, 0.92f) :
+											 FColor(0.45f, 0.90f, 0.45f, 0.85f)) :
+								  FColor(1.0f, 0.25f, 0.20f, 0.92f);
+			canvas.setMaterial({});
+			canvas.addFilledEllipse(pt, float2(7.0f, 4.5f), FColor(0.08f, 0.10f, 0.08f, 0.85f), 14);
+			canvas.addEllipse(pt, float2(7.5f, 5.0f), ring_col, 14);
+			canvas.addFilledEllipse(pt, float2(2.5f, 2.0f), ring_col, 10);
+			const char *lbl = friendly ? (m.armed ? "[MINE]" : "[ARM]") : "[!]";
+			mine_font.draw(canvas, pt + float2(-16.0f, -16.0f),
+						   {(IColor)ring_col, ColorId::black}, lbl);
+		}
 	}
 
 	// 2. Active vehicle entity armored silhouette/hull + rich tactical HUD badge
@@ -3463,6 +3763,156 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 					  {(IColor)FColor(1.0f, 0.92f, 0.45f, 1.0f), ColorId::black}, badge);
 		}
 	}
+}
+
+void Controller::drawFogOfWar(Canvas2D &canvas) const {
+	if(!m_fow_enabled || m_fow_grid.empty() || m_fow_w <= 0 || m_fow_h <= 0)
+		return;
+
+	float2 vp_size = float2(canvas.viewport().size());
+	float2 vp_min = float2(m_view_pos);
+	float2 vp_max = vp_min + vp_size;
+
+	// Project 4 viewport corners to world XZ plane to bound visible cells
+	float2 wc[4] = {
+		screenToWorld(float2(vp_min.x, vp_min.y)),
+		screenToWorld(float2(vp_max.x, vp_min.y)),
+		screenToWorld(float2(vp_min.x, vp_max.y)),
+		screenToWorld(float2(vp_max.x, vp_max.y)),
+	};
+	float min_wx = min(min(wc[0].x, wc[1].x), min(wc[2].x, wc[3].x)) - s_fow_cell_size * 4.0f;
+	float max_wx = max(max(wc[0].x, wc[1].x), max(wc[2].x, wc[3].x)) + s_fow_cell_size * 4.0f;
+	float min_wz = min(min(wc[0].y, wc[1].y), min(wc[2].y, wc[3].y)) - s_fow_cell_size * 4.0f;
+	float max_wz = max(max(wc[0].y, wc[1].y), max(wc[2].y, wc[3].y)) + s_fow_cell_size * 4.0f;
+
+	int cx0 = clamp(int(std::floor(min_wx / s_fow_cell_size)), 0, m_fow_w - 1);
+	int cx1 = clamp(int(std::floor(max_wx / s_fow_cell_size)), 0, m_fow_w - 1);
+	int cz0 = clamp(int(std::floor(min_wz / s_fow_cell_size)), 0, m_fow_h - 1);
+	int cz1 = clamp(int(std::floor(max_wz / s_fow_cell_size)), 0, m_fow_h - 1);
+	if(cx0 > cx1 || cz0 > cz1)
+		return;
+
+	vector<float2> quad_verts;
+	vector<IColor> quad_colors;
+	int approx_cells = (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
+	quad_verts.reserve(size_t(min(approx_cells, 4096)) * 4);
+	quad_colors.reserve(size_t(min(approx_cells, 4096)) * 4);
+
+	const IColor unexplored_col(6, 10, 8, 190);
+	const IColor explored_col(6, 10, 8, 95);
+	float gy = m_fow_ground_y;
+
+	for(int cz = cz0; cz <= cz1; cz++) {
+		float z0 = float(cz) * s_fow_cell_size;
+		float z1 = z0 + s_fow_cell_size;
+		size_t row_off = size_t(cz) * size_t(m_fow_w);
+		for(int cx = cx0; cx <= cx1; cx++) {
+			uint8_t state = m_fow_grid[row_off + size_t(cx)];
+			if(state == 2)
+				continue;
+
+			float x0 = float(cx) * s_fow_cell_size;
+			float x1 = x0 + s_fow_cell_size;
+			float2 p0 = worldToScreen(float3(x0, gy, z0)) - vp_min;
+			float2 p1 = worldToScreen(float3(x1, gy, z0)) - vp_min;
+			float2 p2 = worldToScreen(float3(x1, gy, z1)) - vp_min;
+			float2 p3 = worldToScreen(float3(x0, gy, z1)) - vp_min;
+
+			float sx_min = min(min(p0.x, p1.x), min(p2.x, p3.x));
+			float sx_max = max(max(p0.x, p1.x), max(p2.x, p3.x));
+			float sy_min = min(min(p0.y, p1.y), min(p2.y, p3.y));
+			float sy_max = max(max(p0.y, p1.y), max(p2.y, p3.y));
+			if(sx_max < 0.0f || sx_min > vp_size.x || sy_max < 0.0f || sy_min > vp_size.y)
+				continue;
+
+			IColor col = (state == 0) ? unexplored_col : explored_col;
+			quad_verts.push_back(p0);
+			quad_verts.push_back(p1);
+			quad_verts.push_back(p2);
+			quad_verts.push_back(p3);
+			quad_colors.push_back(col);
+			quad_colors.push_back(col);
+			quad_colors.push_back(col);
+			quad_colors.push_back(col);
+		}
+	}
+
+	if(!quad_verts.empty()) {
+		canvas.setMaterial({});
+		canvas.addQuads(quad_verts, {}, quad_colors);
+	}
+}
+
+void Controller::drawDebriefModal(Canvas2D &canvas) const {
+	const auto *sp = singlePlayerMode();
+	if(!sp || !sp->isDebriefPending())
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	float2 vp_size = float2(canvas.viewport().size());
+	float pad = 22.0f;
+	float panel_w = clamp(vp_size.x - 100.0f, 380.0f, 700.0f);
+	float inner_w = panel_w - pad * 2.0f;
+
+	string title = sp->debriefTitle().empty() ? string("MISSION DEBRIEFING") : sp->debriefTitle();
+	float2 title_size = float2(font.evalExtents(title).size());
+
+	vector<string> wrapped_lines;
+	float body_h = 0.0f;
+	for(const string &raw : sp->debriefLines()) {
+		string w = raw.empty() ? string(" ") : wrapText(font, raw, inner_w);
+		float2 sz = float2(font.evalExtents(w).size());
+		body_h += max(18.0f, sz.y) + 6.0f;
+		wrapped_lines.push_back(std::move(w));
+	}
+	if(wrapped_lines.empty()) {
+		wrapped_lines.push_back("Mission complete. Return to Brotherhood Bunker.");
+		body_h = 24.0f;
+	}
+
+	string footer = "[ENTER / SPACE] Continue";
+	float2 footer_size = float2(font.evalExtents(footer).size());
+
+	float panel_h =
+		min(vp_size.y - 72.0f, pad + title_size.y + 16.0f + body_h + 22.0f + footer_size.y + pad);
+	float2 top_left((vp_size.x - panel_w) * 0.5f, (vp_size.y - panel_h) * 0.5f);
+	FRect panel(top_left, top_left + float2(panel_w, panel_h));
+	FRect inner_panel(panel.min() + float2(4.0f, 4.0f), panel.max() - float2(4.0f, 4.0f));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
+	canvas.addRect(panel, FColor(0.85f, 0.74f, 0.32f, 0.98f));
+	canvas.addRect(inner_panel, FColor(0.38f, 0.72f, 0.40f, 0.60f));
+
+	float title_y = panel.y() + pad;
+	font.draw(canvas, float2(panel.x() + pad, title_y),
+			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black}, title);
+
+	float sep_y = title_y + title_size.y + 8.0f;
+	canvas.setMaterial({});
+	canvas.addSegment(float2(panel.x() + pad, sep_y), float2(panel.ex() - pad, sep_y),
+					  FColor(0.75f, 0.65f, 0.28f, 0.85f));
+
+	float cur_y = sep_y + 12.0f;
+	float max_body_y = panel.ey() - pad - footer_size.y - 12.0f;
+	for(size_t i = 0; i < wrapped_lines.size(); i++) {
+		if(cur_y >= max_body_y)
+			break;
+		const string &line = wrapped_lines[i];
+		float2 sz = float2(font.evalExtents(line).size());
+		FColor col = (line.find("XP") != string::npos || line.find("Scrip") != string::npos ||
+					  line.find("Rank") != string::npos || line.find("VICTORY") != string::npos) ?
+						 FColor(0.65f, 0.96f, 0.62f, 1.0f) :
+						 FColor(0.90f, 0.94f, 0.88f, 1.0f);
+		font.draw(canvas, float2(panel.x() + pad, cur_y), {(IColor)col, ColorId::black}, line);
+		cur_y += max(18.0f, sz.y) + 6.0f;
+	}
+
+	float footer_x = panel.ex() - pad - footer_size.x;
+	float footer_y = panel.ey() - pad - footer_size.y;
+	font.draw(canvas, float2(footer_x, footer_y),
+			  {(IColor)FColor(0.55f, 0.95f, 0.55f, 0.98f), ColorId::black}, footer);
 }
 
 void Controller::drawDialogueOverlay(Canvas2D &canvas) const {

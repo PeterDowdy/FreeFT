@@ -144,6 +144,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	Action::Type action() const { return m_action; }
 
 	const ActorInventory &inventory() const { return m_inventory; }
+	void giveItem(const Item &item, int count = 1) { m_inventory.add(item, count); }
 
 	bool canSee(EntityRef ref, bool simple_test = false) override;
 	bool canEquipItem(const Item &item) const;

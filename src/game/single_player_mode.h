@@ -20,6 +20,23 @@ struct PendingGrenade {
 	float elapsed = 0.0f, duration = 0.65f;
 };
 
+struct PlacedMine {
+	float3 pos = float3(0.0f, 0.0f, 0.0f);
+	int owner_faction = 0;
+	float radius = 16.0f;
+	float damage = 75.0f;
+	bool armed = false;
+	float arm_timer = 1.5f;
+};
+
+struct PatrolRoute {
+	EntityRef actor_ref;
+	float3 home_pos = float3(0.0f, 0.0f, 0.0f);
+	float3 waypoint_pos = float3(0.0f, 0.0f, 0.0f);
+	bool going_to_waypoint = true;
+	double wait_timer = 0.0;
+};
+
 struct SoldierRPG {
 	static constexpr int skill_count = 15;
 	static const char *skillName(int idx);
@@ -63,6 +80,7 @@ struct WorldDeltaState {
 	vector<int3> dead_actor_positions;
 	vector<int3> open_door_positions;
 	vector<int3> inactive_trigger_positions;
+	string trigger_vm_state;
 };
 
 struct CampaignState {
@@ -135,6 +153,7 @@ class SinglePlayerMode : public GameMode {
 	bool useUtilityItem(Actor *actor);
 	void syncSquadToCampaignState();
 	void saveWorldDelta();
+	void loadWorldDelta();
 	void pushToast(string msg);
 	string consumeToast();
 	int remainingObjectives() const;
@@ -149,6 +168,17 @@ class SinglePlayerMode : public GameMode {
 	void triggerMissionComplete(const string &next_map = "");
 	const TriggerVM &triggerVM() const { return m_trigger_vm; }
 
+	const vector<string> &debriefLines() const;
+	bool isDebriefPending() const { return m_debrief_pending; }
+	const string &debriefTitle() const { return m_debrief_title; }
+	void dismissDebrief();
+	void openDebrief(const string &title = "");
+	bool isInCombat() const;
+
+	void registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos);
+	void applyExplosionBreach(const float3 &pos, float radius, float damage);
+	const vector<PlacedMine> &placedMines() const { return m_placed_mines; }
+
 	int livingEnemies() const { return m_living_enemies; }
 	int initialEnemies() const { return m_initial_enemies; }
 	int initialVips() const { return m_initial_vips; }
@@ -159,6 +189,8 @@ class SinglePlayerMode : public GameMode {
   private:
 	static ActorInventory defaultSquadInventory();
 	static ActorInventory buildInventoryFromSnapshot(const SoldierRPG &rpg);
+	int applyWorldDelta();
+	void finalizeMissionDebrief(const string &map_str, bool is_victory);
 
 	static SinglePlayerMode *s_active_instance;
 
@@ -203,6 +235,10 @@ class SinglePlayerMode : public GameMode {
 	int m_enemy_turn_idx = 0;
 	double m_enemy_unit_timer = 0.0;
 	TriggerVM m_trigger_vm;
+	bool m_debrief_pending = false;
+	string m_debrief_title;
+	vector<PatrolRoute> m_patrol_routes;
+	vector<PlacedMine> m_placed_mines;
 };
 
 }
