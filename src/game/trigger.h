@@ -7,7 +7,7 @@
 
 namespace game {
 
-DEFINE_ENUM(TriggerClassId, generic, spawn_zone);
+DEFINE_ENUM(TriggerClassId, generic, spawn_zone, exit_zone, speech_zone);
 
 class Trigger : public Entity {
   public:
@@ -42,11 +42,18 @@ class Trigger : public Entity {
 	void setSpawnLimit(int spawn_limit) { m_spawn_limit = spawn_limit; }
 	int spawnLimit() const { return m_spawn_limit; }
 
+	void setTargetMap(string target_map) { m_target_map = std::move(target_map); }
+	const string &targetMap() const { return m_target_map; }
+
+	void setTag(string tag) { m_tag = std::move(tag); }
+	const string &tag() const { return m_tag; }
+
   private:
 	TriggerClassId m_class_id;
 	int m_faction_id, m_spawn_limit;
 	float m_spawn_delay;
 	float3 m_box_size;
+	string m_target_map, m_tag;
 };
 
 }

@@ -17,15 +17,19 @@ Trigger::Trigger(CXmlNode node) : Entity(Sprite::getDummy(), node) {
 	m_faction_id = node.attrib<int>("faction_id", 0);
 	m_spawn_delay = node.attrib<float>("spawn_delay", 0.0f);
 	m_spawn_limit = node.attrib<int>("spawn_limit", 0);
+	m_target_map = string(node.tryAttrib("target_map", ""));
+	m_tag = string(node.tryAttrib("tag", ""));
 }
 
 Trigger::Trigger(MemoryStream &sr) : Entity(Sprite::getDummy(), sr) {
-	sr >> m_box_size >> m_class_id >> m_faction_id >> m_spawn_delay >> m_spawn_limit;
+	sr >> m_box_size >> m_class_id >> m_faction_id >> m_spawn_delay >> m_spawn_limit >>
+		m_target_map >> m_tag;
 }
 
 void Trigger::save(MemoryStream &sr) const {
 	Entity::save(sr);
-	sr << m_box_size << m_class_id << m_faction_id << m_spawn_delay << m_spawn_limit;
+	sr << m_box_size << m_class_id << m_faction_id << m_spawn_delay << m_spawn_limit <<
+		m_target_map << m_tag;
 }
 
 XmlNode Trigger::save(XmlNode parent) const {
@@ -38,6 +42,10 @@ XmlNode Trigger::save(XmlNode parent) const {
 		out.addAttrib("spawn_delay", m_spawn_delay);
 	if(m_spawn_limit != 0.0f)
 		out.addAttrib("spawn_limit", m_spawn_limit);
+	if(!m_target_map.empty())
+		out.addAttrib("target_map", out.own(m_target_map));
+	if(!m_tag.empty())
+		out.addAttrib("tag", out.own(m_tag));
 	return out;
 }
 

@@ -41,7 +41,11 @@ Container::Container(MemoryStream &sr) : EntityImpl(sr) {
 	m_inventory.load(sr);
 }
 
-Container::Container(CXmlNode node) : EntityImpl(node) { initialize(); }
+Container::Container(CXmlNode node) : EntityImpl(node) {
+	if(auto inv = node.child("inventory"))
+		m_inventory = Inventory(inv);
+	initialize();
+}
 Container::Container(const ContainerProto &proto) : EntityImpl(proto) { initialize(); }
 
 void Container::save(MemoryStream &sr) const {
@@ -52,6 +56,8 @@ void Container::save(MemoryStream &sr) const {
 
 XmlNode Container::save(XmlNode parent) const {
 	auto node = EntityImpl::save(parent);
+	if(!m_inventory.empty())
+		m_inventory.save(node.addChild("inventory"));
 	return node;
 }
 

@@ -33,7 +33,8 @@ void HudEditBox::onInputFocus(bool is_focused) { setEnabled(is_focused); }
 bool HudEditBox::onInput(const InputEvent &event) {
 	bool handled = false;
 
-	if(m_mode == mode_console && event.keyDown('`'))
+	if(m_mode == mode_console &&
+	   (event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)))
 		return false;
 
 	if(event.isMouseOverEvent())
@@ -55,8 +56,25 @@ bool HudEditBox::onInput(const InputEvent &event) {
 			handleEvent(this, HudEvent::text_modified, m_id);
 			handled = true;
 		} else {
+			static bool s_seen_key_char = false;
 			if(event.type() == InputEventType::key_char) {
+				s_seen_key_char = true;
 				int key = event.keyChar();
+				if(isValidChar(key) && (int)m_text.size() < m_max_size)
+					m_text.insert(m_cursor_pos++, 1,
+								  m_mode == mode_locase_nick ? tolower(key) : key);
+				handled = true;
+			} else if(!s_seen_key_char && event.type() == InputEventType::key_down &&
+					  event.key() >= 32 && event.key() < 127) {
+				int key = event.key();
+				bool shifted = event.pressed(InputModifier::lshift) ||
+							   event.pressed(InputModifier::rshift);
+				if(shifted) {
+					if(key >= 'a' && key <= 'z')
+						key = key - 'a' + 'A';
+					else if(key == '-')
+						key = '_';
+				}
 				if(isValidChar(key) && (int)m_text.size() < m_max_size)
 					m_text.insert(m_cursor_pos++, 1,
 								  m_mode == mode_locase_nick ? tolower(key) : key);

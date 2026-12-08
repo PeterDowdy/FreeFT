@@ -74,6 +74,10 @@ bool GameLoop::onTick(double time_diff) {
 
 	if(m_world && !m_world->isClient() && !m_world->isServer() && m_controller) {
 		string requested_map = m_controller->consumeRequestedMap();
+		if(requested_map.empty()) {
+			if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode()))
+				requested_map = sp->consumeNextMap();
+		}
 		if(!requested_map.empty()) {
 			if(!mapFileExists(requested_map)) {
 				printf("Error: Map '%s' not found under data/maps/\n", requested_map.c_str());
@@ -86,6 +90,7 @@ bool GameLoop::onTick(double time_diff) {
 				m_world->assignGameMode<SinglePlayerMode>(
 					Character("Player", "CORE_prefab2", "male"));
 				m_controller.reset(new Controller(*m_gfx_device, m_world, m_config.profiler_on));
+				m_controller->update(0.0);
 			}
 		}
 	}
@@ -94,7 +99,7 @@ bool GameLoop::onTick(double time_diff) {
 	if(m_client)
 		m_client->beginFrame();
 
-	if(m_world)
+	if(m_world && time_diff * multiplier > 0.0)
 		m_world->simulate(time_diff * multiplier);
 
 	if(m_server)

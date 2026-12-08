@@ -29,7 +29,8 @@ bool HudConsole::onInput(const InputEvent &event) {
 	if(!m_is_visible)
 		return false;
 
-	if(event.keyDown('`') || (event.mouseButtonDown(InputButton::left) && !isMouseOver(event))) {
+	if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1) ||
+	   (event.mouseButtonDown(InputButton::left) && !isMouseOver(event))) {
 		setVisible(false);
 		return true;
 	}

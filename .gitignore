@@ -27,6 +27,7 @@
 /data/maps/*/*.xml
 /data/maps/core
 /data/gui
+/data/locale
 /media
 /.vscode
 *.swp

@@ -25,7 +25,7 @@ class TileMap : public Grid {
 
 	int pixelIntersect(const int2 &pos, FlagsType flags = Flags::all) const;
 
-	static Ex<void> legacyConvert(Stream &, FileStream &);
+	static Ex<void> legacyConvert(Stream &, FileStream &, Str map_name = "");
 	Ex<void> loadFromXML(const XmlDocument &);
 	void saveToXML(XmlDocument &) const;
 	Ex<void> save(FileStream &) const;

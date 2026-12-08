@@ -8,6 +8,10 @@
 #include "game/world.h"
 #include <fwk/sys/input.h>
 
+namespace game {
+class SinglePlayerMode;
+}
+
 namespace hud {
 class Hud;
 class HudConsole;
@@ -31,7 +35,9 @@ class Controller {
 	int exitRequested() const { return m_is_exiting; }
 	string consumeRequestedMap();
 
-	double timeMultiplier() const { return m_time_multiplier; }
+	double timeMultiplier() const {
+		return (m_tactical_pause || m_dialogue_open) ? 0.0 : m_time_multiplier;
+	}
 	void setTimeMultiplier(double mul) { m_time_multiplier = mul; }
 	void centerCameraOnPC();
 	static void setProfilerStats(string);
@@ -41,13 +47,23 @@ class Controller {
 	void onInput(const InputEvent &);
 	void drawDebugInfo(Canvas2D &) const;
 	void drawCursorIndicator(Canvas2D &) const;
+	void drawSquadBar(Canvas2D &) const;
+	void drawObjectiveHud(Canvas2D &) const;
+	void drawTacticalPauseBadge(Canvas2D &) const;
+	void drawDialogueOverlay(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
+	game::SinglePlayerMode *singlePlayerMode() const;
 	game::Actor *getActor();
 	void healActor(game::Actor *);
 	void cycleMap(int delta);
 	void cycleHudLayer();
+	void loadLocaleStrings();
+	string lookupLocale(const string &key, const string &fallback) const;
+	void showDialogue(string title, string text);
+	void dismissDialogue();
+	void handleSpeechTag(const string &tag);
 
 	struct ShownMessage {
 		ShownMessage() : anim_time(0.0f) {}
@@ -102,6 +118,13 @@ class Controller {
 	bool m_god_mode;
 	int m_hud_cycle_step;
 	string m_requested_map;
+
+	bool m_tactical_pause = false;
+	bool m_command_all_squad = false;
+	bool m_dialogue_open = false;
+	string m_dialogue_title;
+	string m_dialogue_text;
+	std::map<string, string> m_locale_strings;
 };
 
 }

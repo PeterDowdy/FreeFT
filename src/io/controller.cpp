@@ -10,6 +10,7 @@
 #include "game/game_mode.h"
 #include "game/item.h"
 #include "game/pc_controller.h"
+#include "game/single_player_mode.h"
 #include "game/turret.h"
 #include "game/visibility.h"
 #include "gfx/scene_renderer.h"
@@ -23,6 +24,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
 #include <fwk/vulkan/vulkan_window.h>
@@ -140,6 +142,146 @@ static bool parseBool(const string &s, bool &out) {
 	return false;
 }
 
+static string localeFileForMap(Str map_name) {
+	if(map_name == "tut1.xml")
+		return "locale/missions/tutorial1/tutorial1.txt";
+	if(map_name == "tut2a.xml")
+		return "locale/missions/tutorial2/tut2a.txt";
+	if(map_name == "tut2b.xml")
+		return "locale/missions/tutorial2/tut2b.txt";
+	if(map_name == "tut2c.xml")
+		return "locale/missions/tutorial2/tut2c.txt";
+	return "";
+}
+
+static string readLocaleFileBytes(const fs::path &path) {
+	std::ifstream file(path, std::ios::binary);
+	if(!file)
+		return "";
+	string raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	if(raw.size() >= 2 && (unsigned char)raw[0] == 0xFF && (unsigned char)raw[1] == 0xFE) {
+		// UTF-16LE -> ASCII/UTF-8 subset
+		string ascii;
+		ascii.reserve(raw.size() / 2);
+		for(size_t i = 2; i + 1 < raw.size(); i += 2) {
+			unsigned char lo = (unsigned char)raw[i];
+			unsigned char hi = (unsigned char)raw[i + 1];
+			ascii.push_back(hi == 0 ? (char)lo : '?');
+		}
+		return ascii;
+	}
+	if(raw.size() >= 3 && (unsigned char)raw[0] == 0xEF && (unsigned char)raw[1] == 0xBB &&
+	   (unsigned char)raw[2] == 0xBF) {
+		return raw.substr(3);
+	}
+	return raw;
+}
+
+static void parseLocaleText(const string &text, std::map<string, string> &out) {
+	size_t i = 0, n = text.size();
+	auto skipWSAndComments = [&]() {
+		while(i < n) {
+			if(std::isspace((unsigned char)text[i])) {
+				i++;
+			} else if(i + 1 < n && text[i] == '/' && text[i + 1] == '/') {
+				while(i < n && text[i] != '\n')
+					i++;
+			} else {
+				break;
+			}
+		}
+	};
+
+	while(i < n) {
+		skipWSAndComments();
+		if(i >= n)
+			break;
+
+		size_t key_start = i;
+		while(i < n && (std::isalnum((unsigned char)text[i]) || text[i] == '_'))
+			i++;
+		if(i == key_start) {
+			i++;
+			continue;
+		}
+		string key = text.substr(key_start, i - key_start);
+
+		skipWSAndComments();
+		if(i >= n || text[i] != '=')
+			continue;
+		i++;
+		skipWSAndComments();
+		if(i >= n || text[i] != '{')
+			continue;
+		i++;
+
+		string value;
+		while(i < n && text[i] != '}') {
+			if(text[i] == '\r') {
+				i++;
+				continue;
+			}
+			if(text[i] == '\\' && i + 1 < n) {
+				char next = text[i + 1];
+				if(next == 'n') {
+					value.push_back('\n');
+					i += 2;
+					continue;
+				}
+				if(next == 't') {
+					value.push_back(' ');
+					i += 2;
+					continue;
+				}
+			}
+			value.push_back(text[i++]);
+		}
+		if(i < n && text[i] == '}')
+			i++;
+
+		out[key] = std::move(value);
+	}
+}
+
+static string wrapText(const Font &font, const string &text, float max_width) {
+	string result;
+	size_t start = 0;
+	while(start <= text.size()) {
+		size_t nl = text.find('\n', start);
+		string para =
+			nl == string::npos ? text.substr(start) : text.substr(start, nl - start);
+
+		if(para.empty()) {
+			if(!result.empty())
+				result.push_back('\n');
+		} else {
+			auto words = splitWhitespace(para);
+			string line;
+			for(const auto &word : words) {
+				string candidate = line.empty() ? word : (line + " " + word);
+				if(!line.empty() && float(font.evalExtents(candidate).width()) > max_width) {
+					if(!result.empty())
+						result.push_back('\n');
+					result += line;
+					line = word;
+				} else {
+					line = std::move(candidate);
+				}
+			}
+			if(!line.empty()) {
+				if(!result.empty())
+					result.push_back('\n');
+				result += line;
+			}
+		}
+
+		if(nl == string::npos)
+			break;
+		start = nl + 1;
+	}
+	return result;
+}
+
 void Controller::setProfilerStats(string stats) { s_profiler_stats = std::move(stats); }
 
 Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
@@ -165,6 +307,37 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 
 	if(m_world->isClient())
 		m_hud->showLayer(hud::layer_character);
+
+	if(singlePlayerMode()) {
+		loadLocaleStrings();
+		Str map_name = m_world->mapName();
+		if(map_name == "tut1.xml") {
+			showDialogue(
+				"Tutorial 1 - Basic Training",
+				lookupLocale("MISSION_TUTORIAL1_BRIEF",
+							 "Welcome to Brotherhood of Steel Basic Training. Move through the "
+							 "training rooms, practice shooting targets, and speak to Paladin "
+							 "Ziskele before stepping into the Exit Grid."));
+		} else if(map_name == "tut2a.xml") {
+			showDialogue(
+				"Tutorial 2A - Squad Combat",
+				lookupLocale("MISSION_TUT2A_BRIEF",
+							 "Eliminate all hostile targets using your squad. Press 1-6 to select "
+							 "squad members, 0 to command all, and P for Tactical Pause."));
+		} else if(map_name == "tut2b.xml") {
+			showDialogue(
+				"Tutorial 2B - Tactical Maneuvers",
+				lookupLocale("MISSION_TUT2B_BRIEF",
+							 "Use tactical positioning, stances (Q/A/Z), and squad coordination to "
+							 "neutralize all hostiles."));
+		} else if(map_name == "tut2c.xml") {
+			showDialogue(
+				"Tutorial 2C - Combined Arms",
+				lookupLocale("MISSION_TUT2C_BRIEF",
+							 "Eliminate all enemy forces to complete tactical training and report "
+							 "to Bunker Alpha."));
+		}
+	}
 }
 
 Controller::~Controller() {}
@@ -230,16 +403,134 @@ void Controller::centerCameraOnPC() {
 	}
 }
 
+SinglePlayerMode *Controller::singlePlayerMode() const {
+	return dynamic_cast<SinglePlayerMode *>(m_game_mode);
+}
+
+void Controller::loadLocaleStrings() {
+	m_locale_strings.clear();
+	string rel = localeFileForMap(m_world->mapName());
+	if(rel.empty())
+		return;
+
+	std::error_code ec;
+	fs::path path = fs::path(ResManager::instance().dataPath()) / rel;
+	if(!fs::exists(path, ec) || !fs::is_regular_file(path, ec)) {
+		fs::path fallback = fs::path("data") / rel;
+		if(fs::exists(fallback, ec) && fs::is_regular_file(fallback, ec))
+			path = fallback;
+		else
+			return;
+	}
+
+	string content = readLocaleFileBytes(path);
+	if(!content.empty())
+		parseLocaleText(content, m_locale_strings);
+}
+
+string Controller::lookupLocale(const string &key, const string &fallback) const {
+	auto it = m_locale_strings.find(key);
+	if(it != m_locale_strings.end() && !it->second.empty())
+		return it->second;
+	return fallback;
+}
+
+void Controller::showDialogue(string title, string text) {
+	if(text.empty())
+		return;
+	string cleaned;
+	cleaned.reserve(text.size());
+	for(size_t i = 0; i < text.size(); i++) {
+		if(text[i] == '<' && i + 2 < text.size() && (text[i + 1] == 'C' || text[i + 1] == 'c')) {
+			size_t close = text.find('>', i + 2);
+			if(close != string::npos && close - i <= 8) {
+				i = close;
+				continue;
+			}
+		}
+		cleaned.push_back(text[i]);
+	}
+	m_dialogue_title = std::move(title);
+	m_dialogue_text = std::move(cleaned);
+	m_dialogue_open = true;
+}
+
+void Controller::dismissDialogue() { m_dialogue_open = false; }
+
+void Controller::handleSpeechTag(const string &tag) {
+	Str map_name = m_world->mapName();
+	if(map_name == "tut1.xml") {
+		if(tag == "Room1Dummy2") {
+			showDialogue("Basic Training - Combat",
+						 lookupLocale("TUTO1_TUTOR_1_C",
+									  "Right-click on the target dummy to attack. Hold Shift + "
+									  "right-click for burst or special attacks."));
+		} else if(tag == "Room2") {
+			showDialogue("Basic Training - Stances",
+						 lookupLocale("TUTO1_TUTOR_1_E",
+									  "Press Q to stand, A to crouch, and Z to go prone. Crouching "
+									  "and prone improve accuracy and reduce your profile."));
+		} else if(tag == "Room3") {
+			showDialogue("Basic Training - Interaction",
+						 lookupLocale("TUTO1_TUTOR_1_G",
+									  "Left-click doors and containers to interact with them. "
+									  "Press I to open your inventory."));
+		} else if(tag == "Room4") {
+			showDialogue("Basic Training - Weapons & Reload",
+						 lookupLocale("TUTO1_TUTOR_1_I",
+									  "Watch your line of sight and ammunition. Press R to reload "
+									  "your equipped weapon."));
+		} else if(tag == "SneakZone") {
+			showDialogue("Basic Training - Stealth",
+						 lookupLocale("TUTO1_TUTOR_1_M",
+									  "Use crouch (A) or prone (Z) to stay concealed when "
+									  "approaching hostile targets."));
+		} else if(tag == "BOSElder") {
+			showDialogue("Paladin Ziskele",
+						 lookupLocale("TUTO1_TUTOR_1_Q",
+									  "Well done, Initiate. Speak with Paladin Ziskele or step "
+									  "into the Exit Grid to advance to Tactical Training."));
+		} else if(m_locale_strings.count(tag)) {
+			showDialogue("Training Instructor", m_locale_strings[tag]);
+		}
+	} else if(tag == "SUCCESS") {
+		string key = map_name == "tut2a.xml" ? "TUT2A_SUCCESS" :
+					 map_name == "tut2b.xml" ? "TUT2B_SUCCESS" :
+					 map_name == "tut2c.xml" ? "TUT2C_SUCCESS" :
+											   "";
+		string text = key.empty() ?
+						  "Mission Complete! All hostiles neutralized. Advancing..." :
+						  lookupLocale(key, "Mission Complete! All hostiles neutralized. Advancing...");
+		showDialogue("Mission Complete", text);
+	} else if(m_locale_strings.count(tag)) {
+		showDialogue("Briefing", m_locale_strings[tag]);
+	}
+}
+
 // TODO: better name
 void Controller::updatePC() {
 	const GameClient *client = m_game_mode->currentClient();
 	const vector<PlayableCharacter> &pcs = client ? client->pcs : vector<PlayableCharacter>();
-	PPlayableCharacter pc;
 
-	if((pcs.empty() && !m_pc) || (m_pc && pcs[0] == *m_pc))
+	if(pcs.empty()) {
+		if(!m_pc)
+			return;
+		m_pc.reset();
+		m_pc_controller.reset();
+		m_actor_ref = EntityRef();
+		m_viewer.setSpectator(m_actor_ref);
+		m_hud->setPCController(m_pc_controller);
+		return;
+	}
+
+	int idx = 0;
+	if(const auto *sp = singlePlayerMode())
+		idx = clamp(sp->activePCIndex(), 0, (int)pcs.size() - 1);
+
+	if(m_pc && pcs[idx] == *m_pc)
 		return;
 
-	m_pc = make_shared<PlayableCharacter>(pcs[0]);
+	m_pc = make_shared<PlayableCharacter>(pcs[idx]);
 	m_pc_controller = m_pc ? make_shared<PCController>(*m_world, *m_pc) : nullptr;
 
 	m_actor_ref = m_pc ? m_pc->entityRef() : EntityRef();
@@ -260,7 +551,20 @@ void Controller::sendOrder(game::POrder &&order) {
 }
 
 void Controller::onInput(const InputEvent &event) {
-	if(m_console->handleInput(event) || m_hud->handleInput(event))
+	if(m_console->handleInput(event))
+		return;
+
+	if(m_dialogue_open) {
+		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
+			m_console->setVisible(m_console->isVisible() ^ 1);
+		} else if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+				  event.keyDown(InputKey::esc) || event.mouseButtonDown(InputButton::left)) {
+			dismissDialogue();
+		}
+		return;
+	}
+
+	if(m_hud->handleInput(event))
 		return;
 
 	if((event.mouseButtonPressed(InputButton::left) && event.pressed(InputModifier::lctrl)) ||
@@ -278,9 +582,24 @@ void Controller::onInput(const InputEvent &event) {
 	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
 		healActor(actor);
 
-	if(event.keyDown('`'))
+	if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1))
 		m_console->setVisible(m_console->isVisible() ^ 1);
-	else if(event.keyDown('h'))
+	else if(event.keyDown('p') && m_world->mode() == World::Mode::single_player)
+		m_tactical_pause = !m_tactical_pause;
+	else if(event.keyDown('0')) {
+		if(auto *sp = singlePlayerMode(); sp && sp->pcCount() > 1)
+			m_command_all_squad = !m_command_all_squad;
+	} else if(event.keyDown('1') || event.keyDown('2') || event.keyDown('3') ||
+			  event.keyDown('4') || event.keyDown('5') || event.keyDown('6')) {
+		if(auto *sp = singlePlayerMode(); sp && sp->pcCount() > 1) {
+			int idx = event.key() - '1';
+			if(idx >= 0 && idx < sp->pcCount()) {
+				sp->selectPC(idx);
+				updatePC();
+				centerCameraOnPC();
+			}
+		}
+	} else if(event.keyDown('h'))
 		m_hud->setVisible(m_hud->isVisible() ^ 1);
 	else if(event.keyDown('i'))
 		m_hud->showLayer(hud::layer_inventory);
@@ -356,7 +675,19 @@ void Controller::onInput(const InputEvent &event) {
 		Entity *entity = m_world->refEntity(m_isect);
 
 		if(entity) {
-			m_world->sendOrder(new InteractOrder(entity->ref()), m_actor_ref);
+			if(auto *clicked_actor = dynamic_cast<Actor *>(entity);
+			   clicked_actor && clicked_actor->factionId() == 0 && !clicked_actor->isDead() &&
+			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
+				string text = lookupLocale("TUTO1_TUTOR_1_Q", "");
+				if(text.empty())
+					text = lookupLocale(
+						"TUTO1_TUTOR_1_R",
+						"Good work, Initiate! Step into the Exit Grid nearby to advance to "
+						"Tactical Training.");
+				showDialogue("Paladin Ziskele", text);
+			} else {
+				m_world->sendOrder(new InteractOrder(entity->ref()), m_actor_ref);
+			}
 		} else if(m_isect.isTile()) {
 			// TODO: pixel intersect always returns distance == 0
 			int3 wpos = int3(m_screen_ray.at(m_isect.distance()) + float3(0, 0.5f, 0));
@@ -365,7 +696,17 @@ void Controller::onInput(const InputEvent &event) {
 				actor &&
 				!event.pressed(
 					InputModifier::lshift); // && distance(float3(wpos), actor->pos()) > 10.0f;
-			m_world->sendOrder(new MoveOrder(wpos, run), m_actor_ref);
+			if(auto *sp = singlePlayerMode(); sp && m_command_all_squad && sp->pcCount() > 1) {
+				for(int i = 0; i < sp->pcCount(); i++) {
+					PlayableCharacter *member = sp->pcAt(i);
+					Actor *member_actor =
+						member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+					if(member_actor && !member_actor->isDead())
+						m_world->sendOrder(new MoveOrder(wpos, run), member->entityRef());
+				}
+			} else {
+				m_world->sendOrder(new MoveOrder(wpos, run), m_actor_ref);
+			}
 		}
 	} else if(event.mouseButtonDown(InputButton::right) && actor) {
 		Maybe<AttackMode> mode;
@@ -380,14 +721,32 @@ void Controller::onInput(const InputEvent &event) {
 		const Intersection &target_isect = !m_isect.empty() ? m_isect : m_full_isect;
 		if(!target_isect.empty()) {
 			Entity *entity = m_world->refEntity(target_isect);
-			if(entity) {
-				m_world->sendOrder(new AttackOrder(mode, entity->ref()), m_actor_ref);
-			} else {
+			float3 target_pos;
+			if(!entity) {
 				float dist = target_isect.distance();
-				float3 target_pos = (dist < (float)inf && dist > (float)-inf) ?
-										m_screen_ray.at(dist) :
-										m_viewer.refBBox(target_isect).center();
-				m_world->sendOrder(new AttackOrder(mode, target_pos), m_actor_ref);
+				target_pos = (dist < (float)inf && dist > (float)-inf) ?
+								 m_screen_ray.at(dist) :
+								 m_viewer.refBBox(target_isect).center();
+			}
+
+			if(auto *sp = singlePlayerMode(); sp && m_command_all_squad && sp->pcCount() > 1) {
+				for(int i = 0; i < sp->pcCount(); i++) {
+					PlayableCharacter *member = sp->pcAt(i);
+					Actor *member_actor =
+						member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+					if(!member_actor || member_actor->isDead())
+						continue;
+					if(entity)
+						m_world->sendOrder(new AttackOrder(mode, entity->ref()),
+										   member->entityRef());
+					else
+						m_world->sendOrder(new AttackOrder(mode, target_pos), member->entityRef());
+				}
+			} else {
+				if(entity)
+					m_world->sendOrder(new AttackOrder(mode, entity->ref()), m_actor_ref);
+				else
+					m_world->sendOrder(new AttackOrder(mode, target_pos), m_actor_ref);
 			}
 		}
 	} else if(event.keyDown('T') && !m_isect.empty() && actor) {
@@ -438,6 +797,12 @@ void Controller::update(double time_diff) {
 		hud::animateValue(m_main_message.anim_time, time_diff * 10.0f, not_empty);
 		if(not_empty || m_main_message.anim_time < 0.01f)
 			m_main_message.message = message;
+	}
+
+	if(auto *sp = singlePlayerMode()) {
+		string speech_tag = sp->consumeSpeechTag();
+		if(!speech_tag.empty())
+			handleSpeechTag(speech_tag);
 	}
 
 	{
@@ -728,15 +1093,16 @@ void Controller::update(double time_diff) {
 				printf("Teleported player to (%.1f, %.1f, %.1f)\n", actor->pos().x, actor->pos().y,
 					   actor->pos().z);
 			}
-		} else if(cmd == "kill_all") {
+		} else if(cmd == "kill_all" || cmd == "killall") {
 			if(!is_sp) {
 				printf("kill_all is only available in single player mode\n");
 			} else {
 				int killed = 0;
 				for(int n = 0; n < m_world->entityCount(); n++) {
 					Actor *other = m_world->refEntity<Actor>(n);
-					if(!other || other->ref() == m_actor_ref || other->isDead() ||
-					   other->isDying())
+					if(!other || other->ref() == m_actor_ref ||
+					   m_game_mode->isValidIndex(m_game_mode->findPC(other->ref())) ||
+					   other->isDead() || other->isDying())
 						continue;
 					other->onImpact(DamageType::laser, 1e6f, float3(0, 0, 0), m_actor_ref);
 					if(!other->isDead() && !other->isDying())
@@ -815,6 +1181,10 @@ void Controller::draw(Canvas2D &canvas) const {
 
 	m_hud->draw(canvas);
 	m_target_info->draw(canvas);
+	drawSquadBar(canvas);
+	drawObjectiveHud(canvas);
+	drawTacticalPauseBadge(canvas);
+	drawDialogueOverlay(canvas);
 	drawCursorIndicator(canvas);
 	m_console->draw(canvas);
 
@@ -933,5 +1303,165 @@ void Controller::drawDebugInfo(Canvas2D &out) const {
 	out.addFilledRect(FRect((float2)pos, (float2)out.viewport().size()),
 					  FColor(0.0f, 0.0f, 0.0f, 0.3f));
 	font.draw(out, (float2)(pos + int2(2, 2)), {ColorId::white, ColorId::black}, fmt.text());
+}
+
+void Controller::drawSquadBar(Canvas2D &canvas) const {
+	const auto *sp = singlePlayerMode();
+	if(!sp || sp->pcCount() <= 1)
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	float x = 12.0f;
+	float y = 12.0f;
+	float pad_x = 8.0f;
+	float pad_y = 4.0f;
+
+	for(int i = 0; i < sp->pcCount(); i++) {
+		const PlayableCharacter *member = sp->pcAt(i);
+		if(!member)
+			continue;
+
+		const Actor *member_actor = m_world->refEntity<Actor>(member->entityRef());
+		bool alive = member_actor && !member_actor->isDead();
+		int hp = alive ? int(member_actor->hitPoints()) : 0;
+		string label = alive ? stdFormat("[%d] %s %dHP", i + 1, member->character().name().c_str(), hp) :
+							   stdFormat("[%d] %s DEAD", i + 1, member->character().name().c_str());
+
+		float2 text_size = float2(font.evalExtents(label).size());
+		FRect card(float2(x, y), float2(x + text_size.x + pad_x * 2.0f, y + text_size.y + pad_y * 2.0f));
+
+		bool selected = (i == sp->activePCIndex()) || (m_command_all_squad && alive);
+		FColor bg = selected ? FColor(0.08f, 0.14f, 0.08f, 0.86f) : FColor(0.05f, 0.06f, 0.07f, 0.78f);
+		FColor border = !alive ? FColor(0.65f, 0.25f, 0.25f, 0.85f) :
+						m_command_all_squad ? FColor(1.0f, 0.85f, 0.25f, 0.95f) :
+						selected ? FColor(0.35f, 1.0f, 0.45f, 0.95f) :
+								   FColor(0.45f, 0.5f, 0.48f, 0.7f);
+		FColor text_col = !alive ? FColor(0.75f, 0.4f, 0.4f, 0.9f) :
+						  selected ? FColor(1.0f, 0.95f, 0.65f, 1.0f) :
+									 FColor(0.85f, 0.88f, 0.85f, 0.95f);
+
+		canvas.setMaterial({});
+		canvas.addFilledRect(card, bg);
+		canvas.addRect(card, border);
+		font.draw(canvas, float2(x + pad_x, y + pad_y), {(IColor)text_col, ColorId::black}, label);
+		x = card.ex() + 6.0f;
+	}
+
+	string all_label = m_command_all_squad ? "[0] ALL: ON" : "[0] All";
+	float2 all_size = float2(font.evalExtents(all_label).size());
+	FRect all_rect(float2(x, y), float2(x + all_size.x + pad_x * 2.0f, y + all_size.y + pad_y * 2.0f));
+	FColor all_border = m_command_all_squad ? FColor(1.0f, 0.85f, 0.25f, 0.95f) :
+											  FColor(0.45f, 0.5f, 0.48f, 0.7f);
+	FColor all_text = m_command_all_squad ? FColor(1.0f, 0.9f, 0.35f, 1.0f) :
+											FColor(0.75f, 0.78f, 0.75f, 0.9f);
+	canvas.setMaterial({});
+	canvas.addFilledRect(all_rect, FColor(0.05f, 0.06f, 0.07f, 0.82f));
+	canvas.addRect(all_rect, all_border);
+	font.draw(canvas, float2(x + pad_x, y + pad_y), {(IColor)all_text, ColorId::black}, all_label);
+}
+
+void Controller::drawObjectiveHud(Canvas2D &canvas) const {
+	const auto *sp = singlePlayerMode();
+	if(!sp)
+		return;
+
+	string map_name = m_world->mapName();
+	if(!map_name.starts_with("tut"))
+		return;
+
+	string obj_text;
+	if(map_name == "tut1.xml") {
+		if(sp->initialEnemies() > 0)
+			obj_text = stdFormat("Targets: %d/%d remaining | Reach Exit Grid", sp->livingEnemies(),
+								 sp->initialEnemies());
+		else
+			obj_text = "Objective: Reach Exit Grid";
+	} else if(sp->isMissionComplete()) {
+		obj_text = "Mission Complete! Advancing...";
+	} else {
+		obj_text = stdFormat("Enemies: %d/%d remaining", sp->livingEnemies(), sp->initialEnemies());
+	}
+
+	auto &font = res::getFont("liberation_16");
+	float2 text_size = float2(font.evalExtents(obj_text).size());
+	float2 vp_size = float2(canvas.viewport().size());
+	float pad_x = 10.0f, pad_y = 5.0f;
+	float w = text_size.x + pad_x * 2.0f;
+	float h = text_size.y + pad_y * 2.0f;
+	FRect box(float2(vp_size.x - w - 12.0f, 12.0f), float2(vp_size.x - 12.0f, 12.0f + h));
+
+	FColor border = sp->isMissionComplete() ? FColor(0.35f, 1.0f, 0.45f, 0.95f) :
+											  FColor(0.75f, 0.68f, 0.30f, 0.9f);
+	canvas.setMaterial({});
+	canvas.addFilledRect(box, FColor(0.04f, 0.06f, 0.05f, 0.84f));
+	canvas.addRect(box, border);
+	font.draw(canvas, float2(box.x() + pad_x, box.y() + pad_y),
+			  {(IColor)FColor(0.95f, 0.95f, 0.85f, 1.0f), ColorId::black}, obj_text);
+}
+
+void Controller::drawTacticalPauseBadge(Canvas2D &canvas) const {
+	if(!m_tactical_pause)
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	string label = "[TACTICAL PAUSE - Press P to resume]";
+	float2 text_size = float2(font.evalExtents(label).size());
+	float2 vp_size = float2(canvas.viewport().size());
+	float pad_x = 14.0f, pad_y = 6.0f;
+	float w = text_size.x + pad_x * 2.0f;
+	float h = text_size.y + pad_y * 2.0f;
+	float x = (vp_size.x - w) * 0.5f;
+	float y = 12.0f;
+	FRect box(float2(x, y), float2(x + w, y + h));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(box, FColor(0.12f, 0.08f, 0.02f, 0.90f));
+	canvas.addRect(box, FColor(1.0f, 0.78f, 0.2f, 0.95f));
+	font.draw(canvas, float2(x + pad_x, y + pad_y),
+			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black}, label);
+}
+
+void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
+	if(!m_dialogue_open)
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	float2 vp_size = float2(canvas.viewport().size());
+	float pad = 18.0f;
+	float panel_w = clamp(vp_size.x - 100.0f, 340.0f, 680.0f);
+	float inner_w = panel_w - pad * 2.0f;
+
+	string wrapped = wrapText(font, m_dialogue_text, inner_w);
+	float2 title_size = float2(font.evalExtents(m_dialogue_title).size());
+	float2 body_size = float2(font.evalExtents(wrapped).size());
+	string footer = "[Press ENTER / ESC or Click to continue]";
+	float2 footer_size = float2(font.evalExtents(footer).size());
+
+	float panel_h =
+		min(vp_size.y - 80.0f, pad + title_size.y + 12.0f + body_size.y + 18.0f + footer_size.y + pad);
+	float2 top_left((vp_size.x - panel_w) * 0.5f, (vp_size.y - panel_h) * 0.5f);
+	FRect panel(top_left, top_left + float2(panel_w, panel_h));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.38f));
+	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.93f));
+	canvas.addRect(panel, FColor(0.80f, 0.70f, 0.32f, 0.95f));
+
+	float title_y = panel.y() + pad;
+	font.draw(canvas, float2(panel.x() + pad, title_y),
+			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, m_dialogue_title);
+
+	float sep_y = title_y + title_size.y + 6.0f;
+	canvas.setMaterial({});
+	canvas.addSegment(float2(panel.x() + pad, sep_y), float2(panel.ex() - pad, sep_y),
+					  FColor(0.65f, 0.58f, 0.28f, 0.75f));
+
+	font.draw(canvas, float2(panel.x() + pad, sep_y + 8.0f),
+			  {(IColor)FColor(0.92f, 0.94f, 0.90f, 1.0f), ColorId::black}, wrapped);
+
+	float footer_x = panel.ex() - pad - footer_size.x;
+	float footer_y = panel.ey() - pad - footer_size.y;
+	font.draw(canvas, float2(footer_x, footer_y),
+			  {(IColor)FColor(0.55f, 0.85f, 0.55f, 0.95f), ColorId::black}, footer);
 }
 }
