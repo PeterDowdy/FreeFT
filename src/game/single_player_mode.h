@@ -30,6 +30,11 @@ struct SoldierRPG {
 	bool crippled_leg = false, crippled_arm = false, sneaking = false, overwatch = false,
 		 in_vehicle = false;
 	float ap = 10.0f, max_ap = 10.0f;
+	double rad_resist_timer = 0.0;
+	double buffout_timer = 0.0;
+	double mentats_timer = 0.0;
+	int buffout_str_bonus = 0, buffout_end_bonus = 0;
+	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	vector<string> perks;
 
 	// Persistent gear snapshot
@@ -103,6 +108,7 @@ class SinglePlayerMode : public GameMode {
 	bool sabotageNearbyObjective();
 	bool boardNearbyVehicle();
 	bool useRadAway(Actor *actor);
+	bool useChem(Actor *actor, const string &chem_id = "");
 	void syncSquadToCampaignState();
 	string consumeToast();
 	int remainingObjectives() const;
@@ -111,6 +117,7 @@ class SinglePlayerMode : public GameMode {
 	int scriptVar(const string &name, int default_val = 0) const;
 	void setMissionTimer(double seconds);
 	double missionTimer() const { return m_mission_timer; }
+	const vector<string> &scriptObjectives() const { return m_script_objectives; }
 
 	int livingEnemies() const { return m_living_enemies; }
 	int initialEnemies() const { return m_initial_enemies; }
@@ -137,6 +144,7 @@ class SinglePlayerMode : public GameMode {
 	int m_initial_enemies = 0;
 	int m_living_enemies = 0;
 	std::map<string, int> m_script_vars;
+	vector<string> m_script_objectives;
 	double m_mission_timer = -1.0;
 	int m_initial_vips = 0;
 	int m_living_vips = 0;
@@ -154,6 +162,9 @@ class SinglePlayerMode : public GameMode {
 	vector<PendingGrenade> m_grenades;
 	bool m_enemy_turn = false;
 	double m_enemy_turn_timer = 0.0;
+	vector<EntityRef> m_enemy_turn_queue;
+	int m_enemy_turn_idx = 0;
+	double m_enemy_unit_timer = 0.0;
 };
 
 }

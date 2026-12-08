@@ -9,12 +9,15 @@
 #include "io/main_menu_loop.h"
 #include "net/client.h"
 #include "net/server.h"
+#include "res_manager.h"
 #include "sys/gfx_device.h"
 #include "ui/file_dialog.h"
 #include "ui/image_button.h"
 #include "ui/message_box.h"
 
+#include <filesystem>
 #include <fwk/io/file_system.h>
+#include <fwk/sys/input.h>
 #include <fwk/vulkan/vulkan_window.h>
 
 using namespace ui;
@@ -45,6 +48,7 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	m_back_rect = (IRect)FRect(float2(rect.center()) - float2(m_back->size2D()) * 0.5f,
 							   float2(rect.center()) + float2(m_back->size2D()) * 0.5f);
 
+	m_new_campaign = makeButton(m_back_rect.min() + int2(500, 25), "New campaign");
 	m_single_player = makeButton(m_back_rect.min() + int2(500, 70), "Single player");
 	m_multi_player = makeButton(m_back_rect.min() + int2(500, 115), "Multi player");
 	m_create_server = makeButton(m_back_rect.min() + int2(500, 160), "Create server");
@@ -52,6 +56,7 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	m_credits = makeButton(m_back_rect.min() + int2(500, 250), "Credits");
 	m_exit = makeButton(m_back_rect.min() + int2(500, 295), "Exit");
 
+	attach(m_new_campaign);
 	attach(m_single_player);
 	attach(m_multi_player);
 	attach(m_create_server);
@@ -62,7 +67,16 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	startMusic();
 }
 
-MainMenuLoop::~MainMenuLoop() {}
+MainMenuLoop::~MainMenuLoop() { m_intro_video.close(); }
+
+void MainMenuLoop::launchNewCampaign() {
+	m_intro_video.close();
+	stopMusic();
+	m_future_world = std::async(std::launch::async, []() {
+		return PWorld(new World("tut1.xml", World::Mode::single_player));
+	});
+	m_mode = mode_loading;
+}
 
 void MainMenuLoop::stopMusic() {
 	if(m_music) {
@@ -85,7 +99,29 @@ void MainMenuLoop::startMusic() {
 
 bool MainMenuLoop::onEvent(const Event &ev) {
 	if(m_mode == mode_normal && ev.type == Event::button_clicked && ev.source->parent() == this) {
-		if(ev.source == m_single_player.get()) {
+		if(ev.source == m_new_campaign.get()) {
+			stopMusic();
+			string intro_path;
+			std::error_code ec;
+			namespace fs = std::filesystem;
+			for(const fs::path &cand : {
+					fs::path("data/movies/intro.bik"),
+					fs::path("data/movies/Intro.bik"),
+					fs::path("data/movies/INTRO.BIK"),
+					fs::path(ResManager::instance().dataPath()) / "movies/intro.bik",
+					fs::path(ResManager::instance().dataPath()) / "movies/Intro.bik",
+					fs::path(ResManager::instance().dataPath()) / "movies/INTRO.BIK",
+				}) {
+				if(fs::exists(cand, ec) && fs::is_regular_file(cand, ec)) {
+					intro_path = cand.generic_string();
+					break;
+				}
+			}
+			if(!intro_path.empty() && m_intro_video.open(intro_path))
+				m_mode = mode_intro_video;
+			else
+				launchNewCampaign();
+		} else if(ev.source == m_single_player.get()) {
 			m_mode = mode_starting_single;
 			IRect dialog_rect = IRect(-200, -150, 200, 150) + center();
 			m_file_dialog =
@@ -192,6 +228,26 @@ bool MainMenuLoop::onTick(double time_diff) {
 	if(m_mode == mode_transitioning && !isTransitioning())
 		m_mode = mode_normal;
 
+	if(m_mode == mode_intro_video) {
+		bool skip = false;
+		for(const auto &ev : m_gfx_device.window_ref->inputEvents()) {
+			if(ev.keyDown(InputKey::esc) || ev.keyDown(InputKey::space) ||
+			   ev.keyDown(InputKey::enter) || ev.keyDown(InputKey::kp_enter) ||
+			   ev.mouseButtonDown(InputButton::left)) {
+				skip = true;
+				break;
+			}
+		}
+		if(skip)
+			m_intro_video.close();
+		else
+			m_intro_video.update(time_diff);
+
+		if(!m_intro_video.isPlaying())
+			launchNewCampaign();
+		return true;
+	}
+
 	if(m_sub_loop && m_mode == mode_normal) {
 		if(!m_sub_loop->tick(time_diff)) {
 			m_sub_loop.reset(nullptr);
@@ -296,6 +352,27 @@ bool MainMenuLoop::onTick(double time_diff) {
 }
 
 void MainMenuLoop::onDraw(Canvas2D &canvas) {
+	if(m_mode == mode_intro_video && m_intro_video.isPlaying()) {
+		float2 vp_size = float2(canvas.viewport().size());
+		canvas.setMaterial({});
+		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+
+		float avail_w = max(160.0f, vp_size.x - 48.0f);
+		float avail_h = max(120.0f, vp_size.y - 72.0f);
+		float aspect = 4.0f / 3.0f;
+		float draw_w = avail_w;
+		float draw_h = draw_w / aspect;
+		if(draw_h > avail_h) {
+			draw_h = avail_h;
+			draw_w = draw_h * aspect;
+		}
+		float2 tl((vp_size.x - draw_w) * 0.5f, (vp_size.y - draw_h) * 0.5f - 8.0f);
+		FRect dest_rect(tl, tl + float2(draw_w, draw_h));
+		m_intro_video.draw(canvas, dest_rect);
+		canvas.setMaterial({});
+		return;
+	}
+
 	if(m_sub_loop && m_mode != mode_transitioning) {
 		m_sub_loop->draw(canvas);
 		return;

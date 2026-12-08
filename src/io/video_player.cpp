@@ -3,6 +3,7 @@
 
 #include "io/video_player.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fwk/gfx/font.h>
@@ -66,6 +67,29 @@ bool VideoPlayer::open(const string &bik_path, int target_w, int target_h) {
 	if(!std::filesystem::exists(bik_path, ec) || std::filesystem::is_directory(bik_path, ec))
 		return false;
 
+	// Extract optional Bink audio track to a temporary MP3 before starting video
+	{
+		const string tmp_audio = "/tmp/freeft_vid_audio.mp3";
+#ifdef _WIN32
+		string audio_cmd = format(
+			"ffmpeg -y -v error -i \"%\" -vn -ac 2 -ar 44100 -f mp3 \"%\" 2>NUL",
+			bik_path, tmp_audio);
+#else
+		string audio_cmd = format(
+			"ffmpeg -y -v error -i \"%\" -vn -ac 2 -ar 44100 -f mp3 \"%\" 2>/dev/null",
+			bik_path, tmp_audio);
+#endif
+		if(std::system(audio_cmd.c_str()) == 0) {
+			std::error_code aec;
+			auto fsize = std::filesystem::file_size(tmp_audio, aec);
+			if(!aec && fsize > 1024) {
+				m_audio_tmp_path = tmp_audio;
+			} else {
+				std::filesystem::remove(tmp_audio, aec);
+			}
+		}
+	}
+
 #ifdef _WIN32
 	string cmd = format("ffmpeg -v error -i \"%\" -f rawvideo -pix_fmt rgba -vf scale=%:% -r 15 - 2>NUL",
 						bik_path, target_w, target_h);
@@ -92,11 +116,23 @@ bool VideoPlayer::open(const string &bik_path, int target_w, int target_h) {
 		return false;
 	}
 
+	if(!m_audio_tmp_path.empty())
+		m_audio = audio::playMusic(m_audio_tmp_path, 1.0f);
+
 	m_playing = true;
 	return true;
 }
 
 void VideoPlayer::close() {
+	if(m_audio) {
+		m_audio->stop(0.1f);
+		m_audio.reset();
+	}
+	if(!m_audio_tmp_path.empty()) {
+		std::error_code ec;
+		std::filesystem::remove(m_audio_tmp_path, ec);
+		m_audio_tmp_path.clear();
+	}
 	if(m_pipe) {
 #ifdef _WIN32
 		_pclose(m_pipe);

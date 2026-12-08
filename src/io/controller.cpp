@@ -715,6 +715,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	m_hud = std::make_shared<hud::Hud>(world, resolution);
 	m_target_info = make_shared<hud::HudTargetInfo>(FRect(target_info_size));
 	m_target_info->setVisible(false, false);
+	m_world_map_tex = res::getGuiTexture("back/WorldMap");
 
 	m_game_mode = m_world->gameMode();
 	ASSERT(m_game_mode);
@@ -3657,9 +3658,14 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				  fr_label);
 	}
 
-	// Dark green Pip-Boy grid background
+	// Dark green Pip-Boy grid background + retail WorldMap artwork
 	canvas.setMaterial({});
 	canvas.addFilledRect(map_rect, FColor(0.02f, 0.09f, 0.04f, 0.95f));
+	if(m_world_map_tex) {
+		canvas.setMaterial(m_world_map_tex);
+		canvas.addFilledRect(map_rect, FColor(0.85f, 0.92f, 0.85f, 0.95f));
+		canvas.setMaterial({});
+	}
 	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
 
 	FColor grid_col(0.10f, 0.32f, 0.14f, 0.45f);

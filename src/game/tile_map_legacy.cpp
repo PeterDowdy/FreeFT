@@ -800,6 +800,170 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				TriggerSpec{float3(ex, ey, ez), float3(bx, by, bz), "exit_zone", "BunkerExit", ""});
 		}
 
+		// Scan binary <TriggerManager>\0 section for mission timers and named objective keys
+		int tm_pos = findTag("<TriggerManager>\0", 17, 0);
+		if(tm_pos != -1) {
+			auto readI16 = [&](int off) -> i16 {
+				i16 v = 0;
+				memcpy(&v, bytes.data() + off, 2);
+				return v;
+			};
+
+			vector<string> objective_keys;
+			vector<std::pair<string, int>> timer_durations;
+			vector<string> shown_timers;
+
+			int tm_start = tm_pos + 17;
+			int pos = tm_start;
+			int end = (int)bytes.size();
+			while(pos <= end - 12) {
+				if(memcmp(bytes.data() + pos, "<esh>\0", 6) != 0 || bytes[pos + 6] != '1' ||
+				   bytes[pos + 7] != '\0') {
+					pos++;
+					continue;
+				}
+
+				int action_kind = 0; // 1 = Add Objective, 2 = Set Timer, 3 = Show Timer
+				if(pos >= tm_start + 17 && readI32(pos - 17) == 13 &&
+				   memcmp(bytes.data() + pos - 13, "Add Objective", 13) == 0)
+					action_kind = 1;
+				else if(pos >= tm_start + 13 && readI32(pos - 13) == 9 &&
+						memcmp(bytes.data() + pos - 9, "Set Timer", 9) == 0)
+					action_kind = 2;
+				else if(pos >= tm_start + 14 && readI32(pos - 14) == 10 &&
+						memcmp(bytes.data() + pos - 10, "Show Timer", 10) == 0)
+					action_kind = 3;
+
+				if(action_kind == 0) {
+					pos += 8;
+					continue;
+				}
+
+				i32 nfields = readI32(pos + 8);
+				if(nfields <= 0 || nfields > 128) {
+					pos += 8;
+					continue;
+				}
+
+				int cur = pos + 12;
+				bool parsed_ok = true;
+				string obj_key;
+				string timer_name;
+				int timer_secs = -1;
+				bool descending = true;
+				bool show_flag = false;
+
+				for(int f = 0; f < nfields; f++) {
+					if(cur + 4 > end) {
+						parsed_ok = false;
+						break;
+					}
+					i32 name_len = readI32(cur);
+					cur += 4;
+					if(name_len < 0 || name_len > 256 || cur + name_len + 8 > end) {
+						parsed_ok = false;
+						break;
+					}
+					string fname(bytes.data() + cur, name_len);
+					cur += name_len;
+					i32 vtype = readI32(cur);
+					cur += 4;
+					i32 vsize = readI32(cur);
+					cur += 4;
+					if(vsize < 0 || cur + vsize > end) {
+						parsed_ok = false;
+						break;
+					}
+
+					if((vtype == 4 || vtype == 8 || vtype == 9) && vsize >= 4) {
+						i32 slen = readI32(cur);
+						if(slen >= 0 && 4 + slen <= vsize) {
+							string sval(bytes.data() + cur + 4, slen);
+							while(!sval.empty() && sval.back() == '\0')
+								sval.pop_back();
+							if(action_kind == 1 && fname == "Add Objective")
+								obj_key = std::move(sval);
+							else if(action_kind == 2 && fname == "to Timer")
+								timer_name = std::move(sval);
+							else if(action_kind == 3 && fname == "Timer")
+								timer_name = std::move(sval);
+						}
+					} else if(action_kind == 2 && vtype == 22 && vsize == 5) {
+						i16 min_val = readI16(cur + 1);
+						i16 max_val = readI16(cur + 3);
+						if(min_val > 0 || max_val > 0)
+							timer_secs = std::max((int)min_val, (int)max_val);
+					} else if(vtype == 1 && vsize >= 1) {
+						if(action_kind == 2 && (fname == "Decending" || fname == "Descending"))
+							descending = (bytes[cur] != 0);
+						else if(action_kind == 3 && fname == "Show")
+							show_flag = (bytes[cur] != 0);
+					}
+
+					cur += vsize;
+				}
+
+				if(!parsed_ok) {
+					pos += 8;
+					continue;
+				}
+				pos = cur;
+
+				if(action_kind == 1 && !obj_key.empty() && objective_keys.size() < 3) {
+					bool printable = true;
+					for(unsigned char ch : obj_key) {
+						if(ch < 32 || ch >= 127) {
+							printable = false;
+							break;
+						}
+					}
+					if(printable &&
+					   std::find(objective_keys.begin(), objective_keys.end(), obj_key) ==
+						   objective_keys.end())
+						objective_keys.push_back(std::move(obj_key));
+				} else if(action_kind == 2 && descending && timer_secs > 0) {
+					bool updated = false;
+					for(auto &td : timer_durations) {
+						if(td.first == timer_name) {
+							td.second = std::max(td.second, timer_secs);
+							updated = true;
+							break;
+						}
+					}
+					if(!updated)
+						timer_durations.push_back({std::move(timer_name), timer_secs});
+				} else if(action_kind == 3 && show_flag && !timer_name.empty()) {
+					if(std::find(shown_timers.begin(), shown_timers.end(), timer_name) ==
+					   shown_timers.end())
+						shown_timers.push_back(std::move(timer_name));
+				}
+			}
+
+			int mission_timer_secs = 0;
+			for(const auto &td : timer_durations) {
+				if(std::find(shown_timers.begin(), shown_timers.end(), td.first) !=
+				   shown_timers.end())
+					mission_timer_secs = std::max(mission_timer_secs, td.second);
+			}
+			if(mission_timer_secs == 0) {
+				for(const auto &td : timer_durations) {
+					if(td.second >= 30)
+						mission_timer_secs = std::max(mission_timer_secs, td.second);
+				}
+			}
+			if(mission_timer_secs > 0) {
+				int clamped = std::clamp(mission_timer_secs, 120, 900);
+				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
+											   "speech_zone",
+											   "MISSION_TIMER:" + std::to_string(clamped), ""});
+			}
+
+			for(const auto &key : objective_keys) {
+				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
+											   "speech_zone", "OBJECTIVE_TEXT:" + key, ""});
+			}
+		}
+
 		int entity_count = (int)(doors.size() + containers.size() + turrets.size() + actors.size() +
 								 triggers.size());
 		if(entity_count > 0) {

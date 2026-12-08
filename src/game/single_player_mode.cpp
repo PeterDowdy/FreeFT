@@ -735,6 +735,23 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	m_living_enemies = m_initial_enemies;
 	m_living_vips = m_initial_vips;
 	m_initial_objectives = remainingObjectives();
+
+	// Consume parsed <TriggerManager> metadata from speech_zone triggers
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(!trigger || trigger->classId() != TriggerClassId::speech_zone)
+			continue;
+		const string &tag = trigger->tag();
+		if(tag.starts_with("MISSION_TIMER:")) {
+			int secs = std::atoi(tag.c_str() + 14);
+			if(secs > 0)
+				setMissionTimer(double(secs));
+		} else if(tag.starts_with("OBJECTIVE_TEXT:")) {
+			string text = tag.substr(15);
+			if(!text.empty())
+				m_script_objectives.push_back(std::move(text));
+		}
+	}
 }
 
 SinglePlayerMode::~SinglePlayerMode() {
@@ -881,22 +898,68 @@ bool SinglePlayerMode::spendAP(float cost) {
 }
 
 void SinglePlayerMode::endTurn() {
-	if(campaignState().combat_mode == CombatMode::turn_based) {
-		if(!m_enemy_turn) {
-			m_enemy_turn = true;
-			m_enemy_turn_timer = 1.6;
-			pushToast("Enemy Turn...");
+	auto refillSquadAP = [&]() {
+		auto client_it = m_clients.find(0);
+		if(client_it != m_clients.end()) {
+			for(const auto &pc_entry : client_it->second.pcs) {
+				SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+				rpg.ap = rpg.max_ap;
+			}
 		}
+	};
+
+	if(campaignState().combat_mode == CombatMode::turn_based) {
+		if(m_enemy_turn)
+			return;
+
+		vector<float3> pc_positions;
+		auto client_it = m_clients.find(0);
+		if(client_it != m_clients.end()) {
+			for(const auto &pc_entry : client_it->second.pcs) {
+				const Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+				if(pc_actor && !pc_actor->isDead())
+					pc_positions.push_back(pc_actor->pos());
+			}
+		}
+
+		vector<Pair<float, EntityRef>> candidates;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			const Actor *actor = m_world.refEntity<Actor>(n);
+			if(!actor || actor->factionId() <= 0 || actor->isDead())
+				continue;
+			float min_dist = 1e9f;
+			for(const float3 &pc_pos : pc_positions)
+				min_dist = min(min_dist, distance(actor->pos(), pc_pos));
+			if(min_dist <= 95.0f)
+				candidates.emplace_back(min_dist, actor->ref());
+		}
+
+		std::sort(candidates.begin(), candidates.end(),
+				  [](const Pair<float, EntityRef> &a, const Pair<float, EntityRef> &b) {
+					  return a.first < b.first;
+				  });
+		if(candidates.size() > 8)
+			candidates.resize(8);
+
+		m_enemy_turn_queue.clear();
+		for(const auto &cand : candidates)
+			m_enemy_turn_queue.push_back(cand.second);
+
+		if(m_enemy_turn_queue.empty()) {
+			refillSquadAP();
+			pushToast("No nearby enemies - AP Refilled!");
+			return;
+		}
+
+		m_enemy_turn_idx = 0;
+		m_enemy_unit_timer = 0.45;
+		m_enemy_turn = true;
+		m_enemy_turn_timer = double(m_enemy_turn_queue.size()) * 0.45;
+		pushToast("Enemy Turn (1/" + std::to_string(m_enemy_turn_queue.size()) + ")...");
 		return;
 	}
 
-	auto client_it = m_clients.find(0);
-	if(client_it != m_clients.end()) {
-		for(const auto &pc_entry : client_it->second.pcs) {
-			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-			rpg.ap = rpg.max_ap;
-		}
-	}
+	refillSquadAP();
 }
 
 void SinglePlayerMode::setCombatMode(CombatMode mode) {
@@ -904,6 +967,9 @@ void SinglePlayerMode::setCombatMode(CombatMode mode) {
 	if(mode != CombatMode::turn_based) {
 		m_enemy_turn = false;
 		m_enemy_turn_timer = 0.0;
+		m_enemy_turn_queue.clear();
+		m_enemy_turn_idx = 0;
+		m_enemy_unit_timer = 0.0;
 	}
 	if(mode != CombatMode::real_time) {
 		auto client_it = m_clients.find(0);
@@ -1316,22 +1382,121 @@ bool SinglePlayerMode::useRadAway(Actor *actor) {
 		return false;
 
 	SoldierRPG &rpg = soldierRPG(soldier_name);
-	if(rpg.radiation <= 0)
-		return false;
-
-	ProtoIndex pidx = findProto("rad_away", ProtoId::other);
-	if(!pidx.isValid())
-		return false;
-
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
-	int entry_id = inv.find(Item(pidx));
-	if(entry_id == -1)
+
+	if(rpg.radiation > 0) {
+		ProtoIndex pidx = findProto("rad_away", ProtoId::other);
+		if(pidx.isValid()) {
+			int entry_id = inv.find(Item(pidx));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				rpg.radiation = max(0, rpg.radiation - 50);
+				pushToast("Used RadAway (-50 RAD)");
+				return true;
+			}
+		}
+	}
+
+	ProtoIndex radx_pidx = findProto("rad_x", ProtoId::other);
+	if(radx_pidx.isValid() && (rpg.radiation > 0 || rpg.rad_resist_timer <= 0.0)) {
+		int entry_id = inv.find(Item(radx_pidx));
+		if(entry_id != -1) {
+			inv.remove(entry_id, 1);
+			rpg.radiation = max(0, rpg.radiation - 25);
+			rpg.rad_resist_timer = 60.0;
+			pushToast("Used Rad-X (-25 RAD, +Rad Resistance)");
+			return true;
+		}
+	}
+
+	return false;
+}
+
+bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
+	if(!actor || actor->isDead())
 		return false;
 
-	inv.remove(entry_id, 1);
-	rpg.radiation = max(0, rpg.radiation - 50);
-	pushToast("Used RadAway (-50 RAD)");
-	return true;
+	string soldier_name;
+	PCIndex pc_idx = findPC(actor->ref());
+	if(PlayableCharacter *p = pc(pc_idx))
+		soldier_name = p->character().name();
+	else if(m_pc)
+		soldier_name = m_pc->character().name();
+	if(soldier_name.empty())
+		return false;
+
+	SoldierRPG &rpg = soldierRPG(soldier_name);
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+
+	auto tryBuffout = [&]() -> bool {
+		ProtoIndex pidx = findProto("buffout", ProtoId::other);
+		if(!pidx.isValid())
+			return false;
+		int entry_id = inv.find(Item(pidx));
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		if(rpg.buffout_timer <= 0.0) {
+			rpg.buffout_str_bonus = min(2, max(0, 10 - rpg.str));
+			rpg.buffout_end_bonus = min(2, max(0, 10 - rpg.end));
+			rpg.str += rpg.buffout_str_bonus;
+			rpg.end += rpg.buffout_end_bonus;
+		}
+		rpg.buffout_timer = 60.0;
+		int max_hp = int(actor->proto().actor->hit_points) + (rpg.level - 1) * 10;
+		int heal = min(15, max(0, max_hp - actor->hitPoints()));
+		if(heal > 0)
+			adjustActorHP(actor, heal);
+		pushToast("Used Buffout (+2 STR, +2 END, +15 HP)");
+		return true;
+	};
+
+	auto tryMentats = [&]() -> bool {
+		ProtoIndex pidx = findProto("mentats", ProtoId::other);
+		if(!pidx.isValid())
+			return false;
+		int entry_id = inv.find(Item(pidx));
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		if(rpg.mentats_timer <= 0.0) {
+			rpg.mentats_per_bonus = min(2, max(0, 10 - rpg.per));
+			rpg.mentats_int_bonus = min(2, max(0, 10 - rpg.intel));
+			rpg.mentats_cha_bonus = min(2, max(0, 10 - rpg.cha));
+			rpg.per += rpg.mentats_per_bonus;
+			rpg.intel += rpg.mentats_int_bonus;
+			rpg.cha += rpg.mentats_cha_bonus;
+		}
+		rpg.mentats_timer = 60.0;
+		pushToast("Used Mentats (+2 PER, +2 INT, +2 CHA)");
+		return true;
+	};
+
+	if(chem_id == "doctors_bag") {
+		ProtoIndex pidx = findProto("doctors_bag", ProtoId::other);
+		if(!pidx.isValid())
+			return false;
+		int entry_id = inv.find(Item(pidx));
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		rpg.crippled_leg = false;
+		rpg.crippled_arm = false;
+		int max_hp = int(actor->proto().actor->hit_points) + (rpg.level - 1) * 10;
+		int heal = min(35, max(0, max_hp - actor->hitPoints()));
+		if(heal > 0)
+			adjustActorHP(actor, heal);
+		pushToast("Used Doctor's Bag (cured limbs, +" + std::to_string(heal) + " HP)");
+		return true;
+	}
+	if(chem_id == "rad_away" || chem_id == "rad_x")
+		return useRadAway(actor);
+	if(chem_id == "buffout")
+		return tryBuffout();
+	if(chem_id == "mentats")
+		return tryMentats();
+
+	return tryBuffout() || tryMentats();
 }
 
 void SinglePlayerMode::syncSquadToCampaignState() {
@@ -1468,13 +1633,39 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	if(!actor || actor->isDead())
 		return false;
 
-	int level_bonus = 0;
+	SoldierRPG *rpg = nullptr;
 	PCIndex pc_idx = findPC(actor->ref());
 	if(PlayableCharacter *p = pc(pc_idx))
-		level_bonus = (soldierRPG(p->character().name()).level - 1) * 10;
+		rpg = &soldierRPG(p->character().name());
+	else
+		rpg = activeSoldierRPG();
 
+	int level_bonus = rpg ? (rpg->level - 1) * 10 : 0;
 	int max_hp = int(actor->proto().actor->hit_points) + level_bonus;
-	int missing = max_hp - actor->hitPoints();
+	int missing = max(0, max_hp - actor->hitPoints());
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+
+	if(rpg && (rpg->crippled_leg || rpg->crippled_arm)) {
+		ProtoIndex doc_pidx = findProto("doctors_bag", ProtoId::other);
+		if(doc_pidx.isValid()) {
+			int entry_id = inv.find(Item(doc_pidx));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				rpg->crippled_leg = false;
+				rpg->crippled_arm = false;
+				int heal_amount = min(missing, 35);
+				if(heal_amount > 0)
+					adjustActorHP(actor, heal_amount);
+				if(out_healed)
+					*out_healed = heal_amount;
+				if(out_item_name)
+					*out_item_name = "Doctor's Bag";
+				pushToast("Used Doctor's Bag (cured limbs, +" + std::to_string(heal_amount) + " HP)");
+				return true;
+			}
+		}
+	}
+
 	if(missing <= 0)
 		return false;
 
@@ -1489,7 +1680,6 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 		{"first_aid_kit", "First Aid Kit", 30},
 	};
 
-	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	for(const auto &med : s_med_items) {
 		ProtoIndex pidx = findProto(med.proto_id, ProtoId::other);
 		if(!pidx.isValid())
@@ -1541,10 +1731,12 @@ PlayableCharacter *SinglePlayerMode::pcAt(int index) { return pc(PCIndex(0, inde
 const PlayableCharacter *SinglePlayerMode::pcAt(int index) const { return pc(PCIndex(0, index)); }
 
 void SinglePlayerMode::tick(double time_diff) {
-	auto freezeHostiles = [&]() {
+	auto freezeHostiles = [&](EntityRef except_ref = EntityRef()) {
 		for(int n = 0; n < m_world.entityCount(); n++) {
 			Actor *actor = m_world.refEntity<Actor>(n);
 			if(!actor || actor->factionId() <= 0 || actor->isDead())
+				continue;
+			if(except_ref && actor->ref() == except_ref)
 				continue;
 			auto ord = actor->currentOrder();
 			if(ord == OrderTypeId::move || ord == OrderTypeId::attack || ord == OrderTypeId::track)
@@ -1552,8 +1744,15 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 	};
 
-	if(combatMode() == CombatMode::turn_based && !m_enemy_turn)
-		freezeHostiles();
+	if(combatMode() == CombatMode::turn_based) {
+		if(!m_enemy_turn) {
+			freezeHostiles();
+		} else if(m_enemy_turn_idx >= 0 && m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
+			freezeHostiles(m_enemy_turn_queue[m_enemy_turn_idx]);
+		} else {
+			freezeHostiles();
+		}
+	}
 
 	GameMode::tick(time_diff);
 
@@ -1561,19 +1760,50 @@ void SinglePlayerMode::tick(double time_diff) {
 		if(!m_enemy_turn) {
 			freezeHostiles();
 		} else {
-			m_enemy_turn_timer -= time_diff;
-			if(m_enemy_turn_timer <= 0.0) {
-				m_enemy_turn = false;
-				m_enemy_turn_timer = 0.0;
-				auto client_it = m_clients.find(0);
-				if(client_it != m_clients.end()) {
-					for(const auto &pc_entry : client_it->second.pcs) {
-						SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-						rpg.ap = rpg.max_ap;
-					}
+			EntityRef active_enemy =
+				(m_enemy_turn_idx >= 0 && m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) ?
+					m_enemy_turn_queue[m_enemy_turn_idx] :
+					EntityRef();
+			freezeHostiles(active_enemy);
+
+			m_enemy_unit_timer -= time_diff;
+			m_enemy_turn_timer = max(0.0, m_enemy_turn_timer - time_diff);
+
+			const Actor *cur_actor =
+				active_enemy ? m_world.refEntity<Actor>(active_enemy) : nullptr;
+			bool cur_dead = !cur_actor || cur_actor->isDead();
+			if(m_enemy_unit_timer <= 0.0 || cur_dead) {
+				m_enemy_turn_idx++;
+				while(m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
+					const Actor *next_actor =
+						m_world.refEntity<Actor>(m_enemy_turn_queue[m_enemy_turn_idx]);
+					if(next_actor && !next_actor->isDead())
+						break;
+					m_enemy_turn_idx++;
 				}
-				freezeHostiles();
-				pushToast("Player Turn - AP Refilled!");
+
+				if(m_enemy_turn_idx >= (int)m_enemy_turn_queue.size()) {
+					m_enemy_turn = false;
+					m_enemy_turn_timer = 0.0;
+					m_enemy_unit_timer = 0.0;
+					m_enemy_turn_queue.clear();
+					m_enemy_turn_idx = 0;
+					auto client_it = m_clients.find(0);
+					if(client_it != m_clients.end()) {
+						for(const auto &pc_entry : client_it->second.pcs) {
+							SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+							rpg.ap = rpg.max_ap;
+						}
+					}
+					freezeHostiles();
+					pushToast("Player Turn - AP Refilled!");
+				} else {
+					m_enemy_unit_timer = 0.45;
+					m_enemy_turn_timer =
+						double((int)m_enemy_turn_queue.size() - m_enemy_turn_idx) * 0.45;
+					pushToast("Enemy Turn (" + std::to_string(m_enemy_turn_idx + 1) + "/" +
+							  std::to_string(m_enemy_turn_queue.size()) + ")...");
+				}
 			}
 		}
 	}
@@ -1676,6 +1906,34 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 
+			// Tick temporary chem timers
+			if(rpg.rad_resist_timer > 0.0)
+				rpg.rad_resist_timer = max(0.0, rpg.rad_resist_timer - time_diff);
+			if(rpg.buffout_timer > 0.0) {
+				rpg.buffout_timer -= time_diff;
+				if(rpg.buffout_timer <= 0.0) {
+					rpg.buffout_timer = 0.0;
+					rpg.str = max(1, rpg.str - rpg.buffout_str_bonus);
+					rpg.end = max(1, rpg.end - rpg.buffout_end_bonus);
+					rpg.buffout_str_bonus = 0;
+					rpg.buffout_end_bonus = 0;
+					pushToast(pc_entry.character().name() + ": Buffout wore off");
+				}
+			}
+			if(rpg.mentats_timer > 0.0) {
+				rpg.mentats_timer -= time_diff;
+				if(rpg.mentats_timer <= 0.0) {
+					rpg.mentats_timer = 0.0;
+					rpg.per = max(1, rpg.per - rpg.mentats_per_bonus);
+					rpg.intel = max(1, rpg.intel - rpg.mentats_int_bonus);
+					rpg.cha = max(1, rpg.cha - rpg.mentats_cha_bonus);
+					rpg.mentats_per_bonus = 0;
+					rpg.mentats_int_bonus = 0;
+					rpg.mentats_cha_bonus = 0;
+					pushToast(pc_entry.character().name() + ": Mentats wore off");
+				}
+			}
+
 			// Regenerate AP in CTB mode
 			if(campaignState().combat_mode == CombatMode::ctb)
 				rpg.ap = min(rpg.max_ap, rpg.ap + float(time_diff) * (1.2f + float(rpg.agi) * 0.15f));
@@ -1753,10 +2011,12 @@ void SinglePlayerMode::tick(double time_diff) {
 						}
 					}
 				} else if(trigger->classId() == TriggerClassId::speech_zone) {
-					if(!trigger->tag().empty() && trigger->tag() != m_last_speech_zone &&
+					const string &stag = trigger->tag();
+					if(!stag.empty() && !stag.starts_with("MISSION_TIMER:") &&
+					   !stag.starts_with("OBJECTIVE_TEXT:") && stag != m_last_speech_zone &&
 					   overlaps(actor_box, trigger->boundingBox())) {
-						m_last_speech_zone = trigger->tag();
-						m_pending_speech_tag = trigger->tag();
+						m_last_speech_zone = stag;
+						m_pending_speech_tag = stag;
 					}
 				} else if(trigger->classId() == TriggerClassId::trap_zone && trigger->isActive()) {
 					if(!rpg.sneaking && overlaps(actor_box, trigger->boundingBox())) {
@@ -1778,7 +2038,8 @@ void SinglePlayerMode::tick(double time_diff) {
 						if(m_rad_accum >= 0.5) {
 							int ticks = int(m_rad_accum / 0.5);
 							m_rad_accum -= double(ticks) * 0.5;
-							rpg.radiation = min(1000, rpg.radiation + ticks);
+							if(rpg.rad_resist_timer <= 0.0)
+								rpg.radiation = min(1000, rpg.radiation + ticks);
 						}
 					}
 				} else if(trigger->classId() == TriggerClassId::force_barrier &&

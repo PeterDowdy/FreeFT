@@ -189,6 +189,7 @@ class Controller {
 	int m_aim_zone = 0; // 0=torso, 1=head, 2=eyes, 3=arms, 4=legs
 	audio::PPlayback m_voiceover;
 	VideoPlayer m_video_player;
+	PVImageView m_world_map_tex;
 
 	// Character creation modal state (F4)
 	string m_cc_name = "Rex";

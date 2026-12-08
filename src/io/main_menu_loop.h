@@ -5,6 +5,7 @@
 
 #include "hud/layer.h"
 #include "io/loop.h"
+#include "io/video_player.h"
 #include "ui/loading_bar.h"
 #include "ui/window.h"
 #include <future>
@@ -24,8 +25,10 @@ class MainMenuLoop : public ui::Window, public Loop {
 	bool onEvent(const ui::Event &ev) override;
 	void onDraw(Canvas2D &) override;
 	void onTransitionFinished() override;
+	void launchNewCampaign();
 
 	GfxDevice &m_gfx_device;
+	ui::PImageButton m_new_campaign;
 	ui::PImageButton m_single_player;
 	ui::PImageButton m_multi_player;
 	ui::PImageButton m_create_server;
@@ -44,6 +47,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	enum Mode {
 		mode_normal,
 		mode_transitioning,
+		mode_intro_video,
 		mode_starting_single,
 		mode_starting_multi,
 		mode_starting_server,
@@ -54,6 +58,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 		m_next_mode;
 
 	audio::PPlayback m_music;
+	VideoPlayer m_intro_video;
 
 	PVImageView m_back;
 	IRect m_back_rect;

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "audio/device.h"
 #include "base.h"
 #include <cstdio>
 #include <fwk/gfx/canvas_2d.h>
@@ -29,6 +30,8 @@ class VideoPlayer {
 
 	FILE *m_pipe = nullptr;
 	PVImageView m_tex_view;
+	audio::PPlayback m_audio;
+	string m_audio_tmp_path;
 	PodVector<u8> m_frame_buf;
 	string m_path;
 	int m_width = 0;
