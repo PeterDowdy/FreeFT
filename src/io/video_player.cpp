@@ -140,7 +140,7 @@ bool VideoPlayer::open(const string &bik_path, int target_w, int target_h) {
 
 void VideoPlayer::close() {
 	if(m_audio) {
-		m_audio->stop(0.1f);
+		m_audio->stop(0.0f);
 		m_audio.reset();
 	}
 	if(!m_audio_tmp_path.empty()) {

@@ -461,6 +461,7 @@ void DeathMatchServer::resetMatch() {
 	m_match_elapsed = 0.0;
 	m_match_over = false;
 	m_skirmish_round_awarded = false;
+	m_skirmish_round_reset_pending = false;
 	m_rematch_timer = 0.0;
 	m_active_turn_client = -1;
 	m_turn_timer = turn_duration;
@@ -540,6 +541,60 @@ void DeathMatchServer::resetMatch() {
 	const string line = "New match started!";
 	pushChatLine(m_chat_log, line);
 	broadcastChatLine(line);
+}
+
+void DeathMatchServer::resetSkirmishRound() {
+	m_vehicle_drivers.clear();
+	m_vehicle_driver_last_hp.clear();
+	m_vehicle_ram_cooldowns.clear();
+	m_vehicle_reboard_cooldowns.clear();
+	m_vehicle_sync_timers.clear();
+	m_vehicle_last_pos.clear();
+
+	for(auto &it : m_client_infos) {
+		it.second.is_respawning = false;
+		it.second.next_respawn_time = respawn_delay;
+		it.second.in_vehicle = false;
+		it.second.vehicle_type.clear();
+		it.second.vehicle_angle = 0.0f;
+		it.second.vehicle_hp = 250;
+		it.second.vehicle_seat = 0;
+		it.second.vehicle_id = 0;
+		it.second.vehicle_cannon_cooldown = 0.0f;
+	}
+
+	for(auto &cit : m_clients) {
+		int client_id = cit.first;
+		if(m_client_infos[client_id].is_spectator)
+			continue;
+		int team_faction = clientTeamFaction(client_id);
+		auto &pcs = cit.second.pcs;
+		bool all_spawned = true;
+		bool any_spawned = false;
+		for(int i = 0; i < (int)pcs.size(); i++) {
+			EntityRef spawn_zone = findSpawnZone(team_faction);
+			if(!spawn_zone)
+				spawn_zone = findSpawnZone(0);
+			const ActorInventory &inv = pcs[i].characterClass().inventory(true);
+			if(respawnPC(PCIndex(client_id, i), spawn_zone, inv)) {
+				if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
+					spawned->setFactionId(team_faction);
+				any_spawned = true;
+			} else {
+				all_spawned = false;
+			}
+		}
+		if(any_spawned)
+			replicateClient(client_id);
+		if(!all_spawned && !pcs.empty()) {
+			auto &info = m_client_infos[client_id];
+			info.is_respawning = true;
+			info.next_respawn_time = 0.25;
+		}
+	}
+
+	for(auto &it : m_client_infos)
+		replicateClientInfo(it.first, -1);
 }
 
 void DeathMatchServer::replicateMatchState(int target_id) {
@@ -705,9 +760,10 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 			pushChatLine(m_chat_log, "Team chat is only available in team modes.");
 			return;
 		}
+		int host_team = hostTeamFaction();
 		string line = format("[TEAM][Server]: %", payload);
 		pushChatLine(m_chat_log, line);
-		sendTeamChatLine(0, line);
+		sendTeamChatLine(host_team, line);
 	} else {
 		string line = format("[Server]: %", trimmed);
 		pushChatLine(m_chat_log, line);
@@ -727,6 +783,16 @@ int DeathMatchServer::clientTeamFaction(int client_id) const {
 	if(it != m_team_overrides.end())
 		return it->second;
 	return client_id & 1;
+}
+
+int DeathMatchServer::hostTeamFaction() const {
+	if(!isTeamMode())
+		return 0;
+	if(m_clients.find(0) != m_clients.end())
+		return clientTeamFaction(0);
+	if(!m_clients.empty())
+		return clientTeamFaction(m_clients.begin()->first);
+	return 0;
 }
 
 int DeathMatchServer::findOpenSeat(int vehicle_id) const {
@@ -797,8 +863,6 @@ bool DeathMatchServer::dismountClientVehicle(int client_id) {
 }
 
 void DeathMatchServer::tick(double time_diff) {
-	GameModeServer::tick(time_diff);
-
 	bool match_state_dirty = false;
 	if(!m_match_over) {
 		m_match_elapsed += time_diff;
@@ -824,8 +888,17 @@ void DeathMatchServer::tick(double time_diff) {
 		}
 	}
 
+	GameModeServer::tick(time_diff);
+
 	bool is_objective_mode = (m_mode_name == "assault");
 	bool is_scavenger_mode = (m_mode_name == "scavenger");
+	bool skirmish_mid_round = false;
+	if(m_mode_name == "skirmish") {
+		int total_pcs[2], alive_pcs[2];
+		countTeamActors(total_pcs, alive_pcs);
+		if(alive_pcs[0] > 0 && alive_pcs[1] > 0)
+			skirmish_mid_round = true;
+	}
 
 	for(auto &it : m_clients) {
 		int client_id = it.first;
@@ -871,54 +944,61 @@ void DeathMatchServer::tick(double time_diff) {
 		bool needs_respawn = any_needs_respawn && !pcs.empty();
 		bool notify_client = false;
 
-		if(!needs_respawn) {
+		if(skirmish_mid_round) {
 			if(info.is_respawning) {
 				info.is_respawning = false;
 				notify_client = true;
 			}
-		} else if(!info.is_respawning) {
-			info.is_respawning = true;
-			info.next_respawn_time = respawn_delay + time_diff;
-			notify_client = true;
-		}
-
-		if(info.is_respawning && !pcs.empty()) {
-			info.next_respawn_time -= time_diff;
-			if(info.next_respawn_time <= 0.0) {
-				int team_faction = clientTeamFaction(client_id);
-				bool all_spawned = true;
-				bool any_spawned = false;
-
-				for(int i = 0; i < (int)pcs.size(); i++) {
-					const Actor *actor = m_world.refEntity<Actor>(pcs[i].entityRef());
-					if(actor && !actor->isDead())
-						continue;
-
-					EntityRef spawn_zone = findSpawnZone(team_faction);
-					if(!spawn_zone)
-						spawn_zone = findSpawnZone(0);
-
-					const ActorInventory &inv = pcs[i].characterClass().inventory(true);
-					if(respawnPC(PCIndex(client_id, i), spawn_zone, inv)) {
-						if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
-							spawned->setFactionId(team_faction);
-						any_spawned = true;
-					} else {
-						all_spawned = false;
-					}
-				}
-
-				if(any_spawned)
-					replicateClient(client_id);
-
-				if(all_spawned) {
+		} else {
+			if(!needs_respawn) {
+				if(info.is_respawning) {
 					info.is_respawning = false;
-				} else {
-					info.is_respawning = true;
-					info.next_respawn_time = 0.25;
+					notify_client = true;
 				}
-
+			} else if(!info.is_respawning) {
+				info.is_respawning = true;
+				info.next_respawn_time = respawn_delay + time_diff;
 				notify_client = true;
+			}
+
+			if(info.is_respawning && !pcs.empty()) {
+				info.next_respawn_time -= time_diff;
+				if(info.next_respawn_time <= 0.0) {
+					int team_faction = clientTeamFaction(client_id);
+					bool all_spawned = true;
+					bool any_spawned = false;
+
+					for(int i = 0; i < (int)pcs.size(); i++) {
+						const Actor *actor = m_world.refEntity<Actor>(pcs[i].entityRef());
+						if(actor && !actor->isDead())
+							continue;
+
+						EntityRef spawn_zone = findSpawnZone(team_faction);
+						if(!spawn_zone)
+							spawn_zone = findSpawnZone(0);
+
+						const ActorInventory &inv = pcs[i].characterClass().inventory(true);
+						if(respawnPC(PCIndex(client_id, i), spawn_zone, inv)) {
+							if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
+								spawned->setFactionId(team_faction);
+							any_spawned = true;
+						} else {
+							all_spawned = false;
+						}
+					}
+
+					if(any_spawned)
+						replicateClient(client_id);
+
+					if(all_spawned) {
+						info.is_respawning = false;
+					} else {
+						info.is_respawning = true;
+						info.next_respawn_time = 0.25;
+					}
+
+					notify_client = true;
+				}
 			}
 		}
 
@@ -1250,6 +1330,11 @@ void DeathMatchServer::tick(double time_diff) {
 	}
 
 	if(m_mode_name == "skirmish" && !m_match_over) {
+		if(m_skirmish_round_reset_pending) {
+			m_skirmish_round_reset_pending = false;
+			resetSkirmishRound();
+			match_state_dirty = true;
+		}
 		int total_pcs[2], alive_pcs[2];
 		countTeamActors(total_pcs, alive_pcs);
 		if(m_skirmish_round_awarded) {
@@ -1269,6 +1354,8 @@ void DeathMatchServer::tick(double time_diff) {
 				pushChatLine(m_chat_log, line);
 				broadcastChatLine(line);
 				checkVictoryConditions();
+				if(!m_match_over)
+					resetSkirmishRound();
 				match_state_dirty = true;
 			}
 		}
@@ -1459,6 +1546,7 @@ void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 						  alive_pcs[killer_team] > 0) {
 					m_team_scores[killer_team]++;
 					m_skirmish_round_awarded = true;
+					m_skirmish_round_reset_pending = true;
 					string line = format("% Team eliminated the opposition! (+1 round point)",
 										 killer_team == 0 ? "Red" : "Blue");
 					pushChatLine(m_chat_log, line);
@@ -1472,6 +1560,8 @@ void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 		}
 		bool prev_over = m_match_over;
 		checkVictoryConditions();
+		if(m_match_over)
+			m_skirmish_round_reset_pending = false;
 		if(state_changed || m_match_over != prev_over)
 			replicateMatchState(-1);
 	}
@@ -1493,14 +1583,44 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 		GameClient pending;
 		pending.load(sr);
 		int total_cost = 0;
-		for(const auto &pc : pending.pcs)
+		for(auto &pc : pending.pcs) {
+			if(!CharacterClass::isValidId(pc.classId()))
+				pc.setClassId(CharacterClass::defaultId());
 			total_cost += estimateClassCost(pc.classId());
+		}
 		if((int)pending.pcs.size() > m_squad_size || total_cost > m_point_budget) {
 			sendSystemMessage(source_id, "Loadout exceeds point budget!");
 			replicateClient(source_id, source_id);
 			return;
 		}
-		m_clients[source_id] = std::move(pending);
+		GameClient &existing = m_clients[source_id];
+		if(!pending.nick_name.empty()) {
+			existing.nick_name = pending.nick_name;
+			if(existing.nick_name.size() > 32)
+				existing.nick_name.resize(32);
+		}
+		vector<PlayableCharacter> updated_pcs;
+		updated_pcs.reserve(pending.pcs.size());
+		for(int i = 0; i < (int)pending.pcs.size(); i++) {
+			int class_id = CharacterClass::isValidId(pending.pcs[i].classId()) ?
+							   pending.pcs[i].classId() :
+							   CharacterClass::defaultId();
+			PlayableCharacter sanitized(pending.pcs[i].character(), class_id);
+			if(i < (int)existing.pcs.size()) {
+				EntityRef old_ref = existing.pcs[i].entityRef();
+				if(existing.pcs[i].character() == pending.pcs[i].character()) {
+					sanitized.setEntityRef(old_ref);
+				} else if(old_ref) {
+					m_world.removeEntity(old_ref);
+				}
+			}
+			updated_pcs.push_back(std::move(sanitized));
+		}
+		for(int i = (int)pending.pcs.size(); i < (int)existing.pcs.size(); i++) {
+			if(existing.pcs[i].entityRef())
+				m_world.removeEntity(existing.pcs[i].entityRef());
+		}
+		existing.pcs = std::move(updated_pcs);
 		replicateClient(source_id);
 		return;
 	}
@@ -1666,7 +1786,7 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 							} else {
 								int team_faction = clientTeamFaction(source_id);
 								string line = format("[TEAM][%]: %", nick, payload);
-								if(team_faction == 0)
+								if(team_faction == hostTeamFaction())
 									pushChatLine(m_chat_log, line);
 								sendTeamChatLine(team_faction, line);
 							}

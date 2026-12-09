@@ -249,8 +249,11 @@ void ActorBrain::think() {
 			Actor *target = m_world->refEntity<Actor>(m_target);
 			if(target && !target->isDying() && can_see) {
 				AttackMode mode = AttackMode::burst;
-				if(entity->estimateHitChance(Weapon(findProto("_turret_gun", ProtoId::weapon)),
-											 target->boundingBox()) > 0.3)
+				float chance = entity->estimateHitChance(
+					Weapon(findProto("_turret_gun", ProtoId::weapon)), target->boundingBox());
+				float ac_penalty = clamp(target->armorClass() * 0.005f, 0.0f, 0.25f);
+				chance = clamp(chance - ac_penalty, 0.0f, 1.0f);
+				if(chance > 0.3f)
 					m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
 			} else { //TODO: change target if cannot do anything about it
 				m_target = EntityRef();

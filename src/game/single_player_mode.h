@@ -29,6 +29,12 @@ struct PendingGrenade {
 	string grenade_type = "frag_grenade";
 };
 
+struct ActiveSmokeCloud {
+	float3 pos;
+	float radius = 18.0f;
+	float ttl = 15.0f;
+};
+
 struct PlacedMine {
 	float3 pos = float3(0.0f, 0.0f, 0.0f);
 	int owner_faction = 0;
@@ -118,6 +124,7 @@ struct WorldDeltaState {
 	std::map<string, float3> pc_positions;
 	vector<int3> dead_actor_positions;
 	vector<int3> open_door_positions;
+	vector<int> unlocked_containers;
 	vector<int3> inactive_trigger_positions;
 	string trigger_vm_state;
 	bool vehicle_active = false;
@@ -221,6 +228,11 @@ class SinglePlayerMode : public GameMode {
 	bool repairCampaignVehicle();
 	bool refuelCampaignVehicle();
 	bool consumeWorldMapFuel(float amount);
+	static string canonicalVehicleType(const string &name);
+	static void vehicleStatsForType(const string &name, int &out_max_hp, float &out_max_fuel,
+									int &out_seats);
+	bool storeInVehicleTrunk(int inv_idx);
+	bool takeFromVehicleTrunk(int trunk_idx);
 	string pickRegionalRandomEncounter() const;
 	bool tryTriggerSpecialEncounter(string &out_title, string &out_desc);
 	bool tryStealNearby();
@@ -230,7 +242,9 @@ class SinglePlayerMode : public GameMode {
 	void awardXP(int amount, const char *reason = nullptr);
 	static int skillPointCost(int current_skill);
 	bool spendSkillPoint(const string &name, int skill_index);
-	bool spendAP(float cost);
+	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const;
+	float movementAPCost(float world_dist) const;
+	bool spendAP(float cost, bool is_weapon_attack = false);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
 	CombatMode cycleCombatMode();
@@ -252,6 +266,7 @@ class SinglePlayerMode : public GameMode {
 	bool toggleOverwatch();
 	bool throwGrenade(const float3 &target_pos);
 	const vector<PendingGrenade> &activeGrenades() const { return m_grenades; }
+	const vector<ActiveSmokeCloud> &activeSmokeClouds() const { return m_smoke_clouds; }
 	int aimZone(const Actor *actor = nullptr) const;
 	void setAimZone(int zone, const Actor *actor = nullptr);
 	void setAimZone(AimZone z, const Actor *actor = nullptr) { setAimZone(int(z), actor); }
@@ -365,6 +380,7 @@ class SinglePlayerMode : public GameMode {
 	std::deque<string> m_toasts;
 
 	vector<PendingGrenade> m_grenades;
+	vector<ActiveSmokeCloud> m_smoke_clouds;
 	VehicleState m_vehicle;
 	bool m_vehicle_initialized = false;
 	EntityRef m_parked_vehicle_zone;

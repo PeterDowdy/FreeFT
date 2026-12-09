@@ -776,6 +776,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "    <dead_actor>" << p.x << " " << p.y << " " << p.z << "</dead_actor>\n";
 		for(const auto &p : state.world_delta.open_door_positions)
 			file << "    <open_door>" << p.x << " " << p.y << " " << p.z << "</open_door>\n";
+		for(int cid : state.world_delta.unlocked_containers)
+			file << "    <unlocked_container>" << cid << "</unlocked_container>\n";
 		for(const auto &p : state.world_delta.inactive_trigger_positions)
 			file << "    <inactive_trigger>" << p.x << " " << p.y << " " << p.z
 				 << "</inactive_trigger>\n";
@@ -874,6 +876,10 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				int x = 0, y = 0, z = 0;
 				if(iss >> x >> y >> z)
 					loaded.world_delta.open_door_positions.emplace_back(x, y, z);
+			} else if(extractXmlTag(line, "unlocked_container", val)) {
+				int cid = -1;
+				if(parseIntStrict(val, cid) && cid >= 0)
+					loaded.world_delta.unlocked_containers.push_back(cid);
 			} else if(extractXmlTag(line, "inactive_trigger", val)) {
 				std::istringstream iss(val);
 				int x = 0, y = 0, z = 0;
@@ -1615,6 +1621,16 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 	   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
 	   rpg->mutie_timer <= 0.0)
 		mult *= 0.85f;
+	if(!m_smoke_clouds.empty()) {
+		if(const Actor *attacker = m_world.refEntity<Actor>(ref)) {
+			for(const auto &cloud : m_smoke_clouds) {
+				if(distance(attacker->pos(), cloud.pos) <= cloud.radius) {
+					mult *= 0.65f;
+					break;
+				}
+			}
+		}
+	}
 	return clamp(mult, 0.35f, 8.0f);
 }
 
@@ -1959,13 +1975,8 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 			rpg->lck = max(1, rpg->lck - 1);
 		} else if(trait_name == "Bruiser") {
 			rpg->str = max(1, rpg->str - 2);
-			rpg->max_ap += 2.0f;
-			rpg->ap = min(rpg->max_ap, rpg->ap + 2.0f);
 		} else if(trait_name == "Small Frame") {
 			rpg->agi = max(1, rpg->agi - 1);
-		} else if(trait_name == "Kamikaze") {
-			rpg->max_ap = max(4.0f, rpg->max_ap - 2.0f);
-			rpg->ap = min(rpg->ap, rpg->max_ap);
 		} else if(trait_name == "Good Natured") {
 			for(int idx : {5, 6, 13, 14})
 				rpg->skills[idx] = max(0, rpg->skills[idx] - 15);
@@ -1975,6 +1986,14 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 			rpg->per = max(1, rpg->per - 1);
 			rpg->intel = max(1, rpg->intel - 1);
 		}
+		clampRacialStats(*rpg);
+		float base_ap = float(6 + (rpg->agi + 1) / 2);
+		if(hasTrait(*rpg, "Bruiser"))
+			base_ap = max(4.0f, base_ap - 2.0f);
+		if(hasTrait(*rpg, "Kamikaze"))
+			base_ap += 2.0f;
+		rpg->max_ap = base_ap;
+		rpg->ap = min(rpg->ap, effectiveMaxAP(*rpg));
 		pushToast("Removed trait: " + trait_name);
 		return true;
 	}
@@ -2350,6 +2369,94 @@ bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
 	return state.vehicle_fuel > 0.0f;
 }
 
+string SinglePlayerMode::canonicalVehicleType(const string &name) {
+	string lo = toLower(name);
+	if(lo.empty() || lo.find("none") != string::npos || lo.find("foot") != string::npos)
+		return "None (On Foot)";
+	if(lo.find("nuke") != string::npos || lo.find("nuclear") != string::npos)
+		return "NukeAPC";
+	if(lo.find("tank") != string::npos || lo.find("sherman") != string::npos)
+		return "Tank";
+	if(lo.find("apc") != string::npos || lo.find("armored") != string::npos)
+		return "APC";
+	if(lo.find("buggy") != string::npos)
+		return "Buggy";
+	if(lo.find("scout") != string::npos)
+		return "Scouter";
+	if(lo.find("hummer") != string::npos || lo.find("humvee") != string::npos)
+		return "Hummer";
+	return name;
+}
+
+void SinglePlayerMode::vehicleStatsForType(const string &name, int &out_max_hp, float &out_max_fuel,
+										   int &out_seats) {
+	VehicleState tmp;
+	configureVehicleStats(tmp, canonicalVehicleType(name));
+	out_max_hp = tmp.max_hp;
+	out_max_fuel = tmp.max_fuel;
+	out_seats = tmp.seat_capacity;
+}
+
+bool SinglePlayerMode::storeInVehicleTrunk(int inv_idx) {
+	if(!m_pc)
+		return false;
+	Actor *pc_actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	if(!pc_actor || pc_actor->isDead())
+		return false;
+	auto &trunk = campaignState().vehicle_trunk;
+	if((int)trunk.size() >= 30) {
+		pushToast("Vehicle trunk is full (max 30 items)!");
+		return false;
+	}
+	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
+	if(!pc_inv.isValidId(inv_idx))
+		return false;
+	const auto &entry = pc_inv[inv_idx];
+	if(entry.item.isDummy() || entry.count <= 0)
+		return false;
+	string item_id = entry.item.id();
+	if(item_id.empty())
+		return false;
+	string label = entry.item.name().empty() ? item_id : entry.item.name();
+	pc_inv.remove(inv_idx, 1);
+	trunk.push_back(item_id);
+	pushToast("Stored " + label + " in vehicle trunk.");
+	return true;
+}
+
+bool SinglePlayerMode::takeFromVehicleTrunk(int trunk_idx) {
+	if(!m_pc)
+		return false;
+	Actor *pc_actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	if(!pc_actor || pc_actor->isDead())
+		return false;
+	auto &trunk = campaignState().vehicle_trunk;
+	if(trunk_idx < 0 || trunk_idx >= (int)trunk.size())
+		return false;
+	const string item_id = trunk[trunk_idx];
+	ProtoIndex proto = findProto(item_id, ProtoId::other);
+	if(!proto.isValid())
+		proto = findProto(item_id, ProtoId::weapon);
+	if(!proto.isValid())
+		proto = findProto(item_id, ProtoId::armour);
+	if(!proto.isValid())
+		proto = findProto(item_id, ProtoId::ammo);
+	if(!proto.isValid()) {
+		pushToast("Unknown item in vehicle trunk: " + item_id);
+		return false;
+	}
+	Item item(proto);
+	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
+	if(pc_inv.add(item, 1) == -1) {
+		pushToast("Inventory full! Cannot take item from trunk.");
+		return false;
+	}
+	string label = item.name().empty() ? item_id : item.name();
+	trunk.erase(trunk.begin() + trunk_idx);
+	pushToast("Took " + label + " from vehicle trunk.");
+	return true;
+}
+
 string SinglePlayerMode::pickRegionalRandomEncounter() const {
 	const auto &completed = campaignState().completed_missions;
 	int highest_num = 0;
@@ -2536,19 +2643,28 @@ bool SinglePlayerMode::tryStealNearby() {
 		}
 		float chance = clamp(float(steal_score + (rpg->sneaking ? 15 : 0)), 10.0f, 95.0f);
 		if(m_world.random() * 100.0f < chance) {
-			m_stolen_npcs.insert(best_npc->ref().index());
+			ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 			const ActorInventory &tinv = best_npc->inventory();
 			string stolen_label;
+			bool backpack_full = false;
 			for(int i = 0; i < tinv.size(); i++) {
 				const auto &entry = tinv[i];
 				if(!entry.item.isDummy() && entry.count > 0) {
 					Item stolen_item = entry.item;
+					if(pc_inv.add(stolen_item, 1) == -1) {
+						backpack_full = true;
+						break;
+					}
 					stolen_label = stolen_item.name().empty() ? stolen_item.id() : stolen_item.name();
-					pc_actor->giveItem(stolen_item, 1);
 					const_cast<ActorInventory &>(tinv).remove(i, 1);
 					break;
 				}
 			}
+			if(backpack_full) {
+				pushToast("Inventory full! Cannot steal item.");
+				return false;
+			}
+			m_stolen_npcs.insert(best_npc->ref().index());
 			if(stolen_label.empty()) {
 				int scrip_gain = 25 + rpg->lck * 5;
 				campaignState().scrip += scrip_gain;
@@ -2572,7 +2688,7 @@ bool SinglePlayerMode::tryStealNearby() {
 	float best_cont_dist = 16.0f;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Container *c = m_world.refEntity<Container>(n);
-		if(!c || c->inventory().empty())
+		if(!c || c->isLocked() || c->inventory().empty())
 			continue;
 		float d = min(distance(pc_actor->pos(), c->pos()),
 					  distance(pc_actor->pos(), c->boundingBox().center()));
@@ -2589,12 +2705,16 @@ bool SinglePlayerMode::tryStealNearby() {
 
 	float chance = clamp(float(steal_score), 15.0f, 95.0f);
 	if(m_world.random() * 100.0f < chance) {
+		ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 		Inventory &cinv = best_container->inventory();
 		for(int i = 0; i < cinv.size(); i++) {
 			const auto &entry = cinv[i];
 			if(!entry.item.isDummy() && entry.count > 0) {
+				if(pc_inv.add(entry.item, 1) == -1) {
+					pushToast("Inventory full! Cannot pilfer item.");
+					return false;
+				}
 				string label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-				pc_actor->giveItem(entry.item, 1);
 				cinv.remove(i, 1);
 				awardXP(25, "Steal");
 				pushToast("Pilfered " + label + " from container! (+25 XP)");
@@ -3103,22 +3223,67 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 	return true;
 }
 
-bool SinglePlayerMode::spendAP(float cost) {
+int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const {
+	int cost = 3;
+	bool is_ranged_attack = false;
+	if(actor) {
+		const Weapon &weapon = actor->inventory().weapon();
+		if(weapon.isDummy() || isMeleeWeapon(weapon) || mode == AttackMode::throwing ||
+		   isMelee(mode)) {
+			cost = 3;
+		} else {
+			is_ranged_attack = true;
+			WeaponClass wc = weapon.classId();
+			string wid = toLower(weapon.id());
+			if(wc == WeaponClass::heavy || wc == WeaponClass::minigun ||
+			   wc == WeaponClass::rocket || wid.find("sniper") != string::npos ||
+			   wid.find("gauss") != string::npos || wid.find("flamer") != string::npos) {
+				cost = 5;
+			} else if(wc == WeaponClass::pistol || wc == WeaponClass::smg) {
+				cost = 4;
+			} else {
+				cost = 4;
+			}
+		}
+	}
+	if(mode == AttackMode::burst || aim_zone != 0)
+		cost += 1;
+
+	const SoldierRPG *rpg = actor ? soldierRPGForEntity(actor->ref()) : activeSoldierRPG();
+	if(rpg) {
+		if(is_ranged_attack) {
+			if(hasTrait(*rpg, "Fast Shot") && aim_zone == 0)
+				cost -= 1;
+			if(hasPerkName(*rpg, "Bonus Rate of Fire"))
+				cost -= 1;
+		} else {
+			if(hasPerkName(*rpg, "Bonus HtH Attacks"))
+				cost -= 1;
+		}
+	}
+	return max(2, cost);
+}
+
+float SinglePlayerMode::movementAPCost(float world_dist) const {
+	return clamp(std::round(world_dist / 10.0f), 1.0f, 8.0f);
+}
+
+bool SinglePlayerMode::spendAP(float cost, bool is_weapon_attack) {
 	if(campaignState().combat_mode == CombatMode::real_time)
 		return true;
 	SoldierRPG *rpg = activeSoldierRPG();
 	if(!rpg)
 		return false;
-	if(cost >= 3.0f && m_pc) {
+	if(is_weapon_attack && cost >= 3.0f && m_pc) {
 		if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
 			if(actor->inventory().weapon().hasRangedAttack()) {
 				if(hasPerkName(*rpg, "Bonus Rate of Fire"))
 					cost -= 1.0f;
 				if(hasTrait(*rpg, "Fast Shot"))
 					cost -= 1.0f;
-				cost = max(1.0f, cost);
+				cost = max(2.0f, cost);
 			} else if(hasPerkName(*rpg, "Bonus HtH Attacks")) {
-				cost = max(1.0f, cost - 1.0f);
+				cost = max(2.0f, cost - 1.0f);
 			}
 		}
 	}
@@ -3801,7 +3966,8 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	FBox actor_box = actor->boundingBox();
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Trigger *trigger = m_world.refEntity<Trigger>(n);
-		if(!trigger || trigger->classId() != TriggerClassId::trap_zone || !trigger->isActive())
+		if(!trigger || trigger->classId() != TriggerClassId::trap_zone || !trigger->isActive() ||
+		   trigger->tag() == "PlayerMine" || !isTrapDetected(trigger->ref()))
 			continue;
 		float d = distance(actor_box, trigger->boundingBox());
 		if(d <= best_dist) {
@@ -3839,7 +4005,7 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	best_trap->setActive(false);
 	m_detected_traps.erase(best_trap->ref().index());
 	pushToast("Failed to disarm trap!");
-	return false;
+	return true;
 }
 
 bool SinglePlayerMode::toggleNearbySwitch() {
@@ -3987,16 +4153,20 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 	}
 
 	if(best_closed_door && (!best_closed_container || best_door_dist <= best_container_dist)) {
+		if(!best_closed_door->isLocked()) {
+			best_closed_door->interact(actor);
+			pushToast("Opened door.");
+			return true;
+		}
 		int lockpick = rpg ? rpg->skills[8] : 30;
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		int diff = best_closed_door->isLocked() ? best_closed_door->lockDifficulty() : 0;
+		int diff = best_closed_door->lockDifficulty();
 		int threshold = 45 + diff;
 		bool success = lockpick >= threshold ||
 					   (m_world.random() * 100.0f <
 						clamp(float(lockpick + bonus - diff), 10.0f, 90.0f));
 		if(success) {
-			if(best_closed_door->isLocked())
-				best_closed_door->setLocked(false);
+			best_closed_door->setLocked(false);
 			best_closed_door->interact(actor);
 			awardXP(20, "Lockpicked door");
 			pushToast("Lockpicked door (Lockpick " + std::to_string(lockpick) + "%)!");
@@ -4007,16 +4177,20 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 	}
 
 	if(best_closed_container) {
+		if(!best_closed_container->isLocked()) {
+			best_closed_container->open();
+			pushToast("Opened container.");
+			return true;
+		}
 		int lockpick = rpg ? rpg->skills[8] : 30;
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		int diff = best_closed_container->isLocked() ? best_closed_container->lockDifficulty() : 0;
+		int diff = best_closed_container->lockDifficulty();
 		int threshold = 45 + diff;
 		bool success = lockpick >= threshold ||
 					   (m_world.random() * 100.0f <
 						clamp(float(lockpick + bonus - diff), 10.0f, 90.0f));
 		if(success) {
-			if(best_closed_container->isLocked())
-				best_closed_container->setLocked(false);
+			best_closed_container->setLocked(false);
 			best_closed_container->open();
 			awardXP(20, "Unlocked container");
 			pushToast("Unlocked container (Lockpick " + std::to_string(lockpick) + "%)!");
@@ -4077,24 +4251,31 @@ bool SinglePlayerMode::lootNearbyContainer() {
 		return false;
 	}
 
+	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 	Inventory &cinv = best_container->inventory();
 	int looted = 0;
-	for(int i = 0; i < cinv.size(); i++) {
+	bool full = false;
+	for(int i = cinv.size() - 1; i >= 0; i--) {
 		const auto &entry = cinv[i];
-		if(!entry.item.isDummy() && entry.count > 0) {
-			pc_actor->giveItem(entry.item, entry.count);
-			looted++;
+		if(entry.item.isDummy() || entry.count <= 0)
+			continue;
+		if(pc_inv.add(entry.item, entry.count) == -1) {
+			full = true;
+			break;
 		}
+		cinv.remove(i, entry.count);
+		looted++;
 	}
-	for(int i = cinv.size() - 1; i >= 0; i--)
-		cinv.remove(i, cinv[i].count);
 	if(!best_container->isOpened())
 		best_container->open();
 
 	if(looted > 0) {
-		pushToast("Looted " + std::to_string(looted) + " item(s) from container!");
+		pushToast(full ? ("Looted " + std::to_string(looted) + " item(s) (inventory full)!") :
+						 ("Looted " + std::to_string(looted) + " item(s) from container!"));
 		return true;
 	}
+	if(full)
+		pushToast("Inventory full!");
 	return false;
 }
 
@@ -4120,33 +4301,34 @@ bool SinglePlayerMode::lootNearbyCorpse() {
 	if(!best_corpse)
 		return false;
 
-	const ActorInventory &cinv = best_corpse->inventory();
+	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
+	ActorInventory &cinv = const_cast<ActorInventory &>(best_corpse->inventory());
+	cinv.unequip(ItemType::weapon);
+	cinv.unequip(ItemType::armour);
+	cinv.unequip(ItemType::ammo);
 	int looted = 0;
-	if(!cinv.weapon().isDummy()) {
-		pc_actor->giveItem(cinv.weapon(), 1);
-		looted++;
-	}
-	if(!cinv.armour().isDummy()) {
-		pc_actor->giveItem(cinv.armour(), 1);
-		looted++;
-	}
-	if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0) {
-		pc_actor->giveItem(cinv.ammo().item, cinv.ammo().count);
-		looted++;
-	}
-	for(int i = 0; i < cinv.size(); i++) {
+	bool full = false;
+	for(int i = cinv.size() - 1; i >= 0; i--) {
 		const auto &entry = cinv[i];
-		if(!entry.item.isDummy() && entry.count > 0) {
-			pc_actor->giveItem(entry.item, entry.count);
-			looted++;
+		if(entry.item.isDummy() || entry.count <= 0)
+			continue;
+		if(pc_inv.add(entry.item, entry.count) == -1) {
+			full = true;
+			break;
 		}
+		cinv.remove(i, entry.count);
+		looted++;
 	}
 
-	best_corpse->clearInventory();
+	if(!full)
+		best_corpse->clearInventory();
 	if(looted > 0) {
-		pushToast("Looted " + std::to_string(looted) + " item(s) from corpse!");
+		pushToast(full ? ("Looted " + std::to_string(looted) + " item(s) (inventory full)!") :
+						 ("Looted " + std::to_string(looted) + " item(s) from corpse!"));
 		return true;
 	}
+	if(full)
+		pushToast("Inventory full!");
 	return false;
 }
 
@@ -4710,13 +4892,15 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		inv.remove(entry_id, 1);
 		if(rpg.alcohol_timer <= 0.0) {
 			int old_str = rpg.str;
+			int old_per = rpg.per;
+			int old_int = rpg.intel;
 			rpg.str += 1;
+			rpg.per -= 1;
+			rpg.intel -= 1;
 			clampRacialStats(rpg);
 			rpg.alcohol_str_bonus = max(0, rpg.str - old_str);
-			rpg.alcohol_per_penalty = min(1, max(0, rpg.per - 1));
-			rpg.alcohol_int_penalty = min(1, max(0, rpg.intel - 1));
-			rpg.per -= rpg.alcohol_per_penalty;
-			rpg.intel -= rpg.alcohol_int_penalty;
+			rpg.alcohol_per_penalty = max(0, old_per - rpg.per);
+			rpg.alcohol_int_penalty = max(0, old_int - rpg.intel);
 		}
 		rpg.alcohol_timer = 45.0 * dur_mult;
 		pushToast("Drank " + used_id + " (+1 STR, -1 PER/INT for 45s)");
@@ -5050,6 +5234,7 @@ void SinglePlayerMode::saveWorldDelta() {
 	delta.pc_positions.clear();
 	delta.dead_actor_positions = m_removed_actor_positions;
 	delta.open_door_positions.clear();
+	delta.unlocked_containers.clear();
 	delta.inactive_trigger_positions.clear();
 
 	auto client_it = m_clients.find(0);
@@ -5072,6 +5257,9 @@ void SinglePlayerMode::saveWorldDelta() {
 		} else if(const Door *door = m_world.refEntity<Door>(n)) {
 			if(door->isOpened())
 				delta.open_door_positions.push_back(roundPos(door->pos()));
+		} else if(const Container *cont = m_world.refEntity<Container>(n)) {
+			if(!cont->isLocked())
+				delta.unlocked_containers.push_back(n);
 		} else if(const Trigger *trigger = m_world.refEntity<Trigger>(n)) {
 			if(!trigger->isActive())
 				delta.inactive_trigger_positions.push_back(roundPos(trigger->pos()));
@@ -5139,9 +5327,17 @@ int SinglePlayerMode::applyWorldDelta() {
 		for(const int3 &dp : delta.open_door_positions) {
 			float3 target_pos(float(dp.x), float(dp.y), float(dp.z));
 			if(distance(door->pos(), target_pos) <= 4.0f) {
+				door->setLocked(false);
 				door->interact(leader_actor);
 				break;
 			}
+		}
+	}
+
+	for(int cid : delta.unlocked_containers) {
+		if(Container *cont = m_world.refEntity<Container>(cid)) {
+			if(cont->isLocked())
+				cont->setLocked(false);
 		}
 	}
 
@@ -5218,6 +5414,7 @@ int SinglePlayerMode::applyWorldDelta() {
 	delta.pc_positions.clear();
 	delta.dead_actor_positions.clear();
 	delta.open_door_positions.clear();
+	delta.unlocked_containers.clear();
 	delta.inactive_trigger_positions.clear();
 	delta.trigger_vm_state.clear();
 	delta.vehicle_active = false;
@@ -5973,17 +6170,29 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			float grenade_damage = base_damage * g.damage_mult;
 			EntityRef source_ref = g.source_ref ? g.source_ref : (m_pc ? m_pc->entityRef() : EntityRef());
+			float3 blast_eye = g.target_pos + float3(0.0f, 4.0f, 0.0f);
+			auto hasBlastLOS = [&](const float3 &target_pos, EntityRef ignore_ref) -> bool {
+				float3 target_eye = target_pos + float3(0.0f, 4.0f, 0.0f);
+				float seg_len = distance(blast_eye, target_eye);
+				if(seg_len <= 1.0f)
+					return true;
+				Intersection hit = m_world.trace(
+					Segment3F(blast_eye, target_eye),
+					{Flags::wall_tile | Flags::door | Flags::occluding, ignore_ref});
+				return !hit || hit.distance() + 1.5f >= seg_len;
+			};
 			for(int n = 0; n < m_world.entityCount(); n++) {
 				if(Actor *other = m_world.refEntity<Actor>(n)) {
 					if(other->isDead())
 						continue;
 					float d = min(distance(other->pos(), g.target_pos),
 								  distance(other->boundingBox().center(), g.target_pos));
-					if(d <= blast_radius) {
+					if(d <= blast_radius && hasBlastLOS(other->pos(), other->ref())) {
 						float3 dir = other->pos() - g.target_pos;
 						float len = length(dir);
 						float3 force = len > 0.001f ? (dir / len) * 20.0f : float3(0.0f, 10.0f, 0.0f);
-						float dmg = grenade_damage;
+						float falloff = 1.0f - 0.55f * clamp(d / blast_radius, 0.0f, 1.0f);
+						float dmg = grenade_damage * falloff;
 						if(is_pulse && isRobotActor(other, soldierRPGForEntity(other->ref())))
 							dmg *= 2.0f;
 						other->onImpact(dmg_type, dmg, force, source_ref);
@@ -5995,13 +6204,16 @@ void SinglePlayerMode::tick(double time_diff) {
 						continue;
 					float d = min(distance(turret->pos(), g.target_pos),
 								  distance(turret->boundingBox().center(), g.target_pos));
-					if(d <= blast_radius) {
-						float dmg = is_pulse ? grenade_damage * 2.0f : grenade_damage;
+					if(d <= blast_radius && hasBlastLOS(turret->pos(), turret->ref())) {
+						float falloff = 1.0f - 0.55f * clamp(d / blast_radius, 0.0f, 1.0f);
+						float dmg = (is_pulse ? grenade_damage * 2.0f : grenade_damage) * falloff;
 						turret->onImpact(dmg_type, dmg, float3(0.0f, 10.0f, 0.0f), source_ref);
 					}
 				}
 			}
-			if(!is_smoke && !is_flash) {
+			if(is_smoke) {
+				m_smoke_clouds.push_back(ActiveSmokeCloud{g.target_pos, 18.0f, 15.0f});
+			} else if(!is_flash) {
 				int obj_disabled = 0;
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					Trigger *trigger = m_world.refEntity<Trigger>(n);
@@ -6025,6 +6237,15 @@ void SinglePlayerMode::tick(double time_diff) {
 		} else {
 			i++;
 		}
+	}
+
+	// Tick down & expire active smoke clouds
+	for(size_t i = 0; i < m_smoke_clouds.size();) {
+		m_smoke_clouds[i].ttl -= float(time_diff);
+		if(m_smoke_clouds[i].ttl <= 0.0f)
+			m_smoke_clouds.erase(m_smoke_clouds.begin() + i);
+		else
+			i++;
 	}
 
 	if(m_barrier_toast_cooldown > 0.0)
@@ -6388,7 +6609,7 @@ void SinglePlayerMode::tick(double time_diff) {
 				const SoldierRPG &pc_rpg = soldierRPG(pc_entry.character().name());
 				if(pc_rpg.unconscious)
 					continue;
-				int eff_per = pc_rpg.per + (pc_rpg.mentats_timer > 0.0 ? 2 : 0);
+				int eff_per = pc_rpg.per;
 				float scan_radius = 12.0f + float(eff_per) * 2.5f;
 				if(hasPerkName(pc_rpg, "Scout"))
 					scan_radius *= 1.25f;

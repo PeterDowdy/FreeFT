@@ -434,6 +434,7 @@ class CreateServerDialog : public ui::Window {
 		"Deathmatch", "Team Deathmatch", "Capture the Flag", "Assault", "Scavenger", "Skirmish"};
 	static constexpr int s_ports[] = {27150, 27152, 27153, 27155, 0};
 	static constexpr int s_max_players[] = {4, 8, 12, 16};
+	static constexpr int s_squad_sizes[] = {1, 2, 3, 4};
 	static constexpr int s_time_limits_min[] = {5, 10, 15, 20};
 	static constexpr int s_dm_scores[] = {10, 25, 50};
 	static constexpr int s_ctf_scores[] = {3, 5};
@@ -461,6 +462,8 @@ class CreateServerDialog : public ui::Window {
 		y += step;
 		m_players_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 4);
 		y += step;
+		m_squad_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 10);
+		y += step;
 		m_time_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 5);
 		y += step;
 		m_score_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 6);
@@ -475,6 +478,7 @@ class CreateServerDialog : public ui::Window {
 		attach(m_mode_btn);
 		attach(m_port_btn);
 		attach(m_players_btn);
+		attach(m_squad_btn);
 		attach(m_time_btn);
 		attach(m_score_btn);
 		attach(m_ff_btn);
@@ -536,6 +540,10 @@ class CreateServerDialog : public ui::Window {
 				m_budget_idx = (m_budget_idx + 1) % arraySize(s_point_budgets);
 				refreshLabels();
 				return true;
+			} else if(event.value == 10) {
+				m_squad_idx = (m_squad_idx + 1) % arraySize(s_squad_sizes);
+				refreshLabels();
+				return true;
 			} else if(event.value == 100) {
 				if(m_maps.empty())
 					return true;
@@ -545,6 +553,7 @@ class CreateServerDialog : public ui::Window {
 				m_out_config.m_game_mode_name = s_modes[m_mode_idx];
 				m_out_config.m_port = s_ports[m_port_idx];
 				m_out_config.m_max_players = s_max_players[m_players_idx];
+				m_out_config.m_squad_size = s_squad_sizes[m_squad_idx];
 				m_out_config.m_time_limit = float(s_time_limits_min[m_time_idx] * 60);
 				m_out_config.m_score_limit =
 					isCtfMode() ? s_ctf_scores[m_score_idx] : s_dm_scores[m_score_idx];
@@ -579,6 +588,7 @@ class CreateServerDialog : public ui::Window {
 		m_port_btn->setText(
 			(port == 0 ? string("Port: Auto") : format("Port: %", port)).c_str());
 		m_players_btn->setText(format("Max Players: %", s_max_players[m_players_idx]).c_str());
+		m_squad_btn->setText(format("Squad Size: %", s_squad_sizes[m_squad_idx]).c_str());
 		m_time_btn->setText(format("Time Limit: %m", s_time_limits_min[m_time_idx]).c_str());
 		if(isCtfMode()) {
 			m_score_idx = clamp(m_score_idx, 0, arraySize(s_ctf_scores) - 1);
@@ -600,6 +610,7 @@ class CreateServerDialog : public ui::Window {
 	PButton m_mode_btn;
 	PButton m_port_btn;
 	PButton m_players_btn;
+	PButton m_squad_btn;
 	PButton m_time_btn;
 	PButton m_score_btn;
 	PButton m_ff_btn;
@@ -611,6 +622,7 @@ class CreateServerDialog : public ui::Window {
 	int m_mode_idx = 0;
 	int m_port_idx = 0;
 	int m_players_idx = 1; // 8 players default
+	int m_squad_idx = 0;   // 1 unit default
 	int m_time_idx = 1;	   // 10m default
 	int m_score_idx = 1;   // 25 default (0 = 3 for CTF)
 	bool m_friendly_fire = false;
@@ -802,7 +814,7 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			attach(m_file_dialog, true);
 		} else if(ev.source == m_create_server.get()) {
 			vector<string> maps = discoverMpMaps();
-			int2 box_size(min(rect().width() - 40, 480), min(rect().height() - 40, 404));
+			int2 box_size(min(rect().width() - 40, 480), min(rect().height() - 40, 438));
 			int2 pos = center();
 			m_create_server_dialog = make_shared<CreateServerDialog>(
 				IRect(pos - box_size / 2, pos + box_size / 2), std::move(maps),

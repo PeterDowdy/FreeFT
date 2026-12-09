@@ -468,6 +468,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "jet", 1);
 			if(has("voodoo"))
 				return set("other", "voodoo", 1);
+			if(has("healing_powder") || has("healing powder"))
+				return set("other", "healing_powder", 1);
+			if(has("mutie"))
+				return set("other", "mutie", 1);
+			if(has("afterburner_gum") || has("afterburner"))
+				return set("other", "afterburner_gum", 1);
 			if(has("nuka"))
 				return set("other", "nuka_cola", 1);
 			if(has("booze") || has("beer") || has("rotgut"))
@@ -542,6 +548,49 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("armour", has("mk2") ? "raider_armour_mk2" : "raider_armour", 1);
 			}
 
+			// Ammo (checked before weapons to avoid shotgun/gauss/rocket/energy collisions)
+			if(has("7.62") || has("762"))
+				return set("ammo", "762mm", 40);
+			if(has("5.56") || has("556"))
+				return set("ammo", "556mm", 40);
+			if(has("9mm") && has("ap"))
+				return set("ammo", "9mm_ap", 40);
+			if(has("9mm") && has("jhp"))
+				return set("ammo", "9mm_jhp", 40);
+			if(has("9mm"))
+				return set("ammo", "9mm_ball", 40);
+			if(has(".45") || has("45_cal") || has("45 cal"))
+				return set("ammo", "45_cal", 30);
+			if(has(".44") || has("44_mag") || has("44 mag"))
+				return set("ammo", "44_mag", 30);
+			if(has("12ga") || has("12 ga") || has("shell"))
+				return set("ammo", "12ga_shells", 24);
+			if(has("2mm"))
+				return set("ammo", "2mm_ec", 30);
+			if(has("fusion") || has("microfusion") || has("energy cell") || has("cell"))
+				return set("ammo", "fusion_cell", 40);
+			if(has("rocket_ap") || has("rocket_he") || (has("rocket") && !has("launcher")))
+				return set("ammo", "rocket_ap", 4);
+			if(has("fuel"))
+				return set("ammo", "flamer_fuel", 20);
+			if(has("ammo")) {
+				if(has("gauss"))
+					return set("ammo", "2mm_ec", 30);
+				if(has("shotgun"))
+					return set("ammo", "12ga_shells", 24);
+				if(has("plasma") || has("laser") || has("pulse") || has("energy"))
+					return set("ammo", "fusion_cell", 40);
+				if(has("rocket"))
+					return set("ammo", "rocket_ap", 4);
+				if(has("flamer"))
+					return set("ammo", "flamer_fuel", 20);
+				if(has("45"))
+					return set("ammo", "45_cal", 30);
+				if(has("44"))
+					return set("ammo", "44_mag", 30);
+				return set("ammo", "9mm_ball", 40);
+			}
+
 			// Weapons
 			if(has("gauss") && has("minigun"))
 				return set("weapon", "gauss_minigun", 1);
@@ -597,7 +646,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "m14_rifle", 1);
 			if(has("m16"))
 				return set("weapon", "m16", 1);
-			if(has("fn_fal") || has("fn fal") || has("fal"))
+			if(has("fn_fal") || has("fn fal"))
 				return set("weapon", "fn_fal", 1);
 			if(has("ak47") || has("ak-47") || has("ak_47"))
 				return set("weapon", "ak47", 1);
@@ -615,7 +664,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "deagle", 1);
 			if(has("colt"))
 				return set("weapon", "colt_45", 1);
-			if(has("sig"))
+			if(has("sig_sauer") || has("sig "))
 				return set("weapon", "sig_sauer", 1);
 			if(has("beretta"))
 				return set("weapon", "beretta", 1);
@@ -633,32 +682,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "spear", 1);
 			if(has("club"))
 				return set("weapon", "club", 1);
-
-			// Ammo
-			if(has("7.62") || has("762"))
-				return set("ammo", "762mm", 40);
-			if(has("5.56") || has("556"))
-				return set("ammo", "556mm", 40);
-			if(has("9mm") && has("ap"))
-				return set("ammo", "9mm_ap", 40);
-			if(has("9mm") && has("jhp"))
-				return set("ammo", "9mm_jhp", 40);
-			if(has("9mm"))
-				return set("ammo", "9mm_ball", 40);
-			if(has(".45") || has("45_cal") || has("45 cal"))
-				return set("ammo", "45_cal", 30);
-			if(has(".44") || has("44_mag") || has("44 mag"))
-				return set("ammo", "44_mag", 30);
-			if(has("12ga") || has("12 ga") || has("shell"))
-				return set("ammo", "12ga_shells", 24);
-			if(has("2mm"))
-				return set("ammo", "2mm_ec", 30);
-			if(has("fusion") || has("microfusion") || has("energy cell"))
-				return set("ammo", "fusion_cell", 40);
-			if(has("rocket"))
-				return set("ammo", "rocket_ap", 4);
-			if(has("fuel"))
-				return set("ammo", "flamer_fuel", 20);
 
 			return false;
 		};

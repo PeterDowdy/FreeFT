@@ -24,7 +24,7 @@ void GameClient::save(MemoryStream &sr) const {
 
 void GameClient::load(MemoryStream &sr) {
 	sr >> nick_name;
-	int count = decodeInt(sr);
+	int count = clamp(decodeInt(sr), 0, 8);
 	pcs.clear();
 	for(int n = 0; n < count; n++)
 		pcs.emplace_back(PlayableCharacter(sr));

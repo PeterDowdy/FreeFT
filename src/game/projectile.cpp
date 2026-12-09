@@ -5,6 +5,7 @@
 
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/death_match.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include <fwk/math/rotation.h>
@@ -122,7 +123,21 @@ void Projectile::think() {
 				else if(m_aim_zone == 5)
 					m_damage_mod *= 1.30f; // groin +30%
 
-				if(!hit_actor->isDead()) {
+				bool ff_blocked = false;
+				if(m_spawner && m_spawner != hit_ref && hit_actor->clientId() >= 0) {
+					if(const auto *dm =
+						   world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
+									 nullptr;
+					   dm && dm->isTeamMode() && !dm->friendlyFire()) {
+						if(const Actor *spawner_actor = refEntity<Actor>(m_spawner);
+						   spawner_actor && spawner_actor->clientId() >= 0 &&
+						   dm->clientTeam(spawner_actor->clientId()) ==
+							   dm->clientTeam(hit_actor->clientId()))
+							ff_blocked = true;
+					}
+				}
+
+				if(!hit_actor->isDead() && !ff_blocked) {
 					if(m_aim_zone == 2) {
 						hit_actor->applyEyeCripple(8.0f);
 					} else if(m_aim_zone == 3) {

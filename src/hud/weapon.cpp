@@ -89,25 +89,8 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		if(active_mode != AttackMode::single && active_mode != AttackMode::burst)
 			ap_cost = clamped_aim != 0 ? 4 : 3;
 
-		if(sp) {
-			if(const auto *rpg = sp->activeSoldierRPG()) {
-				auto hasStr = [](const vector<string> &v, const char *name) {
-					for(const auto &s : v)
-						if(s == name)
-							return true;
-					return false;
-				};
-				if(m_weapon.hasRangedAttack()) {
-					if(hasStr(rpg->perks, "Bonus Rate of Fire"))
-						ap_cost -= 1;
-					if(hasStr(rpg->traits, "Fast Shot"))
-						ap_cost -= 1;
-				} else if(hasStr(rpg->perks, "Bonus HtH Attacks")) {
-					ap_cost -= 1;
-				}
-				ap_cost = max(2, ap_cost);
-			}
-		}
+		if(sp)
+			ap_cost = sp->weaponAPCost(nullptr, active_mode, clamped_aim);
 
 		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(4.0f, 2.0f));
 		FontStyle mode_style{m_style.enabled_color, ColorId::black, HAlign::left, VAlign::bottom};

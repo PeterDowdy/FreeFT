@@ -149,6 +149,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 						 EntityRef carrier_filter = EntityRef());
 	void checkVictoryConditions();
 	void resetMatch();
+	void resetSkirmishRound();
 	void replicateMatchState(int target_id);
 	void broadcastChatLine(const string &line);
 	void sendTeamChatLine(int team, const string &line);
@@ -160,6 +161,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 						 EntityRef exclude_ref = EntityRef()) const;
 
 	int clientTeamFaction(int client_id) const;
+	int hostTeamFaction() const;
 	int findOpenSeat(int vehicle_id) const;
 	void dismountClient(int client_id, bool replicate_self);
 	void onClientConnected(int client_id, const string &nick_name) override;
@@ -179,6 +181,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	double m_turn_timer = turn_duration;
 	AdminCallback m_admin_callback;
 	bool m_skirmish_round_awarded = false;
+	bool m_skirmish_round_reset_pending = false;
 	double m_match_elapsed = 0.0;
 	double m_match_sync_timer = 0.0;
 	int m_team_scores[2] = {0, 0};
@@ -247,6 +250,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int m_active_turn_client = -1;
 	double m_turn_timer = 0.0;
 	bool m_skirmish_round_awarded = false;
+	bool m_skirmish_round_reset_pending = false;
 	double m_match_elapsed = 0.0;
 	int m_team_scores[2] = {0, 0};
 	bool m_match_over = false;

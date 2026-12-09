@@ -89,6 +89,18 @@ Door::Door(CXmlNode node) : EntityImpl(node) {
 		if(hp > 0)
 			m_max_hit_points = hp;
 	}
+	int opened = node.tryAttrib<int>("opened", 0);
+	if(opened != 0) {
+		DoorState target_state =
+			(opened == 2 || classId() == DoorClassId::rotating_out) ?
+				DoorState::opened_out :
+				DoorState::opened_in;
+		if(m_proto.seq_ids[target_state] != -1) {
+			m_state = target_state;
+			playSequence(m_proto.seq_ids[m_state], false);
+			m_bbox = computeBBox(m_state);
+		}
+	}
 }
 
 Door::Door(const DoorProto &proto) : EntityImpl(proto) { initialize(); }
@@ -105,6 +117,10 @@ XmlNode Door::save(XmlNode parent) const {
 		node.addAttrib("lock_diff", m_lock_difficulty);
 	if(m_max_hit_points != 100 || m_hit_points != 100)
 		node.addAttrib("hp", m_hit_points);
+	if(m_state == DoorState::opened_in || m_state == DoorState::opening_in)
+		node.addAttrib("opened", 1);
+	else if(m_state == DoorState::opened_out || m_state == DoorState::opening_out)
+		node.addAttrib("opened", 2);
 	return node;
 }
 

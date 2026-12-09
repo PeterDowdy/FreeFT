@@ -58,6 +58,7 @@ class Controller {
 		ending_choice,
 		save_slots,
 		loot_transfer,
+		vehicle_trunk,
 	};
 
 	void updatePC();
@@ -92,6 +93,7 @@ class Controller {
 	void drawEndingChoiceModal(Canvas2D &) const;
 	void drawSaveSlotsModal(Canvas2D &) const;
 	void drawLootTransferModal(Canvas2D &) const;
+	void drawVehicleTrunkModal(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
@@ -209,6 +211,7 @@ class Controller {
 	string m_hud_toast;
 	float m_hud_toast_timer = 0.0f;
 	int m_aim_zone = 0; // 0=torso, 1=head, 2=eyes, 3=arms, 4=legs, 5=groin
+	bool m_prefer_burst = false;
 	audio::PPlayback m_voiceover;
 	audio::PPlayback m_bgm;
 	string m_bgm_track;
@@ -239,9 +242,12 @@ class Controller {
 	int2 m_drag_end = {0, 0};
 	vector<int> m_selected_pcs;
 
-	// Two-pane container / corpse loot transfer state
+	// Two-pane container / corpse loot transfer & vehicle trunk state
 	game::EntityRef m_loot_target_ref;
 	bool m_loot_left_focus = false;
+	bool m_trunk_left_focus = false;
+	int m_trunk_left_scroll = 0;
+	int m_trunk_right_scroll = 0;
 
 	// Scrollable combat / event log ticker
 	std::deque<string> m_combat_log;

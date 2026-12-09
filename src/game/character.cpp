@@ -138,7 +138,8 @@ PlayableCharacter::PlayableCharacter(MemoryStream &sr)
 	: m_character(sr), m_class_id(CharacterClass::defaultId()) {
 	m_entity_ref.load(sr);
 	m_class_id = decodeInt(sr);
-	ASSERT(CharacterClass::isValidId(m_class_id));
+	if(!CharacterClass::isValidId(m_class_id))
+		m_class_id = 0;
 }
 
 void PlayableCharacter::save(MemoryStream &sr) const {

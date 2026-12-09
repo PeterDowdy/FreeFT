@@ -249,12 +249,12 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
-	if(!isClient() && source && source != ref()) {
+	if(!isClient() && source && source != ref() && clientId() >= 0) {
 		if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
 									  nullptr;
 		   dm && dm->isTeamMode() && !dm->friendlyFire()) {
 			if(const Actor *source_actor = refEntity<Actor>(source);
-			   source_actor &&
+			   source_actor && source_actor->clientId() >= 0 &&
 			   dm->clientTeam(source_actor->clientId()) == dm->clientTeam(clientId()))
 				return;
 		}
@@ -676,12 +676,16 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 
 	if(target) {
 		Actor *hit_actor = refEntity<Actor>(target);
+		SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 		// Apply target Armor Class (AC) hit-chance penalty for melee
 		if(hit_actor && !hit_actor->isDead()) {
-			float ac_penalty = clamp(hit_actor->armorClass() * 0.005f, 0.0f, 0.25f);
-			if(ac_penalty > 0.0f && random() < ac_penalty) {
-				onAttackMiss(false);
-				return;
+			const SoldierRPG *hit_rpg = sp ? sp->soldierRPGForEntity(target) : nullptr;
+			if(!(hit_rpg && hit_rpg->unconscious)) {
+				float ac_penalty = clamp(hit_actor->armorClass() * 0.005f, 0.0f, 0.25f);
+				if(ac_penalty > 0.0f && random() < ac_penalty) {
+					onAttackMiss(false);
+					return;
+				}
 			}
 		}
 
@@ -690,7 +694,6 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 		int aim_zone = 0;
 		bool crit = false;
 		float armor_bypass = 0.0f;
-		SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 		if(sp) {
 			damage_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
 			if(sp->soldierRPGForEntity(ref()) != nullptr)
@@ -850,7 +853,10 @@ float Actor::estimateHitChance(const Weapon &weapon, const Entity *target) {
 	if(!target)
 		return 0.0f;
 	float chance = ThinkingEntity::estimateHitChance(weapon, target->boundingBox());
-	if(target->typeId() == EntityId::actor) {
+	bool already_applied =
+		m_order && m_order->typeId() == OrderTypeId::attack &&
+		static_cast<const AttackOrder *>(m_order.get())->m_target == target->ref();
+	if(!already_applied && target->typeId() == EntityId::actor) {
 		const auto *target_actor = static_cast<const Actor *>(target);
 		float ac_penalty = clamp(target_actor->armorClass() * 0.005f, 0.0f, 0.25f);
 		chance = clamp(chance - ac_penalty, 0.0f, 1.0f);

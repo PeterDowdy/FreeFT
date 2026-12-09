@@ -165,6 +165,12 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("jet", ProtoId::other);
 	if(has("voodoo"))
 		return tryId("voodoo", ProtoId::other);
+	if(has("healing_powder") || has("healing powder"))
+		return tryId("healing_powder", ProtoId::other);
+	if(has("mutie"))
+		return tryId("mutie", ProtoId::other);
+	if(has("afterburner_gum") || has("afterburner"))
+		return tryId("afterburner_gum", ProtoId::other);
 	if(has("nuka"))
 		return tryId("nuka_cola", ProtoId::other);
 	if(has("booze") || has("beer") || has("rotgut"))
@@ -238,6 +244,49 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 			return tryId(has("mk2") ? "raider_armour_mk2" : "raider_armour", ProtoId::armour);
 	}
 
+	// Ammo (checked before weapons to avoid shotgun/gauss/rocket/energy collisions)
+	if(has("7.62") || has("762"))
+		return tryId("762mm", ProtoId::ammo);
+	if(has("5.56") || has("556"))
+		return tryId("556mm", ProtoId::ammo);
+	if(has("9mm") && has("ap"))
+		return tryId("9mm_ap", ProtoId::ammo);
+	if(has("9mm") && has("jhp"))
+		return tryId("9mm_jhp", ProtoId::ammo);
+	if(has("9mm"))
+		return tryId("9mm_ball", ProtoId::ammo);
+	if(has(".45") || has("45_cal") || has("45 cal"))
+		return tryId("45_cal", ProtoId::ammo);
+	if(has(".44") || has("44_mag") || has("44 mag"))
+		return tryId("44_mag", ProtoId::ammo);
+	if(has("12ga") || has("12 ga") || has("shell"))
+		return tryId("12ga_shells", ProtoId::ammo);
+	if(has("2mm"))
+		return tryId("2mm_ec", ProtoId::ammo);
+	if(has("fusion") || has("microfusion") || has("energy cell") || has("cell"))
+		return tryId("fusion_cell", ProtoId::ammo);
+	if(has("rocket_ap") || has("rocket_he") || (has("rocket") && !has("launcher")))
+		return tryId("rocket_ap", ProtoId::ammo);
+	if(has("fuel"))
+		return tryId("flamer_fuel", ProtoId::ammo);
+	if(has("ammo")) {
+		if(has("gauss"))
+			return tryId("2mm_ec", ProtoId::ammo);
+		if(has("shotgun"))
+			return tryId("12ga_shells", ProtoId::ammo);
+		if(has("plasma") || has("laser") || has("pulse") || has("energy"))
+			return tryId("fusion_cell", ProtoId::ammo);
+		if(has("rocket"))
+			return tryId("rocket_ap", ProtoId::ammo);
+		if(has("flamer"))
+			return tryId("flamer_fuel", ProtoId::ammo);
+		if(has("45"))
+			return tryId("45_cal", ProtoId::ammo);
+		if(has("44"))
+			return tryId("44_mag", ProtoId::ammo);
+		return tryId("9mm_ball", ProtoId::ammo);
+	}
+
 	// Weapons
 	if(has("gauss") && has("minigun"))
 		return tryId("gauss_minigun", ProtoId::weapon);
@@ -293,7 +342,7 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("m14_rifle", ProtoId::weapon);
 	if(has("m16"))
 		return tryId("m16", ProtoId::weapon);
-	if(has("fn_fal") || has("fn fal") || has("fal"))
+	if(has("fn_fal") || has("fn fal"))
 		return tryId("fn_fal", ProtoId::weapon);
 	if(has("ak47") || has("ak-47") || has("ak_47"))
 		return tryId("ak47", ProtoId::weapon);
@@ -311,7 +360,7 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("deagle", ProtoId::weapon);
 	if(has("colt"))
 		return tryId("colt_45", ProtoId::weapon);
-	if(has("sig"))
+	if(has("sig_sauer") || has("sig "))
 		return tryId("sig_sauer", ProtoId::weapon);
 	if(has("beretta"))
 		return tryId("beretta", ProtoId::weapon);
@@ -329,32 +378,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("spear", ProtoId::weapon);
 	if(has("club"))
 		return tryId("club", ProtoId::weapon);
-
-	// Ammo
-	if(has("7.62") || has("762"))
-		return tryId("762mm", ProtoId::ammo);
-	if(has("5.56") || has("556"))
-		return tryId("556mm", ProtoId::ammo);
-	if(has("9mm") && has("ap"))
-		return tryId("9mm_ap", ProtoId::ammo);
-	if(has("9mm") && has("jhp"))
-		return tryId("9mm_jhp", ProtoId::ammo);
-	if(has("9mm"))
-		return tryId("9mm_ball", ProtoId::ammo);
-	if(has(".45") || has("45_cal") || has("45 cal"))
-		return tryId("45_cal", ProtoId::ammo);
-	if(has(".44") || has("44_mag") || has("44 mag"))
-		return tryId("44_mag", ProtoId::ammo);
-	if(has("12ga") || has("12 ga") || has("shell"))
-		return tryId("12ga_shells", ProtoId::ammo);
-	if(has("2mm"))
-		return tryId("2mm_ec", ProtoId::ammo);
-	if(has("fusion") || has("microfusion") || has("energy cell"))
-		return tryId("fusion_cell", ProtoId::ammo);
-	if(has("rocket"))
-		return tryId("rocket_ap", ProtoId::ammo);
-	if(has("fuel"))
-		return tryId("flamer_fuel", ProtoId::ammo);
 
 	return ProtoIndex();
 }

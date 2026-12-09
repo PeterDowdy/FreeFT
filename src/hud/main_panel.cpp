@@ -105,11 +105,27 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			handleEvent(HudEvent::center_camera);
 		}
 		if(isOneOf(source, m_hud_stances) && m_pc_controller->canChangeStance()) {
+			if(m_world) {
+				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
+					if(sp->isEnemyTurn()) {
+						sp->pushToast("Enemy turn in progress!");
+						return true;
+					}
+					if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
+						sp->pushToast("Active soldier is unconscious!");
+						return true;
+					}
+				}
+			}
 			m_pc_controller->setStance((Stance)event.value);
 		}
 		if(m_hud_weapon.get() == source) {
 			if(m_world) {
 				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
+					if(sp->isEnemyTurn()) {
+						sp->pushToast("Enemy turn in progress!");
+						return true;
+					}
 					if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
 						sp->pushToast("Active soldier is unconscious!");
 						return true;

@@ -89,13 +89,17 @@ void Playback::stop(float blend_out) {
 
 void Playback::free() {
 	m_decoder.reset(nullptr);
-	if(m_source_id) {
+	if(m_source_id != 0) {
 		alSourceStop(m_source_id);
 		alDeleteSources(1, (ALuint *)&m_source_id);
+		m_source_id = 0;
 	}
-	for(int n = 0; n < max_buffers; n++)
-		if(m_buffer_ids[n])
+	for(int n = 0; n < max_buffers; n++) {
+		if(m_buffer_ids[n] != 0) {
 			alDeleteBuffers(1, (ALuint *)(m_buffer_ids + n));
+			m_buffer_ids[n] = 0;
+		}
+	}
 }
 
 void Playback::feedMoreData(uint buffer_id) {
