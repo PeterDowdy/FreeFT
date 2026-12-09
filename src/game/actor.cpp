@@ -277,7 +277,7 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
 	if(damage > 0.0f && sp) {
-		damage *= sp->rpgDefenseMultiplier(ref());
+		damage *= sp->rpgDefenseMultiplier(ref(), damage_type);
 		if(rpg && rpg->in_vehicle) {
 			if(sp->applyVehicleHullDamage(ref(), damage))
 				damage *= 0.5f;
@@ -787,56 +787,8 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 	}
 }
 
-namespace {
-struct ActorRenderInterpState {
-	const World *world_ptr = nullptr;
-	float3 last_pos = float3(0.0f, 0.0f, 0.0f);
-	float3 pos_offset = float3(0.0f, 0.0f, 0.0f);
-	double last_time = -1.0;
-};
-std::map<int, ActorRenderInterpState> s_actor_render_interp;
-}
-
 void Actor::addToRender(SceneRenderer &out, Color color) const {
-	if(world() && world()->isClient() && ref().isValid()) {
-		const int idx = ref().index();
-		const float3 actual_pos = pos();
-		const double now = currentTime();
-		auto &st = s_actor_render_interp[idx];
-		if(st.world_ptr != world() || st.last_time < 0.0 || now < st.last_time) {
-			st.world_ptr = world();
-			st.last_pos = actual_pos;
-			st.pos_offset = float3(0.0f, 0.0f, 0.0f);
-			st.last_time = now;
-		} else {
-			float3 delta = actual_pos - st.last_pos;
-			float dist_sq = dot(delta, delta);
-			if(dist_sq > 1e-6f) {
-				if(dist_sq > 256.0f)
-					st.pos_offset = float3(0.0f, 0.0f, 0.0f);
-				else
-					st.pos_offset -= delta;
-				st.last_pos = actual_pos;
-			}
-			double dt = clamp(now - st.last_time, 0.0, 0.1);
-			st.last_time = now;
-			float decay = dt > 0.0 ? std::exp(-14.0f * float(dt)) : 0.85f;
-			st.pos_offset *= decay;
-			if(dot(st.pos_offset, st.pos_offset) < 1e-5f)
-				st.pos_offset = float3(0.0f, 0.0f, 0.0f);
-		}
-
-		if(dot(st.pos_offset, st.pos_offset) > 1e-6f) {
-			Actor *self = const_cast<Actor *>(this);
-			self->setPos(actual_pos + st.pos_offset);
-			Entity::addToRender(out, color);
-			self->setPos(actual_pos);
-		} else {
-			Entity::addToRender(out, color);
-		}
-	} else {
-		Entity::addToRender(out, color);
-	}
+	Entity::addToRender(out, color);
 
 #ifdef DEBUG_SHOOTING
 	//	for(int n = 0; n < (int)m_aiming_points.size(); n++)
@@ -984,14 +936,31 @@ void Actor::onAttackMiss(bool is_pellet) {
 			int lost = (fr.weapon_jam && fr.lose_ammo) ? min(2, m_inventory.ammo().count) : 1;
 			m_inventory.useAmmo(lost);
 		}
+		bool downed_by_self_hit = false;
 		if(fr.self_hit) {
 			int graze = clamp(int(m_actor.hit_points) / 10, 1, 8);
-			if(m_hit_points > 1)
+			if(m_hit_points > 1) {
 				m_hit_points = max(1, m_hit_points - graze);
-			else
-				m_hit_points = max(0, m_hit_points - 1);
+			} else {
+				m_hit_points = 0;
+				downed_by_self_hit = true;
+				SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+				if(rpg) {
+					if(!rpg->unconscious) {
+						rpg->unconscious = true;
+						rpg->bleedout_accum = 0.0;
+						sp->pushToast("Squad member knocked unconscious! Heal before bleedout!");
+					}
+					if(canChangeStance())
+						m_stance = Stance::prone;
+					setOrder(new IdleOrder(), true);
+				} else {
+					setOrder(new DieOrder(DeathId::normal), true);
+					onKill(ref(), ref());
+				}
+			}
 		}
-		if(fr.lose_turn || fr.drop_weapon || fr.weapon_jam || fr.self_hit) {
+		if(!downed_by_self_hit && (fr.lose_turn || fr.drop_weapon || fr.weapon_jam || fr.self_hit)) {
 			setOrder(POrder(new GetHitOrder(false)), true);
 		}
 	}

@@ -14,6 +14,7 @@
 #include "game/impact.h"
 #include "game/item.h"
 #include "game/pc_controller.h"
+#include "game/perks.h"
 #include "game/projectile.h"
 #include "game/single_player_mode.h"
 #include "game/sprite.h"
@@ -1128,10 +1129,10 @@ template <class SP> static bool tryCanChoosePerk(const SP *sp, const string &per
 }
 
 static vector<string> sortedPerksForPicker(const SinglePlayerMode *sp, const SoldierRPG *rpg) {
+	(void)rpg;
 	vector<string> eligible_list, other_list;
 	for(const auto &pname : SinglePlayerMode::availablePerks()) {
-		bool owned = rpg && std::find(rpg->perks.begin(), rpg->perks.end(), pname) != rpg->perks.end();
-		if(!owned && tryCanChoosePerk(sp, pname))
+		if(tryCanChoosePerk(sp, pname))
 			eligible_list.push_back(pname);
 		else
 			other_list.push_back(pname);
@@ -1349,6 +1350,17 @@ static string formatRank(int rank) {
 	static const char *s_ranks[] = {"Initiate", "Apprentice", "Junior Knight", "Knight",
 									"Senior Knight", "Paladin", "Senior Paladin", "General"};
 	return s_ranks[clamp(rank, 0, 7)];
+}
+
+static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) {
+	static constexpr int kTierToRankIdx[6] = {0, 1, 2, 4, 7, 10};
+	return kTierToRankIdx[clamp(min_rank_idx, 0, 5)];
+}
+
+static const char *recruitMinRankName(int min_rank_idx) {
+	static const char *kTierRankNames[6] = {"Initiate", "Apprentice", "Squire",
+											"Knight",   "Paladin",    "Elder"};
+	return kTierRankNames[clamp(min_rank_idx, 0, 5)];
 }
 
 static const char *aimZoneName(int zone) {
@@ -1631,7 +1643,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 							 "Eliminate all enemy forces to complete tactical training and report "
 							 "to Bunker Alpha."));
 			tryPlayBriefingVoiceover(map_name);
-		} else if(string(map_name).starts_with("mission")) {
+		} else if(mapStem(map_name).starts_with("mission")) {
 			string title = missionDisplayTitle(map_name);
 			string fallback = stdFormat(
 				"%s\n\nObjective: Neutralize all hostile forces in the sector and reach the Exit "
@@ -1678,6 +1690,43 @@ void Controller::healActor(Actor *actor) {
 		actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0), actor->ref());
 		if(actor->currentOrder() == OrderTypeId::get_hit)
 			actor->setOrder(POrder(new IdleOrder()), true);
+	}
+}
+
+void Controller::trySwapActiveWeapon(Actor *actor) {
+	if(!actor)
+		return;
+	auto *sp = singlePlayerMode();
+	float swap_ap_cost = 0.0f;
+	if(sp) {
+		const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
+		CombatMode cm = sp->combatMode();
+		if(cm == CombatMode::turn_based || cm == CombatMode::itb) {
+			swap_ap_cost = 2.0f;
+			if(rpg) {
+				for(const auto &perk : rpg->perks) {
+					if(perk == "Quick Pockets") {
+						swap_ap_cost = 1.0f;
+						break;
+					}
+				}
+			}
+			if(rpg && rpg->ap < swap_ap_cost) {
+				showHudNotification(
+					stdFormat("Not enough AP to swap weapon (%.0f AP)", swap_ap_cost));
+				return;
+			}
+		}
+	}
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(inv.swapWeapons()) {
+		if(sp && swap_ap_cost > 0.0f)
+			sp->spendAP(swap_ap_cost, false);
+		const Weapon &w = inv.weapon();
+		string wname = w.name().empty() ? w.id() : w.name();
+		showHudNotification(stdFormat("Swapped weapon: %s", wname.c_str()));
+	} else {
+		showHudNotification("No secondary weapon available in inventory");
 	}
 }
 
@@ -1787,13 +1836,43 @@ void Controller::openHubModal(HubModal modal) {
 			m_cc_name = "Rex";
 		if(sp) {
 			const auto &rpg = sp->soldierRPG(m_cc_name);
-			m_cc_special[0] = clamp(rpg.str, 1, 10);
-			m_cc_special[1] = clamp(rpg.per, 1, 10);
-			m_cc_special[2] = clamp(rpg.end, 1, 10);
-			m_cc_special[3] = clamp(rpg.cha, 1, 10);
-			m_cc_special[4] = clamp(rpg.intel, 1, 10);
-			m_cc_special[5] = clamp(rpg.agi, 1, 10);
-			m_cc_special[6] = clamp(rpg.lck, 1, 10);
+			int base_s = rpg.str;
+			int base_p = rpg.per;
+			int base_e = rpg.end;
+			int base_c = rpg.cha;
+			int base_i = rpg.intel;
+			int base_a = rpg.agi;
+			int base_l = rpg.lck;
+			for(const auto &tr : rpg.traits) {
+				if(tr == "Gifted") {
+					base_s--;
+					base_p--;
+					base_e--;
+					base_c--;
+					base_i--;
+					base_a--;
+					base_l--;
+				} else if(tr == "Bruiser") {
+					base_s -= 2;
+				} else if(tr == "Small Frame") {
+					base_a -= 1;
+				} else if(tr == "Vat Skin") {
+					base_p += 1;
+					base_c += 1;
+				} else if(tr == "Tech Wizard") {
+					base_p += 1;
+				} else if(tr == "Domesticated") {
+					base_i -= 2;
+					base_c -= 2;
+				}
+			}
+			m_cc_special[0] = clamp(base_s, 1, 10);
+			m_cc_special[1] = clamp(base_p, 1, 10);
+			m_cc_special[2] = clamp(base_e, 1, 10);
+			m_cc_special[3] = clamp(base_c, 1, 10);
+			m_cc_special[4] = clamp(base_i, 1, 10);
+			m_cc_special[5] = clamp(base_a, 1, 10);
+			m_cc_special[6] = clamp(base_l, 1, 10);
 		}
 		int sum = 0;
 		for(int s : m_cc_special)
@@ -1945,9 +2024,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 											   bunkerNameForTier(rec.min_bunker));
 					return;
 				}
-				if(rec.min_rank_idx > sp->brotherhoodRankIndex() && !state.unlock_all_missions) {
+				int req_rank_idx = recruitMinRankToBrotherhoodIdx(rec.min_rank_idx);
+				if(req_rank_idx > sp->brotherhoodRankIndex() && !state.unlock_all_missions) {
 					m_modal_status = stdFormat("%s requires rank %s or higher.", rec.name.c_str(),
-											   formatRank(rec.min_rank_idx).c_str());
+											   recruitMinRankName(rec.min_rank_idx));
 					return;
 				}
 				bool rehired = state.hired_recruits.count(rec.name) > 0;
@@ -3920,7 +4000,10 @@ void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 				}
 			}
 		}
-		sp->worldFogOfWar().revealAround(norm_pos, 0.12f, has_scout);
+		float x_global =
+			(float(p) + clamp(norm_pos.x, 0.0f, 1.0f)) / float(s_world_map_pages_count);
+		float y_global = clamp(norm_pos.y, 0.0f, 1.0f);
+		sp->worldFogOfWar().revealAround(float2(x_global, y_global), 0.055f, has_scout);
 	}
 }
 
@@ -4313,6 +4396,127 @@ void Controller::onInput(const InputEvent &event) {
 	} else if(event.keyDown(InputKey::pagedown)) {
 		int max_scroll = max(0, (int)m_combat_log.size() - 4);
 		m_combat_log_scroll = clamp(m_combat_log_scroll - 1, 0, max_scroll);
+	} else if(int steal_key = m_config.keyForAction("steal", 'k');
+			  event.keyDown(steal_key) && singlePlayerMode() &&
+			  (!isBunkerMap() || steal_key != 'k')) {
+		if(enemy_turn)
+			showHudNotification("Enemy turn in progress!");
+		else if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(auto *sp = singlePlayerMode())
+			sp->tryStealNearby();
+	} else if(event.keyDown(m_config.keyForAction("formation", 'h')) && singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode()) {
+			sp->cycleSquadFormation();
+			showHudNotification(
+				stdFormat("Squad Formation: %s",
+						  SinglePlayerMode::formationName(sp->squadFormation())));
+		}
+	} else if(event.keyDown(m_config.keyForAction("stance", 't')) && singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode()) {
+			sp->cycleSquadStance();
+			showHudNotification(
+				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
+		}
+	} else if(event.keyDown(m_config.keyForAction("reload", 'r'))) {
+		if(enemy_turn) {
+			showHudNotification("Enemy turn in progress!");
+		} else if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(m_pc_controller) {
+			if(auto *sp = singlePlayerMode()) {
+				using CM = std::decay_t<decltype(sp->combatMode())>;
+				if(sp->combatMode() != CM::real_time && !sp->spendAP(2)) {
+					showHudNotification(sp->combatMode() == CM::turn_based ?
+											"Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
+											"Not enough AP to reload (2 AP)");
+					return;
+				}
+			}
+			m_pc_controller->reload();
+		}
+	} else if(event.keyDown(m_config.keyForAction("stimpak", 'u')) && singlePlayerMode()) {
+		if(enemy_turn) {
+			showHudNotification("Enemy turn in progress!");
+		} else if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
+			int healed = 0;
+			string item_name;
+			if(sp->useStimpak(actor, &healed, &item_name)) {
+				string msg = stdFormat("Used %s (+%d HP)", item_name.c_str(), healed);
+				printf("%s\n", msg.c_str());
+				showHudNotification(std::move(msg));
+			} else {
+				string msg = "No Stimpaks in inventory / already at full HP";
+				printf("%s\n", msg.c_str());
+				showHudNotification(std::move(msg));
+			}
+		}
+	} else if(event.keyDown(m_config.keyForAction("aim", 'y')) && singlePlayerMode()) {
+		if(enemy_turn) {
+			showHudNotification("Enemy turn in progress!");
+		} else if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
+			int requested_zone = (sp->aimZone(actor) + 1) % 6;
+			sp->setAimZone(requested_zone, actor);
+			m_aim_zone = sp->aimZone(actor);
+			if(requested_zone != 0 && m_aim_zone == 0)
+				showHudNotification("Aim Zone: Torso (Fast Shot)");
+			else
+				showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
+		}
+	} else if(event.keyDown(m_config.keyForAction("sneak", 'x')) && singlePlayerMode()) {
+		if(enemy_turn)
+			showHudNotification("Enemy turn in progress!");
+		else if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(auto *sp = singlePlayerMode())
+			sp->toggleSneak();
+	} else if(event.keyDown(m_config.keyForAction("overwatch", 'w')) && singlePlayerMode()) {
+		if(enemy_turn)
+			showHudNotification("Enemy turn in progress!");
+		else if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(auto *sp = singlePlayerMode())
+			sp->toggleOverwatch();
+	} else if(event.keyDown(m_config.keyForAction("grenade", 'g')) && singlePlayerMode()) {
+		if(enemy_turn) {
+			showHudNotification("Enemy turn in progress!");
+		} else if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
+			const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
+			float3 target_pos = actor ? actor->pos() + float3(6.0f, 0.0f, 0.0f) : float3(0, 0, 0);
+			if(!isect.empty() && isect.distance() < (float)inf && isect.distance() > (float)-inf)
+				target_pos = m_screen_ray.at(isect.distance());
+			sp->throwGrenade(target_pos);
+		}
+	} else if(event.keyDown(m_config.keyForAction("combat_mode", InputKey::f2)) &&
+			  singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode()) {
+			CombatMode next = sp->cycleCombatMode();
+			if(next == CombatMode::itb) {
+				m_command_all_squad = false;
+				m_selected_pcs = {sp->activePCIndex()};
+			}
+			const char *label = next == CombatMode::real_time ? "Combat Mode: Real-Time (RT)" :
+								next == CombatMode::ctb		  ? "Combat Mode: Continuous TB (CTB)" :
+								next == CombatMode::turn_based ?
+									"Combat Mode: Squad TB (STB) - ENTER to End Turn" :
+									"Combat Mode: Individual TB (ITB) - ENTER to End Turn";
+			showHudNotification(label);
+		}
+	} else if(event.keyDown(m_config.keyForAction("swap_weapon", InputKey::f5)) &&
+			  m_world->mode() == World::Mode::single_player) {
+		if(enemy_turn) {
+			showHudNotification("Enemy turn in progress!");
+		} else if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(actor) {
+			trySwapActiveWeapon(actor);
+		}
 	} else if(event.keyDown('p') && m_world->mode() == World::Mode::single_player)
 		m_tactical_pause = !m_tactical_pause;
 	else if(event.keyDown('m') && singlePlayerMode())
@@ -4326,14 +4530,6 @@ void Controller::onInput(const InputEvent &event) {
 		showHudNotification(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
 	} else if(event.keyDown('k') && isBunkerMap())
 		openHubModal(HubModal::merchant);
-	else if(event.keyDown(m_config.keyForAction("steal", 'k')) && singlePlayerMode()) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(auto *sp = singlePlayerMode())
-			sp->tryStealNearby();
-	}
 	else if(event.keyDown('n') && isBunkerMap())
 		triggerBunkerMedic();
 	else if(event.keyDown('j') && isBunkerMap())
@@ -4374,21 +4570,8 @@ void Controller::onInput(const InputEvent &event) {
 				}
 			}
 		}
-	} else if(event.keyDown(m_config.keyForAction("formation", 'h')) && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
-			sp->cycleSquadFormation();
-			showHudNotification(
-				stdFormat("Squad Formation: %s",
-						  SinglePlayerMode::formationName(sp->squadFormation())));
-		}
 	} else if(event.keyDown('h') && !singlePlayerMode()) {
 		m_hud->setVisible(m_hud->isVisible() ^ 1);
-	} else if(event.keyDown(m_config.keyForAction("stance", 't')) && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
-			sp->cycleSquadStance();
-			showHudNotification(
-				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
-		}
 	} else if(event.keyDown('i'))
 		m_hud->showLayer(hud::layer_inventory);
 	else if(event.keyDown('c'))
@@ -4460,83 +4643,8 @@ void Controller::onInput(const InputEvent &event) {
 			showHudNotification("Active soldier is unconscious!");
 		else if(m_pc_controller)
 			m_pc_controller->setStance(Stance::prone);
-	} else if(event.keyDown(m_config.keyForAction("reload", 'r'))) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(m_pc_controller) {
-			if(auto *sp = singlePlayerMode()) {
-				using CM = std::decay_t<decltype(sp->combatMode())>;
-				if(sp->combatMode() != CM::real_time && !sp->spendAP(2)) {
-					showHudNotification(sp->combatMode() == CM::turn_based ?
-											"Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
-											"Not enough AP to reload (2 AP)");
-					return;
-				}
-			}
-			m_pc_controller->reload();
-		}
-	} else if(event.keyDown(m_config.keyForAction("stimpak", 'u')) && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			int healed = 0;
-			string item_name;
-			if(sp->useStimpak(actor, &healed, &item_name)) {
-				string msg = stdFormat("Used %s (+%d HP)", item_name.c_str(), healed);
-				printf("%s\n", msg.c_str());
-				showHudNotification(std::move(msg));
-			} else {
-				string msg = "No Stimpaks in inventory / already at full HP";
-				printf("%s\n", msg.c_str());
-				showHudNotification(std::move(msg));
-			}
-		}
 	} else if(event.keyDown('l') && singlePlayerMode()) {
 		openHubModal(HubModal::char_sheet);
-	} else if(event.keyDown(m_config.keyForAction("aim", 'y')) && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			int requested_zone = (sp->aimZone(actor) + 1) % 6;
-			sp->setAimZone(requested_zone, actor);
-			m_aim_zone = sp->aimZone(actor);
-			if(requested_zone != 0 && m_aim_zone == 0)
-				showHudNotification("Aim Zone: Torso (Fast Shot)");
-			else
-				showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
-		}
-	} else if(event.keyDown(m_config.keyForAction("sneak", 'x')) && singlePlayerMode()) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(auto *sp = singlePlayerMode())
-			sp->toggleSneak();
-	} else if(event.keyDown(m_config.keyForAction("overwatch", 'w')) && singlePlayerMode()) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(auto *sp = singlePlayerMode())
-			sp->toggleOverwatch();
-	} else if(event.keyDown(m_config.keyForAction("grenade", 'g')) && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
-			float3 target_pos = actor ? actor->pos() + float3(6.0f, 0.0f, 0.0f) : float3(0, 0, 0);
-			if(!isect.empty() && isect.distance() < (float)inf && isect.distance() > (float)-inf)
-				target_pos = m_screen_ray.at(isect.distance());
-			sp->throwGrenade(target_pos);
-		}
 	} else if(event.keyDown('e') && singlePlayerMode()) {
 		if(enemy_turn) {
 			showHudNotification("Enemy turn in progress!");
@@ -4587,21 +4695,6 @@ void Controller::onInput(const InputEvent &event) {
 			if(!handled && !sp->boardNearbyVehicle())
 				showHudNotification("No trap, switch, vehicle, container, or corpse nearby");
 		}
-	} else if(event.keyDown(m_config.keyForAction("combat_mode", InputKey::f2)) &&
-			  singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
-			CombatMode next = sp->cycleCombatMode();
-			if(next == CombatMode::itb) {
-				m_command_all_squad = false;
-				m_selected_pcs = {sp->activePCIndex()};
-			}
-			const char *label = next == CombatMode::real_time ? "Combat Mode: Real-Time (RT)" :
-								next == CombatMode::ctb		  ? "Combat Mode: Continuous TB (CTB)" :
-								next == CombatMode::turn_based ?
-									"Combat Mode: Squad TB (STB) - ENTER to End Turn" :
-									"Combat Mode: Individual TB (ITB) - ENTER to End Turn";
-			showHudNotification(label);
-		}
 	} else if(event.keyDown(InputKey::f3) && singlePlayerMode()) {
 		if(enemy_turn)
 			showHudNotification("Enemy turn in progress!");
@@ -4637,22 +4730,6 @@ void Controller::onInput(const InputEvent &event) {
 		m_viewer.setHideOccluders(true);
 	} else if(event.keyUp(InputKey::lalt)) {
 		m_viewer.setHideOccluders(m_peek_occluders);
-	} else if(event.keyDown(m_config.keyForAction("swap_weapon", InputKey::f5)) &&
-			  m_world->mode() == World::Mode::single_player) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(actor) {
-			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(inv.swapWeapons()) {
-				const Weapon &w = inv.weapon();
-				string wname = w.name().empty() ? w.id() : w.name();
-				showHudNotification(stdFormat("Swapped weapon: %s", wname.c_str()));
-			} else {
-				showHudNotification("No secondary weapon available in inventory");
-			}
-		}
 	} else if(event.keyDown(InputKey::f6) && m_world->mode() == World::Mode::single_player) {
 		m_show_minimap = !m_show_minimap;
 		showHudNotification(m_show_minimap ? "Tactical Radar: ON" : "Tactical Radar: OFF");
@@ -5043,8 +5120,32 @@ void Controller::onInput(const InputEvent &event) {
 
 			if(auto *sp = singlePlayerMode()) {
 				if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->in_vehicle) {
-					sp->fireVehicleCannon(target_pos);
-					return;
+					const auto &vinst = sp->activeVehicleInstance();
+					const auto &vspec = vinst.spec();
+					bool has_cannon = vspec.has_turret && sp->vehicleState().cannon_ammo > 0;
+					if(has_cannon) {
+						sp->fireVehicleCannon(target_pos);
+						return;
+					}
+					bool can_port_fire = actor && vinst.canFireFromPort(actor->ref());
+					if(!can_port_fire && actor && vinst.seatOf(actor->ref()) == -1 &&
+					   !vinst.destroyed && vspec.firing_ports > 0) {
+						const auto &pp = sp->vehicleState().passenger_pcs;
+						int active_pc = sp->activePCIndex();
+						for(int s = 0; s < (int)pp.size(); s++) {
+							if(pp[s] == active_pc) {
+								int first_port_seat = vspec.has_turret ? 2 : 1;
+								if(s >= first_port_seat &&
+								   (s - first_port_seat) < vspec.firing_ports)
+									can_port_fire = true;
+								break;
+							}
+						}
+					}
+					if(!can_port_fire) {
+						showHudNotification("Cannot fire from this vehicle seat!");
+						return;
+					}
 				}
 			}
 
@@ -6727,14 +6828,7 @@ bool Controller::handleTacticalToolbarClick(float2 pos) {
 			if(pc_unconscious) {
 				showHudNotification("Active soldier is unconscious!");
 			} else if(actor) {
-				auto &inv = const_cast<ActorInventory &>(actor->inventory());
-				if(inv.swapWeapons()) {
-					const Weapon &w = inv.weapon();
-					string wname = w.name().empty() ? w.id() : w.name();
-					showHudNotification(stdFormat("Swapped weapon: %s", wname.c_str()));
-				} else {
-					showHudNotification("No secondary weapon available in inventory");
-				}
+				trySwapActiveWeapon(actor);
 			}
 			break;
 		case 1: { // [F2] Mode
@@ -7441,22 +7535,6 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 			if(pt.x + r < vp.x() || pt.x - r > vp.ex() || pt.y + r < vp.y() || pt.y - r > vp.ey())
 				continue;
 			canvas.addFilledEllipse(pt, float2(r, r * 0.52f), d.color, 16);
-		}
-	}
-
-	// 0b. Subtle atmospheric Day/Night ambient tint (SP outside bunkers)
-	if(const auto *sp_tint = singlePlayerMode(); sp_tint && !isBunkerMap()) {
-		int hour = SinglePlayerMode::campaignState().campaign_hours % 24;
-		if(hour < 0)
-			hour += 24;
-		FColor tint(0.0f, 0.0f, 0.0f, 0.0f);
-		if(hour >= 20 || hour < 5)
-			tint = FColor(0.04f, 0.08f, 0.22f, 0.16f);
-		else if((hour >= 5 && hour < 7) || (hour >= 18 && hour < 20))
-			tint = FColor(0.85f, 0.45f, 0.14f, 0.08f);
-		if(tint.a > 0.0f) {
-			canvas.setMaterial({});
-			canvas.addFilledRect(FRect(canvas.viewport()), tint);
 		}
 	}
 
@@ -8443,7 +8521,9 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
 						state.squad_roster.end();
 		bool bunker_locked = rec.min_bunker > bunker_tier && !state.unlock_all_missions;
-		bool rank_locked = rec.min_rank_idx > player_rank && !state.unlock_all_missions;
+		bool rank_locked =
+			recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) > player_rank &&
+			!state.unlock_all_missions;
 		bool locked = bunker_locked || rank_locked;
 		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
 				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
@@ -8487,7 +8567,8 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 
 		string action_text = in_squad	   ? "[IN SQUAD: Dismiss]" :
 							 bunker_locked ? stdFormat("[%s]", bunkerNameForTier(rec.min_bunker)) :
-							 rank_locked   ? "[Rank Req]" :
+							 rank_locked   ? stdFormat("[Req: %s]",
+													   recruitMinRankName(rec.min_rank_idx)) :
 											 "[RECRUIT]";
 		float2 action_sz = float2(font.evalExtents(action_text).size());
 		FColor action_col = in_squad ? FColor(1.0f, 0.55f, 0.40f, 1.0f) :
@@ -9071,14 +9152,15 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	if(m_world_free_roam) {
 		if(sp) {
 			const auto &wfow = const_cast<SinglePlayerMode *>(sp)->worldFogOfWar();
-			constexpr int cols = game::WorldFogOfWar::kCols;
+			constexpr int cols_per_page = game::WorldFogOfWar::kCols / s_world_map_pages_count;
 			constexpr int rows = game::WorldFogOfWar::kRows;
-			float cell_w = map_rect.width() / float(cols);
+			float cell_w = map_rect.width() / float(cols_per_page);
 			float cell_h = map_rect.height() / float(rows);
 			for(int gy = 0; gy < rows; gy++) {
-				for(int gx = 0; gx < cols; gx++) {
-					float2 sample_pt((float(gx) + 0.5f) / float(cols),
-									 (float(gy) + 0.5f) / float(rows));
+				for(int gx = 0; gx < cols_per_page; gx++) {
+					float nx = (float(gx) + 0.5f) / float(cols_per_page);
+					float ny = (float(gy) + 0.5f) / float(rows);
+					float2 sample_pt((float(page) + nx) / float(s_world_map_pages_count), ny);
 					float vis = clamp(wfow.sampleVisibility(sample_pt), 0.0f, 1.0f);
 					float fog_alpha = (1.0f - vis) * 0.72f;
 					if(fog_alpha > 0.02f) {
@@ -9272,12 +9354,17 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 	float max_cw = sp->maxCarryWeight(*rpg);
 	bool encumbered = actor && sp->isEncumbered(actor);
 
-	string form_txt =
-		stdFormat("[H] %s", SinglePlayerMode::formationName(sp->squadFormation()));
+	string form_key = formatToolbarKeyName(m_config.keyForAction("formation", 'h'));
+	string stance_key = formatToolbarKeyName(m_config.keyForAction("stance", 't'));
+	string swap_key = formatToolbarKeyName(m_config.keyForAction("swap_weapon", InputKey::f5));
+
+	string form_txt = stdFormat("[%s] %s", form_key.c_str(),
+								SinglePlayerMode::formationName(sp->squadFormation()));
 	string stance_txt =
-		stdFormat("[T] %s", SinglePlayerMode::stanceName(sp->squadStance()));
+		stdFormat("[%s] %s", stance_key.c_str(), SinglePlayerMode::stanceName(sp->squadStance()));
 	string cw_txt = encumbered ? stdFormat("CW %.0f/%.0f [ENC]", cw, max_cw) :
 								 stdFormat("CW %.0f/%.0f", cw, max_cw);
+	string swap_txt = stdFormat("[%s] Swap", swap_key.c_str());
 
 	struct BadgeSpec {
 		string label;
@@ -9292,7 +9379,7 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 		 encumbered ? FColor(0.22f, 0.04f, 0.04f, 0.90f) : FColor(0.03f, 0.06f, 0.04f, 0.84f),
 		 encumbered ? FColor(1.0f, 0.28f, 0.22f, 0.98f) : FColor(0.42f, 0.72f, 0.45f, 0.85f),
 		 encumbered ? FColor(1.0f, 0.45f, 0.40f, 1.0f) : FColor(0.86f, 0.95f, 0.85f, 1.0f)},
-		{"[F5] Swap", FColor(0.05f, 0.06f, 0.03f, 0.84f), FColor(0.88f, 0.76f, 0.32f, 0.88f),
+		{swap_txt, FColor(0.05f, 0.06f, 0.03f, 0.84f), FColor(0.88f, 0.76f, 0.32f, 0.88f),
 		 FColor(1.0f, 0.92f, 0.58f, 1.0f)},
 	};
 
@@ -9410,26 +9497,34 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		for(int i = 0; i < pcount; i++) {
 			const string &pname = sorted_perks[pscroll + i];
 			FRect prow = charSheetPerkRowRect(panel, i);
-			bool owned = std::find(rpg->perks.begin(), rpg->perks.end(), pname) != rpg->perks.end();
-			bool eligible = owned || tryCanChoosePerk(sp, pname);
+			int cur_rank = (int)std::count(rpg->perks.begin(), rpg->perks.end(), pname);
+			const PerkDef *pdef = PerkDatabase::instance().findPerk(pname);
+			int max_ranks = pdef ? max(1, pdef->max_ranks) : 1;
+			bool maxed = cur_rank >= max_ranks;
+			bool can_choose = !maxed && tryCanChoosePerk(sp, pname);
 			bool hov = pointInRect(mpos, prow);
 			canvas.setMaterial({});
-			canvas.addFilledRect(prow, owned	  ? FColor(0.06f, 0.14f, 0.07f, 0.85f) :
-									   !eligible  ? FColor(0.07f, 0.05f, 0.05f, 0.80f) :
-									   hov		  ? FColor(0.18f, 0.24f, 0.10f, 0.96f) :
-													FColor(0.05f, 0.08f, 0.06f, 0.88f));
-			canvas.addRect(prow, owned	   ? FColor(0.35f, 0.72f, 0.40f, 0.75f) :
-								 !eligible ? FColor(0.45f, 0.28f, 0.28f, 0.65f) :
-								 hov	   ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-											 FColor(0.45f, 0.55f, 0.35f, 0.80f));
-			string plbl = owned		? stdFormat("[%d] %s (Owned)", i + 1, pname.c_str()) :
-						  !eligible ? stdFormat("[%d] %s (Req)", i + 1, pname.c_str()) :
-									  stdFormat("[%d] %s", i + 1, pname.c_str());
+			canvas.addFilledRect(prow, maxed	   ? FColor(0.06f, 0.14f, 0.07f, 0.85f) :
+									   !can_choose ? FColor(0.07f, 0.05f, 0.05f, 0.80f) :
+									   hov		   ? FColor(0.18f, 0.24f, 0.10f, 0.96f) :
+													 FColor(0.05f, 0.08f, 0.06f, 0.88f));
+			canvas.addRect(prow, maxed		 ? FColor(0.35f, 0.72f, 0.40f, 0.75f) :
+								 !can_choose ? FColor(0.45f, 0.28f, 0.28f, 0.65f) :
+								 hov		 ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
+											   FColor(0.45f, 0.55f, 0.35f, 0.80f));
+			string plbl = maxed ? stdFormat("[%d] %s (Owned)", i + 1, pname.c_str()) :
+						  (cur_rank > 0 && cur_rank < max_ranks) ?
+							  (can_choose ? stdFormat("[%d] %s (Rank %d/%d)", i + 1, pname.c_str(),
+													  cur_rank, max_ranks) :
+											stdFormat("[%d] %s (Rank %d/%d Req)", i + 1,
+													  pname.c_str(), cur_rank, max_ranks)) :
+						  !can_choose ? stdFormat("[%d] %s (Req)", i + 1, pname.c_str()) :
+										stdFormat("[%d] %s", i + 1, pname.c_str());
 			small_font.draw(canvas, float2(prow.x() + 6.0f, prow.y() + 2.0f),
-							{(IColor)(owned		? FColor(0.55f, 0.78f, 0.58f, 0.9f) :
-									  !eligible ? FColor(0.55f, 0.46f, 0.46f, 0.85f) :
-									  hov		? FColor(1.0f, 0.96f, 0.65f, 1.0f) :
-												  FColor(0.92f, 0.95f, 0.88f, 1.0f)),
+							{(IColor)(maxed		  ? FColor(0.55f, 0.78f, 0.58f, 0.9f) :
+									  !can_choose ? FColor(0.55f, 0.46f, 0.46f, 0.85f) :
+									  hov		  ? FColor(1.0f, 0.96f, 0.65f, 1.0f) :
+													FColor(0.92f, 0.95f, 0.88f, 1.0f)),
 							 ColorId::black},
 							plbl);
 		}

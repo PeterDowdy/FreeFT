@@ -210,7 +210,7 @@ void VehicleInstance::steerAndDrive(float dt, float3 target_pos, int pilot_skill
 	float2 delta(target_pos.x - pos.x, target_pos.z - pos.z);
 	float dist = length(delta);
 
-	if(dist < 0.5f) {
+	if(dist < 0.005f) {
 		float decel = eff_max_speed * 2.5f;
 		speed = max(0.0f, speed - decel * dt);
 		return;

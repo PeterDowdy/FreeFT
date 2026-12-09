@@ -224,7 +224,7 @@ void Projectile::think() {
 							est_dmg = max(0.0f, (raw_dmg - dt) *
 													(1.0f - clamp(dr + m_ammo_dr_mod, 0.0f, 0.90f)));
 							if(est_dmg > 0.0f)
-								est_dmg *= sp->rpgDefenseMultiplier(hit_ref);
+								est_dmg *= sp->rpgDefenseMultiplier(hit_ref, dmg_type);
 						}
 						if(est_dmg > 35.0f) {
 							PCIndex pc_idx = sp->findPC(hit_ref);

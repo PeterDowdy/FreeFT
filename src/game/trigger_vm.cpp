@@ -1009,14 +1009,37 @@ string TriggerVM::serializeState() const {
 	}
 	for(size_t i = 0; i < m_triggers.size(); i++) {
 		const TriggerRule &r = m_triggers[i];
-		if(r.fired || !r.enabled) {
+		if(r.executing || r.fired || !r.enabled) {
 			emitSep();
-			oss << "R:" << i << '=' << (r.fired ? 1 : 0) << ',' << (r.enabled ? 1 : 0);
+			oss << "R:" << i << '=' << (r.fired ? 1 : 0) << ',' << (r.enabled ? 1 : 0) << ','
+				<< (r.executing ? 1 : 0) << ',' << r.action_pc << ',' << r.wait_remaining;
 		}
 	}
 	for(const auto &kv : m_object_states) {
 		emitSep();
 		oss << "O:" << escapeVmField(kv.first) << '=' << kv.second;
+	}
+	for(const auto &kv : m_speech_bindings) {
+		emitSep();
+		oss << "SB:" << escapeVmField(kv.first) << '=' << escapeVmField(kv.second);
+	}
+	for(const auto &p : m_multi_patrols) {
+		if(!p.actor_ref.isValid() || p.nodes.size() < 2)
+			continue;
+		auto ms = memorySaver();
+		p.actor_ref.save(ms);
+		CSpan<char> ref_bytes = ms.data();
+		string ref_hex;
+		ref_hex.reserve((size_t)ref_bytes.size() * 2);
+		for(char b : ref_bytes) {
+			char buf[3];
+			std::snprintf(buf, sizeof(buf), "%02X", (unsigned char)b);
+			ref_hex += buf;
+		}
+		emitSep();
+		oss << "MP:" << ref_hex << ',' << p.current_idx << ',' << p.wait_timer;
+		for(const float3 &n : p.nodes)
+			oss << ',' << n.x << ',' << n.y << ',' << n.z;
 	}
 	for(const auto &s : m_speeches_fired) {
 		emitSep();
@@ -1040,6 +1063,8 @@ void TriggerVM::deserializeState(const string &data) {
 	m_vars.clear();
 	m_timers.clear();
 	m_object_states.clear();
+	m_speech_bindings.clear();
+	m_multi_patrols.clear();
 	m_speeches_fired.clear();
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
@@ -1057,17 +1082,18 @@ void TriggerVM::deserializeState(const string &data) {
 
 	auto tokens = splitChar(data, ';');
 	for(const string &tok : tokens) {
-		if(tok.size() < 2 || tok[1] != ':')
+		size_t colon = tok.find(':');
+		if(colon == string::npos || colon == 0)
 			continue;
-		char kind = tok[0];
-		string payload = tok.substr(2);
-		if(kind == 'M') {
+		string kind = tok.substr(0, colon);
+		string payload = tok.substr(colon + 1);
+		if(kind == "M") {
 			auto parts = splitChar(payload, ',');
 			if(parts.size() >= 2) {
 				m_fired_count = std::atoi(parts[0].c_str());
 				m_minimap_jammed = (std::atoi(parts[1].c_str()) != 0);
 			}
-		} else if(kind == 'V') {
+		} else if(kind == "V") {
 			size_t eq = payload.find('=');
 			if(eq != string::npos) {
 				string k = unescapeVmField(payload.substr(0, eq));
@@ -1075,7 +1101,7 @@ void TriggerVM::deserializeState(const string &data) {
 				if(!k.empty())
 					m_vars[std::move(k)] = v;
 			}
-		} else if(kind == 'T') {
+		} else if(kind == "T") {
 			size_t eq = payload.find('=');
 			if(eq != string::npos) {
 				string k = unescapeVmField(payload.substr(0, eq));
@@ -1090,7 +1116,7 @@ void TriggerVM::deserializeState(const string &data) {
 					m_timers[std::move(k)] = tm;
 				}
 			}
-		} else if(kind == 'R') {
+		} else if(kind == "R") {
 			size_t eq = payload.find('=');
 			if(eq != string::npos) {
 				int idx = std::atoi(payload.substr(0, eq).c_str());
@@ -1098,9 +1124,17 @@ void TriggerVM::deserializeState(const string &data) {
 				if(idx >= 0 && idx < (int)m_triggers.size() && parts.size() >= 2) {
 					m_triggers[idx].fired = (std::atoi(parts[0].c_str()) != 0);
 					m_triggers[idx].enabled = (std::atoi(parts[1].c_str()) != 0);
+					if(parts.size() >= 5) {
+						m_triggers[idx].executing = (std::atoi(parts[2].c_str()) != 0);
+						int pc = std::atoi(parts[3].c_str());
+						m_triggers[idx].action_pc =
+							std::clamp(pc, 0, (int)m_triggers[idx].actions.size());
+						m_triggers[idx].wait_remaining =
+							std::max(0.0, std::strtod(parts[4].c_str(), nullptr));
+					}
 				}
 			}
-		} else if(kind == 'O') {
+		} else if(kind == "O") {
 			size_t eq = payload.find('=');
 			if(eq != string::npos) {
 				string k = unescapeVmField(payload.substr(0, eq));
@@ -1108,15 +1142,66 @@ void TriggerVM::deserializeState(const string &data) {
 				if(!k.empty())
 					m_object_states[std::move(k)] = v;
 			}
-		} else if(kind == 'S') {
+		} else if(kind == "SB") {
+			size_t eq = payload.find('=');
+			if(eq != string::npos) {
+				string k = unescapeVmField(payload.substr(0, eq));
+				string v = unescapeVmField(payload.substr(eq + 1));
+				if(!k.empty())
+					m_speech_bindings[std::move(k)] = std::move(v);
+			}
+		} else if(kind == "MP") {
+			auto parts = splitChar(payload, ',');
+			if(parts.size() >= 9 && (parts.size() - 3) % 3 == 0) {
+				const string &ref_hex = parts[0];
+				if(!ref_hex.empty() && ref_hex.size() % 2 == 0) {
+					vector<char> ref_bytes;
+					ref_bytes.reserve(ref_hex.size() / 2);
+					bool hex_ok = true;
+					for(size_t i = 0; i < ref_hex.size(); i += 2) {
+						char hex[3] = {ref_hex[i], ref_hex[i + 1], '\0'};
+						char *end = nullptr;
+						long v = std::strtol(hex, &end, 16);
+						if(!end || *end != '\0' || v < 0 || v > 255) {
+							hex_ok = false;
+							break;
+						}
+						ref_bytes.push_back((char)(unsigned char)v);
+					}
+					if(hex_ok) {
+						MultiWaypointPatrol patrol;
+						auto ml =
+							memoryLoader(CSpan<char>(ref_bytes.data(), (int)ref_bytes.size()));
+						patrol.actor_ref.load(ml);
+						if(ml.isValid() && patrol.actor_ref.isValid()) {
+							patrol.current_idx = std::atoi(parts[1].c_str());
+							patrol.wait_timer =
+								std::max(0.0, std::strtod(parts[2].c_str(), nullptr));
+							for(size_t i = 3; i + 2 < parts.size(); i += 3) {
+								float x = (float)std::strtod(parts[i].c_str(), nullptr);
+								float y = (float)std::strtod(parts[i + 1].c_str(), nullptr);
+								float z = (float)std::strtod(parts[i + 2].c_str(), nullptr);
+								patrol.nodes.push_back(float3(x, y, z));
+							}
+							if(patrol.nodes.size() >= 2) {
+								if(patrol.current_idx < 0 ||
+								   patrol.current_idx >= (int)patrol.nodes.size())
+									patrol.current_idx = 0;
+								m_multi_patrols.push_back(std::move(patrol));
+							}
+						}
+					}
+				}
+			}
+		} else if(kind == "S") {
 			string s = unescapeVmField(payload);
 			if(!s.empty())
 				m_speeches_fired.insert(std::move(s));
-		} else if(kind == 'C') {
+		} else if(kind == "C") {
 			string c = unescapeVmField(payload);
 			if(!c.empty())
 				m_completed_objectives.insert(std::move(c));
-		} else if(kind == 'D') {
+		} else if(kind == "D") {
 			addDebriefLine(unescapeVmField(payload));
 		}
 	}
@@ -1203,11 +1288,12 @@ void TriggerVM::loadForMap(ZStr map_name) {
 
 		for(auto op_node = tr_node.child("op"); op_node; op_node = op_node.sibling("op")) {
 			TriggerOp op;
-			string kind = string(op_node.tryAttrib("kind", "act"));
+			string kind = string(op_node.tryAttrib("kind", ""));
+			bool explicit_action = ciEquals(kind, "act") || ciEquals(kind, "action");
 			op.name = string(op_node.tryAttrib("name", ""));
 			string op_lo = toLower(op.name);
-			op.is_condition =
-				(kind == "cond" || op_lo == "object script state" || op_lo == "can see" ||
+			bool is_known_cond =
+				(op_lo == "object script state" || op_lo == "can see" ||
 				 op_lo == "skill use occured" || op_lo == "skill use occurred" ||
 				 op_lo == "quantity - player kills" || op_lo == "difficulty" ||
 				 op_lo == "combat mode" || op_lo == "skill check" || op_lo == "team alignment" ||
@@ -1215,6 +1301,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 				 op_lo == "actor stat" || op_lo == "stat check" || op_lo == "unit has item" ||
 				 op_lo == "actor has item" || op_lo == "unit health percent" ||
 				 op_lo == "check health percent");
+			op.is_condition = ciEquals(kind, "cond") || (!explicit_action && is_known_cond);
 			op.p1 = string(op_node.tryAttrib("p1", ""));
 			op.p2 = string(op_node.tryAttrib("p2", ""));
 			op.p3 = string(op_node.tryAttrib("p3", ""));

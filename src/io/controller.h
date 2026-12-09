@@ -106,6 +106,7 @@ class Controller {
 	bool isBunkerMap() const;
 	game::Actor *getActor();
 	void healActor(game::Actor *);
+	void trySwapActiveWeapon(game::Actor *);
 	void cycleMap(int delta);
 	void cycleHudLayer();
 	void loadLocaleStrings();

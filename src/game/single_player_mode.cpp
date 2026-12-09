@@ -403,11 +403,53 @@ static bool isRobotSoldier(const SoldierRPG &rpg, const Actor *actor = nullptr) 
 	return isRobotActor(actor, &rpg);
 }
 
+static bool startsWithIgnoreCase(const string &str, const char *prefix) {
+	if(!prefix)
+		return false;
+	for(size_t i = 0; prefix[i] != '\0'; i++) {
+		if(i >= str.size())
+			return false;
+		if(std::tolower(static_cast<unsigned char>(str[i])) !=
+		   std::tolower(static_cast<unsigned char>(prefix[i])))
+			return false;
+	}
+	return true;
+}
+
 static bool hasTrait(const SoldierRPG &rpg, const char *name) {
 	for(const auto &t : rpg.traits)
 		if(t == name)
 			return true;
 	return false;
+}
+
+static void applyTraitSpecialModifiers(SoldierRPG &rpg) {
+	for(const auto &trait_name : rpg.traits) {
+		if(trait_name == "Gifted") {
+			rpg.str += 1;
+			rpg.per += 1;
+			rpg.end += 1;
+			rpg.cha += 1;
+			rpg.intel += 1;
+			rpg.agi += 1;
+			rpg.lck += 1;
+		} else if(trait_name == "Bruiser") {
+			rpg.str += 2;
+		} else if(trait_name == "Small Frame") {
+			rpg.agi += 1;
+		} else if(trait_name == "Night Person") {
+			rpg.per += 1;
+			rpg.intel += 1;
+		} else if(trait_name == "Vat Skin") {
+			rpg.per -= 1;
+			rpg.cha -= 1;
+		} else if(trait_name == "Tech Wizard") {
+			rpg.per -= 1;
+		} else if(trait_name == "Domesticated") {
+			rpg.intel += 2;
+			rpg.cha += 2;
+		}
+	}
 }
 
 static void recalcMaxAP(SoldierRPG &rpg) {
@@ -1441,7 +1483,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 
 	m_initial_enemies = 0;
 	m_initial_vips = 0;
-	bool is_mission = map_name.starts_with("mission");
+	bool is_mission = startsWithIgnoreCase(map_name, "mission");
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const Actor *actor = m_world.refEntity<Actor>(n);
 		if(!actor || actor->isDead() || actor->isDying())
@@ -1708,7 +1750,8 @@ bool SinglePlayerMode::hasNearbySquadmate(EntityRef ref, float radius) const {
 	return false;
 }
 
-bool SinglePlayerMode::squadHasPerk(const char *perk_name) const {
+int SinglePlayerMode::squadPerkRank(const string &perk_name) const {
+	int best = 0;
 	const auto &soldiers = campaignState().soldiers;
 	for(int i = 0; i < pcCount(); i++) {
 		const PlayableCharacter *p = pcAt(i);
@@ -1718,12 +1761,16 @@ bool SinglePlayerMode::squadHasPerk(const char *perk_name) const {
 		if(mate && mate->isDead())
 			continue;
 		auto it = soldiers.find(p->character().name());
-		if(it != soldiers.end() && hasPerkName(it->second, perk_name))
-			return true;
+		if(it != soldiers.end())
+			best = max(best, perkRank(it->second, perk_name.c_str()));
 	}
-	if(const SoldierRPG *rpg = activeSoldierRPG(); rpg && hasPerkName(*rpg, perk_name))
-		return true;
-	return false;
+	if(const SoldierRPG *rpg = activeSoldierRPG())
+		best = max(best, perkRank(*rpg, perk_name.c_str()));
+	return best;
+}
+
+bool SinglePlayerMode::squadHasPerk(const char *perk_name) const {
+	return perk_name && squadPerkRank(perk_name) > 0;
 }
 
 int SinglePlayerMode::scaleScripReward(int base_scrip) const {
@@ -1833,8 +1880,8 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 			mult *= 1.10f;
 		if(squadHasPerk("Friendly Foe"))
 			mult *= 1.08f;
-		if(squadHasPerk("Presence"))
-			mult *= 1.10f;
+		if(int pres_ranks = squadPerkRank("Presence"); pres_ranks > 0)
+			mult *= 1.0f + 0.10f * float(pres_ranks);
 		int hr = campaignState().campaign_hours;
 		if((hr >= 20 || hr < 6) && hasPerkName(*rpg, "Night Vision"))
 			mult *= 1.10f;
@@ -2207,7 +2254,7 @@ bool SinglePlayerMode::choosePerk(const string &perk_name) {
 			rpg->level++;
 			int sp_gain = max(5, 5 + 2 * rpg->intel - (hasTrait(*rpg, "Gifted") ? 5 : 0) +
 									 (hasTrait(*rpg, "Skilled") ? 5 : 0) +
-									 (hasPerkName(*rpg, "Educated") ? 2 : 0));
+									 perkRank(*rpg, "Educated") * 2);
 			rpg->skill_points += sp_gain;
 			int hp_gain = 10 + perkRank(*rpg, "Lifegiver") * 4;
 			if(m_pc) {
@@ -2406,16 +2453,16 @@ int SinglePlayerMode::recruitCost(int base_cost) const {
 		mult *= 0.90f;
 	if(squadHasPerk("Speaker"))
 		mult *= 0.92f;
-	if(squadHasPerk("Smooth Talker"))
-		mult *= 0.94f;
+	if(int st_ranks = squadPerkRank("Smooth Talker"); st_ranks > 0)
+		mult *= max(0.70f, 1.0f - 0.06f * float(st_ranks));
 	if(squadHasPerk("Bluff Master"))
 		mult *= 0.94f;
 	if(squadHasPerk("Kama Sutra Master"))
 		mult *= 0.95f;
 	if(squadHasPerk("Cult of Personality") || squadHasPerk("Karma Beacon"))
 		mult *= 0.90f;
-	if(squadHasPerk("Presence"))
-		mult *= 0.90f;
+	if(int pres_ranks = squadPerkRank("Presence"); pres_ranks > 0)
+		mult *= max(0.60f, 1.0f - 0.10f * float(pres_ranks));
 	mult = max(0.45f, mult);
 	return max(1, int(std::round(float(base_cost) * mult)));
 }
@@ -2446,8 +2493,8 @@ int SinglePlayerMode::barterBuyPrice(int base_price) const {
 		mult *= 0.92f;
 	if(squadHasPerk("Bluff Master"))
 		mult *= 0.94f;
-	if(squadHasPerk("Smooth Talker"))
-		mult *= 0.95f;
+	if(int st_ranks = squadPerkRank("Smooth Talker"); st_ranks > 0)
+		mult *= max(0.75f, 1.0f - 0.05f * float(st_ranks));
 	if(squadHasPerk("Speaker"))
 		mult *= 0.95f;
 	if(squadHasPerk("Kama Sutra Master"))
@@ -2484,8 +2531,8 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 		mult *= 1.08f;
 	if(squadHasPerk("Bluff Master"))
 		mult *= 1.06f;
-	if(squadHasPerk("Smooth Talker"))
-		mult *= 1.05f;
+	if(int st_ranks = squadPerkRank("Smooth Talker"); st_ranks > 0)
+		mult *= 1.0f + 0.05f * float(st_ranks);
 	if(squadHasPerk("Speaker"))
 		mult *= 1.05f;
 	if(squadHasPerk("Kama Sutra Master"))
@@ -2764,17 +2811,14 @@ bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
 	if(amount <= 0.0f)
 		return true;
 
-	bool has_pathfinder = false;
+	int pathfinder_ranks = 0;
 	for(const auto &member_name : state.squad_roster) {
 		auto it = state.soldiers.find(member_name);
-		if(it != state.soldiers.end() && !it->second.kia &&
-		   hasPerkName(it->second, "Pathfinder")) {
-			has_pathfinder = true;
-			break;
-		}
+		if(it != state.soldiers.end() && !it->second.kia)
+			pathfinder_ranks = max(pathfinder_ranks, perkRank(it->second, "Pathfinder"));
 	}
-	if(has_pathfinder)
-		amount *= 0.75f;
+	if(pathfinder_ranks > 0)
+		amount *= max(0.25f, 1.0f - 0.25f * float(pathfinder_ranks));
 
 	m_travel_hour_accum += amount * 0.5f;
 	if(m_travel_hour_accum >= 1.0f) {
@@ -3526,8 +3570,9 @@ void SinglePlayerMode::awardXP(int amount, const char *reason) {
 	bool leveled_any = false;
 	for(const auto &rec : recipients) {
 		SoldierRPG &rpg = soldierRPG(rec.first);
-		int soldier_xp = hasPerkName(rpg, "Swift Learner") ?
-							 int(std::round(float(base_amount) * 1.10f)) :
+		int sl_ranks = perkRank(rpg, "Swift Learner");
+		int soldier_xp = sl_ranks > 0 ?
+							 int(std::round(float(base_amount) * (1.0f + 0.10f * float(sl_ranks)))) :
 							 base_amount;
 		rpg.xp += soldier_xp;
 
@@ -3536,7 +3581,7 @@ void SinglePlayerMode::awardXP(int amount, const char *reason) {
 			rpg.level++;
 			int sp_gain = max(5, 5 + 2 * rpg.intel - (hasTrait(rpg, "Gifted") ? 5 : 0) +
 									 (hasTrait(rpg, "Skilled") ? 5 : 0) +
-									 (hasPerkName(rpg, "Educated") ? 2 : 0));
+									 perkRank(rpg, "Educated") * 2);
 			rpg.skill_points += sp_gain;
 			leveled_any = true;
 
@@ -3664,25 +3709,8 @@ bool SinglePlayerMode::spendAP(float cost, bool is_weapon_attack) {
 	SoldierRPG *rpg = activeSoldierRPG();
 	if(!rpg)
 		return false;
-	if(!is_weapon_attack) {
-		if(cost <= 1.0f && hasPerkName(*rpg, "Flexible"))
-			return true;
-		if(cost >= 2.0f && hasPerkName(*rpg, "Quick Pockets"))
-			cost = max(1.0f, cost - 1.0f);
-	}
-	if(is_weapon_attack && cost >= 3.0f && m_pc) {
-		if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
-			if(actor->inventory().weapon().hasRangedAttack()) {
-				if(hasPerkName(*rpg, "Bonus Rate of Fire"))
-					cost -= 1.0f;
-				if(hasTrait(*rpg, "Fast Shot"))
-					cost -= 1.0f;
-				cost = max(2.0f, cost);
-			} else if(hasPerkName(*rpg, "Bonus HtH Attacks")) {
-				cost = max(2.0f, cost - 1.0f);
-			}
-		}
-	}
+	if(!is_weapon_attack && cost <= 1.0f && hasPerkName(*rpg, "Flexible"))
+		return true;
 	if(rpg->ap < cost) {
 		pushToast("Not enough AP!");
 		return false;
@@ -4439,9 +4467,10 @@ void SinglePlayerMode::customizeLeader(const string &name, int s, int p, int e, 
 	rpg.intel = i;
 	rpg.agi = a;
 	rpg.lck = l;
+	applyTraitSpecialModifiers(rpg);
 	clampRacialStats(rpg);
-	rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
-	rpg.ap = rpg.max_ap;
+	recalcMaxAP(rpg);
+	rpg.ap = effectiveMaxAP(rpg);
 
 	rpg.tag_skills.clear();
 	int tags[3] = {tag0, tag1, tag2};
@@ -6091,12 +6120,17 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost, const string 
 		rpg.lck = rr->special[6];
 		if(!rr->race.empty())
 			rpg.race = rr->race;
+		const vector<int> preseeded_tags = rpg.tag_skills;
 		rpg.tag_skills.clear();
 		for(int t = 0; t < 3; t++) {
 			int sk_idx = skillIndexByName(rr->tag_skills[t]);
 			if(sk_idx >= 0 && !isTagSkill(rpg, sk_idx)) {
 				rpg.tag_skills.push_back(sk_idx);
-				rpg.skills[sk_idx] = min(300, rpg.skills[sk_idx] + 20);
+				bool already_baked =
+					std::find(preseeded_tags.begin(), preseeded_tags.end(), sk_idx) !=
+					preseeded_tags.end();
+				if(!already_baked)
+					rpg.skills[sk_idx] = min(300, rpg.skills[sk_idx] + 20);
 			}
 		}
 	} else if(rpg.race.empty() || rpg.race == "human") {
@@ -6252,8 +6286,8 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 		SoldierRPG &rpg = soldierRPG(p->character().name());
 		int base_rate = max(1, rpg.end / 3) * 5;
 		float mult = 1.0f;
-		if(hasPerkName(rpg, "Faster Healing"))
-			mult += 0.50f;
+		if(int fh_ranks = perkRank(rpg, "Faster Healing"); fh_ranks > 0)
+			mult += 0.50f * float(fh_ranks);
 		if(hasPerkName(rpg, "Cancerous Growth"))
 			mult += 0.35f;
 		if(hasTrait(rpg, "Fast Metabolism"))
@@ -6539,8 +6573,10 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 		if(int healer_ranks = perkRank(*medic_rpg, "Healer"); healer_ranks > 0)
 			fa_scale *= 1.0f + 0.15f * float(healer_ranks);
 	}
-	if(target_rpg && hasPerkName(*target_rpg, "Faster Healing"))
-		fa_scale *= 1.15f;
+	if(target_rpg) {
+		if(int fh_ranks = perkRank(*target_rpg, "Faster Healing"); fh_ranks > 0)
+			fa_scale *= 1.0f + 0.15f * float(fh_ranks);
+	}
 	if(target_rpg && hasPerkName(*target_rpg, "Way of the Fruit"))
 		fa_scale *= 1.10f;
 	if(target_rpg && hasTrait(*target_rpg, "Fast Metabolism"))
@@ -7154,7 +7190,7 @@ void SinglePlayerMode::tick(double time_diff) {
 	string map_str(map_name);
 	bool is_combat_tut =
 		map_name == "tut2a.xml" || map_name == "tut2b.xml" || map_name == "tut2c.xml";
-	bool is_mission = map_str.starts_with("mission");
+	bool is_mission = startsWithIgnoreCase(map_str, "mission");
 
 	int living = 0;
 	int living_vips = 0;

@@ -384,6 +384,7 @@ class SinglePlayerMode : public GameMode {
 	bool isLonerActive(EntityRef ref) const;
 	bool hasNearbySquadmate(EntityRef ref, float radius) const;
 	bool squadHasPerk(const char *perk_name) const;
+	int squadPerkRank(const string &perk_name) const;
 	int scaleScripReward(int base_scrip) const;
 	void addCampaignKarma(int delta);
 

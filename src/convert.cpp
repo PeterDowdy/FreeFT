@@ -312,18 +312,22 @@ Ex<void> convertResource(ResTypeId type, InputStream &ldr, FileStream &svr, Str 
 Pair<i64> convertResource(ResTypeId res_type, ZStr src_file_name, ZStr dst_file_name, Str name) {
 	// TODO: errors
 	auto source = fileLoader(src_file_name);
-	if(!source)
+	if(!source) {
 		print("Error while opening file for reading: '%'\n", src_file_name);
+		return {0, 0};
+	}
 
 	auto target = fileSaver(dst_file_name);
-	if(!target)
+	if(!target) {
 		print("Error while opening file for writing: '%'\n", dst_file_name);
+		return {source->size(), 0};
+	}
 	auto result = convertResource(res_type, *source, *target, name);
 	if(!result) {
 		print("Error while converting % '%' -> '%':\n", res_type, src_file_name, dst_file_name);
 		result.error().print();
 	}
-	return {source ? source->size() : 0, target ? target->size() : 0};
+	return {source->size(), target->size()};
 }
 
 template <ResTypeId res_type>

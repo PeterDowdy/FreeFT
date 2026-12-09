@@ -406,7 +406,7 @@ void Client::entityUpdate(InChunk &chunk) {
 		Entity *new_entity = Entity::construct(chunk);
 		m_world->addEntity(PEntity(new_entity), entity_id);
 
-		if(const Actor *new_actor = dynamic_cast<const Actor *>(new_entity)) {
+		if(Actor *new_actor = dynamic_cast<Actor *>(new_entity)) {
 			if(new_actor->clientId() != m_client_id && had_old_pos) {
 				float3 target_pos = new_actor->pos();
 				float dist = distance(old_pos, target_pos);
@@ -418,6 +418,7 @@ void Client::entityUpdate(InChunk &chunk) {
 					st.elapsed = 0.0f;
 					st.duration = 0.1f;
 					m_remote_interp[entity_id] = st;
+					new_actor->setPos(old_pos);
 				} else {
 					m_remote_interp.erase(entity_id);
 				}

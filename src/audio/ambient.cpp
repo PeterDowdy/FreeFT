@@ -63,7 +63,7 @@ float AmbientManager::computeGain(const AmbientEmitter &emitter, float3 listener
 
 	float t = 1.0f - dist / emitter.radius;
 	float attenuation = t * t;
-	return clamp(emitter.volume * attenuation * audio::ambientVolume(), 0.0f, 1.0f);
+	return clamp(emitter.volume * attenuation, 0.0f, 1.0f);
 }
 
 void AmbientManager::update(float3 listener_pos, float dt) {
@@ -115,6 +115,9 @@ void AmbientManager::update(float3 listener_pos, float dt) {
 				}
 			}
 		} else if(state.cooldown <= 0.0f) {
+			float amb_vol = audio::ambientVolume();
+			if(amb_vol <= 0.001f)
+				continue;
 			string sound_name = normalizeSoundName(state.emitter.sound_path);
 			SoundIndex idx = findSound(sound_name.c_str());
 			if((int)idx < 0) {
@@ -124,7 +127,13 @@ void AmbientManager::update(float3 listener_pos, float dt) {
 					idx = findSound(sound_name.c_str());
 			}
 			if((int)idx >= 0) {
-				playSound((int)idx, state.current_gain);
+				float sfx_vol = audio::sfxVolume();
+				float wav_gain = state.current_gain * amb_vol;
+				if(sfx_vol > 0.01f)
+					wav_gain = clamp(wav_gain / sfx_vol, 0.0f, 1.0f);
+				else
+					wav_gain = clamp(wav_gain, 0.0f, 1.0f);
+				playSound((int)idx, wav_gain);
 				state.cooldown = 2.0f;
 			}
 		}

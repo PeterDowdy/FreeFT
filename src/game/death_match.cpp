@@ -2356,7 +2356,6 @@ void DeathMatchServer::onClientConnected(int client_id, const string &nick_name)
 	info.team_id = clientTeamFaction(client_id);
 	info.max_pcs = m_squad_size;
 	m_client_infos[client_id] = info;
-	m_objective_cooldowns[client_id] = 0.0;
 	replicateClientInfo(client_id, -1);
 	for(const auto &it : m_client_infos)
 		replicateClientInfo(it.first, client_id);
@@ -2372,7 +2371,6 @@ void DeathMatchServer::onClientDisconnected(int client_id) {
 	m_client_infos.erase(client_id);
 	m_team_overrides.erase(client_id);
 	m_client_turn_ap.erase(client_id);
-	m_objective_cooldowns.erase(client_id);
 	m_vehicle_drivers.erase(client_id);
 	m_vehicle_driver_last_hp.erase(client_id);
 	m_vehicle_ram_cooldowns.erase(client_id);

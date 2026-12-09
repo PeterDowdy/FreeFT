@@ -410,6 +410,8 @@ RecvResult Socket::receive(InPacket &packet, Address &source) {
 
 	if(hdr_info.flags & PacketFlag::encrypted) {
 		u64 enc_key = activeEncryptionKey();
+		if(enc_key == 0)
+			return RecvResult::invalid;
 		int payload_len = new_size - PacketInfo::header_size;
 		if(payload_len > 0)
 			xorStreamCipher(span(data.data() + PacketInfo::header_size, payload_len), enc_key,
