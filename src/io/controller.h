@@ -168,6 +168,7 @@ class Controller {
 
 	int2 m_view_pos;
 	int2 m_last_mouse_pos;
+	bool m_mouse_seen_inside = false;
 	int2 m_last_viewport_size = {0, 0};
 
 	enum class CursorMode {

@@ -4197,8 +4197,13 @@ void Controller::sendOrder(game::POrder &&order) {
 }
 
 void Controller::onInput(const InputEvent &event) {
-	if(event.isMouseEvent() || event.isMouseOverEvent())
+	if(event.isMouseEvent() || event.isMouseOverEvent()) {
 		m_last_mouse_pos = event.mousePos();
+		int2 res = m_gfx_device.window_ref->size();
+		if(m_last_mouse_pos.x >= 10 && m_last_mouse_pos.y >= 10 &&
+		   m_last_mouse_pos.x < res.x - 10 && m_last_mouse_pos.y < res.y - 10)
+			m_mouse_seen_inside = true;
+	}
 
 	if(m_console->handleInput(event))
 		return;
@@ -4501,12 +4506,6 @@ void Controller::onInput(const InputEvent &event) {
 				m_command_all_squad = false;
 				m_selected_pcs = {sp->activePCIndex()};
 			}
-			const char *label = next == CombatMode::real_time ? "Combat Mode: Real-Time (RT)" :
-								next == CombatMode::ctb		  ? "Combat Mode: Continuous TB (CTB)" :
-								next == CombatMode::turn_based ?
-									"Combat Mode: Squad TB (STB) - ENTER to End Turn" :
-									"Combat Mode: Individual TB (ITB) - ENTER to End Turn";
-			showHudNotification(label);
 		}
 	} else if(event.keyDown(m_config.keyForAction("swap_weapon", InputKey::f5)) &&
 			  m_world->mode() == World::Mode::single_player) {
@@ -5293,7 +5292,8 @@ void Controller::update(double time_diff) {
 
 			// Screen-edge scrolling when no HUD layer is open and mouse is within 10px of viewport border
 			bool no_hud_layer = !m_hud || m_hud->selectedLayer() == hud::layer_none;
-			if(no_hud_layer && !m_drag_selecting && resolution.x > 20 && resolution.y > 20) {
+			if(m_mouse_seen_inside && no_hud_layer && !m_drag_selecting && resolution.x > 20 &&
+			   resolution.y > 20) {
 				int2 mp = m_last_mouse_pos;
 				if(mp.x >= 0 && mp.y >= 0 && mp.x < resolution.x && mp.y < resolution.y) {
 					constexpr int edge_px = 10;
@@ -5654,8 +5654,21 @@ void Controller::update(double time_diff) {
 		if(!speech_tag.empty())
 			handleSpeechTag(speech_tag);
 		string toast = sp->consumeToast();
-		if(!toast.empty())
+		if(!toast.empty()) {
+			if(toast.starts_with("New Objective: ")) {
+				string key = toast.substr(15);
+				string resolved = lookupLocale(key, key);
+				if(resolved.size() > 96)
+					resolved = resolved.substr(0, 93) + "...";
+				toast = "New Objective: " + resolved;
+			} else if(toast.find(' ') == string::npos && toast.find('_') != string::npos) {
+				string resolved = lookupLocale(toast, toast);
+				if(resolved.size() > 110)
+					resolved = resolved.substr(0, 107) + "...";
+				toast = resolved;
+			}
 			showHudNotification(std::move(toast));
+		}
 		string pending_movie = tryConsumePendingMovie(sp->triggerVM());
 		if(!pending_movie.empty())
 			playMovie(pending_movie);
@@ -6837,12 +6850,6 @@ bool Controller::handleTacticalToolbarClick(float2 pos) {
 				m_command_all_squad = false;
 				m_selected_pcs = {sp->activePCIndex()};
 			}
-			const char *label = next == CombatMode::real_time ? "Combat Mode: Real-Time (RT)" :
-								next == CombatMode::ctb		  ? "Combat Mode: Continuous TB (CTB)" :
-								next == CombatMode::turn_based ?
-									"Combat Mode: Squad TB (STB) - ENTER to End Turn" :
-									"Combat Mode: Individual TB (ITB) - ENTER to End Turn";
-			showHudNotification(label);
 			break;
 		}
 		case 2: // [Y] Aim
@@ -8131,12 +8138,14 @@ void Controller::drawFogOfWar(Canvas2D &canvas) const {
 	int2 vp_i = canvas.viewport().size();
 	float2 vp_size = float2(vp_i);
 
-	// Project 4 viewport corners (zoom-aware) to world XZ plane to bound visible cells
+	// Project 4 viewport corners (zoom-aware, compensating for ground height gy) to world XZ plane
+	float gy = m_fow_ground_y;
+	float2 gy_off(0.0f, 7.0f * gy);
 	float2 wc[4] = {
-		screenToWorld(float2(mouseToWorldScreen(int2(0, 0)))),
-		screenToWorld(float2(mouseToWorldScreen(int2(vp_i.x, 0)))),
-		screenToWorld(float2(mouseToWorldScreen(int2(0, vp_i.y)))),
-		screenToWorld(float2(mouseToWorldScreen(int2(vp_i.x, vp_i.y)))),
+		screenToWorld(float2(mouseToWorldScreen(int2(0, 0))) + gy_off),
+		screenToWorld(float2(mouseToWorldScreen(int2(vp_i.x, 0))) + gy_off),
+		screenToWorld(float2(mouseToWorldScreen(int2(0, vp_i.y))) + gy_off),
+		screenToWorld(float2(mouseToWorldScreen(int2(vp_i.x, vp_i.y))) + gy_off),
 	};
 	float min_wx = min(min(wc[0].x, wc[1].x), min(wc[2].x, wc[3].x)) - s_fow_cell_size * 4.0f;
 	float max_wx = max(max(wc[0].x, wc[1].x), max(wc[2].x, wc[3].x)) + s_fow_cell_size * 4.0f;
@@ -8156,9 +8165,8 @@ void Controller::drawFogOfWar(Canvas2D &canvas) const {
 	quad_verts.reserve(size_t(min(approx_cells, 4096)) * 4);
 	quad_colors.reserve(size_t(min(approx_cells, 4096)) * 4);
 
-	const IColor unexplored_col(6, 10, 8, 190);
-	const IColor explored_col(6, 10, 8, 95);
-	float gy = m_fow_ground_y;
+	const IColor unexplored_col(6, 10, 8, 185);
+	const IColor explored_col(6, 10, 8, 90);
 
 	for(int cz = cz0; cz <= cz1; cz++) {
 		float z0 = float(cz) * s_fow_cell_size;
@@ -8196,8 +8204,9 @@ void Controller::drawFogOfWar(Canvas2D &canvas) const {
 	}
 
 	if(!quad_verts.empty()) {
-		canvas.setMaterial({});
+		canvas.setMaterial({{}, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addQuads(quad_verts, {}, quad_colors);
+		canvas.setMaterial({});
 	}
 }
 
@@ -9138,14 +9147,22 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	}
 	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
 
+	FRect grid_rect =
+		m_world_terrain_tex ?
+			FRect(float2(map_rect.x() + map_rect.width() * 0.04f,
+						 map_rect.y() + map_rect.height() * 0.06f),
+				  float2(map_rect.x() + map_rect.width() * 0.77f,
+						 map_rect.y() + map_rect.height() * 0.94f)) :
+			map_rect;
+
 	FColor grid_col(0.10f, 0.32f, 0.14f, 0.45f);
 	for(int gx = 1; gx < 10; gx++) {
-		float x = map_rect.x() + map_rect.width() * (float(gx) / 10.0f);
-		canvas.addSegment(float2(x, map_rect.y()), float2(x, map_rect.ey()), grid_col);
+		float x = grid_rect.x() + grid_rect.width() * (float(gx) / 10.0f);
+		canvas.addSegment(float2(x, grid_rect.y()), float2(x, grid_rect.ey()), grid_col);
 	}
 	for(int gy = 1; gy < 6; gy++) {
-		float y = map_rect.y() + map_rect.height() * (float(gy) / 6.0f);
-		canvas.addSegment(float2(map_rect.x(), y), float2(map_rect.ex(), y), grid_col);
+		float y = grid_rect.y() + grid_rect.height() * (float(gy) / 6.0f);
+		canvas.addSegment(float2(grid_rect.x(), y), float2(grid_rect.ex(), y), grid_col);
 	}
 
 	// Free-Roam continuous WorldFogOfWar smooth shading overlay
@@ -9240,7 +9257,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		bool hovered = !m_travel_active && is_unlocked &&
 					   (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
 
-		FColor node_col = !is_unlocked ? FColor(0.38f, 0.42f, 0.38f, 0.58f) :
+		FColor node_col = !is_unlocked ? FColor(0.68f, 0.72f, 0.68f, 0.88f) :
 						  is_near	   ? FColor(1.0f, 0.95f, 0.30f, 1.0f) :
 						  is_current   ? FColor(1.0f, 0.88f, 0.30f, 1.0f) :
 						  is_target	   ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
@@ -9263,15 +9280,18 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		float lx = clamp(npos.x - label_sz.x * 0.5f, crt_left,
 						 max(crt_left, crt_right - label_sz.x));
 		float ly = npos.y + 12.0f;
-		font.draw(canvas, float2(lx, ly), {(IColor)node_col, ColorId::black}, label);
-
 		string sub = is_current ? stdFormat("%s (HERE)", node.subtitle) : string(node.subtitle);
 		float2 sub_sz = float2(font.evalExtents(sub).size());
 		float sx = clamp(npos.x - sub_sz.x * 0.5f, crt_left,
 						 max(crt_left, crt_right - sub_sz.x));
+		float pill_x0 = min(lx, sx) - 4.0f;
+		float pill_x1 = max(lx + label_sz.x, sx + sub_sz.x) + 4.0f;
+		canvas.addFilledRect(FRect(float2(pill_x0, ly - 1.0f), float2(pill_x1, ly + 33.0f)),
+							 FColor(0.02f, 0.05f, 0.03f, 0.72f));
+		font.draw(canvas, float2(lx, ly), {(IColor)node_col, ColorId::black}, label);
 		font.draw(canvas, float2(sx, ly + 16.0f),
-				  {(IColor)(is_unlocked ? FColor(0.55f, 0.78f, 0.58f, 0.90f) :
-										  FColor(0.36f, 0.40f, 0.36f, 0.60f)),
+				  {(IColor)(is_unlocked ? FColor(0.65f, 0.88f, 0.68f, 0.95f) :
+										  FColor(0.58f, 0.64f, 0.58f, 0.82f)),
 				   ColorId::black},
 				  sub);
 	}
