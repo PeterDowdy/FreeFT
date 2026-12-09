@@ -121,6 +121,8 @@ namespace {
 
 	float s_sfx_volume = 0.8f;
 	float s_music_volume = 0.55f;
+	float s_voice_volume = 1.0f;
+	float s_ambient_volume = 0.8f;
 
 	bool s_is_initialized = false;
 	bool s_disabled = false;
@@ -339,6 +341,14 @@ float sfxVolume() { return s_sfx_volume; }
 void setMusicVolume(float v) { s_music_volume = clamp(v, 0.0f, 1.0f); }
 
 float musicVolume() { return s_music_volume; }
+
+void setVoiceVolume(float v) { s_voice_volume = clamp(v, 0.0f, 1.0f); }
+
+float voiceVolume() { return s_voice_volume; }
+
+void setAmbientVolume(float v) { s_ambient_volume = clamp(v, 0.0f, 1.0f); }
+
+float ambientVolume() { return s_ambient_volume; }
 
 static DSound *accessSound(int sound_id) {
 	if(s_disabled || !s_is_initialized || sound_id == -1)

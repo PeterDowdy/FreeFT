@@ -17,7 +17,13 @@ struct TriggerOp {
 	string name;
 	string p1;
 	string p2;
+	string p3;
+	string p4;
 	int v = 0;
+	int v2 = 0;
+	string cmp_op;
+	bool negate = false;
+	bool is_or = false;
 };
 
 struct TriggerRule {
@@ -64,6 +70,7 @@ class TriggerVM {
 
   private:
 	bool evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
+	bool evalConditionRaw(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
 	void execAction(const TriggerOp &op, World &world, SinglePlayerMode &sp);
 
 	vector<TriggerRule> m_triggers;

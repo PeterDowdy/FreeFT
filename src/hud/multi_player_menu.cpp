@@ -70,6 +70,7 @@ enum ButtonType {
 	button_refresh,
 	button_connect,
 	button_direct_connect,
+	button_lan_scan,
 	button_password,
 	button_nickname,
 	button_direct_address,
@@ -138,6 +139,11 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	PHudButton button_direct_connect = make_shared<HudClickButton>(direct_btn_rect);
 	button_direct_connect->setLabel("Connect");
 
+	FRect lan_btn_rect(float2(90, s_button_size.y));
+	lan_btn_rect += float2(direct_btn_rect.ex() + spacing * 2, direct_rect.y());
+	PHudButton button_lan_scan = make_shared<HudClickButton>(lan_btn_rect);
+	button_lan_scan->setLabel("LAN Scan");
+
 	FRect sub_rect(rect.size());
 	sub_rect = sub_rect.inset(float2(spacing, spacing * 3 + topOffset() + s_button_size.y * 2),
 							  float2(spacing, spacing * 2 + s_button_size.y));
@@ -156,6 +162,7 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_buttons.push_back(button_refresh);
 	m_buttons.push_back(button_connect);
 	m_buttons.push_back(button_direct_connect);
+	m_buttons.push_back(button_lan_scan);
 	m_buttons.push_back(m_password);
 	m_buttons.push_back(m_nick_name);
 	m_buttons.push_back(m_direct_address);
@@ -204,6 +211,9 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 			} else {
 				connectToAddress(address);
 			}
+		}
+		if(event.source == m_buttons[button_lan_scan] && m_client) {
+			triggerLanScan();
 		}
 
 		return true;
@@ -255,6 +265,13 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 	}
 }
 
+void MultiPlayerMenu::triggerLanScan() {
+	if(!m_client)
+		return;
+	m_client->sendLanProbe();
+	setMessage("Scanning LAN for FreeFT servers...", ColorId::white);
+}
+
 void MultiPlayerMenu::updateLobbyData() {
 	if(!m_client)
 		return;
@@ -287,6 +304,7 @@ void MultiPlayerMenu::updateLobbyData() {
 
 	if(m_please_refresh && getTime() - m_last_refresh_time > 1.0) {
 		m_client->requestLobbyData();
+		m_client->sendLanProbe();
 		m_last_refresh_time = getTime();
 		m_please_refresh = false;
 		m_waiting_for_refresh = true;
@@ -295,25 +313,46 @@ void MultiPlayerMenu::updateLobbyData() {
 	m_client->beginFrame();
 	m_client->finishFrame();
 
-	vector<ServerStatusChunk> new_data;
-	if(m_client->getLobbyData(new_data)) {
-		m_waiting_for_refresh = false;
-
-		//TODO: support for data send in multiple packets
-		if(new_data.empty()) {
-			setMessage("No servers active", ColorId::white);
-			m_servers.clear();
-		}
-
+	auto mergeServers = [&](const vector<pair<ServerStatusChunk, int>> &incoming, bool clear_old) {
 		int index = m_grid->selectedRow();
 		Address sel_address = m_servers.inRange(index) ? m_servers[index].address : Address();
 
-		m_servers.clear();
-		for(int n = 0; n < (int)new_data.size(); n++) {
-			ServerInfo new_info;
-			((net::ServerStatusChunk &)new_info) = new_data[n];
-			new_info.ping = 0;
-			m_servers.push_back(new_info);
+		if(clear_old) {
+			vector<ServerInfo> old_servers = std::move(m_servers);
+			m_servers.clear();
+			for(const auto &entry : incoming) {
+				ServerInfo new_info;
+				((net::ServerStatusChunk &)new_info) = entry.first;
+				new_info.ping = entry.second;
+				if(new_info.ping <= 0) {
+					for(const auto &old : old_servers) {
+						if(old.address == new_info.address && old.ping > 0) {
+							new_info.ping = old.ping;
+							break;
+						}
+					}
+				}
+				m_servers.push_back(std::move(new_info));
+			}
+		} else {
+			for(const auto &entry : incoming) {
+				bool updated = false;
+				for(auto &existing : m_servers) {
+					if(existing.address == entry.first.address) {
+						((net::ServerStatusChunk &)existing) = entry.first;
+						if(entry.second > 0)
+							existing.ping = entry.second;
+						updated = true;
+						break;
+					}
+				}
+				if(!updated) {
+					ServerInfo new_info;
+					((net::ServerStatusChunk &)new_info) = entry.first;
+					new_info.ping = entry.second;
+					m_servers.push_back(std::move(new_info));
+				}
+			}
 		}
 
 		updateGrid();
@@ -322,10 +361,36 @@ void MultiPlayerMenu::updateLobbyData() {
 				if(m_servers[n].address == sel_address)
 					m_grid->selectRow(n);
 		}
+	};
+
+	vector<pair<ServerStatusChunk, int>> lan_data;
+	if(m_client->pollLanResponses(lan_data) && !lan_data.empty()) {
+		m_waiting_for_refresh = false;
+		mergeServers(lan_data, false);
+		setMessage(format("Found % LAN server(s)", (int)lan_data.size()), ColorId::white);
+	}
+
+	vector<ServerStatusChunk> new_data;
+	if(m_client->getLobbyData(new_data)) {
+		m_waiting_for_refresh = false;
+
+		if(new_data.empty() && m_servers.empty()) {
+			setMessage("No servers active", ColorId::white);
+		}
+
+		vector<pair<ServerStatusChunk, int>> lobby_entries;
+		lobby_entries.reserve(new_data.size());
+		for(auto &chunk : new_data) {
+			if(chunk.address.isValid())
+				m_client->sendDirectLanProbe(chunk.address);
+			lobby_entries.emplace_back(std::move(chunk), m_client->pingMs());
+		}
+		mergeServers(lobby_entries, false);
 	}
 
 	if(m_waiting_for_refresh && getTime() - m_last_refresh_time > 5.0) {
-		setMessage("No data received from lobby server...", s_error_color);
+		if(m_servers.empty())
+			setMessage("No lobby or LAN servers found...", s_error_color);
 		m_waiting_for_refresh = false;
 	}
 }
@@ -379,7 +444,7 @@ const string MultiPlayerMenu::cellText(int server_id, int col_id) const {
 	else if(col_id == 3)
 		return toString(row.game_mode);
 	else if(col_id == 4)
-		return format("%", row.ping);
+		return row.ping > 0 ? format("% ms", row.ping) : string("-");
 
 	return string();
 }

@@ -5,6 +5,7 @@
 
 #include "game/game_mode.h"
 #include <deque>
+#include <functional>
 #include <map>
 
 namespace game {
@@ -54,6 +55,10 @@ class DeathMatch {
 	virtual int teamScore(int team) const { return 0; }
 	virtual bool isTeamMode() const { return false; }
 	virtual int clientTeam(int client_id) const { return 0; }
+	virtual bool isTurnBased() const { return false; }
+	virtual int activeTurnClient() const { return -1; }
+	virtual double turnTimeRemaining() const { return 0.0; }
+	virtual int pointBudget() const { return 5000; }
 
 	virtual void sendChatMessage(const string &msg) {}
 	virtual const std::deque<string> &chatLog() const {
@@ -71,10 +76,16 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr int dm_score_limit = 25;
 	static constexpr double ctf_flag_return_delay = 30.0;
 	static constexpr double rematch_delay = 10.0;
+	static constexpr double turn_duration = 20.0;
+
+	using AdminCallback = std::function<bool(int client_id, bool ban, const string &reason)>;
 
 	//TODO: decrease data sent over the net
 	DeathMatchServer(World &world, string mode = "deathmatch", int squad_size = 1,
-					 double time_limit = 600.0, int score_limit = 0, bool friendly_fire = false);
+					 double time_limit = 600.0, int score_limit = 0, bool friendly_fire = false,
+					 bool turn_based = false, int point_budget = 5000);
+
+	void setAdminCallback(AdminCallback cb) { m_admin_callback = std::move(cb); }
 
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	const string &modeName() const { return m_mode_name; }
@@ -83,6 +94,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool friendlyFire() const { return m_friendly_fire; }
 	bool isTeamMode() const override;
 	int clientTeam(int client_id) const override { return clientTeamFaction(client_id); }
+	bool isTurnBased() const override { return m_turn_based; }
+	int activeTurnClient() const override { return m_active_turn_client; }
+	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }
+	int pointBudget() const override { return m_point_budget; }
 
 	void tick(double time_diff) override;
 	void onMessage(MemoryStream &, MessageId, int source_id) override;
@@ -118,6 +133,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		int vehicle_seat = 0;
 		int vehicle_id = 0;
 		float vehicle_cannon_cooldown = 0.0f;
+		bool is_spectator = false;
 	};
 
   private:
@@ -136,6 +152,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void replicateMatchState(int target_id);
 	void broadcastChatLine(const string &line);
 	void sendTeamChatLine(int team, const string &line);
+	void sendSystemMessage(int target_id, const string &line);
+	void advanceTurn();
+	bool hasLivingPC(int client_id) const;
+	static int estimateClassCost(int class_id);
 	void countTeamActors(int total_pcs[2], int alive_pcs[2],
 						 EntityRef exclude_ref = EntityRef()) const;
 
@@ -153,6 +173,11 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	double m_match_time_limit = 600.0;
 	int m_score_limit = 0;
 	bool m_friendly_fire = false;
+	bool m_turn_based = false;
+	int m_point_budget = 5000;
+	int m_active_turn_client = -1;
+	double m_turn_timer = turn_duration;
+	AdminCallback m_admin_callback;
 	bool m_skirmish_round_awarded = false;
 	double m_match_elapsed = 0.0;
 	double m_match_sync_timer = 0.0;
@@ -164,6 +189,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	std::deque<string> m_chat_log;
 
 	std::map<int, ClientInfo> m_client_infos;
+	std::map<int, int> m_team_overrides;
 	std::map<int, double> m_objective_cooldowns;
 	std::map<pair<int, int>, ScavengerTrack> m_scavenger_tracks;
 	std::map<int, EntityRef> m_vehicle_drivers;
@@ -196,6 +222,10 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	}
 	bool isTeamMode() const override { return m_is_team_mode; }
 	int clientTeam(int client_id) const override;
+	bool isTurnBased() const override { return m_turn_based; }
+	int activeTurnClient() const override { return m_active_turn_client; }
+	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }
+	int pointBudget() const override { return m_point_budget; }
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
@@ -212,6 +242,10 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	double m_match_time_limit = 600.0;
 	int m_score_limit = 0;
 	bool m_friendly_fire = false;
+	bool m_turn_based = false;
+	int m_point_budget = 5000;
+	int m_active_turn_client = -1;
+	double m_turn_timer = 0.0;
 	bool m_skirmish_round_awarded = false;
 	double m_match_elapsed = 0.0;
 	int m_team_scores[2] = {0, 0};

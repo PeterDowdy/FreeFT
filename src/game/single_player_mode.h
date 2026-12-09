@@ -98,6 +98,9 @@ struct VehicleState {
 	float fuel = 100.0f, max_fuel = 100.0f;
 	float speed_mult = 1.0f;
 	bool has_cannon = false;
+	int seat_capacity = 4;
+	int cannon_ammo = 0;
+	int max_cannon_ammo = 0;
 	double ram_cooldown = 0.0;
 	vector<int> passenger_pcs;
 };
@@ -139,6 +142,13 @@ struct CampaignState {
 	Difficulty difficulty = Difficulty::normal;
 	bool tough_guy = false;
 	std::map<string, int> global_vars;
+	int campaign_days = 1;
+	int campaign_hours = 8;
+	float world_map_return_x = -1.0f;
+	float world_map_return_y = -1.0f;
+	vector<string> seen_special_encounters;
+	vector<string> vehicle_trunk;
+	std::set<string> hired_recruits;
 	WorldDeltaState world_delta;
 };
 
@@ -194,7 +204,19 @@ class SinglePlayerMode : public GameMode {
 	bool hasAwareness() const;
 	int barterBuyPrice(int base_price) const;
 	int barterSellPrice(int base_price) const;
+	int itemBuyPrice(const Item &item) const;
+	int itemSellPrice(const Item &item) const;
 	int activeBarterSkill() const;
+	string brotherhoodRank() const;
+	bool repairCampaignVehicle();
+	bool refuelCampaignVehicle();
+	bool consumeWorldMapFuel(float amount);
+	string pickRegionalRandomEncounter() const;
+	bool tryTriggerSpecialEncounter(string &out_title, string &out_desc);
+	bool tryStealNearby();
+	bool isTrapDetected(EntityRef ref) const;
+	bool canChooseBarnakyEnding() const;
+	vector<string> buildEndingSlides(int ending_idx) const;
 	void awardXP(int amount, const char *reason = nullptr);
 	static int skillPointCost(int current_skill);
 	bool spendSkillPoint(const string &name, int skill_index);
@@ -319,6 +341,10 @@ class SinglePlayerMode : public GameMode {
 	int m_initial_objectives = 0;
 	double m_barrier_toast_cooldown = 0.0;
 	double m_low_fuel_toast_cooldown = 0.0;
+	double m_exit_cohesion_toast_cooldown = 0.0;
+	double m_trap_scan_accum = 0.0;
+	std::set<int> m_detected_traps;
+	std::set<int> m_stolen_npcs;
 
 	string m_last_speech_zone;
 	string m_pending_speech_tag;

@@ -30,9 +30,20 @@ void freeMusicDevice() {
 
 void initMusicDevice() {}
 
+float Playback::channelVolume() const {
+	switch(m_channel) {
+	case StreamChannel::voice:
+		return voiceVolume();
+	case StreamChannel::ambient:
+		return ambientVolume();
+	default:
+		return musicVolume();
+	}
+}
+
 //TODO: make it robust
-Playback::Playback(const string &file_name, float volume)
-	: m_file_name(file_name), m_volume(clamp(volume, 0.0f, 1.0f)) {
+Playback::Playback(const string &file_name, float volume, StreamChannel channel)
+	: m_file_name(file_name), m_volume(clamp(volume, 0.0f, 1.0f)), m_channel(channel) {
 	DASSERT(isInitialized());
 
 	memset(m_buffer_ids, 0, sizeof(m_buffer_ids));
@@ -56,7 +67,7 @@ Playback::Playback(const string &file_name, float volume)
 		alSource3f(m_source_id, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
 		alSourcef(m_source_id, AL_ROLLOFF_FACTOR, 0.0f);
 		alSourcei(m_source_id, AL_SOURCE_RELATIVE, AL_TRUE);
-		alSourcef(m_source_id, AL_GAIN, clamp(m_volume * musicVolume(), 0.0f, 1.0f));
+		alSourcef(m_source_id, AL_GAIN, clamp(m_volume * channelVolume(), 0.0f, 1.0f));
 
 		alSourcePlay(m_source_id);
 		m_mode = mode_playing;
@@ -118,7 +129,7 @@ void Playback::update(double time_delta) {
 			m_mode = mode_playing;
 	}
 
-	alSourcef(m_source_id, AL_GAIN, clamp(blend * m_volume * musicVolume(), 0.0f, 1.0f));
+	alSourcef(m_source_id, AL_GAIN, clamp(blend * m_volume * channelVolume(), 0.0f, 1.0f));
 
 	ALint num_processed = 0;
 	alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &num_processed);
@@ -145,7 +156,25 @@ const PPlayback playMusic(const string &file_name, float volume) {
 	if(!isInitialized())
 		return PPlayback();
 
-	PPlayback out(new Playback(file_name, volume));
+	PPlayback out(new Playback(file_name, volume, StreamChannel::music));
+	s_playbacks.emplace_back(out);
+	return out;
+}
+
+const PPlayback playVoice(const string &file_name, float volume) {
+	if(!isInitialized())
+		return PPlayback();
+
+	PPlayback out(new Playback(file_name, volume, StreamChannel::voice));
+	s_playbacks.emplace_back(out);
+	return out;
+}
+
+const PPlayback playAmbient(const string &file_name, float volume) {
+	if(!isInitialized())
+		return PPlayback();
+
+	PPlayback out(new Playback(file_name, volume, StreamChannel::ambient));
 	s_playbacks.emplace_back(out);
 	return out;
 }

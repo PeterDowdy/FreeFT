@@ -41,6 +41,10 @@ class Container : public EntityImpl<Container, ContainerProto, EntityId::contain
 
 	bool isOpened() const { return m_state == ContainerState::opened; }
 	bool isAlwaysOpened() const { return m_proto.is_always_opened; }
+	const string &tag() const { return m_tag; }
+	bool isLocked() const { return m_locked; }
+	void setLocked(bool locked) { m_locked = locked; }
+	int lockDifficulty() const { return m_lock_difficulty; }
 
 	const Inventory &inventory() const { return m_inventory; }
 	Inventory &inventory() { return m_inventory; }
@@ -59,5 +63,8 @@ class Container : public EntityImpl<Container, ContainerProto, EntityId::contain
 	ContainerState m_state, m_target_state;
 	bool m_is_always_opened;
 	bool m_update_anim;
+	string m_tag;
+	bool m_locked = false;
+	int m_lock_difficulty = 0;
 };
 };

@@ -12,6 +12,7 @@
 #include "game/game_mode.h"
 #include "game/item.h"
 #include "game/pc_controller.h"
+#include "game/projectile.h"
 #include "game/single_player_mode.h"
 #include "game/sprite.h"
 #include "game/trigger.h"
@@ -614,12 +615,17 @@ static FRect saveSlotRowRect(const FRect &panel, int idx) {
 }
 
 static FRect saveSlotSaveBtnRect(const FRect &row) {
-	return FRect(float2(row.ex() - 188.0f, row.y() + 9.0f),
-				 float2(row.ex() - 102.0f, row.ey() - 9.0f));
+	return FRect(float2(row.ex() - 266.0f, row.y() + 9.0f),
+				 float2(row.ex() - 184.0f, row.ey() - 9.0f));
 }
 
 static FRect saveSlotLoadBtnRect(const FRect &row) {
-	return FRect(float2(row.ex() - 94.0f, row.y() + 9.0f),
+	return FRect(float2(row.ex() - 178.0f, row.y() + 9.0f),
+				 float2(row.ex() - 96.0f, row.ey() - 9.0f));
+}
+
+static FRect saveSlotDelBtnRect(const FRect &row) {
+	return FRect(float2(row.ex() - 90.0f, row.y() + 9.0f),
 				 float2(row.ex() - 8.0f, row.ey() - 9.0f));
 }
 
@@ -821,6 +827,192 @@ template <class Viewer>
 static void trySetSpectators(Viewer &viewer, const vector<EntityRef> &refs) {
 	if constexpr(requires { viewer.setSpectators(refs); })
 		viewer.setSpectators(refs);
+}
+
+template <class Viewer>
+static void trySetRoofSliceOffset(Viewer &viewer, float offset) {
+	if constexpr(requires { viewer.setRoofSliceOffset(offset); })
+		viewer.setRoofSliceOffset(offset);
+}
+
+template <class SP> static int tryCampaignDay(const SP *sp) {
+	if(!sp)
+		return 1;
+	const auto &st = SP::campaignState();
+	if constexpr(requires { sp->campaignDay(); })
+		return sp->campaignDay();
+	else if constexpr(requires { st.campaign_day; })
+		return st.campaign_day;
+	else if constexpr(requires { st.day; })
+		return st.day;
+	else
+		return 1;
+}
+
+template <class SP> static int tryCampaignHour(const SP *sp) {
+	if(!sp)
+		return 8;
+	const auto &st = SP::campaignState();
+	if constexpr(requires { sp->campaignHour(); })
+		return sp->campaignHour();
+	else if constexpr(requires { st.campaign_hour; })
+		return st.campaign_hour;
+	else if constexpr(requires { st.hour; })
+		return st.hour;
+	else
+		return 8;
+}
+
+static string extractXmlTagValue(const string &xml, const char *tag) {
+	string open = stdFormat("<%s>", tag);
+	string close = stdFormat("</%s>", tag);
+	size_t p0 = xml.find(open);
+	if(p0 == string::npos)
+		return {};
+	p0 += open.size();
+	size_t p1 = xml.find(close, p0);
+	if(p1 == string::npos || p1 < p0)
+		return {};
+	return xml.substr(p0, p1 - p0);
+}
+
+static string parseSaveSlotMetadata(const fs::path &path) {
+	std::ifstream f(path, std::ios::binary);
+	if(!f)
+		return {};
+	string xml((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+	if(xml.empty())
+		return {};
+	string map = extractXmlTagValue(xml, "map");
+	if(map.empty())
+		map = extractXmlTagValue(xml, "current_map");
+	string day = extractXmlTagValue(xml, "day");
+	if(day.empty())
+		day = extractXmlTagValue(xml, "campaign_day");
+	string karma = extractXmlTagValue(xml, "karma");
+	string scrip = extractXmlTagValue(xml, "scrip");
+
+	string out;
+	if(!map.empty())
+		out += map;
+	if(!day.empty())
+		out += (out.empty() ? "" : " | ") + stdFormat("Day %s", day.c_str());
+	if(!scrip.empty())
+		out += (out.empty() ? "" : " | ") + stdFormat("Scrip %s", scrip.c_str());
+	if(!karma.empty())
+		out += (out.empty() ? "" : " | ") + stdFormat("Karma %s", karma.c_str());
+	return out.empty() ? string("Saved") : out;
+}
+
+static string secondaryWeaponShortName(const Actor *actor) {
+	if(!actor)
+		return "None";
+	const auto &inv = actor->inventory();
+	string wname;
+	if(!inv.secondaryWeapon().isDummy()) {
+		const Weapon &sec = inv.secondaryWeapon();
+		wname = sec.name().empty() ? sec.id() : sec.name();
+	} else {
+		for(int i = 0; i < inv.size(); i++) {
+			if(inv[i].item.type() == ItemType::weapon && !inv[i].item.isDummy()) {
+				wname = inv[i].item.name().empty() ? inv[i].item.id() : inv[i].item.name();
+				break;
+			}
+		}
+	}
+	if(wname.empty())
+		return "None";
+	if(wname.size() > 14)
+		wname = wname.substr(0, 12) + "..";
+	return wname;
+}
+
+static const char *combatModeShortName(CombatMode m) {
+	switch(m) {
+	case CombatMode::real_time:
+		return "RT";
+	case CombatMode::ctb:
+		return "CTB";
+	case CombatMode::turn_based:
+		return "STB";
+	case CombatMode::itb:
+		return "ITB";
+	}
+	return "RT";
+}
+
+struct TacticalToolbarBtn {
+	FRect rect;
+	string label;
+	int action_id; // 0=Swap, 1=Mode, 2=Aim, 3=Sneak, 4=Overwatch, 5=Grenade, 6=Form, 7=AI, 8=Steal
+	bool active;
+};
+
+static const char *aimZoneName(int zone);
+
+static vector<TacticalToolbarBtn> layoutTacticalToolbar(float2 vp_size, const Font &font,
+														const SinglePlayerMode *sp,
+														const Actor *actor, bool has_combat_log) {
+	vector<TacticalToolbarBtn> out;
+	if(!sp)
+		return out;
+	const auto *rpg = sp->activeSoldierRPG();
+	string sec_name = secondaryWeaponShortName(actor);
+	int cur_aim = sp->aimZone(actor);
+
+	struct Spec {
+		string label;
+		int id;
+		bool active;
+	};
+	vector<Spec> specs = {
+		{stdFormat("[F5] Swap (%s)", sec_name.c_str()), 0, sec_name != "None"},
+		{stdFormat("[F2] Mode (%s)", combatModeShortName(sp->combatMode())), 1,
+		 sp->combatMode() != CombatMode::real_time},
+		{stdFormat("[Y] Aim (%s)", aimZoneName(cur_aim)), 2, cur_aim != 0},
+		{"[X] Sneak", 3, rpg && rpg->sneaking},
+		{"[W] Overwatch", 4, rpg && rpg->overwatch},
+		{"[G] Grenade", 5, false},
+		{stdFormat("[H] Form (%s)", SinglePlayerMode::formationName(sp->squadFormation())), 6,
+		 false},
+		{stdFormat("[T] AI (%s)", SinglePlayerMode::stanceName(sp->squadStance())), 7, false},
+		{"[K] Steal", 8, false},
+	};
+
+	float combat_log_w = has_combat_log ? min(340.0f, max(220.0f, vp_size.x * 0.28f)) + 20.0f : 12.0f;
+	float start_x = 384.0f;
+	float max_x = max(start_x + 260.0f, vp_size.x - combat_log_w);
+	float pad_x = 7.0f, pad_y = 4.0f, gap_x = 5.0f, gap_y = 5.0f;
+	float row_h = float(font.evalExtents("Ag").height()) + pad_y * 2.0f;
+
+	// Arrange buttons into rows wrapping at max_x, then anchor rows near bottom of screen
+	vector<vector<pair<Spec, float>>> rows;
+	rows.emplace_back();
+	float cur_x = start_x;
+	for(const auto &s : specs) {
+		float w = float(font.evalExtents(s.label).width()) + pad_x * 2.0f;
+		if(!rows.back().empty() && cur_x + w > max_x) {
+			rows.emplace_back();
+			cur_x = start_x;
+		}
+		rows.back().push_back({s, w});
+		cur_x += w + gap_x;
+	}
+
+	float total_h = float(rows.size()) * row_h + float(max(0, (int)rows.size() - 1)) * gap_y;
+	float base_y = vp_size.y - total_h - 12.0f;
+
+	for(size_t r = 0; r < rows.size(); r++) {
+		float rx = start_x;
+		float ry = base_y + float(r) * (row_h + gap_y);
+		for(const auto &entry : rows[r]) {
+			float w = entry.second;
+			out.push_back({FRect(float2(rx, ry), float2(rx + w, ry + row_h)), entry.first.label,
+						   entry.first.id, entry.first.active});
+			rx += w + gap_x;
+		}
+	}
+	return out;
 }
 
 template <class SP> static bool tryCanChoosePerk(const SP *sp, const string &perk_name) {
@@ -1317,8 +1509,11 @@ void Controller::openHubModal(HubModal modal) {
 		m_travel_encounter_checked = false;
 		m_travel_progress = 0.0f;
 	}
-	if(modal == HubModal::merchant)
+	if(modal == HubModal::merchant) {
 		m_merchant_sell_mode = false;
+		m_merchant_buy_scroll = 0;
+		m_merchant_sell_scroll = 0;
+	}
 	if(modal == HubModal::world_map) {
 		m_world_map_page = findWorldMapPageForMap(m_world->mapName());
 		int cur_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
@@ -1514,94 +1709,160 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 	} else if(m_hub_modal == HubModal::merchant) {
+		constexpr int rows_per_page = 9;
+		int bunker_tier = currentBunkerTier(m_world->mapName());
+		auto stock = quartermasterStockForTier(bunker_tier);
+		Actor *actor = getActor();
+		int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
+		int max_buy_scroll = max(0, (int)stock.size() - rows_per_page);
+		int max_sell_scroll = max(0, inv_size - rows_per_page);
+		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, max_buy_scroll);
+		m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, max_sell_scroll);
+
 		if(event.keyDown(InputKey::tab)) {
 			m_merchant_sell_mode = !m_merchant_sell_mode;
 			m_modal_status.clear();
 			return;
 		}
+		if(event.keyDown(InputKey::pageup)) {
+			if(!m_merchant_sell_mode)
+				m_merchant_buy_scroll = max(0, m_merchant_buy_scroll - rows_per_page);
+			else
+				m_merchant_sell_scroll = max(0, m_merchant_sell_scroll - rows_per_page);
+			return;
+		}
+		if(event.keyDown(InputKey::pagedown)) {
+			if(!m_merchant_sell_mode)
+				m_merchant_buy_scroll = min(max_buy_scroll, m_merchant_buy_scroll + rows_per_page);
+			else
+				m_merchant_sell_scroll =
+					min(max_sell_scroll, m_merchant_sell_scroll + rows_per_page);
+			return;
+		}
+		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+			int delta = event.mouseWheel() > 0 ? -3 : 3;
+			float2 mpos = float2(event.mousePos());
+			FRect panel = centeredPanelRect(vp_size, 840.0f, 540.0f);
+			if(mpos.x < panel.center().x)
+				m_merchant_buy_scroll = clamp(m_merchant_buy_scroll + delta, 0, max_buy_scroll);
+			else
+				m_merchant_sell_scroll = clamp(m_merchant_sell_scroll + delta, 0, max_sell_scroll);
+			return;
+		}
 
-		int bunker_tier = currentBunkerTier(m_world->mapName());
-		auto stock = quartermasterStockForTier(bunker_tier);
+		auto buyStockItem = [&](int stock_idx) {
+			if(!actor || actor->isDead()) {
+				m_modal_status = "No living active squad member.";
+				return;
+			}
+			if(stock_idx < 0 || stock_idx >= (int)stock.size())
+				return;
+			const auto &item_def = stock[stock_idx];
+			ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
+			if(!pidx.isValid()) {
+				m_modal_status = stdFormat("Item unavailable: %s", item_def.display_name);
+				return;
+			}
+			Item item(pidx);
+			int buy_price = sp->itemBuyPrice(item);
+			if(buy_price <= 0)
+				buy_price = sp->barterBuyPrice(item_def.cost);
+			if(state.scrip < buy_price) {
+				m_modal_status = "Insufficient scrip.";
+				return;
+			}
+			auto &inv = const_cast<ActorInventory &>(actor->inventory());
+			if(inv.add(item, item_def.count) == -1) {
+				m_modal_status = "Inventory full.";
+				return;
+			}
+			state.scrip -= buy_price;
+			m_modal_status =
+				stdFormat("Purchased %s for %d scrip!", item_def.display_name, buy_price);
+		};
 
-		auto handleMerchantRow = [&](int idx) {
-			Actor *actor = getActor();
+		auto sellInvItem = [&](int inv_idx) {
 			if(!actor || actor->isDead()) {
 				m_modal_status = "No living active squad member.";
 				return;
 			}
 			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(!m_merchant_sell_mode) {
-				if(idx < 0 || idx >= (int)stock.size())
-					return;
-				const auto &item_def = stock[idx];
-				int buy_price = sp->barterBuyPrice(item_def.cost);
-				if(state.scrip < buy_price) {
-					m_modal_status = "Insufficient scrip.";
-					return;
-				}
-				ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
-				if(!pidx.isValid()) {
-					m_modal_status = stdFormat("Item unavailable: %s", item_def.display_name);
-					return;
-				}
-				if(inv.add(Item(pidx), item_def.count) == -1) {
-					m_modal_status = "Inventory full.";
-					return;
-				}
-				state.scrip -= buy_price;
-				m_modal_status =
-					stdFormat("Purchased %s for %d scrip!", item_def.display_name, buy_price);
-			} else {
-				if(idx < 0 || idx >= inv.size() || idx >= s_merchant_item_count)
-					return;
-				const auto &entry = inv[idx];
-				int price = sp->barterSellPrice(itemSellPrice(entry.item.type()));
-				string item_name = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-				int remove_count = entry.item.type() == ItemType::ammo ? entry.count : 1;
-				inv.remove(idx, remove_count);
-				state.scrip += price;
-				m_modal_status = stdFormat("Sold %s for %d scrip!", item_name.c_str(), price);
-			}
+			if(inv_idx < 0 || inv_idx >= inv.size())
+				return;
+			const auto &entry = inv[inv_idx];
+			int price = sp->itemSellPrice(entry.item);
+			if(price <= 0)
+				price = sp->barterSellPrice(itemSellPrice(entry.item.type()));
+			string item_name = entry.item.name().empty() ? entry.item.id() : entry.item.name();
+			int remove_count = entry.item.type() == ItemType::ammo ? entry.count : 1;
+			inv.remove(inv_idx, remove_count);
+			state.scrip += price;
+			m_modal_status = stdFormat("Sold %s for %d scrip!", item_name.c_str(), price);
+			int new_max = max(0, inv.size() - rows_per_page);
+			m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, new_max);
 		};
 
-		for(int i = 0; i < 9; i++) {
+		for(int i = 0; i < rows_per_page; i++) {
 			if(event.keyDown('1' + i)) {
-				handleMerchantRow(i);
+				if(!m_merchant_sell_mode)
+					buyStockItem(m_merchant_buy_scroll + i);
+				else
+					sellInvItem(m_merchant_sell_scroll + i);
 				return;
 			}
-		}
-		if(event.keyDown('0')) {
-			handleMerchantRow(9);
-			return;
-		}
-		if(event.keyDown('-')) {
-			handleMerchantRow(10);
-			return;
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 680.0f, 540.0f);
-			FRect buy_tab(float2(panel.x() + 20.0f, panel.y() + 50.0f),
-						  float2(panel.x() + 140.0f, panel.y() + 78.0f));
-			FRect sell_tab(float2(panel.x() + 148.0f, panel.y() + 50.0f),
-						   float2(panel.x() + 268.0f, panel.y() + 78.0f));
-			if(pointInRect(mpos, buy_tab)) {
+			FRect panel = centeredPanelRect(vp_size, 840.0f, 540.0f);
+			float pane_w = (panel.width() - 56.0f) * 0.5f;
+			float left_x = panel.x() + 20.0f;
+			float right_x = left_x + pane_w + 16.0f;
+			float list_y = panel.y() + 86.0f;
+			float row_h = 34.0f;
+			float nav_y = panel.ey() - 78.0f;
+
+			// Pagination buttons
+			FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 26.0f));
+			FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
+						 float2(left_x + pane_w - 8.0f, nav_y + 26.0f));
+			FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 26.0f));
+			FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
+						 float2(right_x + pane_w - 8.0f, nav_y + 26.0f));
+			if(pointInRect(mpos, l_prev)) {
 				m_merchant_sell_mode = false;
-				m_modal_status.clear();
+				m_merchant_buy_scroll = max(0, m_merchant_buy_scroll - rows_per_page);
 				return;
 			}
-			if(pointInRect(mpos, sell_tab)) {
+			if(pointInRect(mpos, l_next)) {
+				m_merchant_sell_mode = false;
+				m_merchant_buy_scroll = min(max_buy_scroll, m_merchant_buy_scroll + rows_per_page);
+				return;
+			}
+			if(pointInRect(mpos, r_prev)) {
 				m_merchant_sell_mode = true;
-				m_modal_status.clear();
+				m_merchant_sell_scroll = max(0, m_merchant_sell_scroll - rows_per_page);
 				return;
 			}
-			float row_y = panel.y() + 86.0f;
-			float row_h = 31.0f;
-			for(int i = 0; i < s_merchant_item_count; i++) {
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, row)) {
-					handleMerchantRow(i);
+			if(pointInRect(mpos, r_next)) {
+				m_merchant_sell_mode = true;
+				m_merchant_sell_scroll =
+					min(max_sell_scroll, m_merchant_sell_scroll + rows_per_page);
+				return;
+			}
+
+			for(int i = 0; i < rows_per_page; i++) {
+				FRect lrow(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
+						   float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
+				if(pointInRect(mpos, lrow)) {
+					m_merchant_sell_mode = false;
+					buyStockItem(m_merchant_buy_scroll + i);
+					return;
+				}
+				FRect rrow(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
+						   float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
+				if(pointInRect(mpos, rrow)) {
+					m_merchant_sell_mode = true;
+					sellInvItem(m_merchant_sell_scroll + i);
 					return;
 				}
 			}
@@ -1634,6 +1895,27 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			m_modal_status = stdFormat("Assigned transport: %s", state.vehicle.c_str());
 		};
 
+		auto doRepairVehicle = [&]() {
+			if(sp->repairCampaignVehicle())
+				m_modal_status = "Vehicle hull repaired to full integrity!";
+			else
+				m_modal_status = "No repair needed, no vehicle assigned, or insufficient scrip.";
+		};
+		auto doRefuelVehicle = [&]() {
+			if(sp->refuelCampaignVehicle())
+				m_modal_status = "Vehicle fuel tank topped off!";
+			else
+				m_modal_status = "Fuel already full, no vehicle assigned, or insufficient scrip.";
+		};
+
+		if(event.keyDown('r')) {
+			doRepairVehicle();
+			return;
+		}
+		if(event.keyDown('f')) {
+			doRefuelVehicle();
+			return;
+		}
 		for(int i = 0; i < s_vehicle_count; i++) {
 			if(event.keyDown('1' + i)) {
 				selectVehicle(i);
@@ -1642,16 +1924,30 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 580.0f, 410.0f);
-			float row_y = panel.y() + 92.0f;
-			float row_h = 46.0f;
+			FRect panel = centeredPanelRect(vp_size, 620.0f, 480.0f);
+			float row_y = panel.y() + 102.0f;
+			float row_h = 44.0f;
 			for(int i = 0; i < s_vehicle_count; i++) {
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 8.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 8.0f) + row_h));
+				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 7.0f)),
+						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 7.0f) + row_h));
 				if(pointInRect(mpos, row)) {
 					selectVehicle(i);
 					return;
 				}
+			}
+			float btn_y = panel.ey() - 88.0f;
+			float half_w = (panel.width() - 52.0f) * 0.5f;
+			FRect repair_btn(float2(panel.x() + 20.0f, btn_y),
+							 float2(panel.x() + 20.0f + half_w, btn_y + 38.0f));
+			FRect refuel_btn(float2(panel.x() + 32.0f + half_w, btn_y),
+							 float2(panel.ex() - 20.0f, btn_y + 38.0f));
+			if(pointInRect(mpos, repair_btn)) {
+				doRepairVehicle();
+				return;
+			}
+			if(pointInRect(mpos, refuel_btn)) {
+				doRefuelVehicle();
+				return;
 			}
 		}
 	} else if(m_hub_modal == HubModal::world_map) {
@@ -2202,37 +2498,32 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 	} else if(m_hub_modal == HubModal::ending_choice) {
 		auto chooseEnding = [&](int choice) {
+			if(choice == 2 && !sp->canChooseBarnakyEnding()) {
+				m_modal_status =
+					"Requires General Barnaky's Brain / Locket to unlock this ending.";
+				return;
+			}
 			closeHubModal();
-			if(choice == 0) {
-				showDialogue(
+			if(choice >= 0 && choice <= 2) {
+				static const char *s_titles[3] = {
 					"ENDING I: DESTROY THE CALCULATOR",
-					"You shatter the Calculator's neural core, silencing its mechanical legions "
-					"forever. Though Vault 0's vast databanks are lost in the collapse, humanity "
-					"remains free to chart its own destiny.\n\nThe Midwest Brotherhood of Steel "
-					"emerges battered but unbroken, defending the settlements of the Heartland "
-					"through courage, discipline, and steel.\n\nPress [M] to revisit any sector "
-					"on the World Map or [ESC] to continue exploring.");
-				playMovie("End_a");
-			} else if(choice == 1) {
-				showDialogue(
 					"ENDING II: MERGE WITH THE CALCULATOR",
-					"Stepping into the neural interface, you fuse your mind with the Calculator's "
-					"quantum matrix. Guided by your compassion and high ideals, the Calculator's "
-					"robot armies are reprogrammed to rebuild the Wasteland.\n\nUnder the "
-					"benevolent stewardship of the Brotherhood and your ascended consciousness, "
-					"humans, ghouls, and mutants forge a prosperous new civilization across the "
-					"Midwest.\n\nPress [M] to revisit any sector or [ESC] to continue exploring.");
-				playMovie("End_b");
-			} else if(choice == 2) {
-				showDialogue(
 					"ENDING III: SACRIFICE GENERAL BARNAKY",
-					"You place General Simon Barnaky's preserved mind into the Calculator's core. "
-					"With absolute military precision, Barnaky's machine empire sweeps across the "
-					"Midwest, crushing raiders and mutants alike under an iron fist.\n\nOrder and "
-					"security return to the Heartland, though only pure humanity is permitted "
-					"within the Brotherhood's strict new dominion.\n\nPress [M] to revisit any "
-					"sector or [ESC] to continue exploring.");
-				playMovie("End_c");
+				};
+				static const char *s_movies[3] = {"End_a", "End_b", "End_c"};
+				auto slides = sp->buildEndingSlides(choice);
+				if(!slides.empty()) {
+					m_ending_title = s_titles[choice];
+					m_ending_slides = std::move(slides);
+					m_ending_slide_idx = 0;
+					string slide_title = stdFormat("%s  (Slide 1/%d)", m_ending_title.c_str(),
+												   (int)m_ending_slides.size());
+					showDialogue(std::move(slide_title), m_ending_slides[0]);
+				} else {
+					showDialogue(s_titles[choice],
+								 "The fate of the Midwest Brotherhood of Steel has been decided.");
+				}
+				playMovie(s_movies[choice]);
 			} else if(choice == 3) {
 				if(mapFileExists("bunker01.xml"))
 					m_requested_map = "bunker01.xml";
@@ -2324,6 +2615,25 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				stdFormat("Loaded %s: %s", s_slot_labels[idx], target_map.c_str()));
 		};
 
+		auto doDeleteSlot = [&](int idx) {
+			idx = clamp(idx, 0, 5);
+			m_save_slot_cursor = idx;
+			fs::path p = (idx == 0) ? fs::path("data/campaign_save.xml") :
+									  fs::path("data/saves") / (string(s_slot_ids[idx]) + ".xml");
+			std::error_code ec;
+			if(!fs::exists(p, ec)) {
+				m_modal_status = stdFormat("%s is already empty.", s_slot_labels[idx]);
+				return;
+			}
+			if(fs::remove(p, ec) && !ec) {
+				string msg = stdFormat("Deleted %s.", s_slot_labels[idx]);
+				m_modal_status = msg;
+				showHudNotification(std::move(msg));
+			} else {
+				m_modal_status = stdFormat("Failed to delete %s.", s_slot_labels[idx]);
+			}
+		};
+
 		if(event.keyDown(InputKey::up)) {
 			m_save_slot_cursor = (m_save_slot_cursor + 5) % 6;
 			return;
@@ -2348,9 +2658,13 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			doLoadSlot(m_save_slot_cursor);
 			return;
 		}
+		if(event.keyDown('d')) {
+			doDeleteSlot(m_save_slot_cursor);
+			return;
+		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 660.0f, 490.0f);
+			FRect panel = centeredPanelRect(vp_size, 680.0f, 490.0f);
 			for(int i = 0; i < 6; i++) {
 				FRect row = saveSlotRowRect(panel, i);
 				if(pointInRect(mpos, saveSlotSaveBtnRect(row))) {
@@ -2359,6 +2673,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				}
 				if(pointInRect(mpos, saveSlotLoadBtnRect(row))) {
 					doLoadSlot(i);
+					return;
+				}
+				if(pointInRect(mpos, saveSlotDelBtnRect(row))) {
+					doDeleteSlot(i);
 					return;
 				}
 				if(pointInRect(mpos, row)) {
@@ -2790,7 +3108,7 @@ void Controller::tryPlayBriefingVoiceover(Str map_name) {
 		return;
 	std::error_code ec;
 	if(fs::exists(path, ec) && fs::is_regular_file(path, ec))
-		m_voiceover = audio::playMusic(path, 1.0f);
+		m_voiceover = audio::playVoice(path, 1.0f);
 }
 
 bool Controller::playMovie(const string &movie_name) {
@@ -2920,6 +3238,16 @@ void Controller::showDialogue(string title, string text) {
 }
 
 void Controller::dismissDialogue() {
+	if(!m_ending_slides.empty() && m_ending_slide_idx + 1 < (int)m_ending_slides.size()) {
+		m_ending_slide_idx++;
+		string slide_title = stdFormat("%s  (Slide %d/%d)", m_ending_title.c_str(),
+									   m_ending_slide_idx + 1, (int)m_ending_slides.size());
+		showDialogue(std::move(slide_title), m_ending_slides[m_ending_slide_idx]);
+		return;
+	}
+	m_ending_slides.clear();
+	m_ending_slide_idx = 0;
+	m_ending_title.clear();
 	m_dialogue_open = false;
 	stopVoiceover();
 }
@@ -3138,7 +3466,8 @@ void Controller::onInput(const InputEvent &event) {
 
 	if(event.mouseButtonDown(InputButton::left) &&
 	   (handleSquadBarClick(float2(event.mousePos())) ||
-		handleMinimapClick(float2(event.mousePos()))))
+		handleMinimapClick(float2(event.mousePos())) ||
+		handleTacticalToolbarClick(float2(event.mousePos()))))
 		return;
 
 	if(m_hud->handleInput(event))
@@ -3185,6 +3514,12 @@ void Controller::onInput(const InputEvent &event) {
 		openHubModal(HubModal::recruit);
 	else if(event.keyDown('k') && isBunkerMap())
 		openHubModal(HubModal::merchant);
+	else if(event.keyDown('k') && singlePlayerMode()) {
+		if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(auto *sp = singlePlayerMode())
+			sp->tryStealNearby();
+	}
 	else if(event.keyDown('n') && isBunkerMap())
 		triggerBunkerMedic();
 	else if(event.keyDown('j') && isBunkerMap())
@@ -3363,15 +3698,12 @@ void Controller::onInput(const InputEvent &event) {
 		}
 	} else if(event.keyDown(InputKey::f2) && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
-			using CM = std::decay_t<decltype(sp->combatMode())>;
-			CM cur = sp->combatMode();
-			CM next = cur == CM::real_time ? CM::ctb :
-					  cur == CM::ctb	   ? CM::turn_based :
-											 CM::real_time;
-			sp->setCombatMode(next);
-			const char *label = next == CM::real_time ? "Combat Mode: Real-Time" :
-								next == CM::ctb		  ? "Combat Mode: CTB (AP)" :
-														"Combat Mode: Turn-Based (AP) - ENTER to End Turn";
+			CombatMode next = sp->cycleCombatMode();
+			const char *label = next == CombatMode::real_time ? "Combat Mode: Real-Time (RT)" :
+								next == CombatMode::ctb		  ? "Combat Mode: Continuous TB (CTB)" :
+								next == CombatMode::turn_based ?
+									"Combat Mode: Squad TB (STB) - ENTER to End Turn" :
+									"Combat Mode: Individual TB (ITB) - ENTER to End Turn";
 			showHudNotification(label);
 		}
 	} else if(event.keyDown(InputKey::f3) && singlePlayerMode()) {
@@ -3385,7 +3717,7 @@ void Controller::onInput(const InputEvent &event) {
 			  singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
 			using CM = std::decay_t<decltype(sp->combatMode())>;
-			if(sp->combatMode() == CM::turn_based) {
+			if(sp->combatMode() == CM::turn_based || sp->combatMode() == CM::itb) {
 				sp->endTurn();
 				showHudNotification("New Turn - AP Refilled");
 			}
@@ -3479,6 +3811,31 @@ void Controller::onInput(const InputEvent &event) {
 		quickLoadCampaign();
 	} else if(event.keyDown(InputKey::f11) && singlePlayerMode()) {
 		openHubModal(HubModal::save_slots);
+	} else if(event.keyDown('[')) {
+		m_roof_slice_offset = clamp(m_roof_slice_offset - 10.0f, -40.0f, 40.0f);
+		applyRoofSlice();
+	} else if(event.keyDown(']')) {
+		m_roof_slice_offset = clamp(m_roof_slice_offset + 10.0f, -40.0f, 40.0f);
+		applyRoofSlice();
+	} else if(event.keyDown('\\')) {
+		m_roof_slice_offset = 0.0f;
+		applyRoofSlice();
+	} else if(event.keyDown('=') || event.keyDown('+')) {
+		// SceneRenderer uses fixed isometric worldToScreen/screenToWorld projection to preserve
+		// exact pixel picking; track zoom factor cleanly without distorting pick rays.
+		m_camera_zoom = clamp(m_camera_zoom + 0.125f, 0.75f, 1.5f);
+		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
+	} else if(event.keyDown('-')) {
+		m_camera_zoom = clamp(m_camera_zoom - 0.125f, 0.75f, 1.5f);
+		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
+	}
+
+	if(!mouse_over_hud && event.isMouseOverEvent() && event.mouseWheel() != 0) {
+		float delta = event.mouseWheel() > 0 ? 0.125f : -0.125f;
+		float prev = m_camera_zoom;
+		m_camera_zoom = clamp(m_camera_zoom + delta, 0.75f, 1.5f);
+		if(m_camera_zoom != prev)
+			showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
 	}
 
 	if(m_drag_selecting && (event.isMouseEvent() || event.isMouseOverEvent()))
@@ -3887,14 +4244,74 @@ void Controller::update(double time_diff) {
 		}
 	}
 
+	// Muzzle Flash & Tracer VFX: track newly spawned ranged projectiles
+	{
+		float dt = float(min(time_diff, 0.1));
+		for(size_t i = 0; i < m_visual_tracers.size();) {
+			m_visual_tracers[i].ttl -= dt;
+			if(m_visual_tracers[i].ttl <= 0.0f) {
+				m_visual_tracers[i] = m_visual_tracers.back();
+				m_visual_tracers.pop_back();
+			} else {
+				i++;
+			}
+		}
+
+		std::map<int, float3> next_proj_starts;
+		for(int n = 0; n < m_world->entityCount(); n++) {
+			const Projectile *proj = m_world->refEntity<Projectile>(n);
+			if(!proj)
+				continue;
+			float3 ppos = proj->pos();
+			auto it = m_active_projectile_starts.find(n);
+			if(it == m_active_projectile_starts.end()) {
+				next_proj_starts[n] = ppos;
+				string pid = toLowerCopy(string(proj->proto().id));
+				FColor col(1.0f, 0.92f, 0.45f, 1.0f);
+				if(pid.find("plasma") != string::npos || pid.find("pulse") != string::npos)
+					col = FColor(0.28f, 1.0f, 0.48f, 1.0f);
+				else if(pid.find("laser") != string::npos)
+					col = FColor(1.0f, 0.25f, 0.22f, 1.0f);
+				else if(pid.find("gauss") != string::npos)
+					col = FColor(0.45f, 0.85f, 1.0f, 1.0f);
+				else if(pid.find("rocket") != string::npos || pid.find("flame") != string::npos)
+					col = FColor(1.0f, 0.56f, 0.16f, 1.0f);
+
+				float3 dir = proj->dir();
+				VisualTracer tr;
+				tr.from = ppos;
+				tr.to = ppos + dir * 10.0f;
+				tr.color = col;
+				tr.max_ttl = 0.22f;
+				tr.ttl = 0.22f;
+				tr.proj_id = n;
+				m_visual_tracers.push_back(tr);
+			} else {
+				next_proj_starts[n] = it->second;
+				for(auto &tr : m_visual_tracers) {
+					if(tr.proj_id == n) {
+						tr.to = ppos;
+						tr.ttl = max(tr.ttl, 0.12f);
+						break;
+					}
+				}
+			}
+		}
+		m_active_projectile_starts = std::move(next_proj_starts);
+	}
+
 	if(m_travel_active) {
 		m_travel_progress += float(time_diff) / 0.7f;
 		if(m_travel_progress >= 0.5f && !m_travel_encounter_checked) {
 			m_travel_encounter_checked = true;
+			auto *sp = singlePlayerMode();
 			auto enc_maps = discoverRandomEncounterMaps();
-			if(!enc_maps.empty()) {
+			string regional = sp ? sp->pickRegionalRandomEncounter() : string();
+			if(!regional.empty() && !mapFileExists(regional))
+				regional.clear();
+			if(!regional.empty() || !enc_maps.empty()) {
 				int outdoorsman = 0;
-				if(auto *sp = singlePlayerMode()) {
+				if(sp) {
 					if(auto *rpg = asPtr(sp->activeSoldierRPG())) {
 						for(int i = 0; i < rpg->skill_count && i < 15; i++) {
 							if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") !=
@@ -3908,7 +4325,8 @@ void Controller::update(double time_diff) {
 				float enc_chance = clamp(0.25f - float(outdoorsman) * 0.002f, 0.05f, 0.25f);
 				float roll = float(rand() % 1000) / 1000.0f;
 				if(roll < enc_chance) {
-					m_encounter_map = enc_maps[rand() % enc_maps.size()];
+					m_encounter_map =
+						!regional.empty() ? regional : enc_maps[rand() % enc_maps.size()];
 					m_travel_active = false;
 					m_hub_modal = HubModal::encounter_prompt;
 					m_modal_status.clear();
@@ -3926,6 +4344,7 @@ void Controller::update(double time_diff) {
 	} else if(m_hub_modal == HubModal::world_map && m_world_free_roam) {
 		float2 delta = m_free_roam_target - m_free_roam_pos;
 		float dist = distance(m_free_roam_target, m_free_roam_pos);
+		auto *sp = singlePlayerMode();
 		const auto &state = SinglePlayerMode::campaignState();
 		string veh_low = toLowerCopy(state.vehicle);
 		bool has_vehicle = veh_low.find("hummer") != string::npos ||
@@ -3939,6 +4358,11 @@ void Controller::update(double time_diff) {
 
 		if(dist > 0.002f) {
 			float step = min(dist, speed * float(time_diff));
+			if(has_vehicle && sp && !sp->consumeWorldMapFuel(step * 40.0f)) {
+				speed = 0.14f;
+				step = min(dist, speed * float(time_diff));
+				m_modal_status = "Out of fuel! Moving on foot (refuel at Bunker Mechanic).";
+			}
 			m_free_roam_pos += (delta / dist) * step;
 			m_free_roam_pos.x = clamp(m_free_roam_pos.x, 0.05f, 0.75f);
 			m_free_roam_pos.y = clamp(m_free_roam_pos.y, 0.08f, 0.92f);
@@ -3947,28 +4371,40 @@ void Controller::update(double time_diff) {
 
 			if(m_free_roam_enc_dist >= 0.16f) {
 				m_free_roam_enc_dist = 0.0f;
-				auto enc_maps = discoverRandomEncounterMaps();
-				if(!enc_maps.empty()) {
-					int outdoorsman = 0;
-					if(auto *sp = singlePlayerMode()) {
-						if(auto *rpg = asPtr(sp->activeSoldierRPG())) {
-							for(int i = 0; i < rpg->skill_count && i < 15; i++) {
-								if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") !=
-								   string::npos) {
-									outdoorsman = rpg->skills[i];
-									break;
+				string sp_title, sp_desc;
+				if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc)) {
+					m_free_roam_target = m_free_roam_pos;
+					showDialogue(std::move(sp_title), std::move(sp_desc));
+				} else {
+					auto enc_maps = discoverRandomEncounterMaps();
+					string regional = sp ? sp->pickRegionalRandomEncounter() : string();
+					if(!regional.empty() && !mapFileExists(regional))
+						regional.clear();
+					if(!regional.empty() || !enc_maps.empty()) {
+						int outdoorsman = 0;
+						if(sp) {
+							if(auto *rpg = asPtr(sp->activeSoldierRPG())) {
+								for(int i = 0; i < rpg->skill_count && i < 15; i++) {
+									if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") !=
+									   string::npos) {
+										outdoorsman = rpg->skills[i];
+										break;
+									}
 								}
 							}
 						}
-					}
-					float enc_chance = clamp(0.25f - float(outdoorsman) * 0.002f, 0.05f, 0.25f);
-					float roll = float(rand() % 1000) / 1000.0f;
-					if(roll < enc_chance) {
-						m_free_roam_target = m_free_roam_pos;
-						m_travel_target_map.clear();
-						m_encounter_map = enc_maps[rand() % enc_maps.size()];
-						m_hub_modal = HubModal::encounter_prompt;
-						m_modal_status.clear();
+						float enc_chance =
+							clamp(0.25f - float(outdoorsman) * 0.002f, 0.05f, 0.25f);
+						float roll = float(rand() % 1000) / 1000.0f;
+						if(roll < enc_chance) {
+							m_free_roam_target = m_free_roam_pos;
+							m_travel_target_map.clear();
+							m_encounter_map = !regional.empty() ?
+												  regional :
+												  enc_maps[rand() % enc_maps.size()];
+							m_hub_modal = HubModal::encounter_prompt;
+							m_modal_status.clear();
+						}
 					}
 				}
 			}
@@ -4094,18 +4530,24 @@ void Controller::update(double time_diff) {
 		}
 
 		bool show_target_info = false;
+		bool is_sp_target = singlePlayerMode() != nullptr;
 		if(pc && target_actor) {
 			m_target_info->setCharacter(make_shared<Character>(pc->character()));
+			if(is_sp_target)
+				m_target_info->setStats({target_actor->proto().id, -1, target_actor->armorClass(), 0});
 			m_target_info->setHealth(target_actor->hitPoints() /
 									 target_actor->proto().actor->hit_points);
 			m_target_info->setHitChance(hit_chance);
 			const GameClient *target_client = m_game_mode->client(target_actor->clientId());
-			m_target_info->setName(target_client ? target_client->nick_name :
+			m_target_info->setName(is_sp_target ? pc->character().name() :
+								   target_client ? target_client->nick_name :
 												   target_actor->proto().id);
 			show_target_info = true;
 		} else if(target_actor && !target_actor->isDead()) {
 			m_target_info->setCharacter(nullptr);
-			m_target_info->setStats({target_actor->proto().id, -1, 0, 0});
+			m_target_info->setStats({target_actor->proto().id, -1,
+									 is_sp_target ? target_actor->armorClass() : 0,
+									 is_sp_target ? (target_actor->factionId() == 0 ? 0 : 1) : 0});
 			float max_hp = target_actor->proto().actor->hit_points;
 			m_target_info->setHealth(max_hp > 0.0f ? target_actor->hitPoints() / max_hp : 0.0f);
 			m_target_info->setHitChance(hit_chance);
@@ -4113,7 +4555,8 @@ void Controller::update(double time_diff) {
 			show_target_info = true;
 		} else if(target_turret && !target_turret->isDead()) {
 			m_target_info->setCharacter(nullptr);
-			m_target_info->setStats({target_turret->proto().id, -1, 0, 0});
+			m_target_info->setStats({target_turret->proto().id, -1, is_sp_target ? 10 : 0,
+									 is_sp_target ? 1 : 0});
 			float max_hp = target_turret->proto().hit_points;
 			m_target_info->setHealth(max_hp > 0.0f ? target_turret->hitPoints() / max_hp : 0.0f);
 			m_target_info->setHitChance(hit_chance);
@@ -4665,6 +5108,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	m_target_info->draw(canvas);
 	drawSquadBar(canvas);
 	drawTacticalStatusStrip(canvas);
+	drawTacticalToolbar(canvas);
 	drawObjectiveHud(canvas);
 	drawMinimap(canvas);
 	drawCombatLog(canvas);
@@ -4909,6 +5353,164 @@ bool Controller::handleSquadBarClick(float2 pos) {
 	}
 
 	return false;
+}
+
+void Controller::applyRoofSlice() {
+	trySetRoofSliceOffset(m_viewer, m_roof_slice_offset);
+	if(m_roof_slice_offset < -0.5f) {
+		m_viewer.setRoofCutaway(true);
+		m_viewer.setHideOccluders(true);
+		showHudNotification(stdFormat("Roof Slice: %.0f (Cutaway Forced)", m_roof_slice_offset));
+	} else if(m_roof_slice_offset > 0.5f) {
+		m_viewer.setRoofCutaway(false);
+		m_viewer.setHideOccluders(m_peek_occluders);
+		showHudNotification(stdFormat("Roof Slice: +%.0f (Roofs Shown)", m_roof_slice_offset));
+	} else {
+		m_viewer.setRoofCutaway(true);
+		m_viewer.setHideOccluders(m_peek_occluders);
+		showHudNotification("Roof Slice: Reset (Auto Cutaway)");
+	}
+}
+
+bool Controller::handleTacticalToolbarClick(float2 pos) {
+	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+		return false;
+	auto *sp = singlePlayerMode();
+	if(!sp || sp->isDebriefPending() || sp->isMissionFailed())
+		return false;
+
+	auto &font = res::getFont("liberation_16");
+	float2 vp_size = float2(m_gfx_device.window_ref->size());
+	Actor *actor = getActor();
+	if(actor && actor->isDead())
+		actor = nullptr;
+	bool has_log = m_show_combat_log && !m_combat_log.empty();
+	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, has_log);
+
+	bool pc_unconscious = false;
+	if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->unconscious)
+		pc_unconscious = true;
+
+	for(const auto &btn : btns) {
+		if(!pointInRect(pos, btn.rect))
+			continue;
+		switch(btn.action_id) {
+		case 0: // [F5] Swap
+			if(pc_unconscious) {
+				showHudNotification("Active soldier is unconscious!");
+			} else if(actor) {
+				auto &inv = const_cast<ActorInventory &>(actor->inventory());
+				if(inv.swapWeapons()) {
+					const Weapon &w = inv.weapon();
+					string wname = w.name().empty() ? w.id() : w.name();
+					showHudNotification(stdFormat("Swapped weapon: %s", wname.c_str()));
+				} else {
+					showHudNotification("No secondary weapon available in inventory");
+				}
+			}
+			break;
+		case 1: { // [F2] Mode
+			CombatMode next = sp->cycleCombatMode();
+			const char *label = next == CombatMode::real_time ? "Combat Mode: Real-Time (RT)" :
+								next == CombatMode::ctb		  ? "Combat Mode: Continuous TB (CTB)" :
+								next == CombatMode::turn_based ?
+									"Combat Mode: Squad TB (STB) - ENTER to End Turn" :
+									"Combat Mode: Individual TB (ITB) - ENTER to End Turn";
+			showHudNotification(label);
+			break;
+		}
+		case 2: // [Y] Aim
+			if(pc_unconscious) {
+				showHudNotification("Active soldier is unconscious!");
+			} else {
+				m_aim_zone = (sp->aimZone(actor) + 1) % 6;
+				sp->setAimZone(m_aim_zone, actor);
+				showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
+			}
+			break;
+		case 3: // [X] Sneak
+			if(pc_unconscious)
+				showHudNotification("Active soldier is unconscious!");
+			else
+				sp->toggleSneak();
+			break;
+		case 4: // [W] Overwatch
+			if(pc_unconscious)
+				showHudNotification("Active soldier is unconscious!");
+			else
+				sp->toggleOverwatch();
+			break;
+		case 5: // [G] Grenade
+			if(pc_unconscious) {
+				showHudNotification("Active soldier is unconscious!");
+			} else {
+				const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
+				float3 target_pos =
+					actor ? actor->pos() + float3(6.0f, 0.0f, 0.0f) : float3(0, 0, 0);
+				if(!isect.empty() && isect.distance() < (float)inf &&
+				   isect.distance() > (float)-inf)
+					target_pos = m_screen_ray.at(isect.distance());
+				sp->throwGrenade(target_pos);
+			}
+			break;
+		case 6: // [H] Form
+			sp->cycleSquadFormation();
+			showHudNotification(
+				stdFormat("Squad Formation: %s",
+						  SinglePlayerMode::formationName(sp->squadFormation())));
+			break;
+		case 7: // [T] AI
+			sp->cycleSquadStance();
+			showHudNotification(
+				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
+			break;
+		case 8: // [K] Steal
+			if(pc_unconscious)
+				showHudNotification("Active soldier is unconscious!");
+			else
+				sp->tryStealNearby();
+			break;
+		}
+		return true;
+	}
+	return false;
+}
+
+void Controller::drawTacticalToolbar(Canvas2D &canvas) const {
+	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+		return;
+	const auto *sp = singlePlayerMode();
+	if(!sp || sp->isDebriefPending() || sp->isMissionFailed())
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	float2 vp_size = float2(canvas.viewport().size());
+	float2 mpos = float2(m_last_mouse_pos);
+	const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+	if(actor && actor->isDead())
+		actor = nullptr;
+	bool has_log = m_show_combat_log && !m_combat_log.empty();
+	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, has_log);
+
+	for(const auto &btn : btns) {
+		bool hovered = pointInRect(mpos, btn.rect);
+		FColor bg = btn.active ? FColor(0.11f, 0.22f, 0.11f, 0.90f) :
+					hovered	   ? FColor(0.10f, 0.16f, 0.10f, 0.90f) :
+								 FColor(0.03f, 0.06f, 0.04f, 0.84f);
+		FColor border = hovered	   ? FColor(1.0f, 0.90f, 0.38f, 0.98f) :
+						btn.active ? FColor(0.45f, 1.0f, 0.52f, 0.95f) :
+						btn.action_id == 0 ? FColor(0.85f, 0.72f, 0.30f, 0.88f) :
+											 FColor(0.36f, 0.65f, 0.40f, 0.82f);
+		FColor text_col = btn.active ? FColor(1.0f, 0.96f, 0.55f, 1.0f) :
+						  hovered	 ? FColor(1.0f, 0.98f, 0.85f, 1.0f) :
+									   FColor(0.86f, 0.94f, 0.86f, 0.96f);
+
+		canvas.setMaterial({});
+		canvas.addFilledRect(btn.rect, bg);
+		canvas.addRect(btn.rect, border);
+		font.draw(canvas, float2(btn.rect.x() + 7.0f, btn.rect.y() + 4.0f),
+				  {(IColor)text_col, ColorId::black}, btn.label);
+	}
 }
 
 bool Controller::handleMinimapClick(float2 pos) {
@@ -5204,7 +5806,8 @@ void Controller::drawMinimap(Canvas2D &canvas) const {
 				p1 += float2(3.0f, 0.0f);
 			}
 			canvas.addSegment(p0, p1, FColor(1.0f, 0.22f, 0.22f, 0.95f));
-		} else if(cid == TriggerClassId::trap_zone && squad_detects_traps) {
+		} else if(cid == TriggerClassId::trap_zone &&
+				  (sp->isTrapDetected(trig->ref()) || squad_detects_traps)) {
 			float2 pt = worldToRadar(trig->boundingBox().center());
 			FColor orange(1.0f, 0.56f, 0.14f, 0.95f);
 			canvas.addSegment(float2(pt.x, pt.y - 3.0f), float2(pt.x + 3.0f, pt.y + 2.5f), orange);
@@ -5391,6 +5994,29 @@ void Controller::drawEnemyTurnBanner(Canvas2D &canvas) const {
 }
 
 void Controller::drawWorldOverlays(Canvas2D &canvas) const {
+	// 0. Muzzle Flash & Tracer VFX (both SP & MP)
+	if(!m_visual_tracers.empty()) {
+		canvas.setMaterial({});
+		float prev_w = canvas.segmentWidth();
+		for(const auto &tr : m_visual_tracers) {
+			float frac = tr.max_ttl > 0.0f ? clamp(tr.ttl / tr.max_ttl, 0.0f, 1.0f) : 0.0f;
+			float2 p_from = worldToScreen(tr.from) - float2(m_view_pos);
+			float2 p_to = worldToScreen(tr.to) - float2(m_view_pos);
+			canvas.setSegmentWidth(2.4f);
+			canvas.addSegment(p_from, p_to, mulAlpha(tr.color, frac * 0.92f));
+			canvas.setSegmentWidth(1.0f);
+			canvas.addSegment(p_from, p_to, FColor(1.0f, 1.0f, 0.95f, frac * 0.85f));
+			if(frac > 0.45f) {
+				float mf = (frac - 0.45f) / 0.55f;
+				canvas.addFilledEllipse(p_from, float2(7.0f * mf + 2.0f, 7.0f * mf + 2.0f),
+										mulAlpha(tr.color, mf * 0.65f), 14);
+				canvas.addFilledEllipse(p_from, float2(3.5f * mf + 1.0f, 3.5f * mf + 1.0f),
+										FColor(1.0f, 1.0f, 0.90f, mf * 0.95f), 12);
+			}
+		}
+		canvas.setSegmentWidth(prev_w);
+	}
+
 	const auto *sp = singlePlayerMode();
 	if(!sp) {
 		const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
@@ -5733,7 +6359,8 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 				canvas.addSegment(c0, c2, red);
 				canvas.addSegment(c1, c3, red);
 				canvas.setSegmentWidth(prev_w);
-			} else if(cid == TriggerClassId::trap_zone && squad_detects_traps) {
+			} else if(cid == TriggerClassId::trap_zone &&
+					  (sp->isTrapDetected(trig->ref()) || squad_detects_traps)) {
 				FColor orange(1.0f, 0.56f, 0.12f, 0.85f + 0.15f * pulse);
 				float2 top(pt.x, pt.y - 11.0f);
 				float2 br(pt.x + 11.0f, pt.y + 7.0f);
@@ -6308,127 +6935,184 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 680.0f, 540.0f);
+	FRect panel = centeredPanelRect(vp_size, 840.0f, 540.0f);
 
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.56f));
+	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.96f));
 	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
 
 	int bunker_tier = currentBunkerTier(m_world->mapName());
 	auto stock = quartermasterStockForTier(bunker_tier);
 	int barter_skill = sp ? sp->activeBarterSkill() : 0;
-	string title = stdFormat("%s (Tier %d) | Scrip: %d | Barter: %d%%",
+	string title = stdFormat("%s (Tier %d) — BARTER  |  Scrip: %d  |  Barter: %d%%",
 							 quartermasterNameForTier(bunker_tier), bunker_tier, state.scrip,
 							 barter_skill);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
-	// BUY / SELL tabs
-	FRect buy_tab(float2(panel.x() + 20.0f, panel.y() + 50.0f),
-				  float2(panel.x() + 140.0f, panel.y() + 78.0f));
-	FRect sell_tab(float2(panel.x() + 148.0f, panel.y() + 50.0f),
-				   float2(panel.x() + 268.0f, panel.y() + 78.0f));
+	constexpr int rows_per_page = 9;
+	float pane_w = (panel.width() - 56.0f) * 0.5f;
+	float left_x = panel.x() + 20.0f;
+	float right_x = left_x + pane_w + 16.0f;
+	float pane_top = panel.y() + 48.0f;
+	float pane_bot = panel.ey() - 44.0f;
+	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, pane_bot));
+	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, pane_bot));
 
-	auto drawTab = [&](const FRect &rect, const char *label, bool active) {
+	canvas.setMaterial({});
+	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
+	canvas.addRect(left_pane, !m_merchant_sell_mode ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
+													  FColor(0.32f, 0.52f, 0.36f, 0.82f));
+	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
+	canvas.addRect(right_pane, m_merchant_sell_mode ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
+													  FColor(0.32f, 0.52f, 0.36f, 0.82f));
+
+	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
+	int buy_scroll = clamp(m_merchant_buy_scroll, 0, max(0, (int)stock.size() - rows_per_page));
+	int sell_scroll = clamp(m_merchant_sell_scroll, 0, max(0, inv_size - rows_per_page));
+
+	string left_hdr = stdFormat("QUARTERMASTER STOCK (%d)%s", (int)stock.size(),
+								!m_merchant_sell_mode ? " [1-9 BUY]" : "");
+	string right_hdr = stdFormat("SQUAD INVENTORY (%d)%s", inv_size,
+								 m_merchant_sell_mode ? " [1-9 SELL]" : "");
+	font.draw(canvas, float2(left_x + 10.0f, pane_top + 8.0f),
+			  {(IColor)(!m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
+												FColor(0.75f, 0.90f, 0.78f, 0.95f)),
+			   ColorId::black},
+			  left_hdr);
+	font.draw(canvas, float2(right_x + 10.0f, pane_top + 8.0f),
+			  {(IColor)(m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
+											   FColor(0.75f, 0.90f, 0.78f, 0.95f)),
+			   ColorId::black},
+			  right_hdr);
+
+	float list_y = panel.y() + 86.0f;
+	float row_h = 34.0f;
+
+	// Left Pane: Quartermaster Stock with real sp->itemBuyPrice()
+	for(int i = 0; i < rows_per_page; i++) {
+		int idx = buy_scroll + i;
+		if(idx >= (int)stock.size())
+			break;
+		const auto &item_def = stock[idx];
+		int buy_price = 0;
+		ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
+		if(sp && pidx.isValid())
+			buy_price = sp->itemBuyPrice(Item(pidx));
+		if(buy_price <= 0)
+			buy_price = sp ? sp->barterBuyPrice(item_def.cost) : item_def.cost;
+
+		FRect row(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
+				  float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
+		bool hovered = pointInRect(mpos, row);
+		bool can_afford = state.scrip >= buy_price;
+
 		canvas.setMaterial({});
-		canvas.addFilledRect(rect, active ? FColor(0.14f, 0.22f, 0.12f, 0.95f) :
-											FColor(0.06f, 0.08f, 0.07f, 0.85f));
-		canvas.addRect(rect, active ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-									  FColor(0.40f, 0.46f, 0.42f, 0.80f));
-		font.draw(canvas, float2(rect.x() + 16.0f, rect.y() + 6.0f),
-				  {(IColor)(active ? FColor(1.0f, 0.94f, 0.55f, 1.0f) :
-									 FColor(0.75f, 0.78f, 0.75f, 0.9f)),
+		canvas.addFilledRect(row, hovered ? FColor(0.12f, 0.19f, 0.12f, 0.94f) :
+											FColor(0.05f, 0.08f, 0.06f, 0.88f));
+		canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.96f) :
+									  FColor(0.32f, 0.44f, 0.36f, 0.75f));
+
+		string left = stdFormat("[%d] %s", i + 1, item_def.display_name);
+		string right = stdFormat("%d Sc", buy_price);
+		float2 right_sz = float2(font.evalExtents(right).size());
+		font.draw(canvas, float2(row.x() + 8.0f, row.y() + 8.0f),
+				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
+		font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 8.0f),
+				  {(IColor)(can_afford ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
+										 FColor(0.95f, 0.40f, 0.35f, 1.0f)),
 				   ColorId::black},
-				  label);
-	};
-	drawTab(buy_tab, "[BUY]", !m_merchant_sell_mode);
-	drawTab(sell_tab, "[SELL]", m_merchant_sell_mode);
+				  right);
+	}
 
-	font.draw(canvas, float2(sell_tab.ex() + 16.0f, panel.y() + 56.0f),
-			  {(IColor)FColor(0.65f, 0.75f, 0.65f, 0.9f), ColorId::black}, "[TAB] Switch Mode");
-
-	float row_y = panel.y() + 86.0f;
-	float row_h = 31.0f;
-	auto keyLabel = [](int i) -> string {
-		if(i < 9)
-			return stdFormat("%d", i + 1);
-		if(i == 9)
-			return "0";
-		return "-";
-	};
-
-	if(!m_merchant_sell_mode) {
-		for(int i = 0; i < (int)stock.size(); i++) {
-			const auto &item_def = stock[i];
-			int buy_price = sp ? sp->barterBuyPrice(item_def.cost) : item_def.cost;
-			FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
-					  float2(panel.ex() - 20.0f, row_y + i * (row_h + 4.0f) + row_h));
+	// Right Pane: Active PC Inventory with real sp->itemSellPrice()
+	if(!actor || actor->isDead() || inv_size == 0) {
+		font.draw(canvas, float2(right_x + 12.0f, list_y + 10.0f),
+				  {(IColor)FColor(0.68f, 0.75f, 0.68f, 0.90f), ColorId::black},
+				  "No unequipped items in active pack.");
+	} else {
+		const auto &inv = actor->inventory();
+		for(int i = 0; i < rows_per_page; i++) {
+			int idx = sell_scroll + i;
+			if(idx >= inv.size())
+				break;
+			const auto &entry = inv[idx];
+			FRect row(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
+					  float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
 			bool hovered = pointInRect(mpos, row);
-			bool can_afford = state.scrip >= buy_price;
 
 			canvas.setMaterial({});
-			canvas.addFilledRect(row, hovered ? FColor(0.12f, 0.16f, 0.12f, 0.92f) :
-												FColor(0.06f, 0.08f, 0.07f, 0.85f));
-			canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
-										  FColor(0.35f, 0.42f, 0.38f, 0.75f));
+			canvas.addFilledRect(row, hovered ? FColor(0.16f, 0.15f, 0.09f, 0.94f) :
+												FColor(0.05f, 0.08f, 0.06f, 0.88f));
+			canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.96f) :
+										  FColor(0.32f, 0.44f, 0.36f, 0.75f));
 
-			string left = stdFormat("[%s] %s", keyLabel(i).c_str(), item_def.display_name);
-			string right = stdFormat("%d Scrip", buy_price);
+			string iname = entry.item.name().empty() ? entry.item.id() : entry.item.name();
+			if(iname.size() > 22)
+				iname = iname.substr(0, 20) + "..";
+			string left = entry.count > 1 ?
+							  stdFormat("[%d] %s x%d", i + 1, iname.c_str(), entry.count) :
+							  stdFormat("[%d] %s", i + 1, iname.c_str());
+			int sell_price = sp ? sp->itemSellPrice(entry.item) : 0;
+			if(sell_price <= 0)
+				sell_price = sp ? sp->barterSellPrice(itemSellPrice(entry.item.type())) :
+								  itemSellPrice(entry.item.type());
+			string right = stdFormat("+%d Sc", sell_price);
 			float2 right_sz = float2(font.evalExtents(right).size());
-			font.draw(canvas, float2(row.x() + 12.0f, row.y() + 7.0f),
+			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 8.0f),
 					  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-			font.draw(canvas, float2(row.ex() - right_sz.x - 12.0f, row.y() + 7.0f),
-					  {(IColor)(can_afford ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-											 FColor(0.95f, 0.40f, 0.35f, 1.0f)),
-					   ColorId::black},
-					  right);
-		}
-	} else {
-		const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-		if(!actor || actor->inventory().size() == 0) {
-			font.draw(canvas, float2(panel.x() + 24.0f, row_y + 12.0f),
-					  {(IColor)FColor(0.75f, 0.78f, 0.75f, 0.95f), ColorId::black},
-					  "No unequipped items in active squad member's pack.");
-		} else {
-			const auto &inv = actor->inventory();
-			int count = min(inv.size(), s_merchant_item_count);
-			for(int i = 0; i < count; i++) {
-				const auto &entry = inv[i];
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 4.0f) + row_h));
-				bool hovered = pointInRect(mpos, row);
-
-				canvas.setMaterial({});
-				canvas.addFilledRect(row, hovered ? FColor(0.14f, 0.14f, 0.10f, 0.92f) :
-													FColor(0.06f, 0.08f, 0.07f, 0.85f));
-				canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
-											  FColor(0.35f, 0.42f, 0.38f, 0.75f));
-
-				string iname = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-				string left =
-					entry.count > 1 ?
-						stdFormat("[%s] %s (x%d)", keyLabel(i).c_str(), iname.c_str(), entry.count) :
-						stdFormat("[%s] %s", keyLabel(i).c_str(), iname.c_str());
-				int sell_price = sp ? sp->barterSellPrice(itemSellPrice(entry.item.type())) :
-									  itemSellPrice(entry.item.type());
-				string right = stdFormat("+%d Scrip", sell_price);
-				float2 right_sz = float2(font.evalExtents(right).size());
-				font.draw(canvas, float2(row.x() + 12.0f, row.y() + 7.0f),
-						  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-				font.draw(canvas, float2(row.ex() - right_sz.x - 12.0f, row.y() + 7.0f),
-						  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, right);
-			}
+			font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 8.0f),
+					  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, right);
 		}
 	}
+
+	// Pagination controls on both panes
+	float nav_y = panel.ey() - 78.0f;
+	auto drawNavBtn = [&](const FRect &r, const char *lbl, bool enabled) {
+		bool hov = enabled && pointInRect(mpos, r);
+		canvas.setMaterial({});
+		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
+									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
+		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
+						  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
+									FColor(0.24f, 0.30f, 0.26f, 0.55f));
+		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 5.0f),
+				  {(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
+									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
+				   ColorId::black},
+				  lbl);
+	};
+	FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 26.0f));
+	FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
+				 float2(left_x + pane_w - 8.0f, nav_y + 26.0f));
+	FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 26.0f));
+	FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
+				 float2(right_x + pane_w - 8.0f, nav_y + 26.0f));
+	drawNavBtn(l_prev, "< Prev", buy_scroll > 0);
+	drawNavBtn(l_next, "Next >", buy_scroll + rows_per_page < (int)stock.size());
+	drawNavBtn(r_prev, "< Prev", sell_scroll > 0);
+	drawNavBtn(r_next, "Next >", sell_scroll + rows_per_page < inv_size);
+
+	string l_pg = stdFormat("%d-%d / %d", stock.empty() ? 0 : buy_scroll + 1,
+							min((int)stock.size(), buy_scroll + rows_per_page), (int)stock.size());
+	string r_pg = stdFormat("%d-%d / %d", inv_size == 0 ? 0 : sell_scroll + 1,
+							min(inv_size, sell_scroll + rows_per_page), inv_size);
+	float2 l_pg_sz = float2(font.evalExtents(l_pg).size());
+	float2 r_pg_sz = float2(font.evalExtents(r_pg).size());
+	font.draw(canvas, float2(left_pane.center().x - l_pg_sz.x * 0.5f, nav_y + 5.0f),
+			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, l_pg);
+	font.draw(canvas, float2(right_pane.center().x - r_pg_sz.x * 0.5f, nav_y + 5.0f),
+			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, r_pg);
 
 	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
+		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 32.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-9, 0, - or Click] Trade | [ESC] Close";
+	string footer = "[Click/1-9] Trade | [TAB] Pane | [PgUp/PgDn] Scroll | [ESC] Close";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
+	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 32.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
@@ -6438,7 +7122,7 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 580.0f, 410.0f);
+	FRect panel = centeredPanelRect(vp_size, 620.0f, 480.0f);
 	int bunker_tier = currentBunkerTier(m_world->mapName());
 
 	canvas.setMaterial({});
@@ -6449,28 +7133,45 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 	string title = stdFormat("%s (%s) - Motor Pool | Scrip: %d",
 							 mechanicNameForTier(bunker_tier), bunkerNameForTier(bunker_tier),
 							 state.scrip);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
 	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 44.0f),
-					  float2(panel.ex() - 20.0f, panel.y() + 44.0f),
+	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 42.0f),
+					  float2(panel.ex() - 20.0f, panel.y() + 42.0f),
 					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
 
-	string cur_str = stdFormat("Current Transport: %s", state.vehicle.c_str());
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 56.0f),
-			  {(IColor)FColor(0.55f, 0.95f, 0.60f, 1.0f), ColorId::black}, cur_str);
+	bool has_veh = !state.vehicle.empty() && state.vehicle != "None (On Foot)";
+	int max_hp = (sp && sp->vehicleState().max_hp > 0) ? sp->vehicleState().max_hp : 250;
+	int cur_hp = state.vehicle_hp >= 0 ? state.vehicle_hp :
+				 (sp && sp->vehicleState().hp > 0 ? sp->vehicleState().hp : max_hp);
+	float max_fuel =
+		(sp && sp->vehicleState().max_fuel > 0.0f) ? sp->vehicleState().max_fuel : 100.0f;
+	float cur_fuel = state.vehicle_fuel >= 0.0f ? state.vehicle_fuel :
+					 (sp ? sp->vehicleState().fuel : max_fuel);
 
-	float row_y = panel.y() + 92.0f;
-	float row_h = 46.0f;
+	string cur_str = stdFormat("Current Transport: %s", state.vehicle.c_str());
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 50.0f),
+			  {(IColor)FColor(0.55f, 0.95f, 0.60f, 1.0f), ColorId::black}, cur_str);
+	string stat_str = has_veh ? stdFormat("Hull Integrity: %d / %d HP   |   Fuel: %.0f / %.0f",
+										  cur_hp, max_hp, cur_fuel, max_fuel) :
+								string("Assign a vehicle below to enable Repair & Refuel.");
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 72.0f),
+			  {(IColor)(has_veh ? FColor(0.92f, 0.90f, 0.55f, 1.0f) :
+								  FColor(0.65f, 0.72f, 0.66f, 0.90f)),
+			   ColorId::black},
+			  stat_str);
+
+	float row_y = panel.y() + 102.0f;
+	float row_h = 44.0f;
 	for(int i = 0; i < s_vehicle_count; i++) {
 		const auto &v = s_vehicles[i];
 		bool locked = bunker_tier < v.min_tier && !state.unlock_all_missions;
 		bool equipped = state.vehicle == v.vehicle_name;
 		bool owned = v.cost == 0 || state.owned_vehicles.count(v.vehicle_name) > 0 ||
 					 (string(v.vehicle_name) == "Armored Personnel Carrier" && state.owns_apc);
-		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 8.0f)),
-				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 8.0f) + row_h));
+		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 7.0f)),
+				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 7.0f) + row_h));
 		bool hovered = !locked && pointInRect(mpos, row);
 
 		canvas.setMaterial({});
@@ -6495,7 +7196,7 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 		} else {
 			label = stdFormat("[%d] %s", i + 1, v.label);
 		}
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 14.0f),
+		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 13.0f),
 				  {(IColor)(locked ? FColor(0.50f, 0.54f, 0.50f, 0.85f) :
 									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
 				   ColorId::black},
@@ -6505,7 +7206,7 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 					 equipped ? "[ASSIGNED]" :
 								"[SELECT]";
 		float2 tag_sz = float2(font.evalExtents(tag).size());
-		font.draw(canvas, float2(row.ex() - tag_sz.x - 12.0f, row.y() + 14.0f),
+		font.draw(canvas, float2(row.ex() - tag_sz.x - 12.0f, row.y() + 13.0f),
 				  {(IColor)(locked	 ? FColor(0.65f, 0.45f, 0.40f, 0.85f) :
 							equipped ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
 									   FColor(1.0f, 0.86f, 0.35f, 1.0f)),
@@ -6513,11 +7214,40 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 				  tag);
 	}
 
+	// [R] Repair Vehicle & [F] Refuel Vehicle action buttons
+	float btn_y = panel.ey() - 88.0f;
+	float half_w = (panel.width() - 52.0f) * 0.5f;
+	FRect repair_btn(float2(panel.x() + 20.0f, btn_y),
+					 float2(panel.x() + 20.0f + half_w, btn_y + 38.0f));
+	FRect refuel_btn(float2(panel.x() + 32.0f + half_w, btn_y),
+					 float2(panel.ex() - 20.0f, btn_y + 38.0f));
+
+	auto drawActionBtn = [&](const FRect &r, const string &lbl, FColor accent) {
+		bool hov = has_veh && pointInRect(mpos, r);
+		canvas.setMaterial({});
+		canvas.addFilledRect(r, !has_veh ? FColor(0.04f, 0.05f, 0.04f, 0.72f) :
+								hov		 ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
+										   FColor(0.07f, 0.12f, 0.08f, 0.92f));
+		canvas.addRect(r, !has_veh ? FColor(0.28f, 0.30f, 0.28f, 0.60f) :
+						  hov	   ? FColor(1.0f, 0.90f, 0.38f, 0.98f) :
+									 accent);
+		float2 lsz = float2(font.evalExtents(lbl).size());
+		font.draw(canvas, float2(r.center().x - lsz.x * 0.5f, r.y() + 10.0f),
+				  {(IColor)(has_veh ? FColor(0.94f, 0.98f, 0.88f, 1.0f) :
+									  FColor(0.50f, 0.54f, 0.50f, 0.78f)),
+				   ColorId::black},
+				  lbl);
+	};
+	drawActionBtn(repair_btn, stdFormat("[R] Repair Hull (%d/%d)", cur_hp, max_hp),
+				  FColor(0.45f, 0.90f, 0.50f, 0.92f));
+	drawActionBtn(refuel_btn, stdFormat("[F] Refuel (%.0f/%.0f)", cur_fuel, max_fuel),
+				  FColor(0.95f, 0.78f, 0.30f, 0.92f));
+
 	if(!m_modal_status.empty()) {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-5 or Click] Assign | [ESC] Close";
+	string footer = "[1-5] Assign | [R] Repair | [F] Refuel | [ESC] Close";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
@@ -6766,11 +7496,8 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 	if(!rpg)
 		return;
 
-	using CM = std::decay_t<decltype(sp->combatMode())>;
-	CM mode = sp->combatMode();
-	const char *mode_str = mode == CM::real_time ? "RT" :
-						   mode == CM::ctb		 ? "CTB" :
-												   "TB";
+	CombatMode mode = sp->combatMode();
+	const char *mode_str = combatModeShortName(mode);
 
 	int cur_aim = sp->aimZone(m_world->refEntity<Actor>(m_actor_ref));
 	string line = stdFormat("Mode: %s | AP: %d/%d | Aim: %s | Lv.%d (%d XP)", mode_str,
@@ -6792,7 +7519,7 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 		line += stdFormat(" | [+%d SP!]", rpg->skill_points);
 	if(rpg->pending_perk_points > 0)
 		line += stdFormat(" | [+%d PERK!]", rpg->pending_perk_points);
-	if(mode == CM::turn_based)
+	if(mode == CombatMode::turn_based || mode == CombatMode::itb)
 		line += " | [ENTER] End Turn";
 	line += " | [L] Char Sheet";
 
@@ -6807,7 +7534,8 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 	FColor border = int(rpg->radiation) > 0		? FColor(0.95f, 0.35f, 0.25f, 0.92f) :
 					rpg->pending_perk_points > 0 ? FColor(1.0f, 0.86f, 0.32f, 0.98f) :
 					rpg->skill_points > 0		? FColor(1.0f, 0.86f, 0.32f, 0.95f) :
-					mode == CM::turn_based		? FColor(0.45f, 0.85f, 1.0f, 0.90f) :
+					(mode == CombatMode::turn_based || mode == CombatMode::itb) ?
+												  FColor(0.45f, 0.85f, 1.0f, 0.90f) :
 												  FColor(0.38f, 0.72f, 0.45f, 0.85f);
 	canvas.setMaterial({});
 	canvas.addFilledRect(box, FColor(0.03f, 0.06f, 0.04f, 0.84f));
@@ -6880,17 +7608,27 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
 
 	string name = m_pc ? m_pc->character().name() : string("Rex");
-	string rank_str = formatRank(state.rank);
-	string title = stdFormat("Character Sheet - %s (Lv.%d) | Rank: %s", name.c_str(), rpg->level,
-							 rank_str.c_str());
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
+	string rank_str = sp->brotherhoodRank();
+	if(rank_str.empty())
+		rank_str = formatRank(state.rank);
+	int cal_day = tryCampaignDay(sp);
+	int cal_hour = tryCampaignHour(sp);
+	string title = stdFormat("Character Sheet - %s (Lv.%d) | Rank: %s | Day %d %02d:00",
+							 name.c_str(), rpg->level, rank_str.c_str(), cal_day, cal_hour);
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 12.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
-	string stats_line =
-		stdFormat("Karma: %d  |  XP: %d  |  Unspent Skill Points: %d  |  Radiation: %d  |  AP: %d/%d",
-				  state.karma, rpg->xp, rpg->skill_points, int(rpg->radiation), int(rpg->ap),
-				  int(rpg->max_ap));
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 38.0f),
+	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	int ac = pc_actor ? pc_actor->armorClass() : 0;
+	int seq = rpg->sequence();
+	float cw = pc_actor ? sp->carryWeight(pc_actor) : 0.0f;
+	float max_cw = sp->maxCarryWeight(*rpg);
+
+	string stats_line = stdFormat(
+		"AC: %d | Seq: %d | AP: %d/%d | CW: %.0f/%.0f | Rad: %d | Poison: %d | Karma: %d | SP: %d",
+		ac, seq, int(rpg->ap), int(rpg->max_ap), cw, max_cw, int(rpg->radiation), int(rpg->poison),
+		state.karma, rpg->skill_points);
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 36.0f),
 			  {(IColor)(rpg->skill_points > 0 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
 												FColor(0.75f, 0.88f, 0.75f, 1.0f)),
 			   ColorId::black},
@@ -7375,23 +8113,44 @@ void Controller::drawEndingChoiceModal(Canvas2D &canvas) const {
 		{"[4] Return to Bunker Alpha (Free Play)", "Continue exploring the Midwest Wasteland"},
 	};
 
+	const auto *sp = singlePlayerMode();
+	bool can_barnaky = sp && sp->canChooseBarnakyEnding();
+
 	float row_y = panel.y() + 128.0f;
 	float row_h = 56.0f;
 	for(int i = 0; i < 4; i++) {
 		FRect row(float2(panel.x() + 24.0f, row_y + i * (row_h + 10.0f)),
 				  float2(panel.ex() - 24.0f, row_y + i * (row_h + 10.0f) + row_h));
-		bool hovered = pointInRect(mpos, row);
+		bool locked = (i == 2 && !can_barnaky);
+		bool hovered = !locked && pointInRect(mpos, row);
 
 		canvas.setMaterial({});
-		canvas.addFilledRect(row, hovered ? FColor(0.14f, 0.22f, 0.13f, 0.96f) :
+		canvas.addFilledRect(row, locked  ? FColor(0.04f, 0.05f, 0.04f, 0.78f) :
+								  hovered ? FColor(0.14f, 0.22f, 0.13f, 0.96f) :
 											FColor(0.06f, 0.09f, 0.07f, 0.90f));
-		canvas.addRect(row, hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
+		canvas.addRect(row, locked	? FColor(0.35f, 0.32f, 0.30f, 0.65f) :
+							hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
 									  FColor(0.45f, 0.62f, 0.42f, 0.85f));
 
+		string row_title = locked ? stdFormat("%s [LOCKED]", s_endings[i].title) :
+									string(s_endings[i].title);
+		string row_desc = locked ? "Requires General Barnaky's Brain / Locket" :
+								   string(s_endings[i].desc);
 		font.draw(canvas, float2(row.x() + 14.0f, row.y() + 8.0f),
-				  {(IColor)FColor(1.0f, 0.92f, 0.48f, 1.0f), ColorId::black}, s_endings[i].title);
+				  {(IColor)(locked ? FColor(0.52f, 0.54f, 0.50f, 0.85f) :
+									 FColor(1.0f, 0.92f, 0.48f, 1.0f)),
+				   ColorId::black},
+				  row_title);
 		font.draw(canvas, float2(row.x() + 14.0f, row.y() + 30.0f),
-				  {(IColor)FColor(0.76f, 0.86f, 0.78f, 0.95f), ColorId::black}, s_endings[i].desc);
+				  {(IColor)(locked ? FColor(0.55f, 0.45f, 0.42f, 0.85f) :
+									 FColor(0.76f, 0.86f, 0.78f, 0.95f)),
+				   ColorId::black},
+				  row_desc);
+	}
+
+	if(!m_modal_status.empty()) {
+		font.draw(canvas, float2(panel.x() + 24.0f, panel.ey() - 30.0f),
+				  {(IColor)FColor(1.0f, 0.65f, 0.35f, 1.0f), ColorId::black}, m_modal_status);
 	}
 
 	string footer = "[1-4 or Click] Choose Ending | [ESC] Close";
@@ -7405,7 +8164,7 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 660.0f, 490.0f);
+	FRect panel = centeredPanelRect(vp_size, 680.0f, 490.0f);
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
@@ -7415,7 +8174,7 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black},
 			  "Campaign Save / Load Slots [F11]");
-	string sub = stdFormat("Current Sector: %s  |  Use [0-5 / Up-Down], [S] Save, [L] Load",
+	string sub = stdFormat("Current Sector: %s  |  [0-5] Select, [S] Save, [L] Load, [D] Delete",
 						   string(m_world->mapName()).c_str());
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 42.0f),
 			  {(IColor)FColor(0.60f, 0.90f, 0.62f, 0.95f), ColorId::black}, sub);
@@ -7437,29 +8196,30 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 		FRect row = saveSlotRowRect(panel, i);
 		FRect save_btn = saveSlotSaveBtnRect(row);
 		FRect load_btn = saveSlotLoadBtnRect(row);
+		FRect del_btn = saveSlotDelBtnRect(row);
 		bool selected = (i == m_save_slot_cursor);
 		bool row_hov = pointInRect(mpos, row);
 		bool save_hov = pointInRect(mpos, save_btn);
 		bool load_hov = pointInRect(mpos, load_btn);
+		bool del_hov = pointInRect(mpos, del_btn);
 
 		string status_txt = "Empty";
 		bool has_save = false;
 		if(i == 0) {
 			if(quicksave_exists) {
 				has_save = true;
-				status_txt = "data/campaign_save.xml";
+				string meta = parseSaveSlotMetadata("data/campaign_save.xml");
+				status_txt = meta.empty() ? string("data/campaign_save.xml") : meta;
 			}
 		} else {
-			auto it = slot_info.find(s_slot_ids[i]);
-			if(it != slot_info.end()) {
+			fs::path slot_path = fs::path("data/saves") / (string(s_slot_ids[i]) + ".xml");
+			if(fs::exists(slot_path, ec)) {
+				has_save = true;
+				string meta = parseSaveSlotMetadata(slot_path);
+				status_txt = meta.empty() ? string("Saved") : meta;
+			} else if(auto it = slot_info.find(s_slot_ids[i]); it != slot_info.end()) {
 				has_save = true;
 				status_txt = it->second.empty() ? "Saved" : it->second;
-			} else {
-				string fallback_path = stdFormat("data/saves/%s.xml", s_slot_ids[i]);
-				if(fs::exists(fallback_path, ec)) {
-					has_save = true;
-					status_txt = "Saved";
-				}
 			}
 		}
 
@@ -7488,7 +8248,7 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 												  FColor(0.08f, 0.18f, 0.09f, 0.92f));
 		canvas.addRect(save_btn, save_hov ? FColor(0.55f, 1.0f, 0.60f, 1.0f) :
 											FColor(0.38f, 0.75f, 0.42f, 0.88f));
-		font.draw(canvas, float2(save_btn.x() + 14.0f, save_btn.y() + 8.0f),
+		font.draw(canvas, float2(save_btn.x() + 10.0f, save_btn.y() + 8.0f),
 				  {(IColor)FColor(0.85f, 1.0f, 0.82f, 1.0f), ColorId::black}, "[S] Save");
 
 		// [LOAD] button
@@ -7497,18 +8257,31 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 												  FColor(0.10f, 0.12f, 0.08f, 0.92f));
 		canvas.addRect(load_btn, load_hov ? FColor(1.0f, 0.90f, 0.35f, 1.0f) :
 											FColor(0.65f, 0.60f, 0.32f, 0.85f));
-		font.draw(canvas, float2(load_btn.x() + 14.0f, load_btn.y() + 8.0f),
+		font.draw(canvas, float2(load_btn.x() + 10.0f, load_btn.y() + 8.0f),
 				  {(IColor)(has_save ? FColor(1.0f, 0.94f, 0.58f, 1.0f) :
 									   FColor(0.60f, 0.62f, 0.58f, 0.80f)),
 				   ColorId::black},
 				  "[L] Load");
+
+		// [DEL] button
+		canvas.setMaterial({});
+		canvas.addFilledRect(del_btn, del_hov && has_save ? FColor(0.34f, 0.10f, 0.10f, 0.98f) :
+															FColor(0.12f, 0.06f, 0.06f, 0.90f));
+		canvas.addRect(del_btn, del_hov && has_save ? FColor(1.0f, 0.40f, 0.32f, 1.0f) :
+								has_save			? FColor(0.75f, 0.30f, 0.26f, 0.85f) :
+													  FColor(0.35f, 0.26f, 0.26f, 0.55f));
+		font.draw(canvas, float2(del_btn.x() + 12.0f, del_btn.y() + 8.0f),
+				  {(IColor)(has_save ? FColor(1.0f, 0.68f, 0.62f, 1.0f) :
+									   FColor(0.55f, 0.50f, 0.50f, 0.70f)),
+				   ColorId::black},
+				  "[D] Del");
 	}
 
 	if(!m_modal_status.empty()) {
 		font.draw(canvas, float2(panel.x() + 24.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[S] Save | [L/Enter] Load | [F11/ESC] Close";
+	string footer = "[S] Save | [L/Enter] Load | [D] Delete | [F11/ESC] Close";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 24.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);

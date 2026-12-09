@@ -31,6 +31,7 @@ class Projectile : public EntityImpl<Projectile, ProjectileProto, EntityId::proj
 	XmlNode save(XmlNode parent) const override;
 
 	Flags::Type flags() const override { return Flags::projectile | Flags::dynamic_entity; }
+	const float3 &dir() const { return m_dir; }
 
   protected:
 	void think() override;

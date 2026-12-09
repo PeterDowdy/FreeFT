@@ -29,6 +29,8 @@ class ServerConfig {
 	float m_time_limit = 600.0f;
 	int m_score_limit = 0;
 	bool m_friendly_fire = false;
+	bool m_turn_based = false;
+	int m_point_budget = 5000;
 };
 
 class Server : public net::LocalHost, game::Replicator {
@@ -37,6 +39,7 @@ class Server : public net::LocalHost, game::Replicator {
 	~Server();
 
 	static constexpr int client_timeout = 10;
+	static constexpr u16 lan_discovery_port = 27151;
 
 	enum class ClientMode {
 		invalid,
@@ -48,7 +51,7 @@ class Server : public net::LocalHost, game::Replicator {
 	struct ClientInfo {
 		ClientInfo()
 			: mode(ClientMode::invalid), host_id(-1), notify_others(false),
-			  is_loading_level(false) {}
+			  is_loading_level(false), ping_ms(0), last_ping_sent(0.0) {}
 		bool isValid() const { return host_id != -1 && mode != ClientMode::invalid; }
 
 		string nick_name;
@@ -58,12 +61,21 @@ class Server : public net::LocalHost, game::Replicator {
 
 		bool notify_others;
 		bool is_loading_level;
+		int ping_ms;
+		double last_ping_sent;
 	};
 
 	int numActiveClients() const;
 	int maxPlayers() const { return min(m_config.m_max_players, (int)max_remote_hosts); }
 
 	void disconnectClient(int client_id);
+	bool kickClient(int client_id, const string &reason = "");
+	bool banClient(int client_id, const string &reason = "");
+	bool isIpBanned(u32 ip) const;
+	const vector<string> &bannedIps() const { return m_banned_ips; }
+
+	int clientPingMs(int client_id) const;
+	int pingMs() const;
 
 	void beginFrame();
 	void finishFrame();
@@ -76,6 +88,9 @@ class Server : public net::LocalHost, game::Replicator {
   private:
 	void handleHostReceiving(RemoteHost &host, int client_id);
 	void handleHostSending(RemoteHost &host, int client_id);
+	void initLanDiscovery();
+	void pollLanDiscovery();
+	void closeLanDiscovery();
 
 	void replicateEntity(int entity_id) override;
 	void sendMessage(CSpan<char>, int target_id) override;
@@ -83,11 +98,13 @@ class Server : public net::LocalHost, game::Replicator {
 	ServerConfig m_config;
 	vector<int> m_replication_list;
 	vector<ClientInfo> m_clients; //TODO: change to map?
+	vector<string> m_banned_ips;
 
 	game::PWorld m_world;
 	game::GameModeServer *m_game_mode;
 	double m_current_time;
 	double m_lobby_timeout;
+	int m_lan_fd = -1;
 };
 
 }

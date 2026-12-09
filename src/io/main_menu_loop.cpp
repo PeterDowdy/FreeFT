@@ -350,6 +350,7 @@ class CreateServerDialog : public ui::Window {
 	static constexpr int s_time_limits_min[] = {5, 10, 15, 20};
 	static constexpr int s_dm_scores[] = {10, 25, 50};
 	static constexpr int s_ctf_scores[] = {3, 5};
+	static constexpr int s_point_budgets[] = {2500, 5000, 10000};
 
 	CreateServerDialog(const IRect &rect, vector<string> maps, net::ServerConfig &out_config)
 		: Window(rect), m_maps(std::move(maps)), m_out_config(out_config) {
@@ -378,6 +379,10 @@ class CreateServerDialog : public ui::Window {
 		m_score_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 6);
 		y += step;
 		m_ff_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 7);
+		y += step;
+		m_turn_based_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 8);
+		y += step;
+		m_budget_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 9);
 
 		attach(m_map_btn);
 		attach(m_mode_btn);
@@ -386,6 +391,8 @@ class CreateServerDialog : public ui::Window {
 		attach(m_time_btn);
 		attach(m_score_btn);
 		attach(m_ff_btn);
+		attach(m_turn_based_btn);
+		attach(m_budget_btn);
 
 		m_start_btn =
 			make_shared<Button>(IRect(w / 2 - 145, h - 38, w / 2 - 10, h - 12), "Start Server", 100);
@@ -434,6 +441,14 @@ class CreateServerDialog : public ui::Window {
 				m_friendly_fire = !m_friendly_fire;
 				refreshLabels();
 				return true;
+			} else if(event.value == 8) {
+				m_turn_based = !m_turn_based;
+				refreshLabels();
+				return true;
+			} else if(event.value == 9) {
+				m_budget_idx = (m_budget_idx + 1) % arraySize(s_point_budgets);
+				refreshLabels();
+				return true;
 			} else if(event.value == 100) {
 				if(m_maps.empty())
 					return true;
@@ -447,6 +462,8 @@ class CreateServerDialog : public ui::Window {
 				m_out_config.m_score_limit =
 					isCtfMode() ? s_ctf_scores[m_score_idx] : s_dm_scores[m_score_idx];
 				m_out_config.m_friendly_fire = m_friendly_fire;
+				m_out_config.m_turn_based = m_turn_based;
+				m_out_config.m_point_budget = s_point_budgets[m_budget_idx];
 				close(1);
 				return true;
 			} else {
@@ -485,6 +502,8 @@ class CreateServerDialog : public ui::Window {
 			m_score_btn->setText(format("Score Limit: %", s_dm_scores[m_score_idx]).c_str());
 		}
 		m_ff_btn->setText(format("Friendly Fire: %", m_friendly_fire ? "On" : "Off").c_str());
+		m_turn_based_btn->setText(format("Turn-Based: %", m_turn_based ? "On" : "Off").c_str());
+		m_budget_btn->setText(format("Point Budget: %", s_point_budgets[m_budget_idx]).c_str());
 		m_start_btn->enable(!m_maps.empty());
 	}
 
@@ -497,6 +516,8 @@ class CreateServerDialog : public ui::Window {
 	PButton m_time_btn;
 	PButton m_score_btn;
 	PButton m_ff_btn;
+	PButton m_turn_based_btn;
+	PButton m_budget_btn;
 	PButton m_start_btn;
 
 	int m_map_idx = 0;
@@ -506,6 +527,8 @@ class CreateServerDialog : public ui::Window {
 	int m_time_idx = 1;	   // 10m default
 	int m_score_idx = 1;   // 25 default (0 = 3 for CTF)
 	bool m_friendly_fire = false;
+	bool m_turn_based = false;
+	int m_budget_idx = 1; // 5000 default
 };
 
 }
@@ -690,7 +713,7 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			attach(m_file_dialog, true);
 		} else if(ev.source == m_create_server.get()) {
 			vector<string> maps = discoverMpMaps();
-			int2 box_size(min(rect().width() - 40, 480), min(rect().height() - 40, 336));
+			int2 box_size(min(rect().width() - 40, 480), min(rect().height() - 40, 404));
 			int2 pos = center();
 			m_create_server_dialog = make_shared<CreateServerDialog>(
 				IRect(pos - box_size / 2, pos + box_size / 2), std::move(maps),

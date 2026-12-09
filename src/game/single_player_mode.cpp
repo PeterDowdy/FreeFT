@@ -203,39 +203,52 @@ static void configureVehicleStats(VehicleState &v, const string &vtype) {
 		v.speed_mult = 1.05f;
 		v.max_fuel = 250.0f;
 		v.has_cannon = true;
+		v.seat_capacity = 4;
+		v.max_cannon_ammo = 16;
 	} else if(lo.find("tank") != string::npos || lo.find("sherman") != string::npos) {
 		v.type = "Tank";
 		v.max_hp = 700;
 		v.speed_mult = 0.80f;
 		v.max_fuel = 140.0f;
 		v.has_cannon = true;
+		v.seat_capacity = 3;
+		v.max_cannon_ammo = 12;
 	} else if(lo.find("apc") != string::npos || lo.find("armored") != string::npos) {
 		v.type = "APC";
 		v.max_hp = 450;
 		v.speed_mult = 1.00f;
 		v.max_fuel = 150.0f;
 		v.has_cannon = true;
+		v.seat_capacity = 6;
+		v.max_cannon_ammo = 10;
 	} else if(lo.find("buggy") != string::npos) {
 		v.type = "Buggy";
 		v.max_hp = 160;
 		v.speed_mult = 1.45f;
 		v.max_fuel = 80.0f;
 		v.has_cannon = false;
+		v.seat_capacity = 2;
+		v.max_cannon_ammo = 0;
 	} else if(lo.find("scout") != string::npos) {
 		v.type = "Scouter";
 		v.max_hp = 200;
 		v.speed_mult = 1.30f;
 		v.max_fuel = 100.0f;
 		v.has_cannon = false;
+		v.seat_capacity = 2;
+		v.max_cannon_ammo = 0;
 	} else {
 		v.type = vtype.empty() ? string("Hummer") : vtype;
 		v.max_hp = 280;
 		v.speed_mult = 1.15f;
 		v.max_fuel = 120.0f;
 		v.has_cannon = false;
+		v.seat_capacity = 4;
+		v.max_cannon_ammo = 0;
 	}
 	v.hp = v.max_hp;
 	v.fuel = v.max_fuel;
+	v.cannon_ammo = v.max_cannon_ammo;
 }
 
 static bool isTagSkill(const SoldierRPG &rpg, int skill_index) {
@@ -252,14 +265,26 @@ static bool isOneHandedWeapon(const Weapon &weapon) {
 }
 
 static string brotherhoodRankForLevel(int level) {
-	if(level >= 13)
+	if(level >= 23)
+		return "General";
+	if(level >= 21)
+		return "Elder";
+	if(level >= 19)
+		return "Paladin Commander";
+	if(level >= 17)
+		return "Senior Paladin";
+	if(level >= 15)
 		return "Paladin";
-	if(level >= 10)
+	if(level >= 13)
+		return "Junior Paladin";
+	if(level >= 11)
+		return "Senior Knight";
+	if(level >= 9)
 		return "Knight";
 	if(level >= 7)
 		return "Junior Knight";
 	if(level >= 5)
-		return "Senior Initiate";
+		return "Squire";
 	if(level >= 3)
 		return "Apprentice";
 	return "Initiate";
@@ -636,6 +661,28 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 	for(const auto &mission : state.completed_missions)
 		file << "    <mission>" << xmlEscape(mission) << "</mission>\n";
 	file << "  </completed_missions>\n";
+	file << "  <campaign_days>" << state.campaign_days << "</campaign_days>\n";
+	file << "  <campaign_hours>" << state.campaign_hours << "</campaign_hours>\n";
+	file << "  <world_map_return_x>" << state.world_map_return_x << "</world_map_return_x>\n";
+	file << "  <world_map_return_y>" << state.world_map_return_y << "</world_map_return_y>\n";
+	if(!state.seen_special_encounters.empty()) {
+		file << "  <seen_special_encounters>\n";
+		for(const auto &se : state.seen_special_encounters)
+			file << "    <special_encounter>" << xmlEscape(se) << "</special_encounter>\n";
+		file << "  </seen_special_encounters>\n";
+	}
+	if(!state.vehicle_trunk.empty()) {
+		file << "  <vehicle_trunk>\n";
+		for(const auto &item_id : state.vehicle_trunk)
+			file << "    <trunk_item>" << xmlEscape(item_id) << "</trunk_item>\n";
+		file << "  </vehicle_trunk>\n";
+	}
+	if(!state.hired_recruits.empty()) {
+		file << "  <hired_recruits>\n";
+		for(const auto &rec : state.hired_recruits)
+			file << "    <hired_recruit>" << xmlEscape(rec) << "</hired_recruit>\n";
+		file << "  </hired_recruits>\n";
+	}
 	if(!state.global_vars.empty()) {
 		file << "  <global_vars>\n";
 		for(const auto &kv : state.global_vars)
@@ -983,6 +1030,23 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "mission", val)) {
 			if(!val.empty())
 				loaded.completed_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "campaign_days", val)) {
+			parseIntStrict(val, loaded.campaign_days);
+		} else if(extractXmlTag(line, "campaign_hours", val)) {
+			parseIntStrict(val, loaded.campaign_hours);
+		} else if(extractXmlTag(line, "world_map_return_x", val)) {
+			parseFloatStrict(val, loaded.world_map_return_x);
+		} else if(extractXmlTag(line, "world_map_return_y", val)) {
+			parseFloatStrict(val, loaded.world_map_return_y);
+		} else if(extractXmlTag(line, "special_encounter", val)) {
+			if(!val.empty())
+				loaded.seen_special_encounters.push_back(std::move(val));
+		} else if(extractXmlTag(line, "trunk_item", val)) {
+			if(!val.empty())
+				loaded.vehicle_trunk.push_back(std::move(val));
+		} else if(extractXmlTag(line, "hired_recruit", val)) {
+			if(!val.empty())
+				loaded.hired_recruits.insert(std::move(val));
 		} else if(extractXmlTag(line, "global_var", val)) {
 			size_t sep = val.rfind('|');
 			if(sep != string::npos && sep > 0 && sep + 1 < val.size()) {
@@ -1268,6 +1332,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 
 	if(is_bunker) {
 		m_vehicle.fuel = m_vehicle.max_fuel;
+		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
 		campaignState().vehicle_fuel = m_vehicle.max_fuel;
 	}
 
@@ -1837,6 +1902,569 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 	int barter = activeBarterSkill();
 	float mult = clamp(1.0f + float(barter) * 0.004f, 1.0f, 1.80f);
 	return max(1, int(std::round(float(base_price) * mult)));
+}
+
+static int itemBaseValue(const Item &item) {
+	if(item.isDummy())
+		return 0;
+	string id = toLower(item.id());
+	string nm = toLower(item.name());
+	auto has = [&](const char *tok) {
+		return id.find(tok) != string::npos || nm.find(tok) != string::npos;
+	};
+
+	switch(item.type()) {
+	case ItemType::armour:
+		if(has("advanced_power") || (has("advanced") && has("power")))
+			return 5500;
+		if(has("power") || has("midwestern") || has("enviro"))
+			return 4500;
+		if(has("tesla"))
+			return 3200;
+		if(has("combat") || has("brotherhood") || has("bos"))
+			return 1800;
+		if(has("metal"))
+			return 900;
+		if(has("leather"))
+			return 350;
+		return 500;
+	case ItemType::weapon:
+		if(has("gauss"))
+			return 3500;
+		if(has("plasma") || has("pulse"))
+			return 2800;
+		if(has("vindicator") || has("bozar") || has("minigun") || has("browning") ||
+		   has("rocket") || has("bazooka"))
+			return 2600;
+		if(has("laser") || has("sniper") || has("pancor") || has("jackhammer") || has("saw") ||
+		   has("flamer"))
+			return 1500;
+		if(has("m16") || has("ak47") || has("fn_fal") || has("p90") || has("desert_eagle") ||
+		   has("calico") || has("m14"))
+			return 1100;
+		if(has("hunting_rifle") || has("shotgun") || has("mp5") || has("uzi") || has("smg") ||
+		   has("revolver") || has("magnum") || has("m1"))
+			return 550;
+		if(has("beretta") || has("9mm") || has("pistol") || has("zip") || has("pipe"))
+			return 200;
+		if(has("knife") || has("club") || has("spear") || has("crowbar") || has("shiv") ||
+		   has("brass"))
+			return 120;
+		return 400;
+	case ItemType::ammo:
+		if(has("microfusion") || has("mf") || has("ec") || has("cell") || has("2mm") ||
+		   has("rocket") || has("50cal") || has("shell"))
+			return 35;
+		if(has("762") || has("556") || has("303") || has("45") || has("12g") || has("shotgun"))
+			return 15;
+		if(has("9mm") || has("10mm") || has("22"))
+			return 8;
+		return 12;
+	case ItemType::other:
+		if(has("super_stim"))
+			return 250;
+		if(has("pulse_grenade") || has("plasma_grenade"))
+			return 300;
+		if(has("stealth_boy") || has("doctor") || has("geiger") || has("lockpick"))
+			return 220;
+		if(has("frag_grenade") || has("grenade") || has("mine") || has("dynamite") || has("c4"))
+			return 150;
+		if(has("buffout") || has("mentats") || has("psycho") || has("jet") || has("antidote"))
+			return 140;
+		if(has("rad_away") || has("radaway") || has("rad_x") || has("radx"))
+			return 120;
+		if(has("stimpak") || has("stim"))
+			return 100;
+		return 60;
+	}
+	return 50;
+}
+
+int SinglePlayerMode::itemBuyPrice(const Item &item) const {
+	int base = itemBaseValue(item);
+	if(base <= 0)
+		return 0;
+	int barter_price = barterBuyPrice(base);
+	float karma_norm = clamp(float(campaignState().karma) / 100.0f, -1.0f, 1.0f);
+	float karma_mult = 1.0f - karma_norm * 0.15f;
+	return max(1, int(std::round(float(barter_price) * karma_mult)));
+}
+
+int SinglePlayerMode::itemSellPrice(const Item &item) const {
+	int base = itemBaseValue(item);
+	if(base <= 0)
+		return 0;
+	int sell_base = max(1, base / 2);
+	int barter_price = barterSellPrice(sell_base);
+	float karma_norm = clamp(float(campaignState().karma) / 100.0f, -1.0f, 1.0f);
+	float karma_mult = 1.0f + karma_norm * 0.15f;
+	int price = max(1, int(std::round(float(barter_price) * karma_mult)));
+	int buy_price = itemBuyPrice(item);
+	if(buy_price > 1 && price >= buy_price)
+		price = buy_price - 1;
+	return max(1, price);
+}
+
+string SinglePlayerMode::brotherhoodRank() const {
+	const auto &state = campaignState();
+	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
+	auto it = state.soldiers.find(leader_name);
+	if(it != state.soldiers.end())
+		return brotherhoodRankForLevel(it->second.level);
+	return state.rank.empty() ? string("Initiate") : state.rank;
+}
+
+bool SinglePlayerMode::repairCampaignVehicle() {
+	auto &state = campaignState();
+	string vtype = m_vehicle_initialized && !m_vehicle.type.empty() ? m_vehicle.type : state.vehicle;
+	if(vtype.empty() || vtype == "None (On Foot)") {
+		pushToast("No active campaign vehicle to repair.");
+		return false;
+	}
+
+	VehicleState ref_stats;
+	configureVehicleStats(ref_stats, vtype);
+	int max_hp = m_vehicle_initialized ? m_vehicle.max_hp : ref_stats.max_hp;
+	int cur_hp = m_vehicle_initialized ? m_vehicle.hp :
+										 (state.vehicle_hp >= 0 ? state.vehicle_hp : max_hp);
+	int missing_hp = max(0, max_hp - cur_hp);
+	bool needs_ammo = m_vehicle_initialized && m_vehicle.has_cannon &&
+					  m_vehicle.cannon_ammo < m_vehicle.max_cannon_ammo;
+	if(missing_hp <= 0 && !needs_ammo) {
+		pushToast(ref_stats.type + " is already at full hull integrity.");
+		return false;
+	}
+
+	int base_cost = max(10, missing_hp * 2 + (needs_ammo ? 50 : 0));
+	int cost = barterBuyPrice(base_cost);
+	if(state.scrip < cost) {
+		pushToast("Need " + std::to_string(cost) + " Scrip to repair " + ref_stats.type + ".");
+		return false;
+	}
+
+	state.scrip -= cost;
+	state.vehicle_hp = max_hp;
+	if(m_vehicle_initialized) {
+		m_vehicle.hp = m_vehicle.max_hp;
+		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
+	}
+	pushToast(ref_stats.type + " repaired to " + std::to_string(max_hp) + " HP for " +
+			  std::to_string(cost) + " Scrip.");
+	return true;
+}
+
+bool SinglePlayerMode::refuelCampaignVehicle() {
+	auto &state = campaignState();
+	string vtype = m_vehicle_initialized && !m_vehicle.type.empty() ? m_vehicle.type : state.vehicle;
+	if(vtype.empty() || vtype == "None (On Foot)") {
+		pushToast("No active campaign vehicle to refuel.");
+		return false;
+	}
+
+	VehicleState ref_stats;
+	configureVehicleStats(ref_stats, vtype);
+	float max_fuel = m_vehicle_initialized ? m_vehicle.max_fuel : ref_stats.max_fuel;
+	float cur_fuel = m_vehicle_initialized ?
+						 m_vehicle.fuel :
+						 (state.vehicle_fuel >= 0.0f ? state.vehicle_fuel : max_fuel);
+	float missing_fuel = max(0.0f, max_fuel - cur_fuel);
+	bool needs_ammo = m_vehicle_initialized && m_vehicle.has_cannon &&
+					  m_vehicle.cannon_ammo < m_vehicle.max_cannon_ammo;
+	if(missing_fuel <= 0.5f && !needs_ammo) {
+		pushToast(ref_stats.type + " fuel tank is already full.");
+		return false;
+	}
+
+	int base_cost = max(10, int(std::ceil(missing_fuel * 1.5f)) + (needs_ammo ? 40 : 0));
+	int cost = barterBuyPrice(base_cost);
+	if(state.scrip < cost) {
+		pushToast("Need " + std::to_string(cost) + " Scrip to refuel " + ref_stats.type + ".");
+		return false;
+	}
+
+	state.scrip -= cost;
+	state.vehicle_fuel = max_fuel;
+	if(m_vehicle_initialized) {
+		m_vehicle.fuel = m_vehicle.max_fuel;
+		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
+	}
+	pushToast(ref_stats.type + " refueled to " + std::to_string(int(std::round(max_fuel))) +
+			  " for " + std::to_string(cost) + " Scrip.");
+	return true;
+}
+
+bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
+	auto &state = campaignState();
+	if(amount <= 0.0f)
+		return true;
+
+	int hours_add = max(1, int(std::round(amount * 0.5f)));
+	state.campaign_hours += hours_add;
+	while(state.campaign_hours >= 24) {
+		state.campaign_hours -= 24;
+		state.campaign_days++;
+	}
+
+	if(state.vehicle.empty() || state.vehicle == "None (On Foot)")
+		return true;
+
+	VehicleState ref_stats;
+	configureVehicleStats(ref_stats, state.vehicle);
+	if(state.vehicle_fuel < 0.0f)
+		state.vehicle_fuel = ref_stats.max_fuel;
+	if(state.vehicle_hp < 0)
+		state.vehicle_hp = ref_stats.max_hp;
+
+	if(state.vehicle_fuel <= 0.0f)
+		return false;
+
+	state.vehicle_fuel = max(0.0f, state.vehicle_fuel - amount);
+	if(m_vehicle_initialized)
+		m_vehicle.fuel = clamp(state.vehicle_fuel, 0.0f, m_vehicle.max_fuel);
+	return state.vehicle_fuel > 0.0f;
+}
+
+string SinglePlayerMode::pickRegionalRandomEncounter() const {
+	const auto &completed = campaignState().completed_missions;
+	int highest_num = 0;
+	for(const auto &m : completed) {
+		string lm = toLower(m);
+		if(lm.starts_with("mission")) {
+			int num = 0;
+			bool has_digits = false;
+			for(size_t i = 7; i < lm.size() && std::isdigit((unsigned char)lm[i]); i++) {
+				num = num * 10 + (lm[i] - '0');
+				has_digits = true;
+			}
+			if(has_digits && num > highest_num)
+				highest_num = num;
+		}
+	}
+
+	int min_idx = 1, max_idx = 4;
+	if(highest_num >= 17) {
+		min_idx = 17;
+		max_idx = 999;
+	} else if(highest_num >= 12) {
+		min_idx = 13;
+		max_idx = 16;
+	} else if(highest_num >= 8) {
+		min_idx = 9;
+		max_idx = 12;
+	} else if(highest_num >= 4) {
+		min_idx = 5;
+		max_idx = 8;
+	}
+
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	vector<string> act_candidates;
+	vector<string> all_candidates;
+	fs::path maps_dir("data/maps");
+	if(fs::exists(maps_dir, ec) && fs::is_directory(maps_dir, ec)) {
+		for(const auto &entry : fs::directory_iterator(maps_dir, ec)) {
+			if(!entry.is_regular_file(ec))
+				continue;
+			fs::path p = entry.path();
+			if(toLower(p.extension().string()) != ".xml")
+				continue;
+			string fname = p.filename().string();
+			string low = toLower(fname);
+			if(!low.starts_with("missiony") && !low.starts_with("missionz"))
+				continue;
+			all_candidates.push_back(fname);
+			int num = 0;
+			bool has_digits = false;
+			for(size_t i = 8; i < low.size() && std::isdigit((unsigned char)low[i]); i++) {
+				num = num * 10 + (low[i] - '0');
+				has_digits = true;
+			}
+			if(has_digits && num >= min_idx && num <= max_idx)
+				act_candidates.push_back(fname);
+		}
+	}
+
+	const vector<string> &pool = !act_candidates.empty() ? act_candidates : all_candidates;
+	if(pool.empty())
+		return "";
+	size_t idx = size_t(std::rand()) % pool.size();
+	return pool[idx];
+}
+
+bool SinglePlayerMode::tryTriggerSpecialEncounter(string &out_title, string &out_desc) {
+	auto &state = campaignState();
+	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
+	const SoldierRPG &leader = soldierRPG(leader_name);
+	if(leader.lck < 6)
+		return false;
+
+	struct SpecialEncounterDef {
+		const char *title;
+		const char *desc;
+		int scrip;
+		int xp;
+		const char *item_id;
+		ProtoId item_proto;
+		int item_count;
+	};
+	static const SpecialEncounterDef kEncounters[] = {
+		{"Brahmin Poker",
+		 "You stumble upon a ring of Wasteland gamblers playing high-stakes poker with a "
+		 "two-headed Brahmin dealer. Your squad leader's luck cleans out the pot! (+450 Scrip, "
+		 "+200 XP)",
+		 450, 200, "stimpak", ProtoId::other, 2},
+		{"Mirage Merchant",
+		 "A shimmering caravan appears out of the heat haze. The eccentric merchant gifts your "
+		 "Brotherhood squad rare pre-war supplies before vanishing into the dunes. (+250 XP, "
+		 "rare supplies)",
+		 200, 250, "super_stimpak", ProtoId::other, 2},
+		{"Pitch Black",
+		 "In a sun-scorched canyon littered with crashed escape pods, your squad salvages "
+		 "munitions from a derelict dropship before nightfall. (+300 Scrip, +300 XP, Frag "
+		 "Grenades)",
+		 300, 300, "frag_grenade", ProtoId::other, 2},
+		{"Guardian of Forever",
+		 "An ancient stone archway hums with chronal static in the ruins. Stepping through grants "
+		 "a flash of tactical foresight and a pristine pre-war medical cache. (+350 Scrip, +500 "
+		 "XP, RadAway)",
+		 350, 500, "rad_away", ProtoId::other, 2},
+		{"B-1000",
+		 "A silver liquid-metal automaton rises from a crater and locks onto your squad—then "
+		 "short-circuits on a puddle of irradiated coolant, leaving behind salvageable tech. "
+		 "(+400 Scrip, +400 XP, Pulse/Frag Grenades)",
+		 400, 400, "pulse_grenade", ProtoId::other, 1},
+		{"Four Horsemen",
+		 "Four gaunt riders camped around a barrel fire debate the end of the world. Impressed "
+		 "by your Brotherhood banner, they share war rations and wasteland lore. (+500 Scrip, "
+		 "+600 XP, Buffout)",
+		 500, 600, "buffout", ProtoId::other, 2},
+	};
+
+	vector<int> unseen;
+	for(int i = 0; i < (int)(sizeof(kEncounters) / sizeof(kEncounters[0])); i++) {
+		bool seen = std::find(state.seen_special_encounters.begin(),
+							  state.seen_special_encounters.end(),
+							  string(kEncounters[i].title)) != state.seen_special_encounters.end();
+		if(!seen)
+			unseen.push_back(i);
+	}
+	if(unseen.empty())
+		return false;
+
+	int chosen_idx = unseen[int(m_world.random() * float(unseen.size())) % (int)unseen.size()];
+	const auto &enc = kEncounters[chosen_idx];
+	state.seen_special_encounters.emplace_back(enc.title);
+	state.scrip += enc.scrip;
+	awardXP(enc.xp, enc.title);
+
+	Actor *recipient = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	if(!recipient && pcCount() > 0 && pcAt(0))
+		recipient = m_world.refEntity<Actor>(pcAt(0)->entityRef());
+	if(recipient && !recipient->isDead() && enc.item_id && enc.item_count > 0) {
+		ProtoIndex pidx = findProto(enc.item_id, enc.item_proto);
+		if(!pidx.isValid() && enc.item_proto == ProtoId::other)
+			pidx = findProto(enc.item_id, ProtoId::weapon);
+		if(!pidx.isValid())
+			pidx = findProto("stimpak", ProtoId::other);
+		if(pidx.isValid())
+			recipient->giveItem(Item(pidx), enc.item_count);
+	}
+
+	out_title = enc.title;
+	out_desc = enc.desc;
+	pushToast("Special Encounter: " + out_title + "!");
+	return true;
+}
+
+bool SinglePlayerMode::tryStealNearby() {
+	if(!m_pc)
+		return false;
+	Actor *pc_actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!pc_actor || pc_actor->isDead() || !rpg || rpg->unconscious)
+		return false;
+
+	int steal_score = rpg->agi * 3 + max(rpg->skills[6], rpg->skills[7]);
+
+	Actor *best_npc = nullptr;
+	float best_npc_dist = 16.0f;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *a = m_world.refEntity<Actor>(n);
+		if(!a || a->isDead() || a->isDying() || isValidIndex(findPC(a->ref())))
+			continue;
+		float d = distance(pc_actor->pos(), a->pos());
+		if(d <= best_npc_dist) {
+			best_npc_dist = d;
+			best_npc = a;
+		}
+	}
+
+	if(best_npc) {
+		if(m_stolen_npcs.count(best_npc->ref().index()) > 0) {
+			pushToast("Target's pockets are already empty.");
+			return false;
+		}
+		float chance = clamp(float(steal_score + (rpg->sneaking ? 15 : 0)), 10.0f, 95.0f);
+		if(m_world.random() * 100.0f < chance) {
+			m_stolen_npcs.insert(best_npc->ref().index());
+			const ActorInventory &tinv = best_npc->inventory();
+			string stolen_label;
+			for(int i = 0; i < tinv.size(); i++) {
+				const auto &entry = tinv[i];
+				if(!entry.item.isDummy() && entry.count > 0) {
+					pc_actor->giveItem(entry.item, 1);
+					stolen_label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
+					break;
+				}
+			}
+			if(stolen_label.empty()) {
+				int scrip_gain = 25 + rpg->lck * 5;
+				campaignState().scrip += scrip_gain;
+				stolen_label = std::to_string(scrip_gain) + " Scrip";
+			}
+			awardXP(35, "Steal");
+			pushToast("Stole " + stolen_label + "! (+35 XP)");
+			return true;
+		}
+
+		if(best_npc->factionId() == 0) {
+			best_npc->setFactionId(1);
+			best_npc->attachAI<ActorBrain>(&m_world);
+		}
+		best_npc->setOrder(POrder(new AttackOrder(none, pc_actor->ref())), true);
+		pushToast("Caught stealing! Target alerted!");
+		return false;
+	}
+
+	Container *best_container = nullptr;
+	float best_cont_dist = 16.0f;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Container *c = m_world.refEntity<Container>(n);
+		if(!c || c->inventory().empty())
+			continue;
+		float d = min(distance(pc_actor->pos(), c->pos()),
+					  distance(pc_actor->pos(), c->boundingBox().center()));
+		if(d <= best_cont_dist) {
+			best_cont_dist = d;
+			best_container = c;
+		}
+	}
+
+	if(!best_container) {
+		pushToast("Nothing nearby to steal from.");
+		return false;
+	}
+
+	float chance = clamp(float(steal_score), 15.0f, 95.0f);
+	if(m_world.random() * 100.0f < chance) {
+		Inventory &cinv = best_container->inventory();
+		for(int i = 0; i < cinv.size(); i++) {
+			const auto &entry = cinv[i];
+			if(!entry.item.isDummy() && entry.count > 0) {
+				string label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
+				pc_actor->giveItem(entry.item, 1);
+				cinv.remove(i, 1);
+				awardXP(25, "Steal");
+				pushToast("Pilfered " + label + " from container! (+25 XP)");
+				return true;
+			}
+		}
+	}
+	pushToast("Failed to pilfer container.");
+	return false;
+}
+
+bool SinglePlayerMode::isTrapDetected(EntityRef ref) const {
+	return ref && m_detected_traps.count(ref.index()) > 0;
+}
+
+bool SinglePlayerMode::canChooseBarnakyEnding() const {
+	return campaignState().karma >= 0 || hasGlobalVar("barnaky_locket") || hasGlobalVar("barnaky");
+}
+
+vector<string> SinglePlayerMode::buildEndingSlides(int ending_idx) const {
+	const auto &state = campaignState();
+	int completed = (int)state.completed_missions.size();
+	int karma = state.karma;
+	string rank = brotherhoodRank();
+
+	string karma_tier = "Pragmatic Soldier";
+	if(karma >= 60)
+		karma_tier = "Paragon of the Wastes";
+	else if(karma >= 15)
+		karma_tier = "Guardian of Order";
+	else if(karma <= -60)
+		karma_tier = "Scourge of the Midwest";
+	else if(karma <= -15)
+		karma_tier = "Ruthless Enforcer";
+
+	vector<string> slides;
+	if(ending_idx == 2) {
+		slides.push_back(
+			"General Simon Barnaky's mind merges with the Calculator inside Vault 0. His fierce "
+			"loyalty to the Brotherhood restores order to the robotic legions, though his "
+			"suspicion of mutants casts a long shadow over the Midwest.");
+		slides.push_back(
+			"Under Barnaky's iron vigilance and your leadership as " + rank + " (" + karma_tier +
+			", " + std::to_string(completed) +
+			" missions completed), the Midwestern Brotherhood secures Cheyenne Mountain and "
+			"rebuilds the frontier bunkers.");
+		slides.push_back(
+			karma >= 0 ?
+				"Human settlements flourish under strict Brotherhood protection, trading freely "
+				"along patrolled highways while mutant enclaves keep a cautious distance." :
+				"The wasteland learns to fear the hum of robot patrols. Dissent is swiftly crushed "
+				"and only those who submit to Brotherhood law endure.");
+	} else if(ending_idx == 1) {
+		if(karma >= 0) {
+			slides.push_back(
+				"You step into the neural chamber and merge your consciousness with the "
+				"Calculator. Guided by compassion and discipline, the machine's madness is purged "
+				"and its vast resources turn toward healing the Midwest.");
+			slides.push_back(
+				"Remembered as " + rank + " and " + karma_tier + " across " +
+				std::to_string(completed) +
+				" completed operations, your synthesis unites humans, ghouls, and super mutants "
+				"under a benevolent Brotherhood renaissance.");
+			slides.push_back(
+				"Vault 0's automated factories purify rivers, rebuild roads, and turn the scorched "
+				"plains back into thriving towns. For the first time in a century, the wasteland "
+				"knows peace.");
+		} else {
+			slides.push_back(
+				"You seize the Calculator's neural throne for yourself. Cold ambition overwrites "
+				"the machine's fractured directives, forging an unstoppable cybernetic empire "
+				"beneath Cheyenne Mountain.");
+			slides.push_back(
+				"Known as " + rank + " and " + karma_tier + " after " +
+				std::to_string(completed) +
+				" ruthless campaigns, you bend the Midwestern Brotherhood to your will—those who "
+				"resist are silenced by pacification bots.");
+			slides.push_back(
+				"Across the Midwest, settlements pay tribute to the Steel Sovereign of Vault 0. "
+				"Order is absolute, bought at the price of freedom.");
+		}
+	} else {
+		slides.push_back(
+			"You shatter the Calculator's core and bring the rogue machine's reign to a fiery end. "
+			"Across the Midwest, the robot armies freeze mid-stride and fall silent forever.");
+		slides.push_back(
+			"Returning from Vault 0 as " + rank + " (" + karma_tier + ", " +
+			std::to_string(completed) +
+			" missions completed), your squad becomes legend within the Midwestern Brotherhood of "
+			"Steel, though the lost pre-war technology can never be recovered.");
+		slides.push_back(
+			karma >= 0 ?
+				"Free from mechanical tyranny, the towns of the Midwest chart their own future "
+				"alongside a humbled, steadfast Brotherhood." :
+				"Without the Calculator's network, the Brotherhood clings to its bunkers while "
+				"raiders and warlords battle over the lawless frontier.");
+	}
+
+	slides.push_back(
+		"The Brotherhood endures, and the Midwest remembers the squad that marched into Vault 0. "
+		"War. War never changes.");
+	return slides;
 }
 
 void SinglePlayerMode::pushToast(string msg) {
@@ -2766,9 +3394,32 @@ bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
 		pushToast(m_vehicle.type + " has no mounted cannon!");
 		return false;
 	}
+	if(m_vehicle.cannon_ammo <= 0) {
+		pushToast(m_vehicle.type + " cannon out of shells! Resupply at Bunker Mechanic.");
+		return false;
+	}
+	float range = distance(m_vehicle.pos, target_pos);
+	if(range > 65.0f) {
+		pushToast("Target out of cannon range (max 65m)!");
+		return false;
+	}
+	{
+		float3 start = m_vehicle.pos + float3(0.0f, 5.0f, 0.0f);
+		float3 end = target_pos + float3(0.0f, 3.0f, 0.0f);
+		float seg_len = distance(start, end);
+		if(seg_len > 2.0f) {
+			Intersection hit = m_world.trace(
+				Segment3F(start, end), {Flags::wall_tile | Flags::door | Flags::occluding, actor->ref()});
+			if(hit && hit.distance() + 2.0f < seg_len) {
+				pushToast("Cannon line of sight blocked!");
+				return false;
+			}
+		}
+	}
 
 	if(!spendAP(4.0f))
 		return false;
+	m_vehicle.cannon_ammo = max(0, m_vehicle.cannon_ammo - 1);
 
 	float cannon_dmg = 110.0f;
 	if(m_vehicle.type == "Tank")
@@ -2808,7 +3459,8 @@ bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
 	}
 	applyExplosionBreach(target_pos, blast_radius, cannon_dmg);
 	audio::playSound("bigexplode", 1.0f);
-	pushToast(m_vehicle.type + " cannon fired!");
+	pushToast(m_vehicle.type + " cannon fired! (" + std::to_string(m_vehicle.cannon_ammo) +
+			  " shells left)");
 	return true;
 }
 
@@ -2902,14 +3554,27 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	float traps_chance = clamp(float(traps_skill + rpg->per * 2 + rpg->lck), 10.0f, 95.0f);
 	if(traps_skill >= 45 || (m_world.random() * 100.0f < traps_chance)) {
 		best_trap->setActive(false);
+		m_detected_traps.erase(best_trap->ref().index());
 		awardXP(50, "Trap disarmed");
-		pushToast("Trap disarmed! (+50 XP)");
+		bool recovered_frag = false;
+		if(traps_skill >= 55) {
+			ProtoIndex frag_proto = findProto("frag_grenade", ProtoId::other);
+			if(!frag_proto.isValid())
+				frag_proto = findProto("frag_grenade", ProtoId::weapon);
+			if(frag_proto.isValid()) {
+				actor->giveItem(Item(frag_proto), 1);
+				recovered_frag = true;
+			}
+		}
+		pushToast(recovered_frag ? "Trap disarmed! (+50 XP, recovered Frag Grenade)" :
+								   "Trap disarmed! (+50 XP)");
 		return true;
 	}
 
 	int dmg = best_trap->damage() > 0 ? best_trap->damage() : 35;
 	actor->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f), best_trap->ref());
 	best_trap->setActive(false);
+	m_detected_traps.erase(best_trap->ref().index());
 	pushToast("Failed to disarm trap!");
 	return false;
 }
@@ -3479,6 +4144,7 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	if(had_prev && prev_vehicle.type == m_vehicle.type && prev_vehicle.hp > 0) {
 		m_vehicle.hp = clamp(prev_vehicle.hp, 1, m_vehicle.max_hp);
 		m_vehicle.fuel = clamp(prev_vehicle.fuel, 0.0f, m_vehicle.max_fuel);
+		m_vehicle.cannon_ammo = clamp(prev_vehicle.cannon_ammo, 0, m_vehicle.max_cannon_ammo);
 	} else if(!had_prev && campaignState().vehicle == m_vehicle.type &&
 			  campaignState().vehicle_hp > 0) {
 		m_vehicle.hp = clamp(campaignState().vehicle_hp, 1, m_vehicle.max_hp);
@@ -3492,9 +4158,10 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	m_vehicle.ram_cooldown = 0.0;
 	m_vehicle.passenger_pcs.clear();
 
-	// Driver (active PC) first, then all other living squad PCs
+	// Driver (active PC) first, then other living squad PCs up to seat_capacity
 	m_vehicle.passenger_pcs.push_back(m_active_pc);
 	rpg->in_vehicle = true;
+	int left_behind = 0;
 	for(int i = 0; i < pcCount(); i++) {
 		if(i == m_active_pc)
 			continue;
@@ -3504,6 +4171,10 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 		Actor *pax = m_world.refEntity<Actor>(p->entityRef());
 		if(!pax || pax->isDead())
 			continue;
+		if((int)m_vehicle.passenger_pcs.size() >= m_vehicle.seat_capacity) {
+			left_behind++;
+			continue;
+		}
 		soldierRPG(p->character().name()).in_vehicle = true;
 		m_vehicle.passenger_pcs.push_back(i);
 		pax->setOrder(POrder(new IdleOrder()), true);
@@ -3512,7 +4183,11 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	}
 
 	campaignState().vehicle = vtype;
-	pushToast("Boarded " + vtype + " (" + std::to_string(m_vehicle.passenger_pcs.size()) + " crew)!");
+	string board_msg = "Boarded " + vtype + " (" + std::to_string(m_vehicle.passenger_pcs.size()) +
+					   "/" + std::to_string(m_vehicle.seat_capacity) + " seats)!";
+	if(left_behind > 0)
+		board_msg += " (" + std::to_string(left_behind) + " left on foot)";
+	pushToast(std::move(board_msg));
 	return true;
 }
 
@@ -4083,6 +4758,8 @@ int SinglePlayerMode::applyWorldDelta() {
 		m_vehicle.ram_cooldown = 0.0;
 		m_vehicle.passenger_pcs.clear();
 		for(int i = 0; i < pcCount(); i++) {
+			if((int)m_vehicle.passenger_pcs.size() >= m_vehicle.seat_capacity)
+				break;
 			PlayableCharacter *p = pcAt(i);
 			if(!p)
 				continue;
@@ -4179,7 +4856,9 @@ void SinglePlayerMode::setMissionTimer(double seconds) {
 
 bool SinglePlayerMode::recruitMember(const string &name, int cost, const string &actor_proto) {
 	auto &state = campaignState();
-	if(pcCount() >= 6 || state.scrip < cost || m_pc_spawn_zones.empty())
+	bool already_hired = state.hired_recruits.count(name) > 0;
+	int effective_cost = already_hired ? 0 : cost;
+	if(pcCount() >= 6 || state.scrip < effective_cost || m_pc_spawn_zones.empty())
 		return false;
 	if(std::find(state.squad_roster.begin(), state.squad_roster.end(), name) !=
 	   state.squad_roster.end())
@@ -4189,7 +4868,8 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost, const string 
 	if(client_it == m_clients.end())
 		return false;
 
-	state.scrip -= cost;
+	state.scrip -= effective_cost;
+	state.hired_recruits.insert(name);
 	state.squad_roster.push_back(name);
 
 	string proto_id = actor_proto.empty() ? string("male") : actor_proto;
@@ -4226,6 +4906,7 @@ bool SinglePlayerMode::dismissMember(const string &name) {
 		return false;
 
 	syncSquadToCampaignState();
+	state.hired_recruits.insert(name);
 	state.squad_roster.erase(it);
 
 	auto client_it = m_clients.find(0);
@@ -4274,11 +4955,17 @@ void SinglePlayerMode::healSquad() {
 			adjustActorHP(actor, missing);
 	}
 	m_vehicle.fuel = m_vehicle.max_fuel;
+	m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
 	campaignState().vehicle_fuel = m_vehicle.max_fuel;
 }
 
 string SinglePlayerMode::restSquadOnWorldMap() {
 	auto &state = campaignState();
+	state.campaign_hours += 8;
+	while(state.campaign_hours >= 24) {
+		state.campaign_hours -= 24;
+		state.campaign_days++;
+	}
 	int best_fa = 0;
 	int best_doc = 0;
 	for(const auto &name : state.squad_roster) {
@@ -4897,6 +5584,8 @@ void SinglePlayerMode::tick(double time_diff) {
 		m_barrier_toast_cooldown = max(0.0, m_barrier_toast_cooldown - time_diff);
 	if(m_low_fuel_toast_cooldown > 0.0)
 		m_low_fuel_toast_cooldown = max(0.0, m_low_fuel_toast_cooldown - time_diff);
+	if(m_exit_cohesion_toast_cooldown > 0.0)
+		m_exit_cohesion_toast_cooldown = max(0.0, m_exit_cohesion_toast_cooldown - time_diff);
 
 	m_mission_elapsed += time_diff;
 
@@ -5013,8 +5702,9 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 				if(rammed) {
 					m_vehicle.ram_cooldown = 1.0;
+					applyVehicleHullDamage(driver->ref(), 10.0f);
 					pushToast("Vehicle rammed hostile! (" +
-							  std::to_string(int(std::round(ram_dmg))) + " dmg)");
+							  std::to_string(int(std::round(ram_dmg))) + " dmg, -5 hull)");
 				}
 			}
 
@@ -5239,6 +5929,44 @@ void SinglePlayerMode::tick(double time_diff) {
 	}
 	m_living_vips = living_vips;
 
+	// Passive trap detection scan every 0.5s
+	m_trap_scan_accum += time_diff;
+	if(m_trap_scan_accum >= 0.5) {
+		m_trap_scan_accum = std::fmod(m_trap_scan_accum, 0.5);
+		if(auto scan_client_it = m_clients.find(0); scan_client_it != m_clients.end()) {
+			for(const auto &pc_entry : scan_client_it->second.pcs) {
+				const Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+				if(!pc_actor || pc_actor->isDead())
+					continue;
+				const SoldierRPG &pc_rpg = soldierRPG(pc_entry.character().name());
+				if(pc_rpg.unconscious)
+					continue;
+				int eff_per = pc_rpg.per + (pc_rpg.mentats_timer > 0.0 ? 2 : 0);
+				float scan_radius = 12.0f + float(eff_per) * 2.5f;
+				for(int n = 0; n < m_world.entityCount(); n++) {
+					const Trigger *tr = m_world.refEntity<Trigger>(n);
+					if(!tr || tr->classId() != TriggerClassId::trap_zone || !tr->isActive() ||
+					   tr->tag() == "PlayerMine")
+						continue;
+					int trap_idx = tr->ref().index();
+					if(m_detected_traps.count(trap_idx) > 0)
+						continue;
+					if(distance(pc_actor->pos(), tr->boundingBox().center()) <= scan_radius) {
+						bool spotted = (eff_per >= 6 || pc_rpg.skills[9] >= 40);
+						if(!spotted) {
+							float chance = clamp(float(eff_per * 8 + pc_rpg.skills[9]), 10.0f, 90.0f);
+							spotted = (m_world.random() * 100.0f < chance);
+						}
+						if(spotted) {
+							m_detected_traps.insert(trap_idx);
+							pushToast(pc_entry.character().name() + " spotted a trap!");
+						}
+					}
+				}
+			}
+		}
+	}
+
 	bool overlapping_bunker_exit = false;
 	bool overlapping_radiation = false;
 	auto client_it = m_clients.find(0);
@@ -5448,6 +6176,32 @@ void SinglePlayerMode::tick(double time_diff) {
 								m_pending_speech_tag = "OPEN_WORLD_MAP";
 							}
 						} else if(m_pending_next_map.empty()) {
+							bool blocked_by_cohesion = false;
+							if(is_mission && !map_str.starts_with("bunker") && m_living_enemies > 0) {
+								int conscious_pcs = 0;
+								bool has_straggler = false;
+								float3 exit_center = trigger->boundingBox().center();
+								for(const auto &other_pc : client_it->second.pcs) {
+									const Actor *oa = m_world.refEntity<Actor>(other_pc.entityRef());
+									if(!oa || oa->isDead())
+										continue;
+									if(soldierRPG(other_pc.character().name()).unconscious)
+										continue;
+									conscious_pcs++;
+									if(distance(oa->pos(), exit_center) > 30.0f &&
+									   distance(oa->boundingBox(), trigger->boundingBox()) > 30.0f)
+										has_straggler = true;
+								}
+								if(conscious_pcs > 1 && has_straggler) {
+									blocked_by_cohesion = true;
+									if(m_exit_cohesion_toast_cooldown <= 0.0) {
+										pushToast("Gather your squad at the exit grid!");
+										m_exit_cohesion_toast_cooldown = 2.5;
+									}
+								}
+							}
+							if(blocked_by_cohesion)
+								continue;
 							string next = !trigger->targetMap().empty() ?
 											  trigger->targetMap() :
 											  nextCampaignMap(m_world.mapName());
@@ -5502,6 +6256,7 @@ void SinglePlayerMode::tick(double time_diff) {
 						actor->onImpact(DamageType::explosive, float(dmg),
 										float3(0.0f, 8.0f, 0.0f), trigger->ref());
 						trigger->setActive(false);
+						m_detected_traps.erase(trigger->ref().index());
 						pushToast("Triggered mine/trap!");
 					}
 				} else if(trigger->classId() == TriggerClassId::radiation_zone &&

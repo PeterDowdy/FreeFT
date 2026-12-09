@@ -42,6 +42,16 @@ void setSfxVolume(float v);
 float sfxVolume();
 void setMusicVolume(float v);
 float musicVolume();
+void setVoiceVolume(float v);
+float voiceVolume();
+void setAmbientVolume(float v);
+float ambientVolume();
+
+enum class StreamChannel {
+	music,
+	voice,
+	ambient,
+};
 
 void tick();
 
@@ -76,7 +86,7 @@ class MP3Decoder;
 //TODO: make audio device multithreaded?
 class Playback {
   public:
-	Playback(const string &file_name, float volume);
+	Playback(const string &file_name, float volume, StreamChannel channel = StreamChannel::music);
 	~Playback();
 
 	Playback(const Playback &) = delete;
@@ -100,16 +110,21 @@ class Playback {
 
 	void feedMoreData(uint buffer_id);
 
+	float channelVolume() const;
+
 	string m_file_name;
 	Dynamic<MP3Decoder> m_decoder;
 	uint m_buffer_ids[max_buffers];
 	uint m_source_id;
 	float m_volume = 1.0f;
+	StreamChannel m_channel = StreamChannel::music;
 	float m_blend_time, m_blend_pos;
 };
 
 using PPlayback = shared_ptr<Playback>;
 
 const PPlayback playMusic(const string &file_name, float volume);
+const PPlayback playVoice(const string &file_name, float volume = 1.0f);
+const PPlayback playAmbient(const string &file_name, float volume = 1.0f);
 
 }

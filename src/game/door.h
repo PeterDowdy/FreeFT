@@ -45,6 +45,11 @@ class Door : public EntityImpl<Door, DoorProto, EntityId::door> {
 	DoorClassId classId() const { return m_proto.class_id; }
 	int hitPoints() const { return m_hit_points; }
 	int maxHitPoints() const { return m_max_hit_points; }
+	const string &tag() const { return m_tag; }
+	bool isLocked() const { return m_locked; }
+	void setLocked(bool locked) { m_locked = locked; }
+	const string &keyTag() const { return m_key_tag; }
+	int lockDifficulty() const { return m_lock_difficulty; }
 	void setKey(const Item &);
 	void setDirAngle(float angle) override;
 
@@ -72,6 +77,10 @@ class Door : public EntityImpl<Door, DoorProto, EntityId::door> {
 	bool m_update_anim;
 	int m_hit_points = 100;
 	int m_max_hit_points = 100;
+	string m_tag;
+	bool m_locked = false;
+	string m_key_tag;
+	int m_lock_difficulty = 0;
 };
 
 };

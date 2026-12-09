@@ -85,6 +85,280 @@ bool compareInt(int lhs, int rhs, const string &cmp_str) {
 	return lhs == rhs;
 }
 
+bool compareValue(int cur, const TriggerOp &op, const string &fallback_cmp = "") {
+	string effective = !op.cmp_op.empty() ? op.cmp_op : fallback_cmp;
+	string lo = toLower(effective);
+	if(lo == "range" || lo == "between") {
+		int lo_v = std::min(op.v, op.v2);
+		int hi_v = std::max(op.v, op.v2);
+		return cur >= lo_v && cur <= hi_v;
+	}
+	return compareInt(cur, op.v, effective);
+}
+
+ProtoIndex resolveRetailItemProto(const string &raw_name) {
+	if(raw_name.empty())
+		return ProtoIndex();
+
+	// 1. Direct lookup across all item proto categories
+	ProtoIndex pid = findProto(raw_name.c_str(), ProtoId::weapon);
+	if(!pid.isValid())
+		pid = findProto(raw_name.c_str(), ProtoId::ammo);
+	if(!pid.isValid())
+		pid = findProto(raw_name.c_str(), ProtoId::armour);
+	if(!pid.isValid())
+		pid = findProto(raw_name.c_str(), ProtoId::other);
+	if(pid.isValid())
+		return pid;
+
+	// 2. Normalize retail name (strip path, extension, lowercase)
+	string norm = toLower(raw_name);
+	std::replace(norm.begin(), norm.end(), '\\', '/');
+	if(auto slash = norm.rfind('/'); slash != string::npos)
+		norm = norm.substr(slash + 1);
+	if(norm.size() > 4 && norm.compare(norm.size() - 4, 4, ".ent") == 0)
+		norm.resize(norm.size() - 4);
+
+	auto tryId = [](const char *id, ProtoId ptype) -> ProtoIndex {
+		return findProto(id, ptype);
+	};
+
+	// Direct lookup on normalized stem
+	pid = tryId(norm.c_str(), ProtoId::weapon);
+	if(!pid.isValid())
+		pid = tryId(norm.c_str(), ProtoId::ammo);
+	if(!pid.isValid())
+		pid = tryId(norm.c_str(), ProtoId::armour);
+	if(!pid.isValid())
+		pid = tryId(norm.c_str(), ProtoId::other);
+	if(pid.isValid())
+		return pid;
+
+	auto has = [&](const char *sub) { return norm.find(sub) != string::npos; };
+
+	// Consumables, meds, grenades, tools, keys
+	if(has("super") && has("stim"))
+		return tryId("super_stimpak", ProtoId::other);
+	if(has("stimpak") || has("stimpack") || has("stim"))
+		return tryId("stimpak", ProtoId::other);
+	if(has("rad-x") || has("rad_x") || has("radx"))
+		return tryId("rad_x", ProtoId::other);
+	if(has("radaway") || has("rad-away") || has("rad_away"))
+		return tryId("rad_away", ProtoId::other);
+	if(has("antidote"))
+		return tryId("antidote", ProtoId::other);
+	if(has("trauma"))
+		return tryId("trauma_kit", ProtoId::other);
+	if(has("doctor") || has("docbag"))
+		return tryId("doctors_bag", ProtoId::other);
+	if(has("first") && has("book"))
+		return tryId("first_aid_book", ProtoId::other);
+	if(has("first") && has("aid"))
+		return tryId("first_aid_kit", ProtoId::other);
+	if(has("buffout"))
+		return tryId("buffout", ProtoId::other);
+	if(has("mentats"))
+		return tryId("mentats", ProtoId::other);
+	if(has("psycho"))
+		return tryId("psycho", ProtoId::other);
+	if(has("jet"))
+		return tryId("jet", ProtoId::other);
+	if(has("voodoo"))
+		return tryId("voodoo", ProtoId::other);
+	if(has("nuka"))
+		return tryId("nuka_cola", ProtoId::other);
+	if(has("booze") || has("beer") || has("rotgut"))
+		return tryId("booze", ProtoId::other);
+	if(has("plasma") && has("grenade"))
+		return tryId("plasma_grenade", ProtoId::other);
+	if(has("pulse") && has("grenade"))
+		return tryId("pulse_grenade", ProtoId::other);
+	if(has("flash") && (has("grenade") || has("bang")))
+		return tryId("flash_grenade", ProtoId::other);
+	if(has("smoke") && has("grenade"))
+		return tryId("smoke_grenade", ProtoId::other);
+	if(has("frag") && has("grenade"))
+		return tryId("frag_grenade", ProtoId::other);
+	if(has("grenade"))
+		return tryId("frag_grenade", ProtoId::other);
+	if(has("molotov"))
+		return tryId("molotov", ProtoId::other);
+	if(has("mine"))
+		return tryId("mine_frag", ProtoId::other);
+	if((has("electronic") || has("elec")) && has("lockpick"))
+		return tryId("electronic_lockpick", ProtoId::other);
+	if(has("lockpick"))
+		return tryId("lockpick", ProtoId::other);
+	if(has("repair") || has("wrench"))
+		return tryId("repair_kit", ProtoId::other);
+	if(has("stealth"))
+		return tryId("stealth_boy", ProtoId::other);
+	if(has("geiger"))
+		return tryId("geiger_counter", ProtoId::other);
+	if(has("holodisk") || has("holotape"))
+		return tryId("quest_holodisk", ProtoId::other);
+	if(has("access") || has("keycard") || has("passkey"))
+		return tryId("access_card", ProtoId::other);
+	if(has("prison") && has("key"))
+		return tryId("prison_key", ProtoId::other);
+	if(has("bunker") && has("key"))
+		return tryId("bunker_key", ProtoId::other);
+	if(has("vault") && has("key"))
+		return tryId("vault_key", ProtoId::other);
+	if(has("fusion") && has("battery"))
+		return tryId("fusion_battery", ProtoId::other);
+	if(has("guns") && has("bullets"))
+		return tryId("guns_and_bullets", ProtoId::other);
+	if(has("scout") && has("handbook"))
+		return tryId("scout_handbook", ProtoId::other);
+	if(has("science") && has("book"))
+		return tryId("big_book_of_science", ProtoId::other);
+	if(has("dean") || has("electronics"))
+		return tryId("deans_electronics", ProtoId::other);
+
+	// Armour
+	if(has("armour") || has("armor")) {
+		if(has("power"))
+			return tryId((has("mk2") || has("advanced")) ? "power_armour_mk2" : "power_armour",
+						 ProtoId::armour);
+		if(has("tesla"))
+			return tryId("tesla_armour", ProtoId::armour);
+		if(has("combat"))
+			return tryId("combat_armour", ProtoId::armour);
+		if(has("environmental") || has("env"))
+			return tryId(has("mk2") ? "environmental_armour_mk2" : "environmental_armour",
+						 ProtoId::armour);
+		if(has("metal"))
+			return tryId(has("mk2") ? "metal_armour_mk2" : "metal_armour", ProtoId::armour);
+		if(has("leather"))
+			return tryId(has("mk2") ? "leather_armour_mk2" : "leather_armour", ProtoId::armour);
+		if(has("reaver"))
+			return tryId(has("mk2") ? "reaver_armour_mk2" : "reaver_armour", ProtoId::armour);
+		if(has("raider"))
+			return tryId(has("mk2") ? "raider_armour_mk2" : "raider_armour", ProtoId::armour);
+	}
+
+	// Weapons
+	if(has("gauss") && has("minigun"))
+		return tryId("gauss_minigun", ProtoId::weapon);
+	if(has("gauss") && has("pistol"))
+		return tryId("gauss_pistol", ProtoId::weapon);
+	if(has("gauss"))
+		return tryId("gauss_rifle", ProtoId::weapon);
+	if(has("pulse") && has("pistol"))
+		return tryId("pulse_pistol", ProtoId::weapon);
+	if(has("pulse"))
+		return tryId("pulse_rifle", ProtoId::weapon);
+	if(has("plasma") && has("pistol"))
+		return tryId("plasma_pistol", ProtoId::weapon);
+	if(has("plasma"))
+		return tryId("plasma_rifle", ProtoId::weapon);
+	if(has("gatling"))
+		return tryId("gatling_laser", ProtoId::weapon);
+	if(has("heavy") && has("laser"))
+		return tryId("heavy_laser_rifle", ProtoId::weapon);
+	if(has("laser") && has("pistol"))
+		return tryId("laser_pistol", ProtoId::weapon);
+	if(has("laser"))
+		return tryId("laser_rifle", ProtoId::weapon);
+	if(has("rocket") && !has("ammo"))
+		return tryId("rocket_launcher", ProtoId::weapon);
+	if(has("flamer") && !has("fuel"))
+		return tryId("flamer", ProtoId::weapon);
+	if(has("vindicator"))
+		return tryId("vindicator", ProtoId::weapon);
+	if(has("bozar"))
+		return tryId("bozar", ProtoId::weapon);
+	if(has("minigun"))
+		return tryId("minigun", ProtoId::weapon);
+	if(has("browning") || has("m2"))
+		return tryId("browning_m2", ProtoId::weapon);
+	if(has("m249") || has("saw"))
+		return tryId("m249_saw", ProtoId::weapon);
+	if(has("m60"))
+		return tryId("m60", ProtoId::weapon);
+	if(has("pancor") || has("jackhammer"))
+		return tryId("pancor_jackhammer", ProtoId::weapon);
+	if(has("sawed") || has("sawn"))
+		return tryId("sawed_off", ProtoId::weapon);
+	if(has("shotgun"))
+		return tryId("shotgun", ProtoId::weapon);
+	if(has("sniper"))
+		return tryId("sniper_rifle", ProtoId::weapon);
+	if(has("hunting"))
+		return tryId("hunting_rifle", ProtoId::weapon);
+	if(has("enfield"))
+		return tryId("enfield_xl70e", ProtoId::weapon);
+	if(has("m14"))
+		return tryId("m14_rifle", ProtoId::weapon);
+	if(has("m16"))
+		return tryId("m16", ProtoId::weapon);
+	if(has("fn_fal") || has("fn fal") || has("fal"))
+		return tryId("fn_fal", ProtoId::weapon);
+	if(has("ak47") || has("ak-47") || has("ak_47"))
+		return tryId("ak47", ProtoId::weapon);
+	if(has("mp5"))
+		return tryId("mp5", ProtoId::weapon);
+	if(has("p90"))
+		return tryId("fn_p90", ProtoId::weapon);
+	if(has("tommy") || has("thompson"))
+		return tryId("tommy_gun", ProtoId::weapon);
+	if(has("grease"))
+		return tryId("grease_gun", ProtoId::weapon);
+	if(has("uzi"))
+		return tryId("uzi", ProtoId::weapon);
+	if(has("deagle") || has("desert"))
+		return tryId("deagle", ProtoId::weapon);
+	if(has("colt"))
+		return tryId("colt_45", ProtoId::weapon);
+	if(has("sig"))
+		return tryId("sig_sauer", ProtoId::weapon);
+	if(has("beretta"))
+		return tryId("beretta", ProtoId::weapon);
+	if(has("sledge"))
+		return tryId("super_sledge", ProtoId::weapon);
+	if(has("power") && has("fist"))
+		return tryId("power_fist", ProtoId::weapon);
+	if(has("ripper"))
+		return tryId("ripper", ProtoId::weapon);
+	if(has("combat") && has("knife"))
+		return tryId("combat_knife", ProtoId::weapon);
+	if(has("knife"))
+		return tryId("knife", ProtoId::weapon);
+	if(has("spear"))
+		return tryId("spear", ProtoId::weapon);
+	if(has("club"))
+		return tryId("club", ProtoId::weapon);
+
+	// Ammo
+	if(has("7.62") || has("762"))
+		return tryId("762mm", ProtoId::ammo);
+	if(has("5.56") || has("556"))
+		return tryId("556mm", ProtoId::ammo);
+	if(has("9mm") && has("ap"))
+		return tryId("9mm_ap", ProtoId::ammo);
+	if(has("9mm") && has("jhp"))
+		return tryId("9mm_jhp", ProtoId::ammo);
+	if(has("9mm"))
+		return tryId("9mm_ball", ProtoId::ammo);
+	if(has(".45") || has("45_cal") || has("45 cal"))
+		return tryId("45_cal", ProtoId::ammo);
+	if(has(".44") || has("44_mag") || has("44 mag"))
+		return tryId("44_mag", ProtoId::ammo);
+	if(has("12ga") || has("12 ga") || has("shell"))
+		return tryId("12ga_shells", ProtoId::ammo);
+	if(has("2mm"))
+		return tryId("2mm_ec", ProtoId::ammo);
+	if(has("fusion") || has("microfusion") || has("energy cell"))
+		return tryId("fusion_cell", ProtoId::ammo);
+	if(has("rocket"))
+		return tryId("rocket_ap", ProtoId::ammo);
+	if(has("fuel"))
+		return tryId("flamer_fuel", ProtoId::ammo);
+
+	return ProtoIndex();
+}
+
 int parseFactionSpec(const string &spec, int fallback) {
 	if(spec.empty())
 		return fallback;
@@ -504,7 +778,13 @@ void TriggerVM::loadForMap(ZStr map_name) {
 				 op_lo == "combat mode" || op_lo == "skill check" || op_lo == "team alignment");
 			op.p1 = string(op_node.tryAttrib("p1", ""));
 			op.p2 = string(op_node.tryAttrib("p2", ""));
+			op.p3 = string(op_node.tryAttrib("p3", ""));
+			op.p4 = string(op_node.tryAttrib("p4", ""));
 			op.v = op_node.tryAttrib<int>("v", 0);
+			op.v2 = op_node.tryAttrib<int>("v2", 0);
+			op.cmp_op = string(op_node.tryAttrib("op", ""));
+			op.negate = (op_node.tryAttrib<int>("negate", 0) != 0);
+			op.is_or = ciEquals(string(op_node.tryAttrib("logic", "")), "or");
 			if(op.name.empty())
 				continue;
 			if(op.is_condition)
@@ -586,12 +866,19 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 				continue;
 		}
 
-		// Evaluate all conditions (AND)
+		// Evaluate conditions with AND / OR combinators
 		bool all_ok = true;
-		for(const auto &cond : rule.conditions) {
-			if(!evalCondition(cond, world, sp)) {
-				all_ok = false;
-				break;
+		if(!rule.conditions.empty()) {
+			all_ok = evalCondition(rule.conditions[0], world, sp);
+			for(size_t ci = 1; ci < rule.conditions.size(); ci++) {
+				const auto &cond = rule.conditions[ci];
+				if(cond.is_or) {
+					if(!all_ok)
+						all_ok = evalCondition(cond, world, sp);
+				} else {
+					if(all_ok)
+						all_ok = evalCondition(cond, world, sp);
+				}
 			}
 		}
 		if(!all_ok)
@@ -623,6 +910,11 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 }
 
 bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const {
+	bool res = evalConditionRaw(op, world, sp);
+	return op.negate ? !res : res;
+}
+
+bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayerMode &sp) const {
 	string lo = toLower(op.name);
 
 	if(lo == "always" || lo == "true")
@@ -640,6 +932,8 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		else
 			cur = sp.scriptVar(op.p1, 0);
 
+		if(!op.cmp_op.empty())
+			return compareValue(cur, op, op.p2);
 		string p2_lo = toLower(op.p2);
 		if(p2_lo == "t" || p2_lo == "true" || p2_lo == "yes" || p2_lo == "on")
 			return cur != 0;
@@ -647,6 +941,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 			return cur == 0;
 		if(!p2_lo.empty() && p2_lo != "=" && p2_lo != "==" && p2_lo != "!=" && p2_lo != "<>" &&
 		   p2_lo != ">" && p2_lo != ">=" && p2_lo != "<" && p2_lo != "<=" &&
+		   p2_lo != "range" && p2_lo != "between" &&
 		   p2_lo.find("equal") == string::npos && p2_lo.find("greater") == string::npos &&
 		   p2_lo.find("less") == string::npos && p2_lo.find("at least") == string::npos &&
 		   p2_lo.find("at most") == string::npos) {
@@ -657,7 +952,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 				return cur == (int)expected;
 			return found && cur != 0;
 		}
-		return compareInt(cur, op.v, op.p2);
+		return compareValue(cur, op, op.p2);
 	}
 
 	if(lo == "quantity - player") {
@@ -677,7 +972,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 					alive_pcs++;
 			}
 			int val = (metric == "deaths") ? dead_pcs : alive_pcs;
-			return compareInt(val, op.v, cmp);
+			return compareValue(val, op, cmp);
 		}
 		int alive_matched = 0;
 		int dead_matched = 0;
@@ -695,7 +990,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		if(total_matched == 0)
 			return false;
 		int val = (metric == "deaths") ? dead_matched : alive_matched;
-		return compareInt(val, op.v, cmp);
+		return compareValue(val, op, cmp);
 	}
 
 	if(lo == "quantity - player kills") {
@@ -709,7 +1004,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		}
 		int sp_kills = std::max(0, sp.initialEnemies() - sp.livingEnemies());
 		int kills = std::max(dead_hostiles, sp_kills);
-		return compareInt(kills, op.v, cmp);
+		return compareValue(kills, op, cmp);
 	}
 
 	if(lo == "quantity - team") {
@@ -734,7 +1029,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 				alive_count++;
 		}
 		int val = (metric == "deaths") ? dead_count : alive_count;
-		return compareInt(val, op.v, cmp);
+		return compareValue(val, op, cmp);
 	}
 
 	if(lo == "quantity - unit" || lo == "quantity - entity" || lo == "quantity - mission") {
@@ -757,7 +1052,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 				dead_count++;
 			} else {
 				alive_count++;
-				if(metric == "hitpoints" && compareInt(a->hitPoints(), op.v, cmp))
+				if(metric == "hitpoints" && compareValue(a->hitPoints(), op, cmp))
 					return true;
 			}
 		}
@@ -766,7 +1061,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		if(!op.p1.empty() && total_matched == 0)
 			return false;
 		int val = (metric == "deaths") ? dead_count : alive_count;
-		return compareInt(val, op.v, cmp);
+		return compareValue(val, op, cmp);
 	}
 
 	if(lo == "quantity - vehicle") {
@@ -778,7 +1073,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 					count++;
 			}
 		}
-		return compareInt(count, op.v, op.p2);
+		return compareValue(count, op, op.p2);
 	}
 
 	if(lo == "quantity - inventory" || lo == "item in inventory" || lo == "has item") {
@@ -799,6 +1094,8 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 					total += entry.count;
 			}
 		}
+		if(!op.cmp_op.empty())
+			return compareValue(total, op, op.p2.empty() ? ">=" : op.p2);
 		return compareInt(total, op.v > 0 ? op.v : 1, op.p2.empty() ? ">=" : op.p2);
 	}
 
@@ -883,7 +1180,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		auto it = m_object_states.find(op.p1);
 		if(it == m_object_states.end())
 			return false;
-		return compareInt(it->second, op.v, op.p2);
+		return compareValue(it->second, op, op.p2);
 	}
 
 	if(lo == "timer" || lo == "check timer" || lo == "timer expired") {
@@ -928,6 +1225,19 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 
 	if(lo == "door state" || lo == "is door open") {
 		bool want_open = (op.v != 0);
+		if(!op.p1.empty()) {
+			bool found_tagged = false;
+			for(int n = 0; n < world.entityCount(); n++) {
+				const Door *door = world.refEntity<Door>(n);
+				if(door && !door->tag().empty() && ciEquals(door->tag(), op.p1)) {
+					found_tagged = true;
+					if(door->isOpened() == want_open)
+						return true;
+				}
+			}
+			if(found_tagged)
+				return false;
+		}
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Door *door = world.refEntity<Door>(n);
 			if(door && door->isOpened() == want_open)
@@ -942,7 +1252,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 			if(!a || a->isDead())
 				continue;
 			if(actorMatchesTag(a, op.p1))
-				return compareInt(a->hitPoints(), op.v, op.p2.empty() ? "<=" : op.p2);
+				return compareValue(a->hitPoints(), op, op.p2.empty() ? "<=" : op.p2);
 		}
 		return false;
 	}
@@ -1057,7 +1367,9 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 			if(end && end != p1_lo.c_str() && *end == '\0')
 				target = (int)parsed;
 		}
-		return compareInt(cur_diff, target, op.p2);
+		if(!op.cmp_op.empty() && p1_lo.empty())
+			return compareValue(cur_diff, op, op.p2);
+		return compareInt(cur_diff, target, !op.cmp_op.empty() ? op.cmp_op : op.p2);
 	}
 
 	if(lo == "combat mode" || lo == "check combat mode") {
@@ -1072,7 +1384,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		if(p1_lo == "stb" || p1_lo.find("squad") != string::npos ||
 		   p1_lo.find("turn") != string::npos)
 			return cur == CombatMode::turn_based || cur == CombatMode::itb;
-		return compareInt(int(cur), op.v, op.p2);
+		return compareValue(int(cur), op, op.p2);
 	}
 
 	if(lo == "skill check" || lo == "check skill") {
@@ -1110,7 +1422,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		}
 		if(!found_pc)
 			return false;
-		return compareInt(best_skill, op.v, op.p2.empty() ? ">=" : op.p2);
+		return compareValue(best_skill, op, op.p2.empty() ? ">=" : op.p2);
 	}
 
 	if(lo == "team alignment" || lo == "check team alignment" || lo == "team alignment matrix") {
@@ -1290,9 +1602,33 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "lock/unlock door" || lo == "open/close door" || lo == "unlock door" ||
 	   lo == "lock door") {
 		bool want_open = (lo == "unlock door") || (lo != "lock door" && op.v != 0);
+		bool is_lock_op = (lo == "lock/unlock door" || lo == "unlock door" || lo == "lock door");
 		Actor *leader = nullptr;
 		if(PlayableCharacter *p = sp.pcAt(sp.activePCIndex()))
 			leader = world.refEntity<Actor>(p->entityRef());
+
+		int changed = 0;
+		if(!op.p1.empty()) {
+			bool matched_tagged = false;
+			for(int n = 0; n < world.entityCount(); n++) {
+				Door *door = world.refEntity<Door>(n);
+				if(!door || door->tag().empty())
+					continue;
+				if(ciEquals(door->tag(), op.p1)) {
+					matched_tagged = true;
+					if(is_lock_op)
+						door->setLocked(!want_open);
+					if(door->isOpened() != want_open)
+						door->interact(leader);
+					changed++;
+				}
+			}
+			if(matched_tagged) {
+				if(changed > 0)
+					sp.pushToast(want_open ? "Door unlocked!" : "Door locked!");
+				return;
+			}
+		}
 
 		bool has_anchor = false;
 		float3 anchor_pos(0.0f, 0.0f, 0.0f);
@@ -1313,15 +1649,18 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(!has_anchor)
 				return;
 		}
-		int changed = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			Door *door = world.refEntity<Door>(n);
 			if(!door)
 				continue;
 			if(has_anchor && distance(door->pos(), anchor_pos) > 40.0f)
 				continue;
+			if(is_lock_op)
+				door->setLocked(!want_open);
 			if(door->isOpened() != want_open) {
 				door->interact(leader);
+				changed++;
+			} else if(is_lock_op) {
 				changed++;
 			}
 		}
@@ -1586,13 +1925,11 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "give item from npc to human") {
 		string item_name = !op.p2.empty() ? op.p2 : op.p1;
 		if(!item_name.empty()) {
-			ProtoIndex pid = findProto(item_name.c_str(), ProtoId::weapon);
-			if(!pid.isValid())
-				pid = findProto(item_name.c_str(), ProtoId::ammo);
-			if(!pid.isValid())
-				pid = findProto(item_name.c_str(), ProtoId::armour);
-			if(!pid.isValid())
-				pid = findProto(item_name.c_str(), ProtoId::other);
+			ProtoIndex pid = resolveRetailItemProto(item_name);
+			if(!pid.isValid() && !op.p3.empty())
+				pid = resolveRetailItemProto(op.p3);
+			if(!pid.isValid() && !op.p1.empty() && item_name != op.p1)
+				pid = resolveRetailItemProto(op.p1);
 			if(pid.isValid()) {
 				if(PlayableCharacter *p = sp.pcAt(sp.activePCIndex())) {
 					if(Actor *pc = world.refEntity<Actor>(p->entityRef()))

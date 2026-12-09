@@ -31,6 +31,8 @@
 #include <cstdint>
 #include <cstring>
 #include <deque>
+#include <fwk/gfx/canvas_2d.h>
+#include <fwk/gfx/font.h>
 #include <fwk/sys/on_fail.h>
 #include <fwk/vulkan/vulkan_window.h>
 
@@ -149,6 +151,8 @@ class EditorWindow : public Window {
 			make_shared<TilesPad>(IRect(0, 22, m_left_width, height()), m_tiles_editor, &m_group);
 		m_entities_pad =
 			make_shared<EntitiesPad>(IRect(0, 22, m_left_width, height()), m_entities_editor);
+		m_entities_pad->setOnBeforeEdit([this]() { pushUndoSnapshot(captureSnapshot()); });
+		m_entities_pad->setInspectedEntity(&m_entity_map, m_inspected_entity_id);
 
 		attach(m_tiles_editor);
 		attach(m_entities_editor);
@@ -220,10 +224,19 @@ class EditorWindow : public Window {
 	void restoreSnapshot(const XmlDocument &doc) {
 		m_pending_snapshot = none;
 		m_pending_button = -1;
+		EditorMode prev_mode = m_mode;
 		auto prev_tiles_mode =
 			m_tiles_editor ? m_tiles_editor->mode() : TilesEditor::mode_selecting_normal;
 		auto prev_entities_mode =
 			m_entities_editor ? m_entities_editor->mode() : EntitiesEditor::Mode::selecting;
+		int prev_tile_filter =
+			(m_tiles_pad && m_tiles_pad->m_filter_box) ? m_tiles_pad->m_filter_box->selectedId() : 0;
+		float prev_dirty_pos =
+			(m_tiles_pad && m_tiles_pad->m_dirty_bar) ? m_tiles_pad->m_dirty_bar->pos() : 0.0f;
+		const Tile *prev_tile_sel =
+			(m_tiles_pad && m_tiles_pad->m_selector) ? m_tiles_pad->m_selector->selection() : nullptr;
+		int prev_entity_type_idx = m_entities_pad ? m_entities_pad->selectedEntityTypeIndex() : 0;
+		int prev_inspected_id = m_inspected_entity_id;
 
 		auto tile_res = m_tile_map.loadFromXML(doc);
 		if(!tile_res)
@@ -232,11 +245,43 @@ class EditorWindow : public Window {
 		if(!ent_res)
 			ent_res.error().print();
 
+		if(prev_inspected_id < 0 || prev_inspected_id >= m_entity_map.size() ||
+		   !m_entity_map[prev_inspected_id].ptr)
+			prev_inspected_id = -1;
+		m_inspected_entity_id = prev_inspected_id;
+
 		recreateEditors(false);
-		if(m_tiles_editor)
+		m_mode = prev_mode;
+		if(m_mode_box)
+			m_mode_box->selectEntry((int)m_mode);
+		updateVisibility();
+
+		if(m_tiles_editor) {
 			m_tiles_editor->setMode(prev_tiles_mode);
+			m_tiles_editor->setNewTile(prev_tile_sel);
+		}
+		if(m_tiles_pad) {
+			if(m_tiles_pad->m_filter_box)
+				m_tiles_pad->m_filter_box->selectEntry(prev_tile_filter);
+			if(m_tiles_pad->m_dirty_bar)
+				m_tiles_pad->m_dirty_bar->setPos(prev_dirty_pos);
+			if(m_tiles_pad->m_editor_mode_box)
+				m_tiles_pad->m_editor_mode_box->selectEntry((int)prev_tiles_mode);
+			m_tiles_pad->m_is_grouped_model =
+				m_tiles_editor &&
+				(m_tiles_editor->isPlacingRandom() || m_tiles_editor->isFilling());
+			m_tiles_pad->updateTileList();
+			m_tiles_pad->updateDirtyBar();
+			if(m_tiles_pad->m_selector && prev_tile_sel)
+				m_tiles_pad->m_selector->setSelection(prev_tile_sel);
+		}
 		if(m_entities_editor)
 			m_entities_editor->setMode(prev_entities_mode);
+		if(m_entities_pad) {
+			m_entities_pad->setEditorModeSelection(prev_entities_mode);
+			m_entities_pad->setSelectedEntityTypeIndex(prev_entity_type_idx);
+			m_entities_pad->setInspectedEntity(&m_entity_map, m_inspected_entity_id);
+		}
 	}
 
 	void pushUndoSnapshot(XmlDocument snap) {
@@ -270,7 +315,130 @@ class EditorWindow : public Window {
 		printf("Redo (remaining: %zu)\n", m_redo_stack.size());
 	}
 
+	int pickEntityForInspector(int2 start_screen, int2 end_screen) const {
+		if(!m_view)
+			return -1;
+		int2 view_off = m_view->pos() - int2(m_left_width, 0);
+		int2 a = start_screen + view_off;
+		int2 b = end_screen + view_off;
+		IRect sel(vmin(a, b), vmax(a, b));
+		if(sel.width() < 2 && sel.height() < 2)
+			sel = sel.enlarge(int2(2, 2));
+
+		vector<int> candidates;
+		m_entity_map.findAll(candidates, sel, game::Flags::all | game::Flags::visible);
+		for(int idx : candidates) {
+			const auto &obj = m_entity_map[idx];
+			if(!obj.ptr)
+				continue;
+			if(obj.ptr->typeId() == game::EntityId::trigger) {
+				if(areOverlapping(obj.ptr->currentScreenRect(), sel))
+					return idx;
+			} else {
+				if(sel.width() <= 6 && sel.height() <= 6) {
+					if(obj.ptr->testPixel(b))
+						return idx;
+				} else if(areOverlapping(obj.ptr->currentScreenRect(), sel)) {
+					return idx;
+				}
+			}
+		}
+		return -1;
+	}
+
+	void applyLayerVisibility(bool hide) {
+		if(hide) {
+			m_hidden_tile_flags.clear();
+			m_hidden_entity_flags.clear();
+
+			if(!m_show_floors || !m_show_walls) {
+				for(int i = 0; i < m_tile_map.size(); i++) {
+					auto &obj = static_cast<Grid &>(m_tile_map)[i];
+					if(!obj.ptr)
+						continue;
+					int obj_flags = obj.flags & Grid::object_flags;
+					bool is_floor =
+						(obj_flags & (game::Flags::floor_tile | game::Flags::stairs_tile |
+									  game::Flags::roof_tile)) != 0;
+					bool is_wall =
+						(obj_flags & (game::Flags::wall_tile | game::Flags::object_tile)) != 0;
+					if((!m_show_floors && is_floor) || (!m_show_walls && is_wall)) {
+						m_hidden_tile_flags.emplace_back(i, obj_flags);
+						obj.flags &= ~Grid::object_flags;
+					}
+				}
+				if(!m_hidden_tile_flags.empty())
+					m_tile_map.updateNodes();
+			}
+
+			if(!m_show_entities) {
+				for(int i = 0; i < m_entity_map.size(); i++) {
+					auto &obj = m_entity_map[i];
+					if(!obj.ptr)
+						continue;
+					int obj_flags = obj.flags & Grid::object_flags;
+					m_hidden_entity_flags.emplace_back(i, obj_flags);
+					obj.flags &= ~Grid::object_flags;
+				}
+				if(!m_hidden_entity_flags.empty())
+					m_entity_map.updateNodes();
+			}
+		} else {
+			if(!m_hidden_tile_flags.empty()) {
+				for(const auto &entry : m_hidden_tile_flags) {
+					if(entry.first >= 0 && entry.first < m_tile_map.size()) {
+						auto &obj = static_cast<Grid &>(m_tile_map)[entry.first];
+						obj.flags = (obj.flags & ~Grid::object_flags) | entry.second;
+					}
+				}
+				m_hidden_tile_flags.clear();
+				m_tile_map.updateNodes();
+			}
+			if(!m_hidden_entity_flags.empty()) {
+				for(const auto &entry : m_hidden_entity_flags) {
+					if(entry.first >= 0 && entry.first < m_entity_map.size()) {
+						auto &obj = m_entity_map[entry.first];
+						obj.flags = (obj.flags & ~Grid::object_flags) | entry.second;
+					}
+				}
+				m_hidden_entity_flags.clear();
+				m_entity_map.updateNodes();
+			}
+		}
+	}
+
+	void drawLayerOverlay(Canvas2D &canvas) const {
+		if(m_mode != editing_tiles && m_mode != editing_entities)
+			return;
+		auto &font = res::getFont(WindowStyle::fonts[1]);
+		string text = format("Layers: [F1] Floors: %  |  [F2] Walls: %  |  [F3] Entities: %",
+							 m_show_floors ? "ON" : "OFF", m_show_walls ? "ON" : "OFF",
+							 m_show_entities ? "ON" : "OFF");
+		IRect ext = font.evalExtents(text);
+		int pad = 6;
+		int x1 = width() - 8;
+		int x0 = max(m_left_width + 8, x1 - ext.width() - pad * 2);
+		int y0 = 8;
+		int y1 = y0 + ext.height() + pad * 2;
+		canvas.setScissorRect(none);
+		canvas.setViewPos(float2(0, 0));
+		canvas.addFilledRect(FRect((float)x0, (float)y0, (float)x1, (float)y1),
+							 Color(16, 16, 20, 190));
+		canvas.addRect(FRect((float)x0, (float)y0, (float)x1, (float)y1),
+					   Color(120, 140, 120, 220));
+		font.draw(canvas, float2((float)(x0 + pad), (float)(y0 + pad)),
+				  {ColorId::white, ColorId::black}, text);
+	}
+
 	void process(const InputState &state) override {
+		if(!m_file_dialog) {
+			if(state.isKeyDown(InputKey::f1))
+				m_show_floors = !m_show_floors;
+			if(state.isKeyDown(InputKey::f2))
+				m_show_walls = !m_show_walls;
+			if(state.isKeyDown(InputKey::f3))
+				m_show_entities = !m_show_entities;
+		}
 		if(!m_file_dialog && (m_mode == editing_tiles || m_mode == editing_entities)) {
 			bool ctrl =
 				state.isKeyPressed(InputKey::lctrl) || state.isKeyPressed(InputKey::rctrl);
@@ -283,6 +451,13 @@ class EditorWindow : public Window {
 				return;
 			}
 
+			if(m_mode == editing_entities && m_entities_pad && !ctrl) {
+				if(state.isKeyDown('['))
+					m_entities_pad->adjustInspectedFaction(-1);
+				else if(state.isKeyDown(']'))
+					m_entities_pad->adjustInspectedFaction(1);
+			}
+
 			bool over_canvas = state.mousePos().x >= m_left_width;
 			bool in_selecting_mode =
 				(m_mode == editing_tiles && m_tiles_editor && m_tiles_editor->isSelecting()) ||
@@ -292,6 +467,21 @@ class EditorWindow : public Window {
 				(m_mode == editing_tiles && m_tiles_editor && !m_tiles_editor->isSelecting()) ||
 				(m_mode == editing_entities && m_entities_editor &&
 				 m_entities_editor->mode() == EntitiesEditor::Mode::placing);
+
+			if(m_mode == editing_entities && in_selecting_mode) {
+				if(over_canvas && !ctrl && state.isMouseButtonDown(InputButton::left)) {
+					m_entity_pick_active = true;
+					m_entity_pick_start = state.mousePos();
+				} else if(m_entity_pick_active && !state.isMouseButtonPressed(InputButton::left)) {
+					m_entity_pick_active = false;
+					m_inspected_entity_id =
+						pickEntityForInspector(m_entity_pick_start, state.mousePos());
+					if(m_entities_pad)
+						m_entities_pad->setInspectedEntity(&m_entity_map, m_inspected_entity_id);
+				}
+			} else {
+				m_entity_pick_active = false;
+			}
 
 			bool immediate_edit = false;
 			if(state.isKeyDown(InputKey::del)) {
@@ -320,6 +510,9 @@ class EditorWindow : public Window {
 			}
 
 			Window::process(state);
+
+			if(state.isKeyDown(InputKey::del) && m_entities_pad)
+				m_entities_pad->setInspectedEntity(&m_entity_map, m_inspected_entity_id);
 
 			if(immediate_snap && mapStateHash() != immediate_hash)
 				pushUndoSnapshot(std::move(*immediate_snap));
@@ -399,6 +592,7 @@ class EditorWindow : public Window {
 			m_redo_stack.clear();
 			m_pending_snapshot = none;
 			m_pending_button = -1;
+			m_inspected_entity_id = -1;
 			recreateEditors();
 		}
 		printf("(%.2f sec)\n", getTime() - time);
@@ -438,7 +632,10 @@ class EditorWindow : public Window {
 		process(m_gfx_device.window_ref->inputState());
 		int2 window_size = m_gfx_device.window_ref->size();
 		Canvas2D canvas(IRect(window_size), Orient2D::y_down);
+		applyLayerVisibility(true);
 		draw(canvas);
+		applyLayerVisibility(false);
+		drawLayerOverlay(canvas);
 		m_gfx_device.drawFrame(canvas).check();
 		TextureCache::instance().nextFrame().check();
 
@@ -482,6 +679,16 @@ class EditorWindow : public Window {
 	Maybe<XmlDocument> m_pending_snapshot;
 	uint64_t m_pending_hash = 0;
 	int m_pending_button = -1;
+
+	bool m_show_floors = true;
+	bool m_show_walls = true;
+	bool m_show_entities = true;
+	vector<pair<int, int>> m_hidden_tile_flags;
+	vector<pair<int, int>> m_hidden_entity_flags;
+
+	int m_inspected_entity_id = -1;
+	bool m_entity_pick_active = false;
+	int2 m_entity_pick_start = int2(0, 0);
 };
 
 void preloadTiles() {

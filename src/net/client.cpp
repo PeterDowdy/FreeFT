@@ -4,6 +4,18 @@
 #include "net/client.h"
 
 #include <cstdio>
+#include <cstring>
+
+#ifdef _WIN32
+typedef int socklen_t;
+#include <winsock2.h>
+#else
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 #include "game/actor.h"
 #include "game/world.h"
@@ -53,6 +65,115 @@ void Client::requestLobbyData() {
 	sendLobbyPacket(request.data());
 }
 
+bool Client::ensureLanSocket() {
+	if(m_lan_fd >= 0)
+		return true;
+	int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
+	if(fd < 0)
+		return false;
+
+	int opt = 1;
+	setsockopt(fd, SOL_SOCKET, SO_BROADCAST, (const char *)&opt, sizeof(opt));
+
+#ifdef _WIN32
+	unsigned long int non_blocking = 1;
+	ioctlsocket(fd, FIONBIO, &non_blocking);
+#else
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+#endif
+	m_lan_fd = fd;
+	return true;
+}
+
+void Client::closeLanSocket() {
+	if(m_lan_fd >= 0) {
+#ifdef _WIN32
+		closesocket(m_lan_fd);
+#else
+		::close(m_lan_fd);
+#endif
+		m_lan_fd = -1;
+	}
+}
+
+void Client::sendLanProbe() {
+	if(!ensureLanSocket())
+		return;
+
+	char pkt[13];
+	memcpy(pkt, "FFTLQ", 5);
+	double now = getTime();
+	memcpy(pkt + 5, &now, sizeof(double));
+
+	sockaddr_in bcast;
+	memset(&bcast, 0, sizeof(bcast));
+	bcast.sin_family = AF_INET;
+	bcast.sin_port = htons(lan_discovery_port);
+	bcast.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+	sendto(m_lan_fd, pkt, sizeof(pkt), 0, (struct sockaddr *)&bcast, sizeof(bcast));
+
+	sockaddr_in local;
+	memset(&local, 0, sizeof(local));
+	local.sin_family = AF_INET;
+	local.sin_port = htons(lan_discovery_port);
+	local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	sendto(m_lan_fd, pkt, sizeof(pkt), 0, (struct sockaddr *)&local, sizeof(local));
+}
+
+void Client::sendDirectLanProbe(const Address &address) {
+	if(!address.isValid() || !ensureLanSocket())
+		return;
+
+	char pkt[13];
+	memcpy(pkt, "FFTLQ", 5);
+	double now = getTime();
+	memcpy(pkt + 5, &now, sizeof(double));
+
+	sockaddr_in dst;
+	memset(&dst, 0, sizeof(dst));
+	dst.sin_family = AF_INET;
+	dst.sin_port = htons(lan_discovery_port);
+	dst.sin_addr.s_addr = htonl(address.ip);
+	sendto(m_lan_fd, pkt, sizeof(pkt), 0, (struct sockaddr *)&dst, sizeof(dst));
+}
+
+bool Client::pollLanResponses(vector<pair<ServerStatusChunk, int>> &out) {
+	if(m_lan_fd < 0)
+		return false;
+
+	bool any = false;
+	char buf[limits::recv_packet_size];
+	for(int iter = 0; iter < 32; iter++) {
+		sockaddr_in src;
+		socklen_t src_len = sizeof(src);
+		int len = (int)recvfrom(m_lan_fd, buf, sizeof(buf), 0, (struct sockaddr *)&src, &src_len);
+		if(len < 15)
+			break;
+		if(memcmp(buf, "FFTLR", 5) != 0)
+			continue;
+
+		PodVector<char> raw;
+		raw.resize(len - 5);
+		memcpy(raw.data(), buf + 5, (size_t)(len - 5));
+		MemoryStream sr(std::move(raw), true);
+
+		double sent_ts = 0.0;
+		u16 game_port = 0;
+		sr.unpack(sent_ts, game_port);
+
+		ServerStatusChunk chunk;
+		chunk.load(sr);
+		u32 sender_ip = ntohl(src.sin_addr.s_addr);
+		u16 port = game_port ? game_port : (chunk.address.port ? chunk.address.port : 27150);
+		chunk.address = Address(sender_ip, port);
+
+		int rtt_ms = clamp((int)((getTime() - sent_ts) * 1000.0), 1, 9999);
+		out.emplace_back(std::move(chunk), rtt_ms);
+		any = true;
+	}
+	return any;
+}
+
 void Client::connect(Address address, const string &nick_name, const string &password) {
 	if(m_mode != Mode::disconnected)
 		disconnect();
@@ -89,10 +210,15 @@ void Client::disconnect() {
 		m_server_id = -1;
 		m_client_id = -1;
 		m_mode = Mode::disconnected;
+		m_ping_ms = 0;
+		m_last_ping_sent = 0.0;
 	}
 }
 
-Client::~Client() { disconnect(); }
+Client::~Client() {
+	disconnect();
+	closeLanSocket();
+}
 
 void Client::setWorld(game::PWorld world) {
 	if(m_mode != Mode::waiting_for_world_update) {
@@ -124,6 +250,8 @@ void Client::beginFrame() {
 		m_server_id = -1;
 		m_client_id = -1;
 		m_mode = Mode::disconnected;
+		m_ping_ms = 0;
+		m_last_ping_sent = 0.0;
 	};
 
 	if(m_mode == Mode::connecting) {
@@ -166,12 +294,35 @@ void Client::beginFrame() {
 	}
 
 	if(m_mode == Mode::playing) {
+		double now = getTime();
+		if(now - m_last_ping_sent >= 1.0) {
+			auto ping_data = memorySaver();
+			u8 is_pong = 0;
+			ping_data.pack(is_pong, now);
+			host->enqueChunk(ping_data.data(), ChunkType::ping, 0);
+			m_last_ping_sent = now;
+		}
 		while(const Chunk *chunk_ptr = host->getIChunk()) {
 			InChunk chunk(*chunk_ptr);
 
 			if(chunk.type() == ChunkType::entity_delete || chunk.type() == ChunkType::entity_full)
 				entityUpdate(chunk);
-			else if(chunk.type() == ChunkType::level_info) {
+			else if(chunk.type() == ChunkType::ping) {
+				if(!chunk.atEnd()) {
+					u8 is_pong = 0;
+					double sent_time = 0.0;
+					chunk.unpack(is_pong, sent_time);
+					if(is_pong == 1) {
+						int rtt = clamp((int)((getTime() - sent_time) * 1000.0), 0, 9999);
+						m_ping_ms = m_ping_ms == 0 ? rtt : (m_ping_ms * 3 + rtt) / 4;
+					} else if(is_pong == 0) {
+						auto pong_data = memorySaver();
+						u8 pong = 1;
+						pong_data.pack(pong, sent_time);
+						host->enqueChunk(pong_data.data(), ChunkType::ping, 0);
+					}
+				}
+			} else if(chunk.type() == ChunkType::level_info) {
 				LevelInfoChunk new_info;
 				new_info.load(chunk);
 				if(new_info.map_name != m_level_info.map_name)

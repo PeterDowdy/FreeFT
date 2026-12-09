@@ -36,7 +36,8 @@ ContainerProto::ContainerProto(const TupleParser &parser) : ProtoImpl(parser) {
 }
 
 Container::Container(MemoryStream &sr) : EntityImpl(sr) {
-	sr.unpack(m_state, m_target_state);
+	sr.unpack(m_state, m_target_state, m_locked, m_lock_difficulty);
+	sr >> m_tag;
 	m_update_anim = false;
 	m_inventory.load(sr);
 }
@@ -44,18 +45,28 @@ Container::Container(MemoryStream &sr) : EntityImpl(sr) {
 Container::Container(CXmlNode node) : EntityImpl(node) {
 	if(auto inv = node.child("inventory"))
 		m_inventory = Inventory(inv);
+	m_tag = string(node.tryAttrib("tag", ""));
+	m_locked = (node.tryAttrib<int>("locked", 0) != 0);
+	m_lock_difficulty = node.tryAttrib<int>("lock_diff", 0);
 	initialize();
 }
 Container::Container(const ContainerProto &proto) : EntityImpl(proto) { initialize(); }
 
 void Container::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
-	sr.pack(m_state, m_target_state);
+	sr.pack(m_state, m_target_state, m_locked, m_lock_difficulty);
+	sr << m_tag;
 	m_inventory.save(sr);
 }
 
 XmlNode Container::save(XmlNode parent) const {
 	auto node = EntityImpl::save(parent);
+	if(!m_tag.empty())
+		node.addAttrib("tag", node.own(m_tag));
+	if(m_locked)
+		node.addAttrib("locked", 1);
+	if(m_lock_difficulty != 0)
+		node.addAttrib("lock_diff", m_lock_difficulty);
 	if(!m_inventory.empty())
 		m_inventory.save(node.addChild("inventory"));
 	return node;

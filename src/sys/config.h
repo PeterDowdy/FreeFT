@@ -18,6 +18,8 @@ struct Config {
 	bool profiler_on = false;
 	float sfx_volume = 0.8f;
 	float music_volume = 0.55f;
+	float voice_volume = 1.0f;
+	float ambient_volume = 0.8f;
 	int difficulty = 1; // 0=Easy, 1=Normal, 2=Hard
 	bool tough_guy = false;
 	string m_section_name = "default";

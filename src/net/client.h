@@ -24,6 +24,7 @@ class Client : public net::LocalHost, public game::Replicator {
 	};
 
 	static constexpr int timeout = 5;
+	static constexpr u16 lan_discovery_port = 27151;
 
 	Client(int port = 0);
 	~Client();
@@ -31,10 +32,15 @@ class Client : public net::LocalHost, public game::Replicator {
 	bool getLobbyData(vector<ServerStatusChunk> &out);
 	void requestLobbyData();
 
+	void sendLanProbe();
+	void sendDirectLanProbe(const Address &address);
+	bool pollLanResponses(vector<pair<ServerStatusChunk, int>> &out);
+
 	void connect(Address address, const string &nick_name, const string &password);
 	void disconnect();
 
 	Mode mode() const { return m_mode; }
+	int pingMs() const { return m_ping_ms; }
 
 	void beginFrame();
 	void finishFrame();
@@ -55,6 +61,9 @@ class Client : public net::LocalHost, public game::Replicator {
 	void sendMessage(CSpan<char>, int target_id) override;
 
   private:
+	bool ensureLanSocket();
+	void closeLanSocket();
+
 	LevelInfoChunk m_level_info;
 	game::PWorld m_world;
 
@@ -63,6 +72,9 @@ class Client : public net::LocalHost, public game::Replicator {
 	int m_server_id, m_client_id;
 	RefuseReason m_refuse_reason;
 	Mode m_mode;
+	int m_ping_ms = 0;
+	double m_last_ping_sent = 0.0;
+	int m_lan_fd = -1;
 };
 
 }

@@ -34,6 +34,7 @@ class MultiPlayerMenu : public HudLayer {
 
 	void updateLobbyData();
 	void updateGrid();
+	void triggerLanScan();
 
 	PHudGrid m_grid;
 	vector<PHudButton> m_buttons;

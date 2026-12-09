@@ -195,14 +195,77 @@ EntitiesPad::EntitiesPad(const IRect &rect, PEntitiesEditor editor)
 	}
 	m_entity_type->selectEntry(0);
 
+	int iy = WindowStyle::line_height * 8;
+	int lh = WindowStyle::line_height;
+	m_inspector_title = make_shared<TextBox>(IRect(0, iy, width, iy + lh), "Inspector: (none)",
+											 false, (Color)WindowStyle::gui_dark);
+	iy += lh + 2;
+	int btn_w = 28;
+	m_inspector_faction_label = make_shared<TextBox>(
+		IRect(0, iy, max(btn_w * 2, width - btn_w * 2 - 4), iy + lh), "Faction: -", false);
+	m_faction_dec_btn =
+		make_shared<Button>(IRect(width - btn_w * 2 - 2, iy, width - btn_w - 2, iy + lh), "-", 1);
+	m_faction_inc_btn = make_shared<Button>(IRect(width - btn_w, iy, width, iy + lh), "+", 2);
+	iy += lh + 2;
+	m_inspector_trigger_class =
+		make_shared<ComboBox>(IRect(0, iy, width, iy + lh), 200, "Trig class: ");
+	for(auto tcid : all<TriggerClassId>)
+		m_inspector_trigger_class->addEntry(toString(tcid));
+	m_inspector_trigger_class->selectEntry(0);
+
+	attach(m_inspector_title);
+	attach(m_inspector_faction_label);
+	attach(m_faction_dec_btn);
+	attach(m_faction_inc_btn);
+	attach(m_inspector_trigger_class);
+
 	updateEntity();
 	updateVisibility();
+	refreshInspector();
 }
 
 bool EntitiesPad::onEvent(const Event &ev) {
 	if(ev.type == Event::button_clicked && m_editor.get() == ev.source) {
 		if(m_editor_mode_box->selectedId() != (int)m_editor->mode())
 			m_editor_mode_box->selectEntry((int)m_editor->mode());
+	} else if(ev.type == Event::button_clicked && m_faction_dec_btn.get() == ev.source) {
+		adjustInspectedFaction(-1);
+	} else if(ev.type == Event::button_clicked && m_faction_inc_btn.get() == ev.source) {
+		adjustInspectedFaction(1);
+	} else if(ev.type == Event::element_selected && m_inspector_trigger_class.get() == ev.source) {
+		if(m_inspected_map && m_inspected_entity_id >= 0 &&
+		   m_inspected_entity_id < m_inspected_map->size()) {
+			Entity *ent = (*m_inspected_map)[m_inspected_entity_id].ptr;
+			if(auto *trig = dynamic_cast<Trigger *>(ent)) {
+				TriggerClassId new_class = (TriggerClassId)ev.value;
+				if(validEnum(new_class) && new_class != trig->classId()) {
+					if(m_on_before_edit)
+						m_on_before_edit();
+					FBox box = trig->boundingBox();
+					int faction = trig->factionId();
+					float spawn_delay = trig->spawnDelay();
+					int spawn_limit = trig->spawnLimit();
+					string target_map = trig->targetMap();
+					string tag = trig->tag();
+					bool active = trig->isActive();
+					int dmg = trig->damage();
+
+					Dynamic<Trigger> replacement;
+					replacement.emplace<Trigger>(new_class, box);
+					replacement->setFactionId(faction);
+					replacement->setSpawnDelay(spawn_delay);
+					replacement->setSpawnLimit(spawn_limit);
+					replacement->setTargetMap(std::move(target_map));
+					replacement->setTag(std::move(tag));
+					replacement->setActive(active);
+					replacement->setDamage(dmg);
+
+					m_inspected_map->remove(m_inspected_entity_id);
+					m_inspected_map->add(std::move(replacement), m_inspected_entity_id);
+					refreshInspector();
+				}
+			}
+		}
 	} else if(ev.type == Event::element_selected && m_editor_mode_box.get() == ev.source)
 		m_editor->setMode((EntitiesEditor::Mode)ev.value);
 	else if(ev.type == Event::element_selected && m_entity_type.get() == ev.source) {
@@ -214,6 +277,115 @@ bool EntitiesPad::onEvent(const Event &ev) {
 		return false;
 
 	return true;
+}
+
+int EntitiesPad::selectedEntityTypeIndex() const { return m_entity_type->selectedId(); }
+
+void EntitiesPad::setSelectedEntityTypeIndex(int idx) {
+	if(idx >= 0 && idx < (int)m_pads.size()) {
+		m_entity_type->selectEntry(idx);
+		updateVisibility();
+		updateEntity();
+	}
+}
+
+void EntitiesPad::setEditorModeSelection(EntitiesEditorMode mode) {
+	m_editor_mode_box->selectEntry((int)mode);
+}
+
+void EntitiesPad::setInspectedEntity(game::EntityMap *entity_map, int entity_id) {
+	m_inspected_map = entity_map;
+	m_inspected_entity_id = entity_id;
+	refreshInspector();
+}
+
+bool EntitiesPad::adjustInspectedFaction(int delta) {
+	if(!m_inspected_map || m_inspected_entity_id < 0 ||
+	   m_inspected_entity_id >= m_inspected_map->size())
+		return false;
+	Entity *ent = (*m_inspected_map)[m_inspected_entity_id].ptr;
+	if(!ent)
+		return false;
+
+	if(auto *trig = dynamic_cast<Trigger *>(ent)) {
+		int next = max(0, trig->factionId() + delta);
+		if(next == trig->factionId())
+			return false;
+		if(m_on_before_edit)
+			m_on_before_edit();
+		trig->setFactionId(next);
+		refreshInspector();
+		return true;
+	}
+	if(auto *actor = dynamic_cast<Actor *>(ent)) {
+		int next = max(0, actor->factionId() + delta);
+		if(next == actor->factionId())
+			return false;
+		if(m_on_before_edit)
+			m_on_before_edit();
+		actor->setFactionId(next);
+		refreshInspector();
+		return true;
+	}
+	if(auto *turret = dynamic_cast<Turret *>(ent)) {
+		int next = max(0, turret->factionId() + delta);
+		if(next == turret->factionId())
+			return false;
+		if(m_on_before_edit)
+			m_on_before_edit();
+		turret->setFactionId(next);
+		refreshInspector();
+		return true;
+	}
+	return false;
+}
+
+void EntitiesPad::refreshInspector() {
+	Entity *ent = nullptr;
+	if(m_inspected_map && m_inspected_entity_id >= 0 &&
+	   m_inspected_entity_id < m_inspected_map->size())
+		ent = (*m_inspected_map)[m_inspected_entity_id].ptr;
+
+	if(!ent) {
+		m_inspected_entity_id = -1;
+		m_inspector_title->setText("Inspector: (none)");
+		m_inspector_faction_label->setText("Faction: - ([ / ])");
+		m_faction_dec_btn->enable(false);
+		m_faction_inc_btn->enable(false);
+		m_inspector_trigger_class->setVisible(false);
+		return;
+	}
+
+	m_inspector_title->setText(
+		format("Inspector: % #%", toString(ent->typeId()), m_inspected_entity_id).c_str());
+
+	bool has_faction = false;
+	int faction = 0;
+	if(auto *trig = dynamic_cast<Trigger *>(ent)) {
+		has_faction = true;
+		faction = trig->factionId();
+		m_inspector_trigger_class->setVisible(true);
+		m_inspector_trigger_class->selectEntry((int)trig->classId());
+	} else {
+		m_inspector_trigger_class->setVisible(false);
+		if(auto *actor = dynamic_cast<Actor *>(ent)) {
+			has_faction = true;
+			faction = actor->factionId();
+		} else if(auto *turret = dynamic_cast<Turret *>(ent)) {
+			has_faction = true;
+			faction = turret->factionId();
+		}
+	}
+
+	if(has_faction) {
+		m_inspector_faction_label->setText(format("Faction: % ([ / ])", faction).c_str());
+		m_faction_dec_btn->enable(faction > 0);
+		m_faction_inc_btn->enable(true);
+	} else {
+		m_inspector_faction_label->setText("Faction: N/A");
+		m_faction_dec_btn->enable(false);
+		m_faction_inc_btn->enable(false);
+	}
 }
 
 EntityId EntitiesPad::selectedTypeId() const {

@@ -70,23 +70,48 @@ static Transition s_transitions[] = {
 };
 
 Door::Door(MemoryStream &sr) : EntityImpl(sr) {
-	sr.unpack(m_close_time, m_update_anim, m_state, m_hit_points, m_max_hit_points);
+	sr.unpack(m_close_time, m_update_anim, m_state, m_hit_points, m_max_hit_points, m_locked,
+			  m_lock_difficulty);
+	sr >> m_tag >> m_key_tag;
 	m_bbox = computeBBox(m_state);
 	initializeOpenDir();
 }
 
-Door::Door(CXmlNode node) : EntityImpl(node) { initialize(); }
+Door::Door(CXmlNode node) : EntityImpl(node) {
+	initialize();
+	m_tag = string(node.tryAttrib("tag", ""));
+	m_locked = (node.tryAttrib<int>("locked", 0) != 0);
+	m_key_tag = string(node.tryAttrib("key_tag", ""));
+	m_lock_difficulty = node.tryAttrib<int>("lock_diff", 0);
+	int hp = node.tryAttrib<int>("hp", 0);
+	if(hp > 0) {
+		m_hit_points = hp;
+		m_max_hit_points = hp;
+	}
+}
 
 Door::Door(const DoorProto &proto) : EntityImpl(proto) { initialize(); }
 
 XmlNode Door::save(XmlNode parent) const {
 	auto node = EntityImpl::save(parent);
+	if(!m_tag.empty())
+		node.addAttrib("tag", node.own(m_tag));
+	if(m_locked)
+		node.addAttrib("locked", 1);
+	if(!m_key_tag.empty())
+		node.addAttrib("key_tag", node.own(m_key_tag));
+	if(m_lock_difficulty != 0)
+		node.addAttrib("lock_diff", m_lock_difficulty);
+	if(m_max_hit_points != 100 || m_hit_points != 100)
+		node.addAttrib("hp", m_hit_points);
 	return node;
 }
 
 void Door::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
-	sr.pack(m_close_time, m_update_anim, m_state, m_hit_points, m_max_hit_points);
+	sr.pack(m_close_time, m_update_anim, m_state, m_hit_points, m_max_hit_points, m_locked,
+			m_lock_difficulty);
+	sr << m_tag << m_key_tag;
 }
 
 void Door::initialize() {
@@ -134,7 +159,35 @@ void Door::interact(const Entity *interactor) {
 	if(isOpened())
 		target = DoorState::closed;
 	else {
-		if(!m_key.isDummy()) {
+		if(m_locked && m_hit_points > 0) {
+			bool has_key = false;
+			const Actor *actor = dynamic_cast<const Actor *>(interactor);
+			if(actor) {
+				if(!m_key.isDummy() && actor->inventory().find(m_key) != -1) {
+					has_key = true;
+				} else if(!m_key_tag.empty()) {
+					const auto &inv = actor->inventory();
+					string key_lo = toLower(m_key_tag);
+					for(int idx = 0; idx < inv.size(); idx++) {
+						const auto &entry = inv[idx];
+						if(entry.count <= 0)
+							continue;
+						string iname = toLower(entry.item.name());
+						string iid = toLower(entry.item.id());
+						if(iname == key_lo || iid == key_lo ||
+						   iname.find(key_lo) != string::npos || iid.find(key_lo) != string::npos) {
+							has_key = true;
+							break;
+						}
+					}
+				}
+			}
+			if(!has_key) {
+				printf("Door is locked!\n");
+				return;
+			}
+			m_locked = false;
+		} else if(!m_key.isDummy() && m_hit_points > 0) {
 			const Actor *actor = dynamic_cast<const Actor *>(interactor);
 			if(!actor || actor->inventory().find(m_key) == -1) {
 				printf("Key required!\n");
@@ -263,6 +316,7 @@ void Door::onImpact(DamageType damage_type, float damage, const float3 &force, E
 		m_hit_points -= max(1, int(eff_damage));
 		if(m_hit_points <= 0) {
 			m_hit_points = 0;
+			m_locked = false;
 			if(!isOpened()) {
 				m_key = Item();
 				interact(refEntity(source));

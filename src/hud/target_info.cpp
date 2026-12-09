@@ -4,8 +4,10 @@
 #include "hud/target_info.h"
 
 #include "game/actor.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 #include "hud/char_icon.h"
+#include <cmath>
 #include <fwk/gfx/font.h>
 
 namespace hud {
@@ -61,12 +63,26 @@ void HudTargetInfo::onDraw(Canvas2D &out) const {
 	m_font->draw(out, font_rect, {text_color, shadow_color, HAlign::left, VAlign::center}, m_name);
 
 	font_rect += offset;
-	m_font->draw(out, font_rect, {health_color, shadow_color, HAlign::left, VAlign::center},
-				 health_desc);
+	bool is_sp = game::SinglePlayerMode::activeInstance() != nullptr;
+	if(is_sp) {
+		int hp_pct = (int)std::lround(clamp(m_health, 0.0f, 1.0f) * 100.0f);
+		m_font->draw(out, font_rect, {health_color, shadow_color, HAlign::left, VAlign::center},
+					 stdFormat("%s (%d%% HP)", health_desc, hp_pct));
 
-	font_rect += offset;
-	m_font->draw(out, font_rect, {text_color, shadow_color, HAlign::left, VAlign::center},
-				 format("k/d: %/%", m_kills, m_deaths));
+		font_rect += offset;
+		bool friendly = (m_deaths == 0);
+		Color faction_color =
+			(Color)mulAlpha(friendly ? Color(100, 240, 130) : Color(255, 110, 95), alpha());
+		m_font->draw(out, font_rect, {faction_color, shadow_color, HAlign::left, VAlign::center},
+					 stdFormat("AC: %d | %s", m_kills, friendly ? "Friendly" : "Hostile"));
+	} else {
+		m_font->draw(out, font_rect, {health_color, shadow_color, HAlign::left, VAlign::center},
+					 health_desc);
+
+		font_rect += offset;
+		m_font->draw(out, font_rect, {text_color, shadow_color, HAlign::left, VAlign::center},
+					 format("k/d: %/%", m_kills, m_deaths));
+	}
 
 	font_rect += offset;
 	m_font->draw(out, font_rect, {text_color, shadow_color, HAlign::left, VAlign::center},

@@ -285,11 +285,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			float3 pos;
 			float angle;
 			const char *proto_id;
+			string tag;
+			bool locked = false;
+			string key_tag;
+			int lock_diff = 0;
+			int hp = 0;
 		};
 		struct ContainerSpec {
 			float3 pos;
 			float angle;
 			const char *proto_id;
+			string tag;
+			bool locked = false;
+			int lock_diff = 0;
+			vector<ItemSpec> items;
 		};
 		struct TurretSpec {
 			float3 pos;
@@ -414,6 +423,246 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			return {{"weapon", "beretta", 1}, {"ammo", "9mm_ball", 60}};
 		};
 
+		auto mapRetailItemToSpec = [](const string &raw, ItemSpec &out_item) -> bool {
+			string norm = toLower(raw);
+			std::replace(norm.begin(), norm.end(), '\\', '/');
+			if(auto slash = norm.rfind('/'); slash != string::npos)
+				norm = norm.substr(slash + 1);
+			if(norm.size() > 4 && norm.compare(norm.size() - 4, 4, ".ent") == 0)
+				norm.resize(norm.size() - 4);
+			if(norm.empty())
+				return false;
+
+			auto has = [&](const char *sub) { return norm.find(sub) != string::npos; };
+			auto set = [&](const char *ptype, const char *pid, int cnt) {
+				out_item = ItemSpec{ptype, pid, cnt};
+				return true;
+			};
+
+			// Meds, chems, grenades, tools, keys
+			if(has("super") && has("stim"))
+				return set("other", "super_stimpak", 1);
+			if(has("stimpak") || has("stimpack") || has("stim"))
+				return set("other", "stimpak", 2);
+			if(has("rad-x") || has("rad_x") || has("radx"))
+				return set("other", "rad_x", 1);
+			if(has("radaway") || has("rad-away") || has("rad_away"))
+				return set("other", "rad_away", 1);
+			if(has("antidote"))
+				return set("other", "antidote", 1);
+			if(has("trauma"))
+				return set("other", "trauma_kit", 1);
+			if(has("doctor") || has("docbag"))
+				return set("other", "doctors_bag", 1);
+			if(has("first") && has("book"))
+				return set("other", "first_aid_book", 1);
+			if(has("first") && has("aid"))
+				return set("other", "first_aid_kit", 1);
+			if(has("buffout"))
+				return set("other", "buffout", 1);
+			if(has("mentats"))
+				return set("other", "mentats", 1);
+			if(has("psycho"))
+				return set("other", "psycho", 1);
+			if(has("jet"))
+				return set("other", "jet", 1);
+			if(has("voodoo"))
+				return set("other", "voodoo", 1);
+			if(has("nuka"))
+				return set("other", "nuka_cola", 1);
+			if(has("booze") || has("beer") || has("rotgut"))
+				return set("other", "booze", 1);
+			if(has("plasma") && has("grenade"))
+				return set("other", "plasma_grenade", 2);
+			if(has("pulse") && has("grenade"))
+				return set("other", "pulse_grenade", 2);
+			if(has("flash") && (has("grenade") || has("bang")))
+				return set("other", "flash_grenade", 2);
+			if(has("smoke") && has("grenade"))
+				return set("other", "smoke_grenade", 2);
+			if(has("frag") && has("grenade"))
+				return set("other", "frag_grenade", 2);
+			if(has("grenade"))
+				return set("other", "frag_grenade", 2);
+			if(has("molotov"))
+				return set("other", "molotov", 2);
+			if(has("mine"))
+				return set("other", "mine_frag", 1);
+			if((has("electronic") || has("elec")) && has("lockpick"))
+				return set("other", "electronic_lockpick", 1);
+			if(has("lockpick"))
+				return set("other", "lockpick", 1);
+			if(has("repair") || has("wrench"))
+				return set("other", "repair_kit", 1);
+			if(has("stealth"))
+				return set("other", "stealth_boy", 1);
+			if(has("geiger"))
+				return set("other", "geiger_counter", 1);
+			if(has("holodisk") || has("holotape"))
+				return set("other", "quest_holodisk", 1);
+			if(has("access") || has("keycard") || has("passkey"))
+				return set("other", "access_card", 1);
+			if(has("prison") && has("key"))
+				return set("other", "prison_key", 1);
+			if(has("bunker") && has("key"))
+				return set("other", "bunker_key", 1);
+			if(has("vault") && has("key"))
+				return set("other", "vault_key", 1);
+			if(has("fusion") && has("battery"))
+				return set("other", "fusion_battery", 1);
+			if(has("guns") && has("bullets"))
+				return set("other", "guns_and_bullets", 1);
+			if(has("scout") && has("handbook"))
+				return set("other", "scout_handbook", 1);
+			if(has("science") && has("book"))
+				return set("other", "big_book_of_science", 1);
+			if(has("dean") || has("electronics"))
+				return set("other", "deans_electronics", 1);
+
+			// Armour
+			if(has("armour") || has("armor")) {
+				if(has("power"))
+					return set("armour",
+							   (has("mk2") || has("advanced")) ? "power_armour_mk2" : "power_armour",
+							   1);
+				if(has("tesla"))
+					return set("armour", "tesla_armour", 1);
+				if(has("combat"))
+					return set("armour", "combat_armour", 1);
+				if(has("environmental") || has("env"))
+					return set("armour",
+							   has("mk2") ? "environmental_armour_mk2" : "environmental_armour", 1);
+				if(has("metal"))
+					return set("armour", has("mk2") ? "metal_armour_mk2" : "metal_armour", 1);
+				if(has("leather"))
+					return set("armour", has("mk2") ? "leather_armour_mk2" : "leather_armour", 1);
+				if(has("reaver"))
+					return set("armour", has("mk2") ? "reaver_armour_mk2" : "reaver_armour", 1);
+				if(has("raider"))
+					return set("armour", has("mk2") ? "raider_armour_mk2" : "raider_armour", 1);
+			}
+
+			// Weapons
+			if(has("gauss") && has("minigun"))
+				return set("weapon", "gauss_minigun", 1);
+			if(has("gauss") && has("pistol"))
+				return set("weapon", "gauss_pistol", 1);
+			if(has("gauss"))
+				return set("weapon", "gauss_rifle", 1);
+			if(has("pulse") && has("pistol"))
+				return set("weapon", "pulse_pistol", 1);
+			if(has("pulse"))
+				return set("weapon", "pulse_rifle", 1);
+			if(has("plasma") && has("pistol"))
+				return set("weapon", "plasma_pistol", 1);
+			if(has("plasma"))
+				return set("weapon", "plasma_rifle", 1);
+			if(has("gatling"))
+				return set("weapon", "gatling_laser", 1);
+			if(has("heavy") && has("laser"))
+				return set("weapon", "heavy_laser_rifle", 1);
+			if(has("laser") && has("pistol"))
+				return set("weapon", "laser_pistol", 1);
+			if(has("laser"))
+				return set("weapon", "laser_rifle", 1);
+			if(has("rocket") && !has("ammo"))
+				return set("weapon", "rocket_launcher", 1);
+			if(has("flamer") && !has("fuel"))
+				return set("weapon", "flamer", 1);
+			if(has("vindicator"))
+				return set("weapon", "vindicator", 1);
+			if(has("bozar"))
+				return set("weapon", "bozar", 1);
+			if(has("minigun"))
+				return set("weapon", "minigun", 1);
+			if(has("browning") || has("m2"))
+				return set("weapon", "browning_m2", 1);
+			if(has("m249") || has("saw"))
+				return set("weapon", "m249_saw", 1);
+			if(has("m60"))
+				return set("weapon", "m60", 1);
+			if(has("pancor") || has("jackhammer"))
+				return set("weapon", "pancor_jackhammer", 1);
+			if(has("sawed") || has("sawn"))
+				return set("weapon", "sawed_off", 1);
+			if(has("shotgun"))
+				return set("weapon", "shotgun", 1);
+			if(has("sniper"))
+				return set("weapon", "sniper_rifle", 1);
+			if(has("hunting"))
+				return set("weapon", "hunting_rifle", 1);
+			if(has("enfield"))
+				return set("weapon", "enfield_xl70e", 1);
+			if(has("m14"))
+				return set("weapon", "m14_rifle", 1);
+			if(has("m16"))
+				return set("weapon", "m16", 1);
+			if(has("fn_fal") || has("fn fal") || has("fal"))
+				return set("weapon", "fn_fal", 1);
+			if(has("ak47") || has("ak-47") || has("ak_47"))
+				return set("weapon", "ak47", 1);
+			if(has("mp5"))
+				return set("weapon", "mp5", 1);
+			if(has("p90"))
+				return set("weapon", "fn_p90", 1);
+			if(has("tommy") || has("thompson"))
+				return set("weapon", "tommy_gun", 1);
+			if(has("grease"))
+				return set("weapon", "grease_gun", 1);
+			if(has("uzi"))
+				return set("weapon", "uzi", 1);
+			if(has("deagle") || has("desert"))
+				return set("weapon", "deagle", 1);
+			if(has("colt"))
+				return set("weapon", "colt_45", 1);
+			if(has("sig"))
+				return set("weapon", "sig_sauer", 1);
+			if(has("beretta"))
+				return set("weapon", "beretta", 1);
+			if(has("sledge"))
+				return set("weapon", "super_sledge", 1);
+			if(has("power") && has("fist"))
+				return set("weapon", "power_fist", 1);
+			if(has("ripper"))
+				return set("weapon", "ripper", 1);
+			if(has("combat") && has("knife"))
+				return set("weapon", "combat_knife", 1);
+			if(has("knife"))
+				return set("weapon", "knife", 1);
+			if(has("spear"))
+				return set("weapon", "spear", 1);
+			if(has("club"))
+				return set("weapon", "club", 1);
+
+			// Ammo
+			if(has("7.62") || has("762"))
+				return set("ammo", "762mm", 40);
+			if(has("5.56") || has("556"))
+				return set("ammo", "556mm", 40);
+			if(has("9mm") && has("ap"))
+				return set("ammo", "9mm_ap", 40);
+			if(has("9mm") && has("jhp"))
+				return set("ammo", "9mm_jhp", 40);
+			if(has("9mm"))
+				return set("ammo", "9mm_ball", 40);
+			if(has(".45") || has("45_cal") || has("45 cal"))
+				return set("ammo", "45_cal", 30);
+			if(has(".44") || has("44_mag") || has("44 mag"))
+				return set("ammo", "44_mag", 30);
+			if(has("12ga") || has("12 ga") || has("shell"))
+				return set("ammo", "12ga_shells", 24);
+			if(has("2mm"))
+				return set("ammo", "2mm_ec", 30);
+			if(has("fusion") || has("microfusion") || has("energy cell"))
+				return set("ammo", "fusion_cell", 40);
+			if(has("rocket"))
+				return set("ammo", "rocket_ap", 4);
+			if(has("fuel"))
+				return set("ammo", "flamer_fuel", 20);
+
+			return false;
+		};
+
 		auto computeExitTargetMap = [](const string &mname) -> string {
 			if(mname == "tut1")
 				return "tut2a.xml";
@@ -477,9 +726,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				bool parsed_ok = true;
 				bool has_frame = false;
 				float tx = 0.0f, ty = 0.0f, tz = 0.0f;
-				string ent_path, sprite, tag_name, display_name, race_type;
+				string ent_path, sprite, tag_name, display_name, race_type, key_tag;
 				i32 player_index = 0;
 				i32 anim_rot = 0;
+				bool is_locked = false;
+				int lock_diff = 0;
+				int entity_hp = 0;
+				int trap_damage = 0;
+				int trap_diff = 0;
+				vector<string> item_hints;
 
 				for(int f = 0; f < nfields; f++) {
 					if(cur + 4 > entity_end) {
@@ -493,6 +748,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						break;
 					}
 					string fname(bytes.data() + cur, name_len);
+					while(!fname.empty() && fname.back() == '\0')
+						fname.pop_back();
 					cur += name_len;
 					i32 vtype = readI32(cur);
 					cur += 4;
@@ -503,12 +760,14 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						break;
 					}
 
+					string lo_fname = toLower(fname);
 					if(fname == "frame" && vsize == 48) {
 						has_frame = true;
 						tx = readF32(cur + 9 * 4);
 						ty = readF32(cur + 10 * 4);
 						tz = readF32(cur + 11 * 4);
-					} else if((vtype == 4 || vtype == 8 || vtype == 9) && vsize >= 4) {
+					} else if((vtype == 4 || vtype == 8 || vtype == 9 || vtype == 19) &&
+							  vsize >= 4) {
 						i32 slen = readI32(cur);
 						if(slen >= 0 && 4 + slen <= vsize) {
 							string sval(bytes.data() + cur + 4, slen);
@@ -524,12 +783,74 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 								display_name = std::move(sval);
 							else if(fname == "Race Type")
 								race_type = std::move(sval);
+							else if(lo_fname == "key tag" || lo_fname == "keyname" ||
+									lo_fname == "key name")
+								key_tag = std::move(sval);
+							else if(!sval.empty()) {
+								string lo_sval = toLower(sval);
+								if(lo_fname.find("item") != string::npos ||
+								   lo_fname.find("invent") != string::npos ||
+								   lo_fname.find("content") != string::npos ||
+								   lo_fname.find("loot") != string::npos ||
+								   lo_sval.find("items/") != string::npos ||
+								   lo_sval.find("items\\") != string::npos ||
+								   lo_sval.find(".ent") != string::npos)
+									item_hints.push_back(std::move(sval));
+							}
 						}
+					} else if(vtype == 1 && vsize >= 1) {
+						if(lo_fname == "locked" || lo_fname == "is locked")
+							is_locked = (bytes[cur] != 0);
 					} else if(vtype == 3 && vsize >= 4) {
+						i32 iv = readI32(cur);
 						if(fname == "Player Index")
-							player_index = readI32(cur);
+							player_index = iv;
 						else if(fname == "animationRotation")
-							anim_rot = readI32(cur);
+							anim_rot = iv;
+						else if(lo_fname == "locked" || lo_fname == "is locked")
+							is_locked = (iv != 0);
+						else if(lo_fname == "lock difficulty" || lo_fname == "lockdiff" ||
+								lo_fname == "lock diff" || lo_fname == "lockpick difficulty")
+							lock_diff = iv;
+						else if(lo_fname == "hp" || lo_fname == "hit points" ||
+								lo_fname == "hitpoints" || lo_fname == "max hp" ||
+								lo_fname == "max hit points")
+							entity_hp = iv;
+						else if(lo_fname == "damage" || lo_fname == "trap damage" ||
+								lo_fname == "min damage" || lo_fname == "max damage")
+							trap_damage = std::max(trap_damage, (int)iv);
+						else if(lo_fname == "skill difficulty" || lo_fname == "trap difficulty" ||
+								lo_fname == "difficulty")
+							trap_diff = iv;
+					} else if(vtype == 2 && vsize == 4) {
+						float fv = readF32(cur);
+						int iv = (int)(fv >= 0.0f ? fv + 0.5f : fv - 0.5f);
+						if(lo_fname == "hp" || lo_fname == "hit points" || lo_fname == "hitpoints")
+							entity_hp = iv;
+						else if(lo_fname == "damage" || lo_fname == "trap damage")
+							trap_damage = std::max(trap_damage, iv);
+					} else if(vsize >= 8) {
+						// Scan embedded binary blobs (e.g. container inventory chunks) for .ent item paths
+						int scan = cur;
+						int blob_end = cur + vsize;
+						while(scan + 4 <= blob_end) {
+							if(bytes[scan] == '.' &&
+							   (bytes[scan + 1] == 'e' || bytes[scan + 1] == 'E') &&
+							   (bytes[scan + 2] == 'n' || bytes[scan + 2] == 'N') &&
+							   (bytes[scan + 3] == 't' || bytes[scan + 3] == 'T')) {
+								int sstart = scan;
+								while(sstart > cur && (unsigned char)bytes[sstart - 1] >= 32 &&
+									  (unsigned char)bytes[sstart - 1] < 127 &&
+									  scan - sstart < 128)
+									sstart--;
+								string cand(bytes.data() + sstart, (scan + 4) - sstart);
+								if(cand.size() > 4)
+									item_hints.push_back(std::move(cand));
+								scan += 4;
+							} else {
+								scan++;
+							}
+						}
 					}
 
 					cur += vsize;
@@ -640,7 +961,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					else if(lo_combined.find("fence") != string::npos)
 						proto_id = "fence";
 
-					doors.push_back(DoorSpec{float3(fx, fy, fz), angle, proto_id});
+					doors.push_back(DoorSpec{float3(fx, fy, fz), angle, proto_id, tag_name,
+											 is_locked, key_tag, lock_diff, entity_hp});
 				} else if(!is_misc_or_effect &&
 						  (lo_combined.find("container") != string::npos ||
 						   lo_combined.find("locker") != string::npos ||
@@ -658,14 +980,57 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					else if(lo_combined.find("pot") != string::npos)
 						proto_id = "pot";
 
-					containers.push_back(ContainerSpec{float3(fx, fy, fz), angle, proto_id});
+					ContainerSpec cspec{float3(fx, fy, fz), angle, proto_id, tag_name,
+										is_locked, lock_diff, {}};
+					for(const string &hint : item_hints) {
+						ItemSpec mapped;
+						if(mapRetailItemToSpec(hint, mapped)) {
+							bool merged = false;
+							for(auto &ex : cspec.items) {
+								if(strcmp(ex.proto_type, mapped.proto_type) == 0 &&
+								   strcmp(ex.proto_id, mapped.proto_id) == 0) {
+									ex.count += mapped.count;
+									merged = true;
+									break;
+								}
+							}
+							if(!merged)
+								cspec.items.push_back(mapped);
+						}
+					}
+					containers.push_back(std::move(cspec));
 				} else if(lo_path.find("trap") != string::npos ||
 						  lo_path.find("mine") != string::npos) {
 					string trig_tag = !tag_name.empty() ?
 										  tag_name :
 										  (!display_name.empty() ? display_name : string("Trap"));
+					int dmg = trap_damage;
+					if(dmg <= 0) {
+						string lo_trap =
+							lo_path + " " + lo_sprite + " " + toLower(display_name) + " " + lo_tag;
+						if(lo_trap.find("plasma") != string::npos ||
+						   lo_trap.find("pulse") != string::npos)
+							dmg = 80;
+						else if(lo_trap.find("landmine") != string::npos ||
+								lo_trap.find("land_mine") != string::npos ||
+								lo_trap.find("frag") != string::npos ||
+								lo_trap.find("mine") != string::npos)
+							dmg = 55;
+						else if(lo_trap.find("bear") != string::npos)
+							dmg = 35;
+						else if(lo_trap.find("spike") != string::npos ||
+								lo_trap.find("pit") != string::npos)
+							dmg = 25;
+						else if(lo_trap.find("trip") != string::npos ||
+								lo_trap.find("wire") != string::npos)
+							dmg = 40;
+						else if(trap_diff > 0)
+							dmg = std::clamp(20 + trap_diff / 2, 20, 80);
+						else
+							dmg = 35;
+					}
 					addPointTrigger(float3(fx, fy, fz), float3(8.0f, 6.0f, 8.0f), "trap_zone",
-									std::move(trig_tag), 35);
+									std::move(trig_tag), dmg);
 				} else if(lo_path.find("radiation") != string::npos ||
 						  lo_path.find("radzone") != string::npos) {
 					addPointTrigger(float3(fx, fy, fz), float3(18.0f, 10.0f, 18.0f),
@@ -1050,6 +1415,16 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("angle", d.angle);
 				node.addAttrib("proto_type", "door");
 				node.addAttrib("proto_id", d.proto_id);
+				if(!d.tag.empty())
+					node.addAttrib("tag", ed_doc.own(d.tag));
+				if(d.locked)
+					node.addAttrib("locked", 1);
+				if(!d.key_tag.empty())
+					node.addAttrib("key_tag", ed_doc.own(d.key_tag));
+				if(d.lock_diff != 0)
+					node.addAttrib("lock_diff", d.lock_diff);
+				if(d.hp > 0)
+					node.addAttrib("hp", d.hp);
 			}
 
 			for(size_t ci = 0; ci < containers.size(); ci++) {
@@ -1060,42 +1435,50 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("angle", c.angle);
 				node.addAttrib("proto_type", "container");
 				node.addAttrib("proto_id", c.proto_id);
+				if(!c.tag.empty())
+					node.addAttrib("tag", ed_doc.own(c.tag));
+				if(c.locked)
+					node.addAttrib("locked", 1);
+				if(c.lock_diff != 0)
+					node.addAttrib("lock_diff", c.lock_diff);
 
-				vector<ItemSpec> loot;
-				if(strcmp(c.proto_id, "pot") == 0) {
-					loot = {{"other", "stimpak", 1}, {"ammo", "9mm_ball", 40}, {"weapon", "knife", 1}};
-				} else if(strcmp(c.proto_id, "safe") == 0) {
-					loot = {{"other", "stimpak", 3},
-							{"weapon", "laser_rifle", 1},
-							{"ammo", "fusion_cell", 80},
-							{"armour", "metal_armour", 1}};
-				} else {
-					switch(ci % 4) {
-					case 0:
-						loot = {{"other", "stimpak", 2},
-								{"weapon", "uzi", 1},
-								{"ammo", "9mm_ball", 120},
-								{"armour", "leather_armour", 1}};
-						break;
-					case 1:
-						loot = {{"other", "stimpak", 2},
-								{"weapon", "shotgun", 1},
-								{"ammo", "762mm", 60},
-								{"weapon", "knife", 1}};
-						break;
-					case 2:
-						loot = {{"other", "stimpak", 2},
-								{"weapon", "ak47", 1},
-								{"ammo", "762mm", 90},
+				vector<ItemSpec> loot = c.items;
+				if(loot.empty()) {
+					if(strcmp(c.proto_id, "pot") == 0) {
+						loot = {{"other", "stimpak", 1}, {"ammo", "9mm_ball", 40}, {"weapon", "knife", 1}};
+					} else if(strcmp(c.proto_id, "safe") == 0) {
+						loot = {{"other", "stimpak", 3},
+								{"weapon", "laser_rifle", 1},
+								{"ammo", "fusion_cell", 80},
 								{"armour", "metal_armour", 1}};
-						break;
-					default:
-						loot = {{"other", "stimpak", 2},
-								{"weapon", "sniper_rifle", 1},
-								{"ammo", "762mm", 60},
-								{"weapon", "beretta", 1},
-								{"ammo", "9mm_ball", 60}};
-						break;
+					} else {
+						switch(ci % 4) {
+						case 0:
+							loot = {{"other", "stimpak", 2},
+									{"weapon", "uzi", 1},
+									{"ammo", "9mm_ball", 120},
+									{"armour", "leather_armour", 1}};
+							break;
+						case 1:
+							loot = {{"other", "stimpak", 2},
+									{"weapon", "shotgun", 1},
+									{"ammo", "762mm", 60},
+									{"weapon", "knife", 1}};
+							break;
+						case 2:
+							loot = {{"other", "stimpak", 2},
+									{"weapon", "ak47", 1},
+									{"ammo", "762mm", 90},
+									{"armour", "metal_armour", 1}};
+							break;
+						default:
+							loot = {{"other", "stimpak", 2},
+									{"weapon", "sniper_rifle", 1},
+									{"ammo", "762mm", 60},
+									{"weapon", "beretta", 1},
+									{"ammo", "9mm_ball", 60}};
+							break;
+						}
 					}
 				}
 
@@ -1212,8 +1595,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string name;
 				string p1;
 				string p2;
+				string p3;
+				string p4;
 				int v = 0;
+				int v2 = 0;
 				bool has_v = false;
+				bool has_v2 = false;
+				string cmp_op;
+				bool negate = false;
+				bool is_or = false;
 			};
 			struct ParsedTrigger {
 				string name;
@@ -1318,12 +1708,36 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 					bool has_num_v = false;
 					int num_v = 0;
+					bool has_num_v2 = false;
+					int num_v2 = 0;
 					bool has_bool_v = false;
 					int bool_v = 0;
 					bool has_cmp_op = false;
 					string cmp_op_str;
 					string metric_s1;
 					string metric_s2;
+
+					auto pushStrArg = [&](string &&val, bool primary) {
+						if(primary) {
+							if(!pop.p1.empty()) {
+								if(pop.p2.empty())
+									pop.p2 = std::move(pop.p1);
+								else if(pop.p3.empty())
+									pop.p3 = std::move(pop.p1);
+								else if(pop.p4.empty())
+									pop.p4 = std::move(pop.p1);
+							}
+							pop.p1 = std::move(val);
+						} else if(pop.p1.empty()) {
+							pop.p1 = std::move(val);
+						} else if(pop.p2.empty()) {
+							pop.p2 = std::move(val);
+						} else if(pop.p3.empty()) {
+							pop.p3 = std::move(val);
+						} else if(pop.p4.empty()) {
+							pop.p4 = std::move(val);
+						}
+					};
 
 					for(int f = 0; f < nfields; f++) {
 						if(cur + 4 > t_end) {
@@ -1358,27 +1772,31 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 									sval.pop_back();
 								sval = sanitizeAscii(sval);
 								if(!sval.empty()) {
-									bool is_primary =
-										(lo_fname == "add objective" ||
-										 lo_fname == "complete objective" ||
-										 lo_fname == "text label" || lo_fname == "variable" ||
-										 lo_fname == "variable name" || lo_fname == "timer" ||
-										 lo_fname == "to timer" || lo_fname == "unit" ||
-										 lo_fname == "set unit" ||
-										 lo_fname == "set click speech for unit" ||
-										 lo_fname == "set random speech for unit" ||
-										 lo_fname == "kill unit" || lo_fname == "on unit" ||
-										 lo_fname == "bink file" || lo_fname == "entity" ||
-										 lo_fname == "tag" || lo_fname == "door" ||
-										 lo_fname == "speech" || lo_fname == "mission");
-									if(is_primary) {
-										if(!pop.p1.empty() && pop.p2.empty())
-											pop.p2 = std::move(pop.p1);
-										pop.p1 = std::move(sval);
-									} else if(pop.p1.empty()) {
-										pop.p1 = std::move(sval);
-									} else if(pop.p2.empty()) {
-										pop.p2 = std::move(sval);
+									string lo_sval = toLower(sval);
+									if((lo_fname == "logic" || lo_fname == "combinator" ||
+										lo_fname == "boolean" || lo_fname == "operator") &&
+									   lo_sval == "or") {
+										pop.is_or = true;
+									} else if((lo_fname == "not" || lo_fname == "negate" ||
+											   lo_fname == "invert") &&
+											  (lo_sval == "true" || lo_sval == "1" ||
+											   lo_sval == "yes")) {
+										pop.negate = true;
+									} else {
+										bool is_primary =
+											(lo_fname == "add objective" ||
+											 lo_fname == "complete objective" ||
+											 lo_fname == "text label" || lo_fname == "variable" ||
+											 lo_fname == "variable name" || lo_fname == "timer" ||
+											 lo_fname == "to timer" || lo_fname == "unit" ||
+											 lo_fname == "set unit" ||
+											 lo_fname == "set click speech for unit" ||
+											 lo_fname == "set random speech for unit" ||
+											 lo_fname == "kill unit" || lo_fname == "on unit" ||
+											 lo_fname == "bink file" || lo_fname == "entity" ||
+											 lo_fname == "tag" || lo_fname == "door" ||
+											 lo_fname == "speech" || lo_fname == "mission");
+										pushStrArg(std::move(sval), is_primary);
 									}
 								}
 							}
@@ -1387,22 +1805,30 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							unsigned char pid = (unsigned char)bytes[cur + 1];
 							string pref = (scope == 3 ? string("team_") : string("player_")) +
 										  std::to_string((int)pid);
-							if(pop.p1.empty())
-								pop.p1 = std::move(pref);
-							else if(pop.p2.empty())
-								pop.p2 = std::move(pref);
+							pushStrArg(std::move(pref), false);
 						} else if(vtype == 18 && vsize == 5) {
 							unsigned char cmp_code = (unsigned char)bytes[cur];
 							i16 min_val = readI16Local(cur + 1);
 							i16 max_val = readI16Local(cur + 3);
-							num_v = std::max((int)min_val, (int)max_val);
-							has_num_v = true;
-							if(cmp_code == 0)
-								cmp_op_str = "<";
-							else if(cmp_code == 1)
-								cmp_op_str = ">";
-							else
-								cmp_op_str = "==";
+							if(min_val != max_val) {
+								num_v = std::min((int)min_val, (int)max_val);
+								num_v2 = std::max((int)min_val, (int)max_val);
+								has_num_v = true;
+								has_num_v2 = true;
+								cmp_op_str = "range";
+							} else {
+								num_v = (int)min_val;
+								has_num_v = true;
+								switch(cmp_code) {
+								case 0: cmp_op_str = "<"; break;
+								case 1: cmp_op_str = ">"; break;
+								case 2: cmp_op_str = "<="; break;
+								case 3: cmp_op_str = ">="; break;
+								case 4: cmp_op_str = "!="; break;
+								case 5: cmp_op_str = "=="; break;
+								default: cmp_op_str = "=="; break;
+								}
+							}
 							has_cmp_op = true;
 						} else if(vtype == 20 && vsize >= 4) {
 							i32 len1 = readI32(cur);
@@ -1422,9 +1848,19 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 								}
 							}
 						} else if(vtype == 3 && vsize >= 4) {
-							if(!has_num_v) {
-								num_v = readI32(cur);
+							i32 iv = readI32(cur);
+							if(lo_fname == "not" || lo_fname == "negate" || lo_fname == "invert" ||
+							   lo_fname == "inverted") {
+								pop.negate = (iv != 0);
+							} else if(lo_fname == "or" || lo_fname == "is_or" ||
+									  lo_fname == "logic_or") {
+								pop.is_or = (iv != 0);
+							} else if(!has_num_v) {
+								num_v = iv;
 								has_num_v = true;
+							} else if(!has_num_v2) {
+								num_v2 = iv;
+								has_num_v2 = true;
 							}
 						} else if(vtype == 2 && vsize == 4) {
 							if(!has_num_v) {
@@ -1441,7 +1877,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							int bv = (bytes[cur] != 0) ? 1 : 0;
 							if(lo_fname == "repeatable" || lo_fname == "repeat")
 								ptrig.repeatable = (bv != 0);
-							if(!has_bool_v) {
+							else if(lo_fname == "not" || lo_fname == "negate" ||
+									lo_fname == "invert" || lo_fname == "inverted")
+								pop.negate = (bv != 0);
+							else if(lo_fname == "or" || lo_fname == "is_or" ||
+									lo_fname == "logic_or")
+								pop.is_or = (bv != 0);
+							else if(!has_bool_v) {
 								bool_v = bv;
 								has_bool_v = true;
 							}
@@ -1471,6 +1913,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						if(!combined.empty())
 							pop.p2 = std::move(combined);
 					}
+					if(has_cmp_op)
+						pop.cmp_op = std::move(cmp_op_str);
 
 					if(has_num_v) {
 						pop.v = num_v;
@@ -1478,6 +1922,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					} else if(has_bool_v) {
 						pop.v = bool_v;
 						pop.has_v = true;
+					}
+					if(has_num_v2) {
+						pop.v2 = num_v2;
+						pop.has_v2 = true;
 					}
 
 					if(!pop.name.empty())
@@ -1502,8 +1950,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							onode.addAttrib("p1", ed_doc.own(op.p1));
 						if(!op.p2.empty())
 							onode.addAttrib("p2", ed_doc.own(op.p2));
+						if(!op.p3.empty())
+							onode.addAttrib("p3", ed_doc.own(op.p3));
+						if(!op.p4.empty())
+							onode.addAttrib("p4", ed_doc.own(op.p4));
+						if(!op.cmp_op.empty())
+							onode.addAttrib("op", ed_doc.own(op.cmp_op));
 						if(op.has_v)
 							onode.addAttrib("v", op.v);
+						if(op.has_v2)
+							onode.addAttrib("v2", op.v2);
+						if(op.negate)
+							onode.addAttrib("negate", 1);
+						if(op.is_or)
+							onode.addAttrib("logic", "or");
 					}
 				}
 			}

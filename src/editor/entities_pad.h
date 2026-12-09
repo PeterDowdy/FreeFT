@@ -5,9 +5,13 @@
 
 #include "editor/entities_editor.h"
 #include "game/entity.h"
+#include "game/entity_map.h"
+#include "ui/button.h"
 #include "ui/combo_box.h"
 #include "ui/edit_box.h"
 #include "ui/progress_bar.h"
+#include "ui/text_box.h"
+#include <functional>
 
 namespace ui {
 
@@ -112,9 +116,19 @@ class EntitiesPad : public Window {
 	EntityId selectedTypeId() const;
 	PEntity makeEntity() const;
 
+	int selectedEntityTypeIndex() const;
+	void setSelectedEntityTypeIndex(int idx);
+	void setEditorModeSelection(EntitiesEditorMode mode);
+
+	void setInspectedEntity(game::EntityMap *entity_map, int entity_id);
+	int inspectedEntityId() const { return m_inspected_entity_id; }
+	bool adjustInspectedFaction(int delta);
+	void setOnBeforeEdit(std::function<void()> cb) { m_on_before_edit = std::move(cb); }
+
   protected:
 	void updateEntity();
 	void updateVisibility();
+	void refreshInspector();
 
 	typedef EntitiesEditorMode Mode;
 
@@ -122,6 +136,15 @@ class EntitiesPad : public Window {
 	PComboBox m_editor_mode_box;
 	PComboBox m_entity_type;
 	vector<PEntityPad> m_pads;
+
+	game::EntityMap *m_inspected_map = nullptr;
+	int m_inspected_entity_id = -1;
+	PTextBox m_inspector_title;
+	PTextBox m_inspector_faction_label;
+	PButton m_faction_dec_btn;
+	PButton m_faction_inc_btn;
+	PComboBox m_inspector_trigger_class;
+	std::function<void()> m_on_before_edit;
 };
 
 using PEntitiesPad = shared_ptr<EntitiesPad>;

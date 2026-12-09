@@ -36,6 +36,8 @@ void Config::load(CXmlNode node) {
 	profiler_on = node.attrib<bool>("profiler", profiler_on);
 	sfx_volume = clamp(node.attrib<float>("sfx_volume", sfx_volume), 0.0f, 1.0f);
 	music_volume = clamp(node.attrib<float>("music_volume", music_volume), 0.0f, 1.0f);
+	voice_volume = clamp(node.attrib<float>("voice_volume", voice_volume), 0.0f, 1.0f);
+	ambient_volume = clamp(node.attrib<float>("ambient_volume", ambient_volume), 0.0f, 1.0f);
 	difficulty = clamp(node.attrib<int>("difficulty", difficulty), 0, 2);
 	tough_guy = node.attrib<bool>("tough_guy", tough_guy);
 }
@@ -69,6 +71,8 @@ void Config::save(ZStr file_name) const {
 		node.addAttrib("profiler", profiler_on);
 		node.addAttrib("sfx_volume", sfx_volume);
 		node.addAttrib("music_volume", music_volume);
+		node.addAttrib("voice_volume", voice_volume);
+		node.addAttrib("ambient_volume", ambient_volume);
 		node.addAttrib("difficulty", difficulty);
 		node.addAttrib("tough_guy", tough_guy);
 	};
@@ -79,8 +83,8 @@ void Config::save(ZStr file_name) const {
 		for(const auto &attr : child.allAttribs()) {
 			Str k = attr.first;
 			if(k == "res" || k == "window_pos" || k == "fullscreen" || k == "profiler" ||
-			   k == "sfx_volume" || k == "music_volume" || k == "difficulty" ||
-			   k == "tough_guy")
+			   k == "sfx_volume" || k == "music_volume" || k == "voice_volume" ||
+			   k == "ambient_volume" || k == "difficulty" || k == "tough_guy")
 				continue;
 			node.addAttrib(doc.own(k), doc.own(attr.second));
 		}

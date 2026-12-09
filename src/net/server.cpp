@@ -5,8 +5,20 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <list>
 #include <memory.h>
+
+#ifdef _WIN32
+typedef int socklen_t;
+#include <winsock2.h>
+#else
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <unistd.h>
+#endif
 
 #include "game/death_match.h"
 #include "game/game_mode.h"
@@ -23,9 +35,19 @@ static bool isValidGameModeName(const string &mode) {
 		   mode == "ctf" || mode == "assault" || mode == "scavenger";
 }
 
+static string ipToString(u32 ip) {
+	u8 elems[4];
+	decomposeIp(ip, elems);
+	char buf[32];
+	snprintf(buf, sizeof(buf), "%d.%d.%d.%d", (int)elems[0], (int)elems[1], (int)elems[2],
+			 (int)elems[3]);
+	return string(buf);
+}
+
 ServerConfig::ServerConfig()
 	: m_console_mode(false), m_game_mode_name("deathmatch"), m_port(0), m_max_players(16),
-	  m_squad_size(1), m_time_limit(600.0f), m_score_limit(0), m_friendly_fire(false) {}
+	  m_squad_size(1), m_time_limit(600.0f), m_score_limit(0), m_friendly_fire(false),
+	  m_turn_based(false), m_point_budget(5000) {}
 
 ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	if(auto attrib = node.tryAttrib("max_players"))
@@ -48,6 +70,10 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 		m_score_limit = clamp(fromString<int>(attrib), 0, 1000);
 	if(auto attrib = node.tryAttrib("friendly_fire"))
 		m_friendly_fire = fromString<bool>(attrib);
+	if(auto attrib = node.tryAttrib("turn_based"))
+		m_turn_based = fromString<bool>(attrib);
+	if(auto attrib = node.tryAttrib("point_budget"))
+		m_point_budget = clamp(fromString<int>(attrib), 500, 100000);
 	if(auto attrib = node.tryAttrib("map_name"))
 		m_map_name = attrib;
 	if(auto attrib = node.tryAttrib("name"))
@@ -74,6 +100,8 @@ void ServerConfig::save(XmlNode &node) {
 	node.addAttrib("time_limit", m_time_limit);
 	node.addAttrib("score_limit", m_score_limit);
 	node.addAttrib("friendly_fire", m_friendly_fire);
+	node.addAttrib("turn_based", m_turn_based);
+	node.addAttrib("point_budget", m_point_budget);
 }
 
 Server::Server(const ServerConfig &config)
@@ -82,12 +110,17 @@ Server::Server(const ServerConfig &config)
 		m_config.m_game_mode_name = "deathmatch";
 	m_config.m_squad_size = clamp(m_config.m_squad_size, 1, 4);
 	m_config.m_max_players = clamp(m_config.m_max_players, 1, (int)max_remote_hosts);
+	m_config.m_point_budget = clamp(m_config.m_point_budget, 500, 100000);
 	m_lobby_timeout = m_current_time = getTime();
-	printf("Creating server: %s (map: %s, mode: %s, squad: %d)\n", m_config.m_server_name.c_str(),
-		   m_config.m_map_name.c_str(), m_config.m_game_mode_name.c_str(), m_config.m_squad_size);
+	initLanDiscovery();
+	printf("Creating server: %s (map: %s, mode: %s, squad: %d, turn_based: %s, budget: %d)\n",
+		   m_config.m_server_name.c_str(), m_config.m_map_name.c_str(),
+		   m_config.m_game_mode_name.c_str(), m_config.m_squad_size,
+		   m_config.m_turn_based ? "on" : "off", m_config.m_point_budget);
 }
 
 Server::~Server() {
+	closeLanDiscovery();
 	for(int n = 0; n < (int)m_clients.size(); n++) {
 		const ClientInfo &client = m_clients[n];
 		if(!client.isValid() || client.host_id >= numRemoteHosts())
@@ -124,6 +157,150 @@ void Server::disconnectClient(int client_id) {
 	m_clients[client_id].nick_name = string();
 }
 
+bool Server::isIpBanned(u32 ip) const {
+	string ip_str = ipToString(ip);
+	return std::find(m_banned_ips.begin(), m_banned_ips.end(), ip_str) != m_banned_ips.end();
+}
+
+bool Server::kickClient(int client_id, const string &reason) {
+	if(client_id < 0 || client_id >= (int)m_clients.size())
+		return false;
+	ClientInfo &client = m_clients[client_id];
+	if(!client.isValid() || client.mode == ClientMode::to_be_removed)
+		return false;
+	if(client.host_id >= 0 && client.host_id < numRemoteHosts()) {
+		if(RemoteHost *host = getRemoteHost(client.host_id)) {
+			beginSending(client.host_id);
+			host->enqueUChunk({}, ChunkType::leave, 0, 0);
+			finishSending();
+		}
+	}
+	printf("Kicked client %d (%s): %s\n", client_id, client.nick_name.c_str(),
+		   reason.empty() ? "Kicked by admin" : reason.c_str());
+	disconnectClient(client_id);
+	return true;
+}
+
+bool Server::banClient(int client_id, const string &reason) {
+	if(client_id < 0 || client_id >= (int)m_clients.size())
+		return false;
+	ClientInfo &client = m_clients[client_id];
+	if(!client.isValid() || client.mode == ClientMode::to_be_removed)
+		return false;
+	if(client.host_id >= 0 && client.host_id < numRemoteHosts()) {
+		if(RemoteHost *host = getRemoteHost(client.host_id)) {
+			string ip_str = ipToString(host->address().ip);
+			if(std::find(m_banned_ips.begin(), m_banned_ips.end(), ip_str) == m_banned_ips.end())
+				m_banned_ips.push_back(ip_str);
+			printf("Banned IP %s (client %d)\n", ip_str.c_str(), client_id);
+		}
+	}
+	return kickClient(client_id, reason.empty() ? "Banned by admin" : reason);
+}
+
+int Server::clientPingMs(int client_id) const {
+	if(client_id < 0 || client_id >= (int)m_clients.size() || !m_clients[client_id].isValid())
+		return 0;
+	return m_clients[client_id].ping_ms;
+}
+
+int Server::pingMs() const {
+	int sum = 0, count = 0;
+	for(const auto &c : m_clients) {
+		if(c.isValid() && c.mode == ClientMode::connected) {
+			sum += c.ping_ms;
+			count++;
+		}
+	}
+	return count > 0 ? sum / count : 0;
+}
+
+void Server::initLanDiscovery() {
+	if(m_lan_fd >= 0)
+		return;
+	int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
+	if(fd < 0)
+		return;
+
+	int opt = 1;
+	setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt, sizeof(opt));
+#ifdef SO_REUSEPORT
+	setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, (const char *)&opt, sizeof(opt));
+#endif
+	setsockopt(fd, SOL_SOCKET, SO_BROADCAST, (const char *)&opt, sizeof(opt));
+
+	sockaddr_in addr;
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_ANY);
+	addr.sin_port = htons(lan_discovery_port);
+
+	if(bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+#ifdef _WIN32
+		closesocket(fd);
+#else
+		::close(fd);
+#endif
+		return;
+	}
+
+#ifdef _WIN32
+	unsigned long int non_blocking = 1;
+	ioctlsocket(fd, FIONBIO, &non_blocking);
+#else
+	fcntl(fd, F_SETFL, O_NONBLOCK);
+#endif
+	m_lan_fd = fd;
+}
+
+void Server::closeLanDiscovery() {
+	if(m_lan_fd >= 0) {
+#ifdef _WIN32
+		closesocket(m_lan_fd);
+#else
+		::close(m_lan_fd);
+#endif
+		m_lan_fd = -1;
+	}
+}
+
+void Server::pollLanDiscovery() {
+	if(m_lan_fd < 0 || !m_game_mode)
+		return;
+
+	char buf[256];
+	for(int iter = 0; iter < 16; iter++) {
+		sockaddr_in src;
+		socklen_t src_len = sizeof(src);
+		int len = (int)recvfrom(m_lan_fd, buf, sizeof(buf), 0, (struct sockaddr *)&src, &src_len);
+		if(len < 13)
+			break;
+		if(memcmp(buf, "FFTLQ", 5) != 0)
+			continue;
+
+		double probe_ts = 0.0;
+		memcpy(&probe_ts, buf + 5, sizeof(double));
+
+		auto payload = memorySaver(limits::packet_size);
+		payload.saveData(cspan("FFTLR", 5));
+		u16 game_port = (u16)(m_config.m_port > 0 ? m_config.m_port : 27150);
+		payload.pack(probe_ts, game_port);
+
+		ServerStatusChunk status;
+		status.address = Address(0, game_port);
+		status.map_name = m_config.m_map_name;
+		status.server_name = m_config.m_server_name;
+		status.num_players = numActiveClients();
+		status.max_players = maxPlayers();
+		status.is_passworded = !m_config.m_password.empty();
+		status.game_mode = m_game_mode->typeId();
+		status.save(payload);
+
+		auto data = payload.data();
+		sendto(m_lan_fd, data.data(), (int)data.size(), 0, (struct sockaddr *)&src, src_len);
+	}
+}
+
 void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 	if(!m_world)
 		return;
@@ -142,7 +319,10 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 			bool disconnect = false;
 			RefuseReason refuse_reason;
 
-			if(!m_config.m_password.empty() && password != m_config.m_password) {
+			if(isIpBanned(host.address().ip)) {
+				refuse_reason = RefuseReason::server_full;
+				disconnect = true;
+			} else if(!m_config.m_password.empty() && password != m_config.m_password) {
 				refuse_reason = RefuseReason::wrong_password;
 				disconnect = true;
 			} else if(numActiveClients() >= maxPlayers()) {
@@ -193,6 +373,21 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 		} else if(chunk.type() == ChunkType::leave) {
 			disconnectClient(client_id);
 			break;
+		} else if(chunk.type() == ChunkType::ping) {
+			if(!chunk.atEnd()) {
+				u8 is_pong = 0;
+				double sent_time = 0.0;
+				chunk.unpack(is_pong, sent_time);
+				if(is_pong == 0) {
+					auto temp = memorySaver();
+					u8 pong = 1;
+					temp.pack(pong, sent_time);
+					host.enqueChunk(temp.data(), ChunkType::ping, 0);
+				} else if(is_pong == 1) {
+					int rtt = clamp((int)((getTime() - sent_time) * 1000.0), 0, 9999);
+					client.ping_ms = client.ping_ms == 0 ? rtt : (client.ping_ms * 3 + rtt) / 4;
+				}
+			}
 		} else if(chunk.type() == ChunkType::message && client.mode == ClientMode::connected) {
 			m_world->onMessage(chunk, client_id);
 		}
@@ -206,6 +401,13 @@ void Server::handleHostSending(RemoteHost &host, int client_id) {
 	beginSending(client.host_id);
 
 	if(client.mode == ClientMode::connected) {
+		if(m_current_time - client.last_ping_sent >= 2.0) {
+			auto ping_data = memorySaver();
+			u8 is_pong = 0;
+			ping_data.pack(is_pong, m_current_time);
+			host.enqueChunk(ping_data.data(), ChunkType::ping, 0);
+			client.last_ping_sent = m_current_time;
+		}
 		for(int n = 0; n < (int)m_replication_list.size(); n++)
 			client.update_map[m_replication_list[n]] = true;
 		vector<int> &lost = host.lostUChunks();
@@ -260,6 +462,7 @@ void Server::beginFrame() {
 	m_current_time = time;
 
 	LocalHost::receive();
+	pollLanDiscovery();
 
 	while(getLobbyPacket(packet)) {
 		if(packet.pos() == 0)
@@ -366,12 +569,18 @@ void Server::setWorld(PWorld world) {
 
 	world->assignGameMode<DeathMatchServer>(m_config.m_game_mode_name, m_config.m_squad_size,
 											(double)m_config.m_time_limit, m_config.m_score_limit,
-											m_config.m_friendly_fire);
+											m_config.m_friendly_fire, m_config.m_turn_based,
+											m_config.m_point_budget);
 
 	//TODO send level_info to clients
 	m_world = world;
 	m_world->setReplicator(this);
 	m_game_mode = dynamic_cast<GameModeServer *>(m_world->gameMode());
+	if(auto *dm = dynamic_cast<DeathMatchServer *>(m_game_mode)) {
+		dm->setAdminCallback([this](int client_id, bool ban, const string &reason) {
+			return ban ? banClient(client_id, reason) : kickClient(client_id, reason);
+		});
+	}
 
 	m_config.m_map_name = m_world ? m_world->mapName() : "";
 }

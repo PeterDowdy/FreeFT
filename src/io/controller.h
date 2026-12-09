@@ -64,6 +64,7 @@ class Controller {
 	void drawCursorIndicator(Canvas2D &) const;
 	void drawSquadBar(Canvas2D &) const;
 	void drawTacticalStatusStrip(Canvas2D &) const;
+	void drawTacticalToolbar(Canvas2D &) const;
 	void drawObjectiveHud(Canvas2D &) const;
 	void drawMinimap(Canvas2D &) const;
 	void drawCombatLog(Canvas2D &) const;
@@ -123,6 +124,8 @@ class Controller {
 	bool handleBunkerTopBarClick(float2 pos);
 	bool handleSquadBarClick(float2 pos);
 	bool handleMinimapClick(float2 pos);
+	bool handleTacticalToolbarClick(float2 pos);
+	void applyRoofSlice();
 	void handleHubModalInput(const InputEvent &);
 
 	struct ShownMessage {
@@ -189,6 +192,8 @@ class Controller {
 
 	HubModal m_hub_modal = HubModal::none;
 	bool m_merchant_sell_mode = false;
+	int m_merchant_buy_scroll = 0;
+	int m_merchant_sell_scroll = 0;
 	int m_world_map_page = 0;
 	string m_modal_status;
 	bool m_travel_active = false;
@@ -250,6 +255,24 @@ class Controller {
 	float m_free_roam_enc_dist = 0.0f;
 	int m_free_roam_near_node = -1;
 	bool m_world_fog_revealed[3][10][6] = {};
+
+	// Roof slicing, camera zoom & combat tracer VFX
+	float m_roof_slice_offset = 0.0f;
+	float m_camera_zoom = 1.0f;
+	struct VisualTracer {
+		float3 from, to;
+		FColor color;
+		float ttl = 0.0f;
+		float max_ttl = 0.22f;
+		int proj_id = -1;
+	};
+	vector<VisualTracer> m_visual_tracers;
+	std::map<int, float3> m_active_projectile_starts;
+
+	// Multi-slide epilogue state
+	vector<string> m_ending_slides;
+	int m_ending_slide_idx = 0;
+	string m_ending_title;
 };
 
 }
