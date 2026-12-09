@@ -5686,6 +5686,12 @@ void Controller::update(double time_diff) {
 				if(resolved.size() > 96)
 					resolved = resolved.substr(0, 93) + "...";
 				toast = "New Objective: " + resolved;
+			} else if(toast.starts_with("Objective Complete: ")) {
+				string key = toast.substr(20);
+				string resolved = lookupLocale(key, key);
+				if(resolved.size() > 96)
+					resolved = resolved.substr(0, 93) + "...";
+				toast = "Objective Complete: " + resolved;
 			} else if(toast.starts_with("[Radio] ")) {
 				size_t colon = toast.rfind(": ");
 				if(colon != string::npos && colon + 2 < toast.size()) {
@@ -9199,43 +9205,45 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addSegment(float2(grid_rect.x(), y), float2(grid_rect.ex(), y), grid_col);
 	}
 
-	// Free-Roam continuous WorldFogOfWar smooth shading overlay
+	// Free-Roam continuous WorldFogOfWar smooth shading overlay (clipped inside CRT grid_rect)
 	if(m_world_free_roam) {
+		canvas.setMaterial({{}, ColorId::white, SimpleBlendingMode::normal});
 		if(sp) {
 			const auto &wfow = const_cast<SinglePlayerMode *>(sp)->worldFogOfWar();
 			constexpr int cols_per_page = game::WorldFogOfWar::kCols / s_world_map_pages_count;
 			constexpr int rows = game::WorldFogOfWar::kRows;
-			float cell_w = map_rect.width() / float(cols_per_page);
-			float cell_h = map_rect.height() / float(rows);
+			float cell_w = grid_rect.width() / float(cols_per_page);
+			float cell_h = grid_rect.height() / float(rows);
 			for(int gy = 0; gy < rows; gy++) {
 				for(int gx = 0; gx < cols_per_page; gx++) {
 					float nx = (float(gx) + 0.5f) / float(cols_per_page);
 					float ny = (float(gy) + 0.5f) / float(rows);
 					float2 sample_pt((float(page) + nx) / float(s_world_map_pages_count), ny);
 					float vis = clamp(wfow.sampleVisibility(sample_pt), 0.0f, 1.0f);
-					float fog_alpha = (1.0f - vis) * 0.72f;
+					float fog_alpha = (1.0f - vis) * 0.62f;
 					if(fog_alpha > 0.02f) {
-						FRect cell(float2(map_rect.x() + gx * cell_w, map_rect.y() + gy * cell_h),
-								   float2(map_rect.x() + (gx + 1) * cell_w,
-										  map_rect.y() + (gy + 1) * cell_h));
+						FRect cell(float2(grid_rect.x() + gx * cell_w, grid_rect.y() + gy * cell_h),
+								   float2(grid_rect.x() + (gx + 1) * cell_w,
+										  grid_rect.y() + (gy + 1) * cell_h));
 						canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, fog_alpha));
 					}
 				}
 			}
 		} else {
-			float cell_w = map_rect.width() / 10.0f;
-			float cell_h = map_rect.height() / 6.0f;
+			float cell_w = grid_rect.width() / 10.0f;
+			float cell_h = grid_rect.height() / 6.0f;
 			for(int gx = 0; gx < 10; gx++) {
 				for(int gy = 0; gy < 6; gy++) {
 					if(!m_world_fog_revealed[page][gx][gy]) {
-						FRect cell(float2(map_rect.x() + gx * cell_w, map_rect.y() + gy * cell_h),
-								   float2(map_rect.x() + (gx + 1) * cell_w,
-										  map_rect.y() + (gy + 1) * cell_h));
-						canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, 0.66f));
+						FRect cell(float2(grid_rect.x() + gx * cell_w, grid_rect.y() + gy * cell_h),
+								   float2(grid_rect.x() + (gx + 1) * cell_w,
+										  grid_rect.y() + (gy + 1) * cell_h));
+						canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, 0.60f));
 					}
 				}
 			}
 		}
+		canvas.setMaterial({});
 	}
 
 	// Route lines connecting locations on current page
