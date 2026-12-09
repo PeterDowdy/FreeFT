@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "hud/weapon.h"
+#include "hud/main_panel.h"
 
 #include "game/actor.h"
 #include "game/single_player_mode.h"
@@ -75,10 +76,14 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 			break;
 		}
 
+		const Actor *actor = nullptr;
+		if(const auto *panel = dynamic_cast<const HudMainPanel *>(parent()))
+			actor = panel->activeActor();
+
 		int aim_zone = 0;
 		const auto *sp = game::SinglePlayerMode::activeInstance();
 		if(sp)
-			aim_zone = sp->aimZone();
+			aim_zone = sp->aimZone(actor);
 		static const char *s_aim_names[6] = {"", "Head", "Eyes", "Arms", "Legs", "Groin"};
 		int clamped_aim = clamp(aim_zone, 0, 5);
 		string mode_text = clamped_aim != 0 ?
@@ -90,7 +95,7 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 			ap_cost = clamped_aim != 0 ? 4 : 3;
 
 		if(sp)
-			ap_cost = sp->weaponAPCost(nullptr, active_mode, clamped_aim);
+			ap_cost = sp->weaponAPCost(actor, active_mode, clamped_aim);
 
 		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(4.0f, 2.0f));
 		FontStyle mode_style{m_style.enabled_color, ColorId::black, HAlign::left, VAlign::bottom};

@@ -549,25 +549,34 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 
 			// Ammo (checked before weapons to avoid shotgun/gauss/rocket/energy collisions)
-			if(has("7.62") || has("762"))
-				return set("ammo", "762mm", 40);
-			if(has("5.56") || has("556"))
-				return set("ammo", "556mm", 40);
-			if(has("9mm") && has("ap"))
-				return set("ammo", "9mm_ap", 40);
-			if(has("9mm") && has("jhp"))
-				return set("ammo", "9mm_jhp", 40);
-			if(has("9mm"))
-				return set("ammo", "9mm_ball", 40);
-			if(has(".45") || has("45_cal") || has("45 cal"))
-				return set("ammo", "45_cal", 30);
-			if(has(".44") || has("44_mag") || has("44 mag"))
-				return set("ammo", "44_mag", 30);
+			bool looks_like_weapon = has("pistol") || has("smg") || has("beretta") ||
+									 has("mauser") || has("colt") || has("magnum") ||
+									 has("rifle") || has("deagle") || has("gun") ||
+									 has("carbine") || has("revolver") || has("uzi") ||
+									 has("mp5") || has("ak") || has("m16") || has("m60") ||
+									 has("fn") || has("saw") || has("minigun") || has("launcher");
+			if(!looks_like_weapon || has("ammo")) {
+				if(has("7.62") || has("762"))
+					return set("ammo", "762mm", 40);
+				if(has("5.56") || has("556"))
+					return set("ammo", "556mm", 40);
+				if(has("9mm") && has("ap"))
+					return set("ammo", "9mm_ap", 40);
+				if(has("9mm") && has("jhp"))
+					return set("ammo", "9mm_jhp", 40);
+				if(has("9mm"))
+					return set("ammo", "9mm_ball", 40);
+				if(has(".45") || has("45_cal") || has("45 cal"))
+					return set("ammo", "45_cal", 30);
+				if(has(".44") || has("44_mag") || has("44 mag"))
+					return set("ammo", "44_mag", 30);
+			}
 			if(has("12ga") || has("12 ga") || has("shell"))
 				return set("ammo", "12ga_shells", 24);
 			if(has("2mm"))
 				return set("ammo", "2mm_ec", 30);
-			if(has("fusion") || has("microfusion") || has("energy cell") || has("cell"))
+			if(has("energy cell") || has("fusion") || has("microfusion") ||
+			   (has("cell") && !has("key") && !has("prison")))
 				return set("ammo", "fusion_cell", 40);
 			if(has("rocket_ap") || has("rocket_he") || (has("rocket") && !has("launcher")))
 				return set("ammo", "rocket_ap", 4);

@@ -399,6 +399,17 @@ static bool hasTrait(const SoldierRPG &rpg, const char *name) {
 	return false;
 }
 
+static void recalcMaxAP(SoldierRPG &rpg) {
+	float base_ap = float(6 + (rpg.agi + 1) / 2);
+	if(hasTrait(rpg, "Bruiser"))
+		base_ap = max(4.0f, base_ap - 2.0f);
+	if(hasTrait(rpg, "Kamikaze"))
+		base_ap += 2.0f;
+	base_ap += 2.0f * float(perkRank(rpg, "Action Boy"));
+	rpg.max_ap = base_ap;
+	rpg.ap = min(rpg.ap, effectiveMaxAP(rpg));
+}
+
 static bool isMeleeWeapon(const Weapon &weapon) {
 	if(weapon.isDummy())
 		return true;
@@ -1585,42 +1596,43 @@ static int weaponSkillForProto(const SoldierRPG &rpg, const Weapon &weapon) {
 
 float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
-	if(!rpg)
-		return 1.0f;
-	int skill = weaponSkillForProto(*rpg, weapon);
-	int eff_per = rpg->per + (rpg->mentats_timer > 0.0 ? 2 : 0);
-	float mult = 1.0f + max(0, skill - 50) * 0.015f + max(0, eff_per - 5) * 0.12f;
-	if(!weapon.isDummy() && rpg->str < 6 && !hasPerkName(*rpg, "Weapon Handling")) {
-		WeaponClass wc = weapon.classId();
-		if(wc == WeaponClass::heavy || wc == WeaponClass::minigun || wc == WeaponClass::rocket)
+	float mult = 1.0f;
+	if(rpg) {
+		int skill = weaponSkillForProto(*rpg, weapon);
+		int eff_per = rpg->per;
+		mult = 1.0f + max(0, skill - 50) * 0.015f + max(0, eff_per - 5) * 0.12f;
+		if(!weapon.isDummy() && rpg->str < 6 && !hasPerkName(*rpg, "Weapon Handling")) {
+			WeaponClass wc = weapon.classId();
+			if(wc == WeaponClass::heavy || wc == WeaponClass::minigun || wc == WeaponClass::rocket)
+				mult *= 0.80f;
+		}
+		if(hasPerkName(*rpg, "Sharpshooter"))
+			mult *= 1.35f;
+		if(hasPerkName(*rpg, "Mutate!"))
+			mult *= 1.10f;
+		if(rpg->voodoo_timer > 0.0)
+			mult *= 1.10f;
+		if(rpg->healing_powder_timer > 0.0)
+			mult *= 0.90f;
+		if(hasTrait(*rpg, "One Hander"))
+			mult *= isOneHandedWeapon(weapon) ? 1.20f : 0.75f;
+		if(hasTrait(*rpg, "Jinxed"))
+			mult *= 0.90f;
+		if(rpg->crippled_arm)
+			mult *= 0.65f;
+		if(rpg->radiation >= 800)
+			mult *= 0.50f;
+		else if(rpg->radiation >= 600)
+			mult *= 0.65f;
+		else if(rpg->radiation >= 400)
 			mult *= 0.80f;
+		else if(rpg->radiation >= 200)
+			mult *= 0.90f;
+		if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
+		   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
+		   rpg->mutie_timer <= 0.0)
+			mult *= 0.85f;
 	}
-	if(hasPerkName(*rpg, "Sharpshooter"))
-		mult *= 1.35f;
-	if(hasPerkName(*rpg, "Mutate!"))
-		mult *= 1.10f;
-	if(rpg->voodoo_timer > 0.0)
-		mult *= 1.10f;
-	if(rpg->healing_powder_timer > 0.0)
-		mult *= 0.90f;
-	if(hasTrait(*rpg, "One Hander"))
-		mult *= isOneHandedWeapon(weapon) ? 1.20f : 0.75f;
-	if(hasTrait(*rpg, "Jinxed"))
-		mult *= 0.90f;
-	if(rpg->crippled_arm)
-		mult *= 0.65f;
-	if(rpg->radiation >= 800)
-		mult *= 0.50f;
-	else if(rpg->radiation >= 600)
-		mult *= 0.65f;
-	else if(rpg->radiation >= 400)
-		mult *= 0.80f;
-	else if(rpg->radiation >= 200)
-		mult *= 0.90f;
-	if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
-	   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
-	   rpg->mutie_timer <= 0.0)
-		mult *= 0.85f;
 	if(!m_smoke_clouds.empty()) {
 		if(const Actor *attacker = m_world.refEntity<Actor>(ref)) {
 			for(const auto &cloud : m_smoke_clouds) {
@@ -1987,13 +1999,7 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 			rpg->intel = max(1, rpg->intel - 1);
 		}
 		clampRacialStats(*rpg);
-		float base_ap = float(6 + (rpg->agi + 1) / 2);
-		if(hasTrait(*rpg, "Bruiser"))
-			base_ap = max(4.0f, base_ap - 2.0f);
-		if(hasTrait(*rpg, "Kamikaze"))
-			base_ap += 2.0f;
-		rpg->max_ap = base_ap;
-		rpg->ap = min(rpg->ap, effectiveMaxAP(*rpg));
+		recalcMaxAP(*rpg);
 		pushToast("Removed trait: " + trait_name);
 		return true;
 	}
@@ -2013,18 +2019,12 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		rpg->intel += 1;
 		rpg->agi += 1;
 		rpg->lck += 1;
-		clampRacialStats(*rpg);
 	} else if(trait_name == "Bruiser") {
 		rpg->str += 2;
-		clampRacialStats(*rpg);
-		rpg->max_ap = max(4.0f, rpg->max_ap - 2.0f);
-		rpg->ap = min(rpg->ap, rpg->max_ap);
 	} else if(trait_name == "Small Frame") {
 		rpg->agi += 1;
-		clampRacialStats(*rpg);
 	} else if(trait_name == "Kamikaze") {
-		rpg->max_ap += 2.0f;
-		rpg->ap = min(rpg->max_ap, rpg->ap + 2.0f);
+		rpg->ap += 2.0f;
 	} else if(trait_name == "Good Natured") {
 		for(int idx : {5, 6, 13, 14})
 			rpg->skills[idx] = min(300, rpg->skills[idx] + 15);
@@ -2033,11 +2033,12 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 	} else if(trait_name == "Night Person") {
 		rpg->per += 1;
 		rpg->intel += 1;
-		clampRacialStats(*rpg);
 	} else if(trait_name == "Fast Shot") {
 		rpg->aim_zone = 0;
 		m_aim_zone = 0;
 	}
+	clampRacialStats(*rpg);
+	recalcMaxAP(*rpg);
 	pushToast("Added trait: " + trait_name);
 	return true;
 }
@@ -2245,79 +2246,95 @@ string SinglePlayerMode::brotherhoodRank() const {
 
 bool SinglePlayerMode::repairCampaignVehicle() {
 	auto &state = campaignState();
-	string vtype = m_vehicle_initialized && !m_vehicle.type.empty() ? m_vehicle.type : state.vehicle;
+	string canon_state = canonicalVehicleType(state.vehicle);
+	bool matches_active = m_vehicle_initialized && !m_vehicle.type.empty() &&
+						  canonicalVehicleType(m_vehicle.type) == canon_state;
+	string vtype = matches_active ? m_vehicle.type : canon_state;
 	if(vtype.empty() || vtype == "None (On Foot)") {
 		pushToast("No active campaign vehicle to repair.");
 		return false;
 	}
 
-	VehicleState ref_stats;
-	configureVehicleStats(ref_stats, vtype);
-	int max_hp = m_vehicle_initialized ? m_vehicle.max_hp : ref_stats.max_hp;
-	int cur_hp = m_vehicle_initialized ? m_vehicle.hp :
-										 (state.vehicle_hp >= 0 ? state.vehicle_hp : max_hp);
+	int max_hp = 0;
+	float max_fuel = 0.0f;
+	int seats = 0;
+	if(matches_active) {
+		max_hp = m_vehicle.max_hp;
+	} else {
+		vehicleStatsForType(state.vehicle, max_hp, max_fuel, seats);
+	}
+	int cur_hp = matches_active ? m_vehicle.hp :
+								  (state.vehicle_hp >= 0 ? state.vehicle_hp : max_hp);
 	int missing_hp = max(0, max_hp - cur_hp);
-	bool needs_ammo = m_vehicle_initialized && m_vehicle.has_cannon &&
+	bool needs_ammo = matches_active && m_vehicle.has_cannon &&
 					  m_vehicle.cannon_ammo < m_vehicle.max_cannon_ammo;
 	if(missing_hp <= 0 && !needs_ammo) {
-		pushToast(ref_stats.type + " is already at full hull integrity.");
+		pushToast(vtype + " is already at full hull integrity.");
 		return false;
 	}
 
 	int base_cost = max(10, missing_hp * 2 + (needs_ammo ? 50 : 0));
 	int cost = barterBuyPrice(base_cost);
 	if(state.scrip < cost) {
-		pushToast("Need " + std::to_string(cost) + " Scrip to repair " + ref_stats.type + ".");
+		pushToast("Need " + std::to_string(cost) + " Scrip to repair " + vtype + ".");
 		return false;
 	}
 
 	state.scrip -= cost;
 	state.vehicle_hp = max_hp;
-	if(m_vehicle_initialized) {
+	if(matches_active) {
 		m_vehicle.hp = m_vehicle.max_hp;
 		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
 	}
-	pushToast(ref_stats.type + " repaired to " + std::to_string(max_hp) + " HP for " +
+	pushToast(vtype + " repaired to " + std::to_string(max_hp) + " HP for " +
 			  std::to_string(cost) + " Scrip.");
 	return true;
 }
 
 bool SinglePlayerMode::refuelCampaignVehicle() {
 	auto &state = campaignState();
-	string vtype = m_vehicle_initialized && !m_vehicle.type.empty() ? m_vehicle.type : state.vehicle;
+	string canon_state = canonicalVehicleType(state.vehicle);
+	bool matches_active = m_vehicle_initialized && !m_vehicle.type.empty() &&
+						  canonicalVehicleType(m_vehicle.type) == canon_state;
+	string vtype = matches_active ? m_vehicle.type : canon_state;
 	if(vtype.empty() || vtype == "None (On Foot)") {
 		pushToast("No active campaign vehicle to refuel.");
 		return false;
 	}
 
-	VehicleState ref_stats;
-	configureVehicleStats(ref_stats, vtype);
-	float max_fuel = m_vehicle_initialized ? m_vehicle.max_fuel : ref_stats.max_fuel;
-	float cur_fuel = m_vehicle_initialized ?
+	int max_hp = 0;
+	float max_fuel = 0.0f;
+	int seats = 0;
+	if(matches_active) {
+		max_fuel = m_vehicle.max_fuel;
+	} else {
+		vehicleStatsForType(state.vehicle, max_hp, max_fuel, seats);
+	}
+	float cur_fuel = matches_active ?
 						 m_vehicle.fuel :
 						 (state.vehicle_fuel >= 0.0f ? state.vehicle_fuel : max_fuel);
 	float missing_fuel = max(0.0f, max_fuel - cur_fuel);
-	bool needs_ammo = m_vehicle_initialized && m_vehicle.has_cannon &&
+	bool needs_ammo = matches_active && m_vehicle.has_cannon &&
 					  m_vehicle.cannon_ammo < m_vehicle.max_cannon_ammo;
 	if(missing_fuel <= 0.5f && !needs_ammo) {
-		pushToast(ref_stats.type + " fuel tank is already full.");
+		pushToast(vtype + " fuel tank is already full.");
 		return false;
 	}
 
 	int base_cost = max(10, int(std::ceil(missing_fuel * 1.5f)) + (needs_ammo ? 40 : 0));
 	int cost = barterBuyPrice(base_cost);
 	if(state.scrip < cost) {
-		pushToast("Need " + std::to_string(cost) + " Scrip to refuel " + ref_stats.type + ".");
+		pushToast("Need " + std::to_string(cost) + " Scrip to refuel " + vtype + ".");
 		return false;
 	}
 
 	state.scrip -= cost;
 	state.vehicle_fuel = max_fuel;
-	if(m_vehicle_initialized) {
+	if(matches_active) {
 		m_vehicle.fuel = m_vehicle.max_fuel;
 		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
 	}
-	pushToast(ref_stats.type + " refueled to " + std::to_string(int(std::round(max_fuel))) +
+	pushToast(vtype + " refueled to " + std::to_string(int(std::round(max_fuel))) +
 			  " for " + std::to_string(cost) + " Scrip.");
 	return true;
 }
@@ -3991,8 +4008,9 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 			if(!frag_proto.isValid())
 				frag_proto = findProto("frag_grenade", ProtoId::weapon);
 			if(frag_proto.isValid()) {
-				actor->giveItem(Item(frag_proto), 1);
-				recovered_frag = true;
+				ActorInventory &pc_inv = const_cast<ActorInventory &>(actor->inventory());
+				if(pc_inv.add(Item(frag_proto), 1) != -1)
+					recovered_frag = true;
 			}
 		}
 		pushToast(recovered_frag ? "Trap disarmed! (+50 XP, recovered Frag Grenade)" :

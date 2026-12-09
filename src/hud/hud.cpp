@@ -167,4 +167,9 @@ void Hud::setPCController(game::PPCController pc_controller) {
 		layer->setPCController(pc_controller);
 }
 
+void Hud::setPreferBurst(bool prefer_burst) {
+	if(m_main_panel)
+		m_main_panel->setPreferBurst(prefer_burst);
+}
+
 }

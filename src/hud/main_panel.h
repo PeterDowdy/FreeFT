@@ -14,6 +14,8 @@ class HudMainPanel : public HudLayer {
 
 	void setCurrentLayer(int layer_id);
 	void setCanShowLayer(int layer_id, bool can_show);
+	void setPreferBurst(bool prefer_burst) { m_prefer_burst = prefer_burst; }
+	const Actor *activeActor() const;
 
   private:
 	bool onEvent(const HudEvent &) override;
@@ -24,6 +26,7 @@ class HudMainPanel : public HudLayer {
 	PHudCharIcon m_hud_char_icon;
 	vector<PHudButton> m_hud_stances;
 	vector<PHudButton> m_hud_buttons;
+	bool m_prefer_burst = false;
 };
 
 }

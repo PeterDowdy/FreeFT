@@ -20,9 +20,16 @@ Character::Character(const string &name, const string &icon_name, const string &
 Character::Character(MemoryStream &sr) { load(sr); }
 
 void Character::validate() {
-	ASSERT(m_name.size() <= max_name_size);
-	ASSERT(m_icon_name.size() < max_icon_name_size);
-	ASSERT(m_proto_idx.isValid());
+	if(m_name.size() > max_name_size)
+		m_name.resize(max_name_size);
+	if(m_icon_name.size() >= max_icon_name_size)
+		m_icon_name.resize(max_icon_name_size - 1);
+	if(!m_proto_idx.isValid() || m_proto_idx.type() != ProtoId::actor) {
+		ProtoIndex fallback = findProto("BosMale", ProtoId::actor);
+		if(!fallback.isValid() && countProtos(ProtoId::actor) > 0)
+			fallback = ProtoIndex(0, ProtoId::actor);
+		m_proto_idx = fallback;
+	}
 }
 
 void Character::save(MemoryStream &sr) const {
@@ -129,8 +136,8 @@ const CharacterClass &CharacterClass::get(int id) {
 }
 
 PlayableCharacter::PlayableCharacter(const Character &character, int class_id)
-	: m_character(character), m_class_id((DASSERT(CharacterClass::isValidId(class_id)), class_id)) {
-}
+	: m_character(character),
+	  m_class_id(CharacterClass::isValidId(class_id) ? class_id : CharacterClass::defaultId()) {}
 
 PlayableCharacter::~PlayableCharacter() {}
 
@@ -139,7 +146,7 @@ PlayableCharacter::PlayableCharacter(MemoryStream &sr)
 	m_entity_ref.load(sr);
 	m_class_id = decodeInt(sr);
 	if(!CharacterClass::isValidId(m_class_id))
-		m_class_id = 0;
+		m_class_id = CharacterClass::defaultId();
 }
 
 void PlayableCharacter::save(MemoryStream &sr) const {

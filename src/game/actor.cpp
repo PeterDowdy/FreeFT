@@ -706,7 +706,17 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 		else if(aim_zone == 5)
 			damage_mod *= 1.30f; // groin
 
-		if(hit_actor && !hit_actor->isDead()) {
+		bool ff_blocked = false;
+		if(hit_actor && hit_actor != this && clientId() >= 0 && hit_actor->clientId() >= 0) {
+			if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
+										  nullptr;
+			   dm && dm->isTeamMode() && !dm->friendlyFire() &&
+			   dm->clientTeam(clientId()) == dm->clientTeam(hit_actor->clientId())) {
+				ff_blocked = true;
+			}
+		}
+
+		if(hit_actor && !hit_actor->isDead() && !ff_blocked) {
 			if(aim_zone == 2) {
 				hit_actor->applyEyeCripple(8.0f);
 			} else if(aim_zone == 3) {

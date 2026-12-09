@@ -4,6 +4,7 @@
 #include "game/brain.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/death_match.h"
 #include "game/single_player_mode.h"
 #include "game/turret.h"
 #include "game/weapon.h"
@@ -134,6 +135,11 @@ void ActorBrain::think() {
 	Actor *actor = this->actor();
 	if(!entity)
 		return;
+
+	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_world->gameMode())) {
+		if(dm->isMatchOver())
+			return;
+	}
 
 	if(const SinglePlayerMode *sp = SinglePlayerMode::activeInstance(); sp && factionId() != 0) {
 		if(sp->isTurnBasedPlayerTurn())

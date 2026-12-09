@@ -120,6 +120,9 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			m_pc_controller->setStance((Stance)event.value);
 		}
 		if(m_hud_weapon.get() == source) {
+			const Actor *actor = m_pc_controller->actor();
+			if(!actor || actor->isDead())
+				return true;
 			if(m_world) {
 				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
 					if(sp->isEnemyTurn()) {
@@ -130,6 +133,10 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 						sp->pushToast("Active soldier is unconscious!");
 						return true;
 					}
+					const auto &w = actor->inventory().weapon();
+					if(w.proto().max_ammo <= 0 ||
+					   actor->inventory().ammo().count >= w.proto().max_ammo)
+						return true;
 					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
 						sp->pushToast(sp->combatMode() == CombatMode::turn_based ?
 										  "Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
@@ -158,6 +165,10 @@ void HudMainPanel::setCurrentLayer(int layer_id) {
 		button->setEnabled(button->id() == layer_id);
 }
 
+const Actor *HudMainPanel::activeActor() const {
+	return m_pc_controller ? m_pc_controller->actor() : nullptr;
+}
+
 void HudMainPanel::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
 
@@ -181,7 +192,9 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_hud_char_icon->setHP(actor->hitPoints(), actor->proto().actor->hit_points);
 		m_hud_weapon->setWeapon(weapon);
 		m_hud_weapon->setAmmoCount(actor->inventory().ammo().count);
-		if(auto mode = actor->validateAttackMode(none))
+		if(m_prefer_burst && (weapon.attackModes() & AttackMode::burst))
+			m_hud_weapon->setAttackMode(AttackMode::burst);
+		else if(auto mode = actor->validateAttackMode(none))
 			m_hud_weapon->setAttackMode(*mode);
 		else if(weapon.attackModes() & AttackMode::single)
 			m_hud_weapon->setAttackMode(AttackMode::single);

@@ -99,6 +99,7 @@ Door::Door(CXmlNode node) : EntityImpl(node) {
 			m_state = target_state;
 			playSequence(m_proto.seq_ids[m_state], false);
 			m_bbox = computeBBox(m_state);
+			m_close_time = -1.0;
 		}
 	}
 }
@@ -300,7 +301,7 @@ void Door::think() {
 		m_update_anim = false;
 	}
 	if(m_hit_points > 0 && classId() == DoorClassId::sliding && m_state == DoorState::opened_in &&
-	   currentTime() > m_close_time) {
+	   m_close_time > 0.0 && currentTime() > m_close_time) {
 		FBox bbox = computeBBox(DoorState::closed);
 		if((bool)findAny(bbox + pos(), {Flags::entity | Flags::colliding, ref()})) {
 			m_close_time = currentTime() + 1.5;
@@ -308,6 +309,7 @@ void Door::think() {
 			m_bbox = bbox;
 			m_state = DoorState::closing_in;
 			m_update_anim = true;
+			m_close_time = -1.0;
 		}
 	}
 }

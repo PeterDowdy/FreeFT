@@ -180,6 +180,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	int m_active_turn_client = -1;
 	double m_turn_timer = turn_duration;
 	AdminCallback m_admin_callback;
+	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
 	double m_match_elapsed = 0.0;
@@ -249,8 +250,6 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int m_point_budget = 5000;
 	int m_active_turn_client = -1;
 	double m_turn_timer = 0.0;
-	bool m_skirmish_round_awarded = false;
-	bool m_skirmish_round_reset_pending = false;
 	double m_match_elapsed = 0.0;
 	int m_team_scores[2] = {0, 0};
 	bool m_match_over = false;

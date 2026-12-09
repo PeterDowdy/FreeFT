@@ -767,7 +767,7 @@ static void nextUncompletedMissionBriefing(const CampaignState &state, int bunke
 					summary = "Intercept and destroy the Raider supply convoy passing through "
 							  "Macomb before they reinforce the region.";
 				else if(stem == "mission05")
-					summary = "Investigate the ancient Preoria vault complex and neutralize the "
+					summary = "Investigate the ancient Peoria vault complex and neutralize the "
 							  "automated defenses.";
 				else if(stem == "mission06")
 					summary = "Beastlords have laid siege to Quincy. Defend the Ghoul Mayor "
@@ -3817,6 +3817,8 @@ void Controller::onInput(const InputEvent &event) {
 		openHubModal(HubModal::recruit);
 	else if(event.keyDown('b') && singlePlayerMode()) {
 		m_prefer_burst = !m_prefer_burst;
+		if(m_hud)
+			m_hud->setPreferBurst(m_prefer_burst);
 		showHudNotification(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
 	} else if(event.keyDown('k') && isBunkerMap())
 		openHubModal(HubModal::merchant);
@@ -3913,6 +3915,14 @@ void Controller::onInput(const InputEvent &event) {
 				}
 			}
 			if(near_vehicle) {
+				if(enemy_turn) {
+					showHudNotification("Enemy turn in progress!");
+					return;
+				}
+				if(pc_unconscious) {
+					showHudNotification("Active soldier is unconscious!");
+					return;
+				}
 				m_trunk_left_focus = false;
 				m_trunk_left_scroll = 0;
 				m_trunk_right_scroll = 0;
@@ -4105,6 +4115,7 @@ void Controller::onInput(const InputEvent &event) {
 			using CM = std::decay_t<decltype(sp->combatMode())>;
 			if(sp->combatMode() == CM::turn_based || sp->combatMode() == CM::itb) {
 				sp->endTurn();
+				m_selected_pcs = {sp->activePCIndex()};
 			}
 		}
 	} else if((event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) &&
@@ -4303,32 +4314,29 @@ void Controller::onInput(const InputEvent &event) {
 		} else if(m_isect.isTile()) {
 			// TODO: pixel intersect always returns distance == 0
 			int3 wpos = int3(m_screen_ray.at(m_isect.distance()) + float3(0, 0.5f, 0));
-			if(auto *sp = singlePlayerMode()) {
-				using CM = std::decay_t<decltype(sp->combatMode())>;
-				float move_ap = 2.0f;
-				if(actor) {
-					float3 target_pos = float3(wpos);
-					move_ap = sp->movementAPCost(distance(actor->pos().xz(), target_pos.xz()));
-				}
-				if(sp->combatMode() != CM::real_time && !sp->spendAP(move_ap)) {
-					showHudNotification(
-						sp->combatMode() == CM::turn_based ?
-							stdFormat("Not enough AP to move (%.1f AP) - Press ENTER to End Turn",
-									  move_ap) :
-							stdFormat("Not enough AP to move (%.1f AP)", move_ap));
-					return;
-				}
-			}
-
 			bool run =
 				actor &&
 				!event.pressed(
 					InputModifier::lshift); // && distance(float3(wpos), actor->pos()) > 10.0f;
-			if(auto *sp = singlePlayerMode(); sp && m_command_all_squad && sp->pcCount() > 1) {
+			auto *sp = singlePlayerMode();
+			bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
+			bool multi_sel = sp && !multi_all && m_selected_pcs.size() > 1;
+			bool uses_ap = sp && sp->combatMode() != CombatMode::real_time;
+
+			if(multi_all && !uses_ap) {
 				sp->moveSquadInFormation(float3(wpos), run);
-			} else if(auto *sp = singlePlayerMode(); sp && m_selected_pcs.size() > 1) {
+			} else if(multi_all || multi_sel) {
+				vector<int> move_indices;
+				if(multi_all) {
+					for(int i = 0; i < sp->pcCount(); i++)
+						move_indices.push_back(i);
+				} else {
+					move_indices = m_selected_pcs;
+				}
+
 				int slot = 0;
-				for(int pc_idx : m_selected_pcs) {
+				int moved_count = 0;
+				for(int pc_idx : move_indices) {
 					PlayableCharacter *member = sp->pcAt(pc_idx);
 					Actor *member_actor =
 						member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
@@ -4340,10 +4348,46 @@ void Controller::onInput(const InputEvent &event) {
 						int side = (slot % 2 == 1) ? 1 : -1;
 						offset = int3(side * ring * 3, 0, -ring * 2);
 					}
+					if(uses_ap) {
+						SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
+						if(!mrpg || mrpg->unconscious ||
+						   (mrpg->in_vehicle && pc_idx != sp->activePCIndex()))
+							continue;
+						float member_ap = sp->movementAPCost(
+							distance(member_actor->pos().xz(), float3(wpos + offset).xz()));
+						if(mrpg->ap < member_ap)
+							continue;
+						mrpg->ap = max(0.0f, mrpg->ap - member_ap);
+					}
 					m_world->sendOrder(new MoveOrder(wpos + offset, run), member->entityRef());
 					slot++;
+					moved_count++;
+				}
+				if(uses_ap && moved_count == 0) {
+					showHudNotification(
+						sp->combatMode() == CombatMode::turn_based ?
+							"Not enough AP to move - Press ENTER to End Turn" :
+							"Not enough AP to move");
+					return;
 				}
 			} else {
+				if(sp) {
+					float move_ap = 2.0f;
+					if(actor) {
+						float3 target_pos = float3(wpos);
+						move_ap =
+							sp->movementAPCost(distance(actor->pos().xz(), target_pos.xz()));
+					}
+					if(uses_ap && !sp->spendAP(move_ap)) {
+						showHudNotification(
+							sp->combatMode() == CombatMode::turn_based ?
+								stdFormat(
+									"Not enough AP to move (%.1f AP) - Press ENTER to End Turn",
+									move_ap) :
+								stdFormat("Not enough AP to move (%.1f AP)", move_ap));
+						return;
+					}
+				}
 				m_world->sendOrder(new MoveOrder(wpos, run), m_actor_ref);
 			}
 		}
@@ -4599,8 +4643,17 @@ void Controller::update(double time_diff) {
 	if(actor && actor->isDead())
 		actor = nullptr;
 
-	if(const auto *sp = singlePlayerMode())
+	if(const auto *sp = singlePlayerMode()) {
 		m_aim_zone = sp->aimZone(actor);
+		if(sp->combatMode() == CombatMode::itb) {
+			int active_idx = sp->activePCIndex();
+			if(m_selected_pcs.size() != 1 || m_selected_pcs[0] != active_idx)
+				m_selected_pcs = {active_idx};
+			m_command_all_squad = false;
+		}
+	}
+	if(m_hud)
+		m_hud->setPreferBurst(m_prefer_burst);
 
 	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
 		healActor(actor);
@@ -9243,7 +9296,20 @@ void Controller::drawVehicleTrunkModal(Canvas2D &canvas) const {
 			canvas.addRect(row, hov ? FColor(1.0f, 0.90f, 0.38f, 0.96f) :
 									  FColor(0.32f, 0.58f, 0.52f, 0.80f));
 			const string &item_str = state.vehicle_trunk[right_scroll + i];
-			string lbl = stdFormat("[%d] %s", i + 1, item_str.c_str());
+			ProtoIndex proto = findProto(item_str, ProtoId::other);
+			if(!proto.isValid())
+				proto = findProto(item_str, ProtoId::weapon);
+			if(!proto.isValid())
+				proto = findProto(item_str, ProtoId::armour);
+			if(!proto.isValid())
+				proto = findProto(item_str, ProtoId::ammo);
+			string display_name = item_str;
+			if(proto.isValid()) {
+				Item tmp_item(proto);
+				if(!tmp_item.name().empty())
+					display_name = tmp_item.name();
+			}
+			string lbl = stdFormat("[%d] %s", i + 1, display_name.c_str());
 			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
 					  {(IColor)FColor(0.95f, 0.98f, 0.88f, 1.0f), ColorId::black}, lbl);
 		}

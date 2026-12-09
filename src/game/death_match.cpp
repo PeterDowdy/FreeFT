@@ -452,6 +452,12 @@ void DeathMatchServer::checkVictoryConditions() {
 				}
 			}
 		}
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			if(ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n)) {
+				if(ent->AI() && !ent->isDead() && !ent->isDying())
+					ent->setOrder(POrder(new IdleOrder()), true);
+			}
+		}
 	}
 }
 
@@ -460,6 +466,7 @@ void DeathMatchServer::resetMatch() {
 	m_team_scores[1] = 0;
 	m_match_elapsed = 0.0;
 	m_match_over = false;
+	m_skirmish_round_started = false;
 	m_skirmish_round_awarded = false;
 	m_skirmish_round_reset_pending = false;
 	m_rematch_timer = 0.0;
@@ -544,6 +551,7 @@ void DeathMatchServer::resetMatch() {
 }
 
 void DeathMatchServer::resetSkirmishRound() {
+	m_skirmish_round_started = false;
 	m_vehicle_drivers.clear();
 	m_vehicle_driver_last_hp.clear();
 	m_vehicle_ram_cooldowns.clear();
@@ -896,8 +904,10 @@ void DeathMatchServer::tick(double time_diff) {
 	if(m_mode_name == "skirmish") {
 		int total_pcs[2], alive_pcs[2];
 		countTeamActors(total_pcs, alive_pcs);
-		if(alive_pcs[0] > 0 && alive_pcs[1] > 0)
+		if(alive_pcs[0] > 0 && alive_pcs[1] > 0) {
+			m_skirmish_round_started = true;
 			skirmish_mid_round = true;
+		}
 	}
 
 	for(auto &it : m_clients) {
@@ -1337,10 +1347,12 @@ void DeathMatchServer::tick(double time_diff) {
 		}
 		int total_pcs[2], alive_pcs[2];
 		countTeamActors(total_pcs, alive_pcs);
+		if(alive_pcs[0] > 0 && alive_pcs[1] > 0)
+			m_skirmish_round_started = true;
 		if(m_skirmish_round_awarded) {
 			if(alive_pcs[0] > 0 && alive_pcs[1] > 0)
 				m_skirmish_round_awarded = false;
-		} else if((total_pcs[0] > 1 || total_pcs[1] > 1) && total_pcs[0] > 0 && total_pcs[1] > 0) {
+		} else if(m_skirmish_round_started && total_pcs[0] >= 1 && total_pcs[1] >= 1) {
 			int winner_team = -1;
 			if(alive_pcs[0] == 0 && alive_pcs[1] > 0)
 				winner_team = 1;
@@ -1538,12 +1550,9 @@ void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 			if(m_mode_name == "skirmish") {
 				int total_pcs[2], alive_pcs[2];
 				countTeamActors(total_pcs, alive_pcs, target_ref);
-				if(total_pcs[0] <= 1 && total_pcs[1] <= 1) {
-					m_team_scores[killer_team]++;
-					state_changed = true;
-				} else if(!m_skirmish_round_awarded && target_team >= 0 && target_team < 2 &&
-						  total_pcs[target_team] > 0 && alive_pcs[target_team] == 0 &&
-						  alive_pcs[killer_team] > 0) {
+				if(m_skirmish_round_started && !m_skirmish_round_awarded && target_team >= 0 &&
+				   target_team < 2 && total_pcs[0] >= 1 && total_pcs[1] >= 1 &&
+				   alive_pcs[target_team] == 0 && alive_pcs[killer_team] > 0) {
 					m_team_scores[killer_team]++;
 					m_skirmish_round_awarded = true;
 					m_skirmish_round_reset_pending = true;
@@ -1582,13 +1591,21 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 	if(msg_type == MessageId::update_client) {
 		GameClient pending;
 		pending.load(sr);
+		if((int)pending.pcs.size() > m_squad_size) {
+			sendSystemMessage(source_id, "Squad size exceeds server limit!");
+			replicateClient(source_id, source_id);
+			return;
+		}
 		int total_cost = 0;
 		for(auto &pc : pending.pcs) {
-			if(!CharacterClass::isValidId(pc.classId()))
-				pc.setClassId(CharacterClass::defaultId());
-			total_cost += estimateClassCost(pc.classId());
+			int class_id = pc.classId();
+			if(!CharacterClass::isValidId(class_id) ||
+			   !CharacterClass::get(class_id).isValidForActor(pc.character().proto().id))
+				class_id = CharacterClass::defaultId();
+			pc.setClassId(class_id);
+			total_cost += estimateClassCost(class_id);
 		}
-		if((int)pending.pcs.size() > m_squad_size || total_cost > m_point_budget) {
+		if(total_cost > m_point_budget) {
 			sendSystemMessage(source_id, "Loadout exceeds point budget!");
 			replicateClient(source_id, source_id);
 			return;
@@ -1599,26 +1616,44 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			if(existing.nick_name.size() > 32)
 				existing.nick_name.resize(32);
 		}
+		auto despawn_pc = [&](EntityRef old_ref) {
+			if(!old_ref)
+				return;
+			if(const Actor *old_actor = m_world.refEntity<Actor>(old_ref)) {
+				float3 drop_pos = old_actor->pos();
+				dropClientFlags(source_id, &drop_pos, old_ref);
+			} else {
+				dropClientFlags(source_id, nullptr, old_ref);
+			}
+			if(auto ci = m_client_infos.find(source_id);
+			   ci != m_client_infos.end() && ci->second.in_vehicle) {
+				auto dit = m_vehicle_drivers.find(source_id);
+				if(dit == m_vehicle_drivers.end() || dit->second == old_ref)
+					dismountClient(source_id, true);
+			}
+			m_world.removeEntity(old_ref);
+		};
 		vector<PlayableCharacter> updated_pcs;
 		updated_pcs.reserve(pending.pcs.size());
 		for(int i = 0; i < (int)pending.pcs.size(); i++) {
-			int class_id = CharacterClass::isValidId(pending.pcs[i].classId()) ?
-							   pending.pcs[i].classId() :
-							   CharacterClass::defaultId();
+			int class_id = pending.pcs[i].classId();
+			if(!CharacterClass::isValidId(class_id) ||
+			   !CharacterClass::get(class_id).isValidForActor(pending.pcs[i].character().proto().id))
+				class_id = CharacterClass::defaultId();
 			PlayableCharacter sanitized(pending.pcs[i].character(), class_id);
 			if(i < (int)existing.pcs.size()) {
 				EntityRef old_ref = existing.pcs[i].entityRef();
 				if(existing.pcs[i].character() == pending.pcs[i].character()) {
 					sanitized.setEntityRef(old_ref);
 				} else if(old_ref) {
-					m_world.removeEntity(old_ref);
+					despawn_pc(old_ref);
 				}
 			}
 			updated_pcs.push_back(std::move(sanitized));
 		}
 		for(int i = (int)pending.pcs.size(); i < (int)existing.pcs.size(); i++) {
 			if(existing.pcs[i].entityRef())
-				m_world.removeEntity(existing.pcs[i].entityRef());
+				despawn_pc(existing.pcs[i].entityRef());
 		}
 		existing.pcs = std::move(updated_pcs);
 		replicateClient(source_id);

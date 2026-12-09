@@ -245,25 +245,33 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 	}
 
 	// Ammo (checked before weapons to avoid shotgun/gauss/rocket/energy collisions)
-	if(has("7.62") || has("762"))
-		return tryId("762mm", ProtoId::ammo);
-	if(has("5.56") || has("556"))
-		return tryId("556mm", ProtoId::ammo);
-	if(has("9mm") && has("ap"))
-		return tryId("9mm_ap", ProtoId::ammo);
-	if(has("9mm") && has("jhp"))
-		return tryId("9mm_jhp", ProtoId::ammo);
-	if(has("9mm"))
-		return tryId("9mm_ball", ProtoId::ammo);
-	if(has(".45") || has("45_cal") || has("45 cal"))
-		return tryId("45_cal", ProtoId::ammo);
-	if(has(".44") || has("44_mag") || has("44 mag"))
-		return tryId("44_mag", ProtoId::ammo);
+	bool looks_like_weapon = has("pistol") || has("smg") || has("beretta") || has("mauser") ||
+							 has("colt") || has("magnum") || has("rifle") || has("deagle") ||
+							 has("gun") || has("carbine") || has("revolver") || has("uzi") ||
+							 has("mp5") || has("ak") || has("m16") || has("m60") || has("fn") ||
+							 has("saw") || has("minigun") || has("launcher");
+	if(!looks_like_weapon || has("ammo")) {
+		if(has("7.62") || has("762"))
+			return tryId("762mm", ProtoId::ammo);
+		if(has("5.56") || has("556"))
+			return tryId("556mm", ProtoId::ammo);
+		if(has("9mm") && has("ap"))
+			return tryId("9mm_ap", ProtoId::ammo);
+		if(has("9mm") && has("jhp"))
+			return tryId("9mm_jhp", ProtoId::ammo);
+		if(has("9mm"))
+			return tryId("9mm_ball", ProtoId::ammo);
+		if(has(".45") || has("45_cal") || has("45 cal"))
+			return tryId("45_cal", ProtoId::ammo);
+		if(has(".44") || has("44_mag") || has("44 mag"))
+			return tryId("44_mag", ProtoId::ammo);
+	}
 	if(has("12ga") || has("12 ga") || has("shell"))
 		return tryId("12ga_shells", ProtoId::ammo);
 	if(has("2mm"))
 		return tryId("2mm_ec", ProtoId::ammo);
-	if(has("fusion") || has("microfusion") || has("energy cell") || has("cell"))
+	if(has("energy cell") || has("fusion") || has("microfusion") ||
+	   (has("cell") && !has("key") && !has("prison")))
 		return tryId("fusion_cell", ProtoId::ammo);
 	if(has("rocket_ap") || has("rocket_he") || (has("rocket") && !has("launcher")))
 		return tryId("rocket_ap", ProtoId::ammo);
