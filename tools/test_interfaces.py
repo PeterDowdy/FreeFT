@@ -341,8 +341,9 @@ def run_phase2_ingame(
 		if not ok:
 			return results
 
-		# Wait for map load and first frames to render.
+		# Wait for map load, dismiss the mission briefing modal, and let first frames render.
 		time.sleep(2.5)
+		session.key("Return", settle=0.7)
 
 		def capture_step(label: str, filename: str) -> None:
 			if not session.is_alive():

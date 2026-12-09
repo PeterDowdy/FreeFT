@@ -179,6 +179,28 @@ void ActorBrain::think() {
 			float best_dist = inf;
 
 			for(int n = 0; n < (int)enemies.size(); n++) {
+				if(sp && factionId() != 0) {
+					// In SP, don't passively execute non-PC faction-0 hostages/VIPs off-screen
+					// before the player squad is nearby.
+					bool is_pc = sp->isValidIndex(sp->findPC(enemies[n]));
+					if(!is_pc) {
+						bool pc_nearby = false;
+						FBox my_box = entity->boundingBox();
+						for(int p = 0; p < sp->pcCount(); p++) {
+							const PlayableCharacter *pc = sp->pcAt(p);
+							if(!pc)
+								continue;
+							const Actor *pc_act = m_world->refEntity<Actor>(pc->entityRef());
+							if(pc_act && !pc_act->isDead() &&
+							   distance(my_box, pc_act->boundingBox()) < 90.0f) {
+								pc_nearby = true;
+								break;
+							}
+						}
+						if(!pc_nearby)
+							continue;
+					}
+				}
 				float dist = distance(entity->boundingBox(), m_world->refBBox(enemies[n]));
 				if(sp) {
 					float sneak_factor = sp->rpgSneakDetectionFactor(enemies[n]);

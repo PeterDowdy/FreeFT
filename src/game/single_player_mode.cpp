@@ -7085,7 +7085,8 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 	}
 
-	if(!m_world_text_announced && !m_world_text_rules.empty() && m_mission_elapsed >= 3.0) {
+	if(!m_world_text_announced && !m_world_text_rules.empty() && m_trigger_vm.triggerCount() == 0 &&
+	   m_mission_elapsed >= 3.0) {
 		m_world_text_announced = true;
 		pushToast(m_world_text_rules[0]);
 	}

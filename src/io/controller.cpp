@@ -552,12 +552,12 @@ static constexpr int s_world_map_nodes_per_page = 9;
 
 static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
 	{
-		{"Bunker Alpha", "Act I Base", "bunker01.xml", 0.09f, 0.22f},
-		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.19f, 0.48f},
-		{"Freeport", "Mission 02", "mission02.xml", 0.25f, 0.18f},
+		{"Bunker Alpha", "Act I Base", "bunker01.xml", 0.09f, 0.27f},
+		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.19f, 0.50f},
+		{"Freeport", "Mission 02", "mission02.xml", 0.28f, 0.15f},
 		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
 		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
-		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.46f, 0.18f},
+		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.48f, 0.18f},
 		{"Peoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
 		{"Quincy", "Mission 06", "mission06.xml", 0.60f, 0.48f},
 		{"Mardin", "Mission 07", "mission07.xml", 0.69f, 0.22f},
@@ -3656,29 +3656,44 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 void Controller::loadLocaleStrings() {
 	m_locale_strings.clear();
 	auto candidates = localeFilesForMap(m_world->mapName());
-	if(candidates.empty())
-		return;
 
 	std::error_code ec;
-	fs::path path;
+	auto loadFileIfPresent = [&](const fs::path &p) {
+		if(fs::exists(p, ec) && fs::is_regular_file(p, ec)) {
+			string content = readLocaleFileBytes(p);
+			if(!content.empty())
+				parseLocaleText(content, m_locale_strings);
+		}
+	};
+
 	for(const auto &rel : candidates) {
 		fs::path p1 = fs::path(ResManager::instance().dataPath()) / rel;
-		if(fs::exists(p1, ec) && fs::is_regular_file(p1, ec)) {
-			path = p1;
-			break;
-		}
-		fs::path p2 = fs::path("data") / rel;
-		if(fs::exists(p2, ec) && fs::is_regular_file(p2, ec)) {
-			path = p2;
-			break;
+		if(fs::exists(p1, ec) && fs::is_regular_file(p1, ec))
+			loadFileIfPresent(p1);
+		else
+			loadFileIfPresent(fs::path("data") / rel);
+	}
+
+	// Also load all mission-directory locale .txt files (e.g. MIS_01_Speech.txt for objectives/failures)
+	string stem = mapStem(m_world->mapName());
+	if(!stem.empty()) {
+		fs::path mission_dirs[2] = {
+			fs::path(ResManager::instance().dataPath()) / "locale" / "missions" / stem,
+			fs::path("data") / "locale" / "missions" / stem,
+		};
+		for(const fs::path &dir : mission_dirs) {
+			if(fs::exists(dir, ec) && fs::is_directory(dir, ec)) {
+				for(const auto &entry : fs::directory_iterator(dir, ec)) {
+					if(ec || !entry.is_regular_file(ec))
+						continue;
+					string ext = toLowerCopy(entry.path().extension().string());
+					if(ext == ".txt")
+						loadFileIfPresent(entry.path());
+				}
+				break;
+			}
 		}
 	}
-	if(path.empty())
-		return;
-
-	string content = readLocaleFileBytes(path);
-	if(!content.empty())
-		parseLocaleText(content, m_locale_strings);
 }
 
 string Controller::lookupLocale(const string &key, const string &fallback) const {
