@@ -36,6 +36,7 @@ class HudStats : public HudLayer {
 	PHudButton m_button_up;
 	PHudButton m_button_down;
 	vector<CachedStat> m_cached_stats;
+	string m_header_text;
 	string m_stats;
 };
 

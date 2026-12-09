@@ -2,12 +2,15 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "hud/stats.h"
+#include "game/death_match.h"
 #include "game/game_mode.h"
 #include "game/pc_controller.h"
 #include "game/world.h"
 #include "hud/button.h"
 #include "hud/grid.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
 
@@ -94,15 +97,57 @@ void HudStats::onUpdate(double time_diff) {
 
 void HudStats::updateData() {
 	vector<CachedStat> current;
+	string header_text = "Statistics:";
+
 	if(m_pc_controller) {
-		const GameModeClient *game_mode =
-			dynamic_cast<const GameModeClient *>(m_pc_controller->world().gameMode());
+		const GameMode *base_mode = m_pc_controller->world().gameMode();
+		const GameModeClient *game_mode = dynamic_cast<const GameModeClient *>(base_mode);
+		const DeathMatch *dm = dynamic_cast<const DeathMatch *>(base_mode);
+
+		if(dm) {
+			if(dm->isMatchOver() && !dm->winnerText().empty()) {
+				if(dm->isTeamMode())
+					header_text = format("% (RED % - % BLU)", dm->winnerText(), dm->teamScore(0),
+										 dm->teamScore(1));
+				else
+					header_text = dm->winnerText();
+			} else {
+				int rem = (int)max(0.0, dm->matchTimeRemaining());
+				char time_buf[16];
+				std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", rem / 60, rem % 60);
+				if(dm->isTeamMode())
+					header_text = format("RED % - % BLU  [%]", dm->teamScore(0), dm->teamScore(1),
+										 time_buf);
+				else
+					header_text = format("Scoreboard  [%]", time_buf);
+			}
+		}
+
 		if(game_mode) {
 			const auto &stats = game_mode->stats();
 			current.reserve(stats.size());
-			for(const auto &stat : stats)
-				current.push_back({stat.nick_name, stat.kills, stat.deaths});
+			bool team_mode = dm && dm->isTeamMode();
+			for(const auto &stat : stats) {
+				string display_name = stat.nick_name;
+				if(team_mode) {
+					int team = dm->clientTeam(stat.client_id);
+					display_name = (team == 0 ? "[RED] " : "[BLU] ") + stat.nick_name;
+				}
+				current.push_back({std::move(display_name), stat.kills, stat.deaths});
+			}
+			std::sort(current.begin(), current.end(), [](const CachedStat &a, const CachedStat &b) {
+				if(a.kills != b.kills)
+					return a.kills > b.kills;
+				if(a.deaths != b.deaths)
+					return a.deaths < b.deaths;
+				return a.nick_name < b.nick_name;
+			});
 		}
+	}
+
+	if(header_text != m_header_text) {
+		m_header_text = header_text;
+		setTitle(m_header_text);
 	}
 
 	if(current == m_cached_stats)

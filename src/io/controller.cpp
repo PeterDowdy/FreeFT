@@ -3138,6 +3138,20 @@ void Controller::onInput(const InputEvent &event) {
 			updateFogOfWar();
 		}
 		showHudNotification(m_fow_enabled ? "Fog of War: ON" : "Fog of War: OFF");
+	} else if(event.keyDown('e') && !singlePlayerMode()) {
+		if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
+			int local_client_id = -1;
+			if(actor)
+				local_client_id = actor->clientId();
+			else if(m_actor_ref)
+				local_client_id = m_game_mode->findPC(m_actor_ref).client_id;
+			if(local_client_id >= 0) {
+				if(dm->dismountClientVehicle(local_client_id))
+					showHudNotification("Dismounted vehicle");
+				else
+					showHudNotification("Not currently inside a vehicle");
+			}
+		}
 	} else if(event.keyDown('f') && !singlePlayerMode()) {
 		if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
 			int local_client_id = -1;
@@ -3621,6 +3635,43 @@ void Controller::update(double time_diff) {
 		string pending_movie = tryConsumePendingMovie(sp->triggerVM());
 		if(!pending_movie.empty())
 			playMovie(pending_movie);
+	} else if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
+		static const DeathMatch *s_chat_dm = nullptr;
+		static size_t s_chat_seen = 0;
+		static string s_chat_last_line;
+
+		if(dm != s_chat_dm) {
+			s_chat_dm = dm;
+			s_chat_seen = 0;
+			s_chat_last_line.clear();
+		}
+
+		const auto &chat_log = dm->chatLog();
+		if(chat_log.empty()) {
+			s_chat_seen = 0;
+			s_chat_last_line.clear();
+		} else if(chat_log.size() > s_chat_seen) {
+			for(size_t i = s_chat_seen; i < chat_log.size(); i++)
+				showHudNotification(chat_log[i], 4.5f);
+			s_chat_seen = chat_log.size();
+			s_chat_last_line = chat_log.back();
+		} else if(chat_log.size() == s_chat_seen && chat_log.back() != s_chat_last_line) {
+			size_t start_idx = chat_log.size() - 1;
+			for(size_t i = chat_log.size(); i > 0; i--) {
+				if(chat_log[i - 1] == s_chat_last_line) {
+					start_idx = i;
+					break;
+				}
+			}
+			for(size_t i = start_idx; i < chat_log.size(); i++)
+				showHudNotification(chat_log[i], 4.5f);
+			s_chat_last_line = chat_log.back();
+		} else if(chat_log.size() < s_chat_seen) {
+			for(const auto &line : chat_log)
+				showHudNotification(line, 4.5f);
+			s_chat_seen = chat_log.size();
+			s_chat_last_line = chat_log.back();
+		}
 	}
 
 	{
@@ -3748,6 +3799,7 @@ void Controller::update(double time_diff) {
 				   "  see_all <0|1>             - toggle visibility fog-of-war\n"
 				   "  fow [0|1]                 - toggle Fog of War shroud overlay (F7)\n"
 				   "  minimap [0|1]             - toggle tactical radar minimap (F6, SP)\n"
+				   "  say <msg>                 - send multiplayer chat message (MP)\n"
 				   "SP hotkeys: F2=combat mode, ENTER=end turn, Y=aim zone, X=sneak, W=overwatch,\n"
 				   "  H=formation, T=stance, G=grenade, E=trap/switch/vehicle, F3=RadAway, F4=char create,\n"
 				   "  U=stimpak, L=char sheet, M=world map, F5=swap weapon, F6=minimap, F7=FoW, F8=use item,\n"
@@ -4023,6 +4075,25 @@ void Controller::update(double time_diff) {
 			}
 		} else if(cmd == "center") {
 			centerCameraOnPC();
+		} else if(cmd == "say") {
+			if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode); dm && !is_sp) {
+				size_t pos = command.find("say");
+				string msg;
+				if(pos != string::npos) {
+					pos += 3;
+					while(pos < command.size() && std::isspace((unsigned char)command[pos]))
+						pos++;
+					msg = command.substr(pos);
+				}
+				while(!msg.empty() && std::isspace((unsigned char)msg.back()))
+					msg.pop_back();
+				if(msg.empty())
+					printf("Usage: say <message>\n");
+				else
+					dm->sendChatMessage(msg);
+			} else {
+				printf("say is only available in multiplayer mode\n");
+			}
 		} else if(cmd == "fow") {
 			if(strings.size() == 1) {
 				m_fow_enabled = !m_fow_enabled;
@@ -4664,7 +4735,7 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 	   m_dialogue_open || m_video_player.isPlaying())
 		return;
 	const auto *sp = singlePlayerMode();
-	if(!sp || sp->isDebriefPending() || sp->isMissionFailed())
+	if(sp && (sp->isDebriefPending() || sp->isMissionFailed()))
 		return;
 
 	float2 vp_size = float2(canvas.viewport().size());
@@ -4838,6 +4909,134 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 			canvas.addRect(brect, FColor(0.95f, 0.84f, 0.32f, 0.95f));
 			font.draw(canvas, float2(bx, by),
 					  {(IColor)FColor(1.0f, 0.92f, 0.45f, 1.0f), ColorId::black}, badge);
+		}
+
+		// CTF flag poles + world-space badges
+		float flag_pulse = 0.5f + 0.5f * std::sin(float(getTime()) * 5.0f);
+		for(const auto &flag : dm->ctfFlags()) {
+			bool is_red = (flag.team == 0);
+			FColor flag_col = is_red ? FColor(0.96f, 0.24f, 0.20f, 0.96f) :
+									   FColor(0.24f, 0.56f, 0.98f, 0.96f);
+			FColor glow_col = is_red ? FColor(1.0f, 0.36f, 0.28f, 0.42f + 0.36f * flag_pulse) :
+									   FColor(0.32f, 0.68f, 1.0f, 0.42f + 0.36f * flag_pulse);
+			FColor text_col = is_red ? FColor(1.0f, 0.52f, 0.46f, 1.0f) :
+									   FColor(0.54f, 0.80f, 1.0f, 1.0f);
+
+			canvas.setMaterial({});
+			if(!flag.at_home) {
+				float2 home_pt = worldToScreen(flag.home_pos) - float2(m_view_pos);
+				canvas.addEllipse(home_pt, float2(12.0f, 7.0f),
+								  FColor(flag_col.r, flag_col.g, flag_col.b, 0.45f), 16);
+			}
+
+			float2 base_pt = worldToScreen(flag.pos) - float2(m_view_pos);
+			float2 pole_top = base_pt - float2(0.0f, 44.0f);
+
+			canvas.addFilledEllipse(base_pt, float2(9.0f, 5.0f), FColor(0.04f, 0.06f, 0.04f, 0.68f),
+									16);
+			canvas.addEllipse(base_pt,
+							  float2(13.0f + flag_pulse * 5.0f, 7.5f + flag_pulse * 3.0f), glow_col,
+							  20);
+
+			float prev_w = canvas.segmentWidth();
+			canvas.setSegmentWidth(2.5f);
+			canvas.addSegment(base_pt, pole_top, FColor(0.86f, 0.90f, 0.86f, 0.96f));
+			canvas.setSegmentWidth(prev_w);
+
+			float wave = std::sin(float(getTime()) * 6.5f) * 2.5f;
+			FRect pennant(pole_top + float2(1.0f, 1.0f),
+						  pole_top + float2(24.0f, 15.0f + wave * 0.4f));
+			canvas.addFilledRect(pennant, flag_col);
+			canvas.addRect(pennant, FColor(1.0f, 0.96f, 0.88f, 0.88f));
+
+			string badge = is_red ? "[RED FLAG]" : "[BLU FLAG]";
+			if(flag.carrier_client >= 0)
+				badge += " CARRIED";
+			else if(!flag.at_home)
+				badge += " DROPPED";
+
+			float2 bsz = float2(font.evalExtents(badge).size());
+			float bx = pole_top.x - bsz.x * 0.5f;
+			float by = pole_top.y - bsz.y - 8.0f;
+			FRect brect(float2(bx - 6.0f, by - 3.0f), float2(bx + bsz.x + 6.0f, by + bsz.y + 3.0f));
+			canvas.addFilledRect(brect, FColor(0.04f, 0.06f, 0.04f, 0.90f));
+			canvas.addRect(brect, flag_col);
+			font.draw(canvas, float2(bx, by), {(IColor)text_col, ColorId::black}, badge);
+		}
+
+		// Compact MP match timer / team score strip when match is active
+		float2 vp_size = float2(canvas.viewport().size());
+		if(!dm->isMatchOver()) {
+			double rem = dm->matchTimeRemaining();
+			int red_score = dm->teamScore(0);
+			int blu_score = dm->teamScore(1);
+			if(rem > 0.0 || !dm->ctfFlags().empty() || red_score > 0 || blu_score > 0) {
+				int total_sec = max(0, (int)std::ceil(rem));
+				int mins = total_sec / 60;
+				int secs = total_sec % 60;
+				string strip = stdFormat("RED %d  |  %02d:%02d  |  BLU %d", red_score, mins, secs,
+										 blu_score);
+				float2 ssz = float2(font.evalExtents(strip).size());
+				float sx = (vp_size.x - ssz.x) * 0.5f;
+				float sy = 12.0f;
+				FRect srect(float2(sx - 12.0f, sy - 5.0f),
+							float2(sx + ssz.x + 12.0f, sy + ssz.y + 5.0f));
+				canvas.setMaterial({});
+				canvas.addFilledRect(srect, FColor(0.04f, 0.08f, 0.04f, 0.88f));
+				canvas.addRect(srect, FColor(0.45f, 0.88f, 0.42f, 0.92f));
+				font.draw(canvas, float2(sx, sy),
+						  {(IColor)FColor(0.92f, 0.98f, 0.84f, 1.0f), ColorId::black}, strip);
+			}
+		} else {
+			// Centered Fallout-styled Match Over banner
+			auto &title_font = res::getFont("liberation_24");
+			string title = "MATCH OVER";
+			string winner = dm->winnerText().empty() ? string("Match Complete") : dm->winnerText();
+			int red_score = dm->teamScore(0);
+			int blu_score = dm->teamScore(1);
+			string score_line =
+				(red_score > 0 || blu_score > 0) ?
+					stdFormat("RED %d  -  BLU %d", red_score, blu_score) :
+					string();
+			string hint = "Press [ESC] for menu";
+
+			float2 tsz = float2(title_font.evalExtents(title).size());
+			float2 wsz = float2(font.evalExtents(winner).size());
+			float2 ssz = score_line.empty() ? float2(0.0f, 0.0f) :
+											  float2(font.evalExtents(score_line).size());
+			float2 hsz = float2(font.evalExtents(hint).size());
+
+			float panel_w = max(380.0f, max(max(tsz.x, wsz.x), max(ssz.x, hsz.x)) + 64.0f);
+			float panel_h = score_line.empty() ? 132.0f : 160.0f;
+			FRect panel = centeredPanelRect(vp_size, panel_w, panel_h);
+			FRect inner(panel.min() + float2(5.0f, 5.0f), panel.max() - float2(5.0f, 5.0f));
+
+			canvas.setMaterial({});
+			canvas.addFilledRect(panel, FColor(0.03f, 0.07f, 0.03f, 0.94f));
+			float prev_w = canvas.segmentWidth();
+			canvas.setSegmentWidth(2.5f);
+			canvas.addRect(panel, FColor(0.96f, 0.80f, 0.28f, 0.98f));
+			canvas.setSegmentWidth(1.5f);
+			canvas.addRect(inner, FColor(0.36f, 0.86f, 0.38f, 0.86f));
+			canvas.setSegmentWidth(prev_w);
+
+			float cy = panel.y() + 18.0f;
+			title_font.draw(canvas, float2(panel.center().x - tsz.x * 0.5f, cy),
+							{(IColor)FColor(1.0f, 0.86f, 0.32f, 1.0f), ColorId::black}, title);
+			cy += tsz.y + 12.0f;
+
+			font.draw(canvas, float2(panel.center().x - wsz.x * 0.5f, cy),
+					  {(IColor)FColor(0.76f, 1.0f, 0.72f, 1.0f), ColorId::black}, winner);
+			cy += wsz.y + 10.0f;
+
+			if(!score_line.empty()) {
+				font.draw(canvas, float2(panel.center().x - ssz.x * 0.5f, cy),
+						  {(IColor)FColor(0.94f, 0.94f, 0.86f, 0.96f), ColorId::black}, score_line);
+				cy += ssz.y + 10.0f;
+			}
+
+			font.draw(canvas, float2(panel.center().x - hsz.x * 0.5f, panel.ey() - hsz.y - 14.0f),
+					  {(IColor)FColor(0.58f, 0.78f, 0.58f, 0.85f), ColorId::black}, hint);
 		}
 		return;
 	}

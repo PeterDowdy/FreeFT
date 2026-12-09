@@ -4,9 +4,18 @@
 #pragma once
 
 #include "game/game_mode.h"
+#include <deque>
 #include <map>
 
 namespace game {
+
+struct CtfFlag {
+	int team = 0;
+	float3 home_pos = float3(0, 0, 0);
+	float3 pos = float3(0, 0, 0);
+	int carrier_client = -1;
+	bool at_home = true;
+};
 
 struct ReplicatedVehicle {
 	int client_id = -1;
@@ -22,11 +31,33 @@ struct ReplicatedVehicle {
 
 class DeathMatch {
   public:
+	using CtfFlag = ::game::CtfFlag;
 	using ReplicatedVehicle = ::game::ReplicatedVehicle;
 
 	virtual ~DeathMatch() = default;
 	virtual vector<ReplicatedVehicle> activeVehicles() const = 0;
 	virtual bool fireClientVehicleCannon(int client_id, const float3 &target_pos) { return false; }
+	virtual bool dismountClientVehicle(int client_id) { return false; }
+
+	virtual const vector<CtfFlag> &ctfFlags() const {
+		static const vector<CtfFlag> empty;
+		return empty;
+	}
+	virtual bool isMatchOver() const { return false; }
+	virtual const string &winnerText() const {
+		static const string empty;
+		return empty;
+	}
+	virtual double matchTimeRemaining() const { return 0.0; }
+	virtual int teamScore(int team) const { return 0; }
+	virtual bool isTeamMode() const { return false; }
+	virtual int clientTeam(int client_id) const { return 0; }
+
+	virtual void sendChatMessage(const string &msg) {}
+	virtual const std::deque<string> &chatLog() const {
+		static const std::deque<string> empty;
+		return empty;
+	}
 };
 
 class DeathMatchServer : public GameModeServer, public DeathMatch {
@@ -34,6 +65,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr int respawn_delay = 5;
 	static constexpr double objective_cooldown = 5.0;
 	static constexpr int objective_score = 5;
+	static constexpr int ctf_score_limit = 3;
+	static constexpr int dm_score_limit = 25;
 
 	//TODO: decrease data sent over the net
 	DeathMatchServer(World &world, string mode = "deathmatch", int squad_size = 1);
@@ -41,12 +74,25 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	const string &modeName() const { return m_mode_name; }
 	int squadSize() const { return m_squad_size; }
-	bool isTeamMode() const;
+	bool isTeamMode() const override;
+	int clientTeam(int client_id) const override { return clientTeamFaction(client_id); }
 
 	void tick(double time_diff) override;
 	void onMessage(MemoryStream &, MessageId, int source_id) override;
 	vector<ReplicatedVehicle> activeVehicles() const override;
 	bool fireClientVehicleCannon(int client_id, const float3 &target_pos) override;
+	bool dismountClientVehicle(int client_id) override;
+
+	const vector<CtfFlag> &ctfFlags() const override { return m_ctf_flags; }
+	bool isMatchOver() const override { return m_match_over; }
+	const string &winnerText() const override { return m_winner_text; }
+	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
+	int teamScore(int team) const override {
+		return (team >= 0 && team < 2) ? m_team_scores[team] : 0;
+	}
+
+	void sendChatMessage(const string &msg) override;
+	const std::deque<string> &chatLog() const override { return m_chat_log; }
 
 	struct ClientInfo {
 		ClientInfo();
@@ -73,6 +119,13 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		int max_item_count = 0;
 	};
 
+	void initCtfFlags();
+	void updateCtfFlags(double time_diff, bool &state_dirty);
+	void dropClientFlags(int client_id, const float3 *drop_pos = nullptr);
+	void checkVictoryConditions();
+	void replicateMatchState(int target_id);
+	void broadcastChatLine(const string &line);
+
 	int clientTeamFaction(int client_id) const;
 	int findOpenSeat(int vehicle_id) const;
 	void dismountClient(int client_id, bool replicate_self);
@@ -84,11 +137,22 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	string m_mode_name;
 	int m_squad_size;
 	int m_next_vehicle_id = 1;
+	double m_match_time_limit = 600.0;
+	double m_match_elapsed = 0.0;
+	double m_match_sync_timer = 0.0;
+	int m_team_scores[2] = {0, 0};
+	bool m_match_over = false;
+	string m_winner_text;
+	vector<CtfFlag> m_ctf_flags;
+	std::deque<string> m_chat_log;
+
 	std::map<int, ClientInfo> m_client_infos;
 	std::map<int, double> m_objective_cooldowns;
 	std::map<pair<int, int>, ScavengerTrack> m_scavenger_tracks;
 	std::map<int, EntityRef> m_vehicle_drivers;
+	std::map<int, int> m_vehicle_driver_last_hp;
 	std::map<int, double> m_vehicle_ram_cooldowns;
+	std::map<int, double> m_vehicle_reboard_cooldowns;
 	std::map<int, double> m_vehicle_sync_timers;
 	std::map<int, float3> m_vehicle_last_pos;
 };
@@ -104,6 +168,20 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	void onMessage(MemoryStream &, MessageId, int source_id) override;
 	vector<ReplicatedVehicle> activeVehicles() const override;
 	bool fireClientVehicleCannon(int client_id, const float3 &target_pos) override;
+	bool dismountClientVehicle(int client_id) override;
+
+	const vector<CtfFlag> &ctfFlags() const override { return m_ctf_flags; }
+	bool isMatchOver() const override { return m_match_over; }
+	const string &winnerText() const override { return m_winner_text; }
+	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
+	int teamScore(int team) const override {
+		return (team >= 0 && team < 2) ? m_team_scores[team] : 0;
+	}
+	bool isTeamMode() const override { return m_is_team_mode; }
+	int clientTeam(int client_id) const override;
+
+	void sendChatMessage(const string &msg) override;
+	const std::deque<string> &chatLog() const override { return m_chat_log; }
 
 	const vector<GameClientStats> stats() const override;
 	const UserMessage userMessage(UserMessageType) override;
@@ -113,6 +191,14 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 
 	ClientInfo m_current_info;
 	std::map<int, ClientInfo> m_client_infos;
+	bool m_is_team_mode = false;
+	double m_match_time_limit = 600.0;
+	double m_match_elapsed = 0.0;
+	int m_team_scores[2] = {0, 0};
+	bool m_match_over = false;
+	string m_winner_text;
+	vector<CtfFlag> m_ctf_flags;
+	std::deque<string> m_chat_log;
 };
 
 }

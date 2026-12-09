@@ -71,6 +71,7 @@ Server::Server(const ServerConfig &config)
 	if(!isValidGameModeName(m_config.m_game_mode_name))
 		m_config.m_game_mode_name = "deathmatch";
 	m_config.m_squad_size = clamp(m_config.m_squad_size, 1, 4);
+	m_config.m_max_players = clamp(m_config.m_max_players, 1, (int)max_remote_hosts);
 	m_lobby_timeout = m_current_time = getTime();
 	printf("Creating server: %s (map: %s, mode: %s, squad: %d)\n", m_config.m_server_name.c_str(),
 		   m_config.m_map_name.c_str(), m_config.m_game_mode_name.c_str(), m_config.m_squad_size);
@@ -96,9 +97,13 @@ Server::~Server() {
 
 int Server::numActiveClients() const {
 	int out = 0;
-	for(int n = 0; n < (int)m_clients.size(); n++)
-		if(m_clients[n].isValid())
+	for(int n = 0; n < (int)m_clients.size(); n++) {
+		const ClientInfo &c = m_clients[n];
+		if(c.isValid() &&
+		   (c.mode == ClientMode::connected ||
+			(c.mode == ClientMode::connecting && c.is_loading_level)))
 			out++;
+	}
 	return out;
 }
 
@@ -118,7 +123,8 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 	while(const Chunk *chunk_ptr = host.getIChunk()) {
 		InChunk chunk(*chunk_ptr);
 
-		if(chunk.type() == ChunkType::join && client.mode == ClientMode::connecting) {
+		if(chunk.type() == ChunkType::join && client.mode == ClientMode::connecting &&
+		   !client.is_loading_level) {
 			chunk >> client.nick_name;
 			string password;
 			chunk >> password;
@@ -129,12 +135,13 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 			if(!m_config.m_password.empty() && password != m_config.m_password) {
 				refuse_reason = RefuseReason::wrong_password;
 				disconnect = true;
-			} else if(numActiveClients() > maxPlayers()) {
+			} else if(numActiveClients() >= maxPlayers()) {
 				refuse_reason = RefuseReason::server_full;
 				disconnect = true;
 			} else
 				for(int n = 0; n < (int)m_clients.size(); n++)
 					if(n != client_id && m_clients[n].isValid() &&
+					   m_clients[n].mode != ClientMode::to_be_removed &&
 					   m_clients[n].nick_name == client.nick_name) {
 						refuse_reason = RefuseReason::nick_already_used;
 						disconnect = true;

@@ -28,13 +28,12 @@
 
 #include "sys/gfx_device.h"
 
+#include <deque>
 #include <fwk/sys/on_fail.h>
 #include <fwk/vulkan/vulkan_window.h>
 
-#include <fwk/libs_msvc.h>
-#include <fwk/vulkan/vulkan_window.h>
-
 #ifdef FWK_PLATFORM_WINDOWS
+#include <fwk/libs_msvc.h>
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "mpg123.lib")
 #pragma comment(lib, "OpenAL32.lib")
@@ -164,6 +163,94 @@ class EditorWindow : public Window {
 		m_group_pad->setVisible(m_mode == editing_group);
 	}
 
+	XmlDocument captureSnapshot() const {
+		XmlDocument doc;
+		m_tile_map.saveToXML(doc);
+		m_entity_map.saveToXML(doc);
+		return doc;
+	}
+
+	void restoreSnapshot(const XmlDocument &doc) {
+		auto prev_tiles_mode =
+			m_tiles_editor ? m_tiles_editor->mode() : TilesEditor::mode_selecting_normal;
+		auto prev_entities_mode =
+			m_entities_editor ? m_entities_editor->mode() : EntitiesEditor::Mode::selecting;
+
+		auto tile_res = m_tile_map.loadFromXML(doc);
+		if(!tile_res)
+			tile_res.error().print();
+		auto ent_res = m_entity_map.loadFromXML(doc);
+		if(!ent_res)
+			ent_res.error().print();
+
+		recreateEditors();
+		if(m_tiles_editor)
+			m_tiles_editor->setMode(prev_tiles_mode);
+		if(m_entities_editor)
+			m_entities_editor->setMode(prev_entities_mode);
+	}
+
+	void pushUndoSnapshot() {
+		m_undo_stack.push_back(captureSnapshot());
+		if(m_undo_stack.size() > max_undo_snapshots)
+			m_undo_stack.pop_front();
+		m_redo_stack.clear();
+	}
+
+	void undo() {
+		if(m_undo_stack.empty())
+			return;
+		m_redo_stack.push_back(captureSnapshot());
+		if(m_redo_stack.size() > max_undo_snapshots)
+			m_redo_stack.pop_front();
+		XmlDocument snap = std::move(m_undo_stack.back());
+		m_undo_stack.pop_back();
+		restoreSnapshot(snap);
+		printf("Undo (remaining: %zu)\n", m_undo_stack.size());
+	}
+
+	void redo() {
+		if(m_redo_stack.empty())
+			return;
+		m_undo_stack.push_back(captureSnapshot());
+		if(m_undo_stack.size() > max_undo_snapshots)
+			m_undo_stack.pop_front();
+		XmlDocument snap = std::move(m_redo_stack.back());
+		m_redo_stack.pop_back();
+		restoreSnapshot(snap);
+		printf("Redo (remaining: %zu)\n", m_redo_stack.size());
+	}
+
+	void process(const InputState &state) override {
+		if(!m_file_dialog && (m_mode == editing_tiles || m_mode == editing_entities)) {
+			bool ctrl =
+				state.isKeyPressed(InputKey::lctrl) || state.isKeyPressed(InputKey::rctrl);
+			if(ctrl && state.isKeyDown('z')) {
+				undo();
+				return;
+			}
+			if(ctrl && state.isKeyDown('y')) {
+				redo();
+				return;
+			}
+
+			bool over_canvas = state.mousePos().x >= m_left_width;
+			bool will_edit = false;
+			if(state.isKeyDown(InputKey::del)) {
+				will_edit = true;
+			} else if(over_canvas && state.isMouseButtonDown(InputButton::left)) {
+				if(m_mode == editing_tiles && m_tiles_editor)
+					will_edit = !m_tiles_editor->isSelecting() || ctrl;
+				else if(m_mode == editing_entities && m_entities_editor)
+					will_edit =
+						(m_entities_editor->mode() == EntitiesEditor::Mode::placing) || ctrl;
+			}
+			if(will_edit)
+				pushUndoSnapshot();
+		}
+		Window::process(state);
+	}
+
 	virtual bool onEvent(const Event &ev) {
 		if(ev.source == m_tiles_editor.get())
 			m_tiles_pad->onEvent(ev);
@@ -219,6 +306,8 @@ class EditorWindow : public Window {
 			auto result = m_level.load(mapName(file_name));
 			if(!result)
 				result.error().print();
+			m_undo_stack.clear();
+			m_redo_stack.clear();
 			recreateEditors();
 		}
 		printf("(%.2f sec)\n", getTime() - time);
@@ -295,6 +384,10 @@ class EditorWindow : public Window {
 	int m_left_width;
 	FilePath m_maps_path;
 	double m_start_time = getTime();
+
+	static constexpr size_t max_undo_snapshots = 10;
+	std::deque<XmlDocument> m_undo_stack;
+	std::deque<XmlDocument> m_redo_stack;
 };
 
 void preloadTiles() {
