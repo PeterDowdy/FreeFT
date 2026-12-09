@@ -55,6 +55,7 @@ class Controller {
 		encounter_prompt,
 		ending_choice,
 		save_slots,
+		loot_transfer,
 	};
 
 	void updatePC();
@@ -86,6 +87,7 @@ class Controller {
 	void drawEncounterPromptModal(Canvas2D &) const;
 	void drawEndingChoiceModal(Canvas2D &) const;
 	void drawSaveSlotsModal(Canvas2D &) const;
+	void drawLootTransferModal(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
@@ -149,6 +151,7 @@ class Controller {
 
 	int2 m_view_pos;
 	int2 m_last_mouse_pos;
+	int2 m_last_viewport_size = {0, 0};
 
 	enum class CursorMode {
 		none,
@@ -226,6 +229,11 @@ class Controller {
 	bool m_drag_selecting = false;
 	int2 m_drag_start = {0, 0};
 	int2 m_drag_end = {0, 0};
+	vector<int> m_selected_pcs;
+
+	// Two-pane container / corpse loot transfer state
+	game::EntityRef m_loot_target_ref;
+	bool m_loot_left_focus = false;
 
 	// Scrollable combat / event log ticker
 	std::deque<string> m_combat_log;

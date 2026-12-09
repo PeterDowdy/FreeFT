@@ -25,7 +25,7 @@ struct ImpactProto : public ProtoImpl<ImpactProto, EntityProto, ProtoId::impact>
 class Impact : public EntityImpl<Impact, ImpactProto, EntityId::impact> {
   public:
 	Impact(const ImpactProto &, EntityRef source, EntityRef target, float damage_mod,
-		   float dr_mod = 0.0f);
+		   float dr_mod = 0.0f, float armor_bypass = 0.0f);
 	Impact(MemoryStream &);
 
 	void save(MemoryStream &) const override;
@@ -42,6 +42,7 @@ class Impact : public EntityImpl<Impact, ImpactProto, EntityId::impact> {
 	EntityRef m_target, m_source;
 	float m_damage_mod;
 	float m_dr_mod = 0.0f;
+	float m_armor_bypass = 0.0f;
 	bool m_played_sound;
 	bool m_applied_damage;
 };

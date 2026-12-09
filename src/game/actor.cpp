@@ -19,6 +19,16 @@
 
 namespace game {
 
+template <class T> static void pushCombatLogHelper(T *sp, const string &msg) {
+	if(!sp)
+		return;
+	if constexpr(requires(T *p, string s) { p->pushCombatLog(s); }) {
+		sp->pushCombatLog(msg);
+	} else if constexpr(requires(T *p, string s) { p->pushToast(s); }) {
+		sp->pushToast(msg);
+	}
+}
+
 template <class T> static int queryAimZone(const T *sp, const Actor *actor) {
 	if constexpr(requires(const T *p, const Actor *a) { p->aimZone(a); }) {
 		return int(sp->aimZone(actor));
@@ -112,6 +122,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
 	m_eye_cripple_timer = rhs.m_eye_cripple_timer;
+	m_bonus_ac = rhs.m_bonus_ac;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
@@ -232,11 +243,11 @@ DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &for
 }
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source) {
-	onImpact(damage_type, damage, force, source, 0.0f);
+	onImpact(damage_type, damage, force, source, 0.0f, 0.0f);
 }
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
-					 float dr_mod) {
+					 float dr_mod, float armor_bypass) {
 	if(damage_type == DamageType::electric) {
 		string aid = toLower(m_actor.id);
 		if(aid.find("robot") != string::npos || aid.find("turret") != string::npos)
@@ -244,8 +255,9 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	}
 
 	const ArmourProto &armour_proto = m_inventory.armour().proto();
-	float dt = armour_proto.damageThreshold(damage_type);
-	float dr = armour_proto.damageResistance(damage_type);
+	float bypass_scale = clamp(1.0f - armor_bypass, 0.0f, 1.0f);
+	float dt = armour_proto.damageThreshold(damage_type) * bypass_scale;
+	float dr = armour_proto.damageResistance(damage_type) * bypass_scale;
 	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
 	if(damage > 0.0f) {
 		if(auto *sp = SinglePlayerMode::activeInstance()) {
@@ -573,6 +585,16 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 	DASSERT(!seg.empty());
 	Ray3F best_ray = *seg.asRay();
 
+	// Apply target Armor Class (AC) hit-chance penalty
+	if(m_order && m_order->typeId() == OrderTypeId::attack) {
+		const auto *attack = static_cast<const AttackOrder *>(m_order.get());
+		if(const Actor *target_actor = refEntity<Actor>(attack->m_target)) {
+			float ac_penalty = clamp(target_actor->armorClass() * 0.005f, 0.0f, 0.25f);
+			if(ac_penalty > 0.0f && random() < ac_penalty)
+				randomness = max(randomness * 2.5f, 0.18f);
+		}
+	}
+
 	if(randomness > 0.0f) {
 		float3 dir = normalize(perturbVector(best_ray.dir(), random(), random(), randomness));
 		best_ray = Ray3F(best_ray.origin(), dir);
@@ -592,6 +614,7 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 		float dmg_mod = weapon.proto().damage_mod * extra_damage_mod;
 		float ammo_dr_mod = 0.0f;
 		int aim_zone = 0;
+		bool is_crit = false;
 
 		const auto &ammo_entry = m_inventory.ammo();
 		if(!ammo_entry.item.isDummy()) {
@@ -609,13 +632,12 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 						 static_cast<const AttackOrder *>(m_order.get())->m_mode ==
 							 AttackMode::burst);
 		if(const auto *sp = SinglePlayerMode::activeInstance()) {
-			bool crit = false;
-			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
+			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), is_crit);
 			if(!is_burst && sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
 		}
 		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
-								 ref(), dmg_mod, ammo_dr_mod, aim_zone);
+								 ref(), dmg_mod, ammo_dr_mod, aim_zone, is_crit);
 	}
 }
 
@@ -623,11 +645,23 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 	DASSERT(weapon.proto().impact.isValid());
 
 	if(target) {
+		Actor *hit_actor = refEntity<Actor>(target);
+		// Apply target Armor Class (AC) hit-chance penalty for melee
+		if(hit_actor && !hit_actor->isDead()) {
+			float ac_penalty = clamp(hit_actor->armorClass() * 0.005f, 0.0f, 0.25f);
+			if(ac_penalty > 0.0f && random() < ac_penalty) {
+				onAttackMiss(false);
+				return;
+			}
+		}
+
 		const Armour &armour = m_inventory.armour();
 		float damage_mod = weapon.proto().damage_mod * armour.proto().melee_mod;
 		int aim_zone = 0;
-		if(const auto *sp = SinglePlayerMode::activeInstance()) {
-			bool crit = false;
+		bool crit = false;
+		float armor_bypass = 0.0f;
+		SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+		if(sp) {
 			damage_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
 			if(sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
@@ -639,7 +673,7 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 		else if(aim_zone == 5)
 			damage_mod *= 1.30f; // groin
 
-		if(Actor *hit_actor = refEntity<Actor>(target); hit_actor && !hit_actor->isDead()) {
+		if(hit_actor && !hit_actor->isDead()) {
 			if(aim_zone == 2) {
 				hit_actor->applyEyeCripple(8.0f);
 			} else if(aim_zone == 3) {
@@ -654,8 +688,38 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 					len > 0.01f ? (dir / len) * 6.0f : float3(6.0f, 0.0f, 0.0f);
 				hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
 			}
+
+			// Fallout critical hit table
+			if(crit || ((aim_zone == 1 || aim_zone == 2) && random() < 0.15f)) {
+				float crit_roll = random();
+				if(crit_roll < 0.50f) {
+					// Tier 1 (50%): Armor Bypass (50% DT/DR reduction)
+					armor_bypass = 0.50f;
+					pushCombatLogHelper(sp, "Critical hit! Armor bypassed (50% DT/DR).");
+				} else if(crit_roll < 0.75f) {
+					// Tier 2 (25%): Knockdown
+					if(!hit_actor->isDying()) {
+						float3 dir = hit_actor->pos() - pos();
+						dir.y = 0.0f;
+						float len = length(dir);
+						float3 knock_force =
+							len > 0.01f ? (dir / len) * 7.0f : float3(7.0f, 0.0f, 0.0f);
+						hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
+					}
+					pushCombatLogHelper(sp, "Critical hit! Target knocked down!");
+				} else {
+					// Tier 3 (25%): Heavy Bypass (75% DT/DR) + Limb Cripple
+					armor_bypass = 0.75f;
+					if(aim_zone == 3 || (aim_zone != 4 && random() < 0.5f))
+						hit_actor->applyArmCripple(10.0f);
+					else
+						hit_actor->applyLegCripple(10.0f);
+					pushCombatLogHelper(sp, "Critical hit! Heavy armor bypass & limb crippled!");
+				}
+			}
 		}
-		addNewEntity<Impact>(pos(), *weapon.proto().impact, ref(), target, damage_mod);
+		addNewEntity<Impact>(pos(), *weapon.proto().impact, ref(), target, damage_mod, 0.0f,
+							 armor_bypass);
 	}
 }
 
@@ -730,7 +794,74 @@ float Actor::accuracy(const Weapon &weapon) const {
 		}
 	}
 
+	if(m_order && m_order->typeId() == OrderTypeId::attack) {
+		const auto *attack = static_cast<const AttackOrder *>(m_order.get());
+		if(const Entity *target = refEntity(attack->m_target);
+		   target && target->typeId() == EntityId::actor) {
+			const auto *target_actor = static_cast<const Actor *>(target);
+			float ac_penalty = clamp(target_actor->armorClass() * 0.005f, 0.0f, 0.25f);
+			accuracy *= (1.0f - ac_penalty);
+		}
+	}
+
 	return accuracy;
+}
+
+int Actor::armorClass() const {
+	int base_agi_ac = 5;
+	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
+			base_agi_ac = rpg->agi;
+	}
+	return max(0, m_inventory.armour().proto().armor_class + m_bonus_ac + base_agi_ac);
+}
+
+float Actor::estimateHitChance(const Weapon &weapon, const Entity *target) {
+	if(!target)
+		return 0.0f;
+	float chance = ThinkingEntity::estimateHitChance(weapon, target->boundingBox());
+	if(target->typeId() == EntityId::actor) {
+		const auto *target_actor = static_cast<const Actor *>(target);
+		float ac_penalty = clamp(target_actor->armorClass() * 0.005f, 0.0f, 0.25f);
+		chance = clamp(chance - ac_penalty, 0.0f, 1.0f);
+	}
+	return chance;
+}
+
+void Actor::onAttackMiss(bool is_pellet) {
+	if(isClient() || isDead() || isDying())
+		return;
+
+	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+	bool is_jinxed = false;
+	string actor_name;
+	if(sp) {
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+			for(const auto &t : rpg->traits)
+				if(t == "Jinxed") {
+					is_jinxed = true;
+					break;
+				}
+		}
+		PCIndex pc_idx = sp->findPC(ref());
+		if(PlayableCharacter *pc = sp->pc(pc_idx))
+			actor_name = pc->character().name();
+	}
+	if(actor_name.empty())
+		actor_name = !m_tag.empty() ? m_tag : m_actor.id;
+
+	float fumble_chance = is_jinxed ? 0.06f : 0.03f;
+	if(is_pellet)
+		fumble_chance *= 0.2f;
+
+	if(random() < fumble_chance) {
+		pushCombatLogHelper(sp, actor_name + " fumbled — weapon jammed!");
+		if(m_inventory.weapon().needAmmo() && m_inventory.ammo().count > 0 && random() < 0.5f) {
+			m_inventory.useAmmo(1);
+		} else {
+			setOrder(POrder(new GetHitOrder(false)), true);
+		}
+	}
 }
 
 Maybe<AttackMode> Actor::validateAttackMode(Maybe<AttackMode> in_mode) const {

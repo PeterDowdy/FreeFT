@@ -1785,6 +1785,424 @@
      <table:table-cell table:content-validation-name="val4"/>
      <table:table-cell table:number-columns-repeated="1016"/>
     </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:combat_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>combat_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:combat_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>combat_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/RaiderMale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/RaiderFemale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/RaiderMale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/RaiderFemale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/ReaverMale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/ReaverFemale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/ReaverMale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/ReaverFemale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>male:leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/LeatherMale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>female:leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/LeatherFemale</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>ghoul:ghoul_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/GhoulArmour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>ghoul_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>ghoul</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>mutant:mutant_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/MutantArmour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>mutant_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>mutant</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048564">
      <table:table-cell table:number-columns-repeated="2"/>
      <table:table-cell table:content-validation-name="val4"/>
@@ -2422,6 +2840,186 @@
      </table:table-cell>
      <table:table-cell table:number-columns-repeated="8"/>
     </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>frag_grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Frag Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>weapons/Grenades/Frag Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Fragmentation hand grenade</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>plasma_grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Plasma Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>weapons/Grenades/Plasma Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Magnetically sealed plasma grenade</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>pulse_grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Pulse Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>weapons/Grenades/Pulse Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Electromagnetic pulse grenade effective against robots</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>flash_grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Flash Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>weapons/Grenades/Flash Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Blinding concussion flashbang grenade</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>molotov</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Molotov Cocktail</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>weapons/Thrown/Molotov Cocktail</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Incendiary glass bottle firebomb</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>smoke_grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Smoke Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>weapons/Grenades/Smoke Grenade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Tactical concealing smoke canister</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>antidote</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Antidote</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/chems/Antidote</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.2" calcext:value-type="float">
+      <text:p>0.2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Cures poison and venom effects</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>jet</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Jet</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/chems/Afterburner</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1" calcext:value-type="float">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Powerful inhalant stimulant increasing action points</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>voodoo</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Voodoo</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/chems/Voodoo</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1" calcext:value-type="float">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Tribal combat chem boosting luck and agility</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>fusion_battery</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Fusion Battery</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/mission specific/multiplayer/Fusion Battery</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2" calcext:value-type="float">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>High-capacity microfusion power battery</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="8"/>
+    </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048545">
      <table:table-cell table:number-columns-repeated="13"/>
     </table:table-row>
@@ -2651,6 +3249,366 @@
      </table:table-cell>
      <table:table-cell table:number-columns-repeated="5"/>
     </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>combat_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Combat Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Environmental MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>environmental</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.35" calcext:value-type="float">
+      <text:p>0.35</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20" calcext:value-type="float">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Brotherhood tactical combat armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Environmental Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Environmental MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>environmental</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.38" calcext:value-type="float">
+      <text:p>0.38</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="24" calcext:value-type="float">
+      <text:p>24</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Upgraded sealed environmental protection armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Tesla Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Tesla Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.35" calcext:value-type="float">
+      <text:p>0.35</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25" calcext:value-type="float">
+      <text:p>25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Energy-dispersing Tesla-coil metal armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Raider Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Raider Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>leather</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.15" calcext:value-type="float">
+      <text:p>0.15</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10" calcext:value-type="float">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>leath</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Spiked wasteland raider leather armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Raider Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Raider MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>leather</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.2" calcext:value-type="float">
+      <text:p>0.2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="12" calcext:value-type="float">
+      <text:p>12</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>leath</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reinforced wasteland raider armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reaver Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Reaver Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.25" calcext:value-type="float">
+      <text:p>0.25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="18" calcext:value-type="float">
+      <text:p>18</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reaver movement composite combat armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reaver Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Reaver MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.3" calcext:value-type="float">
+      <text:p>0.3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20" calcext:value-type="float">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reinforced Reaver composite combat armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Power Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Power MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>power</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.5" calcext:value-type="float">
+      <text:p>0.5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2.2" calcext:value-type="float">
+      <text:p>2.2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="32" calcext:value-type="float">
+      <text:p>32</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>pow</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Advanced MkII Brotherhood powered combat armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Metal Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Metal MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.28" calcext:value-type="float">
+      <text:p>0.28</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="22" calcext:value-type="float">
+      <text:p>22</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reinforced heavy metal plate armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Leather Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Leather MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>leather</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.18" calcext:value-type="float">
+      <text:p>0.18</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6" calcext:value-type="float">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>leath</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reinforced tanned leather combat armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>ghoul_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Ghoul Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/Ghoul MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.28" calcext:value-type="float">
+      <text:p>0.28</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="18" calcext:value-type="float">
+      <text:p>18</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reinforced ghoul combat armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>mutant_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Super Mutant Armour MkII</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>armour/SuperMutant MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val6" office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val1" office:value-type="float" office:value="0.3" calcext:value-type="float">
+      <text:p>0.3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="34" calcext:value-type="float">
+      <text:p>34</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Reinforced super mutant heavy armour</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="5"/>
+    </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048567">
      <table:table-cell table:number-columns-repeated="3"/>
      <table:table-cell table:content-validation-name="val6"/>
@@ -2833,6 +3791,150 @@
       <text:p>0.5</text:p>
      </table:table-cell>
      <table:table-cell table:number-columns-repeated="7"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>flamer_fuel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Flamer Fuel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/ammo/Flamer Fuel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>flamer_fuel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.2" calcext:value-type="float">
+      <text:p>0.2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Pressurized flamethrower fuel canister</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="6"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>12ga_shells</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>12 ga. Shells</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/ammo/12 gauge shells</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>12ga</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.02" calcext:value-type="float">
+      <text:p>0.02</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>Standard 12-gauge buckshot shotgun shells</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="6"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>2mm_ec</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>2mm EC</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/ammo/Gauss Ammo</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>2mm_ec</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1.2" calcext:value-type="float">
+      <text:p>1.2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.01" calcext:value-type="float">
+      <text:p>0.01</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>2mm electromagnetic cartridge for Gauss weapons</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="6"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>556mm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>5.56 mm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/ammo/556mm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>556mm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.01" calcext:value-type="float">
+      <text:p>0.01</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>5.56mm NATO rifle ammunition</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="6"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>45_cal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>.45 Caliber</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/ammo/45 ammo</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>45_cal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.01" calcext:value-type="float">
+      <text:p>0.01</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>.45 ACP pistol and SMG ammunition</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="6"/>
+    </table:table-row>
+    <table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>44_mag</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>.44 Magnum</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>items/ammo/44 Magnum Ball</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>44_mag</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1.1" calcext:value-type="float">
+      <text:p>1.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.01" calcext:value-type="float">
+      <text:p>0.01</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>.44 Magnum heavy pistol ammunition</text:p>
+     </table:table-cell>
+     <table:table-cell table:number-columns-repeated="6"/>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048567">
      <table:table-cell table:number-columns-repeated="4"/>
@@ -3477,7 +4579,9 @@
      <table:table-cell table:content-validation-name="val7" office:value-type="string" calcext:value-type="string">
       <text:p>heavy</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>flamer_fuel</text:p>
+     </table:table-cell>
      <table:table-cell table:content-validation-name="val8" office:value-type="string" calcext:value-type="string">
       <text:p>flame</text:p>
      </table:table-cell>

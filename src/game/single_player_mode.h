@@ -11,7 +11,7 @@
 
 namespace game {
 
-enum class CombatMode { real_time, ctb, turn_based };
+enum class CombatMode { real_time, ctb, turn_based, itb };
 
 enum class Difficulty { easy = 0, normal = 1, hard = 2 };
 
@@ -26,6 +26,7 @@ struct PendingGrenade {
 	float elapsed = 0.0f, duration = 0.65f;
 	float damage_mult = 1.0f;
 	EntityRef source_ref;
+	string grenade_type = "frag_grenade";
 };
 
 struct PlacedMine {
@@ -50,9 +51,13 @@ struct SoldierRPG {
 	static const char *skillName(int idx);
 
 	int str = 6, per = 6, end = 6, cha = 5, intel = 6, agi = 7, lck = 5;
+	int sequence() const { return 2 * per; }
 	int level = 1, xp = 0, skill_points = 0, pending_perk_points = 0;
 	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
 	int radiation = 0;
+	int poison = 0;
+	double poison_accum = 0.0;
+	string race = "human";
 	bool crippled_leg = false, crippled_arm = false, sneaking = false, overwatch = false,
 		 in_vehicle = false, unconscious = false, kia = false;
 	int aim_zone = 0;
@@ -124,6 +129,9 @@ struct CampaignState {
 	std::set<string> owned_vehicles;
 	bool unlock_all_missions = false;
 	std::set<string> completed_missions;
+	std::set<string> unlocked_missions;
+	int quartermaster_tier = 0;
+	int recruit_pool_tier = 0;
 	int karma = 0;
 	string rank = "Initiate";
 	std::map<string, SoldierRPG> soldiers;
@@ -193,12 +201,19 @@ class SinglePlayerMode : public GameMode {
 	bool spendAP(float cost);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
+	CombatMode cycleCombatMode();
 	CombatMode combatMode() const;
 	bool isEnemyTurn() const { return m_enemy_turn; }
 	bool isTurnBasedPlayerTurn() const {
-		return combatMode() == CombatMode::turn_based && !m_enemy_turn;
+		CombatMode m = combatMode();
+		return (m == CombatMode::turn_based || m == CombatMode::itb) && !m_enemy_turn;
 	}
 	float enemyTurnRemaining() const { return float(m_enemy_turn_timer); }
+	void deleteCampaignSaves();
+	void setPendingCameraTarget(const float3 &pos);
+	bool hasPendingCameraTarget() const { return m_has_pending_camera_target; }
+	float3 consumePendingCameraTarget();
+	void setCustomDeathText(string text) { m_custom_death_text = std::move(text); }
 
 	bool toggleSneak();
 	bool toggleOverwatch();
@@ -330,6 +345,11 @@ class SinglePlayerMode : public GameMode {
 	vector<EntityRef> m_enemy_turn_queue;
 	int m_enemy_turn_idx = 0;
 	double m_enemy_unit_timer = 0.0;
+	vector<int> m_itb_pc_queue;
+	int m_itb_pc_idx = 0;
+	bool m_has_pending_camera_target = false;
+	float3 m_pending_camera_target = float3(0.0f, 0.0f, 0.0f);
+	string m_custom_death_text;
 	TriggerVM m_trigger_vm;
 	bool m_debrief_pending = false;
 	string m_debrief_title;

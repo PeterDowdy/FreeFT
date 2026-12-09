@@ -26,6 +26,7 @@ static constexpr int max_sources = 16;
 using Sound = fwk::Sound;
 
 bool isInitialized();
+bool isDisabled();
 
 void initSoundMap();
 void initDevice();

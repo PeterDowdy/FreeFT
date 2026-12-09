@@ -17,6 +17,7 @@ struct ArmourProto : public ProtoImpl<ArmourProto, ItemProto, ProtoId::armour> {
 	ArmourClass class_id;
 	float damage_resistance;
 	float melee_mod;
+	int armor_class = 0;
 	string sound_prefix;
 };
 

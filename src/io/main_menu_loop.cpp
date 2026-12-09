@@ -19,6 +19,7 @@
 #include "ui/message_box.h"
 #include "ui/text_box.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fwk/io/file_system.h>
@@ -283,6 +284,230 @@ class LoadSaveDialog : public ui::Window {
 	int m_page = 0;
 };
 
+vector<string> discoverMpMaps() {
+	namespace fs = std::filesystem;
+	vector<string> maps;
+	std::error_code ec;
+
+	const char *mp_subdirs[] = {"Assault", "CTF", "Scavenger", "Skirmish"};
+	fs::path base_dirs[] = {fs::path("data/maps"),
+							fs::path(ResManager::instance().dataPath()) / "maps"};
+
+	for(const fs::path &base : base_dirs) {
+		if(!fs::exists(base, ec) || !fs::is_directory(base, ec))
+			continue;
+		for(const char *sub : mp_subdirs) {
+			fs::path dir = base / sub;
+			if(!fs::exists(dir, ec) || !fs::is_directory(dir, ec))
+				continue;
+			for(const auto &entry : fs::directory_iterator(dir, ec)) {
+				if(ec || !entry.is_regular_file(ec))
+					continue;
+				string fname = entry.path().filename().generic_string();
+				if(fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".xml") == 0 &&
+				   !(fname.size() > 7 && fname.compare(fname.size() - 7, 7, ".sp.xml") == 0)) {
+					string rel = string(sub) + "/" + fname;
+					if(std::find(maps.begin(), maps.end(), rel) == maps.end())
+						maps.push_back(std::move(rel));
+				}
+			}
+		}
+		if(!maps.empty())
+			break;
+	}
+
+	if(maps.empty()) {
+		for(const fs::path &base : base_dirs) {
+			if(!fs::exists(base, ec) || !fs::is_directory(base, ec))
+				continue;
+			for(const auto &entry : fs::directory_iterator(base, ec)) {
+				if(ec || !entry.is_regular_file(ec))
+					continue;
+				string fname = entry.path().filename().generic_string();
+				if(fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".xml") == 0 &&
+				   !(fname.size() > 7 && fname.compare(fname.size() - 7, 7, ".sp.xml") == 0)) {
+					if(std::find(maps.begin(), maps.end(), fname) == maps.end())
+						maps.push_back(std::move(fname));
+				}
+			}
+			if(!maps.empty())
+				break;
+		}
+	}
+
+	std::sort(maps.begin(), maps.end());
+	return maps;
+}
+
+class CreateServerDialog : public ui::Window {
+  public:
+	static constexpr const char *s_modes[] = {"deathmatch", "team_deathmatch", "ctf",
+											  "assault",	"scavenger",	   "skirmish"};
+	static constexpr const char *s_mode_labels[] = {
+		"Deathmatch", "Team Deathmatch", "Capture the Flag", "Assault", "Scavenger", "Skirmish"};
+	static constexpr int s_ports[] = {27150, 27151, 27152, 27155, 0};
+	static constexpr int s_max_players[] = {4, 8, 12, 16};
+	static constexpr int s_time_limits_min[] = {5, 10, 15, 20};
+	static constexpr int s_dm_scores[] = {10, 25, 50};
+	static constexpr int s_ctf_scores[] = {3, 5};
+
+	CreateServerDialog(const IRect &rect, vector<string> maps, net::ServerConfig &out_config)
+		: Window(rect), m_maps(std::move(maps)), m_out_config(out_config) {
+		int w = width(), h = height();
+
+		PTextBox title_box =
+			make_shared<TextBox>(IRect(12, 10, w - 12, 36), "Create Multiplayer Server");
+		title_box->setFont(WindowStyle::fonts[1]);
+		attach(title_box);
+
+		int bx0 = 32, bx1 = w - 32;
+		int y = 44;
+		int bh = 28;
+		int step = 34;
+
+		m_map_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 1);
+		y += step;
+		m_mode_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 2);
+		y += step;
+		m_port_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 3);
+		y += step;
+		m_players_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 4);
+		y += step;
+		m_time_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 5);
+		y += step;
+		m_score_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 6);
+		y += step;
+		m_ff_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 7);
+
+		attach(m_map_btn);
+		attach(m_mode_btn);
+		attach(m_port_btn);
+		attach(m_players_btn);
+		attach(m_time_btn);
+		attach(m_score_btn);
+		attach(m_ff_btn);
+
+		m_start_btn =
+			make_shared<Button>(IRect(w / 2 - 145, h - 38, w / 2 - 10, h - 12), "Start Server", 100);
+		PButton cancel_btn =
+			make_shared<Button>(IRect(w / 2 + 10, h - 38, w / 2 + 145, h - 12), "Cancel", 0);
+		attach(m_start_btn);
+		attach(cancel_btn);
+
+		refreshLabels();
+	}
+
+	const char *typeName() const override { return "CreateServerDialog"; }
+
+	bool onEvent(const Event &event) override {
+		if(event.type == Event::button_clicked) {
+			if(event.value == 1) {
+				if(!m_maps.empty())
+					m_map_idx = (m_map_idx + 1) % (int)m_maps.size();
+				refreshLabels();
+				return true;
+			} else if(event.value == 2) {
+				bool was_ctf = isCtfMode();
+				m_mode_idx = (m_mode_idx + 1) % arraySize(s_modes);
+				if(was_ctf != isCtfMode())
+					m_score_idx = isCtfMode() ? 0 : 1;
+				refreshLabels();
+				return true;
+			} else if(event.value == 3) {
+				m_port_idx = (m_port_idx + 1) % arraySize(s_ports);
+				refreshLabels();
+				return true;
+			} else if(event.value == 4) {
+				m_players_idx = (m_players_idx + 1) % arraySize(s_max_players);
+				refreshLabels();
+				return true;
+			} else if(event.value == 5) {
+				m_time_idx = (m_time_idx + 1) % arraySize(s_time_limits_min);
+				refreshLabels();
+				return true;
+			} else if(event.value == 6) {
+				int count = isCtfMode() ? arraySize(s_ctf_scores) : arraySize(s_dm_scores);
+				m_score_idx = (m_score_idx + 1) % count;
+				refreshLabels();
+				return true;
+			} else if(event.value == 7) {
+				m_friendly_fire = !m_friendly_fire;
+				refreshLabels();
+				return true;
+			} else if(event.value == 100) {
+				if(m_maps.empty())
+					return true;
+				m_out_config = net::ServerConfig();
+				m_out_config.m_map_name = m_maps[m_map_idx];
+				m_out_config.m_server_name = format("FreeFT Server #%", rand() % 256);
+				m_out_config.m_game_mode_name = s_modes[m_mode_idx];
+				m_out_config.m_port = s_ports[m_port_idx];
+				m_out_config.m_max_players = s_max_players[m_players_idx];
+				m_out_config.m_time_limit = float(s_time_limits_min[m_time_idx] * 60);
+				m_out_config.m_score_limit =
+					isCtfMode() ? s_ctf_scores[m_score_idx] : s_dm_scores[m_score_idx];
+				m_out_config.m_friendly_fire = m_friendly_fire;
+				close(1);
+				return true;
+			} else {
+				close(0);
+				return true;
+			}
+		} else if(event.type == Event::escape) {
+			close(0);
+			return true;
+		}
+		return false;
+	}
+
+	void drawContents(Canvas2D &out) const override {
+		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+	}
+
+  private:
+	bool isCtfMode() const { return string(s_modes[m_mode_idx]) == "ctf"; }
+
+	void refreshLabels() {
+		string map_label = m_maps.empty() ? string("(No MP maps found)") : m_maps[m_map_idx];
+		m_map_btn->setText(format("Map: %", map_label).c_str());
+		m_mode_btn->setText(format("Game Mode: %", s_mode_labels[m_mode_idx]).c_str());
+		int port = s_ports[m_port_idx];
+		m_port_btn->setText(
+			(port == 0 ? string("Port: Auto") : format("Port: %", port)).c_str());
+		m_players_btn->setText(format("Max Players: %", s_max_players[m_players_idx]).c_str());
+		m_time_btn->setText(format("Time Limit: %m", s_time_limits_min[m_time_idx]).c_str());
+		if(isCtfMode()) {
+			m_score_idx = clamp(m_score_idx, 0, arraySize(s_ctf_scores) - 1);
+			m_score_btn->setText(
+				format("Score Limit: % Captures", s_ctf_scores[m_score_idx]).c_str());
+		} else {
+			m_score_idx = clamp(m_score_idx, 0, arraySize(s_dm_scores) - 1);
+			m_score_btn->setText(format("Score Limit: %", s_dm_scores[m_score_idx]).c_str());
+		}
+		m_ff_btn->setText(format("Friendly Fire: %", m_friendly_fire ? "On" : "Off").c_str());
+		m_start_btn->enable(!m_maps.empty());
+	}
+
+	vector<string> m_maps;
+	net::ServerConfig &m_out_config;
+	PButton m_map_btn;
+	PButton m_mode_btn;
+	PButton m_port_btn;
+	PButton m_players_btn;
+	PButton m_time_btn;
+	PButton m_score_btn;
+	PButton m_ff_btn;
+	PButton m_start_btn;
+
+	int m_map_idx = 0;
+	int m_mode_idx = 0;
+	int m_port_idx = 0;
+	int m_players_idx = 1; // 8 players default
+	int m_time_idx = 1;	   // 10m default
+	int m_score_idx = 1;   // 25 default (0 = 3 for CTF)
+	bool m_friendly_fire = false;
+};
+
 }
 
 MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
@@ -464,12 +689,14 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			m_file_dialog->setPath("data/maps/");
 			attach(m_file_dialog, true);
 		} else if(ev.source == m_create_server.get()) {
+			vector<string> maps = discoverMpMaps();
+			int2 box_size(min(rect().width() - 40, 480), min(rect().height() - 40, 336));
+			int2 pos = center();
+			m_create_server_dialog = make_shared<CreateServerDialog>(
+				IRect(pos - box_size / 2, pos + box_size / 2), std::move(maps),
+				m_pending_server_config);
+			attach(m_create_server_dialog, true);
 			m_mode = mode_starting_server;
-			IRect dialog_rect = IRect(-200, -150, 200, 150) + center();
-			m_file_dialog =
-				make_shared<FileDialog>(dialog_rect, "Select map", FileDialogMode::opening_file);
-			m_file_dialog->setPath("data/maps/");
-			attach(m_file_dialog, true);
 		} else if(ev.source == m_multi_player.get()) {
 			FRect rect = FRect(float2(790, 550));
 			auto window_size = m_gfx_device.window_ref->size();
@@ -533,6 +760,19 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		}
 
 		m_mode = ev.value ? mode_loading : mode_normal;
+	} else if(ev.type == Event::window_closed && m_create_server_dialog.get() == ev.source) {
+		m_create_server_dialog.reset();
+		if(ev.value == 1 && !m_pending_server_config.m_map_name.empty()) {
+			const string map_name = m_pending_server_config.m_map_name;
+			m_server.reset(new net::Server(m_pending_server_config));
+			m_future_world = std::async(std::launch::async, [map_name]() {
+				return PWorld(new World(map_name, World::Mode::server));
+			});
+			m_mode = mode_loading;
+		} else {
+			m_mode = mode_normal;
+		}
+		return true;
 	} else if(ev.type == Event::window_closed && m_message_box.get() == ev.source) {
 		m_message_box.reset();
 		m_mode = mode_normal;

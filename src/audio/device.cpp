@@ -110,6 +110,9 @@ namespace {
 	uint s_sources[max_sources] = {
 		0,
 	};
+	float s_source_volumes[max_sources] = {
+		1.0f,
+	};
 	int s_free_sources[max_sources] = {
 		0,
 	};
@@ -120,9 +123,11 @@ namespace {
 	float s_music_volume = 0.55f;
 
 	bool s_is_initialized = false;
+	bool s_disabled = false;
 }
 
-bool isInitialized() { return s_is_initialized; }
+bool isInitialized() { return s_is_initialized && !s_disabled; }
+bool isDisabled() { return s_disabled; }
 
 void initSoundMap() {
 	if(!s_sound_map.empty())
@@ -186,20 +191,41 @@ void initSoundMap() {
 //TODO: select output device
 void initDevice() {
 	ASSERT(!s_is_initialized);
+	if(s_disabled)
+		return;
 
 	{
 		s_device = alcOpenDevice(0);
-		if(!s_device)
-			FATAL("Error in alcOpenDevice");
+		if(!s_device) {
+			fprintf(stderr, "Audio disabled: failed to open OpenAL device\n");
+			s_disabled = true;
+			return;
+		}
 
 		s_context = alcCreateContext(s_device, 0);
-		if(!s_context)
-			FATAL("Error in alcCreateContext");
+		if(!s_context) {
+			fprintf(stderr, "Audio disabled: failed to open OpenAL device\n");
+			alcCloseDevice(s_device);
+			s_device = nullptr;
+			s_disabled = true;
+			return;
+		}
 		alcMakeContextCurrent(s_context);
 
 		alGetError();
 		alGenSources(max_sources, (ALuint *)s_sources);
-		testError("Error while creating audio source.");
+		if(alGetError() != AL_NO_ERROR) {
+			fprintf(stderr, "Audio disabled: failed to open OpenAL device\n");
+			alcMakeContextCurrent(nullptr);
+			alcDestroyContext(s_context);
+			s_context = nullptr;
+			alcCloseDevice(s_device);
+			s_device = nullptr;
+			s_disabled = true;
+			return;
+		}
+		for(int n = 0; n < max_sources; n++)
+			s_source_volumes[n] = 1.0f;
 
 		alDistanceModel(AL_LINEAR_DISTANCE_CLAMPED);
 		alSpeedOfSound(16.666666f * 343.3);
@@ -220,7 +246,7 @@ void initDevice() {
 }
 
 void freeDevice() {
-	if(!s_is_initialized)
+	if(s_disabled || !s_is_initialized)
 		return;
 
 	freeMusicDevice();
@@ -244,7 +270,7 @@ void freeDevice() {
 }
 
 void tick() {
-	if(!s_is_initialized)
+	if(s_disabled || !s_is_initialized)
 		return;
 
 	s_num_free_sources = 0;
@@ -264,7 +290,7 @@ void tick() {
 }
 
 void printInfo() {
-	if(!s_is_initialized)
+	if(s_disabled || !s_is_initialized)
 		return;
 
 	printf("OpenAL vendor: %s\nOpenAL extensions:\n", alGetString(AL_VENDOR));
@@ -283,6 +309,8 @@ namespace {
 
 void setListener(const float3 &pos, const float3 &vel, const float3 &dir) {
 	s_listener_pos = pos;
+	if(s_disabled || !s_is_initialized)
+		return;
 
 	alListener3f(AL_POSITION, pos.x, pos.y, pos.z);
 	alListener3f(AL_VELOCITY, vel.x, vel.y, vel.z);
@@ -292,7 +320,19 @@ void setListener(const float3 &pos, const float3 &vel, const float3 &dir) {
 
 void setUnits(float meter) {}
 
-void setSfxVolume(float v) { s_sfx_volume = clamp(v, 0.0f, 1.0f); }
+void setSfxVolume(float v) {
+	s_sfx_volume = clamp(v, 0.0f, 1.0f);
+	if(s_disabled || !s_is_initialized)
+		return;
+	for(int n = 0; n < max_sources; n++) {
+		if(s_sources[n] == 0)
+			continue;
+		ALint state = AL_STOPPED;
+		alGetSourcei(s_sources[n], AL_SOURCE_STATE, &state);
+		if(state == AL_PLAYING || state == AL_PAUSED)
+			alSourcef(s_sources[n], AL_GAIN, clamp(s_source_volumes[n] * s_sfx_volume, 0.0f, 1.0f));
+	}
+}
 
 float sfxVolume() { return s_sfx_volume; }
 
@@ -301,13 +341,15 @@ void setMusicVolume(float v) { s_music_volume = clamp(v, 0.0f, 1.0f); }
 float musicVolume() { return s_music_volume; }
 
 static DSound *accessSound(int sound_id) {
-	if(!s_is_initialized || sound_id == -1)
+	if(s_disabled || !s_is_initialized || sound_id == -1)
 		return nullptr;
 	DASSERT(sound_id >= 0 && sound_id < (int)s_sounds.size());
 	return &s_sounds[sound_id];
 }
 
 void loadSound(int sound_id) {
+	if(s_disabled || !s_is_initialized)
+		return;
 	DSound *sound = accessSound(sound_id);
 	if(sound && !sound->isLoaded()) {
 		if(sound->isRandomDummy()) {
@@ -319,6 +361,8 @@ void loadSound(int sound_id) {
 }
 
 uint prepSource(int sound_id) {
+	if(s_disabled || !s_is_initialized)
+		return 0;
 	DSound *sound = accessSound(sound_id);
 	if(!sound)
 		return 0;
@@ -339,7 +383,9 @@ uint prepSource(int sound_id) {
 	if(!s_num_free_sources)
 		return 0;
 
-	uint source_id = s_sources[s_free_sources[--s_num_free_sources]];
+	int slot = s_free_sources[--s_num_free_sources];
+	s_source_volumes[slot] = 1.0f;
+	uint source_id = s_sources[slot];
 	alSourcei(source_id, AL_BUFFER, sound->m_id);
 	alSourcef(source_id, AL_ROLLOFF_FACTOR, 1.0f);
 	alSourcef(source_id, AL_MAX_DISTANCE, s_max_distance);
@@ -352,6 +398,8 @@ uint prepSource(int sound_id) {
 static const EnumMap<game::SoundType, float> s_sound_rolloffs = {{3.0f, 1.0f, 1.5f}};
 
 void playSound(int sound_id, game::SoundType sound_type, const float3 &pos, const float3 &vel) {
+	if(s_disabled || !s_is_initialized)
+		return;
 	if(distance(pos, s_listener_pos) > s_max_distance / s_sound_rolloffs[sound_type])
 		return;
 
@@ -368,9 +416,18 @@ void playSound(int sound_id, game::SoundType sound_type, const float3 &pos, cons
 }
 
 void playSound(int sound_id, float volume) {
+	if(s_disabled || !s_is_initialized)
+		return;
 	uint source_id = prepSource(sound_id);
 	if(!source_id)
 		return;
+
+	for(int n = 0; n < max_sources; n++) {
+		if(s_sources[n] == source_id) {
+			s_source_volumes[n] = volume;
+			break;
+		}
+	}
 
 	alSource3f(source_id, AL_POSITION, 0.0f, 0.0f, 0.0f);
 	alSource3f(source_id, AL_VELOCITY, 0.0f, 0.0f, 0.0f);

@@ -18,6 +18,7 @@ class Hud : public HudWidget {
 
 	void setVisible(bool is_visible, bool animate = true) override;
 	bool isVisible() const;
+	void onResize(const int2 &window_size);
 
 	void showLayer(int layer_id);
 	int selectedLayer() const { return m_selected_layer; }
@@ -35,6 +36,7 @@ class Hud : public HudWidget {
 	void onLayout() override;
 
   private:
+	int2 m_window_size;
 	int m_selected_layer;
 	int m_exit_value;
 	bool m_center_camera_requested = false;

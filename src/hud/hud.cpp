@@ -28,7 +28,7 @@ namespace {
 }
 
 Hud::Hud(PWorld world, const int2 &window_size)
-	: HudWidget({}), m_selected_layer(layer_none), m_exit_value(0) {
+	: HudWidget({}), m_window_size(window_size), m_selected_layer(layer_none), m_exit_value(0) {
 	DASSERT(world);
 
 	FRect main_rect =
@@ -95,9 +95,29 @@ bool Hud::consumeCenterCameraRequest() {
 
 void Hud::showLayer(int layer_id) { handleEvent(HudEvent::layer_changed, layer_id); }
 
+void Hud::onResize(const int2 &window_size) {
+	if(window_size.x <= 0 || window_size.y <= 0)
+		return;
+	m_window_size = window_size;
+	if(m_main_panel) {
+		float2 main_pos(layer_spacing,
+						float(window_size.y) - s_hud_main_panel_size.y - layer_spacing);
+		m_main_panel->setPos(main_pos);
+		FRect main_rect = m_main_panel->targetRect();
+		for(auto &layer : m_layers) {
+			if(!layer)
+				continue;
+			FRect layer_rect = layer->targetRect();
+			layer->setPos(
+				float2(layer_spacing, main_rect.y() - layer_rect.height() - layer_spacing));
+		}
+		needsLayout();
+	}
+}
+
 void Hud::onLayout() {
 	//TODO: canShow for layers
-	float2 main_panel_pos = m_main_panel->rect().min();
+	float2 main_panel_pos = m_main_panel->targetRect().min();
 
 	for(auto &layer : m_layers) {
 		layer->fitRectToChildren(float2(s_hud_main_panel_size), true);

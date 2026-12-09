@@ -2,11 +2,37 @@
 
 namespace game {
 
+template <class T> static bool tryParseArmorClass(const T &parser, int &out) {
+	if constexpr(requires(const T &p) { p.has("armor_class"); }) {
+		if(parser.has("armor_class")) {
+			out = parser.template get<int>("armor_class");
+			return true;
+		}
+	}
+	return false;
+}
+
 ArmourProto::ArmourProto(const TupleParser &parser) : ProtoImpl(parser) {
 	damage_resistance = parser.get<float>("damage_resistance");
 	melee_mod = parser.get<float>("melee_mod");
 	class_id = fromString<ArmourClass>(parser("class_id"));
 	sound_prefix = parser("sound_prefix");
+
+	if(!tryParseArmorClass(parser, armor_class)) {
+		string aid = toLower(id);
+		if(class_id == ArmourClass::power || aid.find("power") != string::npos)
+			armor_class = 25;
+		else if(class_id == ArmourClass::environmental || aid.find("combat") != string::npos ||
+				aid.find("environmental") != string::npos)
+			armor_class = 20;
+		else if(class_id == ArmourClass::leather || aid.find("leather") != string::npos)
+			armor_class = 15;
+		else if(class_id == ArmourClass::metal || aid.find("metal") != string::npos ||
+				aid.find("mutant") != string::npos || aid.find("ghoul") != string::npos)
+			armor_class = 10;
+		else
+			armor_class = clamp(int(damage_resistance * 40.0f), 0, 25);
+	}
 }
 
 static bool isNormalDamage(DamageType dt) {
@@ -144,6 +170,8 @@ const string Armour::paramDesc() const {
 
 	out.stdFormat("Resistance: %c%.0f%%\n", resistance >= 0.0f ? '+' : '-',
 				  fabs(resistance * 100.0f));
+	if(proto().armor_class > 0)
+		out.stdFormat("Armor Class: +%d\n", proto().armor_class);
 	if(melee_mod != 1.0f)
 		out.stdFormat("Strength mod: %.0f%%\n", melee_mod * 100.0f);
 	return string(out.text());

@@ -11,6 +11,16 @@
 
 namespace game {
 
+template <class T> static void pushCombatLogHelper(T *sp, const string &msg) {
+	if(!sp)
+		return;
+	if constexpr(requires(T *p, string s) { p->pushCombatLog(s); }) {
+		sp->pushCombatLog(msg);
+	} else if constexpr(requires(T *p, string s) { p->pushToast(s); }) {
+		sp->pushToast(msg);
+	}
+}
+
 ProjectileProto::ProjectileProto(const TupleParser &parser) : ProtoImpl(parser) {
 	impact = parser("impact_id");
 	blend_angles = parser.get<bool>("blend_angles");
@@ -21,9 +31,11 @@ ProjectileProto::ProjectileProto(const TupleParser &parser) : ProtoImpl(parser) 
 void ProjectileProto::link() { impact.link(); }
 
 Projectile::Projectile(const ProjectileProto &proto, float initial_angle, const float3 &dir,
-					   EntityRef spawner, float damage_mod, float ammo_dr_mod, int aim_zone)
+					   EntityRef spawner, float damage_mod, float ammo_dr_mod, int aim_zone,
+					   bool is_crit)
 	: EntityImpl(proto), m_dir(dir), m_spawner(spawner), m_distance(0.0f), m_damage_mod(damage_mod),
-	  m_ammo_dr_mod(ammo_dr_mod), m_aim_zone(aim_zone), m_impact_created(false) {
+	  m_ammo_dr_mod(ammo_dr_mod), m_aim_zone(aim_zone), m_impact_created(false),
+	  m_is_crit(is_crit) {
 	m_dir *= 1.0f / length(m_dir);
 	setDirAngle(initial_angle);
 	m_target_angle = vectorToAngle(normalize(m_dir.xz()));
@@ -37,14 +49,14 @@ Projectile::Projectile(const ProjectileProto &proto, float initial_angle, const 
 
 Projectile::Projectile(MemoryStream &sr) : EntityImpl(sr) {
 	sr.unpack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_ammo_dr_mod,
-			  m_aim_zone, m_distance, m_impact_created);
+			  m_armor_bypass, m_aim_zone, m_distance, m_impact_created, m_is_crit);
 	m_spawner.load(sr);
 }
 
 void Projectile::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
-	sr.pack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_ammo_dr_mod, m_aim_zone,
-			m_distance, m_impact_created);
+	sr.pack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_ammo_dr_mod,
+			m_armor_bypass, m_aim_zone, m_distance, m_impact_created, m_is_crit);
 	m_spawner.save(sr);
 }
 
@@ -91,6 +103,10 @@ void Projectile::think() {
 	setPos(new_pos);
 
 	if(m_distance > m_proto.max_range || !world()->tileMap().isInside(new_pos)) {
+		if(!isClient()) {
+			if(Actor *shooter = refEntity<Actor>(m_spawner))
+				shooter->onAttackMiss(m_damage_mod < 0.5f);
+		}
 		remove();
 		return;
 	}
@@ -122,6 +138,38 @@ void Projectile::think() {
 							float3 knock_force = len > 0.01f ? (knock_dir / len) * 6.0f :
 															   float3(6.0f, 0.0f, 0.0f);
 							hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
+						}
+					}
+
+					// Fallout critical hit table
+					if(m_is_crit || ((m_aim_zone == 1 || m_aim_zone == 2) && random() < 0.15f)) {
+						auto *sp_crit = SinglePlayerMode::activeInstance();
+						float crit_roll = random();
+						if(crit_roll < 0.50f) {
+							// Tier 1 (50%): Armor Bypass (reduce target DT/DR by 50%)
+							m_armor_bypass = 0.50f;
+							pushCombatLogHelper(sp_crit,
+												"Critical hit! Armor bypassed (50% DT/DR).");
+						} else if(crit_roll < 0.75f) {
+							// Tier 2 (25%): Knockdown
+							if(!hit_actor->isDying()) {
+								float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
+								float len = length(knock_dir);
+								float3 knock_force = len > 0.01f ? (knock_dir / len) * 7.0f :
+																   float3(7.0f, 0.0f, 0.0f);
+								hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)),
+													true);
+							}
+							pushCombatLogHelper(sp_crit, "Critical hit! Target knocked down!");
+						} else {
+							// Tier 3 (25%): Heavy Bypass (75% DT/DR) + Limb Cripple
+							m_armor_bypass = 0.75f;
+							if(m_aim_zone == 3 || (m_aim_zone != 4 && random() < 0.5f))
+								hit_actor->applyArmCripple(10.0f);
+							else
+								hit_actor->applyLegCripple(10.0f);
+							pushCombatLogHelper(
+								sp_crit, "Critical hit! Heavy armor bypass & limb crippled!");
 						}
 					}
 
@@ -161,6 +209,13 @@ void Projectile::think() {
 						}
 					}
 				}
+			} else {
+				Entity *hit_ent = refEntity(hit_ref);
+				if(!hit_ent ||
+				   (hit_ent->typeId() != EntityId::turret && hit_ent->typeId() != EntityId::door)) {
+					if(Actor *shooter = refEntity<Actor>(m_spawner))
+						shooter->onAttackMiss(m_damage_mod < 0.5f);
+				}
 			}
 		}
 		makeImpact(new_pos, isect);
@@ -173,7 +228,8 @@ void Projectile::onAnimFinished() { remove(); }
 void Projectile::makeImpact(float3 new_pos, ObjectRef hit) {
 	if(!m_impact_created && m_proto.impact.isValid()) {
 		EntityRef ref = world()->toEntityRef(hit);
-		addNewEntity<Impact>(new_pos, *m_proto.impact, m_spawner, ref, m_damage_mod, m_ammo_dr_mod);
+		addNewEntity<Impact>(new_pos, *m_proto.impact, m_spawner, ref, m_damage_mod, m_ammo_dr_mod,
+							 m_armor_bypass);
 		m_impact_created = true;
 	}
 }

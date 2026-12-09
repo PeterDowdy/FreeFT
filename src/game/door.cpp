@@ -70,7 +70,7 @@ static Transition s_transitions[] = {
 };
 
 Door::Door(MemoryStream &sr) : EntityImpl(sr) {
-	sr.unpack(m_close_time, m_update_anim, m_state);
+	sr.unpack(m_close_time, m_update_anim, m_state, m_hit_points, m_max_hit_points);
 	m_bbox = computeBBox(m_state);
 	initializeOpenDir();
 }
@@ -86,12 +86,14 @@ XmlNode Door::save(XmlNode parent) const {
 
 void Door::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
-	sr.pack(m_close_time, m_update_anim, m_state);
+	sr.pack(m_close_time, m_update_anim, m_state, m_hit_points, m_max_hit_points);
 }
 
 void Door::initialize() {
 	m_close_time = -1.0;
 	m_update_anim = false;
+	m_hit_points = 100;
+	m_max_hit_points = 100;
 
 	m_state = DoorState::closed;
 	playSequence(m_proto.seq_ids[m_state], false);
@@ -253,6 +255,22 @@ void Door::onAnimFinished() {
 }
 
 void Door::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source) {
+	bool damages_door = isOneOf(damage_type, DamageType::bullet, DamageType::laser,
+								DamageType::plasma, DamageType::electric, DamageType::fire,
+								DamageType::explosive, DamageType::bludgeoning);
+	if(damages_door && damage > 0.0f && m_hit_points > 0) {
+		float eff_damage = damage_type == DamageType::explosive ? damage * 2.0f : damage;
+		m_hit_points -= max(1, int(eff_damage));
+		if(m_hit_points <= 0) {
+			m_hit_points = 0;
+			if(!isOpened()) {
+				m_key = Item();
+				interact(refEntity(source));
+			}
+			return;
+		}
+	}
+
 	if(!isOpened() && damage_type == DamageType::bludgeoning && classId() != DoorClassId::sliding) {
 		float door_force = dot(force.xz(), m_open_in_dir);
 		if(fabs(door_force) >= 8.0f) {

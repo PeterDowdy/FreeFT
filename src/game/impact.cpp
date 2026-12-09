@@ -17,21 +17,21 @@ ImpactProto::ImpactProto(const TupleParser &parser) : ProtoImpl(parser) {
 }
 
 Impact::Impact(const ImpactProto &proto, EntityRef source, EntityRef target, float damage_mod,
-			   float dr_mod)
+			   float dr_mod, float armor_bypass)
 	: EntityImpl(proto), m_played_sound(false), m_applied_damage(false), m_source(source),
-	  m_target(target), m_damage_mod(damage_mod), m_dr_mod(dr_mod) {}
+	  m_target(target), m_damage_mod(damage_mod), m_dr_mod(dr_mod), m_armor_bypass(armor_bypass) {}
 
 Impact::Impact(MemoryStream &sr) : EntityImpl(sr), m_played_sound(false) {
 	m_source.load(sr);
 	m_target.load(sr);
-	sr.unpack(m_damage_mod, m_dr_mod, m_applied_damage);
+	sr.unpack(m_damage_mod, m_dr_mod, m_armor_bypass, m_applied_damage);
 }
 
 void Impact::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
 	m_source.save(sr);
 	m_target.save(sr);
-	sr.pack(m_damage_mod, m_dr_mod, m_applied_damage);
+	sr.pack(m_damage_mod, m_dr_mod, m_armor_bypass, m_applied_damage);
 }
 
 XmlNode Impact::save(XmlNode parent) const { return Entity::save(parent); }
@@ -49,12 +49,21 @@ void Impact::applyDamage() {
 
 	Entity *source = refEntity(m_source);
 
+	auto roll_damage = [&](float base_dmg) -> float {
+		if(base_dmg <= 0.0f)
+			return 0.0f;
+		// Fallout-style stochastic damage roll between 0.75 * base and 1.25 * base
+		float roll = 0.75f + 0.50f * random();
+		return max(1.0f, base_dmg * roll);
+	};
+
 	auto deliver_impact = [&](Entity *ent, float dmg, const float3 &force) {
+		dmg = roll_damage(dmg);
 		if(m_proto.damage_type == DamageType::electric && ent->typeId() == EntityId::turret)
 			dmg *= 1.35f;
-		if(ent->typeId() == EntityId::actor && m_dr_mod != 0.0f)
+		if(ent->typeId() == EntityId::actor && (m_dr_mod != 0.0f || m_armor_bypass != 0.0f))
 			static_cast<Actor *>(ent)->onImpact(m_proto.damage_type, dmg, force, m_source,
-												m_dr_mod);
+												m_dr_mod, m_armor_bypass);
 		else
 			ent->onImpact(m_proto.damage_type, dmg, force, m_source);
 	};

@@ -3,6 +3,8 @@
 
 #include "net/socket.h"
 
+#include <cstdlib>
+
 #ifdef _WIN32
 
 typedef int socklen_t;
@@ -59,9 +61,24 @@ void decomposeIp(u32 ip, u8 elems[4]) {
 
 int randomPort() { return 50000 + rand() % 16530; }
 
+static Address s_lobby_server_override;
+
+void setLobbyServerAddress(NetAddress addr) { s_lobby_server_override = addr; }
+
 Ex<Address> lobbyServerAddress() {
-	return Address(EX_PASS(resolveName("localhost")), 50000);
-	return Address(EX_PASS(resolveName("89.74.58.32")), 50000);
+	if(s_lobby_server_override.isValid())
+		return s_lobby_server_override;
+
+	const char *env_host = std::getenv("FREEFT_LOBBY_HOST");
+	const char *env_port = std::getenv("FREEFT_LOBBY_PORT");
+	const char *host = (env_host && env_host[0]) ? env_host : "127.0.0.1";
+	u16 port = 50000;
+	if(env_port && env_port[0]) {
+		int parsed = std::atoi(env_port);
+		if(parsed > 0 && parsed <= 65535)
+			port = (u16)parsed;
+	}
+	return Address(EX_PASS(resolveName(host)), port);
 }
 
 Address::Address(u16 port) : port(port), ip(htonl(INADDR_ANY)) {}

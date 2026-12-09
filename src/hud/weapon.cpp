@@ -4,6 +4,7 @@
 #include "hud/weapon.h"
 
 #include "game/actor.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 #include "gfx/drawing.h"
 
@@ -30,11 +31,75 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		out.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(FRect(pos, pos + size), uv_rect);
 
-		//TODO: print current attack mode
+		// Render current attack mode (+ aimed zone if active) and AP cost
+		AttackMode active_mode = AttackMode::single;
+		if(m_attack_mode) {
+			active_mode = *m_attack_mode;
+		} else {
+			auto modes = m_weapon.attackModes();
+			if(modes & AttackMode::single)
+				active_mode = AttackMode::single;
+			else if(modes & AttackMode::burst)
+				active_mode = AttackMode::burst;
+			else if(modes & AttackMode::throwing)
+				active_mode = AttackMode::throwing;
+			else if(modes & AttackMode::slash)
+				active_mode = AttackMode::slash;
+			else if(modes & AttackMode::thrust)
+				active_mode = AttackMode::thrust;
+			else if(modes & AttackMode::swing)
+				active_mode = AttackMode::swing;
+			else if(modes & AttackMode::punch)
+				active_mode = AttackMode::punch;
+			else if(modes & AttackMode::kick)
+				active_mode = AttackMode::kick;
+		}
+
+		const char *mode_label = "Single";
+		switch(active_mode) {
+		case AttackMode::single:
+			mode_label = "Single";
+			break;
+		case AttackMode::burst:
+			mode_label = "Burst";
+			break;
+		case AttackMode::throwing:
+			mode_label = "Throw";
+			break;
+		case AttackMode::thrust:
+		case AttackMode::slash:
+		case AttackMode::swing:
+		case AttackMode::punch:
+		case AttackMode::kick:
+			mode_label = "Melee";
+			break;
+		}
+
+		int aim_zone = 0;
+		if(const auto *sp = game::SinglePlayerMode::activeInstance())
+			aim_zone = sp->aimZone();
+		static const char *s_aim_names[6] = {"", "Head", "Eyes", "Arms", "Legs", "Groin"};
+		int clamped_aim = clamp(aim_zone, 0, 5);
+		string mode_text = clamped_aim != 0 ?
+							   format("% (%)", mode_label, s_aim_names[clamped_aim]) :
+							   string(mode_label);
+
+		int ap_cost = (clamped_aim != 0 || active_mode == AttackMode::burst) ? 5 : 4;
+		if(active_mode != AttackMode::single && active_mode != AttackMode::burst)
+			ap_cost = clamped_aim != 0 ? 4 : 3;
+
+		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(4.0f, 2.0f));
+		FontStyle mode_style{m_style.enabled_color, ColorId::black, HAlign::left, VAlign::bottom};
+		m_font->draw(out, label_rect, mode_style, mode_text);
+
+		FontStyle ap_style{(IColor)FColor(1.0f, 0.88f, 0.42f, 1.0f), ColorId::black, HAlign::right,
+						   VAlign::bottom};
+		m_font->draw(out, label_rect, ap_style, format("% AP", ap_cost));
+
 		if(m_weapon.proto().max_ammo) {
 			//TODO: alpha for shadow color
 			FontStyle style{m_style.enabled_color, ColorId::black, HAlign::right, VAlign::top};
-			m_font->draw(out, rect, style, format("%/%", m_ammo_count, m_weapon.proto().max_ammo));
+			m_font->draw(out, label_rect, style, format("%/%", m_ammo_count, m_weapon.proto().max_ammo));
 		}
 	}
 }

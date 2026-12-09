@@ -500,7 +500,8 @@ void TriggerVM::loadForMap(ZStr map_name) {
 			op.is_condition =
 				(kind == "cond" || op_lo == "object script state" || op_lo == "can see" ||
 				 op_lo == "skill use occured" || op_lo == "skill use occurred" ||
-				 op_lo == "quantity - player kills");
+				 op_lo == "quantity - player kills" || op_lo == "difficulty" ||
+				 op_lo == "combat mode" || op_lo == "skill check" || op_lo == "team alignment");
 			op.p1 = string(op_node.tryAttrib("p1", ""));
 			op.p2 = string(op_node.tryAttrib("p2", ""));
 			op.v = op_node.tryAttrib<int>("v", 0);
@@ -1040,6 +1041,99 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		return m_completed_objectives.find(op.p1) != m_completed_objectives.end();
 	}
 
+	if(lo == "difficulty" || lo == "check difficulty") {
+		int cur_diff = int(SinglePlayerMode::campaignState().difficulty);
+		string p1_lo = toLower(op.p1);
+		int target = op.v;
+		if(p1_lo == "easy" || p1_lo == "wimpy")
+			target = 0;
+		else if(p1_lo == "normal")
+			target = 1;
+		else if(p1_lo == "hard" || p1_lo == "tough")
+			target = 2;
+		else if(!p1_lo.empty()) {
+			char *end = nullptr;
+			long parsed = std::strtol(p1_lo.c_str(), &end, 10);
+			if(end && end != p1_lo.c_str() && *end == '\0')
+				target = (int)parsed;
+		}
+		return compareInt(cur_diff, target, op.p2);
+	}
+
+	if(lo == "combat mode" || lo == "check combat mode") {
+		CombatMode cur = sp.combatMode();
+		string p1_lo = toLower(op.p1);
+		if(p1_lo.find("real") != string::npos || p1_lo == "rt")
+			return cur == CombatMode::real_time;
+		if(p1_lo == "ctb" || p1_lo.find("continuous") != string::npos)
+			return cur == CombatMode::ctb;
+		if(p1_lo == "itb" || p1_lo.find("individual") != string::npos)
+			return cur == CombatMode::itb;
+		if(p1_lo == "stb" || p1_lo.find("squad") != string::npos ||
+		   p1_lo.find("turn") != string::npos)
+			return cur == CombatMode::turn_based || cur == CombatMode::itb;
+		return compareInt(int(cur), op.v, op.p2);
+	}
+
+	if(lo == "skill check" || lo == "check skill") {
+		string sk_lo = toLower(op.p1);
+		int skill_idx = -1;
+		for(int i = 0; i < SoldierRPG::skill_count; i++) {
+			string sname = toLower(SoldierRPG::skillName(i));
+			if(sk_lo == sname || (!sk_lo.empty() && sname.find(sk_lo) != string::npos)) {
+				skill_idx = i;
+				break;
+			}
+		}
+		if(skill_idx == -1 && !sk_lo.empty()) {
+			char *end = nullptr;
+			long parsed = std::strtol(sk_lo.c_str(), &end, 10);
+			if(end && end != sk_lo.c_str() && *end == '\0' && parsed >= 0 &&
+			   parsed < SoldierRPG::skill_count)
+				skill_idx = (int)parsed;
+		}
+		if(skill_idx < 0 || skill_idx >= SoldierRPG::skill_count)
+			return false;
+
+		int best_skill = 0;
+		bool found_pc = false;
+		for(int i = 0; i < sp.pcCount(); i++) {
+			const PlayableCharacter *p = sp.pcAt(i);
+			if(!p)
+				continue;
+			const Actor *a = world.refEntity<Actor>(p->entityRef());
+			if(!a || a->isDead())
+				continue;
+			const SoldierRPG &rpg = sp.soldierRPG(p->character().name());
+			best_skill = max(best_skill, rpg.skills[skill_idx]);
+			found_pc = true;
+		}
+		if(!found_pc)
+			return false;
+		return compareInt(best_skill, op.v, op.p2.empty() ? ">=" : op.p2);
+	}
+
+	if(lo == "team alignment" || lo == "check team alignment" || lo == "team alignment matrix") {
+		int expected_faction = parseFactionSpec(op.p2, op.v >= 0 ? op.v : 0);
+		bool found_any = false;
+		for(int n = 0; n < world.entityCount(); n++) {
+			const Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead())
+				continue;
+			if(!op.p1.empty() && !actorMatchesTag(a, op.p1))
+				continue;
+			found_any = true;
+			bool aligned = (expected_faction == 0) ? (a->factionId() == 0) : (a->factionId() > 0);
+			if(aligned)
+				return true;
+		}
+		if(!found_any && !op.p1.empty()) {
+			int team_faction = parseFactionSpec(op.p1, 2);
+			return (expected_faction == 0) ? (team_faction == 0) : (team_faction > 0);
+		}
+		return false;
+	}
+
 	return false;
 }
 
@@ -1387,6 +1481,8 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "open mission") {
 		if(!op.p1.empty()) {
 			m_vars["mission_open_" + op.p1] = 1;
+			sp.setGlobalVar("mission_open_" + op.p1, 1);
+			SinglePlayerMode::campaignState().unlocked_missions.insert(op.p1);
 			sp.pushToast("Mission unlocked: " + op.p1);
 		}
 		return;
@@ -1414,15 +1510,24 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "modify recruitpool" || lo == "modify recruitpool list") {
-		m_vars["recruit_pool"] += (op.v != 0 ? op.v : 1);
+		int delta = (op.v != 0 ? op.v : 1);
+		m_vars["recruit_pool"] += delta;
+		auto &cs = SinglePlayerMode::campaignState();
+		cs.recruit_pool_tier += delta;
+		sp.setGlobalVar("recruit_pool", cs.recruit_pool_tier);
 		sp.pushToast("Brotherhood Recruit Pool updated.");
 		return;
 	}
 
 	if(lo == "modify quartermaster" || lo == "add items to quartermaster list") {
 		int bonus = op.v > 0 ? op.v : 250;
-		SinglePlayerMode::campaignState().scrip += bonus;
-		sp.pushToast("Quartermaster requisition updated (+" + std::to_string(bonus) + " Scrip)");
+		auto &cs = SinglePlayerMode::campaignState();
+		cs.quartermaster_tier += 1;
+		cs.scrip += bonus;
+		sp.setGlobalVar("quartermaster_tier", cs.quartermaster_tier);
+		sp.pushToast("Quartermaster requisition updated (Tier " +
+					 std::to_string(cs.quartermaster_tier) + ", +" + std::to_string(bonus) +
+					 " Scrip)");
 		return;
 	}
 
@@ -1563,14 +1668,43 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "center view") {
-		if(!op.p1.empty())
+		float3 target_pos(0.0f, 0.0f, 0.0f);
+		bool found = false;
+		if(!op.p1.empty()) {
 			m_vars["center_view_" + op.p1] = 1;
+			if(const Trigger *zone = findZoneTrigger(world, op.p1)) {
+				target_pos = zone->boundingBox().center();
+				found = true;
+			} else {
+				for(int n = 0; n < world.entityCount(); n++) {
+					const Actor *a = world.refEntity<Actor>(n);
+					if(a && actorMatchesTag(a, op.p1)) {
+						target_pos = a->pos();
+						found = true;
+						break;
+					}
+				}
+			}
+		}
+		if(!found) {
+			if(PlayableCharacter *p = sp.pcAt(sp.activePCIndex())) {
+				if(const Actor *pc_actor = world.refEntity<Actor>(p->entityRef())) {
+					target_pos = pc_actor->pos();
+					found = true;
+				}
+			}
+		}
+		if(found)
+			sp.setPendingCameraTarget(target_pos);
 		return;
 	}
 
 	if(lo == "set death text") {
 		if(!op.p1.empty())
 			m_speech_bindings["death_" + op.p1] = op.p2;
+		string death_msg = !op.p2.empty() ? op.p2 : op.p1;
+		if(!death_msg.empty())
+			sp.setCustomDeathText(std::move(death_msg));
 		return;
 	}
 

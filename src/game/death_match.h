@@ -73,11 +73,14 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr double rematch_delay = 10.0;
 
 	//TODO: decrease data sent over the net
-	DeathMatchServer(World &world, string mode = "deathmatch", int squad_size = 1);
+	DeathMatchServer(World &world, string mode = "deathmatch", int squad_size = 1,
+					 double time_limit = 600.0, int score_limit = 0, bool friendly_fire = false);
 
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	const string &modeName() const { return m_mode_name; }
 	int squadSize() const { return m_squad_size; }
+	int effectiveScoreLimit() const;
+	bool friendlyFire() const { return m_friendly_fire; }
 	bool isTeamMode() const override;
 	int clientTeam(int client_id) const override { return clientTeamFaction(client_id); }
 
@@ -133,6 +136,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void replicateMatchState(int target_id);
 	void broadcastChatLine(const string &line);
 	void sendTeamChatLine(int team, const string &line);
+	void countTeamActors(int total_pcs[2], int alive_pcs[2],
+						 EntityRef exclude_ref = EntityRef()) const;
 
 	int clientTeamFaction(int client_id) const;
 	int findOpenSeat(int vehicle_id) const;
@@ -146,6 +151,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	int m_squad_size;
 	int m_next_vehicle_id = 1;
 	double m_match_time_limit = 600.0;
+	int m_score_limit = 0;
+	bool m_friendly_fire = false;
+	bool m_skirmish_round_awarded = false;
 	double m_match_elapsed = 0.0;
 	double m_match_sync_timer = 0.0;
 	int m_team_scores[2] = {0, 0};
@@ -202,6 +210,9 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	std::map<int, ClientInfo> m_client_infos;
 	bool m_is_team_mode = false;
 	double m_match_time_limit = 600.0;
+	int m_score_limit = 0;
+	bool m_friendly_fire = false;
+	bool m_skirmish_round_awarded = false;
 	double m_match_elapsed = 0.0;
 	int m_team_scores[2] = {0, 0};
 	bool m_match_over = false;

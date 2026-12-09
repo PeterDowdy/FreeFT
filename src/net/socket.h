@@ -6,9 +6,11 @@
 #include "net/base.h"
 
 namespace net {
+using NetAddress = Address;
 Ex<u32> resolveName(ZStr);
 void decomposeIp(u32 ip, u8 elems[4]);
 int randomPort();
+void setLobbyServerAddress(NetAddress addr);
 Ex<Address> lobbyServerAddress();
 
 // First: first packet for given frame, contains ack's

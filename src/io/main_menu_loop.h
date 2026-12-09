@@ -6,6 +6,7 @@
 #include "hud/layer.h"
 #include "io/loop.h"
 #include "io/video_player.h"
+#include "net/server.h"
 #include "ui/loading_bar.h"
 #include "ui/window.h"
 #include <future>
@@ -42,6 +43,8 @@ class MainMenuLoop : public ui::Window, public Loop {
 	ui::PMessageBox m_message_box;
 	ui::PWindow m_options_dialog;
 	ui::PWindow m_load_dialog;
+	ui::PWindow m_create_server_dialog;
+	net::ServerConfig m_pending_server_config;
 	vector<string> m_load_slots;
 
 	hud::PMultiPlayerMenu m_multi_menu;

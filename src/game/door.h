@@ -43,6 +43,8 @@ class Door : public EntityImpl<Door, DoorProto, EntityId::door> {
 		return m_state == DoorState::opened_in || m_state == DoorState::opened_out;
 	}
 	DoorClassId classId() const { return m_proto.class_id; }
+	int hitPoints() const { return m_hit_points; }
+	int maxHitPoints() const { return m_max_hit_points; }
 	void setKey(const Item &);
 	void setDirAngle(float angle) override;
 
@@ -68,6 +70,8 @@ class Door : public EntityImpl<Door, DoorProto, EntityId::door> {
 	double m_close_time;
 	float2 m_open_in_dir;
 	bool m_update_anim;
+	int m_hit_points = 100;
+	int m_max_hit_points = 100;
 };
 
 };

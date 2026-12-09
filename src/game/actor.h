@@ -133,7 +133,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	using ThinkingEntity::setOrder;
 	bool setOrder(POrder &&, bool force = false) override;
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source) override;
-	void onImpact(DamageType, float damage, const float3 &force, EntityRef source, float dr_mod);
+	void onImpact(DamageType, float damage, const float3 &force, EntityRef source, float dr_mod,
+				  float armor_bypass = 0.0f);
 
 	XmlNode save(XmlNode) const override;
 	void save(MemoryStream &) const override;
@@ -160,6 +161,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool isDead() const override;
 
 	int hitPoints() const { return m_hit_points; }
+	void setBonusAC(int ac) { m_bonus_ac = max(0, ac); }
+	int armorClass() const;
+	void onAttackMiss(bool is_pellet = false);
 
 	int factionId() const override { return m_faction_id; }
 	int clientId() const { return m_client_id; }
@@ -182,6 +186,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	const FBox shootingBox(const Weapon &weapon) const override;
 	float accuracy(const Weapon &weapon) const override;
+	using ThinkingEntity::estimateHitChance;
+	float estimateHitChance(const Weapon &weapon, const Entity *target);
 
   private:
 	void think() override;
@@ -242,6 +248,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float m_arm_cripple_timer = 0.0f;
 	float m_leg_cripple_timer = 0.0f;
 	float m_eye_cripple_timer = 0.0f;
+	int m_bonus_ac = 0;
 };
 
 }

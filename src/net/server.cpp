@@ -19,13 +19,13 @@ using namespace net;
 namespace net {
 
 static bool isValidGameModeName(const string &mode) {
-	return mode == "deathmatch" || mode == "skirmish" || mode == "ctf" || mode == "assault" ||
-		   mode == "scavenger";
+	return mode == "deathmatch" || mode == "team_deathmatch" || mode == "skirmish" ||
+		   mode == "ctf" || mode == "assault" || mode == "scavenger";
 }
 
 ServerConfig::ServerConfig()
 	: m_console_mode(false), m_game_mode_name("deathmatch"), m_port(0), m_max_players(16),
-	  m_squad_size(1) {}
+	  m_squad_size(1), m_time_limit(600.0f), m_score_limit(0), m_friendly_fire(false) {}
 
 ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	if(auto attrib = node.tryAttrib("max_players"))
@@ -42,6 +42,12 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	}
 	if(auto attrib = node.tryAttrib("squad_size"))
 		m_squad_size = clamp(fromString<int>(attrib), 1, 4);
+	if(auto attrib = node.tryAttrib("time_limit"))
+		m_time_limit = clamp(fromString<float>(attrib), 60.0f, 7200.0f);
+	if(auto attrib = node.tryAttrib("score_limit"))
+		m_score_limit = clamp(fromString<int>(attrib), 0, 1000);
+	if(auto attrib = node.tryAttrib("friendly_fire"))
+		m_friendly_fire = fromString<bool>(attrib);
 	if(auto attrib = node.tryAttrib("map_name"))
 		m_map_name = attrib;
 	if(auto attrib = node.tryAttrib("name"))
@@ -65,6 +71,9 @@ void ServerConfig::save(XmlNode &node) {
 	node.addAttrib("password", node.own(m_password));
 	node.addAttrib("mode", node.own(m_game_mode_name));
 	node.addAttrib("squad_size", m_squad_size);
+	node.addAttrib("time_limit", m_time_limit);
+	node.addAttrib("score_limit", m_score_limit);
+	node.addAttrib("friendly_fire", m_friendly_fire);
 }
 
 Server::Server(const ServerConfig &config)
@@ -355,7 +364,9 @@ void Server::setWorld(PWorld world) {
 	if(!world)
 		return;
 
-	world->assignGameMode<DeathMatchServer>(m_config.m_game_mode_name, m_config.m_squad_size);
+	world->assignGameMode<DeathMatchServer>(m_config.m_game_mode_name, m_config.m_squad_size,
+											(double)m_config.m_time_limit, m_config.m_score_limit,
+											m_config.m_friendly_fire);
 
 	//TODO send level_info to clients
 	m_world = world;
