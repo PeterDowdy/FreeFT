@@ -99,7 +99,7 @@ class OptionsDialog : public ui::Window {
 
 		const char *controls =
 			"Controls: LMB Move/Interact/Attack | RMB Attack | MMB/Ctrl+LMB Pan\n"
-			"F5 Quick Save | F9 Quick Load | H HUD | I Inv | C Char | O Options | Q/A/Z Stance";
+			"F5 Swap | F9/F10 QuickSave/Load | F11 Slots | H Formation | T Stance | F6 Radar | F7 FoW";
 		PTextBox ctrl_box = make_shared<TextBox>(IRect(12, y, w - 12, h - 40), controls);
 		ctrl_box->setFont(WindowStyle::fonts[0]);
 		attach(ctrl_box);
@@ -172,6 +172,48 @@ class OptionsDialog : public ui::Window {
 	PButton m_tough_btn;
 };
 
+class LoadSaveDialog : public ui::Window {
+  public:
+	LoadSaveDialog(const IRect &rect, const vector<string> &slots) : Window(rect) {
+		int w = width(), h = height();
+
+		PTextBox title_box =
+			make_shared<TextBox>(IRect(12, 10, w - 12, 36), "Select Saved Campaign Slot");
+		title_box->setFont(WindowStyle::fonts[1]);
+		attach(title_box);
+
+		int bx0 = 36, bx1 = w - 36;
+		int y = 46;
+		int bh = 28;
+		int step = 34;
+
+		for(int i = 0; i < (int)slots.size() && y + bh <= h - 44; i++) {
+			string label = slots[i] == "quicksave" ? string("QuickSave (F9)") : slots[i];
+			attach(make_shared<Button>(IRect(bx0, y, bx1, y + bh), label.c_str(), i + 1));
+			y += step;
+		}
+
+		attach(make_shared<Button>(IRect(w / 2 - 60, h - 34, w / 2 + 60, h - 10), "Cancel", 0));
+	}
+
+	const char *typeName() const override { return "LoadSaveDialog"; }
+
+	bool onEvent(const Event &event) override {
+		if(event.type == Event::button_clicked) {
+			close(event.value);
+			return true;
+		} else if(event.type == Event::escape) {
+			close(0);
+			return true;
+		}
+		return false;
+	}
+
+	void drawContents(Canvas2D &out) const override {
+		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+	}
+};
+
 }
 
 MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
@@ -215,10 +257,60 @@ MainMenuLoop::~MainMenuLoop() { m_intro_video.close(); }
 void MainMenuLoop::launchNewCampaign() {
 	m_intro_video.close();
 	stopMusic();
+	Config cfg("game");
+	auto &cs = SinglePlayerMode::campaignState();
+	cs.difficulty = static_cast<game::Difficulty>(clamp(cfg.difficulty, 0, 2));
+	cs.tough_guy = cfg.tough_guy;
 	m_future_world = std::async(std::launch::async, []() {
 		return PWorld(new World("tut1.xml", World::Mode::single_player));
 	});
 	m_mode = mode_loading;
+}
+
+void MainMenuLoop::launchSavedSlot(const string &slot_name) {
+	string target_map;
+	if(!SinglePlayerMode::loadCampaignSlot(slot_name, target_map) || target_map.empty()) {
+		string text = format("Failed to load saved slot '%'.", slot_name);
+		auto &font = res::getFont(WindowStyle::fonts[1]);
+		IRect extents = font.evalExtents(text);
+		int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
+					  min(rect().height() - 40, max(120, extents.height() + 60)));
+		int2 pos = center();
+		m_message_box = make_shared<ui::MessageBox>(
+			IRect(pos - box_size / 2, pos + box_size / 2), text.c_str(), MessageBoxMode::ok);
+		attach(m_message_box, true);
+		m_mode = mode_dialog;
+		return;
+	}
+
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	bool found_map =
+		(fs::exists(fs::path("data/maps") / target_map, ec) &&
+		 fs::is_regular_file(fs::path("data/maps") / target_map, ec)) ||
+		(fs::exists(fs::path(ResManager::instance().dataPath()) / "maps" / target_map, ec) &&
+		 fs::is_regular_file(fs::path(ResManager::instance().dataPath()) / "maps" / target_map,
+							 ec)) ||
+		(fs::exists(fs::path(target_map), ec) && fs::is_regular_file(fs::path(target_map), ec));
+	if(!found_map) {
+		string text = format("Saved map '%' not found under data/maps/.", target_map);
+		auto &font = res::getFont(WindowStyle::fonts[1]);
+		IRect extents = font.evalExtents(text);
+		int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
+					  min(rect().height() - 40, max(120, extents.height() + 60)));
+		int2 pos = center();
+		m_message_box = make_shared<ui::MessageBox>(
+			IRect(pos - box_size / 2, pos + box_size / 2), text.c_str(), MessageBoxMode::ok);
+		attach(m_message_box, true);
+		m_mode = mode_dialog;
+	} else {
+		m_intro_video.close();
+		stopMusic();
+		m_future_world = std::async(std::launch::async, [target_map]() {
+			return PWorld(new World(target_map, World::Mode::single_player));
+		});
+		m_mode = mode_loading;
+	}
 }
 
 void MainMenuLoop::stopMusic() {
@@ -265,11 +357,12 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			else
 				launchNewCampaign();
 		} else if(ev.source == m_load_campaign.get()) {
-			string target_map;
-			if(!SinglePlayerMode::loadCampaign(target_map) || target_map.empty()) {
+			vector<string> slots = SinglePlayerMode::listSaveSlots();
+			if(slots.empty()) {
 				const char *text =
-					"No saved campaign found at data/campaign_save.xml.\n\n"
-					"Press F5 during a campaign mission to save your progress.";
+					"No saved campaign found.\n\n"
+					"Press F9 (QuickSave) or F11 (Save Slots) during a campaign mission to save "
+					"your progress.";
 				auto &font = res::getFont(WindowStyle::fonts[1]);
 				IRect extents = font.evalExtents(text);
 				int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
@@ -279,39 +372,17 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 					IRect(pos - box_size / 2, pos + box_size / 2), text, MessageBoxMode::ok);
 				attach(m_message_box, true);
 				m_mode = mode_dialog;
+			} else if(slots.size() == 1) {
+				launchSavedSlot(slots[0]);
 			} else {
-				namespace fs = std::filesystem;
-				std::error_code ec;
-				bool found_map =
-					(fs::exists(fs::path("data/maps") / target_map, ec) &&
-					 fs::is_regular_file(fs::path("data/maps") / target_map, ec)) ||
-					(fs::exists(fs::path(ResManager::instance().dataPath()) / "maps" / target_map,
-								ec) &&
-					 fs::is_regular_file(
-						 fs::path(ResManager::instance().dataPath()) / "maps" / target_map, ec)) ||
-					(fs::exists(fs::path(target_map), ec) &&
-					 fs::is_regular_file(fs::path(target_map), ec));
-				if(!found_map) {
-					string text =
-						format("Saved map '%' not found under data/maps/.", target_map);
-					auto &font = res::getFont(WindowStyle::fonts[1]);
-					IRect extents = font.evalExtents(text);
-					int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
-								  min(rect().height() - 40, max(120, extents.height() + 60)));
-					int2 pos = center();
-					m_message_box = make_shared<ui::MessageBox>(
-						IRect(pos - box_size / 2, pos + box_size / 2), text.c_str(),
-						MessageBoxMode::ok);
-					attach(m_message_box, true);
-					m_mode = mode_dialog;
-				} else {
-					m_intro_video.close();
-					stopMusic();
-					m_future_world = std::async(std::launch::async, [target_map]() {
-						return PWorld(new World(target_map, World::Mode::single_player));
-					});
-					m_mode = mode_loading;
-				}
+				m_load_slots = std::move(slots);
+				int h = clamp(96 + (int)m_load_slots.size() * 34, 180, rect().height() - 40);
+				int2 box_size(min(rect().width() - 40, 420), h);
+				int2 pos = center();
+				m_load_dialog = make_shared<LoadSaveDialog>(
+					IRect(pos - box_size / 2, pos + box_size / 2), m_load_slots);
+				attach(m_load_dialog, true);
+				m_mode = mode_dialog;
 			}
 		} else if(ev.source == m_single_player.get()) {
 			m_mode = mode_starting_single;
@@ -396,6 +467,13 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 	} else if(ev.type == Event::window_closed && m_options_dialog.get() == ev.source) {
 		m_options_dialog.reset();
 		m_mode = mode_normal;
+		return true;
+	} else if(ev.type == Event::window_closed && m_load_dialog.get() == ev.source) {
+		m_load_dialog.reset();
+		m_mode = mode_normal;
+		if(ev.value > 0 && ev.value <= (int)m_load_slots.size())
+			launchSavedSlot(m_load_slots[ev.value - 1]);
+		m_load_slots.clear();
 		return true;
 	}
 

@@ -70,9 +70,14 @@ void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityR
 	if(!entity)
 		return;
 
-	if(source && entity->canSee(source)) {
-		m_target = source;
-		informBuddies(source);
+	if(source) {
+		const Actor *src_actor = m_world->refEntity<Actor>(source);
+		if((src_actor && !src_actor->isDead() && isEnemy(src_actor->factionId())) ||
+		   entity->canSee(source)) {
+			m_target = source;
+			m_last_time_visible = m_world->currentTime();
+			informBuddies(source);
+		}
 	}
 }
 
@@ -109,8 +114,10 @@ void ActorBrain::informBuddies(EntityRef enemy) {
 		Actor *buddy = m_world->refEntity<Actor>(buddies[n]);
 		if(buddy && buddy != actor) {
 			ActorBrain *ai = dynamic_cast<ActorBrain *>(buddy->AI());
-			if(ai && !ai->m_target)
+			if(ai && !ai->m_target) {
 				ai->m_target = enemy;
+				ai->m_last_time_visible = m_world->currentTime();
+			}
 		}
 	}
 }

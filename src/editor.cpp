@@ -130,11 +130,14 @@ class EditorWindow : public Window {
 		}
 	}
 
-	void recreateEditors() {
+	void recreateEditors(bool reset_view = true) {
 		freeEditors();
 
 		IRect rect(m_left_width, 0, width(), height());
-		m_view.emplace(m_tile_map, m_entity_map, rect.size());
+		if(reset_view || !m_view)
+			m_view.emplace(m_tile_map, m_entity_map, rect.size());
+		else
+			m_view->updateVisibility();
 		m_tiles_editor = make_shared<TilesEditor>(m_tile_map, *m_view.get(), rect);
 		m_entities_editor =
 			make_shared<EntitiesEditor>(m_tile_map, m_entity_map, *m_view.get(), rect);
@@ -183,7 +186,7 @@ class EditorWindow : public Window {
 		if(!ent_res)
 			ent_res.error().print();
 
-		recreateEditors();
+		recreateEditors(false);
 		if(m_tiles_editor)
 			m_tiles_editor->setMode(prev_tiles_mode);
 		if(m_entities_editor)
@@ -238,12 +241,14 @@ class EditorWindow : public Window {
 			bool will_edit = false;
 			if(state.isKeyDown(InputKey::del)) {
 				will_edit = true;
-			} else if(over_canvas && state.isMouseButtonDown(InputButton::left)) {
+			} else if(over_canvas && !ctrl && state.isMouseButtonDown(InputButton::left)) {
 				if(m_mode == editing_tiles && m_tiles_editor)
-					will_edit = !m_tiles_editor->isSelecting() || ctrl;
+					will_edit = !m_tiles_editor->isSelecting();
 				else if(m_mode == editing_entities && m_entities_editor)
-					will_edit =
-						(m_entities_editor->mode() == EntitiesEditor::Mode::placing) || ctrl;
+					will_edit = (m_entities_editor->mode() == EntitiesEditor::Mode::placing);
+			} else if(over_canvas && !state.isMouseButtonPressed(InputButton::left) &&
+					  state.isMouseButtonDown(InputButton::right)) {
+				will_edit = true;
 			}
 			if(will_edit)
 				pushUndoSnapshot();

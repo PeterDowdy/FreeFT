@@ -85,8 +85,109 @@ DeathMatchServer::DeathMatchServer(World &world, string mode, int squad_size)
 	   m_mode_name != "assault" && m_mode_name != "scavenger")
 		m_mode_name = "deathmatch";
 	attachAIs();
+	ensureSpawnZones();
 	if(m_mode_name == "ctf")
 		initCtfFlags();
+}
+
+void DeathMatchServer::ensureSpawnZones() {
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Trigger *trigger = m_world.refEntity<Trigger>(n);
+		if(trigger && trigger->classId() == TriggerClassId::spawn_zone)
+			return;
+	}
+
+	const int2 map_dims = m_world.tileMap().dimensions();
+	vector<float3> spawn_positions;
+
+	const NaviMap *navi = m_world.naviMap(2);
+	if(!navi || navi->quadCount() == 0)
+		navi = m_world.naviMap(1);
+
+	if(navi && navi->quadCount() > 0) {
+		vector<int> walkable;
+		walkable.reserve(navi->quadCount());
+		float min_x = 1e9f, min_z = 1e9f, max_x = -1e9f, max_z = -1e9f;
+		for(int q = 0; q < navi->quadCount(); q++) {
+			const NaviMap::Quad &quad = (*navi)[q];
+			if(quad.is_disabled)
+				continue;
+			walkable.push_back(q);
+			float2 c = float2(quad.rect.center());
+			min_x = min(min_x, c.x);
+			min_z = min(min_z, c.y);
+			max_x = max(max_x, c.x);
+			max_z = max(max_z, c.y);
+		}
+
+		if(!walkable.empty()) {
+			const float2 targets[4] = {
+				float2(min_x + (max_x - min_x) * 0.15f, min_z + (max_z - min_z) * 0.15f),
+				float2(min_x + (max_x - min_x) * 0.85f, min_z + (max_z - min_z) * 0.85f),
+				float2(min_x + (max_x - min_x) * 0.15f, min_z + (max_z - min_z) * 0.85f),
+				float2(min_x + (max_x - min_x) * 0.85f, min_z + (max_z - min_z) * 0.15f),
+			};
+
+			for(int t = 0; t < 4; t++) {
+				int best_q = -1;
+				float best_dist_sq = 1e30f;
+				for(int pass = 0; pass < 2 && best_q < 0; pass++) {
+					for(int q : walkable) {
+						const NaviMap::Quad &quad = (*navi)[q];
+						float2 c = float2(quad.rect.center());
+						if(pass == 0) {
+							bool too_close = false;
+							for(const float3 &prev : spawn_positions) {
+								if(distanceSq(c, prev.xz()) < 64.0f) {
+									too_close = true;
+									break;
+								}
+							}
+							if(too_close)
+								continue;
+						}
+						float dsq = distanceSq(c, targets[t]);
+						if(dsq < best_dist_sq) {
+							best_dist_sq = dsq;
+							best_q = q;
+						}
+					}
+				}
+				if(best_q >= 0) {
+					const NaviMap::Quad &quad = (*navi)[best_q];
+					float2 c = float2(quad.rect.center());
+					spawn_positions.emplace_back(c.x, (float)quad.max_height, c.y);
+				}
+			}
+		}
+	}
+
+	if(spawn_positions.size() < 2) {
+		spawn_positions.clear();
+		float x0 = max(4.0f, (float)map_dims.x * 0.2f);
+		float x1 = max(x0 + 8.0f, (float)map_dims.x * 0.8f);
+		float z0 = max(4.0f, (float)map_dims.y * 0.2f);
+		float z1 = max(z0 + 8.0f, (float)map_dims.y * 0.8f);
+		spawn_positions.emplace_back(x0, 0.0f, z0);
+		spawn_positions.emplace_back(x1, 0.0f, z1);
+		spawn_positions.emplace_back(x0, 0.0f, z1);
+		spawn_positions.emplace_back(x1, 0.0f, z0);
+	}
+
+	const bool team_mode = isTeamMode();
+	for(int i = 0; i < (int)spawn_positions.size(); i++) {
+		const float3 &p = spawn_positions[i];
+		float bx = clamp(p.x - 6.0f, 1.0f, max(1.0f, (float)map_dims.x - 13.0f));
+		float bz = clamp(p.z - 6.0f, 1.0f, max(1.0f, (float)map_dims.y - 13.0f));
+		float3 bmin(bx, p.y, bz);
+		float3 bmax(min((float)map_dims.x - 1.0f, bx + 12.0f), p.y + 4.0f,
+					min((float)map_dims.y - 1.0f, bz + 12.0f));
+		PEntity ent(new Trigger(TriggerClassId::spawn_zone, FBox(bmin, bmax)));
+		Trigger *trig = static_cast<Trigger *>(ent.get());
+		trig->setFactionId(team_mode ? (i & 1) : 0);
+		trig->setActive(true);
+		m_world.addEntity(std::move(ent));
+	}
 }
 
 void DeathMatchServer::initCtfFlags() {
@@ -116,8 +217,8 @@ void DeathMatchServer::initCtfFlags() {
 		pos[1] = distance(pos[0].xz(), corner1.xz()) >= 16.0f ? corner1 : corner0;
 	}
 
-	m_ctf_flags.push_back(CtfFlag{0, pos[0], pos[0], -1, true});
-	m_ctf_flags.push_back(CtfFlag{1, pos[1], pos[1], -1, true});
+	m_ctf_flags.push_back(CtfFlag{0, pos[0], pos[0], -1, true, 0.0});
+	m_ctf_flags.push_back(CtfFlag{1, pos[1], pos[1], -1, true, 0.0});
 }
 
 void DeathMatchServer::dropClientFlags(int client_id, const float3 *drop_pos) {
@@ -126,6 +227,7 @@ void DeathMatchServer::dropClientFlags(int client_id, const float3 *drop_pos) {
 		if(flag.carrier_client == client_id) {
 			flag.carrier_client = -1;
 			flag.at_home = false;
+			flag.dropped_timer = ctf_flag_return_delay;
 			if(drop_pos)
 				flag.pos = *drop_pos;
 			changed = true;
@@ -157,16 +259,18 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 			if(!carrier) {
 				flag.carrier_client = -1;
 				flag.at_home = false;
+				flag.dropped_timer = ctf_flag_return_delay;
 				state_dirty = true;
 				continue;
 			}
 			flag.pos = carrier->pos();
 			flag.at_home = false;
+			flag.dropped_timer = 0.0;
 
 			int carrier_team = clientTeamFaction(flag.carrier_client);
 			if(carrier_team >= 0 && carrier_team < 2 && carrier_team != flag.team) {
 				const CtfFlag &home_flag = m_ctf_flags[carrier_team];
-				if(distance(flag.pos.xz(), home_flag.home_pos.xz()) <= 8.0f) {
+				if(home_flag.at_home && distance(flag.pos.xz(), home_flag.home_pos.xz()) <= 8.0f) {
 					m_team_scores[carrier_team] += 1;
 					m_client_infos[flag.carrier_client].kills += 5;
 					replicateClientInfo(flag.carrier_client, -1);
@@ -174,15 +278,16 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 					flag.carrier_client = -1;
 					flag.pos = flag.home_pos;
 					flag.at_home = true;
+					flag.dropped_timer = 0.0;
 					state_dirty = true;
 					checkVictoryConditions();
 				}
 			}
 		} else {
+			bool touched = false;
 			for(const auto &cit : m_clients) {
 				int cid = cit.first;
 				int team = clientTeamFaction(cid);
-				bool touched = false;
 				for(const auto &pc : cit.second.pcs) {
 					const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
 					if(!actor || actor->isDead())
@@ -191,6 +296,7 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 						if(team != flag.team) {
 							flag.carrier_client = cid;
 							flag.at_home = false;
+							flag.dropped_timer = 0.0;
 							flag.pos = actor->pos();
 							state_dirty = true;
 							touched = true;
@@ -199,6 +305,7 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 							flag.pos = flag.home_pos;
 							flag.at_home = true;
 							flag.carrier_client = -1;
+							flag.dropped_timer = 0.0;
 							state_dirty = true;
 							touched = true;
 							break;
@@ -207,6 +314,19 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 				}
 				if(touched)
 					break;
+			}
+
+			if(!touched && !flag.at_home) {
+				if(flag.dropped_timer <= 0.0)
+					flag.dropped_timer = ctf_flag_return_delay;
+				flag.dropped_timer -= time_diff;
+				if(flag.dropped_timer <= 0.0) {
+					flag.pos = flag.home_pos;
+					flag.at_home = true;
+					flag.carrier_client = -1;
+					flag.dropped_timer = 0.0;
+					state_dirty = true;
+				}
 			}
 		}
 	}
@@ -278,6 +398,42 @@ void DeathMatchServer::checkVictoryConditions() {
 			}
 		}
 	}
+
+	if(m_match_over)
+		m_rematch_timer = rematch_delay;
+}
+
+void DeathMatchServer::resetMatch() {
+	m_team_scores[0] = 0;
+	m_team_scores[1] = 0;
+	m_match_elapsed = 0.0;
+	m_match_over = false;
+	m_rematch_timer = 0.0;
+	m_winner_text.clear();
+
+	for(auto &it : m_client_infos) {
+		it.second.kills = 0;
+		it.second.self_kills = 0;
+		it.second.deaths = 0;
+		replicateClientInfo(it.first, -1);
+	}
+
+	if(m_mode_name == "ctf") {
+		if(m_ctf_flags.empty()) {
+			initCtfFlags();
+		} else {
+			for(auto &flag : m_ctf_flags) {
+				flag.pos = flag.home_pos;
+				flag.carrier_client = -1;
+				flag.at_home = true;
+				flag.dropped_timer = 0.0;
+			}
+		}
+	}
+
+	const string line = "New match started!";
+	pushChatLine(m_chat_log, line);
+	broadcastChatLine(line);
 }
 
 void DeathMatchServer::replicateMatchState(int target_id) {
@@ -302,13 +458,30 @@ void DeathMatchServer::broadcastChatLine(const string &line) {
 	m_world.sendMessage(temp.data(), -1);
 }
 
+void DeathMatchServer::sendTeamChatLine(int team, const string &line) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	encodeInt(temp, kServerMsgChat);
+	temp << line;
+	for(const auto &it : m_clients) {
+		if(clientTeamFaction(it.first) == team)
+			m_world.sendMessage(temp.data(), it.first);
+	}
+}
+
 void DeathMatchServer::sendChatMessage(const string &msg) {
 	if(msg.empty())
 		return;
 	string trimmed = msg.size() > 256 ? msg.substr(0, 256) : msg;
-	string line = format("[Server]: %", trimmed);
-	pushChatLine(m_chat_log, line);
-	broadcastChatLine(line);
+	if(trimmed.size() > 3 && trimmed.compare(0, 3, "/t ") == 0) {
+		string line = format("[TEAM][Server]: %", trimmed.substr(3));
+		pushChatLine(m_chat_log, line);
+		sendTeamChatLine(0, line);
+	} else {
+		string line = format("[Server]: %", trimmed);
+		pushChatLine(m_chat_log, line);
+		broadcastChatLine(line);
+	}
 }
 
 bool DeathMatchServer::isTeamMode() const {
@@ -396,6 +569,12 @@ void DeathMatchServer::tick(double time_diff) {
 		checkVictoryConditions();
 		if(m_match_over != prev_over)
 			match_state_dirty = true;
+	} else {
+		m_rematch_timer -= time_diff;
+		if(m_rematch_timer <= 0.0) {
+			resetMatch();
+			match_state_dirty = true;
+		}
 	}
 
 	bool is_objective_mode = (m_mode_name == "assault");
@@ -980,9 +1159,15 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					const GameClient *c = client(source_id);
 					string nick = (c && !c->nick_name.empty()) ? c->nick_name :
 																 format("Player%", source_id);
-					string line = format("[%]: %", nick, msg);
-					pushChatLine(m_chat_log, line);
-					broadcastChatLine(line);
+					if(msg.size() > 3 && msg.compare(0, 3, "/t ") == 0) {
+						string line = format("[TEAM][%]: %", nick, msg.substr(3));
+						pushChatLine(m_chat_log, line);
+						sendTeamChatLine(clientTeamFaction(source_id), line);
+					} else {
+						string line = format("[%]: %", nick, msg);
+						pushChatLine(m_chat_log, line);
+						broadcastChatLine(line);
+					}
 				}
 			}
 		}

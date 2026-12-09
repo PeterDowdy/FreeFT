@@ -243,8 +243,13 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	float dr = armour_proto.damageResistance(damage_type);
 	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
 	if(damage > 0.0f) {
-		if(const auto *sp = SinglePlayerMode::activeInstance())
+		if(auto *sp = SinglePlayerMode::activeInstance()) {
 			damage *= sp->rpgDefenseMultiplier(ref());
+			if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()); rpg && rpg->in_vehicle) {
+				if(sp->applyVehicleHullDamage(ref(), damage))
+					damage *= 0.5f;
+			}
+		}
 	}
 
 	if(isDying()) {
@@ -268,10 +273,23 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	if(!will_dodge)
 		m_hit_points -= int(damage);
 
-	if(m_hit_points <= 0.0f) {
-		DeathId death_id = deathType(damage_type, damage, force);
-		setOrder(new DieOrder(death_id), true);
-		onKill(ref(), source);
+	if(m_hit_points <= 0) {
+		SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+		SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+		if(rpg && m_hit_points > -15) {
+			if(!rpg->unconscious) {
+				rpg->unconscious = true;
+				rpg->bleedout_accum = 0.0;
+				sp->pushToast("Squad member knocked unconscious! Heal before bleedout!");
+			}
+			setOrder(new IdleOrder(), true);
+		} else {
+			if(rpg)
+				rpg->unconscious = false;
+			DeathId death_id = deathType(damage_type, damage, force);
+			setOrder(new DieOrder(death_id), true);
+			onKill(ref(), source);
+		}
 	} else {
 		if(will_fall) {
 			float fall_time = (damage / float(m_actor.hit_points)) * length(force) * random();
@@ -284,7 +302,7 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 			auto current_type_id = m_order ? m_order->typeId() : Maybe<OrderTypeId>();
 
 			if(current_type_id != OrderTypeId::change_stance &&
-			   (current_type_id == OrderTypeId::idle || random() > 0.5f))
+			   (current_type_id == OrderTypeId::idle || will_interrupt))
 				setOrder(new GetHitOrder(will_dodge), true);
 			else if(!will_dodge)
 				replicateSound(m_actor.sounds[m_sound_variation].hit, pos());
@@ -470,6 +488,14 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 	float speed = m_actor.speeds[run && m_stance == Stance::stand ? 3 : (int)m_stance];
 	if(m_leg_cripple_timer > 0.0f)
 		speed *= 0.55f;
+	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+			if(rpg->crippled_leg)
+				speed *= 0.55f;
+		}
+		if(sp->isEncumbered(this))
+			speed *= 0.65f;
+	}
 	float dist = speed * timeDelta();
 	float max_step = 1.0f;
 	bool has_finished = false;

@@ -73,6 +73,60 @@ void HudItemDesc::onDraw(Canvas2D &out) const {
 			params_desc = Ammo(m_item).paramDesc();
 		else if(m_item.type() == ItemType::armour)
 			params_desc = Armour(m_item).paramDesc();
+		else if(m_item.type() == ItemType::other) {
+			string low = m_item.id();
+			for(char &c : low)
+				c = (char)tolower((unsigned char)c);
+			string name_low = m_item.name();
+			for(char &c : name_low)
+				c = (char)tolower((unsigned char)c);
+			string combined = low + " " + name_low;
+
+			TextFormatter fmt;
+			if(combined.find("super_stim") != string::npos ||
+			   combined.find("super stim") != string::npos) {
+				fmt("Type: Medical [U]\nEffect: Major HP heal\nNote: Delayed fatigue\n");
+			} else if(combined.find("stimpak") != string::npos ||
+					  combined.find("trauma") != string::npos) {
+				fmt("Type: Medical [U]\nEffect: Restores HP\n");
+			} else if(combined.find("radaway") != string::npos ||
+					  combined.find("rad_away") != string::npos) {
+				fmt("Type: Chem [F3]\nEffect: Purges radiation\n");
+			} else if(combined.find("radx") != string::npos ||
+					  combined.find("rad-x") != string::npos ||
+					  combined.find("rad_x") != string::npos) {
+				fmt("Type: Chem [F3]\nEffect: Boosts Rad Resist\n");
+			} else if(combined.find("buffout") != string::npos) {
+				fmt("Type: Chem [F8]\nEffect: +2 STR, +2 END (60s)\n");
+			} else if(combined.find("mentats") != string::npos) {
+				fmt("Type: Chem [F8]\nEffect: +2 PER/INT/CHA (60s)\n");
+			} else if(combined.find("psycho") != string::npos) {
+				fmt.stdFormat("Type: Chem [F8]\nEffect: +25%% DR, -2 INT (60s)\n");
+			} else if(combined.find("stealth") != string::npos) {
+				fmt("Type: Utility [F8]\nEffect: +50 Sneak cloak (45s)\n");
+			} else if(combined.find("mine") != string::npos) {
+				fmt("Type: Explosive [F8]\nEffect: Proximity landmine\n");
+			} else if(combined.find("book") != string::npos ||
+					  combined.find("handbook") != string::npos ||
+					  combined.find("guns_and_bullets") != string::npos ||
+					  combined.find("electronics") != string::npos) {
+				fmt("Type: Skill Book [F8]\nEffect: +5 permanent skill\n");
+			} else if(combined.find("first_aid") != string::npos ||
+					  combined.find("doctor") != string::npos ||
+					  combined.find("medkit") != string::npos) {
+				fmt("Type: Medical Kit\nEffect: Field healing\n");
+			} else if(combined.find("lockpick") != string::npos ||
+					  combined.find("tool") != string::npos ||
+					  combined.find("repair") != string::npos) {
+				fmt("Type: Tool\nEffect: Lockpick / Repair\n");
+			} else {
+				fmt("Type: Utility / Misc\n");
+			}
+			if(!m_item.proto().description.empty())
+				fmt("%\n", m_item.proto().description);
+			fmt.stdFormat("Weight: %.1f lbs\n", m_item.weight());
+			params_desc = string(fmt.text());
+		}
 
 		m_font->draw(out, float2(rect.x() + 5.0f, ypos), {titleColor(), titleShadowColor()},
 					 params_desc);

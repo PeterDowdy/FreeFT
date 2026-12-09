@@ -2952,6 +2952,11 @@ void Controller::onInput(const InputEvent &event) {
 	   handleBunkerTopBarClick(float2(event.mousePos())))
 		return;
 
+	if(event.mouseButtonDown(InputButton::left) &&
+	   (handleSquadBarClick(float2(event.mousePos())) ||
+		handleMinimapClick(float2(event.mousePos()))))
+		return;
+
 	if(m_hud->handleInput(event))
 		return;
 
@@ -2970,7 +2975,15 @@ void Controller::onInput(const InputEvent &event) {
 
 	if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1))
 		m_console->setVisible(m_console->isVisible() ^ 1);
-	else if(event.keyDown('p') && m_world->mode() == World::Mode::single_player)
+	else if(event.keyDown(InputKey::esc))
+		m_hud->showLayer(hud::layer_options);
+	else if(event.keyDown(InputKey::pageup)) {
+		int max_scroll = max(0, (int)m_combat_log.size() - 4);
+		m_combat_log_scroll = clamp(m_combat_log_scroll + 1, 0, max_scroll);
+	} else if(event.keyDown(InputKey::pagedown)) {
+		int max_scroll = max(0, (int)m_combat_log.size() - 4);
+		m_combat_log_scroll = clamp(m_combat_log_scroll - 1, 0, max_scroll);
+	} else if(event.keyDown('p') && m_world->mode() == World::Mode::single_player)
 		m_tactical_pause = !m_tactical_pause;
 	else if(event.keyDown('m') && singlePlayerMode())
 		openHubModal(HubModal::world_map);
@@ -3060,6 +3073,8 @@ void Controller::onInput(const InputEvent &event) {
 		openHubModal(HubModal::char_sheet);
 	} else if(event.keyDown('y') && singlePlayerMode()) {
 		m_aim_zone = (m_aim_zone + 1) % 6;
+		if(auto *sp = singlePlayerMode())
+			sp->setAimZone(static_cast<AimZone>(m_aim_zone));
 		showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
 	} else if(event.keyDown('x') && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode())
@@ -3419,10 +3434,6 @@ void Controller::onInput(const InputEvent &event) {
 					m_world->sendOrder(new AttackOrder(mode, target_pos), m_actor_ref);
 			}
 		}
-	} else if(event.keyDown('T') && !m_isect.empty() && actor) {
-		float3 pos = m_screen_ray.at(m_isect.distance());
-		actor->setPos((float3)int3(pos + float3(0.5f, 0.5f, 0.5f)));
-		actor->fixPosition();
 	}
 }
 
@@ -3478,6 +3489,19 @@ void Controller::update(double time_diff) {
 				m_view_pos += int2(int(std::round(pan.x * step)), int(std::round(pan.y * step)));
 			}
 		}
+	}
+
+	// Clamp camera within map world bounds (with 400px margin)
+	if(int2 dims = m_world->tileMap().dimensions(); dims.x > 0 && dims.y > 0) {
+		IRect map_rect = worldToScreen(IBox(int3(0, 0, 0), asXZY(dims, 256)));
+		constexpr int margin = 400;
+		int2 min_pos = map_rect.min() - int2(margin, margin);
+		int2 max_pos = map_rect.max() - resolution + int2(margin, margin);
+		if(min_pos.x > max_pos.x)
+			min_pos.x = max_pos.x = (min_pos.x + max_pos.x) / 2;
+		if(min_pos.y > max_pos.y)
+			min_pos.y = max_pos.y = (min_pos.y + max_pos.y) / 2;
+		m_view_pos = vclamp(m_view_pos, min_pos, max_pos);
 	}
 
 	// Squad-wide WorldViewer spectator sync
@@ -3549,7 +3573,11 @@ void Controller::update(double time_diff) {
 		string veh_low = toLowerCopy(state.vehicle);
 		bool has_vehicle = veh_low.find("hummer") != string::npos ||
 						   veh_low.find("armored") != string::npos ||
-						   veh_low.find("apc") != string::npos;
+						   veh_low.find("apc") != string::npos ||
+						   veh_low.find("buggy") != string::npos ||
+						   veh_low.find("scouter") != string::npos ||
+						   veh_low.find("tank") != string::npos ||
+						   veh_low.find("nuke") != string::npos;
 		float speed = has_vehicle ? 0.28f : 0.14f;
 
 		if(dist > 0.002f) {
@@ -4466,6 +4494,87 @@ void Controller::drawDebugInfo(Canvas2D &out) const {
 	out.addFilledRect(FRect((float2)pos, (float2)out.viewport().size()),
 					  FColor(0.0f, 0.0f, 0.0f, 0.3f));
 	font.draw(out, (float2)(pos + int2(2, 2)), {ColorId::white, ColorId::black}, fmt.text());
+}
+
+bool Controller::handleSquadBarClick(float2 pos) {
+	auto *sp = singlePlayerMode();
+	if(!sp || sp->pcCount() <= 1)
+		return false;
+
+	auto &font = res::getFont("liberation_16");
+	float x = 12.0f;
+	float y = 12.0f;
+	float pad_x = 8.0f;
+	float pad_y = 4.0f;
+
+	for(int i = 0; i < sp->pcCount(); i++) {
+		const PlayableCharacter *member = sp->pcAt(i);
+		if(!member)
+			continue;
+
+		const Actor *member_actor = m_world->refEntity<Actor>(member->entityRef());
+		bool alive = member_actor && !member_actor->isDead();
+		int hp = alive ? int(member_actor->hitPoints()) : 0;
+		string label = alive ? stdFormat("[%d] %s %dHP", i + 1, member->character().name().c_str(), hp) :
+							   stdFormat("[%d] %s DEAD", i + 1, member->character().name().c_str());
+
+		float2 text_size = float2(font.evalExtents(label).size());
+		FRect card(float2(x, y), float2(x + text_size.x + pad_x * 2.0f, y + text_size.y + pad_y * 2.0f));
+		if(pointInRect(pos, card)) {
+			sp->selectPC(i);
+			updatePC();
+			centerCameraOnPC();
+			return true;
+		}
+		x = card.ex() + 6.0f;
+	}
+
+	string all_label = m_command_all_squad ? "[0] ALL: ON" : "[0] All";
+	float2 all_size = float2(font.evalExtents(all_label).size());
+	FRect all_rect(float2(x, y), float2(x + all_size.x + pad_x * 2.0f, y + all_size.y + pad_y * 2.0f));
+	if(pointInRect(pos, all_rect)) {
+		m_command_all_squad = !m_command_all_squad;
+		return true;
+	}
+
+	return false;
+}
+
+bool Controller::handleMinimapClick(float2 pos) {
+	if(!m_show_minimap || m_hub_modal != HubModal::none || m_dialogue_open ||
+	   m_video_player.isPlaying())
+		return false;
+	const auto *sp = singlePlayerMode();
+	if(!sp || sp->isDebriefPending() || sp->isMissionFailed())
+		return false;
+
+	int2 dims = m_world->tileMap().dimensions();
+	if(dims.x <= 0 || dims.y <= 0)
+		return false;
+
+	int2 resolution = m_gfx_device.window_ref->size();
+	float2 vp_size = float2(resolution);
+	string map_name = m_world->mapName();
+	bool has_obj_hud = map_name.starts_with("tut") || map_name.starts_with("mission");
+
+	constexpr float radar_size = 150.0f;
+	float rx = vp_size.x - radar_size - 12.0f;
+	float ry = has_obj_hud ? 50.0f : 12.0f;
+	FRect frame(float2(rx, ry), float2(rx + radar_size, ry + radar_size));
+	if(!pointInRect(pos, frame))
+		return false;
+
+	FRect inner(frame.min() + float2(6.0f, 18.0f), frame.max() - float2(6.0f, 6.0f));
+	if(!sp->isMinimapJammed() && pointInRect(pos, inner)) {
+		float nx = clamp((pos.x - inner.x()) / inner.width(), 0.0f, 1.0f);
+		float nz = clamp((pos.y - inner.y()) / inner.height(), 0.0f, 1.0f);
+		float ground_y = 0.0f;
+		if(const Actor *a = m_world->refEntity<Actor>(m_actor_ref))
+			ground_y = a->pos().y;
+		float3 world_pos(nx * float(dims.x), ground_y, nz * float(dims.y));
+		m_view_pos = int2(worldToScreen(world_pos)) - resolution / 2;
+	}
+	return true;
 }
 
 void Controller::drawSquadBar(Canvas2D &canvas) const {

@@ -78,8 +78,8 @@ const string Address::toString() const {
 
 PacketInfo::PacketInfo(SeqNumber packet_id, int current_id_, int remote_id_, PacketFlags flags_)
 	: protocol_id(valid_protocol_id), packet_id(packet_id) {
-	DASSERT(current_id_ >= -1 && current_id <= max_host_id);
-	DASSERT(remote_id_ >= -1 && remote_id <= max_host_id);
+	DASSERT(current_id_ >= -1 && current_id_ <= max_host_id);
+	DASSERT(remote_id_ >= -1 && remote_id_ <= max_host_id);
 
 	current_id = current_id_;
 	remote_id = remote_id_;

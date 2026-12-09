@@ -119,6 +119,8 @@ class Controller {
 	void triggerBunkerMedic();
 	void triggerBunkerBriefing();
 	bool handleBunkerTopBarClick(float2 pos);
+	bool handleSquadBarClick(float2 pos);
+	bool handleMinimapClick(float2 pos);
 	void handleHubModalInput(const InputEvent &);
 
 	struct ShownMessage {

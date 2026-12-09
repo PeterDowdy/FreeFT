@@ -15,6 +15,7 @@ struct CtfFlag {
 	float3 pos = float3(0, 0, 0);
 	int carrier_client = -1;
 	bool at_home = true;
+	double dropped_timer = 0.0;
 };
 
 struct ReplicatedVehicle {
@@ -67,6 +68,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr int objective_score = 5;
 	static constexpr int ctf_score_limit = 3;
 	static constexpr int dm_score_limit = 25;
+	static constexpr double ctf_flag_return_delay = 30.0;
+	static constexpr double rematch_delay = 10.0;
 
 	//TODO: decrease data sent over the net
 	DeathMatchServer(World &world, string mode = "deathmatch", int squad_size = 1);
@@ -119,12 +122,15 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		int max_item_count = 0;
 	};
 
+	void ensureSpawnZones();
 	void initCtfFlags();
 	void updateCtfFlags(double time_diff, bool &state_dirty);
 	void dropClientFlags(int client_id, const float3 *drop_pos = nullptr);
 	void checkVictoryConditions();
+	void resetMatch();
 	void replicateMatchState(int target_id);
 	void broadcastChatLine(const string &line);
+	void sendTeamChatLine(int team, const string &line);
 
 	int clientTeamFaction(int client_id) const;
 	int findOpenSeat(int vehicle_id) const;
@@ -142,6 +148,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	double m_match_sync_timer = 0.0;
 	int m_team_scores[2] = {0, 0};
 	bool m_match_over = false;
+	double m_rematch_timer = 0.0;
 	string m_winner_text;
 	vector<CtfFlag> m_ctf_flags;
 	std::deque<string> m_chat_log;
@@ -196,6 +203,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	double m_match_elapsed = 0.0;
 	int m_team_scores[2] = {0, 0};
 	bool m_match_over = false;
+	double m_rematch_timer = 0.0;
 	string m_winner_text;
 	vector<CtfFlag> m_ctf_flags;
 	std::deque<string> m_chat_log;

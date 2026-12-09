@@ -34,23 +34,71 @@ void Config::load(CXmlNode node) {
 	tough_guy = node.attrib<bool>("tough_guy", tough_guy);
 }
 
+namespace {
+
+void copyXmlSubtree(CXmlNode src, XmlNode dst, XmlDocument &out_doc) {
+	if(ZStr val = src.value(); !val.empty())
+		dst.setValue(out_doc.own(val));
+	for(const auto &attr : src.allAttribs())
+		dst.addAttrib(out_doc.own(attr.first), out_doc.own(attr.second));
+	for(CXmlNode child = src.child(); child; child = child.sibling()) {
+		XmlNode new_child = dst.addChild(out_doc.own(child.name()));
+		copyXmlSubtree(child, new_child, out_doc);
+	}
+}
+
+}
+
 void Config::save(ZStr file_name) const {
 	std::error_code ec;
 	std::filesystem::path p(file_name.c_str());
 	if(p.has_parent_path())
 		std::filesystem::create_directories(p.parent_path(), ec);
 
+	auto writeDefaultAttrs = [&](XmlNode node) {
+		node.addAttrib("res", resolution);
+		if(window_pos)
+			node.addAttrib("window_pos", *window_pos);
+		node.addAttrib("fullscreen", fullscreen_on);
+		node.addAttrib("profiler", profiler_on);
+		node.addAttrib("sfx_volume", sfx_volume);
+		node.addAttrib("music_volume", music_volume);
+		node.addAttrib("difficulty", difficulty);
+		node.addAttrib("tough_guy", tough_guy);
+	};
+
 	XmlDocument doc;
-	auto node = doc.addChild("default");
-	node.addAttrib("res", resolution);
-	if(window_pos)
-		node.addAttrib("window_pos", *window_pos);
-	node.addAttrib("fullscreen", fullscreen_on);
-	node.addAttrib("profiler", profiler_on);
-	node.addAttrib("sfx_volume", sfx_volume);
-	node.addAttrib("music_volume", music_volume);
-	node.addAttrib("difficulty", difficulty);
-	node.addAttrib("tough_guy", tough_guy);
+	bool wrote_default = false;
+	if(auto existing = XmlDocument::load(file_name)) {
+		for(CXmlNode child = existing->child(); child; child = child.sibling()) {
+			if(child.name() == "default") {
+				XmlNode node = doc.addChild("default");
+				for(const auto &attr : child.allAttribs()) {
+					Str k = attr.first;
+					if(k == "res" || k == "window_pos" || k == "fullscreen" || k == "profiler" ||
+					   k == "sfx_volume" || k == "music_volume" || k == "difficulty" ||
+					   k == "tough_guy")
+						continue;
+					node.addAttrib(doc.own(k), doc.own(attr.second));
+				}
+				writeDefaultAttrs(node);
+				for(CXmlNode sub = child.child(); sub; sub = sub.sibling()) {
+					XmlNode new_sub = node.addChild(doc.own(sub.name()));
+					copyXmlSubtree(sub, new_sub, doc);
+				}
+				wrote_default = true;
+			} else {
+				XmlNode node = doc.addChild(doc.own(child.name()));
+				copyXmlSubtree(child, node, doc);
+			}
+		}
+	}
+
+	if(!wrote_default) {
+		XmlNode node = doc.addChild("default");
+		writeDefaultAttrs(node);
+	}
+
 	if(auto res = doc.save(file_name); !res)
 		printf("Warning: failed to save config to %s\n", file_name.c_str());
 }

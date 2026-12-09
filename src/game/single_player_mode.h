@@ -54,7 +54,8 @@ struct SoldierRPG {
 	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
 	int radiation = 0;
 	bool crippled_leg = false, crippled_arm = false, sneaking = false, overwatch = false,
-		 in_vehicle = false;
+		 in_vehicle = false, unconscious = false;
+	double bleedout_accum = 0.0;
 	float ap = 10.0f, max_ap = 10.0f;
 	double rad_resist_timer = 0.0;
 	double buffout_timer = 0.0;
@@ -125,6 +126,7 @@ struct CampaignState {
 	CombatMode combat_mode = CombatMode::real_time;
 	Difficulty difficulty = Difficulty::normal;
 	bool tough_guy = false;
+	std::map<string, int> global_vars;
 	WorldDeltaState world_delta;
 };
 
@@ -164,6 +166,7 @@ class SinglePlayerMode : public GameMode {
 	SoldierRPG &soldierRPG(const string &name);
 	SoldierRPG *activeSoldierRPG();
 	const SoldierRPG *activeSoldierRPG() const;
+	SoldierRPG *soldierRPGForEntity(EntityRef ref);
 	const SoldierRPG *soldierRPGForEntity(EntityRef ref) const;
 	float rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const;
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
@@ -194,7 +197,10 @@ class SinglePlayerMode : public GameMode {
 	bool toggleOverwatch();
 	bool throwGrenade(const float3 &target_pos);
 	const vector<PendingGrenade> &activeGrenades() const { return m_grenades; }
+	AimZone aimZone() const { return m_aim_zone; }
+	void setAimZone(AimZone z) { m_aim_zone = z; }
 	void applyAimedShotBonus(Actor *target, AimZone zone);
+	bool applyVehicleHullDamage(EntityRef pc_ref, float raw_damage);
 	bool fireVehicleCannon(const float3 &target_pos);
 	void customizeLeader(const string &name, int s, int p, int e, int c, int i, int a, int l,
 						 int tag0, int tag1, int tag2);
@@ -300,6 +306,9 @@ class SinglePlayerMode : public GameMode {
 
 	vector<PendingGrenade> m_grenades;
 	VehicleState m_vehicle;
+	bool m_vehicle_initialized = false;
+	EntityRef m_parked_vehicle_zone;
+	AimZone m_aim_zone = AimZone::torso;
 	vector<int3> m_removed_actor_positions;
 	bool m_has_reinforce_rule = false;
 	bool m_reinforce_triggered = false;

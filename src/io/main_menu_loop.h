@@ -26,6 +26,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	void onDraw(Canvas2D &) override;
 	void onTransitionFinished() override;
 	void launchNewCampaign();
+	void launchSavedSlot(const string &slot_name);
 
 	GfxDevice &m_gfx_device;
 	ui::PImageButton m_new_campaign;
@@ -40,6 +41,8 @@ class MainMenuLoop : public ui::Window, public Loop {
 	ui::PFileDialog m_file_dialog;
 	ui::PMessageBox m_message_box;
 	ui::PWindow m_options_dialog;
+	ui::PWindow m_load_dialog;
+	vector<string> m_load_slots;
 
 	hud::PMultiPlayerMenu m_multi_menu;
 	//	hud::PSinglePlayerMenu m_single_menu;
