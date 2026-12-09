@@ -3,6 +3,7 @@
 
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/crit_table.h"
 #include "game/death_match.h"
 #include "game/single_player_mode.h"
 #include "game/game_mode.h"
@@ -649,12 +650,8 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 		const auto &ammo_entry = m_inventory.ammo();
 		if(!ammo_entry.item.isDummy()) {
 			Ammo ammo(ammo_entry.item);
-			dmg_mod *= ammo.damageMod();
-			string ammo_id = toLower(ammo.id());
-			if(ammo_id.find("_ap") != string::npos)
-				ammo_dr_mod = -0.35f;
-			else if(ammo_id.find("_jhp") != string::npos)
-				ammo_dr_mod = +0.25f;
+			dmg_mod *= ammo.dmgMult() / max(0.01f, ammo.dmgDiv());
+			ammo_dr_mod = ammo.drMod();
 		}
 
 		bool is_burst = !allow_aimed ||
@@ -732,33 +729,55 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 				hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
 			}
 
-			// Fallout critical hit table
+			// Fallout 1.27 6-zone x 6-tier critical hit table
 			if(crit || ((aim_zone == 1 || aim_zone == 2) && random() < 0.15f)) {
-				float crit_roll = random();
-				if(crit_roll < 0.50f) {
-					// Tier 1 (50%): Armor Bypass (50% DT/DR reduction)
-					armor_bypass = 0.50f;
-					pushCombatLogHelper(sp, "Critical hit! Armor bypassed (50% DT/DR).");
-				} else if(crit_roll < 0.75f) {
-					// Tier 2 (25%): Knockdown
-					if(!hit_actor->isDying()) {
-						float3 dir = hit_actor->pos() - pos();
-						dir.y = 0.0f;
-						float len = length(dir);
-						float3 knock_force =
-							len > 0.01f ? (dir / len) * 7.0f : float3(7.0f, 0.0f, 0.0f);
-						hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
+				int better_crits_rank = 0;
+				bool heavy_handed = false;
+				if(sp) {
+					if(const SoldierRPG *attacker_rpg = sp->soldierRPGForEntity(ref())) {
+						for(const string &perk : attacker_rpg->perks)
+							if(perk == "Better Criticals")
+								better_crits_rank++;
+						for(const string &trait : attacker_rpg->traits)
+							if(trait == "Heavy Handed")
+								heavy_handed = true;
 					}
-					pushCombatLogHelper(sp, "Critical hit! Target knocked down!");
-				} else {
-					// Tier 3 (25%): Heavy Bypass (75% DT/DR) + Limb Cripple
-					armor_bypass = 0.75f;
-					if(aim_zone == 3 || (aim_zone != 4 && random() < 0.5f))
-						hit_actor->applyArmCripple(10.0f);
-					else
-						hit_actor->applyLegCripple(10.0f);
-					pushCombatLogHelper(sp, "Critical hit! Heavy armor bypass & limb crippled!");
 				}
+				int crit_roll = clamp(int(random() * 100.0f), 0, 100);
+				CritResult cr =
+					rollCritTable(aim_zone, crit_roll, better_crits_rank, heavy_handed);
+
+				if(crit)
+					damage_mod *= cr.dmg_mult * 0.5f;
+				else
+					damage_mod *= cr.dmg_mult;
+
+				armor_bypass = max(armor_bypass, cr.armor_bypass);
+
+				if(cr.blind)
+					hit_actor->applyEyeCripple(10.0f);
+				if(cr.cripple_arm)
+					hit_actor->applyArmCripple(10.0f);
+				if(cr.cripple_leg)
+					hit_actor->applyLegCripple(10.0f);
+
+				if(cr.instant_kill && !hit_actor->isDying()) {
+					damage_mod *= 4.0f;
+					armor_bypass = 1.0f;
+				}
+
+				if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
+					float3 dir = hit_actor->pos() - pos();
+					dir.y = 0.0f;
+					float len = length(dir);
+					float force_mag = cr.knockout ? 9.0f : 7.0f;
+					float3 knock_force = len > 0.01f ? (dir / len) * force_mag :
+													   float3(force_mag, 0.0f, 0.0f);
+					float stun_time = cr.knockout ? 4.5f : 2.5f;
+					hit_actor->setOrder(POrder(new GetHitOrder(knock_force, stun_time)), true);
+				}
+
+				pushCombatLogHelper(sp, string(cr.desc));
 			}
 		}
 		addNewEntity<Impact>(pos(), *weapon.proto().impact, ref(), target, damage_mod, 0.0f,
@@ -842,7 +861,10 @@ float Actor::accuracy(const Weapon &weapon) const {
 		if(const Entity *target = refEntity(attack->m_target);
 		   target && target->typeId() == EntityId::actor) {
 			const auto *target_actor = static_cast<const Actor *>(target);
-			float ac_penalty = clamp(target_actor->armorClass() * 0.005f, 0.0f, 0.25f);
+			int effective_ac = target_actor->armorClass();
+			if(weapon.needAmmo() && !m_inventory.ammo().item.isDummy())
+				effective_ac = max(0, effective_ac + Ammo(m_inventory.ammo().item).acMod());
+			float ac_penalty = clamp(effective_ac * 0.005f, 0.0f, 0.25f);
 			accuracy *= (1.0f - ac_penalty);
 		}
 	}
@@ -868,7 +890,10 @@ float Actor::estimateHitChance(const Weapon &weapon, const Entity *target) {
 		static_cast<const AttackOrder *>(m_order.get())->m_target == target->ref();
 	if(!already_applied && target->typeId() == EntityId::actor) {
 		const auto *target_actor = static_cast<const Actor *>(target);
-		float ac_penalty = clamp(target_actor->armorClass() * 0.005f, 0.0f, 0.25f);
+		int effective_ac = target_actor->armorClass();
+		if(weapon.needAmmo() && !m_inventory.ammo().item.isDummy())
+			effective_ac = max(0, effective_ac + Ammo(m_inventory.ammo().item).acMod());
+		float ac_penalty = clamp(effective_ac * 0.005f, 0.0f, 0.25f);
 		chance = clamp(chance - ac_penalty, 0.0f, 1.0f);
 	}
 	return chance;
@@ -901,10 +926,22 @@ void Actor::onAttackMiss(bool is_pellet) {
 		fumble_chance *= 0.2f;
 
 	if(random() < fumble_chance) {
-		pushCombatLogHelper(sp, actor_name + " fumbled — weapon jammed!");
-		if(m_inventory.weapon().needAmmo() && m_inventory.ammo().count > 0 && random() < 0.5f) {
-			m_inventory.useAmmo(1);
-		} else {
+		FumbleResult fr = rollFumbleTable(int(random() * 100.0f), is_jinxed);
+		pushCombatLogHelper(sp, actor_name + ": " + string(fr.desc));
+
+		if((fr.weapon_jam || fr.lose_ammo) && m_inventory.weapon().needAmmo() &&
+		   m_inventory.ammo().count > 0) {
+			int lost = (fr.weapon_jam && fr.lose_ammo) ? min(2, m_inventory.ammo().count) : 1;
+			m_inventory.useAmmo(lost);
+		}
+		if(fr.self_hit) {
+			int graze = clamp(int(m_actor.hit_points) / 10, 1, 8);
+			if(m_hit_points > 1)
+				m_hit_points = max(1, m_hit_points - graze);
+			else
+				m_hit_points = max(0, m_hit_points - 1);
+		}
+		if(fr.lose_turn || fr.drop_weapon || fr.weapon_jam || fr.self_hit) {
 			setOrder(POrder(new GetHitOrder(false)), true);
 		}
 	}

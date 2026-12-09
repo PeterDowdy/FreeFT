@@ -533,7 +533,6 @@ void Server::handleHostSending(RemoteHost &host, int client_id) {
 				const Entity *entity = m_world->refEntity(idx);
 
 				if(entity && !isEntityRelevant(client_id, *entity)) {
-					map[idx] = false;
 					idx++;
 					continue;
 				}

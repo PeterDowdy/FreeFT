@@ -8,6 +8,8 @@
 #include <cmath>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
+#include <map>
+#include <set>
 
 namespace ui {
 
@@ -181,23 +183,50 @@ void WaypointEditor::loadFromXML(CXmlNode root) {
 	if(!wp_root)
 		return;
 
+	auto readPos = [](CXmlNode node) -> float3 {
+		float3 pos(0.0f, 0.0f, 0.0f);
+		if(auto maybe_pos = node.maybeAttrib<float3>("pos")) {
+			pos = *maybe_pos;
+		} else {
+			pos.x = node.tryAttrib<float>("x", 0.0f);
+			pos.y = node.tryAttrib<float>("y", 0.0f);
+			pos.z = node.tryAttrib<float>("z", 0.0f);
+		}
+		return pos;
+	};
+
+	std::set<string> chain_tags;
 	for(auto cnode = wp_root.child("chain"); cnode; cnode = cnode.sibling("chain")) {
 		EditorWaypointChain chain;
 		chain.tag = string(cnode.tryAttrib("tag", "patrol"));
 		chain.loop = (cnode.tryAttrib<int>("loop", 1) != 0);
 
-		for(auto nnode = cnode.child("node"); nnode; nnode = nnode.sibling("node")) {
-			float3 pos(0.0f, 0.0f, 0.0f);
-			if(auto maybe_pos = nnode.maybeAttrib<float3>("pos")) {
-				pos = *maybe_pos;
-			} else {
-				pos.x = nnode.tryAttrib<float>("x", 0.0f);
-				pos.y = nnode.tryAttrib<float>("y", 0.0f);
-				pos.z = nnode.tryAttrib<float>("z", 0.0f);
-			}
-			chain.nodes.push_back(pos);
-		}
+		for(auto nnode = cnode.child("node"); nnode; nnode = nnode.sibling("node"))
+			chain.nodes.push_back(readPos(nnode));
+		chain_tags.insert(chain.tag);
 		m_chains.push_back(std::move(chain));
+	}
+
+	// Also support runtime TriggerVM / tile_map_legacy <waypoint tag="..." pos="..."/> entries
+	std::map<string, int> wp_tag_to_chain;
+	for(auto wnode = wp_root.child("waypoint"); wnode; wnode = wnode.sibling("waypoint")) {
+		string tag = string(wnode.tryAttrib("tag", ""));
+		if(tag.empty())
+			tag = "waypoint";
+		if(chain_tags.count(tag))
+			continue;
+		float3 pos = readPos(wnode);
+		auto it = wp_tag_to_chain.find(tag);
+		if(it == wp_tag_to_chain.end()) {
+			EditorWaypointChain chain;
+			chain.tag = tag;
+			chain.loop = true;
+			chain.nodes.push_back(pos);
+			wp_tag_to_chain[tag] = (int)m_chains.size();
+			m_chains.push_back(std::move(chain));
+		} else {
+			m_chains[it->second].nodes.push_back(pos);
+		}
 	}
 
 	if(!m_chains.empty()) {
@@ -207,10 +236,33 @@ void WaypointEditor::loadFromXML(CXmlNode root) {
 }
 
 void WaypointEditor::loadFromXML(const XmlDocument &doc) {
-	if(auto wp = doc.child("waypoints"))
+	if(auto wp = doc.child("waypoints")) {
 		loadFromXML(CXmlNode(wp));
-	else
+	} else {
 		clear();
+		std::map<string, int> wp_tag_to_chain;
+		for(auto wnode = doc.child("waypoint"); wnode; wnode = wnode.sibling("waypoint")) {
+			string tag = string(wnode.tryAttrib("tag", ""));
+			if(tag.empty())
+				tag = "waypoint";
+			float3 pos = wnode.tryAttrib<float3>("pos", float3(0.0f, 0.0f, 0.0f));
+			auto it = wp_tag_to_chain.find(tag);
+			if(it == wp_tag_to_chain.end()) {
+				EditorWaypointChain chain;
+				chain.tag = tag;
+				chain.loop = true;
+				chain.nodes.push_back(pos);
+				wp_tag_to_chain[tag] = (int)m_chains.size();
+				m_chains.push_back(std::move(chain));
+			} else {
+				m_chains[it->second].nodes.push_back(pos);
+			}
+		}
+		if(!m_chains.empty()) {
+			m_selected_chain = 0;
+			m_selected_node = m_chains[0].nodes.empty() ? -1 : 0;
+		}
+	}
 }
 
 void WaypointEditor::saveToXML(XmlNode parent) const {
@@ -225,6 +277,12 @@ void WaypointEditor::saveToXML(XmlNode parent) const {
 			auto nnode = cnode.addChild("node");
 			nnode.addAttrib("pos", pos);
 		}
+		for(const auto &pos : chain.nodes) {
+			auto wnode = wp_root.addChild("waypoint");
+			if(!chain.tag.empty())
+				wnode.addAttrib("tag", wnode.own(chain.tag));
+			wnode.addAttrib("pos", pos);
+		}
 	}
 }
 
@@ -237,6 +295,12 @@ void WaypointEditor::saveToXML(XmlDocument &doc) const {
 		for(const auto &pos : chain.nodes) {
 			auto nnode = cnode.addChild("node");
 			nnode.addAttrib("pos", pos);
+		}
+		for(const auto &pos : chain.nodes) {
+			auto wnode = wp_root.addChild("waypoint");
+			if(!chain.tag.empty())
+				wnode.addAttrib("tag", wnode.own(chain.tag));
+			wnode.addAttrib("pos", pos);
 		}
 	}
 }

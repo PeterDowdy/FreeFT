@@ -228,30 +228,78 @@ static bool isOneHandedWeapon(const Weapon &weapon) {
 		   wc == WeaponClass::unarmed;
 }
 
-static string brotherhoodRankForLevel(int level) {
+static int brotherhoodRankIndexForLevel(int level) {
 	if(level >= 23)
-		return "General";
+		return 11;
 	if(level >= 21)
-		return "Elder";
+		return 10;
 	if(level >= 19)
-		return "Paladin Commander";
+		return 9;
 	if(level >= 17)
-		return "Senior Paladin";
+		return 8;
 	if(level >= 15)
-		return "Paladin";
+		return 7;
 	if(level >= 13)
-		return "Junior Paladin";
+		return 6;
 	if(level >= 11)
-		return "Senior Knight";
+		return 5;
 	if(level >= 9)
-		return "Knight";
+		return 4;
 	if(level >= 7)
-		return "Junior Knight";
+		return 3;
 	if(level >= 5)
-		return "Squire";
+		return 2;
 	if(level >= 3)
-		return "Apprentice";
-	return "Initiate";
+		return 1;
+	return 0;
+}
+
+static int brotherhoodRankIndexForName(const string &rank_name) {
+	static const char *s_ranks[12] = {
+		"Initiate",        "Apprentice",      "Squire",
+		"Junior Knight",   "Knight",          "Senior Knight",
+		"Junior Paladin",  "Paladin",         "Senior Paladin",
+		"Paladin Commander", "Elder",         "General",
+	};
+	for(int i = 0; i < 12; i++) {
+		if(rank_name == s_ranks[i])
+			return i;
+	}
+	return 0;
+}
+
+static string brotherhoodRankForLevel(int level) {
+	static const char *s_ranks[12] = {
+		"Initiate",        "Apprentice",      "Squire",
+		"Junior Knight",   "Knight",          "Senior Knight",
+		"Junior Paladin",  "Paladin",         "Senior Paladin",
+		"Paladin Commander", "Elder",         "General",
+	};
+	return s_ranks[brotherhoodRankIndexForLevel(level)];
+}
+
+static int skillIndexByName(const string &name) {
+	string target = toLower(name);
+	if(target == "unarmed" || target == "melee weapons")
+		return 3;
+	for(int i = 0; i < SoldierRPG::skill_count; i++) {
+		if(toLower(SoldierRPG::skillName(i)) == target)
+			return i;
+	}
+	return -1;
+}
+
+static float itemWeightById(const string &item_id) {
+	ProtoIndex proto = findProto(item_id, ProtoId::other);
+	if(!proto.isValid())
+		proto = findProto(item_id, ProtoId::weapon);
+	if(!proto.isValid())
+		proto = findProto(item_id, ProtoId::armour);
+	if(!proto.isValid())
+		proto = findProto(item_id, ProtoId::ammo);
+	if(proto.isValid())
+		return max(0.0f, Item(proto).weight());
+	return 1.0f;
 }
 
 static string itemTypePrefix(ItemType type) {
@@ -388,6 +436,16 @@ static int soldierMaxHP(const Actor *actor, const SoldierRPG *rpg) {
 	int level_bonus = (rpg->level - 1) * 10;
 	int lifegiver_bonus = perkRank(*rpg, "Lifegiver") * 4 * rpg->level;
 	return base + level_bonus + lifegiver_bonus;
+}
+
+static int effectiveStrength(const SoldierRPG &rpg, const Actor *actor) {
+	int str = rpg.str;
+	if(actor && !actor->isDead() && hasPerkName(rpg, "Adrenaline Rush")) {
+		int max_hp = soldierMaxHP(actor, &rpg);
+		if(actor->hitPoints() * 2 < max_hp)
+			str += 1;
+	}
+	return str;
 }
 
 CampaignState &SinglePlayerMode::campaignState() {
@@ -1599,14 +1657,38 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 	if(rpg) {
 		int skill = weaponSkillForProto(*rpg, weapon);
 		int eff_per = rpg->per;
+		const Actor *attacker = m_world.refEntity<Actor>(ref);
 		mult = 1.0f + max(0, skill - 50) * 0.015f + max(0, eff_per - 5) * 0.12f;
-		if(!weapon.isDummy() && rpg->str < 6 && !hasPerkName(*rpg, "Weapon Handling")) {
-			WeaponClass wc = weapon.classId();
-			if(wc == WeaponClass::heavy || wc == WeaponClass::minigun || wc == WeaponClass::rocket)
-				mult *= 0.80f;
+		if(!weapon.isDummy()) {
+			const WeaponProto &wp = weapon.proto();
+			int eff_str = effectiveStrength(*rpg, attacker);
+			int req_str = max(1, wp.min_str - (hasPerkName(*rpg, "Weapon Handling") ? 3 : 0));
+			if(eff_str < req_str) {
+				int deficit = req_str - eff_str;
+				mult *= max(0.40f, 1.0f - 0.20f * float(deficit));
+			}
 		}
 		if(hasPerkName(*rpg, "Sharpshooter"))
 			mult *= 1.35f;
+		int hr = campaignState().campaign_hours;
+		if((hr >= 20 || hr < 6) && hasPerkName(*rpg, "Night Vision"))
+			mult *= 1.10f;
+		{
+			const auto &soldiers = campaignState().soldiers;
+			for(int i = 0; i < pcCount(); i++) {
+				const PlayableCharacter *p = pcAt(i);
+				if(!p)
+					continue;
+				const Actor *mate = m_world.refEntity<Actor>(p->entityRef());
+				if(!mate || mate->isDead())
+					continue;
+				auto it = soldiers.find(p->character().name());
+				if(it != soldiers.end() && hasPerkName(it->second, "Leader")) {
+					mult *= 1.10f;
+					break;
+				}
+			}
+		}
 		if(hasPerkName(*rpg, "Mutate!"))
 			mult *= 1.10f;
 		if(rpg->voodoo_timer > 0.0)
@@ -1657,11 +1739,15 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	}
 	int skill = weaponSkillForProto(*rpg, weapon);
 	float mult = 1.0f + max(0, skill - 50) * 0.0025f;
+	const Actor *attacker_actor = m_world.refEntity<Actor>(ref);
 	bool melee = isMeleeWeapon(weapon);
 	if(melee) {
-		mult *= 1.0f + float(max(0, rpg->str - 5)) * 0.08f;
+		int eff_str = effectiveStrength(*rpg, attacker_actor);
+		mult *= 1.0f + float(max(0, eff_str - 5)) * 0.08f;
 		if(hasTrait(*rpg, "Heavy Handed"))
 			mult *= 1.30f;
+		if(hasTrait(*rpg, "Domesticated"))
+			mult *= 0.85f;
 		if(int hth_ranks = perkRank(*rpg, "Bonus HtH Damage"); hth_ranks > 0)
 			mult *= 1.0f + 0.25f * float(hth_ranks);
 		if(hasPerkName(*rpg, "Bonus HtH Attacks"))
@@ -1685,6 +1771,8 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	}
 	if(hasPerkName(*rpg, "Living Anatomy"))
 		mult *= 1.10f;
+	if(hasPerkName(*rpg, "Brutal Damage"))
+		mult *= 1.15f;
 	if(rpg->sneaking && hasPerkName(*rpg, "Silent Death"))
 		mult *= 2.0f;
 	if(hasPerkName(*rpg, "Mutate!"))
@@ -1725,6 +1813,8 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 		crit_chance += 0.10f;
 	if(hasTrait(*rpg, "Jinxed"))
 		crit_chance += 0.10f;
+	if(melee && hasPerkName(*rpg, "Talon of Fear"))
+		crit_chance += 0.20f;
 	crit_chance = clamp(crit_chance, 0.02f, 0.95f);
 	if(melee && hasPerkName(*rpg, "Slayer"))
 		crit_chance = 1.0f;
@@ -1739,13 +1829,24 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	return mult;
 }
 
-float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref) const {
+float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg)
 		return 1.0f;
+	const Actor *actor = m_world.refEntity<Actor>(ref);
 	float mult = 1.0f - max(0, rpg->end - 5) * 0.03f;
 	if(int tough_ranks = perkRank(*rpg, "Toughness"); tough_ranks > 0)
 		mult *= max(0.55f, 1.0f - 0.15f * float(tough_ranks));
+	if(int th_ranks = perkRank(*rpg, "Tough Hide"); th_ranks > 0)
+		mult *= max(0.70f, 1.0f - 0.10f * float(th_ranks));
+	if(actor && !actor->isDead() && hasPerkName(*rpg, "Die Hard")) {
+		int max_hp = soldierMaxHP(actor, rpg);
+		if(actor->hitPoints() * 4 < max_hp)
+			mult *= 0.80f;
+	}
+	if(dmg_type == DamageType::electric && hasPerkName(*rpg, "EMP Shielding") &&
+	   isRobotSoldier(*rpg, actor))
+		mult *= 0.50f;
 	if(rpg->psycho_timer > 0.0)
 		mult *= 0.75f;
 	if(rpg->mutie_timer > 0.0)
@@ -1774,6 +1875,10 @@ float SinglePlayerMode::rpgDodgeBonus(EntityRef ref) const {
 	float bonus = float(max(0, rpg->agi - 5)) * 0.025f;
 	if(hasPerkName(*rpg, "Dodger"))
 		bonus += 0.08f;
+	if(int th_ranks = perkRank(*rpg, "Tough Hide"); th_ranks > 0)
+		bonus += 0.05f * float(th_ranks);
+	if(hasTrait(*rpg, "Vat Skin"))
+		bonus += 0.10f;
 	if(hasTrait(*rpg, "Kamikaze"))
 		bonus -= 0.05f;
 	return bonus;
@@ -1860,6 +1965,55 @@ bool SinglePlayerMode::choosePerk(const string &perk_name) {
 		rpg->skills[6] = min(300, rpg->skills[6] + 10);
 	} else if(perk_name == "Bonus Move") {
 		rpg->ap = min(effectiveMaxAP(*rpg), rpg->ap + 1.0f);
+	} else if(perk_name == "Gain Strength") {
+		rpg->str += 1;
+		clampRacialStats(*rpg);
+	} else if(perk_name == "Gain Perception") {
+		rpg->per += 1;
+		clampRacialStats(*rpg);
+	} else if(perk_name == "Gain Endurance") {
+		rpg->end += 1;
+		clampRacialStats(*rpg);
+	} else if(perk_name == "Gain Charisma") {
+		rpg->cha += 1;
+		clampRacialStats(*rpg);
+	} else if(perk_name == "Gain Intelligence") {
+		rpg->intel += 1;
+		clampRacialStats(*rpg);
+	} else if(perk_name == "Gain Agility") {
+		rpg->agi += 1;
+		clampRacialStats(*rpg);
+		recalcMaxAP(*rpg);
+	} else if(perk_name == "Gain Luck") {
+		rpg->lck += 1;
+		clampRacialStats(*rpg);
+	} else if(perk_name == "Ranger" || perk_name == "Survivalist") {
+		rpg->skills[14] = min(300, rpg->skills[14] + 15);
+	} else if(perk_name == "Here and Now") {
+		if(rpg->level < 99) {
+			long long next_xp = (long long)rpg->level * (long long)(rpg->level + 1) * 500LL;
+			if((long long)rpg->xp < next_xp)
+				rpg->xp = int(next_xp);
+			rpg->level++;
+			int sp_gain = max(5, 5 + 2 * rpg->intel - (hasTrait(*rpg, "Gifted") ? 5 : 0) +
+									 (hasTrait(*rpg, "Skilled") ? 5 : 0) +
+									 (hasPerkName(*rpg, "Educated") ? 2 : 0));
+			rpg->skill_points += sp_gain;
+			int hp_gain = 10 + perkRank(*rpg, "Lifegiver") * 4;
+			if(m_pc) {
+				if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+				   actor && !actor->isDead())
+					adjustActorHP(actor, hp_gain);
+			}
+			int perk_interval = PerkDatabase::perkLevelInterval(rpg->race, hasTrait(*rpg, "Skilled"));
+			if(rpg->level % perk_interval == 0)
+				rpg->pending_perk_points++;
+			string new_rank = brotherhoodRank();
+			if(new_rank != campaignState().rank)
+				campaignState().rank = new_rank;
+		}
+		pushToast("Here and Now: advanced to Level " + std::to_string(rpg->level) + "!");
+		return true;
 	} else if(perk_name == "Tag!") {
 		int lowest_idx = 0;
 		for(int idx = 1; idx < 5; idx++) {
@@ -1885,8 +2039,8 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 	SoldierRPG *rpg = activeSoldierRPG();
 	if(!rpg)
 		return false;
-	const auto &pool = availableTraits();
-	if(std::find(pool.begin(), pool.end(), trait_name) == pool.end())
+	const TraitDef *td = PerkDatabase::instance().findTrait(trait_name);
+	if(!td)
 		return false;
 
 	auto it = std::find(rpg->traits.begin(), rpg->traits.end(), trait_name);
@@ -1912,11 +2066,30 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		} else if(trait_name == "Night Person") {
 			rpg->per = max(1, rpg->per - 1);
 			rpg->intel = max(1, rpg->intel - 1);
+		} else if(trait_name == "Ham Fisted") {
+			rpg->skills[3] = max(0, rpg->skills[3] - 20);
+			for(int idx : {0, 6, 8})
+				rpg->skills[idx] = min(300, rpg->skills[idx] + 10);
+		} else if(trait_name == "Vat Skin") {
+			rpg->per += 1;
+			rpg->cha += 1;
+		} else if(trait_name == "Tech Wizard") {
+			for(int idx : {8, 10, 11})
+				rpg->skills[idx] = max(0, rpg->skills[idx] - 15);
+			rpg->per += 1;
+		} else if(trait_name == "Domesticated") {
+			rpg->intel = max(1, rpg->intel - 2);
+			rpg->cha = max(1, rpg->cha - 2);
 		}
 		clampRacialStats(*rpg);
 		recalcMaxAP(*rpg);
 		pushToast("Removed trait: " + trait_name);
 		return true;
+	}
+
+	if(!PerkDatabase::instance().isRaceAllowed(td->races, rpg->race)) {
+		pushToast("Trait " + trait_name + " is not available for " + rpg->race + "!");
+		return false;
 	}
 
 	size_t max_traits = hasPerkName(*rpg, "Mutate!") ? 3 : 2;
@@ -1951,6 +2124,22 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 	} else if(trait_name == "Fast Shot") {
 		rpg->aim_zone = 0;
 		m_aim_zone = 0;
+	} else if(trait_name == "Ham Fisted") {
+		rpg->skills[3] = min(300, rpg->skills[3] + 20);
+		if(!isTagSkill(*rpg, 3))
+			rpg->tag_skills.push_back(3);
+		for(int idx : {0, 6, 8})
+			rpg->skills[idx] = max(0, rpg->skills[idx] - 10);
+	} else if(trait_name == "Vat Skin") {
+		rpg->per = max(1, rpg->per - 1);
+		rpg->cha = max(1, rpg->cha - 1);
+	} else if(trait_name == "Tech Wizard") {
+		for(int idx : {8, 10, 11})
+			rpg->skills[idx] = min(300, rpg->skills[idx] + 15);
+		rpg->per = max(1, rpg->per - 1);
+	} else if(trait_name == "Domesticated") {
+		rpg->intel += 2;
+		rpg->cha += 2;
 	}
 	clampRacialStats(*rpg);
 	recalcMaxAP(*rpg);
@@ -2000,6 +2189,8 @@ int SinglePlayerMode::recruitCost(int base_cost) const {
 	const SoldierRPG *rpg = activeSoldierRPG();
 	int cha = rpg ? rpg->cha : 5;
 	float mult = clamp(1.0f - float(max(0, cha - 5)) * 0.05f, 0.65f, 1.0f);
+	if(rpg && hasTrait(*rpg, "Sex Appeal"))
+		mult = max(0.55f, mult * 0.90f);
 	return max(1, int(std::round(float(base_cost) * mult)));
 }
 
@@ -2023,6 +2214,8 @@ int SinglePlayerMode::barterBuyPrice(int base_price) const {
 	}
 	if(has_master_trader)
 		mult = max(0.35f, mult * 0.85f);
+	if(const SoldierRPG *rpg = activeSoldierRPG(); rpg && hasTrait(*rpg, "Sex Appeal"))
+		mult = max(0.35f, mult * 0.90f);
 	return max(1, int(std::round(float(base_price) * mult)));
 }
 
@@ -2046,6 +2239,8 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 	}
 	if(has_master_trader)
 		mult = min(2.0f, mult * 1.15f);
+	if(const SoldierRPG *rpg = activeSoldierRPG(); rpg && hasTrait(*rpg, "Sex Appeal"))
+		mult = min(2.0f, mult * 1.10f);
 	return max(1, int(std::round(float(base_price) * mult)));
 }
 
@@ -2157,6 +2352,50 @@ string SinglePlayerMode::brotherhoodRank() const {
 	if(it != state.soldiers.end())
 		return brotherhoodRankForLevel(it->second.level);
 	return state.rank.empty() ? string("Initiate") : state.rank;
+}
+
+int SinglePlayerMode::brotherhoodRankIndex() const {
+	const auto &state = campaignState();
+	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
+	auto it = state.soldiers.find(leader_name);
+	if(it != state.soldiers.end())
+		return brotherhoodRankIndexForLevel(it->second.level);
+	return brotherhoodRankIndexForName(state.rank);
+}
+
+vector<string> SinglePlayerMode::unlockedQuartermasterItems() const {
+	vector<string> items;
+	static const string kPrefix = "qm_unlock_";
+	for(const auto &kv : campaignState().global_vars) {
+		if(kv.second != 0 && kv.first.size() > kPrefix.size() &&
+		   kv.first.compare(0, kPrefix.size(), kPrefix) == 0) {
+			items.push_back(kv.first.substr(kPrefix.size()));
+		}
+	}
+	return items;
+}
+
+string SinglePlayerMode::consumePendingGuiOpen() {
+	int code = scriptVar("pending_gui_open", 0);
+	if(code == 0)
+		return "";
+	setScriptVar("pending_gui_open", 0);
+	setScriptVar("pending_gui_open_worldmap", 0);
+	setScriptVar("pending_gui_open_barter", 0);
+	setScriptVar("pending_gui_open_recruit", 0);
+	setScriptVar("pending_gui_open_briefing", 0);
+	switch(code) {
+	case 1:
+		return "worldmap";
+	case 2:
+		return "barter";
+	case 3:
+		return "recruit";
+	case 4:
+		return "briefing";
+	default:
+		return "";
+	}
 }
 
 bool SinglePlayerMode::repairCampaignVehicle() {
@@ -2322,11 +2561,6 @@ bool SinglePlayerMode::storeInVehicleTrunk(int inv_idx) {
 	Actor *pc_actor = m_world.refEntity<Actor>(m_pc->entityRef());
 	if(!pc_actor || pc_actor->isDead())
 		return false;
-	auto &trunk = campaignState().vehicle_trunk;
-	if((int)trunk.size() >= 30) {
-		pushToast("Vehicle trunk is full (max 30 items)!");
-		return false;
-	}
 	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 	if(!pc_inv.isValidId(inv_idx))
 		return false;
@@ -2336,6 +2570,19 @@ bool SinglePlayerMode::storeInVehicleTrunk(int inv_idx) {
 	string item_id = entry.item.id();
 	if(item_id.empty())
 		return false;
+	auto &state = campaignState();
+	auto &trunk = state.vehicle_trunk;
+	const VehicleSpec &spec = VehicleSpec::forType(state.vehicle);
+	float weight_limit = spec.trunk_weight_limit > 0.0f ? spec.trunk_weight_limit : 350.0f;
+	float current_weight = 0.0f;
+	for(const string &tid : trunk)
+		current_weight += itemWeightById(tid);
+	float item_weight = max(0.0f, entry.item.weight());
+	if(current_weight + item_weight > weight_limit + 0.001f) {
+		pushToast("Vehicle trunk is full (" + std::to_string(int(std::round(current_weight))) +
+				  "/" + std::to_string(int(std::round(weight_limit))) + " lbs)!");
+		return false;
+	}
 	string label = entry.item.name().empty() ? item_id : entry.item.name();
 	pc_inv.remove(inv_idx, 1);
 	trunk.push_back(item_id);
@@ -2652,6 +2899,18 @@ vector<string> SinglePlayerMode::buildEndingSlides(int ending_idx) const {
 			slides.push_back(s.title + "\n\n" + s.body);
 	}
 	return slides;
+}
+
+string SinglePlayerMode::endingMovieForChoice(int ending_idx) const {
+	if(ending_idx == 1 && campaignState().karma < 0)
+		return "End_d";
+	if(ending_idx == 0)
+		return "End_a";
+	if(ending_idx == 1)
+		return "End_b";
+	if(ending_idx == 2)
+		return "End_c";
+	return "End_a";
 }
 
 void SinglePlayerMode::pushToast(string msg) {
@@ -3063,26 +3322,23 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 	bool is_ranged_attack = false;
 	if(actor) {
 		const Weapon &weapon = actor->inventory().weapon();
-		if(weapon.isDummy() || isMeleeWeapon(weapon) || mode == AttackMode::throwing ||
-		   isMelee(mode)) {
+		is_ranged_attack = !weapon.isDummy() && !isMeleeWeapon(weapon) &&
+						   mode != AttackMode::throwing && !isMelee(mode);
+		if(weapon.isDummy()) {
 			cost = 3;
 		} else {
-			is_ranged_attack = true;
-			WeaponClass wc = weapon.classId();
-			string wid = toLower(weapon.id());
-			if(wc == WeaponClass::heavy || wc == WeaponClass::minigun ||
-			   wc == WeaponClass::rocket || wid.find("sniper") != string::npos ||
-			   wid.find("gauss") != string::npos || wid.find("flamer") != string::npos) {
-				cost = 5;
-			} else if(wc == WeaponClass::pistol || wc == WeaponClass::smg) {
-				cost = 4;
-			} else {
-				cost = 4;
-			}
+			const WeaponProto &wp = weapon.proto();
+			if(mode == AttackMode::burst)
+				cost = wp.ap_burst > 0 ? wp.ap_burst : (wp.ap_single > 0 ? wp.ap_single + 1 : 6);
+			else
+				cost = wp.ap_single > 0 ? wp.ap_single : (is_ranged_attack ? 4 : 3);
 		}
+		if(aim_zone != 0)
+			cost += 1;
+	} else {
+		if(mode == AttackMode::burst || aim_zone != 0)
+			cost += 1;
 	}
-	if(mode == AttackMode::burst || aim_zone != 0)
-		cost += 1;
 
 	const SoldierRPG *rpg = actor ? soldierRPGForEntity(actor->ref()) : activeSoldierRPG();
 	if(rpg) {
@@ -3653,7 +3909,11 @@ bool SinglePlayerMode::applyVehicleHullDamage(EntityRef pc_ref, float raw_damage
 	if(!rpg || !rpg->in_vehicle)
 		return false;
 
-	int hull_dmg = max(1, int(std::round(raw_damage * 0.5f)));
+	const VehicleSpec &spec = VehicleSpec::forType(m_vehicle.type);
+	float after_dt = max(0.0f, raw_damage - float(spec.armor_dt));
+	int hull_dmg = int(std::round(after_dt * (1.0f - clamp(spec.armor_dr, 0.0f, 0.90f))));
+	if(after_dt > 0.0f && hull_dmg == 0)
+		hull_dmg = 1;
 	m_vehicle.hp = max(0, m_vehicle.hp - hull_dmg);
 
 	if(m_vehicle.hp <= 0) {
@@ -4406,6 +4666,8 @@ float SinglePlayerMode::maxCarryWeight(const SoldierRPG &rpg) const {
 												(25.0f + 25.0f * float(rpg.str));
 	if(int sb_ranks = perkRank(rpg, "Strong Back"); sb_ranks > 0)
 		base += 50.0f * float(sb_ranks);
+	if(int brawny_ranks = perkRank(rpg, "Brawny"); brawny_ranks > 0)
+		base += 25.0f * float(brawny_ranks);
 	if(hasPerkName(rpg, "Pack Rat"))
 		base *= 1.25f;
 	return base;
@@ -4417,7 +4679,10 @@ bool SinglePlayerMode::isEncumbered(const Actor *actor) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(actor->ref());
 	if(!rpg)
 		return false;
-	return carryWeight(actor) > maxCarryWeight(*rpg);
+	float max_w = maxCarryWeight(*rpg);
+	if(effectiveStrength(*rpg, actor) > rpg->str)
+		max_w += hasTrait(*rpg, "Small Frame") ? 15.0f : 25.0f;
+	return carryWeight(actor) > max_w;
 }
 
 bool SinglePlayerMode::sabotageNearbyObjective() {
@@ -4969,8 +5234,9 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 			int entry_id = inv.find(Item(proto));
 			if(entry_id != -1) {
 				inv.remove(entry_id, 1);
-				rpg.skills[book.skill_idx] = min(300, rpg.skills[book.skill_idx] + 5);
-				pushToast(string("Read ") + book.display_name + ": +5 " +
+				int gain = hasPerkName(rpg, "Comprehension") ? 8 : 5;
+				rpg.skills[book.skill_idx] = min(300, rpg.skills[book.skill_idx] + gain);
+				pushToast(string("Read ") + book.display_name + ": +" + std::to_string(gain) + " " +
 						  SoldierRPG::skillName(book.skill_idx) + "!");
 				return true;
 			}
@@ -5455,7 +5721,11 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost, const string 
 	state.hired_recruits.insert(name);
 	state.squad_roster.push_back(name);
 
-	string proto_id = actor_proto.empty() ? string("male") : actor_proto;
+	const RetailRecruit *rr = BunkerRoster::findRecruit(name);
+
+	string proto_id = actor_proto.empty() ?
+						  (rr && !rr->actor_proto.empty() ? rr->actor_proto : string("male")) :
+						  actor_proto;
 	if(!findProto(proto_id, ProtoId::actor).isValid())
 		proto_id = "male";
 	string icon_id = "CORE_prefab2";
@@ -5469,7 +5739,25 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost, const string 
 
 	SoldierRPG &rpg = soldierRPG(name);
 	rpg.actor_proto = proto_id;
-	if(rpg.race.empty() || rpg.race == "human") {
+	if(rr && !already_hired) {
+		rpg.str = rr->special[0];
+		rpg.per = rr->special[1];
+		rpg.end = rr->special[2];
+		rpg.cha = rr->special[3];
+		rpg.intel = rr->special[4];
+		rpg.agi = rr->special[5];
+		rpg.lck = rr->special[6];
+		if(!rr->race.empty())
+			rpg.race = rr->race;
+		rpg.tag_skills.clear();
+		for(int t = 0; t < 3; t++) {
+			int sk_idx = skillIndexByName(rr->tag_skills[t]);
+			if(sk_idx >= 0 && !isTagSkill(rpg, sk_idx)) {
+				rpg.tag_skills.push_back(sk_idx);
+				rpg.skills[sk_idx] = min(300, rpg.skills[sk_idx] + 20);
+			}
+		}
+	} else if(rpg.race.empty() || rpg.race == "human") {
 		string plo = toLower(proto_id);
 		if(plo.find("ghoul") != string::npos)
 			rpg.race = "ghoul";
@@ -5481,12 +5769,46 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost, const string 
 			rpg.race = "robot";
 	}
 	clampRacialStats(rpg);
+	recalcMaxAP(rpg);
 	rpg.kia = false;
 	rpg.unconscious = false;
 	rpg.bleedout_accum = 0.0;
 	rpg.ap = rpg.max_ap;
 	ActorInventory inv =
 		rpg.saved_hp > 0 ? buildInventoryFromSnapshot(rpg) : defaultSquadInventory();
+	if(rr && !already_hired && rpg.saved_hp <= 0 && !rr->starter_weapon.empty()) {
+		ProtoIndex wp_idx = findProto(rr->starter_weapon, ProtoId::weapon);
+		if(wp_idx.isValid()) {
+			Weapon starter_w{Item(wp_idx)};
+			int wid = inv.find(starter_w);
+			if(wid == -1)
+				wid = inv.add(starter_w, 1);
+			if(wid != -1) {
+				inv.unequip(ItemType::ammo);
+				inv.unequip(ItemType::weapon);
+				inv.equip(wid);
+				if(starter_w.needAmmo()) {
+					int ammo_protos = countProtos(ProtoId::ammo);
+					for(int a = 0; a < ammo_protos; a++) {
+						ProtoIndex aidx(a, ProtoId::ammo);
+						if(!aidx.isValid())
+							continue;
+						Item ammo_item(aidx);
+						if(ammo_item.isDummy())
+							continue;
+						if(starter_w.canUseAmmo(ammo_item)) {
+							int mag = starter_w.maxAmmo() > 0 ? starter_w.maxAmmo() : 30;
+							int total_ammo = max(30, mag * 3);
+							int aid = inv.add(ammo_item, total_ammo);
+							if(aid != -1)
+								inv.equip(aid, min(total_ammo, mag));
+							break;
+						}
+					}
+				}
+			}
+		}
+	}
 
 	EntityRef zone = m_pc_spawn_zones[new_idx % (int)m_pc_spawn_zones.size()];
 	respawnPC(PCIndex(0, new_idx), zone, inv);
@@ -5590,6 +5912,8 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 		float mult = 1.0f;
 		if(hasPerkName(rpg, "Faster Healing"))
 			mult += 0.50f;
+		if(hasPerkName(rpg, "Cancerous Growth"))
+			mult += 0.35f;
 		if(hasTrait(rpg, "Fast Metabolism"))
 			mult += 0.25f;
 		int heal_cap = int(std::round(float(base_rate) * mult)) + medic_bonus;
@@ -6151,8 +6475,14 @@ void SinglePlayerMode::tick(double time_diff) {
 						float3 force = len > 0.001f ? (dir / len) * 20.0f : float3(0.0f, 10.0f, 0.0f);
 						float falloff = 1.0f - 0.55f * clamp(d / blast_radius, 0.0f, 1.0f);
 						float dmg = grenade_damage * falloff;
-						if(is_pulse && isRobotActor(other, soldierRPGForEntity(other->ref())))
-							dmg *= 2.0f;
+						if(is_pulse) {
+							const SoldierRPG *target_rpg = soldierRPGForEntity(other->ref());
+							if(isRobotActor(other, target_rpg)) {
+								dmg *= 2.0f;
+								if(target_rpg && hasPerkName(*target_rpg, "EMP Shielding"))
+									dmg *= 0.50f;
+							}
+						}
 						other->onImpact(dmg_type, dmg, force, source_ref);
 						if(is_flash)
 							other->applyEyeCripple(8.0f);
@@ -6412,6 +6742,9 @@ void SinglePlayerMode::tick(double time_diff) {
 			float d = min(distance(actor->pos(), mine.pos),
 						  distance(actor->boundingBox().center(), mine.pos));
 			if(d <= 2.5f) {
+				const SoldierRPG *arpg = soldierRPGForEntity(actor->ref());
+				if(arpg && hasPerkName(*arpg, "Light Step") && m_world.random() < 0.50f)
+					continue;
 				triggered = true;
 				break;
 			}
@@ -6794,13 +7127,58 @@ void SinglePlayerMode::tick(double time_diff) {
 				continue;
 			}
 
+			// Cancerous Growth passive HP regeneration (1 HP every 5s when injured)
+			if(!rpg.unconscious && !isRobotSoldier(rpg, actor) &&
+			   hasPerkName(rpg, "Cancerous Growth")) {
+				int max_hp = soldierMaxHP(actor, &rpg);
+				if(actor->hitPoints() < max_hp) {
+					rpg.regen_accum += time_diff;
+					if(rpg.regen_accum >= 5.0) {
+						int rticks = int(rpg.regen_accum / 5.0);
+						rpg.regen_accum -= double(rticks) * 5.0;
+						int heal = min(rticks, max_hp - actor->hitPoints());
+						if(heal > 0)
+							adjustActorHP(actor, heal);
+					}
+				} else {
+					rpg.regen_accum = 0.0;
+				}
+			}
+
+			// Glowing One radioactive aura (+1 rad every 2s to nearby organic non-ghoul allies)
+			if(!rpg.unconscious && hasTrait(rpg, "Glowing One")) {
+				rpg.glowing_aura_accum += time_diff;
+				if(rpg.glowing_aura_accum >= 2.0) {
+					int aticks = int(rpg.glowing_aura_accum / 2.0);
+					rpg.glowing_aura_accum -= double(aticks) * 2.0;
+					for(const auto &ally_entry : client_it->second.pcs) {
+						if(ally_entry.entityRef() == actor->ref())
+							continue;
+						Actor *ally_actor = m_world.refEntity<Actor>(ally_entry.entityRef());
+						if(!ally_actor || ally_actor->isDead())
+							continue;
+						if(distance(actor->pos(), ally_actor->pos()) > 12.0f)
+							continue;
+						SoldierRPG &ally_rpg = soldierRPG(ally_entry.character().name());
+						if(isRobotSoldier(ally_rpg, ally_actor) ||
+						   toLower(ally_rpg.race) == "ghoul" || ally_rpg.rad_resist_timer > 0.0)
+							continue;
+						ally_rpg.radiation = min(1000, ally_rpg.radiation + aticks);
+					}
+				}
+			}
+
 			// Regenerate AP in CTB mode
 			if(campaignState().combat_mode == CombatMode::ctb)
 				rpg.ap = min(effectiveMaxAP(rpg),
 							 rpg.ap + float(time_diff) * (1.2f + float(rpg.agi) * 0.15f));
 
 			// Overwatch sentry auto-fire & enemy-turn movement interrupt when idle
-			if(rpg.overwatch && !rpg.unconscious && actor->currentOrder() == OrderTypeId::idle) {
+			CombatMode ow_cm = campaignState().combat_mode;
+			bool ow_turn_ok = (ow_cm != CombatMode::turn_based && ow_cm != CombatMode::itb) ||
+							  m_enemy_turn;
+			if(rpg.overwatch && !rpg.unconscious && ow_turn_ok &&
+			   actor->currentOrder() == OrderTypeId::idle) {
 				const Weapon &ow_weapon = actor->inventory().weapon();
 				AttackMode ow_mode =
 					ow_weapon.hasRangedAttack() ? AttackMode::single : AttackMode::punch;
@@ -6809,8 +7187,10 @@ void SinglePlayerMode::tick(double time_diff) {
 					ow_weapon.hasRangedAttack() ? ow_weapon.range(AttackMode::single) : 4.0f;
 				float max_ow_range =
 					min(65.0f, weapon_range > 1.0f ? weapon_range : (ow_weapon.hasRangedAttack() ? 65.0f : 4.0f));
+				bool has_ammo =
+					!ow_weapon.needAmmo() || actor->inventory().ammo().count > 0;
 				bool can_fire =
-					campaignState().combat_mode == CombatMode::real_time || rpg.ap >= ow_cost;
+					has_ammo && (ow_cm == CombatMode::real_time || rpg.ap >= ow_cost);
 				if(can_fire) {
 					Actor *closest_hostile = nullptr;
 					float closest_dist = max_ow_range;
@@ -6840,7 +7220,7 @@ void SinglePlayerMode::tick(double time_diff) {
 							ow_weapon.hasRangedAttack() ? Maybe<AttackMode>(AttackMode::single) : none;
 						actor->setOrder(POrder(new AttackOrder(fire_mode, closest_hostile->ref())),
 										true);
-						if(campaignState().combat_mode != CombatMode::real_time)
+						if(ow_cm != CombatMode::real_time)
 							rpg.ap = max(0.0f, rpg.ap - ow_cost);
 						if(m_enemy_turn && best_is_moving) {
 							closest_hostile->setOrder(POrder(new IdleOrder()), true);
@@ -6956,11 +7336,20 @@ void SinglePlayerMode::tick(double time_diff) {
 				} else if(trigger->classId() == TriggerClassId::trap_zone && trigger->isActive()) {
 					if(trigger->tag() != "PlayerMine" && !rpg.sneaking &&
 					   overlaps(actor_box, trigger->boundingBox())) {
+						int trap_idx = trigger->ref().index();
+						if(m_light_step_traps.count(trap_idx) > 0)
+							continue;
+						if(hasPerkName(rpg, "Light Step") && m_world.random() < 0.50f) {
+							m_light_step_traps.insert(trap_idx);
+							m_detected_traps.insert(trap_idx);
+							pushToast(pc_entry.character().name() + " avoided trap (Light Step)!");
+							continue;
+						}
 						int dmg = trigger->damage() > 0 ? trigger->damage() : 35;
 						actor->onImpact(DamageType::explosive, float(dmg),
 										float3(0.0f, 8.0f, 0.0f), trigger->ref());
 						trigger->setActive(false);
-						m_detected_traps.erase(trigger->ref().index());
+						m_detected_traps.erase(trap_idx);
 						pushToast("Triggered mine/trap!");
 					}
 				} else if(trigger->classId() == TriggerClassId::radiation_zone &&
@@ -6982,11 +7371,13 @@ void SinglePlayerMode::tick(double time_diff) {
 									int rad_ranks = perkRank(rpg, "Rad Resistance");
 									if(rad_ranks > 0)
 										rad_scale *= (rad_ranks >= 2 ? 0.25f : 0.5f);
+									if(hasTrait(rpg, "Glowing One"))
+										rad_scale *= 0.50f;
 									if(hasTrait(rpg, "Fast Metabolism"))
 										rad_scale *= 1.5f;
 									int rad_gain = max(1, int(std::round(float(ticks) * rad_scale)));
-									if(rad_ranks > 0 && ticks == 1 &&
-									   m_world.random() < (rad_ranks >= 2 ? 0.75f : 0.5f))
+									if((rad_ranks > 0 || hasTrait(rpg, "Glowing One")) &&
+									   ticks == 1 && m_world.random() < (1.0f - rad_scale))
 										rad_gain = 0;
 									rpg.radiation = min(1000, rpg.radiation + rad_gain);
 								}

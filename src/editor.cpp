@@ -798,8 +798,7 @@ class EditorWindow : public Window {
 		XmlDocument doc;
 		m_tile_map.saveToXML(doc);
 		m_entity_map.saveToXML(doc);
-		if(!m_trigger_editor.rules().empty())
-			m_trigger_editor.saveToXML(doc);
+		m_trigger_editor.saveToXML(doc);
 		if(!m_waypoint_editor.chains().empty())
 			m_waypoint_editor.saveToXML(doc);
 		if(!m_lighting_editor.lights().empty() || !m_lighting_editor.ambients().empty())

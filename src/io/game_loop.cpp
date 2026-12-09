@@ -112,8 +112,10 @@ bool GameLoop::onTick(double time_diff) {
 
 	if(m_server)
 		m_server->finishFrame();
-	if(m_client)
+	if(m_client) {
+		m_client->updateRemoteInterpolation(time_diff);
 		m_client->finishFrame();
+	}
 	if(m_controller)
 		m_controller->updateView(time_diff);
 

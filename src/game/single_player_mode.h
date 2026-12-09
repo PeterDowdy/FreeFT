@@ -58,7 +58,16 @@ struct SoldierRPG {
 	static const char *skillName(int idx);
 
 	int str = 6, per = 6, end = 6, cha = 5, intel = 6, agi = 7, lck = 5;
-	int sequence() const { return 2 * per; }
+	int sequence() const {
+		int seq = 2 * per;
+		for(const auto &p : perks)
+			if(p == "Earlier Sequence")
+				seq += 2;
+		for(const auto &t : traits)
+			if(t == "Kamikaze")
+				seq += 5;
+		return seq;
+	}
 	int level = 1, xp = 0, skill_points = 0, pending_perk_points = 0;
 	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
 	int radiation = 0;
@@ -70,6 +79,8 @@ struct SoldierRPG {
 		 in_vehicle = false, unconscious = false, kia = false;
 	int aim_zone = 0;
 	double bleedout_accum = 0.0;
+	double regen_accum = 0.0;
+	double glowing_aura_accum = 0.0;
 	float ap = 10.0f, max_ap = 10.0f;
 	double rad_resist_timer = 0.0;
 	double buffout_timer = 0.0;
@@ -217,7 +228,7 @@ class SinglePlayerMode : public GameMode {
 	float rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const;
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit, bool allow_aimed = true) const;
-	float rpgDefenseMultiplier(EntityRef ref) const;
+	float rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type = DamageType::bullet) const;
 	float rpgDodgeBonus(EntityRef ref) const;
 	float rpgSneakDetectionFactor(EntityRef ref) const;
 	static const vector<string> &availablePerks();
@@ -232,6 +243,9 @@ class SinglePlayerMode : public GameMode {
 	int itemSellPrice(const Item &item) const;
 	int activeBarterSkill() const;
 	string brotherhoodRank() const;
+	int brotherhoodRankIndex() const;
+	vector<string> unlockedQuartermasterItems() const;
+	string consumePendingGuiOpen();
 	bool repairCampaignVehicle();
 	bool refuelCampaignVehicle();
 	bool consumeWorldMapFuel(float amount);
@@ -246,6 +260,7 @@ class SinglePlayerMode : public GameMode {
 	bool isTrapDetected(EntityRef ref) const;
 	bool canChooseBarnakyEnding() const;
 	vector<string> buildEndingSlides(int ending_idx) const;
+	string endingMovieForChoice(int ending_idx) const;
 	void awardXP(int amount, const char *reason = nullptr);
 	static int skillPointCost(int current_skill);
 	bool spendSkillPoint(const string &name, int skill_index);
@@ -382,6 +397,7 @@ class SinglePlayerMode : public GameMode {
 	double m_exit_cohesion_toast_cooldown = 0.0;
 	double m_trap_scan_accum = 0.0;
 	std::set<int> m_detected_traps;
+	std::set<int> m_light_step_traps;
 	std::set<int> m_stolen_npcs;
 
 	string m_last_speech_zone;

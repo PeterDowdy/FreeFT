@@ -255,6 +255,8 @@ void MultiPlayerMenu::connectToAddress(const Address &address) {
 	}
 
 	if(address.isValid()) {
+		if(auto *local_player = m_lobby_state.findPlayer(0))
+			local_player->nick_name = m_nick_name->text();
 		m_last_connect_time = getTime();
 		m_client->connect(address, m_nick_name->text(), m_password->text());
 		m_waiting_to_connect = true;
@@ -266,8 +268,16 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
 	if(m_squad_builder) {
 		m_squad_builder->update(time_diff);
-		if(!m_squad_builder->isVisible() && !m_squad_builder->isShowing())
+		if(!m_squad_builder->isVisible() && !m_squad_builder->isShowing()) {
 			m_squad_builder.reset();
+			if(const auto *local_player = m_lobby_state.findPlayer(0);
+			   local_player && !local_player->squad.empty()) {
+				setMessage(format("Custom squad ready: % unit(s), % Team",
+								  (int)local_player->squad.size(),
+								  local_player->team == 0 ? "Red" : "Blue"),
+						   ColorId::white);
+			}
+		}
 	}
 	updateLobbyData();
 

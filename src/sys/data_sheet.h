@@ -10,6 +10,7 @@ struct TupleParser {
 	using ColumnMap = HashMap<Str, int>;
 	TupleParser(const char **columns, int num_columns, const ColumnMap &);
 
+	bool has(const char *col) const;
 	const char *get(const char *name) const;
 	const char *operator()(const char *name) const { return get(name); }
 

@@ -29,6 +29,11 @@
 using namespace ui;
 using namespace game;
 
+namespace game {
+void setPendingMpSquad(int preferred_team, const vector<CustomSoldierDef> &squad);
+void clearPendingMpSquad();
+}
+
 namespace io {
 
 static const float s_transition_length = 0.7f;
@@ -826,6 +831,7 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			auto window_size = m_gfx_device.window_ref->size();
 			rect += float2(window_size) * 0.5f - rect.size() * 0.5f;
 			m_multi_menu = make_shared<hud::MultiPlayerMenu>(rect, window_size);
+			m_multi_menu->lobbyState() = m_mp_lobby_state;
 			m_sub_menu = m_multi_menu;
 			//	m_mode = mode_starting_multi;
 		} else if(ev.source == m_options.get()) {
@@ -1027,10 +1033,19 @@ bool MainMenuLoop::onTick(double time_diff) {
 		}
 
 		m_sub_menu->update(time_diff);
-		if(!m_sub_menu->isVisible() && !m_sub_menu->isShowing())
+		if(!m_sub_menu->isVisible() && !m_sub_menu->isShowing()) {
+			if(m_multi_menu)
+				m_mp_lobby_state = m_multi_menu->lobbyState();
 			m_sub_menu.reset();
+		}
 
-		if(m_multi_menu->isClientReady()) {
+		if(m_multi_menu && m_multi_menu->isClientReady()) {
+			m_mp_lobby_state = m_multi_menu->lobbyState();
+			if(const auto *local_player = m_mp_lobby_state.findPlayer(0);
+			   local_player && !local_player->squad.empty())
+				game::setPendingMpSquad(local_player->team, local_player->squad);
+			else
+				game::clearPendingMpSquad();
 			m_multi_menu->setVisible(false);
 			m_client = std::move(m_multi_menu->getClient());
 			const string map_name = m_client->levelInfo().map_name;

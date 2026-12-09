@@ -10,12 +10,24 @@
 TupleParser::TupleParser(const char **columns, int num_columns, const TupleParser::ColumnMap &map)
 	: m_columns(columns), m_num_columns(num_columns), m_column_map(map) {}
 
+bool TupleParser::has(const char *col_name) const {
+	DASSERT(col_name);
+
+	auto it = m_column_map.find(col_name);
+	if(it == m_column_map.end() || it->value < 0 || it->value >= m_num_columns)
+		return false;
+	const char *val = m_columns[it->value];
+	return val && val[0] != '\0';
+}
+
 const char *TupleParser::get(const char *col_name) const {
 	DASSERT(col_name);
 
 	auto it = m_column_map.find(col_name);
 	if(it == m_column_map.end())
 		FATAL("missing column: %s", col_name);
+	if(it->value < 0 || it->value >= m_num_columns)
+		return "";
 	return m_columns[it->value];
 }
 

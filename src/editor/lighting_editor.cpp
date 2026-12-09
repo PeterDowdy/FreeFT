@@ -262,7 +262,10 @@ void LightingEditor::loadFromXML(CXmlNode root) {
 	CXmlNode amb_node =
 		(string(root.name()) == "ambient_emitters") ? root : root.child("ambient_emitters");
 	if(amb_node) {
-		for(auto anode = amb_node.child("emitter"); anode; anode = anode.sibling("emitter")) {
+		for(CXmlNode anode : amb_node.children()) {
+			string cname(anode.name());
+			if(cname != "ambient_emitter" && cname != "emitter")
+				continue;
 			EditorAmbient amb;
 			if(auto maybe_pos = anode.maybeAttrib<float3>("pos"))
 				amb.pos = *maybe_pos;
@@ -295,7 +298,10 @@ void LightingEditor::loadFromXML(const XmlDocument &doc) {
 		}
 	}
 	if(auto anode = doc.child("ambient_emitters")) {
-		for(auto child = anode.child("emitter"); child; child = child.sibling("emitter")) {
+		for(CXmlNode child : anode.children()) {
+			string cname(child.name());
+			if(cname != "ambient_emitter" && cname != "emitter")
+				continue;
 			EditorAmbient amb;
 			if(auto maybe_pos = child.maybeAttrib<float3>("pos"))
 				amb.pos = *maybe_pos;
@@ -324,7 +330,7 @@ void LightingEditor::saveToXML(XmlNode parent) const {
 
 	auto amb_node = parent.addChild("ambient_emitters");
 	for(const auto &a : m_ambients) {
-		auto anode = amb_node.addChild("emitter");
+		auto anode = amb_node.addChild("ambient_emitter");
 		anode.addAttrib("pos", a.pos);
 		anode.addAttrib("radius", a.radius);
 		anode.addAttrib("volume", a.volume);
@@ -343,7 +349,7 @@ void LightingEditor::saveToXML(XmlDocument &doc) const {
 
 	auto amb_node = doc.addChild("ambient_emitters");
 	for(const auto &a : m_ambients) {
-		auto anode = amb_node.addChild("emitter");
+		auto anode = amb_node.addChild("ambient_emitter");
 		anode.addAttrib("pos", a.pos);
 		anode.addAttrib("radius", a.radius);
 		anode.addAttrib("volume", a.volume);

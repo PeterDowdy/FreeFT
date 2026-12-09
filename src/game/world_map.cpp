@@ -299,7 +299,7 @@ const vector<WorldLocation> &midwestWorldLocations() {
 
 		// ---- Act 4: Kansas (Reaver Movement & Early Robots) ----
 		{"junction_city", "Junction City", "mission12.xml", float2(0.46f, 0.53f), 4, false, "mission11.xml"},
-		{"great_bend", "Great Bend", "mission15.xml", float2(0.39f, 0.60f), 4, false, "mission12.xml"},
+		{"springfield", "Springfield", "mission15.xml", float2(0.39f, 0.60f), 4, false, "mission12.xml"},
 		{"coldwater", "Coldwater", "mission16.xml", float2(0.37f, 0.72f), 4, false, "mission15.xml"},
 		{"newton", "Newton", "mission17.xml", float2(0.43f, 0.64f), 4, false, "mission16.xml"},
 
@@ -307,10 +307,10 @@ const vector<WorldLocation> &midwestWorldLocations() {
 		{"canyon_city", "Canyon City", "mission19.xml", float2(0.18f, 0.57f), 5, false, "mission17.xml"},
 		{"buena_vista", "Buena Vista", "mission21.xml", float2(0.13f, 0.53f), 5, false, "mission19.xml"},
 		{"scott_city", "Scott City", "mission22.xml", float2(0.29f, 0.58f), 5, false, "mission21.xml"},
-		{"cheyenne_mountain", "Cheyenne Mountain", "mission23.xml", float2(0.16f, 0.49f), 5, false, "mission22.xml"},
-		{"vault0_entrance", "Vault 0 Entrance", "mission24.xml", float2(0.14f, 0.47f), 5, false, "mission23.xml"},
-		{"vault0_sublevels", "Vault 0 Sub-Levels", "mission25.xml", float2(0.12f, 0.45f), 5, false, "mission24.xml"},
-		{"vault0_core", "Vault 0 Core", "mission26.xml", float2(0.10f, 0.44f), 5, false, "mission25.xml"},
+		{"great_bend", "Great Bend", "mission23.xml", float2(0.16f, 0.49f), 5, false, "mission22.xml"},
+		{"gunnison", "Gunnison", "mission24.xml", float2(0.14f, 0.47f), 5, false, "mission23.xml"},
+		{"cheyenne_mountain", "Cheyenne Mountain", "mission25.xml", float2(0.12f, 0.45f), 5, false, "mission24.xml"},
+		{"vault0", "Vault 0", "mission26.xml", float2(0.10f, 0.44f), 5, false, "mission25.xml"},
 	};
 	return s_locations;
 }

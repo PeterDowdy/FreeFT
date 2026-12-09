@@ -402,14 +402,14 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			if(lo_path.find("rocket") != string::npos || lo_path.find("bazooka") != string::npos)
 				return {{"weapon", "rocket_launcher", 1}, {"ammo", "rocket_ap", 10}};
 			if(lo_path.find("flamer") != string::npos)
-				return {{"weapon", "flamer", 1}};
+				return {{"weapon", "flamer", 1}, {"ammo", "flamer_fuel", 40}};
 			if(lo_path.find("gatling") != string::npos)
 				return {{"weapon", "gatling_laser", 1}, {"ammo", "fusion_cell", 120}};
 			if(lo_path.find("minigun") != string::npos || lo_path.find("heavy") != string::npos ||
 			   strcmp(proto_id, "robot_behemoth") == 0)
 				return {{"weapon", "minigun", 1}, {"ammo", "762mm", 150}};
 			if(lo_path.find("gauss") != string::npos)
-				return {{"weapon", "gauss_rifle", 1}, {"ammo", "762mm", 60}};
+				return {{"weapon", "gauss_rifle", 1}, {"ammo", "fusion_cell", 60}};
 			if(lo_path.find("plasma") != string::npos)
 				return {{"weapon", "plasma_rifle", 1}, {"ammo", "fusion_cell", 60}};
 			if(lo_path.find("pulse") != string::npos)
@@ -420,7 +420,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			if(lo_path.find("sniper") != string::npos)
 				return {{"weapon", "sniper_rifle", 1}, {"ammo", "762mm", 60}};
 			if(lo_path.find("shotgun") != string::npos)
-				return {{"weapon", "shotgun", 1}, {"ammo", "762mm", 60}};
+				return {{"weapon", "shotgun", 1}, {"ammo", "9mm_ball", 60}};
 			if(lo_path.find("rifle") != string::npos || lo_path.find("ak47") != string::npos ||
 			   strcmp(proto_id, "mutant") == 0 || strcmp(proto_id, "reaver_male") == 0 ||
 			   strcmp(proto_id, "reaver_female") == 0)

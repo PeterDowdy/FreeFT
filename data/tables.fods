@@ -8087,7 +8087,7 @@
       <text:p>m14</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>M14 Battle Rifle</text:p>
+      <text:p>M14 Scoped</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string" calcext:value-type="string">
       <text:p>weapons/Rifles/M-14 Rifle</text:p>
@@ -8124,7 +8124,7 @@
       <text:p>9</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Standard-issue M14 7.62mm battle rifle</text:p>
+      <text:p>Scoped M14 7.62mm designated marksman rifle</text:p>
      </table:table-cell>
      <table:table-cell table:number-columns-repeated="1"/>
     </table:table-row>

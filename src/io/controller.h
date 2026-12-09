@@ -205,6 +205,8 @@ class Controller {
 
 	HubModal m_hub_modal = HubModal::none;
 	int m_recruit_scroll = 0;
+	int m_perk_scroll = 0;
+	int m_trait_scroll = 0;
 	bool m_merchant_sell_mode = false;
 	int m_merchant_buy_scroll = 0;
 	int m_merchant_sell_scroll = 0;

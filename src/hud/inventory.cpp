@@ -288,8 +288,22 @@ bool HudInventory::performWeaponSwap() {
 	if(!canShow())
 		return false;
 	const Actor *actor = m_pc_controller->actor();
-	if(!actor)
+	if(!actor || actor->isDead() || actor->isDying()) {
+		playSound(HudSound::error);
 		return false;
+	}
+	if(const auto *sp = dynamic_cast<const SinglePlayerMode *>(m_pc_controller->world().gameMode())) {
+		if(sp->isEnemyTurn()) {
+			playSound(HudSound::error);
+			return false;
+		}
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref())) {
+			if(rpg->unconscious || rpg->kia) {
+				playSound(HudSound::error);
+				return false;
+			}
+		}
+	}
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	if(inv.swapWeapons()) {
 		playSound(HudSound::item_equip);
@@ -381,15 +395,20 @@ void HudInventory::updateData() {
 	temp.unequip(ItemType::ammo);
 	temp.unequip(ItemType::weapon);
 
-	new_entries.reserve(temp.size());
+	new_entries.reserve(temp.size() + 1);
+	bool has_secondary = false;
+	const Weapon &sec = temp.secondaryWeapon();
 	for(int n = 0; n < temp.size(); n++) {
 		bool is_equipped = inventory.armour() == temp[n].item ||
 						   inventory.weapon() == temp[n].item ||
-						   (!inventory.secondaryWeapon().isDummy() &&
-							inventory.secondaryWeapon() == temp[n].item) ||
+						   (!sec.isDummy() && sec == temp[n].item) ||
 						   (inventory.ammo().item == temp[n].item && inventory.ammo().count);
+		if(!sec.isDummy() && sec == temp[n].item)
+			has_secondary = true;
 		new_entries.emplace_back(HudItemEntry{temp[n].item, temp[n].count, is_equipped});
 	}
+	if(!sec.isDummy() && !has_secondary)
+		new_entries.emplace_back(HudItemEntry{sec, 1, true});
 
 	std::sort(new_entries.begin(), new_entries.end());
 

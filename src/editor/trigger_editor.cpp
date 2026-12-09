@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
+#include <map>
 
 namespace ui {
 
@@ -88,6 +89,29 @@ string formatOpSummary(CXmlNode op_node) {
 	return out;
 }
 
+void copyXmlSubtree(CXmlNode src, XmlNode dst) {
+	for(const auto &attr : src.allAttribs())
+		dst.addAttrib(dst.own(attr.first), dst.own(attr.second));
+	ZStr val = src.value();
+	if(val && !val.empty())
+		dst.setValue(dst.own(val));
+	for(CXmlNode child : src.children()) {
+		XmlNode dst_child = dst.addChild(dst.own(child.name()));
+		copyXmlSubtree(child, dst_child);
+	}
+}
+
+std::map<const TriggerEditor *, XmlDocument> s_preserved_trigger_scripts;
+
+void preserveTriggerScript(const TriggerEditor *editor, CXmlNode script_node) {
+	if(!script_node)
+		return;
+	XmlDocument saved;
+	XmlNode dst = saved.addChild("trigger_script");
+	copyXmlSubtree(script_node, dst);
+	s_preserved_trigger_scripts[editor] = std::move(saved);
+}
+
 }
 
 int TriggerEditor::addRule(string name, bool repeatable) {
@@ -162,12 +186,18 @@ void TriggerEditor::selectRule(int index) {
 void TriggerEditor::clear() {
 	m_rules.clear();
 	m_selected_rule = -1;
+	s_preserved_trigger_scripts.erase(this);
 }
 
 void TriggerEditor::loadFromXML(CXmlNode root) {
 	clear();
 	if(!root)
 		return;
+
+	CXmlNode script =
+		(string(root.name()) == "trigger_script") ? root : root.child("trigger_script");
+	if(script)
+		preserveTriggerScript(this, script);
 
 	CXmlNode mgr = (string(root.name()) == "TriggerManager") ? root : root.child("TriggerManager");
 	if(mgr) {
@@ -194,26 +224,22 @@ void TriggerEditor::loadFromXML(CXmlNode root) {
 	}
 
 	// Fallback: import legacy <trigger_script> rules if <TriggerManager> was absent
-	if(m_rules.empty()) {
-		CXmlNode script =
-			(string(root.name()) == "trigger_script") ? root : root.child("trigger_script");
-		if(script) {
-			for(auto tr = script.child("tr"); tr; tr = tr.sibling("tr")) {
-				EditorTriggerRule rule;
-				rule.name = string(tr.tryAttrib("name", "Rule"));
-				rule.repeatable = (tr.tryAttrib<int>("rep", 0) != 0);
-				for(auto op = tr.child("op"); op; op = op.sibling("op")) {
-					string kind = string(op.tryAttrib("kind", "act"));
-					string summary = formatOpSummary(op);
-					if(summary.empty())
-						continue;
-					if(kind == "cond")
-						rule.conditions.push_back(std::move(summary));
-					else
-						rule.actions.push_back(std::move(summary));
-				}
-				m_rules.push_back(std::move(rule));
+	if(m_rules.empty() && script) {
+		for(auto tr = script.child("tr"); tr; tr = tr.sibling("tr")) {
+			EditorTriggerRule rule;
+			rule.name = string(tr.tryAttrib("name", "Rule"));
+			rule.repeatable = (tr.tryAttrib<int>("rep", 0) != 0);
+			for(auto op = tr.child("op"); op; op = op.sibling("op")) {
+				string kind = string(op.tryAttrib("kind", "act"));
+				string summary = formatOpSummary(op);
+				if(summary.empty())
+					continue;
+				if(kind == "cond")
+					rule.conditions.push_back(std::move(summary));
+				else
+					rule.actions.push_back(std::move(summary));
 			}
+			m_rules.push_back(std::move(rule));
 		}
 	}
 
@@ -228,40 +254,59 @@ void TriggerEditor::loadFromXML(const XmlDocument &doc) {
 		loadFromXML(CXmlNode(script));
 	else
 		clear();
+
+	if(auto script = doc.child("trigger_script"))
+		preserveTriggerScript(this, CXmlNode(script));
 }
 
 void TriggerEditor::saveToXML(XmlNode parent) const {
 	if(!parent)
 		return;
-	auto mgr = parent.addChild("TriggerManager");
-	for(const auto &rule : m_rules) {
-		auto rnode = mgr.addChild("rule");
-		rnode.addAttrib("name", rnode.own(rule.name));
-		rnode.addAttrib("repeatable", rule.repeatable ? 1 : 0);
-		for(const auto &cond : rule.conditions) {
-			auto cnode = rnode.addChild("condition");
-			cnode.addAttrib("expr", cnode.own(cond));
+	if(!m_rules.empty()) {
+		auto mgr = parent.addChild("TriggerManager");
+		for(const auto &rule : m_rules) {
+			auto rnode = mgr.addChild("rule");
+			rnode.addAttrib("name", rnode.own(rule.name));
+			rnode.addAttrib("repeatable", rule.repeatable ? 1 : 0);
+			for(const auto &cond : rule.conditions) {
+				auto cnode = rnode.addChild("condition");
+				cnode.addAttrib("expr", cnode.own(cond));
+			}
+			for(const auto &act : rule.actions) {
+				auto anode = rnode.addChild("action");
+				anode.addAttrib("expr", anode.own(act));
+			}
 		}
-		for(const auto &act : rule.actions) {
-			auto anode = rnode.addChild("action");
-			anode.addAttrib("expr", anode.own(act));
+	}
+	if(auto it = s_preserved_trigger_scripts.find(this); it != s_preserved_trigger_scripts.end()) {
+		if(auto src = it->second.child("trigger_script")) {
+			auto dst = parent.addChild("trigger_script");
+			copyXmlSubtree(CXmlNode(src), dst);
 		}
 	}
 }
 
 void TriggerEditor::saveToXML(XmlDocument &doc) const {
-	auto mgr = doc.addChild("TriggerManager");
-	for(const auto &rule : m_rules) {
-		auto rnode = mgr.addChild("rule");
-		rnode.addAttrib("name", rnode.own(rule.name));
-		rnode.addAttrib("repeatable", rule.repeatable ? 1 : 0);
-		for(const auto &cond : rule.conditions) {
-			auto cnode = rnode.addChild("condition");
-			cnode.addAttrib("expr", cnode.own(cond));
+	if(!m_rules.empty()) {
+		auto mgr = doc.addChild("TriggerManager");
+		for(const auto &rule : m_rules) {
+			auto rnode = mgr.addChild("rule");
+			rnode.addAttrib("name", rnode.own(rule.name));
+			rnode.addAttrib("repeatable", rule.repeatable ? 1 : 0);
+			for(const auto &cond : rule.conditions) {
+				auto cnode = rnode.addChild("condition");
+				cnode.addAttrib("expr", cnode.own(cond));
+			}
+			for(const auto &act : rule.actions) {
+				auto anode = rnode.addChild("action");
+				anode.addAttrib("expr", anode.own(act));
+			}
 		}
-		for(const auto &act : rule.actions) {
-			auto anode = rnode.addChild("action");
-			anode.addAttrib("expr", anode.own(act));
+	}
+	if(auto it = s_preserved_trigger_scripts.find(this); it != s_preserved_trigger_scripts.end()) {
+		if(auto src = it->second.child("trigger_script")) {
+			auto dst = doc.addChild("trigger_script");
+			copyXmlSubtree(CXmlNode(src), dst);
 		}
 	}
 }

@@ -181,7 +181,7 @@ void Projectile::think() {
 						// m_is_crit is true, so scale relative to 2.0f; aimed-shot bonus crits
 						// apply the full table multiplier.
 						if(m_is_crit)
-							m_damage_mod *= max(1.0f, cr.dmg_mult * 0.5f);
+							m_damage_mod *= cr.dmg_mult * 0.5f;
 						else
 							m_damage_mod *= cr.dmg_mult;
 

@@ -3,12 +3,14 @@
 
 #include "game/death_match.h"
 #include "game/actor.h"
+#include "game/chr_format.h"
 #include "game/orders/idle.h"
 #include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
 #include <cctype>
 #include <cmath>
+#include <set>
 
 namespace game {
 
@@ -27,11 +29,97 @@ namespace {
 			log.pop_front();
 	}
 
-	int countInventoryItems(const ActorInventory &inv) {
-		int total = 0;
-		for(int n = 0; n < inv.size(); n++)
-			total += inv[n].count;
-		return total;
+	// Per-server, per-tag set of clients who have already scored on that tag (prevents ping-pong farming)
+	std::map<const DeathMatchServer *, std::map<int, std::set<int>>> s_scavenger_scored_clients;
+
+	struct PendingMpSquad {
+		bool active = false;
+		int preferred_team = 0;
+		vector<CustomSoldierDef> squad;
+	};
+	PendingMpSquad s_pending_mp_squad;
+
+	struct DmClientJoinState {
+		bool has_client_info = false;
+		bool has_match_state = false;
+		bool applied = false;
+	};
+	std::map<const DeathMatchClient *, DmClientJoinState> s_dm_client_join_state;
+
+	string resolveSoldierActorProto(const CustomSoldierDef &s) {
+		auto tryProto = [](const string &name) -> bool {
+			ProtoIndex idx = findProto(name, ProtoId::actor);
+			return idx.isValid() && idx.type() == ProtoId::actor;
+		};
+		if(s.race == "mutant" || s.actor_proto == "super_mutant" || s.actor_proto == "mutant") {
+			if(tryProto("mutant"))
+				return "mutant";
+		}
+		if(s.race == "ghoul" || s.actor_proto == "ghoul") {
+			if(tryProto("ghoul"))
+				return "ghoul";
+		}
+		if(s.actor_proto == "female" && tryProto("female"))
+			return "female";
+		if(!s.actor_proto.empty() && tryProto(s.actor_proto)) {
+			// Ensure at least one non-civilian class or default class supports it
+			for(int i = 0; i < CharacterClass::count(); i++) {
+				if(CharacterClass::get(i).isValidForActor(s.actor_proto))
+					return s.actor_proto;
+			}
+		}
+		return "male";
+	}
+
+	int resolveSoldierClassId(const CustomSoldierDef &s, const string &proto, int budget_left) {
+		auto classCost = [](int cid) {
+			if(!CharacterClass::isValidId(cid))
+				return 1000;
+			return 1000 + max(0, CharacterClass::get(cid).tier()) * 1000;
+		};
+
+		const char *preferred = "Infantry";
+		if(proto == "mutant") {
+			if(s.weapon_id == "sniper_rifle")
+				preferred = "Heavy Sniper";
+			else if(s.weapon_id == "minigun_avenger" || s.weapon_id == "rocket_launcher")
+				preferred = "Heavy Gunner";
+			else if(s.weapon_id == "plasma_rifle")
+				preferred = "Laser Gunner";
+			else
+				preferred = "Infantry";
+		} else if(proto == "ghoul") {
+			if(s.weapon_id == "sniper_rifle" || s.weapon_id == "plasma_rifle")
+				preferred = "Sniper";
+			else
+				preferred = "Scout";
+		} else {
+			if(s.weapon_id == "sniper_rifle" || s.weapon_id == "plasma_rifle")
+				preferred = "Sniper";
+			else if(s.weapon_id == "pistol_9mm" || s.weapon_id == "smg_mp5")
+				preferred = "Scout";
+			else
+				preferred = "Infantry";
+		}
+
+		// 1. Exact preferred class name valid for actor and within budget
+		for(int i = 0; i < CharacterClass::count(); i++) {
+			const CharacterClass &cls = CharacterClass::get(i);
+			if(cls.name() == preferred && cls.isValidForActor(proto) &&
+			   classCost(i) <= budget_left)
+				return i;
+		}
+		// 2. Any non-civilian class valid for actor and within budget
+		for(int i = 1; i < CharacterClass::count(); i++) {
+			const CharacterClass &cls = CharacterClass::get(i);
+			if(cls.isValidForActor(proto) && classCost(i) <= budget_left)
+				return i;
+		}
+		// 3. Fallback to default class if within budget
+		int def_id = CharacterClass::defaultId();
+		if(classCost(def_id) <= budget_left)
+			return def_id;
+		return -1;
 	}
 
 	bool vehicleHasCannon(const string &vehicle_type) {
@@ -43,6 +131,18 @@ namespace {
 		return lower.find("tank") != string::npos || lower.find("apc") != string::npos ||
 			   lower.find("hummer") != string::npos || lower.find("armored") != string::npos;
 	}
+}
+
+void setPendingMpSquad(int preferred_team, const vector<CustomSoldierDef> &squad) {
+	s_pending_mp_squad.active = !squad.empty();
+	s_pending_mp_squad.preferred_team = clamp(preferred_team, 0, 1);
+	s_pending_mp_squad.squad = squad;
+}
+
+void clearPendingMpSquad() {
+	s_pending_mp_squad.active = false;
+	s_pending_mp_squad.preferred_team = 0;
+	s_pending_mp_squad.squad.clear();
 }
 
 DeathMatchServer::ClientInfo::ClientInfo()
@@ -294,6 +394,7 @@ void DeathMatchServer::dropClientFlags(int client_id, const float3 *drop_pos,
 
 void DeathMatchServer::initScavengerTags() {
 	m_scavenger_tags.clear();
+	s_scavenger_scored_clients[this].clear();
 	constexpr int kNumTags = 8;
 	const int2 map_dims = m_world.tileMap().dimensions();
 
@@ -414,11 +515,43 @@ void DeathMatchServer::updateScavengerTags(double time_diff, bool &state_dirty) 
 					tag.carrier_ref = actor->ref();
 					tag.pos = actor->pos();
 					tag.collected = true;
-					if(tag.last_owner_client != cid) {
-						tag.last_owner_client = cid;
+					tag.last_owner_client = cid;
+					auto &scored_clients = s_scavenger_scored_clients[this][tag.id];
+					if(scored_clients.insert(cid).second) {
 						m_client_infos[cid].kills += 1;
 						replicateClientInfo(cid, -1);
 						checkVictoryConditions();
+					}
+					if(!m_match_over && !m_scavenger_tags.empty()) {
+						int held_count = 0;
+						for(const auto &t : m_scavenger_tags) {
+							if(t.carrier_client == cid)
+								held_count++;
+						}
+						if(held_count >= (int)m_scavenger_tags.size()) {
+							const GameClient *c = client(cid);
+							string nick = (c && !c->nick_name.empty()) ? c->nick_name :
+																		 format("Player%", cid);
+							m_match_over = true;
+							m_winner_text = format("% collected all tags!", nick);
+							m_rematch_timer = rematch_delay;
+							for(const auto &mc : m_clients) {
+								for(const auto &mpc : mc.second.pcs) {
+									if(Actor *mactor = m_world.refEntity<Actor>(mpc.entityRef())) {
+										if(!mactor->isDead() && !mactor->isDying())
+											mactor->setOrder(POrder(new IdleOrder()), true);
+									}
+								}
+							}
+							for(int n = 0; n < m_world.entityCount(); n++) {
+								if(ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n)) {
+									if(ent->AI() && !ent->isDead() && !ent->isDying())
+										ent->setOrder(POrder(new IdleOrder()), true);
+								}
+							}
+							pushChatLine(m_chat_log, m_winner_text);
+							broadcastChatLine(m_winner_text);
+						}
 					}
 					state_dirty = true;
 					picked_up = true;
@@ -624,7 +757,7 @@ void DeathMatchServer::resetMatch() {
 	m_winner_text.clear();
 
 	m_objective_cooldowns.clear();
-	m_scavenger_tracks.clear();
+	s_scavenger_scored_clients.erase(this);
 	m_vehicle_drivers.clear();
 	m_vehicle_driver_last_hp.clear();
 	m_vehicle_ram_cooldowns.clear();
@@ -2102,18 +2235,18 @@ void DeathMatchServer::onClientDisconnected(int client_id) {
 	m_vehicle_reboard_cooldowns.erase(client_id);
 	m_vehicle_sync_timers.erase(client_id);
 	m_vehicle_last_pos.erase(client_id);
-	for(auto it = m_scavenger_tracks.begin(); it != m_scavenger_tracks.end();) {
-		if(it->first.first == client_id)
-			it = m_scavenger_tracks.erase(it);
-		else
-			++it;
+	if(auto sit = s_scavenger_scored_clients.find(this); sit != s_scavenger_scored_clients.end()) {
+		for(auto &tag_entry : sit->second)
+			tag_entry.second.erase(client_id);
 	}
 	if(m_turn_based && m_active_turn_client == client_id)
 		advanceTurn();
 }
 
 DeathMatchClient::DeathMatchClient(World &world, int client_id, const string &nick_name)
-	: GameModeClient(world, client_id, nick_name) {}
+	: GameModeClient(world, client_id, nick_name) {
+	s_dm_client_join_state[this] = DmClientJoinState{};
+}
 
 void DeathMatchClient::tick(double time_diff) {
 	GameModeClient::tick(time_diff);
@@ -2174,6 +2307,7 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 						}
 					}
 				}
+				s_dm_client_join_state[this].has_match_state = true;
 			}
 		} else if(client_id == kServerMsgChat) {
 			if(!sr.atEnd()) {
@@ -2189,6 +2323,49 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			if(client_id == m_current_id) {
 				m_current_info = new_info;
 				m_max_pcs = clamp(new_info.max_pcs, 1, 6);
+				s_dm_client_join_state[this].has_client_info = true;
+			}
+		}
+
+		auto &join_state = s_dm_client_join_state[this];
+		if(s_pending_mp_squad.active && !join_state.applied && join_state.has_client_info &&
+		   join_state.has_match_state) {
+			join_state.applied = true;
+			PendingMpSquad pending = std::move(s_pending_mp_squad);
+			s_pending_mp_squad.active = false;
+			s_pending_mp_squad.squad.clear();
+
+			if(m_is_team_mode && m_current_info.team_id != pending.preferred_team)
+				sendChatMessage(format("/team %", pending.preferred_team));
+
+			if(m_current.pcs.empty()) {
+				int budget_left = m_point_budget;
+				std::set<string> used_names;
+				int max_units = min(m_max_pcs, (int)pending.squad.size());
+				for(int i = 0; i < max_units; i++) {
+					const auto &s = pending.squad[i];
+					string proto = resolveSoldierActorProto(s);
+					int class_id = resolveSoldierClassId(s, proto, budget_left);
+					if(class_id < 0)
+						break;
+					int cost = 1000 + max(0, CharacterClass::get(class_id).tier()) * 1000;
+					budget_left -= cost;
+
+					string name = s.name.empty() ? format("Soldier_%", i + 1) : s.name;
+					if((int)name.size() > Character::max_name_size)
+						name.resize(Character::max_name_size);
+					if(used_names.count(name)) {
+						string suffix = format("_%", i + 1);
+						if((int)(name.size() + suffix.size()) > Character::max_name_size)
+							name.resize(max(0, Character::max_name_size - (int)suffix.size()));
+						name += suffix;
+					}
+					used_names.insert(name);
+
+					auto icons = Character::findIcons(proto);
+					string icon = icons.empty() ? string("CORE_prefab2") : icons[i % icons.size()];
+					addPC(PlayableCharacter(Character(name, icon, proto), class_id));
+				}
 			}
 		}
 	} else
