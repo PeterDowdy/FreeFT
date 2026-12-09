@@ -217,15 +217,18 @@ void DeathMatchServer::initCtfFlags() {
 		pos[1] = distance(pos[0].xz(), corner1.xz()) >= 16.0f ? corner1 : corner0;
 	}
 
-	m_ctf_flags.push_back(CtfFlag{0, pos[0], pos[0], -1, true, 0.0});
-	m_ctf_flags.push_back(CtfFlag{1, pos[1], pos[1], -1, true, 0.0});
+	m_ctf_flags.push_back(CtfFlag{0, pos[0], pos[0], -1, EntityRef(), true, 0.0});
+	m_ctf_flags.push_back(CtfFlag{1, pos[1], pos[1], -1, EntityRef(), true, 0.0});
 }
 
-void DeathMatchServer::dropClientFlags(int client_id, const float3 *drop_pos) {
+void DeathMatchServer::dropClientFlags(int client_id, const float3 *drop_pos,
+									   EntityRef carrier_filter) {
 	bool changed = false;
 	for(auto &flag : m_ctf_flags) {
-		if(flag.carrier_client == client_id) {
+		if(flag.carrier_client == client_id &&
+		   (!carrier_filter || flag.carrier_ref == carrier_filter)) {
 			flag.carrier_client = -1;
+			flag.carrier_ref = EntityRef();
 			flag.at_home = false;
 			flag.dropped_timer = ctf_flag_return_delay;
 			if(drop_pos)
@@ -241,23 +244,14 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 	if(m_mode_name != "ctf" || m_ctf_flags.size() < 2 || m_match_over)
 		return;
 
-	auto findAliveActor = [&](int cid) -> const Actor * {
-		auto cit = m_clients.find(cid);
-		if(cit == m_clients.end())
-			return nullptr;
-		for(const auto &pc : cit->second.pcs) {
-			const Actor *a = m_world.refEntity<Actor>(pc.entityRef());
-			if(a && !a->isDead())
-				return a;
-		}
-		return nullptr;
-	};
-
 	for(auto &flag : m_ctf_flags) {
 		if(flag.carrier_client >= 0) {
-			const Actor *carrier = findAliveActor(flag.carrier_client);
-			if(!carrier) {
+			const Actor *carrier =
+				flag.carrier_ref ? m_world.refEntity<Actor>(flag.carrier_ref) : nullptr;
+			if(!carrier || carrier->isDead() ||
+			   m_clients.find(flag.carrier_client) == m_clients.end()) {
 				flag.carrier_client = -1;
+				flag.carrier_ref = EntityRef();
 				flag.at_home = false;
 				flag.dropped_timer = ctf_flag_return_delay;
 				state_dirty = true;
@@ -276,6 +270,7 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 					replicateClientInfo(flag.carrier_client, -1);
 
 					flag.carrier_client = -1;
+					flag.carrier_ref = EntityRef();
 					flag.pos = flag.home_pos;
 					flag.at_home = true;
 					flag.dropped_timer = 0.0;
@@ -295,6 +290,7 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 					if(distance(actor->pos().xz(), flag.pos.xz()) <= 5.0f) {
 						if(team != flag.team) {
 							flag.carrier_client = cid;
+							flag.carrier_ref = actor->ref();
 							flag.at_home = false;
 							flag.dropped_timer = 0.0;
 							flag.pos = actor->pos();
@@ -305,6 +301,7 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 							flag.pos = flag.home_pos;
 							flag.at_home = true;
 							flag.carrier_client = -1;
+							flag.carrier_ref = EntityRef();
 							flag.dropped_timer = 0.0;
 							state_dirty = true;
 							touched = true;
@@ -324,6 +321,7 @@ void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
 					flag.pos = flag.home_pos;
 					flag.at_home = true;
 					flag.carrier_client = -1;
+					flag.carrier_ref = EntityRef();
 					flag.dropped_timer = 0.0;
 					state_dirty = true;
 				}
@@ -411,12 +409,60 @@ void DeathMatchServer::resetMatch() {
 	m_rematch_timer = 0.0;
 	m_winner_text.clear();
 
+	m_objective_cooldowns.clear();
+	m_scavenger_tracks.clear();
+	m_vehicle_drivers.clear();
+	m_vehicle_driver_last_hp.clear();
+	m_vehicle_ram_cooldowns.clear();
+	m_vehicle_reboard_cooldowns.clear();
+	m_vehicle_sync_timers.clear();
+	m_vehicle_last_pos.clear();
+
 	for(auto &it : m_client_infos) {
 		it.second.kills = 0;
 		it.second.self_kills = 0;
 		it.second.deaths = 0;
-		replicateClientInfo(it.first, -1);
+		it.second.is_respawning = false;
+		it.second.next_respawn_time = respawn_delay;
+		it.second.in_vehicle = false;
+		it.second.vehicle_type.clear();
+		it.second.vehicle_angle = 0.0f;
+		it.second.vehicle_hp = 250;
+		it.second.vehicle_seat = 0;
+		it.second.vehicle_id = 0;
+		it.second.vehicle_cannon_cooldown = 0.0f;
 	}
+
+	for(auto &cit : m_clients) {
+		int client_id = cit.first;
+		int team_faction = clientTeamFaction(client_id);
+		auto &pcs = cit.second.pcs;
+		bool all_spawned = true;
+		bool any_spawned = false;
+		for(int i = 0; i < (int)pcs.size(); i++) {
+			EntityRef spawn_zone = findSpawnZone(team_faction);
+			if(!spawn_zone)
+				spawn_zone = findSpawnZone(0);
+			const ActorInventory &inv = pcs[i].characterClass().inventory(true);
+			if(respawnPC(PCIndex(client_id, i), spawn_zone, inv)) {
+				if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
+					spawned->setFactionId(team_faction);
+				any_spawned = true;
+			} else {
+				all_spawned = false;
+			}
+		}
+		if(any_spawned)
+			replicateClient(client_id);
+		if(!all_spawned && !pcs.empty()) {
+			auto &info = m_client_infos[client_id];
+			info.is_respawning = true;
+			info.next_respawn_time = 0.25;
+		}
+	}
+
+	for(auto &it : m_client_infos)
+		replicateClientInfo(it.first, -1);
 
 	if(m_mode_name == "ctf") {
 		if(m_ctf_flags.empty()) {
@@ -425,6 +471,7 @@ void DeathMatchServer::resetMatch() {
 			for(auto &flag : m_ctf_flags) {
 				flag.pos = flag.home_pos;
 				flag.carrier_client = -1;
+				flag.carrier_ref = EntityRef();
 				flag.at_home = true;
 				flag.dropped_timer = 0.0;
 			}
@@ -442,11 +489,11 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	encodeInt(temp, kServerMsgMatchState);
 	bool team_mode = isTeamMode();
 	temp.pack(team_mode, m_match_time_limit, m_match_elapsed, m_team_scores[0], m_team_scores[1],
-			  m_match_over);
+			  m_match_over, m_rematch_timer);
 	temp << m_winner_text;
 	encodeInt(temp, (int)m_ctf_flags.size());
 	for(const auto &f : m_ctf_flags)
-		temp.pack(f.team, f.home_pos, f.pos, f.carrier_client, f.at_home);
+		temp.pack(f.team, f.home_pos, f.pos, f.carrier_client, f.at_home, f.dropped_timer);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -474,6 +521,10 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 		return;
 	string trimmed = msg.size() > 256 ? msg.substr(0, 256) : msg;
 	if(trimmed.size() > 3 && trimmed.compare(0, 3, "/t ") == 0) {
+		if(!isTeamMode()) {
+			pushChatLine(m_chat_log, "Team chat is only available in team modes.");
+			return;
+		}
 		string line = format("[TEAM][Server]: %", trimmed.substr(3));
 		pushChatLine(m_chat_log, line);
 		sendTeamChatLine(0, line);
@@ -567,13 +618,23 @@ void DeathMatchServer::tick(double time_diff) {
 		m_match_elapsed += time_diff;
 		bool prev_over = m_match_over;
 		checkVictoryConditions();
-		if(m_match_over != prev_over)
-			match_state_dirty = true;
+		if(m_match_over != prev_over) {
+			m_match_sync_timer = 0.0;
+			replicateMatchState(-1);
+			return;
+		}
 	} else {
-		m_rematch_timer -= time_diff;
+		m_rematch_timer = max(0.0, m_rematch_timer - time_diff);
 		if(m_rematch_timer <= 0.0) {
 			resetMatch();
 			match_state_dirty = true;
+		} else {
+			m_match_sync_timer += time_diff;
+			if(m_match_sync_timer >= 0.5) {
+				m_match_sync_timer = 0.0;
+				replicateMatchState(-1);
+			}
+			return;
 		}
 	}
 
@@ -1012,6 +1073,8 @@ vector<ReplicatedVehicle> DeathMatchServer::activeVehicles() const {
 }
 
 bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &target_pos) {
+	if(m_match_over)
+		return false;
 	auto it = m_client_infos.find(client_id);
 	if(it == m_client_infos.end())
 		return false;
@@ -1095,6 +1158,8 @@ bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &targ
 }
 
 void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
+	if(m_match_over)
+		return;
 	PCIndex target_idx = findPC(target_ref);
 	PCIndex killer_idx = findPC(killer_ref);
 	PlayableCharacter *target_pc = pc(target_idx);
@@ -1113,9 +1178,9 @@ void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 		}
 		if(const Actor *target_actor = m_world.refEntity<Actor>(target_ref)) {
 			float3 drop_pos = target_actor->pos();
-			dropClientFlags(target_idx.client_id, &drop_pos);
+			dropClientFlags(target_idx.client_id, &drop_pos, target_ref);
 		} else {
-			dropClientFlags(target_idx.client_id, nullptr);
+			dropClientFlags(target_idx.client_id, nullptr, target_ref);
 		}
 		replicateClientInfo(target_idx.client_id, -1);
 	}
@@ -1160,9 +1225,19 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					string nick = (c && !c->nick_name.empty()) ? c->nick_name :
 																 format("Player%", source_id);
 					if(msg.size() > 3 && msg.compare(0, 3, "/t ") == 0) {
-						string line = format("[TEAM][%]: %", nick, msg.substr(3));
-						pushChatLine(m_chat_log, line);
-						sendTeamChatLine(clientTeamFaction(source_id), line);
+						if(!isTeamMode()) {
+							auto temp = memorySaver();
+							temp << MessageId::update_client_info;
+							encodeInt(temp, kServerMsgChat);
+							temp << string("Team chat is only available in team modes.");
+							m_world.sendMessage(temp.data(), source_id);
+						} else {
+							int team_faction = clientTeamFaction(source_id);
+							string line = format("[TEAM][%]: %", nick, msg.substr(3));
+							if(team_faction == 0)
+								pushChatLine(m_chat_log, line);
+							sendTeamChatLine(team_faction, line);
+						}
 					} else {
 						string line = format("[%]: %", nick, msg);
 						pushChatLine(m_chat_log, line);
@@ -1237,6 +1312,8 @@ void DeathMatchClient::tick(double time_diff) {
 	}
 	if(!m_match_over && m_match_time_limit > 0.0)
 		m_match_elapsed = min(m_match_time_limit, m_match_elapsed + time_diff);
+	if(m_match_over && m_rematch_timer > 0.0)
+		m_rematch_timer = max(0.0, m_rematch_timer - time_diff);
 }
 
 void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int source_id) {
@@ -1245,7 +1322,7 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 		if(client_id == kServerMsgMatchState) {
 			if(!sr.atEnd()) {
 				sr.unpack(m_is_team_mode, m_match_time_limit, m_match_elapsed, m_team_scores[0],
-						  m_team_scores[1], m_match_over);
+						  m_team_scores[1], m_match_over, m_rematch_timer);
 				sr >> m_winner_text;
 				int flag_count = decodeInt(sr);
 				m_ctf_flags.clear();
@@ -1253,7 +1330,8 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					m_ctf_flags.reserve(flag_count);
 					for(int i = 0; i < flag_count && !sr.atEnd(); i++) {
 						CtfFlag f;
-						sr.unpack(f.team, f.home_pos, f.pos, f.carrier_client, f.at_home);
+						sr.unpack(f.team, f.home_pos, f.pos, f.carrier_client, f.at_home,
+								  f.dropped_timer);
 						m_ctf_flags.push_back(f);
 					}
 				}
@@ -1389,8 +1467,15 @@ const vector<GameClientStats> DeathMatchClient::stats() const {
 
 const UserMessage DeathMatchClient::userMessage(UserMessageType type) {
 	if(type == UserMessageType::main) {
-		if(m_match_over && !m_winner_text.empty())
-			return UserMessage{m_winner_text};
+		if(m_match_over) {
+			int secs = (int)std::ceil(max(0.0, m_rematch_timer));
+			if(!m_winner_text.empty() && secs > 0)
+				return UserMessage{format("% - Next match in %s", m_winner_text, secs)};
+			if(!m_winner_text.empty())
+				return UserMessage{m_winner_text};
+			if(secs > 0)
+				return UserMessage{format("Next match in %s", secs)};
+		}
 		if(m_current_info.is_respawning) {
 			int time = (int)(m_current_info.next_respawn_time + 0.9999f);
 			if(time > 0)

@@ -100,24 +100,44 @@ void Projectile::think() {
 			EntityRef hit_ref = world()->toEntityRef(isect);
 			if(Actor *hit_actor = refEntity<Actor>(hit_ref)) {
 				if(m_aim_zone == 1)
-					m_damage_mod *= 1.25f; // head +25%
+					m_damage_mod *= 1.50f; // head +50%
 				else if(m_aim_zone == 2)
-					m_damage_mod *= 1.40f; // eyes +40%
+					m_damage_mod *= 1.80f; // eyes +80%
 				else if(m_aim_zone == 5)
-					m_damage_mod *= 1.20f; // groin +20%
+					m_damage_mod *= 1.30f; // groin +30%
 
 				if(!hit_actor->isDead()) {
-					if(m_aim_zone == 3) {
+					if(m_aim_zone == 2) {
+						hit_actor->applyEyeCripple(8.0f);
+					} else if(m_aim_zone == 3) {
 						hit_actor->applyArmCripple(8.0f);
 						if(!hit_actor->isDying())
 							hit_actor->setOrder(POrder(new IdleOrder()), true);
 					} else if(m_aim_zone == 4) {
 						hit_actor->applyLegCripple(8.0f);
+					} else if(m_aim_zone == 5) {
+						if(!hit_actor->isDying()) {
+							float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
+							float len = length(knock_dir);
+							float3 knock_force = len > 0.01f ? (knock_dir / len) * 6.0f :
+															   float3(6.0f, 0.0f, 0.0f);
+							hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
+						}
 					}
 
 					if(auto *sp = SinglePlayerMode::activeInstance()) {
-						float est_dmg =
-							m_proto.impact.isValid() ? m_proto.impact->damage * m_damage_mod : 0.0f;
+						float est_dmg = 0.0f;
+						if(m_proto.impact.isValid()) {
+							float raw_dmg = m_proto.impact->damage * m_damage_mod;
+							DamageType dmg_type = m_proto.impact->damage_type;
+							const ArmourProto &armour_proto = hit_actor->inventory().armour().proto();
+							float dt = armour_proto.damageThreshold(dmg_type);
+							float dr = armour_proto.damageResistance(dmg_type);
+							est_dmg = max(0.0f, (raw_dmg - dt) *
+													(1.0f - clamp(dr + m_ammo_dr_mod, 0.0f, 0.90f)));
+							if(est_dmg > 0.0f)
+								est_dmg *= sp->rpgDefenseMultiplier(hit_ref);
+						}
 						if(est_dmg > 35.0f) {
 							PCIndex pc_idx = sp->findPC(hit_ref);
 							if(PlayableCharacter *pc = sp->pc(pc_idx)) {

@@ -53,14 +53,16 @@ GameLoop::GameLoop(GfxDevice &gfx_device, net::PClient &&client, bool from_main)
 	m_controller.reset(new Controller(gfx_device, m_world, m_config.profiler_on));
 }
 
-GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main)
+GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main, bool loaded_from_save)
 	: GameLoop("game", from_main) {
 	DASSERT(world && world->mode() == World::Mode::single_player);
 	m_gfx_device = &gfx_device;
 	m_world = world;
-	auto &cs = SinglePlayerMode::campaignState();
-	cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 2));
-	cs.tough_guy = m_config.tough_guy;
+	if(!loaded_from_save) {
+		auto &cs = SinglePlayerMode::campaignState();
+		cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 2));
+		cs.tough_guy = m_config.tough_guy;
+	}
 	m_world->assignGameMode<SinglePlayerMode>(Character("Player", "CORE_prefab2", "male"));
 	m_controller.reset(new Controller(gfx_device, m_world, m_config.profiler_on));
 }

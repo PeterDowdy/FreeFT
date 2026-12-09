@@ -54,7 +54,8 @@ struct SoldierRPG {
 	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
 	int radiation = 0;
 	bool crippled_leg = false, crippled_arm = false, sneaking = false, overwatch = false,
-		 in_vehicle = false, unconscious = false;
+		 in_vehicle = false, unconscious = false, kia = false;
+	int aim_zone = 0;
 	double bleedout_accum = 0.0;
 	float ap = 10.0f, max_ap = 10.0f;
 	double rad_resist_timer = 0.0;
@@ -104,6 +105,7 @@ struct WorldDeltaState {
 	vector<int3> inactive_trigger_positions;
 	string trigger_vm_state;
 	bool vehicle_active = false;
+	bool vehicle_parked = false;
 	string vehicle_type;
 	float3 vehicle_pos = float3(0.0f, 0.0f, 0.0f);
 	float vehicle_angle = 0.0f;
@@ -116,6 +118,8 @@ struct CampaignState {
 	int scrip = 2500;
 	vector<string> squad_roster = {"Rex"};
 	string vehicle = "None (On Foot)";
+	int vehicle_hp = -1;
+	float vehicle_fuel = -1.0f;
 	bool owns_apc = false;
 	std::set<string> owned_vehicles;
 	bool unlock_all_missions = false;
@@ -191,15 +195,18 @@ class SinglePlayerMode : public GameMode {
 	void setCombatMode(CombatMode mode);
 	CombatMode combatMode() const;
 	bool isEnemyTurn() const { return m_enemy_turn; }
+	bool isTurnBasedPlayerTurn() const {
+		return combatMode() == CombatMode::turn_based && !m_enemy_turn;
+	}
 	float enemyTurnRemaining() const { return float(m_enemy_turn_timer); }
 
 	bool toggleSneak();
 	bool toggleOverwatch();
 	bool throwGrenade(const float3 &target_pos);
 	const vector<PendingGrenade> &activeGrenades() const { return m_grenades; }
-	AimZone aimZone() const { return m_aim_zone; }
-	void setAimZone(AimZone z) { m_aim_zone = z; }
-	void applyAimedShotBonus(Actor *target, AimZone zone);
+	int aimZone(const Actor *actor = nullptr) const;
+	void setAimZone(int zone, const Actor *actor = nullptr);
+	void setAimZone(AimZone z, const Actor *actor = nullptr) { setAimZone(int(z), actor); }
 	bool applyVehicleHullDamage(EntityRef pc_ref, float raw_damage);
 	bool fireVehicleCannon(const float3 &target_pos);
 	void customizeLeader(const string &name, int s, int p, int e, int c, int i, int a, int l,
@@ -234,6 +241,8 @@ class SinglePlayerMode : public GameMode {
 	int remainingObjectives() const;
 
 	void setScriptVar(const string &name, int val);
+	void setGlobalVar(const string &name, int val);
+	bool hasGlobalVar(const string &name) const;
 	int scriptVar(const string &name, int default_val = 0) const;
 	void setMissionTimer(double seconds);
 	double missionTimer() const { return m_mission_timer; }
@@ -308,7 +317,7 @@ class SinglePlayerMode : public GameMode {
 	VehicleState m_vehicle;
 	bool m_vehicle_initialized = false;
 	EntityRef m_parked_vehicle_zone;
-	AimZone m_aim_zone = AimZone::torso;
+	int m_aim_zone = 0;
 	vector<int3> m_removed_actor_positions;
 	bool m_has_reinforce_rule = false;
 	bool m_reinforce_triggered = false;

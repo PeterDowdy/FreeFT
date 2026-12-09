@@ -28,16 +28,12 @@ ServerConfig::ServerConfig()
 	  m_squad_size(1) {}
 
 ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
-	if(auto attrib = node.tryAttrib("max_players")) {
-		m_max_players = fromString<int>(attrib);
-		ASSERT(m_max_players >= 1 && m_max_players <= 32);
-	}
+	if(auto attrib = node.tryAttrib("max_players"))
+		m_max_players = clamp(fromString<int>(attrib), 2, 32);
 	if(auto attrib = node.tryAttrib("console_mode"))
 		m_console_mode = fromString<bool>(attrib);
-	if(auto attrib = node.tryAttrib("port")) {
-		m_port = fromString<int>(attrib);
-		ASSERT(m_port > 0 && m_port < 65536);
-	}
+	if(auto attrib = node.tryAttrib("port"))
+		m_port = clamp(fromString<int>(attrib), 0, 65535);
 	if(auto attrib = node.tryAttrib("password"))
 		m_password = attrib;
 	if(auto attrib = node.tryAttrib("mode")) {
@@ -46,11 +42,16 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	}
 	if(auto attrib = node.tryAttrib("squad_size"))
 		m_squad_size = clamp(fromString<int>(attrib), 1, 4);
-	m_map_name = node.attrib("map_name");
-	m_server_name = node.attrib("name");
-
-	ASSERT(m_server_name.size() >= 4 && m_server_name.size() <= 20);
-	ASSERT(isValid());
+	if(auto attrib = node.tryAttrib("map_name"))
+		m_map_name = attrib;
+	if(auto attrib = node.tryAttrib("name"))
+		m_server_name = attrib;
+	if(m_server_name.empty())
+		m_server_name = "FreeFT Server";
+	if(m_server_name.size() < 4)
+		m_server_name.append(4 - m_server_name.size(), '_');
+	else if(m_server_name.size() > 20)
+		m_server_name.resize(20);
 }
 
 bool ServerConfig::isValid() const { return !m_server_name.empty() && !m_map_name.empty(); }

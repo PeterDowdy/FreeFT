@@ -20,4 +20,5 @@ struct Config {
 	float music_volume = 0.55f;
 	int difficulty = 1; // 0=Easy, 1=Normal, 2=Hard
 	bool tough_guy = false;
+	string m_section_name = "default";
 };

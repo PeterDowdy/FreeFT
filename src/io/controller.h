@@ -111,7 +111,7 @@ class Controller {
 	void updateFogOfWar();
 	bool playMovie(const string &movie_name);
 	void revealWorldFogAround(int page, float2 norm_pos);
-	void quickSaveCampaign();
+	bool quickSaveCampaign();
 	void quickLoadCampaign();
 
 	void openHubModal(HubModal modal);

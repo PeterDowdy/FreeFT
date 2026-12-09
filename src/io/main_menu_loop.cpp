@@ -98,8 +98,8 @@ class OptionsDialog : public ui::Window {
 		attach(m_tough_btn);
 
 		const char *controls =
-			"Controls: LMB Move/Interact/Attack | RMB Attack | MMB/Ctrl+LMB Pan\n"
-			"F5 Swap | F9/F10 QuickSave/Load | F11 Slots | H Formation | T Stance | F6 Radar | F7 FoW";
+			"Controls: LMB Move/Interact | RMB Attack | MMB/Ctrl+LMB Pan\n"
+			"F5 Swap | F9/F10 Save/Load | F11 Slots | H Form | T Squad Stance | Q/A/Z Posture";
 		PTextBox ctrl_box = make_shared<TextBox>(IRect(12, y, w - 12, h - 40), controls);
 		ctrl_box->setFont(WindowStyle::fonts[0]);
 		attach(ctrl_box);
@@ -174,7 +174,8 @@ class OptionsDialog : public ui::Window {
 
 class LoadSaveDialog : public ui::Window {
   public:
-	LoadSaveDialog(const IRect &rect, const vector<string> &slots) : Window(rect) {
+	LoadSaveDialog(const IRect &rect, const vector<string> &slots)
+		: Window(rect), m_slots(slots) {
 		int w = width(), h = height();
 
 		PTextBox title_box =
@@ -183,24 +184,61 @@ class LoadSaveDialog : public ui::Window {
 		attach(title_box);
 
 		int bx0 = 36, bx1 = w - 36;
-		int y = 46;
 		int bh = 28;
 		int step = 34;
 
-		for(int i = 0; i < (int)slots.size() && y + bh <= h - 44; i++) {
-			string label = slots[i] == "quicksave" ? string("QuickSave (F9)") : slots[i];
-			attach(make_shared<Button>(IRect(bx0, y, bx1, y + bh), label.c_str(), i + 1));
-			y += step;
+		for(int y = 46; y + bh <= h - 44; y += step) {
+			PButton btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "",
+											  (int)m_slot_btns.size() + 1);
+			attach(btn);
+			m_slot_btns.push_back(std::move(btn));
+		}
+		if(m_slot_btns.empty()) {
+			PButton btn = make_shared<Button>(IRect(bx0, 46, bx1, 46 + bh), "", 1);
+			attach(btn);
+			m_slot_btns.push_back(std::move(btn));
 		}
 
-		attach(make_shared<Button>(IRect(w / 2 - 60, h - 34, w / 2 + 60, h - 10), "Cancel", 0));
+		if(m_slots.size() > m_slot_btns.size()) {
+			m_prev_btn = make_shared<Button>(IRect(36, h - 34, 116, h - 10), "< Prev", -1);
+			m_next_btn = make_shared<Button>(IRect(w - 116, h - 34, w - 36, h - 10), "Next >", -2);
+			attach(m_prev_btn);
+			attach(m_next_btn);
+			attach(make_shared<Button>(IRect(w / 2 - 55, h - 34, w / 2 + 55, h - 10), "Cancel", 0));
+		} else {
+			attach(make_shared<Button>(IRect(w / 2 - 60, h - 34, w / 2 + 60, h - 10), "Cancel", 0));
+		}
+
+		refreshPage();
 	}
 
 	const char *typeName() const override { return "LoadSaveDialog"; }
 
 	bool onEvent(const Event &event) override {
 		if(event.type == Event::button_clicked) {
-			close(event.value);
+			if(event.value == -1) {
+				if(m_page > 0) {
+					m_page--;
+					refreshPage();
+				}
+				return true;
+			}
+			if(event.value == -2) {
+				int per_page = max(1, (int)m_slot_btns.size());
+				int total_pages = max(1, ((int)m_slots.size() + per_page - 1) / per_page);
+				if(m_page + 1 < total_pages) {
+					m_page++;
+					refreshPage();
+				}
+				return true;
+			}
+			if(event.value > 0) {
+				int slot_idx = m_page * (int)m_slot_btns.size() + (event.value - 1);
+				if(slot_idx >= 0 && slot_idx < (int)m_slots.size())
+					close(slot_idx + 1);
+				return true;
+			}
+			close(0);
 			return true;
 		} else if(event.type == Event::escape) {
 			close(0);
@@ -212,6 +250,37 @@ class LoadSaveDialog : public ui::Window {
 	void drawContents(Canvas2D &out) const override {
 		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 	}
+
+  private:
+	void refreshPage() {
+		int per_page = max(1, (int)m_slot_btns.size());
+		int total_pages = max(1, ((int)m_slots.size() + per_page - 1) / per_page);
+		m_page = clamp(m_page, 0, total_pages - 1);
+		int base = m_page * per_page;
+
+		for(int r = 0; r < (int)m_slot_btns.size(); r++) {
+			int idx = base + r;
+			if(idx < (int)m_slots.size()) {
+				string label = m_slots[idx] == "quicksave" ? string("QuickSave (F9)") : m_slots[idx];
+				m_slot_btns[r]->setText(label.c_str());
+				m_slot_btns[r]->setVisible(true);
+				m_slot_btns[r]->enable(true);
+			} else {
+				m_slot_btns[r]->setVisible(false);
+				m_slot_btns[r]->enable(false);
+			}
+		}
+		if(m_prev_btn)
+			m_prev_btn->enable(m_page > 0);
+		if(m_next_btn)
+			m_next_btn->enable(m_page + 1 < total_pages);
+	}
+
+	vector<string> m_slots;
+	vector<PButton> m_slot_btns;
+	PButton m_prev_btn;
+	PButton m_next_btn;
+	int m_page = 0;
 };
 
 }
@@ -257,7 +326,9 @@ MainMenuLoop::~MainMenuLoop() { m_intro_video.close(); }
 void MainMenuLoop::launchNewCampaign() {
 	m_intro_video.close();
 	stopMusic();
+	m_loaded_from_save = false;
 	Config cfg("game");
+	SinglePlayerMode::campaignState() = game::CampaignState();
 	auto &cs = SinglePlayerMode::campaignState();
 	cs.difficulty = static_cast<game::Difficulty>(clamp(cfg.difficulty, 0, 2));
 	cs.tough_guy = cfg.tough_guy;
@@ -306,6 +377,7 @@ void MainMenuLoop::launchSavedSlot(const string &slot_name) {
 	} else {
 		m_intro_video.close();
 		stopMusic();
+		m_loaded_from_save = true;
 		m_future_world = std::async(std::launch::async, [target_map]() {
 			return PWorld(new World(target_map, World::Mode::single_player));
 		});
@@ -445,6 +517,7 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		string map_name = abs_path.relative(FilePath("data/maps/").absolute(current));
 
 		if(m_mode == mode_starting_single && ev.value) {
+			m_loaded_from_save = false;
 			m_future_world = std::async(std::launch::async, [map_name]() {
 				return PWorld(new World(map_name, World::Mode::single_player));
 			});
@@ -537,7 +610,10 @@ bool MainMenuLoop::onTick(double time_diff) {
 					m_server->setWorld(world);
 					new_loop.reset(new GameLoop(&m_gfx_device, std::move(m_server), true));
 				} else {
-					new_loop.reset(new GameLoop(m_gfx_device, m_future_world.get(), true));
+					bool loaded_from_save = m_loaded_from_save;
+					m_loaded_from_save = false;
+					new_loop.reset(
+						new GameLoop(m_gfx_device, m_future_world.get(), true, loaded_from_save));
 				}
 			}
 		}

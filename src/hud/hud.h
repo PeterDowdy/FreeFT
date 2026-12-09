@@ -20,6 +20,7 @@ class Hud : public HudWidget {
 	bool isVisible() const;
 
 	void showLayer(int layer_id);
+	int selectedLayer() const { return m_selected_layer; }
 	void setWorld(game::PWorld);
 	void setPCController(game::PPCController);
 	HudMainPanel *mainPanel() { return m_main_panel.get(); }

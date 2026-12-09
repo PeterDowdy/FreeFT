@@ -12,7 +12,7 @@ class GameLoop : public Loop {
   public:
 	GameLoop(GfxDevice *, net::PServer &&, bool from_main_menu);
 	GameLoop(GfxDevice &, net::PClient &&, bool from_main_menu);
-	GameLoop(GfxDevice &, game::PWorld, bool from_main_menu);
+	GameLoop(GfxDevice &, game::PWorld, bool from_main_menu, bool loaded_from_save = false);
 	~GameLoop();
 
   protected:

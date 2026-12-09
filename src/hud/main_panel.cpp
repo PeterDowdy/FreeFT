@@ -9,6 +9,7 @@
 #include "game/actor.h"
 #include "game/game_mode.h"
 #include "game/pc_controller.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 
 namespace hud {
@@ -106,8 +107,23 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 		if(isOneOf(source, m_hud_stances) && m_pc_controller->canChangeStance()) {
 			m_pc_controller->setStance((Stance)event.value);
 		}
-		if(m_hud_weapon.get() == source)
+		if(m_hud_weapon.get() == source) {
+			if(m_world) {
+				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
+					if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
+						sp->pushToast("Active soldier is unconscious!");
+						return true;
+					}
+					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
+						sp->pushToast(sp->combatMode() == CombatMode::turn_based ?
+										  "Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
+										  "Not enough AP to reload (2 AP)");
+						return true;
+					}
+				}
+			}
 			m_pc_controller->reload();
+		}
 
 		return true;
 	}

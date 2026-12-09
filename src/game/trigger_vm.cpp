@@ -633,6 +633,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 	   lo == "global variable") {
 		int cur = 0;
 		auto it = m_vars.find(op.p1);
+		bool found = (it != m_vars.end()) || sp.hasGlobalVar(op.p1);
 		if(it != m_vars.end())
 			cur = it->second;
 		else
@@ -653,7 +654,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 			long expected = std::strtol(op.p2.c_str(), &end, 10);
 			if(end && end != op.p2.c_str() && *end == '\0')
 				return cur == (int)expected;
-			return it != m_vars.end() && cur != 0;
+			return found && cur != 0;
 		}
 		return compareInt(cur, op.v, op.p2);
 	}
@@ -1045,7 +1046,7 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &sp) {
 	string lo = toLower(op.name);
 
-	if(lo == "set variable") {
+	if(lo == "set campaign variable" || lo == "set global variable") {
 		if(!op.p1.empty()) {
 			int val = op.v;
 			string p2_lo = toLower(op.p2);
@@ -1054,7 +1055,24 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			else if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
 				val = 0;
 			m_vars[op.p1] = val;
-			sp.setScriptVar(op.p1, val);
+			sp.setGlobalVar(op.p1, val);
+		}
+		return;
+	}
+
+	if(lo == "set variable" || lo == "set mission variable") {
+		if(!op.p1.empty()) {
+			int val = op.v;
+			string p2_lo = toLower(op.p2);
+			if(p2_lo == "t" || p2_lo == "true" || p2_lo == "yes" || p2_lo == "on")
+				val = 1;
+			else if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
+				val = 0;
+			m_vars[op.p1] = val;
+			if(sp.hasGlobalVar(op.p1))
+				sp.setGlobalVar(op.p1, val);
+			else
+				sp.setScriptVar(op.p1, val);
 		}
 		return;
 	}
@@ -1062,9 +1080,14 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "modify variable" || lo == "add variable" || lo == "increment variable") {
 		if(!op.p1.empty()) {
 			int delta = (op.v != 0) ? op.v : 1;
-			int nv = m_vars[op.p1] + delta;
+			auto it = m_vars.find(op.p1);
+			int cur = (it != m_vars.end()) ? it->second : sp.scriptVar(op.p1, 0);
+			int nv = cur + delta;
 			m_vars[op.p1] = nv;
-			sp.setScriptVar(op.p1, nv);
+			if(sp.hasGlobalVar(op.p1))
+				sp.setGlobalVar(op.p1, nv);
+			else
+				sp.setScriptVar(op.p1, nv);
 		}
 		return;
 	}

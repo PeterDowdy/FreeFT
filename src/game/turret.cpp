@@ -59,11 +59,13 @@ bool TurretProto::canHide() const {
 
 Turret::Turret(MemoryStream &sr) : EntityImpl(sr) {
 	m_hit_points = decodeInt(sr);
+	m_faction_id = decodeInt(sr);
 	sr.unpack(m_target_angle, m_action);
 }
 
 Turret::Turret(CXmlNode node) : EntityImpl(node), m_target_angle(dirAngle()) {
 	m_hit_points = m_proto.hit_points;
+	m_faction_id = node.tryAttrib<int>("faction_id", 1);
 	animate(TurretAction::idle);
 }
 
@@ -72,11 +74,16 @@ Turret::Turret(const Proto &proto) : EntityImpl(proto), m_target_angle(dirAngle(
 	animate(TurretAction::idle);
 }
 
-XmlNode Turret::save(XmlNode parent) const { return EntityImpl::save(parent); }
+XmlNode Turret::save(XmlNode parent) const {
+	auto node = EntityImpl::save(parent);
+	node.addAttrib("faction_id", m_faction_id);
+	return node;
+}
 
 void Turret::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
 	encodeInt(sr, m_hit_points);
+	encodeInt(sr, m_faction_id);
 	sr.pack(m_target_angle, m_action);
 }
 

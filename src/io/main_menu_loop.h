@@ -76,6 +76,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 
 	double m_blend_time;
 	double m_start_music_time;
+	bool m_loaded_from_save = false;
 };
 
 }

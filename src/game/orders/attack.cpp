@@ -110,18 +110,21 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 	if(isRanged(mode)) {
 		float inaccuracy = this->inaccuracy(weapon);
 		auto fire_shot = [&](float spread) {
+			bool allow_aimed = (mode != AttackMode::burst);
 			string wid = toLower(weapon.id());
 			string wname = toLower(weapon.name());
 			if(wid.find("shotgun") != string::npos || wname.find("shotgun") != string::npos) {
 				for(int pellet = 0; pellet < 5; pellet++)
-					fireProjectile(target_box, weapon, max(spread * 2.2f, 0.04f), 0.35f);
+					fireProjectile(target_box, weapon, max(spread * 2.2f, 0.04f), 0.35f,
+								   allow_aimed);
 			} else {
-				fireProjectile(target_box, weapon, spread);
+				fireProjectile(target_box, weapon, spread, 1.0f, allow_aimed);
 			}
 		};
 
 		if(event == EntityEvent::fire) {
-			if(mode != AttackMode::single && mode != AttackMode::burst)
+			if(mode != AttackMode::single && mode != AttackMode::burst &&
+			   mode != AttackMode::throwing)
 				return true;
 
 			if(mode == AttackMode::burst) {

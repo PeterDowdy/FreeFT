@@ -151,6 +151,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool useStimpakFromInventory();
 	void applyArmCripple(float duration) { m_arm_cripple_timer = max(m_arm_cripple_timer, duration); }
 	void applyLegCripple(float duration) { m_leg_cripple_timer = max(m_leg_cripple_timer, duration); }
+	void applyEyeCripple(float duration) { m_eye_cripple_timer = max(m_eye_cripple_timer, duration); }
 
 	bool canSee(EntityRef ref, bool simple_test = false) override;
 	bool canEquipItem(const Item &item) const;
@@ -193,7 +194,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void addToRender(SceneRenderer &out, Color color) const override;
 
 	void fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness = 0.0f,
-						float extra_damage_mod = 1.0f);
+						float extra_damage_mod = 1.0f, bool allow_aimed = true);
 	void makeImpact(EntityRef target, const Weapon &weapon);
 
 	bool animateDeath(DeathId);
@@ -240,6 +241,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	string m_tag;
 	float m_arm_cripple_timer = 0.0f;
 	float m_leg_cripple_timer = 0.0f;
+	float m_eye_cripple_timer = 0.0f;
 };
 
 }

@@ -14,6 +14,7 @@ struct CtfFlag {
 	float3 home_pos = float3(0, 0, 0);
 	float3 pos = float3(0, 0, 0);
 	int carrier_client = -1;
+	EntityRef carrier_ref;
 	bool at_home = true;
 	double dropped_timer = 0.0;
 };
@@ -125,7 +126,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void ensureSpawnZones();
 	void initCtfFlags();
 	void updateCtfFlags(double time_diff, bool &state_dirty);
-	void dropClientFlags(int client_id, const float3 *drop_pos = nullptr);
+	void dropClientFlags(int client_id, const float3 *drop_pos = nullptr,
+						 EntityRef carrier_filter = EntityRef());
 	void checkVictoryConditions();
 	void resetMatch();
 	void replicateMatchState(int target_id);

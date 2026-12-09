@@ -129,8 +129,11 @@ Ex<int> exMain(int argc, char **argv) {
 	}
 	config.resolution = vmax(config.resolution, int2(640, 480));
 
-	if(init_audio)
+	if(init_audio) {
 		audio::initDevice();
+		audio::setSfxVolume(config.sfx_volume);
+		audio::setMusicVolume(config.music_volume);
+	}
 
 	Dynamic<GfxDevice> gfx_device;
 	Dynamic<TextureCache> tex_cache;

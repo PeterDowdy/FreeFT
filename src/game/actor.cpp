@@ -19,8 +19,10 @@
 
 namespace game {
 
-template <class T> static int queryAimZone(const T *sp) {
-	if constexpr(requires(const T *p) { p->aimZone(); }) {
+template <class T> static int queryAimZone(const T *sp, const Actor *actor) {
+	if constexpr(requires(const T *p, const Actor *a) { p->aimZone(a); }) {
+		return int(sp->aimZone(actor));
+	} else if constexpr(requires(const T *p) { p->aimZone(); }) {
 		return int(sp->aimZone());
 	} else {
 		return 0;
@@ -109,6 +111,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_tag = rhs.m_tag;
 	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
+	m_eye_cripple_timer = rhs.m_eye_cripple_timer;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
@@ -196,6 +199,8 @@ float Actor::fallChance(DamageType type, float damage, const float3 &force_vec) 
 }
 
 float Actor::interruptChance(DamageType type, float damage, const float3 &force_vec) const {
+	if(damage <= 0.0f)
+		return 0.0f;
 	//TODO: work on it
 	if(damage < m_actor.hit_points * 0.05f && length(force_vec) < 1.0f)
 		return 0.25f;
@@ -268,7 +273,7 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	//TODO: synchronization problems in multiplayer, seed should be passed with damage
 	bool will_dodge = !is_fallen && random() <= dodgeChance(damage_type, damage);
 	bool will_fall = !will_dodge && random() <= fallChance(damage_type, damage, force);
-	bool will_interrupt = random() <= interruptChance(damage_type, damage, force);
+	bool will_interrupt = damage > 0.0f && random() <= interruptChance(damage_type, damage, force);
 
 	if(!will_dodge)
 		m_hit_points -= int(damage);
@@ -282,6 +287,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 				rpg->bleedout_accum = 0.0;
 				sp->pushToast("Squad member knocked unconscious! Heal before bleedout!");
 			}
+			if(canChangeStance())
+				m_stance = Stance::prone;
 			setOrder(new IdleOrder(), true);
 		} else {
 			if(rpg)
@@ -420,6 +427,8 @@ void Actor::think() {
 		m_arm_cripple_timer = max(0.0f, m_arm_cripple_timer - dt);
 	if(m_leg_cripple_timer > 0.0f)
 		m_leg_cripple_timer = max(0.0f, m_leg_cripple_timer - dt);
+	if(m_eye_cripple_timer > 0.0f)
+		m_eye_cripple_timer = max(0.0f, m_eye_cripple_timer - dt);
 	ThinkingEntity::think();
 	m_move_vec = float3(0, 0, 0);
 }
@@ -485,17 +494,22 @@ const Path Actor::currentPath() const {
 const float3 Actor::estimateMove(float time_advance) const { return m_move_vec * time_advance; }
 
 Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, bool run) {
-	float speed = m_actor.speeds[run && m_stance == Stance::stand ? 3 : (int)m_stance];
-	if(m_leg_cripple_timer > 0.0f)
-		speed *= 0.55f;
+	bool leg_crippled = m_leg_cripple_timer > 0.0f;
+	bool encumbered = false;
 	if(const auto *sp = SinglePlayerMode::activeInstance()) {
 		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
 			if(rpg->crippled_leg)
-				speed *= 0.55f;
+				leg_crippled = true;
 		}
 		if(sp->isEncumbered(this))
-			speed *= 0.65f;
+			encumbered = true;
 	}
+	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered;
+	float speed = m_actor.speeds[can_run ? 3 : (int)m_stance];
+	if(leg_crippled)
+		speed *= 0.55f;
+	if(encumbered)
+		speed *= 0.65f;
 	float dist = speed * timeDelta();
 	float max_step = 1.0f;
 	bool has_finished = false;
@@ -551,7 +565,7 @@ void Actor::fixPosition() {
 }
 
 void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness,
-						   float extra_damage_mod) {
+						   float extra_damage_mod, bool allow_aimed) {
 	if(isClient())
 		return;
 
@@ -590,11 +604,15 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 				ammo_dr_mod = +0.25f;
 		}
 
+		bool is_burst = !allow_aimed ||
+						(m_order && m_order->typeId() == OrderTypeId::attack &&
+						 static_cast<const AttackOrder *>(m_order.get())->m_mode ==
+							 AttackMode::burst);
 		if(const auto *sp = SinglePlayerMode::activeInstance()) {
 			bool crit = false;
 			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
-			if(sp->soldierRPGForEntity(ref()) != nullptr)
-				aim_zone = queryAimZone(sp);
+			if(!is_burst && sp->soldierRPGForEntity(ref()) != nullptr)
+				aim_zone = queryAimZone(sp, this);
 		}
 		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
 								 ref(), dmg_mod, ammo_dr_mod, aim_zone);
@@ -607,9 +625,35 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 	if(target) {
 		const Armour &armour = m_inventory.armour();
 		float damage_mod = weapon.proto().damage_mod * armour.proto().melee_mod;
+		int aim_zone = 0;
 		if(const auto *sp = SinglePlayerMode::activeInstance()) {
 			bool crit = false;
 			damage_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
+			if(sp->soldierRPGForEntity(ref()) != nullptr)
+				aim_zone = queryAimZone(sp, this);
+		}
+		if(aim_zone == 1)
+			damage_mod *= 1.50f; // head
+		else if(aim_zone == 2)
+			damage_mod *= 1.80f; // eyes
+		else if(aim_zone == 5)
+			damage_mod *= 1.30f; // groin
+
+		if(Actor *hit_actor = refEntity<Actor>(target); hit_actor && !hit_actor->isDead()) {
+			if(aim_zone == 2) {
+				hit_actor->applyEyeCripple(8.0f);
+			} else if(aim_zone == 3) {
+				hit_actor->applyArmCripple(8.0f);
+			} else if(aim_zone == 4) {
+				hit_actor->applyLegCripple(8.0f);
+			} else if(aim_zone == 5 && !hit_actor->isDying()) {
+				float3 dir = hit_actor->pos() - pos();
+				dir.y = 0.0f;
+				float len = length(dir);
+				float3 knock_force =
+					len > 0.01f ? (dir / len) * 6.0f : float3(6.0f, 0.0f, 0.0f);
+				hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
+			}
 		}
 		addNewEntity<Impact>(pos(), *weapon.proto().impact, ref(), target, damage_mod);
 	}
@@ -659,14 +703,22 @@ float Actor::accuracy(const Weapon &weapon) const {
 		accuracy *= 1.25f;
 	else if(m_stance == Stance::prone)
 		accuracy *= 1.5f;
-	if(m_arm_cripple_timer > 0.0f)
+
+	const auto *sp = SinglePlayerMode::activeInstance();
+	const SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+	if(m_arm_cripple_timer > 0.0f && !(rpg && rpg->crippled_arm))
 		accuracy *= 0.70f;
+	if(m_eye_cripple_timer > 0.0f)
+		accuracy *= 0.65f;
 
 	//TODO: increased accuracy, when player is not rotating for some time
-	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+	if(sp) {
 		accuracy *= sp->rpgAccuracyMultiplier(ref(), weapon);
-		if(sp->soldierRPGForEntity(ref()) != nullptr) {
-			int zone = queryAimZone(sp);
+		if(rpg != nullptr) {
+			bool is_burst = m_order && m_order->typeId() == OrderTypeId::attack &&
+							static_cast<const AttackOrder *>(m_order.get())->m_mode ==
+								AttackMode::burst;
+			int zone = is_burst ? 0 : queryAimZone(sp, this);
 			if(zone == 1)
 				accuracy *= 0.80f; // head
 			else if(zone == 2)

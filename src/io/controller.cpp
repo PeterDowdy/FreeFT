@@ -999,23 +999,6 @@ static const char *aimZoneDetail(int zone) {
 	}
 }
 
-static float aimZoneHitMod(int zone) {
-	switch(zone) {
-	case 1:
-		return -0.20f;
-	case 2:
-		return -0.35f;
-	case 3:
-		return -0.15f;
-	case 4:
-		return -0.15f;
-	case 5:
-		return -0.20f;
-	default:
-		return 0.0f;
-	}
-}
-
 static string toLowerCopy(const string &s) {
 	string out = s;
 	for(char &c : out)
@@ -1244,7 +1227,8 @@ Controller::~Controller() {
 double Controller::timeMultiplier() const {
 	const auto *sp = singlePlayerMode();
 	if(m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none ||
-	   m_video_player.isPlaying() || (sp && sp->isDebriefPending()))
+	   m_video_player.isPlaying() || (sp && sp->isDebriefPending()) ||
+	   (m_hud && m_hud->selectedLayer() == hud::layer_options))
 		return 0.0;
 	return m_time_multiplier;
 }
@@ -2287,8 +2271,14 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			idx = clamp(idx, 0, 5);
 			m_save_slot_cursor = idx;
 			if(idx == 0) {
-				quickSaveCampaign();
-				m_modal_status = "Saved to QuickSave.";
+				if(quickSaveCampaign()) {
+					m_modal_status = "Saved to QuickSave.";
+				} else {
+					const auto &cs = SinglePlayerMode::campaignState();
+					m_modal_status = (cs.tough_guy && !isBunkerMap()) ?
+										 "Tough Guy mode: saving only allowed in Bunkers!" :
+										 "Failed to save to QuickSave.";
+				}
 				return;
 			}
 			sp->syncSquadToCampaignState();
@@ -2299,7 +2289,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_modal_status = msg;
 				showHudNotification(std::move(msg));
 			} else {
-				m_modal_status = stdFormat("Failed to save to %s.", s_slot_labels[idx]);
+				const auto &cs = SinglePlayerMode::campaignState();
+				m_modal_status = (cs.tough_guy && !isBunkerMap()) ?
+									 "Tough Guy mode: saving only allowed in Bunkers!" :
+									 stdFormat("Failed to save to %s.", s_slot_labels[idx]);
 			}
 		};
 
@@ -2701,7 +2694,7 @@ void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 	}
 }
 
-void Controller::quickSaveCampaign() {
+bool Controller::quickSaveCampaign() {
 	if(auto *sp = singlePlayerMode()) {
 		sp->syncSquadToCampaignState();
 		sp->saveWorldDelta();
@@ -2709,10 +2702,14 @@ void Controller::quickSaveCampaign() {
 	if(SinglePlayerMode::saveCampaign(m_world->mapName())) {
 		printf("Campaign saved to data/campaign_save.xml\n");
 		showHudNotification("Campaign saved to data/campaign_save.xml");
-	} else {
-		printf("Error: failed to save campaign to data/campaign_save.xml\n");
-		showHudNotification("Failed to save campaign to data/campaign_save.xml");
+		return true;
 	}
+	const auto &cs = SinglePlayerMode::campaignState();
+	if(cs.tough_guy && !isBunkerMap())
+		return false;
+	printf("Error: failed to save campaign to data/campaign_save.xml\n");
+	showHudNotification("Failed to save campaign to data/campaign_save.xml");
+	return false;
 }
 
 void Controller::quickLoadCampaign() {
@@ -2857,6 +2854,8 @@ void Controller::updatePC() {
 	m_actor_ref = m_pc ? m_pc->entityRef() : EntityRef();
 	m_viewer.setSpectator(m_actor_ref);
 	m_hud->setPCController(m_pc_controller);
+	if(const auto *sp = singlePlayerMode())
+		m_aim_zone = sp->aimZone(m_world->refEntity<Actor>(m_actor_ref));
 }
 
 Actor *Controller::getActor() {
@@ -2970,13 +2969,23 @@ void Controller::onInput(const InputEvent &event) {
 	if(actor && actor->isDead())
 		actor = nullptr;
 
+	bool pc_unconscious = false;
+	if(const auto *sp = singlePlayerMode()) {
+		if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->unconscious)
+			pc_unconscious = true;
+	}
+
 	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
 		healActor(actor);
 
 	if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1))
 		m_console->setVisible(m_console->isVisible() ^ 1);
-	else if(event.keyDown(InputKey::esc))
-		m_hud->showLayer(hud::layer_options);
+	else if(event.keyDown(InputKey::esc)) {
+		if(m_hud->selectedLayer() != hud::layer_none && m_hud->selectedLayer() != hud::layer_options)
+			m_hud->showLayer(m_hud->selectedLayer());
+		else
+			m_hud->showLayer(hud::layer_options);
+	}
 	else if(event.keyDown(InputKey::pageup)) {
 		int max_scroll = max(0, (int)m_combat_log.size() - 4);
 		m_combat_log_scroll = clamp(m_combat_log_scroll + 1, 0, max_scroll);
@@ -3034,16 +3043,24 @@ void Controller::onInput(const InputEvent &event) {
 	else if(event.keyDown('s'))
 		m_hud->showLayer(hud::layer_stats);
 	else if(event.keyDown('q')) {
-		if(m_pc_controller)
+		if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(m_pc_controller)
 			m_pc_controller->setStance(Stance::stand);
 	} else if(event.keyDown('a')) {
-		if(m_pc_controller)
+		if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(m_pc_controller)
 			m_pc_controller->setStance(Stance::crouch);
 	} else if(event.keyDown('z')) {
-		if(m_pc_controller)
+		if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(m_pc_controller)
 			m_pc_controller->setStance(Stance::prone);
 	} else if(event.keyDown('r')) {
-		if(m_pc_controller) {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(m_pc_controller) {
 			if(auto *sp = singlePlayerMode()) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
 				if(sp->combatMode() != CM::real_time && !sp->spendAP(2)) {
@@ -3056,7 +3073,9 @@ void Controller::onInput(const InputEvent &event) {
 			m_pc_controller->reload();
 		}
 	} else if(event.keyDown('u') && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
 			int healed = 0;
 			string item_name;
 			if(sp->useStimpak(actor, &healed, &item_name)) {
@@ -3072,18 +3091,27 @@ void Controller::onInput(const InputEvent &event) {
 	} else if(event.keyDown('l') && singlePlayerMode()) {
 		openHubModal(HubModal::char_sheet);
 	} else if(event.keyDown('y') && singlePlayerMode()) {
-		m_aim_zone = (m_aim_zone + 1) % 6;
-		if(auto *sp = singlePlayerMode())
-			sp->setAimZone(static_cast<AimZone>(m_aim_zone));
-		showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
+			m_aim_zone = (sp->aimZone(actor) + 1) % 6;
+			sp->setAimZone(m_aim_zone, actor);
+			showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
+		}
 	} else if(event.keyDown('x') && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode())
+		if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(auto *sp = singlePlayerMode())
 			sp->toggleSneak();
 	} else if(event.keyDown('w') && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode())
+		if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(auto *sp = singlePlayerMode())
 			sp->toggleOverwatch();
 	} else if(event.keyDown('g') && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
 			const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
 			float3 target_pos = actor ? actor->pos() + float3(6.0f, 0.0f, 0.0f) : float3(0, 0, 0);
 			if(!isect.empty() && isect.distance() < (float)inf && isect.distance() > (float)-inf)
@@ -3091,7 +3119,9 @@ void Controller::onInput(const InputEvent &event) {
 			sp->throwGrenade(target_pos);
 		}
 	} else if(event.keyDown('e') && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
 			if(!sp->disarmOrInteract())
 				showHudNotification("No trap, switch, vehicle, container, or corpse nearby");
 		}
@@ -3109,7 +3139,9 @@ void Controller::onInput(const InputEvent &event) {
 			showHudNotification(label);
 		}
 	} else if(event.keyDown(InputKey::f3) && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode())
+		if(pc_unconscious)
+			showHudNotification("Active soldier is unconscious!");
+		else if(auto *sp = singlePlayerMode())
 			sp->useRadAway(actor);
 	} else if(event.keyDown(InputKey::f4) && singlePlayerMode()) {
 		openHubModal(HubModal::char_create);
@@ -3132,7 +3164,9 @@ void Controller::onInput(const InputEvent &event) {
 	} else if(event.keyUp(InputKey::lalt)) {
 		m_viewer.setHideOccluders(m_peek_occluders);
 	} else if(event.keyDown(InputKey::f5) && m_world->mode() == World::Mode::single_player) {
-		if(actor) {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(actor) {
 			auto &inv = const_cast<ActorInventory &>(actor->inventory());
 			if(inv.swapWeapons()) {
 				const Weapon &w = inv.weapon();
@@ -3197,7 +3231,9 @@ void Controller::onInput(const InputEvent &event) {
 			}
 		}
 	} else if(event.keyDown(InputKey::f8) && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+		} else if(auto *sp = singlePlayerMode()) {
 			if(!sp->useUtilityItem(getActor()))
 				showHudNotification("No utility item (book/mine/chem/stealth boy) in inventory");
 		}
@@ -3213,6 +3249,10 @@ void Controller::onInput(const InputEvent &event) {
 		m_drag_end = event.mousePos();
 
 	auto handleLeftClickWorld = [&]() {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+			return;
+		}
 		Entity *entity = m_world->refEntity(m_isect);
 
 		if(entity) {
@@ -3311,7 +3351,7 @@ void Controller::onInput(const InputEvent &event) {
 		if(m_full_isect.empty())
 			m_full_isect = m_viewer.trace(screen_ray, m_actor_ref);
 
-		if(!m_full_isect.empty() && actor) {
+		if(!m_full_isect.empty() && actor && !pc_unconscious) {
 			// TODO: send it only, when no other order is in progress (or has been sent and
 			// wasn't finished)
 			if(m_full_isect.distance() < (float)inf && m_full_isect.distance() > (float)-inf) {
@@ -3373,6 +3413,10 @@ void Controller::onInput(const InputEvent &event) {
 			handleLeftClickWorld();
 		}
 	} else if(event.mouseButtonDown(InputButton::right) && actor) {
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+			return;
+		}
 		Maybe<AttackMode> mode;
 		if(event.pressed(InputModifier::lshift)) {
 			const Weapon &weapon = actor->inventory().weapon();
@@ -3386,7 +3430,9 @@ void Controller::onInput(const InputEvent &event) {
 		if(!target_isect.empty()) {
 			if(auto *sp = singlePlayerMode()) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
-				int ap_cost = (m_aim_zone != 0 || (mode && *mode == AttackMode::burst)) ? 5 : 4;
+				int cur_aim = sp->aimZone(actor);
+				m_aim_zone = cur_aim;
+				int ap_cost = (cur_aim != 0 || (mode && *mode == AttackMode::burst)) ? 5 : 4;
 				if(sp->combatMode() != CM::real_time && !sp->spendAP(ap_cost)) {
 					showHudNotification(
 						sp->combatMode() == CM::turn_based ?
@@ -3455,6 +3501,9 @@ void Controller::update(double time_diff) {
 
 	if(actor && actor->isDead())
 		actor = nullptr;
+
+	if(const auto *sp = singlePlayerMode())
+		m_aim_zone = sp->aimZone(actor);
 
 	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
 		healActor(actor);
@@ -3721,8 +3770,6 @@ void Controller::update(double time_diff) {
 			if(!m_isect.empty() && has_ranged_weapon) {
 				FBox bbox = m_viewer.refBBox(m_isect);
 				hit_chance = actor->estimateHitChance(weapon, bbox);
-				if(m_aim_zone != 0)
-					hit_chance = clamp(hit_chance + aimZoneHitMod(m_aim_zone), 0.05f, 0.95f);
 			}
 		}
 
@@ -4385,8 +4432,11 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	if(m_show_cursor_hit_chance) {
 		auto &font = res::getFont("liberation_16");
 		float clamped = clamp(m_cursor_hit_chance, 0.0f, 1.0f);
-		string pct_text = m_aim_zone != 0 ?
-							  stdFormat("%.0f%% [%s]", clamped * 100.0f, aimZoneShort(m_aim_zone)) :
+		int cur_aim = m_aim_zone;
+		if(const auto *sp = singlePlayerMode())
+			cur_aim = sp->aimZone(m_world->refEntity<Actor>(m_actor_ref));
+		string pct_text = cur_aim != 0 ?
+							  stdFormat("%.0f%% [%s]", clamped * 100.0f, aimZoneShort(cur_aim)) :
 							  stdFormat("%.0f%%", clamped * 100.0f);
 		float2 text_size = float2(font.evalExtents(pct_text).size());
 		float2 vp_size = float2(canvas.viewport().size());
@@ -6154,8 +6204,9 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 						   mode == CM::ctb		 ? "CTB" :
 												   "TB";
 
+	int cur_aim = sp->aimZone(m_world->refEntity<Actor>(m_actor_ref));
 	string line = stdFormat("Mode: %s | AP: %d/%d | Aim: %s | Lv.%d (%d XP)", mode_str,
-							int(rpg->ap), int(rpg->max_ap), aimZoneName(m_aim_zone), rpg->level,
+							int(rpg->ap), int(rpg->max_ap), aimZoneName(cur_aim), rpg->level,
 							rpg->xp);
 	if(rpg->sneaking)
 		line += " | [SNEAK]";
@@ -6836,7 +6887,7 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 				has_save = true;
 				status_txt = it->second.empty() ? "Saved" : it->second;
 			} else {
-				string fallback_path = stdFormat("data/campaign_save_%s.xml", s_slot_ids[i]);
+				string fallback_path = stdFormat("data/saves/%s.xml", s_slot_ids[i]);
 				if(fs::exists(fallback_path, ec)) {
 					has_save = true;
 					status_txt = "Saved";

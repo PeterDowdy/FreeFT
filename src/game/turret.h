@@ -45,6 +45,8 @@ class Turret : public EntityImpl<Turret, TurretProto, EntityId::turret, Thinking
 	bool isDead() const override;
 
 	int hitPoints() const { return m_hit_points; }
+	int factionId() const override { return m_faction_id; }
+	void setFactionId(int faction_id) { m_faction_id = faction_id; }
 	DeathId deathType(DamageType, float damage, const float3 &force) const;
 
   private:
@@ -70,6 +72,7 @@ class Turret : public EntityImpl<Turret, TurretProto, EntityId::turret, Thinking
 	float m_target_angle;
 	TurretAction m_action;
 	int m_hit_points;
+	int m_faction_id = 1;
 };
 
 }

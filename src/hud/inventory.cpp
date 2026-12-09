@@ -90,6 +90,7 @@ void HudItemDesc::onDraw(Canvas2D &out) const {
 					  combined.find("trauma") != string::npos) {
 				fmt("Type: Medical [U]\nEffect: Restores HP\n");
 			} else if(combined.find("radaway") != string::npos ||
+					  combined.find("rad-away") != string::npos ||
 					  combined.find("rad_away") != string::npos) {
 				fmt("Type: Chem [F3]\nEffect: Purges radiation\n");
 			} else if(combined.find("radx") != string::npos ||

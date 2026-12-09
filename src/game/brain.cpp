@@ -16,8 +16,8 @@ Brain::Brain(World *world, EntityRef entity_ref) : m_world(world), m_entity_ref(
 }
 
 int Brain::factionId() const {
-	const Actor *actor = m_world->refEntity<Actor>(m_entity_ref);
-	return actor ? actor->factionId() : -1;
+	const ThinkingEntity *ent = m_world->refEntity<ThinkingEntity>(m_entity_ref);
+	return ent ? ent->factionId() : -1;
 }
 
 ThinkingEntity *Brain::entity() const { return m_world->refEntity<ThinkingEntity>(m_entity_ref); }
@@ -108,16 +108,23 @@ void ActorBrain::informBuddies(EntityRef enemy) {
 	if(!actor)
 		return;
 
-	vector<EntityRef> buddies;
-	findActors(factionId(), float3(50, 20, 50), buddies);
-	for(int n = 0; n < (int)buddies.size(); n++) {
-		Actor *buddy = m_world->refEntity<Actor>(buddies[n]);
-		if(buddy && buddy != actor) {
-			ActorBrain *ai = dynamic_cast<ActorBrain *>(buddy->AI());
-			if(ai && !ai->m_target) {
-				ai->m_target = enemy;
-				ai->m_last_time_visible = m_world->currentTime();
-			}
+	constexpr float hearing_radius = 60.0f;
+	FBox hear_box = actor->boundingBox().enlarge(float3(hearing_radius, 20.0f, hearing_radius));
+	vector<ObjectRef> close_ents;
+	m_world->findAll(close_ents, hear_box, {Flags::actor, m_entity_ref});
+
+	int my_faction = factionId();
+	for(int n = 0; n < (int)close_ents.size(); n++) {
+		Actor *buddy = m_world->refEntity<Actor>(close_ents[n]);
+		if(!buddy || buddy == actor || buddy->isDying() || buddy->factionId() != my_faction)
+			continue;
+		if(distance(actor->boundingBox(), buddy->boundingBox()) > hearing_radius &&
+		   !actor->canSee(buddy->ref()))
+			continue;
+		ActorBrain *ai = dynamic_cast<ActorBrain *>(buddy->AI());
+		if(ai && !ai->m_target) {
+			ai->m_target = enemy;
+			ai->m_last_time_visible = m_world->currentTime();
 		}
 	}
 }
@@ -126,6 +133,10 @@ void ActorBrain::think() {
 	ThinkingEntity *entity = this->entity();
 	Actor *actor = this->actor();
 	if(!entity)
+		return;
+
+	if(const SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+	   sp && sp->isTurnBasedPlayerTurn() && factionId() != 0)
 		return;
 
 	//TODO: basic visibility

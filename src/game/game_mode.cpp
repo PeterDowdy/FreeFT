@@ -52,7 +52,10 @@ void GameMode::attachAIs() {
 		if(turret) {
 			turret->attachAI<ActorBrain>(&m_world);
 			ActorBrain *brain = static_cast<ActorBrain *>(turret->AI());
-			brain->setEnemyFactions({1, 2});
+			if(turret->factionId() == 0)
+				brain->setEnemyFactions({1, 2});
+			else
+				brain->setEnemyFactions({0});
 		}
 	}
 }

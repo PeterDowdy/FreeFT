@@ -28,6 +28,8 @@
 
 #include "sys/gfx_device.h"
 
+#include <cstdint>
+#include <cstring>
 #include <deque>
 #include <fwk/sys/on_fail.h>
 #include <fwk/vulkan/vulkan_window.h>
@@ -166,6 +168,48 @@ class EditorWindow : public Window {
 		m_group_pad->setVisible(m_mode == editing_group);
 	}
 
+	uint64_t mapStateHash() const {
+		uint64_t h = 14695981039346656037ULL;
+		auto mix = [&](uint64_t v) {
+			h ^= v;
+			h *= 1099511628211ULL;
+		};
+		auto mixFloat = [&](float f) {
+			uint32_t bits = 0;
+			memcpy(&bits, &f, sizeof(bits));
+			mix(bits);
+		};
+		for(int i = 0; i < m_tile_map.size(); i++) {
+			const auto &obj = m_tile_map[i];
+			if(!obj.ptr)
+				continue;
+			mix((uint64_t)i);
+			mix((uint64_t)(uintptr_t)obj.ptr);
+			mix((uint64_t)(uint16_t)obj.occluder_id);
+			mixFloat(obj.bbox.x());
+			mixFloat(obj.bbox.y());
+			mixFloat(obj.bbox.z());
+			mixFloat(obj.bbox.ex());
+			mixFloat(obj.bbox.ey());
+			mixFloat(obj.bbox.ez());
+		}
+		mix(0xDEADBEEFCAFEBABEULL);
+		for(int i = 0; i < m_entity_map.size(); i++) {
+			const auto &obj = m_entity_map[i];
+			if(!obj.ptr)
+				continue;
+			mix((uint64_t)i);
+			mix((uint64_t)(uintptr_t)obj.ptr);
+			mixFloat(obj.bbox.x());
+			mixFloat(obj.bbox.y());
+			mixFloat(obj.bbox.z());
+			mixFloat(obj.bbox.ex());
+			mixFloat(obj.bbox.ey());
+			mixFloat(obj.bbox.ez());
+		}
+		return h;
+	}
+
 	XmlDocument captureSnapshot() const {
 		XmlDocument doc;
 		m_tile_map.saveToXML(doc);
@@ -174,6 +218,8 @@ class EditorWindow : public Window {
 	}
 
 	void restoreSnapshot(const XmlDocument &doc) {
+		m_pending_snapshot = none;
+		m_pending_button = -1;
 		auto prev_tiles_mode =
 			m_tiles_editor ? m_tiles_editor->mode() : TilesEditor::mode_selecting_normal;
 		auto prev_entities_mode =
@@ -193,8 +239,8 @@ class EditorWindow : public Window {
 			m_entities_editor->setMode(prev_entities_mode);
 	}
 
-	void pushUndoSnapshot() {
-		m_undo_stack.push_back(captureSnapshot());
+	void pushUndoSnapshot(XmlDocument snap) {
+		m_undo_stack.push_back(std::move(snap));
 		if(m_undo_stack.size() > max_undo_snapshots)
 			m_undo_stack.pop_front();
 		m_redo_stack.clear();
@@ -238,20 +284,58 @@ class EditorWindow : public Window {
 			}
 
 			bool over_canvas = state.mousePos().x >= m_left_width;
-			bool will_edit = false;
+			bool in_selecting_mode =
+				(m_mode == editing_tiles && m_tiles_editor && m_tiles_editor->isSelecting()) ||
+				(m_mode == editing_entities && m_entities_editor &&
+				 m_entities_editor->mode() == EntitiesEditor::Mode::selecting);
+			bool in_placing_mode =
+				(m_mode == editing_tiles && m_tiles_editor && !m_tiles_editor->isSelecting()) ||
+				(m_mode == editing_entities && m_entities_editor &&
+				 m_entities_editor->mode() == EntitiesEditor::Mode::placing);
+
+			bool immediate_edit = false;
 			if(state.isKeyDown(InputKey::del)) {
-				will_edit = true;
-			} else if(over_canvas && !ctrl && state.isMouseButtonDown(InputButton::left)) {
-				if(m_mode == editing_tiles && m_tiles_editor)
-					will_edit = !m_tiles_editor->isSelecting();
-				else if(m_mode == editing_entities && m_entities_editor)
-					will_edit = (m_entities_editor->mode() == EntitiesEditor::Mode::placing);
-			} else if(over_canvas && !state.isMouseButtonPressed(InputButton::left) &&
-					  state.isMouseButtonDown(InputButton::right)) {
-				will_edit = true;
+				immediate_edit = true;
+			} else if(over_canvas && !ctrl && state.isMouseButtonDown(InputButton::left) &&
+					  m_mode == editing_tiles && m_tiles_editor &&
+					  m_tiles_editor->isChangingOccluders()) {
+				immediate_edit = true;
 			}
-			if(will_edit)
-				pushUndoSnapshot();
+
+			Maybe<XmlDocument> immediate_snap;
+			uint64_t immediate_hash = 0;
+			if(immediate_edit) {
+				immediate_hash = mapStateHash();
+				immediate_snap = captureSnapshot();
+			} else if(over_canvas && !ctrl && state.isMouseButtonDown(InputButton::left) &&
+					  in_placing_mode) {
+				m_pending_hash = mapStateHash();
+				m_pending_snapshot = captureSnapshot();
+				m_pending_button = 0;
+			} else if(over_canvas && !state.isMouseButtonPressed(InputButton::left) &&
+					  state.isMouseButtonDown(InputButton::right) && in_selecting_mode) {
+				m_pending_hash = mapStateHash();
+				m_pending_snapshot = captureSnapshot();
+				m_pending_button = 1;
+			}
+
+			Window::process(state);
+
+			if(immediate_snap && mapStateHash() != immediate_hash)
+				pushUndoSnapshot(std::move(*immediate_snap));
+
+			if(m_pending_snapshot) {
+				bool released =
+					(m_pending_button == 0 && !state.isMouseButtonPressed(InputButton::left)) ||
+					(m_pending_button == 1 && !state.isMouseButtonPressed(InputButton::right));
+				if(released) {
+					if(mapStateHash() != m_pending_hash)
+						pushUndoSnapshot(std::move(*m_pending_snapshot));
+					m_pending_snapshot = none;
+					m_pending_button = -1;
+				}
+			}
+			return;
 		}
 		Window::process(state);
 	}
@@ -313,6 +397,8 @@ class EditorWindow : public Window {
 				result.error().print();
 			m_undo_stack.clear();
 			m_redo_stack.clear();
+			m_pending_snapshot = none;
+			m_pending_button = -1;
 			recreateEditors();
 		}
 		printf("(%.2f sec)\n", getTime() - time);
@@ -393,6 +479,9 @@ class EditorWindow : public Window {
 	static constexpr size_t max_undo_snapshots = 10;
 	std::deque<XmlDocument> m_undo_stack;
 	std::deque<XmlDocument> m_redo_stack;
+	Maybe<XmlDocument> m_pending_snapshot;
+	uint64_t m_pending_hash = 0;
+	int m_pending_button = -1;
 };
 
 void preloadTiles() {

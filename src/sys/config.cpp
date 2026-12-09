@@ -7,14 +7,20 @@
 #include <filesystem>
 #include <fwk/io/file_system.h>
 
-Config::Config(CXmlNode node) { load(node); }
+Config::Config(CXmlNode node) {
+	if(node && !node.name().empty())
+		m_section_name = string(node.name());
+	load(node);
+}
 
 Config::Config(const char *config_name) {
 	// TODO: load XML files through ResManager?
 	auto file_name = "data/config.xml";
 	if(auto doc = XmlDocument::load(file_name)) {
 		auto node = doc->child(config_name);
-		if(!node)
+		if(node)
+			m_section_name = config_name;
+		else
 			node = doc->child("default");
 		if(node)
 			load(node);
@@ -68,25 +74,31 @@ void Config::save(ZStr file_name) const {
 	};
 
 	XmlDocument doc;
+	auto updateSectionNode = [&](CXmlNode child) {
+		XmlNode node = doc.addChild(doc.own(child.name()));
+		for(const auto &attr : child.allAttribs()) {
+			Str k = attr.first;
+			if(k == "res" || k == "window_pos" || k == "fullscreen" || k == "profiler" ||
+			   k == "sfx_volume" || k == "music_volume" || k == "difficulty" ||
+			   k == "tough_guy")
+				continue;
+			node.addAttrib(doc.own(k), doc.own(attr.second));
+		}
+		writeDefaultAttrs(node);
+		for(CXmlNode sub = child.child(); sub; sub = sub.sibling()) {
+			XmlNode new_sub = node.addChild(doc.own(sub.name()));
+			copyXmlSubtree(sub, new_sub, doc);
+		}
+	};
+
 	bool wrote_default = false;
 	if(auto existing = XmlDocument::load(file_name)) {
 		for(CXmlNode child = existing->child(); child; child = child.sibling()) {
 			if(child.name() == "default") {
-				XmlNode node = doc.addChild("default");
-				for(const auto &attr : child.allAttribs()) {
-					Str k = attr.first;
-					if(k == "res" || k == "window_pos" || k == "fullscreen" || k == "profiler" ||
-					   k == "sfx_volume" || k == "music_volume" || k == "difficulty" ||
-					   k == "tough_guy")
-						continue;
-					node.addAttrib(doc.own(k), doc.own(attr.second));
-				}
-				writeDefaultAttrs(node);
-				for(CXmlNode sub = child.child(); sub; sub = sub.sibling()) {
-					XmlNode new_sub = node.addChild(doc.own(sub.name()));
-					copyXmlSubtree(sub, new_sub, doc);
-				}
+				updateSectionNode(child);
 				wrote_default = true;
+			} else if(child.name() == m_section_name || child.name() == "game") {
+				updateSectionNode(child);
 			} else {
 				XmlNode node = doc.addChild(doc.own(child.name()));
 				copyXmlSubtree(child, node, doc);
