@@ -18,6 +18,8 @@ enum class AimZone { torso, head, eyes, arms, legs };
 struct PendingGrenade {
 	float3 start_pos, target_pos, cur_pos;
 	float elapsed = 0.0f, duration = 0.65f;
+	float damage_mult = 1.0f;
+	EntityRef source_ref;
 };
 
 struct PlacedMine {
@@ -52,6 +54,8 @@ struct SoldierRPG {
 	double buffout_timer = 0.0;
 	double mentats_timer = 0.0;
 	double stealth_boy_timer = 0.0;
+	double first_aid_cooldown = 0.0;
+	double doctor_cooldown = 0.0;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int stealth_boy_sneak_bonus = 0;
@@ -132,6 +136,10 @@ class SinglePlayerMode : public GameMode {
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit) const;
 	float rpgDefenseMultiplier(EntityRef ref) const;
+	float rpgSneakDetectionFactor(EntityRef ref) const;
+	int barterBuyPrice(int base_price) const;
+	int barterSellPrice(int base_price) const;
+	int activeBarterSkill() const;
 	void awardXP(int amount, const char *reason = nullptr);
 	bool spendSkillPoint(const string &name, int skill_index);
 	bool spendAP(float cost);
@@ -151,6 +159,7 @@ class SinglePlayerMode : public GameMode {
 						 int tag0, int tag1, int tag2);
 	bool disarmNearbyTrap();
 	bool toggleNearbySwitch();
+	bool disarmOrInteract();
 	bool sabotageNearbyObjective();
 	bool boardNearbyVehicle();
 	const VehicleState &vehicleState() const { return m_vehicle; }

@@ -4,6 +4,7 @@
 #include "game/brain.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/single_player_mode.h"
 #include "game/turret.h"
 #include "game/weapon.h"
 #include "navi_map.h"
@@ -135,11 +136,17 @@ void ActorBrain::think() {
 			vector<EntityRef> enemies;
 			findActors(-1, float3(100, 30, 100), enemies);
 
+			const SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 			EntityRef best;
 			float best_dist = inf;
 
 			for(int n = 0; n < (int)enemies.size(); n++) {
 				float dist = distance(entity->boundingBox(), m_world->refBBox(enemies[n]));
+				if(sp) {
+					float sneak_factor = sp->rpgSneakDetectionFactor(enemies[n]);
+					if(sneak_factor < 1.0f && dist > 36.0f * sneak_factor)
+						continue;
+				}
 				if(dist < best_dist) {
 					best_dist = dist;
 					best = enemies[n];

@@ -1104,7 +1104,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				if(idx < 0 || idx >= s_merchant_item_count)
 					return;
 				const auto &item_def = s_merchant_items[idx];
-				if(state.scrip < item_def.cost) {
+				int buy_price = sp->barterBuyPrice(item_def.cost);
+				if(state.scrip < buy_price) {
 					m_modal_status = "Insufficient scrip.";
 					return;
 				}
@@ -1117,13 +1118,14 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					m_modal_status = "Inventory full.";
 					return;
 				}
-				state.scrip -= item_def.cost;
-				m_modal_status = stdFormat("Purchased %s!", item_def.display_name);
+				state.scrip -= buy_price;
+				m_modal_status =
+					stdFormat("Purchased %s for %d scrip!", item_def.display_name, buy_price);
 			} else {
 				if(idx < 0 || idx >= inv.size() || idx >= s_merchant_item_count)
 					return;
 				const auto &entry = inv[idx];
-				int price = itemSellPrice(entry.item.type());
+				int price = sp->barterSellPrice(itemSellPrice(entry.item.type()));
 				string item_name = entry.item.name().empty() ? entry.item.id() : entry.item.name();
 				int remove_count = entry.item.type() == ItemType::ammo ? entry.count : 1;
 				inv.remove(idx, remove_count);
@@ -1179,7 +1181,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(idx < 0 || idx >= 3)
 				return;
 			const auto &v = s_vehicles[idx];
-			int cost = (idx == 2 && state.owns_apc) ? 0 : v.cost;
+			int cost = (idx == 2 && state.owns_apc) ? 0 : (v.cost > 0 ? sp->barterBuyPrice(v.cost) : 0);
 			if(state.scrip < cost) {
 				m_modal_status = "Insufficient scrip for Armored Personnel Carrier.";
 				return;
@@ -4102,6 +4104,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 }
 
 void Controller::drawMerchantModal(Canvas2D &canvas) const {
+	const auto *sp = singlePlayerMode();
 	const auto &state = SinglePlayerMode::campaignState();
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
@@ -4113,7 +4116,9 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
 	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
 
-	string title = stdFormat("Quartermaster Octavius - Requisition | Scrip: %d", state.scrip);
+	int barter_skill = sp ? sp->activeBarterSkill() : 0;
+	string title = stdFormat("Quartermaster Octavius - Requisition | Scrip: %d | Barter: %d%%",
+							 state.scrip, barter_skill);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
@@ -4154,10 +4159,11 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	if(!m_merchant_sell_mode) {
 		for(int i = 0; i < s_merchant_item_count; i++) {
 			const auto &item_def = s_merchant_items[i];
+			int buy_price = sp ? sp->barterBuyPrice(item_def.cost) : item_def.cost;
 			FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
 					  float2(panel.ex() - 20.0f, row_y + i * (row_h + 4.0f) + row_h));
 			bool hovered = pointInRect(mpos, row);
-			bool can_afford = state.scrip >= item_def.cost;
+			bool can_afford = state.scrip >= buy_price;
 
 			canvas.setMaterial({});
 			canvas.addFilledRect(row, hovered ? FColor(0.12f, 0.16f, 0.12f, 0.92f) :
@@ -4166,7 +4172,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 										  FColor(0.35f, 0.42f, 0.38f, 0.75f));
 
 			string left = stdFormat("[%s] %s", keyLabel(i).c_str(), item_def.display_name);
-			string right = stdFormat("%d Scrip", item_def.cost);
+			string right = stdFormat("%d Scrip", buy_price);
 			float2 right_sz = float2(font.evalExtents(right).size());
 			font.draw(canvas, float2(row.x() + 12.0f, row.y() + 7.0f),
 					  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
@@ -4202,7 +4208,9 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 					entry.count > 1 ?
 						stdFormat("[%s] %s (x%d)", keyLabel(i).c_str(), iname.c_str(), entry.count) :
 						stdFormat("[%s] %s", keyLabel(i).c_str(), iname.c_str());
-				string right = stdFormat("+%d Scrip", itemSellPrice(entry.item.type()));
+				int sell_price = sp ? sp->barterSellPrice(itemSellPrice(entry.item.type())) :
+									  itemSellPrice(entry.item.type());
+				string right = stdFormat("+%d Scrip", sell_price);
 				float2 right_sz = float2(font.evalExtents(right).size());
 				font.draw(canvas, float2(row.x() + 12.0f, row.y() + 7.0f),
 						  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
@@ -4223,6 +4231,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 }
 
 void Controller::drawMechanicModal(Canvas2D &canvas) const {
+	const auto *sp = singlePlayerMode();
 	const auto &state = SinglePlayerMode::campaignState();
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
@@ -4264,9 +4273,15 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 							equipped ? FColor(0.35f, 0.90f, 0.45f, 0.90f) :
 									   FColor(0.35f, 0.42f, 0.38f, 0.75f));
 
-		string label = (i == 2 && state.owns_apc) ?
-						   "[3] Armored Personnel Carrier (Owned)" :
-						   stdFormat("[%d] %s", i + 1, v.label);
+		string label;
+		if(i == 2 && state.owns_apc) {
+			label = "[3] Armored Personnel Carrier (Owned)";
+		} else if(i == 2 && v.cost > 0) {
+			int apc_cost = sp ? sp->barterBuyPrice(v.cost) : v.cost;
+			label = stdFormat("[3] %s (%d Scrip)", v.vehicle_name, apc_cost);
+		} else {
+			label = stdFormat("[%d] %s", i + 1, v.label);
+		}
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 14.0f),
 				  {(IColor)FColor(0.94f, 0.96f, 0.92f, 1.0f), ColorId::black}, label);
 

@@ -916,15 +916,13 @@ const SoldierRPG *SinglePlayerMode::soldierRPGForEntity(EntityRef ref) const {
 }
 
 static int weaponSkillForProto(const SoldierRPG &rpg, const Weapon &weapon) {
-	// 0:Small Guns, 1:Big Guns, 2:Energy Weapons, 3:Unarmed, 4:Melee Weapons, 5:Throwing
+	// 0:Small Guns, 1:Big Guns, 2:Energy Weapons, 3:Melee, 4:Throwing
 	if(weapon.isDummy())
 		return rpg.skills[3];
 	const auto &wp = weapon.proto();
-	if(wp.class_id == WeaponClass::unarmed)
+	if(wp.class_id == WeaponClass::unarmed || wp.class_id == WeaponClass::club ||
+	   wp.class_id == WeaponClass::knife || wp.class_id == WeaponClass::spear)
 		return rpg.skills[3];
-	if(wp.class_id == WeaponClass::club || wp.class_id == WeaponClass::knife ||
-	   wp.class_id == WeaponClass::spear)
-		return max(rpg.skills[4], rpg.skills[3]);
 	if(wp.class_id == WeaponClass::heavy || wp.class_id == WeaponClass::minigun ||
 	   wp.class_id == WeaponClass::rocket)
 		return rpg.skills[1];
@@ -991,6 +989,45 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref) const {
 	if(hasPerkName(*rpg, "Toughness"))
 		mult *= 0.85f;
 	return clamp(mult, 0.45f, 1.0f);
+}
+
+float SinglePlayerMode::rpgSneakDetectionFactor(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg || !rpg->sneaking)
+		return 1.0f;
+	return clamp(1.0f - float(rpg->skills[7]) * 0.0045f, 0.20f, 0.85f);
+}
+
+int SinglePlayerMode::activeBarterSkill() const {
+	int best = -1;
+	const auto &soldiers = campaignState().soldiers;
+	for(int i = 0; i < pcCount(); i++) {
+		const PlayableCharacter *p = pcAt(i);
+		if(!p)
+			continue;
+		auto it = soldiers.find(p->character().name());
+		if(it != soldiers.end())
+			best = max(best, it->second.skills[13]);
+	}
+	if(best < 0) {
+		if(const SoldierRPG *rpg = activeSoldierRPG())
+			best = rpg->skills[13];
+		else
+			best = 25;
+	}
+	return best;
+}
+
+int SinglePlayerMode::barterBuyPrice(int base_price) const {
+	int barter = activeBarterSkill();
+	float mult = clamp(1.0f - float(barter) * 0.0025f, 0.50f, 1.0f);
+	return max(1, int(std::round(float(base_price) * mult)));
+}
+
+int SinglePlayerMode::barterSellPrice(int base_price) const {
+	int barter = activeBarterSkill();
+	float mult = clamp(1.0f + float(barter) * 0.004f, 1.0f, 1.80f);
+	return max(1, int(std::round(float(base_price) * mult)));
 }
 
 void SinglePlayerMode::pushToast(string msg) {
@@ -1457,12 +1494,23 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	if(!spendAP(4.0f))
 		return false;
 
+	const SoldierRPG *rpg = activeSoldierRPG();
+	int throwing_skill = rpg ? rpg->skills[4] : 35;
+	float max_range = 24.0f + float(throwing_skill) * 0.15f;
+	float3 start_pos = actor->pos();
+	float3 delta = target_pos - start_pos;
+	float dist = length(delta);
+	float3 clamped_target =
+		(dist > max_range && dist > 0.001f) ? (start_pos + (delta / dist) * max_range) : target_pos;
+
 	PendingGrenade grenade;
-	grenade.start_pos = actor->pos();
-	grenade.target_pos = target_pos;
+	grenade.start_pos = start_pos;
+	grenade.target_pos = clamped_target;
 	grenade.cur_pos = grenade.start_pos;
 	grenade.elapsed = 0.0f;
 	grenade.duration = 0.65f;
+	grenade.damage_mult = 1.0f + float(max(0, throwing_skill - 30)) * 0.006f;
+	grenade.source_ref = actor->ref();
 	m_grenades.push_back(grenade);
 
 	pushToast("Frag grenade thrown!");
@@ -1627,10 +1675,8 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 		}
 	}
 
-	if(!best_trap) {
-		pushToast("No armed trap nearby");
+	if(!best_trap)
 		return false;
-	}
 
 	int traps_skill = rpg->skills[9] + rpg->per * 2;
 	if(traps_skill >= 25) {
@@ -1651,77 +1697,173 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 	if(!m_pc)
 		return false;
 	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	SoldierRPG *rpg = activeSoldierRPG();
 	if(!actor || actor->isDead())
 		return false;
 
+	FBox actor_box = actor->boundingBox();
+
+	// Science (skills[10]): hack switch_zone terminal or directly disable nearby force_barrier
 	Trigger *best_switch = nullptr;
 	float best_dist = 24.0f;
-	FBox actor_box = actor->boundingBox();
+	Trigger *nearby_barrier = nullptr;
+	float best_nearby_barrier_dist = 24.0f;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Trigger *trigger = m_world.refEntity<Trigger>(n);
-		if(!trigger || trigger->classId() != TriggerClassId::switch_zone)
+		if(!trigger)
 			continue;
 		float d = distance(actor_box, trigger->boundingBox());
-		if(d <= best_dist) {
+		if(trigger->classId() == TriggerClassId::switch_zone && d <= best_dist) {
 			best_dist = d;
 			best_switch = trigger;
+		} else if(trigger->classId() == TriggerClassId::force_barrier && trigger->isActive() &&
+				  d <= best_nearby_barrier_dist) {
+			best_nearby_barrier_dist = d;
+			nearby_barrier = trigger;
 		}
 	}
 
-	if(!best_switch) {
-		if(sabotageNearbyObjective())
+	if(best_switch) {
+		int science = rpg ? rpg->skills[10] : 30;
+		bool hacked = science >= 25 || (m_world.random() * 100.0f < float(science));
+		if(!hacked) {
+			pushToast("Failed to hack terminal (Science " + std::to_string(science) + "%)");
 			return true;
-		pushToast("No switch or terminal nearby");
-		return false;
+		}
+
+		float3 sw_pos = best_switch->boundingBox().center();
+		Trigger *best_barrier = nullptr;
+		float best_barrier_dist = 1e9f;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Trigger *trigger = m_world.refEntity<Trigger>(n);
+			if(!trigger || trigger->classId() != TriggerClassId::force_barrier)
+				continue;
+			float d = distance(sw_pos, trigger->boundingBox().center());
+			if(!best_switch->tag().empty() && trigger->tag() == best_switch->tag())
+				d *= 0.1f;
+			if(d < best_barrier_dist) {
+				best_barrier_dist = d;
+				best_barrier = trigger;
+			}
+		}
+
+		Door *best_door = nullptr;
+		float best_door_dist = 1e9f;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Door *door = m_world.refEntity<Door>(n);
+			if(!door)
+				continue;
+			float d = distance(sw_pos, door->boundingBox().center());
+			if(d < best_door_dist) {
+				best_door_dist = d;
+				best_door = door;
+			}
+		}
+
+		bool barrier_tag_match = best_barrier && !best_switch->tag().empty() &&
+								 best_barrier->tag() == best_switch->tag();
+		if(best_barrier && (barrier_tag_match || !best_door || best_barrier_dist <= best_door_dist)) {
+			best_barrier->setActive(!best_barrier->isActive());
+		} else if(best_door) {
+			best_door->interact(actor);
+		}
+
+		if(best_switch->isActive()) {
+			best_switch->setActive(false);
+			awardXP(30, "Science hack");
+		}
+		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
+		return true;
 	}
 
-	float3 sw_pos = best_switch->boundingBox().center();
-	Trigger *best_barrier = nullptr;
-	float best_barrier_dist = 1e9f;
+	if(nearby_barrier) {
+		int science = rpg ? rpg->skills[10] : 30;
+		bool hacked = science >= 25 || (m_world.random() * 100.0f < float(science));
+		if(!hacked) {
+			pushToast("Failed to disable barrier (Science " + std::to_string(science) + "%)");
+			return true;
+		}
+		nearby_barrier->setActive(false);
+		awardXP(30, "Science hack");
+		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
+		return true;
+	}
+
+	if(sabotageNearbyObjective())
+		return true;
+
+	// Repair (skills[11]): repair damaged active vehicle when nearby
+	if(m_vehicle.active && m_vehicle.hp < m_vehicle.max_hp &&
+	   distance(actor->pos(), m_vehicle.pos) <= 28.0f) {
+		int repair = rpg ? rpg->skills[11] : 30;
+		int gain = min(m_vehicle.max_hp - m_vehicle.hp, 20 + repair / 2);
+		m_vehicle.hp = min(m_vehicle.max_hp, m_vehicle.hp + gain);
+		awardXP(25, "Vehicle repaired");
+		pushToast("Repaired vehicle (+" + std::to_string(gain) + " HP, Repair " +
+				  std::to_string(repair) + "%)!");
+		return true;
+	}
+
+	// Lockpick (skills[8]): unlock closed Door or Container within reach
+	Door *best_closed_door = nullptr;
+	float best_door_dist = 24.0f;
+	Container *best_closed_container = nullptr;
+	float best_container_dist = 24.0f;
 	for(int n = 0; n < m_world.entityCount(); n++) {
-		Trigger *trigger = m_world.refEntity<Trigger>(n);
-		if(!trigger || trigger->classId() != TriggerClassId::force_barrier)
-			continue;
-		float d = distance(sw_pos, trigger->boundingBox().center());
-		if(!best_switch->tag().empty() && trigger->tag() == best_switch->tag())
-			d *= 0.1f;
-		if(d < best_barrier_dist) {
-			best_barrier_dist = d;
-			best_barrier = trigger;
+		if(Door *door = m_world.refEntity<Door>(n)) {
+			if(!door->isOpened()) {
+				float d = distance(actor_box, door->boundingBox());
+				if(d <= best_door_dist) {
+					best_door_dist = d;
+					best_closed_door = door;
+				}
+			}
+		} else if(Container *cont = m_world.refEntity<Container>(n)) {
+			if(!cont->isOpened() && !cont->isAlwaysOpened()) {
+				float d = distance(actor_box, cont->boundingBox());
+				if(d <= best_container_dist) {
+					best_container_dist = d;
+					best_closed_container = cont;
+				}
+			}
 		}
 	}
 
-	Door *best_door = nullptr;
-	float best_door_dist = 1e9f;
-	for(int n = 0; n < m_world.entityCount(); n++) {
-		Door *door = m_world.refEntity<Door>(n);
-		if(!door)
-			continue;
-		float d = distance(sw_pos, door->boundingBox().center());
-		if(d < best_door_dist) {
-			best_door_dist = d;
-			best_door = door;
+	if(best_closed_door && (!best_closed_container || best_door_dist <= best_container_dist)) {
+		int lockpick = rpg ? rpg->skills[8] : 30;
+		bool success = lockpick >= 25 || (m_world.random() * 100.0f < float(lockpick));
+		if(success) {
+			best_closed_door->interact(actor);
+			awardXP(20, "Lockpicked door");
+			pushToast("Lockpicked door (Lockpick " + std::to_string(lockpick) + "%)!");
+		} else {
+			pushToast("Failed to lockpick door (Lockpick " + std::to_string(lockpick) + "%)");
 		}
+		return true;
 	}
 
-	bool barrier_tag_match =
-		best_barrier && !best_switch->tag().empty() && best_barrier->tag() == best_switch->tag();
-	if(best_barrier && (barrier_tag_match || !best_door || best_barrier_dist <= best_door_dist)) {
-		bool next_active = !best_barrier->isActive();
-		best_barrier->setActive(next_active);
-		pushToast(next_active ? "Force barrier activated" : "Force barrier deactivated!");
-	} else if(best_door) {
-		best_door->interact(actor);
-		pushToast("Switch toggled nearby door!");
-	} else {
-		pushToast("Switch toggled!");
+	if(best_closed_container) {
+		int lockpick = rpg ? rpg->skills[8] : 30;
+		bool success = lockpick >= 25 || (m_world.random() * 100.0f < float(lockpick));
+		if(success) {
+			best_closed_container->open();
+			awardXP(20, "Unlocked container");
+			pushToast("Unlocked container (Lockpick " + std::to_string(lockpick) + "%)!");
+		} else {
+			pushToast("Failed to unlock container (Lockpick " + std::to_string(lockpick) + "%)");
+		}
+		return true;
 	}
 
-	if(best_switch->isActive()) {
-		best_switch->setActive(false);
-		awardXP(40, "Switch activated");
-	}
-	return true;
+	return false;
+}
+
+bool SinglePlayerMode::disarmOrInteract() {
+	if(disarmNearbyTrap())
+		return true;
+	if(toggleNearbySwitch())
+		return true;
+	return boardNearbyVehicle();
 }
 
 bool SinglePlayerMode::sabotageNearbyObjective() {
@@ -2029,7 +2171,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 	int max_hp = int(actor->proto().actor->hit_points) + (rpg.level - 1) * 10;
 	int missing = max(0, max_hp - actor->hitPoints());
 
-	// Trauma Kit (+60 HP, cures crippled limbs)
+	// Trauma Kit (+60 HP scaled by Doctor skill, cures crippled limbs)
 	if(missing > 0 || rpg.crippled_leg || rpg.crippled_arm) {
 		ProtoIndex proto = findProto("trauma_kit", ProtoId::other);
 		if(proto.isValid()) {
@@ -2038,7 +2180,8 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 				inv.remove(entry_id, 1);
 				rpg.crippled_leg = false;
 				rpg.crippled_arm = false;
-				int heal = min(60, missing);
+				int scaled_heal = int(std::round(60.0f * (1.0f + float(rpg.skills[6]) * 0.006f)));
+				int heal = min(scaled_heal, missing);
 				if(heal > 0)
 					adjustActorHP(actor, heal);
 				pushToast("Used Trauma Kit (cured limbs, +" + std::to_string(heal) + " HP)!");
@@ -2396,6 +2539,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 
 	if(rpg && (rpg->crippled_leg || rpg->crippled_arm)) {
+		float doc_scale = 1.0f + float(rpg->skills[6]) * 0.006f;
 		ProtoIndex doc_pidx = findProto("doctors_bag", ProtoId::other);
 		if(doc_pidx.isValid()) {
 			int entry_id = inv.find(Item(doc_pidx));
@@ -2403,7 +2547,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 				inv.remove(entry_id, 1);
 				rpg->crippled_leg = false;
 				rpg->crippled_arm = false;
-				int heal_amount = min(missing, 35);
+				int heal_amount = min(missing, int(std::round(35.0f * doc_scale)));
 				if(heal_amount > 0)
 					adjustActorHP(actor, heal_amount);
 				if(out_healed)
@@ -2413,6 +2557,54 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 				pushToast("Used Doctor's Bag (cured limbs, +" + std::to_string(heal_amount) + " HP)");
 				return true;
 			}
+		}
+
+		ProtoIndex trauma_pidx = findProto("trauma_kit", ProtoId::other);
+		if(trauma_pidx.isValid()) {
+			int entry_id = inv.find(Item(trauma_pidx));
+			if(entry_id != -1) {
+				inv.remove(entry_id, 1);
+				rpg->crippled_leg = false;
+				rpg->crippled_arm = false;
+				int heal_amount = min(missing, int(std::round(60.0f * doc_scale)));
+				if(heal_amount > 0)
+					adjustActorHP(actor, heal_amount);
+				if(out_healed)
+					*out_healed = heal_amount;
+				if(out_item_name)
+					*out_item_name = "Trauma Kit";
+				pushToast("Used Trauma Kit (cured limbs, +" + std::to_string(heal_amount) + " HP)");
+				return true;
+			}
+		}
+
+		// Doctor field skill check (15s cooldown)
+		if(rpg->doctor_cooldown <= 0.0) {
+			rpg->doctor_cooldown = 15.0;
+			bool success =
+				rpg->skills[6] >= 45 || (m_world.random() * 100.0f < float(rpg->skills[6]));
+			if(success) {
+				rpg->crippled_leg = false;
+				rpg->crippled_arm = false;
+				int heal_amount = min(missing, 8 + rpg->skills[6] / 8);
+				if(heal_amount > 0)
+					adjustActorHP(actor, heal_amount);
+				awardXP(25, "Doctor field treatment");
+				if(out_healed)
+					*out_healed = heal_amount;
+				if(out_item_name)
+					*out_item_name = "Doctor";
+				pushToast("Doctor cured crippled limbs (+" + std::to_string(heal_amount) +
+						  " HP, +25 XP)!");
+				return true;
+			}
+			pushToast("Doctor skill check failed (Doctor " + std::to_string(rpg->skills[6]) + "%)");
+			return false;
+		}
+		if(missing <= 0) {
+			pushToast("Doctor on cooldown (" + std::to_string(int(std::ceil(rpg->doctor_cooldown))) +
+					  "s)");
+			return false;
 		}
 	}
 
@@ -2430,6 +2622,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 		{"first_aid_kit", "First Aid Kit", 30},
 	};
 
+	float fa_scale = 1.0f + float(rpg ? rpg->skills[5] : 0) * 0.005f;
 	for(const auto &med : s_med_items) {
 		ProtoIndex pidx = findProto(med.proto_id, ProtoId::other);
 		if(!pidx.isValid())
@@ -2439,7 +2632,8 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			continue;
 
 		inv.remove(entry_id, 1);
-		int heal_amount = min(missing, med.heal_hp);
+		int scaled_hp = int(std::round(float(med.heal_hp) * fa_scale));
+		int heal_amount = min(missing, scaled_hp);
 		adjustActorHP(actor, heal_amount);
 
 		if(out_healed)
@@ -2447,6 +2641,24 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 		if(out_item_name)
 			*out_item_name = med.display_name;
 		return true;
+	}
+
+	// First Aid field heal (15s cooldown) when out of Stimpaks
+	if(rpg) {
+		if(rpg->first_aid_cooldown <= 0.0) {
+			rpg->first_aid_cooldown = 15.0;
+			int heal_amount = min(missing, 10 + rpg->skills[5] / 5);
+			adjustActorHP(actor, heal_amount);
+			awardXP(15, "First Aid");
+			if(out_healed)
+				*out_healed = heal_amount;
+			if(out_item_name)
+				*out_item_name = "First Aid";
+			pushToast("First Aid field heal (+" + std::to_string(heal_amount) + " HP, +15 XP)!");
+			return true;
+		}
+		pushToast("First Aid on cooldown (" +
+				  std::to_string(int(std::ceil(rpg->first_aid_cooldown))) + "s)");
 	}
 	return false;
 }
@@ -2567,7 +2779,8 @@ void SinglePlayerMode::tick(double time_diff) {
 					float3(0.0f, 14.0f * 4.0f * t * (1.0f - t), 0.0f);
 		if(g.elapsed >= g.duration) {
 			constexpr float blast_radius = 22.0f;
-			EntityRef source_ref = m_pc ? m_pc->entityRef() : EntityRef();
+			float grenade_damage = 80.0f * g.damage_mult;
+			EntityRef source_ref = g.source_ref ? g.source_ref : (m_pc ? m_pc->entityRef() : EntityRef());
 			for(int n = 0; n < m_world.entityCount(); n++) {
 				Actor *other = m_world.refEntity<Actor>(n);
 				if(!other || other->factionId() <= 0 || other->isDead())
@@ -2578,7 +2791,7 @@ void SinglePlayerMode::tick(double time_diff) {
 					float3 dir = other->pos() - g.target_pos;
 					float len = length(dir);
 					float3 force = len > 0.001f ? (dir / len) * 20.0f : float3(0.0f, 10.0f, 0.0f);
-					other->onImpact(DamageType::explosive, 80.0f, force, source_ref);
+					other->onImpact(DamageType::explosive, grenade_damage, force, source_ref);
 				}
 			}
 			int obj_disabled = 0;
@@ -2596,7 +2809,7 @@ void SinglePlayerMode::tick(double time_diff) {
 				awardXP(obj_disabled * 150, "Objective destroyed");
 				pushToast("Objective destroyed!");
 			}
-			applyExplosionBreach(g.target_pos, blast_radius, 80.0f);
+			applyExplosionBreach(g.target_pos, blast_radius, grenade_damage);
 			audio::playSound("grenadeexplode", 1.0f);
 			pushToast("Frag grenade detonated!");
 			m_grenades.erase(m_grenades.begin() + i);
@@ -2651,10 +2864,28 @@ void SinglePlayerMode::tick(double time_diff) {
 			m_vehicle.passenger_pcs.clear();
 			campaignState().vehicle = "None (On Foot)";
 		} else {
+			int pilot = 25;
+			if(PlayableCharacter *driver_pc = pcAt(driver_idx))
+				pilot = soldierRPG(driver_pc->character().name()).skills[12];
+			float speed_mult = 1.0f + float(pilot) * 0.004f;
+			float turn_rate = 3.0f + float(pilot) * 0.015f;
+			float ram_dmg = 20.0f * (1.0f + float(pilot) * 0.006f);
+
 			float3 prev_pos = m_vehicle.pos;
+			float3 move_delta = driver->pos() - prev_pos;
+			float move_dist = length(move_delta);
+			if(move_dist > 0.001f && move_dist < 25.0f && speed_mult > 1.0f) {
+				float3 boosted_pos = prev_pos + move_delta * speed_mult;
+				FBox dest_box(boosted_pos, boosted_pos + driver->bboxSize());
+				if(m_world.isInside(dest_box) &&
+				   !m_world.findAny(dest_box, {Flags::static_entity | Flags::colliding, driver->ref()})) {
+					driver->setPos(boosted_pos);
+					driver->fixPosition();
+				}
+			}
 			m_vehicle.pos = driver->pos();
 
-			// Smoothly interpolate vehicle heading toward driver's dirAngle at 3.0 rad/s
+			// Smoothly interpolate vehicle heading toward driver's dirAngle scaled by Pilot
 			constexpr float kPi = 3.14159265358979323846f;
 			constexpr float kTwoPi = 6.28318530717958647692f;
 			float delta = std::fmod(driver->dirAngle() - m_vehicle.dir_angle, kTwoPi);
@@ -2662,7 +2893,7 @@ void SinglePlayerMode::tick(double time_diff) {
 				delta -= kTwoPi;
 			else if(delta < -kPi)
 				delta += kTwoPi;
-			float max_step = 3.0f * float(time_diff);
+			float max_step = turn_rate * float(time_diff);
 			if(std::fabs(delta) <= max_step)
 				m_vehicle.dir_angle = driver->dirAngle();
 			else
@@ -2685,13 +2916,14 @@ void SinglePlayerMode::tick(double time_diff) {
 						float len = length(push_dir);
 						float3 force =
 							len > 0.001f ? (push_dir / len) * 20.0f : float3(0.0f, 8.0f, 0.0f);
-						other->onImpact(DamageType::bludgeoning, 20.0f, force, driver->ref());
+						other->onImpact(DamageType::bludgeoning, ram_dmg, force, driver->ref());
 						rammed = true;
 					}
 				}
 				if(rammed) {
 					m_vehicle.ram_cooldown = 1.0;
-					pushToast("Vehicle rammed hostile! (20 dmg)");
+					pushToast("Vehicle rammed hostile! (" +
+							  std::to_string(int(std::round(ram_dmg))) + " dmg)");
 				}
 			}
 
@@ -2927,9 +3159,13 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 
-			// Tick temporary chem timers
+			// Tick temporary chem timers and skill cooldowns
 			if(rpg.rad_resist_timer > 0.0)
 				rpg.rad_resist_timer = max(0.0, rpg.rad_resist_timer - time_diff);
+			if(rpg.first_aid_cooldown > 0.0)
+				rpg.first_aid_cooldown = max(0.0, rpg.first_aid_cooldown - time_diff);
+			if(rpg.doctor_cooldown > 0.0)
+				rpg.doctor_cooldown = max(0.0, rpg.doctor_cooldown - time_diff);
 			if(rpg.buffout_timer > 0.0) {
 				rpg.buffout_timer -= time_diff;
 				if(rpg.buffout_timer <= 0.0) {
