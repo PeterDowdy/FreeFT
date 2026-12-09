@@ -14,7 +14,14 @@ class HudOptions : public HudLayer {
 
   protected:
 	bool onEvent(const HudEvent &) override;
+	void refreshVolumeLabels();
 
+	PHudButton m_sfx_dec;
+	PHudButton m_sfx_label;
+	PHudButton m_sfx_inc;
+	PHudButton m_music_dec;
+	PHudButton m_music_label;
+	PHudButton m_music_inc;
 	PHudButton m_exit_to_menu;
 	PHudButton m_exit_to_system;
 };

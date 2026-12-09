@@ -4,17 +4,22 @@
 #include "game/world.h"
 
 #include "audio/device.h"
+#include "game/single_player_mode.h"
 #include "hud/multi_player_menu.h"
 #include "io/game_loop.h"
 #include "io/main_menu_loop.h"
 #include "net/client.h"
 #include "net/server.h"
 #include "res_manager.h"
+#include "sys/config.h"
 #include "sys/gfx_device.h"
+#include "ui/button.h"
 #include "ui/file_dialog.h"
 #include "ui/image_button.h"
 #include "ui/message_box.h"
+#include "ui/text_box.h"
 
+#include <cmath>
 #include <filesystem>
 #include <fwk/io/file_system.h>
 #include <fwk/sys/input.h>
@@ -37,6 +42,138 @@ static PImageButton makeButton(const int2 &pos, const char *title) {
 	return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal);
 }
 
+namespace {
+
+const char *difficultyName(int difficulty) {
+	switch(clamp(difficulty, 0, 2)) {
+	case 0:
+		return "Easy";
+	case 2:
+		return "Hard";
+	default:
+		return "Normal";
+	}
+}
+
+float nextVolumeStep(float cur, const float *steps, int count) {
+	for(int i = 0; i < count; i++) {
+		if(steps[i] > cur + 0.01f)
+			return steps[i];
+	}
+	return steps[0];
+}
+
+class OptionsDialog : public ui::Window {
+  public:
+	OptionsDialog(const IRect &rect, int2 res, bool fullscreen)
+		: Window(rect), m_config("game") {
+		m_config.sfx_volume = audio::sfxVolume();
+		m_config.music_volume = audio::musicVolume();
+
+		int w = width(), h = height();
+
+		string header = format("Options   |   Resolution: %x% (%)", res.x, res.y,
+							   fullscreen ? "Fullscreen" : "Windowed");
+		PTextBox title_box = make_shared<TextBox>(IRect(12, 10, w - 12, 36), header.c_str());
+		title_box->setFont(WindowStyle::fonts[1]);
+		attach(title_box);
+
+		int bx0 = 36, bx1 = w - 36;
+		int y = 46;
+		int bh = 28;
+		int step = 36;
+
+		m_sfx_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 1);
+		y += step;
+		m_music_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 2);
+		y += step;
+		m_diff_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 3);
+		y += step;
+		m_tough_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 4);
+		y += step + 6;
+
+		attach(m_sfx_btn);
+		attach(m_music_btn);
+		attach(m_diff_btn);
+		attach(m_tough_btn);
+
+		const char *controls =
+			"Controls: LMB Move/Interact/Attack | RMB Attack | MMB/Ctrl+LMB Pan\n"
+			"F5 Quick Save | F9 Quick Load | H HUD | I Inv | C Char | O Options | Q/A/Z Stance";
+		PTextBox ctrl_box = make_shared<TextBox>(IRect(12, y, w - 12, h - 40), controls);
+		ctrl_box->setFont(WindowStyle::fonts[0]);
+		attach(ctrl_box);
+
+		attach(make_shared<Button>(IRect(w / 2 - 60, h - 32, w / 2 + 60, h - 8), "Close", 0));
+
+		refreshLabels();
+	}
+
+	const char *typeName() const override { return "OptionsDialog"; }
+
+	bool onEvent(const Event &event) override {
+		if(event.type == Event::button_clicked) {
+			static constexpr float s_sfx_steps[] = {0.0f, 0.2f, 0.4f, 0.6f, 0.8f, 1.0f};
+			static constexpr float s_music_steps[] = {0.0f, 0.2f, 0.4f, 0.55f, 0.8f, 1.0f};
+
+			if(event.value == 1) {
+				m_config.sfx_volume =
+					nextVolumeStep(m_config.sfx_volume, s_sfx_steps, arraySize(s_sfx_steps));
+				audio::setSfxVolume(m_config.sfx_volume);
+				audio::playSound("butn_bigred", 1.0f);
+				m_config.save();
+				refreshLabels();
+			} else if(event.value == 2) {
+				m_config.music_volume =
+					nextVolumeStep(m_config.music_volume, s_music_steps, arraySize(s_music_steps));
+				audio::setMusicVolume(m_config.music_volume);
+				m_config.save();
+				refreshLabels();
+			} else if(event.value == 3) {
+				m_config.difficulty = (m_config.difficulty + 1) % 3;
+				m_config.save();
+				refreshLabels();
+			} else if(event.value == 4) {
+				m_config.tough_guy = !m_config.tough_guy;
+				m_config.save();
+				refreshLabels();
+			} else {
+				m_config.save();
+				close(0);
+			}
+			return true;
+		} else if(event.type == Event::escape) {
+			m_config.save();
+			close(0);
+			return true;
+		}
+		return false;
+	}
+
+	void drawContents(Canvas2D &out) const override {
+		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+	}
+
+  private:
+	void refreshLabels() {
+		int sfx_pct = (int)std::lround(m_config.sfx_volume * 100.0f);
+		int music_pct = (int)std::lround(m_config.music_volume * 100.0f);
+		m_sfx_btn->setText(format("SFX Volume: %%", sfx_pct, "%").c_str());
+		m_music_btn->setText(format("Music Volume: %%", music_pct, "%").c_str());
+		m_diff_btn->setText(format("Difficulty: %", difficultyName(m_config.difficulty)).c_str());
+		m_tough_btn->setText(
+			format("Tough Guy Mode: %", m_config.tough_guy ? "On" : "Off").c_str());
+	}
+
+	Config m_config;
+	PButton m_sfx_btn;
+	PButton m_music_btn;
+	PButton m_diff_btn;
+	PButton m_tough_btn;
+};
+
+}
+
 MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	: Window(IRect(gfx_device.window_ref->size()), ColorId::transparent), m_gfx_device(gfx_device),
 	  m_mode(mode_normal), m_next_mode(mode_normal) {
@@ -49,20 +186,26 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 							   float2(rect.center()) + float2(m_back->size2D()) * 0.5f);
 
 	m_new_campaign = makeButton(m_back_rect.min() + int2(500, 25), "New campaign");
-	m_single_player = makeButton(m_back_rect.min() + int2(500, 70), "Single player");
-	m_multi_player = makeButton(m_back_rect.min() + int2(500, 115), "Multi player");
-	m_create_server = makeButton(m_back_rect.min() + int2(500, 160), "Create server");
-	m_options = makeButton(m_back_rect.min() + int2(500, 205), "Options");
-	m_credits = makeButton(m_back_rect.min() + int2(500, 250), "Credits");
-	m_exit = makeButton(m_back_rect.min() + int2(500, 295), "Exit");
+	m_load_campaign = makeButton(m_back_rect.min() + int2(500, 70), "Load campaign");
+	m_single_player = makeButton(m_back_rect.min() + int2(500, 115), "Single player");
+	m_multi_player = makeButton(m_back_rect.min() + int2(500, 160), "Multi player");
+	m_create_server = makeButton(m_back_rect.min() + int2(500, 205), "Create server");
+	m_options = makeButton(m_back_rect.min() + int2(500, 250), "Options");
+	m_credits = makeButton(m_back_rect.min() + int2(500, 295), "Credits");
+	m_exit = makeButton(m_back_rect.min() + int2(500, 340), "Exit");
 
 	attach(m_new_campaign);
+	attach(m_load_campaign);
 	attach(m_single_player);
 	attach(m_multi_player);
 	attach(m_create_server);
 	attach(m_options);
 	attach(m_credits);
 	attach(m_exit);
+
+	Config cfg("game");
+	audio::setSfxVolume(cfg.sfx_volume);
+	audio::setMusicVolume(cfg.music_volume);
 
 	startMusic();
 }
@@ -121,6 +264,55 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 				m_mode = mode_intro_video;
 			else
 				launchNewCampaign();
+		} else if(ev.source == m_load_campaign.get()) {
+			string target_map;
+			if(!SinglePlayerMode::loadCampaign(target_map) || target_map.empty()) {
+				const char *text =
+					"No saved campaign found at data/campaign_save.xml.\n\n"
+					"Press F5 during a campaign mission to save your progress.";
+				auto &font = res::getFont(WindowStyle::fonts[1]);
+				IRect extents = font.evalExtents(text);
+				int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
+							  min(rect().height() - 40, max(140, extents.height() + 60)));
+				int2 pos = center();
+				m_message_box = make_shared<ui::MessageBox>(
+					IRect(pos - box_size / 2, pos + box_size / 2), text, MessageBoxMode::ok);
+				attach(m_message_box, true);
+				m_mode = mode_dialog;
+			} else {
+				namespace fs = std::filesystem;
+				std::error_code ec;
+				bool found_map =
+					(fs::exists(fs::path("data/maps") / target_map, ec) &&
+					 fs::is_regular_file(fs::path("data/maps") / target_map, ec)) ||
+					(fs::exists(fs::path(ResManager::instance().dataPath()) / "maps" / target_map,
+								ec) &&
+					 fs::is_regular_file(
+						 fs::path(ResManager::instance().dataPath()) / "maps" / target_map, ec)) ||
+					(fs::exists(fs::path(target_map), ec) &&
+					 fs::is_regular_file(fs::path(target_map), ec));
+				if(!found_map) {
+					string text =
+						format("Saved map '%' not found under data/maps/.", target_map);
+					auto &font = res::getFont(WindowStyle::fonts[1]);
+					IRect extents = font.evalExtents(text);
+					int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
+								  min(rect().height() - 40, max(120, extents.height() + 60)));
+					int2 pos = center();
+					m_message_box = make_shared<ui::MessageBox>(
+						IRect(pos - box_size / 2, pos + box_size / 2), text.c_str(),
+						MessageBoxMode::ok);
+					attach(m_message_box, true);
+					m_mode = mode_dialog;
+				} else {
+					m_intro_video.close();
+					stopMusic();
+					m_future_world = std::async(std::launch::async, [target_map]() {
+						return PWorld(new World(target_map, World::Mode::single_player));
+					});
+					m_mode = mode_loading;
+				}
+			}
 		} else if(ev.source == m_single_player.get()) {
 			m_mode = mode_starting_single;
 			IRect dialog_rect = IRect(-200, -150, 200, 150) + center();
@@ -145,24 +337,11 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		} else if(ev.source == m_options.get()) {
 			int2 res = m_gfx_device.window_ref->size();
 			bool fullscreen = m_gfx_device.window_ref->isFullscreen();
-			string text = format(
-				"Options\n\n"
-				"Resolution: %x% (%)\n\n"
-				"Controls:\n"
-				"LMB: Move / Interact / Attack\n"
-				"RMB: Attack mode   MMB / Ctrl+LMB: Pan camera\n"
-				"H: HUD   I: Inventory   C: Character   V: Class\n"
-				"S: Stats   O: Options   Q/A/Z: Stance   R: Reload\n"
-				"`: Console",
-				res.x, res.y, fullscreen ? "Fullscreen" : "Windowed");
-			auto &font = res::getFont(WindowStyle::fonts[1]);
-			IRect extents = font.evalExtents(text);
-			int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
-						  min(rect().height() - 40, max(160, extents.height() + 60)));
+			int2 box_size(min(rect().width() - 40, 460), min(rect().height() - 40, 310));
 			int2 pos = center();
-			m_message_box = make_shared<ui::MessageBox>(
-				IRect(pos - box_size / 2, pos + box_size / 2), text.c_str(), MessageBoxMode::ok);
-			attach(m_message_box, true);
+			m_options_dialog = make_shared<OptionsDialog>(
+				IRect(pos - box_size / 2, pos + box_size / 2), res, fullscreen);
+			attach(m_options_dialog, true);
 			m_mode = mode_dialog;
 		} else if(ev.source == m_credits.get()) {
 			const char *text =
@@ -212,6 +391,10 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		m_mode = ev.value ? mode_loading : mode_normal;
 	} else if(ev.type == Event::window_closed && m_message_box.get() == ev.source) {
 		m_message_box.reset();
+		m_mode = mode_normal;
+		return true;
+	} else if(ev.type == Event::window_closed && m_options_dialog.get() == ev.source) {
+		m_options_dialog.reset();
 		m_mode = mode_normal;
 		return true;
 	}

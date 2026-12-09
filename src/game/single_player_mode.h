@@ -13,6 +13,8 @@ namespace game {
 
 enum class CombatMode { real_time, ctb, turn_based };
 
+enum class Difficulty { easy = 0, normal = 1, hard = 2 };
+
 enum class AimZone { torso, head, eyes, arms, legs, groin };
 
 enum class SquadFormation { line, wedge, column, box };
@@ -57,12 +59,18 @@ struct SoldierRPG {
 	double rad_resist_timer = 0.0;
 	double buffout_timer = 0.0;
 	double mentats_timer = 0.0;
+	double psycho_timer = 0.0;
 	double stealth_boy_timer = 0.0;
+	double super_stim_timer = 0.0;
+	double addiction_timer = 0.0;
 	double first_aid_cooldown = 0.0;
 	double doctor_cooldown = 0.0;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
+	int psycho_int_penalty = 0;
+	int super_stim_pending_dmg = 0;
 	int stealth_boy_sneak_bonus = 0;
+	vector<int> tag_skills;
 	vector<string> perks;
 	vector<string> traits;
 
@@ -80,6 +88,9 @@ struct VehicleState {
 	float3 pos = float3(0, 0, 0);
 	float dir_angle = 0.0f;
 	int hp = 250, max_hp = 250;
+	float fuel = 100.0f, max_fuel = 100.0f;
+	float speed_mult = 1.0f;
+	bool has_cannon = false;
 	double ram_cooldown = 0.0;
 	vector<int> passenger_pcs;
 };
@@ -91,6 +102,13 @@ struct WorldDeltaState {
 	vector<int3> open_door_positions;
 	vector<int3> inactive_trigger_positions;
 	string trigger_vm_state;
+	bool vehicle_active = false;
+	string vehicle_type;
+	float3 vehicle_pos = float3(0.0f, 0.0f, 0.0f);
+	float vehicle_angle = 0.0f;
+	int vehicle_hp = 0;
+	float vehicle_fuel = 100.0f;
+	vector<PlacedMine> placed_mines;
 };
 
 struct CampaignState {
@@ -105,6 +123,8 @@ struct CampaignState {
 	string rank = "Initiate";
 	std::map<string, SoldierRPG> soldiers;
 	CombatMode combat_mode = CombatMode::real_time;
+	Difficulty difficulty = Difficulty::normal;
+	bool tough_guy = false;
 	WorldDeltaState world_delta;
 };
 
@@ -122,6 +142,9 @@ class SinglePlayerMode : public GameMode {
 	static string nextCampaignMap(Str current_map);
 	static bool saveCampaign(const string &current_map);
 	static bool loadCampaign(string &out_map);
+	static bool saveCampaignSlot(const string &slot_name, const string &current_map);
+	static bool loadCampaignSlot(const string &slot_name, string &out_map);
+	static vector<string> listSaveSlots();
 	string consumeNextMap();
 	string consumeSpeechTag();
 
@@ -135,6 +158,7 @@ class SinglePlayerMode : public GameMode {
 	int recruitCost(int base_cost) const;
 	bool dismissMember(const string &name);
 	void healSquad();
+	string restSquadOnWorldMap();
 	bool useStimpak(Actor *actor, int *out_healed = nullptr, string *out_item_name = nullptr);
 
 	SoldierRPG &soldierRPG(const string &name);
@@ -149,6 +173,7 @@ class SinglePlayerMode : public GameMode {
 	float rpgSneakDetectionFactor(EntityRef ref) const;
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
+	bool canChoosePerk(const string &perk_name) const;
 	bool choosePerk(const string &perk_name);
 	bool toggleTrait(const string &trait_name);
 	bool hasAwareness() const;
@@ -156,6 +181,7 @@ class SinglePlayerMode : public GameMode {
 	int barterSellPrice(int base_price) const;
 	int activeBarterSkill() const;
 	void awardXP(int amount, const char *reason = nullptr);
+	static int skillPointCost(int current_skill);
 	bool spendSkillPoint(const string &name, int skill_index);
 	bool spendAP(float cost);
 	void endTurn();
@@ -262,6 +288,7 @@ class SinglePlayerMode : public GameMode {
 	int m_living_vips = 0;
 	int m_initial_objectives = 0;
 	double m_barrier_toast_cooldown = 0.0;
+	double m_low_fuel_toast_cooldown = 0.0;
 
 	string m_last_speech_zone;
 	string m_pending_speech_tag;

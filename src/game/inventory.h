@@ -65,6 +65,8 @@ class ActorInventory : public Inventory {
 	void setDummyWeapon(Weapon);
 
 	const Weapon &weapon() const { return m_weapon; }
+	const Weapon &secondaryWeapon() const { return m_secondary_weapon; }
+	bool swapWeapons();
 	const Armour &armour() const { return m_armour; }
 	const Entry &ammo() const { return m_ammo; }
 	bool useAmmo(int count);
@@ -73,7 +75,7 @@ class ActorInventory : public Inventory {
 	void load(MemoryStream &);
 
   protected:
-	Weapon m_weapon, m_dummy_weapon;
+	Weapon m_weapon, m_secondary_weapon, m_dummy_weapon;
 	Armour m_armour;
 	Entry m_ammo;
 };

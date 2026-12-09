@@ -69,7 +69,8 @@ bool VideoPlayer::open(const string &bik_path, int target_w, int target_h) {
 
 	// Extract optional Bink audio track to a temporary MP3 before starting video
 	{
-		const string tmp_audio = "/tmp/freeft_vid_audio.mp3";
+		const string tmp_audio =
+			(std::filesystem::temp_directory_path() / "freeft_vid_audio.mp3").string();
 #ifdef _WIN32
 		string audio_cmd = format(
 			"ffmpeg -y -v error -i \"%\" -vn -ac 2 -ar 44100 -f mp3 \"%\" 2>NUL",

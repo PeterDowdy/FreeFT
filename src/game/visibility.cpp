@@ -13,6 +13,8 @@ WorldViewer::WorldViewer(PWorld world, EntityRef spectator)
 	  m_cur_pos(0, 0, 0), m_eye_pos(0, 0, 0), m_see_all(false), m_hide_occluders(false),
 	  m_occluders_dirty(false), m_roof_cutaway(true) {
 	DASSERT(m_world);
+	if(spectator)
+		m_spectators.push_back(spectator);
 }
 
 WorldViewer::~WorldViewer() {}
@@ -20,10 +22,33 @@ WorldViewer::~WorldViewer() {}
 static const double blend_time = 0.5;
 
 void WorldViewer::setSpectator(EntityRef spectator) {
-	if(spectator == m_spectator)
+	if(spectator == m_spectator &&
+	   ((!spectator && m_spectators.empty()) ||
+		(spectator && m_spectators.size() == 1 && m_spectators[0] == spectator)))
 		return;
 	m_spectator = spectator;
+	m_spectators.clear();
+	if(spectator)
+		m_spectators.push_back(spectator);
 	m_entities.clear();
+}
+
+void WorldViewer::setSpectators(const vector<EntityRef> &refs) {
+	vector<EntityRef> filtered;
+	filtered.reserve(refs.size());
+	for(const EntityRef &ref : refs) {
+		if(ref && std::find(filtered.begin(), filtered.end(), ref) == filtered.end())
+			filtered.push_back(ref);
+	}
+	EntityRef primary = filtered.empty() ? EntityRef() : filtered[0];
+	if(filtered == m_spectators && primary == m_spectator)
+		return;
+	bool was_empty = !m_spectator && m_spectators.empty();
+	bool now_empty = filtered.empty();
+	m_spectators = std::move(filtered);
+	m_spectator = primary;
+	if(was_empty != now_empty)
+		m_entities.clear();
 }
 
 void WorldViewer::setHideOccluders(bool hide) {
@@ -79,12 +104,10 @@ bool WorldViewer::isMovable(const Entity &entity) const {
 }
 
 void WorldViewer::update(double time_diff) {
-	Actor *spectator = m_world->refEntity<Actor>(m_spectator);
-
 	if((int)m_entities.size() != m_world->entityCount())
 		m_entities.resize(m_world->entityCount());
 
-	if(!m_spectator) {
+	if(!m_spectator && m_spectators.empty()) {
 		for(int n = 0; n < (int)m_entities.size(); n++) {
 			Entity *entity = m_world->refEntity(n);
 			VisEntity &vis_entity = m_entities[n];
@@ -97,10 +120,27 @@ void WorldViewer::update(double time_diff) {
 		return;
 	}
 
-	if(!spectator)
+	vector<Actor *> active_spectators;
+	active_spectators.reserve(max<size_t>(1, m_spectators.size()));
+	if(!m_spectators.empty()) {
+		for(const EntityRef &ref : m_spectators) {
+			Actor *a = m_world->refEntity<Actor>(ref);
+			if(a && !a->isDead())
+				active_spectators.push_back(a);
+		}
+	}
+	if(active_spectators.empty() && m_spectator) {
+		if(Actor *a = m_world->refEntity<Actor>(m_spectator))
+			active_spectators.push_back(a);
+	}
+	if(active_spectators.empty())
 		return;
 
-	FBox bbox = spectator->boundingBox();
+	Actor *primary = m_spectator ? m_world->refEntity<Actor>(m_spectator) : nullptr;
+	if(!primary || primary->isDead())
+		primary = active_spectators[0];
+
+	FBox bbox = primary->boundingBox();
 	m_cur_pos = bbox.center();
 	m_eye_pos = asXZY(m_cur_pos.xz(), bbox.y() + bbox.height() * 0.75f);
 
@@ -116,8 +156,16 @@ void WorldViewer::update(double time_diff) {
 		const auto *desc = m_world->refEntityDesc(n);
 		DASSERT(desc);
 
-		bool is_visible = m_see_all || spectator == entity ||
-						  spectator->canSee(entity->ref(), !isMovable(*entity));
+		bool is_visible = m_see_all;
+		if(!is_visible) {
+			bool is_static = !isMovable(*entity);
+			for(Actor *spec : active_spectators) {
+				if(spec == entity || spec->canSee(entity->ref(), is_static)) {
+					is_visible = true;
+					break;
+				}
+			}
+		}
 
 		if(vis_entity.ref != entity->ref()) {
 			vis_entity = VisEntity();
@@ -186,7 +234,7 @@ void WorldViewer::update(double time_diff) {
 		}
 	}
 
-	if(m_occluder_config.update(spectator->boundingBox()) || m_occluders_dirty)
+	if(m_occluder_config.update(primary->boundingBox()) || m_occluders_dirty)
 		applyOccluderVisibility();
 }
 

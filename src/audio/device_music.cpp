@@ -31,7 +31,8 @@ void freeMusicDevice() {
 void initMusicDevice() {}
 
 //TODO: make it robust
-Playback::Playback(const string &file_name, float volume) : m_file_name(file_name) {
+Playback::Playback(const string &file_name, float volume)
+	: m_file_name(file_name), m_volume(clamp(volume, 0.0f, 1.0f)) {
 	DASSERT(isInitialized());
 
 	memset(m_buffer_ids, 0, sizeof(m_buffer_ids));
@@ -55,6 +56,7 @@ Playback::Playback(const string &file_name, float volume) : m_file_name(file_nam
 		alSource3f(m_source_id, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
 		alSourcef(m_source_id, AL_ROLLOFF_FACTOR, 0.0f);
 		alSourcei(m_source_id, AL_SOURCE_RELATIVE, AL_TRUE);
+		alSourcef(m_source_id, AL_GAIN, clamp(m_volume * musicVolume(), 0.0f, 1.0f));
 
 		alSourcePlay(m_source_id);
 		m_mode = mode_playing;
@@ -116,7 +118,7 @@ void Playback::update(double time_delta) {
 			m_mode = mode_playing;
 	}
 
-	alSourcef(m_source_id, AL_GAIN, blend);
+	alSourcef(m_source_id, AL_GAIN, clamp(blend * m_volume * musicVolume(), 0.0f, 1.0f));
 
 	ALint num_processed = 0;
 	alGetSourcei(m_source_id, AL_BUFFERS_PROCESSED, &num_processed);

@@ -22,6 +22,7 @@ class WorldViewer {
 	void operator=(const WorldViewer &) = delete;
 
 	void setSpectator(EntityRef);
+	void setSpectators(const vector<EntityRef> &refs);
 
 	struct VisEntity {
 		VisEntity() : mode(invisible), occluder_id(-1) {}
@@ -75,6 +76,7 @@ class WorldViewer {
 	PWorld m_world;
 
 	EntityRef m_spectator;
+	vector<EntityRef> m_spectators;
 	float3 m_cur_pos, m_eye_pos;
 	bool m_see_all;
 	bool m_hide_occluders;

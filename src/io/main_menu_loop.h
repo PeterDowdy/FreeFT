@@ -29,6 +29,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 
 	GfxDevice &m_gfx_device;
 	ui::PImageButton m_new_campaign;
+	ui::PImageButton m_load_campaign;
 	ui::PImageButton m_single_player;
 	ui::PImageButton m_multi_player;
 	ui::PImageButton m_create_server;
@@ -38,6 +39,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 
 	ui::PFileDialog m_file_dialog;
 	ui::PMessageBox m_message_box;
+	ui::PWindow m_options_dialog;
 
 	hud::PMultiPlayerMenu m_multi_menu;
 	//	hud::PSinglePlayerMenu m_single_menu;

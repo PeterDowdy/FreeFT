@@ -37,6 +37,11 @@ void setListener(const float3 &pos, const float3 &vel, const float3 &dir);
 
 void setUnits(float unitsPerMeter);
 
+void setSfxVolume(float v);
+float sfxVolume();
+void setMusicVolume(float v);
+float musicVolume();
+
 void tick();
 
 struct SoundIndex {
@@ -98,6 +103,7 @@ class Playback {
 	Dynamic<MP3Decoder> m_decoder;
 	uint m_buffer_ids[max_buffers];
 	uint m_source_id;
+	float m_volume = 1.0f;
 	float m_blend_time, m_blend_pos;
 };
 

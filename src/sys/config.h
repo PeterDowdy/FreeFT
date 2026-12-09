@@ -10,9 +10,14 @@ struct Config {
 	Config(const char *config_name);
 
 	void load(CXmlNode);
+	void save(ZStr file_name = "data/config.xml") const;
 
 	int2 resolution = {1280, 720};
 	Maybe<int2> window_pos;
 	bool fullscreen_on = false;
 	bool profiler_on = false;
+	float sfx_volume = 0.8f;
+	float music_volume = 0.55f;
+	int difficulty = 1; // 0=Easy, 1=Normal, 2=Hard
+	bool tough_guy = false;
 };

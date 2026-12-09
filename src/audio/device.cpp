@@ -116,6 +116,9 @@ namespace {
 	int s_num_free_sources = 0;
 	double s_last_time = 0.0;
 
+	float s_sfx_volume = 0.8f;
+	float s_music_volume = 0.55f;
+
 	bool s_is_initialized = false;
 }
 
@@ -289,6 +292,14 @@ void setListener(const float3 &pos, const float3 &vel, const float3 &dir) {
 
 void setUnits(float meter) {}
 
+void setSfxVolume(float v) { s_sfx_volume = clamp(v, 0.0f, 1.0f); }
+
+float sfxVolume() { return s_sfx_volume; }
+
+void setMusicVolume(float v) { s_music_volume = clamp(v, 0.0f, 1.0f); }
+
+float musicVolume() { return s_music_volume; }
+
 static DSound *accessSound(int sound_id) {
 	if(!s_is_initialized || sound_id == -1)
 		return nullptr;
@@ -334,7 +345,7 @@ uint prepSource(int sound_id) {
 	alSourcef(source_id, AL_MAX_DISTANCE, s_max_distance);
 	alSourcef(source_id, AL_REFERENCE_DISTANCE, 10.0f);
 	alSource3f(source_id, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
-	alSourcef(source_id, AL_GAIN, 1.0f);
+	alSourcef(source_id, AL_GAIN, clamp(s_sfx_volume, 0.0f, 1.0f));
 	return (int)source_id;
 }
 
@@ -364,6 +375,7 @@ void playSound(int sound_id, float volume) {
 	alSource3f(source_id, AL_POSITION, 0.0f, 0.0f, 0.0f);
 	alSource3f(source_id, AL_VELOCITY, 0.0f, 0.0f, 0.0f);
 	alSourcei(source_id, AL_SOURCE_RELATIVE, AL_TRUE);
+	alSourcef(source_id, AL_GAIN, clamp(volume * s_sfx_volume, 0.0f, 1.0f));
 	alSourcePlay(source_id);
 }
 

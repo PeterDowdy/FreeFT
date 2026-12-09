@@ -8,6 +8,7 @@
 #include "game/visibility.h"
 #include "game/world.h"
 #include "io/video_player.h"
+#include <deque>
 #include <fwk/sys/input.h>
 
 namespace game {
@@ -53,6 +54,7 @@ class Controller {
 		char_create,
 		encounter_prompt,
 		ending_choice,
+		save_slots,
 	};
 
 	void updatePC();
@@ -63,6 +65,8 @@ class Controller {
 	void drawTacticalStatusStrip(Canvas2D &) const;
 	void drawObjectiveHud(Canvas2D &) const;
 	void drawMinimap(Canvas2D &) const;
+	void drawCombatLog(Canvas2D &) const;
+	void drawDragSelectionBox(Canvas2D &) const;
 	void drawHudNotification(Canvas2D &) const;
 	void drawTacticalPauseBadge(Canvas2D &) const;
 	void drawEnemyTurnBanner(Canvas2D &) const;
@@ -81,6 +85,7 @@ class Controller {
 	void drawCharCreateModal(Canvas2D &) const;
 	void drawEncounterPromptModal(Canvas2D &) const;
 	void drawEndingChoiceModal(Canvas2D &) const;
+	void drawSaveSlotsModal(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
@@ -210,9 +215,23 @@ class Controller {
 
 	// Character creation modal state (F4)
 	string m_cc_name = "Rex";
+	bool m_cc_editing_name = false;
 	int m_cc_special[7] = {6, 6, 6, 5, 6, 6, 5};
 	int m_cc_tags[3] = {0, 4, 8};
 	int m_cc_tag_cursor = 0;
+
+	// Drag-box multi-select state
+	bool m_drag_selecting = false;
+	int2 m_drag_start = {0, 0};
+	int2 m_drag_end = {0, 0};
+
+	// Scrollable combat / event log ticker
+	std::deque<string> m_combat_log;
+	bool m_show_combat_log = true;
+	int m_combat_log_scroll = 0;
+
+	// Save / Load slots modal cursor (0 = QuickSave, 1..5 = Slot 1..5)
+	int m_save_slot_cursor = 1;
 
 	// Free-roam Midwest world map state
 	bool m_world_free_roam = false;
