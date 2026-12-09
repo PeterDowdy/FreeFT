@@ -69,12 +69,19 @@ struct SoldierRPG {
 	double psycho_timer = 0.0;
 	double stealth_boy_timer = 0.0;
 	double super_stim_timer = 0.0;
+	double jet_timer = 0.0;
+	double voodoo_timer = 0.0;
+	double alcohol_timer = 0.0;
+	double healing_powder_timer = 0.0;
+	double mutie_timer = 0.0;
+	double afterburner_timer = 0.0;
 	double addiction_timer = 0.0;
 	double first_aid_cooldown = 0.0;
 	double doctor_cooldown = 0.0;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int psycho_int_penalty = 0;
+	int alcohol_str_bonus = 0, alcohol_per_penalty = 0, alcohol_int_penalty = 0;
 	int super_stim_pending_dmg = 0;
 	int stealth_boy_sneak_bonus = 0;
 	vector<int> tag_skills;
@@ -186,6 +193,7 @@ class SinglePlayerMode : public GameMode {
 	bool useStimpak(Actor *actor, int *out_healed = nullptr, string *out_item_name = nullptr);
 
 	SoldierRPG &soldierRPG(const string &name);
+	static void clampRacialStats(SoldierRPG &rpg);
 	SoldierRPG *activeSoldierRPG();
 	const SoldierRPG *activeSoldierRPG() const;
 	SoldierRPG *soldierRPGForEntity(EntityRef ref);

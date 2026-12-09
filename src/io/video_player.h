@@ -29,6 +29,7 @@ class VideoPlayer {
 	bool readAndUploadFrame();
 
 	FILE *m_pipe = nullptr;
+	PVImage m_image;
 	PVImageView m_tex_view;
 	audio::PPlayback m_audio;
 	string m_audio_tmp_path;

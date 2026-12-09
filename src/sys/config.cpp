@@ -4,6 +4,7 @@
 #include "sys/config.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fwk/io/file_system.h>
 
@@ -40,6 +41,31 @@ void Config::load(CXmlNode node) {
 	ambient_volume = clamp(node.attrib<float>("ambient_volume", ambient_volume), 0.0f, 1.0f);
 	difficulty = clamp(node.attrib<int>("difficulty", difficulty), 0, 2);
 	tough_guy = node.attrib<bool>("tough_guy", tough_guy);
+
+	keybinds.clear();
+	if(CXmlNode kb = node.child("keybinds")) {
+		for(const auto &attr : kb.allAttribs()) {
+			string action(attr.first);
+			string val_str(attr.second);
+			if(action.empty() || val_str.empty())
+				continue;
+			char *end = nullptr;
+			long parsed = std::strtol(val_str.c_str(), &end, 10);
+			if(end && *end == '\0' && parsed > 0)
+				keybinds[action] = (int)parsed;
+			else if(val_str.size() == 1 && (unsigned char)val_str[0] >= 32)
+				keybinds[action] = (int)(unsigned char)val_str[0];
+		}
+	}
+}
+
+int Config::keyForAction(const char *action, int default_key) const {
+	if(!action || !*action)
+		return default_key;
+	auto it = keybinds.find(action);
+	if(it != keybinds.end() && it->second > 0)
+		return it->second;
+	return default_key;
 }
 
 namespace {
@@ -78,6 +104,14 @@ void Config::save(ZStr file_name) const {
 	};
 
 	XmlDocument doc;
+	auto writeKeybinds = [&](XmlNode node) {
+		if(keybinds.empty())
+			return;
+		XmlNode kb = node.addChild("keybinds");
+		for(const auto &kv : keybinds)
+			kb.addAttrib(doc.own(kv.first), kv.second);
+	};
+
 	auto updateSectionNode = [&](CXmlNode child) {
 		XmlNode node = doc.addChild(doc.own(child.name()));
 		for(const auto &attr : child.allAttribs()) {
@@ -90,9 +124,12 @@ void Config::save(ZStr file_name) const {
 		}
 		writeDefaultAttrs(node);
 		for(CXmlNode sub = child.child(); sub; sub = sub.sibling()) {
+			if(sub.name() == "keybinds")
+				continue;
 			XmlNode new_sub = node.addChild(doc.own(sub.name()));
 			copyXmlSubtree(sub, new_sub, doc);
 		}
+		writeKeybinds(node);
 	};
 
 	bool wrote_default = false;
@@ -113,6 +150,7 @@ void Config::save(ZStr file_name) const {
 	if(!wrote_default) {
 		XmlNode node = doc.addChild("default");
 		writeDefaultAttrs(node);
+		writeKeybinds(node);
 	}
 
 	if(auto res = doc.save(file_name); !res)

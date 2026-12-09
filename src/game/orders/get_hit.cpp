@@ -4,6 +4,8 @@
 #include "game/orders/get_hit.h"
 
 #include "game/actor.h"
+#include "game/single_player_mode.h"
+#include <algorithm>
 #include <fwk/math/rotation.h>
 
 namespace game {
@@ -32,6 +34,19 @@ bool Actor::handleOrder(GetHitOrder &order, EntityEvent event, const EntityEvent
 	typedef GetHitOrder::Mode Mode;
 
 	if(event == EntityEvent::init_order) {
+		if(order.mode == Mode::fall) {
+			if(const auto *sp = SinglePlayerMode::activeInstance()) {
+				if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+					if(std::find(rpg->perks.begin(), rpg->perks.end(), string("Stonewall")) !=
+						   rpg->perks.end() &&
+					   random() < 0.15f) {
+						order.mode = Mode::recoil;
+						order.fall_time = 0.0f;
+						order.force = 0.0f;
+					}
+				}
+			}
+		}
 		if(order.mode == Mode::fall) {
 			float angle_diff = angleDistance(dirAngle(), order.force_angle);
 			animate(angle_diff < pi * 0.5 ? Action::fall_forward : Action::fall_back);
@@ -81,6 +96,25 @@ bool Actor::handleOrder(GetHitOrder &order, EntityEvent event, const EntityEvent
 
 		order.fall_time -= timeDelta();
 		if(order.fall_time < 0.0f) {
+			if(auto *sp = SinglePlayerMode::activeInstance()) {
+				if(sp->combatMode() != CombatMode::real_time) {
+					if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+						bool has_quick_recovery =
+							std::find(rpg->perks.begin(), rpg->perks.end(),
+									  string("Quick Recovery")) != rpg->perks.end();
+						float getup_ap = has_quick_recovery ? 1.0f : 2.0f;
+						const PlayableCharacter *active_pc = sp->pcAt(sp->activePCIndex());
+						if(active_pc && active_pc->entityRef() == ref()) {
+							if(rpg->ap >= getup_ap)
+								sp->spendAP(getup_ap);
+							else
+								rpg->ap = 0.0f;
+						} else {
+							rpg->ap = max(0.0f, rpg->ap - getup_ap);
+						}
+					}
+				}
+			}
 			animate(m_action == Action::fallen_back ? Action::getup_back : Action::getup_forward);
 			order.mode = Mode::getup;
 		}

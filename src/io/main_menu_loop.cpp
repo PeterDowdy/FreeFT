@@ -66,42 +66,70 @@ float nextVolumeStep(float cur, const float *steps, int count) {
 
 class OptionsDialog : public ui::Window {
   public:
+	static constexpr int s_resolutions[][2] = {
+		{1280, 800}, {1600, 900}, {1920, 1080}, {1024, 768}};
+
 	OptionsDialog(const IRect &rect, int2 res, bool fullscreen)
 		: Window(rect), m_config("game") {
 		m_config.sfx_volume = audio::sfxVolume();
 		m_config.music_volume = audio::musicVolume();
+		m_config.voice_volume = audio::voiceVolume();
+		m_config.ambient_volume = audio::ambientVolume();
 
 		int w = width(), h = height();
 
-		string header = format("Options   |   Resolution: %x% (%)", res.x, res.y,
+		string header = format("Options   |   Current: %x% (%)", res.x, res.y,
 							   fullscreen ? "Fullscreen" : "Windowed");
-		PTextBox title_box = make_shared<TextBox>(IRect(12, 10, w - 12, 36), header.c_str());
+		PTextBox title_box = make_shared<TextBox>(IRect(12, 10, w - 12, 34), header.c_str());
 		title_box->setFont(WindowStyle::fonts[1]);
 		attach(title_box);
 
-		int bx0 = 36, bx1 = w - 36;
-		int y = 46;
-		int bh = 28;
-		int step = 36;
+		int bx0 = 28, bx1 = w - 28;
+		int y = 42;
+		int bh = 26;
+		int step = 32;
 
 		m_sfx_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 1);
 		y += step;
 		m_music_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 2);
 		y += step;
+
+		m_voice_dec_btn = make_shared<Button>(IRect(bx0, y, bx0 + 36, y + bh), "-", 10);
+		m_voice_btn = make_shared<Button>(IRect(bx0 + 42, y, bx1 - 42, y + bh), "", 11);
+		m_voice_inc_btn = make_shared<Button>(IRect(bx1 - 36, y, bx1, y + bh), "+", 12);
+		y += step;
+
+		m_ambient_dec_btn = make_shared<Button>(IRect(bx0, y, bx0 + 36, y + bh), "-", 13);
+		m_ambient_btn = make_shared<Button>(IRect(bx0 + 42, y, bx1 - 42, y + bh), "", 14);
+		m_ambient_inc_btn = make_shared<Button>(IRect(bx1 - 36, y, bx1, y + bh), "+", 15);
+		y += step;
+
 		m_diff_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 3);
 		y += step;
 		m_tough_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 4);
-		y += step + 6;
+		y += step;
+		m_res_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 5);
+		y += step;
+		m_fullscreen_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 6);
+		y += step + 4;
 
 		attach(m_sfx_btn);
 		attach(m_music_btn);
+		attach(m_voice_dec_btn);
+		attach(m_voice_btn);
+		attach(m_voice_inc_btn);
+		attach(m_ambient_dec_btn);
+		attach(m_ambient_btn);
+		attach(m_ambient_inc_btn);
 		attach(m_diff_btn);
 		attach(m_tough_btn);
+		attach(m_res_btn);
+		attach(m_fullscreen_btn);
 
 		const char *controls =
 			"Controls: LMB Move/Interact | RMB Attack | MMB/Ctrl+LMB Pan\n"
 			"F5 Swap | F9/F10 Save/Load | F11 Slots | H Form | T Squad Stance | Q/A/Z Posture";
-		PTextBox ctrl_box = make_shared<TextBox>(IRect(12, y, w - 12, h - 40), controls);
+		PTextBox ctrl_box = make_shared<TextBox>(IRect(12, y, w - 12, h - 38), controls);
 		ctrl_box->setFont(WindowStyle::fonts[0]);
 		attach(ctrl_box);
 
@@ -116,6 +144,9 @@ class OptionsDialog : public ui::Window {
 		if(event.type == Event::button_clicked) {
 			static constexpr float s_sfx_steps[] = {0.0f, 0.2f, 0.4f, 0.6f, 0.8f, 1.0f};
 			static constexpr float s_music_steps[] = {0.0f, 0.2f, 0.4f, 0.55f, 0.8f, 1.0f};
+			auto stepVol = [](float v, float delta) {
+				return std::round(clamp(v + delta, 0.0f, 1.0f) * 10.0f) / 10.0f;
+			};
 
 			if(event.value == 1) {
 				m_config.sfx_volume =
@@ -130,12 +161,50 @@ class OptionsDialog : public ui::Window {
 				audio::setMusicVolume(m_config.music_volume);
 				m_config.save();
 				refreshLabels();
+			} else if(event.value == 10 || event.value == 11 || event.value == 12) {
+				if(event.value == 10)
+					m_config.voice_volume = stepVol(m_config.voice_volume, -0.1f);
+				else if(event.value == 12)
+					m_config.voice_volume = stepVol(m_config.voice_volume, 0.1f);
+				else
+					m_config.voice_volume =
+						nextVolumeStep(m_config.voice_volume, s_sfx_steps, arraySize(s_sfx_steps));
+				audio::setVoiceVolume(m_config.voice_volume);
+				m_config.save();
+				refreshLabels();
+			} else if(event.value == 13 || event.value == 14 || event.value == 15) {
+				if(event.value == 13)
+					m_config.ambient_volume = stepVol(m_config.ambient_volume, -0.1f);
+				else if(event.value == 15)
+					m_config.ambient_volume = stepVol(m_config.ambient_volume, 0.1f);
+				else
+					m_config.ambient_volume = nextVolumeStep(m_config.ambient_volume, s_sfx_steps,
+															 arraySize(s_sfx_steps));
+				audio::setAmbientVolume(m_config.ambient_volume);
+				m_config.save();
+				refreshLabels();
 			} else if(event.value == 3) {
 				m_config.difficulty = (m_config.difficulty + 1) % 3;
 				m_config.save();
 				refreshLabels();
 			} else if(event.value == 4) {
 				m_config.tough_guy = !m_config.tough_guy;
+				m_config.save();
+				refreshLabels();
+			} else if(event.value == 5) {
+				int next_idx = 0;
+				for(int i = 0; i < arraySize(s_resolutions); i++) {
+					if(m_config.resolution.x == s_resolutions[i][0] &&
+					   m_config.resolution.y == s_resolutions[i][1]) {
+						next_idx = (i + 1) % arraySize(s_resolutions);
+						break;
+					}
+				}
+				m_config.resolution = int2(s_resolutions[next_idx][0], s_resolutions[next_idx][1]);
+				m_config.save();
+				refreshLabels();
+			} else if(event.value == 6) {
+				m_config.fullscreen_on = !m_config.fullscreen_on;
 				m_config.save();
 				refreshLabels();
 			} else {
@@ -159,18 +228,36 @@ class OptionsDialog : public ui::Window {
 	void refreshLabels() {
 		int sfx_pct = (int)std::lround(m_config.sfx_volume * 100.0f);
 		int music_pct = (int)std::lround(m_config.music_volume * 100.0f);
+		int voice_pct = (int)std::lround(m_config.voice_volume * 100.0f);
+		int ambient_pct = (int)std::lround(m_config.ambient_volume * 100.0f);
 		m_sfx_btn->setText(format("SFX Volume: %%", sfx_pct, "%").c_str());
 		m_music_btn->setText(format("Music Volume: %%", music_pct, "%").c_str());
+		m_voice_btn->setText(format("Voice Volume: %%", voice_pct, "%").c_str());
+		m_ambient_btn->setText(format("Ambient Volume: %%", ambient_pct, "%").c_str());
 		m_diff_btn->setText(format("Difficulty: %", difficultyName(m_config.difficulty)).c_str());
 		m_tough_btn->setText(
 			format("Tough Guy Mode: %", m_config.tough_guy ? "On" : "Off").c_str());
+		m_res_btn->setText(format("Resolution: %x% (restart to apply)", m_config.resolution.x,
+								  m_config.resolution.y)
+							   .c_str());
+		m_fullscreen_btn->setText(
+			format("Fullscreen: % (restart to apply)", m_config.fullscreen_on ? "On" : "Off")
+				.c_str());
 	}
 
 	Config m_config;
 	PButton m_sfx_btn;
 	PButton m_music_btn;
+	PButton m_voice_dec_btn;
+	PButton m_voice_btn;
+	PButton m_voice_inc_btn;
+	PButton m_ambient_dec_btn;
+	PButton m_ambient_btn;
+	PButton m_ambient_inc_btn;
 	PButton m_diff_btn;
 	PButton m_tough_btn;
+	PButton m_res_btn;
+	PButton m_fullscreen_btn;
 };
 
 class LoadSaveDialog : public ui::Window {
@@ -565,6 +652,8 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	Config cfg("game");
 	audio::setSfxVolume(cfg.sfx_volume);
 	audio::setMusicVolume(cfg.music_volume);
+	audio::setVoiceVolume(cfg.voice_volume);
+	audio::setAmbientVolume(cfg.ambient_volume);
 
 	startMusic();
 }
@@ -730,7 +819,7 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		} else if(ev.source == m_options.get()) {
 			int2 res = m_gfx_device.window_ref->size();
 			bool fullscreen = m_gfx_device.window_ref->isFullscreen();
-			int2 box_size(min(rect().width() - 40, 460), min(rect().height() - 40, 310));
+			int2 box_size(min(rect().width() - 40, 500), min(rect().height() - 40, 390));
 			int2 pos = center();
 			m_options_dialog = make_shared<OptionsDialog>(
 				IRect(pos - box_size / 2, pos + box_size / 2), res, fullscreen);

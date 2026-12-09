@@ -8,7 +8,9 @@
 #include "game/visibility.h"
 #include "game/world.h"
 #include "io/video_player.h"
+#include "sys/config.h"
 #include <deque>
+#include <set>
 #include <fwk/sys/input.h>
 
 namespace game {
@@ -68,6 +70,7 @@ class Controller {
 	void drawObjectiveHud(Canvas2D &) const;
 	void drawMinimap(Canvas2D &) const;
 	void drawCombatLog(Canvas2D &) const;
+	void drawMpChatBar(Canvas2D &) const;
 	void drawDragSelectionBox(Canvas2D &) const;
 	void drawHudNotification(Canvas2D &) const;
 	void drawTacticalPauseBadge(Canvas2D &) const;
@@ -268,6 +271,24 @@ class Controller {
 	};
 	vector<VisualTracer> m_visual_tracers;
 	std::map<int, float3> m_active_projectile_starts;
+
+	// Ground blood & scorch decals (capped at 128, cleared on map load)
+	struct GroundDecal {
+		float3 pos;
+		FColor color;
+		float radius;
+	};
+	static constexpr size_t s_max_ground_decals = 128;
+	std::deque<GroundDecal> m_ground_decals;
+	std::set<int> m_known_dead_actors;
+	std::set<int> m_known_impacts;
+
+	// Remappable keybinds config
+	Config m_config;
+
+	// Inline MP chat input bar
+	bool m_mp_chat_open = false;
+	string m_mp_chat_buf;
 
 	// Multi-slide epilogue state
 	vector<string> m_ending_slides;

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "base.h"
+#include <map>
 
 struct Config {
 	Config(CXmlNode);
@@ -11,6 +12,7 @@ struct Config {
 
 	void load(CXmlNode);
 	void save(ZStr file_name = "data/config.xml") const;
+	int keyForAction(const char *action, int default_key) const;
 
 	int2 resolution = {1280, 720};
 	Maybe<int2> window_pos;
@@ -22,5 +24,6 @@ struct Config {
 	float ambient_volume = 0.8f;
 	int difficulty = 1; // 0=Easy, 1=Normal, 2=Hard
 	bool tough_guy = false;
+	std::map<string, int> keybinds;
 	string m_section_name = "default";
 };

@@ -10,6 +10,7 @@
 #include "game/container.h"
 #include "game/death_match.h"
 #include "game/game_mode.h"
+#include "game/impact.h"
 #include "game/item.h"
 #include "game/pc_controller.h"
 #include "game/projectile.h"
@@ -1322,8 +1323,15 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	  m_show_debug_info(debug_info), m_peek_occluders(false), m_cursor_mode(CursorMode::none),
 	  m_show_cursor_hit_chance(false), m_cursor_hit_chance(0.0f),
 	  m_screen_ray(float3(), float3(0, 0, 1)), m_is_exiting(0), m_god_mode(false),
-	  m_hud_cycle_step(0) {
+	  m_hud_cycle_step(0), m_config("game") {
 	DASSERT(world);
+	m_ground_decals.clear();
+	m_known_dead_actors.clear();
+	m_known_impacts.clear();
+	for(int n = 0; n < m_world->entityCount(); n++) {
+		if(const Actor *a = m_world->refEntity<Actor>(n); a && (a->isDead() || a->isDying()))
+			m_known_dead_actors.insert(n);
+	}
 	int2 resolution = m_gfx_device.window_ref->size();
 	m_last_viewport_size = resolution;
 	m_console = std::make_shared<hud::HudConsole>(resolution);
@@ -3460,6 +3468,55 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
+	if(m_mp_chat_open && !singlePlayerMode()) {
+		if(event.keyDown(InputKey::esc)) {
+			m_mp_chat_open = false;
+			m_mp_chat_buf.clear();
+			return;
+		}
+		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
+			if(!m_mp_chat_buf.empty()) {
+				if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode))
+					dm->sendChatMessage(m_mp_chat_buf);
+			}
+			m_mp_chat_open = false;
+			m_mp_chat_buf.clear();
+			return;
+		}
+		if(event.keyDownAuto(InputKey::backspace)) {
+			if(!m_mp_chat_buf.empty())
+				m_mp_chat_buf.pop_back();
+			return;
+		}
+		static bool s_chat_seen_key_char = false;
+		if(event.type() == InputEventType::key_char) {
+			s_chat_seen_key_char = true;
+			int ch = (int)event.keyChar();
+			if(ch >= 32 && ch < 127 && m_mp_chat_buf.size() < 160)
+				m_mp_chat_buf.push_back((char)ch);
+			return;
+		}
+		if(!s_chat_seen_key_char && event.type() == InputEventType::key_down &&
+		   event.key() >= 32 && event.key() < 127) {
+			int ch = event.key();
+			bool shifted =
+				event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+			if(shifted) {
+				if(ch >= 'a' && ch <= 'z')
+					ch = ch - 'a' + 'A';
+				else if(ch == '-')
+					ch = '_';
+				else if(ch == '/')
+					ch = '?';
+			}
+			if(m_mp_chat_buf.size() < 160)
+				m_mp_chat_buf.push_back((char)ch);
+			return;
+		}
+		if(event.isKeyEvent())
+			return;
+	}
+
 	if(isBunkerMap() && event.mouseButtonDown(InputButton::left) &&
 	   handleBunkerTopBarClick(float2(event.mousePos())))
 		return;
@@ -3514,7 +3571,7 @@ void Controller::onInput(const InputEvent &event) {
 		openHubModal(HubModal::recruit);
 	else if(event.keyDown('k') && isBunkerMap())
 		openHubModal(HubModal::merchant);
-	else if(event.keyDown('k') && singlePlayerMode()) {
+	else if(event.keyDown(m_config.keyForAction("steal", 'k')) && singlePlayerMode()) {
 		if(pc_unconscious)
 			showHudNotification("Active soldier is unconscious!");
 		else if(auto *sp = singlePlayerMode())
@@ -3552,16 +3609,16 @@ void Controller::onInput(const InputEvent &event) {
 				centerCameraOnPC();
 			}
 		}
-	} else if(event.keyDown('h')) {
+	} else if(event.keyDown(m_config.keyForAction("formation", 'h')) && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
 			sp->cycleSquadFormation();
 			showHudNotification(
 				stdFormat("Squad Formation: %s",
 						  SinglePlayerMode::formationName(sp->squadFormation())));
-		} else {
-			m_hud->setVisible(m_hud->isVisible() ^ 1);
 		}
-	} else if(event.keyDown('t') && singlePlayerMode()) {
+	} else if(event.keyDown('h') && !singlePlayerMode()) {
+		m_hud->setVisible(m_hud->isVisible() ^ 1);
+	} else if(event.keyDown(m_config.keyForAction("stance", 't')) && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
 			sp->cycleSquadStance();
 			showHudNotification(
@@ -3592,7 +3649,7 @@ void Controller::onInput(const InputEvent &event) {
 			showHudNotification("Active soldier is unconscious!");
 		else if(m_pc_controller)
 			m_pc_controller->setStance(Stance::prone);
-	} else if(event.keyDown('r')) {
+	} else if(event.keyDown(m_config.keyForAction("reload", 'r'))) {
 		if(pc_unconscious) {
 			showHudNotification("Active soldier is unconscious!");
 		} else if(m_pc_controller) {
@@ -3607,7 +3664,7 @@ void Controller::onInput(const InputEvent &event) {
 			}
 			m_pc_controller->reload();
 		}
-	} else if(event.keyDown('u') && singlePlayerMode()) {
+	} else if(event.keyDown(m_config.keyForAction("stimpak", 'u')) && singlePlayerMode()) {
 		if(pc_unconscious) {
 			showHudNotification("Active soldier is unconscious!");
 		} else if(auto *sp = singlePlayerMode()) {
@@ -3625,7 +3682,7 @@ void Controller::onInput(const InputEvent &event) {
 		}
 	} else if(event.keyDown('l') && singlePlayerMode()) {
 		openHubModal(HubModal::char_sheet);
-	} else if(event.keyDown('y') && singlePlayerMode()) {
+	} else if(event.keyDown(m_config.keyForAction("aim", 'y')) && singlePlayerMode()) {
 		if(pc_unconscious) {
 			showHudNotification("Active soldier is unconscious!");
 		} else if(auto *sp = singlePlayerMode()) {
@@ -3633,17 +3690,17 @@ void Controller::onInput(const InputEvent &event) {
 			sp->setAimZone(m_aim_zone, actor);
 			showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
 		}
-	} else if(event.keyDown('x') && singlePlayerMode()) {
+	} else if(event.keyDown(m_config.keyForAction("sneak", 'x')) && singlePlayerMode()) {
 		if(pc_unconscious)
 			showHudNotification("Active soldier is unconscious!");
 		else if(auto *sp = singlePlayerMode())
 			sp->toggleSneak();
-	} else if(event.keyDown('w') && singlePlayerMode()) {
+	} else if(event.keyDown(m_config.keyForAction("overwatch", 'w')) && singlePlayerMode()) {
 		if(pc_unconscious)
 			showHudNotification("Active soldier is unconscious!");
 		else if(auto *sp = singlePlayerMode())
 			sp->toggleOverwatch();
-	} else if(event.keyDown('g') && singlePlayerMode()) {
+	} else if(event.keyDown(m_config.keyForAction("grenade", 'g')) && singlePlayerMode()) {
 		if(pc_unconscious) {
 			showHudNotification("Active soldier is unconscious!");
 		} else if(auto *sp = singlePlayerMode()) {
@@ -3696,7 +3753,8 @@ void Controller::onInput(const InputEvent &event) {
 			if(!handled && !sp->boardNearbyVehicle())
 				showHudNotification("No trap, switch, vehicle, container, or corpse nearby");
 		}
-	} else if(event.keyDown(InputKey::f2) && singlePlayerMode()) {
+	} else if(event.keyDown(m_config.keyForAction("combat_mode", InputKey::f2)) &&
+			  singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
 			CombatMode next = sp->cycleCombatMode();
 			const char *label = next == CombatMode::real_time ? "Combat Mode: Real-Time (RT)" :
@@ -3722,6 +3780,12 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification("New Turn - AP Refilled");
 			}
 		}
+	} else if((event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) &&
+			  !singlePlayerMode()) {
+		if(dynamic_cast<DeathMatch *>(m_game_mode)) {
+			m_mp_chat_open = true;
+			m_mp_chat_buf.clear();
+		}
 	} else if(event.keyDown(InputKey::space) || event.keyDown(InputKey::home)) {
 		centerCameraOnPC();
 	} else if(event.keyDown(InputKey::tab)) {
@@ -3731,7 +3795,8 @@ void Controller::onInput(const InputEvent &event) {
 		m_viewer.setHideOccluders(true);
 	} else if(event.keyUp(InputKey::lalt)) {
 		m_viewer.setHideOccluders(m_peek_occluders);
-	} else if(event.keyDown(InputKey::f5) && m_world->mode() == World::Mode::single_player) {
+	} else if(event.keyDown(m_config.keyForAction("swap_weapon", InputKey::f5)) &&
+			  m_world->mode() == World::Mode::single_player) {
 		if(pc_unconscious) {
 			showHudNotification("Active soldier is unconscious!");
 		} else if(actor) {
@@ -4163,7 +4228,7 @@ void Controller::update(double time_diff) {
 	// Smooth camera panning with Arrow keys or screen-edge cursor when no modal/dialogue/console is active
 	{
 		bool can_pan = !m_console->isVisible() && !m_video_player.isPlaying() &&
-					   m_hub_modal == HubModal::none && !m_dialogue_open;
+					   m_hub_modal == HubModal::none && !m_dialogue_open && !m_mp_chat_open;
 		if(const auto *sp = singlePlayerMode();
 		   sp && (sp->isDebriefPending() || sp->isMissionFailed()))
 			can_pan = false;
@@ -4298,6 +4363,42 @@ void Controller::update(double time_diff) {
 			}
 		}
 		m_active_projectile_starts = std::move(next_proj_starts);
+	}
+
+	// Ground Blood & Scorch Decals: track newly dying/dead actors & explosion impacts
+	{
+		auto addDecal = [&](const float3 &pos, const FColor &col, float radius) {
+			if(m_ground_decals.size() >= s_max_ground_decals)
+				m_ground_decals.pop_front();
+			m_ground_decals.push_back({pos, col, radius});
+		};
+
+		std::set<int> cur_impacts;
+		for(int n = 0; n < m_world->entityCount(); n++) {
+			if(const Actor *a = m_world->refEntity<Actor>(n)) {
+				if((a->isDead() || a->isDying()) && m_known_dead_actors.insert(n).second) {
+					addDecal(a->pos(), FColor(0.38f, 0.04f, 0.04f, 0.62f), 11.0f);
+					addDecal(a->pos() + float3(1.2f, 0.0f, -0.8f),
+							 FColor(0.28f, 0.02f, 0.02f, 0.52f), 7.5f);
+				}
+			} else if(const Impact *imp = m_world->refEntity<Impact>(n)) {
+				cur_impacts.insert(n);
+				if(m_known_impacts.find(n) == m_known_impacts.end()) {
+					const auto &ip = imp->proto();
+					bool is_blast = (ip.type == ImpactType::area ||
+									 ip.type == ImpactType::area_safe ||
+									 ip.damage_type == DamageType::explosive ||
+									 ip.damage_type == DamageType::fire ||
+									 ip.damage_type == DamageType::plasma);
+					if(is_blast) {
+						float r = clamp(ip.range * 1.4f, 12.0f, 26.0f);
+						addDecal(imp->pos(), FColor(0.06f, 0.05f, 0.04f, 0.62f), r);
+						addDecal(imp->pos(), FColor(0.14f, 0.09f, 0.05f, 0.42f), r * 0.55f);
+					}
+				}
+			}
+		}
+		m_known_impacts = std::move(cur_impacts);
 	}
 
 	if(m_travel_active) {
@@ -5112,6 +5213,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawObjectiveHud(canvas);
 	drawMinimap(canvas);
 	drawCombatLog(canvas);
+	drawMpChatBar(canvas);
 	drawBunkerTopBar(canvas);
 	drawHudNotification(canvas);
 	drawTacticalPauseBadge(canvas);
@@ -5492,8 +5594,11 @@ void Controller::drawTacticalToolbar(Canvas2D &canvas) const {
 	bool has_log = m_show_combat_log && !m_combat_log.empty();
 	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, has_log);
 
+	const TacticalToolbarBtn *hovered_btn = nullptr;
 	for(const auto &btn : btns) {
 		bool hovered = pointInRect(mpos, btn.rect);
+		if(hovered)
+			hovered_btn = &btn;
 		FColor bg = btn.active ? FColor(0.11f, 0.22f, 0.11f, 0.90f) :
 					hovered	   ? FColor(0.10f, 0.16f, 0.10f, 0.90f) :
 								 FColor(0.03f, 0.06f, 0.04f, 0.84f);
@@ -5510,6 +5615,56 @@ void Controller::drawTacticalToolbar(Canvas2D &canvas) const {
 		canvas.addRect(btn.rect, border);
 		font.draw(canvas, float2(btn.rect.x() + 7.0f, btn.rect.y() + 4.0f),
 				  {(IColor)text_col, ColorId::black}, btn.label);
+	}
+
+	if(hovered_btn) {
+		const char *tip = "";
+		switch(hovered_btn->action_id) {
+		case 0:
+			tip = "Swap active and secondary weapon";
+			break;
+		case 1:
+			tip = "Cycle combat mode: RT / CTB / Squad TB / Individual TB";
+			break;
+		case 2:
+			tip = "Cycle aimed shot body zone (Torso / Head / Eyes / Arms / Legs / Groin)";
+			break;
+		case 3:
+			tip = "Toggle Sneak mode to reduce enemy detection range";
+			break;
+		case 4:
+			tip = "Toggle Overwatch to auto-fire on enemies entering sight";
+			break;
+		case 5:
+			tip = "Throw equipped grenade toward cursor location";
+			break;
+		case 6:
+			tip = "Cycle squad formation (Line / Wedge / Column / Box)";
+			break;
+		case 7:
+			tip = "Cycle squad AI stance (Aggressive / Defensive / Guard / Follow)";
+			break;
+		case 8:
+			tip = "Attempt to pickpocket a nearby character";
+			break;
+		default:
+			break;
+		}
+		if(tip[0] != '\0') {
+			float2 tsz = float2(font.evalExtents(tip).size());
+			float pad_x = 8.0f, pad_y = 4.0f;
+			float tw = tsz.x + pad_x * 2.0f;
+			float th = tsz.y + pad_y * 2.0f;
+			float tx = clamp(hovered_btn->rect.center().x - tw * 0.5f, 8.0f,
+							 max(8.0f, vp_size.x - tw - 8.0f));
+			float ty = max(8.0f, hovered_btn->rect.y() - th - 6.0f);
+			FRect tip_rect(float2(tx, ty), float2(tx + tw, ty + th));
+			canvas.setMaterial({});
+			canvas.addFilledRect(tip_rect, FColor(0.02f, 0.05f, 0.03f, 0.94f));
+			canvas.addRect(tip_rect, FColor(0.95f, 0.86f, 0.35f, 0.95f));
+			font.draw(canvas, float2(tx + pad_x, ty + pad_y),
+					  {(IColor)FColor(0.98f, 0.96f, 0.80f, 1.0f), ColorId::black}, tip);
+		}
 	}
 }
 
@@ -5925,6 +6080,38 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 	}
 }
 
+void Controller::drawMpChatBar(Canvas2D &canvas) const {
+	if(!m_mp_chat_open || singlePlayerMode() || m_video_player.isPlaying())
+		return;
+	if(!dynamic_cast<const DeathMatch *>(m_game_mode))
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	float2 vp_size = float2(canvas.viewport().size());
+	float bar_w = min(520.0f, max(280.0f, vp_size.x - 24.0f));
+	float bar_h = 28.0f;
+	float bx = 12.0f;
+	float hud_bottom_offset = (m_hud && m_hud->isVisible()) ? 178.0f : 12.0f;
+	float by = max(12.0f, vp_size.y - bar_h - hud_bottom_offset);
+	FRect bar(float2(bx, by), float2(bx + bar_w, by + bar_h));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(bar, FColor(0.03f, 0.07f, 0.04f, 0.92f));
+	canvas.addRect(bar, FColor(0.45f, 0.98f, 0.50f, 0.96f));
+
+	string text = "Say: " + m_mp_chat_buf + "_";
+	float max_w = bar_w - 16.0f;
+	if(float(font.evalExtents(text).width()) > max_w) {
+		string visible = m_mp_chat_buf;
+		while(visible.size() > 1 &&
+			  float(font.evalExtents("Say: ..." + visible + "_").width()) > max_w)
+			visible.erase(visible.begin());
+		text = "Say: ..." + visible + "_";
+	}
+	font.draw(canvas, float2(bx + 8.0f, by + 5.0f),
+			  {(IColor)FColor(0.88f, 1.0f, 0.86f, 1.0f), ColorId::black}, text);
+}
+
 void Controller::drawHudNotification(Canvas2D &canvas) const {
 	if(m_hud_toast.empty() || m_hud_toast_timer <= 0.0f)
 		return;
@@ -5994,7 +6181,36 @@ void Controller::drawEnemyTurnBanner(Canvas2D &canvas) const {
 }
 
 void Controller::drawWorldOverlays(Canvas2D &canvas) const {
-	// 0. Muzzle Flash & Tracer VFX (both SP & MP)
+	// 0a. Ground Blood & Scorch Decals (both SP & MP)
+	if(!m_ground_decals.empty()) {
+		canvas.setMaterial({});
+		FRect vp(canvas.viewport());
+		for(const auto &d : m_ground_decals) {
+			float2 pt = worldToScreen(d.pos) - float2(m_view_pos);
+			if(pt.x + d.radius < vp.x() || pt.x - d.radius > vp.ex() ||
+			   pt.y + d.radius < vp.y() || pt.y - d.radius > vp.ey())
+				continue;
+			canvas.addFilledEllipse(pt, float2(d.radius, d.radius * 0.52f), d.color, 16);
+		}
+	}
+
+	// 0b. Subtle atmospheric Day/Night ambient tint (SP outside bunkers)
+	if(const auto *sp_tint = singlePlayerMode(); sp_tint && !isBunkerMap()) {
+		int hour = SinglePlayerMode::campaignState().campaign_hours % 24;
+		if(hour < 0)
+			hour += 24;
+		FColor tint(0.0f, 0.0f, 0.0f, 0.0f);
+		if(hour >= 20 || hour < 5)
+			tint = FColor(0.04f, 0.08f, 0.22f, 0.16f);
+		else if((hour >= 5 && hour < 7) || (hour >= 18 && hour < 20))
+			tint = FColor(0.85f, 0.45f, 0.14f, 0.08f);
+		if(tint.a > 0.0f) {
+			canvas.setMaterial({});
+			canvas.addFilledRect(FRect(canvas.viewport()), tint);
+		}
+	}
+
+	// 0c. Muzzle Flash & Tracer VFX (both SP & MP)
 	if(!m_visual_tracers.empty()) {
 		canvas.setMaterial({});
 		float prev_w = canvas.segmentWidth();

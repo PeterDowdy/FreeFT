@@ -200,6 +200,128 @@ int Socket::receive(Span<char> buffer, Address &source) {
 	return len < 0 ? 0 : len;
 }
 
+namespace {
+
+static constexpr int s_compress_min_payload = 256;
+
+// Lightweight symmetric RLE + 256-byte sliding-window LZ byte compressor.
+// Token byte `t`:
+//   0x00..0x7F: literal run of (t + 1) raw bytes (1..128)
+//   0x80..0xBF: RLE run of (t - 0x80 + 3) copies of the next 1 byte (3..66)
+//   0xC0..0xFF: LZ match of (t - 0xC0 + 3) bytes at back-distance (next_byte + 1) (1..256)
+void compressPayload(CSpan<char> src, PodVector<char> &dst) {
+	dst.clear();
+	dst.reserve(src.size());
+	const u8 *in = reinterpret_cast<const u8 *>(src.data());
+	int n = src.size();
+	int i = 0;
+	int lit_start = 0;
+
+	auto pushByte = [&](char b) {
+		int old_size = (int)dst.size();
+		dst.resize(old_size + 1);
+		dst[old_size] = b;
+	};
+
+	auto flushLiterals = [&](int end) {
+		while(lit_start < end) {
+			int chunk = min(128, end - lit_start);
+			pushByte(static_cast<char>(static_cast<u8>(chunk - 1)));
+			int old_size = (int)dst.size();
+			dst.resize(old_size + chunk);
+			memcpy(dst.data() + old_size, in + lit_start, chunk);
+			lit_start += chunk;
+		}
+	};
+
+	while(i < n) {
+		int rle_len = 1;
+		while(i + rle_len < n && rle_len < 66 && in[i + rle_len] == in[i])
+			rle_len++;
+
+		int best_lz_len = 0;
+		int best_lz_dist = 0;
+		if(rle_len < 66 && i > 0 && n - i >= 3) {
+			int max_dist = min(256, i);
+			int max_len = min(66, n - i);
+			for(int dist = 1; dist <= max_dist; dist++) {
+				if(in[i - dist] != in[i] || in[i - dist + 1] != in[i + 1] ||
+				   in[i - dist + 2] != in[i + 2])
+					continue;
+				int len = 3;
+				while(len < max_len && in[i - dist + len] == in[i + len])
+					len++;
+				if(len > best_lz_len) {
+					best_lz_len = len;
+					best_lz_dist = dist;
+					if(best_lz_len == max_len)
+						break;
+				}
+			}
+		}
+
+		if(rle_len >= 3 && rle_len >= best_lz_len) {
+			flushLiterals(i);
+			pushByte(static_cast<char>(static_cast<u8>(0x80 + (rle_len - 3))));
+			pushByte(static_cast<char>(in[i]));
+			i += rle_len;
+			lit_start = i;
+		} else if(best_lz_len >= 3) {
+			flushLiterals(i);
+			pushByte(static_cast<char>(static_cast<u8>(0xC0 + (best_lz_len - 3))));
+			pushByte(static_cast<char>(static_cast<u8>(best_lz_dist - 1)));
+			i += best_lz_len;
+			lit_start = i;
+		} else {
+			i++;
+		}
+	}
+
+	flushLiterals(n);
+}
+
+bool decompressPayload(CSpan<char> src, PodVector<char> &dst, int max_out_size) {
+	dst.clear();
+	const u8 *in = reinterpret_cast<const u8 *>(src.data());
+	int in_size = src.size();
+	int pos = 0;
+
+	while(pos < in_size) {
+		u8 tag = in[pos++];
+		if(tag < 0x80) {
+			int len = (int)tag + 1;
+			if(pos + len > in_size || (int)dst.size() + len > max_out_size)
+				return false;
+			int old_size = (int)dst.size();
+			dst.resize(old_size + len);
+			memcpy(dst.data() + old_size, in + pos, len);
+			pos += len;
+		} else if(tag < 0xC0) {
+			int len = (int)(tag - 0x80) + 3;
+			if(pos >= in_size || (int)dst.size() + len > max_out_size)
+				return false;
+			char val = static_cast<char>(in[pos++]);
+			int old_size = (int)dst.size();
+			dst.resize(old_size + len);
+			memset(dst.data() + old_size, val, len);
+		} else {
+			int len = (int)(tag - 0xC0) + 3;
+			if(pos >= in_size || (int)dst.size() + len > max_out_size)
+				return false;
+			int dist = (int)in[pos++] + 1;
+			if(dist > (int)dst.size())
+				return false;
+			int old_size = (int)dst.size();
+			dst.resize(old_size + len);
+			for(int k = 0; k < len; k++)
+				dst[old_size + k] = dst[old_size - dist + k];
+		}
+	}
+	return true;
+}
+
+}
+
 RecvResult Socket::receive(InPacket &packet, Address &source) {
 	auto data = packet.extractBuffer();
 	data.resize(limits::recv_packet_size);
@@ -211,6 +333,34 @@ RecvResult Socket::receive(InPacket &packet, Address &source) {
 		return RecvResult::invalid;
 
 	data.resize(new_size);
+
+	MemoryStream hdr_reader(cspan(data.data(), PacketInfo::header_size));
+	PacketInfo hdr_info;
+	hdr_info.load(hdr_reader);
+	if(!hdr_info.valid())
+		return RecvResult::invalid;
+
+	if(hdr_info.flags & PacketFlag::compressed) {
+		PodVector<char> raw_payload;
+		int max_payload = limits::recv_packet_size - PacketInfo::header_size;
+		if(!decompressPayload(
+			   cspan(data.data() + PacketInfo::header_size, new_size - PacketInfo::header_size),
+			   raw_payload, max_payload))
+			return RecvResult::invalid;
+
+		hdr_info.flags &= ~PacketFlags(PacketFlag::compressed);
+		MemoryStream hdr_writer = memorySaver(PacketInfo::header_size);
+		hdr_info.save(hdr_writer);
+
+		PodVector<char> rebuilt(PacketInfo::header_size + (int)raw_payload.size());
+		memcpy(rebuilt.data(), hdr_writer.data().data(), PacketInfo::header_size);
+		if(!raw_payload.empty())
+			memcpy(rebuilt.data() + PacketInfo::header_size, raw_payload.data(),
+				   raw_payload.size());
+		packet = std::move(rebuilt);
+		return packet.info.valid() ? RecvResult::valid : RecvResult::invalid;
+	}
+
 	packet = std::move(data);
 	return packet.info.valid() ? RecvResult::valid : RecvResult::invalid;
 }
@@ -218,9 +368,37 @@ RecvResult Socket::receive(InPacket &packet, Address &source) {
 void Socket::send(CSpan<char> data, const Address &target) {
 	DASSERT(m_fd);
 
+	PodVector<char> compressed_packet;
+	CSpan<char> wire_data = data;
+
+	int payload_size = data.size() - PacketInfo::header_size;
+	if(payload_size > s_compress_min_payload) {
+		MemoryStream hdr_reader(cspan(data.data(), PacketInfo::header_size));
+		PacketInfo hdr_info;
+		hdr_info.load(hdr_reader);
+		if(hdr_info.valid() && !(hdr_info.flags & PacketFlag::compressed)) {
+			PodVector<char> comp_payload;
+			compressPayload(cspan(data.data() + PacketInfo::header_size, payload_size),
+							comp_payload);
+			if((int)comp_payload.size() < payload_size) {
+				hdr_info.flags |= PacketFlag::compressed;
+				MemoryStream hdr_writer = memorySaver(PacketInfo::header_size);
+				hdr_info.save(hdr_writer);
+
+				compressed_packet.resize(PacketInfo::header_size + (int)comp_payload.size());
+				memcpy(compressed_packet.data(), hdr_writer.data().data(), PacketInfo::header_size);
+				if(!comp_payload.empty())
+					memcpy(compressed_packet.data() + PacketInfo::header_size, comp_payload.data(),
+						   comp_payload.size());
+				wire_data = compressed_packet;
+			}
+		}
+	}
+
 	sockaddr_in addr;
 	toSockAddr(target, &addr);
-	int ret = sendto(m_fd, data.data(), data.size(), 0, (struct sockaddr *)&addr, sizeof(addr));
+	int ret = sendto(m_fd, wire_data.data(), wire_data.size(), 0, (struct sockaddr *)&addr,
+					 sizeof(addr));
 	if(ret < 0) {
 		//TODO: handle errors
 	}

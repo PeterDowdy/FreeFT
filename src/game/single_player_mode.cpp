@@ -130,6 +130,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {7, 8, 9};
 	}
+	SinglePlayerMode::clampRacialStats(rpg);
 	rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
 	rpg.ap = rpg.max_ap;
 	return rpg;
@@ -345,7 +346,9 @@ static int maxPerkRanks(const string &perk_name) {
 	if(perk_name == "Toughness" || perk_name == "More Criticals" || perk_name == "Strong Back")
 		return 3;
 	if(perk_name == "Action Boy" || perk_name == "Lifegiver" ||
-	   perk_name == "Bonus Ranged Damage" || perk_name == "Bonus HtH Damage")
+	   perk_name == "Bonus Ranged Damage" || perk_name == "Bonus HtH Damage" ||
+	   perk_name == "Rad Resistance" || perk_name == "Snakeater" || perk_name == "Healer" ||
+	   perk_name == "Bonus Move")
 		return 2;
 	return 1;
 }
@@ -364,7 +367,13 @@ static int radiationTier(int rad) {
 
 static float effectiveMaxAP(const SoldierRPG &rpg) {
 	float rad_penalty = float(radiationTier(rpg.radiation));
-	return max(2.0f, rpg.max_ap - rad_penalty);
+	float chem_bonus = 0.0f;
+	if(rpg.jet_timer > 0.0)
+		chem_bonus += 2.0f;
+	if(rpg.afterburner_timer > 0.0)
+		chem_bonus += 1.0f;
+	float perk_bonus = float(perkRank(rpg, "Bonus Move"));
+	return max(2.0f, rpg.max_ap + chem_bonus + perk_bonus - rad_penalty);
 }
 
 static bool isRobotActor(const Actor *actor, const SoldierRPG *rpg = nullptr) {
@@ -832,8 +841,10 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			continue;
 		}
 		if(line.find("</soldier>") != string::npos) {
-			if(in_soldier && !cur_soldier_name.empty())
+			if(in_soldier && !cur_soldier_name.empty()) {
+				clampRacialStats(cur_soldier);
 				loaded.soldiers[cur_soldier_name] = std::move(cur_soldier);
+			}
 			in_soldier = false;
 			continue;
 		}
@@ -1453,6 +1464,51 @@ SoldierRPG &SinglePlayerMode::soldierRPG(const string &name) {
 	return it->second;
 }
 
+void SinglePlayerMode::clampRacialStats(SoldierRPG &rpg) {
+	string r = toLower(rpg.race);
+	if(r.find("ghoul") != string::npos) {
+		rpg.str = clamp(rpg.str, 1, 8);
+		rpg.per = clamp(rpg.per, 4, 13);
+		rpg.end = clamp(rpg.end, 1, 10);
+		rpg.cha = clamp(rpg.cha, 1, 8);
+		rpg.intel = clamp(rpg.intel, 2, 10);
+		rpg.agi = clamp(rpg.agi, 1, 9);
+		rpg.lck = clamp(rpg.lck, 1, 12);
+	} else if(r.find("mutant") != string::npos) {
+		rpg.str = clamp(rpg.str, 5, 13);
+		rpg.per = clamp(rpg.per, 1, 11);
+		rpg.end = clamp(rpg.end, 4, 11);
+		rpg.cha = clamp(rpg.cha, 1, 7);
+		rpg.intel = clamp(rpg.intel, 1, 8);
+		rpg.agi = clamp(rpg.agi, 1, 8);
+		rpg.lck = clamp(rpg.lck, 1, 10);
+	} else if(r.find("deathclaw") != string::npos) {
+		rpg.str = clamp(rpg.str, 6, 14);
+		rpg.per = clamp(rpg.per, 4, 12);
+		rpg.end = clamp(rpg.end, 4, 12);
+		rpg.cha = clamp(rpg.cha, 1, 3);
+		rpg.intel = clamp(rpg.intel, 1, 4);
+		rpg.agi = clamp(rpg.agi, 4, 12);
+		rpg.lck = clamp(rpg.lck, 1, 10);
+	} else if(r.find("robot") != string::npos) {
+		rpg.str = clamp(rpg.str, 7, 12);
+		rpg.per = clamp(rpg.per, 7, 12);
+		rpg.end = clamp(rpg.end, 7, 12);
+		rpg.cha = clamp(rpg.cha, 1, 5);
+		rpg.intel = clamp(rpg.intel, 1, 10);
+		rpg.agi = clamp(rpg.agi, 1, 10);
+		rpg.lck = clamp(rpg.lck, 1, 5);
+	} else {
+		rpg.str = clamp(rpg.str, 1, 10);
+		rpg.per = clamp(rpg.per, 1, 10);
+		rpg.end = clamp(rpg.end, 1, 10);
+		rpg.cha = clamp(rpg.cha, 1, 10);
+		rpg.intel = clamp(rpg.intel, 1, 10);
+		rpg.agi = clamp(rpg.agi, 1, 10);
+		rpg.lck = clamp(rpg.lck, 1, 10);
+	}
+}
+
 SoldierRPG *SinglePlayerMode::activeSoldierRPG() {
 	if(!m_pc)
 		return nullptr;
@@ -1520,13 +1576,19 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 	int skill = weaponSkillForProto(*rpg, weapon);
 	int eff_per = rpg->per + (rpg->mentats_timer > 0.0 ? 2 : 0);
 	float mult = 1.0f + max(0, skill - 50) * 0.015f + max(0, eff_per - 5) * 0.12f;
-	if(!weapon.isDummy() && rpg->str < 6) {
+	if(!weapon.isDummy() && rpg->str < 6 && !hasPerkName(*rpg, "Weapon Handling")) {
 		WeaponClass wc = weapon.classId();
 		if(wc == WeaponClass::heavy || wc == WeaponClass::minigun || wc == WeaponClass::rocket)
 			mult *= 0.80f;
 	}
 	if(hasPerkName(*rpg, "Sharpshooter"))
 		mult *= 1.35f;
+	if(hasPerkName(*rpg, "Mutate!"))
+		mult *= 1.10f;
+	if(rpg->voodoo_timer > 0.0)
+		mult *= 1.10f;
+	if(rpg->healing_powder_timer > 0.0)
+		mult *= 0.90f;
 	if(hasTrait(*rpg, "One Hander"))
 		mult *= isOneHandedWeapon(weapon) ? 1.20f : 0.75f;
 	if(hasTrait(*rpg, "Jinxed"))
@@ -1542,7 +1604,8 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 	else if(rpg->radiation >= 200)
 		mult *= 0.90f;
 	if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
-	   rpg->psycho_timer <= 0.0)
+	   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
+	   rpg->mutie_timer <= 0.0)
 		mult *= 0.85f;
 	return clamp(mult, 0.35f, 8.0f);
 }
@@ -1566,11 +1629,30 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 			mult *= 1.30f;
 		if(int hth_ranks = perkRank(*rpg, "Bonus HtH Damage"); hth_ranks > 0)
 			mult *= 1.0f + 0.25f * float(hth_ranks);
+		if(hasPerkName(*rpg, "Bonus HtH Attacks"))
+			mult *= 1.20f;
+		if(rpg->mutie_timer > 0.0)
+			mult *= 1.20f;
 	} else {
 		if(int ranged_ranks = perkRank(*rpg, "Bonus Ranged Damage"); ranged_ranks > 0)
 			mult *= 1.0f + 0.25f * float(ranged_ranks);
+		if(!weapon.isDummy()) {
+			string wid = toLower(weapon.id());
+			string wammo = toLower(weapon.proto().ammo_class_id);
+			if(hasPerkName(*rpg, "Pyromaniac") &&
+			   (wid.find("flamer") != string::npos || wid.find("fire") != string::npos ||
+				wid.find("incen") != string::npos || wid.find("molotov") != string::npos ||
+				wammo.find("flamer") != string::npos || wammo.find("fire") != string::npos))
+				mult *= 1.25f;
+			if(hasPerkName(*rpg, "Demolition Expert") && weapon.classId() == WeaponClass::rocket)
+				mult *= 1.25f;
+		}
 	}
 	if(hasPerkName(*rpg, "Living Anatomy"))
+		mult *= 1.10f;
+	if(rpg->sneaking && hasPerkName(*rpg, "Silent Death"))
+		mult *= 2.0f;
+	if(hasPerkName(*rpg, "Mutate!"))
 		mult *= 1.10f;
 	if(hasTrait(*rpg, "Finesse"))
 		mult *= 0.85f;
@@ -1578,6 +1660,8 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 		mult *= 1.05f;
 
 	float crit_chance = float(rpg->lck) * 0.02f;
+	if(rpg->voodoo_timer > 0.0)
+		crit_chance += 0.15f;
 	const Actor *attacker = m_world.refEntity<Actor>(ref);
 	switch(aimZone(attacker)) {
 	case 1: // Head
@@ -1596,7 +1680,7 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	default:
 		break;
 	}
-	if(hasPerkName(*rpg, "Sniper"))
+	if(!melee && hasPerkName(*rpg, "Sniper"))
 		crit_chance += 0.30f + float(rpg->lck) * 0.05f;
 	if(int mc_ranks = perkRank(*rpg, "More Criticals"); mc_ranks > 0)
 		crit_chance += 0.08f * float(mc_ranks);
@@ -1627,6 +1711,10 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref) const {
 		mult *= max(0.55f, 1.0f - 0.15f * float(tough_ranks));
 	if(rpg->psycho_timer > 0.0)
 		mult *= 0.75f;
+	if(rpg->mutie_timer > 0.0)
+		mult *= 0.80f;
+	if(hasPerkName(*rpg, "Mutate!"))
+		mult *= 0.90f;
 	if(rpg->radiation >= 800)
 		mult *= 1.40f;
 	else if(rpg->radiation >= 600)
@@ -1636,7 +1724,8 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref) const {
 	else if(rpg->radiation >= 200)
 		mult *= 1.10f;
 	if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
-	   rpg->psycho_timer <= 0.0)
+	   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
+	   rpg->mutie_timer <= 0.0)
 		mult *= 1.10f;
 	return clamp(mult, 0.35f, 1.40f);
 }
@@ -1657,16 +1746,24 @@ float SinglePlayerMode::rpgSneakDetectionFactor(EntityRef ref) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg || !rpg->sneaking)
 		return 1.0f;
-	return clamp(1.0f - float(rpg->skills[7]) * 0.0045f, 0.20f, 0.85f);
+	float factor = clamp(1.0f - float(rpg->skills[7]) * 0.0045f, 0.20f, 0.85f);
+	if(hasPerkName(*rpg, "Ghost"))
+		factor = clamp(factor * 0.80f, 0.15f, 0.85f);
+	return factor;
 }
 
 const vector<string> &SinglePlayerMode::availablePerks() {
 	static const vector<string> s_perks = {
-		"Awareness",          "Toughness",        "Bonus Rate of Fire", "Sniper",
-		"Action Boy",         "Lifegiver",        "Better Criticals",   "Slayer",
-		"Sharpshooter",       "Bonus Ranged Damage", "Bonus HtH Damage", "Living Anatomy",
-		"Dodger",             "Strong Back",      "Rad Resistance",     "Faster Healing",
-		"Demolition Expert",  "Educated",         "Swift Learner",      "More Criticals",
+		"Awareness",          "Toughness",           "Bonus Rate of Fire", "Sniper",
+		"Action Boy",         "Lifegiver",           "Better Criticals",   "Slayer",
+		"Sharpshooter",       "Bonus Ranged Damage", "Bonus HtH Damage",   "Living Anatomy",
+		"Dodger",             "Strong Back",         "Rad Resistance",     "Faster Healing",
+		"Demolition Expert",  "Educated",            "Swift Learner",      "More Criticals",
+		"Silent Death",       "Bonus HtH Attacks",   "Ghost",              "Master Thief",
+		"Master Trader",      "Scout",               "Pathfinder",         "Snakeater",
+		"Stonewall",          "Pyromaniac",          "Pickpocket",         "Mutate!",
+		"Tag!",               "Healer",              "Pack Rat",           "Quick Recovery",
+		"Weapon Handling",    "Thief",               "Medic",              "Bonus Move",
 	};
 	return s_perks;
 }
@@ -1696,7 +1793,7 @@ bool SinglePlayerMode::canChoosePerk(const string &perk_name) const {
 	if(perk_name == "Toughness")
 		return rpg->level >= 3 && rpg->end >= 6;
 	if(perk_name == "Bonus Rate of Fire")
-		return rpg->level >= 12 && rpg->agi >= 7 && rpg->per >= 6 && rpg->intel >= 6;
+		return rpg->level >= 9 && rpg->agi >= 7 && rpg->intel >= 6;
 	if(perk_name == "Sniper")
 		return rpg->level >= 12 && rpg->agi >= 8 && rpg->per >= 8;
 	if(perk_name == "Action Boy")
@@ -1714,7 +1811,7 @@ bool SinglePlayerMode::canChoosePerk(const string &perk_name) const {
 	if(perk_name == "Bonus HtH Damage")
 		return rpg->level >= 3 && rpg->agi >= 6 && rpg->str >= 6;
 	if(perk_name == "Living Anatomy")
-		return rpg->level >= 9 && (rpg->skills[6] >= 60 || rpg->intel >= 7);
+		return rpg->level >= 6 && rpg->skills[6] >= 60;
 	if(perk_name == "Dodger")
 		return rpg->level >= 6 && rpg->agi >= 6;
 	if(perk_name == "Strong Back")
@@ -1724,13 +1821,54 @@ bool SinglePlayerMode::canChoosePerk(const string &perk_name) const {
 	if(perk_name == "Faster Healing")
 		return rpg->level >= 3 && rpg->end >= 6;
 	if(perk_name == "Demolition Expert")
-		return rpg->level >= 6 && rpg->agi >= 4 && rpg->skills[9] >= 50;
+		return rpg->level >= 6 && rpg->skills[9] >= 60;
 	if(perk_name == "Educated")
 		return rpg->level >= 6 && rpg->intel >= 6;
 	if(perk_name == "Swift Learner")
 		return rpg->level >= 3 && rpg->intel >= 4;
 	if(perk_name == "More Criticals")
 		return rpg->level >= 6 && rpg->lck >= 6;
+	if(perk_name == "Silent Death")
+		return rpg->level >= 12 && rpg->agi >= 10 && rpg->skills[7] >= 50;
+	if(perk_name == "Bonus HtH Attacks")
+		return rpg->level >= 9 && rpg->agi >= 6;
+	if(perk_name == "Ghost")
+		return rpg->level >= 3 && rpg->skills[7] >= 40;
+	if(perk_name == "Master Thief")
+		return rpg->level >= 6 && rpg->skills[8] >= 50;
+	if(perk_name == "Master Trader")
+		return rpg->level >= 6 && rpg->cha >= 7;
+	if(perk_name == "Scout")
+		return rpg->level >= 3 && rpg->per >= 7;
+	if(perk_name == "Pathfinder")
+		return rpg->level >= 6 && rpg->end >= 6;
+	if(perk_name == "Snakeater")
+		return rpg->level >= 6 && rpg->end >= 3;
+	if(perk_name == "Stonewall")
+		return rpg->level >= 3 && rpg->str >= 6;
+	if(perk_name == "Pyromaniac")
+		return rpg->level >= 9;
+	if(perk_name == "Pickpocket")
+		return rpg->level >= 9 && rpg->agi >= 8;
+	if(perk_name == "Mutate!")
+		return rpg->level >= 9;
+	if(perk_name == "Tag!")
+		return rpg->level >= 12;
+	if(perk_name == "Healer")
+		return rpg->level >= 3 && rpg->per >= 7 && rpg->agi >= 6 && rpg->intel >= 5 &&
+			   rpg->skills[5] >= 40;
+	if(perk_name == "Pack Rat")
+		return rpg->level >= 6;
+	if(perk_name == "Quick Recovery")
+		return rpg->level >= 3 && rpg->agi >= 5;
+	if(perk_name == "Weapon Handling")
+		return rpg->level >= 12 && rpg->agi >= 5;
+	if(perk_name == "Thief")
+		return rpg->level >= 3;
+	if(perk_name == "Medic")
+		return rpg->level >= 12 && (rpg->skills[5] >= 40 || rpg->skills[6] >= 40);
+	if(perk_name == "Bonus Move")
+		return rpg->level >= 6 && rpg->agi >= 5;
 	return true;
 }
 
@@ -1757,6 +1895,29 @@ bool SinglePlayerMode::choosePerk(const string &perk_name) {
 	} else if(perk_name == "Living Anatomy") {
 		rpg->skills[5] = min(300, rpg->skills[5] + 10);
 		rpg->skills[6] = min(300, rpg->skills[6] + 10);
+	} else if(perk_name == "Master Thief") {
+		rpg->skills[7] = min(300, rpg->skills[7] + 15);
+		rpg->skills[8] = min(300, rpg->skills[8] + 15);
+	} else if(perk_name == "Thief") {
+		rpg->skills[7] = min(300, rpg->skills[7] + 10);
+		rpg->skills[8] = min(300, rpg->skills[8] + 10);
+		rpg->skills[9] = min(300, rpg->skills[9] + 10);
+	} else if(perk_name == "Medic") {
+		rpg->skills[5] = min(300, rpg->skills[5] + 10);
+		rpg->skills[6] = min(300, rpg->skills[6] + 10);
+	} else if(perk_name == "Bonus Move") {
+		rpg->ap = min(effectiveMaxAP(*rpg), rpg->ap + 1.0f);
+	} else if(perk_name == "Tag!") {
+		int lowest_idx = 0;
+		for(int idx = 1; idx < 5; idx++) {
+			if(rpg->skills[idx] < rpg->skills[lowest_idx])
+				lowest_idx = idx;
+		}
+		rpg->skills[lowest_idx] = min(300, rpg->skills[lowest_idx] + 20);
+		if(!isTagSkill(*rpg, lowest_idx))
+			rpg->tag_skills.push_back(lowest_idx);
+		pushToast(string("Tag! boosted ") + SoldierRPG::skillName(lowest_idx) + " (+20)!");
+		return true;
 	}
 
 	int new_rank = perkRank(*rpg, perk_name.c_str());
@@ -1808,8 +1969,9 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		return true;
 	}
 
-	if(rpg->traits.size() >= 2) {
-		pushToast("Maximum 2 traits allowed!");
+	size_t max_traits = hasPerkName(*rpg, "Mutate!") ? 3 : 2;
+	if(rpg->traits.size() >= max_traits) {
+		pushToast("Maximum " + std::to_string(max_traits) + " traits allowed!");
 		return false;
 	}
 
@@ -1895,12 +2057,46 @@ int SinglePlayerMode::recruitCost(int base_cost) const {
 int SinglePlayerMode::barterBuyPrice(int base_price) const {
 	int barter = activeBarterSkill();
 	float mult = clamp(1.0f - float(barter) * 0.0025f, 0.50f, 1.0f);
+	bool has_master_trader = false;
+	const auto &soldiers = campaignState().soldiers;
+	for(int i = 0; i < pcCount(); i++) {
+		if(const PlayableCharacter *p = pcAt(i)) {
+			auto it = soldiers.find(p->character().name());
+			if(it != soldiers.end() && hasPerkName(it->second, "Master Trader")) {
+				has_master_trader = true;
+				break;
+			}
+		}
+	}
+	if(!has_master_trader) {
+		if(const SoldierRPG *rpg = activeSoldierRPG(); rpg && hasPerkName(*rpg, "Master Trader"))
+			has_master_trader = true;
+	}
+	if(has_master_trader)
+		mult = max(0.35f, mult * 0.85f);
 	return max(1, int(std::round(float(base_price) * mult)));
 }
 
 int SinglePlayerMode::barterSellPrice(int base_price) const {
 	int barter = activeBarterSkill();
 	float mult = clamp(1.0f + float(barter) * 0.004f, 1.0f, 1.80f);
+	bool has_master_trader = false;
+	const auto &soldiers = campaignState().soldiers;
+	for(int i = 0; i < pcCount(); i++) {
+		if(const PlayableCharacter *p = pcAt(i)) {
+			auto it = soldiers.find(p->character().name());
+			if(it != soldiers.end() && hasPerkName(it->second, "Master Trader")) {
+				has_master_trader = true;
+				break;
+			}
+		}
+	}
+	if(!has_master_trader) {
+		if(const SoldierRPG *rpg = activeSoldierRPG(); rpg && hasPerkName(*rpg, "Master Trader"))
+			has_master_trader = true;
+	}
+	if(has_master_trader)
+		mult = min(2.0f, mult * 1.15f);
 	return max(1, int(std::round(float(base_price) * mult)));
 }
 
@@ -2098,6 +2294,18 @@ bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
 	if(amount <= 0.0f)
 		return true;
 
+	bool has_pathfinder = false;
+	for(const auto &member_name : state.squad_roster) {
+		auto it = state.soldiers.find(member_name);
+		if(it != state.soldiers.end() && !it->second.kia &&
+		   hasPerkName(it->second, "Pathfinder")) {
+			has_pathfinder = true;
+			break;
+		}
+	}
+	if(has_pathfinder)
+		amount *= 0.75f;
+
 	int hours_add = max(1, int(std::round(amount * 0.5f)));
 	state.campaign_hours += hours_add;
 	while(state.campaign_hours >= 24) {
@@ -2285,6 +2493,10 @@ bool SinglePlayerMode::tryStealNearby() {
 		return false;
 
 	int steal_score = rpg->agi * 3 + max(rpg->skills[6], rpg->skills[7]);
+	if(hasPerkName(*rpg, "Master Thief"))
+		steal_score += 15;
+	if(hasPerkName(*rpg, "Pickpocket"))
+		steal_score += 25;
 
 	Actor *best_npc = nullptr;
 	float best_npc_dist = 16.0f;
@@ -2885,6 +3097,8 @@ bool SinglePlayerMode::spendAP(float cost) {
 				if(hasTrait(*rpg, "Fast Shot"))
 					cost -= 1.0f;
 				cost = max(1.0f, cost);
+			} else if(hasPerkName(*rpg, "Bonus HtH Attacks")) {
+				cost = max(1.0f, cost - 1.0f);
 			}
 		}
 	}
@@ -3261,7 +3475,9 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	grenade.duration = 0.65f;
 	grenade.damage_mult = 1.0f + float(max(0, throwing_skill - 30)) * 0.006f;
 	if(rpg && hasPerkName(*rpg, "Demolition Expert"))
-		grenade.damage_mult *= 1.35f;
+		grenade.damage_mult *= 1.25f;
+	if(rpg && grenade_type.find("molotov") != string::npos && hasPerkName(*rpg, "Pyromaniac"))
+		grenade.damage_mult *= 1.25f;
 	grenade.source_ref = actor->ref();
 	grenade.grenade_type = grenade_type;
 	m_grenades.push_back(grenade);
@@ -3493,13 +3709,14 @@ void SinglePlayerMode::customizeLeader(const string &name, int s, int p, int e, 
 	}
 
 	SoldierRPG &rpg = soldierRPG(leader_name);
-	rpg.str = clamp(s, 1, 10);
-	rpg.per = clamp(p, 1, 10);
-	rpg.end = clamp(e, 1, 10);
-	rpg.cha = clamp(c, 1, 10);
-	rpg.intel = clamp(i, 1, 10);
-	rpg.agi = clamp(a, 1, 10);
-	rpg.lck = clamp(l, 1, 10);
+	rpg.str = s;
+	rpg.per = p;
+	rpg.end = e;
+	rpg.cha = c;
+	rpg.intel = i;
+	rpg.agi = a;
+	rpg.lck = l;
+	clampRacialStats(rpg);
 	rpg.max_ap = clamp(5.0f + float(rpg.agi) * 0.5f, 6.0f, 12.0f);
 	rpg.ap = rpg.max_ap;
 
@@ -4012,6 +4229,8 @@ float SinglePlayerMode::maxCarryWeight(const SoldierRPG &rpg) const {
 												(25.0f + 25.0f * float(rpg.str));
 	if(int sb_ranks = perkRank(rpg, "Strong Back"); sb_ranks > 0)
 		base += 50.0f * float(sb_ranks);
+	if(hasPerkName(rpg, "Pack Rat"))
+		base *= 1.25f;
 	return base;
 }
 
@@ -4268,8 +4487,8 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 	if(hasTrait(rpg, "Chem Resistant"))
 		dur_mult *= 0.75;
 
-	auto rollAddiction = [&]() {
-		float chance = 0.15f;
+	auto rollAddiction = [&](float base_chance = 0.15f) {
+		float chance = base_chance;
 		if(hasTrait(rpg, "Chem Reliant"))
 			chance *= 2.0f;
 		if(hasTrait(rpg, "Chem Resistant"))
@@ -4278,6 +4497,21 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 			rpg.addiction_timer = max(rpg.addiction_timer, 120.0);
 			pushToast(soldier_name + " developed chem addiction!");
 		}
+	};
+
+	auto findChemEntry = [&](const char *id) -> int {
+		ProtoIndex pidx = findProto(id, ProtoId::other);
+		if(pidx.isValid()) {
+			int entry_id = inv.find(Item(pidx));
+			if(entry_id != -1)
+				return entry_id;
+		}
+		string target = toLower(string(id));
+		for(int i = 0; i < inv.size(); i++) {
+			if(inv[i].count > 0 && toLower(inv[i].item.id()) == target)
+				return i;
+		}
+		return -1;
 	};
 
 	auto tryBuffout = [&]() -> bool {
@@ -4345,10 +4579,7 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 	};
 
 	auto tryAntidote = [&]() -> bool {
-		ProtoIndex pidx = findProto("antidote", ProtoId::other);
-		if(!pidx.isValid())
-			return false;
-		int entry_id = inv.find(Item(pidx));
+		int entry_id = findChemEntry("antidote");
 		if(entry_id == -1)
 			return false;
 		inv.remove(entry_id, 1);
@@ -4358,8 +4589,119 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		return true;
 	};
 
+	auto tryJet = [&]() -> bool {
+		int entry_id = findChemEntry("jet");
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		rpg.jet_timer = 60.0 * dur_mult;
+		rpg.ap = min(effectiveMaxAP(rpg), rpg.ap + 2.0f);
+		pushToast("Used Jet (+2 AP/turn for 60s)");
+		rollAddiction(0.35f);
+		return true;
+	};
+
+	auto tryVoodoo = [&]() -> bool {
+		int entry_id = findChemEntry("voodoo");
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		rpg.voodoo_timer = 60.0 * dur_mult;
+		pushToast("Used Voodoo (+15% Crit, +10% Accuracy for 60s)");
+		rollAddiction(0.15f);
+		return true;
+	};
+
+	auto tryAlcohol = [&](const string &specific_id = "") -> bool {
+		static const char *s_booze_ids[4] = {"alcohol", "beer", "booze", "rot_gut"};
+		int entry_id = -1;
+		string used_id;
+		if(!specific_id.empty() && specific_id != "alcohol") {
+			entry_id = findChemEntry(specific_id.c_str());
+			used_id = specific_id;
+		} else {
+			for(const char *bid : s_booze_ids) {
+				entry_id = findChemEntry(bid);
+				if(entry_id != -1) {
+					used_id = bid;
+					break;
+				}
+			}
+		}
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		if(rpg.alcohol_timer <= 0.0) {
+			int old_str = rpg.str;
+			rpg.str += 1;
+			clampRacialStats(rpg);
+			rpg.alcohol_str_bonus = max(0, rpg.str - old_str);
+			rpg.alcohol_per_penalty = min(1, max(0, rpg.per - 1));
+			rpg.alcohol_int_penalty = min(1, max(0, rpg.intel - 1));
+			rpg.per -= rpg.alcohol_per_penalty;
+			rpg.intel -= rpg.alcohol_int_penalty;
+		}
+		rpg.alcohol_timer = 45.0 * dur_mult;
+		pushToast("Drank " + used_id + " (+1 STR, -1 PER/INT for 45s)");
+		return true;
+	};
+
+	auto tryHealingPowder = [&]() -> bool {
+		int entry_id = findChemEntry("healing_powder");
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		int max_hp = soldierMaxHP(actor, &rpg);
+		int heal = min(15, max(0, max_hp - actor->hitPoints()));
+		if(heal > 0)
+			adjustActorHP(actor, heal);
+		rpg.healing_powder_timer = 30.0 * dur_mult;
+		pushToast("Used Healing Powder (+" + std::to_string(heal) + " HP, -10% Accuracy for 30s)");
+		return true;
+	};
+
+	auto tryMutie = [&]() -> bool {
+		string r = toLower(rpg.race);
+		if(r.find("mutant") == string::npos && r.find("ghoul") == string::npos) {
+			if(chem_id == "mutie")
+				pushToast("Mutie only works on Super Mutants and Ghouls!");
+			return false;
+		}
+		int entry_id = findChemEntry("mutie");
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		rpg.mutie_timer = 60.0 * dur_mult;
+		pushToast("Used Mutie (+20% Melee & Defense for 60s)");
+		rollAddiction(0.15f);
+		return true;
+	};
+
+	auto tryAfterburnerGum = [&]() -> bool {
+		int entry_id = findChemEntry("afterburner_gum");
+		if(entry_id == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		rpg.afterburner_timer = 45.0 * dur_mult;
+		rpg.ap = min(effectiveMaxAP(rpg), rpg.ap + 1.0f);
+		pushToast("Chewed Afterburner Gum (+1 AP/turn for 45s)");
+		return true;
+	};
+
 	if(chem_id == "antidote")
 		return tryAntidote();
+	if(chem_id == "jet")
+		return tryJet();
+	if(chem_id == "voodoo")
+		return tryVoodoo();
+	if(chem_id == "alcohol" || chem_id == "beer" || chem_id == "booze" || chem_id == "rot_gut")
+		return tryAlcohol(chem_id);
+	if(chem_id == "healing_powder")
+		return tryHealingPowder();
+	if(chem_id == "mutie")
+		return tryMutie();
+	if(chem_id == "afterburner_gum")
+		return tryAfterburnerGum();
 	if(chem_id == "doctors_bag") {
 		ProtoIndex pidx = findProto("doctors_bag", ProtoId::other);
 		if(!pidx.isValid())
@@ -4390,7 +4732,8 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 	if(chem_id == "psycho")
 		return tryPsycho();
 
-	return tryPsycho() || tryBuffout() || tryMentats();
+	return tryJet() || tryVoodoo() || tryPsycho() || tryBuffout() || tryMentats() ||
+		   tryAfterburnerGum() || tryMutie() || tryAlcohol() || tryHealingPowder();
 }
 
 bool SinglePlayerMode::useUtilityItem(Actor *actor) {
@@ -4496,6 +4839,12 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 		}
 	}
 
+	// Healing Powder (+15 HP, -10% Accuracy for 30s)
+	if(!is_robot && missing > 0) {
+		if(useChem(actor, "healing_powder"))
+			return true;
+	}
+
 	// Nuka-Cola (+15 HP)
 	if(!is_robot && missing > 0) {
 		ProtoIndex proto = findProto("nuka_cola", ProtoId::other);
@@ -4542,7 +4891,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 				mine.pos = actor->pos();
 				mine.owner_faction = actor->factionId();
 				mine.radius = 16.0f;
-				mine.damage = hasPerkName(rpg, "Demolition Expert") ? 75.0f * 1.35f : 75.0f;
+				mine.damage = hasPerkName(rpg, "Demolition Expert") ? 75.0f * 1.25f : 75.0f;
 				mine.armed = false;
 				mine.arm_timer = 1.5f;
 				m_placed_mines.push_back(mine);
@@ -4552,25 +4901,13 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 		}
 	}
 
-	// Psycho / Buffout / Mentats delegation (biological soldiers only)
+	// Retail chems delegation (biological soldiers only)
 	if(!is_robot) {
-		ProtoIndex proto = findProto("psycho", ProtoId::other);
-		if(proto.isValid() && inv.find(Item(proto)) != -1) {
-			if(useChem(actor, "psycho"))
-				return true;
-		}
-	}
-	if(!is_robot) {
-		ProtoIndex proto = findProto("buffout", ProtoId::other);
-		if(proto.isValid() && inv.find(Item(proto)) != -1) {
-			if(useChem(actor, "buffout"))
-				return true;
-		}
-	}
-	if(!is_robot) {
-		ProtoIndex proto = findProto("mentats", ProtoId::other);
-		if(proto.isValid() && inv.find(Item(proto)) != -1) {
-			if(useChem(actor, "mentats"))
+		static const char *s_utility_chems[] = {
+			"jet", "voodoo", "psycho", "buffout", "mentats", "mutie", "afterburner_gum", "alcohol",
+		};
+		for(const char *cid : s_utility_chems) {
+			if(useChem(actor, cid))
 				return true;
 		}
 	}
@@ -4886,6 +5223,18 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost, const string 
 
 	SoldierRPG &rpg = soldierRPG(name);
 	rpg.actor_proto = proto_id;
+	if(rpg.race.empty() || rpg.race == "human") {
+		string plo = toLower(proto_id);
+		if(plo.find("ghoul") != string::npos)
+			rpg.race = "ghoul";
+		else if(plo.find("mutant") != string::npos)
+			rpg.race = "mutant";
+		else if(plo.find("deathclaw") != string::npos)
+			rpg.race = "deathclaw";
+		else if(plo.find("robot") != string::npos)
+			rpg.race = "robot";
+	}
+	clampRacialStats(rpg);
 	rpg.kia = false;
 	rpg.unconscious = false;
 	rpg.bleedout_accum = 0.0;
@@ -5270,6 +5619,10 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	};
 
 	float fa_scale = 1.0f + float(medic_rpg ? medic_rpg->skills[5] : 0) * 0.005f;
+	if(medic_rpg) {
+		if(int healer_ranks = perkRank(*medic_rpg, "Healer"); healer_ranks > 0)
+			fa_scale *= 1.0f + 0.15f * float(healer_ranks);
+	}
 	if(target_rpg && hasPerkName(*target_rpg, "Faster Healing"))
 		fa_scale *= 1.15f;
 	if(target_rpg && hasTrait(*target_rpg, "Fast Metabolism"))
@@ -5943,6 +6296,8 @@ void SinglePlayerMode::tick(double time_diff) {
 					continue;
 				int eff_per = pc_rpg.per + (pc_rpg.mentats_timer > 0.0 ? 2 : 0);
 				float scan_radius = 12.0f + float(eff_per) * 2.5f;
+				if(hasPerkName(pc_rpg, "Scout"))
+					scan_radius *= 1.25f;
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					const Trigger *tr = m_world.refEntity<Trigger>(n);
 					if(!tr || tr->classId() != TriggerClassId::trap_zone || !tr->isActive() ||
@@ -6044,6 +6399,55 @@ void SinglePlayerMode::tick(double time_diff) {
 					pushToast(pc_entry.character().name() + ": Psycho wore off");
 				}
 			}
+			if(rpg.jet_timer > 0.0) {
+				rpg.jet_timer -= time_diff;
+				if(rpg.jet_timer <= 0.0) {
+					rpg.jet_timer = 0.0;
+					rpg.ap = min(rpg.ap, effectiveMaxAP(rpg));
+					pushToast(pc_entry.character().name() + ": Jet wore off");
+				}
+			}
+			if(rpg.voodoo_timer > 0.0) {
+				rpg.voodoo_timer -= time_diff;
+				if(rpg.voodoo_timer <= 0.0) {
+					rpg.voodoo_timer = 0.0;
+					pushToast(pc_entry.character().name() + ": Voodoo wore off");
+				}
+			}
+			if(rpg.alcohol_timer > 0.0) {
+				rpg.alcohol_timer -= time_diff;
+				if(rpg.alcohol_timer <= 0.0) {
+					rpg.alcohol_timer = 0.0;
+					rpg.str = max(1, rpg.str - rpg.alcohol_str_bonus);
+					rpg.per += rpg.alcohol_per_penalty;
+					rpg.intel += rpg.alcohol_int_penalty;
+					rpg.alcohol_str_bonus = 0;
+					rpg.alcohol_per_penalty = 0;
+					rpg.alcohol_int_penalty = 0;
+					clampRacialStats(rpg);
+					pushToast(pc_entry.character().name() + ": Alcohol wore off");
+				}
+			}
+			if(rpg.healing_powder_timer > 0.0) {
+				rpg.healing_powder_timer -= time_diff;
+				if(rpg.healing_powder_timer <= 0.0)
+					rpg.healing_powder_timer = 0.0;
+			}
+			if(rpg.mutie_timer > 0.0) {
+				rpg.mutie_timer -= time_diff;
+				if(rpg.mutie_timer <= 0.0) {
+					rpg.mutie_timer = 0.0;
+					pushToast(pc_entry.character().name() + ": Mutie wore off");
+				}
+			}
+			if(rpg.afterburner_timer > 0.0) {
+				rpg.afterburner_timer -= time_diff;
+				if(rpg.afterburner_timer <= 0.0) {
+					rpg.afterburner_timer = 0.0;
+					rpg.ap = min(rpg.ap, effectiveMaxAP(rpg));
+					pushToast(pc_entry.character().name() + ": Afterburner Gum wore off");
+				}
+			}
 			if(rpg.super_stim_timer > 0.0) {
 				rpg.super_stim_timer -= time_diff;
 				if(rpg.super_stim_timer <= 0.0) {
@@ -6086,8 +6490,12 @@ void SinglePlayerMode::tick(double time_diff) {
 					if(rpg.poison_accum >= 5.0) {
 						int pticks = int(rpg.poison_accum / 5.0);
 						rpg.poison_accum -= double(pticks) * 5.0;
+						int snake_ranks = perkRank(rpg, "Snakeater");
+						float poison_resist =
+							(snake_ranks >= 2) ? 0.75f : (snake_ranks == 1 ? 0.50f : 0.0f);
 						for(int pt = 0; pt < pticks && rpg.poison > 0 && !actor->isDead(); pt++) {
-							adjustActorHP(actor, -2);
+							if(poison_resist <= 0.0f || m_world.random() >= poison_resist)
+								adjustActorHP(actor, -2);
 							rpg.poison = max(0, rpg.poison - 1);
 							if(actor->hitPoints() <= 0) {
 								rpg.kia = true;
@@ -6273,13 +6681,14 @@ void SinglePlayerMode::tick(double time_diff) {
 							m_rad_accum -= double(ticks) * 0.5;
 							if(rpg.rad_resist_timer <= 0.0 && !isRobotSoldier(rpg, actor)) {
 								float rad_scale = 1.0f;
-								if(hasPerkName(rpg, "Rad Resistance"))
-									rad_scale *= 0.5f;
+								int rad_ranks = perkRank(rpg, "Rad Resistance");
+								if(rad_ranks > 0)
+									rad_scale *= (rad_ranks >= 2 ? 0.25f : 0.5f);
 								if(hasTrait(rpg, "Fast Metabolism"))
 									rad_scale *= 1.5f;
 								int rad_gain = max(1, int(std::round(float(ticks) * rad_scale)));
-								if(hasPerkName(rpg, "Rad Resistance") && ticks == 1 &&
-								   m_world.random() < 0.5f)
+								if(rad_ranks > 0 && ticks == 1 &&
+								   m_world.random() < (rad_ranks >= 2 ? 0.75f : 0.5f))
 									rad_gain = 0;
 								rpg.radiation = min(1000, rpg.radiation + rad_gain);
 							}

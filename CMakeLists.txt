@@ -271,12 +271,14 @@ set(HEADERS_freeft_sys
     sys/config.h
     sys/data_sheet.h
     sys/gfx_device.h
+    sys/locale.h
 )
 
 set(SOURCES_freeft_sys
     sys/config.cpp
     sys/data_sheet.cpp
     sys/gfx_device.cpp
+    sys/locale.cpp
 )
 
 set(HEADERS_freeft_ui
