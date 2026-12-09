@@ -13,6 +13,7 @@
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
 #include "game/sprite.h"
+#include "game/trigger.h"
 #include "game/turret.h"
 #include "game/visibility.h"
 #include "gfx/scene_renderer.h"
@@ -429,13 +430,31 @@ static FRect charCreateStatPlusRect(const FRect &panel, int idx) {
 }
 
 static FRect charCreateTagRowRect(const FRect &panel, int slot) {
-	float y = panel.y() + 126.0f + float(slot) * 56.0f;
-	return FRect(float2(panel.x() + 368.0f, y), float2(panel.ex() - 24.0f, y + 46.0f));
+	float y = panel.y() + 112.0f + float(slot) * 38.0f;
+	return FRect(float2(panel.x() + 368.0f, y), float2(panel.ex() - 24.0f, y + 32.0f));
+}
+
+static FRect charCreateTraitRect(const FRect &panel, int idx) {
+	int col = idx % 2;
+	int row = idx / 2;
+	float total_w = (panel.ex() - 24.0f) - (panel.x() + 368.0f);
+	float gap_x = 8.0f;
+	float cell_w = (total_w - gap_x) * 0.5f;
+	float x = panel.x() + 368.0f + float(col) * (cell_w + gap_x);
+	float y = panel.y() + 266.0f + float(row) * 34.0f;
+	return FRect(float2(x, y), float2(x + cell_w, y + 28.0f));
 }
 
 static FRect charCreateApplyButtonRect(const FRect &panel) {
-	return FRect(float2(panel.x() + 368.0f, panel.ey() - 94.0f),
-				 float2(panel.ex() - 24.0f, panel.ey() - 50.0f));
+	return FRect(float2(panel.x() + 368.0f, panel.ey() - 88.0f),
+				 float2(panel.ex() - 24.0f, panel.ey() - 48.0f));
+}
+
+static FRect charSheetPerkRowRect(const FRect &panel, int idx) {
+	float left_x = panel.x() + 20.0f;
+	float left_w = 250.0f;
+	float y = panel.y() + 314.0f + float(idx) * 26.0f;
+	return FRect(float2(left_x + 8.0f, y), float2(left_x + left_w - 8.0f, y + 22.0f));
 }
 
 static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
@@ -1055,13 +1074,17 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name);
 				}
 			} else {
+				int final_cost = sp->recruitCost(rec.cost);
 				if(sp->pcCount() >= 6) {
 					m_modal_status = "Squad is full (6/6).";
-				} else if(state.scrip < rec.cost) {
+				} else if(state.scrip < final_cost) {
 					m_modal_status = "Insufficient scrip.";
-				} else if(sp->recruitMember(rec.name, rec.cost)) {
+				} else if(sp->recruitMember(rec.name, final_cost)) {
 					updatePC();
-					m_modal_status = stdFormat("Recruited %s!", rec.name);
+					m_modal_status =
+						final_cost > 0 ?
+							stdFormat("Recruited %s for %d scrip!", rec.name, final_cost) :
+							stdFormat("Recruited %s!", rec.name);
 				}
 			}
 		};
@@ -1390,15 +1413,51 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		};
 
-		for(int i = 0; i < 9; i++) {
-			if(event.keyDown('1' + i)) {
-				spendOnSkill(i);
+		auto pickPerk = [&](int idx) {
+			if(!rpg || rpg->pending_perk_points <= 0)
 				return;
+			const auto &perks = SinglePlayerMode::availablePerks();
+			if(idx < 0 || idx >= (int)perks.size())
+				return;
+			const string &pname = perks[idx];
+			if(sp->choosePerk(pname)) {
+				m_modal_status = stdFormat("Acquired Perk: %s! (%d perk pt left)", pname.c_str(),
+										   rpg->pending_perk_points);
+			} else {
+				m_modal_status = stdFormat("Cannot acquire perk: %s (already owned?)", pname.c_str());
+			}
+		};
+
+		if(rpg && rpg->pending_perk_points > 0) {
+			const auto &perks = SinglePlayerMode::availablePerks();
+			int pcount = min(8, (int)perks.size());
+			for(int i = 0; i < pcount; i++) {
+				if(event.keyDown('1' + i)) {
+					pickPerk(i);
+					return;
+				}
+			}
+		} else {
+			for(int i = 0; i < 9; i++) {
+				if(event.keyDown('1' + i)) {
+					spendOnSkill(i);
+					return;
+				}
 			}
 		}
 		if(event.mouseButtonDown(InputButton::left) && rpg) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 560.0f);
+			FRect panel = centeredPanelRect(vp_size, 760.0f, 580.0f);
+			if(rpg->pending_perk_points > 0) {
+				const auto &perks = SinglePlayerMode::availablePerks();
+				int pcount = min(8, (int)perks.size());
+				for(int i = 0; i < pcount; i++) {
+					if(pointInRect(mpos, charSheetPerkRowRect(panel, i))) {
+						pickPerk(i);
+						return;
+					}
+				}
+			}
 			float right_x = panel.x() + 286.0f;
 			float right_ex = panel.ex() - 20.0f;
 			float row_y = panel.y() + 100.0f;
@@ -1478,12 +1537,39 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			showHudNotification(stdFormat("Applied SPECIAL & Tag Skills to %s!", leader.c_str()));
 		};
 
+		auto toggleTraitIdx = [&](int idx) {
+			const auto &traits = SinglePlayerMode::availableTraits();
+			if(idx < 0 || idx >= (int)traits.size())
+				return;
+			const string &tname = traits[idx];
+			if(sp->toggleTrait(tname)) {
+				const auto *cur_rpg = asPtr(sp->activeSoldierRPG());
+				bool now_on = cur_rpg &&
+							  std::find(cur_rpg->traits.begin(), cur_rpg->traits.end(), tname) !=
+								  cur_rpg->traits.end();
+				m_modal_status = stdFormat("Trait %s: %s", now_on ? "selected" : "removed",
+										   tname.c_str());
+			} else {
+				m_modal_status = "Maximum 2 traits allowed (deselect one first).";
+			}
+		};
+
 		bool shift_held =
 			event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
 		for(int i = 0; i < 7; i++) {
 			if(event.keyDown('1' + i)) {
 				adjustStat(i, shift_held ? -1 : 1);
 				return;
+			}
+		}
+		{
+			const auto &traits = SinglePlayerMode::availableTraits();
+			int tcount = min(8, (int)traits.size());
+			for(int i = 0; i < tcount; i++) {
+				if(event.keyDown('a' + i)) {
+					toggleTraitIdx(i);
+					return;
+				}
 			}
 		}
 		if(event.keyDown(InputKey::tab)) {
@@ -1497,7 +1583,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 740.0f, 520.0f);
+			FRect panel = centeredPanelRect(vp_size, 760.0f, 580.0f);
 			for(int i = 0; i < 7; i++) {
 				if(pointInRect(mpos, charCreateStatMinusRect(panel, i))) {
 					adjustStat(i, -1);
@@ -1512,6 +1598,14 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				if(pointInRect(mpos, charCreateTagRowRect(panel, slot))) {
 					m_cc_tag_cursor = slot;
 					cycleTag(slot);
+					return;
+				}
+			}
+			const auto &traits = SinglePlayerMode::availableTraits();
+			int tcount = min(8, (int)traits.size());
+			for(int i = 0; i < tcount; i++) {
+				if(pointInRect(mpos, charCreateTraitRect(panel, i))) {
+					toggleTraitIdx(i);
 					return;
 				}
 			}
@@ -2207,9 +2301,22 @@ void Controller::onInput(const InputEvent &event) {
 				centerCameraOnPC();
 			}
 		}
-	} else if(event.keyDown('h'))
-		m_hud->setVisible(m_hud->isVisible() ^ 1);
-	else if(event.keyDown('i'))
+	} else if(event.keyDown('h')) {
+		if(auto *sp = singlePlayerMode()) {
+			sp->cycleSquadFormation();
+			showHudNotification(
+				stdFormat("Squad Formation: %s",
+						  SinglePlayerMode::formationName(sp->squadFormation())));
+		} else {
+			m_hud->setVisible(m_hud->isVisible() ^ 1);
+		}
+	} else if(event.keyDown('t') && singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode()) {
+			sp->cycleSquadStance();
+			showHudNotification(
+				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
+		}
+	} else if(event.keyDown('i'))
 		m_hud->showLayer(hud::layer_inventory);
 	else if(event.keyDown('c'))
 		m_hud->showLayer(hud::layer_character);
@@ -2322,7 +2429,8 @@ void Controller::onInput(const InputEvent &event) {
 	} else if(event.keyDown(InputKey::f5) && m_world->mode() == World::Mode::single_player) {
 		cycleMap(1);
 	} else if(event.keyDown(InputKey::f6) && m_world->mode() == World::Mode::single_player) {
-		cycleMap(-1);
+		m_show_minimap = !m_show_minimap;
+		showHudNotification(m_show_minimap ? "Tactical Radar: ON" : "Tactical Radar: OFF");
 	} else if(event.keyDown(InputKey::f7)) {
 		m_fow_enabled = !m_fow_enabled;
 		if(m_fow_enabled) {
@@ -2450,13 +2558,7 @@ void Controller::onInput(const InputEvent &event) {
 				!event.pressed(
 					InputModifier::lshift); // && distance(float3(wpos), actor->pos()) > 10.0f;
 			if(auto *sp = singlePlayerMode(); sp && m_command_all_squad && sp->pcCount() > 1) {
-				for(int i = 0; i < sp->pcCount(); i++) {
-					PlayableCharacter *member = sp->pcAt(i);
-					Actor *member_actor =
-						member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-					if(member_actor && !member_actor->isDead())
-						m_world->sendOrder(new MoveOrder(wpos, run), member->entityRef());
-				}
+				sp->moveSquadInFormation(float3(wpos), run);
 			} else {
 				m_world->sendOrder(new MoveOrder(wpos, run), m_actor_ref);
 			}
@@ -2824,9 +2926,11 @@ void Controller::update(double time_diff) {
 				   "  time_mul <float>          - set simulation time multiplier (0..10)\n"
 				   "  see_all <0|1>             - toggle visibility fog-of-war\n"
 				   "  fow [0|1]                 - toggle Fog of War shroud overlay (F7)\n"
+				   "  minimap [0|1]             - toggle tactical radar minimap (F6, SP)\n"
 				   "SP hotkeys: F2=combat mode, ENTER=end turn, Y=aim zone, X=sneak, W=overwatch,\n"
-				   "  G=grenade, E=trap/switch/vehicle, F3=RadAway, F4=char create, U=stimpak,\n"
-				   "  L=char sheet, M=world map, F5/F6=cycle map, F7=FoW, F8=use item, F9/F10=save/load\n");
+				   "  H=formation, T=stance, G=grenade, E=trap/switch/vehicle, F3=RadAway, F4=char create,\n"
+				   "  U=stimpak, L=char sheet, M=world map, F5=next map, F6=minimap, F7=FoW, F8=use item,\n"
+				   "  F9/F10=save/load\n");
 		} else if(cmd == "maps") {
 			auto maps = discoverMaps();
 			if(maps.empty()) {
@@ -3093,6 +3197,22 @@ void Controller::update(double time_diff) {
 			}
 			printf("Fog of War: %s\n", m_fow_enabled ? "ON" : "OFF");
 			showHudNotification(m_fow_enabled ? "Fog of War: ON" : "Fog of War: OFF");
+		} else if(cmd == "minimap") {
+			if(strings.size() == 1) {
+				m_show_minimap = !m_show_minimap;
+			} else if(strings.size() == 2) {
+				bool enabled = false;
+				if(!parseBool(strings[1], enabled)) {
+					printf("Usage: minimap [0|1]\n");
+					continue;
+				}
+				m_show_minimap = enabled;
+			} else {
+				printf("Usage: minimap [0|1]\n");
+				continue;
+			}
+			printf("Tactical Radar: %s\n", m_show_minimap ? "ON" : "OFF");
+			showHudNotification(m_show_minimap ? "Tactical Radar: ON" : "Tactical Radar: OFF");
 		} else if(strings.size() == 2) {
 			const char *param = strings[1].c_str();
 			if(cmd == "debug")
@@ -3244,6 +3364,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawSquadBar(canvas);
 	drawTacticalStatusStrip(canvas);
 	drawObjectiveHud(canvas);
+	drawMinimap(canvas);
 	drawBunkerTopBar(canvas);
 	drawHudNotification(canvas);
 	drawTacticalPauseBadge(canvas);
@@ -3334,6 +3455,34 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 		canvas.addFilledRect(badge_rect, FColor(0.05f, 0.05f, 0.08f, 0.78f));
 		canvas.addRect(badge_rect, mulAlpha(badge_accent, 0.75f));
 		font.draw(canvas, badge_pos, {(IColor)badge_accent, ColorId::black}, pct_text);
+	}
+
+	// Awareness perk: show exact HP and equipped weapon when hovering a hostile Actor
+	if(const auto *sp = singlePlayerMode(); sp && sp->hasAwareness() && !m_isect.empty()) {
+		const Actor *target_actor = m_world->refEntity<Actor>(m_isect);
+		if(target_actor && !target_actor->isDead() && target_actor->factionId() != 0 &&
+		   !m_game_mode->isValidIndex(m_game_mode->findPC(target_actor->ref()))) {
+			auto &font = res::getFont("liberation_16");
+			int cur_hp = int(target_actor->hitPoints());
+			int max_hp = int(target_actor->proto().actor->hit_points);
+			const Weapon &tw = target_actor->inventory().weapon();
+			string wname = tw.isDummy() ? string("Unarmed") :
+										  (!tw.name().empty() ? tw.name() : tw.id());
+			string aware_text = stdFormat("HP: %d/%d | %s", cur_hp, max_hp, wname.c_str());
+			float2 text_size = float2(font.evalExtents(aware_text).size());
+			float2 vp_size = float2(canvas.viewport().size());
+
+			float2 pos = center + float2(14.0f, 10.0f);
+			pos.x = clamp(pos.x, 4.0f, max(4.0f, vp_size.x - text_size.x - 12.0f));
+			pos.y = clamp(pos.y, 4.0f, max(4.0f, vp_size.y - text_size.y - 8.0f));
+
+			FRect rect(pos - float2(5.0f, 3.0f), pos + text_size + float2(5.0f, 3.0f));
+			canvas.setMaterial({});
+			canvas.addFilledRect(rect, FColor(0.04f, 0.07f, 0.05f, 0.88f));
+			canvas.addRect(rect, FColor(1.0f, 0.78f, 0.25f, 0.92f));
+			font.draw(canvas, pos, {(IColor)FColor(1.0f, 0.92f, 0.55f, 1.0f), ColorId::black},
+					  aware_text);
+		}
 	}
 }
 
@@ -3501,6 +3650,146 @@ void Controller::drawObjectiveHud(Canvas2D &canvas) const {
 	canvas.addRect(box, border);
 	font.draw(canvas, float2(box.x() + pad_x, box.y() + pad_y),
 			  {(IColor)FColor(0.95f, 0.95f, 0.85f, 1.0f), ColorId::black}, obj_text);
+}
+
+void Controller::drawMinimap(Canvas2D &canvas) const {
+	if(!m_show_minimap || m_hub_modal != HubModal::none || m_dialogue_open ||
+	   m_video_player.isPlaying())
+		return;
+	const auto *sp = singlePlayerMode();
+	if(!sp || sp->isDebriefPending())
+		return;
+
+	int2 dims = m_world->tileMap().dimensions();
+	if(dims.x <= 0 || dims.y <= 0)
+		return;
+
+	float2 vp_size = float2(canvas.viewport().size());
+	string map_name = m_world->mapName();
+	bool has_obj_hud = map_name.starts_with("tut") || map_name.starts_with("mission");
+
+	constexpr float radar_size = 150.0f;
+	float rx = vp_size.x - radar_size - 12.0f;
+	float ry = has_obj_hud ? 50.0f : 12.0f;
+	FRect frame(float2(rx, ry), float2(rx + radar_size, ry + radar_size));
+	FRect inner(frame.min() + float2(6.0f, 18.0f), frame.max() - float2(6.0f, 6.0f));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(frame, FColor(0.02f, 0.06f, 0.03f, 0.88f));
+	canvas.addRect(frame, FColor(0.35f, 0.85f, 0.42f, 0.92f));
+	canvas.addFilledRect(inner, FColor(0.01f, 0.04f, 0.02f, 0.94f));
+	canvas.addRect(inner, FColor(0.22f, 0.55f, 0.28f, 0.80f));
+
+	auto &small_font = res::getFont("liberation_12");
+	small_font.draw(canvas, float2(frame.x() + 6.0f, frame.y() + 3.0f),
+					{(IColor)FColor(0.55f, 0.95f, 0.55f, 0.95f), ColorId::black}, "RADAR [F6]");
+
+	// Subtle CRT gridlines
+	FColor grid_col(0.14f, 0.36f, 0.18f, 0.42f);
+	for(int g = 1; g < 4; g++) {
+		float t = float(g) * 0.25f;
+		float gx = inner.x() + t * inner.width();
+		float gy = inner.y() + t * inner.height();
+		canvas.addSegment(float2(gx, inner.y()), float2(gx, inner.ey()), grid_col);
+		canvas.addSegment(float2(inner.x(), gy), float2(inner.ex(), gy), grid_col);
+	}
+
+	if(sp->isMinimapJammed()) {
+		double t = m_world->currentTime();
+		int band_count = 14;
+		float band_h = inner.height() / float(band_count);
+		for(int b = 0; b < band_count; b++) {
+			float phase = std::sin(float(t * 9.0 + b * 2.7));
+			float alpha = 0.14f + 0.24f * (0.5f + 0.5f * phase);
+			float x_off = std::sin(float(t * 17.0 + b * 4.1)) * 6.0f;
+			float y0 = inner.y() + float(b) * band_h;
+			FRect bar(float2(max(inner.x(), inner.x() + x_off), y0 + 1.0f),
+					  float2(min(inner.ex(), inner.ex() + x_off), min(inner.ey(), y0 + band_h - 1.0f)));
+			FColor bar_col = (b % 3 == 0) ? FColor(0.85f, 0.35f, 0.20f, alpha) :
+											FColor(0.35f, 0.85f, 0.42f, alpha);
+			canvas.addFilledRect(bar, bar_col);
+		}
+		string jammed_txt = "[SIGNAL JAMMED]";
+		float2 jsz = float2(small_font.evalExtents(jammed_txt).size());
+		FRect jbox(float2(inner.center().x - jsz.x * 0.5f - 4.0f,
+						  inner.center().y - jsz.y * 0.5f - 3.0f),
+				   float2(inner.center().x + jsz.x * 0.5f + 4.0f,
+						  inner.center().y + jsz.y * 0.5f + 3.0f));
+		canvas.addFilledRect(jbox, FColor(0.10f, 0.02f, 0.02f, 0.88f));
+		canvas.addRect(jbox, FColor(1.0f, 0.30f, 0.22f, 0.95f));
+		small_font.draw(canvas,
+						float2(inner.center().x - jsz.x * 0.5f, inner.center().y - jsz.y * 0.5f),
+						{(IColor)FColor(1.0f, 0.42f, 0.32f, 1.0f), ColorId::black}, jammed_txt);
+		return;
+	}
+
+	auto worldToRadar = [&](const float3 &pos) -> float2 {
+		float nx = clamp(pos.x / float(dims.x), 0.0f, 1.0f);
+		float nz = clamp(pos.z / float(dims.y), 0.0f, 1.0f);
+		return float2(inner.x() + nx * inner.width(), inner.y() + nz * inner.height());
+	};
+
+	auto isPosVisibleInFoW = [&](const float3 &pos) -> bool {
+		if(!m_fow_enabled || m_fow_grid.empty() || m_fow_w <= 0 || m_fow_h <= 0)
+			return true;
+		int cx = clamp(int(std::floor(pos.x / s_fow_cell_size)), 0, m_fow_w - 1);
+		int cz = clamp(int(std::floor(pos.z / s_fow_cell_size)), 0, m_fow_h - 1);
+		return m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)] == 2;
+	};
+
+	// Pass 1: Active exit_zone (green squares) & objective_zone (amber diamonds) triggers
+	for(int n = 0; n < m_world->entityCount(); n++) {
+		const Trigger *trig = m_world->refEntity<Trigger>(n);
+		if(!trig || !trig->isActive())
+			continue;
+		if(trig->classId() == TriggerClassId::exit_zone) {
+			float2 pt = worldToRadar(trig->boundingBox().center());
+			FRect sq(pt - float2(3.5f, 3.5f), pt + float2(3.5f, 3.5f));
+			canvas.addFilledRect(sq, FColor(0.25f, 0.95f, 0.35f, 0.85f));
+			canvas.addRect(sq, FColor(0.75f, 1.0f, 0.78f, 0.95f));
+		} else if(trig->classId() == TriggerClassId::objective_zone) {
+			float2 pt = worldToRadar(trig->boundingBox().center());
+			float r = 4.0f;
+			FColor amber(1.0f, 0.78f, 0.18f, 0.98f);
+			float2 top(pt.x, pt.y - r), right(pt.x + r, pt.y);
+			float2 bot(pt.x, pt.y + r), left(pt.x - r, pt.y);
+			canvas.addSegment(top, right, amber);
+			canvas.addSegment(right, bot, amber);
+			canvas.addSegment(bot, left, amber);
+			canvas.addSegment(left, top, amber);
+			canvas.addFilledEllipse(pt, float2(2.0f, 2.0f), amber, 8);
+		}
+	}
+
+	// Pass 2: Actors (friendly NPCs, hostiles subject to FoW, and player squad PCs on top)
+	for(int n = 0; n < m_world->entityCount(); n++) {
+		const Actor *act = m_world->refEntity<Actor>(n);
+		if(!act || act->isDead())
+			continue;
+		if(m_game_mode->isValidIndex(m_game_mode->findPC(act->ref())))
+			continue;
+		float3 pos = act->pos();
+		if(act->factionId() == 0) {
+			float2 pt = worldToRadar(pos);
+			canvas.addFilledEllipse(pt, float2(2.5f, 2.5f), FColor(0.20f, 0.90f, 1.0f, 0.95f), 10);
+		} else if(isPosVisibleInFoW(pos)) {
+			float2 pt = worldToRadar(pos);
+			canvas.addFilledEllipse(pt, float2(2.5f, 2.5f), FColor(1.0f, 0.24f, 0.20f, 0.95f), 10);
+		}
+	}
+
+	// Pass 3: Player squad PCs (bright green dots, active PC highlighted)
+	for(int i = 0; i < sp->pcCount(); i++) {
+		const PlayableCharacter *member = sp->pcAt(i);
+		const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+		if(!act || act->isDead())
+			continue;
+		float2 pt = worldToRadar(act->pos());
+		bool is_active = (act->ref() == m_actor_ref);
+		canvas.addFilledEllipse(pt, float2(3.0f, 3.0f), FColor(0.35f, 1.0f, 0.40f, 1.0f), 12);
+		if(is_active)
+			canvas.addEllipse(pt, float2(5.2f, 5.2f), FColor(1.0f, 0.94f, 0.42f, 0.98f), 14);
+	}
 }
 
 void Controller::drawHudNotification(Canvas2D &canvas) const {
@@ -4080,7 +4369,11 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		canvas.addFilledRect(row, row_bg);
 		canvas.addRect(row, row_border);
 
-		string cost_str = rec.cost == 0 ? "Free" : stdFormat("%d Scrip", rec.cost);
+		int final_cost = sp->recruitCost(rec.cost);
+		string cost_str = final_cost == 0 ? "Free" :
+						  final_cost < rec.cost ?
+							  stdFormat("%d Scrip (CHA -%d)", final_cost, rec.cost - final_cost) :
+							  stdFormat("%d Scrip", final_cost);
 		string left_text = stdFormat("[%d] %s - %s (%s)", i + 1, rec.name, rec.role, cost_str.c_str());
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 14.0f),
 				  {(IColor)FColor(0.94f, 0.96f, 0.92f, 1.0f), ColorId::black}, left_text);
@@ -4547,6 +4840,8 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 		line += " | [CRIP-LEG]";
 	if(rpg->skill_points > 0)
 		line += stdFormat(" | [+%d SP!]", rpg->skill_points);
+	if(rpg->pending_perk_points > 0)
+		line += stdFormat(" | [+%d PERK!]", rpg->pending_perk_points);
 	if(mode == CM::turn_based)
 		line += " | [ENTER] End Turn";
 	line += " | [L] Char Sheet";
@@ -4559,15 +4854,58 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 	float y = isBunkerMap() ? (has_squad_bar ? 80.0f : 46.0f) : (has_squad_bar ? 46.0f : 12.0f);
 	FRect box(float2(x, y), float2(x + text_sz.x + pad_x * 2.0f, y + text_sz.y + pad_y * 2.0f));
 
-	FColor border = int(rpg->radiation) > 0 ? FColor(0.95f, 0.35f, 0.25f, 0.92f) :
-					rpg->skill_points > 0	? FColor(1.0f, 0.86f, 0.32f, 0.95f) :
-					mode == CM::turn_based	? FColor(0.45f, 0.85f, 1.0f, 0.90f) :
-											  FColor(0.38f, 0.72f, 0.45f, 0.85f);
+	FColor border = int(rpg->radiation) > 0		? FColor(0.95f, 0.35f, 0.25f, 0.92f) :
+					rpg->pending_perk_points > 0 ? FColor(1.0f, 0.86f, 0.32f, 0.98f) :
+					rpg->skill_points > 0		? FColor(1.0f, 0.86f, 0.32f, 0.95f) :
+					mode == CM::turn_based		? FColor(0.45f, 0.85f, 1.0f, 0.90f) :
+												  FColor(0.38f, 0.72f, 0.45f, 0.85f);
 	canvas.setMaterial({});
 	canvas.addFilledRect(box, FColor(0.03f, 0.06f, 0.04f, 0.84f));
 	canvas.addRect(box, border);
 	font.draw(canvas, float2(x + pad_x, y + pad_y),
 			  {(IColor)FColor(0.88f, 0.95f, 0.86f, 1.0f), ColorId::black}, line);
+
+	// Compact tactical badges row: Formation [H], AI Stance [T], Carry Weight (CW)
+	const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+	float cw = actor ? sp->carryWeight(actor) : 0.0f;
+	float max_cw = sp->maxCarryWeight(*rpg);
+	bool encumbered = actor && sp->isEncumbered(actor);
+
+	string form_txt =
+		stdFormat("[H] %s", SinglePlayerMode::formationName(sp->squadFormation()));
+	string stance_txt =
+		stdFormat("[T] %s", SinglePlayerMode::stanceName(sp->squadStance()));
+	string cw_txt = encumbered ? stdFormat("CW %.0f/%.0f [ENC]", cw, max_cw) :
+								 stdFormat("CW %.0f/%.0f", cw, max_cw);
+
+	struct BadgeSpec {
+		string label;
+		FColor bg, border, text;
+	};
+	BadgeSpec badges[3] = {
+		{form_txt, FColor(0.03f, 0.06f, 0.04f, 0.84f), FColor(0.45f, 0.82f, 0.50f, 0.88f),
+		 FColor(0.86f, 0.96f, 0.84f, 1.0f)},
+		{stance_txt, FColor(0.03f, 0.06f, 0.06f, 0.84f), FColor(0.40f, 0.78f, 0.92f, 0.88f),
+		 FColor(0.82f, 0.95f, 1.0f, 1.0f)},
+		{cw_txt,
+		 encumbered ? FColor(0.22f, 0.04f, 0.04f, 0.90f) : FColor(0.03f, 0.06f, 0.04f, 0.84f),
+		 encumbered ? FColor(1.0f, 0.28f, 0.22f, 0.98f) : FColor(0.42f, 0.72f, 0.45f, 0.85f),
+		 encumbered ? FColor(1.0f, 0.45f, 0.40f, 1.0f) : FColor(0.86f, 0.95f, 0.85f, 1.0f)},
+	};
+
+	float bx = x;
+	float by = box.ey() + 4.0f;
+	float bpad_x = 8.0f, bpad_y = 3.0f;
+	for(const auto &b : badges) {
+		float2 bsz = float2(font.evalExtents(b.label).size());
+		FRect brect(float2(bx, by), float2(bx + bsz.x + bpad_x * 2.0f, by + bsz.y + bpad_y * 2.0f));
+		canvas.setMaterial({});
+		canvas.addFilledRect(brect, b.bg);
+		canvas.addRect(brect, b.border);
+		font.draw(canvas, float2(bx + bpad_x, by + bpad_y), {(IColor)b.text, ColorId::black},
+				  b.label);
+		bx = brect.ex() + 6.0f;
+	}
 }
 
 void Controller::drawCharSheetModal(Canvas2D &canvas) const {
@@ -4582,7 +4920,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 760.0f, 560.0f);
+	FRect panel = centeredPanelRect(vp_size, 760.0f, 580.0f);
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
@@ -4636,35 +4974,79 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 				  {(IColor)FColor(0.45f, 1.0f, 0.55f, 1.0f), ColorId::black}, val);
 	}
 
-	// Status + Perks box
+	// Status + Perks box (or interactive Perk Picker when pending_perk_points > 0)
 	FRect perks_box(float2(left_x, panel.y() + 286.0f), float2(left_x + left_w, panel.ey() - 48.0f));
+	bool picking_perk = rpg->pending_perk_points > 0;
 	canvas.setMaterial({});
-	canvas.addFilledRect(perks_box, FColor(0.05f, 0.09f, 0.06f, 0.90f));
-	canvas.addRect(perks_box, FColor(0.35f, 0.65f, 0.40f, 0.85f));
-	font.draw(canvas, float2(perks_box.x() + 12.0f, perks_box.y() + 8.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, "Perks & Conditions");
+	canvas.addFilledRect(perks_box, picking_perk ? FColor(0.08f, 0.11f, 0.05f, 0.94f) :
+												   FColor(0.05f, 0.09f, 0.06f, 0.90f));
+	canvas.addRect(perks_box, picking_perk ? FColor(1.0f, 0.86f, 0.30f, 0.98f) :
+											 FColor(0.35f, 0.65f, 0.40f, 0.85f));
 
-	float py = perks_box.y() + 34.0f;
-	if(rpg->crippled_arm) {
-		font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-				  {(IColor)FColor(1.0f, 0.42f, 0.35f, 1.0f), ColorId::black}, "- Crippled Arm");
-		py += 20.0f;
-	}
-	if(rpg->crippled_leg) {
-		font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-				  {(IColor)FColor(1.0f, 0.42f, 0.35f, 1.0f), ColorId::black}, "- Crippled Leg");
-		py += 20.0f;
-	}
-	if(rpg->perks.empty()) {
-		font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-				  {(IColor)FColor(0.62f, 0.72f, 0.64f, 0.95f), ColorId::black}, "No perks earned yet");
+	if(picking_perk) {
+		auto &small_font = res::getFont("liberation_12");
+		small_font.draw(canvas, float2(perks_box.x() + 8.0f, perks_box.y() + 7.0f),
+						{(IColor)FColor(1.0f, 0.90f, 0.32f, 1.0f), ColorId::black},
+						"[PERK POINT AVAILABLE - Click or 1-8]");
+		const auto &avail_perks = SinglePlayerMode::availablePerks();
+		int pcount = min(8, (int)avail_perks.size());
+		for(int i = 0; i < pcount; i++) {
+			const string &pname = avail_perks[i];
+			FRect prow = charSheetPerkRowRect(panel, i);
+			bool owned = std::find(rpg->perks.begin(), rpg->perks.end(), pname) != rpg->perks.end();
+			bool hov = pointInRect(mpos, prow);
+			canvas.setMaterial({});
+			canvas.addFilledRect(prow, owned ? FColor(0.06f, 0.14f, 0.07f, 0.85f) :
+									   hov	 ? FColor(0.18f, 0.24f, 0.10f, 0.96f) :
+											   FColor(0.05f, 0.08f, 0.06f, 0.88f));
+			canvas.addRect(prow, owned ? FColor(0.35f, 0.72f, 0.40f, 0.75f) :
+								 hov   ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
+										 FColor(0.45f, 0.55f, 0.35f, 0.80f));
+			string plbl = owned ? stdFormat("[%d] %s (Owned)", i + 1, pname.c_str()) :
+								  stdFormat("[%d] %s", i + 1, pname.c_str());
+			small_font.draw(canvas, float2(prow.x() + 6.0f, prow.y() + 4.0f),
+							{(IColor)(owned ? FColor(0.55f, 0.78f, 0.58f, 0.9f) :
+									  hov	? FColor(1.0f, 0.96f, 0.65f, 1.0f) :
+											  FColor(0.92f, 0.95f, 0.88f, 1.0f)),
+							 ColorId::black},
+							plbl);
+		}
 	} else {
-		for(const auto &perk : rpg->perks) {
+		font.draw(canvas, float2(perks_box.x() + 12.0f, perks_box.y() + 8.0f),
+				  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, "Perks & Conditions");
+
+		float py = perks_box.y() + 34.0f;
+		if(rpg->crippled_arm) {
+			font.draw(canvas, float2(perks_box.x() + 12.0f, py),
+					  {(IColor)FColor(1.0f, 0.42f, 0.35f, 1.0f), ColorId::black}, "- Crippled Arm");
+			py += 20.0f;
+		}
+		if(rpg->crippled_leg) {
+			font.draw(canvas, float2(perks_box.x() + 12.0f, py),
+					  {(IColor)FColor(1.0f, 0.42f, 0.35f, 1.0f), ColorId::black}, "- Crippled Leg");
+			py += 20.0f;
+		}
+		for(const auto &tr : rpg->traits) {
 			if(py > perks_box.ey() - 22.0f)
 				break;
 			font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-					  {(IColor)FColor(0.55f, 0.95f, 0.62f, 1.0f), ColorId::black}, "* " + perk);
+					  {(IColor)FColor(0.45f, 0.88f, 1.0f, 1.0f), ColorId::black}, "Trait: " + tr);
 			py += 20.0f;
+		}
+		if(rpg->perks.empty()) {
+			if(py <= perks_box.ey() - 22.0f) {
+				font.draw(canvas, float2(perks_box.x() + 12.0f, py),
+						  {(IColor)FColor(0.62f, 0.72f, 0.64f, 0.95f), ColorId::black},
+						  "No perks earned yet");
+			}
+		} else {
+			for(const auto &perk : rpg->perks) {
+				if(py > perks_box.ey() - 22.0f)
+					break;
+				font.draw(canvas, float2(perks_box.x() + 12.0f, py),
+						  {(IColor)FColor(0.55f, 0.95f, 0.62f, 1.0f), ColorId::black}, "* " + perk);
+				py += 20.0f;
+			}
 		}
 	}
 
@@ -4716,8 +5098,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = sp->pcCount() > 1 ? "[1-9/Click] Spend SP | [TAB] Next Soldier | [L/ESC] Close" :
-										"[1-9/Click] Spend SP | [L/ESC] Close";
+	string footer =
+		picking_perk ?
+			(sp->pcCount() > 1 ? "[1-8/Click] Pick Perk | [TAB] Next Soldier | [L/ESC] Close" :
+								 "[1-8/Click] Pick Perk | [Click Skill] Spend SP | [L/ESC] Close") :
+			(sp->pcCount() > 1 ? "[1-9/Click] Spend SP | [TAB] Next Soldier | [L/ESC] Close" :
+								 "[1-9/Click] Spend SP | [L/ESC] Close");
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
@@ -4727,7 +5113,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 740.0f, 520.0f);
+	FRect panel = centeredPanelRect(vp_size, 760.0f, 560.0f);
 
 	int sum = 0;
 	for(int v : m_cc_special)
@@ -4831,20 +5217,53 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 
 		string tag_lbl = stdFormat("Tag Skill %d: %s", slot + 1,
 								   SoldierRPG::skillName(m_cc_tags[slot]));
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 13.0f),
+		font.draw(canvas, float2(row.x() + 10.0f, row.y() + 7.0f),
 				  {(IColor)FColor(0.94f, 0.97f, 0.90f, 1.0f), ColorId::black}, tag_lbl);
 
 		string cycle_hint = "[Cycle]";
 		float2 csz = float2(font.evalExtents(cycle_hint).size());
-		font.draw(canvas, float2(row.ex() - csz.x - 12.0f, row.y() + 13.0f),
+		font.draw(canvas, float2(row.ex() - csz.x - 10.0f, row.y() + 7.0f),
 				  {(IColor)FColor(1.0f, 0.86f, 0.35f, 0.95f), ColorId::black}, cycle_hint);
+	}
+
+	// Traits (max 2) selectable grid
+	const auto *sp = singlePlayerMode();
+	const auto *rpg = sp ? asPtr(sp->activeSoldierRPG()) : nullptr;
+	int selected_trait_count = rpg ? (int)rpg->traits.size() : 0;
+	string traits_hdr = stdFormat("Traits (%d/2 Max - Click or [A-H])", selected_trait_count);
+	font.draw(canvas, float2(panel.x() + 368.0f, panel.y() + 240.0f),
+			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, traits_hdr);
+
+	auto &small_font = res::getFont("liberation_12");
+	const auto &avail_traits = SinglePlayerMode::availableTraits();
+	int tcount = min(8, (int)avail_traits.size());
+	for(int i = 0; i < tcount; i++) {
+		const string &tname = avail_traits[i];
+		FRect trect = charCreateTraitRect(panel, i);
+		bool is_sel = rpg &&
+					  std::find(rpg->traits.begin(), rpg->traits.end(), tname) != rpg->traits.end();
+		bool hov = pointInRect(mpos, trect);
+		canvas.setMaterial({});
+		canvas.addFilledRect(trect, is_sel ? FColor(0.14f, 0.28f, 0.16f, 0.96f) :
+									hov	   ? FColor(0.12f, 0.16f, 0.12f, 0.92f) :
+											 FColor(0.05f, 0.09f, 0.06f, 0.88f));
+		canvas.addRect(trect, is_sel ? FColor(0.45f, 1.0f, 0.55f, 0.98f) :
+							  hov	 ? FColor(1.0f, 0.88f, 0.35f, 0.95f) :
+									   FColor(0.32f, 0.48f, 0.36f, 0.80f));
+		string tlbl = stdFormat("[%c] %s%s", 'A' + i, tname.c_str(), is_sel ? " *" : "");
+		small_font.draw(canvas, float2(trect.x() + 7.0f, trect.y() + 7.0f),
+						{(IColor)(is_sel ? FColor(1.0f, 0.96f, 0.62f, 1.0f) :
+								  hov	 ? FColor(0.96f, 0.98f, 0.92f, 1.0f) :
+										   FColor(0.84f, 0.90f, 0.84f, 0.95f)),
+						 ColorId::black},
+						tlbl);
 	}
 
 	// Derived preview note
 	int preview_ap = 5 + m_cc_special[5] / 2;
 	string derived = stdFormat("Derived Preview: Max AP %d  |  Skill Pts/Lv %d", preview_ap,
 							   5 + m_cc_special[4] * 2);
-	font.draw(canvas, float2(panel.x() + 368.0f, panel.y() + 318.0f),
+	font.draw(canvas, float2(panel.x() + 368.0f, panel.ey() - 118.0f),
 			  {(IColor)FColor(0.65f, 0.88f, 0.70f, 0.95f), ColorId::black}, derived);
 
 	// Apply button
@@ -4865,7 +5284,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(panel.x() + 24.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-7/Shift] Stats | [TAB/Click] Tags | [ENTER] Apply | [ESC] Cancel";
+	string footer = "[1-7/Shift] Stats | [TAB] Tags | [A-H/Click] Traits | [ENTER] Apply | [ESC] Cancel";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 24.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);

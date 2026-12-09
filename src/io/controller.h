@@ -62,6 +62,7 @@ class Controller {
 	void drawSquadBar(Canvas2D &) const;
 	void drawTacticalStatusStrip(Canvas2D &) const;
 	void drawObjectiveHud(Canvas2D &) const;
+	void drawMinimap(Canvas2D &) const;
 	void drawHudNotification(Canvas2D &) const;
 	void drawTacticalPauseBadge(Canvas2D &) const;
 	void drawEnemyTurnBanner(Canvas2D &) const;
@@ -197,6 +198,7 @@ class Controller {
 	// Fog of War coarse grid (0 = unexplored, 1 = explored, 2 = visible)
 	static constexpr float s_fow_cell_size = 3.0f;
 	bool m_fow_enabled = false;
+	bool m_show_minimap = true;
 	int m_fow_w = 0;
 	int m_fow_h = 0;
 	float m_fow_ground_y = 0.0f;

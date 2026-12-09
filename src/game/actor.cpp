@@ -160,10 +160,13 @@ SurfaceId Actor::surfaceUnder() const {
 }
 
 float Actor::dodgeChance(DamageType type, float damage) const {
-	return type == DamageType::bludgeoning || type == DamageType::slashing ||
-				   type == DamageType::piercing ?
-			   0.2f :
-			   0.0f;
+	float chance = type == DamageType::bludgeoning || type == DamageType::slashing ||
+						   type == DamageType::piercing ?
+					   0.2f :
+					   0.0f;
+	if(const auto *sp = SinglePlayerMode::activeInstance())
+		chance += sp->rpgDodgeBonus(ref());
+	return clamp(chance, 0.0f, 0.75f);
 }
 
 float Actor::fallChance(DamageType type, float damage, const float3 &force_vec) const {

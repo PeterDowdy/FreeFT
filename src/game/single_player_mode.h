@@ -15,6 +15,10 @@ enum class CombatMode { real_time, ctb, turn_based };
 
 enum class AimZone { torso, head, eyes, arms, legs };
 
+enum class SquadFormation { line, wedge, column, box };
+
+enum class SquadStance { aggressive, defensive, guard, follow };
+
 struct PendingGrenade {
 	float3 start_pos, target_pos, cur_pos;
 	float elapsed = 0.0f, duration = 0.65f;
@@ -44,7 +48,7 @@ struct SoldierRPG {
 	static const char *skillName(int idx);
 
 	int str = 6, per = 6, end = 6, cha = 5, intel = 6, agi = 7, lck = 5;
-	int level = 1, xp = 0, skill_points = 0;
+	int level = 1, xp = 0, skill_points = 0, pending_perk_points = 0;
 	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
 	int radiation = 0;
 	bool crippled_leg = false, crippled_arm = false, sneaking = false, overwatch = false,
@@ -60,6 +64,7 @@ struct SoldierRPG {
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int stealth_boy_sneak_bonus = 0;
 	vector<string> perks;
+	vector<string> traits;
 
 	// Persistent gear snapshot
 	int saved_hp = -1;
@@ -124,6 +129,7 @@ class SinglePlayerMode : public GameMode {
 	const PlayableCharacter *pcAt(int index) const;
 
 	bool recruitMember(const string &name, int cost);
+	int recruitCost(int base_cost) const;
 	bool dismissMember(const string &name);
 	void healSquad();
 	bool useStimpak(Actor *actor, int *out_healed = nullptr, string *out_item_name = nullptr);
@@ -136,7 +142,13 @@ class SinglePlayerMode : public GameMode {
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit) const;
 	float rpgDefenseMultiplier(EntityRef ref) const;
+	float rpgDodgeBonus(EntityRef ref) const;
 	float rpgSneakDetectionFactor(EntityRef ref) const;
+	static const vector<string> &availablePerks();
+	static const vector<string> &availableTraits();
+	bool choosePerk(const string &perk_name);
+	bool toggleTrait(const string &trait_name);
+	bool hasAwareness() const;
 	int barterBuyPrice(int base_price) const;
 	int barterSellPrice(int base_price) const;
 	int activeBarterSkill() const;
@@ -160,8 +172,20 @@ class SinglePlayerMode : public GameMode {
 	bool disarmNearbyTrap();
 	bool toggleNearbySwitch();
 	bool disarmOrInteract();
+	bool lootNearbyCorpse();
 	bool sabotageNearbyObjective();
 	bool boardNearbyVehicle();
+	SquadFormation squadFormation() const { return m_squad_formation; }
+	void cycleSquadFormation();
+	static const char *formationName(SquadFormation f);
+	SquadStance squadStance() const { return m_squad_stance; }
+	void cycleSquadStance();
+	static const char *stanceName(SquadStance s);
+	void moveSquadInFormation(const float3 &dest, bool run);
+	float carryWeight(const Actor *actor) const;
+	float maxCarryWeight(const SoldierRPG &rpg) const;
+	bool isEncumbered(const Actor *actor) const;
+	bool isMinimapJammed() const { return m_trigger_vm.isMinimapJammed(); }
 	const VehicleState &vehicleState() const { return m_vehicle; }
 	bool useRadAway(Actor *actor);
 	bool useChem(Actor *actor, const string &chem_id = "");
@@ -254,6 +278,8 @@ class SinglePlayerMode : public GameMode {
 	string m_debrief_title;
 	vector<PatrolRoute> m_patrol_routes;
 	vector<PlacedMine> m_placed_mines;
+	SquadFormation m_squad_formation = SquadFormation::wedge;
+	SquadStance m_squad_stance = SquadStance::follow;
 };
 
 }
