@@ -304,17 +304,117 @@ static string wrapText(const Font &font, const string &text, float max_width) {
 struct RecruitDef {
 	const char *name;
 	const char *role;
+	const char *actor_proto;
+	const char *species;
 	int cost;
 };
 
-static constexpr RecruitDef s_recruits[6] = {
-	{"Stitch", "Combat Medic", 0},
-	{"Farsight", "Recon Sniper", 0},
-	{"Jax", "Heavy Weapons", 300},
-	{"Ice", "Assault Trooper", 400},
-	{"Fargo", "Stealth Scout", 350},
-	{"Rebecca", "Energy Tech", 500},
-};
+static int currentBunkerTier(Str map_name) {
+	if(map_name.startsWith("bunker05"))
+		return 5;
+	if(map_name.startsWith("bunker04"))
+		return 4;
+	if(map_name.startsWith("bunker03"))
+		return 3;
+	if(map_name.startsWith("bunker02"))
+		return 2;
+	return 1;
+}
+
+static const char *bunkerNameForTier(int tier) {
+	switch(clamp(tier, 1, 5)) {
+	case 2:
+		return "Bunker Beta";
+	case 3:
+		return "Bunker Gamma";
+	case 4:
+		return "Bunker Delta";
+	case 5:
+		return "Bunker Epsilon";
+	default:
+		return "Bunker Alpha";
+	}
+}
+
+static const char *quartermasterNameForTier(int tier) {
+	switch(clamp(tier, 1, 5)) {
+	case 2:
+		return "Quartermaster Kerr";
+	case 3:
+		return "Quartermaster Arugula";
+	case 4:
+		return "Quartermaster Hassan";
+	case 5:
+		return "Quartermaster Foletto";
+	default:
+		return "Quartermaster Octavius";
+	}
+}
+
+static const char *mechanicNameForTier(int tier) {
+	switch(clamp(tier, 1, 5)) {
+	case 2:
+		return "Mechanic Peck";
+	case 3:
+		return "Mechanic Murdock";
+	case 4:
+		return "Mechanic Midas";
+	case 5:
+		return "Mechanic Allen";
+	default:
+		return "Mechanic Smith";
+	}
+}
+
+static vector<RecruitDef> recruitsForTier(int tier) {
+	switch(clamp(tier, 1, 5)) {
+	case 2:
+		return {
+			{"Stitch", "Combat Medic", "male", "Human", 0},
+			{"Farsight", "Recon Sniper", "female", "Human", 0},
+			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
+			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
+			{"Buster", "Attack Hound", "dog", "Dog", 250},
+			{"Rebecca", "Energy Tech", "female", "Human", 450},
+		};
+	case 3:
+		return {
+			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
+			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
+			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
+			{"Buster", "Attack Hound", "dog", "Dog", 250},
+			{"Mandy", "Ghoul Marksman", "ghoul", "Ghoul", 400},
+			{"Goliath", "Big Guns Brute", "mutant", "Super Mutant", 650},
+		};
+	case 4:
+		return {
+			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
+			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
+			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
+			{"BOS-Bot", "Security Drone", "robot", "Robot", 850},
+			{"Kerrigan", "Plasma Specialist", "female", "Human", 650},
+			{"Buster", "Attack Hound", "dog", "Dog", 250},
+		};
+	case 5:
+		return {
+			{"BOS-Bot", "Security Drone", "robot", "Robot", 850},
+			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
+			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
+			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
+			{"Omega-7", "Assault Automaton", "robot", "Robot", 1000},
+			{"Valkyrie", "Elite Paladin", "female", "Human", 900},
+		};
+	default:
+		return {
+			{"Stitch", "Combat Medic", "male", "Human", 0},
+			{"Farsight", "Recon Sniper", "female", "Human", 0},
+			{"Jax", "Heavy Weapons", "male", "Human", 300},
+			{"Ice", "Assault Trooper", "male", "Human", 400},
+			{"Fargo", "Stealth Scout", "male", "Human", 350},
+			{"Rebecca", "Energy Tech", "female", "Human", 500},
+		};
+	}
+}
 
 struct MerchantItemDef {
 	const char *display_name;
@@ -326,30 +426,96 @@ struct MerchantItemDef {
 
 static constexpr int s_merchant_item_count = 11;
 
-static constexpr MerchantItemDef s_merchant_items[s_merchant_item_count] = {
-	{"AK-47", "ak47", ProtoId::weapon, 1, 400},
-	{"Laser Rifle", "laser_rifle", ProtoId::weapon, 1, 900},
-	{"Plasma Rifle", "plasma_rifle", ProtoId::weapon, 1, 1400},
-	{"Rocket Launcher", "rocket_launcher", ProtoId::weapon, 1, 1200},
-	{"Metal Armour", "metal_armour", ProtoId::armour, 1, 600},
-	{"Power Armour", "power_armour", ProtoId::armour, 1, 1800},
-	{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-	{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
-	{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
-	{"Stimpak", "stimpak", ProtoId::other, 1, 100},
-	{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-};
+static vector<MerchantItemDef> quartermasterStockForTier(int tier) {
+	switch(clamp(tier, 1, 5)) {
+	case 2:
+		return {
+			{"AK-47", "ak47", ProtoId::weapon, 1, 400},
+			{"M16 Assault Rifle", "m16", ProtoId::weapon, 1, 550},
+			{"Sniper Rifle", "sniper_rifle", ProtoId::weapon, 1, 750},
+			{"Pancor Jackhammer", "pancor_jackhammer", ProtoId::weapon, 1, 650},
+			{"Metal Armour", "metal_armour", ProtoId::armour, 1, 600},
+			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
+			{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
+			{"Stimpak", "stimpak", ProtoId::other, 1, 100},
+			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
+			{"Doctor's Bag", "doctors_bag", ProtoId::other, 1, 250},
+			{"Buffout", "buffout", ProtoId::other, 1, 180},
+		};
+	case 3:
+		return {
+			{"M16 Assault Rifle", "m16", ProtoId::weapon, 1, 550},
+			{"M249 SAW", "m249_saw", ProtoId::weapon, 1, 950},
+			{"Laser Rifle", "laser_rifle", ProtoId::weapon, 1, 900},
+			{"Rocket Launcher", "rocket_launcher", ProtoId::weapon, 1, 1200},
+			{"Environmental Armour", "environmental_armour", ProtoId::armour, 1, 1100},
+			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
+			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
+			{"AP Rockets (x10)", "rocket_ap", ProtoId::ammo, 10, 320},
+			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
+			{"Mentats", "mentats", ProtoId::other, 1, 180},
+			{"Rad-X", "rad_x", ProtoId::other, 1, 150},
+		};
+	case 4:
+		return {
+			{"Heavy Laser Rifle", "heavy_laser_rifle", ProtoId::weapon, 1, 1250},
+			{"Plasma Rifle", "plasma_rifle", ProtoId::weapon, 1, 1400},
+			{"Browning M2", "browning_m2", ProtoId::weapon, 1, 1500},
+			{"Bozar", "bozar", ProtoId::weapon, 1, 1650},
+			{"Power Armour", "power_armour", ProtoId::armour, 1, 1800},
+			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
+			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
+			{"Plasma Grenade", "plasma_grenade_item", ProtoId::other, 1, 220},
+			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
+			{"Trauma Kit", "trauma_kit", ProtoId::other, 1, 300},
+			{"Stealth Boy", "stealth_boy", ProtoId::other, 1, 350},
+		};
+	case 5:
+		return {
+			{"Gauss Rifle", "gauss_rifle", ProtoId::weapon, 1, 1900},
+			{"Pulse Rifle", "pulse_rifle", ProtoId::weapon, 1, 2100},
+			{"Gatling Laser", "gatling_laser", ProtoId::weapon, 1, 2200},
+			{"Gauss Minigun", "gauss_minigun", ProtoId::weapon, 1, 2500},
+			{"Vindicator Minigun", "vindicator", ProtoId::weapon, 1, 2400},
+			{"Power Armour", "power_armour", ProtoId::armour, 1, 1800},
+			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
+			{"Plasma Grenade", "plasma_grenade_item", ProtoId::other, 1, 220},
+			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
+			{"Trauma Kit", "trauma_kit", ProtoId::other, 1, 300},
+			{"Stealth Boy", "stealth_boy", ProtoId::other, 1, 350},
+		};
+	default:
+		return {
+			{"Hunting Rifle", "hunting_rifle", ProtoId::weapon, 1, 220},
+			{"MP5 SMG", "mp5", ProtoId::weapon, 1, 300},
+			{"AK-47", "ak47", ProtoId::weapon, 1, 400},
+			{"Leather Armour", "leather_armour", ProtoId::armour, 1, 250},
+			{"Metal Armour", "metal_armour", ProtoId::armour, 1, 600},
+			{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
+			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
+			{"Stimpak", "stimpak", ProtoId::other, 1, 100},
+			{"RadAway", "rad_away", ProtoId::other, 1, 140},
+			{"Frag Grenade", "frag_grenade_item", ProtoId::other, 1, 120},
+			{"Frag Mine", "mine_frag", ProtoId::other, 1, 150},
+		};
+	}
+}
 
 struct VehicleDef {
 	const char *label;
 	const char *vehicle_name;
 	int cost;
+	int min_tier;
 };
 
-static constexpr VehicleDef s_vehicles[3] = {
-	{"On Foot", "None (On Foot)", 0},
-	{"Hummer (Free Requisition)", "Hummer", 0},
-	{"Armored Personnel Carrier (600 Scrip)", "Armored Personnel Carrier", 600},
+static constexpr int s_vehicle_count = 5;
+
+static constexpr VehicleDef s_vehicles[s_vehicle_count] = {
+	{"On Foot", "None (On Foot)", 0, 1},
+	{"Hummer (Free Requisition)", "Hummer", 0, 1},
+	{"Dune Buggy / Scouter", "Dune Buggy", 350, 2},
+	{"Armored Personnel Carrier", "Armored Personnel Carrier", 600, 3},
+	{"Brotherhood Tank", "Brotherhood Tank", 1200, 4},
 };
 
 struct WorldMapNode {
@@ -359,37 +525,49 @@ struct WorldMapNode {
 	float nx, ny;
 };
 
-static constexpr int s_world_map_pages_count = 2;
+static constexpr int s_world_map_pages_count = 3;
 static constexpr int s_world_map_nodes_per_page = 9;
 
 static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
 	{
-		{"Bunker Alpha", "Home Base", "bunker01.xml", 0.09f, 0.22f},
+		{"Bunker Alpha", "Act I Base", "bunker01.xml", 0.09f, 0.22f},
 		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.19f, 0.48f},
-		{"Freeport", "Mission 02", "mission02.mod", 0.25f, 0.18f},
+		{"Freeport", "Mission 02", "mission02.xml", 0.25f, 0.18f},
 		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
 		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
 		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.46f, 0.18f},
-		{"Preoria", "Mission 05", "mission05.mod", 0.49f, 0.72f},
-		{"Quincy", "Mission 06", "mission06.mod", 0.60f, 0.48f},
+		{"Preoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
+		{"Quincy", "Mission 06", "mission06.xml", 0.60f, 0.48f},
 		{"Mardin", "Mission 07", "mission07.xml", 0.69f, 0.22f},
 	},
 	{
-		{"St. Louis", "Mission 08", "mission08.xml", 0.09f, 0.24f},
-		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.19f, 0.56f},
+		{"St. Louis", "Mission 08", "mission08.xml", 0.09f, 0.22f},
+		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.19f, 0.52f},
 		{"Jefferson", "Mission 09", "mission09.xml", 0.27f, 0.20f},
-		{"Kansas City", "Mission 10", "mission10.xml", 0.36f, 0.50f},
-		{"Osceola", "Mission 11", "mission11.xml", 0.30f, 0.78f},
-		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.46f, 0.22f},
-		{"Springfield", "Mission 15", "mission15.xml", 0.51f, 0.74f},
-		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.62f, 0.46f},
-		{"Cheyenne / Vault 0", "Mission 26", "mission26.xml", 0.68f, 0.18f},
+		{"Kansas City", "Mission 10", "mission10.xml", 0.36f, 0.48f},
+		{"Osceola", "Mission 11", "mission11.xml", 0.29f, 0.78f},
+		{"Junction City", "Mission 12", "mission12.xml", 0.45f, 0.74f},
+		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.48f, 0.24f},
+		{"Springfield", "Mission 15", "mission15.xml", 0.60f, 0.52f},
+		{"Coldwater", "Mission 16", "mission16.xml", 0.69f, 0.24f},
+	},
+	{
+		{"Newton", "Mission 17", "mission17.xml", 0.09f, 0.24f},
+		{"Canyon City", "Mission 19", "mission19.xml", 0.19f, 0.56f},
+		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.29f, 0.22f},
+		{"Buena Vista", "Mission 21", "mission21.xml", 0.34f, 0.76f},
+		{"Scott City", "Mission 22", "mission22.xml", 0.45f, 0.48f},
+		{"Great Bend", "Mission 23", "mission23.xml", 0.52f, 0.20f},
+		{"Gunnison", "Mission 24", "mission24.xml", 0.57f, 0.76f},
+		{"Cheyenne Mtn", "Mission 25", "mission25.xml", 0.66f, 0.50f},
+		{"Vault 0", "Mission 26", "mission26.xml", 0.70f, 0.18f},
 	},
 };
 
 static constexpr int s_world_map_routes[s_world_map_pages_count][10][2] = {
 	{{0, 1}, {1, 2}, {2, 3}, {1, 3}, {3, 4}, {3, 5}, {4, 6}, {5, 7}, {6, 7}, {7, 8}},
-	{{0, 1}, {0, 2}, {1, 3}, {2, 3}, {3, 4}, {2, 5}, {3, 5}, {4, 6}, {5, 7}, {7, 8}},
+	{{0, 1}, {0, 2}, {1, 3}, {2, 3}, {3, 4}, {4, 5}, {3, 6}, {5, 7}, {6, 7}, {7, 8}},
+	{{0, 1}, {1, 2}, {1, 3}, {2, 4}, {3, 4}, {4, 5}, {4, 6}, {5, 7}, {6, 7}, {7, 8}},
 };
 
 static bool pointInRect(float2 p, const FRect &r) {
@@ -409,13 +587,13 @@ static FRect worldMapAreaRect(const FRect &panel) {
 }
 
 static FRect worldMapPageButtonRect(const FRect &panel, int page) {
-	float btn_w = 240.0f;
-	float x = panel.x() + 20.0f + float(page) * (btn_w + 10.0f);
+	float btn_w = 178.0f;
+	float x = panel.x() + 20.0f + float(page) * (btn_w + 6.0f);
 	return FRect(float2(x, panel.y() + 60.0f), float2(x + btn_w, panel.y() + 86.0f));
 }
 
 static FRect worldMapFreeRoamButtonRect(const FRect &panel) {
-	float x = panel.x() + 522.0f;
+	float x = panel.x() + 20.0f + 3.0f * (178.0f + 6.0f) + 4.0f;
 	return FRect(float2(x, panel.y() + 60.0f), float2(panel.ex() - 20.0f, panel.y() + 86.0f));
 }
 
@@ -487,6 +665,132 @@ static bool isMissionCompleted(const std::set<string> &completed, const char *ma
 	return false;
 }
 
+static bool isWorldNodeUnlocked(const CampaignState &state, int page, int idx, Str cur_map) {
+	if(state.unlock_all_missions)
+		return true;
+	int p = clamp(page, 0, s_world_map_pages_count - 1);
+	int i = clamp(idx, 0, s_world_map_nodes_per_page - 1);
+	const auto &node = s_world_map_pages[p][i];
+	if(mapNamesMatch(cur_map, node.map_file) ||
+	   isMissionCompleted(state.completed_missions, node.map_file))
+		return true;
+	int flat = p * s_world_map_nodes_per_page + i;
+	if(flat <= 1) // bunker01 & mission01 start unlocked
+		return true;
+	for(int k = flat - 1; k >= 0; k--) {
+		const auto &prev =
+			s_world_map_pages[k / s_world_map_nodes_per_page][k % s_world_map_nodes_per_page];
+		if(Str(prev.map_file).startsWith("mission"))
+			return isMissionCompleted(state.completed_missions, prev.map_file);
+	}
+	return true;
+}
+
+static void nextUncompletedMissionBriefing(const CampaignState &state, int bunker_tier,
+										   string &out_officer, string &out_text) {
+	out_officer = bunker_tier >= 4 ? "General Dekker" : "General Barnaky";
+	for(int p = 0; p < s_world_map_pages_count; p++) {
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+			const auto &node = s_world_map_pages[p][i];
+			if(!Str(node.map_file).startsWith("mission"))
+				continue;
+			if(!isMissionCompleted(state.completed_missions, node.map_file)) {
+				string stem = mapStem(node.map_file);
+				const char *summary =
+					"Hostile forces control the sector. Eliminate all enemy resistance, protect "
+					"allied personnel, and complete mission objectives.";
+				if(stem == "mission01")
+					summary = "Raiders have overrun the tribal settlement at Brahmin Wood. "
+							  "Recruit your squad, gear up, and eliminate the raider leaders.";
+				else if(stem == "mission02")
+					summary = "Freeport has fallen to Raider forces. Rescue the village elders "
+							  "and clear the town.";
+				else if(stem == "mission03")
+					summary = "The Raider stronghold at Rock Falls holds our missing scouts. "
+							  "Assault the compound and recover all prisoners.";
+				else if(stem == "mission04")
+					summary = "Intercept and destroy the Raider supply convoy passing through "
+							  "Macomb before they reinforce the region.";
+				else if(stem == "mission05")
+					summary = "Investigate the ancient Preoria vault complex and neutralize the "
+							  "automated defenses.";
+				else if(stem == "mission06")
+					summary = "Beastlords have laid siege to Quincy. Defend the Ghoul Mayor "
+							  "and drive the Beastlords back.";
+				else if(stem == "mission07")
+					summary = "Track the Beastlord elders to their lair at Mardin and eliminate "
+							  "their leadership.";
+				else if(stem == "mission08")
+					summary = "Super Mutants have ambushed a Brotherhood patrol in St. Louis. "
+							  "Rescue General Barnaky's unit and hold the ruins.";
+				else if(stem == "mission09")
+					summary = "Disable the Super Mutant power generators in Jefferson before "
+							  "their armored assault launches.";
+				else if(stem == "mission10")
+					summary = "Protect the nuclear warhead in Kansas City from Super Mutant "
+							  "raiders led by Gammorin's lieutenants.";
+				else if(stem == "mission11")
+					summary = "Assault the Super Mutant fortress at Osceola and confront "
+							  "Gammorin's inner guard.";
+				else if(stem == "mission12")
+					summary = "Investigate the Reaver stronghold at Junction City and recover "
+							  "their energy technology.";
+				else if(stem == "mission15")
+					summary = "Reavers in Springfield are under attack by the Calculator's "
+							  "robot legions. Secure the town and salvage intelligence.";
+				else if(stem == "mission16")
+					summary = "Clear the robotic patrols occupying Coldwater and secure the "
+							  "western approach.";
+				else if(stem == "mission17")
+					summary = "Free the Reaver elders trapped in Newton and sabotage the "
+							  "Calculator's relay installations.";
+				else if(stem == "mission19")
+					summary = "Destroy the Calculator's robot repair facility in Canyon City "
+							  "to cut off enemy reinforcements.";
+				else if(stem == "mission21")
+					summary = "Infiltrate the Buena Vista power plant and shut down the "
+							  "Calculator's regional power grid.";
+				else if(stem == "mission22")
+					summary = "Eliminate the Behemoth robot divisions staging at Scott City.";
+				else if(stem == "mission23")
+					summary = "Recover the EMP schematics from Great Bend while fending off "
+							  "heavy robotic resistance.";
+				else if(stem == "mission24")
+					summary = "Push through the Gunnison industrial sector to clear the path "
+							  "to Cheyenne Mountain.";
+				else if(stem == "mission25")
+					summary = "Breach the outer bunker defenses of Cheyenne Mountain and open "
+							  "the blast doors to Vault 0.";
+				else if(stem == "mission26")
+					summary = "Enter Vault 0, defeat the Calculator's final guardians, and "
+							  "decide the fate of the Midwest Wasteland.";
+
+				out_text = stdFormat(
+					"%s: %s\n\n%s\n\nGear up with %s, check your squad at the Recruitmaster, "
+					"and deploy via [M] World Map.",
+					node.subtitle, node.name, summary, quartermasterNameForTier(bunker_tier));
+				return;
+			}
+		}
+	}
+	out_text = "Outstanding work, Soldier. All 22 Midwest Brotherhood operations are complete! "
+			   "You may revisit any sector via [M] World Map.";
+}
+
+template <class VM> static string trySpeechForActor(const VM &vm, const string &tag) {
+	if constexpr(requires { vm.speechForActor(tag); })
+		return vm.speechForActor(tag);
+	else
+		return {};
+}
+
+template <class VM> static string tryConsumePendingMovie(VM &vm) {
+	if constexpr(requires { vm.consumePendingMovie(); })
+		return vm.consumePendingMovie();
+	else
+		return {};
+}
+
 static int findWorldMapPageForMap(Str map_name) {
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
@@ -552,6 +856,8 @@ static const char *aimZoneName(int zone) {
 		return "Arms";
 	case 4:
 		return "Legs";
+	case 5:
+		return "Groin";
 	default:
 		return "Torso";
 	}
@@ -567,6 +873,8 @@ static const char *aimZoneShort(int zone) {
 		return "ARMS";
 	case 4:
 		return "LEGS";
+	case 5:
+		return "GROIN";
 	default:
 		return "";
 	}
@@ -582,6 +890,8 @@ static const char *aimZoneDetail(int zone) {
 		return "Arms (-15% hit)";
 	case 4:
 		return "Legs (-15% hit)";
+	case 5:
+		return "Groin (+30% dmg, -20% hit)";
 	default:
 		return "Torso (Standard)";
 	}
@@ -597,6 +907,8 @@ static float aimZoneHitMod(int zone) {
 		return -0.15f;
 	case 4:
 		return -0.15f;
+	case 5:
+		return -0.20f;
 	default:
 		return 0.0f;
 	}
@@ -989,10 +1301,10 @@ void Controller::triggerBunkerMedic() {
 }
 
 void Controller::triggerBunkerBriefing() {
-	showDialogue(
-		"General Barnaky",
-		"Mission 01: Brahmin Wood - Raiders have overrun the tribal settlement. Recruit your "
-		"squad, gear up with Quartermaster Octavius, and deploy via [M] World Map.");
+	int tier = currentBunkerTier(m_world->mapName());
+	string officer, text;
+	nextUncompletedMissionBriefing(SinglePlayerMode::campaignState(), tier, officer, text);
+	showDialogue(std::move(officer), std::move(text));
 }
 
 bool Controller::handleBunkerTopBarClick(float2 pos) {
@@ -1035,19 +1347,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	}
 	if(event.keyDown(InputKey::esc)) {
 		if(m_hub_modal == HubModal::encounter_prompt) {
-			if(!m_travel_target_map.empty()) {
-				m_hub_modal = HubModal::world_map;
-				m_travel_active = true;
-				m_encounter_map.clear();
-				m_modal_status = "Evaded encounter! Continuing to destination...";
-				return;
-			}
-			if(m_world_free_roam) {
-				m_hub_modal = HubModal::world_map;
-				m_encounter_map.clear();
-				m_modal_status = "Evaded encounter! Resuming free-roam patrol.";
-				return;
-			}
+			// Do not allow free auto-evasion on ESC; player must choose [1] Engage or [2] Evade
+			return;
 		}
 		closeHubModal();
 		return;
@@ -1062,10 +1363,12 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
 
 	if(m_hub_modal == HubModal::recruit) {
+		int bunker_tier = currentBunkerTier(m_world->mapName());
+		auto recruits = recruitsForTier(bunker_tier);
 		auto toggleRecruit = [&](int idx) {
-			if(idx < 0 || idx >= 6)
+			if(idx < 0 || idx >= (int)recruits.size())
 				return;
-			const auto &rec = s_recruits[idx];
+			const auto &rec = recruits[idx];
 			bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(),
 									  string(rec.name)) != state.squad_roster.end();
 			if(in_squad) {
@@ -1079,12 +1382,13 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					m_modal_status = "Squad is full (6/6).";
 				} else if(state.scrip < final_cost) {
 					m_modal_status = "Insufficient scrip.";
-				} else if(sp->recruitMember(rec.name, final_cost)) {
+				} else if(sp->recruitMember(rec.name, final_cost, rec.actor_proto)) {
 					updatePC();
 					m_modal_status =
 						final_cost > 0 ?
-							stdFormat("Recruited %s for %d scrip!", rec.name, final_cost) :
-							stdFormat("Recruited %s!", rec.name);
+							stdFormat("Recruited %s (%s) for %d scrip!", rec.name, rec.species,
+									  final_cost) :
+							stdFormat("Recruited %s (%s)!", rec.name, rec.species);
 				}
 			}
 		};
@@ -1116,6 +1420,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return;
 		}
 
+		int bunker_tier = currentBunkerTier(m_world->mapName());
+		auto stock = quartermasterStockForTier(bunker_tier);
+
 		auto handleMerchantRow = [&](int idx) {
 			Actor *actor = getActor();
 			if(!actor || actor->isDead()) {
@@ -1124,9 +1431,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			auto &inv = const_cast<ActorInventory &>(actor->inventory());
 			if(!m_merchant_sell_mode) {
-				if(idx < 0 || idx >= s_merchant_item_count)
+				if(idx < 0 || idx >= (int)stock.size())
 					return;
-				const auto &item_def = s_merchant_items[idx];
+				const auto &item_def = stock[idx];
 				int buy_price = sp->barterBuyPrice(item_def.cost);
 				if(state.scrip < buy_price) {
 					m_modal_status = "Insufficient scrip.";
@@ -1200,23 +1507,34 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 	} else if(m_hub_modal == HubModal::mechanic) {
+		int bunker_tier = currentBunkerTier(m_world->mapName());
 		auto selectVehicle = [&](int idx) {
-			if(idx < 0 || idx >= 3)
+			if(idx < 0 || idx >= s_vehicle_count)
 				return;
 			const auto &v = s_vehicles[idx];
-			int cost = (idx == 2 && state.owns_apc) ? 0 : (v.cost > 0 ? sp->barterBuyPrice(v.cost) : 0);
+			if(bunker_tier < v.min_tier && !state.unlock_all_missions) {
+				m_modal_status = stdFormat("%s requires %s or higher.", v.vehicle_name,
+										   bunkerNameForTier(v.min_tier));
+				return;
+			}
+			bool owned = v.cost == 0 || state.owned_vehicles.count(v.vehicle_name) > 0 ||
+						 (string(v.vehicle_name) == "Armored Personnel Carrier" && state.owns_apc);
+			int cost = owned ? 0 : sp->barterBuyPrice(v.cost);
 			if(state.scrip < cost) {
-				m_modal_status = "Insufficient scrip for Armored Personnel Carrier.";
+				m_modal_status =
+					stdFormat("Insufficient scrip for %s (%d scrip).", v.vehicle_name, cost);
 				return;
 			}
 			state.scrip -= cost;
-			if(idx == 2)
+			if(v.cost > 0)
+				state.owned_vehicles.insert(v.vehicle_name);
+			if(string(v.vehicle_name) == "Armored Personnel Carrier")
 				state.owns_apc = true;
 			state.vehicle = v.vehicle_name;
 			m_modal_status = stdFormat("Assigned transport: %s", state.vehicle.c_str());
 		};
 
-		for(int i = 0; i < 3; i++) {
+		for(int i = 0; i < s_vehicle_count; i++) {
 			if(event.keyDown('1' + i)) {
 				selectVehicle(i);
 				return;
@@ -1224,10 +1542,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 560.0f, 320.0f);
-			float row_y = panel.y() + 96.0f;
+			FRect panel = centeredPanelRect(vp_size, 580.0f, 410.0f);
+			float row_y = panel.y() + 92.0f;
 			float row_h = 46.0f;
-			for(int i = 0; i < 3; i++) {
+			for(int i = 0; i < s_vehicle_count; i++) {
 				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 8.0f)),
 						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 8.0f) + row_h));
 				if(pointInRect(mpos, row)) {
@@ -1260,6 +1578,11 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(target_idx < 0 || target_idx >= s_world_map_nodes_per_page)
 				return;
 			const auto &dest = s_world_map_pages[m_world_map_page][target_idx];
+			if(!isWorldNodeUnlocked(state, m_world_map_page, target_idx, m_world->mapName())) {
+				m_modal_status = stdFormat("%s is LOCKED. Complete previous mission first.",
+										   dest.name);
+				return;
+			}
 			if(mapNamesMatch(m_world->mapName(), dest.map_file)) {
 				m_modal_status = stdFormat("Already at %s.", dest.name);
 				return;
@@ -1305,6 +1628,11 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(target_idx < 0 || target_idx >= s_world_map_nodes_per_page)
 				return;
 			const auto &dest = s_world_map_pages[m_world_map_page][target_idx];
+			if(!isWorldNodeUnlocked(state, m_world_map_page, target_idx, m_world->mapName())) {
+				m_modal_status = stdFormat("%s is LOCKED. Complete previous mission first.",
+										   dest.name);
+				return;
+			}
 			if(mapNamesMatch(m_world->mapName(), dest.map_file)) {
 				m_modal_status = stdFormat("Already at %s.", dest.name);
 				return;
@@ -1583,7 +1911,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 580.0f);
+			FRect panel = centeredPanelRect(vp_size, 760.0f, 560.0f);
 			for(int i = 0; i < 7; i++) {
 				if(pointInRect(mpos, charCreateStatMinusRect(panel, i))) {
 					adjustStat(i, -1);
@@ -1622,15 +1950,36 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_requested_map = enc_map;
 		};
 		auto evadeEncounter = [&]() {
+			int outdoorsman = 30;
+			if(const auto *rpg = asPtr(sp->activeSoldierRPG())) {
+				for(int i = 0; i < rpg->skill_count && i < 15; i++) {
+					if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") != string::npos) {
+						outdoorsman = rpg->skills[i];
+						break;
+					}
+				}
+			}
+			float evade_chance = clamp(25.0f + float(outdoorsman) * 0.7f, 25.0f, 95.0f);
+			float roll = float(rand() % 1000) / 10.0f;
+			if(roll >= evade_chance) {
+				showHudNotification(
+					stdFormat("Evade FAILED! (Outdoorsman %.0f%%) Ambushed!", evade_chance));
+				engageEncounter();
+				return;
+			}
 			if(!m_travel_target_map.empty()) {
 				m_hub_modal = HubModal::world_map;
 				m_travel_active = true;
 				m_encounter_map.clear();
-				m_modal_status = "Evaded encounter! Resuming overland route...";
+				m_modal_status =
+					stdFormat("Evaded encounter! (Outdoorsman %.0f%%) Resuming route...",
+							  evade_chance);
 			} else if(m_world_free_roam) {
 				m_hub_modal = HubModal::world_map;
 				m_encounter_map.clear();
-				m_modal_status = "Evaded encounter! Resuming free-roam patrol.";
+				m_modal_status =
+					stdFormat("Evaded encounter! (Outdoorsman %.0f%%) Resuming patrol.",
+							  evade_chance);
 			} else {
 				closeHubModal();
 			}
@@ -1957,7 +2306,7 @@ void Controller::updateFogOfWar() {
 			if(!a || a->isDead())
 				continue;
 			const auto &rpg = sp->soldierRPG(member->character().name());
-			int pe = rpg.per + rpg.mentats_per_bonus;
+			int pe = rpg.per;
 			revealFromActor(a, pe);
 		}
 	} else if(const Actor *a = getActor()) {
@@ -2228,6 +2577,41 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
+	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
+		auto retryMission = [&]() {
+			sp->dismissMissionFail();
+			m_requested_map = string(m_world->mapName());
+		};
+		auto returnToBunker = [&]() {
+			sp->dismissMissionFail();
+			string bunker = SinglePlayerMode::nextCampaignMap(m_world->mapName());
+			if(!bunker.starts_with("bunker") || !mapFileExists(bunker))
+				bunker = "bunker01.xml";
+			m_requested_map = std::move(bunker);
+		};
+		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
+			m_console->setVisible(m_console->isVisible() ^ 1);
+		} else if(event.keyDown('r') || event.keyDown(InputKey::enter) ||
+				  event.keyDown(InputKey::kp_enter)) {
+			retryMission();
+		} else if(event.keyDown('b') || event.keyDown(InputKey::esc)) {
+			returnToBunker();
+		} else if(event.mouseButtonDown(InputButton::left)) {
+			float2 vp_size = float2(m_gfx_device.window_ref->size());
+			float2 mpos = float2(event.mousePos());
+			FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
+			FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
+							float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
+			FRect bunker_btn(float2(panel.x() + 24.0f, panel.ey() - 52.0f),
+							 float2(panel.ex() - 24.0f, panel.ey() - 10.0f));
+			if(pointInRect(mpos, retry_btn))
+				retryMission();
+			else if(pointInRect(mpos, bunker_btn))
+				returnToBunker();
+		}
+		return;
+	}
+
 	if(auto *sp = singlePlayerMode(); sp && sp->isDebriefPending()) {
 		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
 			m_console->setVisible(m_console->isVisible() ^ 1);
@@ -2365,7 +2749,7 @@ void Controller::onInput(const InputEvent &event) {
 	} else if(event.keyDown('l') && singlePlayerMode()) {
 		openHubModal(HubModal::char_sheet);
 	} else if(event.keyDown('y') && singlePlayerMode()) {
-		m_aim_zone = (m_aim_zone + 1) % 5;
+		m_aim_zone = (m_aim_zone + 1) % 6;
 		showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
 	} else if(event.keyDown('x') && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode())
@@ -2383,12 +2767,8 @@ void Controller::onInput(const InputEvent &event) {
 		}
 	} else if(event.keyDown('e') && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
-			if(!sp->disarmNearbyTrap()) {
-				if(!sp->toggleNearbySwitch()) {
-					if(!sp->boardNearbyVehicle())
-						showHudNotification("No trap, switch, or vehicle nearby");
-				}
-			}
+			if(!sp->disarmOrInteract())
+				showHudNotification("No trap, switch, vehicle, container, or corpse nearby");
 		}
 	} else if(event.keyDown(InputKey::f2) && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
@@ -2520,15 +2900,17 @@ void Controller::onInput(const InputEvent &event) {
 				const string &npc_tag = clicked_actor->tag();
 				if(npc_tag == "Recruits") {
 					openHubModal(HubModal::recruit);
-				} else if(npc_tag == "Octavius") {
+				} else if(npc_tag == "Octavius" || npc_tag == "Kerr" ||
+						  npc_tag == "IncMerchant" || npc_tag.starts_with("QM")) {
 					openHubModal(HubModal::merchant);
-				} else if(npc_tag == "Celsius" || npc_tag == "Timothy") {
+				} else if(npc_tag == "Celsius" || npc_tag == "Timothy" ||
+						  npc_tag == "Patches" || npc_tag.starts_with("Med")) {
 					triggerBunkerMedic();
-				} else if(npc_tag == "Barnaky") {
+				} else if(npc_tag == "Barnaky" || npc_tag == "GenDekker") {
 					triggerBunkerBriefing();
-				} else if(npc_tag == "Smith") {
+				} else if(npc_tag == "Smith" || npc_tag.starts_with("Mech")) {
 					openHubModal(HubModal::mechanic);
-				} else {
+				} else if(m_world->mapName() == "tut1.xml") {
 					string text = lookupLocale("TUTO1_TUTOR_1_Q", "");
 					if(text.empty())
 						text = lookupLocale(
@@ -2536,6 +2918,29 @@ void Controller::onInput(const InputEvent &event) {
 							"Good work, Initiate! Step into the Exit Grid nearby to advance to "
 							"Tactical Training.");
 					showDialogue("Paladin Ziskele", text);
+				} else {
+					string title = npc_tag.empty() ? string(clicked_actor->proto().id) : npc_tag;
+					if(title.empty())
+						title = "Wasteland Ally";
+					string speech_text;
+					if(auto *sp = singlePlayerMode(); sp && !npc_tag.empty()) {
+						string vm_speech = trySpeechForActor(sp->triggerVM(), npc_tag);
+						if(!vm_speech.empty())
+							speech_text = lookupLocale(vm_speech, vm_speech);
+					}
+					if(speech_text.empty() && !npc_tag.empty())
+						speech_text = lookupLocale(npc_tag, "");
+					if(speech_text.empty()) {
+						speech_text =
+							isBunkerMap() ?
+								stdFormat("%s salutes. \"Stay sharp, Soldier. The Brotherhood "
+										  "counts on your squad out there.\"",
+										  title.c_str()) :
+								stdFormat("%s nods grimly. \"Watch your flanks and clear the "
+										  "hostiles in this sector.\"",
+										  title.c_str());
+					}
+					showDialogue(title, speech_text);
 				}
 			} else {
 				m_world->sendOrder(new InteractOrder(entity->ref()), m_actor_ref);
@@ -2602,10 +3007,6 @@ void Controller::onInput(const InputEvent &event) {
 				if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->in_vehicle) {
 					sp->fireVehicleCannon(target_pos);
 					return;
-				}
-				if(auto *target_actor = dynamic_cast<Actor *>(entity);
-				   target_actor && static_cast<AimZone>(m_aim_zone) != AimZone::torso) {
-					sp->applyAimedShotBonus(target_actor, static_cast<AimZone>(m_aim_zone));
 				}
 			}
 
@@ -2803,6 +3204,9 @@ void Controller::update(double time_diff) {
 		string toast = sp->consumeToast();
 		if(!toast.empty())
 			showHudNotification(std::move(toast));
+		string pending_movie = tryConsumePendingMovie(sp->triggerVM());
+		if(!pending_movie.empty())
+			playMovie(pending_movie);
 	}
 
 	{
@@ -2918,6 +3322,7 @@ void Controller::update(double time_diff) {
 				   "  heal                      - restore player HP to max (SP)\n"
 				   "  use_item                  - use utility item (book/mine/chem/stealth boy) (F8, SP)\n"
 				   "  save / load               - save or load campaign (F9/F10, SP)\n"
+				   "  unlock_all                - unlock all 22 missions, 5 bunkers & vehicles (SP)\n"
 				   "  play_movie <name>         - play Bink .bik cutscene from data/movies/\n"
 				   "  center                    - center camera on player\n"
 				   "  debug <0|1>               - toggle debug overlay\n"
@@ -3165,6 +3570,10 @@ void Controller::update(double time_diff) {
 				quickLoadCampaign();
 			else
 				printf("load is only available in single player mode\n");
+		} else if(cmd == "unlock_all") {
+			SinglePlayerMode::campaignState().unlock_all_missions = true;
+			printf("Unlocked all 22 missions, 5 bunkers, and all vehicles!\n");
+			showHudNotification("All 22 missions, 5 bunkers & vehicles unlocked!");
 		} else if(cmd == "play_movie" || cmd == "movie") {
 			if(strings.size() != 2) {
 				printf("Usage: play_movie <name>\n");
@@ -3372,6 +3781,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawHubModal(canvas);
 	drawDialogueOverlay(canvas);
 	drawDebriefModal(canvas);
+	drawMissionFailedModal(canvas);
 	drawCursorIndicator(canvas);
 
 	if(m_video_player.isPlaying()) {
@@ -4212,6 +4622,58 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 			  {(IColor)FColor(0.55f, 0.95f, 0.55f, 0.98f), ColorId::black}, footer);
 }
 
+void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
+	const auto *sp = singlePlayerMode();
+	if(!sp || !sp->isMissionFailed())
+		return;
+
+	auto &font = res::getFont("liberation_16");
+	float2 vp_size = float2(canvas.viewport().size());
+	float2 mpos = float2(m_last_mouse_pos);
+	FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
+	FRect inner_panel(panel.min() + float2(4.0f, 4.0f), panel.max() - float2(4.0f, 4.0f));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
+	canvas.addFilledRect(panel, FColor(0.07f, 0.03f, 0.03f, 0.96f));
+	canvas.addRect(panel, FColor(0.95f, 0.28f, 0.22f, 0.98f));
+	canvas.addRect(inner_panel, FColor(0.85f, 0.62f, 0.26f, 0.55f));
+
+	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
+			  {(IColor)FColor(1.0f, 0.35f, 0.28f, 1.0f), ColorId::black},
+			  "MISSION FAILED - BROTHERHOOD OF STEEL");
+
+	canvas.setMaterial({});
+	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 48.0f),
+					  float2(panel.ex() - 24.0f, panel.y() + 48.0f),
+					  FColor(0.88f, 0.32f, 0.24f, 0.85f));
+
+	string reason = sp->missionFailReason().empty() ?
+						string("Your squad failed to complete the mission.") :
+						sp->missionFailReason();
+	string wrapped = wrapText(font, reason, panel.width() - 48.0f);
+	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 64.0f),
+			  {(IColor)FColor(0.96f, 0.92f, 0.88f, 1.0f), ColorId::black}, wrapped);
+
+	FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
+					float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
+	FRect bunker_btn(float2(panel.x() + 24.0f, panel.ey() - 52.0f),
+					 float2(panel.ex() - 24.0f, panel.ey() - 10.0f));
+
+	auto drawBtn = [&](const FRect &r, const char *label, FColor accent) {
+		bool hovered = pointInRect(mpos, r);
+		canvas.setMaterial({});
+		canvas.addFilledRect(r, hovered ? FColor(0.20f, 0.12f, 0.08f, 0.96f) :
+										  FColor(0.09f, 0.06f, 0.05f, 0.90f));
+		canvas.addRect(r, hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) : accent);
+		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 12.0f),
+				  {(IColor)FColor(0.96f, 0.96f, 0.90f, 1.0f), ColorId::black}, label);
+	};
+
+	drawBtn(retry_btn, "[R / ENTER] Retry Mission", FColor(0.95f, 0.72f, 0.28f, 0.92f));
+	drawBtn(bunker_btn, "[B / ESC] Return to Bunker", FColor(0.45f, 0.85f, 0.50f, 0.92f));
+}
+
 void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	if(!m_dialogue_open)
 		return;
@@ -4334,8 +4796,11 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
 	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
 
-	string title =
-		stdFormat("Recruitmaster - Squad Pool (%d/6) | Scrip: %d", sp->pcCount(), state.scrip);
+	int bunker_tier = currentBunkerTier(m_world->mapName());
+	auto recruits = recruitsForTier(bunker_tier);
+
+	string title = stdFormat("Recruitmaster (%s) - Squad (%d/6) | Scrip: %d",
+							 bunkerNameForTier(bunker_tier), sp->pcCount(), state.scrip);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
@@ -4350,8 +4815,8 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 
 	float row_y = panel.y() + 74.0f;
 	float row_h = 46.0f;
-	for(int i = 0; i < 6; i++) {
-		const auto &rec = s_recruits[i];
+	for(int i = 0; i < (int)recruits.size(); i++) {
+		const auto &rec = recruits[i];
 		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(),
 								  string(rec.name)) != state.squad_roster.end();
 		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
@@ -4374,7 +4839,8 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 						  final_cost < rec.cost ?
 							  stdFormat("%d Scrip (CHA -%d)", final_cost, rec.cost - final_cost) :
 							  stdFormat("%d Scrip", final_cost);
-		string left_text = stdFormat("[%d] %s - %s (%s)", i + 1, rec.name, rec.role, cost_str.c_str());
+		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name, rec.species,
+									 rec.role, cost_str.c_str());
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 14.0f),
 				  {(IColor)FColor(0.94f, 0.96f, 0.92f, 1.0f), ColorId::black}, left_text);
 
@@ -4409,9 +4875,12 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
 	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
 
+	int bunker_tier = currentBunkerTier(m_world->mapName());
+	auto stock = quartermasterStockForTier(bunker_tier);
 	int barter_skill = sp ? sp->activeBarterSkill() : 0;
-	string title = stdFormat("Quartermaster Octavius - Requisition | Scrip: %d | Barter: %d%%",
-							 state.scrip, barter_skill);
+	string title = stdFormat("%s (Tier %d) | Scrip: %d | Barter: %d%%",
+							 quartermasterNameForTier(bunker_tier), bunker_tier, state.scrip,
+							 barter_skill);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
@@ -4450,8 +4919,8 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	};
 
 	if(!m_merchant_sell_mode) {
-		for(int i = 0; i < s_merchant_item_count; i++) {
-			const auto &item_def = s_merchant_items[i];
+		for(int i = 0; i < (int)stock.size(); i++) {
+			const auto &item_def = stock[i];
 			int buy_price = sp ? sp->barterBuyPrice(item_def.cost) : item_def.cost;
 			FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 4.0f)),
 					  float2(panel.ex() - 20.0f, row_y + i * (row_h + 4.0f) + row_h));
@@ -4529,14 +4998,17 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 560.0f, 320.0f);
+	FRect panel = centeredPanelRect(vp_size, 580.0f, 410.0f);
+	int bunker_tier = currentBunkerTier(m_world->mapName());
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
 	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
 	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
 
-	string title = stdFormat("Mechanic Smith - Motor Pool | Scrip: %d", state.scrip);
+	string title = stdFormat("%s (%s) - Motor Pool | Scrip: %d",
+							 mechanicNameForTier(bunker_tier), bunkerNameForTier(bunker_tier),
+							 state.scrip);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
@@ -4546,42 +5018,56 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
 
 	string cur_str = stdFormat("Current Transport: %s", state.vehicle.c_str());
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 58.0f),
+	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 56.0f),
 			  {(IColor)FColor(0.55f, 0.95f, 0.60f, 1.0f), ColorId::black}, cur_str);
 
-	float row_y = panel.y() + 96.0f;
+	float row_y = panel.y() + 92.0f;
 	float row_h = 46.0f;
-	for(int i = 0; i < 3; i++) {
+	for(int i = 0; i < s_vehicle_count; i++) {
 		const auto &v = s_vehicles[i];
+		bool locked = bunker_tier < v.min_tier && !state.unlock_all_missions;
 		bool equipped = state.vehicle == v.vehicle_name;
+		bool owned = v.cost == 0 || state.owned_vehicles.count(v.vehicle_name) > 0 ||
+					 (string(v.vehicle_name) == "Armored Personnel Carrier" && state.owns_apc);
 		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 8.0f)),
 				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 8.0f) + row_h));
-		bool hovered = pointInRect(mpos, row);
+		bool hovered = !locked && pointInRect(mpos, row);
 
 		canvas.setMaterial({});
-		canvas.addFilledRect(row, equipped ? FColor(0.08f, 0.16f, 0.09f, 0.92f) :
+		canvas.addFilledRect(row, locked   ? FColor(0.04f, 0.05f, 0.04f, 0.72f) :
+								  equipped ? FColor(0.08f, 0.16f, 0.09f, 0.92f) :
 								  hovered  ? FColor(0.12f, 0.16f, 0.12f, 0.92f) :
 											 FColor(0.06f, 0.08f, 0.07f, 0.85f));
-		canvas.addRect(row, hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
+		canvas.addRect(row, locked	 ? FColor(0.28f, 0.30f, 0.28f, 0.60f) :
+							hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
 							equipped ? FColor(0.35f, 0.90f, 0.45f, 0.90f) :
 									   FColor(0.35f, 0.42f, 0.38f, 0.75f));
 
 		string label;
-		if(i == 2 && state.owns_apc) {
-			label = "[3] Armored Personnel Carrier (Owned)";
-		} else if(i == 2 && v.cost > 0) {
-			int apc_cost = sp ? sp->barterBuyPrice(v.cost) : v.cost;
-			label = stdFormat("[3] %s (%d Scrip)", v.vehicle_name, apc_cost);
+		if(locked) {
+			label = stdFormat("[%d] %s (%s+)", i + 1, v.vehicle_name,
+							  bunkerNameForTier(v.min_tier));
+		} else if(v.cost > 0 && owned) {
+			label = stdFormat("[%d] %s (Owned)", i + 1, v.vehicle_name);
+		} else if(v.cost > 0) {
+			int v_cost = sp ? sp->barterBuyPrice(v.cost) : v.cost;
+			label = stdFormat("[%d] %s (%d Scrip)", i + 1, v.vehicle_name, v_cost);
 		} else {
 			label = stdFormat("[%d] %s", i + 1, v.label);
 		}
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 14.0f),
-				  {(IColor)FColor(0.94f, 0.96f, 0.92f, 1.0f), ColorId::black}, label);
+				  {(IColor)(locked ? FColor(0.50f, 0.54f, 0.50f, 0.85f) :
+									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
+				   ColorId::black},
+				  label);
 
-		string tag = equipped ? "[ASSIGNED]" : "[SELECT]";
+		string tag = locked	  ? "[LOCKED]" :
+					 equipped ? "[ASSIGNED]" :
+								"[SELECT]";
 		float2 tag_sz = float2(font.evalExtents(tag).size());
 		font.draw(canvas, float2(row.ex() - tag_sz.x - 12.0f, row.y() + 14.0f),
-				  {(IColor)(equipped ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
+				  {(IColor)(locked	 ? FColor(0.65f, 0.45f, 0.40f, 0.85f) :
+							equipped ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
 									   FColor(1.0f, 0.86f, 0.35f, 1.0f)),
 				   ColorId::black},
 				  tag);
@@ -4591,7 +5077,7 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-3 or Click] Assign | [ESC] Close";
+	string footer = "[1-5 or Click] Assign | [ESC] Close";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
@@ -4624,8 +5110,9 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 
 	// Page / Region toggle buttons
 	static const char *s_page_labels[s_world_map_pages_count] = {
-		"[Page 1: Midwest Act I-II]",
-		"[Page 2: Vault 0 Act III-V]",
+		"[P1: Act I-II]",
+		"[P2: Act II-IV]",
+		"[P3: Vault 0]",
 	};
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		FRect btn = worldMapPageButtonRect(panel, p);
@@ -4757,25 +5244,29 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		bool is_target = m_travel_active && m_travel_to_idx == i;
 		bool is_near = m_world_free_roam && m_free_roam_near_node == i;
 		bool is_done = isMissionCompleted(state.completed_missions, node.map_file);
+		bool is_unlocked = isWorldNodeUnlocked(state, page, i, cur_map);
 		FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
 		FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
-		bool hovered = !m_travel_active && (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
+		bool hovered = !m_travel_active && is_unlocked &&
+					   (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
 
-		FColor node_col = is_near	 ? FColor(1.0f, 0.95f, 0.30f, 1.0f) :
-						  is_current ? FColor(1.0f, 0.88f, 0.30f, 1.0f) :
-						  is_target	 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-						  is_done	 ? FColor(0.35f, 1.0f, 0.65f, 1.0f) :
-						  hovered	 ? FColor(0.75f, 1.0f, 0.70f, 1.0f) :
-									   FColor(0.32f, 0.85f, 0.40f, 0.95f);
+		FColor node_col = !is_unlocked ? FColor(0.38f, 0.42f, 0.38f, 0.58f) :
+						  is_near	   ? FColor(1.0f, 0.95f, 0.30f, 1.0f) :
+						  is_current   ? FColor(1.0f, 0.88f, 0.30f, 1.0f) :
+						  is_target	   ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
+						  is_done	   ? FColor(0.35f, 1.0f, 0.65f, 1.0f) :
+						  hovered	   ? FColor(0.75f, 1.0f, 0.70f, 1.0f) :
+										 FColor(0.32f, 0.85f, 0.40f, 0.95f);
 
 		canvas.setMaterial({});
 		canvas.addFilledRect(FRect(npos - float2(6.0f, 6.0f), npos + float2(6.0f, 6.0f)), node_col);
-		if(is_current || hovered || is_target || is_done || is_near)
+		if(is_unlocked && (is_current || hovered || is_target || is_done || is_near))
 			canvas.addEllipse(npos, float2(is_near ? 17.0f : 13.0f, is_near ? 17.0f : 13.0f),
 							  node_col, 20);
 
-		string label = is_done ? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
-								 stdFormat("[%d] %s", i + 1, node.name);
+		string label = !is_unlocked ? stdFormat("[%d] %s [LOCKED]", i + 1, node.name) :
+					   is_done		? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
+									  stdFormat("[%d] %s", i + 1, node.name);
 		float2 label_sz = float2(font.evalExtents(label).size());
 		float crt_left = map_rect.x() + map_rect.width() * 0.045f;
 		float crt_right = map_rect.x() + map_rect.width() * 0.765f;
@@ -4789,7 +5280,10 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		float sx = clamp(npos.x - sub_sz.x * 0.5f, crt_left,
 						 max(crt_left, crt_right - sub_sz.x));
 		font.draw(canvas, float2(sx, ly + 16.0f),
-				  {(IColor)FColor(0.55f, 0.78f, 0.58f, 0.90f), ColorId::black}, sub);
+				  {(IColor)(is_unlocked ? FColor(0.55f, 0.78f, 0.58f, 0.90f) :
+										  FColor(0.36f, 0.40f, 0.36f, 0.60f)),
+				   ColorId::black},
+				  sub);
 	}
 
 	string status_line = m_modal_status;
@@ -5336,9 +5830,23 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 				  {(IColor)FColor(0.95f, 0.98f, 0.90f, 1.0f), ColorId::black}, label);
 	};
 
+	int outdoorsman = 30;
+	if(const auto *sp = singlePlayerMode()) {
+		if(const auto *rpg = asPtr(sp->activeSoldierRPG())) {
+			for(int i = 0; i < rpg->skill_count && i < 15; i++) {
+				if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") != string::npos) {
+					outdoorsman = rpg->skills[i];
+					break;
+				}
+			}
+		}
+	}
+	int evade_pct = (int)std::lround(clamp(25.0f + float(outdoorsman) * 0.7f, 25.0f, 95.0f));
+	string evade_lbl =
+		stdFormat("[2] Evade (Outdoorsman %d%%) - Continue to Destination", evade_pct);
+
 	drawBtn(btn1, "[1] Engage Encounter", FColor(0.95f, 0.45f, 0.30f, 0.90f));
-	drawBtn(btn2, "[2] Evade (Outdoorsman) - Continue to Destination",
-			FColor(0.40f, 0.88f, 0.48f, 0.90f));
+	drawBtn(btn2, evade_lbl.c_str(), FColor(0.40f, 0.88f, 0.48f, 0.90f));
 }
 
 void Controller::drawEndingChoiceModal(Canvas2D &canvas) const {

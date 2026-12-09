@@ -13,7 +13,7 @@ namespace game {
 
 enum class CombatMode { real_time, ctb, turn_based };
 
-enum class AimZone { torso, head, eyes, arms, legs };
+enum class AimZone { torso, head, eyes, arms, legs, groin };
 
 enum class SquadFormation { line, wedge, column, box };
 
@@ -67,6 +67,7 @@ struct SoldierRPG {
 	vector<string> traits;
 
 	// Persistent gear snapshot
+	string actor_proto = "male";
 	int saved_hp = -1;
 	string equipped_weapon, equipped_armour, equipped_ammo;
 	int equipped_ammo_count = 0;
@@ -97,6 +98,8 @@ struct CampaignState {
 	vector<string> squad_roster = {"Rex"};
 	string vehicle = "None (On Foot)";
 	bool owns_apc = false;
+	std::set<string> owned_vehicles;
+	bool unlock_all_missions = false;
 	std::set<string> completed_missions;
 	int karma = 0;
 	string rank = "Initiate";
@@ -128,7 +131,7 @@ class SinglePlayerMode : public GameMode {
 	PlayableCharacter *pcAt(int index);
 	const PlayableCharacter *pcAt(int index) const;
 
-	bool recruitMember(const string &name, int cost);
+	bool recruitMember(const string &name, int cost, const string &actor_proto = "male");
 	int recruitCost(int base_cost) const;
 	bool dismissMember(const string &name);
 	void healSquad();
@@ -172,6 +175,7 @@ class SinglePlayerMode : public GameMode {
 	bool disarmNearbyTrap();
 	bool toggleNearbySwitch();
 	bool disarmOrInteract();
+	bool lootNearbyContainer();
 	bool lootNearbyCorpse();
 	bool sabotageNearbyObjective();
 	bool boardNearbyVehicle();
@@ -205,7 +209,12 @@ class SinglePlayerMode : public GameMode {
 	void addScriptObjective(const string &obj);
 	void completeScriptObjective(const string &obj);
 	void triggerMissionComplete(const string &next_map = "");
+	void triggerMissionFailed(const string &reason);
+	bool isMissionFailed() const { return m_mission_failed; }
+	const string &missionFailReason() const { return m_mission_fail_reason; }
+	void dismissMissionFail();
 	const TriggerVM &triggerVM() const { return m_trigger_vm; }
+	TriggerVM &triggerVM() { return m_trigger_vm; }
 
 	const vector<string> &debriefLines() const;
 	bool isDebriefPending() const { return m_debrief_pending; }
@@ -239,6 +248,9 @@ class SinglePlayerMode : public GameMode {
 
 	string m_pending_next_map;
 	bool m_mission_complete = false;
+	bool m_mission_failed = false;
+	string m_mission_fail_reason;
+	bool m_had_living_pc = false;
 	bool m_victory_triggered = false;
 	double m_complete_timer = 0.0;
 	int m_initial_enemies = 0;

@@ -189,6 +189,17 @@ void ActorBrain::think() {
 			if(target && !target->isDying()) {
 				m_move_delay = 5.0f;
 
+				float max_hp = actor->proto().actor->hit_points;
+				if(max_hp > 0.0f && float(actor->hitPoints()) < max_hp * 0.45f) {
+					actor->useStimpakFromInventory();
+					if(float(actor->hitPoints()) < max_hp * 0.45f &&
+					   actor->stance() == Stance::stand && actor->canChangeStance() &&
+					   actor->proto().canUseWeapon(weapon.classId(), Stance::crouch)) {
+						m_world->sendOrder(new ChangeStanceOrder(Stance::crouch), m_entity_ref);
+						return;
+					}
+				}
+
 				if(weapon.hasRangedAttack() && can_see) {
 					auto mode = (weapon.attackModes() & AttackMode::burst) ? AttackMode::burst :
 																			 Maybe<AttackMode>();

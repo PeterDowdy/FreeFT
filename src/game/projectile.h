@@ -21,7 +21,7 @@ struct ProjectileProto : public ProtoImpl<ProjectileProto, EntityProto, ProtoId:
 class Projectile : public EntityImpl<Projectile, ProjectileProto, EntityId::projectile> {
   public:
 	Projectile(const ProjectileProto &Proto, float initial_ang, const float3 &dir,
-			   EntityRef spawner, float damage_mod);
+			   EntityRef spawner, float damage_mod, float ammo_dr_mod = 0.0f, int aim_zone = 0);
 	Projectile(MemoryStream &);
 
 	void addToRender(SceneRenderer &out, Color color) const override;
@@ -42,6 +42,8 @@ class Projectile : public EntityImpl<Projectile, ProjectileProto, EntityId::proj
 	float3 m_dir;
 	float m_speed, m_distance, m_target_angle;
 	float m_damage_mod;
+	float m_ammo_dr_mod = 0.0f;
+	int m_aim_zone = 0;
 	int m_frame_count;
 	bool m_impact_created;
 };

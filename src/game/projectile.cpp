@@ -3,6 +3,9 @@
 
 #include "game/projectile.h"
 
+#include "game/actor.h"
+#include "game/all_orders.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 #include <fwk/math/rotation.h>
 
@@ -18,9 +21,9 @@ ProjectileProto::ProjectileProto(const TupleParser &parser) : ProtoImpl(parser) 
 void ProjectileProto::link() { impact.link(); }
 
 Projectile::Projectile(const ProjectileProto &proto, float initial_angle, const float3 &dir,
-					   EntityRef spawner, float damage_mod)
+					   EntityRef spawner, float damage_mod, float ammo_dr_mod, int aim_zone)
 	: EntityImpl(proto), m_dir(dir), m_spawner(spawner), m_distance(0.0f), m_damage_mod(damage_mod),
-	  m_impact_created(false) {
+	  m_ammo_dr_mod(ammo_dr_mod), m_aim_zone(aim_zone), m_impact_created(false) {
 	m_dir *= 1.0f / length(m_dir);
 	setDirAngle(initial_angle);
 	m_target_angle = vectorToAngle(normalize(m_dir.xz()));
@@ -33,15 +36,15 @@ Projectile::Projectile(const ProjectileProto &proto, float initial_angle, const 
 }
 
 Projectile::Projectile(MemoryStream &sr) : EntityImpl(sr) {
-	sr.unpack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_distance,
-			  m_impact_created);
+	sr.unpack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_ammo_dr_mod,
+			  m_aim_zone, m_distance, m_impact_created);
 	m_spawner.load(sr);
 }
 
 void Projectile::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
-	sr.pack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_distance,
-			m_impact_created);
+	sr.pack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_ammo_dr_mod, m_aim_zone,
+			m_distance, m_impact_created);
 	m_spawner.save(sr);
 }
 
@@ -93,6 +96,53 @@ void Projectile::think() {
 	}
 
 	if(isect.distance() < ray_pos) {
+		if(!isClient()) {
+			EntityRef hit_ref = world()->toEntityRef(isect);
+			if(Actor *hit_actor = refEntity<Actor>(hit_ref)) {
+				if(m_aim_zone == 1)
+					m_damage_mod *= 1.25f; // head +25%
+				else if(m_aim_zone == 2)
+					m_damage_mod *= 1.40f; // eyes +40%
+				else if(m_aim_zone == 5)
+					m_damage_mod *= 1.20f; // groin +20%
+
+				if(!hit_actor->isDead()) {
+					if(m_aim_zone == 3) {
+						hit_actor->applyArmCripple(8.0f);
+						if(!hit_actor->isDying())
+							hit_actor->setOrder(POrder(new IdleOrder()), true);
+					} else if(m_aim_zone == 4) {
+						hit_actor->applyLegCripple(8.0f);
+					}
+
+					if(auto *sp = SinglePlayerMode::activeInstance()) {
+						float est_dmg =
+							m_proto.impact.isValid() ? m_proto.impact->damage * m_damage_mod : 0.0f;
+						if(est_dmg > 35.0f) {
+							PCIndex pc_idx = sp->findPC(hit_ref);
+							if(PlayableCharacter *pc = sp->pc(pc_idx)) {
+								SoldierRPG &rpg = sp->soldierRPG(pc->character().name());
+								if(random() < 0.35f) {
+									if(m_aim_zone == 3 || (m_aim_zone != 4 && random() < 0.5f)) {
+										if(!rpg.crippled_arm) {
+											rpg.crippled_arm = true;
+											sp->pushToast(pc->character().name() +
+														  ": Arm crippled!");
+										}
+									} else {
+										if(!rpg.crippled_leg) {
+											rpg.crippled_leg = true;
+											sp->pushToast(pc->character().name() +
+														  ": Leg crippled!");
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 		makeImpact(new_pos, isect);
 		remove();
 	}
@@ -103,7 +153,7 @@ void Projectile::onAnimFinished() { remove(); }
 void Projectile::makeImpact(float3 new_pos, ObjectRef hit) {
 	if(!m_impact_created && m_proto.impact.isValid()) {
 		EntityRef ref = world()->toEntityRef(hit);
-		addNewEntity<Impact>(new_pos, *m_proto.impact, m_spawner, ref, m_damage_mod);
+		addNewEntity<Impact>(new_pos, *m_proto.impact, m_spawner, ref, m_damage_mod, m_ammo_dr_mod);
 		m_impact_created = true;
 	}
 }

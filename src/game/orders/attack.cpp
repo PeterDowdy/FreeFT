@@ -109,6 +109,16 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 	if(isRanged(mode)) {
 		float inaccuracy = this->inaccuracy(weapon);
+		auto fire_shot = [&](float spread) {
+			string wid = toLower(weapon.id());
+			string wname = toLower(weapon.name());
+			if(wid.find("shotgun") != string::npos || wname.find("shotgun") != string::npos) {
+				for(int pellet = 0; pellet < 5; pellet++)
+					fireProjectile(target_box, weapon, max(spread * 2.2f, 0.04f), 0.35f);
+			} else {
+				fireProjectile(target_box, weapon, spread);
+			}
+		};
 
 		if(event == EntityEvent::fire) {
 			if(mode != AttackMode::single && mode != AttackMode::burst)
@@ -119,13 +129,13 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			} else {
 				if(weapon.needAmmo() && !m_inventory.useAmmo(1))
 					return false;
-				fireProjectile(target_box, weapon, inaccuracy);
+				fire_shot(inaccuracy);
 			}
 		}
 		if(event == EntityEvent::next_frame && order.m_burst_mode) {
 			order.m_burst_mode++;
 			if(!weapon.needAmmo() || m_inventory.useAmmo(1))
-				fireProjectile(target_box, weapon, inaccuracy * (1.0f + 0.1f * order.m_burst_mode));
+				fire_shot(inaccuracy * (1.0f + 0.1f * order.m_burst_mode));
 			if(order.m_burst_mode > weapon.proto().burst_ammo)
 				order.m_burst_mode = 0;
 		}

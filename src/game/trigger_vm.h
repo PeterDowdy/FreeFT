@@ -59,6 +59,9 @@ class TriggerVM {
 	int firedCount() const { return m_fired_count; }
 	bool isMinimapJammed() const { return m_minimap_jammed; }
 
+	string speechForActor(const string &tag) const;
+	string consumePendingMovie();
+
   private:
 	bool evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
 	void execAction(const TriggerOp &op, World &world, SinglePlayerMode &sp);
@@ -71,6 +74,7 @@ class TriggerVM {
 	std::set<string> m_speeches_fired;
 	std::set<string> m_completed_objectives;
 	vector<string> m_debrief_lines;
+	string m_pending_movie;
 	int m_fired_count = 0;
 	bool m_minimap_jammed = false;
 };

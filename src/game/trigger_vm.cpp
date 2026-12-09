@@ -50,6 +50,21 @@ bool ciContains(const string &haystack, const string &needle) {
 	return lh.find(ln) != string::npos;
 }
 
+void splitMetricCmp(const string &spec, string &out_metric, string &out_cmp) {
+	size_t colon = spec.find(':');
+	if(colon != string::npos) {
+		out_metric = toLower(spec.substr(0, colon));
+		out_cmp = spec.substr(colon + 1);
+	} else {
+		out_metric.clear();
+		out_cmp = spec;
+	}
+}
+
+bool isHumanPlayerRef(const string &spec) {
+	return spec.empty() || ciEquals(spec, "player_1") || spec == "1";
+}
+
 bool compareInt(int lhs, int rhs, const string &cmp_str) {
 	string lo = toLower(cmp_str);
 	if(lo.empty() || lo == "=" || lo == "==" || lo == "equal" || lo == "equals" ||
@@ -255,6 +270,34 @@ void TriggerVM::addDebriefLine(const string &line) {
 		m_debrief_lines.push_back(line);
 }
 
+string TriggerVM::speechForActor(const string &tag) const {
+	if(tag.empty())
+		return "";
+	auto it = m_speech_bindings.find(tag);
+	if(it != m_speech_bindings.end())
+		return it->second;
+	bool want_death = (tag.size() >= 6 && ciEquals(tag.substr(0, 6), "death_"));
+	for(const auto &kv : m_speech_bindings) {
+		if(!want_death && kv.first.size() >= 6 && ciEquals(kv.first.substr(0, 6), "death_"))
+			continue;
+		if(ciEquals(kv.first, tag))
+			return kv.second;
+	}
+	for(const auto &kv : m_speech_bindings) {
+		if(!want_death && kv.first.size() >= 6 && ciEquals(kv.first.substr(0, 6), "death_"))
+			continue;
+		if(ciContains(kv.first, tag) || ciContains(tag, kv.first))
+			return kv.second;
+	}
+	return "";
+}
+
+string TriggerVM::consumePendingMovie() {
+	string out = std::move(m_pending_movie);
+	m_pending_movie.clear();
+	return out;
+}
+
 string TriggerVM::serializeState() const {
 	std::ostringstream oss;
 	bool first = true;
@@ -314,6 +357,7 @@ void TriggerVM::deserializeState(const string &data) {
 	m_speeches_fired.clear();
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
+	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
 	for(auto &rule : m_triggers) {
@@ -401,6 +445,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_speeches_fired.clear();
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
+	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
 
@@ -454,7 +499,8 @@ void TriggerVM::loadForMap(ZStr map_name) {
 			string op_lo = toLower(op.name);
 			op.is_condition =
 				(kind == "cond" || op_lo == "object script state" || op_lo == "can see" ||
-				 op_lo == "skill use occured" || op_lo == "skill use occurred");
+				 op_lo == "skill use occured" || op_lo == "skill use occurred" ||
+				 op_lo == "quantity - player kills");
 			op.p1 = string(op_node.tryAttrib("p1", ""));
 			op.p2 = string(op_node.tryAttrib("p2", ""));
 			op.v = op_node.tryAttrib<int>("v", 0);
@@ -613,52 +659,112 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 	}
 
 	if(lo == "quantity - player") {
-		int alive_pcs = 0;
-		for(int i = 0; i < sp.pcCount(); i++) {
-			const PlayableCharacter *p = sp.pcAt(i);
-			if(!p)
-				continue;
-			const Actor *a = world.refEntity<Actor>(p->entityRef());
-			if(a && !a->isDead())
-				alive_pcs++;
+		string metric, cmp;
+		splitMetricCmp(op.p2, metric, cmp);
+		if(isHumanPlayerRef(op.p1)) {
+			int alive_pcs = 0;
+			int dead_pcs = 0;
+			for(int i = 0; i < sp.pcCount(); i++) {
+				const PlayableCharacter *p = sp.pcAt(i);
+				if(!p)
+					continue;
+				const Actor *a = world.refEntity<Actor>(p->entityRef());
+				if(!a || a->isDead())
+					dead_pcs++;
+				else
+					alive_pcs++;
+			}
+			int val = (metric == "deaths") ? dead_pcs : alive_pcs;
+			return compareInt(val, op.v, cmp);
 		}
-		return compareInt(alive_pcs, op.v, op.p2);
+		int alive_matched = 0;
+		int dead_matched = 0;
+		int total_matched = 0;
+		for(int n = 0; n < world.entityCount(); n++) {
+			const Actor *a = world.refEntity<Actor>(n);
+			if(!a || !actorMatchesTag(a, op.p1))
+				continue;
+			total_matched++;
+			if(a->isDead())
+				dead_matched++;
+			else
+				alive_matched++;
+		}
+		if(total_matched == 0)
+			return false;
+		int val = (metric == "deaths") ? dead_matched : alive_matched;
+		return compareInt(val, op.v, cmp);
+	}
+
+	if(lo == "quantity - player kills") {
+		string metric, cmp;
+		splitMetricCmp(op.p2, metric, cmp);
+		int dead_hostiles = 0;
+		for(int n = 0; n < world.entityCount(); n++) {
+			const Actor *a = world.refEntity<Actor>(n);
+			if(a && a->isDead() && a->factionId() > 0)
+				dead_hostiles++;
+		}
+		int sp_kills = std::max(0, sp.initialEnemies() - sp.livingEnemies());
+		int kills = std::max(dead_hostiles, sp_kills);
+		return compareInt(kills, op.v, cmp);
 	}
 
 	if(lo == "quantity - team") {
+		string metric, cmp;
+		splitMetricCmp(op.p2, metric, cmp);
 		int target_faction = parseFactionSpec(op.p1, 2);
-		int count = 0;
+		int alive_count = 0;
+		int dead_count = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
-			if(!a || a->isDead())
+			if(!a)
 				continue;
-			if(target_faction == 0) {
-				if(a->factionId() == 0)
-					count++;
-			} else {
-				if(a->factionId() == target_faction || (target_faction == 2 && a->factionId() > 0))
-					count++;
-			}
+			bool match = (target_faction == 0) ?
+							 (a->factionId() == 0) :
+							 (a->factionId() == target_faction ||
+							  (target_faction == 2 && a->factionId() > 0));
+			if(!match)
+				continue;
+			if(a->isDead())
+				dead_count++;
+			else
+				alive_count++;
 		}
-		return compareInt(count, op.v, op.p2);
+		int val = (metric == "deaths") ? dead_count : alive_count;
+		return compareInt(val, op.v, cmp);
 	}
 
 	if(lo == "quantity - unit" || lo == "quantity - entity" || lo == "quantity - mission") {
 		if(op.p1.empty() && op.p2.empty() && op.v == 0)
 			return false;
-		int count = 0;
+		string metric, cmp;
+		splitMetricCmp(op.p2, metric, cmp);
+		int alive_count = 0;
+		int dead_count = 0;
+		int total_matched = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
-			if(!a || a->isDead())
+			if(!a)
 				continue;
-			if(op.p1.empty()) {
-				if(a->factionId() > 0)
-					count++;
-			} else if(actorMatchesTag(a, op.p1)) {
-				count++;
+			bool match = op.p1.empty() ? (a->factionId() > 0) : actorMatchesTag(a, op.p1);
+			if(!match)
+				continue;
+			total_matched++;
+			if(a->isDead()) {
+				dead_count++;
+			} else {
+				alive_count++;
+				if(metric == "hitpoints" && compareInt(a->hitPoints(), op.v, cmp))
+					return true;
 			}
 		}
-		return compareInt(count, op.v, op.p2);
+		if(metric == "hitpoints")
+			return false;
+		if(!op.p1.empty() && total_matched == 0)
+			return false;
+		int val = (metric == "deaths") ? dead_count : alive_count;
+		return compareInt(val, op.v, cmp);
 	}
 
 	if(lo == "quantity - vehicle") {
@@ -866,6 +972,67 @@ bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMod
 		return (world.random() * 100.0f) < float(pct);
 	}
 
+	if(lo == "can see") {
+		vector<Actor *> pcs;
+		for(int i = 0; i < sp.pcCount(); i++) {
+			const PlayableCharacter *p = sp.pcAt(i);
+			if(!p)
+				continue;
+			Actor *pc = world.refEntity<Actor>(p->entityRef());
+			if(pc && !pc->isDead())
+				pcs.push_back(pc);
+		}
+		if(pcs.empty())
+			return false;
+
+		if(isHumanPlayerRef(op.p1) && !op.p1.empty()) {
+			for(int n = 0; n < world.entityCount(); n++) {
+				Actor *target = world.refEntity<Actor>(n);
+				if(!target || target->isDead())
+					continue;
+				bool match = op.p2.empty() ? (target->factionId() > 0) : actorMatchesTag(target, op.p2);
+				if(!match)
+					continue;
+				for(Actor *pc : pcs) {
+					if(pc->canSee(target->ref()))
+						return true;
+				}
+			}
+			return false;
+		}
+
+		bool p1_is_team = (op.p1.size() >= 5 && ciEquals(op.p1.substr(0, 5), "team_"));
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead())
+				continue;
+			bool match = op.p1.empty() ? (a->factionId() > 0) :
+						 (p1_is_team ? (a->factionId() > 0) : actorMatchesTag(a, op.p1));
+			if(!match)
+				continue;
+			for(Actor *pc : pcs) {
+				if(a->canSee(pc->ref()))
+					return true;
+			}
+		}
+		return false;
+	}
+
+	if(lo == "skill use occured" || lo == "skill use occurred") {
+		if(op.p1.empty()) {
+			for(const auto &kv : m_vars) {
+				if(kv.first.size() > 6 && kv.first.compare(0, 6, "event_") == 0 && kv.second != 0)
+					return true;
+			}
+			return false;
+		}
+		string key = "event_" + op.p1;
+		auto it = m_vars.find(key);
+		if(it != m_vars.end() && it->second != 0)
+			return true;
+		return sp.scriptVar(key, 0) != 0;
+	}
+
 	if(lo == "objective complete" || lo == "check objective") {
 		if(op.p1.empty())
 			return sp.remainingObjectives() == 0;
@@ -915,7 +1082,8 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			m_speeches_fired.insert(key);
 			if(!op.p2.empty())
 				m_speeches_fired.insert(op.p2);
-			sp.pushToast("[Radio] " + key);
+			string label = (!op.p1.empty() && !op.p2.empty()) ? (op.p1 + ": " + op.p2) : key;
+			sp.pushToast("[Radio] " + label);
 		}
 		return;
 	}
@@ -1009,13 +1177,31 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(PlayableCharacter *p = sp.pcAt(sp.activePCIndex()))
 			leader = world.refEntity<Actor>(p->entityRef());
 
-		const Trigger *near_zone = findZoneTrigger(world, op.p1);
+		bool has_anchor = false;
+		float3 anchor_pos(0.0f, 0.0f, 0.0f);
+		if(!op.p1.empty()) {
+			if(const Trigger *near_zone = findZoneTrigger(world, op.p1)) {
+				has_anchor = true;
+				anchor_pos = near_zone->boundingBox().center();
+			} else {
+				for(int n = 0; n < world.entityCount(); n++) {
+					const Actor *a = world.refEntity<Actor>(n);
+					if(a && actorMatchesTag(a, op.p1)) {
+						has_anchor = true;
+						anchor_pos = a->pos();
+						break;
+					}
+				}
+			}
+			if(!has_anchor)
+				return;
+		}
 		int changed = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			Door *door = world.refEntity<Door>(n);
 			if(!door)
 				continue;
-			if(near_zone && distance(door->pos(), near_zone->boundingBox().center()) > 40.0f)
+			if(has_anchor && distance(door->pos(), anchor_pos) > 40.0f)
 				continue;
 			if(door->isOpened() != want_open) {
 				door->interact(leader);
@@ -1167,7 +1353,11 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "end mission" || lo == "mission complete") {
-		sp.triggerMissionComplete(op.p1);
+		if(toLower(op.p1).find("fail") != string::npos ||
+		   toLower(op.p2).find("fail") != string::npos)
+			sp.triggerMissionFailed(op.p1);
+		else
+			sp.triggerMissionComplete(op.p1);
 		return;
 	}
 
@@ -1250,9 +1440,16 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "play bink movie") {
-		string mv = !op.p1.empty() ? op.p1 : op.p2;
+		string mv;
+		if(ciContains(op.p1, ".bik"))
+			mv = op.p1;
+		else if(ciContains(op.p2, ".bik"))
+			mv = op.p2;
+		else
+			mv = !op.p1.empty() ? op.p1 : op.p2;
 		if(!mv.empty()) {
 			m_vars["last_bink_movie"] = 1;
+			m_pending_movie = mv;
 			sp.pushToast("Playing briefing video: " + mv);
 		}
 		return;

@@ -11,6 +11,9 @@ struct ArmourProto : public ProtoImpl<ArmourProto, ItemProto, ProtoId::armour> {
 	ItemType itemType() const { return ItemType::armour; }
 	ArmourProto(const TupleParser &);
 
+	float damageThreshold(DamageType dt) const;
+	float damageResistance(DamageType dt) const;
+
 	ArmourClass class_id;
 	float damage_resistance;
 	float melee_mod;

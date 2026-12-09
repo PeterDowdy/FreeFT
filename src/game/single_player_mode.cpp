@@ -379,6 +379,9 @@ bool SinglePlayerMode::saveCampaign(const string &current_map) {
 	file << "  <combat_mode>" << combatModeToString(state.combat_mode) << "</combat_mode>\n";
 	file << "  <vehicle>" << xmlEscape(state.vehicle) << "</vehicle>\n";
 	file << "  <owns_apc>" << (state.owns_apc ? 1 : 0) << "</owns_apc>\n";
+	file << "  <unlock_all_missions>" << (state.unlock_all_missions ? 1 : 0) << "</unlock_all_missions>\n";
+	for(const auto &veh : state.owned_vehicles)
+		file << "  <owned_vehicle>" << xmlEscape(veh) << "</owned_vehicle>\n";
 	file << "  <squad_roster>\n";
 	for(const auto &member : state.squad_roster)
 		file << "    <member>" << xmlEscape(member) << "</member>\n";
@@ -420,6 +423,8 @@ bool SinglePlayerMode::saveCampaign(const string &current_map) {
 			file << "        <trait>" << xmlEscape(trait) << "</trait>\n";
 		file << "      </traits>\n";
 		file << "      <saved_hp>" << s.saved_hp << "</saved_hp>\n";
+		file << "      <actor_proto>" << xmlEscape(s.actor_proto.empty() ? string("male") : s.actor_proto)
+			 << "</actor_proto>\n";
 		file << "      <equipped_weapon>" << xmlEscape(s.equipped_weapon) << "</equipped_weapon>\n";
 		file << "      <equipped_armour>" << xmlEscape(s.equipped_armour) << "</equipped_armour>\n";
 		file << "      <equipped_ammo>" << xmlEscape(s.equipped_ammo) << "</equipped_ammo>\n";
@@ -568,6 +573,9 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 					cur_soldier.traits.push_back(std::move(val));
 			} else if(extractXmlTag(line, "saved_hp", val)) {
 				parseIntStrict(val, cur_soldier.saved_hp);
+			} else if(extractXmlTag(line, "actor_proto", val)) {
+				if(!val.empty())
+					cur_soldier.actor_proto = std::move(val);
 			} else if(extractXmlTag(line, "equipped_weapon", val)) {
 				cur_soldier.equipped_weapon = std::move(val);
 			} else if(extractXmlTag(line, "equipped_armour", val)) {
@@ -603,6 +611,13 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 			loaded.vehicle = std::move(val);
 		} else if(extractXmlTag(line, "owns_apc", val)) {
 			loaded.owns_apc = (val == "1" || val == "true");
+			if(loaded.owns_apc)
+				loaded.owned_vehicles.insert("Armored Personnel Carrier");
+		} else if(extractXmlTag(line, "unlock_all_missions", val)) {
+			loaded.unlock_all_missions = (val == "1" || val == "true");
+		} else if(extractXmlTag(line, "owned_vehicle", val)) {
+			if(!val.empty())
+				loaded.owned_vehicles.insert(std::move(val));
 		} else if(extractXmlTag(line, "member", val)) {
 			if(!val.empty())
 				loaded.squad_roster.push_back(std::move(val));
@@ -806,7 +821,15 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	GameClient client;
 	client.nick_name = spawn_names.empty() ? string("Rex") : spawn_names[0];
 	for(const auto &name : spawn_names) {
-		Character member(name, "CORE_prefab2", "male");
+		SoldierRPG &rpg = soldierRPG(name);
+		string proto_id = rpg.actor_proto.empty() ? string("male") : rpg.actor_proto;
+		if(!findProto(proto_id, ProtoId::actor).isValid())
+			proto_id = "male";
+		string icon_id = "CORE_prefab2";
+		auto icons = Character::findIcons(proto_id);
+		if(!icons.empty())
+			icon_id = icons[0];
+		Character member(name, icon_id, proto_id);
 		client.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 	}
 	m_clients[0] = client;
@@ -1446,6 +1469,19 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 	finalizeMissionDebrief(cur_map, is_victory);
 }
 
+void SinglePlayerMode::triggerMissionFailed(const string &reason) {
+	if(m_mission_failed || m_mission_complete)
+		return;
+	m_mission_failed = true;
+	m_mission_fail_reason = reason.empty() ? string("Mission failed.") : reason;
+	pushToast("MISSION FAILED: " + m_mission_fail_reason);
+}
+
+void SinglePlayerMode::dismissMissionFail() {
+	m_mission_failed = false;
+	m_mission_fail_reason.clear();
+}
+
 void SinglePlayerMode::awardXP(int amount, const char *reason) {
 	if(amount <= 0)
 		return;
@@ -1728,6 +1764,12 @@ void SinglePlayerMode::applyAimedShotBonus(Actor *target, AimZone zone) {
 		if(!target->isDead())
 			target->setOrder(POrder(new IdleOrder()), true);
 		pushToast("Crippled Enemy Arms!");
+		break;
+	case AimZone::groin:
+		target->onImpact(DamageType::bullet, 20.0f, float3(0.0f, 0.0f, 0.0f), source_ref);
+		if(!target->isDead())
+			target->setOrder(POrder(new IdleOrder()), true);
+		pushToast("Groin Hit! (+20 dmg)");
 		break;
 	case AimZone::torso:
 		break;
@@ -2051,10 +2093,59 @@ bool SinglePlayerMode::disarmOrInteract() {
 		return true;
 	if(boardNearbyVehicle())
 		return true;
+	if(lootNearbyContainer()) {
+		if(m_toasts.size() >= 2 && m_toasts[m_toasts.size() - 2] == "No vehicle nearby")
+			m_toasts.erase(m_toasts.end() - 2);
+		return true;
+	}
 	if(lootNearbyCorpse()) {
 		// Remove any stale "No vehicle nearby" toast pushed by boardNearbyVehicle()
 		if(m_toasts.size() >= 2 && m_toasts[m_toasts.size() - 2] == "No vehicle nearby")
 			m_toasts.erase(m_toasts.end() - 2);
+		return true;
+	}
+	return false;
+}
+
+bool SinglePlayerMode::lootNearbyContainer() {
+	if(!m_pc)
+		return false;
+	Actor *pc_actor = m_world.refEntity<Actor>(m_pc->entityRef());
+	if(!pc_actor || pc_actor->isDead())
+		return false;
+
+	Container *best_container = nullptr;
+	float best_dist = 12.0f;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Container *c = m_world.refEntity<Container>(n);
+		if(!c || c->inventory().empty())
+			continue;
+		float d = min(distance(pc_actor->pos(), c->pos()),
+					  distance(pc_actor->pos(), c->boundingBox().center()));
+		if(d <= best_dist) {
+			best_dist = d;
+			best_container = c;
+		}
+	}
+	if(!best_container)
+		return false;
+
+	Inventory &cinv = best_container->inventory();
+	int looted = 0;
+	for(int i = 0; i < cinv.size(); i++) {
+		const auto &entry = cinv[i];
+		if(!entry.item.isDummy() && entry.count > 0) {
+			pc_actor->giveItem(entry.item, entry.count);
+			looted++;
+		}
+	}
+	for(int i = cinv.size() - 1; i >= 0; i--)
+		cinv.remove(i, cinv[i].count);
+	if(!best_container->isOpened())
+		best_container->open();
+
+	if(looted > 0) {
+		pushToast("Looted " + std::to_string(looted) + " item(s) from container!");
 		return true;
 	}
 	return false;
@@ -2838,7 +2929,7 @@ void SinglePlayerMode::setMissionTimer(double seconds) {
 	m_mission_timer = seconds > 0.0 ? seconds : -1.0;
 }
 
-bool SinglePlayerMode::recruitMember(const string &name, int cost) {
+bool SinglePlayerMode::recruitMember(const string &name, int cost, const string &actor_proto) {
 	auto &state = campaignState();
 	if(pcCount() >= 6 || state.scrip < cost || m_pc_spawn_zones.empty())
 		return false;
@@ -2853,11 +2944,20 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost) {
 	state.scrip -= cost;
 	state.squad_roster.push_back(name);
 
+	string proto_id = actor_proto.empty() ? string("male") : actor_proto;
+	if(!findProto(proto_id, ProtoId::actor).isValid())
+		proto_id = "male";
+	string icon_id = "CORE_prefab2";
+	auto icons = Character::findIcons(proto_id);
+	if(!icons.empty())
+		icon_id = icons[0];
+
 	int new_idx = (int)client_it->second.pcs.size();
-	Character member(name, "CORE_prefab2", "male");
+	Character member(name, icon_id, proto_id);
 	client_it->second.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 
 	SoldierRPG &rpg = soldierRPG(name);
+	rpg.actor_proto = proto_id;
 	rpg.ap = rpg.max_ap;
 	ActorInventory inv =
 		rpg.saved_hp > 0 ? buildInventoryFromSnapshot(rpg) : defaultSquadInventory();
@@ -3345,7 +3445,7 @@ void SinglePlayerMode::tick(double time_diff) {
 		m_mission_timer -= time_diff;
 		if(m_mission_timer <= 0.0) {
 			m_mission_timer = -1.0;
-			pushToast("Mission timer expired!");
+			triggerMissionFailed("Mission timer expired.");
 		}
 	}
 
@@ -3848,6 +3948,22 @@ void SinglePlayerMode::tick(double time_diff) {
 				break;
 			}
 		}
+	}
+
+	// Check for squad wipe on mission maps (after initial PC spawn)
+	if(is_mission && !m_mission_complete && !m_mission_failed) {
+		int alive_pcs = 0;
+		if(auto client_it = m_clients.find(0); client_it != m_clients.end()) {
+			for(const auto &pc_entry : client_it->second.pcs) {
+				const Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+				if(pc_actor && !pc_actor->isDead())
+					alive_pcs++;
+			}
+		}
+		if(alive_pcs > 0)
+			m_had_living_pc = true;
+		else if(m_had_living_pc && alive_pcs == 0)
+			triggerMissionFailed("Your Brotherhood squad has been wiped out.");
 	}
 
 	if(is_combat_tut && m_initial_enemies > 0 && m_living_enemies == 0 && !m_mission_complete) {

@@ -70,6 +70,7 @@ class Controller {
 	void drawFogOfWar(Canvas2D &) const;
 	void drawDialogueOverlay(Canvas2D &) const;
 	void drawDebriefModal(Canvas2D &) const;
+	void drawMissionFailedModal(Canvas2D &) const;
 	void drawBunkerTopBar(Canvas2D &) const;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
@@ -189,7 +190,7 @@ class Controller {
 	string m_encounter_map;
 	string m_hud_toast;
 	float m_hud_toast_timer = 0.0f;
-	int m_aim_zone = 0; // 0=torso, 1=head, 2=eyes, 3=arms, 4=legs
+	int m_aim_zone = 0; // 0=torso, 1=head, 2=eyes, 3=arms, 4=legs, 5=groin
 	audio::PPlayback m_voiceover;
 	audio::PPlayback m_bgm;
 	string m_bgm_track;
@@ -219,7 +220,7 @@ class Controller {
 	float2 m_free_roam_target = {0.20f, 0.30f};
 	float m_free_roam_enc_dist = 0.0f;
 	int m_free_roam_near_node = -1;
-	bool m_world_fog_revealed[2][10][6] = {};
+	bool m_world_fog_revealed[3][10][6] = {};
 };
 
 }

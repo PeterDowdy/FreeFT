@@ -19,6 +19,14 @@
 
 namespace game {
 
+template <class T> static int queryAimZone(const T *sp) {
+	if constexpr(requires(const T *p) { p->aimZone(); }) {
+		return int(sp->aimZone());
+	} else {
+		return 0;
+	}
+}
+
 Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 	m_inventory.setDummyWeapon(Weapon(*m_actor.punch_weapon));
 
@@ -99,6 +107,8 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_sound_variation = rhs.m_sound_variation;
 	m_hit_points = rhs.m_hit_points;
 	m_tag = rhs.m_tag;
+	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
+	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
@@ -217,8 +227,21 @@ DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &for
 }
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source) {
-	float damage_res = clamp(1.0f - m_inventory.armour().proto().damage_resistance, 0.0f, 1.0f);
-	damage *= damage_res;
+	onImpact(damage_type, damage, force, source, 0.0f);
+}
+
+void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
+					 float dr_mod) {
+	if(damage_type == DamageType::electric) {
+		string aid = toLower(m_actor.id);
+		if(aid.find("robot") != string::npos || aid.find("turret") != string::npos)
+			damage *= 1.35f;
+	}
+
+	const ArmourProto &armour_proto = m_inventory.armour().proto();
+	float dt = armour_proto.damageThreshold(damage_type);
+	float dr = armour_proto.damageResistance(damage_type);
+	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
 	if(damage > 0.0f) {
 		if(const auto *sp = SinglePlayerMode::activeInstance())
 			damage *= sp->rpgDefenseMultiplier(ref());
@@ -345,7 +368,40 @@ bool Actor::setOrder(POrder &&order, bool force) {
 	return ThinkingEntity::setOrder(std::move(order), force);
 }
 
+bool Actor::useStimpakFromInventory() {
+	if(isDying() || isDead())
+		return false;
+	int max_hp = int(m_actor.hit_points);
+	if(max_hp <= 0 || m_hit_points >= max_hp)
+		return false;
+
+	static constexpr struct {
+		const char *id;
+		int heal;
+	} s_stims[2] = {
+		{"super_stimpak", 80},
+		{"stimpak", 40},
+	};
+	for(const auto &s : s_stims) {
+		ProtoIndex pidx = findProto(s.id, ProtoId::other);
+		if(!pidx.isValid())
+			continue;
+		int entry_id = m_inventory.find(Item(pidx));
+		if(entry_id != -1) {
+			m_inventory.remove(entry_id, 1);
+			m_hit_points += min(max_hp - m_hit_points, s.heal);
+			return true;
+		}
+	}
+	return false;
+}
+
 void Actor::think() {
+	float dt = timeDelta();
+	if(m_arm_cripple_timer > 0.0f)
+		m_arm_cripple_timer = max(0.0f, m_arm_cripple_timer - dt);
+	if(m_leg_cripple_timer > 0.0f)
+		m_leg_cripple_timer = max(0.0f, m_leg_cripple_timer - dt);
 	ThinkingEntity::think();
 	m_move_vec = float3(0, 0, 0);
 }
@@ -412,6 +468,8 @@ const float3 Actor::estimateMove(float time_advance) const { return m_move_vec *
 
 Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, bool run) {
 	float speed = m_actor.speeds[run && m_stance == Stance::stand ? 3 : (int)m_stance];
+	if(m_leg_cripple_timer > 0.0f)
+		speed *= 0.55f;
 	float dist = speed * timeDelta();
 	float max_step = 1.0f;
 	bool has_finished = false;
@@ -466,7 +524,8 @@ void Actor::fixPosition() {
 		setPos(pos() + float3(0.0f, 1.0f, 0.0f));
 }
 
-void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness) {
+void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness,
+						   float extra_damage_mod) {
 	if(isClient())
 		return;
 
@@ -490,13 +549,29 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 
 	//TODO: spawned projectiles should be centered
 	if(const ProjectileProto *proj_proto = weapon.projectileProto()) {
-		float dmg_mod = weapon.proto().damage_mod;
+		float dmg_mod = weapon.proto().damage_mod * extra_damage_mod;
+		float ammo_dr_mod = 0.0f;
+		int aim_zone = 0;
+
+		const auto &ammo_entry = m_inventory.ammo();
+		if(!ammo_entry.item.isDummy()) {
+			Ammo ammo(ammo_entry.item);
+			dmg_mod *= ammo.damageMod();
+			string ammo_id = toLower(ammo.id());
+			if(ammo_id.find("_ap") != string::npos)
+				ammo_dr_mod = -0.35f;
+			else if(ammo_id.find("_jhp") != string::npos)
+				ammo_dr_mod = +0.25f;
+		}
+
 		if(const auto *sp = SinglePlayerMode::activeInstance()) {
 			bool crit = false;
 			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
+			if(sp->soldierRPGForEntity(ref()) != nullptr)
+				aim_zone = queryAimZone(sp);
 		}
 		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
-								 ref(), dmg_mod);
+								 ref(), dmg_mod, ammo_dr_mod, aim_zone);
 	}
 }
 
@@ -558,10 +633,24 @@ float Actor::accuracy(const Weapon &weapon) const {
 		accuracy *= 1.25f;
 	else if(m_stance == Stance::prone)
 		accuracy *= 1.5f;
+	if(m_arm_cripple_timer > 0.0f)
+		accuracy *= 0.70f;
 
 	//TODO: increased accuracy, when player is not rotating for some time
-	if(const auto *sp = SinglePlayerMode::activeInstance())
+	if(const auto *sp = SinglePlayerMode::activeInstance()) {
 		accuracy *= sp->rpgAccuracyMultiplier(ref(), weapon);
+		if(sp->soldierRPGForEntity(ref()) != nullptr) {
+			int zone = queryAimZone(sp);
+			if(zone == 1)
+				accuracy *= 0.80f; // head
+			else if(zone == 2)
+				accuracy *= 0.65f; // eyes
+			else if(zone == 3 || zone == 4)
+				accuracy *= 0.85f; // arms / legs
+			else if(zone == 5)
+				accuracy *= 0.80f; // groin
+		}
+	}
 
 	return accuracy;
 }

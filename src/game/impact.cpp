@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/impact.h"
+#include "game/actor.h"
 
 namespace game {
 
@@ -15,21 +16,22 @@ ImpactProto::ImpactProto(const TupleParser &parser) : ProtoImpl(parser) {
 	is_invisible = sprite_name == "impactfx/Projectile Invisi";
 }
 
-Impact::Impact(const ImpactProto &proto, EntityRef source, EntityRef target, float damage_mod)
+Impact::Impact(const ImpactProto &proto, EntityRef source, EntityRef target, float damage_mod,
+			   float dr_mod)
 	: EntityImpl(proto), m_played_sound(false), m_applied_damage(false), m_source(source),
-	  m_target(target), m_damage_mod(damage_mod) {}
+	  m_target(target), m_damage_mod(damage_mod), m_dr_mod(dr_mod) {}
 
 Impact::Impact(MemoryStream &sr) : EntityImpl(sr), m_played_sound(false) {
 	m_source.load(sr);
 	m_target.load(sr);
-	sr.unpack(m_damage_mod, m_applied_damage);
+	sr.unpack(m_damage_mod, m_dr_mod, m_applied_damage);
 }
 
 void Impact::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
 	m_source.save(sr);
 	m_target.save(sr);
-	sr.pack(m_damage_mod, m_applied_damage);
+	sr.pack(m_damage_mod, m_dr_mod, m_applied_damage);
 }
 
 XmlNode Impact::save(XmlNode parent) const { return Entity::save(parent); }
@@ -46,6 +48,16 @@ void Impact::applyDamage() {
 		return;
 
 	Entity *source = refEntity(m_source);
+
+	auto deliver_impact = [&](Entity *ent, float dmg, const float3 &force) {
+		if(m_proto.damage_type == DamageType::electric && ent->typeId() == EntityId::turret)
+			dmg *= 1.35f;
+		if(ent->typeId() == EntityId::actor && m_dr_mod != 0.0f)
+			static_cast<Actor *>(ent)->onImpact(m_proto.damage_type, dmg, force, m_source,
+												m_dr_mod);
+		else
+			ent->onImpact(m_proto.damage_type, dmg, force, m_source);
+	};
 
 	if(m_proto.type == ImpactType::area || m_proto.type == ImpactType::area_safe) {
 		float3 center = boundingBox().center();
@@ -66,8 +78,7 @@ void Impact::applyDamage() {
 
 			if(strength > 0.0f) {
 				if(distance(center, entity->boundingBox().center()) < big_epsilon) {
-					entity->onImpact(m_proto.damage_type, strength * m_proto.damage * m_damage_mod,
-									 float3(), m_source);
+					deliver_impact(entity, strength * m_proto.damage * m_damage_mod, float3());
 				} else {
 					float3 los_origin = center + float3(0.0f, 0.25f, 0.0f);
 					Segment3F segment(los_origin, entity->boundingBox().center());
@@ -77,8 +88,7 @@ void Impact::applyDamage() {
 						//printf("dist: %f | damage: %f  | force: %f\n", dist, m_proto.damage * m_damage_mod * strength, m_proto.force * strength);
 						auto ray = *segment.asRay();
 						float3 force = ray.dir() * m_proto.force * strength * m_damage_mod;
-						entity->onImpact(m_proto.damage_type,
-										 strength * m_proto.damage * m_damage_mod, force, m_source);
+						deliver_impact(entity, strength * m_proto.damage * m_damage_mod, force);
 					}
 				}
 			}
@@ -94,8 +104,7 @@ void Impact::applyDamage() {
 				float len = length(force);
 				force = len > big_epsilon ? force * (m_proto.force / len) : float3(0, 0, 0);
 
-				target->onImpact(m_proto.damage_type, m_proto.damage * m_damage_mod, force,
-								 m_source);
+				deliver_impact(target, m_proto.damage * m_damage_mod, force);
 			}
 		}
 	}

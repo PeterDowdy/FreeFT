@@ -9,6 +9,7 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <fwk/io/file_stream.h>
 #include <fwk/io/gzip_stream.h>
 #include <fwk/io/memory_stream.h>
@@ -737,6 +738,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 		// Scan all <world_zone>\0 blocks
 		bool has_exit_zone = false;
+		std::set<string> seen_world_zones;
 		int wz_pos = findTag("<world_zone>\0", 13, 0);
 		while(wz_pos != -1) {
 			int cur = wz_pos + 13;
@@ -781,6 +783,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 										 lo_zname.find("exit_area") != string::npos);
 					if(is_true_exit) {
 						has_exit_zone = true;
+						if(!zname.empty())
+							seen_world_zones.insert(zname);
 						string target_map = is_bunker ? string("") : computeExitTargetMap(base_map_name);
 						string ztag = is_bunker ? string("BunkerExit") : std::move(zname);
 						triggers.push_back(TriggerSpec{zpos, zsize, "exit_zone", std::move(ztag),
@@ -788,7 +792,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					} else if(base_map_name == "tut1" &&
 							  (zname == "Room1Dummy2" || zname == "Room2" || zname == "Room3" ||
 							   zname == "Room4" || zname == "SneakZone" || zname == "BOSElder")) {
+						seen_world_zones.insert(zname);
 						triggers.push_back(TriggerSpec{zpos, zsize, "speech_zone", std::move(zname), ""});
+					} else if(!zname.empty() && seen_world_zones.insert(zname).second) {
+						triggers.push_back(TriggerSpec{zpos, zsize, "generic", std::move(zname), ""});
 					}
 				}
 			}
@@ -1177,9 +1184,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string lo = toLower(op_name);
 				return lo == "variable" || lo == "speech occured" || lo == "speech occurred" ||
 					   lo == "quantity - unit" || lo == "quantity - player" ||
+					   lo == "quantity - player kills" ||
 					   lo == "quantity - team" || lo == "quantity - vehicle" ||
 					   lo == "quantity - mission" || lo == "quantity - inventory" ||
 					   lo == "quantity - entity" || lo == "check object script state" ||
+					   lo == "object script state" || lo == "can see" ||
+					   lo == "skill use occured" || lo == "skill use occurred" ||
 					   lo == "player move state" || lo == "all alive at exit grid" ||
 					   lo == "unit in zone" || lo == "team in zone" || lo == "player in zone" ||
 					   lo == "entity in zone" || lo == "vehicle in zone" || lo == "timer" ||
@@ -1310,6 +1320,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					int num_v = 0;
 					bool has_bool_v = false;
 					int bool_v = 0;
+					bool has_cmp_op = false;
+					string cmp_op_str;
+					string metric_s1;
+					string metric_s2;
 
 					for(int f = 0; f < nfields; f++) {
 						if(cur + 4 > t_end) {
@@ -1336,7 +1350,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						}
 
 						string lo_fname = toLower(fname);
-						if((vtype == 4 || vtype == 8 || vtype == 9) && vsize >= 4) {
+						if((vtype == 4 || vtype == 8 || vtype == 9 || vtype == 19) && vsize >= 4) {
 							i32 slen = readI32(cur);
 							if(slen >= 0 && 4 + slen <= vsize) {
 								string sval(bytes.data() + cur + 4, slen);
@@ -1350,9 +1364,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 										 lo_fname == "text label" || lo_fname == "variable" ||
 										 lo_fname == "variable name" || lo_fname == "timer" ||
 										 lo_fname == "to timer" || lo_fname == "unit" ||
-										 lo_fname == "entity" || lo_fname == "tag" ||
-										 lo_fname == "door" || lo_fname == "speech" ||
-										 lo_fname == "mission");
+										 lo_fname == "set unit" ||
+										 lo_fname == "set click speech for unit" ||
+										 lo_fname == "set random speech for unit" ||
+										 lo_fname == "kill unit" || lo_fname == "on unit" ||
+										 lo_fname == "bink file" || lo_fname == "entity" ||
+										 lo_fname == "tag" || lo_fname == "door" ||
+										 lo_fname == "speech" || lo_fname == "mission");
 									if(is_primary) {
 										if(!pop.p1.empty() && pop.p2.empty())
 											pop.p2 = std::move(pop.p1);
@@ -1361,6 +1379,45 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 										pop.p1 = std::move(sval);
 									} else if(pop.p2.empty()) {
 										pop.p2 = std::move(sval);
+									}
+								}
+							}
+						} else if(vtype == 17 && vsize >= 2) {
+							unsigned char scope = (unsigned char)bytes[cur];
+							unsigned char pid = (unsigned char)bytes[cur + 1];
+							string pref = (scope == 3 ? string("team_") : string("player_")) +
+										  std::to_string((int)pid);
+							if(pop.p1.empty())
+								pop.p1 = std::move(pref);
+							else if(pop.p2.empty())
+								pop.p2 = std::move(pref);
+						} else if(vtype == 18 && vsize == 5) {
+							unsigned char cmp_code = (unsigned char)bytes[cur];
+							i16 min_val = readI16Local(cur + 1);
+							i16 max_val = readI16Local(cur + 3);
+							num_v = std::max((int)min_val, (int)max_val);
+							has_num_v = true;
+							if(cmp_code == 0)
+								cmp_op_str = "<";
+							else if(cmp_code == 1)
+								cmp_op_str = ">";
+							else
+								cmp_op_str = "==";
+							has_cmp_op = true;
+						} else if(vtype == 20 && vsize >= 4) {
+							i32 len1 = readI32(cur);
+							if(len1 >= 0 && 4 + len1 <= vsize) {
+								string s1(bytes.data() + cur + 4, len1);
+								while(!s1.empty() && s1.back() == '\0')
+									s1.pop_back();
+								metric_s1 = sanitizeAscii(s1);
+								if(4 + len1 + 4 <= vsize) {
+									i32 len2 = readI32(cur + 4 + len1);
+									if(len2 >= 0 && 8 + len1 + len2 <= vsize) {
+										string s2(bytes.data() + cur + 8 + len1, len2);
+										while(!s2.empty() && s2.back() == '\0')
+											s2.pop_back();
+										metric_s2 = sanitizeAscii(s2);
 									}
 								}
 							}
@@ -1398,6 +1455,22 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						continue;
 					}
 					pos = cur;
+
+					if(pop.p2.empty() && (has_cmp_op || !metric_s1.empty())) {
+						string metric_prefix;
+						string lo_m1 = toLower(metric_s1);
+						if(lo_m1 == "deaths")
+							metric_prefix = "Deaths:";
+						else if(lo_m1 == "attribute" && !metric_s2.empty())
+							metric_prefix = metric_s2 + ":";
+						else if(!lo_m1.empty() && lo_m1 != "alive")
+							metric_prefix = metric_s1 + ":";
+						string cmp_suffix =
+							has_cmp_op ? cmp_op_str : (metric_prefix.empty() ? string("") : string("=="));
+						string combined = metric_prefix + cmp_suffix;
+						if(!combined.empty())
+							pop.p2 = std::move(combined);
+					}
 
 					if(has_num_v) {
 						pop.v = num_v;
