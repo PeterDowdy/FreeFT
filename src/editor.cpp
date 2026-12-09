@@ -5,16 +5,22 @@
 #include "editor/entities_pad.h"
 #include "editor/group_editor.h"
 #include "editor/group_pad.h"
+#include "editor/lighting_editor.h"
 #include "editor/tile_selector.h"
 #include "editor/tiles_editor.h"
 #include "editor/tiles_pad.h"
+#include "editor/trigger_editor.h"
 #include "editor/view.h"
+#include "editor/waypoint_editor.h"
 
 #include "game/entity_map.h"
 #include "game/item.h"
 #include "game/level.h"
 #include "game/tile.h"
 #include "game/tile_map.h"
+#include "game/trigger.h"
+#include "navi_heightmap.h"
+#include "navi_map.h"
 
 #include "ui/button.h"
 #include "ui/combo_box.h"
@@ -407,13 +413,130 @@ class EditorWindow : public Window {
 		}
 	}
 
+	void validateMapPlayability() {
+		int spawn_count = 0;
+		int player_spawn_count = 0;
+		int exit_count = 0;
+		vector<int3> spawn_centers;
+		vector<int3> exit_centers;
+
+		for(int i = 0; i < m_entity_map.size(); i++) {
+			const auto &obj = m_entity_map[i];
+			if(!obj.ptr)
+				continue;
+			if(auto *trig = dynamic_cast<const game::Trigger *>(obj.ptr)) {
+				int3 center = round(trig->boundingBox().center());
+				if(trig->classId() == game::TriggerClassId::spawn_zone) {
+					spawn_count++;
+					if(trig->factionId() == 0)
+						player_spawn_count++;
+					spawn_centers.push_back(center);
+				} else if(trig->classId() == game::TriggerClassId::exit_zone) {
+					exit_count++;
+					exit_centers.push_back(center);
+				}
+			}
+		}
+
+		// Build NaviMap from current tile & static entity geometry
+		vector<IBox> walkables, blockers;
+		walkables.reserve(m_tile_map.size());
+		for(int n = 0; n < m_tile_map.size(); n++) {
+			const Tile *tile = m_tile_map[n].ptr;
+			if(!tile || !game::Flags::test(tile->flags(), game::Flags::all | game::Flags::colliding))
+				continue;
+			bool is_walkable =
+				game::Flags::test(tile->flags(), game::Flags::walkable_tile | game::Flags::wall_tile);
+			(is_walkable ? walkables : blockers).push_back((IBox)m_tile_map[n].bbox);
+		}
+		for(int n = 0; n < m_entity_map.size(); n++) {
+			if(m_entity_map[n].ptr &&
+			   game::Flags::test(m_entity_map[n].flags,
+								 game::Flags::static_entity | game::Flags::colliding))
+				blockers.push_back(encloseIntegral(m_entity_map[n].ptr->boundingBox()));
+		}
+
+		NaviHeightmap heightmap(m_tile_map.dimensions());
+		heightmap.update(walkables, blockers);
+		NaviMap navi_map(2);
+		navi_map.update(heightmap);
+		navi_map.updateReachability();
+
+		int walkable_quads = navi_map.quadCount();
+		int walkable_spawns = 0;
+		for(const auto &sp : spawn_centers)
+			if(navi_map.findQuad(sp) != -1)
+				walkable_spawns++;
+
+		int walkable_exits = 0;
+		for(const auto &ex : exit_centers)
+			if(navi_map.findQuad(ex) != -1)
+				walkable_exits++;
+
+		bool path_ok = false;
+		if(!spawn_centers.empty() && !exit_centers.empty()) {
+			for(const auto &sp : spawn_centers) {
+				for(const auto &ex : exit_centers) {
+					if(navi_map.isReachable(sp, ex)) {
+						path_ok = true;
+						break;
+					}
+				}
+				if(path_ok)
+					break;
+			}
+		}
+
+		int issues = 0;
+		if(spawn_count == 0)
+			issues++;
+		if(exit_count == 0)
+			issues++;
+		if(walkable_quads == 0)
+			issues++;
+		if(spawn_count > 0 && walkable_spawns == 0)
+			issues++;
+		if(spawn_count > 0 && exit_count > 0 && !path_ok)
+			issues++;
+
+		printf("\n=== Map Playability Validation [F7] ===\n");
+		printf("  Spawn zones : %d (player faction 0: %d, on walkable navi: %d/%d) [%s]\n",
+			   spawn_count, player_spawn_count, walkable_spawns, spawn_count,
+			   (spawn_count > 0 && walkable_spawns > 0) ? "OK" : "WARN");
+		printf("  Exit zones  : %d (on walkable navi: %d/%d) [%s]\n", exit_count, walkable_exits,
+			   exit_count, (exit_count > 0 && walkable_exits > 0) ? "OK" : "WARN");
+		printf("  NaviMap     : %d walkable quads  |  Spawn->Exit reachable: %s\n", walkable_quads,
+			   (spawn_count > 0 && exit_count > 0) ? (path_ok ? "YES" : "NO") : "N/A");
+		printf("  Authoring   : %zu trigger rules, %zu waypoint chains, %zu lights, %zu ambients\n",
+			   m_trigger_editor.rules().size(), m_waypoint_editor.chains().size(),
+			   m_lighting_editor.lights().size(), m_lighting_editor.ambients().size());
+		printf("  Result      : %s (%d warning%s)\n", issues == 0 ? "PASS" : "ISSUES FOUND", issues,
+			   issues == 1 ? "" : "s");
+		printf("=======================================\n");
+		fflush(stdout);
+
+		m_validation_banner = format(
+			"Validate [F7]: % | Spawns:%(%) Exits:%(%) Navi:% quads Path:%",
+			issues == 0 ? "PASS" : format("% WARN", issues), spawn_count, walkable_spawns,
+			exit_count, walkable_exits, walkable_quads,
+			(spawn_count > 0 && exit_count > 0) ? (path_ok ? "OK" : "BLOCKED") : "N/A");
+		m_validation_banner_until = getTime() + 6.0;
+	}
+
 	void drawLayerOverlay(Canvas2D &canvas) const {
 		if(m_mode != editing_tiles && m_mode != editing_entities)
 			return;
+		IRect viewport_rect(m_left_width, 0, width(), height());
+		if(m_view) {
+			m_waypoint_editor.drawViewport(canvas, m_view->pos(), viewport_rect);
+			m_lighting_editor.drawViewport(canvas, m_view->pos(), viewport_rect);
+		}
+
 		auto &font = res::getFont(WindowStyle::fonts[1]);
-		string text = format("Layers: [F1] Floors: %  |  [F2] Walls: %  |  [F3] Entities: %",
-							 m_show_floors ? "ON" : "OFF", m_show_walls ? "ON" : "OFF",
-							 m_show_entities ? "ON" : "OFF");
+		string text = format(
+			"[F1] Flr:% | [F2] Wall:% | [F3] Ent:% | [F4] Trig | [F5] WP | [F6] Light | [F7] Check",
+			m_show_floors ? "ON" : "OFF", m_show_walls ? "ON" : "OFF",
+			m_show_entities ? "ON" : "OFF");
 		IRect ext = font.evalExtents(text);
 		int pad = 6;
 		int x1 = width() - 8;
@@ -428,6 +551,24 @@ class EditorWindow : public Window {
 					   Color(120, 140, 120, 220));
 		font.draw(canvas, float2((float)(x0 + pad), (float)(y0 + pad)),
 				  {ColorId::white, ColorId::black}, text);
+
+		m_trigger_editor.draw(canvas, viewport_rect);
+		m_waypoint_editor.drawPanel(canvas, viewport_rect);
+		m_lighting_editor.drawPanel(canvas, viewport_rect);
+
+		if(!m_validation_banner.empty() && getTime() < m_validation_banner_until) {
+			IRect bext = font.evalExtents(m_validation_banner);
+			int bx0 = m_left_width + 12;
+			int by1 = height() - 12;
+			int by0 = by1 - bext.height() - pad * 2;
+			int bx1 = min(width() - 12, bx0 + bext.width() + pad * 2);
+			canvas.addFilledRect(FRect((float)bx0, (float)by0, (float)bx1, (float)by1),
+								 Color(18, 28, 22, 225));
+			canvas.addRect(FRect((float)bx0, (float)by0, (float)bx1, (float)by1),
+						   Color(110, 220, 140, 235));
+			font.draw(canvas, float2((float)(bx0 + pad), (float)(by0 + pad)),
+					  {Color(220, 255, 220), ColorId::black}, m_validation_banner);
+		}
 	}
 
 	void process(const InputState &state) override {
@@ -438,8 +579,41 @@ class EditorWindow : public Window {
 				m_show_walls = !m_show_walls;
 			if(state.isKeyDown(InputKey::f3))
 				m_show_entities = !m_show_entities;
+			if(state.isKeyDown(InputKey::f4)) {
+				m_trigger_editor.toggleVisible();
+				if(m_trigger_editor.isVisible()) {
+					m_waypoint_editor.setVisible(false);
+					m_lighting_editor.setVisible(false);
+				}
+			}
+			if(state.isKeyDown(InputKey::f5)) {
+				m_waypoint_editor.toggleVisible();
+				if(m_waypoint_editor.isVisible()) {
+					m_trigger_editor.setVisible(false);
+					m_lighting_editor.setVisible(false);
+				}
+			}
+			if(state.isKeyDown(InputKey::f6)) {
+				m_lighting_editor.toggleVisible();
+				if(m_lighting_editor.isVisible()) {
+					m_trigger_editor.setVisible(false);
+					m_waypoint_editor.setVisible(false);
+				}
+			}
+			if(state.isKeyDown(InputKey::f7))
+				validateMapPlayability();
 		}
 		if(!m_file_dialog && (m_mode == editing_tiles || m_mode == editing_entities)) {
+			IRect viewport_rect(m_left_width, 0, width(), height());
+			if(m_trigger_editor.processInput(state, viewport_rect))
+				return;
+			if(m_view && m_waypoint_editor.processInput(state, m_view->pos(), m_view->gridHeight(),
+														viewport_rect))
+				return;
+			if(m_view && m_lighting_editor.processInput(state, m_view->pos(), m_view->gridHeight(),
+														viewport_rect))
+				return;
+
 			bool ctrl =
 				state.isKeyPressed(InputKey::lctrl) || state.isKeyPressed(InputKey::rctrl);
 			if(ctrl && state.isKeyDown('z')) {
@@ -593,6 +767,17 @@ class EditorWindow : public Window {
 			m_pending_snapshot = none;
 			m_pending_button = -1;
 			m_inspected_entity_id = -1;
+			m_trigger_editor.clear();
+			m_waypoint_editor.clear();
+			m_lighting_editor.clear();
+			if(!file_name.endsWith(".mod")) {
+				string xml_path(file_name);
+				if(auto ex_doc = XmlDocument::load(xml_path)) {
+					m_trigger_editor.loadFromXML(*ex_doc);
+					m_waypoint_editor.loadFromXML(*ex_doc);
+					m_lighting_editor.loadFromXML(*ex_doc);
+				}
+			}
 			recreateEditors();
 		}
 		printf("(%.2f sec)\n", getTime() - time);
@@ -610,7 +795,16 @@ class EditorWindow : public Window {
 		print("Saving Map: % ", file_name);
 		fflush(stdout);
 		double time = getTime();
-		auto result = m_level.save(mapName(file_name));
+		XmlDocument doc;
+		m_tile_map.saveToXML(doc);
+		m_entity_map.saveToXML(doc);
+		if(!m_trigger_editor.rules().empty())
+			m_trigger_editor.saveToXML(doc);
+		if(!m_waypoint_editor.chains().empty())
+			m_waypoint_editor.saveToXML(doc);
+		if(!m_lighting_editor.lights().empty() || !m_lighting_editor.ambients().empty())
+			m_lighting_editor.saveToXML(doc);
+		auto result = doc.save(format("data/maps/%", mapName(file_name)));
 		if(!result)
 			result.error().print();
 		printf(" (%.2f sec)\n", getTime() - time);
@@ -689,6 +883,12 @@ class EditorWindow : public Window {
 	int m_inspected_entity_id = -1;
 	bool m_entity_pick_active = false;
 	int2 m_entity_pick_start = int2(0, 0);
+
+	TriggerEditor m_trigger_editor;
+	WaypointEditor m_waypoint_editor;
+	LightingEditor m_lighting_editor;
+	string m_validation_banner;
+	double m_validation_banner_until = 0.0;
 };
 
 void preloadTiles() {

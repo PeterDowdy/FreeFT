@@ -434,7 +434,7 @@ class CreateServerDialog : public ui::Window {
 		"Deathmatch", "Team Deathmatch", "Capture the Flag", "Assault", "Scavenger", "Skirmish"};
 	static constexpr int s_ports[] = {27150, 27152, 27153, 27155, 0};
 	static constexpr int s_max_players[] = {4, 8, 12, 16};
-	static constexpr int s_squad_sizes[] = {1, 2, 3, 4};
+	static constexpr int s_squad_sizes[] = {1, 2, 3, 4, 5, 6};
 	static constexpr int s_time_limits_min[] = {5, 10, 15, 20};
 	static constexpr int s_dm_scores[] = {10, 25, 50};
 	static constexpr int s_ctf_scores[] = {3, 5};
@@ -888,6 +888,11 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		m_create_server_dialog.reset();
 		if(ev.value == 1 && !m_pending_server_config.m_map_name.empty()) {
 			const string map_name = m_pending_server_config.m_map_name;
+			m_mp_lobby_state.setMapName(map_name);
+			m_mp_lobby_state.setGameMode(m_pending_server_config.m_game_mode_name);
+			m_mp_lobby_state.setMaxSquadSize(m_pending_server_config.m_squad_size);
+			m_mp_lobby_state.setPointBudget(m_pending_server_config.m_point_budget);
+			m_mp_lobby_state.setTurnBased(m_pending_server_config.m_turn_based);
 			m_server.reset(new net::Server(m_pending_server_config));
 			m_future_world = std::async(std::launch::async, [map_name]() {
 				return PWorld(new World(map_name, World::Mode::server));

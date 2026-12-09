@@ -57,6 +57,8 @@ class Server : public net::LocalHost, game::Replicator {
 		string nick_name;
 		ClientMode mode;
 		BitVector update_map;
+		vector<u64> entity_hashes;
+		vector<u8> entity_hash_valid;
 		int host_id;
 
 		bool notify_others;
@@ -71,8 +73,10 @@ class Server : public net::LocalHost, game::Replicator {
 	void disconnectClient(int client_id);
 	bool kickClient(int client_id, const string &reason = "");
 	bool banClient(int client_id, const string &reason = "");
+	bool unbanIp(const string &ip);
 	bool isIpBanned(u32 ip) const;
 	const vector<string> &bannedIps() const { return m_banned_ips; }
+	size_t deltaSkippedUpdates() const { return m_delta_skipped_updates; }
 
 	int clientPingMs(int client_id) const;
 	int pingMs() const;
@@ -88,6 +92,9 @@ class Server : public net::LocalHost, game::Replicator {
   private:
 	void handleHostReceiving(RemoteHost &host, int client_id);
 	void handleHostSending(RemoteHost &host, int client_id);
+	bool isEntityRelevant(int client_id, const game::Entity &entity) const;
+	void loadBans();
+	void saveBans() const;
 	void initLanDiscovery();
 	void pollLanDiscovery();
 	void closeLanDiscovery();
@@ -105,6 +112,7 @@ class Server : public net::LocalHost, game::Replicator {
 	double m_current_time;
 	double m_lobby_timeout;
 	int m_lan_fd = -1;
+	size_t m_delta_skipped_updates = 0;
 };
 
 }

@@ -14,6 +14,7 @@
 #include "game/turret.h"
 
 #include <algorithm>
+#include <fwk/io/xml.h>
 
 using namespace game;
 
@@ -212,12 +213,36 @@ EntitiesPad::EntitiesPad(const IRect &rect, PEntitiesEditor editor)
 	for(auto tcid : all<TriggerClassId>)
 		m_inspector_trigger_class->addEntry(toString(tcid));
 	m_inspector_trigger_class->selectEntry(0);
+	iy += lh + 2;
+
+	m_inspector_damage_label = make_shared<TextBox>(
+		IRect(0, iy, max(btn_w * 2, width - btn_w * 2 - 4), iy + lh), "Damage: 0", false);
+	m_damage_dec_btn =
+		make_shared<Button>(IRect(width - btn_w * 2 - 2, iy, width - btn_w - 2, iy + lh), "-", 3);
+	m_damage_inc_btn = make_shared<Button>(IRect(width - btn_w, iy, width, iy + lh), "+", 4);
+
+	m_inspector_locked_btn =
+		make_shared<Button>(IRect(0, iy, width, iy + lh), "Locked: NO", 5);
+	iy += lh + 2;
+
+	m_inspector_hp_label = make_shared<TextBox>(
+		IRect(0, iy, max(btn_w * 2, width - btn_w * 2 - 4), iy + lh), "HP: 100", false);
+	m_hp_dec_btn =
+		make_shared<Button>(IRect(width - btn_w * 2 - 2, iy, width - btn_w - 2, iy + lh), "-", 6);
+	m_hp_inc_btn = make_shared<Button>(IRect(width - btn_w, iy, width, iy + lh), "+", 7);
 
 	attach(m_inspector_title);
 	attach(m_inspector_faction_label);
 	attach(m_faction_dec_btn);
 	attach(m_faction_inc_btn);
 	attach(m_inspector_trigger_class);
+	attach(m_inspector_damage_label);
+	attach(m_damage_dec_btn);
+	attach(m_damage_inc_btn);
+	attach(m_inspector_locked_btn);
+	attach(m_inspector_hp_label);
+	attach(m_hp_dec_btn);
+	attach(m_hp_inc_btn);
 
 	updateEntity();
 	updateVisibility();
@@ -232,6 +257,16 @@ bool EntitiesPad::onEvent(const Event &ev) {
 		adjustInspectedFaction(-1);
 	} else if(ev.type == Event::button_clicked && m_faction_inc_btn.get() == ev.source) {
 		adjustInspectedFaction(1);
+	} else if(ev.type == Event::button_clicked && m_damage_dec_btn.get() == ev.source) {
+		adjustInspectedDamage(-5);
+	} else if(ev.type == Event::button_clicked && m_damage_inc_btn.get() == ev.source) {
+		adjustInspectedDamage(5);
+	} else if(ev.type == Event::button_clicked && m_inspector_locked_btn.get() == ev.source) {
+		toggleInspectedLocked();
+	} else if(ev.type == Event::button_clicked && m_hp_dec_btn.get() == ev.source) {
+		adjustInspectedDoorHp(-10);
+	} else if(ev.type == Event::button_clicked && m_hp_inc_btn.get() == ev.source) {
+		adjustInspectedDoorHp(10);
 	} else if(ev.type == Event::element_selected && m_inspector_trigger_class.get() == ev.source) {
 		if(m_inspected_map && m_inspected_entity_id >= 0 &&
 		   m_inspected_entity_id < m_inspected_map->size()) {
@@ -340,11 +375,100 @@ bool EntitiesPad::adjustInspectedFaction(int delta) {
 	return false;
 }
 
+bool EntitiesPad::adjustInspectedDamage(int delta) {
+	if(!m_inspected_map || m_inspected_entity_id < 0 ||
+	   m_inspected_entity_id >= m_inspected_map->size())
+		return false;
+	Entity *ent = (*m_inspected_map)[m_inspected_entity_id].ptr;
+	if(auto *trig = dynamic_cast<Trigger *>(ent)) {
+		int next = max(0, trig->damage() + delta);
+		if(next == trig->damage())
+			return false;
+		if(m_on_before_edit)
+			m_on_before_edit();
+		trig->setDamage(next);
+		refreshInspector();
+		return true;
+	}
+	return false;
+}
+
+bool EntitiesPad::toggleInspectedLocked() {
+	if(!m_inspected_map || m_inspected_entity_id < 0 ||
+	   m_inspected_entity_id >= m_inspected_map->size())
+		return false;
+	Entity *ent = (*m_inspected_map)[m_inspected_entity_id].ptr;
+	if(auto *door = dynamic_cast<Door *>(ent)) {
+		if(m_on_before_edit)
+			m_on_before_edit();
+		door->setLocked(!door->isLocked());
+		refreshInspector();
+		return true;
+	}
+	if(auto *cont = dynamic_cast<Container *>(ent)) {
+		if(m_on_before_edit)
+			m_on_before_edit();
+		cont->setLocked(!cont->isLocked());
+		refreshInspector();
+		return true;
+	}
+	return false;
+}
+
+bool EntitiesPad::adjustInspectedDoorHp(int delta) {
+	if(!m_inspected_map || m_inspected_entity_id < 0 ||
+	   m_inspected_entity_id >= m_inspected_map->size())
+		return false;
+	Entity *ent = (*m_inspected_map)[m_inspected_entity_id].ptr;
+	auto *door = dynamic_cast<Door *>(ent);
+	if(!door)
+		return false;
+
+	int next_hp = max(10, door->hitPoints() + delta);
+	if(next_hp == door->hitPoints())
+		return false;
+	if(m_on_before_edit)
+		m_on_before_edit();
+
+	// Rebuild Door via XML with updated hp so both hit_points and max_hit_points update cleanly.
+	XmlDocument src_doc;
+	auto src_root = src_doc.addChild("tmp");
+	auto saved = door->save(src_root);
+
+	XmlDocument dst_doc;
+	auto dst_root = dst_doc.addChild("tmp");
+	auto rebuilt = dst_root.addChild(dst_doc.own(saved.name()));
+	for(const auto &attr : saved.allAttribs()) {
+		if(attr.first == "hp")
+			continue;
+		rebuilt.addAttrib(dst_doc.own(attr.first), dst_doc.own(attr.second));
+	}
+	rebuilt.addAttrib("hp", next_hp);
+
+	Dynamic<Door> replacement;
+	replacement.emplace<Door>(CXmlNode(rebuilt));
+	m_inspected_map->remove(m_inspected_entity_id);
+	m_inspected_map->add(std::move(replacement), m_inspected_entity_id);
+	refreshInspector();
+	return true;
+}
+
 void EntitiesPad::refreshInspector() {
 	Entity *ent = nullptr;
 	if(m_inspected_map && m_inspected_entity_id >= 0 &&
 	   m_inspected_entity_id < m_inspected_map->size())
 		ent = (*m_inspected_map)[m_inspected_entity_id].ptr;
+
+	auto hideExtraControls = [&]() {
+		m_inspector_trigger_class->setVisible(false);
+		m_inspector_damage_label->setVisible(false);
+		m_damage_dec_btn->setVisible(false);
+		m_damage_inc_btn->setVisible(false);
+		m_inspector_locked_btn->setVisible(false);
+		m_inspector_hp_label->setVisible(false);
+		m_hp_dec_btn->setVisible(false);
+		m_hp_inc_btn->setVisible(false);
+	};
 
 	if(!ent) {
 		m_inspected_entity_id = -1;
@@ -352,12 +476,14 @@ void EntitiesPad::refreshInspector() {
 		m_inspector_faction_label->setText("Faction: - ([ / ])");
 		m_faction_dec_btn->enable(false);
 		m_faction_inc_btn->enable(false);
-		m_inspector_trigger_class->setVisible(false);
+		hideExtraControls();
 		return;
 	}
 
 	m_inspector_title->setText(
 		format("Inspector: % #%", toString(ent->typeId()), m_inspected_entity_id).c_str());
+
+	hideExtraControls();
 
 	bool has_faction = false;
 	int faction = 0;
@@ -366,15 +492,30 @@ void EntitiesPad::refreshInspector() {
 		faction = trig->factionId();
 		m_inspector_trigger_class->setVisible(true);
 		m_inspector_trigger_class->selectEntry((int)trig->classId());
-	} else {
-		m_inspector_trigger_class->setVisible(false);
-		if(auto *actor = dynamic_cast<Actor *>(ent)) {
-			has_faction = true;
-			faction = actor->factionId();
-		} else if(auto *turret = dynamic_cast<Turret *>(ent)) {
-			has_faction = true;
-			faction = turret->factionId();
-		}
+		m_inspector_damage_label->setVisible(true);
+		m_inspector_damage_label->setText(format("Damage: %", trig->damage()).c_str());
+		m_damage_dec_btn->setVisible(true);
+		m_damage_dec_btn->enable(trig->damage() > 0);
+		m_damage_inc_btn->setVisible(true);
+		m_damage_inc_btn->enable(true);
+	} else if(auto *door = dynamic_cast<Door *>(ent)) {
+		m_inspector_locked_btn->setVisible(true);
+		m_inspector_locked_btn->setText(door->isLocked() ? "Locked: YES" : "Locked: NO");
+		m_inspector_hp_label->setVisible(true);
+		m_inspector_hp_label->setText(format("Door HP: %", door->hitPoints()).c_str());
+		m_hp_dec_btn->setVisible(true);
+		m_hp_dec_btn->enable(door->hitPoints() > 10);
+		m_hp_inc_btn->setVisible(true);
+		m_hp_inc_btn->enable(true);
+	} else if(auto *cont = dynamic_cast<Container *>(ent)) {
+		m_inspector_locked_btn->setVisible(true);
+		m_inspector_locked_btn->setText(cont->isLocked() ? "Locked: YES" : "Locked: NO");
+	} else if(auto *actor = dynamic_cast<Actor *>(ent)) {
+		has_faction = true;
+		faction = actor->factionId();
+	} else if(auto *turret = dynamic_cast<Turret *>(ent)) {
+		has_faction = true;
+		faction = turret->factionId();
 	}
 
 	if(has_faction) {

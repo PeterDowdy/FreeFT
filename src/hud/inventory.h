@@ -79,12 +79,18 @@ class HudInventory : public HudLayer {
 	void onDraw(Canvas2D &) const override;
 
   private:
+	FRect primarySlotRect() const;
+	FRect secondarySlotRect() const;
+	FRect armourSlotRect() const;
+	bool performWeaponSwap();
+
 	int m_row_offset, m_max_row_offset;
 	int2 m_last_mouse_pos;
 
 	vector<HudItemEntry> m_entries;
 	vector<PHudItemButton> m_buttons;
 	PHudButton m_button_up, m_button_down;
+	PHudButton m_button_swap;
 	PHudItemDesc m_item_desc;
 	float m_out_of_item_time;
 };

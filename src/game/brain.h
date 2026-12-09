@@ -71,6 +71,8 @@ class ActorBrain : public Brain {
 	Mode m_mode;
 	EntityRef m_target;
 	float m_last_time_visible;
+	float m_last_damage_time = -100.0f;
+	float m_cover_cooldown = 0.0f;
 	float m_delay;
 	float m_move_delay;
 	int m_failed_orders, m_faction_id;

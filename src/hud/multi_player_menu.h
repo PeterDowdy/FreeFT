@@ -4,6 +4,8 @@
 #pragma once
 
 #include "hud/layer.h"
+#include "hud/mp_lobby.h"
+#include "hud/squad_builder.h"
 #include "net/base.h"
 
 namespace hud {
@@ -21,6 +23,9 @@ class MultiPlayerMenu : public HudLayer {
 
 	bool isClientReady() const;
 	net::PClient &&getClient();
+	const MpLobbyState &lobbyState() const { return m_lobby_state; }
+	MpLobbyState &lobbyState() { return m_lobby_state; }
+	void openSquadBuilder();
 
   protected:
 	void onUpdate(double time_diff) override;
@@ -55,6 +60,9 @@ class MultiPlayerMenu : public HudLayer {
 	double m_last_refresh_time;
 	double m_last_connect_time;
 	int2 m_window_size;
+
+	MpLobbyState m_lobby_state;
+	PSquadBuilderDialog m_squad_builder;
 };
 
 }

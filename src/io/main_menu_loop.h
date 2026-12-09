@@ -4,6 +4,7 @@
 #pragma once
 
 #include "hud/layer.h"
+#include "hud/mp_lobby.h"
 #include "io/loop.h"
 #include "io/video_player.h"
 #include "net/server.h"
@@ -48,6 +49,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	vector<string> m_load_slots;
 
 	hud::PMultiPlayerMenu m_multi_menu;
+	hud::MpLobbyState m_mp_lobby_state;
 	//	hud::PSinglePlayerMenu m_single_menu;
 	//	hud::PServerMenu m_server_menu;
 	hud::PHudLayer m_sub_menu;

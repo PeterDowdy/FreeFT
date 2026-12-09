@@ -7,6 +7,7 @@
 #include "game/world.h"
 #include "net/base.h"
 #include "net/host.h"
+#include <map>
 
 namespace net {
 
@@ -56,6 +57,17 @@ class Client : public net::LocalHost, public game::Replicator {
 		return m_refuse_reason;
 	}
 
+	struct RemoteInterpState {
+		float3 prev_pos = float3(0, 0, 0);
+		float3 target_pos = float3(0, 0, 0);
+		float3 visual_pos = float3(0, 0, 0);
+		float elapsed = 0.0f;
+		float duration = 0.1f;
+	};
+
+	void updateRemoteInterpolation(double time_diff);
+	float3 interpolatedActorPos(int entity_id, const float3 &fallback) const;
+
   protected:
 	void entityUpdate(InChunk &chunk);
 	void sendMessage(CSpan<char>, int target_id) override;
@@ -75,6 +87,7 @@ class Client : public net::LocalHost, public game::Replicator {
 	int m_ping_ms = 0;
 	double m_last_ping_sent = 0.0;
 	int m_lan_fd = -1;
+	std::map<int, RemoteInterpState> m_remote_interp;
 };
 
 }

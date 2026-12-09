@@ -57,11 +57,14 @@ set(HEADERS_freeft_editor
     editor/entities_pad.h
     editor/group_editor.h
     editor/group_pad.h
+    editor/lighting_editor.h
     editor/tile_group.h
     editor/tile_selector.h
     editor/tiles_editor.h
     editor/tiles_pad.h
+    editor/trigger_editor.h
     editor/view.h
+    editor/waypoint_editor.h
 )
 
 set(SOURCES_freeft_editor
@@ -69,15 +72,19 @@ set(SOURCES_freeft_editor
     editor/entities_pad.cpp
     editor/group_editor.cpp
     editor/group_pad.cpp
+    editor/lighting_editor.cpp
     editor/tile_group.cpp
     editor/tile_selector.cpp
     editor/tiles_editor.cpp
     editor/tiles_pad.cpp
+    editor/trigger_editor.cpp
     editor/view.cpp
+    editor/waypoint_editor.cpp
 )
 
 set(HEADERS_freeft_game
     game/actor.h
+    game/ai_tactics.h
     game/all_orders.h
     game/ammo.h
     game/armour.h
@@ -85,6 +92,7 @@ set(HEADERS_freeft_game
     game/brain.h
     game/bunker_roster.h
     game/character.h
+    game/chr_format.h
     game/container.h
     game/crit_table.h
     game/death_match.h
@@ -121,12 +129,14 @@ set(HEADERS_freeft_game
 set(SOURCES_freeft_game
     game/actor.cpp
     game/actor_proto.cpp
+    game/ai_tactics.cpp
     game/ammo.cpp
     game/armour.cpp
     game/base.cpp
     game/brain.cpp
     game/bunker_roster.cpp
     game/character.cpp
+    game/chr_format.cpp
     game/container.cpp
     game/crit_table.cpp
     game/death_match.cpp
@@ -208,20 +218,24 @@ set(SOURCES_freeft_gfx
 )
 
 set(HEADERS_freeft_hud
+    hud/barter.h
     hud/base.h
     hud/button.h
     hud/char_icon.h
     hud/character.h
     hud/class.h
     hud/console.h
+    hud/cursor.h
     hud/edit_box.h
     hud/grid.h
     hud/hud.h
     hud/inventory.h
     hud/layer.h
     hud/main_panel.h
+    hud/mp_lobby.h
     hud/multi_player_menu.h
     hud/options.h
+    hud/squad_builder.h
     hud/stats.h
     hud/target_info.h
     hud/weapon.h
@@ -229,20 +243,24 @@ set(HEADERS_freeft_hud
 )
 
 set(SOURCES_freeft_hud
+    hud/barter.cpp
     hud/base.cpp
     hud/button.cpp
     hud/char_icon.cpp
     hud/character.cpp
     hud/class.cpp
     hud/console.cpp
+    hud/cursor.cpp
     hud/edit_box.cpp
     hud/grid.cpp
     hud/hud.cpp
     hud/inventory.cpp
     hud/layer.cpp
     hud/main_panel.cpp
+    hud/mp_lobby.cpp
     hud/multi_player_menu.cpp
     hud/options.cpp
+    hud/squad_builder.cpp
     hud/stats.cpp
     hud/target_info.cpp
     hud/weapon.cpp

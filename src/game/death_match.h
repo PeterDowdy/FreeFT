@@ -20,6 +20,15 @@ struct CtfFlag {
 	double dropped_timer = 0.0;
 };
 
+struct ScavengerTag {
+	int id = 0;
+	float3 pos = float3(0, 0, 0);
+	int carrier_client = -1;
+	EntityRef carrier_ref;
+	int last_owner_client = -1;
+	bool collected = false;
+};
+
 struct ReplicatedVehicle {
 	int client_id = -1;
 	string type;
@@ -35,6 +44,7 @@ struct ReplicatedVehicle {
 class DeathMatch {
   public:
 	using CtfFlag = ::game::CtfFlag;
+	using ScavengerTag = ::game::ScavengerTag;
 	using ReplicatedVehicle = ::game::ReplicatedVehicle;
 
 	virtual ~DeathMatch() = default;
@@ -44,6 +54,10 @@ class DeathMatch {
 
 	virtual const vector<CtfFlag> &ctfFlags() const {
 		static const vector<CtfFlag> empty;
+		return empty;
+	}
+	virtual const vector<ScavengerTag> &scavengerTags() const {
+		static const vector<ScavengerTag> empty;
 		return empty;
 	}
 	virtual bool isMatchOver() const { return false; }
@@ -58,6 +72,8 @@ class DeathMatch {
 	virtual bool isTurnBased() const { return false; }
 	virtual int activeTurnClient() const { return -1; }
 	virtual double turnTimeRemaining() const { return 0.0; }
+	virtual float activeTurnAp() const { return 0.0f; }
+	virtual float clientTurnAp(int client_id) const { return 0.0f; }
 	virtual int pointBudget() const { return 5000; }
 
 	virtual void sendChatMessage(const string &msg) {}
@@ -77,8 +93,12 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr double ctf_flag_return_delay = 30.0;
 	static constexpr double rematch_delay = 10.0;
 	static constexpr double turn_duration = 20.0;
+	static constexpr float max_turn_ap = 10.0f;
+	static constexpr float move_ap_cost = 2.0f;
+	static constexpr float attack_ap_cost = 4.0f;
 
 	using AdminCallback = std::function<bool(int client_id, bool ban, const string &reason)>;
+	using UnbanCallback = std::function<bool(const string &ip)>;
 
 	//TODO: decrease data sent over the net
 	DeathMatchServer(World &world, string mode = "deathmatch", int squad_size = 1,
@@ -86,6 +106,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 					 bool turn_based = false, int point_budget = 5000);
 
 	void setAdminCallback(AdminCallback cb) { m_admin_callback = std::move(cb); }
+	void setUnbanCallback(UnbanCallback cb) { m_unban_callback = std::move(cb); }
 
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	const string &modeName() const { return m_mode_name; }
@@ -97,6 +118,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool isTurnBased() const override { return m_turn_based; }
 	int activeTurnClient() const override { return m_active_turn_client; }
 	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }
+	float activeTurnAp() const override { return clientTurnAp(m_active_turn_client); }
+	float clientTurnAp(int client_id) const override;
 	int pointBudget() const override { return m_point_budget; }
 
 	void tick(double time_diff) override;
@@ -106,6 +129,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool dismountClientVehicle(int client_id) override;
 
 	const vector<CtfFlag> &ctfFlags() const override { return m_ctf_flags; }
+	const vector<ScavengerTag> &scavengerTags() const override { return m_scavenger_tags; }
 	bool isMatchOver() const override { return m_match_over; }
 	const string &winnerText() const override { return m_winner_text; }
 	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
@@ -147,6 +171,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void updateCtfFlags(double time_diff, bool &state_dirty);
 	void dropClientFlags(int client_id, const float3 *drop_pos = nullptr,
 						 EntityRef carrier_filter = EntityRef());
+	void initScavengerTags();
+	void updateScavengerTags(double time_diff, bool &state_dirty);
+	void dropClientScavengerTags(int client_id, const float3 *drop_pos = nullptr,
+								 EntityRef carrier_filter = EntityRef());
 	void checkVictoryConditions();
 	void resetMatch();
 	void resetSkirmishRound();
@@ -180,6 +208,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	int m_active_turn_client = -1;
 	double m_turn_timer = turn_duration;
 	AdminCallback m_admin_callback;
+	UnbanCallback m_unban_callback;
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
@@ -190,10 +219,12 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	double m_rematch_timer = 0.0;
 	string m_winner_text;
 	vector<CtfFlag> m_ctf_flags;
+	vector<ScavengerTag> m_scavenger_tags;
 	std::deque<string> m_chat_log;
 
 	std::map<int, ClientInfo> m_client_infos;
 	std::map<int, int> m_team_overrides;
+	std::map<int, float> m_client_turn_ap;
 	std::map<int, double> m_objective_cooldowns;
 	std::map<pair<int, int>, ScavengerTrack> m_scavenger_tracks;
 	std::map<int, EntityRef> m_vehicle_drivers;
@@ -218,6 +249,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool dismountClientVehicle(int client_id) override;
 
 	const vector<CtfFlag> &ctfFlags() const override { return m_ctf_flags; }
+	const vector<ScavengerTag> &scavengerTags() const override { return m_scavenger_tags; }
 	bool isMatchOver() const override { return m_match_over; }
 	const string &winnerText() const override { return m_winner_text; }
 	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
@@ -229,6 +261,10 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool isTurnBased() const override { return m_turn_based; }
 	int activeTurnClient() const override { return m_active_turn_client; }
 	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }
+	float activeTurnAp() const override { return m_turn_based ? m_active_turn_ap : 0.0f; }
+	float clientTurnAp(int client_id) const override {
+		return (m_turn_based && client_id == m_active_turn_client) ? m_active_turn_ap : 0.0f;
+	}
 	int pointBudget() const override { return m_point_budget; }
 
 	void sendChatMessage(const string &msg) override;
@@ -250,12 +286,14 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int m_point_budget = 5000;
 	int m_active_turn_client = -1;
 	double m_turn_timer = 0.0;
+	float m_active_turn_ap = 0.0f;
 	double m_match_elapsed = 0.0;
 	int m_team_scores[2] = {0, 0};
 	bool m_match_over = false;
 	double m_rematch_timer = 0.0;
 	string m_winner_text;
 	vector<CtfFlag> m_ctf_flags;
+	vector<ScavengerTag> m_scavenger_tags;
 	std::deque<string> m_chat_log;
 };
 

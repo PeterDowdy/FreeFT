@@ -5,6 +5,7 @@
 #include "audio/device.h"
 #include "hud/button.h"
 #include "sys/config.h"
+#include <cctype>
 #include <cmath>
 
 namespace hud {
@@ -16,7 +17,53 @@ namespace {
 	const float s_row_gap = 4.0f;
 	const float s_vgap = 5.0f;
 
+	struct TacticalActionDef {
+		const char *action;
+		const char *display_name;
+		int default_key;
+	};
+
+	const TacticalActionDef s_tactical_actions[] = {
+		{"steal", "Steal", 'k'},
+		{"formation", "Formation", 'h'},
+		{"stance", "Stance", 't'},
+		{"reload", "Reload", 'r'},
+		{"stimpak", "Stimpak", 'u'},
+		{"aim", "Aim Zone", 'y'},
+		{"sneak", "Sneak", 'x'},
+		{"overwatch", "Overwatch", 'w'},
+		{"grenade", "Grenade", 'g'},
+		{"combat_mode", "Combat Mode", InputKey::f2},
+		{"swap_weapon", "Swap Weapon", InputKey::f5},
+	};
+	constexpr int s_tactical_action_count =
+		(int)(sizeof(s_tactical_actions) / sizeof(s_tactical_actions[0]));
+
+	uint32_t s_keybind_revision = 0;
+
+	string formatKeyName(int key) {
+		if(key >= 'a' && key <= 'z')
+			return string(1, (char)std::toupper((unsigned char)key));
+		if(key >= 'A' && key <= 'Z')
+			return string(1, (char)key);
+		if(key >= '0' && key <= '9')
+			return string(1, (char)key);
+		if(key >= InputKey::f1 && key <= InputKey::f12)
+			return stdFormat("F%d", (key - InputKey::f1) + 1);
+		if(key == InputKey::space)
+			return "SPACE";
+		if(key == InputKey::tab)
+			return "TAB";
+		if(key == InputKey::enter)
+			return "ENTER";
+		if(key > 32 && key < 127)
+			return string(1, (char)key);
+		return stdFormat("#%d", key);
+	}
+
 }
+
+uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
 HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
 	setTitle("Options:");
@@ -45,17 +92,42 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
 	makeVolumeRow(m_voice_dec, m_voice_label, m_voice_inc);
 	makeVolumeRow(m_ambient_dec, m_ambient_label, m_ambient_inc);
 
-	const float exit_w = (s_button_size.x - s_row_gap) * 0.5f;
-	m_exit_to_menu = make_shared<HudClickButton>(FRect(float2(exit_w, s_button_size.y)) + pos);
+	// Keybind selector row: [<] [Action: Key] [>]
+	m_kb_prev = make_shared<HudClickButton>(FRect(float2(s_step_btn_width, s_button_size.y)) + pos);
+	m_kb_prev->setLabel("<");
+	m_kb_label = make_shared<HudClickButton>(FRect(float2(label_w, s_button_size.y)) + pos +
+											 float2(s_step_btn_width + s_row_gap, 0.0f));
+	m_kb_next = make_shared<HudClickButton>(
+		FRect(float2(s_step_btn_width, s_button_size.y)) + pos +
+		float2(s_step_btn_width + s_row_gap + label_w + s_row_gap, 0.0f));
+	m_kb_next->setLabel(">");
+	attach(m_kb_prev);
+	attach(m_kb_label);
+	attach(m_kb_next);
+	pos += float2(0.0f, s_button_size.y + s_vgap);
+
+	// Keybind action row: [Rebind Key] [Reset Keybinds]
+	const float half_w = (s_button_size.x - s_row_gap) * 0.5f;
+	m_kb_rebind = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos);
+	m_kb_rebind->setLabel("Rebind Key");
+	m_kb_reset = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos +
+											 float2(half_w + s_row_gap, 0.0f));
+	m_kb_reset->setLabel("Reset Keybinds");
+	attach(m_kb_rebind);
+	attach(m_kb_reset);
+	pos += float2(0.0f, s_button_size.y + s_vgap);
+
+	m_exit_to_menu = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos);
 	m_exit_to_menu->setLabel("Exit to menu");
-	m_exit_to_system = make_shared<HudClickButton>(
-		FRect(float2(exit_w, s_button_size.y)) + pos + float2(exit_w + s_row_gap, 0.0f));
+	m_exit_to_system = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos +
+												   float2(half_w + s_row_gap, 0.0f));
 	m_exit_to_system->setLabel("Exit to system");
 
 	attach(m_exit_to_menu);
 	attach(m_exit_to_system);
 
 	refreshVolumeLabels();
+	refreshKeybindLabel();
 }
 
 void HudOptions::refreshVolumeLabels() {
@@ -71,6 +143,47 @@ void HudOptions::refreshVolumeLabels() {
 		m_voice_label->setLabel(format("Voice: %%", voice_pct, "%"));
 	if(m_ambient_label)
 		m_ambient_label->setLabel(format("Ambient: %%", ambient_pct, "%"));
+}
+
+void HudOptions::refreshKeybindLabel() {
+	int idx = clamp(m_selected_action, 0, s_tactical_action_count - 1);
+	const auto &def = s_tactical_actions[idx];
+	Config cfg("game");
+	int cur_key = cfg.keyForAction(def.action, def.default_key);
+	if(m_kb_label) {
+		if(m_awaiting_keybind)
+			m_kb_label->setLabel(stdFormat("%s: [Press Key]", def.display_name));
+		else
+			m_kb_label->setLabel(
+				stdFormat("%s: [%s]", def.display_name, formatKeyName(cur_key).c_str()));
+	}
+	if(m_kb_rebind)
+		m_kb_rebind->setLabel(m_awaiting_keybind ? "Cancel [ESC]" : "Rebind Key");
+}
+
+bool HudOptions::onInput(const InputEvent &event) {
+	if(m_awaiting_keybind && isVisible() && event.type() == InputEventType::key_down) {
+		int key = event.key();
+		if(key == InputKey::esc) {
+			m_awaiting_keybind = false;
+			refreshKeybindLabel();
+			return true;
+		}
+		if(key >= 'A' && key <= 'Z')
+			key = key - 'A' + 'a';
+		if(key > 0) {
+			int idx = clamp(m_selected_action, 0, s_tactical_action_count - 1);
+			Config cfg("game");
+			cfg.keybinds[s_tactical_actions[idx].action] = key;
+			cfg.save();
+			s_keybind_revision++;
+			m_awaiting_keybind = false;
+			refreshKeybindLabel();
+			playSound(HudSound::button);
+			return true;
+		}
+	}
+	return false;
 }
 
 bool HudOptions::onEvent(const HudEvent &event) {
@@ -103,6 +216,29 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			float delta = (event.source == m_ambient_inc) ? 0.1f : -0.1f;
 			audio::setAmbientVolume(audio::ambientVolume() + delta);
 			saveAudioConfig();
+			return true;
+		} else if(event.source == m_kb_prev) {
+			m_awaiting_keybind = false;
+			m_selected_action =
+				(m_selected_action + s_tactical_action_count - 1) % s_tactical_action_count;
+			refreshKeybindLabel();
+			return true;
+		} else if(event.source == m_kb_next) {
+			m_awaiting_keybind = false;
+			m_selected_action = (m_selected_action + 1) % s_tactical_action_count;
+			refreshKeybindLabel();
+			return true;
+		} else if(event.source == m_kb_label || event.source == m_kb_rebind) {
+			m_awaiting_keybind = !m_awaiting_keybind;
+			refreshKeybindLabel();
+			return true;
+		} else if(event.source == m_kb_reset) {
+			m_awaiting_keybind = false;
+			Config cfg("game");
+			cfg.keybinds.clear();
+			cfg.save();
+			s_keybind_revision++;
+			refreshKeybindLabel();
 			return true;
 		} else if(event.source == m_exit_to_menu)
 			handleEvent(HudEvent::exit, 0);

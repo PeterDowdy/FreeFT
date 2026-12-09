@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "game/ai_tactics.h"
 #include "game/game_mode.h"
 #include "game/trigger_vm.h"
 #include <deque>
@@ -119,12 +120,18 @@ struct VehicleState {
 	vector<int> passenger_pcs;
 };
 
+struct ContainerDelta {
+	int entity_idx = -1;
+	vector<pair<string, int>> items;
+};
+
 struct WorldDeltaState {
 	string map_name;
 	std::map<string, float3> pc_positions;
 	vector<int3> dead_actor_positions;
 	vector<int3> open_door_positions;
 	vector<int> unlocked_containers;
+	vector<ContainerDelta> container_deltas;
 	vector<int3> inactive_trigger_positions;
 	string trigger_vm_state;
 	bool vehicle_active = false;
@@ -251,6 +258,8 @@ class SinglePlayerMode : public GameMode {
 	CombatMode combatMode() const;
 	bool isEnemyTurn() const { return m_enemy_turn; }
 	bool isActiveEnemyTurnEntity(EntityRef ref) const;
+	float enemyTurnAP(EntityRef ref) const;
+	bool consumeEnemyTurnAP(EntityRef ref, float cost);
 	bool isTurnBasedPlayerTurn() const {
 		CombatMode m = combatMode();
 		return (m == CombatMode::turn_based || m == CombatMode::itb) && !m_enemy_turn;
@@ -343,6 +352,9 @@ class SinglePlayerMode : public GameMode {
 	static ActorInventory buildInventoryFromSnapshot(const SoldierRPG &rpg);
 	int applyWorldDelta();
 	void finalizeMissionDebrief(const string &map_str, bool is_victory);
+	void buildITBUnifiedQueue();
+	void advanceITBUnifiedTurn();
+	void initEnemyTurnAP(EntityRef ref);
 
 	static SinglePlayerMode *s_active_instance;
 
@@ -401,6 +413,9 @@ class SinglePlayerMode : public GameMode {
 	float m_travel_hour_accum = 0.0f;
 	vector<int> m_itb_pc_queue;
 	int m_itb_pc_idx = 0;
+	vector<EntityRef> m_itb_unified_queue;
+	int m_itb_unified_idx = 0;
+	std::map<int, EnemyTurnAP> m_enemy_turn_ap;
 	bool m_has_pending_camera_target = false;
 	float3 m_pending_camera_target = float3(0.0f, 0.0f, 0.0f);
 	string m_custom_death_text;

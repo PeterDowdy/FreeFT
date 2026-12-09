@@ -3,6 +3,7 @@
 
 #include "game/brain.h"
 #include "game/actor.h"
+#include "game/ai_tactics.h"
 #include "game/all_orders.h"
 #include "game/death_match.h"
 #include "game/single_player_mode.h"
@@ -72,6 +73,7 @@ void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityR
 		return;
 
 	if(source) {
+		m_last_damage_time = float(m_world->currentTime());
 		const Actor *src_actor = m_world->refEntity<Actor>(source);
 		if((src_actor && !src_actor->isDead() && isEnemy(src_actor->factionId())) ||
 		   entity->canSee(source)) {
@@ -141,19 +143,29 @@ void ActorBrain::think() {
 			return;
 	}
 
-	if(const SinglePlayerMode *sp = SinglePlayerMode::activeInstance(); sp && factionId() != 0) {
+	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+	bool enemy_turn_budgeted = false;
+	if(sp && factionId() != 0) {
 		if(sp->isTurnBasedPlayerTurn())
 			return;
-		if(sp->isEnemyTurn() && !sp->isActiveEnemyTurnEntity(m_entity_ref))
-			return;
+		if(sp->isEnemyTurn()) {
+			if(!sp->isActiveEnemyTurnEntity(m_entity_ref))
+				return;
+			enemy_turn_budgeted = true;
+			if(sp->enemyTurnAP(m_entity_ref) < 1.0f)
+				return;
+		}
 	}
+
+	if(m_cover_cooldown > 0.0f)
+		m_cover_cooldown = max(0.0f, m_cover_cooldown - float(m_world->timeDelta()));
 
 	//TODO: basic visibility
 	m_delay -= m_world->timeDelta();
 	if(m_delay > 0.0f)
 		return;
 
-	m_delay = 0.35f;
+	m_delay = enemy_turn_budgeted ? 0.20f : 0.35f;
 
 	if(m_failed_orders >= 2)
 		m_target = EntityRef();
@@ -163,7 +175,6 @@ void ActorBrain::think() {
 			vector<EntityRef> enemies;
 			findActors(-1, float3(100, 30, 100), enemies);
 
-			const SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 			EntityRef best;
 			float best_dist = inf;
 
@@ -185,6 +196,27 @@ void ActorBrain::think() {
 		}
 
 		bool can_see = entity->canSee(m_target);
+		if(!can_see && m_target) {
+			vector<EntityRef> alt_candidates;
+			findActors(-1, float3(100, 30, 100), alt_candidates);
+			if(sp) {
+				vector<EntityRef> detectable;
+				for(const EntityRef &cand : alt_candidates) {
+					float dist = distance(entity->boundingBox(), m_world->refBBox(cand));
+					float sneak_factor = sp->rpgSneakDetectionFactor(cand);
+					if(sneak_factor < 1.0f && dist > 36.0f * sneak_factor)
+						continue;
+					detectable.push_back(cand);
+				}
+				alt_candidates = std::move(detectable);
+			}
+			EntityRef alt_target;
+			if(selectBlockedAlternateTarget(*m_world, *entity, m_target, alt_candidates, alt_target)) {
+				m_target = alt_target;
+				m_failed_orders = 0;
+				can_see = true;
+			}
+		}
 		if(can_see)
 			m_last_time_visible = m_world->currentTime();
 		else if(m_world->currentTime() - m_last_time_visible > 5.0f)
@@ -196,10 +228,12 @@ void ActorBrain::think() {
 			const Weapon &best_weapon = findBestWeapon();
 
 			if(weapon != best_weapon) {
-				if(best_weapon.isDummy())
-					m_world->sendOrder(new UnequipItemOrder(ItemType::weapon), m_entity_ref);
-				else
-					m_world->sendOrder(new EquipItemOrder(best_weapon), m_entity_ref);
+				if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f)) {
+					if(best_weapon.isDummy())
+						m_world->sendOrder(new UnequipItemOrder(ItemType::weapon), m_entity_ref);
+					else
+						m_world->sendOrder(new EquipItemOrder(best_weapon), m_entity_ref);
+				}
 				return;
 			}
 
@@ -207,7 +241,8 @@ void ActorBrain::think() {
 				for(int n = 0; n < inventory.size(); n++)
 					if(inventory[n].item.type() == ItemType::ammo &&
 					   weapon.canUseAmmo(inventory[n].item)) {
-						m_world->sendOrder(new EquipItemOrder(inventory[n].item), m_entity_ref);
+						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f))
+							m_world->sendOrder(new EquipItemOrder(inventory[n].item), m_entity_ref);
 						return;
 					}
 			}
@@ -217,11 +252,30 @@ void ActorBrain::think() {
 				m_move_delay = 5.0f;
 
 				float max_hp = actor->proto().actor->hit_points;
-				if(max_hp > 0.0f && float(actor->hitPoints()) < max_hp * 0.45f) {
-					actor->useStimpakFromInventory();
-					if(float(actor->hitPoints()) < max_hp * 0.45f &&
-					   actor->stance() == Stance::stand && actor->canChangeStance() &&
-					   actor->proto().canUseWeapon(weapon.classId(), Stance::crouch)) {
+				bool low_hp = max_hp > 0.0f && float(actor->hitPoints()) < max_hp * 0.45f;
+				bool under_fire = (float(m_world->currentTime()) - m_last_damage_time) <= 4.0f;
+
+				if(low_hp) {
+					if(!enemy_turn_budgeted || sp->enemyTurnAP(m_entity_ref) >= 2.0f) {
+						if(actor->useStimpakFromInventory() && enemy_turn_budgeted)
+							sp->consumeEnemyTurnAP(m_entity_ref, 2.0f);
+					}
+				}
+
+				if(shouldSeekCover(*actor, under_fire) && m_cover_cooldown <= 0.0f) {
+					if(auto cover_spot = findBestCoverSpot(*m_world, *actor, target->pos(), 28.0f)) {
+						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 3.0f)) {
+							m_world->sendOrder(new MoveOrder((int3)*cover_spot, true), m_entity_ref);
+							m_cover_cooldown = 3.5f;
+							return;
+						}
+					}
+				}
+
+				if(max_hp > 0.0f && float(actor->hitPoints()) < max_hp * 0.45f &&
+				   actor->stance() == Stance::stand && actor->canChangeStance() &&
+				   actor->proto().canUseWeapon(weapon.classId(), Stance::crouch)) {
+					if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 1.0f)) {
 						m_world->sendOrder(new ChangeStanceOrder(Stance::crouch), m_entity_ref);
 						return;
 					}
@@ -231,25 +285,39 @@ void ActorBrain::think() {
 					auto mode = (weapon.attackModes() & AttackMode::burst) ? AttackMode::burst :
 																			 Maybe<AttackMode>();
 
-					if(actor->estimateHitChance(weapon, target) > 0.3)
+					if(actor->estimateHitChance(weapon, target) > 0.3) {
+						float atk_cost = (mode && *mode == AttackMode::burst) ? 5.0f : 4.0f;
+						if(enemy_turn_budgeted) {
+							if(!sp->consumeEnemyTurnAP(m_entity_ref, atk_cost)) {
+								if(mode && *mode == AttackMode::burst &&
+								   sp->consumeEnemyTurnAP(m_entity_ref, 4.0f)) {
+									mode = Maybe<AttackMode>();
+								} else {
+									return;
+								}
+							}
+						}
 						m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
-					else {
-						m_world->sendOrder(new TrackOrder(m_target, 10.0f, true), m_entity_ref);
+					} else {
+						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f))
+							m_world->sendOrder(new TrackOrder(m_target, 10.0f, true), m_entity_ref);
 					}
 				} else {
 					FBox target_box = target->boundingBox();
 					if(distance(actor->boundingBox(), target_box) <= 3.0f) {
 						auto mode = rand() % 4 == 0 ? AttackMode::kick : Maybe<AttackMode>();
-						m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
+						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 3.0f))
+							m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
 					} else {
-						m_world->sendOrder(new TrackOrder(m_target, 3.0f, true), m_entity_ref);
+						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f))
+							m_world->sendOrder(new TrackOrder(m_target, 3.0f, true), m_entity_ref);
 					}
 				}
 			} else { //TODO: change target if cannot do anything about it
 				m_target = EntityRef();
 			}
 
-			if(!m_target && actor->currentOrder() == OrderTypeId::idle)
+			if(!m_target && actor->currentOrder() == OrderTypeId::idle && !enemy_turn_budgeted)
 				tryRandomMove();
 		} else {
 			Actor *target = m_world->refEntity<Actor>(m_target);
@@ -259,8 +327,10 @@ void ActorBrain::think() {
 					Weapon(findProto("_turret_gun", ProtoId::weapon)), target->boundingBox());
 				float ac_penalty = clamp(target->armorClass() * 0.005f, 0.0f, 0.25f);
 				chance = clamp(chance - ac_penalty, 0.0f, 1.0f);
-				if(chance > 0.3f)
-					m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
+				if(chance > 0.3f) {
+					if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 4.0f))
+						m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
+				}
 			} else { //TODO: change target if cannot do anything about it
 				m_target = EntityRef();
 			}

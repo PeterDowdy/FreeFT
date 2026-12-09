@@ -212,6 +212,7 @@ void Client::disconnect() {
 		m_mode = Mode::disconnected;
 		m_ping_ms = 0;
 		m_last_ping_sent = 0.0;
+		m_remote_interp.clear();
 	}
 }
 
@@ -221,6 +222,7 @@ Client::~Client() {
 }
 
 void Client::setWorld(game::PWorld world) {
+	m_remote_interp.clear();
 	if(m_mode != Mode::waiting_for_world_update) {
 		m_world = world;
 		return;
@@ -389,12 +391,72 @@ void Client::entityUpdate(InChunk &chunk) {
 	if(!m_world || m_mode != Mode::playing)
 		return;
 
-	m_world->removeEntity(m_world->toEntityRef(chunk.chunkId()));
+	int entity_id = chunk.chunkId();
+	bool had_old_pos = false;
+	float3 old_pos(0, 0, 0);
+	if(const Actor *old_actor = m_world->refEntity<Actor>(entity_id)) {
+		auto it = m_remote_interp.find(entity_id);
+		old_pos = (it != m_remote_interp.end()) ? it->second.visual_pos : old_actor->pos();
+		had_old_pos = true;
+	}
+
+	m_world->removeEntity(m_world->toEntityRef(entity_id));
 
 	if(chunk.type() == ChunkType::entity_full) {
 		Entity *new_entity = Entity::construct(chunk);
-		m_world->addEntity(PEntity(new_entity), chunk.chunkId());
+		m_world->addEntity(PEntity(new_entity), entity_id);
+
+		if(const Actor *new_actor = dynamic_cast<const Actor *>(new_entity)) {
+			if(new_actor->clientId() != m_client_id && had_old_pos) {
+				float3 target_pos = new_actor->pos();
+				float dist = distance(old_pos, target_pos);
+				if(dist > 0.01f && dist < 12.0f) {
+					RemoteInterpState st;
+					st.prev_pos = old_pos;
+					st.target_pos = target_pos;
+					st.visual_pos = old_pos;
+					st.elapsed = 0.0f;
+					st.duration = 0.1f;
+					m_remote_interp[entity_id] = st;
+				} else {
+					m_remote_interp.erase(entity_id);
+				}
+			} else {
+				m_remote_interp.erase(entity_id);
+			}
+		} else {
+			m_remote_interp.erase(entity_id);
+		}
+	} else {
+		m_remote_interp.erase(entity_id);
 	}
+}
+
+void Client::updateRemoteInterpolation(double time_diff) {
+	if(time_diff <= 0.0 || m_remote_interp.empty())
+		return;
+
+	for(auto it = m_remote_interp.begin(); it != m_remote_interp.end();) {
+		RemoteInterpState &st = it->second;
+		st.elapsed += (float)time_diff;
+		float t = st.duration > 1e-4f ? clamp(st.elapsed / st.duration, 0.0f, 1.0f) : 1.0f;
+		st.visual_pos = lerp(st.prev_pos, st.target_pos, t);
+		if(m_world) {
+			if(Actor *actor = m_world->refEntity<Actor>(it->first))
+				actor->setPos(st.visual_pos);
+		}
+		if(t >= 1.0f)
+			it = m_remote_interp.erase(it);
+		else
+			++it;
+	}
+}
+
+float3 Client::interpolatedActorPos(int entity_id, const float3 &fallback) const {
+	auto it = m_remote_interp.find(entity_id);
+	if(it != m_remote_interp.end())
+		return it->second.visual_pos;
+	return fallback;
 }
 
 void Client::sendMessage(CSpan<char> data, int target_id) {

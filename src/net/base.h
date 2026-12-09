@@ -57,7 +57,7 @@ DEFINE_ENUM(LobbyChunkId, server_status, server_down, server_list,
 			server_list_request, // TODO: filters
 			join_request, punch_through);
 
-DEFINE_ENUM(RefuseReason, wrong_password, nick_already_used, server_full);
+DEFINE_ENUM(RefuseReason, wrong_password, nick_already_used, server_full, banned);
 
 const char *describe(RefuseReason);
 

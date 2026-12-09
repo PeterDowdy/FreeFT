@@ -1,0 +1,452 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#include "hud/squad_builder.h"
+
+#include "gfx/drawing.h"
+#include "hud/button.h"
+#include "hud/edit_box.h"
+
+#include <algorithm>
+#include <cctype>
+#include <fwk/gfx/canvas_2d.h>
+#include <fwk/gfx/font.h>
+
+namespace hud {
+
+namespace {
+
+	const char *const s_races[] = {"human", "ghoul", "mutant", "deathclaw", "dog", "robot"};
+	const char *const s_race_protos[] = {"male", "ghoul", "super_mutant", "deathclaw", "dog",
+										 "robot"};
+
+	const char *const s_weapons[] = {"pistol_9mm",	   "smg_mp5",	  "rifle_m16",
+									 "shotgun_combat", "sniper_rifle", "minigun_avenger",
+									 "rocket_launcher", "plasma_rifle"};
+
+	const char *const s_armours[] = {"none", "leather", "metal", "combat", "tesla", "power"};
+
+	const char *const s_ammos[] = {"ammo_9mm", "ammo_556", "ammo_12ga", "ammo_762",
+								   "ammo_micro_fusion", "ammo_rocket"};
+
+	const char *const s_perks[] = {"bonus_rate_of_fire", "sharpshooter", "toughness",
+								   "action_boy", "better_criticals", "lifegiver"};
+
+	const Color s_ok_color = (Color)lerp((FColor)ColorId::green, (FColor)ColorId::white, 0.35f);
+	const Color s_err_color = (Color)lerp((FColor)ColorId::red, (FColor)ColorId::white, 0.45f);
+
+	int findIndex(const char *const *arr, int count, const string &val) {
+		for(int i = 0; i < count; i++) {
+			if(val == arr[i])
+				return i;
+		}
+		return 0;
+	}
+
+	string sanitizeFileStem(const string &name) {
+		string out;
+		for(char c : name) {
+			unsigned char uc = (unsigned char)c;
+			if(std::isalnum(uc) || c == '_' || c == '-')
+				out.push_back((char)std::tolower(uc));
+			else if(c == ' ')
+				out.push_back('_');
+		}
+		if(out.empty())
+			out = "recruit";
+		return out;
+	}
+
+}
+
+SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
+									   MpLobbyState *lobby_state, int local_client_id)
+	: HudLayer(rect, HudLayer::slide_top), m_window_size(window_size),
+	  m_lobby(lobby_state ? lobby_state : &m_owned_lobby), m_local_client_id(local_client_id) {
+	setTitle("MP Staging Lobby & Squad Builder (1-6)");
+	m_visible_time = 0.0f;
+	m_point_budget = m_lobby->pointBudget();
+
+	auto &player = m_lobby->ensurePlayer(m_local_client_id, "LocalPlayer");
+	if(!player.squad.empty())
+		m_squad = player.squad;
+	if(m_squad.empty()) {
+		game::CustomSoldierDef def;
+		def.name = "Soldier_1";
+		m_squad.push_back(std::move(def));
+	}
+	if((int)m_squad.size() > kMaxSquadSize)
+		m_squad.resize(kMaxSquadSize);
+
+	const float sp = (float)layer_spacing;
+	const float bh = 18.0f;
+	const float top = topOffset() + sp * 2.0f;
+	const float w = rect.width();
+	const float h = rect.height();
+
+	auto makeBtn = [&](const FRect &r, const string &label) -> PHudButton {
+		PHudButton btn = make_shared<HudClickButton>(r);
+		btn->setButtonStyle(HudButtonStyle::small);
+		btn->setLabel(label);
+		attach(btn);
+		return btn;
+	};
+
+	// Row 0: Slot controls & Add/Remove
+	float y = top;
+	m_btn_prev_slot = makeBtn(FRect(float2(sp, y), float2(sp + 56, y + bh)), "< Prev");
+	m_btn_next_slot = makeBtn(FRect(float2(sp + 62, y), float2(sp + 118, y + bh)), "Next >");
+	m_btn_add_soldier = makeBtn(FRect(float2(sp + 128, y), float2(sp + 230, y + bh)), "+ Add (1-6)");
+	m_btn_remove_soldier =
+		makeBtn(FRect(float2(sp + 236, y), float2(sp + 332, y + bh)), "- Remove");
+
+	m_name_box = make_shared<HudEditBox>(
+		FRect(float2(sp + 344, y), float2(w - sp, y + bh)), 20, HudEditBox::mode_normal);
+	m_name_box->setButtonStyle(HudButtonStyle::small);
+	m_name_box->setLabel("Name: ");
+	attach(m_name_box);
+
+	// Row 1..7 (Left column): SPECIAL stats
+	float left_x = sp;
+	float row_y = top + bh + sp * 3.0f;
+	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
+		float sy = row_y + i * (bh + sp + 2.0f);
+		m_special_dec[i] =
+			makeBtn(FRect(float2(left_x + 115, sy), float2(left_x + 138, sy + bh)), "-");
+		m_special_inc[i] =
+			makeBtn(FRect(float2(left_x + 178, sy), float2(left_x + 201, sy + bh)), "+");
+	}
+
+	// Right column: Race, Weapon, Armour, Ammo, Perk, Save/Load .chr
+	float rx = left_x + 225.0f;
+	float rw = max(240.0f, w - rx - sp);
+	float ry = row_y;
+	m_btn_race = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
+	ry += bh + sp + 2.0f;
+	m_btn_weapon = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
+	ry += bh + sp + 2.0f;
+	m_btn_armour = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
+	ry += bh + sp + 2.0f;
+	m_btn_ammo = makeBtn(FRect(float2(rx, ry), float2(rx + rw - 64, ry + bh)), "");
+	m_btn_ammo_dec = makeBtn(FRect(float2(rx + rw - 60, ry), float2(rx + rw - 32, ry + bh)), "-");
+	m_btn_ammo_inc = makeBtn(FRect(float2(rx + rw - 28, ry), float2(rx + rw, ry + bh)), "+");
+	ry += bh + sp + 2.0f;
+	m_btn_perk = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
+	ry += bh + sp + 6.0f;
+
+	float half_w = (rw - sp) * 0.5f;
+	m_btn_save_chr = makeBtn(FRect(float2(rx, ry), float2(rx + half_w, ry + bh)), "Save .chr");
+	m_btn_load_chr =
+		makeBtn(FRect(float2(rx + half_w + sp, ry), float2(rx + rw, ry + bh)), "Load .chr");
+
+	// Bottom row: Pre-game Lobby Team, Ready, Close
+	float by = h - sp - bh;
+	m_btn_team = makeBtn(FRect(float2(sp, by), float2(sp + 145, by + bh)), "");
+	m_btn_ready = makeBtn(FRect(float2(sp + 155, by), float2(sp + 310, by + bh)), "");
+	m_btn_close = makeBtn(FRect(float2(w - sp - 90, by), float2(w - sp, by + bh)), "Close");
+
+	syncFromActiveSoldier();
+	syncToLobby();
+}
+
+SquadBuilderDialog::~SquadBuilderDialog() = default;
+
+float SquadBuilderDialog::backAlpha() const { return alpha() * 0.85f; }
+
+int SquadBuilderDialog::totalSquadCost() const {
+	int total = 0;
+	for(const auto &s : m_squad)
+		total += game::evaluatePointBuyCost(s);
+	return total;
+}
+
+void SquadBuilderDialog::setPointBudget(int budget) {
+	m_point_budget = clamp(budget, 500, 100000);
+	m_lobby->setPointBudget(m_point_budget);
+	syncToLobby();
+	refreshButtonLabels();
+}
+
+bool SquadBuilderDialog::isLocalReady() const {
+	const auto *p = m_lobby->findPlayer(m_local_client_id);
+	return p ? p->ready : false;
+}
+
+int SquadBuilderDialog::localTeam() const {
+	const auto *p = m_lobby->findPlayer(m_local_client_id);
+	return p ? p->team : 0;
+}
+
+void SquadBuilderDialog::syncFromActiveSoldier() {
+	m_active_slot = clamp(m_active_slot, 0, max(0, (int)m_squad.size() - 1));
+	const auto &s = m_squad[m_active_slot];
+	m_name_box->setText(s.name);
+	refreshButtonLabels();
+}
+
+void SquadBuilderDialog::syncToLobby() {
+	m_lobby->setPlayerSquad(m_local_client_id, m_squad);
+}
+
+void SquadBuilderDialog::refreshButtonLabels() {
+	const auto &s = m_squad[m_active_slot];
+	m_btn_race->setLabel(format("Race: %", s.race));
+	m_btn_weapon->setLabel(format("Weapon: %", s.weapon_id));
+	m_btn_armour->setLabel(format("Armour: %", s.armour_id));
+	m_btn_ammo->setLabel(format("Ammo: % x%", s.ammo_id, s.ammo_count));
+	string perk_label = s.perks.empty() ? string("none") : s.perks.front();
+	m_btn_perk->setLabel(format("Perk: % (%)", perk_label, (int)s.perks.size()));
+
+	m_btn_team->setLabel(format("Team: %", localTeam() == 0 ? "Red" : "Blue"));
+	m_btn_ready->setLabel(isLocalReady() ? "Ready: [YES]" : "Ready: [NO]");
+
+	m_btn_prev_slot->setGreyed(m_squad.size() <= 1);
+	m_btn_next_slot->setGreyed(m_squad.size() <= 1);
+	m_btn_add_soldier->setGreyed((int)m_squad.size() >= kMaxSquadSize);
+	m_btn_remove_soldier->setGreyed((int)m_squad.size() <= 1);
+}
+
+void SquadBuilderDialog::setStatus(const string &msg, Color color) {
+	m_status_message = msg;
+	m_status_color = color;
+	m_status_time = getTime();
+}
+
+string SquadBuilderDialog::activeChrPath() const {
+	const auto &s = m_squad[m_active_slot];
+	return format("data/characters/%.chr", sanitizeFileStem(s.name));
+}
+
+bool SquadBuilderDialog::onInput(const InputEvent &event) {
+	if(event.keyDown(InputKey::esc)) {
+		setVisible(false);
+		return true;
+	}
+	return false;
+}
+
+void SquadBuilderDialog::onUpdate(double time_diff) {
+	HudLayer::onUpdate(time_diff);
+	if(!m_squad.empty()) {
+		string cur_name = m_name_box->text();
+		if(!cur_name.empty() && m_squad[m_active_slot].name != cur_name) {
+			m_squad[m_active_slot].name = cur_name;
+			syncToLobby();
+		}
+	}
+}
+
+bool SquadBuilderDialog::onEvent(const HudEvent &event) {
+	if(event.type != HudEvent::button_clicked)
+		return false;
+
+	auto &s = m_squad[m_active_slot];
+
+	if(event.source == m_btn_close.get()) {
+		setVisible(false);
+		return true;
+	}
+	if(event.source == m_btn_prev_slot.get()) {
+		m_active_slot = (m_active_slot + (int)m_squad.size() - 1) % (int)m_squad.size();
+		syncFromActiveSoldier();
+		return true;
+	}
+	if(event.source == m_btn_next_slot.get()) {
+		m_active_slot = (m_active_slot + 1) % (int)m_squad.size();
+		syncFromActiveSoldier();
+		return true;
+	}
+	if(event.source == m_btn_add_soldier.get()) {
+		if((int)m_squad.size() < kMaxSquadSize) {
+			game::CustomSoldierDef def;
+			def.name = format("Soldier_%", (int)m_squad.size() + 1);
+			m_squad.push_back(std::move(def));
+			m_active_slot = (int)m_squad.size() - 1;
+			syncFromActiveSoldier();
+			syncToLobby();
+		}
+		return true;
+	}
+	if(event.source == m_btn_remove_soldier.get()) {
+		if(m_squad.size() > 1) {
+			m_squad.erase(m_squad.begin() + m_active_slot);
+			m_active_slot = clamp(m_active_slot, 0, (int)m_squad.size() - 1);
+			syncFromActiveSoldier();
+			syncToLobby();
+		}
+		return true;
+	}
+	if(event.source == m_btn_race.get()) {
+		int idx = (findIndex(s_races, arraySize(s_races), s.race) + 1) % arraySize(s_races);
+		s.race = s_races[idx];
+		s.actor_proto = s_race_protos[idx];
+		syncToLobby();
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_weapon.get()) {
+		int idx =
+			(findIndex(s_weapons, arraySize(s_weapons), s.weapon_id) + 1) % arraySize(s_weapons);
+		s.weapon_id = s_weapons[idx];
+		syncToLobby();
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_armour.get()) {
+		int idx =
+			(findIndex(s_armours, arraySize(s_armours), s.armour_id) + 1) % arraySize(s_armours);
+		s.armour_id = s_armours[idx];
+		syncToLobby();
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_ammo.get()) {
+		int idx = (findIndex(s_ammos, arraySize(s_ammos), s.ammo_id) + 1) % arraySize(s_ammos);
+		s.ammo_id = s_ammos[idx];
+		syncToLobby();
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_ammo_dec.get()) {
+		s.ammo_count = max(0, s.ammo_count - 10);
+		syncToLobby();
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_ammo_inc.get()) {
+		s.ammo_count = min(300, s.ammo_count + 10);
+		syncToLobby();
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_perk.get()) {
+		if(s.perks.empty()) {
+			s.perks.push_back(s_perks[0]);
+		} else {
+			int idx = findIndex(s_perks, arraySize(s_perks), s.perks.front());
+			if(idx + 1 >= arraySize(s_perks))
+				s.perks.clear();
+			else
+				s.perks.front() = s_perks[idx + 1];
+		}
+		syncToLobby();
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_save_chr.get()) {
+		string path = activeChrPath();
+		if(game::saveChrFile(path, s))
+			setStatus(format("Saved %", path), s_ok_color);
+		else
+			setStatus(format("Failed to save %", path), s_err_color);
+		return true;
+	}
+	if(event.source == m_btn_load_chr.get()) {
+		string path = activeChrPath();
+		game::CustomSoldierDef loaded;
+		if(game::loadChrFile(path, loaded)) {
+			s = std::move(loaded);
+			syncFromActiveSoldier();
+			syncToLobby();
+			setStatus(format("Loaded %", path), s_ok_color);
+		} else {
+			vector<string> files = game::listChrFiles();
+			if(!files.empty() && game::loadChrFile(files.front(), loaded)) {
+				s = std::move(loaded);
+				syncFromActiveSoldier();
+				syncToLobby();
+				setStatus(format("Loaded %", files.front()), s_ok_color);
+			} else {
+				setStatus("No .chr file found under data/characters/", s_err_color);
+			}
+		}
+		return true;
+	}
+	if(event.source == m_btn_team.get()) {
+		m_lobby->toggleTeam(m_local_client_id);
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_ready.get()) {
+		if(!m_lobby->toggleReady(m_local_client_id))
+			setStatus("Squad exceeds point budget!", s_err_color);
+		else
+			setStatus(isLocalReady() ? "Marked Ready for match!" : "Marked Not Ready.", s_ok_color);
+		refreshButtonLabels();
+		return true;
+	}
+
+	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
+		if(event.source == m_special_dec[i].get()) {
+			s.special[i] = max(game::CustomSoldierDef::kMinSpecial, s.special[i] - 1);
+			syncToLobby();
+			refreshButtonLabels();
+			return true;
+		}
+		if(event.source == m_special_inc[i].get()) {
+			s.special[i] = min(game::CustomSoldierDef::kMaxSpecial, s.special[i] + 1);
+			syncToLobby();
+			refreshButtonLabels();
+			return true;
+		}
+	}
+
+	return false;
+}
+
+void SquadBuilderDialog::onDraw(Canvas2D &out) const {
+	FRect back_quad((float2)m_window_size);
+	out.addFilledRect(back_quad, mulAlpha(ColorId::black, m_visible_time * 0.75f));
+	HudLayer::onDraw(out);
+
+	if(!m_font || m_squad.empty())
+		return;
+
+	const FRect r = rect();
+	const float sp = (float)layer_spacing;
+	const float bh = 18.0f;
+	const float top = r.y() + topOffset() + sp * 2.0f;
+	const float row_y = top + bh + sp * 3.0f;
+
+	const auto &s = m_squad[m_active_slot];
+	int unit_cost = game::evaluatePointBuyCost(s);
+	int total_cost = totalSquadCost();
+	bool over_budget = total_cost > m_point_budget;
+
+	FontStyle label_style{(IColor)mulAlpha(ColorId::white, alpha()),
+						  (IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::center};
+	FontStyle val_style{(IColor)mulAlpha(s_ok_color, alpha()),
+						(IColor)mulAlpha(ColorId::black, alpha()), HAlign::center, VAlign::center};
+
+	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
+		float sy = row_y + i * (bh + sp + 2.0f);
+		FRect name_rect(float2(r.x() + sp, sy), float2(r.x() + sp + 112, sy + bh));
+		m_font->draw(out, name_rect, label_style,
+					 format("% (%)", game::specialStatName(i), game::specialStatShortName(i)));
+		FRect val_rect(float2(r.x() + sp + 140, sy), float2(r.x() + sp + 176, sy + bh));
+		m_font->draw(out, val_rect, val_style, format("%", s.special[i]));
+	}
+
+	// Summary line above bottom buttons
+	float summary_y = r.ey() - sp * 2.0f - bh * 2.6f;
+	Color budget_col = over_budget ? s_err_color : s_ok_color;
+	FontStyle summary_style{(IColor)mulAlpha(budget_col, alpha()),
+							(IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::top};
+	string summary =
+		format("Slot %/%  |  Unit: % pts  |  Squad Total: % / % pts%  |  Team: %",
+			   m_active_slot + 1, (int)m_squad.size(), unit_cost, total_cost, m_point_budget,
+			   over_budget ? " (OVER BUDGET!)" : "", localTeam() == 0 ? "Red" : "Blue");
+	m_font->draw(out, FRect(float2(r.x() + sp, summary_y), float2(r.ex() - sp, summary_y + 20)),
+				 summary_style, summary);
+
+	if(!m_status_message.empty() && getTime() - m_status_time < 5.0) {
+		double a = min(1.0, 5.0 - (getTime() - m_status_time)) * alpha();
+		FontStyle msg_style{(IColor)mulAlpha(m_status_color, a),
+							(IColor)mulAlpha(ColorId::black, a), HAlign::left, VAlign::top};
+		m_font->draw(out,
+					 FRect(float2(r.x() + sp, summary_y + 18), float2(r.ex() - sp, summary_y + 38)),
+					 msg_style, m_status_message);
+	}
+}
+
+}

@@ -123,6 +123,9 @@ class EntitiesPad : public Window {
 	void setInspectedEntity(game::EntityMap *entity_map, int entity_id);
 	int inspectedEntityId() const { return m_inspected_entity_id; }
 	bool adjustInspectedFaction(int delta);
+	bool adjustInspectedDamage(int delta);
+	bool toggleInspectedLocked();
+	bool adjustInspectedDoorHp(int delta);
 	void setOnBeforeEdit(std::function<void()> cb) { m_on_before_edit = std::move(cb); }
 
   protected:
@@ -144,6 +147,13 @@ class EntitiesPad : public Window {
 	PButton m_faction_dec_btn;
 	PButton m_faction_inc_btn;
 	PComboBox m_inspector_trigger_class;
+	PTextBox m_inspector_damage_label;
+	PButton m_damage_dec_btn;
+	PButton m_damage_inc_btn;
+	PButton m_inspector_locked_btn;
+	PTextBox m_inspector_hp_label;
+	PButton m_hp_dec_btn;
+	PButton m_hp_inc_btn;
 	std::function<void()> m_on_before_edit;
 };
 

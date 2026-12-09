@@ -71,6 +71,7 @@ enum ButtonType {
 	button_connect,
 	button_direct_connect,
 	button_lan_scan,
+	button_squad_builder,
 	button_password,
 	button_nickname,
 	button_direct_address,
@@ -144,6 +145,11 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	PHudButton button_lan_scan = make_shared<HudClickButton>(lan_btn_rect);
 	button_lan_scan->setLabel("LAN Scan");
 
+	FRect squad_btn_rect(float2(125, s_button_size.y));
+	squad_btn_rect += float2(lan_btn_rect.ex() + spacing * 2, direct_rect.y());
+	PHudButton button_squad_builder = make_shared<HudClickButton>(squad_btn_rect);
+	button_squad_builder->setLabel("Squad Builder");
+
 	FRect sub_rect(rect.size());
 	sub_rect = sub_rect.inset(float2(spacing, spacing * 3 + topOffset() + s_button_size.y * 2),
 							  float2(spacing, spacing * 2 + s_button_size.y));
@@ -163,6 +169,7 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_buttons.push_back(button_connect);
 	m_buttons.push_back(button_direct_connect);
 	m_buttons.push_back(button_lan_scan);
+	m_buttons.push_back(button_squad_builder);
 	m_buttons.push_back(m_password);
 	m_buttons.push_back(m_nick_name);
 	m_buttons.push_back(m_direct_address);
@@ -180,12 +187,23 @@ MultiPlayerMenu::~MultiPlayerMenu() = default;
 float MultiPlayerMenu::backAlpha() const { return alpha() * 0.6f; }
 
 bool MultiPlayerMenu::onInput(const InputEvent &event) {
+	if(m_squad_builder) {
+		m_squad_builder->handleInput(event);
+		return true;
+	}
 	if(event.keyDown(InputKey::esc)) {
 		setVisible(false);
 		return true;
 	}
 
 	return false;
+}
+
+void MultiPlayerMenu::openSquadBuilder() {
+	m_lobby_state.ensurePlayer(0, m_nick_name ? m_nick_name->text() : string("LocalPlayer"));
+	FRect dlg_rect(float2(640, 360));
+	dlg_rect += float2(m_window_size) * 0.5f - dlg_rect.size() * 0.5f;
+	m_squad_builder = make_shared<SquadBuilderDialog>(dlg_rect, m_window_size, &m_lobby_state, 0);
 }
 
 bool MultiPlayerMenu::onEvent(const HudEvent &event) {
@@ -215,6 +233,9 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 		if(event.source == m_buttons[button_lan_scan] && m_client) {
 			triggerLanScan();
 		}
+		if(event.source == m_buttons[button_squad_builder]) {
+			openSquadBuilder();
+		}
 
 		return true;
 	}
@@ -243,6 +264,11 @@ void MultiPlayerMenu::connectToAddress(const Address &address) {
 
 void MultiPlayerMenu::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
+	if(m_squad_builder) {
+		m_squad_builder->update(time_diff);
+		if(!m_squad_builder->isVisible() && !m_squad_builder->isShowing())
+			m_squad_builder.reset();
+	}
 	updateLobbyData();
 
 	m_buttons[button_connect]->setGreyed(!m_client || m_grid->selectedRow() == -1);
@@ -429,8 +455,10 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 		FontStyle style{(IColor)mulAlpha(ColorId::white, hint_alpha),
 						(IColor)mulAlpha(ColorId::black, hint_alpha), HAlign::left, VAlign::bottom};
 		m_font->draw(out, rect() + float2(spacing, 0.0f), style,
-					 "Modes: deathmatch | skirmish | ctf | assault | scavenger (squad 1-4)");
+					 "Modes: deathmatch | skirmish | ctf | assault | scavenger (squad 1-6)");
 	}
+	if(m_squad_builder)
+		m_squad_builder->draw(out);
 }
 
 const string MultiPlayerMenu::cellText(int server_id, int col_id) const {

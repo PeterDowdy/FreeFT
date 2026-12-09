@@ -90,7 +90,7 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 DeathMatchServer::DeathMatchServer(World &world, string mode, int squad_size, double time_limit,
 								   int score_limit, bool friendly_fire, bool turn_based,
 								   int point_budget)
-	: GameModeServer(world), m_mode_name(std::move(mode)), m_squad_size(clamp(squad_size, 1, 4)),
+	: GameModeServer(world), m_mode_name(std::move(mode)), m_squad_size(clamp(squad_size, 1, 6)),
 	  m_match_time_limit(time_limit > 0.0 ? time_limit : 600.0),
 	  m_score_limit(max(0, score_limit)), m_friendly_fire(friendly_fire), m_turn_based(turn_based),
 	  m_point_budget(clamp(point_budget, 500, 100000)) {
@@ -102,6 +102,15 @@ DeathMatchServer::DeathMatchServer(World &world, string mode, int squad_size, do
 	ensureSpawnZones();
 	if(m_mode_name == "ctf")
 		initCtfFlags();
+	if(m_mode_name == "scavenger")
+		initScavengerTags();
+}
+
+float DeathMatchServer::clientTurnAp(int client_id) const {
+	if(!m_turn_based || client_id < 0)
+		return 0.0f;
+	auto it = m_client_turn_ap.find(client_id);
+	return it != m_client_turn_ap.end() ? it->second : 0.0f;
 }
 
 int DeathMatchServer::effectiveScoreLimit() const {
@@ -281,6 +290,145 @@ void DeathMatchServer::dropClientFlags(int client_id, const float3 *drop_pos,
 	}
 	if(changed)
 		replicateMatchState(-1);
+}
+
+void DeathMatchServer::initScavengerTags() {
+	m_scavenger_tags.clear();
+	constexpr int kNumTags = 8;
+	const int2 map_dims = m_world.tileMap().dimensions();
+
+	const NaviMap *navi = m_world.naviMap(2);
+	if(!navi || navi->quadCount() == 0)
+		navi = m_world.naviMap(1);
+
+	vector<float3> positions;
+	if(navi && navi->quadCount() > 0) {
+		vector<int> walkable;
+		walkable.reserve(navi->quadCount());
+		for(int q = 0; q < navi->quadCount(); q++) {
+			if(!(*navi)[q].is_disabled)
+				walkable.push_back(q);
+		}
+		if(!walkable.empty()) {
+			int step = max(1, (int)walkable.size() / kNumTags);
+			for(int i = 0; i < (int)walkable.size() && (int)positions.size() < kNumTags;
+				i += step) {
+				const NaviMap::Quad &quad = (*navi)[walkable[i]];
+				float2 c = float2(quad.rect.center());
+				bool too_close = false;
+				for(const float3 &prev : positions) {
+					if(distanceSq(c, prev.xz()) < 36.0f) {
+						too_close = true;
+						break;
+					}
+				}
+				if(!too_close)
+					positions.emplace_back(c.x, (float)quad.max_height, c.y);
+			}
+			// Fill any remaining slots without strict distance constraint
+			for(int i = 0; i < (int)walkable.size() && (int)positions.size() < kNumTags; i++) {
+				const NaviMap::Quad &quad = (*navi)[walkable[i]];
+				float2 c = float2(quad.rect.center());
+				positions.emplace_back(c.x, (float)quad.max_height, c.y);
+			}
+		}
+	}
+
+	if(positions.empty()) {
+		float w = max(24.0f, (float)map_dims.x);
+		float h = max(24.0f, (float)map_dims.y);
+		for(int i = 0; i < kNumTags; i++) {
+			float fx = 0.2f + 0.6f * float(i % 4) / 3.0f;
+			float fz = 0.25f + 0.5f * float(i / 4);
+			positions.emplace_back(w * fx, 0.0f, h * fz);
+		}
+	}
+
+	for(int i = 0; i < (int)positions.size(); i++) {
+		ScavengerTag tag;
+		tag.id = i + 1;
+		tag.pos = positions[i];
+		tag.carrier_client = -1;
+		tag.carrier_ref = EntityRef();
+		tag.last_owner_client = -1;
+		tag.collected = false;
+		m_scavenger_tags.push_back(tag);
+	}
+}
+
+void DeathMatchServer::dropClientScavengerTags(int client_id, const float3 *drop_pos,
+											   EntityRef carrier_filter) {
+	bool changed = false;
+	for(auto &tag : m_scavenger_tags) {
+		if(tag.carrier_client == client_id &&
+		   (!carrier_filter || tag.carrier_ref == carrier_filter)) {
+			tag.carrier_client = -1;
+			tag.carrier_ref = EntityRef();
+			tag.collected = false;
+			if(drop_pos)
+				tag.pos = *drop_pos;
+			changed = true;
+		}
+	}
+	if(changed)
+		replicateMatchState(-1);
+}
+
+void DeathMatchServer::updateScavengerTags(double time_diff, bool &state_dirty) {
+	if(m_mode_name != "scavenger" || m_match_over)
+		return;
+	if(m_scavenger_tags.empty()) {
+		initScavengerTags();
+		state_dirty = true;
+	}
+
+	for(auto &tag : m_scavenger_tags) {
+		if(tag.carrier_client >= 0) {
+			const Actor *carrier =
+				tag.carrier_ref ? m_world.refEntity<Actor>(tag.carrier_ref) : nullptr;
+			if(!carrier || carrier->isDead() ||
+			   m_clients.find(tag.carrier_client) == m_clients.end()) {
+				tag.carrier_client = -1;
+				tag.carrier_ref = EntityRef();
+				tag.collected = false;
+				state_dirty = true;
+			} else {
+				tag.pos = carrier->pos();
+			}
+			continue;
+		}
+
+		// Uncarried pickup on the ground: check if any living PC collects it
+		for(const auto &cit : m_clients) {
+			int cid = cit.first;
+			if(auto ci = m_client_infos.find(cid);
+			   ci != m_client_infos.end() && ci->second.is_spectator)
+				continue;
+			bool picked_up = false;
+			for(const auto &pc : cit.second.pcs) {
+				const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+				if(!actor || actor->isDead())
+					continue;
+				if(distance(actor->pos().xz(), tag.pos.xz()) <= 4.0f) {
+					tag.carrier_client = cid;
+					tag.carrier_ref = actor->ref();
+					tag.pos = actor->pos();
+					tag.collected = true;
+					if(tag.last_owner_client != cid) {
+						tag.last_owner_client = cid;
+						m_client_infos[cid].kills += 1;
+						replicateClientInfo(cid, -1);
+						checkVictoryConditions();
+					}
+					state_dirty = true;
+					picked_up = true;
+					break;
+				}
+			}
+			if(picked_up)
+				break;
+		}
+	}
 }
 
 void DeathMatchServer::updateCtfFlags(double time_diff, bool &state_dirty) {
@@ -472,6 +620,7 @@ void DeathMatchServer::resetMatch() {
 	m_rematch_timer = 0.0;
 	m_active_turn_client = -1;
 	m_turn_timer = turn_duration;
+	m_client_turn_ap.clear();
 	m_winner_text.clear();
 
 	m_objective_cooldowns.clear();
@@ -545,6 +694,9 @@ void DeathMatchServer::resetMatch() {
 		}
 	}
 
+	if(m_mode_name == "scavenger")
+		initScavengerTags();
+
 	const string line = "New match started!";
 	pushChatLine(m_chat_log, line);
 	broadcastChatLine(line);
@@ -617,6 +769,11 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	for(const auto &f : m_ctf_flags)
 		temp.pack(f.team, f.home_pos, f.pos, f.carrier_client, f.at_home, f.dropped_timer);
 	temp.pack(m_turn_based, m_active_turn_client, m_turn_timer, m_point_budget);
+	float active_ap = clientTurnAp(m_active_turn_client);
+	temp.pack(active_ap);
+	encodeInt(temp, (int)m_scavenger_tags.size());
+	for(const auto &tag : m_scavenger_tags)
+		temp.pack(tag.id, tag.pos, tag.carrier_client, tag.last_owner_client, tag.collected);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -691,11 +848,13 @@ void DeathMatchServer::advanceTurn() {
 	}
 	m_active_turn_client = next_client;
 	m_turn_timer = turn_duration;
+	m_client_turn_ap[m_active_turn_client] = max_turn_ap;
 
 	const GameClient *c = client(m_active_turn_client);
 	string nick =
 		(c && !c->nick_name.empty()) ? c->nick_name : format("Player%", m_active_turn_client);
-	string line = format("[TURN] %'s turn (%s) - type /endturn to finish.", nick, (int)turn_duration);
+	string line = format("[TURN] %'s turn (%s, % AP) - type /endturn to finish.", nick,
+						 (int)turn_duration, (int)max_turn_ap);
 	pushChatLine(m_chat_log, line);
 	broadcastChatLine(line);
 	replicateMatchState(-1);
@@ -750,6 +909,25 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 			broadcastChatLine(line);
 		} else {
 			pushChatLine(m_chat_log, format("[Server]: Client #% not found.", target_id));
+		}
+		return;
+	}
+	if(trimmed.compare(0, 7, "/unban ") == 0) {
+		string ip = trimmed.substr(7);
+		while(!ip.empty() && ip.front() == ' ')
+			ip.erase(ip.begin());
+		while(!ip.empty() && ip.back() == ' ')
+			ip.pop_back();
+		if(ip.empty()) {
+			pushChatLine(m_chat_log, "Usage: /unban <ip>");
+			return;
+		}
+		if(m_unban_callback && m_unban_callback(ip)) {
+			string line = format("[Server]: Unbanned IP %.", ip);
+			pushChatLine(m_chat_log, line);
+			broadcastChatLine(line);
+		} else {
+			pushChatLine(m_chat_log, format("[Server]: IP '%' is not banned.", ip));
 		}
 		return;
 	}
@@ -899,7 +1077,6 @@ void DeathMatchServer::tick(double time_diff) {
 	GameModeServer::tick(time_diff);
 
 	bool is_objective_mode = (m_mode_name == "assault");
-	bool is_scavenger_mode = (m_mode_name == "scavenger");
 	bool skirmish_mid_round = false;
 	if(m_mode_name == "skirmish") {
 		int total_pcs[2], alive_pcs[2];
@@ -1050,30 +1227,6 @@ void DeathMatchServer::tick(double time_diff) {
 							break;
 						}
 					}
-				}
-			}
-		}
-
-		if(is_scavenger_mode) {
-			for(int i = 0; i < (int)pcs.size(); i++) {
-				EntityRef actor_ref = pcs[i].entityRef();
-				const Actor *actor = m_world.refEntity<Actor>(actor_ref);
-				if(!actor || actor->isDead())
-					continue;
-
-				int current_items = countInventoryItems(actor->inventory());
-				auto key = pair<int, int>(client_id, i);
-				auto track_it = m_scavenger_tracks.find(key);
-				if(track_it == m_scavenger_tracks.end() ||
-				   !(track_it->second.actor_ref == actor_ref)) {
-					m_scavenger_tracks[key] = ScavengerTrack{actor_ref, current_items};
-				} else if(current_items > track_it->second.max_item_count) {
-					info.kills += (current_items - track_it->second.max_item_count);
-					track_it->second.max_item_count = current_items;
-					checkVictoryConditions();
-					if(m_match_over)
-						match_state_dirty = true;
-					notify_client = true;
 				}
 			}
 		}
@@ -1321,6 +1474,7 @@ void DeathMatchServer::tick(double time_diff) {
 	}
 
 	updateCtfFlags(time_diff, match_state_dirty);
+	updateScavengerTags(time_diff, match_state_dirty);
 
 	if(m_turn_based && !m_match_over) {
 		bool active_valid = (m_active_turn_client >= 0 &&
@@ -1423,6 +1577,16 @@ bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &targ
 		return false;
 	if(m_turn_based && m_active_turn_client >= 0 && client_id != m_active_turn_client)
 		return false;
+	if(m_turn_based && m_active_turn_client == client_id) {
+		auto ap_it = m_client_turn_ap.find(client_id);
+		float cur_ap = ap_it != m_client_turn_ap.end() ? ap_it->second : max_turn_ap;
+		if(cur_ap < attack_ap_cost) {
+			sendSystemMessage(client_id,
+							  format("Not enough AP for cannon (% / % AP).", (int)cur_ap,
+									 (int)attack_ap_cost));
+			return false;
+		}
+	}
 	auto it = m_client_infos.find(client_id);
 	if(it == m_client_infos.end())
 		return false;
@@ -1503,6 +1667,16 @@ bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &targ
 		m_world.replicateSound(explode_snd, impact_pos, SoundType::explosion);
 
 	replicateClientInfo(client_id, -1);
+	if(m_turn_based && m_active_turn_client == client_id) {
+		auto ap_it = m_client_turn_ap.find(client_id);
+		float &ap = (ap_it != m_client_turn_ap.end()) ? ap_it->second :
+														(m_client_turn_ap[client_id] = max_turn_ap);
+		ap = max(0.0f, ap - attack_ap_cost);
+		if(ap <= 0.0f)
+			advanceTurn();
+		else
+			replicateMatchState(-1);
+	}
 	return true;
 }
 
@@ -1528,8 +1702,10 @@ void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 		if(const Actor *target_actor = m_world.refEntity<Actor>(target_ref)) {
 			float3 drop_pos = target_actor->pos();
 			dropClientFlags(target_idx.client_id, &drop_pos, target_ref);
+			dropClientScavengerTags(target_idx.client_id, &drop_pos, target_ref);
 		} else {
 			dropClientFlags(target_idx.client_id, nullptr, target_ref);
+			dropClientScavengerTags(target_idx.client_id, nullptr, target_ref);
 		}
 		replicateClientInfo(target_idx.client_id, -1);
 	}
@@ -1585,6 +1761,52 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 		if(auto ci = m_client_infos.find(source_id);
 		   ci != m_client_infos.end() && ci->second.is_spectator)
 			return;
+		if(m_turn_based) {
+			EntityRef actor_ref;
+			POrder order;
+			actor_ref.load(sr);
+			order.reset(Order::construct(sr));
+			if(!order)
+				return;
+
+			auto cit = m_clients.find(source_id);
+			if(cit == m_clients.end())
+				return;
+			bool owns_actor = false;
+			for(const auto &pc : cit->second.pcs) {
+				if(pc.entityRef() == actor_ref) {
+					owns_actor = true;
+					break;
+				}
+			}
+			if(!owns_actor)
+				return;
+
+			float ap_cost = 0.0f;
+			OrderTypeId otype = order->typeId();
+			if(otype == OrderTypeId::move || otype == OrderTypeId::track)
+				ap_cost = move_ap_cost;
+			else if(otype == OrderTypeId::attack)
+				ap_cost = attack_ap_cost;
+
+			auto ap_it = m_client_turn_ap.find(source_id);
+			float &ap = (ap_it != m_client_turn_ap.end()) ?
+							ap_it->second :
+							(m_client_turn_ap[source_id] = max_turn_ap);
+			if(ap_cost > 0.0f && ap < ap_cost) {
+				sendSystemMessage(source_id,
+								  format("Not enough AP (% / % required).", (int)ap, (int)ap_cost));
+				return;
+			}
+			if(sendOrder(std::move(order), actor_ref) && ap_cost > 0.0f) {
+				ap = max(0.0f, ap - ap_cost);
+				if(ap <= 0.0f)
+					advanceTurn();
+				else
+					replicateMatchState(-1);
+			}
+			return;
+		}
 		GameModeServer::onMessage(sr, msg_type, source_id);
 		return;
 	}
@@ -1622,8 +1844,10 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			if(const Actor *old_actor = m_world.refEntity<Actor>(old_ref)) {
 				float3 drop_pos = old_actor->pos();
 				dropClientFlags(source_id, &drop_pos, old_ref);
+				dropClientScavengerTags(source_id, &drop_pos, old_ref);
 			} else {
 				dropClientFlags(source_id, nullptr, old_ref);
+				dropClientScavengerTags(source_id, nullptr, old_ref);
 			}
 			if(auto ci = m_client_infos.find(source_id);
 			   ci != m_client_infos.end() && ci->second.in_vehicle) {
@@ -1685,6 +1909,7 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 							if(info.in_vehicle)
 								dismountClient(source_id, false);
 							dropClientFlags(source_id, nullptr);
+							dropClientScavengerTags(source_id, nullptr);
 							if(auto cit = m_clients.find(source_id); cit != m_clients.end()) {
 								for(auto &pc : cit->second.pcs) {
 									if(pc.entityRef()) {
@@ -1728,6 +1953,7 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 								if(info.in_vehicle)
 									dismountClient(source_id, false);
 								dropClientFlags(source_id, nullptr);
+								dropClientScavengerTags(source_id, nullptr);
 								if(auto cit = m_clients.find(source_id); cit != m_clients.end()) {
 									for(auto &pc : cit->second.pcs) {
 										if(pc.entityRef()) {
@@ -1810,7 +2036,8 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 							sendSystemMessage(source_id, "It is not your turn.");
 						else
 							advanceTurn();
-					} else if(msg.compare(0, 6, "/kick ") == 0 || msg.compare(0, 5, "/ban ") == 0) {
+					} else if(msg.compare(0, 6, "/kick ") == 0 || msg.compare(0, 5, "/ban ") == 0 ||
+							  msg.compare(0, 7, "/unban ") == 0) {
 						sendSystemMessage(source_id, "Only the server host can use admin commands.");
 					} else if(msg.compare(0, 3, "/t ") == 0) {
 						string payload = msg.substr(3);
@@ -1863,9 +2090,11 @@ void DeathMatchServer::onClientDisconnected(int client_id) {
 	if(auto it = m_client_infos.find(client_id); it != m_client_infos.end() && it->second.in_vehicle)
 		dismountClient(client_id, true);
 	dropClientFlags(client_id, nullptr);
+	dropClientScavengerTags(client_id, nullptr);
 	GameModeServer::onClientDisconnected(client_id);
 	m_client_infos.erase(client_id);
 	m_team_overrides.erase(client_id);
+	m_client_turn_ap.erase(client_id);
 	m_objective_cooldowns.erase(client_id);
 	m_vehicle_drivers.erase(client_id);
 	m_vehicle_driver_last_hp.erase(client_id);
@@ -1930,6 +2159,21 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				}
 				if(!sr.atEnd())
 					sr.unpack(m_turn_based, m_active_turn_client, m_turn_timer, m_point_budget);
+				if(!sr.atEnd())
+					sr.unpack(m_active_turn_ap);
+				if(!sr.atEnd()) {
+					int tag_count = decodeInt(sr);
+					m_scavenger_tags.clear();
+					if(tag_count > 0 && tag_count <= 64) {
+						m_scavenger_tags.reserve(tag_count);
+						for(int i = 0; i < tag_count && !sr.atEnd(); i++) {
+							ScavengerTag tag;
+							sr.unpack(tag.id, tag.pos, tag.carrier_client, tag.last_owner_client,
+									  tag.collected);
+							m_scavenger_tags.push_back(tag);
+						}
+					}
+				}
 			}
 		} else if(client_id == kServerMsgChat) {
 			if(!sr.atEnd()) {
@@ -1944,7 +2188,7 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			m_client_infos[client_id] = new_info;
 			if(client_id == m_current_id) {
 				m_current_info = new_info;
-				m_max_pcs = clamp(new_info.max_pcs, 1, 4);
+				m_max_pcs = clamp(new_info.max_pcs, 1, 6);
 			}
 		}
 	} else
@@ -2081,7 +2325,8 @@ const UserMessage DeathMatchClient::userMessage(UserMessageType type) {
 		if(m_turn_based && m_active_turn_client >= 0) {
 			int secs = (int)std::ceil(max(0.0, m_turn_timer));
 			if(m_active_turn_client == m_current_id)
-				return UserMessage{format("YOUR TURN (%s) - /endturn", secs)};
+				return UserMessage{
+					format("YOUR TURN (%s, % AP) - /endturn", secs, (int)m_active_turn_ap)};
 			const GameClient *c = client(m_active_turn_client);
 			string nick = (c && !c->nick_name.empty()) ? c->nick_name :
 														 format("Player%", m_active_turn_client);

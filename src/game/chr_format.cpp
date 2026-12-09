@@ -1,0 +1,348 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#include "game/chr_format.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <filesystem>
+#include <fwk/io/xml.h>
+
+namespace game {
+
+namespace {
+
+	const char *const s_special_names[CustomSoldierDef::kNumSpecial] = {
+		"Strength", "Perception", "Endurance", "Charisma", "Intelligence", "Agility", "Luck"};
+
+	const char *const s_special_short[CustomSoldierDef::kNumSpecial] = {
+		"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+
+	const char *const s_skill_names[CustomSoldierDef::kNumSkills] = {
+		"Small Guns", "Big Guns", "Energy Weapons", "Unarmed",	 "Melee Weapons",
+		"Throwing",	  "First Aid", "Doctor",		"Sneak",	 "Lockpick",
+		"Steal",	  "Traps",	  "Science",		"Repair",	 "Pilot"};
+
+	string toLowerStr(const string &src) {
+		string out;
+		out.reserve(src.size());
+		for(char c : src)
+			out.push_back((char)std::tolower((unsigned char)c));
+		return out;
+	}
+
+	int evaluateRaceCost(const string &race) {
+		string r = toLowerStr(race);
+		if(r == "ghoul")
+			return 450;
+		if(r == "dog")
+			return 350;
+		if(r == "mutant" || r == "super_mutant" || r == "supermutant")
+			return 900;
+		if(r == "deathclaw")
+			return 1200;
+		if(r == "robot" || r == "humanoid_robot")
+			return 1100;
+		return 500; // human default
+	}
+
+	int evaluateSpecialCost(int value) {
+		int v = clamp(value, CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
+		// Baseline is 5 per SPECIAL stat (0 surcharge).
+		// Points below 5 refund modestly; points above 5 escalate in retail point-buy style.
+		static constexpr int kTable[11] = {0, -160, -120, -80, -40, 0, 75, 175, 300, 475, 700};
+		return kTable[v];
+	}
+
+	int evaluateSkillCost(int value) {
+		int v = clamp(value, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
+		if(v <= 25)
+			return 0;
+		int cost = 0;
+		int tier1 = min(v, 75) - 25;
+		cost += tier1 * 2;
+		if(v > 75) {
+			int tier2 = min(v, 125) - 75;
+			cost += tier2 * 4;
+		}
+		if(v > 125) {
+			int tier3 = min(v, 175) - 125;
+			cost += tier3 * 6;
+		}
+		if(v > 175) {
+			int tier4 = v - 175;
+			cost += tier4 * 10;
+		}
+		return cost;
+	}
+
+	int evaluateWeaponCost(const string &weapon_id) {
+		if(weapon_id.empty() || weapon_id == "none" || weapon_id == "unarmed")
+			return 0;
+		string w = toLowerStr(weapon_id);
+		if(w.find("minigun") != string::npos || w.find("gatling") != string::npos ||
+		   w.find("avenger") != string::npos || w.find("vindicator") != string::npos)
+			return 1400;
+		if(w.find("rocket") != string::npos || w.find("bazooka") != string::npos ||
+		   w.find("launcher") != string::npos)
+			return 1500;
+		if(w.find("gauss") != string::npos || w.find("bozar") != string::npos ||
+		   w.find("plasma") != string::npos || w.find("pulse") != string::npos)
+			return 1250;
+		if(w.find("sniper") != string::npos || w.find("laser") != string::npos ||
+		   w.find("flamer") != string::npos || w.find("browning") != string::npos ||
+		   w.find("m249") != string::npos || w.find("saw") != string::npos)
+			return 950;
+		if(w.find("rifle") != string::npos || w.find("shotgun") != string::npos ||
+		   w.find("ak") != string::npos || w.find("m16") != string::npos ||
+		   w.find("fn_fal") != string::npos || w.find("p90") != string::npos)
+			return 550;
+		if(w.find("smg") != string::npos || w.find("mp5") != string::npos ||
+		   w.find("uzi") != string::npos || w.find("thompson") != string::npos)
+			return 350;
+		if(w.find("pistol") != string::npos || w.find("magnum") != string::npos ||
+		   w.find("deagle") != string::npos || w.find("beretta") != string::npos ||
+		   w.find("9mm") != string::npos)
+			return 180;
+		if(w.find("knife") != string::npos || w.find("spear") != string::npos ||
+		   w.find("club") != string::npos || w.find("sledge") != string::npos ||
+		   w.find("baton") != string::npos)
+			return 120;
+		return 300;
+	}
+
+	int evaluateArmourCost(const string &armour_id) {
+		if(armour_id.empty() || armour_id == "none")
+			return 0;
+		string a = toLowerStr(armour_id);
+		if(a.find("power") != string::npos || a.find("apa") != string::npos)
+			return 1400;
+		if(a.find("env") != string::npos || a.find("tesla") != string::npos)
+			return 950;
+		if(a.find("combat") != string::npos || a.find("bos") != string::npos)
+			return 700;
+		if(a.find("metal") != string::npos)
+			return 450;
+		if(a.find("leather") != string::npos)
+			return 200;
+		return 300;
+	}
+
+	int evaluateAmmoUnitCost(const string &ammo_id) {
+		if(ammo_id.empty() || ammo_id == "none")
+			return 0;
+		string a = toLowerStr(ammo_id);
+		if(a.find("rocket") != string::npos || a.find("missile") != string::npos)
+			return 40;
+		if(a.find("micro") != string::npos || a.find("fusion") != string::npos ||
+		   a.find("cell") != string::npos || a.find("2mm") != string::npos ||
+		   a.find("ec") != string::npos)
+			return 6;
+		if(a.find("50") != string::npos || a.find("762") != string::npos ||
+		   a.find("308") != string::npos || a.find("556") != string::npos ||
+		   a.find("12ga") != string::npos || a.find("shell") != string::npos)
+			return 4;
+		return 2;
+	}
+
+}
+
+const char *specialStatName(int index) {
+	if(index < 0 || index >= CustomSoldierDef::kNumSpecial)
+		return "Unknown";
+	return s_special_names[index];
+}
+
+const char *specialStatShortName(int index) {
+	if(index < 0 || index >= CustomSoldierDef::kNumSpecial)
+		return "??";
+	return s_special_short[index];
+}
+
+const char *skillName(int index) {
+	if(index < 0 || index >= CustomSoldierDef::kNumSkills)
+		return "Unknown";
+	return s_skill_names[index];
+}
+
+int evaluatePointBuyCost(const CustomSoldierDef &s) {
+	int total = evaluateRaceCost(s.race);
+
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		total += evaluateSpecialCost(s.special[i]);
+
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+		total += evaluateSkillCost(s.skills[i]);
+
+	// Perks cost 250 points each; traits are balanced pros/cons (no surcharge).
+	total += (int)s.perks.size() * 250;
+
+	total += evaluateWeaponCost(s.weapon_id);
+	total += evaluateArmourCost(s.armour_id);
+	int clamped_ammo = clamp(s.ammo_count, 0, 999);
+	total += clamped_ammo * evaluateAmmoUnitCost(s.ammo_id);
+
+	return max(100, total);
+}
+
+bool saveChrFile(const string &path, const CustomSoldierDef &s) {
+	if(path.empty())
+		return false;
+
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	fs::path p(path);
+	if(p.has_parent_path())
+		fs::create_directories(p.parent_path(), ec);
+
+	XmlDocument doc;
+	XmlNode root = doc.addChild("character");
+	root.addAttrib("format_version", 1);
+	root.addAttrib("name", doc.own(s.name));
+	root.addAttrib("race", doc.own(s.race));
+	root.addAttrib("actor_proto", doc.own(s.actor_proto));
+	root.addAttrib("point_cost", evaluatePointBuyCost(s));
+
+	XmlNode special_node = root.addChild("special");
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
+		int v = clamp(s.special[i], CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
+		special_node.addAttrib(s_special_short[i], v);
+	}
+
+	XmlNode skills_node = root.addChild("skills");
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++) {
+		XmlNode sk = skills_node.addChild("skill");
+		sk.addAttrib("index", i);
+		sk.addAttrib("name", s_skill_names[i]);
+		sk.addAttrib("value",
+					 clamp(s.skills[i], CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill));
+	}
+
+	if(!s.traits.empty()) {
+		XmlNode traits_node = root.addChild("traits");
+		for(const string &t : s.traits) {
+			if(t.empty())
+				continue;
+			XmlNode tn = traits_node.addChild("trait");
+			tn.addAttrib("id", doc.own(t));
+		}
+	}
+
+	if(!s.perks.empty()) {
+		XmlNode perks_node = root.addChild("perks");
+		for(const string &pk : s.perks) {
+			if(pk.empty())
+				continue;
+			XmlNode pn = perks_node.addChild("perk");
+			pn.addAttrib("id", doc.own(pk));
+		}
+	}
+
+	XmlNode gear_node = root.addChild("equipment");
+	gear_node.addAttrib("weapon_id", doc.own(s.weapon_id));
+	gear_node.addAttrib("armour_id", doc.own(s.armour_id));
+	gear_node.addAttrib("ammo_id", doc.own(s.ammo_id));
+	gear_node.addAttrib("ammo_count", clamp(s.ammo_count, 0, 999));
+
+	auto res = doc.save(path);
+	if(!res) {
+		printf("Warning: failed to save .chr file '%s'\n", path.c_str());
+		return false;
+	}
+	return true;
+}
+
+bool loadChrFile(const string &path, CustomSoldierDef &out) {
+	if(path.empty())
+		return false;
+
+	auto doc = XmlDocument::load(path);
+	if(!doc)
+		return false;
+
+	CXmlNode root = doc->child("character");
+	if(!root)
+		return false;
+
+	CustomSoldierDef loaded;
+	if(auto a = root.tryAttrib("name"))
+		loaded.name = string(a);
+	if(auto a = root.tryAttrib("race"))
+		loaded.race = string(a);
+	if(auto a = root.tryAttrib("actor_proto"))
+		loaded.actor_proto = string(a);
+
+	if(CXmlNode special_node = root.child("special")) {
+		for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
+			int v = special_node.attrib<int>(s_special_short[i], loaded.special[i]);
+			loaded.special[i] =
+				clamp(v, CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
+		}
+	}
+
+	if(CXmlNode skills_node = root.child("skills")) {
+		for(CXmlNode sk = skills_node.child("skill"); sk; sk = sk.sibling("skill")) {
+			int idx = sk.attrib<int>("index", -1);
+			if(idx >= 0 && idx < CustomSoldierDef::kNumSkills) {
+				int val = sk.attrib<int>("value", loaded.skills[idx]);
+				loaded.skills[idx] =
+					clamp(val, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
+			}
+		}
+	}
+
+	loaded.traits.clear();
+	if(CXmlNode traits_node = root.child("traits")) {
+		for(CXmlNode tn = traits_node.child("trait"); tn; tn = tn.sibling("trait")) {
+			if(auto id = tn.tryAttrib("id")) {
+				if(!id.empty())
+					loaded.traits.emplace_back(id);
+			}
+		}
+	}
+
+	loaded.perks.clear();
+	if(CXmlNode perks_node = root.child("perks")) {
+		for(CXmlNode pn = perks_node.child("perk"); pn; pn = pn.sibling("perk")) {
+			if(auto id = pn.tryAttrib("id")) {
+				if(!id.empty())
+					loaded.perks.emplace_back(id);
+			}
+		}
+	}
+
+	if(CXmlNode gear_node = root.child("equipment")) {
+		if(auto a = gear_node.tryAttrib("weapon_id"))
+			loaded.weapon_id = string(a);
+		if(auto a = gear_node.tryAttrib("armour_id"))
+			loaded.armour_id = string(a);
+		if(auto a = gear_node.tryAttrib("ammo_id"))
+			loaded.ammo_id = string(a);
+		loaded.ammo_count = clamp(gear_node.attrib<int>("ammo_count", loaded.ammo_count), 0, 999);
+	}
+
+	out = std::move(loaded);
+	return true;
+}
+
+vector<string> listChrFiles(const string &dir) {
+	namespace fs = std::filesystem;
+	vector<string> out;
+	std::error_code ec;
+	fs::path base(dir);
+	if(!fs::exists(base, ec) || !fs::is_directory(base, ec))
+		return out;
+
+	for(const auto &entry : fs::directory_iterator(base, ec)) {
+		if(ec || !entry.is_regular_file(ec))
+			continue;
+		string fname = entry.path().filename().generic_string();
+		if(fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".chr") == 0)
+			out.push_back(entry.path().generic_string());
+	}
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+}

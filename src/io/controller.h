@@ -3,10 +3,14 @@
 
 #pragma once
 
+#include "audio/ambient.h"
 #include "audio/device.h"
 #include "game/game_mode.h"
 #include "game/visibility.h"
 #include "game/world.h"
+#include "gfx/lighting.h"
+#include "hud/barter.h"
+#include "hud/cursor.h"
 #include "io/video_player.h"
 #include "sys/config.h"
 #include <deque>
@@ -77,6 +81,7 @@ class Controller {
 	void drawTacticalPauseBadge(Canvas2D &) const;
 	void drawEnemyTurnBanner(Canvas2D &) const;
 	void drawWorldOverlays(Canvas2D &) const;
+	void drawLightingOverlay(Canvas2D &) const;
 	void drawFogOfWar(Canvas2D &) const;
 	void drawDialogueOverlay(Canvas2D &) const;
 	void drawDebriefModal(Canvas2D &) const;
@@ -132,6 +137,9 @@ class Controller {
 	bool handleTacticalToolbarClick(float2 pos);
 	void applyRoofSlice();
 	void handleHubModalInput(const InputEvent &);
+	int2 mouseToWorldScreen(int2 mouse_pos) const;
+	float2 worldToViewport(const float3 &world_pos) const;
+	hud::TacticalCursor computeTacticalCursor(string &out_label) const;
 
 	struct ShownMessage {
 		ShownMessage() : anim_time(0.0f) {}
@@ -196,9 +204,11 @@ class Controller {
 	std::map<string, string> m_locale_strings;
 
 	HubModal m_hub_modal = HubModal::none;
+	int m_recruit_scroll = 0;
 	bool m_merchant_sell_mode = false;
 	int m_merchant_buy_scroll = 0;
 	int m_merchant_sell_scroll = 0;
+	hud::BarterState m_barter;
 	int m_world_map_page = 0;
 	string m_modal_status;
 	bool m_travel_active = false;
@@ -291,6 +301,11 @@ class Controller {
 
 	// Remappable keybinds config
 	Config m_config;
+	uint32_t m_keybind_revision = 0;
+
+	// Dynamic lighting & spatial ambient emitters
+	LightingSystem m_lighting;
+	audio::AmbientManager m_ambient;
 
 	// Inline MP chat input bar
 	bool m_mp_chat_open = false;

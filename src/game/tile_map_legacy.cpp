@@ -321,6 +321,22 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string target_map;
 			int damage = 0;
 		};
+		struct WaypointSpec {
+			float3 pos;
+			string tag;
+		};
+		struct LightSpec {
+			float3 pos;
+			float radius = 24.0f;
+			float3 color = float3(1.0f, 0.92f, 0.78f);
+			string tag;
+		};
+		struct AmbientEmitterSpec {
+			float3 pos;
+			float radius = 32.0f;
+			string sound;
+			string tag;
+		};
 
 		auto mapActorProto = [](const string &lo_path, const string &lo_sprite) -> const char * {
 			string lo = lo_path + " " + lo_sprite;
@@ -439,7 +455,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return true;
 			};
 
-			// Meds, chems, grenades, tools, keys
+			// Meds, chems, grenades, traps, tools, keys
+			if(has("ultra") && has("stim"))
+				return set("other", "ultra_stimpak", 1);
 			if(has("super") && has("stim"))
 				return set("other", "super_stimpak", 1);
 			if(has("stimpak") || has("stimpack") || has("stim"))
@@ -452,6 +470,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "antidote", 1);
 			if(has("trauma"))
 				return set("other", "trauma_kit", 1);
+			if(has("paramedic"))
+				return set("other", "paramedic_bag", 1);
+			if(has("field") && has("medic"))
+				return set("other", "field_medic_kit", 1);
 			if(has("doctor") || has("docbag"))
 				return set("other", "doctors_bag", 1);
 			if(has("first") && has("book"))
@@ -462,6 +484,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "buffout", 1);
 			if(has("mentats"))
 				return set("other", "mentats", 1);
+			if(has("psyker"))
+				return set("other", "psyker", 1);
 			if(has("psycho"))
 				return set("other", "psycho", 1);
 			if(has("jet"))
@@ -476,8 +500,32 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "afterburner_gum", 1);
 			if(has("nuka"))
 				return set("other", "nuka_cola", 1);
-			if(has("booze") || has("beer") || has("rotgut"))
+			if(has("roentgen") || has("rum"))
+				return set("other", "roentgen_rum", 1);
+			if(has("gamma") && has("gulp"))
+				return set("other", "gamma_gulp", 1);
+			if(has("rot_gut") || has("rot gut") || has("rotgut"))
+				return set("other", "rot_gut", 1);
+			if(has("beer"))
+				return set("other", "beer", 1);
+			if(has("booze"))
 				return set("other", "booze", 1);
+			if(has("iguana"))
+				return set("other", "iguana_on_a_stick", 1);
+			if(has("jerky"))
+				return set("other", "meat_jerky", 1);
+			if(has("maria") || has("locket"))
+				return set("other", "marias_locket", 1);
+			if(has("scrip"))
+				return set("other", "brotherhood_scrip", 50);
+			if(has("ringpull") || has("ring_pull") || has("ring pull"))
+				return set("other", "ringpulls", 25);
+			if(has("acid") && has("grenade"))
+				return set("weapon", "acid_grenade", 2);
+			if(has("emp") && has("grenade"))
+				return set("weapon", "emp_grenade", 2);
+			if(has("incendiary") && has("grenade"))
+				return set("weapon", "incendiary_grenade", 2);
 			if(has("plasma") && has("grenade"))
 				return set("other", "plasma_grenade", 2);
 			if(has("pulse") && has("grenade"))
@@ -488,18 +536,57 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "smoke_grenade", 2);
 			if(has("frag") && has("grenade"))
 				return set("other", "frag_grenade", 2);
-			if(has("grenade"))
+			if(has("grenade") && !has("launcher") && !has("pistol") && !has("40mm"))
 				return set("other", "frag_grenade", 2);
 			if(has("molotov"))
 				return set("other", "molotov", 2);
-			if(has("mine"))
+			if(has("c4") || has("c-4") || has("plastic_explosive") || has("plastic explosive"))
+				return set("weapon", "c4_explosive", 1);
+			if(has("dynamite"))
+				return set("weapon", "dynamite", 1);
+			if(has("bear") && has("trap"))
+				return set("other", "bear_trap", 1);
+			if((has("spiked") && has("pit")) || (has("spike") && has("trap")))
+				return set("other", "spiked_pit", 1);
+			if(has("tripwire") || has("trip_wire") || has("trip wire"))
+				return set("other", "tripwire", 1);
+			if(has("plasma") && has("mine"))
+				return set("other", "plasma_mine", 1);
+			if((has("emp") || has("pulse")) && has("mine"))
+				return set("other", "emp_mine", 1);
+			if(has("sensor") && has("mine"))
+				return set("other", "sensor_mine", 1);
+			if(has("claymore"))
+				return set("other", "claymore_mine", 1);
+			if(has("antitank") || has("anti-tank") || has("anti_tank") || has("anti tank"))
+				return set("other", "antitank_mine", 1);
+			if(has("landmine") || has("land_mine") || has("land mine"))
+				return set("other", "landmine", 1);
+			if(has("mine") && !has("minigun"))
 				return set("other", "mine_frag", 1);
+			if((has("electronic") || has("elec")) && has("lockpick") &&
+			   (has("mk2") || has("mkii") || has("mk 2") || has("2")))
+				return set("other", "electronic_lockpick_mk2", 1);
 			if((has("electronic") || has("elec")) && has("lockpick"))
 				return set("other", "electronic_lockpick", 1);
+			if(has("expanded") && has("lockpick"))
+				return set("other", "expanded_lockpick", 1);
 			if(has("lockpick"))
 				return set("other", "lockpick", 1);
+			if(has("super") && has("tool"))
+				return set("other", "super_tool_kit", 1);
+			if(has("tool_kit") || has("toolkit") || has("tool kit"))
+				return set("other", "tool_kit", 1);
 			if(has("repair") || has("wrench"))
 				return set("other", "repair_kit", 1);
+			if(has("motion") && has("sensor"))
+				return set("other", "motion_sensor", 1);
+			if((has("night") && has("vision")) || has("nvg") || has("goggles"))
+				return set("other", "night_vision_goggles", 1);
+			if(has("flare"))
+				return set("other", "flare", 2);
+			if(has("rope"))
+				return set("other", "rope", 1);
 			if(has("stealth"))
 				return set("other", "stealth_boy", 1);
 			if(has("geiger"))
@@ -546,6 +633,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("armour", has("mk2") ? "reaver_armour_mk2" : "reaver_armour", 1);
 				if(has("raider"))
 					return set("armour", has("mk2") ? "raider_armour_mk2" : "raider_armour", 1);
+				if(has("mutant"))
+					return set("armour", has("mk2") ? "mutant_armour_mk2" : "mutant_armour", 1);
+				if(has("ghoul"))
+					return set("armour", has("mk2") ? "ghoul_armour_mk2" : "ghoul_armour", 1);
 			}
 
 			// Ammo (checked before weapons to avoid shotgun/gauss/rocket/energy collisions)
@@ -554,12 +645,32 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 									 has("rifle") || has("deagle") || has("gun") ||
 									 has("carbine") || has("revolver") || has("uzi") ||
 									 has("mp5") || has("ak") || has("m16") || has("m60") ||
-									 has("fn") || has("saw") || has("minigun") || has("launcher");
+									 has("fn") || has("saw") || has("minigun") || has("launcher") ||
+									 has("garand") || has("steyr") || has("aug") || has("g11") ||
+									 has("caws") || has("neostead") || has("ithaca") ||
+									 has("m79") || has("m240") || has("chauchat") ||
+									 has("skorpion") || has("calico") || has("casull") ||
+									 has("needler") || has("m29") || has("flamer") ||
+									 has("scorcher") || has("yk32") || has("yk42");
 			if(!looks_like_weapon || has("ammo")) {
-				if(has("7.62") || has("762"))
+				if(has("7.62") || has("762")) {
+					if(has("ap"))
+						return set("ammo", "762mm_ap", 40);
+					if(has("jhp"))
+						return set("ammo", "762mm_jhp", 40);
 					return set("ammo", "762mm", 40);
-				if(has("5.56") || has("556"))
+				}
+				if(has("5.56") || has("556")) {
+					if(has("ap"))
+						return set("ammo", "556mm_ap", 40);
+					if(has("jhp"))
+						return set("ammo", "556mm_jhp", 40);
 					return set("ammo", "556mm", 40);
+				}
+				if(has("10mm") && has("ap"))
+					return set("ammo", "10mm_ap", 40);
+				if(has("10mm"))
+					return set("ammo", "10mm_jhp", 40);
 				if(has("9mm") && has("ap"))
 					return set("ammo", "9mm_ap", 40);
 				if(has("9mm") && has("jhp"))
@@ -568,18 +679,61 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("ammo", "9mm_ball", 40);
 				if(has(".45") || has("45_cal") || has("45 cal"))
 					return set("ammo", "45_cal", 30);
-				if(has(".44") || has("44_mag") || has("44 mag"))
+				if(has(".44") || has("44_mag") || has("44 mag")) {
+					if(has("ap"))
+						return set("ammo", "44_mag_ap", 30);
+					if(has("jhp"))
+						return set("ammo", "44_mag_jhp", 30);
 					return set("ammo", "44_mag", 30);
+				}
+				if(has(".223") || has("223"))
+					return set("ammo", "223_fmj", 30);
+				if(has(".303") || has("303"))
+					return set("ammo", "303_cal", 30);
+				if(has("30-06") || has("30_06") || has("30.06") || has("3006"))
+					return set("ammo", "30_06", 24);
+				if(has("50") && has("du"))
+					return set("ammo", "50_du", 20);
+				if(has(".50") || has("50_bmg") || has("50 bmg") || has("50cal"))
+					return set("ammo", "50_bmg", 20);
+				if(has("4.7mm") || has("47mm") || has("caseless"))
+					return set("ammo", "47mm_caseless", 40);
+				if(has("40mm"))
+					return set("ammo", "40mm_grenade", 6);
+				if(has("needle") && !has("needler"))
+					return set("ammo", "needles", 20);
+				if(has("harpoon") && !has("spear"))
+					return set("ammo", "harpoon", 10);
 			}
-			if(has("12ga") || has("12 ga") || has("shell"))
+			if(has("12ga") || has("12 ga") || has("shell")) {
+				if(has("emp"))
+					return set("ammo", "12ga_emp", 16);
+				if(has("flechette"))
+					return set("ammo", "12ga_flechette", 20);
+				if(has("slug"))
+					return set("ammo", "12ga_slug", 20);
+				if(has("rubber"))
+					return set("ammo", "12ga_rubber", 20);
 				return set("ammo", "12ga_shells", 24);
+			}
 			if(has("2mm"))
 				return set("ammo", "2mm_ec", 30);
+			if(has("sec_cell") || has("small energy") || has("small_energy"))
+				return set("ammo", "sec_cell", 40);
+			if(has("mfc_cell") || has("mfc"))
+				return set("ammo", "mfc_cell", 40);
 			if(has("energy cell") || has("fusion") || has("microfusion") ||
 			   (has("cell") && !has("key") && !has("prison")))
 				return set("ammo", "fusion_cell", 40);
-			if(has("rocket_ap") || has("rocket_he") || (has("rocket") && !has("launcher")))
+			if(has("rocket") && !has("launcher")) {
+				if(has("tesla"))
+					return set("ammo", "rocket_tesla", 4);
+				if(has("sabot"))
+					return set("ammo", "rocket_sabot", 4);
+				if(has("he"))
+					return set("ammo", "rocket_he", 4);
 				return set("ammo", "rocket_ap", 4);
+			}
 			if(has("fuel"))
 				return set("ammo", "flamer_fuel", 20);
 			if(has("ammo")) {
@@ -597,6 +751,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("ammo", "45_cal", 30);
 				if(has("44"))
 					return set("ammo", "44_mag", 30);
+				if(has("10mm"))
+					return set("ammo", "10mm_jhp", 40);
 				return set("ammo", "9mm_ball", 40);
 			}
 
@@ -607,14 +763,22 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "gauss_pistol", 1);
 			if(has("gauss"))
 				return set("weapon", "gauss_rifle", 1);
+			if(has("yk32"))
+				return set("weapon", "yk32_pulse_pistol", 1);
+			if(has("yk42"))
+				return set("weapon", "yk42b_pulse_rifle", 1);
 			if(has("pulse") && has("pistol"))
 				return set("weapon", "pulse_pistol", 1);
 			if(has("pulse"))
 				return set("weapon", "pulse_rifle", 1);
+			if(has("turbo") && has("plasma"))
+				return set("weapon", "turbo_plasma_rifle", 1);
 			if(has("plasma") && has("pistol"))
 				return set("weapon", "plasma_pistol", 1);
 			if(has("plasma"))
 				return set("weapon", "plasma_rifle", 1);
+			if(has("solar") || has("scorcher"))
+				return set("weapon", "solar_scorcher", 1);
 			if(has("gatling"))
 				return set("weapon", "gatling_laser", 1);
 			if(has("heavy") && has("laser"))
@@ -623,8 +787,16 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "laser_pistol", 1);
 			if(has("laser"))
 				return set("weapon", "laser_rifle", 1);
+			if(has("m79"))
+				return set("weapon", "m79_grenade_launcher", 1);
+			if(has("grenade") && has("launcher"))
+				return set("weapon", "heavy_grenade_launcher", 1);
+			if(has("grenade") && has("pistol"))
+				return set("weapon", "grenade_pistol", 1);
 			if((has("rocket") && has("launcher")) || has("bazooka"))
 				return set("weapon", "rocket_launcher", 1);
+			if(has("hand") && has("flamer"))
+				return set("weapon", "hand_flamer", 1);
 			if(has("flamer") && !has("fuel"))
 				return set("weapon", "flamer", 1);
 			if(has("vindicator"))
@@ -633,32 +805,59 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "bozar", 1);
 			if(has("minigun"))
 				return set("weapon", "minigun", 1);
+			if(has("m240"))
+				return set("weapon", "m240b", 1);
+			if(has("chauchat"))
+				return set("weapon", "chauchat", 1);
 			if(has("sawed") || has("sawn"))
 				return set("weapon", "sawed_off", 1);
 			if(has("m249") || has("saw"))
 				return set("weapon", "m249_saw", 1);
-			if(has("browning") || has("m2"))
+			if(has("browning") && (has("hp") || has("hi") || has("pistol") || has("9mm")))
+				return set("weapon", "browning_hp", 1);
+			if(has("bar_rifle") || has("browning_auto") || has("browning auto"))
+				return set("weapon", "bar_rifle", 1);
+			if(has("browning_m2") || has("browning m2") || has("m2_browning") ||
+			   has("m2 browning") || has("browning"))
 				return set("weapon", "browning_m2", 1);
 			if(has("m60"))
 				return set("weapon", "m60", 1);
+			if(has("caws"))
+				return set("weapon", "hk_caws", 1);
+			if(has("neostead"))
+				return set("weapon", "neostead_shotgun", 1);
+			if(has("ithaca"))
+				return set("weapon", "ithaca_shotgun", 1);
 			if(has("pancor") || has("jackhammer"))
 				return set("weapon", "pancor_jackhammer", 1);
 			if(has("shotgun"))
 				return set("weapon", "shotgun", 1);
 			if(has("sniper"))
 				return set("weapon", "sniper_rifle", 1);
+			if(has("garand") || has("m1_garand") || has("m1 garand"))
+				return set("weapon", "m1_garand", 1);
+			if(has("steyr") || has("aug"))
+				return set("weapon", "steyr_aug", 1);
+			if(has("g11"))
+				return set("weapon", "hk_g11", 1);
 			if(has("hunting"))
 				return set("weapon", "hunting_rifle", 1);
 			if(has("enfield"))
 				return set("weapon", "enfield_xl70e", 1);
-			if(has("m14"))
+			if(has("m14_rifle"))
 				return set("weapon", "m14_rifle", 1);
+			if(has("m14"))
+				return set("weapon", "m14", 1);
 			if(has("m16"))
 				return set("weapon", "m16", 1);
 			if(has("fn_fal") || has("fn fal"))
 				return set("weapon", "fn_fal", 1);
 			if(has("ak47") || has("ak-47") || has("ak_47"))
 				return set("weapon", "ak47", 1);
+			if(has("10mm") && has("smg"))
+				return set("weapon", "10mm_smg", 1);
+			if(has("skorpion"))
+				return set("weapon", "skorpion_smg", 1);
 			if(has("mp5"))
 				return set("weapon", "mp5", 1);
 			if(has("p90"))
@@ -669,6 +868,18 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "grease_gun", 1);
 			if(has("uzi"))
 				return set("weapon", "uzi", 1);
+			if(has("10mm") && has("pistol"))
+				return set("weapon", "10mm_pistol", 1);
+			if(has("mauser"))
+				return set("weapon", "9mm_mauser", 1);
+			if(has("casull"))
+				return set("weapon", "casull_revolver", 1);
+			if(has("m29") || has("model 29") || has("revolver"))
+				return set("weapon", "m29_revolver", 1);
+			if(has("needler"))
+				return set("weapon", "needler_pistol", 1);
+			if(has("calico") || has("m950"))
+				return set("weapon", "calico_m950", 1);
 			if(has("deagle") || has("desert"))
 				return set("weapon", "deagle", 1);
 			if(has("colt"))
@@ -677,16 +888,38 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "sig_sauer", 1);
 			if(has("beretta"))
 				return set("weapon", "beretta", 1);
-			if(has("sledge"))
-				return set("weapon", "super_sledge", 1);
+			if(has("speargun") || has("spear_gun") || has("harpoon_gun"))
+				return set("weapon", "speargun", 1);
+			if(has("super") && has("cattle"))
+				return set("weapon", "super_cattle_prod", 1);
+			if(has("cattle") && has("prod"))
+				return set("weapon", "cattle_prod", 1);
+			if(has("mega") && has("fist"))
+				return set("weapon", "mega_power_fist", 1);
 			if(has("power") && has("fist"))
 				return set("weapon", "power_fist", 1);
+			if(has("sledge"))
+				return set("weapon", "super_sledge", 1);
 			if(has("ripper"))
 				return set("weapon", "ripper", 1);
+			if(has("wakizashi"))
+				return set("weapon", "wakizashi", 1);
+			if(has("monofilament"))
+				return set("weapon", "monofilament_knife", 1);
+			if(has("throwing") && has("knife"))
+				return set("weapon", "throwing_knife", 3);
+			if((has("throwing") && has("star")) || has("shuriken"))
+				return set("weapon", "throwing_star", 3);
 			if(has("combat") && has("knife"))
 				return set("weapon", "combat_knife", 1);
 			if(has("knife"))
 				return set("weapon", "knife", 1);
+			if(has("crowbar"))
+				return set("weapon", "crowbar", 1);
+			if(has("baseball") || has("bat"))
+				return set("weapon", "baseball_bat", 1);
+			if(has("sharpened") && has("spear"))
+				return set("weapon", "sharpened_spear", 1);
 			if(has("spear"))
 				return set("weapon", "spear", 1);
 			if(has("club"))
@@ -729,6 +962,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		vector<float3> player_char_spawns;
 		vector<float3> sp_spawn_positions;
 		vector<TriggerSpec> triggers;
+		vector<WaypointSpec> waypoints;
+		vector<LightSpec> lights;
+		vector<AmbientEmitterSpec> ambient_emitters;
 
 		int entity_file_pos = findTag("<entity_file>\0", 14, 0);
 		int first_world_zone = findTag("<world_zone>\0", 13, entity_file_pos >= 0 ? entity_file_pos : 0);
@@ -766,6 +1002,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				int entity_hp = 0;
 				int trap_damage = 0;
 				int trap_diff = 0;
+				float light_radius = 0.0f;
+				float3 light_color(1.0f, 0.92f, 0.78f);
+				bool has_light_color = false;
+				string sound_name;
+				float emitter_radius = 0.0f;
 				vector<string> item_hints;
 
 				for(int f = 0; f < nfields; f++) {
@@ -818,6 +1059,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							else if(lo_fname == "key tag" || lo_fname == "keyname" ||
 									lo_fname == "key name")
 								key_tag = std::move(sval);
+							else if(lo_fname.find("sound") != string::npos ||
+									lo_fname.find("wav") != string::npos ||
+									lo_fname.find("audio") != string::npos ||
+									lo_fname.find("ambient") != string::npos ||
+									lo_fname.find("sfx") != string::npos)
+								sound_name = std::move(sval);
 							else if(!sval.empty()) {
 								string lo_sval = toLower(sval);
 								if(lo_fname.find("item") != string::npos ||
@@ -854,6 +1101,24 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						else if(lo_fname == "skill difficulty" || lo_fname == "trap difficulty" ||
 								lo_fname == "difficulty")
 							trap_diff = iv;
+						else if(lo_fname == "radius" || lo_fname == "light radius" ||
+								lo_fname == "range" || lo_fname == "distance" ||
+								lo_fname == "max distance" || lo_fname == "audible radius") {
+							if(iv > 0) {
+								light_radius = float(iv);
+								emitter_radius = float(iv);
+							}
+						} else if(lo_fname == "color" || lo_fname == "colour" ||
+								  lo_fname == "light color") {
+							u32 cv = (u32)iv;
+							float cr = float((cv >> 16) & 0xFF) / 255.0f;
+							float cg = float((cv >> 8) & 0xFF) / 255.0f;
+							float cb = float(cv & 0xFF) / 255.0f;
+							if(cr > 0.0f || cg > 0.0f || cb > 0.0f) {
+								light_color = float3(cr, cg, cb);
+								has_light_color = true;
+							}
+						}
 					} else if(vtype == 2 && vsize == 4) {
 						float fv = readF32(cur);
 						int iv = (int)(fv >= 0.0f ? fv + 0.5f : fv - 0.5f);
@@ -861,6 +1126,42 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							entity_hp = iv;
 						else if(lo_fname == "damage" || lo_fname == "trap damage")
 							trap_damage = std::max(trap_damage, iv);
+						else if(lo_fname == "radius" || lo_fname == "light radius" ||
+								lo_fname == "range" || lo_fname == "distance" ||
+								lo_fname == "max distance" || lo_fname == "audible radius") {
+							if(fv > 0.0f) {
+								light_radius = fv;
+								emitter_radius = fv;
+							}
+						} else if(lo_fname == "red" || lo_fname == "r") {
+							light_color.x = fv > 1.0f ? std::clamp(fv / 255.0f, 0.0f, 1.0f) :
+														std::clamp(fv, 0.0f, 1.0f);
+							has_light_color = true;
+						} else if(lo_fname == "green" || lo_fname == "g") {
+							light_color.y = fv > 1.0f ? std::clamp(fv / 255.0f, 0.0f, 1.0f) :
+														std::clamp(fv, 0.0f, 1.0f);
+							has_light_color = true;
+						} else if(lo_fname == "blue" || lo_fname == "b") {
+							light_color.z = fv > 1.0f ? std::clamp(fv / 255.0f, 0.0f, 1.0f) :
+														std::clamp(fv, 0.0f, 1.0f);
+							has_light_color = true;
+						}
+					} else if((vsize == 12 || vsize == 16) &&
+							  (lo_fname.find("color") != string::npos ||
+							   lo_fname.find("colour") != string::npos)) {
+						float cr = readF32(cur);
+						float cg = readF32(cur + 4);
+						float cb = readF32(cur + 8);
+						if(cr >= 0.0f && cg >= 0.0f && cb >= 0.0f &&
+						   (cr > 0.0f || cg > 0.0f || cb > 0.0f)) {
+							if(cr > 1.0f || cg > 1.0f || cb > 1.0f) {
+								cr = std::clamp(cr / 255.0f, 0.0f, 1.0f);
+								cg = std::clamp(cg / 255.0f, 0.0f, 1.0f);
+								cb = std::clamp(cb / 255.0f, 0.0f, 1.0f);
+							}
+							light_color = float3(cr, cg, cb);
+							has_light_color = true;
+						}
 					} else if(vsize >= 8) {
 						// Scan embedded binary blobs (e.g. container inventory chunks) for .ent item paths
 						int scan = cur;
@@ -944,11 +1245,74 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 												   class_name, std::move(trig_tag), "", damage});
 				};
 
-				if(lo_path.find("lights/") != string::npos)
+				if(lo_path.find("lights/") != string::npos ||
+				   (!is_character && !is_turret && lo_path.find("light") != string::npos &&
+					lo_path.find("lightning") == string::npos)) {
+					float rad = light_radius > 0.0f ? std::clamp(light_radius, 4.0f, 128.0f) : 24.0f;
+					float3 col = light_color;
+					if(!has_light_color) {
+						if(lo_path.find("red") != string::npos || lo_path.find("alarm") != string::npos)
+							col = float3(1.0f, 0.25f, 0.2f);
+						else if(lo_path.find("green") != string::npos)
+							col = float3(0.25f, 1.0f, 0.3f);
+						else if(lo_path.find("blue") != string::npos)
+							col = float3(0.3f, 0.55f, 1.0f);
+						else if(lo_path.find("fire") != string::npos ||
+								lo_path.find("torch") != string::npos ||
+								lo_path.find("flame") != string::npos)
+							col = float3(1.0f, 0.55f, 0.2f);
+						else if(lo_path.find("yellow") != string::npos ||
+								lo_path.find("amber") != string::npos)
+							col = float3(1.0f, 0.85f, 0.35f);
+						else if(lo_path.find("white") != string::npos ||
+								lo_path.find("neon") != string::npos ||
+								lo_path.find("fluo") != string::npos)
+							col = float3(0.92f, 0.96f, 1.0f);
+					}
+					lights.push_back(LightSpec{float3(fx, fy, fz), rad, col, tag_name});
 					continue;
+				}
 
 				bool is_misc_or_effect = (lo_path.find("misc/") != string::npos ||
 										  lo_path.find("effects/") != string::npos);
+
+				if(!is_character && !is_turret &&
+				   (lo_path.find("waypoints/") != string::npos ||
+					lo_path.find("waypoint") != string::npos ||
+					lo_sprite.find("waypoint") != string::npos ||
+					(is_misc_or_effect && lo_path.find("patrol") != string::npos))) {
+					string wp_tag = !tag_name.empty() ?
+										tag_name :
+										(!display_name.empty() ? display_name : string("Waypoint"));
+					waypoints.push_back(WaypointSpec{float3(fx, fy, fz), std::move(wp_tag)});
+					continue;
+				}
+
+				if(!is_character && !is_turret &&
+				   (lo_path.find("sound") != string::npos ||
+					lo_path.find("ambient") != string::npos ||
+					lo_path.find("audio") != string::npos ||
+					(is_misc_or_effect && !sound_name.empty()))) {
+					string snd = sound_name;
+					if(snd.empty()) {
+						snd = ent_path;
+						std::replace(snd.begin(), snd.end(), '\\', '/');
+						if(auto slash = snd.rfind('/'); slash != string::npos)
+							snd = snd.substr(slash + 1);
+						if(snd.size() > 4 && toLower(snd.substr(snd.size() - 4)) == ".ent")
+							snd.resize(snd.size() - 4);
+					}
+					if(snd.empty())
+						snd = tag_name;
+					if(!snd.empty()) {
+						float rad = emitter_radius > 0.0f ?
+										std::clamp(emitter_radius, 4.0f, 200.0f) :
+										32.0f;
+						ambient_emitters.push_back(
+							AmbientEmitterSpec{float3(fx, fy, fz), rad, std::move(snd), tag_name});
+					}
+					continue;
+				}
 
 				if(is_turret && !is_misc_or_effect) {
 					const char *proto_id =
@@ -1571,6 +1935,41 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
+		// Emit optional sibling metadata nodes (ignored safely by older TileMap/EntityMap loaders)
+		if(!waypoints.empty()) {
+			auto wp_root = ed_doc.addChild("waypoints");
+			for(const auto &wp : waypoints) {
+				auto node = wp_root.addChild("waypoint");
+				if(!wp.tag.empty())
+					node.addAttrib("tag", ed_doc.own(wp.tag));
+				node.addAttrib("pos", wp.pos);
+			}
+		}
+
+		if(!lights.empty()) {
+			auto l_root = ed_doc.addChild("lights");
+			for(const auto &l : lights) {
+				auto node = l_root.addChild("light");
+				node.addAttrib("pos", l.pos);
+				node.addAttrib("radius", l.radius);
+				node.addAttrib("color", l.color);
+				if(!l.tag.empty())
+					node.addAttrib("tag", ed_doc.own(l.tag));
+			}
+		}
+
+		if(!ambient_emitters.empty()) {
+			auto a_root = ed_doc.addChild("ambient_emitters");
+			for(const auto &ae : ambient_emitters) {
+				auto node = a_root.addChild("ambient_emitter");
+				node.addAttrib("pos", ae.pos);
+				node.addAttrib("radius", ae.radius);
+				node.addAttrib("sound", ed_doc.own(ae.sound));
+				if(!ae.tag.empty())
+					node.addAttrib("tag", ed_doc.own(ae.tag));
+			}
+		}
+
 		// Export full <Trigger>\0 bytecode from <TriggerManager>\0 into sibling <trigger_script>
 		if(tm_pos != -1) {
 			auto readI16Local = [&](int off) -> i16 {
@@ -1611,9 +2010,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					   lo == "check timer" || lo == "timer expired" || lo == "always" ||
 					   lo == "true" || lo == "never" || lo == "false" || lo == "random" ||
 					   lo == "chance" || lo == "health" || lo == "unit health" ||
-					   lo == "check health" || lo == "door state" || lo == "is door open" ||
+					   lo == "check health" || lo == "unit health percent" ||
+					   lo == "check health percent" || lo == "unit stat" ||
+					   lo == "check stat" || lo == "check unit stat" || lo == "actor stat" ||
+					   lo == "stat check" || lo == "door state" || lo == "is door open" ||
 					   lo == "switch state" || lo == "check switch" || lo == "item in inventory" ||
-					   lo == "has item" || lo == "unit alive" || lo == "unit dead" ||
+					   lo == "has item" || lo == "unit has item" || lo == "actor has item" ||
+					   lo == "unit alive" || lo == "unit dead" ||
 					   lo == "is alive" || lo == "is dead" || lo == "objective complete" ||
 					   lo == "check objective" || lo == "mission variable" ||
 					   lo == "campaign variable" || lo == "global variable" ||
@@ -2001,7 +2404,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
-		if(is_campaign_mod_base && (sp_doc.child("entity_map") || sp_doc.child("trigger_script")))
+		if(is_campaign_mod_base &&
+		   (sp_doc.child("entity_map") || sp_doc.child("trigger_script") ||
+			sp_doc.child("waypoints") || sp_doc.child("lights") ||
+			sp_doc.child("ambient_emitters")))
 			sp_doc.save(format("data/maps/%.sp.xml", base_map_name)).check();
 	}
 

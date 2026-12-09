@@ -7,6 +7,7 @@
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
+#include "game/bunker_roster.h"
 #include "game/container.h"
 #include "game/death_match.h"
 #include "game/game_mode.h"
@@ -22,6 +23,7 @@
 #include "gfx/scene_renderer.h"
 #include "hud/console.h"
 #include "hud/hud.h"
+#include "hud/options.h"
 #include "hud/target_info.h"
 #include "res_manager.h"
 #include "sys/gfx_device.h"
@@ -1355,9 +1357,23 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	  m_screen_ray(float3(), float3(0, 0, 1)), m_is_exiting(0), m_god_mode(false),
 	  m_hud_cycle_step(0), m_config("game") {
 	DASSERT(world);
+	m_game_mode = m_world->gameMode();
+	ASSERT(m_game_mode);
 	m_ground_decals.clear();
 	m_known_dead_actors.clear();
 	m_known_impacts.clear();
+	m_keybind_revision = hud::HudOptions::keybindRevision();
+	m_lighting.clear();
+	m_lighting.setTimeOfDay(singlePlayerMode() ? SinglePlayerMode::campaignState().campaign_hours : 12);
+	m_ambient.clear();
+	{
+		int2 map_dims = m_world->tileMap().dimensions();
+		float3 map_center(float(map_dims.x) * 0.5f, 0.0f, float(map_dims.y) * 0.5f);
+		string amb_path = isBunkerMap() ? "sounds/ambient/bunker_hum.wav" :
+										  "sounds/ambient/wasteland_wind.wav";
+		m_ambient.addEmitter(map_center, max(120.0f, float(max(map_dims.x, map_dims.y))), 0.45f,
+							 amb_path);
+	}
 	for(int n = 0; n < m_world->entityCount(); n++) {
 		if(const Actor *a = m_world->refEntity<Actor>(n); a && (a->isDead() || a->isDying()))
 			m_known_dead_actors.insert(n);
@@ -1547,10 +1563,14 @@ void Controller::openHubModal(HubModal modal) {
 		m_travel_encounter_checked = false;
 		m_travel_progress = 0.0f;
 	}
+	if(modal == HubModal::recruit) {
+		m_recruit_scroll = 0;
+	}
 	if(modal == HubModal::merchant) {
 		m_merchant_sell_mode = false;
 		m_merchant_buy_scroll = 0;
 		m_merchant_sell_scroll = 0;
+		m_barter.clearOffers();
 	}
 	if(modal == HubModal::loot_transfer) {
 		s_loot_left_scroll = 0;
@@ -1703,20 +1723,43 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
 
 	if(m_hub_modal == HubModal::recruit) {
+		constexpr int rows_per_page = 6;
 		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-		auto recruits = recruitsForTier(bunker_tier);
+		const auto &recruits = BunkerRoster::allRecruits();
+		int max_scroll = max(0, (int)recruits.size() - rows_per_page);
+		m_recruit_scroll = clamp(m_recruit_scroll, 0, max_scroll);
+
+		if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::left)) {
+			m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
+			return;
+		}
+		if(event.keyDown(InputKey::pagedown) || event.keyDown(InputKey::right)) {
+			m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
+			return;
+		}
+		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+			int delta = event.mouseWheel() > 0 ? -3 : 3;
+			m_recruit_scroll = clamp(m_recruit_scroll + delta, 0, max_scroll);
+			return;
+		}
+
 		auto toggleRecruit = [&](int idx) {
 			if(idx < 0 || idx >= (int)recruits.size())
 				return;
 			const auto &rec = recruits[idx];
 			bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(),
-									  string(rec.name)) != state.squad_roster.end();
+									  rec.name) != state.squad_roster.end();
 			if(in_squad) {
 				if(sp->dismissMember(rec.name)) {
 					updatePC();
-					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name);
+					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name.c_str());
 				}
 			} else {
+				if(rec.min_bunker > bunker_tier && !state.unlock_all_missions) {
+					m_modal_status = stdFormat("%s requires %s or higher.", rec.name.c_str(),
+											   bunkerNameForTier(rec.min_bunker));
+					return;
+				}
 				bool rehired = state.hired_recruits.count(rec.name) > 0;
 				int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
 				if(sp->pcCount() >= 6) {
@@ -1727,37 +1770,52 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					updatePC();
 					m_modal_status =
 						final_cost > 0 ?
-							stdFormat("Recruited %s (%s) for %d scrip!", rec.name, rec.species,
-									  final_cost) :
+							stdFormat("Recruited %s (%s) for %d scrip!", rec.name.c_str(),
+									  rec.race.c_str(), final_cost) :
 						rehired ?
-							stdFormat("Re-hired %s (%s) for free!", rec.name, rec.species) :
-							stdFormat("Recruited %s (%s)!", rec.name, rec.species);
+							stdFormat("Re-hired %s (%s) for free!", rec.name.c_str(),
+									  rec.race.c_str()) :
+							stdFormat("Recruited %s (%s)!", rec.name.c_str(), rec.race.c_str());
 				}
 			}
 		};
 
-		for(int i = 0; i < 6; i++) {
+		for(int i = 0; i < rows_per_page; i++) {
 			if(event.keyDown('1' + i)) {
-				toggleRecruit(i);
+				toggleRecruit(m_recruit_scroll + i);
 				return;
 			}
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 640.0f, 440.0f);
+			FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
+			float nav_y = panel.ey() - 72.0f;
+			FRect btn_prev(float2(panel.x() + 20.0f, nav_y),
+						   float2(panel.x() + 110.0f, nav_y + 26.0f));
+			FRect btn_next(float2(panel.ex() - 110.0f, nav_y),
+						   float2(panel.ex() - 20.0f, nav_y + 26.0f));
+			if(pointInRect(mpos, btn_prev)) {
+				m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
+				return;
+			}
+			if(pointInRect(mpos, btn_next)) {
+				m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
+				return;
+			}
+
 			float row_y = panel.y() + 74.0f;
-			float row_h = 46.0f;
-			for(int i = 0; i < 6; i++) {
+			float row_h = 48.0f;
+			for(int i = 0; i < rows_per_page; i++) {
 				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
 						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
 				if(pointInRect(mpos, row)) {
-					toggleRecruit(i);
+					toggleRecruit(m_recruit_scroll + i);
 					return;
 				}
 			}
 		}
 	} else if(m_hub_modal == HubModal::merchant) {
-		constexpr int rows_per_page = 9;
+		constexpr int rows_per_page = 5;
 		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.quartermaster_tier, 1, 5);
 		auto stock = quartermasterStockForTier(bunker_tier);
 		Actor *actor = getActor();
@@ -1767,9 +1825,122 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, max_buy_scroll);
 		m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, max_sell_scroll);
 
+		auto computeStockPrice = [&](const auto &item_def) -> int {
+			int buy_price = 0;
+			ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
+			if(pidx.isValid()) {
+				buy_price = sp->itemBuyPrice(Item(pidx));
+				if(buy_price > 0 && item_def.proto_type == ProtoId::ammo && item_def.count > 1)
+					buy_price *= max(1, item_def.count / 10);
+			}
+			if(buy_price <= 0)
+				buy_price = sp->barterBuyPrice(item_def.cost);
+			return buy_price;
+		};
+
+		auto computeInvSellPrice = [&](const ActorInventory::Entry &entry) -> int {
+			int price = sp->itemSellPrice(entry.item);
+			if(price <= 0)
+				price = sp->barterSellPrice(itemSellPrice(entry.item.type()));
+			if(entry.item.type() == ItemType::ammo && entry.count > 1)
+				price *= max(1, entry.count / 10);
+			return price;
+		};
+
+		auto stageTraderItem = [&](int stock_idx) {
+			if(stock_idx < 0 || stock_idx >= (int)stock.size())
+				return;
+			const auto &item_def = stock[stock_idx];
+			hud::BarterOfferEntry oe;
+			oe.label = item_def.display_name;
+			oe.proto_id = item_def.proto_id;
+			oe.proto_type = item_def.proto_type;
+			oe.count = item_def.count;
+			oe.unit_value = computeStockPrice(item_def);
+			oe.source_index = stock_idx;
+			m_barter.addTraderOffer(oe);
+			m_modal_status = stdFormat("Staged trader item: %s (%d Sc)", item_def.display_name,
+									   oe.unit_value);
+		};
+
+		auto stagePlayerItem = [&](int inv_idx) {
+			if(!actor || actor->isDead())
+				return;
+			const auto &inv = actor->inventory();
+			if(inv_idx < 0 || inv_idx >= inv.size())
+				return;
+			const auto &entry = inv[inv_idx];
+			hud::BarterOfferEntry oe;
+			oe.label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
+			oe.proto_id = entry.item.id();
+			oe.proto_type = entry.item.proto().protoId();
+			oe.count = entry.item.type() == ItemType::ammo ? entry.count : 1;
+			oe.unit_value = computeInvSellPrice(entry);
+			oe.source_index = inv_idx;
+			m_barter.addPlayerOffer(oe);
+			m_modal_status =
+				stdFormat("Staged player offer: %s (+%d Sc)", oe.label.c_str(), oe.unit_value);
+		};
+
+		auto confirmBarterTrade = [&]() {
+			if(!m_barter.hasOffers()) {
+				m_modal_status = "No items staged on the barter table.";
+				return;
+			}
+			if(!actor || actor->isDead()) {
+				m_modal_status = "No living active squad member.";
+				return;
+			}
+			int net = m_barter.netBalance();
+			if(net < 0 && state.scrip < -net) {
+				m_modal_status =
+					stdFormat("Need %d more Scrip to balance trade.", -net - state.scrip);
+				return;
+			}
+			auto &inv = const_cast<ActorInventory &>(actor->inventory());
+			// Remove player offered items from highest index down to keep indices valid.
+			vector<hud::BarterOfferEntry> sorted_player = m_barter.player_offer;
+			std::sort(sorted_player.begin(), sorted_player.end(),
+					  [](const hud::BarterOfferEntry &a, const hud::BarterOfferEntry &b) {
+						  return a.source_index > b.source_index;
+					  });
+			for(const auto &po : sorted_player) {
+				if(po.source_index >= 0 && po.source_index < inv.size())
+					inv.remove(po.source_index, po.count);
+			}
+			int added = 0;
+			for(const auto &to : m_barter.trader_offer) {
+				ProtoIndex pidx = findProto(to.proto_id, to.proto_type);
+				if(pidx.isValid() && inv.add(Item(pidx), to.count) != -1)
+					added++;
+			}
+			state.scrip += net;
+			m_barter.clearOffers();
+			m_merchant_sell_scroll =
+				clamp(m_merchant_sell_scroll, 0, max(0, inv.size() - rows_per_page));
+			m_modal_status = stdFormat("Balanced trade complete! (%d received, Net: %+d Scrip)",
+									   added, net);
+		};
+
 		if(event.keyDown(InputKey::tab)) {
 			m_merchant_sell_mode = !m_merchant_sell_mode;
 			m_modal_status.clear();
+			return;
+		}
+		if(event.keyDown(InputKey::enter)) {
+			confirmBarterTrade();
+			return;
+		}
+		if(event.keyDown('c')) {
+			m_barter.clearOffers();
+			m_modal_status = "Cleared barter offer tables.";
+			return;
+		}
+		if(event.keyDown(InputKey::space)) {
+			if(!m_merchant_sell_mode)
+				stageTraderItem(m_merchant_buy_scroll);
+			else
+				stagePlayerItem(m_merchant_sell_scroll);
 			return;
 		}
 		if(event.keyDown(InputKey::pageup)) {
@@ -1788,9 +1959,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return;
 		}
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
+			int delta = event.mouseWheel() > 0 ? -2 : 2;
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 840.0f, 540.0f);
+			FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
 			if(mpos.x < panel.center().x)
 				m_merchant_buy_scroll = clamp(m_merchant_buy_scroll + delta, 0, max_buy_scroll);
 			else
@@ -1812,11 +1983,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			}
 			Item item(pidx);
-			int buy_price = sp->itemBuyPrice(item);
-			if(buy_price > 0 && item_def.proto_type == ProtoId::ammo && item_def.count > 1)
-				buy_price *= max(1, item_def.count / 10);
-			if(buy_price <= 0)
-				buy_price = sp->barterBuyPrice(item_def.cost);
+			int buy_price = computeStockPrice(item_def);
 			if(state.scrip < buy_price) {
 				m_modal_status = "Insufficient scrip.";
 				return;
@@ -1840,15 +2007,12 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(inv_idx < 0 || inv_idx >= inv.size())
 				return;
 			const auto &entry = inv[inv_idx];
-			int price = sp->itemSellPrice(entry.item);
-			if(price <= 0)
-				price = sp->barterSellPrice(itemSellPrice(entry.item.type()));
-			if(entry.item.type() == ItemType::ammo && entry.count > 1)
-				price *= max(1, entry.count / 10);
+			int price = computeInvSellPrice(entry);
 			string item_name = entry.item.name().empty() ? entry.item.id() : entry.item.name();
 			int remove_count = entry.item.type() == ItemType::ammo ? entry.count : 1;
 			inv.remove(inv_idx, remove_count);
 			state.scrip += price;
+			m_barter.clearOffers();
 			m_modal_status = stdFormat("Sold %s for %d scrip!", item_name.c_str(), price);
 			int new_max = max(0, inv.size() - rows_per_page);
 			m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, new_max);
@@ -1863,23 +2027,48 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			}
 		}
+
+		FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
+		float pane_w = (panel.width() - 56.0f) * 0.5f;
+		float left_x = panel.x() + 20.0f;
+		float right_x = left_x + pane_w + 16.0f;
+		float list_y = panel.y() + 80.0f;
+		float row_h = 30.0f;
+		float nav_y = list_y + rows_per_page * (row_h + 4.0f) + 4.0f;
+		float offer_top = nav_y + 34.0f;
+		float offer_list_y = offer_top + 28.0f;
+		float action_y = panel.ey() - 72.0f;
+
+		if(event.mouseButtonDown(InputButton::right)) {
+			float2 mpos = float2(event.mousePos());
+			for(int i = 0; i < rows_per_page; i++) {
+				FRect lrow(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
+						   float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
+				if(pointInRect(mpos, lrow)) {
+					m_merchant_sell_mode = false;
+					stageTraderItem(m_merchant_buy_scroll + i);
+					return;
+				}
+				FRect rrow(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
+						   float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
+				if(pointInRect(mpos, rrow)) {
+					m_merchant_sell_mode = true;
+					stagePlayerItem(m_merchant_sell_scroll + i);
+					return;
+				}
+			}
+		}
+
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 840.0f, 540.0f);
-			float pane_w = (panel.width() - 56.0f) * 0.5f;
-			float left_x = panel.x() + 20.0f;
-			float right_x = left_x + pane_w + 16.0f;
-			float list_y = panel.y() + 86.0f;
-			float row_h = 34.0f;
-			float nav_y = panel.ey() - 78.0f;
 
 			// Pagination buttons
-			FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 26.0f));
+			FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 24.0f));
 			FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
-						 float2(left_x + pane_w - 8.0f, nav_y + 26.0f));
-			FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 26.0f));
+						 float2(left_x + pane_w - 8.0f, nav_y + 24.0f));
+			FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 24.0f));
 			FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
-						 float2(right_x + pane_w - 8.0f, nav_y + 26.0f));
+						 float2(right_x + pane_w - 8.0f, nav_y + 24.0f));
 			if(pointInRect(mpos, l_prev)) {
 				m_merchant_sell_mode = false;
 				m_merchant_buy_scroll = max(0, m_merchant_buy_scroll - rows_per_page);
@@ -1900,6 +2089,48 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_merchant_sell_scroll =
 					min(max_sell_scroll, m_merchant_sell_scroll + rows_per_page);
 				return;
+			}
+
+			// Barter action buttons: [Offer] [Confirm Trade] [Clear]
+			FRect btn_offer(float2(panel.ex() - 360.0f, action_y),
+							float2(panel.ex() - 256.0f, action_y + 28.0f));
+			FRect btn_confirm(float2(panel.ex() - 248.0f, action_y),
+							  float2(panel.ex() - 108.0f, action_y + 28.0f));
+			FRect btn_clear(float2(panel.ex() - 100.0f, action_y),
+							float2(panel.ex() - 20.0f, action_y + 28.0f));
+			if(pointInRect(mpos, btn_offer)) {
+				if(!m_merchant_sell_mode)
+					stageTraderItem(m_merchant_buy_scroll);
+				else
+					stagePlayerItem(m_merchant_sell_scroll);
+				return;
+			}
+			if(pointInRect(mpos, btn_confirm)) {
+				confirmBarterTrade();
+				return;
+			}
+			if(pointInRect(mpos, btn_clear)) {
+				m_barter.clearOffers();
+				m_modal_status = "Cleared barter offer tables.";
+				return;
+			}
+
+			// Click offer table rows to unstage
+			for(int i = 0; i < min(4, (int)m_barter.trader_offer.size()); i++) {
+				FRect orow(float2(left_x + 6.0f, offer_list_y + i * 24.0f),
+						   float2(left_x + pane_w - 6.0f, offer_list_y + i * 24.0f + 22.0f));
+				if(pointInRect(mpos, orow)) {
+					m_barter.removeTraderOffer(i);
+					return;
+				}
+			}
+			for(int i = 0; i < min(4, (int)m_barter.player_offer.size()); i++) {
+				FRect orow(float2(right_x + 6.0f, offer_list_y + i * 24.0f),
+						   float2(right_x + pane_w - 6.0f, offer_list_y + i * 24.0f + 22.0f));
+				if(pointInRect(mpos, orow)) {
+					m_barter.removePlayerOffer(i);
+					return;
+				}
 			}
 
 			for(int i = 0; i < rows_per_page; i++) {
@@ -4228,19 +4459,17 @@ void Controller::onInput(const InputEvent &event) {
 		m_roof_slice_offset = 0.0f;
 		applyRoofSlice();
 	} else if(event.keyDown('=') || event.keyDown('+')) {
-		// SceneRenderer uses fixed isometric worldToScreen/screenToWorld projection to preserve
-		// exact pixel picking; track zoom factor cleanly without distorting pick rays.
-		m_camera_zoom = clamp(m_camera_zoom + 0.125f, 0.75f, 1.5f);
+		m_camera_zoom = clamp(m_camera_zoom + 0.125f, 0.5f, 2.0f);
 		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
 	} else if(event.keyDown('-')) {
-		m_camera_zoom = clamp(m_camera_zoom - 0.125f, 0.75f, 1.5f);
+		m_camera_zoom = clamp(m_camera_zoom - 0.125f, 0.5f, 2.0f);
 		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
 	}
 
 	if(!mouse_over_hud && event.isMouseOverEvent() && event.mouseWheel() != 0) {
 		float delta = event.mouseWheel() > 0 ? 0.125f : -0.125f;
 		float prev = m_camera_zoom;
-		m_camera_zoom = clamp(m_camera_zoom + delta, 0.75f, 1.5f);
+		m_camera_zoom = clamp(m_camera_zoom + delta, 0.5f, 2.0f);
 		if(m_camera_zoom != prev)
 			showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
 	}
@@ -4396,19 +4625,19 @@ void Controller::onInput(const InputEvent &event) {
 	if(event.isMouseOverEvent() && mouse_over_hud) {
 		m_isect = m_full_isect = Intersection();
 	} else if(event.isMouseOverEvent() && !mouse_over_hud) {
-		m_screen_ray = screenRay((int2)event.mousePos() + m_view_pos);
+		int2 pick_pos = mouseToWorldScreen((int2)event.mousePos());
+		m_screen_ray = screenRay(pick_pos);
 
 		FlagsType flags = Flags::walkable_tile |
 						  (Flags::entity & ~(Flags::projectile | Flags::impact | Flags::trigger));
-		m_isect =
-			m_viewer.pixelIntersect((int2)event.mousePos() + m_view_pos, {flags, m_actor_ref});
+		m_isect = m_viewer.pixelIntersect(pick_pos, {flags, m_actor_ref});
 		Segment3F screen_ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
 		if(m_isect.empty() || m_isect.isTile())
 			m_isect = m_viewer.trace(screen_ray, {flags, m_actor_ref});
 
 		// TODO: pixel intersect may find an intersection, but the ray doesn't necessarily
 		// has to intersect bounding box of the object
-		m_full_isect = m_viewer.pixelIntersect((int2)event.mousePos() + m_view_pos, m_actor_ref);
+		m_full_isect = m_viewer.pixelIntersect(pick_pos, m_actor_ref);
 		if(m_full_isect.empty())
 			m_full_isect = m_viewer.trace(screen_ray, m_actor_ref);
 
@@ -4450,9 +4679,8 @@ void Controller::onInput(const InputEvent &event) {
 					if(!act || act->isDead())
 						continue;
 					living_count++;
-					float2 center_scr =
-						worldToScreen(act->boundingBox().center()) - float2(m_view_pos);
-					float2 feet_scr = worldToScreen(act->pos()) - float2(m_view_pos);
+					float2 center_scr = worldToViewport(act->boundingBox().center());
+					float2 feet_scr = worldToViewport(act->pos());
 					if(pointInRect(center_scr, sel_rect) || pointInRect(feet_scr, sel_rect))
 						selected_pcs.push_back(i);
 				}
@@ -4754,6 +4982,25 @@ void Controller::update(double time_diff) {
 		}
 	}
 
+	// Live keybind reload when updated in HudOptions
+	if(uint32_t rev = hud::HudOptions::keybindRevision(); rev != m_keybind_revision) {
+		m_keybind_revision = rev;
+		m_config = Config("game");
+	}
+
+	// Dynamic lighting & spatial ambient emitter update
+	{
+		float dt = float(min(time_diff, 0.1));
+		if(singlePlayerMode())
+			m_lighting.setTimeOfDay(SinglePlayerMode::campaignState().campaign_hours);
+		m_lighting.tick(dt);
+
+		float3 listener_pos(0.0f, 0.0f, 0.0f);
+		if(const Actor *act = m_world->refEntity<Actor>(m_actor_ref))
+			listener_pos = act->pos();
+		m_ambient.update(listener_pos, dt);
+	}
+
 	// Muzzle Flash & Tracer VFX: track newly spawned ranged projectiles
 	{
 		float dt = float(min(time_diff, 0.1));
@@ -4796,6 +5043,7 @@ void Controller::update(double time_diff) {
 				tr.ttl = 0.22f;
 				tr.proj_id = n;
 				m_visual_tracers.push_back(tr);
+				m_lighting.addDynamicFlash(ppos, col, 18.0f, 0.16f, 1.25f);
 			} else {
 				next_proj_starts[n] = it->second;
 				for(auto &tr : m_visual_tracers) {
@@ -4839,6 +5087,9 @@ void Controller::update(double time_diff) {
 						float r = clamp(ip.range * 1.4f, 12.0f, 26.0f);
 						addDecal(imp->pos(), FColor(0.06f, 0.05f, 0.04f, 0.62f), r);
 						addDecal(imp->pos(), FColor(0.14f, 0.09f, 0.05f, 0.42f), r * 0.55f);
+						m_lighting.addDynamicFlash(imp->pos(), FColor(1.0f, 0.65f, 0.25f, 1.0f),
+												   clamp(ip.range * 2.5f, 24.0f, 56.0f), 0.35f,
+												   1.8f);
 					}
 				}
 			}
@@ -5640,6 +5891,7 @@ static bool tryAddVehicleSpriteToScene(SceneRenderer &scene_renderer, const stri
 void Controller::draw(Canvas2D &canvas) const {
 	auto viewport = canvas.viewport();
 	SceneRenderer scene_renderer(viewport, m_view_pos);
+	scene_renderer.setZoom(m_camera_zoom);
 	m_viewer.addToRender(scene_renderer);
 
 	if(const auto *sp = singlePlayerMode(); sp && sp->vehicleState().active) {
@@ -5660,6 +5912,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	}
 	m_last_path.visualize(3, scene_renderer);
 	scene_renderer.render(canvas);
+	drawLightingOverlay(canvas);
 	drawFogOfWar(canvas);
 	drawWorldOverlays(canvas);
 	drawDragSelectionBox(canvas);
@@ -5718,32 +5971,144 @@ void Controller::draw(Canvas2D &canvas) const {
 	}
 }
 
+int2 Controller::mouseToWorldScreen(int2 mouse_pos) const {
+	if(m_camera_zoom == 1.0f || m_last_viewport_size.x <= 0 || m_last_viewport_size.y <= 0)
+		return mouse_pos + m_view_pos;
+	float2 vp_half = float2(m_last_viewport_size) * 0.5f;
+	float2 world_center = float2(m_view_pos) + vp_half;
+	float2 ws = world_center + (float2(mouse_pos) - vp_half) / m_camera_zoom;
+	return int2((int)std::lround(ws.x), (int)std::lround(ws.y));
+}
+
+float2 Controller::worldToViewport(const float3 &world_pos) const {
+	float2 ws = worldToScreen(world_pos);
+	if(m_camera_zoom == 1.0f || m_last_viewport_size.x <= 0 || m_last_viewport_size.y <= 0)
+		return ws - float2(m_view_pos);
+	float2 vp_half = float2(m_last_viewport_size) * 0.5f;
+	float2 world_center = float2(m_view_pos) + vp_half;
+	return vp_half + (ws - world_center) * m_camera_zoom;
+}
+
+void Controller::drawLightingOverlay(Canvas2D &canvas) const {
+	float2 vp_size = float2(canvas.viewport().size());
+	FColor amb = m_lighting.sampleAmbient();
+	float luma = 0.299f * amb.r + 0.587f * amb.g + 0.114f * amb.b;
+	if(luma < 0.92f) {
+		float darkness = clamp((1.0f - luma) * 0.42f, 0.0f, 0.34f);
+		FColor tint(clamp(amb.r * 0.25f, 0.0f, 0.2f), clamp(amb.g * 0.25f, 0.0f, 0.2f),
+					clamp(amb.b * 0.35f, 0.0f, 0.28f), darkness);
+		canvas.setMaterial({});
+		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), tint);
+	}
+
+	for(const auto &light : m_lighting.lights()) {
+		if(light.ttl >= 0.0f && light.intensity > 0.05f) {
+			float2 sp = worldToViewport(light.pos);
+			float r = clamp(light.radius * 2.2f * m_camera_zoom, 16.0f, 120.0f);
+			float alpha = clamp(light.intensity * 0.18f, 0.04f, 0.28f);
+			canvas.setMaterial({});
+			canvas.addFilledEllipse(sp, float2(r, r * 0.65f), mulAlpha(light.color, alpha), 18);
+		}
+	}
+}
+
+hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
+	out_label.clear();
+	const auto *sp = singlePlayerMode();
+	if(sp && sp->isEnemyTurn()) {
+		out_label = "ENEMY TURN";
+		return hud::TacticalCursor::blocked;
+	}
+
+	const Actor *pc_actor = m_world->refEntity<Actor>(m_actor_ref);
+	const Entity *target_entity = m_isect.empty() ? nullptr : m_world->refEntity(m_isect);
+	const Actor *target_actor = dynamic_cast<const Actor *>(target_entity);
+	const Turret *target_turret = dynamic_cast<const Turret *>(target_entity);
+
+	if(target_actor) {
+		if(target_actor->isDead()) {
+			out_label = "LOOT";
+			return hud::TacticalCursor::loot;
+		}
+		bool is_pc = m_game_mode && m_game_mode->isValidIndex(m_game_mode->findPC(target_actor->ref()));
+		if(target_actor->factionId() == 0 && !is_pc) {
+			out_label = "TALK";
+			return hud::TacticalCursor::talk;
+		}
+		if(is_pc) {
+			float max_hp = target_actor->proto().actor->hit_points;
+			if(max_hp > 0.0f && target_actor->hitPoints() < max_hp * 0.75f) {
+				out_label = "HEAL";
+				return hud::TacticalCursor::heal;
+			}
+			out_label = "ALLY";
+			return hud::TacticalCursor::talk;
+		}
+		int cur_aim = sp ? sp->aimZone(pc_actor) : m_aim_zone;
+		if(cur_aim != 0)
+			return hud::TacticalCursor::aimed;
+		if(m_prefer_burst)
+			return hud::TacticalCursor::burst;
+		return hud::TacticalCursor::attack;
+	}
+
+	if(target_turret && !target_turret->isDead()) {
+		int cur_aim = sp ? sp->aimZone(pc_actor) : m_aim_zone;
+		if(cur_aim != 0)
+			return hud::TacticalCursor::aimed;
+		if(m_prefer_burst)
+			return hud::TacticalCursor::burst;
+		return hud::TacticalCursor::attack;
+	}
+
+	if(target_entity) {
+		if(target_entity->flags() & Flags::door) {
+			out_label = "DOOR";
+			return hud::TacticalCursor::lockpick;
+		}
+		if(target_entity->flags() & (Flags::container | Flags::item)) {
+			out_label = "LOOT";
+			return hud::TacticalCursor::loot;
+		}
+	}
+
+	if(sp && sp->vehicleState().active && !m_isect.empty()) {
+		float3 isect_pos = m_screen_ray.at(m_isect.distance());
+		if(distance(isect_pos.xz(), sp->vehicleState().pos.xz()) < 14.0f) {
+			out_label = "VEHICLE";
+			return hud::TacticalCursor::vehicle;
+		}
+	}
+
+	if(m_isect.isTile() && pc_actor) {
+		float3 wpos = m_screen_ray.at(m_isect.distance());
+		if(sp && sp->combatMode() != CombatMode::real_time) {
+			float ap_cost = sp->movementAPCost(distance(pc_actor->pos().xz(), wpos.xz()));
+			const SoldierRPG *rpg = sp->soldierRPGForEntity(m_actor_ref);
+			if(rpg && ap_cost > rpg->ap) {
+				out_label = stdFormat("%.0f AP", ap_cost);
+				return hud::TacticalCursor::move_far;
+			}
+		}
+		return hud::TacticalCursor::move_ok;
+	}
+
+	return hud::TacticalCursor::blocked;
+}
+
 void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	if(m_hub_modal != HubModal::none || m_dialogue_open)
 		return;
 	if(const auto *sp = singlePlayerMode(); sp && sp->isDebriefPending())
 		return;
-	if(m_cursor_mode == CursorMode::none && !m_show_cursor_hit_chance)
+	if(m_cursor_mode == CursorMode::none && !m_show_cursor_hit_chance && m_isect.empty())
 		return;
 
 	float2 center = float2(m_last_mouse_pos);
-
-	if(m_cursor_mode != CursorMode::none) {
-		FColor reticle_color = m_cursor_mode == CursorMode::attack ?
-								   FColor(1.0f, 0.25f, 0.2f, 0.9f) :
-								   FColor(0.2f, 0.9f, 1.0f, 0.9f);
-		canvas.setMaterial({});
-		float prev_width = canvas.segmentWidth();
-		canvas.setSegmentWidth(1.5f);
-		canvas.addSegment(center + float2(-10.0f, 0.0f), center + float2(-4.0f, 0.0f),
-						  reticle_color);
-		canvas.addSegment(center + float2(4.0f, 0.0f), center + float2(10.0f, 0.0f), reticle_color);
-		canvas.addSegment(center + float2(0.0f, -10.0f), center + float2(0.0f, -4.0f),
-						  reticle_color);
-		canvas.addSegment(center + float2(0.0f, 4.0f), center + float2(0.0f, 10.0f), reticle_color);
-		canvas.addEllipse(center, float2(7.0f, 7.0f), mulAlpha(reticle_color, 0.65f), 20);
-		canvas.setSegmentWidth(prev_width);
-	}
+	string cursor_label;
+	hud::TacticalCursor tcur = computeTacticalCursor(cursor_label);
+	if(m_cursor_mode != CursorMode::none || m_isect.isTile())
+		hud::drawTacticalCursor(canvas, center, tcur, cursor_label);
 
 	if(m_show_cursor_hit_chance) {
 		auto &font = res::getFont("liberation_16");
@@ -7555,18 +7920,24 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 640.0f, 440.0f);
+	FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
 	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
 	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
 
+	constexpr int rows_per_page = 6;
 	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-	auto recruits = recruitsForTier(bunker_tier);
+	const auto &recruits = BunkerRoster::allRecruits();
+	int total = (int)recruits.size();
+	int scroll = clamp(m_recruit_scroll, 0, max(0, total - rows_per_page));
+	int cur_page = (scroll / rows_per_page) + 1;
+	int total_pages = max(1, (total + rows_per_page - 1) / rows_per_page);
 
-	string title = stdFormat("Recruitmaster (%s) - Squad (%d/6) | Scrip: %d",
-							 bunkerNameForTier(bunker_tier), sp->pcCount(), state.scrip);
+	string title = stdFormat("%s (%s) - Squad (%d/6) | Scrip: %d | Roster: %d",
+							 locale::get("GUI_RECRUITMASTER", "Recruitmaster"),
+							 bunkerNameForTier(bunker_tier), sp->pcCount(), state.scrip, total);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
@@ -7575,25 +7946,32 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 					  float2(panel.ex() - 20.0f, panel.y() + 44.0f),
 					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
 
-	string leader_note = "Squad Leader: Rex (Permanent)";
+	string leader_note = stdFormat("Squad Leader: Rex (Permanent)  |  Page %d / %d", cur_page,
+								   total_pages);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 50.0f),
 			  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.95f), ColorId::black}, leader_note);
 
 	float row_y = panel.y() + 74.0f;
-	float row_h = 46.0f;
-	for(int i = 0; i < (int)recruits.size(); i++) {
-		const auto &rec = recruits[i];
-		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(),
-								  string(rec.name)) != state.squad_roster.end();
+	float row_h = 48.0f;
+	for(int i = 0; i < rows_per_page; i++) {
+		int idx = scroll + i;
+		if(idx >= total)
+			break;
+		const auto &rec = recruits[idx];
+		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
+						state.squad_roster.end();
+		bool locked = rec.min_bunker > bunker_tier && !state.unlock_all_missions;
 		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
 				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
 		bool hovered = pointInRect(mpos, row);
 
 		FColor row_bg = in_squad ? FColor(0.08f, 0.16f, 0.09f, 0.90f) :
+						locked	 ? FColor(0.05f, 0.05f, 0.06f, 0.82f) :
 						hovered	 ? FColor(0.11f, 0.14f, 0.12f, 0.92f) :
 								   FColor(0.06f, 0.08f, 0.07f, 0.85f);
 		FColor row_border = hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
 							in_squad ? FColor(0.35f, 0.90f, 0.45f, 0.85f) :
+							locked	 ? FColor(0.35f, 0.28f, 0.28f, 0.65f) :
 									   FColor(0.35f, 0.42f, 0.38f, 0.75f);
 
 		canvas.setMaterial({});
@@ -7602,29 +7980,69 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 
 		bool rehired = state.hired_recruits.count(rec.name) > 0;
 		int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
-		string cost_str = rehired ? "Free (Re-hire)" :
-						  final_cost == 0 ? "Free" :
+		string cost_str = rehired			  ? "Free (Re-hire)" :
+						  final_cost == 0	  ? "Free" :
 						  final_cost < rec.cost ?
-							  stdFormat("%d Scrip (CHA -%d)", final_cost, rec.cost - final_cost) :
-							  stdFormat("%d Scrip", final_cost);
-		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name, rec.species,
-									 rec.role, cost_str.c_str());
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 14.0f),
-				  {(IColor)FColor(0.94f, 0.96f, 0.92f, 1.0f), ColorId::black}, left_text);
+							  stdFormat("%d Sc (CHA -%d)", final_cost, rec.cost - final_cost) :
+							  stdFormat("%d Sc", final_cost);
+		string tag0 = rec.tag_skills[0].empty() ? string("General") : rec.tag_skills[0];
+		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name.c_str(),
+									 rec.race.c_str(), tag0.c_str(), cost_str.c_str());
+		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 6.0f),
+				  {(IColor)(locked ? FColor(0.60f, 0.62f, 0.60f, 0.90f) :
+									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
+				   ColorId::black},
+				  left_text);
 
-		string action_text = in_squad ? "[IN SQUAD: Dismiss]" : "[RECRUIT]";
+		string sub_text =
+			stdFormat("S:%d P:%d E:%d C:%d I:%d A:%d L:%d | %s", rec.special[0], rec.special[1],
+					  rec.special[2], rec.special[3], rec.special[4], rec.special[5],
+					  rec.special[6], bunkerNameForTier(rec.min_bunker));
+		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 26.0f),
+				  {(IColor)FColor(0.68f, 0.80f, 0.70f, 0.90f), ColorId::black}, sub_text);
+
+		string action_text = in_squad ? "[IN SQUAD: Dismiss]" :
+							 locked	  ? stdFormat("[%s]", bunkerNameForTier(rec.min_bunker)) :
+										"[RECRUIT]";
 		float2 action_sz = float2(font.evalExtents(action_text).size());
 		FColor action_col = in_squad ? FColor(1.0f, 0.55f, 0.40f, 1.0f) :
+							locked	 ? FColor(0.75f, 0.52f, 0.42f, 0.88f) :
 									   FColor(0.45f, 1.0f, 0.55f, 1.0f);
 		font.draw(canvas, float2(row.ex() - action_sz.x - 12.0f, row.y() + 14.0f),
 				  {(IColor)action_col, ColorId::black}, action_text);
 	}
 
+	float nav_y = panel.ey() - 72.0f;
+	auto drawRecruitNav = [&](const FRect &r, const char *lbl, bool enabled) {
+		bool hov = enabled && pointInRect(mpos, r);
+		canvas.setMaterial({});
+		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
+									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
+		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
+						  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
+									FColor(0.24f, 0.30f, 0.26f, 0.55f));
+		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 5.0f),
+				  {(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
+									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
+				   ColorId::black},
+				  lbl);
+	};
+	FRect btn_prev(float2(panel.x() + 20.0f, nav_y), float2(panel.x() + 110.0f, nav_y + 26.0f));
+	FRect btn_next(float2(panel.ex() - 110.0f, nav_y), float2(panel.ex() - 20.0f, nav_y + 26.0f));
+	drawRecruitNav(btn_prev, "< Prev", scroll > 0);
+	drawRecruitNav(btn_next, "Next >", scroll + rows_per_page < total);
+
+	string pg_info = stdFormat("Showing %d-%d of %d Recruits", total == 0 ? 0 : scroll + 1,
+							   min(total, scroll + rows_per_page), total);
+	float2 pg_sz = float2(font.evalExtents(pg_info).size());
+	font.draw(canvas, float2(panel.center().x - pg_sz.x * 0.5f, nav_y + 5.0f),
+			  {(IColor)FColor(0.75f, 0.88f, 0.76f, 0.94f), ColorId::black}, pg_info);
+
 	if(!m_modal_status.empty()) {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-6 or Click] Toggle | [ESC] Close";
+	string footer = "[1-6/Click] Hire | [PgUp/PgDn] Page | [ESC] Close";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
@@ -7636,7 +8054,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 840.0f, 540.0f);
+	FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.56f));
@@ -7646,20 +8064,29 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.quartermaster_tier, 1, 5);
 	auto stock = quartermasterStockForTier(bunker_tier);
 	int barter_skill = sp ? sp->activeBarterSkill() : 0;
-	string title = stdFormat("%s (Tier %d) — BARTER  |  Scrip: %d  |  Barter: %d%%",
-							 quartermasterNameForTier(bunker_tier), bunker_tier, state.scrip,
-							 barter_skill);
+	string title = stdFormat("%s (Tier %d) — %s  |  Scrip: %d  |  Barter: %d%%",
+							 quartermasterNameForTier(bunker_tier), bunker_tier,
+							 locale::get("GUI_BARTER", "BARTER"), state.scrip, barter_skill);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
-	constexpr int rows_per_page = 9;
+	constexpr int rows_per_page = 5;
 	float pane_w = (panel.width() - 56.0f) * 0.5f;
 	float left_x = panel.x() + 20.0f;
 	float right_x = left_x + pane_w + 16.0f;
-	float pane_top = panel.y() + 48.0f;
-	float pane_bot = panel.ey() - 44.0f;
-	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, pane_bot));
-	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, pane_bot));
+	float pane_top = panel.y() + 46.0f;
+	float list_y = panel.y() + 80.0f;
+	float row_h = 30.0f;
+	float nav_y = list_y + rows_per_page * (row_h + 4.0f) + 4.0f;
+	float top_pane_bot = nav_y + 28.0f;
+	float offer_top = nav_y + 34.0f;
+	float offer_bot = panel.ey() - 80.0f;
+	float action_y = panel.ey() - 72.0f;
+
+	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, top_pane_bot));
+	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, top_pane_bot));
+	FRect offer_left_pane(float2(left_x, offer_top), float2(left_x + pane_w, offer_bot));
+	FRect offer_right_pane(float2(right_x, offer_top), float2(right_x + pane_w, offer_bot));
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
@@ -7668,6 +8095,10 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
 	canvas.addRect(right_pane, m_merchant_sell_mode ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
 													  FColor(0.32f, 0.52f, 0.36f, 0.82f));
+	canvas.addFilledRect(offer_left_pane, FColor(0.03f, 0.05f, 0.04f, 0.90f));
+	canvas.addRect(offer_left_pane, FColor(0.45f, 0.65f, 0.42f, 0.85f));
+	canvas.addFilledRect(offer_right_pane, FColor(0.03f, 0.05f, 0.04f, 0.90f));
+	canvas.addRect(offer_right_pane, FColor(0.45f, 0.65f, 0.42f, 0.85f));
 
 	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
 	int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
@@ -7675,24 +8106,21 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	int sell_scroll = clamp(m_merchant_sell_scroll, 0, max(0, inv_size - rows_per_page));
 
 	string left_hdr = stdFormat("QUARTERMASTER STOCK (%d)%s", (int)stock.size(),
-								!m_merchant_sell_mode ? " [1-9 BUY]" : "");
+								!m_merchant_sell_mode ? " [1-5 BUY / R-CLK OFFER]" : "");
 	string right_hdr = stdFormat("SQUAD INVENTORY (%d)%s", inv_size,
-								 m_merchant_sell_mode ? " [1-9 SELL]" : "");
-	font.draw(canvas, float2(left_x + 10.0f, pane_top + 8.0f),
+								 m_merchant_sell_mode ? " [1-5 SELL / R-CLK OFFER]" : "");
+	font.draw(canvas, float2(left_x + 10.0f, pane_top + 7.0f),
 			  {(IColor)(!m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
 												FColor(0.75f, 0.90f, 0.78f, 0.95f)),
 			   ColorId::black},
 			  left_hdr);
-	font.draw(canvas, float2(right_x + 10.0f, pane_top + 8.0f),
+	font.draw(canvas, float2(right_x + 10.0f, pane_top + 7.0f),
 			  {(IColor)(m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
 											   FColor(0.75f, 0.90f, 0.78f, 0.95f)),
 			   ColorId::black},
 			  right_hdr);
 
-	float list_y = panel.y() + 86.0f;
-	float row_h = 34.0f;
-
-	// Left Pane: Quartermaster Stock with real sp->itemBuyPrice()
+	// Pane 1 (Top-Left): Quartermaster Stock
 	for(int i = 0; i < rows_per_page; i++) {
 		int idx = buy_scroll + i;
 		if(idx >= (int)stock.size())
@@ -7722,16 +8150,16 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 		string left = stdFormat("[%d] %s", i + 1, item_def.display_name);
 		string right = stdFormat("%d Sc", buy_price);
 		float2 right_sz = float2(font.evalExtents(right).size());
-		font.draw(canvas, float2(row.x() + 8.0f, row.y() + 8.0f),
+		font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
 				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-		font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 8.0f),
+		font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
 				  {(IColor)(can_afford ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
 										 FColor(0.95f, 0.40f, 0.35f, 1.0f)),
 				   ColorId::black},
 				  right);
 	}
 
-	// Right Pane: Active PC Inventory with real sp->itemSellPrice()
+	// Pane 2 (Top-Right): Active PC Inventory
 	if(!actor || actor->isDead() || inv_size == 0) {
 		font.draw(canvas, float2(right_x + 12.0f, list_y + 10.0f),
 				  {(IColor)FColor(0.68f, 0.75f, 0.68f, 0.90f), ColorId::black},
@@ -7767,39 +8195,41 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 				sell_price *= max(1, entry.count / 10);
 			string right = stdFormat("+%d Sc", sell_price);
 			float2 right_sz = float2(font.evalExtents(right).size());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 8.0f),
+			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
 					  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-			font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 8.0f),
+			font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
 					  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, right);
 		}
 	}
 
-	// Pagination controls on both panes
-	float nav_y = panel.ey() - 78.0f;
-	auto drawNavBtn = [&](const FRect &r, const char *lbl, bool enabled) {
+	// Pagination controls on both top panes
+	auto drawBtn = [&](const FRect &r, const char *lbl, bool enabled, FColor accent) {
 		bool hov = enabled && pointInRect(mpos, r);
 		canvas.setMaterial({});
 		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
 									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
 		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-						  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
+						  enabled ? accent :
 									FColor(0.24f, 0.30f, 0.26f, 0.55f));
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 5.0f),
-				  {(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
+		float2 tsz = float2(font.evalExtents(lbl).size());
+		font.draw(canvas, float2(r.center().x - tsz.x * 0.5f, r.y() + 4.0f),
+				  {(IColor)(enabled ? FColor(0.90f, 0.96f, 0.88f, 1.0f) :
 									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
 				   ColorId::black},
 				  lbl);
 	};
-	FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 26.0f));
+	FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 24.0f));
 	FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
-				 float2(left_x + pane_w - 8.0f, nav_y + 26.0f));
-	FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 26.0f));
+				 float2(left_x + pane_w - 8.0f, nav_y + 24.0f));
+	FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 24.0f));
 	FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
-				 float2(right_x + pane_w - 8.0f, nav_y + 26.0f));
-	drawNavBtn(l_prev, "< Prev", buy_scroll > 0);
-	drawNavBtn(l_next, "Next >", buy_scroll + rows_per_page < (int)stock.size());
-	drawNavBtn(r_prev, "< Prev", sell_scroll > 0);
-	drawNavBtn(r_next, "Next >", sell_scroll + rows_per_page < inv_size);
+				 float2(right_x + pane_w - 8.0f, nav_y + 24.0f));
+	drawBtn(l_prev, "< Prev", buy_scroll > 0, FColor(0.40f, 0.65f, 0.42f, 0.88f));
+	drawBtn(l_next, "Next >", buy_scroll + rows_per_page < (int)stock.size(),
+			FColor(0.40f, 0.65f, 0.42f, 0.88f));
+	drawBtn(r_prev, "< Prev", sell_scroll > 0, FColor(0.40f, 0.65f, 0.42f, 0.88f));
+	drawBtn(r_next, "Next >", sell_scroll + rows_per_page < inv_size,
+			FColor(0.40f, 0.65f, 0.42f, 0.88f));
 
 	string l_pg = stdFormat("%d-%d / %d", stock.empty() ? 0 : buy_scroll + 1,
 							min((int)stock.size(), buy_scroll + rows_per_page), (int)stock.size());
@@ -7807,16 +8237,74 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 							min(inv_size, sell_scroll + rows_per_page), inv_size);
 	float2 l_pg_sz = float2(font.evalExtents(l_pg).size());
 	float2 r_pg_sz = float2(font.evalExtents(r_pg).size());
-	font.draw(canvas, float2(left_pane.center().x - l_pg_sz.x * 0.5f, nav_y + 5.0f),
+	font.draw(canvas, float2(left_pane.center().x - l_pg_sz.x * 0.5f, nav_y + 4.0f),
 			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, l_pg);
-	font.draw(canvas, float2(right_pane.center().x - r_pg_sz.x * 0.5f, nav_y + 5.0f),
+	font.draw(canvas, float2(right_pane.center().x - r_pg_sz.x * 0.5f, nav_y + 4.0f),
 			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, r_pg);
+
+	// Pane 3 (Bottom-Left): Trader Offer Table
+	string to_hdr = stdFormat("TRADER OFFER (%d) — %d Sc", (int)m_barter.trader_offer.size(),
+							  m_barter.traderOfferValue());
+	font.draw(canvas, float2(left_x + 10.0f, offer_top + 6.0f),
+			  {(IColor)FColor(0.95f, 0.78f, 0.35f, 1.0f), ColorId::black}, to_hdr);
+	float offer_list_y = offer_top + 28.0f;
+	for(int i = 0; i < min(4, (int)m_barter.trader_offer.size()); i++) {
+		const auto &oe = m_barter.trader_offer[i];
+		FRect orow(float2(left_x + 6.0f, offer_list_y + i * 24.0f),
+				   float2(left_x + pane_w - 6.0f, offer_list_y + i * 24.0f + 22.0f));
+		bool hov = pointInRect(mpos, orow);
+		canvas.setMaterial({});
+		canvas.addFilledRect(orow, hov ? FColor(0.18f, 0.12f, 0.08f, 0.92f) :
+										 FColor(0.05f, 0.08f, 0.06f, 0.86f));
+		string txt = stdFormat("- %s (%d Sc)", oe.label.c_str(), oe.totalValue());
+		font.draw(canvas, float2(orow.x() + 6.0f, orow.y() + 3.0f),
+				  {(IColor)FColor(0.90f, 0.94f, 0.88f, 1.0f), ColorId::black}, txt);
+	}
+
+	// Pane 4 (Bottom-Right): Player Offer Table
+	string po_hdr = stdFormat("PLAYER OFFER (%d) — +%d Sc", (int)m_barter.player_offer.size(),
+							  m_barter.playerOfferValue());
+	font.draw(canvas, float2(right_x + 10.0f, offer_top + 6.0f),
+			  {(IColor)FColor(0.48f, 1.0f, 0.56f, 1.0f), ColorId::black}, po_hdr);
+	for(int i = 0; i < min(4, (int)m_barter.player_offer.size()); i++) {
+		const auto &oe = m_barter.player_offer[i];
+		FRect orow(float2(right_x + 6.0f, offer_list_y + i * 24.0f),
+				   float2(right_x + pane_w - 6.0f, offer_list_y + i * 24.0f + 22.0f));
+		bool hov = pointInRect(mpos, orow);
+		canvas.setMaterial({});
+		canvas.addFilledRect(orow, hov ? FColor(0.18f, 0.12f, 0.08f, 0.92f) :
+										 FColor(0.05f, 0.08f, 0.06f, 0.86f));
+		string txt = stdFormat("+ %s (+%d Sc)", oe.label.c_str(), oe.totalValue());
+		font.draw(canvas, float2(orow.x() + 6.0f, orow.y() + 3.0f),
+				  {(IColor)FColor(0.90f, 0.94f, 0.88f, 1.0f), ColorId::black}, txt);
+	}
+
+	// Balanced Trade Summary & Action Buttons
+	int net = m_barter.netBalance();
+	bool can_confirm = m_barter.canConfirm(state.scrip);
+	string bal_str = net >= 0 ? stdFormat("Net Balance: +%d Scrip (You Receive)", net) :
+								stdFormat("Net Balance: %d Scrip (You Pay)", net);
+	FColor bal_col = net >= 0			 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
+					 state.scrip >= -net ? FColor(1.0f, 0.86f, 0.35f, 1.0f) :
+										   FColor(1.0f, 0.35f, 0.30f, 1.0f);
+	font.draw(canvas, float2(panel.x() + 20.0f, action_y + 5.0f),
+			  {(IColor)bal_col, ColorId::black}, bal_str);
+
+	FRect btn_offer(float2(panel.ex() - 360.0f, action_y),
+					float2(panel.ex() - 256.0f, action_y + 28.0f));
+	FRect btn_confirm(float2(panel.ex() - 248.0f, action_y),
+					  float2(panel.ex() - 108.0f, action_y + 28.0f));
+	FRect btn_clear(float2(panel.ex() - 100.0f, action_y),
+					float2(panel.ex() - 20.0f, action_y + 28.0f));
+	drawBtn(btn_offer, "[SPACE] Offer", true, FColor(0.55f, 0.78f, 0.45f, 0.92f));
+	drawBtn(btn_confirm, "[ENTER] Trade", can_confirm, FColor(0.45f, 1.0f, 0.55f, 0.96f));
+	drawBtn(btn_clear, "[C] Clear", m_barter.hasOffers(), FColor(0.90f, 0.55f, 0.35f, 0.92f));
 
 	if(!m_modal_status.empty()) {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 32.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[Click/1-9] Trade | [TAB] Pane | [PgUp/PgDn] Scroll | [ESC] Close";
+	string footer = "[1-5/L-Clk] Instant | [R-Clk/SPACE] Offer | [ENTER] Confirm | [C] Clear | [ESC]";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 32.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);

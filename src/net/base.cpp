@@ -6,7 +6,7 @@
 namespace net {
 
 static const EnumMap<RefuseReason, const char *> s_descs = {
-	{"wrong password", "nick name already used", "server full"}};
+	{"wrong password", "nick name already used", "server full", "banned"}};
 
 const char *describe(RefuseReason reason) { return s_descs[reason]; }
 

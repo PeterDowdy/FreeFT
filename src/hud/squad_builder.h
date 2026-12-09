@@ -1,0 +1,80 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+#include "game/chr_format.h"
+#include "hud/layer.h"
+#include "hud/mp_lobby.h"
+
+namespace hud {
+
+class SquadBuilderDialog : public HudLayer {
+  public:
+	static constexpr int kMaxSquadSize = 6;
+
+	SquadBuilderDialog(const FRect &rect, int2 window_size, MpLobbyState *lobby_state = nullptr,
+					   int local_client_id = 0);
+	~SquadBuilderDialog();
+
+	float backAlpha() const override;
+
+	const vector<game::CustomSoldierDef> &squad() const { return m_squad; }
+	int totalSquadCost() const;
+	int pointBudget() const { return m_point_budget; }
+	void setPointBudget(int budget);
+
+	bool isLocalReady() const;
+	int localTeam() const;
+
+  protected:
+	void onUpdate(double time_diff) override;
+	bool onInput(const InputEvent &) override;
+	bool onEvent(const HudEvent &) override;
+	void onDraw(Canvas2D &) const override;
+
+  private:
+	void syncFromActiveSoldier();
+	void syncToLobby();
+	void refreshButtonLabels();
+	void setStatus(const string &msg, Color color);
+	string activeChrPath() const;
+
+	int2 m_window_size;
+	MpLobbyState m_owned_lobby;
+	MpLobbyState *m_lobby = nullptr;
+	int m_local_client_id = 0;
+	int m_point_budget = 5000;
+
+	vector<game::CustomSoldierDef> m_squad;
+	int m_active_slot = 0;
+
+	PHudEditBox m_name_box;
+	PHudButton m_btn_close;
+	PHudButton m_btn_prev_slot;
+	PHudButton m_btn_next_slot;
+	PHudButton m_btn_add_soldier;
+	PHudButton m_btn_remove_soldier;
+	PHudButton m_btn_race;
+	PHudButton m_btn_weapon;
+	PHudButton m_btn_armour;
+	PHudButton m_btn_ammo;
+	PHudButton m_btn_ammo_dec;
+	PHudButton m_btn_ammo_inc;
+	PHudButton m_btn_perk;
+	PHudButton m_btn_save_chr;
+	PHudButton m_btn_load_chr;
+	PHudButton m_btn_team;
+	PHudButton m_btn_ready;
+
+	PHudButton m_special_dec[game::CustomSoldierDef::kNumSpecial];
+	PHudButton m_special_inc[game::CustomSoldierDef::kNumSpecial];
+
+	string m_status_message;
+	Color m_status_color = ColorId::white;
+	double m_status_time = -10.0;
+};
+
+using PSquadBuilderDialog = shared_ptr<SquadBuilderDialog>;
+
+}

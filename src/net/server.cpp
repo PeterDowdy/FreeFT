@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <list>
 #include <memory.h>
 
@@ -20,6 +22,7 @@ typedef int socklen_t;
 #include <unistd.h>
 #endif
 
+#include "game/actor.h"
 #include "game/death_match.h"
 #include "game/game_mode.h"
 #include "game/world.h"
@@ -33,6 +36,24 @@ namespace net {
 static bool isValidGameModeName(const string &mode) {
 	return mode == "deathmatch" || mode == "team_deathmatch" || mode == "skirmish" ||
 		   mode == "ctf" || mode == "assault" || mode == "scavenger";
+}
+
+static u64 hashEntityBytes(CSpan<char> data) {
+	u64 h = 14695981039346656037ull;
+	for(char c : data) {
+		h ^= (u8)c;
+		h *= 1099511628211ull;
+	}
+	return h;
+}
+
+static string trimBanLine(string s) {
+	while(!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t'))
+		s.pop_back();
+	size_t start = 0;
+	while(start < s.size() && (s[start] == ' ' || s[start] == '\t'))
+		start++;
+	return s.substr(start);
 }
 
 static string ipToString(u32 ip) {
@@ -63,7 +84,7 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 		m_game_mode_name = isValidGameModeName(mode) ? mode : "deathmatch";
 	}
 	if(auto attrib = node.tryAttrib("squad_size"))
-		m_squad_size = clamp(fromString<int>(attrib), 1, 4);
+		m_squad_size = clamp(fromString<int>(attrib), 1, 6);
 	if(auto attrib = node.tryAttrib("time_limit"))
 		m_time_limit = clamp(fromString<float>(attrib), 60.0f, 7200.0f);
 	if(auto attrib = node.tryAttrib("score_limit"))
@@ -108,10 +129,11 @@ Server::Server(const ServerConfig &config)
 	: LocalHost(Address(config.m_port)), m_config(config), m_game_mode(nullptr) {
 	if(!isValidGameModeName(m_config.m_game_mode_name))
 		m_config.m_game_mode_name = "deathmatch";
-	m_config.m_squad_size = clamp(m_config.m_squad_size, 1, 4);
+	m_config.m_squad_size = clamp(m_config.m_squad_size, 1, 6);
 	m_config.m_max_players = clamp(m_config.m_max_players, 1, (int)max_remote_hosts);
 	m_config.m_point_budget = clamp(m_config.m_point_budget, 500, 100000);
 	m_lobby_timeout = m_current_time = getTime();
+	loadBans();
 	initLanDiscovery();
 	printf("Creating server: %s (map: %s, mode: %s, squad: %d, turn_based: %s, budget: %d)\n",
 		   m_config.m_server_name.c_str(), m_config.m_map_name.c_str(),
@@ -190,12 +212,54 @@ bool Server::banClient(int client_id, const string &reason) {
 	if(client.host_id >= 0 && client.host_id < numRemoteHosts()) {
 		if(RemoteHost *host = getRemoteHost(client.host_id)) {
 			string ip_str = ipToString(host->address().ip);
-			if(std::find(m_banned_ips.begin(), m_banned_ips.end(), ip_str) == m_banned_ips.end())
+			if(std::find(m_banned_ips.begin(), m_banned_ips.end(), ip_str) == m_banned_ips.end()) {
 				m_banned_ips.push_back(ip_str);
+				saveBans();
+			}
 			printf("Banned IP %s (client %d)\n", ip_str.c_str(), client_id);
 		}
 	}
 	return kickClient(client_id, reason.empty() ? "Banned by admin" : reason);
+}
+
+bool Server::unbanIp(const string &ip) {
+	string target = trimBanLine(ip);
+	if(target.empty())
+		return false;
+	auto it = std::find(m_banned_ips.begin(), m_banned_ips.end(), target);
+	if(it == m_banned_ips.end())
+		return false;
+	m_banned_ips.erase(it);
+	saveBans();
+	printf("Unbanned IP %s\n", target.c_str());
+	return true;
+}
+
+void Server::loadBans() {
+	m_banned_ips.clear();
+	std::ifstream in("data/bans.txt");
+	if(!in.is_open())
+		return;
+	string line;
+	while(std::getline(in, line)) {
+		string trimmed = trimBanLine(line);
+		if(trimmed.empty() || trimmed[0] == '#')
+			continue;
+		if(std::find(m_banned_ips.begin(), m_banned_ips.end(), trimmed) == m_banned_ips.end())
+			m_banned_ips.push_back(std::move(trimmed));
+	}
+}
+
+void Server::saveBans() const {
+	std::error_code ec;
+	std::filesystem::create_directories("data", ec);
+	std::ofstream out("data/bans.txt", std::ios::trunc);
+	if(!out.is_open())
+		return;
+	for(const string &ip : m_banned_ips) {
+		if(!ip.empty())
+			out << ip << "\n";
+	}
 }
 
 int Server::clientPingMs(int client_id) const {
@@ -322,7 +386,7 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 			RefuseReason refuse_reason;
 
 			if(isIpBanned(host.address().ip)) {
-				refuse_reason = RefuseReason::server_full;
+				refuse_reason = RefuseReason::banned;
 				disconnect = true;
 			} else if(!m_config.m_password.empty() && password != m_config.m_password) {
 				refuse_reason = RefuseReason::wrong_password;
@@ -350,6 +414,8 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 
 			client.is_loading_level = true;
 			client.update_map.resize(m_world->entityCount() * 2);
+			client.entity_hashes.assign(m_world->entityCount() * 2, 0);
+			client.entity_hash_valid.assign(m_world->entityCount() * 2, 0);
 			for(int n = 0; n < m_world->entityCount(); n++)
 				if(m_world->refEntity(n))
 					client.update_map[n] = true;
@@ -396,6 +462,30 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 	}
 }
 
+bool Server::isEntityRelevant(int client_id, const Entity &entity) const {
+	// Always replicate critical gameplay entities (actors, triggers, doors, turrets, projectiles, impacts).
+	EntityId type = entity.typeId();
+	if(type != EntityId::item && type != EntityId::container)
+		return true;
+	if(!m_game_mode)
+		return true;
+	const GameClient *gc = m_game_mode->client(client_id);
+	if(!gc || gc->pcs.empty())
+		return true;
+
+	constexpr float kRelevancyRadiusSq = 180.0f * 180.0f;
+	bool any_pc_alive = false;
+	for(const auto &pc : gc->pcs) {
+		const Actor *actor = m_world->refEntity<Actor>(pc.entityRef());
+		if(!actor)
+			continue;
+		any_pc_alive = true;
+		if(distanceSq(actor->pos().xz(), entity.pos().xz()) <= kRelevancyRadiusSq)
+			return true;
+	}
+	return !any_pc_alive;
+}
+
 void Server::handleHostSending(RemoteHost &host, int client_id) {
 	if(!m_world)
 		return;
@@ -410,11 +500,20 @@ void Server::handleHostSending(RemoteHost &host, int client_id) {
 			host.enqueChunk(ping_data.data(), ChunkType::ping, 0);
 			client.last_ping_sent = m_current_time;
 		}
+		int needed = max(m_world->entityCount(), client.update_map.size());
+		if((int)client.entity_hashes.size() < needed) {
+			client.entity_hashes.resize(needed, 0);
+			client.entity_hash_valid.resize(needed, 0);
+		}
 		for(int n = 0; n < (int)m_replication_list.size(); n++)
 			client.update_map[m_replication_list[n]] = true;
 		vector<int> &lost = host.lostUChunks();
-		for(int n = 0; n < (int)lost.size(); n++)
-			client.update_map[lost[n]] = true;
+		for(int n = 0; n < (int)lost.size(); n++) {
+			int id = lost[n];
+			client.update_map[id] = true;
+			if(id >= 0 && id < (int)client.entity_hash_valid.size())
+				client.entity_hash_valid[id] = 0;
+		}
 		lost.clear();
 
 		//TODO: apply priorities to entities
@@ -433,16 +532,36 @@ void Server::handleHostSending(RemoteHost &host, int client_id) {
 			if(map[idx]) {
 				const Entity *entity = m_world->refEntity(idx);
 
+				if(entity && !isEntityRelevant(client_id, *entity)) {
+					map[idx] = false;
+					idx++;
+					continue;
+				}
+
 				auto temp = memorySaver();
+				u64 entity_hash = 0;
 				if(entity) {
 					temp << entity->typeId();
 					entity->save(temp);
+					entity_hash = hashEntityBytes(temp.data());
+					if(client.entity_hash_valid[idx] && client.entity_hashes[idx] == entity_hash) {
+						map[idx] = false;
+						m_delta_skipped_updates++;
+						idx++;
+						continue;
+					}
 				}
 				if(host.enqueUChunk(temp.data(),
 									entity ? ChunkType::entity_full : ChunkType::entity_delete, idx,
-									1))
+									1)) {
 					map[idx] = false;
-				else
+					if(entity) {
+						client.entity_hashes[idx] = entity_hash;
+						client.entity_hash_valid[idx] = 1;
+					} else {
+						client.entity_hash_valid[idx] = 0;
+					}
+				} else
 					break;
 			}
 
@@ -582,6 +701,7 @@ void Server::setWorld(PWorld world) {
 		dm->setAdminCallback([this](int client_id, bool ban, const string &reason) {
 			return ban ? banClient(client_id, reason) : kickClient(client_id, reason);
 		});
+		dm->setUnbanCallback([this](const string &ip) { return unbanIp(ip); });
 	}
 
 	m_config.m_map_name = m_world ? m_world->mapName() : "";

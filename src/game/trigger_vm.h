@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/base.h"
+#include "game/entity.h"
 #include <map>
 #include <set>
 
@@ -47,6 +48,18 @@ struct TriggerTimer {
 	bool descending = true;
 };
 
+struct MapWaypoint {
+	string tag;
+	float3 pos = float3(0.0f, 0.0f, 0.0f);
+};
+
+struct MultiWaypointPatrol {
+	EntityRef actor_ref;
+	vector<float3> nodes;
+	int current_idx = 0;
+	double wait_timer = 0.0;
+};
+
 class TriggerVM {
   public:
 	TriggerVM() = default;
@@ -64,6 +77,7 @@ class TriggerVM {
 	int triggerCount() const { return (int)m_triggers.size(); }
 	int firedCount() const { return m_fired_count; }
 	bool isMinimapJammed() const { return m_minimap_jammed; }
+	const vector<MapWaypoint> &waypoints() const { return m_waypoints; }
 
 	string speechForActor(const string &tag) const;
 	string consumePendingMovie();
@@ -81,6 +95,8 @@ class TriggerVM {
 	std::set<string> m_speeches_fired;
 	std::set<string> m_completed_objectives;
 	vector<string> m_debrief_lines;
+	vector<MapWaypoint> m_waypoints;
+	vector<MultiWaypointPatrol> m_multi_patrols;
 	string m_pending_movie;
 	int m_fired_count = 0;
 	bool m_minimap_jammed = false;
