@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "base.h"
+#include "game/crit_table.h"
 #include "game/entity.h"
 #include "game/entity_map.h"
 #include "game/impact.h"
@@ -320,6 +321,110 @@ void testNaviMapPathfinding() {
 	printf("  PASS\n");
 }
 
+void testCritAndFumbleTables() {
+	printf("[TEST] Fallout 1.27 6x6 Crit Table & Fumble Table (Better Criticals, Heavy Handed, "
+		   "Jinxed)...\n");
+
+	// Representative rolls for each of the 6 severity tiers (0..5)
+	static constexpr int kTierRolls[kCritTierCount] = {5, 25, 45, 65, 85, 98};
+
+	// Verify all 36 cells (6 zones x 6 tiers) via both critTableEntry and rollCritTable
+	for(int zone = 0; zone < kCritZoneCount; zone++) {
+		float prev_dmg = 0.0f;
+		float prev_bypass = -1.0f;
+		for(int tier = 0; tier < kCritTierCount; tier++) {
+			const CritResult &cell = critTableEntry(zone, tier);
+			CritResult rolled = rollCritTable(zone, kTierRolls[tier], 0, false);
+
+			CHECK_NEAR(rolled.dmg_mult, cell.dmg_mult, 1e-5f);
+			CHECK_NEAR(rolled.armor_bypass, cell.armor_bypass, 1e-5f);
+			CHECK(rolled.knockdown == cell.knockdown);
+			CHECK(rolled.knockout == cell.knockout);
+			CHECK(rolled.blind == cell.blind);
+			CHECK(rolled.cripple_arm == cell.cripple_arm);
+			CHECK(rolled.cripple_leg == cell.cripple_leg);
+			CHECK(rolled.instant_kill == cell.instant_kill);
+			CHECK(cell.desc != nullptr && cell.desc[0] != '\0');
+
+			// Monotonic escalation within each zone
+			CHECK(cell.dmg_mult >= 1.5f);
+			CHECK(cell.dmg_mult >= prev_dmg);
+			CHECK(cell.armor_bypass >= 0.0f && cell.armor_bypass <= 1.0f);
+			CHECK(cell.armor_bypass >= prev_bypass);
+			prev_dmg = cell.dmg_mult;
+			prev_bypass = cell.armor_bypass;
+		}
+	}
+
+	// Zone-specific hallmark effects
+	CHECK(critTableEntry(0, 5).instant_kill); // Torso T5
+	CHECK(critTableEntry(1, 2).knockout);     // Head T2
+	CHECK(critTableEntry(1, 5).instant_kill); // Head T5
+	for(int tier = 0; tier < kCritTierCount; tier++)
+		CHECK(critTableEntry(2, tier).blind); // Eyes T0..T5 always blind
+	CHECK(critTableEntry(2, 5).instant_kill); // Eyes T5
+	for(int tier = 1; tier < kCritTierCount; tier++)
+		CHECK(critTableEntry(3, tier).cripple_arm); // Arms T1..T5 cripple arm
+	for(int tier = 1; tier < kCritTierCount; tier++) {
+		CHECK(critTableEntry(4, tier).cripple_leg); // Legs T1..T5 cripple leg
+		CHECK(critTableEntry(4, tier).knockdown);   // Legs T1..T5 knockdown
+	}
+	CHECK(critTableEntry(5, 1).knockdown);    // Groin T1 knockdown
+	CHECK(critTableEntry(5, 3).knockout);     // Groin T3 knockout
+	CHECK(critTableEntry(5, 5).instant_kill); // Groin T5 instant kill
+
+	// Better Criticals (+20/rank) shifts severity upward
+	CHECK(critRollToTier(50, 0, false) == 2);
+	CHECK(critRollToTier(50, 1, false) == 3);
+	CHECK(critRollToTier(50, 2, false) == 4);
+	CHECK(critRollToTier(75, 0, false) == 3);
+	CHECK(critRollToTier(75, 1, false) == 5);
+	CritResult bc_head = rollCritTable(1, 75, 1, false);
+	CHECK(bc_head.instant_kill);
+
+	// Heavy Handed (-30) shifts severity downward and caps maximum severity without Better Criticals
+	CHECK(critRollToTier(50, 0, true) == 1);
+	CHECK(critRollToTier(20, 0, true) == 0);
+	CHECK(critRollToTier(100, 0, true) == 3);
+	CritResult hh_head = rollCritTable(1, 100, 0, true);
+	CHECK(!hh_head.instant_kill);
+	// Better Criticals rank 2 (+40) overcomes Heavy Handed (-30)
+	CHECK(critRollToTier(90, 2, true) == 5);
+
+	// Out-of-range clamping safety
+	CHECK(critTableEntry(-5, -2).desc[0] != '\0');
+	CHECK(critTableEntry(99, 99).desc[0] != '\0');
+
+	// Critical Miss (Fumble) Table: verify all 6 outcomes
+	FumbleResult f0 = rollFumbleTable(5, false);
+	CHECK(f0.lose_turn && !f0.lose_ammo && !f0.drop_weapon && !f0.weapon_jam && !f0.self_hit);
+	CHECK(f0.desc != nullptr && f0.desc[0] != '\0');
+
+	FumbleResult f1 = rollFumbleTable(25, false);
+	CHECK(f1.lose_turn && f1.lose_ammo && !f1.drop_weapon && !f1.weapon_jam && !f1.self_hit);
+
+	FumbleResult f2 = rollFumbleTable(45, false);
+	CHECK(f2.lose_turn && f2.drop_weapon && !f2.lose_ammo && !f2.weapon_jam && !f2.self_hit);
+
+	FumbleResult f3 = rollFumbleTable(65, false);
+	CHECK(f3.lose_turn && f3.lose_ammo && f3.weapon_jam && !f3.drop_weapon && !f3.self_hit);
+
+	FumbleResult f4 = rollFumbleTable(85, false);
+	CHECK(f4.lose_turn && f4.drop_weapon && f4.lose_ammo && f4.weapon_jam && !f4.self_hit);
+
+	FumbleResult f5 = rollFumbleTable(98, false);
+	CHECK(f5.lose_turn && f5.lose_ammo && f5.self_hit);
+
+	// Jinxed (+25) escalates fumble severity
+	FumbleResult jinx_mid = rollFumbleTable(45, true); // 45 + 25 = 70 -> weapon_jam + lose_ammo
+	CHECK(jinx_mid.weapon_jam && jinx_mid.lose_ammo);
+	FumbleResult jinx_high = rollFumbleTable(75, true); // 75 + 25 = 100 -> self_hit
+	CHECK(jinx_high.self_hit && jinx_high.lose_ammo);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 int main() {
@@ -328,6 +433,7 @@ int main() {
 	testEntityMapDegenerateBBox();
 	testProjectileAndImpactMath();
 	testNaviMapPathfinding();
+	testCritAndFumbleTables();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

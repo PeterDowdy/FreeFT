@@ -5,12 +5,28 @@
 
 #include "gfx/drawing.h"
 #include <algorithm>
+#include <cmath>
 #include <fwk/gfx/canvas_2d.h>
 
 SceneRenderer::SceneRenderer(IRect viewport, int2 view_pos)
 	: m_viewport(viewport), m_view_pos(view_pos) {
 	m_target_rect = IRect(m_view_pos, m_view_pos + m_viewport.size());
 	m_elements.reserve(1024);
+}
+
+void SceneRenderer::setZoom(float z) {
+	m_zoom = clamp(z, 0.5f, 2.0f);
+	if(m_zoom == 1.0f) {
+		m_target_rect = IRect(m_view_pos, m_view_pos + m_viewport.size());
+	} else {
+		float2 center = float2(m_view_pos) + float2(m_viewport.size()) * 0.5f;
+		float2 half_size = float2(m_viewport.size()) * (0.5f / m_zoom);
+		int2 rmin((int)std::floor(center.x - half_size.x),
+				  (int)std::floor(center.y - half_size.y));
+		int2 rmax((int)std::ceil(center.x + half_size.x),
+				  (int)std::ceil(center.y + half_size.y));
+		m_target_rect = IRect(rmin, rmax);
+	}
 }
 
 bool SceneRenderer::add(PVImageView texture, IRect rect, float3 pos, FBox bbox, Color color,
@@ -41,7 +57,7 @@ void SceneRenderer::addBox(FBox bbox, Color color, bool is_filled) {
 	}
 
 	IRect rect = (IRect)worldToScreen(bbox);
-	if(!areOverlapping(rect, IRect(m_view_pos, m_view_pos + m_viewport.size())))
+	if(!areOverlapping(rect, m_target_rect))
 		return;
 
 	Element new_elem;
@@ -122,7 +138,17 @@ void SceneRenderer::render(Canvas2D &canvas) {
 	int node_size = 128;
 
 	canvas.pushViewMatrix();
-	canvas.setViewPos(m_view_pos - m_viewport.min());
+	float2 vp_half = float2(m_viewport.size()) * 0.5f;
+	float2 world_center = float2(m_view_pos) + vp_half;
+	if(m_zoom == 1.0f) {
+		canvas.setViewPos(m_view_pos - m_viewport.min());
+	} else {
+		float2 screen_center = float2(m_viewport.min()) + vp_half;
+		Matrix4 view_mat = translation(screen_center.x, screen_center.y, 0.0f) *
+						   scaling(m_zoom, m_zoom, 1.0f) *
+						   translation(-world_center.x, -world_center.y, 0.0f);
+		canvas.setViewMatrix(view_mat);
+	}
 	IRect view(m_view_pos, m_view_pos + m_viewport.size());
 
 	int xNodes = (m_viewport.width() + node_size - 1) / node_size;
@@ -140,7 +166,15 @@ void SceneRenderer::render(Canvas2D &canvas) {
 	//FWK_PROFILE_COUNTER("SceneRenderer::total_count", m_elements.size());
 	for(int n = 0; n < (int)m_elements.size(); n++) {
 		const Element &elem = m_elements[n];
-		IRect rect = elem.rect - m_view_pos;
+		IRect rect;
+		if(m_zoom == 1.0f) {
+			rect = elem.rect - m_view_pos;
+		} else {
+			float2 rel_min = vp_half + (float2(elem.rect.min()) - world_center) * m_zoom;
+			float2 rel_max = vp_half + (float2(elem.rect.max()) - world_center) * m_zoom;
+			rect = IRect(int2((int)std::floor(rel_min.x), (int)std::floor(rel_min.y)),
+						 int2((int)std::ceil(rel_max.x), (int)std::ceil(rel_max.y)));
+		}
 
 		for(int y = rect.y() - rect.y() % node_size; y < rect.ey(); y += node_size)
 			for(int x = rect.x() - rect.x() % node_size; x < rect.ex(); x += node_size) {

@@ -5,6 +5,7 @@
 
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/crit_table.h"
 #include "game/death_match.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
@@ -156,36 +157,60 @@ void Projectile::think() {
 						}
 					}
 
-					// Fallout critical hit table
+					// Fallout 1.27 6-zone x 6-tier critical hit table
 					if(m_is_crit || ((m_aim_zone == 1 || m_aim_zone == 2) && random() < 0.15f)) {
 						auto *sp_crit = SinglePlayerMode::activeInstance();
-						float crit_roll = random();
-						if(crit_roll < 0.50f) {
-							// Tier 1 (50%): Armor Bypass (reduce target DT/DR by 50%)
-							m_armor_bypass = 0.50f;
-							pushCombatLogHelper(sp_crit,
-												"Critical hit! Armor bypassed (50% DT/DR).");
-						} else if(crit_roll < 0.75f) {
-							// Tier 2 (25%): Knockdown
-							if(!hit_actor->isDying()) {
-								float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
-								float len = length(knock_dir);
-								float3 knock_force = len > 0.01f ? (knock_dir / len) * 7.0f :
-																   float3(7.0f, 0.0f, 0.0f);
-								hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)),
-													true);
+						int better_crits_rank = 0;
+						bool heavy_handed = false;
+						if(sp_crit) {
+							if(const SoldierRPG *shooter_rpg =
+								   sp_crit->soldierRPGForEntity(m_spawner)) {
+								for(const string &perk : shooter_rpg->perks)
+									if(perk == "Better Criticals")
+										better_crits_rank++;
+								for(const string &trait : shooter_rpg->traits)
+									if(trait == "Heavy Handed")
+										heavy_handed = true;
 							}
-							pushCombatLogHelper(sp_crit, "Critical hit! Target knocked down!");
-						} else {
-							// Tier 3 (25%): Heavy Bypass (75% DT/DR) + Limb Cripple
-							m_armor_bypass = 0.75f;
-							if(m_aim_zone == 3 || (m_aim_zone != 4 && random() < 0.5f))
-								hit_actor->applyArmCripple(10.0f);
-							else
-								hit_actor->applyLegCripple(10.0f);
-							pushCombatLogHelper(
-								sp_crit, "Critical hit! Heavy armor bypass & limb crippled!");
 						}
+						int crit_roll = clamp(int(random() * 100.0f), 0, 100);
+						CritResult cr = rollCritTable(m_aim_zone, crit_roll, better_crits_rank,
+													  heavy_handed);
+
+						// rpgDamageMultiplier already applies a ~2.0x base crit multiplier when
+						// m_is_crit is true, so scale relative to 2.0f; aimed-shot bonus crits
+						// apply the full table multiplier.
+						if(m_is_crit)
+							m_damage_mod *= max(1.0f, cr.dmg_mult * 0.5f);
+						else
+							m_damage_mod *= cr.dmg_mult;
+
+						m_armor_bypass = max(m_armor_bypass, cr.armor_bypass);
+
+						if(cr.blind)
+							hit_actor->applyEyeCripple(10.0f);
+						if(cr.cripple_arm)
+							hit_actor->applyArmCripple(10.0f);
+						if(cr.cripple_leg)
+							hit_actor->applyLegCripple(10.0f);
+
+						if(cr.instant_kill && !hit_actor->isDying()) {
+							m_damage_mod *= 4.0f;
+							m_armor_bypass = 1.0f;
+						}
+
+						if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
+							float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
+							float len = length(knock_dir);
+							float force_mag = cr.knockout ? 9.0f : 7.0f;
+							float3 knock_force = len > 0.01f ? (knock_dir / len) * force_mag :
+															   float3(force_mag, 0.0f, 0.0f);
+							float stun_time = cr.knockout ? 4.5f : 2.5f;
+							hit_actor->setOrder(POrder(new GetHitOrder(knock_force, stun_time)),
+												true);
+						}
+
+						pushCombatLogHelper(sp_crit, string(cr.desc));
 					}
 
 					if(auto *sp = SinglePlayerMode::activeInstance()) {

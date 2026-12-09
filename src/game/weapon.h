@@ -31,6 +31,16 @@ struct WeaponProto : public ProtoImpl<WeaponProto, ItemProto, ProtoId::weapon> {
 	AttackModeFlags attack_modes;
 	int max_ammo, burst_ammo;
 
+	float min_dmg = 0.0f;
+	float max_dmg = 0.0f;
+	int ap_single = 5;
+	int ap_burst = 6;
+	int ap_reload = 2;
+	int min_str = 1;
+	int pellets = 1;
+	string weapon_perk;
+	int cost = 0;
+
 	EnumMap<WeaponSoundType, SoundId> sound_ids;
 };
 

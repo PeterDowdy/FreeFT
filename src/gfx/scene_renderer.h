@@ -25,6 +25,9 @@ class SceneRenderer {
 	void addLine(int3, int3, Color = ColorId::white);
 	void render(Canvas2D &);
 
+	void setZoom(float z);
+	float zoom() const { return m_zoom; }
+
 	const IRect &targetRect() const { return m_target_rect; }
 
   protected:
@@ -53,4 +56,5 @@ class SceneRenderer {
 
 	IRect m_viewport, m_target_rect;
 	int2 m_view_pos;
+	float m_zoom = 1.0f;
 };

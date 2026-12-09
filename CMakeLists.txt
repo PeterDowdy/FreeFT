@@ -39,12 +39,14 @@ set(SOURCES_freeft_base
 )
 
 set(HEADERS_freeft_audio
+    audio/ambient.h
     audio/device.h
     audio/internals.h
     audio/mp3_decoder.h
 )
 
 set(SOURCES_freeft_audio
+    audio/ambient.cpp
 	audio/device.cpp
     audio/device_music.cpp
     audio/mp3_decoder.cpp
@@ -81,12 +83,15 @@ set(HEADERS_freeft_game
     game/armour.h
     game/base.h
     game/brain.h
+    game/bunker_roster.h
     game/character.h
     game/container.h
+    game/crit_table.h
     game/death_match.h
     game/door.h
     game/entity.h
     game/entity_map.h
+    game/epilogue.h
     game/game_mode.h
     game/impact.h
     game/inventory.h
@@ -95,6 +100,7 @@ set(HEADERS_freeft_game
     game/orders.h
     game/path.h
     game/pc_controller.h
+    game/perks.h
     game/projectile.h
     game/proto.h
     game/single_player_mode.h
@@ -105,9 +111,11 @@ set(HEADERS_freeft_game
     game/trigger.h
     game/trigger_vm.h
     game/turret.h
+    game/vehicle.h
     game/visibility.h
     game/weapon.h
     game/world.h
+    game/world_map.h
 )
 
 set(SOURCES_freeft_game
@@ -117,14 +125,17 @@ set(SOURCES_freeft_game
     game/armour.cpp
     game/base.cpp
     game/brain.cpp
+    game/bunker_roster.cpp
     game/character.cpp
     game/container.cpp
+    game/crit_table.cpp
     game/death_match.cpp
     game/door.cpp
     game/entities.cpp
     game/entity.cpp
     game/entity_map.cpp
     game/entity_world_proxy.cpp
+    game/epilogue.cpp
     game/game_mode.cpp
     game/impact.cpp
     game/inventory.cpp
@@ -133,6 +144,7 @@ set(SOURCES_freeft_game
     game/orders.cpp
     game/path.cpp
     game/pc_controller.cpp
+    game/perks.cpp
     game/projectile.cpp
     game/proto.cpp
     game/single_player_mode.cpp
@@ -146,9 +158,11 @@ set(SOURCES_freeft_game
     game/trigger.cpp
     game/trigger_vm.cpp
     game/turret.cpp
+    game/vehicle.cpp
     game/visibility.cpp
     game/weapon.cpp
     game/world.cpp
+    game/world_map.cpp
 )
 
 set(HEADERS_freeft_game_orders
@@ -179,6 +193,7 @@ set(SOURCES_freeft_game_orders
 
 set(HEADERS_freeft_gfx
     gfx/drawing.h
+    gfx/lighting.h
     gfx/packed_texture.h
     gfx/scene_renderer.h
     gfx/texture_cache.h
@@ -186,6 +201,7 @@ set(HEADERS_freeft_gfx
 
 set(SOURCES_freeft_gfx
     gfx/drawing.cpp
+    gfx/lighting.cpp
     gfx/packed_texture.cpp
     gfx/scene_renderer.cpp
     gfx/texture_cache.cpp

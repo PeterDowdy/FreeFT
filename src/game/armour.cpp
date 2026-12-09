@@ -2,14 +2,42 @@
 
 namespace game {
 
-template <class T> static bool tryParseArmorClass(const T &parser, int &out) {
-	if constexpr(requires(const T &p) { p.has("armor_class"); }) {
-		if(parser.has("armor_class")) {
-			out = parser.template get<int>("armor_class");
-			return true;
+template <class T, class V>
+static bool tryParseOptional(const T &parser, const char *col, V &out) {
+	if constexpr(requires(const T &p) { p.has(col); }) {
+		if(parser.has(col)) {
+			const char *raw = parser.get(col);
+			if(raw && raw[0]) {
+				out = parser.template get<V>(col);
+				return true;
+			}
 		}
 	}
 	return false;
+}
+
+static bool isNormalDamage(DamageType dt) {
+	return dt == DamageType::bludgeoning || dt == DamageType::slashing ||
+		   dt == DamageType::piercing || dt == DamageType::bullet;
+}
+
+int ArmourProto::damageTypeSlot(DamageType type) {
+	if(isNormalDamage(type))
+		return 0;
+	switch(type) {
+	case DamageType::laser:
+		return 1;
+	case DamageType::fire:
+		return 2;
+	case DamageType::plasma:
+		return 3;
+	case DamageType::explosive:
+		return 4;
+	case DamageType::electric:
+		return 5;
+	default:
+		return 6;
+	}
 }
 
 ArmourProto::ArmourProto(const TupleParser &parser) : ProtoImpl(parser) {
@@ -18,8 +46,8 @@ ArmourProto::ArmourProto(const TupleParser &parser) : ProtoImpl(parser) {
 	class_id = fromString<ArmourClass>(parser("class_id"));
 	sound_prefix = parser("sound_prefix");
 
-	if(!tryParseArmorClass(parser, armor_class)) {
-		string aid = toLower(id);
+	string aid = toLower(id);
+	if(!tryParseOptional(parser, "armor_class", armor_class)) {
 		if(class_id == ArmourClass::power || aid.find("power") != string::npos)
 			armor_class = 25;
 		else if(class_id == ArmourClass::environmental || aid.find("combat") != string::npos ||
@@ -33,14 +61,52 @@ ArmourProto::ArmourProto(const TupleParser &parser) : ProtoImpl(parser) {
 		else
 			armor_class = clamp(int(damage_resistance * 40.0f), 0, 25);
 	}
+
+	static constexpr const char *s_dt_cols[7] = {"dt_normal", "dt_laser",     "dt_fire",
+												 "dt_plasma", "dt_explosive", "dt_electric",
+												 "dt_emp"};
+	static constexpr const char *s_dr_cols[7] = {"dr_normal", "dr_laser",     "dr_fire",
+												 "dr_plasma", "dr_explosive", "dr_electric",
+												 "dr_emp"};
+	static constexpr DamageType s_slot_types[7] = {
+		DamageType::bullet,    DamageType::laser,    DamageType::fire, DamageType::plasma,
+		DamageType::explosive, DamageType::electric, DamageType::electric};
+
+	for(int i = 0; i < 7; i++) {
+		has_custom_dt[i] = tryParseOptional(parser, s_dt_cols[i], dt[i]);
+		has_custom_dr[i] = tryParseOptional(parser, s_dr_cols[i], dr[i]);
+	}
+
+	// Populate fallback class DT/DR values for any slot without explicit table columns
+	for(int i = 0; i < 7; i++) {
+		if(!has_custom_dt[i])
+			dt[i] = damageThreshold(s_slot_types[i]);
+		if(!has_custom_dr[i])
+			dr[i] = damageResistance(s_slot_types[i]);
+	}
+
+	if(!tryParseOptional(parser, "cost", cost)) {
+		if(aid.empty() || aid == "_dummy_armour")
+			cost = 0;
+		else if(class_id == ArmourClass::power || aid.find("power") != string::npos)
+			cost = 12500;
+		else if(class_id == ArmourClass::environmental || aid.find("combat") != string::npos ||
+				aid.find("environmental") != string::npos)
+			cost = 4500;
+		else if(class_id == ArmourClass::metal || aid.find("metal") != string::npos)
+			cost = 1900;
+		else if(class_id == ArmourClass::leather || aid.find("leather") != string::npos)
+			cost = 700;
+		else
+			cost = max(0, int(damage_resistance * 3000.0f));
+	}
 }
 
-static bool isNormalDamage(DamageType dt) {
-	return dt == DamageType::bludgeoning || dt == DamageType::slashing ||
-		   dt == DamageType::piercing || dt == DamageType::bullet;
-}
+float ArmourProto::damageThreshold(DamageType type) const {
+	int slot = damageTypeSlot(type);
+	if(has_custom_dt[slot])
+		return max(0.0f, dt[slot]);
 
-float ArmourProto::damageThreshold(DamageType dt) const {
 	if(class_id == ArmourClass::none && damage_resistance <= 0.0f)
 		return 0.0f;
 
@@ -60,37 +126,37 @@ float ArmourProto::damageThreshold(DamageType dt) const {
 
 	switch(eff_class) {
 	case ArmourClass::power:
-		if(isNormalDamage(dt))
+		if(isNormalDamage(type))
 			return 12.0f;
-		if(dt == DamageType::laser)
+		if(type == DamageType::laser)
 			return 10.0f;
-		if(dt == DamageType::plasma)
+		if(type == DamageType::plasma)
 			return 8.0f;
-		if(dt == DamageType::fire || dt == DamageType::explosive)
+		if(type == DamageType::fire || type == DamageType::explosive)
 			return 10.0f;
-		if(dt == DamageType::electric)
+		if(type == DamageType::electric)
 			return 6.0f;
 		return 8.0f;
 	case ArmourClass::environmental:
-		if(dt == DamageType::fire || dt == DamageType::electric)
+		if(type == DamageType::fire || type == DamageType::electric)
 			return 8.0f;
-		if(isNormalDamage(dt) || dt == DamageType::plasma || dt == DamageType::explosive)
+		if(isNormalDamage(type) || type == DamageType::plasma || type == DamageType::explosive)
 			return 5.0f;
-		if(dt == DamageType::laser)
+		if(type == DamageType::laser)
 			return 4.0f;
 		return 4.0f;
 	case ArmourClass::metal:
-		if(dt == DamageType::laser)
+		if(type == DamageType::laser)
 			return 6.0f;
-		if(isNormalDamage(dt) || dt == DamageType::explosive)
+		if(isNormalDamage(type) || type == DamageType::explosive)
 			return 4.0f;
-		if(dt == DamageType::plasma)
+		if(type == DamageType::plasma)
 			return 3.0f;
-		if(dt == DamageType::fire)
+		if(type == DamageType::fire)
 			return 2.0f;
 		return 0.0f;
 	case ArmourClass::leather:
-		if(isNormalDamage(dt))
+		if(isNormalDamage(type))
 			return 2.0f;
 		return 0.0f;
 	case ArmourClass::none:
@@ -99,7 +165,11 @@ float ArmourProto::damageThreshold(DamageType dt) const {
 	return 0.0f;
 }
 
-float ArmourProto::damageResistance(DamageType dt) const {
+float ArmourProto::damageResistance(DamageType type) const {
+	int slot = damageTypeSlot(type);
+	if(has_custom_dr[slot])
+		return clamp(dr[slot], 0.0f, 0.90f);
+
 	if(class_id == ArmourClass::none && damage_resistance <= 0.0f)
 		return 0.0f;
 
@@ -120,41 +190,41 @@ float ArmourProto::damageResistance(DamageType dt) const {
 
 	switch(eff_class) {
 	case ArmourClass::power:
-		if(dt == DamageType::laser)
+		if(type == DamageType::laser)
 			return max(base, 0.60f);
-		if(dt == DamageType::fire)
+		if(type == DamageType::fire)
 			return max(base, 0.55f);
-		if(isNormalDamage(dt) || dt == DamageType::explosive)
+		if(isNormalDamage(type) || type == DamageType::explosive)
 			return max(base, 0.50f);
-		if(dt == DamageType::plasma)
+		if(type == DamageType::plasma)
 			return max(base, 0.45f);
-		if(dt == DamageType::electric)
+		if(type == DamageType::electric)
 			return max(base, 0.40f);
 		return max(base, 0.45f);
 	case ArmourClass::environmental:
-		if(dt == DamageType::fire || dt == DamageType::electric)
+		if(type == DamageType::fire || type == DamageType::electric)
 			return max(base, 0.65f);
-		if(dt == DamageType::plasma || dt == DamageType::explosive)
+		if(type == DamageType::plasma || type == DamageType::explosive)
 			return max(base, 0.40f);
-		if(isNormalDamage(dt) || dt == DamageType::laser)
+		if(isNormalDamage(type) || type == DamageType::laser)
 			return max(base, 0.35f);
 		return max(base, 0.35f);
 	case ArmourClass::metal:
-		if(dt == DamageType::laser)
+		if(type == DamageType::laser)
 			return max(base, 0.55f);
-		if(isNormalDamage(dt))
+		if(isNormalDamage(type))
 			return max(base, 0.30f);
-		if(dt == DamageType::plasma || dt == DamageType::explosive)
+		if(type == DamageType::plasma || type == DamageType::explosive)
 			return max(base, 0.25f);
-		if(dt == DamageType::fire)
+		if(type == DamageType::fire)
 			return 0.15f;
-		if(dt == DamageType::electric)
+		if(type == DamageType::electric)
 			return 0.10f;
 		return base;
 	case ArmourClass::leather:
-		if(isNormalDamage(dt))
+		if(isNormalDamage(type))
 			return max(base, 0.20f);
-		if(dt == DamageType::fire || dt == DamageType::explosive)
+		if(type == DamageType::fire || type == DamageType::explosive)
 			return max(base, 0.15f);
 		return max(base, 0.10f);
 	case ArmourClass::none:

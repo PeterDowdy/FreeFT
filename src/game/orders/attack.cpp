@@ -111,11 +111,11 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		float inaccuracy = this->inaccuracy(weapon);
 		auto fire_shot = [&](float spread) {
 			bool allow_aimed = (mode != AttackMode::burst);
-			string wid = toLower(weapon.id());
-			string wname = toLower(weapon.name());
-			if(wid.find("shotgun") != string::npos || wname.find("shotgun") != string::npos) {
-				for(int pellet = 0; pellet < 5; pellet++)
-					fireProjectile(target_box, weapon, max(spread * 2.2f, 0.04f), 0.35f,
+			int pellets = max(1, weapon.proto().pellets);
+			if(pellets > 1) {
+				float per_pellet_mod = (pellets == 5) ? 0.35f : (1.75f / float(pellets));
+				for(int pellet = 0; pellet < pellets; pellet++)
+					fireProjectile(target_box, weapon, max(spread * 2.2f, 0.04f), per_pellet_mod,
 								   allow_aimed);
 			} else {
 				fireProjectile(target_box, weapon, spread, 1.0f, allow_aimed);

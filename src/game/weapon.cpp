@@ -22,6 +22,34 @@ static AttackModeFlags parseFlags(const char *string) {
 	return out;
 }
 
+template <class T, class V>
+static bool tryParseOptional(const T &parser, const char *col, V &out) {
+	if constexpr(requires(const T &p) { p.has(col); }) {
+		if(parser.has(col)) {
+			const char *raw = parser.get(col);
+			if(raw && raw[0]) {
+				out = parser.template get<V>(col);
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+template <class T>
+static bool tryParseOptionalString(const T &parser, const char *col, string &out) {
+	if constexpr(requires(const T &p) { p.has(col); }) {
+		if(parser.has(col)) {
+			const char *raw = parser.get(col);
+			if(raw && raw[0]) {
+				out = raw;
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
 WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 	ammo_class_id = parser("ammo_class_id");
 	impact = parser("impact_id");
@@ -34,6 +62,144 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 
 	ranged_range = melee_range = 0.0f;
 	accuracy = parser.get<float>("accuracy");
+
+	string wid = toLower(id);
+	string wname = toLower(name);
+
+	tryParseOptional(parser, "min_dmg", min_dmg);
+	tryParseOptional(parser, "max_dmg", max_dmg);
+
+	if(!tryParseOptional(parser, "ap_single", ap_single)) {
+		switch(class_id) {
+		case WeaponClass::unarmed:
+		case WeaponClass::knife:
+			ap_single = 3;
+			break;
+		case WeaponClass::club:
+		case WeaponClass::spear:
+		case WeaponClass::pistol:
+		case WeaponClass::smg:
+			ap_single = 4;
+			break;
+		case WeaponClass::rifle:
+			ap_single = 5;
+			break;
+		case WeaponClass::heavy:
+		case WeaponClass::minigun:
+		case WeaponClass::rocket:
+			ap_single = 6;
+			break;
+		}
+	}
+
+	if(!tryParseOptional(parser, "ap_burst", ap_burst)) {
+		switch(class_id) {
+		case WeaponClass::pistol:
+		case WeaponClass::smg:
+			ap_burst = 5;
+			break;
+		case WeaponClass::rifle:
+		case WeaponClass::heavy:
+		case WeaponClass::minigun:
+		case WeaponClass::rocket:
+			ap_burst = 6;
+			break;
+		default:
+			ap_burst = ap_single + 1;
+			break;
+		}
+	}
+
+	if(!tryParseOptional(parser, "ap_reload", ap_reload)) {
+		ap_reload = isOneOf(class_id, WeaponClass::heavy, WeaponClass::minigun, WeaponClass::rocket)
+						? 3
+						: 2;
+	}
+
+	if(!tryParseOptional(parser, "min_str", min_str)) {
+		switch(class_id) {
+		case WeaponClass::minigun:
+		case WeaponClass::rocket:
+			min_str = 7;
+			break;
+		case WeaponClass::heavy:
+			min_str = 6;
+			break;
+		case WeaponClass::rifle:
+			min_str = 5;
+			break;
+		case WeaponClass::smg:
+		case WeaponClass::spear:
+			min_str = 4;
+			break;
+		case WeaponClass::pistol:
+		case WeaponClass::club:
+			min_str = 3;
+			break;
+		case WeaponClass::knife:
+			min_str = 2;
+			break;
+		case WeaponClass::unarmed:
+			min_str = 1;
+			break;
+		}
+	}
+
+	if(!tryParseOptional(parser, "pellets", pellets)) {
+		if(wid.find("shotgun") != string::npos || wname.find("shotgun") != string::npos)
+			pellets = 5;
+		else
+			pellets = 1;
+	}
+	pellets = max(1, pellets);
+
+	if(!tryParseOptionalString(parser, "weapon_perk", weapon_perk)) {
+		if(wid.find("sniper") != string::npos || wname.find("sniper") != string::npos)
+			weapon_perk = "long_range";
+		else if(wid.find("gauss") != string::npos || wname.find("gauss") != string::npos ||
+				wid.find("pulse") != string::npos || wname.find("pulse") != string::npos)
+			weapon_perk = "penetrate";
+		else if(wid.find("sledge") != string::npos || wname.find("sledge") != string::npos ||
+				wid.find("power_fist") != string::npos)
+			weapon_perk = "knockback";
+	}
+
+	if(!tryParseOptional(parser, "cost", cost)) {
+		int base_cost = 0;
+		switch(class_id) {
+		case WeaponClass::unarmed:
+			base_cost = 0;
+			break;
+		case WeaponClass::knife:
+			base_cost = 50;
+			break;
+		case WeaponClass::club:
+			base_cost = 80;
+			break;
+		case WeaponClass::spear:
+			base_cost = 100;
+			break;
+		case WeaponClass::pistol:
+			base_cost = 350;
+			break;
+		case WeaponClass::smg:
+			base_cost = 800;
+			break;
+		case WeaponClass::rifle:
+			base_cost = 1200;
+			break;
+		case WeaponClass::heavy:
+			base_cost = 2500;
+			break;
+		case WeaponClass::minigun:
+			base_cost = 3800;
+			break;
+		case WeaponClass::rocket:
+			base_cost = 4000;
+			break;
+		}
+		cost = int(base_cost * max(0.5f, damage_mod));
+	}
 
 	const char *sound_prefix = parser("sound_prefix");
 	for(auto wstype : all<WeaponSoundType>) {
@@ -59,6 +225,21 @@ void WeaponProto::link() {
 	if(attack_modes & ~projectile_modes) {
 		ASSERT(impact.isValid());
 		melee_range = impact->range;
+	}
+
+	if(min_dmg <= 0.0f && max_dmg <= 0.0f) {
+		float base_dmg = 0.0f;
+		if(projectile.isValid() && projectile->impact.isValid())
+			base_dmg = projectile->impact->damage * damage_mod;
+		else if(impact.isValid())
+			base_dmg = impact->damage * damage_mod;
+
+		if(base_dmg > 0.0f) {
+			min_dmg = max(1.0f, floorf(base_dmg * 0.75f));
+			max_dmg = max(min_dmg, ceilf(base_dmg * 1.25f));
+		}
+	} else if(max_dmg < min_dmg) {
+		max_dmg = min_dmg;
 	}
 }
 

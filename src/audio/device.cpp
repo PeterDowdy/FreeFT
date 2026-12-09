@@ -306,6 +306,8 @@ void printInfo() {
 
 namespace {
 	const float s_max_distance = 500.0f;
+	const float s_reference_distance = 10.0f;
+	float s_units_per_meter = 1.0f;
 	float3 s_listener_pos(0.0f, 0.0f, 0.0f);
 }
 
@@ -320,7 +322,25 @@ void setListener(const float3 &pos, const float3 &vel, const float3 &dir) {
 	alListenerfv(AL_ORIENTATION, v);
 }
 
-void setUnits(float meter) {}
+void setUnits(float meter) {
+	if(meter <= 0.0f)
+		return;
+	s_units_per_meter = meter;
+	if(s_disabled || !s_is_initialized)
+		return;
+
+	alDistanceModel(AL_INVERSE_DISTANCE_CLAMPED);
+	alSpeedOfSound(343.3f * s_units_per_meter);
+
+	float ref_dist = s_reference_distance * s_units_per_meter;
+	float max_dist = s_max_distance * s_units_per_meter;
+	for(int n = 0; n < max_sources; n++) {
+		if(s_sources[n] == 0)
+			continue;
+		alSourcef(s_sources[n], AL_REFERENCE_DISTANCE, ref_dist);
+		alSourcef(s_sources[n], AL_MAX_DISTANCE, max_dist);
+	}
+}
 
 void setSfxVolume(float v) {
 	s_sfx_volume = clamp(v, 0.0f, 1.0f);
@@ -398,8 +418,8 @@ uint prepSource(int sound_id) {
 	uint source_id = s_sources[slot];
 	alSourcei(source_id, AL_BUFFER, sound->m_id);
 	alSourcef(source_id, AL_ROLLOFF_FACTOR, 1.0f);
-	alSourcef(source_id, AL_MAX_DISTANCE, s_max_distance);
-	alSourcef(source_id, AL_REFERENCE_DISTANCE, 10.0f);
+	alSourcef(source_id, AL_MAX_DISTANCE, s_max_distance * s_units_per_meter);
+	alSourcef(source_id, AL_REFERENCE_DISTANCE, s_reference_distance * s_units_per_meter);
 	alSource3f(source_id, AL_DIRECTION, 0.0f, 0.0f, 0.0f);
 	alSourcef(source_id, AL_GAIN, clamp(s_sfx_volume, 0.0f, 1.0f));
 	return (int)source_id;
@@ -410,7 +430,8 @@ static const EnumMap<game::SoundType, float> s_sound_rolloffs = {{3.0f, 1.0f, 1.
 void playSound(int sound_id, game::SoundType sound_type, const float3 &pos, const float3 &vel) {
 	if(s_disabled || !s_is_initialized)
 		return;
-	if(distance(pos, s_listener_pos) > s_max_distance / s_sound_rolloffs[sound_type])
+	float max_dist = s_max_distance * s_units_per_meter;
+	if(distance(pos, s_listener_pos) > max_dist / s_sound_rolloffs[sound_type])
 		return;
 
 	uint source_id = prepSource(sound_id);

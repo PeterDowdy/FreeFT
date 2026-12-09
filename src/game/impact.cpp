@@ -49,9 +49,27 @@ void Impact::applyDamage() {
 
 	Entity *source = refEntity(m_source);
 
+	const WeaponProto *src_weapon_proto = nullptr;
+	if(source && source->typeId() == EntityId::actor) {
+		const WeaponProto &wp = static_cast<const Actor *>(source)->inventory().weapon().proto();
+		bool matches_impact =
+			(wp.impact.isValid() && &(*wp.impact) == &m_proto) ||
+			(wp.projectile.isValid() && wp.projectile->impact.isValid() &&
+			 &(*wp.projectile->impact) == &m_proto);
+		if(matches_impact && wp.min_dmg > 0.0f && wp.max_dmg >= wp.min_dmg)
+			src_weapon_proto = &wp;
+	}
+
 	auto roll_damage = [&](float base_dmg) -> float {
 		if(base_dmg <= 0.0f)
 			return 0.0f;
+		if(src_weapon_proto) {
+			float nominal = m_proto.damage * src_weapon_proto->damage_mod;
+			float extra_mult = nominal > 0.0f ? (base_dmg / nominal) : 1.0f;
+			float rolled = src_weapon_proto->min_dmg +
+						   (src_weapon_proto->max_dmg - src_weapon_proto->min_dmg) * random();
+			return max(1.0f, rolled * extra_mult);
+		}
 		// Fallout-style stochastic damage roll between 0.75 * base and 1.25 * base
 		float roll = 0.75f + 0.50f * random();
 		return max(1.0f, base_dmg * roll);
