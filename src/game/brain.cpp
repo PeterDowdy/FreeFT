@@ -135,9 +135,12 @@ void ActorBrain::think() {
 	if(!entity)
 		return;
 
-	if(const SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
-	   sp && sp->isTurnBasedPlayerTurn() && factionId() != 0)
-		return;
+	if(const SinglePlayerMode *sp = SinglePlayerMode::activeInstance(); sp && factionId() != 0) {
+		if(sp->isTurnBasedPlayerTurn())
+			return;
+		if(sp->isEnemyTurn() && !sp->isActiveEnemyTurnEntity(m_entity_ref))
+			return;
+	}
 
 	//TODO: basic visibility
 	m_delay -= m_world->timeDelta();
@@ -222,7 +225,7 @@ void ActorBrain::think() {
 					auto mode = (weapon.attackModes() & AttackMode::burst) ? AttackMode::burst :
 																			 Maybe<AttackMode>();
 
-					if(actor->estimateHitChance(weapon, target->boundingBox()) > 0.3)
+					if(actor->estimateHitChance(weapon, target) > 0.3)
 						m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
 					else {
 						m_world->sendOrder(new TrackOrder(m_target, 10.0f, true), m_entity_ref);

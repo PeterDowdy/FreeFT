@@ -44,6 +44,7 @@
 	<inventory>
 		<weapon proto_id="flamer" />
 		<armour proto_id="mutant_armour" />
+		<ammo proto_id="flamer_fuel" count="50" />
 	</inventory>
 </char_class>
 

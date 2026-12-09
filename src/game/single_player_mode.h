@@ -55,6 +55,7 @@ struct SoldierRPG {
 	int level = 1, xp = 0, skill_points = 0, pending_perk_points = 0;
 	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
 	int radiation = 0;
+	double rad_accum = 0.0;
 	int poison = 0;
 	double poison_accum = 0.0;
 	string race = "human";
@@ -126,6 +127,7 @@ struct WorldDeltaState {
 	float vehicle_angle = 0.0f;
 	int vehicle_hp = 0;
 	float vehicle_fuel = 100.0f;
+	int vehicle_cannon_ammo = -1;
 	vector<PlacedMine> placed_mines;
 };
 
@@ -200,7 +202,7 @@ class SinglePlayerMode : public GameMode {
 	const SoldierRPG *soldierRPGForEntity(EntityRef ref) const;
 	float rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const;
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
-							  bool &out_crit) const;
+							  bool &out_crit, bool allow_aimed = true) const;
 	float rpgDefenseMultiplier(EntityRef ref) const;
 	float rpgDodgeBonus(EntityRef ref) const;
 	float rpgSneakDetectionFactor(EntityRef ref) const;
@@ -234,6 +236,7 @@ class SinglePlayerMode : public GameMode {
 	CombatMode cycleCombatMode();
 	CombatMode combatMode() const;
 	bool isEnemyTurn() const { return m_enemy_turn; }
+	bool isActiveEnemyTurnEntity(EntityRef ref) const;
 	bool isTurnBasedPlayerTurn() const {
 		CombatMode m = combatMode();
 		return (m == CombatMode::turn_based || m == CombatMode::itb) && !m_enemy_turn;
@@ -359,7 +362,6 @@ class SinglePlayerMode : public GameMode {
 	string m_active_notification;
 	bool m_in_bunker_exit = false;
 	bool m_in_radiation_zone = false;
-	double m_rad_accum = 0.0;
 	std::deque<string> m_toasts;
 
 	vector<PendingGrenade> m_grenades;
@@ -379,6 +381,8 @@ class SinglePlayerMode : public GameMode {
 	vector<EntityRef> m_enemy_turn_queue;
 	int m_enemy_turn_idx = 0;
 	double m_enemy_unit_timer = 0.0;
+	double m_enemy_unit_elapsed = 0.0;
+	float m_travel_hour_accum = 0.0f;
 	vector<int> m_itb_pc_queue;
 	int m_itb_pc_idx = 0;
 	bool m_has_pending_camera_target = false;

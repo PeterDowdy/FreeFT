@@ -71,7 +71,7 @@ bool WorldViewer::isRoofCutawayActive() const {
 		return true;
 
 	const TileMap &tile_map = m_world->tileMap();
-	float cutaway_y = m_cur_pos.y + 14.0f;
+	float cutaway_y = m_cur_pos.y + 14.0f + m_roof_slice_offset;
 	FBox overhead_box(float3(m_cur_pos.x - 64.0f, cutaway_y, m_cur_pos.z - 64.0f),
 					  float3(m_cur_pos.x + 64.0f, (float)Grid::max_height, m_cur_pos.z + 64.0f));
 	vector<int> overhead;
@@ -283,7 +283,7 @@ void WorldViewer::addToRender(SceneRenderer &renderer) const {
 	tile_map.findAll(inds, renderer.targetRect(), Flags::all | Flags::visible);
 
 	bool apply_cutaway = isRoofCutawayActive();
-	float cutaway_y = m_cur_pos.y + 14.0f;
+	float cutaway_y = m_cur_pos.y + 14.0f + m_roof_slice_offset;
 
 	for(int n = 0; n < inds.size(); n++) {
 		const auto &desc = tile_map[inds[n]];
@@ -323,7 +323,7 @@ Intersection WorldViewer::pixelIntersect(const int2 &screen_pos, const FindFilte
 						 filter.flags() | Flags::visible);
 
 		bool apply_cutaway = isRoofCutawayActive();
-		float cutaway_y = m_cur_pos.y + 14.0f;
+		float cutaway_y = m_cur_pos.y + 14.0f + m_roof_slice_offset;
 
 		for(int i = 0; i < (int)inds.size(); i++) {
 			const auto &desc = tile_map[inds[i]];

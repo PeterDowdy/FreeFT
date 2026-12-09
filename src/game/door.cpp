@@ -83,10 +83,11 @@ Door::Door(CXmlNode node) : EntityImpl(node) {
 	m_locked = (node.tryAttrib<int>("locked", 0) != 0);
 	m_key_tag = string(node.tryAttrib("key_tag", ""));
 	m_lock_difficulty = node.tryAttrib<int>("lock_diff", 0);
-	int hp = node.tryAttrib<int>("hp", 0);
-	if(hp > 0) {
+	int hp = node.tryAttrib<int>("hp", -1);
+	if(hp >= 0) {
 		m_hit_points = hp;
-		m_max_hit_points = hp;
+		if(hp > 0)
+			m_max_hit_points = hp;
 	}
 }
 
@@ -282,7 +283,7 @@ void Door::think() {
 			playSequence(m_proto.seq_ids[m_state]);
 		m_update_anim = false;
 	}
-	if(classId() == DoorClassId::sliding && m_state == DoorState::opened_in &&
+	if(m_hit_points > 0 && classId() == DoorClassId::sliding && m_state == DoorState::opened_in &&
 	   currentTime() > m_close_time) {
 		FBox bbox = computeBBox(DoorState::closed);
 		if((bool)findAny(bbox + pos(), {Flags::entity | Flags::colliding, ref()})) {

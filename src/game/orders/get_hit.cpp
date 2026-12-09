@@ -103,6 +103,10 @@ bool Actor::handleOrder(GetHitOrder &order, EntityEvent event, const EntityEvent
 							std::find(rpg->perks.begin(), rpg->perks.end(),
 									  string("Quick Recovery")) != rpg->perks.end();
 						float getup_ap = has_quick_recovery ? 1.0f : 2.0f;
+						bool is_tb = sp->combatMode() == CombatMode::turn_based ||
+									 sp->combatMode() == CombatMode::itb;
+						if(is_tb && rpg->ap < getup_ap)
+							return true;
 						const PlayableCharacter *active_pc = sp->pcAt(sp->activePCIndex());
 						if(active_pc && active_pc->entityRef() == ref()) {
 							if(rpg->ap >= getup_ap)

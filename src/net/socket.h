@@ -80,6 +80,7 @@ class Socket {
 
 	void close();
 	bool isValid() const { return m_fd != 0; }
+	u16 boundPort() const;
 
   protected:
 	int m_fd;

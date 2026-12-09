@@ -63,6 +63,8 @@ class WorldViewer {
 	bool hideOccluders() const { return m_hide_occluders; }
 	void setRoofCutaway(bool enabled) { m_roof_cutaway = enabled; }
 	bool roofCutaway() const { return m_roof_cutaway; }
+	void setRoofSliceOffset(float offset) { m_roof_slice_offset = offset; }
+	float roofSliceOffset() const { return m_roof_slice_offset; }
 
   protected:
 	bool isMovable(const Entity &entity) const;
@@ -82,6 +84,7 @@ class WorldViewer {
 	bool m_hide_occluders;
 	bool m_occluders_dirty;
 	bool m_roof_cutaway = true;
+	float m_roof_slice_offset = 0.0f;
 };
 
 }

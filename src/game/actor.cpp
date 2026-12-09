@@ -3,6 +3,7 @@
 
 #include "game/actor.h"
 #include "game/all_orders.h"
+#include "game/death_match.h"
 #include "game/single_player_mode.h"
 #include "game/game_mode.h"
 #include "game/projectile.h"
@@ -248,6 +249,17 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
+	if(!isClient() && source && source != ref()) {
+		if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
+									  nullptr;
+		   dm && dm->isTeamMode() && !dm->friendlyFire()) {
+			if(const Actor *source_actor = refEntity<Actor>(source);
+			   source_actor &&
+			   dm->clientTeam(source_actor->clientId()) == dm->clientTeam(clientId()))
+				return;
+		}
+	}
+
 	if(damage_type == DamageType::electric) {
 		string aid = toLower(m_actor.id);
 		if(aid.find("robot") != string::npos || aid.find("turret") != string::npos)
@@ -259,13 +271,13 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	float dt = armour_proto.damageThreshold(damage_type) * bypass_scale;
 	float dr = armour_proto.damageResistance(damage_type) * bypass_scale;
 	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
-	if(damage > 0.0f) {
-		if(auto *sp = SinglePlayerMode::activeInstance()) {
-			damage *= sp->rpgDefenseMultiplier(ref());
-			if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()); rpg && rpg->in_vehicle) {
-				if(sp->applyVehicleHullDamage(ref(), damage))
-					damage *= 0.5f;
-			}
+	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+	SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+	if(damage > 0.0f && sp) {
+		damage *= sp->rpgDefenseMultiplier(ref());
+		if(rpg && rpg->in_vehicle) {
+			if(sp->applyVehicleHullDamage(ref(), damage))
+				damage *= 0.5f;
 		}
 	}
 
@@ -283,16 +295,44 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 	//TODO: randomization provided by world class
 	//TODO: synchronization problems in multiplayer, seed should be passed with damage
-	bool will_dodge = !is_fallen && random() <= dodgeChance(damage_type, damage);
+	bool will_dodge =
+		!is_fallen && !(rpg && rpg->unconscious) && random() <= dodgeChance(damage_type, damage);
 	bool will_fall = !will_dodge && random() <= fallChance(damage_type, damage, force);
 	bool will_interrupt = damage > 0.0f && random() <= interruptChance(damage_type, damage, force);
 
-	if(!will_dodge)
+	if(!will_dodge) {
 		m_hit_points -= int(damage);
 
+		if(sp && rpg && damage > 0.0f && factionId() == 0 && source && source != ref() &&
+		   toLower(rpg->race) != "robot") {
+			if(const Actor *source_actor = refEntity<Actor>(source)) {
+				string src_id = toLower(source_actor->proto().id);
+				if(src_id.find("scorpion") != string::npos ||
+				   src_id.find("rad_scorpion") != string::npos ||
+				   src_id.find("deathclaw") != string::npos ||
+				   src_id.find("venom") != string::npos ||
+				   src_id.find("spitter") != string::npos) {
+					bool has_snakeater = false;
+					for(const auto &p : rpg->perks) {
+						if(p == "Snakeater") {
+							has_snakeater = true;
+							break;
+						}
+					}
+					rpg->poison += has_snakeater ? 5 : 10;
+					string pc_name;
+					PCIndex pc_idx = sp->findPC(ref());
+					if(PlayableCharacter *pc = sp->pc(pc_idx))
+						pc_name = pc->character().name();
+					if(pc_name.empty())
+						pc_name = !m_tag.empty() ? m_tag : m_actor.id;
+					pushCombatLogHelper(sp, pc_name + " was poisoned!");
+				}
+			}
+		}
+	}
+
 	if(m_hit_points <= 0) {
-		SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
-		SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
 		if(rpg && m_hit_points > -15) {
 			if(!rpg->unconscious) {
 				rpg->unconscious = true;
@@ -585,16 +625,6 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 	DASSERT(!seg.empty());
 	Ray3F best_ray = *seg.asRay();
 
-	// Apply target Armor Class (AC) hit-chance penalty
-	if(m_order && m_order->typeId() == OrderTypeId::attack) {
-		const auto *attack = static_cast<const AttackOrder *>(m_order.get());
-		if(const Actor *target_actor = refEntity<Actor>(attack->m_target)) {
-			float ac_penalty = clamp(target_actor->armorClass() * 0.005f, 0.0f, 0.25f);
-			if(ac_penalty > 0.0f && random() < ac_penalty)
-				randomness = max(randomness * 2.5f, 0.18f);
-		}
-	}
-
 	if(randomness > 0.0f) {
 		float3 dir = normalize(perturbVector(best_ray.dir(), random(), random(), randomness));
 		best_ray = Ray3F(best_ray.origin(), dir);
@@ -632,7 +662,7 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 						 static_cast<const AttackOrder *>(m_order.get())->m_mode ==
 							 AttackMode::burst);
 		if(const auto *sp = SinglePlayerMode::activeInstance()) {
-			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), is_crit);
+			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), is_crit, !is_burst);
 			if(!is_burst && sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
 		}

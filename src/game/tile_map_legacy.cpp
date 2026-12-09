@@ -565,7 +565,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "laser_pistol", 1);
 			if(has("laser"))
 				return set("weapon", "laser_rifle", 1);
-			if(has("rocket") && !has("ammo"))
+			if((has("rocket") && has("launcher")) || has("bazooka"))
 				return set("weapon", "rocket_launcher", 1);
 			if(has("flamer") && !has("fuel"))
 				return set("weapon", "flamer", 1);
@@ -575,16 +575,16 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "bozar", 1);
 			if(has("minigun"))
 				return set("weapon", "minigun", 1);
-			if(has("browning") || has("m2"))
-				return set("weapon", "browning_m2", 1);
+			if(has("sawed") || has("sawn"))
+				return set("weapon", "sawed_off", 1);
 			if(has("m249") || has("saw"))
 				return set("weapon", "m249_saw", 1);
+			if(has("browning") || has("m2"))
+				return set("weapon", "browning_m2", 1);
 			if(has("m60"))
 				return set("weapon", "m60", 1);
 			if(has("pancor") || has("jackhammer"))
 				return set("weapon", "pancor_jackhammer", 1);
-			if(has("sawed") || has("sawn"))
-				return set("weapon", "sawed_off", 1);
 			if(has("shotgun"))
 				return set("weapon", "shotgun", 1);
 			if(has("sniper"))

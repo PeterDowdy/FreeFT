@@ -261,7 +261,7 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("laser_pistol", ProtoId::weapon);
 	if(has("laser"))
 		return tryId("laser_rifle", ProtoId::weapon);
-	if(has("rocket") && !has("ammo"))
+	if((has("rocket") && has("launcher")) || has("bazooka"))
 		return tryId("rocket_launcher", ProtoId::weapon);
 	if(has("flamer") && !has("fuel"))
 		return tryId("flamer", ProtoId::weapon);
@@ -271,16 +271,16 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("bozar", ProtoId::weapon);
 	if(has("minigun"))
 		return tryId("minigun", ProtoId::weapon);
-	if(has("browning") || has("m2"))
-		return tryId("browning_m2", ProtoId::weapon);
+	if(has("sawed") || has("sawn"))
+		return tryId("sawed_off", ProtoId::weapon);
 	if(has("m249") || has("saw"))
 		return tryId("m249_saw", ProtoId::weapon);
+	if(has("browning") || has("m2"))
+		return tryId("browning_m2", ProtoId::weapon);
 	if(has("m60"))
 		return tryId("m60", ProtoId::weapon);
 	if(has("pancor") || has("jackhammer"))
 		return tryId("pancor_jackhammer", ProtoId::weapon);
-	if(has("sawed") || has("sawn"))
-		return tryId("sawed_off", ProtoId::weapon);
 	if(has("shotgun"))
 		return tryId("shotgun", ProtoId::weapon);
 	if(has("sniper"))

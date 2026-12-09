@@ -53,8 +53,12 @@ void Config::load(CXmlNode node) {
 			long parsed = std::strtol(val_str.c_str(), &end, 10);
 			if(end && *end == '\0' && parsed > 0)
 				keybinds[action] = (int)parsed;
-			else if(val_str.size() == 1 && (unsigned char)val_str[0] >= 32)
-				keybinds[action] = (int)(unsigned char)val_str[0];
+			else if(val_str.size() == 1 && (unsigned char)val_str[0] >= 32) {
+				unsigned char ch = (unsigned char)val_str[0];
+				if(ch >= 'A' && ch <= 'Z')
+					ch = (unsigned char)(ch - 'A' + 'a');
+				keybinds[action] = (int)ch;
+			}
 		}
 	}
 }

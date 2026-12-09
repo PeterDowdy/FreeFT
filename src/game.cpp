@@ -133,6 +133,8 @@ Ex<int> exMain(int argc, char **argv) {
 		audio::initDevice();
 		audio::setSfxVolume(config.sfx_volume);
 		audio::setMusicVolume(config.music_volume);
+		audio::setVoiceVolume(config.voice_volume);
+		audio::setAmbientVolume(config.ambient_volume);
 	}
 
 	Dynamic<GfxDevice> gfx_device;

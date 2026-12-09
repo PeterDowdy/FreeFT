@@ -174,6 +174,16 @@ void Socket::close() {
 	}
 }
 
+u16 Socket::boundPort() const {
+	if(!m_fd)
+		return 0;
+	sockaddr_in addr;
+	socklen_t addr_len = sizeof(addr);
+	if(getsockname(m_fd, (struct sockaddr *)&addr, &addr_len) < 0)
+		return 0;
+	return ntohs(addr.sin_port);
+}
+
 Socket::Socket(Socket &&rhs) : m_fd(rhs.m_fd) { rhs.m_fd = 0; }
 
 void Socket::operator=(Socket &&rhs) {

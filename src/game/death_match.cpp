@@ -3,6 +3,7 @@
 
 #include "game/death_match.h"
 #include "game/actor.h"
+#include "game/orders/idle.h"
 #include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
@@ -114,6 +115,9 @@ void DeathMatchServer::countTeamActors(int total_pcs[2], int alive_pcs[2],
 	total_pcs[0] = total_pcs[1] = 0;
 	alive_pcs[0] = alive_pcs[1] = 0;
 	for(const auto &cit : m_clients) {
+		if(auto ci = m_client_infos.find(cit.first);
+		   ci != m_client_infos.end() && ci->second.is_spectator)
+			continue;
 		int team = clientTeamFaction(cit.first);
 		if(team < 0 || team >= 2)
 			continue;
@@ -438,8 +442,17 @@ void DeathMatchServer::checkVictoryConditions() {
 		}
 	}
 
-	if(m_match_over)
+	if(m_match_over) {
 		m_rematch_timer = rematch_delay;
+		for(const auto &cit : m_clients) {
+			for(const auto &pc : cit.second.pcs) {
+				if(Actor *actor = m_world.refEntity<Actor>(pc.entityRef())) {
+					if(!actor->isDead() && !actor->isDying())
+						actor->setOrder(POrder(new IdleOrder()), true);
+				}
+			}
+		}
+	}
 }
 
 void DeathMatchServer::resetMatch() {
@@ -575,6 +588,17 @@ bool DeathMatchServer::hasLivingPC(int client_id) const {
 }
 
 void DeathMatchServer::advanceTurn() {
+	if(m_active_turn_client >= 0) {
+		if(auto cit = m_clients.find(m_active_turn_client); cit != m_clients.end()) {
+			for(const auto &pc : cit->second.pcs) {
+				if(Actor *actor = m_world.refEntity<Actor>(pc.entityRef())) {
+					if(!actor->isDead() && !actor->isDying())
+						actor->setOrder(POrder(new IdleOrder()), true);
+				}
+			}
+		}
+	}
+
 	vector<int> candidates;
 	for(const auto &cit : m_clients) {
 		int cid = cit.first;
@@ -673,12 +697,15 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 			pushChatLine(m_chat_log, "Turn-based mode is not enabled.");
 		return;
 	}
-	if(trimmed.size() > 3 && trimmed.compare(0, 3, "/t ") == 0) {
+	if(trimmed.compare(0, 3, "/t ") == 0) {
+		string payload = trimmed.substr(3);
+		if(payload.empty())
+			return;
 		if(!isTeamMode()) {
 			pushChatLine(m_chat_log, "Team chat is only available in team modes.");
 			return;
 		}
-		string line = format("[TEAM][Server]: %", trimmed.substr(3));
+		string line = format("[TEAM][Server]: %", payload);
 		pushChatLine(m_chat_log, line);
 		sendTeamChatLine(0, line);
 	} else {
@@ -1452,12 +1479,29 @@ void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 
 void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int source_id) {
 	if(msg_type == MessageId::actor_order) {
+		if(m_match_over)
+			return;
 		if(m_turn_based && m_active_turn_client >= 0 && source_id != m_active_turn_client)
 			return;
 		if(auto ci = m_client_infos.find(source_id);
 		   ci != m_client_infos.end() && ci->second.is_spectator)
 			return;
 		GameModeServer::onMessage(sr, msg_type, source_id);
+		return;
+	}
+	if(msg_type == MessageId::update_client) {
+		GameClient pending;
+		pending.load(sr);
+		int total_cost = 0;
+		for(const auto &pc : pending.pcs)
+			total_cost += estimateClassCost(pc.classId());
+		if((int)pending.pcs.size() > m_squad_size || total_cost > m_point_budget) {
+			sendSystemMessage(source_id, "Loadout exceeds point budget!");
+			replicateClient(source_id, source_id);
+			return;
+		}
+		m_clients[source_id] = std::move(pending);
+		replicateClient(source_id);
 		return;
 	}
 	if(msg_type == MessageId::update_client_info) {
@@ -1613,16 +1657,19 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 							advanceTurn();
 					} else if(msg.compare(0, 6, "/kick ") == 0 || msg.compare(0, 5, "/ban ") == 0) {
 						sendSystemMessage(source_id, "Only the server host can use admin commands.");
-					} else if(msg.size() > 3 && msg.compare(0, 3, "/t ") == 0) {
-						if(!isTeamMode()) {
-							sendSystemMessage(source_id,
-											  "Team chat is only available in team modes.");
-						} else {
-							int team_faction = clientTeamFaction(source_id);
-							string line = format("[TEAM][%]: %", nick, msg.substr(3));
-							if(team_faction == 0)
-								pushChatLine(m_chat_log, line);
-							sendTeamChatLine(team_faction, line);
+					} else if(msg.compare(0, 3, "/t ") == 0) {
+						string payload = msg.substr(3);
+						if(!payload.empty()) {
+							if(!isTeamMode()) {
+								sendSystemMessage(source_id,
+												  "Team chat is only available in team modes.");
+							} else {
+								int team_faction = clientTeamFaction(source_id);
+								string line = format("[TEAM][%]: %", nick, payload);
+								if(team_faction == 0)
+									pushChatLine(m_chat_log, line);
+								sendTeamChatLine(team_faction, line);
+							}
 						}
 					} else {
 						string line = format("[%]: %", nick, msg);

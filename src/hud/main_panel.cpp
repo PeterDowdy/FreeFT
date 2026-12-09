@@ -161,13 +161,21 @@ void HudMainPanel::onUpdate(double time_diff) {
 	m_hud_char_icon->setCharacter(character ? make_shared<Character>(*character) : PCharacter());
 
 	if(actor) {
+		const Weapon &weapon = actor->inventory().weapon();
 		m_hud_char_icon->setHP(actor->hitPoints(), actor->proto().actor->hit_points);
-		m_hud_weapon->setWeapon(actor->inventory().weapon());
+		m_hud_weapon->setWeapon(weapon);
 		m_hud_weapon->setAmmoCount(actor->inventory().ammo().count);
+		if(auto mode = actor->validateAttackMode(none))
+			m_hud_weapon->setAttackMode(*mode);
+		else if(weapon.attackModes() & AttackMode::single)
+			m_hud_weapon->setAttackMode(AttackMode::single);
+		else if(weapon.attackModes() & AttackMode::burst)
+			m_hud_weapon->setAttackMode(AttackMode::burst);
 	} else {
 		m_hud_char_icon->setHP(0, 0);
 		m_hud_weapon->setWeapon(Item::dummyWeapon());
 		m_hud_weapon->setAmmoCount(0);
+		m_hud_weapon->setAttackMode(AttackMode::single);
 	}
 }
 

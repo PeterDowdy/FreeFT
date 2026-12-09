@@ -303,6 +303,8 @@ void MultiPlayerMenu::updateLobbyData() {
 #endif
 
 	if(m_please_refresh && getTime() - m_last_refresh_time > 1.0) {
+		m_servers.clear();
+		updateGrid();
 		m_client->requestLobbyData();
 		m_client->sendLanProbe();
 		m_last_refresh_time = getTime();

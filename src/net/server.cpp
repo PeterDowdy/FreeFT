@@ -283,7 +283,9 @@ void Server::pollLanDiscovery() {
 
 		auto payload = memorySaver(limits::packet_size);
 		payload.saveData(cspan("FFTLR", 5));
-		u16 game_port = (u16)(m_config.m_port > 0 ? m_config.m_port : 27150);
+		u16 game_port = m_socket.boundPort();
+		if(game_port == 0)
+			game_port = (u16)(m_config.m_port > 0 ? m_config.m_port : 27150);
 		payload.pack(probe_ts, game_port);
 
 		ServerStatusChunk status;

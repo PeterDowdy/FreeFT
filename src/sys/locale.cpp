@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -40,16 +41,38 @@ void parseLocaleFile(const std::filesystem::path &path) {
 	if(!file)
 		return;
 
-	std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-	const size_t n = text.size();
+	std::string raw((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	std::string text;
 	size_t pos = 0;
 
-	// Skip UTF-8 BOM if present
-	if(n >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
-	   static_cast<unsigned char>(text[1]) == 0xBB &&
-	   static_cast<unsigned char>(text[2]) == 0xBF) {
-		pos = 3;
+	if(raw.size() >= 2 && static_cast<unsigned char>(raw[0]) == 0xFF &&
+	   static_cast<unsigned char>(raw[1]) == 0xFE) {
+		// Decode UTF-16LE BOM to UTF-8
+		text.reserve(raw.size() / 2);
+		for(size_t i = 2; i + 1 < raw.size(); i += 2) {
+			uint16_t cp = static_cast<uint16_t>(static_cast<unsigned char>(raw[i])) |
+						  (static_cast<uint16_t>(static_cast<unsigned char>(raw[i + 1])) << 8);
+			if(cp < 0x80) {
+				text.push_back(static_cast<char>(cp));
+			} else if(cp < 0x800) {
+				text.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+				text.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+			} else {
+				text.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+				text.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+				text.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+			}
+		}
+	} else {
+		text = std::move(raw);
+		// Skip UTF-8 BOM if present
+		if(text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
+		   static_cast<unsigned char>(text[1]) == 0xBB &&
+		   static_cast<unsigned char>(text[2]) == 0xBF) {
+			pos = 3;
+		}
 	}
+	const size_t n = text.size();
 
 	auto skipToEol = [&]() {
 		while(pos < n && text[pos] != '\n')

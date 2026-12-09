@@ -92,6 +92,10 @@ void Container::interact(const Entity *interactor) {
 	if(isOpened())
 		close();
 	else {
+		if(m_locked) {
+			printf("Container is locked!\n");
+			return;
+		}
 		if(!m_key.isDummy()) {
 			const Actor *actor = dynamic_cast<const Actor *>(interactor);
 			if(!actor || actor->inventory().find(m_key) == -1) {

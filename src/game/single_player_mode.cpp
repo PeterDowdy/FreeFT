@@ -795,6 +795,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "    <vehicle_angle>" << state.world_delta.vehicle_angle << "</vehicle_angle>\n";
 			file << "    <vehicle_hp>" << state.world_delta.vehicle_hp << "</vehicle_hp>\n";
 			file << "    <vehicle_fuel>" << state.world_delta.vehicle_fuel << "</vehicle_fuel>\n";
+			file << "    <vehicle_cannon_ammo>" << state.world_delta.vehicle_cannon_ammo
+				 << "</vehicle_cannon_ammo>\n";
 		}
 		for(const auto &m : state.world_delta.placed_mines) {
 			file << "    <placed_mine>" << m.pos.x << " " << m.pos.y << " " << m.pos.z << " "
@@ -896,6 +898,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				parseIntStrict(val, loaded.world_delta.vehicle_hp);
 			} else if(extractXmlTag(line, "vehicle_fuel", val)) {
 				parseFloatStrict(val, loaded.world_delta.vehicle_fuel);
+			} else if(extractXmlTag(line, "vehicle_cannon_ammo", val)) {
+				parseIntStrict(val, loaded.world_delta.vehicle_cannon_ammo);
 			} else if(extractXmlTag(line, "placed_mine", val)) {
 				std::istringstream iss(val);
 				PlacedMine mine;
@@ -1342,9 +1346,13 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	int restored_dead_enemies = applyWorldDelta();
 
 	if(is_bunker) {
-		m_vehicle.fuel = m_vehicle.max_fuel;
-		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
-		campaignState().vehicle_fuel = m_vehicle.max_fuel;
+		auto &camp = campaignState();
+		if(camp.vehicle_fuel < 0.0f && !camp.vehicle.empty() &&
+		   camp.vehicle != "None (On Foot)") {
+			VehicleState ref_stats;
+			configureVehicleStats(ref_stats, camp.vehicle);
+			camp.vehicle_fuel = ref_stats.max_fuel;
+		}
 	}
 
 	m_initial_enemies = 0;
@@ -1611,7 +1619,7 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 }
 
 float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
-											bool &out_crit) const {
+											bool &out_crit, bool allow_aimed) const {
 	out_crit = false;
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg) {
@@ -1662,23 +1670,25 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	float crit_chance = float(rpg->lck) * 0.02f;
 	if(rpg->voodoo_timer > 0.0)
 		crit_chance += 0.15f;
-	const Actor *attacker = m_world.refEntity<Actor>(ref);
-	switch(aimZone(attacker)) {
-	case 1: // Head
-		crit_chance += 0.15f;
-		break;
-	case 2: // Eyes
-		crit_chance += 0.30f;
-		break;
-	case 3: // Arms
-	case 4: // Legs
-		crit_chance += 0.05f;
-		break;
-	case 5: // Groin
-		crit_chance += 0.10f;
-		break;
-	default:
-		break;
+	if(allow_aimed) {
+		const Actor *attacker = m_world.refEntity<Actor>(ref);
+		switch(aimZone(attacker)) {
+		case 1: // Head
+			crit_chance += 0.15f;
+			break;
+		case 2: // Eyes
+			crit_chance += 0.30f;
+			break;
+		case 3: // Arms
+		case 4: // Legs
+			crit_chance += 0.05f;
+			break;
+		case 5: // Groin
+			crit_chance += 0.10f;
+			break;
+		default:
+			break;
+		}
 	}
 	if(!melee && hasPerkName(*rpg, "Sniper"))
 		crit_chance += 0.30f + float(rpg->lck) * 0.05f;
@@ -1977,19 +1987,22 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 
 	rpg->traits.push_back(trait_name);
 	if(trait_name == "Gifted") {
-		rpg->str = min(10, rpg->str + 1);
-		rpg->per = min(10, rpg->per + 1);
-		rpg->end = min(10, rpg->end + 1);
-		rpg->cha = min(10, rpg->cha + 1);
-		rpg->intel = min(10, rpg->intel + 1);
-		rpg->agi = min(10, rpg->agi + 1);
-		rpg->lck = min(10, rpg->lck + 1);
+		rpg->str += 1;
+		rpg->per += 1;
+		rpg->end += 1;
+		rpg->cha += 1;
+		rpg->intel += 1;
+		rpg->agi += 1;
+		rpg->lck += 1;
+		clampRacialStats(*rpg);
 	} else if(trait_name == "Bruiser") {
-		rpg->str = min(10, rpg->str + 2);
+		rpg->str += 2;
+		clampRacialStats(*rpg);
 		rpg->max_ap = max(4.0f, rpg->max_ap - 2.0f);
 		rpg->ap = min(rpg->ap, rpg->max_ap);
 	} else if(trait_name == "Small Frame") {
-		rpg->agi = min(10, rpg->agi + 1);
+		rpg->agi += 1;
+		clampRacialStats(*rpg);
 	} else if(trait_name == "Kamikaze") {
 		rpg->max_ap += 2.0f;
 		rpg->ap = min(rpg->max_ap, rpg->ap + 2.0f);
@@ -1999,8 +2012,9 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		for(int idx : {0, 1, 2, 3, 4})
 			rpg->skills[idx] = max(0, rpg->skills[idx] - 10);
 	} else if(trait_name == "Night Person") {
-		rpg->per = min(10, rpg->per + 1);
-		rpg->intel = min(10, rpg->intel + 1);
+		rpg->per += 1;
+		rpg->intel += 1;
+		clampRacialStats(*rpg);
 	} else if(trait_name == "Fast Shot") {
 		rpg->aim_zone = 0;
 		m_aim_zone = 0;
@@ -2306,11 +2320,15 @@ bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
 	if(has_pathfinder)
 		amount *= 0.75f;
 
-	int hours_add = max(1, int(std::round(amount * 0.5f)));
-	state.campaign_hours += hours_add;
-	while(state.campaign_hours >= 24) {
-		state.campaign_hours -= 24;
-		state.campaign_days++;
+	m_travel_hour_accum += amount * 0.5f;
+	if(m_travel_hour_accum >= 1.0f) {
+		int hours_add = int(m_travel_hour_accum);
+		m_travel_hour_accum -= float(hours_add);
+		state.campaign_hours += hours_add;
+		while(state.campaign_hours >= 24) {
+			state.campaign_hours -= 24;
+			state.campaign_days++;
+		}
 	}
 
 	if(state.vehicle.empty() || state.vehicle == "None (On Foot)")
@@ -2492,7 +2510,7 @@ bool SinglePlayerMode::tryStealNearby() {
 	if(!pc_actor || pc_actor->isDead() || !rpg || rpg->unconscious)
 		return false;
 
-	int steal_score = rpg->agi * 3 + max(rpg->skills[6], rpg->skills[7]);
+	int steal_score = rpg->agi * 3 + max(rpg->skills[7], rpg->skills[8]);
 	if(hasPerkName(*rpg, "Master Thief"))
 		steal_score += 15;
 	if(hasPerkName(*rpg, "Pickpocket"))
@@ -2524,8 +2542,10 @@ bool SinglePlayerMode::tryStealNearby() {
 			for(int i = 0; i < tinv.size(); i++) {
 				const auto &entry = tinv[i];
 				if(!entry.item.isDummy() && entry.count > 0) {
-					pc_actor->giveItem(entry.item, 1);
-					stolen_label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
+					Item stolen_item = entry.item;
+					stolen_label = stolen_item.name().empty() ? stolen_item.id() : stolen_item.name();
+					pc_actor->giveItem(stolen_item, 1);
+					const_cast<ActorInventory &>(tinv).remove(i, 1);
 					break;
 				}
 			}
@@ -3228,9 +3248,10 @@ void SinglePlayerMode::endTurn() {
 		}
 
 		m_enemy_turn_idx = 0;
-		m_enemy_unit_timer = 0.45;
+		m_enemy_unit_timer = 0.90;
+		m_enemy_unit_elapsed = 0.0;
 		m_enemy_turn = true;
-		m_enemy_turn_timer = double(m_enemy_turn_queue.size()) * 0.45;
+		m_enemy_turn_timer = double(m_enemy_turn_queue.size()) * 0.90;
 		pushToast("Enemy Turn (1/" + std::to_string(m_enemy_turn_queue.size()) + ")...");
 	};
 
@@ -3303,6 +3324,12 @@ void SinglePlayerMode::endTurn() {
 	refillSquadAP();
 }
 
+bool SinglePlayerMode::isActiveEnemyTurnEntity(EntityRef ref) const {
+	return m_enemy_turn && m_enemy_turn_idx >= 0 &&
+		   m_enemy_turn_idx < (int)m_enemy_turn_queue.size() &&
+		   m_enemy_turn_queue[m_enemy_turn_idx] == ref;
+}
+
 void SinglePlayerMode::setCombatMode(CombatMode mode) {
 	campaignState().combat_mode = mode;
 	if(!isTurnBasedMode(mode)) {
@@ -3311,6 +3338,7 @@ void SinglePlayerMode::setCombatMode(CombatMode mode) {
 		m_enemy_turn_queue.clear();
 		m_enemy_turn_idx = 0;
 		m_enemy_unit_timer = 0.0;
+		m_enemy_unit_elapsed = 0.0;
 		m_itb_pc_queue.clear();
 		m_itb_pc_idx = 0;
 	}
@@ -3547,8 +3575,26 @@ bool SinglePlayerMode::applyVehicleHullDamage(EntityRef pc_ref, float raw_damage
 		auto &camp = campaignState();
 		camp.vehicle = "";
 		camp.owned_vehicles.erase(destroyed_type);
-		if(destroyed_type == "Armored Personnel Carrier" || destroyed_type == "APC")
+		string dlo = toLower(destroyed_type);
+		if(dlo.find("nuke") != string::npos || dlo.find("nuclear") != string::npos) {
+			camp.owned_vehicles.erase("NukeAPC");
+			camp.owned_vehicles.erase("Nuke Carrier");
+		} else if(dlo.find("tank") != string::npos || dlo.find("sherman") != string::npos) {
+			camp.owned_vehicles.erase("Tank");
+			camp.owned_vehicles.erase("Brotherhood Tank");
+		} else if(dlo.find("apc") != string::npos || dlo.find("armored") != string::npos) {
+			camp.owned_vehicles.erase("APC");
+			camp.owned_vehicles.erase("Armored Personnel Carrier");
 			camp.owns_apc = false;
+		} else if(dlo.find("buggy") != string::npos) {
+			camp.owned_vehicles.erase("Buggy");
+			camp.owned_vehicles.erase("Dune Buggy");
+		} else if(dlo.find("scout") != string::npos) {
+			camp.owned_vehicles.erase("Scouter");
+			camp.owned_vehicles.erase("Scout Car");
+		} else if(dlo.find("hummer") != string::npos) {
+			camp.owned_vehicles.erase("Hummer");
+		}
 		camp.vehicle_hp = -1;
 		camp.vehicle_fuel = -1.0f;
 
@@ -3717,7 +3763,7 @@ void SinglePlayerMode::customizeLeader(const string &name, int s, int p, int e, 
 	rpg.agi = a;
 	rpg.lck = l;
 	clampRacialStats(rpg);
-	rpg.max_ap = clamp(5.0f + float(rpg.agi) * 0.5f, 6.0f, 12.0f);
+	rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
 	rpg.ap = rpg.max_ap;
 
 	rpg.tag_skills.clear();
@@ -3930,7 +3976,7 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 				}
 			}
 		} else if(Container *cont = m_world.refEntity<Container>(n)) {
-			if(!cont->isOpened() && !cont->isAlwaysOpened()) {
+			if(cont->isLocked() || (!cont->isOpened() && !cont->isAlwaysOpened())) {
 				float d = distance(actor_box, cont->boundingBox());
 				if(d <= best_container_dist) {
 					best_container_dist = d;
@@ -3943,9 +3989,14 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 	if(best_closed_door && (!best_closed_container || best_door_dist <= best_container_dist)) {
 		int lockpick = rpg ? rpg->skills[8] : 30;
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		bool success = lockpick >= 45 ||
-					   (m_world.random() * 100.0f < clamp(float(lockpick + bonus), 10.0f, 90.0f));
+		int diff = best_closed_door->isLocked() ? best_closed_door->lockDifficulty() : 0;
+		int threshold = 45 + diff;
+		bool success = lockpick >= threshold ||
+					   (m_world.random() * 100.0f <
+						clamp(float(lockpick + bonus - diff), 10.0f, 90.0f));
 		if(success) {
+			if(best_closed_door->isLocked())
+				best_closed_door->setLocked(false);
 			best_closed_door->interact(actor);
 			awardXP(20, "Lockpicked door");
 			pushToast("Lockpicked door (Lockpick " + std::to_string(lockpick) + "%)!");
@@ -3958,9 +4009,14 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 	if(best_closed_container) {
 		int lockpick = rpg ? rpg->skills[8] : 30;
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		bool success = lockpick >= 45 ||
-					   (m_world.random() * 100.0f < clamp(float(lockpick + bonus), 10.0f, 90.0f));
+		int diff = best_closed_container->isLocked() ? best_closed_container->lockDifficulty() : 0;
+		int threshold = 45 + diff;
+		bool success = lockpick >= threshold ||
+					   (m_world.random() * 100.0f <
+						clamp(float(lockpick + bonus - diff), 10.0f, 90.0f));
 		if(success) {
+			if(best_closed_container->isLocked())
+				best_closed_container->setLocked(false);
 			best_closed_container->open();
 			awardXP(20, "Unlocked container");
 			pushToast("Unlocked container (Lockpick " + std::to_string(lockpick) + "%)!");
@@ -4016,6 +4072,10 @@ bool SinglePlayerMode::lootNearbyContainer() {
 	}
 	if(!best_container)
 		return false;
+	if(best_container->isLocked()) {
+		pushToast("Container is locked! Use Lockpick [E].");
+		return false;
+	}
 
 	Inventory &cinv = best_container->inventory();
 	int looted = 0;
@@ -4293,7 +4353,10 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 			PlayableCharacter *p = pcAt(i);
 			if(!p)
 				continue;
-			soldierRPG(p->character().name()).in_vehicle = false;
+			SoldierRPG &member_rpg = soldierRPG(p->character().name());
+			if(!member_rpg.in_vehicle)
+				continue;
+			member_rpg.in_vehicle = false;
 			Actor *pax = m_world.refEntity<Actor>(p->entityRef());
 			if(pax && !pax->isDead()) {
 				if(i != m_active_pc) {
@@ -4364,11 +4427,16 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 		m_vehicle.hp = clamp(prev_vehicle.hp, 1, m_vehicle.max_hp);
 		m_vehicle.fuel = clamp(prev_vehicle.fuel, 0.0f, m_vehicle.max_fuel);
 		m_vehicle.cannon_ammo = clamp(prev_vehicle.cannon_ammo, 0, m_vehicle.max_cannon_ammo);
-	} else if(!had_prev && campaignState().vehicle == m_vehicle.type &&
-			  campaignState().vehicle_hp > 0) {
-		m_vehicle.hp = clamp(campaignState().vehicle_hp, 1, m_vehicle.max_hp);
-		if(campaignState().vehicle_fuel >= 0.0f)
-			m_vehicle.fuel = clamp(campaignState().vehicle_fuel, 0.0f, m_vehicle.max_fuel);
+	} else if(!had_prev && !campaignState().vehicle.empty() &&
+			  campaignState().vehicle != "None (On Foot)") {
+		VehicleState camp_ref;
+		configureVehicleStats(camp_ref, campaignState().vehicle);
+		if(camp_ref.type == m_vehicle.type) {
+			if(campaignState().vehicle_hp > 0)
+				m_vehicle.hp = clamp(campaignState().vehicle_hp, 1, m_vehicle.max_hp);
+			if(campaignState().vehicle_fuel >= 0.0f)
+				m_vehicle.fuel = clamp(campaignState().vehicle_fuel, 0.0f, m_vehicle.max_fuel);
+		}
 	}
 	m_vehicle_initialized = true;
 	m_parked_vehicle_zone = best_vehicle->ref();
@@ -4401,7 +4469,7 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 		pax->setDirAngle(m_vehicle.dir_angle);
 	}
 
-	campaignState().vehicle = vtype;
+	campaignState().vehicle = m_vehicle.type;
 	string board_msg = "Boarded " + vtype + " (" + std::to_string(m_vehicle.passenger_pcs.size()) +
 					   "/" + std::to_string(m_vehicle.seat_capacity) + " seats)!";
 	if(left_behind > 0)
@@ -4523,10 +4591,13 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 			return false;
 		inv.remove(entry_id, 1);
 		if(rpg.buffout_timer <= 0.0) {
-			rpg.buffout_str_bonus = min(2, max(0, 10 - rpg.str));
-			rpg.buffout_end_bonus = min(2, max(0, 10 - rpg.end));
-			rpg.str += rpg.buffout_str_bonus;
-			rpg.end += rpg.buffout_end_bonus;
+			int prev_str = rpg.str;
+			int prev_end = rpg.end;
+			rpg.str += 2;
+			rpg.end += 2;
+			clampRacialStats(rpg);
+			rpg.buffout_str_bonus = rpg.str - prev_str;
+			rpg.buffout_end_bonus = rpg.end - prev_end;
 		}
 		rpg.buffout_timer = 60.0 * dur_mult;
 		int max_hp = soldierMaxHP(actor, &rpg);
@@ -4547,12 +4618,16 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 			return false;
 		inv.remove(entry_id, 1);
 		if(rpg.mentats_timer <= 0.0) {
-			rpg.mentats_per_bonus = min(2, max(0, 10 - rpg.per));
-			rpg.mentats_int_bonus = min(2, max(0, 10 - rpg.intel));
-			rpg.mentats_cha_bonus = min(2, max(0, 10 - rpg.cha));
-			rpg.per += rpg.mentats_per_bonus;
-			rpg.intel += rpg.mentats_int_bonus;
-			rpg.cha += rpg.mentats_cha_bonus;
+			int prev_per = rpg.per;
+			int prev_int = rpg.intel;
+			int prev_cha = rpg.cha;
+			rpg.per += 2;
+			rpg.intel += 2;
+			rpg.cha += 2;
+			clampRacialStats(rpg);
+			rpg.mentats_per_bonus = rpg.per - prev_per;
+			rpg.mentats_int_bonus = rpg.intel - prev_int;
+			rpg.mentats_cha_bonus = rpg.cha - prev_cha;
 		}
 		rpg.mentats_timer = 60.0 * dur_mult;
 		pushToast("Used Mentats (+2 PER, +2 INT, +2 CHA)");
@@ -4569,8 +4644,10 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 			return false;
 		inv.remove(entry_id, 1);
 		if(rpg.psycho_timer <= 0.0) {
-			rpg.psycho_int_penalty = min(2, max(0, rpg.intel - 1));
-			rpg.intel -= rpg.psycho_int_penalty;
+			int prev_int = rpg.intel;
+			rpg.intel -= 2;
+			clampRacialStats(rpg);
+			rpg.psycho_int_penalty = prev_int - rpg.intel;
 		}
 		rpg.psycho_timer = 60.0 * dur_mult;
 		pushToast("Used Psycho (+25% DR, -2 INT for 60s)");
@@ -5012,6 +5089,7 @@ void SinglePlayerMode::saveWorldDelta() {
 	delta.vehicle_angle = m_vehicle.dir_angle;
 	delta.vehicle_hp = m_vehicle.hp;
 	delta.vehicle_fuel = m_vehicle.fuel;
+	delta.vehicle_cannon_ammo = m_vehicle.cannon_ammo;
 	delta.placed_mines = m_placed_mines;
 }
 
@@ -5092,6 +5170,8 @@ int SinglePlayerMode::applyWorldDelta() {
 		if(delta.vehicle_hp > 0)
 			m_vehicle.hp = clamp(delta.vehicle_hp, 1, m_vehicle.max_hp);
 		m_vehicle.fuel = clamp(delta.vehicle_fuel, 0.0f, m_vehicle.max_fuel);
+		if(delta.vehicle_cannon_ammo >= 0)
+			m_vehicle.cannon_ammo = clamp(delta.vehicle_cannon_ammo, 0, m_vehicle.max_cannon_ammo);
 		m_vehicle.ram_cooldown = 0.0;
 		m_vehicle.passenger_pcs.clear();
 		for(int i = 0; i < pcCount(); i++) {
@@ -5118,6 +5198,8 @@ int SinglePlayerMode::applyWorldDelta() {
 		m_vehicle.dir_angle = delta.vehicle_angle;
 		m_vehicle.hp = clamp(delta.vehicle_hp, 1, m_vehicle.max_hp);
 		m_vehicle.fuel = clamp(delta.vehicle_fuel, 0.0f, m_vehicle.max_fuel);
+		if(delta.vehicle_cannon_ammo >= 0)
+			m_vehicle.cannon_ammo = clamp(delta.vehicle_cannon_ammo, 0, m_vehicle.max_cannon_ammo);
 		m_vehicle.ram_cooldown = 0.0;
 		m_vehicle.passenger_pcs.clear();
 		float3 park_pos = m_vehicle.pos;
@@ -5145,6 +5227,7 @@ int SinglePlayerMode::applyWorldDelta() {
 	delta.vehicle_angle = 0.0f;
 	delta.vehicle_hp = 0;
 	delta.vehicle_fuel = 100.0f;
+	delta.vehicle_cannon_ammo = -1;
 	delta.placed_mines.clear();
 	return restored_dead_enemies;
 }
@@ -5303,9 +5386,13 @@ void SinglePlayerMode::healSquad() {
 		if(missing > 0)
 			adjustActorHP(actor, missing);
 	}
-	m_vehicle.fuel = m_vehicle.max_fuel;
-	m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
-	campaignState().vehicle_fuel = m_vehicle.max_fuel;
+	auto &camp = campaignState();
+	if(camp.vehicle_fuel < 0.0f && !camp.vehicle.empty() &&
+	   camp.vehicle != "None (On Foot)") {
+		VehicleState ref_stats;
+		configureVehicleStats(ref_stats, camp.vehicle);
+		camp.vehicle_fuel = ref_stats.max_fuel;
+	}
 }
 
 string SinglePlayerMode::restSquadOnWorldMap() {
@@ -5751,12 +5838,17 @@ void SinglePlayerMode::tick(double time_diff) {
 			freezeHostiles(active_enemy);
 
 			m_enemy_unit_timer -= time_diff;
+			m_enemy_unit_elapsed += time_diff;
 			m_enemy_turn_timer = max(0.0, m_enemy_turn_timer - time_diff);
 
 			const ThinkingEntity *cur_ent =
 				active_enemy ? m_world.refEntity<ThinkingEntity>(active_enemy) : nullptr;
 			bool cur_dead = !cur_ent || cur_ent->isDead();
-			if(m_enemy_unit_timer <= 0.0 || cur_dead) {
+			bool cur_attacking =
+				cur_ent && !cur_dead && cur_ent->currentOrder() == OrderTypeId::attack;
+			bool timed_out =
+				m_enemy_unit_timer <= 0.0 && (!cur_attacking || m_enemy_unit_elapsed >= 2.0);
+			if(timed_out || cur_dead) {
 				m_enemy_turn_idx++;
 				while(m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
 					const ThinkingEntity *next_ent =
@@ -5770,6 +5862,7 @@ void SinglePlayerMode::tick(double time_diff) {
 					m_enemy_turn = false;
 					m_enemy_turn_timer = 0.0;
 					m_enemy_unit_timer = 0.0;
+					m_enemy_unit_elapsed = 0.0;
 					m_enemy_turn_queue.clear();
 					m_enemy_turn_idx = 0;
 					if(combatMode() == CombatMode::itb) {
@@ -5825,9 +5918,10 @@ void SinglePlayerMode::tick(double time_diff) {
 						pushToast("Player Turn - AP Refilled!");
 					}
 				} else {
-					m_enemy_unit_timer = 0.45;
+					m_enemy_unit_timer = 0.90;
+					m_enemy_unit_elapsed = 0.0;
 					m_enemy_turn_timer =
-						double((int)m_enemy_turn_queue.size() - m_enemy_turn_idx) * 0.45;
+						double((int)m_enemy_turn_queue.size() - m_enemy_turn_idx) * 0.90;
 					pushToast("Enemy Turn (" + std::to_string(m_enemy_turn_idx + 1) + "/" +
 							  std::to_string(m_enemy_turn_queue.size()) + ")...");
 				}
@@ -6340,7 +6434,8 @@ void SinglePlayerMode::tick(double time_diff) {
 					rpg.bleedout_accum = 0.0;
 					pushToast(pc_entry.character().name() + " regained consciousness!");
 				} else {
-					if(actor->currentOrder() != OrderTypeId::idle)
+					if(actor->currentOrder() != OrderTypeId::idle &&
+					   actor->currentOrder() != OrderTypeId::change_stance)
 						actor->setOrder(POrder(new IdleOrder()), true);
 					rpg.bleedout_accum += time_diff;
 					if(rpg.bleedout_accum >= 3.0) {
@@ -6370,10 +6465,11 @@ void SinglePlayerMode::tick(double time_diff) {
 				rpg.buffout_timer -= time_diff;
 				if(rpg.buffout_timer <= 0.0) {
 					rpg.buffout_timer = 0.0;
-					rpg.str = max(1, rpg.str - rpg.buffout_str_bonus);
-					rpg.end = max(1, rpg.end - rpg.buffout_end_bonus);
+					rpg.str -= rpg.buffout_str_bonus;
+					rpg.end -= rpg.buffout_end_bonus;
 					rpg.buffout_str_bonus = 0;
 					rpg.buffout_end_bonus = 0;
+					clampRacialStats(rpg);
 					pushToast(pc_entry.character().name() + ": Buffout wore off");
 				}
 			}
@@ -6381,12 +6477,13 @@ void SinglePlayerMode::tick(double time_diff) {
 				rpg.mentats_timer -= time_diff;
 				if(rpg.mentats_timer <= 0.0) {
 					rpg.mentats_timer = 0.0;
-					rpg.per = max(1, rpg.per - rpg.mentats_per_bonus);
-					rpg.intel = max(1, rpg.intel - rpg.mentats_int_bonus);
-					rpg.cha = max(1, rpg.cha - rpg.mentats_cha_bonus);
+					rpg.per -= rpg.mentats_per_bonus;
+					rpg.intel -= rpg.mentats_int_bonus;
+					rpg.cha -= rpg.mentats_cha_bonus;
 					rpg.mentats_per_bonus = 0;
 					rpg.mentats_int_bonus = 0;
 					rpg.mentats_cha_bonus = 0;
+					clampRacialStats(rpg);
 					pushToast(pc_entry.character().name() + ": Mentats wore off");
 				}
 			}
@@ -6394,8 +6491,9 @@ void SinglePlayerMode::tick(double time_diff) {
 				rpg.psycho_timer -= time_diff;
 				if(rpg.psycho_timer <= 0.0) {
 					rpg.psycho_timer = 0.0;
-					rpg.intel = min(10, rpg.intel + rpg.psycho_int_penalty);
+					rpg.intel += rpg.psycho_int_penalty;
 					rpg.psycho_int_penalty = 0;
+					clampRacialStats(rpg);
 					pushToast(pc_entry.character().name() + ": Psycho wore off");
 				}
 			}
@@ -6570,6 +6668,7 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 
 			FBox actor_box = actor->boundingBox();
+			bool pc_in_radiation = false;
 			for(int n = 0; n < m_world.entityCount(); n++) {
 				Trigger *trigger = m_world.refEntity<Trigger>(n);
 				if(!trigger)
@@ -6675,22 +6774,25 @@ void SinglePlayerMode::tick(double time_diff) {
 							m_in_radiation_zone = true;
 							pushToast("Entering radiation zone!");
 						}
-						m_rad_accum += time_diff;
-						if(m_rad_accum >= 0.5) {
-							int ticks = int(m_rad_accum / 0.5);
-							m_rad_accum -= double(ticks) * 0.5;
-							if(rpg.rad_resist_timer <= 0.0 && !isRobotSoldier(rpg, actor)) {
-								float rad_scale = 1.0f;
-								int rad_ranks = perkRank(rpg, "Rad Resistance");
-								if(rad_ranks > 0)
-									rad_scale *= (rad_ranks >= 2 ? 0.25f : 0.5f);
-								if(hasTrait(rpg, "Fast Metabolism"))
-									rad_scale *= 1.5f;
-								int rad_gain = max(1, int(std::round(float(ticks) * rad_scale)));
-								if(rad_ranks > 0 && ticks == 1 &&
-								   m_world.random() < (rad_ranks >= 2 ? 0.75f : 0.5f))
-									rad_gain = 0;
-								rpg.radiation = min(1000, rpg.radiation + rad_gain);
+						if(!pc_in_radiation) {
+							pc_in_radiation = true;
+							rpg.rad_accum += time_diff;
+							if(rpg.rad_accum >= 0.5) {
+								int ticks = int(rpg.rad_accum / 0.5);
+								rpg.rad_accum -= double(ticks) * 0.5;
+								if(rpg.rad_resist_timer <= 0.0 && !isRobotSoldier(rpg, actor)) {
+									float rad_scale = 1.0f;
+									int rad_ranks = perkRank(rpg, "Rad Resistance");
+									if(rad_ranks > 0)
+										rad_scale *= (rad_ranks >= 2 ? 0.25f : 0.5f);
+									if(hasTrait(rpg, "Fast Metabolism"))
+										rad_scale *= 1.5f;
+									int rad_gain = max(1, int(std::round(float(ticks) * rad_scale)));
+									if(rad_ranks > 0 && ticks == 1 &&
+									   m_world.random() < (rad_ranks >= 2 ? 0.75f : 0.5f))
+										rad_gain = 0;
+									rpg.radiation = min(1000, rpg.radiation + rad_gain);
+								}
 							}
 						}
 					}
@@ -6729,14 +6831,14 @@ void SinglePlayerMode::tick(double time_diff) {
 					}
 				}
 			}
+			if(!pc_in_radiation)
+				rpg.rad_accum = 0.0;
 		}
 	}
 	if(!overlapping_bunker_exit)
 		m_in_bunker_exit = false;
-	if(!overlapping_radiation) {
+	if(!overlapping_radiation)
 		m_in_radiation_zone = false;
-		m_rad_accum = 0.0;
-	}
 
 	// Squad AI stances for idle non-active alive PCs in Real-Time mode
 	if(combatMode() == CombatMode::real_time && pcCount() > 1) {

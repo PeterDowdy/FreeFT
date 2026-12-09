@@ -432,7 +432,7 @@ class CreateServerDialog : public ui::Window {
 											  "assault",	"scavenger",	   "skirmish"};
 	static constexpr const char *s_mode_labels[] = {
 		"Deathmatch", "Team Deathmatch", "Capture the Flag", "Assault", "Scavenger", "Skirmish"};
-	static constexpr int s_ports[] = {27150, 27151, 27152, 27155, 0};
+	static constexpr int s_ports[] = {27150, 27152, 27153, 27155, 0};
 	static constexpr int s_max_players[] = {4, 8, 12, 16};
 	static constexpr int s_time_limits_min[] = {5, 10, 15, 20};
 	static constexpr int s_dm_scores[] = {10, 25, 50};
