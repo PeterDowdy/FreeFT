@@ -1694,6 +1694,11 @@ const SoldierRPG *SinglePlayerMode::soldierRPGForEntity(EntityRef ref) const {
 	return it != soldiers.end() ? &it->second : nullptr;
 }
 
+int SinglePlayerMode::soldierMaxHPForEntity(EntityRef ref) const {
+	const Actor *actor = m_world.refEntity<Actor>(ref);
+	return soldierMaxHP(actor, soldierRPGForEntity(ref));
+}
+
 static int weaponSkillForProto(const SoldierRPG &rpg, const Weapon &weapon) {
 	// 0:Small Guns, 1:Big Guns, 2:Energy Weapons, 3:Melee, 4:Throwing
 	if(weapon.isDummy())

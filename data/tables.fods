@@ -6080,7 +6080,7 @@
       <text:p>rifle</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>9mm</text:p>
+      <text:p>12ga</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string" calcext:value-type="string">
       <text:p>bullet</text:p>

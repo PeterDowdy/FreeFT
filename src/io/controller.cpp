@@ -5686,6 +5686,15 @@ void Controller::update(double time_diff) {
 				if(resolved.size() > 96)
 					resolved = resolved.substr(0, 93) + "...";
 				toast = "New Objective: " + resolved;
+			} else if(toast.starts_with("[Radio] ")) {
+				size_t colon = toast.rfind(": ");
+				if(colon != string::npos && colon + 2 < toast.size()) {
+					string key = toast.substr(colon + 2);
+					string resolved = lookupLocale(key, key);
+					if(resolved.size() > 96)
+						resolved = resolved.substr(0, 93) + "...";
+					toast = toast.substr(0, colon + 2) + resolved;
+				}
 			} else if(toast.find(' ') == string::npos && toast.find('_') != string::npos) {
 				string resolved = lookupLocale(toast, toast);
 				if(resolved.size() > 110)

@@ -189,7 +189,10 @@ void HudMainPanel::onUpdate(double time_diff) {
 
 	if(actor) {
 		const Weapon &weapon = actor->inventory().weapon();
-		m_hud_char_icon->setHP(actor->hitPoints(), actor->proto().actor->hit_points);
+		int max_hp = actor->proto().actor->hit_points;
+		if(const auto *sp = game::SinglePlayerMode::activeInstance())
+			max_hp = sp->soldierMaxHPForEntity(actor->ref());
+		m_hud_char_icon->setHP(actor->hitPoints(), max_hp);
 		m_hud_weapon->setWeapon(weapon);
 		m_hud_weapon->setAmmoCount(actor->inventory().ammo().count);
 		if(m_prefer_burst && (weapon.attackModes() & AttackMode::burst))

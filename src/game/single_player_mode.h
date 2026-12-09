@@ -231,6 +231,7 @@ class SinglePlayerMode : public GameMode {
 	const SoldierRPG *activeSoldierRPG() const;
 	SoldierRPG *soldierRPGForEntity(EntityRef ref);
 	const SoldierRPG *soldierRPGForEntity(EntityRef ref) const;
+	int soldierMaxHPForEntity(EntityRef ref) const;
 	float rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const;
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit, bool allow_aimed = true) const;

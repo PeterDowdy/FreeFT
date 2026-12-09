@@ -929,10 +929,13 @@ void Actor::onAttackMiss(bool is_pellet) {
 
 	if(random() < fumble_chance) {
 		FumbleResult fr = rollFumbleTable(int(random() * 100.0f), is_jinxed);
-		pushCombatLogHelper(sp, actor_name + ": " + string(fr.desc));
+		bool uses_ammo = m_inventory.weapon().needAmmo();
+		string fumble_desc = (!uses_ammo && (fr.weapon_jam || fr.lose_ammo)) ?
+								 string("Critical miss! Stumbled and lost balance.") :
+								 string(fr.desc);
+		pushCombatLogHelper(sp, actor_name + ": " + fumble_desc);
 
-		if((fr.weapon_jam || fr.lose_ammo) && m_inventory.weapon().needAmmo() &&
-		   m_inventory.ammo().count > 0) {
+		if((fr.weapon_jam || fr.lose_ammo) && uses_ammo && m_inventory.ammo().count > 0) {
 			int lost = (fr.weapon_jam && fr.lose_ammo) ? min(2, m_inventory.ammo().count) : 1;
 			m_inventory.useAmmo(lost);
 		}
