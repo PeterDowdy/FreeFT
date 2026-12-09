@@ -43,6 +43,7 @@ class Controller {
 
 	int exitRequested() const { return m_is_exiting; }
 	string consumeRequestedMap();
+	bool consumeSkipSyncOnMapSwitch();
 
 	double timeMultiplier() const;
 	void setTimeMultiplier(double mul) { m_time_multiplier = mul; }
@@ -197,6 +198,7 @@ class Controller {
 	bool m_god_mode;
 	int m_hud_cycle_step;
 	string m_requested_map;
+	bool m_skip_sync_on_map_switch = false;
 
 	bool m_tactical_pause = false;
 	bool m_command_all_squad = false;

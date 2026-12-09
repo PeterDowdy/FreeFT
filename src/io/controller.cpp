@@ -1678,6 +1678,12 @@ string Controller::consumeRequestedMap() {
 	return out;
 }
 
+bool Controller::consumeSkipSyncOnMapSwitch() {
+	bool out = m_skip_sync_on_map_switch;
+	m_skip_sync_on_map_switch = false;
+	return out;
+}
+
 void Controller::healActor(Actor *actor) {
 	if(!actor || actor->isDead())
 		return;
@@ -3257,7 +3263,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			}
 			closeHubModal();
-			m_requested_map = target_map;
+			m_skip_sync_on_map_switch = true;
+	m_requested_map = target_map;
 			showHudNotification(
 				stdFormat("Loaded %s: %s", s_slot_labels[idx], target_map.c_str()));
 		};
@@ -4055,6 +4062,7 @@ void Controller::quickLoadCampaign() {
 		showHudNotification(std::move(msg));
 		return;
 	}
+	m_skip_sync_on_map_switch = true;
 	m_requested_map = target_map;
 	string msg = stdFormat("Loaded campaign: %s", target_map.c_str());
 	printf("%s\n", msg.c_str());
@@ -4308,6 +4316,9 @@ void Controller::onInput(const InputEvent &event) {
 		} else if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				  event.keyDown(InputKey::esc) || event.mouseButtonDown(InputButton::left)) {
 			dismissDialogue();
+			if(m_hub_modal == HubModal::world_map && !m_travel_target_map.empty() &&
+			   m_travel_progress > 0.0f && m_travel_progress < 1.0f)
+				m_travel_active = true;
 		}
 		return;
 	}
@@ -5505,7 +5516,6 @@ void Controller::update(double time_diff) {
 			string sp_title, sp_desc, enc_map;
 			if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
 				m_travel_active = false;
-				m_travel_encounter_checked = false;
 				if(!enc_map.empty() && !mapFileExists(enc_map))
 					enc_map.clear();
 				m_dialogue_launch_map = enc_map;

@@ -75,6 +75,7 @@ bool GameLoop::onTick(double time_diff) {
 
 	if(m_world && !m_world->isClient() && !m_world->isServer() && m_controller) {
 		string requested_map = m_controller->consumeRequestedMap();
+		bool skip_sync = m_controller->consumeSkipSyncOnMapSwitch();
 		if(requested_map.empty()) {
 			if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode()))
 				requested_map = sp->consumeNextMap();
@@ -86,8 +87,10 @@ bool GameLoop::onTick(double time_diff) {
 				printf("Error: Cannot switch map without graphics device\n");
 			} else {
 				printf("Hot-switching singleplayer map to '%s'\n", requested_map.c_str());
-				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode()))
-					sp->syncSquadToCampaignState();
+				if(!skip_sync) {
+					if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode()))
+						sp->syncSquadToCampaignState();
+				}
 				m_controller.reset();
 				m_world.reset(new World(requested_map, World::Mode::single_player));
 				m_world->assignGameMode<SinglePlayerMode>(
