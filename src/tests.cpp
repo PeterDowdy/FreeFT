@@ -6,9 +6,12 @@
 #include "game/entity.h"
 #include "game/entity_map.h"
 #include "game/impact.h"
+#include "game/perks.h"
 #include "game/projectile.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
+#include "game/vehicle.h"
+#include "game/world_map.h"
 #include "grid.h"
 #include "navi_heightmap.h"
 #include "navi_map.h"
@@ -17,6 +20,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fwk/io/file_stream.h>
+#include <fwk/io/memory_stream.h>
 
 using namespace game;
 
@@ -425,6 +429,106 @@ void testCritAndFumbleTables() {
 	printf("  PASS\n");
 }
 
+EntityRef makeTestEntityRef(int index, int unique_id) {
+	auto saver = memorySaver();
+	encodeInt(saver, index);
+	encodeInt(saver, unique_id);
+	auto loader = memoryLoader(saver.data());
+	EntityRef ref;
+	ref.load(loader);
+	return ref;
+}
+
+void testPerksVehiclesAndWorldMap() {
+	printf("[TEST] PerkDatabase (107 perks, 22 traits), VehicleInstance & WorldFogOfWar...\n");
+
+	// 1. PerkDatabase verification
+	auto &pdb = PerkDatabase::instance();
+	CHECK(pdb.allPerks().size() >= 100);
+	CHECK(pdb.allTraits().size() == 22);
+	CHECK(pdb.findPerk("Sniper") != nullptr);
+	CHECK(pdb.findPerk("Cautious Nature") != nullptr);
+	CHECK(pdb.findPerk("Road Warrior") != nullptr);
+	CHECK(pdb.findTrait("Fast Shot") != nullptr);
+
+	// 2. VehicleInstance: hull DT/DR mitigation, seat boarding/firing ports, weighted trunk limits
+	VehicleInstance apc("APC", 1, float3(10.0f, 0.0f, 10.0f), 0.0f, 0);
+	CHECK(apc.type == "APC");
+	CHECK(apc.spec().has_turret);
+	CHECK(apc.spec().seat_capacity == 6);
+	CHECK(apc.spec().firing_ports == 4);
+	CHECK(apc.hp == apc.max_hp && apc.hp == 450);
+
+	// Hull DT (14) & DR (0.55) mitigation
+	int hp_before = apc.hp;
+	int crew_leak_small = apc.takeHullDamage(10, false); // below DT 14 -> 0 damage
+	CHECK(crew_leak_small == 0);
+	CHECK(apc.hp == hp_before);
+	int crew_leak_med = apc.takeHullDamage(54, false); // (54-14)=40, *(1-0.55)=18 hull dmg
+	CHECK(crew_leak_med == 0);
+	CHECK(apc.hp < hp_before && apc.hp > hp_before - 54);
+	CHECK(!apc.destroyed);
+
+	// Seat boarding & firing ports (seat 0 = driver, seat 1 = gunner, seats 2..5 = firing ports)
+	EntityRef driver = makeTestEntityRef(1, 101);
+	EntityRef gunner = makeTestEntityRef(2, 102);
+	EntityRef port1 = makeTestEntityRef(3, 103);
+	EntityRef port2 = makeTestEntityRef(4, 104);
+	int seat = -1;
+	CHECK(apc.board(driver, seat) && seat == 0);
+	CHECK(apc.board(gunner, seat) && seat == 1);
+	CHECK(apc.board(port1, seat) && seat == 2);
+	CHECK(apc.board(port2, seat) && seat == 3);
+	CHECK(apc.hasDriver() && apc.hasGunner());
+	CHECK(apc.occupantCount() == 4);
+	CHECK(!apc.canFireFromPort(driver));
+	CHECK(!apc.canFireFromPort(gunner));
+	CHECK(apc.canFireFromPort(port1));
+	CHECK(apc.canFireFromPort(port2));
+	CHECK(apc.disembark(port2));
+	CHECK(apc.occupantCount() == 3);
+
+	// Weighted trunk limits (APC trunk capacity = 500 lbs)
+	CHECK_NEAR(apc.trunkCapacity(), 500.0f, 1e-3f);
+	CHECK(apc.addTrunkItem("minigun", 2, 100.0f));
+	CHECK_NEAR(apc.trunkWeight(), 200.0f, 1e-3f);
+	CHECK(apc.addTrunkItem("power_armour", 1, 250.0f));
+	CHECK_NEAR(apc.trunkWeight(), 450.0f, 1e-3f);
+	CHECK(!apc.addTrunkItem("heavy_crate", 1, 100.0f)); // exceeds 500 lbs
+	string removed_id;
+	CHECK(apc.removeTrunkItem(0, 1, removed_id) && removed_id == "minigun");
+	CHECK_NEAR(apc.trunkWeight(), 350.0f, 1e-3f);
+
+	// Destruction test
+	int overkill = apc.takeHullDamage(2000, true);
+	CHECK(apc.destroyed && apc.hp == 0 && overkill > 0);
+
+	// 3. WorldFogOfWar: revealAround, sampleVisibility, serialize/deserialize round-trip
+	WorldFogOfWar fow;
+	fow.reset();
+	CHECK_NEAR(fow.sampleVisibility(float2(0.50f, 0.50f)), 0.0f, 1e-5f);
+	CHECK_NEAR(fow.exploredFraction(), 0.0f, 1e-5f);
+
+	fow.revealAround(float2(0.50f, 0.50f), 0.12f, false);
+	float vis_center = fow.sampleVisibility(float2(0.50f, 0.50f));
+	float vis_far = fow.sampleVisibility(float2(0.05f, 0.05f));
+	CHECK(vis_center > 0.90f);
+	CHECK_NEAR(vis_far, 0.0f, 1e-5f);
+	CHECK(fow.exploredFraction() > 0.0f);
+
+	string encoded = fow.serialize();
+	CHECK(!encoded.empty());
+	WorldFogOfWar restored;
+	restored.reset();
+	CHECK(restored.deserialize(encoded));
+	CHECK_NEAR(restored.sampleVisibility(float2(0.50f, 0.50f)), vis_center, 0.02f);
+	CHECK_NEAR(restored.sampleVisibility(float2(0.05f, 0.05f)), 0.0f, 1e-5f);
+	CHECK_NEAR(restored.exploredFraction(), fow.exploredFraction(), 0.02f);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 int main() {
@@ -434,6 +538,7 @@ int main() {
 	testProjectileAndImpactMath();
 	testNaviMapPathfinding();
 	testCritAndFumbleTables();
+	testPerksVehiclesAndWorldMap();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

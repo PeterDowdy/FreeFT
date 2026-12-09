@@ -13,6 +13,7 @@
 #include "res_manager.h"
 #include "sys/config.h"
 #include "sys/gfx_device.h"
+#include "sys/locale.h"
 #include "ui/button.h"
 #include "ui/file_dialog.h"
 #include "ui/image_button.h"
@@ -83,7 +84,8 @@ class OptionsDialog : public ui::Window {
 
 		int w = width(), h = height();
 
-		string header = format("Options   |   Current: %x% (%)", res.x, res.y,
+		string header = format("%   |   Current: %x% (%)",
+							   locale::get("mainMenu_options", "Options"), res.x, res.y,
 							   fullscreen ? "Fullscreen" : "Windowed");
 		PTextBox title_box = make_shared<TextBox>(IRect(12, 10, w - 12, 34), header.c_str());
 		title_box->setFont(WindowStyle::fonts[1]);
@@ -449,8 +451,11 @@ class CreateServerDialog : public ui::Window {
 		: Window(rect), m_maps(std::move(maps)), m_out_config(out_config) {
 		int w = width(), h = height();
 
+		string dialog_title = format("% (% / %)", locale::get("multiplayerTitle", "Multiplayer"),
+									 locale::get("multiplayerHost", "Host"),
+									 locale::get("multiplayerJoin", "Join"));
 		PTextBox title_box =
-			make_shared<TextBox>(IRect(12, 10, w - 12, 36), "Create Multiplayer Server");
+			make_shared<TextBox>(IRect(12, 10, w - 12, 36), dialog_title.c_str());
 		title_box->setFont(WindowStyle::fonts[1]);
 		attach(title_box);
 
@@ -490,8 +495,8 @@ class CreateServerDialog : public ui::Window {
 		attach(m_turn_based_btn);
 		attach(m_budget_btn);
 
-		m_start_btn =
-			make_shared<Button>(IRect(w / 2 - 145, h - 38, w / 2 - 10, h - 12), "Start Server", 100);
+		m_start_btn = make_shared<Button>(IRect(w / 2 - 145, h - 38, w / 2 - 10, h - 12),
+										  locale::get("multiplayerHost", "Start Server"), 100);
 		PButton cancel_btn =
 			make_shared<Button>(IRect(w / 2 + 10, h - 38, w / 2 + 145, h - 12), "Cancel", 0);
 		attach(m_start_btn);
@@ -648,14 +653,22 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	m_back_rect = (IRect)FRect(float2(rect.center()) - float2(m_back->size2D()) * 0.5f,
 							   float2(rect.center()) + float2(m_back->size2D()) * 0.5f);
 
-	m_new_campaign = makeButton(m_back_rect.min() + int2(500, 25), "New campaign");
-	m_load_campaign = makeButton(m_back_rect.min() + int2(500, 70), "Load campaign");
-	m_single_player = makeButton(m_back_rect.min() + int2(500, 115), "Single player");
-	m_multi_player = makeButton(m_back_rect.min() + int2(500, 160), "Multi player");
-	m_create_server = makeButton(m_back_rect.min() + int2(500, 205), "Create server");
-	m_options = makeButton(m_back_rect.min() + int2(500, 250), "Options");
-	m_credits = makeButton(m_back_rect.min() + int2(500, 295), "Credits");
-	m_exit = makeButton(m_back_rect.min() + int2(500, 340), "Exit");
+	m_new_campaign = makeButton(m_back_rect.min() + int2(500, 25),
+								locale::get("singleMenu_newCampaign", "New campaign"));
+	m_load_campaign = makeButton(m_back_rect.min() + int2(500, 70),
+								 locale::get("singleMenu_loadCampaign", "Load campaign"));
+	m_single_player = makeButton(m_back_rect.min() + int2(500, 115),
+								 locale::get("mainMenu_singlePlayer", "Single player"));
+	m_multi_player = makeButton(m_back_rect.min() + int2(500, 160),
+								locale::get("mainMenu_multiplayer", "Multi player"));
+	m_create_server = makeButton(m_back_rect.min() + int2(500, 205),
+								 locale::get("multiplayerHost", "Create server"));
+	m_options = makeButton(m_back_rect.min() + int2(500, 250),
+						   locale::get("mainMenu_options", "Options"));
+	m_credits = makeButton(m_back_rect.min() + int2(500, 295),
+						   locale::get("mainMenu_credits", "Credits"));
+	m_exit = makeButton(m_back_rect.min() + int2(500, 340),
+						locale::get("mainMenu_exit", "Exit"));
 
 	attach(m_new_campaign);
 	attach(m_load_campaign);

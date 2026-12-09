@@ -19,6 +19,7 @@ constexpr int kPanelMargin = 12;
 constexpr int kHeaderHeight = 26;
 constexpr int kToolbarHeight = 26;
 constexpr int kRowHeight = 20;
+constexpr int kMaxRulesShown = 6;
 
 static const char *s_cond_presets[] = {
 	"ZoneEntered(zone_1, player_1)",
@@ -102,6 +103,27 @@ void copyXmlSubtree(CXmlNode src, XmlNode dst) {
 }
 
 std::map<const TriggerEditor *, XmlDocument> s_preserved_trigger_scripts;
+std::map<const TriggerEditor *, int> s_rule_scroll;
+
+int getRuleScroll(const TriggerEditor *editor, int total_rules) {
+	int max_scroll = max(0, total_rules - kMaxRulesShown);
+	auto it = s_rule_scroll.find(editor);
+	if(it == s_rule_scroll.end())
+		return 0;
+	return clamp(it->second, 0, max_scroll);
+}
+
+void ensureRuleVisible(const TriggerEditor *editor, int selected, int total_rules) {
+	int max_scroll = max(0, total_rules - kMaxRulesShown);
+	int scroll = getRuleScroll(editor, total_rules);
+	if(selected >= 0) {
+		if(selected < scroll)
+			scroll = selected;
+		else if(selected >= scroll + kMaxRulesShown)
+			scroll = selected - kMaxRulesShown + 1;
+	}
+	s_rule_scroll[editor] = clamp(scroll, 0, max_scroll);
+}
 
 void preserveTriggerScript(const TriggerEditor *editor, CXmlNode script_node) {
 	if(!script_node)
@@ -120,6 +142,7 @@ int TriggerEditor::addRule(string name, bool repeatable) {
 	rule.repeatable = repeatable;
 	m_rules.push_back(std::move(rule));
 	m_selected_rule = (int)m_rules.size() - 1;
+	ensureRuleVisible(this, m_selected_rule, (int)m_rules.size());
 	return m_selected_rule;
 }
 
@@ -131,6 +154,7 @@ bool TriggerEditor::removeRule(int index) {
 		m_selected_rule = -1;
 	else
 		m_selected_rule = clamp(m_selected_rule, 0, (int)m_rules.size() - 1);
+	ensureRuleVisible(this, m_selected_rule, (int)m_rules.size());
 	return true;
 }
 
@@ -178,15 +202,18 @@ bool TriggerEditor::toggleRepeatable(int rule_index) {
 void TriggerEditor::selectRule(int index) {
 	if(m_rules.empty()) {
 		m_selected_rule = -1;
+		s_rule_scroll.erase(this);
 		return;
 	}
 	m_selected_rule = clamp(index, 0, (int)m_rules.size() - 1);
+	ensureRuleVisible(this, m_selected_rule, (int)m_rules.size());
 }
 
 void TriggerEditor::clear() {
 	m_rules.clear();
 	m_selected_rule = -1;
 	s_preserved_trigger_scripts.erase(this);
+	s_rule_scroll.erase(this);
 }
 
 void TriggerEditor::loadFromXML(CXmlNode root) {
@@ -338,6 +365,24 @@ bool TriggerEditor::processInput(const InputState &state, const IRect &viewport)
 		selectRule(min((int)m_rules.size() - 1, m_selected_rule + 1));
 		return true;
 	}
+	if(state.isKeyDown(InputKey::pageup) && (int)m_rules.size() > kMaxRulesShown) {
+		int max_scroll = (int)m_rules.size() - kMaxRulesShown;
+		int scroll = clamp(getRuleScroll(this, (int)m_rules.size()) - kMaxRulesShown, 0, max_scroll);
+		s_rule_scroll[this] = scroll;
+		if(m_selected_rule >= 0)
+			m_selected_rule =
+				clamp(m_selected_rule, scroll, min((int)m_rules.size() - 1, scroll + kMaxRulesShown - 1));
+		return true;
+	}
+	if(state.isKeyDown(InputKey::pagedown) && (int)m_rules.size() > kMaxRulesShown) {
+		int max_scroll = (int)m_rules.size() - kMaxRulesShown;
+		int scroll = clamp(getRuleScroll(this, (int)m_rules.size()) + kMaxRulesShown, 0, max_scroll);
+		s_rule_scroll[this] = scroll;
+		if(m_selected_rule >= 0)
+			m_selected_rule =
+				clamp(m_selected_rule, scroll, min((int)m_rules.size() - 1, scroll + kMaxRulesShown - 1));
+		return true;
+	}
 	if(state.isKeyDown('n')) {
 		addRule();
 		return true;
@@ -408,12 +453,15 @@ bool TriggerEditor::processInput(const InputState &state, const IRect &viewport)
 
 		// Rule list rows
 		int list_y0 = pr.y() + kHeaderHeight + kToolbarHeight + 12;
-		int max_rules_shown = 6;
-		for(int i = 0; i < (int)m_rules.size() && i < max_rules_shown; i++) {
-			IRect row_r(pr.x() + 8, list_y0 + i * kRowHeight, pr.ex() - 8,
-						list_y0 + (i + 1) * kRowHeight - 2);
+		int max_rules_shown = kMaxRulesShown;
+		int scroll = getRuleScroll(this, (int)m_rules.size());
+		int visible_count = min(max_rules_shown, max(0, (int)m_rules.size() - scroll));
+		for(int row = 0; row < visible_count; row++) {
+			int idx = scroll + row;
+			IRect row_r(pr.x() + 8, list_y0 + row * kRowHeight, pr.ex() - 8,
+						list_y0 + (row + 1) * kRowHeight - 2);
 			if(pointInRect(mp, row_r)) {
-				selectRule(i);
+				selectRule(idx);
 				return true;
 			}
 		}
@@ -464,11 +512,16 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 	canvas.addRect(FRect(pr), Color(90, 145, 195, 240));
 
 	// Title bar
+	int scroll = getRuleScroll(this, (int)m_rules.size());
+	int visible_count = min(kMaxRulesShown, max(0, (int)m_rules.size() - scroll));
 	IRect header(pr.x(), pr.y(), pr.ex(), pr.y() + kHeaderHeight);
 	canvas.addFilledRect(FRect(header), Color(30, 48, 68, 245));
+	string title = ((int)m_rules.size() > kMaxRulesShown) ?
+					   format("TriggerManager Editor [F4]  (%-%/%)", scroll + 1,
+							  scroll + visible_count, (int)m_rules.size()) :
+					   format("TriggerManager Editor [F4]  (% rules)", (int)m_rules.size());
 	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
-			  {ColorId::white, ColorId::black},
-			  format("TriggerManager Editor [F4]  (% rules)", (int)m_rules.size()));
+			  {ColorId::white, ColorId::black}, title);
 
 	IRect btn_close(pr.ex() - 28, pr.y() + 4, pr.ex() - 6, pr.y() + kHeaderHeight - 4);
 	drawPanelButton(canvas, font, btn_close, "X", true, false);
@@ -494,7 +547,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 
 	// Rule list
 	int list_y0 = pr.y() + kHeaderHeight + kToolbarHeight + 12;
-	int max_rules_shown = 6;
+	int max_rules_shown = kMaxRulesShown;
 	IRect list_box(pr.x() + 6, list_y0 - 2, pr.ex() - 6, list_y0 + max_rules_shown * kRowHeight + 2);
 	canvas.addFilledRect(FRect(list_box), Color(12, 14, 18, 210));
 	canvas.addRect(FRect(list_box), Color(65, 80, 96, 200));
@@ -504,10 +557,11 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 				  {Color(160, 170, 180), ColorId::black},
 				  "No trigger rules. Click [+ Rule] or press N.");
 	} else {
-		for(int i = 0; i < (int)m_rules.size() && i < max_rules_shown; i++) {
+		for(int row = 0; row < visible_count; row++) {
+			int i = scroll + row;
 			const auto &r = m_rules[i];
-			IRect row_r(pr.x() + 8, list_y0 + i * kRowHeight, pr.ex() - 8,
-						list_y0 + (i + 1) * kRowHeight - 2);
+			IRect row_r(pr.x() + 8, list_y0 + row * kRowHeight, pr.ex() - 8,
+						list_y0 + (row + 1) * kRowHeight - 2);
 			if(i == m_selected_rule)
 				canvas.addFilledRect(FRect(row_r), Color(46, 86, 124, 220));
 			string line = format("%: %  [%] (%C / %A)", i + 1, r.name, r.repeatable ? "REP" : "1x",
@@ -563,7 +617,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 	// Footer hint
 	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
 			  {Color(150, 175, 195), ColorId::black},
-			  "Keys: [N] New  [R] Rep  [C] +Cond  [A] +Act  [Esc] Close");
+			  "Keys: [N] New [R] Rep [C] +Cond [A] +Act [PgUp/Dn] [Esc]");
 }
 
 }

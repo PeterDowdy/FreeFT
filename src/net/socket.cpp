@@ -214,6 +214,64 @@ namespace {
 
 static constexpr int s_compress_min_payload = 256;
 
+static u64 s_encryption_key = 0;
+
+u64 activeEncryptionKey() {
+	static bool initialized = false;
+	if(!initialized) {
+		initialized = true;
+		const char *env_key = std::getenv("FREEFT_NET_KEY");
+		if(env_key && env_key[0]) {
+			u64 h = 14695981039346656037ull;
+			for(const unsigned char *p = reinterpret_cast<const unsigned char *>(env_key); *p;
+				++p) {
+				h ^= (u64)(*p);
+				h *= 1099511628211ull;
+			}
+			h += 0x9e3779b97f4a7c15ull;
+			h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull;
+			h = (h ^ (h >> 27)) * 0x94d049bb133111ebull;
+			h = h ^ (h >> 31);
+			s_encryption_key = h ? h : 0x9e3779b97f4a7c15ull;
+		}
+	}
+	return s_encryption_key;
+}
+
+// Symmetric SplitMix64 + XorShift64* stream cipher keyed by (session_key ^ packet_id).
+void xorStreamCipher(Span<char> payload, u64 session_key, SeqNumber packet_id) {
+	if(payload.empty())
+		return;
+	u64 z = (session_key ^ (u64)(u32)packet_id) + 0x9e3779b97f4a7c15ull;
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+	z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+	u64 state = z ^ (z >> 31);
+	if(state == 0)
+		state = 0x2545f4914f6cdd1dull;
+
+	auto nextWord = [&]() -> u64 {
+		state ^= state >> 12;
+		state ^= state << 25;
+		state ^= state >> 27;
+		return state * 0x2545f4914f6cdd1dull;
+	};
+
+	u8 *bytes = reinterpret_cast<u8 *>(payload.data());
+	int n = payload.size();
+	int i = 0;
+	while(i + 8 <= n) {
+		u64 ks = nextWord();
+		for(int b = 0; b < 8; b++)
+			bytes[i + b] ^= (u8)((ks >> (b * 8)) & 0xffu);
+		i += 8;
+	}
+	if(i < n) {
+		u64 ks = nextWord();
+		for(int b = 0; i + b < n; b++)
+			bytes[i + b] ^= (u8)((ks >> (b * 8)) & 0xffu);
+	}
+}
+
 // Lightweight symmetric RLE + 256-byte sliding-window LZ byte compressor.
 // Token byte `t`:
 //   0x00..0x7F: literal run of (t + 1) raw bytes (1..128)
@@ -350,6 +408,18 @@ RecvResult Socket::receive(InPacket &packet, Address &source) {
 	if(!hdr_info.valid())
 		return RecvResult::invalid;
 
+	if(hdr_info.flags & PacketFlag::encrypted) {
+		u64 enc_key = activeEncryptionKey();
+		int payload_len = new_size - PacketInfo::header_size;
+		if(payload_len > 0)
+			xorStreamCipher(span(data.data() + PacketInfo::header_size, payload_len), enc_key,
+							hdr_info.packet_id);
+		hdr_info.flags &= ~PacketFlags(PacketFlag::encrypted);
+		MemoryStream hdr_writer = memorySaver(PacketInfo::header_size);
+		hdr_info.save(hdr_writer);
+		memcpy(data.data(), hdr_writer.data().data(), PacketInfo::header_size);
+	}
+
 	if(hdr_info.flags & PacketFlag::compressed) {
 		PodVector<char> raw_payload;
 		int max_payload = limits::recv_packet_size - PacketInfo::header_size;
@@ -378,7 +448,7 @@ RecvResult Socket::receive(InPacket &packet, Address &source) {
 void Socket::send(CSpan<char> data, const Address &target) {
 	DASSERT(m_fd);
 
-	PodVector<char> compressed_packet;
+	PodVector<char> transformed_packet;
 	CSpan<char> wire_data = data;
 
 	int payload_size = data.size() - PacketInfo::header_size;
@@ -395,13 +465,37 @@ void Socket::send(CSpan<char> data, const Address &target) {
 				MemoryStream hdr_writer = memorySaver(PacketInfo::header_size);
 				hdr_info.save(hdr_writer);
 
-				compressed_packet.resize(PacketInfo::header_size + (int)comp_payload.size());
-				memcpy(compressed_packet.data(), hdr_writer.data().data(), PacketInfo::header_size);
+				transformed_packet.resize(PacketInfo::header_size + (int)comp_payload.size());
+				memcpy(transformed_packet.data(), hdr_writer.data().data(),
+					   PacketInfo::header_size);
 				if(!comp_payload.empty())
-					memcpy(compressed_packet.data() + PacketInfo::header_size, comp_payload.data(),
+					memcpy(transformed_packet.data() + PacketInfo::header_size, comp_payload.data(),
 						   comp_payload.size());
-				wire_data = compressed_packet;
+				wire_data = transformed_packet;
 			}
+		}
+	}
+
+	u64 enc_key = activeEncryptionKey();
+	if(enc_key != 0 && wire_data.size() >= PacketInfo::header_size) {
+		MemoryStream hdr_reader(cspan(wire_data.data(), PacketInfo::header_size));
+		PacketInfo hdr_info;
+		hdr_info.load(hdr_reader);
+		if(hdr_info.valid() && !(hdr_info.flags & PacketFlag::encrypted)) {
+			if(wire_data.data() != transformed_packet.data()) {
+				transformed_packet.resize(wire_data.size());
+				memcpy(transformed_packet.data(), wire_data.data(), wire_data.size());
+			}
+			int enc_payload_len = (int)transformed_packet.size() - PacketInfo::header_size;
+			if(enc_payload_len > 0)
+				xorStreamCipher(
+					span(transformed_packet.data() + PacketInfo::header_size, enc_payload_len),
+					enc_key, hdr_info.packet_id);
+			hdr_info.flags |= PacketFlag::encrypted;
+			MemoryStream hdr_writer = memorySaver(PacketInfo::header_size);
+			hdr_info.save(hdr_writer);
+			memcpy(transformed_packet.data(), hdr_writer.data().data(), PacketInfo::header_size);
+			wire_data = transformed_packet;
 		}
 	}
 

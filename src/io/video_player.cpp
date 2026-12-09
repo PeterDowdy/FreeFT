@@ -3,6 +3,7 @@
 
 #include "io/video_player.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -19,7 +20,7 @@ namespace io {
 
 namespace {
 
-constexpr double kVideoFrameInterval = 1.0 / 15.0;
+constexpr double kVideoFrameInterval = 1.0 / 24.0;
 
 bool isSafeVideoPath(const string &path) {
 	if(path.empty())
@@ -72,8 +73,24 @@ bool VideoPlayer::open(const string &bik_path, int target_w, int target_h) {
 	if(!std::filesystem::exists(bik_path, ec) || std::filesystem::is_directory(bik_path, ec))
 		return false;
 
-	// Extract optional Bink audio track to a PID-unique temporary MP3 before starting video
-	{
+	m_width = target_w;
+	m_height = target_h;
+	m_path = bik_path;
+	m_frame_accum = 0.0;
+	m_stop_requested.store(false);
+	m_eof.store(false);
+	m_audio_ready.store(false);
+	m_audio_started = false;
+	m_has_new_frame = false;
+	m_playing = true;
+
+	m_decode_thread = std::thread(&VideoPlayer::decodeLoop, this, bik_path, target_w, target_h);
+	return true;
+}
+
+void VideoPlayer::decodeLoop(string bik_path, int target_w, int target_h) {
+	// Extract optional Bink audio track to a PID-unique temporary MP3 on background thread
+	if(!m_stop_requested.load()) {
 #ifdef _WIN32
 		int pid = _getpid();
 #else
@@ -94,67 +111,108 @@ bool VideoPlayer::open(const string &bik_path, int target_w, int target_h) {
 		if(std::system(audio_cmd.c_str()) == 0) {
 			std::error_code aec;
 			auto fsize = std::filesystem::file_size(tmp_audio, aec);
-			if(!aec && fsize > 1024) {
-				m_audio_tmp_path = tmp_audio;
+			if(!aec && fsize > 1024 && !m_stop_requested.load()) {
+				{
+					std::lock_guard<std::mutex> lk(m_mutex);
+					m_audio_tmp_path = tmp_audio;
+				}
+				m_audio_ready.store(true);
 			} else {
 				std::filesystem::remove(tmp_audio, aec);
 			}
 		}
 	}
 
+	if(m_stop_requested.load()) {
+		m_eof.store(true);
+		return;
+	}
+
+	FILE *pipe = nullptr;
 #ifdef _WIN32
-	string cmd = format("ffmpeg -v error -i \"%\" -f rawvideo -pix_fmt rgba -vf scale=%:% -r 15 - 2>NUL",
-						bik_path, target_w, target_h);
-	m_pipe = _popen(cmd.c_str(), "rb");
+	string cmd = format(
+		"ffmpeg -v error -i \"%\" -f rawvideo -pix_fmt rgba -vf scale=%:% -r 24 - 2>NUL",
+		bik_path, target_w, target_h);
+	pipe = _popen(cmd.c_str(), "rb");
 #else
 	string cmd = format(
-		"ffmpeg -v error -i \"%\" -f rawvideo -pix_fmt rgba -vf scale=%:% -r 15 - 2>/dev/null",
+		"ffmpeg -v error -i \"%\" -f rawvideo -pix_fmt rgba -vf scale=%:% -r 24 - 2>/dev/null",
 		bik_path, target_w, target_h);
-	m_pipe = popen(cmd.c_str(), "r");
+	pipe = popen(cmd.c_str(), "r");
 #endif
-	if(!m_pipe) {
-		close();
-		return false;
+	if(!pipe) {
+		m_eof.store(true);
+		return;
 	}
 
-	m_width = target_w;
-	m_height = target_h;
-	m_path = bik_path;
-	m_frame_accum = 0.0;
-	m_frame_buf.resize(m_width * m_height * 4);
+	const size_t frame_bytes = (size_t)target_w * (size_t)target_h * 4;
+	PodVector<u8> local_buf;
+	local_buf.resize((int)frame_bytes);
 
-	if(!readAndUploadFrame()) {
-		close();
-		return false;
+	using Clock = std::chrono::steady_clock;
+	auto next_frame_time = Clock::now();
+	const auto frame_period =
+		std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(kVideoFrameInterval));
+
+	while(!m_stop_requested.load()) {
+		size_t total_read = 0;
+		bool read_ok = true;
+		while(total_read < frame_bytes && !m_stop_requested.load()) {
+			size_t chunk = min(frame_bytes - total_read, (size_t)65536);
+			size_t n = fread(local_buf.data() + total_read, 1, chunk, pipe);
+			if(n == 0) {
+				read_ok = false;
+				break;
+			}
+			total_read += n;
+		}
+		if(!read_ok || m_stop_requested.load())
+			break;
+
+		{
+			std::lock_guard<std::mutex> lk(m_mutex);
+			m_pending_frame_buf.resize((int)frame_bytes);
+			memcpy(m_pending_frame_buf.data(), local_buf.data(), frame_bytes);
+			m_has_new_frame = true;
+		}
+
+		next_frame_time += frame_period;
+		auto now = Clock::now();
+		if(next_frame_time < now)
+			next_frame_time = now;
+		while(!m_stop_requested.load() && Clock::now() < next_frame_time) {
+			auto rem = next_frame_time - Clock::now();
+			auto slice = std::chrono::milliseconds(5);
+			std::this_thread::sleep_for(rem < slice ? rem : slice);
+		}
 	}
 
-	if(!m_audio_tmp_path.empty()) {
-		m_audio = audio::playVoice(m_audio_tmp_path, 1.0f);
-		if(!m_audio)
-			m_audio = audio::playMusic(m_audio_tmp_path, 1.0f);
-	}
-
-	m_playing = true;
-	return true;
+#ifdef _WIN32
+	_pclose(pipe);
+#else
+	pclose(pipe);
+#endif
+	m_eof.store(true);
 }
 
 void VideoPlayer::close() {
+	m_stop_requested.store(true);
+	if(m_decode_thread.joinable())
+		m_decode_thread.join();
+
 	if(m_audio) {
 		m_audio->stop(0.0f);
 		m_audio.reset();
 	}
-	if(!m_audio_tmp_path.empty()) {
-		std::error_code ec;
-		std::filesystem::remove(m_audio_tmp_path, ec);
-		m_audio_tmp_path.clear();
-	}
-	if(m_pipe) {
-#ifdef _WIN32
-		_pclose(m_pipe);
-#else
-		pclose(m_pipe);
-#endif
-		m_pipe = nullptr;
+	{
+		std::lock_guard<std::mutex> lk(m_mutex);
+		if(!m_audio_tmp_path.empty()) {
+			std::error_code ec;
+			std::filesystem::remove(m_audio_tmp_path, ec);
+			m_audio_tmp_path.clear();
+		}
+		m_pending_frame_buf.clear();
+		m_has_new_frame = false;
 	}
 	m_tex_view.reset();
 	m_image.reset();
@@ -163,24 +221,20 @@ void VideoPlayer::close() {
 	m_width = 0;
 	m_height = 0;
 	m_frame_accum = 0.0;
+	m_audio_started = false;
+	m_audio_ready.store(false);
+	m_eof.store(false);
+	m_stop_requested.store(false);
 	m_playing = false;
 }
 
-bool VideoPlayer::readAndUploadFrame() {
-	if(!m_pipe || m_width <= 0 || m_height <= 0)
+bool VideoPlayer::uploadCurrentFrame() {
+	if(m_width <= 0 || m_height <= 0)
 		return false;
 
 	const size_t frame_bytes = (size_t)m_width * (size_t)m_height * 4;
 	if((size_t)m_frame_buf.size() != frame_bytes)
-		m_frame_buf.resize((int)frame_bytes);
-
-	size_t total_read = 0;
-	while(total_read < frame_bytes) {
-		size_t n = fread(m_frame_buf.data() + total_read, 1, frame_bytes - total_read, m_pipe);
-		if(n == 0)
-			return false;
-		total_read += n;
-	}
+		return false;
 
 	auto font_tex = res::getFont("liberation_16").texture();
 	if(!font_tex)
@@ -208,24 +262,43 @@ bool VideoPlayer::readAndUploadFrame() {
 }
 
 void VideoPlayer::update(double time_diff) {
-	if(!m_playing || !m_pipe)
+	if(!m_playing)
 		return;
 
 	m_frame_accum += time_diff;
-	if(m_frame_accum < kVideoFrameInterval)
-		return;
 
-	int steps = 0;
-	while(m_frame_accum >= kVideoFrameInterval && steps < 2) {
-		m_frame_accum -= kVideoFrameInterval;
-		steps++;
-		if(!readAndUploadFrame()) {
-			close();
-			return;
+	if(m_audio_ready.load() && !m_audio_started) {
+		string audio_path;
+		{
+			std::lock_guard<std::mutex> lk(m_mutex);
+			audio_path = m_audio_tmp_path;
+		}
+		m_audio_started = true;
+		if(!audio_path.empty()) {
+			m_audio = audio::playVoice(audio_path, 1.0f);
+			if(!m_audio)
+				m_audio = audio::playMusic(audio_path, 1.0f);
 		}
 	}
-	if(m_frame_accum >= kVideoFrameInterval)
+
+	bool got_frame = false;
+	{
+		std::lock_guard<std::mutex> lk(m_mutex);
+		if(m_has_new_frame) {
+			m_frame_buf.swap(m_pending_frame_buf);
+			m_has_new_frame = false;
+			got_frame = true;
+		}
+	}
+
+	if(got_frame) {
 		m_frame_accum = 0.0;
+		uploadCurrentFrame();
+	}
+
+	if(m_eof.load() && !got_frame) {
+		close();
+	}
 }
 
 void VideoPlayer::draw(Canvas2D &canvas, const FRect &dest_rect) const {

@@ -5,6 +5,7 @@
 #include "audio/device.h"
 #include "hud/button.h"
 #include "sys/config.h"
+#include "sys/locale.h"
 #include <cctype>
 #include <cmath>
 
@@ -66,7 +67,7 @@ namespace {
 uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
 HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
-	setTitle("Options:");
+	setTitle(locale::get("genericGui_options", "OPTIONS"));
 
 	const float left_x = (rect().width() - s_button_size.x) * 0.5f;
 	const float label_w = s_button_size.x - 2.0f * (s_step_btn_width + s_row_gap);
@@ -118,10 +119,10 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
 	pos += float2(0.0f, s_button_size.y + s_vgap);
 
 	m_exit_to_menu = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos);
-	m_exit_to_menu->setLabel("Exit to menu");
+	m_exit_to_menu->setLabel(stdFormat("%s to menu", locale::get("genericGui_exit", "EXIT")));
 	m_exit_to_system = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos +
 												   float2(half_w + s_row_gap, 0.0f));
-	m_exit_to_system->setLabel("Exit to system");
+	m_exit_to_system->setLabel(stdFormat("%s to system", locale::get("genericGui_exit", "EXIT")));
 
 	attach(m_exit_to_menu);
 	attach(m_exit_to_system);
@@ -158,7 +159,9 @@ void HudOptions::refreshKeybindLabel() {
 				stdFormat("%s: [%s]", def.display_name, formatKeyName(cur_key).c_str()));
 	}
 	if(m_kb_rebind)
-		m_kb_rebind->setLabel(m_awaiting_keybind ? "Cancel [ESC]" : "Rebind Key");
+		m_kb_rebind->setLabel(m_awaiting_keybind ?
+								  stdFormat("%s [ESC]", locale::get("genericGui_cancel", "CANCEL")) :
+								  "Rebind Key");
 }
 
 bool HudOptions::onInput(const InputEvent &event) {
@@ -169,12 +172,26 @@ bool HudOptions::onInput(const InputEvent &event) {
 			refreshKeybindLabel();
 			return true;
 		}
+		if(key == InputKey::lshift || key == InputKey::rshift || key == InputKey::lctrl ||
+		   key == InputKey::rctrl || key == InputKey::lalt || key == InputKey::ralt) {
+			playSound(HudSound::error);
+			return true;
+		}
 		if(key >= 'A' && key <= 'Z')
 			key = key - 'A' + 'a';
 		if(key > 0) {
 			int idx = clamp(m_selected_action, 0, s_tactical_action_count - 1);
+			const auto &target_def = s_tactical_actions[idx];
 			Config cfg("game");
-			cfg.keybinds[s_tactical_actions[idx].action] = key;
+			int prev_key = cfg.keyForAction(target_def.action, target_def.default_key);
+			for(int i = 0; i < s_tactical_action_count; i++) {
+				if(i == idx)
+					continue;
+				const auto &other = s_tactical_actions[i];
+				if(cfg.keyForAction(other.action, other.default_key) == key)
+					cfg.keybinds[other.action] = prev_key;
+			}
+			cfg.keybinds[target_def.action] = key;
 			cfg.save();
 			s_keybind_revision++;
 			m_awaiting_keybind = false;

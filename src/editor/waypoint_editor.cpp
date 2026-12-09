@@ -21,6 +21,29 @@ constexpr int kWpPanelMargin = 12;
 constexpr int kWpHeaderHeight = 26;
 constexpr int kWpToolbarHeight = 26;
 constexpr int kWpRowHeight = 20;
+constexpr int kWpMaxChainsShown = 8;
+
+std::map<const WaypointEditor *, int> s_chain_scroll;
+
+int getChainScroll(const WaypointEditor *editor, int total_chains) {
+	int max_scroll = max(0, total_chains - kWpMaxChainsShown);
+	auto it = s_chain_scroll.find(editor);
+	if(it == s_chain_scroll.end())
+		return 0;
+	return clamp(it->second, 0, max_scroll);
+}
+
+void ensureChainVisible(const WaypointEditor *editor, int selected, int total_chains) {
+	int max_scroll = max(0, total_chains - kWpMaxChainsShown);
+	int scroll = getChainScroll(editor, total_chains);
+	if(selected >= 0) {
+		if(selected < scroll)
+			scroll = selected;
+		else if(selected >= scroll + kWpMaxChainsShown)
+			scroll = selected - kWpMaxChainsShown + 1;
+	}
+	s_chain_scroll[editor] = clamp(scroll, 0, max_scroll);
+}
 
 bool pointInRect(const int2 &pt, const IRect &r) {
 	return pt.x >= r.x() && pt.x < r.ex() && pt.y >= r.y() && pt.y < r.ey();
@@ -62,6 +85,7 @@ int WaypointEditor::addChain(string tag, bool loop) {
 	m_chains.push_back(std::move(chain));
 	m_selected_chain = (int)m_chains.size() - 1;
 	m_selected_node = -1;
+	ensureChainVisible(this, m_selected_chain, (int)m_chains.size());
 	return m_selected_chain;
 }
 
@@ -76,6 +100,7 @@ bool WaypointEditor::removeChain(int chain_index) {
 		m_selected_chain = clamp(m_selected_chain, 0, (int)m_chains.size() - 1);
 		m_selected_node = m_chains[m_selected_chain].nodes.empty() ? -1 : 0;
 	}
+	ensureChainVisible(this, m_selected_chain, (int)m_chains.size());
 	return true;
 }
 
@@ -83,6 +108,7 @@ void WaypointEditor::selectChain(int chain_index) {
 	if(m_chains.empty()) {
 		m_selected_chain = -1;
 		m_selected_node = -1;
+		s_chain_scroll.erase(this);
 		return;
 	}
 	m_selected_chain = clamp(chain_index, 0, (int)m_chains.size() - 1);
@@ -91,6 +117,7 @@ void WaypointEditor::selectChain(int chain_index) {
 	else
 		m_selected_node =
 			clamp(m_selected_node, 0, (int)m_chains[m_selected_chain].nodes.size() - 1);
+	ensureChainVisible(this, m_selected_chain, (int)m_chains.size());
 }
 
 int WaypointEditor::appendNode(int chain_index, const float3 &pos) {
@@ -172,6 +199,7 @@ void WaypointEditor::clear() {
 	m_chains.clear();
 	m_selected_chain = -1;
 	m_selected_node = -1;
+	s_chain_scroll.erase(this);
 }
 
 void WaypointEditor::loadFromXML(CXmlNode root) {
@@ -331,6 +359,26 @@ bool WaypointEditor::processInput(const InputState &state, const int2 &view_pos,
 		toggleLoop(m_selected_chain);
 		return true;
 	}
+	if(state.isKeyDown(InputKey::pageup) && (int)m_chains.size() > kWpMaxChainsShown) {
+		int max_scroll = (int)m_chains.size() - kWpMaxChainsShown;
+		int scroll =
+			clamp(getChainScroll(this, (int)m_chains.size()) - kWpMaxChainsShown, 0, max_scroll);
+		s_chain_scroll[this] = scroll;
+		if(m_selected_chain >= 0)
+			selectChain(clamp(m_selected_chain, scroll,
+							  min((int)m_chains.size() - 1, scroll + kWpMaxChainsShown - 1)));
+		return true;
+	}
+	if(state.isKeyDown(InputKey::pagedown) && (int)m_chains.size() > kWpMaxChainsShown) {
+		int max_scroll = (int)m_chains.size() - kWpMaxChainsShown;
+		int scroll =
+			clamp(getChainScroll(this, (int)m_chains.size()) + kWpMaxChainsShown, 0, max_scroll);
+		s_chain_scroll[this] = scroll;
+		if(m_selected_chain >= 0)
+			selectChain(clamp(m_selected_chain, scroll,
+							  min((int)m_chains.size() - 1, scroll + kWpMaxChainsShown - 1)));
+		return true;
+	}
 
 	IRect pr = panelRect(viewport_rect);
 	int2 mp = state.mousePos();
@@ -374,12 +422,15 @@ bool WaypointEditor::processInput(const InputState &state, const int2 &view_pos,
 			}
 
 			int list_y0 = pr.y() + kWpHeaderHeight + kWpToolbarHeight + 14;
-			int max_shown = 8;
-			for(int i = 0; i < (int)m_chains.size() && i < max_shown; i++) {
-				IRect row_r(pr.x() + 8, list_y0 + i * kWpRowHeight, pr.ex() - 8,
-							list_y0 + (i + 1) * kWpRowHeight - 2);
+			int max_shown = kWpMaxChainsShown;
+			int scroll = getChainScroll(this, (int)m_chains.size());
+			int visible_count = min(max_shown, max(0, (int)m_chains.size() - scroll));
+			for(int row = 0; row < visible_count; row++) {
+				int idx = scroll + row;
+				IRect row_r(pr.x() + 8, list_y0 + row * kWpRowHeight, pr.ex() - 8,
+							list_y0 + (row + 1) * kWpRowHeight - 2);
 				if(pointInRect(mp, row_r)) {
-					selectChain(i);
+					selectChain(idx);
 					return true;
 				}
 			}
@@ -395,6 +446,7 @@ bool WaypointEditor::processInput(const InputState &state, const int2 &view_pos,
 			if(pickNode(mp, view_pos, viewport_rect, hit_chain, hit_node)) {
 				m_selected_chain = hit_chain;
 				m_selected_node = hit_node;
+				ensureChainVisible(this, m_selected_chain, (int)m_chains.size());
 			} else {
 				float3 wpos = viewportToWorld(mp, view_pos, grid_height, viewport_rect);
 				appendNode(wpos);
@@ -482,11 +534,16 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 	canvas.addFilledRect(FRect(pr), Color(16, 22, 26, 232));
 	canvas.addRect(FRect(pr), Color(60, 210, 235, 240));
 
+	int scroll = getChainScroll(this, (int)m_chains.size());
+	int visible_count = min(kWpMaxChainsShown, max(0, (int)m_chains.size() - scroll));
 	IRect header(pr.x(), pr.y(), pr.ex(), pr.y() + kWpHeaderHeight);
 	canvas.addFilledRect(FRect(header), Color(20, 56, 68, 245));
+	string title = ((int)m_chains.size() > kWpMaxChainsShown) ?
+					   format("Waypoint Chains [F5]  (%-%/%)", scroll + 1,
+							  scroll + visible_count, (int)m_chains.size()) :
+					   format("Waypoint Chains [F5]  (% chains)", (int)m_chains.size());
 	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
-			  {ColorId::white, ColorId::black},
-			  format("Waypoint Chains [F5]  (% chains)", (int)m_chains.size()));
+			  {ColorId::white, ColorId::black}, title);
 
 	IRect btn_close(pr.ex() - 28, pr.y() + 4, pr.ex() - 6, pr.y() + kWpHeaderHeight - 4);
 	drawWpButton(canvas, font, btn_close, "X", true);
@@ -509,7 +566,7 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 	drawWpButton(canvas, font, IRect(x, y, x + 74, y + kWpToolbarHeight - 4), "- Node", has_node);
 
 	int list_y0 = pr.y() + kWpHeaderHeight + kWpToolbarHeight + 14;
-	int max_shown = 8;
+	int max_shown = kWpMaxChainsShown;
 	IRect list_box(pr.x() + 6, list_y0 - 2, pr.ex() - 6, list_y0 + max_shown * kWpRowHeight + 2);
 	canvas.addFilledRect(FRect(list_box), Color(10, 14, 18, 210));
 	canvas.addRect(FRect(list_box), Color(55, 110, 125, 200));
@@ -519,10 +576,11 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 				  {Color(160, 180, 190), ColorId::black},
 				  "Click on map to create a patrol chain.");
 	} else {
-		for(int i = 0; i < (int)m_chains.size() && i < max_shown; i++) {
+		for(int row = 0; row < visible_count; row++) {
+			int i = scroll + row;
 			const auto &ch = m_chains[i];
-			IRect row_r(pr.x() + 8, list_y0 + i * kWpRowHeight, pr.ex() - 8,
-						list_y0 + (i + 1) * kWpRowHeight - 2);
+			IRect row_r(pr.x() + 8, list_y0 + row * kWpRowHeight, pr.ex() - 8,
+						list_y0 + (row + 1) * kWpRowHeight - 2);
 			if(i == m_selected_chain)
 				canvas.addFilledRect(FRect(row_r), Color(24, 88, 106, 225));
 			string line = format("%: %  (% nodes) [%]", i + 1, ch.tag, (int)ch.nodes.size(),
@@ -548,7 +606,7 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 			  "LMB map: Append / Select node");
 	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
 			  {Color(150, 205, 215), ColorId::black},
-			  "RMB node or [Del]: Delete  [L] Loop  [Esc] Close");
+			  "RMB/[Del] Del  [L] Loop  [PgUp/Dn] Scroll  [Esc]");
 }
 
 }

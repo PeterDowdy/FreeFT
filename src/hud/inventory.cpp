@@ -226,7 +226,7 @@ void HudItemButton::onUpdate(double time_diff) {
 
 HudInventory::HudInventory(const FRect &target_rect)
 	: HudLayer(target_rect), m_out_of_item_time(s_desc_visible_time), m_row_offset(0) {
-	setTitle(locale::get("GUI_INVENTORY", "Inventory:"));
+	setTitle(locale::get("equipMenu_inventory", "INVENTORY"));
 
 	for(int y = 0; y < s_grid_size.y; y++)
 		for(int x = 0; x < s_grid_size.x; x++) {
@@ -292,13 +292,31 @@ bool HudInventory::performWeaponSwap() {
 		playSound(HudSound::error);
 		return false;
 	}
-	if(const auto *sp = dynamic_cast<const SinglePlayerMode *>(m_pc_controller->world().gameMode())) {
+	SinglePlayerMode *sp = dynamic_cast<SinglePlayerMode *>(
+		const_cast<GameMode *>(m_pc_controller->world().gameMode()));
+	float swap_ap_cost = 0.0f;
+	if(sp) {
 		if(sp->isEnemyTurn()) {
 			playSound(HudSound::error);
 			return false;
 		}
-		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref())) {
-			if(rpg->unconscious || rpg->kia) {
+		const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
+		if(rpg && (rpg->unconscious || rpg->kia)) {
+			playSound(HudSound::error);
+			return false;
+		}
+		CombatMode cm = sp->combatMode();
+		if(cm == CombatMode::turn_based || cm == CombatMode::itb) {
+			swap_ap_cost = 2.0f;
+			if(rpg) {
+				for(const auto &perk : rpg->perks) {
+					if(perk == "Quick Pockets") {
+						swap_ap_cost = 1.0f;
+						break;
+					}
+				}
+			}
+			if(rpg && rpg->ap < swap_ap_cost) {
 				playSound(HudSound::error);
 				return false;
 			}
@@ -306,6 +324,8 @@ bool HudInventory::performWeaponSwap() {
 	}
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	if(inv.swapWeapons()) {
+		if(sp && swap_ap_cost > 0.0f)
+			sp->spendAP(swap_ap_cost, false);
 		playSound(HudSound::item_equip);
 		updateData();
 		return true;
@@ -319,9 +339,20 @@ bool HudInventory::onInput(const InputEvent &event) {
 		m_out_of_item_time = s_desc_visible_time;
 	if(event.isMouseEvent())
 		m_last_mouse_pos = event.mousePos();
-	if(canShow() && event.mouseButtonDown(InputButton::right)) {
+	if(canShow() && (event.mouseButtonDown(InputButton::left) ||
+					 event.mouseButtonDown(InputButton::right))) {
 		float2 mpos = float2(event.mousePos());
-		if(primarySlotRect().contains(mpos) || secondarySlotRect().contains(mpos)) {
+		if(armourSlotRect().contains(mpos)) {
+			const Actor *actor = m_pc_controller->actor();
+			if(actor && !actor->inventory().armour().isDummy()) {
+				m_pc_controller->unequipItem(actor->inventory().armour());
+				playSound(HudSound::item_equip);
+				updateData();
+			}
+			return true;
+		}
+		if(event.mouseButtonDown(InputButton::right) &&
+		   (primarySlotRect().contains(mpos) || secondarySlotRect().contains(mpos))) {
 			performWeaponSwap();
 			return true;
 		}

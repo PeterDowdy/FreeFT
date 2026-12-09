@@ -5,7 +5,10 @@
 
 #include "audio/device.h"
 #include "base.h"
+#include <atomic>
 #include <cstdio>
+#include <mutex>
+#include <thread>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/vulkan/vulkan_image.h>
 
@@ -26,13 +29,22 @@ class VideoPlayer {
 	const string &currentPath() const { return m_path; }
 
   private:
-	bool readAndUploadFrame();
+	void decodeLoop(string bik_path, int target_w, int target_h);
+	bool uploadCurrentFrame();
 
-	FILE *m_pipe = nullptr;
+	std::thread m_decode_thread;
+	mutable std::mutex m_mutex;
+	std::atomic<bool> m_stop_requested{false};
+	std::atomic<bool> m_eof{false};
+	std::atomic<bool> m_audio_ready{false};
+
 	PVImage m_image;
 	PVImageView m_tex_view;
 	audio::PPlayback m_audio;
 	string m_audio_tmp_path;
+	bool m_audio_started = false;
+	PodVector<u8> m_pending_frame_buf;
+	bool m_has_new_frame = false;
 	PodVector<u8> m_frame_buf;
 	string m_path;
 	int m_width = 0;

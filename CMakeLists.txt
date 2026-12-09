@@ -398,6 +398,16 @@ freeft_add_module(freeft_hud freeft_hud)
 add_library(freeft_io)
 freeft_add_module(freeft_io freeft_io)
 
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(LIBAV QUIET libavformat libavcodec libswscale libswresample libavutil)
+    if(LIBAV_FOUND)
+        target_compile_definitions(freeft_io PRIVATE FREEFT_HAVE_LIBAV=1)
+        target_include_directories(freeft_io PRIVATE ${LIBAV_INCLUDE_DIRS})
+        target_link_libraries(freeft_io PRIVATE ${LIBAV_LIBRARIES})
+    endif()
+endif()
+
 add_library(freeft_net)
 freeft_add_module(freeft_net freeft_net)
 

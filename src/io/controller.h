@@ -201,6 +201,7 @@ class Controller {
 	bool m_dialogue_open = false;
 	string m_dialogue_title;
 	string m_dialogue_text;
+	string m_dialogue_launch_map;
 	std::map<string, string> m_locale_strings;
 
 	HubModal m_hub_modal = HubModal::none;

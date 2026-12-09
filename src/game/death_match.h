@@ -158,6 +158,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		int vehicle_id = 0;
 		float vehicle_cannon_cooldown = 0.0f;
 		bool is_spectator = false;
+		bool is_ready = false;
 	};
 
   private:
@@ -212,6 +213,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
+	int m_assault_attacker_team = 0;
+	bool m_assault_halftime_swapped = false;
+	std::map<int, double> m_assault_capture_progress;
 	double m_match_elapsed = 0.0;
 	double m_match_sync_timer = 0.0;
 	int m_team_scores[2] = {0, 0};

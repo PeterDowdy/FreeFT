@@ -6,6 +6,8 @@
 #include "game/ai_tactics.h"
 #include "game/game_mode.h"
 #include "game/trigger_vm.h"
+#include "game/vehicle.h"
+#include "game/world_map.h"
 #include <deque>
 #include <map>
 #include <set>
@@ -60,9 +62,12 @@ struct SoldierRPG {
 	int str = 6, per = 6, end = 6, cha = 5, intel = 6, agi = 7, lck = 5;
 	int sequence() const {
 		int seq = 2 * per;
-		for(const auto &p : perks)
+		for(const auto &p : perks) {
 			if(p == "Earlier Sequence")
 				seq += 2;
+			else if(p == "Cautious Nature")
+				seq += 3;
+		}
 		for(const auto &t : traits)
 			if(t == "Kamikaze")
 				seq += 5;
@@ -183,6 +188,7 @@ struct CampaignState {
 	vector<string> seen_special_encounters;
 	vector<string> vehicle_trunk;
 	std::set<string> hired_recruits;
+	WorldFogOfWar world_fow;
 	WorldDeltaState world_delta;
 };
 
@@ -255,7 +261,10 @@ class SinglePlayerMode : public GameMode {
 	bool storeInVehicleTrunk(int inv_idx);
 	bool takeFromVehicleTrunk(int trunk_idx);
 	string pickRegionalRandomEncounter() const;
-	bool tryTriggerSpecialEncounter(string &out_title, string &out_desc);
+	bool tryTriggerSpecialEncounter(string &out_title, string &out_desc,
+									string *out_map_file = nullptr);
+	WorldFogOfWar &worldFogOfWar() { return campaignState().world_fow; }
+	const VehicleInstance &activeVehicleInstance() const { return m_vehicle_inst; }
 	bool tryStealNearby();
 	bool isTrapDetected(EntityRef ref) const;
 	bool canChooseBarnakyEnding() const;
@@ -370,6 +379,13 @@ class SinglePlayerMode : public GameMode {
 	void buildITBUnifiedQueue();
 	void advanceITBUnifiedTurn();
 	void initEnemyTurnAP(EntityRef ref);
+	void syncVehicleInstanceFromState();
+	void syncVehicleTrunkFromCampaign();
+	bool isLonerActive(EntityRef ref) const;
+	bool hasNearbySquadmate(EntityRef ref, float radius) const;
+	bool squadHasPerk(const char *perk_name) const;
+	int scaleScripReward(int base_scrip) const;
+	void addCampaignKarma(int delta);
 
 	static SinglePlayerMode *s_active_instance;
 
@@ -410,6 +426,7 @@ class SinglePlayerMode : public GameMode {
 	vector<PendingGrenade> m_grenades;
 	vector<ActiveSmokeCloud> m_smoke_clouds;
 	VehicleState m_vehicle;
+	VehicleInstance m_vehicle_inst;
 	bool m_vehicle_initialized = false;
 	EntityRef m_parked_vehicle_zone;
 	int m_aim_zone = 0;

@@ -19,6 +19,7 @@
 #include "game/sprite.h"
 #include "game/trigger.h"
 #include "game/turret.h"
+#include "game/vehicle.h"
 #include "game/visibility.h"
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
@@ -1018,9 +1019,30 @@ struct TacticalToolbarBtn {
 
 static const char *aimZoneName(int zone);
 
+static string formatToolbarKeyName(int key) {
+	if(key >= 'a' && key <= 'z')
+		return string(1, (char)std::toupper((unsigned char)key));
+	if(key >= 'A' && key <= 'Z')
+		return string(1, (char)key);
+	if(key >= '0' && key <= '9')
+		return string(1, (char)key);
+	if(key >= InputKey::f1 && key <= InputKey::f12)
+		return stdFormat("F%d", (key - InputKey::f1) + 1);
+	if(key == InputKey::space)
+		return "SPACE";
+	if(key == InputKey::tab)
+		return "TAB";
+	if(key == InputKey::enter)
+		return "ENTER";
+	if(key > 32 && key < 127)
+		return string(1, (char)key);
+	return stdFormat("#%d", key);
+}
+
 static vector<TacticalToolbarBtn> layoutTacticalToolbar(float2 vp_size, const Font &font,
 														const SinglePlayerMode *sp,
-														const Actor *actor, bool has_combat_log,
+														const Actor *actor, const Config &cfg,
+														bool has_combat_log,
 														bool show_steal = true) {
 	vector<TacticalToolbarBtn> out;
 	if(!sp)
@@ -1029,25 +1051,36 @@ static vector<TacticalToolbarBtn> layoutTacticalToolbar(float2 vp_size, const Fo
 	string sec_name = secondaryWeaponShortName(actor);
 	int cur_aim = sp->aimZone(actor);
 
+	auto keyName = [&](const char *action, int def_key) {
+		return formatToolbarKeyName(cfg.keyForAction(action, def_key));
+	};
+
 	struct Spec {
 		string label;
 		int id;
 		bool active;
 	};
 	vector<Spec> specs = {
-		{stdFormat("[F5] Swap (%s)", sec_name.c_str()), 0, sec_name != "None"},
-		{stdFormat("[F2] Mode (%s)", combatModeShortName(sp->combatMode())), 1,
-		 sp->combatMode() != CombatMode::real_time},
-		{stdFormat("[Y] Aim (%s)", aimZoneName(cur_aim)), 2, cur_aim != 0},
-		{"[X] Sneak", 3, rpg && rpg->sneaking},
-		{"[W] Overwatch", 4, rpg && rpg->overwatch},
-		{"[G] Grenade", 5, false},
-		{stdFormat("[H] Form (%s)", SinglePlayerMode::formationName(sp->squadFormation())), 6,
-		 false},
-		{stdFormat("[T] AI (%s)", SinglePlayerMode::stanceName(sp->squadStance())), 7, false},
+		{stdFormat("[%s] Swap (%s)", keyName("swap_weapon", InputKey::f5).c_str(),
+				   sec_name.c_str()),
+		 0, sec_name != "None"},
+		{stdFormat("[%s] Mode (%s)", keyName("combat_mode", InputKey::f2).c_str(),
+				   combatModeShortName(sp->combatMode())),
+		 1, sp->combatMode() != CombatMode::real_time},
+		{stdFormat("[%s] Aim (%s)", keyName("aim", 'y').c_str(), aimZoneName(cur_aim)), 2,
+		 cur_aim != 0},
+		{stdFormat("[%s] Sneak", keyName("sneak", 'x').c_str()), 3, rpg && rpg->sneaking},
+		{stdFormat("[%s] Overwatch", keyName("overwatch", 'w').c_str()), 4, rpg && rpg->overwatch},
+		{stdFormat("[%s] Grenade", keyName("grenade", 'g').c_str()), 5, false},
+		{stdFormat("[%s] Form (%s)", keyName("formation", 'h').c_str(),
+				   SinglePlayerMode::formationName(sp->squadFormation())),
+		 6, false},
+		{stdFormat("[%s] AI (%s)", keyName("stance", 't').c_str(),
+				   SinglePlayerMode::stanceName(sp->squadStance())),
+		 7, false},
 	};
 	if(show_steal)
-		specs.push_back({"[K] Steal", 8, false});
+		specs.push_back({stdFormat("[%s] Steal", keyName("steal", 'k').c_str()), 8, false});
 
 	float combat_log_w = has_combat_log ? min(340.0f, max(220.0f, vp_size.x * 0.28f)) + 20.0f : 12.0f;
 	float start_x = 384.0f;
@@ -3873,6 +3906,22 @@ void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 				m_world_fog_revealed[p][gx][gy] = true;
 		}
 	}
+	if(auto *sp = singlePlayerMode()) {
+		bool has_scout = false;
+		for(int i = 0; i < sp->pcCount() && !has_scout; i++) {
+			if(const auto *pc = sp->pcAt(i)) {
+				if(const auto *rpg = sp->soldierRPGForEntity(pc->entityRef())) {
+					for(const auto &perk : rpg->perks) {
+						if(perk == "Scout") {
+							has_scout = true;
+							break;
+						}
+					}
+				}
+			}
+		}
+		sp->worldFogOfWar().revealAround(norm_pos, 0.12f, has_scout);
+	}
 }
 
 bool Controller::quickSaveCampaign() {
@@ -3946,6 +3995,7 @@ void Controller::dismissDialogue() {
 	m_ending_slides.clear();
 	m_ending_slide_idx = 0;
 	m_ending_title.clear();
+	m_dialogue_launch_map.clear();
 	m_dialogue_open = false;
 	stopVoiceover();
 }
@@ -4143,18 +4193,24 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(m_hub_modal != HubModal::none) {
-		handleHubModalInput(event);
-		return;
-	}
-
 	if(m_dialogue_open) {
 		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
 			m_console->setVisible(m_console->isVisible() ^ 1);
+		} else if(!m_dialogue_launch_map.empty() &&
+				  (event.keyDown('l') || event.keyDown('L'))) {
+			m_requested_map = m_dialogue_launch_map;
+			m_dialogue_launch_map.clear();
+			m_hub_modal = HubModal::none;
+			dismissDialogue();
 		} else if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				  event.keyDown(InputKey::esc) || event.mouseButtonDown(InputButton::left)) {
 			dismissDialogue();
 		}
+		return;
+	}
+
+	if(m_hub_modal != HubModal::none) {
+		handleHubModalInput(event);
 		return;
 	}
 
@@ -5325,14 +5381,18 @@ void Controller::update(double time_diff) {
 		float2 p0(s_world_map_pages[page][from_i].nx, s_world_map_pages[page][from_i].ny);
 		float2 p1(s_world_map_pages[page][to_i].nx, s_world_map_pages[page][to_i].ny);
 		float2 cur_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
+		revealWorldFogAround(m_world_map_page, cur_pos);
 		game::WorldTerrain terrain = game::sampleTerrain(cur_pos);
 		m_travel_progress += (dt / 0.7f) * game::terrainSpeedMult(terrain);
 		if(m_travel_progress >= 0.5f && !m_travel_encounter_checked) {
 			m_travel_encounter_checked = true;
-			string sp_title, sp_desc;
-			if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc)) {
+			string sp_title, sp_desc, enc_map;
+			if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
 				m_travel_active = false;
 				m_travel_encounter_checked = false;
+				if(!enc_map.empty() && !mapFileExists(enc_map))
+					enc_map.clear();
+				m_dialogue_launch_map = enc_map;
 				showDialogue(std::move(sp_title), std::move(sp_desc));
 			} else {
 				auto enc_maps = discoverRandomEncounterMaps();
@@ -5409,9 +5469,12 @@ void Controller::update(double time_diff) {
 
 			if(m_free_roam_enc_dist >= 0.16f) {
 				m_free_roam_enc_dist = 0.0f;
-				string sp_title, sp_desc;
-				if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc)) {
+				string sp_title, sp_desc, enc_map;
+				if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
 					m_free_roam_target = m_free_roam_pos;
+					if(!enc_map.empty() && !mapFileExists(enc_map))
+						enc_map.clear();
+					m_dialogue_launch_map = enc_map;
 					showDialogue(std::move(sp_title), std::move(sp_desc));
 				} else {
 					auto enc_maps = discoverRandomEncounterMaps();
@@ -6269,12 +6332,39 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 	const Actor *target_actor = dynamic_cast<const Actor *>(target_entity);
 	const Turret *target_turret = dynamic_cast<const Turret *>(target_entity);
 
+	// Ctrl held in combat with a grenade in inventory -> grenade targeting cursor
+	if(pc_actor && sp && sp->isInCombat() && !m_isect.empty()) {
+		const auto &input = m_gfx_device.window_ref->inputState();
+		if(input.isKeyPressed(InputKey::lctrl) || input.isKeyPressed(InputKey::rctrl)) {
+			const auto &inv = pc_actor->inventory();
+			bool has_grenade = false;
+			for(int i = 0; i < inv.size(); i++) {
+				string id_low = toLowerCopy(inv[i].item.id());
+				string nm_low = toLowerCopy(inv[i].item.name());
+				if(id_low.find("grenade") != string::npos ||
+				   nm_low.find("grenade") != string::npos) {
+					has_grenade = true;
+					break;
+				}
+			}
+			if(has_grenade) {
+				out_label = "GRENADE";
+				return hud::TacticalCursor::grenade;
+			}
+		}
+	}
+
 	if(target_actor) {
 		if(target_actor->isDead()) {
 			out_label = "LOOT";
 			return hud::TacticalCursor::loot;
 		}
 		bool is_pc = m_game_mode && m_game_mode->isValidIndex(m_game_mode->findPC(target_actor->ref()));
+		const SoldierRPG *pc_rpg = sp ? sp->soldierRPGForEntity(m_actor_ref) : nullptr;
+		if(!is_pc && pc_rpg && pc_rpg->sneaking) {
+			out_label = "STEAL";
+			return hud::TacticalCursor::steal;
+		}
 		if(target_actor->factionId() == 0 && !is_pc) {
 			out_label = "TALK";
 			return hud::TacticalCursor::talk;
@@ -6297,6 +6387,14 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 	}
 
 	if(target_turret && !target_turret->isDead()) {
+		if(target_turret->factionId() == 0) {
+			if(target_turret->hitPoints() < int(target_turret->proto().hit_points)) {
+				out_label = "REPAIR";
+				return hud::TacticalCursor::repair;
+			}
+			out_label = "ALLY";
+			return hud::TacticalCursor::talk;
+		}
 		int cur_aim = sp ? sp->aimZone(pc_actor) : m_aim_zone;
 		if(cur_aim != 0)
 			return hud::TacticalCursor::aimed;
@@ -6316,11 +6414,55 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		}
 	}
 
-	if(sp && sp->vehicleState().active && !m_isect.empty()) {
+	if(!m_isect.empty()) {
 		float3 isect_pos = m_screen_ray.at(m_isect.distance());
-		if(distance(isect_pos.xz(), sp->vehicleState().pos.xz()) < 14.0f) {
+		if(sp && sp->vehicleState().active &&
+		   distance(isect_pos.xz(), sp->vehicleState().pos.xz()) < 14.0f) {
+			if(sp->vehicleState().passenger_pcs.empty() &&
+			   sp->vehicleState().hp < sp->vehicleState().max_hp) {
+				out_label = "REPAIR";
+				return hud::TacticalCursor::repair;
+			}
 			out_label = "VEHICLE";
 			return hud::TacticalCursor::vehicle;
+		}
+
+		for(int n = 0; n < m_world->entityCount(); n++) {
+			const Trigger *trig = m_world->refEntity<Trigger>(n);
+			if(!trig || !trig->isActive())
+				continue;
+			FBox bb = trig->boundingBox();
+			float half_r = max(bb.width(), bb.depth()) * 0.5f;
+			float dist_xz = distance(isect_pos.xz(), bb.center().xz());
+			auto cid = trig->classId();
+			if(cid == TriggerClassId::trap_zone && sp && sp->isTrapDetected(trig->ref()) &&
+			   dist_xz <= max(8.0f, half_r + 3.0f)) {
+				out_label = "TRAP";
+				return hud::TacticalCursor::traps;
+			}
+			if(cid == TriggerClassId::switch_zone && dist_xz <= max(8.0f, half_r + 3.0f)) {
+				out_label = "SCIENCE";
+				return hud::TacticalCursor::science;
+			}
+			if(cid == TriggerClassId::vehicle_zone && sp && !sp->vehicleState().active &&
+			   dist_xz <= max(12.0f, half_r + 4.0f)) {
+				const auto &cs = SinglePlayerMode::campaignState();
+				int max_hp = 250, seats = 4;
+				float max_fuel = 100.0f;
+				SinglePlayerMode::vehicleStatsForType(cs.vehicle, max_hp, max_fuel, seats);
+				if(cs.vehicle_hp > 0 && cs.vehicle_hp < max_hp) {
+					out_label = "REPAIR";
+					return hud::TacticalCursor::repair;
+				}
+				if(cs.vehicle != "None (On Foot)") {
+					out_label = "VEHICLE";
+					return hud::TacticalCursor::vehicle;
+				}
+			}
+			if(cid == TriggerClassId::exit_zone && dist_xz <= max(10.0f, half_r + 2.0f)) {
+				out_label = "EXIT";
+				return hud::TacticalCursor::exit_grid;
+			}
 		}
 	}
 
@@ -6567,7 +6709,7 @@ bool Controller::handleTacticalToolbarClick(float2 pos) {
 		actor = nullptr;
 	bool has_log = m_show_combat_log && !m_combat_log.empty();
 	bool show_steal = !isBunkerMap() || m_config.keyForAction("steal", 'k') != 'k';
-	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, has_log, show_steal);
+	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, m_config, has_log, show_steal);
 
 	bool pc_unconscious = false;
 	if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->unconscious)
@@ -6685,7 +6827,7 @@ void Controller::drawTacticalToolbar(Canvas2D &canvas) const {
 		actor = nullptr;
 	bool has_log = m_show_combat_log && !m_combat_log.empty();
 	bool show_steal = !isBunkerMap() || m_config.keyForAction("steal", 'k') != 'k';
-	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, has_log, show_steal);
+	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, m_config, has_log, show_steal);
 
 	const TacticalToolbarBtn *hovered_btn = nullptr;
 	for(const auto &btn : btns) {
@@ -7800,6 +7942,25 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 		float2 dir_vec(std::cos(vs.dir_angle), std::sin(vs.dir_angle) * 0.5f);
 		canvas.addSegment(veh_center, veh_center + dir_vec * (28.0f * z),
 						  FColor(0.98f, 0.86f, 0.35f, 0.95f));
+
+		const auto &vinst = sp->activeVehicleInstance();
+		string canon_veh = SinglePlayerMode::canonicalVehicleType(vs.type);
+		bool has_turret = vinst.spec().has_turret || canon_veh == "Tank" ||
+						  canon_veh == "APC" || canon_veh == "NukeAPC";
+		if(has_turret) {
+			float turret_ang = vinst.turret_angle;
+			float2 turret_dir(std::cos(turret_ang), std::sin(turret_ang) * 0.5f);
+			canvas.addFilledEllipse(veh_center, float2(11.0f * z, 7.5f * z),
+									FColor(0.18f, 0.28f, 0.16f, 0.94f), 16);
+			canvas.addEllipse(veh_center, float2(11.0f * z, 7.5f * z),
+							  FColor(0.95f, 0.86f, 0.38f, 0.96f), 16);
+			canvas.setSegmentWidth(4.0f * z);
+			canvas.addSegment(veh_center, veh_center + turret_dir * (36.0f * z),
+							  FColor(0.92f, 0.94f, 0.78f, 0.98f));
+			canvas.setSegmentWidth(2.0f * z);
+			canvas.addSegment(veh_center, veh_center + turret_dir * (38.0f * z),
+							  FColor(0.35f, 0.42f, 0.30f, 0.95f));
+		}
 		canvas.setSegmentWidth(prev_w);
 
 		// Corner wheel / armor plate blocks
@@ -8127,7 +8288,9 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	string wrapped = wrapText(font, m_dialogue_text, inner_w);
 	float2 title_size = float2(font.evalExtents(m_dialogue_title).size());
 	float2 body_size = float2(font.evalExtents(wrapped).size());
-	string footer = "[Press ENTER / ESC or Click to continue]";
+	string footer = !m_dialogue_launch_map.empty() ?
+						"[L] Load Encounter Map  |  [ENTER / ESC / Click] Continue" :
+						"[Press ENTER / ESC or Click to continue]";
 	float2 footer_size = float2(font.evalExtents(footer).size());
 
 	float panel_h =
@@ -8255,7 +8418,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	int total_pages = max(1, (total + rows_per_page - 1) / rows_per_page);
 
 	string title = stdFormat("%s (%s) - Squad (%d/6) | Scrip: %d | Roster: %d",
-							 locale::get("GUI_RECRUITMASTER", "Recruitmaster"),
+							 locale::get("charSelectMenu_title", "CHARACTER SELECTION"),
 							 bunkerNameForTier(bunker_tier), sp->pcCount(), state.scrip, total);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
@@ -8391,7 +8554,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	int barter_skill = sp ? sp->activeBarterSkill() : 0;
 	string title = stdFormat("%s (Tier %d) — %s  |  Scrip: %d  |  Barter: %d%%",
 							 quartermasterNameForTier(bunker_tier), bunker_tier,
-							 locale::get("GUI_BARTER", "BARTER"), state.scrip, barter_skill);
+							 locale::get("equipMenu_barter", "BARTER"), state.scrip, barter_skill);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
@@ -8802,9 +8965,17 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
 
-	string info = stdFormat("Transport: %s  |  Squad: %d/6  |  Scrip: %d  |  Completed: %d",
-							state.vehicle.c_str(), sp ? sp->pcCount() : 1, state.scrip,
-							(int)state.completed_missions.size());
+	float2 header_pos = m_free_roam_pos;
+	if(m_travel_active) {
+		int from_i = clamp(m_travel_from_idx, 0, s_world_map_nodes_per_page - 1);
+		int to_i = clamp(m_travel_to_idx, 0, s_world_map_nodes_per_page - 1);
+		float2 p0(s_world_map_pages[page][from_i].nx, s_world_map_pages[page][from_i].ny);
+		float2 p1(s_world_map_pages[page][to_i].nx, s_world_map_pages[page][to_i].ny);
+		header_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
+	}
+	const char *terrain_str = game::terrainName(game::sampleTerrain(header_pos));
+	string info = stdFormat("Transport: %s  |  Terrain: %s  |  Squad: %d/6  |  Scrip: %d",
+							state.vehicle.c_str(), terrain_str, sp ? sp->pcCount() : 1, state.scrip);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 36.0f),
 			  {(IColor)FColor(0.55f, 0.92f, 0.55f, 1.0f), ColorId::black}, info);
 
@@ -8896,17 +9067,39 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addSegment(float2(map_rect.x(), y), float2(map_rect.ex(), y), grid_col);
 	}
 
-	// Free-Roam Fog-of-War overlay over unexplored cells
+	// Free-Roam continuous WorldFogOfWar smooth shading overlay
 	if(m_world_free_roam) {
-		float cell_w = map_rect.width() / 10.0f;
-		float cell_h = map_rect.height() / 6.0f;
-		for(int gx = 0; gx < 10; gx++) {
-			for(int gy = 0; gy < 6; gy++) {
-				if(!m_world_fog_revealed[page][gx][gy]) {
-					FRect cell(float2(map_rect.x() + gx * cell_w, map_rect.y() + gy * cell_h),
-							   float2(map_rect.x() + (gx + 1) * cell_w,
-									  map_rect.y() + (gy + 1) * cell_h));
-					canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, 0.66f));
+		if(sp) {
+			const auto &wfow = const_cast<SinglePlayerMode *>(sp)->worldFogOfWar();
+			constexpr int cols = game::WorldFogOfWar::kCols;
+			constexpr int rows = game::WorldFogOfWar::kRows;
+			float cell_w = map_rect.width() / float(cols);
+			float cell_h = map_rect.height() / float(rows);
+			for(int gy = 0; gy < rows; gy++) {
+				for(int gx = 0; gx < cols; gx++) {
+					float2 sample_pt((float(gx) + 0.5f) / float(cols),
+									 (float(gy) + 0.5f) / float(rows));
+					float vis = clamp(wfow.sampleVisibility(sample_pt), 0.0f, 1.0f);
+					float fog_alpha = (1.0f - vis) * 0.72f;
+					if(fog_alpha > 0.02f) {
+						FRect cell(float2(map_rect.x() + gx * cell_w, map_rect.y() + gy * cell_h),
+								   float2(map_rect.x() + (gx + 1) * cell_w,
+										  map_rect.y() + (gy + 1) * cell_h));
+						canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, fog_alpha));
+					}
+				}
+			}
+		} else {
+			float cell_w = map_rect.width() / 10.0f;
+			float cell_h = map_rect.height() / 6.0f;
+			for(int gx = 0; gx < 10; gx++) {
+				for(int gy = 0; gy < 6; gy++) {
+					if(!m_world_fog_revealed[page][gx][gy]) {
+						FRect cell(float2(map_rect.x() + gx * cell_w, map_rect.y() + gy * cell_h),
+								   float2(map_rect.x() + (gx + 1) * cell_w,
+										  map_rect.y() + (gy + 1) * cell_h));
+						canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, 0.66f));
+					}
 				}
 			}
 		}
@@ -9212,7 +9405,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		int pcount = min(perks_per_page, max(0, total_perks - pscroll));
 		small_font.draw(canvas, float2(perks_box.x() + 8.0f, perks_box.y() + 5.0f),
 						{(IColor)FColor(1.0f, 0.90f, 0.32f, 1.0f), ColorId::black},
-						"[PERK PT: 1-8 / PgUp-Dn]");
+						stdFormat("[%s: 1-8 / PgUp-Dn]",
+								  locale::get("char_pickPerk", "PICK A PERK")));
 		for(int i = 0; i < pcount; i++) {
 			const string &pname = sorted_perks[pscroll + i];
 			FRect prow = charSheetPerkRowRect(panel, i);
@@ -9834,7 +10028,8 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 		canvas.addRect(save_btn, save_hov ? FColor(0.55f, 1.0f, 0.60f, 1.0f) :
 											FColor(0.38f, 0.75f, 0.42f, 0.88f));
 		font.draw(canvas, float2(save_btn.x() + 10.0f, save_btn.y() + 8.0f),
-				  {(IColor)FColor(0.85f, 1.0f, 0.82f, 1.0f), ColorId::black}, "[S] Save");
+				  {(IColor)FColor(0.85f, 1.0f, 0.82f, 1.0f), ColorId::black},
+				  stdFormat("[S] %s", locale::get("genericGui_save", "SAVE")));
 
 		// [LOAD] button
 		canvas.setMaterial({});

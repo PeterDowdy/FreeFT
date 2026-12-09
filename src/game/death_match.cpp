@@ -148,14 +148,15 @@ void clearPendingMpSquad() {
 DeathMatchServer::ClientInfo::ClientInfo()
 	: next_respawn_time(respawn_delay), kills(0), self_kills(0), deaths(0), team_id(0),
 	  max_pcs(1), is_respawning(false), in_vehicle(false), vehicle_angle(0.0f), vehicle_hp(250),
-	  vehicle_seat(0), vehicle_id(0), vehicle_cannon_cooldown(0.0f), is_spectator(false) {}
+	  vehicle_seat(0), vehicle_id(0), vehicle_cannon_cooldown(0.0f), is_spectator(false),
+	  is_ready(false) {}
 
 void DeathMatchServer::ClientInfo::save(MemoryStream &sr) const {
 	sr.pack(next_respawn_time, kills, self_kills, deaths, team_id, max_pcs, is_respawning);
 	sr.pack(in_vehicle, vehicle_angle, vehicle_hp);
 	sr << vehicle_type;
 	sr.pack(vehicle_seat, vehicle_id, vehicle_cannon_cooldown);
-	sr.pack(is_spectator);
+	sr.pack(is_spectator, is_ready);
 }
 
 void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
@@ -165,15 +166,22 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 		sr >> vehicle_type;
 		if(!sr.atEnd()) {
 			sr.unpack(vehicle_seat, vehicle_id, vehicle_cannon_cooldown);
-			if(!sr.atEnd())
+			if(!sr.atEnd()) {
 				sr.unpack(is_spectator);
-			else
+				if(!sr.atEnd())
+					sr.unpack(is_ready);
+				else
+					is_ready = false;
+			} else {
 				is_spectator = false;
+				is_ready = false;
+			}
 		} else {
 			vehicle_seat = 0;
 			vehicle_id = 0;
 			vehicle_cannon_cooldown = 0.0f;
 			is_spectator = false;
+			is_ready = false;
 		}
 	} else {
 		in_vehicle = false;
@@ -184,6 +192,7 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 		vehicle_id = 0;
 		vehicle_cannon_cooldown = 0.0f;
 		is_spectator = false;
+		is_ready = false;
 	}
 }
 
@@ -750,6 +759,9 @@ void DeathMatchServer::resetMatch() {
 	m_skirmish_round_started = false;
 	m_skirmish_round_awarded = false;
 	m_skirmish_round_reset_pending = false;
+	m_assault_attacker_team = 0;
+	m_assault_halftime_swapped = false;
+	m_assault_capture_progress.clear();
 	m_rematch_timer = 0.0;
 	m_active_turn_client = -1;
 	m_turn_timer = turn_duration;
@@ -778,6 +790,7 @@ void DeathMatchServer::resetMatch() {
 		it.second.vehicle_seat = 0;
 		it.second.vehicle_id = 0;
 		it.second.vehicle_cannon_cooldown = 0.0f;
+		it.second.is_ready = false;
 	}
 
 	for(auto &cit : m_clients) {
@@ -854,6 +867,7 @@ void DeathMatchServer::resetSkirmishRound() {
 		it.second.vehicle_seat = 0;
 		it.second.vehicle_id = 0;
 		it.second.vehicle_cannon_cooldown = 0.0f;
+		it.second.is_ready = false;
 	}
 
 	for(auto &cit : m_clients) {
@@ -1064,6 +1078,42 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 		}
 		return;
 	}
+	if(trimmed == "/start") {
+		resetMatch();
+		replicateMatchState(-1);
+		return;
+	}
+	if(trimmed == "/ready") {
+		int host_cid = -1;
+		if(m_clients.find(0) != m_clients.end())
+			host_cid = 0;
+		else if(!m_clients.empty())
+			host_cid = m_clients.begin()->first;
+		if(host_cid < 0) {
+			pushChatLine(m_chat_log, "No players connected yet.");
+			return;
+		}
+		ClientInfo &hinfo = m_client_infos[host_cid];
+		hinfo.is_ready = !hinfo.is_ready;
+		int ready_count = 0, total_count = 0;
+		for(const auto &cit : m_clients) {
+			auto ci = m_client_infos.find(cit.first);
+			if(ci != m_client_infos.end() && ci->second.is_spectator)
+				continue;
+			total_count++;
+			if(ci != m_client_infos.end() && ci->second.is_ready)
+				ready_count++;
+		}
+		const GameClient *hc = client(host_cid);
+		string hnick =
+			(hc && !hc->nick_name.empty()) ? hc->nick_name : format("Player%", host_cid);
+		string line = format("% is % (%/%)", hnick, hinfo.is_ready ? "READY" : "NOT READY",
+							 ready_count, total_count);
+		pushChatLine(m_chat_log, line);
+		broadcastChatLine(line);
+		replicateClientInfo(host_cid, -1);
+		return;
+	}
 	if(trimmed == "/endturn") {
 		if(m_turn_based)
 			advanceTurn();
@@ -1209,7 +1259,6 @@ void DeathMatchServer::tick(double time_diff) {
 
 	GameModeServer::tick(time_diff);
 
-	bool is_objective_mode = (m_mode_name == "assault");
 	bool skirmish_mid_round = false;
 	if(m_mode_name == "skirmish") {
 		int total_pcs[2], alive_pcs[2];
@@ -1318,48 +1367,6 @@ void DeathMatchServer::tick(double time_diff) {
 					}
 
 					notify_client = true;
-				}
-			}
-		}
-
-		if(is_objective_mode) {
-			double &cooldown = m_objective_cooldowns[client_id];
-			if(cooldown > 0.0)
-				cooldown = max(0.0, cooldown - time_diff);
-
-			if(cooldown <= 0.0) {
-				int team_faction = clientTeamFaction(client_id);
-				bool scored = false;
-
-				for(int i = 0; i < (int)pcs.size() && !scored; i++) {
-					const Actor *actor = m_world.refEntity<Actor>(pcs[i].entityRef());
-					if(!actor || actor->isDead())
-						continue;
-
-					vector<ObjectRef> found;
-					m_world.findAll(found, actor->boundingBox(), {Flags::trigger});
-					for(ObjectRef ref : found) {
-						const Trigger *trigger = m_world.refEntity<Trigger>(ref);
-						if(!trigger || !trigger->isActive())
-							continue;
-						bool is_objective =
-							trigger->classId() == TriggerClassId::objective_zone ||
-							trigger->classId() == TriggerClassId::exit_zone ||
-							(trigger->classId() == TriggerClassId::spawn_zone &&
-							 trigger->factionId() != team_faction);
-						if(is_objective) {
-							info.kills += objective_score;
-							if(isTeamMode() && team_faction >= 0 && team_faction < 2) {
-								m_team_scores[team_faction] += objective_score;
-								match_state_dirty = true;
-							}
-							checkVictoryConditions();
-							cooldown = objective_cooldown;
-							notify_client = true;
-							scored = true;
-							break;
-						}
-					}
 				}
 			}
 		}
@@ -1608,6 +1615,123 @@ void DeathMatchServer::tick(double time_diff) {
 
 	updateCtfFlags(time_diff, match_state_dirty);
 	updateScavengerTags(time_diff, match_state_dirty);
+
+	if(m_mode_name == "assault" && !m_match_over) {
+		if(!m_assault_halftime_swapped && m_match_time_limit > 0.0 &&
+		   m_match_elapsed >= m_match_time_limit * 0.5) {
+			m_assault_halftime_swapped = true;
+			m_assault_attacker_team = 1 - m_assault_attacker_team;
+			m_assault_capture_progress.clear();
+			m_objective_cooldowns.clear();
+
+			const string line = "Halftime! Attackers and Defenders swapped!";
+			pushChatLine(m_chat_log, line);
+			broadcastChatLine(line);
+
+			for(auto &cit : m_clients) {
+				int cid = cit.first;
+				ClientInfo &cinfo = m_client_infos[cid];
+				if(cinfo.is_spectator)
+					continue;
+				if(cinfo.in_vehicle)
+					dismountClient(cid, false);
+				int team_faction = clientTeamFaction(cid);
+				auto &pcs = cit.second.pcs;
+				bool all_spawned = true;
+				bool any_spawned = false;
+				for(int i = 0; i < (int)pcs.size(); i++) {
+					EntityRef spawn_zone = findSpawnZone(team_faction);
+					if(!spawn_zone)
+						spawn_zone = findSpawnZone(0);
+					const ActorInventory &inv = pcs[i].characterClass().inventory(true);
+					if(respawnPC(PCIndex(cid, i), spawn_zone, inv)) {
+						if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
+							spawned->setFactionId(team_faction);
+						any_spawned = true;
+					} else {
+						all_spawned = false;
+					}
+				}
+				if(any_spawned)
+					replicateClient(cid);
+				if(!all_spawned && !pcs.empty()) {
+					cinfo.is_respawning = true;
+					cinfo.next_respawn_time = 0.25;
+				} else {
+					cinfo.is_respawning = false;
+				}
+				replicateClientInfo(cid, -1);
+			}
+			match_state_dirty = true;
+		} else {
+			for(auto &cd : m_objective_cooldowns) {
+				if(cd.second > 0.0)
+					cd.second = max(0.0, cd.second - time_diff);
+			}
+
+			std::map<int, int> active_zone_capturer;
+			for(const auto &cit : m_clients) {
+				int cid = cit.first;
+				if(auto ci = m_client_infos.find(cid);
+				   ci != m_client_infos.end() && ci->second.is_spectator)
+					continue;
+				if(clientTeamFaction(cid) != m_assault_attacker_team)
+					continue;
+				for(const auto &pc : cit.second.pcs) {
+					const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+					if(!actor || actor->isDead())
+						continue;
+					vector<ObjectRef> found;
+					m_world.findAll(found, actor->boundingBox(), {Flags::trigger});
+					for(ObjectRef ref : found) {
+						const Trigger *trigger = m_world.refEntity<Trigger>(ref);
+						if(!trigger || !trigger->isActive())
+							continue;
+						bool is_objective =
+							trigger->classId() == TriggerClassId::objective_zone ||
+							trigger->classId() == TriggerClassId::exit_zone ||
+							(trigger->classId() == TriggerClassId::spawn_zone &&
+							 trigger->factionId() != m_assault_attacker_team);
+						if(is_objective)
+							active_zone_capturer.emplace(ref.index(), cid);
+					}
+				}
+			}
+
+			for(auto &prog : m_assault_capture_progress) {
+				if(active_zone_capturer.find(prog.first) == active_zone_capturer.end())
+					prog.second = 0.0;
+			}
+
+			for(const auto &zc : active_zone_capturer) {
+				int zone_idx = zc.first;
+				int capturer_cid = zc.second;
+				double &cooldown = m_objective_cooldowns[zone_idx];
+				if(cooldown > 0.0)
+					continue;
+
+				double &progress = m_assault_capture_progress[zone_idx];
+				progress += time_diff;
+				if(progress >= 3.0) {
+					progress = 0.0;
+					cooldown = objective_cooldown;
+					m_client_infos[capturer_cid].kills += 10;
+					m_team_scores[m_assault_attacker_team] += 10;
+					replicateClientInfo(capturer_cid, -1);
+
+					string line = format("% Team captured an objective!",
+										 m_assault_attacker_team == 0 ? "Red" : "Blue");
+					pushChatLine(m_chat_log, line);
+					broadcastChatLine(line);
+
+					match_state_dirty = true;
+					checkVictoryConditions();
+					if(m_match_over)
+						break;
+				}
+			}
+		}
+	}
 
 	if(m_turn_based && !m_match_over) {
 		bool active_valid = (m_active_turn_client >= 0 &&
@@ -2162,6 +2286,26 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 										   m_point_budget));
 							}
 						}
+					} else if(msg == "/ready") {
+						ClientInfo &info = m_client_infos[source_id];
+						info.is_ready = !info.is_ready;
+						int ready_count = 0, total_count = 0;
+						for(const auto &cit : m_clients) {
+							auto ci = m_client_infos.find(cit.first);
+							if(ci != m_client_infos.end() && ci->second.is_spectator)
+								continue;
+							total_count++;
+							if(ci != m_client_infos.end() && ci->second.is_ready)
+								ready_count++;
+						}
+						string line = format("% is % (%/%)", nick,
+											 info.is_ready ? "READY" : "NOT READY", ready_count,
+											 total_count);
+						pushChatLine(m_chat_log, line);
+						broadcastChatLine(line);
+						replicateClientInfo(source_id, -1);
+					} else if(msg == "/start") {
+						sendSystemMessage(source_id, "Only the server host can use /start.");
 					} else if(msg == "/endturn") {
 						if(!m_turn_based)
 							sendSystemMessage(source_id, "Turn-based mode is not enabled.");

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
+#include <map>
 
 namespace ui {
 
@@ -19,7 +20,50 @@ constexpr int kLtPanelMargin = 12;
 constexpr int kLtHeaderHeight = 26;
 constexpr int kLtToolbarHeight = 26;
 constexpr int kLtRowHeight = 20;
+constexpr int kLtMaxItemsShown = 9;
 constexpr float kTwoPi = 6.28318530718f;
+
+std::map<const LightingEditor *, pair<int, int>> s_item_scroll;
+
+int getLightScroll(const LightingEditor *editor, int total_lights) {
+	int max_scroll = max(0, total_lights - kLtMaxItemsShown);
+	auto it = s_item_scroll.find(editor);
+	if(it == s_item_scroll.end())
+		return 0;
+	return clamp(it->second.first, 0, max_scroll);
+}
+
+int getAmbientScroll(const LightingEditor *editor, int total_ambients) {
+	int max_scroll = max(0, total_ambients - kLtMaxItemsShown);
+	auto it = s_item_scroll.find(editor);
+	if(it == s_item_scroll.end())
+		return 0;
+	return clamp(it->second.second, 0, max_scroll);
+}
+
+void ensureLightVisible(const LightingEditor *editor, int selected, int total_lights) {
+	int max_scroll = max(0, total_lights - kLtMaxItemsShown);
+	int scroll = getLightScroll(editor, total_lights);
+	if(selected >= 0) {
+		if(selected < scroll)
+			scroll = selected;
+		else if(selected >= scroll + kLtMaxItemsShown)
+			scroll = selected - kLtMaxItemsShown + 1;
+	}
+	s_item_scroll[editor].first = clamp(scroll, 0, max_scroll);
+}
+
+void ensureAmbientVisible(const LightingEditor *editor, int selected, int total_ambients) {
+	int max_scroll = max(0, total_ambients - kLtMaxItemsShown);
+	int scroll = getAmbientScroll(editor, total_ambients);
+	if(selected >= 0) {
+		if(selected < scroll)
+			scroll = selected;
+		else if(selected >= scroll + kLtMaxItemsShown)
+			scroll = selected - kLtMaxItemsShown + 1;
+	}
+	s_item_scroll[editor].second = clamp(scroll, 0, max_scroll);
+}
 
 static const FColor s_light_presets[] = {
 	FColor(1.0f, 0.88f, 0.65f, 1.0f), // Warm torch
@@ -124,6 +168,7 @@ int LightingEditor::addLight(const float3 &pos, FColor color, float radius) {
 	light.radius = max(1.0f, radius);
 	m_lights.push_back(light);
 	m_selected_light = (int)m_lights.size() - 1;
+	ensureLightVisible(this, m_selected_light, (int)m_lights.size());
 	return m_selected_light;
 }
 
@@ -135,6 +180,7 @@ bool LightingEditor::removeLight(int index) {
 		m_selected_light = -1;
 	else
 		m_selected_light = clamp(m_selected_light, 0, (int)m_lights.size() - 1);
+	ensureLightVisible(this, m_selected_light, (int)m_lights.size());
 	return true;
 }
 
@@ -167,9 +213,11 @@ bool LightingEditor::cycleLightColor(int index) {
 void LightingEditor::selectLight(int index) {
 	if(m_lights.empty()) {
 		m_selected_light = -1;
+		s_item_scroll[this].first = 0;
 		return;
 	}
 	m_selected_light = clamp(index, 0, (int)m_lights.size() - 1);
+	ensureLightVisible(this, m_selected_light, (int)m_lights.size());
 }
 
 int LightingEditor::addAmbient(const float3 &pos, float radius, float volume, string sound) {
@@ -180,6 +228,7 @@ int LightingEditor::addAmbient(const float3 &pos, float radius, float volume, st
 	amb.sound = sound.empty() ? string("wind_loop") : std::move(sound);
 	m_ambients.push_back(std::move(amb));
 	m_selected_ambient = (int)m_ambients.size() - 1;
+	ensureAmbientVisible(this, m_selected_ambient, (int)m_ambients.size());
 	return m_selected_ambient;
 }
 
@@ -191,6 +240,7 @@ bool LightingEditor::removeAmbient(int index) {
 		m_selected_ambient = -1;
 	else
 		m_selected_ambient = clamp(m_selected_ambient, 0, (int)m_ambients.size() - 1);
+	ensureAmbientVisible(this, m_selected_ambient, (int)m_ambients.size());
 	return true;
 }
 
@@ -227,9 +277,11 @@ bool LightingEditor::cycleAmbientSound(int index) {
 void LightingEditor::selectAmbient(int index) {
 	if(m_ambients.empty()) {
 		m_selected_ambient = -1;
+		s_item_scroll[this].second = 0;
 		return;
 	}
 	m_selected_ambient = clamp(index, 0, (int)m_ambients.size() - 1);
+	ensureAmbientVisible(this, m_selected_ambient, (int)m_ambients.size());
 }
 
 void LightingEditor::clear() {
@@ -237,6 +289,7 @@ void LightingEditor::clear() {
 	m_ambients.clear();
 	m_selected_light = -1;
 	m_selected_ambient = -1;
+	s_item_scroll.erase(this);
 }
 
 void LightingEditor::loadFromXML(CXmlNode root) {
@@ -419,6 +472,52 @@ bool LightingEditor::processInput(const InputState &state, const int2 &view_pos,
 			return true;
 		}
 	}
+	if(state.isKeyDown(InputKey::pageup)) {
+		if(m_tool == EditTool::lights && (int)m_lights.size() > kLtMaxItemsShown) {
+			int max_scroll = (int)m_lights.size() - kLtMaxItemsShown;
+			int scroll =
+				clamp(getLightScroll(this, (int)m_lights.size()) - kLtMaxItemsShown, 0, max_scroll);
+			s_item_scroll[this].first = scroll;
+			if(m_selected_light >= 0)
+				m_selected_light = clamp(m_selected_light, scroll,
+										 min((int)m_lights.size() - 1, scroll + kLtMaxItemsShown - 1));
+			return true;
+		}
+		if(m_tool == EditTool::ambients && (int)m_ambients.size() > kLtMaxItemsShown) {
+			int max_scroll = (int)m_ambients.size() - kLtMaxItemsShown;
+			int scroll = clamp(getAmbientScroll(this, (int)m_ambients.size()) - kLtMaxItemsShown, 0,
+							   max_scroll);
+			s_item_scroll[this].second = scroll;
+			if(m_selected_ambient >= 0)
+				m_selected_ambient =
+					clamp(m_selected_ambient, scroll,
+						  min((int)m_ambients.size() - 1, scroll + kLtMaxItemsShown - 1));
+			return true;
+		}
+	}
+	if(state.isKeyDown(InputKey::pagedown)) {
+		if(m_tool == EditTool::lights && (int)m_lights.size() > kLtMaxItemsShown) {
+			int max_scroll = (int)m_lights.size() - kLtMaxItemsShown;
+			int scroll =
+				clamp(getLightScroll(this, (int)m_lights.size()) + kLtMaxItemsShown, 0, max_scroll);
+			s_item_scroll[this].first = scroll;
+			if(m_selected_light >= 0)
+				m_selected_light = clamp(m_selected_light, scroll,
+										 min((int)m_lights.size() - 1, scroll + kLtMaxItemsShown - 1));
+			return true;
+		}
+		if(m_tool == EditTool::ambients && (int)m_ambients.size() > kLtMaxItemsShown) {
+			int max_scroll = (int)m_ambients.size() - kLtMaxItemsShown;
+			int scroll = clamp(getAmbientScroll(this, (int)m_ambients.size()) + kLtMaxItemsShown, 0,
+							   max_scroll);
+			s_item_scroll[this].second = scroll;
+			if(m_selected_ambient >= 0)
+				m_selected_ambient =
+					clamp(m_selected_ambient, scroll,
+						  min((int)m_ambients.size() - 1, scroll + kLtMaxItemsShown - 1));
+			return true;
+		}
+	}
 
 	IRect pr = panelRect(viewport_rect);
 	int2 mp = state.mousePos();
@@ -513,16 +612,20 @@ bool LightingEditor::processInput(const InputState &state, const int2 &view_pos,
 			}
 
 			int list_y0 = y2 + kLtToolbarHeight + 8;
-			int max_shown = 9;
+			int max_shown = kLtMaxItemsShown;
 			int count = (m_tool == EditTool::lights) ? (int)m_lights.size() : (int)m_ambients.size();
-			for(int i = 0; i < count && i < max_shown; i++) {
-				IRect row_r(pr.x() + 8, list_y0 + i * kLtRowHeight, pr.ex() - 8,
-							list_y0 + (i + 1) * kLtRowHeight - 2);
+			int scroll = (m_tool == EditTool::lights) ? getLightScroll(this, count) :
+														getAmbientScroll(this, count);
+			int visible_count = min(max_shown, max(0, count - scroll));
+			for(int row = 0; row < visible_count; row++) {
+				int idx = scroll + row;
+				IRect row_r(pr.x() + 8, list_y0 + row * kLtRowHeight, pr.ex() - 8,
+							list_y0 + (row + 1) * kLtRowHeight - 2);
 				if(pointInRect(mp, row_r)) {
 					if(m_tool == EditTool::lights)
-						selectLight(i);
+						selectLight(idx);
 					else
-						selectAmbient(i);
+						selectAmbient(idx);
 					return true;
 				}
 			}
@@ -537,13 +640,13 @@ bool LightingEditor::processInput(const InputState &state, const int2 &view_pos,
 			if(m_tool == EditTool::lights) {
 				int hit = pickLight(mp, view_pos, viewport_rect);
 				if(hit >= 0)
-					m_selected_light = hit;
+					selectLight(hit);
 				else
 					addLight(viewportToWorld(mp, view_pos, grid_height, viewport_rect));
 			} else {
 				int hit = pickAmbient(mp, view_pos, viewport_rect);
 				if(hit >= 0)
-					m_selected_ambient = hit;
+					selectAmbient(hit);
 				else
 					addAmbient(viewportToWorld(mp, view_pos, grid_height, viewport_rect));
 			}
@@ -641,12 +744,21 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 	canvas.addFilledRect(FRect(pr), Color(24, 20, 16, 232));
 	canvas.addRect(FRect(pr), Color(225, 185, 100, 240));
 
+	int active_count =
+		(m_tool == EditTool::lights) ? (int)m_lights.size() : (int)m_ambients.size();
+	int active_scroll = (m_tool == EditTool::lights) ? getLightScroll(this, active_count) :
+													   getAmbientScroll(this, active_count);
+	int active_visible = min(kLtMaxItemsShown, max(0, active_count - active_scroll));
 	IRect header(pr.x(), pr.y(), pr.ex(), pr.y() + kLtHeaderHeight);
 	canvas.addFilledRect(FRect(header), Color(68, 52, 24, 245));
+	string title = (active_count > kLtMaxItemsShown) ?
+					   format("Lighting [F6] (%-%/% %)", active_scroll + 1,
+							  active_scroll + active_visible, active_count,
+							  m_tool == EditTool::lights ? "L" : "A") :
+					   format("Lighting & Ambient [F6]  (%L / %A)", (int)m_lights.size(),
+							  (int)m_ambients.size());
 	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
-			  {ColorId::white, ColorId::black},
-			  format("Lighting & Ambient [F6]  (%L / %A)", (int)m_lights.size(),
-					 (int)m_ambients.size()));
+			  {ColorId::white, ColorId::black}, title);
 
 	IRect btn_close(pr.ex() - 28, pr.y() + 4, pr.ex() - 6, pr.y() + kLtHeaderHeight - 4);
 	drawLtButton(canvas, font, btn_close, "X", true);
@@ -699,7 +811,7 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 	}
 
 	int list_y0 = y2 + kLtToolbarHeight + 8;
-	int max_shown = 9;
+	int max_shown = kLtMaxItemsShown;
 	IRect list_box(pr.x() + 6, list_y0 - 2, pr.ex() - 6, list_y0 + max_shown * kLtRowHeight + 2);
 	canvas.addFilledRect(FRect(list_box), Color(14, 12, 10, 210));
 	canvas.addRect(FRect(list_box), Color(125, 100, 60, 200));
@@ -710,10 +822,13 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 					  {Color(180, 170, 150), ColorId::black},
 					  "Click on map to place a point light.");
 		} else {
-			for(int i = 0; i < (int)m_lights.size() && i < max_shown; i++) {
+			int scroll = getLightScroll(this, (int)m_lights.size());
+			int visible_count = min(max_shown, max(0, (int)m_lights.size() - scroll));
+			for(int row = 0; row < visible_count; row++) {
+				int i = scroll + row;
 				const auto &l = m_lights[i];
-				IRect row_r(pr.x() + 8, list_y0 + i * kLtRowHeight, pr.ex() - 8,
-							list_y0 + (i + 1) * kLtRowHeight - 2);
+				IRect row_r(pr.x() + 8, list_y0 + row * kLtRowHeight, pr.ex() - 8,
+							list_y0 + (row + 1) * kLtRowHeight - 2);
 				if(i == m_selected_light)
 					canvas.addFilledRect(FRect(row_r), Color(108, 78, 28, 220));
 				// Swatch
@@ -735,10 +850,13 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 					  {Color(160, 195, 180), ColorId::black},
 					  "Click on map to place an ambient emitter.");
 		} else {
-			for(int i = 0; i < (int)m_ambients.size() && i < max_shown; i++) {
+			int scroll = getAmbientScroll(this, (int)m_ambients.size());
+			int visible_count = min(max_shown, max(0, (int)m_ambients.size() - scroll));
+			for(int row = 0; row < visible_count; row++) {
+				int i = scroll + row;
 				const auto &a = m_ambients[i];
-				IRect row_r(pr.x() + 8, list_y0 + i * kLtRowHeight, pr.ex() - 8,
-							list_y0 + (i + 1) * kLtRowHeight - 2);
+				IRect row_r(pr.x() + 8, list_y0 + row * kLtRowHeight, pr.ex() - 8,
+							list_y0 + (row + 1) * kLtRowHeight - 2);
 				if(i == m_selected_ambient)
 					canvas.addFilledRect(FRect(row_r), Color(28, 86, 68, 220));
 				string line = format("#% %  r=%  vol=%%", i + 1, a.sound,
@@ -757,7 +875,7 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 			  "LMB map: Place / Select   RMB item: Delete");
 	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
 			  {Color(215, 190, 140), ColorId::black},
-			  "[Del] Delete selected   [Esc] Close");
+			  "[Del] Delete  [PgUp/Dn] Scroll  [Esc] Close");
 }
 
 }

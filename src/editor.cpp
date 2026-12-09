@@ -220,10 +220,84 @@ class EditorWindow : public Window {
 		return h;
 	}
 
+	uint64_t authoringStateHash() const {
+		uint64_t h = 14695981039346656037ULL;
+		auto mix = [&](uint64_t v) {
+			h ^= v;
+			h *= 1099511628211ULL;
+		};
+		auto mixFloat = [&](float f) {
+			uint32_t bits = 0;
+			memcpy(&bits, &f, sizeof(bits));
+			mix(bits);
+		};
+		auto mixStr = [&](const string &s) {
+			mix((uint64_t)s.size());
+			for(unsigned char ch : s)
+				mix(ch);
+		};
+
+		mix(0x54524947ULL);
+		mix((uint64_t)m_trigger_editor.rules().size());
+		for(const auto &r : m_trigger_editor.rules()) {
+			mixStr(r.name);
+			mix(r.repeatable ? 1ULL : 0ULL);
+			mix((uint64_t)r.conditions.size());
+			for(const auto &c : r.conditions)
+				mixStr(c);
+			mix((uint64_t)r.actions.size());
+			for(const auto &a : r.actions)
+				mixStr(a);
+		}
+
+		mix(0x57504E54ULL);
+		mix((uint64_t)m_waypoint_editor.chains().size());
+		for(const auto &ch : m_waypoint_editor.chains()) {
+			mixStr(ch.tag);
+			mix(ch.loop ? 1ULL : 0ULL);
+			mix((uint64_t)ch.nodes.size());
+			for(const auto &p : ch.nodes) {
+				mixFloat(p.x);
+				mixFloat(p.y);
+				mixFloat(p.z);
+			}
+		}
+
+		mix(0x4C494748ULL);
+		mix((uint64_t)m_lighting_editor.lights().size());
+		for(const auto &l : m_lighting_editor.lights()) {
+			mixFloat(l.pos.x);
+			mixFloat(l.pos.y);
+			mixFloat(l.pos.z);
+			mixFloat(l.color.r);
+			mixFloat(l.color.g);
+			mixFloat(l.color.b);
+			mixFloat(l.color.a);
+			mixFloat(l.radius);
+		}
+
+		mix(0x414D4249ULL);
+		mix((uint64_t)m_lighting_editor.ambients().size());
+		for(const auto &a : m_lighting_editor.ambients()) {
+			mixFloat(a.pos.x);
+			mixFloat(a.pos.y);
+			mixFloat(a.pos.z);
+			mixFloat(a.radius);
+			mixFloat(a.volume);
+			mixStr(a.sound);
+		}
+		return h;
+	}
+
 	XmlDocument captureSnapshot() const {
 		XmlDocument doc;
 		m_tile_map.saveToXML(doc);
 		m_entity_map.saveToXML(doc);
+		m_trigger_editor.saveToXML(doc);
+		if(!m_waypoint_editor.chains().empty())
+			m_waypoint_editor.saveToXML(doc);
+		if(!m_lighting_editor.lights().empty() || !m_lighting_editor.ambients().empty())
+			m_lighting_editor.saveToXML(doc);
 		return doc;
 	}
 
@@ -250,6 +324,9 @@ class EditorWindow : public Window {
 		auto ent_res = m_entity_map.loadFromXML(doc);
 		if(!ent_res)
 			ent_res.error().print();
+		m_trigger_editor.loadFromXML(doc);
+		m_waypoint_editor.loadFromXML(doc);
+		m_lighting_editor.loadFromXML(doc);
 
 		if(prev_inspected_id < 0 || prev_inspected_id >= m_entity_map.size() ||
 		   !m_entity_map[prev_inspected_id].ptr)
@@ -604,16 +681,6 @@ class EditorWindow : public Window {
 				validateMapPlayability();
 		}
 		if(!m_file_dialog && (m_mode == editing_tiles || m_mode == editing_entities)) {
-			IRect viewport_rect(m_left_width, 0, width(), height());
-			if(m_trigger_editor.processInput(state, viewport_rect))
-				return;
-			if(m_view && m_waypoint_editor.processInput(state, m_view->pos(), m_view->gridHeight(),
-														viewport_rect))
-				return;
-			if(m_view && m_lighting_editor.processInput(state, m_view->pos(), m_view->gridHeight(),
-														viewport_rect))
-				return;
-
 			bool ctrl =
 				state.isKeyPressed(InputKey::lctrl) || state.isKeyPressed(InputKey::rctrl);
 			if(ctrl && state.isKeyDown('z')) {
@@ -622,6 +689,38 @@ class EditorWindow : public Window {
 			}
 			if(ctrl && state.isKeyDown('y')) {
 				redo();
+				return;
+			}
+
+			IRect viewport_rect(m_left_width, 0, width(), height());
+			bool any_overlay_visible = m_trigger_editor.isVisible() ||
+									   m_waypoint_editor.isVisible() ||
+									   m_lighting_editor.isVisible();
+			bool may_edit_overlay =
+				any_overlay_visible &&
+				(state.isMouseButtonDown(InputButton::left) ||
+				 state.isMouseButtonDown(InputButton::right) ||
+				 state.isKeyDown(InputKey::del) || state.isKeyDown('n') ||
+				 state.isKeyDown('r') || state.isKeyDown('c') || state.isKeyDown('a') ||
+				 state.isKeyDown('l'));
+			uint64_t overlay_pre_hash = may_edit_overlay ? authoringStateHash() : 0;
+			Maybe<XmlDocument> overlay_pre_snap;
+			if(may_edit_overlay)
+				overlay_pre_snap = captureSnapshot();
+
+			bool overlay_consumed = false;
+			if(m_trigger_editor.processInput(state, viewport_rect))
+				overlay_consumed = true;
+			else if(m_view && m_waypoint_editor.processInput(state, m_view->pos(),
+															 m_view->gridHeight(), viewport_rect))
+				overlay_consumed = true;
+			else if(m_view && m_lighting_editor.processInput(state, m_view->pos(),
+															 m_view->gridHeight(), viewport_rect))
+				overlay_consumed = true;
+
+			if(overlay_consumed) {
+				if(overlay_pre_snap && authoringStateHash() != overlay_pre_hash)
+					pushUndoSnapshot(std::move(*overlay_pre_snap));
 				return;
 			}
 
