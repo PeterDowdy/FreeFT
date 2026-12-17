@@ -17,6 +17,7 @@ class HudLayer : public HudWidget {
 	virtual ~HudLayer();
 
 	void setTitle(const string &title);
+	void setBackTexture(const char *gui_tex_name);
 
 	const FRect rect() const override;
 	float topOffset() const;
@@ -44,6 +45,7 @@ class HudLayer : public HudWidget {
   private:
 	SlideMode m_slide_mode;
 	string m_title;
+	PVImageView m_back_tex;
 };
 
 }

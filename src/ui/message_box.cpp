@@ -2,8 +2,11 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "ui/message_box.h"
+#include "res_manager.h"
 #include "ui/button.h"
 #include "ui/text_box.h"
+
+#include <fwk/gfx/canvas_2d.h>
 
 namespace ui {
 
@@ -37,7 +40,16 @@ bool MessageBox::onEvent(const Event &event) {
 }
 
 void MessageBox::drawContents(Canvas2D &out) const {
-	drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+	FRect r(float2(0, 0), float2(rect().size()));
+	if(auto back = res::getGuiTexture("back/Menu")) {
+		out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(r);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.30f));
+		out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
+	} else {
+		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+	}
 }
 
 }

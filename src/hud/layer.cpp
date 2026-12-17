@@ -8,6 +8,7 @@
 #include "game/pc_controller.h"
 #include "game/world.h"
 #include "gfx/drawing.h"
+#include "res_manager.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -22,6 +23,10 @@ HudLayer::HudLayer(const FRect &rect, SlideMode slide_mode)
 void HudLayer::setTitle(const string &title) {
 	m_title = title;
 	needsLayout();
+}
+
+void HudLayer::setBackTexture(const char *gui_tex_name) {
+	m_back_tex = gui_tex_name ? res::getGuiTexture(gui_tex_name) : PVImageView();
 }
 
 HudLayer::~HudLayer() {}
@@ -61,8 +66,16 @@ Color HudLayer::titleShadowColor() const { return Color(ColorId::black, titleCol
 void HudLayer::onDraw(Canvas2D &out) const {
 	FRect rect = this->rect();
 
-	out.addFilledRect(rect, (FColor)backColor());
-	drawBorder(out, rect, borderColor(), float2(0, 0), 100.0f);
+	if(m_back_tex) {
+		out.setMaterial({m_back_tex, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(rect);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(rect, FColor(0.03f, 0.05f, 0.03f, 0.28f));
+		out.addRect(rect, FColor(0.45f, 0.38f, 0.26f, 0.95f));
+	} else {
+		out.addFilledRect(rect, (FColor)backColor());
+		drawBorder(out, rect, borderColor(), float2(0, 0), 100.0f);
+	}
 
 	if(!m_title.empty()) {
 		FRect font_rect = rect.inset(float2(spacing, layer_spacing));

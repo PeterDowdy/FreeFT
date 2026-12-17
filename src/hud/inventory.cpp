@@ -227,6 +227,7 @@ void HudItemButton::onUpdate(double time_diff) {
 HudInventory::HudInventory(const FRect &target_rect)
 	: HudLayer(target_rect), m_out_of_item_time(s_desc_visible_time), m_row_offset(0) {
 	setTitle(locale::get("equipMenu_inventory", "INVENTORY"));
+	setBackTexture("back/lequip");
 
 	for(int y = 0; y < s_grid_size.y; y++)
 		for(int x = 0; x < s_grid_size.x; x++) {

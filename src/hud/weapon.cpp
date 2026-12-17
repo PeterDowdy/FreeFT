@@ -20,8 +20,11 @@ HudWeapon::HudWeapon(const FRect &target_rect) : HudButton(target_rect) {
 }
 
 void HudWeapon::onDraw(Canvas2D &out) const {
-	HudButton::onDraw(out);
 	FRect rect = this->rect();
+	if(m_highlighted_time > 0.02f) {
+		out.setMaterial({});
+		out.addFilledRect(rect, FColor(0.22f, 0.36f, 0.22f, 0.22f * m_highlighted_time));
+	}
 
 	if(!m_weapon.isDummy()) {
 		FRect uv_rect;

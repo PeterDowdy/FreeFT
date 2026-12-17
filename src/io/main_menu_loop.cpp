@@ -231,9 +231,9 @@ class OptionsDialog : public ui::Window {
 		if(auto back = res::getGuiTexture("back/options_game")) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r);
-			out.setMaterial({});
-			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.42f));
-			out.addRect(r, FColor(0.38f, 0.34f, 0.24f, 0.90f));
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.30f));
+			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}
@@ -355,9 +355,9 @@ class LoadSaveDialog : public ui::Window {
 		if(auto back = res::getGuiTexture("back/Menu")) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r);
-			out.setMaterial({});
-			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.38f));
-			out.addRect(r, FColor(0.38f, 0.34f, 0.24f, 0.90f));
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.30f));
+			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}

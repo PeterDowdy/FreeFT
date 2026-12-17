@@ -64,6 +64,7 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	: HudLayer(rect, HudLayer::slide_top), m_window_size(window_size),
 	  m_lobby(lobby_state ? lobby_state : &m_owned_lobby), m_local_client_id(local_client_id) {
 	setTitle("MP Staging Lobby & Squad Builder (1-6)");
+	setBackTexture("back/RecruitMulti");
 	m_visible_time = 0.0f;
 	m_point_budget = m_lobby->pointBudget();
 

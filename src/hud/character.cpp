@@ -24,6 +24,7 @@ namespace {
 HudCharacter::HudCharacter(const FRect &target_rect)
 	: HudLayer(target_rect), m_race_id(0), m_class_id(0), m_icon_id(0) {
 	setTitle(" ");
+	setBackTexture("back/CharReview");
 
 	float2 pos(spacing, spacing + topOffset());
 	m_icon_box = make_shared<HudCharIcon>(FRect(s_hud_char_icon_size) + pos);

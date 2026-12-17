@@ -18,6 +18,7 @@ namespace hud {
 
 HudStats::HudStats(const FRect &target_rect) : HudLayer(target_rect) {
 	setTitle("Statistics:");
+	setBackTexture("back/player_list");
 
 	FRect sub_rect(rect().size());
 	sub_rect = {{sub_rect.x(), sub_rect.y() + topOffset()}, sub_rect.max()};

@@ -68,6 +68,7 @@ uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
 HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
 	setTitle(locale::get("genericGui_options", "OPTIONS"));
+	setBackTexture("back/Menu");
 
 	const float left_x = (rect().width() - s_button_size.x) * 0.5f;
 	const float label_w = s_button_size.x - 2.0f * (s_step_btn_width + s_row_gap);

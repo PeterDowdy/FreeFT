@@ -82,6 +82,7 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	int spacing = layer_spacing;
 
 	setTitle("Connecting to server:");
+	setBackTexture("back/Multi");
 	m_visible_time = 0.0f;
 
 	m_waiting_for_refresh = false;

@@ -6866,6 +6866,23 @@ void Controller::drawHudNotification(Canvas2D &canvas) const {
 			  m_hud_toast);
 }
 
+static void drawRetailPanel(Canvas2D &canvas, const FRect &panel, const char *gui_tex,
+							FColor border_col = FColor(0.42f, 0.36f, 0.25f, 0.94f),
+							float veil_alpha = 0.34f) {
+	if(auto back = res::getGuiTexture(gui_tex)) {
+		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		if(veil_alpha > 0.0f)
+			canvas.addFilledRect(panel, FColor(0.03f, 0.04f, 0.03f, min(veil_alpha, 0.36f)));
+		canvas.addRect(panel, border_col);
+	} else {
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
+		canvas.addRect(panel, border_col);
+	}
+}
+
 void Controller::drawTacticalPauseBadge(Canvas2D &canvas) const {
 	if(!m_tactical_pause)
 		return;
@@ -6881,9 +6898,7 @@ void Controller::drawTacticalPauseBadge(Canvas2D &canvas) const {
 	float y = 12.0f;
 	FRect box(float2(x, y), float2(x + w, y + h));
 
-	canvas.setMaterial({});
-	canvas.addFilledRect(box, FColor(0.12f, 0.08f, 0.02f, 0.90f));
-	canvas.addRect(box, FColor(1.0f, 0.78f, 0.2f, 0.95f));
+	drawRetailPanel(canvas, box, "back/pause", FColor(0.75f, 0.62f, 0.28f, 0.95f), 0.35f);
 	font.draw(canvas, float2(x + pad_x, y + pad_y),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black}, label);
 }
@@ -6904,9 +6919,7 @@ void Controller::drawEnemyTurnBanner(Canvas2D &canvas) const {
 	float y = m_tactical_pause ? 50.0f : 12.0f;
 	FRect box(float2(x, y), float2(x + w, y + h));
 
-	canvas.setMaterial({});
-	canvas.addFilledRect(box, FColor(0.32f, 0.03f, 0.03f, 0.94f));
-	canvas.addRect(box, FColor(1.0f, 0.25f, 0.20f, 0.98f));
+	drawRetailPanel(canvas, box, "back/other_turn", FColor(0.88f, 0.28f, 0.22f, 0.98f), 0.38f);
 	font.draw(canvas, float2(x + pad_x, y + pad_y),
 			  {(IColor)FColor(1.0f, 0.90f, 0.86f, 1.0f), ColorId::black}, label);
 }
@@ -7636,9 +7649,8 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.55f));
-	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
-	canvas.addRect(panel, FColor(0.85f, 0.74f, 0.32f, 0.98f));
-	canvas.addRect(inner_panel, FColor(0.38f, 0.72f, 0.40f, 0.60f));
+	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.72f, 0.62f, 0.30f, 0.96f), 0.54f);
+	canvas.addRect(inner_panel, FColor(0.38f, 0.55f, 0.36f, 0.50f));
 
 	float title_y = panel.y() + pad;
 	font.draw(canvas, float2(panel.x() + pad, title_y),
@@ -7683,9 +7695,8 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
-	canvas.addFilledRect(panel, FColor(0.07f, 0.03f, 0.03f, 0.96f));
-	canvas.addRect(panel, FColor(0.95f, 0.28f, 0.22f, 0.98f));
-	canvas.addRect(inner_panel, FColor(0.85f, 0.62f, 0.26f, 0.55f));
+	drawRetailPanel(canvas, panel, "back/Error", FColor(0.88f, 0.30f, 0.24f, 0.98f), 0.50f);
+	canvas.addRect(inner_panel, FColor(0.75f, 0.52f, 0.24f, 0.50f));
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
 			  {(IColor)FColor(1.0f, 0.35f, 0.28f, 1.0f), ColorId::black},
@@ -7769,8 +7780,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.38f));
-	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.93f));
-	canvas.addRect(panel, FColor(0.80f, 0.70f, 0.32f, 0.95f));
+	drawRetailPanel(canvas, panel, "back/speech", FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.52f);
 
 	float title_y = panel.y() + pad;
 	font.draw(canvas, float2(panel.x() + pad, title_y),
@@ -7874,8 +7884,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
-	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/RecruitSingle", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
 
 	constexpr int rows_per_page = 6;
 	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
@@ -8015,8 +8024,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.56f));
-	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.96f));
-	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/BarterNew", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
 
 	int base_bunker_tier = currentBunkerTier(m_world->mapName());
 	int bunker_tier = clamp(base_bunker_tier + state.quartermaster_tier, 1, 5);
@@ -8282,8 +8290,7 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
-	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/game_setup", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
 
 	string title = stdFormat("%s (%s) - Motor Pool | Scrip: %d",
 							 mechanicNameForTier(bunker_tier), bunkerNameForTier(bunker_tier),
@@ -8818,8 +8825,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.96f));
-	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/CharReview", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
 
 	string name = m_pc ? m_pc->character().name() : string("Rex");
 	string rank_str = sp->brotherhoodRank();
@@ -9066,8 +9072,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.97f));
-	canvas.addRect(panel, FColor(0.88f, 0.74f, 0.30f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/CharCreate", FColor(0.76f, 0.64f, 0.28f, 0.96f), 0.58f);
 
 	string title = "Character Creation - Squad Leader";
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
@@ -9294,8 +9299,7 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
-	canvas.addFilledRect(panel, FColor(0.05f, 0.06f, 0.04f, 0.96f));
-	canvas.addRect(panel, FColor(1.0f, 0.68f, 0.25f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.86f, 0.60f, 0.24f, 0.98f), 0.52f);
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
 			  {(IColor)FColor(1.0f, 0.78f, 0.28f, 1.0f), ColorId::black},
@@ -9360,8 +9364,7 @@ void Controller::drawEndingChoiceModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.05f, 0.04f, 0.97f));
-	canvas.addRect(panel, FColor(0.95f, 0.80f, 0.32f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.86f, 0.72f, 0.30f, 0.98f), 0.56f);
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black},
@@ -9446,8 +9449,7 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.97f));
-	canvas.addRect(panel, FColor(0.88f, 0.74f, 0.30f, 0.98f));
+	drawRetailPanel(canvas, panel, "back/saveload", FColor(0.76f, 0.64f, 0.28f, 0.96f), 0.56f);
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black},
@@ -9585,8 +9587,7 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.95f));
-	canvas.addRect(panel, FColor(0.45f, 0.92f, 0.48f, 0.96f));
+	drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.42f, 0.95f), 0.54f);
 
 	string target_title = container ? string("CONTAINER") : string("CORPSE");
 	if(container && !container->proto().name.empty())
@@ -9767,8 +9768,7 @@ void Controller::drawVehicleTrunkModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.95f));
-	canvas.addRect(panel, FColor(0.45f, 0.85f, 0.92f, 0.96f));
+	drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.78f, 0.95f), 0.54f);
 
 	string veh_title = state.vehicle.empty() || state.vehicle == "None (On Foot)" ?
 						   string("VEHICLE") :

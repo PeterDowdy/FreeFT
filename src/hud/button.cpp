@@ -4,6 +4,7 @@
 #include "hud/button.h"
 
 #include "gfx/drawing.h"
+#include "res_manager.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -13,18 +14,22 @@ namespace hud {
 namespace {
 	struct IconInfo {
 		FRect uv_rect;
+		const char *up_tex;
+		const char *dn_tex;
 	};
 
-	static const EnumMap<HudIcon, IconInfo> s_icons = {{{FRect(0.00f, 0.00f, 0.25f, 0.25f)},
-														{FRect(0.25f, 0.00f, 0.50f, 0.25f)},
-														{FRect(0.50f, 0.00f, 0.75f, 0.25f)},
+	static const EnumMap<HudIcon, IconInfo> s_icons = {{
+		{FRect(0.00f, 0.00f, 0.25f, 0.25f), "btn/gbar_std_up", "btn/gbar_std_dn"},
+		{FRect(0.25f, 0.00f, 0.50f, 0.25f), "btn/Crouch_Up", "btn/Crouch_Dn"},
+		{FRect(0.50f, 0.00f, 0.75f, 0.25f), "btn/Prone_Up", "btn/Prone_Dn"},
 
-														{FRect(0.00f, 0.25f, 0.25f, 0.50f)},
-														{FRect(0.25f, 0.25f, 0.50f, 0.50f)},
-														{FRect(0.50f, 0.25f, 0.75f, 0.50f)},
-														{FRect(0.75f, 0.25f, 1.00f, 0.50f)},
+		{FRect(0.00f, 0.25f, 0.25f, 0.50f), "btn/scrolld_up", "btn/scrolld_dn"},
+		{FRect(0.25f, 0.25f, 0.50f, 0.50f), "btn/scrollu_up", "btn/scrollu_dn"},
+		{FRect(0.50f, 0.25f, 0.75f, 0.50f), "btn/ArrowL_Up", "btn/ArrowL_Dn"},
+		{FRect(0.75f, 0.25f, 1.00f, 0.50f), "btn/ArrowR_Up", "btn/ArrowR_Dn"},
 
-														{FRect(0.00f, 0.50f, 0.25f, 0.75f)}}};
+		{FRect(0.00f, 0.50f, 0.25f, 0.75f), "btn/roundsm_up", "btn/roundsm_dn"},
+	}};
 }
 
 HudButton::HudButton(const FRect &rect, int id)
@@ -44,6 +49,26 @@ void HudButton::onUpdate(double time_diff) {
 
 void HudButton::onDraw(Canvas2D &out) const {
 	FRect rect = this->rect();
+
+	if(m_icon_id) {
+		const auto &info = s_icons[*m_icon_id];
+		bool pressed = m_is_enabled || m_highlighted_time > 0.5f;
+		PVImageView retail_tex = res::getGuiTexture(pressed ? info.dn_tex : info.up_tex);
+		if(retail_tex) {
+			FColor tint = m_is_greyed ? FColor(0.55f, 0.55f, 0.55f, alpha()) :
+										FColor(1.0f, 1.0f, 1.0f, alpha());
+			out.setMaterial({retail_tex, IColor(tint), SimpleBlendingMode::normal});
+			out.addFilledRect(rect);
+			if(m_icon_id == HudIcon::close) {
+				m_font->draw(out, rect,
+							 {textColor(true), textShadowColor(), HAlign::center, VAlign::center},
+							 "X");
+			}
+			out.setMaterial({});
+			return;
+		}
+	}
+
 	out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	out.addFilledRect(rect, (FColor)backgroundColor());
 

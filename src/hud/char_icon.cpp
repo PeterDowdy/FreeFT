@@ -20,8 +20,11 @@ HudCharIcon::HudCharIcon(const FRect &target_rect)
 HudCharIcon::~HudCharIcon() {}
 
 void HudCharIcon::onDraw(Canvas2D &out) const {
-	HudButton::onDraw(out);
 	FRect rect = this->rect();
+	if(m_highlighted_time > 0.02f) {
+		out.setMaterial({});
+		out.addFilledRect(rect, FColor(0.22f, 0.36f, 0.22f, 0.22f * m_highlighted_time));
+	}
 
 	PVImageView icon = m_character ? m_character->icon() : Character::emptyIcon();
 	//TODO: use mipmapped textures
