@@ -461,13 +461,13 @@ void HudOptions::refreshOptionLabels() {
 			stdFormat("DIFFICULTY: %s", s_diff_names[clamp(cfg.difficulty, 0, 3)]));
 	if(m_btn_message_flow)
 		m_btn_message_flow->setLabel(
-			stdFormat("MSG FLOW: %s", s_msg_names[clamp(cfg.message_flow, 0, 3)]));
+			stdFormat("MESSAGE FLOW: %s", s_msg_names[clamp(cfg.message_flow, 0, 3)]));
 	if(m_btn_language_filter)
 		m_btn_language_filter->setLabel(
-			stdFormat("LANG FILTER: %s", cfg.language_filter ? "On" : "Off"));
+			stdFormat("LANGUAGE FILTER: %s", cfg.language_filter ? "On" : "Off"));
 	if(m_btn_violence_level)
 		m_btn_violence_level->setLabel(
-			stdFormat("VIOLENCE: %s", s_viol_names[clamp(cfg.violence_level, 0, 3)]));
+			stdFormat("VIOLENCE LEVEL: %s", s_viol_names[clamp(cfg.violence_level, 0, 3)]));
 
 	if(m_btn_run_mode)
 		m_btn_run_mode->setLabel(
@@ -480,7 +480,7 @@ void HudOptions::refreshOptionLabels() {
 			stdFormat("TURN BASED: %s", s_tb_names[clamp(cfg.turn_based_mode, 0, 2)]));
 	if(m_btn_fast_turn_based)
 		m_btn_fast_turn_based->setLabel(
-			stdFormat("FAST TB: %s", cfg.fast_turn_based ? "On" : "Off"));
+			stdFormat("FAST TURN BASED: %s", cfg.fast_turn_based ? "On" : "Off"));
 
 	// Display tab
 	if(m_gamma_label)

@@ -60,7 +60,7 @@ GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main, bo
 	m_world = world;
 	if(!loaded_from_save) {
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 2));
+		cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 3));
 		cs.tough_guy = m_config.tough_guy;
 	}
 	m_world->assignGameMode<SinglePlayerMode>(Character("Player", "CORE_prefab2", "male"));

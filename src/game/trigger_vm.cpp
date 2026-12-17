@@ -14,6 +14,7 @@
 #include "game/trigger.h"
 #include "game/world.h"
 #include "res_manager.h"
+#include "sys/locale.h"
 
 #include <algorithm>
 #include <cmath>
@@ -2095,8 +2096,17 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			m_speeches_fired.insert(key);
 			if(!op.p2.empty())
 				m_speeches_fired.insert(op.p2);
-			string label = (!op.p1.empty() && !op.p2.empty()) ? (op.p1 + ": " + op.p2) : key;
-			sp.pushToast("[Radio] " + label);
+			string speech_id = !op.p2.empty() ? op.p2 : op.p1;
+			string resolved = locale::get(speech_id.c_str(), "");
+			bool is_raw_token =
+				(speech_id.find('_') != string::npos && speech_id.find(' ') == string::npos);
+			if(!resolved.empty()) {
+				string label = !op.p1.empty() ? (op.p1 + ": " + resolved) : resolved;
+				sp.pushToast("[Radio] " + label);
+			} else if(!is_raw_token) {
+				string label = (!op.p1.empty() && !op.p2.empty()) ? (op.p1 + ": " + op.p2) : key;
+				sp.pushToast("[Radio] " + label);
+			}
 		}
 		return;
 	}

@@ -1533,8 +1533,18 @@ bool MainMenuLoop::onTick(double time_diff) {
 			startMusic();
 	}
 
+	bool esc_pressed = m_gfx_device.window_ref->inputState().isKeyDown(InputKey::esc);
+	if(!esc_pressed) {
+		for(const auto &ev : m_gfx_device.window_ref->inputEvents()) {
+			if(ev.keyDown(InputKey::esc)) {
+				esc_pressed = true;
+				break;
+			}
+		}
+	}
+
 	bool closed_dialog_with_esc = false;
-	if(m_mode == mode_dialog && m_gfx_device.window_ref->inputState().isKeyDown(InputKey::esc)) {
+	if(m_mode == mode_dialog && esc_pressed) {
 		if(m_message_box) {
 			detach(m_message_box);
 			m_message_box.reset();
@@ -1567,8 +1577,7 @@ bool MainMenuLoop::onTick(double time_diff) {
 		}
 		m_mode = mode_normal;
 		closed_dialog_with_esc = true;
-	} else if(m_mode == mode_normal && !m_sub_menu &&
-			  m_gfx_device.window_ref->inputState().isKeyDown(InputKey::esc)) {
+	} else if(m_mode == mode_normal && !m_sub_menu && esc_pressed) {
 		if(m_menu_page == MenuPage::tutorials) {
 			m_menu_page = MenuPage::single_player;
 			rebuildMenuButtons();

@@ -518,10 +518,10 @@ static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world
 	{
 		{"Bunker Alpha", "Act I Base", "bunker01.xml", 0.09f, 0.27f},
 		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.19f, 0.50f},
-		{"Freeport", "Mission 02", "mission02.xml", 0.28f, 0.15f},
+		{"Freeport", "Mission 02", "mission02.xml", 0.23f, 0.14f},
 		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
 		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
-		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.48f, 0.18f},
+		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.50f, 0.24f},
 		{"Peoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
 		{"Quincy", "Mission 06", "mission06.xml", 0.60f, 0.48f},
 		{"Mardin", "Mission 07", "mission07.xml", 0.69f, 0.22f},
@@ -7910,11 +7910,22 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 					break;
 				}
 			}
-			// Hide enemy rings in fog of war
+			// Hide non-PC rings in fog of war or out of line of sight
 			if(!is_pc && m_fow_enabled && m_fow_w > 0 && m_fow_h > 0) {
 				int cx = clamp((int)std::floor(pos.x / s_fow_cell_size), 0, m_fow_w - 1);
 				int cz = clamp((int)std::floor(pos.z / s_fow_cell_size), 0, m_fow_h - 1);
 				if(m_fow_grid[cz * m_fow_w + cx] < 2)
+					continue;
+				bool seen_by_pc = false;
+				for(int i = 0; i < sp->pcCount(); i++) {
+					const auto *pc = sp->pcAt(i);
+					Actor *pc_act = pc ? m_world->refEntity<Actor>(pc->entityRef()) : nullptr;
+					if(pc_act && !pc_act->isDead() && pc_act->canSee(act->ref())) {
+						seen_by_pc = true;
+						break;
+					}
+				}
+				if(!seen_by_pc)
 					continue;
 			}
 			float2 pt = worldToViewport(pos);
@@ -9307,8 +9318,13 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	string pg_info = stdFormat("Showing %d-%d of %d Recruits", total == 0 ? 0 : scroll + 1,
 							   min(total, scroll + rows_per_page), total);
 	float2 pg_sz = float2(font.evalExtents(pg_info).size());
+	FRect pg_pill(float2(panel.center().x - pg_sz.x * 0.5f - 10.0f, nav_y + 1.0f),
+				  float2(panel.center().x + pg_sz.x * 0.5f + 10.0f, nav_y + 25.0f));
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(pg_pill, FColor(0.02f, 0.05f, 0.03f, 0.85f));
+	canvas.addRect(pg_pill, FColor(0.28f, 0.45f, 0.30f, 0.75f));
 	font.draw(canvas, float2(panel.center().x - pg_sz.x * 0.5f, nav_y + 5.0f),
-			  {(IColor)FColor(0.75f, 0.88f, 0.76f, 0.94f), ColorId::black}, pg_info);
+			  {(IColor)FColor(0.82f, 0.94f, 0.82f, 0.98f), ColorId::black}, pg_info);
 
 	if(!m_modal_status.empty()) {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
@@ -9991,6 +10007,58 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 										  FColor(0.58f, 0.64f, 0.58f, 0.82f)),
 				   ColorId::black},
 				  sub);
+	}
+
+	// Right-hand World Map CRT readout panel (under the compass dial in back/WorldMap.zar)
+	{
+		FRect info_crt(float2(map_rect.x() + map_rect.width() * 0.79f,
+							  map_rect.y() + map_rect.height() * 0.36f),
+					   float2(map_rect.x() + map_rect.width() * 0.965f,
+							  map_rect.y() + map_rect.height() * 0.88f));
+		int focus_idx = -1;
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+			float2 npos = worldMapNodePos(map_rect, page, i);
+			if(distance(float2(m_last_mouse_pos), npos) <= 24.0f) {
+				focus_idx = i;
+				break;
+			}
+		}
+		if(focus_idx < 0 && m_travel_active && m_travel_to_idx >= 0)
+			focus_idx = m_travel_to_idx;
+		if(focus_idx < 0) {
+			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+				if(m_world && m_world->mapName() == s_world_map_pages[page][i].map_file) {
+					focus_idx = i;
+					break;
+				}
+			}
+		}
+		if(focus_idx < 0)
+			focus_idx = 0;
+		const auto &fnode = s_world_map_pages[page][focus_idx];
+		bool funlocked = isWorldNodeUnlocked(state, page, focus_idx, cur_map);
+		bool fdone = state.completed_missions.count(fnode.map_file) > 0;
+		float iy = info_crt.y() + 8.0f;
+		float ix = info_crt.x() + 8.0f;
+		Color c_gold(240, 215, 110);
+		Color c_green(135, 240, 145);
+		Color c_dim(170, 190, 170);
+		font.draw(canvas, float2(ix, iy), {c_gold, ColorId::black}, fnode.name);
+		iy += 20.0f;
+		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, fnode.subtitle);
+		iy += 20.0f;
+		font.draw(canvas, float2(ix, iy), {funlocked ? c_green : Color(210, 110, 100), ColorId::black},
+				  fdone ? "Status: CLEARED" : (funlocked ? "Status: OPEN" : "Status: LOCKED"));
+		iy += 26.0f;
+		font.draw(canvas, float2(ix, iy), {c_green, ColorId::black},
+				  stdFormat("Squad: %d / 6", sp ? sp->pcCount() : 1));
+		iy += 20.0f;
+		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
+				  stdFormat("Region: Act %d", page + 1));
+		iy += 20.0f;
+		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
+				  m_travel_active ? "Transit: EN ROUTE" :
+									(m_world_free_roam ? "Mode: Free-Roam" : "Mode: Waypoint"));
 	}
 
 	string status_line = m_modal_status;
