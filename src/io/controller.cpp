@@ -521,10 +521,10 @@ static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world
 		{"Freeport", "Mission 02", "mission02.xml", 0.23f, 0.14f},
 		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
 		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
-		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.50f, 0.24f},
+		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.45f, 0.28f},
 		{"Peoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
 		{"Quincy", "Mission 06", "mission06.xml", 0.60f, 0.48f},
-		{"Mardin", "Mission 07", "mission07.xml", 0.69f, 0.22f},
+		{"Mardin", "Mission 07", "mission07.xml", 0.71f, 0.16f},
 	},
 	{
 		{"St. Louis", "Mission 08", "mission08.xml", 0.09f, 0.22f},
@@ -10009,12 +10009,12 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				  sub);
 	}
 
-	// Right-hand World Map CRT readout panel (under the compass dial in back/WorldMap.zar)
+	// Right-hand World Map CRT readout panel (inside the black CRT box below the compass dial)
 	{
-		FRect info_crt(float2(map_rect.x() + map_rect.width() * 0.79f,
-							  map_rect.y() + map_rect.height() * 0.36f),
-					   float2(map_rect.x() + map_rect.width() * 0.965f,
-							  map_rect.y() + map_rect.height() * 0.88f));
+		FRect info_crt(float2(map_rect.x() + map_rect.width() * 0.815f,
+							  map_rect.y() + map_rect.height() * 0.215f),
+					   float2(map_rect.x() + map_rect.width() * 0.975f,
+							  map_rect.y() + map_rect.height() * 0.615f));
 		int focus_idx = -1;
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			float2 npos = worldMapNodePos(map_rect, page, i);
@@ -10038,24 +10038,24 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		const auto &fnode = s_world_map_pages[page][focus_idx];
 		bool funlocked = isWorldNodeUnlocked(state, page, focus_idx, cur_map);
 		bool fdone = state.completed_missions.count(fnode.map_file) > 0;
-		float iy = info_crt.y() + 8.0f;
+		float iy = info_crt.y() + 6.0f;
 		float ix = info_crt.x() + 8.0f;
 		Color c_gold(240, 215, 110);
 		Color c_green(135, 240, 145);
 		Color c_dim(170, 190, 170);
 		font.draw(canvas, float2(ix, iy), {c_gold, ColorId::black}, fnode.name);
-		iy += 20.0f;
+		iy += 18.0f;
 		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, fnode.subtitle);
-		iy += 20.0f;
+		iy += 18.0f;
 		font.draw(canvas, float2(ix, iy), {funlocked ? c_green : Color(210, 110, 100), ColorId::black},
 				  fdone ? "Status: CLEARED" : (funlocked ? "Status: OPEN" : "Status: LOCKED"));
-		iy += 26.0f;
+		iy += 22.0f;
 		font.draw(canvas, float2(ix, iy), {c_green, ColorId::black},
 				  stdFormat("Squad: %d / 6", sp ? sp->pcCount() : 1));
-		iy += 20.0f;
+		iy += 18.0f;
 		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
 				  stdFormat("Region: Act %d", page + 1));
-		iy += 20.0f;
+		iy += 18.0f;
 		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
 				  m_travel_active ? "Transit: EN ROUTE" :
 									(m_world_free_roam ? "Mode: Free-Roam" : "Mode: Waypoint"));
