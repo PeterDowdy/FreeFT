@@ -27,18 +27,21 @@ class MainMenuLoop : public ui::Window, public Loop {
 	bool onEvent(const ui::Event &ev) override;
 	void onDraw(Canvas2D &) override;
 	void onTransitionFinished() override;
+	void launchMap(const string &map_name, bool fresh_campaign);
 	void launchNewCampaign();
 	void launchSavedSlot(const string &slot_name);
+	void playIntroMovie(bool start_campaign_after);
+	void rebuildMenuButtons();
+
+	enum class MenuPage { root, single_player, tutorials };
+	MenuPage m_menu_page = MenuPage::root;
+	bool m_intro_starts_campaign = false;
 
 	GfxDevice &m_gfx_device;
-	ui::PImageButton m_new_campaign;
-	ui::PImageButton m_load_campaign;
-	ui::PImageButton m_multi_player;
-	ui::PImageButton m_options;
-	ui::PImageButton m_credits;
-	ui::PImageButton m_exit;
+	vector<ui::PImageButton> m_menu_buttons;
 
 	ui::PMessageBox m_message_box;
+	ui::PFileDialog m_file_dialog;
 	ui::PWindow m_options_dialog;
 	ui::PWindow m_load_dialog;
 	vector<string> m_load_slots;

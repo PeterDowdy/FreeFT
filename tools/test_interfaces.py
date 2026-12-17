@@ -250,13 +250,13 @@ def run_phase1_main_menu(
 	results: List[CheckResult] = []
 	origin_x, origin_y = detect_menu_origin(freeft_path)
 
-	# MainMenuLoop 6-button retail offsets relative to m_back_rect.min() (+110, +18 to hit center).
-	# 45 + idx * 50 + 18: START CAMPAIGN (+63), LOAD CAMPAIGN (+113), MULTIPLAYER (+163),
-	# OPTIONS (+213), CREDITS (+263), EXIT (+313).
-	btn_load_campaign = (origin_x + 610, origin_y + 113)
-	btn_multi = (origin_x + 610, origin_y + 163)
-	btn_options = (origin_x + 610, origin_y + 213)
-	btn_credits = (origin_x + 610, origin_y + 263)
+	# MainMenuLoop 6-button retail offsets relative to m_back_rect.min() (+100, +20 to hit center).
+	# 50 + idx * 46 + 20: INTRO (+70), SINGLE PLAYER (+116), MULTIPLAYER (+162),
+	# OPTIONS (+208), CREDITS (+254), EXIT (+300).
+	btn_single_player = (origin_x + 640, origin_y + 116)
+	btn_multi = (origin_x + 640, origin_y + 162)
+	btn_options = (origin_x + 640, origin_y + 208)
+	btn_credits = (origin_x + 640, origin_y + 254)
 
 	cmd = [str(freeft_path), "-nosound", "-res", str(WINDOW_W), str(WINDOW_H)]
 	session = GamescopeSession(cmd, freeft_path.parent, runtime_dir)
@@ -302,9 +302,9 @@ def run_phase1_main_menu(
 		capture_step("Phase 1: 04_multiplayer.png", "04_multiplayer.png")
 		session.key("Escape", settle=0.9)
 
-		# 05: Load Campaign dialog -> dismiss
-		session.click(*btn_load_campaign, settle=0.6)
-		capture_step("Phase 1: 05_load_campaign.png", "05_load_campaign.png")
+		# 05: Single Player submenu -> dismiss
+		session.click(*btn_single_player, settle=0.6)
+		capture_step("Phase 1: 05_single_player.png", "05_single_player.png")
 		session.key("Escape", settle=0.5)
 
 		alive_end = session.is_alive()

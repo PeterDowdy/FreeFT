@@ -319,6 +319,7 @@ class SinglePlayerMode : public GameMode {
 	void cycleSquadFormation();
 	static const char *formationName(SquadFormation f);
 	SquadStance squadStance() const { return m_squad_stance; }
+	void setSquadStance(SquadStance s) { m_squad_stance = s; }
 	void cycleSquadStance();
 	static const char *stanceName(SquadStance s);
 	void moveSquadInFormation(const float3 &dest, bool run);

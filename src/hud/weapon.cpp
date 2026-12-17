@@ -8,6 +8,7 @@
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "gfx/drawing.h"
+#include "res_manager.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -106,19 +107,40 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		if(sp)
 			ap_cost = sp->weaponAPCost(actor, active_mode, clamped_aim);
 
-		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(4.0f, 2.0f));
-		FontStyle mode_style{m_style.enabled_color, ColorId::black, HAlign::left, VAlign::bottom};
-		m_font->draw(out, label_rect, mode_style, mode_text);
+		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
+		const auto &sfont = res::getFont("liberation_16");
+		FontStyle mode_style{(IColor)FColor(0.95f, 0.85f, 0.45f, 1.0f), ColorId::black,
+							 HAlign::right, VAlign::top};
+		sfont.draw(out, label_rect, mode_style, mode_text);
 
-		FontStyle ap_style{(IColor)FColor(1.0f, 0.88f, 0.42f, 1.0f), ColorId::black, HAlign::right,
+		FontStyle ap_style{(IColor)FColor(0.95f, 0.88f, 0.48f, 1.0f), ColorId::black, HAlign::left,
 						   VAlign::bottom};
-		m_font->draw(out, label_rect, ap_style, format("% AP", ap_cost));
+		sfont.draw(out, label_rect, ap_style, format("%AP", ap_cost));
 
-		if(m_weapon.proto().max_ammo) {
-			//TODO: alpha for shadow color
-			FontStyle style{m_style.enabled_color, ColorId::black, HAlign::right, VAlign::top};
-			m_font->draw(out, label_rect, style, format("%/%", m_ammo_count, m_weapon.proto().max_ammo));
+		if(m_weapon.proto().max_ammo > 0) {
+			// Retail vertical green ammo bar along the right edge of the weapon bay
+			float frac = clamp(float(m_ammo_count) / float(m_weapon.proto().max_ammo), 0.0f, 1.0f);
+			FRect bar_bg(rect.ex() - 7.0f, rect.y() + 5.0f, rect.ex() - 2.0f, rect.ey() - 5.0f);
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(bar_bg, FColor(0.05f, 0.08f, 0.05f, 0.90f));
+			float fill_h = bar_bg.height() * frac;
+			if(fill_h > 0.5f) {
+				FColor bar_col = frac > 0.25f ? FColor(0.22f, 0.88f, 0.28f, 0.95f) :
+												FColor(0.92f, 0.28f, 0.20f, 0.95f);
+				out.addFilledRect(FRect(bar_bg.x() + 1.0f, bar_bg.ey() - fill_h, bar_bg.ex() - 1.0f,
+										bar_bg.ey()),
+								  bar_col);
+			}
+			out.addRect(bar_bg, FColor(0.32f, 0.36f, 0.28f, 0.90f));
+			out.setMaterial({});
 		}
+	} else {
+		const auto &sfont = res::getFont("liberation_16");
+		FRect label_rect(rect.min() + float2(6.0f, 4.0f), rect.max() - float2(6.0f, 4.0f));
+		sfont.draw(out, label_rect,
+				   {Color(200, 185, 115), ColorId::black, HAlign::left, VAlign::top}, "UNARMED");
+		sfont.draw(out, label_rect,
+				   {Color(215, 200, 110), ColorId::black, HAlign::left, VAlign::bottom}, "3AP");
 	}
 }
 

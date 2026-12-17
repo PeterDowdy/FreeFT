@@ -4,19 +4,25 @@
 #include "hud/options.h"
 #include "audio/device.h"
 #include "hud/button.h"
+#include "res_manager.h"
 #include "sys/config.h"
 #include "sys/locale.h"
 #include <cctype>
 #include <cmath>
+#include <fwk/gfx/canvas_2d.h>
+#include <fwk/gfx/font.h>
 
 namespace hud {
 
 namespace {
 
-	const float2 s_button_size(330, 26);
+	const float2 s_menu_bar_size(260.0f, 38.0f);
+	const float s_menu_bar_gap = 10.0f;
+
+	const float2 s_button_size(310.0f, 26.0f);
 	const float s_step_btn_width = 36.0f;
 	const float s_row_gap = 4.0f;
-	const float s_vgap = 5.0f;
+	const float s_vgap = 6.0f;
 
 	struct TacticalActionDef {
 		const char *action;
@@ -67,12 +73,35 @@ namespace {
 uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
 HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
-	setTitle(locale::get("genericGui_options", "OPTIONS"));
+	setTitle("MENU");
 	setBackTexture("back/Menu");
 
+	// Retail 6-bar centered pause menu (matches 08_retail_ingame_menu.png)
+	const float bar_x = (rect().width() - s_menu_bar_size.x) * 0.5f;
+	float bar_y = topOffset() + 14.0f;
+	auto makeMenuBar = [&](const char *label, int bar_idx) -> PHudButton {
+		auto btn = make_shared<HudClickButton>(
+			FRect(float2(bar_x, bar_y), float2(bar_x + s_menu_bar_size.x, bar_y + s_menu_bar_size.y)));
+		btn->setLabel(label);
+		char back_tex[32];
+		snprintf(back_tex, sizeof(back_tex), "btn/big/%d", (bar_idx % 10) + 1);
+		btn->setRetailTextures(back_tex, "btn/big/Up", "btn/big/Dn", true);
+		attach(btn);
+		bar_y += s_menu_bar_size.y + s_menu_bar_gap;
+		return btn;
+	};
+
+	m_btn_quick_keys = makeMenuBar("QUICK KEYS", 1);
+	m_btn_save_game = makeMenuBar("SAVE GAME", 2);
+	m_btn_load_game = makeMenuBar("LOAD GAME", 3);
+	m_btn_options = makeMenuBar(locale::get("genericGui_options", "OPTIONS"), 4);
+	m_btn_exit_main = makeMenuBar("EXIT TO MAIN", 5);
+	m_btn_done = makeMenuBar(locale::get("genericGui_done", "DONE"), 6);
+
+	// Sub-page: Options (Audio & Keybinds)
 	const float left_x = (rect().width() - s_button_size.x) * 0.5f;
 	const float label_w = s_button_size.x - 2.0f * (s_step_btn_width + s_row_gap);
-	float2 pos(left_x, s_vgap + topOffset());
+	float2 pos(left_x, topOffset() + 14.0f);
 
 	auto makeVolumeRow = [&](PHudButton &dec, PHudButton &label, PHudButton &inc) {
 		dec = make_shared<HudClickButton>(FRect(float2(s_step_btn_width, s_button_size.y)) + pos);
@@ -117,19 +146,92 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
 	m_kb_reset->setLabel("Reset Keybinds");
 	attach(m_kb_rebind);
 	attach(m_kb_reset);
-	pos += float2(0.0f, s_button_size.y + s_vgap);
 
-	m_exit_to_menu = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos);
-	m_exit_to_menu->setLabel(stdFormat("%s to menu", locale::get("genericGui_exit", "EXIT")));
-	m_exit_to_system = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos +
-												   float2(half_w + s_row_gap, 0.0f));
-	m_exit_to_system->setLabel(stdFormat("%s to system", locale::get("genericGui_exit", "EXIT")));
-
-	attach(m_exit_to_menu);
-	attach(m_exit_to_system);
+	// Shared BACK button at bottom of sub-pages
+	float back_y = rect().height() - 52.0f;
+	m_btn_back = make_shared<HudClickButton>(
+		FRect(float2(bar_x, back_y), float2(bar_x + s_menu_bar_size.x, back_y + 36.0f)));
+	m_btn_back->setLabel("BACK");
+	m_btn_back->setRetailTextures("btn/big/7", "btn/big/Up", "btn/big/Dn", true);
+	attach(m_btn_back);
 
 	refreshVolumeLabels();
 	refreshKeybindLabel();
+	updatePageVisibility();
+}
+
+void HudOptions::setVisible(bool is_visible, bool animate) {
+	if(is_visible && !this->isVisible())
+		setPage(Page::menu);
+	HudLayer::setVisible(is_visible, animate);
+}
+
+void HudOptions::setPage(Page page) {
+	m_page = page;
+	m_awaiting_keybind = false;
+	if(page == Page::menu)
+		setTitle("MENU");
+	else if(page == Page::quick_keys)
+		setTitle("QUICK KEYS");
+	else
+		setTitle(locale::get("genericGui_options", "OPTIONS"));
+	updatePageVisibility();
+}
+
+void HudOptions::updatePageVisibility() {
+	bool is_menu = (m_page == Page::menu);
+	bool is_opts = (m_page == Page::options);
+
+	for(auto &b : {m_btn_quick_keys, m_btn_save_game, m_btn_load_game, m_btn_options,
+				   m_btn_exit_main, m_btn_done}) {
+		if(b)
+			b->setVisible(is_menu, false);
+	}
+	for(auto &b : {m_sfx_dec, m_sfx_label, m_sfx_inc, m_music_dec, m_music_label, m_music_inc,
+				   m_voice_dec, m_voice_label, m_voice_inc, m_ambient_dec, m_ambient_label,
+				   m_ambient_inc, m_kb_prev, m_kb_label, m_kb_next, m_kb_rebind, m_kb_reset}) {
+		if(b)
+			b->setVisible(is_opts, false);
+	}
+	if(m_btn_back)
+		m_btn_back->setVisible(!is_menu, false);
+}
+
+void HudOptions::onDraw(Canvas2D &out) const {
+	HudLayer::onDraw(out);
+	if(m_page == Page::quick_keys) {
+		const auto &font = res::getFont("liberation_16");
+		FRect r = rect();
+		FRect crt(r.x() + 24.0f, r.y() + topOffset() + 10.0f, r.ex() - 24.0f, r.ey() - 62.0f);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.90f * alpha()));
+		out.addRect(crt, FColor(0.24f, 0.60f, 0.24f, 0.90f * alpha()));
+
+		static const char *s_keys[] = {
+			"ESC         In-Game Menu",
+			"I           Inventory",
+			"C           Character Sheet",
+			"B / P       Pip-Boy Briefing",
+			"S           Skilldex",
+			"1 - 6       Select Squad Member",
+			"F5 / RMB    Swap Weapon / Fire Mode",
+			"R           Reload Weapon",
+			"T / X       Stance / Sneak",
+			"W / U       Overwatch / Stimpak",
+			"F9 / F10    QuickSave / QuickLoad",
+			"SPACE       Pause / End Turn",
+		};
+		float y = crt.y() + 8.0f;
+		Color green(140, 245, 140, (u8)(255 * alpha()));
+		Color shadow(0, 0, 0, (u8)(255 * alpha()));
+		for(const char *line : s_keys) {
+			if(y + 18.0f > crt.ey() - 4.0f)
+				break;
+			font.draw(out, float2(crt.x() + 12.0f, y), {green, shadow}, line);
+			y += 20.0f;
+		}
+		out.setMaterial({});
+	}
 }
 
 void HudOptions::refreshVolumeLabels() {
@@ -206,6 +308,31 @@ bool HudOptions::onInput(const InputEvent &event) {
 
 bool HudOptions::onEvent(const HudEvent &event) {
 	if(event.type == HudEvent::button_clicked) {
+		if(event.source == m_btn_quick_keys) {
+			setPage(Page::quick_keys);
+			return true;
+		} else if(event.source == m_btn_save_game) {
+			handleEvent(HudEvent::save_game, 0);
+			handleEvent(HudEvent::layer_changed, layer_none);
+			return true;
+		} else if(event.source == m_btn_load_game) {
+			handleEvent(HudEvent::load_game, 0);
+			handleEvent(HudEvent::layer_changed, layer_none);
+			return true;
+		} else if(event.source == m_btn_options) {
+			setPage(Page::options);
+			return true;
+		} else if(event.source == m_btn_exit_main) {
+			handleEvent(HudEvent::exit, 0);
+			return true;
+		} else if(event.source == m_btn_done) {
+			handleEvent(HudEvent::layer_changed, layer_none);
+			return true;
+		} else if(event.source == m_btn_back) {
+			setPage(Page::menu);
+			return true;
+		}
+
 		auto saveAudioConfig = [&]() {
 			Config cfg("game");
 			cfg.sfx_volume = audio::sfxVolume();
@@ -258,10 +385,7 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			s_keybind_revision++;
 			refreshKeybindLabel();
 			return true;
-		} else if(event.source == m_exit_to_menu)
-			handleEvent(HudEvent::exit, 0);
-		else if(event.source == m_exit_to_system)
-			handleEvent(HudEvent::exit, 1);
+		}
 	}
 	return false;
 }

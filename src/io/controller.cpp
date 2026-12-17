@@ -4026,6 +4026,7 @@ void Controller::showDialogue(string title, string text) {
 	}
 	m_dialogue_title = std::move(title);
 	m_dialogue_text = std::move(cleaned);
+	m_dialogue_scroll = 0;
 	m_dialogue_open = true;
 }
 
@@ -4237,6 +4238,14 @@ void Controller::onInput(const InputEvent &event) {
 	}
 
 	if(m_dialogue_open) {
+		if(event.keyDown(InputKey::up) || event.mouseWheel() > 0) {
+			m_dialogue_scroll = max(0, m_dialogue_scroll - 2);
+			return;
+		}
+		if(event.keyDown(InputKey::down) || event.mouseWheel() < 0) {
+			m_dialogue_scroll += 2;
+			return;
+		}
 		if(!m_dialogue_launch_map.empty() &&
 		   (event.keyDown('l') || event.keyDown('L'))) {
 			m_requested_map = m_dialogue_launch_map;
@@ -5566,6 +5575,62 @@ void Controller::update(double time_diff) {
 			closeHubModal();
 		else
 			openHubModal(HubModal::char_sheet);
+	}
+	if(m_hud->consumeSaveGameRequest() && singlePlayerMode())
+		openHubModal(HubModal::save_slots);
+	if(m_hud->consumeLoadGameRequest() && singlePlayerMode())
+		openHubModal(HubModal::save_slots);
+	if(m_hud->consumePipboyRequest() && singlePlayerMode()) {
+		if(m_dialogue_open) {
+			dismissDialogue();
+		} else {
+			if(isBunkerMap())
+				triggerBunkerBriefing();
+			else {
+				// Open current mission Pip-Boy briefing / objectives overview
+				string title = "PIP-BOY 2000 B.E. - MISSION BRIEFING";
+				string body;
+				if(auto *sp = singlePlayerMode()) {
+					const auto &objs = sp->scriptObjectives();
+					if(!objs.empty()) {
+						body += "ACTIVE OBJECTIVES:\n\n";
+						for(const auto &o : objs) {
+							string label = lookupLocale(o, o);
+							body += stdFormat("  - %s\n", label.c_str());
+						}
+					} else {
+						body = "No active mission objectives recorded.\n\nUse the world map or "
+							   "follow your squad leader's orders.";
+					}
+				}
+				showDialogue(title, body);
+			}
+		}
+	}
+	if(m_hud->consumeSkilldexRequest() && singlePlayerMode()) {
+		if(m_hub_modal == HubModal::char_sheet)
+			closeHubModal();
+		else
+			openHubModal(HubModal::char_sheet);
+	}
+	if(m_hud->consumeSwapHandsRequest() && singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode()) {
+			if(const auto *pc = sp->pcAt(sp->activePCIndex())) {
+				if(Actor *actor = m_world->refEntity<Actor>(pc->entityRef()))
+					trySwapActiveWeapon(actor);
+			}
+		}
+	}
+	int req_ai_stance = -1;
+	if(m_hud->consumeAiStanceRequest(req_ai_stance)) {
+		if(auto *sp = singlePlayerMode()) {
+			SquadStance st = req_ai_stance == 0 ? SquadStance::aggressive :
+							 req_ai_stance == 1 ? SquadStance::defensive :
+												  SquadStance::follow;
+			sp->setSquadStance(st);
+			showHudNotification(
+				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
+		}
 	}
 	m_target_info->update(time_diff);
 
@@ -7035,6 +7100,52 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 	}
 
 	const auto *sp = singlePlayerMode();
+	if(sp) {
+		// Retail tactical unit foot rings (green for squad, red for visible hostiles, amber for NPCs)
+		canvas.setMaterial({});
+		float prev_w = canvas.segmentWidth();
+		canvas.setSegmentWidth(2.0f * z);
+		FRect vp(canvas.viewport());
+		EntityRef active_ref = sp->pcAt(sp->activePCIndex()) ?
+								   sp->pcAt(sp->activePCIndex())->entityRef() :
+								   EntityRef();
+		for(int n = 0; n < m_world->entityCount(); n++) {
+			const Actor *act = m_world->refEntity<Actor>(n);
+			if(!act || act->isDead())
+				continue;
+			float3 pos = act->pos();
+			bool is_pc = false;
+			for(int i = 0; i < sp->pcCount(); i++) {
+				if(const auto *pc = sp->pcAt(i); pc && pc->entityRef() == act->ref()) {
+					is_pc = true;
+					break;
+				}
+			}
+			// Hide enemy rings in fog of war
+			if(!is_pc && m_fow_enabled && m_fow_w > 0 && m_fow_h > 0) {
+				int cx = clamp((int)std::floor(pos.x / s_fow_cell_size), 0, m_fow_w - 1);
+				int cz = clamp((int)std::floor(pos.z / s_fow_cell_size), 0, m_fow_h - 1);
+				if(m_fow_grid[cz * m_fow_w + cx] < 2)
+					continue;
+			}
+			float2 pt = worldToViewport(pos);
+			float rx = 18.0f * z, ry = 10.0f * z;
+			if(pt.x + rx < vp.x() || pt.x - rx > vp.ex() || pt.y + ry < vp.y() ||
+			   pt.y - ry > vp.ey())
+				continue;
+			FColor ring_col;
+			if(act->ref() == active_ref)
+				ring_col = FColor(0.22f, 0.98f, 0.30f, 0.92f);
+			else if(is_pc)
+				ring_col = FColor(0.18f, 0.72f, 0.24f, 0.75f);
+			else if(act->factionId() != 0)
+				ring_col = FColor(0.92f, 0.14f, 0.14f, 0.88f);
+			else
+				ring_col = FColor(0.85f, 0.78f, 0.25f, 0.65f);
+			canvas.addEllipse(pt, float2(rx, ry), ring_col, 24);
+		}
+		canvas.setSegmentWidth(prev_w);
+	}
 	if(!sp) {
 		const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
 		if(!dm)
@@ -7841,6 +7952,167 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
+	float hud_h = 132.0f;
+	float avail_h = max(320.0f, vp_size.y - hud_h);
+
+	auto containsCI = [](const string &hay, const char *needle) {
+		string h = hay, n = needle;
+		for(char &c : h)
+			c = (char)std::tolower((unsigned char)c);
+		for(char &c : n)
+			c = (char)std::tolower((unsigned char)c);
+		return h.find(n) != string::npos;
+	};
+
+	bool is_pipboy = containsCI(m_dialogue_title, "pip-boy") ||
+					 containsCI(m_dialogue_title, "briefing") ||
+					 containsCI(m_dialogue_title, "mission complete");
+	bool is_tutorial = !is_pipboy &&
+					   (containsCI(m_dialogue_title, "training") ||
+						containsCI(m_dialogue_title, "tutor") ||
+						(m_world && m_world->mapName() && strncmp(m_world->mapName(), "tut", 3) == 0));
+
+	auto drawScrollableCrtLines = [&](const FRect &crt, const string &text, bool show_start_link) {
+		string wrapped = wrapText(font, text, max(120.0f, crt.width() - 28.0f));
+		vector<string> lines;
+		size_t pos = 0;
+		while(pos <= wrapped.size()) {
+			size_t nl = wrapped.find('\n', pos);
+			if(nl == string::npos) {
+				lines.push_back(wrapped.substr(pos));
+				break;
+			}
+			lines.push_back(wrapped.substr(pos, nl - pos));
+			pos = nl + 1;
+		}
+
+		float line_h = float(font.lineHeight()) + 2.0f;
+		float text_area_h = crt.height() - (show_start_link ? 38.0f : 14.0f);
+		int vis_lines = max(1, (int)std::floor(text_area_h / line_h));
+		int max_scroll = max(0, (int)lines.size() - vis_lines);
+		int scroll = clamp(m_dialogue_scroll, 0, max_scroll);
+
+		canvas.setScissorRect(
+			IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
+		float y = crt.y() + 8.0f;
+		Color phosphor(30, 240, 45);
+		for(int i = scroll; i < (int)lines.size() && i < scroll + vis_lines; i++) {
+			font.draw(canvas, float2(crt.x() + 10.0f, y), {phosphor, ColorId::black}, lines[i]);
+			y += line_h;
+		}
+
+		if(show_start_link) {
+			const char *link = !m_dialogue_launch_map.empty() ? "START MISSION [L]" : "START MISSION";
+			float2 lsz = float2(font.evalExtents(link).size());
+			float lx = crt.center().x - lsz.x * 0.5f;
+			float ly = crt.ey() - 28.0f;
+			font.draw(canvas, float2(lx, ly), {Color(50, 255, 65), ColorId::black}, link);
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addSegment(float2(lx, ly + lsz.y + 1.0f), float2(lx + lsz.x, ly + lsz.y + 1.0f),
+							  FColor(0.20f, 1.0f, 0.28f, 0.95f));
+		}
+		canvas.setScissorRect(none);
+
+		// Retail green vertical scrollbar when content overflows
+		if(max_scroll > 0) {
+			FRect track(crt.ex() - 10.0f, crt.y() + 8.0f, crt.ex() - 4.0f, crt.ey() - 8.0f);
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(track, FColor(0.04f, 0.14f, 0.04f, 0.90f));
+			float thumb_frac = clamp(float(vis_lines) / float(lines.size()), 0.15f, 1.0f);
+			float thumb_h = track.height() * thumb_frac;
+			float thumb_y = track.y() + (track.height() - thumb_h) * (float(scroll) / float(max_scroll));
+			canvas.addFilledRect(FRect(track.x(), thumb_y, track.ex(), thumb_y + thumb_h),
+								 FColor(0.18f, 0.92f, 0.24f, 0.95f));
+			canvas.setMaterial({});
+		}
+	};
+
+	if(is_pipboy) {
+		if(auto pip_tex = res::getGuiTexture("back/Pipboy")) {
+			float w = min(vp_size.x - 24.0f, 800.0f);
+			float h = min(avail_h - 12.0f, w * (472.0f / 800.0f));
+			w = h * (800.0f / 472.0f);
+			float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
+			FRect panel(tl, tl + float2(w, h));
+
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.50f));
+			canvas.setMaterial({pip_tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(panel);
+
+			// Left Pip-Boy 5 metal labels: BRIEFINGS / DIALOGUE / MAP / ARCHIVES / DONE
+			static const char *s_pip_labels[5] = {"BRIEFINGS", "DIALOGUE", "MAP", "ARCHIVES", "DONE"};
+			const auto &bf = res::getFont("transformers_20");
+			for(int i = 0; i < 5; i++) {
+				float by = panel.y() + h * (0.562f + i * 0.084f);
+				float bx = panel.x() + w * 0.032f;
+				float bw = w * 0.195f;
+				float bh = h * 0.072f;
+				FRect br(bx, by, bx + bw, by + bh);
+				if(auto bar = res::getGuiTexture("btn/big/1")) {
+					canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+					canvas.addFilledRect(br);
+				}
+				float led_w = 0.0f;
+				if(auto led = res::getGuiTexture(i == 0 ? "btn/big/Dn" : "btn/big/Up")) {
+					led_w = bh * (float(led->size2D().x) / max(1.0f, float(led->size2D().y)));
+					canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+					canvas.addFilledRect(FRect(br.x(), br.y(), br.x() + led_w, br.ey()));
+				}
+				canvas.setMaterial({});
+				Color col = (i == 0) ? Color(255, 225, 70) : Color(235, 190, 45);
+				bf.draw(canvas, FRect(br.x() + led_w + 4.0f, br.y(), br.ex(), br.ey()),
+						{col, ColorId::black, HAlign::left, VAlign::center}, s_pip_labels[i]);
+			}
+
+			// Green CRT area on right side of Pip-Boy 2000 B.E.
+			FRect crt(panel.x() + w * 0.285f, panel.y() + h * 0.075f,
+					  panel.x() + w * 0.955f, panel.y() + h * 0.905f);
+			string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
+			drawScrollableCrtLines(crt, full_text, true);
+			return;
+		}
+	}
+
+	if(is_tutorial) {
+		if(auto tut_tex = res::getGuiTexture("back/Tutor")) {
+			float h = min(avail_h - 16.0f, 456.0f);
+			float w = h * (float(tut_tex->size2D().x) / max(1.0f, float(tut_tex->size2D().y)));
+			float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
+			FRect panel(tl, tl + float2(w, h));
+
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.35f));
+			canvas.setMaterial({tut_tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(panel);
+
+			FRect crt(panel.x() + w * 0.08f, panel.y() + h * 0.055f,
+					  panel.x() + w * 0.91f, panel.y() + h * 0.635f);
+			string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
+			drawScrollableCrtLines(crt, full_text, false);
+
+			// Riveted DONE bar at bottom-right matching retail 05b_retail_room1_live.png
+			FRect done_btn(panel.x() + w * 0.52f, panel.y() + h * 0.875f,
+						   panel.x() + w * 0.90f, panel.y() + h * 0.955f);
+			if(auto bar = res::getGuiTexture("btn/big/1")) {
+				canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(done_btn);
+			}
+			float led_w = 0.0f;
+			if(auto led = res::getGuiTexture("btn/big/Up")) {
+				led_w = done_btn.height() * (float(led->size2D().x) / max(1.0f, float(led->size2D().y)));
+				canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.ey()));
+			}
+			canvas.setMaterial({});
+			const auto &bf = res::getFont("transformers_20");
+			bf.draw(canvas,
+					FRect(done_btn.x() + led_w + 8.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
+					{Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center}, "DONE");
+			return;
+		}
+	}
+
 	float pad = 18.0f;
 	float panel_w = clamp(vp_size.x - 100.0f, 340.0f, 680.0f);
 	float inner_w = panel_w - pad * 2.0f;

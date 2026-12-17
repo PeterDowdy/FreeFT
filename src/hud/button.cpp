@@ -19,7 +19,7 @@ namespace {
 	};
 
 	static const EnumMap<HudIcon, IconInfo> s_icons = {{
-		{FRect(0.00f, 0.00f, 0.25f, 0.25f), "btn/gbar_std_up", "btn/gbar_std_dn"},
+		{FRect(0.00f, 0.00f, 0.25f, 0.25f), "btn/Stand_Up", "btn/Stand_Dn"},
 		{FRect(0.25f, 0.00f, 0.50f, 0.25f), "btn/Crouch_Up", "btn/Crouch_Dn"},
 		{FRect(0.50f, 0.00f, 0.75f, 0.25f), "btn/Prone_Up", "btn/Prone_Dn"},
 
@@ -29,6 +29,9 @@ namespace {
 		{FRect(0.75f, 0.25f, 1.00f, 0.50f), "btn/ArrowR_Up", "btn/ArrowR_Dn"},
 
 		{FRect(0.00f, 0.50f, 0.25f, 0.75f), "btn/roundsm_up", "btn/roundsm_dn"},
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry1_Up", "btn/Sentry1_Dn"},
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry2_Up", "btn/Sentry2_Dn"},
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry3_Up", "btn/Sentry3_Dn"},
 	}};
 }
 
@@ -40,6 +43,14 @@ HudButton::HudButton(const FRect &rect, int id)
 
 HudButton::~HudButton() {}
 
+void HudButton::setRetailTextures(const char *back_tex, const char *up_tex, const char *dn_tex,
+								  bool big_bar_style) {
+	m_retail_back_tex = back_tex ? back_tex : "";
+	m_retail_up_tex = up_tex ? up_tex : "";
+	m_retail_dn_tex = dn_tex ? dn_tex : "";
+	m_retail_big_bar = big_bar_style;
+}
+
 void HudButton::onUpdate(double time_diff) {
 	animateValue(m_enabled_time, time_diff * m_anim_speed, m_is_enabled);
 	animateValue(m_greyed_time, time_diff * m_anim_speed, m_is_greyed);
@@ -49,6 +60,52 @@ void HudButton::onUpdate(double time_diff) {
 
 void HudButton::onDraw(Canvas2D &out) const {
 	FRect rect = this->rect();
+
+	if(!m_retail_up_tex.empty()) {
+		bool pressed = m_is_enabled || m_highlighted_time > 0.5f;
+		FColor tint = m_is_greyed ? FColor(0.55f, 0.55f, 0.55f, alpha()) :
+									FColor(1.0f, 1.0f, 1.0f, alpha());
+		if(!m_retail_back_tex.empty()) {
+			if(auto back_tex = res::getGuiTexture(m_retail_back_tex.c_str())) {
+				out.setMaterial({back_tex, IColor(tint), SimpleBlendingMode::normal});
+				out.addFilledRect(rect);
+			}
+		}
+		const char *state_tex = (pressed && !m_retail_dn_tex.empty()) ? m_retail_dn_tex.c_str() :
+																		m_retail_up_tex.c_str();
+		if(auto tex = res::getGuiTexture(state_tex)) {
+			out.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
+			if(m_retail_big_bar) {
+				// Retail btn/big/Up & Dn are the red LED lamp on the left side of the riveted bar
+				float h = rect.height();
+				float led_w = h * (float(tex->size2D().x) / max(1.0f, float(tex->size2D().y)));
+				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.ey()));
+			} else {
+				out.addFilledRect(rect);
+			}
+		}
+		out.setMaterial({});
+		if(!m_label.empty() && m_label_style != HudLabelStyle::disabled) {
+			if(m_retail_big_bar) {
+				const auto &bf = res::getFont("transformers_20");
+				FRect text_rect(rect.x() + rect.width() * 0.21f, rect.y() + 1.0f, rect.ex() - 6.0f,
+								rect.ey());
+				Color gold = m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
+										   Color(255, 200, 0, (u8)(alpha() * 255));
+				bf.draw(out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
+						m_label);
+			} else {
+				Color label_col =
+					m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
+					pressed		? Color(255, 220, 90, (u8)(alpha() * 255)) :
+								  Color(225, 215, 190, (u8)(alpha() * 255));
+				m_font->draw(out, rect,
+							 {label_col, textShadowColor(), HAlign::center, VAlign::center},
+							 m_label);
+			}
+		}
+		return;
+	}
 
 	if(m_icon_id) {
 		const auto &info = s_icons[*m_icon_id];
@@ -84,6 +141,52 @@ void HudButton::onDraw(Canvas2D &out) const {
 		FRect font_rect = rect.inset(float2(layer_spacing, 0.0f));
 		m_font->draw(out, font_rect, {textColor(), textShadowColor(), halign, VAlign::center},
 					 m_label);
+	}
+
+	if(!m_retail_up_tex.empty()) {
+		bool pressed = m_is_enabled || m_highlighted_time > 0.5f;
+		FColor tint = m_is_greyed ? FColor(0.55f, 0.55f, 0.55f, alpha()) :
+									FColor(1.0f, 1.0f, 1.0f, alpha());
+		if(!m_retail_back_tex.empty()) {
+			if(auto back_tex = res::getGuiTexture(m_retail_back_tex.c_str())) {
+				out.setMaterial({back_tex, IColor(tint), SimpleBlendingMode::normal});
+				out.addFilledRect(rect);
+			}
+		}
+		const char *state_tex = (pressed && !m_retail_dn_tex.empty()) ? m_retail_dn_tex.c_str() :
+																		m_retail_up_tex.c_str();
+		if(auto tex = res::getGuiTexture(state_tex)) {
+			out.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
+			if(m_retail_big_bar) {
+				// Retail btn/big/Up & Dn are the red LED lamp on the left side of the riveted bar
+				float h = rect.height();
+				float led_w = h * (float(tex->size2D().x) / max(1.0f, float(tex->size2D().y)));
+				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.ey()));
+			} else {
+				out.addFilledRect(rect);
+			}
+		}
+		out.setMaterial({});
+		if(!m_label.empty() && m_label_style != HudLabelStyle::disabled) {
+			if(m_retail_big_bar) {
+				const auto &bf = res::getFont("transformers_20");
+				FRect text_rect(rect.x() + rect.width() * 0.21f, rect.y() + 1.0f, rect.ex() - 6.0f,
+								rect.ey());
+				Color gold = m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
+										   Color(255, 200, 0, (u8)(alpha() * 255));
+				bf.draw(out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
+						m_label);
+			} else {
+				Color label_col =
+					m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
+					pressed		? Color(255, 220, 90, (u8)(alpha() * 255)) :
+								  Color(225, 215, 190, (u8)(alpha() * 255));
+				m_font->draw(out, rect,
+							 {label_col, textShadowColor(), HAlign::center, VAlign::center},
+							 m_label);
+			}
+		}
+		return;
 	}
 
 	if(m_icon_id) {

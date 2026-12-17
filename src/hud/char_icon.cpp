@@ -6,6 +6,7 @@
 #include "game/actor.h"
 #include "game/world.h"
 #include "gfx/drawing.h"
+#include "res_manager.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -42,9 +43,26 @@ void HudCharIcon::onDraw(Canvas2D &out) const {
 	out.addFilledRect(FRect(pos, pos + icon_size));
 
 	if(m_max_hp) {
-		auto text = hp_value <= 0.0f ? "DEAD" : format("%/%", m_current_hp, m_max_hp);
-		m_font->draw(out, rect, {m_style.enabled_color, ColorId::black, HAlign::right, VAlign::top},
-					 text);
+		const auto &sfont = res::getFont("liberation_16");
+		FRect inset = rect.inset(float2(2.0f, 1.0f));
+		if(hp_value <= 0.0f) {
+			sfont.draw(out, inset, {Color(255, 70, 70), ColorId::black, HAlign::left, VAlign::bottom},
+					   "DEAD");
+		} else {
+			Color hp_col = hp_value < 0.35f ? Color(255, 90, 90) : Color(165, 240, 145);
+			Color ac_col(220, 215, 165);
+			string hp_str = format("%HP", m_current_hp);
+			if(m_ac > 0) {
+				string ac_str = format("%AC", m_ac);
+				sfont.draw(out, FRect(inset.x(), inset.y(), inset.ex(), inset.ey() - 14.0f),
+						   {hp_col, ColorId::black, HAlign::left, VAlign::bottom}, hp_str);
+				sfont.draw(out, inset, {ac_col, ColorId::black, HAlign::left, VAlign::bottom},
+						   ac_str);
+			} else {
+				sfont.draw(out, inset, {hp_col, ColorId::black, HAlign::left, VAlign::bottom},
+						   hp_str);
+			}
+		}
 	}
 }
 

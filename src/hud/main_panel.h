@@ -24,13 +24,16 @@ class HudMainPanel : public HudLayer {
 	void onUpdate(double time_diff) override;
 	void onDraw(Canvas2D &out) const override;
 
-	//TODO: change attack mode on right click
 	PVImageView m_bar_tex;
 	PHudWeapon m_hud_weapon;
+	PHudWeapon m_hud_weapon2;
 	PHudCharIcon m_hud_char_icon;
 	vector<PHudButton> m_hud_stances;
+	vector<PHudButton> m_hud_ai_stances;
 	vector<PHudButton> m_hud_buttons;
 	bool m_prefer_burst = false;
+	int m_cur_ap = 0;
+	int m_max_ap = 0;
 };
 
 }

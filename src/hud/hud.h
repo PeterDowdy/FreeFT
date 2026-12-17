@@ -31,6 +31,12 @@ class Hud : public HudWidget {
 	int exitRequested() const { return m_exit_value; }
 	bool consumeCenterCameraRequest();
 	bool consumeCharSheetRequest();
+	bool consumeSaveGameRequest();
+	bool consumeLoadGameRequest();
+	bool consumePipboyRequest();
+	bool consumeSkilldexRequest();
+	bool consumeSwapHandsRequest();
+	bool consumeAiStanceRequest(int &out_stance);
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -44,6 +50,12 @@ class Hud : public HudWidget {
 	int m_exit_value;
 	bool m_center_camera_requested = false;
 	bool m_char_sheet_requested = false;
+	bool m_save_game_requested = false;
+	bool m_load_game_requested = false;
+	bool m_pipboy_requested = false;
+	bool m_skilldex_requested = false;
+	bool m_swap_hands_requested = false;
+	int m_ai_stance_request = -1;
 	bool m_is_single_player = false;
 	PHudMainPanel m_main_panel;
 	PHudLayer m_layers[layer_count];

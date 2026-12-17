@@ -22,7 +22,7 @@ namespace {
 	const float2 s_hud_inventory_size(365, 300);
 	const float2 s_hud_class_size(365, 300);
 	const float2 s_hud_character_size(365, 300);
-	const float2 s_hud_options_size(365, 200);
+	const float2 s_hud_options_size(350, 380);
 	const float2 s_hud_stats_size(365, 200);
 
 }
@@ -42,9 +42,12 @@ Hud::Hud(PWorld world, const int2 &window_size)
 		float top = main_rect.y() - float(layer_spacing) - sz.y;
 		return FRect(float2(popup_x, top), float2(popup_x + sz.x, top + sz.y));
 	};
-	FRect inv_rect = makePopupRect(s_hud_inventory_size);
+	FRect inv_rect = FRect(s_hud_inventory_size) +
+					 float2(max(12.0f, bar_x), main_rect.y() - float(layer_spacing) - s_hud_inventory_size.y);
 	FRect cls_rect = makePopupRect(s_hud_class_size);
-	FRect opt_rect = makePopupRect(s_hud_options_size);
+	float opt_x = floor((float(window_size.x) - s_hud_options_size.x) * 0.5f);
+	float opt_y = floor((float(window_size.y) - s_hud_main_panel_size.y - s_hud_options_size.y) * 0.5f);
+	FRect opt_rect = FRect(s_hud_options_size) + float2(opt_x, max(16.0f, opt_y));
 	FRect cha_rect = makePopupRect(s_hud_character_size);
 	FRect sta_rect = makePopupRect(s_hud_stats_size);
 
@@ -91,6 +94,26 @@ bool Hud::onEvent(const HudEvent &event) {
 	} else if(event.type == HudEvent::center_camera) {
 		m_center_camera_requested = true;
 		return true;
+	} else if(event.type == HudEvent::save_game) {
+		m_save_game_requested = true;
+		return true;
+	} else if(event.type == HudEvent::load_game) {
+		m_load_game_requested = true;
+		return true;
+	} else if(event.type == HudEvent::pipboy_requested) {
+		m_selected_layer = layer_none;
+		m_pipboy_requested = true;
+		return true;
+	} else if(event.type == HudEvent::skilldex_requested) {
+		m_selected_layer = layer_none;
+		m_skilldex_requested = true;
+		return true;
+	} else if(event.type == HudEvent::swap_hands) {
+		m_swap_hands_requested = true;
+		return true;
+	} else if(event.type == HudEvent::ai_stance_changed) {
+		m_ai_stance_request = event.value;
+		return true;
 	} else if(event.type == HudEvent::exit) {
 		m_exit_value = 1 + event.value;
 	}
@@ -110,6 +133,44 @@ bool Hud::consumeCharSheetRequest() {
 	return requested;
 }
 
+bool Hud::consumeSaveGameRequest() {
+	bool requested = m_save_game_requested;
+	m_save_game_requested = false;
+	return requested;
+}
+
+bool Hud::consumeLoadGameRequest() {
+	bool requested = m_load_game_requested;
+	m_load_game_requested = false;
+	return requested;
+}
+
+bool Hud::consumePipboyRequest() {
+	bool requested = m_pipboy_requested;
+	m_pipboy_requested = false;
+	return requested;
+}
+
+bool Hud::consumeSkilldexRequest() {
+	bool requested = m_skilldex_requested;
+	m_skilldex_requested = false;
+	return requested;
+}
+
+bool Hud::consumeSwapHandsRequest() {
+	bool requested = m_swap_hands_requested;
+	m_swap_hands_requested = false;
+	return requested;
+}
+
+bool Hud::consumeAiStanceRequest(int &out_stance) {
+	if(m_ai_stance_request < 0)
+		return false;
+	out_stance = m_ai_stance_request;
+	m_ai_stance_request = -1;
+	return true;
+}
+
 void Hud::showLayer(int layer_id) { handleEvent(HudEvent::layer_changed, layer_id); }
 
 void Hud::onResize(const int2 &window_size) {
@@ -122,12 +183,22 @@ void Hud::onResize(const int2 &window_size) {
 		m_main_panel->setPos(main_pos);
 		FRect main_rect = m_main_panel->targetRect();
 		float popup_x = max(float(layer_spacing), bar_x + 381.0f);
-		for(auto &layer : m_layers) {
+		for(int l = 0; l < layer_count; l++) {
+			auto &layer = m_layers[l];
 			if(!layer)
 				continue;
 			FRect layer_rect = layer->targetRect();
-			layer->setPos(
-				float2(popup_x, main_rect.y() - layer_rect.height() - layer_spacing));
+			if(l == layer_options) {
+				float ox = floor((float(window_size.x) - layer_rect.width()) * 0.5f);
+				float oy = floor((main_rect.y() - layer_rect.height()) * 0.5f);
+				layer->setPos(float2(ox, max(16.0f, oy)));
+			} else if(l == layer_inventory) {
+				layer->setPos(float2(max(12.0f, bar_x),
+									 main_rect.y() - layer_rect.height() - layer_spacing));
+			} else {
+				layer->setPos(
+					float2(popup_x, main_rect.y() - layer_rect.height() - layer_spacing));
+			}
 		}
 		needsLayout();
 	}
@@ -137,7 +208,15 @@ void Hud::onLayout() {
 	//TODO: canShow for layers
 	float2 main_panel_pos = m_main_panel->targetRect().min();
 
-	for(auto &layer : m_layers) {
+	for(int l = 0; l < layer_count; l++) {
+		auto &layer = m_layers[l];
+		if(l == layer_options) {
+			FRect layer_rect = layer->targetRect();
+			float ox = floor((float(m_window_size.x) - layer_rect.width()) * 0.5f);
+			float oy = floor((main_panel_pos.y - layer_rect.height()) * 0.5f);
+			layer->setPos(float2(ox, max(16.0f, oy)));
+			continue;
+		}
 		layer->fitRectToChildren(float2(365.0f, 160.0f), true);
 		FRect layer_rect = layer->targetRect();
 		layer->setPos(

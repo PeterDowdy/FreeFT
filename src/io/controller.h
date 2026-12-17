@@ -186,6 +186,7 @@ class Controller {
 	bool m_tactical_pause = false;
 	bool m_command_all_squad = false;
 	bool m_dialogue_open = false;
+	int m_dialogue_scroll = 0;
 	string m_dialogue_title;
 	string m_dialogue_text;
 	string m_dialogue_launch_map;

@@ -44,6 +44,12 @@ struct HudEvent {
 		item_drop,
 		item_focused,
 		center_camera,
+		save_game,
+		load_game,
+		pipboy_requested,
+		skilldex_requested,
+		swap_hands,
+		ai_stance_changed,
 		exit
 	};
 

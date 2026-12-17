@@ -17,6 +17,7 @@ class HudCharIcon : public HudButton {
 		m_current_hp = current;
 		m_max_hp = max;
 	}
+	void setAC(int ac) { m_ac = ac; }
 	void setCharacter(PCharacter character) { m_character = character; }
 
 	void onDraw(Canvas2D &) const override;
@@ -24,6 +25,7 @@ class HudCharIcon : public HudButton {
   private:
 	PCharacter m_character;
 	int m_current_hp, m_max_hp;
+	int m_ac = 0;
 };
 
 }

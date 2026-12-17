@@ -8,7 +8,7 @@
 namespace hud {
 
 DEFINE_ENUM(HudIcon, stance_stand, stance_crouch, stance_prone, down_arrow, up_arrow, left_arrow,
-			right_arrow, close);
+			right_arrow, close, sentry_aggressive, sentry_defensive, sentry_passive);
 
 DEFINE_ENUM(HudButtonStyle, normal, small);
 
@@ -45,6 +45,8 @@ class HudButton : public HudWidget {
 
 	void setIcon(HudIcon icon) { m_icon_id = icon; }
 	void setAccelerator(int accel) { m_accelerator = accel; }
+	void setRetailTextures(const char *back_tex, const char *up_tex, const char *dn_tex,
+						   bool big_bar_style = false);
 
   protected:
 	void onUpdate(double time_diff) override;
@@ -54,6 +56,10 @@ class HudButton : public HudWidget {
 
 	PVImageView m_icons_tex;
 	Maybe<HudIcon> m_icon_id;
+	string m_retail_back_tex;
+	string m_retail_up_tex;
+	string m_retail_dn_tex;
+	bool m_retail_big_bar = false;
 
 	string m_label;
 	float m_enabled_time = 0.0f;
