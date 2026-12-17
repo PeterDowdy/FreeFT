@@ -5651,30 +5651,18 @@ void Controller::update(double time_diff) {
 		if(!toast.empty()) {
 			if(toast.starts_with("New Objective: ")) {
 				string key = toast.substr(15);
-				string resolved = lookupLocale(key, key);
-				if(resolved.size() > 96)
-					resolved = resolved.substr(0, 93) + "...";
-				toast = "New Objective: " + resolved;
+				toast = "New Objective: " + lookupLocale(key, key);
 			} else if(toast.starts_with("Objective Complete: ")) {
 				string key = toast.substr(20);
-				string resolved = lookupLocale(key, key);
-				if(resolved.size() > 96)
-					resolved = resolved.substr(0, 93) + "...";
-				toast = "Objective Complete: " + resolved;
+				toast = "Objective Complete: " + lookupLocale(key, key);
 			} else if(toast.starts_with("[Radio] ")) {
 				size_t colon = toast.rfind(": ");
 				if(colon != string::npos && colon + 2 < toast.size()) {
 					string key = toast.substr(colon + 2);
-					string resolved = lookupLocale(key, key);
-					if(resolved.size() > 96)
-						resolved = resolved.substr(0, 93) + "...";
-					toast = toast.substr(0, colon + 2) + resolved;
+					toast = toast.substr(0, colon + 2) + lookupLocale(key, key);
 				}
 			} else if(toast.find(' ') == string::npos && toast.find('_') != string::npos) {
-				string resolved = lookupLocale(toast, toast);
-				if(resolved.size() > 110)
-					resolved = resolved.substr(0, 107) + "...";
-				toast = resolved;
+				toast = lookupLocale(toast, toast);
 			}
 			showHudNotification(std::move(toast));
 		}
@@ -6914,33 +6902,50 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 	if(sx1 <= sx0 || sy1 <= sy0)
 		return;
 
-	int total = (int)m_combat_log.size();
+	// Word-wrap all combat log entries into individual display lines (no "..." truncation)
+	float max_text_w = box_w - 10.0f;
+	struct WrappedLine {
+		string text;
+		bool is_newest;
+	};
+	vector<WrappedLine> wrapped_lines;
+	int entry_count = (int)m_combat_log.size();
+	for(int i = max(0, entry_count - 24); i < entry_count; i++) {
+		string raw = m_combat_log[size_t(i)];
+		for(char &c : raw) {
+			if(c == '\n' || c == '\r' || c == '\t')
+				c = ' ';
+		}
+		string wtext = wrapText(small_font, raw, max_text_w);
+		bool newest = (i == entry_count - 1);
+		size_t pos = 0;
+		while(pos <= wtext.size()) {
+			size_t nl = wtext.find('\n', pos);
+			string seg = (nl == string::npos) ? wtext.substr(pos) : wtext.substr(pos, nl - pos);
+			if(!seg.empty())
+				wrapped_lines.push_back({std::move(seg), newest});
+			if(nl == string::npos)
+				break;
+			pos = nl + 1;
+		}
+	}
+
+	int total = (int)wrapped_lines.size();
 	int max_scroll = max(0, total - max_visible);
 	int scroll = clamp(m_combat_log_scroll, 0, max_scroll);
 	int end_idx = total - scroll;
 	int start_idx = max(0, end_idx - max_visible);
 
 	canvas.setScissorRect(IRect(sx0, sy0, sx1, sy1));
-	float max_text_w = box_w - 10.0f;
 	float ty = by + 2.0f;
 	for(int i = start_idx; i < end_idx; i++) {
 		if(ty + line_h > by + box_h)
 			break;
-		string line = m_combat_log[size_t(i)];
-		for(char &c : line) {
-			if(c == '\n' || c == '\r' || c == '\t')
-				c = ' ';
-		}
-		if(float(small_font.evalExtents(line).width()) > max_text_w) {
-			while(line.size() > 4 &&
-				  float(small_font.evalExtents(line + "...").width()) > max_text_w)
-				line.pop_back();
-			line += "...";
-		}
-		bool is_newest = (i == end_idx - 1 && scroll == 0);
+		const auto &wl = wrapped_lines[size_t(i)];
+		bool is_newest = (wl.is_newest && scroll == 0);
 		FColor col = is_newest ? FColor(0.70f, 1.0f, 0.65f, 0.98f) :
 								 FColor(0.42f, 0.76f, 0.44f, 0.85f);
-		small_font.draw(canvas, float2(bx + 5.0f, ty), {(IColor)col, ColorId::black}, line);
+		small_font.draw(canvas, float2(bx + 5.0f, ty), {(IColor)col, ColorId::black}, wl.text);
 		ty += line_h;
 	}
 	canvas.setScissorRect(none);
@@ -7075,29 +7080,7 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 		}
 	}
 
-	// 0c. Muzzle Flash & Tracer VFX (both SP & MP)
-	if(!m_visual_tracers.empty()) {
-		canvas.setMaterial({});
-		float prev_w = canvas.segmentWidth();
-		for(const auto &tr : m_visual_tracers) {
-			float frac = tr.max_ttl > 0.0f ? clamp(tr.ttl / tr.max_ttl, 0.0f, 1.0f) : 0.0f;
-			float2 p_from = worldToViewport(tr.from);
-			float2 p_to = worldToViewport(tr.to);
-			canvas.setSegmentWidth(2.4f * z);
-			canvas.addSegment(p_from, p_to, mulAlpha(tr.color, frac * 0.92f));
-			canvas.setSegmentWidth(1.0f * z);
-			canvas.addSegment(p_from, p_to, FColor(1.0f, 1.0f, 0.95f, frac * 0.85f));
-			if(frac > 0.45f) {
-				float mf = (frac - 0.45f) / 0.55f;
-				float r1 = (7.0f * mf + 2.0f) * z;
-				float r2 = (3.5f * mf + 1.0f) * z;
-				canvas.addFilledEllipse(p_from, float2(r1, r1), mulAlpha(tr.color, mf * 0.65f), 14);
-				canvas.addFilledEllipse(p_from, float2(r2, r2),
-										FColor(1.0f, 1.0f, 0.90f, mf * 0.95f), 12);
-			}
-		}
-		canvas.setSegmentWidth(prev_w);
-	}
+	// 0c. Ranged weapon fire uses native 3D projectile sprites + dynamic lighting (no 2D debug circles)
 
 	const auto *sp = singlePlayerMode();
 	if(sp) {
@@ -8040,24 +8023,24 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			canvas.setMaterial({pip_tex, ColorId::white, SimpleBlendingMode::normal});
 			canvas.addFilledRect(panel);
 
-			// Left Pip-Boy 5 metal labels: BRIEFINGS / DIALOGUE / MAP / ARCHIVES / DONE
+			// Left Pip-Boy 5 metal labels aligned to back/Pipboy.zar (800x472) lower panel
 			static const char *s_pip_labels[5] = {"BRIEFINGS", "DIALOGUE", "MAP", "ARCHIVES", "DONE"};
 			const auto &bf = res::getFont("transformers_20");
 			for(int i = 0; i < 5; i++) {
-				float by = panel.y() + h * (0.562f + i * 0.084f);
-				float bx = panel.x() + w * 0.032f;
-				float bw = w * 0.195f;
-				float bh = h * 0.072f;
+				float by = panel.y() + h * ((264.0f + i * 39.0f) / 472.0f);
+				float bx = panel.x() + w * (20.0f / 800.0f);
+				float bw = w * (162.0f / 800.0f);
+				float bh = h * (32.0f / 472.0f);
 				FRect br(bx, by, bx + bw, by + bh);
 				if(auto bar = res::getGuiTexture("btn/big/1")) {
 					canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 					canvas.addFilledRect(br);
 				}
-				float led_w = 0.0f;
+				float led_w = bw * (43.0f / 240.0f);
 				if(auto led = res::getGuiTexture(i == 0 ? "btn/big/Dn" : "btn/big/Up")) {
-					led_w = bh * (float(led->size2D().x) / max(1.0f, float(led->size2D().y)));
+					float led_h = bh * (float(led->size2D().y) / 40.0f);
 					canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-					canvas.addFilledRect(FRect(br.x(), br.y(), br.x() + led_w, br.ey()));
+					canvas.addFilledRect(FRect(br.x(), br.y(), br.x() + led_w, br.y() + led_h));
 				}
 				canvas.setMaterial({});
 				Color col = (i == 0) ? Color(255, 225, 70) : Color(235, 190, 45);
@@ -8091,23 +8074,24 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
 			drawScrollableCrtLines(crt, full_text, false);
 
-			// Riveted DONE bar at bottom-right matching retail 05b_retail_room1_live.png
-			FRect done_btn(panel.x() + w * 0.52f, panel.y() + h * 0.875f,
-						   panel.x() + w * 0.90f, panel.y() + h * 0.955f);
+			// Riveted DONE bar at bottom-right matching retail back/Tutor.zar (400x472)
+			FRect done_btn(panel.x() + w * (212.0f / 400.0f), panel.y() + h * (414.0f / 472.0f),
+						   panel.x() + w * (368.0f / 400.0f), panel.y() + h * (446.0f / 472.0f));
 			if(auto bar = res::getGuiTexture("btn/big/1")) {
 				canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 				canvas.addFilledRect(done_btn);
 			}
-			float led_w = 0.0f;
+			float led_w = done_btn.width() * (43.0f / 240.0f);
 			if(auto led = res::getGuiTexture("btn/big/Up")) {
-				led_w = done_btn.height() * (float(led->size2D().x) / max(1.0f, float(led->size2D().y)));
+				float led_h = done_btn.height() * (float(led->size2D().y) / 40.0f);
 				canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.ey()));
+				canvas.addFilledRect(
+					FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.y() + led_h));
 			}
 			canvas.setMaterial({});
 			const auto &bf = res::getFont("transformers_20");
 			bf.draw(canvas,
-					FRect(done_btn.x() + led_w + 8.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
+					FRect(done_btn.x() + led_w + 6.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
 					{Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center}, "DONE");
 			return;
 		}

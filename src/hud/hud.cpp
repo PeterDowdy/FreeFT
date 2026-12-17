@@ -22,7 +22,7 @@ namespace {
 	const float2 s_hud_inventory_size(365, 300);
 	const float2 s_hud_class_size(365, 300);
 	const float2 s_hud_character_size(365, 300);
-	const float2 s_hud_options_size(350, 380);
+	const float2 s_hud_options_size(316, 416);
 	const float2 s_hud_stats_size(365, 200);
 
 }

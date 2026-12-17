@@ -7106,6 +7106,23 @@ void SinglePlayerMode::tick(double time_diff) {
 
 	m_trigger_vm.tick(time_diff, m_world, *this);
 
+	// Tutorial 1: unlock door1 once room1dummy3 is defeated (converted tut1.xml omits the key item)
+	if(Str(m_world.mapName()) == "tut1.xml") {
+		bool dummy3_dead = false;
+		Door *door1 = nullptr;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			if(const Actor *a = m_world.refEntity<Actor>(n)) {
+				if(a->tag() == "room1dummy3" && a->isDead())
+					dummy3_dead = true;
+			} else if(Door *d = m_world.refEntity<Door>(n)) {
+				if(d->tag() == "door1")
+					door1 = d;
+			}
+		}
+		if(dummy3_dead && door1 && door1->isLocked())
+			door1->setLocked(false);
+	}
+
 	// Advance NPC patrol waypoints when idle and not in combat
 	if(!m_patrol_routes.empty() && !isTurnBasedMode(combatMode()) && !isInCombat()) {
 		for(size_t i = 0; i < m_patrol_routes.size();) {

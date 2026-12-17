@@ -239,17 +239,10 @@ void Door::changeState(DoorState target) {
 		return;
 
 	FBox bbox = computeBBox(result);
-	FBox check_bbox = bbox.inset(float3(1.1f, 0.1f, 1.1f));
-
-	bool is_colliding =
-		(bool)findAny(check_bbox + pos(), {Flags::entity | Flags::colliding, ref()});
-
-	if(is_colliding && classId() == DoorClassId::rotating && m_state == DoorState::closed &&
-	   target == DoorState::opened_in) {
-		target = DoorState::opened_out;
-		result = DoorState::opening_out;
-		bbox = computeBBox(result);
-		check_bbox = bbox.inset(float3(1.1f, 0.1f, 1.1f));
+	bool is_closing = (result == DoorState::closing_in || result == DoorState::closing_out);
+	bool is_colliding = false;
+	if(is_closing) {
+		FBox check_bbox = bbox.inset(float3(1.1f, 0.1f, 1.1f));
 		is_colliding =
 			(bool)findAny(check_bbox + pos(), {Flags::entity | Flags::colliding, ref()});
 	}

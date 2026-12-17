@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/world.h"
+#include "game/door.h"
 #include "audio/device.h"
 #include "game/game_mode.h"
 #include "game/thinking_entity.h"
@@ -88,6 +89,10 @@ void World::updateNaviMap(bool full_recompute) {
 				continue;
 
 			if(Flags::test(object.flags, Flags::dynamic_entity | Flags::colliding)) {
+				if(const Door *door = dynamic_cast<const Door *>(object.ptr)) {
+					if(!door->isLocked() || door->isOpened() || door->isOpening())
+						continue;
+				}
 				const IBox &box = encloseIntegral(object.ptr->boundingBox());
 				navi_map.addCollider(box, n);
 			}

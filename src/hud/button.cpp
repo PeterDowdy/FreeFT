@@ -76,10 +76,10 @@ void HudButton::onDraw(Canvas2D &out) const {
 		if(auto tex = res::getGuiTexture(state_tex)) {
 			out.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
 			if(m_retail_big_bar) {
-				// Retail btn/big/Up & Dn are the red LED lamp on the left side of the riveted bar
-				float h = rect.height();
-				float led_w = h * (float(tex->size2D().x) / max(1.0f, float(tex->size2D().y)));
-				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.ey()));
+				// Retail btn/big/1..10 is 240x40; btn/big/Up is 43x35 and Dn is 43x36 anchored at (0,0)
+				float led_w = rect.width() * (float(tex->size2D().x) / 240.0f);
+				float led_h = rect.height() * (float(tex->size2D().y) / 40.0f);
+				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.y() + led_h));
 			} else {
 				out.addFilledRect(rect);
 			}
@@ -158,10 +158,10 @@ void HudButton::onDraw(Canvas2D &out) const {
 		if(auto tex = res::getGuiTexture(state_tex)) {
 			out.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
 			if(m_retail_big_bar) {
-				// Retail btn/big/Up & Dn are the red LED lamp on the left side of the riveted bar
-				float h = rect.height();
-				float led_w = h * (float(tex->size2D().x) / max(1.0f, float(tex->size2D().y)));
-				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.ey()));
+				// Retail btn/big/1..10 is 240x40; btn/big/Up is 43x35 and Dn is 43x36 anchored at (0,0)
+				float led_w = rect.width() * (float(tex->size2D().x) / 240.0f);
+				float led_h = rect.height() * (float(tex->size2D().y) / 40.0f);
+				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.y() + led_h));
 			} else {
 				out.addFilledRect(rect);
 			}

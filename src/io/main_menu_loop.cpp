@@ -245,33 +245,37 @@ class OptionsDialog : public ui::Window {
 
 		if(m_tab == 0) {
 			m_title_box->setText("GAME OPTIONS");
-			m_diff_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 3);
+			// Fit inside top two brown riveted plates of back/options_game.zar
+			m_diff_btn = make_shared<Button>(IRect(64, 78, 286, 120), "", 3);
 			addTabWidget(m_diff_btn);
-			y += step;
-			m_tough_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 4);
+			m_tough_btn = make_shared<Button>(IRect(326, 78, 548, 120), "", 4);
 			addTabWidget(m_tough_btn);
 		} else if(m_tab == 1) {
 			m_title_box->setText("DISPLAY OPTIONS");
+			// Fit inside left panel of back/options_display.zar without covering right CRT monitors
+			int dx0 = 26, dx1 = 368;
 			auto cur = make_shared<TextBox>(
-				IRect(bx0, y - 24, bx1, y),
+				IRect(dx0, 62, dx1, 86),
 				format("Current: %x% (%)", m_cur_res.x, m_cur_res.y,
 					   m_cur_fullscreen ? "Fullscreen" : "Windowed")
 					.c_str());
 			cur->setFont(WindowStyle::fonts[0]);
 			addTabWidget(cur);
-			m_res_btn = make_shared<Button>(IRect(bx0, y + 6, bx1, y + 6 + bh), "", 5);
+			m_res_btn = make_shared<Button>(IRect(dx0, 96, dx1, 130), "", 5);
 			addTabWidget(m_res_btn);
-			y += step + 6;
-			m_fullscreen_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 6);
+			m_fullscreen_btn = make_shared<Button>(IRect(dx0, 142, dx1, 176), "", 6);
 			addTabWidget(m_fullscreen_btn);
 		} else {
 			m_title_box->setText("SOUND OPTIONS");
+			// Fit inside left slider rack of back/options_sound.zar without covering brass speaker grille
+			int sx0 = 26, sx1 = 368;
+			int sy = 96;
 			auto addVolRow = [&](int dec_id, int inc_id, PButton &lbl_btn) {
-				addTabWidget(make_shared<Button>(IRect(bx0, y, bx0 + 44, y + bh), "-", dec_id));
-				lbl_btn = make_shared<Button>(IRect(bx0 + 50, y, bx1 - 50, y + bh), "", 999);
+				addTabWidget(make_shared<Button>(IRect(sx0, sy, sx0 + 36, sy + 28), "-", dec_id));
+				lbl_btn = make_shared<Button>(IRect(sx0 + 42, sy, sx1 - 42, sy + 28), "", 999);
 				addTabWidget(lbl_btn);
-				addTabWidget(make_shared<Button>(IRect(bx1 - 44, y, bx1, y + bh), "+", inc_id));
-				y += step;
+				addTabWidget(make_shared<Button>(IRect(sx1 - 36, sy, sx1, sy + 28), "+", inc_id));
+				sy += 44;
 			};
 			addVolRow(10, 11, m_sfx_lbl);
 			addVolRow(12, 13, m_music_lbl);

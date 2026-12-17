@@ -16,10 +16,10 @@ namespace hud {
 
 namespace {
 
-	const float2 s_menu_bar_size(260.0f, 38.0f);
+	const float2 s_menu_bar_size(240.0f, 40.0f);
 	const float s_menu_bar_gap = 10.0f;
 
-	const float2 s_button_size(310.0f, 26.0f);
+	const float2 s_button_size(276.0f, 26.0f);
 	const float s_step_btn_width = 36.0f;
 	const float s_row_gap = 4.0f;
 	const float s_vgap = 6.0f;
@@ -73,12 +73,12 @@ namespace {
 uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
 HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
-	setTitle("MENU");
+	setTitle("");
 	setBackTexture("back/Menu");
 
-	// Retail 6-bar centered pause menu (matches 08_retail_ingame_menu.png)
+	// Retail 6-bar centered pause menu inside native 316x416 back/Menu.zar
 	const float bar_x = (rect().width() - s_menu_bar_size.x) * 0.5f;
-	float bar_y = topOffset() + 14.0f;
+	float bar_y = 78.0f;
 	auto makeMenuBar = [&](const char *label, int bar_idx) -> PHudButton {
 		auto btn = make_shared<HudClickButton>(
 			FRect(float2(bar_x, bar_y), float2(bar_x + s_menu_bar_size.x, bar_y + s_menu_bar_size.y)));
@@ -169,12 +169,7 @@ void HudOptions::setVisible(bool is_visible, bool animate) {
 void HudOptions::setPage(Page page) {
 	m_page = page;
 	m_awaiting_keybind = false;
-	if(page == Page::menu)
-		setTitle("MENU");
-	else if(page == Page::quick_keys)
-		setTitle("QUICK KEYS");
-	else
-		setTitle(locale::get("genericGui_options", "OPTIONS"));
+	setTitle("");
 	updatePageVisibility();
 }
 
@@ -199,10 +194,21 @@ void HudOptions::updatePageVisibility() {
 
 void HudOptions::onDraw(Canvas2D &out) const {
 	HudLayer::onDraw(out);
+	FRect r = rect();
+	// Draw title centered inside the top riveted nameplate of back/Menu.zar (316x416)
+	const auto &tfont = res::getFont("transformers_20");
+	const char *plate_title = m_page == Page::menu		 ? "MENU" :
+							  m_page == Page::quick_keys ? "QUICK KEYS" :
+														   locale::get("genericGui_options", "OPTIONS");
+	FRect plate_rect(r.x() + 72.0f, r.y() + 12.0f, r.ex() - 72.0f, r.y() + 44.0f);
+	tfont.draw(out, plate_rect,
+			   {Color(255, 200, 0, (int)(255 * alpha())), Color(0, 0, 0, (int)(255 * alpha())),
+				HAlign::center, VAlign::center},
+			   plate_title);
+
 	if(m_page == Page::quick_keys) {
 		const auto &font = res::getFont("liberation_16");
-		FRect r = rect();
-		FRect crt(r.x() + 24.0f, r.y() + topOffset() + 10.0f, r.ex() - 24.0f, r.ey() - 62.0f);
+		FRect crt(r.x() + 20.0f, r.y() + 62.0f, r.ex() - 20.0f, r.ey() - 62.0f);
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.90f * alpha()));
 		out.addRect(crt, FColor(0.24f, 0.60f, 0.24f, 0.90f * alpha()));
