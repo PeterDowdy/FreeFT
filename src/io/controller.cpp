@@ -3908,9 +3908,28 @@ static bool isTransientUiToast(const string &text) {
 		   text.starts_with("Fog of War:");
 }
 
+static string stripRetailColorTags(const string &in) {
+	if(in.find('<') == string::npos)
+		return in;
+	string out;
+	out.reserve(in.size());
+	for(size_t i = 0; i < in.size(); ) {
+		if(in[i] == '<' && i + 2 < in.size() && (in[i + 1] == 'C' || in[i + 1] == 'c')) {
+			size_t close = in.find('>', i + 2);
+			if(close != string::npos && close - i <= 8) {
+				i = close + 1;
+				continue;
+			}
+		}
+		out.push_back(in[i++]);
+	}
+	return out;
+}
+
 void Controller::showHudNotification(string text, float duration, bool log_to_combat) {
 	if(text.starts_with("Interface: "))
 		return;
+	text = stripRetailColorTags(text);
 	if(!text.empty() && log_to_combat && !isTransientUiToast(text)) {
 		if(m_combat_log.empty() || m_combat_log.back() != text) {
 			m_combat_log.push_back(text);

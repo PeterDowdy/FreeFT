@@ -426,7 +426,7 @@ void HudOptions::onDraw(Canvas2D &out) const {
 		const char *opt_title = m_opt_tab == 1 ? "DISPLAY OPTIONS" :
 								m_opt_tab == 2 ? "SOUND OPTIONS" :
 												 "GAME OPTIONS";
-		FRect title_rect(r.ex() - 256.0f, r.y() + 4.0f, r.ex() - 14.0f,
+		FRect title_rect(r.ex() - 284.0f, r.y() + 4.0f, r.ex() - 54.0f,
 						 r.y() + s_opt_header_h - 2.0f);
 		tfont.draw(out, title_rect,
 				   {Color(255, 200, 0, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),

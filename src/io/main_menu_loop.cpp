@@ -357,7 +357,7 @@ class OptionsDialog : public ui::Window {
 										 "GAME OPTIONS";
 		const auto &stencil = res::getFont("transformers_20");
 		IRect ext = stencil.evalExtents(title);
-		float tx = float(width() - ext.width() - 18);
+		float tx = float(width() - ext.width() - 56);
 		float ty = 10.0f;
 		stencil.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, title);
 	}
@@ -1590,39 +1590,19 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			rebuildMenuButtons();
 		} else if(id == 11) { // NEW CAMPAIGN
 			playIntroMovie(true);
-		} else if(id == 12) { // LOAD CAMPAIGN
-			vector<string> slots = SinglePlayerMode::listSaveSlots();
-			if(slots.empty()) {
-				const char *text =
-					"No saved campaign found.\n\n"
-					"Press F9 (QuickSave) or F11 (Save Slots) during a campaign mission to save "
-					"your progress.";
-				auto &font = res::getFont(WindowStyle::fonts[1]);
-				IRect extents = font.evalExtents(text);
-				int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
-							  min(rect().height() - 40, max(140, extents.height() + 60)));
-				int2 pos = center();
-				m_message_box = make_shared<ui::MessageBox>(
-					IRect(pos - box_size / 2, pos + box_size / 2), text, MessageBoxMode::ok);
-				attach(m_message_box, true);
-				m_mode = mode_dialog;
-			} else if(slots.size() == 1) {
-				launchSavedSlot(slots[0]);
-			} else {
-				m_load_slots = std::move(slots);
-				// Exact 4:3 (800x600) aspect ratio for native back/saveload.zar: 680x510 centered
-				int max_w = min(rect().width() - 40, 680);
-				int max_h = min(rect().height() - 40, 510);
-				int bw = min(max_w, (max_h * 4) / 3);
-				int bh = (bw * 3) / 4;
-				int2 box_size(bw, bh);
-				int2 pos = center();
-				m_load_dialog = make_shared<LoadSaveDialog>(
-					IRect(pos - box_size / 2, pos + box_size / 2), m_load_slots);
-				setMenuButtonsVisible(false);
-				attach(m_load_dialog, true);
-				m_mode = mode_dialog;
-			}
+		} else if(id == 12) { // LOAD CAMPAIGN — always open retail back/saveload.zar
+			m_load_slots = SinglePlayerMode::listSaveSlots();
+			int max_w = min(rect().width() - 40, 680);
+			int max_h = min(rect().height() - 40, 510);
+			int bw = min(max_w, (max_h * 4) / 3);
+			int bh = (bw * 3) / 4;
+			int2 box_size(bw, bh);
+			int2 pos = center();
+			m_load_dialog = make_shared<LoadSaveDialog>(
+				IRect(pos - box_size / 2, pos + box_size / 2), m_load_slots);
+			setMenuButtonsVisible(false);
+			attach(m_load_dialog, true);
+			m_mode = mode_dialog;
 		} else if(id == 13) { // BACK -> root
 			m_menu_page = MenuPage::root;
 			rebuildMenuButtons();
