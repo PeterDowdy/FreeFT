@@ -9,6 +9,7 @@
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "gfx/drawing.h"
+#include "res_manager.h"
 #include "sys/locale.h"
 
 #include <algorithm>
@@ -21,8 +22,8 @@ namespace {
 	const float2 s_item_size(70, 58);
 	const float2 s_item_desc_size(280, 300);
 	const float2 s_button_size(15, 15);
-	const float2 s_swap_button_size(64, 20);
-	const float s_paperdoll_height = 76.0f;
+	const float2 s_swap_button_size(64, 22);
+	const float s_paperdoll_height = 78.0f;
 	const float s_bottom_size = 30.0f;
 	const float s_desc_visible_time = 1.0f;
 
@@ -32,6 +33,65 @@ namespace {
 		if(name.size() <= max_len)
 			return name;
 		return name.substr(0, max_len - 2) + "..";
+	}
+
+	vector<string> wrapTextLines(const Font &font, const string &text, float max_width) {
+		vector<string> lines;
+		if(max_width <= 8.0f || text.empty())
+			return lines;
+		size_t pos = 0;
+		while(pos <= text.size()) {
+			size_t nl = text.find('\n', pos);
+			string para = (nl == string::npos) ? text.substr(pos) : text.substr(pos, nl - pos);
+			if(!para.empty() && para.back() == '\r')
+				para.pop_back();
+			if(para.empty()) {
+				lines.emplace_back();
+			} else {
+				string cur;
+				size_t wpos = 0;
+				while(wpos < para.size()) {
+					while(wpos < para.size() && para[wpos] == ' ')
+						wpos++;
+					if(wpos >= para.size())
+						break;
+					size_t wend = para.find(' ', wpos);
+					if(wend == string::npos)
+						wend = para.size();
+					string word = para.substr(wpos, wend - wpos);
+					wpos = wend;
+					string cand = cur.empty() ? word : (cur + " " + word);
+					if(float(font.evalExtents(cand).width()) <= max_width) {
+						cur = std::move(cand);
+					} else {
+						if(!cur.empty()) {
+							lines.emplace_back(std::move(cur));
+							cur.clear();
+						}
+						if(float(font.evalExtents(word).width()) <= max_width) {
+							cur = std::move(word);
+						} else {
+							string part;
+							for(char c : word) {
+								if(!part.empty() &&
+								   float(font.evalExtents(part + c).width()) > max_width) {
+									lines.emplace_back(std::move(part));
+									part.clear();
+								}
+								part.push_back(c);
+							}
+							cur = std::move(part);
+						}
+					}
+				}
+				if(!cur.empty())
+					lines.emplace_back(std::move(cur));
+			}
+			if(nl == string::npos)
+				break;
+			pos = nl + 1;
+		}
+		return lines;
 	}
 }
 
@@ -44,7 +104,10 @@ bool HudItemEntry::operator==(const HudItemEntry &rhs) const {
 	return item == rhs.item && count == rhs.count && is_equipped == rhs.is_equipped;
 }
 
-HudItemDesc::HudItemDesc(const FRect &rect) : HudLayer(rect) { m_anim_speed = 10.0f; }
+HudItemDesc::HudItemDesc(const FRect &rect) : HudLayer(rect) {
+	m_anim_speed = 10.0f;
+	setBackTexture("back/lequip");
+}
 
 const FRect HudItemDesc::rect() const { return targetRect(); }
 
@@ -73,8 +136,7 @@ void HudItemDesc::onDraw(Canvas2D &out) const {
 		out.addFilledRect(FRect(pos, pos + size), uv_rect);
 
 		ypos += size.y + 10.0f;
-		FRect desc_rect(rect.x() + 5.0f, ypos, rect.ex() - 5.0f, rect.ey() - 5.0f);
-		// TODO: fix drawing of text that does not fit
+		FRect desc_rect(rect.x() + 8.0f, ypos, rect.ex() - 8.0f, rect.ey() - 8.0f);
 
 		string params_desc;
 		if(m_item.type() == ItemType::weapon)
@@ -95,33 +157,33 @@ void HudItemDesc::onDraw(Canvas2D &out) const {
 			TextFormatter fmt;
 			if(combined.find("super_stim") != string::npos ||
 			   combined.find("super stim") != string::npos) {
-				fmt("Type: Medical [U]\nEffect: Major HP heal\nNote: Delayed fatigue\n");
+				fmt("Type: Medical\nEffect: Major HP heal\nNote: Delayed fatigue\n");
 			} else if(combined.find("stimpak") != string::npos ||
 					  combined.find("trauma") != string::npos) {
-				fmt("Type: Medical [U]\nEffect: Restores HP\n");
+				fmt("Type: Medical\nEffect: Restores HP\n");
 			} else if(combined.find("radaway") != string::npos ||
 					  combined.find("rad-away") != string::npos ||
 					  combined.find("rad_away") != string::npos) {
-				fmt("Type: Chem [F3]\nEffect: Purges radiation\n");
+				fmt("Type: Chem\nEffect: Purges radiation\n");
 			} else if(combined.find("radx") != string::npos ||
 					  combined.find("rad-x") != string::npos ||
 					  combined.find("rad_x") != string::npos) {
-				fmt("Type: Chem [F3]\nEffect: Boosts Rad Resist\n");
+				fmt("Type: Chem\nEffect: Boosts Rad Resist\n");
 			} else if(combined.find("buffout") != string::npos) {
-				fmt("Type: Chem [F8]\nEffect: +2 STR, +2 END (60s)\n");
+				fmt("Type: Chem\nEffect: +2 STR, +2 END (60s)\n");
 			} else if(combined.find("mentats") != string::npos) {
-				fmt("Type: Chem [F8]\nEffect: +2 PER/INT/CHA (60s)\n");
+				fmt("Type: Chem\nEffect: +2 PER/INT/CHA (60s)\n");
 			} else if(combined.find("psycho") != string::npos) {
-				fmt.stdFormat("Type: Chem [F8]\nEffect: +25%% DR, -2 INT (60s)\n");
+				fmt.stdFormat("Type: Chem\nEffect: +25%% DR, -2 INT (60s)\n");
 			} else if(combined.find("stealth") != string::npos) {
-				fmt("Type: Utility [F8]\nEffect: +50 Sneak cloak (45s)\n");
+				fmt("Type: Utility\nEffect: +50 Sneak cloak (45s)\n");
 			} else if(combined.find("mine") != string::npos) {
-				fmt("Type: Explosive [F8]\nEffect: Proximity landmine\n");
+				fmt("Type: Explosive\nEffect: Proximity landmine\n");
 			} else if(combined.find("book") != string::npos ||
 					  combined.find("handbook") != string::npos ||
 					  combined.find("guns_and_bullets") != string::npos ||
 					  combined.find("electronics") != string::npos) {
-				fmt("Type: Skill Book [F8]\nEffect: +5 permanent skill\n");
+				fmt("Type: Skill Book\nEffect: +5 permanent skill\n");
 			} else if(combined.find("first_aid") != string::npos ||
 					  combined.find("doctor") != string::npos ||
 					  combined.find("medkit") != string::npos) {
@@ -139,8 +201,17 @@ void HudItemDesc::onDraw(Canvas2D &out) const {
 			params_desc = string(fmt.text());
 		}
 
-		m_font->draw(out, float2(rect.x() + 5.0f, ypos), {titleColor(), titleShadowColor()},
-					 params_desc);
+		const Font &desc_font = res::getFont("liberation_16");
+		float line_h = max(16.0f, float(desc_font.lineHeight()) + 1.0f);
+		float ty = desc_rect.y();
+		for(const string &line : wrapTextLines(desc_font, params_desc, desc_rect.width())) {
+			if(ty + line_h > desc_rect.ey())
+				break;
+			if(!line.empty())
+				desc_font.draw(out, float2(desc_rect.x(), ty), {titleColor(), titleShadowColor()},
+							   line);
+			ty += line_h;
+		}
 	}
 }
 
@@ -168,7 +239,7 @@ void HudItemButton::onDraw(Canvas2D &out) const {
 
 		float2 pos = (float2)(int2)(rect.center() - size / 2);
 		out.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(pos, pos + size));
+		out.addFilledRect(FRect(pos, pos + size), uv_rect);
 
 		if(m_entry.count > 1)
 			m_font->draw(out, rect, {textColor(), textShadowColor(), HAlign::right},
@@ -514,18 +585,19 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			const ActorInventory &inv = actor->inventory();
 			float a = alpha();
 
+			const Font &small_font = res::getFont("liberation_16");
 			auto drawSlot = [&](const FRect &slot_rect, const char *header, const string &val,
 								FColor accent) {
 				out.setMaterial({});
 				out.addFilledRect(slot_rect, FColor(0.03f, 0.06f, 0.04f, 0.82f * a));
 				out.addRect(slot_rect, mulAlpha(accent, 0.85f * a));
-				m_font->draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 3.0f),
-							 {(IColor)mulAlpha(accent, a), (IColor)mulAlpha(ColorId::black, a)},
-							 header);
-				m_font->draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 21.0f),
-							 {(IColor)mulAlpha(ColorId::white, a),
-							  (IColor)mulAlpha(ColorId::black, a)},
-							 truncateSlotName(val, 11));
+				small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 4.0f),
+								{(IColor)mulAlpha(accent, a), (IColor)mulAlpha(ColorId::black, a)},
+								header);
+				small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 22.0f),
+								{(IColor)mulAlpha(ColorId::white, a),
+								 (IColor)mulAlpha(ColorId::black, a)},
+								truncateSlotName(val, 12));
 			};
 
 			const Weapon &pri = inv.weapon();
@@ -555,8 +627,12 @@ void HudInventory::onDraw(Canvas2D &out) const {
 												   FColor(0.65f, 0.96f, 0.68f, 1.0f);
 			string w_str = stdFormat("Weight: %.1f / %.0f lbs", cur_w, max_w);
 			FRect r = rect();
-			m_font->draw(out, float2(r.x() + float(spacing), r.y() + topOffset() + 54.0f),
-						 {(IColor)mulAlpha(w_col, a), (IColor)mulAlpha(ColorId::black, a)}, w_str);
+			float max_w_text = r.width() - float(spacing) * 2.0f - s_swap_button_size.x - 10.0f;
+			if(float(small_font.evalExtents(w_str).width()) > max_w_text)
+				w_str = stdFormat("Wt: %.1f/%.0f lbs", cur_w, max_w);
+			small_font.draw(out, float2(r.x() + float(spacing), r.y() + topOffset() + 55.0f),
+							{(IColor)mulAlpha(w_col, a), (IColor)mulAlpha(ColorId::black, a)},
+							w_str);
 		}
 	}
 

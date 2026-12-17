@@ -109,7 +109,7 @@ class Controller {
 	void showDialogue(string title, string text);
 	void dismissDialogue();
 	void handleSpeechTag(const string &tag);
-	void showHudNotification(string text, float duration = 3.5f);
+	void showHudNotification(string text, float duration = 3.5f, bool log_to_combat = true);
 	void tryPlayBriefingVoiceover(Str map_name);
 	void stopVoiceover();
 	void updateBackgroundMusic(double time_diff);

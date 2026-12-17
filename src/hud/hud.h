@@ -30,6 +30,7 @@ class Hud : public HudWidget {
 
 	int exitRequested() const { return m_exit_value; }
 	bool consumeCenterCameraRequest();
+	bool consumeCharSheetRequest();
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -42,6 +43,8 @@ class Hud : public HudWidget {
 	int m_selected_layer;
 	int m_exit_value;
 	bool m_center_camera_requested = false;
+	bool m_char_sheet_requested = false;
+	bool m_is_single_player = false;
 	PHudMainPanel m_main_panel;
 	PHudLayer m_layers[layer_count];
 };

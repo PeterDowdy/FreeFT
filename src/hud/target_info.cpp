@@ -7,6 +7,7 @@
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "hud/char_icon.h"
+#include "res_manager.h"
 #include <cmath>
 #include <fwk/gfx/font.h>
 
@@ -57,36 +58,46 @@ void HudTargetInfo::onDraw(Canvas2D &out) const {
 	Color shadow_color = (Color)mulAlpha(ColorId::black, alpha());
 	Color health_color = (Color)mulAlpha(s_health_colors[health], alpha());
 
-	FRect font_rect = rect() + float2(layer_spacing, 0.0f);
-	font_rect = {font_rect.min(), {font_rect.ex(), font_rect.y() + font_rect.height() / 4.0f}};
+	const Font &font = res::getFont("liberation_16");
+	FRect base = rect();
+	float text_x = base.x() + layer_spacing;
+	float text_ex = max(text_x + 24.0f, base.ex() - s_char_icon_size.x - layer_spacing * 2.0f);
+	float max_text_w = text_ex - text_x;
+	FRect font_rect({text_x, base.y()}, {text_ex, base.y() + base.height() / 4.0f});
 	float2 offset = float2(0.0f, font_rect.height());
-	m_font->draw(out, font_rect, {text_color, shadow_color, HAlign::left, VAlign::center}, m_name);
+
+	auto drawFit = [&](const FRect &r, Color col, string txt) {
+		if(float(font.evalExtents(txt).width()) > max_text_w) {
+			while(txt.size() > 3 && float(font.evalExtents(txt + "..").width()) > max_text_w)
+				txt.pop_back();
+			txt += "..";
+		}
+		font.draw(out, r, {col, shadow_color, HAlign::left, VAlign::center}, txt);
+	};
+
+	drawFit(font_rect, text_color, m_name);
 
 	font_rect += offset;
 	bool is_sp = game::SinglePlayerMode::activeInstance() != nullptr;
 	if(is_sp) {
 		int hp_pct = (int)std::lround(clamp(m_health, 0.0f, 1.0f) * 100.0f);
-		m_font->draw(out, font_rect, {health_color, shadow_color, HAlign::left, VAlign::center},
-					 stdFormat("%s (%d%% HP)", health_desc, hp_pct));
+		drawFit(font_rect, health_color, stdFormat("%s (%d%% HP)", health_desc, hp_pct));
 
 		font_rect += offset;
 		bool friendly = (m_deaths == 0);
 		Color faction_color =
 			(Color)mulAlpha(friendly ? Color(100, 240, 130) : Color(255, 110, 95), alpha());
-		m_font->draw(out, font_rect, {faction_color, shadow_color, HAlign::left, VAlign::center},
-					 stdFormat("AC: %d | %s", m_kills, friendly ? "Friendly" : "Hostile"));
+		drawFit(font_rect, faction_color,
+				stdFormat("AC: %d | %s", m_kills, friendly ? "Friendly" : "Hostile"));
 	} else {
-		m_font->draw(out, font_rect, {health_color, shadow_color, HAlign::left, VAlign::center},
-					 health_desc);
+		drawFit(font_rect, health_color, health_desc);
 
 		font_rect += offset;
-		m_font->draw(out, font_rect, {text_color, shadow_color, HAlign::left, VAlign::center},
-					 format("k/d: %/%", m_kills, m_deaths));
+		drawFit(font_rect, text_color, format("k/d: %/%", m_kills, m_deaths));
 	}
 
 	font_rect += offset;
-	m_font->draw(out, font_rect, {text_color, shadow_color, HAlign::left, VAlign::center},
-				 stdFormat("Hit chance: %.0f%%", m_hit_chance * 100.0f));
+	drawFit(font_rect, text_color, stdFormat("Hit chance: %.0f%%", m_hit_chance * 100.0f));
 }
 
 }

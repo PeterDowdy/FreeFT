@@ -13,7 +13,7 @@ namespace hud {
 
 namespace {
 
-	const float2 s_button_size(260, 24);
+	const float2 s_button_size(330, 26);
 	const float s_step_btn_width = 36.0f;
 	const float s_row_gap = 4.0f;
 	const float s_vgap = 5.0f;

@@ -653,24 +653,64 @@ static FRect charCreateApplyButtonRect(const FRect &panel) {
 				 float2(panel.ex() - 24.0f, panel.ey() - 48.0f));
 }
 
-static FRect charSheetPerkRowRect(const FRect &panel, int idx) {
+static FRect charSheetPerksBoxRect(const FRect &panel) {
 	float left_x = panel.x() + 20.0f;
 	float left_w = 250.0f;
-	float y = panel.y() + 312.0f + float(idx) * 23.0f;
-	return FRect(float2(left_x + 8.0f, y), float2(left_x + left_w - 8.0f, y + 20.0f));
+	return FRect(float2(left_x, panel.y() + 286.0f), float2(left_x + left_w, panel.ey() - 48.0f));
 }
 
 static FRect charSheetPerkPrevRect(const FRect &panel) {
-	float left_x = panel.x() + 20.0f;
-	return FRect(float2(left_x + 8.0f, panel.y() + 500.0f),
-				 float2(left_x + 82.0f, panel.y() + 524.0f));
+	FRect perks_box = charSheetPerksBoxRect(panel);
+	float nav_h = 22.0f;
+	float nav_y = perks_box.ey() - nav_h - 6.0f;
+	return FRect(float2(perks_box.x() + 8.0f, nav_y),
+				 float2(perks_box.x() + 82.0f, nav_y + nav_h));
 }
 
 static FRect charSheetPerkNextRect(const FRect &panel) {
-	float left_x = panel.x() + 20.0f;
-	float left_w = 250.0f;
-	return FRect(float2(left_x + left_w - 82.0f, panel.y() + 500.0f),
-				 float2(left_x + left_w - 8.0f, panel.y() + 524.0f));
+	FRect perks_box = charSheetPerksBoxRect(panel);
+	float nav_h = 22.0f;
+	float nav_y = perks_box.ey() - nav_h - 6.0f;
+	return FRect(float2(perks_box.ex() - 82.0f, nav_y),
+				 float2(perks_box.ex() - 8.0f, nav_y + nav_h));
+}
+
+static FRect charSheetPerkRowRect(const FRect &panel, int idx) {
+	FRect perks_box = charSheetPerksBoxRect(panel);
+	float top_y = perks_box.y() + 26.0f;
+	float bot_y = charSheetPerkPrevRect(panel).y() - 6.0f;
+	float avail = max(80.0f, bot_y - top_y);
+	constexpr int perks_per_page = 8;
+	float step = min(23.0f, avail / float(perks_per_page));
+	float row_h = max(14.0f, step - 3.0f);
+	float y = top_y + float(idx) * step;
+	return FRect(float2(perks_box.x() + 8.0f, y), float2(perks_box.ex() - 8.0f, y + row_h));
+}
+
+static FRect charSheetSkillRowRect(const FRect &panel, int idx, int count) {
+	float right_x = panel.x() + 286.0f;
+	float right_ex = panel.ex() - 20.0f;
+	float top_y = panel.y() + 100.0f;
+	float bot_y = panel.ey() - 48.0f;
+	int rows = max(1, count);
+	float avail = max(150.0f, bot_y - top_y);
+	float gap = 2.0f;
+	float step = min(27.0f, (avail + gap) / float(rows));
+	float row_h = max(14.0f, step - gap);
+	float y = top_y + float(idx) * step;
+	return FRect(float2(right_x, y), float2(right_ex, y + row_h));
+}
+
+static FRect minimapFrameRect(float2 vp_size) {
+	constexpr float radar_size = 136.0f;
+	float rx = vp_size.x - radar_size - 12.0f;
+	float ry = 12.0f;
+	return FRect(float2(rx, ry), float2(rx + radar_size, ry + radar_size));
+}
+
+static FRect minimapInnerRect(float2 vp_size) {
+	FRect frame = minimapFrameRect(vp_size);
+	return FRect(frame.min() + float2(5.0f, 5.0f), frame.max() - float2(5.0f, 5.0f));
 }
 
 static int defaultStockFallbackCost(ProtoId proto_type) {
@@ -2616,7 +2656,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 	} else if(m_hub_modal == HubModal::char_sheet) {
-		if(event.keyDown('l')) {
+		if(event.keyDown('l') || event.keyDown('c')) {
 			closeHubModal();
 			return;
 		}
@@ -2716,14 +2756,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					}
 				}
 			}
-			float right_x = panel.x() + 286.0f;
-			float right_ex = panel.ex() - 20.0f;
-			float row_y = panel.y() + 100.0f;
-			float row_h = 25.0f;
 			int count = min(15, (int)rpg->skill_count);
 			for(int i = 0; i < count; i++) {
-				FRect row(float2(right_x, row_y + i * (row_h + 2.0f)),
-						  float2(right_ex, row_y + i * (row_h + 2.0f) + row_h));
+				FRect row = charSheetSkillRowRect(panel, i, count);
 				if(pointInRect(mpos, row)) {
 					spendOnSkill(i);
 					return;
@@ -3624,8 +3659,15 @@ string Controller::lookupLocaleContaining(const string &needle, const string &fa
 	return fallback;
 }
 
-void Controller::showHudNotification(string text, float duration) {
-	if(!text.empty()) {
+static bool isTransientUiToast(const string &text) {
+	return text.starts_with("Camera Zoom:") || text.starts_with("Interface:") ||
+		   text.starts_with("Selected ") || text.starts_with("Fire Mode:") ||
+		   text.starts_with("Aim Zone:") || text.starts_with("HUD ") ||
+		   text.starts_with("Fog of War:");
+}
+
+void Controller::showHudNotification(string text, float duration, bool log_to_combat) {
+	if(!text.empty() && log_to_combat && !isTransientUiToast(text)) {
 		if(m_combat_log.empty() || m_combat_log.back() != text) {
 			m_combat_log.push_back(text);
 			while(m_combat_log.size() > 40)
@@ -4483,8 +4525,12 @@ void Controller::onInput(const InputEvent &event) {
 		m_hud->setVisible(m_hud->isVisible() ^ 1);
 	} else if(event.keyDown('i'))
 		m_hud->showLayer(hud::layer_inventory);
-	else if(event.keyDown('c'))
-		m_hud->showLayer(hud::layer_character);
+	else if(event.keyDown('c')) {
+		if(singlePlayerMode())
+			openHubModal(HubModal::char_sheet);
+		else
+			m_hud->showLayer(hud::layer_character);
+	}
 	else if(event.keyDown('o'))
 		m_hud->showLayer(hud::layer_options);
 	else if(event.keyDown('v')) {
@@ -4690,10 +4736,10 @@ void Controller::onInput(const InputEvent &event) {
 		openHubModal(HubModal::save_slots);
 	} else if(event.keyDown('=') || event.keyDown('+')) {
 		m_camera_zoom = clamp(m_camera_zoom + 0.125f, 0.5f, 2.0f);
-		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
+		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f), 2.0f, false);
 	} else if(event.keyDown('-')) {
 		m_camera_zoom = clamp(m_camera_zoom - 0.125f, 0.5f, 2.0f);
-		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
+		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f), 2.0f, false);
 	}
 
 	if(!mouse_over_hud && event.isMouseOverEvent() && event.mouseWheel() != 0) {
@@ -4701,7 +4747,8 @@ void Controller::onInput(const InputEvent &event) {
 		float prev = m_camera_zoom;
 		m_camera_zoom = clamp(m_camera_zoom + delta, 0.5f, 2.0f);
 		if(m_camera_zoom != prev)
-			showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
+			showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f), 2.0f,
+								false);
 	}
 
 	if(m_drag_selecting && (event.isMouseEvent() || event.isMouseOverEvent()))
@@ -5514,6 +5561,12 @@ void Controller::update(double time_diff) {
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
 		centerCameraOnPC();
+	if(m_hud->consumeCharSheetRequest() && singlePlayerMode()) {
+		if(m_hub_modal == HubModal::char_sheet)
+			closeHubModal();
+		else
+			openHubModal(HubModal::char_sheet);
+	}
 	m_target_info->update(time_diff);
 
 	if(GameMode *game_mode = m_world->gameMode()) {
@@ -6424,14 +6477,11 @@ bool Controller::handleMinimapClick(float2 pos) {
 	int2 resolution = m_gfx_device.window_ref->size();
 	float2 vp_size = float2(resolution);
 
-	constexpr float radar_size = 136.0f;
-	float rx = vp_size.x - radar_size - 12.0f;
-	float ry = 12.0f;
-	FRect frame(float2(rx, ry), float2(rx + radar_size, ry + radar_size));
+	FRect frame = minimapFrameRect(vp_size);
 	if(!pointInRect(pos, frame))
 		return false;
 
-	FRect inner(frame.min() + float2(6.0f, 18.0f), frame.max() - float2(6.0f, 6.0f));
+	FRect inner = minimapInnerRect(vp_size);
 	if(!sp->isMinimapJammed() && pointInRect(pos, inner)) {
 		float nx = clamp((pos.x - inner.x()) / inner.width(), 0.0f, 1.0f);
 		float nz = clamp((pos.y - inner.y()) / inner.height(), 0.0f, 1.0f);
@@ -6567,11 +6617,8 @@ void Controller::drawMinimap(Canvas2D &canvas) const {
 		return;
 
 	float2 vp_size = float2(canvas.viewport().size());
-	constexpr float radar_size = 136.0f;
-	float rx = vp_size.x - radar_size - 12.0f;
-	float ry = 12.0f;
-	FRect frame(float2(rx, ry), float2(rx + radar_size, ry + radar_size));
-	FRect inner(frame.min() + float2(5.0f, 5.0f), frame.max() - float2(5.0f, 5.0f));
+	FRect frame = minimapFrameRect(vp_size);
+	FRect inner = minimapInnerRect(vp_size);
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(frame, FColor(0.11f, 0.10f, 0.08f, 0.94f));
@@ -6773,6 +6820,8 @@ void Controller::drawDragSelectionBox(Canvas2D &canvas) const {
 }
 
 void Controller::drawCombatLog(Canvas2D &canvas) const {
+	if(!m_hud || !m_hud->isVisible())
+		return;
 	if(!m_show_combat_log || m_combat_log.empty() || m_hub_modal != HubModal::none ||
 	   m_dialogue_open || m_video_player.isPlaying())
 		return;
@@ -6789,8 +6838,16 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 	float bx = bar_x + 126.0f;
 	float by = bar_y + 18.0f;
 	float box_w = 210.0f;
-	constexpr int max_visible = 5;
-	float line_h = 17.0f;
+	float box_h = 92.0f;
+	float line_h = max(17.0f, float(small_font.lineHeight()));
+	int max_visible = max(1, int((box_h - 4.0f) / line_h));
+
+	int sx0 = clamp(int(std::floor(bx)), 0, int(vp_size.x));
+	int sy0 = clamp(int(std::floor(by)), 0, int(vp_size.y));
+	int sx1 = clamp(int(std::ceil(bx + box_w)), 0, int(vp_size.x));
+	int sy1 = clamp(int(std::ceil(by + box_h)), 0, int(vp_size.y));
+	if(sx1 <= sx0 || sy1 <= sy0)
+		return;
 
 	int total = (int)m_combat_log.size();
 	int max_scroll = max(0, total - max_visible);
@@ -6798,10 +6855,17 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 	int end_idx = total - scroll;
 	int start_idx = max(0, end_idx - max_visible);
 
+	canvas.setScissorRect(IRect(sx0, sy0, sx1, sy1));
 	float max_text_w = box_w - 10.0f;
 	float ty = by + 2.0f;
 	for(int i = start_idx; i < end_idx; i++) {
+		if(ty + line_h > by + box_h)
+			break;
 		string line = m_combat_log[size_t(i)];
+		for(char &c : line) {
+			if(c == '\n' || c == '\r' || c == '\t')
+				c = ' ';
+		}
 		if(float(small_font.evalExtents(line).width()) > max_text_w) {
 			while(line.size() > 4 &&
 				  float(small_font.evalExtents(line + "...").width()) > max_text_w)
@@ -6814,6 +6878,7 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 		small_font.draw(canvas, float2(bx + 5.0f, ty), {(IColor)col, ColorId::black}, line);
 		ty += line_h;
 	}
+	canvas.setScissorRect(none);
 }
 
 void Controller::drawMpChatBar(Canvas2D &canvas) const {
@@ -6860,7 +6925,7 @@ void Controller::drawHudNotification(Canvas2D &canvas) const {
 	float w = text_size.x + pad_x * 2.0f;
 	float h = text_size.y + pad_y * 2.0f;
 	float x = (vp_size.x - w) * 0.5f;
-	float y = vp_size.y - h - 110.0f;
+	float y = vp_size.y - h - 140.0f;
 	FRect box(float2(x, y), float2(x + w, y + h));
 
 	canvas.setMaterial({});
@@ -8900,7 +8965,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	}
 
 	// Status + Perks box (or interactive Perk Picker when pending_perk_points > 0)
-	FRect perks_box(float2(left_x, panel.y() + 286.0f), float2(left_x + left_w, panel.ey() - 48.0f));
+	FRect perks_box = charSheetPerksBoxRect(panel);
 	bool picking_perk = rpg->pending_perk_points > 0;
 	canvas.setMaterial({});
 	canvas.addFilledRect(perks_box, picking_perk ? FColor(0.08f, 0.11f, 0.05f, 0.94f) :
@@ -8968,13 +9033,14 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 							 ColorId::black},
 							lbl);
 		};
-		drawPerkNav(charSheetPerkPrevRect(panel), "< Prev", pscroll > 0);
+		FRect prev_r = charSheetPerkPrevRect(panel);
+		drawPerkNav(prev_r, "< Prev", pscroll > 0);
 		drawPerkNav(charSheetPerkNextRect(panel), "Next >", pscroll + perks_per_page < total_perks);
 		int cur_pg = (pscroll / perks_per_page) + 1;
 		int tot_pg = max(1, (total_perks + perks_per_page - 1) / perks_per_page);
 		string pg_lbl = stdFormat("%d/%d", cur_pg, tot_pg);
 		float2 pg_sz = float2(small_font.evalExtents(pg_lbl).size());
-		small_font.draw(canvas, float2(perks_box.center().x - pg_sz.x * 0.5f, panel.y() + 503.0f),
+		small_font.draw(canvas, float2(perks_box.center().x - pg_sz.x * 0.5f, prev_r.y() + 3.0f),
 						{(IColor)FColor(0.75f, 0.88f, 0.76f, 0.95f), ColorId::black}, pg_lbl);
 	} else {
 		font.draw(canvas, float2(perks_box.x() + 12.0f, perks_box.y() + 8.0f),
@@ -9027,12 +9093,9 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			   ColorId::black},
 			  skills_hdr);
 
-	float row_y = panel.y() + 100.0f;
-	float row_h = 25.0f;
 	int count = min(15, (int)rpg->skill_count);
 	for(int i = 0; i < count; i++) {
-		FRect row(float2(right_x, row_y + i * (row_h + 2.0f)),
-				  float2(right_ex, row_y + i * (row_h + 2.0f) + row_h));
+		FRect row = charSheetSkillRowRect(panel, i, count);
 		bool hovered = pointInRect(mpos, row);
 		bool can_spend = rpg->skill_points > 0;
 
@@ -9043,16 +9106,17 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		canvas.addRect(row, hovered && can_spend ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
 												   FColor(0.28f, 0.42f, 0.32f, 0.78f));
 
+		float text_y = row.y() + max(1.0f, (row.height() - float(font.lineHeight())) * 0.5f);
 		string sname = string(rpg->skillName(i));
 		string left = i < 9 ? stdFormat("[%d] %s", i + 1, sname.c_str()) :
 							  stdFormat("    %s", sname.c_str());
-		font.draw(canvas, float2(row.x() + 10.0f, row.y() + 4.0f),
+		font.draw(canvas, float2(row.x() + 10.0f, text_y),
 				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
 
 		string right = can_spend ? stdFormat("%d%%  [+5]", rpg->skills[i]) :
 								   stdFormat("%d%%", rpg->skills[i]);
 		float2 rsz = float2(font.evalExtents(right).size());
-		font.draw(canvas, float2(row.ex() - rsz.x - 10.0f, row.y() + 4.0f),
+		font.draw(canvas, float2(row.ex() - rsz.x - 10.0f, text_y),
 				  {(IColor)(can_spend ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
 										FColor(0.80f, 0.90f, 0.80f, 1.0f)),
 				   ColorId::black},

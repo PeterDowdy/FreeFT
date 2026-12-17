@@ -60,6 +60,11 @@ Hud::Hud(PWorld world, const int2 &window_size)
 		layer->setVisible(false, false);
 	}
 
+	HudStyle compact_style = defaultStyle();
+	compact_style.font_name = "liberation_16";
+	m_layers[layer_options]->setStyle(compact_style);
+	m_main_panel->applyCompactButtonStyle();
+
 	setWorld(world);
 	setPCController(PPCController());
 }
@@ -71,6 +76,11 @@ bool Hud::onInput(const InputEvent &event) { return false; }
 bool Hud::onEvent(const HudEvent &event) {
 	if(event.type == HudEvent::layer_changed) {
 		DASSERT(event.value >= layer_none && event.value < layer_count);
+		if(event.value == layer_character && m_is_single_player) {
+			m_selected_layer = layer_none;
+			m_char_sheet_requested = true;
+			return true;
+		}
 		m_selected_layer = event.value == m_selected_layer ? layer_none : event.value;
 		if(m_selected_layer != layer_none && !m_layers[m_selected_layer]->canShow())
 			m_selected_layer = layer_none;
@@ -91,6 +101,12 @@ bool Hud::onEvent(const HudEvent &event) {
 bool Hud::consumeCenterCameraRequest() {
 	bool requested = m_center_camera_requested;
 	m_center_camera_requested = false;
+	return requested;
+}
+
+bool Hud::consumeCharSheetRequest() {
+	bool requested = m_char_sheet_requested;
+	m_char_sheet_requested = false;
 	return requested;
 }
 
@@ -158,6 +174,7 @@ void Hud::setVisible(bool is_visible, bool animate) {
 bool Hud::isVisible() const { return m_main_panel->isVisible(); }
 
 void Hud::setWorld(game::PWorld world) {
+	m_is_single_player = world && world->mode() == World::Mode::single_player;
 	m_main_panel->setWorld(world);
 	for(auto &layer : m_layers)
 		layer->setWorld(world);

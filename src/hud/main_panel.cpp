@@ -23,7 +23,7 @@ namespace {
 	// Exact riveted bay coordinates inside retail gui/back/game_bar_long.zar (1024x128)
 	const FRect s_portrait_bay(381, 44, 453, 122);
 	const FRect s_weapon1_bay(458, 44, 604, 122);
-	const float2 s_hud_button_size(56, 18);
+	const float2 s_hud_button_size(58, 24);
 	const float2 s_hud_stance_size(25, 23);
 
 	struct Button {
@@ -173,6 +173,13 @@ void HudMainPanel::setCanShowLayer(int layer_id, bool can_show) {
 void HudMainPanel::setCurrentLayer(int layer_id) {
 	for(auto &button : m_hud_buttons)
 		button->setEnabled(button->id() == layer_id);
+}
+
+void HudMainPanel::applyCompactButtonStyle() {
+	HudStyle btn_style = defaultStyle();
+	btn_style.font_name = "liberation_16";
+	for(auto &button : m_hud_buttons)
+		button->setStyle(btn_style);
 }
 
 const Actor *HudMainPanel::activeActor() const {
