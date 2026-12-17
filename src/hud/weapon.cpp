@@ -122,4 +122,14 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 	}
 }
 
+bool HudWeapon::onInput(const InputEvent &event) {
+	if(isVisible() && !isGreyed() && event.mouseButtonDown(InputButton::right) &&
+	   rect().contains((float2)event.mousePos())) {
+		playSound(m_click_sound);
+		handleEvent(this, HudEvent::button_clicked, 1);
+		return true;
+	}
+	return HudButton::onInput(event);
+}
+
 }

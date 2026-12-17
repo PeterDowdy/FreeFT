@@ -174,4 +174,6 @@ void Hud::setPreferBurst(bool prefer_burst) {
 		m_main_panel->setPreferBurst(prefer_burst);
 }
 
+bool Hud::preferBurst() const { return m_main_panel ? m_main_panel->preferBurst() : false; }
+
 }

@@ -814,12 +814,47 @@ vector<NaviMap::PathNode> NaviMap::findPath(const int2 &start, const int2 &end, 
 	return out;
 }
 
-bool NaviMap::findPath(vector<int3> &out, const int3 &start, const int3 &end,
+bool NaviMap::findPath(vector<int3> &out, const int3 &start_in, const int3 &end_in,
 					   int filter_collider) const {
 	//FWK_PROFILE_RARE("NaviMap::findPath");
 
+	int3 start = start_in;
+	int3 end = end_in;
 	int start_id = findQuad(start, filter_collider);
+	if(start_id == -1) {
+		for(int r = 1; r <= 4 && start_id == -1; r++) {
+			for(int dz = -r; dz <= r && start_id == -1; dz++) {
+				for(int dx = -r; dx <= r && start_id == -1; dx++) {
+					if(std::abs(dx) != r && std::abs(dz) != r)
+						continue;
+					int3 cand(start.x + dx, start.y, start.z + dz);
+					int q = findQuad(cand, filter_collider);
+					if(q != -1) {
+						start_id = q;
+						start = cand;
+					}
+				}
+			}
+		}
+	}
+
 	int end_id = findQuad(end, filter_collider);
+	if(end_id == -1 && start_id != -1) {
+		for(int r = 1; r <= 3 && end_id == -1; r++) {
+			for(int dz = -r; dz <= r && end_id == -1; dz++) {
+				for(int dx = -r; dx <= r && end_id == -1; dx++) {
+					if(std::abs(dx) != r && std::abs(dz) != r)
+						continue;
+					int3 cand(end.x + dx, end.y, end.z + dz);
+					int q = findQuad(cand, filter_collider);
+					if(q != -1 && isReachable(start_id, q)) {
+						end_id = q;
+						end = cand;
+					}
+				}
+			}
+		}
+	}
 
 	if(!isReachable(start_id, end_id))
 		return false;

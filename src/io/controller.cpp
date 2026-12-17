@@ -3776,9 +3776,12 @@ void Controller::updateFogOfWar() {
 			return;
 		float3 pos = a->pos();
 		m_fow_ground_y = pos.y;
-		float radius = 18.0f + float(clamp(pe, 1, 10)) * 2.2f;
+		float radius = 22.0f + float(clamp(pe, 1, 10)) * 2.5f;
 		float radius_sq = radius * radius;
-		float3 eye = pos + float3(0.0f, 3.0f, 0.0f);
+		FBox abox = a->boundingBox();
+		float eye_y = abox.y() + max(2.2f, abox.height() * 0.85f);
+		float target_y = (a->stance() == Stance::prone) ? (pos.y + 2.2f) : (pos.y + 5.5f);
+		float3 eye(pos.x, eye_y, pos.z);
 
 		int min_cx = clamp(int(std::floor((pos.x - radius) / s_fow_cell_size)), 0, m_fow_w - 1);
 		int max_cx = clamp(int(std::floor((pos.x + radius) / s_fow_cell_size)), 0, m_fow_w - 1);
@@ -3802,7 +3805,7 @@ void Controller::updateFogOfWar() {
 					cell = 2;
 					continue;
 				}
-				float3 target(wx, pos.y + 1.5f, wz);
+				float3 target(wx, target_y, wz);
 				Intersection hit =
 					m_world->trace(Segment3F(eye, target), {Flags::wall_tile, a->ref()});
 				if(hit.empty())
@@ -4271,8 +4274,10 @@ void Controller::onInput(const InputEvent &event) {
 		handleMinimapClick(float2(event.mousePos()))))
 		return;
 
-	if(m_hud->handleInput(event))
+	if(m_hud->handleInput(event)) {
+		m_prefer_burst = m_hud->preferBurst();
 		return;
+	}
 
 	if((event.mouseButtonPressed(InputButton::left) && event.pressed(InputModifier::lctrl)) ||
 	   event.mouseButtonPressed(InputButton::middle)) {
@@ -7560,16 +7565,27 @@ void Controller::drawFogOfWar(Canvas2D &canvas) const {
 	quad_verts.reserve(size_t(min(approx_cells, 4096)) * 4);
 	quad_colors.reserve(size_t(min(approx_cells, 4096)) * 4);
 
-	const IColor unexplored_col(6, 10, 8, 185);
-	const IColor explored_col(6, 10, 8, 90);
+	auto cellAlpha = [&](int x, int z) -> int {
+		if(x < 0 || z < 0 || x >= m_fow_w || z >= m_fow_h)
+			return 185;
+		uint8_t st = m_fow_grid[size_t(z) * size_t(m_fow_w) + size_t(x)];
+		return st == 2 ? 0 : (st == 1 ? 90 : 185);
+	};
+	auto cornerAlpha = [&](int gx, int gz) -> int {
+		int sum = cellAlpha(gx - 1, gz - 1) + cellAlpha(gx, gz - 1) +
+				  cellAlpha(gx - 1, gz) + cellAlpha(gx, gz);
+		return sum / 4;
+	};
 
 	for(int cz = cz0; cz <= cz1; cz++) {
 		float z0 = float(cz) * s_fow_cell_size;
 		float z1 = z0 + s_fow_cell_size;
-		size_t row_off = size_t(cz) * size_t(m_fow_w);
 		for(int cx = cx0; cx <= cx1; cx++) {
-			uint8_t state = m_fow_grid[row_off + size_t(cx)];
-			if(state == 2)
+			int a0 = cornerAlpha(cx, cz);
+			int a1 = cornerAlpha(cx + 1, cz);
+			int a2 = cornerAlpha(cx + 1, cz + 1);
+			int a3 = cornerAlpha(cx, cz + 1);
+			if(a0 == 0 && a1 == 0 && a2 == 0 && a3 == 0)
 				continue;
 
 			float x0 = float(cx) * s_fow_cell_size;
@@ -7586,15 +7602,14 @@ void Controller::drawFogOfWar(Canvas2D &canvas) const {
 			if(sx_max < 0.0f || sx_min > vp_size.x || sy_max < 0.0f || sy_min > vp_size.y)
 				continue;
 
-			IColor col = (state == 0) ? unexplored_col : explored_col;
 			quad_verts.push_back(p0);
 			quad_verts.push_back(p1);
 			quad_verts.push_back(p2);
 			quad_verts.push_back(p3);
-			quad_colors.push_back(col);
-			quad_colors.push_back(col);
-			quad_colors.push_back(col);
-			quad_colors.push_back(col);
+			quad_colors.push_back(IColor(6, 10, 8, a0));
+			quad_colors.push_back(IColor(6, 10, 8, a1));
+			quad_colors.push_back(IColor(6, 10, 8, a2));
+			quad_colors.push_back(IColor(6, 10, 8, a3));
 		}
 	}
 

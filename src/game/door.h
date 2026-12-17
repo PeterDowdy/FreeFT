@@ -33,6 +33,10 @@ class Door : public EntityImpl<Door, DoorProto, EntityId::door> {
 	Door(const DoorProto &proto);
 
 	FlagsType flags() const override {
+		if(isOpened())
+			return Flags::door | Flags::dynamic_entity;
+		if(isOpening())
+			return Flags::door | Flags::dynamic_entity | Flags::occluding;
 		return Flags::door | Flags::dynamic_entity | Flags::occluding | Flags::colliding;
 	}
 
@@ -41,6 +45,9 @@ class Door : public EntityImpl<Door, DoorProto, EntityId::door> {
 
 	bool isOpened() const {
 		return m_state == DoorState::opened_in || m_state == DoorState::opened_out;
+	}
+	bool isOpening() const {
+		return m_state == DoorState::opening_in || m_state == DoorState::opening_out;
 	}
 	DoorClassId classId() const { return m_proto.class_id; }
 	int hitPoints() const { return m_hit_points; }

@@ -25,6 +25,7 @@ class Hud : public HudWidget {
 	void setWorld(game::PWorld);
 	void setPCController(game::PPCController);
 	void setPreferBurst(bool prefer_burst);
+	bool preferBurst() const;
 	HudMainPanel *mainPanel() { return m_main_panel.get(); }
 
 	int exitRequested() const { return m_exit_value; }

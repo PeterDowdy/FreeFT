@@ -19,6 +19,7 @@ class HudWeapon : public HudButton {
 	void setAttackMode(AttackMode mode) { m_attack_mode = mode; }
 
 	void onDraw(Canvas2D &) const override;
+	bool onInput(const InputEvent &) override;
 
   private:
 	Weapon m_weapon;

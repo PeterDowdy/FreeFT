@@ -120,26 +120,39 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			const Actor *actor = m_pc_controller->actor();
 			if(!actor || actor->isDead())
 				return true;
-			if(m_world) {
-				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
-					if(sp->isEnemyTurn()) {
-						sp->pushToast("Enemy turn in progress!");
-						return true;
-					}
-					if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
-						sp->pushToast("Active soldier is unconscious!");
-						return true;
-					}
-					const auto &w = actor->inventory().weapon();
-					if(w.proto().max_ammo <= 0 ||
-					   actor->inventory().ammo().count >= w.proto().max_ammo)
-						return true;
-					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
-						sp->pushToast(sp->combatMode() == CombatMode::turn_based ?
-										  "Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
-										  "Not enough AP to reload (2 AP)");
-						return true;
-					}
+			const auto &w = actor->inventory().weapon();
+			auto *sp = m_world ? dynamic_cast<SinglePlayerMode *>(m_world->gameMode()) : nullptr;
+			bool full_or_no_ammo =
+				(w.proto().max_ammo <= 0 || actor->inventory().ammo().count >= w.proto().max_ammo);
+
+			// Right-click (event.value == 1) always cycles fire mode; left-click cycles fire mode
+			// when ammo is full (and reloads when ammo < max_ammo).
+			if(event.value == 1 || full_or_no_ammo) {
+				auto modes = w.attackModes();
+				if((modes & AttackMode::single) && (modes & AttackMode::burst)) {
+					m_prefer_burst = !m_prefer_burst;
+					if(sp)
+						sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
+				} else if(event.value == 1 && sp) {
+					sp->pushToast("No alternate fire mode for this weapon");
+				}
+				return true;
+			}
+
+			if(sp) {
+				if(sp->isEnemyTurn()) {
+					sp->pushToast("Enemy turn in progress!");
+					return true;
+				}
+				if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
+					sp->pushToast("Active soldier is unconscious!");
+					return true;
+				}
+				if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
+					sp->pushToast(sp->combatMode() == CombatMode::turn_based ?
+									  "Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
+									  "Not enough AP to reload (2 AP)");
+					return true;
 				}
 			}
 			m_pc_controller->reload();

@@ -42,7 +42,7 @@ void NaviHeightmap::update(const vector<IBox> &walkable, const vector<IBox> &blo
 
 				while(level < m_level_count) {
 					int value = m_data[index(px, pz, level)];
-					if(value == invalid_value || value >= min_y - 4)
+					if(value == invalid_value || value >= min_y - 3)
 						break;
 					level++;
 				}

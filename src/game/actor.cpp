@@ -5,6 +5,7 @@
 #include "game/all_orders.h"
 #include "game/crit_table.h"
 #include "game/death_match.h"
+#include "game/door.h"
 #include "game/single_player_mode.h"
 #include "game/game_mode.h"
 #include "game/projectile.h"
@@ -594,7 +595,22 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 
 		bbox.inset(0.05f);
 
-		if(findAny(bbox, {Flags::dynamic_entity | Flags::colliding, ref()})) {
+		vector<ObjectRef> dyn_hits;
+		world()->findAll(dyn_hits, bbox, {Flags::dynamic_entity | Flags::colliding, ref()});
+		bool blocked = false;
+		for(ObjectRef hit : dyn_hits) {
+			if(Door *door = refEntity<Door>(hit)) {
+				if(door->isOpened() || door->isOpening())
+					continue;
+				if(!door->isLocked()) {
+					door->interact(this);
+					continue;
+				}
+			}
+			blocked = true;
+			break;
+		}
+		if(blocked) {
 			fixPosition();
 			//TODO: response to collision
 			return FollowPathResult::collided;

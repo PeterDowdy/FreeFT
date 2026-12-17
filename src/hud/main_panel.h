@@ -15,6 +15,7 @@ class HudMainPanel : public HudLayer {
 	void setCurrentLayer(int layer_id);
 	void setCanShowLayer(int layer_id, bool can_show);
 	void setPreferBurst(bool prefer_burst) { m_prefer_burst = prefer_burst; }
+	bool preferBurst() const { return m_prefer_burst; }
 	const Actor *activeActor() const;
 
   private:
