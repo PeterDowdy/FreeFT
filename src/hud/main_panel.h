@@ -20,8 +20,10 @@ class HudMainPanel : public HudLayer {
   private:
 	bool onEvent(const HudEvent &) override;
 	void onUpdate(double time_diff) override;
+	void onDraw(Canvas2D &out) const override;
 
 	//TODO: change attack mode on right click
+	PVImageView m_bar_tex;
 	PHudWeapon m_hud_weapon;
 	PHudCharIcon m_hud_char_icon;
 	vector<PHudButton> m_hud_stances;

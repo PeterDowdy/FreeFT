@@ -13,10 +13,10 @@ namespace ui {
 	Color WindowStyle::gui_light (0x4c, 0x86, 0xfe);
 	Color WindowStyle::gui_popup (0x60, 0xa0, 0xff); */
 
-FColor WindowStyle::gui_dark(0.10f, 0.50f, 0.10f);
-FColor WindowStyle::gui_medium(0.15f, 0.60f, 0.15f);
-FColor WindowStyle::gui_light(0.20f, 0.70f, 0.20f);
-FColor WindowStyle::gui_popup(0.30f, 0.80f, 0.30f);
+FColor WindowStyle::gui_dark(0.06f, 0.11f, 0.07f, 0.96f);
+FColor WindowStyle::gui_medium(0.10f, 0.18f, 0.11f, 0.96f);
+FColor WindowStyle::gui_light(0.16f, 0.28f, 0.17f, 0.96f);
+FColor WindowStyle::gui_popup(0.20f, 0.35f, 0.21f, 0.98f);
 
 const char *WindowStyle::fonts[3] = {
 	"liberation_16",

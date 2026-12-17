@@ -38,7 +38,7 @@ GameLoop::GameLoop(GfxDevice *gfx_device, net::PServer &&server, bool from_main)
 
 	if(!m_server->config().m_console_mode && gfx_device && m_world) {
 		DASSERT(gfx_device);
-		m_controller.reset(new Controller(*gfx_device, m_world, m_config.profiler_on));
+		m_controller.reset(new Controller(*gfx_device, m_world));
 	}
 }
 
@@ -50,7 +50,7 @@ GameLoop::GameLoop(GfxDevice &gfx_device, net::PClient &&client, bool from_main)
 	m_world = m_client->world();
 
 	//TODO: wait until initial entity information is loaded?
-	m_controller.reset(new Controller(gfx_device, m_world, m_config.profiler_on));
+	m_controller.reset(new Controller(gfx_device, m_world));
 }
 
 GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main, bool loaded_from_save)
@@ -64,7 +64,7 @@ GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main, bo
 		cs.tough_guy = m_config.tough_guy;
 	}
 	m_world->assignGameMode<SinglePlayerMode>(Character("Player", "CORE_prefab2", "male"));
-	m_controller.reset(new Controller(gfx_device, m_world, m_config.profiler_on));
+	m_controller.reset(new Controller(gfx_device, m_world));
 }
 
 GameLoop::~GameLoop() {}
@@ -95,23 +95,22 @@ bool GameLoop::onTick(double time_diff) {
 				m_world.reset(new World(requested_map, World::Mode::single_player));
 				m_world->assignGameMode<SinglePlayerMode>(
 					Character("Player", "CORE_prefab2", "male"));
-				m_controller.reset(new Controller(*m_gfx_device, m_world, m_config.profiler_on));
+				m_controller.reset(new Controller(*m_gfx_device, m_world));
 				m_controller->update(0.0);
 			}
 		}
 	}
 
-	double multiplier = m_world && !m_world->isClient() && !m_world->isServer() && m_controller ?
-							m_controller->timeMultiplier() :
-							1.0;
+	bool paused = m_world && !m_world->isClient() && !m_world->isServer() && m_controller &&
+				  m_controller->isSimulationPaused();
 
 	if(m_server)
 		m_server->beginFrame();
 	if(m_client)
 		m_client->beginFrame();
 
-	if(m_world && time_diff * multiplier > 0.0)
-		m_world->simulate(time_diff * multiplier);
+	if(m_world && !paused && time_diff > 0.0)
+		m_world->simulate(time_diff);
 
 	if(m_server)
 		m_server->finishFrame();

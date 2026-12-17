@@ -27,6 +27,12 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		FRect uv_rect;
 		auto texture = m_weapon.guiImage(false, uv_rect);
 		float2 size(texture->size2D().x * uv_rect.width(), texture->size2D().y * uv_rect.height());
+		float max_w = max(16.0f, rect.width() - 8.0f);
+		float max_h = max(16.0f, rect.height() - 22.0f);
+		if(size.x > max_w || size.y > max_h) {
+			float scale = min(max_w / max(1.0f, size.x), max_h / max(1.0f, size.y));
+			size *= scale;
+		}
 
 		float2 pos = (float2)(int2)(rect.center() - size / 2);
 		out.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});

@@ -18,7 +18,7 @@ namespace hud {
 
 namespace {
 
-	const float2 s_hud_main_panel_size(365, 160);
+	const float2 s_hud_main_panel_size(1024, 128);
 	const float2 s_hud_inventory_size(365, 300);
 	const float2 s_hud_class_size(365, 300);
 	const float2 s_hud_character_size(365, 300);
@@ -31,21 +31,22 @@ Hud::Hud(PWorld world, const int2 &window_size)
 	: HudWidget({}), m_window_size(window_size), m_selected_layer(layer_none), m_exit_value(0) {
 	DASSERT(world);
 
+	float bar_x = floor((float(window_size.x) - s_hud_main_panel_size.x) * 0.5f);
 	FRect main_rect =
 		FRect(s_hud_main_panel_size) +
-		float2(layer_spacing, window_size.y - s_hud_main_panel_size.y - layer_spacing);
+		float2(bar_x, float(window_size.y) - s_hud_main_panel_size.y);
 	m_main_panel = make_shared<HudMainPanel>(main_rect);
 
-	FRect inv_rect = align(FRect(s_hud_inventory_size) + float2(layer_spacing, 0.0f), main_rect,
-						   align_top, layer_spacing);
-	FRect cls_rect = align(FRect(s_hud_class_size) + float2(layer_spacing, 0.0f), main_rect,
-						   align_top, layer_spacing);
-	FRect opt_rect = align(FRect(s_hud_options_size) + float2(layer_spacing, 0.0f), main_rect,
-						   align_top, layer_spacing);
-	FRect cha_rect = align(FRect(s_hud_character_size) + float2(layer_spacing, 0.0f), main_rect,
-						   align_top, layer_spacing);
-	FRect sta_rect = align(FRect(s_hud_stats_size) + float2(layer_spacing, 0.0f), main_rect,
-						   align_top, layer_spacing);
+	float popup_x = max(float(layer_spacing), bar_x + 381.0f);
+	auto makePopupRect = [&](const float2 &sz) {
+		float top = main_rect.y() - float(layer_spacing) - sz.y;
+		return FRect(float2(popup_x, top), float2(popup_x + sz.x, top + sz.y));
+	};
+	FRect inv_rect = makePopupRect(s_hud_inventory_size);
+	FRect cls_rect = makePopupRect(s_hud_class_size);
+	FRect opt_rect = makePopupRect(s_hud_options_size);
+	FRect cha_rect = makePopupRect(s_hud_character_size);
+	FRect sta_rect = makePopupRect(s_hud_stats_size);
 
 	m_layers[layer_inventory] = make_shared<HudInventory>(inv_rect);
 	m_layers[layer_class] = make_shared<HudClass>(cls_rect);
@@ -100,16 +101,17 @@ void Hud::onResize(const int2 &window_size) {
 		return;
 	m_window_size = window_size;
 	if(m_main_panel) {
-		float2 main_pos(layer_spacing,
-						float(window_size.y) - s_hud_main_panel_size.y - layer_spacing);
+		float bar_x = floor((float(window_size.x) - s_hud_main_panel_size.x) * 0.5f);
+		float2 main_pos(bar_x, float(window_size.y) - s_hud_main_panel_size.y);
 		m_main_panel->setPos(main_pos);
 		FRect main_rect = m_main_panel->targetRect();
+		float popup_x = max(float(layer_spacing), bar_x + 381.0f);
 		for(auto &layer : m_layers) {
 			if(!layer)
 				continue;
 			FRect layer_rect = layer->targetRect();
 			layer->setPos(
-				float2(layer_spacing, main_rect.y() - layer_rect.height() - layer_spacing));
+				float2(popup_x, main_rect.y() - layer_rect.height() - layer_spacing));
 		}
 		needsLayout();
 	}
@@ -120,7 +122,7 @@ void Hud::onLayout() {
 	float2 main_panel_pos = m_main_panel->targetRect().min();
 
 	for(auto &layer : m_layers) {
-		layer->fitRectToChildren(float2(s_hud_main_panel_size), true);
+		layer->fitRectToChildren(float2(365.0f, 160.0f), true);
 		FRect layer_rect = layer->targetRect();
 		layer->setPos(
 			float2(layer_rect.x(), main_panel_pos.y - layer_rect.height() - layer_spacing));

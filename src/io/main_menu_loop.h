@@ -33,19 +33,14 @@ class MainMenuLoop : public ui::Window, public Loop {
 	GfxDevice &m_gfx_device;
 	ui::PImageButton m_new_campaign;
 	ui::PImageButton m_load_campaign;
-	ui::PImageButton m_single_player;
 	ui::PImageButton m_multi_player;
-	ui::PImageButton m_create_server;
 	ui::PImageButton m_options;
 	ui::PImageButton m_credits;
 	ui::PImageButton m_exit;
 
-	ui::PFileDialog m_file_dialog;
 	ui::PMessageBox m_message_box;
 	ui::PWindow m_options_dialog;
 	ui::PWindow m_load_dialog;
-	ui::PWindow m_create_server_dialog;
-	net::ServerConfig m_pending_server_config;
 	vector<string> m_load_slots;
 
 	hud::PMultiPlayerMenu m_multi_menu;
@@ -58,9 +53,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 		mode_normal,
 		mode_transitioning,
 		mode_intro_video,
-		mode_starting_single,
 		mode_starting_multi,
-		mode_starting_server,
 		mode_loading,
 		mode_dialog,
 		mode_quitting,

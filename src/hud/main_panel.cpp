@@ -11,15 +11,20 @@
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
+#include "res_manager.h"
+
+#include <fwk/gfx/canvas_2d.h>
+#include <fwk/vulkan/vulkan_image.h>
 
 namespace hud {
 
 namespace {
 
-	const float2 s_hud_char_icon_size(75, 100);
-	const float2 s_hud_weapon_size(210, 100);
-	const float2 s_hud_button_size(56, 17);
-	const float2 s_hud_stance_size(23, 23);
+	// Exact riveted bay coordinates inside retail gui/back/game_bar_long.zar (1024x128)
+	const FRect s_portrait_bay(381, 44, 453, 122);
+	const FRect s_weapon1_bay(458, 44, 604, 122);
+	const float2 s_hud_button_size(56, 18);
+	const float2 s_hud_stance_size(25, 23);
 
 	struct Button {
 		int layer_id;
@@ -44,20 +49,13 @@ namespace {
 }
 
 HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
-	float2 bottom_left(spacing, rect.height() - spacing);
+	m_bar_tex = res::getGuiTexture("back/game_bar_long");
 
-	FRect char_rect(s_hud_char_icon_size);
-	char_rect += bottom_left - float2(0, char_rect.height());
-
-	FRect weapon_rect(s_hud_weapon_size);
-	weapon_rect += float2(char_rect.ex() + spacing, bottom_left.y - weapon_rect.height());
-
-	m_hud_char_icon = make_shared<HudCharIcon>(char_rect);
-	m_hud_weapon = make_shared<HudWeapon>(weapon_rect);
+	m_hud_char_icon = make_shared<HudCharIcon>(s_portrait_bay);
+	m_hud_weapon = make_shared<HudWeapon>(s_weapon1_bay);
 
 	{
-		FRect stance_rect(s_hud_stance_size);
-		stance_rect += float2(weapon_rect.ex() + spacing, bottom_left.y - s_hud_stance_size.y);
+		FRect stance_rect(float2(767.0f, 97.0f), float2(767.0f, 97.0f) + s_hud_stance_size);
 
 		for(int n = 0; n < arraySize(s_stance_buttons); n++) {
 			PHudButton stance(
@@ -65,19 +63,18 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 			stance->setIcon(s_stance_buttons[n].icon_id);
 			m_hud_stances.push_back(std::move(stance));
 
-			stance_rect += float2(0.0f, -s_hud_stance_size.y - spacing);
+			stance_rect += float2(0.0f, -(s_hud_stance_size.y + 3.0f));
 		}
 	}
 
 	{
-		FRect button_rect = align(FRect(s_hud_button_size), char_rect, align_top, spacing);
-		button_rect += float2(char_rect.x() - button_rect.x(), 0.0f);
+		FRect button_rect(float2(381.0f, 6.0f), float2(381.0f, 6.0f) + s_hud_button_size);
 
 		for(int n = 0; n < arraySize(s_buttons); n++) {
 			PHudButton button(new HudToggleButton(button_rect, s_buttons[n].layer_id));
 			button->setLabel(s_buttons[n].name);
 			m_hud_buttons.emplace_back(std::move(button));
-			button_rect += float2(button_rect.width() + spacing, 0.0f);
+			button_rect += float2(button_rect.width() + 6.0f, 0.0f);
 		}
 	}
 
@@ -169,8 +166,30 @@ const Actor *HudMainPanel::activeActor() const {
 	return m_pc_controller ? m_pc_controller->actor() : nullptr;
 }
 
+void HudMainPanel::onDraw(Canvas2D &out) const {
+	FRect r = this->rect();
+	if(m_bar_tex) {
+		out.setMaterial({m_bar_tex, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(r);
+	} else {
+		HudLayer::onDraw(out);
+	}
+}
+
 void HudMainPanel::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
+
+	bool is_sp = m_world && m_world->mode() == World::Mode::single_player;
+	float bx = 381.0f;
+	float by = 6.0f;
+	for(auto &button : m_hud_buttons) {
+		bool visible = !(is_sp && (button->id() == layer_class || button->id() == layer_stats));
+		button->setVisible(visible, false);
+		if(visible) {
+			button->setPos(float2(bx, by));
+			bx += s_hud_button_size.x + 6.0f;
+		}
+	}
 
 	const Character *character = m_pc_controller ? &m_pc_controller->pc().character() : nullptr;
 	const Actor *actor = m_pc_controller ? m_pc_controller->actor() : nullptr;

@@ -23,7 +23,6 @@ class SinglePlayerMode;
 
 namespace hud {
 class Hud;
-class HudConsole;
 class HudTargetInfo;
 }
 
@@ -34,7 +33,7 @@ bool mapFileExists(const string &map_name);
 
 class Controller {
   public:
-	Controller(GfxDevice &, game::PWorld world, bool debug_info);
+	Controller(GfxDevice &, game::PWorld world);
 	~Controller();
 
 	void updateView(double time_diff);
@@ -45,10 +44,8 @@ class Controller {
 	string consumeRequestedMap();
 	bool consumeSkipSyncOnMapSwitch();
 
-	double timeMultiplier() const;
-	void setTimeMultiplier(double mul) { m_time_multiplier = mul; }
+	bool isSimulationPaused() const;
 	void centerCameraOnPC();
-	static void setProfilerStats(string);
 
   protected:
 	enum class HubModal {
@@ -68,7 +65,6 @@ class Controller {
 
 	void updatePC();
 	void onInput(const InputEvent &);
-	void drawDebugInfo(Canvas2D &) const;
 	void drawCursorIndicator(Canvas2D &) const;
 	void drawSquadBar(Canvas2D &) const;
 	void drawTacticalStatusStrip(Canvas2D &) const;
@@ -106,10 +102,7 @@ class Controller {
 	game::SinglePlayerMode *singlePlayerMode() const;
 	bool isBunkerMap() const;
 	game::Actor *getActor();
-	void healActor(game::Actor *);
 	void trySwapActiveWeapon(game::Actor *);
-	void cycleMap(int delta);
-	void cycleHudLayer();
 	void loadLocaleStrings();
 	string lookupLocale(const string &key, const string &fallback) const;
 	string lookupLocaleContaining(const string &needle, const string &fallback) const;
@@ -137,7 +130,6 @@ class Controller {
 	bool handleSquadBarClick(float2 pos);
 	bool handleMinimapClick(float2 pos);
 	bool handleTacticalToolbarClick(float2 pos);
-	void applyRoofSlice();
 	void handleHubModalInput(const InputEvent &);
 	int2 mouseToWorldScreen(int2 mouse_pos) const;
 	float2 worldToViewport(const float3 &world_pos) const;
@@ -163,7 +155,6 @@ class Controller {
 	game::EntityRef m_actor_ref;
 	shared_ptr<game::PCController> m_pc_controller;
 
-	shared_ptr<hud::HudConsole> m_console;
 	shared_ptr<hud::Hud> m_hud;
 	shared_ptr<hud::HudTargetInfo> m_target_info;
 
@@ -178,11 +169,6 @@ class Controller {
 		interact,
 	};
 
-	double m_time_multiplier;
-	bool m_debug_ai, m_debug_navi;
-	bool m_show_debug_info;
-	bool m_peek_occluders;
-
 	CursorMode m_cursor_mode;
 	bool m_show_cursor_hit_chance;
 	float m_cursor_hit_chance;
@@ -190,13 +176,10 @@ class Controller {
 	Ray3F m_screen_ray;
 	game::Intersection m_isect, m_full_isect;
 	float3 m_target_pos, m_last_look_at;
-	game::Path m_last_path;
 
 	ShownMessage m_main_message;
 
 	int m_is_exiting;
-	bool m_god_mode;
-	int m_hud_cycle_step;
 	string m_requested_map;
 	bool m_skip_sync_on_map_switch = false;
 
@@ -237,7 +220,6 @@ class Controller {
 	// Fog of War coarse grid (0 = unexplored, 1 = explored, 2 = visible)
 	static constexpr float s_fow_cell_size = 3.0f;
 	bool m_fow_enabled = false;
-	bool m_show_minimap = true;
 	int m_fow_w = 0;
 	int m_fow_h = 0;
 	float m_fow_ground_y = 0.0f;
@@ -246,7 +228,7 @@ class Controller {
 	PVImageView m_world_map_tex;
 	PVImageView m_world_terrain_tex;
 
-	// Character creation modal state (F4)
+	// Character creation modal state
 	string m_cc_name = "Rex";
 	bool m_cc_editing_name = false;
 	int m_cc_special[7] = {6, 6, 6, 5, 6, 6, 5};
@@ -282,8 +264,7 @@ class Controller {
 	int m_free_roam_near_node = -1;
 	bool m_world_fog_revealed[3][10][6] = {};
 
-	// Roof slicing, camera zoom & combat tracer VFX
-	float m_roof_slice_offset = 0.0f;
+	// Camera zoom & combat tracer VFX
 	float m_camera_zoom = 1.0f;
 	struct VisualTracer {
 		float3 from, to;

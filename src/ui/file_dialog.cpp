@@ -4,6 +4,7 @@
 #include "ui/file_dialog.h"
 #include "ui/text_box.h"
 #include <algorithm>
+#include <filesystem>
 
 namespace ui {
 
@@ -36,7 +37,8 @@ FileDialog::FileDialog(const IRect &rect, const char *title, Mode mode)
 }
 
 void FileDialog::setPath(const FilePath &path) {
-	if(path.isDirectory()) {
+	std::error_code ec;
+	if(std::filesystem::is_directory(std::filesystem::path(path.c_str()), ec)) {
 		m_dir_path = path;
 		m_edit_box->setText({});
 	} else {
@@ -63,10 +65,12 @@ bool FileDialog::onEvent(const Event &event) {
 			FilePath file_path = m_dir_path / FilePath((*m_list_box)[event.value].text.c_str());
 			file_path = file_path.absolute().get(); // TODO
 
-			if(file_path.isDirectory()) {
+			std::error_code ec;
+			std::filesystem::path fsp(file_path.c_str());
+			if(std::filesystem::is_directory(fsp, ec)) {
 				m_dir_path = file_path;
 				updateList();
-			} else if(file_path.isRegularFile()) {
+			} else if(std::filesystem::is_regular_file(fsp, ec)) {
 				m_edit_box->setText(toUTF32Checked(file_path.fileName()));
 			}
 		}
@@ -84,22 +88,50 @@ bool FileDialog::onEvent(const Event &event) {
 void FileDialog::updateList() {
 	m_list_box->clear();
 
-	auto files = findFiles(m_dir_path, FindFileOpt::directory | FindFileOpt::regular_file |
-										   FindFileOpt::relative | FindFileOpt::include_parent);
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	struct Entry {
+		string name;
+		bool is_dir;
+	};
+	vector<Entry> entries;
+	entries.push_back({"..", true});
 
-	std::sort(files.begin(), files.end());
-	for(int n = 0; n < (int)files.size(); n++)
-		m_list_box->addEntry(files[n].path.c_str(),
-							 files[n].is_dir ? ColorId::yellow : ColorId::white);
+	fs::path dir(m_dir_path.c_str());
+	if(fs::is_directory(dir, ec)) {
+		for(const auto &it : fs::directory_iterator(dir, ec)) {
+			if(ec)
+				break;
+			std::error_code item_ec;
+			bool is_dir = fs::is_directory(it.path(), item_ec);
+			bool is_reg = !is_dir && fs::is_regular_file(it.path(), item_ec);
+			if(!is_dir && !is_reg)
+				continue;
+			string name = it.path().filename().string();
+			if(name.empty() || name[0] == '.')
+				continue;
+			entries.push_back({std::move(name), is_dir});
+		}
+	}
+
+	std::sort(entries.begin() + 1, entries.end(), [](const Entry &a, const Entry &b) {
+		if(a.is_dir != b.is_dir)
+			return a.is_dir > b.is_dir;
+		return a.name < b.name;
+	});
+	for(const auto &e : entries)
+		m_list_box->addEntry(e.name.c_str(), e.is_dir ? ColorId::yellow : ColorId::white);
 }
 
 void FileDialog::updateButtons() {
 	FilePath file_path = m_dir_path / FilePath(toUTF8Checked(m_edit_box->text()));
+	std::error_code ec;
+	std::filesystem::path fsp(file_path.c_str());
 
 	if(m_mode == FileDialogMode::opening_file)
-		m_ok_button->enable(file_path.isRegularFile());
+		m_ok_button->enable(std::filesystem::is_regular_file(fsp, ec));
 	else if(m_mode == FileDialogMode::saving_file)
-		m_ok_button->enable(!file_path.isDirectory());
+		m_ok_button->enable(!std::filesystem::is_directory(fsp, ec));
 }
 
 }

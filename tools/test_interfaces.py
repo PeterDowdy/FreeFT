@@ -250,11 +250,13 @@ def run_phase1_main_menu(
 	results: List[CheckResult] = []
 	origin_x, origin_y = detect_menu_origin(freeft_path)
 
-	# MainMenuLoop button offsets relative to m_back_rect.min() (+110, +18 to hit center).
-	btn_single = (origin_x + 610, origin_y + 88)
-	btn_multi = (origin_x + 610, origin_y + 133)
-	btn_options = (origin_x + 610, origin_y + 223)
-	btn_credits = (origin_x + 610, origin_y + 268)
+	# MainMenuLoop 6-button retail offsets relative to m_back_rect.min() (+110, +18 to hit center).
+	# 45 + idx * 50 + 18: START CAMPAIGN (+63), LOAD CAMPAIGN (+113), MULTIPLAYER (+163),
+	# OPTIONS (+213), CREDITS (+263), EXIT (+313).
+	btn_load_campaign = (origin_x + 610, origin_y + 113)
+	btn_multi = (origin_x + 610, origin_y + 163)
+	btn_options = (origin_x + 610, origin_y + 213)
+	btn_credits = (origin_x + 610, origin_y + 263)
 
 	cmd = [str(freeft_path), "-nosound", "-res", str(WINDOW_W), str(WINDOW_H)]
 	session = GamescopeSession(cmd, freeft_path.parent, runtime_dir)
@@ -300,10 +302,10 @@ def run_phase1_main_menu(
 		capture_step("Phase 1: 04_multiplayer.png", "04_multiplayer.png")
 		session.key("Escape", settle=0.9)
 
-		# 05: Single Player file dialog
-		session.click(*btn_single, settle=0.6)
-		capture_step("Phase 1: 05_singleplayer_dialog.png", "05_singleplayer_dialog.png")
-		session.key("Escape", settle=0.4)
+		# 05: Load Campaign dialog -> dismiss
+		session.click(*btn_load_campaign, settle=0.6)
+		capture_step("Phase 1: 05_load_campaign.png", "05_load_campaign.png")
+		session.key("Escape", settle=0.5)
 
 		alive_end = session.is_alive()
 		results.append(
@@ -370,17 +372,9 @@ def run_phase2_ingame(
 		session.key("c", settle=0.7)
 		capture_step("Phase 2: 08_hud_character.png", "08_hud_character.png")
 
-		# 09: Class HUD layer ('v')
-		session.key("v", settle=0.7)
-		capture_step("Phase 2: 09_hud_class.png", "09_hud_class.png")
-
 		# 10: Options HUD layer ('o')
 		session.key("o", settle=0.7)
 		capture_step("Phase 2: 10_hud_options.png", "10_hud_options.png")
-
-		# 11: Console ('`' -> grave)
-		session.key("grave", settle=0.7)
-		capture_step("Phase 2: 11_console.png", "11_console.png")
 
 		alive_end = session.is_alive()
 		results.append(

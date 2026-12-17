@@ -15,7 +15,6 @@
 #include "sys/gfx_device.h"
 #include "sys/locale.h"
 #include "ui/button.h"
-#include "ui/file_dialog.h"
 #include "ui/image_button.h"
 #include "ui/message_box.h"
 #include "ui/text_box.h"
@@ -44,7 +43,7 @@ static PImageButton makeButton(const int2 &pos, const char *title) {
 	snprintf(back_name, sizeof(back_name), "btn/big/%d", rand() % 10 + 1);
 
 	ImageButtonProto proto(back_name, "btn/big/Up", "btn/big/Dn", "transformers_30",
-						   FRect(0.25f, 0.05f, 0.95f, 0.95f));
+						   FRect(0.20f, 0.05f, 0.98f, 0.95f));
 	proto.sound_name = "butn_bigred";
 	return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal);
 }
@@ -134,8 +133,8 @@ class OptionsDialog : public ui::Window {
 		attach(m_fullscreen_btn);
 
 		const char *controls =
-			"Controls: LMB Move/Interact | RMB Attack | MMB/Ctrl+LMB Pan\n"
-			"F5 Swap | F9/F10 Save/Load | F11 Slots | H Form | T Squad Stance | Q/A/Z Posture";
+			"LMB: Move/Use | RMB: Attack | MMB/Ctrl+LMB: Pan\n"
+			"F5: Swap | F9/F10: Save/Load | H: Form | Q/A/Z: Stance";
 		PTextBox ctrl_box = make_shared<TextBox>(IRect(12, y, w - 12, h - 38), controls);
 		ctrl_box->setFont(WindowStyle::fonts[0]);
 		attach(ctrl_box);
@@ -228,7 +227,16 @@ class OptionsDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		FRect r(float2(0, 0), float2(rect().size()));
+		if(auto back = res::getGuiTexture("back/options_game")) {
+			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r);
+			out.setMaterial({});
+			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.42f));
+			out.addRect(r, FColor(0.38f, 0.34f, 0.24f, 0.90f));
+		} else {
+			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		}
 	}
 
   private:
@@ -343,7 +351,16 @@ class LoadSaveDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		FRect r(float2(0, 0), float2(rect().size()));
+		if(auto back = res::getGuiTexture("back/Menu")) {
+			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r);
+			out.setMaterial({});
+			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.38f));
+			out.addRect(r, FColor(0.38f, 0.34f, 0.24f, 0.90f));
+		} else {
+			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		}
 	}
 
   private:
@@ -378,268 +395,6 @@ class LoadSaveDialog : public ui::Window {
 	int m_page = 0;
 };
 
-vector<string> discoverMpMaps() {
-	namespace fs = std::filesystem;
-	vector<string> maps;
-	std::error_code ec;
-
-	const char *mp_subdirs[] = {"Assault", "CTF", "Scavenger", "Skirmish"};
-	fs::path base_dirs[] = {fs::path("data/maps"),
-							fs::path(ResManager::instance().dataPath()) / "maps"};
-
-	for(const fs::path &base : base_dirs) {
-		if(!fs::exists(base, ec) || !fs::is_directory(base, ec))
-			continue;
-		for(const char *sub : mp_subdirs) {
-			fs::path dir = base / sub;
-			if(!fs::exists(dir, ec) || !fs::is_directory(dir, ec))
-				continue;
-			for(const auto &entry : fs::directory_iterator(dir, ec)) {
-				if(ec || !entry.is_regular_file(ec))
-					continue;
-				string fname = entry.path().filename().generic_string();
-				if(fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".xml") == 0 &&
-				   !(fname.size() > 7 && fname.compare(fname.size() - 7, 7, ".sp.xml") == 0)) {
-					string rel = string(sub) + "/" + fname;
-					if(std::find(maps.begin(), maps.end(), rel) == maps.end())
-						maps.push_back(std::move(rel));
-				}
-			}
-		}
-		if(!maps.empty())
-			break;
-	}
-
-	if(maps.empty()) {
-		for(const fs::path &base : base_dirs) {
-			if(!fs::exists(base, ec) || !fs::is_directory(base, ec))
-				continue;
-			for(const auto &entry : fs::directory_iterator(base, ec)) {
-				if(ec || !entry.is_regular_file(ec))
-					continue;
-				string fname = entry.path().filename().generic_string();
-				if(fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".xml") == 0 &&
-				   !(fname.size() > 7 && fname.compare(fname.size() - 7, 7, ".sp.xml") == 0)) {
-					if(std::find(maps.begin(), maps.end(), fname) == maps.end())
-						maps.push_back(std::move(fname));
-				}
-			}
-			if(!maps.empty())
-				break;
-		}
-	}
-
-	std::sort(maps.begin(), maps.end());
-	return maps;
-}
-
-class CreateServerDialog : public ui::Window {
-  public:
-	static constexpr const char *s_modes[] = {"deathmatch", "team_deathmatch", "ctf",
-											  "assault",	"scavenger",	   "skirmish"};
-	static constexpr const char *s_mode_labels[] = {
-		"Deathmatch", "Team Deathmatch", "Capture the Flag", "Assault", "Scavenger", "Skirmish"};
-	static constexpr int s_ports[] = {27150, 27152, 27153, 27155, 0};
-	static constexpr int s_max_players[] = {4, 8, 12, 16};
-	static constexpr int s_squad_sizes[] = {1, 2, 3, 4, 5, 6};
-	static constexpr int s_time_limits_min[] = {5, 10, 15, 20};
-	static constexpr int s_dm_scores[] = {10, 25, 50};
-	static constexpr int s_ctf_scores[] = {3, 5};
-	static constexpr int s_point_budgets[] = {2500, 5000, 10000};
-
-	CreateServerDialog(const IRect &rect, vector<string> maps, net::ServerConfig &out_config)
-		: Window(rect), m_maps(std::move(maps)), m_out_config(out_config) {
-		int w = width(), h = height();
-
-		string dialog_title = format("% (% / %)", locale::get("multiplayerTitle", "Multiplayer"),
-									 locale::get("multiplayerHost", "Host"),
-									 locale::get("multiplayerJoin", "Join"));
-		PTextBox title_box =
-			make_shared<TextBox>(IRect(12, 10, w - 12, 36), dialog_title.c_str());
-		title_box->setFont(WindowStyle::fonts[1]);
-		attach(title_box);
-
-		int bx0 = 32, bx1 = w - 32;
-		int y = 44;
-		int bh = 28;
-		int step = 34;
-
-		m_map_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 1);
-		y += step;
-		m_mode_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 2);
-		y += step;
-		m_port_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 3);
-		y += step;
-		m_players_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 4);
-		y += step;
-		m_squad_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 10);
-		y += step;
-		m_time_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 5);
-		y += step;
-		m_score_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 6);
-		y += step;
-		m_ff_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 7);
-		y += step;
-		m_turn_based_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 8);
-		y += step;
-		m_budget_btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "", 9);
-
-		attach(m_map_btn);
-		attach(m_mode_btn);
-		attach(m_port_btn);
-		attach(m_players_btn);
-		attach(m_squad_btn);
-		attach(m_time_btn);
-		attach(m_score_btn);
-		attach(m_ff_btn);
-		attach(m_turn_based_btn);
-		attach(m_budget_btn);
-
-		m_start_btn = make_shared<Button>(IRect(w / 2 - 145, h - 38, w / 2 - 10, h - 12),
-										  locale::get("multiplayerHost", "Start Server"), 100);
-		PButton cancel_btn =
-			make_shared<Button>(IRect(w / 2 + 10, h - 38, w / 2 + 145, h - 12), "Cancel", 0);
-		attach(m_start_btn);
-		attach(cancel_btn);
-
-		refreshLabels();
-	}
-
-	const char *typeName() const override { return "CreateServerDialog"; }
-
-	bool onEvent(const Event &event) override {
-		if(event.type == Event::button_clicked) {
-			if(event.value == 1) {
-				if(!m_maps.empty())
-					m_map_idx = (m_map_idx + 1) % (int)m_maps.size();
-				refreshLabels();
-				return true;
-			} else if(event.value == 2) {
-				bool was_ctf = isCtfMode();
-				m_mode_idx = (m_mode_idx + 1) % arraySize(s_modes);
-				if(was_ctf != isCtfMode())
-					m_score_idx = isCtfMode() ? 0 : 1;
-				refreshLabels();
-				return true;
-			} else if(event.value == 3) {
-				m_port_idx = (m_port_idx + 1) % arraySize(s_ports);
-				refreshLabels();
-				return true;
-			} else if(event.value == 4) {
-				m_players_idx = (m_players_idx + 1) % arraySize(s_max_players);
-				refreshLabels();
-				return true;
-			} else if(event.value == 5) {
-				m_time_idx = (m_time_idx + 1) % arraySize(s_time_limits_min);
-				refreshLabels();
-				return true;
-			} else if(event.value == 6) {
-				int count = isCtfMode() ? arraySize(s_ctf_scores) : arraySize(s_dm_scores);
-				m_score_idx = (m_score_idx + 1) % count;
-				refreshLabels();
-				return true;
-			} else if(event.value == 7) {
-				m_friendly_fire = !m_friendly_fire;
-				refreshLabels();
-				return true;
-			} else if(event.value == 8) {
-				m_turn_based = !m_turn_based;
-				refreshLabels();
-				return true;
-			} else if(event.value == 9) {
-				m_budget_idx = (m_budget_idx + 1) % arraySize(s_point_budgets);
-				refreshLabels();
-				return true;
-			} else if(event.value == 10) {
-				m_squad_idx = (m_squad_idx + 1) % arraySize(s_squad_sizes);
-				refreshLabels();
-				return true;
-			} else if(event.value == 100) {
-				if(m_maps.empty())
-					return true;
-				m_out_config = net::ServerConfig();
-				m_out_config.m_map_name = m_maps[m_map_idx];
-				m_out_config.m_server_name = format("FreeFT Server #%", rand() % 256);
-				m_out_config.m_game_mode_name = s_modes[m_mode_idx];
-				m_out_config.m_port = s_ports[m_port_idx];
-				m_out_config.m_max_players = s_max_players[m_players_idx];
-				m_out_config.m_squad_size = s_squad_sizes[m_squad_idx];
-				m_out_config.m_time_limit = float(s_time_limits_min[m_time_idx] * 60);
-				m_out_config.m_score_limit =
-					isCtfMode() ? s_ctf_scores[m_score_idx] : s_dm_scores[m_score_idx];
-				m_out_config.m_friendly_fire = m_friendly_fire;
-				m_out_config.m_turn_based = m_turn_based;
-				m_out_config.m_point_budget = s_point_budgets[m_budget_idx];
-				close(1);
-				return true;
-			} else {
-				close(0);
-				return true;
-			}
-		} else if(event.type == Event::escape) {
-			close(0);
-			return true;
-		}
-		return false;
-	}
-
-	void drawContents(Canvas2D &out) const override {
-		drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
-	}
-
-  private:
-	bool isCtfMode() const { return string(s_modes[m_mode_idx]) == "ctf"; }
-
-	void refreshLabels() {
-		string map_label = m_maps.empty() ? string("(No MP maps found)") : m_maps[m_map_idx];
-		m_map_btn->setText(format("Map: %", map_label).c_str());
-		m_mode_btn->setText(format("Game Mode: %", s_mode_labels[m_mode_idx]).c_str());
-		int port = s_ports[m_port_idx];
-		m_port_btn->setText(
-			(port == 0 ? string("Port: Auto") : format("Port: %", port)).c_str());
-		m_players_btn->setText(format("Max Players: %", s_max_players[m_players_idx]).c_str());
-		m_squad_btn->setText(format("Squad Size: %", s_squad_sizes[m_squad_idx]).c_str());
-		m_time_btn->setText(format("Time Limit: %m", s_time_limits_min[m_time_idx]).c_str());
-		if(isCtfMode()) {
-			m_score_idx = clamp(m_score_idx, 0, arraySize(s_ctf_scores) - 1);
-			m_score_btn->setText(
-				format("Score Limit: % Captures", s_ctf_scores[m_score_idx]).c_str());
-		} else {
-			m_score_idx = clamp(m_score_idx, 0, arraySize(s_dm_scores) - 1);
-			m_score_btn->setText(format("Score Limit: %", s_dm_scores[m_score_idx]).c_str());
-		}
-		m_ff_btn->setText(format("Friendly Fire: %", m_friendly_fire ? "On" : "Off").c_str());
-		m_turn_based_btn->setText(format("Turn-Based: %", m_turn_based ? "On" : "Off").c_str());
-		m_budget_btn->setText(format("Point Budget: %", s_point_budgets[m_budget_idx]).c_str());
-		m_start_btn->enable(!m_maps.empty());
-	}
-
-	vector<string> m_maps;
-	net::ServerConfig &m_out_config;
-	PButton m_map_btn;
-	PButton m_mode_btn;
-	PButton m_port_btn;
-	PButton m_players_btn;
-	PButton m_squad_btn;
-	PButton m_time_btn;
-	PButton m_score_btn;
-	PButton m_ff_btn;
-	PButton m_turn_based_btn;
-	PButton m_budget_btn;
-	PButton m_start_btn;
-
-	int m_map_idx = 0;
-	int m_mode_idx = 0;
-	int m_port_idx = 0;
-	int m_players_idx = 1; // 8 players default
-	int m_squad_idx = 0;   // 1 unit default
-	int m_time_idx = 1;	   // 10m default
-	int m_score_idx = 1;   // 25 default (0 = 3 for CTF)
-	bool m_friendly_fire = false;
-	bool m_turn_based = false;
-	int m_budget_idx = 1; // 5000 default
-};
-
 }
 
 MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
@@ -653,28 +408,22 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	m_back_rect = (IRect)FRect(float2(rect.center()) - float2(m_back->size2D()) * 0.5f,
 							   float2(rect.center()) + float2(m_back->size2D()) * 0.5f);
 
-	m_new_campaign = makeButton(m_back_rect.min() + int2(500, 25),
-								locale::get("singleMenu_newCampaign", "New campaign"));
-	m_load_campaign = makeButton(m_back_rect.min() + int2(500, 70),
-								 locale::get("singleMenu_loadCampaign", "Load campaign"));
-	m_single_player = makeButton(m_back_rect.min() + int2(500, 115),
-								 locale::get("mainMenu_singlePlayer", "Single player"));
-	m_multi_player = makeButton(m_back_rect.min() + int2(500, 160),
-								locale::get("mainMenu_multiplayer", "Multi player"));
-	m_create_server = makeButton(m_back_rect.min() + int2(500, 205),
-								 locale::get("multiplayerHost", "Create server"));
-	m_options = makeButton(m_back_rect.min() + int2(500, 250),
-						   locale::get("mainMenu_options", "Options"));
-	m_credits = makeButton(m_back_rect.min() + int2(500, 295),
-						   locale::get("mainMenu_credits", "Credits"));
-	m_exit = makeButton(m_back_rect.min() + int2(500, 340),
-						locale::get("mainMenu_exit", "Exit"));
+	m_new_campaign = makeButton(m_back_rect.min() + int2(500, 45),
+								locale::get("singleMenu_newCampaign", "START CAMPAIGN"));
+	m_load_campaign = makeButton(m_back_rect.min() + int2(500, 95),
+								 locale::get("singleMenu_loadCampaign", "LOAD CAMPAIGN"));
+	m_multi_player = makeButton(m_back_rect.min() + int2(500, 145),
+								locale::get("mainMenu_multiplayer", "MULTIPLAYER"));
+	m_options = makeButton(m_back_rect.min() + int2(500, 195),
+						   locale::get("mainMenu_options", "OPTIONS"));
+	m_credits = makeButton(m_back_rect.min() + int2(500, 245),
+						   locale::get("mainMenu_credits", "CREDITS"));
+	m_exit = makeButton(m_back_rect.min() + int2(500, 295),
+						locale::get("mainMenu_exit", "EXIT"));
 
 	attach(m_new_campaign);
 	attach(m_load_campaign);
-	attach(m_single_player);
 	attach(m_multi_player);
-	attach(m_create_server);
 	attach(m_options);
 	attach(m_credits);
 	attach(m_exit);
@@ -823,22 +572,6 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 				attach(m_load_dialog, true);
 				m_mode = mode_dialog;
 			}
-		} else if(ev.source == m_single_player.get()) {
-			m_mode = mode_starting_single;
-			IRect dialog_rect = IRect(-200, -150, 200, 150) + center();
-			m_file_dialog =
-				make_shared<FileDialog>(dialog_rect, "Select map", FileDialogMode::opening_file);
-			m_file_dialog->setPath("data/maps/");
-			attach(m_file_dialog, true);
-		} else if(ev.source == m_create_server.get()) {
-			vector<string> maps = discoverMpMaps();
-			int2 box_size(min(rect().width() - 40, 480), min(rect().height() - 40, 438));
-			int2 pos = center();
-			m_create_server_dialog = make_shared<CreateServerDialog>(
-				IRect(pos - box_size / 2, pos + box_size / 2), std::move(maps),
-				m_pending_server_config);
-			attach(m_create_server_dialog, true);
-			m_mode = mode_starting_server;
 		} else if(ev.source == m_multi_player.get()) {
 			FRect rect = FRect(float2(790, 550));
 			auto window_size = m_gfx_device.window_ref->size();
@@ -879,47 +612,6 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			startTransition(Color(255, 255, 255, 0), Color(255, 255, 255, 255), trans_normal, 1.0f);
 		}
 
-		return true;
-	} else if(ev.type == Event::window_closed && m_file_dialog.get() == ev.source) {
-		string path = m_file_dialog->path();
-		auto current = FilePath::current().get(); // TODO
-		auto abs_path = FilePath(path).absolute(current);
-		string map_name = abs_path.relative(FilePath("data/maps/").absolute(current));
-
-		if(m_mode == mode_starting_single && ev.value) {
-			m_loaded_from_save = false;
-			m_future_world = std::async(std::launch::async, [map_name]() {
-				return PWorld(new World(map_name, World::Mode::single_player));
-			});
-		} else if(m_mode == mode_starting_server && ev.value) {
-			net::ServerConfig config;
-			config.m_map_name = map_name;
-			config.m_server_name = format("Test server #%", rand() % 256);
-			m_server.reset(new net::Server(config));
-
-			m_future_world = std::async(std::launch::async, [map_name]() {
-				return PWorld(new World(map_name, World::Mode::server));
-			});
-		}
-
-		m_mode = ev.value ? mode_loading : mode_normal;
-	} else if(ev.type == Event::window_closed && m_create_server_dialog.get() == ev.source) {
-		m_create_server_dialog.reset();
-		if(ev.value == 1 && !m_pending_server_config.m_map_name.empty()) {
-			const string map_name = m_pending_server_config.m_map_name;
-			m_mp_lobby_state.setMapName(map_name);
-			m_mp_lobby_state.setGameMode(m_pending_server_config.m_game_mode_name);
-			m_mp_lobby_state.setMaxSquadSize(m_pending_server_config.m_squad_size);
-			m_mp_lobby_state.setPointBudget(m_pending_server_config.m_point_budget);
-			m_mp_lobby_state.setTurnBased(m_pending_server_config.m_turn_based);
-			m_server.reset(new net::Server(m_pending_server_config));
-			m_future_world = std::async(std::launch::async, [map_name]() {
-				return PWorld(new World(map_name, World::Mode::server));
-			});
-			m_mode = mode_loading;
-		} else {
-			m_mode = mode_normal;
-		}
 		return true;
 	} else if(ev.type == Event::window_closed && m_message_box.get() == ev.source) {
 		m_message_box.reset();
@@ -1037,7 +729,27 @@ bool MainMenuLoop::onTick(double time_diff) {
 			startMusic();
 	}
 
-	if(m_mode != mode_quitting && m_mode != mode_transitioning && !m_sub_menu)
+	bool closed_dialog_with_esc = false;
+	if(m_mode == mode_dialog && m_gfx_device.window_ref->inputState().isKeyDown(InputKey::esc)) {
+		if(m_message_box) {
+			detach(m_message_box);
+			m_message_box.reset();
+		}
+		if(m_options_dialog) {
+			detach(m_options_dialog);
+			m_options_dialog.reset();
+		}
+		if(m_load_dialog) {
+			detach(m_load_dialog);
+			m_load_dialog.reset();
+			m_load_slots.clear();
+		}
+		m_mode = mode_normal;
+		closed_dialog_with_esc = true;
+	}
+
+	if(!closed_dialog_with_esc && m_mode != mode_quitting && m_mode != mode_transitioning &&
+	   !m_sub_menu)
 		process(m_gfx_device.window_ref->inputState());
 	if(m_sub_menu) {
 		if(m_mode != mode_transitioning) {

@@ -105,8 +105,8 @@ void playSound(HudSound id) {
 
 HudStyle getStyle(HudStyleId style_id) {
 	if(style_id == HudStyleId::green_white)
-		return HudStyle{Color(150, 200, 150), Color(30, 255, 60), Color(30, 255, 60),
-						ColorId::white,		  "transformers_20",  "transformers_30"};
+		return HudStyle{Color(24, 38, 26), Color(56, 155, 68), Color(72, 215, 92),
+						Color(215, 240, 215), "transformers_20", "transformers_30"};
 	else if(style_id == HudStyleId::red_green)
 		return HudStyle{ColorId::green, Color(255, 60, 30), Color(255, 60, 30),
 						ColorId::white, "transformers_20",	"transformers_30"};

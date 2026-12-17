@@ -6,7 +6,6 @@
 #include "audio/device.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
-#include "game/brain.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
 #include "game/death_match.h"
@@ -24,7 +23,6 @@
 #include "game/visibility.h"
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
-#include "hud/console.h"
 #include "hud/hud.h"
 #include "hud/options.h"
 #include "hud/target_info.h"
@@ -53,7 +51,6 @@ namespace io {
 static const float s_exit_anim_length = 0.7f;
 static const float2 target_info_size(200.0f, 80.0f);
 
-static string s_profiler_stats;
 static int s_loot_left_scroll = 0;
 static int s_loot_right_scroll = 0;
 
@@ -125,40 +122,6 @@ static vector<string> splitWhitespace(const string &str) {
 		out.push_back(str.substr(start, i - start));
 	}
 	return out;
-}
-
-static bool parseInt(const string &s, int &out) {
-	if(s.empty())
-		return false;
-	char *end = nullptr;
-	long val = std::strtol(s.c_str(), &end, 10);
-	if(!end || *end != '\0')
-		return false;
-	out = (int)val;
-	return true;
-}
-
-static bool parseFloat(const string &s, float &out) {
-	if(s.empty())
-		return false;
-	char *end = nullptr;
-	float val = std::strtof(s.c_str(), &end);
-	if(!end || *end != '\0')
-		return false;
-	out = val;
-	return true;
-}
-
-static bool parseBool(const string &s, bool &out) {
-	if(s == "1" || s == "true" || s == "on") {
-		out = true;
-		return true;
-	}
-	if(s == "0" || s == "false" || s == "off") {
-		out = false;
-		return true;
-	}
-	return false;
 }
 
 static vector<string> localeFilesForMap(Str map_name) {
@@ -893,12 +856,6 @@ static void trySetSpectators(Viewer &viewer, const vector<EntityRef> &refs) {
 		viewer.setSpectators(refs);
 }
 
-template <class Viewer>
-static void trySetRoofSliceOffset(Viewer &viewer, float offset) {
-	if constexpr(requires { viewer.setRoofSliceOffset(offset); })
-		viewer.setRoofSliceOffset(offset);
-}
-
 template <class SP> static int tryCampaignDay(const SP *sp) {
 	if(!sp)
 		return 1;
@@ -1536,15 +1493,11 @@ static vector<TopBarItem> layoutBunkerTopBar(float2 vp_size, const Font &font, i
 	return out;
 }
 
-void Controller::setProfilerStats(string stats) { s_profiler_stats = std::move(stats); }
-
-Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
+Controller::Controller(GfxDevice &gfx_device, PWorld world)
 	: m_gfx_device(gfx_device), m_world(world), m_viewer(world), m_view_pos(0, 0),
-	  m_last_mouse_pos(-1, -1), m_time_multiplier(1.0), m_debug_ai(false), m_debug_navi(false),
-	  m_show_debug_info(debug_info), m_peek_occluders(false), m_cursor_mode(CursorMode::none),
+	  m_last_mouse_pos(-1, -1), m_cursor_mode(CursorMode::none),
 	  m_show_cursor_hit_chance(false), m_cursor_hit_chance(0.0f),
-	  m_screen_ray(float3(), float3(0, 0, 1)), m_is_exiting(0), m_god_mode(false),
-	  m_hud_cycle_step(0), m_config("game") {
+	  m_screen_ray(float3(), float3(0, 0, 1)), m_is_exiting(0), m_config("game") {
 	DASSERT(world);
 	m_game_mode = m_world->gameMode();
 	ASSERT(m_game_mode);
@@ -1571,7 +1524,6 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world, bool debug_info)
 	}
 	int2 resolution = m_gfx_device.window_ref->size();
 	m_last_viewport_size = resolution;
-	m_console = std::make_shared<hud::HudConsole>(resolution);
 	m_hud = std::make_shared<hud::Hud>(world, resolution);
 	m_target_info = make_shared<hud::HudTargetInfo>(FRect(target_info_size));
 	m_target_info->setVisible(false, false);
@@ -1663,13 +1615,11 @@ Controller::~Controller() {
 	stopBackgroundMusic(0.4f);
 }
 
-double Controller::timeMultiplier() const {
+bool Controller::isSimulationPaused() const {
 	const auto *sp = singlePlayerMode();
-	if(m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none ||
-	   m_video_player.isPlaying() || (sp && (sp->isDebriefPending() || sp->isMissionFailed())) ||
-	   (m_hud && m_hud->selectedLayer() == hud::layer_options))
-		return 0.0;
-	return m_time_multiplier;
+	return m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none ||
+		   m_video_player.isPlaying() || (sp && (sp->isDebriefPending() || sp->isMissionFailed())) ||
+		   (m_hud && m_hud->selectedLayer() == hud::layer_options);
 }
 
 string Controller::consumeRequestedMap() {
@@ -1682,21 +1632,6 @@ bool Controller::consumeSkipSyncOnMapSwitch() {
 	bool out = m_skip_sync_on_map_switch;
 	m_skip_sync_on_map_switch = false;
 	return out;
-}
-
-void Controller::healActor(Actor *actor) {
-	if(!actor || actor->isDead())
-		return;
-	int max_hp = int(actor->proto().actor->hit_points);
-	int missing = max_hp - actor->hitPoints();
-	if(missing > 0) {
-		float damage_res =
-			clamp(1.0f - actor->inventory().armour().proto().damage_resistance, 0.01f, 1.0f);
-		float heal_damage = -(float(missing) + 0.5f) / damage_res;
-		actor->onImpact(DamageType::laser, heal_damage, float3(0, 0, 0), actor->ref());
-		if(actor->currentOrder() == OrderTypeId::get_hit)
-			actor->setOrder(POrder(new IdleOrder()), true);
-	}
 }
 
 void Controller::trySwapActiveWeapon(Actor *actor) {
@@ -1734,39 +1669,6 @@ void Controller::trySwapActiveWeapon(Actor *actor) {
 	} else {
 		showHudNotification("No secondary weapon available in inventory");
 	}
-}
-
-void Controller::cycleMap(int delta) {
-	if(m_world->mode() != World::Mode::single_player) {
-		printf("Map switching is only available in single player mode\n");
-		return;
-	}
-	auto maps = discoverMaps();
-	if(maps.empty()) {
-		printf("No maps found under data/maps/\n");
-		return;
-	}
-	string current = m_world->mapName();
-	int cur_idx = -1;
-	for(int i = 0; i < (int)maps.size(); i++) {
-		if(maps[i] == current) {
-			cur_idx = i;
-			break;
-		}
-	}
-	int next_idx = cur_idx >= 0 ? (cur_idx + delta + (int)maps.size()) % (int)maps.size() :
-								  (delta >= 0 ? 0 : (int)maps.size() - 1);
-	m_requested_map = maps[next_idx];
-	printf("Switching to map [%d/%d]: %s\n", next_idx, (int)maps.size(), m_requested_map.c_str());
-}
-
-void Controller::cycleHudLayer() {
-	static const int s_cycle_layers[] = {hud::layer_inventory, hud::layer_character,
-										 hud::layer_class, hud::layer_options, hud::layer_none};
-	static const int s_cycle_count = (int)(sizeof(s_cycle_layers) / sizeof(s_cycle_layers[0]));
-	int layer = s_cycle_layers[m_hud_cycle_step % s_cycle_count];
-	m_hud_cycle_step = (m_hud_cycle_step + 1) % s_cycle_count;
-	m_hud->showLayer(layer);
 }
 
 void Controller::centerCameraOnPC() {
@@ -1964,10 +1866,6 @@ bool Controller::handleBunkerTopBarClick(float2 pos) {
 }
 
 void Controller::handleHubModalInput(const InputEvent &event) {
-	if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
-		m_console->setVisible(m_console->isVisible() ^ 1);
-		return;
-	}
 	if(event.keyDown(InputKey::esc)) {
 		if(m_hub_modal == HubModal::char_create && m_cc_editing_name) {
 			m_cc_editing_name = false;
@@ -2833,10 +2731,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 	} else if(m_hub_modal == HubModal::char_create) {
-		if(event.keyDown(InputKey::f4)) {
-			closeHubModal();
-			return;
-		}
 		auto remainingPool = [&]() {
 			int sum = 0;
 			for(int v : m_cc_special)
@@ -4228,9 +4122,6 @@ void Controller::onInput(const InputEvent &event) {
 			m_mouse_seen_inside = true;
 	}
 
-	if(m_console->handleInput(event))
-		return;
-
 	if(m_video_player.isPlaying()) {
 		if(event.keyDown(InputKey::esc) || event.keyDown(InputKey::space) ||
 		   event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
@@ -4258,9 +4149,7 @@ void Controller::onInput(const InputEvent &event) {
 			sp->dismissMissionFail();
 			m_is_exiting = 1;
 		};
-		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
-			m_console->setVisible(m_console->isVisible() ^ 1);
-		} else if(tough_guy) {
+		if(tough_guy) {
 			if(event.keyDown(InputKey::esc)) {
 				exitToMainMenuToughGuy();
 			} else if(event.mouseButtonDown(InputButton::left)) {
@@ -4294,21 +4183,17 @@ void Controller::onInput(const InputEvent &event) {
 	}
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isDebriefPending()) {
-		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
-			m_console->setVisible(m_console->isVisible() ^ 1);
-		} else if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
-				  event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) ||
-				  event.mouseButtonDown(InputButton::left)) {
+		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+		   event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) ||
+		   event.mouseButtonDown(InputButton::left)) {
 			sp->dismissDebrief();
 		}
 		return;
 	}
 
 	if(m_dialogue_open) {
-		if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1)) {
-			m_console->setVisible(m_console->isVisible() ^ 1);
-		} else if(!m_dialogue_launch_map.empty() &&
-				  (event.keyDown('l') || event.keyDown('L'))) {
+		if(!m_dialogue_launch_map.empty() &&
+		   (event.keyDown('l') || event.keyDown('L'))) {
 			m_requested_map = m_dialogue_launch_map;
 			m_dialogue_launch_map.clear();
 			m_hub_modal = HubModal::none;
@@ -4383,8 +4268,7 @@ void Controller::onInput(const InputEvent &event) {
 
 	if(event.mouseButtonDown(InputButton::left) &&
 	   (handleSquadBarClick(float2(event.mousePos())) ||
-		handleMinimapClick(float2(event.mousePos())) ||
-		handleTacticalToolbarClick(float2(event.mousePos()))))
+		handleMinimapClick(float2(event.mousePos()))))
 		return;
 
 	if(m_hud->handleInput(event))
@@ -4396,7 +4280,7 @@ void Controller::onInput(const InputEvent &event) {
 		m_view_pos -= int2((int)std::lround(pan_delta.x), (int)std::lround(pan_delta.y));
 	}
 
-	bool mouse_over_hud = m_console->isMouseOver(event) || m_hud->isMouseOver(event);
+	bool mouse_over_hud = m_hud->isMouseOver(event);
 
 	Actor *actor = getActor();
 	if(actor && actor->isDead())
@@ -4410,12 +4294,7 @@ void Controller::onInput(const InputEvent &event) {
 		enemy_turn = sp->isEnemyTurn();
 	}
 
-	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
-		healActor(actor);
-
-	if(event.keyDown('`') || event.keyDown('~') || event.keyDown(InputKey::f1))
-		m_console->setVisible(m_console->isVisible() ^ 1);
-	else if(event.keyDown(InputKey::esc)) {
+	if(event.keyDown(InputKey::esc)) {
 		if(m_hud->selectedLayer() != hud::layer_none && m_hud->selectedLayer() != hud::layer_options)
 			m_hud->showLayer(m_hud->selectedLayer());
 		else
@@ -4727,8 +4606,6 @@ void Controller::onInput(const InputEvent &event) {
 			showHudNotification("Active soldier is unconscious!");
 		else if(auto *sp = singlePlayerMode())
 			sp->useRadAway(actor);
-	} else if(event.keyDown(InputKey::f4) && singlePlayerMode()) {
-		openHubModal(HubModal::char_create);
 	} else if((event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) &&
 			  singlePlayerMode()) {
 		if(enemy_turn) {
@@ -4748,24 +4625,6 @@ void Controller::onInput(const InputEvent &event) {
 		}
 	} else if(event.keyDown(InputKey::space) || event.keyDown(InputKey::home)) {
 		centerCameraOnPC();
-	} else if(event.keyDown(InputKey::tab)) {
-		m_peek_occluders = !m_peek_occluders;
-		m_viewer.setHideOccluders(m_peek_occluders);
-	} else if(event.keyDown(InputKey::lalt)) {
-		m_viewer.setHideOccluders(true);
-	} else if(event.keyUp(InputKey::lalt)) {
-		m_viewer.setHideOccluders(m_peek_occluders);
-	} else if(event.keyDown(InputKey::f6) && m_world->mode() == World::Mode::single_player) {
-		m_show_minimap = !m_show_minimap;
-		showHudNotification(m_show_minimap ? "Tactical Radar: ON" : "Tactical Radar: OFF");
-	} else if(event.keyDown(InputKey::f7)) {
-		m_fow_enabled = !m_fow_enabled;
-		if(m_fow_enabled) {
-			if(m_fow_grid.empty())
-				initFogOfWar();
-			updateFogOfWar();
-		}
-		showHudNotification(m_fow_enabled ? "Fog of War: ON" : "Fog of War: OFF");
 	} else if(event.keyDown('e') && !singlePlayerMode()) {
 		if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
 			int local_client_id = -1;
@@ -4824,15 +4683,6 @@ void Controller::onInput(const InputEvent &event) {
 		quickLoadCampaign();
 	} else if(event.keyDown(InputKey::f11) && singlePlayerMode()) {
 		openHubModal(HubModal::save_slots);
-	} else if(event.keyDown('[')) {
-		m_roof_slice_offset = clamp(m_roof_slice_offset - 10.0f, -40.0f, 40.0f);
-		applyRoofSlice();
-	} else if(event.keyDown(']')) {
-		m_roof_slice_offset = clamp(m_roof_slice_offset + 10.0f, -40.0f, 40.0f);
-		applyRoofSlice();
-	} else if(event.keyDown('\\')) {
-		m_roof_slice_offset = 0.0f;
-		applyRoofSlice();
 	} else if(event.keyDown('=') || event.keyDown('+')) {
 		m_camera_zoom = clamp(m_camera_zoom + 0.125f, 0.5f, 2.0f);
 		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f));
@@ -5282,9 +5132,6 @@ void Controller::update(double time_diff) {
 	if(m_hud)
 		m_hud->setPreferBurst(m_prefer_burst);
 
-	if(m_god_mode && m_world->mode() == World::Mode::single_player && actor)
-		healActor(actor);
-
 	if(!m_is_exiting) {
 		for(auto event : m_gfx_device.window_ref->inputEvents())
 			onInput(event);
@@ -5297,10 +5144,10 @@ void Controller::update(double time_diff) {
 		m_view_pos = int2(worldToScreen(cam_target)) - resolution / 2;
 	}
 
-	// Smooth camera panning with Arrow keys or screen-edge cursor when no modal/dialogue/console is active
+	// Smooth camera panning with Arrow keys or screen-edge cursor when no modal/dialogue is active
 	{
-		bool can_pan = !m_console->isVisible() && !m_video_player.isPlaying() &&
-					   m_hub_modal == HubModal::none && !m_dialogue_open && !m_mp_chat_open;
+		bool can_pan = !m_video_player.isPlaying() && m_hub_modal == HubModal::none &&
+					   !m_dialogue_open && !m_mp_chat_open;
 		if(const auto *sp = singlePlayerMode();
 		   sp && (sp->isDebriefPending() || sp->isMissionFailed()))
 			can_pan = false;
@@ -5659,7 +5506,6 @@ void Controller::update(double time_diff) {
 			m_hud_toast.clear();
 	}
 
-	m_console->update(time_diff);
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
 		centerCameraOnPC();
@@ -5857,398 +5703,6 @@ void Controller::update(double time_diff) {
 		m_show_cursor_hit_chance = has_ranged_weapon && (is_attackable || is_destructible);
 		m_cursor_hit_chance = m_show_cursor_hit_chance ? hit_chance : 0.0f;
 	}
-
-	while(true) {
-		string command = m_console->getCommand();
-		if(command.empty())
-			break;
-
-		auto strings = splitWhitespace(command);
-		if(strings.empty())
-			continue;
-
-		const string &cmd = strings[0];
-		bool is_sp = m_world->mode() == World::Mode::single_player;
-
-		if(cmd == "help") {
-			printf("Available commands:\n"
-				   "  help                      - show this help\n"
-				   "  maps                      - list discovered maps with 0-based index\n"
-				   "  map <name_or_index>       - switch to map by name or index (SP)\n"
-				   "  mission <N>               - switch to missionNN.mod or missionNN.xml (SP)\n"
-				   "  bunker <N>                - switch to bunkerNN.xml (SP)\n"
-				   "  tut <id>                  - switch to tut<id>.xml (SP)\n"
-				   "  next_map / prev_map       - cycle to next/previous map (SP, F5/F6)\n"
-				   "  ui <target>               - inv|char|class|stats|options|none|hud_on|hud_off|menu\n"
-				   "  spawn <proto_id> [count]  - spawn 1..10 enemy actors near cursor/player (SP)\n"
-				   "  tp <x> <y> <z>            - teleport player to coordinates (SP)\n"
-				   "  kill_all                  - kill all non-player living actors (SP)\n"
-				   "  god [0|1]                 - toggle invulnerability (SP)\n"
-				   "  heal                      - restore player HP to max (SP)\n"
-				   "  use_item                  - use utility item (book/mine/chem/stealth boy) (F8, SP)\n"
-				   "  save / load               - save or load campaign (F9/F10, SP)\n"
-				   "  saves                     - open Save/Load Slots modal (F11, SP)\n"
-				   "  log [0|1]                 - toggle combat/event log ticker (SP)\n"
-				   "  unlock_all                - unlock all 22 missions, 5 bunkers & vehicles (SP)\n"
-				   "  play_movie <name>         - play Bink .bik cutscene from data/movies/\n"
-				   "  center                    - center camera on player\n"
-				   "  debug <0|1>               - toggle debug overlay\n"
-				   "  navi_debug <0|1>          - toggle navigation debug\n"
-				   "  ai_debug <0|1>            - toggle AI debug\n"
-				   "  time_mul <float>          - set simulation time multiplier (0..10)\n"
-				   "  see_all <0|1>             - toggle visibility fog-of-war\n"
-				   "  fow [0|1]                 - toggle Fog of War shroud overlay (F7)\n"
-				   "  minimap [0|1]             - toggle tactical radar minimap (F6, SP)\n"
-				   "  say <msg>                 - send multiplayer chat message (MP)\n"
-				   "SP hotkeys: F2=combat mode, ENTER=end turn, Y=aim zone, X=sneak, W=overwatch,\n"
-				   "  H=formation, T=stance, G=grenade, E=trap/switch/vehicle, F3=RadAway, F4=char create,\n"
-				   "  U=stimpak, L=char sheet, M=world map, F5=swap weapon, F6=minimap, F7=FoW, F8=use item,\n"
-				   "  F9/F10=quicksave/load, F11=save slots, Arrows=pan camera\n");
-		} else if(cmd == "maps") {
-			auto maps = discoverMaps();
-			if(maps.empty()) {
-				printf("No maps found under data/maps/\n");
-			} else {
-				for(int i = 0; i < (int)maps.size(); i++)
-					printf("[%d] %s\n", i, maps[i].c_str());
-			}
-		} else if(cmd == "map") {
-			if(!is_sp) {
-				printf("map is only available in single player mode\n");
-			} else if(strings.size() != 2) {
-				printf("Usage: map <name_or_index>\n");
-			} else {
-				int idx = -1;
-				if(parseInt(strings[1], idx)) {
-					auto maps = discoverMaps();
-					if(idx >= 0 && idx < (int)maps.size()) {
-						m_requested_map = maps[idx];
-						printf("Switching to map [%d]: %s\n", idx, m_requested_map.c_str());
-					} else {
-						printf("Error: map index %d out of range (0..%d)\n", idx,
-							   (int)maps.size() - 1);
-					}
-				} else if(mapFileExists(strings[1])) {
-					m_requested_map = strings[1];
-				} else if(mapFileExists(strings[1] + ".mod")) {
-					m_requested_map = strings[1] + ".mod";
-				} else if(mapFileExists(strings[1] + ".xml")) {
-					m_requested_map = strings[1] + ".xml";
-				} else {
-					printf("Error: map '%s' not found under data/maps/\n", strings[1].c_str());
-				}
-			}
-		} else if(cmd == "mission") {
-			int num = -1;
-			if(!is_sp) {
-				printf("mission is only available in single player mode\n");
-			} else if(strings.size() != 2 || !parseInt(strings[1], num) || num < 0) {
-				printf("Usage: mission <N>\n");
-			} else {
-				string mod_name = stdFormat("mission%02d.mod", num);
-				string xml_name = stdFormat("mission%02d.xml", num);
-				if(mapFileExists(mod_name))
-					m_requested_map = mod_name;
-				else if(mapFileExists(xml_name))
-					m_requested_map = xml_name;
-				else
-					printf("Error: neither '%s' nor '%s' found under data/maps/\n",
-						   mod_name.c_str(), xml_name.c_str());
-			}
-		} else if(cmd == "bunker") {
-			int num = -1;
-			if(!is_sp) {
-				printf("bunker is only available in single player mode\n");
-			} else if(strings.size() != 2 || !parseInt(strings[1], num) || num < 0) {
-				printf("Usage: bunker <N>\n");
-			} else {
-				string xml_name = stdFormat("bunker%02d.xml", num);
-				if(mapFileExists(xml_name))
-					m_requested_map = xml_name;
-				else
-					printf("Error: '%s' not found under data/maps/\n", xml_name.c_str());
-			}
-		} else if(cmd == "tut") {
-			if(!is_sp) {
-				printf("tut is only available in single player mode\n");
-			} else if(strings.size() != 2) {
-				printf("Usage: tut <id>\n");
-			} else {
-				string xml_name = "tut" + strings[1] + ".xml";
-				if(mapFileExists(xml_name))
-					m_requested_map = xml_name;
-				else
-					printf("Error: '%s' not found under data/maps/\n", xml_name.c_str());
-			}
-		} else if(cmd == "next_map") {
-			cycleMap(1);
-		} else if(cmd == "prev_map") {
-			cycleMap(-1);
-		} else if(cmd == "ui") {
-			if(strings.size() != 2) {
-				printf("Usage: ui <inv|char|class|stats|options|none|hud_on|hud_off|menu>\n");
-			} else {
-				const string &target = strings[1];
-				if(target == "inv")
-					m_hud->showLayer(hud::layer_inventory);
-				else if(target == "char")
-					m_hud->showLayer(hud::layer_character);
-				else if(target == "class")
-					m_hud->showLayer(hud::layer_class);
-				else if(target == "stats")
-					m_hud->showLayer(hud::layer_stats);
-				else if(target == "options")
-					m_hud->showLayer(hud::layer_options);
-				else if(target == "none") {
-					m_hud_cycle_step = 0;
-					m_hud->showLayer(hud::layer_none);
-				} else if(target == "hud_on")
-					m_hud->setVisible(true);
-				else if(target == "hud_off")
-					m_hud->setVisible(false);
-				else if(target == "menu")
-					m_is_exiting = 1;
-				else
-					printf("Invalid ui target: %s\n", target.c_str());
-			}
-		} else if(cmd == "spawn") {
-			if(!is_sp) {
-				printf("spawn is only available in single player mode\n");
-			} else if(strings.size() < 2 || strings.size() > 3) {
-				printf("Usage: spawn <proto_id> [count]\n");
-			} else {
-				int count = 1;
-				if(strings.size() == 3) {
-					if(!parseInt(strings[2], count)) {
-						printf("Invalid spawn count: %s\n", strings[2].c_str());
-						continue;
-					}
-					count = clamp(count, 1, 10);
-				}
-				ProtoIndex proto_idx = findProto(strings[1], ProtoId::actor);
-				if(!proto_idx.isValid()) {
-					printf("Error: unknown actor proto '%s'\n", strings[1].c_str());
-					continue;
-				}
-				const Proto &proto = getProto(proto_idx);
-
-				float3 base_pos(0.0f, 0.0f, 0.0f);
-				bool have_pos = false;
-				if(!m_isect.empty() && m_isect.distance() < (float)inf &&
-				   m_isect.distance() > (float)-inf) {
-					base_pos = m_screen_ray.at(m_isect.distance());
-					have_pos = true;
-				} else if(actor) {
-					base_pos = actor->pos() + float3(6.0f, 0.0f, 6.0f);
-					have_pos = true;
-				}
-				if(!have_pos) {
-					printf("Error: no valid cursor or player position to spawn at\n");
-					continue;
-				}
-
-				int spawned_count = 0;
-				for(int i = 0; i < count; i++) {
-					float3 offset(float(i % 3) * 4.0f, 0.0f, float(i / 3) * 4.0f);
-					float3 spawn_pos = base_pos + offset;
-					EntityRef ref = m_world->addNewEntity<Actor>(spawn_pos, proto);
-					if(Actor *spawned = m_world->refEntity<Actor>(ref)) {
-						spawned->setFactionId(1);
-						spawned->fixPosition();
-						spawned->attachAI<ActorBrain>(m_world.get());
-						spawned_count++;
-					}
-				}
-				printf("Spawned %d '%s' actor(s) near (%.1f, %.1f, %.1f)\n", spawned_count,
-					   strings[1].c_str(), base_pos.x, base_pos.y, base_pos.z);
-			}
-		} else if(cmd == "tp") {
-			float x = 0.0f, y = 0.0f, z = 0.0f;
-			if(!is_sp || !actor) {
-				printf("tp is only available for a living player in single player mode\n");
-			} else if(strings.size() != 4 || !parseFloat(strings[1], x) ||
-					  !parseFloat(strings[2], y) || !parseFloat(strings[3], z)) {
-				printf("Usage: tp <x> <y> <z>\n");
-			} else {
-				actor->setPos(float3(x, y, z));
-				actor->fixPosition();
-				centerCameraOnPC();
-				printf("Teleported player to (%.1f, %.1f, %.1f)\n", actor->pos().x, actor->pos().y,
-					   actor->pos().z);
-			}
-		} else if(cmd == "kill_all" || cmd == "killall") {
-			if(!is_sp) {
-				printf("kill_all is only available in single player mode\n");
-			} else {
-				int killed = 0;
-				for(int n = 0; n < m_world->entityCount(); n++) {
-					Actor *other = m_world->refEntity<Actor>(n);
-					if(!other || other->ref() == m_actor_ref ||
-					   m_game_mode->isValidIndex(m_game_mode->findPC(other->ref())) ||
-					   other->isDead() || other->isDying())
-						continue;
-					other->onImpact(DamageType::laser, 1e6f, float3(0, 0, 0), m_actor_ref);
-					if(!other->isDead() && !other->isDying())
-						m_world->removeEntity(other->ref());
-					killed++;
-				}
-				printf("Killed %d non-player actor(s)\n", killed);
-			}
-		} else if(cmd == "god") {
-			if(!is_sp) {
-				printf("god is only available in single player mode\n");
-			} else if(strings.size() == 1) {
-				m_god_mode = !m_god_mode;
-				printf("God mode: %s\n", m_god_mode ? "ON" : "OFF");
-			} else if(strings.size() == 2) {
-				bool enabled = false;
-				if(!parseBool(strings[1], enabled)) {
-					printf("Usage: god [0|1]\n");
-				} else {
-					m_god_mode = enabled;
-					printf("God mode: %s\n", m_god_mode ? "ON" : "OFF");
-				}
-			} else {
-				printf("Usage: god [0|1]\n");
-			}
-		} else if(cmd == "heal") {
-			if(is_sp && actor) {
-				int max_hp = int(actor->proto().actor->hit_points);
-				healActor(actor);
-				printf("Player healed to %d/%d HP\n", actor->hitPoints(), max_hp);
-			} else {
-				printf("heal is only available for a living player in single player mode\n");
-			}
-		} else if(cmd == "use_item") {
-			if(auto *sp = singlePlayerMode(); is_sp && sp) {
-				if(!sp->useUtilityItem(getActor())) {
-					printf("No utility item (book/mine/chem/stealth boy) in inventory\n");
-					showHudNotification("No utility item (book/mine/chem/stealth boy) in inventory");
-				}
-			} else {
-				printf("use_item is only available in single player mode\n");
-			}
-		} else if(cmd == "save") {
-			if(is_sp && singlePlayerMode())
-				quickSaveCampaign();
-			else
-				printf("save is only available in single player mode\n");
-		} else if(cmd == "load") {
-			if(is_sp && singlePlayerMode())
-				quickLoadCampaign();
-			else
-				printf("load is only available in single player mode\n");
-		} else if(cmd == "saves") {
-			if(is_sp && singlePlayerMode()) {
-				m_console->setVisible(false);
-				openHubModal(HubModal::save_slots);
-			} else {
-				printf("saves is only available in single player mode\n");
-			}
-		} else if(cmd == "log") {
-			if(strings.size() == 1) {
-				m_show_combat_log = !m_show_combat_log;
-			} else if(strings.size() == 2) {
-				bool enabled = false;
-				if(!parseBool(strings[1], enabled)) {
-					printf("Usage: log [0|1]\n");
-					continue;
-				}
-				m_show_combat_log = enabled;
-			} else {
-				printf("Usage: log [0|1]\n");
-				continue;
-			}
-			printf("Combat Log: %s\n", m_show_combat_log ? "ON" : "OFF");
-		} else if(cmd == "unlock_all") {
-			SinglePlayerMode::campaignState().unlock_all_missions = true;
-			printf("Unlocked all 22 missions, 5 bunkers, and all vehicles!\n");
-			showHudNotification("All 22 missions, 5 bunkers & vehicles unlocked!");
-		} else if(cmd == "play_movie" || cmd == "movie") {
-			if(strings.size() != 2) {
-				printf("Usage: play_movie <name>\n");
-			} else if(playMovie(strings[1])) {
-				printf("Playing movie: %s\n", strings[1].c_str());
-			} else {
-				printf("Error: movie '%s' not found under data/movies/ or failed to open\n",
-					   strings[1].c_str());
-			}
-		} else if(cmd == "center") {
-			centerCameraOnPC();
-		} else if(cmd == "say") {
-			if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode); dm && !is_sp) {
-				size_t pos = command.find("say");
-				string msg;
-				if(pos != string::npos) {
-					pos += 3;
-					while(pos < command.size() && std::isspace((unsigned char)command[pos]))
-						pos++;
-					msg = command.substr(pos);
-				}
-				while(!msg.empty() && std::isspace((unsigned char)msg.back()))
-					msg.pop_back();
-				if(msg.empty())
-					printf("Usage: say <message>\n");
-				else
-					dm->sendChatMessage(msg);
-			} else {
-				printf("say is only available in multiplayer mode\n");
-			}
-		} else if(cmd == "fow") {
-			if(strings.size() == 1) {
-				m_fow_enabled = !m_fow_enabled;
-			} else if(strings.size() == 2) {
-				bool enabled = false;
-				if(!parseBool(strings[1], enabled)) {
-					printf("Usage: fow [0|1]\n");
-					continue;
-				}
-				m_fow_enabled = enabled;
-			} else {
-				printf("Usage: fow [0|1]\n");
-				continue;
-			}
-			if(m_fow_enabled) {
-				if(m_fow_grid.empty())
-					initFogOfWar();
-				updateFogOfWar();
-			}
-			printf("Fog of War: %s\n", m_fow_enabled ? "ON" : "OFF");
-			showHudNotification(m_fow_enabled ? "Fog of War: ON" : "Fog of War: OFF");
-		} else if(cmd == "minimap") {
-			if(strings.size() == 1) {
-				m_show_minimap = !m_show_minimap;
-			} else if(strings.size() == 2) {
-				bool enabled = false;
-				if(!parseBool(strings[1], enabled)) {
-					printf("Usage: minimap [0|1]\n");
-					continue;
-				}
-				m_show_minimap = enabled;
-			} else {
-				printf("Usage: minimap [0|1]\n");
-				continue;
-			}
-			printf("Tactical Radar: %s\n", m_show_minimap ? "ON" : "OFF");
-			showHudNotification(m_show_minimap ? "Tactical Radar: ON" : "Tactical Radar: OFF");
-		} else if(strings.size() == 2) {
-			const char *param = strings[1].c_str();
-			if(cmd == "debug")
-				m_show_debug_info = fromString<bool>(param);
-			else if(cmd == "navi_debug")
-				m_debug_navi = fromString<bool>(param);
-			else if(cmd == "ai_debug")
-				m_debug_ai = fromString<bool>(param);
-			else if(cmd == "time_mul")
-				m_time_multiplier = clamp(fromString<float>(param), 0.0f, 10.0f);
-			else if(cmd == "see_all")
-				m_viewer.setSeeAll(fromString<bool>(param));
-			else
-				printf("Invalid command: %s\n", cmd.c_str());
-		} else {
-			printf("Invalid command: %s\n", command.c_str());
-		}
-	}
 }
 
 void Controller::updateView(double time_diff) { m_viewer.update(time_diff); }
@@ -6362,30 +5816,15 @@ void Controller::draw(Canvas2D &canvas) const {
 			tryAddVehicleSpriteToScene(scene_renderer, rv.type, rv.pos, rv.dir_angle);
 	}
 
-	if(!m_isect.empty())
-		scene_renderer.addBox(m_world->refBBox(m_isect), ColorId::yellow);
-
-	if(m_debug_navi) {
-		const NaviMap *navi_map = m_world->naviMap(m_actor_ref);
-		if(navi_map)
-			navi_map->visualize(scene_renderer, false);
-	}
-	m_last_path.visualize(3, scene_renderer);
 	scene_renderer.render(canvas);
 	drawLightingOverlay(canvas);
 	drawFogOfWar(canvas);
 	drawWorldOverlays(canvas);
 	drawDragSelectionBox(canvas);
 
-	if(m_show_debug_info)
-		drawDebugInfo(canvas);
-
 	m_hud->draw(canvas);
 	m_target_info->draw(canvas);
 	drawSquadBar(canvas);
-	drawTacticalStatusStrip(canvas);
-	drawTacticalToolbar(canvas);
-	drawObjectiveHud(canvas);
 	drawMinimap(canvas);
 	drawCombatLog(canvas);
 	drawMpChatBar(canvas);
@@ -6419,12 +5858,9 @@ void Controller::draw(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 	}
 
-	m_console->draw(canvas);
-
 	if(!m_main_message.empty()) {
 		auto &font = res::getFont("transformers_48");
 		FRect rect(float2(viewport.width(), 30.0f));
-		rect += float2(0.0f, m_console->rect().height());
 		auto text_color = (IColor)mulAlpha(ColorId::white, m_main_message.anim_time);
 		auto shadow_color = (IColor)mulAlpha(ColorId::black, m_main_message.anim_time);
 		font.draw(canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
@@ -6709,68 +6145,6 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	}
 }
 
-void Controller::drawDebugInfo(Canvas2D &out) const {
-	auto &font = res::getFont("liberation_16");
-
-	if(m_debug_ai) {
-		for(int n = 0; n < m_world->entityCount(); n++) {
-			const ThinkingEntity *entity = m_world->refEntity<ThinkingEntity>(n);
-			const Brain *ai = entity ? entity->AI() : nullptr;
-			if(ai) {
-				string status = ai->status();
-				FBox bbox = entity->boundingBox();
-				float2 top_pt = worldToViewport(float3(bbox.center().x, bbox.max().y, bbox.center().z));
-				FRect text_rect = FRect(float2(200, 50)) + top_pt;
-				text_rect -= float2(text_rect.width() * 0.5f, 0.0f);
-				font.draw(out, text_rect, {ColorId::white, ColorId::black, HAlign::center}, status);
-			}
-		}
-	}
-
-	Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
-	Actor *target_actor = m_world->refEntity<Actor>(m_isect);
-	float3 isect_pos = m_screen_ray.at(m_isect.distance());
-
-	const char *navi_status = "";
-	if(m_debug_navi) {
-		const NaviMap *navi_map = m_world->naviMap(m_actor_ref);
-		if(navi_map) {
-			int src = navi_map->findQuad((int3)actor->pos(), actor->ref().index());
-			int dst = navi_map->findQuad((int3)isect_pos);
-			navi_status = navi_map->isReachable(src, dst) ? "reachable" : "unreachable";
-		}
-	}
-
-	TextFormatter fmt;
-	fmt("View:(%)\nRay:(%) %\n", m_view_pos, isect_pos, navi_status);
-
-	if(actor) {
-		float3 actor_pos = actor->pos();
-		fmt("Actor pos:(%)\nHP: % ", int3(actor_pos), actor->hitPoints());
-		if(target_actor)
-			fmt("Target HP: %", target_actor->hitPoints());
-
-		const Weapon &weapon = actor->inventory().weapon();
-		if(!m_isect.empty() && weapon.hasRangedAttack()) {
-			const Entity *target_entity = m_world->refEntity(m_isect);
-			float hit_chance = target_entity ?
-								   actor->estimateHitChance(weapon, target_entity) :
-								   actor->estimateHitChance(weapon, m_viewer.refBBox(m_isect));
-			fmt.stdFormat("\nHit chance: %.0f%%", hit_chance * 100.0f);
-		}
-		fmt("\n\n");
-	}
-
-	fmt("%", s_profiler_stats);
-
-	int2 extents = font.evalExtents(fmt.text()).size();
-	extents.y = (extents.y + 19) / 20 * 20;
-	int2 pos = out.viewport().max() - extents - int2(4, 4);
-	out.addFilledRect(FRect((float2)pos, (float2)out.viewport().size()),
-					  FColor(0.0f, 0.0f, 0.0f, 0.3f));
-	font.draw(out, (float2)(pos + int2(2, 2)), {ColorId::white, ColorId::black}, fmt.text());
-}
-
 bool Controller::handleSquadBarClick(float2 pos) {
 	auto *sp = singlePlayerMode();
 	if(!sp || sp->pcCount() <= 1)
@@ -6834,19 +6208,6 @@ bool Controller::handleSquadBarClick(float2 pos) {
 	}
 
 	return false;
-}
-
-void Controller::applyRoofSlice() {
-	trySetRoofSliceOffset(m_viewer, m_roof_slice_offset);
-	m_viewer.setRoofCutaway(true);
-	m_viewer.setHideOccluders(m_peek_occluders);
-	if(m_roof_slice_offset < -0.5f) {
-		showHudNotification(stdFormat("Roof Slice: %.0f", m_roof_slice_offset));
-	} else if(m_roof_slice_offset > 0.5f) {
-		showHudNotification(stdFormat("Roof Slice: +%.0f", m_roof_slice_offset));
-	} else {
-		showHudNotification("Roof Slice: Reset (Auto Cutaway)");
-	}
 }
 
 bool Controller::handleTacticalToolbarClick(float2 pos) {
@@ -7045,8 +6406,7 @@ void Controller::drawTacticalToolbar(Canvas2D &canvas) const {
 }
 
 bool Controller::handleMinimapClick(float2 pos) {
-	if(!m_show_minimap || m_hub_modal != HubModal::none || m_dialogue_open ||
-	   m_video_player.isPlaying())
+	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
 		return false;
 	const auto *sp = singlePlayerMode();
 	if(!sp || sp->isDebriefPending() || sp->isMissionFailed())
@@ -7058,12 +6418,10 @@ bool Controller::handleMinimapClick(float2 pos) {
 
 	int2 resolution = m_gfx_device.window_ref->size();
 	float2 vp_size = float2(resolution);
-	string map_name = m_world->mapName();
-	bool has_obj_hud = map_name.starts_with("tut") || map_name.starts_with("mission");
 
-	constexpr float radar_size = 150.0f;
+	constexpr float radar_size = 136.0f;
 	float rx = vp_size.x - radar_size - 12.0f;
-	float ry = has_obj_hud ? 50.0f : 12.0f;
+	float ry = 12.0f;
 	FRect frame(float2(rx, ry), float2(rx + radar_size, ry + radar_size));
 	if(!pointInRect(pos, frame))
 		return false;
@@ -7190,8 +6548,7 @@ void Controller::drawObjectiveHud(Canvas2D &canvas) const {
 }
 
 void Controller::drawMinimap(Canvas2D &canvas) const {
-	if(!m_show_minimap || m_hub_modal != HubModal::none || m_dialogue_open ||
-	   m_video_player.isPlaying())
+	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
 		return;
 	const auto *sp = singlePlayerMode();
 	const auto *dm = sp ? nullptr : dynamic_cast<const DeathMatch *>(m_game_mode);
@@ -7205,27 +6562,22 @@ void Controller::drawMinimap(Canvas2D &canvas) const {
 		return;
 
 	float2 vp_size = float2(canvas.viewport().size());
-	string map_name = m_world->mapName();
-	bool has_obj_hud = map_name.starts_with("tut") || map_name.starts_with("mission");
-
-	constexpr float radar_size = 150.0f;
+	constexpr float radar_size = 136.0f;
 	float rx = vp_size.x - radar_size - 12.0f;
-	float ry = has_obj_hud ? 50.0f : 12.0f;
+	float ry = 12.0f;
 	FRect frame(float2(rx, ry), float2(rx + radar_size, ry + radar_size));
-	FRect inner(frame.min() + float2(6.0f, 18.0f), frame.max() - float2(6.0f, 6.0f));
+	FRect inner(frame.min() + float2(5.0f, 5.0f), frame.max() - float2(5.0f, 5.0f));
 
 	canvas.setMaterial({});
-	canvas.addFilledRect(frame, FColor(0.02f, 0.06f, 0.03f, 0.88f));
-	canvas.addRect(frame, FColor(0.35f, 0.85f, 0.42f, 0.92f));
-	canvas.addFilledRect(inner, FColor(0.01f, 0.04f, 0.02f, 0.94f));
-	canvas.addRect(inner, FColor(0.22f, 0.55f, 0.28f, 0.80f));
+	canvas.addFilledRect(frame, FColor(0.11f, 0.10f, 0.08f, 0.94f));
+	canvas.addRect(frame, FColor(0.36f, 0.31f, 0.22f, 0.95f));
+	canvas.addFilledRect(inner, FColor(0.02f, 0.05f, 0.02f, 0.96f));
+	canvas.addRect(inner, FColor(0.18f, 0.28f, 0.16f, 0.78f));
 
 	auto &small_font = res::getFont("liberation_16");
-	small_font.draw(canvas, float2(frame.x() + 6.0f, frame.y() + 3.0f),
-					{(IColor)FColor(0.55f, 0.95f, 0.55f, 0.95f), ColorId::black}, "RADAR [F6]");
 
 	// Subtle CRT gridlines
-	FColor grid_col(0.14f, 0.36f, 0.18f, 0.42f);
+	FColor grid_col(0.10f, 0.26f, 0.12f, 0.38f);
 	for(int g = 1; g < 4; g++) {
 		float t = float(g) * 0.25f;
 		float gx = inner.x() + t * inner.width();
@@ -7426,24 +6778,14 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 	float2 vp_size = float2(canvas.viewport().size());
 	auto &small_font = res::getFont("liberation_16");
 
-	constexpr int max_visible = 4;
-	float box_w = min(340.0f, max(220.0f, vp_size.x * 0.28f));
-	float line_h = 16.0f;
-	float header_h = 18.0f;
-	float box_h = header_h + float(max_visible) * line_h + 8.0f;
-	float bx = vp_size.x - box_w - 12.0f;
-	float by = vp_size.y - box_h - 12.0f;
-	FRect frame(float2(bx, by), float2(bx + box_w, by + box_h));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(frame, FColor(0.02f, 0.05f, 0.03f, 0.78f));
-	canvas.addRect(frame, FColor(0.30f, 0.72f, 0.36f, 0.82f));
-	canvas.addSegment(float2(bx + 4.0f, by + header_h), float2(bx + box_w - 4.0f, by + header_h),
-					  FColor(0.24f, 0.54f, 0.28f, 0.65f));
-
-	string hdr = stdFormat("COMBAT LOG (%d)", (int)m_combat_log.size());
-	small_font.draw(canvas, float2(bx + 8.0f, by + 3.0f),
-					{(IColor)FColor(0.55f, 0.95f, 0.55f, 0.92f), ColorId::black}, hdr);
+	// Dock inside the curved CRT monitor of retail gui/back/game_bar_long.zar (1024x128)
+	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
+	float bar_y = vp_size.y - 128.0f;
+	float bx = bar_x + 126.0f;
+	float by = bar_y + 18.0f;
+	float box_w = 210.0f;
+	constexpr int max_visible = 5;
+	float line_h = 17.0f;
 
 	int total = (int)m_combat_log.size();
 	int max_scroll = max(0, total - max_visible);
@@ -7451,8 +6793,8 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 	int end_idx = total - scroll;
 	int start_idx = max(0, end_idx - max_visible);
 
-	float max_text_w = box_w - 16.0f;
-	float ty = by + header_h + 4.0f;
+	float max_text_w = box_w - 10.0f;
+	float ty = by + 2.0f;
 	for(int i = start_idx; i < end_idx; i++) {
 		string line = m_combat_log[size_t(i)];
 		if(float(small_font.evalExtents(line).width()) > max_text_w) {
@@ -7462,9 +6804,9 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 			line += "...";
 		}
 		bool is_newest = (i == end_idx - 1 && scroll == 0);
-		FColor col = is_newest ? FColor(0.82f, 1.0f, 0.80f, 0.98f) :
-								 FColor(0.62f, 0.82f, 0.64f, 0.84f);
-		small_font.draw(canvas, float2(bx + 8.0f, ty), {(IColor)col, ColorId::black}, line);
+		FColor col = is_newest ? FColor(0.70f, 1.0f, 0.65f, 0.98f) :
+								 FColor(0.42f, 0.76f, 0.44f, 0.85f);
+		small_font.draw(canvas, float2(bx + 5.0f, ty), {(IColor)col, ColorId::black}, line);
 		ty += line_h;
 	}
 }
