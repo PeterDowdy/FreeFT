@@ -244,20 +244,14 @@ bool VideoPlayer::uploadCurrentFrame() {
 	Image img(int2(m_width, m_height), VColorFormat::rgba8_unorm);
 	memcpy(img.data().data(), m_frame_buf.data(), frame_bytes);
 
-	if(!m_image || !m_tex_view || m_image->size().x != m_width || m_image->size().y != m_height) {
-		auto vk_img =
-			VulkanImage::create(device, {VColorFormat::rgba8_unorm, int2(m_width, m_height)});
-		if(!vk_img)
-			return false;
-		m_image = *vk_img;
-		m_tex_view = VulkanImageView::create(m_image);
-		if(!m_tex_view)
-			return false;
-	}
-
-	if(!m_image->upload(img))
+	auto vk_img = VulkanImage::createAndUpload(device, img);
+	if(!vk_img)
 		return false;
-
+	auto view = VulkanImageView::create(*vk_img);
+	if(!view)
+		return false;
+	m_image = *vk_img;
+	m_tex_view = view;
 	return true;
 }
 
