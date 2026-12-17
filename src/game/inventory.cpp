@@ -105,12 +105,12 @@ void Inventory::load(MemoryStream &sr) {
 ActorInventory::ActorInventory()
 	: m_weapon(Item::dummyWeapon()), m_secondary_weapon(Item::dummyWeapon()),
 	  m_dummy_weapon(Item::dummyWeapon()), m_armour(Item::dummyArmour()),
-	  m_ammo{Item::dummyAmmo(), 0} {}
+	  m_ammo{Item::dummyAmmo(), 0}, m_secondary_ammo{Item::dummyAmmo(), 0} {}
 
 ActorInventory::ActorInventory(CXmlNode node)
 	: Inventory(node), m_weapon(Item::dummyWeapon()), m_secondary_weapon(Item::dummyWeapon()),
 	  m_dummy_weapon(Item::dummyWeapon()), m_armour(Item::dummyArmour()),
-	  m_ammo{Item::dummyAmmo(), 0} {
+	  m_ammo{Item::dummyAmmo(), 0}, m_secondary_ammo{Item::dummyAmmo(), 0} {
 	if(!node)
 		return;
 
@@ -118,6 +118,7 @@ ActorInventory::ActorInventory(CXmlNode node)
 	auto secondary_weapon_node = node.child("secondary_weapon");
 	auto armour_node = node.child("armour");
 	auto ammo_node = node.child("ammo");
+	auto secondary_ammo_node = node.child("secondary_ammo");
 
 	if(weapon_node)
 		m_weapon = Item(findProto(weapon_node.attrib("proto_id"), ProtoId::weapon));
@@ -131,6 +132,14 @@ ActorInventory::ActorInventory(CXmlNode node)
 		int count = ammo_node.attrib<int>("count");
 		int id = add(ammo, count);
 		equip(id, count);
+	}
+	if(secondary_ammo_node) {
+		Item ammo(findProto(secondary_ammo_node.attrib("proto_id"), ProtoId::ammo));
+		int count = secondary_ammo_node.attrib<int>("count");
+		if(!ammo.isDummy() && count > 0) {
+			m_secondary_ammo.item = ammo;
+			m_secondary_ammo.count = count;
+		}
 	}
 }
 
@@ -146,6 +155,11 @@ void ActorInventory::save(XmlNode node) const {
 		auto item_node = node.addChild("ammo");
 		m_ammo.item.index().save(item_node);
 		item_node.addAttrib("count", m_ammo.count);
+	}
+	if(!m_secondary_ammo.item.isDummy() && m_secondary_ammo.count > 0) {
+		auto item_node = node.addChild("secondary_ammo");
+		m_secondary_ammo.item.index().save(item_node);
+		item_node.addAttrib("count", m_secondary_ammo.count);
 	}
 }
 
@@ -243,26 +257,23 @@ float ActorInventory::weight() const {
 	weight += m_secondary_weapon.weight();
 	weight += m_armour.weight();
 	weight += m_ammo.weight();
+	weight += m_secondary_ammo.weight();
 
 	return weight;
 }
 
 bool ActorInventory::empty() const {
 	return Inventory::empty() && m_weapon.isDummy() && m_secondary_weapon.isDummy() &&
-		   m_armour.isDummy() && (m_ammo.item.isDummy() || m_ammo.count == 0);
+		   m_armour.isDummy() && (m_ammo.item.isDummy() || m_ammo.count == 0) &&
+		   (m_secondary_ammo.item.isDummy() || m_secondary_ammo.count == 0);
 }
 
 bool ActorInventory::swapWeapons() {
 	if(!m_secondary_weapon.isDummy()) {
-		unequip(ItemType::ammo);
 		std::swap(m_weapon, m_secondary_weapon);
+		std::swap(m_ammo, m_secondary_ammo);
 		if(m_weapon.isDummy())
 			m_weapon = m_dummy_weapon;
-		if(m_weapon.needAmmo() && m_weapon.maxAmmo() > 0) {
-			int ammo_id = findAmmo(m_weapon);
-			if(ammo_id != -1)
-				equip(ammo_id, m_weapon.maxAmmo());
-		}
 		return true;
 	}
 
@@ -284,18 +295,16 @@ bool ActorInventory::swapWeapons() {
 
 	Weapon old_weapon = m_weapon;
 	Weapon next_weapon(m_entries[found_id].item);
-	unequip(ItemType::ammo);
 	remove(found_id, 1);
 	m_weapon = next_weapon;
-	if(!old_weapon.isDummy() && !(old_weapon == m_dummy_weapon))
+	if(!old_weapon.isDummy() && !(old_weapon == m_dummy_weapon)) {
 		m_secondary_weapon = old_weapon;
-	else
+		m_secondary_ammo = m_ammo;
+		m_ammo = {Item::dummyAmmo(), 0};
+	} else {
 		m_secondary_weapon = Item::dummyWeapon();
-
-	if(m_weapon.needAmmo() && m_weapon.maxAmmo() > 0) {
-		int ammo_id = findAmmo(m_weapon);
-		if(ammo_id != -1)
-			equip(ammo_id, m_weapon.maxAmmo());
+		m_secondary_ammo = {Item::dummyAmmo(), 0};
+		unequip(ItemType::ammo);
 	}
 	return true;
 }
@@ -303,7 +312,8 @@ bool ActorInventory::swapWeapons() {
 void ActorInventory::save(MemoryStream &sr) const {
 	Inventory::save(sr);
 	sr << u8((!m_weapon.isDummy() ? 1 : 0) | (!m_armour.isDummy() ? 2 : 0) |
-			 (!m_ammo.item.isDummy() ? 4 : 0) | (!m_secondary_weapon.isDummy() ? 8 : 0));
+			 (!m_ammo.item.isDummy() ? 4 : 0) | (!m_secondary_weapon.isDummy() ? 8 : 0) |
+			 (!m_secondary_ammo.item.isDummy() ? 16 : 0));
 
 	if(!m_weapon.isDummy())
 		m_weapon.save(sr);
@@ -315,6 +325,10 @@ void ActorInventory::save(MemoryStream &sr) const {
 	}
 	if(!m_secondary_weapon.isDummy())
 		m_secondary_weapon.save(sr);
+	if(!m_secondary_ammo.item.isDummy()) {
+		m_secondary_ammo.item.save(sr);
+		encodeInt(sr, m_secondary_ammo.count);
+	}
 }
 
 void ActorInventory::load(MemoryStream &sr) {
@@ -327,6 +341,8 @@ void ActorInventory::load(MemoryStream &sr) {
 	m_ammo.item = flags & 4 ? Item(sr) : Item::dummyAmmo();
 	m_ammo.count = flags & 4 ? decodeInt(sr) : 0;
 	m_secondary_weapon = flags & 8 ? Weapon(Item(sr)) : Item::dummyWeapon();
+	m_secondary_ammo.item = flags & 16 ? Item(sr) : Item::dummyAmmo();
+	m_secondary_ammo.count = flags & 16 ? decodeInt(sr) : 0;
 }
 
 void ActorInventory::setDummyWeapon(Weapon dummy) {

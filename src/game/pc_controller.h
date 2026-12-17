@@ -30,6 +30,7 @@ class PCController {
 	int classId() const;
 	void setClassId(int id);
 
+	bool canReload(int *out_ap_cost = nullptr, bool *out_mag_full = nullptr) const;
 	void reload();
 
 	void sendOrder(Order *owned_ptr);

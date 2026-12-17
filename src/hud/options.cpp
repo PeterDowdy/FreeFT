@@ -18,7 +18,8 @@ namespace {
 
 	const float2 s_menu_bar_size(240.0f, 40.0f);
 	const float s_menu_bar_gap = 10.0f;
-	const float s_opt_header_h = 36.0f;
+	const float s_opt_header_h = 38.0f;
+	const float s_opt_footer_h = 40.0f;
 
 	struct TacticalActionDef {
 		const char *action;
@@ -78,7 +79,7 @@ uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
 HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu_rect(target_rect) {
 	float2 center = m_menu_rect.center();
-	const float2 opt_sz(640.0f, s_opt_header_h + 386.0f); // 36px riveted header + 640x386 back/options_*.zar body
+	const float2 opt_sz(640.0f, s_opt_header_h + 386.0f + s_opt_footer_h); // 38px options_top + 640x386 options_* body + 40px options_bot
 	float ox = max(16.0f, floor(center.x - opt_sz.x * 0.5f));
 	float oy = max(16.0f, floor(center.y - opt_sz.y * 0.5f));
 	m_options_rect = FRect(float2(ox, oy), float2(ox + opt_sz.x, oy + opt_sz.y));
@@ -149,16 +150,16 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	m_btn_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 2.0f);
 	m_btn_fast_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 3.0f);
 
-	// Retail footer: DEFAULT | DONE | CANCEL
-	m_btn_opt_default = make_shared<HudClickButton>(FRect(18.0f, opt_h - 38.0f, 134.0f, opt_h - 10.0f));
+	// Retail footer: DEFAULT | DONE | CANCEL inside 40px bottom strip
+	m_btn_opt_default = make_shared<HudClickButton>(FRect(18.0f, opt_h - 34.0f, 134.0f, opt_h - 6.0f));
 	m_btn_opt_default->setLabel("DEFAULT");
 	m_btn_opt_default->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	m_btn_opt_done =
-		make_shared<HudClickButton>(FRect(opt_w - 252.0f, opt_h - 38.0f, opt_w - 136.0f, opt_h - 10.0f));
+		make_shared<HudClickButton>(FRect(opt_w - 252.0f, opt_h - 34.0f, opt_w - 136.0f, opt_h - 6.0f));
 	m_btn_opt_done->setLabel("DONE");
 	m_btn_opt_done->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	m_btn_opt_cancel =
-		make_shared<HudClickButton>(FRect(opt_w - 130.0f, opt_h - 38.0f, opt_w - 18.0f, opt_h - 10.0f));
+		make_shared<HudClickButton>(FRect(opt_w - 130.0f, opt_h - 34.0f, opt_w - 18.0f, opt_h - 6.0f));
 	m_btn_opt_cancel->setLabel("CANCEL");
 	m_btn_opt_cancel->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	attach(m_btn_opt_default);
@@ -370,9 +371,13 @@ void HudOptions::onDraw(Canvas2D &out) const {
 					HAlign::center, VAlign::center},
 				   plate_title);
 	} else {
-		// Dedicated 36px dark riveted header strip (y = 0..36) + body back/options_*.zar (y = 36..h)
+		// Retail 3-part options frame:
+		//   top header strip (y = 0..38): back/options_top
+		//   body (y = 38..h-40): back/options_game / back/options_display / back/options_sound
+		//   bottom footer strip (y = h-40..h): back/options_bot
 		FRect header(r.x(), r.y(), r.ex(), r.y() + s_opt_header_h);
-		FRect body(r.x(), r.y() + s_opt_header_h, r.ex(), r.ey());
+		FRect body(r.x(), r.y() + s_opt_header_h, r.ex(), r.ey() - s_opt_footer_h);
+		FRect footer(r.x(), r.ey() - s_opt_footer_h, r.ex(), r.ey());
 
 		const char *tex_name = m_opt_tab == 1 ? "back/options_display" :
 							   m_opt_tab == 2 ? "back/options_sound" :
@@ -387,30 +392,33 @@ void HudOptions::onDraw(Canvas2D &out) const {
 			out.addFilledRect(body, FColor(0.08f, 0.09f, 0.08f, 0.94f * a));
 		}
 
-		// Dark riveted header strip
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(header, FColor(0.11f, 0.12f, 0.10f, 0.96f * a));
-		out.addFilledRect(FRect(header.x() + 1.0f, header.y() + 1.0f, header.ex() - 1.0f,
-								header.y() + 2.5f),
-						  FColor(0.28f, 0.27f, 0.22f, 0.70f * a));
-		out.addFilledRect(FRect(header.x(), header.ey() - 2.0f, header.ex(), header.ey()),
-						  FColor(0.04f, 0.04f, 0.03f, 0.95f * a));
-		out.addFilledRect(FRect(header.x(), header.ey() - 1.0f, header.ex(), header.ey()),
-						  FColor(0.45f, 0.38f, 0.26f, 0.85f * a));
+		if(auto top_tex = res::getGuiTexture("back/options_top")) {
+			out.setMaterial({top_tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(header);
+		} else {
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(header, FColor(0.11f, 0.12f, 0.10f, 0.96f * a));
+			out.addFilledRect(FRect(header.x() + 1.0f, header.y() + 1.0f, header.ex() - 1.0f,
+									header.y() + 2.5f),
+							  FColor(0.28f, 0.27f, 0.22f, 0.70f * a));
+			out.addFilledRect(FRect(header.x(), header.ey() - 2.0f, header.ex(), header.ey()),
+							  FColor(0.04f, 0.04f, 0.03f, 0.95f * a));
+			out.addFilledRect(FRect(header.x(), header.ey() - 1.0f, header.ex(), header.ey()),
+							  FColor(0.45f, 0.38f, 0.26f, 0.85f * a));
+		}
 
-		// Corner rivets on the header strip
-		auto drawRivet = [&](float rx, float ry) {
-			out.addFilledRect(FRect(rx, ry, rx + 3.0f, ry + 3.0f),
-							  FColor(0.04f, 0.04f, 0.04f, 0.90f * a));
-			out.addFilledRect(FRect(rx, ry, rx + 2.0f, ry + 2.0f),
-							  FColor(0.42f, 0.38f, 0.30f, 0.90f * a));
-		};
-		drawRivet(header.x() + 4.0f, header.y() + 4.0f);
-		drawRivet(header.x() + 4.0f, header.ey() - 8.0f);
-		drawRivet(header.ex() - 7.0f, header.y() + 4.0f);
-		drawRivet(header.ex() - 7.0f, header.ey() - 8.0f);
+		if(auto bot_tex = res::getGuiTexture("back/options_bot")) {
+			out.setMaterial({bot_tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(footer);
+		} else {
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(footer, FColor(0.11f, 0.12f, 0.10f, 0.96f * a));
+			out.addFilledRect(FRect(footer.x(), footer.y(), footer.ex(), footer.y() + 1.5f),
+							  FColor(0.45f, 0.38f, 0.26f, 0.85f * a));
+		}
 
 		// Outer frame border
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f * a));
 		out.setMaterial({});
 

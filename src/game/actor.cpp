@@ -935,6 +935,13 @@ void Actor::onAttackMiss(bool is_pellet) {
 	if(isClient() || isDead() || isDying())
 		return;
 
+	if(!m_order || m_order->typeId() != OrderTypeId::attack)
+		return;
+	const auto *attack = static_cast<const AttackOrder *>(m_order.get());
+	const Actor *target_actor = refEntity<Actor>(attack->m_target);
+	if(!target_actor || target_actor->isDead() || target_actor->isDying())
+		return;
+
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	bool is_jinxed = false;
 	string actor_name;
@@ -963,9 +970,19 @@ void Actor::onAttackMiss(bool is_pellet) {
 		string fumble_desc = (!uses_ammo && (fr.weapon_jam || fr.lose_ammo)) ?
 								 string("Critical miss! Stumbled and lost balance.") :
 								 string(fr.desc);
+		if(fr.drop_weapon) {
+			bool dropped = false;
+			if(!m_inventory.weapon().isDummy() &&
+			   !(m_inventory.weapon() == m_inventory.dummyWeapon())) {
+				dropped = (m_inventory.unequip(ItemType::weapon) != -1);
+			}
+			if(!dropped)
+				fumble_desc = "Critical miss! Fumbled weapon!";
+		}
 		pushCombatLogHelper(sp, actor_name + ": " + fumble_desc);
 
-		if((fr.weapon_jam || fr.lose_ammo) && uses_ammo && m_inventory.ammo().count > 0) {
+		if(!fr.drop_weapon && (fr.weapon_jam || fr.lose_ammo) && uses_ammo &&
+		   m_inventory.ammo().count > 0) {
 			int lost = (fr.weapon_jam && fr.lose_ammo) ? min(2, m_inventory.ammo().count) : 1;
 			m_inventory.useAmmo(lost);
 		}

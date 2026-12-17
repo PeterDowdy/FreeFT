@@ -317,6 +317,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			handleEvent(HudEvent::center_camera);
 		}
 		if(isOneOf(source, m_hud_stances) && m_pc_controller->canChangeStance()) {
+			if(m_pc_controller->targetStance() == event.value)
+				return true;
 			if(m_world) {
 				if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
 					if(sp->isEnemyTurn()) {
@@ -325,6 +327,10 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 					}
 					if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
 						sp->pushToast("Active soldier is unconscious!");
+						return true;
+					}
+					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
+						sp->pushToast("Not enough AP to change stance (2 AP)");
 						return true;
 					}
 				}
@@ -347,8 +353,6 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			bool has_burst = bool(modes & AttackMode::burst);
 			bool has_aimed = sp && !w.isDummy() && has_single;
 			bool has_reload = w.proto().max_ammo > 0;
-			bool full_or_no_ammo =
-				(w.proto().max_ammo <= 0 || actor->inventory().ammo().count >= w.proto().max_ammo);
 
 			auto doReload = [&]() {
 				m_reload_mode = false;
@@ -363,13 +367,23 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 						sp->pushToast("Active soldier is unconscious!");
 						return;
 					}
-					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
-						sp->pushToast(
-							sp->combatMode() == CombatMode::turn_based ?
-								"Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
-								"Not enough AP to reload (2 AP)");
-						return;
-					}
+				}
+				int reload_ap = 2;
+				bool mag_full = false;
+				if(!m_pc_controller->canReload(&reload_ap, &mag_full)) {
+					if(sp)
+						sp->pushToast(mag_full ? "Magazine is already full." :
+												 "No spare ammunition in inventory.");
+					return;
+				}
+				if(sp && sp->combatMode() != CombatMode::real_time &&
+				   !sp->spendAP(float(reload_ap))) {
+					sp->pushToast(
+						sp->combatMode() == CombatMode::turn_based ?
+							format("Not enough AP to reload (% AP) - Press ENTER to End Turn",
+								   reload_ap) :
+							format("Not enough AP to reload (% AP)", reload_ap));
+					return;
 				}
 				m_pc_controller->reload();
 			};
@@ -437,8 +451,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 				return true;
 			}
 
-			// Left-click: reload if in Reload mode or magazine not full; otherwise toggle Burst/Single
-			if(m_reload_mode || !full_or_no_ammo) {
+			// Left-click: reload only if in Reload mode or magazine is empty; otherwise toggle Burst/Single
+			if(m_reload_mode || (has_reload && actor->inventory().ammo().count == 0)) {
 				doReload();
 				return true;
 			}
@@ -509,13 +523,13 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.setMaterial({});
 	}
 
-	// Active-hand highlight border around primary (active) weapon bay
+	// Subtle lit-steel active-hand highlight around primary (active) weapon bay
 	if(m_has_living_actor) {
 		FRect pri_bay = s_weapon1_bay + r.min();
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addRect(pri_bay, FColor(0.28f, 0.94f, 0.36f, 0.92f * alpha()));
-		out.addRect(pri_bay.inset(float2(1.0f, 1.0f)),
-					FColor(0.18f, 0.68f, 0.24f, 0.65f * alpha()));
+		out.addFilledRect(pri_bay.inset(float2(1.0f, 1.0f)),
+						  FColor(0.35f, 0.38f, 0.30f, 0.14f * alpha()));
+		out.addRect(pri_bay, FColor(0.62f, 0.56f, 0.38f, 0.45f * alpha()));
 		if(m_reload_mode) {
 			FRect badge(pri_bay.x() + 4.0f, pri_bay.y() + 4.0f, pri_bay.x() + 62.0f,
 						pri_bay.y() + 22.0f);
@@ -530,21 +544,34 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.setMaterial({});
 	}
 
-	// Retail green AP LED pips strip above the weapon bays
+	// Retail circular green AP LED pips strip above the weapon bays
 	if(m_max_ap > 0) {
 		int pips = clamp(m_max_ap, 1, 14);
 		int lit = clamp(m_cur_ap, 0, pips);
 		float start_x = r.x() + 468.0f;
-		float pip_y = r.y() + 33.0f;
+		float pip_cy = r.y() + 36.5f;
+		float a = alpha();
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+
+		// Subtle left turn-mode indicator pip
+		float2 mode_c(r.x() + 456.0f, pip_cy);
+		out.addFilledEllipse(mode_c, float2(3.6f, 3.6f), FColor(0.06f, 0.07f, 0.05f, 0.92f * a), 16);
+		out.addFilledEllipse(mode_c, float2(2.6f, 2.6f),
+							 m_is_tb_mode ? FColor(0.92f, 0.70f, 0.22f, 0.90f * a) :
+											FColor(0.22f, 0.28f, 0.20f, 0.78f * a),
+							 16);
+
 		for(int i = 0; i < pips; i++) {
-			FRect pr(start_x + i * 10.0f, pip_y, start_x + i * 10.0f + 7.0f, pip_y + 7.0f);
+			float2 c(start_x + i * 10.0f + 3.5f, pip_cy);
+			out.addFilledEllipse(c, float2(3.8f, 3.8f), FColor(0.06f, 0.08f, 0.06f, 0.92f * a), 16);
 			if(i < lit) {
-				out.addFilledRect(pr, FColor(0.18f, 0.92f, 0.24f, 0.96f));
-				out.addRect(pr, FColor(0.55f, 1.0f, 0.58f, 0.95f));
+				out.addFilledEllipse(c, float2(3.0f, 3.0f), FColor(0.16f, 0.88f, 0.24f, 0.96f * a),
+									 16);
+				out.addFilledEllipse(c - float2(0.8f, 0.8f), float2(1.1f, 1.1f),
+									 FColor(0.68f, 1.0f, 0.70f, 0.85f * a), 10);
 			} else {
-				out.addFilledRect(pr, FColor(0.08f, 0.14f, 0.08f, 0.90f));
-				out.addRect(pr, FColor(0.22f, 0.28f, 0.20f, 0.85f));
+				out.addFilledEllipse(c, float2(3.0f, 3.0f), FColor(0.09f, 0.14f, 0.09f, 0.90f * a),
+									 16);
 			}
 		}
 		out.setMaterial({});
@@ -568,6 +595,7 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_btn_log->setVisible(is_sp, false);
 
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
+	m_is_tb_mode = sp && sp->combatMode() != CombatMode::real_time;
 	int ai_idx = 2; // Passive / follow default
 	if(sp) {
 		if(sp->squadStance() == SquadStance::aggressive)
@@ -638,17 +666,11 @@ void HudMainPanel::onUpdate(double time_diff) {
 		else if(weapon.attackModes() & AttackMode::burst)
 			m_hud_weapon->setAttackMode(AttackMode::burst);
 
-		// Bind secondary hand bay directly to actor->inventory().secondaryWeapon() and its ammo
+		// Bind secondary hand bay directly to actor->inventory().secondaryWeapon() and secondaryAmmo()
 		const auto &inv = actor->inventory();
 		const Weapon &sec_weapon = inv.secondaryWeapon();
-		int sec_ammo_count = 0;
-		if(!sec_weapon.isDummy() && sec_weapon.maxAmmo() > 0) {
-			int ammo_idx = inv.findAmmo(sec_weapon);
-			if(ammo_idx != -1)
-				sec_ammo_count = min(inv[ammo_idx].count, sec_weapon.maxAmmo());
-		}
 		m_hud_weapon2->setWeapon(sec_weapon);
-		m_hud_weapon2->setAmmoCount(sec_ammo_count);
+		m_hud_weapon2->setAmmoCount(inv.secondaryAmmo().count);
 		if(!sec_weapon.isDummy()) {
 			auto m2 = sec_weapon.attackModes();
 			if(m2 & AttackMode::single)

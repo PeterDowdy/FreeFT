@@ -55,6 +55,47 @@ void PCController::dropItem(const Item &item, int count) {
 	sendOrder(new DropItemOrder(item, count));
 }
 
+bool PCController::canReload(int *out_ap_cost, bool *out_mag_full) const {
+	if(out_ap_cost)
+		*out_ap_cost = 0;
+	if(out_mag_full)
+		*out_mag_full = false;
+
+	const Actor *actor = this->actor();
+	if(!actor)
+		return false;
+
+	const ActorInventory &inventory = actor->inventory();
+	const Weapon &weapon = inventory.weapon();
+	if(!weapon.needAmmo())
+		return false;
+	if(inventory.ammo().count >= weapon.maxAmmo()) {
+		if(out_mag_full)
+			*out_mag_full = true;
+		return false;
+	}
+
+	int item_id =
+		inventory.ammo().item.isDummy() ? -1 : inventory.find(inventory.ammo().item);
+	if(item_id == -1) {
+		for(int n = 0; n < inventory.size(); n++) {
+			if(weapon.canUseAmmo(inventory[n].item)) {
+				item_id = n;
+				break;
+			}
+		}
+	}
+	if(item_id == -1) {
+		if(out_mag_full)
+			*out_mag_full = false;
+		return false;
+	}
+
+	if(out_ap_cost)
+		*out_ap_cost = weapon.proto().ap_reload > 0 ? weapon.proto().ap_reload : 2;
+	return true;
+}
+
 void PCController::reload() {
 	const Actor *actor = this->actor();
 	if(!actor)

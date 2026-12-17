@@ -154,10 +154,10 @@ class OptionsDialog : public ui::Window {
 		attach(m_tab_display);
 		attach(m_tab_sound);
 
-		// Footer buttons matching retail: DEFAULT | DONE | CANCEL
-		attach(make_shared<Button>(IRect(18, h - 38, 134, h - 10), "DEFAULT", 90));
-		attach(make_shared<Button>(IRect(w - 252, h - 38, w - 136, h - 10), "DONE", 0));
-		attach(make_shared<Button>(IRect(w - 130, h - 38, w - 18, h - 10), "CANCEL", 91));
+		// Footer buttons matching retail: DEFAULT | DONE | CANCEL (centered in bottom 42px strip)
+		attach(make_shared<Button>(IRect(18, h - 35, 134, h - 7), "DEFAULT", 90));
+		attach(make_shared<Button>(IRect(w - 252, h - 35, w - 136, h - 7), "DONE", 0));
+		attach(make_shared<Button>(IRect(w - 130, h - 35, w - 18, h - 7), "CANCEL", 91));
 
 		rebuildTabControls();
 	}
@@ -292,10 +292,15 @@ class OptionsDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		constexpr float kHeaderH = 38.0f;
-		FRect full_r(float2(0, 0), float2(rect().size()));
-		FRect header_r(float2(0, 0), float2(float(width()), kHeaderH));
-		FRect body_r(float2(0, kHeaderH), float2(rect().size()));
+		constexpr float kTopH = 42.0f;
+		constexpr float kBotH = 42.0f;
+		float fw = float(width()), fh = float(height());
+		FRect full_r(float2(0.0f, 0.0f), float2(fw, fh));
+		FRect top_r(float2(0.0f, 0.0f), float2(fw, kTopH));
+		FRect body_r(float2(0.0f, kTopH), float2(fw, fh - kBotH));
+		FRect bot_r(float2(0.0f, fh - kBotH), float2(fw, fh));
+
+		// Retail body backdrop (options_game / options_display / options_sound)
 		const char *tex_name = m_tab == 1 ? "back/options_display" :
 							   m_tab == 2 ? "back/options_sound" :
 											"back/options_game";
@@ -306,16 +311,35 @@ class OptionsDialog : public ui::Window {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(body_r);
 			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(body_r, FColor(0.02f, 0.03f, 0.02f, 0.25f));
+			out.addFilledRect(body_r, FColor(0.02f, 0.03f, 0.02f, 0.16f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}
 
-		// Dedicated dark metal top header strip (y = 0..38) for tabs and title
+		// Retail top header strip: back/options_top.zar (y = 0..42)
+		if(auto top_tex = res::getGuiTexture("back/options_top")) {
+			out.setMaterial({top_tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(top_r);
+		} else {
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(top_r, FColor(0.09f, 0.09f, 0.08f, 0.98f));
+		}
+
+		// Retail bottom footer strip: back/options_bot.zar (y = h-42..h)
+		if(auto bot_tex = res::getGuiTexture("back/options_bot")) {
+			out.setMaterial({bot_tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(bot_r);
+		} else {
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(bot_r, FColor(0.09f, 0.09f, 0.08f, 0.98f));
+		}
+
+		// Subtle brass dividers & outer frame
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(header_r, FColor(0.09f, 0.09f, 0.08f, 0.98f));
-		out.addFilledRect(FRect(float2(0.0f, kHeaderH - 2.0f), float2(float(width()), kHeaderH)),
-						  FColor(0.45f, 0.38f, 0.26f, 0.95f));
+		out.addFilledRect(FRect(float2(0.0f, kTopH - 1.5f), float2(fw, kTopH)),
+						  FColor(0.45f, 0.38f, 0.26f, 0.90f));
+		out.addFilledRect(FRect(float2(0.0f, fh - kBotH), float2(fw, fh - kBotH + 1.5f)),
+						  FColor(0.45f, 0.38f, 0.26f, 0.90f));
 		out.addRect(full_r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 
 		// Highlight active tab border
@@ -327,14 +351,14 @@ class OptionsDialog : public ui::Window {
 			out.addRect(FRect(active_tab->rect()), FColor(0.95f, 0.78f, 0.15f, 0.95f));
 		}
 
-		// Draw retail yellow stencil header title on the header bar
+		// Draw retail yellow stencil header title on the top strip
 		const char *title = m_tab == 1 ? "DISPLAY OPTIONS" :
 							m_tab == 2 ? "SOUND OPTIONS" :
 										 "GAME OPTIONS";
 		const auto &stencil = res::getFont("transformers_20");
 		IRect ext = stencil.evalExtents(title);
 		float tx = float(width() - ext.width() - 18);
-		float ty = 9.0f;
+		float ty = 10.0f;
 		stencil.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, title);
 	}
 
@@ -548,17 +572,26 @@ class CharCreateDialog : public ui::Window {
 	struct PremadeTemplate {
 		const char *label;
 		const char *name;
+		bool female;
+		int age;
 		int race_idx;
 		int stats[7]; // S, P, E, C, I, A, L
+		int tags[3];  // 3 default SkillId indices
 	};
 
 	static constexpr PremadeTemplate s_premades[] = {
-		{"Custom", "Rex", 0, {6, 6, 6, 5, 6, 6, 5}},
-		{"Rex (Soldier)", "Rex", 0, {7, 7, 7, 5, 5, 6, 3}},
-		{"Farsight (Sniper)", "Farsight", 0, {5, 9, 5, 4, 6, 7, 4}},
-		{"Jax (Heavy)", "Jax", 0, {9, 5, 8, 4, 4, 6, 4}},
-		{"Stitch (Medic)", "Stitch", 0, {5, 6, 6, 6, 8, 5, 4}},
-		{"Ice (Tech)", "Ice", 0, {5, 7, 5, 5, 8, 6, 4}},
+		{"Custom", "Rex", false, 24, 0, {6, 6, 6, 5, 6, 6, 5},
+		 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman}},
+		{"Rex", "Rex", false, 26, 0, {7, 7, 7, 5, 5, 6, 3},
+		 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman}},
+		{"Farsight", "Farsight", true, 23, 0, {5, 9, 5, 4, 6, 7, 4},
+		 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman}},
+		{"Jax", "Jax", false, 29, 0, {9, 5, 8, 4, 4, 6, 4},
+		 {(int)SkillId::big_guns, (int)SkillId::melee, (int)SkillId::throwing}},
+		{"Stitch", "Stitch", false, 27, 0, {5, 6, 6, 6, 8, 5, 4},
+		 {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science}},
+		{"Ice", "Ice", true, 22, 0, {5, 7, 5, 5, 8, 6, 4},
+		 {(int)SkillId::energy_weapons, (int)SkillId::lockpick, (int)SkillId::science}},
 	};
 
 	static constexpr const char *s_race_labels[] = {
@@ -566,50 +599,93 @@ class CharCreateDialog : public ui::Window {
 	static constexpr const char *s_race_ids[] = {
 		"human", "super_mutant", "ghoul", "deathclaw", "robot"};
 	static constexpr const char *s_stat_names[7] = {
-		"STRENGTH", "PERCEPTION", "ENDURANCE", "CHARISMA", "INTELLIGENCE", "AGILITY", "LUCK"};
+		"STR", "PER", "END", "CHR", "INT", "AGL", "LCK"};
+	static constexpr const char *s_trait_names[8] = {
+		"Fast Shot", "Gifted", "Small Frame", "Heavy Handed",
+		"Finesse",   "Kamikaze", "Bloody Mess", "Good Natured"};
+	static constexpr int s_tag_skill_ids[12] = {
+		(int)SkillId::small_guns,    (int)SkillId::big_guns,
+		(int)SkillId::energy_weapons,(int)SkillId::melee,
+		(int)SkillId::throwing,      (int)SkillId::first_aid,
+		(int)SkillId::doctor,        (int)SkillId::sneak,
+		(int)SkillId::lockpick,      (int)SkillId::science,
+		(int)SkillId::repair,        (int)SkillId::outdoorsman,
+	};
 
 	CharCreateDialog(const IRect &rect) : Window(rect) {
 		Config cfg("game");
 		m_difficulty = clamp(cfg.difficulty, 0, 3);
 		m_tough_guy = cfg.tough_guy;
+		m_tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
 
 		int w = width(), h = height();
-		int lx0 = 24, lx1 = min(350, w / 2 + 12);
-		int rx0 = lx1 + 22, rx1 = w - 24;
 
-		// Name editor
-		m_name_edit = make_shared<EditBox>(IRect(lx0, 56, lx1, 86), 18, "NAME: ",
-										   FColor(0.05f, 0.09f, 0.06f, 0.95f));
+		// Top bar (y = 12..40): Name | Sex | Age (-/val/+) | Race | Premade
+		int top_y = 12, top_h = 28;
+		m_name_edit = make_shared<EditBox>(IRect(16, top_y, 182, top_y + top_h), 16, "NAME: ",
+										   FColor(0.04f, 0.08f, 0.05f, 0.92f));
 		m_name_edit->setText(toUTF32Checked("Rex"));
 		attach(m_name_edit);
 
-		// Premade & Race selectors
-		m_premade_btn = make_shared<Button>(IRect(lx0, 94, lx1, 124), "", 10);
-		attach(m_premade_btn);
-		m_race_btn = make_shared<Button>(IRect(lx0, 132, lx1, 162), "", 11);
+		m_sex_btn = make_shared<Button>(IRect(186, top_y, 264, top_y + top_h), "", 12);
+		attach(m_sex_btn);
+
+		attach(make_shared<Button>(IRect(268, top_y, 290, top_y + top_h), "-", 13));
+		m_age_btn = make_shared<Button>(IRect(292, top_y, 350, top_y + top_h), "", 999);
+		attach(m_age_btn);
+		attach(make_shared<Button>(IRect(352, top_y, 374, top_y + top_h), "+", 14));
+
+		m_race_btn = make_shared<Button>(IRect(378, top_y, 524, top_y + top_h), "", 11);
 		attach(m_race_btn);
 
-		// SPECIAL rows
-		int sy = 200;
-		int row_h = 26;
-		int step = 30;
+		m_premade_btn = make_shared<Button>(IRect(528, top_y, w - 16, top_y + top_h), "", 10);
+		attach(m_premade_btn);
+
+		// Left column: 7 SPECIAL stats with -/+ buttons (x = 16..252, y = 70..256)
+		int sy = 70;
+		int srow_h = 24;
+		int sstep = 27;
 		for(int i = 0; i < 7; i++) {
-			attach(make_shared<Button>(IRect(lx0, sy, lx0 + 32, sy + row_h), "-", 20 + i * 2));
-			m_stat_btns[i] = make_shared<Button>(IRect(lx0 + 36, sy, lx1 - 36, sy + row_h), "", 999);
+			attach(make_shared<Button>(IRect(16, sy, 46, sy + srow_h), "-", 20 + i * 2));
+			m_stat_btns[i] = make_shared<Button>(IRect(50, sy, 218, sy + srow_h), "", 999);
 			attach(m_stat_btns[i]);
-			attach(make_shared<Button>(IRect(lx1 - 32, sy, lx1, sy + row_h), "+", 21 + i * 2));
-			sy += step;
+			attach(make_shared<Button>(IRect(222, sy, 252, sy + srow_h), "+", 21 + i * 2));
+			sy += sstep;
 		}
 
-		// Right column: Difficulty & Tough Guy Mode
-		m_diff_btn = make_shared<Button>(IRect(rx0, 94, rx1, 128), "", 50);
+		// Middle/lower-left: 8 retail Traits (select up to 2), 2 cols x 4 rows (x = 16..424, y = 288..418)
+		int ty0 = 288;
+		int trow_h = 28;
+		int tstep = 34;
+		for(int i = 0; i < 8; i++) {
+			int col = i % 2;
+			int row = i / 2;
+			int tx0 = col == 0 ? 16 : 224;
+			int tx1 = col == 0 ? 216 : 424;
+			int ty = ty0 + row * tstep;
+			m_trait_btns[i] = make_shared<Button>(IRect(tx0, ty, tx1, ty + trow_h), "", 60 + i);
+			attach(m_trait_btns[i]);
+		}
+
+		// Right column: 12 clickable Tag Skills (select up to 3) + Difficulty & Tough Guy toggles
+		int rx0 = 436, rx1 = w - 16;
+		int ky = 70;
+		int krow_h = 23;
+		int kstep = 26;
+		for(int i = 0; i < 12; i++) {
+			m_tag_btns[i] = make_shared<Button>(IRect(rx0, ky, rx1, ky + krow_h), "", 70 + i);
+			attach(m_tag_btns[i]);
+			ky += kstep;
+		}
+
+		m_diff_btn = make_shared<Button>(IRect(rx0, 412, rx1, 444), "", 50);
 		attach(m_diff_btn);
-		m_tough_btn = make_shared<Button>(IRect(rx0, 138, rx1, 172), "", 51);
+		m_tough_btn = make_shared<Button>(IRect(rx0, 452, rx1, 484), "", 51);
 		attach(m_tough_btn);
 
-		// Footer: START CAMPAIGN | CANCEL
-		attach(make_shared<Button>(IRect(w - 318, h - 42, w - 144, h - 12), "START CAMPAIGN", 1));
-		attach(make_shared<Button>(IRect(w - 134, h - 42, w - 24, h - 12), "CANCEL", 0));
+		// Bottom bar: START CAMPAIGN | CANCEL
+		attach(make_shared<Button>(IRect(w - 284, h - 42, w - 124, h - 12), "START CAMPAIGN", 1));
+		attach(make_shared<Button>(IRect(w - 114, h - 42, w - 16, h - 12), "CANCEL", 0));
 
 		refreshLabels();
 	}
@@ -631,14 +707,32 @@ class CharCreateDialog : public ui::Window {
 				m_premade_idx = (m_premade_idx + 1) % arraySize(s_premades);
 				const auto &p = s_premades[m_premade_idx];
 				m_name_edit->setText(toUTF32Checked(p.name));
+				m_female = p.female;
+				m_age = p.age;
 				m_race_idx = p.race_idx;
 				for(int i = 0; i < 7; i++)
 					m_stats[i] = p.stats[i];
+				m_tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
 				refreshLabels();
 				return true;
 			}
 			if(event.value == 11) { // Cycle race
 				m_race_idx = (m_race_idx + 1) % arraySize(s_race_labels);
+				refreshLabels();
+				return true;
+			}
+			if(event.value == 12) { // Toggle sex
+				m_female = !m_female;
+				refreshLabels();
+				return true;
+			}
+			if(event.value == 13) { // Age -
+				m_age = max(16, m_age - 1);
+				refreshLabels();
+				return true;
+			}
+			if(event.value == 14) { // Age +
+				m_age = min(35, m_age + 1);
 				refreshLabels();
 				return true;
 			}
@@ -653,6 +747,28 @@ class CharCreateDialog : public ui::Window {
 						m_stats[idx]--;
 				}
 				m_premade_idx = 0;
+				refreshLabels();
+				return true;
+			}
+			if(event.value >= 60 && event.value < 68) { // Toggle trait (max 2)
+				string tname = s_trait_names[event.value - 60];
+				auto it = std::find(m_selected_traits.begin(), m_selected_traits.end(), tname);
+				if(it != m_selected_traits.end()) {
+					m_selected_traits.erase(it);
+				} else if(m_selected_traits.size() < 2) {
+					m_selected_traits.push_back(tname);
+				}
+				refreshLabels();
+				return true;
+			}
+			if(event.value >= 70 && event.value < 82) { // Toggle tag skill (max 3)
+				int sk = s_tag_skill_ids[event.value - 70];
+				auto it = std::find(m_tag_skills.begin(), m_tag_skills.end(), sk);
+				if(it != m_tag_skills.end()) {
+					m_tag_skills.erase(it);
+				} else if(m_tag_skills.size() < 3) {
+					m_tag_skills.push_back(sk);
+				}
 				refreshLabels();
 				return true;
 			}
@@ -675,77 +791,128 @@ class CharCreateDialog : public ui::Window {
 
 	void drawContents(Canvas2D &out) const override {
 		FRect r(float2(0, 0), float2(rect().size()));
-		PVImageView back = res::getGuiTexture("back/CharReview");
+		PVImageView back = res::getGuiTexture("back/CharCreate");
+		if(!back)
+			back = res::getGuiTexture("back/CharReview");
 		if(!back)
 			back = res::getGuiTexture("back/Menu");
 		if(back) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r);
+			// Subtle tint only (<= 0.12) so native retail CharCreate.zar artwork shines through
 			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.55f));
+			out.addFilledRect(r, FColor(0.02f, 0.03f, 0.02f, 0.10f));
 			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}
 
-		// Header stencil title
-		const auto &stencil = res::getFont("transformers_20");
-		stencil.draw(out, float2(24.0f, 12.0f), {Color(255, 200, 0), ColorId::black},
-					 "CHARACTER CREATION");
-
-		// SPECIAL header with remaining points
 		const auto &font = res::getFont(WindowStyle::fonts[0]);
+
+		// Left column header: SPECIAL + Points Left
 		int pts = pointsLeft();
 		Color pts_col = pts > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
-		font.draw(out, float2(26.0f, 174.0f), {pts_col, ColorId::black},
-				  format("SPECIAL ATTRIBUTES   (POINTS LEFT: %)", pts));
+		font.draw(out, float2(18.0f, 50.0f), {pts_col, ColorId::black},
+				  format("SPECIAL   Points Left: %", pts));
 
-		// Right column: Campaign Settings label + Derived Stats CRT box
-		int lx1 = min(350, width() / 2 + 12);
-		int rx0 = lx1 + 22, rx1 = width() - 24;
-		font.draw(out, float2(float(rx0), 66.0f), {Color(255, 200, 0), ColorId::black},
-				  "CAMPAIGN SETTINGS");
-
-		IRect info_box(rx0, 192, rx1, min(height() - 56, 392));
+		// Middle-upper: Derived Stats CRT box (x = 262..424, y = 50..256)
+		IRect info_box(262, 50, 424, 256);
 		out.setMaterial({});
-		out.addFilledRect(FRect(info_box), FColor(0.02f, 0.06f, 0.03f, 0.90f));
-		out.addRect(FRect(info_box), FColor(0.35f, 0.45f, 0.30f, 0.95f));
+		out.addFilledRect(FRect(info_box), FColor(0.02f, 0.06f, 0.03f, 0.84f));
+		out.addRect(FRect(info_box), FColor(0.32f, 0.50f, 0.30f, 0.92f));
+
+		bool has_kamikaze = hasTrait("Kamikaze");
+		bool has_small_frame = hasTrait("Small Frame");
+		bool has_finesse = hasTrait("Finesse");
 
 		int hp = 15 + m_stats[0] + 2 * m_stats[2];
 		int ap = 6 + (m_stats[5] + 1) / 2;
-		int carry = 25 + m_stats[0] * 25;
-		int seq = 2 * m_stats[1];
-		int crit = m_stats[6];
+		int ac = has_kamikaze ? 0 : m_stats[5];
+		int carry = 25 + m_stats[0] * (has_small_frame ? 15 : 25);
+		int seq = 2 * m_stats[1] + (has_kamikaze ? 5 : 0);
+		int crit = m_stats[6] + (has_finesse ? 10 : 0);
 
-		float iy = float(info_box.y() + 12);
-		float ix = float(info_box.x() + 12);
+		float ix = float(info_box.x() + 10);
+		float iy = float(info_box.y() + 10);
 		font.draw(out, float2(ix, iy), {Color(255, 200, 0), ColorId::black}, "DERIVED STATS");
 		iy += 24.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Hit Points:   %", hp));
-		iy += 22.0f;
+				  format("HP:        %", hp));
+		iy += 21.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Action Pts:   %", ap));
-		iy += 22.0f;
+				  format("AP:        %", ap));
+		iy += 21.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Carry Weight: % lbs", carry));
-		iy += 22.0f;
+				  format("AC:        %", ac));
+		iy += 21.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Sequence:     %", seq));
-		iy += 22.0f;
+				  format("Carry Wt:  %", carry));
+		iy += 21.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Crit Chance:  %%", crit, "%"));
-		iy += 28.0f;
+				  format("Seq:       %", seq));
+		iy += 21.0f;
+		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
+				  format("Crit:      %%", crit, "%"));
+		iy += 26.0f;
 		if(m_tough_guy) {
 			font.draw(out, float2(ix, iy), {Color(255, 160, 80), ColorId::black},
-					  "Tough Guy: Saves only in");
-			iy += 18.0f;
-			font.draw(out, float2(ix, iy), {Color(255, 160, 80), ColorId::black},
-					  "bunkers; wiped on squad KIA.");
+					  "Tough Guy: Ironman");
 		} else {
 			font.draw(out, float2(ix, iy), {Color(150, 190, 155), ColorId::black},
-					  "First Mission: Brahmin Wood");
+					  "Mission 1: Brahmin");
 		}
+
+		// Middle/lower-left: Traits header + active trait highlight borders + summary strip
+		font.draw(out, float2(18.0f, 266.0f), {Color(255, 200, 0), ColorId::black},
+				  format("OPTIONAL TRAITS  (%/2 Selected)", (int)m_selected_traits.size()));
+		for(int i = 0; i < 8; i++) {
+			if(m_trait_btns[i] && hasTrait(s_trait_names[i])) {
+				IRect br = m_trait_btns[i]->rect();
+				out.setMaterial({});
+				out.addRect(FRect(float(br.x() - 1), float(br.y() - 1), float(br.ex() + 1),
+								  float(br.ey() + 1)),
+							FColor(0.95f, 0.80f, 0.18f, 0.98f));
+			}
+		}
+
+		IRect trait_strip(16, 428, 424, 484);
+		out.setMaterial({});
+		out.addFilledRect(FRect(trait_strip), FColor(0.02f, 0.06f, 0.03f, 0.84f));
+		out.addRect(FRect(trait_strip), FColor(0.32f, 0.50f, 0.30f, 0.90f));
+		string trait_summary = "Selected Traits: ";
+		if(m_selected_traits.empty()) {
+			trait_summary += "None (optional, max 2)";
+		} else {
+			for(size_t i = 0; i < m_selected_traits.size(); i++) {
+				if(i > 0)
+					trait_summary += ", ";
+				trait_summary += m_selected_traits[i];
+			}
+		}
+		font.draw(out, float2(float(trait_strip.x() + 10), float(trait_strip.y() + 10)),
+				  {Color(195, 235, 200), ColorId::black}, trait_summary);
+		font.draw(out, float2(float(trait_strip.x() + 10), float(trait_strip.y() + 31)),
+				  {Color(150, 195, 155), ColorId::black},
+				  format("Recruit: %, Age %, %", m_female ? "Female" : "Male", m_age,
+						 s_race_labels[m_race_idx]));
+
+		// Right column: Tag Skills header + tagged highlight borders + Campaign Settings header
+		int tags_left = max(0, 3 - (int)m_tag_skills.size());
+		Color tag_col = tags_left > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
+		font.draw(out, float2(438.0f, 50.0f), {tag_col, ColorId::black},
+				  format("TAG SKILLS  (Tags Left: %/3)", tags_left));
+		for(int i = 0; i < 12; i++) {
+			if(m_tag_btns[i] && isSkillTagged(s_tag_skill_ids[i])) {
+				IRect br = m_tag_btns[i]->rect();
+				out.setMaterial({});
+				out.addRect(FRect(float(br.x() - 1), float(br.y() - 1), float(br.ex() + 1),
+								  float(br.ey() + 1)),
+							FColor(0.38f, 0.95f, 0.45f, 0.98f));
+			}
+		}
+
+		font.draw(out, float2(438.0f, 392.0f), {Color(255, 200, 0), ColorId::black},
+				  "CAMPAIGN SETTINGS");
 	}
 
   private:
@@ -756,16 +923,54 @@ class CharCreateDialog : public ui::Window {
 		return 40 - sum;
 	}
 
+	bool hasTrait(const char *name) const {
+		return std::find(m_selected_traits.begin(), m_selected_traits.end(), string(name)) !=
+			   m_selected_traits.end();
+	}
+
+	bool isSkillTagged(int sk) const {
+		return std::find(m_tag_skills.begin(), m_tag_skills.end(), sk) != m_tag_skills.end();
+	}
+
 	void refreshLabels() {
+		if(m_sex_btn)
+			m_sex_btn->setText(m_female ? "Female" : "Male");
+		if(m_age_btn)
+			m_age_btn->setText(format("Age: %", m_age).c_str());
+		if(m_race_btn)
+			m_race_btn->setText(format("Race: %", s_race_labels[m_race_idx]).c_str());
 		if(m_premade_btn)
 			m_premade_btn->setText(
-				format("PREMADE: %", s_premades[m_premade_idx].label).c_str());
-		if(m_race_btn)
-			m_race_btn->setText(format("RACE: %", s_race_labels[m_race_idx]).c_str());
+				format("Preset: %", s_premades[m_premade_idx].label).c_str());
+
 		for(int i = 0; i < 7; i++) {
 			if(m_stat_btns[i])
 				m_stat_btns[i]->setText(format("%: %", s_stat_names[i], m_stats[i]).c_str());
 		}
+
+		for(int i = 0; i < 8; i++) {
+			if(m_trait_btns[i]) {
+				bool sel = hasTrait(s_trait_names[i]);
+				m_trait_btns[i]->setText(
+					format("% %", sel ? "[X]" : "[ ]", s_trait_names[i]).c_str());
+			}
+		}
+
+		SoldierRPG base_rpg;
+		for(int i = 0; i < 12; i++) {
+			if(m_tag_btns[i]) {
+				int sk = s_tag_skill_ids[i];
+				bool tagged = isSkillTagged(sk);
+				int val = base_rpg.skills[sk] + (tagged ? 20 : 0);
+				if(tagged)
+					m_tag_btns[i]->setText(
+						format("[*] %  %% (+20%)", SoldierRPG::skillName(sk), val, "%").c_str());
+				else
+					m_tag_btns[i]->setText(
+						format("[ ] %  %%", SoldierRPG::skillName(sk), val, "%").c_str());
+			}
+		}
+
 		if(m_diff_btn)
 			m_diff_btn->setText(format("DIFFICULTY: %", difficultyName(m_difficulty)).c_str());
 		if(m_tough_btn)
@@ -800,18 +1005,31 @@ class CharCreateDialog : public ui::Window {
 		rpg.agi = m_stats[5];
 		rpg.lck = m_stats[6];
 		rpg.race = s_race_ids[m_race_idx];
+		rpg.actor_proto = m_female ? "female" : "male";
 		SinglePlayerMode::clampRacialStats(rpg);
+		rpg.tag_skills = m_tag_skills;
+		for(int sk : rpg.tag_skills) {
+			if(sk >= 0 && sk < SoldierRPG::skill_count)
+				rpg.skills[sk] += 20;
+		}
+		rpg.traits = m_selected_traits;
 		rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
 		rpg.ap = rpg.max_ap;
 		cs.soldiers[char_name] = rpg;
 	}
 
 	PEditBox m_name_edit;
-	PButton m_premade_btn, m_race_btn, m_diff_btn, m_tough_btn;
+	PButton m_sex_btn, m_age_btn, m_premade_btn, m_race_btn, m_diff_btn, m_tough_btn;
 	PButton m_stat_btns[7];
+	PButton m_trait_btns[8];
+	PButton m_tag_btns[12];
 	int m_premade_idx = 0;
 	int m_race_idx = 0;
+	bool m_female = false;
+	int m_age = 24;
 	int m_stats[7] = {6, 6, 6, 5, 6, 6, 5};
+	vector<int> m_tag_skills;
+	vector<string> m_selected_traits;
 	int m_difficulty = 1;
 	bool m_tough_guy = false;
 };
@@ -985,37 +1203,38 @@ class LoadSaveDialog : public ui::Window {
 	LoadSaveDialog(const IRect &rect, const vector<string> &slots)
 		: Window(rect), m_slots(slots) {
 		int w = width(), h = height();
+		if(!m_slots.empty())
+			m_selected_idx = 0;
 
-		PTextBox title_box =
-			make_shared<TextBox>(IRect(12, 10, w - 12, 36), "Select Saved Campaign Slot");
-		title_box->setFont(WindowStyle::fonts[1]);
-		attach(title_box);
+		// Left slot rack inside native back/saveload.zar (800x600 aspect, e.g. 680x510)
+		int bx0 = 30;
+		int bx1 = max(240, w / 2 + 16);
+		int bh = 30;
+		int step = 36;
 
-		int bx0 = 36, bx1 = w - 36;
-		int bh = 28;
-		int step = 34;
-
-		for(int y = 46; y + bh <= h - 44; y += step) {
+		for(int y = 66; y + bh <= h - 62; y += step) {
 			PButton btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "",
 											  (int)m_slot_btns.size() + 1);
 			attach(btn);
 			m_slot_btns.push_back(std::move(btn));
 		}
 		if(m_slot_btns.empty()) {
-			PButton btn = make_shared<Button>(IRect(bx0, 46, bx1, 46 + bh), "", 1);
+			PButton btn = make_shared<Button>(IRect(bx0, 66, bx1, 66 + bh), "", 1);
 			attach(btn);
 			m_slot_btns.push_back(std::move(btn));
 		}
 
+		// Footer buttons: optional pagination on left, LOAD & CANCEL on right
+		int fy0 = h - 44, fy1 = h - 14;
 		if(m_slots.size() > m_slot_btns.size()) {
-			m_prev_btn = make_shared<Button>(IRect(36, h - 34, 116, h - 10), "< Prev", -1);
-			m_next_btn = make_shared<Button>(IRect(w - 116, h - 34, w - 36, h - 10), "Next >", -2);
+			m_prev_btn = make_shared<Button>(IRect(30, fy0, 114, fy1), "< Prev", -1);
+			m_next_btn = make_shared<Button>(IRect(122, fy0, 206, fy1), "Next >", -2);
 			attach(m_prev_btn);
 			attach(m_next_btn);
-			attach(make_shared<Button>(IRect(w / 2 - 55, h - 34, w / 2 + 55, h - 10), "Cancel", 0));
-		} else {
-			attach(make_shared<Button>(IRect(w / 2 - 60, h - 34, w / 2 + 60, h - 10), "Cancel", 0));
 		}
+		m_load_btn = make_shared<Button>(IRect(w - 260, fy0, w - 146, fy1), "LOAD", -10);
+		attach(m_load_btn);
+		attach(make_shared<Button>(IRect(w - 138, fy0, w - 28, fy1), "CANCEL", 0));
 
 		refreshPage();
 	}
@@ -1040,10 +1259,21 @@ class LoadSaveDialog : public ui::Window {
 				}
 				return true;
 			}
+			if(event.value == -10) { // LOAD button
+				if(m_selected_idx >= 0 && m_selected_idx < (int)m_slots.size())
+					close(m_selected_idx + 1);
+				return true;
+			}
 			if(event.value > 0) {
 				int slot_idx = m_page * (int)m_slot_btns.size() + (event.value - 1);
-				if(slot_idx >= 0 && slot_idx < (int)m_slots.size())
-					close(slot_idx + 1);
+				if(slot_idx >= 0 && slot_idx < (int)m_slots.size()) {
+					if(m_selected_idx == slot_idx) {
+						close(slot_idx + 1);
+					} else {
+						m_selected_idx = slot_idx;
+						refreshPage();
+					}
+				}
 				return true;
 			}
 			close(0);
@@ -1056,15 +1286,67 @@ class LoadSaveDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		FRect r(float2(0, 0), float2(rect().size()));
-		if(auto back = res::getGuiTexture("back/Menu")) {
+		int w = width(), h = height();
+		FRect r(float2(0, 0), float2(w, h));
+		PVImageView back = res::getGuiTexture("back/saveload");
+		if(!back)
+			back = res::getGuiTexture("back/Menu");
+		if(back) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r);
 			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.30f));
 			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		}
+
+		// Retail yellow stencil title
+		const auto &stencil = res::getFont("transformers_20");
+		stencil.draw(out, float2(30.0f, 16.0f), {Color(255, 200, 0), ColorId::black}, "LOAD GAME");
+
+		// Highlight currently selected slot button
+		int per_page = max(1, (int)m_slot_btns.size());
+		int base = m_page * per_page;
+		if(m_selected_idx >= base && m_selected_idx < base + per_page) {
+			int local = m_selected_idx - base;
+			if(local >= 0 && local < (int)m_slot_btns.size() && m_slot_btns[local]->isVisible()) {
+				IRect br = m_slot_btns[local]->rect();
+				out.setMaterial({});
+				out.addRect(FRect(float(br.x() - 1), float(br.y() - 1), float(br.ex() + 1),
+								  float(br.ey() + 1)),
+							FColor(0.95f, 0.80f, 0.18f, 0.98f));
+			}
+		}
+
+		// Right-side CRT slot details box
+		int dx0 = max(258, w / 2 + 34);
+		int dx1 = w - 28;
+		IRect detail_box(dx0, 66, dx1, h - 62);
+		out.setMaterial({});
+		out.addFilledRect(FRect(detail_box), FColor(0.02f, 0.06f, 0.03f, 0.82f));
+		out.addRect(FRect(detail_box), FColor(0.32f, 0.50f, 0.30f, 0.92f));
+
+		const auto &font = res::getFont(WindowStyle::fonts[0]);
+		float tx = float(detail_box.x() + 12);
+		float ty = float(detail_box.y() + 14);
+		font.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, "SELECTED SLOT");
+		ty += 28.0f;
+		if(m_selected_idx >= 0 && m_selected_idx < (int)m_slots.size()) {
+			const string &slot = m_slots[m_selected_idx];
+			string label = slot == "quicksave" ? string("QuickSave (F9)") : slot;
+			font.draw(out, float2(tx, ty), {Color(195, 240, 200), ColorId::black}, label);
+			ty += 26.0f;
+			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
+					  format("Slot % of %", m_selected_idx + 1, (int)m_slots.size()));
+			ty += 30.0f;
+			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
+					  "Click LOAD or click slot");
+			ty += 20.0f;
+			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
+					  "again to resume campaign.");
+		} else {
+			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
+					  "No save slot selected.");
 		}
 	}
 
@@ -1079,6 +1361,8 @@ class LoadSaveDialog : public ui::Window {
 			int idx = base + r;
 			if(idx < (int)m_slots.size()) {
 				string label = m_slots[idx] == "quicksave" ? string("QuickSave (F9)") : m_slots[idx];
+				if(idx == m_selected_idx)
+					label = "> " + label;
 				m_slot_btns[r]->setText(label.c_str());
 				m_slot_btns[r]->setVisible(true);
 				m_slot_btns[r]->enable(true);
@@ -1091,13 +1375,17 @@ class LoadSaveDialog : public ui::Window {
 			m_prev_btn->enable(m_page > 0);
 		if(m_next_btn)
 			m_next_btn->enable(m_page + 1 < total_pages);
+		if(m_load_btn)
+			m_load_btn->enable(m_selected_idx >= 0 && m_selected_idx < (int)m_slots.size());
 	}
 
 	vector<string> m_slots;
 	vector<PButton> m_slot_btns;
 	PButton m_prev_btn;
 	PButton m_next_btn;
+	PButton m_load_btn;
 	int m_page = 0;
+	int m_selected_idx = -1;
 };
 
 }
@@ -1182,7 +1470,12 @@ void MainMenuLoop::launchMap(const string &map_name, bool fresh_campaign) {
 void MainMenuLoop::launchNewCampaign() {
 	m_intro_video.close();
 	m_intro_starts_campaign = false;
-	int2 box_size(min(rect().width() - 40, 680), min(rect().height() - 40, 480));
+	// Exact 4:3 (800x600) aspect ratio for native back/CharCreate.zar: 720x540 centered in 1280x720
+	int max_w = min(rect().width() - 40, 720);
+	int max_h = min(rect().height() - 40, 540);
+	int bw = min(max_w, (max_h * 4) / 3);
+	int bh = (bw * 3) / 4;
+	int2 box_size(bw, bh);
 	int2 pos = center();
 	m_char_create_dialog =
 		make_shared<CharCreateDialog>(IRect(pos - box_size / 2, pos + box_size / 2));
@@ -1317,11 +1610,16 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 				launchSavedSlot(slots[0]);
 			} else {
 				m_load_slots = std::move(slots);
-				int h = clamp(96 + (int)m_load_slots.size() * 34, 180, rect().height() - 40);
-				int2 box_size(min(rect().width() - 40, 420), h);
+				// Exact 4:3 (800x600) aspect ratio for native back/saveload.zar: 680x510 centered
+				int max_w = min(rect().width() - 40, 680);
+				int max_h = min(rect().height() - 40, 510);
+				int bw = min(max_w, (max_h * 4) / 3);
+				int bh = (bw * 3) / 4;
+				int2 box_size(bw, bh);
 				int2 pos = center();
 				m_load_dialog = make_shared<LoadSaveDialog>(
 					IRect(pos - box_size / 2, pos + box_size / 2), m_load_slots);
+				setMenuButtonsVisible(false);
 				attach(m_load_dialog, true);
 				m_mode = mode_dialog;
 			}
@@ -1421,6 +1719,7 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_load_dialog.get() == ev.source) {
 		m_load_dialog.reset();
+		setMenuButtonsVisible(true);
 		m_mode = mode_normal;
 		if(ev.value > 0 && ev.value <= (int)m_load_slots.size())
 			launchSavedSlot(m_load_slots[ev.value - 1]);
@@ -1573,6 +1872,7 @@ bool MainMenuLoop::onTick(double time_diff) {
 		if(m_load_dialog) {
 			detach(m_load_dialog);
 			m_load_dialog.reset();
+			setMenuButtonsVisible(true);
 			m_load_slots.clear();
 		}
 		m_mode = mode_normal;

@@ -118,27 +118,38 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		sfont.draw(out, label_rect, ap_style, format("%AP", ap_cost));
 
 		if(m_weapon.proto().max_ammo > 0) {
-			// Retail vertical green ammo bar along the right edge of the weapon bay
-			float frac = clamp(float(m_ammo_count) / float(m_weapon.proto().max_ammo), 0.0f, 1.0f);
-			FRect bar_bg(rect.ex() - 7.0f, rect.y() + 5.0f, rect.ex() - 2.0f, rect.ey() - 5.0f);
+			// Retail vertical ammo bar inside a recessed dark channel along the right edge
+			FRect bar_bg(rect.ex() - 8.0f, rect.y() + 5.0f, rect.ex() - 2.0f, rect.ey() - 5.0f);
 			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(bar_bg, FColor(0.05f, 0.08f, 0.05f, 0.90f));
-			float fill_h = bar_bg.height() * frac;
-			if(fill_h > 0.5f) {
-				FColor bar_col = frac > 0.25f ? FColor(0.22f, 0.88f, 0.28f, 0.95f) :
-												FColor(0.92f, 0.28f, 0.20f, 0.95f);
-				out.addFilledRect(FRect(bar_bg.x() + 1.0f, bar_bg.ey() - fill_h, bar_bg.ex() - 1.0f,
-										bar_bg.ey()),
-								  bar_col);
+			if(m_ammo_count <= 0) {
+				out.addFilledRect(bar_bg, FColor(0.08f, 0.03f, 0.03f, 0.92f));
+				out.addRect(bar_bg, FColor(0.92f, 0.22f, 0.18f, 0.95f));
+				out.setMaterial({});
+				FontStyle empty_style{(IColor)FColor(0.98f, 0.26f, 0.22f, 1.0f), ColorId::black,
+									  HAlign::right, VAlign::bottom};
+				sfont.draw(out, label_rect, empty_style, "EMPTY");
+			} else {
+				float frac =
+					clamp(float(m_ammo_count) / float(m_weapon.proto().max_ammo), 0.0f, 1.0f);
+				out.addFilledRect(bar_bg, FColor(0.04f, 0.07f, 0.04f, 0.92f));
+				float inner_h = max(0.0f, bar_bg.height() - 2.0f);
+				float fill_h = inner_h * frac;
+				if(fill_h > 0.5f) {
+					FColor bar_col = frac > 0.25f ? FColor(0.22f, 0.88f, 0.28f, 0.95f) :
+													FColor(0.92f, 0.28f, 0.20f, 0.95f);
+					out.addFilledRect(FRect(bar_bg.x() + 1.0f, bar_bg.ey() - 1.0f - fill_h,
+											bar_bg.ex() - 1.0f, bar_bg.ey() - 1.0f),
+									  bar_col);
+				}
+				out.addRect(bar_bg, FColor(0.32f, 0.36f, 0.28f, 0.90f));
+				out.setMaterial({});
 			}
-			out.addRect(bar_bg, FColor(0.32f, 0.36f, 0.28f, 0.90f));
-			out.setMaterial({});
 		}
 	} else {
 		const auto &sfont = res::getFont("liberation_16");
 		FRect label_rect(rect.min() + float2(6.0f, 4.0f), rect.max() - float2(6.0f, 4.0f));
 		sfont.draw(out, label_rect,
-				   {Color(200, 185, 115), ColorId::black, HAlign::left, VAlign::top}, "UNARMED");
+				   {Color(200, 185, 115), ColorId::black, HAlign::left, VAlign::top}, "PUNCH");
 		sfont.draw(out, label_rect,
 				   {Color(215, 200, 110), ColorId::black, HAlign::left, VAlign::bottom}, "3AP");
 	}

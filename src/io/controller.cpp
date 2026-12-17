@@ -5022,12 +5022,21 @@ void Controller::onInput(const InputEvent &event) {
 		} else if(pc_unconscious) {
 			showHudNotification("Active soldier is unconscious!");
 		} else if(m_pc_controller) {
+			int reload_ap = 2;
+			bool mag_full = false;
+			if(!m_pc_controller->canReload(&reload_ap, &mag_full)) {
+				showHudNotification(mag_full ? "Magazine is already full." :
+											   "No spare ammunition in inventory.");
+				return;
+			}
 			if(auto *sp = singlePlayerMode()) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
-				if(sp->combatMode() != CM::real_time && !sp->spendAP(2)) {
-					showHudNotification(sp->combatMode() == CM::turn_based ?
-											"Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
-											"Not enough AP to reload (2 AP)");
+				if(sp->combatMode() != CM::real_time && !sp->spendAP(float(reload_ap))) {
+					showHudNotification(
+						sp->combatMode() == CM::turn_based ?
+							stdFormat("Not enough AP to reload (%d AP) - Press ENTER to End Turn",
+									  reload_ap) :
+							stdFormat("Not enough AP to reload (%d AP)", reload_ap));
 					return;
 				}
 			}
@@ -5222,27 +5231,29 @@ void Controller::onInput(const InputEvent &event) {
 	}
 	else if(event.keyDown('s'))
 		m_hud->showLayer(hud::layer_stats);
-	else if(event.keyDown('q')) {
-		if(enemy_turn)
+	else if(event.keyDown('q') || event.keyDown('a') || event.keyDown('z')) {
+		Stance target_stance = event.keyDown('q') ? Stance::stand :
+							   event.keyDown('a') ? Stance::crouch :
+													Stance::prone;
+		if(enemy_turn) {
 			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
+		} else if(pc_unconscious) {
 			showHudNotification("Active soldier is unconscious!");
-		else if(m_pc_controller)
-			m_pc_controller->setStance(Stance::stand);
-	} else if(event.keyDown('a')) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(m_pc_controller)
-			m_pc_controller->setStance(Stance::crouch);
-	} else if(event.keyDown('z')) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(m_pc_controller)
-			m_pc_controller->setStance(Stance::prone);
+		} else if(m_pc_controller) {
+			if(actor && actor->stance() == target_stance)
+				return;
+			if(auto *sp = singlePlayerMode()) {
+				using CM = std::decay_t<decltype(sp->combatMode())>;
+				if(sp->combatMode() != CM::real_time && !sp->spendAP(2.0f)) {
+					showHudNotification(
+						sp->combatMode() == CM::turn_based ?
+							"Not enough AP to change stance (2 AP) - Press ENTER to End Turn" :
+							"Not enough AP to change stance (2 AP)");
+					return;
+				}
+			}
+			m_pc_controller->setStance(target_stance);
+		}
 	} else if(event.keyDown('l') && singlePlayerMode()) {
 		openHubModal(HubModal::char_sheet);
 	} else if(event.keyDown('e') && singlePlayerMode()) {
@@ -5497,20 +5508,35 @@ void Controller::onInput(const InputEvent &event) {
 			}
 
 			int fired_count = 0;
+			int out_of_ammo_count = 0;
+			int bad_stance_count = 0;
+			bool low_ap = false;
 			for(int pc_idx : firing_indices) {
 				PlayableCharacter *member = sp->pcAt(pc_idx);
 				Actor *member_actor =
 					member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
 				if(!member_actor || member_actor->isDead())
 					continue;
+				const auto &mw = member_actor->inventory().weapon();
+				if(mw.needAmmo() && member_actor->inventory().ammo().count == 0) {
+					out_of_ammo_count++;
+					continue;
+				}
+				if(!mw.isDummy() &&
+				   !member_actor->proto().canUseWeapon(mw.classId(), member_actor->stance())) {
+					bad_stance_count++;
+					continue;
+				}
 				Maybe<AttackMode> member_mode = pickAttackMode(member_actor);
 				if(uses_ap) {
 					SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
 					AttackMode eff_mode = resolveAttackMode(member_actor, member_mode);
 					float ap_cost =
 						float(sp->weaponAPCost(member_actor, eff_mode, sp->aimZone(member_actor)));
-					if(!mrpg || mrpg->unconscious || mrpg->ap < ap_cost)
+					if(!mrpg || mrpg->unconscious || mrpg->ap < ap_cost) {
+						low_ap = true;
 						continue;
+					}
 					mrpg->ap = max(0.0f, mrpg->ap - ap_cost);
 				}
 				if(entity)
@@ -5521,13 +5547,28 @@ void Controller::onInput(const InputEvent &event) {
 									   member->entityRef());
 				fired_count++;
 			}
-			if(uses_ap && fired_count == 0) {
-				showHudNotification(
-					sp->combatMode() == CM::turn_based ?
-						"Not enough AP to attack - Press ENTER to End Turn" :
-						"Not enough AP to attack");
+			if(fired_count == 0) {
+				if(low_ap && uses_ap) {
+					showHudNotification(
+						sp->combatMode() == CM::turn_based ?
+							"Not enough AP to attack - Press ENTER to End Turn" :
+							"Not enough AP to attack");
+				} else if(out_of_ammo_count > 0) {
+					showHudNotification("Out of ammo! Press R to reload.");
+				} else if(bad_stance_count > 0) {
+					showHudNotification("Cannot use weapon in current stance.");
+				}
 			}
 		} else {
+			const auto &w = actor->inventory().weapon();
+			if(w.needAmmo() && actor->inventory().ammo().count == 0) {
+				showHudNotification("Out of ammo! Press R to reload.");
+				return;
+			}
+			if(!w.isDummy() && !actor->proto().canUseWeapon(w.classId(), actor->stance())) {
+				showHudNotification("Cannot use weapon in current stance.");
+				return;
+			}
 			if(sp) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
 				int cur_aim = sp->aimZone(actor);
@@ -5755,19 +5796,6 @@ void Controller::onInput(const InputEvent &event) {
 		m_full_isect = m_viewer.pixelIntersect(pick_pos, m_actor_ref);
 		if(m_full_isect.empty())
 			m_full_isect = m_viewer.trace(screen_ray, m_actor_ref);
-
-		if(!m_full_isect.empty() && actor && !pc_unconscious) {
-			// TODO: send it only, when no other order is in progress (or has been sent and
-			// wasn't finished)
-			if(m_full_isect.distance() < (float)inf && m_full_isect.distance() > (float)-inf) {
-				float3 look_at = m_screen_ray.at(m_full_isect.distance());
-				if(look_at != m_last_look_at &&
-				   distance(look_at.xz(), actor->boundingBox().center().xz()) > 5.0f) {
-					m_world->sendOrder(new LookAtOrder(look_at), m_actor_ref);
-					m_last_look_at = look_at;
-				}
-			}
-		}
 	} else if(event.mouseButtonDown(InputButton::left) && !event.pressed(InputModifier::lctrl)) {
 		if(singlePlayerMode() && !mouse_over_hud) {
 			m_drag_selecting = true;
@@ -9093,8 +9121,9 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	FRect panel(top_left, top_left + float2(panel_w, panel_h));
 
 	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.38f));
-	drawRetailPanel(canvas, panel, "back/Menu", FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.52f);
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.28f));
+	const char *dlg_bg = (panel.height() > panel.width() * 0.75f) ? "back/Tutor" : "back/speech";
+	drawRetailPanel(canvas, panel, dlg_bg, FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.28f);
 
 	float title_y = panel.y() + pad;
 	font.draw(canvas, float2(panel.x() + pad, title_y),
@@ -11172,7 +11201,24 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.42f, 0.95f), 0.54f);
+	{
+		float mid_x = panel.x() + panel.width() * 0.5f;
+		FRect left_half(panel.min(), float2(mid_x, panel.ey()));
+		FRect right_half(float2(mid_x, panel.y()), panel.max());
+		auto left_tex = res::getGuiTexture("back/lequip");
+		auto right_tex = res::getGuiTexture("back/rloot");
+		if(left_tex && right_tex) {
+			canvas.setMaterial({left_tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(left_half);
+			canvas.setMaterial({right_tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(right_half);
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(panel, FColor(0.03f, 0.04f, 0.03f, 0.24f));
+			canvas.addRect(panel, FColor(0.45f, 0.72f, 0.42f, 0.95f));
+		} else {
+			drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.42f, 0.95f), 0.24f);
+		}
+	}
 
 	string target_title = container ? string("CONTAINER") : string("CORPSE");
 	if(container && !container->proto().name.empty())

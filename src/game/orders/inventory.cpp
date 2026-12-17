@@ -48,14 +48,31 @@ void EquipItemOrder::save(MemoryStream &sr) const {
 }
 
 bool Actor::handleOrder(EquipItemOrder &order, EntityEvent event, const EntityEventParams &params) {
+	ItemType item_type = order.m_item.type();
+
+	if(item_type == ItemType::ammo) {
+		if(event == EntityEvent::init_order) {
+			int item_id = m_inventory.find(order.m_item);
+			if(item_id == -1)
+				return false;
+			if(m_inventory.ammo().item == order.m_item &&
+			   m_inventory.ammo().count >= m_inventory.weapon().maxAmmo())
+				return false;
+			int count = min(m_inventory.weapon().maxAmmo(), m_inventory[item_id].count);
+			if(count)
+				m_inventory.equip(item_id, count);
+			replicateSound(m_inventory.weapon().soundId(WeaponSoundType::reload), pos());
+			animate(Action::magic);
+		}
+		if(event == EntityEvent::anim_finished)
+			return false;
+		return true;
+	}
+
 	int item_id = m_inventory.find(order.m_item);
 	if(item_id == -1)
 		return false;
-	ItemType item_type = order.m_item.type();
 
-	if(item_type == ItemType::ammo && m_inventory.ammo().item == order.m_item &&
-	   m_inventory.ammo().count == m_inventory.weapon().maxAmmo())
-		return false;
 	if(item_type == ItemType::armour && m_inventory.armour() == order.m_item)
 		return false;
 	if(item_type == ItemType::weapon && m_inventory.weapon() == order.m_item)
@@ -67,16 +84,12 @@ bool Actor::handleOrder(EquipItemOrder &order, EntityEvent event, const EntityEv
 			//TODO: maybe we should make sure that animation will be properly updated for a new weapon
 			return false;
 		}
-		if(item_type == ItemType::ammo)
-			replicateSound(m_inventory.weapon().soundId(WeaponSoundType::reload), pos());
 
 		//TODO: magic_hi animation when object to be picked up is high enough
 		animate(item_type == ItemType::armour ? Action::magic_low : Action::magic);
 	}
 	if(event == EntityEvent::anim_finished) {
 		int count = 1;
-		if(item_type == ItemType::ammo)
-			count = min(m_inventory.weapon().maxAmmo(), m_inventory[item_id].count);
 		if(count) {
 			m_inventory.equip(item_id, count);
 		}
