@@ -43,6 +43,13 @@ class HudButton : public HudWidget {
 	void setLabel(const string &label) { m_label = label; }
 	const string &label() const { return m_label; }
 
+	void setTooltip(const char *text) { m_tooltip = text ? text : ""; }
+	const string &tooltip() const { return m_tooltip; }
+
+	static void drawTooltipBox(Canvas2D &out, const FRect &anchor_rect, const string &text,
+							   float alpha = 1.0f, float clamp_min_x = -1e9f,
+							   float clamp_max_x = 1e9f);
+
 	void setIcon(HudIcon icon) { m_icon_id = icon; }
 	void setAccelerator(int accel) { m_accelerator = accel; }
 	void setRetailTextures(const char *back_tex, const char *up_tex, const char *dn_tex,
@@ -62,6 +69,7 @@ class HudButton : public HudWidget {
 	bool m_retail_big_bar = false;
 
 	string m_label;
+	string m_tooltip;
 	float m_enabled_time = 0.0f;
 	float m_highlighted_time = 0.0f;
 	float m_greyed_time = 0.0f;

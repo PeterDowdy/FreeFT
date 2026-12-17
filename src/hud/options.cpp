@@ -19,11 +19,6 @@ namespace {
 	const float2 s_menu_bar_size(240.0f, 40.0f);
 	const float s_menu_bar_gap = 10.0f;
 
-	const float2 s_button_size(276.0f, 26.0f);
-	const float s_step_btn_width = 36.0f;
-	const float s_row_gap = 4.0f;
-	const float s_vgap = 6.0f;
-
 	struct TacticalActionDef {
 		const char *action;
 		const char *display_name;
@@ -66,6 +61,14 @@ namespace {
 		if(key > 32 && key < 127)
 			return string(1, (char)key);
 		return stdFormat("#%d", key);
+	}
+
+	string padKeyCol(const string &key_col) {
+		string out = key_col;
+		while(out.size() < 11)
+			out.push_back(' ');
+		out.push_back(' ');
+		return out;
 	}
 
 }
@@ -123,13 +126,27 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	attach(m_tab_display);
 	attach(m_tab_sound);
 
-	// Fit inside top two brown riveted plates of back/options_game.zar
-	m_btn_difficulty = make_shared<HudClickButton>(FRect(64.0f, 78.0f, 286.0f, 120.0f));
-	m_btn_difficulty->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
-	m_btn_tough_guy = make_shared<HudClickButton>(FRect(326.0f, 78.0f, 548.0f, 120.0f));
-	m_btn_tough_guy->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
-	attach(m_btn_difficulty);
-	attach(m_btn_tough_guy);
+	// Game tab: 8 retail switches across the 8 riveted plates (2 cols x 4 rows)
+	auto makeGamePlate = [&](float x0, float y0) -> PHudButton {
+		auto btn = make_shared<HudClickButton>(FRect(x0, y0, x0 + 236.0f, y0 + 40.0f));
+		btn->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+		attach(btn);
+		return btn;
+	};
+	const float col_l = 52.0f;
+	const float col_r = 328.0f;
+	const float plate_y0 = 72.0f;
+	const float plate_stride = 64.0f;
+
+	m_btn_difficulty = makeGamePlate(col_l, plate_y0 + plate_stride * 0.0f);
+	m_btn_message_flow = makeGamePlate(col_l, plate_y0 + plate_stride * 1.0f);
+	m_btn_language_filter = makeGamePlate(col_l, plate_y0 + plate_stride * 2.0f);
+	m_btn_violence_level = makeGamePlate(col_l, plate_y0 + plate_stride * 3.0f);
+
+	m_btn_run_mode = makeGamePlate(col_r, plate_y0 + plate_stride * 0.0f);
+	m_btn_formations = makeGamePlate(col_r, plate_y0 + plate_stride * 1.0f);
+	m_btn_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 2.0f);
+	m_btn_fast_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 3.0f);
 
 	// Retail footer: DEFAULT | DONE | CANCEL
 	m_btn_opt_default = make_shared<HudClickButton>(FRect(18.0f, opt_h - 38.0f, 134.0f, opt_h - 10.0f));
@@ -147,45 +164,58 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	attach(m_btn_opt_done);
 	attach(m_btn_opt_cancel);
 
-	// Sound tab: fit inside left slider rack of back/options_sound.zar (x=26..368)
+	// Sound tab: all 6 retail volume rows inside left slider rack (x=26..368)
 	const float sx0 = 26.0f, sx1 = 368.0f;
-	float sy = 96.0f;
-	auto makeVolumeRow = [&](PHudButton &dec, PHudButton &label, PHudButton &inc) {
-		dec = make_shared<HudClickButton>(FRect(sx0, sy, sx0 + 36.0f, sy + 28.0f));
+	float sy = 68.0f;
+	auto makeStepperRow = [&](float y, PHudButton &dec, PHudButton &label, PHudButton &inc) {
+		dec = make_shared<HudClickButton>(FRect(sx0, y, sx0 + 36.0f, y + 28.0f));
 		dec->setLabel("-");
-		label = make_shared<HudButton>(FRect(sx0 + 42.0f, sy, sx1 - 42.0f, sy + 28.0f));
-		inc = make_shared<HudClickButton>(FRect(sx1 - 36.0f, sy, sx1, sy + 28.0f));
+		label = make_shared<HudButton>(FRect(sx0 + 42.0f, y, sx1 - 42.0f, y + 28.0f));
+		inc = make_shared<HudClickButton>(FRect(sx1 - 36.0f, y, sx1, y + 28.0f));
 		inc->setLabel("+");
 		attach(dec);
 		attach(label);
 		attach(inc);
-		sy += 44.0f;
 	};
 
-	makeVolumeRow(m_sfx_dec, m_sfx_label, m_sfx_inc);
-	makeVolumeRow(m_music_dec, m_music_label, m_music_inc);
-	makeVolumeRow(m_voice_dec, m_voice_label, m_voice_inc);
-	makeVolumeRow(m_ambient_dec, m_ambient_label, m_ambient_inc);
+	makeStepperRow(sy, m_master_dec, m_master_label, m_master_inc);
+	sy += 40.0f;
+	makeStepperRow(sy, m_sfx_dec, m_sfx_label, m_sfx_inc);
+	sy += 40.0f;
+	makeStepperRow(sy, m_voice_dec, m_voice_label, m_voice_inc);
+	sy += 40.0f;
+	makeStepperRow(sy, m_music_dec, m_music_label, m_music_inc);
+	sy += 40.0f;
+	makeStepperRow(sy, m_movies_dec, m_movies_label, m_movies_inc);
+	sy += 40.0f;
+	makeStepperRow(sy, m_ambient_dec, m_ambient_label, m_ambient_inc);
 
-	// Display / Keybind tab: fit inside left panel of back/options_display.zar (x=26..368)
-	m_kb_prev = make_shared<HudClickButton>(FRect(sx0, 96.0f, sx0 + 36.0f, 124.0f));
+	// Display tab: Gamma, Scroll Speed, Tooltips + compact Keybind selector (x=26..368)
+	makeStepperRow(68.0f, m_gamma_dec, m_gamma_label, m_gamma_inc);
+	makeStepperRow(106.0f, m_scroll_dec, m_scroll_label, m_scroll_inc);
+
+	m_btn_tooltips = make_shared<HudClickButton>(FRect(sx0, 144.0f, sx1, 174.0f));
+	m_btn_tooltips->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	attach(m_btn_tooltips);
+
+	m_kb_prev = make_shared<HudClickButton>(FRect(sx0, 194.0f, sx0 + 36.0f, 222.0f));
 	m_kb_prev->setLabel("<");
-	m_kb_label = make_shared<HudClickButton>(FRect(sx0 + 42.0f, 96.0f, sx1 - 42.0f, 124.0f));
-	m_kb_next = make_shared<HudClickButton>(FRect(sx1 - 36.0f, 96.0f, sx1, 124.0f));
+	m_kb_label = make_shared<HudClickButton>(FRect(sx0 + 42.0f, 194.0f, sx1 - 42.0f, 222.0f));
+	m_kb_next = make_shared<HudClickButton>(FRect(sx1 - 36.0f, 194.0f, sx1, 222.0f));
 	m_kb_next->setLabel(">");
 	attach(m_kb_prev);
 	attach(m_kb_label);
 	attach(m_kb_next);
 
 	const float half_w = (sx1 - sx0 - 6.0f) * 0.5f;
-	m_kb_rebind = make_shared<HudClickButton>(FRect(sx0, 140.0f, sx0 + half_w, 168.0f));
+	m_kb_rebind = make_shared<HudClickButton>(FRect(sx0, 230.0f, sx0 + half_w, 258.0f));
 	m_kb_rebind->setLabel("Rebind Key");
-	m_kb_reset = make_shared<HudClickButton>(FRect(sx0 + half_w + 6.0f, 140.0f, sx1, 168.0f));
+	m_kb_reset = make_shared<HudClickButton>(FRect(sx0 + half_w + 6.0f, 230.0f, sx1, 258.0f));
 	m_kb_reset->setLabel("Reset Keybinds");
 	attach(m_kb_rebind);
 	attach(m_kb_reset);
 
-	// Shared BACK button at bottom of sub-pages
+	// Shared BACK button at bottom of quick_keys sub-page
 	float back_y = rect().height() - 52.0f;
 	m_btn_back = make_shared<HudClickButton>(
 		FRect(float2(bar_x, back_y), float2(bar_x + s_menu_bar_size.x, back_y + 36.0f)));
@@ -193,18 +223,35 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	m_btn_back->setRetailTextures("btn/big/7", "btn/big/Up", "btn/big/Dn", true);
 	attach(m_btn_back);
 
-	refreshVolumeLabels();
+	refreshOptionLabels();
 	refreshKeybindLabel();
+	rebuildQuickKeys();
 	updatePageVisibility();
 }
 
 void HudOptions::setVisible(bool is_visible, bool animate) {
+	if(!is_visible && m_options_session_active) {
+		// Closing options without clicking DONE reverts pending changes
+		m_pending_config = m_initial_config;
+		applyAudioPreview(m_initial_config);
+		m_options_session_active = false;
+	}
 	if(is_visible && !this->isVisible())
 		setPage(Page::menu);
 	HudLayer::setVisible(is_visible, animate);
 }
 
 void HudOptions::setPage(Page page) {
+	if(page == Page::options && !m_options_session_active) {
+		m_initial_config = Config("game");
+		m_pending_config = m_initial_config;
+		m_options_session_active = true;
+		refreshOptionLabels();
+		refreshKeybindLabel();
+	}
+	if(page == Page::quick_keys)
+		rebuildQuickKeys();
+
 	m_page = page;
 	m_awaiting_keybind = false;
 	setTitle("");
@@ -224,8 +271,8 @@ void HudOptions::updatePageVisibility() {
 	bool is_menu = (m_page == Page::menu);
 	bool is_opts = (m_page == Page::options);
 	bool is_game_tab = is_opts && (m_opt_tab == 0);
-	bool is_sound_tab = is_opts && (m_opt_tab == 2);
 	bool is_disp_tab = is_opts && (m_opt_tab == 1);
+	bool is_sound_tab = is_opts && (m_opt_tab == 2);
 
 	for(auto &b : {m_btn_quick_keys, m_btn_save_game, m_btn_load_game, m_btn_options,
 				   m_btn_exit_main, m_btn_done}) {
@@ -244,23 +291,65 @@ void HudOptions::updatePageVisibility() {
 	if(m_tab_sound)
 		m_tab_sound->setEnabled(is_sound_tab);
 
-	if(m_btn_difficulty)
-		m_btn_difficulty->setVisible(is_game_tab, false);
-	if(m_btn_tough_guy)
-		m_btn_tough_guy->setVisible(is_game_tab, false);
+	for(auto &b : {m_btn_difficulty, m_btn_message_flow, m_btn_language_filter,
+				   m_btn_violence_level, m_btn_run_mode, m_btn_formations, m_btn_turn_based,
+				   m_btn_fast_turn_based}) {
+		if(b)
+			b->setVisible(is_game_tab, false);
+	}
 
-	for(auto &b : {m_sfx_dec, m_sfx_label, m_sfx_inc, m_music_dec, m_music_label, m_music_inc,
-				   m_voice_dec, m_voice_label, m_voice_inc, m_ambient_dec, m_ambient_label,
+	for(auto &b : {m_gamma_dec, m_gamma_label, m_gamma_inc, m_scroll_dec, m_scroll_label,
+				   m_scroll_inc, m_btn_tooltips, m_kb_prev, m_kb_label, m_kb_next, m_kb_rebind,
+				   m_kb_reset}) {
+		if(b)
+			b->setVisible(is_disp_tab, false);
+	}
+
+	for(auto &b : {m_master_dec, m_master_label, m_master_inc, m_sfx_dec, m_sfx_label, m_sfx_inc,
+				   m_voice_dec, m_voice_label, m_voice_inc, m_music_dec, m_music_label, m_music_inc,
+				   m_movies_dec, m_movies_label, m_movies_inc, m_ambient_dec, m_ambient_label,
 				   m_ambient_inc}) {
 		if(b)
 			b->setVisible(is_sound_tab, false);
 	}
-	for(auto &b : {m_kb_prev, m_kb_label, m_kb_next, m_kb_rebind, m_kb_reset}) {
-		if(b)
-			b->setVisible(is_disp_tab, false);
-	}
+
 	if(m_btn_back)
 		m_btn_back->setVisible(m_page == Page::quick_keys, false);
+}
+
+void HudOptions::applyAudioPreview(const Config &cfg) {
+	float master = clamp(cfg.master_volume, 0.0f, 1.0f);
+	audio::setSfxVolume(clamp(cfg.sfx_volume * master, 0.0f, 1.0f));
+	audio::setMusicVolume(clamp(cfg.music_volume * master, 0.0f, 1.0f));
+	audio::setVoiceVolume(clamp(cfg.voice_volume * master, 0.0f, 1.0f));
+	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
+}
+
+void HudOptions::rebuildQuickKeys() {
+	Config cfg("game");
+	auto keyOf = [&](const char *action, int def_key) {
+		return formatKeyName(cfg.keyForAction(action, def_key));
+	};
+
+	m_quick_keys_lines.clear();
+	m_quick_keys_lines.push_back(padKeyCol("ESC") + "In-Game Menu");
+	m_quick_keys_lines.push_back(padKeyCol("I") + "Inventory");
+	m_quick_keys_lines.push_back(padKeyCol("C") + "Character Sheet");
+	m_quick_keys_lines.push_back(padKeyCol("B / P") + "Pip-Boy Briefing");
+	m_quick_keys_lines.push_back(padKeyCol("S") + "Skilldex");
+	m_quick_keys_lines.push_back(padKeyCol("1 - 6") + "Select Squad Member");
+	m_quick_keys_lines.push_back(padKeyCol("RMB") + "Cycle Cursor Mode (Move / Attack)");
+	m_quick_keys_lines.push_back(padKeyCol(keyOf("swap_weapon", InputKey::f5)) + "Swap Weapon");
+	m_quick_keys_lines.push_back(padKeyCol(keyOf("reload", 'r')) + "Reload Weapon");
+	m_quick_keys_lines.push_back(
+		padKeyCol(keyOf("stance", 't') + " / " + keyOf("sneak", 'x')) + "Stance / Sneak");
+	m_quick_keys_lines.push_back(
+		padKeyCol(keyOf("overwatch", 'w') + " / " + keyOf("stimpak", 'u')) + "Overwatch / Stimpak");
+	m_quick_keys_lines.push_back(
+		padKeyCol(keyOf("aim", 'y') + " / " + keyOf("grenade", 'g')) + "Aim Zone / Grenade");
+	m_quick_keys_lines.push_back(padKeyCol(keyOf("combat_mode", InputKey::f2)) + "Combat Mode");
+	m_quick_keys_lines.push_back(padKeyCol("F9 / F10") + "QuickSave / QuickLoad");
+	m_quick_keys_lines.push_back(padKeyCol("SPACE") + "Pause / End Turn");
 }
 
 void HudOptions::onDraw(Canvas2D &out) const {
@@ -289,65 +378,93 @@ void HudOptions::onDraw(Canvas2D &out) const {
 
 	if(m_page == Page::quick_keys) {
 		const auto &font = res::getFont("liberation_16");
-		FRect crt(r.x() + 20.0f, r.y() + 62.0f, r.ex() - 20.0f, r.ey() - 62.0f);
+		FRect crt(r.x() + 16.0f, r.y() + 58.0f, r.ex() - 16.0f, r.ey() - 58.0f);
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.90f * alpha()));
 		out.addRect(crt, FColor(0.24f, 0.60f, 0.24f, 0.90f * alpha()));
 
-		static const char *s_keys[] = {
-			"ESC         In-Game Menu",
-			"I           Inventory",
-			"C           Character Sheet",
-			"B / P       Pip-Boy Briefing",
-			"S           Skilldex",
-			"1 - 6       Select Squad Member",
-			"F5 / RMB    Swap Weapon / Fire Mode",
-			"R           Reload Weapon",
-			"T / X       Stance / Sneak",
-			"W / U       Overwatch / Stimpak",
-			"F9 / F10    QuickSave / QuickLoad",
-			"SPACE       Pause / End Turn",
-		};
-		float y = crt.y() + 8.0f;
+		float y = crt.y() + 6.0f;
 		Color green(140, 245, 140, (u8)(255 * alpha()));
 		Color shadow(0, 0, 0, (u8)(255 * alpha()));
-		for(const char *line : s_keys) {
-			if(y + 18.0f > crt.ey() - 4.0f)
+		for(const string &line : m_quick_keys_lines) {
+			if(y + 16.0f > crt.ey() - 4.0f)
 				break;
-			font.draw(out, float2(crt.x() + 12.0f, y), {green, shadow}, line);
-			y += 20.0f;
+			font.draw(out, float2(crt.x() + 8.0f, y), {green, shadow}, line);
+			y += 18.0f;
 		}
 		out.setMaterial({});
 	}
 }
 
-void HudOptions::refreshVolumeLabels() {
-	int sfx_pct = (int)std::lround(audio::sfxVolume() * 100.0f);
-	int music_pct = (int)std::lround(audio::musicVolume() * 100.0f);
-	int voice_pct = (int)std::lround(audio::voiceVolume() * 100.0f);
-	int ambient_pct = (int)std::lround(audio::ambientVolume() * 100.0f);
-	if(m_sfx_label)
-		m_sfx_label->setLabel(format("SFX: %%", sfx_pct, "%"));
-	if(m_music_label)
-		m_music_label->setLabel(format("Music: %%", music_pct, "%"));
-	if(m_voice_label)
-		m_voice_label->setLabel(format("Voice: %%", voice_pct, "%"));
-	if(m_ambient_label)
-		m_ambient_label->setLabel(format("Ambient: %%", ambient_pct, "%"));
-	Config cfg("game");
-	const char *dname = cfg.difficulty == 0 ? "Easy" : cfg.difficulty == 2 ? "Hard" : "Normal";
+void HudOptions::refreshOptionLabels() {
+	const Config &cfg = m_pending_config;
+
+	// Game tab: 8 switches
+	static const char *s_diff_names[4] = {"Easy", "Normal", "Hard", "Insane"};
+	static const char *s_msg_names[4] = {"Very Little", "Few", "Default", "All"};
+	static const char *s_viol_names[4] = {"None", "Minimal", "Normal", "Max Blood"};
+	static const char *s_run_names[3] = {"Always Walk", "Smart Run", "Always Run"};
+	static const char *s_tb_names[3] = {"Off (CTB)", "Individual", "Squad"};
+
 	if(m_btn_difficulty)
-		m_btn_difficulty->setLabel(stdFormat("DIFFICULTY: %s", dname));
-	if(m_btn_tough_guy)
-		m_btn_tough_guy->setLabel(
-			stdFormat("TOUGH GUY: %s", cfg.tough_guy ? "On" : "Off"));
+		m_btn_difficulty->setLabel(
+			stdFormat("DIFFICULTY: %s", s_diff_names[clamp(cfg.difficulty, 0, 3)]));
+	if(m_btn_message_flow)
+		m_btn_message_flow->setLabel(
+			stdFormat("MSG FLOW: %s", s_msg_names[clamp(cfg.message_flow, 0, 3)]));
+	if(m_btn_language_filter)
+		m_btn_language_filter->setLabel(
+			stdFormat("LANG FILTER: %s", cfg.language_filter ? "On" : "Off"));
+	if(m_btn_violence_level)
+		m_btn_violence_level->setLabel(
+			stdFormat("VIOLENCE: %s", s_viol_names[clamp(cfg.violence_level, 0, 3)]));
+
+	if(m_btn_run_mode)
+		m_btn_run_mode->setLabel(
+			stdFormat("RUN MODE: %s", s_run_names[clamp(cfg.run_mode, 0, 2)]));
+	if(m_btn_formations)
+		m_btn_formations->setLabel(
+			stdFormat("FORMATIONS: %s", cfg.formations_on ? "On" : "Off"));
+	if(m_btn_turn_based)
+		m_btn_turn_based->setLabel(
+			stdFormat("TURN BASED: %s", s_tb_names[clamp(cfg.turn_based_mode, 0, 2)]));
+	if(m_btn_fast_turn_based)
+		m_btn_fast_turn_based->setLabel(
+			stdFormat("FAST TB: %s", cfg.fast_turn_based ? "On" : "Off"));
+
+	// Display tab
+	if(m_gamma_label)
+		m_gamma_label->setLabel(stdFormat("Gamma: %.2f", cfg.gamma));
+	if(m_scroll_label)
+		m_scroll_label->setLabel(
+			stdFormat("Scroll Speed: %d%%", (int)std::lround(cfg.scroll_speed * 100.0f)));
+	if(m_btn_tooltips)
+		m_btn_tooltips->setLabel(stdFormat("TOOLTIPS: %s", cfg.show_tooltips ? "On" : "Off"));
+
+	// Sound tab: 6 volumes
+	if(m_master_label)
+		m_master_label->setLabel(
+			stdFormat("Master: %d%%", (int)std::lround(cfg.master_volume * 100.0f)));
+	if(m_sfx_label)
+		m_sfx_label->setLabel(stdFormat("SFX: %d%%", (int)std::lround(cfg.sfx_volume * 100.0f)));
+	if(m_voice_label)
+		m_voice_label->setLabel(
+			stdFormat("Voice: %d%%", (int)std::lround(cfg.voice_volume * 100.0f)));
+	if(m_music_label)
+		m_music_label->setLabel(
+			stdFormat("Music: %d%%", (int)std::lround(cfg.music_volume * 100.0f)));
+	if(m_movies_label)
+		m_movies_label->setLabel(
+			stdFormat("Movies: %d%%", (int)std::lround(cfg.movies_volume * 100.0f)));
+	if(m_ambient_label)
+		m_ambient_label->setLabel(
+			stdFormat("Ambient: %d%%", (int)std::lround(cfg.ambient_volume * 100.0f)));
 }
 
 void HudOptions::refreshKeybindLabel() {
 	int idx = clamp(m_selected_action, 0, s_tactical_action_count - 1);
 	const auto &def = s_tactical_actions[idx];
-	Config cfg("game");
-	int cur_key = cfg.keyForAction(def.action, def.default_key);
+	int cur_key = m_pending_config.keyForAction(def.action, def.default_key);
 	if(m_kb_label) {
 		if(m_awaiting_keybind)
 			m_kb_label->setLabel(stdFormat("%s: [Press Key]", def.display_name));
@@ -379,18 +496,15 @@ bool HudOptions::onInput(const InputEvent &event) {
 		if(key > 0) {
 			int idx = clamp(m_selected_action, 0, s_tactical_action_count - 1);
 			const auto &target_def = s_tactical_actions[idx];
-			Config cfg("game");
-			int prev_key = cfg.keyForAction(target_def.action, target_def.default_key);
+			int prev_key = m_pending_config.keyForAction(target_def.action, target_def.default_key);
 			for(int i = 0; i < s_tactical_action_count; i++) {
 				if(i == idx)
 					continue;
 				const auto &other = s_tactical_actions[i];
-				if(cfg.keyForAction(other.action, other.default_key) == key)
-					cfg.keybinds[other.action] = prev_key;
+				if(m_pending_config.keyForAction(other.action, other.default_key) == key)
+					m_pending_config.keybinds[other.action] = prev_key;
 			}
-			cfg.keybinds[target_def.action] = key;
-			cfg.save();
-			s_keybind_revision++;
+			m_pending_config.keybinds[target_def.action] = key;
 			m_awaiting_keybind = false;
 			refreshKeybindLabel();
 			playSound(HudSound::button);
@@ -422,8 +536,20 @@ bool HudOptions::onEvent(const HudEvent &event) {
 		} else if(event.source == m_btn_done) {
 			handleEvent(HudEvent::layer_changed, layer_none);
 			return true;
-		} else if(event.source == m_btn_back || event.source == m_btn_opt_done ||
-				  event.source == m_btn_opt_cancel) {
+		} else if(event.source == m_btn_back) {
+			setPage(Page::menu);
+			return true;
+		} else if(event.source == m_btn_opt_done) {
+			m_pending_config.save();
+			applyAudioPreview(m_pending_config);
+			s_keybind_revision++;
+			m_options_session_active = false;
+			setPage(Page::menu);
+			return true;
+		} else if(event.source == m_btn_opt_cancel) {
+			m_pending_config = m_initial_config;
+			applyAudioPreview(m_initial_config);
+			m_options_session_active = false;
 			setPage(Page::menu);
 			return true;
 		} else if(event.source == m_tab_game) {
@@ -438,65 +564,80 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			m_opt_tab = 2;
 			setPage(Page::options);
 			return true;
-		} else if(event.source == m_btn_difficulty) {
-			Config cfg("game");
-			cfg.difficulty = (cfg.difficulty + 1) % 3;
-			cfg.save();
-			refreshVolumeLabels();
+		}
+
+		// Game tab: 8 switches (in-memory on m_pending_config)
+		if(event.source == m_btn_difficulty) {
+			m_pending_config.difficulty = (m_pending_config.difficulty + 1) % 4;
+			refreshOptionLabels();
 			return true;
-		} else if(event.source == m_btn_tough_guy) {
-			Config cfg("game");
-			cfg.tough_guy = !cfg.tough_guy;
-			cfg.save();
-			refreshVolumeLabels();
+		} else if(event.source == m_btn_message_flow) {
+			m_pending_config.message_flow = (m_pending_config.message_flow + 1) % 4;
+			refreshOptionLabels();
+			return true;
+		} else if(event.source == m_btn_language_filter) {
+			m_pending_config.language_filter = !m_pending_config.language_filter;
+			refreshOptionLabels();
+			return true;
+		} else if(event.source == m_btn_violence_level) {
+			m_pending_config.violence_level = (m_pending_config.violence_level + 1) % 4;
+			refreshOptionLabels();
+			return true;
+		} else if(event.source == m_btn_run_mode) {
+			m_pending_config.run_mode = (m_pending_config.run_mode + 1) % 3;
+			refreshOptionLabels();
+			return true;
+		} else if(event.source == m_btn_formations) {
+			m_pending_config.formations_on = !m_pending_config.formations_on;
+			refreshOptionLabels();
+			return true;
+		} else if(event.source == m_btn_turn_based) {
+			m_pending_config.turn_based_mode = (m_pending_config.turn_based_mode + 1) % 3;
+			refreshOptionLabels();
+			return true;
+		} else if(event.source == m_btn_fast_turn_based) {
+			m_pending_config.fast_turn_based = !m_pending_config.fast_turn_based;
+			refreshOptionLabels();
 			return true;
 		} else if(event.source == m_btn_opt_default) {
-			Config cfg("game");
-			cfg.difficulty = 1;
-			cfg.tough_guy = false;
-			cfg.sfx_volume = 0.8f;
-			cfg.music_volume = 0.55f;
-			cfg.voice_volume = 1.0f;
-			cfg.ambient_volume = 0.8f;
-			cfg.keybinds.clear();
-			cfg.save();
-			audio::setSfxVolume(cfg.sfx_volume);
-			audio::setMusicVolume(cfg.music_volume);
-			audio::setVoiceVolume(cfg.voice_volume);
-			audio::setAmbientVolume(cfg.ambient_volume);
-			refreshVolumeLabels();
+			m_pending_config.difficulty = 1;
+			m_pending_config.run_mode = 1;
+			m_pending_config.message_flow = 2;
+			m_pending_config.formations_on = true;
+			m_pending_config.language_filter = false;
+			m_pending_config.turn_based_mode = 0;
+			m_pending_config.violence_level = 2;
+			m_pending_config.fast_turn_based = false;
+			m_pending_config.gamma = 1.0f;
+			m_pending_config.scroll_speed = 1.0f;
+			m_pending_config.show_tooltips = true;
+			m_pending_config.master_volume = 1.0f;
+			m_pending_config.sfx_volume = 0.8f;
+			m_pending_config.music_volume = 0.55f;
+			m_pending_config.voice_volume = 1.0f;
+			m_pending_config.ambient_volume = 0.8f;
+			m_pending_config.movies_volume = 0.8f;
+			m_pending_config.keybinds.clear();
+			applyAudioPreview(m_pending_config);
+			refreshOptionLabels();
 			refreshKeybindLabel();
 			return true;
 		}
 
-		auto saveAudioConfig = [&]() {
-			Config cfg("game");
-			cfg.sfx_volume = audio::sfxVolume();
-			cfg.music_volume = audio::musicVolume();
-			cfg.voice_volume = audio::voiceVolume();
-			cfg.ambient_volume = audio::ambientVolume();
-			cfg.save();
-			refreshVolumeLabels();
-		};
-		if(event.source == m_sfx_dec || event.source == m_sfx_inc) {
-			float delta = (event.source == m_sfx_inc) ? 0.1f : -0.1f;
-			audio::setSfxVolume(audio::sfxVolume() + delta);
-			saveAudioConfig();
+		// Display tab controls
+		if(event.source == m_gamma_dec || event.source == m_gamma_inc) {
+			float delta = (event.source == m_gamma_inc) ? 0.1f : -0.1f;
+			m_pending_config.gamma = clamp(m_pending_config.gamma + delta, 0.5f, 2.0f);
+			refreshOptionLabels();
 			return true;
-		} else if(event.source == m_music_dec || event.source == m_music_inc) {
-			float delta = (event.source == m_music_inc) ? 0.1f : -0.1f;
-			audio::setMusicVolume(audio::musicVolume() + delta);
-			saveAudioConfig();
+		} else if(event.source == m_scroll_dec || event.source == m_scroll_inc) {
+			float delta = (event.source == m_scroll_inc) ? 0.1f : -0.1f;
+			m_pending_config.scroll_speed = clamp(m_pending_config.scroll_speed + delta, 0.3f, 2.5f);
+			refreshOptionLabels();
 			return true;
-		} else if(event.source == m_voice_dec || event.source == m_voice_inc) {
-			float delta = (event.source == m_voice_inc) ? 0.1f : -0.1f;
-			audio::setVoiceVolume(audio::voiceVolume() + delta);
-			saveAudioConfig();
-			return true;
-		} else if(event.source == m_ambient_dec || event.source == m_ambient_inc) {
-			float delta = (event.source == m_ambient_inc) ? 0.1f : -0.1f;
-			audio::setAmbientVolume(audio::ambientVolume() + delta);
-			saveAudioConfig();
+		} else if(event.source == m_btn_tooltips) {
+			m_pending_config.show_tooltips = !m_pending_config.show_tooltips;
+			refreshOptionLabels();
 			return true;
 		} else if(event.source == m_kb_prev) {
 			m_awaiting_keybind = false;
@@ -515,11 +656,34 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			return true;
 		} else if(event.source == m_kb_reset) {
 			m_awaiting_keybind = false;
-			Config cfg("game");
-			cfg.keybinds.clear();
-			cfg.save();
-			s_keybind_revision++;
+			m_pending_config.keybinds.clear();
 			refreshKeybindLabel();
+			return true;
+		}
+
+		// Sound tab: 6 volume rows (preview in memory, saved only on DONE)
+		auto adjustVol = [&](float &field, float delta) {
+			field = clamp(field + delta, 0.0f, 1.0f);
+			applyAudioPreview(m_pending_config);
+			refreshOptionLabels();
+		};
+		if(event.source == m_master_dec || event.source == m_master_inc) {
+			adjustVol(m_pending_config.master_volume, event.source == m_master_inc ? 0.1f : -0.1f);
+			return true;
+		} else if(event.source == m_sfx_dec || event.source == m_sfx_inc) {
+			adjustVol(m_pending_config.sfx_volume, event.source == m_sfx_inc ? 0.1f : -0.1f);
+			return true;
+		} else if(event.source == m_voice_dec || event.source == m_voice_inc) {
+			adjustVol(m_pending_config.voice_volume, event.source == m_voice_inc ? 0.1f : -0.1f);
+			return true;
+		} else if(event.source == m_music_dec || event.source == m_music_inc) {
+			adjustVol(m_pending_config.music_volume, event.source == m_music_inc ? 0.1f : -0.1f);
+			return true;
+		} else if(event.source == m_movies_dec || event.source == m_movies_inc) {
+			adjustVol(m_pending_config.movies_volume, event.source == m_movies_inc ? 0.1f : -0.1f);
+			return true;
+		} else if(event.source == m_ambient_dec || event.source == m_ambient_inc) {
+			adjustVol(m_pending_config.ambient_volume, event.source == m_ambient_inc ? 0.1f : -0.1f);
 			return true;
 		}
 	}

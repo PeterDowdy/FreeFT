@@ -51,6 +51,33 @@ void HudButton::setRetailTextures(const char *back_tex, const char *up_tex, cons
 	m_retail_big_bar = big_bar_style;
 }
 
+void HudButton::drawTooltipBox(Canvas2D &out, const FRect &anchor_rect, const string &text,
+							   float alpha, float clamp_min_x, float clamp_max_x) {
+	if(text.empty() || alpha <= 0.01f)
+		return;
+	const Font &font = res::getFont("liberation_16");
+	IRect ext = font.evalExtents(text);
+	float pad_x = 7.0f;
+	float pad_y = 4.0f;
+	float box_w = float(ext.width()) + pad_x * 2.0f;
+	float box_h = max(20.0f, float(font.lineHeight()) + pad_y * 2.0f);
+
+	float x = floor(anchor_rect.center().x - box_w * 0.5f);
+	if(clamp_max_x > clamp_min_x + box_w)
+		x = clamp(x, clamp_min_x, clamp_max_x - box_w);
+	float y = floor(anchor_rect.y() - box_h - 6.0f);
+	FRect box(x, y, x + box_w, y + box_h);
+
+	out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	out.addFilledRect(box, FColor(0.02f, 0.07f, 0.02f, 0.94f * alpha));
+	out.addRect(box, FColor(0.24f, 0.78f, 0.28f, 0.96f * alpha));
+	font.draw(out, box,
+			  {Color(145, 245, 145, (u8)(255 * alpha)), Color(0, 0, 0, (u8)(255 * alpha)),
+			   HAlign::center, VAlign::center},
+			  text);
+	out.setMaterial({});
+}
+
 void HudButton::onUpdate(double time_diff) {
 	animateValue(m_enabled_time, time_diff * m_anim_speed, m_is_enabled);
 	animateValue(m_greyed_time, time_diff * m_anim_speed, m_is_greyed);

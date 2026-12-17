@@ -161,6 +161,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool isDead() const override;
 
 	int hitPoints() const { return m_hit_points; }
+	int maxHitPoints() const { return m_max_hit_points; }
+	void setHitPoints(int hp) { m_hit_points = hp; }
+	void setMaxHitPoints(int max_hp) { m_max_hit_points = max(1, max_hp); }
 	void setBonusAC(int ac) { m_bonus_ac = max(0, ac); }
 	int armorClass() const;
 	void onAttackMiss(bool is_pellet = false);
@@ -242,6 +245,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	ActorInventory m_inventory;
 
 	int m_hit_points;
+	int m_max_hit_points;
 
 	float3 m_move_vec;
 	string m_tag;

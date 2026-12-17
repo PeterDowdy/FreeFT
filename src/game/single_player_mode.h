@@ -16,7 +16,29 @@ namespace game {
 
 enum class CombatMode { real_time, ctb, turn_based, itb };
 
-enum class Difficulty { easy = 0, normal = 1, hard = 2 };
+enum class Difficulty { easy = 0, normal = 1, hard = 2, insane = 3 };
+
+enum class SkillId : int {
+	small_guns = 0,
+	big_guns,
+	energy_weapons,
+	unarmed,
+	melee,
+	throwing,
+	first_aid,
+	doctor,
+	sneak,
+	lockpick,
+	steal,
+	traps,
+	science,
+	repair,
+	pilot,
+	barter,
+	gambling,
+	outdoorsman,
+	count
+};
 
 enum class AimZone { torso, head, eyes, arms, legs, groin };
 
@@ -56,7 +78,7 @@ struct PatrolRoute {
 };
 
 struct SoldierRPG {
-	static constexpr int skill_count = 15;
+	static constexpr int skill_count = (int)SkillId::count;
 	static const char *skillName(int idx);
 
 	int str = 6, per = 6, end = 6, cha = 5, intel = 6, agi = 7, lck = 5;
@@ -74,7 +96,8 @@ struct SoldierRPG {
 		return seq;
 	}
 	int level = 1, xp = 0, skill_points = 0, pending_perk_points = 0;
-	int skills[skill_count] = {45, 25, 25, 40, 35, 35, 25, 30, 30, 30, 30, 30, 25, 25, 30};
+	int skills[skill_count] = {45, 25, 25, 40, 40, 35, 35, 25, 30,
+							   30, 30, 30, 30, 30, 25, 25, 25, 30};
 	int radiation = 0;
 	double rad_accum = 0.0;
 	int poison = 0;
@@ -375,6 +398,7 @@ class SinglePlayerMode : public GameMode {
 
   private:
 	static ActorInventory defaultSquadInventory();
+	static ActorInventory tutorial1Inventory();
 	static ActorInventory buildInventoryFromSnapshot(const SoldierRPG &rpg);
 	int applyWorldDelta();
 	void finalizeMissionDebrief(const string &map_str, bool is_victory);

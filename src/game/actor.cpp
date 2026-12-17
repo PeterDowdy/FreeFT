@@ -50,6 +50,7 @@ Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 	u8 flags;
 	sr.unpack(flags, m_stance, m_action);
 	m_hit_points = decodeInt(sr);
+	m_max_hit_points = max(1, max(m_hit_points, int(m_actor.hit_points)));
 	m_sound_variation = decodeInt(sr);
 	m_client_id = decodeInt(sr);
 	m_faction_id = decodeInt(sr);
@@ -69,6 +70,7 @@ Actor::Actor(CXmlNode node)
 	m_faction_id = node.attrib<int>("faction_id");
 	m_tag = string(node.tryAttrib("tag", ""));
 	m_hit_points = m_actor.hit_points;
+	m_max_hit_points = max(1, int(m_actor.hit_points));
 	animate(Action::idle);
 }
 
@@ -79,6 +81,7 @@ Actor::Actor(const Proto &proto, Stance stance)
 	m_sound_variation = rand() % m_actor.sounds.size();
 	m_faction_id = 0;
 	m_hit_points = m_actor.hit_points;
+	m_max_hit_points = max(1, int(m_actor.hit_points));
 	animate(Action::idle);
 }
 
@@ -113,6 +116,7 @@ Actor::Actor(const Proto &proto, ActorInventory &inv)
 	m_sound_variation = rand() % m_actor.sounds.size();
 	m_faction_id = 0;
 	m_hit_points = m_actor.hit_points;
+	m_max_hit_points = max(1, int(m_actor.hit_points));
 	animate(Action::idle);
 }
 
@@ -123,6 +127,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_faction_id = rhs.m_faction_id;
 	m_sound_variation = rhs.m_sound_variation;
 	m_hit_points = rhs.m_hit_points;
+	m_max_hit_points = rhs.m_max_hit_points;
 	m_tag = rhs.m_tag;
 	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
@@ -403,6 +408,15 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 	if(dist > max_distance)
 		return false;
 
+	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+		if(target->typeId() == EntityId::actor &&
+		   static_cast<const Actor *>(target)->factionId() != m_faction_id) {
+			float sneak_factor = sp->rpgSneakDetectionFactor(target_ref);
+			if(sneak_factor < 1.0f && dist > 36.0f * sneak_factor)
+				return false;
+		}
+	}
+
 	if(dist > feel_distance && !isInsideFrustum(eye_pos, asXZY(dir(), 0.0f), 0.1f, target_box))
 		return false;
 
@@ -452,7 +466,7 @@ bool Actor::setOrder(POrder &&order, bool force) {
 bool Actor::useStimpakFromInventory() {
 	if(isDying() || isDead())
 		return false;
-	int max_hp = int(m_actor.hit_points);
+	int max_hp = m_max_hit_points > 0 ? m_max_hit_points : int(m_actor.hit_points);
 	if(max_hp <= 0 || m_hit_points >= max_hp)
 		return false;
 

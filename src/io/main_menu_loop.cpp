@@ -15,12 +15,14 @@
 #include "sys/gfx_device.h"
 #include "sys/locale.h"
 #include "ui/button.h"
+#include "ui/edit_box.h"
 #include "ui/file_dialog.h"
 #include "ui/image_button.h"
 #include "ui/message_box.h"
 #include "ui/text_box.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fwk/io/file_system.h>
@@ -53,42 +55,96 @@ static PImageButton makeButton(const int2 &pos, const char *title, int id = 0) {
 namespace {
 
 const char *difficultyName(int difficulty) {
-	switch(clamp(difficulty, 0, 2)) {
+	switch(clamp(difficulty, 0, 3)) {
 	case 0:
 		return "Easy";
 	case 2:
 		return "Hard";
+	case 3:
+		return "Insane";
 	default:
 		return "Normal";
 	}
 }
 
-float nextVolumeStep(float cur, const float *steps, int count) {
-	for(int i = 0; i < count; i++) {
-		if(steps[i] > cur + 0.01f)
-			return steps[i];
+const char *runModeName(int mode) {
+	switch(clamp(mode, 0, 2)) {
+	case 0:
+		return "Always Walk";
+	case 2:
+		return "Always Run";
+	default:
+		return "Smart Run";
 	}
-	return steps[0];
+}
+
+const char *messageFlowName(int flow) {
+	switch(clamp(flow, 0, 3)) {
+	case 0:
+		return "Very Little";
+	case 1:
+		return "Few";
+	case 3:
+		return "All";
+	default:
+		return "Default";
+	}
+}
+
+const char *turnBasedModeName(int mode) {
+	switch(clamp(mode, 0, 2)) {
+	case 1:
+		return "Individual";
+	case 2:
+		return "Squad";
+	default:
+		return "Off";
+	}
+}
+
+const char *violenceLevelName(int level) {
+	switch(clamp(level, 0, 3)) {
+	case 0:
+		return "None";
+	case 1:
+		return "Minimal";
+	case 3:
+		return "Max Blood";
+	default:
+		return "Normal";
+	}
+}
+
+void applyConfigAudio(const Config &cfg) {
+	float master = clamp(cfg.master_volume, 0.0f, 1.0f);
+	audio::setSfxVolume(clamp(cfg.sfx_volume * master, 0.0f, 1.0f));
+	audio::setMusicVolume(clamp(cfg.music_volume * master, 0.0f, 1.0f));
+	audio::setVoiceVolume(clamp(cfg.voice_volume * master, 0.0f, 1.0f));
+	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
+}
+
+bool mapExistsInData(const string &map_name) {
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	return (fs::exists(fs::path("data/maps") / map_name, ec) &&
+			fs::is_regular_file(fs::path("data/maps") / map_name, ec)) ||
+		   (fs::exists(fs::path(ResManager::instance().dataPath()) / "maps" / map_name, ec) &&
+			fs::is_regular_file(fs::path(ResManager::instance().dataPath()) / "maps" / map_name,
+								ec));
 }
 
 class OptionsDialog : public ui::Window {
   public:
 	static constexpr int s_resolutions[][2] = {
-		{1280, 800}, {1600, 900}, {1920, 1080}, {1024, 768}};
+		{1280, 720}, {1280, 800}, {1600, 900}, {1920, 1080}, {1024, 768}};
 
 	OptionsDialog(const IRect &rect, int2 res, bool fullscreen)
-		: Window(rect), m_config("game"), m_initial_config("game"), m_cur_res(res),
+		: Window(rect), m_config("game"), m_initial_config(m_config), m_cur_res(res),
 		  m_cur_fullscreen(fullscreen) {
-		m_config.sfx_volume = audio::sfxVolume();
-		m_config.music_volume = audio::musicVolume();
-		m_config.voice_volume = audio::voiceVolume();
-		m_config.ambient_volume = audio::ambientVolume();
-		m_initial_config = m_config;
-
 		int w = width(), h = height();
 
 		// Retail 3-tab header: Game | Display | Sound
-		int tab_w = 112;
+		int tab_w = 104;
 		m_tab_game = make_shared<Button>(IRect(14, 8, 14 + tab_w, 34), "Game", 100);
 		m_tab_display =
 			make_shared<Button>(IRect(14 + tab_w + 4, 8, 14 + tab_w * 2 + 4, 34), "Display", 101);
@@ -97,10 +153,6 @@ class OptionsDialog : public ui::Window {
 		attach(m_tab_game);
 		attach(m_tab_display);
 		attach(m_tab_sound);
-
-		m_title_box = make_shared<TextBox>(IRect(w - 220, 10, w - 14, 34), "GAME OPTIONS");
-		m_title_box->setFont(WindowStyle::fonts[1]);
-		attach(m_title_box);
 
 		// Footer buttons matching retail: DEFAULT | DONE | CANCEL
 		attach(make_shared<Button>(IRect(18, h - 38, 134, h - 10), "DEFAULT", 90));
@@ -114,41 +166,70 @@ class OptionsDialog : public ui::Window {
 
 	bool onEvent(const Event &event) override {
 		if(event.type == Event::button_clicked) {
-			auto stepVol = [](float v, float delta) {
-				return std::round(clamp(v + delta, 0.0f, 1.0f) * 10.0f) / 10.0f;
+			auto stepFloat = [](float v, float delta, float lo, float hi) {
+				return clamp(std::round((v + delta) * 10.0f) / 10.0f, lo, hi);
 			};
+
 			if(event.value >= 100 && event.value <= 102) {
 				m_tab = event.value - 100;
 				rebuildTabControls();
 				return true;
 			}
-			if(event.value == 90) { // DEFAULT
+			if(event.value == 90) { // DEFAULT (transactional: do NOT save until DONE)
 				m_config.difficulty = 1;
-				m_config.tough_guy = false;
+				m_config.run_mode = 1;
+				m_config.message_flow = 2;
+				m_config.formations_on = true;
+				m_config.language_filter = false;
+				m_config.turn_based_mode = 0;
+				m_config.violence_level = 2;
+				m_config.fast_turn_based = false;
+				m_config.gamma = 1.0f;
+				m_config.scroll_speed = 1.0f;
+				m_config.show_tooltips = true;
+				m_config.master_volume = 1.0f;
 				m_config.sfx_volume = 0.8f;
 				m_config.music_volume = 0.55f;
 				m_config.voice_volume = 1.0f;
 				m_config.ambient_volume = 0.8f;
+				m_config.movies_volume = 0.8f;
 				applyAudio();
 				refreshLabels();
 				return true;
 			}
-			if(event.value == 91) { // CANCEL
+			if(event.value == 91) { // CANCEL: revert without saving
 				m_config = m_initial_config;
 				applyAudio();
 				close(0);
 				return true;
 			}
-			if(event.value == 0) { // DONE
+			if(event.value == 0) { // DONE: persist to disk
+				applyAudio();
 				m_config.save();
 				close(1);
 				return true;
 			}
-			if(event.value == 3) {
-				m_config.difficulty = (m_config.difficulty + 1) % 3;
-			} else if(event.value == 4) {
-				m_config.tough_guy = !m_config.tough_guy;
-			} else if(event.value == 5) {
+
+			// Game tab switches (8 retail switches)
+			if(event.value == 200) {
+				m_config.difficulty = (m_config.difficulty + 1) % 4;
+			} else if(event.value == 201) {
+				m_config.message_flow = (m_config.message_flow + 1) % 4;
+			} else if(event.value == 202) {
+				m_config.language_filter = !m_config.language_filter;
+			} else if(event.value == 203) {
+				m_config.violence_level = (m_config.violence_level + 1) % 4;
+			} else if(event.value == 204) {
+				m_config.run_mode = (m_config.run_mode + 1) % 3;
+			} else if(event.value == 205) {
+				m_config.formations_on = !m_config.formations_on;
+			} else if(event.value == 206) {
+				m_config.turn_based_mode = (m_config.turn_based_mode + 1) % 3;
+			} else if(event.value == 207) {
+				m_config.fast_turn_based = !m_config.fast_turn_based;
+			}
+			// Display tab controls
+			else if(event.value == 300) {
 				int next_idx = 0;
 				for(int i = 0; i < arraySize(s_resolutions); i++) {
 					if(m_config.resolution.x == s_resolutions[i][0] &&
@@ -158,31 +239,52 @@ class OptionsDialog : public ui::Window {
 					}
 				}
 				m_config.resolution = int2(s_resolutions[next_idx][0], s_resolutions[next_idx][1]);
-			} else if(event.value == 6) {
+			} else if(event.value == 301) {
 				m_config.fullscreen_on = !m_config.fullscreen_on;
-			} else if(event.value == 10) {
-				m_config.sfx_volume = stepVol(m_config.sfx_volume, -0.1f);
-			} else if(event.value == 11) {
-				m_config.sfx_volume = stepVol(m_config.sfx_volume, 0.1f);
-			} else if(event.value == 12) {
-				m_config.music_volume = stepVol(m_config.music_volume, -0.1f);
-			} else if(event.value == 13) {
-				m_config.music_volume = stepVol(m_config.music_volume, 0.1f);
-			} else if(event.value == 14) {
-				m_config.voice_volume = stepVol(m_config.voice_volume, -0.1f);
-			} else if(event.value == 15) {
-				m_config.voice_volume = stepVol(m_config.voice_volume, 0.1f);
-			} else if(event.value == 16) {
-				m_config.ambient_volume = stepVol(m_config.ambient_volume, -0.1f);
-			} else if(event.value == 17) {
-				m_config.ambient_volume = stepVol(m_config.ambient_volume, 0.1f);
+			} else if(event.value == 302) {
+				m_config.gamma = stepFloat(m_config.gamma, -0.1f, 0.5f, 1.5f);
+			} else if(event.value == 303) {
+				m_config.gamma = stepFloat(m_config.gamma, 0.1f, 0.5f, 1.5f);
+			} else if(event.value == 304) {
+				m_config.scroll_speed = stepFloat(m_config.scroll_speed, -0.1f, 0.5f, 2.0f);
+			} else if(event.value == 305) {
+				m_config.scroll_speed = stepFloat(m_config.scroll_speed, 0.1f, 0.5f, 2.0f);
+			} else if(event.value == 306) {
+				m_config.show_tooltips = !m_config.show_tooltips;
 			}
+			// Sound tab sliders (6 retail channels)
+			else if(event.value == 400) {
+				m_config.master_volume = stepFloat(m_config.master_volume, -0.1f, 0.0f, 1.0f);
+			} else if(event.value == 401) {
+				m_config.master_volume = stepFloat(m_config.master_volume, 0.1f, 0.0f, 1.0f);
+			} else if(event.value == 402) {
+				m_config.sfx_volume = stepFloat(m_config.sfx_volume, -0.1f, 0.0f, 1.0f);
+			} else if(event.value == 403) {
+				m_config.sfx_volume = stepFloat(m_config.sfx_volume, 0.1f, 0.0f, 1.0f);
+			} else if(event.value == 404) {
+				m_config.voice_volume = stepFloat(m_config.voice_volume, -0.1f, 0.0f, 1.0f);
+			} else if(event.value == 405) {
+				m_config.voice_volume = stepFloat(m_config.voice_volume, 0.1f, 0.0f, 1.0f);
+			} else if(event.value == 406) {
+				m_config.music_volume = stepFloat(m_config.music_volume, -0.1f, 0.0f, 1.0f);
+			} else if(event.value == 407) {
+				m_config.music_volume = stepFloat(m_config.music_volume, 0.1f, 0.0f, 1.0f);
+			} else if(event.value == 408) {
+				m_config.movies_volume = stepFloat(m_config.movies_volume, -0.1f, 0.0f, 1.0f);
+			} else if(event.value == 409) {
+				m_config.movies_volume = stepFloat(m_config.movies_volume, 0.1f, 0.0f, 1.0f);
+			} else if(event.value == 410) {
+				m_config.ambient_volume = stepFloat(m_config.ambient_volume, -0.1f, 0.0f, 1.0f);
+			} else if(event.value == 411) {
+				m_config.ambient_volume = stepFloat(m_config.ambient_volume, 0.1f, 0.0f, 1.0f);
+			}
+
 			applyAudio();
-			m_config.save();
 			refreshLabels();
 			return true;
 		} else if(event.type == Event::escape) {
-			m_config.save();
+			m_config = m_initial_config;
+			applyAudio();
 			close(0);
 			return true;
 		}
@@ -206,27 +308,52 @@ class OptionsDialog : public ui::Window {
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}
+
+		// Highlight active tab border
+		const PButton &active_tab = m_tab == 1 ? m_tab_display :
+									m_tab == 2 ? m_tab_sound :
+												 m_tab_game;
+		if(active_tab) {
+			out.setMaterial({});
+			out.addRect(FRect(active_tab->rect()), FColor(0.95f, 0.78f, 0.15f, 0.95f));
+		}
+
+		// Draw retail yellow stencil header title on the header bar
+		const char *title = m_tab == 1 ? "DISPLAY OPTIONS" :
+							m_tab == 2 ? "SOUND OPTIONS" :
+										 "GAME OPTIONS";
+		const auto &stencil = res::getFont("transformers_20");
+		IRect ext = stencil.evalExtents(title);
+		float tx = float(width() - ext.width() - 18);
+		float ty = 10.0f;
+		stencil.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, title);
 	}
 
   private:
-	void applyAudio() {
-		audio::setSfxVolume(m_config.sfx_volume);
-		audio::setMusicVolume(m_config.music_volume);
-		audio::setVoiceVolume(m_config.voice_volume);
-		audio::setAmbientVolume(m_config.ambient_volume);
-	}
+	void applyAudio() { applyConfigAudio(m_config); }
 
 	void clearTabControls() {
 		for(auto &w : m_tab_widgets)
 			detach(w);
 		m_tab_widgets.clear();
 		m_diff_btn.reset();
-		m_tough_btn.reset();
+		m_msg_flow_btn.reset();
+		m_lang_filter_btn.reset();
+		m_violence_btn.reset();
+		m_run_mode_btn.reset();
+		m_formations_btn.reset();
+		m_turn_based_btn.reset();
+		m_fast_tb_btn.reset();
 		m_res_btn.reset();
 		m_fullscreen_btn.reset();
+		m_gamma_lbl.reset();
+		m_scroll_lbl.reset();
+		m_tooltips_btn.reset();
+		m_master_lbl.reset();
 		m_sfx_lbl.reset();
-		m_music_lbl.reset();
 		m_voice_lbl.reset();
+		m_music_lbl.reset();
+		m_movies_lbl.reset();
 		m_ambient_lbl.reset();
 	}
 
@@ -237,50 +364,92 @@ class OptionsDialog : public ui::Window {
 
 	void rebuildTabControls() {
 		clearTabControls();
-		int w = width();
-		int bx0 = 40, bx1 = w - 40;
-		int y = 78;
-		int bh = 32;
-		int step = 46;
+		int w = width(), h = height();
 
 		if(m_tab == 0) {
-			m_title_box->setText("GAME OPTIONS");
-			// Fit inside top two brown riveted plates of back/options_game.zar
-			m_diff_btn = make_shared<Button>(IRect(64, 78, 286, 120), "", 3);
+			// 8 retail switches arranged in 2 columns x 4 rows inside the riveted brown plates
+			int col_w = min(242, (w - 136) / 2);
+			int lx0 = max(36, w / 2 - col_w - 22);
+			int lx1 = lx0 + col_w;
+			int rx0 = w / 2 + 22;
+			int rx1 = rx0 + col_w;
+			int top_y = 74;
+			int bh = 42;
+			int step = max(48, min(72, (h - 124 - bh) / 3));
+
+			m_diff_btn = make_shared<Button>(IRect(lx0, top_y + step * 0, lx1, top_y + step * 0 + bh), "", 200);
+			m_msg_flow_btn = make_shared<Button>(IRect(lx0, top_y + step * 1, lx1, top_y + step * 1 + bh), "", 201);
+			m_lang_filter_btn = make_shared<Button>(IRect(lx0, top_y + step * 2, lx1, top_y + step * 2 + bh), "", 202);
+			m_violence_btn = make_shared<Button>(IRect(lx0, top_y + step * 3, lx1, top_y + step * 3 + bh), "", 203);
+
+			m_run_mode_btn = make_shared<Button>(IRect(rx0, top_y + step * 0, rx1, top_y + step * 0 + bh), "", 204);
+			m_formations_btn = make_shared<Button>(IRect(rx0, top_y + step * 1, rx1, top_y + step * 1 + bh), "", 205);
+			m_turn_based_btn = make_shared<Button>(IRect(rx0, top_y + step * 2, rx1, top_y + step * 2 + bh), "", 206);
+			m_fast_tb_btn = make_shared<Button>(IRect(rx0, top_y + step * 3, rx1, top_y + step * 3 + bh), "", 207);
+
 			addTabWidget(m_diff_btn);
-			m_tough_btn = make_shared<Button>(IRect(326, 78, 548, 120), "", 4);
-			addTabWidget(m_tough_btn);
+			addTabWidget(m_msg_flow_btn);
+			addTabWidget(m_lang_filter_btn);
+			addTabWidget(m_violence_btn);
+			addTabWidget(m_run_mode_btn);
+			addTabWidget(m_formations_btn);
+			addTabWidget(m_turn_based_btn);
+			addTabWidget(m_fast_tb_btn);
 		} else if(m_tab == 1) {
-			m_title_box->setText("DISPLAY OPTIONS");
-			// Fit inside left panel of back/options_display.zar without covering right CRT monitors
-			int dx0 = 26, dx1 = 368;
+			// Fit inside left panel (x=26..368) of back/options_display.zar without covering CRT monitors
+			int dx0 = 26, dx1 = min(368, w - 26);
 			auto cur = make_shared<TextBox>(
-				IRect(dx0, 62, dx1, 86),
+				IRect(dx0, 56, dx1, 78),
 				format("Current: %x% (%)", m_cur_res.x, m_cur_res.y,
 					   m_cur_fullscreen ? "Fullscreen" : "Windowed")
 					.c_str());
 			cur->setFont(WindowStyle::fonts[0]);
 			addTabWidget(cur);
-			m_res_btn = make_shared<Button>(IRect(dx0, 96, dx1, 130), "", 5);
+
+			int dy = 86;
+			int row_h = 34;
+			int row_step = 44;
+			m_res_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 300);
 			addTabWidget(m_res_btn);
-			m_fullscreen_btn = make_shared<Button>(IRect(dx0, 142, dx1, 176), "", 6);
+			dy += row_step;
+
+			m_fullscreen_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 301);
 			addTabWidget(m_fullscreen_btn);
+			dy += row_step;
+
+			addTabWidget(make_shared<Button>(IRect(dx0, dy, dx0 + 36, dy + row_h), "-", 302));
+			m_gamma_lbl = make_shared<Button>(IRect(dx0 + 40, dy, dx1 - 40, dy + row_h), "", 999);
+			addTabWidget(m_gamma_lbl);
+			addTabWidget(make_shared<Button>(IRect(dx1 - 36, dy, dx1, dy + row_h), "+", 303));
+			dy += row_step;
+
+			addTabWidget(make_shared<Button>(IRect(dx0, dy, dx0 + 36, dy + row_h), "-", 304));
+			m_scroll_lbl = make_shared<Button>(IRect(dx0 + 40, dy, dx1 - 40, dy + row_h), "", 999);
+			addTabWidget(m_scroll_lbl);
+			addTabWidget(make_shared<Button>(IRect(dx1 - 36, dy, dx1, dy + row_h), "+", 305));
+			dy += row_step;
+
+			m_tooltips_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 306);
+			addTabWidget(m_tooltips_btn);
 		} else {
-			m_title_box->setText("SOUND OPTIONS");
-			// Fit inside left slider rack of back/options_sound.zar without covering brass speaker grille
-			int sx0 = 26, sx1 = 368;
-			int sy = 96;
+			// Fit all 6 retail volume rows inside left slider rack (x=26..368) without covering brass speaker grille
+			int sx0 = 26, sx1 = min(368, w - 26);
+			int sy = 70;
+			int row_h = 30;
+			int step = max(36, min(44, (h - 118 - row_h) / 5));
 			auto addVolRow = [&](int dec_id, int inc_id, PButton &lbl_btn) {
-				addTabWidget(make_shared<Button>(IRect(sx0, sy, sx0 + 36, sy + 28), "-", dec_id));
-				lbl_btn = make_shared<Button>(IRect(sx0 + 42, sy, sx1 - 42, sy + 28), "", 999);
+				addTabWidget(make_shared<Button>(IRect(sx0, sy, sx0 + 36, sy + row_h), "-", dec_id));
+				lbl_btn = make_shared<Button>(IRect(sx0 + 40, sy, sx1 - 40, sy + row_h), "", 999);
 				addTabWidget(lbl_btn);
-				addTabWidget(make_shared<Button>(IRect(sx1 - 36, sy, sx1, sy + 28), "+", inc_id));
-				sy += 44;
+				addTabWidget(make_shared<Button>(IRect(sx1 - 36, sy, sx1, sy + row_h), "+", inc_id));
+				sy += step;
 			};
-			addVolRow(10, 11, m_sfx_lbl);
-			addVolRow(12, 13, m_music_lbl);
-			addVolRow(14, 15, m_voice_lbl);
-			addVolRow(16, 17, m_ambient_lbl);
+			addVolRow(400, 401, m_master_lbl);
+			addVolRow(402, 403, m_sfx_lbl);
+			addVolRow(404, 405, m_voice_lbl);
+			addVolRow(406, 407, m_music_lbl);
+			addVolRow(408, 409, m_movies_lbl);
+			addVolRow(410, 411, m_ambient_lbl);
 		}
 		refreshLabels();
 	}
@@ -288,33 +457,67 @@ class OptionsDialog : public ui::Window {
 	void refreshLabels() {
 		if(m_diff_btn)
 			m_diff_btn->setText(
-				format("GAME DIFFICULTY: %", difficultyName(m_config.difficulty)).c_str());
-		if(m_tough_btn)
-			m_tough_btn->setText(
-				format("TOUGH GUY MODE: %", m_config.tough_guy ? "On" : "Off").c_str());
+				format("DIFFICULTY: %", difficultyName(m_config.difficulty)).c_str());
+		if(m_msg_flow_btn)
+			m_msg_flow_btn->setText(
+				format("MESSAGE FLOW: %", messageFlowName(m_config.message_flow)).c_str());
+		if(m_lang_filter_btn)
+			m_lang_filter_btn->setText(
+				format("LANGUAGE FILTER: %", m_config.language_filter ? "On" : "Off").c_str());
+		if(m_violence_btn)
+			m_violence_btn->setText(
+				format("VIOLENCE LEVEL: %", violenceLevelName(m_config.violence_level)).c_str());
+		if(m_run_mode_btn)
+			m_run_mode_btn->setText(
+				format("RUN MODE: %", runModeName(m_config.run_mode)).c_str());
+		if(m_formations_btn)
+			m_formations_btn->setText(
+				format("FORMATIONS: %", m_config.formations_on ? "On" : "Off").c_str());
+		if(m_turn_based_btn)
+			m_turn_based_btn->setText(
+				format("TURN BASED: %", turnBasedModeName(m_config.turn_based_mode)).c_str());
+		if(m_fast_tb_btn)
+			m_fast_tb_btn->setText(
+				format("FAST TURN BASED: %", m_config.fast_turn_based ? "On" : "Off").c_str());
+
 		if(m_res_btn)
-			m_res_btn->setText(format("RESOLUTION: %x% (restart to apply)", m_config.resolution.x,
+			m_res_btn->setText(format("RESOLUTION: %x% (restart)", m_config.resolution.x,
 									  m_config.resolution.y)
 								   .c_str());
 		if(m_fullscreen_btn)
 			m_fullscreen_btn->setText(
-				format("FULLSCREEN: % (restart to apply)", m_config.fullscreen_on ? "On" : "Off")
+				format("FULLSCREEN: % (restart)", m_config.fullscreen_on ? "On" : "Off").c_str());
+		if(m_gamma_lbl)
+			m_gamma_lbl->setText(
+				format("GAMMA: %%", (int)std::lround(m_config.gamma * 100.0f), "%").c_str());
+		if(m_scroll_lbl)
+			m_scroll_lbl->setText(
+				format("SCROLL SPEED: %%", (int)std::lround(m_config.scroll_speed * 100.0f), "%")
+					.c_str());
+		if(m_tooltips_btn)
+			m_tooltips_btn->setText(
+				format("TOOLTIPS: %", m_config.show_tooltips ? "On" : "Off").c_str());
+
+		if(m_master_lbl)
+			m_master_lbl->setText(
+				format("MASTER: %%", (int)std::lround(m_config.master_volume * 100.0f), "%")
 					.c_str());
 		if(m_sfx_lbl)
 			m_sfx_lbl->setText(
-				format("SFX Volume: %%", (int)std::lround(m_config.sfx_volume * 100.0f), "%")
-					.c_str());
-		if(m_music_lbl)
-			m_music_lbl->setText(
-				format("Music Volume: %%", (int)std::lround(m_config.music_volume * 100.0f), "%")
-					.c_str());
+				format("SFX: %%", (int)std::lround(m_config.sfx_volume * 100.0f), "%").c_str());
 		if(m_voice_lbl)
 			m_voice_lbl->setText(
-				format("Voice Volume: %%", (int)std::lround(m_config.voice_volume * 100.0f), "%")
+				format("VOICE: %%", (int)std::lround(m_config.voice_volume * 100.0f), "%").c_str());
+		if(m_music_lbl)
+			m_music_lbl->setText(
+				format("MUSIC: %%", (int)std::lround(m_config.music_volume * 100.0f), "%").c_str());
+		if(m_movies_lbl)
+			m_movies_lbl->setText(
+				format("MOVIES: %%", (int)std::lround(m_config.movies_volume * 100.0f), "%")
 					.c_str());
 		if(m_ambient_lbl)
 			m_ambient_lbl->setText(
-				format("Ambient Volume: %%", (int)std::lround(m_config.ambient_volume * 100.0f), "%")
+				format("AMBIENT: %%", (int)std::lround(m_config.ambient_volume * 100.0f), "%")
 					.c_str());
 	}
 
@@ -324,10 +527,443 @@ class OptionsDialog : public ui::Window {
 	bool m_cur_fullscreen = false;
 	int m_tab = 0;
 	PButton m_tab_game, m_tab_display, m_tab_sound;
-	PTextBox m_title_box;
 	vector<PWindow> m_tab_widgets;
-	PButton m_diff_btn, m_tough_btn, m_res_btn, m_fullscreen_btn;
-	PButton m_sfx_lbl, m_music_lbl, m_voice_lbl, m_ambient_lbl;
+	PButton m_diff_btn, m_msg_flow_btn, m_lang_filter_btn, m_violence_btn;
+	PButton m_run_mode_btn, m_formations_btn, m_turn_based_btn, m_fast_tb_btn;
+	PButton m_res_btn, m_fullscreen_btn, m_gamma_lbl, m_scroll_lbl, m_tooltips_btn;
+	PButton m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl, m_movies_lbl, m_ambient_lbl;
+};
+
+class CharCreateDialog : public ui::Window {
+  public:
+	struct PremadeTemplate {
+		const char *label;
+		const char *name;
+		int race_idx;
+		int stats[7]; // S, P, E, C, I, A, L
+	};
+
+	static constexpr PremadeTemplate s_premades[] = {
+		{"Custom", "Rex", 0, {6, 6, 6, 5, 6, 6, 5}},
+		{"Rex (Soldier)", "Rex", 0, {7, 7, 7, 5, 5, 6, 3}},
+		{"Farsight (Sniper)", "Farsight", 0, {5, 9, 5, 4, 6, 7, 4}},
+		{"Jax (Heavy)", "Jax", 0, {9, 5, 8, 4, 4, 6, 4}},
+		{"Stitch (Medic)", "Stitch", 0, {5, 6, 6, 6, 8, 5, 4}},
+		{"Ice (Tech)", "Ice", 0, {5, 7, 5, 5, 8, 6, 4}},
+	};
+
+	static constexpr const char *s_race_labels[] = {
+		"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot"};
+	static constexpr const char *s_race_ids[] = {
+		"human", "super_mutant", "ghoul", "deathclaw", "robot"};
+	static constexpr const char *s_stat_names[7] = {
+		"STRENGTH", "PERCEPTION", "ENDURANCE", "CHARISMA", "INTELLIGENCE", "AGILITY", "LUCK"};
+
+	CharCreateDialog(const IRect &rect) : Window(rect) {
+		Config cfg("game");
+		m_difficulty = clamp(cfg.difficulty, 0, 3);
+		m_tough_guy = cfg.tough_guy;
+
+		int w = width(), h = height();
+		int lx0 = 24, lx1 = min(350, w / 2 + 12);
+		int rx0 = lx1 + 22, rx1 = w - 24;
+
+		// Name editor
+		m_name_edit = make_shared<EditBox>(IRect(lx0, 56, lx1, 86), 18, "NAME: ",
+										   FColor(0.05f, 0.09f, 0.06f, 0.95f));
+		m_name_edit->setText(toUTF32Checked("Rex"));
+		attach(m_name_edit);
+
+		// Premade & Race selectors
+		m_premade_btn = make_shared<Button>(IRect(lx0, 94, lx1, 124), "", 10);
+		attach(m_premade_btn);
+		m_race_btn = make_shared<Button>(IRect(lx0, 132, lx1, 162), "", 11);
+		attach(m_race_btn);
+
+		// SPECIAL rows
+		int sy = 200;
+		int row_h = 26;
+		int step = 30;
+		for(int i = 0; i < 7; i++) {
+			attach(make_shared<Button>(IRect(lx0, sy, lx0 + 32, sy + row_h), "-", 20 + i * 2));
+			m_stat_btns[i] = make_shared<Button>(IRect(lx0 + 36, sy, lx1 - 36, sy + row_h), "", 999);
+			attach(m_stat_btns[i]);
+			attach(make_shared<Button>(IRect(lx1 - 32, sy, lx1, sy + row_h), "+", 21 + i * 2));
+			sy += step;
+		}
+
+		// Right column: Difficulty & Tough Guy Mode
+		m_diff_btn = make_shared<Button>(IRect(rx0, 94, rx1, 128), "", 50);
+		attach(m_diff_btn);
+		m_tough_btn = make_shared<Button>(IRect(rx0, 138, rx1, 172), "", 51);
+		attach(m_tough_btn);
+
+		// Footer: START CAMPAIGN | CANCEL
+		attach(make_shared<Button>(IRect(w - 318, h - 42, w - 144, h - 12), "START CAMPAIGN", 1));
+		attach(make_shared<Button>(IRect(w - 134, h - 42, w - 24, h - 12), "CANCEL", 0));
+
+		refreshLabels();
+	}
+
+	const char *typeName() const override { return "CharCreateDialog"; }
+
+	bool onEvent(const Event &event) override {
+		if(event.type == Event::button_clicked) {
+			if(event.value == 0) {
+				close(0);
+				return true;
+			}
+			if(event.value == 1) {
+				commitCharacterAndConfig();
+				close(1);
+				return true;
+			}
+			if(event.value == 10) { // Cycle premade
+				m_premade_idx = (m_premade_idx + 1) % arraySize(s_premades);
+				const auto &p = s_premades[m_premade_idx];
+				m_name_edit->setText(toUTF32Checked(p.name));
+				m_race_idx = p.race_idx;
+				for(int i = 0; i < 7; i++)
+					m_stats[i] = p.stats[i];
+				refreshLabels();
+				return true;
+			}
+			if(event.value == 11) { // Cycle race
+				m_race_idx = (m_race_idx + 1) % arraySize(s_race_labels);
+				refreshLabels();
+				return true;
+			}
+			if(event.value >= 20 && event.value < 34) {
+				int idx = (event.value - 20) / 2;
+				bool inc = ((event.value - 20) % 2) == 1;
+				if(inc) {
+					if(pointsLeft() > 0 && m_stats[idx] < 10)
+						m_stats[idx]++;
+				} else {
+					if(m_stats[idx] > 1)
+						m_stats[idx]--;
+				}
+				m_premade_idx = 0;
+				refreshLabels();
+				return true;
+			}
+			if(event.value == 50) {
+				m_difficulty = (m_difficulty + 1) % 4;
+				refreshLabels();
+				return true;
+			}
+			if(event.value == 51) {
+				m_tough_guy = !m_tough_guy;
+				refreshLabels();
+				return true;
+			}
+		} else if(event.type == Event::escape) {
+			close(0);
+			return true;
+		}
+		return false;
+	}
+
+	void drawContents(Canvas2D &out) const override {
+		FRect r(float2(0, 0), float2(rect().size()));
+		PVImageView back = res::getGuiTexture("back/CharReview");
+		if(!back)
+			back = res::getGuiTexture("back/Menu");
+		if(back) {
+			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r);
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r, FColor(0.03f, 0.05f, 0.03f, 0.55f));
+			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
+		} else {
+			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		}
+
+		// Header stencil title
+		const auto &stencil = res::getFont("transformers_20");
+		stencil.draw(out, float2(24.0f, 12.0f), {Color(255, 200, 0), ColorId::black},
+					 "CHARACTER CREATION");
+
+		// SPECIAL header with remaining points
+		const auto &font = res::getFont(WindowStyle::fonts[0]);
+		int pts = pointsLeft();
+		Color pts_col = pts > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
+		font.draw(out, float2(26.0f, 174.0f), {pts_col, ColorId::black},
+				  format("SPECIAL ATTRIBUTES   (POINTS LEFT: %)", pts));
+
+		// Right column: Campaign Settings label + Derived Stats CRT box
+		int lx1 = min(350, width() / 2 + 12);
+		int rx0 = lx1 + 22, rx1 = width() - 24;
+		font.draw(out, float2(float(rx0), 66.0f), {Color(255, 200, 0), ColorId::black},
+				  "CAMPAIGN SETTINGS");
+
+		IRect info_box(rx0, 192, rx1, min(height() - 56, 392));
+		out.setMaterial({});
+		out.addFilledRect(FRect(info_box), FColor(0.02f, 0.06f, 0.03f, 0.90f));
+		out.addRect(FRect(info_box), FColor(0.35f, 0.45f, 0.30f, 0.95f));
+
+		int hp = 15 + m_stats[0] + 2 * m_stats[2];
+		int ap = 6 + (m_stats[5] + 1) / 2;
+		int carry = 25 + m_stats[0] * 25;
+		int seq = 2 * m_stats[1];
+		int crit = m_stats[6];
+
+		float iy = float(info_box.y() + 12);
+		float ix = float(info_box.x() + 12);
+		font.draw(out, float2(ix, iy), {Color(255, 200, 0), ColorId::black}, "DERIVED STATS");
+		iy += 24.0f;
+		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
+				  format("Hit Points:   %", hp));
+		iy += 22.0f;
+		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
+				  format("Action Pts:   %", ap));
+		iy += 22.0f;
+		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
+				  format("Carry Weight: % lbs", carry));
+		iy += 22.0f;
+		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
+				  format("Sequence:     %", seq));
+		iy += 22.0f;
+		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
+				  format("Crit Chance:  %%", crit, "%"));
+		iy += 28.0f;
+		if(m_tough_guy) {
+			font.draw(out, float2(ix, iy), {Color(255, 160, 80), ColorId::black},
+					  "Tough Guy: Saves only in");
+			iy += 18.0f;
+			font.draw(out, float2(ix, iy), {Color(255, 160, 80), ColorId::black},
+					  "bunkers; wiped on squad KIA.");
+		} else {
+			font.draw(out, float2(ix, iy), {Color(150, 190, 155), ColorId::black},
+					  "First Mission: Brahmin Wood");
+		}
+	}
+
+  private:
+	int pointsLeft() const {
+		int sum = 0;
+		for(int i = 0; i < 7; i++)
+			sum += m_stats[i];
+		return 40 - sum;
+	}
+
+	void refreshLabels() {
+		if(m_premade_btn)
+			m_premade_btn->setText(
+				format("PREMADE: %", s_premades[m_premade_idx].label).c_str());
+		if(m_race_btn)
+			m_race_btn->setText(format("RACE: %", s_race_labels[m_race_idx]).c_str());
+		for(int i = 0; i < 7; i++) {
+			if(m_stat_btns[i])
+				m_stat_btns[i]->setText(format("%: %", s_stat_names[i], m_stats[i]).c_str());
+		}
+		if(m_diff_btn)
+			m_diff_btn->setText(format("DIFFICULTY: %", difficultyName(m_difficulty)).c_str());
+		if(m_tough_btn)
+			m_tough_btn->setText(
+				format("TOUGH GUY MODE: %", m_tough_guy ? "On" : "Off").c_str());
+	}
+
+	void commitCharacterAndConfig() {
+		string raw_name = toUTF8Checked(m_name_edit->text());
+		size_t first = raw_name.find_first_not_of(" \t\r\n");
+		size_t last = raw_name.find_last_not_of(" \t\r\n");
+		string char_name = (first == string::npos) ? string("Rex") :
+													 raw_name.substr(first, last - first + 1);
+
+		Config cfg("game");
+		cfg.difficulty = clamp(m_difficulty, 0, 3);
+		cfg.tough_guy = m_tough_guy;
+		cfg.save();
+
+		SinglePlayerMode::campaignState() = game::CampaignState();
+		auto &cs = SinglePlayerMode::campaignState();
+		cs.difficulty = static_cast<game::Difficulty>(clamp(m_difficulty, 0, 2));
+		cs.tough_guy = m_tough_guy;
+		cs.squad_roster = {char_name};
+
+		SoldierRPG rpg;
+		rpg.str = m_stats[0];
+		rpg.per = m_stats[1];
+		rpg.end = m_stats[2];
+		rpg.cha = m_stats[3];
+		rpg.intel = m_stats[4];
+		rpg.agi = m_stats[5];
+		rpg.lck = m_stats[6];
+		rpg.race = s_race_ids[m_race_idx];
+		SinglePlayerMode::clampRacialStats(rpg);
+		rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
+		rpg.ap = rpg.max_ap;
+		cs.soldiers[char_name] = rpg;
+	}
+
+	PEditBox m_name_edit;
+	PButton m_premade_btn, m_race_btn, m_diff_btn, m_tough_btn;
+	PButton m_stat_btns[7];
+	int m_premade_idx = 0;
+	int m_race_idx = 0;
+	int m_stats[7] = {6, 6, 6, 5, 6, 6, 5};
+	int m_difficulty = 1;
+	bool m_tough_guy = false;
+};
+
+class CreditsDialog : public ui::Window {
+  public:
+	struct CreditLine {
+		bool is_heading;
+		const char *text;
+	};
+
+	static constexpr CreditLine s_lines[] = {
+		{true, "FREEFT ENGINE"},
+		{false, "Original Author: Krzysztof Jakubowski (nadult)"},
+		{false, "Open-Source Fallout Tactics Reimplementation"},
+		{false, "Built with libfwk, Vulkan, SDL3, OpenAL & FreeType"},
+		{false, ""},
+		{true, "FALLOUT TACTICS: BROTHERHOOD OF STEEL"},
+		{false, "Developed by Micro Forte"},
+		{false, "Published by 14 Degrees East / Interplay Entertainment"},
+		{false, ""},
+		{true, "DESIGN & DIRECTION"},
+		{false, "Executive Producer: Tony Oakden"},
+		{false, "Lead Designer: Ed Orman"},
+		{false, "Designers: Chris Taylor, Karl Burdack, Gareth Davies"},
+		{false, ""},
+		{true, "PROGRAMMING"},
+		{false, "Lead Programmer: Robert 'Binky' Binkley"},
+		{false, "Engine & Tools: Micro Forte Engineering Team"},
+		{false, ""},
+		{true, "ART & ANIMATION"},
+		{false, "Art Direction: Tramell Ray Isaac, Steve 'Ratz' Wang"},
+		{false, "Isometric Sprites, Portraits & Cinematics"},
+		{false, ""},
+		{true, "AUDIO & MUSIC"},
+		{false, "Original Score: Inon Zur"},
+		{false, "Voice Cast featuring R. Lee Ermey as General Barnaky"},
+		{false, "and Ron Perlman as the Narrator"},
+		{false, ""},
+		{true, "SPECIAL THANKS"},
+		{false, "To the Fallout modding & preservation community"},
+		{false, "War. War never changes."},
+	};
+
+	CreditsDialog(const IRect &rect)
+		: Window(rect), m_last_time(std::chrono::steady_clock::now()) {
+		int w = width(), h = height();
+		attach(make_shared<Button>(IRect(24, h - 40, 102, h - 12), "UP", 10));
+		attach(make_shared<Button>(IRect(110, h - 40, 188, h - 12), "DOWN", 11));
+		m_pause_btn = make_shared<Button>(IRect(196, h - 40, 296, h - 12), "PAUSE", 12);
+		attach(m_pause_btn);
+		attach(make_shared<Button>(IRect(w - 134, h - 40, w - 24, h - 12), "DONE", 0));
+	}
+
+	const char *typeName() const override { return "CreditsDialog"; }
+
+	void onInput(const InputState &state) override {
+		int wheel = state.mouseWheelMove();
+		if(wheel != 0)
+			m_scroll_y = max(0.0f, m_scroll_y - float(wheel) * 32.0f);
+	}
+
+	bool onEvent(const Event &event) override {
+		if(event.type == Event::button_clicked) {
+			if(event.value == 0) {
+				close(0);
+				return true;
+			}
+			if(event.value == 10) {
+				m_scroll_y = max(0.0f, m_scroll_y - 64.0f);
+				return true;
+			}
+			if(event.value == 11) {
+				m_scroll_y += 64.0f;
+				return true;
+			}
+			if(event.value == 12) {
+				m_paused = !m_paused;
+				m_last_time = std::chrono::steady_clock::now();
+				if(m_pause_btn)
+					m_pause_btn->setText(m_paused ? "RESUME" : "PAUSE");
+				return true;
+			}
+		} else if(event.type == Event::escape) {
+			close(0);
+			return true;
+		}
+		return false;
+	}
+
+	void drawContents(Canvas2D &out) const override {
+		auto now = std::chrono::steady_clock::now();
+		double dt = std::chrono::duration<double>(now - m_last_time).count();
+		m_last_time = now;
+		if(!m_paused && dt > 0.0)
+			m_scroll_y += float(min(dt, 0.05) * 28.0);
+
+		int w = width(), h = height();
+		FRect r(float2(0, 0), float2(w, h));
+		if(auto back = res::getGuiTexture("back/Menu")) {
+			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r);
+			out.setMaterial({});
+			out.addFilledRect(r, FColor(0.02f, 0.04f, 0.02f, 0.72f));
+		} else {
+			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		}
+		out.setMaterial({});
+		out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
+
+		// Header stencil title
+		const auto &stencil = res::getFont("transformers_20");
+		const char *title = "CREDITS";
+		IRect ext = stencil.evalExtents(title);
+		stencil.draw(out, float2(float((w - ext.width()) / 2), 12.0f),
+					 {Color(255, 200, 0), ColorId::black}, title);
+
+		// Dark CRT viewport
+		IRect vp(24, 52, w - 24, h - 52);
+		out.setMaterial({});
+		out.addFilledRect(FRect(vp), FColor(0.02f, 0.06f, 0.03f, 0.96f));
+		for(int sy = vp.y() + 2; sy < vp.ey(); sy += 4)
+			out.addFilledRect(FRect(float(vp.x()), float(sy), float(vp.ex()), float(sy + 1)),
+							  FColor(0.0f, 0.0f, 0.0f, 0.22f));
+		out.addRect(FRect(vp), FColor(0.32f, 0.48f, 0.30f, 0.95f));
+
+		// Scissor-clipped scrolling text
+		int2 clip_min = vmax(clippedRect().min(), clippedRect().min() + vp.min());
+		int2 clip_max = vmin(clippedRect().max(), clippedRect().min() + vp.max());
+		if(clip_min.x < clip_max.x && clip_min.y < clip_max.y) {
+			IRect clip(clip_min, clip_max);
+			out.setScissorRect(clip);
+			const auto &font = res::getFont(WindowStyle::fonts[0]);
+			const float line_step = 24.0f;
+			const float total_h = float(arraySize(s_lines)) * line_step;
+			const float loop_h = total_h + float(vp.height()) + 40.0f;
+			if(m_scroll_y > loop_h)
+				m_scroll_y = 0.0f;
+
+			float base_y = float(vp.ey() - 16) - m_scroll_y;
+			for(int i = 0; i < arraySize(s_lines); i++) {
+				float ly = base_y + float(i) * line_step;
+				if(ly < float(vp.y()) - line_step || ly > float(vp.ey()) + line_step)
+					continue;
+				const char *line = s_lines[i].text;
+				if(!line || !*line)
+					continue;
+				IRect lex = font.evalExtents(line);
+				float lx = float(vp.x() + (vp.width() - lex.width()) / 2);
+				Color col = s_lines[i].is_heading ? Color(255, 200, 0) : Color(195, 240, 200);
+				font.draw(out, float2(lx, ly), {col, ColorId::black}, line);
+			}
+			out.setScissorRect(clippedRect());
+		}
+	}
+
+  private:
+	PButton m_pause_btn;
+	mutable std::chrono::steady_clock::time_point m_last_time;
+	mutable float m_scroll_y = 0.0f;
+	bool m_paused = false;
 };
 
 class LoadSaveDialog : public ui::Window {
@@ -466,15 +1102,17 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	rebuildMenuButtons();
 
 	Config cfg("game");
-	audio::setSfxVolume(cfg.sfx_volume);
-	audio::setMusicVolume(cfg.music_volume);
-	audio::setVoiceVolume(cfg.voice_volume);
-	audio::setAmbientVolume(cfg.ambient_volume);
+	applyConfigAudio(cfg);
 
 	startMusic();
 }
 
 MainMenuLoop::~MainMenuLoop() { m_intro_video.close(); }
+
+void MainMenuLoop::setMenuButtonsVisible(bool visible) {
+	for(auto &b : m_menu_buttons)
+		b->setVisible(visible);
+}
 
 void MainMenuLoop::rebuildMenuButtons() {
 	for(auto &b : m_menu_buttons)
@@ -527,7 +1165,17 @@ void MainMenuLoop::launchMap(const string &map_name, bool fresh_campaign) {
 	m_mode = mode_loading;
 }
 
-void MainMenuLoop::launchNewCampaign() { launchMap("tut1.xml", true); }
+void MainMenuLoop::launchNewCampaign() {
+	m_intro_video.close();
+	m_intro_starts_campaign = false;
+	int2 box_size(min(rect().width() - 40, 680), min(rect().height() - 40, 480));
+	int2 pos = center();
+	m_char_create_dialog =
+		make_shared<CharCreateDialog>(IRect(pos - box_size / 2, pos + box_size / 2));
+	setMenuButtonsVisible(false);
+	attach(m_char_create_dialog, true);
+	m_mode = mode_dialog;
+}
 
 void MainMenuLoop::playIntroMovie(bool start_campaign_after) {
 	stopMusic();
@@ -700,23 +1348,16 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			int2 pos = center();
 			m_options_dialog = make_shared<OptionsDialog>(
 				IRect(pos - box_size / 2, pos + box_size / 2), res, fullscreen);
+			setMenuButtonsVisible(false);
 			attach(m_options_dialog, true);
 			m_mode = mode_dialog;
 		} else if(id == 5) { // CREDITS
-			const char *text =
-				"FreeFT\n\n"
-				"Author: Krzysztof Jakubowski (nadult)\n\n"
-				"Inspired by Fallout Tactics: Brotherhood of Steel\n"
-				"by Micro Forte & 14 Degrees East\n\n"
-				"Built with libfwk, Vulkan, SDL3, OpenAL & FreeType";
-			auto &font = res::getFont(WindowStyle::fonts[1]);
-			IRect extents = font.evalExtents(text);
-			int2 box_size(min(rect().width() - 40, max(420, extents.width() + 40)),
-						  min(rect().height() - 40, max(160, extents.height() + 60)));
+			int2 box_size(min(rect().width() - 40, 620), min(rect().height() - 40, 440));
 			int2 pos = center();
-			m_message_box = make_shared<ui::MessageBox>(
-				IRect(pos - box_size / 2, pos + box_size / 2), text, MessageBoxMode::ok);
-			attach(m_message_box, true);
+			m_credits_dialog =
+				make_shared<CreditsDialog>(IRect(pos - box_size / 2, pos + box_size / 2));
+			setMenuButtonsVisible(false);
+			attach(m_credits_dialog, true);
 			m_mode = mode_dialog;
 		} else if(id == 6) { // EXIT
 			stopMusic();
@@ -744,6 +1385,24 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_options_dialog.get() == ev.source) {
 		m_options_dialog.reset();
+		setMenuButtonsVisible(true);
+		m_mode = mode_normal;
+		return true;
+	} else if(ev.type == Event::window_closed && m_char_create_dialog.get() == ev.source) {
+		m_char_create_dialog.reset();
+		setMenuButtonsVisible(true);
+		m_mode = mode_normal;
+		if(ev.value == 1) {
+			string target_map =
+				mapExistsInData("mission01.xml") ? string("mission01.xml") : string("bunker01.xml");
+			launchMap(target_map, false);
+		} else {
+			startMusic();
+		}
+		return true;
+	} else if(ev.type == Event::window_closed && m_credits_dialog.get() == ev.source) {
+		m_credits_dialog.reset();
+		setMenuButtonsVisible(true);
 		m_mode = mode_normal;
 		return true;
 	} else if(ev.type == Event::window_closed && m_load_dialog.get() == ev.source) {
@@ -867,8 +1526,21 @@ bool MainMenuLoop::onTick(double time_diff) {
 			m_message_box.reset();
 		}
 		if(m_options_dialog) {
+			m_options_dialog->onEvent(Event(m_options_dialog.get(), Event::escape));
 			detach(m_options_dialog);
 			m_options_dialog.reset();
+			setMenuButtonsVisible(true);
+		}
+		if(m_char_create_dialog) {
+			detach(m_char_create_dialog);
+			m_char_create_dialog.reset();
+			setMenuButtonsVisible(true);
+			startMusic();
+		}
+		if(m_credits_dialog) {
+			detach(m_credits_dialog);
+			m_credits_dialog.reset();
+			setMenuButtonsVisible(true);
 		}
 		if(m_file_dialog) {
 			detach(m_file_dialog);

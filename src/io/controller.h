@@ -129,10 +129,14 @@ class Controller {
 	void triggerBunkerMedic();
 	void triggerBunkerBriefing();
 	bool handleBunkerTopBarClick(float2 pos);
-	bool handleSquadBarClick(float2 pos);
+	bool handleSquadBarClick(float2 pos, bool right_click = false, bool shift_held = false);
 	bool handleMinimapClick(float2 pos);
 	bool handleTacticalToolbarClick(float2 pos);
 	void handleHubModalInput(const InputEvent &);
+	bool executeTargetedSkill(int skill_id, game::Entity *target);
+	void drawIsometricRadarInCrt(Canvas2D &, const FRect &crt_rect) const;
+	bool isPipBoyDialogue() const;
+	bool isTutorialDialogue() const;
 	int2 mouseToWorldScreen(int2 mouse_pos) const;
 	float2 worldToViewport(const float3 &world_pos) const;
 	hud::TacticalCursor computeTacticalCursor(string &out_label) const;
@@ -166,12 +170,15 @@ class Controller {
 	int2 m_last_viewport_size = {0, 0};
 
 	enum class CursorMode {
-		none,
+		move,
 		attack,
-		interact,
+		skill_target,
 	};
 
 	CursorMode m_cursor_mode;
+	int m_active_skill_id = -1;
+	game::EntityRef m_pending_skill_target_ref;
+	int m_pending_skill_id = -1;
 	bool m_show_cursor_hit_chance;
 	float m_cursor_hit_chance;
 
@@ -192,9 +199,13 @@ class Controller {
 	string m_dialogue_title;
 	string m_dialogue_text;
 	string m_dialogue_launch_map;
+	int m_pipboy_tab = 0; // 0=BRIEFINGS, 1=DIALOGUE, 2=MAP, 3=ARCHIVES
+	bool m_pipboy_is_premission = false;
+	std::deque<pair<string, string>> m_dialogue_history;
 	std::map<string, string> m_locale_strings;
 
 	HubModal m_hub_modal = HubModal::none;
+	int m_charsheet_tab = 0; // 0=PERKS, 1=TRAITS, 2=KARMA
 	int m_recruit_scroll = 0;
 	int m_perk_scroll = 0;
 	int m_trait_scroll = 0;
@@ -252,10 +263,12 @@ class Controller {
 	int m_trunk_left_scroll = 0;
 	int m_trunk_right_scroll = 0;
 
-	// Scrollable combat / event log ticker
+	// Scrollable combat / event log ticker & bottom-left CRT isometric radar toggle
 	std::deque<string> m_combat_log;
 	bool m_show_combat_log = true;
 	int m_combat_log_scroll = 0;
+	bool m_show_radar_in_crt = false;
+	float m_radar_zoom = 1.0f;
 
 	// Save / Load slots modal cursor (0 = QuickSave, 1..5 = Slot 1..5)
 	int m_save_slot_cursor = 1;

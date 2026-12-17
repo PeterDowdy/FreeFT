@@ -171,6 +171,18 @@ void ActorBrain::think() {
 		m_target = EntityRef();
 
 	if(isOneOf(entity->currentOrder(), OrderTypeId::idle, OrderTypeId::track, OrderTypeId::move)) {
+		if(sp && m_target) {
+			const Actor *target_actor = m_world->refEntity<Actor>(m_target);
+			if(target_actor && target_actor->factionId() != factionId()) {
+				float sneak_factor = sp->rpgSneakDetectionFactor(m_target);
+				if(sneak_factor < 1.0f &&
+				   distance(entity->boundingBox(), target_actor->boundingBox()) >
+					   36.0f * sneak_factor) {
+					m_target = EntityRef();
+				}
+			}
+		}
+
 		if(!m_target) {
 			vector<EntityRef> enemies;
 			findActors(-1, float3(100, 30, 100), enemies);
@@ -218,6 +230,17 @@ void ActorBrain::think() {
 		}
 
 		bool can_see = entity->canSee(m_target);
+		if(can_see && sp && m_target) {
+			const Actor *target_actor = m_world->refEntity<Actor>(m_target);
+			if(target_actor && target_actor->factionId() != factionId()) {
+				float sneak_factor = sp->rpgSneakDetectionFactor(m_target);
+				if(sneak_factor < 1.0f &&
+				   distance(entity->boundingBox(), target_actor->boundingBox()) >
+					   36.0f * sneak_factor) {
+					can_see = false;
+				}
+			}
+		}
 		if(!can_see && m_target) {
 			vector<EntityRef> alt_candidates;
 			findActors(-1, float3(100, 30, 100), alt_candidates);

@@ -13,8 +13,10 @@
 #include "sys/locale.h"
 
 #include <algorithm>
+#include <cctype>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
+#include <fwk/vulkan/vulkan_image.h>
 
 namespace hud {
 
@@ -29,10 +31,27 @@ namespace {
 
 	const int2 s_grid_size(2, 6);
 
-	string truncateSlotName(const string &name, size_t max_len = 12) {
-		if(name.size() <= max_len)
-			return name;
-		return name.substr(0, max_len - 2) + "..";
+	const char *s_filter_names[(int)HudInventory::InvFilter::count] = {
+		"All", "Weapons", "Ammo", "Armor", "Drugs", "Misc",
+	};
+
+	bool isDrugItem(const Item &item) {
+		if(item.type() != ItemType::other)
+			return false;
+		string combined = item.id() + " " + item.name();
+		for(char &c : combined)
+			c = (char)std::tolower((unsigned char)c);
+		static const char *s_drug_tokens[] = {
+			"stimpak", "trauma", "radaway", "rad-away", "rad_away", "radx", "rad-x", "rad_x",
+			"buffout", "mentats", "psycho", "jet", "voodoo", "antidote", "healing_powder",
+			"healing powder", "mutie", "afterburner", "chem", "drug", "med", "first_aid",
+			"first aid", "doctor", "alcohol", "beer", "booze", "nuka", "rotgut", "gammapill",
+		};
+		for(const char *tok : s_drug_tokens) {
+			if(combined.find(tok) != string::npos)
+				return true;
+		}
+		return false;
 	}
 
 	vector<string> wrapTextLines(const Font &font, const string &text, float max_width) {
@@ -342,6 +361,24 @@ HudInventory::~HudInventory() {}
 
 bool HudInventory::canShow() const { return m_pc_controller && m_pc_controller->actor(); }
 
+void HudInventory::setVisible(bool is_visible, bool animate) {
+	if(!is_visible)
+		cancelDrag();
+	HudLayer::setVisible(is_visible, animate);
+}
+
+void HudInventory::cancelDrag() {
+	m_drag_pending = false;
+	m_dragging = false;
+	m_drag_source_btn = nullptr;
+	m_drag_item = Item();
+}
+
+FRect HudInventory::filterBarRect() const {
+	FRect r = rect();
+	return FRect(r.x() + 18.0f, r.y() + 10.0f, r.x() + 178.0f, r.y() + 34.0f);
+}
+
 FRect HudInventory::primarySlotRect() const {
 	FRect r = rect();
 	return FRect(r.x() + 214.0f, r.y() + 42.0f, r.x() + 368.0f, r.y() + 92.0f);
@@ -355,6 +392,25 @@ FRect HudInventory::secondarySlotRect() const {
 FRect HudInventory::armourSlotRect() const {
 	FRect r = rect();
 	return FRect(r.x() + 222.0f, r.y() + 336.0f, r.x() + 356.0f, r.y() + 394.0f);
+}
+
+bool HudInventory::matchesFilter(const Item &item) const {
+	switch(m_filter) {
+	case InvFilter::all:
+		return true;
+	case InvFilter::weapons:
+		return item.type() == ItemType::weapon;
+	case InvFilter::ammo:
+		return item.type() == ItemType::ammo;
+	case InvFilter::armor:
+		return item.type() == ItemType::armour;
+	case InvFilter::drugs:
+		return isDrugItem(item);
+	case InvFilter::misc:
+		return item.type() == ItemType::other && !isDrugItem(item);
+	default:
+		return true;
+	}
 }
 
 bool HudInventory::performWeaponSwap() {
@@ -407,13 +463,181 @@ bool HudInventory::performWeaponSwap() {
 	return false;
 }
 
+bool HudInventory::equipToSecondarySlot(const Item &weapon_item) {
+	if(!canShow() || weapon_item.isDummy() || weapon_item.type() != ItemType::weapon)
+		return false;
+	const Actor *actor = m_pc_controller->actor();
+	if(!actor || actor->isDead() || actor->isDying())
+		return false;
+
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(!inv.secondaryWeapon().isDummy() && inv.secondaryWeapon() == weapon_item)
+		return true;
+	if(!inv.weapon().isDummy() && inv.weapon() == weapon_item)
+		return performWeaponSwap();
+
+	int id = inv.find(weapon_item);
+	if(id == -1)
+		return false;
+
+	Weapon old_pri = inv.weapon();
+	if(!inv.secondaryWeapon().isDummy()) {
+		// Move old primary into secondary temporarily, unequip old secondary, equip new, swap back
+		inv.swapWeapons();
+		inv.unequip(ItemType::weapon);
+		int new_id = inv.find(weapon_item);
+		if(new_id == -1 || !inv.equip(new_id, 1))
+			return false;
+		inv.swapWeapons();
+		return true;
+	}
+
+	// Secondary slot is currently empty
+	if(old_pri.isDummy()) {
+		m_pc_controller->equipItem(weapon_item);
+		return true;
+	}
+
+	if(!inv.equip(id, 1))
+		return false;
+	// Now weapon_item is in primary and old_pri is in backpack; swap to place weapon_item in secondary
+	inv.swapWeapons();
+	if(inv.weapon() != old_pri) {
+		int old_pri_id = inv.find(old_pri);
+		if(old_pri_id != -1)
+			inv.equip(old_pri_id, 1);
+	}
+	if(inv.weapon().needAmmo() && inv.weapon().maxAmmo() > 0 && inv.ammo().count == 0) {
+		int aid = inv.findAmmo(inv.weapon());
+		if(aid != -1)
+			inv.equip(aid, inv.weapon().maxAmmo());
+	}
+	return true;
+}
+
 bool HudInventory::onInput(const InputEvent &event) {
 	if(event.isMouseOverEvent() && !isMouseOver(event))
 		m_out_of_item_time = s_desc_visible_time;
-	if(event.isMouseEvent())
+	if(event.isMouseEvent()) {
 		m_last_mouse_pos = event.mousePos();
-	if(canShow() && (event.mouseButtonDown(InputButton::left) ||
-					 event.mouseButtonDown(InputButton::right))) {
+		float2 mpos = float2(event.mousePos());
+		if(m_drag_pending) {
+			m_drag_cur_pos = mpos;
+			if(!m_dragging && length(mpos - m_drag_start_pos) > 6.0f)
+				m_dragging = true;
+		} else if(canShow() && isVisible()) {
+			// Hovering over equipped slots shows their item description too
+			const Actor *actor = m_pc_controller->actor();
+			if(actor) {
+				const ActorInventory &inv = actor->inventory();
+				if(primarySlotRect().contains(mpos) && !inv.weapon().isDummy()) {
+					m_item_desc->setItem(inv.weapon());
+					m_out_of_item_time = 0.0f;
+				} else if(secondarySlotRect().contains(mpos) && !inv.secondaryWeapon().isDummy()) {
+					m_item_desc->setItem(inv.secondaryWeapon());
+					m_out_of_item_time = 0.0f;
+				} else if(armourSlotRect().contains(mpos) && !inv.armour().isDummy()) {
+					m_item_desc->setItem(inv.armour());
+					m_out_of_item_time = 0.0f;
+				}
+			}
+		}
+	}
+
+	if(!canShow()) {
+		cancelDrag();
+		return false;
+	}
+
+	// Finish drag-and-drop or short click on mouse button up
+	if(m_drag_pending && event.mouseButtonUp(InputButton::left)) {
+		float2 mpos = float2(event.mousePos());
+		bool was_dragging = m_dragging;
+		HudItemButton *src_btn = m_drag_source_btn;
+		Item dragged = m_drag_item;
+		cancelDrag();
+
+		if(was_dragging && !dragged.isDummy()) {
+			if(primarySlotRect().contains(mpos)) {
+				if((dragged.type() == ItemType::weapon || dragged.type() == ItemType::ammo) &&
+				   m_pc_controller->canEquipItem(dragged)) {
+					if(dragged.type() != ItemType::ammo)
+						playSound(HudSound::item_equip);
+					m_pc_controller->equipItem(dragged);
+				} else {
+					playSound(HudSound::error);
+				}
+			} else if(secondarySlotRect().contains(mpos)) {
+				if(dragged.type() == ItemType::weapon && equipToSecondarySlot(dragged))
+					playSound(HudSound::item_equip);
+				else
+					playSound(HudSound::error);
+			} else if(armourSlotRect().contains(mpos)) {
+				if(dragged.type() == ItemType::armour && m_pc_controller->canEquipItem(dragged)) {
+					playSound(HudSound::item_equip);
+					m_pc_controller->equipItem(dragged);
+				} else {
+					playSound(HudSound::error);
+				}
+			}
+			updateData();
+			return true;
+		}
+
+		// Short click (not dragged): dispatch normal equip / unequip / use_item
+		if(src_btn && !dragged.isDummy()) {
+			if(src_btn->isEnabled()) {
+				handleEvent(src_btn, HudEvent::item_unequip);
+			} else if(dragged.type() == ItemType::other) {
+				playSound(HudSound::button);
+				handleEvent(src_btn, HudEvent::use_item);
+			} else {
+				handleEvent(src_btn, HudEvent::item_equip);
+			}
+			return true;
+		}
+	}
+
+	if(event.mouseButtonDown(InputButton::left)) {
+		float2 mpos = float2(event.mousePos());
+
+		// Clickable category filter bar at top-left of back/lequip.zar
+		if(filterBarRect().contains(mpos)) {
+			m_filter = (InvFilter)(((int)m_filter + 1) % (int)InvFilter::count);
+			m_row_offset = 0;
+			playSound(HudSound::button);
+			updateData();
+			needsLayout();
+			return true;
+		}
+
+		if(armourSlotRect().contains(mpos)) {
+			const Actor *actor = m_pc_controller->actor();
+			if(actor && !actor->inventory().armour().isDummy()) {
+				m_pc_controller->unequipItem(actor->inventory().armour());
+				playSound(HudSound::item_equip);
+				updateData();
+			}
+			return true;
+		}
+
+		// Start drag-or-click on a backpack grid button
+		float2 local_mpos = mpos - rect().min();
+		for(auto &btn : m_buttons) {
+			if(btn->isVisible() && btn->rect().contains(local_mpos) &&
+			   !btn->entry().item.isDummy()) {
+				m_drag_pending = true;
+				m_dragging = false;
+				m_drag_source_btn = btn.get();
+				m_drag_item = btn->entry().item;
+				m_drag_start_pos = mpos;
+				m_drag_cur_pos = mpos;
+				return true;
+			}
+		}
+	}
+
+	if(event.mouseButtonDown(InputButton::right)) {
 		float2 mpos = float2(event.mousePos());
 		if(armourSlotRect().contains(mpos)) {
 			const Actor *actor = m_pc_controller->actor();
@@ -424,8 +648,7 @@ bool HudInventory::onInput(const InputEvent &event) {
 			}
 			return true;
 		}
-		if(event.mouseButtonDown(InputButton::right) &&
-		   (primarySlotRect().contains(mpos) || secondarySlotRect().contains(mpos))) {
+		if(primarySlotRect().contains(mpos) || secondarySlotRect().contains(mpos)) {
 			performWeaponSwap();
 			return true;
 		}
@@ -466,7 +689,11 @@ bool HudInventory::onEvent(const HudEvent &event) {
 			m_pc_controller->unequipItem(item);
 		}
 		if(event.type == HudEvent::item_equip) {
-			if(m_pc_controller->canEquipItem(item)) {
+			if(item.type() == ItemType::other) {
+				playSound(HudSound::button);
+				handleEvent(item_button, HudEvent::use_item);
+				return true;
+			} else if(m_pc_controller->canEquipItem(item)) {
 				//TODO: play sounds only for items which doesn't generate any
 				if(item.type() != ItemType::ammo)
 					playSound(HudSound::item_equip);
@@ -503,6 +730,8 @@ void HudInventory::updateData() {
 	bool has_secondary = false;
 	const Weapon &sec = temp.secondaryWeapon();
 	for(int n = 0; n < temp.size(); n++) {
+		if(!matchesFilter(temp[n].item))
+			continue;
 		bool is_equipped = inventory.armour() == temp[n].item ||
 						   inventory.weapon() == temp[n].item ||
 						   (!sec.isDummy() && sec == temp[n].item) ||
@@ -511,7 +740,7 @@ void HudInventory::updateData() {
 			has_secondary = true;
 		new_entries.emplace_back(HudItemEntry{temp[n].item, temp[n].count, is_equipped});
 	}
-	if(!sec.isDummy() && !has_secondary)
+	if(!sec.isDummy() && !has_secondary && matchesFilter(sec))
 		new_entries.emplace_back(HudItemEntry{sec, 1, true});
 
 	std::sort(new_entries.begin(), new_entries.end());
@@ -560,7 +789,6 @@ void HudInventory::onLayout() {
 
 void HudInventory::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
-	float2 mouse_pos = float2(m_last_mouse_pos) - rect().min();
 
 	updateData();
 
@@ -570,7 +798,8 @@ void HudInventory::onUpdate(double time_diff) {
 	m_item_desc->setRect(desc_rect);
 
 	m_out_of_item_time += time_diff;
-	m_item_desc->setVisible(isVisible() && !isHiding() && m_out_of_item_time < s_desc_visible_time);
+	m_item_desc->setVisible(isVisible() && !isHiding() && !m_dragging &&
+							m_out_of_item_time < s_desc_visible_time);
 	m_item_desc->update(time_diff);
 	m_item_desc->layout();
 }
@@ -585,34 +814,60 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			float a = alpha();
 
 			const Font &small_font = res::getFont("liberation_16");
-			auto drawSlot = [&](const FRect &slot_rect, const char *header, const string &val,
-								FColor accent) {
-				out.setMaterial({});
-				out.addFilledRect(slot_rect, FColor(0.03f, 0.06f, 0.04f, 0.82f * a));
-				out.addRect(slot_rect, mulAlpha(accent, 0.85f * a));
-				small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 4.0f),
-								{(IColor)mulAlpha(accent, a), (IColor)mulAlpha(ColorId::black, a)},
-								header);
-				small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 22.0f),
-								{(IColor)mulAlpha(ColorId::white, a),
+			auto drawSlot = [&](const FRect &slot_rect, const char *tag, const char *empty_text,
+								const Item &slot_item, FColor accent, bool drop_highlight) {
+				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				out.addFilledRect(slot_rect, drop_highlight ?
+												 FColor(0.08f, 0.20f, 0.08f, 0.88f * a) :
+												 FColor(0.03f, 0.06f, 0.04f, 0.82f * a));
+				out.addRect(slot_rect, drop_highlight ? FColor(0.32f, 1.0f, 0.38f, 0.98f * a) :
+														mulAlpha(accent, 0.85f * a));
+				if(drop_highlight)
+					out.addRect(slot_rect.inset(float2(1.0f, 1.0f)),
+								FColor(0.24f, 0.88f, 0.30f, 0.80f * a));
+
+				if(!slot_item.isDummy()) {
+					FRect uv_rect;
+					if(auto texture = slot_item.guiImage(false, uv_rect)) {
+						float2 sz(texture->size2D().x * uv_rect.width(),
+								  texture->size2D().y * uv_rect.height());
+						float max_w = max(12.0f, slot_rect.width() - 12.0f);
+						float max_h = max(12.0f, slot_rect.height() - 10.0f);
+						if(sz.x > max_w || sz.y > max_h) {
+							float scale = min(max_w / max(1.0f, sz.x), max_h / max(1.0f, sz.y));
+							sz *= scale;
+						}
+						float2 pos = (float2)(int2)(slot_rect.center() - sz * 0.5f);
+						out.setMaterial({texture, (IColor)mulAlpha(ColorId::white, a),
+										 SimpleBlendingMode::normal});
+						out.addFilledRect(FRect(pos, pos + sz), uv_rect);
+						out.setMaterial({});
+					}
+				} else {
+					small_font.draw(out, slot_rect,
+									{Color(145, 160, 145, (u8)(200 * a)),
+									 (IColor)mulAlpha(ColorId::black, a), HAlign::center,
+									 VAlign::center},
+									empty_text);
+				}
+
+				// Compact corner tag (1, 2, ARMOR) without truncated item text
+				small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 2.0f),
+								{(IColor)mulAlpha(accent, 0.92f * a),
 								 (IColor)mulAlpha(ColorId::black, a)},
-								truncateSlotName(val, 12));
+								tag);
 			};
 
-			const Weapon &pri = inv.weapon();
-			string pri_name = pri.isDummy() ? string("Unarmed") :
-											  (!pri.name().empty() ? pri.name() : pri.id());
-			const Weapon &sec = inv.secondaryWeapon();
-			string sec_name = sec.isDummy() ? string("None") :
-											  (!sec.name().empty() ? sec.name() : sec.id());
-			const Armour &arm = inv.armour();
-			string arm_name = arm.isDummy() ? string("None") :
-											  (!arm.name().empty() ? arm.name() : arm.id());
+			bool drag_weapon = m_dragging && m_drag_item.type() == ItemType::weapon;
+			bool drag_ammo = m_dragging && m_drag_item.type() == ItemType::ammo;
+			bool drag_armor = m_dragging && m_drag_item.type() == ItemType::armour;
 
-			drawSlot(primarySlotRect(), "1: Primary", pri_name, FColor(0.45f, 1.0f, 0.55f, 1.0f));
-			drawSlot(secondarySlotRect(), "2: Second", sec_name,
-					 FColor(0.95f, 0.84f, 0.36f, 1.0f));
-			drawSlot(armourSlotRect(), "Armour", arm_name, FColor(0.42f, 0.86f, 1.0f, 1.0f));
+			drawSlot(primarySlotRect(), "1", "Unarmed", inv.weapon(),
+					 FColor(0.45f, 1.0f, 0.55f, 1.0f), drag_weapon || drag_ammo);
+			drawSlot(secondarySlotRect(), "2", "Empty", inv.secondaryWeapon(),
+					 FColor(0.95f, 0.84f, 0.36f, 1.0f), drag_weapon);
+			drawSlot(armourSlotRect(), "ARMOR", "None", inv.armour(),
+					 FColor(0.42f, 0.86f, 1.0f, 1.0f), drag_armor);
 
 			float cur_w = inv.weight();
 			float max_w = 175.0f;
@@ -625,15 +880,42 @@ void HudInventory::onDraw(Canvas2D &out) const {
 						   cur_w > max_w * 0.80f ? FColor(1.0f, 0.80f, 0.25f, 1.0f) :
 												   FColor(0.65f, 0.96f, 0.68f, 1.0f);
 			FRect r = rect();
-			// Retail "All" filter label inside top-left bar of back/lequip.zar
-			small_font.draw(out, float2(r.x() + 26.0f, r.y() + 14.0f),
+			// Clickable category filter bar at top-left of back/lequip.zar
+			FRect fbar = filterBarRect();
+			bool fhover = fbar.contains(float2(m_last_mouse_pos));
+			if(fhover) {
+				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				out.addFilledRect(fbar, FColor(0.10f, 0.26f, 0.10f, 0.45f * a));
+				out.addRect(fbar, FColor(0.30f, 0.85f, 0.34f, 0.80f * a));
+				out.setMaterial({});
+			}
+			const char *fname = s_filter_names[clamp((int)m_filter, 0, (int)InvFilter::count - 1)];
+			small_font.draw(out, float2(fbar.x() + 8.0f, fbar.y() + 4.0f),
 							{Color(65, 235, 75, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
-							"All");
+							fname);
+			small_font.draw(out, FRect(fbar.x(), fbar.y(), fbar.ex() - 6.0f, fbar.ey()),
+							{Color(65, 235, 75, (int)(220 * a)), (IColor)mulAlpha(ColorId::black, a),
+							 HAlign::right, VAlign::center},
+							"v");
 
 			string w_str = stdFormat("Total Wt: %.0f/%.0f", cur_w, max_w);
 			small_font.draw(out, float2(r.x() + 20.0f, r.y() + 432.0f),
 							{(IColor)mulAlpha(w_col, a), (IColor)mulAlpha(ColorId::black, a)},
 							w_str);
+
+			// Dragged item ghost under cursor
+			if(m_dragging && !m_drag_item.isDummy()) {
+				FRect uv_rect;
+				if(auto texture = m_drag_item.guiImage(true, uv_rect)) {
+					float2 sz(texture->size2D().x * uv_rect.width(),
+							  texture->size2D().y * uv_rect.height());
+					float2 pos = (float2)(int2)(m_drag_cur_pos - sz * 0.5f);
+					out.setMaterial({texture, (IColor)mulAlpha(ColorId::white, 0.85f * a),
+									 SimpleBlendingMode::normal});
+					out.addFilledRect(FRect(pos, pos + sz), uv_rect);
+					out.setMaterial({});
+				}
+			}
 		}
 	}
 

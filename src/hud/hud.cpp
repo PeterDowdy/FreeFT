@@ -114,6 +114,15 @@ bool Hud::onEvent(const HudEvent &event) {
 	} else if(event.type == HudEvent::ai_stance_changed) {
 		m_ai_stance_request = event.value;
 		return true;
+	} else if(event.type == HudEvent::toggle_radar) {
+		m_toggle_radar_requested = true;
+		return true;
+	} else if(event.type == HudEvent::use_item) {
+		if(auto *btn = dynamic_cast<HudItemButton *>(event.source)) {
+			if(!btn->entry().item.isDummy())
+				m_requested_use_item = btn->entry().item;
+		}
+		return true;
 	} else if(event.type == HudEvent::exit) {
 		m_exit_value = 1 + event.value;
 	}
@@ -168,6 +177,20 @@ bool Hud::consumeAiStanceRequest(int &out_stance) {
 		return false;
 	out_stance = m_ai_stance_request;
 	m_ai_stance_request = -1;
+	return true;
+}
+
+bool Hud::consumeToggleRadarRequest() {
+	bool requested = m_toggle_radar_requested;
+	m_toggle_radar_requested = false;
+	return requested;
+}
+
+bool Hud::consumeUseItemRequest(game::Item &out_item) {
+	if(m_requested_use_item.isDummy())
+		return false;
+	out_item = m_requested_use_item;
+	m_requested_use_item = game::Item();
 	return true;
 }
 

@@ -35,11 +35,23 @@ void Config::load(CXmlNode node) {
 		window_pos = node.attrib<int2>("window_pos", int2(0, 0));
 	fullscreen_on = node.attrib<bool>("fullscreen", fullscreen_on);
 	profiler_on = node.attrib<bool>("profiler", profiler_on);
+	master_volume = clamp(node.attrib<float>("master_volume", master_volume), 0.0f, 1.0f);
 	sfx_volume = clamp(node.attrib<float>("sfx_volume", sfx_volume), 0.0f, 1.0f);
 	music_volume = clamp(node.attrib<float>("music_volume", music_volume), 0.0f, 1.0f);
 	voice_volume = clamp(node.attrib<float>("voice_volume", voice_volume), 0.0f, 1.0f);
 	ambient_volume = clamp(node.attrib<float>("ambient_volume", ambient_volume), 0.0f, 1.0f);
-	difficulty = clamp(node.attrib<int>("difficulty", difficulty), 0, 2);
+	movies_volume = clamp(node.attrib<float>("movies_volume", movies_volume), 0.0f, 1.0f);
+	difficulty = clamp(node.attrib<int>("difficulty", difficulty), 0, 3);
+	run_mode = clamp(node.attrib<int>("run_mode", run_mode), 0, 2);
+	message_flow = clamp(node.attrib<int>("message_flow", message_flow), 0, 3);
+	formations_on = node.attrib<bool>("formations_on", formations_on);
+	language_filter = node.attrib<bool>("language_filter", language_filter);
+	turn_based_mode = clamp(node.attrib<int>("turn_based_mode", turn_based_mode), 0, 2);
+	violence_level = clamp(node.attrib<int>("violence_level", violence_level), 0, 3);
+	fast_turn_based = node.attrib<bool>("fast_turn_based", fast_turn_based);
+	gamma = clamp(node.attrib<float>("gamma", gamma), 0.5f, 1.5f);
+	scroll_speed = clamp(node.attrib<float>("scroll_speed", scroll_speed), 0.5f, 2.0f);
+	show_tooltips = node.attrib<bool>("show_tooltips", show_tooltips);
 	tough_guy = node.attrib<bool>("tough_guy", tough_guy);
 
 	keybinds.clear();
@@ -102,11 +114,23 @@ void Config::save(ZStr file_name) const {
 			node.addAttrib("window_pos", *window_pos);
 		node.addAttrib("fullscreen", fullscreen_on);
 		node.addAttrib("profiler", profiler_on);
+		node.addAttrib("master_volume", master_volume);
 		node.addAttrib("sfx_volume", sfx_volume);
 		node.addAttrib("music_volume", music_volume);
 		node.addAttrib("voice_volume", voice_volume);
 		node.addAttrib("ambient_volume", ambient_volume);
+		node.addAttrib("movies_volume", movies_volume);
 		node.addAttrib("difficulty", difficulty);
+		node.addAttrib("run_mode", run_mode);
+		node.addAttrib("message_flow", message_flow);
+		node.addAttrib("formations_on", formations_on);
+		node.addAttrib("language_filter", language_filter);
+		node.addAttrib("turn_based_mode", turn_based_mode);
+		node.addAttrib("violence_level", violence_level);
+		node.addAttrib("fast_turn_based", fast_turn_based);
+		node.addAttrib("gamma", gamma);
+		node.addAttrib("scroll_speed", scroll_speed);
+		node.addAttrib("show_tooltips", show_tooltips);
 		node.addAttrib("tough_guy", tough_guy);
 	};
 
@@ -124,8 +148,12 @@ void Config::save(ZStr file_name) const {
 		for(const auto &attr : child.allAttribs()) {
 			Str k = attr.first;
 			if(k == "res" || k == "window_pos" || k == "fullscreen" || k == "profiler" ||
-			   k == "sfx_volume" || k == "music_volume" || k == "voice_volume" ||
-			   k == "ambient_volume" || k == "difficulty" || k == "tough_guy")
+			   k == "master_volume" || k == "sfx_volume" || k == "music_volume" ||
+			   k == "voice_volume" || k == "ambient_volume" || k == "movies_volume" ||
+			   k == "difficulty" || k == "run_mode" || k == "message_flow" ||
+			   k == "formations_on" || k == "language_filter" || k == "turn_based_mode" ||
+			   k == "violence_level" || k == "fast_turn_based" || k == "gamma" ||
+			   k == "scroll_speed" || k == "show_tooltips" || k == "tough_guy")
 				continue;
 			node.addAttrib(doc.own(k), doc.own(attr.second));
 		}

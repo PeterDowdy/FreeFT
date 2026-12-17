@@ -18,11 +18,23 @@ struct Config {
 	Maybe<int2> window_pos;
 	bool fullscreen_on = false;
 	bool profiler_on = false;
+	float master_volume = 1.0f;
 	float sfx_volume = 0.8f;
 	float music_volume = 0.55f;
 	float voice_volume = 1.0f;
 	float ambient_volume = 0.8f;
-	int difficulty = 1; // 0=Easy, 1=Normal, 2=Hard
+	float movies_volume = 0.8f;
+	int difficulty = 1; // 0=Easy, 1=Normal, 2=Hard, 3=Insane
+	int run_mode = 1; // 0=Always Walk, 1=Smart Run, 2=Always Run
+	int message_flow = 2; // 0=Very Little, 1=Few, 2=Default, 3=All
+	bool formations_on = true;
+	bool language_filter = false;
+	int turn_based_mode = 0; // 0=Off (CTB), 1=Individual (ITB), 2=Squad (STB)
+	int violence_level = 2; // 0=None, 1=Minimal, 2=Normal, 3=Maximum Blood
+	bool fast_turn_based = false;
+	float gamma = 1.0f;
+	float scroll_speed = 1.0f;
+	bool show_tooltips = true;
 	bool tough_guy = false;
 	std::map<string, int> keybinds;
 	string m_section_name = "default";

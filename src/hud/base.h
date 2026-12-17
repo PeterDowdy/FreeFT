@@ -50,6 +50,8 @@ struct HudEvent {
 		skilldex_requested,
 		swap_hands,
 		ai_stance_changed,
+		toggle_radar,
+		use_item,
 		exit
 	};
 

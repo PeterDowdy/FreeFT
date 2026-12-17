@@ -32,6 +32,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	void launchSavedSlot(const string &slot_name);
 	void playIntroMovie(bool start_campaign_after);
 	void rebuildMenuButtons();
+	void setMenuButtonsVisible(bool visible);
 
 	enum class MenuPage { root, single_player, tutorials };
 	MenuPage m_menu_page = MenuPage::root;
@@ -43,6 +44,8 @@ class MainMenuLoop : public ui::Window, public Loop {
 	ui::PMessageBox m_message_box;
 	ui::PFileDialog m_file_dialog;
 	ui::PWindow m_options_dialog;
+	ui::PWindow m_char_create_dialog;
+	ui::PWindow m_credits_dialog;
 	ui::PWindow m_load_dialog;
 	vector<string> m_load_slots;
 

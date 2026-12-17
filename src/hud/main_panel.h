@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "game/entity.h"
 #include "hud/layer.h"
 
 namespace hud {
@@ -28,10 +29,16 @@ class HudMainPanel : public HudLayer {
 	PHudWeapon m_hud_weapon;
 	PHudWeapon m_hud_weapon2;
 	PHudCharIcon m_hud_char_icon;
+	PHudButton m_btn_radar;
 	vector<PHudButton> m_hud_stances;
 	vector<PHudButton> m_hud_ai_stances;
 	vector<PHudButton> m_hud_buttons;
+	PHudWidget m_tooltip_overlay;
 	bool m_prefer_burst = false;
+	bool m_reload_mode = false;
+	bool m_has_living_actor = false;
+	EntityRef m_last_actor_ref;
+	string m_last_weapon_id;
 	int m_cur_ap = 0;
 	int m_max_ap = 0;
 };

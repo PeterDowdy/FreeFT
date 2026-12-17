@@ -4,6 +4,7 @@
 #include "hud/main_panel.h"
 #include "hud/button.h"
 #include "hud/char_icon.h"
+#include "hud/options.h"
 #include "hud/weapon.h"
 
 #include "game/actor.h"
@@ -12,9 +13,11 @@
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "res_manager.h"
+#include "sys/config.h"
 
 #include <cmath>
 #include <fwk/gfx/canvas_2d.h>
+#include <fwk/gfx/font.h>
 #include <fwk/vulkan/vulkan_image.h>
 
 namespace hud {
@@ -44,32 +47,75 @@ namespace {
 		int id;
 		const char *sp_label;
 		const char *mp_label;
+		const char *sp_tooltip;
+		const char *mp_tooltip;
 		int mp_layer_id;
 	};
 
 	static const RightButtonDef s_right_buttons[] = {
-		{rbtn_skilldex, "SKL", "CLS", layer_class},
-		{rbtn_inventory, "INV", "INV", layer_inventory},
-		{rbtn_character, "CHR", "CHR", layer_character},
-		{rbtn_pipboy, "PIP", "STS", layer_stats},
-		{rbtn_menu, "MNU", "MNU", layer_options},
+		{rbtn_skilldex, "SKL", "CLS", "Skilldex", "Class", layer_class},
+		{rbtn_inventory, "INV", "INV", "Inventory", "Inventory", layer_inventory},
+		{rbtn_character, "CHR", "CHR", "Character Screen", "Character Screen", layer_character},
+		{rbtn_pipboy, "PIP", "STS", "Pip-Boy", "Stats", layer_stats},
+		{rbtn_menu, "MNU", "MNU", "Menu (Esc)", "Menu (Esc)", layer_options},
 	};
 
 	struct StanceButton {
 		Stance stance_id;
 		HudIcon icon_id;
+		const char *tooltip;
 	};
 
 	static const StanceButton s_stance_buttons[] = {
-		{Stance::stand, HudIcon::stance_stand},
-		{Stance::crouch, HudIcon::stance_crouch},
-		{Stance::prone, HudIcon::stance_prone},
+		{Stance::stand, HudIcon::stance_stand, "Stand"},
+		{Stance::crouch, HudIcon::stance_crouch, "Crouch"},
+		{Stance::prone, HudIcon::stance_prone, "Prone"},
 	};
 
 	static const HudIcon s_ai_stance_icons[3] = {
 		HudIcon::sentry_aggressive,
 		HudIcon::sentry_defensive,
 		HudIcon::sentry_passive,
+	};
+
+	static const char *s_ai_stance_tooltips[3] = {
+		"Aggressive",
+		"Defensive",
+		"Passive",
+	};
+
+	class HudTooltipOverlay : public HudWidget {
+	  public:
+		HudTooltipOverlay() : HudWidget(FRect(0.0f, 0.0f, 0.0f, 0.0f)) { refreshCache(); }
+
+		void onUpdate(double) override {
+			uint32_t rev = HudOptions::keybindRevision();
+			if(rev != m_cached_revision)
+				refreshCache();
+		}
+
+		void onDraw(Canvas2D &out) const override {
+			if(!m_show_tooltips || !parent())
+				return;
+			float panel_w = parent()->rect().width();
+			for(const auto &child : parent()->children()) {
+				const auto *btn = dynamic_cast<const HudButton *>(child.get());
+				if(btn && btn->isVisible() && btn->isHighlighted() && !btn->tooltip().empty()) {
+					HudButton::drawTooltipBox(out, btn->rect(), btn->tooltip(), btn->alpha(), 4.0f,
+											  panel_w - 4.0f);
+					break;
+				}
+			}
+		}
+
+	  private:
+		void refreshCache() {
+			m_cached_revision = HudOptions::keybindRevision();
+			m_show_tooltips = Config("game").show_tooltips;
+		}
+
+		uint32_t m_cached_revision = 0;
+		bool m_show_tooltips = true;
 	};
 
 }
@@ -81,26 +127,34 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	m_hud_weapon = make_shared<HudWeapon>(s_weapon1_bay);
 	m_hud_weapon2 = make_shared<HudWeapon>(s_weapon2_bay);
 
-	// 3 Posture buttons (Stand / Crouch / Prone) at x=767
+	// Small Radar/Log toggle button to the left of the portrait bay (x=381)
+	m_btn_radar = make_shared<HudClickButton>(FRect(351.0f, 45.0f, 377.0f, 68.0f));
+	m_btn_radar->setLabel("RAD");
+	m_btn_radar->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	m_btn_radar->setTooltip("Toggle Radar / Log");
+
+	// 3 Vault-Boy AI Aggression buttons (Aggressive / Defensive / Passive) on LEFT at x=767
 	{
 		float y = 45.0f;
-		for(int n = 0; n < arraySize(s_stance_buttons); n++) {
+		for(int n = 0; n < 3; n++) {
 			FRect sr(float2(767.0f, y), float2(767.0f, y) + s_hud_stance_size);
-			PHudButton stance(new HudRadioButton(sr, (int)s_stance_buttons[n].stance_id, 1));
-			stance->setIcon(s_stance_buttons[n].icon_id);
-			m_hud_stances.push_back(std::move(stance));
+			PHudButton btn(new HudRadioButton(sr, n, 2));
+			btn->setIcon(s_ai_stance_icons[n]);
+			btn->setTooltip(s_ai_stance_tooltips[n]);
+			m_hud_ai_stances.push_back(std::move(btn));
 			y += s_hud_stance_size.y + 3.0f;
 		}
 	}
 
-	// 3 Vault-Boy AI Stance buttons (Aggressive / Defensive / Passive) at x=799
+	// 3 Posture buttons (Stand / Crouch / Prone) on RIGHT at x=799
 	{
 		float y = 45.0f;
-		for(int n = 0; n < 3; n++) {
+		for(int n = 0; n < arraySize(s_stance_buttons); n++) {
 			FRect sr(float2(799.0f, y), float2(799.0f, y) + s_hud_stance_size);
-			PHudButton btn(new HudRadioButton(sr, n, 2));
-			btn->setIcon(s_ai_stance_icons[n]);
-			m_hud_ai_stances.push_back(std::move(btn));
+			PHudButton stance(new HudRadioButton(sr, (int)s_stance_buttons[n].stance_id, 1));
+			stance->setIcon(s_stance_buttons[n].icon_id);
+			stance->setTooltip(s_stance_buttons[n].tooltip);
+			m_hud_stances.push_back(std::move(stance));
 			y += s_hud_stance_size.y + 3.0f;
 		}
 	}
@@ -113,21 +167,27 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 					 float2(s_right_btn_origin.x, y) + s_right_btn_size);
 			PHudButton button(new HudToggleButton(br, s_right_buttons[n].id));
 			button->setLabel(s_right_buttons[n].sp_label);
+			button->setTooltip(s_right_buttons[n].sp_tooltip);
 			button->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 			m_hud_buttons.emplace_back(std::move(button));
 			y += s_right_btn_size.y + s_right_btn_gap;
 		}
 	}
 
+	m_tooltip_overlay = make_shared<HudTooltipOverlay>();
+
 	attach(m_hud_weapon);
 	attach(m_hud_weapon2);
 	attach(m_hud_char_icon);
+	attach(m_btn_radar);
 	for(auto &b : m_hud_buttons)
 		attach(b);
-	for(auto &s : m_hud_stances)
-		attach(s);
 	for(auto &a : m_hud_ai_stances)
 		attach(a);
+	for(auto &s : m_hud_stances)
+		attach(s);
+	// Attach tooltip overlay last so tooltips always render on top of all buttons
+	attach(m_tooltip_overlay);
 }
 
 HudMainPanel::~HudMainPanel() {}
@@ -136,6 +196,12 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 	if(event.type == HudEvent::button_clicked) {
 		HudButton *source = dynamic_cast<HudButton *>(event.source);
 		bool is_sp = m_world && m_world->mode() == World::Mode::single_player;
+
+		if(source == m_btn_radar.get()) {
+			handleEvent(HudEvent::toggle_radar);
+			return true;
+		}
+
 		if(isOneOf(source, m_hud_buttons)) {
 			int id = source->id();
 			if(is_sp) {
@@ -183,6 +249,7 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			m_pc_controller->setStance((Stance)event.value);
 		}
 		if(m_hud_weapon2.get() == source) {
+			m_reload_mode = false;
 			handleEvent(HudEvent::swap_hands);
 			return true;
 		}
@@ -192,40 +259,115 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 				return true;
 			const auto &w = actor->inventory().weapon();
 			auto *sp = m_world ? dynamic_cast<SinglePlayerMode *>(m_world->gameMode()) : nullptr;
+			auto modes = w.attackModes();
+			bool has_single = bool(modes & AttackMode::single);
+			bool has_burst = bool(modes & AttackMode::burst);
+			bool has_aimed = sp && !w.isDummy() && has_single;
+			bool has_reload = w.proto().max_ammo > 0;
 			bool full_or_no_ammo =
 				(w.proto().max_ammo <= 0 || actor->inventory().ammo().count >= w.proto().max_ammo);
 
-			// Right-click (event.value == 1) always cycles fire mode; left-click cycles fire mode
-			// when ammo is full (and reloads when ammo < max_ammo).
-			if(event.value == 1 || full_or_no_ammo) {
-				auto modes = w.attackModes();
-				if((modes & AttackMode::single) && (modes & AttackMode::burst)) {
-					m_prefer_burst = !m_prefer_burst;
+			auto doReload = [&]() {
+				m_reload_mode = false;
+				if(w.proto().max_ammo <= 0)
+					return;
+				if(sp) {
+					if(sp->isEnemyTurn()) {
+						sp->pushToast("Enemy turn in progress!");
+						return;
+					}
+					if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
+						sp->pushToast("Active soldier is unconscious!");
+						return;
+					}
+					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
+						sp->pushToast(
+							sp->combatMode() == CombatMode::turn_based ?
+								"Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
+								"Not enough AP to reload (2 AP)");
+						return;
+					}
+				}
+				m_pc_controller->reload();
+			};
+
+			// Right-click cycles weapon modes: Single -> Aimed -> Burst -> Reload -> Single
+			if(event.value == 1) {
+				int cur_aim = sp ? sp->aimZone(actor) : 0;
+				enum CycleState { st_single, st_aimed, st_burst, st_reload };
+				CycleState cur = st_single;
+				if(m_reload_mode)
+					cur = st_reload;
+				else if(m_prefer_burst && has_burst)
+					cur = st_burst;
+				else if(cur_aim != 0 && has_aimed)
+					cur = st_aimed;
+				else
+					cur = st_single;
+
+				CycleState next = cur;
+				if(cur == st_single) {
+					if(has_aimed)
+						next = st_aimed;
+					else if(has_burst)
+						next = st_burst;
+					else if(has_reload)
+						next = st_reload;
+				} else if(cur == st_aimed) {
+					if(has_burst)
+						next = st_burst;
+					else if(has_reload)
+						next = st_reload;
+					else
+						next = st_single;
+				} else if(cur == st_burst) {
+					if(has_reload)
+						next = st_reload;
+					else if(has_single)
+						next = st_single;
+				} else if(cur == st_reload) {
+					if(has_single)
+						next = st_single;
+					else if(has_burst)
+						next = st_burst;
+				}
+
+				if(next == cur) {
 					if(sp)
-						sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
-				} else if(event.value == 1 && sp) {
-					sp->pushToast("No alternate fire mode for this weapon");
+						sp->pushToast("No alternate fire mode for this weapon");
+					return true;
+				}
+
+				m_reload_mode = (next == st_reload);
+				m_prefer_burst = (next == st_burst);
+				if(sp) {
+					sp->setAimZone(next == st_aimed ? 1 : 0, actor);
+					if(next == st_single)
+						sp->pushToast("Fire Mode: Single");
+					else if(next == st_aimed)
+						sp->pushToast("Fire Mode: Aimed (Head)");
+					else if(next == st_burst)
+						sp->pushToast("Fire Mode: Burst");
+					else if(next == st_reload)
+						sp->pushToast("Weapon Mode: Reload (LMB to reload)");
 				}
 				return true;
 			}
 
-			if(sp) {
-				if(sp->isEnemyTurn()) {
-					sp->pushToast("Enemy turn in progress!");
-					return true;
-				}
-				if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious) {
-					sp->pushToast("Active soldier is unconscious!");
-					return true;
-				}
-				if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
-					sp->pushToast(sp->combatMode() == CombatMode::turn_based ?
-									  "Not enough AP to reload (2 AP) - Press ENTER to End Turn" :
-									  "Not enough AP to reload (2 AP)");
-					return true;
+			// Left-click: reload if in Reload mode or magazine not full; otherwise toggle Burst/Single
+			if(m_reload_mode || !full_or_no_ammo) {
+				doReload();
+				return true;
+			}
+
+			if(has_single && has_burst) {
+				m_prefer_burst = !m_prefer_burst;
+				if(sp) {
+					if(m_prefer_burst)
+						sp->setAimZone(0, actor);
+					sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
 				}
 			}
-			m_pc_controller->reload();
 		}
 
 		return true;
@@ -250,6 +392,8 @@ void HudMainPanel::applyCompactButtonStyle() {
 	btn_style.font_name = "liberation_16";
 	for(auto &button : m_hud_buttons)
 		button->setStyle(btn_style);
+	if(m_btn_radar)
+		m_btn_radar->setStyle(btn_style);
 }
 
 const Actor *HudMainPanel::activeActor() const {
@@ -263,6 +407,27 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.addFilledRect(r);
 	} else {
 		HudLayer::onDraw(out);
+	}
+
+	// Active-hand highlight border around primary (active) weapon bay
+	if(m_has_living_actor) {
+		FRect pri_bay = s_weapon1_bay + r.min();
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addRect(pri_bay, FColor(0.28f, 0.94f, 0.36f, 0.92f * alpha()));
+		out.addRect(pri_bay.inset(float2(1.0f, 1.0f)),
+					FColor(0.18f, 0.68f, 0.24f, 0.65f * alpha()));
+		if(m_reload_mode) {
+			FRect badge(pri_bay.x() + 4.0f, pri_bay.y() + 4.0f, pri_bay.x() + 62.0f,
+						pri_bay.y() + 22.0f);
+			out.addFilledRect(badge, FColor(0.05f, 0.16f, 0.05f, 0.92f * alpha()));
+			out.addRect(badge, FColor(0.32f, 0.94f, 0.38f, 0.92f * alpha()));
+			const Font &sfont = res::getFont("liberation_16");
+			sfont.draw(out, badge,
+					   {Color(145, 250, 145, (u8)(255 * alpha())),
+						Color(0, 0, 0, (u8)(255 * alpha())), HAlign::center, VAlign::center},
+					   "RELOAD");
+		}
+		out.setMaterial({});
 	}
 
 	// Retail green AP LED pips strip above the weapon bays
@@ -293,8 +458,12 @@ void HudMainPanel::onUpdate(double time_diff) {
 	for(int n = 0; n < (int)m_hud_buttons.size() && n < arraySize(s_right_buttons); n++) {
 		m_hud_buttons[n]->setLabel(is_sp ? s_right_buttons[n].sp_label :
 										   s_right_buttons[n].mp_label);
+		m_hud_buttons[n]->setTooltip(is_sp ? s_right_buttons[n].sp_tooltip :
+											 s_right_buttons[n].mp_tooltip);
 		m_hud_buttons[n]->setVisible(true, false);
 	}
+	if(m_btn_radar)
+		m_btn_radar->setVisible(is_sp, false);
 
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
 	int ai_idx = 2; // Passive / follow default
@@ -314,6 +483,7 @@ void HudMainPanel::onUpdate(double time_diff) {
 
 	const Character *character = m_pc_controller ? &m_pc_controller->pc().character() : nullptr;
 	const Actor *actor = m_pc_controller ? m_pc_controller->actor() : nullptr;
+	m_has_living_actor = actor && !actor->isDead();
 
 	int stance = m_pc_controller ? m_pc_controller->targetStance() : -1;
 	if(actor && actor->isDead())
@@ -330,6 +500,14 @@ void HudMainPanel::onUpdate(double time_diff) {
 
 	if(actor) {
 		const Weapon &weapon = actor->inventory().weapon();
+		if(actor->ref() != m_last_actor_ref || weapon.id() != m_last_weapon_id) {
+			m_last_actor_ref = actor->ref();
+			m_last_weapon_id = weapon.id();
+			m_reload_mode = false;
+		}
+		if(weapon.proto().max_ammo <= 0)
+			m_reload_mode = false;
+
 		int max_hp = actor->proto().actor->hit_points;
 		int ac = 0;
 		if(sp) {
@@ -358,18 +536,17 @@ void HudMainPanel::onUpdate(double time_diff) {
 		else if(weapon.attackModes() & AttackMode::burst)
 			m_hud_weapon->setAttackMode(AttackMode::burst);
 
-		// Populate secondary hand bay with first alternate weapon in backpack (or dummy/unarmed)
-		Weapon sec_weapon = Item::dummyWeapon();
+		// Bind secondary hand bay directly to actor->inventory().secondaryWeapon() and its ammo
 		const auto &inv = actor->inventory();
-		for(int i = 0; i < inv.size(); i++) {
-			const Item &it = inv[i].item;
-			if(it.type() == ItemType::weapon && it != weapon) {
-				sec_weapon = Weapon(it);
-				break;
-			}
+		const Weapon &sec_weapon = inv.secondaryWeapon();
+		int sec_ammo_count = 0;
+		if(!sec_weapon.isDummy() && sec_weapon.maxAmmo() > 0) {
+			int ammo_idx = inv.findAmmo(sec_weapon);
+			if(ammo_idx != -1)
+				sec_ammo_count = min(inv[ammo_idx].count, sec_weapon.maxAmmo());
 		}
 		m_hud_weapon2->setWeapon(sec_weapon);
-		m_hud_weapon2->setAmmoCount(0);
+		m_hud_weapon2->setAmmoCount(sec_ammo_count);
 		if(!sec_weapon.isDummy()) {
 			auto m2 = sec_weapon.attackModes();
 			if(m2 & AttackMode::single)
@@ -388,6 +565,9 @@ void HudMainPanel::onUpdate(double time_diff) {
 				m_hud_weapon2->setAttackMode(AttackMode::punch);
 		}
 	} else {
+		m_last_actor_ref = EntityRef();
+		m_last_weapon_id.clear();
+		m_reload_mode = false;
 		m_cur_ap = 0;
 		m_max_ap = 0;
 		m_hud_char_icon->setHP(0, 0);

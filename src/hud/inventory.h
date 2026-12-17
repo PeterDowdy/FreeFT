@@ -64,12 +64,15 @@ class HudInventory : public HudLayer {
   public:
 	static constexpr int item_spacing = 17;
 
+	enum class InvFilter { all, weapons, ammo, armor, drugs, misc, count };
+
 	HudInventory(const FRect &target_rect);
 	~HudInventory();
 
 	void updateData();
 
 	bool canShow() const override;
+	void setVisible(bool is_visible, bool animate = true) override;
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -79,13 +82,25 @@ class HudInventory : public HudLayer {
 	void onDraw(Canvas2D &) const override;
 
   private:
+	FRect filterBarRect() const;
 	FRect primarySlotRect() const;
 	FRect secondarySlotRect() const;
 	FRect armourSlotRect() const;
+	bool matchesFilter(const Item &item) const;
 	bool performWeaponSwap();
+	bool equipToSecondarySlot(const Item &weapon_item);
+	void cancelDrag();
 
 	int m_row_offset, m_max_row_offset;
 	int2 m_last_mouse_pos;
+	InvFilter m_filter = InvFilter::all;
+
+	bool m_drag_pending = false;
+	bool m_dragging = false;
+	HudItemButton *m_drag_source_btn = nullptr;
+	Item m_drag_item;
+	float2 m_drag_start_pos;
+	float2 m_drag_cur_pos;
 
 	vector<HudItemEntry> m_entries;
 	vector<PHudItemButton> m_buttons;
