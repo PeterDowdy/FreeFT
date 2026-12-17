@@ -964,7 +964,7 @@ class CharCreateDialog : public ui::Window {
 				int val = base_rpg.skills[sk] + (tagged ? 20 : 0);
 				if(tagged)
 					m_tag_btns[i]->setText(
-						format("[*] %  %% (+20%)", SoldierRPG::skillName(sk), val, "%").c_str());
+						stdFormat("[*] %s  %d%% (+20%%)", SoldierRPG::skillName(sk), val).c_str());
 				else
 					m_tag_btns[i]->setText(
 						format("[ ] %  %%", SoldierRPG::skillName(sk), val, "%").c_str());
