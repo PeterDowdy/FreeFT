@@ -18,6 +18,7 @@ namespace {
 
 	const float2 s_menu_bar_size(240.0f, 40.0f);
 	const float s_menu_bar_gap = 10.0f;
+	const float s_opt_header_h = 36.0f;
 
 	struct TacticalActionDef {
 		const char *action;
@@ -77,7 +78,7 @@ uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
 HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu_rect(target_rect) {
 	float2 center = m_menu_rect.center();
-	const float2 opt_sz(640.0f, 386.0f); // Exact 800x483 aspect ratio of back/options_*.zar
+	const float2 opt_sz(640.0f, s_opt_header_h + 386.0f); // 36px riveted header + 640x386 back/options_*.zar body
 	float ox = max(16.0f, floor(center.x - opt_sz.x * 0.5f));
 	float oy = max(16.0f, floor(center.y - opt_sz.y * 0.5f));
 	m_options_rect = FRect(float2(ox, oy), float2(ox + opt_sz.x, oy + opt_sz.y));
@@ -107,19 +108,19 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	m_btn_exit_main = makeMenuBar("EXIT TO MAIN", 5);
 	m_btn_done = makeMenuBar(locale::get("genericGui_done", "DONE"), 6);
 
-	// Retail 3-tab In-Game Options (Game / Display / Sound) inside 640x386 back/options_*
+	// Retail 3-tab In-Game Options (Game / Display / Sound): 36px header strip + 640x386 back/options_* body
 	const float opt_w = m_options_rect.width();
 	const float opt_h = m_options_rect.height();
 	const float tab_w = 112.0f;
-	m_tab_game = make_shared<HudClickButton>(FRect(14.0f, 8.0f, 14.0f + tab_w, 34.0f));
+	m_tab_game = make_shared<HudClickButton>(FRect(14.0f, 5.0f, 14.0f + tab_w, 31.0f));
 	m_tab_game->setLabel("Game");
 	m_tab_game->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	m_tab_display =
-		make_shared<HudClickButton>(FRect(14.0f + tab_w + 4.0f, 8.0f, 14.0f + tab_w * 2.0f + 4.0f, 34.0f));
+		make_shared<HudClickButton>(FRect(14.0f + tab_w + 4.0f, 5.0f, 14.0f + tab_w * 2.0f + 4.0f, 31.0f));
 	m_tab_display->setLabel("Display");
 	m_tab_display->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	m_tab_sound = make_shared<HudClickButton>(
-		FRect(14.0f + (tab_w + 4.0f) * 2.0f, 8.0f, 14.0f + tab_w * 3.0f + 8.0f, 34.0f));
+		FRect(14.0f + (tab_w + 4.0f) * 2.0f, 5.0f, 14.0f + tab_w * 3.0f + 8.0f, 31.0f));
 	m_tab_sound->setLabel("Sound");
 	m_tab_sound->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	attach(m_tab_game);
@@ -135,7 +136,7 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	};
 	const float col_l = 52.0f;
 	const float col_r = 328.0f;
-	const float plate_y0 = 72.0f;
+	const float plate_y0 = 72.0f + s_opt_header_h;
 	const float plate_stride = 64.0f;
 
 	m_btn_difficulty = makeGamePlate(col_l, plate_y0 + plate_stride * 0.0f);
@@ -164,9 +165,9 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	attach(m_btn_opt_done);
 	attach(m_btn_opt_cancel);
 
-	// Sound tab: all 6 retail volume rows inside left slider rack (x=26..368)
-	const float sx0 = 26.0f, sx1 = 368.0f;
-	float sy = 68.0f;
+	// Sound tab: all 6 retail volume rows inside left slider rack (x=22..340)
+	const float sx0 = 22.0f, sx1 = 340.0f;
+	float sy = 68.0f + s_opt_header_h;
 	auto makeStepperRow = [&](float y, PHudButton &dec, PHudButton &label, PHudButton &inc) {
 		dec = make_shared<HudClickButton>(FRect(sx0, y, sx0 + 36.0f, y + 28.0f));
 		dec->setLabel("-");
@@ -190,27 +191,33 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	sy += 40.0f;
 	makeStepperRow(sy, m_ambient_dec, m_ambient_label, m_ambient_inc);
 
-	// Display tab: Gamma, Scroll Speed, Tooltips + compact Keybind selector (x=26..368)
-	makeStepperRow(68.0f, m_gamma_dec, m_gamma_label, m_gamma_inc);
-	makeStepperRow(106.0f, m_scroll_dec, m_scroll_label, m_scroll_inc);
+	// Display tab: Gamma, Scroll Speed, Tooltips + compact Keybind selector (x=22..340)
+	makeStepperRow(68.0f + s_opt_header_h, m_gamma_dec, m_gamma_label, m_gamma_inc);
+	makeStepperRow(106.0f + s_opt_header_h, m_scroll_dec, m_scroll_label, m_scroll_inc);
 
-	m_btn_tooltips = make_shared<HudClickButton>(FRect(sx0, 144.0f, sx1, 174.0f));
+	m_btn_tooltips =
+		make_shared<HudClickButton>(FRect(sx0, 144.0f + s_opt_header_h, sx1, 174.0f + s_opt_header_h));
 	m_btn_tooltips->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	attach(m_btn_tooltips);
 
-	m_kb_prev = make_shared<HudClickButton>(FRect(sx0, 194.0f, sx0 + 36.0f, 222.0f));
+	m_kb_prev =
+		make_shared<HudClickButton>(FRect(sx0, 194.0f + s_opt_header_h, sx0 + 36.0f, 222.0f + s_opt_header_h));
 	m_kb_prev->setLabel("<");
-	m_kb_label = make_shared<HudClickButton>(FRect(sx0 + 42.0f, 194.0f, sx1 - 42.0f, 222.0f));
-	m_kb_next = make_shared<HudClickButton>(FRect(sx1 - 36.0f, 194.0f, sx1, 222.0f));
+	m_kb_label = make_shared<HudClickButton>(
+		FRect(sx0 + 42.0f, 194.0f + s_opt_header_h, sx1 - 42.0f, 222.0f + s_opt_header_h));
+	m_kb_next =
+		make_shared<HudClickButton>(FRect(sx1 - 36.0f, 194.0f + s_opt_header_h, sx1, 222.0f + s_opt_header_h));
 	m_kb_next->setLabel(">");
 	attach(m_kb_prev);
 	attach(m_kb_label);
 	attach(m_kb_next);
 
 	const float half_w = (sx1 - sx0 - 6.0f) * 0.5f;
-	m_kb_rebind = make_shared<HudClickButton>(FRect(sx0, 230.0f, sx0 + half_w, 258.0f));
+	m_kb_rebind =
+		make_shared<HudClickButton>(FRect(sx0, 230.0f + s_opt_header_h, sx0 + half_w, 258.0f + s_opt_header_h));
 	m_kb_rebind->setLabel("Rebind Key");
-	m_kb_reset = make_shared<HudClickButton>(FRect(sx0 + half_w + 6.0f, 230.0f, sx1, 258.0f));
+	m_kb_reset = make_shared<HudClickButton>(
+		FRect(sx0 + half_w + 6.0f, 230.0f + s_opt_header_h, sx1, 258.0f + s_opt_header_h));
 	m_kb_reset->setLabel("Reset Keybinds");
 	attach(m_kb_rebind);
 	attach(m_kb_reset);
@@ -257,10 +264,7 @@ void HudOptions::setPage(Page page) {
 	setTitle("");
 	setRect(page == Page::options ? m_options_rect : m_menu_rect);
 	if(page == Page::options) {
-		const char *tex = m_opt_tab == 1 ? "back/options_display" :
-						  m_opt_tab == 2 ? "back/options_sound" :
-										   "back/options_game";
-		setBackTexture(tex);
+		setBackTexture(nullptr);
 	} else {
 		setBackTexture("back/Menu");
 	}
@@ -353,25 +357,71 @@ void HudOptions::rebuildQuickKeys() {
 }
 
 void HudOptions::onDraw(Canvas2D &out) const {
-	HudLayer::onDraw(out);
 	FRect r = rect();
+	float a = alpha();
 	if(m_page != Page::options) {
+		HudLayer::onDraw(out);
 		// Draw title centered inside the top riveted nameplate of back/Menu.zar (316x416)
 		const auto &tfont = res::getFont("transformers_20");
 		const char *plate_title = m_page == Page::menu ? "MENU" : "QUICK KEYS";
 		FRect plate_rect(r.x() + 72.0f, r.y() + 12.0f, r.ex() - 72.0f, r.y() + 44.0f);
 		tfont.draw(out, plate_rect,
-				   {Color(255, 200, 0, (int)(255 * alpha())), Color(0, 0, 0, (int)(255 * alpha())),
+				   {Color(255, 200, 0, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),
 					HAlign::center, VAlign::center},
 				   plate_title);
 	} else {
+		// Dedicated 36px dark riveted header strip (y = 0..36) + body back/options_*.zar (y = 36..h)
+		FRect header(r.x(), r.y(), r.ex(), r.y() + s_opt_header_h);
+		FRect body(r.x(), r.y() + s_opt_header_h, r.ex(), r.ey());
+
+		const char *tex_name = m_opt_tab == 1 ? "back/options_display" :
+							   m_opt_tab == 2 ? "back/options_sound" :
+												"back/options_game";
+		if(auto body_tex = res::getGuiTexture(tex_name)) {
+			out.setMaterial({body_tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(body);
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(body, FColor(0.03f, 0.05f, 0.03f, 0.28f * a));
+		} else {
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(body, FColor(0.08f, 0.09f, 0.08f, 0.94f * a));
+		}
+
+		// Dark riveted header strip
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(header, FColor(0.11f, 0.12f, 0.10f, 0.96f * a));
+		out.addFilledRect(FRect(header.x() + 1.0f, header.y() + 1.0f, header.ex() - 1.0f,
+								header.y() + 2.5f),
+						  FColor(0.28f, 0.27f, 0.22f, 0.70f * a));
+		out.addFilledRect(FRect(header.x(), header.ey() - 2.0f, header.ex(), header.ey()),
+						  FColor(0.04f, 0.04f, 0.03f, 0.95f * a));
+		out.addFilledRect(FRect(header.x(), header.ey() - 1.0f, header.ex(), header.ey()),
+						  FColor(0.45f, 0.38f, 0.26f, 0.85f * a));
+
+		// Corner rivets on the header strip
+		auto drawRivet = [&](float rx, float ry) {
+			out.addFilledRect(FRect(rx, ry, rx + 3.0f, ry + 3.0f),
+							  FColor(0.04f, 0.04f, 0.04f, 0.90f * a));
+			out.addFilledRect(FRect(rx, ry, rx + 2.0f, ry + 2.0f),
+							  FColor(0.42f, 0.38f, 0.30f, 0.90f * a));
+		};
+		drawRivet(header.x() + 4.0f, header.y() + 4.0f);
+		drawRivet(header.x() + 4.0f, header.ey() - 8.0f);
+		drawRivet(header.ex() - 7.0f, header.y() + 4.0f);
+		drawRivet(header.ex() - 7.0f, header.ey() - 8.0f);
+
+		// Outer frame border
+		out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f * a));
+		out.setMaterial({});
+
 		const auto &tfont = res::getFont("transformers_20");
 		const char *opt_title = m_opt_tab == 1 ? "DISPLAY OPTIONS" :
 								m_opt_tab == 2 ? "SOUND OPTIONS" :
 												 "GAME OPTIONS";
-		FRect title_rect(r.ex() - 250.0f, r.y() + 8.0f, r.ex() - 16.0f, r.y() + 36.0f);
+		FRect title_rect(r.ex() - 256.0f, r.y() + 4.0f, r.ex() - 14.0f,
+						 r.y() + s_opt_header_h - 2.0f);
 		tfont.draw(out, title_rect,
-				   {Color(255, 200, 0, (int)(255 * alpha())), Color(0, 0, 0, (int)(255 * alpha())),
+				   {Color(255, 200, 0, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),
 					HAlign::right, VAlign::center},
 				   opt_title);
 	}

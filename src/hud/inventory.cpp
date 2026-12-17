@@ -893,10 +893,24 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			small_font.draw(out, float2(fbar.x() + 8.0f, fbar.y() + 4.0f),
 							{Color(65, 235, 75, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
 							fname);
-			small_font.draw(out, FRect(fbar.x(), fbar.y(), fbar.ex() - 6.0f, fbar.ey()),
-							{Color(65, 235, 75, (int)(220 * a)), (IColor)mulAlpha(ColorId::black, a),
-							 HAlign::right, VAlign::center},
-							"v");
+			// Crisp stepped downward triangle dropdown glyph
+			{
+				float tri_cx = floor(fbar.ex() - 12.0f);
+				float tri_y = floor(fbar.center().y - 2.0f);
+				FColor tri_shadow(0.0f, 0.0f, 0.0f, 0.85f * a);
+				FColor tri_col(0.25f, 0.92f, 0.29f, 0.92f * a);
+				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				for(int row = 0; row < 5; row++) {
+					float half_w = float(4 - row);
+					float x0 = tri_cx - half_w;
+					float x1 = tri_cx + half_w + 1.0f;
+					float y0 = tri_y + float(row);
+					out.addFilledRect(FRect(x0 + 1.0f, y0 + 1.0f, x1 + 1.0f, y0 + 2.0f),
+									  tri_shadow);
+					out.addFilledRect(FRect(x0, y0, x1, y0 + 1.0f), tri_col);
+				}
+				out.setMaterial({});
+			}
 
 			string w_str = stdFormat("Total Wt: %.0f/%.0f", cur_w, max_w);
 			small_font.draw(out, float2(r.x() + 20.0f, r.y() + 432.0f),

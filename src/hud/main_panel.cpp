@@ -84,9 +84,88 @@ namespace {
 		"Passive",
 	};
 
+	class HudBayIconButton : public HudClickButton {
+	  public:
+		enum class IconKind { radar, log };
+
+		HudBayIconButton(const FRect &rect, IconKind kind)
+			: HudClickButton(rect), m_kind(kind) {
+			setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+		}
+
+		void onDraw(Canvas2D &out) const override {
+			HudClickButton::onDraw(out);
+			FRect r = this->rect();
+			float a = alpha();
+			bool active = isEnabled() || isHighlighted();
+
+			FRect inner = r.inset(float2(4.0f, 4.0f));
+			FColor bg_col = active ? FColor(0.04f, 0.14f, 0.05f, 0.94f * a) :
+									 FColor(0.02f, 0.08f, 0.03f, 0.92f * a);
+			FColor border_col = active ? FColor(0.42f, 0.96f, 0.46f, 0.96f * a) :
+										 FColor(0.22f, 0.68f, 0.26f, 0.90f * a);
+
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(inner, bg_col);
+			out.addRect(inner, border_col);
+
+			if(m_kind == IconKind::radar) {
+				// Crisp green radar grid + blips
+				FColor grid_col = active ? FColor(0.28f, 0.84f, 0.34f, 0.85f * a) :
+										   FColor(0.18f, 0.62f, 0.22f, 0.78f * a);
+				float cx = floor(inner.center().x);
+				float cy = floor(inner.center().y);
+				float qx1 = floor(inner.x() + inner.width() * 0.28f);
+				float qx2 = floor(inner.x() + inner.width() * 0.72f);
+				float qy1 = floor(inner.y() + inner.height() * 0.30f);
+				float qy2 = floor(inner.y() + inner.height() * 0.70f);
+
+				// Vertical & horizontal grid lines
+				out.addFilledRect(FRect(cx, inner.y() + 1.0f, cx + 1.0f, inner.ey() - 1.0f),
+								  grid_col);
+				out.addFilledRect(FRect(inner.x() + 1.0f, cy, inner.ex() - 1.0f, cy + 1.0f),
+								  grid_col);
+				out.addFilledRect(FRect(qx1, inner.y() + 1.0f, qx1 + 1.0f, inner.ey() - 1.0f),
+								  mulAlpha(grid_col, 0.55f));
+				out.addFilledRect(FRect(qx2, inner.y() + 1.0f, qx2 + 1.0f, inner.ey() - 1.0f),
+								  mulAlpha(grid_col, 0.55f));
+				out.addFilledRect(FRect(inner.x() + 1.0f, qy1, inner.ex() - 1.0f, qy1 + 1.0f),
+								  mulAlpha(grid_col, 0.55f));
+				out.addFilledRect(FRect(inner.x() + 1.0f, qy2, inner.ex() - 1.0f, qy2 + 1.0f),
+								  mulAlpha(grid_col, 0.55f));
+
+				// Bright radar blips
+				FColor blip_col(0.60f, 1.0f, 0.62f, 0.98f * a);
+				out.addFilledRect(FRect(cx - 1.0f, cy - 1.0f, cx + 1.0f, cy + 1.0f), blip_col);
+				out.addFilledRect(FRect(qx2 - 2.0f, qy1 - 1.0f, qx2, qy1 + 1.0f), blip_col);
+				out.addFilledRect(FRect(qx1, qy2, qx1 + 2.0f, qy2 + 2.0f),
+								  FColor(1.0f, 0.85f, 0.30f, 0.95f * a));
+			} else {
+				// Crisp document / message log lines
+				FColor line_col = active ? FColor(0.55f, 1.0f, 0.58f, 0.96f * a) :
+										   FColor(0.36f, 0.88f, 0.40f, 0.90f * a);
+				float lx = inner.x() + 2.5f;
+				float max_w = max(4.0f, inner.width() - 5.0f);
+				static const float s_fracs[4] = {0.92f, 0.72f, 0.96f, 0.62f};
+				float ly = floor(inner.y() + 2.5f);
+				for(int i = 0; i < 4; i++) {
+					float lw = floor(max_w * s_fracs[i]);
+					out.addFilledRect(FRect(lx, ly, lx + lw, ly + 1.5f), line_col);
+					ly += 3.0f;
+				}
+			}
+			out.setMaterial({});
+		}
+
+	  private:
+		IconKind m_kind;
+	};
+
 	class HudTooltipOverlay : public HudWidget {
 	  public:
 		HudTooltipOverlay() : HudWidget(FRect(0.0f, 0.0f, 0.0f, 0.0f)) { refreshCache(); }
+
+		void setSuppressed(bool suppressed) { m_suppressed = suppressed; }
 
 		void onUpdate(double) override {
 			uint32_t rev = HudOptions::keybindRevision();
@@ -95,14 +174,14 @@ namespace {
 		}
 
 		void onDraw(Canvas2D &out) const override {
-			if(!m_show_tooltips || !parent())
+			if(m_suppressed || !m_show_tooltips || !parent())
 				return;
 			float panel_w = parent()->rect().width();
 			for(const auto &child : parent()->children()) {
 				const auto *btn = dynamic_cast<const HudButton *>(child.get());
 				if(btn && btn->isVisible() && btn->isHighlighted() && !btn->tooltip().empty()) {
-					HudButton::drawTooltipBox(out, btn->rect(), btn->tooltip(), btn->alpha(), 4.0f,
-											  panel_w - 4.0f);
+					HudButton::drawTooltipBox(out, btn->rect(), btn->tooltip(), btn->alpha(),
+											  365.0f, panel_w - 4.0f);
 					break;
 				}
 			}
@@ -116,6 +195,7 @@ namespace {
 
 		uint32_t m_cached_revision = 0;
 		bool m_show_tooltips = true;
+		bool m_suppressed = false;
 	};
 
 }
@@ -127,11 +207,13 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	m_hud_weapon = make_shared<HudWeapon>(s_weapon1_bay);
 	m_hud_weapon2 = make_shared<HudWeapon>(s_weapon2_bay);
 
-	// Small Radar/Log toggle button to the left of the portrait bay (x=381)
-	m_btn_radar = make_shared<HudClickButton>(FRect(351.0f, 45.0f, 377.0f, 68.0f));
-	m_btn_radar->setLabel("RAD");
-	m_btn_radar->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
-	m_btn_radar->setTooltip("Toggle Radar / Log");
+	// Stacked retail Radar / Log icon buttons left of the portrait bay (x=351..377, y=42..92)
+	m_btn_radar = make_shared<HudBayIconButton>(FRect(351.0f, 42.0f, 377.0f, 66.0f),
+												HudBayIconButton::IconKind::radar);
+	m_btn_radar->setTooltip("Toggle Radar");
+	m_btn_log = make_shared<HudBayIconButton>(FRect(351.0f, 68.0f, 377.0f, 92.0f),
+											  HudBayIconButton::IconKind::log);
+	m_btn_log->setTooltip("Toggle Log");
 
 	// 3 Vault-Boy AI Aggression buttons (Aggressive / Defensive / Passive) on LEFT at x=767
 	{
@@ -180,6 +262,7 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	attach(m_hud_weapon2);
 	attach(m_hud_char_icon);
 	attach(m_btn_radar);
+	attach(m_btn_log);
 	for(auto &b : m_hud_buttons)
 		attach(b);
 	for(auto &a : m_hud_ai_stances)
@@ -197,7 +280,7 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 		HudButton *source = dynamic_cast<HudButton *>(event.source);
 		bool is_sp = m_world && m_world->mode() == World::Mode::single_player;
 
-		if(source == m_btn_radar.get()) {
+		if(source == m_btn_radar.get() || source == m_btn_log.get()) {
 			handleEvent(HudEvent::toggle_radar);
 			return true;
 		}
@@ -394,6 +477,14 @@ void HudMainPanel::applyCompactButtonStyle() {
 		button->setStyle(btn_style);
 	if(m_btn_radar)
 		m_btn_radar->setStyle(btn_style);
+	if(m_btn_log)
+		m_btn_log->setStyle(btn_style);
+}
+
+void HudMainPanel::setTooltipsSuppressed(bool suppressed) {
+	m_tooltips_suppressed = suppressed;
+	if(auto *overlay = dynamic_cast<HudTooltipOverlay *>(m_tooltip_overlay.get()))
+		overlay->setSuppressed(suppressed);
 }
 
 const Actor *HudMainPanel::activeActor() const {
@@ -407,6 +498,15 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.addFilledRect(r);
 	} else {
 		HudLayer::onDraw(out);
+	}
+
+	// Dark recessed housing behind stacked Radar / Log icon buttons (covers stray white bar on game_bar_long.zar)
+	if(m_btn_radar && m_btn_radar->isVisible()) {
+		FRect housing = FRect(350.0f, 41.0f, 378.0f, 93.0f) + r.min();
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(housing, FColor(0.09f, 0.10f, 0.08f, 0.96f * alpha()));
+		out.addRect(housing, FColor(0.28f, 0.25f, 0.18f, 0.90f * alpha()));
+		out.setMaterial({});
 	}
 
 	// Active-hand highlight border around primary (active) weapon bay
@@ -464,6 +564,8 @@ void HudMainPanel::onUpdate(double time_diff) {
 	}
 	if(m_btn_radar)
 		m_btn_radar->setVisible(is_sp, false);
+	if(m_btn_log)
+		m_btn_log->setVisible(is_sp, false);
 
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
 	int ai_idx = 2; // Passive / follow default

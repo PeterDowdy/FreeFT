@@ -27,6 +27,7 @@ class Hud : public HudWidget {
 	void setPCController(game::PPCController);
 	void setPreferBurst(bool prefer_burst);
 	bool preferBurst() const;
+	void setTooltipsSuppressed(bool suppressed);
 	HudMainPanel *mainPanel() { return m_main_panel.get(); }
 
 	int exitRequested() const { return m_exit_value; }

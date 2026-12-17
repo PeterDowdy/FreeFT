@@ -302,4 +302,9 @@ void Hud::setPreferBurst(bool prefer_burst) {
 
 bool Hud::preferBurst() const { return m_main_panel ? m_main_panel->preferBurst() : false; }
 
+void Hud::setTooltipsSuppressed(bool suppressed) {
+	if(m_main_panel)
+		m_main_panel->setTooltipsSuppressed(suppressed);
+}
+
 }

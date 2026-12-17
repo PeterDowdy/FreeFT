@@ -1859,6 +1859,7 @@ void Controller::openHubModal(HubModal modal) {
 	if(!singlePlayerMode())
 		return;
 	m_dialogue_open = false;
+	m_pipboy_is_premission = false;
 	m_drag_selecting = false;
 	m_cc_editing_name = false;
 	m_hub_modal = modal;
@@ -2800,8 +2801,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			closeHubModal();
 			if(row_idx == 0) { // Sneak toggles immediately (retail)
-				bool on = sp->toggleSneak();
-				showHudNotification(on ? "Sneak mode enabled." : "Sneak mode disabled.");
+				sp->toggleSneak();
 			} else {
 				m_cursor_mode = CursorMode::skill_target;
 				m_active_skill_id = s_skilldex_ids[row_idx];
@@ -3854,12 +3854,47 @@ string Controller::lookupLocaleContaining(const string &needle, const string &fa
 	for(char &c : upper_needle)
 		c = (char)std::toupper((unsigned char)c);
 
+	bool exclude_debrief = (upper_needle.find("BRIEF") != string::npos &&
+							upper_needle.find("DEBRIEF") == string::npos);
+
+	if(exclude_debrief && m_world) {
+		string stem = toLowerCopy(mapStem(m_world->mapName()));
+		if(stem.starts_with("mission") && stem.size() > 7) {
+			string num = stem.substr(7);
+			for(char &c : num)
+				c = (char)std::toupper((unsigned char)c);
+			vector<string> explicit_keys = {
+				"M" + num + "_BRIEF",
+				"MISSION_" + num + "_BRIEF",
+				"MISSION" + num + "_BRIEF",
+				"MIS_" + num + "_BRIEF",
+				"MIS" + num + "_BRIEF",
+			};
+			for(const string &ek : explicit_keys) {
+				for(const auto &kv : m_locale_strings) {
+					if(kv.second.empty())
+						continue;
+					string uk = kv.first;
+					for(char &c : uk)
+						c = (char)std::toupper((unsigned char)c);
+					if(uk == ek)
+						return kv.second;
+				}
+				const char *gv = locale::get(ek.c_str(), "");
+				if(gv && gv[0] != '\0')
+					return string(gv);
+			}
+		}
+	}
+
 	for(const auto &kv : m_locale_strings) {
 		if(kv.second.empty())
 			continue;
 		string upper_key = kv.first;
 		for(char &c : upper_key)
 			c = (char)std::toupper((unsigned char)c);
+		if(exclude_debrief && upper_key.find("DEBRIEF") != string::npos)
+			continue;
 		if(upper_key.find(upper_needle) != string::npos)
 			return kv.second;
 	}
@@ -4034,6 +4069,13 @@ void Controller::updateFogOfWar() {
 		float target_y = (a->stance() == Stance::prone) ? (pos.y + 2.2f) : (pos.y + 5.5f);
 		float3 eye(pos.x, eye_y, pos.z);
 
+		int pc_cx = clamp(int(std::floor(pos.x / s_fow_cell_size)), 0, m_fow_w - 1);
+		int pc_cz = clamp(int(std::floor(pos.z / s_fow_cell_size)), 0, m_fow_h - 1);
+		for(int cz = max(0, pc_cz - 2); cz <= min(m_fow_h - 1, pc_cz + 2); cz++) {
+			for(int cx = max(0, pc_cx - 2); cx <= min(m_fow_w - 1, pc_cx + 2); cx++)
+				m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)] = 2;
+		}
+
 		int min_cx = clamp(int(std::floor((pos.x - radius) / s_fow_cell_size)), 0, m_fow_w - 1);
 		int max_cx = clamp(int(std::floor((pos.x + radius) / s_fow_cell_size)), 0, m_fow_w - 1);
 		int min_cz = clamp(int(std::floor((pos.z - radius) / s_fow_cell_size)), 0, m_fow_h - 1);
@@ -4094,6 +4136,34 @@ void Controller::updateFogOfWar() {
 		}
 	} else if(const Actor *a = getActor()) {
 		revealFromActor(a, 6);
+	}
+
+	// 1-pass border expansion so interior walls bordering visible rooms show cleanly
+	// without FoW quads clipping characters standing next to them.
+	vector<uint8_t> prev_grid = m_fow_grid;
+	for(int cz = 0; cz < m_fow_h; cz++) {
+		for(int cx = 0; cx < m_fow_w; cx++) {
+			size_t idx = size_t(cz) * size_t(m_fow_w) + size_t(cx);
+			if(prev_grid[idx] == 2)
+				continue;
+			bool adj_visible = false;
+			for(int dz = -1; dz <= 1 && !adj_visible; dz++) {
+				int nz = cz + dz;
+				if(nz < 0 || nz >= m_fow_h)
+					continue;
+				for(int dx = -1; dx <= 1; dx++) {
+					int nx = cx + dx;
+					if(nx < 0 || nx >= m_fow_w)
+						continue;
+					if(prev_grid[size_t(nz) * size_t(m_fow_w) + size_t(nx)] == 2) {
+						adj_visible = true;
+						break;
+					}
+				}
+			}
+			if(adj_visible)
+				m_fow_grid[idx] = 2;
+		}
 	}
 }
 
@@ -4246,7 +4316,8 @@ static bool containsCIHelper(const string &hay, const char *needle) {
 bool Controller::isPipBoyDialogue() const {
 	if(!m_dialogue_open)
 		return false;
-	return containsCIHelper(m_dialogue_title, "pip-boy") ||
+	return m_pipboy_is_premission ||
+		   containsCIHelper(m_dialogue_title, "pip-boy") ||
 		   containsCIHelper(m_dialogue_title, "briefing") ||
 		   containsCIHelper(m_dialogue_title, "mission complete");
 }
@@ -6183,6 +6254,8 @@ void Controller::update(double time_diff) {
 			m_hud_toast.clear();
 	}
 
+	m_hud->setTooltipsSuppressed(m_dialogue_open || m_hub_modal != HubModal::none ||
+								 m_hud->selectedLayer() != hud::layer_none);
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
 		centerCameraOnPC();
@@ -6398,6 +6471,11 @@ void Controller::update(double time_diff) {
 			s_chat_seen = chat_log.size();
 			s_chat_last_line = chat_log.back();
 		}
+	}
+
+	if(m_hud) {
+		m_hud->setTooltipsSuppressed(m_dialogue_open || m_hub_modal != HubModal::none ||
+									 m_hud->selectedLayer() != hud::layer_none);
 	}
 
 	{
@@ -8851,6 +8929,13 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 							}
 						}
 					}
+					auto fowAt = [&](float wx, float wz) -> uint8_t {
+						if(!m_fow_enabled || m_fow_grid.empty() || m_fow_w <= 0 || m_fow_h <= 0)
+							return 2;
+						int cx = clamp(int(std::floor(wx / s_fow_cell_size)), 0, m_fow_w - 1);
+						int cz = clamp(int(std::floor(wz / s_fow_cell_size)), 0, m_fow_h - 1);
+						return m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)];
+					};
 					// Wall tiles in explored terrain
 					int tcount = m_world->tileCount();
 					for(int i = 0; i < tcount; i++) {
@@ -8858,30 +8943,27 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 						if(!desc || !desc->ptr || !(desc->flags & Flags::wall_tile))
 							continue;
 						float3 c = desc->bbox.center();
-						if(m_fow_enabled && m_fow_w > 0 && m_fow_h > 0) {
-							int cx = clamp(int(std::floor(c.x / s_fow_cell_size)), 0, m_fow_w - 1);
-							int cz = clamp(int(std::floor(c.z / s_fow_cell_size)), 0, m_fow_h - 1);
-							if(m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)] == 0)
-								continue;
-						}
+						if(fowAt(c.x, c.z) == 0)
+							continue;
 						float2 pt = toMap(c.x, c.z);
 						canvas.addFilledRect(FRect(pt - float2(1.0f, 1.0f), pt + float2(1.5f, 1.5f)),
 											 FColor(0.22f, 0.85f, 0.28f, 0.88f));
 					}
-					// Exit & Objective markers + Actors
+					// Exit & Objective markers + Actors (masked by FoW for non-squad markers)
 					for(int n = 0; n < m_world->entityCount(); n++) {
 						if(const Trigger *trig = m_world->refEntity<Trigger>(n);
 						   trig && trig->isActive()) {
 							auto cid = trig->classId();
+							float3 tc = trig->boundingBox().center();
+							if(fowAt(tc.x, tc.z) == 0)
+								continue;
 							if(cid == TriggerClassId::exit_zone) {
-								float2 pt = toMap(trig->boundingBox().center().x,
-												  trig->boundingBox().center().z);
+								float2 pt = toMap(tc.x, tc.z);
 								canvas.addFilledRect(
 									FRect(pt - float2(4.0f, 4.0f), pt + float2(4.0f, 4.0f)),
 									FColor(0.25f, 1.0f, 0.35f, 0.95f));
 							} else if(cid == TriggerClassId::objective_zone) {
-								float2 pt = toMap(trig->boundingBox().center().x,
-												  trig->boundingBox().center().z);
+								float2 pt = toMap(tc.x, tc.z);
 								canvas.addFilledEllipse(pt, float2(4.0f, 4.0f),
 														FColor(1.0f, 0.82f, 0.20f, 0.98f), 10);
 							}
@@ -8899,19 +8981,13 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 									canvas.addEllipse(pt, float2(6.0f, 6.0f),
 													  FColor(1.0f, 0.94f, 0.40f, 0.98f), 12);
 							} else if(act->factionId() == 0) {
-								float2 pt = toMap(p.x, p.z);
-								canvas.addFilledEllipse(pt, float2(2.8f, 2.8f),
-														FColor(0.25f, 0.92f, 1.0f, 0.95f), 8);
-							} else {
-								bool vis = true;
-								if(m_fow_enabled && m_fow_w > 0 && m_fow_h > 0) {
-									int cx = clamp(int(std::floor(p.x / s_fow_cell_size)), 0,
-												   m_fow_w - 1);
-									int cz = clamp(int(std::floor(p.z / s_fow_cell_size)), 0,
-												   m_fow_h - 1);
-									vis = m_fow_grid[size_t(cz) * size_t(m_fow_w) + size_t(cx)] == 2;
+								if(fowAt(p.x, p.z) > 0) {
+									float2 pt = toMap(p.x, p.z);
+									canvas.addFilledEllipse(pt, float2(2.8f, 2.8f),
+															FColor(0.25f, 0.92f, 1.0f, 0.95f), 8);
 								}
-								if(vis) {
+							} else {
+								if(fowAt(p.x, p.z) == 2) {
 									float2 pt = toMap(p.x, p.z);
 									canvas.addFilledEllipse(pt, float2(2.8f, 2.8f),
 															FColor(1.0f, 0.25f, 0.20f, 0.98f), 8);
@@ -9005,9 +9081,9 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	float2 top_left((vp_size.x - panel_w) * 0.5f, (vp_size.y - panel_h) * 0.5f);
 	FRect panel(top_left, top_left + float2(panel_w, panel_h));
 
-	canvas.setMaterial({});
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.38f));
-	drawRetailPanel(canvas, panel, "back/speech", FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.52f);
+	drawRetailPanel(canvas, panel, "back/Menu", FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.52f);
 
 	float title_y = panel.y() + pad;
 	font.draw(canvas, float2(panel.x() + pad, title_y),

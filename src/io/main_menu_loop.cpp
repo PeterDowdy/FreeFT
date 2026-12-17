@@ -292,7 +292,10 @@ class OptionsDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		FRect r(float2(0, 0), float2(rect().size()));
+		constexpr float kHeaderH = 38.0f;
+		FRect full_r(float2(0, 0), float2(rect().size()));
+		FRect header_r(float2(0, 0), float2(float(width()), kHeaderH));
+		FRect body_r(float2(0, kHeaderH), float2(rect().size()));
 		const char *tex_name = m_tab == 1 ? "back/options_display" :
 							   m_tab == 2 ? "back/options_sound" :
 											"back/options_game";
@@ -301,13 +304,19 @@ class OptionsDialog : public ui::Window {
 			back = res::getGuiTexture("back/options_game");
 		if(back) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(r);
+			out.addFilledRect(body_r);
 			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(r, FColor(0.02f, 0.03f, 0.02f, 0.25f));
-			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
+			out.addFilledRect(body_r, FColor(0.02f, 0.03f, 0.02f, 0.25f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}
+
+		// Dedicated dark metal top header strip (y = 0..38) for tabs and title
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(header_r, FColor(0.09f, 0.09f, 0.08f, 0.98f));
+		out.addFilledRect(FRect(float2(0.0f, kHeaderH - 2.0f), float2(float(width()), kHeaderH)),
+						  FColor(0.45f, 0.38f, 0.26f, 0.95f));
+		out.addRect(full_r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 
 		// Highlight active tab border
 		const PButton &active_tab = m_tab == 1 ? m_tab_display :
@@ -325,7 +334,7 @@ class OptionsDialog : public ui::Window {
 		const auto &stencil = res::getFont("transformers_20");
 		IRect ext = stencil.evalExtents(title);
 		float tx = float(width() - ext.width() - 18);
-		float ty = 10.0f;
+		float ty = 9.0f;
 		stencil.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, title);
 	}
 
@@ -373,9 +382,9 @@ class OptionsDialog : public ui::Window {
 			int lx1 = lx0 + col_w;
 			int rx0 = w / 2 + 22;
 			int rx1 = rx0 + col_w;
-			int top_y = 74;
+			int top_y = 108;
 			int bh = 42;
-			int step = max(48, min(72, (h - 124 - bh) / 3));
+			int step = max(48, min(72, (h - top_y - 48 - bh) / 3));
 
 			m_diff_btn = make_shared<Button>(IRect(lx0, top_y + step * 0, lx1, top_y + step * 0 + bh), "", 200);
 			m_msg_flow_btn = make_shared<Button>(IRect(lx0, top_y + step * 1, lx1, top_y + step * 1 + bh), "", 201);
@@ -396,17 +405,17 @@ class OptionsDialog : public ui::Window {
 			addTabWidget(m_turn_based_btn);
 			addTabWidget(m_fast_tb_btn);
 		} else if(m_tab == 1) {
-			// Fit inside left panel (x=26..368) of back/options_display.zar without covering CRT monitors
-			int dx0 = 26, dx1 = min(368, w - 26);
+			// Fit inside left panel (x=22..340) of back/options_display.zar without covering CRT monitors
+			int dx0 = 22, dx1 = min(340, w - 22);
 			auto cur = make_shared<TextBox>(
-				IRect(dx0, 56, dx1, 78),
+				IRect(dx0, 90, dx1, 112),
 				format("Current: %x% (%)", m_cur_res.x, m_cur_res.y,
 					   m_cur_fullscreen ? "Fullscreen" : "Windowed")
 					.c_str());
 			cur->setFont(WindowStyle::fonts[0]);
 			addTabWidget(cur);
 
-			int dy = 86;
+			int dy = 120;
 			int row_h = 34;
 			int row_step = 44;
 			m_res_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 300);
@@ -432,11 +441,11 @@ class OptionsDialog : public ui::Window {
 			m_tooltips_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 306);
 			addTabWidget(m_tooltips_btn);
 		} else {
-			// Fit all 6 retail volume rows inside left slider rack (x=26..368) without covering brass speaker grille
-			int sx0 = 26, sx1 = min(368, w - 26);
-			int sy = 70;
+			// Fit all 6 retail volume rows inside left slider rack (x=22..340) without covering brass speaker grille
+			int sx0 = 22, sx1 = min(340, w - 22);
+			int sy = 104;
 			int row_h = 30;
-			int step = max(36, min(44, (h - 118 - row_h) / 5));
+			int step = max(36, min(44, (h - 152 - row_h) / 5));
 			auto addVolRow = [&](int dec_id, int inc_id, PButton &lbl_btn) {
 				addTabWidget(make_shared<Button>(IRect(sx0, sy, sx0 + 36, sy + row_h), "-", dec_id));
 				lbl_btn = make_shared<Button>(IRect(sx0 + 40, sy, sx1 - 40, sy + row_h), "", 999);
@@ -778,7 +787,7 @@ class CharCreateDialog : public ui::Window {
 
 		SinglePlayerMode::campaignState() = game::CampaignState();
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.difficulty = static_cast<game::Difficulty>(clamp(m_difficulty, 0, 2));
+		cs.difficulty = static_cast<game::Difficulty>(clamp(m_difficulty, 0, 3));
 		cs.tough_guy = m_tough_guy;
 		cs.squad_roster = {char_name};
 
@@ -860,9 +869,14 @@ class CreditsDialog : public ui::Window {
 	const char *typeName() const override { return "CreditsDialog"; }
 
 	void onInput(const InputState &state) override {
+		if(state.isKeyDown(InputKey::esc)) {
+			close(0);
+			return;
+		}
 		int wheel = state.mouseWheelMove();
 		if(wheel != 0)
 			m_scroll_y = max(0.0f, m_scroll_y - float(wheel) * 32.0f);
+		Window::onInput(state);
 	}
 
 	bool onEvent(const Event &event) override {
@@ -905,7 +919,7 @@ class CreditsDialog : public ui::Window {
 		if(auto back = res::getGuiTexture("back/Menu")) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r);
-			out.setMaterial({});
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r, FColor(0.02f, 0.04f, 0.02f, 0.72f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
@@ -1156,7 +1170,7 @@ void MainMenuLoop::launchMap(const string &map_name, bool fresh_campaign) {
 		Config cfg("game");
 		SinglePlayerMode::campaignState() = game::CampaignState();
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.difficulty = static_cast<game::Difficulty>(clamp(cfg.difficulty, 0, 2));
+		cs.difficulty = static_cast<game::Difficulty>(clamp(cfg.difficulty, 0, 3));
 		cs.tough_guy = cfg.tough_guy;
 	}
 	m_future_world = std::async(std::launch::async, [map_name]() {
@@ -1344,7 +1358,7 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		} else if(id == 4) { // OPTIONS
 			int2 res = m_gfx_device.window_ref->size();
 			bool fullscreen = m_gfx_device.window_ref->isFullscreen();
-			int2 box_size(min(rect().width() - 40, 640), min(rect().height() - 40, 420));
+			int2 box_size(min(rect().width() - 40, 640), min(rect().height() - 40, 458));
 			int2 pos = center();
 			m_options_dialog = make_shared<OptionsDialog>(
 				IRect(pos - box_size / 2, pos + box_size / 2), res, fullscreen);

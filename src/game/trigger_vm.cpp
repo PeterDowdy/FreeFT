@@ -2536,7 +2536,6 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(!mv.empty()) {
 			m_vars["last_bink_movie"] = 1;
 			m_pending_movie = mv;
-			sp.pushToast("Playing briefing video: " + mv);
 		}
 		return;
 	}

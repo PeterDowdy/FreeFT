@@ -18,6 +18,7 @@ class HudMainPanel : public HudLayer {
 	void applyCompactButtonStyle();
 	void setPreferBurst(bool prefer_burst) { m_prefer_burst = prefer_burst; }
 	bool preferBurst() const { return m_prefer_burst; }
+	void setTooltipsSuppressed(bool suppressed);
 	const Actor *activeActor() const;
 
   private:
@@ -30,10 +31,12 @@ class HudMainPanel : public HudLayer {
 	PHudWeapon m_hud_weapon2;
 	PHudCharIcon m_hud_char_icon;
 	PHudButton m_btn_radar;
+	PHudButton m_btn_log;
 	vector<PHudButton> m_hud_stances;
 	vector<PHudButton> m_hud_ai_stances;
 	vector<PHudButton> m_hud_buttons;
 	PHudWidget m_tooltip_overlay;
+	bool m_tooltips_suppressed = false;
 	bool m_prefer_burst = false;
 	bool m_reload_mode = false;
 	bool m_has_living_actor = false;
