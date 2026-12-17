@@ -19,7 +19,7 @@ namespace hud {
 namespace {
 
 	const float2 s_hud_main_panel_size(1024, 128);
-	const float2 s_hud_inventory_size(365, 300);
+	const float2 s_hud_inventory_size(401, 472);
 	const float2 s_hud_class_size(365, 300);
 	const float2 s_hud_character_size(365, 300);
 	const float2 s_hud_options_size(316, 416);
@@ -215,6 +215,13 @@ void Hud::onLayout() {
 			float ox = floor((float(m_window_size.x) - layer_rect.width()) * 0.5f);
 			float oy = floor((main_panel_pos.y - layer_rect.height()) * 0.5f);
 			layer->setPos(float2(ox, max(16.0f, oy)));
+			continue;
+		}
+		if(l == layer_inventory) {
+			FRect layer_rect = layer->targetRect();
+			float bar_x = floor((float(m_window_size.x) - s_hud_main_panel_size.x) * 0.5f);
+			layer->setPos(float2(max(12.0f, bar_x),
+								 max(8.0f, main_panel_pos.y - layer_rect.height() - 4.0f)));
 			continue;
 		}
 		layer->fitRectToChildren(float2(365.0f, 160.0f), true);

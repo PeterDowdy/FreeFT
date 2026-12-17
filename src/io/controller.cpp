@@ -653,52 +653,63 @@ static FRect charCreateApplyButtonRect(const FRect &panel) {
 				 float2(panel.ex() - 24.0f, panel.ey() - 48.0f));
 }
 
+static FRect charSheetPanelRect(const float2 &vp_size) {
+	float avail_h = max(320.0f, vp_size.y - 136.0f);
+	float w = min(vp_size.x - 24.0f, 800.0f);
+	float h = min(avail_h - 12.0f, w * (472.0f / 800.0f));
+	w = h * (800.0f / 472.0f);
+	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
+	return FRect(tl, tl + float2(w, h));
+}
+
 static FRect charSheetPerksBoxRect(const FRect &panel) {
-	float left_x = panel.x() + 20.0f;
-	float left_w = 250.0f;
-	return FRect(float2(left_x, panel.y() + 286.0f), float2(left_x + left_w, panel.ey() - 48.0f));
+	float w = panel.width(), h = panel.height();
+	return FRect(panel.x() + w * (12.0f / 800.0f), panel.y() + h * (356.0f / 472.0f),
+				 panel.x() + w * (290.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
 }
 
 static FRect charSheetPerkPrevRect(const FRect &panel) {
 	FRect perks_box = charSheetPerksBoxRect(panel);
-	float nav_h = 22.0f;
-	float nav_y = perks_box.ey() - nav_h - 6.0f;
-	return FRect(float2(perks_box.x() + 8.0f, nav_y),
-				 float2(perks_box.x() + 82.0f, nav_y + nav_h));
+	float nav_h = 18.0f;
+	float nav_y = perks_box.ey() - nav_h - 2.0f;
+	return FRect(float2(perks_box.x() + 4.0f, nav_y),
+				 float2(perks_box.x() + 68.0f, nav_y + nav_h));
 }
 
 static FRect charSheetPerkNextRect(const FRect &panel) {
 	FRect perks_box = charSheetPerksBoxRect(panel);
-	float nav_h = 22.0f;
-	float nav_y = perks_box.ey() - nav_h - 6.0f;
-	return FRect(float2(perks_box.ex() - 82.0f, nav_y),
-				 float2(perks_box.ex() - 8.0f, nav_y + nav_h));
+	float nav_h = 18.0f;
+	float nav_y = perks_box.ey() - nav_h - 2.0f;
+	return FRect(float2(perks_box.ex() - 68.0f, nav_y),
+				 float2(perks_box.ex() - 4.0f, nav_y + nav_h));
 }
 
 static FRect charSheetPerkRowRect(const FRect &panel, int idx) {
 	FRect perks_box = charSheetPerksBoxRect(panel);
-	float top_y = perks_box.y() + 26.0f;
-	float bot_y = charSheetPerkPrevRect(panel).y() - 6.0f;
-	float avail = max(80.0f, bot_y - top_y);
-	constexpr int perks_per_page = 8;
-	float step = min(23.0f, avail / float(perks_per_page));
-	float row_h = max(14.0f, step - 3.0f);
+	float top_y = perks_box.y() + 18.0f;
+	float bot_y = charSheetPerkPrevRect(panel).y() - 2.0f;
+	float avail = max(48.0f, bot_y - top_y);
+	constexpr int perks_per_page = 4;
+	float step = avail / float(perks_per_page);
+	float row_h = max(14.0f, step - 2.0f);
 	float y = top_y + float(idx) * step;
-	return FRect(float2(perks_box.x() + 8.0f, y), float2(perks_box.ex() - 8.0f, y + row_h));
+	return FRect(float2(perks_box.x() + 4.0f, y), float2(perks_box.ex() - 4.0f, y + row_h));
 }
 
 static FRect charSheetSkillRowRect(const FRect &panel, int idx, int count) {
-	float right_x = panel.x() + 286.0f;
-	float right_ex = panel.ex() - 20.0f;
-	float top_y = panel.y() + 100.0f;
-	float bot_y = panel.ey() - 48.0f;
-	int rows = max(1, count);
-	float avail = max(150.0f, bot_y - top_y);
-	float gap = 2.0f;
-	float step = min(27.0f, (avail + gap) / float(rows));
-	float row_h = max(14.0f, step - gap);
-	float y = top_y + float(idx) * step;
-	return FRect(float2(right_x, y), float2(right_ex, y + row_h));
+	float w = panel.width(), h = panel.height();
+	float crt_x = panel.x() + w * (326.0f / 800.0f);
+	float crt_ex = panel.x() + w * (582.0f / 800.0f);
+	float crt_y = panel.y() + h * (68.0f / 472.0f);
+	float crt_ey = panel.y() + h * (242.0f / 472.0f);
+	int half = (max(1, count) + 1) / 2;
+	int col = idx / half;
+	int row = idx % half;
+	float col_w = (crt_ex - crt_x) * 0.5f;
+	float row_h = (crt_ey - crt_y) / float(max(1, half));
+	float rx = crt_x + col * col_w + 2.0f;
+	float ry = crt_y + row * row_h;
+	return FRect(rx, ry, rx + col_w - 4.0f, ry + max(14.0f, row_h - 1.0f));
 }
 
 static FRect minimapFrameRect(float2 vp_size) {
@@ -2655,6 +2666,72 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				}
 			}
 		}
+	} else if(m_hub_modal == HubModal::skilldex) {
+		if(event.keyDown('s') || event.keyDown(InputKey::esc)) {
+			closeHubModal();
+			return;
+		}
+		// 8 retail Skilldex active skills matching back/Skilldex.zar (200x472)
+		auto triggerSkilldex = [&](int row_idx) {
+			closeHubModal();
+			if(row_idx == 0) { // Sneak
+				bool on = sp->toggleSneak();
+				showHudNotification(on ? "Sneak mode enabled." : "Sneak mode disabled.");
+			} else if(row_idx == 1) { // Lockpick
+				sp->disarmOrInteract();
+			} else if(row_idx == 2) { // Steal
+				sp->tryStealNearby();
+			} else if(row_idx == 3) { // Traps
+				sp->disarmNearbyTrap();
+			} else if(row_idx == 4 || row_idx == 5) { // First Aid / Doctor
+				if(Actor *act = m_world->refEntity<Actor>(m_actor_ref)) {
+					int max_hp = sp->soldierMaxHPForEntity(act->ref());
+					int heal = row_idx == 5 ? 25 : 15;
+					if(act->hitPoints() < max_hp) {
+						int delta = min(heal, max_hp - act->hitPoints());
+						act->adjustHitPoints(delta);
+						showHudNotification(
+							stdFormat("%s healed +%d HP.",
+									  row_idx == 5 ? "Doctor" : "First Aid", delta));
+					} else {
+						showHudNotification("Already at full health.");
+					}
+				}
+			} else if(row_idx == 6) { // Science
+				sp->sabotageNearbyObjective();
+			} else if(row_idx == 7) { // Repair
+				sp->disarmOrInteract();
+			}
+		};
+		for(int i = 0; i < 8; i++) {
+			if(event.keyDown('1' + i)) {
+				triggerSkilldex(i);
+				return;
+			}
+		}
+		if(event.mouseButtonDown(InputButton::left)) {
+			float2 mpos = float2(event.mousePos());
+			float2 vp_size = float2(m_last_viewport_size);
+			float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
+			float h = min(vp_size.y - 144.0f, 440.0f);
+			float w = h * (200.0f / 472.0f);
+			float px = clamp(bar_x + 842.0f + 60.0f - w, 12.0f, vp_size.x - w - 12.0f);
+			float py = vp_size.y - 128.0f - h - 6.0f;
+			FRect panel(px, py, px + w, py + h);
+			if(!pointInRect(mpos, panel)) {
+				closeHubModal();
+				return;
+			}
+			for(int i = 0; i < 8; i++) {
+				float ry = panel.y() + h * ((84.0f + i * 38.0f) / 472.0f);
+				float rh = h * (30.0f / 472.0f);
+				FRect row(panel.x() + w * 0.08f, ry, panel.ex() - w * 0.08f, ry + rh);
+				if(pointInRect(mpos, row)) {
+					triggerSkilldex(i);
+					return;
+				}
+			}
+		}
 	} else if(m_hub_modal == HubModal::char_sheet) {
 		if(event.keyDown('l') || event.keyDown('c')) {
 			closeHubModal();
@@ -2738,7 +2815,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left) && rpg) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 580.0f);
+			FRect panel = charSheetPanelRect(vp_size);
 			if(rpg->pending_perk_points > 0) {
 				if(pointInRect(mpos, charSheetPerkPrevRect(panel))) {
 					m_perk_scroll = max(0, m_perk_scroll - perks_per_page);
@@ -3667,6 +3744,8 @@ static bool isTransientUiToast(const string &text) {
 }
 
 void Controller::showHudNotification(string text, float duration, bool log_to_combat) {
+	if(text.starts_with("Interface: "))
+		return;
 	if(!text.empty() && log_to_combat && !isTransientUiToast(text)) {
 		if(m_combat_log.empty() || m_combat_log.back() != text) {
 			m_combat_log.push_back(text);
@@ -4773,10 +4852,58 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 		}
 		Entity *entity = m_world->refEntity(m_isect);
+		m_pending_loot_ref = EntityRef();
 
 		if(entity) {
-			if(auto *clicked_actor = dynamic_cast<Actor *>(entity);
-			   clicked_actor && clicked_actor->factionId() == 0 && !clicked_actor->isDead() &&
+			auto *clicked_actor = dynamic_cast<Actor *>(entity);
+			auto *clicked_turret = dynamic_cast<Turret *>(entity);
+			auto *clicked_container = dynamic_cast<Container *>(entity);
+
+			// Retail behavior: left-clicking a living hostile attacks!
+			if(actor &&
+			   ((clicked_actor && !clicked_actor->isDead() && clicked_actor->factionId() != 0) ||
+				(clicked_turret && !clicked_turret->isDead() && clicked_turret->factionId() != 0))) {
+				auto *sp = singlePlayerMode();
+				const Weapon &weapon = actor->inventory().weapon();
+				Maybe<AttackMode> mode = none;
+				if(m_prefer_burst && (weapon.proto().attack_modes & AttackMode::burst))
+					mode = AttackMode::burst;
+				AttackMode eff_mode = AttackMode::punch;
+				if(mode)
+					eff_mode = *mode;
+				else if(auto valid = actor->validateAttackMode(none))
+					eff_mode = *valid;
+				else if(weapon.attackModes() & AttackMode::single)
+					eff_mode = AttackMode::single;
+				else if(weapon.attackModes() & AttackMode::burst)
+					eff_mode = AttackMode::burst;
+				if(sp && sp->combatMode() != CombatMode::real_time) {
+					int ap_cost = sp->weaponAPCost(actor, eff_mode, m_aim_zone);
+					if(!sp->spendAP(float(ap_cost))) {
+						showHudNotification(
+							stdFormat("Not enough AP to attack (%d AP)", ap_cost));
+						return;
+					}
+				}
+				m_world->sendOrder(new AttackOrder(mode, entity->ref()), m_actor_ref);
+				return;
+			}
+
+			// Retail behavior: left-clicking a corpse or container opens loot transfer (walking over if needed)
+			if(singlePlayerMode() && actor &&
+			   ((clicked_actor && clicked_actor->isDead()) || clicked_container)) {
+				float dist = distance(actor->pos().xz(), entity->pos().xz());
+				if(dist <= 30.0f) {
+					m_loot_target_ref = entity->ref();
+					openHubModal(HubModal::loot_transfer);
+				} else {
+					m_pending_loot_ref = entity->ref();
+					m_world->sendOrder(new InteractOrder(entity->ref()), m_actor_ref);
+				}
+				return;
+			}
+
+			if(clicked_actor && clicked_actor->factionId() == 0 && !clicked_actor->isDead() &&
 			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
 				const string &npc_tag = clicked_actor->tag();
 				if(npc_tag == "Recruits") {
@@ -5351,7 +5478,6 @@ void Controller::update(double time_diff) {
 				tr.ttl = 0.22f;
 				tr.proj_id = n;
 				m_visual_tracers.push_back(tr);
-				m_lighting.addDynamicFlash(ppos, col, 18.0f, 0.16f, 1.25f);
 			} else {
 				next_proj_starts[n] = it->second;
 				for(auto &tr : m_visual_tracers) {
@@ -5608,10 +5734,22 @@ void Controller::update(double time_diff) {
 		}
 	}
 	if(m_hud->consumeSkilldexRequest() && singlePlayerMode()) {
-		if(m_hub_modal == HubModal::char_sheet)
+		if(m_hub_modal == HubModal::skilldex)
 			closeHubModal();
 		else
-			openHubModal(HubModal::char_sheet);
+			openHubModal(HubModal::skilldex);
+	}
+	// Complete walk-then-loot once actor arrives near corpse or container
+	if(m_pending_loot_ref && m_hub_modal == HubModal::none && singlePlayerMode()) {
+		const Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
+		const Entity *tgt = m_world->refEntity(m_pending_loot_ref);
+		if(!pc_act || pc_act->isDead() || !tgt) {
+			m_pending_loot_ref = EntityRef();
+		} else if(distance(pc_act->pos().xz(), tgt->pos().xz()) <= 30.0f) {
+			m_loot_target_ref = m_pending_loot_ref;
+			m_pending_loot_ref = EntityRef();
+			openHubModal(HubModal::loot_transfer);
+		}
 	}
 	if(m_hud->consumeSwapHandsRequest() && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
@@ -6006,17 +6144,6 @@ void Controller::drawLightingOverlay(Canvas2D &canvas) const {
 					clamp(amb.b * 0.35f, 0.0f, 0.28f), darkness);
 		canvas.setMaterial({});
 		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), tint);
-	}
-
-	for(const auto &light : m_lighting.lights()) {
-		if(light.intensity > 0.05f) {
-			float2 sp = worldToViewport(light.pos);
-			float r = clamp(light.radius * 2.2f * m_camera_zoom, 16.0f, 140.0f);
-			float base_alpha = (light.ttl < 0.0f) ? 0.14f : 0.18f;
-			float alpha = clamp(light.intensity * base_alpha, 0.04f, 0.28f);
-			canvas.setMaterial({});
-			canvas.addFilledEllipse(sp, float2(r, r * 0.65f), mulAlpha(light.color, alpha), 18);
-		}
 	}
 }
 
@@ -6984,26 +7111,9 @@ void Controller::drawMpChatBar(Canvas2D &canvas) const {
 }
 
 void Controller::drawHudNotification(Canvas2D &canvas) const {
-	if(m_hud_toast.empty() || m_hud_toast_timer <= 0.0f)
-		return;
-
-	auto &font = res::getFont("liberation_16");
-	float alpha = clamp(m_hud_toast_timer / 0.5f, 0.0f, 1.0f);
-	float2 text_size = float2(font.evalExtents(m_hud_toast).size());
-	float2 vp_size = float2(canvas.viewport().size());
-	float pad_x = 14.0f, pad_y = 6.0f;
-	float w = text_size.x + pad_x * 2.0f;
-	float h = text_size.y + pad_y * 2.0f;
-	float x = (vp_size.x - w) * 0.5f;
-	float y = vp_size.y - h - 140.0f;
-	FRect box(float2(x, y), float2(x + w, y + h));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(box, FColor(0.04f, 0.07f, 0.05f, 0.88f * alpha));
-	canvas.addRect(box, FColor(0.45f, 0.95f, 0.55f, 0.95f * alpha));
-	font.draw(canvas, float2(x + pad_x, y + pad_y),
-			  {(IColor)FColor(0.95f, 0.98f, 0.88f, alpha), (IColor)FColor(0.0f, 0.0f, 0.0f, alpha)},
-			  m_hud_toast);
+	// Retail Fallout Tactics displays all game notifications inside the bottom-left HUD CRT
+	// (drawCombatLog), never as a floating green toast box over the playfield.
+	(void)canvas;
 }
 
 static void drawRetailPanel(Canvas2D &canvas, const FRect &panel, const char *gui_tex,
@@ -8203,6 +8313,9 @@ void Controller::drawHubModal(Canvas2D &canvas) const {
 	case HubModal::vehicle_trunk:
 		drawVehicleTrunkModal(canvas);
 		break;
+	case HubModal::skilldex:
+		drawSkilldexModal(canvas);
+		break;
 	case HubModal::none:
 		break;
 	}
@@ -9145,6 +9258,72 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 	}
 }
 
+void Controller::drawSkilldexModal(Canvas2D &canvas) const {
+	const auto *sp = singlePlayerMode();
+	if(!sp)
+		return;
+	const auto *rpg = asPtr(sp->activeSoldierRPG());
+	if(!rpg)
+		return;
+
+	float2 vp_size = float2(canvas.viewport().size());
+	float2 mpos = float2(m_last_mouse_pos);
+	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
+	float h = min(vp_size.y - 144.0f, 440.0f);
+	float w = h * (200.0f / 472.0f);
+	float px = clamp(bar_x + 842.0f + 60.0f - w, 12.0f, vp_size.x - w - 12.0f);
+	float py = vp_size.y - 128.0f - h - 6.0f;
+	FRect panel(px, py, px + w, py + h);
+
+	if(auto tex = res::getGuiTexture("back/Skilldex")) {
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel);
+	} else {
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel, FColor(0.08f, 0.09f, 0.06f, 0.95f));
+	}
+	canvas.setMaterial({});
+
+	const auto &tfont = res::getFont("transformers_20");
+	tfont.draw(canvas,
+			   FRect(panel.x() + w * 0.16f, panel.y() + h * (26.0f / 472.0f),
+					 panel.x() + w * 0.84f, panel.y() + h * (62.0f / 472.0f)),
+			   {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, "SKILLDEX");
+
+	struct SkilldexRow {
+		const char *label;
+		int skill_idx;
+	};
+	static const SkilldexRow s_rows[8] = {
+		{"SNEAK", 8},	  {"LOCKPICK", 9}, {"STEAL", 10},	{"TRAPS", 11},
+		{"FIRST AID", 6}, {"DOCTOR", 7},   {"SCIENCE", 12}, {"REPAIR", 13},
+	};
+	const auto &font = res::getFont("liberation_16");
+	for(int i = 0; i < 8; i++) {
+		float ry = panel.y() + h * ((86.0f + i * 38.0f) / 472.0f);
+		float rh = h * (28.0f / 472.0f);
+		FRect name_box(panel.x() + w * (20.0f / 200.0f), ry, panel.x() + w * (104.0f / 200.0f),
+					   ry + rh);
+		FRect val_box(panel.x() + w * (112.0f / 200.0f), ry, panel.x() + w * (158.0f / 200.0f),
+					  ry + rh);
+		FRect hit_box(name_box.x(), ry, val_box.ex(), ry + rh);
+		bool hovered = pointInRect(mpos, hit_box);
+		if(hovered) {
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(name_box, FColor(0.18f, 0.32f, 0.14f, 0.45f));
+			canvas.setMaterial({});
+		}
+		Color label_col = hovered ? Color(255, 225, 70) : Color(65, 235, 75);
+		font.draw(canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
+				  s_rows[i].label);
+		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < rpg->skill_count) ?
+					  rpg->skills[s_rows[i].skill_idx] :
+					  0;
+		font.draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%03d", pct));
+	}
+}
+
 void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	auto *sp = singlePlayerMode();
 	if(!sp)
@@ -9157,241 +9336,194 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 760.0f, 580.0f);
+	FRect panel = charSheetPanelRect(vp_size);
+	float w = panel.width(), h = panel.height();
 
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	drawRetailPanel(canvas, panel, "back/CharReview", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+	if(auto tex = res::getGuiTexture("back/CharReview")) {
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel);
+	} else {
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel, FColor(0.06f, 0.08f, 0.06f, 0.95f));
+	}
+	canvas.setMaterial({});
 
+	Color phosphor(40, 240, 55);
+	Color gold(255, 210, 60);
+	Color ink(32, 24, 14);
+
+	// Top header tabs: Name | Race | Rank
 	string name = m_pc ? m_pc->character().name() : string("Rex");
 	string rank_str = sp->brotherhoodRank();
 	if(rank_str.empty())
 		rank_str = formatRank(state.rank);
-	int cal_day = tryCampaignDay(sp);
-	int cal_hour = tryCampaignHour(sp);
-	string title = stdFormat("Character Sheet - %s (Lv.%d) | Rank: %s | Day %d %02d:00",
-							 name.c_str(), rpg->level, rank_str.c_str(), cal_day, cal_hour);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 12.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
+	font.draw(canvas,
+			  FRect(panel.x() + w * (12.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
+					panel.x() + w * (130.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
+			  {gold, ColorId::black, HAlign::center, VAlign::center}, name);
+	font.draw(canvas,
+			  FRect(panel.x() + w * (136.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
+					panel.x() + w * (212.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
+			  {gold, ColorId::black, HAlign::center, VAlign::center}, rpg->race);
+	font.draw(canvas,
+			  FRect(panel.x() + w * (218.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
+					panel.x() + w * (495.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
+			  {gold, ColorId::black, HAlign::center, VAlign::center}, rank_str);
 
+	// Left 7 SPECIAL odometers
+	const pair<const char *, int> specials[7] = {
+		{"STR", rpg->str}, {"PER", rpg->per}, {"END", rpg->end}, {"CHR", rpg->cha},
+		{"INT", rpg->intel}, {"AGL", rpg->agi}, {"LCK", rpg->lck},
+	};
+	for(int i = 0; i < 7; i++) {
+		float sy = panel.y() + h * ((40.0f + i * 31.0f) / 472.0f);
+		float sh = h * (22.0f / 472.0f);
+		FRect drum(panel.x() + w * (38.0f / 800.0f), sy, panel.x() + w * (70.0f / 800.0f), sy + sh);
+		FRect lbl(panel.x() + w * (76.0f / 800.0f), sy, panel.x() + w * (148.0f / 800.0f), sy + sh);
+		font.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%02d", specials[i].second));
+		font.draw(canvas, lbl, {gold, ColorId::black, HAlign::center, VAlign::center},
+				  specials[i].first);
+	}
+
+	// Level / XP box below SPECIAL
+	FRect lvl_box(panel.x() + w * (14.0f / 800.0f), panel.y() + h * (268.0f / 472.0f),
+				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (306.0f / 472.0f));
+	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 2.0f), {phosphor, ColorId::black},
+			  stdFormat("Level: %d", rpg->level));
+	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 18.0f), {phosphor, ColorId::black},
+			  stdFormat("XP: %d", rpg->xp));
+
+	// Center column: HP/Status (top) + Derived Stats (middle)
 	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	int ac = pc_actor ? pc_actor->armorClass() : 0;
+	int cur_hp = pc_actor ? pc_actor->hitPoints() : 0;
+	int max_hp = pc_actor ? sp->soldierMaxHPForEntity(pc_actor->ref()) : 100;
+	int ac = rpg->agi + ((pc_actor && !pc_actor->inventory().armour().isDummy()) ?
+							 pc_actor->inventory().armour().proto().armor_class :
+							 0);
 	int seq = rpg->sequence();
 	float cw = pc_actor ? sp->carryWeight(pc_actor) : 0.0f;
 	float max_cw = sp->maxCarryWeight(*rpg);
 
-	string stats_line = stdFormat(
-		"AC: %d | Seq: %d | AP: %d/%d | CW: %.0f/%.0f | Rad: %d | Poison: %d | Karma: %d | SP: %d",
-		ac, seq, int(rpg->ap), int(rpg->max_ap), cw, max_cw, int(rpg->radiation), int(rpg->poison),
-		state.karma, rpg->skill_points);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 36.0f),
-			  {(IColor)(rpg->skill_points > 0 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-												FColor(0.75f, 0.88f, 0.75f, 1.0f)),
-			   ColorId::black},
-			  stats_line);
+	float cx = panel.x() + w * (166.0f / 800.0f);
+	float cy = panel.y() + h * (42.0f / 472.0f);
+	font.draw(canvas, float2(cx, cy), {phosphor, ColorId::black},
+			  stdFormat("HP: %d/%d", cur_hp, max_hp));
+	font.draw(canvas, float2(cx, cy + 20.0f), {phosphor, ColorId::black},
+			  stdFormat("Poison: %d", int(rpg->poison)));
+	font.draw(canvas, float2(cx, cy + 40.0f), {phosphor, ColorId::black},
+			  stdFormat("Rad: %d", int(rpg->radiation)));
+	font.draw(canvas, float2(cx, cy + 60.0f), {phosphor, ColorId::black},
+			  stdFormat("Karma: %d", state.karma));
 
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 64.0f),
-					  float2(panel.ex() - 20.0f, panel.y() + 64.0f),
-					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
+	float dy = panel.y() + h * (166.0f / 472.0f);
+	font.draw(canvas, float2(cx, dy), {phosphor, ColorId::black}, stdFormat("Armor Class: %d", ac));
+	font.draw(canvas, float2(cx, dy + 20.0f), {phosphor, ColorId::black},
+			  stdFormat("Action Pts: %d", int(rpg->max_ap)));
+	font.draw(canvas, float2(cx, dy + 40.0f), {phosphor, ColorId::black},
+			  stdFormat("Carry Wt: %.0f/%.0f", cw, max_cw));
+	font.draw(canvas, float2(cx, dy + 60.0f), {phosphor, ColorId::black},
+			  stdFormat("Sequence: %d", seq));
+	font.draw(canvas, float2(cx, dy + 80.0f), {phosphor, ColorId::black},
+			  stdFormat("Crit Chance: %d%%", rpg->lck));
 
-	// Left column: S.P.E.C.I.A.L. + Status + Perks
-	float left_x = panel.x() + 20.0f;
-	float left_w = 250.0f;
-	FRect special_box(float2(left_x, panel.y() + 76.0f), float2(left_x + left_w, panel.y() + 276.0f));
-	canvas.setMaterial({});
-	canvas.addFilledRect(special_box, FColor(0.05f, 0.09f, 0.06f, 0.90f));
-	canvas.addRect(special_box, FColor(0.35f, 0.65f, 0.40f, 0.85f));
-	font.draw(canvas, float2(special_box.x() + 12.0f, special_box.y() + 8.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, "S.P.E.C.I.A.L.");
-
-	const pair<const char *, int> specials[7] = {
-		{"Strength", rpg->str},		{"Perception", rpg->per}, {"Endurance", rpg->end},
-		{"Charisma", rpg->cha},		{"Intelligence", rpg->intel}, {"Agility", rpg->agi},
-		{"Luck", rpg->lck},
-	};
-	for(int i = 0; i < 7; i++) {
-		float sy = special_box.y() + 34.0f + float(i) * 23.0f;
-		font.draw(canvas, float2(special_box.x() + 14.0f, sy),
-				  {(IColor)FColor(0.88f, 0.92f, 0.86f, 1.0f), ColorId::black}, specials[i].first);
-		string val = stdFormat("%d", specials[i].second);
-		float2 vsz = float2(font.evalExtents(val).size());
-		font.draw(canvas, float2(special_box.ex() - vsz.x - 14.0f, sy),
-				  {(IColor)FColor(0.45f, 1.0f, 0.55f, 1.0f), ColorId::black}, val);
-	}
-
-	// Status + Perks box (or interactive Perk Picker when pending_perk_points > 0)
+	// Bottom-left black bay: Perks & Traits
 	FRect perks_box = charSheetPerksBoxRect(panel);
 	bool picking_perk = rpg->pending_perk_points > 0;
-	canvas.setMaterial({});
-	canvas.addFilledRect(perks_box, picking_perk ? FColor(0.08f, 0.11f, 0.05f, 0.94f) :
-												   FColor(0.05f, 0.09f, 0.06f, 0.90f));
-	canvas.addRect(perks_box, picking_perk ? FColor(1.0f, 0.86f, 0.30f, 0.98f) :
-											 FColor(0.35f, 0.65f, 0.40f, 0.85f));
-
 	if(picking_perk) {
-		auto &small_font = res::getFont("liberation_16");
 		auto sorted_perks = sortedPerksForPicker(sp, rpg);
-		constexpr int perks_per_page = 8;
+		constexpr int perks_per_page = 4;
 		int total_perks = (int)sorted_perks.size();
 		int pscroll = clamp(m_perk_scroll, 0, max(0, total_perks - perks_per_page));
 		int pcount = min(perks_per_page, max(0, total_perks - pscroll));
-		small_font.draw(canvas, float2(perks_box.x() + 8.0f, perks_box.y() + 5.0f),
-						{(IColor)FColor(1.0f, 0.90f, 0.32f, 1.0f), ColorId::black},
-						stdFormat("[%s: 1-8 / PgUp-Dn]",
-								  locale::get("char_pickPerk", "PICK A PERK")));
+		font.draw(canvas, float2(perks_box.x() + 6.0f, perks_box.y() + 2.0f), {gold, ColorId::black},
+				  "PICK A PERK (Click)");
 		for(int i = 0; i < pcount; i++) {
 			const string &pname = sorted_perks[pscroll + i];
 			FRect prow = charSheetPerkRowRect(panel, i);
-			int cur_rank = (int)std::count(rpg->perks.begin(), rpg->perks.end(), pname);
-			const PerkDef *pdef = PerkDatabase::instance().findPerk(pname);
-			int max_ranks = pdef ? max(1, pdef->max_ranks) : 1;
-			bool maxed = cur_rank >= max_ranks;
-			bool can_choose = !maxed && tryCanChoosePerk(sp, pname);
 			bool hov = pointInRect(mpos, prow);
-			canvas.setMaterial({});
-			canvas.addFilledRect(prow, maxed	   ? FColor(0.06f, 0.14f, 0.07f, 0.85f) :
-									   !can_choose ? FColor(0.07f, 0.05f, 0.05f, 0.80f) :
-									   hov		   ? FColor(0.18f, 0.24f, 0.10f, 0.96f) :
-													 FColor(0.05f, 0.08f, 0.06f, 0.88f));
-			canvas.addRect(prow, maxed		 ? FColor(0.35f, 0.72f, 0.40f, 0.75f) :
-								 !can_choose ? FColor(0.45f, 0.28f, 0.28f, 0.65f) :
-								 hov		 ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-											   FColor(0.45f, 0.55f, 0.35f, 0.80f));
-			string plbl = maxed ? stdFormat("[%d] %s (Owned)", i + 1, pname.c_str()) :
-						  (cur_rank > 0 && cur_rank < max_ranks) ?
-							  (can_choose ? stdFormat("[%d] %s (Rank %d/%d)", i + 1, pname.c_str(),
-													  cur_rank, max_ranks) :
-											stdFormat("[%d] %s (Rank %d/%d Req)", i + 1,
-													  pname.c_str(), cur_rank, max_ranks)) :
-						  !can_choose ? stdFormat("[%d] %s (Req)", i + 1, pname.c_str()) :
-										stdFormat("[%d] %s", i + 1, pname.c_str());
-			small_font.draw(canvas, float2(prow.x() + 6.0f, prow.y() + 2.0f),
-							{(IColor)(maxed		  ? FColor(0.55f, 0.78f, 0.58f, 0.9f) :
-									  !can_choose ? FColor(0.55f, 0.46f, 0.46f, 0.85f) :
-									  hov		  ? FColor(1.0f, 0.96f, 0.65f, 1.0f) :
-													FColor(0.92f, 0.95f, 0.88f, 1.0f)),
-							 ColorId::black},
-							plbl);
+			font.draw(canvas, float2(prow.x() + 4.0f, prow.y()),
+					  {hov ? gold : phosphor, ColorId::black}, pname);
 		}
-		auto drawPerkNav = [&](const FRect &r, const char *lbl, bool enabled) {
-			bool hov = enabled && pointInRect(mpos, r);
-			canvas.setMaterial({});
-			canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-										  FColor(0.05f, 0.09f, 0.06f, 0.88f));
-			canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-							  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
-										FColor(0.24f, 0.30f, 0.26f, 0.55f));
-			float2 tsz = float2(small_font.evalExtents(lbl).size());
-			small_font.draw(canvas, float2(r.center().x - tsz.x * 0.5f, r.y() + 3.0f),
-							{(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
-												FColor(0.45f, 0.50f, 0.45f, 0.70f)),
-							 ColorId::black},
-							lbl);
-		};
-		FRect prev_r = charSheetPerkPrevRect(panel);
-		drawPerkNav(prev_r, "< Prev", pscroll > 0);
-		drawPerkNav(charSheetPerkNextRect(panel), "Next >", pscroll + perks_per_page < total_perks);
-		int cur_pg = (pscroll / perks_per_page) + 1;
-		int tot_pg = max(1, (total_perks + perks_per_page - 1) / perks_per_page);
-		string pg_lbl = stdFormat("%d/%d", cur_pg, tot_pg);
-		float2 pg_sz = float2(small_font.evalExtents(pg_lbl).size());
-		small_font.draw(canvas, float2(perks_box.center().x - pg_sz.x * 0.5f, prev_r.y() + 3.0f),
-						{(IColor)FColor(0.75f, 0.88f, 0.76f, 0.95f), ColorId::black}, pg_lbl);
 	} else {
-		font.draw(canvas, float2(perks_box.x() + 12.0f, perks_box.y() + 8.0f),
-				  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, "Perks & Conditions");
-
-		float py = perks_box.y() + 34.0f;
-		if(rpg->crippled_arm) {
-			font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-					  {(IColor)FColor(1.0f, 0.42f, 0.35f, 1.0f), ColorId::black}, "- Crippled Arm");
-			py += 20.0f;
-		}
-		if(rpg->crippled_leg) {
-			font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-					  {(IColor)FColor(1.0f, 0.42f, 0.35f, 1.0f), ColorId::black}, "- Crippled Leg");
-			py += 20.0f;
-		}
+		float py = perks_box.y() + 4.0f;
 		for(const auto &tr : rpg->traits) {
-			if(py > perks_box.ey() - 22.0f)
+			if(py > perks_box.ey() - 18.0f)
 				break;
-			font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-					  {(IColor)FColor(0.45f, 0.88f, 1.0f, 1.0f), ColorId::black}, "Trait: " + tr);
-			py += 20.0f;
+			font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+					  "Trait: " + tr);
+			py += 18.0f;
 		}
-		if(rpg->perks.empty()) {
-			if(py <= perks_box.ey() - 22.0f) {
-				font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-						  {(IColor)FColor(0.62f, 0.72f, 0.64f, 0.95f), ColorId::black},
-						  "No perks earned yet");
-			}
-		} else {
-			for(const auto &perk : rpg->perks) {
-				if(py > perks_box.ey() - 22.0f)
-					break;
-				font.draw(canvas, float2(perks_box.x() + 12.0f, py),
-						  {(IColor)FColor(0.55f, 0.95f, 0.62f, 1.0f), ColorId::black}, "* " + perk);
-				py += 20.0f;
-			}
+		for(const auto &perk : rpg->perks) {
+			if(py > perks_box.ey() - 18.0f)
+				break;
+			font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+					  "* " + perk);
+			py += 18.0f;
+		}
+		if(rpg->traits.empty() && rpg->perks.empty()) {
+			font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+					  "No Perks / Traits");
 		}
 	}
 
-	// Right column: 15 Skills
-	float right_x = panel.x() + 286.0f;
-	float right_ex = panel.ex() - 20.0f;
-	string skills_hdr = rpg->skill_points > 0 ?
-							stdFormat("Skills (%d SP - Click or [1-9] for +5)", rpg->skill_points) :
-							"Skills";
-	font.draw(canvas, float2(right_x, panel.y() + 74.0f),
-			  {(IColor)(rpg->skill_points > 0 ? FColor(1.0f, 0.88f, 0.35f, 1.0f) :
-												FColor(0.85f, 0.90f, 0.82f, 1.0f)),
-			   ColorId::black},
-			  skills_hdr);
+	// Skill Points drum above upper-right CRT
+	FRect sp_drum(panel.x() + w * (484.0f / 800.0f), panel.y() + h * (38.0f / 472.0f),
+				  panel.x() + w * (522.0f / 800.0f), panel.y() + h * (56.0f / 472.0f));
+	font.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
+			  stdFormat("%02d", rpg->skill_points));
 
+	// Upper-right CRT: 15 Skills in 2 columns
 	int count = min(15, (int)rpg->skill_count);
 	for(int i = 0; i < count; i++) {
 		FRect row = charSheetSkillRowRect(panel, i, count);
 		bool hovered = pointInRect(mpos, row);
 		bool can_spend = rpg->skill_points > 0;
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, hovered && can_spend ? FColor(0.14f, 0.24f, 0.14f, 0.95f) :
-								  hovered			   ? FColor(0.09f, 0.12f, 0.10f, 0.90f) :
-														 FColor(0.05f, 0.08f, 0.06f, 0.85f));
-		canvas.addRect(row, hovered && can_spend ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-												   FColor(0.28f, 0.42f, 0.32f, 0.78f));
-
-		float text_y = row.y() + max(1.0f, (row.height() - float(font.lineHeight())) * 0.5f);
+		Color col = (hovered && can_spend) ? gold : phosphor;
 		string sname = string(rpg->skillName(i));
-		string left = i < 9 ? stdFormat("[%d] %s", i + 1, sname.c_str()) :
-							  stdFormat("    %s", sname.c_str());
-		font.draw(canvas, float2(row.x() + 10.0f, text_y),
-				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-
-		string right = can_spend ? stdFormat("%d%%  [+5]", rpg->skills[i]) :
-								   stdFormat("%d%%", rpg->skills[i]);
-		float2 rsz = float2(font.evalExtents(right).size());
-		font.draw(canvas, float2(row.ex() - rsz.x - 10.0f, text_y),
-				  {(IColor)(can_spend ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-										FColor(0.80f, 0.90f, 0.80f, 1.0f)),
-				   ColorId::black},
-				  right);
+		if(sname.size() > 11)
+			sname = sname.substr(0, 11);
+		font.draw(canvas, float2(row.x() + 2.0f, row.y()), {col, ColorId::black}, sname);
+		string val = stdFormat("%d%%", rpg->skills[i]);
+		font.draw(canvas, row, {col, ColorId::black, HAlign::right, VAlign::top}, val);
 	}
 
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
+	// Bottom-right parchment note: Soldier status / instructions
+	FRect note(panel.x() + w * (318.0f / 800.0f), panel.y() + h * (276.0f / 472.0f),
+			   panel.x() + w * (584.0f / 800.0f), panel.y() + h * (432.0f / 472.0f));
+	string note_txt =
+		rpg->skill_points > 0 ?
+			stdFormat("%s has %d unspent Skill Points.\nClick any skill above to invest +5%%.",
+					  name.c_str(), rpg->skill_points) :
+			stdFormat("%s - %s\nBrotherhood of Steel\n\nPress ESC or C to close.", name.c_str(),
+					  rank_str.c_str());
+	if(!m_modal_status.empty())
+		note_txt = m_modal_status;
+	font.draw(canvas, float2(note.x(), note.y()), {ink, ColorId::transparent},
+			  wrapText(font, note_txt, note.width()));
+
+	// Far-right squad column (6 slots)
+	for(int i = 0; i < sp->pcCount() && i < 6; i++) {
+		const auto *pc = sp->pcAt(i);
+		if(!pc)
+			continue;
+		int col_idx = i % 2;
+		int row_idx = i / 2;
+		float sx = panel.x() + w * ((614.0f + col_idx * 88.0f) / 800.0f);
+		float sy = panel.y() + h * ((40.0f + row_idx * 126.0f) / 472.0f);
+		FRect sbox(sx, sy, sx + w * (80.0f / 800.0f), sy + h * (110.0f / 472.0f));
+		bool active = (i == sp->activePCIndex());
+		if(active) {
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addRect(sbox, FColor(0.25f, 0.95f, 0.32f, 0.95f));
+			canvas.setMaterial({});
+		}
+		font.draw(canvas, sbox,
+				  {active ? gold : phosphor, ColorId::black, HAlign::center, VAlign::bottom},
+				  pc->character().name());
 	}
-	string footer =
-		picking_perk ?
-			(sp->pcCount() > 1 ? "[1-8/Click] Pick Perk | [TAB] Next Soldier | [L/ESC] Close" :
-								 "[1-8/Click] Pick Perk | [Click Skill] Spend SP | [L/ESC] Close") :
-			(sp->pcCount() > 1 ? "[1-9/Click] Spend SP | [TAB] Next Soldier | [L/ESC] Close" :
-								 "[1-9/Click] Spend SP | [L/ESC] Close");
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
 void Controller::drawCharCreateModal(Canvas2D &canvas) const {

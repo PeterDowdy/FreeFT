@@ -29,6 +29,9 @@ class HudOptions : public HudLayer {
 	void updatePageVisibility();
 
 	Page m_page = Page::menu;
+	int m_opt_tab = 0; // 0=Game, 1=Display, 2=Sound
+	FRect m_menu_rect;
+	FRect m_options_rect;
 
 	// Retail 6-bar in-game MENU buttons
 	PHudButton m_btn_quick_keys;
@@ -40,6 +43,16 @@ class HudOptions : public HudLayer {
 
 	// Back button shared by quick_keys and options sub-pages
 	PHudButton m_btn_back;
+
+	// Retail 3-tab Options header & footer buttons
+	PHudButton m_tab_game;
+	PHudButton m_tab_display;
+	PHudButton m_tab_sound;
+	PHudButton m_btn_opt_default;
+	PHudButton m_btn_opt_done;
+	PHudButton m_btn_opt_cancel;
+	PHudButton m_btn_difficulty;
+	PHudButton m_btn_tough_guy;
 
 	// Options sub-page controls
 	PHudButton m_sfx_dec;

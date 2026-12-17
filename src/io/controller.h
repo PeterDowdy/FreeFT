@@ -61,6 +61,7 @@ class Controller {
 		save_slots,
 		loot_transfer,
 		vehicle_trunk,
+		skilldex,
 	};
 
 	void updatePC();
@@ -96,6 +97,7 @@ class Controller {
 	void drawSaveSlotsModal(Canvas2D &) const;
 	void drawLootTransferModal(Canvas2D &) const;
 	void drawVehicleTrunkModal(Canvas2D &) const;
+	void drawSkilldexModal(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
 
@@ -244,6 +246,7 @@ class Controller {
 
 	// Two-pane container / corpse loot transfer & vehicle trunk state
 	game::EntityRef m_loot_target_ref;
+	game::EntityRef m_pending_loot_ref;
 	bool m_loot_left_focus = false;
 	bool m_trunk_left_focus = false;
 	int m_trunk_left_scroll = 0;

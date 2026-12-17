@@ -72,7 +72,13 @@ namespace {
 
 uint32_t HudOptions::keybindRevision() { return s_keybind_revision; }
 
-HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
+HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu_rect(target_rect) {
+	float2 center = m_menu_rect.center();
+	const float2 opt_sz(640.0f, 386.0f); // Exact 800x483 aspect ratio of back/options_*.zar
+	float ox = max(16.0f, floor(center.x - opt_sz.x * 0.5f));
+	float oy = max(16.0f, floor(center.y - opt_sz.y * 0.5f));
+	m_options_rect = FRect(float2(ox, oy), float2(ox + opt_sz.x, oy + opt_sz.y));
+
 	setTitle("");
 	setBackTexture("back/Menu");
 
@@ -98,24 +104,62 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
 	m_btn_exit_main = makeMenuBar("EXIT TO MAIN", 5);
 	m_btn_done = makeMenuBar(locale::get("genericGui_done", "DONE"), 6);
 
-	// Sub-page: Options (Audio & Keybinds)
-	const float left_x = (rect().width() - s_button_size.x) * 0.5f;
-	const float label_w = s_button_size.x - 2.0f * (s_step_btn_width + s_row_gap);
-	float2 pos(left_x, topOffset() + 14.0f);
+	// Retail 3-tab In-Game Options (Game / Display / Sound) inside 640x386 back/options_*
+	const float opt_w = m_options_rect.width();
+	const float opt_h = m_options_rect.height();
+	const float tab_w = 112.0f;
+	m_tab_game = make_shared<HudClickButton>(FRect(14.0f, 8.0f, 14.0f + tab_w, 34.0f));
+	m_tab_game->setLabel("Game");
+	m_tab_game->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	m_tab_display =
+		make_shared<HudClickButton>(FRect(14.0f + tab_w + 4.0f, 8.0f, 14.0f + tab_w * 2.0f + 4.0f, 34.0f));
+	m_tab_display->setLabel("Display");
+	m_tab_display->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	m_tab_sound = make_shared<HudClickButton>(
+		FRect(14.0f + (tab_w + 4.0f) * 2.0f, 8.0f, 14.0f + tab_w * 3.0f + 8.0f, 34.0f));
+	m_tab_sound->setLabel("Sound");
+	m_tab_sound->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	attach(m_tab_game);
+	attach(m_tab_display);
+	attach(m_tab_sound);
 
+	// Fit inside top two brown riveted plates of back/options_game.zar
+	m_btn_difficulty = make_shared<HudClickButton>(FRect(64.0f, 78.0f, 286.0f, 120.0f));
+	m_btn_difficulty->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	m_btn_tough_guy = make_shared<HudClickButton>(FRect(326.0f, 78.0f, 548.0f, 120.0f));
+	m_btn_tough_guy->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	attach(m_btn_difficulty);
+	attach(m_btn_tough_guy);
+
+	// Retail footer: DEFAULT | DONE | CANCEL
+	m_btn_opt_default = make_shared<HudClickButton>(FRect(18.0f, opt_h - 38.0f, 134.0f, opt_h - 10.0f));
+	m_btn_opt_default->setLabel("DEFAULT");
+	m_btn_opt_default->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	m_btn_opt_done =
+		make_shared<HudClickButton>(FRect(opt_w - 252.0f, opt_h - 38.0f, opt_w - 136.0f, opt_h - 10.0f));
+	m_btn_opt_done->setLabel("DONE");
+	m_btn_opt_done->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	m_btn_opt_cancel =
+		make_shared<HudClickButton>(FRect(opt_w - 130.0f, opt_h - 38.0f, opt_w - 18.0f, opt_h - 10.0f));
+	m_btn_opt_cancel->setLabel("CANCEL");
+	m_btn_opt_cancel->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	attach(m_btn_opt_default);
+	attach(m_btn_opt_done);
+	attach(m_btn_opt_cancel);
+
+	// Sound tab: fit inside left slider rack of back/options_sound.zar (x=26..368)
+	const float sx0 = 26.0f, sx1 = 368.0f;
+	float sy = 96.0f;
 	auto makeVolumeRow = [&](PHudButton &dec, PHudButton &label, PHudButton &inc) {
-		dec = make_shared<HudClickButton>(FRect(float2(s_step_btn_width, s_button_size.y)) + pos);
+		dec = make_shared<HudClickButton>(FRect(sx0, sy, sx0 + 36.0f, sy + 28.0f));
 		dec->setLabel("-");
-		label = make_shared<HudButton>(FRect(float2(label_w, s_button_size.y)) + pos +
-									   float2(s_step_btn_width + s_row_gap, 0.0f));
-		inc = make_shared<HudClickButton>(
-			FRect(float2(s_step_btn_width, s_button_size.y)) + pos +
-			float2(s_step_btn_width + s_row_gap + label_w + s_row_gap, 0.0f));
+		label = make_shared<HudButton>(FRect(sx0 + 42.0f, sy, sx1 - 42.0f, sy + 28.0f));
+		inc = make_shared<HudClickButton>(FRect(sx1 - 36.0f, sy, sx1, sy + 28.0f));
 		inc->setLabel("+");
 		attach(dec);
 		attach(label);
 		attach(inc);
-		pos += float2(0.0f, s_button_size.y + s_vgap);
+		sy += 44.0f;
 	};
 
 	makeVolumeRow(m_sfx_dec, m_sfx_label, m_sfx_inc);
@@ -123,26 +167,20 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect) {
 	makeVolumeRow(m_voice_dec, m_voice_label, m_voice_inc);
 	makeVolumeRow(m_ambient_dec, m_ambient_label, m_ambient_inc);
 
-	// Keybind selector row: [<] [Action: Key] [>]
-	m_kb_prev = make_shared<HudClickButton>(FRect(float2(s_step_btn_width, s_button_size.y)) + pos);
+	// Display / Keybind tab: fit inside left panel of back/options_display.zar (x=26..368)
+	m_kb_prev = make_shared<HudClickButton>(FRect(sx0, 96.0f, sx0 + 36.0f, 124.0f));
 	m_kb_prev->setLabel("<");
-	m_kb_label = make_shared<HudClickButton>(FRect(float2(label_w, s_button_size.y)) + pos +
-											 float2(s_step_btn_width + s_row_gap, 0.0f));
-	m_kb_next = make_shared<HudClickButton>(
-		FRect(float2(s_step_btn_width, s_button_size.y)) + pos +
-		float2(s_step_btn_width + s_row_gap + label_w + s_row_gap, 0.0f));
+	m_kb_label = make_shared<HudClickButton>(FRect(sx0 + 42.0f, 96.0f, sx1 - 42.0f, 124.0f));
+	m_kb_next = make_shared<HudClickButton>(FRect(sx1 - 36.0f, 96.0f, sx1, 124.0f));
 	m_kb_next->setLabel(">");
 	attach(m_kb_prev);
 	attach(m_kb_label);
 	attach(m_kb_next);
-	pos += float2(0.0f, s_button_size.y + s_vgap);
 
-	// Keybind action row: [Rebind Key] [Reset Keybinds]
-	const float half_w = (s_button_size.x - s_row_gap) * 0.5f;
-	m_kb_rebind = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos);
+	const float half_w = (sx1 - sx0 - 6.0f) * 0.5f;
+	m_kb_rebind = make_shared<HudClickButton>(FRect(sx0, 140.0f, sx0 + half_w, 168.0f));
 	m_kb_rebind->setLabel("Rebind Key");
-	m_kb_reset = make_shared<HudClickButton>(FRect(float2(half_w, s_button_size.y)) + pos +
-											 float2(half_w + s_row_gap, 0.0f));
+	m_kb_reset = make_shared<HudClickButton>(FRect(sx0 + half_w + 6.0f, 140.0f, sx1, 168.0f));
 	m_kb_reset->setLabel("Reset Keybinds");
 	attach(m_kb_rebind);
 	attach(m_kb_reset);
@@ -170,41 +208,84 @@ void HudOptions::setPage(Page page) {
 	m_page = page;
 	m_awaiting_keybind = false;
 	setTitle("");
+	setRect(page == Page::options ? m_options_rect : m_menu_rect);
+	if(page == Page::options) {
+		const char *tex = m_opt_tab == 1 ? "back/options_display" :
+						  m_opt_tab == 2 ? "back/options_sound" :
+										   "back/options_game";
+		setBackTexture(tex);
+	} else {
+		setBackTexture("back/Menu");
+	}
 	updatePageVisibility();
 }
 
 void HudOptions::updatePageVisibility() {
 	bool is_menu = (m_page == Page::menu);
 	bool is_opts = (m_page == Page::options);
+	bool is_game_tab = is_opts && (m_opt_tab == 0);
+	bool is_sound_tab = is_opts && (m_opt_tab == 2);
+	bool is_disp_tab = is_opts && (m_opt_tab == 1);
 
 	for(auto &b : {m_btn_quick_keys, m_btn_save_game, m_btn_load_game, m_btn_options,
 				   m_btn_exit_main, m_btn_done}) {
 		if(b)
 			b->setVisible(is_menu, false);
 	}
-	for(auto &b : {m_sfx_dec, m_sfx_label, m_sfx_inc, m_music_dec, m_music_label, m_music_inc,
-				   m_voice_dec, m_voice_label, m_voice_inc, m_ambient_dec, m_ambient_label,
-				   m_ambient_inc, m_kb_prev, m_kb_label, m_kb_next, m_kb_rebind, m_kb_reset}) {
+	for(auto &b : {m_tab_game, m_tab_display, m_tab_sound, m_btn_opt_default, m_btn_opt_done,
+				   m_btn_opt_cancel}) {
 		if(b)
 			b->setVisible(is_opts, false);
 	}
+	if(m_tab_game)
+		m_tab_game->setEnabled(is_game_tab);
+	if(m_tab_display)
+		m_tab_display->setEnabled(is_disp_tab);
+	if(m_tab_sound)
+		m_tab_sound->setEnabled(is_sound_tab);
+
+	if(m_btn_difficulty)
+		m_btn_difficulty->setVisible(is_game_tab, false);
+	if(m_btn_tough_guy)
+		m_btn_tough_guy->setVisible(is_game_tab, false);
+
+	for(auto &b : {m_sfx_dec, m_sfx_label, m_sfx_inc, m_music_dec, m_music_label, m_music_inc,
+				   m_voice_dec, m_voice_label, m_voice_inc, m_ambient_dec, m_ambient_label,
+				   m_ambient_inc}) {
+		if(b)
+			b->setVisible(is_sound_tab, false);
+	}
+	for(auto &b : {m_kb_prev, m_kb_label, m_kb_next, m_kb_rebind, m_kb_reset}) {
+		if(b)
+			b->setVisible(is_disp_tab, false);
+	}
 	if(m_btn_back)
-		m_btn_back->setVisible(!is_menu, false);
+		m_btn_back->setVisible(m_page == Page::quick_keys, false);
 }
 
 void HudOptions::onDraw(Canvas2D &out) const {
 	HudLayer::onDraw(out);
 	FRect r = rect();
-	// Draw title centered inside the top riveted nameplate of back/Menu.zar (316x416)
-	const auto &tfont = res::getFont("transformers_20");
-	const char *plate_title = m_page == Page::menu		 ? "MENU" :
-							  m_page == Page::quick_keys ? "QUICK KEYS" :
-														   locale::get("genericGui_options", "OPTIONS");
-	FRect plate_rect(r.x() + 72.0f, r.y() + 12.0f, r.ex() - 72.0f, r.y() + 44.0f);
-	tfont.draw(out, plate_rect,
-			   {Color(255, 200, 0, (int)(255 * alpha())), Color(0, 0, 0, (int)(255 * alpha())),
-				HAlign::center, VAlign::center},
-			   plate_title);
+	if(m_page != Page::options) {
+		// Draw title centered inside the top riveted nameplate of back/Menu.zar (316x416)
+		const auto &tfont = res::getFont("transformers_20");
+		const char *plate_title = m_page == Page::menu ? "MENU" : "QUICK KEYS";
+		FRect plate_rect(r.x() + 72.0f, r.y() + 12.0f, r.ex() - 72.0f, r.y() + 44.0f);
+		tfont.draw(out, plate_rect,
+				   {Color(255, 200, 0, (int)(255 * alpha())), Color(0, 0, 0, (int)(255 * alpha())),
+					HAlign::center, VAlign::center},
+				   plate_title);
+	} else {
+		const auto &tfont = res::getFont("transformers_20");
+		const char *opt_title = m_opt_tab == 1 ? "DISPLAY OPTIONS" :
+								m_opt_tab == 2 ? "SOUND OPTIONS" :
+												 "GAME OPTIONS";
+		FRect title_rect(r.ex() - 250.0f, r.y() + 8.0f, r.ex() - 16.0f, r.y() + 36.0f);
+		tfont.draw(out, title_rect,
+				   {Color(255, 200, 0, (int)(255 * alpha())), Color(0, 0, 0, (int)(255 * alpha())),
+					HAlign::right, VAlign::center},
+				   opt_title);
+	}
 
 	if(m_page == Page::quick_keys) {
 		const auto &font = res::getFont("liberation_16");
@@ -253,6 +334,13 @@ void HudOptions::refreshVolumeLabels() {
 		m_voice_label->setLabel(format("Voice: %%", voice_pct, "%"));
 	if(m_ambient_label)
 		m_ambient_label->setLabel(format("Ambient: %%", ambient_pct, "%"));
+	Config cfg("game");
+	const char *dname = cfg.difficulty == 0 ? "Easy" : cfg.difficulty == 2 ? "Hard" : "Normal";
+	if(m_btn_difficulty)
+		m_btn_difficulty->setLabel(stdFormat("DIFFICULTY: %s", dname));
+	if(m_btn_tough_guy)
+		m_btn_tough_guy->setLabel(
+			stdFormat("TOUGH GUY: %s", cfg.tough_guy ? "On" : "Off"));
 }
 
 void HudOptions::refreshKeybindLabel() {
@@ -334,8 +422,50 @@ bool HudOptions::onEvent(const HudEvent &event) {
 		} else if(event.source == m_btn_done) {
 			handleEvent(HudEvent::layer_changed, layer_none);
 			return true;
-		} else if(event.source == m_btn_back) {
+		} else if(event.source == m_btn_back || event.source == m_btn_opt_done ||
+				  event.source == m_btn_opt_cancel) {
 			setPage(Page::menu);
+			return true;
+		} else if(event.source == m_tab_game) {
+			m_opt_tab = 0;
+			setPage(Page::options);
+			return true;
+		} else if(event.source == m_tab_display) {
+			m_opt_tab = 1;
+			setPage(Page::options);
+			return true;
+		} else if(event.source == m_tab_sound) {
+			m_opt_tab = 2;
+			setPage(Page::options);
+			return true;
+		} else if(event.source == m_btn_difficulty) {
+			Config cfg("game");
+			cfg.difficulty = (cfg.difficulty + 1) % 3;
+			cfg.save();
+			refreshVolumeLabels();
+			return true;
+		} else if(event.source == m_btn_tough_guy) {
+			Config cfg("game");
+			cfg.tough_guy = !cfg.tough_guy;
+			cfg.save();
+			refreshVolumeLabels();
+			return true;
+		} else if(event.source == m_btn_opt_default) {
+			Config cfg("game");
+			cfg.difficulty = 1;
+			cfg.tough_guy = false;
+			cfg.sfx_volume = 0.8f;
+			cfg.music_volume = 0.55f;
+			cfg.voice_volume = 1.0f;
+			cfg.ambient_volume = 0.8f;
+			cfg.keybinds.clear();
+			cfg.save();
+			audio::setSfxVolume(cfg.sfx_volume);
+			audio::setMusicVolume(cfg.music_volume);
+			audio::setVoiceVolume(cfg.voice_volume);
+			audio::setAmbientVolume(cfg.ambient_volume);
+			refreshVolumeLabels();
+			refreshKeybindLabel();
 			return true;
 		}
 

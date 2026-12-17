@@ -19,15 +19,15 @@
 namespace hud {
 
 namespace {
-	const float2 s_item_size(70, 58);
+	const float2 s_item_size(74, 58);
 	const float2 s_item_desc_size(280, 300);
 	const float2 s_button_size(15, 15);
-	const float2 s_swap_button_size(64, 22);
+	const float2 s_swap_button_size(74, 22);
 	const float s_paperdoll_height = 78.0f;
 	const float s_bottom_size = 30.0f;
 	const float s_desc_visible_time = 1.0f;
 
-	const int2 s_grid_size(4, 4);
+	const int2 s_grid_size(2, 6);
 
 	string truncateSlotName(const string &name, size_t max_len = 12) {
 		if(name.size() <= max_len)
@@ -252,8 +252,12 @@ void HudItemButton::onDraw(Canvas2D &out) const {
 }
 
 Color HudItemButton::backgroundColor() const {
-	return (Color)lerp((FColor)HudButton::backgroundColor(), FColor(ColorId::white),
-					   m_enabled_time * 0.5f);
+	FColor base(0.05f, 0.08f, 0.05f, 0.28f * alpha());
+	if(m_enabled_time > 0.01f)
+		base = lerp(base, FColor(0.18f, 0.42f, 0.18f, 0.55f * alpha()), m_enabled_time);
+	if(m_highlighted_time > 0.01f)
+		base = lerp(base, FColor(0.32f, 0.48f, 0.22f, 0.48f * alpha()), m_highlighted_time * 0.6f);
+	return (Color)base;
 }
 
 bool HudItemButton::onInput(const InputEvent &event) {
@@ -297,31 +301,31 @@ void HudItemButton::onUpdate(double time_diff) {
 
 HudInventory::HudInventory(const FRect &target_rect)
 	: HudLayer(target_rect), m_out_of_item_time(s_desc_visible_time), m_row_offset(0) {
-	setTitle(locale::get("equipMenu_inventory", "INVENTORY"));
+	setTitle("");
 	setBackTexture("back/lequip");
 
+	// Dock 2x6 item grid cleanly inside the left recessed bay of back/lequip.zar (401x472)
 	for(int y = 0; y < s_grid_size.y; y++)
 		for(int x = 0; x < s_grid_size.x; x++) {
-			float2 pos(s_item_size.x * x + item_spacing * (x + 1),
-					   s_item_size.y * y + item_spacing * (y + 1) + topOffset() +
-						   s_paperdoll_height);
+			float2 pos(20.0f + x * (s_item_size.x + 6.0f), 44.0f + y * (s_item_size.y + 4.0f));
 			PHudItemButton item(new HudItemButton(FRect(pos, pos + s_item_size)));
 
 			attach(item);
 			m_buttons.emplace_back(std::move(item));
 		}
 
-	m_button_swap = make_shared<HudClickButton>(FRect(s_swap_button_size));
-	m_button_swap->setLabel("Swap");
-	m_button_swap->setButtonStyle(HudButtonStyle::small);
+	m_button_swap = make_shared<HudClickButton>(
+		FRect(float2(214.0f, 162.0f), float2(214.0f, 162.0f) + s_swap_button_size));
+	m_button_swap->setLabel("SWAP");
+	m_button_swap->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	attach(m_button_swap);
 
-	m_button_up = make_shared<HudClickButton>(FRect(s_button_size), -1);
+	m_button_up = make_shared<HudClickButton>(FRect(float2(142.0f, 434.0f), float2(157.0f, 449.0f)), -1);
 	m_button_up->setIcon(HudIcon::up_arrow);
 	m_button_up->setAccelerator(InputKey::pageup);
 	m_button_up->setButtonStyle(HudButtonStyle::small);
 
-	m_button_down = make_shared<HudClickButton>(FRect(s_button_size), 1);
+	m_button_down = make_shared<HudClickButton>(FRect(float2(160.0f, 434.0f), float2(175.0f, 449.0f)), 1);
 	m_button_down->setIcon(HudIcon::down_arrow);
 	m_button_down->setAccelerator(InputKey::pagedown);
 	m_button_down->setButtonStyle(HudButtonStyle::small);
@@ -340,20 +344,17 @@ bool HudInventory::canShow() const { return m_pc_controller && m_pc_controller->
 
 FRect HudInventory::primarySlotRect() const {
 	FRect r = rect();
-	float x0 = r.x() + float(spacing);
-	float y0 = r.y() + topOffset() + 4.0f;
-	float w = (r.width() - float(spacing) * 2.0f - 12.0f) / 3.0f;
-	return FRect(float2(x0, y0), float2(x0 + w, y0 + 44.0f));
+	return FRect(r.x() + 214.0f, r.y() + 42.0f, r.x() + 368.0f, r.y() + 92.0f);
 }
 
 FRect HudInventory::secondarySlotRect() const {
-	FRect p = primarySlotRect();
-	return p + float2(p.width() + 6.0f, 0.0f);
+	FRect r = rect();
+	return FRect(r.x() + 214.0f, r.y() + 102.0f, r.x() + 368.0f, r.y() + 152.0f);
 }
 
 FRect HudInventory::armourSlotRect() const {
-	FRect s = secondarySlotRect();
-	return s + float2(s.width() + 6.0f, 0.0f);
+	FRect r = rect();
+	return FRect(r.x() + 222.0f, r.y() + 336.0f, r.x() + 356.0f, r.y() + 394.0f);
 }
 
 bool HudInventory::performWeaponSwap() {
@@ -544,14 +545,12 @@ void HudInventory::onLayout() {
 	}
 
 	if(m_button_swap) {
-		m_button_swap->setPos(float2(rect().width() - float(spacing) - s_swap_button_size.x,
-									 topOffset() + 52.0f));
+		m_button_swap->setPos(float2(214.0f, 162.0f));
 		m_button_swap->setVisible(canShow(), false);
 	}
 
-	m_button_up->setPos(float2(rect().width() - spacing * 2 - s_button_size.x * 2, bottom + 5.0f));
-	m_button_down->setPos(
-		float2(rect().width() - spacing * 1 - s_button_size.x * 1, bottom + 5.0f));
+	m_button_up->setPos(float2(142.0f, 434.0f));
+	m_button_down->setPos(float2(160.0f, 434.0f));
 
 	m_button_up->setGreyed(m_row_offset == 0);
 	m_button_down->setGreyed(m_row_offset >= m_max_row_offset);
@@ -625,12 +624,14 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			FColor w_col = cur_w > max_w		   ? FColor(1.0f, 0.32f, 0.28f, 1.0f) :
 						   cur_w > max_w * 0.80f ? FColor(1.0f, 0.80f, 0.25f, 1.0f) :
 												   FColor(0.65f, 0.96f, 0.68f, 1.0f);
-			string w_str = stdFormat("Weight: %.1f / %.0f lbs", cur_w, max_w);
 			FRect r = rect();
-			float max_w_text = r.width() - float(spacing) * 2.0f - s_swap_button_size.x - 10.0f;
-			if(float(small_font.evalExtents(w_str).width()) > max_w_text)
-				w_str = stdFormat("Wt: %.1f/%.0f lbs", cur_w, max_w);
-			small_font.draw(out, float2(r.x() + float(spacing), r.y() + topOffset() + 55.0f),
+			// Retail "All" filter label inside top-left bar of back/lequip.zar
+			small_font.draw(out, float2(r.x() + 26.0f, r.y() + 14.0f),
+							{Color(65, 235, 75, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
+							"All");
+
+			string w_str = stdFormat("Total Wt: %.0f/%.0f", cur_w, max_w);
+			small_font.draw(out, float2(r.x() + 20.0f, r.y() + 432.0f),
 							{(IColor)mulAlpha(w_col, a), (IColor)mulAlpha(ColorId::black, a)},
 							w_str);
 		}
