@@ -57,11 +57,23 @@ void HudButton::drawTooltipBox(Canvas2D &out, const FRect &anchor_rect, const st
 	if(text.empty() || alpha <= 0.01f)
 		return;
 	const Font &font = res::getFont("liberation_16");
-	IRect ext = font.evalExtents(text);
+	// Multi-line tooltips (retail help_text entries such as squadmember use '\n')
+	vector<string> lines;
+	for(size_t start = 0;;) {
+		size_t end = text.find('\n', start);
+		lines.emplace_back(text.substr(start, end == string::npos ? string::npos : end - start));
+		if(end == string::npos)
+			break;
+		start = end + 1;
+	}
+	float text_w = 0.0f;
+	for(auto &line : lines)
+		text_w = max(text_w, float(font.evalExtents(line).width()));
+	float line_h = float(font.lineHeight());
 	float pad_x = 7.0f;
 	float pad_y = 4.0f;
-	float box_w = float(ext.width()) + pad_x * 2.0f;
-	float box_h = max(20.0f, float(font.lineHeight()) + pad_y * 2.0f);
+	float box_w = text_w + pad_x * 2.0f;
+	float box_h = max(20.0f, line_h * lines.size() + pad_y * 2.0f);
 
 	float x = floor(anchor_rect.center().x - box_w * 0.5f);
 	if(clamp_max_x > clamp_min_x + box_w)
@@ -72,10 +84,15 @@ void HudButton::drawTooltipBox(Canvas2D &out, const FRect &anchor_rect, const st
 	out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	out.addFilledRect(box, FColor(0.02f, 0.07f, 0.02f, 0.94f * alpha));
 	out.addRect(box, FColor(0.24f, 0.78f, 0.28f, 0.96f * alpha));
-	font.draw(out, box,
-			  {Color(145, 245, 145, (u8)(255 * alpha)), Color(0, 0, 0, (u8)(255 * alpha)),
-			   HAlign::center, VAlign::center},
-			  text);
+	float ty = box.y() + (box_h - line_h * lines.size()) * 0.5f;
+	for(auto &line : lines) {
+		FRect line_rect(box.x(), ty, box.ex(), ty + line_h);
+		font.draw(out, line_rect,
+				  {Color(145, 245, 145, (u8)(255 * alpha)), Color(0, 0, 0, (u8)(255 * alpha)),
+				   HAlign::center, VAlign::center},
+				  line);
+		ty += line_h;
+	}
 	out.setMaterial({});
 }
 

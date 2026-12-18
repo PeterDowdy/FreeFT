@@ -1747,6 +1747,8 @@ void SinglePlayerMode::applyRetailRecruitStats(SoldierRPG &rpg, const RetailRecr
 		rpg.race = rr.race;
 	if(!rr.actor_proto.empty())
 		rpg.actor_proto = rr.actor_proto;
+	if(rpg.portrait_icon.empty() && !rr.portrait.empty())
+		rpg.portrait_icon = rr.portrait; // retail recruit portrait (gui/char/CORE_rec_*)
 	rpg.tag_skills.clear();
 	for(int t = 0; t < 3; t++) {
 		int sk_idx = rr.tag_skills[t];

@@ -182,12 +182,53 @@ bool passesMessageFlow(MsgClass cls, int flow) {
 	switch(cls) {
 	case MsgClass::system:
 		return true;
+	case MsgClass::status:
+		return flow >= 1;
 	case MsgClass::combat:
 		return flow >= 2;
 	case MsgClass::info:
 		return flow >= 3;
 	}
 	return true;
+}
+
+MsgClass classifyStatusMessage(Str text) {
+	string low(text);
+	for(auto &c : low)
+		c = (char)tolower((unsigned char)c);
+	auto has = [&](const char *key) { return low.find(key) != string::npos; };
+	auto starts = [&](const char *key) { return low.rfind(key, 0) == 0; };
+
+	static const char *s_system[] = {
+		"mission",	  "objective",	   "promoted",		"advanced to level", "level up",
+		"saved",	  "save campaign", "saving only",	"warning:",			 "[radio]",
+		"special encounter", "gather your squad", "reinforcements", "reputation",
+		"received item", "selected perk", "trait", "quartermaster", "joined the squad"};
+	for(auto *key : s_system)
+		if(has(key))
+			return MsgClass::system;
+
+	static const char *s_combat[] = {"enemy",		  "enemies",	"turn",			 " ap",
+									 "out of ammo",	  "overwatch",	"sentry",		 "cannon",
+									 "mine",		  "unconscious", "revived",		 "weapon",
+									 "attack mode",	  "took ",		"critical",		 "radiation zone",
+									 "reload"};
+	for(auto *key : s_combat)
+		if(has(key))
+			return MsgClass::combat;
+
+	static const char *s_info_prefix[] = {"selected ", "fire mode", "aim zone", "camera zoom",
+										  "no ",	   "nothing",	"need ",	"requires",
+										  "moving into", "select target", "inventory full",
+										  "cannot",	   "fog of war", "hud ",	"interface"};
+	for(auto *key : s_info_prefix)
+		if(starts(key))
+			return MsgClass::info;
+	if(has("is not locked") || has("already") || has("does not require") || has("only works") ||
+	   has("immune") || has("must be used") || has("not currently"))
+		return MsgClass::info;
+
+	return MsgClass::status;
 }
 
 string amountString(int damage) {

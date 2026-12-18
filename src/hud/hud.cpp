@@ -114,6 +114,9 @@ bool Hud::onEvent(const HudEvent &event) {
 	} else if(event.type == HudEvent::ai_stance_changed) {
 		m_ai_stance_request = event.value;
 		return true;
+	} else if(event.type == HudEvent::sentry_threshold) {
+		m_sentry_threshold_request = true;
+		return true;
 	} else if(event.type == HudEvent::toggle_radar) {
 		m_toggle_radar_requested = true;
 		return true;
@@ -180,6 +183,12 @@ bool Hud::consumeAiStanceRequest(int &out_stance) {
 	return true;
 }
 
+bool Hud::consumeSentryThresholdRequest() {
+	bool requested = m_sentry_threshold_request;
+	m_sentry_threshold_request = false;
+	return requested;
+}
+
 bool Hud::consumeToggleRadarRequest() {
 	bool requested = m_toggle_radar_requested;
 	m_toggle_radar_requested = false;
@@ -192,6 +201,11 @@ bool Hud::consumeUseItemRequest(game::Item &out_item) {
 	out_item = m_requested_use_item;
 	m_requested_use_item = game::Item();
 	return true;
+}
+
+bool Hud::isDraggingItem() const {
+	auto *inv = dynamic_cast<const HudInventory *>(m_layers[layer_inventory].get());
+	return inv && inv->isVisible() && inv->isDraggingItem();
 }
 
 void Hud::showLayer(int layer_id) { handleEvent(HudEvent::layer_changed, layer_id); }

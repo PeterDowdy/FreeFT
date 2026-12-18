@@ -24,6 +24,7 @@ struct RetailRecruit {
 	int hit_points = 0;
 	int xp = 0;
 	string armour;							// retail armour stem worn by the recruit
+	string portrait; // gui/char portrait (CORE_rec_<ent stem>, e.g. CORE_rec_hm01)
 };
 
 struct DynamicStockItem {

@@ -172,6 +172,7 @@ set(SOURCES_freeft_game
     game/retail_campaign_data.cpp
     game/retail_campaign_spawn.cpp
     game/retail_media.cpp
+    game/mission_minimap.cpp
     game/mp_options.cpp
     game/single_player_mode.cpp
     game/sprite.cpp
@@ -278,6 +279,7 @@ set(SOURCES_freeft_hud
     hud/mp_lobby.cpp
     hud/multi_player_menu.cpp
     hud/options.cpp
+    hud/retail_dial.cpp
     hud/squad_builder.cpp
     hud/host_setup.cpp
     hud/prompt_dialog.cpp
@@ -298,6 +300,9 @@ set(SOURCES_freeft_io
     io/controller.cpp
     io/controller_media.cpp
     io/controller_retail_ui.cpp
+    io/controller_retail_hud.cpp
+    io/controller_retail_screens.cpp
+    io/retail_dialogs.cpp
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp

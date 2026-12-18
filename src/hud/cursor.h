@@ -30,7 +30,8 @@ enum class TacticalCursor {
 	attack_friendly, // attack cursor over a non-hostile target (Ctrl+RMB force fire)
 	move_formation,	 // move with formation on and several soldiers selected
 	run,			 // move that will be executed running (Run Mode / Shift)
-	use_cancel		 // skill/use cursor over an invalid target
+	use_cancel,		 // skill/use cursor over an invalid target
+	vehicle_out		 // hovering the vehicle the squad is riding in (E disembarks)
 };
 
 // Every cursor defined in retail gui/cursors.cfg + def_style.cfg, with its hotspot

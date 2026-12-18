@@ -235,7 +235,9 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 
 void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
 	drawEndTurnPanel(canvas);
+	drawAccuracyGauge(canvas);
 	drawTargetWindow(canvas);
+	drawPerkWindow(canvas);
 	drawTagPicker(canvas);
 	// Gamma slider (Options > Video): FreeFT has no gamma ramp, approximate with a full-screen
 	// brighten/darken wash so the setting is not inert.
@@ -512,7 +514,7 @@ void Controller::retailEndCharacterTurn() {
 }
 
 bool Controller::handleRetailHotkey(const InputEvent &event) {
-	if(handleEndTurnPanelInput(event))
+	if(handleEndTurnPanelInput(event) || handleAccuracyGaugeInput(event))
 		return true;
 	if(event.type() != InputEventType::key_down)
 		return false;
@@ -806,11 +808,8 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 				sp->toggleOverwatch();
 			return true;
 		}
-		// FreeFT sentry is squad-wide (catalogue 3.14): Off = follow/hold fire
-		SquadStance st = fn == "sentryOff"	 ? SquadStance::follow :
-						 fn == "sentryScout" ? SquadStance::defensive :
-											   SquadStance::aggressive;
-		sp->setSquadStance(st);
+		// Per-character sentry (catalogue §3.14): applies to the selected soldiers
+		retailSetSentry(fn == "sentryOff" ? 0 : fn == "sentryScout" ? 1 : 2);
 		const char *key = fn == "sentryOff" ? "sentry1" : fn == "sentryScout" ? "sentry2" : "sentry3";
 		string label = locale::get(key, "");
 		// strip "(~,)" hotkey suffix
@@ -844,8 +843,15 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 	if(fn == "shout/toggleTurnBased") {
 		if(!sp)
 			return false; // MP: chat (handled by the existing chat code)
-		if(!enemy_turn)
-			retailToggleTurnBased();
+		if(!enemy_turn) {
+			// help_text end_combat "End Combat (Enter)": in turn-based combat Enter is END
+			// CMBT (Manual p.18); otherwise it switches to the Turn Based option's mode.
+			CombatMode cm = sp->combatMode();
+			if(cm == CombatMode::turn_based || cm == CombatMode::itb)
+				retailRequestEndCombat();
+			else
+				retailToggleTurnBased();
+		}
 		return true;
 	}
 	if(fn == "teamChat" || fn == "whisper") {
@@ -917,6 +923,8 @@ void Controller::drawRetailPointer(Canvas2D &canvas) const {
 									  {RC::scroll6, RC::scroll5, RC::scroll4}};
 		cursor = dirs[dy + 1][dx + 1];
 	}
+	if(m_hud && m_hud->isDraggingItem())
+		cursor = RC::drag; // retail cursors.cfg cursor_drag while an item is dragged
 	if(cursor == RC::normal && m_tactical_cursor_drawn && !modal) {
 		window->showCursor(false);
 		return;
@@ -1066,8 +1074,8 @@ bool Controller::handleEndTurnPanelInput(const InputEvent &event) {
 	if(inRect(mp, s_et_buttons[0] + r.min())) { // TURN = keys.cfg squadEndTurn
 		sp->endTurn();
 		m_selected_pcs = {sp->activePCIndex()};
-	} else if(inRect(mp, s_et_buttons[1] + r.min())) { // CMBT = leave turn-based (Enter)
-		retailToggleTurnBased();
+	} else if(inRect(mp, s_et_buttons[1] + r.min())) { // CMBT = END CMBT (Enter)
+		retailRequestEndCombat();
 	}
 	return true;
 }

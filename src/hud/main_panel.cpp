@@ -89,6 +89,37 @@ namespace {
 		"Sentry Mode Aggressive (/)",
 	};
 
+	// Sentry buttons: LMB selects the mode, RMB cycles the accuracy threshold
+	// (help_text right_accuracy "Right Click - Set accuracy threshold").
+	class HudSentryButton : public HudRadioButton {
+	  public:
+		using HudRadioButton::HudRadioButton;
+
+	  protected:
+		bool onInput(const InputEvent &event) override {
+			if(!isGreyed() && event.mouseButtonDown(InputButton::right) && isMouseOver(event)) {
+				playSound(m_click_sound);
+				handleEvent(this, HudEvent::sentry_threshold, m_id);
+				return true;
+			}
+			return HudRadioButton::onInput(event);
+		}
+	};
+
+	// Invisible hover zone that only carries a tooltip (e.g. the AP pip strip).
+	class HudTooltipZone : public HudButton {
+	  public:
+		using HudButton::HudButton;
+
+	  protected:
+		void onDraw(Canvas2D &) const override {}
+		bool onInput(const InputEvent &event) override {
+			if(event.isMouseOverEvent())
+				m_is_highlighted = isMouseOver(event);
+			return false;
+		}
+	};
+
 	static bool s_mp_aimed = false;
 	static int s_mp_ai_stance = 0;
 
@@ -228,7 +259,7 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 		float y = 45.0f;
 		for(int n = 0; n < 3; n++) {
 			FRect sr(float2(767.0f, y), float2(767.0f, y) + s_hud_stance_size);
-			PHudButton btn(new HudRadioButton(sr, n, 2));
+			PHudButton btn(new HudSentryButton(sr, n, 2));
 			btn->setIcon(s_ai_stance_icons[n]);
 			btn->setTooltip(locale::helpText(s_ai_stance_help_keys[n], s_ai_stance_tooltips[n]).c_str());
 			m_hud_ai_stances.push_back(std::move(btn));
@@ -270,6 +301,9 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 
 	attach(m_hud_weapon);
 	attach(m_hud_weapon2);
+	// AP pip strip (drawn in onDraw at x = 468.., y = 36.5) gets an actionPoints tooltip
+	m_ap_zone = make_shared<HudTooltipZone>(FRect(464.0f, 30.0f, 610.0f, 43.0f));
+	attach(m_ap_zone);
 	attach(m_hud_char_icon);
 	attach(m_btn_radar);
 	attach(m_btn_log);
@@ -636,15 +670,8 @@ void HudMainPanel::onUpdate(double time_diff) {
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
 	m_is_tb_mode = sp && sp->combatMode() != CombatMode::real_time;
 	int ai_idx = s_mp_ai_stance;
-	if(sp) {
-		if(sp->squadStance() == SquadStance::aggressive)
-			ai_idx = 2;
-		else if(sp->squadStance() == SquadStance::defensive ||
-				sp->squadStance() == SquadStance::guard)
-			ai_idx = 1;
-		else
-			ai_idx = 0;
-	}
+	if(sp) // per-character sentry of the selected (active) soldier (catalogue §3.14)
+		ai_idx = clamp((int)sp->sentryMode(sp->activePCIndex()), 0, 2);
 	for(int n = 0; n < (int)m_hud_ai_stances.size(); n++) {
 		m_hud_ai_stances[n]->setVisible(true, false);
 		m_hud_ai_stances[n]->setEnabled(n == ai_idx);
@@ -741,6 +768,42 @@ void HudMainPanel::onUpdate(double time_diff) {
 			else
 				m_hud_weapon2->setAttackMode(AttackMode::punch);
 		}
+
+		// Retail help_text tooltips: weapon bay (status + hand_* actions), swap bay,
+		// portrait (HP / AC) and AP pips.
+		{
+			string tip;
+			auto addLine = [&](const string &line) {
+				if(line.empty())
+					return;
+				if(!tip.empty())
+					tip += "\n";
+				tip += line;
+			};
+			string wname = weapon.isDummy() ? string() : weapon.name();
+			addLine(wname);
+			bool uses_ammo = weapon.proto().max_ammo > 0;
+			if(uses_ammo && actor->inventory().ammo().count <= 0)
+				addLine(locale::helpText("hand_outammo", "Out of Ammo"));
+			if(!weapon.isDummy() && (weapon.attackModes() & AttackMode::single))
+				addLine(locale::helpText("hand_target", "Toggle Targetted Shot (T)"));
+			if(uses_ammo)
+				addLine(locale::helpText("hand_reload", "Left Click - Reload (R)"));
+			if(countBits(weapon.attackModes()) > 1 || weapon.proto().alternateMeleeMode())
+				addLine(locale::helpText("hand_cyclem", "Right Click - Cycle Mode (Y)"));
+			m_hud_weapon->setTooltip(tip.c_str());
+			m_hud_weapon2->setTooltip(locale::helpText("hand_swap", "Swap Weapons (U)").c_str());
+			m_hud_char_icon->setTooltip(
+				stdFormat("%s: %d/%d\n%s: %d",
+						  locale::helpText("hitPoints", "Hit Points").c_str(), actor->hitPoints(),
+						  max_hp, locale::helpText("armorClass", "Armor Class").c_str(), ac)
+					.c_str());
+			if(m_ap_zone)
+				m_ap_zone->setTooltip(
+					stdFormat("%s: %d/%d", locale::helpText("actionPoints", "Action Points").c_str(),
+							  m_cur_ap, m_max_ap)
+						.c_str());
+		}
 	} else {
 		m_last_actor_ref = EntityRef();
 		m_last_weapon_id.clear();
@@ -755,6 +818,11 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_hud_weapon->setAttackMode(AttackMode::single);
 		m_hud_weapon2->setWeapon(Item::dummyWeapon());
 		m_hud_weapon2->setAmmoCount(0);
+		m_hud_weapon->setTooltip("");
+		m_hud_weapon2->setTooltip("");
+		m_hud_char_icon->setTooltip("");
+		if(m_ap_zone)
+			m_ap_zone->setTooltip("");
 	}
 }
 

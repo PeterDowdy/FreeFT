@@ -376,6 +376,19 @@ class Controller {
 	void beginSkilldexSkill(int row);
 	void retailEndCharacterTurn();
 	void retailToggleTurnBased();
+	// Per-character sentry (catalogue §3.14 / §4e): applies to the selected soldiers.
+	vector<int> retailSentryTargets() const;
+	void retailSetSentry(int mode); // 0 Off, 1 Defensive, 2 Aggressive
+	void retailCycleSentryThreshold();
+	// END CMBT (Manual p.18) via SinglePlayerMode::requestEndCombat()
+	void retailRequestEndCombat();
+	// accuracy.zar gauge: the active soldier's sentry accuracy threshold (95/66/33/1 %)
+	bool accuracyGaugeVisible() const;
+	FRect accuracyGaugeRect() const;
+	void drawAccuracyGauge(Canvas2D &) const;
+	bool handleAccuracyGaugeInput(const InputEvent &);
+	bool squadTabAlertFlash(int pc_index) const;
+	string squadTabTooltip(int pc_index) const;
 	void openWarningBox(string text, std::function<void()> on_yes, bool ok_only = false);
 	bool handleWarningBoxInput(const InputEvent &);
 	void drawWarningBox(Canvas2D &) const;
@@ -408,6 +421,20 @@ class Controller {
 	bool handleTagPickerInput(const InputEvent &);
 	void drawTagPicker(Canvas2D &) const;
 	bool confirmSaveSlotAction(char action, int slot);
+	// Perk selection screen (gui/back/Perks.zar, gui_text char_pickPerk), controller_retail_screens.cpp
+	struct PerkWindowState {
+		bool open = false;
+		string selected; // perk name
+		int scroll = 0;
+		double last_click = -1.0;
+	} m_perk_window;
+	void openPerkWindow(const string &preselect = "");
+	bool handlePerkWindowInput(const InputEvent &);
+	void drawPerkWindow(Canvas2D &) const;
+	vector<string> perkWindowEntries() const;
+	// Pip-Boy MAP tab: retail pre-rendered briefing map with numbered intel markers.
+	// False when the mission has no retail briefing map (or its image was not converted).
+	bool drawPipboyBriefingMap(Canvas2D &, const FRect &crt, const string &title) const;
 
 	struct WarningBoxState {
 		bool open = false;

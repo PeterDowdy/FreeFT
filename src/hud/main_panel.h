@@ -32,6 +32,7 @@ class HudMainPanel : public HudLayer {
 	PHudCharIcon m_hud_char_icon;
 	PHudButton m_btn_radar;
 	PHudButton m_btn_log;
+	PHudButton m_ap_zone;
 	vector<PHudButton> m_hud_stances;
 	vector<PHudButton> m_hud_ai_stances;
 	vector<PHudButton> m_hud_buttons;
