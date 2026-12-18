@@ -1385,6 +1385,17 @@ static void testRetailTeamActions() {
 	printf("  PASS\n");
 }
 
+static void testStandaloneTutorials() {
+	printf("[TEST] Retail tutorials are standalone (no campaign chain)...\n");
+	for(const char *map : {"tut1.xml", "tut2a.xml", "tut2b.xml", "tut2c.xml"}) {
+		CHECK(SinglePlayerMode::isTutorialMap(map));
+		CHECK(SinglePlayerMode::nextCampaignMap(map).empty());
+	}
+	CHECK(!SinglePlayerMode::isTutorialMap("mission01.xml"));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1404,6 +1415,7 @@ int main() {
 	testMpServerOptions();
 	testRetailTimedEffects();
 	testRetailTeamActions();
+	testStandaloneTutorials();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

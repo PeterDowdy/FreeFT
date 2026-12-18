@@ -426,15 +426,15 @@ static bool isRandomEncounterMap(const string &map_str) {
 	return lo.starts_with("missiony") || lo.starts_with("missionz");
 }
 
+bool SinglePlayerMode::isTutorialMap(Str map_name) {
+	return isOneOf(map_name, "tut1.xml", "tut2a.xml", "tut2b.xml", "tut2c.xml");
+}
+
 string SinglePlayerMode::nextCampaignMap(Str current_map) {
-	if(current_map == "tut1.xml")
-		return "tut2a.xml";
-	if(current_map == "tut2a.xml")
-		return "tut2b.xml";
-	if(current_map == "tut2b.xml")
-		return "tut2c.xml";
-	if(current_map == "tut2c.xml")
-		return "bunker01.xml";
+	// Retail tutorials end with "End Mission" and no destination: back to the main menu
+	// (catalogue 5b.16), they are not chained into the campaign.
+	if(isTutorialMap(current_map))
+		return "";
 
 	// Random (Y) and special (Z) encounters return to the world map (no destination map).
 	if(isRandomEncounterMap(string(current_map)))
@@ -3505,6 +3505,8 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 		campaignState().completed_missions.insert(cur_map);
 	}
 	bool is_victory = (next_map == "VICTORY" || cur_map.starts_with("mission26"));
+	if(isTutorialMap(cur_map))
+		requestReturnToMenu();
 	if(is_victory) {
 		m_victory_triggered = true;
 		m_pending_speech_tag = "CAMPAIGN_VICTORY";
@@ -8203,6 +8205,11 @@ void SinglePlayerMode::tick(double time_diff) {
 								}
 								continue;
 							}
+							if(isTutorialMap(m_world.mapName())) {
+								// Standalone tutorial: its exit grid leads back to the menu
+								requestReturnToMenu();
+								continue;
+							}
 							string next = nextCampaignMap(m_world.mapName());
 							if(next.empty())
 								next = trigger->targetMap();
@@ -8569,7 +8576,9 @@ void SinglePlayerMode::tick(double time_diff) {
 		m_complete_timer -= time_diff;
 		if(m_complete_timer <= 0.0) {
 			string next = nextCampaignMap(map_name);
-			if(!next.empty()) {
+			if(next.empty())
+				requestReturnToMenu();
+			else {
 				syncSquadToCampaignState();
 				printf("Mission complete! Advancing to %s\n", next.c_str());
 				m_pending_next_map = std::move(next);

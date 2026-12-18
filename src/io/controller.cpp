@@ -4527,6 +4527,10 @@ void Controller::handleSpeechTag(const string &tag) {
 		openHubModal(HubModal::world_map);
 		return;
 	}
+	if(tag == "MISSION_COMPLETE" && SinglePlayerMode::isTutorialMap(m_world->mapName())) {
+		showDialogue(tacticalMapTitle(m_world->mapName()), "Tutorial complete.");
+		return;
+	}
 	if(tag == "MISSION_COMPLETE") {
 		string title = missionDisplayTitle(m_world->mapName()) + " - Mission Complete";
 		string debrief = lookupLocaleContaining(
@@ -4685,6 +4689,10 @@ void Controller::onInput(const InputEvent &event) {
 		};
 		auto returnToBunker = [&]() {
 			sp->dismissMissionFail();
+			if(SinglePlayerMode::isTutorialMap(m_world->mapName())) {
+				m_is_exiting = 1; // standalone tutorial: back to the main menu
+				return;
+			}
 			string bunker = SinglePlayerMode::nextCampaignMap(m_world->mapName());
 			if(!bunker.starts_with("bunker") || !mapFileExists(bunker))
 				bunker = "bunker01.xml";
@@ -5984,6 +5992,12 @@ void Controller::update(double time_diff) {
 	}
 	if(m_hud)
 		m_hud->setPreferBurst(m_prefer_burst);
+
+	// Standalone retail tutorials: once finished (and the dialogues are closed), back to the menu
+	if(auto *sp = singlePlayerMode(); sp && !m_is_exiting && sp->returnToMenuRequested() &&
+	   !m_dialogue_open && !sp->isDebriefPending() && m_hub_modal == HubModal::none &&
+	   !m_video_player.isPlaying())
+		m_is_exiting = 1;
 
 	if(!m_is_exiting) {
 		for(auto event : m_gfx_device.window_ref->inputEvents())

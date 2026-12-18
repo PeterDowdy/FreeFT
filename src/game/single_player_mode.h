@@ -271,6 +271,8 @@ class SinglePlayerMode : public GameMode {
 	void tick(double time_diff) override;
 
 	static string nextCampaignMap(Str current_map);
+	// Retail tutorials (tut1, tut2a-c) are standalone: finishing one returns to the main menu.
+	static bool isTutorialMap(Str map_name);
 	static bool saveCampaign(const string &current_map);
 	static bool loadCampaign(string &out_map);
 	static bool saveCampaignSlot(const string &slot_name, const string &current_map);
@@ -464,6 +466,8 @@ class SinglePlayerMode : public GameMode {
 	void markMissionComplete(const string &mission_key);
 	// Retail "End Mission: World Map" from a bunker.
 	void requestWorldMap();
+	void requestReturnToMenu() { m_return_to_menu = true; }
+	bool returnToMenuRequested() const { return m_return_to_menu; }
 	// Currently open interface ("Loot", "Char", "Inv" or ""), for the "Gui Open" condition.
 	void setOpenGui(string gui, string other_unit) {
 		m_open_gui = std::move(gui);
@@ -542,6 +546,7 @@ class SinglePlayerMode : public GameMode {
 
 	string m_pending_next_map;
 	bool m_mission_complete = false;
+	bool m_return_to_menu = false;
 	bool m_mission_failed = false;
 	string m_mission_fail_reason;
 	bool m_had_living_pc = false;
