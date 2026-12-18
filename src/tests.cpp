@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "base.h"
+#include "game/combat_rules.h"
 #include "game/character_rules.h"
 #include "game/crit_table.h"
 #include "game/entity.h"
@@ -720,6 +721,10 @@ void testRetailWeaponModes() {
 	CHECK(parseWeaponModes("").empty());
 }
 
+	g_passed++;
+	printf("  PASS\n");
+}
+
 void testRetailConversionMapping() {
 	printf("[TEST] Retail map conversion: actor sprites, armour, items & team alignment...\n");
 	using namespace game::retail;
@@ -763,6 +768,128 @@ void testRetailConversionMapping() {
 
 }
 
+void testRetailCombatRules() {
+	printf("[TEST] Retail AP table, hit chance, sentry thresholds, stimpak...\n");
+
+	// BOS.exe ActionTypes table (VA 0x8A8A30): 40 records
+	CHECK(retailActionTypeCount() == 40);
+	CHECK(retailActionCost("Ranged Single", -1) == 4);
+	CHECK(retailActionCost("Ranged Single Cheap", -1) == 3);
+	CHECK(retailActionCost("Ranged Single Expensive", -1) == 6);
+	CHECK(retailActionCost("Ranged Burst", -1) == 5);
+	CHECK(retailActionCost("Ranged Spray", -1) == 6);
+	CHECK(retailActionCost("Throw", -1) == 3);
+	CHECK(retailActionCost("Throw Expensive", -1) == 6);
+	CHECK(retailActionCost("H2H (Punch)", -1) == 3);
+	CHECK(retailActionCost("H2H (Kick)", -1) == 4);
+	CHECK(retailActionCost("H2H Expensive (Jab)", -1) == 8);
+	CHECK(retailActionCost("Melee Cheap", -1) == 3);
+	CHECK(retailActionCost("Melee", -1) == 4);
+	CHECK(retailActionCost("Melee Expensive", -1) == 5);
+	CHECK(retailActionCost("Set Trap", -1) == 4);
+	CHECK(retailActionCost("ranged single cheap", -1) == 3); // case-insensitive
+	CHECK(retailActionCost("no such action", 7) == 7);
+	CHECK(retailActionCost("", 7) == 7);
+	CHECK(ap_cost::reload() == 2 && ap_cost::stance() == 2 && ap_cost::targeted() == 1);
+	CHECK(ap_cost::useItem() == 1 && ap_cost::pickup() == 1 && ap_cost::drop() == 1);
+	CHECK(ap_cost::moveItem() == 1 && ap_cost::activate() == 2 && ap_cost::equip() == 2);
+	CHECK(ap_cost::firstAid() == 10 && ap_cost::doctor() == 15 && ap_cost::repair() == 15);
+	CHECK(ap_cost::traps() == 4 && ap_cost::sneak() == 2 && ap_cost::lockpick() == 2);
+	CHECK(findRetailActionType("firstAid")->flag == 2);
+	CHECK(findRetailActionType("Ranged Burst")->category == 5);
+
+	// Aimed-shot penalties (BOS.exe body table 0x8A8DAC)
+	CHECK(retailAimPenalty(0) == 0);
+	CHECK(retailAimPenalty(1) == 20);
+	CHECK(retailAimPenalty(2) == 30);
+	CHECK(retailAimPenalty(3) == 15);
+	CHECK(retailAimPenalty(4) == 10);
+	CHECK(retailAimPenalty(5) == 15);
+
+	// Hit chance: base = skill, minus AC and aim penalty, capped at 95
+	HitChanceParams p;
+	p.skill = 80;
+	p.perception = 5;
+	p.distance = 10.0f * world_units_per_retail_tile; // exactly 2*PE tiles: no range modifier
+	CHECK(retailRangeModifier(p.distance, 5, RetailRangeClass::short_range) == 0);
+	CHECK(retailHitChance(p) == 80);
+	p.target_ac = 15;
+	CHECK(retailHitChance(p) == 65);
+	p.aim_zone = 2;
+	CHECK(retailHitChance(p) == 35);
+	p.aim_zone = 0;
+	p.target_ac = 0;
+	p.skill = 200;
+	CHECK(retailHitChance(p) == max_hit_chance);
+	p.skill = 5;
+	p.target_ac = 50;
+	CHECK(retailHitChance(p) == 0);
+	// Range: farther is worse, higher PE and long-range weapons offset it
+	p.skill = 60;
+	p.target_ac = 0;
+	p.distance = 20.0f * world_units_per_retail_tile;
+	int far_short = retailHitChance(p);
+	CHECK(far_short == 60 - 4 * (20 - 10));
+	p.range_class = RetailRangeClass::scoped;
+	CHECK(retailHitChance(p) > far_short);
+	p.range_class = RetailRangeClass::short_range;
+	p.perception = 10;
+	CHECK(retailHitChance(p) > far_short);
+	// Melee ignores range
+	p.is_ranged = false;
+	p.perception = 1;
+	CHECK(retailHitChance(p) == 60);
+	// Point-blank bonus is capped at 8*PE
+	p.is_ranged = true;
+	p.perception = 5;
+	p.distance = 0.0f;
+	CHECK(retailRangeModifier(0.0f, 5, RetailRangeClass::scoped) == -40);
+
+	// Sentry thresholds (Manual p.18)
+	CHECK(sentryThresholdPercent(0) == 95);
+	CHECK(sentryThresholdPercent(1) == 66);
+	CHECK(sentryThresholdPercent(2) == 33);
+	CHECK(sentryThresholdPercent(3) == 1);
+
+	// Stimpak 5..20 (stimPack.ent)
+	CHECK(retailStimpakHeal(0.0f) == 5);
+	CHECK(retailStimpakHeal(0.9999f) == 20);
+	for(int i = 0; i < 100; i++) {
+		int v = retailStimpakHeal(float(i) / 100.0f);
+		CHECK(v >= 5 && v <= 20);
+	}
+	CHECK(retail_friendly_fire_scale == 0.25f);
+
+	// aitable.txt natures / demeanour weights
+	CHECK(aiNatureFromName("Coward") == AINature::coward);
+	CHECK(aiNatureFromName("aggressor") == AINature::aggressor);
+	CHECK(aiNatureFromName("nonsense") == AINature::def);
+	// starting 4 + Aggressor 8 + tookDamage 8
+	CHECK(aiDemeanourWeight(AINature::aggressor, AIEvent::took_damage, AIDemeanour::attack) == 20);
+	// starting 2 + Coward 5 + overrideFlee 20
+	CHECK(aiDemeanourWeight(AINature::coward, AIEvent::override_flee, AIDemeanour::move_flee) == 27);
+	CHECK(aiDemeanourWeight(AINature::dummy, AIEvent::see_target, AIDemeanour::attack) == 0);
+	{
+		bool only_attack[ai_demeanour_count] = {};
+		only_attack[(int)AIDemeanour::attack] = true;
+		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.99f, only_attack) ==
+			  AIDemeanour::attack);
+		bool none[ai_demeanour_count] = {};
+		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.5f, none) ==
+			  AIDemeanour::count);
+		bool attack_flee[ai_demeanour_count] = {};
+		attack_flee[0] = attack_flee[1] = true;
+		// Coward/tookDamage: attack 4+2+8=14, flee 2+5+4=11 -> roll 0.0 attack, 0.99 flee
+		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.0f, attack_flee) ==
+			  AIDemeanour::attack);
+		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.99f, attack_flee) ==
+			  AIDemeanour::move_flee);
+	}
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -771,6 +898,7 @@ int main() {
 	testNaviMapPathfinding();
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
+	testRetailCombatRules();
 	testRetailCharacterRules();
 	testRetailWeaponModes();
 	testRetailConversionMapping();

@@ -4,6 +4,7 @@
 #include "game/orders/attack.h"
 #include "game/actor.h"
 #include "game/orders/track.h"
+#include "game/single_player_mode.h"
 #include "game/turret.h"
 
 namespace game {
@@ -109,16 +110,29 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 	if(isRanged(mode)) {
 		float inaccuracy = this->inaccuracy(weapon);
+		// Single player uses retail's percentage roll per projectile (catalogue §3.3 row 67):
+		// the roll decides hit/miss and the projectile is only aimed accordingly.
+		// Shots at a position (no target entity) and multiplayer keep the physical spread.
+		const bool use_roll = SinglePlayerMode::activeInstance() && target != nullptr &&
+							  target->typeId() == EntityId::actor;
+		auto fire_one = [&](float spread, float dmg_mod, bool allow_aimed) {
+			if(use_roll) {
+				float chance = retailHitChance(weapon, target, mode == AttackMode::burst);
+				bool hit = random() < chance;
+				fireProjectile(target_box, weapon, 0.0f, dmg_mod, allow_aimed, !hit);
+			} else {
+				fireProjectile(target_box, weapon, spread, dmg_mod, allow_aimed);
+			}
+		};
 		auto fire_shot = [&](float spread) {
 			bool allow_aimed = (mode != AttackMode::burst);
 			int pellets = max(1, weapon.proto().pellets);
 			if(pellets > 1) {
 				float per_pellet_mod = (pellets == 5) ? 0.35f : (1.75f / float(pellets));
 				for(int pellet = 0; pellet < pellets; pellet++)
-					fireProjectile(target_box, weapon, max(spread * 2.2f, 0.04f), per_pellet_mod,
-								   allow_aimed);
+					fire_one(max(spread * 2.2f, 0.04f), per_pellet_mod, allow_aimed);
 			} else {
-				fireProjectile(target_box, weapon, spread, 1.0f, allow_aimed);
+				fire_one(spread, 1.0f, allow_aimed);
 			}
 		};
 
