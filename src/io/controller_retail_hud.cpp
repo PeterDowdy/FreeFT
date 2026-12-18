@@ -111,7 +111,9 @@ bool Controller::accuracyGaugeVisible() const {
 FRect Controller::accuracyGaugeRect() const {
 	FRect panel = m_hud && m_hud->mainPanel() ? m_hud->mainPanel()->rect() : FRect();
 	float2 vp = float2(m_last_viewport_size);
-	float ex = panel.empty() ? vp.x : panel.ex();
+	// The 1024-wide bar is centred and clipped on narrower screens: stay on screen (at 800x600
+	// retail draws the end_turn panel flush with the right edge, retail_lab/shots/tb1)
+	float ex = panel.empty() ? vp.x : min(panel.ex(), vp.x);
 	float y = panel.empty() ? vp.y - 140.0f : panel.y();
 	// end_turn panel is 52 px tall; leave its slot free whether or not it is shown
 	float2 tl(std::floor(ex - s_acc_size.x), std::floor(y - 52.0f - 2.0f - s_acc_size.y));
@@ -131,7 +133,8 @@ void Controller::drawAccuracyGauge(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 		canvas.addFilledRect(r, FColor(0.2f, 0.15f, 0.1f, 0.95f));
 	}
-	canvas.setMaterial({});
+	// Blended: the default material draws the 0.55 alpha lamp opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	for(int n = 0; n < 4; n++) {
 		FRect lamp(r.x() + s_acc_lamp_x0, r.y() + s_acc_lamp_y[n], r.x() + s_acc_lamp_x1,
 				   r.y() + s_acc_lamp_y[n] + s_acc_lamp_h);

@@ -424,7 +424,7 @@ static WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes
 static FRect s_world_map_views[s_world_map_pages_count];
 
 static const bool s_world_map_retail_positions = [] {
-	constexpr float view_aspect = 740.0f / 386.0f; // map area of the 780 x 540 panel
+	constexpr float view_aspect = 605.0f / 565.0f; // map viewport of back/WorldMap.zar
 	const float map_w = float(game::retail::world_map_width);
 	const float map_h = float(game::retail::world_map_height);
 	for(int p = 0; p < s_world_map_pages_count; p++) {
@@ -498,25 +498,40 @@ static FRect centeredPanelRect(float2 vp_size, float desired_w, float desired_h)
 	return FRect(tl, tl + float2(w, h));
 }
 
+// World map screen = back/WorldMap.zar (800x600) at native size (scaled down only on smaller
+// screens). Frame pixels: map viewport (25,15)-(630,580), counter strip + hour dial top right,
+// black info pane (652,123)-(787,370), plain brass below it for FreeFT's page / mode buttons.
+static FRect worldMapPanelRect(float2 vp_size) {
+	float s = min(1.0f, min(vp_size.x / 800.0f, vp_size.y / 600.0f));
+	float2 size(800.0f * s, 600.0f * s);
+	float2 tl = vfloor((vp_size - size) * 0.5f);
+	return FRect(tl, tl + size);
+}
+
+static FRect worldMapFramePx(const FRect &panel, float x0, float y0, float x1, float y1) {
+	float s = panel.width() / 800.0f;
+	return FRect(panel.x() + x0 * s, panel.y() + y0 * s, panel.x() + x1 * s, panel.y() + y1 * s);
+}
+
 static FRect worldMapAreaRect(const FRect &panel) {
-	return FRect(float2(panel.x() + 20.0f, panel.y() + 94.0f),
-				 float2(panel.ex() - 20.0f, panel.ey() - 60.0f));
+	return worldMapFramePx(panel, 25.0f, 15.0f, 630.0f, 580.0f);
+}
+
+static FRect worldMapSideButtonRect(const FRect &panel, int idx) {
+	float y = 384.0f + float(idx) * 27.0f;
+	return worldMapFramePx(panel, 657.0f, y, 782.0f, y + 24.0f);
 }
 
 static FRect worldMapPageButtonRect(const FRect &panel, int page) {
-	float btn_w = 136.0f;
-	float x = panel.x() + 20.0f + float(page) * (btn_w + 6.0f);
-	return FRect(float2(x, panel.y() + 60.0f), float2(x + btn_w, panel.y() + 86.0f));
+	return worldMapSideButtonRect(panel, page);
 }
 
 static FRect worldMapFreeRoamButtonRect(const FRect &panel) {
-	float x = panel.x() + 20.0f + 3.0f * (136.0f + 6.0f) + 4.0f;
-	return FRect(float2(x, panel.y() + 60.0f), float2(x + 152.0f, panel.y() + 86.0f));
+	return worldMapSideButtonRect(panel, 3);
 }
 
 static FRect worldMapRestButtonRect(const FRect &panel) {
-	float x = panel.x() + 20.0f + 3.0f * (136.0f + 6.0f) + 162.0f;
-	return FRect(float2(x, panel.y() + 60.0f), float2(panel.ex() - 20.0f, panel.y() + 86.0f));
+	return worldMapSideButtonRect(panel, 4);
 }
 
 static FRect charCreateNameBoxRect(const FRect &panel) {
@@ -586,9 +601,10 @@ static FRect charCreateApplyButtonRect(const FRect &panel) {
 }
 
 static FRect charSheetPanelRect(const float2 &vp_size) {
-	float avail_h = max(320.0f, vp_size.y - 136.0f);
-	float w = min(vp_size.x - 24.0f, 800.0f);
-	float h = min(avail_h - 12.0f, w * (472.0f / 800.0f));
+	// Retail (16_mission1_charsheet): CharReview (800x472) unscaled right above the game bar
+	float avail_h = max(320.0f, vp_size.y - 128.0f);
+	float w = min(vp_size.x, 800.0f);
+	float h = min(avail_h, w * (472.0f / 800.0f));
 	w = h * (800.0f / 472.0f);
 	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
 	return FRect(tl, tl + float2(w, h));
@@ -766,32 +782,30 @@ static FRect hudRadarZoomOutRect(const FRect &crt) {
 	return FRect(crt.ex() - 20.0f, crt.y() + 22.0f, crt.ex() - 4.0f, crt.y() + 38.0f);
 }
 
+// Retail squad tabs (btn/squad_Up / squad_Dn, 80x30) sit in the recessed slot along the top of
+// the game bar: six tabs fill bar x 347..839 (retail shot 12_mission1_live at 800x600).
 static FRect squadTabRect(float2 vp_size, int idx) {
 	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
 	float bar_y = vp_size.y - 128.0f;
-	constexpr float tab_w = 74.0f;
-	constexpr float tab_h = 26.0f;
-	constexpr float gap = 3.0f;
-	float x = bar_x + 381.0f + float(idx) * (tab_w + gap);
-	float y = bar_y - tab_h;
+	constexpr float tab_w = 80.0f;
+	constexpr float tab_h = 30.0f;
+	constexpr float step = 82.0f;
+	float x = bar_x + 347.0f + float(idx) * step;
+	float y = bar_y - 2.0f;
 	return FRect(x, y, x + tab_w, y + tab_h);
 }
 
 static FRect squadAllTabRect(float2 vp_size, int pc_count) {
-	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
-	float bar_y = vp_size.y - 128.0f;
-	constexpr float tab_w = 74.0f;
-	constexpr float tab_h = 26.0f;
-	constexpr float gap = 3.0f;
-	float x = bar_x + 381.0f + float(pc_count) * (tab_w + gap);
-	float y = bar_y - tab_h;
-	return FRect(x, y, x + 54.0f, y + tab_h);
+	// FreeFT extra (command the whole squad): next free place in the slot
+	FRect r = squadTabRect(vp_size, pc_count);
+	return FRect(r.x(), r.y(), r.x() + 54.0f, r.ey());
 }
 
 static FRect pipboyPanelRect(float2 vp_size) {
-	float avail_h = max(320.0f, vp_size.y - 132.0f);
-	float w = min(vp_size.x - 24.0f, 800.0f);
-	float h = min(avail_h - 12.0f, w * (472.0f / 800.0f));
+	// Retail: back/Pipboy (800x472) sits right above the 128-px game bar, unscaled at 800x600
+	float avail_h = max(320.0f, vp_size.y - 128.0f);
+	float w = min(vp_size.x, 800.0f);
+	float h = min(avail_h, w * (472.0f / 800.0f));
 	w = h * (800.0f / 472.0f);
 	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
 	return FRect(tl, tl + float2(w, h));
@@ -799,10 +813,11 @@ static FRect pipboyPanelRect(float2 vp_size) {
 
 static FRect pipboyButtonRect(const FRect &panel, int idx) {
 	float w = panel.width(), h = panel.height();
-	float by = panel.y() + h * ((264.0f + idx * 39.0f) / 472.0f);
-	float bx = panel.x() + w * (20.0f / 800.0f);
-	float bw = w * (162.0f / 800.0f);
-	float bh = h * (32.0f / 472.0f);
+	// Retail shot 11_mission1_briefing: btn/small plates (125x24) at x 21, y 322 + 30 * idx
+	float by = panel.y() + h * ((322.0f + idx * 30.0f) / 472.0f);
+	float bx = panel.x() + w * (21.0f / 800.0f);
+	float bw = w * (125.0f / 800.0f);
+	float bh = h * (24.0f / 472.0f);
 	return FRect(bx, by, bx + bw, by + bh);
 }
 
@@ -810,6 +825,13 @@ static FRect pipboyCrtRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
 	return FRect(panel.x() + w * 0.285f, panel.y() + h * 0.075f,
 				 panel.x() + w * 0.955f, panel.y() + h * 0.905f);
+}
+
+// BRIEFINGS text column inside the Pip-Boy CRT (retail: x 280..680, from y 70 at 800x600)
+static FRect pipboyBriefingTextRect(const FRect &crt) {
+	float sx = crt.width() / 536.0f, sy = crt.height() / 392.0f;
+	return FRect(crt.x() + 44.0f * sx, crt.y() + 27.0f * sy, crt.ex() - 64.0f * sx,
+				 crt.ey() - 6.0f * sy);
 }
 
 static FRect pipboyStartMissionRect(const FRect &crt) {
@@ -2823,7 +2845,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
+			FRect panel = worldMapPanelRect(vp_size);
 			for(int p = 0; p < s_world_map_pages_count; p++) {
 				if(pointInRect(mpos, worldMapPageButtonRect(panel, p))) {
 					m_world_map_page = p;
@@ -4838,11 +4860,12 @@ void Controller::onInput(const InputEvent &event) {
 					}
 				}
 				FRect crt = pipboyCrtRect(panel);
-				if(pointInRect(mpos, crtScrollUpBtnRect(crt))) {
+				FRect scroll_crt = m_pipboy_tab == 0 ? pipboyBriefingTextRect(crt) : crt;
+				if(pointInRect(mpos, crtScrollUpBtnRect(scroll_crt))) {
 					m_dialogue_scroll = max(0, m_dialogue_scroll - 3);
 					return;
 				}
-				if(pointInRect(mpos, crtScrollDownBtnRect(crt))) {
+				if(pointInRect(mpos, crtScrollDownBtnRect(scroll_crt))) {
 					m_dialogue_scroll += 3;
 					return;
 				}
@@ -4857,7 +4880,8 @@ void Controller::onInput(const InputEvent &event) {
 						}
 				}
 				if((m_pipboy_is_premission || !m_dialogue_launch_map.empty()) &&
-				   m_pipboy_tab == 0 && pointInRect(mpos, pipboyStartMissionRect(crt))) {
+				   m_pipboy_tab == 0 &&
+				   pointInRect(mpos, pipboyStartMissionRect(pipboyBriefingTextRect(crt)))) {
 					if(!m_dialogue_launch_map.empty()) {
 						m_requested_map = m_dialogue_launch_map;
 						m_dialogue_launch_map.clear();
@@ -7024,9 +7048,9 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawDragSelectionBox(canvas);
 	drawCombatPopups(canvas);
 
-	// Squad tabs sit above the HUD bar; draw them first so HUD tooltips overlap them
-	drawSquadBar(canvas);
+	// Squad tabs sit in the slot at the top of the HUD bar, so they go over it
 	m_hud->draw(canvas);
+	drawSquadBar(canvas);
 	drawTargetTooltip(canvas);
 	drawCombatLog(canvas);
 	drawMpChatBar(canvas);
@@ -7044,8 +7068,10 @@ void Controller::draw(Canvas2D &canvas) const {
 
 	if(m_video_player.isPlaying()) {
 		float2 vp_size = float2(viewport.size());
-		canvas.setMaterial({});
+		// Blended: the default material draws alpha colours opaque
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.94f));
+		canvas.setMaterial({});
 
 		float avail_w = max(160.0f, vp_size.x - 48.0f);
 		float avail_h = max(120.0f, vp_size.y - 72.0f);
@@ -7098,8 +7124,10 @@ void Controller::drawLightingOverlay(Canvas2D &canvas) const {
 		float darkness = clamp((1.0f - luma) * 0.42f, 0.0f, 0.34f);
 		FColor tint(clamp(amb.r * 0.25f, 0.0f, 0.2f), clamp(amb.g * 0.25f, 0.0f, 0.2f),
 					clamp(amb.b * 0.35f, 0.0f, 0.28f), darkness);
-		canvas.setMaterial({});
+		// Blended: the default material draws alpha colours opaque
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), tint);
+		canvas.setMaterial({});
 	}
 }
 
@@ -7834,7 +7862,34 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
 
-	// Multiplayer: render docked squad tab for active MP character above HUD bar
+	// One retail tab: squad_Dn (raised) for the active soldier, squad_Up otherwise; yellow name
+	// above the green HP bar in the tab's groove.
+	auto drawTab = [&](const FRect &card, bool active, Color name_col, const string &name,
+					   bool alive, float hp_frac, FColor tint) {
+		if(auto tex = res::getGuiTexture(active ? "btn/squad_Dn" : "btn/squad_Up")) {
+			canvas.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
+			canvas.addFilledRect(card);
+		} else {
+			canvas.setMaterial({});
+			canvas.addFilledRect(card, FColor(0.25f, 0.24f, 0.20f, 0.95f));
+		}
+		canvas.setMaterial({});
+		float k = card.height() / 30.0f;
+		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f * k, card.ex() - 3.0f, card.y() + 19.0f * k);
+		font.draw(canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
+				  name);
+		if(alive && hp_frac > 0.0f) {
+			FRect hp_bg(card.x() + 8.0f, card.y() + 20.0f * k, card.ex() - 8.0f, card.y() + 24.0f * k);
+			FColor hp_col = hp_frac > 0.5f	? FColor(0.05f, 0.70f, 0.08f, 1.0f) :
+							hp_frac > 0.25f ? FColor(0.90f, 0.75f, 0.15f, 1.0f) :
+											  FColor(0.90f, 0.20f, 0.12f, 1.0f);
+			canvas.addFilledRect(
+				FRect(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey()), hp_col);
+		}
+	};
+	const Color tab_yellow(215, 205, 100), tab_dead(200, 80, 70);
+
+	// Multiplayer: the active MP character's tab
 	if(!sp) {
 		if(!m_actor_ref)
 			return;
@@ -7850,17 +7905,6 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		float hp_frac = alive ? clamp(float(hp) / float(max_hp), 0.0f, 1.0f) : 0.0f;
 
 		FRect card = squadTabRect(vp_size, 0);
-		bool hovered = pointInRect(mpos, card);
-		FColor bg = hovered ? FColor(0.16f, 0.22f, 0.14f, 0.95f) :
-							  FColor(0.14f, 0.19f, 0.12f, 0.94f);
-		FColor border = !alive ? FColor(0.68f, 0.24f, 0.22f, 0.92f) :
-								 FColor(0.38f, 1.0f, 0.45f, 0.98f);
-		FColor text_col = !alive ? FColor(0.85f, 0.38f, 0.35f, 0.95f) :
-								   FColor(1.0f, 0.95f, 0.55f, 1.0f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(card, bg);
-		canvas.addRect(card, border);
 
 		string name;
 		if(m_pc && !m_pc->character().name().empty())
@@ -7872,20 +7916,8 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 			name = formatActorDisplayName(mp_actor);
 		if(name.size() > 8)
 			name = name.substr(0, 8);
-		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f, card.ex() - 3.0f, card.ey() - 7.0f);
-		font.draw(canvas, name_rect,
-				  {(IColor)text_col, ColorId::black, HAlign::center, VAlign::center}, name);
-
-		FRect hp_bg(card.x() + 4.0f, card.ey() - 6.0f, card.ex() - 4.0f, card.ey() - 2.0f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(hp_bg, FColor(0.05f, 0.07f, 0.05f, 0.95f));
-		if(alive && hp_frac > 0.0f) {
-			FColor hp_col = hp_frac > 0.5f	? FColor(0.24f, 0.94f, 0.32f, 0.98f) :
-							hp_frac > 0.25f ? FColor(0.96f, 0.78f, 0.22f, 0.98f) :
-											  FColor(0.96f, 0.26f, 0.20f, 0.98f);
-			FRect hp_fill(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey());
-			canvas.addFilledRect(hp_fill, hp_col);
-		}
+		drawTab(card, true, alive ? tab_yellow : tab_dead, name, alive, hp_frac,
+				FColor(1.0f, 1.0f, 1.0f, 1.0f));
 		return;
 	}
 
@@ -7914,46 +7946,25 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		bool is_active = (i == sp->activePCIndex());
 		bool selected = is_active || (m_command_all_squad && alive) || in_subset;
 
-		FColor bg = is_active  ? FColor(0.14f, 0.19f, 0.12f, 0.94f) :
-					selected   ? FColor(0.10f, 0.15f, 0.10f, 0.90f) :
-					hovered    ? FColor(0.12f, 0.14f, 0.11f, 0.92f) :
-								 FColor(0.08f, 0.09f, 0.07f, 0.88f);
-		FColor border = !alive				? FColor(0.68f, 0.24f, 0.22f, 0.92f) :
-						m_command_all_squad ? FColor(1.0f, 0.85f, 0.25f, 0.96f) :
-						is_active			? FColor(0.38f, 1.0f, 0.45f, 0.98f) :
-						in_subset			? FColor(0.32f, 0.92f, 0.80f, 0.96f) :
-						hovered				? FColor(0.86f, 0.78f, 0.36f, 0.94f) :
-											  FColor(0.42f, 0.38f, 0.28f, 0.88f);
-		FColor text_col = !alive	? FColor(0.85f, 0.38f, 0.35f, 0.95f) :
-						  is_active ? FColor(1.0f, 0.95f, 0.55f, 1.0f) :
-									  FColor(0.86f, 0.92f, 0.84f, 0.96f);
-
-		if(alive && squadTabAlertFlash(i)) { // sentry has spotted a target
-			bg = FColor(0.45f, 0.10f, 0.06f, 0.95f);
-			border = FColor(1.0f, 0.30f, 0.20f, 1.0f);
-		}
-		canvas.setMaterial({});
-		canvas.addFilledRect(card, bg);
-		canvas.addRect(card, border);
-
+		// FreeFT extras on top of the retail tab: outline for squad subsets / ALL / hover,
+		// red tint while a sentry has spotted a target
+		FColor tint(1.0f, 1.0f, 1.0f, 1.0f);
+		if(alive && squadTabAlertFlash(i))
+			tint = FColor(1.0f, 0.45f, 0.40f, 1.0f);
 		string name = member->character().name();
 		if(name.size() > 8)
 			name = name.substr(0, 8);
-		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f, card.ex() - 3.0f, card.ey() - 7.0f);
-		font.draw(canvas, name_rect, {(IColor)text_col, ColorId::black, HAlign::center, VAlign::center},
-				  name);
-
-		// Green HP bar docked along the bottom edge of the tab
-		FRect hp_bg(card.x() + 4.0f, card.ey() - 6.0f, card.ex() - 4.0f, card.ey() - 2.0f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(hp_bg, FColor(0.05f, 0.07f, 0.05f, 0.95f));
-		if(alive && hp_frac > 0.0f) {
-			FColor hp_col = hp_frac > 0.5f	? FColor(0.24f, 0.94f, 0.32f, 0.98f) :
-							hp_frac > 0.25f ? FColor(0.96f, 0.78f, 0.22f, 0.98f) :
-											  FColor(0.96f, 0.26f, 0.20f, 0.98f);
-			FRect hp_fill(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey());
-			canvas.addFilledRect(hp_fill, hp_col);
+		Color name_col = !alive ? tab_dead : is_active ? Color(255, 240, 130) : tab_yellow;
+		drawTab(card, is_active, name_col, name, alive, hp_frac, tint);
+		FColor outline = m_command_all_squad && alive ? FColor(1.0f, 0.85f, 0.25f, 0.9f) :
+						 in_subset && !is_active	   ? FColor(0.32f, 0.92f, 0.80f, 0.9f) :
+						 hovered					   ? FColor(0.86f, 0.78f, 0.36f, 0.7f) :
+														 FColor();
+		if(outline.a > 0.0f) {
+			canvas.setMaterial({});
+			canvas.addRect(card.inset(1.0f), outline);
 		}
+		(void)selected;
 	}
 
 	if(m_config.show_tooltips)
@@ -7972,9 +7983,13 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 												  FColor(0.42f, 0.38f, 0.28f, 0.88f);
 		FColor all_text = m_command_all_squad ? FColor(1.0f, 0.90f, 0.35f, 1.0f) :
 												FColor(0.80f, 0.84f, 0.78f, 0.94f);
+		if(auto tex = res::getGuiTexture(m_command_all_squad ? "btn/squad_Dn" : "btn/squad_Up")) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(all_rect);
+		}
 		canvas.setMaterial({});
-		canvas.addFilledRect(all_rect, FColor(0.08f, 0.09f, 0.07f, 0.90f));
-		canvas.addRect(all_rect, all_border);
+		if(hov || m_command_all_squad)
+			canvas.addRect(all_rect.inset(1.0f), all_border);
 		font.draw(canvas, all_rect,
 				  {(IColor)all_text, ColorId::black, HAlign::center, VAlign::center},
 				  m_command_all_squad ? "ALL*" : "ALL");
@@ -9182,8 +9197,10 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 	FRect panel(top_left, top_left + float2(panel_w, panel_h));
 	FRect inner_panel(panel.min() + float2(4.0f, 4.0f), panel.max() - float2(4.0f, 4.0f));
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.72f, 0.62f, 0.30f, 0.96f), 0.54f);
 	canvas.addRect(inner_panel, FColor(0.38f, 0.55f, 0.36f, 0.50f));
 
@@ -9228,8 +9245,10 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
 	FRect inner_panel(panel.min() + float2(4.0f, 4.0f), panel.max() - float2(4.0f, 4.0f));
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/Error", FColor(0.88f, 0.30f, 0.24f, 0.98f), 0.50f);
 	canvas.addRect(inner_panel, FColor(0.75f, 0.52f, 0.24f, 0.50f));
 
@@ -9408,13 +9427,13 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				FRect br = pipboyButtonRect(panel, i);
 				bool is_active = (i < 4 && i == m_pipboy_tab);
 				bool is_hov = pointInRect(mpos, br);
-				if(auto bar = res::getGuiTexture("btn/big/1")) {
+				if(auto bar = res::getGuiTexture("btn/small/1")) {
 					canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 					canvas.addFilledRect(br);
 				}
-				float led_w = br.width() * (43.0f / 240.0f);
-				if(auto led = res::getGuiTexture(is_active ? "btn/big/Dn" : "btn/big/Up")) {
-					float led_h = br.height() * (float(led->size2D().y) / 40.0f);
+				float led_w = br.width() * (27.0f / 125.0f);
+				if(auto led = res::getGuiTexture(is_active ? "btn/small/dn" : "btn/small/up")) {
+					float led_h = br.height() * (float(led->size2D().y) / 24.0f);
 					canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
 					canvas.addFilledRect(FRect(br.x(), br.y(), br.x() + led_w, br.y() + led_h));
 				}
@@ -9431,9 +9450,17 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			const auto *sp = singlePlayerMode();
 
 			if(m_pipboy_tab == 0) { // BRIEFINGS
-				string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
+				// Retail shot 11_mission1_briefing: no title line, one blank line between
+				// paragraphs, text column x 280..680 / y 70.. with the scroll bar right of it
+				string full_text;
+				for(char c : m_dialogue_text)
+					if(!(c == '\n' && full_text.size() >= 2 && full_text.back() == '\n' &&
+						 full_text[full_text.size() - 2] == '\n'))
+						full_text += c;
+				while(!full_text.empty() && full_text[0] == '\n')
+					full_text.erase(0, 1);
 				bool show_start = m_pipboy_is_premission || !m_dialogue_launch_map.empty();
-				drawScrollableCrtLines(crt, full_text, show_start, false);
+				drawScrollableCrtLines(pipboyBriefingTextRect(crt), full_text, show_start, false);
 			} else if(m_pipboy_tab == 1) { // DIALOGUE
 				string body = "PIP-BOY 2000 B.E. - DIALOGUE & RADIO LOG\n\n";
 				bool any = false;
@@ -9778,8 +9805,10 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/RecruitSingle", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
 
 	constexpr int rows_per_page = 6;
@@ -9958,8 +9987,10 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.56f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/BarterNew", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
 
 	int base_bunker_tier = currentBunkerTier(m_world->mapName());
@@ -10008,10 +10039,9 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	int buy_scroll = clamp(m_merchant_buy_scroll, 0, max(0, (int)stock.size() - rows_per_page));
 	int sell_scroll = clamp(m_merchant_sell_scroll, 0, max(0, inv_size - rows_per_page));
 
-	string left_hdr = stdFormat("QUARTERMASTER STOCK (%d)%s", (int)stock.size(),
-								!m_merchant_sell_mode ? " [1-5 BUY / R-CLK OFFER]" : "");
-	string right_hdr = stdFormat("SQUAD INVENTORY (%d)%s", inv_size,
-								 m_merchant_sell_mode ? " [1-5 SELL / R-CLK OFFER]" : "");
+	// The key hints are in the footer line; on the 350-px panes they ran into the other pane
+	string left_hdr = stdFormat("QUARTERMASTER STOCK (%d)", (int)stock.size());
+	string right_hdr = stdFormat("SQUAD INVENTORY (%d)", inv_size);
 	font.draw(canvas, float2(left_x + 10.0f, pane_top + 7.0f),
 			  {(IColor)(!m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
 												FColor(0.75f, 0.90f, 0.78f, 0.95f)),
@@ -10226,8 +10256,10 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 	FRect panel = centeredPanelRect(vp_size, 620.0f, 480.0f);
 	int bunker_tier = currentBunkerTier(m_world->mapName());
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/game_setup", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
 
 	string title = stdFormat("%s (%s) - Motor Pool | Scrip: %d",
@@ -10368,7 +10400,7 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 void Controller::updateWorldMapScroll(double time_diff) {
 	const auto &input = m_gfx_device.window_ref->inputState();
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
-	FRect map_rect = worldMapAreaRect(centeredPanelRect(vp_size, 780.0f, 540.0f));
+	FRect map_rect = worldMapAreaRect(worldMapPanelRect(vp_size));
 	float2 dir;
 	if(input.isKeyPressed(InputKey::left))
 		dir.x -= 1.0f;
@@ -10400,18 +10432,21 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
+	FRect panel = worldMapPanelRect(vp_size);
 	FRect map_rect = worldMapAreaRect(panel);
 	int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
 
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.85f));
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.96f));
-	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
-
-	string title = "Midwest Tactical World Map - Brotherhood of Steel";
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
+	if(m_world_map_tex) {
+		canvas.setMaterial({m_world_map_tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel);
+		canvas.setMaterial({});
+	} else {
+		canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.96f));
+	}
 
 	float2 header_pos = m_free_roam_pos;
 	if(m_travel_active) {
@@ -10422,76 +10457,41 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		header_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
 	}
 	const char *terrain_str = game::terrainName(game::sampleTerrain(header_pos));
-	string info = stdFormat("Transport: %s  |  Terrain: %s  |  Squad: %d/6  |  Scrip: %d",
-							state.vehicle.c_str(), terrain_str, sp ? sp->pcCount() : 1, state.scrip);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 36.0f),
-			  {(IColor)FColor(0.55f, 0.92f, 0.55f, 1.0f), ColorId::black}, info);
 
-	// Page / Region toggle buttons
-	static const char *s_page_labels[s_world_map_pages_count] = {
-		"[P1: Act I-II]",
-		"[P2: Act II-IV]",
-		"[P3: Vault 0]",
+	// FreeFT page / mode buttons: retail btn/small plates on the brass below the info pane
+	auto drawSideButton = [&](const FRect &btn, const char *label, bool active, bool hovered) {
+		if(auto bar = res::getGuiTexture("btn/small/1")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		float led_w = btn.width() * (27.0f / 125.0f);
+		if(auto led = res::getGuiTexture(active ? "btn/small/dn" : "btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
+		}
+		canvas.setMaterial({});
+		Color col = active ? Color(255, 235, 90) : hovered ? Color(255, 220, 80) : Color(196, 160, 40);
+		font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
+				  {col, ColorId::black, HAlign::center, VAlign::center}, label);
 	};
+	static const char *s_page_labels[s_world_map_pages_count] = {"Act I-II", "Act II-IV",
+																 "Vault 0"};
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		FRect btn = worldMapPageButtonRect(panel, p);
-		bool active = (p == page);
-		bool hovered = !m_travel_active && pointInRect(mpos, btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(btn, active  ? FColor(0.14f, 0.24f, 0.13f, 0.96f) :
-								  hovered ? FColor(0.10f, 0.16f, 0.10f, 0.92f) :
-											FColor(0.05f, 0.08f, 0.06f, 0.85f));
-		canvas.addRect(btn, active	? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-							hovered ? FColor(0.55f, 0.92f, 0.55f, 0.90f) :
-									  FColor(0.35f, 0.45f, 0.38f, 0.80f));
-		font.draw(canvas, float2(btn.x() + 10.0f, btn.y() + 5.0f),
-				  {(IColor)(active ? FColor(1.0f, 0.94f, 0.55f, 1.0f) :
-									 FColor(0.75f, 0.82f, 0.75f, 0.92f)),
-				   ColorId::black},
-				  s_page_labels[p]);
+		drawSideButton(btn, s_page_labels[p], p == page, !m_travel_active && pointInRect(mpos, btn));
 	}
-	// Free-Roam mode toggle button
 	{
-		FRect fr_btn = worldMapFreeRoamButtonRect(panel);
-		bool hovered = !m_travel_active && pointInRect(mpos, fr_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(fr_btn, m_world_free_roam ? FColor(0.24f, 0.20f, 0.05f, 0.96f) :
-									 hovered		   ? FColor(0.10f, 0.16f, 0.10f, 0.92f) :
-														 FColor(0.05f, 0.08f, 0.06f, 0.85f));
-		canvas.addRect(fr_btn, m_world_free_roam ? FColor(1.0f, 0.88f, 0.25f, 0.98f) :
-							   hovered			 ? FColor(0.55f, 0.92f, 0.55f, 0.90f) :
-												   FColor(0.35f, 0.45f, 0.38f, 0.80f));
-		string fr_label = m_world_free_roam ? "[F] Free-Roam: ON" : "[F] Free-Roam";
-		font.draw(canvas, float2(fr_btn.x() + 10.0f, fr_btn.y() + 5.0f),
-				  {(IColor)(m_world_free_roam ? FColor(1.0f, 0.94f, 0.40f, 1.0f) :
-												FColor(0.75f, 0.82f, 0.75f, 0.92f)),
-				   ColorId::black},
-				  fr_label);
+		FRect btn = worldMapFreeRoamButtonRect(panel);
+		drawSideButton(btn, "Free-Roam", m_world_free_roam,
+					   !m_travel_active && pointInRect(mpos, btn));
 	}
-	// Camp / Rest button
 	{
-		FRect rest_btn = worldMapRestButtonRect(panel);
-		bool hovered = !m_travel_active && pointInRect(mpos, rest_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(rest_btn, hovered ? FColor(0.14f, 0.26f, 0.14f, 0.95f) :
-												 FColor(0.06f, 0.12f, 0.07f, 0.90f));
-		canvas.addRect(rest_btn, hovered ? FColor(0.55f, 1.0f, 0.60f, 0.98f) :
-										   FColor(0.38f, 0.72f, 0.42f, 0.88f));
-		font.draw(canvas, float2(rest_btn.x() + 10.0f, rest_btn.y() + 5.0f),
-				  {(IColor)(hovered ? FColor(0.75f, 1.0f, 0.72f, 1.0f) :
-									  FColor(0.60f, 0.92f, 0.62f, 0.96f)),
-				   ColorId::black},
-				  "[R] Camp / Rest");
+		FRect btn = worldMapRestButtonRect(panel);
+		drawSideButton(btn, "Camp / Rest", false, !m_travel_active && pointInRect(mpos, btn));
 	}
 
-	// Dark green Pip-Boy grid background + retail WorldMap artwork + decoded bos.cam terrain
-	canvas.setMaterial({});
-	canvas.addFilledRect(map_rect, FColor(0.02f, 0.09f, 0.04f, 0.95f));
-	if(m_world_map_tex) {
-		canvas.setMaterial(m_world_map_tex);
-		canvas.addFilledRect(map_rect, FColor(0.85f, 0.92f, 0.85f, 0.95f));
-		canvas.setMaterial({});
-	}
+	// Decoded bos.cam terrain in the frame's map viewport
+	canvas.setScissorRect(IRect(map_rect));
 	if(m_world_terrain_tex) {
 		// This page's window of the continuous retail map (bos.cam tiles)
 		FColor tint(0.92f, 0.98f, 0.92f, 0.96f);
@@ -10500,14 +10500,10 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addFilledRect(map_rect, worldMapVisibleView(page), tints);
 		canvas.setMaterial({});
 	}
-	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
 	// Retail world map frame corners (gui/back/wm_TL/TR 44x50, wm_BL/BR 44x44) round off
 	// the scrolling terrain viewport inside the WorldMap frame.
 	if(m_world_terrain_tex) {
-		FRect vp_rect(float2(map_rect.x() + map_rect.width() * 0.04f,
-							 map_rect.y() + map_rect.height() * 0.06f),
-					  float2(map_rect.x() + map_rect.width() * 0.77f,
-							 map_rect.y() + map_rect.height() * 0.94f));
+		FRect vp_rect = map_rect;
 		struct Corner {
 			const char *tex;
 			float2 size;
@@ -10651,8 +10647,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 					   is_done		? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
 									  stdFormat("[%d] %s", i + 1, node.name);
 		float2 label_sz = float2(font.evalExtents(label).size());
-		float crt_left = map_rect.x() + map_rect.width() * 0.045f;
-		float crt_right = map_rect.x() + map_rect.width() * 0.765f;
+		float crt_left = map_rect.x() + 4.0f;
+		float crt_right = map_rect.ex() - 4.0f;
 		float lx = clamp(npos.x - label_sz.x * 0.5f, crt_left,
 						 max(crt_left, crt_right - label_sz.x));
 		float ly = npos.y + 12.0f;
@@ -10678,17 +10674,11 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	// year, 752-794 time; y 16-38). FreeFT's campaign clock has a day count and the hour only,
 	// so the day window shows the campaign day and the month / year windows stay empty (the
 	// retail start date is not in the data).
-	FRect clock_rect(map_rect.ex() - 160.0f, map_rect.y(), map_rect.ex(), map_rect.y() + 108.0f);
+	canvas.setScissorRect(none);
 	{
 		auto frame_px = [&](float x0, float y0, float x1, float y1) {
-			return FRect(clock_rect.x() + x0 - 640.0f, clock_rect.y() + y0 - 8.0f,
-						 clock_rect.x() + x1 - 640.0f, clock_rect.y() + y1 - 8.0f);
+			return worldMapFramePx(panel, x0, y0, x1, y1);
 		};
-		if(m_world_map_tex) {
-			canvas.setMaterial({m_world_map_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(clock_rect, FRect(640.0f / 800.0f, 8.0f / 600.0f, 1.0f, 116.0f / 600.0f));
-			canvas.setMaterial({});
-		}
 		int hour = clamp(state.campaign_hours, 0, 23);
 		if(auto dial = res::getGuiTexture(stdFormat("misc/hourdial/%02d", hour))) {
 			canvas.setMaterial({dial, ColorId::white, SimpleBlendingMode::normal});
@@ -10706,10 +10696,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 
 	// Right-hand World Map CRT readout panel (inside the black CRT box below the compass dial)
 	{
-		FRect info_crt(float2(map_rect.x() + map_rect.width() * 0.815f,
-							  max(map_rect.y() + map_rect.height() * 0.215f, clock_rect.ey() + 6.0f)),
-					   float2(map_rect.x() + map_rect.width() * 0.975f,
-							  map_rect.y() + map_rect.height() * 0.615f));
+		FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
+		canvas.setScissorRect(IRect(info_crt));
 		int focus_idx = -1;
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			float2 npos = worldMapNodePos(map_rect, page, i);
@@ -10754,6 +10742,14 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
 				  m_travel_active ? "Transit: EN ROUTE" :
 									(m_world_free_roam ? "Mode: Free-Roam" : "Mode: Waypoint"));
+		iy += 26.0f;
+		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, state.vehicle);
+		iy += 18.0f;
+		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, terrain_str);
+		iy += 18.0f;
+		font.draw(canvas, float2(ix, iy), {c_gold, ColorId::black},
+				  stdFormat("Scrip: %d", state.scrip));
+		canvas.setScissorRect(none);
 	}
 
 	string status_line = m_modal_status;
@@ -10761,16 +10757,21 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		status_line = stdFormat("Near %s - [ENTER] or Click to Enter",
 								s_world_map_pages[page][m_free_roam_near_node].name);
 	}
-	if(!status_line.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 36.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, status_line);
-	}
 	string footer = m_world_free_roam ?
 						"[Click] Drive | [ENTER] Enter | [R] Rest | [F] Mode | [TAB] Region" :
 						"[1-9/Click] Travel | [R] Rest | [F] Free-Roam | [TAB] Region | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 36.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+	// Status and key help along the bottom of the map viewport
+	auto drawMapLine = [&](float y, const string &text, Color col) {
+		float2 sz = float2(font.evalExtents(text).size());
+		float x = map_rect.x() + (map_rect.width() - sz.x) * 0.5f;
+		canvas.setMaterial({});
+		canvas.addFilledRect(FRect(x - 6.0f, y - 1.0f, x + sz.x + 6.0f, y + sz.y + 1.0f),
+							 FColor(0.0f, 0.0f, 0.0f, 0.65f));
+		font.draw(canvas, float2(x, y), {col, ColorId::black}, text);
+	};
+	if(!status_line.empty())
+		drawMapLine(map_rect.ey() - 62.0f, status_line, Color(242, 230, 115));
+	drawMapLine(map_rect.ey() - 40.0f, footer, Color(153, 217, 153));
 }
 
 void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
@@ -11006,19 +11007,17 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	FRect panel = charSheetPanelRect(vp_size);
 	float w = panel.width(), h = panel.height();
 
+	// Dim the map around the sheet, not the game bar below it (blended: the default material
+	// draws alpha colours opaque)
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(0.0f, 0.0f, vp_size.x, max(panel.ey(), vp_size.y - 128.0f)),
+						 FColor(0.0f, 0.0f, 0.0f, 0.55f));
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.55f));
 	if(auto tex = res::getGuiTexture("back/CharReview")) {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel);
-		// back/char_filler (800x128) completes the 800x600 retail character screen below
-		// CharReview (800x472) when there is room.
-		float fill_h = w * (128.0f / 800.0f);
-		if(panel.ey() + fill_h <= vp_size.y)
-			if(auto fill = res::getGuiTexture("back/char_filler")) {
-				canvas.setMaterial({fill, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(FRect(panel.x(), panel.ey(), panel.ex(), panel.ey() + fill_h));
-			}
+		// The game bar stays visible below the sheet in retail (16_mission1_charsheet), so
+		// back/char_filler is not drawn over it.
 	} else {
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel, FColor(0.06f, 0.08f, 0.06f, 0.95f));
@@ -11042,24 +11041,34 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		return s;
 	};
 
-	// Top header tabs: Name | Race | Rank
+	// Retail sheet labels (16_mission1_charsheet) are yellow stencil type on the plates
+	auto &stencil = res::getFont("transformers_20");
+	auto &stencil_big = res::getFont("transformers_30");
+	Color plate_yellow(225, 190, 70);
+
+	// Top header tabs: Name | Race | Rank (upper case, as retail prints them)
 	string name = m_pc ? m_pc->character().name() : string("Rex");
 	string race_str = rpg->race.empty() ? string("Human") : capitalizeWords(rpg->race);
 	string rank_str = sp->brotherhoodRank();
 	if(rank_str.empty())
 		rank_str = formatRank(state.rank);
-	font.draw(canvas,
+	auto upper = [](string s) {
+		for(char &c : s)
+			c = (char)std::toupper((unsigned char)c);
+		return s;
+	};
+	stencil_big.draw(canvas,
 			  FRect(panel.x() + w * (12.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
 					panel.x() + w * (130.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {gold, ColorId::black, HAlign::center, VAlign::center}, name);
-	font.draw(canvas,
+			  {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(name));
+	stencil.draw(canvas,
 			  FRect(panel.x() + w * (136.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
 					panel.x() + w * (212.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {gold, ColorId::black, HAlign::center, VAlign::center}, race_str);
-	font.draw(canvas,
+			  {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(race_str));
+	stencil.draw(canvas,
 			  FRect(panel.x() + w * (218.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
 					panel.x() + w * (495.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {gold, ColorId::black, HAlign::center, VAlign::center}, rank_str);
+			  {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(rank_str));
 
 	string hover_desc;
 
@@ -11087,6 +11096,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		bool hov = pointInRect(mpos, hit);
 		if(hov)
 			hover_desc = s_special_descs[i];
+		static const char *s_special_abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+		stencil_big.draw(canvas,
+						 FRect(panel.x() + w * (6.0f / 800.0f), sy - 3.0f,
+							   panel.x() + w * (36.0f / 800.0f), sy + sh),
+						 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
+						 s_special_abbr[i]);
 		font.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d", specials[i].second));
 		font.draw(canvas, lbl,
@@ -11182,17 +11197,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		FRect tr = charSheetTabRect(panel, t);
 		bool active = (t == m_charsheet_tab);
 		bool hov = pointInRect(mpos, tr);
-		canvas.setMaterial({});
-		canvas.addFilledRect(tr, active ? FColor(0.18f, 0.22f, 0.14f, 0.96f) :
-								 hov	? FColor(0.14f, 0.16f, 0.12f, 0.92f) :
-										  FColor(0.08f, 0.09f, 0.07f, 0.90f));
-		canvas.addRect(tr, active ? FColor(1.0f, 0.85f, 0.30f, 0.98f) :
-						   hov	  ? FColor(0.75f, 0.72f, 0.35f, 0.92f) :
-									FColor(0.40f, 0.36f, 0.26f, 0.85f));
-		font.draw(canvas, tr,
-				  {active ? gold : (hov ? Color(240, 220, 120) : Color(180, 195, 165)),
-				   ColorId::black, HAlign::center, VAlign::center},
-				  s_tab_labels[t]);
+		// The tab plates are part of CharReview; retail only prints the stencil label
+		stencil_big.draw(canvas, tr,
+						 {active ? Color(255, 215, 70) :
+								   (hov ? Color(240, 210, 110) : Color(170, 140, 60)),
+						  ColorId::black, HAlign::center, VAlign::center},
+						 s_tab_labels[t]);
 	}
 
 	// Bottom-left black bay: Perks / Status / Kills tab content
@@ -11287,6 +11297,14 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 				  panel.x() + w * (522.0f / 800.0f), panel.y() + h * (56.0f / 472.0f));
 	font.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("%02d", rpg->skill_points));
+	stencil_big.draw(canvas,
+					 FRect(panel.x() + w * (322.0f / 800.0f), sp_drum.y() - 4.0f,
+						   panel.x() + w * (400.0f / 800.0f), sp_drum.ey() + 2.0f),
+					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "SKILLS");
+	stencil_big.draw(canvas,
+					 FRect(panel.x() + w * (528.0f / 800.0f), sp_drum.y() - 4.0f,
+						   panel.x() + w * (580.0f / 800.0f), sp_drum.ey() + 2.0f),
+					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "PTS.");
 
 	// Upper-right CRT: All 18 Skills in 2 clean columns (9 per column)
 	static const char *s_skill_descs[18] = {
@@ -11471,8 +11489,10 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 		sum += v;
 	int remaining = 40 - sum;
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/CharCreate", FColor(0.76f, 0.64f, 0.28f, 0.96f), 0.58f);
 
 	string title = "Character Creation - Squad Leader";
@@ -11698,8 +11718,10 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect panel = centeredPanelRect(vp_size, 580.0f, 290.0f);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.86f, 0.60f, 0.24f, 0.98f), 0.52f);
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
@@ -11763,8 +11785,10 @@ void Controller::drawEndingChoiceModal(Canvas2D &canvas) const {
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect panel = centeredPanelRect(vp_size, 700.0f, 430.0f);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.86f, 0.72f, 0.30f, 0.98f), 0.56f);
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
@@ -11848,8 +11872,10 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect panel = centeredPanelRect(vp_size, 680.0f, 490.0f);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/saveload", FColor(0.76f, 0.64f, 0.28f, 0.96f), 0.56f);
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
@@ -11986,8 +12012,10 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
+	canvas.setMaterial({});
 	{
 		float mid_x = panel.x() + panel.width() * 0.5f;
 		FRect left_half(panel.min(), float2(mid_x, panel.ey()));
@@ -12191,8 +12219,10 @@ void Controller::drawVehicleTrunkModal(Canvas2D &canvas) const {
 	float2 mpos = float2(m_last_mouse_pos);
 	FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.78f, 0.95f), 0.54f);
 
 	string veh_title = state.vehicle.empty() || state.vehicle == "None (On Foot)" ?

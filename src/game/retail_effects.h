@@ -11,8 +11,11 @@
 // - addiction (ChanceOfAddiction, Addiction Duration, Addiction Effect) with withdrawal,
 // - overdose points,
 // - persistent equipment effects (armour Effect attribs: skill penalties, resistances).
-// Durations are game seconds; missions advance game time 1:1 with simulation time and the
-// world map advances it by travel / rest hours.
+// Durations are game seconds. In missions the game clock runs 3x mission time (MEASURED,
+// retail_lab FINDINGS R2.21: buffout's 6 h ends 7 200 000 ms of mission time after use, so
+// 1 game hour = 1 200 000 ms = 20 real minutes); the world map advances it by travel / rest
+// hours.
+inline constexpr double retail_game_seconds_per_mission_second = 3.0;
 
 namespace game {
 
@@ -91,19 +94,35 @@ class RetailEffectHost {
 
 // Retail overdose (BOS.exe 0x57c1d0 addOverdose, 0x57c400 overdose tick, 0x57d440 isOverdosed):
 // every dose adds the chem's Overdose Points to one counter per character. The counter loses
-// 1 point every 5 s of game time. While it is above 15 * EN + 50 the character is overdosed and
-// each tick does 1 point of normal damage (only while HP > 1). A dose that leaves the counter
-// overdosed knocks the character down ("falls to the ground twitching!"), or kills if the
-// counter is above 20 * (EN + 5).
-inline constexpr double overdose_tick = 5.0;
+// 1 point per tick, every 5000 ms of mission time (= 15 game seconds). While it is above
+// 15 * EN + 50 the character is overdosed (EN = current EN incl. chems, clamped to racial max
+// + 2 by the derived-stat pass 0x608a60) and each tick does 1 point of damage (only while
+// HP > 1). A dose that leaves the counter overdosed knocks the character out ("falls to the
+// ground twitching!"), or kills if the counter is above 20 * (EN + 5). The consumable code
+// (0x5c39a6) adds the points first and, if the user is then overdosed, uses the item up
+// without applying its effect.
+// MEASURED (retail_lab FINDINGS R2.20) and consistent with the above: mentats EN 1/4/7/16
+// overdose at 70/140/175/245 points (thresholds 65/110/155/230, EN 16 -> 12), psycho EN 7/10 at
+// 160/240 (155/200), buffout at 250 with EN 7 + 3 per dose (EN 19 -> 12: 230); the overdosing
+// dose's effect is not applied; knocked out ~19 s. (The round-2 fit 55 * sqrt(EN) matches the
+// same brackets; the BOS.exe rule is kept.)
+inline constexpr double overdose_tick = 5.0 * retail_game_seconds_per_mission_second;
+inline constexpr float retail_overdose_knockout_seconds = 19.0f; // mission seconds, measured
 inline int overdoseThreshold(int endurance) { return 15 * endurance + 50; }
 inline int overdoseDeathThreshold(int endurance) { return 20 * (endurance + 5); }
+// True while the counter is above overdoseThreshold (0x57d440)
+bool isOverdosed(const SoldierRPG &);
 // Adds (or removes, < 0) overdose points; returns true if this dose overdosed the character
 bool addOverdose(SoldierRPG &, int points, RetailEffectHost &);
 
-// Retail book reading (BOS.exe 0x5c08a2): skill += min(15, max(0, (100 - skill) / 3)),
-// x 1.5 with Comprehension; 0: "noBenefit" (the book is kept).
-int retailBookGain(int skill, bool comprehension);
+// Retail book reading (BOS.exe 0x5c08a2): gain = min(15, max(0, (100 - b) / 3)), x 1.5 (trunc)
+// with Comprehension, added to b. b is the skill's *bought points* (retail attribs 44..61:
+// displayed - SPECIAL formula - tag bonus), read from the base attribs (0x608da0 / 0x60f580).
+// MEASURED (retail_lab FINDINGS R2.19): b 0..53 -> +15, 58 -> 14, 63 -> 12, 83 -> 5, 97 -> 1,
+// 98+ -> 0, the same at IN 1 / 5 / 10; the book is used up even when the gain is 0.
+int retailBookGain(int bought_points, bool comprehension);
+// The skill's bought points: current value - retailSkillBaseline - active timed-effect deltas.
+int retailBoughtSkillPoints(const SoldierRPG &, int skill);
 
 // Retail skill roll (BOS.exe 0x60fd60 / 0x60fdf0). d100_a, d100_b: 1..100.
 // margin = chance - d100_a (chance capped at 95 when the roll is above 95).
@@ -166,7 +185,8 @@ inline int retailTrapDetectRange(int perception, int traps_skill, int difficulty
 // Retail skill XP clamp (BOS.exe 0x824cf0 / 0x824cf4: 15 .. 150), used for disarm XP = D
 inline int retailSkillXP(int value) { return value < 15 ? 15 : value > 150 ? 150 : value; }
 
-// Uses a retail consumable: instant roll, stage 1, overdose check, addiction roll.
+// Uses a retail consumable: overdose points first (an overdosed user wastes the dose), then the
+// instant roll, stage 1 and the addiction roll.
 // addiction_mult scales ChanceOfAddiction (traits / perks). Returns HP healed by the instant
 // roll + first stage (for messages).
 int useRetailConsumable(SoldierRPG &, const OtherItemProto &, RetailEffectHost &,

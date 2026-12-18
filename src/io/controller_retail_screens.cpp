@@ -298,8 +298,9 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 		return;
 	const auto mode = m_perk_window.mode;
 	float2 vp = float2(m_last_viewport_size);
-	canvas.setMaterial({});
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 0.45f));
+	canvas.setMaterial({});
 	FRect r = perkWindowRect(vp);
 	if(!drawGui(canvas, "back/Perks", r)) {
 		canvas.addFilledRect(r, FColor(0.2f, 0.17f, 0.1f, 0.97f));

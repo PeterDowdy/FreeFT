@@ -53,6 +53,7 @@ DEFINE_ENUM(HealthStatus, unhurt, barely_wounded, wounded, seriously_wounded, ne
 
 const char *describe(HealthStatus);
 HealthStatus healthStatusFromHP(float);
+HealthStatus healthStatusFromHP(int hp, int max_hp);
 
 DEFINE_ENUM(MessageId, sound, actor_order, class_changed, update_client, remove_client, respawn,
 			update_client_info);

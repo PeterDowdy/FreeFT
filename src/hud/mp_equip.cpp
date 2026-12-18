@@ -334,8 +334,10 @@ void MpEquipScreen::draw(Canvas2D &canvas) const {
 		return;
 	const auto &s = soldier();
 	float2 vp(m_window_size);
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 0.85f));
+	canvas.setMaterial({});
 	FRect back = map(FRect(0.0f, 0.0f, 800.0f, 600.0f));
 	if(!drawGui(canvas, "back/equip", back)) {
 		canvas.addFilledRect(back, FColor(0.22f, 0.19f, 0.12f, 0.97f));

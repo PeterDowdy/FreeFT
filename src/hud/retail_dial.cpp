@@ -93,45 +93,48 @@ void drawRetailDialPlate(Canvas2D &out, const FRect &plate, const string &title,
 						 CSpan<string> options, int value, float alpha, bool hover) {
 	float k = plate.width() / 252.0f, ky = plate.height() / 87.0f;
 	u8 a = (u8)(clamp(alpha, 0.0f, 1.0f) * 255);
-	Color gold(255, 200, 0, a), cream(225, 215, 190, a), shadow(0, 0, 0, a);
+	// Retail plate (options_game shot): yellow title ~160 px wide at y+17, yellow labels,
+	// knob centre at y+54, drawn at the native 65x65 radio sprite size.
+	Color gold(230, 190, 60, a), cream(225, 200, 110, a), shadow(0, 0, 0, a);
 	if(hover)
-		cream = Color(255, 235, 170, a);
+		cream = Color(255, 230, 150, a);
 
-	const auto &title_font = res::getFont("transformers_20");
+	const auto &title_font = res::getFont("transformers_30");
 	const auto &label_font = res::getFont("liberation_16");
-	float title_scale = min(1.0f, k);
+	float title_w = max(1.0f, float(title_font.evalExtents(title).width()));
+	float title_scale = min(0.8f * k, (plate.width() - 60.0f * k) / title_w);
 	float label_scale = min(0.85f, 0.8f * k);
 
-	drawScaledText(out, title_font, float2(plate.center().x, plate.y() + 13.0f * ky), title_scale,
+	drawScaledText(out, title_font, float2(plate.center().x, plate.y() + 15.0f * ky), title_scale,
 				   Align::center, gold, shadow, title);
 
-	float2 dial_c(plate.center().x, plate.y() + 50.0f * ky);
-	float dial_size = 50.0f * min(k, ky);
+	float2 dial_c(plate.center().x, plate.y() + 54.0f * ky);
+	float dial_size = 65.0f * min(k, ky);
 	int count = options.size();
 	int sel = clamp(value, 0, max(count - 1, 0));
 	if(count > 0) {
 		auto name = format("btn/radio%", sel + 1);
 		if(auto tex = res::getGuiTexture(name)) {
 			// The knob sits in the upper-left of the 65x65 texture (shadow to the lower right)
-			float2 tl = dial_c - float2(dial_size * 0.44f);
+			float2 tl = dial_c - float2(dial_size * 0.47f, dial_size * 0.36f);
 			out.setMaterial({tex, Color(255, 255, 255, a), SimpleBlendingMode::normal});
 			out.addFilledRect(FRect(tl, tl + float2(dial_size)));
 			out.setMaterial({});
 		}
 	}
 
-	float side = dial_size * 0.5f + 4.0f * k;
+	float side = dial_size * 0.30f + 4.0f * k;
 	for(int i = 0; i < count && i < 4; i++) {
 		float2 pos;
 		Align align = Align::left;
 		if(i == 0)
-			pos = float2(dial_c.x - side, dial_c.y - 2.0f * ky), align = Align::right;
+			pos = float2(dial_c.x - side, dial_c.y), align = Align::right;
 		else if(i == 1)
-			pos = float2(dial_c.x, plate.y() + 28.0f * ky), align = Align::center;
+			pos = float2(dial_c.x, plate.y() + 33.0f * ky), align = Align::center;
 		else if(i == 2)
-			pos = float2(dial_c.x + side, dial_c.y - 2.0f * ky);
+			pos = float2(dial_c.x + side, dial_c.y);
 		else
-			pos = float2(dial_c.x + side * 0.6f, dial_c.y + 22.0f * ky);
+			pos = float2(dial_c.x + side, dial_c.y + 23.0f * ky);
 		drawScaledText(out, label_font, pos, label_scale, align, cream, shadow, options[i]);
 	}
 }

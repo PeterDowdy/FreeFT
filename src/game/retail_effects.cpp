@@ -249,6 +249,10 @@ int overdosePoints(const SoldierRPG &rpg) {
 	return 0;
 }
 
+bool isOverdosed(const SoldierRPG &rpg) {
+	return overdosePoints(rpg) > overdoseThreshold(rpg.end);
+}
+
 bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
 	if(points == 0)
 		return false;
@@ -268,7 +272,7 @@ bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
 	}
 	od->overdose = max(0, od->overdose + points);
 	bool overdosed = false;
-	if(points > 0 && od->overdose > overdoseThreshold(rpg.end)) {
+	if(points > 0 && isOverdosed(rpg)) {
 		overdosed = true;
 		if(od->overdose > overdoseDeathThreshold(rpg.end)) {
 			host.message("has died from chemical overdose."); // retail log_overdoseDeath
@@ -278,7 +282,7 @@ bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
 			host.knockDown();
 		}
 	}
-	// Next tick: max(scheduled, now) + 5 s
+	// Next tick: max(scheduled, now) + 5000 ms of mission time
 	if(od->overdose > 0)
 		od->remaining = max(od->remaining, 0.0) + overdose_tick;
 	else
@@ -290,9 +294,16 @@ bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
 	return overdosed;
 }
 
-int retailBookGain(int skill, bool comprehension) {
-	int gain = clamp((100 - skill) / 3, 0, 15);
-	return comprehension ? int(float(gain) * 1.5f) : gain;
+int retailBookGain(int bought_points, bool comprehension) {
+	int gain = clamp((100 - bought_points) / 3, 0, 15);
+	return comprehension ? int(double(gain) * 1.5) : gain;
+}
+
+int retailBoughtSkillPoints(const SoldierRPG &rpg, int skill) {
+	if(skill < 0 || skill >= (int)SkillId::count)
+		return 0;
+	return rpg.skills[skill] - retailSkillBaseline(rpg, skill) -
+		   timedEffectMod(rpg, s_skill_names[skill]);
 }
 
 RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool jinxed) {
@@ -356,6 +367,13 @@ bool isWithdrawing(const SoldierRPG &rpg) {
 int useRetailConsumable(SoldierRPG &rpg, const OtherItemProto &proto, RetailEffectHost &host,
 						float addiction_mult) {
 	int healed = 0;
+	// 0x5c39a6: Overdose Points are added before anything else; an overdosed user loses the
+	// dose (retail_lab FINDINGS R2.20: "its drug effect is NOT applied").
+	if(proto.overdose > 0) {
+		addOverdose(rpg, proto.overdose, host);
+		if(isOverdosed(rpg))
+			return 0;
+	}
 	if(!proto.instant_attrib.empty()) {
 		int roll = proto.instant_min +
 				   int(host.random() * float(proto.instant_max - proto.instant_min + 1));
@@ -374,7 +392,6 @@ int useRetailConsumable(SoldierRPG &rpg, const OtherItemProto &proto, RetailEffe
 		startStage(rpg, effect, proto, first, host);
 		rpg.timed_effects.emplace_back(std::move(effect));
 	}
-	addOverdose(rpg, proto.overdose, host);
 
 	if(proto.addiction && proto.addiction->chance > 0 &&
 	   host.random() * 100.0f < float(proto.addiction->chance) * addiction_mult) {
@@ -456,7 +473,7 @@ void advanceTimedEffects(SoldierRPG &rpg, double dt, RetailEffectHost &host) {
 			n++;
 	}
 
-	// Overdose tick every 5 s: -1 point; 1 normal damage while overdosed and HP > 1
+	// Overdose tick every 5 s of mission time: -1 point; 1 damage while overdosed and HP > 1
 	auto findCounter = [&]() -> TimedEffect * {
 		for(auto &effect : effects)
 			if(effect.stage == TimedEffect::overdose_stage)
@@ -470,7 +487,7 @@ void advanceTimedEffects(SoldierRPG &rpg, double dt, RetailEffectHost &host) {
 			od->remaining = 0.0;
 			addOverdose(rpg, -1, host); // removes the counter when it reaches 0
 			left += overdose_tick;
-			if(overdosePoints(rpg) > overdoseThreshold(rpg.end) && host.hitPoints() - damage > 1)
+			if(isOverdosed(rpg) && host.hitPoints() - damage > 1)
 				damage++;
 		}
 		if((od = findCounter()))

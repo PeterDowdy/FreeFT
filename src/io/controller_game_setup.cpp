@@ -305,8 +305,10 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	int own_id = own_actor ? own_actor->clientId() : -1;
 	float2 mp = float2(m_last_mouse_pos);
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 0.6f));
+	canvas.setMaterial({});
 	FRect back = l.map(FRect(0.0f, 0.0f, 800.0f, 600.0f));
 	if(!drawGui(canvas, "back/game_setup", back)) {
 		canvas.addFilledRect(back, FColor(0.22f, 0.19f, 0.12f, 0.97f));
@@ -397,10 +399,26 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	FRect log = l.map(s_gs_chat_log);
 	const auto &chat = dm->chatLog();
 	int max_lines = max(1, int(log.height() / (lh + 1.0f)));
-	int first = max(0, (int)chat.size() - max_lines);
+	// Word-wrap to the CRT width: long server messages ran off the bay
+	vector<string> wrapped;
+	float max_w = log.width() - 8.0f;
+	for(int n = max(0, (int)chat.size() - max_lines); n < (int)chat.size(); n++) {
+		string line;
+		for(const string &word : tokenize(chat[n], ' ')) {
+			string cand = line.empty() ? word : line + " " + word;
+			if(!line.empty() && float(font.evalExtents(cand).width()) > max_w) {
+				wrapped.push_back(line);
+				line = word;
+			} else {
+				line = std::move(cand);
+			}
+		}
+		wrapped.push_back(line);
+	}
+	int first = max(0, (int)wrapped.size() - max_lines);
 	float ly = log.y();
-	for(int n = first; n < (int)chat.size(); n++, ly += lh + 1.0f)
-		font.draw(canvas, float2(log.x() + 4.0f, ly), {green, ColorId::black}, chat[n]);
+	for(int n = first; n < (int)wrapped.size(); n++, ly += lh + 1.0f)
+		font.draw(canvas, float2(log.x() + 4.0f, ly), {green, ColorId::black}, wrapped[n]);
 
 	// Buttons (host-only ones greyed for other players)
 	struct ButtonDef {
@@ -425,8 +443,10 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	// CHANGE PASSWORD prompt (back/input_single.zar)
 	if(gs.text_mode == 2) {
 		FRect pr = gsPromptRect(vp);
-		canvas.setMaterial({});
+		// Blended: the default material draws alpha colours opaque
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 0.4f));
+		canvas.setMaterial({});
 		if(!drawGui(canvas, "back/input_single", pr)) {
 			canvas.addFilledRect(pr, FColor(0.22f, 0.19f, 0.12f, 0.97f));
 			canvas.addFilledRect(gsPromptField(pr), FColor(0.0f, 0.0f, 0.0f, 1.0f));

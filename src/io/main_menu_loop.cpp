@@ -248,8 +248,40 @@ class DialPlateButton : public Button {
 	int m_value = 0;
 };
 
+// Retail options tab label: the tab plates come from btn/optionstab1..3 (drawn by the dialog),
+// the button itself only draws its label.
+class OptionsTabButton : public Button {
+  public:
+	OptionsTabButton(IRect rect, const char *text, int id) : Button(rect, text, id) {}
+	void setActive(bool active) { m_active = active; }
+	void drawContents(Canvas2D &out) const override {
+		const auto &font = res::getFont("transformers_30");
+		Color col = m_active ? Color(255, 210, 60) : isMouseOver() ? Color(240, 200, 80) :
+																	   Color(196, 160, 40);
+		font.draw(out, FRect(IRect(int2(0, 0), size())),
+				  {col, ColorId::black, HAlign::center, VAlign::center}, m_text);
+	}
+
+  private:
+	bool m_active = false;
+};
+
+// Retail big (240x40) / medium (152x24) image button with the red lamp.
+static PImageButton makeRetailButton(const int2 &pos, bool big, const char *title, int id) {
+	const char *font = big ? "transformers_30" : "transformers_20";
+	ImageButtonProto proto(big ? "btn/big/7" : "btn/med/7", big ? "btn/big/Up" : "btn/med/up",
+						   big ? "btn/big/Dn" : "btn/med/dn", font,
+						   big ? FRect(0.20f, 0.05f, 0.98f, 0.95f) : FRect(0.19f, 0.0f, 0.98f, 1.0f));
+	proto.sound_name = "butn_bigred";
+	return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal, id);
+}
+
 class OptionsDialog : public ui::Window {
   public:
+	// Retail strips: back/options_top (800x57), options_game/display/sound (800x483),
+	// options_bot (800x60)
+	static constexpr int s_top_h = 57, s_bot_h = 60;
+
 	static constexpr int s_resolutions[][2] = {
 		{1280, 720}, {1280, 800}, {1600, 900}, {1920, 1080}, {1024, 768}};
 
@@ -258,21 +290,19 @@ class OptionsDialog : public ui::Window {
 		  m_cur_fullscreen(fullscreen) {
 		int w = width(), h = height();
 
-		// Retail 3-tab header: Game | Display | Sound
-		int tab_w = 104;
-		m_tab_game = make_shared<Button>(IRect(14, 8, 14 + tab_w, 34), "Game", 100);
-		m_tab_display =
-			make_shared<Button>(IRect(14 + tab_w + 4, 8, 14 + tab_w * 2 + 4, 34), "Display", 101);
-		m_tab_sound =
-			make_shared<Button>(IRect(14 + (tab_w + 4) * 2, 8, 14 + tab_w * 3 + 8, 34), "Sound", 102);
+		// Retail 3-tab header: Game | Display | Sound on the btn/optionstab<N> plates (332x56)
+		m_tab_game = make_shared<OptionsTabButton>(IRect(22, 10, 136, 50), "Game", 100);
+		m_tab_display = make_shared<OptionsTabButton>(IRect(140, 10, 242, 50), "Display", 101);
+		m_tab_sound = make_shared<OptionsTabButton>(IRect(246, 10, 328, 50), "Sound", 102);
 		attach(m_tab_game);
 		attach(m_tab_display);
 		attach(m_tab_sound);
 
-		// Footer buttons matching retail: DEFAULT | DONE | CANCEL (centered in bottom 42px strip)
-		attach(make_shared<Button>(IRect(18, h - 35, 134, h - 7), "DEFAULT", 90));
-		attach(make_shared<Button>(IRect(w - 252, h - 35, w - 136, h - 7), "DONE", 0));
-		attach(make_shared<Button>(IRect(w - 130, h - 35, w - 18, h - 7), "CANCEL", 91));
+		// Footer buttons as in retail: DEFAULT (medium, bottom-left of the body),
+		// DONE | CANCEL (big lamp buttons on options_bot)
+		attach(makeRetailButton(int2(30, h - s_bot_h - 38), false, "DEFAULT", 90));
+		attach(makeRetailButton(int2(w - 510, h - 55), true, "DONE", 0));
+		attach(makeRetailButton(int2(w - 260, h - 55), true, "CANCEL", 91));
 
 		rebuildTabControls();
 	}
@@ -422,8 +452,8 @@ class OptionsDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		constexpr float kTopH = 42.0f;
-		constexpr float kBotH = 42.0f;
+		constexpr float kTopH = float(s_top_h);
+		constexpr float kBotH = float(s_bot_h);
 		float fw = float(width()), fh = float(height());
 		FRect full_r(float2(0.0f, 0.0f), float2(fw, fh));
 		FRect top_r(float2(0.0f, 0.0f), float2(fw, kTopH));
@@ -472,30 +502,29 @@ class OptionsDialog : public ui::Window {
 						  FColor(0.45f, 0.38f, 0.26f, 0.90f));
 		out.addRect(full_r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 
-		// Highlight active tab border
-		const PButton &active_tab = m_tab == 1 ? m_tab_display :
-									m_tab == 2 ? m_tab_sound :
-												 m_tab_game;
-		if(active_tab) {
+		// Active tab: btn/optionstab<N> brings its plate to the front
+		if(auto tab_tex = res::getGuiTexture(format("btn/optionstab%", m_tab + 1))) {
+			out.setMaterial({tab_tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(float2(0.0f, 0.0f), float2(tab_tex->size2D())));
 			out.setMaterial({});
-			out.addRect(FRect(active_tab->rect()), FColor(0.95f, 0.78f, 0.15f, 0.95f));
 		}
+		m_tab_game->setActive(m_tab == 0);
+		m_tab_display->setActive(m_tab == 1);
+		m_tab_sound->setActive(m_tab == 2);
 
 		// Draw retail yellow stencil header title on the top strip
 		const char *title = m_tab == 1 ? "DISPLAY OPTIONS" :
 							m_tab == 2 ? "SOUND OPTIONS" :
 										 "GAME OPTIONS";
-		const auto &stencil = res::getFont("transformers_20");
-		IRect ext = stencil.evalExtents(title);
-		float tx = float(width() - ext.width() - 56);
-		float ty = 10.0f;
-		stencil.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, title);
+		const auto &stencil = res::getFont("transformers_30");
+		// Centred on the riveted title plate of options_top (x 472..700 of 800)
+		FRect title_r(fw - 328.0f, 8.0f, fw - 100.0f, 50.0f);
+		stencil.draw(out, title_r, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+					 title);
 
-		// Display tab: crisp green CRT preview readouts inside the two right-hand CRT monitor bays
+		// Display tab: green CRT preview readouts on the two right-hand monitors of options_display
 		if(m_tab == 1) {
-			int crt_x0 = max(362, width() / 2 + 44);
-			int crt_x1 = width() - 28;
-			if(crt_x1 - crt_x0 >= 140) {
+			{
 				const auto &font = res::getFont(WindowStyle::fonts[0]);
 
 				auto drawCrtBay = [&](const IRect &bay) {
@@ -509,7 +538,7 @@ class OptionsDialog : public ui::Window {
 				};
 
 				// Upper CRT bay: 12-step gamma brightness gradient + "GAMMA: XX%"
-				IRect crt_top(crt_x0, 74, crt_x1, 214);
+				IRect crt_top = artRect(592, 32, 764, 168);
 				drawCrtBay(crt_top);
 				font.draw(out, float2(float(crt_top.x() + 10), float(crt_top.y() + 8)),
 						  {Color(165, 255, 175), ColorId::black}, "GAMMA PREVIEW");
@@ -538,7 +567,7 @@ class OptionsDialog : public ui::Window {
 						  {Color(195, 255, 200), ColorId::black}, gamma_txt);
 
 				// Lower CRT bay: "SCROLL: XX%" + level bar + "TOOLTIPS: ON/OFF"
-				IRect crt_bot(crt_x0, 236, crt_x1, 382);
+				IRect crt_bot = artRect(592, 270, 764, 402);
 				drawCrtBay(crt_bot);
 				string scroll_txt =
 					format("SCROLL: %%", (int)std::lround(m_config.scroll_speed * 100.0f), "%");
@@ -572,7 +601,7 @@ class OptionsDialog : public ui::Window {
 				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 86)),
 						  {tt_col, ColorId::black},
 						  format("TOOLTIPS: %", m_config.show_tooltips ? "ON" : "OFF"));
-				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 112)),
+				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 106)),
 						  {Color(125, 195, 135), ColorId::black},
 						  format("RES: %x%", m_config.resolution.x, m_config.resolution.y));
 			}
@@ -607,6 +636,12 @@ class OptionsDialog : public ui::Window {
 		m_ambient_lbl.reset();
 	}
 
+	// Rect in options_*.zar body art coordinates (800x483) -> dialog coordinates
+	IRect artRect(int x0, int y0, int x1, int y1) const {
+		float sx = float(width()) / 800.0f, sy = float(height() - s_top_h - s_bot_h) / 483.0f;
+		return IRect(int(x0 * sx), s_top_h + int(y0 * sy), int(x1 * sx), s_top_h + int(y1 * sy));
+	}
+
 	void addTabWidget(PWindow w) {
 		attach(w);
 		m_tab_widgets.push_back(std::move(w));
@@ -617,8 +652,8 @@ class OptionsDialog : public ui::Window {
 		int w = width(), h = height();
 
 		if(m_tab == 0) {
-			// 8 retail rotary dials on the riveted plates of back/options_game (body y=42..h-42)
-			FRect body(0.0f, 42.0f, float(w), float(h - 42));
+			// 8 retail rotary dials on the riveted plates of back/options_game
+			FRect body(0.0f, float(s_top_h), float(w), float(h - s_bot_h));
 			auto plate = [&](int idx, int id) {
 				FRect r = hud::retailOptionPlateRect(idx, body);
 				return make_shared<DialPlateButton>(IRect(int2(r.min()), int2(r.max())), id, idx);
@@ -641,62 +676,54 @@ class OptionsDialog : public ui::Window {
 			addTabWidget(m_turn_based_btn);
 			addTabWidget(m_fast_tb_btn);
 		} else if(m_tab == 1) {
-			// Fit inside left panel (x=22..340) of back/options_display.zar without covering CRT monitors
-			int dx0 = 22, dx1 = min(340, w - 22);
+			// Controls sit on the panels of back/options_display.zar: the wide CRT (50,50)-(400,180)
+			// holds the mode rows, the two plates below hold gamma / scroll / tooltips. The CRT
+			// previews in the right-hand monitors are drawn in drawContents.
 			auto cur = make_shared<TextBox>(
-				IRect(dx0, 90, dx1, 112),
+				artRect(60, 58, 390, 80),
 				format("Current: %x% (%)", m_cur_res.x, m_cur_res.y,
 					   m_cur_fullscreen ? "Fullscreen" : "Windowed")
 					.c_str());
 			cur->setFont(WindowStyle::fonts[0]);
 			addTabWidget(cur);
-
-			int dy = 120;
-			int row_h = 34;
-			int row_step = 44;
-			m_res_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 300);
+			m_res_btn = make_shared<Button>(artRect(60, 88, 390, 120), "", 300);
 			addTabWidget(m_res_btn);
-			dy += row_step;
-
-			m_fullscreen_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 301);
+			m_fullscreen_btn = make_shared<Button>(artRect(60, 128, 390, 160), "", 301);
 			addTabWidget(m_fullscreen_btn);
-			dy += row_step;
 
-			addTabWidget(make_shared<Button>(IRect(dx0, dy, dx0 + 36, dy + row_h), "-", 302));
-			m_gamma_lbl = make_shared<Button>(IRect(dx0 + 40, dy, dx1 - 40, dy + row_h), "", 999);
+			// left plate (50,255)-(236,326): gamma; right plate (282,258)-(481,366): scroll, tooltips
+			addTabWidget(make_shared<Button>(artRect(54, 262, 84, 290), "-", 302));
+			m_gamma_lbl = make_shared<Button>(artRect(86, 262, 202, 290), "", 999);
 			addTabWidget(m_gamma_lbl);
-			addTabWidget(make_shared<Button>(IRect(dx1 - 36, dy, dx1, dy + row_h), "+", 303));
-			dy += row_step;
+			addTabWidget(make_shared<Button>(artRect(204, 262, 232, 290), "+", 303));
 
-			addTabWidget(make_shared<Button>(IRect(dx0, dy, dx0 + 36, dy + row_h), "-", 304));
-			m_scroll_lbl = make_shared<Button>(IRect(dx0 + 40, dy, dx1 - 40, dy + row_h), "", 999);
+			addTabWidget(make_shared<Button>(artRect(290, 268, 320, 298), "-", 304));
+			m_scroll_lbl = make_shared<Button>(artRect(322, 268, 440, 298), "", 999);
 			addTabWidget(m_scroll_lbl);
-			addTabWidget(make_shared<Button>(IRect(dx1 - 36, dy, dx1, dy + row_h), "+", 305));
-			dy += row_step;
+			addTabWidget(make_shared<Button>(artRect(442, 268, 472, 298), "+", 305));
 
-			m_tooltips_btn = make_shared<Button>(IRect(dx0, dy, dx1, dy + row_h), "", 306);
+			m_tooltips_btn = make_shared<Button>(artRect(290, 314, 472, 344), "", 306);
 			addTabWidget(m_tooltips_btn);
 		} else {
-			// Fit all 6 retail volume rows inside left slider rack (x=22..340) without covering brass speaker grille
-			int sx0 = 22, sx1 = min(340, w - 22);
-			int sy = 104;
-			int row_h = 30;
-			int step = max(36, min(44, (h - 152 - row_h) / 5));
-			auto addVolRow = [&](int dec_id, int inc_id, const char *label, int ch_idx,
+			// back/options_sound.zar: four slider rails (x 30..430) take the four retail channels
+			// (master, music, sound fx, speech); FreeFT's extra movie / ambient channels go on the CRT.
+			auto addVolRow = [&](IRect row, int dec_id, int inc_id, const char *label, int ch_idx,
 								 PSoundSlider &slider) {
-				addTabWidget(make_shared<Button>(IRect(sx0, sy, sx0 + 36, sy + row_h), "-", dec_id));
-				slider = make_shared<SoundSlider>(IRect(sx0 + 40, sy, sx1 - 40, sy + row_h), label,
-												  ch_idx);
+				int bw = row.height() + 4;
+				addTabWidget(make_shared<Button>(IRect(row.x(), row.y(), row.x() + bw, row.ey()),
+												 "-", dec_id));
+				slider = make_shared<SoundSlider>(
+					IRect(row.x() + bw + 4, row.y(), row.ex() - bw - 4, row.ey()), label, ch_idx);
 				addTabWidget(slider);
-				addTabWidget(make_shared<Button>(IRect(sx1 - 36, sy, sx1, sy + row_h), "+", inc_id));
-				sy += step;
+				addTabWidget(make_shared<Button>(IRect(row.ex() - bw, row.y(), row.ex(), row.ey()),
+												 "+", inc_id));
 			};
-			addVolRow(400, 401, "MASTER", 0, m_master_lbl);
-			addVolRow(402, 403, "SFX", 1, m_sfx_lbl);
-			addVolRow(404, 405, "VOICE", 2, m_voice_lbl);
-			addVolRow(406, 407, "MUSIC", 3, m_music_lbl);
-			addVolRow(408, 409, "MOVIES", 4, m_movies_lbl);
-			addVolRow(410, 411, "AMBIENT", 5, m_ambient_lbl);
+			addVolRow(artRect(36, 227, 424, 253), 400, 401, "MASTER", 0, m_master_lbl);
+			addVolRow(artRect(36, 285, 424, 311), 406, 407, "MUSIC", 3, m_music_lbl);
+			addVolRow(artRect(36, 343, 424, 369), 402, 403, "SFX", 1, m_sfx_lbl);
+			addVolRow(artRect(36, 401, 424, 427), 404, 405, "SPEECH", 2, m_voice_lbl);
+			addVolRow(artRect(60, 72, 390, 98), 408, 409, "MOVIES", 4, m_movies_lbl);
+			addVolRow(artRect(60, 122, 390, 148), 410, 411, "AMBIENT", 5, m_ambient_lbl);
 		}
 		refreshLabels();
 	}
@@ -751,7 +778,7 @@ class OptionsDialog : public ui::Window {
 				format("GAMMA: %%", (int)std::lround(m_config.gamma * 100.0f), "%").c_str());
 		if(m_scroll_lbl)
 			m_scroll_lbl->setText(
-				format("SCROLL SPEED: %%", (int)std::lround(m_config.scroll_speed * 100.0f), "%")
+				format("SCROLL: %%", (int)std::lround(m_config.scroll_speed * 100.0f), "%")
 					.c_str());
 		if(m_tooltips_btn)
 			m_tooltips_btn->setText(
@@ -776,7 +803,7 @@ class OptionsDialog : public ui::Window {
 	int2 m_cur_res;
 	bool m_cur_fullscreen = false;
 	int m_tab = 0;
-	PButton m_tab_game, m_tab_display, m_tab_sound;
+	shared_ptr<OptionsTabButton> m_tab_game, m_tab_display, m_tab_sound;
 	vector<PWindow> m_tab_widgets;
 	PButton m_diff_btn, m_msg_flow_btn, m_lang_filter_btn, m_violence_btn;
 	PButton m_run_mode_btn, m_formations_btn, m_turn_based_btn, m_fast_tb_btn;
@@ -2489,7 +2516,8 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		} else if(id == 4) { // OPTIONS
 			int2 res = m_gfx_device.window_ref->size();
 			bool fullscreen = m_gfx_device.window_ref->isFullscreen();
-			int2 box_size(min(rect().width() - 40, 640), min(rect().height() - 40, 458));
+			// Retail native size: options_top (57) + options_game body (800x483) + options_bot (60)
+			int2 box_size(min(rect().width(), 800), min(rect().height(), 600));
 			int2 pos = center();
 			m_options_dialog = make_shared<OptionsDialog>(
 				IRect(pos - box_size / 2, pos + box_size / 2), res, fullscreen);
@@ -2686,6 +2714,26 @@ bool MainMenuLoop::onTick(double time_diff) {
 				break;
 			}
 		}
+	}
+
+	// Esc inside a popup of an open dialog (e.g. the CharCreate NAME prompt) only closes the popup;
+	// the key stays blocked until released so the held key doesn't close the dialog next frame.
+	auto has_popup = [](const ui::PWindow &w) {
+		if(w)
+			for(auto &child : w->children())
+				if(child->isPopup() && child->isVisible())
+					return true;
+		return false;
+	};
+	if(esc_pressed && (has_popup(m_char_create_dialog) || has_popup(m_select_char_dialog) ||
+					   has_popup(m_options_dialog) || has_popup(m_load_dialog)))
+		m_esc_blocked = true;
+	if(m_esc_blocked) {
+		if(!m_gfx_device.window_ref->inputState().isKeyDown(InputKey::esc) &&
+		   !(has_popup(m_char_create_dialog) || has_popup(m_select_char_dialog) ||
+			 has_popup(m_options_dialog) || has_popup(m_load_dialog)))
+			m_esc_blocked = false;
+		esc_pressed = false;
 	}
 
 	bool closed_dialog_with_esc = false;

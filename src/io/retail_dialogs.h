@@ -24,6 +24,7 @@ class InputSingleDialog : public ui::Window {
 
 	string text() const;
 	bool onEvent(const ui::Event &) override;
+	void process(const InputState &) override;
 	void drawContents(Canvas2D &) const override;
 
   private:
