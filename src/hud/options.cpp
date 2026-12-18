@@ -417,6 +417,7 @@ void HudOptions::applyAudioPreview(const Config &cfg) {
 	audio::setMusicVolume(clamp(cfg.music_volume * master, 0.0f, 1.0f));
 	audio::setVoiceVolume(clamp(cfg.voice_volume * master, 0.0f, 1.0f));
 	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
+	audio::setMoviesVolume(clamp(cfg.movies_volume * master, 0.0f, 1.0f));
 }
 
 void HudOptions::rebuildQuickKeys() {

@@ -7,6 +7,8 @@
 #include "game/all_orders.h"
 #include "game/base.h"
 #include "game/character.h"
+#include "game/retail_media.h"
+#include "game/trigger_vm.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "navi_map.h"
@@ -219,6 +221,20 @@ MapResult testMap(const string &map_name, int total_ticks) {
 
 		res.passed = true;
 		res.note = has_move_target ? "ok" : "ok (no distant navi target)";
+
+		// Scripted "Play Bink Movie" requests must resolve to a movie file (catalogue §6.13)
+		if(auto *sp = dynamic_cast<SinglePlayerMode *>(world.gameMode())) {
+			string movie = sp->triggerVM().consumePendingMovie();
+			if(!movie.empty()) {
+				// Reported, not failed: tut2a-c.bik need a re-run of `convert` to be present
+				for(const auto &name : retail_media::splitMoviePlaylist(movie)) {
+					bool found = !retail_media::findMovieFile(
+										  string(ResManager::instance().dataPath()), name)
+									  .empty();
+					res.note += string(found ? " [movie " : " [MISSING movie ") + name + "]";
+				}
+			}
+		}
 	} catch(const std::exception &ex) {
 		res.note = string("exception: ") + ex.what();
 	} catch(...) {

@@ -111,6 +111,7 @@ set(HEADERS_freeft_game
     game/perks.h
     game/projectile.h
     game/proto.h
+    game/retail_media.h
     game/single_player_mode.h
     game/sprite.h
     game/thinking_entity.h
@@ -157,6 +158,7 @@ set(SOURCES_freeft_game
     game/perks.cpp
     game/projectile.cpp
     game/proto.cpp
+    game/retail_media.cpp
     game/single_player_mode.cpp
     game/sprite.cpp
     game/sprite_legacy.cpp
@@ -276,6 +278,7 @@ set(HEADERS_freeft_io
 
 set(SOURCES_freeft_io
     io/controller.cpp
+    io/controller_media.cpp
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp

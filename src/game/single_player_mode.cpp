@@ -764,6 +764,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 	for(const auto &mission : state.completed_missions)
 		file << "    <mission>" << xmlEscape(mission) << "</mission>\n";
 	file << "  </completed_missions>\n";
+	for(const auto &movie : state.seen_movies)
+		file << "  <seen_movie>" << xmlEscape(movie) << "</seen_movie>\n";
 	file << "  <campaign_days>" << state.campaign_days << "</campaign_days>\n";
 	file << "  <campaign_hours>" << state.campaign_hours << "</campaign_hours>\n";
 	file << "  <world_map_return_x>" << state.world_map_return_x << "</world_map_return_x>\n";
@@ -927,6 +929,7 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 	CampaignState loaded;
 	loaded.squad_roster.clear();
 	loaded.completed_missions.clear();
+	loaded.seen_movies.clear();
 	loaded.soldiers.clear();
 	string parsed_map;
 
@@ -1191,6 +1194,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "mission", val)) {
 			if(!val.empty())
 				loaded.completed_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "seen_movie", val)) {
+			if(!val.empty())
+				loaded.seen_movies.insert(std::move(val));
 		} else if(extractXmlTag(line, "campaign_days", val)) {
 			parseIntStrict(val, loaded.campaign_days);
 		} else if(extractXmlTag(line, "campaign_hours", val)) {

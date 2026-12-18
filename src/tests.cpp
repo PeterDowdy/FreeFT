@@ -8,6 +8,7 @@
 #include "game/impact.h"
 #include "game/perks.h"
 #include "game/projectile.h"
+#include "game/retail_media.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
@@ -529,6 +530,70 @@ void testPerksVehiclesAndWorldMap() {
 	printf("  PASS\n");
 }
 
+void testRetailMedia() {
+	printf("[TEST] Retail media: movie paths, mission music sets, speech nodes, VO lookup...\n");
+	using namespace retail_media;
+	CHECK(normalizeMovieName("movie\\ss01.bik") == "ss01.bik");
+	CHECK(normalizeMovieName("movie/nuked_brahmin.bik") == "nuked_brahmin.bik");
+	CHECK(normalizeMovieName("LOCALE\\MISSIONS\\TUTORIAL2\\tut2a.bik") ==
+		  "missions/tutorial2/tut2a.bik");
+	CHECK(normalizeMovieName("intro") == "intro.bik");
+	auto playlist = splitMoviePlaylist("movie\\end_movie.bik;movie\\end_A.bik");
+	CHECK(playlist.size() == 2 && playlist[0] == "end_movie.bik" && playlist[1] == "end_a.bik");
+	CHECK(movieTitleKey("ss01.bik") == "movie_name_ss01");
+	CHECK(battleEndStinger("data/music/battle/MX_BA_RAI.mp3") == "MX_BA_RAI_END");
+	CHECK(battleEndStinger("MX_BA_RAI_END").empty());
+
+	namespace fs = std::filesystem;
+	fs::path tmp = fs::temp_directory_path() / "freeft_retail_media_test";
+	std::error_code ec;
+	fs::remove_all(tmp, ec);
+	fs::create_directories(tmp / "movies/missions/tutorial2", ec);
+	fs::create_directories(tmp / "music/locale/missions/mission02", ec);
+	for(const char *f : {"movies/SS01.bik", "movies/missions/tutorial2/tut2a.bik",
+						 "music/locale/missions/mission02/M02_Cypher_B00_W.mp3",
+						 "music/locale/missions/mission02/M02_Cypher_B00_Wclean.mp3",
+						 "music/locale/missions/mission02/M02_Charon_A00_W.mp3"})
+		if(FILE *fp = fopen((tmp / f).string().c_str(), "wb"))
+			fclose(fp);
+	string root = tmp.string() + "/";
+	resetCaches();
+	CHECK(findMovieFile(root, "movie\\ss01.bik").ends_with("SS01.bik"));
+	CHECK(findMovieFile(root, "LOCALE\\MISSIONS\\TUTORIAL2\\tut2a.bik").ends_with("tut2a.bik"));
+	CHECK(findMovieFile(root, "movie\\nope.bik").empty());
+	CHECK(findVoiceFile(root, "M02_Cypher_B00_W", false).ends_with("M02_Cypher_B00_W.mp3"));
+	CHECK(findVoiceFile(root, "m02_cypher_b00_w", true).ends_with("M02_Cypher_B00_Wclean.mp3"));
+	CHECK(findVoiceFile(root, "M02_Charon_A00_W", true).ends_with("M02_Charon_A00_W.mp3"));
+	CHECK(findVoiceFile(root, "M02_Nobody", false).empty());
+
+	// data/mission_media.xml (extracted from the retail .mis headers)
+	auto m01 = missionMusicSet(root, "mission01.xml");
+	CHECK(m01 && m01->base == "MX_ENV_DES" && m01->extra.size() == 3);
+	if(m01) {
+		auto tracks = musicSetTracks(*m01);
+		CHECK(tracks.size() == 6 && tracks[0] == "MX_ENV_DES1.mp3" &&
+			  tracks[1] == "MX_ENV_DES_SS1.mp3" && tracks[2] == "MX_ENV_DES2.mp3" &&
+			  tracks[5] == "MX_ENV_DES_SP1.mp3");
+	}
+	auto b04 = missionMusicSet(root, "maps/bunker04.xml");
+	CHECK(b04 && b04->base == "MX_ENV_DES");
+	auto m04 = missionMusicSet(root, "Mission04.xml");
+	CHECK(m04 && m04->base == "MX_ENV_URB");
+	auto m25 = missionMusicSet(root, "mission25.xml");
+	CHECK(m25 && m25->base == "MX_ENV_CAL" && m25->extra.size() == 1);
+	CHECK(!missionMusicSet(root, "mission09.xml"));
+	const SpeechNode *node = findSpeechNode(root, "mission02.xml", "nCypher_MainDialogue");
+	CHECK(node && node->talk && node->lines.size() == 1 &&
+		  node->lines[0].first == "M02_Cypher_C00_W" && node->lines[0].second == "evPC_TalkToCypher");
+	const SpeechNode *ditty = findSpeechNode(root, "mission02.xml", "ncharon_ditty");
+	CHECK(ditty && !ditty->talk && ditty->lines.size() == 4);
+	resetCaches();
+	fs::remove_all(tmp, ec);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 int main() {
@@ -539,6 +604,7 @@ int main() {
 	testNaviMapPathfinding();
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
+	testRetailMedia();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -406,6 +406,8 @@ static ResPath s_paths[] = {{"tiles/", ResTypeId::tile},
 							{"music/", ResTypeId::music},
 							{"locale/", ResTypeId::vo},
 							{"locale/", ResTypeId::locale},
+							// Tutorial movies (tut2a-c.bik) ship under locale/missions/tutorial2/
+							{"locale/", ResTypeId::movie},
 							{"movie/", ResTypeId::movie},
 							{"", ResTypeId::archive}};
 

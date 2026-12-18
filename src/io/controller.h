@@ -120,7 +120,13 @@ class Controller {
 	void stopBackgroundMusic(float blend_out = 0.8f);
 	void initFogOfWar();
 	void updateFogOfWar();
-	bool playMovie(const string &movie_name);
+	bool playMovie(const string &movie_name, bool scripted = false);
+	void advanceMovieQueue();
+	vector<string> archiveMovies() const;
+	string movieArchiveTitle(const string &movie_name) const;
+	bool playKeyVoiceover(const string &key, bool enqueue = false);
+	string resolveSpeechNodeKey(const string &speech_id) const;
+	void updateMediaQueues();
 	void revealWorldFogAround(int page, float2 norm_pos);
 	bool quickSaveCampaign();
 	void quickLoadCampaign();
@@ -242,6 +248,14 @@ class Controller {
 	audio::PPlayback m_voiceover;
 	audio::PPlayback m_bgm;
 	string m_bgm_track;
+	string m_bgm_stinger;
+	int m_bgm_rotation = 0;
+	bool m_bgm_done = false;
+	bool m_bgm_pending_start = false;
+	vector<string> m_movie_queue;
+	vector<string> m_vo_queue;
+	bool m_vo_debrief_seen = false;
+	bool m_vo_failed_seen = false;
 	VideoPlayer m_video_player;
 
 	// Fog of War coarse grid (0 = unexplored, 1 = explored, 2 = visible)
