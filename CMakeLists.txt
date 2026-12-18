@@ -252,6 +252,7 @@ set(HEADERS_freeft_hud
     hud/options.h
     hud/squad_builder.h
     hud/host_setup.h
+    hud/prompt_dialog.h
     hud/stats.h
     hud/target_info.h
     hud/weapon.h
@@ -278,6 +279,7 @@ set(SOURCES_freeft_hud
     hud/options.cpp
     hud/squad_builder.cpp
     hud/host_setup.cpp
+    hud/prompt_dialog.cpp
     hud/stats.cpp
     hud/target_info.cpp
     hud/weapon.cpp
