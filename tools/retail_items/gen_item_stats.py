@@ -173,6 +173,52 @@ NEW_WEAPONS = {
     'phantasm_ball': 'weapons/Thrown/phantasmBall.ent',
     'powder_bag': 'weapons/Thrown/powderBag.ent',
     'rock': 'weapons/Thrown/rock.ent',
+    # melee / unarmed weapons (converter2)
+    'cleaver': 'weapons/Blades/cleaver.ent',
+    'klingon_knife': 'weapons/Blades/klingonKnife.ent',
+    'scalpel': 'weapons/Blades/scalpel.ent',
+    'shiv': 'weapons/Blades/shiv.ent',
+    'wasp_stinger': 'weapons/Blades/waspSting.ent',
+    'plunger': 'weapons/Melee/plunger.ent',
+    'diamond_spear': 'weapons/Spear/diamondSpear.ent',
+    'dynamite_spear': 'weapons/Spear/dynamiteSpear.ent',
+    'piston_spear': 'weapons/Spear/pistonSpear.ent',
+    'serrated_spear': 'weapons/Spear/serratedSpear.ent',
+    'sharpened_pole': 'weapons/Spear/sharpenedPole.ent',
+    'snake_spear': 'weapons/Spear/snakeSpear.ent',
+    'adamantium_claws': 'weapons/Unarmed/adamClaw.ent',
+    'brass_knuckles': 'weapons/Unarmed/brassKnuckles.ent',
+    'mace_glove': 'weapons/Unarmed/maceGlove.ent',
+    'push_dagger': 'weapons/Unarmed/punchDagger.ent',
+    'punch_gun': 'weapons/Unarmed/punchGun.ent',
+    'razor_glove': 'weapons/Unarmed/razorGlove.ent',
+    'sap_glove': 'weapons/Unarmed/sapGlove.ent',
+    'tiger_claws': 'weapons/Unarmed/tigerClaws.ent',
+    'sten': 'weapons/SMG/stenGunSub.ent',
+}
+ATTACK_TEMPLATE = {
+    'diamond_spear': 'sharpened_spear', 'dynamite_spear': 'sharpened_spear',
+    'piston_spear': 'sharpened_spear', 'serrated_spear': 'sharpened_spear',
+    'sharpened_pole': 'sharpened_spear', 'snake_spear': 'sharpened_spear',
+    'adamantium_claws': 'power_fist', 'brass_knuckles': 'power_fist', 'mace_glove': 'power_fist',
+    'push_dagger': 'power_fist', 'punch_gun': 'power_fist', 'razor_glove': 'power_fist',
+    'sap_glove': 'power_fist', 'tiger_claws': 'power_fist',
+}
+# Retail innate (Lootable = false) ranged robot weapons: no item sprite of their own, so the proto
+# copies the FreeFT weapon used for the same kind of attack (sprite, class, projectile, sound) and
+# takes damage / calibre / magazine / modes from the retail entity. lootable = 0.
+INNATE_WEAPONS = {
+    'robot_laser': ('weapons/Kicks/robotLaser.ent', 'laser_rifle'),
+    'robot_laser_m05': ('Special/Mission05/mis05_robotLaser.ent', 'laser_rifle'),
+    'robot_gatling_laser': ('weapons/Kicks/robotGattlingLaser.ent', 'gatling_laser'),
+    'robot_smg': ('weapons/Kicks/robotSMG.ent', 'uzi'),
+    'robot_rifle': ('weapons/Kicks/robotRifle.ent', 'm16'),
+    'robot_heavy': ('weapons/Kicks/robotHeavy.ent', 'm60'),
+    'robot_minigun': ('weapons/Kicks/robotMiniGun.ent', 'minigun'),
+    'robot_rocket': ('weapons/Kicks/robotRocket.ent', 'rocket_launcher'),
+    'robot_mini_rocket': ('weapons/Kicks/robotMiniRocket.ent', 'rocket_launcher'),
+    'robot_flamer': ('weapons/Kicks/robotFlamer.ent', 'flamer'),
+    'robot_grenade_launcher': ('weapons/Kicks/robotGrenLauncher.ent', 'm79_grenade_launcher'),
 }
 NEW_AMMO = {
     'hcl_acid': 'items/Ammo/ammoAcid.ent',
@@ -271,6 +317,12 @@ NEW_OTHER = {
     'severed_head': 'Special/Mission25/mis25_head.ent',
     'titanic_gem': 'Special/Random/Z23/z23_titanicGem.ent',
     'titanic_sketch': 'Special/Random/Z23/z23_titanicSketch.ent',
+    'fusion_battery': 'Special/Mission05/powercell.ent',
+    'fire_support_beacon': 'Special/Mission24/mis24_beacon.ent',
+    # traps carried as items (no set-trap handler yet)
+    'alarm_trap': 'weapons/Traps/alarmTrap.ent',
+    'grenade_trap': 'weapons/Traps/grenadeTrap.ent',
+    'puffer_mine': 'weapons/Explosives/pufferMine.ent',
 }
 STATUS_NAMES = ('hitPoints', 'radPoints', 'poisonPoints')
 
@@ -673,6 +725,20 @@ class Generator:
             if rid not in sh.rows and not self.add_weapon(rid, path):
                 continue
             WEAPON_MAP.setdefault(rid, path)
+        # attack setup FreeFT can animate, copied from an existing proto of the same kind
+        for rid, donor in ATTACK_TEMPLATE.items():
+            if rid in sh.rows:
+                for col in ('class_id', 'attack_modes', 'impact_id', 'projectile_id', 'sound_prefix'):
+                    sh.set(rid, col, sh.get(donor, col))
+        for rid, (path, donor) in INNATE_WEAPONS.items():
+            if rid not in sh.rows:
+                sh.add_row(rid)
+                for col in sh.columns:
+                    if col not in ('id', 'name', 'description'):
+                        sh.set(rid, col, sh.get(donor, col))
+            sh.set(rid, 'lootable', '0')
+            sh.set(rid, 'cost', '0')
+            WEAPON_MAP.setdefault(rid, path)
         filled = 0
         for rid in list(sh.order):
             if rid.startswith('_'):
@@ -684,6 +750,11 @@ class Generator:
                 continue
             self.fill_weapon(rid, path)
             filled += 1
+        # Retail robots carry no ammo for their innate guns (Hand1 has no Ammo, inventories rarely
+        # hold any): innate weapons fire without ammo (calibre kept in the description only).
+        for rid in INNATE_WEAPONS:
+            if rid in sh.rows:
+                sh.set(rid, 'ammo_class_id', '')
         self.report.append('weapons filled from retail: %d' % filled)
 
     # -- ammo

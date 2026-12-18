@@ -2058,6 +2058,38 @@
       <text:p>Pipboy</text:p>
      </table:table-cell>
     </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>treadmill_man</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/TreadmillMan</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Matrix human (treadmill)</text:p>
+     </table:table-cell>
+    </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048529">
      <table:table-cell table:number-columns-repeated="3"/>
      <table:table-cell table:content-validation-name="val1"/>
@@ -4228,7 +4260,7 @@
       <text:p>A sophisticated power storage device, compatible with many pre-war artifacts.</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>misc</text:p>
+      <text:p>quest</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -6367,6 +6399,96 @@
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>quest</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>fire_support_beacon</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Fire Support Beacon</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission24/Fire Support Beacon</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="500">
+      <text:p>500</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>alarm_trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Bull Horn Trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/Traps/Bullhorn</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A bullhorn and battery set up that lets out a loud tone when the alarm is tripped.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>grenade_trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Explosive Trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/Traps/Grenade Trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Generic explosive trap.  Use it to trap doors, objects etc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1100">
+      <text:p>1100</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>puffer_mine</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Puffer</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/Traps/Puffball</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Low tech tribal weapon made from a fungus.  It releases a cloud of toxic spores when compressed.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>trap</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="350">
+      <text:p>350</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048515">
@@ -9813,6 +9935,7 @@
     <table:table-column table:style-name="co18" table:default-cell-style-name="Default"/>
     <table:table-column table:style-name="co34" table:default-cell-style-name="Default"/>
     <table:table-column table:style-name="co34" table:default-cell-style-name="Default" table:number-columns-repeated="11"/>
+    <table:table-column table:style-name="co34" table:default-cell-style-name="Default" table:number-columns-repeated="1"/>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
       <text:p>id</text:p>
@@ -9894,6 +10017,9 @@
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>ap_single</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>lootable</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -17712,270 +17838,2864 @@
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>switchblade</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>Switchblade</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>weapons/Blades/Switchblade</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>knife</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>knife_attack</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>slash</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.64" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="0.64">
       <text:p>0.64</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="3"/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
       <text:p>knifestab</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="1">
       <text:p>1</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Switchblade</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>The blade of this small knife is held by a spring. When a button on the handle is pressed, the blades shoots out with a satisfying "Sssssshk" sound.</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="1"/>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|swing|melee||1|melee_cheap|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>broken_bottle</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>Broken Bottle</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>weapons/Blades/Broken Bottle</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>knife</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>knife_attack</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>slash</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.45" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="0.45">
       <text:p>0.45</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="3"/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
       <text:p>knifestab</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="1">
       <text:p>1</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Broken Bottle</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>The preferred weapon for advocates of the drunken brawl.</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="1"/>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|swing|melee||1|melee_cheap|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25">
+      <text:p>25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25">
+      <text:p>25</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>monkey_wrench</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>Rusty Old Monkey Wrench</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>weapons/Melee/Pipe Wrench</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club_attack</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>swing</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.3" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="1.3">
       <text:p>1.3</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="4" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="4">
       <text:p>4</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Rusty Old Monkey Wrench</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>A typical wrench used by mechanics for hurting people.</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="1"/>
+     <table:table-cell office:value-type="string">
+      <text:p>swing|swing|melee||1|melee_exp|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="8">
+      <text:p>8</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="18">
+      <text:p>18</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="200">
+      <text:p>200</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="200">
+      <text:p>200</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knockover</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>iron_pipe</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>Iron Pipe</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>weapons/Melee/Iron Pipe</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club_attack</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>swing</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.7" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="0.7">
       <text:p>0.7</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="5" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="5">
       <text:p>5</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Iron Pipe</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>A short length of lead pipe.  Useful for plumbing or pummeling.</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="1"/>
+     <table:table-cell office:value-type="string">
+      <text:p>swing|swing|melee||1|melee|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="12">
+      <text:p>12</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>axe_handle</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>Axe Handle</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>weapons/Melee/Axe Handle</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club_attack</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>swing</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.8" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="0.8">
       <text:p>0.8</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="3">
       <text:p>3</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Axe Handle</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>A wooden axe handle.  It would do more damage if the blade was still attached but it is still a useful weapon.</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="1"/>
+     <table:table-cell office:value-type="string">
+      <text:p>swing|swing|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="12">
+      <text:p>12</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="125">
+      <text:p>125</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="125">
+      <text:p>125</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>claw_hammer</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>Claw hammer</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>weapons/Melee/Hammer</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club_attack</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>swing</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.65" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="0.65">
       <text:p>0.65</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="3">
       <text:p>3</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Claw hammer</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>A large hammer with big handle. Very popular with the muscular crowd.</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="1"/>
+     <table:table-cell office:value-type="string">
+      <text:p>swing|head|melee||1|melee|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>festering_spear</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>Festering Spear</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>weapons/Spears/Festering Spear</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>spear</text:p>
      </table:table-cell>
      <table:table-cell/>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>spear</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>spear_attack</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>thrust throwing</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.87" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="0.87">
       <text:p>0.87</text:p>
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
-     <table:table-cell office:value-type="float" office:value="25" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="25">
       <text:p>25</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>spearstab</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="4" calcext:value-type="float">
+     <table:table-cell office:value-type="float" office:value="4">
       <text:p>4</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>Festering Spear</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>A spear with the tip coated with rotting animal remains. The shaft is wooden, and the tip is hollow steel.</text:p>
      </table:table-cell>
-     <table:table-cell table:number-columns-repeated="1"/>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust|thrust|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|0;throwing|throw|thrown|8|1|throw_exp|1|1.3|0|straight|throwing|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>poison</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>cleaver</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Cleaver</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Blades/Cleaver</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knife_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Heavy Butchers Cleaver. Great for cleaving off cuts of meat (from dead or living animals).</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|swing|melee||1|melee|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="14">
+      <text:p>14</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="250">
+      <text:p>250</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="250">
+      <text:p>250</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>klingon_knife</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>DakTarg</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Blades/Klingon Knife</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knife_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Weapon constructed for a bunch of obsessive TV fans in the 20 century.  It works like a real weapon which is very sad.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|swing|melee||1|melee_cheap|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="12">
+      <text:p>12</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="165">
+      <text:p>165</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="165">
+      <text:p>165</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>scalpel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Scalpel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Blades/Scalpel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knife_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Scalpel with a nicely made surgical steel blade. Very sharp.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|swing|melee||1|melee|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="200">
+      <text:p>200</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="200">
+      <text:p>200</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>shiv</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Shiv</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Blades/Shiv</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knife_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>This home-made knife is as dangerous as it is easily concealed. Its presence can't be detected by others.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|swing|melee||1|melee_cheap|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25">
+      <text:p>25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25">
+      <text:p>25</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>wasp_stinger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Wasp Sting</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/Useful Objects/Wasp Stinger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knife_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knife</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Stinger removed from a mutant wasp.  It is still loaded with the original poison.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|thrust|melee||1|melee_exp|1|1.3|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="11">
+      <text:p>11</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="175">
+      <text:p>175</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="175">
+      <text:p>175</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>poison</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>plunger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Plunger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Melee/Plunger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>pistol</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knife_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>club</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Bludgeoning, thrusting or sucking, take your pick with this trusty weapon.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>slash|swing|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>diamond_spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Diamond Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Spears/Diamond Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust throwing</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spearstab</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A diamond tipped spear which offers great penetration.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust|thrust|melee|2|1|melee|0|1|0|straight|meleeWeapons|1|0;throwing|throw|thrown|8|1|throw_exp|1|1.5|0|straight|throwing|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="15">
+      <text:p>15</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="150">
+      <text:p>150</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="150">
+      <text:p>150</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>dynamite_spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Dynamite Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Spears/Dynamite Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust throwing</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spearstab</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Spear with a stick of dynamite bound to the end.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust|thrust|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|1;throwing|throw|thrown|8|1|throw_exp|1|1|0|straight|throwing|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="30">
+      <text:p>30</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="350">
+      <text:p>350</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="350">
+      <text:p>350</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knockover</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>piston_spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Piston Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Spears/Piston Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust throwing</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spearstab</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Spear with a pneumatic piston built into the end.  It is designed to do more impact damage.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust|thrust|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|0;throwing|throw|thrown|8|1|throw_exp|1|1.5|0|straight|throwing|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="250">
+      <text:p>250</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="250">
+      <text:p>250</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>knockover</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>serrated_spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Serrated Blade</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Spears/Serrated Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust throwing</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spearstab</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Spear with a Serrated Blade.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust|Thrust|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|0;throwing|throw|thrown|8|1|throw_exp|1|1.2|0|straight|throwing|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="8">
+      <text:p>8</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="90">
+      <text:p>90</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="90">
+      <text:p>90</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>sharpened_pole</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Sharpened Pole</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Spears/Sharpened Pole</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust throwing</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spearstab</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A wood pole sharpened at one end.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust|thrust|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|0;throwing|throw|thrown|8|1|throw_exp|1|1.2|0|straight|throwing|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="45">
+      <text:p>45</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="45">
+      <text:p>45</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>snake_spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Snake Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Spears/Snake Spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>spear</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spear_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust throwing</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>spearstab</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A poison tipped pole arm. The shaft is wooden, and the tip is hollow steel filled with poison.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>thrust|thrust|melee|2|1|melee|1|1|0|straight|meleeWeapons|1|0;throwing|throw|thrown|8|1|throw_exp|1|1.3|0|straight|throwing|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>adamantium_claws</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Razor Claws</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Adamantium Claws</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Gloves with extensible built in claws in the back of the hand.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|punch|1|1|0|straight|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="24">
+      <text:p>24</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>brass_knuckles</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Brass Knuckles</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Knuckleduster</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Hardened knuckle grip that is actually made out of steel. They protect your hand, and do more damage, in unarmed combat.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|punch|1|1|0|straight|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>mace_glove</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Mace Glove</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Mace Glove</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Weighted gloves which are covered in spikes</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|h2h_exp_punch|1|1|0|straight|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="75">
+      <text:p>75</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="75">
+      <text:p>75</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>push_dagger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Punch Dagger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Push Dagger</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Spike which fits onto the back of the hand to increase the penetration of a punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|punch|1|1|0|straight|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="14">
+      <text:p>14</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="60">
+      <text:p>60</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="60">
+      <text:p>60</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_gun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Punch Gun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Punch Gun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Hand held weapon that fires a single shotgun shell</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|punch|1|1|0|cone|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="300">
+      <text:p>300</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="300">
+      <text:p>300</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>razor_glove</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Lacerators</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Razor Glove</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Gloves with razor blades built into the back of the hand</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|punch|1|1|0|straight|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="80">
+      <text:p>80</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="80">
+      <text:p>80</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>sap_glove</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Sappers</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Sap Glove</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Lead filled glove which is ideal for beating the crap out of opponents</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|punch|1|1|0|straight|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="60">
+      <text:p>60</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="60">
+      <text:p>60</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>tiger_claws</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Tiger Claws</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Unarmed/Tiger Claws</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>unarmed</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punchheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Gloves with short claws built into the palms.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch|punch|hand2hand||1|punch|1|1|0|straight|unarmed|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>sten</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Sten Gun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/SMGs/Sten </text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>smg</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>9mm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single burst</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="32">
+      <text:p>32</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>smgultra</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="7">
+      <text:p>7</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>The 9mm Sten Gun was developed by the British during WW2 as a cheap alternative to the more expensive Thompson SMG offered the the U.S. The Sten proved to be extremely reliable and, due to its fairly loose tolerances, could perform in poor conditions much more reliably than ostensibly better weapons...</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|short_range|18|1|ranged_single|1|1|0|straight|smallGuns|1|0;burst|burst|short_range|16|3|ranged_burst|0|0.9|0|burst|smallGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="16">
+      <text:p>16</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="24">
+      <text:p>24</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1100">
+      <text:p>1100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1100">
+      <text:p>1100</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_laser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Laser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Rifles/Laser Rifle</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rifle</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>laser</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="80">
+      <text:p>80</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>laser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="12">
+      <text:p>12</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Laser Attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|long_range|45|1|ranged_single|1|1|0|straight|energyWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="70">
+      <text:p>70</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5000">
+      <text:p>5000</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5000">
+      <text:p>5000</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_laser_m05</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Turret</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Rifles/Laser Rifle</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rifle</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>laser</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="80">
+      <text:p>80</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>laser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="12">
+      <text:p>12</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|long_range|30|1|ranged_single|1|1|0|straight|energyWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="15">
+      <text:p>15</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="33">
+      <text:p>33</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5000">
+      <text:p>5000</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5000">
+      <text:p>5000</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_gatling_laser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Gattling Laser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Miniguns/Gatling Laser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>minigun</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>laser</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>burst</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="30">
+      <text:p>30</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>minigunlaser</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="24">
+      <text:p>24</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Gattling Laser Attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>burst|burst|short_range|40|10|ranged_burst|0|1|0|burst|energyWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="7500">
+      <text:p>7500</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="7500">
+      <text:p>7500</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_smg</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>SMG</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/SMGs/Uzi</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>smg</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single burst</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.75">
+      <text:p>0.75</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="30">
+      <text:p>30</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="30">
+      <text:p>30</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>smgheavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Semi-automatic machine gun attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|short_range|25|1|ranged_single|1|1|0|straight|smallGuns|1|0;burst|burst|short_range|20|10|ranged_burst|1|0.9|0|burst|smallGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1250">
+      <text:p>1250</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1250">
+      <text:p>1250</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_rifle</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Rifle</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Rifles/M-16</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rifle</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single burst</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.85">
+      <text:p>0.85</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="16">
+      <text:p>16</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="8">
+      <text:p>8</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="65">
+      <text:p>65</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rifle</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="7">
+      <text:p>7</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Rifle attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|short_range|35|1|ranged_single|1|1|0|straight|smallGuns|1|0;burst|burst|short_range|28|8|ranged_burst|1|0.9|0|burst|smallGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="8">
+      <text:p>8</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="16">
+      <text:p>16</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1300">
+      <text:p>1300</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1300">
+      <text:p>1300</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_heavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Heavy Weapon</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Heavy/M-60</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>heavy</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>burst</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>heavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="23">
+      <text:p>23</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Heavy weapon attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>burst|burst|short_range|35|10|ranged_burst|0|1|0|burst|bigGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="18">
+      <text:p>18</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="26">
+      <text:p>26</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="7">
+      <text:p>7</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3500">
+      <text:p>3500</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3500">
+      <text:p>3500</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_minigun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Mini Gun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Miniguns/50cal Heavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>minigun</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>burst</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.85">
+      <text:p>0.85</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25">
+      <text:p>25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>minigun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="28">
+      <text:p>28</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Mini Gun</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>burst|burst|long_range|15|25|ranged_burst|0|1|0|burst|bigGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="18">
+      <text:p>18</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="35">
+      <text:p>35</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="8">
+      <text:p>8</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="8500">
+      <text:p>8500</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="8500">
+      <text:p>8500</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_rocket</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Rocket Launcher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Rocket/RocketLauncher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rocket</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>rocket</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rocketlauncher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="15">
+      <text:p>15</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Rocket Launcher attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|long_range|40|1|ranged_single_cheap|0|1|0|straight|bigGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2300">
+      <text:p>2300</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2300">
+      <text:p>2300</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knockover</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_mini_rocket</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Rocket Launcher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Rocket/RocketLauncher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rocket</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>rocket</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rocketlauncher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="15">
+      <text:p>15</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Rocket Launcher attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|long_range|40|1|ranged_single_cheap|0|1|0|straight|bigGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25">
+      <text:p>25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2300">
+      <text:p>2300</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2300">
+      <text:p>2300</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>knockover</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_flamer</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Heavy/HeavyFlamer</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>heavy</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>flame</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>burst</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>flamer</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="18">
+      <text:p>18</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>burst|burst|short_range|5|1|ranged_burst|1|1|0|burst|bigGuns|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="45">
+      <text:p>45</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="90">
+      <text:p>90</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2000">
+      <text:p>2000</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2000">
+      <text:p>2000</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_grenade_launcher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Grenade Launcher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Rifles/M-79 Grenade Launcher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rifle</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>rocket</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="55">
+      <text:p>55</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rocketlauncher</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Grenade Launcher attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|short_range|32|1|ranged_single_exp|0|1|0|straight|energyWeapons|1|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="12">
+      <text:p>12</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1200">
+      <text:p>1200</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1200">
+      <text:p>1200</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>none</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048467">
      <table:table-cell table:number-columns-repeated="3"/>

@@ -20,6 +20,7 @@ bool Actor::handleOrder(DieOrder &order, EntityEvent event, const EntityEventPar
 	bool play_sound = event == EntityEvent::sound;
 
 	if(event == EntityEvent::init_order) {
+		m_inventory.removeUnlootable();
 		bool is_fallen = isOneOf(m_action, Action::fall_forward, Action::fall_back,
 								 Action::fallen_back, Action::fallen_forward);
 		bool special_death = isOneOf(order.m_death_id, DeathId::explode, DeathId::fire,

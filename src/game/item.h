@@ -19,6 +19,9 @@ struct ItemProto : public ProtoImpl<ItemProto, EntityProto, ProtoId::item> {
 	string name;
 	float weight;
 	int value = 0; // retail ValueBase (column "value"); 0: not set
+	// Retail "Lootable" (column "lootable", default 1): innate robot / creature weapons are not
+	// left on the corpse.
+	bool lootable = true;
 	int seq_ids[3];
 };
 
