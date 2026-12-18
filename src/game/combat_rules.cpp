@@ -131,13 +131,17 @@ float retailCloseBonus(float distance) {
 	return std::max(0.0f, 34.67f - 7.67f * d);
 }
 
+float retailCloseBonus(float distance, RetailRangeClass range_class) {
+	// MEASURED (FINDINGS R2.4b): hunting rifle (Long) and sniper rifle (Scoped) show the base %
+	// at 1-2 tiles; the close bonus belongs to the Short class only.
+	return range_class == RetailRangeClass::short_range ? retailCloseBonus(distance) : 0.0f;
+}
+
 float retailRangePenalty(float distance, int perception, RetailRangeClass range_class) {
-	// MEASURED for `Range Class` Short (MP5, retail_lab/FINDINGS.md §4/8):
-	//   rangePen = max(0, 6*d - 8*PE - 4), d = Euclidean distance in retail tiles.
-	// PE5 starts at 7.33 tiles, PE2 at 3.33, PE8 at 11.33; 6% per tile after that.
-	// TODO(retail_lab): Long / Scoped / Only Long are NOT measured yet. Until they are, the PE
-	// coefficient is scaled by the Fallout 2 perception multipliers (short 2, long 4,
-	// scoped 5) relative to the measured short value: 8 / 16 / 20 per PE point (UNMEASURED).
+	// MEASURED (retail_lab/FINDINGS.md §4/8 and R2.4b), d = Euclidean distance in retail tiles:
+	//   rangePen = max(0, 6*d - K*PE - 4), K = 8 Short (MP5), 16 Long (hunting rifle),
+	//   20 Scoped (sniper rifle). Long PE5: 55 up to 14 tiles, 43 at 16, 7 at 22; PE8 d26 31.
+	//   Scoped PE5: 55 up to 16, 27 at 22, 3 at 26; PE8 d30 39. Only Long uses the Long value.
 	int pe_coeff = 8;
 	if(range_class == RetailRangeClass::long_range || range_class == RetailRangeClass::only_long)
 		pe_coeff = 16;
@@ -148,7 +152,8 @@ float retailRangePenalty(float distance, int perception, RetailRangeClass range_
 }
 
 float retailRangeModifier(float distance, int perception, RetailRangeClass range_class) {
-	return retailRangePenalty(distance, perception, range_class) - retailCloseBonus(distance);
+	return retailRangePenalty(distance, perception, range_class) -
+		   retailCloseBonus(distance, range_class);
 }
 
 int retailShooterStanceBonus(int stance) {
@@ -184,6 +189,7 @@ int retailHitChance(const HitChanceParams &p) {
 	chance += float(p.stance_bonus);
 	chance -= float(p.target_stance_penalty);
 	chance += float(p.other_modifier);
+	chance += float(p.difficulty_modifier);
 	// The measured points fit to within +-1 with round-to-nearest.
 	int rounded = int(std::floor(chance + 0.5f));
 	return std::clamp(rounded, 0, max_hit_chance);
@@ -192,10 +198,54 @@ int retailHitChance(const HitChanceParams &p) {
 float retailMoveAPPerTile(int stance) {
 	// MEASURED (FINDINGS §10, stored-AP deltas in quicksaves): walk 3.00 tiles = 2.000 AP,
 	// 1.25 tiles = 0.833 AP; run the same; crouched 3.00 tiles = 3.529 AP (= 20/17 per tile).
+	// Prone (FINDINGS R2.10): 2.50 tiles = 3.846 AP, grid path 2.371 = 3.648 AP (= 20/13).
 	if(stance == 0)
-		return 2.0f / 3.0f;
-	// TODO(retail_lab): prone crawl not measured; crouched rate used (UNMEASURED for prone).
+		return 20.0f / 30.0f;
+	if(stance == 2)
+		return 20.0f / 13.0f;
 	return 20.0f / 17.0f;
+}
+
+float retailGridPathLength(float dx, float dz) {
+	float a = std::abs(dx), b = std::abs(dz);
+	float lo = std::min(a, b), hi = std::max(a, b);
+	return hi - lo + 1.41421356f * lo;
+}
+
+float retailDifficultyMult(int difficulty) {
+	// BOS.exe 0x61B990 jump table: 0x3f333333, 1.0, 0x3fa66666, 2.0 (and 5.0 for index 4)
+	switch(difficulty) {
+	case 0:
+		return 0.7f;
+	case 2:
+		return 1.3f;
+	case 3:
+		return 2.0f;
+	case 4:
+		return 5.0f;
+	default:
+		return 1.0f;
+	}
+}
+
+float retailDifficultyFactor(int difficulty, bool attacker_is_player, bool attacker_is_ai,
+							 bool target_is_player, bool target_is_ai) {
+	float m = retailDifficultyMult(difficulty);
+	if(attacker_is_player && target_is_ai)
+		return float(1.0 / double(m));
+	if(attacker_is_ai && target_is_player)
+		return m;
+	return 1.0f;
+}
+
+int retailDifficultyHitModifier(float factor) {
+	// 0x6179e8: (f - 1.0) * 40.0 on the x87 stack, then __ftol (truncation toward zero)
+	return int((double(factor) - 1.0) * 40.0);
+}
+
+float retailArmourDamage(float damage, float dt, float dr, float armour_mult, float dr_mod) {
+	float a = std::clamp(armour_mult, 0.0f, 2.0f);
+	return std::max(0.0f, (damage - dt * a) * (1.0f - std::clamp(dr * a + dr_mod, 0.0f, 0.90f)));
 }
 
 int retailStanceChangeAP(int from_stance, int to_stance) {

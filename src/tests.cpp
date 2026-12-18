@@ -867,13 +867,17 @@ void testCombatText() {
 	CHECK(amountString(0) == "no points of damage");
 	CHECK(amountString(1) == "1 point of damage");
 	CHECK(amountString(7) == "7 points of damage");
-	CHECK(hitVariant(2, 40) == 1 && hitVariant(20, 40) == 2 && hitVariant(30, 40) == 3);
+	// Absolute damage thresholds 20 / 60 (BOS.exe 0x621900, retail_lab FINDINGS R2.24)
+	CHECK(hitVariant(2, 40) == 1 && hitVariant(19, 40) == 1 && hitVariant(20, 40) == 2);
+	CHECK(hitVariant(59, 40) == 2 && hitVariant(60, 40) == 3 && hitVariant(64, 630) == 3);
 	CHECK(hitVariant(13, 30) == 1 && hitVariant(13, 33) == 1); // retail_lab FINDINGS 24
 	CHECK(hitLine(att, tgt, 7, 40, "", "") == "Stitch hit Farsight for 7 points of damage.");
 	CHECK(hitLine(att, tgt, 7, 40, "head", "") ==
 		  "Stitch hit Farsight in the head for 7 points of damage.");
 	CHECK(hitLine(att, tgt, 30, 40, "", "") ==
-		  "Stitch smacked the living shit out of Farsight doing 30 points of damage.");
+		  "Stitch really hit Farsight hard, inflicting 30 points of damage.");
+	CHECK(hitLine(att, tgt, 64, 630, "", "") ==
+		  "Stitch smacked the living shit out of Farsight doing 64 points of damage.");
 	CHECK(hitLine(att, tgt, 9, 40, "eyes", " knocking<sex1_him>unconscious") ==
 		  "Stitch critically hit Farsight in the eyes for 9 points of damage knocking her "
 		  "unconscious.");
@@ -1524,9 +1528,10 @@ void testRetailTrapsOverdoseBooks() {
 	CHECK(overdoseThreshold(5) == 125 && overdoseDeathThreshold(5) == 200);
 	CHECK(!addOverdose(rpg, 100, host) && overdosePoints(rpg) == 100 && host.knocked == 0);
 	CHECK(addOverdose(rpg, 30, host) && host.knocked == 1 && host.killed == 0);
-	advanceTimedEffects(rpg, 10.1, host); // first tick at 10 s (the 2nd dose pushed it by 5 s)
+	// first tick at 30 game s: 5 s of mission time per tick, pushed by the 2nd dose
+	advanceTimedEffects(rpg, 2.0 * overdose_tick + 0.1, host);
 	CHECK(overdosePoints(rpg) == 129 && host.hp == 49);
-	advanceTimedEffects(rpg, 3600.0, host); // decays to 0 at 1 point / 5 s
+	advanceTimedEffects(rpg, 3600.0, host); // decays to 0 at 1 point / tick
 	CHECK(overdosePoints(rpg) == 0 && rpg.timed_effects.empty());
 	CHECK(host.hp == 46); // 1 damage per tick only while above 125 (129 .. 126)
 	addOverdose(rpg, 210, host);
@@ -1736,6 +1741,155 @@ static void testRetailMeasuredHitChance() {
 	CHECK(retailStanceChangeAP(2, 0) == 4 && retailStanceChangeAP(0, 0) == 0);
 	g_passed++; printf("  PASS\n"); }
 
+// retail_lab FINDINGS round 2 (combat5): range classes, prone / grid-path AP, health labels,
+// books, drug clock, overdose, difficulty, ammo variants
+static void testCombat5RetailRound2() {
+	printf("[TEST] Retail measured round 2 (range classes, AP, books, drugs, difficulty)...\n");
+	using namespace game;
+	auto hit = [](float tiles, RetailRangeClass rc, int pe = 5) {
+		HitChanceParams p;
+		p.skill = 77;
+		p.perception = pe;
+		p.target_ac = 22;
+		p.range_class = rc;
+		p.distance = tiles * world_units_per_retail_tile;
+		return retailHitChance(p);
+	};
+	// R2.4b hunting rifle (Long): no close bonus, free range (16 PE + 4) / 6 tiles, floor 0
+	auto L = RetailRangeClass::long_range, S = RetailRangeClass::scoped;
+	for(float d : {1.0f, 2.0f, 6.0f, 8.0f, 10.0f, 12.0f, 14.0f})
+		CHECK(hit(d, L) == 55);
+	CHECK(hit(16, L) == 43 && hit(18, L) == 31 && hit(20, L) == 19 && hit(22, L) == 7);
+	CHECK(hit(26, L) == 0);
+	CHECK(hit(20, L, 8) == 55 && hit(26, L, 8) == 31);
+	CHECK(hit(6, L, 2) == 55 && hit(8, L, 2) == 43 && hit(10, L, 2) == 31);
+	// Sniper rifle (Scoped)
+	for(float d : {1.0f, 3.0f, 6.0f, 10.0f, 16.0f})
+		CHECK(hit(d, S) == 55);
+	CHECK(hit(22, S) == 27 && hit(26, S) == 3 && hit(30, S) == 0);
+	CHECK(hit(30, S, 8) == 39 && hit(10, S, 2) == 39 && hit(12, S, 2) == 27);
+	CHECK(retailCloseBonus(world_units_per_retail_tile, L) == 0.0f &&
+		  retailCloseBonus(world_units_per_retail_tile, RetailRangeClass::short_range) > 26.0f);
+
+	// R2.10 prone crawl 20/13 per tile, along the grid path
+	CHECK(std::abs(2.5f * retailMoveAPPerTile(2) - 3.846f) < 0.001f);
+	CHECK(std::abs(retailGridPathLength(1.75f, -1.5f) - 2.371f) < 0.001f);
+	CHECK(std::abs(retailGridPathLength(1.75f, 1.5f) * retailMoveAPPerTile(2) - 3.648f) < 0.002f);
+	CHECK(retailGridPathLength(3.0f, 0.0f) == 3.0f);
+	// R2.11 door 2 AP, pick-up 1 AP
+	CHECK(ap_cost::activate() == 2 && ap_cost::pickup() == 1);
+
+	// R2.24b health labels: Unhurt only at full, Wounded 3hp >= 2max, Severely 3hp >= max
+	using HS = HealthStatus;
+	auto both = [](int hp, int mx, HS want) {
+		return healthStatusFromHP(hp, mx) == want && healthStatusFromHP(float(hp) / float(mx)) == want;
+	};
+	CHECK(both(30, 30, HS::unhurt) && both(29, 30, HS::wounded) && both(20, 30, HS::wounded));
+	CHECK(both(19, 30, HS::seriously_wounded) && both(10, 30, HS::seriously_wounded));
+	CHECK(both(9, 30, HS::near_death) && both(1, 30, HS::near_death));
+	CHECK(both(38, 38, HS::unhurt) && both(37, 38, HS::wounded) && both(26, 38, HS::wounded));
+	CHECK(both(25, 38, HS::seriously_wounded) && both(13, 38, HS::seriously_wounded));
+	CHECK(both(12, 38, HS::near_death) && both(10, 37, HS::near_death));
+	CHECK(both(299, 300, HS::wounded) && healthStatusFromHP(0, 30) == HS::dead);
+
+	// R2.19 books: gain = min(15, (100 - bought) / 3) on bought points, IN-independent
+	int bought[] = {0, 15, 23, 33, 43, 53, 58, 63, 68, 73, 78, 83, 90, 97, 98, 103, 143};
+	int gains[] = {15, 15, 15, 15, 15, 15, 14, 12, 10, 9, 7, 5, 3, 1, 0, 0, 0};
+	for(int n = 0; n < arraySize(bought); n++)
+		CHECK(retailBookGain(bought[n], false) == gains[n]);
+	CHECK(retailBookGain(80, false) == 6 && retailBookGain(95, false) == 1);
+	CHECK(retailBookGain(0, true) == 22); // Comprehension x1.5 (BOS.exe 0x5c09f1)
+	SoldierRPG rpg;
+	rpg.tag_skills = {0};
+	retailInitSkills(rpg);
+	CHECK(retailBoughtSkillPoints(rpg, 0) == 0 && retailBoughtSkillPoints(rpg, 12) == 0);
+	rpg.skills[0] += 20; // tagged Small Guns, +20 bought (57% -> 77% on the sheet)
+	CHECK(retailBoughtSkillPoints(rpg, 0) == 20);
+	CHECK(retailBookGain(retailBoughtSkillPoints(rpg, 0), false) == 15);
+
+	// R2.21 drug clock: buffout 6 h ends 7 200 000 ms of mission time after use
+	CHECK(std::abs(parseRetailDuration("6h") / retail_game_seconds_per_mission_second - 7200.0) <
+		  1e-6);
+	CHECK(std::abs(parseRetailDuration("18h") / retail_game_seconds_per_mission_second -
+				   21600.0) < 1e-6);
+	CHECK(std::abs(overdose_tick / retail_game_seconds_per_mission_second - 5.0) < 1e-9);
+
+	// R2.20 overdose brackets: first dose n with n * points > 15 * EN + 50, EN = current EN
+	// clamped to racial max + 2 (human 12)
+	auto firstOD = [](int points, int en, int en_per_dose) {
+		for(int n = 1; n < 20; n++) {
+			int cur = std::min(12, en + en_per_dose * (n - 1));
+			if(n * points > overdoseThreshold(cur))
+				return n;
+		}
+		return 0;
+	};
+	CHECK(firstOD(35, 1, 0) == 2 && firstOD(35, 4, 0) == 4 && firstOD(35, 7, 0) == 5);
+	CHECK(firstOD(35, 16, 0) == 7);						   // mentats
+	CHECK(firstOD(80, 7, 0) == 2 && firstOD(80, 10, 0) == 3); // psycho
+	CHECK(firstOD(50, 7, 3) == 5);						   // buffout raises EN itself
+	// The overdosed state wastes the dose and does not kill below 20 * (EN + 5)
+	struct Host : RetailEffectHost {
+		int knocked = 0, killed = 0;
+		void adjustHP(int) override {}
+		float random() override { return 0.5f; }
+		void knockDown() override { knocked++; }
+		void kill() override { killed++; }
+	} host;
+	SoldierRPG od;
+	od.end = 7;
+	CHECK(!addOverdose(od, 80, host) && !isOverdosed(od));
+	CHECK(addOverdose(od, 80, host) && isOverdosed(od) && host.knocked == 1 && host.killed == 0);
+	CHECK(retail_overdose_knockout_seconds > 18.0f && retail_overdose_knockout_seconds < 20.0f);
+
+	// R2.26 difficulty (BOS.exe 0x61B990): squad <-> AI only
+	CHECK(retailDifficultyFactor(3, true, false, true, false) == 1.0f);	// squad on squad
+	CHECK(retailDifficultyFactor(3, false, true, false, true) == 1.0f);	// AI on AI
+	CHECK(retailDifficultyFactor(3, false, true, true, false) == 2.0f);	// AI hits squad
+	CHECK(retailDifficultyFactor(3, true, false, false, true) == 0.5f);	// squad hits AI
+	CHECK(retailDifficultyFactor(1, true, false, false, true) == 1.0f);
+	auto hitMod = [](int diff, bool player_attacks) {
+		return retailDifficultyHitModifier(player_attacks ?
+			retailDifficultyFactor(diff, true, false, false, true) :
+			retailDifficultyFactor(diff, false, true, true, false));
+	};
+	CHECK(hitMod(0, true) == 17 && hitMod(0, false) == -12);
+	CHECK(hitMod(1, true) == 0 && hitMod(1, false) == 0);
+	CHECK(hitMod(2, true) == -9 && hitMod(2, false) == 11);
+	CHECK(hitMod(3, true) == -20 && hitMod(3, false) == 40);
+	// Measured damage per firing interval vs hostiles (Easy x1.7, Hard x0.6, Insane x0.33) is
+	// 1/m times the change in hit chance from a 74% shot
+	auto dealt = [&](int diff) {
+		float f = retailDifficultyFactor(diff, true, false, false, true);
+		return f * float(std::min(95, 74 + hitMod(diff, true))) / 74.0f;
+	};
+	CHECK(std::abs(dealt(0) - 1.7f) < 0.1f && std::abs(dealt(2) - 0.6f) < 0.1f &&
+		  std::abs(dealt(3) - 0.33f) < 0.05f);
+	// Damage taken by the squad per hit: Easy x0.6, Hard x1.1-1.2, Insane x1.8 (n = 5..18)
+	CHECK(retailDifficultyMult(0) < 0.75f && retailDifficultyMult(2) > 1.05f &&
+		  retailDifficultyMult(3) > 1.7f);
+	HitChanceParams hp;
+	hp.skill = 77;
+	hp.target_ac = 22;
+	hp.distance = 6.0f * world_units_per_retail_tile;
+	hp.difficulty_modifier = hitMod(3, true);
+	CHECK(retailHitChance(hp) == 35);
+
+	// R2.25 ammo variants (tables.fods 9mm: Ball 0.9 / 1.2, AP 0.75 / 0.5, JHP 1.6 / 1.2)
+	float raw = 15.0f; // MP5 10-20
+	float ball = retailArmourDamage(raw * 0.9f, 0, 0, 1.2f);
+	float ap = retailArmourDamage(raw * 0.75f, 0, 0, 0.5f);
+	float jhp = retailArmourDamage(raw * 1.6f, 0, 0, 1.2f);
+	CHECK(std::abs(jhp / ball - 1.7f) < 0.1f && std::abs(ap / ball - 0.84f) < 0.02f);
+	float ball_a = retailArmourDamage(raw * 0.9f, 2, 0.25f, 1.2f) / ball;
+	float ap_a = retailArmourDamage(raw * 0.75f, 2, 0.25f, 0.5f) / ap;
+	float jhp_a = retailArmourDamage(raw * 1.6f, 2, 0.25f, 1.2f) / jhp;
+	CHECK(ap_a > jhp_a && jhp_a > ball_a); // measured kept share 71% / 59% / 51%
+	CHECK(std::abs(ap_a - 0.71f) < 0.1f && std::abs(jhp_a - 0.59f) < 0.06f &&
+		  std::abs(ball_a - 0.51f) < 0.08f);
+
+	g_passed++; printf("  PASS\n"); }
+
 // Retail message gate (catalogue §4 messages): FreeFT toasts become retail locale strings or go
 static void testRetailMessageGate() {
 	printf("[TEST] Retail message gate...\n");
@@ -1788,6 +1942,7 @@ int main() {
 	testRetailUiLabels();
 	testRetailMeasuredHitChance();
 	testRetailBreakables();
+	testCombat5RetailRound2();
 	testRetailMessageGate();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

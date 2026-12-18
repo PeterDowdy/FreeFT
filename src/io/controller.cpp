@@ -8,6 +8,7 @@
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
+#include "game/combat_rules.h"
 #include "game/path.h"
 #include "game/retail_campaign.h"
 #include "game/death_match.h"
@@ -3672,7 +3673,9 @@ static string stripRetailColorTags(const string &in) {
 float Controller::walkDistance(const Actor *actor, const float3 &target) const {
 	if(!actor)
 		return 0.0f;
-	float straight = distance(actor->pos().xz(), target.xz());
+	// Retail grid length (straight + 45-degree segments, as SinglePlayerMode::movementAPCost(from,
+	// to)); a detour around obstacles is charged for the tiles actually walked.
+	float straight = retailGridPathLength(target.x - actor->pos().x, target.z - actor->pos().z);
 	int3 from = (int3)actor->pos(), to = (int3)target;
 	if(from == m_walk_cache_from && to == m_walk_cache_to)
 		return m_walk_cache_len;

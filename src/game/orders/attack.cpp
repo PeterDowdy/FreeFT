@@ -46,6 +46,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 	const Entity *target = refEntity(order.m_target);
 
 	if(event == EntityEvent::init_order) {
+		m_last_attack_target = order.m_target;
 		Weapon weapon = m_inventory.weapon();
 		if(!m_proto.canUseWeapon(weapon.classId(), m_stance)) {
 			printf("Can't use weapon: %s\n", weapon.proto().id.c_str());

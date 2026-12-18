@@ -181,21 +181,20 @@ static Difficulty difficultyFromString(const string &str) {
 	return Difficulty::normal;
 }
 
-// Retail difficulty damage factor m (BOS.exe 0x61B990, switch on game.difficulty): Easy 0.7,
-// Normal 1.0, Hard 1.3, Insane 2.0 (a 5th entry, 5.0, is unused by the options). AI -> player
-// damage is multiplied by m, player -> AI damage by 1/m (catalogue row 130).
-static float difficultyEnemyDamageScale(Difficulty diff) {
+// Retail difficulty factor m (BOS.exe 0x61B990; combat_rules.h retailDifficultyMult):
+// Easy 0.7, Normal 1.0, Hard 1.3, Insane 2.0 (catalogue row 130, retail_lab FINDINGS R2.26).
+static int difficultyIndex(Difficulty diff) {
 	switch(diff) {
 	case Difficulty::easy:
-		return 0.7f;
+		return 0;
 	case Difficulty::normal:
-		return 1.0f;
+		return 1;
 	case Difficulty::hard:
-		return 1.3f;
+		return 2;
 	case Difficulty::insane:
-		return 2.0f;
+		return 3;
 	}
-	return 1.0f;
+	return 1;
 }
 
 static void configureVehicleStats(VehicleState &v, const string &vtype) {
@@ -2094,9 +2093,7 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	out_crit = false;
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg) {
-		const Actor *actor = m_world.refEntity<Actor>(ref);
-		if(actor && isAiFaction(actor->factionId())) // any AI team (2+t hostile, -2-t neutral)
-			return difficultyEnemyDamageScale(campaignState().difficulty);
+		// Difficulty scaling is applied on impact (difficultyFactor), where the target is known.
 		return 1.0f;
 	}
 	// Retail derived stats (character_rules.h): flat Melee Damage (ST, Heavy Handed +4,
@@ -2142,10 +2139,17 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	// crit_table.h); the invented crit adders (Talon of Fear, Mysterious Stranger, Way of the
 	// Fruit, Divine Favor, Gambler, Voodoo +15) and the flat x2 crit damage are gone.
 	(void)allow_aimed;
-	// Retail: player -> AI damage x 1/m (see difficultyEnemyDamageScale; the target is assumed
-	// to be an AI actor).
-	mult /= difficultyEnemyDamageScale(campaignState().difficulty);
+	// Difficulty: applied on impact (difficultyFactor), only against AI teams.
 	return mult;
+}
+
+float SinglePlayerMode::difficultyFactor(const Actor &attacker, const Actor &target) const {
+	// BOS.exe 0x61B990 compares the two units' team types: player team (FreeFT faction 0, the
+	// squad) vs AI team (any AI-controlled faction, hostile or neutral).
+	auto isPlayer = [](const Actor &a) { return a.factionId() == 0; };
+	auto isAi = [](const Actor &a) { return isAiFaction(a.factionId()); };
+	return retailDifficultyFactor(difficultyIndex(campaignState().difficulty), isPlayer(attacker),
+								  isAi(attacker), isPlayer(target), isAi(target));
 }
 
 float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type) const {
@@ -3609,6 +3613,27 @@ float SinglePlayerMode::movementAPCost(float world_dist) const {
 		if(int bm = perkRank(*rpg, "Bonus Move"); bm > 0)
 			cost /= 1.0f + 0.2f * float(bm);
 	return cost;
+}
+
+float SinglePlayerMode::movementAPCost(const float3 &from, const float3 &to) const {
+	return movementAPCost(retailGridPathLength(to.x - from.x, to.z - from.z));
+}
+
+bool SinglePlayerMode::chargeInteractionAP(EntityRef actor_ref, bool pickup) {
+	if(campaignState().combat_mode == CombatMode::real_time)
+		return true;
+	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
+	if(!rpg)
+		return true; // AI units: no AP bookkeeping for object use
+	float cost = float(pickup ? ap_cost::pickup() : ap_cost::activate());
+	if(cost <= 1.0f && hasPerkName(*rpg, "Flexible"))
+		return true; // same exemption as spendAP
+	if(rpg->ap < cost) {
+		pushToast("Not enough AP!");
+		return false;
+	}
+	rpg->ap = max(0.0f, rpg->ap - cost);
+	return true;
 }
 
 void SinglePlayerMode::setAutoAttack(EntityRef attacker, EntityRef target,
@@ -6038,7 +6063,8 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 			int entry_id = inv.find(Item(proto));
 			if(entry_id != -1) {
 				inv.remove(entry_id, 1);
-				int gain = retailBookGain(rpg.skills[book.skill_idx], hasPerkName(rpg, "Comprehension"));
+				int gain = retailBookGain(retailBoughtSkillPoints(rpg, book.skill_idx),
+										  hasPerkName(rpg, "Comprehension"));
 				rpg.skills[book.skill_idx] = min(300, rpg.skills[book.skill_idx] + gain);
 				pushToast(string("Read ") + book.display_name + ": +" + std::to_string(gain) + " " +
 						  SoldierRPG::skillName(book.skill_idx) + "!");
@@ -7707,8 +7733,10 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			}
 
-			// Retail timed item effects (game time = simulation time in missions)
-			tickRetailItems(actor, rpg, pc_entry.character().name(), time_diff);
+			// Retail timed item effects: the mission game clock runs 3x mission time
+			// (retail_lab FINDINGS R2.21: 1 game hour = 1 200 000 ms)
+			tickRetailItems(actor, rpg, pc_entry.character().name(),
+							time_diff * retail_game_seconds_per_mission_second);
 
 			// Tick temporary chem timers and skill cooldowns
 			if(rpg.rad_resist_timer > 0.0)
@@ -8470,7 +8498,10 @@ namespace {
 		}
 		void knockDown() override {
 			if(m_actor && !m_actor->isDead() && !m_actor->isDying())
-				m_actor->setOrder(POrder(new GetHitOrder(float3(1.0f, 0.0f, 0.0f), 2.5f)), true);
+				// Retail: "Overdosed" + "Unconscious", ~19 s in real time (FINDINGS R2.20)
+				m_actor->setOrder(POrder(new GetHitOrder(float3(1.0f, 0.0f, 0.0f),
+														 retail_overdose_knockout_seconds)),
+								  true);
 		}
 		void kill() override {
 			if(m_actor && !m_actor->isDead())
@@ -8806,8 +8837,10 @@ bool SinglePlayerMode::useRetailItem(Actor *actor, const Item &item, bool &handl
 		if(skill == -1)
 			return false;
 		inv.remove(entry_id, 1);
-		// Retail increment (BOS.exe 0x5c08a2): min(15, (100 - skill) / 3), x1.5 Comprehension
-		int gain = retailBookGain(rpg->skills[skill], hasPerkName(*rpg, "Comprehension"));
+		// Retail increment (BOS.exe 0x5c08a2, FINDINGS R2.19): min(15, (100 - bought) / 3) on
+		// the skill's bought points, x1.5 Comprehension; the book is used up even at +0.
+		int gain =
+			retailBookGain(retailBoughtSkillPoints(*rpg, skill), hasPerkName(*rpg, "Comprehension"));
 		rpg->skills[skill] = min(retail::skill_cap, rpg->skills[skill] + gain);
 		pushToast("Read " + proto.name + ": +" + std::to_string(gain) + " " +
 				  SoldierRPG::skillName(skill) + "!");
