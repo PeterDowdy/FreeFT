@@ -8191,6 +8191,10 @@ void SinglePlayerMode::tick(double time_diff) {
 						continue;
 					if(toLower(other->proto().id) == "brahmin")
 						continue;
+					// Retail Defensive mode only returns fire at hostiles actively attacking
+					if(m_squad_stance == SquadStance::defensive &&
+					   other->currentOrder() != OrderTypeId::attack)
+						continue;
 					float d = distance(actor->pos(), other->pos());
 					if(d <= best_dist && actor->canSee(other->ref(), false) &&
 					   hasClearLineOfFire(other)) {
