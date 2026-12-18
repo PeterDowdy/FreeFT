@@ -1629,10 +1629,16 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	m_living_vips = m_initial_vips;
 	m_initial_objectives = remainingObjectives();
 
-	// Ensure every campaign mission has a reachable Exit Grid (14 retail maps omit explicit exit_zone),
-	// and never allow an exit_zone overlapping spawn to prematurely end the mission on frame 0.
+	// Retail exit grids start switched off on maps whose script switches them on (Toggle Exit
+	// Grids, Exit Grids On); FreeFT adds no exit grid of its own.
+	if(m_trigger_vm.scriptTogglesExitGridsOn()) {
+		for(int n = 0; n < m_world.entityCount(); n++)
+			if(Trigger *tr = m_world.refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::exit_zone)
+				tr->setActive(false);
+	}
+
 	if(is_mission) {
-		bool has_exit = false;
 		FBox spawn_box;
 		bool has_spawn_box = false;
 		if(!m_pc_spawn_zones.empty()) {
@@ -1640,26 +1646,6 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 				spawn_box = sp_tr->boundingBox();
 				has_spawn_box = true;
 			}
-		}
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			Trigger *tr = m_world.refEntity<Trigger>(n);
-			if(tr && tr->classId() == TriggerClassId::exit_zone) {
-				has_exit = true;
-				if(m_living_enemies > 0 && has_spawn_box && overlaps(spawn_box, tr->boundingBox()))
-					tr->setActive(false);
-			}
-		}
-		if(!has_exit && has_spawn_box) {
-			float3 sc = spawn_box.center();
-			float gy = spawn_box.min().y;
-			FBox ebox(float3(sc.x - 7.0f, gy, sc.z - 7.0f),
-					  float3(sc.x + 7.0f, gy + 12.0f, sc.z + 7.0f));
-			PEntity exit_ent(new Trigger(TriggerClassId::exit_zone, ebox));
-			if(Trigger *etr = dynamic_cast<Trigger *>(exit_ent.get())) {
-				etr->setTag("MissionExit");
-				etr->setActive(false);
-			}
-			m_world.addEntity(std::move(exit_ent));
 		}
 
 		// Spawn campaign vehicle near mission spawn if no vehicle_zone exists within 40 units
@@ -3033,8 +3019,9 @@ bool SinglePlayerMode::tryStealNearby() {
 				pushToast("Target's pockets are already empty.");
 				return false;
 			}
-			awardXP(35, "Steal");
-			pushToast("Stole " + stolen_label + "! (+35 XP)");
+			// Retail awards Steal XP (15) only on the branch where taking the item fails
+			// (BOS.exe 0x55a60b); a successful steal gives none.
+			pushToast("Stole " + stolen_label + "!");
 			return true;
 		}
 
@@ -3185,7 +3172,6 @@ void SinglePlayerMode::applyExplosionBreach(const float3 &pos, float radius, flo
 	int breached_doors = 0;
 	int breached_barriers = 0;
 	int breached_objects = 0;
-	int breached_objectives = 0;
 
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		if(Door *door = m_world.refEntity<Door>(n)) {
@@ -3210,10 +3196,6 @@ void SinglePlayerMode::applyExplosionBreach(const float3 &pos, float radius, flo
 			   lo_tag.find("barrier") != string::npos) {
 				tr->setActive(false);
 				breached_barriers++;
-			} else if(tr->classId() == TriggerClassId::objective_zone) {
-				tr->setActive(false);
-				breached_objectives++;
-				breached_objects++;
 			} else if(tr->classId() == TriggerClassId::trap_zone) {
 				tr->setActive(false);
 				breached_objects++;
@@ -3229,9 +3211,6 @@ void SinglePlayerMode::applyExplosionBreach(const float3 &pos, float radius, flo
 			}
 		}
 	}
-
-	if(breached_objectives > 0)
-		awardXP(breached_objectives * 150, "Objective breached");
 
 	int total = breached_doors + breached_barriers + breached_objects;
 	if(total > 0) {
@@ -3397,6 +3376,7 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
 			continue;
 		}
 		actor->setFactionId(hostile ? 1 : 0);
+		actor->setXpReward(fm.xp_reward);
 		if(hostile)
 			actor->attachAI<ActorBrain>(&m_world);
 		spawned++;
@@ -3460,7 +3440,31 @@ void SinglePlayerMode::dismissMissionFail() {
 	m_mission_fail_reason.clear();
 }
 
-void SinglePlayerMode::awardXP(int amount, const char *reason) {
+// Retail kill experience (BOS.exe Squad::OnKill 0x4e0480, distribute 0x4e0640): a unit killed by
+// a squad member is worth Actor::GetXPValue (0x57d940), int(max(XP Reward, 1) * 2^((level - 1) / 4))
+// with the victim's level; single player has no friend / neutral check. With Tough Guy the amount
+// is doubled ("Tough Guy is now double XP", patch 1.27; the code doubles it), and every living
+// squad member gets the full amount.
+int SinglePlayerMode::retailKillXP(int xp_reward, int victim_xp) {
+	int level = 1;
+	while(level < retail::max_level && victim_xp >= retail::xpForLevel(level + 1))
+		level++;
+	return int(double(max(xp_reward, 1)) * std::pow(2.0, double(level - 1) / 4.0));
+}
+
+int SinglePlayerMode::retailKillXP(const Actor &victim) {
+	int xp = 0, unarmed = 0, st = 0, ag = 0;
+	sscanf(victim.retailUnarmed().c_str(), "%d %d %d %d", &xp, &unarmed, &st, &ag);
+	return retailKillXP(victim.xpReward(), xp);
+}
+
+void SinglePlayerMode::awardKillXP(int amount) {
+	if(campaignState().tough_guy)
+		amount *= 2;
+	awardXP(amount, "Enemy eliminated");
+}
+
+void SinglePlayerMode::awardXP(int amount, const char *reason, EntityRef only) {
 	if(amount <= 0)
 		return;
 
@@ -3470,25 +3474,23 @@ void SinglePlayerMode::awardXP(int amount, const char *reason) {
 	if(client_it != m_clients.end()) {
 		for(const auto &pc_entry : client_it->second.pcs) {
 			Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
-			if(actor && !actor->isDead())
+			if(actor && !actor->isDead() && (!only || actor->ref() == only))
 				recipients.emplace_back(pc_entry.character().name(), actor);
 		}
 	}
-	if(recipients.empty()) {
+	if(recipients.empty() && !only) {
 		for(const auto &name : state.squad_roster)
 			recipients.emplace_back(name, nullptr);
 	}
 
-	// Patch 1.27: "Tough Guy is now double XP"
-	int base_amount = state.tough_guy ? amount * 2 : amount;
+	// Retail AddExperience (0x576fb0) has no modifiers: Stats::AddExp's Swift Learner bonus is
+	// never enabled by its callers (0x577881 ...), so the perk gives nothing.
+	int base_amount = amount;
 	int highest_level = 1;
 	bool leveled_any = false;
 	for(const auto &rec : recipients) {
 		SoldierRPG &rpg = soldierRPG(rec.first);
-		// Swift Learner: +5% per rank, at least +1 (exe)
-		int sl_ranks = perkRank(rpg, "Swift Learner");
-		int soldier_xp =
-			sl_ranks > 0 ? base_amount + max(1, base_amount * 5 * sl_ranks / 100) : base_amount;
+		int soldier_xp = base_amount;
 		rpg.xp = int(min(1000000000LL, (long long)rpg.xp + soldier_xp));
 
 		while(rpg.level < retail::max_level && rpg.xp >= retail::xpForLevel(rpg.level + 1)) {
@@ -4659,21 +4661,6 @@ bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
 		}
 	}
 
-	int obj_disabled = 0;
-	for(int n = 0; n < m_world.entityCount(); n++) {
-		Trigger *trigger = m_world.refEntity<Trigger>(n);
-		if(!trigger || trigger->classId() != TriggerClassId::objective_zone || !trigger->isActive())
-			continue;
-		if(distance(trigger->boundingBox().center(), target_pos) <= blast_radius) {
-			trigger->setActive(false);
-			obj_disabled++;
-		}
-	}
-
-	if(obj_disabled > 0) {
-		awardXP(obj_disabled * 150, "Objective destroyed");
-		pushToast("Objective destroyed!");
-	}
 	applyExplosionBreach(target_pos, blast_radius, cannon_dmg);
 	audio::playSound("bigexplode", 1.0f);
 	pushToast(m_vehicle.type + " cannon fired! (" + std::to_string(m_vehicle.cannon_ammo) +
@@ -4807,7 +4794,7 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 		best_trap->setActive(false);
 		m_detected_traps.erase(best_trap->ref().index());
 		int xp = retailSkillXP(diff);
-		awardXP(xp, "Trap disarmed");
+		awardXP(xp, "Trap disarmed", actor->ref()); // Reason XP: the user only (0x62d940)
 		bool recovered_frag = false;
 		if(params.traps_skill >= 55) {
 			ProtoIndex frag_proto = findProto("frag_grenade", ProtoId::other);
@@ -4921,6 +4908,12 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		}
 	}
 
+	// A retail Switch (not a ScienceSwitch / PowerNode) is a plain Use: no skill, no XP
+	if(best_switch && best_switch->targetMap() == "Switch" &&
+	   m_trigger_vm.useScriptObject(best_switch->tag())) {
+		pushToast("Used " + best_switch->tag());
+		return true;
+	}
 	if(best_switch) {
 		int science = rpg ? rpg->skills[(int)SkillId::science] : 30;
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
@@ -4928,6 +4921,15 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 					  (m_world.random() * 100.0f < clamp(float(science + bonus), 10.0f, 90.0f));
 		if(!hacked) {
 			pushToast("Failed to hack terminal (Science " + std::to_string(science) + "%)");
+			return true;
+		}
+
+		// Retail switches act through the map's triggers (Object Script State)
+		// (the switch stays usable: the script reads every toggle)
+		if(m_trigger_vm.useScriptObject(best_switch->tag())) {
+			if(m_used_switch_xp.insert(best_switch->ref().index()).second)
+				awardXP(retailSkillXP(25), "Science hack", actor->ref());
+			pushToast("Used " + best_switch->tag() + " (Science " + std::to_string(science) + "%)");
 			return true;
 		}
 
@@ -4970,7 +4972,9 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 
 		if(best_switch->isActive()) {
 			best_switch->setActive(false);
-			awardXP(30, "Science hack");
+			// Retail ScienceSwitch (0x5b9e37): clamp(max(difficulty, 25), 15, 150); FreeFT
+			// switches carry no difficulty
+			awardXP(retailSkillXP(25), "Science hack", actor->ref());
 		}
 		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
 		return true;
@@ -4986,13 +4990,10 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 			return true;
 		}
 		nearby_barrier->setActive(false);
-		awardXP(30, "Science hack");
+		awardXP(retailSkillXP(25), "Science hack", actor->ref());
 		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
 		return true;
 	}
-
-	if(sabotageNearbyObjective())
-		return true;
 
 	// Repair (skills[11]): repair damaged active or parked vehicle when nearby
 	bool can_repair_active = m_vehicle.active && m_vehicle.hp > 0 && m_vehicle.hp < m_vehicle.max_hp &&
@@ -5004,13 +5005,17 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		int repair = (rpg ? rpg->skills[(int)SkillId::repair] : 30) + itemSkillBonus(actor, "repair");
 		if(rpg && hasPerkName(*rpg, "Mr. Fixit"))
 			repair += 15;
-		int gain = min(m_vehicle.max_hp - m_vehicle.hp, 20 + repair / 2);
+		int missing_hp = m_vehicle.max_hp - m_vehicle.hp;
+		int gain = min(missing_hp, 20 + repair / 2);
 		m_vehicle.hp = min(m_vehicle.max_hp, m_vehicle.hp + gain);
 		syncVehicleInstanceFromState();
 		// Retail SkillConsumable: a Tool Kit / Super Tool Kit charge per Repair use (5 uses)
 		if(rpg)
 			useToolCharge(actor, *rpg, "repair");
-		awardXP(25, "Vehicle repaired");
+		// Retail (0x58b4c7): clamp(hp restored, 15, 150) to the repairer, none when the
+		// repair brings the vehicle to full ("repairFull")
+		if(gain < missing_hp)
+			awardXP(retailSkillXP(gain), "Vehicle repaired", actor->ref());
 		pushToast("Repaired vehicle (+" + std::to_string(gain) + " HP, Repair " +
 				  std::to_string(repair) + "%)!");
 		return true;
@@ -5058,7 +5063,8 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		if(success) {
 			best_closed_door->setLocked(false);
 			best_closed_door->interact(actor);
-			awardXP(20, "Lockpicked door");
+			// Retail (0x5b1c50): clamp(lock difficulty, 15, 150) to the lockpicker
+			awardXP(retailSkillXP(diff), "Lockpicked door", actor->ref());
 			pushToast("Lockpicked door (Lockpick " + std::to_string(lockpick) + "%)!");
 		} else {
 			pushToast("Failed to lockpick door (Lockpick " + std::to_string(lockpick) + "%)");
@@ -5083,7 +5089,7 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		if(success) {
 			best_closed_container->setLocked(false);
 			best_closed_container->open();
-			awardXP(20, "Unlocked container");
+			awardXP(retailSkillXP(diff), "Unlocked container", actor->ref()); // 0x5ad3f0
 			pushToast("Unlocked container (Lockpick " + std::to_string(lockpick) + "%)!");
 		} else {
 			pushToast("Failed to unlock container (Lockpick " + std::to_string(lockpick) + "%)");
@@ -5438,37 +5444,6 @@ bool SinglePlayerMode::isEncumbered(const Actor *actor) const {
 	if(effectiveStrength(*rpg, actor) > rpg->str)
 		max_w += 25.0f;
 	return carryWeight(actor) > max_w;
-}
-
-bool SinglePlayerMode::sabotageNearbyObjective() {
-	if(!m_pc)
-		return false;
-	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
-	if(!actor || actor->isDead())
-		return false;
-
-	Trigger *best_obj = nullptr;
-	float best_dist = 28.0f;
-	FBox actor_box = actor->boundingBox();
-	for(int n = 0; n < m_world.entityCount(); n++) {
-		Trigger *trigger = m_world.refEntity<Trigger>(n);
-		if(!trigger || trigger->classId() != TriggerClassId::objective_zone || !trigger->isActive())
-			continue;
-		float d = distance(actor_box, trigger->boundingBox());
-		if(d <= best_dist) {
-			best_dist = d;
-			best_obj = trigger;
-		}
-	}
-
-	if(!best_obj)
-		return false;
-
-	best_obj->setActive(false);
-	awardXP(150);
-	pushToast("Objective neutralized (+150 XP)!");
-	applyExplosionBreach(best_obj->boundingBox().center(), 14.0f, 90.0f);
-	return true;
 }
 
 bool SinglePlayerMode::boardNearbyVehicle() {
@@ -6837,7 +6812,9 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			int heal_amount = min(missing, 15 + medic_rpg->skills[(int)SkillId::repair] / 4);
 			adjustActorHP(target_actor, heal_amount);
 			checkRevive();
-			awardXP(20, "Robot field repair");
+			// Retail heal XP (0x57a1d4): clamp(hp healed, 15, 150) to the healer
+			awardXP(retailSkillXP(heal_amount), "Robot field repair",
+					pc(pc_idx) ? actor->ref() : (m_pc ? m_pc->entityRef() : EntityRef()));
 			if(out_healed)
 				*out_healed = heal_amount;
 			if(out_item_name)
@@ -7253,21 +7230,6 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(is_smoke) {
 				m_smoke_clouds.push_back(ActiveSmokeCloud{g.target_pos, 18.0f, 15.0f});
 			} else if(!is_flash) {
-				int obj_disabled = 0;
-				for(int n = 0; n < m_world.entityCount(); n++) {
-					Trigger *trigger = m_world.refEntity<Trigger>(n);
-					if(!trigger || trigger->classId() != TriggerClassId::objective_zone ||
-					   !trigger->isActive())
-						continue;
-					if(distance(trigger->boundingBox().center(), g.target_pos) <= blast_radius) {
-						trigger->setActive(false);
-						obj_disabled++;
-					}
-				}
-				if(obj_disabled > 0) {
-					awardXP(obj_disabled * 150, "Objective destroyed");
-					pushToast("Objective destroyed!");
-				}
 				applyExplosionBreach(g.target_pos, blast_radius, grenade_damage);
 			}
 			audio::playSound("grenadeexplode", 1.0f);
@@ -7648,11 +7610,27 @@ void SinglePlayerMode::tick(double time_diff) {
 				!isValidIndex(findPC(actor->ref())))
 			living_vips++;
 	}
-	if(living < m_living_enemies) {
-		int killed = m_living_enemies - living;
-		awardXP(killed * 75, "Enemy eliminated");
-	}
 	m_living_enemies = living;
+	// Retail kill experience for units the squad killed (any side)
+	int kill_xp = 0;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *actor = m_world.refEntity<Actor>(n);
+		if(!actor || actor->killCounted() || !(actor->isDead() || actor->isDying()))
+			continue;
+		actor->setKillCounted();
+		EntityRef killer = actor->lastAttacker();
+		if(!killer || killer == actor->ref() || !isValidIndex(findPC(killer)))
+			continue;
+		// Squadmates count too (retail: "Gained 1 experience points." for killing one): a PC's
+		// XP Reward is the default 1 floor, scaled by its own level
+		if(SoldierRPG *victim_rpg = soldierRPGForEntity(actor->ref())) {
+			kill_xp += retailKillXP(actor->xpReward(), victim_rpg->xp);
+		} else {
+			kill_xp += retailKillXP(*actor);
+		}
+	}
+	if(kill_xp > 0)
+		awardKillXP(kill_xp);
 
 	if(is_mission && living_vips < m_living_vips)
 		pushToast("Warning: Friendly VIP casualty!");
@@ -8010,20 +7988,6 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			}
 
-			if(m_living_enemies == 0 && remainingObjectives() == 0) {
-				bool activated_any = false;
-				for(int n = 0; n < m_world.entityCount(); n++) {
-					Trigger *tr = m_world.refEntity<Trigger>(n);
-					if(tr && tr->classId() == TriggerClassId::exit_zone && !tr->isActive() &&
-					   tr->tag() != "BunkerExit") {
-						tr->setActive(true);
-						activated_any = true;
-					}
-				}
-				if(activated_any)
-					pushToast("Area cleared! Exit Grid active — return to Exit Grid to complete mission.");
-			}
-
 			FBox actor_box = actor->boundingBox();
 			bool pc_in_radiation = false;
 			for(int n = 0; n < m_world.entityCount(); n++) {
@@ -8039,7 +8003,10 @@ void SinglePlayerMode::tick(double time_diff) {
 								m_in_bunker_exit = true;
 								m_pending_speech_tag = "OPEN_WORLD_MAP";
 							}
-						} else if(m_pending_next_map.empty()) {
+						} else if(m_pending_next_map.empty() && !m_trigger_vm.scriptEndsMission()) {
+							// Maps whose triggers end the mission (End Mission / Goto Mission,
+							// usually on "All Alive at Exit Grid") are left only through them;
+							// the exit grid alone leaves maps without such a script.
 							bool blocked_by_cohesion = false;
 							if(is_mission && !map_str.starts_with("bunker") && m_living_enemies > 0) {
 								int conscious_pcs = 0;
@@ -8087,13 +8054,6 @@ void SinglePlayerMode::tick(double time_diff) {
 							if(next.empty())
 								next = trigger->targetMap();
 							if(next == "VICTORY") {
-								string cur_map = m_world.mapName();
-								if(cur_map.starts_with("mission") && m_living_enemies == 0 &&
-								   remainingObjectives() == 0 &&
-								   campaignState().completed_missions.find(cur_map) ==
-									   campaignState().completed_missions.end()) {
-									campaignState().completed_missions.insert(cur_map);
-								}
 								syncSquadToCampaignState();
 								if(!m_victory_triggered) {
 									m_victory_triggered = true;
@@ -8101,13 +8061,8 @@ void SinglePlayerMode::tick(double time_diff) {
 								}
 							} else if(!next.empty()) {
 								string cur_map = m_world.mapName();
-								if(m_living_enemies == 0 && remainingObjectives() == 0 &&
-								   !m_mission_complete) {
-									// No completion bonus in retail (rewards are trigger-driven)
-									if(!isRandomEncounterMap(cur_map) &&
-									   cur_map.starts_with("mission"))
-										campaignState().completed_missions.insert(cur_map);
-								}
+								// Retail marks a mission complete only through its triggers
+								// (Mission Complete / End Mission)
 								syncSquadToCampaignState();
 								finalizeMissionDebrief(cur_map, false);
 								printf("Exit zone reached! Advancing to %s\n", next.c_str());
@@ -8125,14 +8080,22 @@ void SinglePlayerMode::tick(double time_diff) {
 						m_pending_speech_tag = stag;
 					}
 				} else if(trigger->classId() == TriggerClassId::trap_zone && trigger->isActive()) {
-					if(trigger->tag() != "PlayerMine" && !rpg.sneaking &&
-					   overlaps(actor_box, trigger->boundingBox())) {
-						int trap_idx = trigger->ref().index();
+					// Retail Trap::Think (BOS.exe 0x5cdf80): a pressure mine goes off when a unit
+					// in contact is moving (Walk / Run / Climb actions); sneaking does not
+					// matter and standing on it does not set it off. Light Step: it goes off
+					// only with rand() <= 0.2 (here rolled once per step onto the mine).
+					int trap_idx = trigger->ref().index();
+					bool contact = overlaps(actor_box, trigger->boundingBox());
+					if(!contact)
+						m_light_step_traps.erase(trap_idx);
+					auto act = actor->action();
+					bool moving = act == Action::walk || act == Action::run ||
+								  act == Action::climb_up || act == Action::climb_down;
+					if(trigger->tag() != "PlayerMine" && contact && moving) {
 						if(m_light_step_traps.count(trap_idx) > 0)
 							continue;
-						if(hasPerkName(rpg, "Light Step") && m_world.random() < 0.50f) {
+						if(hasPerkName(rpg, "Light Step") && m_world.random() > 0.2f) {
 							m_light_step_traps.insert(trap_idx);
-							m_detected_traps.insert(trap_idx);
 							pushToast(pc_entry.character().name() + " avoided trap (Light Step)!");
 							continue;
 						}
@@ -8423,27 +8386,8 @@ void SinglePlayerMode::tick(double time_diff) {
 			triggerMissionFailed("Your Brotherhood squad has been wiped out.");
 	}
 
-	if(is_combat_tut && m_initial_enemies > 0 && m_living_enemies == 0 && !m_mission_complete) {
-		m_mission_complete = true;
-		m_complete_timer = 2.5;
-		m_pending_speech_tag = "SUCCESS";
-		campaignState().completed_missions.insert(map_str);
-	} else if(is_mission && (m_initial_enemies > 0 || m_initial_objectives > 0) &&
-			  m_living_enemies == 0 && remainingObjectives() == 0 && !m_mission_complete) {
-		m_mission_complete = true;
-		// Retail rewards come only from mission triggers (Add Experience To Player,
-		// Add Reputation); completion itself grants no scrip, XP or reputation.
-		if(!isRandomEncounterMap(map_str))
-			campaignState().completed_missions.insert(map_str);
-		bool is_victory = map_str.starts_with("mission26");
-		if(is_victory) {
-			m_victory_triggered = true;
-			m_pending_speech_tag = "CAMPAIGN_VICTORY";
-		} else {
-			m_pending_speech_tag = "MISSION_COMPLETE";
-		}
-		finalizeMissionDebrief(map_str, is_victory);
-	}
+	// Retail missions and the combat tutorials end only through their trigger actions
+	// (End Mission / Goto Mission, catalogue §5): no clear-the-map fallback.
 
 	if(is_combat_tut && m_mission_complete && m_pending_next_map.empty()) {
 		m_complete_timer -= time_diff;

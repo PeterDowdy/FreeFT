@@ -12,6 +12,7 @@
 #include "game/impact.h"
 #include "game/proto.h"
 #include "game/retail_campaign.h"
+#include "game/retail_entities.h"
 #include "game/retail_media.h"
 #include "game/single_player_mode.h"
 #include "game/trigger.h"
@@ -115,6 +116,20 @@ bool compareValue(int cur, const TriggerOp &op, const string &fallback_cmp = "")
 ProtoIndex resolveRetailItemProto(const string &raw_name) {
 	if(raw_name.empty())
 		return ProtoIndex();
+
+	// 0. The generated retail entity -> FreeFT proto map (retail_item_map.h) before any guess
+	{
+		string stem = toLower(raw_name);
+		std::replace(stem.begin(), stem.end(), '\\', '/');
+		if(auto slash = stem.rfind('/'); slash != string::npos)
+			stem = stem.substr(slash + 1);
+		if(stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".ent") == 0)
+			stem.resize(stem.size() - 4);
+		if(auto mapped = retail::mapItem(stem, ""))
+			if(auto type = maybeFromString<ProtoId>(mapped->proto_type))
+				if(ProtoIndex mpid = findProto(mapped->proto_id, *type); mpid.isValid())
+					return mpid;
+	}
 
 	// 1. Direct lookup across all item proto categories
 	ProtoIndex pid = findProto(raw_name.c_str(), ProtoId::weapon);
@@ -231,10 +246,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("frag_grenade", ProtoId::other);
 	if(has("molotov"))
 		return tryId("molotov", ProtoId::other);
-	if(has("c4") || has("c-4") || has("plastic_explosive") || has("plastic explosive"))
-		return tryId("c4_explosive", ProtoId::weapon);
-	if(has("dynamite"))
-		return tryId("dynamite", ProtoId::weapon);
 	if(has("plasma") && has("mine"))
 		return tryId("plasma_mine", ProtoId::other);
 	if((has("emp") || has("pulse")) && has("mine"))
@@ -322,23 +333,11 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 							 has("scorcher") || has("yk32") || has("yk42");
 	if(!looks_like_weapon || has("ammo")) {
 		if(has("7.62") || has("762")) {
-			if(has("ap"))
-				return tryId("762mm_ap", ProtoId::ammo);
-			if(has("jhp"))
-				return tryId("762mm_jhp", ProtoId::ammo);
 			return tryId("762mm", ProtoId::ammo);
 		}
 		if(has("5.56") || has("556")) {
-			if(has("ap"))
-				return tryId("556mm_ap", ProtoId::ammo);
-			if(has("jhp"))
-				return tryId("556mm_jhp", ProtoId::ammo);
 			return tryId("556mm", ProtoId::ammo);
 		}
-		if(has("10mm") && has("ap"))
-			return tryId("10mm_ap", ProtoId::ammo);
-		if(has("10mm"))
-			return tryId("10mm_jhp", ProtoId::ammo);
 		if(has("9mm") && has("ap"))
 			return tryId("9mm_ap", ProtoId::ammo);
 		if(has("9mm") && has("jhp"))
@@ -354,8 +353,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 				return tryId("44_mag_jhp", ProtoId::ammo);
 			return tryId("44_mag", ProtoId::ammo);
 		}
-		if(has(".223") || has("223"))
-			return tryId("223_fmj", ProtoId::ammo);
 		if(has(".303") || has("303"))
 			return tryId("303_cal", ProtoId::ammo);
 		if(has("30-06") || has("30_06") || has("30.06") || has("3006"))
@@ -364,8 +361,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 			return tryId("50_du", ProtoId::ammo);
 		if(has(".50") || has("50_bmg") || has("50 bmg") || has("50cal"))
 			return tryId("50_bmg", ProtoId::ammo);
-		if(has("4.7mm") || has("47mm") || has("caseless"))
-			return tryId("47mm_caseless", ProtoId::ammo);
 		if(has("40mm"))
 			return tryId("40mm_grenade", ProtoId::ammo);
 		if(has("needle") && !has("needler"))
@@ -388,8 +383,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("2mm_ec", ProtoId::ammo);
 	if(has("sec_cell") || has("small energy") || has("small_energy"))
 		return tryId("sec_cell", ProtoId::ammo);
-	if(has("mfc_cell") || has("mfc"))
-		return tryId("mfc_cell", ProtoId::ammo);
 	if(has("energy cell") || has("fusion") || has("microfusion") ||
 	   (has("cell") && !has("key") && !has("prison")))
 		return tryId("fusion_cell", ProtoId::ammo);
@@ -419,8 +412,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 			return tryId("45_cal", ProtoId::ammo);
 		if(has("44"))
 			return tryId("44_mag", ProtoId::ammo);
-		if(has("10mm"))
-			return tryId("10mm_jhp", ProtoId::ammo);
 		return tryId("9mm_ball", ProtoId::ammo);
 	}
 
@@ -431,34 +422,24 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("gauss_pistol", ProtoId::weapon);
 	if(has("gauss"))
 		return tryId("gauss_rifle", ProtoId::weapon);
-	if(has("yk32"))
-		return tryId("yk32_pulse_pistol", ProtoId::weapon);
 	if(has("yk42"))
 		return tryId("yk42b_pulse_rifle", ProtoId::weapon);
 	if(has("pulse") && has("pistol"))
 		return tryId("pulse_pistol", ProtoId::weapon);
 	if(has("pulse"))
 		return tryId("pulse_rifle", ProtoId::weapon);
-	if(has("turbo") && has("plasma"))
-		return tryId("turbo_plasma_rifle", ProtoId::weapon);
 	if(has("plasma") && has("pistol"))
 		return tryId("plasma_pistol", ProtoId::weapon);
 	if(has("plasma"))
 		return tryId("plasma_rifle", ProtoId::weapon);
-	if(has("solar") || has("scorcher"))
-		return tryId("solar_scorcher", ProtoId::weapon);
 	if(has("gatling"))
 		return tryId("gatling_laser", ProtoId::weapon);
-	if(has("heavy") && has("laser"))
-		return tryId("heavy_laser_rifle", ProtoId::weapon);
 	if(has("laser") && has("pistol"))
 		return tryId("laser_pistol", ProtoId::weapon);
 	if(has("laser"))
 		return tryId("laser_rifle", ProtoId::weapon);
 	if(has("m79"))
 		return tryId("m79_grenade_launcher", ProtoId::weapon);
-	if(has("grenade") && has("launcher"))
-		return tryId("heavy_grenade_launcher", ProtoId::weapon);
 	if(has("grenade") && has("pistol"))
 		return tryId("grenade_pistol", ProtoId::weapon);
 	if((has("rocket") && has("launcher")) || has("bazooka"))
@@ -492,8 +473,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("m60", ProtoId::weapon);
 	if(has("caws"))
 		return tryId("hk_caws", ProtoId::weapon);
-	if(has("neostead"))
-		return tryId("neostead_shotgun", ProtoId::weapon);
 	if(has("ithaca"))
 		return tryId("ithaca_shotgun", ProtoId::weapon);
 	if(has("pancor") || has("jackhammer"))
@@ -514,8 +493,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("enfield_xl70e", ProtoId::weapon);
 	if(has("m14_rifle"))
 		return tryId("m14_rifle", ProtoId::weapon);
-	if(has("m14"))
-		return tryId("m14", ProtoId::weapon);
 	if(has("m16"))
 		return tryId("m16", ProtoId::weapon);
 	if(has("fn_fal") || has("fn fal"))
@@ -536,8 +513,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("grease_gun", ProtoId::weapon);
 	if(has("uzi"))
 		return tryId("uzi", ProtoId::weapon);
-	if(has("10mm") && has("pistol"))
-		return tryId("10mm_pistol", ProtoId::weapon);
 	if(has("mauser"))
 		return tryId("9mm_mauser", ProtoId::weapon);
 	if(has("casull"))
@@ -558,8 +533,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("beretta", ProtoId::weapon);
 	if(has("speargun") || has("spear_gun") || has("harpoon_gun"))
 		return tryId("speargun", ProtoId::weapon);
-	if(has("super") && has("cattle"))
-		return tryId("super_cattle_prod", ProtoId::weapon);
 	if(has("cattle") && has("prod"))
 		return tryId("cattle_prod", ProtoId::weapon);
 	if(has("mega") && has("fist"))
@@ -652,9 +625,8 @@ bool actorMatchesTag(const Actor *actor, const string &tag) {
 	if(actor->retailTeam() >= 0)
 		if(auto team = parseIndexedRef(tag, "team_"))
 			return actor->retailTeam() == *team;
-	if(!actor->tag().empty() && (ciEquals(actor->tag(), tag) || ciContains(actor->tag(), tag)))
-		return true;
-	return false;
+	// Retail unit tags match whole (mission06 "Hillary" is not "Hillary Front Guard")
+	return !actor->tag().empty() && ciEquals(actor->tag(), tag);
 }
 
 // Retail Breakable / StateBreakable scenery referenced by trigger unit tags (Quantity - Unit,
@@ -1462,7 +1434,18 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	if(!ex_doc)
 		return;
 
+	m_tagged_item_protos.clear();
 	auto loadWaypointsFromDoc = [&](const XmlDocument &doc) {
+		if(auto states = doc.child("object_states"))
+			for(auto node = states.child("object"); node; node = node.sibling("object"))
+				if(string tag(node.tryAttrib("tag", "")); !tag.empty() && !m_object_states.count(tag))
+					m_object_states[tag] = node.tryAttrib<int>("state", 1);
+		if(auto tagged = doc.child("tagged_items"))
+			for(auto node = tagged.child("item"); node; node = node.sibling("item"))
+				if(auto type = maybeFromString<ProtoId>(node.tryAttrib("proto_type", "")))
+					if(ProtoIndex pid = findProto(node.tryAttrib("proto_id", ""), *type);
+					   pid.isValid())
+						m_tagged_item_protos.push_back(pid);
 		if(auto wp_root = doc.child("waypoints")) {
 			for(auto wp_node = wp_root.child("waypoint"); wp_node;
 				wp_node = wp_node.sibling("waypoint")) {
@@ -1529,7 +1512,10 @@ void TriggerVM::loadForMap(ZStr map_name) {
 			op.p2 = string(op_node.tryAttrib("p2", ""));
 			op.p3 = string(op_node.tryAttrib("p3", ""));
 			op.p4 = string(op_node.tryAttrib("p4", ""));
-			op.v = op_node.tryAttrib<int>("v", 0);
+			// "Object State" (0x683211) defaults to 1: the ESH omits it when on
+			bool state_op = op_lo == "object script state" || op_lo == "set object script state" ||
+							op_lo == "check object script state";
+			op.v = op_node.tryAttrib<int>("v", state_op ? 1 : 0);
 			op.v2 = op_node.tryAttrib<int>("v2", 0);
 			op.cmp_op = string(op_node.tryAttrib("op", ""));
 			op.negate = (op_node.tryAttrib<int>("negate", 0) != 0);
@@ -1601,6 +1587,7 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 
 	constexpr int kMaxTriggersPerTick = 20;
 	int fired_this_tick = 0;
+	vector<TriggerRule *> ready;
 
 	for(auto &rule : m_triggers) {
 		if(fired_this_tick >= kMaxTriggersPerTick)
@@ -1661,9 +1648,23 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 		}
 		if(!all_ok)
 			continue;
+		ready.push_back(&rule);
+	}
 
+	// Rules whose conditions held fire after every rule was checked, so an action cannot hide
+	// a state from a later rule in the same pass (mission25: "PRESERVE - Reset Terminals"
+	// clears terminal_elevator right before "VICTORY CONDITIONS" reads it)
+	for(TriggerRule *rule_ptr : ready) {
+		auto &rule = *rule_ptr;
+		if(fired_this_tick >= kMaxTriggersPerTick)
+			break;
+		if(!rule.enabled) // disabled by a rule that fired before it
+			continue;
 		fired_this_tick++;
 		m_fired_count++;
+		static const bool trace = getenv("FREEFT_TRIGGER_TRACE") != nullptr;
+		if(trace)
+			printf("[trigger] %s\n", rule.name.c_str());
 
 		bool paused = false;
 		for(int i = 0; i < (int)rule.actions.size(); i++) {
@@ -1769,11 +1770,20 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 					alive_pcs++;
 			}
 			int val = (metric == "deaths") ? dead_pcs : alive_pcs;
+			if(metric == "itemstagged") {
+				val = 0;
+				for(int i = 0; i < sp.pcCount(); i++)
+					if(const PlayableCharacter *p = sp.pcAt(i))
+						if(const Actor *a = world.refEntity<Actor>(p->entityRef());
+						   a && !a->isDead())
+							val += countTaggedItems(a);
+			}
 			return compareValue(val, op, cmp);
 		}
 		int alive_matched = 0;
 		int dead_matched = 0;
 		int total_matched = 0;
+		int tagged = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
 			if(!a || !actorMatchesTag(a, op.p1))
@@ -1781,12 +1791,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			total_matched++;
 			if(a->isDead())
 				dead_matched++;
-			else if(actorInLocation(world, a, op.loc))
+			else if(actorInLocation(world, a, op.loc)) {
 				alive_matched++;
+				tagged += countTaggedItems(a);
+			}
 		}
 		if(total_matched == 0)
 			return false;
-		int val = (metric == "deaths") ? dead_matched : alive_matched;
+		int val = (metric == "deaths") ? dead_matched : metric == "itemstagged" ? tagged : alive_matched;
 		return compareValue(val, op, cmp);
 	}
 
@@ -1810,6 +1822,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		int target_faction = parseFactionSpec(op.p1, 2);
 		int alive_count = 0;
 		int dead_count = 0;
+		int tagged_count = 0;
 		// Converted retail maps: count the units of the named retail team (the squad's PCs
 		// belong to the squad's team).
 		Maybe<int> retail_team =
@@ -1831,18 +1844,24 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 					continue;
 				if(a->isDead())
 					dead_count++;
-				else if(actorInLocation(world, a, op.loc))
+				else if(actorInLocation(world, a, op.loc)) {
 					alive_count++;
+					tagged_count += countTaggedItems(a);
+				}
 				continue;
 			}
 			if(!factionMatches(world, target_faction, a->factionId()))
 				continue;
 			if(a->isDead())
 				dead_count++;
-			else
+			else {
 				alive_count++;
+				tagged_count += countTaggedItems(a);
+			}
 		}
-		int val = (metric == "deaths") ? dead_count : alive_count;
+		int val = (metric == "deaths")		? dead_count :
+				  (metric == "itemstagged") ? tagged_count :
+											  alive_count;
 		return compareValue(val, op, cmp);
 	}
 
@@ -1853,6 +1872,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		splitMetricCmp(op.p2, metric, cmp);
 		int alive_count = 0;
 		int dead_count = 0;
+		int tagged_count = 0;
 		int total_matched = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
@@ -1867,10 +1887,33 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 				dead_count++;
 			} else if(actorInLocation(world, a, op.loc)) {
 				alive_count++;
+				tagged_count += countTaggedItems(a);
 				if(metric == "hitpoints" && compareValue(a->hitPoints(), op, cmp))
 					return true;
 			}
 		}
+		// The squad's vehicle, named by its retail unit tag (kept in its vehicle_zone's
+		// target_map by the converter): mission04 "Vehicle", mission09 "v_APC", mission24 "Nuke"
+		if(!op.p1.empty() && total_matched == 0)
+			for(int n = 0; n < world.entityCount(); n++) {
+				const Trigger *vz = world.refEntity<Trigger>(n);
+				if(!vz || vz->classId() != TriggerClassId::vehicle_zone || vz->targetMap().empty() ||
+				   !ciEquals(vz->targetMap(), op.p1))
+					continue;
+				total_matched++;
+				const auto &veh = sp.vehicleState();
+				bool ours = vz->ref() == sp.parkedVehicleZone();
+				if(ours && veh.hp <= 0) {
+					dead_count++;
+					continue;
+				}
+				FBox box = vz->boundingBox();
+				if(ours && veh.active)
+					box = FBox(veh.pos - float3(3, 0, 3), veh.pos + float3(3, 4, 3));
+				const Trigger *zone = op.loc.empty() ? nullptr : findZoneTrigger(world, op.loc);
+				if(!zone || overlaps(box, zone->boundingBox()))
+					alive_count++;
+			}
 		bool hp_match = false;
 		total_matched += forEachBreakable(world, op.p1, [&](const Breakable &b) {
 			if(b.isDead())
@@ -1884,7 +1927,9 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			return hp_match;
 		if(!op.p1.empty() && total_matched == 0)
 			return false;
-		int val = (metric == "deaths") ? dead_count : alive_count;
+		int val = (metric == "deaths")		? dead_count :
+				  (metric == "itemstagged") ? tagged_count :
+											  alive_count;
 		return compareValue(val, op, cmp);
 	}
 
@@ -2477,7 +2522,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			});
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
-				if(tr && !tr->tag().empty() &&
+				// A switch's state is its script state; the switch itself stays usable
+				// (mission25 resets terminal_elevator to 0 every tick)
+				if(tr && !tr->tag().empty() && tr->classId() != TriggerClassId::switch_zone &&
 				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1)))
 					tr->setActive(op.v != 0);
 			}
@@ -3269,6 +3316,142 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		}
 		return;
 	}
+}
+
+bool TriggerVM::scriptEndsMission() const {
+	for(const auto &rule : m_triggers)
+		for(const auto &op : rule.actions)
+			if(ciEquals(op.name, "End Mission") || ciEquals(op.name, "Goto Mission"))
+				return true;
+	return false;
+}
+
+// Retail "ItemsTagged" metric: items carrying a Tag Name in the unit's inventory. FreeFT items
+// have no per-instance tag, so every item of a tagged item's proto counts.
+int TriggerVM::countTaggedItems(const Actor *a) const {
+	int count = 0;
+	if(!a || m_tagged_item_protos.empty())
+		return 0;
+	const auto &inv = a->inventory();
+	for(int i = 0; i < inv.size(); i++)
+		for(auto pid : m_tagged_item_protos)
+			if(inv[i].item.proto().index() == pid)
+				count += inv[i].count;
+	for(auto pid : m_tagged_item_protos) {
+		if(!inv.weapon().isDummy() && inv.weapon().proto().index() == pid)
+			count++;
+		if(!inv.armour().isDummy() && inv.armour().proto().index() == pid)
+			count++;
+	}
+	return count;
+}
+
+bool TriggerVM::useScriptObject(const string &tag) {
+	if(tag.empty())
+		return false;
+	bool named = false;
+	for(const auto &rule : m_triggers) {
+		for(const auto &op : rule.conditions)
+			named |= ciEquals(op.p1, tag);
+		for(const auto &op : rule.actions)
+			named |= ciEquals(op.p1, tag);
+	}
+	if(!named)
+		return false;
+	auto it = m_object_states.find(tag);
+	int cur = it == m_object_states.end() ? 1 : it->second;
+	m_object_states[tag] = cur ? 0 : 1;
+	return true;
+}
+
+bool TriggerVM::scriptTogglesExitGridsOn() const {
+	for(const auto &rule : m_triggers)
+		for(const auto &op : rule.actions)
+			if(ciEquals(op.name, "Toggle Exit Grids") && op.v != 0)
+				return true;
+	return false;
+}
+
+vector<Entity *> TriggerVM::conditionSubjects(const TriggerOp &op, World &world,
+											  SinglePlayerMode &sp, bool second) const {
+	vector<Entity *> out;
+	string lo = toLower(op.name);
+	const string &spec = second ? op.p2 : op.p1;
+	auto addPcs = [&]() {
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(const PlayableCharacter *p = sp.pcAt(i))
+				if(Actor *a = world.refEntity<Actor>(p->entityRef()))
+					out.push_back(a);
+	};
+	if(lo == "quantity - team") {
+		Maybe<int> team =
+			world.factions().isValid() ? world.factions().findTeam(spec) : Maybe<int>();
+		if(!team)
+			if(auto idx = parseIndexedRef(spec, "team_"); idx && world.factions().isValid())
+				team = idx;
+		int fac = parseFactionSpec(spec, 2);
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a)
+				continue;
+			if(team) {
+				bool is_pc = a->retailTeam() < 0 && sp.isValidIndex(sp.findPC(a->ref()));
+				int t = a->retailTeam() >= 0 ? a->retailTeam() :
+						is_pc				 ? world.factions().squadTeam() :
+						a->factionId() != 0	 ? world.factions().teamOf(a->factionId()).orElse(-1) :
+											   -1;
+				if(t == *team)
+					out.push_back(a);
+			} else if(factionMatches(world, fac, a->factionId()))
+				out.push_back(a);
+		}
+		return out;
+	}
+	if(lo == "quantity - player kills") {
+		for(int n = 0; n < world.entityCount(); n++)
+			if(Actor *a = world.refEntity<Actor>(n); a && hostileToSquad(world, a->factionId()))
+				out.push_back(a);
+		return out;
+	}
+	if(lo == "can see") {
+		if(spec.empty() && !second)
+			return out;
+		if(isHumanPlayerRef(spec) && !spec.empty()) {
+			addPcs();
+			return out;
+		}
+		for(Actor *a : collectActorsForSpec(world, sp, spec, true))
+			out.push_back(a);
+		return out;
+	}
+	if((lo == "quantity - player" || lo == "all alive at exit grid") && isHumanPlayerRef(spec)) {
+		addPcs();
+		return out;
+	}
+	for(int n = 0; n < world.entityCount(); n++) {
+		Actor *a = world.refEntity<Actor>(n);
+		if(!a)
+			continue;
+		if(spec.empty() ? hostileToSquad(world, a->factionId()) : actorMatchesTag(a, spec))
+			out.push_back(a);
+	}
+	forEachBreakable(world, spec, [&](Breakable &b) { out.push_back(&b); });
+	return out;
+}
+
+bool TriggerVM::setterSatisfies(const TriggerOp &setter, const TriggerOp &cond, World &world,
+								SinglePlayerMode &sp) const {
+	// Same value rule as the Set Variable action
+	int val = setter.v;
+	string p2_lo = toLower(setter.p2);
+	if(p2_lo == "t" || p2_lo == "true" || p2_lo == "yes" || p2_lo == "on")
+		val = 1;
+	else if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
+		val = 0;
+	TriggerVM copy;
+	copy.m_vars = m_vars;
+	copy.m_vars[setter.p1] = val;
+	return copy.evalCondition(cond, world, sp);
 }
 
 } // namespace game

@@ -43,6 +43,7 @@ struct ForceMember {
 	const char *hand2;
 	const char *armour;
 	int hit_points;
+	int xp_reward; // retail "XP Reward" (kill experience)
 };
 
 struct Force {

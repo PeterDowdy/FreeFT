@@ -90,6 +90,26 @@ class TriggerVM {
 	void clearDebriefLines() { m_debrief_lines.clear(); }
 
 	int triggerCount() const { return (int)m_triggers.size(); }
+	const vector<TriggerRule> &rules() const { return m_triggers; }
+	// The map's script ends the mission itself (an End Mission / Goto Mission action)
+	bool scriptEndsMission() const;
+	// The script switches the exit grids on (Toggle Exit Grids with Exit Grids On)
+	bool scriptTogglesExitGridsOn() const;
+	// A unit used the retail switch / node `tag` (Use or Science): its script state flips
+	// between 1 (initial) and 0. True if the map's script refers to the object.
+	bool useScriptObject(const string &tag);
+	const vector<ProtoIndex> &taggedItemProtos() const { return m_tagged_item_protos; }
+	const std::map<string, int> &variables() const { return m_vars; }
+	const std::map<string, int> &objectStates() const { return m_object_states; }
+
+	// sp_test --endings helpers
+	// Actors and breakables a Quantity / Can See / Object condition counts (its p1 or p2 when
+	// `second`), dead ones included.
+	vector<Entity *> conditionSubjects(const TriggerOp &op, World &world, SinglePlayerMode &sp,
+									   bool second = false) const;
+	// True if `cond` would hold after the Set Variable action `setter` (other state unchanged).
+	bool setterSatisfies(const TriggerOp &setter, const TriggerOp &cond, World &world,
+						 SinglePlayerMode &sp) const;
 	int firedCount() const { return m_fired_count; }
 	bool isMinimapJammed() const { return m_minimap_jammed; }
 	const vector<MapWaypoint> &waypoints() const { return m_waypoints; }
@@ -126,6 +146,8 @@ class TriggerVM {
 	std::set<string> m_completed_objectives;
 	vector<string> m_debrief_lines;
 	vector<MapWaypoint> m_waypoints;
+	vector<ProtoIndex> m_tagged_item_protos; // protos of the map's retail tagged items
+	int countTaggedItems(const Actor *a) const;
 	vector<MultiWaypointPatrol> m_multi_patrols;
 	vector<TriggerOp> m_team_ops; // applied team actions, saved with the state
 	// Damaged / destroyed / switched-off breakables by rounded position (saved with the state:

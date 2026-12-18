@@ -360,6 +360,8 @@ static const struct {
 	{"characters/pipboy", {"pipboy", nullptr}},
 	{"characters/treadmillman", {"treadmill_man", nullptr}},
 	{"items/mission specific/random encounters/treadmillman", {"treadmill_man", nullptr}},
+	// mission23 Kerr (mis23_merchant.ent): no FreeFT sprite for the wounded merchant
+	{"items/mission specific/mission23/wounded merchant", {"citizen_male", nullptr}},
 	{"critters/sdc", {"roach_small", nullptr}},
 	{"critters/bdc", {"roach_big", nullptr}},
 	{"critters/mdc", {"roach_king", nullptr}},
@@ -398,7 +400,6 @@ static const char *s_actor_armours[] = {
 	"female:metal_armour",			  "female:power_armour",
 	"mutant:mutant_armour",			  "ghoul:ghoul_armour",
 	"male:environmental_armour",	  "female:environmental_armour",
-	"male:combat_armour",			  "female:combat_armour",
 	"male:environmental_armour_mk2",  "female:environmental_armour_mk2",
 	"male:tesla_armour",			  "female:tesla_armour",
 	"male:raider_armour",			  "female:raider_armour",

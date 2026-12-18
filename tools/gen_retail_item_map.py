@@ -48,7 +48,7 @@ OVERRIDES = {
     'bosmetal': ('armour', 'metal_armour'), 'bosmetal2': ('armour', 'metal_armour_mk2'),
     'bospower': ('armour', 'power_armour'), 'bospower2': ('armour', 'power_armour_mk2'),
     'bosenviro': ('armour', 'environmental_armour'), 'bosenviro2': ('armour', 'environmental_armour_mk2'),
-    'bostesla': ('armour', 'tesla_armour'), 'boscombat': ('armour', 'combat_armour'),
+    'bostesla': ('armour', 'tesla_armour'),
     'raiderarmor': ('armour', 'raider_armour'), 'raiderarmor2': ('armour', 'raider_armour_mk2'),
     'reaverarmor': ('armour', 'reaver_armour'), 'reaverarmor2': ('armour', 'reaver_armour_mk2'),
     'mutantarmor': ('armour', 'mutant_armour'), 'mutantarmor2': ('armour', 'mutant_armour_mk2'),
