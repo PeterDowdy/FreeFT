@@ -155,6 +155,11 @@ ARMOUR_MAP = {
     'mutant_armour_mk2': 'items/Armor/mutantArmor2.ent',
     'combat_armour': None,   # second proto on the Environmental MkII sprite: not retail
 }
+# Retail armours FreeFT lacks: new proto id -> (retail entity, FreeFT proto sharing its sprite whose
+# non-stat columns are copied)
+NEW_ARMOUR = {
+    'diablo_plate': ('items/Armor/diabloPlate.ent', 'mutant_armour_mk2'),
+}
 
 # Retail weapons FreeFT lacks: new proto id -> retail entity (sprites exist in the converted data).
 # Ids already used by Other_items (thrown via the grenade hotkey) get an '_item' suffix, like
@@ -895,6 +900,13 @@ class Generator:
 
     def armours(self):
         sh = self.doc.sheet('Armours')
+        for rid, (path, donor) in NEW_ARMOUR.items():
+            if rid not in sh.rows:
+                sh.add_row(rid)
+                for col in sh.columns:
+                    if col not in ('id', 'name', 'description'):
+                        sh.set(rid, col, sh.get(donor, col))
+            ARMOUR_MAP.setdefault(rid, path)
         for rid in list(sh.order):
             if rid.startswith('_'):
                 continue
@@ -985,7 +997,10 @@ class Generator:
         timer (ms; retail timer mines are set by the player, Detonation TimeLo when given)."""
         kind = (e.get('Trap Type') or e.get('Item Type') or '').lower()
         kind = {'pressure mine': 'pressure', 'timer mine': 'timer', 'trigger mine': 'trigger',
-                'item trap': 'item'}.get(kind, 'pressure')
+                'item trap': 'item',
+                # retail Beacon (mission 24 fire-support strike after Detonation TimeLo): no
+                # RetailTrapKind of its own, the timed charge is the closest
+                'beacon': 'timer'}.get(kind, 'pressure')
         sh.set(rid, 'trap_kind', kind)
         mn, mx = e.get('Min Damage'), e.get('Max Damage')
         sh.set(rid, 'trap_damage', '%d:%d' % (mn or 0, mx if mx is not None else (mn or 0))
