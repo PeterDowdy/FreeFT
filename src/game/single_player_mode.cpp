@@ -3096,22 +3096,10 @@ void SinglePlayerMode::completeScriptObjective(const string &obj) {
 
 void SinglePlayerMode::finalizeMissionDebrief(const string &map_str, bool is_victory) {
 	m_debrief_title = is_victory ? string("Campaign Victory") : ("Mission Complete: " + map_str);
-	if(m_trigger_vm.debriefLines().empty()) {
-		m_trigger_vm.addDebriefLine("Operation Area: " + map_str);
-		if(m_initial_enemies > 0) {
-			int neutralized = max(0, m_initial_enemies - m_living_enemies);
-			m_trigger_vm.addDebriefLine("Hostiles Neutralized: " + std::to_string(neutralized) +
-										" / " + std::to_string(m_initial_enemies));
-		}
-		if(m_initial_vips > 0) {
-			m_trigger_vm.addDebriefLine("VIPs Survived: " + std::to_string(m_living_vips) + " / " +
-										std::to_string(m_initial_vips));
-		}
-		if(isRandomEncounterMap(map_str))
-			m_trigger_vm.addDebriefLine("Reward: +100 Brotherhood Scrip, +100 XP");
-		else if(map_str.starts_with("mission"))
-			m_trigger_vm.addDebriefLine("Reward: +500 Brotherhood Scrip, +250 XP");
-	}
+	// The debrief text is the mission's own MISSION_xx_DEBRIEF lines, added by its "Display
+	// Debrief window and text" trigger. FreeFT's synthetic summary (Operation Area / Hostiles
+	// Neutralized / VIPs Survived / "Reward: +500 Scrip, +250 XP", a reward no longer granted)
+	// was removed.
 	m_debrief_pending = true;
 }
 
