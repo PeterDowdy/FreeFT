@@ -208,6 +208,15 @@ void Entity::playSequence(int seq_idx, bool handle_events) {
 	}
 }
 
+void Entity::finishSequence() {
+	int frame_count = m_sprite.frameCount(m_seq_idx);
+	for(int idx = m_frame_idx + 1; idx < frame_count; idx++)
+		if(m_sprite.frame(m_seq_idx, idx).id >= 0)
+			m_frame_idx = idx;
+	m_oframe_idx = -1;
+	m_is_seq_finished = true;
+}
+
 void Entity::nextFrame() {
 	if(m_oframe_idx != -1)
 		m_oframe_idx++;

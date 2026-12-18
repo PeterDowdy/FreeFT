@@ -51,6 +51,80 @@ static bool tryParseOptionalString(const T &parser, const char *col, string &out
 	return false;
 }
 
+int retailApCost(ApCostType type) {
+	// BOS.exe action-cost table @0x8a8a34
+	static const EnumMap<ApCostType, int> costs = {{
+		6, // h2h_jab
+		4, // kick
+		3, // punch
+		4, // side_kick
+		8, // h2h_exp_jab
+		4, // h2h_exp_punch
+		6, // h2h_exp_side_kick
+		3, // melee_cheap
+		4, // melee
+		5, // melee_exp
+		5, // ranged_burst
+		6, // ranged_spray
+		3, // ranged_single_cheap
+		4, // ranged_single
+		6, // ranged_single_exp
+		4, // set_trap
+		3, // throw_cheap
+		6, // throw_exp
+	}};
+	return costs[type];
+}
+
+vector<WeaponMode> parseWeaponModes(Str text) {
+	vector<WeaponMode> out;
+	string str(text);
+	size_t pos = 0;
+	while(pos < str.size()) {
+		size_t end = str.find(';', pos);
+		if(end == string::npos)
+			end = str.size();
+		string entry = str.substr(pos, end - pos);
+		pos = end + 1;
+		if(entry.empty())
+			continue;
+
+		vector<string> fields;
+		size_t fpos = 0;
+		while(true) {
+			size_t fend = entry.find('|', fpos);
+			fields.emplace_back(entry.substr(fpos, fend == string::npos ? string::npos : fend - fpos));
+			if(fend == string::npos)
+				break;
+			fpos = fend + 1;
+		}
+		fields.resize(13);
+
+		auto toFloat = [](const string &s, float def) { return s.empty() ? def : (float)atof(s.c_str()); };
+		auto toInt = [](const string &s, int def) { return s.empty() ? def : atoi(s.c_str()); };
+
+		WeaponMode mode;
+		mode.mode = fromString<AttackMode>(fields[0].c_str());
+		mode.name = fields[1];
+		if(!fields[2].empty())
+			mode.range_class = fromString<RangeClass>(fields[2].c_str());
+		mode.max_range = toFloat(fields[3], 0.0f);
+		mode.ammo_usage = toInt(fields[4], 1);
+		if(!fields[5].empty())
+			mode.ap_type = fromString<ApCostType>(fields[5].c_str());
+		mode.can_call_shot = toInt(fields[6], 0) != 0;
+		mode.damage_mult = toFloat(fields[7], 1.0f);
+		mode.crit_chance = toInt(fields[8], 0);
+		if(!fields[9].empty())
+			mode.spread = fromString<SpreadType>(fields[9].c_str());
+		mode.skill = fields[10];
+		mode.knockover_mult = toFloat(fields[11], 1.0f);
+		mode.destroy_on_use = toInt(fields[12], 0) != 0;
+		out.emplace_back(std::move(mode));
+	}
+	return out;
+}
+
 WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 	ammo_class_id = parser("ammo_class_id");
 	impact = parser("impact_id");
@@ -70,32 +144,17 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 	tryParseOptional(parser, "min_dmg", min_dmg);
 	tryParseOptional(parser, "max_dmg", max_dmg);
 
-	// Retail AP costs (catalogue §3.2). Preferred source: the retail per-mode
-	// `Action Cost (type)` name (e.g. "Ranged Single Cheap"), resolved through the BOS.exe
-	// ActionTypes table in combat_rules.cpp. Accepted columns: `ap_type` (all modes) and
-	// `ap_type_<mode>` / `action_cost_<mode>` (single, burst, thrust, slash, swing, throwing,
-	// punch, kick). Explicit numeric `ap_single`/`ap_burst` columns override the class default.
 	{
-		string generic;
-		if(!tryParseOptionalString(parser, "ap_type", generic))
-			tryParseOptionalString(parser, "action_cost", generic);
-		for(auto mode : all<AttackMode>) {
-			string col_a = string("ap_type_") + toString(mode);
-			string col_b = string("action_cost_") + toString(mode);
-			string value;
-			if(!tryParseOptionalString(parser, col_a.c_str(), value))
-				tryParseOptionalString(parser, col_b.c_str(), value);
-			if(value.empty())
-				value = generic;
-			ap_types[mode] = value;
-		}
+		string modes_text;
+		if(tryParseOptionalString(parser, "modes", modes_text))
+			modes = parseWeaponModes(modes_text);
+		string text;
+		if(tryParseOptionalString(parser, "damage_type", text))
+			damage_type = fromString<DamageType>(text.c_str());
+		if(tryParseOptionalString(parser, "special_damage", text))
+			special_damage = fromString<SpecialDamage>(text.c_str());
 	}
 
-	// Class defaults = the retail Action Cost (type) used by most retail weapons of that class
-	// (entities.jsonl): pistols/SMGs/rifles/heavy single "Ranged Single" 4, every burst
-	// "Ranged Burst" 5, rockets "Ranged Single Expensive" 6, knives "Melee Cheap" 3,
-	// clubs/spears "Melee" 4, punch "H2H (Punch)" 3. Per-weapon exceptions (cheap pistols 3,
-	// sledges 5, ...) come from the ap_type columns.
 	if(!tryParseOptional(parser, "ap_single", ap_single)) {
 		switch(class_id) {
 		case WeaponClass::unarmed:
@@ -172,24 +231,6 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 			weapon_perk = "knockback";
 	}
 
-	// Retail per-mode `Range Class` (Short / Long / Scoped / OnlyLong). Optional `range_class`
-	// column; without it the FreeFT long_range weapon perk (sniper rifles) maps to Scoped.
-	{
-		string rc;
-		tryParseOptionalString(parser, "range_class", rc);
-		rc = toLower(rc);
-		if(rc == "long")
-			range_class = 1;
-		else if(rc == "scoped")
-			range_class = 2;
-		else if(rc == "onlylong" || rc == "only long" || rc == "only_long")
-			range_class = 3;
-		else if(rc.empty() && weapon_perk == "long_range")
-			range_class = 2;
-		else
-			range_class = 0;
-	}
-
 	if(!tryParseOptional(parser, "cost", cost)) {
 		int base_cost = 0;
 		switch(class_id) {
@@ -246,6 +287,14 @@ void WeaponProto::link() {
 	if(attack_modes & projectile_modes) {
 		ASSERT(projectile.isValid());
 		ranged_range = projectile->max_range;
+
+		// Retail: range comes from the weapon mode, not from the projectile type
+		float retail_range = 0.0f;
+		for(auto &mode : modes)
+			if(isRanged(mode.mode) && (attack_modes & mode.mode))
+				retail_range = max(retail_range, mode.max_range * retail_tile_units);
+		if(retail_range > 0.0f)
+			ranged_range = retail_range;
 	}
 
 	if(attack_modes & ~projectile_modes) {
@@ -269,9 +318,53 @@ void WeaponProto::link() {
 	}
 }
 
-float Weapon::range(AttackMode mode) const {
-	return isRanged(mode) ? proto().ranged_range : proto().melee_range;
+const WeaponMode *WeaponProto::findMode(AttackMode mode) const {
+	for(auto &wmode : modes)
+		if(wmode.mode == mode)
+			return &wmode;
+	return nullptr;
 }
+
+int WeaponProto::apCost(AttackMode mode) const {
+	if(auto *wmode = findMode(mode))
+		return retailApCost(wmode->ap_type);
+	// Fallbacks: retail-majority class defaults (catalogue §3.2).
+	if(mode == AttackMode::burst)
+		return ap_burst > 0 ? ap_burst : 5;
+	if(mode == AttackMode::kick)
+		return retailActionCost("H2H (Kick)", 4);
+	if(mode == AttackMode::throwing && (class_id == WeaponClass::spear || class_id == WeaponClass::knife))
+		return retailActionCost("Throw", 3);
+	return ap_single > 0 ? ap_single : (isRanged(mode) ? 4 : 3);
+}
+
+float WeaponProto::maxRange(AttackMode mode) const {
+	if(isRanged(mode)) {
+		if(auto *wmode = findMode(mode); wmode && wmode->max_range > 0.0f)
+			return wmode->max_range * retail_tile_units;
+		return ranged_range;
+	}
+	return melee_range;
+}
+
+bool WeaponProto::canCallShot(AttackMode mode) const {
+	if(auto *wmode = findMode(mode))
+		return wmode->can_call_shot;
+	return mode != AttackMode::burst;
+}
+
+float WeaponProto::modeDamageMult(AttackMode mode) const {
+	auto *wmode = findMode(mode);
+	return wmode ? wmode->damage_mult : 1.0f;
+}
+
+int WeaponProto::ammoUsage(AttackMode mode) const {
+	if(auto *wmode = findMode(mode))
+		return wmode->ammo_usage;
+	return mode == AttackMode::burst ? max(1, burst_ammo) : 1;
+}
+
+float Weapon::range(AttackMode mode) const { return proto().maxRange(mode); }
 
 bool Weapon::canKick() const {
 	return isOneOf(classId(), WeaponClass::unarmed, WeaponClass::knife, WeaponClass::pistol,
@@ -336,21 +429,5 @@ const string Weapon::paramDesc() const {
 	return string(out.text());
 }
 
-int WeaponProto::apCost(AttackMode mode) const {
-	if(const RetailActionType *type = findRetailActionType(ap_types[mode].c_str()))
-		return type->cost;
-	switch(mode) {
-	case AttackMode::burst:
-		return ap_burst;
-	case AttackMode::kick:
-		return retailActionCost("H2H (Kick)", 4);
-	case AttackMode::throwing:
-		return class_id == WeaponClass::spear || class_id == WeaponClass::knife ?
-				   retailActionCost("Throw", 3) :
-				   ap_single;
-	default:
-		return ap_single;
-	}
-}
 
 }

@@ -120,3 +120,34 @@ constexpr float retail_friendly_fire_scale = 0.25f;
 int retailStimpakHeal(float roll);
 
 }
+
+namespace game {
+
+// ---------------------------------------------------------------------------
+// Enemy AI (catalogue §3.15): tables/aitable.txt, verbatim.
+// ---------------------------------------------------------------------------
+enum class AINature { def, dummy, critter, coward, aggressor, squeeler, patrol, repair_bot, turret,
+					  looter, count };
+enum class AIEvent { took_damage, see_target, see_corpse, see_trap, hear_combat, caught_thief,
+					 override_passify, override_flee, override_attack, count };
+enum class AIDemeanour { attack, move_flee, move_cover, move_wander, misc_assist_heal,
+						 misc_eat_corpse, misc_lay_trap, misc_disarm_trap, misc_trigger_alarm,
+						 misc_investigate, count };
+constexpr int ai_nature_count = (int)AINature::count;
+constexpr int ai_event_count = (int)AIEvent::count;
+constexpr int ai_demeanour_count = (int)AIDemeanour::count;
+
+// Nature by retail name ("Default", "Coward", "Aggressor", ...); Default if unknown.
+AINature aiNatureFromName(const char *name);
+const char *aiNatureName(AINature);
+
+// Weight of demeanour `d` for `nature` reacting to `event`. How retail combines the three
+// tables is UNDOCUMENTED; interpretation: starting + nature preference + event reaction.
+int aiDemeanourWeight(AINature nature, AIEvent event, AIDemeanour d);
+
+// Weighted random choice among the allowed demeanours (roll in [0, 1)); returns
+// AIDemeanour::count if every allowed weight is zero.
+AIDemeanour aiChooseDemeanour(AINature nature, AIEvent event, float roll,
+							  const bool allowed[ai_demeanour_count]);
+
+}

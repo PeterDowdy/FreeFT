@@ -179,3 +179,80 @@ int retailStimpakHeal(float roll) {
 }
 
 }
+
+namespace game {
+
+static const char *s_nature_names[ai_nature_count] = {
+	"Default", "Dummy", "Critter", "Coward", "Aggressor",
+	"Squeeler", "Patrol", "RepairBot", "Turret", "Looter"};
+
+// aitable.txt: starting_demeanours
+static const int s_starting[ai_demeanour_count] = {4, 2, 3, 5, 2, 0, 0, 3, 4, 3};
+// aitable.txt: demeanours_versus_natures (rows = natures)
+static const int s_vs_nature[ai_nature_count][ai_demeanour_count] = {
+	{5, 5, 0, 0, 0, 0, 0, 0, 0, 0},	 // Default
+	{0, 0, 0, 0, 0, 0, 0, 0, 0, 0},	 // Dummy
+	{5, 5, 0, 0, 0, 0, 0, 0, 0, 0},	 // Critter
+	{2, 5, 0, 0, 0, 0, 0, 0, 0, 0},	 // Coward
+	{8, 4, 0, 0, 0, 0, 0, 0, 0, 0},	 // Aggressor
+	{4, 3, 0, 0, 0, 0, 0, 0, 10, 0}, // Squeeler
+	{8, 3, 0, 0, 0, 0, 0, 0, 0, 7},	 // Patrol
+	{0, 0, 0, 0, 10, 0, 0, 0, 0, 0}, // Repair Only
+	{10, 0, 0, 0, 0, 0, 0, 0, 0, 0}, // Turret
+	{8, 3, 0, 0, 0, 8, 0, 0, 0, 7},	 // Looter
+};
+// aitable.txt: demeanours_versus_events (rows = events)
+static const int s_vs_event[ai_event_count][ai_demeanour_count] = {
+	{8, 4, 0, 0, 0, 0, 0, 0, 8, 0},	 // tookDamage
+	{6, 2, 0, 0, 0, 0, 0, 0, 7, 0},	 // seeTarget
+	{0, 0, 0, 0, 0, 8, 0, 0, 0, 8},	 // seeCorpse
+	{0, 0, 0, 0, 0, 0, 0, 0, 0, 0},	 // seeTrap
+	{6, 2, 0, 0, 0, 0, 0, 0, 10, 0}, // hearCombat
+	{8, 0, 0, 0, 0, 0, 0, 0, 8, 0},	 // caughtThief
+	{0, 0, 0, 0, 0, 0, 0, 0, 0, 0},	 // overridePassify
+	{0, 20, 0, 0, 0, 0, 0, 0, 0, 0}, // overrideFlee
+	{20, 0, 0, 0, 0, 0, 0, 0, 8, 0}, // overrideAttack
+};
+
+AINature aiNatureFromName(const char *name) {
+	if(name)
+		for(int n = 0; n < ai_nature_count; n++)
+			if(equalNoCase(s_nature_names[n], name))
+				return AINature(n);
+	return AINature::def;
+}
+
+const char *aiNatureName(AINature nature) {
+	return s_nature_names[std::clamp((int)nature, 0, ai_nature_count - 1)];
+}
+
+int aiDemeanourWeight(AINature nature, AIEvent event, AIDemeanour d) {
+	int n = std::clamp((int)nature, 0, ai_nature_count - 1);
+	int e = std::clamp((int)event, 0, ai_event_count - 1);
+	int k = std::clamp((int)d, 0, ai_demeanour_count - 1);
+	// Dummy (all-zero preferences) never acts.
+	if(nature == AINature::dummy)
+		return 0;
+	return s_starting[k] + s_vs_nature[n][k] + s_vs_event[e][k];
+}
+
+AIDemeanour aiChooseDemeanour(AINature nature, AIEvent event, float roll,
+							  const bool allowed[ai_demeanour_count]) {
+	int total = 0;
+	for(int d = 0; d < ai_demeanour_count; d++)
+		if(allowed[d])
+			total += aiDemeanourWeight(nature, event, AIDemeanour(d));
+	if(total <= 0)
+		return AIDemeanour::count;
+	int pick = std::clamp(int(roll * float(total)), 0, total - 1);
+	for(int d = 0; d < ai_demeanour_count; d++) {
+		if(!allowed[d])
+			continue;
+		pick -= aiDemeanourWeight(nature, event, AIDemeanour(d));
+		if(pick < 0)
+			return AIDemeanour(d);
+	}
+	return AIDemeanour::count;
+}
+
+}

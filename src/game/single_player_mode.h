@@ -137,6 +137,16 @@ struct SoldierRPG {
 	// Retail `Bandaged` status (stat.txt: "bandaged to the point where First Aid is no longer
 	// possible"). Interpretation: set by a successful First Aid, cleared by new damage or rest.
 	bool bandaged = false;
+	// Retail per-character sentry (Manual p.17-18, catalogue §3.14): mode Off / Defensive /
+	// Aggressive and the accuracy threshold level 0..3 (95/66/33/1%, right-click).
+	// -1 = follow the squad-wide stance.
+	int sentry_mode = -1;
+	int sentry_threshold = 1; // default level undocumented
+	// Defensive "returns fire": the last attacker of this soldier and when it hit.
+	EntityRef last_attacker;
+	double last_hit_time = -100.0;
+	// Defensive: "alert you when an enemy is spotted by flashing their character tab".
+	bool sentry_alert = false;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int psycho_int_penalty = 0;
@@ -321,7 +331,9 @@ class SinglePlayerMode : public GameMode {
 	// i.e. they take a full turn for characters with a smaller pool.
 	int skillAPCost(int skill_id) const;
 	// Weapon skill % used for the retail to-hit roll, or -1 if `ref` has no RPG sheet.
-	int weaponSkill(EntityRef ref, const Weapon &weapon) const;
+	// `mode_skill` is the retail per-mode skill name (smallGuns, bigGuns, energyWeapons,
+	// unarmed, meleeWeapons, throwing); empty = choose by weapon class.
+	int weaponSkill(EntityRef ref, const Weapon &weapon, const string &mode_skill = {}) const;
 	// Perception used by the retail range modifier (incl. Sharpshooter), -1 if no RPG sheet.
 	int hitChancePerception(EntityRef ref) const;
 	// Additive to-hit bonus from traits/perks (Targeting Computer +15).
@@ -387,7 +399,14 @@ class SinglePlayerMode : public GameMode {
 	void cycleSquadFormation();
 	static const char *formationName(SquadFormation f);
 	SquadStance squadStance() const { return m_squad_stance; }
-	void setSquadStance(SquadStance s) { m_squad_stance = s; }
+	void setSquadStance(SquadStance s);
+	// Per-character sentry mode (SentryMode::passive = retail Off) for PC slot `pc_index`.
+	SentryMode sentryMode(int pc_index) const;
+	void setSentryMode(int pc_index, SentryMode mode);
+	// Accuracy threshold % below which the sentry won't fire (95/66/33/1).
+	int sentryThreshold(int pc_index) const;
+	void cycleSentryThreshold(int pc_index);
+	bool sentryAlert(int pc_index) const;
 	void cycleSquadStance();
 	static const char *stanceName(SquadStance s);
 	void moveSquadInFormation(const float3 &dest, bool run);

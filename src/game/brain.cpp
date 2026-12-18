@@ -27,7 +27,110 @@ ThinkingEntity *Brain::entity() const { return m_world->refEntity<ThinkingEntity
 Actor *Brain::actor() const { return m_world->refEntity<Actor>(m_entity_ref); }
 
 ActorBrain::ActorBrain(World *world, EntityRef ref)
-	: Brain(world, ref), m_delay(0.0f), m_move_delay(frand() * 3.0f), m_failed_orders(0) {}
+	: Brain(world, ref), m_delay(0.0f), m_move_delay(frand() * 3.0f), m_failed_orders(0) {
+	if(const Actor *a = actor())
+		m_nature = aiNatureFromName(a->proto().actor->ai_nature.c_str());
+	else
+		m_nature = AINature::turret; // turrets: aitable "Turret" nature (attack 10)
+}
+
+void ActorBrain::onAIEvent(AIEvent event) {
+	Actor *actor = this->actor();
+	bool allowed[ai_demeanour_count] = {};
+	allowed[(int)AIDemeanour::attack] = true;
+	if(actor) {
+		// FreeFT interpretation (retail combination rule undocumented): only Cowards flee at
+		// any health; others consider fleeing once below half HP.
+		float max_hp = max(1.0f, float(actor->proto().actor->hit_points));
+		bool hurt = float(actor->hitPoints()) < max_hp * 0.5f;
+		allowed[(int)AIDemeanour::move_flee] = hurt || m_nature == AINature::coward;
+		allowed[(int)AIDemeanour::move_cover] = true;
+		allowed[(int)AIDemeanour::misc_trigger_alarm] = true;
+		allowed[(int)AIDemeanour::misc_investigate] = event == AIEvent::hear_combat;
+		allowed[(int)AIDemeanour::misc_assist_heal] = true;
+		// Not modelled: MoveWander (handled by idle wandering), MiscEatCorpse, MiscLayTrap,
+		// MiscDisarmTrap (no AI trap/corpse support in FreeFT).
+	}
+	AIDemeanour d = aiChooseDemeanour(m_nature, event, frand(), allowed);
+	m_demeanour = d == AIDemeanour::count ? AIDemeanour::attack : d;
+	m_demeanour_time = float(m_world->currentTime());
+}
+
+bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, bool budgeted) {
+	auto *sp = SinglePlayerMode::activeInstance();
+	auto spend = [&](float cost) { return !budgeted || sp->consumeEnemyTurnAP(m_entity_ref, cost); };
+	float age = float(m_world->currentTime()) - m_demeanour_time;
+	switch(m_demeanour) {
+	case AIDemeanour::move_flee: {
+		if(age > 6.0f || !target) {
+			m_demeanour = AIDemeanour::attack;
+			return false;
+		}
+		// MoveFlee: run directly away from the threat.
+		float3 away = actor.pos() - target->pos();
+		away.y = 0.0f;
+		float len = length(away);
+		away = len > 0.01f ? away / len : float3(1, 0, 0);
+		if(actor.currentOrder() == OrderTypeId::idle && spend(2.0f))
+			m_world->sendOrder(new MoveOrder((int3)(actor.pos() + away * 30.0f), true),
+							   m_entity_ref);
+		return true;
+	}
+	case AIDemeanour::misc_trigger_alarm: {
+		// MiscTriggerAlarm: FreeFT has no AI-usable alarm entities; interpretation: raise the
+		// alarm by alerting every squad-mate in a wide radius.
+		if(target) {
+			constexpr float alarm_radius = 150.0f;
+			FBox box = actor.boundingBox().enlarge(float3(alarm_radius, 30.0f, alarm_radius));
+			vector<ObjectRef> ents;
+			m_world->findAll(ents, box, {Flags::actor, m_entity_ref});
+			for(auto &ref : ents) {
+				Actor *buddy = m_world->refEntity<Actor>(ref);
+				if(!buddy || buddy->isDying() || buddy->factionId() != factionId())
+					continue;
+				if(auto *ai = dynamic_cast<ActorBrain *>(buddy->AI()); ai && !ai->m_target) {
+					ai->m_target = m_target;
+					ai->m_last_time_visible = m_world->currentTime();
+					ai->onAIEvent(AIEvent::hear_combat);
+				}
+			}
+		}
+		m_demeanour = AIDemeanour::attack;
+		return false;
+	}
+	case AIDemeanour::misc_assist_heal: {
+		m_demeanour = AIDemeanour::attack;
+		// MiscAssistHeal: stimpak a wounded squad-mate (or self) within reach.
+		vector<ObjectRef> ents;
+		m_world->findAll(ents, actor.boundingBox().enlarge(float3(20.0f, 10.0f, 20.0f)),
+						 {Flags::actor});
+		for(auto &ref : ents) {
+			Actor *buddy = m_world->refEntity<Actor>(ref);
+			if(!buddy || buddy->isDying() || buddy->factionId() != factionId())
+				continue;
+			if(float(buddy->hitPoints()) >= float(buddy->proto().actor->hit_points) * 0.5f)
+				continue;
+			if(!spend(float(ap_cost::useItem())))
+				return false;
+			if(actor.useStimpakOn(*buddy))
+				return true;
+		}
+		return false;
+	}
+	case AIDemeanour::misc_investigate: {
+		if(age > 8.0f || can_see || !m_has_last_target_pos) {
+			m_demeanour = AIDemeanour::attack;
+			return false;
+		}
+		// MiscInvestigate: walk to where the fight was heard / the target was last seen.
+		if(actor.currentOrder() == OrderTypeId::idle && spend(2.0f))
+			m_world->sendOrder(new MoveOrder((int3)m_last_target_pos, false), m_entity_ref);
+		return true;
+	}
+	default:
+		return false;
+	}
+}
 
 const Weapon ActorBrain::findBestWeapon() const {
 	Actor *actor = this->actor();
@@ -80,6 +183,7 @@ void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityR
 			m_target = source;
 			m_last_time_visible = m_world->currentTime();
 			informBuddies(source);
+			onAIEvent(AIEvent::took_damage);
 		}
 	}
 }
@@ -99,8 +203,7 @@ void ActorBrain::findActors(int faction_id, const float3 &range, vector<EntityRe
 		ThinkingEntity *nearby = m_world->refEntity<ThinkingEntity>(close_ents[n]);
 
 		if(nearby && !nearby->isDying())
-			if(faction_id == nearby->factionId() ||
-			   (faction_id == -1 && isEnemy(nearby->factionId())))
+			if(faction_id == -1 ? isEnemy(nearby->factionId()) : faction_id == nearby->factionId())
 				if(entity->canSee(nearby->ref()))
 					out.push_back(nearby->ref());
 	}
@@ -128,6 +231,9 @@ void ActorBrain::informBuddies(EntityRef enemy) {
 		if(ai && !ai->m_target) {
 			ai->m_target = enemy;
 			ai->m_last_time_visible = m_world->currentTime();
+			ai->m_last_target_pos = m_world->refBBox(enemy).center();
+			ai->m_has_last_target_pos = true;
+			ai->onAIEvent(AIEvent::hear_combat);
 		}
 	}
 }
@@ -227,6 +333,8 @@ void ActorBrain::think() {
 
 			m_failed_orders = 0;
 			m_target = best;
+			if(m_target)
+				onAIEvent(AIEvent::see_target);
 		}
 
 		bool can_see = entity->canSee(m_target);
@@ -262,8 +370,11 @@ void ActorBrain::think() {
 				can_see = true;
 			}
 		}
-		if(can_see)
+		if(can_see) {
 			m_last_time_visible = m_world->currentTime();
+			m_last_target_pos = m_world->refBBox(m_target).center();
+			m_has_last_target_pos = true;
+		}
 		else if(m_world->currentTime() - m_last_time_visible > 5.0f)
 			m_target = EntityRef();
 
@@ -293,6 +404,11 @@ void ActorBrain::think() {
 			}
 
 			Actor *target = m_world->refEntity<Actor>(m_target);
+			if(m_nature == AINature::dummy)
+				return; // aitable "Dummy": no behaviour
+			if(target && !target->isDying() &&
+			   executeDemeanour(*actor, target, can_see, enemy_turn_budgeted))
+				return;
 			if(target && !target->isDying()) {
 				m_move_delay = 5.0f;
 
@@ -301,13 +417,17 @@ void ActorBrain::think() {
 				bool under_fire = (float(m_world->currentTime()) - m_last_damage_time) <= 4.0f;
 
 				if(low_hp) {
-					if(!enemy_turn_budgeted || sp->enemyTurnAP(m_entity_ref) >= 2.0f) {
+					if(!enemy_turn_budgeted || sp->enemyTurnAP(m_entity_ref) >= float(ap_cost::useItem())) {
 						if(actor->useStimpakFromInventory() && enemy_turn_budgeted)
-							sp->consumeEnemyTurnAP(m_entity_ref, 2.0f);
+							sp->consumeEnemyTurnAP(m_entity_ref, float(ap_cost::useItem()));
 					}
 				}
 
-				if(shouldSeekCover(*actor, under_fire) && m_cover_cooldown <= 0.0f) {
+				// MoveCover demeanour (aitable); FreeFT's cover heuristic picks the spot.
+				if((m_demeanour == AIDemeanour::move_cover || shouldSeekCover(*actor, under_fire) &&
+					m_nature != AINature::aggressor && m_nature != AINature::turret) &&
+				   m_cover_cooldown <= 0.0f) {
+					m_demeanour = AIDemeanour::attack;
 					if(auto cover_spot = findBestCoverSpot(*m_world, *actor, target->pos(), 28.0f)) {
 						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 3.0f)) {
 							m_world->sendOrder(new MoveOrder((int3)*cover_spot, true), m_entity_ref);
@@ -320,7 +440,7 @@ void ActorBrain::think() {
 				if(max_hp > 0.0f && float(actor->hitPoints()) < max_hp * 0.45f &&
 				   actor->stance() == Stance::stand && actor->canChangeStance() &&
 				   actor->proto().canUseWeapon(weapon.classId(), Stance::crouch)) {
-					if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 1.0f)) {
+					if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, float(ap_cost::stance()))) {
 						m_world->sendOrder(new ChangeStanceOrder(Stance::crouch), m_entity_ref);
 						return;
 					}
@@ -331,11 +451,14 @@ void ActorBrain::think() {
 																			 Maybe<AttackMode>();
 
 					if(actor->estimateHitChance(weapon, target) > 0.3) {
-						float atk_cost = (mode && *mode == AttackMode::burst) ? 5.0f : 4.0f;
+						// Retail per-mode AP costs (catalogue row 15)
+						float atk_cost = float(sp ? sp->weaponAPCost(actor, mode ? *mode : AttackMode::single, 0) : 4);
+						float single_cost = float(sp ? sp->weaponAPCost(actor, AttackMode::single, 0) : 4);
 						if(enemy_turn_budgeted) {
 							if(!sp->consumeEnemyTurnAP(m_entity_ref, atk_cost)) {
 								if(mode && *mode == AttackMode::burst &&
-								   sp->consumeEnemyTurnAP(m_entity_ref, 4.0f)) {
+								   (weapon.attackModes() & AttackMode::single) &&
+								   sp->consumeEnemyTurnAP(m_entity_ref, single_cost)) {
 									mode = Maybe<AttackMode>();
 								} else {
 									return;
@@ -351,7 +474,8 @@ void ActorBrain::think() {
 					FBox target_box = target->boundingBox();
 					if(distance(actor->boundingBox(), target_box) <= 3.0f) {
 						auto mode = rand() % 4 == 0 ? AttackMode::kick : Maybe<AttackMode>();
-						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 3.0f))
+						float melee_cost = float(sp ? sp->weaponAPCost(actor, mode ? *mode : AttackMode::punch, 0) : 3);
+						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, melee_cost))
 							m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
 					} else {
 						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f))
@@ -447,7 +571,8 @@ const string ActorBrain::status() const {
 void ActorBrain::setEnemyFactions(const vector<int> &enemies) { m_enemy_factions = enemies; }
 
 bool ActorBrain::isEnemy(int faction_id) const {
-	return m_enemy_factions.empty() ? faction_id != factionId() :
+	// Neutral actors (negative faction) are never auto-targeted.
+	return m_enemy_factions.empty() ? faction_id >= 0 && faction_id != factionId() :
 									  isOneOf(faction_id, m_enemy_factions);
 }
 

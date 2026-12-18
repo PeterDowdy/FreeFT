@@ -17,7 +17,11 @@ DEFINE_ENUM(WeaponClass, unarmed, club, heavy, knife, minigun, pistol, rifle, ro
 DEFINE_ENUM(ArmourClass, none, leather, metal, environmental, power);
 
 DEFINE_ENUM(DamageType, bludgeoning, slashing, piercing, bullet, fire, plasma, laser, electric,
-			explosive);
+			explosive, gas);
+
+// Retail Fallout Tactics special damage carried by weapons / ammo
+// ("Default Special Damage Type" / "Special Damage Type" in the .ent files).
+DEFINE_ENUM(SpecialDamage, none, knockover, stun, poison, radiation);
 
 DEFINE_ENUM(DeathId, normal, big_hole, cut_in_half, electrify, explode, fire, melt, riddled);
 
@@ -28,6 +32,10 @@ DEFINE_ENUM(TileId, wall, floor, object, stairs, roof, unknown);
 DEFINE_ENUM(SurfaceId, stone, gravel, metal, wood, water, snow, unknown);
 
 DEFINE_ENUM(Stance, prone, crouch, stand);
+
+// Factions: 0 is the player's side, positive ids are hostile. Retail neutral teams (alignment 0
+// towards the squad) use a negative id: neither counted as enemies nor treated as allies.
+constexpr int neutral_faction_id = -1;
 
 DEFINE_ENUM(SentryMode, passive, defensive, aggresive);
 

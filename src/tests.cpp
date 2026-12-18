@@ -11,9 +11,11 @@
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/single_player_mode.h"
+#include "game/retail_entities.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
+#include "game/weapon.h"
 #include "game/world_map.h"
 #include "grid.h"
 #include "navi_heightmap.h"
@@ -678,6 +680,91 @@ void testPerksVehiclesAndWorldMap() {
 	printf("  PASS\n");
 }
 
+void testRetailWeaponModes() {
+	printf("[TEST] Retail weapon modes: BOS.exe AP-cost table & tables.fods mode parsing...\n");
+
+	// BOS.exe action-cost table (catalogue §2.1 / §3)
+	CHECK(retailApCost(ApCostType::punch) == 3);
+	CHECK(retailApCost(ApCostType::kick) == 4);
+	CHECK(retailApCost(ApCostType::h2h_jab) == 6);
+	CHECK(retailApCost(ApCostType::h2h_exp_jab) == 8);
+	CHECK(retailApCost(ApCostType::melee_cheap) == 3);
+	CHECK(retailApCost(ApCostType::melee) == 4);
+	CHECK(retailApCost(ApCostType::melee_exp) == 5);
+	CHECK(retailApCost(ApCostType::ranged_single_cheap) == 3);
+	CHECK(retailApCost(ApCostType::ranged_single) == 4);
+	CHECK(retailApCost(ApCostType::ranged_single_exp) == 6);
+	CHECK(retailApCost(ApCostType::ranged_burst) == 5);
+	CHECK(retailApCost(ApCostType::ranged_spray) == 6);
+	CHECK(retailApCost(ApCostType::throw_cheap) == 3);
+	CHECK(retailApCost(ApCostType::throw_exp) == 6);
+	CHECK(retailApCost(ApCostType::set_trap) == 4);
+	CHECK(retail_reload_ap == 2 && retail_use_item_ap == 1);
+
+	// Beretta M9FS: single (Short 22, AP4, aim) / triple (Short 17, x3, AP5)
+	auto modes = parseWeaponModes(
+		"single|single|short_range|22|1|ranged_single|1|1|0|straight|smallGuns|1|0;"
+		"burst|triple|short_range|17|3|ranged_burst|0|0.9|0|burst|smallGuns|1|0");
+	CHECK(modes.size() == 2);
+	CHECK(modes[0].mode == AttackMode::single && modes[0].name == "single");
+	CHECK(modes[0].range_class == RangeClass::short_range);
+	CHECK(fabs(modes[0].max_range - 22.0f) < 1e-4f);
+	CHECK(modes[0].can_call_shot && modes[0].ap_type == ApCostType::ranged_single);
+	CHECK(modes[1].mode == AttackMode::burst && modes[1].ammo_usage == 3);
+	CHECK(!modes[1].can_call_shot && fabs(modes[1].damage_mult - 0.9f) < 1e-4f);
+	CHECK(modes[1].spread == SpreadType::burst && modes[1].skill == "smallGuns");
+
+	// Empty fields fall back to defaults
+	auto melee = parseWeaponModes("swing|swing|melee||1|melee_cheap|1|1|0|straight|meleeWeapons|1|0");
+	CHECK(melee.size() == 1 && melee[0].max_range == 0.0f);
+	CHECK(melee[0].ap_type == ApCostType::melee_cheap && retailApCost(melee[0].ap_type) == 3);
+	CHECK(parseWeaponModes("").empty());
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+void testRetailConversionMapping() {
+	printf("[TEST] Retail map conversion: actor sprites, armour, items & team alignment...\n");
+	using namespace game::retail;
+
+	// Actor sprites (catalogue §5a): armour sprites map to body + equipped armour
+	auto metal = mapActorSprite("sprites/characters/MetalMale.spr");
+	CHECK(metal && Str(metal->proto_id) == "male" && Str(metal->default_armour) == "metal_armour");
+	auto tribal = mapActorSprite("sprites/characters/TribalMaleLarge.spr");
+	CHECK(tribal && Str(tribal->proto_id) == "tribal_large" && !tribal->default_armour);
+	auto mtt = mapActorSprite("sprites/robots/MTT.spr");
+	CHECK(mtt && Str(mtt->proto_id) == "robot_tank");
+	auto roach = mapActorSprite("sprites/critters/SDC.spr");
+	CHECK(roach && Str(roach->proto_id) == "roach_small");
+	CHECK(!mapActorSprite("sprites/misc/barrel.spr"));
+
+	CHECK(hasActorArmour("male", "metal_armour"));
+	CHECK(hasActorArmour("raider_large", "raider_armour_mk2"));
+	CHECK(!hasActorArmour("dog", "metal_armour"));
+
+	// Items by retail identity (catalogue §2 Top Gap 1); "2" suffix is Mk II
+	auto ithaca = mapItem("ithacashotgun", "");
+	CHECK(ithaca && Str(ithaca->proto_type) == "weapon" && Str(ithaca->proto_id) == "ithaca_shotgun");
+	auto metal2 = mapItem("bosmetal2", "");
+	CHECK(metal2 && Str(metal2->proto_id) == "metal_armour_mk2");
+	auto wrench = mapItem("monkeywrench", "");
+	CHECK(wrench && Str(wrench->proto_id) == "monkey_wrench");
+	CHECK(!mapItem("no_such_item", "sprites/nothing.spr"));
+
+	// Team alignment (catalogue §5f.2): squad team 0 falls back to team 1
+	TeamTable teams;
+	teams.player_team = {0, 0, 2, 3};
+	teams.alignment = {{0, 0, 0, 0}, {0, 10, -10, 0}, {0, -10, 10, 5}, {0, 5, 5, 10}};
+	CHECK(teams.alignmentToSquad(1) == 10);
+	CHECK(teams.alignmentToSquad(2) == -10);
+	CHECK(teams.alignmentToSquad(3) == 0); // min of both directions: neutral
+	CHECK(!teams.alignmentToSquad(7));
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 void testRetailCombatRules() {
@@ -772,6 +859,32 @@ void testRetailCombatRules() {
 	}
 	CHECK(retail_friendly_fire_scale == 0.25f);
 
+	// aitable.txt natures / demeanour weights
+	CHECK(aiNatureFromName("Coward") == AINature::coward);
+	CHECK(aiNatureFromName("aggressor") == AINature::aggressor);
+	CHECK(aiNatureFromName("nonsense") == AINature::def);
+	// starting 4 + Aggressor 8 + tookDamage 8
+	CHECK(aiDemeanourWeight(AINature::aggressor, AIEvent::took_damage, AIDemeanour::attack) == 20);
+	// starting 2 + Coward 5 + overrideFlee 20
+	CHECK(aiDemeanourWeight(AINature::coward, AIEvent::override_flee, AIDemeanour::move_flee) == 27);
+	CHECK(aiDemeanourWeight(AINature::dummy, AIEvent::see_target, AIDemeanour::attack) == 0);
+	{
+		bool only_attack[ai_demeanour_count] = {};
+		only_attack[(int)AIDemeanour::attack] = true;
+		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.99f, only_attack) ==
+			  AIDemeanour::attack);
+		bool none[ai_demeanour_count] = {};
+		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.5f, none) ==
+			  AIDemeanour::count);
+		bool attack_flee[ai_demeanour_count] = {};
+		attack_flee[0] = attack_flee[1] = true;
+		// Coward/tookDamage: attack 4+2+8=14, flee 2+5+4=11 -> roll 0.0 attack, 0.99 flee
+		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.0f, attack_flee) ==
+			  AIDemeanour::attack);
+		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.99f, attack_flee) ==
+			  AIDemeanour::move_flee);
+	}
+
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -786,6 +899,8 @@ int main() {
 	testPerksVehiclesAndWorldMap();
 	testRetailCombatRules();
 	testRetailCharacterRules();
+	testRetailWeaponModes();
+	testRetailConversionMapping();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -404,6 +404,9 @@ static int soldierMaxHP(const Actor *actor, const SoldierRPG *rpg) {
 
 static int effectiveStrength(const SoldierRPG &rpg, const Actor *actor) {
 	int str = rpg.str;
+	// Retail armour Effect attribs: Power Armour STR +3, Advanced Power Armour +4 ...
+	if(actor)
+		str += actor->inventory().armour().proto().effect("strength");
 	if(actor && !actor->isDead() && hasPerkName(rpg, "Adrenaline Rush")) {
 		int max_hp = soldierMaxHP(actor, &rpg);
 		if(actor->hitPoints() * 2 < max_hp)
@@ -1777,9 +1780,25 @@ static int weaponSkillForProto(const SoldierRPG &rpg, const Weapon &weapon) {
 	return rpg.skills[(int)SkillId::small_guns];
 }
 
-int SinglePlayerMode::weaponSkill(EntityRef ref, const Weapon &weapon) const {
+int SinglePlayerMode::weaponSkill(EntityRef ref, const Weapon &weapon,
+								  const string &mode_skill) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
-	return rpg ? weaponSkillForProto(*rpg, weapon) : -1;
+	if(!rpg)
+		return -1;
+	// Retail per-mode `Weapon Skill` (catalogue row 68)
+	if(mode_skill == "smallGuns")
+		return rpg->skills[(int)SkillId::small_guns];
+	if(mode_skill == "bigGuns")
+		return rpg->skills[(int)SkillId::big_guns];
+	if(mode_skill == "energyWeapons")
+		return rpg->skills[(int)SkillId::energy_weapons];
+	if(mode_skill == "unarmed")
+		return rpg->skills[(int)SkillId::unarmed];
+	if(mode_skill == "meleeWeapons" || mode_skill == "melee")
+		return rpg->skills[(int)SkillId::melee];
+	if(mode_skill == "throwing")
+		return rpg->skills[(int)SkillId::throwing];
+	return weaponSkillForProto(*rpg, weapon);
 }
 
 int SinglePlayerMode::hitChanceBonus(EntityRef ref) const {
@@ -2091,6 +2110,17 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	mult *= (base_dmg + flat_bonus) / base_dmg;
 
 	float crit_chance = float(derived.crit_chance) * 0.01f;
+	// Retail per-mode `Critical Chance` (e.g. piercing strike 40, haymaker 15).
+	if(!weapon.isDummy()) {
+		const WeaponMode *wmode = nullptr;
+		if(const Actor *att = m_world.refEntity<Actor>(ref))
+			if(auto *atk = att->currentAttackMode())
+				wmode = weapon.proto().findMode(*atk);
+		if(!wmode && !weapon.proto().modes.empty())
+			wmode = &weapon.proto().modes.front();
+		if(wmode)
+			crit_chance += 0.01f * float(wmode->crit_chance);
+	}
 	if(rpg->voodoo_timer > 0.0)
 		crit_chance += 0.15f;
 	if(allow_aimed) {
@@ -2551,9 +2581,26 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 	return max(1, int(std::round(float(base_price) * mult)));
 }
 
+// Retail tool items carried in the inventory (Lockpicks +20, Expanded / Electronic MkII +40,
+// Super Tool Kit repair +30) and the equipped armour's skill effects (e.g. Power armour -10).
+static int itemSkillBonus(const Actor *actor, const char *skill) {
+	if(!actor)
+		return 0;
+	const auto &inv = actor->inventory();
+	int best = 0;
+	for(int idx = 0; idx < inv.size(); idx++)
+		if(inv[idx].item.type() == ItemType::other && inv[idx].count > 0)
+			best = max(best,
+					   static_cast<const OtherItemProto &>(inv[idx].item.proto()).skillBonus(skill));
+	return best + inv.armour().proto().effect(skill);
+}
+
 static int itemBaseValue(const Item &item) {
 	if(item.isDummy())
 		return 0;
+	// Retail ValueBase from tables.fods when available
+	if(item.proto().value > 0)
+		return item.proto().value;
 	string id = toLower(item.id());
 	string nm = toLower(item.name());
 	auto has = [&](const char *tok) {
@@ -4927,7 +4974,7 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 							 m_vehicle.hp < m_vehicle.max_hp &&
 							 distance(actor->pos(), m_vehicle.pos) <= 18.0f;
 	if(can_repair_active || can_repair_parked) {
-		int repair = rpg ? rpg->skills[(int)SkillId::repair] : 30;
+		int repair = (rpg ? rpg->skills[(int)SkillId::repair] : 30) + itemSkillBonus(actor, "repair");
 		if(rpg && hasPerkName(*rpg, "Mr. Fixit"))
 			repair += 15;
 		int gain = min(m_vehicle.max_hp - m_vehicle.hp, 20 + repair / 2);
@@ -4970,7 +5017,8 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 			pushToast("Opened door.");
 			return true;
 		}
-		int lockpick = rpg ? rpg->skills[(int)SkillId::lockpick] : 30;
+		int lockpick = (rpg ? rpg->skills[(int)SkillId::lockpick] : 30) +
+					   itemSkillBonus(actor, "lockpick");
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
 		int diff = best_closed_door->lockDifficulty();
 		int threshold = 45 + diff;
@@ -4994,7 +5042,8 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 			pushToast("Opened container.");
 			return true;
 		}
-		int lockpick = rpg ? rpg->skills[(int)SkillId::lockpick] : 30;
+		int lockpick = (rpg ? rpg->skills[(int)SkillId::lockpick] : 30) +
+					   itemSkillBonus(actor, "lockpick");
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
 		int diff = best_closed_container->lockDifficulty();
 		int threshold = 45 + diff;
@@ -5232,6 +5281,70 @@ void SinglePlayerMode::cycleSquadStance() {
 		break;
 	}
 	pushToast(string("Squad Stance: ") + stanceName(m_squad_stance));
+}
+
+void SinglePlayerMode::setSquadStance(SquadStance st) {
+	m_squad_stance = st;
+	// The squad-wide stance button sets every character's sentry mode.
+	for(int i = 0; i < pcCount(); i++)
+		if(const PlayableCharacter *p = pcAt(i))
+			soldierRPG(p->character().name()).sentry_mode = -1;
+}
+
+static SentryMode sentryFromSquadStance(SquadStance st) {
+	switch(st) {
+	case SquadStance::aggressive:
+		return SentryMode::aggresive;
+	case SquadStance::defensive:
+	case SquadStance::guard:
+		return SentryMode::defensive;
+	default:
+		return SentryMode::passive;
+	}
+}
+
+SentryMode SinglePlayerMode::sentryMode(int pc_index) const {
+	const PlayableCharacter *p = pcAt(pc_index);
+	if(!p)
+		return SentryMode::passive;
+	auto it = campaignState().soldiers.find(p->character().name());
+	if(it == campaignState().soldiers.end() || it->second.sentry_mode < 0)
+		return sentryFromSquadStance(m_squad_stance);
+	return SentryMode(clamp(it->second.sentry_mode, 0, 2));
+}
+
+void SinglePlayerMode::setSentryMode(int pc_index, SentryMode mode) {
+	if(const PlayableCharacter *p = pcAt(pc_index)) {
+		soldierRPG(p->character().name()).sentry_mode = (int)mode;
+		static const char *names[3] = {"Off", "Defensive", "Aggressive"};
+		pushToast(p->character().name() + " sentry: " + names[(int)mode]);
+	}
+}
+
+int SinglePlayerMode::sentryThreshold(int pc_index) const {
+	const PlayableCharacter *p = pcAt(pc_index);
+	if(!p)
+		return sentryThresholdPercent(1);
+	auto it = campaignState().soldiers.find(p->character().name());
+	return sentryThresholdPercent(it == campaignState().soldiers.end() ? 1 :
+																		  it->second.sentry_threshold);
+}
+
+void SinglePlayerMode::cycleSentryThreshold(int pc_index) {
+	if(const PlayableCharacter *p = pcAt(pc_index)) {
+		SoldierRPG &rpg = soldierRPG(p->character().name());
+		rpg.sentry_threshold = (rpg.sentry_threshold + 1) % sentry_threshold_count;
+		pushToast(p->character().name() + " sentry accuracy threshold: " +
+				  std::to_string(sentryThresholdPercent(rpg.sentry_threshold)) + "%");
+	}
+}
+
+bool SinglePlayerMode::sentryAlert(int pc_index) const {
+	const PlayableCharacter *p = pcAt(pc_index);
+	if(!p)
+		return false;
+	auto it = campaignState().soldiers.find(p->character().name());
+	return it != campaignState().soldiers.end() && it->second.sentry_alert;
 }
 
 const char *SinglePlayerMode::stanceName(SquadStance s) {
@@ -6037,6 +6150,54 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 		for(const char *cid : s_utility_chems) {
 			if(useChem(actor, cid))
 				return true;
+		}
+	}
+
+	// Retail consumables without a dedicated handler above (foods, Ultra Stimpak, Poison, ...):
+	// instant Minimum..Maximum roll and the hitPoints / radPoints / poisonPoints deltas of all
+	// retail effect stages (timed stat stages are not modelled).
+	if(!is_robot) {
+		static const char *s_dedicated[] = {"stimpak",	  "super_stimpak", "rad_away", "rad_x",
+											"antidote",	  "trauma_kit",	   "healing_powder",
+											"nuka_cola",  "jet",		   "voodoo",
+											"psycho",	  "buffout",	   "mentats",
+											"mutie",	  "afterburner_gum", "alcohol",
+											"beer",		  "booze",		   "rot_gut"};
+		int max_hp = soldierMaxHP(actor, &rpg);
+		for(int idx = 0; idx < inv.size(); idx++) {
+			const Item &item = inv[idx].item;
+			if(item.type() != ItemType::other || inv[idx].count <= 0)
+				continue;
+			const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+			bool dedicated = false;
+			for(const char *id : s_dedicated)
+				dedicated |= proto.id == id;
+			if(!proto.isRetailConsumable() || dedicated)
+				continue;
+			int hp = proto.statusEffect("hitPoints"), rads = proto.statusEffect("radPoints");
+			int poison = proto.statusEffect("poisonPoints");
+			if(!proto.instant_attrib.empty()) {
+				int roll = proto.instant_min +
+						   int(m_world.random() * float(proto.instant_max - proto.instant_min + 1));
+				roll = min(roll, proto.instant_max);
+				if(proto.instant_attrib == "poisonPoints")
+					poison += roll;
+				else if(proto.instant_attrib == "radPoints")
+					rads += roll;
+				else
+					hp += roll;
+			}
+			bool only_heals = rads == 0 && poison == 0 && hp > 0;
+			if(only_heals && actor->hitPoints() >= max_hp)
+				continue;
+			string name = item.name();
+			inv.remove(idx, 1);
+			if(hp != 0)
+				adjustActorHP(actor, hp > 0 ? min(hp, max(0, max_hp - actor->hitPoints())) : hp);
+			rpg.radiation = max(0, rpg.radiation + rads);
+			rpg.poison = max(0, rpg.poison + poison);
+			pushToast("Used " + name + (hp > 0 ? " (+" + std::to_string(hp) + " HP)" : string()));
+			return true;
 		}
 	}
 
@@ -8115,7 +8276,9 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(rpg.in_vehicle || rpg.unconscious || actor->currentOrder() != OrderTypeId::idle)
 				continue;
 
-			if(m_squad_stance == SquadStance::follow) {
+			SentryMode sentry = sentryMode(i);
+			rpg.sentry_alert = false;
+			if(m_squad_stance == SquadStance::follow && sentry == SentryMode::passive) {
 				if(!is_active && leader && !leader->isDead() &&
 				   distance(actor->pos(), leader->pos()) > 14.0f) {
 					float3 target =
@@ -8128,18 +8291,15 @@ void SinglePlayerMode::tick(double time_diff) {
 								(int)std::lround(target.z));
 					actor->setOrder(POrder(new MoveOrder(dest_i, true)), true);
 				}
-			} else {
+			} else if(sentry != SentryMode::passive) {
+				// Retail sentry (CTB): range is the weapon's; the per-character accuracy threshold
+				// (95/66/33/1%) gates each shot instead of FreeFT's invented range caps.
 				const Weapon &w = actor->inventory().weapon();
-				float w_range =
-					w.isDummy() ? 6.0f : max(6.0f, max(w.proto().ranged_range, w.proto().melee_range));
-				float cap = 36.0f;
-				if(m_squad_stance == SquadStance::aggressive)
-					cap = 44.0f;
-				else if(m_squad_stance == SquadStance::defensive)
-					cap = 26.0f;
-				else if(m_squad_stance == SquadStance::guard)
-					cap = 36.0f;
-				float range = min(w_range, cap);
+				float range = w.isDummy() ? 6.0f :
+											max(6.0f, max(w.range(AttackMode::single),
+														  max(w.proto().ranged_range,
+															  w.proto().melee_range)));
+				float threshold = float(sentryThreshold(i)) / 100.0f;
 
 				FBox abox = actor->boundingBox();
 				float3 eye_pos = asXZY(abox.center().xz(), abox.y() + abox.height() * 0.72f);
@@ -8187,13 +8347,19 @@ void SinglePlayerMode::tick(double time_diff) {
 						continue;
 					if(toLower(other->proto().id) == "brahmin")
 						continue;
-					// Retail Defensive mode only returns fire at hostiles actively attacking
-					if(m_squad_stance == SquadStance::defensive &&
-					   other->currentOrder() != OrderTypeId::attack)
-						continue;
 					float d = distance(actor->pos(), other->pos());
+					if(sentry == SentryMode::defensive) {
+						// Manual p.17: Defensive flashes the tab when an enemy is spotted and
+						// returns fire only if this character is fired on.
+						if(d <= 100.0f && actor->canSee(other->ref(), false))
+							rpg.sentry_alert = true;
+						if(other->ref() != rpg.last_attacker ||
+						   m_world.currentTime() - rpg.last_hit_time > 10.0)
+							continue;
+					}
 					if(d <= best_dist && actor->canSee(other->ref(), false) &&
-					   hasClearLineOfFire(other)) {
+					   hasClearLineOfFire(other) &&
+					   actor->estimateHitChance(w, other) >= threshold) {
 						best_dist = d;
 						best_hostile = other;
 					}

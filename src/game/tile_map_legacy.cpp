@@ -3,6 +3,7 @@
 
 #include "tile_map.h"
 
+#include "game/retail_entities.h"
 #include "game/tile.h"
 
 #include <algorithm>
@@ -299,19 +300,34 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			bool locked = false;
 			int lock_diff = 0;
 			vector<ItemSpec> items;
+			bool retail_contents = false;
 		};
 		struct TurretSpec {
 			float3 pos;
 			float angle;
 			const char *proto_id;
+			Maybe<int> faction_id = none;
 		};
 		struct ActorSpec {
 			float3 pos;
 			float angle;
-			const char *proto_id;
+			string proto_id;
 			int faction_id;
 			string tag;
 			vector<ItemSpec> items;
+			bool is_armoured = false; // proto_id is an Actor_armours row (<actor>:<armour>)
+			const char *armour = nullptr;
+			const char *weapon = nullptr;
+			const char *secondary_weapon = nullptr;
+			Maybe<ItemSpec> loaded_ammo = none;
+			bool dead = false;
+			bool deactivated = false;
+			bool burrowed = false;
+			const char *stance = nullptr;
+		};
+		struct FloorItemSpec {
+			float3 pos;
+			ItemSpec item;
 		};
 		struct TriggerSpec {
 			float3 pos;
@@ -959,6 +975,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		vector<ContainerSpec> containers;
 		vector<TurretSpec> turrets;
 		vector<ActorSpec> actors;
+		vector<FloorItemSpec> floor_items;
 		vector<float3> player_char_spawns;
 		vector<float3> sp_spawn_positions;
 		vector<TriggerSpec> triggers;
@@ -969,29 +986,57 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		int entity_file_pos = findTag("<entity_file>\0", 14, 0);
 		int first_world_zone = findTag("<world_zone>\0", 13, entity_file_pos >= 0 ? entity_file_pos : 0);
 
+		// Retail entity table: slots with class names, so that references (Actor.Armour/Hand1/
+		// Inventory, Container.Inventory, Inventory.ILink<n>) can be resolved.
+		retail::EntityTable ent_table(cspan(bytes));
+		retail::TeamTable team_table;
+		bool has_teams = team_table.parse(cspan(bytes));
+
+		auto convertItem = [&](const retail::Entity &item, int count) -> Maybe<ItemSpec> {
+			auto proto = retail::mapItem(ent_table.fileName(item), ent_table.str(item, "Sprite"));
+			if(!proto)
+				return none;
+			return ItemSpec{proto->proto_type, proto->proto_id, max(count, 1)};
+		};
+		auto addItem = [](vector<ItemSpec> &items, const ItemSpec &item) {
+			for(auto &ex : items)
+				if(strcmp(ex.proto_type, item.proto_type) == 0 &&
+				   strcmp(ex.proto_id, item.proto_id) == 0) {
+					ex.count += item.count;
+					return;
+				}
+			items.push_back(item);
+		};
+		// Contents of a retail Inventory entity: ILink<n> item refs with ILinkCnt<n> counts.
+		auto inventoryItems = [&](const retail::Entity *inv) {
+			vector<ItemSpec> out;
+			if(!inv)
+				return out;
+			for(int n = 0; inv->find(format("ILink%", n)); n++) {
+				auto *item = ent_table.ref(*inv, format("ILink%", n));
+				if(!item)
+					continue;
+				int count = ent_table.integer(*inv, format("ILinkCnt%", n))
+								.orElse(ent_table.integer(*item, "Count").orElse(1));
+				if(auto spec = convertItem(*item, count))
+					addItem(out, *spec);
+			}
+			return out;
+		};
+
 		if(entity_file_pos != -1) {
 			int entity_end = (first_world_zone != -1 && first_world_zone > entity_file_pos) ?
 								 first_world_zone :
 								 (int)bytes.size();
 
-			int pos = entity_file_pos + 14;
-			while(pos <= entity_end - 12) {
-				if(memcmp(bytes.data() + pos, "<esh>\0", 6) != 0) {
-					pos++;
-					continue;
-				}
-				if(bytes[pos + 6] != '1' || bytes[pos + 7] != '\0') {
-					pos++;
-					continue;
-				}
-				i32 nfields = readI32(pos + 8);
-				if(nfields <= 0 || nfields > 10000) {
-					pos++;
-					continue;
-				}
+			if(!ent_table.parse(entity_file_pos, entity_end))
+				print("Warning: retail entity table parsed partially (% slots)\n", ent_table.size());
 
-				int cur = pos + 12;
-				bool parsed_ok = true;
+			for(int slot = 0; slot < ent_table.size(); slot++) {
+				const retail::Entity &ent = ent_table[slot];
+				if(!ent.valid())
+					continue;
+				Str ent_class = ent_table.className(ent);
 				bool has_frame = false;
 				float tx = 0.0f, ty = 0.0f, tz = 0.0f;
 				string ent_path, sprite, tag_name, display_name, race_type, key_tag;
@@ -1009,29 +1054,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				float emitter_radius = 0.0f;
 				vector<string> item_hints;
 
-				for(int f = 0; f < nfields; f++) {
-					if(cur + 4 > entity_end) {
-						parsed_ok = false;
-						break;
-					}
-					i32 name_len = readI32(cur);
-					cur += 4;
-					if(name_len < 0 || name_len > 1024 || cur + name_len + 8 > entity_end) {
-						parsed_ok = false;
-						break;
-					}
-					string fname(bytes.data() + cur, name_len);
-					while(!fname.empty() && fname.back() == '\0')
-						fname.pop_back();
-					cur += name_len;
-					i32 vtype = readI32(cur);
-					cur += 4;
-					i32 vsize = readI32(cur);
-					cur += 4;
-					if(vsize < 0 || cur + vsize > entity_end) {
-						parsed_ok = false;
-						break;
-					}
+				for(const retail::EshField &field : ent.fields) {
+					const string &fname = field.name;
+					i32 vtype = field.type;
+					i32 vsize = field.size;
+					int cur = field.offset;
 
 					string lo_fname = toLower(fname);
 					if(fname == "frame" && vsize == 48) {
@@ -1185,15 +1212,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							}
 						}
 					}
-
-					cur += vsize;
 				}
-
-				if(!parsed_ok) {
-					pos++;
-					continue;
-				}
-				pos = cur;
 
 				if(!has_frame)
 					continue;
@@ -1221,13 +1240,40 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 												   lo_sprite.find("sprites/characters/") != string::npos ||
 												   lo_sprite.find("sprites/critters/") != string::npos ||
 												   lo_sprite.find("sprites/robots/") != string::npos);
+				bool is_overlay = ent_class == "Overlay";
+				Maybe<retail::ActorSpriteMapping> actor_sprite = none;
+				if(!is_turret && (ent_class == "Actor" || is_overlay)) {
+					actor_sprite = retail::mapActorSprite(sprite);
+					if(actor_sprite)
+						is_character = true;
+				}
 
 				if(lo_path.find("singleplayerspawn") != string::npos) {
 					sp_spawn_positions.push_back(float3(fx, fy, fz));
 					continue;
 				}
-				if(player_index == 1 && is_character) {
+				if(player_index == 1 && is_character && !is_overlay) {
 					player_char_spawns.push_back(float3(fx, fy, fz));
+					continue;
+				}
+
+				// Retail faction: Player Index -> player's team -> alignment towards the squad's
+				// team (catalogue §5f.2). Friendly > 0, hostile < 0, neutral 0.
+				auto retailFaction = [&]() -> Maybe<int> {
+					if(!has_teams)
+						return none;
+					auto align = team_table.alignmentToSquad(player_index);
+					if(!align)
+						return none;
+					return *align > 0 ? 0 : *align < 0 ? 2 : neutral_faction_id;
+				};
+
+				// Items placed directly on the map (catalogue §2 Top Gap 2, §5f Ammo/Consumable/...).
+				if(isOneOf(ent_class, "Weapon", "Ammo", "Armour", "Consumable", "SkillConsumable",
+						   "Lockpick", "Book", "GenericItem", "Keys", "Holodisk")) {
+					int count = ent_table.integer(ent, "Count").orElse(1);
+					if(auto item = convertItem(ent, count))
+						floor_items.push_back(FloorItemSpec{float3(fx, fy, fz), *item});
 					continue;
 				}
 
@@ -1315,9 +1361,107 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				}
 
 				if(is_turret && !is_misc_or_effect) {
-					const char *proto_id =
-						(lo_combined.find("popup") != string::npos) ? "popup" : "generic";
-					turrets.push_back(TurretSpec{float3(fx, fy, fz), angle, proto_id});
+					const char *proto_id = (lo_combined.find("popup") != string::npos)	 ? "popup" :
+										   (lo_combined.find("roboturret") != string::npos) ? "robo" :
+																							  "generic";
+					// Turrets default to hostile; only friendly retail turrets need a faction.
+					Maybe<int> turret_faction = none;
+					if(auto fac = retailFaction(); fac && *fac == 0)
+						turret_faction = 0;
+					turrets.push_back(TurretSpec{float3(fx, fy, fz), angle, proto_id, turret_faction});
+				} else if(is_character && !is_misc_or_effect && actor_sprite) {
+					// Retail actor: proto from its sprite (catalogue §5a), armour / weapons /
+					// inventory from its entity references, faction from the retail teams.
+					string proto_id = actor_sprite->proto_id;
+					if(proto_id == "male" && toLower(ent_table.str(ent, "Gender")) == "female" &&
+					   actor_sprite->default_armour)
+						proto_id = "female"; // unisex armour sprites (Power, Environmental)
+
+					int faction_id = is_bunker ? 0 : retailFaction().orElse(2);
+
+					// Hand1/Hand2/Armour: the "<slot>_" reference replaces the template's
+					// "<slot>" when "<slot>_override" is set.
+					auto slotRef = [&](const char *slot_name) {
+						if(ent_table.flag(ent, format("%_override", slot_name)))
+							return ent_table.ref(ent, format("%_", slot_name));
+						return ent_table.ref(ent, slot_name);
+					};
+
+					ActorSpec spec{float3(fx, fy, fz), angle, proto_id, faction_id, tag_name, {}};
+					spec.items = inventoryItems(ent_table.ref(ent, "Inventory"));
+
+					if(auto *armour = slotRef("Armour"))
+						if(auto item = convertItem(*armour, 1);
+						   item && strcmp(item->proto_type, "armour") == 0)
+							spec.armour = item->proto_id;
+					if(!spec.armour)
+						spec.armour = actor_sprite->default_armour;
+					if(spec.armour && retail::hasActorArmour(proto_id, spec.armour)) {
+						spec.is_armoured = true;
+						spec.proto_id = proto_id + ":" + spec.armour;
+					}
+
+					bool has_retail_weapon = false;
+					auto equipHand = [&](const retail::Entity *hand, bool primary) {
+						if(!hand)
+							return;
+						auto item = convertItem(*hand, ent_table.integer(*hand, "Count").orElse(1));
+						if(!item) {
+							// Innate (non-lootable) retail weapons such as robotLaser: FreeFT has no
+							// innate ranged attacks, so arm the actor with the nearest FreeFT weapon.
+							string innate = ent_table.fileName(*hand);
+							if(primary && innate.find("robot") == 0 &&
+							   (innate.find("laser") != string::npos ||
+								innate.find("smg") != string::npos ||
+								innate.find("rifle") != string::npos ||
+								innate.find("minigun") != string::npos ||
+								innate.find("heavy") != string::npos ||
+								innate.find("rocket") != string::npos ||
+								innate.find("flamer") != string::npos)) {
+								for(auto &it : mapWeaponProto(innate, spec.proto_id.c_str()))
+									addItem(spec.items, it);
+								has_retail_weapon = true;
+							}
+							return;
+						}
+						has_retail_weapon = true;
+						if(strcmp(item->proto_type, "weapon") != 0 || item->count > 1) {
+							addItem(spec.items, *item); // grenades, molotovs, throwing knives
+							return;
+						}
+						(primary ? spec.weapon : spec.secondary_weapon) = item->proto_id;
+						if(auto *ammo = ent_table.ref(*hand, "Ammo")) {
+							int rounds = ent_table.integer(*ammo, "Count").orElse(0);
+							auto ammo_item = convertItem(*ammo, rounds);
+							if(ammo_item && rounds > 0 && strcmp(ammo_item->proto_type, "ammo") == 0) {
+								if(primary)
+									spec.loaded_ammo = ammo_item;
+								else
+									addItem(spec.items, *ammo_item);
+							}
+						}
+					};
+					equipHand(slotRef("Hand1"), true);
+					equipHand(slotRef("Hand2"), false);
+					if(!spec.weapon && spec.secondary_weapon) {
+						spec.weapon = spec.secondary_weapon;
+						spec.secondary_weapon = nullptr;
+					}
+					(void)has_retail_weapon;
+
+					// Dead / dormant set dressing (catalogue §5a.2, §5f.2): Overlay sprites and
+					// Make Dead actors are placed as corpses.
+					spec.dead = is_overlay || ent_table.flag(ent, "Make Dead");
+					if(spec.dead) // set dressing: not an enemy, not a kill, not an ally
+						spec.faction_id = neutral_faction_id;
+					spec.deactivated = ent_table.flag(ent, "deactivated");
+					spec.burrowed = ent_table.flag(ent, "Start Burrowed");
+					string posture = toLower(ent_table.str(ent, "Start Posture"));
+					if(posture == "crouch")
+						spec.stance = "crouch";
+					else if(posture == "prone")
+						spec.stance = "prone";
+					actors.push_back(std::move(spec));
 				} else if(is_character && !is_misc_or_effect) {
 					const char *proto_id = mapActorProto(lo_path, lo_sprite);
 
@@ -1359,11 +1503,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 					doors.push_back(DoorSpec{float3(fx, fy, fz), angle, proto_id, tag_name,
 											 is_locked, key_tag, lock_diff, entity_hp});
-				} else if(!is_misc_or_effect &&
-						  (lo_combined.find("container") != string::npos ||
-						   lo_combined.find("locker") != string::npos ||
-						   lo_combined.find("safe") != string::npos ||
-						   lo_combined.find("pot") != string::npos)) {
+				} else if(ent_class == "Container" ||
+						  (!is_misc_or_effect &&
+						   (lo_combined.find("container") != string::npos ||
+							lo_combined.find("locker") != string::npos ||
+							lo_combined.find("safe") != string::npos ||
+							lo_combined.find("pot") != string::npos))) {
 					const char *proto_id = "locker01";
 					if(lo_combined.find("locker02") != string::npos)
 						proto_id = "locker02";
@@ -1378,6 +1523,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 					ContainerSpec cspec{float3(fx, fy, fz), angle, proto_id, tag_name,
 										is_locked, lock_diff, {}};
+					if(ent_class == "Container") {
+						// Retail contents exactly (an empty retail container stays empty).
+						cspec.retail_contents = true;
+						cspec.items = inventoryItems(ent_table.ref(ent, "Inventory"));
+					} else
 					for(const string &hint : item_hints) {
 						ItemSpec mapped;
 						if(mapRetailItemToSpec(hint, mapped)) {
@@ -1798,7 +1948,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		}
 
 		int entity_count = (int)(doors.size() + containers.size() + turrets.size() + actors.size() +
-								 triggers.size());
+								 floor_items.size() + triggers.size());
 		if(entity_count > 0) {
 			auto emap = ed_doc.addChild("entity_map");
 			emap.addAttrib("size", out.dimensions());
@@ -1839,7 +1989,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("lock_diff", c.lock_diff);
 
 				vector<ItemSpec> loot = c.items;
-				if(loot.empty()) {
+				if(loot.empty() && !c.retail_contents) {
 					if(strcmp(c.proto_id, "pot") == 0) {
 						loot = {{"other", "stimpak", 1}, {"ammo", "9mm_ball", 40}, {"weapon", "knife", 1}};
 					} else if(strcmp(c.proto_id, "safe") == 0) {
@@ -1895,6 +2045,16 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("angle", tu.angle);
 				node.addAttrib("proto_type", "turret");
 				node.addAttrib("proto_id", tu.proto_id);
+				if(tu.faction_id)
+					node.addAttrib("faction_id", *tu.faction_id);
+			}
+
+			for(const auto &fi : floor_items) {
+				auto node = emap.addChild("item");
+				node.addAttrib("pos", fi.pos);
+				node.addAttrib("proto_type", fi.item.proto_type);
+				node.addAttrib("proto_id", fi.item.proto_id);
+				node.addAttrib("item_count", fi.item.count);
 			}
 
 			for(const auto &a : actors) {
@@ -1902,14 +2062,22 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("pos", a.pos);
 				if(a.angle != 0.0f)
 					node.addAttrib("angle", a.angle);
-				node.addAttrib("proto_type", "actor");
-				node.addAttrib("proto_id", a.proto_id);
+				node.addAttrib("proto_type", a.is_armoured ? "actor_armour" : "actor");
+				node.addAttrib("proto_id", ed_doc.own(a.proto_id));
 				node.addAttrib("faction_id", a.faction_id);
 				node.addAttrib("sound_variation", 0);
 				if(!a.tag.empty())
 					node.addAttrib("tag", ed_doc.own(a.tag));
+				if(a.dead)
+					node.addAttrib("dead", 1);
+				if(a.stance)
+					node.addAttrib("stance", a.stance);
+				if(a.deactivated)
+					node.addAttrib("deactivated", 1);
+				if(a.burrowed)
+					node.addAttrib("burrowed", 1);
 
-				if(!a.items.empty()) {
+				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon) {
 					auto inv = node.addChild("inventory");
 					inv.addAttrib("count", (int)a.items.size());
 					for(const auto &it : a.items) {
@@ -1917,6 +2085,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						item.addAttrib("proto_type", it.proto_type);
 						item.addAttrib("proto_id", it.proto_id);
 						item.addAttrib("count", it.count);
+					}
+					if(a.weapon)
+						inv.addChild("weapon").addAttrib("proto_id", a.weapon);
+					if(a.secondary_weapon)
+						inv.addChild("secondary_weapon").addAttrib("proto_id", a.secondary_weapon);
+					if(a.armour)
+						inv.addChild("armour").addAttrib("proto_id", a.armour);
+					if(a.weapon && a.loaded_ammo) {
+						auto ammo = inv.addChild("ammo");
+						ammo.addAttrib("proto_id", a.loaded_ammo->proto_id);
+						ammo.addAttrib("count", a.loaded_ammo->count);
 					}
 				}
 			}

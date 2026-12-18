@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "game/combat_rules.h"
 #include "game/orders.h"
 #include "game/world.h"
 
@@ -65,6 +66,8 @@ class ActorBrain : public Brain {
 	};
 
 	EntityRef target() const { return m_target; }
+	AINature nature() const { return m_nature; }
+	void setNature(AINature n) { m_nature = n; }
 	void setEnemyFactions(const vector<int> &);
 	bool isEnemy(int faction_id) const;
 
@@ -78,6 +81,14 @@ class ActorBrain : public Brain {
 	float m_move_delay;
 	int m_failed_orders, m_faction_id;
 	vector<int> m_enemy_factions;
+	// Retail aitable.txt behaviour: nature and the demeanour picked on the last event.
+	AINature m_nature = AINature::def;
+	AIDemeanour m_demeanour = AIDemeanour::attack;
+	float m_demeanour_time = 0.0f;
+	float3 m_last_target_pos = float3(0, 0, 0);
+	bool m_has_last_target_pos = false;
+	void onAIEvent(AIEvent event);
+	bool executeDemeanour(Actor &actor, Actor *target, bool can_see, bool budgeted);
 	mutable string m_last_message;
 };
 

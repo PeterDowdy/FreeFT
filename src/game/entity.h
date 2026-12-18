@@ -204,6 +204,8 @@ class Entity : public EntityWorldProxy {
 	virtual void onPickupEvent() {}
 
 	void playSequence(int seq_id, bool handle_events = true);
+	// Jumps to the last frame of the current sequence (no frame events are triggered).
+	void finishSequence();
 
 	// you shouldn't call playAnimation from this method
 	virtual void onAnimFinished() {}
