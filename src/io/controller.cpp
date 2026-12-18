@@ -5421,6 +5421,16 @@ void Controller::onInput(const InputEvent &event) {
 			return AttackMode::punch;
 		};
 		Maybe<AttackMode> mode = pickAttackMode(actor);
+		// Shift + alternate-mode toggle: retail special kick (hip / hook / piercing kick)
+		auto kickSpecial = [&](const Actor *a, Maybe<AttackMode> m) {
+			return a && m && *m == AttackMode::kick && m_prefer_burst && a->kickWeapon() &&
+				   a->kickWeapon()->alternateMeleeMode();
+		};
+		auto makeAttack = [&](const Actor *a, Maybe<AttackMode> m, auto target) {
+			auto *order = new AttackOrder(m, target);
+			order->m_kick_special = kickSpecial(a, m);
+			return order;
+		};
 
 		const Intersection &target_isect = !m_isect.empty() ? m_isect : m_full_isect;
 		Entity *entity = explicit_entity ? explicit_entity :
@@ -5512,7 +5522,8 @@ void Controller::onInput(const InputEvent &event) {
 					SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
 					AttackMode eff_mode = resolveAttackMode(member_actor, member_mode);
 					float ap_cost =
-						float(sp->weaponAPCost(member_actor, eff_mode, sp->aimZone(member_actor)));
+						float(sp->weaponAPCost(member_actor, eff_mode, sp->aimZone(member_actor),
+											   kickSpecial(member_actor, member_mode)));
 					if(!mrpg || mrpg->unconscious || mrpg->ap < ap_cost) {
 						low_ap = true;
 						continue;
@@ -5520,10 +5531,10 @@ void Controller::onInput(const InputEvent &event) {
 					mrpg->ap = max(0.0f, mrpg->ap - ap_cost);
 				}
 				if(entity)
-					m_world->sendOrder(new AttackOrder(member_mode, entity->ref()),
+					m_world->sendOrder(makeAttack(member_actor, member_mode, entity->ref()),
 									   member->entityRef());
 				else
-					m_world->sendOrder(new AttackOrder(member_mode, target_pos),
+					m_world->sendOrder(makeAttack(member_actor, member_mode, target_pos),
 									   member->entityRef());
 				fired_count++;
 			}
@@ -5554,7 +5565,7 @@ void Controller::onInput(const InputEvent &event) {
 				int cur_aim = sp->aimZone(actor);
 				m_aim_zone = cur_aim;
 				AttackMode eff_mode = resolveAttackMode(actor, mode);
-				int ap_cost = sp->weaponAPCost(actor, eff_mode, cur_aim);
+				int ap_cost = sp->weaponAPCost(actor, eff_mode, cur_aim, kickSpecial(actor, mode));
 				if(sp->combatMode() != CM::real_time && !sp->spendAP(float(ap_cost))) {
 					showHudNotification(
 						sp->combatMode() == CM::turn_based ?
@@ -5565,9 +5576,9 @@ void Controller::onInput(const InputEvent &event) {
 				}
 			}
 			if(entity)
-				m_world->sendOrder(new AttackOrder(mode, entity->ref()), m_actor_ref);
+				m_world->sendOrder(makeAttack(actor, mode, entity->ref()), m_actor_ref);
 			else
-				m_world->sendOrder(new AttackOrder(mode, target_pos), m_actor_ref);
+				m_world->sendOrder(makeAttack(actor, mode, target_pos), m_actor_ref);
 		}
 	};
 

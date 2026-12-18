@@ -75,6 +75,7 @@ Actor::Actor(CXmlNode node)
 	m_sound_variation = node.attrib<int>("sound_variation") % m_actor.sounds.size();
 	m_faction_id = node.attrib<int>("faction_id");
 	m_tag = string(node.tryAttrib("tag", ""));
+	m_retail_unarmed = string(node.tryAttrib("retail_unarmed", ""));
 	m_hit_points = m_actor.hit_points;
 	m_max_hit_points = max(1, int(m_actor.hit_points));
 	// Retail "Start Posture" (converted maps)
@@ -158,6 +159,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_hit_points = rhs.m_hit_points;
 	m_max_hit_points = rhs.m_max_hit_points;
 	m_tag = rhs.m_tag;
+	m_retail_unarmed = rhs.m_retail_unarmed;
 	m_dormancy = rhs.m_dormancy;
 	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
@@ -171,6 +173,8 @@ XmlNode Actor::save(XmlNode parent) const {
 	node.addAttrib("sound_variation", m_sound_variation);
 	if(!m_tag.empty())
 		node.addAttrib("tag", node.own(m_tag));
+	if(!m_retail_unarmed.empty())
+		node.addAttrib("retail_unarmed", node.own(m_retail_unarmed));
 	if(m_dormancy == Dormancy::deactivated)
 		node.addAttrib("deactivated", 1);
 	else if(m_dormancy == Dormancy::burrowed)

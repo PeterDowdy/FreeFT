@@ -176,6 +176,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void setFactionId(int faction_id) { m_faction_id = faction_id; }
 	void setClientId(int client_id) { m_client_id = client_id; }
 	const string &tag() const { return m_tag; }
+	// Retail unarmed progression inputs of converted NPCs: "xp unarmed str agi" (or empty)
+	const string &retailUnarmed() const { return m_retail_unarmed; }
 	void setTag(string tag) { m_tag = std::move(tag); }
 
 	// Retail "deactivated" / "Start Burrowed" actors (catalogue §5f.2) are dormant: their AI
@@ -279,6 +281,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	float3 m_move_vec;
 	string m_tag;
+	string m_retail_unarmed;
 	float m_arm_cripple_timer = 0.0f;
 	float m_leg_cripple_timer = 0.0f;
 	float m_eye_cripple_timer = 0.0f;

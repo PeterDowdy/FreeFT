@@ -327,6 +327,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			bool deactivated = false;
 			bool burrowed = false;
 			const char *stance = nullptr;
+			string retail_unarmed; // "xp unarmed str agi" from the retail Attributes
 		};
 		struct FloorItemSpec {
 			float3 pos;
@@ -1464,6 +1465,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						spec.faction_id = neutral_faction_id;
 					spec.deactivated = ent_table.flag(ent, "deactivated");
 					spec.burrowed = ent_table.flag(ent, "Start Burrowed");
+					// Retail unarmed progression inputs (races.txt punch_table / kick_table:
+					// level, Unarmed, ST, AG; BOS.exe re-selects the unarmed slots at runtime)
+					// Attributes: attribs 0 ST, 5 AG, 7 experience, 47 Unarmed points;
+					// tags are byte flags from attrib 62 (byte 3 = unarmed)
+					if(auto attr = ent_table.attribs(ent, "Attributes"); attr.size() > 62) {
+						int st = attr[0], ag = attr[5], xp = max(0, attr[7]);
+						bool tagged = ((u32(attr[62]) >> 24) & 0xff) != 0;
+						// skill formula 30 + 2 (ST + AG), +20 tagged (retail tag_bonus)
+						int unarmed = 30 + 2 * (st + ag) + (tagged ? 20 : 0) + attr[47];
+						spec.retail_unarmed = format("% % % %", xp, unarmed, st, ag);
+					}
 					string posture = toLower(ent_table.str(ent, "Start Posture"));
 					if(posture == "crouch")
 						spec.stance = "crouch";
@@ -2089,6 +2101,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("deactivated", 1);
 				if(a.burrowed)
 					node.addAttrib("burrowed", 1);
+				if(!a.retail_unarmed.empty())
+					node.addAttrib("retail_unarmed", ed_doc.own(a.retail_unarmed));
 
 				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon) {
 					auto inv = node.addChild("inventory");

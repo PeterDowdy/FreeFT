@@ -73,6 +73,14 @@ struct PlacedMine {
 	// Retail trap data (Other_items trap_* columns); empty proto_id: legacy frag mine
 	string proto_id;
 	bool timed = false; // timer mine: explodes when arm_timer runs out
+	// Retail "Skill Roll": the setter's Traps roll margin (100 with Demolition Expert); added to
+	// the trap's Difficulty when someone else disarms it
+	int skill_roll = 0;
+	// Not saved: owner actor (never boggled when disarming), trapped door / container of an
+	// Item Trap (found again by position) and its last open state
+	EntityRef owner;
+	EntityRef target;
+	bool target_open = false;
 };
 
 struct PatrolRoute {
@@ -343,7 +351,8 @@ class SinglePlayerMode : public GameMode {
 	void awardXP(int amount, const char *reason = nullptr);
 	static int skillPointCost(int current_skill);
 	bool spendSkillPoint(const string &name, int skill_index);
-	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const;
+	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
+					 bool kick_special = false) const;
 	float movementAPCost(float world_dist) const;
 	bool spendAP(float cost, bool is_weapon_attack = false);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
@@ -505,6 +514,10 @@ class SinglePlayerMode : public GameMode {
 	int applyRetailConsumable(Actor *actor, SoldierRPG &rpg, const string &name,
 							  const OtherItemProto &);
 	bool placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_id);
+	bool useRetailDetonator(Actor *actor);
+	void updateNpcUnarmed();
+	bool disarmPlacedMine(Actor *actor, SoldierRPG &rpg, float max_dist);
+	EntityRef findTrapTarget(const float3 &pos, float max_dist) const;
 	bool useToolCharge(Actor *actor, SoldierRPG &rpg, const char *skill);
 	void tickRetailItems(Actor *actor, SoldierRPG &rpg, const string &name, double game_seconds);
 
@@ -554,6 +567,7 @@ class SinglePlayerMode : public GameMode {
 	double m_low_fuel_toast_cooldown = 0.0;
 	double m_exit_cohesion_toast_cooldown = 0.0;
 	double m_trap_scan_accum = 0.0;
+	double m_npc_unarmed_accum = 0.0;
 	std::set<int> m_detected_traps;
 	std::set<int> m_light_step_traps;
 	std::set<int> m_stolen_npcs;

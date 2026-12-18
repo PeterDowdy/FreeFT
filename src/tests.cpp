@@ -793,7 +793,7 @@ void testRetailTimedEffects() {
 	auto with = retailDerivedStats(rpg);
 	CHECK(with.resist[(int)RetailDamageType::normal] == base.resist[(int)RetailDamageType::normal] + 50);
 	CHECK(with.rad_resist == base.rad_resist + 50 && with.max_ap == base.max_ap + 2);
-	CHECK(overdosePoints(rpg) == 80 && !isWithdrawing(rpg));
+	CHECK(overdosePoints(rpg) == 0 && !isWithdrawing(rpg)); // counter, not per dose
 
 	// Unarmed progression requirements (races.txt punch_table row 5: level 9, unarmed 100, ST 5, AG 7)
 	auto req = parseUnarmedReq("9|100|5|7");
@@ -1347,6 +1347,76 @@ void testMpServerOptions() {
 	printf("  PASS\n");
 }
 
+void testRetailTrapsOverdoseBooks() {
+	printf("[TEST] Retail skill roll, traps, overdose and books (BOS.exe)...\n");
+	// Skill roll (0x60fd60 / 0x60fdf0)
+	auto r = retailSkillRoll(50, 0, 30, 5);
+	CHECK(r.success && r.margin == 20 && !r.critical);
+	CHECK(retailSkillRoll(50, 0, 30, 2).critical);
+	r = retailSkillRoll(20, 0, 50, 4);
+	CHECK(!r.success && r.margin == -30 && r.critical);
+	CHECK(!retailSkillRoll(20, 0, 50, 5).critical);
+	CHECK(retailSkillRoll(20, 0, 50, 8, true).critical && !retailSkillRoll(20, 0, 50, 9, true).critical);
+	CHECK(!retailSkillRoll(120, 0, 99, 50).success); // 95 % cap above a roll of 95
+
+	// Setting a trap (0x5cf330): Skill Roll = margin of Traps - Difficulty
+	auto set = retailSetTrap(60, 25, false, false, 10, 50);
+	CHECK(set.skill_roll == 25 && !set.set_off);
+	CHECK(retailSetTrap(60, 25, true, false, 10, 50).skill_roll == 100);
+	CHECK(retailSetTrap(20, 25, false, false, 60, 2).set_off);
+	CHECK(!retailSetTrap(20, 25, false, true, 60, 2).set_off); // Crazy Bomber
+
+	// Disarming (0x5d0750)
+	RetailDisarmParams p;
+	p.traps_skill = 60;
+	p.difficulty = 25;
+	p.skill_roll = 25;
+	int diff = 0;
+	CHECK(retailDisarmTrap(p, 1, 50, &diff) == RetailDisarmOutcome::boggled && diff == 50);
+	p.traps_skill = 100;
+	p.skill_roll = 0;
+	CHECK(retailDisarmTrap(p, 50, 50) == RetailDisarmOutcome::disarmed);
+	CHECK(retailDisarmTrap(p, 100, 50) == RetailDisarmOutcome::failed);
+	p.same_team = true;
+	CHECK(retailDisarmTrap(p, 100, 50) == RetailDisarmOutcome::disarmed);
+	p.same_team = false;
+	p.traps_skill = 80;
+	CHECK(retailDisarmTrap(p, 100, 2) == RetailDisarmOutcome::set_off);
+	p.crazy_bomber = true;
+	CHECK(retailDisarmTrap(p, 100, 2) == RetailDisarmOutcome::failed);
+	CHECK(retailSkillXP(5) == 15 && retailSkillXP(50) == 50 && retailSkillXP(400) == 150);
+
+	// Books (0x5c08a2)
+	CHECK(retailBookGain(40, false) == 15 && retailBookGain(70, false) == 10);
+	CHECK(retailBookGain(70, true) == 15 && retailBookGain(91, true) == 4);
+	CHECK(retailBookGain(100, false) == 0 && retailBookGain(150, true) == 0);
+
+	// Overdose (0x57c1d0 / 0x57c400 / 0x57d440): EN 5 -> overdosed above 125, death above 200
+	struct Host : RetailEffectHost {
+		int hp = 50, knocked = 0, killed = 0;
+		void adjustHP(int d) override { hp += d; }
+		float random() override { return 0.5f; }
+		int hitPoints() const override { return hp; }
+		void knockDown() override { knocked++; }
+		void kill() override { killed++; }
+	} host;
+	SoldierRPG rpg;
+	rpg.end = 5;
+	CHECK(overdoseThreshold(5) == 125 && overdoseDeathThreshold(5) == 200);
+	CHECK(!addOverdose(rpg, 100, host) && overdosePoints(rpg) == 100 && host.knocked == 0);
+	CHECK(addOverdose(rpg, 30, host) && host.knocked == 1 && host.killed == 0);
+	advanceTimedEffects(rpg, 10.1, host); // first tick at 10 s (the 2nd dose pushed it by 5 s)
+	CHECK(overdosePoints(rpg) == 129 && host.hp == 49);
+	advanceTimedEffects(rpg, 3600.0, host); // decays to 0 at 1 point / 5 s
+	CHECK(overdosePoints(rpg) == 0 && rpg.timed_effects.empty());
+	CHECK(host.hp == 46); // 1 damage per tick only while above 125 (129 .. 126)
+	addOverdose(rpg, 210, host);
+	CHECK(host.killed == 1);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1365,6 +1435,7 @@ int main() {
 	testRetailMedia();
 	testMpServerOptions();
 	testRetailTimedEffects();
+	testRetailTrapsOverdoseBooks();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
