@@ -88,8 +88,21 @@ inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &labe
 	canvas.setMaterial({});
 	auto &font = res::getFont("liberation_16");
 	Color col = disabled ? Color(110, 100, 70) : hover ? Color(255, 220, 80) : Color(196, 160, 40);
-	font.draw(canvas, FRect(r.x() + led_w, r.y(), r.ex(), r.ey()),
-			  {col, ColorId::black, HAlign::center, VAlign::center}, label);
+	FRect text_rect(r.x() + led_w, r.y(), r.ex(), r.ey());
+	float text_w = float(font.evalExtents(label).width());
+	if(text_w > text_rect.width() - 4.0f && text_w > 0.0f) {
+		// Long labels (e.g. CHANGE PASSWORD) are scaled down to fit the 125-px plate
+		float scale = max(0.6f, (text_rect.width() - 4.0f) / text_w);
+		float2 c = text_rect.center();
+		canvas.pushViewMatrix();
+		canvas.mulViewMatrix(translation(c.x, c.y, 0.0f));
+		canvas.mulViewMatrix(scaling(scale));
+		font.draw(canvas, float2(-text_w * 0.5f, -font.lineHeight() * 0.5f), {col, ColorId::black},
+				  label);
+		canvas.popViewMatrix();
+		return;
+	}
+	font.draw(canvas, text_rect, {col, ColorId::black, HAlign::center, VAlign::center}, label);
 }
 
 // Draws a gui/ texture at `r`; returns false (and draws nothing) if it is missing.

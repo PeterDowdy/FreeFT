@@ -57,6 +57,15 @@ bool InputSingleDialog::onEvent(const ui::Event &ev) {
 	return false;
 }
 
+void InputSingleDialog::process(const InputState &state) {
+	// Esc = CANCEL even while the text well is editing (the EditBox would otherwise swallow it)
+	if(state.isKeyDown(InputKey::esc)) {
+		close(0);
+		return;
+	}
+	Window::process(state);
+}
+
 void InputSingleDialog::drawContents(Canvas2D &out) const {
 	auto &font = res::getFont("liberation_16");
 	font.draw(out, FRect(s_title_rect),

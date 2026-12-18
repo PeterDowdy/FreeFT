@@ -884,10 +884,13 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			drawSlot(secondarySlotRect(), "2", "Empty", inv.secondaryWeapon(),
 					 FColor(0.95f, 0.84f, 0.36f, 1.0f), drag_weapon);
 			FRect arm_rect = armourSlotRect();
-			small_font.draw(out, float2(arm_rect.x() + 2.0f, arm_rect.y() - 16.0f),
-							{(IColor)mulAlpha(FColor(0.42f, 0.86f, 1.0f, 1.0f), 0.95f * a),
-							 (IColor)mulAlpha(ColorId::black, a)},
-							"ARMOR");
+			// Retail (15_mission1_inventory): gold stencil ARMOR centred on the plate above the slot
+			res::getFont("transformers_20")
+				.draw(out,
+					  FRect(arm_rect.x(), arm_rect.y() - 22.0f, arm_rect.ex(), arm_rect.y() - 1.0f),
+					  {(IColor)mulAlpha(FColor(0.88f, 0.75f, 0.30f, 1.0f), a),
+					   (IColor)mulAlpha(ColorId::black, a), HAlign::center, VAlign::center},
+					  "ARMOR");
 			drawSlot(arm_rect, "", "None", inv.armour(),
 					 FColor(0.42f, 0.86f, 1.0f, 1.0f), drag_armor);
 

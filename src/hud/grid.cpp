@@ -98,10 +98,13 @@ void HudGrid::onDraw(Canvas2D &out) const {
 		const Column &column = m_columns[col];
 		FRect rect = column.rect;
 
-		auto fcolor = mulAlpha(
-			lerp(FColor(ColorId::white), FColor(ColorId::green), col & 1 ? 0.3f : 0.6f), 0.5f);
+		// Translucent CRT-green column wash. The parent leaves blending disabled, which drew
+		// the old 50% white/green wash as solid bright green over the Multi.zar CRT.
+		FColor fcolor = col & 1 ? FColor(0.0f, 0.22f, 0.04f, 0.35f) : FColor(0.0f, 0.15f, 0.03f, 0.35f);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(rect, fcolor);
-		m_font->draw(out, rect, {ColorId::white, ColorId::black, HAlign::center, VAlign::top},
+		out.setMaterial({});
+		m_font->draw(out, rect, {Color(140, 235, 145), ColorId::black, HAlign::center, VAlign::top},
 					 column.title);
 
 		int counter = 0;
