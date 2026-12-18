@@ -6191,7 +6191,8 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 	auto &state = campaignState();
 	bool already_hired = state.hired_recruits.count(name) > 0;
 	const RetailRecruit *rr = BunkerRoster::findRecruit(name);
-	if(rr && !already_hired && brotherhoodRankIndex() < retail::recruitTierRankIndex(rr->min_rank_idx)) {
+	if(rr && !already_hired && brotherhoodRankIndex() < rr->min_rank_idx &&
+	   !state.unlock_all_missions) {
 		pushToast("Requires higher Brotherhood rank to recruit " + name + ".");
 		return false;
 	}
@@ -6235,14 +6236,21 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 		rpg.lck = rr->special[6];
 		if(!rr->race.empty())
 			rpg.race = rr->race;
+		// Retail recruit .ent: tagged skills, then skill points bought beyond the formula
 		rpg.tag_skills.clear();
 		for(int t = 0; t < 3; t++) {
-			int sk_idx = skillIndexByName(rr->tag_skills[t]);
-			if(sk_idx >= 0 && !isTagSkill(rpg, sk_idx))
+			int sk_idx = rr->tag_skills[t];
+			if(sk_idx >= 0 && sk_idx < SoldierRPG::skill_count && !isTagSkill(rpg, sk_idx))
 				rpg.tag_skills.push_back(sk_idx);
 		}
 		clampRacialStats(rpg);
 		retailInitSkills(rpg);
+		for(int k = 0; k < SoldierRPG::skill_count && k < retail::num_skills; k++)
+			rpg.skills[k] = clamp(rpg.skills[k] + rr->skill_bonus[k], 0, retail::skill_cap);
+		if(rr->xp > rpg.xp) {
+			rpg.xp = rr->xp;
+			rpg.level = max(rpg.level, retail::levelForXP(rr->xp));
+		}
 	} else if(rpg.race.empty() || rpg.race == "human") {
 		string plo = toLower(proto_id);
 		if(plo.find("ghoul") != string::npos)
@@ -6262,36 +6270,15 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 	rpg.ap = rpg.max_ap;
 	ActorInventory inv =
 		rpg.saved_hp > 0 ? buildInventoryFromSnapshot(rpg) : defaultSquadInventory();
-	if(rr && !already_hired && rpg.saved_hp <= 0 && !rr->starter_weapon.empty()) {
-		ProtoIndex wp_idx = findProto(rr->starter_weapon, ProtoId::weapon);
-		if(wp_idx.isValid()) {
-			Weapon starter_w{Item(wp_idx)};
-			int wid = inv.find(starter_w);
-			if(wid == -1)
-				wid = inv.add(starter_w, 1);
-			if(wid != -1) {
-				inv.unequip(ItemType::ammo);
-				inv.unequip(ItemType::weapon);
-				inv.equip(wid);
-				if(starter_w.needAmmo()) {
-					int ammo_protos = countProtos(ProtoId::ammo);
-					for(int a = 0; a < ammo_protos; a++) {
-						ProtoIndex aidx(a, ProtoId::ammo);
-						if(!aidx.isValid())
-							continue;
-						Item ammo_item(aidx);
-						if(ammo_item.isDummy())
-							continue;
-						if(starter_w.canUseAmmo(ammo_item)) {
-							int mag = starter_w.maxAmmo() > 0 ? starter_w.maxAmmo() : 30;
-							int total_ammo = max(30, mag * 3);
-							int aid = inv.add(ammo_item, total_ammo);
-							if(aid != -1)
-								inv.equip(aid, min(total_ammo, mag));
-							break;
-						}
-					}
-				}
+	if(rr && !already_hired && rpg.saved_hp <= 0 && !rr->armour.empty()) {
+		// Retail recruits arrive wearing their .ent armour (bosLeather, ghoulArmor, ...)
+		ProtoIndex arm_idx = TriggerVM::retailItemProto(rr->armour);
+		if(arm_idx.isValid() && arm_idx.type() == ProtoId::armour) {
+			Armour arm{Item(arm_idx)};
+			int aid = inv.add(arm, 1);
+			if(aid != -1) {
+				inv.unequip(ItemType::armour);
+				inv.equip(aid);
 			}
 		}
 	}

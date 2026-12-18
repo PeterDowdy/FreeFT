@@ -1586,12 +1586,22 @@ template <class T> static const T *asPtr(const T *p) { return p; }
 template <class T> static const T *asPtr(const T &r) { return &r; }
 
 static string formatRank(const string &rank) { return rank.empty() ? "Initiate" : rank; }
-static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) {
-	return game::retail::recruitTierRankIndex(min_rank_idx);
-}
+// Retail recruits carry their real rank index (recruit .ent Rank field)
+static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) { return min_rank_idx; }
 
 static const char *recruitMinRankName(int min_rank_idx) {
-	return game::retail::rankName(game::retail::recruitTierRankIndex(min_rank_idx));
+	return game::retail::rankName(min_rank_idx);
+}
+
+// Recruiter list: recruits whose pool tag was added by "Modify RecruitPool list" (plus anyone
+// already hired), in bos.cam order.
+static vector<RetailRecruit> recruiterList(const CampaignState &state) {
+	vector<RetailRecruit> out;
+	for(const auto &r : BunkerRoster::allRecruits())
+		if(state.unlock_all_missions || state.hired_recruits.count(r.name) ||
+		   BunkerRoster::isRecruitAvailable(r, state.recruit_pool_tags))
+			out.push_back(r);
+	return out;
 }
 
 static const char *aimZoneName(int zone) {
@@ -2211,7 +2221,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	if(m_hub_modal == HubModal::recruit) {
 		constexpr int rows_per_page = 6;
 		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-		const auto &recruits = BunkerRoster::allRecruits();
+		const auto recruits = recruiterList(state);
 		int max_scroll = max(0, (int)recruits.size() - rows_per_page);
 		m_recruit_scroll = clamp(m_recruit_scroll, 0, max_scroll);
 
@@ -2241,11 +2251,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name.c_str());
 				}
 			} else {
-				if(rec.min_bunker > bunker_tier && !state.unlock_all_missions) {
-					m_modal_status = stdFormat("%s requires %s or higher.", rec.name.c_str(),
-											   bunkerNameForTier(rec.min_bunker));
-					return;
-				}
 				int req_rank_idx = recruitMinRankToBrotherhoodIdx(rec.min_rank_idx);
 				if(req_rank_idx > sp->brotherhoodRankIndex() && !state.unlock_all_missions) {
 					m_modal_status = stdFormat("%s requires rank %s or higher.", rec.name.c_str(),
@@ -2309,8 +2314,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	} else if(m_hub_modal == HubModal::merchant) {
 		constexpr int rows_per_page = 5;
 		int base_bunker_tier = currentBunkerTier(m_world->mapName());
-		auto stock = BunkerRoster::buildQuartermasterStock(
-			base_bunker_tier, state.quartermaster_tier, sp->unlockedQuartermasterItems());
+		auto stock = BunkerRoster::buildQuartermasterStock(state.quartermaster_tags,
+															sp->unlockedQuartermasterItems());
 		Actor *actor = getActor();
 		int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
 		int max_buy_scroll = max(0, (int)stock.size() - rows_per_page);
@@ -9900,7 +9905,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	constexpr int rows_per_page = 6;
 	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
 	int player_rank = sp->brotherhoodRankIndex();
-	const auto &recruits = BunkerRoster::allRecruits();
+	const auto recruits = recruiterList(state);
 	int total = (int)recruits.size();
 	int scroll = clamp(m_recruit_scroll, 0, max(0, total - rows_per_page));
 	int cur_page = (scroll / rows_per_page) + 1;
@@ -9931,7 +9936,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		const auto &rec = recruits[idx];
 		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
 						state.squad_roster.end();
-		bool bunker_locked = rec.min_bunker > bunker_tier && !state.unlock_all_missions;
+		bool bunker_locked = false;
 		bool rank_locked =
 			recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) > player_rank &&
 			!state.unlock_all_missions;
@@ -9960,7 +9965,8 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 						  final_cost < rec.cost ?
 							  stdFormat("%d Sc (CHA -%d)", final_cost, rec.cost - final_cost) :
 							  stdFormat("%d Sc", final_cost);
-		string tag0 = rec.tag_skills[0].empty() ? string("General") : rec.tag_skills[0];
+		string tag0 = rec.tag_skills[0] < 0 ? string("General") :
+												 string(SoldierRPG::skillName(rec.tag_skills[0]));
 		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name.c_str(),
 									 rec.race.c_str(), tag0.c_str(), cost_str.c_str());
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 6.0f),
@@ -9972,12 +9978,11 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		string sub_text =
 			stdFormat("S:%d P:%d E:%d C:%d I:%d A:%d L:%d | %s", rec.special[0], rec.special[1],
 					  rec.special[2], rec.special[3], rec.special[4], rec.special[5],
-					  rec.special[6], bunkerNameForTier(rec.min_bunker));
+					  rec.special[6], recruitMinRankName(rec.min_rank_idx));
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 26.0f),
 				  {(IColor)FColor(0.68f, 0.80f, 0.70f, 0.90f), ColorId::black}, sub_text);
 
 		string action_text = in_squad	   ? "[IN SQUAD: Dismiss]" :
-							 bunker_locked ? stdFormat("[%s]", bunkerNameForTier(rec.min_bunker)) :
 							 rank_locked   ? stdFormat("[Req: %s]",
 													   recruitMinRankName(rec.min_rank_idx)) :
 											 "[RECRUIT]";
@@ -10043,13 +10048,12 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	drawRetailPanel(canvas, panel, "back/BarterNew", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
 
 	int base_bunker_tier = currentBunkerTier(m_world->mapName());
-	int bunker_tier = clamp(base_bunker_tier + state.quartermaster_tier, 1, 5);
+	int bunker_tier = clamp(base_bunker_tier, 1, 5);
 	auto stock = BunkerRoster::buildQuartermasterStock(
-		base_bunker_tier, state.quartermaster_tier,
-		sp ? sp->unlockedQuartermasterItems() : vector<string>{});
+		state.quartermaster_tags, sp ? sp->unlockedQuartermasterItems() : vector<string>{});
 	int barter_skill = sp ? sp->activeBarterSkill() : 0;
-	string title = stdFormat("%s (Tier %d) — %s  |  Scrip: %d  |  Barter: %d%%",
-							 quartermasterNameForTier(bunker_tier), bunker_tier,
+	string title = stdFormat("%s — %s  |  Scrip: %d  |  Barter: %d%%",
+							 quartermasterNameForTier(bunker_tier),
 							 locale::get("equipMenu_barter", "BARTER"), state.scrip, barter_skill);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);

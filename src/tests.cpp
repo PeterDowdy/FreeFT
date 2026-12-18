@@ -9,6 +9,8 @@
 #include "game/impact.h"
 #include "game/perks.h"
 #include "game/projectile.h"
+#include "game/bunker_roster.h"
+#include "game/character_rules.h"
 #include "game/retail_campaign.h"
 #include "game/single_player_mode.h"
 #include "game/sprite.h"
@@ -726,6 +728,15 @@ void testRetailCampaignGraph() {
 	const Recruit *stitch = findRecruit("Stitch");
 	CHECK(stitch && stitch->tags[0] == 0 && stitch->tags[1] == 6 && stitch->tags[2] == 7);
 	CHECK(recruitsForTags({"mission00"}).size() < recruitsForTags({"mission00", "mission01"}).size());
+
+	// BunkerRoster is the retail pool: rank from the .ent, gated by pool tags
+	CHECK(game::BunkerRoster::allRecruits().size() == 66);
+	const auto *mother = game::BunkerRoster::findRecruit("Mother");
+	CHECK(mother && mother->race == "deathclaw" && mother->pool_tag == "mission07" &&
+		  mother->min_rank_idx == game::retail::rankIndex("Junior Knight"));
+	CHECK(!game::BunkerRoster::findRecruit("Gunnison"));
+	auto initial = game::BunkerRoster::availableRecruits({"mission00"}, 1);
+	CHECK(initial.size() == 5); // Robin, Jax, Stitch, Farsight, Torn
 
 	// Quartermaster: later tags remove stock with -1000
 	auto has = [](const vector<pair<string, int>> &stock, const char *item) {
