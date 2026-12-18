@@ -15,12 +15,14 @@
 #include "grid.h"
 #include "navi_heightmap.h"
 #include "navi_map.h"
+#include "sys/retail_keys.h"
 
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fwk/io/file_stream.h>
 #include <fwk/io/memory_stream.h>
+#include <fwk/sys/input.h>
 
 using namespace game;
 
@@ -529,6 +531,55 @@ void testPerksVehiclesAndWorldMap() {
 	printf("  PASS\n");
 }
 
+// Retail core/keys.cfg hotkeys (catalogue section 4a)
+void testRetailKeys() {
+	printf("[TEST] Retail keys.cfg hotkey table (4a)...\n");
+	auto parsed = retail_keys::parse("// c\n<alt>X = {quit}\n<ctrl>F7 = {setGroup1}\n"
+									 "lbracket = {useHand1} // x\nbogus = {nope}\n");
+	CHECK(parsed.size() == 3);
+	CHECK(parsed[0].alt && !parsed[0].ctrl && parsed[0].key == 'x' && parsed[0].function == "quit");
+	CHECK(parsed[1].ctrl && parsed[1].key == InputKey::f7);
+	CHECK(parsed[2].key == '[');
+
+	using retail_keys::match;
+	auto is = [](const char *got, const char *want) { return got && string(got) == want; };
+	CHECK(is(match('1', false, false, false), "sneak"));
+	CHECK(is(match('8', false, false, false), "repair"));
+	CHECK(is(match(InputKey::f1, false, false, false), "select1"));
+	CHECK(is(match(InputKey::f6, false, false, true), "modSelect6"));
+	CHECK(is(match(InputKey::f12, false, false, false), "selectAll"));
+	CHECK(is(match(InputKey::f9, false, true, false), "setGroup3"));
+	CHECK(is(match(InputKey::f11, false, false, false), "recallGroup5"));
+	CHECK(is(match('S', true, false, false), "quickSave"));
+	CHECK(is(match('l', false, true, false), "load"));
+	CHECK(is(match('s', false, false, false), "skilldex"));
+	CHECK(is(match(InputKey::backspace, false, false, false), "characterEndTurn/stop"));
+	CHECK(is(match(' ', false, true, false), "squadEndTurn"));
+	CHECK(is(match(' ', false, false, false), "cycleMembers"));
+	CHECK(is(match('w', false, false, false), "stop"));
+	CHECK(is(match('t', false, false, false), "toggleTargettedShot"));
+	CHECK(is(match('y', false, false, false), "cycleWeaponModes"));
+	CHECK(is(match('u', false, false, false), "swapHands"));
+	CHECK(is(match(',', false, false, false), "sentryOff"));
+	CHECK(is(match('>', false, false, false), "sentryScout"));
+	CHECK(is(match('/', false, false, false), "sentryOn"));
+	CHECK(is(match('-', false, false, false), "rotateLeft"));
+	CHECK(is(match('=', false, false, false), "rotateRight"));
+	CHECK(is(match(']', false, false, false), "useHand2"));
+	CHECK(is(match(InputKey::insert, false, false, false), "pause"));
+	CHECK(is(match(InputKey::kp_enter, false, false, false), "toggleMinimap"));
+	CHECK(is(match(InputKey::enter, false, false, false), "shout/toggleTurnBased"));
+	CHECK(is(match(InputKey::enter, false, false, true), "teamChat"));
+	CHECK(match('x', false, false, false) == nullptr);
+	CHECK(match('s', false, true, true) == nullptr);
+	CHECK(retail_keys::keyLabel("quickLoad") == "Alt+L");
+	CHECK(retail_keys::keyLabel("setGroup5") == "Ctrl+F11");
+	CHECK(retail_keys::bindings().size() == 76);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 int main() {
@@ -539,6 +590,7 @@ int main() {
 	testNaviMapPathfinding();
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
+	testRetailKeys();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

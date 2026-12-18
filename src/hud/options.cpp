@@ -8,6 +8,9 @@
 #include "res_manager.h"
 #include "sys/config.h"
 #include "sys/locale.h"
+#include "sys/retail_keys.h"
+#include <fstream>
+#include <sstream>
 #include <cctype>
 #include <cmath>
 #include <fwk/gfx/canvas_2d.h>
@@ -28,18 +31,12 @@ namespace {
 		int default_key;
 	};
 
+	// Rebindable FreeFT-only actions. Everything with a retail binding follows keys.cfg
+	// (data/keys.cfg, edit it to rebind retail functions).
 	const TacticalActionDef s_tactical_actions[] = {
-		{"steal", "Steal", 'k'},
-		{"formation", "Formation", 'h'},
-		{"stance", "Stance", 't'},
-		{"reload", "Reload", 'r'},
-		{"stimpak", "Stimpak", 'u'},
-		{"aim", "Aim Zone", 'y'},
+		{"steal", "Steal (nearby)", 'k'},
 		{"sneak", "Sneak", 'x'},
-		{"overwatch", "Overwatch", 'w'},
 		{"grenade", "Grenade", 'g'},
-		{"combat_mode", "Combat Mode", InputKey::f2},
-		{"swap_weapon", "Swap Weapon", InputKey::f5},
 	};
 	constexpr int s_tactical_action_count =
 		(int)(sizeof(s_tactical_actions) / sizeof(s_tactical_actions[0]));
@@ -64,14 +61,6 @@ namespace {
 		if(key > 32 && key < 127)
 			return string(1, (char)key);
 		return stdFormat("#%d", key);
-	}
-
-	string padKeyCol(const string &key_col) {
-		string out = key_col;
-		while(out.size() < 11)
-			out.push_back(' ');
-		out.push_back(' ');
-		return out;
 	}
 
 	class HudVolumeSlider : public HudButton {
@@ -419,31 +408,57 @@ void HudOptions::applyAudioPreview(const Config &cfg) {
 	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
 }
 
+// Retail QUICK KEYS page = locale/gui/help.txt (catalogue 4d.4); falls back to the keys.cfg table
 void HudOptions::rebuildQuickKeys() {
-	Config cfg("game");
-	auto keyOf = [&](const char *action, int def_key) {
-		return formatKeyName(cfg.keyForAction(action, def_key));
+	m_quick_keys_lines.clear();
+	m_quick_keys_scroll = 0;
+
+	auto addEntry = [&](string key, string desc) {
+		// wrap long descriptions to fit the CRT description column
+		const int wrap = 22;
+		bool first = true;
+		while(!desc.empty()) {
+			string part = desc;
+			if((int)desc.size() > wrap) {
+				int cut = wrap;
+				while(cut > 0 && desc[cut] != ' ')
+					cut--;
+				if(cut <= 0)
+					cut = wrap;
+				part = desc.substr(0, cut);
+				desc = desc.substr(min((int)desc.size(), cut + 1));
+			} else {
+				desc.clear();
+			}
+			m_quick_keys_lines.push_back((first ? key : string()) + "\t" + part);
+			first = false;
+		}
 	};
 
-	m_quick_keys_lines.clear();
-	m_quick_keys_lines.push_back(padKeyCol("ESC") + "In-Game Menu");
-	m_quick_keys_lines.push_back(padKeyCol("I") + "Inventory");
-	m_quick_keys_lines.push_back(padKeyCol("C") + "Character Sheet");
-	m_quick_keys_lines.push_back(padKeyCol("B / P") + "Pip-Boy Briefing");
-	m_quick_keys_lines.push_back(padKeyCol("S") + "Skilldex");
-	m_quick_keys_lines.push_back(padKeyCol("1 - 6") + "Select Squad Member");
-	m_quick_keys_lines.push_back(padKeyCol("RMB") + "Cycle Cursor Mode (Move / Attack)");
-	m_quick_keys_lines.push_back(padKeyCol(keyOf("swap_weapon", InputKey::f5)) + "Swap Weapon");
-	m_quick_keys_lines.push_back(padKeyCol(keyOf("reload", 'r')) + "Reload Weapon");
-	m_quick_keys_lines.push_back(
-		padKeyCol(keyOf("stance", 't') + " / " + keyOf("sneak", 'x')) + "Stance / Sneak");
-	m_quick_keys_lines.push_back(
-		padKeyCol(keyOf("overwatch", 'w') + " / " + keyOf("stimpak", 'u')) + "Overwatch / Stimpak");
-	m_quick_keys_lines.push_back(
-		padKeyCol(keyOf("aim", 'y') + " / " + keyOf("grenade", 'g')) + "Aim Zone / Grenade");
-	m_quick_keys_lines.push_back(padKeyCol(keyOf("combat_mode", InputKey::f2)) + "Combat Mode");
-	m_quick_keys_lines.push_back(padKeyCol("F9 / F10") + "QuickSave / QuickLoad");
-	m_quick_keys_lines.push_back(padKeyCol("SPACE") + "Pause / End Turn");
+	std::ifstream file("data/locale/gui/help.txt", std::ios::binary);
+	if(file) {
+		string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		std::istringstream lines(text);
+		string line;
+		while(std::getline(lines, line)) {
+			while(!line.empty() && (line.back() == '\r' || line.back() == ' '))
+				line.pop_back();
+			if(line.empty())
+				continue;
+			auto colon = line.find(": ");
+			if(colon == string::npos) {
+				if(!m_quick_keys_lines.empty())
+					m_quick_keys_lines.push_back("");
+				m_quick_keys_lines.push_back("#" + line);
+			} else {
+				addEntry(line.substr(0, colon), line.substr(colon + 2));
+			}
+		}
+	}
+	if(m_quick_keys_lines.empty()) {
+		for(auto &b : retail_keys::bindings())
+			addEntry(retail_keys::keyLabel(b.function), b.function);
+	}
 }
 
 void HudOptions::onDraw(Canvas2D &out) const {
@@ -602,11 +617,18 @@ void HudOptions::onDraw(Canvas2D &out) const {
 
 		float y = crt.y() + 6.0f;
 		Color green(140, 245, 140, (u8)(255 * alpha()));
+		Color yellow(255, 200, 0, (u8)(255 * alpha()));
 		Color shadow(0, 0, 0, (u8)(255 * alpha()));
-		for(const string &line : m_quick_keys_lines) {
+		for(int i = max(0, m_quick_keys_scroll); i < (int)m_quick_keys_lines.size(); i++) {
+			const string &line = m_quick_keys_lines[i];
 			if(y + 16.0f > crt.ey() - 4.0f)
 				break;
-			font.draw(out, float2(crt.x() + 8.0f, y), {green, shadow}, line);
+			if(!line.empty() && line[0] == '#') {
+				font.draw(out, float2(crt.x() + 8.0f, y), {yellow, shadow}, line.substr(1));
+			} else if(auto tab = line.find('\t'); tab != string::npos) {
+				font.draw(out, float2(crt.x() + 8.0f, y), {green, shadow}, line.substr(0, tab));
+				font.draw(out, float2(crt.x() + 104.0f, y), {green, shadow}, line.substr(tab + 1));
+			}
 			y += 18.0f;
 		}
 		out.setMaterial({});
@@ -696,6 +718,20 @@ void HudOptions::refreshKeybindLabel() {
 }
 
 bool HudOptions::onInput(const InputEvent &event) {
+	if(m_page == Page::quick_keys && isVisible()) {
+		int page = 14, max_scroll = max(0, (int)m_quick_keys_lines.size() - page);
+		int delta = 0;
+		if(event.isMouseOverEvent() && event.mouseWheel() != 0)
+			delta = event.mouseWheel() > 0 ? -3 : 3;
+		else if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::up))
+			delta = event.keyDown(InputKey::up) ? -1 : -page;
+		else if(event.keyDown(InputKey::pagedown) || event.keyDown(InputKey::down))
+			delta = event.keyDown(InputKey::down) ? 1 : page;
+		if(delta) {
+			m_quick_keys_scroll = clamp(m_quick_keys_scroll + delta, 0, max_scroll);
+			return true;
+		}
+	}
 	if(m_awaiting_keybind && isVisible() && event.type() == InputEventType::key_down) {
 		int key = event.key();
 		if(key == InputKey::esc) {

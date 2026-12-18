@@ -276,6 +276,7 @@ set(HEADERS_freeft_io
 
 set(SOURCES_freeft_io
     io/controller.cpp
+    io/controller_retail_ui.cpp
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp
@@ -306,6 +307,7 @@ set(HEADERS_freeft_sys
     sys/data_sheet.h
     sys/gfx_device.h
     sys/locale.h
+    sys/retail_keys.h
 )
 
 set(SOURCES_freeft_sys
@@ -313,6 +315,7 @@ set(SOURCES_freeft_sys
     sys/data_sheet.cpp
     sys/gfx_device.cpp
     sys/locale.cpp
+    sys/retail_keys.cpp
 )
 
 set(HEADERS_freeft_ui

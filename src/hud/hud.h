@@ -31,6 +31,9 @@ class Hud : public HudWidget {
 	HudMainPanel *mainPanel() { return m_main_panel.get(); }
 
 	int exitRequested() const { return m_exit_value; }
+	void clearExitRequest() { m_exit_value = 0; }
+	void requestPipboy() { m_pipboy_requested = true; }
+	void showQuickKeys();
 	bool consumeCenterCameraRequest();
 	bool consumeCharSheetRequest();
 	bool consumeSaveGameRequest();

@@ -13,7 +13,9 @@
 #include "hud/cursor.h"
 #include "io/video_player.h"
 #include "sys/config.h"
+#include <array>
 #include <deque>
+#include <functional>
 #include <set>
 #include <fwk/sys/input.h>
 
@@ -347,6 +349,33 @@ class Controller {
 	vector<string> m_ending_slides;
 	int m_ending_slide_idx = 0;
 	string m_ending_title;
+
+	// ---- Retail UI layer (io/controller_retail_ui.cpp) ----
+	// keys.cfg hotkeys (catalogue 4a), WarningBox confirmations (4d.11)
+	bool handleRetailHotkey(const InputEvent &);
+	void retailSelectMember(int idx, bool modify);
+	void retailSelectAll();
+	void beginSkilldexSkill(int row);
+	void retailEndCharacterTurn();
+	void retailToggleTurnBased();
+	void openWarningBox(string text, std::function<void()> on_yes, bool ok_only = false);
+	bool handleWarningBoxInput(const InputEvent &);
+	void drawWarningBox(Canvas2D &) const;
+	void drawRetailUiOverlays(Canvas2D &) const;
+	bool confirmSaveSlotAction(char action, int slot);
+
+	struct WarningBoxState {
+		bool open = false;
+		bool ok_only = false;
+		string text;
+		std::function<void()> on_yes;
+	};
+	WarningBoxState m_warning_box;
+	char m_save_confirm_granted = 0; // 's' / 'l' / 'd' when the WarningBox was accepted
+	std::array<vector<int>, 5> m_select_groups;
+	int m_default_aim_zone = 1; // retail "default target location" (Head)
+	bool m_formation_key_held = false; // F inverts the Formations option while held
+	int m_pending_pipboy_tab = -1;
 };
 
 }

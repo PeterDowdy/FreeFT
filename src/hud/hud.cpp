@@ -196,6 +196,14 @@ bool Hud::consumeUseItemRequest(game::Item &out_item) {
 
 void Hud::showLayer(int layer_id) { handleEvent(HudEvent::layer_changed, layer_id); }
 
+// Retail H = {help}: shows the Quick Keys page (help.txt)
+void Hud::showQuickKeys() {
+	if(m_selected_layer != layer_options)
+		showLayer(layer_options);
+	if(auto *opts = dynamic_cast<HudOptions *>(m_layers[layer_options].get()))
+		opts->setPage(HudOptions::Page::quick_keys);
+}
+
 void Hud::onResize(const int2 &window_size) {
 	if(window_size.x <= 0 || window_size.y <= 0)
 		return;

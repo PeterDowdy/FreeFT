@@ -1,0 +1,763 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+// Retail Fallout Tactics UI layer for the tactical Controller:
+// - core/keys.cfg hotkeys (catalogue 4a / help.txt)
+// - WarningBox confirmations (catalogue 4d.11)
+
+#include "io/controller.h"
+
+#include "game/actor.h"
+#include "game/all_orders.h"
+#include "game/pc_controller.h"
+#include "game/single_player_mode.h"
+#include "hud/hud.h"
+#include "res_manager.h"
+#include "sys/gfx_device.h"
+#include "sys/locale.h"
+#include "sys/retail_keys.h"
+
+#include <cmath>
+#include <filesystem>
+#include <fwk/gfx/canvas_2d.h>
+#include <fwk/gfx/font.h>
+#include <fwk/vulkan/vulkan_window.h>
+
+using namespace game;
+
+namespace io {
+
+namespace {
+
+	// Retail locale string with "\n" escapes expanded.
+	string retailText(const char *key, const char *fallback) {
+		string text = locale::get(key, fallback);
+		string out;
+		for(size_t i = 0; i < text.size(); i++) {
+			if(text[i] == '\\' && i + 1 < text.size() && text[i + 1] == 'n') {
+				out.push_back('\n');
+				i++;
+			} else {
+				out.push_back(text[i]);
+			}
+		}
+		return out;
+	}
+
+	bool inRect(float2 p, const FRect &r) {
+		return p.x >= r.x() && p.x < r.ex() && p.y >= r.y() && p.y < r.ey();
+	}
+
+	CombatMode s_pre_tb_mode = CombatMode::real_time;
+
+	// WarningBox layout (generic retail window: panelFace body + WarningBox title strip)
+	FRect warningBoxRect(float2 vp) {
+		float w = 360.0f, h = 170.0f;
+		float2 tl(std::floor((vp.x - w) * 0.5f), std::floor((vp.y - h) * 0.5f));
+		return FRect(tl, tl + float2(w, h));
+	}
+	FRect warningButtonRect(const FRect &box, int idx, bool ok_only) {
+		float bw = 125.0f, bh = 24.0f;
+		float y = box.ey() - bh - 14.0f;
+		if(ok_only)
+			return FRect(float2(box.center().x - bw * 0.5f, y), float2(box.center().x + bw * 0.5f, y + bh));
+		float gap = 24.0f;
+		float x0 = box.center().x - bw - gap * 0.5f;
+		float x = x0 + idx * (bw + gap);
+		return FRect(float2(x, y), float2(x + bw, y + bh));
+	}
+
+	void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &label, bool hover) {
+		if(auto bar = res::getGuiTexture("btn/small/0")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r);
+		} else {
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r, FColor(0.25f, 0.22f, 0.15f, 1.0f));
+		}
+		float led_w = 27.0f * r.height() / 24.0f;
+		if(auto led = res::getGuiTexture(hover ? "btn/small/dn" : "btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(r.x(), r.y(), r.x() + led_w, r.y() + r.height() * 22.0f / 24.0f));
+		}
+		canvas.setMaterial({});
+		auto &font = res::getFont("liberation_16");
+		// def_style.cfg color_buttonYellow = (196,160,40)
+		font.draw(canvas, FRect(r.x() + led_w, r.y(), r.ex(), r.ey()),
+				  {hover ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
+				   HAlign::center, VAlign::center},
+				  label);
+	}
+
+}
+
+// ---------------------------------------------------------------------------------------------
+// WarningBox
+
+void Controller::openWarningBox(string text, std::function<void()> on_yes, bool ok_only) {
+	m_warning_box.open = true;
+	m_warning_box.ok_only = ok_only;
+	m_warning_box.text = std::move(text);
+	m_warning_box.on_yes = std::move(on_yes);
+}
+
+bool Controller::handleWarningBoxInput(const InputEvent &event) {
+	if(!m_warning_box.open)
+		return false;
+	auto accept = [&]() {
+		auto cb = std::move(m_warning_box.on_yes);
+		m_warning_box = {};
+		if(cb)
+			cb();
+	};
+	auto reject = [&]() { m_warning_box = {}; };
+
+	if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+	   event.keyDown('y') || event.keyDown('Y')) {
+		accept();
+		return true;
+	}
+	if(event.keyDown(InputKey::esc) || event.keyDown('n') || event.keyDown('N')) {
+		if(m_warning_box.ok_only)
+			accept();
+		else
+			reject();
+		return true;
+	}
+	if(event.mouseButtonDown(InputButton::left)) {
+		float2 vp = float2(m_gfx_device.window_ref->size());
+		FRect box = warningBoxRect(vp);
+		float2 mpos = float2(event.mousePos());
+		if(inRect(mpos, warningButtonRect(box, 0, m_warning_box.ok_only)))
+			accept();
+		else if(!m_warning_box.ok_only && inRect(mpos, warningButtonRect(box, 1, false)))
+			reject();
+		return true;
+	}
+	// Modal: swallow everything else
+	return event.isKeyEvent() || event.isMouseEvent() || event.type() == InputEventType::key_char;
+}
+
+void Controller::drawWarningBox(Canvas2D &canvas) const {
+	if(!m_warning_box.open)
+		return;
+	float2 vp = float2(canvas.viewport().size());
+	FRect box = warningBoxRect(vp);
+
+	// def_style.cfg panel colours: light 128, face 64, shadow 32, dark shadow 0
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(float2(0, 0), vp), FColor(0.0f, 0.0f, 0.0f, 0.35f));
+	canvas.addFilledRect(box, FColor(Color(64, 64, 64)));
+	canvas.addFilledRect(FRect(box.x(), box.y(), box.ex(), box.y() + 1), FColor(Color(128, 128, 128)));
+	canvas.addFilledRect(FRect(box.x(), box.y(), box.x() + 1, box.ey()), FColor(Color(128, 128, 128)));
+	canvas.addFilledRect(FRect(box.x(), box.ey() - 1, box.ex(), box.ey()), FColor(Color(0, 0, 0)));
+	canvas.addFilledRect(FRect(box.ex() - 1, box.y(), box.ex(), box.ey()), FColor(Color(0, 0, 0)));
+	canvas.addFilledRect(FRect(box.x() + 1, box.ey() - 2, box.ex() - 1, box.ey() - 1),
+						 FColor(Color(32, 32, 32)));
+
+	// Title strip (back/WarningBox.zar, 132x22) stretched across the top
+	FRect title(box.x() + 4, box.y() + 4, box.ex() - 4, box.y() + 26);
+	if(auto strip = res::getGuiTexture("back/WarningBox")) {
+		canvas.setMaterial({strip, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(title);
+	} else {
+		canvas.addFilledRect(title, FColor(Color(0, 255, 0)));
+	}
+	canvas.setMaterial({});
+
+	auto &font = res::getFont("liberation_16");
+	font.draw(canvas, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+			  m_warning_box.ok_only ? locale::get("genericGui_error", "Error") :
+									  locale::get("genericGui_warning", "Warning"));
+
+	// Message (def_style color_buttonText = (60,248,0))
+	FRect text_rect(box.x() + 16, title.ey() + 8, box.ex() - 16, box.ey() - 48);
+	float line_h = 18.0f;
+	vector<string> lines;
+	{
+		string cur;
+		for(char c : m_warning_box.text) {
+			if(c == '\n') {
+				lines.push_back(cur);
+				cur.clear();
+			} else {
+				cur.push_back(c);
+			}
+		}
+		lines.push_back(cur);
+	}
+	// Word-wrap long lines
+	vector<string> wrapped;
+	for(auto &line : lines) {
+		string cur;
+		string word;
+		auto flushWord = [&]() {
+			string test = cur.empty() ? word : cur + " " + word;
+			if(!cur.empty() && font.evalExtents(test).width() > text_rect.width()) {
+				wrapped.push_back(cur);
+				cur = word;
+			} else {
+				cur = test;
+			}
+			word.clear();
+		};
+		for(char c : line) {
+			if(c == ' ')
+				flushWord();
+			else
+				word.push_back(c);
+		}
+		flushWord();
+		wrapped.push_back(cur);
+	}
+	float total_h = line_h * wrapped.size();
+	float y = text_rect.y() + max(0.0f, (text_rect.height() - total_h) * 0.5f);
+	for(auto &line : wrapped) {
+		font.draw(canvas, FRect(text_rect.x(), y, text_rect.ex(), y + line_h),
+				  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, line);
+		y += line_h;
+	}
+
+	float2 mpos = float2(m_last_mouse_pos);
+	if(m_warning_box.ok_only) {
+		FRect b = warningButtonRect(box, 0, true);
+		drawSmallButton(canvas, b, locale::get("genericGui_ok", "OK"), inRect(mpos, b));
+	} else {
+		FRect yes = warningButtonRect(box, 0, false), no = warningButtonRect(box, 1, false);
+		drawSmallButton(canvas, yes, locale::get("genericGui_yes", "YES"), inRect(mpos, yes));
+		drawSmallButton(canvas, no, locale::get("genericGui_no", "NO"), inRect(mpos, no));
+	}
+}
+
+void Controller::drawRetailUiOverlays(Canvas2D &canvas) const { drawWarningBox(canvas); }
+
+// Save-slot modal confirmations: overwrite (saveLoad_confirmOverwrite), load (menu_load),
+// delete (saveLoad_confirmDelete). Returns true if the action may proceed now.
+bool Controller::confirmSaveSlotAction(char action, int slot) {
+	if(m_save_confirm_granted == action) {
+		m_save_confirm_granted = 0;
+		return true;
+	}
+	static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2", "slot3", "slot4", "slot5"};
+	static const char *s_slot_names[6] = {"QuickSave", "Slot 1", "Slot 2", "Slot 3", "Slot 4",
+										  "Slot 5"};
+	slot = clamp(slot, 0, 5);
+	std::error_code ec;
+	string path = slot == 0 ? string("data/campaign_save.xml") :
+							  string("data/saves/") + s_slot_ids[slot] + ".xml";
+	bool exists = std::filesystem::exists(path, ec);
+	string text;
+	if(action == 's') {
+		if(!exists)
+			return true;
+		text = retailText("saveLoad_confirmOverwrite", "'<name>' exists, overwrite?");
+	} else if(action == 'l') {
+		if(!exists)
+			return true; // the modal reports the empty slot itself
+		text = retailText("menu_load", "Warning!\n\nIf you load, your current game will be lost.");
+	} else if(action == 'd') {
+		if(!exists)
+			return true;
+		text = retailText("saveLoad_confirmDelete", "Are you sure you want to delete '<name>'?");
+	} else {
+		return true;
+	}
+	if(auto pos = text.find("<name>"); pos != string::npos)
+		text.replace(pos, 6, s_slot_names[slot]);
+	openWarningBox(text, [this, action, slot]() {
+		m_save_confirm_granted = action;
+		m_save_slot_cursor = slot;
+		handleHubModalInput(InputEvent(InputEventType::key_down, action, 0));
+		m_save_confirm_granted = 0;
+	});
+	return false;
+}
+
+// ---------------------------------------------------------------------------------------------
+// keys.cfg hotkeys
+
+void Controller::beginSkilldexSkill(int row_idx) {
+	// 8 retail Skilldex active skills, keys 1-8 (keys.cfg: sneak, lockpick, steal, traps,
+	// firstAid, doctor, science, repair) mapped onto the 18-skill SoldierRPG indices.
+	static constexpr int s_skilldex_ids[8] = {8, 9, 10, 11, 6, 7, 12, 13};
+	static const char *s_skilldex_names[8] = {
+		"Sneak", "Lockpick", "Steal", "Traps", "First Aid", "Doctor", "Science", "Repair",
+	};
+	auto *sp = singlePlayerMode();
+	if(!sp || row_idx < 0 || row_idx >= 8)
+		return;
+	if(m_hub_modal == HubModal::skilldex)
+		closeHubModal();
+	if(row_idx == 0) { // Sneak toggles immediately (retail)
+		sp->toggleSneak();
+		return;
+	}
+	m_cursor_mode = CursorMode::skill_target;
+	m_active_skill_id = s_skilldex_ids[row_idx];
+	m_pending_skill_target_ref = EntityRef();
+	m_pending_skill_id = -1;
+	showHudNotification(stdFormat("Select target for %s.", s_skilldex_names[row_idx]), 3.5f,
+						false);
+}
+
+void Controller::retailSelectMember(int idx, bool modify) {
+	auto *sp = singlePlayerMode();
+	if(!sp || idx < 0 || idx >= sp->pcCount())
+		return;
+	const PlayableCharacter *member = sp->pcAt(idx);
+	const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+	if(!act || act->isDead())
+		return;
+	if(sp->combatMode() == CombatMode::itb && idx != sp->activePCIndex()) {
+		showHudNotification("ITB: finish active soldier's turn first");
+		return;
+	}
+	if(modify) { // modSelect: add to / remove from the current selection
+		if(m_command_all_squad) {
+			m_command_all_squad = false;
+			m_selected_pcs.clear();
+			for(int i = 0; i < sp->pcCount(); i++)
+				m_selected_pcs.push_back(i);
+		}
+		auto it = std::find(m_selected_pcs.begin(), m_selected_pcs.end(), idx);
+		if(it != m_selected_pcs.end()) {
+			if(m_selected_pcs.size() > 1)
+				m_selected_pcs.erase(it);
+		} else {
+			m_selected_pcs.push_back(idx);
+		}
+		if(!m_selected_pcs.empty() &&
+		   std::find(m_selected_pcs.begin(), m_selected_pcs.end(), sp->activePCIndex()) ==
+			   m_selected_pcs.end()) {
+			sp->selectPC(m_selected_pcs[0]);
+			updatePC();
+		}
+		return;
+	}
+	sp->selectPC(idx);
+	updatePC();
+	m_command_all_squad = false;
+	m_selected_pcs = {idx};
+}
+
+void Controller::retailSelectAll() {
+	auto *sp = singlePlayerMode();
+	if(!sp || sp->pcCount() <= 1)
+		return;
+	if(sp->combatMode() == CombatMode::itb) {
+		showHudNotification("ITB: finish active soldier's turn first");
+		return;
+	}
+	m_command_all_squad = true;
+	m_selected_pcs.clear();
+	for(int i = 0; i < sp->pcCount(); i++) {
+		const PlayableCharacter *member = sp->pcAt(i);
+		const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+		if(act && !act->isDead())
+			m_selected_pcs.push_back(i);
+	}
+}
+
+void Controller::retailToggleTurnBased() {
+	auto *sp = singlePlayerMode();
+	if(!sp)
+		return;
+	CombatMode cur = sp->combatMode();
+	if(cur == CombatMode::turn_based || cur == CombatMode::itb) {
+		sp->setCombatMode(s_pre_tb_mode);
+	} else {
+		s_pre_tb_mode = cur;
+		// Game option TURN BASED: Individual -> ITB, Squad (or Off) -> squad TB
+		CombatMode next = m_config.turn_based_mode == 1 ? CombatMode::itb : CombatMode::turn_based;
+		sp->setCombatMode(next);
+		if(next == CombatMode::itb) {
+			m_command_all_squad = false;
+			m_selected_pcs = {sp->activePCIndex()};
+		}
+	}
+}
+
+// keys.cfg back = {characterEndTurn/stop}: ends the character's turn in TB, stops otherwise.
+void Controller::retailEndCharacterTurn() {
+	auto *sp = singlePlayerMode();
+	if(!sp)
+		return;
+	CombatMode cm = sp->combatMode();
+	if(cm == CombatMode::itb) {
+		sp->endTurn();
+		m_selected_pcs = {sp->activePCIndex()};
+		return;
+	}
+	if(cm == CombatMode::turn_based) {
+		// Squad TB: spend this character's remaining AP and move to the next member who has AP;
+		// once nobody has AP left the squad turn ends.
+		if(SoldierRPG *rpg = sp->activeSoldierRPG())
+			rpg->ap = 0.0f;
+		int count = sp->pcCount(), cur = sp->activePCIndex();
+		for(int step = 1; step < count; step++) {
+			int idx = (cur + step) % count;
+			const PlayableCharacter *member = sp->pcAt(idx);
+			const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+			const SoldierRPG *mrpg = member ? sp->soldierRPGForEntity(member->entityRef()) : nullptr;
+			if(act && !act->isDead() && mrpg && !mrpg->unconscious && mrpg->ap >= 1.0f) {
+				retailSelectMember(idx, false);
+				centerCameraOnPC();
+				return;
+			}
+		}
+		sp->endTurn();
+		m_selected_pcs = {sp->activePCIndex()};
+		return;
+	}
+	// Stop
+	vector<int> sel = m_selected_pcs;
+	if(sel.empty())
+		sel = {sp->activePCIndex()};
+	for(int idx : sel)
+		if(const PlayableCharacter *member = sp->pcAt(idx))
+			if(const Actor *act = m_world->refEntity<Actor>(member->entityRef()); act && !act->isDead())
+				m_world->sendOrder(new IdleOrder(), member->entityRef());
+}
+
+bool Controller::handleRetailHotkey(const InputEvent &event) {
+	if(event.type() != InputEventType::key_down)
+		return false;
+	bool alt = event.pressed(InputModifier::lalt) || event.pressed(InputModifier::ralt);
+	bool ctrl = event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl);
+	bool shift = event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+	const char *fn_ptr = retail_keys::match(event.key(), alt, ctrl, shift);
+	if(!fn_ptr)
+		return false;
+	string fn = fn_ptr;
+	auto *sp = singlePlayerMode();
+	Actor *actor = getActor();
+	if(actor && actor->isDead())
+		actor = nullptr;
+	bool enemy_turn = sp && sp->isEnemyTurn();
+	bool pc_unconscious = false;
+	if(sp)
+		if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->unconscious)
+			pc_unconscious = true;
+	auto blocked = [&]() {
+		if(enemy_turn) {
+			showHudNotification("Enemy turn in progress!");
+			return true;
+		}
+		if(pc_unconscious) {
+			showHudNotification("Active soldier is unconscious!");
+			return true;
+		}
+		return false;
+	};
+	auto numSuffix = [&](const char *prefix) -> int {
+		if(!fn.starts_with(prefix))
+			return 0;
+		return atoi(fn.c_str() + strlen(prefix));
+	};
+
+	// Functions handled by the pre-existing FreeFT code paths (same keys as retail):
+	// scrolling (arrows), menu (Esc), stand/crouch/prone (Q/A/Z), reload (R).
+	if(fn.starts_with("scroll") || fn == "menu" || fn == "stand" || fn == "crouch" ||
+	   fn == "prone" || fn == "reload")
+		return false;
+
+	static const char *s_skill_fns[8] = {"sneak",	 "lockpick", "steal",	"traps",
+										 "firstAid", "doctor",	 "science", "repair"};
+	for(int i = 0; i < 8; i++) {
+		if(fn == s_skill_fns[i]) {
+			if(sp && !blocked())
+				beginSkilldexSkill(i);
+			return true;
+		}
+	}
+
+	if(int n = numSuffix("select"); n >= 1 && fn.size() == 7) {
+		if(sp) {
+			retailSelectMember(n - 1, false);
+			centerCameraOnPC();
+		}
+		return true;
+	}
+	if(int n = numSuffix("modSelect"); n >= 1) {
+		retailSelectMember(n - 1, true);
+		return true;
+	}
+	if(fn == "selectAll") {
+		retailSelectAll();
+		return true;
+	}
+	if(int n = numSuffix("setGroup"); n >= 1 && n <= 5) {
+		if(sp) {
+			vector<int> sel = m_selected_pcs;
+			if(sel.empty())
+				sel = {sp->activePCIndex()};
+			m_select_groups[n - 1] = sel;
+		}
+		return true;
+	}
+	if(int n = numSuffix("recallGroup"); n >= 1 && n <= 5) {
+		if(!sp)
+			return true;
+		vector<int> group;
+		for(int idx : m_select_groups[n - 1]) {
+			const PlayableCharacter *member = sp->pcAt(idx);
+			const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+			if(idx < sp->pcCount() && act && !act->isDead())
+				group.push_back(idx);
+		}
+		if(group.empty())
+			return true;
+		if(sp->combatMode() == CombatMode::itb &&
+		   (group.size() > 1 || group[0] != sp->activePCIndex())) {
+			showHudNotification("ITB: finish active soldier's turn first");
+			return true;
+		}
+		m_command_all_squad = false;
+		m_selected_pcs = group;
+		if(std::find(group.begin(), group.end(), sp->activePCIndex()) == group.end()) {
+			sp->selectPC(group[0]);
+			updatePC();
+		}
+		return true;
+	}
+
+	if(fn == "inventory") {
+		m_hud->showLayer(hud::layer_inventory);
+		return true;
+	}
+	if(fn == "skilldex") {
+		if(sp) {
+			if(m_hub_modal == HubModal::skilldex)
+				closeHubModal();
+			else
+				openHubModal(HubModal::skilldex);
+		} else {
+			m_hud->showLayer(hud::layer_stats);
+		}
+		return true;
+	}
+	if(fn == "character") {
+		if(sp)
+			openHubModal(HubModal::char_sheet);
+		else
+			m_hud->showLayer(hud::layer_character);
+		return true;
+	}
+	if(fn == "pipboy" || fn == "pipboyMap") {
+		if(!sp)
+			return false;
+		if(fn == "pipboyMap" && isBunkerMap()) {
+			// FreeFT has no walk-out exit grid in the bunker: M opens the world map there
+			openHubModal(HubModal::world_map);
+			return true;
+		}
+		if(m_dialogue_open && isPipBoyDialogue()) {
+			dismissDialogue();
+			return true;
+		}
+		m_hud->requestPipboy();
+		m_pending_pipboy_tab = fn == "pipboyMap" ? 2 : 0;
+		return true;
+	}
+	if(fn == "options") {
+		m_hud->showLayer(hud::layer_options);
+		return true;
+	}
+	if(fn == "scores") {
+		if(sp)
+			return true; // MP only
+		m_hud->showLayer(hud::layer_stats);
+		return true;
+	}
+	if(fn == "help") {
+		m_hud->showQuickKeys();
+		return true;
+	}
+	if(fn == "quit") {
+		openWarningBox(retailText("menu_quit", "Are you sure you want to quit?"),
+					   [this]() { m_is_exiting = 2; });
+		return true;
+	}
+	if(fn == "save" || fn == "load") {
+		if(sp)
+			openHubModal(HubModal::save_slots);
+		return true;
+	}
+	if(fn == "quickSave") {
+		if(sp)
+			quickSaveCampaign();
+		return true;
+	}
+	if(fn == "quickLoad") {
+		if(sp)
+			quickLoadCampaign();
+		return true;
+	}
+	if(fn == "pause") {
+		if(sp)
+			m_tactical_pause = !m_tactical_pause;
+		return true;
+	}
+	if(fn == "toggleMinimap") {
+		m_show_radar_in_crt = !m_show_radar_in_crt;
+		return true;
+	}
+	if(fn == "zoomInMinimap" || fn == "zoomOutMinimap") {
+		m_radar_zoom = clamp(fn == "zoomInMinimap" ? m_radar_zoom * 1.25f : m_radar_zoom / 1.25f,
+							 0.5f, 3.0f);
+		return true;
+	}
+	if(fn == "characterEndTurn/stop") {
+		if(sp && !enemy_turn)
+			retailEndCharacterTurn();
+		return true;
+	}
+	if(fn == "squadEndTurn") {
+		if(sp && !enemy_turn &&
+		   (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
+			sp->endTurn();
+			m_selected_pcs = {sp->activePCIndex()};
+		}
+		return true;
+	}
+	if(fn == "stop") {
+		if(sp) {
+			// W = stop movement in every mode (characterEndTurn is Backspace's TB meaning)
+			vector<int> sel = m_selected_pcs;
+			if(sel.empty())
+				sel = {sp->activePCIndex()};
+			for(int idx : sel)
+				if(const PlayableCharacter *member = sp->pcAt(idx))
+					if(const Actor *act = m_world->refEntity<Actor>(member->entityRef());
+					   act && !act->isDead())
+						m_world->sendOrder(new IdleOrder(), member->entityRef());
+		} else if(actor) {
+			m_world->sendOrder(new IdleOrder(), m_actor_ref);
+		}
+		return true;
+	}
+	if(fn == "toggleTargettedShot") {
+		if(!sp || !actor || blocked())
+			return true;
+		int cur = sp->aimZone(actor);
+		sp->setAimZone(cur != 0 ? 0 : max(1, m_default_aim_zone), actor);
+		m_aim_zone = sp->aimZone(actor);
+		showHudNotification(m_aim_zone != 0 ? "Targeted Shot: On" : "Targeted Shot: Off", 2.0f,
+							false);
+		return true;
+	}
+	if(fn == "cycleWeaponModes") {
+		if(!actor || blocked())
+			return true;
+		auto modes = actor->inventory().weapon().attackModes();
+		bool has_single = bool(modes & AttackMode::single), has_burst = bool(modes & AttackMode::burst);
+		if(has_single && has_burst) {
+			m_prefer_burst = !m_prefer_burst;
+			m_hud->setPreferBurst(m_prefer_burst);
+		}
+		return true;
+	}
+	if(fn == "swapHands") {
+		if(actor && !blocked())
+			trySwapActiveWeapon(actor);
+		return true;
+	}
+	if(fn == "toggleFormation") {
+		if(!sp)
+			return false; // MP: FreeFT vehicle cannon key
+		m_formation_key_held = true; // released in the key_up handler
+		return true;
+	}
+	if(fn == "printDate") {
+		if(sp) {
+			const auto &cs = SinglePlayerMode::campaignState();
+			// BOS.exe printDate format "%s - %d:%02d"; FreeFT tracks only day count + hour
+			string msg = stdFormat("Day %d - %d:%02d", cs.campaign_days, cs.campaign_hours, 0);
+			m_combat_log.push_back(msg);
+			while(m_combat_log.size() > 40)
+				m_combat_log.pop_front();
+			m_combat_log_scroll = 0;
+		}
+		return true;
+	}
+	if(fn == "cycleMembers") {
+		if(!sp)
+			return false; // MP: centre camera
+		if(sp->pcCount() <= 1)
+			return true;
+		if(sp->combatMode() == CombatMode::itb) {
+			showHudNotification("ITB: finish active soldier's turn first");
+			return true;
+		}
+		int count = sp->pcCount(), cur = sp->activePCIndex();
+		for(int step = 1; step < count; step++) {
+			int idx = (cur + step) % count;
+			const PlayableCharacter *member = sp->pcAt(idx);
+			const Actor *act = member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
+			if(act && !act->isDead()) {
+				retailSelectMember(idx, false);
+				centerCameraOnPC();
+				break;
+			}
+		}
+		return true;
+	}
+	if(fn == "sentryOff" || fn == "sentryScout" || fn == "sentryOn") {
+		if(!sp)
+			return true;
+		CombatMode cm = sp->combatMode();
+		if(fn == "sentryOn" && (cm == CombatMode::turn_based || cm == CombatMode::itb)) {
+			// help_text: overwatch = "Enter Overwatch Mode (/)" replaces sentry in TB
+			if(!blocked())
+				sp->toggleOverwatch();
+			return true;
+		}
+		// FreeFT sentry is squad-wide (catalogue 3.14): Off = follow/hold fire
+		SquadStance st = fn == "sentryOff"	 ? SquadStance::follow :
+						 fn == "sentryScout" ? SquadStance::defensive :
+											   SquadStance::aggressive;
+		sp->setSquadStance(st);
+		const char *key = fn == "sentryOff" ? "sentry1" : fn == "sentryScout" ? "sentry2" : "sentry3";
+		string label = locale::get(key, "");
+		// strip "(~,)" hotkey suffix
+		if(auto p = label.find(" ("); p != string::npos)
+			label.resize(p);
+		if(!label.empty())
+			showHudNotification(label, 2.0f, false);
+		return true;
+	}
+	if(fn == "rotateLeft" || fn == "rotateRight") {
+		if(!actor || blocked())
+			return true;
+		float step = (fn == "rotateLeft" ? -1.0f : 1.0f) * (pi / 4.0f);
+		float2 d = actor->dir();
+		float c = std::cos(step), s = std::sin(step);
+		float2 nd(d.x * c - d.y * s, d.x * s + d.y * c);
+		float3 target = actor->pos() + float3(nd.x, 0.0f, nd.y) * 4.0f;
+		m_world->sendOrder(new LookAtOrder(target), m_actor_ref);
+		return true;
+	}
+	if(fn == "useHand1" || fn == "useHand2") {
+		if(!actor || blocked())
+			return true;
+		// FreeFT keeps the active weapon in one slot: hand 2 is the secondary slot, which can
+		// only be used by swapping it in.
+		if(fn == "useHand2")
+			trySwapActiveWeapon(actor);
+		m_cursor_mode = CursorMode::attack;
+		return true;
+	}
+	if(fn == "shout/toggleTurnBased") {
+		if(!sp)
+			return false; // MP: chat (handled by the existing chat code)
+		if(!enemy_turn)
+			retailToggleTurnBased();
+		return true;
+	}
+	if(fn == "teamChat" || fn == "whisper") {
+		return !sp ? false : true;
+	}
+	return false;
+}
+
+}
