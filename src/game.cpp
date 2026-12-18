@@ -137,8 +137,8 @@ Ex<int> exMain(int argc, char **argv) {
 		audio::setSfxVolume(config.sfx_volume);
 		audio::setMusicVolume(config.music_volume);
 		audio::setVoiceVolume(config.voice_volume);
-		audio::setAmbientVolume(config.ambient_volume);
-		audio::setMoviesVolume(config.movies_volume);
+		audio::setAmbientVolume(config.sfx_volume);
+		audio::setMoviesVolume(1.0f);
 		audio::disableMusic(no_music);
 	}
 

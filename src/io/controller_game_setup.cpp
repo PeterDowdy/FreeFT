@@ -9,6 +9,15 @@
 // an overlay: it opens when a match ends (lobby) and with the "/setup" chat command; Esc or
 // DONE closes it. Host-only actions (Kick, Start Game, password) are sent as the server's
 // /kick, /start and /password commands, which only the local GUI host may use.
+//
+// Widget positions are the WGameSetup ones from BOS.exe (wgame_setup.cpp): Kick (280,390),
+// Mission ... (480,340), Options ... (480,370), Host ... (620,370), Start Game (508,443) for the
+// host; for other players the ready_txt plate (466,443) and the Ready_Up / Ready_Dn switch
+// (606,402); Leave Game (508,538). Clicking the Team: field picks the next team (/team N).
+// game_setup_panel.zar (447x94) is drawn by retail at (3,52) over the Player: / Team: rows with
+// gameSetupWait1 / gameSetupWait2 ("Game already in progress. Please wait until it finishes.")
+// for a client that joined during a game; FreeFT lets such clients join the running game, so
+// the panel has no state to show.
 
 #include "io/controller.h"
 #include "io/retail_widgets.h"
@@ -40,13 +49,15 @@ namespace {
 	const FRect s_gs_chat_field(142.0f, 438.0f, 412.0f, 466.0f);
 	const FRect s_gs_chat_log(22.0f, 498.0f, 428.0f, 588.0f);
 	const FRect s_gs_info(510.0f, 98.0f, 756.0f, 292.0f);
-	const FRect s_gs_buttons(470.0f, 416.0f, 786.0f, 584.0f);
+	const FRect s_gs_ready_plate(466.0f, 443.0f, 615.0f, 495.0f); // btn/ready_txt 149x52
+	const FRect s_gs_ready_switch(606.0f, 402.0f, 800.0f, 535.0f); // btn/Ready_Up / Ready_Dn
 	const float s_gs_row_h = 19.0f;
-	const int s_gs_rows = 11;
+	const int s_gs_rows = 10; // the last row stays clear of Kick (280,390)
 	// Grid columns: Name, Player, Team, Ready (fractions of the grid width)
 	const float s_gs_cols[5] = {0.0f, 0.40f, 0.56f, 0.84f, 1.0f};
 
-	enum GsButton { gs_ready, gs_kick, gs_password, gs_start, gs_leave, gs_done, gs_count };
+	// gs_done is the FreeFT overlay's close button (retail game_setup is a screen of its own)
+	enum GsButton { gs_kick, gs_mission, gs_options, gs_host, gs_start, gs_leave, gs_done, gs_count };
 
 	struct GsLayout {
 		float2 origin;
@@ -61,14 +72,11 @@ namespace {
 		return out;
 	}
 
+	// btn/small (125x24) at the retail positions
 	FRect gsButtonRect(const GsLayout &l, int idx) {
-		FRect area = l.map(s_gs_buttons);
-		float gap = 10.0f * l.scale;
-		float bw = (area.width() - gap) * 0.5f, bh = 24.0f * l.scale;
-		float row_gap = (area.height() - bh * 3.0f) / 4.0f;
-		int col = idx % 2, row = idx / 2;
-		float x = area.x() + col * (bw + gap), y = area.y() + row_gap + row * (bh + row_gap);
-		return FRect(x, y, x + bw, y + bh);
+		static const float2 pos[gs_count] = {{280, 390}, {480, 340}, {480, 370}, {620, 370},
+											 {508, 443}, {508, 538}, {620, 340}};
+		return l.map(FRect(pos[idx], pos[idx] + float2(125, 24)));
 	}
 
 	FRect gsRowRect(const GsLayout &l, int row) {
@@ -120,8 +128,8 @@ void Controller::openGameSetup() {
 	m_game_setup.open = true;
 	m_game_setup.text_mode = 0;
 	m_game_setup.buf.clear();
-	if(const auto *actor = m_world->refEntity<Actor>(m_actor_ref); actor && m_game_setup.selected < 0)
-		m_game_setup.selected = actor->clientId();
+	if(m_game_setup.selected < 0)
+		m_game_setup.selected = m_game_mode->currentClientId();
 	m_mp_chat_open = false;
 }
 
@@ -155,8 +163,8 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 	for(auto &row : rows)
 		if(row.client_id == gs.selected)
 			sel = &row;
-	const auto *own_actor = m_world->refEntity<Actor>(m_actor_ref);
-	int own_id = own_actor ? own_actor->clientId() : -1;
+	// The local client (also before its squad has spawned)
+	int own_id = m_game_mode ? m_game_mode->currentClientId() : -1;
 
 	// Text entry: chat (1) or CHANGE PASSWORD prompt (2)
 	auto submitText = [&]() {
@@ -236,13 +244,23 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 		gs.text_mode = 1;
 		return true;
 	}
+	// Team: pick the next team of the map (server /team; honours net.allowTeamChanges)
+	if(inRect(mp, l.map(s_gs_team_field)) && (!sel || sel->client_id == own_id)) {
+		const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+		if(dm && dm->isTeamMode() && dm->teamCount() > 0 && own_id >= 0) {
+			int team = dm->clientTeam(own_id);
+			sendGameSetupCommand(format("/team %", (team + 1 + dm->teamCount()) % dm->teamCount()));
+		}
+		return true;
+	}
+	if(!host && inRect(mp, l.map(s_gs_ready_switch))) {
+		sendGameSetupCommand("/ready");
+		return true;
+	}
 	for(int b = 0; b < gs_count; b++) {
 		if(!inRect(mp, gsButtonRect(l, b)))
 			continue;
 		switch(b) {
-		case gs_ready:
-			sendGameSetupCommand("/ready");
-			break;
 		case gs_kick:
 			if(host && sel && sel->client_id != own_id) {
 				string msg = text("confirm_kick", "Are you sure you wish to kick player <name>?");
@@ -252,7 +270,7 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 				openWarningBox(msg, [this, cid]() { sendGameSetupCommand(format("/kick %", cid)); });
 			}
 			break;
-		case gs_password:
+		case gs_host: // the host settings a running FreeFT server can change: the password
 			if(host) {
 				gs.text_mode = 2;
 				gs.buf.clear();
@@ -270,6 +288,10 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 			break;
 		case gs_done:
 			gs.open = false;
+			break;
+		case gs_mission:
+		case gs_options:
+			// A FreeFT server reads the mission and options once at start (HOST window)
 			break;
 		}
 		return true;
@@ -301,8 +323,8 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	for(auto &row : rows)
 		if(row.client_id == gs.selected)
 			sel = &row;
-	const auto *own_actor = m_world->refEntity<Actor>(m_actor_ref);
-	int own_id = own_actor ? own_actor->clientId() : -1;
+	// The local client (also before its squad has spawned)
+	int own_id = m_game_mode ? m_game_mode->currentClientId() : -1;
 	float2 mp = float2(m_last_mouse_pos);
 
 	// Blended: the default material draws alpha colours opaque
@@ -426,21 +448,35 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		bool disabled;
 	};
 	ButtonDef defs[gs_count] = {
-		{text("gameSetupReady", "Ready:"), false},
 		{text("gameSetupKickPlayer", "Kick"), !host || !sel || sel->client_id == own_id},
-		{text("multiplayerPCTitle", "CHANGE PASSWORD"), !host},
+		{text("gameSetupChooseMission", "Mission ..."), true},
+		{text("optionsNet_options", "Options ..."), true},
+		{text("gameSetupHost", "Host ..."), !host},
 		{text("gameSetupStartGame", "Start Game"), !host},
 		{text("gameSetupLeaveGame", "Leave Game"), false},
 		{text("genericGui_done", "DONE"), false},
 	};
-	if(!defs[gs_ready].label.empty() && defs[gs_ready].label.back() == ':')
-		defs[gs_ready].label.pop_back();
 	for(int b = 0; b < gs_count; b++) {
+		if(b == gs_start && !host)
+			continue; // other players get the Ready plate and switch instead
 		FRect br = gsButtonRect(l, b);
 		drawSmallButton(canvas, br, defs[b].label, inRect(mp, br) && !defs[b].disabled, defs[b].disabled);
 	}
 
-	// CHANGE PASSWORD prompt (back/input_single.zar)
+	if(!host) {
+		bool own_ready = false;
+		for(auto &row : rows)
+			if(row.client_id == own_id)
+				own_ready = row.ready;
+		FRect plate = l.map(s_gs_ready_plate);
+		drawGui(canvas, "btn/ready_txt", plate);
+		auto &plate_font = res::getFont("transformers_20");
+		plate_font.draw(canvas, plate, {yellow, ColorId::black, HAlign::center, VAlign::center},
+						text("gameSetupReady", "Ready:"));
+		drawGui(canvas, own_ready ? "btn/Ready_Dn" : "btn/Ready_Up", l.map(s_gs_ready_switch));
+	}
+
+	// CHANGE PASSWORD prompt (back/input_single.zar), opened by Host ...
 	if(gs.text_mode == 2) {
 		FRect pr = gsPromptRect(vp);
 		// Blended: the default material draws alpha colours opaque

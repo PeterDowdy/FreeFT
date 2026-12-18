@@ -36,6 +36,8 @@
 #include "game/combat_text.h"
 
 #include <cmath>
+#include "game/retail_prefabs.h"
+
 #include <cstdio>
 #include <filesystem>
 #include <fwk/io/file_stream.h>
@@ -1886,6 +1888,35 @@ static void testCombat5RetailRound2() {
 	CHECK(std::abs(ap_a - 0.71f) < 0.1f && std::abs(jhp_a - 0.59f) < 0.06f &&
 		  std::abs(ball_a - 0.51f) < 0.08f);
 
+	g_passed++;
+	printf("  PASS\n");
+}
+
+
+// Retail campaign prefabs (entities/Special/prefab/prefab1..5.ent) and the values retail's
+// select-character screen shows for Mick (campaign_duel/retail/02_select_char.png)
+static void testRetailPrefabs() {
+	printf("Test: retail prefab characters\n");
+	auto prefabs = game::retailPrefabs();
+	CHECK(prefabs.size() == 5);
+	const char *names[5] = {"Mick", "Snake", "Peter", "Betty", "Wilma"};
+	const int hp[5] = {37, 30, 33, 29, 35}; // .ent Current Attributes hitPoints
+	for(int i = 0; i < 5; i++) {
+		CHECK(string(prefabs[i].name) == names[i] && prefabs[i].age == 19);
+		int sum = 0;
+		for(int v : prefabs[i].special)
+			sum += v;
+		CHECK(sum == 40);
+		auto rpg = game::retailPrefabSoldier(prefabs[i]);
+		CHECK(game::retailDerivedStats(rpg).max_hp == hp[i]);
+	}
+	auto mick = game::retailPrefabSoldier(prefabs[0]);
+	auto d = game::retailDerivedStats(mick);
+	CHECK(d.armor_class == 8 && d.max_ap == 9 && d.melee_damage == 3);
+	CHECK(mick.skills[(int)game::SkillId::small_guns] == 57);
+	CHECK(mick.skills[(int)game::SkillId::melee] == 72);
+	CHECK(mick.skills[(int)game::SkillId::throwing] == 52);
+	CHECK(prefabs[3].female && prefabs[4].female && !prefabs[0].female);
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
@@ -1918,6 +1949,7 @@ int main() {
 	testRetailMeasuredHitChance();
 	testRetailBreakables();
 	testCombat5RetailRound2();
+	testRetailPrefabs();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
