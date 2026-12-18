@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "base.h"
+#include "game/mission_minimap.h"
 #include "game/combat_rules.h"
 #include "game/character_rules.h"
 #include "game/chr_format.h"
@@ -1370,6 +1371,28 @@ void testStatusMessageFlow() {
 	printf("  PASS\n");
 }
 
+// Pip-Boy briefing map data (data/mission_minimaps.xml) parsing (ui2)
+void testMissionMinimaps() {
+	printf("Testing Pip-Boy briefing map data...\n");
+	auto maps = game::parseMissionMinimaps(
+		"<mission_minimaps><mission name=\"Mission01\" width=\"510\" height=\"260\">"
+		"<marker key=\"M01_MiniMap_03\" x=\"221\" y=\"152\" size=\"1\" kind=\"0\" "
+		"step=\"2\"/><marker key=\"M01_MiniMap_12\" x=\"214\" y=\"231\" size=\"7\" "
+		"kind=\"2\" step=\"0\"/></mission></mission_minimaps>");
+	CHECK(maps.size() == 1 && maps[0].mission == "mission01" && maps[0].image_size == int2(510, 260));
+	CHECK(maps.size() == 1 && maps[0].markers.size() == 2);
+	if(maps.size() == 1 && maps[0].markers.size() == 2) {
+		auto &a = maps[0].markers[0], &b = maps[0].markers[1];
+		CHECK(a.number() == 3 && a.pos == int2(221, 152) && a.size == 1 && a.step == 2);
+		CHECK(b.number() == 12 && b.size == 2 && b.kind == game::MinimapMarker::squad);
+	}
+	// The committed data covers the retail campaign missions
+	if(auto *m02 = game::findMissionMinimap("mission02.mod", "data/"))
+		CHECK(m02->markers.size() == 12);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1389,6 +1412,7 @@ int main() {
 	testMpServerOptions();
 	testRetailTimedEffects();
 	testStatusMessageFlow();
+	testMissionMinimaps();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

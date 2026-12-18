@@ -429,6 +429,9 @@ class Controller {
 	bool handlePerkWindowInput(const InputEvent &);
 	void drawPerkWindow(Canvas2D &) const;
 	vector<string> perkWindowEntries() const;
+	// Pip-Boy MAP tab: retail pre-rendered briefing map with numbered intel markers.
+	// False when the mission has no retail briefing map (or its image was not converted).
+	bool drawPipboyBriefingMap(Canvas2D &, const FRect &crt, const string &title) const;
 
 	struct WarningBoxState {
 		bool open = false;

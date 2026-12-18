@@ -6,8 +6,10 @@
 #include "io/controller.h"
 #include "io/retail_widgets.h"
 
+#include "game/mission_minimap.h"
 #include "game/perks.h"
 #include "game/single_player_mode.h"
+#include "res_manager.h"
 #include "sys/gfx_device.h"
 
 #include <filesystem>
@@ -311,6 +313,109 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 	drawSmallButton(canvas, done, text("genericGui_done", "DONE"), inRect(mp, done),
 					m_perk_window.selected.empty());
 	drawSmallButton(canvas, cancel, text("genericGui_cancel", "CANCEL"), inRect(mp, cancel));
+}
+
+// The retail .mis stores a pre-rendered map (data/maps/<mission>.pmap.zar, extracted by
+// tools/extract_mission_minimaps.py) and <mnob> intel markers drawn with the white
+// gui/misc/pmap circles: red = enemy activity, blue = additional information (M01_MiniMap_01),
+// untinted = insertion / extraction. Hovering a marker shows its intel text (mission locale).
+bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
+									   const string &title) const {
+	const auto *minimap = findMissionMinimap(m_world->mapName(), ResManager::instance().dataPath());
+	if(!minimap)
+		return false;
+	string tex_name = "maps/" + minimap->mission + ".pmap.zar";
+	std::error_code ec;
+	if(!std::filesystem::is_regular_file(
+		   std::filesystem::path(ResManager::instance().dataPath()) / tex_name, ec))
+		return false;
+	auto map_tex = ResManager::instance().getTexture(tex_name, false);
+	if(!map_tex)
+		return false;
+
+	auto &font = res::getFont("liberation_16");
+	float2 mp(m_last_mouse_pos);
+	canvas.setScissorRect(IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
+	canvas.setMaterial({});
+	canvas.addFilledRect(crt, FColor(0.01f, 0.05f, 0.02f, 0.96f));
+	font.draw(canvas, float2(crt.x() + 10.0f, crt.y() + 6.0f), {Color(50, 245, 65), ColorId::black},
+			  "TACTICAL MAP - " + title);
+
+	const float text_h = 92.0f;
+	FRect area(crt.x() + 12.0f, crt.y() + 28.0f, crt.ex() - 12.0f, crt.ey() - 12.0f - text_h);
+	float2 img_size(minimap->image_size);
+	float scale = min(area.width() / img_size.x, area.height() / img_size.y);
+	float2 map_size = img_size * scale;
+	float2 map_tl(area.center().x - map_size.x * 0.5f, area.y());
+	FRect map_rect(map_tl, map_tl + map_size);
+	canvas.setMaterial({*map_tex, ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(map_rect);
+	canvas.setMaterial({});
+	canvas.addRect(map_rect, FColor(0.18f, 0.65f, 0.24f, 0.85f));
+
+	if(auto north = res::getGuiTexture("misc/pmap/north")) {
+		float2 nsz(north->size2D());
+		float2 ntl(map_rect.ex() - nsz.x - 6.0f, map_rect.y() + 6.0f);
+		canvas.setMaterial({north, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(ntl, ntl + nsz));
+		canvas.setMaterial({});
+	}
+
+	// Hovered marker: the smallest circle under the mouse
+	static const char *s_sizes[3] = {"small", "medium", "large"};
+	static const float s_radius[3] = {10.0f, 20.0f, 30.0f};
+	const MinimapMarker *hovered = nullptr;
+	for(auto &marker : minimap->markers) {
+		float2 c = map_tl + float2(marker.pos) * scale;
+		float r = max(s_radius[marker.size] * scale, 6.0f);
+		if(distance(mp, c) <= r && (!hovered || marker.size < hovered->size))
+			hovered = &marker;
+	}
+
+	for(auto &marker : minimap->markers) {
+		bool is_hovered = &marker == hovered;
+		IColor tint = marker.kind == MinimapMarker::enemy ? IColor(255, 50, 40) :
+					  marker.kind == MinimapMarker::info  ? IColor(70, 130, 255) :
+															IColor(ColorId::white);
+		float2 c = map_tl + float2(marker.pos) * scale;
+		string tex = format("misc/pmap/%%", s_sizes[marker.size], is_hovered ? "S" : "");
+		if(auto circle = res::getGuiTexture(tex)) {
+			float2 sz = float2(circle->size2D()) * scale;
+			canvas.setMaterial({circle, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(c - sz * 0.5f, c + sz * 0.5f));
+			canvas.setMaterial({});
+		}
+		if(int num = marker.number()) {
+			float r = s_radius[marker.size] * scale * 0.72f;
+			font.draw(canvas, c + float2(r, -r - 8.0f), {tint, ColorId::black}, toString(num));
+		}
+	}
+
+	// Intel text of the hovered marker (mission locale, e.g. MIS_01_Speech.txt M01_MiniMap_03)
+	FRect text_rect(crt.x() + 14.0f, map_rect.ey() + 8.0f, crt.ex() - 14.0f, crt.ey() - 8.0f);
+	if(hovered) {
+		string intel = lookupLocale(hovered->key, "");
+		for(auto &ch : intel)
+			if(ch == '\n' || ch == '\r')
+				ch = ' ';
+		if(int num = hovered->number())
+			intel = toString(num) + ". " + intel;
+		string wrapped = wrap(font, intel, text_rect.width());
+		float y = text_rect.y();
+		for(size_t start = 0; start <= wrapped.size() && y < text_rect.ey(); y += 18.0f) {
+			size_t end = wrapped.find('\n', start);
+			string line = wrapped.substr(start, end == string::npos ? string::npos : end - start);
+			font.draw(canvas, float2(text_rect.x(), y), {Color(60, 248, 0), ColorId::black}, line);
+			if(end == string::npos)
+				break;
+			start = end + 1;
+		}
+	} else {
+		font.draw(canvas, text_rect.min(), {Color(40, 170, 50), ColorId::black},
+				  "Point at a marker for intelligence reports.");
+	}
+	canvas.setScissorRect(none);
+	return true;
 }
 
 }

@@ -9316,7 +9316,10 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				if(!any)
 					body += "No dialogue or radio transmissions recorded yet.";
 				drawScrollableCrtLines(crt, body, false, false);
-			} else if(m_pipboy_tab == 2) { // MAP
+			} else if(m_pipboy_tab == 2 &&
+					  drawPipboyBriefingMap(canvas, crt, tacticalMapTitle(m_world->mapName()))) {
+				// MAP: retail pre-rendered briefing map with intel markers
+			} else if(m_pipboy_tab == 2) { // MAP (no retail briefing map: live FoW map)
 				canvas.setScissorRect(
 					IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
 				canvas.setMaterial({});

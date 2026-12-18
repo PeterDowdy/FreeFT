@@ -171,6 +171,7 @@ set(SOURCES_freeft_game
     game/retail_campaign_data.cpp
     game/retail_campaign_spawn.cpp
     game/retail_media.cpp
+    game/mission_minimap.cpp
     game/mp_options.cpp
     game/single_player_mode.cpp
     game/sprite.cpp
