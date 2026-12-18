@@ -246,10 +246,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("frag_grenade", ProtoId::other);
 	if(has("molotov"))
 		return tryId("molotov", ProtoId::other);
-	if(has("c4") || has("c-4") || has("plastic_explosive") || has("plastic explosive"))
-		return tryId("c4_explosive", ProtoId::weapon);
-	if(has("dynamite"))
-		return tryId("dynamite", ProtoId::weapon);
 	if(has("plasma") && has("mine"))
 		return tryId("plasma_mine", ProtoId::other);
 	if((has("emp") || has("pulse")) && has("mine"))
@@ -337,23 +333,11 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 							 has("scorcher") || has("yk32") || has("yk42");
 	if(!looks_like_weapon || has("ammo")) {
 		if(has("7.62") || has("762")) {
-			if(has("ap"))
-				return tryId("762mm_ap", ProtoId::ammo);
-			if(has("jhp"))
-				return tryId("762mm_jhp", ProtoId::ammo);
 			return tryId("762mm", ProtoId::ammo);
 		}
 		if(has("5.56") || has("556")) {
-			if(has("ap"))
-				return tryId("556mm_ap", ProtoId::ammo);
-			if(has("jhp"))
-				return tryId("556mm_jhp", ProtoId::ammo);
 			return tryId("556mm", ProtoId::ammo);
 		}
-		if(has("10mm") && has("ap"))
-			return tryId("10mm_ap", ProtoId::ammo);
-		if(has("10mm"))
-			return tryId("10mm_jhp", ProtoId::ammo);
 		if(has("9mm") && has("ap"))
 			return tryId("9mm_ap", ProtoId::ammo);
 		if(has("9mm") && has("jhp"))
@@ -369,8 +353,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 				return tryId("44_mag_jhp", ProtoId::ammo);
 			return tryId("44_mag", ProtoId::ammo);
 		}
-		if(has(".223") || has("223"))
-			return tryId("223_fmj", ProtoId::ammo);
 		if(has(".303") || has("303"))
 			return tryId("303_cal", ProtoId::ammo);
 		if(has("30-06") || has("30_06") || has("30.06") || has("3006"))
@@ -379,8 +361,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 			return tryId("50_du", ProtoId::ammo);
 		if(has(".50") || has("50_bmg") || has("50 bmg") || has("50cal"))
 			return tryId("50_bmg", ProtoId::ammo);
-		if(has("4.7mm") || has("47mm") || has("caseless"))
-			return tryId("47mm_caseless", ProtoId::ammo);
 		if(has("40mm"))
 			return tryId("40mm_grenade", ProtoId::ammo);
 		if(has("needle") && !has("needler"))
@@ -403,8 +383,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("2mm_ec", ProtoId::ammo);
 	if(has("sec_cell") || has("small energy") || has("small_energy"))
 		return tryId("sec_cell", ProtoId::ammo);
-	if(has("mfc_cell") || has("mfc"))
-		return tryId("mfc_cell", ProtoId::ammo);
 	if(has("energy cell") || has("fusion") || has("microfusion") ||
 	   (has("cell") && !has("key") && !has("prison")))
 		return tryId("fusion_cell", ProtoId::ammo);
@@ -434,8 +412,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 			return tryId("45_cal", ProtoId::ammo);
 		if(has("44"))
 			return tryId("44_mag", ProtoId::ammo);
-		if(has("10mm"))
-			return tryId("10mm_jhp", ProtoId::ammo);
 		return tryId("9mm_ball", ProtoId::ammo);
 	}
 
@@ -446,34 +422,24 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("gauss_pistol", ProtoId::weapon);
 	if(has("gauss"))
 		return tryId("gauss_rifle", ProtoId::weapon);
-	if(has("yk32"))
-		return tryId("yk32_pulse_pistol", ProtoId::weapon);
 	if(has("yk42"))
 		return tryId("yk42b_pulse_rifle", ProtoId::weapon);
 	if(has("pulse") && has("pistol"))
 		return tryId("pulse_pistol", ProtoId::weapon);
 	if(has("pulse"))
 		return tryId("pulse_rifle", ProtoId::weapon);
-	if(has("turbo") && has("plasma"))
-		return tryId("turbo_plasma_rifle", ProtoId::weapon);
 	if(has("plasma") && has("pistol"))
 		return tryId("plasma_pistol", ProtoId::weapon);
 	if(has("plasma"))
 		return tryId("plasma_rifle", ProtoId::weapon);
-	if(has("solar") || has("scorcher"))
-		return tryId("solar_scorcher", ProtoId::weapon);
 	if(has("gatling"))
 		return tryId("gatling_laser", ProtoId::weapon);
-	if(has("heavy") && has("laser"))
-		return tryId("heavy_laser_rifle", ProtoId::weapon);
 	if(has("laser") && has("pistol"))
 		return tryId("laser_pistol", ProtoId::weapon);
 	if(has("laser"))
 		return tryId("laser_rifle", ProtoId::weapon);
 	if(has("m79"))
 		return tryId("m79_grenade_launcher", ProtoId::weapon);
-	if(has("grenade") && has("launcher"))
-		return tryId("heavy_grenade_launcher", ProtoId::weapon);
 	if(has("grenade") && has("pistol"))
 		return tryId("grenade_pistol", ProtoId::weapon);
 	if((has("rocket") && has("launcher")) || has("bazooka"))
@@ -507,8 +473,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("m60", ProtoId::weapon);
 	if(has("caws"))
 		return tryId("hk_caws", ProtoId::weapon);
-	if(has("neostead"))
-		return tryId("neostead_shotgun", ProtoId::weapon);
 	if(has("ithaca"))
 		return tryId("ithaca_shotgun", ProtoId::weapon);
 	if(has("pancor") || has("jackhammer"))
@@ -529,8 +493,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("enfield_xl70e", ProtoId::weapon);
 	if(has("m14_rifle"))
 		return tryId("m14_rifle", ProtoId::weapon);
-	if(has("m14"))
-		return tryId("m14", ProtoId::weapon);
 	if(has("m16"))
 		return tryId("m16", ProtoId::weapon);
 	if(has("fn_fal") || has("fn fal"))
@@ -551,8 +513,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("grease_gun", ProtoId::weapon);
 	if(has("uzi"))
 		return tryId("uzi", ProtoId::weapon);
-	if(has("10mm") && has("pistol"))
-		return tryId("10mm_pistol", ProtoId::weapon);
 	if(has("mauser"))
 		return tryId("9mm_mauser", ProtoId::weapon);
 	if(has("casull"))
@@ -573,8 +533,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("beretta", ProtoId::weapon);
 	if(has("speargun") || has("spear_gun") || has("harpoon_gun"))
 		return tryId("speargun", ProtoId::weapon);
-	if(has("super") && has("cattle"))
-		return tryId("super_cattle_prod", ProtoId::weapon);
 	if(has("cattle") && has("prod"))
 		return tryId("cattle_prod", ProtoId::weapon);
 	if(has("mega") && has("fist"))

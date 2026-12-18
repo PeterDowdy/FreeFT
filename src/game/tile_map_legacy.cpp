@@ -583,10 +583,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "frag_grenade", 2);
 			if(has("molotov"))
 				return set("other", "molotov", 2);
-			if(has("c4") || has("c-4") || has("plastic_explosive") || has("plastic explosive"))
-				return set("weapon", "c4_explosive", 1);
-			if(has("dynamite"))
-				return set("weapon", "dynamite", 1);
 			if(has("plasma") && has("mine"))
 				return set("other", "plasma_mine", 1);
 			if((has("emp") || has("pulse")) && has("mine"))
@@ -677,23 +673,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 									 has("scorcher") || has("yk32") || has("yk42");
 			if(!looks_like_weapon || has("ammo")) {
 				if(has("7.62") || has("762")) {
-					if(has("ap"))
-						return set("ammo", "762mm_ap", 40);
-					if(has("jhp"))
-						return set("ammo", "762mm_jhp", 40);
 					return set("ammo", "762mm", 40);
 				}
 				if(has("5.56") || has("556")) {
-					if(has("ap"))
-						return set("ammo", "556mm_ap", 40);
-					if(has("jhp"))
-						return set("ammo", "556mm_jhp", 40);
 					return set("ammo", "556mm", 40);
 				}
-				if(has("10mm") && has("ap"))
-					return set("ammo", "10mm_ap", 40);
-				if(has("10mm"))
-					return set("ammo", "10mm_jhp", 40);
 				if(has("9mm") && has("ap"))
 					return set("ammo", "9mm_ap", 40);
 				if(has("9mm") && has("jhp"))
@@ -709,8 +693,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						return set("ammo", "44_mag_jhp", 30);
 					return set("ammo", "44_mag", 30);
 				}
-				if(has(".223") || has("223"))
-					return set("ammo", "223_fmj", 30);
 				if(has(".303") || has("303"))
 					return set("ammo", "303_cal", 30);
 				if(has("30-06") || has("30_06") || has("30.06") || has("3006"))
@@ -719,8 +701,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("ammo", "50_du", 20);
 				if(has(".50") || has("50_bmg") || has("50 bmg") || has("50cal"))
 					return set("ammo", "50_bmg", 20);
-				if(has("4.7mm") || has("47mm") || has("caseless"))
-					return set("ammo", "47mm_caseless", 40);
 				if(has("40mm"))
 					return set("ammo", "40mm_grenade", 6);
 				if(has("needle") && !has("needler"))
@@ -743,8 +723,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("ammo", "2mm_ec", 30);
 			if(has("sec_cell") || has("small energy") || has("small_energy"))
 				return set("ammo", "sec_cell", 40);
-			if(has("mfc_cell") || has("mfc"))
-				return set("ammo", "mfc_cell", 40);
 			if(has("energy cell") || has("fusion") || has("microfusion") ||
 			   (has("cell") && !has("key") && !has("prison")))
 				return set("ammo", "fusion_cell", 40);
@@ -774,8 +752,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("ammo", "45_cal", 30);
 				if(has("44"))
 					return set("ammo", "44_mag", 30);
-				if(has("10mm"))
-					return set("ammo", "10mm_jhp", 40);
 				return set("ammo", "9mm_ball", 40);
 			}
 
@@ -786,34 +762,24 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "gauss_pistol", 1);
 			if(has("gauss"))
 				return set("weapon", "gauss_rifle", 1);
-			if(has("yk32"))
-				return set("weapon", "yk32_pulse_pistol", 1);
 			if(has("yk42"))
 				return set("weapon", "yk42b_pulse_rifle", 1);
 			if(has("pulse") && has("pistol"))
 				return set("weapon", "pulse_pistol", 1);
 			if(has("pulse"))
 				return set("weapon", "pulse_rifle", 1);
-			if(has("turbo") && has("plasma"))
-				return set("weapon", "turbo_plasma_rifle", 1);
 			if(has("plasma") && has("pistol"))
 				return set("weapon", "plasma_pistol", 1);
 			if(has("plasma"))
 				return set("weapon", "plasma_rifle", 1);
-			if(has("solar") || has("scorcher"))
-				return set("weapon", "solar_scorcher", 1);
 			if(has("gatling"))
 				return set("weapon", "gatling_laser", 1);
-			if(has("heavy") && has("laser"))
-				return set("weapon", "heavy_laser_rifle", 1);
 			if(has("laser") && has("pistol"))
 				return set("weapon", "laser_pistol", 1);
 			if(has("laser"))
 				return set("weapon", "laser_rifle", 1);
 			if(has("m79"))
 				return set("weapon", "m79_grenade_launcher", 1);
-			if(has("grenade") && has("launcher"))
-				return set("weapon", "heavy_grenade_launcher", 1);
 			if(has("grenade") && has("pistol"))
 				return set("weapon", "grenade_pistol", 1);
 			if((has("rocket") && has("launcher")) || has("bazooka"))
@@ -847,8 +813,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "m60", 1);
 			if(has("caws"))
 				return set("weapon", "hk_caws", 1);
-			if(has("neostead"))
-				return set("weapon", "neostead_shotgun", 1);
 			if(has("ithaca"))
 				return set("weapon", "ithaca_shotgun", 1);
 			if(has("pancor") || has("jackhammer"))
@@ -869,8 +833,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "enfield_xl70e", 1);
 			if(has("m14_rifle"))
 				return set("weapon", "m14_rifle", 1);
-			if(has("m14"))
-				return set("weapon", "m14", 1);
 			if(has("m16"))
 				return set("weapon", "m16", 1);
 			if(has("fn_fal") || has("fn fal"))
@@ -891,8 +853,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "grease_gun", 1);
 			if(has("uzi"))
 				return set("weapon", "uzi", 1);
-			if(has("10mm") && has("pistol"))
-				return set("weapon", "10mm_pistol", 1);
 			if(has("mauser"))
 				return set("weapon", "9mm_mauser", 1);
 			if(has("casull"))
@@ -913,8 +873,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "beretta", 1);
 			if(has("speargun") || has("spear_gun") || has("harpoon_gun"))
 				return set("weapon", "speargun", 1);
-			if(has("super") && has("cattle"))
-				return set("weapon", "super_cattle_prod", 1);
 			if(has("cattle") && has("prod"))
 				return set("weapon", "cattle_prod", 1);
 			if(has("mega") && has("fist"))
