@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/trigger_vm.h"
+#include "game/breakable.h"
 #include "base.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
@@ -1628,6 +1629,27 @@ void testMissionMinimaps() {
 	printf("  PASS\n");
 }
 
+// Retail Breakable damage (BOS.exe 0x591d33): Threshold, then Resist %; damage categories
+void testRetailBreakables() {
+	printf("Testing retail breakable damage rules...\n");
+	using game::Breakable;
+	// mis06_generator: DT normal 5, DR normal 75 %
+	CHECK(Breakable::applyArmour(25.0f, 5, 75) == 5);
+	CHECK(Breakable::applyArmour(4.0f, 5, 75) == 0);
+	CHECK(Breakable::applyArmour(30.0f, 0, 0) == 30);
+	// Siren: DR 100 % in every category -> indestructible by damage (only Kill Entity)
+	CHECK(Breakable::applyArmour(500.0f, 0, 100) == 0);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::bullet) == Breakable::dmg_normal);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::laser) == Breakable::dmg_energy);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::plasma) == Breakable::dmg_energy);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::explosive) == Breakable::dmg_explode);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::electric) ==
+		  Breakable::dmg_electrical);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::fire) == Breakable::dmg_fire);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1654,6 +1676,7 @@ int main() {
 	testStandaloneTutorials();
 	testStatusMessageFlow();
 	testMissionMinimaps();
+	testRetailBreakables();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -152,7 +152,7 @@ void Projectile::think() {
 			} else {
 				Entity *hit_ent = refEntity(hit_ref);
 				if(!hit_ent ||
-				   (hit_ent->typeId() != EntityId::turret && hit_ent->typeId() != EntityId::door)) {
+				   !isOneOf(hit_ent->typeId(), EntityId::turret, EntityId::door, EntityId::breakable)) {
 					if(Actor *shooter = refEntity<Actor>(m_spawner))
 						shooter->onAttackMiss(m_damage_mod < 0.5f);
 				}

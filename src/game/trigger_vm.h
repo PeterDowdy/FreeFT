@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <array>
+
 #include "game/base.h"
 #include "game/entity.h"
 #include <map>
@@ -99,6 +101,9 @@ class TriggerVM {
 	void runAction(const TriggerOp &op, World &world, SinglePlayerMode &sp) {
 		execAction(op, world, sp);
 	}
+	bool runCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const {
+		return evalCondition(op, world, sp);
+	}
 
 	string speechForActor(const string &tag) const;
 	string consumePendingMovie();
@@ -123,6 +128,11 @@ class TriggerVM {
 	vector<MapWaypoint> m_waypoints;
 	vector<MultiWaypointPatrol> m_multi_patrols;
 	vector<TriggerOp> m_team_ops; // applied team actions, saved with the state
+	// Damaged / destroyed / switched-off breakables by rounded position (saved with the state:
+	// the world is rebuilt from the map on load): hit points, script state
+	std::map<std::array<int, 3>, std::pair<int, int>> m_breakable_states;
+	void recordBreakables(World &world);
+	void restoreBreakables(World &world);
 	string m_pending_movie;
 	int m_fired_count = 0;
 	bool m_minimap_jammed = false;

@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/trigger_vm.h"
+#include "game/breakable.h"
 
 #include "audio/device.h"
 #include "game/actor.h"
@@ -682,6 +683,23 @@ bool actorMatchesTag(const Actor *actor, const string &tag) {
 	return false;
 }
 
+// Retail Breakable / StateBreakable scenery referenced by trigger unit tags (Quantity - Unit,
+// Kill Entity, Object Script State): mission06 Generator, mission10 Gen1..4, mission22 Turbine1...
+bool breakableMatchesTag(const Breakable *b, const string &tag) {
+	return b && !tag.empty() && !b->tag().empty() &&
+		   (ciEquals(b->tag(), tag) || ciContains(b->tag(), tag));
+}
+
+template <class Func> int forEachBreakable(World &world, const string &tag, Func func) {
+	int count = 0;
+	for(int n = 0; n < world.entityCount(); n++)
+		if(Breakable *b = world.refEntity<Breakable>(n); breakableMatchesTag(b, tag)) {
+			func(*b);
+			count++;
+		}
+	return count;
+}
+
 const Trigger *findZoneTrigger(World &world, const string &zone_name) {
 	if(zone_name.empty())
 		return nullptr;
@@ -700,7 +718,7 @@ const Trigger *findZoneTrigger(World &world, const string &zone_name) {
 
 // Retail "at <Location>" argument of Quantity conditions: only units inside the zone count.
 // Unknown zones (and older converted maps without the argument) do not filter.
-bool actorInLocation(World &world, const Actor *actor, const string &loc) {
+bool actorInLocation(World &world, const Entity *actor, const string &loc) {
 	if(loc.empty())
 		return true;
 	const Trigger *zone = findZoneTrigger(world, loc);
@@ -1120,6 +1138,11 @@ string TriggerVM::serializeState() const {
 		oss << "TO:" << escapeVmField(op.name) << ',' << escapeVmField(op.p1) << ','
 			<< escapeVmField(op.p2) << ',' << op.v;
 	}
+	for(const auto &[pos, st] : m_breakable_states) {
+		emitSep();
+		oss << "BK:" << pos[0] << ',' << pos[1] << ',' << pos[2] << ',' << st.first << ','
+			<< st.second;
+	}
 	return oss.str();
 }
 
@@ -1136,6 +1159,7 @@ void TriggerVM::deserializeState(const string &data) {
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
 	m_team_ops.clear();
+	m_breakable_states.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1281,6 +1305,13 @@ void TriggerVM::deserializeState(const string &data) {
 				op.v = std::atoi(parts[3].c_str());
 				m_team_ops.push_back(std::move(op));
 			}
+		} else if(kind == "BK") {
+			auto parts = splitChar(payload, ',');
+			if(parts.size() >= 5) {
+				std::array<int, 3> key = {std::atoi(parts[0].c_str()), std::atoi(parts[1].c_str()),
+										  std::atoi(parts[2].c_str())};
+				m_breakable_states[key] = {std::atoi(parts[3].c_str()), std::atoi(parts[4].c_str())};
+			}
 		}
 	}
 }
@@ -1328,7 +1359,30 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 	// of it is engine-side (unknown), the level is kept as ai_priority_<player>.
 }
 
+static std::array<int, 3> breakableKey(const Breakable &b) {
+	return {int(std::lround(b.pos().x)), int(std::lround(b.pos().y)), int(std::lround(b.pos().z))};
+}
+
+void TriggerVM::recordBreakables(World &world) {
+	for(int n = 0; n < world.entityCount(); n++)
+		if(const Breakable *b = world.refEntity<Breakable>(n))
+			if(b->hitPoints() != b->maxHitPoints() || b->scriptState() != 1)
+				m_breakable_states[breakableKey(*b)] = {b->hitPoints(), b->scriptState()};
+}
+
+void TriggerVM::restoreBreakables(World &world) {
+	if(m_breakable_states.empty())
+		return;
+	for(int n = 0; n < world.entityCount(); n++)
+		if(Breakable *b = world.refEntity<Breakable>(n)) {
+			auto it = m_breakable_states.find(breakableKey(*b));
+			if(it != m_breakable_states.end())
+				b->restoreState(it->second.first, it->second.second);
+		}
+}
+
 void TriggerVM::reapplyTeamChanges(World &world, SinglePlayerMode *sp) {
+	restoreBreakables(world);
 	auto ops = std::move(m_team_ops);
 	m_team_ops.clear();
 	for(const auto &op : ops)
@@ -1410,6 +1464,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_waypoints.clear();
 	m_multi_patrols.clear();
 	m_team_ops.clear();
+	m_breakable_states.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1524,6 +1579,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 	if(dt <= 0.0)
 		return;
+	recordBreakables(world);
 	if(dt > 1.0)
 		dt = 1.0;
 
@@ -1841,8 +1897,17 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 					return true;
 			}
 		}
+		bool hp_match = false;
+		total_matched += forEachBreakable(world, op.p1, [&](const Breakable &b) {
+			if(b.isDead())
+				dead_count++;
+			else if(actorInLocation(world, &b, op.loc)) {
+				alive_count++;
+				hp_match |= metric == "hitpoints" && compareValue(b.hitPoints(), op, cmp);
+			}
+		});
 		if(metric == "hitpoints")
-			return false;
+			return hp_match;
 		if(!op.p1.empty() && total_matched == 0)
 			return false;
 		int val = (metric == "deaths") ? dead_count : alive_count;
@@ -1973,6 +2038,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 	   lo == "check switch") {
 		if(op.p1.empty())
 			return false;
+		// StateBreakable (mission22 PowerPlant / Turbine1..2): its own on / off state
+		Maybe<int> state;
+		forEachBreakable(world, op.p1, [&](Breakable &b) {
+			if(b.isStateBreakable() && !b.isDead() && !state)
+				state = b.scriptState();
+		});
+		if(state)
+			return compareValue(*state, op, op.p2);
 		auto it = m_object_states.find(op.p1);
 		if(it == m_object_states.end())
 			return false;
@@ -2424,6 +2497,10 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "set object script state") {
 		if(!op.p1.empty()) {
 			m_object_states[op.p1] = op.v;
+			forEachBreakable(world, op.p1, [&](Breakable &b) {
+				if(b.isStateBreakable())
+					b.setScriptState(op.v != 0 ? 1 : 0);
+			});
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
 				if(tr && !tr->tag().empty() &&
@@ -2514,6 +2591,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(actorMatchesTag(a, op.p1))
 				a->onImpact(DamageType::laser, 9999.0f, float3(0.0f, 0.0f, 0.0f), a->ref());
 		}
+		forEachBreakable(world, op.p1, [&](Breakable &b) { b.kill(EntityRef()); });
 		return;
 	}
 
@@ -2528,6 +2606,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(actorMatchesTag(a, op.p1))
 				a->onImpact(DamageType::laser, dmg, float3(0.0f, 0.0f, 0.0f), a->ref());
 		}
+		forEachBreakable(world, op.p1, [&](Breakable &b) {
+			b.onImpact(DamageType::laser, dmg, float3(), EntityRef());
+		});
 		return;
 	}
 

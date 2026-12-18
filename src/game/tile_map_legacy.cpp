@@ -302,6 +302,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			int lock_diff = 0;
 			int hp = 0;
 		};
+		// Retail Breakable / StateBreakable scenery -> <breakable> (game/breakable.h)
+		struct BreakableSpec {
+			float3 pos;
+			string sprite, tag, sound, damage_type, damage_special;
+			int hp = 1, max_hp = 1, min_damage = 0, max_damage = 0;
+			float damage_radius = 0.0f;
+			int dt[6] = {}, dr[6] = {};
+			bool metal = false, ethereal = false, state = false;
+		};
 		struct ContainerSpec {
 			float3 pos;
 			float angle;
@@ -974,6 +983,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 		vector<DoorSpec> doors;
 		vector<ContainerSpec> containers;
+		vector<BreakableSpec> breakables;
 		vector<TurretSpec> turrets;
 		vector<ActorSpec> actors;
 		vector<FloorItemSpec> floor_items;
@@ -1388,6 +1398,44 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						ambient_emitters.push_back(
 							AmbientEmitterSpec{float3(fx, fy, fz), rad, std::move(snd), tag_name});
 					}
+					continue;
+				}
+
+				if((ent_class == "Breakable" || ent_class == "StateBreakable") && lo_tag != "goal") {
+					// Retail destructible scenery (Assault "Goal" tanks stay objective zones)
+					BreakableSpec b;
+					b.pos = float3(fx, fy, fz);
+					string spr = sprite;
+					std::replace(spr.begin(), spr.end(), '\\', '/');
+					if(spr.size() > 8 && toLower(spr.substr(0, 8)) == "sprites/")
+						spr = spr.substr(8);
+					if(spr.size() > 4 && toLower(spr.substr(spr.size() - 4)) == ".spr")
+						spr.resize(spr.size() - 4);
+					b.sprite = spr;
+					b.tag = tag_name;
+					b.sound = ent_table.str(ent, "Sound Type");
+					auto attr = ent_table.attribs(ent, "Attributes");
+					if(attr.size() > 37) {
+						b.max_hp = attr[18];
+						for(int n = 0; n < 6; n++) {
+							b.dt[n] = attr[26 + n];
+							b.dr[n] = attr[32 + n];
+						}
+					} else if(auto mhp = ent_table.nestedInteger(ent, "Attributes", "maxHitPoints"))
+						b.max_hp = *mhp;
+					b.hp = ent_table.nestedInteger(ent, "Current Attributes", "hitPoints")
+							   .orElse(b.max_hp);
+					// Retail maxHP 0 (embryo tanks): the current hit points are the pool
+					b.max_hp = std::max({b.max_hp, b.hp, 1});
+					b.min_damage = ent_table.integer(ent, "Min Damage").orElse(0);
+					b.max_damage = ent_table.integer(ent, "Max Damage").orElse(0);
+					b.damage_radius = ent_table.real(ent, "Damage Radius").orElse(0.0f);
+					b.damage_type = ent_table.str(ent, "Damage Base Type");
+					b.damage_special = ent_table.str(ent, "Damage Special Type");
+					b.metal = ent_table.flag(ent, "Is Metal");
+					b.ethereal = ent_table.flag(ent, "Ethereal On Death");
+					b.state = ent_class == "StateBreakable";
+					breakables.push_back(std::move(b));
 					continue;
 				}
 
@@ -2040,6 +2088,50 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(d.hp > 0)
 					node.addAttrib("hp", d.hp);
 			}
+
+			for(const auto &b : breakables) {
+				auto node = emap.addChild("breakable");
+				node.addAttrib("pos", b.pos);
+				node.addAttrib("sprite", ed_doc.own(b.sprite));
+				if(!b.tag.empty())
+					node.addAttrib("tag", ed_doc.own(b.tag));
+				if(!b.sound.empty())
+					node.addAttrib("sound", ed_doc.own(b.sound));
+				node.addAttrib("max_hp", b.max_hp);
+				if(b.hp != b.max_hp)
+					node.addAttrib("hp", b.hp);
+				auto join = [](const int *v) {
+					string out;
+					bool any = false;
+					for(int n = 0; n < 6; n++) {
+						out += (n ? " " : "") + toString(v[n]);
+						any |= v[n] != 0;
+					}
+					return any ? out : string();
+				};
+				if(string dt = join(b.dt); !dt.empty())
+					node.addAttrib("dt", ed_doc.own(dt));
+				if(string dr = join(b.dr); !dr.empty())
+					node.addAttrib("dr", ed_doc.own(dr));
+				if(b.max_damage > 0 && b.damage_radius > 0.0f) {
+					node.addAttrib("min_damage", b.min_damage);
+					node.addAttrib("max_damage", b.max_damage);
+					node.addAttrib("damage_radius", b.damage_radius);
+					node.addAttrib("damage_type",
+								   ed_doc.own(b.damage_type.empty() ? string("explode") :
+																	   toLower(b.damage_type)));
+					if(!b.damage_special.empty())
+						node.addAttrib("damage_special", ed_doc.own(toLower(b.damage_special)));
+				}
+				if(b.metal)
+					node.addAttrib("metal", 1);
+				if(b.ethereal)
+					node.addAttrib("ethereal", 1);
+				if(b.state)
+					node.addAttrib("state", 1);
+			}
+			if(!breakables.empty())
+				print("  breakables: %\n", breakables.size());
 
 			for(size_t ci = 0; ci < containers.size(); ci++) {
 				const auto &c = containers[ci];

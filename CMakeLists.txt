@@ -116,6 +116,7 @@ set(HEADERS_freeft_game
     game/retail_media.h
     game/mp_options.h
     game/single_player_mode.h
+    game/breakable.h
     game/sprite.h
     game/thinking_entity.h
     game/tile.h
@@ -176,6 +177,7 @@ set(SOURCES_freeft_game
     game/mp_options.cpp
     game/single_player_mode.cpp
     game/sp_mission_pcs.cpp
+    game/breakable.cpp
     game/sprite.cpp
     game/sprite_legacy.cpp
     game/sprites.cpp
