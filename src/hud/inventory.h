@@ -74,6 +74,11 @@ class HudInventory : public HudLayer {
 	bool canShow() const override;
 	void setVisible(bool is_visible, bool animate = true) override;
 	bool isDraggingItem() const { return m_dragging; }
+	// Retail equips weapons by dropping them on the game bar's hand bays (screen rects)
+	void setHandBays(const FRect &hand1, const FRect &hand2) {
+		m_hand1_bay = hand1;
+		m_hand2_bay = hand2;
+	}
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -106,8 +111,8 @@ class HudInventory : public HudLayer {
 	vector<HudItemEntry> m_entries;
 	vector<PHudItemButton> m_buttons;
 	PHudButton m_button_up, m_button_down;
-	PHudButton m_button_swap;
 	PHudButton m_button_done;
+	FRect m_hand1_bay, m_hand2_bay;
 	PHudItemDesc m_item_desc;
 	float m_out_of_item_time;
 };

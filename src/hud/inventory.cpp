@@ -25,7 +25,6 @@ namespace {
 	const float2 s_item_size(74, 58);
 	const float2 s_item_desc_size(280, 300);
 	const float2 s_button_size(15, 15);
-	const float2 s_swap_button_size(74, 22);
 	const float s_paperdoll_height = 78.0f;
 	const float s_bottom_size = 30.0f;
 	const float s_desc_visible_time = 1.0f;
@@ -334,12 +333,6 @@ HudInventory::HudInventory(const FRect &target_rect)
 			m_buttons.emplace_back(std::move(item));
 		}
 
-	m_button_swap = make_shared<HudClickButton>(
-		FRect(float2(214.0f, 162.0f), float2(214.0f, 162.0f) + s_swap_button_size));
-	m_button_swap->setLabel("SWAP");
-	m_button_swap->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
-	attach(m_button_swap);
-
 	m_button_done =
 		make_shared<HudClickButton>(FRect(float2(286.0f, 424.0f), float2(368.0f, 450.0f)));
 	m_button_done->setLabel(locale::get("genericGui_done", "DONE"));
@@ -386,15 +379,10 @@ FRect HudInventory::filterBarRect() const {
 	return FRect(r.x() + 18.0f, r.y() + 10.0f, r.x() + 178.0f, r.y() + 34.0f);
 }
 
-FRect HudInventory::primarySlotRect() const {
-	FRect r = rect();
-	return FRect(r.x() + 214.0f, r.y() + 42.0f, r.x() + 368.0f, r.y() + 92.0f);
-}
+// Retail lequip has no hand slots: the hands are the game bar's weapon bays
+FRect HudInventory::primarySlotRect() const { return m_hand1_bay; }
 
-FRect HudInventory::secondarySlotRect() const {
-	FRect r = rect();
-	return FRect(r.x() + 214.0f, r.y() + 102.0f, r.x() + 368.0f, r.y() + 152.0f);
-}
+FRect HudInventory::secondarySlotRect() const { return m_hand2_bay; }
 
 FRect HudInventory::armourSlotRect() const {
 	FRect r = rect();
@@ -674,10 +662,6 @@ bool HudInventory::onEvent(const HudEvent &event) {
 			handleEvent(HudEvent::layer_changed, layer_none);
 			return true;
 		}
-		if(m_button_swap.get() == event.source) {
-			performWeaponSwap();
-			return true;
-		}
 		if(m_button_up.get() == event.source && m_row_offset > 0)
 			m_row_offset--;
 		if(m_button_down.get() == event.source && m_row_offset < m_max_row_offset)
@@ -784,10 +768,6 @@ void HudInventory::onLayout() {
 			button->setHighlighted(false, false);
 	}
 
-	if(m_button_swap) {
-		m_button_swap->setPos(float2(214.0f, 162.0f));
-		m_button_swap->setVisible(canShow(), false);
-	}
 	if(m_button_done) {
 		m_button_done->setPos(float2(286.0f, 424.0f));
 		m_button_done->setVisible(canShow(), false);
@@ -879,10 +859,15 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			bool drag_ammo = m_dragging && m_drag_item.type() == ItemType::ammo;
 			bool drag_armor = m_dragging && m_drag_item.type() == ItemType::armour;
 
-			drawSlot(primarySlotRect(), "1", "Unarmed", inv.weapon(),
-					 FColor(0.45f, 1.0f, 0.55f, 1.0f), drag_weapon || drag_ammo);
-			drawSlot(secondarySlotRect(), "2", "Empty", inv.secondaryWeapon(),
-					 FColor(0.95f, 0.84f, 0.36f, 1.0f), drag_weapon);
+			// Drop targets on the game bar's hand bays while dragging a weapon / ammo
+			if(drag_weapon || drag_ammo) {
+				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				for(const FRect &bay : {primarySlotRect(), secondarySlotRect()})
+					if(!bay.empty() && (drag_weapon || bay == primarySlotRect()))
+						out.addRect(bay.inset(float2(1.0f, 1.0f)),
+									FColor(0.32f, 1.0f, 0.38f, 0.90f * a));
+				out.setMaterial({});
+			}
 			FRect arm_rect = armourSlotRect();
 			// Retail (15_mission1_inventory): gold stencil ARMOR centred on the plate above the slot
 			res::getFont("transformers_20")
@@ -898,29 +883,19 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			auto *sp = SinglePlayerMode::activeInstance();
 			const SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(actor->ref()) : nullptr;
 
-			// Compact green CRT stats readout in right bay below SWAP (y=190..328)
+			// Retail right CRT (15_mission1_inventory): name, green figure with ST..LK, Hit Points,
+			// weapon damage / range, Armor Class with the six threshold / resistance pairs.
 			{
-				FRect crt(r.x() + 212.0f, r.y() + 190.0f, r.x() + 370.0f, r.y() + 328.0f);
-				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-				out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.90f * a));
-				out.addRect(crt, FColor(0.24f, 0.62f, 0.24f, 0.90f * a));
-
 				int max_hp = sp ? sp->soldierMaxHPForEntity(actor->ref()) :
 								  (int)actor->proto().actor->hit_points;
-				int s_str = rpg ? rpg->str : 6;
-				int s_per = rpg ? rpg->per : 6;
-				int s_end = rpg ? rpg->end : 6;
-				int s_chr = rpg ? rpg->cha : 5;
-				int s_int = rpg ? rpg->intel : 6;
-				int s_agi = rpg ? rpg->agi : 7;
-				int s_lck = rpg ? rpg->lck : 5;
-
-				int ac = s_agi;
+				int special[7] = {6, 6, 6, 5, 6, 7, 5};
+				if(rpg) {
+					int vals[7] = {rpg->str, rpg->per, rpg->end, rpg->cha, rpg->intel, rpg->agi, rpg->lck};
+					std::copy(vals, vals + 7, special);
+				}
+				int ac = special[5];
 				if(!inv.armour().isDummy())
 					ac += inv.armour().proto().armor_class;
-				bool is_prone = (actor->stance() == Stance::prone);
-				if(is_prone)
-					ac += 4;
 
 				auto armDt = [&](DamageType dt) -> int {
 					if(inv.armour().isDummy())
@@ -932,95 +907,99 @@ void HudInventory::onDraw(Canvas2D &out) const {
 						return 0;
 					return (int)std::lround(inv.armour().proto().damageResistance(dt) * 100.0f);
 				};
-				int dt_norm = armDt(DamageType::bullet);
-				int dt_fire = armDt(DamageType::fire);
-				int dt_expl = armDt(DamageType::explosive);
-				int dt_enrg = max(armDt(DamageType::laser), armDt(DamageType::plasma));
-				int dt_elec = armDt(DamageType::electric);
-				int dt_gas = (!inv.armour().isDummy() &&
+				bool sealed = !inv.armour().isDummy() &&
 							  (inv.armour().proto().class_id == ArmourClass::environmental ||
-							   inv.armour().proto().class_id == ArmourClass::power)) ?
-								 2 :
-								 0;
-				int dr_norm = armDr(DamageType::bullet);
-				int dr_fire = armDr(DamageType::fire);
-				int dr_expl = armDr(DamageType::explosive);
-				int dr_enrg = max(armDr(DamageType::laser), armDr(DamageType::plasma));
-				int dr_elec = armDr(DamageType::electric);
-				int dr_gas = clamp(s_end * 5 +
-									   (!inv.armour().isDummy() &&
-												(inv.armour().proto().class_id ==
-													 ArmourClass::environmental ||
-												 inv.armour().proto().class_id ==
-													 ArmourClass::power) ?
-											30 :
-											0),
-								   0, 95);
+							   inv.armour().proto().class_id == ArmourClass::power);
+				struct Resist {
+					const char *label;
+					int dt, dr;
+				};
+				Resist resists[6] = {
+					{"Normal", armDt(DamageType::bullet), armDr(DamageType::bullet)},
+					{"Fire", armDt(DamageType::fire), armDr(DamageType::fire)},
+					{"Gas", sealed ? 2 : 0, clamp(special[2] * 5 + (sealed ? 30 : 0), 0, 95)},
+					{"Explode", armDt(DamageType::explosive), armDr(DamageType::explosive)},
+					{"Energy", max(armDt(DamageType::laser), armDt(DamageType::plasma)),
+					 max(armDr(DamageType::laser), armDr(DamageType::plasma))},
+					{"Electric", armDt(DamageType::electric), armDr(DamageType::electric)},
+				};
 
 				const Weapon &w = inv.weapon();
+				string wname = w.isDummy() ? string("Unarmed") :
+											 (w.name().empty() ? w.id() : w.name());
 				string dmg_str;
 				if(w.proto().max_dmg > 0.0f)
-					dmg_str = stdFormat("Dmg:%.0f-%.0f", w.proto().min_dmg, w.proto().max_dmg);
+					dmg_str = stdFormat("Dmg: %.0f-%.0f", w.proto().min_dmg, w.proto().max_dmg);
 				else
-					dmg_str = stdFormat("Dmg:%d", max(1, (int)std::lround(w.estimateDamage(false))));
+					dmg_str = stdFormat("Dmg: %d", max(1, (int)std::lround(w.estimateDamage(false))));
 				int rng = (int)std::lround(w.hasRangedAttack() ? w.proto().ranged_range :
 																 w.proto().melee_range);
-				string ammo_str = w.proto().max_ammo > 0 ?
-									  stdFormat("Am:%d/%d", inv.ammo().count, w.proto().max_ammo) :
-									  string("Am:--");
 
-				// Horizontal CRT divider separating core stats from 6 damage resistances
-				float div_y = crt.y() + 72.0f;
-				out.addFilledRect(FRect(crt.x() + 5.0f, div_y, crt.ex() - 5.0f, div_y + 1.0f),
-								  FColor(0.20f, 0.56f, 0.22f, 0.85f * a));
-				out.setMaterial({});
+				// Retail CRT type is ~10 px: liberation_16 drawn at 2/3 scale
+				const float k = 0.66f;
+				Color crt_col(110, 235, 110, (u8)(255 * a));
+				Color crt_shadow(0, 0, 0, (u8)(160 * a));
+				auto text = [&](float x, float y, const string &str, bool right = false) {
+					float tw = right ? float(small_font.evalExtents(str).width()) * k : 0.0f;
+					out.pushViewMatrix();
+					out.mulViewMatrix(translation(float3(r.x() + x - tw, r.y() + y, 0.0f)) *
+									  scaling(float3(k, k, 1.0f)));
+					small_font.draw(out, float2(0.0f, 0.0f), {crt_col, crt_shadow}, str);
+					out.popViewMatrix();
+				};
+				auto rule = [&](float y) {
+					out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+					out.addFilledRect(FRect(r.x() + 214.0f, r.y() + y, r.x() + 366.0f, r.y() + y + 1.0f),
+									  FColor(0.40f, 0.90f, 0.40f, 0.85f * a));
+					out.setMaterial({});
+				};
 
-				Color crt_col(130, 245, 135, (u8)(255 * a));
-				Color crt_dim(96, 215, 108, (u8)(255 * a));
-				Color crt_shadow(0, 0, 0, (u8)(255 * a));
-				float lx = crt.x() + 5.0f;
-				float rx = crt.ex() - 5.0f;
-				float y0 = crt.y() + 4.0f;
+				string name = actor->proto().id;
+				if(sp)
+					if(const PlayableCharacter *pc = sp->pc(sp->findPC(actor->ref())))
+						name = pc->character().name();
+				text(216.0f, 32.0f, name);
+				rule(45.0f);
 
-				// Row 0: HP & AC
-				small_font.draw(out, float2(lx, y0), {crt_col, crt_shadow},
-								stdFormat("HP:%d/%d", actor->hitPoints(), max_hp));
-				small_font.draw(out, FRect(lx, y0, rx, y0 + 16.0f),
-								{crt_col, crt_shadow, HAlign::right, VAlign::top},
-								is_prone ? stdFormat("AC:%d+", ac) : stdFormat("AC:%d", ac));
-
-				// Row 1 & 2: Compact SPECIAL summary + Range (no overlap even with 2-digit stats)
-				small_font.draw(out, float2(lx, y0 + 16.0f), {crt_dim, crt_shadow},
-								stdFormat("S:%d P:%d E:%d C:%d", s_str, s_per, s_end, s_chr));
-				small_font.draw(out, float2(lx, y0 + 32.0f), {crt_dim, crt_shadow},
-								stdFormat("I:%d A:%d L:%d", s_int, s_agi, s_lck));
-				small_font.draw(out, FRect(lx, y0 + 32.0f, rx, y0 + 48.0f),
-								{crt_col, crt_shadow, HAlign::right, VAlign::top},
-								stdFormat("R:%d", rng));
-
-				// Row 3: Weapon Damage & Ammo
-				small_font.draw(out, float2(lx, y0 + 48.0f), {crt_col, crt_shadow}, dmg_str);
-				small_font.draw(out, FRect(lx, y0 + 48.0f, rx, y0 + 64.0f),
-								{crt_col, crt_shadow, HAlign::right, VAlign::top}, ammo_str);
-
-				// Rows 4-6: Compact 2-column DT/DR% readout (fits 2-digit Power Armor DT/DR cleanly)
-				float col0_x = crt.x() + 4.0f;
-				float col1_x = crt.x() + 80.0f;
-				float ry = div_y + 5.0f;
-				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Nm:%d/%d%%", dt_norm, dr_norm));
-				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("Ex:%d/%d%%", dt_expl, dr_expl));
-				ry += 18.0f;
-				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Fr:%d/%d%%", dt_fire, dr_fire));
-				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("En:%d/%d%%", dt_enrg, dr_enrg));
-				ry += 18.0f;
-				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Gs:%d/%d%%", dt_gas, dr_gas));
-				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("El:%d/%d%%", dt_elec, dr_elec));
+				// Green figure: the soldier's own standing sprite tinted like the CRT
+				FRect fig(r.x() + 216.0f, r.y() + 50.0f, r.x() + 296.0f, r.y() + 134.0f);
+				const Sprite &spr = actor->sprite();
+				int seq = actor->proto().animId(Action::idle, Stance::stand, w.classId());
+				if(seq < 0)
+					seq = actor->proto().simpleAnimId(Action::idle, Stance::stand);
+				if(!spr.isPartial() && seq >= 0 && seq < spr.size() && spr.frameCount(seq) > 0) {
+					int dir = spr.dirCount(seq) > 1 ? spr.dirCount(seq) * 3 / 8 : 0;
+					FRect uv;
+					if(auto tex = spr.getFrame(seq, 0, dir, uv)) {
+						IRect srect = spr.getRect(seq, 0, dir);
+						float2 sz(srect.width(), srect.height());
+						float scale = min(fig.width() / max(1.0f, sz.x), fig.height() / max(1.0f, sz.y));
+						scale = min(scale, 1.5f);
+						sz *= scale;
+						float2 pos = (float2)(int2)(fig.center() - sz * 0.5f);
+						out.setMaterial({tex, (IColor)FColor(0.35f, 1.0f, 0.40f, a),
+										 SimpleBlendingMode::normal});
+						out.addFilledRect(FRect(pos, pos + sz), uv);
+						out.setMaterial({});
+					}
+				}
+				static const char *s_stat_labels[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+				for(int i = 0; i < 7; i++) {
+					text(316.0f, 54.0f + i * 10.5f, s_stat_labels[i]);
+					text(356.0f, 54.0f + i * 10.5f, stdFormat("%d", special[i]), true);
+				}
+				text(218.0f, 138.0f, "Hit Points:");
+				text(362.0f, 138.0f, stdFormat("%d/%d", actor->hitPoints(), max_hp), true);
+				rule(152.0f);
+				text(218.0f, 156.0f, wname);
+				text(218.0f, 167.0f, stdFormat("%s   Rng: %d", dmg_str.c_str(), rng));
+				rule(181.0f);
+				text(236.0f, 186.0f, stdFormat("Armor Class: %d", ac));
+				for(int i = 0; i < 6; i++) {
+					text(246.0f, 197.0f + i * 10.5f, resists[i].label);
+					text(296.0f, 197.0f + i * 10.5f,
+						 stdFormat("%d/%d%%", resists[i].dt, resists[i].dr));
+				}
 			}
 
 			float cur_w = inv.weight();

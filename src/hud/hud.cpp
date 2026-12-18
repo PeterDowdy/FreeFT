@@ -291,6 +291,8 @@ void Hud::onUpdate(double time_diff) {
 	}
 
 	m_main_panel->setCurrentLayer(m_selected_layer);
+	if(auto *inv = dynamic_cast<HudInventory *>(m_layers[layer_inventory].get()))
+		inv->setHandBays(m_main_panel->weaponBayRect(0), m_main_panel->weaponBayRect(1));
 }
 
 void Hud::setVisible(bool is_visible, bool animate) {

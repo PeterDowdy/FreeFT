@@ -239,6 +239,10 @@ namespace {
 
 }
 
+FRect HudMainPanel::weaponBayRect(int hand) const {
+	return (hand == 0 ? s_weapon1_bay : s_weapon2_bay) + rect().min();
+}
+
 HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	m_bar_tex = res::getGuiTexture("back/game_bar_long");
 
