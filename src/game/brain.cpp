@@ -534,8 +534,7 @@ void ActorBrain::think() {
 						}
 						m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
 					} else {
-						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f))
-							m_world->sendOrder(new TrackOrder(m_target, 10.0f, true), m_entity_ref);
+						sendBudgetedTrack(*actor, *target, 10.0f, enemy_turn_budgeted);
 					}
 				} else {
 					FBox target_box = target->boundingBox();
@@ -545,8 +544,7 @@ void ActorBrain::think() {
 						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, melee_cost))
 							m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
 					} else {
-						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f))
-							m_world->sendOrder(new TrackOrder(m_target, 3.0f, true), m_entity_ref);
+						sendBudgetedTrack(*actor, *target, 3.0f, enemy_turn_budgeted);
 					}
 				}
 			} else { //TODO: change target if cannot do anything about it
@@ -572,6 +570,42 @@ void ActorBrain::think() {
 			}
 		}
 	}
+}
+
+// Approach move during an enemy turn. Retail charges movement by distance (FINDINGS §10:
+// 2/3 AP per tile standing, 20/17 crouched or prone), not a flat cost: the move is paid for the
+// tiles it needs to come within `min_dist` of the target. When the remaining AP do not cover
+// that, the unit walks as far as its AP allow towards the target and spends them all.
+void ActorBrain::sendBudgetedTrack(const Actor &actor, const Actor &target, float min_dist,
+								   bool budgeted) {
+	if(!budgeted) {
+		m_world->sendOrder(new TrackOrder(m_target, min_dist, true), m_entity_ref);
+		return;
+	}
+	auto *sp = SinglePlayerMode::activeInstance();
+	if(!sp)
+		return;
+	int st = actor.stance() == Stance::crouch ? 1 : actor.stance() == Stance::prone ? 2 : 0;
+	float ap_per_unit = retailMoveAPPerTile(st) / world_units_per_retail_tile;
+	float to_go = max(0.0f, distance(actor.boundingBox(), target.boundingBox()) - min_dist);
+	float cost = to_go * ap_per_unit;
+	float avail = sp->enemyTurnAP(m_entity_ref);
+	if(cost <= avail) {
+		if(cost > 0.0f && sp->consumeEnemyTurnAP(m_entity_ref, cost))
+			m_world->sendOrder(new TrackOrder(m_target, min_dist, true), m_entity_ref);
+		return;
+	}
+	float reach = avail / ap_per_unit;
+	if(reach < world_units_per_retail_tile)
+		return; // less than one tile of AP left
+	float3 dir = target.pos() - actor.pos();
+	dir.y = 0.0f;
+	float len = length(dir);
+	if(len <= 0.0f)
+		return;
+	float3 dest = actor.pos() + dir * (min(reach, len) / len);
+	if(sp->consumeEnemyTurnAP(m_entity_ref, avail))
+		m_world->sendOrder(new MoveOrder((int3)dest, true), m_entity_ref);
 }
 
 const float3 ActorBrain::findClosePos(float range) const {
