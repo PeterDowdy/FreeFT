@@ -269,12 +269,12 @@ static string normalizeSprite(Str sprite) {
 Maybe<ItemProto> mapItem(Str file_name, Str sprite) {
 	for(auto &row : s_retail_item_by_file)
 		if(file_name == row.retail)
-			return ItemProto{row.proto_type, row.proto_id};
+			return ItemProto{row.proto_type, row.proto_id, row.box_count};
 	string lo_sprite = normalizeSprite(sprite);
 	if(!lo_sprite.empty())
 		for(auto &row : s_retail_item_by_sprite)
 			if(lo_sprite == row.retail)
-				return ItemProto{row.proto_type, row.proto_id};
+				return ItemProto{row.proto_type, row.proto_id, row.box_count};
 	return none;
 }
 
@@ -315,6 +315,8 @@ static const struct {
 	{"characters/dummy", {"dummy", nullptr}},
 	{"characters/beastlord", {"beastlord", nullptr}},
 	{"characters/pipboy", {"pipboy", nullptr}},
+	{"characters/treadmillman", {"treadmill_man", nullptr}},
+	{"items/mission specific/random encounters/treadmillman", {"treadmill_man", nullptr}},
 	{"critters/sdc", {"roach_small", nullptr}},
 	{"critters/bdc", {"roach_big", nullptr}},
 	{"critters/mdc", {"roach_king", nullptr}},

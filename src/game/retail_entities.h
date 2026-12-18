@@ -78,6 +78,7 @@ struct TeamTable {
 struct ItemProto {
 	const char *proto_type = nullptr;
 	const char *proto_id = nullptr;
+	int box_count = 0; // ammo: retail stack size (Ammo box_count), used when a map gives no Count
 };
 
 // Maps a retail item entity to its FreeFT item proto: by entity file name, then by sprite.

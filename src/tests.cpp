@@ -752,6 +752,12 @@ void testRetailConversionMapping() {
 	auto wrench = mapItem("monkeywrench", "");
 	CHECK(wrench && Str(wrench->proto_id) == "monkey_wrench");
 	CHECK(!mapItem("no_such_item", "sprites/nothing.spr"));
+	// Loose ammo without a map Count is one retail box; innate robot guns have their own protos
+	auto shells = mapItem("ammo12guage", "");
+	CHECK(shells && Str(shells->proto_id) == "12ga_shells" && shells->box_count == 20);
+	auto robot_laser = mapItem("robotlaser", "");
+	CHECK(robot_laser && Str(robot_laser->proto_id) == "robot_laser");
+	CHECK(mapActorSprite("sprites/items/Mission Specific/Random Encounters/TreadmillMan.spr"));
 
 	// Team alignment (catalogue §5f.2): squad team 0 falls back to team 1
 	TeamTable teams;
