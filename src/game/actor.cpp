@@ -56,6 +56,8 @@ Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 		sr >> m_target_angle;
 	else
 		m_target_angle = dirAngle();
+	if(flags & 8)
+		m_colors.load(sr);
 	m_inventory.load(sr);
 }
 
@@ -67,6 +69,8 @@ Actor::Actor(CXmlNode node)
 	m_faction_id = node.attrib<int>("faction_id");
 	m_tag = string(node.tryAttrib("tag", ""));
 	m_retail_unarmed = string(node.tryAttrib("retail_unarmed", ""));
+	if(auto colors = node.tryAttrib("colors"))
+		m_colors = SpriteColors::fromString(colors);
 	m_hit_points = m_actor.hit_points;
 	m_max_hit_points = max(1, int(m_actor.hit_points));
 	// Retail "Start Posture" (converted maps)
@@ -160,6 +164,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_bonus_ac = rhs.m_bonus_ac;
 	m_injuries = rhs.m_injuries;
 	m_stun_timer = rhs.m_stun_timer;
+	m_colors = rhs.m_colors;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
@@ -170,6 +175,8 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("tag", node.own(m_tag));
 	if(!m_retail_unarmed.empty())
 		node.addAttrib("retail_unarmed", node.own(m_retail_unarmed));
+	if(!m_colors.isIdentity())
+		node.addAttrib("colors", node.own(m_colors.toString()));
 	if(m_dormancy == Dormancy::deactivated)
 		node.addAttrib("deactivated", 1);
 	else if(m_dormancy == Dormancy::burrowed)
@@ -187,6 +194,9 @@ void Actor::save(MemoryStream &sr) const {
 	else if(m_dormancy == Dormancy::burrowed)
 		flags |= 4;
 
+	if(!m_colors.isIdentity())
+		flags |= 8;
+
 	sr.pack(flags, m_stance, m_action);
 	encodeInt(sr, m_hit_points);
 	encodeInt(sr, m_sound_variation);
@@ -195,6 +205,8 @@ void Actor::save(MemoryStream &sr) const {
 
 	if(flags & 1)
 		sr << m_target_angle;
+	if(flags & 8)
+		m_colors.save(sr);
 	m_inventory.save(sr);
 }
 
