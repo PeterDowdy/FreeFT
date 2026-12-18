@@ -52,7 +52,8 @@ struct HudEvent {
 		ai_stance_changed,
 		toggle_radar,
 		use_item,
-		exit
+		exit,
+		sentry_threshold // right-click on a sentry button (help_text right_accuracy)
 	};
 
 	HudEvent(HudWidget *source, Type type, int value = 0)

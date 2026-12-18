@@ -295,6 +295,8 @@ set(SOURCES_freeft_io
     io/controller.cpp
     io/controller_media.cpp
     io/controller_retail_ui.cpp
+    io/controller_retail_hud.cpp
+    io/controller_retail_screens.cpp
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp

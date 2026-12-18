@@ -89,6 +89,23 @@ namespace {
 		"Sentry Mode Aggressive (/)",
 	};
 
+	// Sentry buttons: LMB selects the mode, RMB cycles the accuracy threshold
+	// (help_text right_accuracy "Right Click - Set accuracy threshold").
+	class HudSentryButton : public HudRadioButton {
+	  public:
+		using HudRadioButton::HudRadioButton;
+
+	  protected:
+		bool onInput(const InputEvent &event) override {
+			if(!isGreyed() && event.mouseButtonDown(InputButton::right) && isMouseOver(event)) {
+				playSound(m_click_sound);
+				handleEvent(this, HudEvent::sentry_threshold, m_id);
+				return true;
+			}
+			return HudRadioButton::onInput(event);
+		}
+	};
+
 	static bool s_mp_aimed = false;
 	static int s_mp_ai_stance = 0;
 
@@ -228,7 +245,7 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 		float y = 45.0f;
 		for(int n = 0; n < 3; n++) {
 			FRect sr(float2(767.0f, y), float2(767.0f, y) + s_hud_stance_size);
-			PHudButton btn(new HudRadioButton(sr, n, 2));
+			PHudButton btn(new HudSentryButton(sr, n, 2));
 			btn->setIcon(s_ai_stance_icons[n]);
 			btn->setTooltip(locale::helpText(s_ai_stance_help_keys[n], s_ai_stance_tooltips[n]).c_str());
 			m_hud_ai_stances.push_back(std::move(btn));
@@ -636,15 +653,8 @@ void HudMainPanel::onUpdate(double time_diff) {
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
 	m_is_tb_mode = sp && sp->combatMode() != CombatMode::real_time;
 	int ai_idx = s_mp_ai_stance;
-	if(sp) {
-		if(sp->squadStance() == SquadStance::aggressive)
-			ai_idx = 2;
-		else if(sp->squadStance() == SquadStance::defensive ||
-				sp->squadStance() == SquadStance::guard)
-			ai_idx = 1;
-		else
-			ai_idx = 0;
-	}
+	if(sp) // per-character sentry of the selected (active) soldier (catalogue §3.14)
+		ai_idx = clamp((int)sp->sentryMode(sp->activePCIndex()), 0, 2);
 	for(int n = 0; n < (int)m_hud_ai_stances.size(); n++) {
 		m_hud_ai_stances[n]->setVisible(true, false);
 		m_hud_ai_stances[n]->setEnabled(n == ai_idx);

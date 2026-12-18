@@ -2906,13 +2906,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_tag_picker_open = true; // char_pickTag picker (controller_retail_ui.cpp)
 				return;
 			}
-			if(sp->choosePerk(pname)) {
-				m_modal_status = stdFormat("Acquired Perk: %s! (%d perk pt left)", pname.c_str(),
-										   rpg->pending_perk_points);
-			} else {
-				m_modal_status = stdFormat("Cannot acquire perk: %s (already owned or reqs unmet)",
-										   pname.c_str());
-			}
+			openPerkWindow(pname); // retail Perks.zar screen (controller_retail_screens.cpp)
 		};
 
 		if(rpg && rpg->pending_perk_points > 0) {
@@ -4674,7 +4668,7 @@ void Controller::onInput(const InputEvent &event) {
 	}
 
 	if(handleWarningBoxInput(event) || handleTargetWindowInput(event) ||
-	   handleTagPickerInput(event))
+	   handleTagPickerInput(event) || handlePerkWindowInput(event))
 		return;
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
@@ -6507,16 +6501,12 @@ void Controller::update(double time_diff) {
 	}
 	int req_ai_stance = -1;
 	if(m_hud->consumeAiStanceRequest(req_ai_stance)) {
-		if(auto *sp = singlePlayerMode()) {
-			// HUD sentry buttons: 0 = Off, 1 = Defensive, 2 = Aggressive (retail order)
-			SquadStance st = req_ai_stance == 2 ? SquadStance::aggressive :
-							 req_ai_stance == 1 ? SquadStance::defensive :
-												  SquadStance::follow;
-			sp->setSquadStance(st);
-			showHudNotification(
-				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
-		}
+		// HUD sentry buttons: 0 = Off, 1 = Defensive, 2 = Aggressive (retail order)
+		if(singlePlayerMode())
+			retailSetSentry(clamp(req_ai_stance, 0, 2));
 	}
+	if(m_hud->consumeSentryThresholdRequest() && singlePlayerMode())
+		retailCycleSentryThreshold();
 	m_target_info->update(time_diff);
 
 	if(GameMode *game_mode = m_world->gameMode()) {
@@ -7800,6 +7790,10 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 						  is_active ? FColor(1.0f, 0.95f, 0.55f, 1.0f) :
 									  FColor(0.86f, 0.92f, 0.84f, 0.96f);
 
+		if(alive && squadTabAlertFlash(i)) { // sentry has spotted a target
+			bg = FColor(0.45f, 0.10f, 0.06f, 0.95f);
+			border = FColor(1.0f, 0.30f, 0.20f, 1.0f);
+		}
 		canvas.setMaterial({});
 		canvas.addFilledRect(card, bg);
 		canvas.addRect(card, border);

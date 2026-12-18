@@ -114,6 +114,9 @@ bool Hud::onEvent(const HudEvent &event) {
 	} else if(event.type == HudEvent::ai_stance_changed) {
 		m_ai_stance_request = event.value;
 		return true;
+	} else if(event.type == HudEvent::sentry_threshold) {
+		m_sentry_threshold_request = true;
+		return true;
 	} else if(event.type == HudEvent::toggle_radar) {
 		m_toggle_radar_requested = true;
 		return true;
@@ -178,6 +181,12 @@ bool Hud::consumeAiStanceRequest(int &out_stance) {
 	out_stance = m_ai_stance_request;
 	m_ai_stance_request = -1;
 	return true;
+}
+
+bool Hud::consumeSentryThresholdRequest() {
+	bool requested = m_sentry_threshold_request;
+	m_sentry_threshold_request = false;
+	return requested;
 }
 
 bool Hud::consumeToggleRadarRequest() {
