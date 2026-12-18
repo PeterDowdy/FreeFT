@@ -67,6 +67,7 @@ Actor::Actor(CXmlNode node)
 	m_faction_id = node.attrib<int>("faction_id");
 	m_tag = string(node.tryAttrib("tag", ""));
 	m_retail_unarmed = string(node.tryAttrib("retail_unarmed", ""));
+	m_xp_reward = node.attrib<int>("xp_reward", 0);
 	m_hit_points = m_actor.hit_points;
 	m_max_hit_points = max(1, int(m_actor.hit_points));
 	// Retail "Start Posture" (converted maps)
@@ -151,6 +152,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_max_hit_points = rhs.m_max_hit_points;
 	m_tag = rhs.m_tag;
 	m_retail_unarmed = rhs.m_retail_unarmed;
+	m_xp_reward = rhs.m_xp_reward;
 	m_dormancy = rhs.m_dormancy;
 	m_retail_player = rhs.m_retail_player;
 	m_retail_team = rhs.m_retail_team;
@@ -170,6 +172,8 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("tag", node.own(m_tag));
 	if(!m_retail_unarmed.empty())
 		node.addAttrib("retail_unarmed", node.own(m_retail_unarmed));
+	if(m_xp_reward > 0)
+		node.addAttrib("xp_reward", m_xp_reward);
 	if(m_dormancy == Dormancy::deactivated)
 		node.addAttrib("deactivated", 1);
 	else if(m_dormancy == Dormancy::burrowed)
@@ -296,6 +300,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 					 float dr_mod, float armor_bypass) {
 	if(damage > 0.0f)
 		wakeUp(); // dormant (deactivated / burrowed) actors wake up when hit
+	if(damage > 0.0f && source && source != ref() && !isDead())
+		m_last_attacker = source;
 	if(!isClient() && source && source != ref() && clientId() >= 0) {
 		if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
 									  nullptr;

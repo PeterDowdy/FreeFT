@@ -182,9 +182,11 @@ for f in forces:
         sprite = d.get("Sprite", "").replace("\\", "/")
         sprite = "/".join(sprite.split("/")[-2:]).rsplit(".", 1)[0] if sprite else ""
         hp = d.get("Current Attributes", {}).get("hitPoints", 0) if isinstance(d.get("Current Attributes"), dict) else 0
-        w("\t{%s, %d, %d, %s, %s, %s, %s, %s, %d}," % (
+        # "XP Reward": the ESH writer omits the default, 10 (BOS.exe serialiser 0x570de1)
+        xp = d.get("XP Reward", 10) if d.get("_type") == "Actor" else 0
+        w("\t{%s, %d, %d, %s, %s, %s, %s, %s, %d, %d}," % (
             cstr(stem), lvl, ch, kind, cstr(sprite), cstr(ent_ref(d, "Hand1")),
-            cstr(ent_ref(d, "Hand2")), cstr(ent_ref(d, "Armour")), hp or 0))
+            cstr(ent_ref(d, "Hand2")), cstr(ent_ref(d, "Armour")), hp or 0, xp))
         cnt += 1
 w("};")
 w("")

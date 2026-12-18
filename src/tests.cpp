@@ -1743,6 +1743,17 @@ static void testRetailMeasuredHitChance() {
 	CHECK(retailStanceChangeAP(2, 0) == 4 && retailStanceChangeAP(0, 0) == 0);
 	g_passed++; printf("  PASS\n"); }
 
+// campaign4: retail kill XP (Actor::GetXPValue 0x57d940) and skill XP clamp
+void testRetailKillXP() {
+	printf("testRetailKillXP\n");
+	CHECK(SinglePlayerMode::retailKillXP(10, 0) == 10); // level 1
+	CHECK(SinglePlayerMode::retailKillXP(0, 0) == 1);	 // XP Reward floored at 1
+	int l5 = retail::xpForLevel(5);
+	CHECK(SinglePlayerMode::retailKillXP(10, l5) == 20); // level 5: x2
+	CHECK(SinglePlayerMode::retailKillXP(16, retail::xpForLevel(2)) == 19); // 16 * 2^0.25
+	CHECK(retailSkillXP(3) == 15 && retailSkillXP(40) == 40 && retailSkillXP(900) == 150);
+	g_passed++; printf("  PASS\n"); }
+
 // retail_lab FINDINGS round 2 (combat5): range classes, prone / grid-path AP, health labels,
 // books, drug clock, overdose, difficulty, ammo variants
 static void testCombat5RetailRound2() {
@@ -1973,6 +1984,7 @@ int main() {
 	testRetailUiLabels();
 	testRetailMeasuredHitChance();
 	testRetailBreakables();
+	testRetailKillXP();
 	testCombat5RetailRound2();
 	testRetailPrefabs();
 	testRetailMessageGate();

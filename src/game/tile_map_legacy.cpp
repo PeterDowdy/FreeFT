@@ -54,6 +54,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	vector<Tile> tiles;
 	TileMap out;
 	int3 box_min(INT_MAX, INT_MAX, INT_MAX);
+	// Retail exit grid: floor tiles carrying the editor's "Exit" flag (0x100 in the instance
+	// flags; BOS.exe editor command 0x41b680 sets it)
+	struct ExitTile {
+		int3 pos, size;
+	};
+	vector<ExitTile> exit_tiles;
 	int3 box_max(INT_MIN, INT_MIN, INT_MIN);
 
 	{
@@ -174,6 +180,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				box_max = vmax(box_max, pos + size);
 
 				instances.push_back(Instance{pos, size, tile_id});
+				if(instance.temp1 & 0x100)
+					exit_tiles.push_back(ExitTile{pos, size});
 			}
 
 			//	printf("Region: %d  elems: %d\n", n, elem_count);
@@ -346,6 +354,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			const char *stance = nullptr;
 			int retail_player = -1, retail_team = -1; // catalogue §5f.2 / §5g.2
 			string retail_unarmed; // "xp unarmed str agi" from the retail Attributes
+			int xp_reward = -1;	   // retail "XP Reward" (kill experience), -1: not set
 		};
 		struct FloorItemSpec {
 			float3 pos;
@@ -574,10 +583,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "frag_grenade", 2);
 			if(has("molotov"))
 				return set("other", "molotov", 2);
-			if(has("c4") || has("c-4") || has("plastic_explosive") || has("plastic explosive"))
-				return set("weapon", "c4_explosive", 1);
-			if(has("dynamite"))
-				return set("weapon", "dynamite", 1);
 			if(has("plasma") && has("mine"))
 				return set("other", "plasma_mine", 1);
 			if((has("emp") || has("pulse")) && has("mine"))
@@ -668,23 +673,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 									 has("scorcher") || has("yk32") || has("yk42");
 			if(!looks_like_weapon || has("ammo")) {
 				if(has("7.62") || has("762")) {
-					if(has("ap"))
-						return set("ammo", "762mm_ap", 40);
-					if(has("jhp"))
-						return set("ammo", "762mm_jhp", 40);
 					return set("ammo", "762mm", 40);
 				}
 				if(has("5.56") || has("556")) {
-					if(has("ap"))
-						return set("ammo", "556mm_ap", 40);
-					if(has("jhp"))
-						return set("ammo", "556mm_jhp", 40);
 					return set("ammo", "556mm", 40);
 				}
-				if(has("10mm") && has("ap"))
-					return set("ammo", "10mm_ap", 40);
-				if(has("10mm"))
-					return set("ammo", "10mm_jhp", 40);
 				if(has("9mm") && has("ap"))
 					return set("ammo", "9mm_ap", 40);
 				if(has("9mm") && has("jhp"))
@@ -700,8 +693,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						return set("ammo", "44_mag_jhp", 30);
 					return set("ammo", "44_mag", 30);
 				}
-				if(has(".223") || has("223"))
-					return set("ammo", "223_fmj", 30);
 				if(has(".303") || has("303"))
 					return set("ammo", "303_cal", 30);
 				if(has("30-06") || has("30_06") || has("30.06") || has("3006"))
@@ -710,8 +701,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("ammo", "50_du", 20);
 				if(has(".50") || has("50_bmg") || has("50 bmg") || has("50cal"))
 					return set("ammo", "50_bmg", 20);
-				if(has("4.7mm") || has("47mm") || has("caseless"))
-					return set("ammo", "47mm_caseless", 40);
 				if(has("40mm"))
 					return set("ammo", "40mm_grenade", 6);
 				if(has("needle") && !has("needler"))
@@ -734,8 +723,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("ammo", "2mm_ec", 30);
 			if(has("sec_cell") || has("small energy") || has("small_energy"))
 				return set("ammo", "sec_cell", 40);
-			if(has("mfc_cell") || has("mfc"))
-				return set("ammo", "mfc_cell", 40);
 			if(has("energy cell") || has("fusion") || has("microfusion") ||
 			   (has("cell") && !has("key") && !has("prison")))
 				return set("ammo", "fusion_cell", 40);
@@ -765,8 +752,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					return set("ammo", "45_cal", 30);
 				if(has("44"))
 					return set("ammo", "44_mag", 30);
-				if(has("10mm"))
-					return set("ammo", "10mm_jhp", 40);
 				return set("ammo", "9mm_ball", 40);
 			}
 
@@ -777,34 +762,24 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "gauss_pistol", 1);
 			if(has("gauss"))
 				return set("weapon", "gauss_rifle", 1);
-			if(has("yk32"))
-				return set("weapon", "yk32_pulse_pistol", 1);
 			if(has("yk42"))
 				return set("weapon", "yk42b_pulse_rifle", 1);
 			if(has("pulse") && has("pistol"))
 				return set("weapon", "pulse_pistol", 1);
 			if(has("pulse"))
 				return set("weapon", "pulse_rifle", 1);
-			if(has("turbo") && has("plasma"))
-				return set("weapon", "turbo_plasma_rifle", 1);
 			if(has("plasma") && has("pistol"))
 				return set("weapon", "plasma_pistol", 1);
 			if(has("plasma"))
 				return set("weapon", "plasma_rifle", 1);
-			if(has("solar") || has("scorcher"))
-				return set("weapon", "solar_scorcher", 1);
 			if(has("gatling"))
 				return set("weapon", "gatling_laser", 1);
-			if(has("heavy") && has("laser"))
-				return set("weapon", "heavy_laser_rifle", 1);
 			if(has("laser") && has("pistol"))
 				return set("weapon", "laser_pistol", 1);
 			if(has("laser"))
 				return set("weapon", "laser_rifle", 1);
 			if(has("m79"))
 				return set("weapon", "m79_grenade_launcher", 1);
-			if(has("grenade") && has("launcher"))
-				return set("weapon", "heavy_grenade_launcher", 1);
 			if(has("grenade") && has("pistol"))
 				return set("weapon", "grenade_pistol", 1);
 			if((has("rocket") && has("launcher")) || has("bazooka"))
@@ -838,8 +813,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "m60", 1);
 			if(has("caws"))
 				return set("weapon", "hk_caws", 1);
-			if(has("neostead"))
-				return set("weapon", "neostead_shotgun", 1);
 			if(has("ithaca"))
 				return set("weapon", "ithaca_shotgun", 1);
 			if(has("pancor") || has("jackhammer"))
@@ -860,8 +833,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "enfield_xl70e", 1);
 			if(has("m14_rifle"))
 				return set("weapon", "m14_rifle", 1);
-			if(has("m14"))
-				return set("weapon", "m14", 1);
 			if(has("m16"))
 				return set("weapon", "m16", 1);
 			if(has("fn_fal") || has("fn fal"))
@@ -882,8 +853,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "grease_gun", 1);
 			if(has("uzi"))
 				return set("weapon", "uzi", 1);
-			if(has("10mm") && has("pistol"))
-				return set("weapon", "10mm_pistol", 1);
 			if(has("mauser"))
 				return set("weapon", "9mm_mauser", 1);
 			if(has("casull"))
@@ -904,8 +873,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "beretta", 1);
 			if(has("speargun") || has("spear_gun") || has("harpoon_gun"))
 				return set("weapon", "speargun", 1);
-			if(has("super") && has("cattle"))
-				return set("weapon", "super_cattle_prod", 1);
 			if(has("cattle") && has("prod"))
 				return set("weapon", "cattle_prod", 1);
 			if(has("mega") && has("fist"))
@@ -987,10 +954,16 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		}
 
 		// `count`: the map's stack size; loose ammo without one is a retail box (box_count).
+		// Protos of items carrying a retail "Tag Name" (mission items such as m05_powercell,
+		// mis03RobotArm): the trigger metric ItemsTagged counts them in inventories.
+		std::set<std::pair<string, string>> tagged_item_protos;
+		vector<std::pair<string, int>> initial_object_states;
 		auto convertItem = [&](const retail::Entity &item, Maybe<int> count) -> Maybe<ItemSpec> {
 			auto proto = retail::mapItem(ent_table.fileName(item), ent_table.str(item, "Sprite"));
 			if(!proto)
 				return none;
+			if(!ent_table.str(item, "Tag Name").empty())
+				tagged_item_protos.insert({proto->proto_type, proto->proto_id});
 			int num = count.orElse(max(proto->box_count, 1));
 			return ItemSpec{proto->proto_type, proto->proto_id, max(num, 1)};
 		};
@@ -1249,6 +1222,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 												   lo_sprite.find("sprites/characters/") != string::npos ||
 												   lo_sprite.find("sprites/critters/") != string::npos ||
 												   lo_sprite.find("sprites/robots/") != string::npos);
+				// Retail state scenery (mission25 powerplants): its "On:" state is what Object
+				// Script State reads for its tag; a switch with the same tag toggles it
+				if(ent_class == "StateScenary" && !tag_name.empty())
+					initial_object_states.emplace_back(
+						tag_name, ent.find("On:") ? (ent_table.flag(ent, "On:") ? 1 : 0) : 1);
 				bool is_overlay = ent_class == "Overlay";
 				Maybe<retail::ActorSpriteMapping> actor_sprite = none;
 				if(!is_turret && (ent_class == "Actor" || is_overlay)) {
@@ -1525,6 +1503,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						int unarmed = 30 + 2 * (st + ag) + (tagged ? 20 : 0) + attr[47];
 						spec.retail_unarmed = format("% % % %", xp, unarmed, st, ag);
 					}
+					// Retail kill experience: the actor's "XP Reward" field. The ESH writer omits
+					// fields equal to their default, which is 10 (BOS.exe serialiser 0x570de1)
+					spec.xp_reward = max(0, ent_table.integer(ent, "XP Reward").orElse(10));
 					string posture = toLower(ent_table.str(ent, "Start Posture"));
 					if(posture == "crouch")
 						spec.stance = "crouch";
@@ -1664,15 +1645,28 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						  lo_path.find("radzone") != string::npos) {
 					addPointTrigger(float3(fx, fy, fz), float3(18.0f, 10.0f, 18.0f),
 									"radiation_zone", "Radiation", 10);
-				} else if(lo_path.find("switch") != string::npos ||
+				} else if(ent_class == "Switch" || ent_class == "ScienceSwitch" ||
+						  ent_class == "PowerNode" || lo_path.find("switch") != string::npos ||
 						  lo_path.find("console") != string::npos ||
 						  lo_path.find("terminal") != string::npos ||
 						  lo_path.find("alarm") != string::npos) {
 					string trig_tag = !tag_name.empty() ?
 										  tag_name :
 										  (!display_name.empty() ? display_name : string("Switch"));
+					// Retail switches start in their "On:" state (ESH default 1, 0x5a4527): the
+					// trigger condition Object Script State reads it (mission25 generators 4..6
+					// start off, mission06 Siren_Switch on)
+					if(!tag_name.empty() && (ent_class == "Switch" || ent_class == "ScienceSwitch" ||
+											 ent_class == "PowerNode"))
+						initial_object_states.emplace_back(
+							tag_name, ent.find("On:") ? (ent_table.flag(ent, "On:") ? 1 : 0) : 1);
 					addPointTrigger(float3(fx, fy, fz), float3(8.0f, 8.0f, 8.0f), "switch_zone",
 									std::move(trig_tag));
+					// The retail class decides how it is used: a Switch is a plain Use, a
+					// ScienceSwitch / PowerNode needs Science
+					if(ent_class == "Switch" || ent_class == "ScienceSwitch" ||
+					   ent_class == "PowerNode")
+						triggers.back().target_map = string(ent_class);
 				} else if(lo_path.find("force") != string::npos ||
 						  lo_path.find("barrier") != string::npos) {
 					string trig_tag =
@@ -1709,6 +1703,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						veh_tag = "Tank";
 					addPointTrigger(float3(fx, fy, fz), float3(14.0f, 10.0f, 14.0f),
 									"vehicle_zone", std::move(veh_tag));
+					// The retail unit tag (e.g. "Vehicle", "v_APC") for trigger conditions,
+					// kept in the zone's target_map field
+					triggers.back().target_map = tag_name;
 				} else if(lo_path.find("generator") != string::npos ||
 						  lo_path.find("powernode") != string::npos ||
 						  lo_path.find("turbine") != string::npos ||
@@ -1800,6 +1797,52 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				}
 			}
 			wz_pos = findTag("<world_zone>\0", 13, wz_pos + 13);
+		}
+
+		if(!exit_tiles.empty()) {
+			// Merge the exit-grid tiles into rectangles: runs along x, then equal runs along z
+			struct Run {
+				int x0, x1, z0, z1, y;
+			};
+			std::map<std::pair<int, int>, int> cells; // (x, z) -> floor height
+			int step = max(1, exit_tiles[0].size.x);
+			for(auto &t : exit_tiles)
+				cells[{t.pos.x - box_min.x, t.pos.z - box_min.z}] = t.pos.y - box_min.y;
+			vector<Run> runs;
+			for(auto it = cells.begin(); it != cells.end();) {
+				// cells are ordered by x then z: walk z-runs at a fixed x
+				int x = it->first.first, z0 = it->first.second, z1 = z0 + step, y = it->second;
+				auto next = std::next(it);
+				while(next != cells.end() && next->first.first == x && next->first.second == z1) {
+					y = min(y, next->second);
+					z1 += step;
+					next = std::next(next);
+				}
+				runs.push_back({x, x + step, z0, z1, y});
+				it = next;
+			}
+			vector<Run> rects;
+			for(auto &r : runs) {
+				bool merged = false;
+				for(auto &q : rects)
+					if(q.x1 == r.x0 && q.z0 == r.z0 && q.z1 == r.z1) {
+						q.x1 = r.x1;
+						q.y = min(q.y, r.y);
+						merged = true;
+						break;
+					}
+				if(!merged)
+					rects.push_back(r);
+			}
+			for(auto &r : rects) {
+				string target_map = is_bunker ? string("") : computeExitTargetMap(base_map_name);
+				triggers.push_back(TriggerSpec{float3(r.x0, max(0, r.y), r.z0),
+											   float3(r.x1 - r.x0, 12, r.z1 - r.z0), "exit_zone",
+											   is_bunker ? string("BunkerExit") : string("ExitGrid"),
+											   std::move(target_map)});
+			}
+			has_exit_zone = true;
+			printf("Exit grid: %d tiles -> %d zones\n", (int)exit_tiles.size(), (int)rects.size());
 		}
 
 		if(is_bunker && !has_exit_zone) {
@@ -2191,6 +2234,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("retail_team", a.retail_team);
 				if(!a.retail_unarmed.empty())
 					node.addAttrib("retail_unarmed", ed_doc.own(a.retail_unarmed));
+				if(a.xp_reward >= 0)
+					node.addAttrib("xp_reward", a.xp_reward);
 
 				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon) {
 					auto inv = node.addChild("inventory");
@@ -2236,6 +2281,22 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		}
 
 		// Emit optional sibling metadata nodes (ignored safely by older TileMap/EntityMap loaders)
+		if(!initial_object_states.empty()) {
+			auto root = ed_doc.addChild("object_states");
+			for(auto &[tag, state] : initial_object_states) {
+				auto node = root.addChild("object");
+				node.addAttrib("tag", ed_doc.own(tag));
+				node.addAttrib("state", state);
+			}
+		}
+		if(!tagged_item_protos.empty()) {
+			auto root = ed_doc.addChild("tagged_items");
+			for(auto &[type, id] : tagged_item_protos) {
+				auto node = root.addChild("item");
+				node.addAttrib("proto_type", ed_doc.own(type));
+				node.addAttrib("proto_id", ed_doc.own(id));
+			}
+		}
 		if(!waypoints.empty()) {
 			auto wp_root = ed_doc.addChild("waypoints");
 			for(const auto &wp : waypoints) {
@@ -2728,7 +2789,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 		if(is_mod_base &&
 		   (sp_doc.child("entity_map") || sp_doc.child("trigger_script") ||
-			sp_doc.child("waypoints") || sp_doc.child("lights") ||
+			sp_doc.child("waypoints") || sp_doc.child("lights") || sp_doc.child("tagged_items") || sp_doc.child("object_states") ||
 			sp_doc.child("ambient_emitters")))
 			sp_doc.save(sp_doc_path).check();
 	}

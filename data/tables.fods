@@ -2331,44 +2331,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>male:combat_armour</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>characters/Environmental</text:p>
-     </table:table-cell>
-     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
-      <text:p>combat_armour</text:p>
-     </table:table-cell>
-     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
-      <text:p>male</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell table:content-validation-name="val4"/>
-     <table:table-cell/>
-     <table:table-cell table:content-validation-name="val4"/>
-     <table:table-cell table:number-columns-repeated="1016"/>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>female:combat_armour</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>characters/Environmental</text:p>
-     </table:table-cell>
-     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
-      <text:p>combat_armour</text:p>
-     </table:table-cell>
-     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
-      <text:p>female</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell table:content-validation-name="val4"/>
-     <table:table-cell/>
-     <table:table-cell table:content-validation-name="val4"/>
-     <table:table-cell table:number-columns-repeated="1016"/>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
       <text:p>male:environmental_armour_mk2</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string" calcext:value-type="string">
@@ -4130,40 +4092,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>stealth_boy</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Stealth Boy</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Skill Enhancers/Stealth Boy</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="2">
-      <text:p>2</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Personal optical stealth field generator</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>geiger_counter</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Geiger Counter</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Sensory Enhancers/Geiger Counter</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.5">
-      <text:p>1.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Handheld radiation detection meter</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>frag_grenade</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -4279,23 +4207,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>smoke_grenade</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Smoke Grenade</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Grenades/Smoke Grenade</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Tactical concealing smoke canister</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>antidote</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -4322,23 +4233,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>1m||poisonPoints:-30;;</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>jet</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Jet</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/chems/Afterburner</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.1">
-      <text:p>0.1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Powerful inhalant stimulant increasing action points</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -4393,57 +4287,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>quest</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>bear_trap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Bear Trap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Traps/Spring Trap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3">
-      <text:p>3</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Heavy spring-loaded steel jaw snare trap</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>spiked_pit</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Spiked Pit Trap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Traps/Gas Trap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="4">
-      <text:p>4</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Concealed sharpened pitfall trap kit</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>tripwire</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Tripwire Alarm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Traps/Silent Alarm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Tensioned perimeter tripwire snare</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -4897,23 +4740,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>psyker</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Psyker Chem</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/chems/Poison</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.1">
-      <text:p>0.1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Experimental neural stimulant enhancing psychic focus</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>marias_locket</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -5068,23 +4894,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>motion_sensor</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Motion Sensor</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Sensory Enhancers/Motion Detector</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.5">
-      <text:p>1.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Short-range radar scanner detecting nearby movement</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>field_medic_kit</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -5151,57 +4960,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="4">
       <text:p>4</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>night_vision_goggles</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Night Vision Goggles</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Sensory Enhancers/Night Vision Goggles</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.5">
-      <text:p>1.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Image-intensifying tactical night optics</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>flare</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Flare</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Sensory Enhancers/Flare</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.5">
-      <text:p>0.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Chemical illumination flare stick</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>rope</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Rope</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/Useful Objects/Rope</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3">
-      <text:p>3</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Sturdy braided climbing and utility rope</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -7715,35 +7473,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>combat_armour</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Combat Armour</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>armour/Environmental MkII Armour</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>environmental</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.35">
-      <text:p>0.35</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="20">
-      <text:p>20</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>metal</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Brotherhood tactical combat armour</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>environmental_armour_mk2</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -9426,102 +9155,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>10mm_jhp</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm JHP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/9mm JHP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.6">
-      <text:p>1.6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm jacketed hollow point ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.6">
-      <text:p>1.6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.2">
-      <text:p>1.2</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>10mm_ap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm AP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/9mm AP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.75">
-      <text:p>0.75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm armor-piercing ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.75">
-      <text:p>0.75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.5">
-      <text:p>0.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>223_fmj</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>.223 FMJ</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/556mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>223_fmj</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>.223 full metal jacket rifle ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.85">
-      <text:p>0.85</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>303_cal</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -9872,38 +9505,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>47mm_caseless</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>4.7mm Caseless</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/556mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>47mm_caseless</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>4.7mm caseless high-velocity ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>40mm_grenade</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -9992,38 +9593,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="40">
       <text:p>40</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>mfc_cell</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Microfusion Cell</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/Energy Cell Large</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>fusion_cell</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>High-output microfusion cell for energy rifles</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -10165,134 +9734,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="1">
       <text:p>1</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>762mm_ap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>7.62mm AP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/762mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>762mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.75">
-      <text:p>0.75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>7.62mm armor-piercing rifle ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.75">
-      <text:p>0.75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.5">
-      <text:p>0.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>762mm_jhp</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>7.62mm JHP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/762mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>762mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.6">
-      <text:p>1.6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>7.62mm jacketed hollow point rifle ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.6">
-      <text:p>1.6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.2">
-      <text:p>1.2</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>556mm_ap</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>5.56mm AP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/556mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>556mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.75">
-      <text:p>0.75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>5.56mm armor-piercing NATO ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.75">
-      <text:p>0.75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.5">
-      <text:p>0.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>556mm_jhp</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>5.56mm JHP</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>items/ammo/556mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>556mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.6">
-      <text:p>1.6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.01">
-      <text:p>0.01</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>5.56mm jacketed hollow point NATO ammunition</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.6">
-      <text:p>1.6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.2">
-      <text:p>1.2</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0">
-      <text:p>0</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -11834,48 +11275,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="4">
       <text:p>4</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>heavy_laser_rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Heavy laser rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Rifles/Laser Rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>heavy</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>fusion_cell</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>laser</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.5">
-      <text:p>1.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="10">
-      <text:p>10</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="70">
-      <text:p>70</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>laser</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="20">
-      <text:p>20</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -14568,51 +13967,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>10mm_pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm Pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Pistols/Colt 1911</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>10mm</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>bullet</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="0.75">
-      <text:p>0.75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="12">
-      <text:p>12</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="50">
-      <text:p>50</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>pistollight</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="4">
-      <text:p>4</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Colt 6520 10mm semi-automatic pistol</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>10mm_smg</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -15464,83 +14818,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>m14</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>M-14 Rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Rifles/M-14 Rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>303_cal</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>bullet</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single burst</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.05">
-      <text:p>1.05</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="20">
-      <text:p>20</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="8">
-      <text:p>8</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="65">
-      <text:p>65</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="7">
-      <text:p>7</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>The M-14 succeeded the M1 garand as the standard U.S. Army Rifle.  It chambered the NATO Standard 7.62 mm round and, like its predecessor, was noted for its reliability and ease of operation.</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>single|single|short_range|40|1|ranged_single|1|1|0|straight|smallGuns|1|0;burst|burst|short_range|32|8|ranged_burst|0|0.9|0|burst|smallGuns|1|0</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="8">
-      <text:p>8</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="18">
-      <text:p>18</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="5">
-      <text:p>5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="5">
-      <text:p>5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1300">
-      <text:p>1300</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1300">
-      <text:p>1300</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>none</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="4">
-      <text:p>4</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>bar_rifle</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -15772,83 +15049,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>neostead_shotgun</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Neostead Combat SG</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Rifles/Neostead Combat Shotgun</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>12ga</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>bullet</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single burst</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.15">
-      <text:p>1.15</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="12">
-      <text:p>12</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3">
-      <text:p>3</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="45">
-      <text:p>45</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>shotgun</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="10">
-      <text:p>10</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>An automatic, 12 gauge military shotgun.  The best weapon for close quarters, except for a flamethrower.</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>single|single|short_range|22|1|ranged_single|1|1|0|cone|smallGuns|1|0;burst|burst|short_range|17|3|ranged_burst|0|0.9|0|cone|smallGuns|1|0</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="15">
-      <text:p>15</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="25">
-      <text:p>25</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="5">
-      <text:p>5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="6">
-      <text:p>6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1700">
-      <text:p>1700</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1700">
-      <text:p>1700</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>none</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="4">
-      <text:p>4</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>ithaca_shotgun</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -15999,51 +15199,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="4">
       <text:p>4</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>heavy_grenade_launcher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Rotary Grenade Launcher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Heavy/Grenade Launcher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>heavy</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>40mm_grenade</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rocket</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.1">
-      <text:p>1.1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="6">
-      <text:p>6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="50">
-      <text:p>50</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rocketlauncher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="14">
-      <text:p>14</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Multi-shot revolving 40mm grenade launcher</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -16342,128 +15497,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>turbo_plasma_rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Turbo Plasma Rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Rifles/Plasma Rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rifle</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>fusion_cell</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>plasma</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.35">
-      <text:p>1.35</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="10">
-      <text:p>10</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="75">
-      <text:p>75</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>plasma</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="9">
-      <text:p>9</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Overclocked Winchester P94 plasma caster</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>yk32_pulse_pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>YK32 Pulse Pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Pistols/Pulse Pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>sec_cell</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>electric</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.15">
-      <text:p>1.15</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="5">
-      <text:p>5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="70">
-      <text:p>70</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>emp</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="5">
-      <text:p>5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>The YK32 is an Electromagnetic pulse weapon that was developed by the Yuma Flats Energy Consortium. Though powerful, the YK32 was never considered a practical weapon due to its inefficient energy usage and bulky design.</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>single|single|short_range|20|1|ranged_single_cheap|1|1|0|straight|energyWeapons|1|0</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="32">
-      <text:p>32</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="46">
-      <text:p>46</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3">
-      <text:p>3</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3">
-      <text:p>3</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3500">
-      <text:p>3500</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3500">
-      <text:p>3500</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>none</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3">
-      <text:p>3</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>yk42b_pulse_rifle</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -16541,51 +15574,6 @@
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string">
-      <text:p>solar_scorcher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Solar Scorcher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Pistols/Laser Pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>pistol</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>sec_cell</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>laser</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>single</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.1">
-      <text:p>1.1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="6">
-      <text:p>6</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="80">
-      <text:p>80</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>laser</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="4">
-      <text:p>4</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Experimental photoelectric solar energy pistol</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
       <text:p>cattle_prod</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
@@ -16657,43 +15645,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="4">
       <text:p>4</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>super_cattle_prod</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Super Cattle Prod</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Melee/Cattle Prod</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>club</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>club_attack</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>swing</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.8">
-      <text:p>1.8</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>club</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="3.5">
-      <text:p>3.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Overcharged high-voltage stun prod</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -17477,84 +16428,6 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="6">
       <text:p>6</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>c4_explosive</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>C4 Plastic Explosive</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Explosives/Plastique</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>unarmed</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>rocket</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>throwing</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.5">
-      <text:p>1.5</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell office:value-type="float" office:value="25">
-      <text:p>25</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rocketlauncher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="2">
-      <text:p>2</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Military-grade moldable plastic demolition charge</text:p>
-     </table:table-cell>
-    </table:table-row>
-    <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string">
-      <text:p>dynamite</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Dynamite</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>weapons/Explosives/Dynamite</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>unarmed</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>rocket</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell office:value-type="string">
-      <text:p>throwing</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.1">
-      <text:p>1.1</text:p>
-     </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell office:value-type="float" office:value="25">
-      <text:p>25</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>rocketlauncher</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1.5">
-      <text:p>1.5</text:p>
-     </table:table-cell>
-     <table:table-cell office:value-type="string">
-      <text:p>Bundled nitroglycerin blasting sticks</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row>
