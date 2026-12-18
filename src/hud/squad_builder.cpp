@@ -121,21 +121,28 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 			makeBtn(FRect(float2(left_x + 178, sy), float2(left_x + 201, sy + bh)), "+");
 	}
 
-	// Right column: Race, Weapon, Armour, Ammo, Perk, Save/Load .chr
+	// Right column: Race, Save/Load .chr
 	float rx = left_x + 225.0f;
 	float rw = max(240.0f, w - rx - sp);
 	float ry = row_y;
 	m_btn_race = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
 	ry += bh + sp + 2.0f;
-	m_btn_weapon = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
-	ry += bh + sp + 2.0f;
-	m_btn_armour = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
-	ry += bh + sp + 2.0f;
-	m_btn_ammo = makeBtn(FRect(float2(rx, ry), float2(rx + rw - 64, ry + bh)), "");
-	m_btn_ammo_dec = makeBtn(FRect(float2(rx + rw - 60, ry), float2(rx + rw - 32, ry + bh)), "-");
-	m_btn_ammo_inc = makeBtn(FRect(float2(rx + rw - 28, ry), float2(rx + rw, ry + bh)), "+");
-	ry += bh + sp + 2.0f;
-	m_btn_perk = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
+	// The FreeFT gear cycle (builder ids pistol_9mm / leather / ammo_9mm, which only pick a stock
+	// class kit) is not retail: retail squads get items from the MP store (equip.zar, EQUIP
+	// below). The buttons are kept unattached so the soldier data stays unchanged.
+	auto makeDetached = [&](const string &label) -> PHudButton {
+		PHudButton btn = make_shared<HudClickButton>(FRect(float2(rx, ry), float2(rx + rw, ry + bh)));
+		btn->setLabel(label);
+		return btn;
+	};
+	m_btn_weapon = makeDetached("");
+	m_btn_armour = makeDetached("");
+	m_btn_ammo = makeDetached("");
+	m_btn_ammo_dec = makeDetached("-");
+	m_btn_ammo_inc = makeDetached("+");
+	// Retail MP characters start without perks (the MP CharCreate has traits and tags only):
+	// the FreeFT perk cycle is kept unattached as well.
+	m_btn_perk = makeDetached("");
 	ry += bh + sp + 6.0f;
 
 	float third_w = (rw - sp * 2.0f) / 3.0f;
