@@ -26,6 +26,7 @@
 #include "game/visibility.h"
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
+#include "hud/button.h"
 #include "hud/hud.h"
 #include "hud/options.h"
 #include "hud/target_info.h"
@@ -6892,9 +6893,10 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawDragSelectionBox(canvas);
 	drawCombatPopups(canvas);
 
+	// Squad tabs sit above the HUD bar; draw them first so HUD tooltips overlap them
+	drawSquadBar(canvas);
 	m_hud->draw(canvas);
 	drawTargetTooltip(canvas);
-	drawSquadBar(canvas);
 	drawCombatLog(canvas);
 	drawMpChatBar(canvas);
 	drawBunkerTopBar(canvas);
@@ -7817,6 +7819,14 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 			canvas.addFilledRect(hp_fill, hp_col);
 		}
 	}
+
+	if(m_config.show_tooltips)
+		for(int i = 0; i < count; i++)
+			if(FRect card = squadTabRect(vp_size, i); pointInRect(mpos, card)) {
+				hud::HudButton::drawTooltipBox(canvas, card, squadTabTooltip(i), 1.0f, 2.0f,
+											   vp_size.x - 2.0f);
+				break;
+			}
 
 	if(count > 1) {
 		FRect all_rect = squadAllTabRect(vp_size, count);
@@ -10733,6 +10743,27 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		font.draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));
 	}
+	// Retail help_text useskill = "Use %s Skill (%d)" (skill name, Skilldex hotkey 1..8)
+	if(m_config.show_tooltips)
+		for(int i = 0; i < 8; i++) {
+			float ry = panel.y() + h * ((86.0f + i * 38.0f) / 472.0f);
+			FRect hit_box(panel.x() + w * (20.0f / 200.0f), ry, panel.x() + w * (158.0f / 200.0f),
+						  ry + h * (28.0f / 472.0f));
+			if(!pointInRect(mpos, hit_box))
+				continue;
+			string templ = locale::helpText("useskill", "Use %s Skill (%d)");
+			string tip;
+			for(size_t c = 0; c < templ.size(); c++) {
+				if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 's')
+					tip += s_rows[i].label, c++;
+				else if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 'd')
+					tip += toString(i + 1), c++;
+				else
+					tip += templ[c];
+			}
+			hud::HudButton::drawTooltipBox(canvas, hit_box, tip, 1.0f, 2.0f, vp_size.x - 2.0f);
+			break;
+		}
 
 	// Clickable retail CLOSE button at bottom of Skilldex
 	{

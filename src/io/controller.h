@@ -385,6 +385,7 @@ class Controller {
 	void drawAccuracyGauge(Canvas2D &) const;
 	bool handleAccuracyGaugeInput(const InputEvent &);
 	bool squadTabAlertFlash(int pc_index) const;
+	string squadTabTooltip(int pc_index) const;
 	void openWarningBox(string text, std::function<void()> on_yes, bool ok_only = false);
 	bool handleWarningBoxInput(const InputEvent &);
 	void drawWarningBox(Canvas2D &) const;

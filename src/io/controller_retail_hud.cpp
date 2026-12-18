@@ -9,6 +9,7 @@
 #include "game/actor.h"
 #include "game/single_player_mode.h"
 #include "hud/hud.h"
+#include "hud/button.h"
 #include "hud/main_panel.h"
 #include "res_manager.h"
 #include "sys/gfx_device.h"
@@ -170,6 +171,43 @@ bool Controller::squadTabAlertFlash(int pc_index) const {
 	if(!sp || !sp->sentryAlert(pc_index))
 		return false;
 	return std::fmod(getTime(), 0.5) < 0.25;
+}
+
+// Retail help_text squadmember = "%s, HP: %d/%d\n(F%d)" / squadmember_dead = "%s, Dead".
+string Controller::squadTabTooltip(int pc_index) const {
+	const auto *sp = singlePlayerMode();
+	if(!sp || pc_index < 0 || pc_index >= sp->pcCount())
+		return {};
+	const auto *member = sp->pcAt(pc_index);
+	if(!member)
+		return {};
+	const Actor *actor = m_world->refEntity<Actor>(member->entityRef());
+	bool alive = actor && !actor->isDead();
+	string templ = alive ? locale::helpText("squadmember", "%s, HP: %d/%d\\n(F%d)") :
+						   locale::helpText("squadmember_dead", "%s, Dead");
+	// Substitute the printf-style tokens in order without trusting the data as a format string
+	string args_s[1] = {member->character().name()};
+	int args_d[3] = {alive ? int(actor->hitPoints()) : 0,
+					 alive ? sp->soldierMaxHPForEntity(actor->ref()) : 0, pc_index + 1};
+	string out;
+	int si = 0, di = 0;
+	for(size_t i = 0; i < templ.size(); i++) {
+		if(templ[i] == '%' && i + 1 < templ.size()) {
+			char c = templ[i + 1];
+			if(c == 's' && si < 1) {
+				out += args_s[si++];
+				i++;
+				continue;
+			}
+			if(c == 'd' && di < 3) {
+				out += toString(args_d[di++]);
+				i++;
+				continue;
+			}
+		}
+		out += templ[i];
+	}
+	return out;
 }
 
 }
