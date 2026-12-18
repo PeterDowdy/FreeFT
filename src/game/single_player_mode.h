@@ -449,6 +449,7 @@ class SinglePlayerMode : public GameMode {
 	static SinglePlayerMode *s_active_instance;
 	string m_open_gui, m_open_gui_other;
 	char m_retail_ending = 0;
+	bool m_encounter_exit_requested = false;
 
 	PlayableCharacter *m_pc = nullptr;
 	int m_active_pc = 0;

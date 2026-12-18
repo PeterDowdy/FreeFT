@@ -2455,7 +2455,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		} else {
 			string cur = world.mapName();
 			const retail::Location *loc = retail::findLocationByMap(cur);
-			if(loc && loc->is_bunker)
+			bool encounter = toLower(cur).starts_with("missiony") ||
+							 (loc && loc->kind == retail::LocationKind::special);
+			if((loc && loc->is_bunker) || encounter)
 				sp.requestWorldMap();
 			else
 				sp.triggerMissionComplete(SinglePlayerMode::nextCampaignMap(cur));

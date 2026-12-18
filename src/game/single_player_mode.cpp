@@ -430,33 +430,9 @@ string SinglePlayerMode::nextCampaignMap(Str current_map) {
 	if(current_map == "tut2c.xml")
 		return "bunker01.xml";
 
-	string map_str(current_map);
-	if(isRandomEncounterMap(map_str)) {
-		const auto &completed = campaignState().completed_missions;
-		int highest_num = 0;
-		for(const auto &m : completed) {
-			string lm = toLower(m);
-			if(lm.starts_with("mission")) {
-				int num = 0;
-				bool has_digits = false;
-				for(size_t i = 7; i < lm.size() && std::isdigit((unsigned char)lm[i]); i++) {
-					num = num * 10 + (lm[i] - '0');
-					has_digits = true;
-				}
-				if(has_digits && num > highest_num)
-					highest_num = num;
-			}
-		}
-		if(highest_num >= 19)
-			return "bunker05.xml";
-		if(highest_num >= 12)
-			return "bunker04.xml";
-		if(highest_num >= 8)
-			return "bunker03.xml";
-		if(highest_num >= 4)
-			return "bunker02.xml";
-		return "bunker01.xml";
-	}
+	// Random (Y) and special (Z) encounters return to the world map (no destination map).
+	if(isRandomEncounterMap(string(current_map)))
+		return "";
 	// Retail: End Mission -> "World Map"; core missions return to the bunker of their act
 	// (mission_to_cd.txt), mission24 -> mission25 -> mission26 via Goto Mission.
 	return retail::exitDestination(current_map);
@@ -2976,49 +2952,34 @@ bool SinglePlayerMode::tryTriggerSpecialEncounter(string &out_title, string &out
 	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
 	const SoldierRPG &leader = soldierRPG(leader_name);
 
-	int eff_luck = leader.lck + (squadHasPerk("Explorer") ? 2 : 0);
-	const SpecialEncounterDef *enc =
-		game::rollSpecialEncounter(eff_luck, state.seen_special_encounters, "data/maps");
-	if(!enc)
+	(void)leader;
+	// Retail: the 26 campaign.txt special (Z) maps, each offered once (onceOnly); no luck gate
+	// and no rewards beyond what the map's own triggers grant.
+	vector<string> discovered = game::discoverSpecialEncounterMaps("data/maps");
+	vector<pair<const retail::Location *, string>> candidates;
+	for(int i = 0; i < retail::g_location_count; i++) {
+		const auto &loc = retail::g_locations[i];
+		if(loc.kind != retail::LocationKind::special)
+			continue;
+		string id = loc.map_file;
+		bool seen = false;
+		for(const auto &s : state.seen_special_encounters)
+			if(toLower(s) == toLower(id) || s == loc.name)
+				seen = true;
+		if(seen)
+			continue;
+		for(const auto &d : discovered)
+			if(toLower(d) == toLower(id))
+				candidates.emplace_back(&loc, d);
+	}
+	if(candidates.empty())
 		return false;
-
-	state.seen_special_encounters.push_back(enc->id.empty() ? enc->title : enc->id);
-	if(enc->scrip_reward > 0)
-		state.scrip += scaleScripReward(enc->scrip_reward);
-	if(enc->xp_reward > 0)
-		awardXP(enc->xp_reward, enc->title.c_str());
-
-	Actor *recipient = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	if(!recipient && pcCount() > 0 && pcAt(0))
-		recipient = m_world.refEntity<Actor>(pcAt(0)->entityRef());
-	if(recipient && !recipient->isDead() && !enc->item_reward.empty()) {
-		ProtoIndex pidx = findProto(enc->item_reward, ProtoId::other);
-		if(!pidx.isValid())
-			pidx = findProto(enc->item_reward, ProtoId::weapon);
-		if(!pidx.isValid())
-			pidx = findProto(enc->item_reward, ProtoId::armour);
-		if(!pidx.isValid())
-			pidx = findProto(enc->item_reward, ProtoId::ammo);
-		if(!pidx.isValid())
-			pidx = findProto("stimpak", ProtoId::other);
-		if(pidx.isValid())
-			recipient->giveItem(Item(pidx), 1);
-	}
-
-	out_title = enc->title;
-	out_desc = enc->desc;
-	if(!enc->map_file.empty()) {
-		vector<string> discovered = game::discoverSpecialEncounterMaps("data/maps");
-		string target_lo = toLower(enc->map_file);
-		for(const auto &d : discovered) {
-			if(toLower(d) == target_lo) {
-				out_desc += " [Map discovered: " + d + "]";
-				if(out_map_file)
-					*out_map_file = d;
-				break;
-			}
-		}
-	}
+	const auto &pick = candidates[std::rand() % candidates.size()];
+	state.seen_special_encounters.push_back(pick.first->map_file);
+	out_title = pick.first->name[0] ? string(pick.first->name) : pick.second;
+	out_desc = "Special encounter.";
+	if(out_map_file)
+		*out_map_file = pick.second;
 	pushToast("Special Encounter: " + out_title + "!");
 	return true;
 }
@@ -7786,6 +7747,15 @@ void SinglePlayerMode::tick(double time_diff) {
 							// Route by the retail campaign table first: exit targets baked into
 							// older converted maps sent mission04 to bunker01 and m24/m25 to
 							// bunker05.
+							if(isRandomEncounterMap(map_str)) {
+								// Retail: leaving an encounter returns to the world map
+								if(!m_encounter_exit_requested) {
+									m_encounter_exit_requested = true;
+									syncSquadToCampaignState();
+									requestWorldMap();
+								}
+								continue;
+							}
 							string next = nextCampaignMap(m_world.mapName());
 							if(next.empty())
 								next = trigger->targetMap();
