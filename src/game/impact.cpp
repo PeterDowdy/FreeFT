@@ -65,7 +65,7 @@ void Impact::applyDamage() {
 			(wp.impact.isValid() && &(*wp.impact) == &m_proto) ||
 			(wp.projectile.isValid() && wp.projectile->impact.isValid() &&
 			 &(*wp.projectile->impact) == &m_proto);
-		if(matches_impact && wp.min_dmg > 0.0f && wp.max_dmg >= wp.min_dmg)
+		if(matches_impact && wp.max_dmg > 0.0f && wp.max_dmg >= wp.min_dmg)
 			src_weapon_proto = &wp;
 
 		// Retail: weapon base / special damage type, overridden by the loaded ammo's;

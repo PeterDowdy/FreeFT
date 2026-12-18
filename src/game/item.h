@@ -18,6 +18,7 @@ struct ItemProto : public ProtoImpl<ItemProto, EntityProto, ProtoId::item> {
 	string description;
 	string name;
 	float weight;
+	int value = 0; // retail ValueBase (column "value"); 0: not set
 	int seq_ids[3];
 };
 

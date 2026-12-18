@@ -26,6 +26,8 @@ ItemProto::ItemProto(const TupleParser &parser) : ProtoImpl(parser) {
 	name = parser("name");
 	description = parser("description");
 	weight = parser.get<float>("weight");
+	if(parser.has("value"))
+		value = parser.get<int>("value");
 
 	for(int n = 0; n < arraySize(seq_ids); n++) {
 		if(is_dummy)

@@ -260,10 +260,24 @@ const string Armour::paramDesc() const {
 	float resistance = proto().damage_resistance;
 	float melee_mod = proto().melee_mod;
 
-	out.stdFormat("Resistance: %c%.0f%%\n", resistance >= 0.0f ? '+' : '-',
-				  fabs(resistance * 100.0f));
-	if(proto().armor_class > 0)
-		out.stdFormat("Armor Class: +%d\n", proto().armor_class);
+	if(proto().has_custom_dt[0] || proto().has_custom_dr[0]) {
+		if(proto().armor_class > 0)
+			out.stdFormat("Armor Class: %d\n", proto().armor_class);
+		static const char *names[] = {"Normal", "Energy", "Fire", "Explode", "Electrical", "Gas"};
+		static const int slots[] = {0, 1, 2, 4, 5, 7};
+		for(int i = 0; i < 6; i++) {
+			int s = slots[i];
+			if(proto().dt[s] > 0.0f || proto().dr[s] > 0.0f)
+				out.stdFormat("%s: %.0f/%.0f%%\n", names[i], proto().dt[s], proto().dr[s] * 100.0f);
+		}
+		if(int str = proto().effect("strength"))
+			out.stdFormat("Strength: %+d\n", str);
+	} else {
+		out.stdFormat("Resistance: %c%.0f%%\n", resistance >= 0.0f ? '+' : '-',
+					  fabs(resistance * 100.0f));
+		if(proto().armor_class > 0)
+			out.stdFormat("Armor Class: +%d\n", proto().armor_class);
+	}
 	if(melee_mod != 1.0f)
 		out.stdFormat("Strength mod: %.0f%%\n", melee_mod * 100.0f);
 	return string(out.text());

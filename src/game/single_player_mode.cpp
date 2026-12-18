@@ -2732,6 +2732,9 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 static int itemBaseValue(const Item &item) {
 	if(item.isDummy())
 		return 0;
+	// Retail ValueBase from tables.fods when available
+	if(item.proto().value > 0)
+		return item.proto().value;
 	string id = toLower(item.id());
 	string nm = toLower(item.name());
 	auto has = [&](const char *tok) {
