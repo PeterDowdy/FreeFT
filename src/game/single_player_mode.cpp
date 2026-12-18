@@ -2044,58 +2044,23 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 				mult *= max(0.40f, 1.0f - 0.20f * float(deficit));
 			}
 		}
-		if(hasPerkName(*rpg, "Death Sense"))
-			mult *= 1.15f;
 		if(isMeleeWeapon(weapon) && rpg->alcohol_timer > 0.0 && hasPerkName(*rpg, "Drunken Master"))
 			mult *= 1.20f;
-		if(hasPerkName(*rpg, "Gunner") &&
-		   (rpg->in_vehicle || (!weapon.isDummy() && (weapon.classId() == WeaponClass::heavy ||
-													  weapon.classId() == WeaponClass::minigun ||
-													  weapon.classId() == WeaponClass::rocket))))
-			mult *= 1.15f;
-		if(hasPerkName(*rpg, "Steady Arm") && !weapon.isDummy() &&
-		   ((weapon.attackModes() & AttackMode::burst) || weapon.classId() == WeaponClass::heavy ||
-			weapon.classId() == WeaponClass::minigun))
-			mult *= 1.15f;
-		if(attacker && (attacker->stance() == Stance::crouch || attacker->stance() == Stance::prone) &&
-		   hasPerkName(*rpg, "Tunnel Rat"))
-			mult *= 1.15f;
+		// Gunner: "+10% chance to hit when firing from a moving vehicle" (perk.txt)
+		if(hasPerkName(*rpg, "Gunner") && rpg->in_vehicle)
+			mult *= 1.10f;
 		if(hasPerkName(*rpg, "Loner") && isLonerActive(ref))
 			mult *= 1.10f;
 		if(hasPerkName(*rpg, "Team Player") && hasNearbySquadmate(ref, 15.0f))
 			mult *= 1.10f;
-		if(hasPerkName(*rpg, "Divine Favor"))
-			mult *= 1.10f;
-		if(squadHasPerk("Friendly Foe"))
-			mult *= 1.08f;
-		if(int pres_ranks = squadPerkRank("Presence"); pres_ranks > 0)
-			mult *= 1.0f + 0.10f * float(pres_ranks);
 		if(isNight() && hasPerkName(*rpg, "Night Vision"))
 			mult *= 1.10f;
-		{
-			const auto &soldiers = campaignState().soldiers;
-			for(int i = 0; i < pcCount(); i++) {
-				const PlayableCharacter *p = pcAt(i);
-				if(!p)
-					continue;
-				const Actor *mate = m_world.refEntity<Actor>(p->entityRef());
-				if(!mate || mate->isDead())
-					continue;
-				auto it = soldiers.find(p->character().name());
-				if(it != soldiers.end() && hasPerkName(it->second, "Leader")) {
-					mult *= 1.10f;
-					break;
-				}
-			}
-		}
 		if(rpg->voodoo_timer > 0.0)
 			mult *= 1.10f;
 		if(rpg->healing_powder_timer > 0.0)
 			mult *= 0.90f;
 		if(hasTrait(*rpg, "One Hander"))
 			mult *= isOneHandedWeapon(weapon) ? 1.20f : 0.75f;
-		if(hasTrait(*rpg, "Jinxed"))
-			mult *= 0.90f;
 		if(rpg->crippled_arm)
 			mult *= 0.65f;
 		if(rpg->radiation >= 800)
@@ -2169,8 +2134,6 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	// Living Anatomy: "+5 damage to living creatures" (target kind is not known here)
 	if(hasPerkName(*rpg, "Living Anatomy"))
 		flat_bonus += 5.0f;
-	if(hasPerkName(*rpg, "Brutal Damage"))
-		mult *= 1.15f;
 	// Silent Death (HtH from behind while sneaking) is applied in Actor::makeImpact
 	// Finesse is part of bonus_damage; Bloody Mess only changes death animations.
 	mult *= (base_dmg + flat_bonus) / base_dmg;
@@ -2198,18 +2161,6 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 		mult *= 0.5f;
 	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Stunt Man"))
 		mult *= 0.75f;
-	if(hasPerkName(*rpg, "Stonewall"))
-		mult *= 0.90f;
-	if(hasPerkName(*rpg, "Loner") && isLonerActive(ref))
-		mult *= 0.90f;
-	if((dmg_type == DamageType::laser || dmg_type == DamageType::plasma ||
-		dmg_type == DamageType::electric) &&
-	   hasPerkName(*rpg, "Mental Block"))
-		mult *= 0.80f;
-	if((dmg_type == DamageType::bludgeoning || dmg_type == DamageType::slashing ||
-		dmg_type == DamageType::piercing) &&
-	   hasPerkName(*rpg, "Animal Friend"))
-		mult *= 0.85f;
 	// Psychotic: "Effects of Psycho are doubled"
 	if(rpg->psycho_timer > 0.0)
 		mult *= hasPerkName(*rpg, "Psychotic") ? 0.5f : 0.75f;
@@ -2505,7 +2456,7 @@ bool SinglePlayerMode::hasAwareness() const {
 			continue;
 		auto it = soldiers.find(p->character().name());
 		if(it != soldiers.end() &&
-		   (hasPerkName(it->second, "Awareness") || hasPerkName(it->second, "Empathy")))
+		   hasPerkName(it->second, "Awareness"))
 			return true;
 	}
 	return false;
@@ -2564,14 +2515,6 @@ int SinglePlayerMode::barterBuyPrice(int base_price) const {
 		mult *= 0.92f;
 	if(squadHasPerk("Bluff Master"))
 		mult *= 0.94f;
-	if(int st_ranks = squadPerkRank("Smooth Talker"); st_ranks > 0)
-		mult *= max(0.75f, 1.0f - 0.05f * float(st_ranks));
-	if(squadHasPerk("Speaker"))
-		mult *= 0.95f;
-	if(squadHasPerk("Kama Sutra Master"))
-		mult *= 0.95f;
-	if(const SoldierRPG *rpg = activeSoldierRPG(); rpg && hasTrait(*rpg, "Sex Appeal"))
-		mult *= 0.90f;
 	mult = max(0.35f, mult);
 	return max(1, int(std::round(float(base_price) * mult)));
 }
@@ -2602,14 +2545,6 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 		mult *= 1.08f;
 	if(squadHasPerk("Bluff Master"))
 		mult *= 1.06f;
-	if(int st_ranks = squadPerkRank("Smooth Talker"); st_ranks > 0)
-		mult *= 1.0f + 0.05f * float(st_ranks);
-	if(squadHasPerk("Speaker"))
-		mult *= 1.05f;
-	if(squadHasPerk("Kama Sutra Master"))
-		mult *= 1.05f;
-	if(const SoldierRPG *rpg = activeSoldierRPG(); rpg && hasTrait(*rpg, "Sex Appeal"))
-		mult *= 1.10f;
 	mult = min(2.0f, mult);
 	return max(1, int(std::round(float(base_price) * mult)));
 }
@@ -2714,10 +2649,6 @@ int SinglePlayerMode::itemBuyPrice(const Item &item) const {
 		return 0;
 	int barter_price = barterBuyPrice(base);
 	float karma_norm = clamp(float(campaignState().karma) / 1000.0f, -1.0f, 1.0f); // retail ±1000 reputation
-	if(karma_norm < 0.0f && squadHasPerk("Cult of Personality"))
-		karma_norm = 0.0f;
-	if(karma_norm > 0.0f && squadHasPerk("Karma Beacon"))
-		karma_norm = min(1.0f, karma_norm * 2.0f);
 	float karma_mult = 1.0f - karma_norm * 0.15f;
 	return max(1, int(std::round(float(barter_price) * karma_mult)));
 }
@@ -2729,10 +2660,6 @@ int SinglePlayerMode::itemSellPrice(const Item &item) const {
 	int sell_base = max(1, base / 2);
 	int barter_price = barterSellPrice(sell_base);
 	float karma_norm = clamp(float(campaignState().karma) / 1000.0f, -1.0f, 1.0f); // retail ±1000 reputation
-	if(karma_norm < 0.0f && squadHasPerk("Cult of Personality"))
-		karma_norm = 0.0f;
-	if(karma_norm > 0.0f && squadHasPerk("Karma Beacon"))
-		karma_norm = min(1.0f, karma_norm * 2.0f);
 	float karma_mult = 1.0f + karma_norm * 0.15f;
 	int price = max(1, int(std::round(float(barter_price) * karma_mult)));
 	int buy_price = itemBuyPrice(item);
@@ -5204,8 +5131,6 @@ bool SinglePlayerMode::lootNearbyContainer() {
 
 	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 	Inventory &cinv = best_container->inventory();
-	const SoldierRPG *looter_rpg = activeSoldierRPG();
-	bool has_scrounger = looter_rpg && hasPerkName(*looter_rpg, "Scrounger");
 	int looted = 0;
 	bool full = false;
 	for(int i = cinv.size() - 1; i >= 0; i--) {
@@ -5213,8 +5138,6 @@ bool SinglePlayerMode::lootNearbyContainer() {
 		if(entry.item.isDummy() || entry.count <= 0)
 			continue;
 		int add_count = entry.count;
-		if(has_scrounger && entry.item.type() == ItemType::ammo)
-			add_count += max(1, entry.count / 4);
 		if(pc_inv.add(entry.item, add_count) == -1) {
 			full = true;
 			break;
@@ -5259,8 +5182,6 @@ bool SinglePlayerMode::lootNearbyCorpse() {
 
 	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 	ActorInventory &cinv = const_cast<ActorInventory &>(best_corpse->inventory());
-	const SoldierRPG *looter_rpg = activeSoldierRPG();
-	bool has_scrounger = looter_rpg && hasPerkName(*looter_rpg, "Scrounger");
 	cinv.unequip(ItemType::weapon);
 	cinv.unequip(ItemType::armour);
 	cinv.unequip(ItemType::ammo);
@@ -5271,8 +5192,6 @@ bool SinglePlayerMode::lootNearbyCorpse() {
 		if(entry.item.isDummy() || entry.count <= 0)
 			continue;
 		int add_count = entry.count;
-		if(has_scrounger && entry.item.type() == ItemType::ammo)
-			add_count += max(1, entry.count / 4);
 		if(pc_inv.add(entry.item, add_count) == -1) {
 			full = true;
 			break;

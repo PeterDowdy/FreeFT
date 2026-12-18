@@ -101,9 +101,7 @@ struct SoldierRPG {
 	int sequence() const {
 		int seq = 2 * per;
 		for(const auto &p : perks) {
-			if(p == "Earlier Sequence")
-				seq += 2;
-			else if(p == "Cautious Nature")
+			if(p == "Cautious Nature")
 				seq += 3;
 		}
 		for(const auto &t : traits)
