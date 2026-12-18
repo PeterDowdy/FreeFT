@@ -14,6 +14,7 @@ struct CustomSoldierDef {
 	static constexpr int kMaxSpecial = 10;
 	static constexpr int kMinSkill = 0;
 	static constexpr int kMaxSkill = 200;
+	static constexpr int kMaxItems = 40;
 
 	string name = "Recruit";
 	string race = "human";
@@ -28,6 +29,11 @@ struct CustomSoldierDef {
 	int ammo_count = 30;
 	// Extra max HP from levels (retail attribute 18); only premade pool soldiers have it
 	int hp_bonus = 0;
+	// Retail item entity paths carried into the match (premade kit + MP store purchases,
+	// e.g. "entities/weapons/Rifles/ak47Rifle.ent"). When set they replace weapon/armour/ammo.
+	vector<string> items;
+	// Experience carried between MP maps (net.allowXP, 1.27)
+	int xp = 0;
 };
 
 const char *specialStatName(int index);
@@ -48,5 +54,7 @@ void loadSoldier(MemoryStream &, CustomSoldierDef &);
 int soldierMaxHitPoints(const CustomSoldierDef &);
 // Same SPECIAL, skills, perks, traits and race (name and equipment may differ)
 bool sameSoldierSheet(const CustomSoldierDef &, const CustomSoldierDef &);
+// Splits "a;b;c" retail item lists
+vector<string> splitItemList(Str list);
 
 }

@@ -11,7 +11,7 @@ namespace hud {
 struct MpLobbyPlayer {
 	int client_id = 0;
 	string nick_name = "Player";
-	int team = 0; // 0 = Red, 1 = Blue
+	int team = 0; // 0..numTeams()-1; names from mpTeamName(mapName(), team)
 	bool ready = false;
 	vector<game::CustomSoldierDef> squad;
 
@@ -41,6 +41,11 @@ class MpLobbyState {
 	}
 	int maxSquadSize() const { return m_max_squad_size; }
 
+	// Teams offered by the team toggle (net.numTeams / the map's <mph> team list, 2..8)
+	void setNumTeams(int num_teams);
+	int numTeams() const { return m_num_teams; }
+	string teamName(int team) const;
+
 	void setTurnBased(bool turn_based) { m_turn_based = turn_based; }
 	bool isTurnBased() const { return m_turn_based; }
 
@@ -65,6 +70,7 @@ class MpLobbyState {
 	int m_point_budget = 10000; // net.gamePoints, per character
 	int m_max_squad_size = 6;
 	bool m_turn_based = false;
+	int m_num_teams = 2;
 	vector<MpLobbyPlayer> m_players;
 };
 

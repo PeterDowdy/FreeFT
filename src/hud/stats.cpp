@@ -213,12 +213,13 @@ void HudStats::updateData() {
 		const DeathMatch *dm = dynamic_cast<const DeathMatch *>(base_mode);
 
 		// Scores of every team (net.numTeams up to 8)
-		auto teamScores = [dm]() {
-			if(dm->teamCount() <= 2)
-				return format("RED % - % BLU", dm->teamScore(0), dm->teamScore(1));
+		// Retail per-map team names (<mph> header)
+		const string map_name = m_pc_controller->world().mapName();
+		auto teamScores = [dm, &map_name]() {
 			string out;
 			for(int t = 0; t < dm->teamCount(); t++)
-				out += format("%T%:%", t ? " " : "", t + 1, dm->teamScore(t));
+				out += (t ? string("  ") : string()) +
+					   format("% %", game::mpTeamName(map_name, t), dm->teamScore(t));
 			return out;
 		};
 		if(dm) {
@@ -247,8 +248,7 @@ void HudStats::updateData() {
 				if(team_mode)
 				{
 					int team = dm->clientTeam(stat.client_id);
-					team_str = team == 0 ? string("RED") : team == 1 ? string("BLU") :
-																		 format("T%", team + 1);
+					team_str = game::mpTeamName(map_name, team);
 				}
 				int score = stat.kills * 100;
 				rows.push_back({stat.nick_name, std::move(team_str), stat.kills, stat.deaths, score,

@@ -66,6 +66,16 @@ class SquadBuilderDialog : public HudLayer {
 	PHudButton m_btn_load_chr;
 	PHudButton m_btn_premade;
 	int m_premade_index = -1;
+	// MP store (retail tables/multiplayer items.txt)
+	PHudButton m_btn_store_cat;
+	PHudButton m_btn_store_item;
+	PHudButton m_btn_buy;
+	PHudButton m_btn_sell;
+	vector<string> m_store_cats;
+	int m_store_cat = 0;
+	int m_store_item = 0;
+	vector<string> storeItemsInCategory() const;
+	string selectedStoreItem() const;
 	PHudButton m_btn_team;
 	PHudButton m_btn_ready;
 

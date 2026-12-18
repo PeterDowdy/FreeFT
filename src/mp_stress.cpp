@@ -8,6 +8,8 @@
 #include "game/character.h"
 #include "game/death_match.h"
 #include "game/game_mode.h"
+#include "game/mp_options.h"
+#include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
 #include "net/client.h"
@@ -21,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <random>
 
@@ -37,6 +40,14 @@ struct StressOptions {
 	double churn = 0.01;
 	double orders = 0.25;
 	int seed = 42;
+	// In-match rules coverage: clients join with premade squads and fight
+	bool squads = false;
+	int squad_size = 2;
+	string mode = "auto";
+	int los = -1; // net.lineOfSightType override (-1: server default)
+	bool respawn = false;
+	bool verify = false;
+	bool expect_goal = false;
 };
 
 struct TickStats {
@@ -107,6 +118,14 @@ void printUsage(const char *prog) {
 		   "  --churn <prob>      Per-tick disconnect/reconnect probability (default: 0.01)\n"
 		   "  --orders <prob>     Per-tick random order probability per live PC (default: 0.25)\n"
 		   "  --seed <int>        PRNG seed (default: 42)\n"
+		   "  --squads            Clients submit a premade squad (retail pool + kit) and fight\n"
+		   "  --squad-size <N>    Server squad size with --squads (default: 2)\n"
+		   "  --mode <name>       Server game mode (default: auto = map's retail type)\n"
+		   "  --los <0|1|2>       Line of sight: Squad / Team / Off\n"
+		   "  --respawn           Enable net.respawning (1 s delay)\n"
+		   "  --verify            Fail unless the in-match checks pass (sheets, kits, LOS,\n"
+		   "                      and with --respawn at least one respawn)\n"
+		   "  --expect-goal       With --verify: attackers must throw the Assault goal switch\n"
 		   "  --help              Show this help\n",
 		   prog);
 }
@@ -164,6 +183,29 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			if(!val)
 				return false;
 			opts.seed = std::atoi(val);
+		} else if(std::strcmp(argv[i], "--squads") == 0) {
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--squad-size") == 0) {
+			const char *val = requireValue("--squad-size");
+			if(!val)
+				return false;
+			opts.squad_size = clamp(std::atoi(val), 1, 6);
+		} else if(std::strcmp(argv[i], "--mode") == 0) {
+			const char *val = requireValue("--mode");
+			if(!val)
+				return false;
+			opts.mode = val;
+		} else if(std::strcmp(argv[i], "--los") == 0) {
+			const char *val = requireValue("--los");
+			if(!val)
+				return false;
+			opts.los = clamp(std::atoi(val), 0, 2);
+		} else if(std::strcmp(argv[i], "--respawn") == 0) {
+			opts.respawn = true;
+		} else if(std::strcmp(argv[i], "--verify") == 0) {
+			opts.verify = true;
+		} else if(std::strcmp(argv[i], "--expect-goal") == 0) {
+			opts.expect_goal = true;
 		} else {
 			fprintf(stderr, "Unknown argument: %s\n", argv[i]);
 			return false;
@@ -210,7 +252,147 @@ struct ClientSlot {
 	bool pending_connect = true;
 	bool counted_failure = false;
 	int reconnect_cooldown = 0;
+	bool squad_sent = false;
 };
+
+// In-match rule checks (self-hosted, --squads)
+struct MatchChecks {
+	int sheet_checks = 0, sheet_failures = 0;
+	int kit_checks = 0, kit_failures = 0;
+	int los_checks = 0, los_failures = 0;
+	int deaths = 0, respawns = 0;
+	bool goal_thrown = false;
+	string winner;
+	std::map<std::pair<int, int>, EntityRef> pc_refs;	 // (client, pc) -> last actor
+	std::map<std::pair<int, int>, bool> pc_was_dead;
+};
+
+// Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
+vector<CustomSoldierDef> premadeSquad(int slot, int size) {
+	const auto &pool = mpPremadePool();
+	vector<CustomSoldierDef> out;
+	if(pool.empty())
+		return out;
+	for(int i = 0; i < size; i++) {
+		// Skip animals: their kits are empty and FreeFT has no dog / brahmin MP classes
+		for(int tries = 0; tries < (int)pool.size(); tries++) {
+			const auto &def = pool[(slot * size + i + tries) % pool.size()];
+			if(def.race == "human" || def.race == "ghoul" || def.race == "mutant") {
+				out.push_back(def);
+				break;
+			}
+		}
+	}
+	return out;
+}
+
+void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
+	for(int n = 0; n < world.entityCount(); n++) {
+		const Actor *actor = world.refEntity<Actor>(n);
+		if(!actor || actor->clientId() < 0 || actor->isDead() || actor->isDying())
+			continue;
+		const CustomSoldierDef *def = dms.soldierDef(actor->ref());
+		if(!def)
+			continue;
+		checks.sheet_checks++;
+		if(actor->maxHitPoints() != soldierMaxHitPoints(*def))
+			checks.sheet_failures++;
+		if(!def->items.empty()) {
+			checks.kit_checks++;
+			auto kit = mpSoldierInventory(*def, actor->proto().id);
+			const auto &inv = actor->inventory();
+			const string &want = kit.weapon().proto().id;
+			if(!kit.weapon().isDummy() && inv.weapon().proto().id != want &&
+			   inv.secondaryWeapon().proto().id != want)
+				checks.kit_failures++;
+		}
+	}
+	for(const auto &cid : dms.clientIds()) {
+		const GameClient *client = dms.client(cid);
+		if(!client)
+			continue;
+		for(int i = 0; i < (int)client->pcs.size(); i++) {
+			auto key = std::make_pair(cid, i);
+			EntityRef ref = client->pcs[i].entityRef();
+			const Actor *actor = world.refEntity<Actor>(ref);
+			bool dead = !actor || actor->isDead() || actor->isDying();
+			auto prev = checks.pc_refs.find(key);
+			if(prev != checks.pc_refs.end() && checks.pc_was_dead[key] && actor && !dead &&
+			   prev->second != ref)
+				checks.respawns++;
+			if(actor && dead && !checks.pc_was_dead[key])
+				checks.deaths++;
+			if(ref)
+				checks.pc_refs[key] = ref;
+			if(actor)
+				checks.pc_was_dead[key] = dead;
+		}
+	}
+	if(dms.isMatchOver() && checks.winner.empty())
+		checks.winner = dms.winnerText();
+	if(dms.winnerText() == "Attackers Win!")
+		checks.goal_thrown = true;
+}
+
+// Line of sight: the client may only share the sight of its own squad (Squad) or team (Team)
+void checkVision(const DeathMatchClient &dmc, World &world, MatchChecks &checks) {
+	vector<EntityRef> refs;
+	int los = dmc.serverOptions().line_of_sight;
+	bool limited = dmc.visionRefs(refs);
+	const GameClient *cur = dmc.currentClient();
+	if(!cur || cur->pcs.empty())
+		return;
+	checks.los_checks++;
+	if(los == 2) {
+		if(limited)
+			checks.los_failures++;
+		return;
+	}
+	if(!limited)
+		return; // observer with a free camera
+	int my_id = dmc.currentClientId();
+	int my_team = dmc.clientTeam(my_id);
+	for(auto ref : refs) {
+		const Actor *actor = world.refEntity<Actor>(ref);
+		if(!actor)
+			continue;
+		bool own = actor->clientId() == my_id;
+		bool ally = dmc.isTeamMode() && dmc.clientTeam(actor->clientId()) == my_team;
+		if(!(own || (los == 1 && ally)))
+			checks.los_failures++;
+	}
+}
+
+// Bot order for one PC: attackers head for the Assault goal, everyone else for the nearest enemy
+Order *fightOrder(World &world, const DeathMatchClient &dmc, const Actor &actor,
+				  vector<float3> &goals) {
+	int my_id = dmc.currentClientId();
+	bool team_mode = dmc.isTeamMode();
+	int my_team = dmc.clientTeam(my_id);
+	if(!goals.empty() && team_mode && my_team == 1)
+		return new MoveOrder(int3(goals.front()), true);
+
+	const Actor *best = nullptr;
+	float best_dist = 0.0f;
+	for(int n = 0; n < world.entityCount(); n++) {
+		const Actor *other = world.refEntity<Actor>(n);
+		if(!other || other == &actor || other->clientId() < 0 || other->isDead() ||
+		   other->isDying() || other->clientId() == my_id)
+			continue;
+		if(team_mode && dmc.clientTeam(other->clientId()) == my_team)
+			continue;
+		float dist = distance(other->pos(), actor.pos());
+		if(!best || dist < best_dist) {
+			best = other;
+			best_dist = dist;
+		}
+	}
+	if(!best)
+		return nullptr;
+	if(best_dist > 25.0f)
+		return new MoveOrder(int3(best->pos()), true);
+	return new AttackOrder(actor.validateAttackMode(none), best->ref());
+}
 
 bool isHandshaking(const ClientSlot &slot) {
 	if(!slot.client)
@@ -262,6 +444,18 @@ int main(int argc, char **argv) {
 		cfg.m_max_players = min(32, max(16, opts.clients));
 		cfg.m_map_name = opts.map;
 		cfg.m_server_name = "StressServer";
+		cfg.m_game_mode_name = opts.mode;
+		if(opts.squads) {
+			cfg.m_squad_size = opts.squad_size;
+			cfg.m_options.custom_chars = false; // premade pool only (retail default)
+			cfg.m_options.squad_select_time = 0;
+		}
+		if(opts.los >= 0)
+			cfg.m_options.line_of_sight = opts.los;
+		if(opts.respawn) {
+			cfg.m_options.respawning = true;
+			cfg.m_options.respawn_delay = 1;
+		}
 
 		printf("Starting self-hosted StressServer on %s (map: %s, max_players: %d)\n",
 			   target_addr.toString().c_str(), cfg.m_map_name.c_str(), cfg.m_max_players);
@@ -298,6 +492,9 @@ int main(int argc, char **argv) {
 	int orders_look = 0;
 	int refused_count = 0;
 	int timeout_count = 0;
+	int orders_fight = 0;
+	int squads_submitted = 0;
+	MatchChecks checks;
 
 	using Clock = std::chrono::steady_clock;
 
@@ -310,6 +507,9 @@ int main(int argc, char **argv) {
 			auto t1 = Clock::now();
 			server_tick_ms.push_back(
 				std::chrono::duration<double, std::milli>(t1 - t0).count());
+			if(opts.squads)
+				if(auto *dms = dynamic_cast<DeathMatchServer *>(server_world->gameMode()))
+					checkServer(*dms, *server_world, checks);
 		}
 
 		int handshaking = 0;
@@ -371,13 +571,44 @@ int main(int argc, char **argv) {
 
 					if(auto *gm = dynamic_cast<GameModeClient *>(slot.world->gameMode())) {
 						const GameClient *cur = gm->currentClient();
-						if(!slot.pc_added && cur && cur->pcs.empty()) {
+						auto *dmc = dynamic_cast<DeathMatchClient *>(gm);
+						if(opts.squads && dmc) {
+							if(!slot.squad_sent && dmc->hasJoined() && cur && cur->pcs.empty()) {
+								int team = dmc->isTeamMode() ? i % max(2, dmc->teamCount()) : 0;
+								if(dmc->submitSquad(premadeSquad(i, opts.squad_size), team) > 0) {
+									slot.squad_sent = true;
+									slot.pc_added = true;
+									squads_submitted++;
+								}
+							}
+							if(self_hosted && tick % 10 == 0)
+								checkVision(*dmc, *slot.world, checks);
+							if(cur && tick % 30 == i % 30) {
+								vector<float3> goals;
+								for(int n = 0; n < slot.world->entityCount(); n++)
+									if(auto *trig = slot.world->refEntity<Trigger>(n);
+									   trig && trig->classId() == TriggerClassId::switch_zone &&
+									   trig->tag() == "GoalSwitch")
+										goals.push_back(trig->boundingBox().center());
+								for(const auto &pc : cur->pcs) {
+									const Actor *actor =
+										slot.world->refEntity<Actor>(pc.entityRef());
+									if(!actor || actor->isDead())
+										continue;
+									if(Order *order = fightOrder(*slot.world, *dmc, *actor, goals))
+										if(slot.world->sendOrder(order, pc.entityRef())) {
+											total_orders++;
+											orders_fight++;
+										}
+								}
+							}
+						} else if(!slot.pc_added && cur && cur->pcs.empty()) {
 							Character ch(slot.nick, "mp_hm01", "male");
 							if(gm->addPC(PlayableCharacter(ch, male_class_id)))
 								slot.pc_added = true;
 						}
 
-						if(cur && !cur->pcs.empty()) {
+						if(!opts.squads && cur && !cur->pcs.empty()) {
 							EntityRef actor_ref = cur->pcs.front().entityRef();
 							const Actor *actor = slot.world->refEntity<Actor>(actor_ref);
 							if(actor && !actor->isDead() && uni01(rng) < opts.orders) {
@@ -433,6 +664,7 @@ int main(int argc, char **argv) {
 				slot.world.reset();
 				slot.client.reset();
 				slot.pc_added = false;
+				slot.squad_sent = false;
 				slot.pending_connect = true;
 				slot.reconnect_cooldown = 5 + (int)(rng() % 11);
 				churn_cycles++;
@@ -495,6 +727,22 @@ int main(int argc, char **argv) {
 
 	bool passed = (clients_ever_played == opts.clients) && (refused_count == 0) &&
 				  (timeout_count == 0) && (!self_hosted || shutdown_verified);
+	vector<string> check_failures;
+	if(opts.squads && opts.verify && self_hosted) {
+		if(squads_submitted == 0)
+			check_failures.push_back("no squad was submitted");
+		if(checks.sheet_checks == 0 || checks.sheet_failures > 0)
+			check_failures.push_back("soldier sheets (max HP) not applied");
+		if(checks.kit_checks == 0 || checks.kit_failures > 0)
+			check_failures.push_back("retail kits not in inventories");
+		if(checks.los_checks == 0 || checks.los_failures > 0)
+			check_failures.push_back("line of sight shares enemy vision");
+		if(opts.respawn && checks.respawns == 0)
+			check_failures.push_back("nobody respawned");
+		if(opts.expect_goal && !checks.goal_thrown)
+			check_failures.push_back("attackers did not throw the goal switch");
+		passed = passed && check_failures.empty();
+	}
 
 	printf("\n=== FreeFT Multiplayer Stress Test Report ===\n");
 	printf("Mode:               %s\n", self_hosted ? "self-hosted loopback" : "external server");
@@ -508,6 +756,18 @@ int main(int argc, char **argv) {
 	printf("Orders sent:        %d (move=%d, attack=%d, stance=%d, look=%d)\n", total_orders,
 		   orders_move, orders_attack, orders_stance, orders_look);
 	printf("Errors:             refused=%d, timeout=%d\n", refused_count, timeout_count);
+	if(opts.squads) {
+		printf("Squads submitted:   %d (fight orders=%d)\n", squads_submitted, orders_fight);
+		printf("Soldier sheets:     %d checks, %d failures; kits: %d checks, %d failures\n",
+			   checks.sheet_checks, checks.sheet_failures, checks.kit_checks, checks.kit_failures);
+		printf("Line of sight:      %d checks, %d failures\n", checks.los_checks,
+			   checks.los_failures);
+		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
+		printf("Match result:       %s%s\n", checks.winner.empty() ? "(running)" : checks.winner.c_str(),
+			   checks.goal_thrown ? " [goal switch thrown]" : "");
+		for(const auto &fail : check_failures)
+			printf("CHECK FAILED:       %s\n", fail.c_str());
+	}
 	if(self_hosted) {
 		printf("Server tick (ms):   avg=%.3f  p95=%.3f  max=%.3f\n", srv_stats.avg, srv_stats.p95,
 			   srv_stats.max_val);

@@ -49,6 +49,13 @@ class GameMode {
 	virtual void onKill(EntityRef target, EntityRef killer) {}
 
 	const GameClient *currentClient() const { return client(m_current_id); }
+	int currentClientId() const { return m_current_id; }
+	vector<int> clientIds() const {
+		vector<int> out;
+		for(const auto &it : m_clients)
+			out.push_back(it.first);
+		return out;
+	}
 	const GameClient *client(int client_id) const {
 		return const_cast<GameMode *>(this)->client(client_id);
 	}

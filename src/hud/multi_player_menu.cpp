@@ -3,6 +3,7 @@
 
 #include "hud/multi_player_menu.h"
 
+#include "game/mp_options.h"
 #include "gfx/drawing.h"
 #include "hud/edit_box.h"
 #include "hud/grid.h"
@@ -238,6 +239,11 @@ void MultiPlayerMenu::setMenuControlsVisible(bool visible) {
 
 void MultiPlayerMenu::openSquadBuilder() {
 	m_lobby_state.ensurePlayer(0, m_nick_name ? m_nick_name->text() : string("LocalPlayer"));
+	// Team names / count of the selected server's map (retail <mph> header); up to 8 teams
+	if(m_grid && m_servers.inRange(m_grid->selectedRow()))
+		m_lobby_state.setMapName(m_servers[m_grid->selectedRow()].map_name);
+	int map_teams = game::mpMapTeamCount(m_lobby_state.mapName());
+	m_lobby_state.setNumTeams(map_teams > 0 ? map_teams : game::mp_max_teams);
 	if(m_buttons.inRange(button_squad_builder) && m_buttons[button_squad_builder]) {
 		m_buttons[button_squad_builder]->setEnabled(false, false);
 		m_buttons[button_squad_builder]->setHighlighted(false, false);
@@ -426,7 +432,7 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 			   local_player && !local_player->squad.empty()) {
 				setMessage(format("Custom squad ready: % unit(s), % Team",
 								  (int)local_player->squad.size(),
-								  local_player->team == 0 ? "Red" : "Blue"),
+								  m_lobby_state.teamName(local_player->team)),
 						   ColorId::white);
 			}
 		}

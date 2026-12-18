@@ -2,7 +2,9 @@
 
 #include "game/mp_options.h"
 
+#include "game/retail_entities.h"
 #include "res_manager.h"
+#include <map>
 #include <cctype>
 #include <filesystem>
 #include <fwk/io/memory_stream.h>
@@ -163,6 +165,172 @@ const CustomSoldierDef *findPremade(const CustomSoldierDef &def) {
 		if(sameSoldierSheet(premade, def))
 			return &premade;
 	return nullptr;
+}
+
+string mpItemCategory(Str item_path) {
+	string path = lowerAscii(item_path);
+	for(const char *prefix : {"entities/items/", "entities/weapons/"})
+		if(path.starts_with(prefix)) {
+			size_t start = strlen(prefix), slash = path.find('/', start);
+			if(slash == string::npos)
+				return "";
+			// Keep the original capitalisation of the folder name
+			return string(item_path.substr(start, slash - start));
+		}
+	return "";
+}
+
+vector<string> mpStoreCategories() {
+	vector<string> out;
+	for(const auto &item : mpStoreItems()) {
+		string cat = mpItemCategory(item);
+		if(!cat.empty() && !isOneOf(cat, out))
+			out.emplace_back(std::move(cat));
+	}
+	return out;
+}
+
+static string itemFileName(Str item_path) {
+	string path = lowerAscii(item_path);
+	if(auto slash = path.rfind('/'); slash != string::npos)
+		path = path.substr(slash + 1);
+	if(path.ends_with(".ent"))
+		path.resize(path.size() - 4);
+	return path;
+}
+
+ProtoIndex mpItemProto(Str item_path, int *count) {
+	if(count)
+		*count = 1;
+	auto mapped = retail::mapItem(itemFileName(item_path), "");
+	if(!mapped || !mapped->proto_id || !mapped->proto_type)
+		return {};
+	Maybe<ProtoId> type;
+	Str ptype = mapped->proto_type;
+	if(ptype == "weapon")
+		type = ProtoId::weapon;
+	else if(ptype == "armour")
+		type = ProtoId::armour;
+	else if(ptype == "ammo")
+		type = ProtoId::ammo;
+	else
+		type = ProtoId::other;
+	if(count && *type == ProtoId::ammo)
+		*count = max(1, mapped->box_count);
+	return findProto(mapped->proto_id, type);
+}
+
+string mpItemName(Str item_path) {
+	ProtoIndex idx = mpItemProto(item_path);
+	if(idx.isValid()) {
+		const auto &proto = static_cast<const ItemProto &>(getProto(idx));
+		if(!proto.name.empty())
+			return proto.name;
+		return proto.id;
+	}
+	return itemFileName(item_path);
+}
+
+int mpItemValue(Str item_path) {
+	ProtoIndex idx = mpItemProto(item_path);
+	if(!idx.isValid())
+		return 0;
+	return max(0, static_cast<const ItemProto &>(getProto(idx)).value);
+}
+
+// Items of `def` beyond its premade kit (multiset difference)
+static vector<string> extraItems(const CustomSoldierDef &def) {
+	std::map<string, int> kit;
+	if(const auto *premade = findPremade(def))
+		for(const auto &item : premade->items)
+			kit[lowerAscii(item)]++;
+	vector<string> out;
+	for(const auto &item : def.items) {
+		auto it = kit.find(lowerAscii(item));
+		if(it != kit.end() && it->second > 0)
+			it->second--;
+		else
+			out.emplace_back(item);
+	}
+	return out;
+}
+
+int mpSoldierCost(const CustomSoldierDef &def) {
+	int total = evaluatePointBuyCost(def);
+	for(const auto &item : extraItems(def))
+		total += mpItemValue(item);
+	return total;
+}
+
+string mpInvalidItem(const CustomSoldierDef &def) {
+	const auto &store = mpStoreItems();
+	for(const auto &item : extraItems(def)) {
+		bool found = false;
+		for(const auto &entry : store)
+			if(lowerAscii(entry) == lowerAscii(item)) {
+				found = true;
+				break;
+			}
+		if(!found)
+			return item;
+	}
+	return "";
+}
+
+ActorInventory mpSoldierInventory(const CustomSoldierDef &def, const string &actor_proto) {
+	ActorInventory out;
+	for(const auto &item : def.items) {
+		int count = 1;
+		ProtoIndex idx = mpItemProto(item, &count);
+		if(idx.isValid())
+			out.add(Item(idx), count);
+	}
+	// Primary weapon: the first weapon of the list with ammo for it if possible
+	for(int pass = 0; pass < 2 && !out.isEquipped(ItemType::weapon); pass++)
+		for(int n = 0; n < out.size(); n++) {
+			if(out[n].item.type() != ItemType::weapon)
+				continue;
+			Weapon weapon(out[n].item);
+			if(pass == 0 && weapon.needAmmo() &&
+			   out.findAmmo(weapon) == -1)
+				continue;
+			out.equip(n);
+			break;
+		}
+	if(out.isEquipped(ItemType::weapon)) {
+		int ammo = out.findAmmo(out.weapon());
+		if(ammo != -1)
+			out.equip(ammo, out[ammo].count);
+	}
+	for(int n = 0; n < out.size(); n++)
+		if(out[n].item.type() == ItemType::armour &&
+		   retail::hasActorArmour(actor_proto, out[n].item.id())) {
+			out.equip(n);
+			break;
+		}
+	return out;
+}
+
+string mpTeamName(Str map_name, int team) {
+	if(const auto *info = findMpMap(map_name); info && team >= 0 && team < (int)info->teams.size()) {
+		const string &key = info->teams[team];
+		// locale/game/generic_mission.txt
+		if(key == "team_defenders")
+			return "Defenders";
+		if(key == "team_attackers")
+			return "Attackers";
+		return key;
+	}
+	if(team == 0)
+		return "Red";
+	if(team == 1)
+		return "Blue";
+	return format("Team %", team + 1);
+}
+
+int mpMapTeamCount(Str map_name) {
+	const auto *info = findMpMap(map_name);
+	return info ? min((int)info->teams.size(), mp_max_teams) : 0;
 }
 
 const vector<MpMapInfo> &mpMapInfos() {

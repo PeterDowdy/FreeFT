@@ -244,6 +244,14 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 	gear_node.addAttrib("armour_id", doc.own(s.armour_id));
 	gear_node.addAttrib("ammo_id", doc.own(s.ammo_id));
 	gear_node.addAttrib("ammo_count", clamp(s.ammo_count, 0, 999));
+	if(!s.items.empty()) {
+		string list;
+		for(const auto &item : s.items)
+			list += (list.empty() ? "" : ";") + item;
+		root.addAttrib("retail_items", doc.own(list));
+	}
+	if(s.xp > 0)
+		root.addAttrib("xp", s.xp);
 
 	auto res = doc.save(path);
 	if(!res) {
@@ -272,6 +280,8 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 		return false;
 	CustomSoldierDef loaded;
 	loaded.hp_bonus = clamp(root.tryAttrib<int>("hp_bonus", 0), 0, 999);
+	loaded.items = splitItemList(root.tryAttrib("retail_items", ""));
+	loaded.xp = clamp(root.tryAttrib<int>("xp", 0), 0, 10000000);
 	if(auto a = root.tryAttrib("name"))
 		loaded.name = string(a);
 	if(auto a = root.tryAttrib("race"))
@@ -346,6 +356,10 @@ void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
 		sr << p;
 	sr << s.weapon_id << s.armour_id << s.ammo_id;
 	encodeInt(sr, s.ammo_count);
+	encodeInt(sr, (int)s.items.size());
+	for(const auto &item : s.items)
+		sr << item;
+	encodeInt(sr, s.xp);
 }
 
 void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
@@ -373,6 +387,15 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 	}
 	sr >> s.weapon_id >> s.armour_id >> s.ammo_id;
 	s.ammo_count = clamp(decodeInt(sr), 0, 999);
+	int num_items = decodeInt(sr);
+	if(num_items < 0 || num_items > CustomSoldierDef::kMaxItems)
+		num_items = 0;
+	s.items.resize(num_items);
+	for(auto &item : s.items) {
+		sr >> item;
+		clampStr(item, 128);
+	}
+	s.xp = clamp(decodeInt(sr), 0, 10000000);
 	clampStr(s.name, 32);
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);
@@ -396,6 +419,22 @@ bool sameSoldierSheet(const CustomSoldierDef &a, const CustomSoldierDef &b) {
 	};
 	return a.race == b.race && sorted(a.perks) == sorted(b.perks) &&
 		   sorted(a.traits) == sorted(b.traits);
+}
+
+vector<string> splitItemList(Str list) {
+	vector<string> out;
+	string cur;
+	for(char c : list) {
+		if(c == ';') {
+			if(!cur.empty())
+				out.emplace_back(std::move(cur));
+			cur.clear();
+		} else
+			cur.push_back(c);
+	}
+	if(!cur.empty())
+		out.emplace_back(std::move(cur));
+	return out;
 }
 
 vector<string> listChrFiles(const string &dir) {
