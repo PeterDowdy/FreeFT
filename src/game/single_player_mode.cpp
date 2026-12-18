@@ -1782,6 +1782,25 @@ int SinglePlayerMode::weaponSkill(EntityRef ref, const Weapon &weapon) const {
 	return rpg ? weaponSkillForProto(*rpg, weapon) : -1;
 }
 
+int SinglePlayerMode::hitChanceBonus(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return 0;
+	// Targeting Computer: "+15% chance to hit" (gui/pip/targetingComputer.txt)
+	return (hasPerkName(*rpg, "Targeting Computer") || hasTrait(*rpg, "Targeting Computer")) ? 15 : 0;
+}
+
+bool SinglePlayerMode::resistsKnockout(EntityRef ref, float rand01) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return false;
+	int ranks = perkRank(*rpg, "Bonehead");
+	if(ranks <= 0)
+		return false;
+	float reduction = min(1.0f, 0.5f + 0.25f * float(ranks - 1));
+	return rand01 < reduction;
+}
+
 int SinglePlayerMode::hitChancePerception(EntityRef ref) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg)
@@ -1924,6 +1943,10 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 		if(!weapon.isDummy()) {
 			const WeaponProto &wp = weapon.proto();
 			int eff_str = effectiveStrength(*rpg, attacker);
+			// Bracing: "+2 ST for the purpose of firing large guns from standing position"
+			if(hasPerkName(*rpg, "Bracing") && attacker && attacker->stance() == Stance::stand &&
+			   isOneOf(wp.class_id, WeaponClass::heavy, WeaponClass::minigun, WeaponClass::rocket))
+				eff_str += 2;
 			int req_str = max(1, wp.min_str - (hasPerkName(*rpg, "Weapon Handling") ? 3 : 0));
 			if(eff_str < req_str) {
 				int deficit = req_str - eff_str;
@@ -1998,7 +2021,7 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 		if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
 		   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
 		   rpg->mutie_timer <= 0.0)
-			mult *= 0.85f;
+			mult *= hasPerkName(*rpg, "Psychotic") ? 0.925f : 0.85f; // Psychotic: withdrawal halved
 	}
 	if(!m_smoke_clouds.empty()) {
 		if(const Actor *attacker = m_world.refEntity<Actor>(ref)) {
@@ -2023,28 +2046,26 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 			return difficultyEnemyDamageScale(campaignState().difficulty);
 		return 1.0f;
 	}
-	int skill = weaponSkillForProto(*rpg, weapon);
-	float mult = 1.0f + max(0, skill - 50) * 0.0025f;
-	const Actor *attacker_actor = m_world.refEntity<Actor>(ref);
+	// Retail derived stats (character_rules.h): flat Melee Damage (ST, Heavy Handed +4,
+	// Bonus HtH Damage, Domesticated) for HtH/melee, Bonus Damage % (race, Finesse -25,
+	// Kamikaze +25) for every attack, Critical Chance (LK, Finesse, More Criticals +5/rank).
+	// Weapon skill does not scale damage in retail (catalogue row 122).
+	const RetailDerivedStats derived = retailDerivedStats(*rpg);
+	float mult = 1.0f + float(derived.bonus_damage) / 100.0f;
 	bool melee = isMeleeWeapon(weapon);
+	// Flat bonuses are folded into the multiplier relative to the weapon's mean base damage.
+	float base_dmg = max(1.0f, weapon.isDummy() ? 1.0f : weapon.estimateDamage(false));
+	float flat_bonus = 0.0f;
 	if(melee) {
-		int eff_str = effectiveStrength(*rpg, attacker_actor);
-		mult *= 1.0f + float(max(0, eff_str - 5)) * 0.08f;
-		if(hasTrait(*rpg, "Heavy Handed"))
-			mult *= 1.30f;
-		if(hasTrait(*rpg, "Domesticated"))
-			mult *= 0.85f;
-		if(int hth_ranks = perkRank(*rpg, "Bonus HtH Damage"); hth_ranks > 0)
-			mult *= 1.0f + 0.25f * float(hth_ranks);
-		if(hasPerkName(*rpg, "Bonus HtH Attacks"))
-			mult *= 1.20f;
+		flat_bonus += float(derived.melee_damage);
 		if(rpg->alcohol_timer > 0.0 && hasPerkName(*rpg, "Drunken Master"))
 			mult *= 1.20f;
 		if(rpg->mutie_timer > 0.0)
 			mult *= 1.20f;
 	} else {
+		// Bonus Ranged Damage: "+15% damage with ranged weapons" per level
 		if(int ranged_ranks = perkRank(*rpg, "Bonus Ranged Damage"); ranged_ranks > 0)
-			mult *= 1.0f + 0.25f * float(ranged_ranks);
+			mult *= 1.0f + 0.15f * float(ranged_ranks);
 		if(!weapon.isDummy()) {
 			string wid = toLower(weapon.id());
 			string wammo = toLower(weapon.proto().ammo_class_id);
@@ -2057,50 +2078,29 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 				mult *= 1.25f;
 		}
 	}
+	// Living Anatomy: "+5 damage to living creatures" (target kind is not known here)
 	if(hasPerkName(*rpg, "Living Anatomy"))
-		mult *= 1.10f;
+		flat_bonus += 5.0f;
 	if(hasPerkName(*rpg, "Brutal Damage"))
 		mult *= 1.15f;
 	if(rpg->sneaking && hasPerkName(*rpg, "Silent Death"))
 		mult *= 2.0f;
 	if(hasPerkName(*rpg, "Mutate!"))
 		mult *= 1.10f;
-	if(hasTrait(*rpg, "Finesse"))
-		mult *= 0.85f;
-	if(hasTrait(*rpg, "Bloody Mess"))
-		mult *= 1.05f;
+	// Finesse is part of bonus_damage; Bloody Mess only changes death animations.
+	mult *= (base_dmg + flat_bonus) / base_dmg;
 
-	float crit_chance = float(rpg->lck) * 0.02f;
+	float crit_chance = float(derived.crit_chance) * 0.01f;
 	if(rpg->voodoo_timer > 0.0)
 		crit_chance += 0.15f;
 	if(allow_aimed) {
 		const Actor *attacker = m_world.refEntity<Actor>(ref);
-		switch(aimZone(attacker)) {
-		case 1: // Head
-			crit_chance += 0.15f;
-			break;
-		case 2: // Eyes
-			crit_chance += 0.30f;
-			break;
-		case 3: // Arms
-		case 4: // Legs
-			crit_chance += 0.05f;
-			break;
-		case 5: // Groin
-			crit_chance += 0.10f;
-			break;
-		default:
-			break;
-		}
+		// BOS.exe body table (0x8A8DAC) second column, inferred to be the location's
+		// critical bonus (catalogue row 96 ❓): Torso 3, Head 10, Eyes 30, Arms 7, Legs 5,
+		// Groin 8.
+		static const int loc_crit[6] = {3, 10, 30, 7, 5, 8};
+		crit_chance += 0.01f * float(loc_crit[clamp(aimZone(attacker), 0, 5)]);
 	}
-	if(!melee && hasPerkName(*rpg, "Sniper"))
-		crit_chance += 0.30f + float(rpg->lck) * 0.05f;
-	if(int mc_ranks = perkRank(*rpg, "More Criticals"); mc_ranks > 0)
-		crit_chance += 0.08f * float(mc_ranks);
-	if(hasPerkName(*rpg, "Finesse") || hasTrait(*rpg, "Finesse"))
-		crit_chance += 0.10f;
-	if(hasTrait(*rpg, "Jinxed"))
-		crit_chance += 0.10f;
 	if(melee && hasPerkName(*rpg, "Talon of Fear"))
 		crit_chance += 0.20f;
 	if(hasPerkName(*rpg, "Mysterious Stranger") && m_living_enemies > pcCount())
@@ -2111,16 +2111,21 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 		crit_chance += 0.10f;
 	if(hasPerkName(*rpg, "Gambler"))
 		crit_chance += 0.08f;
-	crit_chance = clamp(crit_chance, 0.02f, 0.95f);
+	crit_chance = clamp(crit_chance, 0.0f, 0.95f);
 	if(melee && hasPerkName(*rpg, "Slayer"))
 		crit_chance = 1.0f;
 
-	if(crit_chance >= 1.0f || rand01 < crit_chance) {
+	bool crit = crit_chance >= 1.0f || rand01 < crit_chance;
+	// Sniper: "any successful hit with a ranged weapon will be upgraded to a critical hit if
+	// you also make a Luck roll" (LK x 10%). Second roll derived from the same random draw.
+	if(!crit && !melee && hasPerkName(*rpg, "Sniper")) {
+		float luck_roll = std::fmod(rand01 * 97.0f, 1.0f);
+		crit = luck_roll < float(rpg->lck) * 0.10f;
+	}
+	if(crit) {
 		out_crit = true;
-		float crit_mult = hasPerkName(*rpg, "Better Criticals") ? 2.5f : 2.0f;
-		if(melee && hasTrait(*rpg, "Heavy Handed"))
-			crit_mult = max(1.35f, crit_mult - 0.35f);
-		mult *= crit_mult;
+		// Better Criticals and Heavy Handed act on the critical table roll only (+20 / -30).
+		mult *= 2.0f;
 	}
 	return mult;
 }
@@ -2130,15 +2135,12 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	if(!rpg)
 		return 1.0f;
 	const Actor *actor = m_world.refEntity<Actor>(ref);
-	float mult = 1.0f - max(0, rpg->end - 5) * 0.03f;
-	if(int tough_ranks = perkRank(*rpg, "Toughness"); tough_ranks > 0)
-		mult *= max(0.55f, 1.0f - 0.15f * float(tough_ranks));
-	if(int th_ranks = perkRank(*rpg, "Tough Hide"); th_ranks > 0)
-		mult *= max(0.70f, 1.0f - 0.10f * float(th_ranks));
-	if(int hos_ranks = perkRank(*rpg, "Hide of Scars"); hos_ranks > 0)
-		mult *= max(0.55f, 1.0f - 0.15f * float(hos_ranks));
+	// Endurance, Toughness, Tough Hide, Hide of Scars, EMP Shielding and Die Hard are retail
+	// DT/DR (character_rules.h, applied in Actor::onImpact), not damage multipliers.
+	float mult = 1.0f;
+	// Hit The Deck: "Halves the damage from area attacks and splash damage"
 	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Hit the Deck!"))
-		mult *= 0.75f;
+		mult *= 0.5f;
 	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Stunt Man"))
 		mult *= 0.75f;
 	if(hasPerkName(*rpg, "Stonewall"))
@@ -2153,17 +2155,9 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 		dmg_type == DamageType::piercing) &&
 	   hasPerkName(*rpg, "Animal Friend"))
 		mult *= 0.85f;
-	if(actor && !actor->isDead() && hasPerkName(*rpg, "Die Hard")) {
-		int max_hp = soldierMaxHP(actor, rpg);
-		if(actor->hitPoints() * 4 < max_hp)
-			mult *= 0.80f;
-	}
-	// EMP Shielding is a retail robot trait: electricalResist +30
-	if(dmg_type == DamageType::electric && hasTrait(*rpg, "EMP Shielding") &&
-	   isRobotSoldier(*rpg, actor))
-		mult *= 0.70f;
+	// Psychotic: "Effects of Psycho are doubled"
 	if(rpg->psycho_timer > 0.0)
-		mult *= 0.75f;
+		mult *= hasPerkName(*rpg, "Psychotic") ? 0.5f : 0.75f;
 	if(rpg->mutie_timer > 0.0)
 		mult *= 0.80f;
 	if(hasPerkName(*rpg, "Mutate!"))
@@ -2179,7 +2173,7 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
 	   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
 	   rpg->mutie_timer <= 0.0)
-		mult *= 1.10f;
+		mult *= hasPerkName(*rpg, "Psychotic") ? 1.05f : 1.10f; // Psychotic: withdrawal halved
 	return clamp(mult, 0.35f, 1.40f);
 }
 
@@ -3694,6 +3688,10 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 	}
 	if(aim_zone != 0)
 		cost += ap_cost::targeted();
+	// Targeting Computer: "All attacks cost +1 action points"
+	if(const SoldierRPG *tc_rpg = actor ? soldierRPGForEntity(actor->ref()) : activeSoldierRPG())
+		if(hasPerkName(*tc_rpg, "Targeting Computer") || hasTrait(*tc_rpg, "Targeting Computer"))
+			cost += 1;
 
 	const SoldierRPG *rpg = actor ? soldierRPGForEntity(actor->ref()) : activeSoldierRPG();
 	if(rpg) {
@@ -3766,6 +3764,10 @@ int SinglePlayerMode::skillAPCost(int skill_id) const {
 		long_skill = true;
 		break;
 	}
+	// Stat!: "Reduce the AP cost for First Aid and Doctor skill use by 2 APs for each rank"
+	if(skill_id == int(SkillId::first_aid) || skill_id == int(SkillId::doctor))
+		if(const SoldierRPG *rpg = activeSoldierRPG())
+			cost = max(1, cost - 2 * perkRank(*rpg, "Stat!"));
 	// Retail flags these as "long skills" (flag 2). How retail spends a cost above the AP pool
 	// is undocumented; interpretation: they need the character's full AP.
 	if(long_skill)
@@ -4197,7 +4199,7 @@ void SinglePlayerMode::setTurnBasedOptions(int turn_based_mode, bool fast_turn_b
 
 bool SinglePlayerMode::detectHostilities() const {
 	// Combat starts when you attack or are attacked (Manual p.30): a living hostile that has
-	// acquired a player-side target, or a PC attacking a hostile.
+	// acquired a player-side target.
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
 		if(!ent || ent->isDead() || ent->factionId() <= 0)
@@ -4209,13 +4211,8 @@ bool SinglePlayerMode::detectHostilities() const {
 				return true;
 		}
 	}
-	for(int i = 0; i < pcCount(); i++) {
-		const PlayableCharacter *p = pcAt(i);
-		const Actor *a = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
-		if(!a || a->isDead() || a->currentOrder() != OrderTypeId::attack)
-			continue;
-		return true;
-	}
+	// A PC attacking a hostile engages it (its brain targets the attacker on impact), so PC
+	// attacks are covered by the check above; shooting at empty ground starts no combat.
 	return false;
 }
 
@@ -5583,6 +5580,11 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		pushToast("Robots are immune to biological chems!");
 		return false;
 	}
+	// Rabid: "chemicals, including stim packs, have no effect on you"
+	if(hasPerkName(rpg, "Rabid")) {
+		pushToast(soldier_name + " is Rabid: chems have no effect");
+		return false;
+	}
 	if(!hasAPForItemUse(*this, activeSoldierRPG())) {
 		pushToast("Not enough AP!");
 		return false;
@@ -6809,6 +6811,11 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 
 	if(missing <= 0)
 		return false;
+	// Rabid: "chemicals, including stim packs, have no effect on you"
+	if(target_rpg && hasPerkName(*target_rpg, "Rabid")) {
+		pushToast(target_name + " is Rabid: stimpaks have no effect");
+		return false;
+	}
 
 	// Retail healing chems (entities.jsonl, catalogue rows 196-200): instant HP in
 	// [Minimum, Maximum]. Super Stimpak: +75 then -3 and -6 in later effect phases;
@@ -8038,6 +8045,11 @@ void SinglePlayerMode::tick(double time_diff) {
 										if(m_world.random() < rad_scale)
 											rad_gain++;
 									rpg.radiation = min(1000, rpg.radiation + rad_gain);
+									// Rad Child: "you gain extra healing while being exposed"
+									// (rate undocumented: 1 HP per rad absorbed).
+									if(rad_gain > 0 && hasPerkName(rpg, "Rad Child"))
+										adjustActorHP(actor, min(rad_gain, max(0,
+											soldierMaxHP(actor, &rpg) - actor->hitPoints())));
 								}
 							}
 						}

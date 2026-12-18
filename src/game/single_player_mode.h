@@ -324,6 +324,10 @@ class SinglePlayerMode : public GameMode {
 	int weaponSkill(EntityRef ref, const Weapon &weapon) const;
 	// Perception used by the retail range modifier (incl. Sharpshooter), -1 if no RPG sheet.
 	int hitChancePerception(EntityRef ref) const;
+	// Additive to-hit bonus from traits/perks (Targeting Computer +15).
+	int hitChanceBonus(EntityRef ref) const;
+	// Bonehead: true if a critical knock-out on `ref` is resisted.
+	bool resistsKnockout(EntityRef ref, float rand01) const;
 	// Consumes one use of the retail skill item `kit_id` (first_aid_kit / doctors_bag /
 	// repair_kit) carried by `medic`; opens a new kit from the inventory when needed.
 	bool consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id);

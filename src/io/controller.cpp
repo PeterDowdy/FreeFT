@@ -4652,7 +4652,11 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			return false;
 		sp->consumeSkillKitUse(actor, *rpg, skill_id);
 		if((rand() % 100) < chance) {
+			// Heal amount undocumented in retail data (catalogue row 191 ❓); FreeFT formula.
 			int raw_heal = 8 + skill_val / 4 + (rand() % 7);
+			// Healer: "+4-10 HP per level" (gui/pip/healer.txt)
+			for(int r = 0; r < game::retailPerkRank(*rpg, "Healer"); r++)
+				raw_heal += 4 + rand() % 7;
 			int delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
 			tgt_actor->adjustHitPoints(delta);
 			if(tgt_rpg)
@@ -4695,6 +4699,8 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			int delta = 0;
 			if(needs_hp) {
 				int raw_heal = 16 + skill_val / 3 + (rand() % 11);
+				for(int r = 0; r < game::retailPerkRank(*rpg, "Healer"); r++)
+					raw_heal += 4 + rand() % 7; // Healer
 				delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
 				tgt_actor->adjustHitPoints(delta);
 			}

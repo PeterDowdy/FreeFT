@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/character_rules.h"
 #include "game/combat_rules.h"
 #include "game/all_orders.h"
 #include "game/crit_table.h"
@@ -280,11 +281,42 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 	const ArmourProto &armour_proto = m_inventory.armour().proto();
 	float bypass_scale = clamp(1.0f - armor_bypass, 0.0f, 1.0f);
-	float dt = armour_proto.damageThreshold(damage_type) * bypass_scale;
-	float dr = armour_proto.damageResistance(damage_type) * bypass_scale;
-	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
+	float dt = armour_proto.damageThreshold(damage_type);
+	float dr = armour_proto.damageResistance(damage_type);
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+	if(rpg) {
+		// Retail derived DT/DR per damage type (race, Toughness, Tough Hide, Hide of Scars,
+		// Tight Nuts, EMP Shielding) add to the armour's (catalogue §1, §3.5 row 116).
+		RetailDamageType rt = RetailDamageType::normal;
+		switch(damage_type) {
+		case DamageType::laser:
+		case DamageType::plasma:
+			rt = RetailDamageType::energy;
+			break;
+		case DamageType::fire:
+			rt = RetailDamageType::fire;
+			break;
+		case DamageType::electric:
+			rt = RetailDamageType::electrical;
+			break;
+		case DamageType::explosive:
+			rt = RetailDamageType::explode;
+			break;
+		default:
+			break;
+		}
+		RetailDerivedStats derived = retailDerivedStats(*rpg);
+		dt += float(derived.thresh[(int)rt]);
+		float extra_dr = float(derived.resist[(int)rt]);
+		// Die Hard: "When your hit points get below 20% you get an additional 10% to resistances"
+		if(retailPerkRank(*rpg, "Die Hard") > 0 && m_hit_points * 5 < max(1, m_max_hit_points))
+			extra_dr += 10.0f;
+		dr += extra_dr / 100.0f;
+	}
+	dt *= bypass_scale;
+	dr *= bypass_scale;
+	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
 	// Retail bos.cfg game.friendlyFire = 0.25: "the damage percentage friendly fire causes"
 	// (catalogue row 99). Applies to hits from another member of the same faction.
 	if(sp && source && source != ref()) {
@@ -816,6 +848,10 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 					armor_bypass = 1.0f;
 				}
 
+				// Bonehead: knock-out chance -50% (first rank), -25% more after (gui/pip/bonehead.txt)
+				if(cr.knockout && SinglePlayerMode::activeInstance() &&
+				   SinglePlayerMode::activeInstance()->resistsKnockout(hit_actor->ref(), random()))
+					cr.knockout = false;
 				if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
 					float3 dir = hit_actor->pos() - pos();
 					dir.y = 0.0f;
@@ -925,13 +961,9 @@ float Actor::accuracy(const Weapon &weapon) const {
 int Actor::armorClass() const {
 	int base_agi_ac = 5;
 	if(const auto *sp = SinglePlayerMode::activeInstance()) {
-		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
-			base_agi_ac = rpg->agi;
-			// Dodger: "+5 AC" (gui/pip/dodger.txt)
-			for(const auto &perk : rpg->perks)
-				if(perk == "Dodger")
-					base_agi_ac += 5;
-		}
+		// Retail derived AC: AG (0 for Kamikaze) + Dodger 5/rank + Vat Skin + Tough Hide.
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
+			base_agi_ac = retailDerivedStats(*rpg).armor_class;
 	}
 	return max(0, m_inventory.armour().proto().armor_class + m_bonus_ac + base_agi_ac);
 }
@@ -1002,6 +1034,8 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	if(aim_zone < 0)
 		aim_zone = (is_burst || !sp || !sp->soldierRPGForEntity(ref())) ? 0 : queryAimZone(sp, this);
 	p.aim_zone = aim_zone;
+	if(sp)
+		p.other_modifier += sp->hitChanceBonus(ref());
 	p.stance_bonus = retailShooterStanceBonus(m_stance == Stance::crouch ? 1 :
 											  m_stance == Stance::prone ? 2 : 0);
 	float chance = float(game::retailHitChance(p));
