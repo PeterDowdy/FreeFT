@@ -39,8 +39,6 @@ void Config::load(CXmlNode node) {
 	sfx_volume = clamp(node.attrib<float>("sfx_volume", sfx_volume), 0.0f, 1.0f);
 	music_volume = clamp(node.attrib<float>("music_volume", music_volume), 0.0f, 1.0f);
 	voice_volume = clamp(node.attrib<float>("voice_volume", voice_volume), 0.0f, 1.0f);
-	ambient_volume = clamp(node.attrib<float>("ambient_volume", ambient_volume), 0.0f, 1.0f);
-	movies_volume = clamp(node.attrib<float>("movies_volume", movies_volume), 0.0f, 1.0f);
 	difficulty = clamp(node.attrib<int>("difficulty", difficulty), 0, 3);
 	run_mode = clamp(node.attrib<int>("run_mode", run_mode), 0, 2);
 	message_flow = clamp(node.attrib<int>("message_flow", message_flow), 0, 3);
@@ -49,9 +47,6 @@ void Config::load(CXmlNode node) {
 	turn_based_mode = clamp(node.attrib<int>("turn_based_mode", turn_based_mode), 0, 2);
 	violence_level = clamp(node.attrib<int>("violence_level", violence_level), 0, 3);
 	fast_turn_based = node.attrib<bool>("fast_turn_based", fast_turn_based);
-	gamma = clamp(node.attrib<float>("gamma", gamma), 0.5f, 1.5f);
-	scroll_speed = clamp(node.attrib<float>("scroll_speed", scroll_speed), 0.5f, 2.0f);
-	show_tooltips = node.attrib<bool>("show_tooltips", show_tooltips);
 	tough_guy = node.attrib<bool>("tough_guy", tough_guy);
 	played_intro = node.attrib<bool>("played_intro", played_intro);
 	if(auto v = node.tryAttrib("player_name"); v && !Str(v).empty())
@@ -123,8 +118,6 @@ void Config::save(ZStr file_name) const {
 		node.addAttrib("sfx_volume", sfx_volume);
 		node.addAttrib("music_volume", music_volume);
 		node.addAttrib("voice_volume", voice_volume);
-		node.addAttrib("ambient_volume", ambient_volume);
-		node.addAttrib("movies_volume", movies_volume);
 		node.addAttrib("difficulty", difficulty);
 		node.addAttrib("run_mode", run_mode);
 		node.addAttrib("message_flow", message_flow);
@@ -133,9 +126,6 @@ void Config::save(ZStr file_name) const {
 		node.addAttrib("turn_based_mode", turn_based_mode);
 		node.addAttrib("violence_level", violence_level);
 		node.addAttrib("fast_turn_based", fast_turn_based);
-		node.addAttrib("gamma", gamma);
-		node.addAttrib("scroll_speed", scroll_speed);
-		node.addAttrib("show_tooltips", show_tooltips);
 		node.addAttrib("tough_guy", tough_guy);
 		node.addAttrib("played_intro", played_intro);
 		node.addAttrib("player_name", node.own(player_name));
