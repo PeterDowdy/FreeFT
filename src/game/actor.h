@@ -178,6 +178,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &tag() const { return m_tag; }
 	void setTag(string tag) { m_tag = std::move(tag); }
 
+	// Retail "deactivated" / "Start Burrowed" actors (catalogue §5f.2) are dormant: their AI
+	// does nothing until they are woken: by damage, by seeing an enemy (ActorBrain) or by a
+	// trigger action (wakeUp() is the hook for the retail trigger system).
+	enum class Dormancy : u8 { none, deactivated, burrowed };
+	Dormancy dormancy() const { return m_dormancy; }
+	bool isDormant() const { return m_dormancy != Dormancy::none; }
+	void wakeUp();
+
 	const Path currentPath() const;
 	const float3 estimateMove(float time_advance) const;
 	void followPath(const Path &path, PathPos &pos);
@@ -220,6 +228,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	bool animateDeath(DeathId);
 	bool animate(Action::Type);
+	bool animateBurrowed();
 
 	bool handleOrder(IdleOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(LookAtOrder &, EntityEvent, const EntityEventParams &) override;
@@ -253,6 +262,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	Action::Type m_action;
 	int m_faction_id, m_client_id;
 	int m_sound_variation;
+	Dormancy m_dormancy = Dormancy::none;
 
 	ActorInventory m_inventory;
 

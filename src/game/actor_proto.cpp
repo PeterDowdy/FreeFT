@@ -275,6 +275,15 @@ void ActorArmourProto::initAnims() {
 				m_normal_idx[Action::walk][s][w] =
 					m_normal_idx[Action::walk][s][WeaponClass::unarmed];
 
+	// Minimal actors (retail TreadmillMan) have no stand animations, only the sprite's "default"
+	// sequence: idle in it (they can't walk or attack, but can be hit and die).
+	if(m_normal_idx[Action::idle][Stance::stand][WeaponClass::unarmed] == invalid_id)
+		if(auto it = name_map.find("default"); it != name_map.end())
+			for(auto s : all<Stance>)
+				for(auto w : all<WeaponClass>)
+					if(m_normal_idx[Action::idle][s][w] == invalid_id)
+						m_normal_idx[Action::idle][s][w] = it->second;
+
 	ASSERT(animId(Action::idle, Stance::stand, WeaponClass::unarmed) != -1);
 }
 

@@ -1,0 +1,66 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+#include "base.h"
+
+namespace game {
+
+// Pairwise faction relations of converted retail maps (catalogue §5f.2).
+//
+// Retail gives every actor a Player, every Player a Team and every pair of teams an alignment
+// (+10 friend .. -10 enemy, an n x n matrix that triggers may change at run time). Two teams are
+// hostile when either direction is negative. Converted maps encode the team in the faction id,
+// keeping the sign convention the rest of the game relies on (sign = relation to the squad):
+//
+//   0          the squad's side (the squad's team and teams friendly to it)
+//   2 + t      team t, hostile to the squad
+//   -2 - t     team t, neutral to the squad (fights only the teams it is hostile to, and
+//              defends itself)
+//   -1         neutral_faction_id: set dressing (corpses), never part of a fight
+//
+// Maps without a team table (legacy / multiplayer maps) keep the old rule: every faction >= 0 is
+// hostile to every other faction.
+class FactionRelations {
+  public:
+	static int hostileFactionId(int team) { return 2 + team; }
+	static int neutralFactionId(int team) { return -2 - team; }
+
+	bool isValid() const { return !m_alignment.empty(); }
+	int teamCount() const { return m_alignment.size(); }
+	int squadTeam() const { return m_squad_team; }
+
+	// Retail team of a faction id (faction 0 is the squad's team). None for -1 / 1 / unknown teams.
+	Maybe<int> teamOf(int faction_id) const;
+	// Faction id that team `team` should have given its alignment towards the squad.
+	int factionOf(int team) const;
+	// Lower of the two alignment directions (retail: hostile if either side is negative).
+	int alignment(int team1, int team2) const;
+
+	// True if actors of faction `self` should attack actors of faction `other`.
+	bool hostile(int self, int other) const;
+
+	// Run-time hook for retail "Set Team Alignment Matrix" (catalogue §5f.2 / §5g.2): sets the
+	// one-way alignment of `team` towards `towards`. The caller re-signs the faction ids of
+	// actors whose team relation to the squad changed (see World::setTeamAlignment).
+	void setAlignment(int team, int towards, int value);
+	Maybe<int> findTeam(Str name) const;
+	const string &teamName(int team) const { return m_team_names[team]; }
+
+	void setTeams(vector<string> names, vector<vector<int>> alignment, int squad_team);
+
+	// <entity_map teams="A|B|..." squad_team="1" team_alignment="a00 a01 ...">
+	void load(CXmlNode entity_map_node);
+	void save(XmlNode entity_map_node) const;
+
+  private:
+	vector<string> m_team_names;
+	vector<vector<int>> m_alignment;
+	int m_squad_team = 1;
+};
+
+// Factions which get an AI brain: everything except the squad's side and set dressing.
+inline bool isAiFaction(int faction_id) { return faction_id != 0 && faction_id != neutral_faction_id; }
+
+}

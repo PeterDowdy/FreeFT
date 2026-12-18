@@ -3978,7 +3978,8 @@ void SinglePlayerMode::buildITBUnifiedQueue() {
 
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		if(const Actor *actor = m_world.refEntity<Actor>(n)) {
-			if(actor->factionId() <= 0 || actor->isDead())
+			// Hostile and neutral team actors take turns (neutrals fight their own enemies)
+			if(!isAiFaction(actor->factionId()) || actor->isDead() || actor->isDormant())
 				continue;
 			float min_dist = 1e9f;
 			for(const float3 &pc_pos : pc_positions)
@@ -4109,7 +4110,7 @@ void SinglePlayerMode::endTurn() {
 		vector<EnemyCandidate> candidates;
 		for(int n = 0; n < m_world.entityCount(); n++) {
 			if(const Actor *actor = m_world.refEntity<Actor>(n)) {
-				if(actor->factionId() <= 0 || actor->isDead())
+				if(!isAiFaction(actor->factionId()) || actor->isDead() || actor->isDormant())
 					continue;
 				float min_dist = 1e9f;
 				for(const float3 &pc_pos : pc_positions)

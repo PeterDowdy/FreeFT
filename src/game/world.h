@@ -129,6 +129,14 @@ class World {
 
 	int filterIgnoreIndex(const FindFilter &filter) const;
 
+	// Pairwise faction relations (retail team alignment, catalogue §5f.2): true if actors of
+	// faction `self` should attack actors of faction `other`.
+	const FactionRelations &factions() const { return m_level.entity_map.factions(); }
+	bool factionsHostile(int self, int other) const { return factions().hostile(self, other); }
+	// Hook for retail "Set Team Alignment Matrix": sets the one-way alignment and re-signs the
+	// faction ids of team actors whose relation to the squad changed.
+	void setTeamAlignment(int team, int towards, int value);
+
   private:
 	const Mode m_mode;
 	string m_map_name;

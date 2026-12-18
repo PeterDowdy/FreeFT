@@ -62,9 +62,14 @@ class EntityTable {
 // Players (each with a team) and the team alignment matrix (+10 friend .. -10 enemy).
 struct TeamTable {
 	vector<int> player_team;
+	vector<string> team_names;
 	vector<vector<int>> alignment;
 
 	bool parse(CSpan<char> bytes);
+	// The squad is player 1; its team (1 if the map leaves it at 0 / "No Team").
+	int squadTeam() const;
+	// Team of a player (the squad's team for player 1). None if unknown.
+	Maybe<int> teamOf(int player_index) const;
 	// Alignment between the team of `player_index` and the player squad's team:
 	// the lower of the two directions. None if unknown.
 	Maybe<int> alignmentToSquad(int player_index) const;
@@ -73,6 +78,7 @@ struct TeamTable {
 struct ItemProto {
 	const char *proto_type = nullptr;
 	const char *proto_id = nullptr;
+	int box_count = 0; // ammo: retail stack size (Ammo box_count), used when a map gives no Count
 };
 
 // Maps a retail item entity to its FreeFT item proto: by entity file name, then by sprite.

@@ -153,6 +153,7 @@ set(SOURCES_freeft_game
     game/entity_map.cpp
     game/entity_world_proxy.cpp
     game/epilogue.cpp
+    game/faction.cpp
     game/game_mode.cpp
     game/impact.cpp
     game/inventory.cpp

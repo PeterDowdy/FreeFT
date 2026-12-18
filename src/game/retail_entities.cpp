@@ -207,10 +207,15 @@ bool TeamTable::parse(CSpan<char> bytes) {
 	}
 
 	int num_teams = 0, pos = team_pos;
+	team_names.clear();
 	while(pos + 13 <= bytes.size() && memcmp(bytes.data() + pos, "<Team>\0", 7) == 0) {
 		int len = readI32(pos + 9);
-		if(len < 0 || len > 1024)
+		if(len < 0 || len > 1024 || pos + 13 + len > bytes.size())
 			return false;
+		string name(bytes.data() + pos + 13, len);
+		while(!name.empty() && name.back() == 0)
+			name.pop_back();
+		team_names.push_back(std::move(name));
 		pos += 9 + 4 + len + 5;
 		num_teams++;
 	}
@@ -225,15 +230,27 @@ bool TeamTable::parse(CSpan<char> bytes) {
 	return true;
 }
 
-Maybe<int> TeamTable::alignmentToSquad(int player_index) const {
-	if(player_index < 0 || player_index >= player_team.size() || player_team.size() < 2)
-		return none;
+int TeamTable::squadTeam() const {
 	// The squad is player 1. Many maps leave its team at 0 ("No Team"); the squad then belongs to
 	// team 1, which is the team every such map names after the Brotherhood.
-	int squad_team = player_team[1] != 0 ? player_team[1] : 1;
-	int team = player_index == 1 ? squad_team : player_team[player_index];
-	if(team >= alignment.size() || squad_team >= alignment.size())
+	return player_team.size() >= 2 && player_team[1] != 0 ? player_team[1] : 1;
+}
+
+Maybe<int> TeamTable::teamOf(int player_index) const {
+	if(player_index < 0 || player_index >= player_team.size() || player_team.size() < 2)
 		return none;
+	int team = player_index == 1 ? squadTeam() : player_team[player_index];
+	if(team >= alignment.size())
+		return none;
+	return team;
+}
+
+Maybe<int> TeamTable::alignmentToSquad(int player_index) const {
+	auto team_idx = teamOf(player_index);
+	int squad_team = squadTeam();
+	if(!team_idx || squad_team >= alignment.size())
+		return none;
+	int team = *team_idx;
 	if(team == squad_team)
 		return 10;
 	return min(alignment[team][squad_team], alignment[squad_team][team]);
@@ -252,12 +269,12 @@ static string normalizeSprite(Str sprite) {
 Maybe<ItemProto> mapItem(Str file_name, Str sprite) {
 	for(auto &row : s_retail_item_by_file)
 		if(file_name == row.retail)
-			return ItemProto{row.proto_type, row.proto_id};
+			return ItemProto{row.proto_type, row.proto_id, row.box_count};
 	string lo_sprite = normalizeSprite(sprite);
 	if(!lo_sprite.empty())
 		for(auto &row : s_retail_item_by_sprite)
 			if(lo_sprite == row.retail)
-				return ItemProto{row.proto_type, row.proto_id};
+				return ItemProto{row.proto_type, row.proto_id, row.box_count};
 	return none;
 }
 
@@ -298,6 +315,8 @@ static const struct {
 	{"characters/dummy", {"dummy", nullptr}},
 	{"characters/beastlord", {"beastlord", nullptr}},
 	{"characters/pipboy", {"pipboy", nullptr}},
+	{"characters/treadmillman", {"treadmill_man", nullptr}},
+	{"items/mission specific/random encounters/treadmillman", {"treadmill_man", nullptr}},
 	{"critters/sdc", {"roach_small", nullptr}},
 	{"critters/bdc", {"roach_big", nullptr}},
 	{"critters/mdc", {"roach_king", nullptr}},

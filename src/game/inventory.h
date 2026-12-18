@@ -71,6 +71,8 @@ class ActorInventory : public Inventory {
 	const Entry &ammo() const { return m_ammo; }
 	const Entry &secondaryAmmo() const { return m_secondary_ammo; }
 	bool useAmmo(int count);
+	// Removes retail non-lootable (innate) items, e.g. when their owner dies.
+	void removeUnlootable();
 
 	void save(MemoryStream &) const;
 	void load(MemoryStream &);

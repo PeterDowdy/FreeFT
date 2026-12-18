@@ -268,6 +268,20 @@ bool ActorInventory::empty() const {
 		   (m_secondary_ammo.item.isDummy() || m_secondary_ammo.count == 0);
 }
 
+void ActorInventory::removeUnlootable() {
+	if(!m_secondary_weapon.isDummy() && !m_secondary_weapon.proto().lootable) {
+		if(!m_secondary_ammo.item.isDummy() && m_secondary_ammo.count > 0)
+			add(m_secondary_ammo.item, m_secondary_ammo.count);
+		m_secondary_weapon = Item::dummyWeapon();
+		m_secondary_ammo = {Item::dummyAmmo(), 0};
+	}
+	if(!m_weapon.isDummy() && !m_weapon.proto().lootable)
+		unequip(ItemType::weapon);
+	for(int n = size() - 1; n >= 0; n--)
+		if(!m_entries[n].item.proto().lootable)
+			remove(n, m_entries[n].count);
+}
+
 bool ActorInventory::swapWeapons() {
 	if(!m_secondary_weapon.isDummy()) {
 		std::swap(m_weapon, m_secondary_weapon);

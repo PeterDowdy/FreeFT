@@ -2342,6 +2342,16 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set team alignment matrix" || lo == "change team") {
+		// Converted retail maps: real matrix semantics (one-way alignment of team p1 towards team
+		// p2, value v); actors of p1 are re-signed when their relation to the squad changes.
+		if(lo == "set team alignment matrix") {
+			const auto &factions = world.factions();
+			auto team = factions.findTeam(op.p1), towards = factions.findTeam(op.p2);
+			if(team && towards) {
+				world.setTeamAlignment(*team, *towards, op.v);
+				return;
+			}
+		}
 		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 2);
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);

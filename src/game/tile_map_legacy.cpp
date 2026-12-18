@@ -3,6 +3,7 @@
 
 #include "tile_map.h"
 
+#include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/retail_campaign.h"
 #include "game/tile.h"
@@ -11,6 +12,7 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <set>
 #include <fwk/io/file_stream.h>
 #include <fwk/io/gzip_stream.h>
@@ -426,7 +428,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			   strcmp(proto_id, "robot_behemoth") == 0)
 				return {{"weapon", "minigun", 1}, {"ammo", "762mm", 150}};
 			if(lo_path.find("gauss") != string::npos)
-				return {{"weapon", "gauss_rifle", 1}, {"ammo", "fusion_cell", 60}};
+				return {{"weapon", "gauss_rifle", 1}, {"ammo", "2mm_ec", 60}};
 			if(lo_path.find("plasma") != string::npos)
 				return {{"weapon", "plasma_rifle", 1}, {"ammo", "fusion_cell", 60}};
 			if(lo_path.find("pulse") != string::npos)
@@ -437,7 +439,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			if(lo_path.find("sniper") != string::npos)
 				return {{"weapon", "sniper_rifle", 1}, {"ammo", "762mm", 60}};
 			if(lo_path.find("shotgun") != string::npos)
-				return {{"weapon", "shotgun", 1}, {"ammo", "9mm_ball", 60}};
+				return {{"weapon", "shotgun", 1}, {"ammo", "12ga_shells", 60}};
 			if(lo_path.find("rifle") != string::npos || lo_path.find("ak47") != string::npos ||
 			   strcmp(proto_id, "mutant") == 0 || strcmp(proto_id, "reaver_male") == 0 ||
 			   strcmp(proto_id, "reaver_female") == 0)
@@ -978,12 +980,18 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		retail::EntityTable ent_table(cspan(bytes));
 		retail::TeamTable team_table;
 		bool has_teams = team_table.parse(cspan(bytes));
+		// Pairwise team relations written to <entity_map> (catalogue §5f.2)
+		FactionRelations factions;
+		if(has_teams)
+			factions.setTeams(team_table.team_names, team_table.alignment, team_table.squadTeam());
 
-		auto convertItem = [&](const retail::Entity &item, int count) -> Maybe<ItemSpec> {
+		// `count`: the map's stack size; loose ammo without one is a retail box (box_count).
+		auto convertItem = [&](const retail::Entity &item, Maybe<int> count) -> Maybe<ItemSpec> {
 			auto proto = retail::mapItem(ent_table.fileName(item), ent_table.str(item, "Sprite"));
 			if(!proto)
 				return none;
-			return ItemSpec{proto->proto_type, proto->proto_id, max(count, 1)};
+			int num = count.orElse(max(proto->box_count, 1));
+			return ItemSpec{proto->proto_type, proto->proto_id, max(num, 1)};
 		};
 		auto addItem = [](vector<ItemSpec> &items, const ItemSpec &item) {
 			for(auto &ex : items)
@@ -1003,8 +1011,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				auto *item = ent_table.ref(*inv, format("ILink%", n));
 				if(!item)
 					continue;
-				int count = ent_table.integer(*inv, format("ILinkCnt%", n))
-								.orElse(ent_table.integer(*item, "Count").orElse(1));
+				Maybe<int> count = ent_table.integer(*inv, format("ILinkCnt%", n));
+				if(!count)
+					count = ent_table.integer(*item, "Count");
 				if(auto spec = convertItem(*item, count))
 					addItem(out, *spec);
 			}
@@ -1018,6 +1027,18 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 			if(!ent_table.parse(entity_file_pos, entity_end))
 				print("Warning: retail entity table parsed partially (% slots)\n", ent_table.size());
+
+			// Retail locks: a key item unlocks the doors whose Tag Name equals its own Tag Name.
+			// FreeFT doors match the key by item id (key_tag), so remember the key's proto.
+			std::map<string, string> key_proto_by_tag;
+			for(int slot = 0; slot < ent_table.size(); slot++) {
+				const retail::Entity &ent = ent_table[slot];
+				if(!ent.valid() || ent_table.className(ent) != "Keys")
+					continue;
+				string key_tag = ent_table.str(ent, "Tag Name");
+				if(auto item = convertItem(ent, 1); item && !key_tag.empty())
+					key_proto_by_tag.emplace(toLower(key_tag), item->proto_id);
+			}
 
 			for(int slot = 0; slot < ent_table.size(); slot++) {
 				const retail::Entity &ent = ent_table[slot];
@@ -1245,21 +1266,21 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				}
 
 				// Retail faction: Player Index -> player's team -> alignment towards the squad's
-				// team (catalogue §5f.2). Friendly > 0, hostile < 0, neutral 0.
+				// team (catalogue §5f.2): friendly 0, hostile 2 + team, neutral -2 - team (see
+				// FactionRelations; relations between teams come from the alignment matrix).
 				auto retailFaction = [&]() -> Maybe<int> {
-					if(!has_teams)
+					if(!factions.isValid())
 						return none;
-					auto align = team_table.alignmentToSquad(player_index);
-					if(!align)
+					auto team = team_table.teamOf(player_index);
+					if(!team)
 						return none;
-					return *align > 0 ? 0 : *align < 0 ? 2 : neutral_faction_id;
+					return factions.factionOf(*team);
 				};
 
 				// Items placed directly on the map (catalogue §2 Top Gap 2, §5f Ammo/Consumable/...).
 				if(isOneOf(ent_class, "Weapon", "Ammo", "Armour", "Consumable", "SkillConsumable",
 						   "Lockpick", "Book", "GenericItem", "Keys", "Holodisk")) {
-					int count = ent_table.integer(ent, "Count").orElse(1);
-					if(auto item = convertItem(ent, count))
+					if(auto item = convertItem(ent, ent_table.integer(ent, "Count")))
 						floor_items.push_back(FloorItemSpec{float3(fx, fy, fz), *item});
 					continue;
 				}
@@ -1392,7 +1413,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					auto equipHand = [&](const retail::Entity *hand, bool primary) {
 						if(!hand)
 							return;
-						auto item = convertItem(*hand, ent_table.integer(*hand, "Count").orElse(1));
+						auto item = convertItem(*hand, ent_table.integer(*hand, "Count"));
 						if(!item) {
 							// Innate (non-lootable) retail weapons such as robotLaser: FreeFT has no
 							// innate ranged attacks, so arm the actor with the nearest FreeFT weapon.
@@ -1488,6 +1509,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					else if(lo_combined.find("fence") != string::npos)
 						proto_id = "fence";
 
+					if(key_tag.empty() && is_locked)
+						if(auto it = key_proto_by_tag.find(toLower(tag_name));
+						   it != key_proto_by_tag.end())
+							key_tag = it->second;
 					doors.push_back(DoorSpec{float3(fx, fy, fz), angle, proto_id, tag_name,
 											 is_locked, key_tag, lock_diff, entity_hp});
 				} else if(ent_class == "Container" ||
@@ -1940,6 +1965,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			auto emap = ed_doc.addChild("entity_map");
 			emap.addAttrib("size", out.dimensions());
 			emap.addAttrib("entity_count", entity_count);
+			factions.save(emap);
 
 			for(const auto &d : doors) {
 				auto node = emap.addChild("door");

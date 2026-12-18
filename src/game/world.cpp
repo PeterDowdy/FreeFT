@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/world.h"
+#include "game/actor.h"
 #include "game/door.h"
 #include "audio/device.h"
 #include "game/game_mode.h"
@@ -492,6 +493,20 @@ bool World::sendOrder(POrder &&order_ptr, EntityRef entity_ref) {
 	if(ThinkingEntity *entity = refEntity<ThinkingEntity>(entity_ref))
 		return entity->setOrder(std::move(order_ptr));
 	return false;
+}
+
+void World::setTeamAlignment(int team, int towards, int value) {
+	auto &relations = m_level.entity_map.factions();
+	if(!relations.isValid())
+		return;
+	relations.setAlignment(team, towards, value);
+	for(int n = 0; n < m_entity_map.size(); n++) {
+		auto *actor = dynamic_cast<Actor *>(m_entity_map[n].ptr);
+		if(!actor || actor->isDead() || actor->factionId() == 0)
+			continue;
+		if(auto actor_team = relations.teamOf(actor->factionId()))
+			actor->setFactionId(relations.factionOf(*actor_team));
+	}
 }
 
 }
