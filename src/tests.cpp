@@ -779,7 +779,7 @@ void testRetailTimedEffects() {
 	auto with = retailDerivedStats(rpg);
 	CHECK(with.resist[(int)RetailDamageType::normal] == base.resist[(int)RetailDamageType::normal] + 50);
 	CHECK(with.rad_resist == base.rad_resist + 50 && with.max_ap == base.max_ap + 2);
-	CHECK(overdosePoints(rpg) == 80 && !isWithdrawing(rpg));
+	CHECK(overdosePoints(rpg) == 0 && !isWithdrawing(rpg)); // counter, not per dose
 
 	// Unarmed progression requirements (races.txt punch_table row 5: level 9, unarmed 100, ST 5, AG 7)
 	auto req = parseUnarmedReq("9|100|5|7");
@@ -1349,6 +1349,174 @@ void testCombat3Rules() {
 	printf("  PASS\n");
 }
 
+static void testMpStoreTeamsAndKits() {
+	printf("[TEST] MP store categories, retail kits on the wire, per-map team names...\n");
+	// Store folders = retail "multiplayer items.txt" groups
+	CHECK(mpItemCategory("entities/weapons/Rifles/ak47Rifle.ent") == "Rifles");
+	CHECK(mpItemCategory("entities/items/Ammo/ammo762mm.ent") == "Ammo");
+	CHECK(mpItemCategory("bogus.ent") == "");
+	auto cats = mpStoreCategories();
+	std::map<string, int> per_cat;
+	for(const auto &item : mpStoreItems())
+		per_cat[mpItemCategory(item)]++;
+	CHECK(per_cat["Ammo"] == 30 && per_cat["Armor"] == 13 && per_cat["Pistols"] == 17 &&
+		  per_cat["Rifles"] == 18 && per_cat["Rocket"] == 1);
+	CHECK(cats.size() == per_cat.size());
+
+	// Premade kits come from the retail .chr inventories
+	const CustomSoldierDef *hm04 = nullptr;
+	for(const auto &premade : mpPremadePool())
+		if(premade.name == "mp_hm04")
+			hm04 = &premade;
+	CHECK(hm04 && !hm04->items.empty());
+	if(hm04) {
+		CHECK(mpInvalidItem(*hm04).empty()); // its own kit is always allowed
+		CustomSoldierDef bought = *hm04;
+		bought.items.push_back("entities/weapons/Rifles/ak47Rifle.ent"); // a store item
+		CHECK(mpInvalidItem(bought).empty());
+		bought.items.push_back("entities/weapons/Special/notInStore.ent");
+		CHECK(mpInvalidItem(bought) == "entities/weapons/Special/notInStore.ent");
+
+		auto saver = memorySaver();
+		saveSoldier(saver, bought);
+		auto loader = memoryLoader(saver.data());
+		CustomSoldierDef got;
+		loadSoldier(loader, got);
+		CHECK(got.items == bought.items && got.xp == bought.xp);
+	}
+	// Retail MP creator per race (retail_lab FINDINGS §15): pools, limits, character value
+	CustomSoldierDef human;
+	CHECK(mpSpecialError(human).empty() && evaluatePointBuyCost(human) >= 100);
+	human.special[0] = 10; human.special[1] = 10; // 45 > 40 points
+	CHECK(!mpSpecialError(human).empty());
+	CustomSoldierDef claw;
+	claw.race = "deathclaw";
+	for(int i = 0; i < 7; i++)
+		claw.special[i] = mpRaceRules("deathclaw").start[i];
+	CHECK(mpSpecialError(claw).empty() && mpRaceRules("deathclaw").pool == 40);
+	claw.special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	CHECK(mpSpecialError(claw).empty());
+	claw.special[0] = 9;
+	CHECK(!mpSpecialError(claw).empty());
+	CHECK(mpRaceRules("robot").value == 2000 && mpRaceRules("dog").value == 25 &&
+		  mpRaceRules("ghoul").pool == 42 && mpRaceRules("robot").min[6] == 5 &&
+		  mpRaceRules("robot").max[6] == 5);
+	CHECK(splitItemList("a.ent;b.ent;;c.ent") == vector<string>({"a.ent", "b.ent", "c.ent"}));
+
+	// Team names from the <mph> headers (generic_mission.txt for team_defenders/attackers)
+	CHECK(mpTeamName("Assault/Downtown.xml", 0) == "Defenders");
+	CHECK(mpTeamName("Assault/Downtown.xml", 1) == "Attackers");
+	CHECK(mpTeamName("Skirmish/Junkyard", 7) == "Team 8");
+	CHECK(mpTeamName("CTF/Motor Sports.xml", 3) == "Team4");
+	CHECK(mpMapTeamCount("Skirmish/Junkyard.xml") == 8 && mpMapTeamCount("CTF/Motor Sports") == 4);
+	CHECK(mpTeamName("mission02.mod", 0) == "Red" && mpTeamName("mission02.mod", 2) == "Team 3");
+
+	// net.bandwidth (shipped bos.cfg: 4 = High) survives the option stream
+	MpServerOptions opts;
+	CHECK(opts.bandwidth == 4);
+	opts.bandwidth = 2;
+	auto osave = memorySaver();
+	opts.save(osave);
+	MpServerOptions oload;
+	auto oloader = memoryLoader(osave.data());
+	oload.load(oloader);
+	CHECK(oload.bandwidth == 2);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testRetailBattleMusic() {
+	printf("[TEST] Retail battle music by foe race (BOS.exe weight table)...\n");
+	using namespace retail_media;
+	CHECK(retailRaceIndex("raider_huge") == 6 && retailRaceIndex("robot_behemoth") == 25);
+	CHECK(retailRaceIndex("male:metal_armour") == 0 && retailRaceIndex("male") == 2);
+	vector<string> none;
+	CHECK(retailBattleTrack("mission03.xml", none) == "MX_BA_GEN");
+	CHECK(retailBattleTrack("mission26.xml", none) == "MX_BA_FIN");
+	vector<string> mutants = {"mutant", "mutant", "raider_male"};
+	CHECK(retailBattleTrack("mission10.xml", mutants) == "MX_BA_MUT");
+	vector<string> robots = {"robot_behemoth", "mutant", "mutant"};
+	CHECK(retailBattleTrack("mission20.xml", robots) == "MX_BA_ROB"); // 5.0 vs 3.6
+	vector<string> reavers = {"reaver_male", "ghoul"};
+	CHECK(retailBattleTrack("mission15.xml", reavers) == "MX_BA_REA");
+	// Retail quirk: the argmax loop starts at track 1, so raiders alone give GEN
+	vector<string> raiders = {"raider_male", "raider_huge"};
+	CHECK(retailBattleTrack("mission02.xml", raiders) == "MX_BA_GEN");
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+void testRetailTrapsOverdoseBooks() {
+	printf("[TEST] Retail skill roll, traps, overdose and books (BOS.exe)...\n");
+	// Skill roll (0x60fd60 / 0x60fdf0)
+	auto r = retailSkillRoll(50, 0, 30, 5);
+	CHECK(r.success && r.margin == 20 && !r.critical);
+	CHECK(retailSkillRoll(50, 0, 30, 2).critical);
+	r = retailSkillRoll(20, 0, 50, 4);
+	CHECK(!r.success && r.margin == -30 && r.critical);
+	CHECK(!retailSkillRoll(20, 0, 50, 5).critical);
+	CHECK(retailSkillRoll(20, 0, 50, 8, true).critical && !retailSkillRoll(20, 0, 50, 9, true).critical);
+	CHECK(!retailSkillRoll(120, 0, 99, 50).success); // 95 % cap above a roll of 95
+
+	// Setting a trap (0x5cf330): Skill Roll = margin of Traps - Difficulty
+	auto set = retailSetTrap(60, 25, false, false, 10, 50);
+	CHECK(set.skill_roll == 25 && !set.set_off);
+	CHECK(retailSetTrap(60, 25, true, false, 10, 50).skill_roll == 100);
+	CHECK(retailSetTrap(20, 25, false, false, 60, 2).set_off);
+	CHECK(!retailSetTrap(20, 25, false, true, 60, 2).set_off); // Crazy Bomber
+
+	// Disarming (0x5d0750)
+	RetailDisarmParams p;
+	p.traps_skill = 60;
+	p.difficulty = 25;
+	p.skill_roll = 25;
+	int diff = 0;
+	CHECK(retailDisarmTrap(p, 1, 50, &diff) == RetailDisarmOutcome::boggled && diff == 50);
+	p.traps_skill = 100;
+	p.skill_roll = 0;
+	CHECK(retailDisarmTrap(p, 50, 50) == RetailDisarmOutcome::disarmed);
+	CHECK(retailDisarmTrap(p, 100, 50) == RetailDisarmOutcome::failed);
+	p.same_team = true;
+	CHECK(retailDisarmTrap(p, 100, 50) == RetailDisarmOutcome::disarmed);
+	p.same_team = false;
+	p.traps_skill = 80;
+	CHECK(retailDisarmTrap(p, 100, 2) == RetailDisarmOutcome::set_off);
+	p.crazy_bomber = true;
+	CHECK(retailDisarmTrap(p, 100, 2) == RetailDisarmOutcome::failed);
+	CHECK(retailSkillXP(5) == 15 && retailSkillXP(50) == 50 && retailSkillXP(400) == 150);
+
+	// Books (0x5c08a2)
+	CHECK(retailBookGain(40, false) == 15 && retailBookGain(70, false) == 10);
+	CHECK(retailBookGain(70, true) == 15 && retailBookGain(91, true) == 4);
+	CHECK(retailBookGain(100, false) == 0 && retailBookGain(150, true) == 0);
+
+	// Overdose (0x57c1d0 / 0x57c400 / 0x57d440): EN 5 -> overdosed above 125, death above 200
+	struct Host : RetailEffectHost {
+		int hp = 50, knocked = 0, killed = 0;
+		void adjustHP(int d) override { hp += d; }
+		float random() override { return 0.5f; }
+		int hitPoints() const override { return hp; }
+		void knockDown() override { knocked++; }
+		void kill() override { killed++; }
+	} host;
+	SoldierRPG rpg;
+	rpg.end = 5;
+	CHECK(overdoseThreshold(5) == 125 && overdoseDeathThreshold(5) == 200);
+	CHECK(!addOverdose(rpg, 100, host) && overdosePoints(rpg) == 100 && host.knocked == 0);
+	CHECK(addOverdose(rpg, 30, host) && host.knocked == 1 && host.killed == 0);
+	advanceTimedEffects(rpg, 10.1, host); // first tick at 10 s (the 2nd dose pushed it by 5 s)
+	CHECK(overdosePoints(rpg) == 129 && host.hp == 49);
+	advanceTimedEffects(rpg, 3600.0, host); // decays to 0 at 1 point / 5 s
+	CHECK(overdosePoints(rpg) == 0 && rpg.timed_effects.empty());
+	CHECK(host.hp == 46); // 1 damage per tick only while above 125 (129 .. 126)
+	addOverdose(rpg, 210, host);
+	CHECK(host.killed == 1);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1368,6 +1536,9 @@ int main() {
 	testMpServerOptions();
 	testRetailTimedEffects();
 	testCombat3Rules();
+	testMpStoreTeamsAndKits();
+	testRetailBattleMusic();
+	testRetailTrapsOverdoseBooks();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

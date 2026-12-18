@@ -364,4 +364,74 @@ void resetCaches() {
 	c.movie_name.clear();
 }
 
+
+// BOS.exe battle music table (0x8a8258): track index -> MX_BA_* stem
+static const char *const s_battle_tracks[9] = {"MX_BA_RAI", "MX_BA_REA", "MX_BA_MUT",
+												"MX_BA_GHO", "MX_BA_ROB", "MX_BA_CRI",
+												"MX_BA_TRI", "MX_BA_GEN", "MX_BA_FIN"};
+// BOS.exe 0x8a82a0: per retail race (tables/races.txt order) the track and weight a foe adds
+static const struct {
+	int track;
+	float weight;
+} s_race_battle_weights[46] = {
+	{7, 1.0f}, {3, 1.0f}, {6, 1.0f}, {6, 1.1f}, {0, 1.1f}, {0, 1.5f}, {0, 1.8f}, {1, 1.3f},
+	{1, 1.4f}, {2, 1.8f}, {7, 0.8f}, {7, 0.8f}, {6, 0.9f}, {6, 0.7f}, {6, 0.7f}, {7, 1.0f},
+	{5, 1.4f}, {5, 0.5f}, {5, 0.2f}, {5, 0.6f}, {4, 1.4f}, {4, 1.0f}, {4, 1.3f}, {4, 1.0f},
+	{4, 2.0f}, {4, 5.0f}, {4, 1.2f}, {4, 2.1f}, {5, 0.7f}, {5, 0.5f}, {5, 0.8f}, {5, 0.8f},
+	{5, 0.7f}, {5, 0.8f}, {4, 1.4f}, {7, 0.0f}, {7, 0.0f}, {7, 0.0f}, {7, 0.0f}, {7, 0.0f},
+	{7, 4.1f}, {5, 0.8f}, {7, 0.0f}, {7, 0.0f}, {7, 1.2f}, {7, 1.0f},
+};
+
+int retailRaceIndex(Str actor_proto) {
+	string proto = toLower(actor_proto);
+	bool armoured = false;
+	if(auto colon = proto.find(':'); colon != string::npos) {
+		armoured = true;
+		proto.resize(colon);
+	}
+	// FreeFT actor protos (retail sprite mapping, catalogue §5a) -> tables/races.txt index.
+	// Unarmoured humans are taken as tribals, armoured ones as BOS.
+	static const struct {
+		const char *proto;
+		int race;
+	} s_races[] = {
+		{"ghoul", 1},			   {"tribal_large", 3},		{"beastlord", 2},
+		{"raider_male", 4},		   {"raider_female", 4},	{"raider_large", 5},
+		{"raider_huge", 6},		   {"reaver_male", 7},		{"reaver_female", 7},
+		{"mutant", 9},			   {"super_mutant", 9},		{"bos_scribe", 10},
+		{"bos_elder", 11},		   {"citizen_alpha", 12},	{"citizen_thin_male", 13},
+		{"citizen_thin_female", 13}, {"citizen_male", 14},	{"citizen_female", 14},
+		{"vault_male", 15},		   {"vault_female", 15},	{"deathclaw", 16},
+		{"deathclaw_baby", 17},	   {"roach_small", 18},		{"roach_big", 19},
+		{"roach_king", 19},		   {"robot", 20},			{"robot_pacification", 21},
+		{"robot_lifter", 22},	   {"robot_hover", 23},		{"robot_tank", 24},
+		{"robot_behemoth", 25},	   {"robot_security", 26},	{"robot_scurry", 27},
+		{"dog", 28},			   {"wasp", 29},			{"rad_scorpion", 30},
+		{"rat", 31},			   {"brahmin", 32},			{"brahmin_tippable", 32},
+		{"komodo", 33},			   {"pipboy", 40},			{"wolf", 41},
+		{"dummy", 42},			   {"sarge", 0},			{"treadmill_man", 44},
+	};
+	for(const auto &row : s_races)
+		if(proto == row.proto)
+			return row.race;
+	if(proto == "male" || proto == "female")
+		return armoured ? 0 : 2;
+	return -1;
+}
+
+string retailBattleTrack(Str map_name, CSpan<string> foe_protos) {
+	if(mapStemLower(map_name) == "mission26")
+		return s_battle_tracks[8];
+	float weights[9] = {};
+	for(const auto &proto : foe_protos) {
+		int race = retailRaceIndex(proto);
+		if(race >= 0 && race < (int)arraySize(s_race_battle_weights))
+			weights[s_race_battle_weights[race].track] += s_race_battle_weights[race].weight;
+	}
+	int best = 7;
+	for(int i = 1; i < 9; i++)
+		if(weights[i] > weights[best])
+			best = i;
+	return s_battle_tracks[best];
+}
 }

@@ -60,6 +60,8 @@ struct RetailTrapData {
 struct TimedEffect {
 	static constexpr int addiction_stage = -1;
 	static constexpr int equipment_stage = -2;
+	static constexpr int overdose_stage = -3; // the overdose counter: overdose = points,
+											  // remaining = game seconds to the next tick
 
 	string item;  // proto id of the consumable / armour
 	int stage = 0;
@@ -82,12 +84,70 @@ class RetailEffectHost {
 	virtual void message(const string &) {}
 	virtual float random() = 0;
 	virtual void statsChanged() {} // max HP / AP may have changed
+	virtual int hitPoints() const { return 1000; }
+	virtual void knockDown() {} // retail log_overdose: "falls to the ground twitching!"
+	virtual void kill() {}		// retail overdoseDeath
 };
 
-// Retail overdose: Overdose Points per chem are in the system while the dose is active.
-// Threshold and damage are not in the retail data (stand-ins, catalogue ❓):
-inline constexpr int overdose_threshold = 100;
-inline constexpr double overdose_damage_interval = 60.0; // 1 HP per game minute
+// Retail overdose (BOS.exe 0x57c1d0 addOverdose, 0x57c400 overdose tick, 0x57d440 isOverdosed):
+// every dose adds the chem's Overdose Points to one counter per character. The counter loses
+// 1 point every 5 s of game time. While it is above 15 * EN + 50 the character is overdosed and
+// each tick does 1 point of normal damage (only while HP > 1). A dose that leaves the counter
+// overdosed knocks the character down ("falls to the ground twitching!"), or kills if the
+// counter is above 20 * (EN + 5).
+inline constexpr double overdose_tick = 5.0;
+inline int overdoseThreshold(int endurance) { return 15 * endurance + 50; }
+inline int overdoseDeathThreshold(int endurance) { return 20 * (endurance + 5); }
+// Adds (or removes, < 0) overdose points; returns true if this dose overdosed the character
+bool addOverdose(SoldierRPG &, int points, RetailEffectHost &);
+
+// Retail book reading (BOS.exe 0x5c08a2): skill += min(15, max(0, (100 - skill) / 3)),
+// x 1.5 with Comprehension; 0: "noBenefit" (the book is kept).
+int retailBookGain(int skill, bool comprehension);
+
+// Retail skill roll (BOS.exe 0x60fd60 / 0x60fdf0). d100_a, d100_b: 1..100.
+// margin = chance - d100_a (chance capped at 95 when the roll is above 95).
+// Success: critical if d100_b <= margin / 10 + crit_mod.
+// Failure: critical if d100_b <= 1 - margin / 10 - crit_mod / 5, doubled and clamped to
+// [5, 25] for Jinxed (trait flag inferred from the attribs layout).
+struct RetailRoll {
+	int margin = 0;
+	bool success = false, critical = false;
+};
+RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool jinxed = false);
+
+// Retail trap setting (BOS.exe 0x5cf330): roll Traps - Difficulty; the trap keeps the margin as
+// its "Skill Roll" (100 with Demolition Expert), which raises its disarm difficulty for others.
+// A critical failure sets the trap off (not with Crazy Bomber; beacons excepted).
+struct RetailTrapSetResult {
+	int skill_roll = 0;
+	bool set_off = false;
+};
+RetailTrapSetResult retailSetTrap(int traps_skill, int difficulty, bool demolition_expert,
+								  bool crazy_bomber, int d100_a, int d100_b, bool jinxed = false);
+
+// Retail disarming (BOS.exe 0x5d0750): effective difficulty D = Difficulty + Skill Roll (the
+// setter's margin; not added for the setter's side), chance = Traps - D. Below
+// 100 - 25 * (2 + Demolition Expert) the user is "boggled by the complexity" and does not try
+// (not for the trap's owner or with Crazy Bomber). A critical failure, or missing by more than
+// 25 * (2 + Demolition Expert), sets the trap off (Crazy Bomber: never). A plain failure on a
+// trap of the user's own team still disarms it.
+DEFINE_ENUM(RetailDisarmOutcome, boggled, disarmed, failed, set_off);
+struct RetailDisarmParams {
+	int traps_skill = 0;
+	int difficulty = 0;
+	int skill_roll = 0;
+	bool own_side = false; // set by the user's side: Skill Roll not added
+	bool owner = false;	   // set by the user: never boggled
+	bool same_team = false;
+	bool demolition_expert = false;
+	bool crazy_bomber = false;
+	bool jinxed = false;
+};
+RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &, int d100_a, int d100_b,
+									 int *out_difficulty = nullptr);
+// Retail skill XP clamp (BOS.exe 0x824cf0 / 0x824cf4: 15 .. 150), used for disarm XP = D
+inline int retailSkillXP(int value) { return value < 15 ? 15 : value > 150 ? 150 : value; }
 
 // Uses a retail consumable: instant roll, stage 1, overdose check, addiction roll.
 // addiction_mult scales ChanceOfAddiction (traits / perks). Returns HP healed by the instant
@@ -95,7 +155,7 @@ inline constexpr double overdose_damage_interval = 60.0; // 1 HP per game minute
 int useRetailConsumable(SoldierRPG &, const OtherItemProto &, RetailEffectHost &,
 						float addiction_mult = 1.0f);
 void advanceTimedEffects(SoldierRPG &, double game_seconds, RetailEffectHost &);
-int overdosePoints(const SoldierRPG &);
+int overdosePoints(const SoldierRPG &); // the character's overdose counter
 bool isAddicted(const SoldierRPG &, Str item_id);
 bool isWithdrawing(const SoldierRPG &);
 

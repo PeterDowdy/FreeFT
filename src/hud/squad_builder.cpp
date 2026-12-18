@@ -146,6 +146,18 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 		FRect(float2(rx + third_w * 2 + sp * 2, ry), float2(rx + rw, ry + bh)), "Premade >");
 	m_btn_premade->setGreyed(game::mpPremadePool().empty());
 
+	// MP store: category / item pickers, Buy adds the item to the soldier's kit
+	ry += bh + sp + 6.0f;
+	float half_w = (rw - sp) * 0.5f;
+	m_btn_store_cat = makeBtn(FRect(float2(rx, ry), float2(rx + half_w * 0.7f, ry + bh)), "");
+	m_btn_store_item =
+		makeBtn(FRect(float2(rx + half_w * 0.7f + sp, ry), float2(rx + rw, ry + bh)), "");
+	ry += bh + sp + 2.0f;
+	m_btn_buy = makeBtn(FRect(float2(rx, ry), float2(rx + half_w, ry + bh)), "Buy");
+	m_btn_sell = makeBtn(FRect(float2(rx + half_w + sp, ry), float2(rx + rw, ry + bh)), "Sell");
+	m_store_cats = game::mpStoreCategories();
+	m_btn_store_cat->setGreyed(m_store_cats.empty());
+
 	// Bottom row: Pre-game Lobby Team, Ready, Close
 	float by = h - sp - bh;
 	m_btn_team = makeBtn(FRect(float2(sp, by), float2(sp + 145, by + bh)), "");
@@ -158,12 +170,28 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 
 SquadBuilderDialog::~SquadBuilderDialog() = default;
 
+vector<string> SquadBuilderDialog::storeItemsInCategory() const {
+	vector<string> out;
+	if(m_store_cats.empty())
+		return out;
+	const string &cat = m_store_cats[clamp(m_store_cat, 0, (int)m_store_cats.size() - 1)];
+	for(const auto &item : game::mpStoreItems())
+		if(game::mpItemCategory(item) == cat)
+			out.push_back(item);
+	return out;
+}
+
+string SquadBuilderDialog::selectedStoreItem() const {
+	auto items = storeItemsInCategory();
+	return items.empty() ? string() : items[clamp(m_store_item, 0, (int)items.size() - 1)];
+}
+
 float SquadBuilderDialog::backAlpha() const { return alpha() * 0.85f; }
 
 int SquadBuilderDialog::totalSquadCost() const {
 	int total = 0;
 	for(const auto &s : m_squad)
-		total += game::evaluatePointBuyCost(s);
+		total += game::mpSoldierCost(s);
 	return total;
 }
 
@@ -198,13 +226,31 @@ void SquadBuilderDialog::syncToLobby() {
 void SquadBuilderDialog::refreshButtonLabels() {
 	const auto &s = m_squad[m_active_slot];
 	m_btn_race->setLabel(format("Race: %", s.race));
-	m_btn_weapon->setLabel(format("Weapon: %", s.weapon_id));
-	m_btn_armour->setLabel(format("Armour: %", s.armour_id));
-	m_btn_ammo->setLabel(format("Ammo: % x%", s.ammo_id, s.ammo_count));
+	// A retail kit (premade or store items) replaces the builder's weapon / armour / ammo
+	bool kit = !s.items.empty();
+	m_btn_weapon->setLabel(kit ? string("Weapon: (retail kit)") : format("Weapon: %", s.weapon_id));
+	m_btn_armour->setLabel(kit ? string("Armour: (retail kit)") : format("Armour: %", s.armour_id));
+	m_btn_ammo->setLabel(kit ? string("Ammo: (retail kit)") :
+							   format("Ammo: % x%", s.ammo_id, s.ammo_count));
+	for(auto *btn : {&m_btn_weapon, &m_btn_armour, &m_btn_ammo, &m_btn_ammo_dec, &m_btn_ammo_inc})
+		(*btn)->setGreyed(kit);
+	if(!m_store_cats.empty()) {
+		m_btn_store_cat->setLabel(format("Store: %", m_store_cats[m_store_cat]));
+		string item = selectedStoreItem();
+		m_btn_store_item->setLabel(
+			item.empty() ? string("-") :
+						   format("% (%)", game::mpItemName(item), game::mpItemValue(item)));
+	} else {
+		m_btn_store_cat->setLabel("Store: -");
+		m_btn_store_item->setLabel("-");
+	}
+	m_btn_buy->setGreyed(m_store_cats.empty() ||
+						 (int)s.items.size() >= game::CustomSoldierDef::kMaxItems);
+	m_btn_sell->setGreyed(s.items.empty());
 	string perk_label = s.perks.empty() ? string("none") : s.perks.front();
 	m_btn_perk->setLabel(format("Perk: % (%)", perk_label, (int)s.perks.size()));
 
-	m_btn_team->setLabel(format("Team: %", localTeam() == 0 ? "Red" : "Blue"));
+	m_btn_team->setLabel(format("Team: %", m_lobby->teamName(localTeam())));
 	m_btn_ready->setLabel(isLocalReady() ? "Ready: [YES]" : "Ready: [NO]");
 
 	m_btn_prev_slot->setGreyed(m_squad.size() <= 1);
@@ -287,6 +333,10 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 		int idx = (findIndex(s_races, arraySize(s_races), s.race) + 1) % arraySize(s_races);
 		s.race = s_races[idx];
 		s.actor_proto = s_race_protos[idx];
+		// Retail creator: a new race starts from its SPECIAL (pool = start + 5 free points)
+		const auto &rules = game::mpRaceRules(s.race);
+		for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++)
+			s.special[i] = rules.start[i];
 		syncToLobby();
 		refreshButtonLabels();
 		return true;
@@ -356,7 +406,7 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 			syncFromActiveSoldier();
 			syncToLobby();
 			setStatus(format("Premade %/%: % (% pts)", m_premade_index + 1, (int)pool.size(),
-							 s.name, game::evaluatePointBuyCost(s)),
+							 s.name, game::mpSoldierCost(s)),
 					  s_ok_color);
 		}
 		return true;
@@ -382,6 +432,44 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 		}
 		return true;
 	}
+	if(event.source == m_btn_store_cat.get() && !m_store_cats.empty()) {
+		m_store_cat = (m_store_cat + 1) % (int)m_store_cats.size();
+		m_store_item = 0;
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_store_item.get()) {
+		int count = (int)storeItemsInCategory().size();
+		if(count > 0)
+			m_store_item = (m_store_item + 1) % count;
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_buy.get()) {
+		string item = selectedStoreItem();
+		if(!item.empty() && (int)s.items.size() < game::CustomSoldierDef::kMaxItems) {
+			s.items.push_back(item);
+			syncToLobby();
+			setStatus(format("Bought % (% pts)", game::mpItemName(item), game::mpItemValue(item)),
+					  s_ok_color);
+		}
+		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_sell.get()) {
+		if(!s.items.empty()) {
+			// Sell the selected store item if the soldier has it, else the last item
+			string sel = selectedStoreItem();
+			auto it = std::find(s.items.begin(), s.items.end(), sel);
+			if(it == s.items.end())
+				it = s.items.end() - 1;
+			setStatus(format("Sold %", game::mpItemName(*it)), s_ok_color);
+			s.items.erase(it);
+			syncToLobby();
+		}
+		refreshButtonLabels();
+		return true;
+	}
 	if(event.source == m_btn_team.get()) {
 		m_lobby->toggleTeam(m_local_client_id);
 		refreshButtonLabels();
@@ -399,13 +487,19 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 
 	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
 		if(event.source == m_special_dec[i].get()) {
-			s.special[i] = max(game::CustomSoldierDef::kMinSpecial, s.special[i] - 1);
+			s.special[i] = max(game::mpRaceRules(s.race).min[i], s.special[i] - 1);
 			syncToLobby();
 			refreshButtonLabels();
 			return true;
 		}
 		if(event.source == m_special_inc[i].get()) {
-			s.special[i] = min(game::CustomSoldierDef::kMaxSpecial, s.special[i] + 1);
+			// One point per step from the race's pool, up to the racial maximum
+			const auto &rules = game::mpRaceRules(s.race);
+			int used = 0;
+			for(int v : s.special)
+				used += v;
+			if(used < rules.pool)
+				s.special[i] = min(rules.max[i], s.special[i] + 1);
 			syncToLobby();
 			refreshButtonLabels();
 			return true;
@@ -430,11 +524,11 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 	const float row_y = top + bh + sp * 3.0f;
 
 	const auto &s = m_squad[m_active_slot];
-	int unit_cost = game::evaluatePointBuyCost(s);
+	int unit_cost = game::mpSoldierCost(s);
 	int total_cost = totalSquadCost();
 	int max_unit_cost = 0;
 	for(const auto &unit : m_squad)
-		max_unit_cost = max(max_unit_cost, game::evaluatePointBuyCost(unit));
+		max_unit_cost = max(max_unit_cost, game::mpSoldierCost(unit));
 	bool over_budget = max_unit_cost > m_point_budget; // per character (1.27)
 
 	FontStyle label_style{(IColor)mulAlpha(ColorId::white, alpha()),
@@ -450,16 +544,39 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 		FRect val_rect(float2(r.x() + sp + 140, sy), float2(r.x() + sp + 176, sy + bh));
 		m_font->draw(out, val_rect, val_style, format("%", s.special[i]));
 	}
+	{
+		// Points left in the race's SPECIAL pool (retail: start + 5 free)
+		int used = 0;
+		for(int v : s.special)
+			used += v;
+		float sy = row_y + game::CustomSoldierDef::kNumSpecial * (bh + sp + 2.0f);
+		m_font->draw(out, FRect(float2(r.x() + sp, sy), float2(r.x() + sp + 210, sy + bh)),
+					 label_style,
+					 format("Points left: %", max(0, game::mpRaceRules(s.race).pool - used)));
+	}
 
 	// Summary line above bottom buttons
 	float summary_y = r.ey() - sp * 2.0f - bh * 2.6f;
+
+	if(!s.items.empty()) {
+		string kit;
+		for(const auto &item : s.items)
+			kit += (kit.empty() ? "" : ", ") + game::mpItemName(item);
+		if(kit.size() > 110)
+			kit = kit.substr(0, 107) + "...";
+		FontStyle kit_style{(IColor)mulAlpha(ColorId::white, alpha()),
+							(IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::top};
+		m_font->draw(out,
+					 FRect(float2(r.x() + sp, summary_y - 18), float2(r.ex() - sp, summary_y)),
+					 kit_style, format("Kit: %", kit));
+	}
 	Color budget_col = over_budget ? s_err_color : s_ok_color;
 	FontStyle summary_style{(IColor)mulAlpha(budget_col, alpha()),
 							(IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::top};
 	string summary =
 		format("Slot %/%  |  Unit: % / % pts  |  Squad Total: % pts%  |  Team: %",
 			   m_active_slot + 1, (int)m_squad.size(), unit_cost, m_point_budget, total_cost,
-			   over_budget ? " (OVER BUDGET!)" : "", localTeam() == 0 ? "Red" : "Blue");
+			   over_budget ? " (OVER BUDGET!)" : "", m_lobby->teamName(localTeam()));
 	m_font->draw(out, FRect(float2(r.x() + sp, summary_y), float2(r.ex() - sp, summary_y + 20)),
 				 summary_style, summary);
 

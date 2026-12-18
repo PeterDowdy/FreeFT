@@ -5,6 +5,7 @@
 #include "io/controller.h"
 
 #include "audio/device.h"
+#include "game/actor.h"
 #include "game/retail_media.h"
 #include "game/single_player_mode.h"
 #include "game/trigger_vm.h"
@@ -84,31 +85,6 @@ namespace {
 		if(hasAny({"urb", "quincy", "stlouis", "kansas", "jefferson", "macomb"}))
 			return "MX_ENV_URB";
 		return "MX_ENV_DES";
-	}
-
-	string battleTrackForMap(const string &low) {
-		// Retail picks MX_BA_* by foe type; the exact rule is not in data, so keep the
-		// faction-by-campaign-region mapping used before.
-		auto hasAny = [&](std::initializer_list<const char *> needles) {
-			for(const char *n : needles)
-				if(low.find(n) != string::npos)
-					return true;
-			return false;
-		};
-		if(hasAny({"mut", "mission10", "mission11", "mission12", "mission13", "mission14",
-				   "osceola", "stlouis", "jefferson", "kansas"}))
-			return "MX_BA_MUT";
-		if(hasAny({"rob", "calc", "mission18", "mission19", "mission20", "mission21", "mission22",
-				   "cheyenne", "vault0"}))
-			return "MX_BA_ROB";
-		if(hasAny({"reav", "mission15", "mission16", "mission17", "newton", "coldwater", "canyon"}))
-			return "MX_BA_REA";
-		if(hasAny({"raid", "mission01", "mission02", "mission03", "mission04", "brahmin",
-				   "freeport", "rockfalls", "macomb"}))
-			return "MX_BA_RAI";
-		if(hasAny({"gho", "mission05", "mission06", "mission07", "quincy", "gravestone"}))
-			return "MX_BA_GHO";
-		return "MX_BA_GEN";
 	}
 }
 
@@ -235,6 +211,33 @@ void Controller::updateMediaQueues() {
 
 // ---- Music -----------------------------------------------------------------------------------
 
+// Retail battle music: foes near the squad (the combatants) vote by race (BOS.exe 0x476dc0)
+string Controller::battleTrackForFoes() const {
+	vector<float3> pc_positions;
+	vector<string> near_foes, all_foes;
+	for(int n = 0; n < m_world->entityCount(); n++) {
+		const game::Actor *actor = m_world->refEntity<game::Actor>(n);
+		if(!actor || actor->isDead())
+			continue;
+		if(actor->factionId() == 0)
+			pc_positions.push_back(actor->pos());
+	}
+	for(int n = 0; n < m_world->entityCount(); n++) {
+		const game::Actor *actor = m_world->refEntity<game::Actor>(n);
+		if(!actor || actor->isDead() || actor->factionId() <= 0)
+			continue;
+		string proto = actor->proto().id;
+		all_foes.push_back(proto);
+		for(const float3 &pos : pc_positions)
+			if(distance(actor->pos(), pos) <= 24.0f) {
+				near_foes.push_back(proto);
+				break;
+			}
+	}
+	return retail_media::retailBattleTrack(m_world->mapName(),
+										   near_foes.empty() ? all_foes : near_foes);
+}
+
 string Controller::selectDesiredMusicTrack() const {
 	if(m_hub_modal == HubModal::world_map)
 		return "loop:gui/MX_MENU_WORLDMAP1.mp3|gui/MX_MENU_WORLDMAP2.mp3";
@@ -247,8 +250,13 @@ string Controller::selectDesiredMusicTrack() const {
 		return "once:battle/MX_END_VCT.mp3";
 
 	string low = lowerCopy(string(m_world->mapName()));
-	if(sp && sp->isInCombat())
-		return "loop:battle/" + battleTrackForMap(low) + ".mp3";
+	// Retail picks the battle track once, when combat starts
+	if(sp && sp->isInCombat()) {
+		if(m_battle_track.empty())
+			m_battle_track = battleTrackForFoes();
+		return "loop:battle/" + m_battle_track + ".mp3";
+	}
+	m_battle_track.clear();
 
 	retail_media::MusicSet set;
 	if(auto declared = retail_media::missionMusicSet(dataRoot(), m_world->mapName()))

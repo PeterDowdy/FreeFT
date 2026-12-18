@@ -155,6 +155,11 @@ ARMOUR_MAP = {
     'mutant_armour_mk2': 'items/Armor/mutantArmor2.ent',
     'combat_armour': None,   # second proto on the Environmental MkII sprite: not retail
 }
+# Retail armours FreeFT lacks: new proto id -> (retail entity, FreeFT proto sharing its sprite whose
+# non-stat columns are copied)
+NEW_ARMOUR = {
+    'diablo_plate': ('items/Armor/diabloPlate.ent', 'mutant_armour_mk2'),
+}
 
 # Retail weapons FreeFT lacks: new proto id -> retail entity (sprites exist in the converted data).
 # Ids already used by Other_items (thrown via the grenade hotkey) get an '_item' suffix, like
@@ -322,7 +327,9 @@ NEW_OTHER = {
     'titanic_sketch': 'Special/Random/Z23/z23_titanicSketch.ent',
     'fusion_battery': 'Special/Mission05/powercell.ent',
     'fire_support_beacon': 'Special/Mission24/mis24_beacon.ent',
-    # traps carried as items (no set-trap handler yet)
+    # traps carried as items: Item Traps are set on doors / containers, Trigger Mines are
+    # set off with the Detonator (TrapTrigger)
+    'detonator': 'weapons/Traps/detonator.ent',
     'alarm_trap': 'weapons/Traps/alarmTrap.ent',
     'grenade_trap': 'weapons/Traps/grenadeTrap.ent',
     'puffer_mine': 'weapons/Explosives/pufferMine.ent',
@@ -488,25 +495,38 @@ def default_ap(kind):
 
 MELEE_MODES = ['thrust', 'slash', 'swing', 'punch', 'kick']
 ALT_MELEE_MODES = ['thrust', 'slash', 'swing']
+MELEE_FALLBACK = ['slash', 'swing', 'thrust', 'punch', 'kick']
 
 
 def map_modes(retail_modes, freeft_modes, report, wid):
     """Assigns every retail mode to a FreeFT AttackMode. Returns [(attack_mode, retail_mode)]."""
     out = []
     used = set()
-    free_melee = [m for m in MELEE_MODES if m in freeft_modes]
-    for m in retail_modes:
+    # thrust last: extra modes added by an earlier run (unanimated thrust) must not change the
+    # assignment on the next run (idempotence)
+    free_melee = [m for m in MELEE_FALLBACK if m in freeft_modes]
+    # first pass: melee modes whose retail name is a FreeFT attack mode of the weapon
+    named = {}
+    for i, m in enumerate(retail_modes):
+        name = (m.get('Display Name') or '').lower()
+        if mode_kind(m) not in ('ranged', 'throw') and name in free_melee and name not in used:
+            named[i] = name
+            used.add(name)
+    used = set()
+    for i, m in enumerate(retail_modes):
         kind = mode_kind(m)
         name = (m.get('Display Name') or '').lower()
         target = None
-        if kind == 'ranged':
+        if i in named:
+            target = named[i]
+        elif kind == 'ranged':
             target = 'burst' if is_burst_mode(m) else 'single'
             if target in used:
                 target = 'burst' if target == 'single' else None
         elif kind == 'throw':
             target = 'throwing'
         else:
-            cands = [x for x in free_melee if x not in used]
+            cands = [x for x in free_melee if x not in used and x not in named.values()]
             for c in cands:
                 if c == name:
                     target = c
@@ -882,6 +902,13 @@ class Generator:
 
     def armours(self):
         sh = self.doc.sheet('Armours')
+        for rid, (path, donor) in NEW_ARMOUR.items():
+            if rid not in sh.rows:
+                sh.add_row(rid)
+                for col in sh.columns:
+                    if col not in ('id', 'name', 'description'):
+                        sh.set(rid, col, sh.get(donor, col))
+            ARMOUR_MAP.setdefault(rid, path)
         for rid in list(sh.order):
             if rid.startswith('_'):
                 continue
@@ -915,7 +942,7 @@ class Generator:
         cat = {'Consumable': e.get('Category') or ('drink' if '/Drinks/' in path else 'drug'),
                'SkillConsumable': 'skill_tool', 'Lockpick': 'lockpick', 'Book': 'book',
                'Keys': 'key', 'Holodisk': 'holodisk', 'Trap': 'trap', 'Weapon': 'thrown',
-               }.get(t, 'misc')
+               'TrapTrigger': 'detonator'}.get(t, 'misc')
         if t == 'GenericItem':
             cat = ('key' if '/Keys/' in path else 'holodisk' if '/Holodisk/' in path else
                    'money' if '/Money/' in path else 'quest' if path.startswith('Special/') else 'misc')
@@ -972,7 +999,10 @@ class Generator:
         timer (ms; retail timer mines are set by the player, Detonation TimeLo when given)."""
         kind = (e.get('Trap Type') or e.get('Item Type') or '').lower()
         kind = {'pressure mine': 'pressure', 'timer mine': 'timer', 'trigger mine': 'trigger',
-                'item trap': 'item'}.get(kind, 'pressure')
+                'item trap': 'item',
+                # retail Beacon (mission 24 fire-support strike after Detonation TimeLo): no
+                # RetailTrapKind of its own, the timed charge is the closest
+                'beacon': 'timer'}.get(kind, 'pressure')
         sh.set(rid, 'trap_kind', kind)
         mn, mx = e.get('Min Damage'), e.get('Max Damage')
         sh.set(rid, 'trap_damage', '%d:%d' % (mn or 0, mx if mx is not None else (mn or 0))
@@ -1002,7 +1032,7 @@ class Generator:
                 sh.set(rid, 'weight', '0.1')
             OTHER_MAP.setdefault(rid, path)
         types = ('Consumable', 'SkillConsumable', 'Lockpick', 'Book', 'Keys', 'Holodisk',
-                 'GenericItem', 'Trap', 'Weapon')
+                 'GenericItem', 'Trap', 'Weapon', 'TrapTrigger')
         for rid in list(sh.order):
             if rid.startswith('_'):
                 continue

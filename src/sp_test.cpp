@@ -390,6 +390,42 @@ int testRetailItems(const string &map_name) {
 	sp->useRetailItem(actor, dyn, handled);
 	check(sp->placedMines().size() == mines + 2 && sp->placedMines().back().timed,
 		  "Dynamite set as a timer mine");
+	check(sp->placedMines().back().skill_roll != 0 || rpg.skills[(int)SkillId::traps] == 25,
+		  "set trap keeps the retail Traps roll margin (Skill Roll)");
+
+	// Remote Det. Trap + Detonator (retail Trigger Mine / TrapTrigger)
+	rpg.ap = max(rpg.ap, 10.0f);
+	Item remote = give("sensor_mine", ProtoId::other);
+	sp->useRetailItem(actor, remote, handled);
+	check(sp->placedMines().size() == mines + 3 && !sp->placedMines().back().timed,
+		  "Remote Det. Trap set, waiting for the detonator");
+	Item det = give("detonator", ProtoId::other);
+	sp->useRetailItem(actor, det, handled);
+	check(handled && sp->placedMines().back().timed && sp->placedMines().back().armed,
+		  "Detonator sets off the remote charge");
+
+	// Disarming the squad's own trap (retail disarm roll; own side: no Skill Roll, never boggled)
+	rpg.skills[(int)SkillId::traps] = 150;
+	size_t before = sp->placedMines().size();
+	sp->disarmNearbyTrap();
+	check(sp->placedMines().size() == before - 1, "own trap disarmed with the Traps skill");
+
+	// NPC humanoids: retail punch/kick progression from their converted Attributes
+	step(10);
+	int npc_total = 0, npc_prog = 0;
+	for(int n = 0; n < world.entityCount(); n++) {
+		const Actor *npc = world.refEntity<Actor>(n);
+		if(!npc || npc->isDead() || npc->retailUnarmed().empty() || npc == actor)
+			continue;
+		auto &base = npc->proto().actor->punch_weapon;
+		if(!base.isValid() || base->id != "_punch_light")
+			continue;
+		npc_total++;
+		npc_prog += Str(npc->punchWeapon()->id).startsWith("_punch_v");
+	}
+	printf("  (NPC humanoids with retail Attributes: %d, on the progression: %d)\n", npc_total,
+		   npc_prog);
+	check(npc_total == 0 || npc_prog == npc_total, "NPC humanoids use the retail punch progression");
 	return failures;
 }
 

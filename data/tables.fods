@@ -6733,7 +6733,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>pressure</text:p>
+      <text:p>timer</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>100:200</text:p>
@@ -7010,6 +7010,29 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="25">
       <text:p>25</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>detonator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Detonator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/Useful Objects/Detonator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Used in conjunction with planted charges, the detonator allows the user to get to a safe distance before setting off the charge.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>detonator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048515">
@@ -8684,6 +8707,98 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="3200">
       <text:p>3200</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>DevilThorn Coat</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>armour/SuperMutant MkII Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>&lt;Jc&gt;&lt;rgb:254,243,115&gt;Unique Item&lt;rgb:90,172,254&gt;\n100 AC\n+10 Strength\n+50% Resist fire\n-6 Damage from enemies\nIndestructible</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="6">
+      <text:p>6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.5">
+      <text:p>0.5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.5">
+      <text:p>0.5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>strength:10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="75">
+      <text:p>75</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25117">
+      <text:p>25117</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="25117">
+      <text:p>25117</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048567">

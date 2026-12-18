@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fwk/gfx/canvas_2d.h>
 #include "game/combat_text.h"
+#include "game/death_match.h"
 #include "hud/main_panel.h"
 #include <fwk/gfx/font.h>
 #include <map>
@@ -939,12 +940,22 @@ namespace {
 	const FRect s_et_title(8.0f, 4.0f, 111.0f, 17.0f);
 }
 
+// Turn-based multiplayer match (game.turnBasedMulti), or null
+static const DeathMatch *mpTurnBasedMatch(const GameMode *mode) {
+	auto *dm = dynamic_cast<const DeathMatch *>(mode);
+	return dm && dm->isTurnBased() ? dm : nullptr;
+}
+
 bool Controller::endTurnPanelVisible() const {
 	const auto *sp = singlePlayerMode();
-	if(!sp || !m_hud || m_hub_modal != HubModal::none || m_dialogue_open || m_warning_box.open)
+	const auto *mp = sp ? nullptr : mpTurnBasedMatch(m_game_mode);
+	if((!sp && !mp) || !m_hud || m_hub_modal != HubModal::none || m_dialogue_open ||
+	   m_warning_box.open)
 		return false;
 	if(m_hud->selectedLayer() != hud::layer_none)
 		return false;
+	if(mp)
+		return true;
 	return sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb;
 }
 
@@ -961,6 +972,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 	if(!endTurnPanelVisible())
 		return;
 	const auto *sp = singlePlayerMode();
+	const auto *mpm = sp ? nullptr : mpTurnBasedMatch(m_game_mode);
 	FRect r = endTurnPanelRect();
 	if(PVImageView tex = res::getGuiTexture("back/end_turn")) {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
@@ -970,9 +982,29 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 		canvas.addFilledRect(r, FColor(0.25f, 0.2f, 0.12f, 0.95f));
 	}
 	auto &font = res::getFont("liberation_16");
-	bool enemy = sp->isEnemyTurn();
+	bool enemy = sp ? sp->isEnemyTurn() : false;
 	string title = enemy ? retailText("misc_computer", "Turn: Computer") :
 						   retailText("misc_yourturn", "Your Turn");
+	if(mpm) {
+		// MP: "Your Turn" / "Turn: <player>"; the left well shows the turn timer
+		// (net.turnTimeLimit) when the server sets one
+		auto *gm = dynamic_cast<const GameModeClient *>(m_game_mode);
+		int active = mpm->activeTurnClient();
+		enemy = !gm || active != gm->currentClientId();
+		if(enemy) {
+			const GameClient *other = gm ? gm->client(active) : nullptr;
+			title = retailText("misc_otherturn", "Turn:") + " " +
+					(other ? other->nick_name : string("-"));
+		}
+		if(mpm->serverOptions().turn_time_limit > 0) {
+			int secs = (int)std::ceil(mpm->turnTimeRemaining());
+			FRect well = FRect(6.0f, 21.0f, 36.0f, 44.0f) + r.min();
+			font.draw(canvas, well,
+					  {secs <= 5 ? Color(255, 80, 60) : Color(60, 248, 0), ColorId::black,
+					   HAlign::center, VAlign::center},
+					  format("%", secs));
+		}
+	}
 	font.draw(canvas, s_et_title + r.min(),
 			  {enemy ? Color(255, 80, 60) : Color(196, 160, 40), ColorId::black, HAlign::center,
 			   VAlign::center},
@@ -994,7 +1026,8 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 			canvas.addFilledRect(b);
 		}
-		Color col = enemy ? Color(110, 110, 110) : Color(196, 160, 40);
+		bool greyed = enemy || (mpm && i == 1); // MP: turn-based is a server option
+		Color col = greyed ? Color(110, 110, 110) : Color(196, 160, 40);
 		font.draw(canvas, b + float2(down ? 1.0f : 0.0f, down ? 1.0f : 0.0f),
 				  {col, ColorId::black, HAlign::center, VAlign::center},
 				  retailText(labels[i], fallback[i]));
@@ -1020,6 +1053,14 @@ bool Controller::handleEndTurnPanelInput(const InputEvent &event) {
 	if(!inRect(mp, r))
 		return false;
 	auto *sp = singlePlayerMode();
+	if(!sp) {
+		auto *dm = dynamic_cast<DeathMatch *>(m_game_mode);
+		auto *gm = dynamic_cast<GameModeClient *>(m_game_mode);
+		if(dm && gm && dm->activeTurnClient() == gm->currentClientId() &&
+		   inRect(mp, s_et_buttons[0] + r.min()))
+			dm->sendChatMessage("/endturn");
+		return true;
+	}
 	if(sp->isEnemyTurn())
 		return true;
 	if(inRect(mp, s_et_buttons[0] + r.min())) { // TURN = keys.cfg squadEndTurn

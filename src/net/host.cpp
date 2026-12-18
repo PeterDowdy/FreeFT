@@ -628,9 +628,16 @@ int LocalHost::addRemoteHost(const Address &address, int remote_id) {
 	}
 
 	m_remote_hosts[idx] =
-		Dynamic<RemoteHost>(new RemoteHost(address, PacketInfo::max_size * 4, idx, remote_id));
+		Dynamic<RemoteHost>(new RemoteHost(address, PacketInfo::max_size * m_packets_per_frame, idx, remote_id));
 
 	return idx;
+}
+
+void LocalHost::setPacketsPerFrame(int packets) {
+	m_packets_per_frame = clamp(packets, 1, 4);
+	for(auto &remote : m_remote_hosts)
+		if(remote)
+			remote->m_max_bpf = PacketInfo::max_size * m_packets_per_frame;
 }
 
 const RemoteHost *LocalHost::getRemoteHost(int id) const {

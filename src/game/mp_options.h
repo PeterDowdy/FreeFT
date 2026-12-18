@@ -8,6 +8,7 @@
 
 #include "game/base.h"
 #include "game/chr_format.h"
+#include "game/inventory.h"
 
 namespace game {
 
@@ -40,6 +41,33 @@ const vector<string> &mpStoreItems();
 // Pool soldier with the same sheet, or nullptr (net.customChars off allows only these)
 const CustomSoldierDef *findPremade(const CustomSoldierDef &);
 
+// MP store category of a retail item path: the folder under entities/items/ or
+// entities/weapons/ (Ammo, Armor, Drinks, Drugs, Enhancers, Food, Pistols, Rifles, ...)
+string mpItemCategory(Str item_path);
+// Store categories in data order
+vector<string> mpStoreCategories();
+// FreeFT item proto of a retail item entity path (invalid if unmapped / not loaded) and the
+// count of one store purchase (ammo: retail box size)
+ProtoIndex mpItemProto(Str item_path, int *count = nullptr);
+// Display name (FreeFT proto name, else the entity file name) and retail ValueBase
+string mpItemName(Str item_path);
+int mpItemValue(Str item_path);
+// Points for a soldier: sheet (evaluatePointBuyCost) + retail value of items that are not part
+// of its premade kit. The retail per-unit rule is not in data (catalogue §6.6 ❓); items are
+// priced at their retail ValueBase.
+int mpSoldierCost(const CustomSoldierDef &);
+// Empty if every item is a store item or part of the soldier's premade kit; else the offender
+string mpInvalidItem(const CustomSoldierDef &);
+// Inventory from the soldier's retail items for `actor_proto`: first weapon equipped with
+// matching ammo, first armour that the actor sprite can show. Empty if nothing maps.
+ActorInventory mpSoldierInventory(const CustomSoldierDef &, const string &actor_proto);
+
+// Retail team name for `team` on `map_name` (<mph> header: team_defenders -> Defenders,
+// "Team 1", "Team1", ...). Maps without an <mph> header use Red / Blue / Team N.
+string mpTeamName(Str map_name, int team);
+// Number of teams named by the map's <mph> header (0 if the map has none)
+int mpMapTeamCount(Str map_name);
+
 struct MpServerOptions {
 	// Defaults are the shipped core/bos.cfg values
 	int line_of_sight = 0;		// net.lineOfSightType: 0 Squad, 1 Team, 2 Off
@@ -56,6 +84,9 @@ struct MpServerOptions {
 	int friendly_fire = 25;		// game.friendlyFire as percent chance (0..100)
 	int num_teams = 2;			// net.numTeams (2..8)
 	bool allow_team_changes = true; // net.allowTeamChanges
+	// net.bandwidth: 1 Super Low, 2 Low (modem), 3 Medium (cable), 4 High (LAN); caps the
+	// server's per-client send rate at 1..4 packets per frame (4 = FreeFT's old fixed rate)
+	int bandwidth = 4;
 
 	void load(CXmlNode);
 	void save(XmlNode) const;
