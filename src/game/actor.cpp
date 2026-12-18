@@ -1150,6 +1150,11 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		p.other_modifier += static_cast<const Actor *>(target)->statusHitModifier(true);
 	p.stance_bonus = retailShooterStanceBonus(m_stance == Stance::crouch ? 1 :
 											  m_stance == Stance::prone ? 2 : 0);
+	if(target->typeId() == EntityId::actor) {
+		Stance ts = static_cast<const Actor *>(target)->stance();
+		p.target_stance_penalty =
+			retailTargetStancePenalty(ts == Stance::crouch ? 1 : ts == Stance::prone ? 2 : 0);
+	}
 	float chance = float(game::retailHitChance(p));
 
 	// FreeFT status/perk modifiers (crippled arm, blinded, radiation, perks) are kept as a

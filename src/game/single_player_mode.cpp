@@ -3848,22 +3848,93 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 }
 
 float SinglePlayerMode::movementAPCost(float world_dist) const {
-	float cost = clamp(std::round(world_dist / 10.0f), 1.0f, 8.0f);
-	if(const SoldierRPG *rpg = activeSoldierRPG()) {
-		if(m_pc) {
-			if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
-				if((actor->stance() == Stance::crouch || actor->stance() == Stance::prone) &&
-				   hasPerkName(*rpg, "Tunnel Rat"))
-					cost = max(1.0f, std::round(cost * 0.85f));
-			}
-		}
-		if(hasPerkName(*rpg, "Quick Recovery") && cost > 1.0f)
-			cost = max(1.0f, cost - 1.0f);
-		// Bonus Move: move 20% further per AP per rank
+	// Retail measured (FINDINGS §10): AP per tile by stance, fractional, no minimum.
+	int stance = 0;
+	if(m_pc)
+		if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef()))
+			stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
+	const SoldierRPG *rpg = activeSoldierRPG();
+	// Tunnel Rat: "move at walking speed whilst prone" (perk.txt); interpreted as the walking
+	// AP rate while prone.
+	if(stance == 2 && rpg && hasPerkName(*rpg, "Tunnel Rat"))
+		stance = 0;
+	float cost = max(0.0f, world_dist) / world_units_per_retail_tile * retailMoveAPPerTile(stance);
+	// Bonus Move: "move 20% further per action point" per rank (perk.txt)
+	if(rpg)
 		if(int bm = perkRank(*rpg, "Bonus Move"); bm > 0)
-			cost = max(1.0f, std::round(cost / (1.0f + 0.2f * float(bm))));
-	}
+			cost /= 1.0f + 0.2f * float(bm);
 	return cost;
+}
+
+void SinglePlayerMode::setAutoAttack(EntityRef attacker, EntityRef target,
+									 Maybe<AttackMode> mode, bool kick_special, float ap_cost) {
+	if(!attacker || !target || combatMode() != CombatMode::ctb)
+		return;
+	AutoAttack aa;
+	aa.target = target;
+	aa.mode = mode;
+	aa.kick_special = kick_special;
+	aa.ap_cost = ap_cost;
+	m_auto_attacks[attacker] = aa;
+}
+
+void SinglePlayerMode::updateAutoAttacks(double time_diff) {
+	if(combatMode() != CombatMode::ctb) {
+		m_auto_attacks.clear();
+		return;
+	}
+	for(auto it = m_auto_attacks.begin(); it != m_auto_attacks.end();) {
+		auto &aa = it->second;
+		Actor *actor = m_world.refEntity<Actor>(it->first);
+		const ThinkingEntity *target = m_world.refEntity<ThinkingEntity>(aa.target);
+		SoldierRPG *rpg = soldierRPGForEntity(it->first);
+		bool target_dead = !target || target->isDead() ||
+						   (target->typeId() == EntityId::actor &&
+							static_cast<const Actor *>(target)->isDying());
+		if(!actor || actor->isDead() || actor->isDying() || target_dead || !rpg ||
+		   rpg->unconscious) {
+			it = m_auto_attacks.erase(it);
+			continue;
+		}
+		auto ord = actor->currentOrder();
+		if(aa.issued) {
+			if(ord && *ord == OrderTypeId::attack) {
+				aa.issued = false;
+			} else if((aa.wait += time_diff) > 1.0) {
+				it = m_auto_attacks.erase(it); // the order was refused
+				continue;
+			}
+			++it;
+			continue;
+		}
+		if(ord && (*ord == OrderTypeId::attack || *ord == OrderTypeId::get_hit)) {
+			++it;
+			continue;
+		}
+		if(ord && *ord != OrderTypeId::idle) {
+			it = m_auto_attacks.erase(it); // the player gave another order
+			continue;
+		}
+		const auto &inv = actor->inventory();
+		if(inv.weapon().needAmmo() && inv.ammo().count == 0) {
+			it = m_auto_attacks.erase(it);
+			continue;
+		}
+		if(rpg->ap >= aa.ap_cost) {
+			rpg->ap = max(0.0f, rpg->ap - aa.ap_cost);
+			auto *order = new AttackOrder(aa.mode, aa.target);
+			order->m_kick_special = aa.kick_special;
+			m_world.sendOrder(order, it->first);
+			aa.issued = true;
+			aa.wait = 0.0;
+		}
+		++it;
+	}
+}
+
+float SinglePlayerMode::stanceChangeAPCost(Stance from, Stance to) {
+	auto idx = [](Stance st) { return st == Stance::crouch ? 1 : st == Stance::prone ? 2 : 0; };
+	return float(retailStanceChangeAP(idx(from), idx(to)));
 }
 
 int SinglePlayerMode::skillAPCost(int skill_id) const {
@@ -4094,7 +4165,7 @@ void SinglePlayerMode::advanceITBUnifiedTurn() {
 						m_enemy_turn_queue.clear();
 						m_enemy_turn_idx = 0;
 						selectPC(pc_idx.pc_id);
-						actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
+						actor->setBonusAC(0);
 						rpg.ap = effectiveMaxAP(rpg);
 						pushToast("ITB Turn: " + p->character().name() + " (Seq " +
 								  std::to_string(rpg.sequence()) + ") - AP Refilled!");
@@ -4134,7 +4205,7 @@ void SinglePlayerMode::endTurn() {
 				rpg.ap = effectiveMaxAP(rpg);
 				if(Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 					if(!actor->isDead())
-						actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
+						actor->setBonusAC(0);
 				}
 			}
 		}
@@ -4229,8 +4300,7 @@ void SinglePlayerMode::endTurn() {
 			if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
 				if(!actor->isDead()) {
 					SoldierRPG &rpg = soldierRPG(m_pc->character().name());
-					int prone_ac = (actor->stance() == Stance::prone) ? 4 : 0;
-					actor->setBonusAC(max(0, int(rpg.ap)) + prone_ac);
+					actor->setBonusAC(max(0, int(rpg.ap)));
 				}
 			}
 		}
@@ -4262,8 +4332,7 @@ void SinglePlayerMode::endTurn() {
 				Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
 				if(pc_actor && !pc_actor->isDead()) {
 					SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-					int prone_ac = (pc_actor->stance() == Stance::prone) ? 4 : 0;
-					pc_actor->setBonusAC(max(0, int(rpg.ap)) + prone_ac);
+					pc_actor->setBonusAC(max(0, int(rpg.ap)));
 				}
 			}
 		}
@@ -4309,9 +4378,10 @@ void SinglePlayerMode::beginEnemyGroup(int start) {
 	int end = enemyGroupEnd(start);
 	for(int i = start; i < end; i++)
 		initEnemyTurnAP(m_enemy_turn_queue[i]);
-	// Fast Turn Based (bos.cfg game.fastTurnBased): retail effect undocumented
-	// (catalogue row 11 ❓); interpreted as faster enemy-turn pacing.
-	double pace = m_fast_tb ? 0.4 : 1.0;
+	// Fast Turn Based: "Will accelerate computer AI turns." MEASURED (FINDINGS §13): the
+	// computer turn takes 1.45 s instead of 7.7 s. The per-unit wait scales by that ratio;
+	// a unit still mid-attack keeps the attack cap so its shot is not cut off.
+	double pace = m_fast_tb ? retail_fast_tb_pace : 1.0;
 	m_enemy_unit_timer = 1.25 * pace;
 	m_enemy_unit_elapsed = 0.0;
 }
@@ -4371,8 +4441,8 @@ void SinglePlayerMode::updateCombatState(double time_diff) {
 		return;
 	}
 	m_combat_quiet_time += time_diff;
-	// UNDOCUMENTED: grace period before an automatic return to real time.
-	if(m_combat_quiet_time >= 3.0 && !m_enemy_turn) {
+	// MEASURED (FINDINGS §14): back to real time within ~1 s of the last enemy dying.
+	if(m_combat_quiet_time >= retail_end_combat_delay && !m_enemy_turn) {
 		m_in_combat = false;
 		if(isTurnBasedMode(combatMode())) {
 			setCombatMode(CombatMode::ctb);
@@ -4422,7 +4492,8 @@ void SinglePlayerMode::setCombatMode(CombatMode mode) {
 			for(const auto &pc_entry : client_it->second.pcs) {
 				SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 				float eff_max = effectiveMaxAP(rpg);
-				if(rpg.ap <= 0.0f)
+				// Retail keeps the AP left when combat ends (FINDINGS §14): no refill into CTB.
+				if(rpg.ap <= 0.0f && isTurnBasedMode(mode))
 					rpg.ap = eff_max;
 				else
 					rpg.ap = min(rpg.ap, eff_max);
@@ -5848,8 +5919,8 @@ bool SinglePlayerMode::useRadAway(Actor *actor) {
 	return false;
 }
 
-// Retail `useItem` costs 1 AP (BOS.exe ActionTypes, catalogue row 43). Charged when the
-// wrapped call actually consumed an inventory item.
+// Consumable use costs 2 AP, measured in retail (FINDINGS §18; the ActionTypes `useItem` = 1
+// was not observed). Charged when the wrapped call actually consumed an inventory item.
 namespace {
 struct UseItemAPGuard {
 	SinglePlayerMode &sp;
@@ -5865,13 +5936,13 @@ struct UseItemAPGuard {
 		: sp(sp), inv(inv), before(totalCount(inv)) {}
 	~UseItemAPGuard() {
 		if(totalCount(inv) < before)
-			sp.spendAP(float(ap_cost::useItem()));
+			sp.spendAP(float(ap_cost::useConsumable()));
 	}
 };
 bool hasAPForItemUse(const SinglePlayerMode &sp, const SoldierRPG *rpg) {
 	if(!rpg || sp.combatMode() == CombatMode::real_time)
 		return true;
-	return rpg->ap >= float(ap_cost::useItem());
+	return rpg->ap >= float(ap_cost::useConsumable());
 }
 }
 
@@ -7270,7 +7341,9 @@ void SinglePlayerMode::tick(double time_diff) {
 	auto freezeHostiles = [&](EntityRef except_ref = EntityRef()) {
 		for(int n = 0; n < m_world.entityCount(); n++) {
 			if(Actor *actor = m_world.refEntity<Actor>(n)) {
-				if(actor->factionId() <= 0 || actor->isDead() || actor->isDying())
+				// Same set that gets enemy turns (buildITBUnifiedQueue / beginEnemyTurn): hostile
+				// and neutral AI teams. Neutral teams used to be skipped here and ran in real time.
+				if(!isAiFaction(actor->factionId()) || actor->isDead() || actor->isDying())
 					continue;
 				if(except_ref && actor->ref() == except_ref)
 					continue;
@@ -7304,6 +7377,7 @@ void SinglePlayerMode::tick(double time_diff) {
 
 	GameMode::tick(time_diff);
 	updateCombatState(time_diff);
+	updateAutoAttacks(time_diff);
 
 	if(isTurnBasedMode(combatMode())) {
 		if(!m_enemy_turn) {
@@ -7365,7 +7439,7 @@ void SinglePlayerMode::tick(double time_diff) {
 								rpg.ap = effectiveMaxAP(rpg);
 								if(Actor *a = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 									if(!a->isDead())
-										a->setBonusAC(a->stance() == Stance::prone ? 4 : 0);
+										a->setBonusAC(0);
 								}
 							}
 						}
@@ -8039,7 +8113,7 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 			if(!m_enemy_turn)
-				actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
+				actor->setBonusAC(0);
 
 			// Retail has no bleed-out (catalogue row 177): a PC left at <= 0 HP (e.g. by a script
 			// or a stale save) is dead.
@@ -8265,9 +8339,9 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			// Regenerate AP in CTB mode
 			// Manual p.13/p.29: "Characters with more APs regenerate them faster", scaled by
-			// bos.cfg game.ctbSpeed (= 1). UNDOCUMENTED rate: a full pool refills in 5 s.
+			// bos.cfg game.ctbSpeed (= 1). MEASURED: a full pool refills in ~7 s (FINDINGS §12).
 			if(campaignState().combat_mode == CombatMode::ctb) {
-				constexpr float ctb_speed = 1.0f, full_refill_seconds = 5.0f;
+				constexpr float ctb_speed = 1.0f, full_refill_seconds = retail_ctb_full_refill_seconds;
 				float max_ap = effectiveMaxAP(rpg);
 				rpg.ap = min(max_ap, rpg.ap + float(time_diff) * ctb_speed * max_ap /
 												  full_refill_seconds);

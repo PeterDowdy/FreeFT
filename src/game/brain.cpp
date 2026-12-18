@@ -120,7 +120,7 @@ bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, boo
 				continue;
 			if(float(buddy->hitPoints()) >= float(buddy->proto().actor->hit_points) * 0.5f)
 				continue;
-			if(!spend(float(ap_cost::useItem())))
+			if(!spend(float(ap_cost::useConsumable())))
 				return false;
 			if(actor.useStimpakOn(*buddy))
 				return true;
@@ -479,9 +479,9 @@ void ActorBrain::think() {
 				bool under_fire = (float(m_world->currentTime()) - m_last_damage_time) <= 4.0f;
 
 				if(low_hp) {
-					if(!enemy_turn_budgeted || sp->enemyTurnAP(m_entity_ref) >= float(ap_cost::useItem())) {
+					if(!enemy_turn_budgeted || sp->enemyTurnAP(m_entity_ref) >= float(ap_cost::useConsumable())) {
 						if(actor->useStimpakFromInventory() && enemy_turn_budgeted)
-							sp->consumeEnemyTurnAP(m_entity_ref, float(ap_cost::useItem()));
+							sp->consumeEnemyTurnAP(m_entity_ref, float(ap_cost::useConsumable()));
 					}
 				}
 
@@ -491,7 +491,12 @@ void ActorBrain::think() {
 				   m_cover_cooldown <= 0.0f) {
 					m_demeanour = AIDemeanour::attack;
 					if(auto cover_spot = findBestCoverSpot(*m_world, *actor, target->pos(), 28.0f)) {
-						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 3.0f)) {
+						// Retail measured move AP per tile (FINDINGS §10)
+						int st = actor->stance() == Stance::crouch ? 1 :
+								 actor->stance() == Stance::prone ? 2 : 0;
+						float cover_ap = distance(actor->pos().xz(), cover_spot->xz()) /
+										 world_units_per_retail_tile * retailMoveAPPerTile(st);
+						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, cover_ap)) {
 							m_world->sendOrder(new MoveOrder((int3)*cover_spot, true), m_entity_ref);
 							m_cover_cooldown = 3.5f;
 							return;

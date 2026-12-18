@@ -41,6 +41,10 @@ namespace ap_cost {
 	int getup();
 	int equip();
 	int useItem();
+	// MEASURED (retail_lab/FINDINGS.md §18): using a stimpak from the hand slot costs 2 AP
+	// (putting it in the hand is a further 2, equip). The ActionTypes `useItem` = 1 was not
+	// observed in play; FreeFT charges this for consumable use (stimpaks, chems, books).
+	int useConsumable();
 	int pickup();
 	int drop();
 	int moveItem();
@@ -65,13 +69,17 @@ namespace ap_cost {
 // Retail body table BOS.exe VA 0x8A8DAC: {name, to-hit penalty, 2nd column}:
 // Torso 0/3, Head 20/10, Eyes 30/30, Right Arm 15/7, Left Arm 15/7, Groin 15/8,
 // Left Leg 10/5, Right Leg 10/5. FreeFT merges left/right limbs (same values).
+// MEASURED in retail (retail_lab/FINDINGS.md §6): torso 39 -> head 19, eyes 9, arms 24,
+// groin 24, legs 29, i.e. the first column, subtracted directly.
 int retailAimPenalty(int aim_zone);
 
 // Retail per-mode `Range Class` enum (BOS.exe 0x8A8CE0).
 enum class RetailRangeClass { short_range, long_range, scoped, only_long };
 
 // Conversion between FreeFT world units and retail tiles. The map converter scales retail
-// positions by 4 (tile_map_legacy.cpp), so one retail tile = 4 FreeFT units.
+// positions by 4 (tile_map_legacy.cpp), so one retail tile = 4 FreeFT units. Retail world
+// units (save `frame` positions) are ~1 tile each, and the measured hit-chance distances
+// (retail_lab/FINDINGS.md §4) are in those units.
 constexpr float world_units_per_retail_tile = 4.0f;
 
 struct HitChanceParams {
@@ -84,20 +92,50 @@ struct HitChanceParams {
 	int aim_zone = 0;			// see retailAimPenalty
 	int weapon_accuracy_bonus = 0; // per-mode `Accuracy Bonus` (unused by every retail mode)
 	int stance_bonus = 0;		// attacker stance bonus (see retailShooterStanceBonus)
+	int target_stance_penalty = 0; // see retailTargetStancePenalty
 	int other_modifier = 0;		// additive situational modifiers (status etc.)
 };
 
 // Retail cap: "No attack can have more than a 95% chance of success" (Manual p.30).
 constexpr int max_hit_chance = 95;
 
-// Range penalty in percentage points (>= 0 penalty, < 0 is a point-blank bonus).
-int retailRangeModifier(float distance, int perception, RetailRangeClass range_class);
+// Retail measured range terms (retail_lab/FINDINGS.md §4/8), in percentage points.
+// Distance is in FreeFT world units (Euclidean, converted to retail tiles internally).
+// Close bonus: max(0, 34.67 - 7.67*d). Independent of PE / range class.
+float retailCloseBonus(float distance);
+// Range penalty: max(0, 6*d - 8*PE - 4) for Short (measured); other classes see the .cpp.
+float retailRangePenalty(float distance, int perception, RetailRangeClass range_class);
+// penalty - close bonus (> 0 lowers the chance, < 0 raises it).
+float retailRangeModifier(float distance, int perception, RetailRangeClass range_class);
 
-// Attacker stance bonus. Manual p.30 says stance improves the chance; values are NOT in any
-// shipped retail data (catalogue row 79 ❓).
+// Attacker stance bonus, measured (FINDINGS §5): crouch +5, prone +15.
 int retailShooterStanceBonus(int stance /*0 stand, 1 crouch, 2 prone*/);
+// Target stance penalty, measured (FINDINGS §5): crouch 2, prone 4 (subtracted).
+int retailTargetStancePenalty(int stance /*0 stand, 1 crouch, 2 prone*/);
 
-// Returns the to-hit chance in percent, clamped to [0, 95].
+// ---------------------------------------------------------------------------
+// Turn flow, measured (retail_lab/FINDINGS.md)
+// ---------------------------------------------------------------------------
+// §12 CTB AP regeneration: a full pool refills in ~7 s (±0.5) whatever its size
+// (9 AP: 1 AP / 0.80 s; 6 AP: 1 AP / 1.12 s), i.e. rate = maxAP / 7 per second.
+constexpr float retail_ctb_full_refill_seconds = 7.0f;
+// §14 End of combat: back to real time <= 1.0 s after the last visible enemy died (burst
+// animation included); AP are not refilled on the way out.
+constexpr double retail_end_combat_delay = 1.0;
+// §13 Fast Turn Based ("Will accelerate computer AI turns."): computer turn 7.7 s -> 1.45 s.
+constexpr double retail_fast_tb_pace = 1.45 / 7.7;
+
+// ---------------------------------------------------------------------------
+// Turn-based movement / stance AP (retail_lab/FINDINGS.md §10/11, measured)
+// ---------------------------------------------------------------------------
+// AP per retail tile moved: standing walk or run 2/3, crouched 20/17. Prone crawl is NOT
+// measured yet (TODO(retail_lab)); the crouched rate is used. AP stay fractional (retail
+// stores AP as a float and the LED bar shows floor(AP)).
+float retailMoveAPPerTile(int stance /*0 stand, 1 crouch, 2 prone*/);
+// AP to change stance: 2 per step (stand<->crouch<->prone), so prone->stand costs 4.
+int retailStanceChangeAP(int from_stance, int to_stance);
+
+// Returns the to-hit chance in percent (rounded to nearest), clamped to [0, 95].
 int retailHitChance(const HitChanceParams &params);
 
 // ---------------------------------------------------------------------------

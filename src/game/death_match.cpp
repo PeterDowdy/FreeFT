@@ -6,6 +6,7 @@
 #include "game/chr_format.h"
 #include "game/all_orders.h"
 #include "game/character_rules.h"
+#include "game/combat_rules.h"
 #include "game/orders/idle.h"
 #include "game/single_player_mode.h"
 #include "game/weapon.h"
@@ -3195,9 +3196,9 @@ static float ctbMaxAP(const Actor &actor) {
 }
 
 void DeathMatchServer::tickCtbAP(double time_diff) {
-	// Same UNDOCUMENTED base rate as single player CTB (a full pool in 5 s at ctbSpeed 1),
-	// scaled by the AP Regeneration Rate option (game.ctbSpeed, 25..200 %).
-	constexpr float full_refill_seconds = 5.0f;
+	// Same base rate as single player CTB (a full pool in ~7 s at ctbSpeed 1, measured in SP:
+	// retail_lab FINDINGS §12), scaled by the AP Regeneration Rate option (25..200 %).
+	constexpr float full_refill_seconds = retail_ctb_full_refill_seconds;
 	float speed = float(m_options.ap_regen) / 100.0f;
 	for(auto it = m_ctb_ap.begin(); it != m_ctb_ap.end();) {
 		const Actor *actor = m_world.refEntity<Actor>(it->first);
