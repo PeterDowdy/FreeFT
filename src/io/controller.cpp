@@ -4809,7 +4809,12 @@ void Controller::handleSpeechTag(const string &tag) {
 		return;
 	}
 	if(tag == "CAMPAIGN_VICTORY") {
-		openHubModal(HubModal::ending_choice);
+		// Retail: mission26 triggers pick the ending (end_A..end_D movie) and go to the Win
+		// Screen; there is no ending choice.
+		auto *sp = singlePlayerMode();
+		char ending = sp ? sp->retailEnding() : 0;
+		showDialogue(ending ? stdFormat("VICTORY (Ending %c)", ending) : string("VICTORY"),
+					 "The Brotherhood of Steel campaign is complete.");
 		return;
 	}
 	Str map_name = m_world->mapName();

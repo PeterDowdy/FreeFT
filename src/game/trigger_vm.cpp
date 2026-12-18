@@ -1545,6 +1545,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 	if(lo == "quantity - player") {
 		string metric, cmp;
 		splitMetricCmp(op.p2, metric, cmp);
+		if(metric == "reputation") {
+			// mission26 "Good Player" tests Reputation > 0; its "Bad Player" twin has no
+			// comparator and is taken as the complement (<= 0).
+			int rep = SinglePlayerMode::campaignState().karma;
+			if(op.cmp_op.empty())
+				return rep <= op.v;
+			return compareValue(rep, op, cmp);
+		}
 		if(isHumanPlayerRef(op.p1)) {
 			int alive_pcs = 0;
 			int dead_pcs = 0;
@@ -2478,8 +2486,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "brain extraction") {
-		sp.pushToast("Brain Extraction complete — Vault 0 Calculator neutralized!");
-		sp.triggerMissionComplete("VICTORY");
+		// Retail: the extractor effect only; the trigger then sets Player_Gives_Brain /
+		// General_Gives_Brain and the VICTORY triggers play end_A..end_D.
+		sp.pushToast("Brain extraction in progress...");
 		return;
 	}
 
@@ -2571,6 +2580,13 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(!mv.empty()) {
 			m_vars["last_bink_movie"] = 1;
 			m_pending_movie = mv;
+			// mission26 ending movies end_A..end_D decide the campaign ending
+			string lo_mv = toLower(mv);
+			if(auto pos = lo_mv.find("end_"); pos != string::npos && pos + 4 < lo_mv.size()) {
+				char c = lo_mv[pos + 4];
+				if(c >= 'a' && c <= 'd')
+					sp.setRetailEnding(char(c - 'a' + 'A'));
+			}
 		}
 		return;
 	}

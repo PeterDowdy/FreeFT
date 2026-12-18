@@ -397,6 +397,9 @@ class SinglePlayerMode : public GameMode {
 		m_open_gui_other = std::move(other_unit);
 	}
 	const string &openGui() const { return m_open_gui; }
+	// Retail ending (mission26 end_A..end_D movie), 0 if none played
+	void setRetailEnding(char ending) { m_retail_ending = ending; }
+	char retailEnding() const { return m_retail_ending; }
 	const string &openGuiOther() const { return m_open_gui_other; }
 	// Random encounters: spawn the retail force on a missionY landscape. Returns units spawned.
 	int spawnRandomForce(const string &force_name, int seed);
@@ -445,6 +448,7 @@ class SinglePlayerMode : public GameMode {
 
 	static SinglePlayerMode *s_active_instance;
 	string m_open_gui, m_open_gui_other;
+	char m_retail_ending = 0;
 
 	PlayableCharacter *m_pc = nullptr;
 	int m_active_pc = 0;
