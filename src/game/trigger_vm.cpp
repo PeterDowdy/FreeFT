@@ -2847,16 +2847,29 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		return;
 	}
 
-	if(lo == "player move state - stationary" || lo == "player move state - deactivate") {
+	if(lo == "player move state - stationary" || lo == "player move state - deactivate" ||
+	   lo == "player move state - wander" || lo == "player move state - perimeter" ||
+	   lo == "player move state - follow" || lo == "player move state - flee") {
+		// Retail move states. Deactivate switches the player's units off (like the entity
+		// "deactivated" flag); any other move state switches them on again: mission22
+		// "Trench4_Troops_Activate" / "Corridor_Rob_Activate" are Move State - Stationary on
+		// deactivated players (catalogue §5f.2).
 		bool deactivate = (lo == "player move state - deactivate");
+		bool by_player = bool(parseIndexedRef(op.p1, "player_"));
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(!a || a->isDead() || a->factionId() == 0)
+			if(!a || a->isDead() || (!by_player && a->factionId() == 0))
+				continue;
+			if(isHumanPlayerRef(op.p1) && !op.p1.empty())
 				continue;
 			if(op.p1.empty() || actorMatchesTag(a, op.p1)) {
-				a->setOrder(POrder(new IdleOrder()));
-				if(deactivate)
+				if(deactivate) {
+					a->deactivate();
 					m_object_states["deactivated_" + a->tag()] = 1;
+				} else {
+					a->wakeUp();
+				}
+				a->setOrder(POrder(new IdleOrder()));
 			}
 		}
 		return;
@@ -3127,6 +3140,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		};
 
 		auto assignPatrol = [&](Actor *a) {
+			a->wakeUp(); // a new move state activates deactivated units
 			vector<float3> nodes = resolveWaypointsForActor(a);
 			if(nodes.empty())
 				return;

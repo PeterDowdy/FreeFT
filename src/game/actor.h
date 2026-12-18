@@ -185,6 +185,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	Dormancy dormancy() const { return m_dormancy; }
 	bool isDormant() const { return m_dormancy != Dormancy::none; }
 	void wakeUp();
+	// Retail "Player Move State - Deactivate"
+	void deactivate() {
+		if(m_dormancy == Dormancy::none)
+			m_dormancy = Dormancy::deactivated;
+	}
 
 	const Path currentPath() const;
 	const float3 estimateMove(float time_advance) const;
