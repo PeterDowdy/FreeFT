@@ -724,6 +724,67 @@ void testRetailWeaponModes() {
 	printf("  PASS\n");
 }
 
+void testRetailTimedEffects() {
+	printf("[TEST] Retail timed item effects: stage / addiction parsing, save format, derived mods...\n");
+
+	CHECK(fabs(parseRetailDuration("6h") - 6 * 3600.0) < 1e-6);
+	CHECK(fabs(parseRetailDuration("10m") - 600.0) < 1e-6);
+	CHECK(fabs(parseRetailDuration("1m") - 60.0) < 1e-6);
+
+	// Buffout (catalogue §2 Consumables): 1° STR +2 END +3 AGI +2 (6 h), 2° STR -2 ... (18 h)
+	auto stages = parseRetailStages(
+		"6h|strength:2 endurance:3 agility:2|;18h|strength:-2 endurance:-1 agility:-2|;");
+	CHECK(stages.size() == 3 && stages[0].enabled && stages[1].enabled && !stages[2].enabled);
+	CHECK(fabs(stages[0].duration - 21600.0) < 1e-6 && stages[0].attribs.size() == 3);
+	CHECK(stages[1].attribs[1].first == "endurance" && stages[1].attribs[1].second == -1);
+	// RadAway: status-only stages
+	auto radaway = parseRetailStages("2h||radPoints:-35;4h||radPoints:-50;1m||radPoints:-75");
+	CHECK(radaway.size() == 3 && radaway[2].status[0].second == -75 && radaway[2].attribs.empty());
+
+	auto add = parseRetailAddiction("25|48h|strength:-2 endurance:-2 agility:-3 buffoutAddiction:1");
+	CHECK(add && add->chance == 25 && fabs(add->duration - 48 * 3600.0) < 1e-6);
+	CHECK(add->attribs.size() == 4 && add->attribs[3].first == "buffoutAddiction");
+	CHECK(!parseRetailAddiction(""));
+
+	// Save format round trip
+	vector<TimedEffect> effects(2);
+	effects[0].item = "psycho";
+	effects[0].stage = 1;
+	effects[0].remaining = 1234.5;
+	effects[0].overdose = 80;
+	effects[0].applied = true;
+	effects[0].mods = {{"intelligence", -2}, {"normalResist", -25}};
+	effects[1].item = "power_armour";
+	effects[1].stage = TimedEffect::equipment_stage;
+	auto loaded = deserializeTimedEffects(serializeTimedEffects(effects));
+	CHECK(loaded.size() == 2 && loaded[0].item == "psycho" && loaded[0].stage == 1);
+	CHECK(fabs(loaded[0].remaining - 1234.5) < 0.05 && loaded[0].overdose == 80 && loaded[0].applied);
+	CHECK(loaded[0].mods.size() == 2 && loaded[0].mods[1].second == -25);
+	CHECK(loaded[1].stage == TimedEffect::equipment_stage && loaded[1].mods.empty());
+
+	// Derived mods: Psycho DR normal +50, Rad-X radiationResist +50, overdose points
+	SoldierRPG rpg;
+	auto base = retailDerivedStats(rpg);
+	TimedEffect psycho;
+	psycho.item = "psycho";
+	psycho.applied = true;
+	psycho.overdose = 80;
+	psycho.mods = {{"normalResist", 50}, {"radiationResist", 50}, {"maxActionPoints", 2}};
+	rpg.timed_effects.push_back(psycho);
+	auto with = retailDerivedStats(rpg);
+	CHECK(with.resist[(int)RetailDamageType::normal] == base.resist[(int)RetailDamageType::normal] + 50);
+	CHECK(with.rad_resist == base.rad_resist + 50 && with.max_ap == base.max_ap + 2);
+	CHECK(overdosePoints(rpg) == 80 && !isWithdrawing(rpg));
+
+	// Unarmed progression requirements (races.txt punch_table row 5: level 9, unarmed 100, ST 5, AG 7)
+	auto req = parseUnarmedReq("9|100|5|7");
+	CHECK(req && req->level == 9 && req->unarmed == 100 && req->str == 5 && req->agi == 7);
+	CHECK(!parseUnarmedReq(""));
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 void testRetailConversionMapping() {
 	printf("[TEST] Retail map conversion: actor sprites, armour, items & team alignment...\n");
 	using namespace game::retail;
@@ -901,6 +962,7 @@ int main() {
 	testRetailCharacterRules();
 	testRetailWeaponModes();
 	testRetailConversionMapping();
+	testRetailTimedEffects();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/ai_tactics.h"
+#include "game/retail_effects.h"
 #include "game/game_mode.h"
 #include "game/trigger_vm.h"
 #include "game/vehicle.h"
@@ -67,6 +68,9 @@ struct PlacedMine {
 	float damage = 75.0f;
 	bool armed = false;
 	float arm_timer = 1.5f;
+	// Retail trap data (Other_items trap_* columns); empty proto_id: legacy frag mine
+	string proto_id;
+	bool timed = false; // timer mine: explodes when arm_timer runs out
 };
 
 struct PatrolRoute {
@@ -164,6 +168,12 @@ struct SoldierRPG {
 	string equipped_weapon, equipped_armour, equipped_ammo;
 	int equipped_ammo_count = 0;
 	vector<Pair<string, int>> saved_items;
+
+	// Retail timed item effects (chem stages, addiction, equipment; retail_effects.h)
+	vector<TimedEffect> timed_effects;
+	double overdose_accum = 0.0;
+	// Charges used of the partly used SkillConsumable per proto id (Tool Kit: 5 uses)
+	std::map<string, int> tool_uses;
 };
 
 struct VehicleState {
@@ -418,6 +428,10 @@ class SinglePlayerMode : public GameMode {
 	bool useRadAway(Actor *actor);
 	bool useChem(Actor *actor, const string &chem_id = "");
 	bool useUtilityItem(Actor *actor);
+	// Retail data-driven item use (timed chems, books, traps); handled: item is one of those
+	bool useRetailItem(Actor *actor, const Item &item, bool &handled);
+	// Advances retail timed effects of the squad outside missions (world map travel / rest)
+	void advanceSquadGameTime(double game_seconds);
 	void syncSquadToCampaignState();
 	void saveWorldDelta();
 	void loadWorldDelta();
@@ -461,6 +475,14 @@ class SinglePlayerMode : public GameMode {
 	bool isMissionComplete() const { return m_mission_complete; }
 
   private:
+	SoldierRPG *retailItemUser(Actor *actor, string &name);
+	bool consumeRetailItem(Actor *actor, SoldierRPG &rpg, const string &name, int entry_id);
+	int applyRetailConsumable(Actor *actor, SoldierRPG &rpg, const string &name,
+							  const OtherItemProto &);
+	bool placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_id);
+	bool useToolCharge(Actor *actor, SoldierRPG &rpg, const char *skill);
+	void tickRetailItems(Actor *actor, SoldierRPG &rpg, const string &name, double game_seconds);
+
 	static ActorInventory defaultSquadInventory();
 	static ActorInventory tutorial1Inventory();
 	static ActorInventory buildInventoryFromSnapshot(const SoldierRPG &rpg);

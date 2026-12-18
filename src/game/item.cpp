@@ -58,6 +58,41 @@ OtherItemProto::OtherItemProto(const TupleParser &parser) : ProtoImpl(parser) {
 		skill_use = parser("skill_use");
 	if(parser.has("uses"))
 		uses = parser.get<int>("uses");
+	if(parser.has("stages"))
+		stages = parseRetailStages(parser("stages"));
+	if(parser.has("addiction"))
+		addiction = parseRetailAddiction(parser("addiction"));
+	if(parser.has("overdose"))
+		overdose = parser.get<int>("overdose");
+	if(parser.has("book_skill"))
+		book_skill = parser("book_skill");
+	if(parser.has("trap_kind")) {
+		RetailTrapData td;
+		td.kind = fromString<RetailTrapKind>(parser("trap_kind"));
+		if(parser.has("trap_damage")) {
+			string text = parser("trap_damage");
+			td.min_dmg = atoi(text.c_str());
+			auto colon = text.find(':');
+			td.max_dmg = max(td.min_dmg, colon == string::npos ? td.min_dmg : atoi(text.c_str() + colon + 1));
+		}
+		if(parser.has("trap_damage_type"))
+			td.damage_type = fromString<DamageType>(parser("trap_damage_type"));
+		if(parser.has("trap_special"))
+			td.special = fromString<SpecialDamage>(parser("trap_special"));
+		if(parser.has("trap_radius"))
+			td.radius = parser.get<float>("trap_radius");
+		if(parser.has("trap_variant")) {
+			string text = parser("trap_variant");
+			td.dmg_mult = atof(text.c_str());
+			auto colon = text.find(':');
+			td.armour_mult = colon == string::npos ? 1.0f : atof(text.c_str() + colon + 1);
+		}
+		if(parser.has("trap_difficulty"))
+			td.difficulty = parser.get<int>("trap_difficulty");
+		if(parser.has("trap_timer"))
+			td.timer_ms = parser.get<int>("trap_timer");
+		trap = td;
+	}
 }
 
 int OtherItemProto::skillBonus(Str skill) const {

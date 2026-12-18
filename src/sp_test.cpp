@@ -251,6 +251,119 @@ MapResult testMap(const string &map_name, int total_ticks) {
 	return res;
 }
 
+// --items <map>: retail item behaviour check (catalogue §2): timed chem stages, books, natural
+// attack progression, multi-mode melee weapons, data-driven traps. Returns failure count.
+int testRetailItems(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const char *what) {
+		printf("  %-60s %s\n", what, ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	World world(map_name, World::Mode::single_player);
+	world.assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world.gameMode());
+	const PlayableCharacter *pc = sp ? sp->pc(PCIndex(0, 0)) : nullptr;
+	Actor *actor = pc ? world.refEntity<Actor>(pc->entityRef()) : nullptr;
+	if(!actor) {
+		printf("  no player actor\n");
+		return 1;
+	}
+	EntityRef ref = actor->ref();
+	SoldierRPG &rpg = *sp->soldierRPGForEntity(ref);
+	auto give = [&](const char *id, ProtoId type) {
+		ProtoIndex idx = findProto(id, type);
+		if(idx.isValid())
+			actor->giveItem(Item(idx), 1);
+		return idx.isValid() ? Item(idx) : Item();
+	};
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++)
+			world.simulate(1.0 / 60.0);
+		actor = world.refEntity<Actor>(ref);
+	};
+	step(2);
+
+	// Buffout: 1° STR +2 END +3 AGI +2 for 6 game hours
+	int str = rpg.str, end = rpg.end, agi = rpg.agi;
+	bool handled = false;
+	Item buffout = give("buffout", ProtoId::other);
+	bool used = sp->useRetailItem(actor, buffout, handled);
+	check(used && handled, "Buffout used through retail data");
+	check(rpg.timed_effects.size() >= 1 && rpg.timed_effects[0].stage == 0 &&
+			  rpg.timed_effects[0].remaining > 6 * 3600.0 - 1.0,
+		  "Buffout stage 1 runs for 6 game hours");
+	check(rpg.str >= str && rpg.end >= end && rpg.agi >= agi &&
+			  (rpg.str + rpg.end + rpg.agi) > (str + end + agi),
+		  "Buffout raises STR / END / AGI");
+	step(30);
+	check(!rpg.timed_effects.empty(), "effect still active after 0.5 s of game time");
+
+	// Stage transition over game time (world-map hours): Buffout 2° STR -2 END -1 AGI -2
+	{
+		auto &camp = SinglePlayerMode::campaignState();
+		camp.squad_roster.clear();
+		for(auto &[name, srpg] : camp.soldiers)
+			if(&srpg == &rpg)
+				camp.squad_roster.push_back(name);
+		printf("  (soldier: %s, effects %d)\n",
+			   camp.squad_roster.empty() ? "?" : camp.squad_roster[0].c_str(),
+			   (int)rpg.timed_effects.size());
+	}
+	sp->advanceSquadGameTime(7 * 3600.0);
+	check(!rpg.timed_effects.empty() && rpg.timed_effects[0].stage == 1 && rpg.str <= str &&
+			  rpg.agi <= agi,
+		  "Buffout secondary (crash) stage after 7 game hours");
+	sp->advanceSquadGameTime(20 * 3600.0);
+	bool dose_left = false;
+	for(auto &e : rpg.timed_effects)
+		dose_left |= e.isDose();
+	check(!dose_left && rpg.str == str && rpg.end == end && rpg.agi == agi,
+		  "Buffout ends after 24 game hours, stats restored");
+
+	// Book: Zen and the Art of Piloting raises Pilot
+	int pilot = rpg.skills[(int)SkillId::pilot];
+	Item book = give("zen_and_piloting", ProtoId::other);
+	sp->useRetailItem(actor, book, handled);
+	check(handled && rpg.skills[(int)SkillId::pilot] > pilot, "Pilot book raises Pilot skill");
+
+	// Natural attacks: unarmed progression proto chosen for the soldier
+	check(actor->punchWeapon() && Str(actor->punchWeapon()->id).startsWith("_punch_v"),
+		  "punch weapon from retail punch_table progression");
+	check(actor->kickWeapon() && Str(actor->kickWeapon()->id).startsWith("_kick_v"),
+		  "kick weapon from retail kick_table progression");
+
+	// Knife: retail swing (default) + thrust (alternate, dmg x1.3, Melee AP 4)
+	ProtoIndex knife_idx = findProto("knife", ProtoId::weapon);
+	if(knife_idx.isValid()) {
+		auto &knife = static_cast<const WeaponProto &>(getProto(knife_idx));
+		auto alt = knife.alternateMeleeMode();
+		check(alt && knife.findMode(*alt) && knife.findMode(*alt)->name == "thrust" &&
+				  knife.apCost(*alt) == 4,
+			  "knife has retail thrust mode (4 AP) besides swing");
+		actor->giveItem(Item(knife_idx), 1);
+		world.sendOrder(new EquipItemOrder(Item(knife_idx)), ref);
+		step(20);
+		auto mode = actor->validateAttackMode(none);
+		check(mode && knife.findMode(*mode) && knife.findMode(*mode)->name == "swing",
+			  "knife default attack is retail Mode[0] swing");
+		check(actor->proto().attackAnimId(*alt, Stance::stand, WeaponClass::knife) != -1,
+			  "thrust plays the knife's melee animation");
+	}
+
+	// Trap: T13 mine placed with retail data
+	size_t mines = sp->placedMines().size();
+	Item mine = give("mine_frag", ProtoId::other);
+	sp->useRetailItem(actor, mine, handled);
+	check(sp->placedMines().size() == mines + 1 && sp->placedMines().back().proto_id == "mine_frag" &&
+			  fabs(sp->placedMines().back().radius - 20.0f) < 0.01f,
+		  "T13 mine placed with retail radius (5 tiles)");
+	Item dyn = give("dynamite_charge", ProtoId::other);
+	sp->useRetailItem(actor, dyn, handled);
+	check(sp->placedMines().size() == mines + 2 && sp->placedMines().back().timed,
+		  "Dynamite set as a timer mine");
+	return failures;
+}
+
 void printUsage(const char *prog) {
 	printf("Usage: %s [options]\n"
 		   "Options:\n"
@@ -303,6 +416,14 @@ int main(int argc, char **argv) {
 				fprintf(stderr, "Error: --max-maps must be >= 1\n");
 				return 1;
 			}
+		} else if(strcmp(argv[a], "--items") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Retail item checks on %s:\n", argv[a + 1]);
+			int failures = testRetailItems(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--tb") == 0 && a + 1 < argc) {
 			g_tb_option = atoi(argv[++a]);
 		} else if(strcmp(argv[a], "--help") == 0 || strcmp(argv[a], "-h") == 0) {

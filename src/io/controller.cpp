@@ -5663,6 +5663,9 @@ void Controller::onInput(const InputEvent &event) {
 				return AttackMode::burst;
 			if(shift_held && weapon.canKick())
 				return AttackMode::kick;
+			// retail second melee mode (thrust, overload, jab ...) in place of burst
+			if(auto alt = weapon.proto().alternateMeleeMode(); alt && m_prefer_burst)
+				return *alt;
 			return none;
 		};
 		auto resolveAttackMode = [&](const Actor *a, Maybe<AttackMode> req_mode) -> AttackMode {
@@ -6610,8 +6613,11 @@ void Controller::update(double time_diff) {
 				string low = iname;
 				for(char &c : low)
 					c = (char)std::tolower((unsigned char)c);
-				bool ok = false;
-				if(low.find("stimpak") != string::npos || low.find("stimpack") != string::npos)
+				bool ok = false, handled = false;
+				// Retail data-driven items first (timed chems, books, traps)
+				ok = sp->useRetailItem(actor, used_item, handled);
+				if(handled) {
+				} else if(low.find("stimpak") != string::npos || low.find("stimpack") != string::npos)
 					ok = sp->useStimpak(actor);
 				else
 					ok = sp->useUtilityItem(actor);

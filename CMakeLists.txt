@@ -162,6 +162,7 @@ set(SOURCES_freeft_game
     game/proto.cpp
     game/retail_entities.cpp
     game/single_player_mode.cpp
+    game/retail_effects.cpp
     game/sprite.cpp
     game/sprite_legacy.cpp
     game/sprites.cpp
