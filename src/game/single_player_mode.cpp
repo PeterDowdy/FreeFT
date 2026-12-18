@@ -12,7 +12,6 @@
 #include "game/bunker_roster.h"
 #include "game/container.h"
 #include "game/door.h"
-#include "game/epilogue.h"
 #include "game/perks.h"
 #include "game/retail_campaign.h"
 #include "game/trigger.h"
@@ -3252,58 +3251,15 @@ bool SinglePlayerMode::isTrapDetected(EntityRef ref) const {
 	return ref && m_detected_traps.count(ref.index()) > 0;
 }
 
-bool SinglePlayerMode::canChooseBarnakyEnding() const {
-	bool has_locket = hasGlobalVar("marias_locket");
-	if(!has_locket) {
-		for(int i = 0; i < pcCount(); i++) {
-			const PlayableCharacter *p = pcAt(i);
-			if(!p)
-				continue;
-			const Actor *actor = m_world.refEntity<Actor>(p->entityRef());
-			if(!actor || actor->isDead())
-				continue;
-			const ActorInventory &inv = actor->inventory();
-			for(int k = 0; k < inv.size(); k++) {
-				string id_lo = toLower(inv[k].item.id());
-				if(id_lo.find("locket") != string::npos) {
-					has_locket = true;
-					break;
-				}
-			}
-			if(has_locket)
-				break;
-		}
-	}
-	bool barnaky_flag = hasGlobalVar("barnaky_locket") || hasGlobalVar("barnaky");
-	return game::canChooseBarnakyEnding(campaignState().karma, has_locket, barnaky_flag);
-}
+// Retail Fallout Tactics ends with one of the four end movies (End_a..End_d), chosen by the
+// mission26 triggers; there is no ending menu, no "Sacrifice General Barnaky" choice and no
+// epilogue slides. FreeFT's invented ending prose (epilogue.cpp) was removed. These stubs stay
+// only because the (unreachable) ending-choice modal in the UI still references them.
+bool SinglePlayerMode::canChooseBarnakyEnding() const { return false; }
 
-vector<string> SinglePlayerMode::buildEndingSlides(int ending_idx) const {
-	const auto &state = campaignState();
-	auto ep_slides = game::generateFullEpilogue(ending_idx, state.karma, brotherhoodRank(),
-												state.completed_missions, state.global_vars);
-	vector<string> slides;
-	slides.reserve(ep_slides.size());
-	for(const auto &s : ep_slides) {
-		if(s.title.empty())
-			slides.push_back(s.body);
-		else
-			slides.push_back(s.title + "\n\n" + s.body);
-	}
-	return slides;
-}
+vector<string> SinglePlayerMode::buildEndingSlides(int) const { return {}; }
 
-string SinglePlayerMode::endingMovieForChoice(int ending_idx) const {
-	if(ending_idx == 1 && campaignState().karma < 0)
-		return "End_d";
-	if(ending_idx == 0)
-		return "End_a";
-	if(ending_idx == 1)
-		return "End_b";
-	if(ending_idx == 2)
-		return "End_c";
-	return "End_a";
-}
+string SinglePlayerMode::endingMovieForChoice(int) const { return ""; }
 
 void SinglePlayerMode::pushToast(string msg) {
 	if(msg.empty())

@@ -101,7 +101,6 @@ set(HEADERS_freeft_game
     game/door.h
     game/entity.h
     game/entity_map.h
-    game/epilogue.h
     game/game_mode.h
     game/impact.h
     game/inventory.h
@@ -154,7 +153,6 @@ set(SOURCES_freeft_game
     game/entity.cpp
     game/entity_map.cpp
     game/entity_world_proxy.cpp
-    game/epilogue.cpp
     game/faction.cpp
     game/game_mode.cpp
     game/impact.cpp
