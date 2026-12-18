@@ -2887,54 +2887,10 @@ bool SinglePlayerMode::repairCampaignVehicle() {
 	return true;
 }
 
-bool SinglePlayerMode::refuelCampaignVehicle() {
-	auto &state = campaignState();
-	string canon_state = canonicalVehicleType(state.vehicle);
-	bool matches_active = m_vehicle_initialized && !m_vehicle.type.empty() &&
-						  canonicalVehicleType(m_vehicle.type) == canon_state;
-	string vtype = matches_active ? m_vehicle.type : canon_state;
-	if(vtype.empty() || vtype == "None (On Foot)") {
-		pushToast("No active campaign vehicle to refuel.");
-		return false;
-	}
-
-	int max_hp = 0;
-	float max_fuel = 0.0f;
-	int seats = 0;
-	if(matches_active) {
-		max_fuel = m_vehicle.max_fuel;
-	} else {
-		vehicleStatsForType(state.vehicle, max_hp, max_fuel, seats);
-	}
-	float cur_fuel = matches_active ?
-						 m_vehicle.fuel :
-						 (state.vehicle_fuel >= 0.0f ? state.vehicle_fuel : max_fuel);
-	float missing_fuel = max(0.0f, max_fuel - cur_fuel);
-	bool needs_ammo = matches_active && m_vehicle.has_cannon &&
-					  m_vehicle.cannon_ammo < m_vehicle.max_cannon_ammo;
-	if(missing_fuel <= 0.5f && !needs_ammo) {
-		pushToast(vtype + " fuel tank is already full.");
-		return false;
-	}
-
-	int base_cost = max(10, int(std::ceil(missing_fuel * 1.5f)) + (needs_ammo ? 40 : 0));
-	int cost = barterBuyPrice(base_cost);
-	if(state.scrip < cost) {
-		pushToast("Need " + std::to_string(cost) + " Scrip to refuel " + vtype + ".");
-		return false;
-	}
-
-	state.scrip -= cost;
-	state.vehicle_fuel = max_fuel;
-	if(matches_active) {
-		m_vehicle.fuel = m_vehicle.max_fuel;
-		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
-		syncVehicleInstanceFromState();
-	}
-	pushToast(vtype + " refueled to " + std::to_string(int(std::round(max_fuel))) +
-			  " for " + std::to_string(cost) + " Scrip.");
-	return true;
-}
+// Retail vehicles use no fuel (no fuel field in any vehicle .ent), so there is nothing to buy:
+// the FreeFT paid refuel (which also topped up the cannon) was removed. Kept as a stub for the
+// bunker mechanic's Refuel button in src/io.
+bool SinglePlayerMode::refuelCampaignVehicle() { return false; }
 
 bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
 	auto &state = campaignState();
