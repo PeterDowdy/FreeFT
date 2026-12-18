@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "base.h"
+#include "game/character_rules.h"
 #include "game/crit_table.h"
 #include "game/entity.h"
 #include "game/entity_map.h"
@@ -9,6 +10,7 @@
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/retail_campaign.h"
+#include "game/single_player_mode.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
@@ -440,17 +442,163 @@ EntityRef makeTestEntityRef(int index, int unique_id) {
 	return ref;
 }
 
-void testPerksVehiclesAndWorldMap() {
-	printf("[TEST] PerkDatabase (107 perks, 22 traits), VehicleInstance & WorldFogOfWar...\n");
+void testRetailCharacterRules() {
+	printf("[TEST] Retail character rules (XP curve, skills, AP, HP, races)...\n");
 
-	// 1. PerkDatabase verification
+	// XP table (exe @0x4a3e74) and x1.25 / 2 significant digits beyond level 15
+	int xp_expected[] = {0,		1000,	2000,	4000,	7000,	10000,	15000, 20000,
+						 30000, 45000,	60000,	80000,	100000, 130000, 170000, 210000,
+						 260000, 330000, 410000, 510000, 640000, 810000};
+	for(int l = 1; l <= 22; l++)
+		CHECK(retail::xpForLevel(l) == xp_expected[l - 1]);
+	CHECK(retail::levelForXP(0) == 1);
+	CHECK(retail::levelForXP(1999) == 2);
+	CHECK(retail::levelForXP(170000) == 15);
+	CHECK(retail::levelForXP(2000000000) == retail::max_level);
+
+	// Skill formulas (exe 0x60f320)
+	int sp[7] = {6, 5, 7, 4, 5, 8, 5}; // S P E C I A L
+	CHECK(retail::skillBase((int)SkillId::small_guns, sp) == 37);
+	CHECK(retail::skillBase((int)SkillId::unarmed, sp) == 58);
+	CHECK(retail::skillBase((int)SkillId::first_aid, sp) == 50);
+	CHECK(retail::skillBase((int)SkillId::gambling, sp) == 25);
+	CHECK(retail::skillBase((int)SkillId::outdoorsman, sp) == 24);
+	CHECK(retail::skillGainPerPoint(false) == 1 && retail::skillGainPerPoint(true) == 2);
+
+	// AP = 5 + AG/2; HP per level 3 + EN/2
+	CHECK(retail::baseActionPoints(8) == 9 && retail::baseActionPoints(5) == 7);
+	CHECK(retail::hpPerLevel(5, false, 0) == 5 && retail::hpPerLevel(8, true, 1) == 18);
+
+	SoldierRPG rpg;
+	rpg.str = 6, rpg.per = 5, rpg.end = 7, rpg.cha = 4, rpg.intel = 5, rpg.agi = 8, rpg.lck = 5;
+	rpg.tag_skills = {(int)SkillId::small_guns};
+	rpg.traits = {"Gifted"};
+	SinglePlayerMode::finalizeNewSoldier(rpg);
+	CHECK(rpg.agi == 9 && rpg.str == 7);
+	CHECK(rpg.skills[(int)SkillId::small_guns] == 5 + 4 * 9 + 20 - 10);
+	auto d = retailDerivedStats(rpg);
+	CHECK(d.max_ap == 9);
+	CHECK(d.max_hp == 15 + 7 + 2 * 8);
+	CHECK(d.skill_rate == 5 + 2 * 6 - 5);
+	CHECK(d.perk_rate == 3);
+	rpg.perks = {"Action Boy"};
+	CHECK(retailDerivedStats(rpg).max_ap == 10);
+	rpg.traits.push_back("Kamikaze");
+	CHECK(retailDerivedStats(rpg).max_ap == 10);
+
+	// Level-ups: perks every 3 levels for humans, HP 3 + EN/2
+	SoldierRPG lv;
+	SinglePlayerMode::finalizeNewSoldier(lv);
+	int perks = 0;
+	for(int l = 2; l <= 9; l++) {
+		lv.level = l;
+		auto lu = retailApplyLevelUp(lv);
+		CHECK(lu.hp_gain == 3 + lv.end / 2);
+		perks += lu.perk ? 1 : 0;
+		CHECK(lu.perk == (l % 3 == 0));
+	}
+	CHECK(perks == 3);
+
+	// Races
+	CHECK(retail::raceRules("super_mutant").hp_base == 25);
+	CHECK(retail::raceRules("ghoul").perk_rate == 4);
+	CHECK(retail::raceRules("dog").perk_rate == 2);
+	CHECK(retail::raceRules("robot").perk_rate == retail::never_perk_rate);
+	CHECK(retail::raceRules("deathclaw").stat_max[5] == 16);
+	SoldierRPG robby;
+	robby.race = "robot";
+	robby.str = 10, robby.per = 7, robby.end = 7, robby.cha = 1, robby.intel = 4, robby.agi = 8,
+	robby.lck = 5;
+	robby.level_hp = 30;
+	auto rd = retailDerivedStats(robby);
+	CHECK(rd.max_hp == 54); // recruits/robby.ent
+	CHECK(rd.rad_resist == 100 && rd.poison_resist == 100);
+	CHECK(rd.skill_rate == 5 + 8 + 5);
+	// Brotherhood ranks & reputation titles (exe @0x4a8f30 / @0x4a8f6c)
+	CHECK(string(retail::rankName(0)) == "Civilian" && string(retail::rankName(13)) == "General");
+	CHECK(retail::rankIndex("Knight Commander") == 8 && retail::rankIndex("Elder") == -1);
+	CHECK(retail::rankIndexForLevel(1) == 1 && retail::rankIndexForLevel(99) == 13);
+	CHECK(string(retail::reputationTitle(1001)) == "Savior of the Wasteland");
+	CHECK(string(retail::reputationTitle(1000)) == "Guardian of the Wastes");
+	CHECK(string(retail::reputationTitle(100)) == "Warrior");
+	CHECK(string(retail::reputationTitle(-99)) == "Warrior");
+	CHECK(string(retail::reputationTitle(-100)) == "Betrayer");
+	CHECK(string(retail::reputationTitle(-1000)) == "Demon Spawn");
+
+	SoldierRPG lvr = robby;
+	lvr.levels_since_perk = 1;
+	for(int l = 2; l <= 50; l++) {
+		lvr.level = l;
+		CHECK(!retailApplyLevelUp(lvr).perk);
+	}
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+void testPerksVehiclesAndWorldMap() {
+	printf("[TEST] PerkDatabase (101 retail perks, 27 traits), VehicleInstance & WorldFogOfWar...\n");
+
+	// 1. PerkDatabase verification (retail BOS.exe perk table @0x4a4500)
 	auto &pdb = PerkDatabase::instance();
-	CHECK(pdb.allPerks().size() >= 100);
-	CHECK(pdb.allTraits().size() == 22);
+	CHECK(pdb.allPerks().size() == 101);
+	CHECK(pdb.allTraits().size() == 27);
 	CHECK(pdb.findPerk("Sniper") != nullptr);
-	CHECK(pdb.findPerk("Cautious Nature") != nullptr);
 	CHECK(pdb.findPerk("Road Warrior") != nullptr);
 	CHECK(pdb.findTrait("Fast Shot") != nullptr);
+	CHECK(pdb.findTrait("Sex Appeal") == nullptr);
+	CHECK(pdb.findTrait("Domesticated") && pdb.findTrait("Domesticated")->races == "deathclaw");
+	for(const char *removed : {"Animal Friend", "Brawny", "Earlier Sequence", "Empathy", "Scrounger"})
+		CHECK(pdb.findPerk(removed) == nullptr);
+	for(const char *added : {"Bracing", "Bonehead", "Stat!", "Rad Child", "Bonsai", "Psychotic",
+							 "Brutish Hulk"})
+		CHECK(pdb.findPerk(added) != nullptr);
+	// Retail rank -1 perks exist but are never offered
+	const PerkDef *cautious = pdb.findPerk("Cautious Nature");
+	CHECK(cautious && cautious->disabled);
+	int racial_max[7] = {10, 10, 10, 10, 10, 10, 10};
+	int sp[7] = {10, 10, 10, 10, 10, 10, 10};
+	int sk[18];
+	for(int &v : sk)
+		v = 100;
+	CHECK(!pdb.meetsRequirements(*cautious, 20, sp, racial_max, sk, "human", 0));
+	const PerkDef *action_boy = pdb.findPerk("Action Boy");
+	CHECK(action_boy && action_boy->min_level == 12 && action_boy->max_ranks == 2);
+	CHECK(pdb.meetsRequirements(*action_boy, 12, sp, racial_max, sk, "human", 1));
+	CHECK(!pdb.meetsRequirements(*action_boy, 12, sp, racial_max, sk, "human", 2));
+	CHECK(!pdb.meetsRequirements(*action_boy, 11, sp, racial_max, sk, "human", 0));
+	// "must be under" requirement (Heave Ho!: ST < 9)
+	const PerkDef *heave = pdb.findPerk("Heave Ho!");
+	CHECK(heave && heave->special_req[0] == -9);
+	CHECK(!pdb.meetsRequirements(*heave, 6, sp, racial_max, sk, "human", 0));
+	sp[0] = 8;
+	CHECK(pdb.meetsRequirements(*heave, 6, sp, racial_max, sk, "human", 0));
+	// "below racial max" requirement (Gain Strength)
+	const PerkDef *gain_str = pdb.findPerk("Gain Strength");
+	CHECK(gain_str && gain_str->special_req[0] == PerkDef::below_racial_max);
+	CHECK(pdb.meetsRequirements(*gain_str, 12, sp, racial_max, sk, "human", 0));
+	sp[0] = 10;
+	CHECK(!pdb.meetsRequirements(*gain_str, 12, sp, racial_max, sk, "human", 0));
+	// Two skill requirements with OR (Mr. Fixit) / AND (Master Thief: Steal & Lockpick)
+	const PerkDef *fixit = pdb.findPerk("Mr. Fixit");
+	CHECK(fixit && fixit->skill_op == 1);
+	for(int &v : sk)
+		v = 0;
+	sk[(int)SkillId::science] = 40;
+	CHECK(pdb.meetsRequirements(*fixit, 12, sp, racial_max, sk, "human", 0));
+	CHECK(!pdb.meetsRequirements(*fixit, 12, sp, racial_max, sk, "deathclaw", 0));
+	const PerkDef *mthief = pdb.findPerk("Master Thief");
+	CHECK(mthief && mthief->skill_op == 2 && mthief->skill1 == (int)SkillId::steal);
+	sk[(int)SkillId::steal] = 50;
+	CHECK(!pdb.meetsRequirements(*mthief, 12, sp, racial_max, sk, "human", 0));
+	sk[(int)SkillId::lockpick] = 50;
+	CHECK(pdb.meetsRequirements(*mthief, 12, sp, racial_max, sk, "human", 0));
+	// Race only / exclusions
+	const PerkDef *rad_child = pdb.findPerk("Rad Child");
+	CHECK(rad_child && pdb.meetsRequirements(*rad_child, 3, sp, racial_max, sk, "ghoul", 0));
+	CHECK(!pdb.meetsRequirements(*rad_child, 3, sp, racial_max, sk, "human", 0));
+	const PerkDef *more_crit = pdb.findPerk("More Criticals");
+	CHECK(more_crit && !pdb.meetsRequirements(*more_crit, 6, sp, racial_max, sk, "super_mutant", 0));
 
 	// 2. VehicleInstance: hull DT/DR mitigation, seat boarding/firing ports, weighted trunk limits
 	VehicleInstance apc("APC", 1, float3(10.0f, 0.0f, 10.0f), 0.0f, 0);
@@ -558,11 +706,10 @@ void testRetailCampaignGraph() {
 	CHECK(exitDestination("bunker01.xml").empty());
 	CHECK(startsUnlocked("mission01.xml") && !startsUnlocked("mission02.xml"));
 
-	// campaign.txt: 109 random forces, 42 Y landscapes, 66 bos.cam recruits, 13 ranks
+	// campaign.txt: 109 random forces, 42 Y landscapes, 66 bos.cam recruits
 	CHECK(g_force_count == 109);
 	CHECK(g_landscape_count == 42);
 	CHECK(g_recruit_count == 66);
-	CHECK(rank_count == 13 && rankIndex("General") == 12 && rankIndex("Senior Initiate") == 1);
 
 	const Force *raiders = findForce("RaiderFight03_Hard");
 	CHECK(raiders != nullptr);
@@ -606,6 +753,7 @@ int main() {
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
 	testRetailCampaignGraph();
+	testRetailCharacterRules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

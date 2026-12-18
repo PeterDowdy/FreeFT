@@ -248,7 +248,7 @@ for tag, op, path in pool:
     desc = chars.get(("desc_" + disp).lower(), "")
     female = 1 if ai.get(16, 0) else 0
     w("\t{%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, {%s}, {%s}, {%s}}," % (
-        cstr(tag), cstr(path.split("/")[-1]), cstr(name), cstr(desc), cstr(d.get("Rank") or "Initiate"),
+        cstr(tag), cstr(path.split("/")[-1]), cstr(name), cstr(desc), cstr(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", d.get("Rank") or "Initiate")),
         cstr(sprite), cstr(SPRITE_PROTO.get(sprite.lower(), "male")),
         cstr(RACE.get(d.get("Race Type"), "human")), cstr(armour_name(d)),
         d.get("Current Attributes", {}).get("hitPoints", 0), ai.get(7, 0),

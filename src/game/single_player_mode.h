@@ -96,8 +96,14 @@ struct SoldierRPG {
 		return seq;
 	}
 	int level = 1, xp = 0, skill_points = 0, pending_perk_points = 0;
-	int skills[skill_count] = {45, 25, 25, 40, 40, 35, 35, 25, 30,
-							   30, 30, 30, 30, 30, 25, 25, 25, 30};
+	// Retail Derived[0]: HP gained from level-ups (-1 = unknown, estimated for old saves)
+	int level_hp = -1;
+	// Retail levSincePerk counter; new characters start at 1 (exe 0x607bf9)
+	int levels_since_perk = 1;
+	// Retail skills = SPECIAL formula + tags + traits + bought (see character_rules.h);
+	// these defaults are the formula values for the default 6/6/6/5/6/7/5 soldier.
+	int skills[skill_count] = {33, 14, 14, 56, 46, 28, 54, 12, 21,
+							   23, 21, 23, 24, 18, 26, 20, 27, 24};
 	int radiation = 0;
 	double rad_accum = 0.0;
 	int poison = 0;
@@ -257,6 +263,9 @@ class SinglePlayerMode : public GameMode {
 
 	SoldierRPG &soldierRPG(const string &name);
 	static void clampRacialStats(SoldierRPG &rpg);
+	// New character from base SPECIAL + tags + traits: applies trait modifiers, racial clamps and
+	// derives skills/AP per retail rules
+	static void finalizeNewSoldier(SoldierRPG &rpg);
 	SoldierRPG *activeSoldierRPG();
 	const SoldierRPG *activeSoldierRPG() const;
 	SoldierRPG *soldierRPGForEntity(EntityRef ref);

@@ -60,7 +60,7 @@ struct Recruit {
 	const char *ent;
 	const char *name;
 	const char *desc;
-	const char *rank; // retail rank id, e.g. "SeniorInitiate"
+	const char *rank; // retail rank name, e.g. "Senior Initiate" (character_rules rankIndex)
 	const char *sprite;
 	const char *actor_proto;
 	const char *race;
@@ -84,11 +84,6 @@ extern const int g_quartermaster_count;
 extern const Recruit g_recruits[];
 extern const int g_recruit_count;
 
-// Retail BoS rank ladder (manual p.55, misc.txt name_*): 0 = Initiate .. 12 = General.
-constexpr int rank_count = 13;
-const char *rankId(int idx);   // "SeniorInitiate"
-const char *rankName(int idx); // "Senior Initiate"
-int rankIndex(Str rank);	   // accepts id or display name; -1 if unknown
 
 // Locations
 const Location *findLocationByKey(Str key);	 // "MISSION_NAME_20", "mission_name_B03", "bunker02"

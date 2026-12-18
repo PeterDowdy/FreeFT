@@ -4,6 +4,7 @@
 #include "game/world.h"
 
 #include "audio/device.h"
+#include "game/character_rules.h"
 #include "game/single_player_mode.h"
 #include "hud/multi_player_menu.h"
 #include "io/game_loop.h"
@@ -1016,9 +1017,19 @@ class SelectCharDialog : public ui::Window {
 				  "TAGGED SKILLS (+20%)");
 		ty += 26.0f;
 		SoldierRPG base_rpg;
+		base_rpg.str = p.stats[0];
+		base_rpg.per = p.stats[1];
+		base_rpg.end = p.stats[2];
+		base_rpg.cha = p.stats[3];
+		base_rpg.intel = p.stats[4];
+		base_rpg.agi = p.stats[5];
+		base_rpg.lck = p.stats[6];
+		base_rpg.race = s_race_ids[p.race_idx];
+		base_rpg.tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
+		SinglePlayerMode::finalizeNewSoldier(base_rpg);
 		for(int i = 0; i < 3; i++) {
 			int sk = p.tags[i];
-			int val = base_rpg.skills[sk] + 20;
+			int val = base_rpg.skills[sk];
 			font.draw(out, float2(tx, ty), {Color(145, 245, 155), ColorId::black},
 					  stdFormat("[*] %s", SoldierRPG::skillName(sk)));
 			font.draw(out, float2(float(tag_box.ex() - 56), ty),
@@ -1134,14 +1145,8 @@ class SelectCharDialog : public ui::Window {
 				port = port.substr(5);
 			rpg.portrait_icon = port;
 		}
-		SinglePlayerMode::clampRacialStats(rpg);
 		rpg.tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
-		for(int sk : rpg.tag_skills) {
-			if(sk >= 0 && sk < SoldierRPG::skill_count)
-				rpg.skills[sk] += 20;
-		}
-		rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
-		rpg.ap = rpg.max_ap;
+		SinglePlayerMode::finalizeNewSoldier(rpg);
 		cs.soldiers[p.name] = rpg;
 	}
 
@@ -1291,6 +1296,9 @@ class CharCreateDialog : public ui::Window {
 			}
 			if(event.value == 11) { // Cycle race
 				m_race_idx = (m_race_idx + 1) % arraySize(s_race_labels);
+				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
+				for(int i = 0; i < 7; i++)
+					m_stats[i] = clamp(m_stats[i], race.stat_min[i], race.stat_max[i]);
 				refreshLabels();
 				return true;
 			}
@@ -1312,11 +1320,12 @@ class CharCreateDialog : public ui::Window {
 			if(event.value >= 20 && event.value < 34) {
 				int idx = (event.value - 20) / 2;
 				bool inc = ((event.value - 20) % 2) == 1;
+				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				if(inc) {
-					if(pointsLeft() > 0 && m_stats[idx] < 10)
+					if(pointsLeft() > 0 && m_stats[idx] < race.stat_max[idx])
 						m_stats[idx]++;
 				} else {
-					if(m_stats[idx] > 1)
+					if(m_stats[idx] > race.stat_min[idx])
 						m_stats[idx]--;
 				}
 				m_premade_idx = -1;
@@ -1551,11 +1560,22 @@ class CharCreateDialog : public ui::Window {
 		}
 
 		SoldierRPG base_rpg;
+		base_rpg.str = m_stats[0];
+		base_rpg.per = m_stats[1];
+		base_rpg.end = m_stats[2];
+		base_rpg.cha = m_stats[3];
+		base_rpg.intel = m_stats[4];
+		base_rpg.agi = m_stats[5];
+		base_rpg.lck = m_stats[6];
+		base_rpg.race = s_race_ids[m_race_idx];
+		base_rpg.tag_skills = m_tag_skills;
+		base_rpg.traits = m_selected_traits;
+		SinglePlayerMode::finalizeNewSoldier(base_rpg);
 		for(int i = 0; i < 18; i++) {
 			if(m_tag_btns[i]) {
 				int sk = s_tag_skill_ids[i];
 				bool tagged = isSkillTagged(sk);
-				int val = base_rpg.skills[sk] + (tagged ? 20 : 0);
+				int val = base_rpg.skills[sk];
 				if(tagged)
 					m_tag_btns[i]->setText(
 						stdFormat("*%s %d%%", SoldierRPG::skillName(sk), val).c_str());
@@ -1608,15 +1628,9 @@ class CharCreateDialog : public ui::Window {
 		} else {
 			rpg.portrait_icon = m_female ? "mp_hf01" : "CORE_prefab1";
 		}
-		SinglePlayerMode::clampRacialStats(rpg);
 		rpg.tag_skills = m_tag_skills;
-		for(int sk : rpg.tag_skills) {
-			if(sk >= 0 && sk < SoldierRPG::skill_count)
-				rpg.skills[sk] += 20;
-		}
 		rpg.traits = m_selected_traits;
-		rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
-		rpg.ap = rpg.max_ap;
+		SinglePlayerMode::finalizeNewSoldier(rpg);
 		cs.soldiers[char_name] = rpg;
 	}
 

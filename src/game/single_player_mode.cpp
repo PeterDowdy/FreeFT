@@ -6,6 +6,7 @@
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
+#include "game/character_rules.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
 #include "game/door.h"
@@ -54,10 +55,6 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.intel = 5;
 		rpg.agi = 8;
 		rpg.lck = 5;
-		int sk[SoldierRPG::skill_count] = {70, 35, 45, 45, 45, 40, 40, 25, 45,
-										   35, 30, 40, 30, 35, 35, 35, 25, 45};
-		for(int i = 0; i < SoldierRPG::skill_count; i++)
-			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
 	} else if(name == "Stitch") {
 		rpg.portrait_icon = "mp_hm04";
@@ -68,10 +65,6 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.intel = 8;
 		rpg.agi = 7;
 		rpg.lck = 6;
-		int sk[SoldierRPG::skill_count] = {55, 20, 35, 30, 30, 30, 80, 75, 35,
-										   35, 25, 35, 55, 45, 25, 40, 25, 35};
-		for(int i = 0; i < SoldierRPG::skill_count; i++)
-			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science};
 	} else if(name == "Farsight") {
 		rpg.actor_proto = "female";
@@ -83,10 +76,6 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.intel = 7;
 		rpg.agi = 9;
 		rpg.lck = 7;
-		int sk[SoldierRPG::skill_count] = {85, 25, 40, 30, 30, 40, 35, 25, 75,
-										   50, 35, 55, 35, 30, 30, 25, 25, 65};
-		for(int i = 0; i < SoldierRPG::skill_count; i++)
-			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
 	} else if(name == "Jax") {
 		rpg.portrait_icon = "CORE_prefab4";
@@ -97,10 +86,6 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.intel = 5;
 		rpg.agi = 6;
 		rpg.lck = 5;
-		int sk[SoldierRPG::skill_count] = {50, 85, 30, 60, 65, 70, 30, 20, 25,
-										   25, 20, 55, 20, 50, 40, 20, 20, 35};
-		for(int i = 0; i < SoldierRPG::skill_count; i++)
-			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::big_guns, (int)SkillId::melee, (int)SkillId::throwing};
 	} else if(name == "Ice") {
 		rpg.actor_proto = "female";
@@ -112,10 +97,6 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.intel = 8;
 		rpg.agi = 7;
 		rpg.lck = 6;
-		int sk[SoldierRPG::skill_count] = {55, 30, 80, 30, 30, 35, 40, 35, 45,
-										   70, 55, 50, 75, 65, 35, 35, 30, 30};
-		for(int i = 0; i < SoldierRPG::skill_count; i++)
-			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::energy_weapons, (int)SkillId::lockpick, (int)SkillId::science};
 	} else if(name == "Fargo") {
 		rpg.str = 8;
@@ -125,10 +106,6 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.intel = 6;
 		rpg.agi = 7;
 		rpg.lck = 5;
-		int sk[SoldierRPG::skill_count] = {60, 60, 30, 55, 65, 45, 35, 25, 30,
-										   40, 25, 45, 35, 80, 85, 30, 25, 45};
-		for(int i = 0; i < SoldierRPG::skill_count; i++)
-			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::repair, (int)SkillId::pilot, (int)SkillId::melee};
 	} else if(name == "Rebecca") {
 		rpg.str = 5;
@@ -138,14 +115,13 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.intel = 7;
 		rpg.agi = 9;
 		rpg.lck = 6;
-		int sk[SoldierRPG::skill_count] = {70, 20, 40, 35, 40, 45, 45, 30, 85,
-										   80, 75, 75, 45, 40, 35, 60, 40, 50};
-		for(int i = 0; i < SoldierRPG::skill_count; i++)
-			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::sneak, (int)SkillId::lockpick, (int)SkillId::traps};
 	}
 	SinglePlayerMode::clampRacialStats(rpg);
-	rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
+	// Retail prefabs carry no bought skill points: skills are the SPECIAL formula + tags
+	retailInitSkills(rpg);
+	rpg.level_hp = 0;
+	rpg.max_ap = float(retailDerivedStats(rpg).max_ap);
 	rpg.ap = rpg.max_ap;
 	return rpg;
 }
@@ -243,54 +219,15 @@ static bool isOneHandedWeapon(const Weapon &weapon) {
 		   wc == WeaponClass::unarmed;
 }
 
-static int brotherhoodRankIndexForLevel(int level) {
-	if(level >= 23)
-		return 11;
-	if(level >= 21)
-		return 10;
-	if(level >= 19)
-		return 9;
-	if(level >= 17)
-		return 8;
-	if(level >= 15)
-		return 7;
-	if(level >= 13)
-		return 6;
-	if(level >= 11)
-		return 5;
-	if(level >= 9)
-		return 4;
-	if(level >= 7)
-		return 3;
-	if(level >= 5)
-		return 2;
-	if(level >= 3)
-		return 1;
-	return 0;
-}
+static int brotherhoodRankIndexForLevel(int level) { return retail::rankIndexForLevel(level); }
 
 static int brotherhoodRankIndexForName(const string &rank_name) {
-	static const char *s_ranks[12] = {
-		"Initiate",        "Apprentice",      "Squire",
-		"Junior Knight",   "Knight",          "Senior Knight",
-		"Junior Paladin",  "Paladin",         "Senior Paladin",
-		"Paladin Commander", "Elder",         "General",
-	};
-	for(int i = 0; i < 12; i++) {
-		if(rank_name == s_ranks[i])
-			return i;
-	}
-	return 0;
+	int idx = retail::rankIndex(rank_name);
+	return idx < 0 ? 1 : idx;
 }
 
 static string brotherhoodRankForLevel(int level) {
-	static const char *s_ranks[12] = {
-		"Initiate",        "Apprentice",      "Squire",
-		"Junior Knight",   "Knight",          "Senior Knight",
-		"Junior Paladin",  "Paladin",         "Senior Paladin",
-		"Paladin Commander", "Elder",         "General",
-	};
-	return s_ranks[brotherhoodRankIndexForLevel(level)];
+	return retail::rankName(brotherhoodRankIndexForLevel(level));
 }
 
 static int skillIndexByName(const string &name) {
@@ -370,16 +307,6 @@ static bool hasPerkName(const SoldierRPG &rpg, const char *name) {
 	return perkRank(rpg, name) > 0;
 }
 
-static int maxPerkRanks(const string &perk_name) {
-	if(perk_name == "Toughness" || perk_name == "More Criticals" || perk_name == "Strong Back")
-		return 3;
-	if(perk_name == "Action Boy" || perk_name == "Lifegiver" ||
-	   perk_name == "Bonus Ranged Damage" || perk_name == "Bonus HtH Damage" ||
-	   perk_name == "Rad Resistance" || perk_name == "Snakeater" || perk_name == "Healer" ||
-	   perk_name == "Bonus Move")
-		return 2;
-	return 1;
-}
 
 static int radiationTier(int rad) {
 	if(rad >= 800)
@@ -400,8 +327,7 @@ static float effectiveMaxAP(const SoldierRPG &rpg) {
 		chem_bonus += 2.0f;
 	if(rpg.afterburner_timer > 0.0)
 		chem_bonus += 1.0f;
-	float perk_bonus = float(perkRank(rpg, "Bonus Move"));
-	return max(2.0f, rpg.max_ap + chem_bonus + perk_bonus - rad_penalty);
+	return max(2.0f, rpg.max_ap + chem_bonus - rad_penalty);
 }
 
 static bool isRobotActor(const Actor *actor, const SoldierRPG *rpg = nullptr) {
@@ -441,42 +367,21 @@ static bool hasTrait(const SoldierRPG &rpg, const char *name) {
 }
 
 static void applyTraitSpecialModifiers(SoldierRPG &rpg) {
-	for(const auto &trait_name : rpg.traits) {
-		if(trait_name == "Gifted") {
-			rpg.str += 1;
-			rpg.per += 1;
-			rpg.end += 1;
-			rpg.cha += 1;
-			rpg.intel += 1;
-			rpg.agi += 1;
-			rpg.lck += 1;
-		} else if(trait_name == "Bruiser") {
-			rpg.str += 2;
-		} else if(trait_name == "Small Frame") {
-			rpg.agi += 1;
-		} else if(trait_name == "Night Person") {
-			rpg.per += 1;
-			rpg.intel += 1;
-		} else if(trait_name == "Vat Skin") {
-			rpg.per -= 1;
-			rpg.cha -= 1;
-		} else if(trait_name == "Tech Wizard") {
-			rpg.per -= 1;
-		} else if(trait_name == "Domesticated") {
-			rpg.intel += 2;
-			rpg.cha += 2;
-		}
-	}
+	int sd[7] = {}, kd[retail::num_skills] = {};
+	for(const auto &trait_name : rpg.traits)
+		retail::traitModifiers(trait_name, sd, kd);
+	rpg.str += sd[0];
+	rpg.per += sd[1];
+	rpg.end += sd[2];
+	rpg.cha += sd[3];
+	rpg.intel += sd[4];
+	rpg.agi += sd[5];
+	rpg.lck += sd[6];
 }
 
 static void recalcMaxAP(SoldierRPG &rpg) {
-	float base_ap = float(6 + (rpg.agi + 1) / 2);
-	if(hasTrait(rpg, "Bruiser"))
-		base_ap = max(4.0f, base_ap - 2.0f);
-	if(hasTrait(rpg, "Kamikaze"))
-		base_ap += 2.0f;
-	base_ap += 2.0f * float(perkRank(rpg, "Action Boy"));
-	rpg.max_ap = base_ap;
+	// Retail: 5 + AG/2, Bruiser -2, Action Boy +1/rank (exe 0x6088d0)
+	rpg.max_ap = float(max(1, retailDerivedStats(rpg).max_ap));
 	rpg.ap = min(rpg.ap, effectiveMaxAP(rpg));
 }
 
@@ -491,14 +396,8 @@ static bool isMeleeWeapon(const Weapon &weapon) {
 static int soldierMaxHP(const Actor *actor, const SoldierRPG *rpg) {
 	if(!rpg)
 		return actor ? int(actor->proto().actor->hit_points) : 100;
-	int base = 15 + rpg->str + 2 * rpg->end;
-	int hp_per_level = 2 + rpg->end / 2;
-	int level_bonus = max(0, rpg->level - 1) * hp_per_level;
-	int lifegiver_bonus = perkRank(*rpg, "Lifegiver") * 4 * max(1, rpg->level);
-	int total = base + level_bonus + lifegiver_bonus;
-	if(hasPerkName(*rpg, "Way of the Fruit"))
-		total = int(std::round(float(total) * 1.10f));
-	return max(1, total);
+	// Retail: raceBase + ST + 2*EN + HP gained at each level-up (3 + EN/2 ...)
+	return max(1, retailDerivedStats(*rpg).max_hp);
 }
 
 static int effectiveStrength(const SoldierRPG &rpg, const Actor *actor) {
@@ -796,6 +695,9 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "      <xp>" << s.xp << "</xp>\n";
 		file << "      <skill_points>" << s.skill_points << "</skill_points>\n";
 		file << "      <pending_perk_points>" << s.pending_perk_points << "</pending_perk_points>\n";
+		if(s.level_hp >= 0)
+			file << "      <level_hp>" << s.level_hp << "</level_hp>\n";
+		file << "      <levels_since_perk>" << s.levels_since_perk << "</levels_since_perk>\n";
 		file << "      <skills>";
 		for(int i = 0; i < SoldierRPG::skill_count; i++) {
 			if(i > 0)
@@ -956,11 +858,15 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			in_soldier = true;
 			cur_soldier_name.clear();
 			cur_soldier = SoldierRPG();
+			cur_soldier.levels_since_perk = -1;
 			continue;
 		}
 		if(line.find("</soldier>") != string::npos) {
 			if(in_soldier && !cur_soldier_name.empty()) {
 				clampRacialStats(cur_soldier);
+				if(cur_soldier.levels_since_perk < 0)
+					cur_soldier.levels_since_perk =
+						cur_soldier.level % max(1, retailDerivedStats(cur_soldier).perk_rate);
 				loaded.soldiers[cur_soldier_name] = std::move(cur_soldier);
 			}
 			in_soldier = false;
@@ -1061,6 +967,10 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				parseIntStrict(val, cur_soldier.skill_points);
 			} else if(extractXmlTag(line, "pending_perk_points", val)) {
 				parseIntStrict(val, cur_soldier.pending_perk_points);
+			} else if(extractXmlTag(line, "level_hp", val)) {
+				parseIntStrict(val, cur_soldier.level_hp);
+			} else if(extractXmlTag(line, "levels_since_perk", val)) {
+				parseIntStrict(val, cur_soldier.levels_since_perk);
 			} else if(extractXmlTag(line, "skills", val)) {
 				std::istringstream iss(val);
 				for(int i = 0; i < SoldierRPG::skill_count; i++) {
@@ -1785,48 +1695,33 @@ SoldierRPG &SinglePlayerMode::soldierRPG(const string &name) {
 }
 
 void SinglePlayerMode::clampRacialStats(SoldierRPG &rpg) {
-	string r = toLower(rpg.race);
-	if(r.find("ghoul") != string::npos) {
-		rpg.str = clamp(rpg.str, 1, 8);
-		rpg.per = clamp(rpg.per, 4, 13);
-		rpg.end = clamp(rpg.end, 1, 10);
-		rpg.cha = clamp(rpg.cha, 1, 8);
-		rpg.intel = clamp(rpg.intel, 2, 10);
-		rpg.agi = clamp(rpg.agi, 1, 9);
-		rpg.lck = clamp(rpg.lck, 1, 12);
-	} else if(r.find("mutant") != string::npos) {
-		rpg.str = clamp(rpg.str, 5, 13);
-		rpg.per = clamp(rpg.per, 1, 11);
-		rpg.end = clamp(rpg.end, 4, 11);
-		rpg.cha = clamp(rpg.cha, 1, 7);
-		rpg.intel = clamp(rpg.intel, 1, 8);
-		rpg.agi = clamp(rpg.agi, 1, 8);
-		rpg.lck = clamp(rpg.lck, 1, 10);
-	} else if(r.find("deathclaw") != string::npos) {
-		rpg.str = clamp(rpg.str, 6, 14);
-		rpg.per = clamp(rpg.per, 4, 12);
-		rpg.end = clamp(rpg.end, 4, 12);
-		rpg.cha = clamp(rpg.cha, 1, 3);
-		rpg.intel = clamp(rpg.intel, 1, 4);
-		rpg.agi = clamp(rpg.agi, 4, 12);
-		rpg.lck = clamp(rpg.lck, 1, 10);
-	} else if(r.find("robot") != string::npos) {
-		rpg.str = clamp(rpg.str, 7, 12);
-		rpg.per = clamp(rpg.per, 7, 12);
-		rpg.end = clamp(rpg.end, 7, 12);
-		rpg.cha = clamp(rpg.cha, 1, 5);
-		rpg.intel = clamp(rpg.intel, 1, 10);
-		rpg.agi = clamp(rpg.agi, 1, 10);
-		rpg.lck = clamp(rpg.lck, 1, 5);
-	} else {
-		rpg.str = clamp(rpg.str, 1, 10);
-		rpg.per = clamp(rpg.per, 1, 10);
-		rpg.end = clamp(rpg.end, 1, 10);
-		rpg.cha = clamp(rpg.cha, 1, 10);
-		rpg.intel = clamp(rpg.intel, 1, 10);
-		rpg.agi = clamp(rpg.agi, 1, 10);
-		rpg.lck = clamp(rpg.lck, 1, 10);
+	// Base SPECIAL within races.txt statbase min..max; final stats (after traits) within
+	// [1, racial max + 2] (exe 0x608a60)
+	const auto &race = retail::raceRules(rpg.race);
+	int base[7], cur[7];
+	retailBaseSpecial(rpg, base);
+	retailSpecial(rpg, cur);
+	int *out[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+	for(int i = 0; i < 7; i++) {
+		int delta = cur[i] - base[i];
+		int b = clamp(base[i], race.stat_min[i], race.stat_max[i]);
+		*out[i] = clamp(b + delta, 1, race.stat_max[i] + 2);
 	}
+}
+
+void SinglePlayerMode::finalizeNewSoldier(SoldierRPG &rpg) {
+	// Base SPECIAL must lie within the racial range before trait modifiers are applied
+	const auto &race = retail::raceRules(rpg.race);
+	int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+	for(int i = 0; i < 7; i++)
+		*stats[i] = clamp(*stats[i], race.stat_min[i], race.stat_max[i]);
+	applyTraitSpecialModifiers(rpg);
+	clampRacialStats(rpg);
+	retailInitSkills(rpg);
+	rpg.level_hp = 0;
+	rpg.levels_since_perk = 1;
+	recalcMaxAP(rpg);
+	rpg.ap = rpg.max_ap;
 }
 
 SoldierRPG *SinglePlayerMode::activeSoldierRPG() {
@@ -2265,9 +2160,10 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 		if(actor->hitPoints() * 4 < max_hp)
 			mult *= 0.80f;
 	}
-	if(dmg_type == DamageType::electric && hasPerkName(*rpg, "EMP Shielding") &&
+	// EMP Shielding is a retail robot trait: electricalResist +30
+	if(dmg_type == DamageType::electric && hasTrait(*rpg, "EMP Shielding") &&
 	   isRobotSoldier(*rpg, actor))
-		mult *= 0.50f;
+		mult *= 0.70f;
 	if(rpg->psycho_timer > 0.0)
 		mult *= 0.75f;
 	if(rpg->mutie_timer > 0.0)
@@ -2330,7 +2226,8 @@ const vector<string> &SinglePlayerMode::availablePerks() {
 		const auto &all = PerkDatabase::instance().allPerks();
 		s_perks.reserve(all.size());
 		for(const auto &p : all)
-			s_perks.push_back(p.name);
+			if(!p.disabled) // retail rank -1: never offered
+				s_perks.push_back(p.name);
 	}
 	return s_perks;
 }
@@ -2355,27 +2252,21 @@ bool SinglePlayerMode::canChoosePerk(const string &perk_name) const {
 	if(!def)
 		return false;
 
-	int special[7] = {rpg->str, rpg->per, rpg->end, rpg->cha, rpg->intel, rpg->agi, rpg->lck};
-	int legacy_skills[15] = {
-		rpg->skills[(int)SkillId::small_guns],
-		rpg->skills[(int)SkillId::big_guns],
-		rpg->skills[(int)SkillId::energy_weapons],
-		max(rpg->skills[(int)SkillId::unarmed], rpg->skills[(int)SkillId::melee]),
-		rpg->skills[(int)SkillId::throwing],
-		rpg->skills[(int)SkillId::first_aid],
-		rpg->skills[(int)SkillId::doctor],
-		rpg->skills[(int)SkillId::sneak],
-		rpg->skills[(int)SkillId::lockpick],
-		rpg->skills[(int)SkillId::traps],
-		rpg->skills[(int)SkillId::science],
-		rpg->skills[(int)SkillId::repair],
-		rpg->skills[(int)SkillId::pilot],
-		rpg->skills[(int)SkillId::barter],
-		rpg->skills[(int)SkillId::outdoorsman],
-	};
+	int special[7];
+	retailSpecial(*rpg, special);
+	// "below racial max" requirements compare the unmodified stat with the racial maximum
+	int base_special[7];
+	retailBaseSpecial(*rpg, base_special);
+	const auto &race = retail::raceRules(rpg->race);
+	int racial_max[7];
+	for(int i = 0; i < 7; i++) {
+		racial_max[i] = race.stat_max[i];
+		if(def->special_req[i] == PerkDef::below_racial_max)
+			special[i] = base_special[i];
+	}
 	int current_ranks = perkRank(*rpg, perk_name.c_str());
-	int eff_level = rpg->level + (hasPerkName(*rpg, "Bend the Rules") ? 1 : 0);
-	return db.meetsRequirements(*def, eff_level, special, legacy_skills, rpg->race, current_ranks);
+	return db.meetsRequirements(*def, rpg->level, special, racial_max, rpg->skills, rpg->race,
+								current_ranks);
 }
 
 bool SinglePlayerMode::choosePerk(const string &perk_name) {
@@ -2388,95 +2279,71 @@ bool SinglePlayerMode::choosePerk(const string &perk_name) {
 	}
 
 	rpg->pending_perk_points--;
+	int old_special[7];
+	retailSpecial(*rpg, old_special);
+	int old_max_hp = retailDerivedStats(*rpg).max_hp;
 	rpg->perks.push_back(perk_name);
 
-	if(perk_name == "Action Boy") {
-		rpg->max_ap += 2.0f;
-		rpg->ap = min(rpg->max_ap, rpg->ap + 2.0f);
-	} else if(perk_name == "Lifegiver") {
-		if(m_pc) {
-			if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
-				actor->setMaxHitPoints(soldierMaxHP(actor, rpg));
-				adjustActorHP(actor, 4 * rpg->level);
-			}
+	// Flat skill bonuses from the retail perk table
+	{
+		int kd[retail::num_skills] = {};
+		retailPerkSkillBonus(perk_name, kd);
+		for(int k = 0; k < retail::num_skills; k++)
+			if(kd[k])
+				rpg->skills[k] = clamp(rpg->skills[k] + kd[k], 0, retail::skill_cap);
+	}
+
+	auto refreshActorHP = [&]() {
+		if(!m_pc)
+			return;
+		if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef()); actor && !actor->isDead()) {
+			int new_max = soldierMaxHP(actor, rpg);
+			actor->setMaxHitPoints(new_max);
+			adjustActorHP(actor, new_max - old_max_hp);
 		}
-	} else if(perk_name == "Living Anatomy") {
-		rpg->skills[(int)SkillId::first_aid] = min(300, rpg->skills[(int)SkillId::first_aid] + 10);
-		rpg->skills[(int)SkillId::doctor] = min(300, rpg->skills[(int)SkillId::doctor] + 10);
-	} else if(perk_name == "Master Thief") {
-		rpg->skills[(int)SkillId::sneak] = min(300, rpg->skills[(int)SkillId::sneak] + 15);
-		rpg->skills[(int)SkillId::lockpick] = min(300, rpg->skills[(int)SkillId::lockpick] + 15);
-		rpg->skills[(int)SkillId::steal] = min(300, rpg->skills[(int)SkillId::steal] + 15);
-	} else if(perk_name == "Thief") {
-		rpg->skills[(int)SkillId::sneak] = min(300, rpg->skills[(int)SkillId::sneak] + 10);
-		rpg->skills[(int)SkillId::lockpick] = min(300, rpg->skills[(int)SkillId::lockpick] + 10);
-		rpg->skills[(int)SkillId::steal] = min(300, rpg->skills[(int)SkillId::steal] + 10);
-		rpg->skills[(int)SkillId::traps] = min(300, rpg->skills[(int)SkillId::traps] + 10);
-	} else if(perk_name == "Medic") {
-		rpg->skills[(int)SkillId::first_aid] = min(300, rpg->skills[(int)SkillId::first_aid] + 10);
-		rpg->skills[(int)SkillId::doctor] = min(300, rpg->skills[(int)SkillId::doctor] + 10);
-	} else if(perk_name == "Bonus Move") {
-		rpg->ap = min(effectiveMaxAP(*rpg), rpg->ap + 1.0f);
-	} else if(perk_name == "Gain Strength") {
-		rpg->str += 1;
+	};
+	auto gainStat = [&](int &stat, int amount = 1) {
+		stat += amount;
 		clampRacialStats(*rpg);
-		if(m_pc) {
-			if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef()))
-				actor->setMaxHitPoints(soldierMaxHP(actor, rpg));
-		}
-	} else if(perk_name == "Gain Perception") {
-		rpg->per += 1;
-		clampRacialStats(*rpg);
-	} else if(perk_name == "Gain Endurance") {
-		rpg->end += 1;
-		clampRacialStats(*rpg);
-		if(m_pc) {
-			if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef()))
-				actor->setMaxHitPoints(soldierMaxHP(actor, rpg));
-		}
-	} else if(perk_name == "Gain Charisma") {
-		rpg->cha += 1;
-		clampRacialStats(*rpg);
-	} else if(perk_name == "Gain Intelligence") {
-		rpg->intel += 1;
-		clampRacialStats(*rpg);
-	} else if(perk_name == "Gain Agility") {
-		rpg->agi += 1;
-		clampRacialStats(*rpg);
+		retailRebaseSkills(*rpg, old_special);
 		recalcMaxAP(*rpg);
+		refreshActorHP();
+	};
+
+	if(perk_name == "Action Boy") {
+		recalcMaxAP(*rpg);
+		rpg->ap = min(rpg->max_ap, rpg->ap + 1.0f);
+	} else if(perk_name == "Gain Strength") {
+		gainStat(rpg->str);
+	} else if(perk_name == "Gain Perception") {
+		gainStat(rpg->per);
+	} else if(perk_name == "Gain Endurance") {
+		gainStat(rpg->end);
+	} else if(perk_name == "Gain Charisma") {
+		gainStat(rpg->cha);
+	} else if(perk_name == "Gain Intelligence") {
+		gainStat(rpg->intel);
+	} else if(perk_name == "Gain Agility") {
+		gainStat(rpg->agi);
 	} else if(perk_name == "Gain Luck") {
-		rpg->lck += 1;
-		clampRacialStats(*rpg);
-	} else if(perk_name == "Ranger" || perk_name == "Survivalist") {
-		rpg->skills[(int)SkillId::outdoorsman] = min(300, rpg->skills[(int)SkillId::outdoorsman] + 15);
-	} else if(perk_name == "Mr. Fixit") {
-		rpg->skills[(int)SkillId::science] = min(300, rpg->skills[(int)SkillId::science] + 15);
-		rpg->skills[(int)SkillId::repair] = min(300, rpg->skills[(int)SkillId::repair] + 15);
-	} else if(perk_name == "Salesman") {
-		rpg->skills[(int)SkillId::barter] = min(300, rpg->skills[(int)SkillId::barter] + 20);
-	} else if(perk_name == "Negotiator") {
-		rpg->skills[(int)SkillId::barter] = min(300, rpg->skills[(int)SkillId::barter] + 10);
+		gainStat(rpg->lck);
+	} else if(perk_name == "Death Sense") {
+		// Retail table: perception +2
+		gainStat(rpg->per, 2);
 	} else if(perk_name == "Here and Now") {
-		if(rpg->level < 99) {
-			long long next_xp = (long long)rpg->level * (long long)(rpg->level + 1) * 500LL;
-			if((long long)rpg->xp < next_xp)
-				rpg->xp = int(next_xp);
+		if(rpg->level < retail::max_level) {
+			int next_xp = retail::xpForLevel(rpg->level + 1);
+			if(rpg->xp < next_xp)
+				rpg->xp = next_xp;
 			rpg->level++;
-			int sp_gain = max(5, 5 + 2 * rpg->intel - (hasTrait(*rpg, "Gifted") ? 5 : 0) +
-									 (hasTrait(*rpg, "Skilled") ? 5 : 0) +
-									 perkRank(*rpg, "Educated") * 2);
-			rpg->skill_points += sp_gain;
-			int hp_gain = (2 + rpg->end / 2) + perkRank(*rpg, "Lifegiver") * 4;
+			auto lu = retailApplyLevelUp(*rpg);
 			if(m_pc) {
 				if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
 				   actor && !actor->isDead()) {
 					actor->setMaxHitPoints(soldierMaxHP(actor, rpg));
-					adjustActorHP(actor, hp_gain);
+					adjustActorHP(actor, lu.hp_gain);
 				}
 			}
-			int perk_interval = PerkDatabase::perkLevelInterval(rpg->race, hasTrait(*rpg, "Skilled"));
-			if(rpg->level % perk_interval == 0)
-				rpg->pending_perk_points++;
 			string new_rank = brotherhoodRank();
 			if(new_rank != campaignState().rank)
 				campaignState().rank = new_rank;
@@ -2484,11 +2351,13 @@ bool SinglePlayerMode::choosePerk(const string &perk_name) {
 		pushToast("Here and Now: advanced to Level " + std::to_string(rpg->level) + "!");
 		return true;
 	} else if(perk_name == "Tag!") {
-		int lowest_idx = (int)SkillId::small_guns;
-		for(int idx = (int)SkillId::big_guns; idx <= (int)SkillId::throwing; idx++) {
-			if(rpg->skills[idx] < rpg->skills[lowest_idx])
+		int lowest_idx = -1;
+		for(int idx = (int)SkillId::small_guns; idx <= (int)SkillId::throwing; idx++) {
+			if(!isTagSkill(*rpg, idx) && (lowest_idx < 0 || rpg->skills[idx] < rpg->skills[lowest_idx]))
 				lowest_idx = idx;
 		}
+		if(lowest_idx < 0)
+			lowest_idx = (int)SkillId::small_guns;
 		rpg->skills[lowest_idx] = min(300, rpg->skills[lowest_idx] + 20);
 		if(!isTagSkill(*rpg, lowest_idx))
 			rpg->tag_skills.push_back(lowest_idx);
@@ -2512,49 +2381,36 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 	if(!td)
 		return false;
 
+	// Apply/remove the retail trait SPECIAL & skill modifiers (exe 0x608607..0x6088b2)
+	auto applyTraitMods = [&](bool add) {
+		int sign = add ? 1 : -1;
+		int old_special[7];
+		retailSpecial(*rpg, old_special);
+		int sd[7] = {}, kd[retail::num_skills] = {};
+		retail::traitModifiers(trait_name, sd, kd);
+		if(add)
+			rpg->traits.push_back(trait_name);
+		else
+			rpg->traits.erase(std::find(rpg->traits.begin(), rpg->traits.end(), trait_name));
+		int *stats[7] = {&rpg->str, &rpg->per, &rpg->end, &rpg->cha, &rpg->intel, &rpg->agi, &rpg->lck};
+		for(int i = 0; i < 7; i++)
+			*stats[i] += sign * sd[i];
+		for(int k = 0; k < retail::num_skills; k++)
+			rpg->skills[k] = clamp(rpg->skills[k] + sign * kd[k], 0, retail::skill_cap);
+		clampRacialStats(*rpg);
+		retailRebaseSkills(*rpg, old_special);
+		recalcMaxAP(*rpg);
+	};
+
 	auto it = std::find(rpg->traits.begin(), rpg->traits.end(), trait_name);
 	if(it != rpg->traits.end()) {
-		rpg->traits.erase(it);
-		if(trait_name == "Gifted") {
-			rpg->str = max(1, rpg->str - 1);
-			rpg->per = max(1, rpg->per - 1);
-			rpg->end = max(1, rpg->end - 1);
-			rpg->cha = max(1, rpg->cha - 1);
-			rpg->intel = max(1, rpg->intel - 1);
-			rpg->agi = max(1, rpg->agi - 1);
-			rpg->lck = max(1, rpg->lck - 1);
-		} else if(trait_name == "Bruiser") {
-			rpg->str = max(1, rpg->str - 2);
-		} else if(trait_name == "Small Frame") {
-			rpg->agi = max(1, rpg->agi - 1);
-		} else if(trait_name == "Good Natured") {
-			for(int idx : {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::barter,
-						   (int)SkillId::outdoorsman})
-				rpg->skills[idx] = max(0, rpg->skills[idx] - 15);
-			for(int idx : {(int)SkillId::small_guns, (int)SkillId::big_guns,
-						   (int)SkillId::energy_weapons, (int)SkillId::unarmed, (int)SkillId::melee,
-						   (int)SkillId::throwing})
-				rpg->skills[idx] = min(300, rpg->skills[idx] + 10);
-		} else if(trait_name == "Night Person") {
-			rpg->per = max(1, rpg->per - 1);
-			rpg->intel = max(1, rpg->intel - 1);
-		} else if(trait_name == "Ham Fisted") {
+		applyTraitMods(false);
+		if(trait_name == "Ham Fisted") {
 			rpg->skills[(int)SkillId::unarmed] = max(0, rpg->skills[(int)SkillId::unarmed] - 20);
-			for(int idx : {(int)SkillId::small_guns, (int)SkillId::doctor, (int)SkillId::lockpick})
-				rpg->skills[idx] = min(300, rpg->skills[idx] + 10);
-		} else if(trait_name == "Vat Skin") {
-			rpg->per += 1;
-			rpg->cha += 1;
-		} else if(trait_name == "Tech Wizard") {
-			for(int idx : {(int)SkillId::lockpick, (int)SkillId::science, (int)SkillId::repair})
-				rpg->skills[idx] = max(0, rpg->skills[idx] - 15);
-			rpg->per += 1;
-		} else if(trait_name == "Domesticated") {
-			rpg->intel = max(1, rpg->intel - 2);
-			rpg->cha = max(1, rpg->cha - 2);
+			rpg->tag_skills.erase(std::remove(rpg->tag_skills.begin(), rpg->tag_skills.end(),
+											  (int)SkillId::unarmed),
+								  rpg->tag_skills.end());
 		}
-		clampRacialStats(*rpg);
-		recalcMaxAP(*rpg);
 		pushToast("Removed trait: " + trait_name);
 		return true;
 	}
@@ -2570,54 +2426,15 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		return false;
 	}
 
-	rpg->traits.push_back(trait_name);
-	if(trait_name == "Gifted") {
-		rpg->str += 1;
-		rpg->per += 1;
-		rpg->end += 1;
-		rpg->cha += 1;
-		rpg->intel += 1;
-		rpg->agi += 1;
-		rpg->lck += 1;
-	} else if(trait_name == "Bruiser") {
-		rpg->str += 2;
-	} else if(trait_name == "Small Frame") {
-		rpg->agi += 1;
-	} else if(trait_name == "Kamikaze") {
-		rpg->ap += 2.0f;
-	} else if(trait_name == "Good Natured") {
-		for(int idx : {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::barter,
-					   (int)SkillId::outdoorsman})
-			rpg->skills[idx] = min(300, rpg->skills[idx] + 15);
-		for(int idx : {(int)SkillId::small_guns, (int)SkillId::big_guns,
-					   (int)SkillId::energy_weapons, (int)SkillId::unarmed, (int)SkillId::melee,
-					   (int)SkillId::throwing})
-			rpg->skills[idx] = max(0, rpg->skills[idx] - 10);
-	} else if(trait_name == "Night Person") {
-		rpg->per += 1;
-		rpg->intel += 1;
-	} else if(trait_name == "Fast Shot") {
+	applyTraitMods(true);
+	if(trait_name == "Fast Shot") {
 		rpg->aim_zone = 0;
 		m_aim_zone = 0;
 	} else if(trait_name == "Ham Fisted") {
 		rpg->skills[(int)SkillId::unarmed] = min(300, rpg->skills[(int)SkillId::unarmed] + 20);
 		if(!isTagSkill(*rpg, (int)SkillId::unarmed))
 			rpg->tag_skills.push_back((int)SkillId::unarmed);
-		for(int idx : {(int)SkillId::small_guns, (int)SkillId::doctor, (int)SkillId::lockpick})
-			rpg->skills[idx] = max(0, rpg->skills[idx] - 10);
-	} else if(trait_name == "Vat Skin") {
-		rpg->per = max(1, rpg->per - 1);
-		rpg->cha = max(1, rpg->cha - 1);
-	} else if(trait_name == "Tech Wizard") {
-		for(int idx : {(int)SkillId::lockpick, (int)SkillId::science, (int)SkillId::repair})
-			rpg->skills[idx] = min(300, rpg->skills[idx] + 15);
-		rpg->per = max(1, rpg->per - 1);
-	} else if(trait_name == "Domesticated") {
-		rpg->intel += 2;
-		rpg->cha += 2;
 	}
-	clampRacialStats(*rpg);
-	recalcMaxAP(*rpg);
 	pushToast("Added trait: " + trait_name);
 	return true;
 }
@@ -2856,8 +2673,9 @@ string SinglePlayerMode::brotherhoodRank() const {
 	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
 	auto it = state.soldiers.find(leader_name);
 	if(it != state.soldiers.end()) {
-		int eff_level = it->second.level + (hasPerkName(it->second, "Brown Noser") ? 2 : 0);
-		return brotherhoodRankForLevel(eff_level);
+		// Brown Noser: one extra promotion per rank
+		int idx = brotherhoodRankIndexForLevel(it->second.level) + perkRank(it->second, "Brown Noser");
+		return retail::rankName(min(idx, retail::rank_count - 1));
 	}
 	return state.rank.empty() ? string("Initiate") : state.rank;
 }
@@ -2867,8 +2685,8 @@ int SinglePlayerMode::brotherhoodRankIndex() const {
 	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
 	auto it = state.soldiers.find(leader_name);
 	if(it != state.soldiers.end()) {
-		int eff_level = it->second.level + (hasPerkName(it->second, "Brown Noser") ? 2 : 0);
-		return brotherhoodRankIndexForLevel(eff_level);
+		int idx = brotherhoodRankIndexForLevel(it->second.level) + perkRank(it->second, "Brown Noser");
+		return min(idx, retail::rank_count - 1);
 	}
 	return brotherhoodRankIndexForName(state.rank);
 }
@@ -3870,33 +3688,24 @@ void SinglePlayerMode::awardXP(int amount, const char *reason) {
 	bool leveled_any = false;
 	for(const auto &rec : recipients) {
 		SoldierRPG &rpg = soldierRPG(rec.first);
+		// Swift Learner: +5% per rank, at least +1 (exe)
 		int sl_ranks = perkRank(rpg, "Swift Learner");
-		int soldier_xp = sl_ranks > 0 ?
-							 int(std::round(float(base_amount) * (1.0f + 0.10f * float(sl_ranks)))) :
-							 base_amount;
-		rpg.xp += soldier_xp;
+		int soldier_xp =
+			sl_ranks > 0 ? base_amount + max(1, base_amount * 5 * sl_ranks / 100) : base_amount;
+		rpg.xp = int(min(1000000000LL, (long long)rpg.xp + soldier_xp));
 
-		while(rpg.level < 99 &&
-			  (long long)rpg.xp >= (long long)rpg.level * (long long)(rpg.level + 1) * 500LL) {
+		while(rpg.level < retail::max_level && rpg.xp >= retail::xpForLevel(rpg.level + 1)) {
 			rpg.level++;
-			int sp_gain = max(5, 5 + 2 * rpg.intel - (hasTrait(rpg, "Gifted") ? 5 : 0) +
-									 (hasTrait(rpg, "Skilled") ? 5 : 0) +
-									 perkRank(rpg, "Educated") * 2);
-			rpg.skill_points += sp_gain;
+			auto lu = retailApplyLevelUp(rpg);
+			int sp_gain = lu.sp_gain;
+			int hp_gain = lu.hp_gain;
 			leveled_any = true;
 
-			int hp_gain = (2 + rpg.end / 2) + perkRank(rpg, "Lifegiver") * 4;
 			if(rec.second && !rec.second->isDead()) {
 				rec.second->setMaxHitPoints(soldierMaxHP(rec.second, &rpg));
 				adjustActorHP(rec.second, hp_gain);
 			}
-
-			bool gained_perk_point = false;
-			int perk_interval = PerkDatabase::perkLevelInterval(rpg.race, hasTrait(rpg, "Skilled"));
-			if(rpg.level % perk_interval == 0) {
-				rpg.pending_perk_points++;
-				gained_perk_point = true;
-			}
+			bool gained_perk_point = lu.perk;
 
 			string toast = rec.first + " reached Level " + std::to_string(rpg.level) + "! (+" +
 						   std::to_string(sp_gain) + " SP, +" + std::to_string(hp_gain) + " HP)";
@@ -3920,17 +3729,7 @@ void SinglePlayerMode::awardXP(int amount, const char *reason) {
 }
 
 int SinglePlayerMode::skillPointCost(int current_skill) {
-	if(current_skill < 100)
-		return 1;
-	if(current_skill < 125)
-		return 2;
-	if(current_skill < 150)
-		return 3;
-	if(current_skill < 175)
-		return 4;
-	if(current_skill < 200)
-		return 5;
-	return 6;
+	return retail::skillPointCost(current_skill);
 }
 
 bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
@@ -3944,8 +3743,9 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 	if(rpg.skill_points < cost)
 		return false;
 	rpg.skill_points -= cost;
-	int gain = isTagSkill(rpg, skill_index) ? 10 : 5;
-	rpg.skills[skill_index] = min(300, cur + gain);
+	// Retail: +1% per point bought, +2% if tagged (exe 0x60fbc3)
+	int gain = retail::skillGainPerPoint(isTagSkill(rpg, skill_index));
+	rpg.skills[skill_index] = min(retail::skill_cap, cur + gain);
 	return true;
 }
 
@@ -4001,6 +3801,9 @@ float SinglePlayerMode::movementAPCost(float world_dist) const {
 		}
 		if(hasPerkName(*rpg, "Quick Recovery") && cost > 1.0f)
 			cost = max(1.0f, cost - 1.0f);
+		// Bonus Move: move 20% further per AP per rank
+		if(int bm = perkRank(*rpg, "Bonus Move"); bm > 0)
+			cost = max(1.0f, std::round(cost / (1.0f + 0.2f * float(bm))));
 	}
 	return cost;
 }
@@ -4775,6 +4578,7 @@ void SinglePlayerMode::customizeLeader(const string &name, int s, int p, int e, 
 	clampRacialStats(rpg);
 	recalcMaxAP(rpg);
 	rpg.ap = effectiveMaxAP(rpg);
+	rpg.level_hp = retailLevelHP(rpg);
 
 	if(PlayableCharacter *p0 = pcAt(0)) {
 		if(Actor *leader_actor = m_world.refEntity<Actor>(p0->entityRef());
@@ -4798,11 +4602,11 @@ void SinglePlayerMode::customizeLeader(const string &name, int s, int p, int e, 
 				break;
 			}
 		}
-		if(!duplicate) {
+		if(!duplicate)
 			rpg.tag_skills.push_back(idx);
-			rpg.skills[idx] = min(300, rpg.skills[idx] + 20);
-		}
 	}
+	// Skills derive from SPECIAL + tags + traits (retail creation has no bought points)
+	retailInitSkills(rpg);
 
 	pushToast("Character profile updated!");
 }
@@ -5335,15 +5139,8 @@ float SinglePlayerMode::carryWeight(const Actor *actor) const {
 }
 
 float SinglePlayerMode::maxCarryWeight(const SoldierRPG &rpg) const {
-	float base = hasTrait(rpg, "Small Frame") ? (15.0f + 15.0f * float(rpg.str)) :
-												(25.0f + 25.0f * float(rpg.str));
-	if(int sb_ranks = perkRank(rpg, "Strong Back"); sb_ranks > 0)
-		base += 50.0f * float(sb_ranks);
-	if(int brawny_ranks = perkRank(rpg, "Brawny"); brawny_ranks > 0)
-		base += 25.0f * float(brawny_ranks);
-	if(hasPerkName(rpg, "Pack Rat"))
-		base *= 1.25f;
-	return base;
+	// Retail: 25 + 25*ST, Small Frame -50, Strong Back +50/rank, Pack Rat +50
+	return float(max(0, retailDerivedStats(rpg).carry_weight));
 }
 
 bool SinglePlayerMode::isEncumbered(const Actor *actor) const {
@@ -5354,7 +5151,7 @@ bool SinglePlayerMode::isEncumbered(const Actor *actor) const {
 		return false;
 	float max_w = maxCarryWeight(*rpg);
 	if(effectiveStrength(*rpg, actor) > rpg->str)
-		max_w += hasTrait(*rpg, "Small Frame") ? 15.0f : 25.0f;
+		max_w += 25.0f;
 	return carryWeight(actor) > max_w;
 }
 
@@ -6394,7 +6191,7 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 	auto &state = campaignState();
 	bool already_hired = state.hired_recruits.count(name) > 0;
 	const RetailRecruit *rr = BunkerRoster::findRecruit(name);
-	if(rr && !already_hired && brotherhoodRankIndex() < rr->min_rank_idx) {
+	if(rr && !already_hired && brotherhoodRankIndex() < retail::recruitTierRankIndex(rr->min_rank_idx)) {
 		pushToast("Requires higher Brotherhood rank to recruit " + name + ".");
 		return false;
 	}
@@ -6438,19 +6235,14 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 		rpg.lck = rr->special[6];
 		if(!rr->race.empty())
 			rpg.race = rr->race;
-		const vector<int> preseeded_tags = rpg.tag_skills;
 		rpg.tag_skills.clear();
 		for(int t = 0; t < 3; t++) {
 			int sk_idx = skillIndexByName(rr->tag_skills[t]);
-			if(sk_idx >= 0 && !isTagSkill(rpg, sk_idx)) {
+			if(sk_idx >= 0 && !isTagSkill(rpg, sk_idx))
 				rpg.tag_skills.push_back(sk_idx);
-				bool already_baked =
-					std::find(preseeded_tags.begin(), preseeded_tags.end(), sk_idx) !=
-					preseeded_tags.end();
-				if(!already_baked)
-					rpg.skills[sk_idx] = min(300, rpg.skills[sk_idx] + 20);
-			}
 		}
+		clampRacialStats(rpg);
+		retailInitSkills(rpg);
 	} else if(rpg.race.empty() || rpg.race == "human") {
 		string plo = toLower(proto_id);
 		if(plo.find("ghoul") != string::npos)
@@ -6610,15 +6402,10 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 		if(!actor || actor->isDead())
 			continue;
 		SoldierRPG &rpg = soldierRPG(p->character().name());
-		int base_rate = max(1, rpg.end / 3) * 5;
-		float mult = 1.0f;
-		if(int fh_ranks = perkRank(rpg, "Faster Healing"); fh_ranks > 0)
-			mult += 0.50f * float(fh_ranks);
-		if(hasPerkName(rpg, "Cancerous Growth"))
-			mult += 0.35f;
-		if(hasTrait(rpg, "Fast Metabolism"))
-			mult += 0.25f;
-		int heal_cap = int(std::round(float(base_rate) * mult)) + medic_bonus;
+		// Retail healRate: 1 + (EN-3)/3, Fast Metabolism +2, Faster Healing +2/rank,
+		// Cancerous Growth +2 (FreeFT rest tick = 5 x heal rate)
+		int base_rate = retailDerivedStats(rpg).heal_rate * 5;
+		int heal_cap = base_rate + medic_bonus;
 
 		int max_hp = soldierMaxHP(actor, &rpg);
 		int missing = max(0, max_hp - actor->hitPoints());
@@ -6897,18 +6684,6 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	};
 
 	float fa_scale = 1.0f + float(medic_rpg ? medic_rpg->skills[(int)SkillId::first_aid] : 0) * 0.005f;
-	if(medic_rpg) {
-		if(int healer_ranks = perkRank(*medic_rpg, "Healer"); healer_ranks > 0)
-			fa_scale *= 1.0f + 0.15f * float(healer_ranks);
-	}
-	if(target_rpg) {
-		if(int fh_ranks = perkRank(*target_rpg, "Faster Healing"); fh_ranks > 0)
-			fa_scale *= 1.0f + 0.15f * float(fh_ranks);
-	}
-	if(target_rpg && hasPerkName(*target_rpg, "Way of the Fruit"))
-		fa_scale *= 1.10f;
-	if(target_rpg && hasTrait(*target_rpg, "Fast Metabolism"))
-		fa_scale *= 1.25f;
 	for(const auto &med : s_med_items) {
 		ProtoIndex pidx = findProto(med.proto_id, ProtoId::other);
 		if(!pidx.isValid())
@@ -6939,7 +6714,11 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	if(medic_rpg) {
 		if(medic_rpg->first_aid_cooldown <= 0.0) {
 			medic_rpg->first_aid_cooldown = 15.0;
-			int heal_amount = min(missing, 10 + medic_rpg->skills[(int)SkillId::first_aid] / 5);
+			int heal = 10 + medic_rpg->skills[(int)SkillId::first_aid] / 5;
+			// Healer: +4..10 HP per First Aid / Doctor use
+			if(hasPerkName(*medic_rpg, "Healer"))
+				heal += 4 + int(m_world.random() * 7.0f) % 7;
+			int heal_amount = min(missing, heal);
 			adjustActorHP(target_actor, heal_amount);
 			checkRevive();
 			awardXP(15, "First Aid");
@@ -7187,8 +6966,8 @@ void SinglePlayerMode::tick(double time_diff) {
 							const SoldierRPG *target_rpg = soldierRPGForEntity(other->ref());
 							if(isRobotActor(other, target_rpg)) {
 								dmg *= 2.0f;
-								if(target_rpg && hasPerkName(*target_rpg, "EMP Shielding"))
-									dmg *= 0.50f;
+								if(target_rpg && hasTrait(*target_rpg, "EMP Shielding"))
+									dmg *= 0.70f;
 							}
 						}
 						other->onImpact(dmg_type, dmg, force, source_ref);
@@ -7864,9 +7643,9 @@ void SinglePlayerMode::tick(double time_diff) {
 					if(rpg.poison_accum >= 5.0) {
 						int pticks = int(rpg.poison_accum / 5.0);
 						rpg.poison_accum -= double(pticks) * 5.0;
-						int snake_ranks = perkRank(rpg, "Snakeater");
+						// Retail poisonResist: 5*EN (not with Fast Metabolism) + race + Snakeater 25/rank
 						float poison_resist =
-							(snake_ranks >= 2) ? 0.75f : (snake_ranks == 1 ? 0.50f : 0.0f);
+							clamp(float(retailDerivedStats(rpg).poison_resist) / 100.0f, 0.0f, 1.0f);
 						for(int pt = 0; pt < pticks && rpg.poison > 0 && !actor->isDead(); pt++) {
 							if(poison_resist <= 0.0f || m_world.random() >= poison_resist)
 								adjustActorHP(actor, -2);
@@ -8134,18 +7913,15 @@ void SinglePlayerMode::tick(double time_diff) {
 								int ticks = int(rpg.rad_accum / 0.5);
 								rpg.rad_accum -= double(ticks) * 0.5;
 								if(rpg.rad_resist_timer <= 0.0 && !isRobotSoldier(rpg, actor)) {
-									float rad_scale = 1.0f;
-									int rad_ranks = perkRank(rpg, "Rad Resistance");
-									if(rad_ranks > 0)
-										rad_scale *= (rad_ranks >= 2 ? 0.25f : 0.5f);
-									if(hasTrait(rpg, "Glowing One"))
-										rad_scale *= 0.50f;
-									if(hasTrait(rpg, "Fast Metabolism"))
-										rad_scale *= 1.5f;
-									int rad_gain = max(1, int(std::round(float(ticks) * rad_scale)));
-									if((rad_ranks > 0 || hasTrait(rpg, "Glowing One")) &&
-									   ticks == 1 && m_world.random() < (1.0f - rad_scale))
-										rad_gain = 0;
+									// Retail radiationResist: 2*EN (not with Fast Metabolism) + race
+									// + Rad Resistance 15/rank + Glowing One 35
+									float rad_scale = clamp(
+										1.0f - float(retailDerivedStats(rpg).rad_resist) / 100.0f,
+										0.0f, 1.0f);
+									int rad_gain = 0;
+									for(int t = 0; t < ticks; t++)
+										if(m_world.random() < rad_scale)
+											rad_gain++;
 									rpg.radiation = min(1000, rpg.radiation + rad_gain);
 								}
 							}

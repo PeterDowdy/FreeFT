@@ -29,29 +29,7 @@ string mapStem(Str map) {
 	return s;
 }
 
-const char *const s_rank_ids[rank_count] = {
-	"Initiate",		   "SeniorInitiate", "Squire",	  "SeniorSquire",	  "JuniorKnight",
-	"Knight",		   "SeniorKnight",	 "KnightCommander", "JuniorPaladin", "Paladin",
-	"PaladinCommander", "PaladinLord",	 "General",
-};
-const char *const s_rank_names[rank_count] = {
-	"Initiate",			"Senior Initiate", "Squire",			"Senior Squire",  "Junior Knight",
-	"Knight",			"Senior Knight",   "Knight Commander", "Junior Paladin", "Paladin",
-	"Paladin Commander", "Paladin Lord",	"General",
-};
-
 } // namespace
-
-const char *rankId(int idx) { return s_rank_ids[std::clamp(idx, 0, rank_count - 1)]; }
-const char *rankName(int idx) { return s_rank_names[std::clamp(idx, 0, rank_count - 1)]; }
-
-int rankIndex(Str rank) {
-	string lo = lowerStr(rank);
-	for(int i = 0; i < rank_count; i++)
-		if(lo == lowerStr(s_rank_ids[i]) || lo == lowerStr(s_rank_names[i]))
-			return i;
-	return -1;
-}
 
 const Location *findLocationByKey(Str key) {
 	string lo = lowerStr(key);

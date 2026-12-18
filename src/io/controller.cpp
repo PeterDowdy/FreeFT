@@ -17,6 +17,7 @@
 #include "game/pc_controller.h"
 #include "game/perks.h"
 #include "game/projectile.h"
+#include "game/character_rules.h"
 #include "game/single_player_mode.h"
 #include "game/sprite.h"
 #include "game/trigger.h"
@@ -1585,21 +1586,12 @@ template <class T> static const T *asPtr(const T *p) { return p; }
 template <class T> static const T *asPtr(const T &r) { return &r; }
 
 static string formatRank(const string &rank) { return rank.empty() ? "Initiate" : rank; }
-static string formatRank(int rank) {
-	static const char *s_ranks[] = {"Initiate", "Apprentice", "Junior Knight", "Knight",
-									"Senior Knight", "Paladin", "Senior Paladin", "General"};
-	return s_ranks[clamp(rank, 0, 7)];
-}
-
 static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) {
-	static constexpr int kTierToRankIdx[6] = {0, 1, 2, 4, 7, 10};
-	return kTierToRankIdx[clamp(min_rank_idx, 0, 5)];
+	return game::retail::recruitTierRankIndex(min_rank_idx);
 }
 
 static const char *recruitMinRankName(int min_rank_idx) {
-	static const char *kTierRankNames[6] = {"Initiate", "Apprentice", "Squire",
-											"Knight",   "Paladin",    "Elder"};
-	return kTierRankNames[clamp(min_rank_idx, 0, 5)];
+	return game::retail::rankName(game::retail::recruitTierRankIndex(min_rank_idx));
 }
 
 static const char *aimZoneName(int zone) {
@@ -11089,7 +11081,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	// Level / XP box below SPECIAL
 	FRect lvl_box(panel.x() + w * (14.0f / 800.0f), panel.y() + h * (268.0f / 472.0f),
 				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (324.0f / 472.0f));
-	int next_lv_xp = rpg->level * (rpg->level + 1) * 500;
+	int next_lv_xp = game::retail::xpForLevel(min(rpg->level + 1, game::retail::max_level));
 	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 0.0f), {phosphor, ColorId::black},
 			  stdFormat("Level: %d", rpg->level));
 	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 14.0f), {phosphor, ColorId::black},
@@ -11102,17 +11094,18 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	int cur_hp = pc_actor ? pc_actor->hitPoints() : 0;
 	int max_hp = pc_actor ? sp->soldierMaxHPForEntity(pc_actor->ref()) : 100;
 	bool has_armour = pc_actor && !pc_actor->inventory().armour().isDummy();
-	int ac = rpg->agi + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0) +
+	auto rd = game::retailDerivedStats(*rpg);
+	int ac = rd.armor_class + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0) +
 			 (pc_actor && pc_actor->stance() == Stance::prone ? 4 : 0);
 	int dmg_res = has_armour ?
 					  int(std::lround(
 						  pc_actor->inventory().armour().proto().damageResistance(DamageType::bullet) *
 						  100.0f)) :
 					  0;
-	int melee_dmg = max(1, rpg->str - 5);
-	int heal_rate = max(1, rpg->end / 3);
-	int poison_res = clamp(rpg->end * 5, 0, 95);
-	int rad_res = clamp(rpg->end * 2, 0, 95);
+	int melee_dmg = rd.melee_damage;
+	int heal_rate = rd.heal_rate;
+	int poison_res = rd.poison_resist;
+	int rad_res = rd.rad_resist;
 	int seq = rpg->sequence();
 	float cw = pc_actor ? sp->carryWeight(pc_actor) : 0.0f;
 	float max_cw = sp->maxCarryWeight(*rpg);
@@ -11143,14 +11136,14 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		{stdFormat("Damage Res: %d%%", dmg_res),
 		 "DAMAGE RESISTANCE: Percentage of incoming physical damage absorbed by armor."},
 		{stdFormat("Poison Res: %d%%", poison_res),
-		 "POISON RESISTANCE: Reduces incoming poison accumulation (5% per END)."},
+		 "POISON RESISTANCE: Reduces incoming poison accumulation (5% per END + race)."},
 		{stdFormat("Rad Res: %d%%", rad_res),
-		 "RADIATION RESISTANCE: Reduces radiation exposure (2% per END)."},
+		 "RADIATION RESISTANCE: Reduces radiation exposure (2% per END + race)."},
 		{stdFormat("Sequence: %d", seq),
 		 "SEQUENCE: Determines turn order initiative in Turn-Based combat."},
 		{stdFormat("Heal Rate: %d", heal_rate),
 		 "HEAL RATE: Passive HP recovered while resting or traveling overland."},
-		{stdFormat("Crit Chance: %d%%", rpg->lck),
+		{stdFormat("Crit Chance: %d%%", rd.crit_chance),
 		 "CRITICAL CHANCE: Base percentage chance to score a critical hit."},
 	};
 
@@ -11235,11 +11228,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py),
 				  {has_crip ? warn_col : phosphor, ColorId::black}, limb_str);
 		py += 17.0f;
-		const char *rep_title = state.karma >= 500	? "Champion" :
-								state.karma >= 200	? "Defender" :
-								state.karma >= 0	? "Initiate" :
-								state.karma >= -200 ? "Enforcer" :
-													  "Scourge";
+		const char *rep_title = game::retail::reputationTitle(state.karma);
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
 				  stdFormat("Karma: %d (%s)", state.karma, rep_title));
 		py += 18.0f;
