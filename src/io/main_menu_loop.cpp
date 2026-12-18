@@ -11,6 +11,7 @@
 #include "game/retail_media.h"
 #include "game/single_player_mode.h"
 #include "hud/multi_player_menu.h"
+#include "hud/retail_dial.h"
 #include "io/game_loop.h"
 #include "io/main_menu_loop.h"
 #include "io/retail_dialogs.h"
@@ -227,6 +228,23 @@ class SoundSlider : public ui::Window {
 };
 
 using PSoundSlider = shared_ptr<SoundSlider>;
+
+// Retail Game Options plate (back/options_game) with a btn/radio1..4 rotary dial.
+// Clicking cycles the option like the other option buttons.
+class DialPlateButton : public Button {
+  public:
+	DialPlateButton(IRect rect, int id, int plate_idx)
+		: Button(rect, "", id), m_def(hud::retailGameOptionDial(plate_idx)) {}
+	void setValue(int value) { m_value = value; }
+	void drawContents(Canvas2D &out) const override {
+		hud::drawRetailDialPlate(out, FRect(IRect(int2(0, 0), size())), m_def.title, m_def.options,
+								 m_value, 1.0f, isMouseOver());
+	}
+
+  private:
+	hud::RetailDialDef m_def;
+	int m_value = 0;
+};
 
 class OptionsDialog : public ui::Window {
   public:
@@ -597,25 +615,20 @@ class OptionsDialog : public ui::Window {
 		int w = width(), h = height();
 
 		if(m_tab == 0) {
-			// 8 retail switches arranged in 2 columns x 4 rows inside the riveted brown plates
-			int col_w = min(242, (w - 136) / 2);
-			int lx0 = max(36, w / 2 - col_w - 22);
-			int lx1 = lx0 + col_w;
-			int rx0 = w / 2 + 22;
-			int rx1 = rx0 + col_w;
-			int top_y = 108;
-			int bh = 42;
-			int step = max(48, min(72, (h - top_y - 48 - bh) / 3));
-
-			m_diff_btn = make_shared<Button>(IRect(lx0, top_y + step * 0, lx1, top_y + step * 0 + bh), "", 200);
-			m_msg_flow_btn = make_shared<Button>(IRect(lx0, top_y + step * 1, lx1, top_y + step * 1 + bh), "", 201);
-			m_lang_filter_btn = make_shared<Button>(IRect(lx0, top_y + step * 2, lx1, top_y + step * 2 + bh), "", 202);
-			m_violence_btn = make_shared<Button>(IRect(lx0, top_y + step * 3, lx1, top_y + step * 3 + bh), "", 203);
-
-			m_run_mode_btn = make_shared<Button>(IRect(rx0, top_y + step * 0, rx1, top_y + step * 0 + bh), "", 204);
-			m_formations_btn = make_shared<Button>(IRect(rx0, top_y + step * 1, rx1, top_y + step * 1 + bh), "", 205);
-			m_turn_based_btn = make_shared<Button>(IRect(rx0, top_y + step * 2, rx1, top_y + step * 2 + bh), "", 206);
-			m_fast_tb_btn = make_shared<Button>(IRect(rx0, top_y + step * 3, rx1, top_y + step * 3 + bh), "", 207);
+			// 8 retail rotary dials on the riveted plates of back/options_game (body y=42..h-42)
+			FRect body(0.0f, 42.0f, float(w), float(h - 42));
+			auto plate = [&](int idx, int id) {
+				FRect r = hud::retailOptionPlateRect(idx, body);
+				return make_shared<DialPlateButton>(IRect(int2(r.min()), int2(r.max())), id, idx);
+			};
+			m_diff_btn = plate(0, 200);
+			m_msg_flow_btn = plate(1, 201);
+			m_lang_filter_btn = plate(2, 202);
+			m_violence_btn = plate(3, 203);
+			m_run_mode_btn = plate(4, 204);
+			m_formations_btn = plate(5, 205);
+			m_turn_based_btn = plate(6, 206);
+			m_fast_tb_btn = plate(7, 207);
 
 			addTabWidget(m_diff_btn);
 			addTabWidget(m_msg_flow_btn);
@@ -687,6 +700,18 @@ class OptionsDialog : public ui::Window {
 	}
 
 	void refreshLabels() {
+		{
+			const PButton *plates[8] = {&m_diff_btn,	&m_msg_flow_btn,   &m_lang_filter_btn,
+										&m_violence_btn, &m_run_mode_btn,	&m_formations_btn,
+										&m_turn_based_btn, &m_fast_tb_btn};
+			const int values[8] = {m_config.difficulty,	m_config.message_flow,
+								   m_config.language_filter ? 1 : 0, m_config.violence_level,
+								   m_config.run_mode,		m_config.formations_on ? 1 : 0,
+								   m_config.turn_based_mode, m_config.fast_turn_based ? 1 : 0};
+			for(int i = 0; i < 8; i++)
+				if(auto *dial = dynamic_cast<DialPlateButton *>(plates[i]->get()))
+					dial->setValue(values[i]);
+		}
 		if(m_diff_btn)
 			m_diff_btn->setText(
 				format("DIFFICULTY: %", difficultyName(m_config.difficulty)).c_str());

@@ -276,6 +276,7 @@ set(SOURCES_freeft_hud
     hud/mp_lobby.cpp
     hud/multi_player_menu.cpp
     hud/options.cpp
+    hud/retail_dial.cpp
     hud/squad_builder.cpp
     hud/host_setup.cpp
     hud/stats.cpp

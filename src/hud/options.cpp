@@ -6,6 +6,7 @@
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "hud/button.h"
+#include "hud/retail_dial.h"
 #include "res_manager.h"
 #include "sys/config.h"
 #include "sys/locale.h"
@@ -20,6 +21,31 @@
 namespace hud {
 
 namespace {
+
+	// Retail Game Options plate with a btn/radio1..4 rotary dial; clicking cycles the option.
+	class HudDialPlate : public HudClickButton {
+	  public:
+		HudDialPlate(const FRect &rect) : HudClickButton(rect) {}
+		void setDial(string title, vector<string> options, int value) {
+			m_title = std::move(title);
+			m_options = std::move(options);
+			m_value = value;
+		}
+
+	  protected:
+		void onDraw(Canvas2D &out) const override {
+			drawRetailDialPlate(out, rect(), m_title, m_options, m_value, alpha());
+		}
+
+		string m_title;
+		vector<string> m_options;
+		int m_value = 0;
+	};
+
+	void setDial(const PHudButton &btn, const char *title, vector<string> options, int value) {
+		if(auto *plate = dynamic_cast<HudDialPlate *>(btn.get()))
+			plate->setDial(title, std::move(options), value);
+	}
 
 	const float2 s_menu_bar_size(240.0f, 40.0f);
 	const float s_menu_bar_gap = 10.0f;
@@ -181,27 +207,23 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	attach(m_tab_display);
 	attach(m_tab_sound);
 
-	// Game tab: 8 retail switches across the 8 riveted plates (2 cols x 4 rows)
-	auto makeGamePlate = [&](float x0, float y0) -> PHudButton {
-		auto btn = make_shared<HudClickButton>(FRect(x0, y0, x0 + 236.0f, y0 + 40.0f));
-		btn->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	// Game tab: 8 retail rotary dials on the 8 riveted plates of back/options_game
+	const FRect opt_body(0.0f, s_opt_header_h, opt_w, opt_h - s_opt_footer_h);
+	auto makeGamePlate = [&](int idx) -> PHudButton {
+		auto btn = make_shared<HudDialPlate>(retailOptionPlateRect(idx, opt_body));
 		attach(btn);
 		return btn;
 	};
-	const float col_l = 52.0f;
-	const float col_r = 328.0f;
-	const float plate_y0 = 72.0f + s_opt_header_h;
-	const float plate_stride = 64.0f;
 
-	m_btn_difficulty = makeGamePlate(col_l, plate_y0 + plate_stride * 0.0f);
-	m_btn_message_flow = makeGamePlate(col_l, plate_y0 + plate_stride * 1.0f);
-	m_btn_language_filter = makeGamePlate(col_l, plate_y0 + plate_stride * 2.0f);
-	m_btn_violence_level = makeGamePlate(col_l, plate_y0 + plate_stride * 3.0f);
+	m_btn_difficulty = makeGamePlate(0);
+	m_btn_message_flow = makeGamePlate(1);
+	m_btn_language_filter = makeGamePlate(2);
+	m_btn_violence_level = makeGamePlate(3);
 
-	m_btn_run_mode = makeGamePlate(col_r, plate_y0 + plate_stride * 0.0f);
-	m_btn_formations = makeGamePlate(col_r, plate_y0 + plate_stride * 1.0f);
-	m_btn_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 2.0f);
-	m_btn_fast_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 3.0f);
+	m_btn_run_mode = makeGamePlate(4);
+	m_btn_formations = makeGamePlate(5);
+	m_btn_turn_based = makeGamePlate(6);
+	m_btn_fast_turn_based = makeGamePlate(7);
 
 	// Retail footer: DEFAULT | DONE | CANCEL inside 40px bottom strip
 	m_btn_opt_default = make_shared<HudClickButton>(FRect(18.0f, opt_h - 34.0f, 134.0f, opt_h - 6.0f));
@@ -646,6 +668,18 @@ void HudOptions::refreshOptionLabels() {
 	static const char *s_viol_names[4] = {"None", "Minimal", "Normal", "Max Blood"};
 	static const char *s_run_names[3] = {"Always Walk", "Smart Run", "Always Run"};
 	static const char *s_tb_names[3] = {"Off (CTB)", "Individual", "Squad"};
+
+	// Retail rotary dials (option i of plate idx sits at W / N / E / SE of the knob)
+	const PHudButton *plates[8] = {&m_btn_difficulty, &m_btn_message_flow, &m_btn_language_filter,
+								   &m_btn_violence_level, &m_btn_run_mode, &m_btn_formations,
+								   &m_btn_turn_based, &m_btn_fast_turn_based};
+	const int values[8] = {cfg.difficulty,		 cfg.message_flow,		 cfg.language_filter ? 1 : 0,
+						   cfg.violence_level, cfg.run_mode,			 cfg.formations_on ? 1 : 0,
+						   cfg.turn_based_mode, cfg.fast_turn_based ? 1 : 0};
+	for(int i = 0; i < 8; i++) {
+		auto def = retailGameOptionDial(i);
+		setDial(*plates[i], def.title.c_str(), std::move(def.options), values[i]);
+	}
 
 	if(m_btn_difficulty)
 		m_btn_difficulty->setLabel(
