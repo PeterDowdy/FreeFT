@@ -5851,9 +5851,9 @@ void Controller::onInput(const InputEvent &event) {
 			auto *clicked_turret = dynamic_cast<Turret *>(entity);
 			auto *clicked_container = dynamic_cast<Container *>(entity);
 
-			// Retail behavior: left-clicking a living hostile attacks!
+			// Retail behavior: left-clicking a living hostile attacks! (neutrals: negative faction)
 			if(actor &&
-			   ((clicked_actor && !clicked_actor->isDead() && clicked_actor->factionId() != 0) ||
+			   ((clicked_actor && !clicked_actor->isDead() && clicked_actor->factionId() > 0) ||
 				(clicked_turret && !clicked_turret->isDead() && clicked_turret->factionId() != 0))) {
 				fireWeaponAtWorldTarget(entity);
 				return;
@@ -5873,7 +5873,7 @@ void Controller::onInput(const InputEvent &event) {
 				return;
 			}
 
-			if(clicked_actor && clicked_actor->factionId() == 0 && !clicked_actor->isDead() &&
+			if(clicked_actor && clicked_actor->factionId() <= 0 && !clicked_actor->isDead() &&
 			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
 				const string &npc_tag = clicked_actor->tag();
 				if(npc_tag == "Recruits") {
@@ -6998,7 +6998,7 @@ void Controller::update(double time_diff) {
 		bool is_hostile_hover = false;
 		if(hover_actor) {
 			if(singlePlayerMode()) {
-				is_hostile_hover = (hover_actor->factionId() != 0);
+				is_hostile_hover = (hover_actor->factionId() > 0);
 			} else {
 				const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
 				bool same_team = dm && dm->isTeamMode() && actor &&
@@ -7308,7 +7308,7 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 			out_label = "STEAL";
 			return hud::TacticalCursor::steal;
 		}
-		if(target_actor->factionId() == 0 && !is_pc) {
+		if(target_actor->factionId() <= 0 && !is_pc) {
 			out_label = "TALK";
 			return hud::TacticalCursor::talk;
 		}
@@ -8573,7 +8573,7 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 				ring_col = FColor(0.22f, 0.98f, 0.30f, 0.92f);
 			else if(is_pc)
 				ring_col = FColor(0.18f, 0.72f, 0.24f, 0.75f);
-			else if(act->factionId() != 0)
+			else if(act->factionId() > 0)
 				ring_col = FColor(0.92f, 0.14f, 0.14f, 0.88f);
 			else
 				ring_col = FColor(0.85f, 0.78f, 0.25f, 0.65f);
