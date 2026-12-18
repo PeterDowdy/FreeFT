@@ -199,6 +199,11 @@ string HostSetupDialog::rowLabel(int row) const {
 		return format("Team Observer: %", onOff(opt.team_observer));
 	case row_team_changes:
 		return format("Allow Team Changes: %", onOff(opt.allow_team_changes));
+	case row_bandwidth: {
+		// gui_text optionsNet_bandwidth_slo / _lo / _med / _hi
+		static const char *names[] = {"Super Low", "Low", "Medium", "High"};
+		return format("Bandwidth: %", names[clamp(opt.bandwidth, 1, 4) - 1]);
+	}
 	}
 	return {};
 }
@@ -294,6 +299,9 @@ void HostSetupDialog::cycle(int row) {
 		break;
 	case row_team_changes:
 		opt.allow_team_changes = !opt.allow_team_changes;
+		break;
+	case row_bandwidth:
+		opt.bandwidth = opt.bandwidth % 4 + 1;
 		break;
 	}
 	applyMapLimits();

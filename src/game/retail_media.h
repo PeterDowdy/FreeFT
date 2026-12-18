@@ -51,6 +51,15 @@ vector<string> musicSetTracks(const MusicSet &);
 // Battle-end stinger for a battle loop: "MX_BA_RAI" -> "MX_BA_RAI_END"
 string battleEndStinger(Str battle_track_stem);
 
+// Retail race index (tables/races.txt order, 0..45) of a FreeFT actor proto id ("raider_male",
+// "robot_behemoth", "male:metal_armour", ...); -1 if unknown
+int retailRaceIndex(Str actor_proto);
+// Battle track stem (MX_BA_*) chosen like BOS.exe 0x476dc0 / 0x4f4ab0: every foe adds its
+// race's weight (table at 0x8a82a0) to one of the 9 tracks; the heaviest of tracks 1..8 wins,
+// GEN on ties and without foes (track 0, RAI, is never picked by the retail loop);
+// mission26 always plays FIN.
+string retailBattleTrack(Str map_name, CSpan<string> foe_protos);
+
 // ---- Speech nodes & voice-over -----------------------------------------------------------
 
 struct SpeechNode {

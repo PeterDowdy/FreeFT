@@ -33,6 +33,8 @@ class ServerConfig {
 	float m_time_limit = 900.0f;
 	int m_score_limit = 3;
 	bool m_turn_based = false;
+	// Clients connecting from 127.0.0.1 may use host commands (set by the GUI HOST dialog)
+	bool m_local_admin = false;
 	int m_point_budget = game::mp_default_game_points;
 	game::MpServerOptions m_options;
 
@@ -80,6 +82,7 @@ class Server : public net::LocalHost, game::Replicator {
 	void disconnectClient(int client_id);
 	bool kickClient(int client_id, const string &reason = "");
 	bool banClient(int client_id, const string &reason = "");
+	bool isLocalAdmin(int client_id) const;
 	bool unbanIp(const string &ip);
 	bool isIpBanned(u32 ip) const;
 	const vector<string> &bannedIps() const { return m_banned_ips; }

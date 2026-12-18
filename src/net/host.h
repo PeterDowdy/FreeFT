@@ -197,6 +197,8 @@ class LocalHost {
 	const RemoteHost *getRemoteHost(int id) const;
 	RemoteHost *getRemoteHost(int id);
 	int numRemoteHosts() const { return (int)m_remote_hosts.size(); }
+	// Send budget per remote host and frame, in packets (net.bandwidth 1..4)
+	void setPacketsPerFrame(int packets);
 	void removeRemoteHost(int remote_id);
 
 	void beginSending(int remote_id);
@@ -223,6 +225,7 @@ class LocalHost {
 
 	int m_current_id;
 	int m_timestamp; //TODO: fix timeout updating
+	int m_packets_per_frame = 4;
 };
 
 }

@@ -23,6 +23,7 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 	m_burst_mode = decodeInt(sr);
 	m_is_kick_weapon = flags & 1;
 	m_is_followup = flags & 2;
+	m_kick_special = flags & 8;
 	if(flags & 4)
 		m_target.load(sr);
 	else
@@ -31,7 +32,8 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 
 void AttackOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
-	u8 flags = (m_is_kick_weapon ? 1 : 0) | (m_is_followup ? 2 : 0) | (m_target ? 4 : 0);
+	u8 flags = (m_is_kick_weapon ? 1 : 0) | (m_is_followup ? 2 : 0) | (m_target ? 4 : 0) |
+			   (m_kick_special ? 8 : 0);
 	sr << flags << m_mode;
 	encodeInt(sr, m_burst_mode);
 	if(m_target)
@@ -50,16 +52,25 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			return failOrder();
 		}
 
-		auto mode = validateAttackMode(order.m_mode);
-		if(!mode)
-			return failOrder();
-		if(weapon.needAmmo() && !m_inventory.ammo().count) {
-			replicateSound(weapon.soundId(WeaponSoundType::out_of_ammo), pos());
-			return failOrder();
-		}
+		Maybe<AttackMode> special;
+		if(order.m_kick_special && kickWeapon() && weapon.canKick())
+			special = kickWeapon()->alternateMeleeMode();
+		if(special) {
+			order.m_is_kick_weapon = true;
+			order.m_mode = special;
+		} else {
+			order.m_kick_special = false;
+			auto mode = validateAttackMode(order.m_mode);
+			if(!mode)
+				return failOrder();
+			if(weapon.needAmmo() && !m_inventory.ammo().count) {
+				replicateSound(weapon.soundId(WeaponSoundType::out_of_ammo), pos());
+				return failOrder();
+			}
 
-		order.m_is_kick_weapon = mode == AttackMode::kick;
-		order.m_mode = mode;
+			order.m_is_kick_weapon = mode == AttackMode::kick;
+			order.m_mode = mode;
+		}
 	}
 	DASSERT(order.m_mode);
 	auto mode = *order.m_mode;
@@ -100,7 +111,8 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			return false;
 		}
 
-		int anim_id = m_proto.attackAnimId(mode, m_stance, weapon.classId());
+		int anim_id = m_proto.attackAnimId(order.m_is_kick_weapon ? AttackMode::kick : mode,
+										   m_stance, weapon.classId());
 		if(anim_id == -1)
 			return failOrder();
 

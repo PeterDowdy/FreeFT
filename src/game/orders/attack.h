@@ -22,6 +22,8 @@ class AttackOrder : public OrderImpl<AttackOrder, OrderTypeId::attack> {
 	float3 m_target_pos;
 	bool m_is_kick_weapon;
 	bool m_is_followup;
+	// Retail special kick (hip / hook / piercing kick): the kick weapon's second mode
+	bool m_kick_special = false;
 
 	int m_burst_mode;
 };

@@ -106,6 +106,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr int dm_score_limit = 25;
 	static constexpr double ctf_flag_return_delay = 30.0;
 	static constexpr double rematch_delay = 10.0;
+	static constexpr float whisper_range = 20.0f; // FreeFT choice (retail range unknown)
 	static constexpr double turn_duration = 20.0;
 	static constexpr float max_turn_ap = 10.0f;
 	static constexpr float move_ap_cost = 2.0f;
@@ -121,6 +122,13 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 
 	void setAdminCallback(AdminCallback cb) { m_admin_callback = std::move(cb); }
 	void setUnbanCallback(UnbanCallback cb) { m_unban_callback = std::move(cb); }
+	// Clients allowed to use host commands (/start, /kick, /ban, /unban, /password)
+	void setIsAdminCallback(std::function<bool(int client_id)> cb) {
+		m_is_admin_callback = std::move(cb);
+	}
+	void setPasswordCallback(std::function<void(const string &)> cb) {
+		m_password_callback = std::move(cb);
+	}
 
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	const string &modeName() const { return m_mode_name; }
@@ -212,6 +220,11 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool updateRetailAssault(double time_diff);
 	void receiveSoldierDefs(int client_id, MemoryStream &);
 	void applySoldierDef(const PCIndex &, bool keep_damage = false);
+	string teamDisplayName(int team) const;
+	string teamWinText(int team) const;
+	string changePassword(const string &command);
+	vector<int> whisperListeners(int speaker) const;
+	ActorInventory pcInventory(const PCIndex &, const PlayableCharacter &) const;
 	double turnTimeLimit() const;
 	static int estimateClassCost(int class_id);
 	void countTeamActors(int total_pcs[mp_max_teams], int alive_pcs[mp_max_teams],
@@ -246,6 +259,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	double m_turn_timer = turn_duration;
 	AdminCallback m_admin_callback;
 	UnbanCallback m_unban_callback;
+	std::function<bool(int)> m_is_admin_callback;
+	std::function<void(const string &)> m_password_callback;
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
@@ -315,6 +330,14 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	const MpServerOptions &serverOptions() const override { return m_options; }
 	int lightingHour() const override { return m_lighting_hour; }
 	bool visionRefs(vector<EntityRef> &out) const override;
+	// Joins `preferred_team` (team modes) and spawns the squad: one PC per soldier (classed
+	// for the server's spawn rules) and the soldier sheets / retail kits sent to the server.
+	// Returns the number of PCs added. Also used by freeft_mp_stress.
+	int submitSquad(const vector<CustomSoldierDef> &squad, int preferred_team);
+	// Joined, with client info and match state from the server
+	bool hasJoined() const;
+	// Retail player_list status of a client
+	string connectStatus(int client_id) const;
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }

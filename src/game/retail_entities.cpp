@@ -166,6 +166,27 @@ bool EntityTable::flag(const Entity &ent, Str name) const {
 	return m_bytes[field->offset] != 0;
 }
 
+vector<int> EntityTable::attribs(const Entity &ent, Str name) const {
+	vector<int> out;
+	auto *field = ent.find(name);
+	if(!field)
+		return out;
+	int end = field->offset + field->size;
+	static const char tag[] = "<attribs>";
+	for(int pos = field->offset; pos + 10 <= end; pos++) {
+		if(memcmp(m_bytes.data() + pos, tag, 10) != 0) // includes the terminating 0
+			continue;
+		pos += 10;
+		while(pos < end && m_bytes[pos] != 0) // version string ("3")
+			pos++;
+		pos++;
+		for(; pos + 4 <= end; pos += 4)
+			out.push_back(readI32(pos));
+		break;
+	}
+	return out;
+}
+
 string EntityTable::fileName(const Entity &ent) const {
 	string path = toLower(str(ent, "EntPath"));
 	std::replace(path.begin(), path.end(), '\\', '/');
