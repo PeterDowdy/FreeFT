@@ -248,8 +248,8 @@ PVImageView getTexture(Str name, bool fix_trans) {
 }
 
 PVImageView getGuiTexture(Str name, bool fix_trans) {
-	// TODO: pass EX<>?
-	return ResManager::instance().getTexture(format("gui/%.zar", name), fix_trans).get();
+	auto tex = ResManager::instance().getTexture(format("gui/%.zar", name), fix_trans);
+	return tex ? *tex : PVImageView();
 }
 
 const Font &getFont(Str name) { return ResManager::instance().getFont(name); }
