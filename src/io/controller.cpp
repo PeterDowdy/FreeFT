@@ -363,7 +363,7 @@ struct WorldMapNode {
 static constexpr int s_world_map_pages_count = 3;
 static constexpr int s_world_map_nodes_per_page = 9;
 
-static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
+static WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
 	{
 		{"Bunker Alpha", "Act I Base", "bunker01.xml", 0.09f, 0.27f},
 		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.19f, 0.50f},
@@ -398,6 +398,53 @@ static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world
 		{"Vault 0", "Mission 26", "mission26.xml", 0.70f, 0.18f},
 	},
 };
+
+// Retail world map (catalogue 5b.7): the locations sit at their bos.cam pixel positions on the
+// continuous Midwest map (gui/back/bos.png = the bos.cam tile map). Each act page is a view
+// (window, in normalized map coordinates) of that one map framing the page's locations;
+// node positions are relative to the page's window.
+static FRect s_world_map_views[s_world_map_pages_count];
+
+static const bool s_world_map_retail_positions = [] {
+	constexpr float view_aspect = 740.0f / 386.0f; // map area of the 780 x 540 panel
+	const float map_w = float(game::retail::world_map_width);
+	const float map_h = float(game::retail::world_map_height);
+	for(int p = 0; p < s_world_map_pages_count; p++) {
+		vector<pair<WorldMapNode *, float2>> placed;
+		for(auto &node : s_world_map_pages[p])
+			for(int i = 0; i < game::retail::g_location_count; i++) {
+				const auto &loc = game::retail::g_locations[i];
+				if(loc.loc_x >= 0 && strcmp(loc.map_file, node.map_file) == 0)
+					placed.emplace_back(&node, float2(float(loc.loc_x), float(loc.loc_y)));
+			}
+		if(placed.empty()) {
+			s_world_map_views[p] = FRect(0, 0, 1, 1);
+			continue;
+		}
+		float2 lo = placed[0].second, hi = placed[0].second;
+		for(auto &[node, pos] : placed)
+			lo = vmin(lo, pos), hi = vmax(hi, pos);
+		float2 size = hi - lo + float2(300.0f, 300.0f); // margin for the labels
+		size = float2(max(size.x, size.y * view_aspect), max(size.y, size.x / view_aspect));
+		size = vmin(size, float2(map_w, map_h));
+		float2 center = (lo + hi) * 0.5f;
+		float2 origin = vmin(vmax(center - size * 0.5f, float2(0.0f, 0.0f)),
+							 float2(map_w, map_h) - size);
+		s_world_map_views[p] = FRect(origin / float2(map_w, map_h),
+									 (origin + size) / float2(map_w, map_h));
+		for(auto &[node, pos] : placed) {
+			node->nx = (pos.x - origin.x) / size.x;
+			node->ny = (pos.y - origin.y) / size.y;
+		}
+	}
+	return true;
+}();
+
+// Normalized position on the continuous retail map of a point in a page's view
+static float2 worldMapGlobalPos(int page, float2 norm_pos) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	return view.min() + view.size() * vclamp(norm_pos, float2(0.0f), float2(1.0f));
+}
 
 static constexpr int s_world_map_routes[s_world_map_pages_count][10][2] = {
 	{{0, 1}, {1, 2}, {2, 3}, {1, 3}, {3, 4}, {3, 5}, {4, 6}, {5, 7}, {6, 7}, {7, 8}},
@@ -4173,10 +4220,7 @@ void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 				}
 			}
 		}
-		float x_global =
-			(float(p) + clamp(norm_pos.x, 0.0f, 1.0f)) / float(s_world_map_pages_count);
-		float y_global = clamp(norm_pos.y, 0.0f, 1.0f);
-		sp->worldFogOfWar().revealAround(float2(x_global, y_global), 0.055f, has_scout);
+		sp->worldFogOfWar().revealAround(worldMapGlobalPos(p, norm_pos), 0.05f, has_scout);
 	}
 }
 
@@ -10292,25 +10336,16 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 	}
 	if(m_world_terrain_tex) {
-		FRect terrain_rect(
-			float2(map_rect.x() + map_rect.width() * 0.04f,
-				   map_rect.y() + map_rect.height() * 0.06f),
-			float2(map_rect.x() + map_rect.width() * 0.77f,
-				   map_rect.y() + map_rect.height() * 0.94f));
+		// This page's window of the continuous retail map (bos.cam tiles)
+		FColor tint(0.92f, 0.98f, 0.92f, 0.96f);
+		FColor tints[4] = {tint, tint, tint, tint};
 		canvas.setMaterial(m_world_terrain_tex);
-		canvas.addFilledRect(terrain_rect, FColor(0.92f, 0.98f, 0.92f, 0.96f));
+		canvas.addFilledRect(map_rect, s_world_map_views[page], tints);
 		canvas.setMaterial({});
-		canvas.addRect(terrain_rect, FColor(0.24f, 0.62f, 0.30f, 0.75f));
 	}
 	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
 
-	FRect grid_rect =
-		m_world_terrain_tex ?
-			FRect(float2(map_rect.x() + map_rect.width() * 0.04f,
-						 map_rect.y() + map_rect.height() * 0.06f),
-				  float2(map_rect.x() + map_rect.width() * 0.77f,
-						 map_rect.y() + map_rect.height() * 0.94f)) :
-			map_rect;
+	FRect grid_rect = map_rect;
 
 	FColor grid_col(0.10f, 0.32f, 0.14f, 0.45f);
 	for(int gx = 1; gx < 10; gx++) {
@@ -10327,7 +10362,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.setMaterial({{}, ColorId::white, SimpleBlendingMode::normal});
 		if(sp) {
 			const auto &wfow = const_cast<SinglePlayerMode *>(sp)->worldFogOfWar();
-			constexpr int cols_per_page = game::WorldFogOfWar::kCols / s_world_map_pages_count;
+			constexpr int cols_per_page = game::WorldFogOfWar::kCols;
 			constexpr int rows = game::WorldFogOfWar::kRows;
 			float cell_w = grid_rect.width() / float(cols_per_page);
 			float cell_h = grid_rect.height() / float(rows);
@@ -10335,7 +10370,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				for(int gx = 0; gx < cols_per_page; gx++) {
 					float nx = (float(gx) + 0.5f) / float(cols_per_page);
 					float ny = (float(gy) + 0.5f) / float(rows);
-					float2 sample_pt((float(page) + nx) / float(s_world_map_pages_count), ny);
+					float2 sample_pt = worldMapGlobalPos(page, float2(nx, ny));
 					float vis = clamp(wfow.sampleVisibility(sample_pt), 0.0f, 1.0f);
 					float fog_alpha = (1.0f - vis) * 0.62f;
 					if(fog_alpha > 0.02f) {

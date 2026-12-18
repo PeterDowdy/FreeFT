@@ -1386,12 +1386,26 @@ static void testRetailTeamActions() {
 }
 
 static void testStandaloneTutorials() {
-	printf("[TEST] Retail tutorials are standalone (no campaign chain)...\n");
+	printf("[TEST] Standalone tutorials, retail world map positions...\n");
 	for(const char *map : {"tut1.xml", "tut2a.xml", "tut2b.xml", "tut2c.xml"}) {
 		CHECK(SinglePlayerMode::isTutorialMap(map));
 		CHECK(SinglePlayerMode::nextCampaignMap(map).empty());
 	}
 	CHECK(!SinglePlayerMode::isTutorialMap("mission01.xml"));
+
+	// Retail world map positions (bos.cam Loc x / Loc y) for every core location and bunker
+	const auto *m01 = retail::findLocationByMap("mission01.xml");
+	CHECK(m01 && m01->loc_x == 4326 && m01->loc_y == 868);
+	int placed = 0;
+	for(int i = 0; i < retail::g_location_count; i++) {
+		const auto &loc = retail::g_locations[i];
+		if(loc.kind != retail::LocationKind::core)
+			continue;
+		CHECK(loc.loc_x > 0 && loc.loc_x < retail::world_map_width);
+		CHECK(loc.loc_y > 0 && loc.loc_y < retail::world_map_height);
+		placed++;
+	}
+	CHECK(placed == 27);
 	g_passed++;
 	printf("  PASS\n");
 }

@@ -24,7 +24,12 @@ struct Location {
 	bool start_visited;
 	bool is_bunker; // bunkers and traders (isBunker flag)
 	LocationKind kind;
+	int loc_x, loc_y; // world map pixel position (bos.cam "Loc x" / "Loc y"); -1: none
 };
+
+// Retail world map: bos.cam <campaign_tile> grid of 65 x 34 tiles of 75 px (the converted
+// gui/back/bos.png is the same map at 16 px per tile).
+constexpr int world_map_width = 65 * 75, world_map_height = 34 * 75;
 
 enum class ForceKind { actor, corpse, item };
 
