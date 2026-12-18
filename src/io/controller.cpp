@@ -4739,7 +4739,7 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(handleWarningBoxInput(event) || handleTargetWindowInput(event) ||
+	if(handleWarningBoxInput(event) || handleGameSetupInput(event) || handleTargetWindowInput(event) ||
 	   handleTagPickerInput(event) || handlePerkWindowInput(event))
 		return;
 
@@ -4914,7 +4914,9 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
-			if(!m_mp_chat_buf.empty()) {
+			if(m_mp_chat_buf == "/setup") {
+				openGameSetup(); // MP game setup screen (controller_game_setup.cpp)
+			} else if(!m_mp_chat_buf.empty()) {
 				// Team: and Say: (whisper) channels go through the server's /t and /w commands
 				static const char *const s_prefix[3] = {"", "/t ", "/w "};
 				bool command = m_mp_chat_buf[0] == '/';
@@ -6023,6 +6025,7 @@ void Controller::onInput(const InputEvent &event) {
 void Controller::update(double time_diff) {
 	updatePC();
 	updateRetailCombatText(time_diff);
+	updateGameSetup();
 
 	auto resolution = m_gfx_device.window_ref->size();
 	if(resolution != m_last_viewport_size && resolution.x > 0 && resolution.y > 0) {

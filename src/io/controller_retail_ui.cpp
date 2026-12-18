@@ -248,6 +248,7 @@ void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
 		canvas.addFilledRect(FRect(float2(0.0f), float2(canvas.viewport().size())),
 							 g > 1.0f ? FColor(1.0f, 1.0f, 1.0f, a) : FColor(0.0f, 0.0f, 0.0f, a));
 	}
+	drawGameSetup(canvas);
 	drawWarningBox(canvas);
 }
 

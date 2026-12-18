@@ -441,6 +441,27 @@ class Controller {
 	// False when the mission has no retail briefing map (or its image was not converted).
 	bool drawPipboyBriefingMap(Canvas2D &, const FRect &crt, const string &title) const;
 	bool handlePipboyBriefingMapClick(const FRect &crt, float2 pos);
+	// MP game setup screen (back/game_setup.zar), controller_game_setup.cpp
+	struct GameSetupRow {
+		int client_id = -1;
+		string name, team;
+		bool ready = false;
+	};
+	struct GameSetupState {
+		bool open = false;
+		bool seen_match_over = false;
+		int selected = -1; // client id
+		int scroll = 0;
+		int text_mode = 0; // 1 chat field, 2 CHANGE PASSWORD prompt
+		string buf;
+	} m_game_setup;
+	vector<GameSetupRow> gameSetupRows() const;
+	bool gameSetupIsHost() const;
+	void openGameSetup();
+	void updateGameSetup();
+	void sendGameSetupCommand(const string &);
+	bool handleGameSetupInput(const InputEvent &);
+	void drawGameSetup(Canvas2D &) const;
 	string m_pmap_selected; // selected briefing-map marker (locale key)
 
 	struct WarningBoxState {

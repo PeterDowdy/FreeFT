@@ -404,7 +404,7 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 	return false;
 }
 
-void MultiPlayerMenu::connectToAddress(const Address &address) {
+void MultiPlayerMenu::connectToAddress(const Address &address, bool as_host) {
 	if(!m_client || getTime() - m_last_connect_time <= 1.0)
 		return;
 
@@ -420,6 +420,7 @@ void MultiPlayerMenu::connectToAddress(const Address &address) {
 			local_player->nick_name = m_nick_name->text();
 		rememberPlayer();
 		m_last_connect_time = getTime();
+		s_local_host = as_host;
 		m_client->connect(address, m_nick_name->text(), m_password->text());
 		m_waiting_to_connect = true;
 		setMessage(format("Connecting to %...", address.toString()), ColorId::white);
@@ -468,7 +469,7 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 	}
 	if(m_pending_host_connect && getTime() - m_host_start_time >= 0.35) {
 		m_pending_host_connect = false;
-		connectToAddress(parseDirectAddress("127.0.0.1:54321"));
+		connectToAddress(parseDirectAddress("127.0.0.1:54321"), true);
 	}
 	updateLobbyData();
 

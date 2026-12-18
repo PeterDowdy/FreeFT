@@ -14,6 +14,10 @@ namespace hud {
 
 class MultiPlayerMenu : public HudLayer {
   public:
+	// True while connected (or connecting) to the server this menu started with HOST: its client
+	// is the server's local admin (/start, /kick, /password; see ServerConfig::m_local_admin)
+	static bool isLocalHost() { return s_local_host; }
+
 	struct ServerInfo : public net::ServerStatusChunk {
 		int ping;
 	};
@@ -30,6 +34,7 @@ class MultiPlayerMenu : public HudLayer {
 	void openSquadBuilder();
 
   protected:
+	static inline bool s_local_host = false;
 	void onUpdate(double time_diff) override;
 	bool onInput(const InputEvent &) override;
 	bool onEvent(const HudEvent &) override;
@@ -37,7 +42,7 @@ class MultiPlayerMenu : public HudLayer {
 
 	const string cellText(int server_id, int col_id) const;
 	void setMessage(const string &, Color color);
-	void connectToAddress(const net::Address &address);
+	void connectToAddress(const net::Address &address, bool as_host = false);
 
 	void updateLobbyData();
 	void updateGrid();
