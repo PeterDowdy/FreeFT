@@ -718,6 +718,7 @@ void testRetailWeaponModes() {
 	CHECK(melee.size() == 1 && melee[0].max_range == 0.0f);
 	CHECK(melee[0].ap_type == ApCostType::melee_cheap && retailApCost(melee[0].ap_type) == 3);
 	CHECK(parseWeaponModes("").empty());
+}
 
 void testRetailConversionMapping() {
 	printf("[TEST] Retail map conversion: actor sprites, armour, items & team alignment...\n");
