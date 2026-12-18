@@ -67,6 +67,7 @@ class Controller {
 	void updatePC();
 	void onInput(const InputEvent &);
 	void drawCursorIndicator(Canvas2D &) const;
+	void drawTargetTooltip(Canvas2D &) const;
 	void drawSquadBar(Canvas2D &) const;
 	void drawTacticalStatusStrip(Canvas2D &) const;
 	void drawTacticalToolbar(Canvas2D &) const;
@@ -312,9 +313,22 @@ class Controller {
 	LightingSystem m_lighting;
 	audio::AmbientManager m_ambient;
 
-	// Inline MP chat input bar
+	// Inline MP chat input bar & one-shot MP camera centering
 	bool m_mp_chat_open = false;
 	string m_mp_chat_buf;
+	bool m_mp_camera_centered = false;
+
+	// Clean actor hover tooltip state
+	struct TargetTooltipState {
+		string name;
+		float health = 1.0f;
+		float hit_chance = 0.0f;
+		int ac_or_kills = 0;
+		int faction_or_deaths = 0;
+		bool is_sp = true;
+		game::PCharacter character;
+	};
+	TargetTooltipState m_target_tip;
 
 	// Multi-slide epilogue state
 	vector<string> m_ending_slides;

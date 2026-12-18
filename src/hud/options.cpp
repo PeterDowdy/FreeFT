@@ -3,6 +3,7 @@
 
 #include "hud/options.h"
 #include "audio/device.h"
+#include "game/world.h"
 #include "hud/button.h"
 #include "res_manager.h"
 #include "sys/config.h"
@@ -278,12 +279,17 @@ void HudOptions::updatePageVisibility() {
 	bool is_game_tab = is_opts && (m_opt_tab == 0);
 	bool is_disp_tab = is_opts && (m_opt_tab == 1);
 	bool is_sound_tab = is_opts && (m_opt_tab == 2);
+	bool is_mp = (m_world && m_world->mode() != game::World::Mode::single_player);
 
 	for(auto &b : {m_btn_quick_keys, m_btn_save_game, m_btn_load_game, m_btn_options,
 				   m_btn_exit_main, m_btn_done}) {
 		if(b)
 			b->setVisible(is_menu, false);
 	}
+	if(m_btn_save_game)
+		m_btn_save_game->setGreyed(is_mp, false);
+	if(m_btn_load_game)
+		m_btn_load_game->setGreyed(is_mp, false);
 	for(auto &b : {m_tab_game, m_tab_display, m_tab_sound, m_btn_opt_default, m_btn_opt_done,
 				   m_btn_opt_cancel}) {
 		if(b)
@@ -578,10 +584,16 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			setPage(Page::quick_keys);
 			return true;
 		} else if(event.source == m_btn_save_game) {
+			bool is_mp = (m_world && m_world->mode() != game::World::Mode::single_player);
+			if(is_mp)
+				return true;
 			handleEvent(HudEvent::save_game, 0);
 			handleEvent(HudEvent::layer_changed, layer_none);
 			return true;
 		} else if(event.source == m_btn_load_game) {
+			bool is_mp = (m_world && m_world->mode() != game::World::Mode::single_player);
+			if(is_mp)
+				return true;
 			handleEvent(HudEvent::load_game, 0);
 			handleEvent(HudEvent::layer_changed, layer_none);
 			return true;

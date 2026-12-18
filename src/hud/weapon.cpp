@@ -27,6 +27,12 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		out.addFilledRect(rect, FColor(0.22f, 0.36f, 0.22f, 0.22f * m_highlighted_time));
 	}
 
+	const Actor *actor = nullptr;
+	if(const auto *panel = dynamic_cast<const HudMainPanel *>(parent()))
+		actor = panel->activeActor();
+
+	bool is_melee = m_weapon.isDummy();
+
 	if(!m_weapon.isDummy()) {
 		FRect uv_rect;
 		auto texture = m_weapon.guiImage(false, uv_rect);
@@ -83,12 +89,9 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		case AttackMode::punch:
 		case AttackMode::kick:
 			mode_label = "Melee";
+			is_melee = true;
 			break;
 		}
-
-		const Actor *actor = nullptr;
-		if(const auto *panel = dynamic_cast<const HudMainPanel *>(parent()))
-			actor = panel->activeActor();
 
 		int aim_zone = 0;
 		const auto *sp = game::SinglePlayerMode::activeInstance();
@@ -152,6 +155,14 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 				   {Color(200, 185, 115), ColorId::black, HAlign::left, VAlign::top}, "PUNCH");
 		sfont.draw(out, label_rect,
 				   {Color(215, 200, 110), ColorId::black, HAlign::left, VAlign::bottom}, "3AP");
+	}
+
+	if(actor && !actor->isDead() && actor->stance() == Stance::prone && is_melee) {
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(rect.inset(float2(1.0f, 1.0f)),
+						  FColor(0.75f, 0.08f, 0.06f, 0.36f * alpha()));
+		out.addRect(rect, FColor(0.92f, 0.22f, 0.18f, 0.80f * alpha()));
+		out.setMaterial({});
 	}
 }
 

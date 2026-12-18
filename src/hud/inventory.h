@@ -106,6 +106,7 @@ class HudInventory : public HudLayer {
 	vector<PHudItemButton> m_buttons;
 	PHudButton m_button_up, m_button_down;
 	PHudButton m_button_swap;
+	PHudButton m_button_done;
 	PHudItemDesc m_item_desc;
 	float m_out_of_item_time;
 };

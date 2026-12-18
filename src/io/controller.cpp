@@ -50,7 +50,7 @@ using namespace game;
 namespace io {
 
 static const float s_exit_anim_length = 0.7f;
-static const float2 target_info_size(200.0f, 80.0f);
+static const float2 target_info_size(260.0f, 84.0f);
 
 static int s_loot_left_scroll = 0;
 static int s_loot_right_scroll = 0;
@@ -712,6 +712,77 @@ static FRect charSheetDoneBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
 	return FRect(panel.x() + w * (462.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
 				 panel.x() + w * (584.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
+}
+
+static FRect skilldexPanelRect(float2 vp_size) {
+	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
+	float h = min(vp_size.y - 144.0f, 440.0f);
+	float w = h * (200.0f / 472.0f);
+	float px = clamp(bar_x + 842.0f + 60.0f - w, 12.0f, vp_size.x - w - 12.0f);
+	float py = vp_size.y - 128.0f - h - 6.0f;
+	return FRect(px, py, px + w, py + h);
+}
+
+static FRect skilldexCloseBtnRect(const FRect &panel) {
+	float w = panel.width(), h = panel.height();
+	return FRect(panel.x() + w * (28.0f / 200.0f), panel.y() + h * (406.0f / 472.0f),
+				 panel.x() + w * (172.0f / 200.0f), panel.y() + h * (446.0f / 472.0f));
+}
+
+static string titleCaseIdentifier(const string &raw) {
+	if(raw.empty())
+		return "Unknown";
+	string out;
+	out.reserve(raw.size());
+	bool cap = true;
+	for(char c : raw) {
+		if(c == '_' || c == '-') {
+			out.push_back(' ');
+			cap = true;
+		} else if(std::isspace((unsigned char)c)) {
+			out.push_back(' ');
+			cap = true;
+		} else if(cap) {
+			out.push_back((char)std::toupper((unsigned char)c));
+			cap = false;
+		} else {
+			out.push_back(c);
+		}
+	}
+	return out;
+}
+
+static string formatActorDisplayName(const Actor *actor) {
+	if(!actor)
+		return "Unknown";
+	string tag_low = actor->tag();
+	for(char &c : tag_low)
+		c = (char)std::tolower((unsigned char)c);
+	string proto_low = actor->proto().id;
+	for(char &c : proto_low)
+		c = (char)std::tolower((unsigned char)c);
+	if(tag_low.starts_with("room1dummy") || tag_low.find("dummy") != string::npos ||
+	   proto_low.find("dummy") != string::npos)
+		return "Target Dummy";
+	return titleCaseIdentifier(actor->proto().id);
+}
+
+static const char *formatHealthStatusLabel(HealthStatus status) {
+	switch(status) {
+	case HealthStatus::unhurt:
+		return "Unhurt";
+	case HealthStatus::barely_wounded:
+		return "Barely Wounded";
+	case HealthStatus::wounded:
+		return "Wounded";
+	case HealthStatus::seriously_wounded:
+		return "Badly Wounded";
+	case HealthStatus::near_death:
+		return "Near Death";
+	case HealthStatus::dead:
+		return "Dead";
+	}
+	return "Unhurt";
 }
 
 static FRect charSheetSquadSlotRect(const FRect &panel, int idx) {
@@ -2819,14 +2890,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			float2 vp_size = float2(m_last_viewport_size);
-			float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
-			float h = min(vp_size.y - 144.0f, 440.0f);
-			float w = h * (200.0f / 472.0f);
-			float px = clamp(bar_x + 842.0f + 60.0f - w, 12.0f, vp_size.x - w - 12.0f);
-			float py = vp_size.y - 128.0f - h - 6.0f;
-			FRect panel(px, py, px + w, py + h);
-			if(!pointInRect(mpos, panel)) {
+			FRect panel = skilldexPanelRect(vp_size);
+			float w = panel.width(), h = panel.height();
+			if(!pointInRect(mpos, panel) || pointInRect(mpos, skilldexCloseBtnRect(panel))) {
 				closeHubModal();
 				return;
 			}
@@ -5916,6 +5982,11 @@ void Controller::update(double time_diff) {
 	if(actor && actor->isDead())
 		actor = nullptr;
 
+	if(!singlePlayerMode() && !m_mp_camera_centered && actor) {
+		m_view_pos = int2(worldToScreen(actor->pos())) - resolution / 2;
+		m_mp_camera_centered = true;
+	}
+
 	if(const auto *sp = singlePlayerMode()) {
 		m_aim_zone = sp->aimZone(actor);
 		if(sp->combatMode() == CombatMode::itb) {
@@ -6554,11 +6625,14 @@ void Controller::update(double time_diff) {
 		const PlayableCharacter *pc =
 			target_actor ? m_game_mode->pc(m_game_mode->findPC(target_actor->ref())) : nullptr;
 		const GameModeClient *gm_client = dynamic_cast<const GameModeClient *>(m_game_mode);
+		int mp_kills = 0, mp_deaths = 0;
 		if(gm_client && target_actor) {
 			auto stats = gm_client->stats();
 			for(const auto &stat : stats)
 				if(stat.client_id == target_actor->clientId()) {
 					m_target_info->setStats(stat);
+					mp_kills = stat.kills;
+					mp_deaths = stat.deaths;
 					break;
 				}
 		}
@@ -6566,35 +6640,71 @@ void Controller::update(double time_diff) {
 		bool show_target_info = false;
 		bool is_sp_target = singlePlayerMode() != nullptr;
 		if(pc && target_actor) {
-			m_target_info->setCharacter(make_shared<Character>(pc->character()));
+			auto pc_char = make_shared<Character>(pc->character());
+			float max_hp = target_actor->maxHitPoints() > 0 ?
+							   float(target_actor->maxHitPoints()) :
+							   target_actor->proto().actor->hit_points;
+			float hp_frac = max_hp > 0.0f ? float(target_actor->hitPoints()) / max_hp : 0.0f;
+			const GameClient *target_client = m_game_mode->client(target_actor->clientId());
+			string display_name = is_sp_target ? pc->character().name() :
+								  target_client ? target_client->nick_name :
+												  formatActorDisplayName(target_actor);
+			m_target_info->setCharacter(pc_char);
 			if(is_sp_target)
 				m_target_info->setStats({target_actor->proto().id, -1, target_actor->armorClass(), 0});
-			m_target_info->setHealth(target_actor->hitPoints() /
-									 target_actor->proto().actor->hit_points);
+			m_target_info->setHealth(hp_frac);
 			m_target_info->setHitChance(hit_chance);
-			const GameClient *target_client = m_game_mode->client(target_actor->clientId());
-			m_target_info->setName(is_sp_target ? pc->character().name() :
-								   target_client ? target_client->nick_name :
-												   target_actor->proto().id);
+			m_target_info->setName(display_name);
+
+			m_target_tip.name = display_name;
+			m_target_tip.health = hp_frac;
+			m_target_tip.hit_chance = hit_chance;
+			m_target_tip.ac_or_kills = is_sp_target ? target_actor->armorClass() : mp_kills;
+			m_target_tip.faction_or_deaths = is_sp_target ? 0 : mp_deaths;
+			m_target_tip.is_sp = is_sp_target;
+			m_target_tip.character = pc_char;
 			show_target_info = true;
 		} else if(target_actor && !target_actor->isDead()) {
+			string display_name = formatActorDisplayName(target_actor);
+			float max_hp = target_actor->maxHitPoints() > 0 ?
+							   float(target_actor->maxHitPoints()) :
+							   target_actor->proto().actor->hit_points;
+			float hp_frac = max_hp > 0.0f ? float(target_actor->hitPoints()) / max_hp : 0.0f;
+			int ac = is_sp_target ? target_actor->armorClass() : mp_kills;
+			int faction = is_sp_target ? (target_actor->factionId() == 0 ? 0 : 1) : mp_deaths;
 			m_target_info->setCharacter(nullptr);
-			m_target_info->setStats({target_actor->proto().id, -1,
-									 is_sp_target ? target_actor->armorClass() : 0,
-									 is_sp_target ? (target_actor->factionId() == 0 ? 0 : 1) : 0});
-			float max_hp = target_actor->proto().actor->hit_points;
-			m_target_info->setHealth(max_hp > 0.0f ? target_actor->hitPoints() / max_hp : 0.0f);
+			m_target_info->setStats({target_actor->proto().id, -1, ac, faction});
+			m_target_info->setHealth(hp_frac);
 			m_target_info->setHitChance(hit_chance);
-			m_target_info->setName(target_actor->proto().id);
+			m_target_info->setName(display_name);
+
+			m_target_tip.name = display_name;
+			m_target_tip.health = hp_frac;
+			m_target_tip.hit_chance = hit_chance;
+			m_target_tip.ac_or_kills = ac;
+			m_target_tip.faction_or_deaths = faction;
+			m_target_tip.is_sp = is_sp_target;
+			m_target_tip.character.reset();
 			show_target_info = true;
 		} else if(target_turret && !target_turret->isDead()) {
-			m_target_info->setCharacter(nullptr);
-			m_target_info->setStats({target_turret->proto().id, -1, is_sp_target ? 10 : 0,
-									 is_sp_target ? 1 : 0});
+			string display_name = titleCaseIdentifier(target_turret->proto().id);
 			float max_hp = target_turret->proto().hit_points;
-			m_target_info->setHealth(max_hp > 0.0f ? target_turret->hitPoints() / max_hp : 0.0f);
+			float hp_frac = max_hp > 0.0f ? float(target_turret->hitPoints()) / max_hp : 0.0f;
+			int ac = is_sp_target ? 10 : 0;
+			int faction = is_sp_target ? (target_turret->factionId() == 0 ? 0 : 1) : 0;
+			m_target_info->setCharacter(nullptr);
+			m_target_info->setStats({target_turret->proto().id, -1, ac, faction});
+			m_target_info->setHealth(hp_frac);
 			m_target_info->setHitChance(hit_chance);
-			m_target_info->setName(target_turret->proto().id);
+			m_target_info->setName(display_name);
+
+			m_target_tip.name = display_name;
+			m_target_tip.health = hp_frac;
+			m_target_tip.hit_chance = hit_chance;
+			m_target_tip.ac_or_kills = ac;
+			m_target_tip.faction_or_deaths = faction;
+			m_target_tip.is_sp = is_sp_target;
+			m_target_tip.character.reset();
 			show_target_info = true;
 		}
 
@@ -6730,7 +6840,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawDragSelectionBox(canvas);
 
 	m_hud->draw(canvas);
-	m_target_info->draw(canvas);
+	drawTargetTooltip(canvas);
 	drawSquadBar(canvas);
 	drawCombatLog(canvas);
 	drawMpChatBar(canvas);
@@ -6766,7 +6876,7 @@ void Controller::draw(Canvas2D &canvas) const {
 
 	if(!m_main_message.empty()) {
 		auto &font = res::getFont("transformers_48");
-		FRect rect(float2(viewport.width(), 30.0f));
+		FRect rect(float2(0.0f, 58.0f), float2(float(viewport.width()), 116.0f));
 		auto text_color = (IColor)mulAlpha(ColorId::white, m_main_message.anim_time);
 		auto shadow_color = (IColor)mulAlpha(ColorId::black, m_main_message.anim_time);
 		font.draw(canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
@@ -7079,6 +7189,87 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 					  aware_text);
 		}
 	}
+}
+
+void Controller::drawTargetTooltip(Canvas2D &canvas) const {
+	if(!m_target_info || m_target_info->alpha() <= 0.01f)
+		return;
+	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+		return;
+
+	float a = clamp(m_target_info->alpha(), 0.0f, 1.0f);
+	const Font &font = res::getFont("liberation_16");
+	HealthStatus health = healthStatusFromHP(m_target_tip.health);
+	const char *health_label = formatHealthStatusLabel(health);
+
+	static const EnumMap<HealthStatus, Color> s_health_colors = {
+		{ColorId::white, ColorId::green, ColorId::yellow, Color(255, 150, 0), ColorId::red,
+		 ColorId::black}};
+
+	string line1 = m_target_tip.name;
+	string line2, line3;
+	Color line3_col;
+	if(m_target_tip.is_sp) {
+		int hp_pct = (int)std::lround(clamp(m_target_tip.health, 0.0f, 1.0f) * 100.0f);
+		line2 = stdFormat("%s (%d%% HP)", health_label, hp_pct);
+		bool friendly = (m_target_tip.faction_or_deaths == 0);
+		line3 = stdFormat("AC: %d | %s", m_target_tip.ac_or_kills,
+						  friendly ? "Friendly" : "Hostile");
+		line3_col = (Color)mulAlpha(friendly ? Color(100, 240, 130) : Color(255, 110, 95), a);
+	} else {
+		line2 = health_label;
+		line3 = stdFormat("k/d: %d/%d", m_target_tip.ac_or_kills, m_target_tip.faction_or_deaths);
+		line3_col = (Color)mulAlpha(ColorId::white, a);
+	}
+	string line4 = stdFormat("Hit chance: %.0f%%", clamp(m_target_tip.hit_chance, 0.0f, 1.0f) * 100.0f);
+
+	PVImageView icon_tex = m_target_tip.character ? m_target_tip.character->icon() : PVImageView();
+	float icon_w = icon_tex ? 52.0f : 0.0f;
+	float icon_h = 70.0f;
+	float pad = 8.0f;
+	float max_w = max(max(float(font.evalExtents(line1).width()),
+						  float(font.evalExtents(line2).width())),
+					  max(float(font.evalExtents(line3).width()),
+						  float(font.evalExtents(line4).width())));
+	float box_w = max(196.0f, max_w + pad * 2.0f + (icon_tex ? (icon_w + pad) : 0.0f));
+	float box_h = 84.0f;
+
+	float2 vp_size = float2(canvas.viewport().size());
+	float2 pos = float2(m_last_mouse_pos) - float2(box_w * 0.5f, box_h + 30.0f);
+	pos.x = clamp(pos.x, 4.0f, max(4.0f, vp_size.x - box_w - 4.0f));
+	if(pos.y < 4.0f)
+		pos.y = min(vp_size.y - box_h - 4.0f, float(m_last_mouse_pos.y) + 40.0f);
+	FRect box(pos, pos + float2(box_w, box_h));
+
+	canvas.setMaterial({});
+	canvas.addFilledRect(box, FColor(0.03f, 0.06f, 0.04f, 0.88f * a));
+	canvas.addRect(box, FColor(0.38f, 0.72f, 0.42f, 0.92f * a));
+
+	if(icon_tex) {
+		FRect icon_rect(float2(box.ex() - icon_w - pad, box.center().y - icon_h * 0.5f),
+						float2(box.ex() - pad, box.center().y + icon_h * 0.5f));
+		canvas.setMaterial({icon_tex, (Color)mulAlpha(ColorId::white, a), SimpleBlendingMode::normal});
+		canvas.addFilledRect(icon_rect);
+		canvas.setMaterial({});
+	}
+
+	Color text_col = (Color)mulAlpha(ColorId::white, a);
+	Color shadow_col = (Color)mulAlpha(ColorId::black, a);
+	Color health_col = (Color)mulAlpha(s_health_colors[health], a);
+
+	float text_x = box.x() + pad;
+	float text_ex = box.ex() - pad - (icon_tex ? (icon_w + pad) : 0.0f);
+	float row_h = (box_h - 8.0f) * 0.25f;
+	FRect row(float2(text_x, box.y() + 4.0f), float2(text_ex, box.y() + 4.0f + row_h));
+	float2 step(0.0f, row_h);
+
+	font.draw(canvas, row, {text_col, shadow_col, HAlign::left, VAlign::center}, line1);
+	row += step;
+	font.draw(canvas, row, {health_col, shadow_col, HAlign::left, VAlign::center}, line2);
+	row += step;
+	font.draw(canvas, row, {line3_col, shadow_col, HAlign::left, VAlign::center}, line3);
+	row += step;
+	font.draw(canvas, row, {text_col, shadow_col, HAlign::left, VAlign::center}, line4);
 }
 
 bool Controller::handleSquadBarClick(float2 pos, bool right_click, bool shift_held) {
@@ -10241,12 +10432,8 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
-	float h = min(vp_size.y - 144.0f, 440.0f);
-	float w = h * (200.0f / 472.0f);
-	float px = clamp(bar_x + 842.0f + 60.0f - w, 12.0f, vp_size.x - w - 12.0f);
-	float py = vp_size.y - 128.0f - h - 6.0f;
-	FRect panel(px, py, px + w, py + h);
+	FRect panel = skilldexPanelRect(vp_size);
+	float w = panel.width(), h = panel.height();
 
 	if(auto tex = res::getGuiTexture("back/Skilldex")) {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
@@ -10298,6 +10485,35 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 					  0;
 		font.draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));
+	}
+
+	// Clickable retail CLOSE button at bottom of Skilldex
+	{
+		FRect close_btn = skilldexCloseBtnRect(panel);
+		bool chov = pointInRect(mpos, close_btn);
+		if(auto bar = res::getGuiTexture("btn/big/1")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(close_btn);
+		} else {
+			canvas.setMaterial({});
+			canvas.addFilledRect(close_btn, chov ? FColor(0.18f, 0.22f, 0.14f, 0.96f) :
+												   FColor(0.10f, 0.12f, 0.08f, 0.94f));
+			canvas.addRect(close_btn, FColor(0.65f, 0.58f, 0.30f, 0.95f));
+		}
+		float led_w = close_btn.width() * (43.0f / 240.0f);
+		if(auto led = res::getGuiTexture(chov ? "btn/big/Dn" : "btn/big/Up")) {
+			float led_h = close_btn.height() * (float(led->size2D().y) / 40.0f);
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(
+				FRect(close_btn.x(), close_btn.y(), close_btn.x() + led_w, close_btn.y() + led_h));
+		}
+		canvas.setMaterial({});
+		tfont.draw(canvas,
+				   FRect(close_btn.x() + led_w + 4.0f, close_btn.y(), close_btn.ex(),
+						 close_btn.ey()),
+				   {chov ? Color(255, 235, 95) : Color(255, 200, 0), ColorId::black, HAlign::left,
+					VAlign::center},
+				   "CLOSE");
 	}
 }
 
@@ -10408,7 +10624,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	int cur_hp = pc_actor ? pc_actor->hitPoints() : 0;
 	int max_hp = pc_actor ? sp->soldierMaxHPForEntity(pc_actor->ref()) : 100;
 	bool has_armour = pc_actor && !pc_actor->inventory().armour().isDummy();
-	int ac = rpg->agi + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0);
+	int ac = rpg->agi + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0) +
+			 (pc_actor && pc_actor->stance() == Stance::prone ? 4 : 0);
 	int dmg_res = has_armour ?
 					  int(std::lround(
 						  pc_actor->inventory().armour().proto().damageResistance(DamageType::bullet) *

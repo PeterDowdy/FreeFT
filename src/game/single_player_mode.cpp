@@ -1272,9 +1272,14 @@ ActorInventory SinglePlayerMode::tutorial1Inventory() {
 		inventory.add(p, 1);
 	if(auto p = findProto("combat_knife", ProtoId::weapon); p.isValid())
 		inventory.add(p, 1);
+	if(auto p = findProto("leather_armour", ProtoId::armour); p.isValid())
+		inventory.add(p, 1);
 	if(auto p = findProto("9mm_ball", ProtoId::ammo); p.isValid())
 		inventory.add(p, 100); // 30 rounds loaded in SMG + 70 rounds in backpack
 
+	int armour_id = inventory.find(findProto("leather_armour", ProtoId::armour));
+	if(armour_id != -1)
+		inventory.equip(armour_id);
 	int weapon_id = inventory.find(findProto("mp5", ProtoId::weapon));
 	if(weapon_id != -1)
 		inventory.equip(weapon_id);
@@ -3925,7 +3930,7 @@ void SinglePlayerMode::advanceITBUnifiedTurn() {
 						m_enemy_turn_queue.clear();
 						m_enemy_turn_idx = 0;
 						selectPC(pc_idx.pc_id);
-						actor->setBonusAC(0);
+						actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
 						rpg.ap = effectiveMaxAP(rpg);
 						pushToast("ITB Turn: " + p->character().name() + " (Seq " +
 								  std::to_string(rpg.sequence()) + ") - AP Refilled!");
@@ -3967,7 +3972,7 @@ void SinglePlayerMode::endTurn() {
 				rpg.ap = effectiveMaxAP(rpg);
 				if(Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 					if(!actor->isDead())
-						actor->setBonusAC(0);
+						actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
 				}
 			}
 		}
@@ -4056,7 +4061,8 @@ void SinglePlayerMode::endTurn() {
 			if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
 				if(!actor->isDead()) {
 					SoldierRPG &rpg = soldierRPG(m_pc->character().name());
-					actor->setBonusAC(max(0, int(rpg.ap)));
+					int prone_ac = (actor->stance() == Stance::prone) ? 4 : 0;
+					actor->setBonusAC(max(0, int(rpg.ap)) + prone_ac);
 				}
 			}
 		}
@@ -4088,7 +4094,8 @@ void SinglePlayerMode::endTurn() {
 				Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
 				if(pc_actor && !pc_actor->isDead()) {
 					SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-					pc_actor->setBonusAC(max(0, int(rpg.ap)));
+					int prone_ac = (pc_actor->stance() == Stance::prone) ? 4 : 0;
+					pc_actor->setBonusAC(max(0, int(rpg.ap)) + prone_ac);
 				}
 			}
 		}
@@ -6843,7 +6850,7 @@ void SinglePlayerMode::tick(double time_diff) {
 								rpg.ap = effectiveMaxAP(rpg);
 								if(Actor *a = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 									if(!a->isDead())
-										a->setBonusAC(0);
+										a->setBonusAC(a->stance() == Stance::prone ? 4 : 0);
 								}
 							}
 						}
@@ -7461,6 +7468,8 @@ void SinglePlayerMode::tick(double time_diff) {
 				continue;
 
 			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+			if(!m_enemy_turn)
+				actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
 
 			// Unconscious / bleedout (0..-15 HP): bleeds 1 HP every 3s, dies if < -15 HP
 			if(rpg.unconscious) {

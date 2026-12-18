@@ -40,6 +40,8 @@ class MultiPlayerMenu : public HudLayer {
 	void updateLobbyData();
 	void updateGrid();
 	void triggerLanScan();
+	void hostLocalServer();
+	void setMenuControlsVisible(bool visible);
 
 	PHudGrid m_grid;
 	vector<PHudButton> m_buttons;
@@ -57,8 +59,10 @@ class MultiPlayerMenu : public HudLayer {
 	bool m_please_refresh;
 	bool m_waiting_for_refresh;
 	bool m_waiting_to_connect;
+	bool m_pending_host_connect;
 	double m_last_refresh_time;
 	double m_last_connect_time;
+	double m_host_start_time;
 	int2 m_window_size;
 
 	MpLobbyState m_lobby_state;

@@ -13,6 +13,15 @@
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
 
+#ifdef _WIN32
+#include <cstdlib>
+#else
+#include <fcntl.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
 using namespace net;
 
 //#define GEN_RANDOM
@@ -69,6 +78,7 @@ enum ButtonType {
 	button_down,
 	button_refresh,
 	button_connect,
+	button_host,
 	button_direct_connect,
 	button_lan_scan,
 	button_squad_builder,
@@ -81,15 +91,17 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	: HudLayer(rect, HudLayer::slide_top), m_please_refresh(true), m_window_size(window_size) {
 	int spacing = layer_spacing;
 
-	setTitle("Connecting to server:");
+	setTitle("NETWORK CONFIGURATION");
 	setBackTexture("back/Multi");
 	m_visible_time = 0.0f;
 
 	m_waiting_for_refresh = false;
 	m_waiting_to_connect = false;
+	m_pending_host_connect = false;
 
 	m_last_refresh_time = -1.0;
 	m_last_connect_time = -1.0;
+	m_host_start_time = -1.0;
 
 	FRect button_rect(s_button_size);
 	button_rect += float2(rect.width() - spacing, rect.height() - spacing) - button_rect.size();
@@ -118,6 +130,11 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	button_connect->setLabel("connect");
 	button_connect->setAccelerator(InputKey::enter);
 
+	FRect host_btn_rect(float2(76, s_button_size.y));
+	host_btn_rect += float2(button_rect.x() - host_btn_rect.width() - spacing * 2, button_rect.y());
+	PHudButton button_host = make_shared<HudClickButton>(host_btn_rect);
+	button_host->setLabel("HOST");
+
 	button_rect = FRect(float2(185, s_button_size.y));
 	button_rect += float2(rect.width() - button_rect.width() - spacing, spacing + topOffset());
 	m_password = make_shared<HudEditBox>(button_rect, net::limits::max_password_size);
@@ -131,7 +148,7 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_nick_name->setText("random_dude");
 
 	FRect direct_rect(float2(290, s_button_size.y));
-	direct_rect += float2(spacing, spacing * 2 + topOffset() + s_button_size.y);
+	direct_rect += float2(24.0f, spacing * 2 + topOffset() + s_button_size.y);
 	m_direct_address = make_shared<HudEditBox>(direct_rect, 64, HudEditBox::mode_normal);
 	m_direct_address->setLabel("Direct: ");
 	m_direct_address->setText("127.0.0.1:54321");
@@ -151,16 +168,19 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	PHudButton button_squad_builder = make_shared<HudClickButton>(squad_btn_rect);
 	button_squad_builder->setLabel("Squad Builder");
 
-	FRect sub_rect(rect.size());
-	sub_rect = sub_rect.inset(float2(spacing, spacing * 3 + topOffset() + s_button_size.y * 2),
-							  float2(spacing, spacing * 2 + s_button_size.y));
+	// Position server browser cleanly inside the left/center Active Servers bay of back/Multi.zar,
+	// leaving the right DANGER/Create Char panel and bottom BACK/HOST/JOIN strip unobstructed.
+	float grid_top = direct_rect.ey() + 30.0f;
+	float grid_bottom = min(rect.height() - 126.0f, grid_top + 292.0f);
+	float grid_right = min(rect.width() - 224.0f, 560.0f);
+	FRect sub_rect(float2(24.0f, grid_top), float2(grid_right, grid_bottom));
 	m_grid = make_shared<HudGrid>(sub_rect);
 
-	m_grid->addColumn("Server name", 150.0f);
-	m_grid->addColumn("Map name", 150.0f);
-	m_grid->addColumn("Num players", 80.0f);
-	m_grid->addColumn("Game mode", 80.0f);
-	m_grid->addColumn("Ping", 50.0f);
+	m_grid->addColumn("Server name", 140.0f);
+	m_grid->addColumn("Map name", 120.0f);
+	m_grid->addColumn("Players", 65.0f);
+	m_grid->addColumn("Mode", 75.0f);
+	m_grid->addColumn("Ping", 45.0f);
 	attach(m_grid);
 
 	m_buttons.push_back(button_close);
@@ -168,6 +188,7 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_buttons.push_back(button_down);
 	m_buttons.push_back(button_refresh);
 	m_buttons.push_back(button_connect);
+	m_buttons.push_back(button_host);
 	m_buttons.push_back(button_direct_connect);
 	m_buttons.push_back(button_lan_scan);
 	m_buttons.push_back(button_squad_builder);
@@ -200,11 +221,100 @@ bool MultiPlayerMenu::onInput(const InputEvent &event) {
 	return false;
 }
 
+void MultiPlayerMenu::setMenuControlsVisible(bool visible) {
+	if(m_grid)
+		m_grid->setVisible(visible, false);
+	for(auto &button : m_buttons)
+		if(button)
+			button->setVisible(visible, false);
+}
+
 void MultiPlayerMenu::openSquadBuilder() {
 	m_lobby_state.ensurePlayer(0, m_nick_name ? m_nick_name->text() : string("LocalPlayer"));
+	if(m_buttons.inRange(button_squad_builder) && m_buttons[button_squad_builder]) {
+		m_buttons[button_squad_builder]->setEnabled(false, false);
+		m_buttons[button_squad_builder]->setHighlighted(false, false);
+	}
+	setMenuControlsVisible(false);
 	FRect dlg_rect(float2(640, 360));
 	dlg_rect += float2(m_window_size) * 0.5f - dlg_rect.size() * 0.5f;
 	m_squad_builder = make_shared<SquadBuilderDialog>(dlg_rect, m_window_size, &m_lobby_state, 0);
+	m_squad_builder->layout();
+}
+
+void MultiPlayerMenu::hostLocalServer() {
+	if(!m_client)
+		return;
+	if(m_nick_name->text().size() < net::limits::min_nick_name_size) {
+		setMessage(format("Nick name should have at least % characters",
+						  (int)net::limits::min_nick_name_size),
+				   s_error_color);
+		return;
+	}
+
+	const string config_path = "mp_host.xml";
+	XmlDocument doc;
+	XmlNode server_node = doc.addChild("server");
+	server_node.addAttrib("name", "Local Host");
+	server_node.addAttrib("map_name", "Skirmish/Junkyard.xml");
+	server_node.addAttrib("port", 54321);
+	server_node.addAttrib("max_players", 8);
+	server_node.addAttrib("console_mode", true);
+	server_node.addAttrib("mode", "deathmatch");
+	if(m_password && !m_password->text().empty())
+		server_node.addAttrib("password", doc.own(m_password->text()));
+
+	if(auto res = doc.save(config_path); !res) {
+		setMessage("Failed to write mp_host.xml server config", s_error_color);
+		return;
+	}
+
+#ifdef _WIN32
+	string cmd = format("start /B freeft.exe -server %", config_path);
+	std::system(cmd.c_str());
+#else
+	string exe_path = "./freeft";
+	char self_buf[1024];
+	ssize_t self_len = readlink("/proc/self/exe", self_buf, sizeof(self_buf) - 1);
+	if(self_len > 0) {
+		self_buf[self_len] = '\0';
+		exe_path = self_buf;
+	}
+
+	// Double-fork to spawn a detached background server without leaking zombie processes
+	pid_t pid = fork();
+	if(pid == 0) {
+		setsid();
+		pid_t gpid = fork();
+		if(gpid == 0) {
+			int devnull = open("/dev/null", O_RDWR);
+			if(devnull >= 0) {
+				dup2(devnull, STDIN_FILENO);
+				dup2(devnull, STDOUT_FILENO);
+				dup2(devnull, STDERR_FILENO);
+				if(devnull > 2)
+					close(devnull);
+			}
+			char *const argv[] = {const_cast<char *>(exe_path.c_str()),
+								  const_cast<char *>("-server"),
+								  const_cast<char *>(config_path.c_str()), nullptr};
+			execv(exe_path.c_str(), argv);
+			_exit(127);
+		}
+		_exit(0);
+	} else if(pid > 0) {
+		int status = 0;
+		waitpid(pid, &status, 0);
+	} else {
+		setMessage("Failed to spawn local server process", s_error_color);
+		return;
+	}
+#endif
+
+	m_direct_address->setText("127.0.0.1:54321");
+	m_pending_host_connect = true;
+	m_host_start_time = getTime();
+	setMessage("Starting local server on 127.0.0.1:54321...", ColorId::white);
 }
 
 bool MultiPlayerMenu::onEvent(const HudEvent &event) {
@@ -222,6 +332,9 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 		if(event.source == m_buttons[button_connect] && m_client) {
 			if(m_grid->selectedRow() != -1)
 				connectToAddress(m_servers[m_grid->selectedRow()].address);
+		}
+		if(event.source == m_buttons[button_host] && m_client) {
+			hostLocalServer();
 		}
 		if(event.source == m_buttons[button_direct_connect] && m_client) {
 			Address address = parseDirectAddress(m_direct_address->text());
@@ -271,6 +384,11 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 		m_squad_builder->update(time_diff);
 		if(!m_squad_builder->isVisible() && !m_squad_builder->isShowing()) {
 			m_squad_builder.reset();
+			setMenuControlsVisible(true);
+			if(m_buttons.inRange(button_squad_builder) && m_buttons[button_squad_builder]) {
+				m_buttons[button_squad_builder]->setEnabled(false, false);
+				m_buttons[button_squad_builder]->setHighlighted(false, false);
+			}
 			if(const auto *local_player = m_lobby_state.findPlayer(0);
 			   local_player && !local_player->squad.empty()) {
 				setMessage(format("Custom squad ready: % unit(s), % Team",
@@ -280,9 +398,14 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 			}
 		}
 	}
+	if(m_pending_host_connect && getTime() - m_host_start_time >= 0.35) {
+		m_pending_host_connect = false;
+		connectToAddress(parseDirectAddress("127.0.0.1:54321"));
+	}
 	updateLobbyData();
 
 	m_buttons[button_connect]->setGreyed(!m_client || m_grid->selectedRow() == -1);
+	m_buttons[button_host]->setGreyed(!m_client || m_pending_host_connect);
 	m_buttons[button_direct_connect]->setGreyed(!m_client || m_direct_address->text().empty());
 	m_buttons[button_up]->setGreyed(m_grid->scrollPos() == 0);
 	m_buttons[button_down]->setGreyed(m_grid->scrollPos() + m_grid->numVisibleRows() >=
@@ -352,6 +475,15 @@ void MultiPlayerMenu::updateLobbyData() {
 	m_client->beginFrame();
 	m_client->finishFrame();
 
+	auto isSameServer = [](const ServerStatusChunk &a, const ServerStatusChunk &b) {
+		if(a.address == b.address)
+			return true;
+		if(!a.server_name.empty() && a.server_name == b.server_name && a.address.port != 0 &&
+		   a.address.port == b.address.port)
+			return true;
+		return false;
+	};
+
 	auto mergeServers = [&](const vector<pair<ServerStatusChunk, int>> &incoming, bool clear_old) {
 		int index = m_grid->selectedRow();
 		Address sel_address = m_servers.inRange(index) ? m_servers[index].address : Address();
@@ -360,12 +492,24 @@ void MultiPlayerMenu::updateLobbyData() {
 			vector<ServerInfo> old_servers = std::move(m_servers);
 			m_servers.clear();
 			for(const auto &entry : incoming) {
+				bool duplicate = false;
+				for(auto &existing : m_servers) {
+					if(isSameServer(existing, entry.first)) {
+						if(entry.second > 0 && (existing.ping <= 0 || entry.second < existing.ping))
+							existing.ping = entry.second;
+						duplicate = true;
+						break;
+					}
+				}
+				if(duplicate)
+					continue;
+
 				ServerInfo new_info;
 				((net::ServerStatusChunk &)new_info) = entry.first;
 				new_info.ping = entry.second;
 				if(new_info.ping <= 0) {
 					for(const auto &old : old_servers) {
-						if(old.address == new_info.address && old.ping > 0) {
+						if(isSameServer(old, new_info) && old.ping > 0) {
 							new_info.ping = old.ping;
 							break;
 						}
@@ -377,7 +521,7 @@ void MultiPlayerMenu::updateLobbyData() {
 			for(const auto &entry : incoming) {
 				bool updated = false;
 				for(auto &existing : m_servers) {
-					if(existing.address == entry.first.address) {
+					if(isSameServer(existing, entry.first)) {
 						((net::ServerStatusChunk &)existing) = entry.first;
 						if(entry.second > 0)
 							existing.ping = entry.second;
@@ -406,7 +550,7 @@ void MultiPlayerMenu::updateLobbyData() {
 	if(m_client->pollLanResponses(lan_data) && !lan_data.empty()) {
 		m_waiting_for_refresh = false;
 		mergeServers(lan_data, false);
-		setMessage(format("Found % LAN server(s)", (int)lan_data.size()), ColorId::white);
+		setMessage(format("Found % LAN server(s)", (int)m_servers.size()), ColorId::white);
 	}
 
 	vector<ServerStatusChunk> new_data;
@@ -449,25 +593,55 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 	out.addFilledRect(back_quad, mulAlpha(ColorId::black, m_visible_time * 0.8f));
 	HudLayer::onDraw(out);
 
-	bool drew_message = false;
-	if(!m_message.empty()) {
-		double msg_time = getTime() - m_message_time;
-		double alpha = min(1.0, 5.0 - msg_time);
+	if(!m_squad_builder && m_grid && m_grid->isVisible()) {
+		FRect grid_screen = m_grid->rect() + rect().min();
+		FRect crt_outer = grid_screen.enlarge(float2(6.0f, 22.0f), float2(6.0f, 6.0f));
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(crt_outer, FColor(0.02f, 0.05f, 0.03f, 0.92f * m_visible_time));
+		out.addRect(crt_outer, FColor(0.26f, 0.62f, 0.30f, 0.90f * m_visible_time));
+		out.addFilledRect(grid_screen, FColor(0.01f, 0.03f, 0.02f, 0.92f * m_visible_time));
 
-		if(msg_time < 5.0) {
-			FontStyle style{(IColor)mulAlpha(m_message_color, alpha),
-							(IColor)mulAlpha(ColorId::black, alpha), HAlign::left, VAlign::bottom};
-			m_font->draw(out, rect() + float2(spacing, 0.0f), style, m_message);
-			drew_message = true;
+		FRect header_rect(crt_outer.x() + 8.0f, crt_outer.y() + 2.0f, crt_outer.ex() - 8.0f,
+						  grid_screen.y() - 2.0f);
+		m_font->draw(out, header_rect,
+					 {(IColor)mulAlpha(Color(140, 235, 145), m_visible_time),
+					  (IColor)mulAlpha(ColorId::black, m_visible_time), HAlign::left,
+					  VAlign::center},
+					 "ACTIVE SERVERS:");
+
+		// Status / mode hint strip positioned cleanly below the Active Servers CRT panel,
+		// well above the bottom HOST / CONNECT / REFRESH button row.
+		FRect status_rect(crt_outer.x(), crt_outer.ey() + 8.0f, crt_outer.ex(),
+						  crt_outer.ey() + 30.0f);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(status_rect, FColor(0.02f, 0.05f, 0.03f, 0.85f * m_visible_time));
+		out.addRect(status_rect, FColor(0.22f, 0.50f, 0.25f, 0.70f * m_visible_time));
+
+		FRect text_rect = status_rect.inset(float2(8.0f, 0.0f));
+		bool drew_message = false;
+		if(!m_message.empty()) {
+			double msg_time = getTime() - m_message_time;
+			double alpha = min(1.0, 5.0 - msg_time);
+
+			if(msg_time < 5.0) {
+				FontStyle style{(IColor)mulAlpha(m_message_color, alpha),
+								(IColor)mulAlpha(ColorId::black, alpha), HAlign::left,
+								VAlign::center};
+				m_font->draw(out, text_rect, style, m_message);
+				drew_message = true;
+			}
 		}
+		if(!drew_message) {
+			double hint_alpha = (double)m_visible_time * 0.85;
+			FontStyle style{(IColor)mulAlpha(Color(175, 225, 175), hint_alpha),
+							(IColor)mulAlpha(ColorId::black, hint_alpha), HAlign::left,
+							VAlign::center};
+			m_font->draw(out, text_rect, style,
+						 "Modes: deathmatch | skirmish | ctf | assault | scavenger (squad 1-6)");
+		}
+		out.setMaterial({});
 	}
-	if(!drew_message) {
-		double hint_alpha = (double)m_visible_time * 0.8;
-		FontStyle style{(IColor)mulAlpha(ColorId::white, hint_alpha),
-						(IColor)mulAlpha(ColorId::black, hint_alpha), HAlign::left, VAlign::bottom};
-		m_font->draw(out, rect() + float2(spacing, 0.0f), style,
-					 "Modes: deathmatch | skirmish | ctf | assault | scavenger (squad 1-6)");
-	}
+
 	if(m_squad_builder)
 		m_squad_builder->draw(out);
 }

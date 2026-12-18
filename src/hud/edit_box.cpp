@@ -30,6 +30,57 @@ void HudEditBox::onUpdate(double time_diff) {
 
 void HudEditBox::onInputFocus(bool is_focused) { setEnabled(is_focused); }
 
+static int applyShift(int key) {
+		if(key >= 'a' && key <= 'z')
+			return key - 'a' + 'A';
+		switch(key) {
+		case ';':
+			return ':';
+		case '-':
+			return '_';
+		case '=':
+			return '+';
+		case '[':
+			return '{';
+		case ']':
+			return '}';
+		case '\\':
+			return '|';
+		case '\'':
+			return '"';
+		case ',':
+			return '<';
+		case '.':
+			return '>';
+		case '/':
+			return '?';
+		case '`':
+			return '~';
+		case '1':
+			return '!';
+		case '2':
+			return '@';
+		case '3':
+			return '#';
+		case '4':
+			return '$';
+		case '5':
+			return '%';
+		case '6':
+			return '^';
+		case '7':
+			return '&';
+		case '8':
+			return '*';
+		case '9':
+			return '(';
+		case '0':
+			return ')';
+		default:
+			return key;
+		}
+	}
+
 bool HudEditBox::onInput(const InputEvent &event) {
 	bool handled = false;
 
@@ -69,12 +120,8 @@ bool HudEditBox::onInput(const InputEvent &event) {
 				int key = event.key();
 				bool shifted = event.pressed(InputModifier::lshift) ||
 							   event.pressed(InputModifier::rshift);
-				if(shifted) {
-					if(key >= 'a' && key <= 'z')
-						key = key - 'a' + 'A';
-					else if(key == '-')
-						key = '_';
-				}
+				if(shifted)
+					key = applyShift(key);
 				if(isValidChar(key) && (int)m_text.size() < m_max_size)
 					m_text.insert(m_cursor_pos++, 1,
 								  m_mode == mode_locase_nick ? tolower(key) : key);

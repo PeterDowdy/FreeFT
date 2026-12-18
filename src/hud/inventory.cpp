@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
 #include <fwk/vulkan/vulkan_image.h>
@@ -339,6 +340,12 @@ HudInventory::HudInventory(const FRect &target_rect)
 	m_button_swap->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 	attach(m_button_swap);
 
+	m_button_done =
+		make_shared<HudClickButton>(FRect(float2(286.0f, 424.0f), float2(368.0f, 450.0f)));
+	m_button_done->setLabel(locale::get("genericGui_done", "DONE"));
+	m_button_done->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	attach(m_button_done);
+
 	m_button_up = make_shared<HudClickButton>(FRect(float2(142.0f, 434.0f), float2(157.0f, 449.0f)), -1);
 	m_button_up->setIcon(HudIcon::up_arrow);
 	m_button_up->setAccelerator(InputKey::pageup);
@@ -663,6 +670,10 @@ bool HudInventory::onEvent(const HudEvent &event) {
 		return false;
 
 	if(event.type == HudEvent::button_clicked) {
+		if(m_button_done.get() == event.source) {
+			handleEvent(HudEvent::layer_changed, layer_none);
+			return true;
+		}
 		if(m_button_swap.get() == event.source) {
 			performWeaponSwap();
 			return true;
@@ -777,6 +788,10 @@ void HudInventory::onLayout() {
 		m_button_swap->setPos(float2(214.0f, 162.0f));
 		m_button_swap->setVisible(canShow(), false);
 	}
+	if(m_button_done) {
+		m_button_done->setPos(float2(286.0f, 424.0f));
+		m_button_done->setVisible(canShow(), false);
+	}
 
 	m_button_up->setPos(float2(142.0f, 434.0f));
 	m_button_down->setPos(float2(160.0f, 434.0f));
@@ -869,17 +884,74 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			drawSlot(armourSlotRect(), "ARMOR", "None", inv.armour(),
 					 FColor(0.42f, 0.86f, 1.0f, 1.0f), drag_armor);
 
+			FRect r = rect();
+			auto *sp = SinglePlayerMode::activeInstance();
+			const SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(actor->ref()) : nullptr;
+
+			// Compact green CRT stats readout in right bay below SWAP (y=190..328)
+			{
+				FRect crt(r.x() + 214.0f, r.y() + 190.0f, r.x() + 368.0f, r.y() + 328.0f);
+				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.88f * a));
+				out.addRect(crt, FColor(0.24f, 0.62f, 0.24f, 0.88f * a));
+				out.setMaterial({});
+
+				int max_hp = sp ? sp->soldierMaxHPForEntity(actor->ref()) :
+								  (int)actor->proto().actor->hit_points;
+				int ac = rpg ? rpg->agi : 7;
+				if(!inv.armour().isDummy())
+					ac += inv.armour().proto().armor_class;
+				bool is_prone = (actor->stance() == Stance::prone);
+				if(is_prone)
+					ac += 4;
+				int dr_pct = inv.armour().isDummy() ?
+								 0 :
+								 (int)std::lround(
+									 inv.armour().proto().damageResistance(DamageType::bullet) *
+									 100.0f);
+
+				const Weapon &w = inv.weapon();
+				string dmg_str;
+				if(w.proto().max_dmg > 0.0f)
+					dmg_str = stdFormat("Dmg: %.0f-%.0f", w.proto().min_dmg, w.proto().max_dmg);
+				else
+					dmg_str = stdFormat("Dmg: %d", max(1, (int)std::lround(w.estimateDamage(false))));
+
+				int rng = (int)std::lround(w.hasRangedAttack() ? w.proto().ranged_range :
+																 w.proto().melee_range);
+				string ammo_str = w.proto().max_ammo > 0 ?
+									  stdFormat("Ammo: %d/%d", inv.ammo().count, w.proto().max_ammo) :
+									  string("Ammo: --");
+
+				string lines[6] = {
+					stdFormat("HP: %d/%d", actor->hitPoints(), max_hp),
+					is_prone ? stdFormat("AC: %d (+4)", ac) : stdFormat("AC: %d", ac),
+					stdFormat("DR: %d%%", dr_pct),
+					dmg_str,
+					stdFormat("Rng: %d", rng),
+					ammo_str,
+				};
+
+				Color crt_col(130, 245, 135, (u8)(255 * a));
+				Color crt_shadow(0, 0, 0, (u8)(255 * a));
+				float ty = crt.y() + 8.0f;
+				for(int i = 0; i < 6; i++) {
+					small_font.draw(out, float2(crt.x() + 8.0f, ty), {crt_col, crt_shadow},
+									lines[i]);
+					ty += 20.0f;
+				}
+			}
+
 			float cur_w = inv.weight();
 			float max_w = 175.0f;
-			if(auto *sp = SinglePlayerMode::activeInstance()) {
+			if(sp) {
 				cur_w = sp->carryWeight(actor);
-				if(const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref()))
+				if(rpg)
 					max_w = sp->maxCarryWeight(*rpg);
 			}
 			FColor w_col = cur_w > max_w		   ? FColor(1.0f, 0.32f, 0.28f, 1.0f) :
 						   cur_w > max_w * 0.80f ? FColor(1.0f, 0.80f, 0.25f, 1.0f) :
 												   FColor(0.65f, 0.96f, 0.68f, 1.0f);
-			FRect r = rect();
 			// Clickable category filter bar at top-left of back/lequip.zar
 			FRect fbar = filterBarRect();
 			bool fhover = fbar.contains(float2(m_last_mouse_pos));

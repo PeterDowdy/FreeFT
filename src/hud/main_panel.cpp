@@ -639,20 +639,31 @@ void HudMainPanel::onUpdate(double time_diff) {
 			m_reload_mode = false;
 
 		int max_hp = actor->proto().actor->hit_points;
-		int ac = 0;
+		int base_agi = 7;
 		if(sp) {
 			max_hp = sp->soldierMaxHPForEntity(actor->ref());
 			if(const auto *rpg = sp->activeSoldierRPG()) {
 				m_cur_ap = (int)std::floor(rpg->ap + 0.01f);
 				m_max_ap = (int)std::floor(rpg->max_ap + 0.01f);
-				ac = rpg->agi;
-				if(!actor->inventory().armour().isDummy())
-					ac += actor->inventory().armour().proto().armor_class;
+				base_agi = rpg->agi;
+			} else {
+				m_cur_ap = actor->isDead() ? 0 : 10;
+				m_max_ap = actor->isDead() ? 0 : 10;
 			}
 		} else {
-			m_cur_ap = 0;
-			m_max_ap = 0;
+			if(!actor->isDead()) {
+				m_cur_ap = 10;
+				m_max_ap = 10;
+			} else {
+				m_cur_ap = 0;
+				m_max_ap = 0;
+			}
 		}
+		int ac = base_agi;
+		if(!actor->inventory().armour().isDummy())
+			ac += actor->inventory().armour().proto().armor_class;
+		if(actor->stance() == Stance::prone)
+			ac += 4;
 		m_hud_char_icon->setHP(actor->hitPoints(), max_hp);
 		m_hud_char_icon->setAC(ac);
 		m_hud_weapon->setWeapon(weapon);
