@@ -220,4 +220,9 @@ int loadedCount() {
 	return static_cast<int>(s_entries.size());
 }
 
+const std::unordered_map<std::string, std::string> &allEntries() {
+	ensureLoaded();
+	return s_entries;
+}
+
 }

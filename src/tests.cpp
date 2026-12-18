@@ -5,6 +5,8 @@
 #include "game/breakable.h"
 #include "game/retail_effects.h"
 #include "base.h"
+#include "sys/retail_messages.h"
+#include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
 #include "game/character_rules.h"
@@ -1919,6 +1921,29 @@ static void testRetailPrefabs() {
 	CHECK(prefabs[3].female && prefabs[4].female && !prefabs[0].female);
 	g_passed++; printf("  PASS\n"); }
 
+// Retail message gate (catalogue §4 messages): FreeFT toasts become retail locale strings or go
+static void testRetailMessageGate() {
+	printf("[TEST] Retail message gate...\n");
+	using retail_messages::toRetail;
+	std::map<string, string> mission = {{"M01_OBJ1", "Kill the raider leader Tiny."}};
+	// FreeFT-only messages are dropped
+	CHECK(toRetail("Enemy turn in progress!", mission, "Mick").empty());
+	CHECK(toRetail("Warning: Friendly VIP casualty!", mission, "Mick").empty());
+	CHECK(toRetail("Objective neutralized (+150 XP)!", mission, "Mick").empty());
+	CHECK(toRetail("Camera Zoom: 125%", mission, "Mick").empty());
+	// mission text passes
+	CHECK(toRetail("Kill the raider leader Tiny.", mission, "Mick") == "Kill the raider leader Tiny.");
+	CHECK(toRetail("New Objective: Kill the raider leader Tiny.", mission, "Mick") != "");
+	if(locale::loadedCount() > 0) {
+		CHECK(toRetail("Not enough AP to reload (2 AP)", mission, "Mick") == "Not enough action points.");
+		CHECK(toRetail("Magazine is already full.", mission, "Mick") == "The weapon is already full.");
+		CHECK(toRetail("Disarmed the Frag Mine.", mission, "Mick") == "Mick disarmed the Frag Mine.");
+		CHECK(toRetail("Lockpick succeeded: door unlocked!", mission, "Mick") == "Mick unlocked the door.");
+		CHECK(toRetail("Mick has been detected.", mission, "Farsight") == "Mick has been detected.");
+		CHECK(toRetail("+150 XP (Objective)", mission, "Mick") == "Gained 150 experience points.");
+	}
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1950,6 +1975,7 @@ int main() {
 	testRetailBreakables();
 	testCombat5RetailRound2();
 	testRetailPrefabs();
+	testRetailMessageGate();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

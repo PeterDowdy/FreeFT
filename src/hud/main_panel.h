@@ -11,6 +11,8 @@ namespace hud {
 class HudMainPanel : public HudLayer {
   public:
 	HudMainPanel(const FRect &rect);
+	// Screen rect of the hand 1 / hand 2 weapon bay
+	FRect weaponBayRect(int hand) const;
 	~HudMainPanel();
 
 	void setCurrentLayer(int layer_id);

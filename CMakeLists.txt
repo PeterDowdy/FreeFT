@@ -346,6 +346,7 @@ set(SOURCES_freeft_sys
     sys/gfx_device.cpp
     sys/locale.cpp
     sys/retail_keys.cpp
+    sys/retail_messages.cpp
 )
 
 set(HEADERS_freeft_ui

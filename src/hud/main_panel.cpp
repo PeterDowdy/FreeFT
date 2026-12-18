@@ -4,7 +4,6 @@
 #include "hud/main_panel.h"
 #include "hud/button.h"
 #include "hud/char_icon.h"
-#include "hud/options.h"
 #include "hud/weapon.h"
 
 #include "game/actor.h"
@@ -13,7 +12,6 @@
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "res_manager.h"
-#include "sys/config.h"
 #include "sys/locale.h"
 
 #include <cmath>
@@ -202,18 +200,12 @@ namespace {
 
 	class HudTooltipOverlay : public HudWidget {
 	  public:
-		HudTooltipOverlay() : HudWidget(FRect(0.0f, 0.0f, 0.0f, 0.0f)) { refreshCache(); }
+		HudTooltipOverlay() : HudWidget(FRect(0.0f, 0.0f, 0.0f, 0.0f)) {}
 
 		void setSuppressed(bool suppressed) { m_suppressed = suppressed; }
 
-		void onUpdate(double) override {
-			uint32_t rev = HudOptions::keybindRevision();
-			if(rev != m_cached_revision)
-				refreshCache();
-		}
-
 		void onDraw(Canvas2D &out) const override {
-			if(m_suppressed || !m_show_tooltips || !parent())
+			if(m_suppressed || !parent())
 				return;
 			float panel_w = parent()->rect().width();
 			for(const auto &child : parent()->children()) {
@@ -227,16 +219,13 @@ namespace {
 		}
 
 	  private:
-		void refreshCache() {
-			m_cached_revision = HudOptions::keybindRevision();
-			m_show_tooltips = Config("game").show_tooltips;
-		}
-
-		uint32_t m_cached_revision = 0;
-		bool m_show_tooltips = true;
 		bool m_suppressed = false;
 	};
 
+}
+
+FRect HudMainPanel::weaponBayRect(int hand) const {
+	return (hand == 0 ? s_weapon1_bay : s_weapon2_bay) + rect().min();
 }
 
 HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {

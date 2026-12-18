@@ -5,6 +5,7 @@
 
 #include "base.h"
 #include <string>
+#include <unordered_map>
 
 namespace locale {
 
@@ -20,5 +21,8 @@ std::string stripMarkup(const std::string &text);
 
 // Returns the number of loaded localization entries (triggers lazy init if needed).
 int loadedCount();
+
+// Every loaded `key -> value` pair (triggers lazy init if needed).
+const std::unordered_map<std::string, std::string> &allEntries();
 
 }
