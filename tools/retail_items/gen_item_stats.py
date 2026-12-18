@@ -131,29 +131,17 @@ WEAPON_MAP = {
     'm79_grenade_launcher': 'weapons/SMG/grenadeLauncher.ent',
     'frag_grenade_item': 'weapons/Grenades/fragGrenade.ent',
     'plasma_grenade_item': 'weapons/Grenades/plasmaGrenade.ent',
-    # FO2-style extras / duplicates on retail sprites: not retail items
-    'heavy_laser_rifle': None, 'turbo_plasma_rifle': None, 'solar_scorcher': None,
-    'super_cattle_prod': None, '10mm_pistol': None, 'heavy_grenade_launcher': None,
-    # explosives are retail Traps (handled with traps)
-    'c4_explosive': None, 'dynamite': None,
 }
 AMMO_MAP = {
     '50_bmg': 'items/Ammo/ammo50Cal.ent',
     '50_du': 'items/Ammo/ammo50CalDU.ent',
-    # non-retail variants: only the variant multipliers are set (see AMMO_EXTRA_VARIANT)
-    '10mm_jhp': None, '10mm_ap': None, '223_fmj': None, '47mm_caseless': None, 'mfc_cell': None,
-    '762mm_ap': None, '762mm_jhp': None, '556mm_ap': None, '556mm_jhp': None,
 }
-AMMO_EXTRA_VARIANT = {
-    '10mm_jhp': 'Jacketed Hollow Point', '10mm_ap': 'Armour Piercing',
-    '223_fmj': 'Full Metal Jacket', '47mm_caseless': None, 'mfc_cell': None,
-    '762mm_ap': 'Armour Piercing', '762mm_jhp': 'Jacketed Hollow Point',
-    '556mm_ap': 'Armour Piercing', '556mm_jhp': 'Jacketed Hollow Point',
-}
+# Non-retail ammo variants: only the variant multipliers are set. The FreeFT-only variants
+# (10mm/.223/4.7mm/MFC, 7.62/5.56 AP/JHP) were deleted from tables.fods; none are left.
+AMMO_EXTRA_VARIANT = {}
 ARMOUR_MAP = {
     'power_armour': 'items/Armor/bosPower.ent',
     'mutant_armour_mk2': 'items/Armor/mutantArmor2.ent',
-    'combat_armour': None,   # second proto on the Environmental MkII sprite: not retail
 }
 # Retail armours FreeFT lacks: new proto id -> (retail entity, FreeFT proto sharing its sprite whose
 # non-stat columns are copied)
@@ -253,8 +241,6 @@ OTHER_MAP = {
     'buffout': 'items/Drugs/buffoutChem.ent',
     'mentats': 'items/Drugs/mentatsChem.ent',
     'afterburner_gum': 'items/Drugs/afterBurner.ent',
-    # FreeFT-only items on retail sprites
-    'jet': None, 'psyker': None,
 }
 # Retail consumables FreeFT lacks (sprites exist in the converted data)
 NEW_OTHER = {
@@ -275,7 +261,7 @@ NEW_OTHER = {
     'happy_pie': 'items/Food/happyPie.ent',
     'meat_pie': 'items/Food/meat.ent',
     'stinky_meat_platter': 'items/Food/stinkyFood.ent',
-    # retail timer mines (FreeFT's `dynamite` / `c4_explosive` weapons stay throwables)
+    # retail timer mines
     'dynamite_charge': 'weapons/Explosives/dynamite.ent',
     'plastique': 'weapons/Explosives/plastique.ent',
     # books / magazines / papers

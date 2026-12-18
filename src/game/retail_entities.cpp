@@ -398,7 +398,6 @@ static const char *s_actor_armours[] = {
 	"female:metal_armour",			  "female:power_armour",
 	"mutant:mutant_armour",			  "ghoul:ghoul_armour",
 	"male:environmental_armour",	  "female:environmental_armour",
-	"male:combat_armour",			  "female:combat_armour",
 	"male:environmental_armour_mk2",  "female:environmental_armour_mk2",
 	"male:tesla_armour",			  "female:tesla_armour",
 	"male:raider_armour",			  "female:raider_armour",
