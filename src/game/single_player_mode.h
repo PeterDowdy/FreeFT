@@ -14,6 +14,8 @@
 
 namespace game {
 
+struct RetailRecruit;
+
 enum class CombatMode { real_time, ctb, turn_based, itb };
 
 enum class Difficulty { easy = 0, normal = 1, hard = 2, insane = 3 };
@@ -447,6 +449,7 @@ class SinglePlayerMode : public GameMode {
 	void addCampaignKarma(int delta);
 
 	static SinglePlayerMode *s_active_instance;
+	static void applyRetailRecruitStats(SoldierRPG &, const RetailRecruit &);
 	string m_open_gui, m_open_gui_other;
 	char m_retail_ending = 0;
 	bool m_encounter_exit_requested = false;

@@ -1662,11 +1662,48 @@ SinglePlayerMode::~SinglePlayerMode() {
 		s_active_instance = nullptr;
 }
 
+// Retail recruit .ent stats: SPECIAL, race, tagged skills, skill points bought beyond the
+// formula and starting XP.
+void SinglePlayerMode::applyRetailRecruitStats(SoldierRPG &rpg, const RetailRecruit &rr) {
+	rpg.str = rr.special[0];
+	rpg.per = rr.special[1];
+	rpg.end = rr.special[2];
+	rpg.cha = rr.special[3];
+	rpg.intel = rr.special[4];
+	rpg.agi = rr.special[5];
+	rpg.lck = rr.special[6];
+	if(!rr.race.empty())
+		rpg.race = rr.race;
+	if(!rr.actor_proto.empty())
+		rpg.actor_proto = rr.actor_proto;
+	rpg.tag_skills.clear();
+	for(int t = 0; t < 3; t++) {
+		int sk_idx = rr.tag_skills[t];
+		if(sk_idx >= 0 && sk_idx < SoldierRPG::skill_count && !isTagSkill(rpg, sk_idx))
+			rpg.tag_skills.push_back(sk_idx);
+	}
+	clampRacialStats(rpg);
+	retailInitSkills(rpg);
+	for(int k = 0; k < SoldierRPG::skill_count && k < retail::num_skills; k++)
+		rpg.skills[k] = clamp(rpg.skills[k] + rr.skill_bonus[k], 0, retail::skill_cap);
+	if(rr.xp > rpg.xp) {
+		rpg.xp = rr.xp;
+		rpg.level = max(rpg.level, retail::levelForXP(rr.xp));
+	}
+}
+
 SoldierRPG &SinglePlayerMode::soldierRPG(const string &name) {
 	auto &soldiers = campaignState().soldiers;
 	auto it = soldiers.find(name);
-	if(it == soldiers.end())
-		it = soldiers.emplace(name, makeDefaultSoldierRPG(name)).first;
+	if(it == soldiers.end()) {
+		SoldierRPG rpg = makeDefaultSoldierRPG(name);
+		// Retail squad members (Farsight and Stitch start in mission01) use their .ent stats
+		const auto &roster = campaignState().squad_roster;
+		bool is_leader = !roster.empty() && roster[0] == name;
+		if(const RetailRecruit *rr = BunkerRoster::findRecruit(name); rr && !is_leader)
+			applyRetailRecruitStats(rpg, *rr);
+		it = soldiers.emplace(name, std::move(rpg)).first;
+	}
 	return it->second;
 }
 
@@ -6173,30 +6210,7 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 	SoldierRPG &rpg = soldierRPG(name);
 	rpg.actor_proto = proto_id;
 	if(rr && !already_hired) {
-		rpg.str = rr->special[0];
-		rpg.per = rr->special[1];
-		rpg.end = rr->special[2];
-		rpg.cha = rr->special[3];
-		rpg.intel = rr->special[4];
-		rpg.agi = rr->special[5];
-		rpg.lck = rr->special[6];
-		if(!rr->race.empty())
-			rpg.race = rr->race;
-		// Retail recruit .ent: tagged skills, then skill points bought beyond the formula
-		rpg.tag_skills.clear();
-		for(int t = 0; t < 3; t++) {
-			int sk_idx = rr->tag_skills[t];
-			if(sk_idx >= 0 && sk_idx < SoldierRPG::skill_count && !isTagSkill(rpg, sk_idx))
-				rpg.tag_skills.push_back(sk_idx);
-		}
-		clampRacialStats(rpg);
-		retailInitSkills(rpg);
-		for(int k = 0; k < SoldierRPG::skill_count && k < retail::num_skills; k++)
-			rpg.skills[k] = clamp(rpg.skills[k] + rr->skill_bonus[k], 0, retail::skill_cap);
-		if(rr->xp > rpg.xp) {
-			rpg.xp = rr->xp;
-			rpg.level = max(rpg.level, retail::levelForXP(rr->xp));
-		}
+		applyRetailRecruitStats(rpg, *rr);
 	} else if(rpg.race.empty() || rpg.race == "human") {
 		string plo = toLower(proto_id);
 		if(plo.find("ghoul") != string::npos)
