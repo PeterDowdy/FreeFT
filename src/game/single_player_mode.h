@@ -179,6 +179,8 @@ struct SoldierRPG {
 	// Persistent gear snapshot
 	string actor_proto = "male";
 	string portrait_icon;
+	// Retail CharCreate HAIR / SKIN / OTHER (prefabs: their .ent Hair / Skin / Team)
+	SpriteColors colors;
 	int saved_hp = -1;
 	string equipped_weapon, equipped_armour, equipped_ammo;
 	int equipped_ammo_count = 0;
