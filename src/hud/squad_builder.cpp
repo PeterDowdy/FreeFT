@@ -333,6 +333,10 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 		int idx = (findIndex(s_races, arraySize(s_races), s.race) + 1) % arraySize(s_races);
 		s.race = s_races[idx];
 		s.actor_proto = s_race_protos[idx];
+		// Retail creator: a new race starts from its SPECIAL (pool = start + 5 free points)
+		const auto &rules = game::mpRaceRules(s.race);
+		for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++)
+			s.special[i] = rules.start[i];
 		syncToLobby();
 		refreshButtonLabels();
 		return true;
@@ -483,13 +487,19 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 
 	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
 		if(event.source == m_special_dec[i].get()) {
-			s.special[i] = max(game::CustomSoldierDef::kMinSpecial, s.special[i] - 1);
+			s.special[i] = max(game::mpRaceRules(s.race).min[i], s.special[i] - 1);
 			syncToLobby();
 			refreshButtonLabels();
 			return true;
 		}
 		if(event.source == m_special_inc[i].get()) {
-			s.special[i] = min(game::CustomSoldierDef::kMaxSpecial, s.special[i] + 1);
+			// One point per step from the race's pool, up to the racial maximum
+			const auto &rules = game::mpRaceRules(s.race);
+			int used = 0;
+			for(int v : s.special)
+				used += v;
+			if(used < rules.pool)
+				s.special[i] = min(rules.max[i], s.special[i] + 1);
 			syncToLobby();
 			refreshButtonLabels();
 			return true;
@@ -533,6 +543,16 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 					 format("% (%)", game::specialStatName(i), game::specialStatShortName(i)));
 		FRect val_rect(float2(r.x() + sp + 140, sy), float2(r.x() + sp + 176, sy + bh));
 		m_font->draw(out, val_rect, val_style, format("%", s.special[i]));
+	}
+	{
+		// Points left in the race's SPECIAL pool (retail: start + 5 free)
+		int used = 0;
+		for(int v : s.special)
+			used += v;
+		float sy = row_y + game::CustomSoldierDef::kNumSpecial * (bh + sp + 2.0f);
+		m_font->draw(out, FRect(float2(r.x() + sp, sy), float2(r.x() + sp + 210, sy + bh)),
+					 label_style,
+					 format("Points left: %", max(0, game::mpRaceRules(s.race).pool - used)));
 	}
 
 	// Summary line above bottom buttons

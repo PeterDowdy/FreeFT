@@ -1382,6 +1382,23 @@ static void testMpStoreTeamsAndKits() {
 		loadSoldier(loader, got);
 		CHECK(got.items == bought.items && got.xp == bought.xp);
 	}
+	// Retail MP creator per race (retail_lab FINDINGS §15): pools, limits, character value
+	CustomSoldierDef human;
+	CHECK(mpSpecialError(human).empty() && evaluatePointBuyCost(human) >= 100);
+	human.special[0] = 10; human.special[1] = 10; // 45 > 40 points
+	CHECK(!mpSpecialError(human).empty());
+	CustomSoldierDef claw;
+	claw.race = "deathclaw";
+	for(int i = 0; i < 7; i++)
+		claw.special[i] = mpRaceRules("deathclaw").start[i];
+	CHECK(mpSpecialError(claw).empty() && mpRaceRules("deathclaw").pool == 40);
+	claw.special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	CHECK(mpSpecialError(claw).empty());
+	claw.special[0] = 9;
+	CHECK(!mpSpecialError(claw).empty());
+	CHECK(mpRaceRules("robot").value == 2000 && mpRaceRules("dog").value == 25 &&
+		  mpRaceRules("ghoul").pool == 42 && mpRaceRules("robot").min[6] == 5 &&
+		  mpRaceRules("robot").max[6] == 5);
 	CHECK(splitItemList("a.ent;b.ent;;c.ent") == vector<string>({"a.ent", "b.ent", "c.ent"}));
 
 	// Team names from the <mph> headers (generic_mission.txt for team_defenders/attackers)

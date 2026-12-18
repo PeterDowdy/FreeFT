@@ -32,29 +32,6 @@ namespace {
 		return out;
 	}
 
-	int evaluateRaceCost(const string &race) {
-		string r = toLowerStr(race);
-		if(r == "ghoul")
-			return 450;
-		if(r == "dog")
-			return 350;
-		if(r == "mutant" || r == "super_mutant" || r == "supermutant")
-			return 900;
-		if(r == "deathclaw")
-			return 1200;
-		if(r == "robot" || r == "humanoid_robot")
-			return 1100;
-		return 500; // human default
-	}
-
-	int evaluateSpecialCost(int value) {
-		int v = clamp(value, CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
-		// Baseline is 5 per SPECIAL stat (0 surcharge).
-		// Points below 5 refund modestly; points above 5 escalate in retail point-buy style.
-		static constexpr int kTable[11] = {0, -160, -120, -80, -40, 0, 75, 175, 300, 475, 700};
-		return kTable[v];
-	}
-
 	int evaluateSkillCost(int value) {
 		int v = clamp(value, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
 		if(v <= 25)
@@ -166,11 +143,45 @@ const char *skillName(int index) {
 	return s_skill_names[index];
 }
 
-int evaluatePointBuyCost(const CustomSoldierDef &s) {
-	int total = evaluateRaceCost(s.race);
+const MpRaceRules &mpRaceRules(const string &race) {
+	static const MpRaceRules s_rules[] = {
+		{"human", {5, 5, 5, 5, 5, 5, 5}, {1, 1, 1, 1, 1, 1, 1}, {10, 10, 10, 10, 10, 10, 10}, 40, 100},
+		{"mutant", {8, 5, 6, 5, 3, 3, 5}, {5, 1, 4, 1, 1, 1, 1}, {13, 10, 12, 8, 8, 8, 10}, 40, 500},
+		{"deathclaw", {8, 7, 5, 1, 1, 9, 4}, {6, 5, 1, 1, 1, 6, 1}, {14, 12, 13, 3, 4, 16, 10}, 40, 400},
+		{"ghoul", {3, 8, 5, 4, 6, 4, 7}, {1, 4, 1, 1, 2, 1, 5}, {6, 14, 10, 9, 13, 8, 13}, 42, 100},
+		{"robot", {7, 7, 7, 1, 5, 5, 5}, {7, 7, 7, 1, 1, 1, 5}, {12, 12, 12, 1, 12, 12, 5}, 42, 2000},
+		{"dog", {3, 7, 3, 3, 2, 7, 5}, {1, 4, 1, 1, 1, 1, 1}, {7, 14, 6, 5, 3, 15, 10}, 35, 25},
+	};
+	string r = toLowerStr(race);
+	if(r == "super_mutant" || r == "supermutant")
+		r = "mutant";
+	if(r == "humanoid_robot")
+		r = "robot";
+	for(const auto &rules : s_rules)
+		if(r == rules.race)
+			return rules;
+	return s_rules[0];
+}
 
-	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
-		total += evaluateSpecialCost(s.special[i]);
+string mpSpecialError(const CustomSoldierDef &s) {
+	const auto &rules = mpRaceRules(s.race);
+	int total = 0;
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
+		if(s.special[i] < rules.min[i] || s.special[i] > rules.max[i])
+			return format("% must be %..% for this race", s_special_short[i], rules.min[i],
+						  rules.max[i]);
+		total += s.special[i];
+	}
+	if(total > rules.pool)
+		return format("SPECIAL uses % of % points", total, rules.pool);
+	return {};
+}
+
+int evaluatePointBuyCost(const CustomSoldierDef &s) {
+	// Retail character value by race (Human 100 ... Robot 2000); SPECIAL comes from a fixed
+	// point pool (1 point per step), so it adds nothing. Skills, perks and gear below are FreeFT
+	// surcharges (no retail rule for them).
+	int total = mpRaceRules(s.race).value;
 
 	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
 		total += evaluateSkillCost(s.skills[i]);
@@ -178,12 +189,14 @@ int evaluatePointBuyCost(const CustomSoldierDef &s) {
 	// Perks cost 250 points each; traits are balanced pros/cons (no surcharge).
 	total += (int)s.perks.size() * 250;
 
-	total += evaluateWeaponCost(s.weapon_id);
-	total += evaluateArmourCost(s.armour_id);
-	int clamped_ammo = clamp(s.ammo_count, 0, 999);
-	total += clamped_ammo * evaluateAmmoUnitCost(s.ammo_id);
-
-	return max(100, total);
+	// Retail items (s.items) are priced separately by mpSoldierCost()
+	if(s.items.empty()) {
+		total += evaluateWeaponCost(s.weapon_id);
+		total += evaluateArmourCost(s.armour_id);
+		int clamped_ammo = clamp(s.ammo_count, 0, 999);
+		total += clamped_ammo * evaluateAmmoUnitCost(s.ammo_id);
+	}
+	return total;
 }
 
 bool saveChrFile(const string &path, const CustomSoldierDef &s) {

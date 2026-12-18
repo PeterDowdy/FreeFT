@@ -11,7 +11,7 @@ struct CustomSoldierDef {
 	static constexpr int kNumSpecial = 7;
 	static constexpr int kNumSkills = 15;
 	static constexpr int kMinSpecial = 1;
-	static constexpr int kMaxSpecial = 10;
+	static constexpr int kMaxSpecial = 16; // highest racial maximum (Deathclaw AG)
 	static constexpr int kMinSkill = 0;
 	static constexpr int kMaxSkill = 200;
 	static constexpr int kMaxItems = 40;
@@ -35,6 +35,22 @@ struct CustomSoldierDef {
 	// Experience carried between MP maps (net.allowXP, 1.27)
 	int xp = 0;
 };
+
+// Retail MP character creator per race (measured in retail 1.27, retail_lab FINDINGS §15):
+// start SPECIAL, per-stat min / max, a pool of start + 5 free points (1 point per stat step)
+// and the character value in Pts.
+struct MpRaceRules {
+	const char *race;
+	int start[CustomSoldierDef::kNumSpecial];
+	int min[CustomSoldierDef::kNumSpecial];
+	int max[CustomSoldierDef::kNumSpecial];
+	int pool;  // total SPECIAL points (sum of start + 5 free)
+	int value; // character value (Pts.)
+};
+// Rules for a race name (human, mutant, deathclaw, ghoul, robot, dog); human if unknown
+const MpRaceRules &mpRaceRules(const string &race);
+// Empty if the SPECIAL fits the race's min / max and point pool, else the problem
+string mpSpecialError(const CustomSoldierDef &);
 
 const char *specialStatName(int index);
 const char *specialStatShortName(int index);

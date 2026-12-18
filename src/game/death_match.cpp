@@ -2678,6 +2678,13 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 							  "characters.");
 			return;
 		}
+		// Custom characters follow the retail creator's racial SPECIAL limits and point pool
+		if(!premade) {
+			if(string err = mpSpecialError(def); !err.empty()) {
+				sendSystemMessage(client_id, format("Invalid character %: %", def.name, err));
+				return;
+			}
+		}
 		if(string bad = mpInvalidItem(def); !bad.empty()) {
 			sendSystemMessage(client_id, format("% is not sold in the multiplayer store.", bad));
 			return;
