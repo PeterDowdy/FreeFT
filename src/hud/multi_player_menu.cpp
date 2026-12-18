@@ -296,9 +296,9 @@ void MultiPlayerMenu::hostLocalServer() {
 
 void MultiPlayerMenu::openHostSetup() {
 	setMenuControlsVisible(false);
-	FRect dlg_rect(float2(640, 400));
-	dlg_rect += float2(m_window_size) * 0.5f - dlg_rect.size() * 0.5f;
-	m_host_setup = make_shared<HostSetupDialog>(dlg_rect, m_window_size, m_nick_name->text(),
+	// Full-window layer: CreateServer.zar then server_options.zar, centred
+	m_host_setup = make_shared<HostSetupDialog>(FRect(float2(m_window_size)), m_window_size,
+												m_nick_name->text(),
 												m_password ? m_password->text() : string());
 	m_host_setup->layout();
 }
