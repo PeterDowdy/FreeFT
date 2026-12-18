@@ -43,6 +43,8 @@ struct WeaponProto : public ProtoImpl<WeaponProto, ItemProto, ProtoId::weapon> {
 	int min_str = 1;
 	int pellets = 1;
 	string weapon_perk;
+	// RetailRangeClass (combat_rules.h): 0 Short, 1 Long, 2 Scoped, 3 OnlyLong.
+	int range_class = 0;
 	int cost = 0;
 
 	EnumMap<WeaponSoundType, SoundId> sound_ids;

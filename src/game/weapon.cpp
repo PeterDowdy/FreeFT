@@ -172,6 +172,24 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 			weapon_perk = "knockback";
 	}
 
+	// Retail per-mode `Range Class` (Short / Long / Scoped / OnlyLong). Optional `range_class`
+	// column; without it the FreeFT long_range weapon perk (sniper rifles) maps to Scoped.
+	{
+		string rc;
+		tryParseOptionalString(parser, "range_class", rc);
+		rc = toLower(rc);
+		if(rc == "long")
+			range_class = 1;
+		else if(rc == "scoped")
+			range_class = 2;
+		else if(rc == "onlylong" || rc == "only long" || rc == "only_long")
+			range_class = 3;
+		else if(rc.empty() && weapon_perk == "long_range")
+			range_class = 2;
+		else
+			range_class = 0;
+	}
+
 	if(!tryParseOptional(parser, "cost", cost)) {
 		int base_cost = 0;
 		switch(class_id) {

@@ -1880,6 +1880,19 @@ static int weaponSkillForProto(const SoldierRPG &rpg, const Weapon &weapon) {
 	return rpg.skills[(int)SkillId::small_guns];
 }
 
+int SinglePlayerMode::weaponSkill(EntityRef ref, const Weapon &weapon) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	return rpg ? weaponSkillForProto(*rpg, weapon) : -1;
+}
+
+int SinglePlayerMode::hitChancePerception(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return -1;
+	// Sharpshooter: "+2 PE for range modifiers" (gui/pip/sharpshooter.txt)
+	return rpg->per + (hasPerkName(*rpg, "Sharpshooter") ? 2 : 0);
+}
+
 bool SinglePlayerMode::isLonerActive(EntityRef ref) const {
 	const Actor *self = m_world.refEntity<Actor>(ref);
 	if(!self)
@@ -2007,10 +2020,10 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	float mult = 1.0f;
 	if(rpg) {
-		int skill = weaponSkillForProto(*rpg, weapon);
-		int eff_per = rpg->per;
+		// Weapon skill, Perception and Sharpshooter (+2 PE for range) are terms of the retail
+		// percentage roll (combat_rules.h retailHitChance); this multiplier only carries the
+		// remaining FreeFT perk/status modifiers.
 		const Actor *attacker = m_world.refEntity<Actor>(ref);
-		mult = 1.0f + max(0, skill - 50) * 0.015f + max(0, eff_per - 5) * 0.12f;
 		if(!weapon.isDummy()) {
 			const WeaponProto &wp = weapon.proto();
 			int eff_str = effectiveStrength(*rpg, attacker);
@@ -2020,8 +2033,6 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 				mult *= max(0.40f, 1.0f - 0.20f * float(deficit));
 			}
 		}
-		if(hasPerkName(*rpg, "Sharpshooter"))
-			mult *= 1.35f;
 		if(hasPerkName(*rpg, "Death Sense"))
 			mult *= 1.15f;
 		if(isMeleeWeapon(weapon) && rpg->alcohol_timer > 0.0 && hasPerkName(*rpg, "Drunken Master"))

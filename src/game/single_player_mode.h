@@ -311,6 +311,10 @@ class SinglePlayerMode : public GameMode {
 	// Long skills (First Aid 10, Doctor 15, Repair 15) are capped at the active soldier's max AP,
 	// i.e. they take a full turn for characters with a smaller pool.
 	int skillAPCost(int skill_id) const;
+	// Weapon skill % used for the retail to-hit roll, or -1 if `ref` has no RPG sheet.
+	int weaponSkill(EntityRef ref, const Weapon &weapon) const;
+	// Perception used by the retail range modifier (incl. Sharpshooter), -1 if no RPG sheet.
+	int hitChancePerception(EntityRef ref) const;
 	// Consumes one use of the retail skill item `kit_id` (first_aid_kit / doctors_bag /
 	// repair_kit) carried by `medic`; opens a new kit from the inventory when needed.
 	bool consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id);

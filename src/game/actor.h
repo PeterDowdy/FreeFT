@@ -191,6 +191,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float accuracy(const Weapon &weapon) const override;
 	using ThinkingEntity::estimateHitChance;
 	float estimateHitChance(const Weapon &weapon, const Entity *target);
+	// Retail percentage to-hit roll (catalogue §3.3, combat_rules.h) in [0, 0.95].
+	// aim_zone < 0: use the attacker's current aim zone (non-burst modes only).
+	float retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
+						  int aim_zone = -1) const;
 
   private:
 	void think() override;
@@ -202,8 +206,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	void addToRender(SceneRenderer &out, Color color) const override;
 
+	// miss_offset: 0 = legacy perturbation by `randomness`; otherwise the shot is a rolled miss
+	// and is deflected sideways so the projectile passes beside the target (visual only).
 	void fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness = 0.0f,
-						float extra_damage_mod = 1.0f, bool allow_aimed = true);
+						float extra_damage_mod = 1.0f, bool allow_aimed = true,
+						bool forced_miss = false);
 	void makeImpact(EntityRef target, const Weapon &weapon);
 
 	bool animateDeath(DeathId);
