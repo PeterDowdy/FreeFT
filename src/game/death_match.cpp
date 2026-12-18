@@ -3052,13 +3052,30 @@ void DeathMatchClient::sendChatMessage(const string &msg) {
 	m_world.sendMessage(temp.data());
 }
 
+string DeathMatchClient::connectStatus(int client_id) const {
+	// gui_text connectList_* / misc_observer / scoreList_lobbyTeam
+	auto info = m_client_infos.find(client_id);
+	if(info != m_client_infos.end() && info->second.is_spectator)
+		return "Observer Mode";
+	if(m_match_over)
+		return "Waiting in Lobby";
+	auto cit = m_clients.find(client_id);
+	if(cit == m_clients.end() || cit->second.pcs.empty())
+		return "Selecting Squad";
+	for(const auto &pc : cit->second.pcs)
+		if(const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+		   actor && !actor->isDead())
+			return "Ready";
+	return "Waiting to Spawn";
+}
+
 const vector<GameClientStats> DeathMatchClient::stats() const {
 	vector<GameClientStats> out;
 	for(const auto &info : m_client_infos) {
 		auto client_it = m_clients.find(info.first);
 		string nick_name = client_it == m_clients.end() ? string() : client_it->second.nick_name;
-		out.emplace_back(
-			GameClientStats{nick_name, info.first, info.second.kills, info.second.deaths});
+		out.emplace_back(GameClientStats{nick_name, info.first, info.second.kills,
+										 info.second.deaths, connectStatus(info.first)});
 	}
 	return out;
 }

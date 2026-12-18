@@ -121,12 +121,12 @@ HudStats::HudStats(const FRect &target_rect) : HudLayer(target_rect) {
 	sub_rect = FRect(float2(10.0f, header_h), float2(rect().width() - 10.0f, grid_bottom));
 
 	m_grid = make_shared<CrtScoreGrid>(sub_rect);
-	m_grid->addColumn("NICK NAME", 92.0f);
+	m_grid->addColumn("NICK NAME", 80.0f);
 	m_grid->addColumn("TEAM", 38.0f);
 	m_grid->addColumn("KILLS", 36.0f);
 	m_grid->addColumn("DEATHS", 44.0f);
 	m_grid->addColumn("SCORE", 44.0f);
-	m_grid->addColumn("PING", 36.0f);
+	m_grid->addColumn("STATUS", 96.0f); // retail player_list connectList_status
 
 	attach(m_grid);
 
@@ -252,7 +252,7 @@ void HudStats::updateData() {
 				}
 				int score = stat.kills * 100;
 				rows.push_back({stat.nick_name, std::move(team_str), stat.kills, stat.deaths, score,
-								"0ms"});
+								stat.status});
 			}
 			std::sort(rows.begin(), rows.end(), [](const RowEntry &a, const RowEntry &b) {
 				if(a.score != b.score)

@@ -114,6 +114,8 @@ struct GameClientStats {
 	string nick_name;
 	int client_id;
 	int kills, deaths;
+	// Retail player_list status (connectList_*): Selecting Squad, Waiting to Spawn, Ready, ...
+	string status = {};
 };
 
 //TODO: handle disconnect / kick

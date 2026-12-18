@@ -26,6 +26,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <set>
 
 using namespace game;
 
@@ -262,6 +263,7 @@ struct MatchChecks {
 	int los_checks = 0, los_failures = 0;
 	int deaths = 0, respawns = 0;
 	bool goal_thrown = false;
+	std::set<int> ready_status; // bots whose player_list status reached "Ready"
 	string winner;
 	std::map<std::pair<int, int>, EntityRef> pc_refs;	 // (client, pc) -> last actor
 	std::map<std::pair<int, int>, bool> pc_was_dead;
@@ -581,8 +583,11 @@ int main(int argc, char **argv) {
 									squads_submitted++;
 								}
 							}
-							if(self_hosted && tick % 10 == 0)
+							if(self_hosted && tick % 10 == 0) {
 								checkVision(*dmc, *slot.world, checks);
+								if(dmc->connectStatus(dmc->currentClientId()) == "Ready")
+									checks.ready_status.insert(i);
+							}
 							if(cur && tick % 30 == i % 30) {
 								vector<float3> goals;
 								for(int n = 0; n < slot.world->entityCount(); n++)
@@ -737,6 +742,8 @@ int main(int argc, char **argv) {
 			check_failures.push_back("retail kits not in inventories");
 		if(checks.los_checks == 0 || checks.los_failures > 0)
 			check_failures.push_back("line of sight shares enemy vision");
+		if((int)checks.ready_status.size() < squads_submitted)
+			check_failures.push_back("player_list status never reached Ready");
 		if(opts.respawn && checks.respawns == 0)
 			check_failures.push_back("nobody respawned");
 		if(opts.expect_goal && !checks.goal_thrown)
@@ -763,6 +770,7 @@ int main(int argc, char **argv) {
 		printf("Line of sight:      %d checks, %d failures\n", checks.los_checks,
 			   checks.los_failures);
 		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
+		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
 		printf("Match result:       %s%s\n", checks.winner.empty() ? "(running)" : checks.winner.c_str(),
 			   checks.goal_thrown ? " [goal switch thrown]" : "");
 		for(const auto &fail : check_failures)

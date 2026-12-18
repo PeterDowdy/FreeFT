@@ -336,6 +336,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int submitSquad(const vector<CustomSoldierDef> &squad, int preferred_team);
 	// Joined, with client info and match state from the server
 	bool hasJoined() const;
+	// Retail player_list status of a client
+	string connectStatus(int client_id) const;
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
