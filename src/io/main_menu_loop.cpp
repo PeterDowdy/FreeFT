@@ -130,8 +130,10 @@ void applyConfigAudio(const Config &cfg) {
 	audio::setSfxVolume(clamp(cfg.sfx_volume * master, 0.0f, 1.0f));
 	audio::setMusicVolume(clamp(cfg.music_volume * master, 0.0f, 1.0f));
 	audio::setVoiceVolume(clamp(cfg.voice_volume * master, 0.0f, 1.0f));
-	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
-	audio::setMoviesVolume(clamp(cfg.movies_volume * master, 0.0f, 1.0f));
+	// Retail has four channels (master, sound fx, music, speech): ambience plays at the sound fx
+	// volume and movies at the master volume
+	audio::setAmbientVolume(clamp(cfg.sfx_volume * master, 0.0f, 1.0f));
+	audio::setMoviesVolume(master);
 }
 
 bool mapExistsInData(const string &map_name) {
@@ -330,15 +332,10 @@ class OptionsDialog : public ui::Window {
 				m_config.turn_based_mode = 0;
 				m_config.violence_level = 2;
 				m_config.fast_turn_based = false;
-				m_config.gamma = 1.0f;
-				m_config.scroll_speed = 1.0f;
-				m_config.show_tooltips = true;
 				m_config.master_volume = 1.0f;
 				m_config.sfx_volume = 0.8f;
 				m_config.music_volume = 0.55f;
 				m_config.voice_volume = 1.0f;
-				m_config.ambient_volume = 0.8f;
-				m_config.movies_volume = 0.8f;
 				applyAudio();
 				refreshLabels();
 				return true;
@@ -387,18 +384,8 @@ class OptionsDialog : public ui::Window {
 				m_config.resolution = int2(s_resolutions[next_idx][0], s_resolutions[next_idx][1]);
 			} else if(event.value == 301) {
 				m_config.fullscreen_on = !m_config.fullscreen_on;
-			} else if(event.value == 302) {
-				m_config.gamma = stepFloat(m_config.gamma, -0.1f, 0.5f, 1.5f);
-			} else if(event.value == 303) {
-				m_config.gamma = stepFloat(m_config.gamma, 0.1f, 0.5f, 1.5f);
-			} else if(event.value == 304) {
-				m_config.scroll_speed = stepFloat(m_config.scroll_speed, -0.1f, 0.5f, 2.0f);
-			} else if(event.value == 305) {
-				m_config.scroll_speed = stepFloat(m_config.scroll_speed, 0.1f, 0.5f, 2.0f);
-			} else if(event.value == 306) {
-				m_config.show_tooltips = !m_config.show_tooltips;
 			}
-			// Sound tab sliders (6 retail channels)
+			// Sound tab sliders (4 retail channels)
 			else if(event.value == 400) {
 				m_config.master_volume = stepFloat(m_config.master_volume, -0.1f, 0.0f, 1.0f);
 			} else if(event.value == 401) {
@@ -415,14 +402,6 @@ class OptionsDialog : public ui::Window {
 				m_config.music_volume = stepFloat(m_config.music_volume, -0.1f, 0.0f, 1.0f);
 			} else if(event.value == 407) {
 				m_config.music_volume = stepFloat(m_config.music_volume, 0.1f, 0.0f, 1.0f);
-			} else if(event.value == 408) {
-				m_config.movies_volume = stepFloat(m_config.movies_volume, -0.1f, 0.0f, 1.0f);
-			} else if(event.value == 409) {
-				m_config.movies_volume = stepFloat(m_config.movies_volume, 0.1f, 0.0f, 1.0f);
-			} else if(event.value == 410) {
-				m_config.ambient_volume = stepFloat(m_config.ambient_volume, -0.1f, 0.0f, 1.0f);
-			} else if(event.value == 411) {
-				m_config.ambient_volume = stepFloat(m_config.ambient_volume, 0.1f, 0.0f, 1.0f);
 			}
 
 			applyAudio();
@@ -436,8 +415,6 @@ class OptionsDialog : public ui::Window {
 			case 1: m_config.sfx_volume = v; break;
 			case 2: m_config.voice_volume = v; break;
 			case 3: m_config.music_volume = v; break;
-			case 4: m_config.movies_volume = v; break;
-			case 5: m_config.ambient_volume = v; break;
 			default: break;
 			}
 			applyAudio();
@@ -523,90 +500,13 @@ class OptionsDialog : public ui::Window {
 		stencil.draw(out, title_r, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
 					 title);
 
-		// Display tab: green CRT preview readouts on the two right-hand monitors of options_display
-		if(m_tab == 1) {
-			{
-				const auto &font = res::getFont(WindowStyle::fonts[0]);
-
-				auto drawCrtBay = [&](const IRect &bay) {
-					out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-					out.addFilledRect(FRect(bay), FColor(0.02f, 0.07f, 0.03f, 0.90f));
-					for(int sy = bay.y() + 2; sy < bay.ey(); sy += 4)
-						out.addFilledRect(
-							FRect(float(bay.x() + 1), float(sy), float(bay.ex() - 1), float(sy + 1)),
-							FColor(0.0f, 0.0f, 0.0f, 0.22f));
-					out.addRect(FRect(bay), FColor(0.30f, 0.68f, 0.34f, 0.95f));
-				};
-
-				// Upper CRT bay: 12-step gamma brightness gradient + "GAMMA: XX%"
-				IRect crt_top = artRect(592, 32, 764, 168);
-				drawCrtBay(crt_top);
-				font.draw(out, float2(float(crt_top.x() + 10), float(crt_top.y() + 8)),
-						  {Color(165, 255, 175), ColorId::black}, "GAMMA PREVIEW");
-
-				int gx0 = crt_top.x() + 12;
-				int gx1 = crt_top.ex() - 12;
-				int gy0 = crt_top.y() + 36;
-				int gy1 = crt_top.y() + 92;
-				float step_w = float(gx1 - gx0) / 12.0f;
-				float inv_gamma = 1.0f / max(0.35f, m_config.gamma);
-				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-				for(int i = 0; i < 12; i++) {
-					float t = float(i + 1) / 12.0f;
-					float lum = clamp(std::pow(t, inv_gamma), 0.0f, 1.0f);
-					float sx0 = float(gx0) + float(i) * step_w;
-					float sx1 = float(gx0) + float(i + 1) * step_w - 1.0f;
-					out.addFilledRect(FRect(float2(sx0, float(gy0)), float2(sx1, float(gy1))),
-									  FColor(lum * 0.22f, lum * 0.95f, lum * 0.28f, 1.0f));
-				}
-				out.addRect(FRect(float(gx0 - 1), float(gy0 - 1), float(gx1 + 1), float(gy1 + 1)),
-							FColor(0.42f, 0.85f, 0.45f, 0.92f));
-
-				string gamma_txt =
-					format("GAMMA: %%", (int)std::lround(m_config.gamma * 100.0f), "%");
-				font.draw(out, float2(float(crt_top.x() + 12), float(crt_top.ey() - 32)),
-						  {Color(195, 255, 200), ColorId::black}, gamma_txt);
-
-				// Lower CRT bay: "SCROLL: XX%" + level bar + "TOOLTIPS: ON/OFF"
-				IRect crt_bot = artRect(592, 270, 764, 402);
-				drawCrtBay(crt_bot);
-				string scroll_txt =
-					format("SCROLL: %%", (int)std::lround(m_config.scroll_speed * 100.0f), "%");
-				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 12)),
-						  {Color(165, 255, 175), ColorId::black}, scroll_txt);
-
-				int bx0 = crt_bot.x() + 12;
-				int bx1 = crt_bot.ex() - 12;
-				int by0 = crt_bot.y() + 42;
-				int by1 = crt_bot.y() + 66;
-				float scroll_frac = clamp((m_config.scroll_speed - 0.5f) / 1.5f, 0.0f, 1.0f);
-				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-				out.addFilledRect(FRect(float(bx0), float(by0), float(bx1), float(by1)),
-								  FColor(0.01f, 0.04f, 0.02f, 0.95f));
-				float bw = float(bx1 - bx0 - 2) * scroll_frac;
-				if(bw > 1.0f) {
-					out.addFilledRect(
-						FRect(float(bx0 + 1), float(by0 + 1), float(bx0 + 1) + bw, float(by1 - 1)),
-						FColor(0.22f, 0.82f, 0.28f, 0.95f));
-				}
-				for(int t = 1; t < 10; t++) {
-					float tx_tick = float(bx0) + float(bx1 - bx0) * (float(t) / 10.0f);
-					out.addFilledRect(FRect(tx_tick - 0.5f, float(by0 + 1), tx_tick + 0.5f,
-											float(by1 - 1)),
-									  FColor(0.02f, 0.08f, 0.03f, 0.65f));
-				}
-				out.addRect(FRect(float(bx0), float(by0), float(bx1), float(by1)),
-							FColor(0.38f, 0.78f, 0.42f, 0.92f));
-
-				Color tt_col = m_config.show_tooltips ? Color(165, 255, 175) : Color(235, 185, 95);
-				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 86)),
-						  {tt_col, ColorId::black},
-						  format("TOOLTIPS: %", m_config.show_tooltips ? "ON" : "OFF"));
-				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 106)),
-						  {Color(125, 195, 135), ColorId::black},
-						  format("RES: %x%", m_config.resolution.x, m_config.resolution.y));
-			}
-		}
+		// Display tab: "DISPLAY MODE" on the plate above the mode CRT (the two monitors on the
+		// right stay empty, as in retail)
+		if(m_tab == 1)
+			res::getFont("transformers_30")
+				.draw(out, FRect(artRect(45, 6, 205, 36)),
+					  {Color(232, 196, 104), ColorId::black, HAlign::center, VAlign::center},
+					  "DISPLAY MODE");
 	}
 
   private:
@@ -626,15 +526,10 @@ class OptionsDialog : public ui::Window {
 		m_fast_tb_btn.reset();
 		m_res_btn.reset();
 		m_fullscreen_btn.reset();
-		m_gamma_lbl.reset();
-		m_scroll_lbl.reset();
-		m_tooltips_btn.reset();
 		m_master_lbl.reset();
 		m_sfx_lbl.reset();
 		m_voice_lbl.reset();
 		m_music_lbl.reset();
-		m_movies_lbl.reset();
-		m_ambient_lbl.reset();
 	}
 
 	// Rect in options_*.zar body art coordinates (800x483) -> dialog coordinates
@@ -677,9 +572,9 @@ class OptionsDialog : public ui::Window {
 			addTabWidget(m_turn_based_btn);
 			addTabWidget(m_fast_tb_btn);
 		} else if(m_tab == 1) {
-			// Controls sit on the panels of back/options_display.zar: the wide CRT (50,50)-(400,180)
-			// holds the mode rows, the two plates below hold gamma / scroll / tooltips. The CRT
-			// previews in the right-hand monitors are drawn in drawContents.
+			// The wide CRT of back/options_display.zar (50,50)-(400,180) holds the display mode
+			// rows (retail: a list of 800x600 / 1024x768 modes). Retail's anti-aliasing check boxes
+			// and cursor mode dial are not implemented.
 			auto cur = make_shared<TextBox>(
 				artRect(60, 58, 390, 80),
 				format("Current: %x% (%)", m_cur_res.x, m_cur_res.y,
@@ -692,22 +587,9 @@ class OptionsDialog : public ui::Window {
 			m_fullscreen_btn = make_shared<Button>(artRect(60, 128, 390, 160), "", 301);
 			addTabWidget(m_fullscreen_btn);
 
-			// left plate (50,255)-(236,326): gamma; right plate (282,258)-(481,366): scroll, tooltips
-			addTabWidget(make_shared<Button>(artRect(54, 262, 84, 290), "-", 302));
-			m_gamma_lbl = make_shared<Button>(artRect(86, 262, 202, 290), "", 999);
-			addTabWidget(m_gamma_lbl);
-			addTabWidget(make_shared<Button>(artRect(204, 262, 232, 290), "+", 303));
-
-			addTabWidget(make_shared<Button>(artRect(290, 268, 320, 298), "-", 304));
-			m_scroll_lbl = make_shared<Button>(artRect(322, 268, 440, 298), "", 999);
-			addTabWidget(m_scroll_lbl);
-			addTabWidget(make_shared<Button>(artRect(442, 268, 472, 298), "+", 305));
-
-			m_tooltips_btn = make_shared<Button>(artRect(290, 314, 472, 344), "", 306);
-			addTabWidget(m_tooltips_btn);
 		} else {
 			// back/options_sound.zar: four slider rails (x 30..430) take the four retail channels
-			// (master, music, sound fx, speech); FreeFT's extra movie / ambient channels go on the CRT.
+			// (master, sound fx, music, speech).
 			auto addVolRow = [&](IRect row, int dec_id, int inc_id, const char *label, int ch_idx,
 								 PSoundSlider &slider) {
 				int bw = row.height() + 4;
@@ -720,11 +602,10 @@ class OptionsDialog : public ui::Window {
 												 "+", inc_id));
 			};
 			addVolRow(artRect(36, 227, 424, 253), 400, 401, "MASTER", 0, m_master_lbl);
-			addVolRow(artRect(36, 285, 424, 311), 406, 407, "MUSIC", 3, m_music_lbl);
-			addVolRow(artRect(36, 343, 424, 369), 402, 403, "SFX", 1, m_sfx_lbl);
+			// Retail order: MASTER, SOUND FX, MUSIC, SPEECH
+			addVolRow(artRect(36, 285, 424, 311), 402, 403, "SOUND FX", 1, m_sfx_lbl);
+			addVolRow(artRect(36, 343, 424, 369), 406, 407, "MUSIC", 3, m_music_lbl);
 			addVolRow(artRect(36, 401, 424, 427), 404, 405, "SPEECH", 2, m_voice_lbl);
-			addVolRow(artRect(60, 72, 390, 98), 408, 409, "MOVIES", 4, m_movies_lbl);
-			addVolRow(artRect(60, 122, 390, 148), 410, 411, "AMBIENT", 5, m_ambient_lbl);
 		}
 		refreshLabels();
 	}
@@ -774,17 +655,6 @@ class OptionsDialog : public ui::Window {
 		if(m_fullscreen_btn)
 			m_fullscreen_btn->setText(
 				format("FULLSCREEN: % (restart)", m_config.fullscreen_on ? "On" : "Off").c_str());
-		if(m_gamma_lbl)
-			m_gamma_lbl->setText(
-				format("GAMMA: %%", (int)std::lround(m_config.gamma * 100.0f), "%").c_str());
-		if(m_scroll_lbl)
-			m_scroll_lbl->setText(
-				format("SCROLL: %%", (int)std::lround(m_config.scroll_speed * 100.0f), "%")
-					.c_str());
-		if(m_tooltips_btn)
-			m_tooltips_btn->setText(
-				format("TOOLTIPS: %", m_config.show_tooltips ? "On" : "Off").c_str());
-
 		if(m_master_lbl)
 			m_master_lbl->setValue(m_config.master_volume);
 		if(m_sfx_lbl)
@@ -793,10 +663,6 @@ class OptionsDialog : public ui::Window {
 			m_voice_lbl->setValue(m_config.voice_volume);
 		if(m_music_lbl)
 			m_music_lbl->setValue(m_config.music_volume);
-		if(m_movies_lbl)
-			m_movies_lbl->setValue(m_config.movies_volume);
-		if(m_ambient_lbl)
-			m_ambient_lbl->setValue(m_config.ambient_volume);
 	}
 
 	Config m_config;
@@ -808,8 +674,8 @@ class OptionsDialog : public ui::Window {
 	vector<PWindow> m_tab_widgets;
 	PButton m_diff_btn, m_msg_flow_btn, m_lang_filter_btn, m_violence_btn;
 	PButton m_run_mode_btn, m_formations_btn, m_turn_based_btn, m_fast_tb_btn;
-	PButton m_res_btn, m_fullscreen_btn, m_gamma_lbl, m_scroll_lbl, m_tooltips_btn;
-	PSoundSlider m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl, m_movies_lbl, m_ambient_lbl;
+	PButton m_res_btn, m_fullscreen_btn;
+	PSoundSlider m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl;
 };
 
 static constexpr const char *s_race_labels[] = {
