@@ -8072,7 +8072,11 @@ void SinglePlayerMode::tick(double time_diff) {
 				const SoldierRPG &pc_rpg = soldierRPG(pc_entry.character().name());
 				if(pc_rpg.unconscious)
 					continue;
-				int eff_per = pc_rpg.per;
+				// Detection uses the unit's current Perception (stats +0xd, BOS.exe 0x608a60:
+				// SPECIAL after traits / chems / armour, clamped to [1, racial max + 2]).
+				int eff_per = clamp(pc_rpg.per +
+										pc_actor->inventory().armour().proto().effect("perception"),
+									1, retail::raceRules(pc_rpg.race).stat_max[1] + 2);
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					const Trigger *tr = m_world.refEntity<Trigger>(n);
 					if(!tr || tr->classId() != TriggerClassId::trap_zone || !tr->isActive() ||
