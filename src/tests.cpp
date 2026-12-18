@@ -3,6 +3,7 @@
 
 #include "game/trigger_vm.h"
 #include "game/breakable.h"
+#include "game/retail_effects.h"
 #include "base.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
@@ -1646,6 +1647,12 @@ void testRetailBreakables() {
 	CHECK(Breakable::retailDamageCategory(game::DamageType::electric) ==
 		  Breakable::dmg_electrical);
 	CHECK(Breakable::retailDamageCategory(game::DamageType::fire) == Breakable::dmg_fire);
+	// Trap detection range (BOS.exe 0x5ce341): PE + min(0, Traps - Difficulty - Skill Roll) / 5
+	CHECK(game::retailTrapDetectRange(5, 0, 25, 0) == 0);
+	CHECK(game::retailTrapDetectRange(6, 0, 25, 0) == 1);
+	CHECK(game::retailTrapDetectRange(5, 50, 25, 0) == 5);
+	CHECK(game::retailTrapDetectRange(8, 40, 25, 30) == 5); // margin -15 -> -3
+	CHECK(game::retailTrapDetectRange(8, 40, 25, 19) == 8); // margin -4 -> 0 (truncation)
 	g_passed++;
 	printf("  PASS\n");
 }
