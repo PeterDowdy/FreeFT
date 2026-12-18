@@ -326,8 +326,7 @@ static float effectiveMaxAP(const SoldierRPG &rpg) {
 		chem_bonus += 2.0f;
 	if(rpg.afterburner_timer > 0.0)
 		chem_bonus += 1.0f;
-	float perk_bonus = float(perkRank(rpg, "Bonus Move"));
-	return max(2.0f, rpg.max_ap + chem_bonus + perk_bonus - rad_penalty);
+	return max(2.0f, rpg.max_ap + chem_bonus - rad_penalty);
 }
 
 static bool isRobotActor(const Actor *actor, const SoldierRPG *rpg = nullptr) {
@@ -2297,8 +2296,6 @@ bool SinglePlayerMode::choosePerk(const string &perk_name) {
 	if(perk_name == "Action Boy") {
 		recalcMaxAP(*rpg);
 		rpg->ap = min(rpg->max_ap, rpg->ap + 1.0f);
-	} else if(perk_name == "Bonus Move") {
-		rpg->ap = min(effectiveMaxAP(*rpg), rpg->ap + 1.0f);
 	} else if(perk_name == "Gain Strength") {
 		gainStat(rpg->str);
 	} else if(perk_name == "Gain Perception") {
@@ -3713,6 +3710,9 @@ float SinglePlayerMode::movementAPCost(float world_dist) const {
 		}
 		if(hasPerkName(*rpg, "Quick Recovery") && cost > 1.0f)
 			cost = max(1.0f, cost - 1.0f);
+		// Bonus Move: move 20% further per AP per rank
+		if(int bm = perkRank(*rpg, "Bonus Move"); bm > 0)
+			cost = max(1.0f, std::round(cost / (1.0f + 0.2f * float(bm))));
 	}
 	return cost;
 }
@@ -6311,15 +6311,10 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 		if(!actor || actor->isDead())
 			continue;
 		SoldierRPG &rpg = soldierRPG(p->character().name());
-		int base_rate = max(1, rpg.end / 3) * 5;
-		float mult = 1.0f;
-		if(int fh_ranks = perkRank(rpg, "Faster Healing"); fh_ranks > 0)
-			mult += 0.50f * float(fh_ranks);
-		if(hasPerkName(rpg, "Cancerous Growth"))
-			mult += 0.35f;
-		if(hasTrait(rpg, "Fast Metabolism"))
-			mult += 0.25f;
-		int heal_cap = int(std::round(float(base_rate) * mult)) + medic_bonus;
+		// Retail healRate: 1 + (EN-3)/3, Fast Metabolism +2, Faster Healing +2/rank,
+		// Cancerous Growth +2 (FreeFT rest tick = 5 x heal rate)
+		int base_rate = retailDerivedStats(rpg).heal_rate * 5;
+		int heal_cap = base_rate + medic_bonus;
 
 		int max_hp = soldierMaxHP(actor, &rpg);
 		int missing = max(0, max_hp - actor->hitPoints());
@@ -6598,18 +6593,6 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	};
 
 	float fa_scale = 1.0f + float(medic_rpg ? medic_rpg->skills[(int)SkillId::first_aid] : 0) * 0.005f;
-	if(medic_rpg) {
-		if(int healer_ranks = perkRank(*medic_rpg, "Healer"); healer_ranks > 0)
-			fa_scale *= 1.0f + 0.15f * float(healer_ranks);
-	}
-	if(target_rpg) {
-		if(int fh_ranks = perkRank(*target_rpg, "Faster Healing"); fh_ranks > 0)
-			fa_scale *= 1.0f + 0.15f * float(fh_ranks);
-	}
-	if(target_rpg && hasPerkName(*target_rpg, "Way of the Fruit"))
-		fa_scale *= 1.10f;
-	if(target_rpg && hasTrait(*target_rpg, "Fast Metabolism"))
-		fa_scale *= 1.25f;
 	for(const auto &med : s_med_items) {
 		ProtoIndex pidx = findProto(med.proto_id, ProtoId::other);
 		if(!pidx.isValid())
@@ -6640,7 +6623,11 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	if(medic_rpg) {
 		if(medic_rpg->first_aid_cooldown <= 0.0) {
 			medic_rpg->first_aid_cooldown = 15.0;
-			int heal_amount = min(missing, 10 + medic_rpg->skills[(int)SkillId::first_aid] / 5);
+			int heal = 10 + medic_rpg->skills[(int)SkillId::first_aid] / 5;
+			// Healer: +4..10 HP per First Aid / Doctor use
+			if(hasPerkName(*medic_rpg, "Healer"))
+				heal += 4 + int(m_world.random() * 7.0f) % 7;
+			int heal_amount = min(missing, heal);
 			adjustActorHP(target_actor, heal_amount);
 			checkRevive();
 			awardXP(15, "First Aid");
@@ -7565,9 +7552,9 @@ void SinglePlayerMode::tick(double time_diff) {
 					if(rpg.poison_accum >= 5.0) {
 						int pticks = int(rpg.poison_accum / 5.0);
 						rpg.poison_accum -= double(pticks) * 5.0;
-						int snake_ranks = perkRank(rpg, "Snakeater");
+						// Retail poisonResist: 5*EN (not with Fast Metabolism) + race + Snakeater 25/rank
 						float poison_resist =
-							(snake_ranks >= 2) ? 0.75f : (snake_ranks == 1 ? 0.50f : 0.0f);
+							clamp(float(retailDerivedStats(rpg).poison_resist) / 100.0f, 0.0f, 1.0f);
 						for(int pt = 0; pt < pticks && rpg.poison > 0 && !actor->isDead(); pt++) {
 							if(poison_resist <= 0.0f || m_world.random() >= poison_resist)
 								adjustActorHP(actor, -2);
@@ -7832,18 +7819,15 @@ void SinglePlayerMode::tick(double time_diff) {
 								int ticks = int(rpg.rad_accum / 0.5);
 								rpg.rad_accum -= double(ticks) * 0.5;
 								if(rpg.rad_resist_timer <= 0.0 && !isRobotSoldier(rpg, actor)) {
-									float rad_scale = 1.0f;
-									int rad_ranks = perkRank(rpg, "Rad Resistance");
-									if(rad_ranks > 0)
-										rad_scale *= (rad_ranks >= 2 ? 0.25f : 0.5f);
-									if(hasTrait(rpg, "Glowing One"))
-										rad_scale *= 0.50f;
-									if(hasTrait(rpg, "Fast Metabolism"))
-										rad_scale *= 1.5f;
-									int rad_gain = max(1, int(std::round(float(ticks) * rad_scale)));
-									if((rad_ranks > 0 || hasTrait(rpg, "Glowing One")) &&
-									   ticks == 1 && m_world.random() < (1.0f - rad_scale))
-										rad_gain = 0;
+									// Retail radiationResist: 2*EN (not with Fast Metabolism) + race
+									// + Rad Resistance 15/rank + Glowing One 35
+									float rad_scale = clamp(
+										1.0f - float(retailDerivedStats(rpg).rad_resist) / 100.0f,
+										0.0f, 1.0f);
+									int rad_gain = 0;
+									for(int t = 0; t < ticks; t++)
+										if(m_world.random() < rad_scale)
+											rad_gain++;
 									rpg.radiation = min(1000, rpg.radiation + rad_gain);
 								}
 							}
