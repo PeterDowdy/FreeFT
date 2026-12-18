@@ -8134,14 +8134,54 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			} else {
 				const Weapon &w = actor->inventory().weapon();
-				float w_range = w.isDummy() ? 10.0f : max(12.0f, max(w.proto().ranged_range, w.proto().melee_range));
-				float range = w_range;
+				float w_range =
+					w.isDummy() ? 6.0f : max(6.0f, max(w.proto().ranged_range, w.proto().melee_range));
+				float cap = 36.0f;
 				if(m_squad_stance == SquadStance::aggressive)
-					range = max(36.0f, w_range);
+					cap = 44.0f;
 				else if(m_squad_stance == SquadStance::defensive)
-					range = max(18.0f, w_range * 0.65f);
+					cap = 26.0f;
 				else if(m_squad_stance == SquadStance::guard)
-					range = max(26.0f, w_range * 0.85f);
+					cap = 36.0f;
+				float range = min(w_range, cap);
+
+				FBox abox = actor->boundingBox();
+				float3 eye_pos = asXZY(abox.center().xz(), abox.y() + abox.height() * 0.72f);
+				float2 a2 = abox.center().xz();
+
+				auto hasClearLineOfFire = [&](const Actor *tgt) -> bool {
+					FBox tbox = tgt->boundingBox();
+					float3 tgt_pos = asXZY(tbox.center().xz(), tbox.y() + tbox.height() * 0.55f);
+					// Direct ray must hit the hostile first (not a wall, door, teammate, or neutral)
+					auto isect = m_world.trace(
+						Segment3F(eye_pos, tgt_pos),
+						{Flags::actor | Flags::wall_tile | Flags::door, actor->ref()});
+					if(isect.empty() || !isect.isEntity() || ObjectRef(isect).index() != tgt->ref().index())
+						return false;
+
+					// 2D corridor check: never fire if any friendly/neutral actor is within 3.5 units of the firing line
+					float2 b2 = tbox.center().xz();
+					float2 ab = b2 - a2;
+					float ab_len_sq = dot(ab, ab);
+					if(ab_len_sq > 1.0f) {
+						for(int k = 0; k < m_world.entityCount(); k++) {
+							const Actor *ally = m_world.refEntity<Actor>(k);
+							if(!ally || ally->isDead() || ally->isDying() ||
+							   ally->ref() == actor->ref() || ally->ref() == tgt->ref())
+								continue;
+							if(ally->factionId() != 0)
+								continue;
+							float2 p2 = ally->boundingBox().center().xz();
+							float t = dot(p2 - a2, ab) / ab_len_sq;
+							if(t > 0.02f && t < 1.05f) {
+								float2 proj = a2 + ab * t;
+								if(distance(p2, proj) < 3.5f)
+									return false;
+							}
+						}
+					}
+					return true;
+				};
 
 				Actor *best_hostile = nullptr;
 				float best_dist = range;
@@ -8149,8 +8189,11 @@ void SinglePlayerMode::tick(double time_diff) {
 					Actor *other = m_world.refEntity<Actor>(n);
 					if(!other || other->factionId() <= 0 || other->isDead() || other->isDying())
 						continue;
+					if(toLower(other->proto().id) == "brahmin")
+						continue;
 					float d = distance(actor->pos(), other->pos());
-					if(d <= best_dist && actor->canSee(other->ref(), false)) {
+					if(d <= best_dist && actor->canSee(other->ref(), false) &&
+					   hasClearLineOfFire(other)) {
 						best_dist = d;
 						best_hostile = other;
 					}
