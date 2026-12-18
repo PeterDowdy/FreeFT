@@ -59,7 +59,6 @@ class Controller {
 		char_sheet,
 		char_create,
 		encounter_prompt,
-		ending_choice,
 		save_slots,
 		loot_transfer,
 		vehicle_trunk,
@@ -71,10 +70,6 @@ class Controller {
 	void drawCursorIndicator(Canvas2D &) const;
 	void drawTargetTooltip(Canvas2D &) const;
 	void drawSquadBar(Canvas2D &) const;
-	void drawTacticalStatusStrip(Canvas2D &) const;
-	void drawTacticalToolbar(Canvas2D &) const;
-	void drawObjectiveHud(Canvas2D &) const;
-	void drawMinimap(Canvas2D &) const;
 	void drawCombatLog(Canvas2D &) const;
 	void drawMpChatBar(Canvas2D &) const;
 	void drawDragSelectionBox(Canvas2D &) const;
@@ -96,7 +91,6 @@ class Controller {
 	void drawCharSheetModal(Canvas2D &) const;
 	void drawCharCreateModal(Canvas2D &) const;
 	void drawEncounterPromptModal(Canvas2D &) const;
-	void drawEndingChoiceModal(Canvas2D &) const;
 	void drawSaveSlotsModal(Canvas2D &) const;
 	void drawLootTransferModal(Canvas2D &) const;
 	void drawVehicleTrunkModal(Canvas2D &) const;
@@ -144,7 +138,6 @@ class Controller {
 	bool handleBunkerTopBarClick(float2 pos);
 	bool handleSquadBarClick(float2 pos, bool right_click = false, bool shift_held = false);
 	bool handleMinimapClick(float2 pos);
-	bool handleTacticalToolbarClick(float2 pos);
 	void handleHubModalInput(const InputEvent &);
 	bool executeTargetedSkill(int skill_id, game::Entity *target);
 	void drawIsometricRadarInCrt(Canvas2D &, const FRect &crt_rect) const;
@@ -305,11 +298,6 @@ class Controller {
 	int m_save_slot_cursor = 1;
 
 	// Free-roam Midwest world map state
-	bool m_world_free_roam = false;
-	float2 m_free_roam_pos = {0.20f, 0.30f};
-	float2 m_free_roam_target = {0.20f, 0.30f};
-	float m_free_roam_enc_dist = 0.0f;
-	int m_free_roam_near_node = -1;
 	bool m_world_fog_revealed[3][10][6] = {};
 
 	// Camera zoom & combat tracer VFX

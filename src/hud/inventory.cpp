@@ -44,7 +44,7 @@ namespace {
 			c = (char)std::tolower((unsigned char)c);
 		static const char *s_drug_tokens[] = {
 			"stimpak", "trauma", "radaway", "rad-away", "rad_away", "radx", "rad-x", "rad_x",
-			"buffout", "mentats", "psycho", "jet", "voodoo", "antidote", "healing_powder",
+			"buffout", "mentats", "psycho", "voodoo", "antidote", "healing_powder",
 			"healing powder", "mutie", "afterburner", "chem", "drug", "med", "first_aid",
 			"first aid", "doctor", "alcohol", "beer", "booze", "nuka", "rotgut", "gammapill",
 		};
