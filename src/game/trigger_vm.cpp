@@ -1587,6 +1587,7 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 
 	constexpr int kMaxTriggersPerTick = 20;
 	int fired_this_tick = 0;
+	vector<TriggerRule *> ready;
 
 	for(auto &rule : m_triggers) {
 		if(fired_this_tick >= kMaxTriggersPerTick)
@@ -1647,9 +1648,23 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 		}
 		if(!all_ok)
 			continue;
+		ready.push_back(&rule);
+	}
 
+	// Rules whose conditions held fire after every rule was checked, so an action cannot hide
+	// a state from a later rule in the same pass (mission25: "PRESERVE - Reset Terminals"
+	// clears terminal_elevator right before "VICTORY CONDITIONS" reads it)
+	for(TriggerRule *rule_ptr : ready) {
+		auto &rule = *rule_ptr;
+		if(fired_this_tick >= kMaxTriggersPerTick)
+			break;
+		if(!rule.enabled) // disabled by a rule that fired before it
+			continue;
 		fired_this_tick++;
 		m_fired_count++;
+		static const bool trace = getenv("FREEFT_TRIGGER_TRACE") != nullptr;
+		if(trace)
+			printf("[trigger] %s\n", rule.name.c_str());
 
 		bool paused = false;
 		for(int i = 0; i < (int)rule.actions.size(); i++) {
@@ -2507,7 +2522,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			});
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
-				if(tr && !tr->tag().empty() &&
+				// A switch's state is its script state; the switch itself stays usable
+				// (mission25 resets terminal_elevator to 0 every tick)
+				if(tr && !tr->tag().empty() && tr->classId() != TriggerClassId::switch_zone &&
 				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1)))
 					tr->setActive(op.v != 0);
 			}

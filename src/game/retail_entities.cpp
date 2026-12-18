@@ -360,6 +360,8 @@ static const struct {
 	{"characters/pipboy", {"pipboy", nullptr}},
 	{"characters/treadmillman", {"treadmill_man", nullptr}},
 	{"items/mission specific/random encounters/treadmillman", {"treadmill_man", nullptr}},
+	// mission23 Kerr (mis23_merchant.ent): no FreeFT sprite for the wounded merchant
+	{"items/mission specific/mission23/wounded merchant", {"citizen_male", nullptr}},
 	{"critters/sdc", {"roach_small", nullptr}},
 	{"critters/bdc", {"roach_big", nullptr}},
 	{"critters/mdc", {"roach_king", nullptr}},

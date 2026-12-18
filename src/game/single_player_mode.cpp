@@ -4908,6 +4908,12 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		}
 	}
 
+	// A retail Switch (not a ScienceSwitch / PowerNode) is a plain Use: no skill, no XP
+	if(best_switch && best_switch->targetMap() == "Switch" &&
+	   m_trigger_vm.useScriptObject(best_switch->tag())) {
+		pushToast("Used " + best_switch->tag());
+		return true;
+	}
 	if(best_switch) {
 		int science = rpg ? rpg->skills[(int)SkillId::science] : 30;
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
@@ -4919,11 +4925,10 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		}
 
 		// Retail switches act through the map's triggers (Object Script State)
+		// (the switch stays usable: the script reads every toggle)
 		if(m_trigger_vm.useScriptObject(best_switch->tag())) {
-			if(best_switch->isActive()) {
-				best_switch->setActive(false);
+			if(m_used_switch_xp.insert(best_switch->ref().index()).second)
 				awardXP(retailSkillXP(25), "Science hack", actor->ref());
-			}
 			pushToast("Used " + best_switch->tag() + " (Science " + std::to_string(science) + "%)");
 			return true;
 		}

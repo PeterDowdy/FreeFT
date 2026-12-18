@@ -1662,6 +1662,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							tag_name, ent.find("On:") ? (ent_table.flag(ent, "On:") ? 1 : 0) : 1);
 					addPointTrigger(float3(fx, fy, fz), float3(8.0f, 8.0f, 8.0f), "switch_zone",
 									std::move(trig_tag));
+					// The retail class decides how it is used: a Switch is a plain Use, a
+					// ScienceSwitch / PowerNode needs Science
+					if(ent_class == "Switch" || ent_class == "ScienceSwitch" ||
+					   ent_class == "PowerNode")
+						triggers.back().target_map = string(ent_class);
 				} else if(lo_path.find("force") != string::npos ||
 						  lo_path.find("barrier") != string::npos) {
 					string trig_tag =

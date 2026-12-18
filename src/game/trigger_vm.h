@@ -99,6 +99,8 @@ class TriggerVM {
 	// between 1 (initial) and 0. True if the map's script refers to the object.
 	bool useScriptObject(const string &tag);
 	const vector<ProtoIndex> &taggedItemProtos() const { return m_tagged_item_protos; }
+	const std::map<string, int> &variables() const { return m_vars; }
+	const std::map<string, int> &objectStates() const { return m_object_states; }
 
 	// sp_test --endings helpers
 	// Actors and breakables a Quantity / Can See / Object condition counts (its p1 or p2 when

@@ -958,6 +958,21 @@ struct EndingSolver {
 				if(!pcs.empty() && step("science on " + c.p1)) {
 					moveInto(pcs[0], tr->boundingBox(), 0);
 					sp.toggleNearbySwitch();
+					if(getenv("ENDINGS_DEBUG")) {
+						auto &st = vm.objectStates();
+						auto it = st.find(c.p1);
+						printf("      state %s = %d (active pc %s)\n", c.p1.c_str(),
+							   it == st.end() ? -1 : it->second,
+							   sp.pcAt(sp.activePCIndex()) &&
+									   sp.pcAt(sp.activePCIndex())->entityRef() == pcs[0]->ref() ?
+								   "moved" : "other");
+						for(auto &r : vm.rules())
+							for(auto &cc : r.conditions)
+								if(lower(cc.p1) == lower(c.p1) || r.name.find("VICTORY") != string::npos)
+									printf("        %s [%s%s] cond %s v=%d -> %d\n", r.name.c_str(), cc.p1.c_str(),
+										   r.fired ? "fired " : "", r.enabled ? "" : "disabled",
+										   cc.v, (int)vm.runCondition(cc, world, sp));
+					}
 					return true;
 				}
 			}
@@ -1004,6 +1019,9 @@ struct EndingSolver {
 							bool now = vm.runCondition(c, world, sp);
 							return step("drive " + c.p1 + " to " + c.loc + (now ? "" : " (condition still false)"));
 						}
+					// "Exactly N" (mission23 General_Encountered_Zone == 1): only N go in
+					if(cmp == "==" && c.v > 0 && (int)movers.size() > c.v)
+						movers.resize(c.v);
 					return step(c.p1 + " into " + c.loc) && moveGroupInto(movers, tr->boundingBox());
 				}
 			}
@@ -1150,6 +1168,16 @@ int testMissionEnding(const string &map_name) {
 								   "none");
 					}
 			elapsed += 1.0 / 60.0;
+			if(const char *dbg = getenv("ENDINGS_DEBUG_STATE")) {
+				static int last = -2;
+				auto &st = sp->triggerVM().objectStates();
+				auto it = st.find(dbg);
+				int cur = it == st.end() ? -1 : it->second;
+				if(cur != last) {
+					printf("      [%.2f] %s -> %d\n", elapsed, dbg, cur);
+					last = cur;
+				}
+			}
 			for(Actor *a : solver.livingPcs())
 				keep(a);
 			for(const Entity *e : solver.protected_units)
@@ -1214,6 +1242,12 @@ int testMissionEnding(const string &map_name) {
 					   c.p2.c_str(), c.negate ? "!" : "", c.cmp_op.c_str(), c.v, c.loc.c_str(),
 					   sp->triggerVM().runCondition(c, *world, *sp) ? "true" : "false");
 		}
+		string vars, states;
+		for(auto &[k, v] : sp->triggerVM().variables())
+			vars += format(" %=%", k, v);
+		for(auto &[k, v] : sp->triggerVM().objectStates())
+			states += format(" %=%", k, v);
+		printf("    variables:%s\n    object states:%s\n", vars.c_str(), states.c_str());
 	}
 	return ok ? 0 : 1;
 }
