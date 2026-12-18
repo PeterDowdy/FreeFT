@@ -168,6 +168,7 @@ set(SOURCES_freeft_game
     game/retail_entities.cpp
     game/retail_prefabs.cpp
     game/retail_effects.cpp
+    game/retail_barter.cpp
     game/retail_campaign.cpp
     game/retail_campaign_data.cpp
     game/retail_campaign_spawn.cpp

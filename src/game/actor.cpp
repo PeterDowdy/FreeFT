@@ -68,6 +68,10 @@ Actor::Actor(CXmlNode node)
 	m_tag = string(node.tryAttrib("tag", ""));
 	m_retail_unarmed = string(node.tryAttrib("retail_unarmed", ""));
 	m_xp_reward = node.attrib<int>("xp_reward", 0);
+	m_retail_npc = node.attrib<int>("retail_npc", 0);
+	m_click_speech = string(node.tryAttrib("click_speech", ""));
+	m_display_name = string(node.tryAttrib("display_name", ""));
+	m_trade_stats = string(node.tryAttrib("retail_trade_stats", ""));
 	m_hit_points = m_actor.hit_points;
 	m_max_hit_points = max(1, int(m_actor.hit_points));
 	// Retail "Start Posture" (converted maps)
@@ -153,6 +157,10 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_tag = rhs.m_tag;
 	m_retail_unarmed = rhs.m_retail_unarmed;
 	m_xp_reward = rhs.m_xp_reward;
+	m_retail_npc = rhs.m_retail_npc;
+	m_click_speech = rhs.m_click_speech;
+	m_display_name = rhs.m_display_name;
+	m_trade_stats = rhs.m_trade_stats;
 	m_dormancy = rhs.m_dormancy;
 	m_retail_player = rhs.m_retail_player;
 	m_retail_team = rhs.m_retail_team;
@@ -174,6 +182,14 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("retail_unarmed", node.own(m_retail_unarmed));
 	if(m_xp_reward > 0)
 		node.addAttrib("xp_reward", m_xp_reward);
+	if(m_retail_npc)
+		node.addAttrib("retail_npc", m_retail_npc);
+	if(!m_click_speech.empty())
+		node.addAttrib("click_speech", node.own(m_click_speech));
+	if(!m_display_name.empty())
+		node.addAttrib("display_name", node.own(m_display_name));
+	if(!m_trade_stats.empty())
+		node.addAttrib("retail_trade_stats", node.own(m_trade_stats));
 	if(m_dormancy == Dormancy::deactivated)
 		node.addAttrib("deactivated", 1);
 	else if(m_dormancy == Dormancy::burrowed)

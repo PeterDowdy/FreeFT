@@ -640,6 +640,11 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "  <recruit_pool_tag>" << xmlEscape(tag) << "</recruit_pool_tag>\n";
 	for(const auto &tag : state.quartermaster_tags)
 		file << "  <quartermaster_tag>" << xmlEscape(tag) << "</quartermaster_tag>\n";
+	for(const auto &kv : state.qm_stock_delta)
+		file << "  <qm_stock_delta>" << xmlEscape(kv.first) << "|" << kv.second
+			 << "</qm_stock_delta>\n";
+	for(const auto &kv : state.gamble_hate)
+		file << "  <gamble_hate>" << xmlEscape(kv.first) << "|" << kv.second << "</gamble_hate>\n";
 	for(const auto &kv : state.random_force_enabled)
 		file << "  <random_force_enabled>" << xmlEscape(kv.first) << "|" << kv.second
 			 << "</random_force_enabled>\n";
@@ -1131,6 +1136,13 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "quartermaster_tag", val)) {
 			if(!val.empty())
 				loaded.quartermaster_tags.insert(std::move(val));
+		} else if(extractXmlTag(line, "qm_stock_delta", val) ||
+				  extractXmlTag(line, "gamble_hate", val)) {
+			bool is_qm = line.find("<qm_stock_delta>") != string::npos;
+			size_t bar = val.rfind('|');
+			int n = 0;
+			if(bar != string::npos && parseIntStrict(val.substr(bar + 1), n))
+				(is_qm ? loaded.qm_stock_delta : loaded.gamble_hate)[val.substr(0, bar)] = n;
 		} else if(extractXmlTag(line, "random_force_enabled", val)) {
 			size_t bar = val.rfind('|');
 			if(bar != string::npos) {

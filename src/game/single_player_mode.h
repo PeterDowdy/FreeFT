@@ -264,6 +264,11 @@ struct CampaignState {
 	// "Add items to QuarterMaster list", and per-force "Set Random Encounter Enable" overrides.
 	std::set<string> recruit_pool_tags = {"mission00"};
 	std::set<string> quartermaster_tags;
+	// Retail quartermaster stock is written back after each barter (BOS.exe 0x454fcc):
+	// per item ("<proto_type>:<proto_id>") count bought (-) / sold (+) on top of the tag stock.
+	std::map<string, int> qm_stock_delta;
+	// Retail per-trader GambleHate (actor +0x1a8, saved), keyed by the trader's tag
+	std::map<string, int> gamble_hate;
 	std::map<string, int> random_force_enabled;
 	string pending_encounter_force;
 	WorldFogOfWar world_fow;
