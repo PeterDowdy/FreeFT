@@ -15,7 +15,7 @@ struct RetailRecruit {
 	string actor_proto;
 	string bio;
 	int min_bunker = 1;   // 1=Alpha .. 5=Epsilon
-	int min_rank_idx = 0; // 0=Initiate, 1=Apprentice, 2=Squire, 3=Knight, 4=Paladin, 5=Elder
+	int min_rank_idx = 0; // tier, see retail::recruitTierRankIndex (Initiate..Paladin Commander)
 	int cost = 400;
 	int special[7] = {6, 6, 6, 5, 6, 6, 5}; // S, P, E, C, I, A, L
 	string tag_skills[3];
