@@ -11,6 +11,7 @@
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/single_player_mode.h"
+#include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
@@ -760,6 +761,23 @@ void testRetailConversionMapping() {
 	CHECK(teams.alignmentToSquad(2) == -10);
 	CHECK(teams.alignmentToSquad(3) == 0); // min of both directions: neutral
 	CHECK(!teams.alignmentToSquad(7));
+
+	// Pairwise relations (mission01 teams: BOS 1, Tribals 2, Raiders 3, Sentries 5)
+	game::FactionRelations rel;
+	vector<vector<int>> m01 = {{0, 0, 0, 0, 0, 0},	{0, 10, 3, -10, 0, 0}, {0, 0, 10, -5, 10, 0},
+							   {0, -10, -5, 10, 0, 0}, {0, 0, 10, 0, 10, 0}, {0, 0, 0, 0, 0, 10}};
+	CHECK(rel.hostile(2, 5) && rel.hostile(0, 2) && !rel.hostile(2, -3)); // legacy rule
+	rel.setTeams({"No Team", "BOS", "Tribals", "Raiders", "Team 4", "Sentries"}, m01, 1);
+	int raiders = rel.factionOf(3), tribals = rel.factionOf(2), sentries = rel.factionOf(5);
+	CHECK(raiders == 5 && tribals == -4 && sentries == -7 && rel.factionOf(1) == 0);
+	CHECK(rel.hostile(raiders, 0) && rel.hostile(0, raiders));
+	CHECK(rel.hostile(raiders, tribals) && rel.hostile(tribals, raiders));
+	CHECK(!rel.hostile(sentries, raiders) && !rel.hostile(0, tribals) && !rel.hostile(tribals, 0));
+	CHECK(!rel.hostile(1, raiders) && rel.hostile(1, 0)); // hostile turrets: squad only
+	rel.setAlignment(5, 3, -10);
+	CHECK(rel.hostile(sentries, raiders) && rel.findTeam("sentries") == 5 && rel.findTeam("3 Raiders (R)") == 3);
+	rel.setAlignment(5, 1, -4);
+	CHECK(rel.factionOf(5) == 7);
 
 	g_passed++;
 	printf("  PASS\n");

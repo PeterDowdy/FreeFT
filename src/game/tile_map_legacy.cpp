@@ -3,6 +3,7 @@
 
 #include "tile_map.h"
 
+#include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/tile.h"
 
@@ -991,6 +992,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		retail::EntityTable ent_table(cspan(bytes));
 		retail::TeamTable team_table;
 		bool has_teams = team_table.parse(cspan(bytes));
+		// Pairwise team relations written to <entity_map> (catalogue §5f.2)
+		FactionRelations factions;
+		if(has_teams)
+			factions.setTeams(team_table.team_names, team_table.alignment, team_table.squadTeam());
 
 		auto convertItem = [&](const retail::Entity &item, int count) -> Maybe<ItemSpec> {
 			auto proto = retail::mapItem(ent_table.fileName(item), ent_table.str(item, "Sprite"));
@@ -1258,14 +1263,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				}
 
 				// Retail faction: Player Index -> player's team -> alignment towards the squad's
-				// team (catalogue §5f.2). Friendly > 0, hostile < 0, neutral 0.
+				// team (catalogue §5f.2): friendly 0, hostile 2 + team, neutral -2 - team (see
+				// FactionRelations; relations between teams come from the alignment matrix).
 				auto retailFaction = [&]() -> Maybe<int> {
-					if(!has_teams)
+					if(!factions.isValid())
 						return none;
-					auto align = team_table.alignmentToSquad(player_index);
-					if(!align)
+					auto team = team_table.teamOf(player_index);
+					if(!team)
 						return none;
-					return *align > 0 ? 0 : *align < 0 ? 2 : neutral_faction_id;
+					return factions.factionOf(*team);
 				};
 
 				// Items placed directly on the map (catalogue §2 Top Gap 2, §5f Ammo/Consumable/...).
@@ -1953,6 +1959,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			auto emap = ed_doc.addChild("entity_map");
 			emap.addAttrib("size", out.dimensions());
 			emap.addAttrib("entity_count", entity_count);
+			factions.save(emap);
 
 			for(const auto &d : doors) {
 				auto node = emap.addChild("door");

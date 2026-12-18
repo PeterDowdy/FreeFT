@@ -107,6 +107,7 @@ Ex<void> EntityMap::loadFromXML(const XmlDocument &doc) {
 	auto main_node = doc.child("entity_map");
 
 	clear();
+	m_factions = {};
 	if(!main_node) {
 		resize(m_tile_map.dimensions());
 		return {};
@@ -118,6 +119,7 @@ Ex<void> EntityMap::loadFromXML(const XmlDocument &doc) {
 	//TODO: duplicated code here and in TileMap
 	EXPECT(size.x > 0 && size.y > 0 && size.x <= 16 * 1024 && size.y <= 16 * 1024);
 	resize(size);
+	m_factions.load(main_node);
 
 	auto node = main_node.child();
 	while(node) {
@@ -138,6 +140,7 @@ void EntityMap::saveToXML(XmlDocument &doc) const {
 		if((*this)[n].ptr)
 			indices.push_back(n);
 	main_node.addAttrib("entity_count", (int)indices.size());
+	m_factions.save(main_node);
 
 	std::sort(indices.begin(), indices.end(), [this](int a, int b) {
 		const float3 p1 = (*this)[a].bbox.min(), p2 = (*this)[b].bbox.min();

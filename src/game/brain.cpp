@@ -178,8 +178,10 @@ void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityR
 	if(source) {
 		m_last_damage_time = float(m_world->currentTime());
 		const Actor *src_actor = m_world->refEntity<Actor>(source);
-		if((src_actor && !src_actor->isDead() && isEnemy(src_actor->factionId())) ||
-		   entity->canSee(source)) {
+		// Anyone attacked by another faction defends itself (also neutrals); friendly fire from
+		// the own faction is ignored.
+		bool own_faction = src_actor && src_actor->factionId() == factionId();
+		if(!own_faction && ((src_actor && !src_actor->isDead()) || entity->canSee(source))) {
 			m_target = source;
 			m_last_time_visible = m_world->currentTime();
 			informBuddies(source);
@@ -247,6 +249,21 @@ void ActorBrain::think() {
 	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_world->gameMode())) {
 		if(dm->isMatchOver())
 			return;
+	}
+
+	// Dormant (retail deactivated / burrowed) actors do nothing until they see an enemy; damage
+	// wakes them too (Actor::onImpact). Checked outside the turn order: dormant actors take no
+	// turns (catalogue §5f.2).
+	if(actor && actor->isDormant()) {
+		m_delay -= m_world->timeDelta();
+		if(m_delay > 0.0f)
+			return;
+		m_delay = 0.5f;
+		vector<EntityRef> enemies;
+		findActors(-1, float3(100, 30, 100), enemies);
+		if(!enemies.empty() || m_target)
+			actor->wakeUp();
+		return;
 	}
 
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
@@ -571,8 +588,9 @@ const string ActorBrain::status() const {
 void ActorBrain::setEnemyFactions(const vector<int> &enemies) { m_enemy_factions = enemies; }
 
 bool ActorBrain::isEnemy(int faction_id) const {
-	// Neutral actors (negative faction) are never auto-targeted.
-	return m_enemy_factions.empty() ? faction_id >= 0 && faction_id != factionId() :
+	// Pairwise relations (retail team alignment matrix on converted maps, catalogue §5f.2):
+	// neutral teams are attacked only by teams they are hostile to.
+	return m_enemy_factions.empty() ? m_world->factionsHostile(factionId(), faction_id) :
 									  isOneOf(faction_id, m_enemy_factions);
 }
 

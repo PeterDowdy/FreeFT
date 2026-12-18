@@ -46,17 +46,22 @@ bool GameMode::sendOrder(POrder &&order, EntityRef entity_ref) {
 void GameMode::attachAIs() {
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Actor *actor = m_world.refEntity<Actor>(n);
-		// Neutral actors (negative faction, retail alignment 0) get no AI: they don't attack.
-		if(actor && actor->factionId() > 0)
+		// Hostile and neutral team actors get an AI; neutrals attack only the teams their retail
+		// alignment makes them hostile to, and defend themselves (catalogue §5f.2).
+		if(actor && isAiFaction(actor->factionId()))
 			actor->attachAI<ActorBrain>(&m_world);
 		Turret *turret = m_world.refEntity<Turret>(n);
 		if(turret) {
 			turret->attachAI<ActorBrain>(&m_world);
 			ActorBrain *brain = static_cast<ActorBrain *>(turret->AI());
-			if(turret->factionId() == 0)
-				brain->setEnemyFactions({1, 2});
-			else
-				brain->setEnemyFactions({0});
+			// Converted retail maps: team relations decide (friendly turrets attack every team
+			// hostile to the squad, hostile turrets the squad's side).
+			if(!m_world.factions().isValid()) {
+				if(turret->factionId() == 0)
+					brain->setEnemyFactions({1, 2});
+				else
+					brain->setEnemyFactions({0});
+			}
 		}
 	}
 }
