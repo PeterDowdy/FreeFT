@@ -3,6 +3,7 @@
 
 #include "hud/multi_player_menu.h"
 
+#include "game/mp_options.h"
 #include "gfx/drawing.h"
 #include "hud/edit_box.h"
 #include "hud/grid.h"
@@ -212,6 +213,10 @@ MultiPlayerMenu::~MultiPlayerMenu() = default;
 float MultiPlayerMenu::backAlpha() const { return alpha() * 0.6f; }
 
 bool MultiPlayerMenu::onInput(const InputEvent &event) {
+	if(m_join_prompt) {
+		m_join_prompt->handleInput(event);
+		return true;
+	}
 	if(m_host_setup) {
 		m_host_setup->handleInput(event);
 		return true;
@@ -238,6 +243,11 @@ void MultiPlayerMenu::setMenuControlsVisible(bool visible) {
 
 void MultiPlayerMenu::openSquadBuilder() {
 	m_lobby_state.ensurePlayer(0, m_nick_name ? m_nick_name->text() : string("LocalPlayer"));
+	// Team names / count of the selected server's map (retail <mph> header); up to 8 teams
+	if(m_grid && m_servers.inRange(m_grid->selectedRow()))
+		m_lobby_state.setMapName(m_servers[m_grid->selectedRow()].map_name);
+	int map_teams = game::mpMapTeamCount(m_lobby_state.mapName());
+	m_lobby_state.setNumTeams(map_teams > 0 ? map_teams : game::mp_max_teams);
 	if(m_buttons.inRange(button_squad_builder) && m_buttons[button_squad_builder]) {
 		m_buttons[button_squad_builder]->setEnabled(false, false);
 		m_buttons[button_squad_builder]->setHighlighted(false, false);
@@ -283,6 +293,7 @@ void MultiPlayerMenu::startHostedServer(const net::ServerConfig &host_config) {
 	XmlDocument doc;
 	XmlNode server_node = doc.addChild("server");
 	net::ServerConfig config = host_config;
+	config.m_local_admin = true; // the host's own client may use /start, /kick, /password
 	config.save(server_node);
 	if(m_password)
 		m_password->setText(config.m_password);
@@ -353,8 +364,21 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 			m_please_refresh = true;
 		}
 		if(event.source == m_buttons[button_connect] && m_client) {
-			if(m_grid->selectedRow() != -1)
-				connectToAddress(m_servers[m_grid->selectedRow()].address);
+			if(m_grid->selectedRow() != -1) {
+				const auto &server = m_servers[m_grid->selectedRow()];
+				if(server.is_passworded && m_password->text().empty()) {
+					// Retail JOIN dialog: "Requires Password:"
+					m_join_address = server.address;
+					setMenuControlsVisible(false);
+					FRect dlg_rect(float2(420, 90));
+					dlg_rect += float2(m_window_size) * 0.5f - dlg_rect.size() * 0.5f;
+					m_join_prompt = make_shared<HudPromptDialog>(
+						dlg_rect, m_window_size, "JOIN", "Requires Password:",
+						net::limits::max_password_size);
+					m_join_prompt->layout();
+				} else
+					connectToAddress(server.address);
+			}
 		}
 		if(event.source == m_buttons[button_host] && m_client) {
 			hostLocalServer();
@@ -404,6 +428,17 @@ void MultiPlayerMenu::connectToAddress(const Address &address) {
 
 void MultiPlayerMenu::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
+	if(m_join_prompt) {
+		m_join_prompt->update(time_diff);
+		if(!m_join_prompt->isVisible() && !m_join_prompt->isShowing()) {
+			PHudPromptDialog dlg = std::move(m_join_prompt);
+			setMenuControlsVisible(true);
+			if(dlg->accepted()) {
+				m_password->setText(dlg->text());
+				connectToAddress(m_join_address);
+			}
+		}
+	}
 	if(m_host_setup) {
 		m_host_setup->update(time_diff);
 		if(!m_host_setup->isVisible() && !m_host_setup->isShowing()) {
@@ -426,7 +461,7 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 			   local_player && !local_player->squad.empty()) {
 				setMessage(format("Custom squad ready: % unit(s), % Team",
 								  (int)local_player->squad.size(),
-								  local_player->team == 0 ? "Red" : "Blue"),
+								  m_lobby_state.teamName(local_player->team)),
 						   ColorId::white);
 			}
 		}
@@ -626,7 +661,7 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 	out.addFilledRect(back_quad, mulAlpha(ColorId::black, m_visible_time * 0.8f));
 	HudLayer::onDraw(out);
 
-	if(!m_squad_builder && !m_host_setup && m_grid && m_grid->isVisible()) {
+	if(!m_squad_builder && !m_host_setup && !m_join_prompt && m_grid && m_grid->isVisible()) {
 		FRect grid_screen = m_grid->rect() + rect().min();
 		FRect crt_outer = grid_screen.enlarge(float2(6.0f, 22.0f), float2(6.0f, 6.0f));
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
@@ -679,6 +714,8 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 		m_squad_builder->draw(out);
 	if(m_host_setup)
 		m_host_setup->draw(out);
+	if(m_join_prompt)
+		m_join_prompt->draw(out);
 }
 
 const string MultiPlayerMenu::cellText(int server_id, int col_id) const {

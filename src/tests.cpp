@@ -1347,6 +1347,103 @@ void testMpServerOptions() {
 	printf("  PASS\n");
 }
 
+static void testMpStoreTeamsAndKits() {
+	printf("[TEST] MP store categories, retail kits on the wire, per-map team names...\n");
+	// Store folders = retail "multiplayer items.txt" groups
+	CHECK(mpItemCategory("entities/weapons/Rifles/ak47Rifle.ent") == "Rifles");
+	CHECK(mpItemCategory("entities/items/Ammo/ammo762mm.ent") == "Ammo");
+	CHECK(mpItemCategory("bogus.ent") == "");
+	auto cats = mpStoreCategories();
+	std::map<string, int> per_cat;
+	for(const auto &item : mpStoreItems())
+		per_cat[mpItemCategory(item)]++;
+	CHECK(per_cat["Ammo"] == 30 && per_cat["Armor"] == 13 && per_cat["Pistols"] == 17 &&
+		  per_cat["Rifles"] == 18 && per_cat["Rocket"] == 1);
+	CHECK(cats.size() == per_cat.size());
+
+	// Premade kits come from the retail .chr inventories
+	const CustomSoldierDef *hm04 = nullptr;
+	for(const auto &premade : mpPremadePool())
+		if(premade.name == "mp_hm04")
+			hm04 = &premade;
+	CHECK(hm04 && !hm04->items.empty());
+	if(hm04) {
+		CHECK(mpInvalidItem(*hm04).empty()); // its own kit is always allowed
+		CustomSoldierDef bought = *hm04;
+		bought.items.push_back("entities/weapons/Rifles/ak47Rifle.ent"); // a store item
+		CHECK(mpInvalidItem(bought).empty());
+		bought.items.push_back("entities/weapons/Special/notInStore.ent");
+		CHECK(mpInvalidItem(bought) == "entities/weapons/Special/notInStore.ent");
+
+		auto saver = memorySaver();
+		saveSoldier(saver, bought);
+		auto loader = memoryLoader(saver.data());
+		CustomSoldierDef got;
+		loadSoldier(loader, got);
+		CHECK(got.items == bought.items && got.xp == bought.xp);
+	}
+	// Retail MP creator per race (retail_lab FINDINGS §15): pools, limits, character value
+	CustomSoldierDef human;
+	CHECK(mpSpecialError(human).empty() && evaluatePointBuyCost(human) >= 100);
+	human.special[0] = 10; human.special[1] = 10; // 45 > 40 points
+	CHECK(!mpSpecialError(human).empty());
+	CustomSoldierDef claw;
+	claw.race = "deathclaw";
+	for(int i = 0; i < 7; i++)
+		claw.special[i] = mpRaceRules("deathclaw").start[i];
+	CHECK(mpSpecialError(claw).empty() && mpRaceRules("deathclaw").pool == 40);
+	claw.special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	CHECK(mpSpecialError(claw).empty());
+	claw.special[0] = 9;
+	CHECK(!mpSpecialError(claw).empty());
+	CHECK(mpRaceRules("robot").value == 2000 && mpRaceRules("dog").value == 25 &&
+		  mpRaceRules("ghoul").pool == 42 && mpRaceRules("robot").min[6] == 5 &&
+		  mpRaceRules("robot").max[6] == 5);
+	CHECK(splitItemList("a.ent;b.ent;;c.ent") == vector<string>({"a.ent", "b.ent", "c.ent"}));
+
+	// Team names from the <mph> headers (generic_mission.txt for team_defenders/attackers)
+	CHECK(mpTeamName("Assault/Downtown.xml", 0) == "Defenders");
+	CHECK(mpTeamName("Assault/Downtown.xml", 1) == "Attackers");
+	CHECK(mpTeamName("Skirmish/Junkyard", 7) == "Team 8");
+	CHECK(mpTeamName("CTF/Motor Sports.xml", 3) == "Team4");
+	CHECK(mpMapTeamCount("Skirmish/Junkyard.xml") == 8 && mpMapTeamCount("CTF/Motor Sports") == 4);
+	CHECK(mpTeamName("mission02.mod", 0) == "Red" && mpTeamName("mission02.mod", 2) == "Team 3");
+
+	// net.bandwidth (shipped bos.cfg: 4 = High) survives the option stream
+	MpServerOptions opts;
+	CHECK(opts.bandwidth == 4);
+	opts.bandwidth = 2;
+	auto osave = memorySaver();
+	opts.save(osave);
+	MpServerOptions oload;
+	auto oloader = memoryLoader(osave.data());
+	oload.load(oloader);
+	CHECK(oload.bandwidth == 2);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testRetailBattleMusic() {
+	printf("[TEST] Retail battle music by foe race (BOS.exe weight table)...\n");
+	using namespace retail_media;
+	CHECK(retailRaceIndex("raider_huge") == 6 && retailRaceIndex("robot_behemoth") == 25);
+	CHECK(retailRaceIndex("male:metal_armour") == 0 && retailRaceIndex("male") == 2);
+	vector<string> none;
+	CHECK(retailBattleTrack("mission03.xml", none) == "MX_BA_GEN");
+	CHECK(retailBattleTrack("mission26.xml", none) == "MX_BA_FIN");
+	vector<string> mutants = {"mutant", "mutant", "raider_male"};
+	CHECK(retailBattleTrack("mission10.xml", mutants) == "MX_BA_MUT");
+	vector<string> robots = {"robot_behemoth", "mutant", "mutant"};
+	CHECK(retailBattleTrack("mission20.xml", robots) == "MX_BA_ROB"); // 5.0 vs 3.6
+	vector<string> reavers = {"reaver_male", "ghoul"};
+	CHECK(retailBattleTrack("mission15.xml", reavers) == "MX_BA_REA");
+	// Retail quirk: the argmax loop starts at track 1, so raiders alone give GEN
+	vector<string> raiders = {"raider_male", "raider_huge"};
+	CHECK(retailBattleTrack("mission02.xml", raiders) == "MX_BA_GEN");
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1365,6 +1462,8 @@ int main() {
 	testRetailMedia();
 	testMpServerOptions();
 	testRetailTimedEffects();
+	testMpStoreTeamsAndKits();
+	testRetailBattleMusic();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

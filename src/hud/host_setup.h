@@ -50,6 +50,7 @@ class HostSetupDialog : public HudLayer {
 		row_allow_xp,
 		row_team_observer,
 		row_team_changes,
+		row_bandwidth,
 		row_count
 	};
 

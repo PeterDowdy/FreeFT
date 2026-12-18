@@ -3,6 +3,8 @@
 
 #include "hud/mp_lobby.h"
 
+#include "game/mp_options.h"
+
 #include <algorithm>
 
 namespace hud {
@@ -10,14 +12,14 @@ namespace hud {
 int MpLobbyPlayer::totalSquadCost() const {
 	int total = 0;
 	for(const auto &s : squad)
-		total += game::evaluatePointBuyCost(s);
+		total += game::mpSoldierCost(s);
 	return total;
 }
 
 int MpLobbyPlayer::maxUnitCost() const {
 	int out = 0;
 	for(const auto &s : squad)
-		out = max(out, game::evaluatePointBuyCost(s));
+		out = max(out, game::mpSoldierCost(s));
 	return out;
 }
 
@@ -65,11 +67,19 @@ void MpLobbyState::removePlayer(int client_id) {
 					m_players.end());
 }
 
+void MpLobbyState::setNumTeams(int num_teams) {
+	m_num_teams = clamp(num_teams, 2, game::mp_max_teams);
+	for(auto &player : m_players)
+		player.team = clamp(player.team, 0, m_num_teams - 1);
+}
+
+string MpLobbyState::teamName(int team) const { return game::mpTeamName(m_map_name, team); }
+
 bool MpLobbyState::setTeam(int client_id, int team) {
 	auto *p = findPlayer(client_id);
-	if(!p)
+	if(!p || team < 0 || team >= m_num_teams)
 		return false;
-	p->team = (team == 1) ? 1 : 0;
+	p->team = team;
 	return true;
 }
 
@@ -77,7 +87,7 @@ bool MpLobbyState::toggleTeam(int client_id) {
 	auto *p = findPlayer(client_id);
 	if(!p)
 		return false;
-	p->team = (p->team == 0) ? 1 : 0;
+	p->team = (p->team + 1) % m_num_teams;
 	return true;
 }
 
