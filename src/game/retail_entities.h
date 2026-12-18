@@ -50,6 +50,9 @@ class EntityTable {
 	// Binary <attribs> table (197 x i32, catalogue §2.0) inside a nested value such as an
 	// Actor's "Attributes"; empty if the field has none.
 	vector<int> attribs(const Entity &, Str field) const;
+	// Integer `key` inside a nested <esh> value such as "Current Attributes" (hitPoints) or
+	// a structured "Attributes" (DerivedStats maxHitPoints); searches the whole nested blob.
+	Maybe<int> nestedInteger(const Entity &, Str field, Str key) const;
 
 	// Lowercase basename without ".ent" of the entity's EntPath.
 	string fileName(const Entity &) const;

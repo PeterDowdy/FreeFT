@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <array>
+
 #include "game/base.h"
 #include "game/entity.h"
 #include <map>
@@ -94,10 +96,13 @@ class TriggerVM {
 
 	// Re-applies the team changes (Set Team Alignment Matrix / Change Team / Change Player) made
 	// by triggers before the state was saved: the world is rebuilt from the map on load.
-	void reapplyTeamChanges(World &world);
+	void reapplyTeamChanges(World &world, SinglePlayerMode *sp = nullptr);
 	// Runs one action op directly (sp_test harness)
 	void runAction(const TriggerOp &op, World &world, SinglePlayerMode &sp) {
 		execAction(op, world, sp);
+	}
+	bool runCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const {
+		return evalCondition(op, world, sp);
 	}
 
 	string speechForActor(const string &tag) const;
@@ -108,7 +113,8 @@ class TriggerVM {
 	bool evalConditionRaw(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
 	void execAction(const TriggerOp &op, World &world, SinglePlayerMode &sp);
 	// Retail team actions on converted maps; true if the op changed teams (it is then logged).
-	bool applyTeamOp(const TriggerOp &op, World &world);
+	// `sp`: Change Player to / from player 1 also adds / removes the unit as a squad member.
+	bool applyTeamOp(const TriggerOp &op, World &world, SinglePlayerMode *sp = nullptr);
 	void applyPlayerPriority(const TriggerOp &op, World &world, SinglePlayerMode &sp);
 
 	vector<TriggerRule> m_triggers;
@@ -122,6 +128,11 @@ class TriggerVM {
 	vector<MapWaypoint> m_waypoints;
 	vector<MultiWaypointPatrol> m_multi_patrols;
 	vector<TriggerOp> m_team_ops; // applied team actions, saved with the state
+	// Damaged / destroyed / switched-off breakables by rounded position (saved with the state:
+	// the world is rebuilt from the map on load): hit points, script state
+	std::map<std::array<int, 3>, std::pair<int, int>> m_breakable_states;
+	void recordBreakables(World &world);
+	void restoreBreakables(World &world);
 	string m_pending_movie;
 	int m_fired_count = 0;
 	bool m_minimap_jammed = false;

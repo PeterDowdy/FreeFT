@@ -2,6 +2,8 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/trigger_vm.h"
+#include "game/breakable.h"
+#include "game/retail_effects.h"
 #include "base.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
@@ -1630,6 +1632,34 @@ static void testRetailUiLabels() {
 	CHECK(game::healthStatusFromHP(1.0f) == game::HealthStatus::unhurt &&
 		  game::healthStatusFromHP(0.8f) == game::HealthStatus::wounded &&
 		  game::healthStatusFromHP(0.0f) == game::HealthStatus::dead);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+// Retail Breakable damage (BOS.exe 0x591d33): Threshold, then Resist %; damage categories
+void testRetailBreakables() {
+	printf("Testing retail breakable damage rules...\n");
+	using game::Breakable;
+	// mis06_generator: DT normal 5, DR normal 75 %
+	CHECK(Breakable::applyArmour(25.0f, 5, 75) == 5);
+	CHECK(Breakable::applyArmour(4.0f, 5, 75) == 0);
+	CHECK(Breakable::applyArmour(30.0f, 0, 0) == 30);
+	// Siren: DR 100 % in every category -> indestructible by damage (only Kill Entity)
+	CHECK(Breakable::applyArmour(500.0f, 0, 100) == 0);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::bullet) == Breakable::dmg_normal);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::laser) == Breakable::dmg_energy);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::plasma) == Breakable::dmg_energy);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::explosive) == Breakable::dmg_explode);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::electric) ==
+		  Breakable::dmg_electrical);
+	CHECK(Breakable::retailDamageCategory(game::DamageType::fire) == Breakable::dmg_fire);
+	// Trap detection range (BOS.exe 0x5ce341): PE + min(0, Traps - Difficulty - Skill Roll) / 5
+	CHECK(game::retailTrapDetectRange(5, 0, 25, 0) == 0);
+	CHECK(game::retailTrapDetectRange(6, 0, 25, 0) == 1);
+	CHECK(game::retailTrapDetectRange(5, 50, 25, 0) == 5);
+	CHECK(game::retailTrapDetectRange(8, 40, 25, 30) == 5); // margin -15 -> -3
+	CHECK(game::retailTrapDetectRange(8, 40, 25, 19) == 8); // margin -4 -> 0 (truncation)
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -1732,6 +1762,7 @@ int main() {
 	testMissionMinimaps();
 	testRetailUiLabels();
 	testRetailMeasuredHitChance();
+	testRetailBreakables();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

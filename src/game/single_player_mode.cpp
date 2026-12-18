@@ -6690,7 +6690,7 @@ int SinglePlayerMode::applyWorldDelta() {
 	if(!delta.trigger_vm_state.empty()) {
 		m_trigger_vm.deserializeState(delta.trigger_vm_state);
 		// Team alignment / Change Team made before the save (the world is rebuilt from the map)
-		m_trigger_vm.reapplyTeamChanges(m_world);
+		m_trigger_vm.reapplyTeamChanges(m_world, this);
 	}
 
 	if(delta.vehicle_active) {
@@ -8073,9 +8073,6 @@ void SinglePlayerMode::tick(double time_diff) {
 				if(pc_rpg.unconscious)
 					continue;
 				int eff_per = pc_rpg.per;
-				float scan_radius = 12.0f + float(eff_per) * 2.5f;
-				if(hasPerkName(pc_rpg, "Scout"))
-					scan_radius *= 1.25f;
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					const Trigger *tr = m_world.refEntity<Trigger>(n);
 					if(!tr || tr->classId() != TriggerClassId::trap_zone || !tr->isActive() ||
@@ -8084,18 +8081,20 @@ void SinglePlayerMode::tick(double time_diff) {
 					int trap_idx = tr->ref().index();
 					if(m_detected_traps.count(trap_idx) > 0)
 						continue;
-					if(distance(pc_actor->pos(), tr->boundingBox().center()) <= scan_radius) {
-						bool spotted = (eff_per >= 6 || pc_rpg.skills[(int)SkillId::traps] >= 40);
-						if(!spotted) {
-							float chance =
-								clamp(float(eff_per * 8 + pc_rpg.skills[(int)SkillId::traps]),
-									  10.0f, 90.0f);
-							spotted = (m_world.random() * 100.0f < chance);
-						}
-						if(spotted) {
-							m_detected_traps.insert(trap_idx);
-							pushToast(pc_entry.character().name() + " spotted a trap!");
-						}
+					// Retail detection range (retailTrapDetectRange), retail tiles; no roll
+					int range = retailTrapDetectRange(eff_per, pc_rpg.skills[(int)SkillId::traps],
+													  tr->trapDifficulty(), tr->trapSkillRoll());
+					float dist = distance(pc_actor->boundingBox(), tr->boundingBox());
+					if(dist < float(range) * retail_tile_units) {
+						m_detected_traps.insert(trap_idx);
+						// log_trapFound: "<user> discovered an active <thing>."
+						string thing = "trap";
+						if(!tr->trapProto().empty())
+							if(ProtoIndex pidx = findProto(tr->trapProto(), ProtoId::other);
+							   pidx.isValid())
+								thing = static_cast<const OtherItemProto &>(getProto(pidx)).name;
+						pushToast(pc_entry.character().name() + " discovered an active " + thing +
+								  ".");
 					}
 				}
 			}

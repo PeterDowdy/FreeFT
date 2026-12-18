@@ -4,6 +4,7 @@
 #include "audio/device.h"
 #include "base.h"
 #include "game/actor.h"
+#include "game/breakable.h"
 #include "game/all_orders.h"
 #include "game/base.h"
 #include "game/character.h"
@@ -460,6 +461,21 @@ int testRetailTeams(const string &map_name) {
 		return !v.empty() && std::all_of(v.begin(), v.end(), pred);
 	};
 
+	// retail_lab FINDINGS §22 (mission01): the Brotherhood sentries and a raider 8 tiles away
+	// ignore each other (Sentries (B) <-> Raiders (R) alignment 0 both ways)
+	if(auto sentries = factions.findTeam("Sentries (B)"), raiders = factions.findTeam("Raiders (R)");
+	   sentries && raiders) {
+		vector<int> sf = teamFactions(*world, *sentries), rf = teamFactions(*world, *raiders);
+		bool any_hostile = false;
+		for(int a : sf)
+			for(int b : rf)
+				any_hostile |= world->factionsHostile(a, b) || world->factionsHostile(b, a);
+		check(!sf.empty() && !rf.empty() && !any_hostile,
+			  format("Sentries (%) and Raiders (%) ignore each other", sf.size(), rf.size()));
+		check(allOf(rf, [&](int f) { return world->factionsHostile(f, 0); }),
+			  "Raiders are hostile to the squad");
+	}
+
 	// Pick a friendly (faction 0) team and a hostile team present on the map
 	Maybe<int> friendly, hostile;
 	for(int t = 0; t < factions.teamCount(); t++) {
@@ -532,6 +548,189 @@ int testRetailTeams(const string &map_name) {
 	check(moved2 == moved, "reloaded state: Change Team re-applied");
 	check(sp2->triggerVM().serializeState().find("TO:") != string::npos,
 		  "re-applied changes stay in the trigger state");
+
+	// Change Player to player 1 (mission19 Elders, Z01/Z03 Pipboy): the unit becomes a
+	// controllable squad member; given back to its player it leaves the squad.
+	auto pickUnit = [&](World &w) -> Actor * {
+		for(int n = 0; n < w.entityCount(); n++) {
+			auto *a = w.refEntity<Actor>(n);
+			if(!a || a->isDead() || a->tag().empty() || a->retailPlayer() <= 1 ||
+			   a->retailPlayer() == hostile_player)
+				continue;
+			int same = 0;
+			for(int m = 0; m < w.entityCount(); m++)
+				if(auto *b = w.refEntity<Actor>(m); b && b->tag() == a->tag())
+					same++;
+			if(same == 1)
+				return a;
+		}
+		return nullptr;
+	};
+	Actor *unit = pickUnit(*world2);
+	check(unit != nullptr, "map has a uniquely tagged unit of another player");
+	if(!unit)
+		return failures;
+	string unit_tag = unit->tag();
+	int unit_player = unit->retailPlayer(), pcs_before = sp2->pcCount();
+	TriggerOp give;
+	give.name = "Change Player";
+	give.p1 = unit_tag;
+	give.p2 = "player_1";
+	sp2->triggerVM().runAction(give, *world2, *sp2);
+	check(sp2->pcCount() == pcs_before + 1 && sp2->isMissionPC(unit->ref()) &&
+			  unit->factionId() == 0 && unit->clientId() == 0 && !unit->AI(),
+		  "Change Player " + unit_tag + " -> player_1: controllable squad member");
+	TriggerOp back = give;
+	back.p2 = format("player_%", unit_player);
+	sp2->triggerVM().runAction(back, *world2, *sp2);
+	check(sp2->pcCount() == pcs_before && !sp2->isMissionPC(unit->ref()) &&
+			  unit->retailPlayer() == unit_player,
+		  "Change Player " + unit_tag + " -> " + back.p2 + ": leaves the squad");
+	sp2->triggerVM().runAction(give, *world2, *sp2);
+	string state2 = sp2->triggerVM().serializeState();
+	auto world3 = makeWorld();
+	auto *sp3 = dynamic_cast<SinglePlayerMode *>(world3->gameMode());
+	int pcs3 = sp3->pcCount();
+	sp3->triggerVM().deserializeState(state2);
+	sp3->triggerVM().reapplyTeamChanges(*world3, sp3);
+	check(sp3->pcCount() == pcs3 + 1, "reloaded state: the unit is a squad member again");
+	return failures;
+}
+
+// Retail Breakable / StateBreakable scenery (catalogue §5a): converted entities, damage, death
+// explosion, trigger conditions (Quantity - Unit, Object Script State) and Kill Entity.
+int testRetailBreakables(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	vector<Breakable *> all;
+	int dummy = 0;
+	for(int n = 0; n < world->entityCount(); n++)
+		if(auto *b = world->refEntity<Breakable>(n)) {
+			all.push_back(b);
+			dummy += &b->sprite() == &Sprite::getDummy();
+		}
+	check(!all.empty(), format("map has % retail breakables", all.size()));
+	check(dummy == 0, format("every breakable has its retail sprite (% missing)", dummy));
+	if(all.empty() || !sp)
+		return failures + 1;
+	auto tick = [&](int n) {
+		for(int i = 0; i < n; i++) {
+			world->simulate(1.0 / 60.0);
+			sp->tick(1.0 / 60.0);
+		}
+	};
+
+	// Stream round trip (MP replication / saves)
+	{
+		auto mem = memorySaver();
+		all[0]->save(mem);
+		auto loader = memoryLoader(mem.data());
+		Breakable copy(loader);
+		check(copy.hitPoints() == all[0]->hitPoints() && copy.tag() == all[0]->tag() &&
+				  copy.params().max_damage == all[0]->params().max_damage,
+			  "breakable survives a stream round trip");
+	}
+
+	// StateBreakable: using it switches it off; Object Script State follows
+	for(auto *b : all) {
+		if(!b->isStateBreakable() || b->tag().empty())
+			continue;
+		TriggerOp cond;
+		cond.name = "Object Script State";
+		cond.p1 = b->tag();
+		cond.v = 0;
+		cond.cmp_op = "==";
+		bool before = sp->triggerVM().runCondition(cond, *world, *sp);
+		b->interact(nullptr);
+		bool after = sp->triggerVM().runCondition(cond, *world, *sp);
+		check(!before && after && b->scriptState() == 0,
+			  "StateBreakable " + b->tag() + ": Use turns it off (Object Script State 0)");
+		b->interact(nullptr);
+		break;
+	}
+
+	// Kill Entity + Quantity - Unit Deaths
+	for(auto *b : all) {
+		if(b->tag().empty() || b->isDead())
+			continue;
+		int same = 0;
+		for(auto *o : all)
+			same += o->tag() == b->tag();
+		if(same != 1)
+			continue;
+		TriggerOp deaths;
+		deaths.name = "Quantity - Unit";
+		deaths.p1 = b->tag();
+		deaths.p2 = "Deaths:>";
+		deaths.cmp_op = ">";
+		deaths.v = 0;
+		bool before = sp->triggerVM().runCondition(deaths, *world, *sp);
+		TriggerOp kill;
+		kill.name = "Kill Entity";
+		kill.p1 = b->tag();
+		kill.p2 = "Explode";
+		sp->triggerVM().runAction(kill, *world, *sp);
+		bool after = sp->triggerVM().runCondition(deaths, *world, *sp);
+		check(!before && after && b->isDead(),
+			  "Kill Entity " + b->tag() + ": Quantity - Unit Deaths > 0");
+		tick(10); // its death explosion
+		break;
+	}
+
+	// Damage: (d - DT) * (1 - DR); an exploding breakable hurts a unit within Damage Radius
+	for(auto *b : all) {
+		const auto &p = b->params();
+		if(b->isDead() || p.max_damage <= 0 || p.damage_radius <= 0.0f || p.dr[0] >= 100)
+			continue;
+		const PlayableCharacter *pc = sp->pcAt(0);
+		Actor *victim = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+		if(!victim)
+			break;
+		float3 c = b->boundingBox().center();
+		victim->setPos(float3(c.x + b->bboxSize().x * 0.5f + 1.0f, b->pos().y, c.z));
+		victim->fixPosition();
+		tick(30);
+		if(b->isDead())
+			continue;
+		int hp_before = victim->hitPoints();
+		int expected = Breakable::applyArmour(1.0f + p.dt[0], p.dt[0], p.dr[0]);
+		int bhp = b->hitPoints();
+		b->onImpact(DamageType::bullet, 1.0f + p.dt[0], float3(), EntityRef());
+		check(b->hitPoints() == bhp - expected, format("bullet damage % after DT % / DR % pct",
+													   1 + p.dt[0], p.dt[0], p.dr[0]));
+		b->onImpact(DamageType::bullet, 10000.0f, float3(), EntityRef());
+		check(b->isDead(), "breakable destroyed by damage");
+		tick(4);
+		check(victim->hitPoints() < hp_before,
+			  format("death explosion (% - % dmg, radius %) hurts a unit next to it (% -> % HP)",
+					 p.min_damage, p.max_damage, p.damage_radius, hp_before,
+					 victim->hitPoints()));
+		break;
+	}
+
+	// Save / reload: destroyed and switched-off breakables are restored from the trigger state
+	tick(2);
+	int dead = 0;
+	for(auto *b : all)
+		dead += b->isDead();
+	string state = sp->triggerVM().serializeState();
+	auto world2 = make_shared<World>(map_name, World::Mode::single_player);
+	world2->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp2 = dynamic_cast<SinglePlayerMode *>(world2->gameMode());
+	sp2->triggerVM().deserializeState(state);
+	sp2->triggerVM().reapplyTeamChanges(*world2, sp2);
+	int dead2 = 0;
+	for(int n = 0; n < world2->entityCount(); n++)
+		if(auto *b = world2->refEntity<Breakable>(n))
+			dead2 += b->isDead();
+	check(dead > 0 && dead2 == dead,
+		  format("reloaded state: % destroyed breakables stay destroyed (% restored)", dead, dead2));
 	return failures;
 }
 
@@ -545,6 +744,7 @@ void printUsage(const char *prog) {
 		   "  --max-maps <N>   Optional cap on number of maps tested\n"
 		   "  --force <name>   Inject a retail random force (campaign.txt) into missionY maps\n"
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
+		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
 		   "  --help, -h       Show this help message\n",
 		   prog);
 }
@@ -603,6 +803,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Retail team checks on %s:\n", argv[a + 1]);
 			int failures = testRetailTeams(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--breakables") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Retail breakable checks on %s:\n", argv[a + 1]);
+			int failures = testRetailBreakables(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--tb") == 0 && a + 1 < argc) {

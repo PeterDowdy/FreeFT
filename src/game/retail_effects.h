@@ -146,6 +146,20 @@ struct RetailDisarmParams {
 };
 RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &, int d100_a, int d100_b,
 									 int *out_difficulty = nullptr);
+// Retail trap detection (BOS.exe 0x5ce341..0x5ce3e9, run for every unit near a hidden trap):
+// range = X + min(0, Traps - Difficulty - Skill Roll) / 5 (C truncation), not below 0, in
+// retail tiles; the trap is found (log_trapFound, "<user> discovered an active <thing>.") when
+// range^2 >= the squared distance and a further check (0x553790, probably line of sight)
+// passes. No random roll. X is the int at +0xd of the unit's stats block (two ints before the
+// attribute array); it is UNIDENTIFIED, Perception is used as a stand-in.
+inline int retailTrapDetectRange(int perception, int traps_skill, int difficulty, int skill_roll) {
+	int margin = traps_skill - difficulty - skill_roll;
+	if(margin > 0)
+		margin = 0;
+	int range = perception + margin / 5;
+	return range < 0 ? 0 : range;
+}
+
 // Retail skill XP clamp (BOS.exe 0x824cf0 / 0x824cf4: 15 .. 150), used for disarm XP = D
 inline int retailSkillXP(int value) { return value < 15 ? 15 : value > 150 ? 150 : value; }
 

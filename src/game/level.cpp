@@ -119,7 +119,24 @@ Ex<void> Level::load(ZStr map_name) {
 			}
 		}
 	}
-	return entity_map.loadFromXML(doc);
+	EXPECT(entity_map.loadFromXML(doc));
+	if(file_name.ends_with(".mod")) {
+		// .mod campaign maps keep their own entities; the converted retail layer (.sp.xml) adds
+		// the retail Breakable scenery (mission02 still, mission06 generators)
+		string sp_rel = file_name.substr(0, file_name.size() - 4) + ".sp.xml";
+		string sp_full = format("%%", res_mgr.dataPath(), sp_rel);
+		std::error_code ec;
+		if(std::filesystem::exists(sp_full, ec)) {
+			auto sp_data = res_mgr.getOther(sp_rel);
+			if(!sp_data.empty()) {
+				auto sp_doc = EX_PASS(XmlDocument::make(sp_data));
+				for(auto node = sp_doc.child("entity_map").child(); node; node = node.sibling())
+					if(Str(node.name()) == "breakable")
+						entity_map.add(Dynamic<Entity>(Entity::construct(node)));
+			}
+		}
+	}
+	return {};
 }
 
 Ex<void> Level::save(ZStr file_name) const {

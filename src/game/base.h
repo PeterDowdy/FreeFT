@@ -25,7 +25,8 @@ DEFINE_ENUM(SpecialDamage, none, knockover, stun, poison, radiation);
 
 DEFINE_ENUM(DeathId, normal, big_hole, cut_in_half, electrify, explode, fire, melt, riddled);
 
-DEFINE_ENUM(EntityId, container, door, actor, turret, item, projectile, impact, trigger);
+DEFINE_ENUM(EntityId, container, door, actor, turret, item, projectile, impact, trigger,
+			breakable);
 
 DEFINE_ENUM(TileId, wall, floor, object, stairs, roof, unknown);
 
@@ -91,6 +92,7 @@ namespace Flags {
 		projectile = entityIdToFlag(EntityId::projectile),
 		impact = entityIdToFlag(EntityId::impact),
 		trigger = entityIdToFlag(EntityId::trigger),
+		breakable = entityIdToFlag(EntityId::breakable),
 
 		entity = 0xffff,
 

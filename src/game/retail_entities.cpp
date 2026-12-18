@@ -187,6 +187,28 @@ vector<int> EntityTable::attribs(const Entity &ent, Str name) const {
 	return out;
 }
 
+Maybe<int> EntityTable::nestedInteger(const Entity &ent, Str name, Str key) const {
+	auto *field = ent.find(name);
+	if(!field)
+		return none;
+	// esh field: i32 name length, name (optionally 0-terminated), i32 type, i32 size, value
+	int end = field->offset + field->size;
+	int klen = key.size();
+	for(int pos = field->offset; pos + 4 + klen + 12 <= end; pos++) {
+		int nl = readI32(pos);
+		if((nl != klen && nl != klen + 1) || pos + 4 + nl + 12 > end)
+			continue;
+		if(memcmp(m_bytes.data() + pos + 4, key.data(), klen) != 0)
+			continue;
+		if(nl == klen + 1 && m_bytes[pos + 4 + klen] != 0)
+			continue;
+		int vp = pos + 4 + nl;
+		if(readI32(vp) == 3 && readI32(vp + 4) == 4)
+			return readI32(vp + 8);
+	}
+	return none;
+}
+
 string EntityTable::fileName(const Entity &ent) const {
 	string path = toLower(str(ent, "EntPath"));
 	std::replace(path.begin(), path.end(), '\\', '/');

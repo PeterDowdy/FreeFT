@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/trigger_vm.h"
+#include "game/breakable.h"
 
 #include "audio/device.h"
 #include "game/actor.h"
@@ -641,6 +642,18 @@ int parseFactionSpec(const string &spec, int fallback) {
 	return fallback;
 }
 
+// Faction spec from parseFactionSpec vs an actor's faction id. "Hostile" (2) means any faction
+// hostile to the squad (retail team factions are 2 + team, see FactionRelations); other
+// numbers match exactly.
+bool factionMatches(const World &world, int spec_faction, int faction_id) {
+	if(spec_faction == 0)
+		return faction_id == 0;
+	if(spec_faction == 2)
+		return world.factionsHostile(0, faction_id);
+	return faction_id == spec_faction;
+}
+bool hostileToSquad(const World &world, int faction_id) { return world.factionsHostile(0, faction_id); }
+
 // "player_<N>" / "team_<N>" references of retail trigger Player arguments
 Maybe<int> parseIndexedRef(const string &spec, const char *prefix) {
 	int len = strlen(prefix);
@@ -670,6 +683,23 @@ bool actorMatchesTag(const Actor *actor, const string &tag) {
 	return false;
 }
 
+// Retail Breakable / StateBreakable scenery referenced by trigger unit tags (Quantity - Unit,
+// Kill Entity, Object Script State): mission06 Generator, mission10 Gen1..4, mission22 Turbine1...
+bool breakableMatchesTag(const Breakable *b, const string &tag) {
+	return b && !tag.empty() && !b->tag().empty() &&
+		   (ciEquals(b->tag(), tag) || ciContains(b->tag(), tag));
+}
+
+template <class Func> int forEachBreakable(World &world, const string &tag, Func func) {
+	int count = 0;
+	for(int n = 0; n < world.entityCount(); n++)
+		if(Breakable *b = world.refEntity<Breakable>(n); breakableMatchesTag(b, tag)) {
+			func(*b);
+			count++;
+		}
+	return count;
+}
+
 const Trigger *findZoneTrigger(World &world, const string &zone_name) {
 	if(zone_name.empty())
 		return nullptr;
@@ -688,7 +718,7 @@ const Trigger *findZoneTrigger(World &world, const string &zone_name) {
 
 // Retail "at <Location>" argument of Quantity conditions: only units inside the zone count.
 // Unknown zones (and older converted maps without the argument) do not filter.
-bool actorInLocation(World &world, const Actor *actor, const string &loc) {
+bool actorInLocation(World &world, const Entity *actor, const string &loc) {
 	if(loc.empty())
 		return true;
 	const Trigger *zone = findZoneTrigger(world, loc);
@@ -859,7 +889,8 @@ vector<Actor *> collectActorsForSpec(World &world, SinglePlayerMode &sp, const s
 	if(spec.empty()) {
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(a && !a->isDead() && (default_hostile ? (a->factionId() > 0) : (a->factionId() == 0)))
+			if(a && !a->isDead() &&
+			   (default_hostile ? hostileToSquad(world, a->factionId()) : (a->factionId() == 0)))
 				out.push_back(a);
 		}
 		return out;
@@ -888,9 +919,7 @@ vector<Actor *> collectActorsForSpec(World &world, SinglePlayerMode &sp, const s
 			Actor *a = world.refEntity<Actor>(n);
 			if(!a || a->isDead())
 				continue;
-			bool match = (fac == 0) ? (a->factionId() == 0) :
-									  (a->factionId() == fac || (fac == 2 && a->factionId() > 0));
-			if(match)
+			if(factionMatches(world, fac, a->factionId()))
 				out.push_back(a);
 		}
 	}
@@ -1109,6 +1138,11 @@ string TriggerVM::serializeState() const {
 		oss << "TO:" << escapeVmField(op.name) << ',' << escapeVmField(op.p1) << ','
 			<< escapeVmField(op.p2) << ',' << op.v;
 	}
+	for(const auto &[pos, st] : m_breakable_states) {
+		emitSep();
+		oss << "BK:" << pos[0] << ',' << pos[1] << ',' << pos[2] << ',' << st.first << ','
+			<< st.second;
+	}
 	return oss.str();
 }
 
@@ -1125,6 +1159,7 @@ void TriggerVM::deserializeState(const string &data) {
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
 	m_team_ops.clear();
+	m_breakable_states.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1270,6 +1305,13 @@ void TriggerVM::deserializeState(const string &data) {
 				op.v = std::atoi(parts[3].c_str());
 				m_team_ops.push_back(std::move(op));
 			}
+		} else if(kind == "BK") {
+			auto parts = splitChar(payload, ',');
+			if(parts.size() >= 5) {
+				std::array<int, 3> key = {std::atoi(parts[0].c_str()), std::atoi(parts[1].c_str()),
+										  std::atoi(parts[2].c_str())};
+				m_breakable_states[key] = {std::atoi(parts[3].c_str()), std::atoi(parts[4].c_str())};
+			}
 		}
 	}
 }
@@ -1317,14 +1359,37 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 	// of it is engine-side (unknown), the level is kept as ai_priority_<player>.
 }
 
-void TriggerVM::reapplyTeamChanges(World &world) {
+static std::array<int, 3> breakableKey(const Breakable &b) {
+	return {int(std::lround(b.pos().x)), int(std::lround(b.pos().y)), int(std::lround(b.pos().z))};
+}
+
+void TriggerVM::recordBreakables(World &world) {
+	for(int n = 0; n < world.entityCount(); n++)
+		if(const Breakable *b = world.refEntity<Breakable>(n))
+			if(b->hitPoints() != b->maxHitPoints() || b->scriptState() != 1)
+				m_breakable_states[breakableKey(*b)] = {b->hitPoints(), b->scriptState()};
+}
+
+void TriggerVM::restoreBreakables(World &world) {
+	if(m_breakable_states.empty())
+		return;
+	for(int n = 0; n < world.entityCount(); n++)
+		if(Breakable *b = world.refEntity<Breakable>(n)) {
+			auto it = m_breakable_states.find(breakableKey(*b));
+			if(it != m_breakable_states.end())
+				b->restoreState(it->second.first, it->second.second);
+		}
+}
+
+void TriggerVM::reapplyTeamChanges(World &world, SinglePlayerMode *sp) {
+	restoreBreakables(world);
 	auto ops = std::move(m_team_ops);
 	m_team_ops.clear();
 	for(const auto &op : ops)
-		applyTeamOp(op, world);
+		applyTeamOp(op, world, sp);
 }
 
-bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world) {
+bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world, SinglePlayerMode *sp) {
 	const auto &factions = world.factions();
 	if(!factions.isValid())
 		return false;
@@ -1357,7 +1422,9 @@ bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world) {
 		}
 	} else if(lo == "change player") {
 		// Unit p1 (tag) is given to player p2 ("player_<N>") and so to that player's team.
-		// Units given to player 1 join the squad's team (they are not made controllable).
+		// Player 1 is the human player: the unit becomes a controllable squad member for the
+		// mission (mission19 Elders, MissionZ01/Z03 Pipboy); given back to another player it
+		// leaves the squad again.
 		auto player = parseIndexedRef(op.p2, "player_");
 		if(!player || op.p1.empty())
 			return false;
@@ -1369,6 +1436,12 @@ bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world) {
 			a->setRetailPlayer(*player);
 			if(team)
 				world.setRetailTeam(a->ref(), *team);
+			if(sp) {
+				if(*player == 1)
+					sp->adoptMissionPC(a->ref());
+				else
+					sp->releaseMissionPC(a->ref());
+			}
 			changed = true;
 		}
 	} else {
@@ -1391,6 +1464,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_waypoints.clear();
 	m_multi_patrols.clear();
 	m_team_ops.clear();
+	m_breakable_states.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1505,6 +1579,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 	if(dt <= 0.0)
 		return;
+	recordBreakables(world);
 	if(dt > 1.0)
 		dt = 1.0;
 
@@ -1747,7 +1822,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		int dead_hostiles = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
-			if(a && a->isDead() && a->factionId() > 0)
+			if(a && a->isDead() && hostileToSquad(world, a->factionId()))
 				dead_hostiles++;
 		}
 		int sp_kills = std::max(0, sp.initialEnemies() - sp.livingEnemies());
@@ -1786,11 +1861,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 					alive_count++;
 				continue;
 			}
-			bool match = (target_faction == 0) ?
-							 (a->factionId() == 0) :
-							 (a->factionId() == target_faction ||
-							  (target_faction == 2 && a->factionId() > 0));
-			if(!match)
+			if(!factionMatches(world, target_faction, a->factionId()))
 				continue;
 			if(a->isDead())
 				dead_count++;
@@ -1813,7 +1884,8 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			const Actor *a = world.refEntity<Actor>(n);
 			if(!a)
 				continue;
-			bool match = op.p1.empty() ? (a->factionId() > 0) : actorMatchesTag(a, op.p1);
+			bool match =
+				op.p1.empty() ? hostileToSquad(world, a->factionId()) : actorMatchesTag(a, op.p1);
 			if(!match)
 				continue;
 			total_matched++;
@@ -1825,8 +1897,17 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 					return true;
 			}
 		}
+		bool hp_match = false;
+		total_matched += forEachBreakable(world, op.p1, [&](const Breakable &b) {
+			if(b.isDead())
+				dead_count++;
+			else if(actorInLocation(world, &b, op.loc)) {
+				alive_count++;
+				hp_match |= metric == "hitpoints" && compareValue(b.hitPoints(), op, cmp);
+			}
+		});
 		if(metric == "hitpoints")
-			return false;
+			return hp_match;
 		if(!op.p1.empty() && total_matched == 0)
 			return false;
 		int val = (metric == "deaths") ? dead_count : alive_count;
@@ -1957,6 +2038,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 	   lo == "check switch") {
 		if(op.p1.empty())
 			return false;
+		// StateBreakable (mission22 PowerPlant / Turbine1..2): its own on / off state
+		Maybe<int> state;
+		forEachBreakable(world, op.p1, [&](Breakable &b) {
+			if(b.isStateBreakable() && !b.isDead() && !state)
+				state = b.scriptState();
+		});
+		if(state)
+			return compareValue(*state, op, op.p2);
 		auto it = m_object_states.find(op.p1);
 		if(it == m_object_states.end())
 			return false;
@@ -2237,7 +2326,8 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			if(!op.p1.empty() && !actorMatchesTag(a, op.p1))
 				continue;
 			found_any = true;
-			bool aligned = (expected_faction == 0) ? (a->factionId() == 0) : (a->factionId() > 0);
+			bool aligned = (expected_faction == 0) ? (a->factionId() == 0) :
+													  hostileToSquad(world, a->factionId());
 			if(aligned)
 				return true;
 		}
@@ -2407,6 +2497,10 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "set object script state") {
 		if(!op.p1.empty()) {
 			m_object_states[op.p1] = op.v;
+			forEachBreakable(world, op.p1, [&](Breakable &b) {
+				if(b.isStateBreakable())
+					b.setScriptState(op.v != 0 ? 1 : 0);
+			});
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
 				if(tr && !tr->tag().empty() &&
@@ -2497,6 +2591,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(actorMatchesTag(a, op.p1))
 				a->onImpact(DamageType::laser, 9999.0f, float3(0.0f, 0.0f, 0.0f), a->ref());
 		}
+		forEachBreakable(world, op.p1, [&](Breakable &b) { b.kill(EntityRef()); });
 		return;
 	}
 
@@ -2511,6 +2606,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(actorMatchesTag(a, op.p1))
 				a->onImpact(DamageType::laser, dmg, float3(0.0f, 0.0f, 0.0f), a->ref());
 		}
+		forEachBreakable(world, op.p1, [&](Breakable &b) {
+			b.onImpact(DamageType::laser, dmg, float3(), EntityRef());
+		});
 		return;
 	}
 
@@ -2600,7 +2698,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			spawned->setFactionId(faction);
 			if(!op.p1.empty())
 				spawned->setTag(op.p1);
-			if(faction > 0)
+			if(isAiFaction(faction))
 				spawned->attachAI<ActorBrain>(&world);
 		}
 		return;
@@ -2884,14 +2982,20 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 
 	if(lo == "change player") {
 		if(world.factions().isValid()) {
-			applyTeamOp(op, world);
+			applyTeamOp(op, world, &sp);
 			return;
 		}
 		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 0);
+		auto player = parseIndexedRef(op.p2, "player_");
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(a && !a->isDead() && !op.p1.empty() && actorMatchesTag(a, op.p1))
+			if(a && !a->isDead() && !op.p1.empty() && actorMatchesTag(a, op.p1)) {
 				a->setFactionId(new_faction);
+				if(player && *player == 1)
+					sp.adoptMissionPC(a->ref());
+				else if(player)
+					sp.releaseMissionPC(a->ref());
+			}
 		}
 		return;
 	}
@@ -3043,7 +3147,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(isPcEntity(sp, a->ref()))
 				continue;
 			a->setFactionId(new_faction);
-			if(new_faction > 0 && !a->AI())
+			if(isAiFaction(new_faction) && !a->AI())
 				a->attachAI<ActorBrain>(&world);
 			updated++;
 		}
@@ -3184,7 +3288,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				Actor *a = world.refEntity<Actor>(n);
 				if(!a || a->isDead())
 					continue;
-				if(a->factionId() > 0 || !a->tag().empty()) {
+				if(isAiFaction(a->factionId()) || !a->tag().empty()) {
 					assignPatrol(a);
 				}
 			}
