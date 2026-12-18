@@ -4,12 +4,16 @@
 #include "game/world.h"
 
 #include "audio/device.h"
+#include "game/actor.h"
 #include "game/character_rules.h"
+#include "game/perks.h"
+#include "game/sprite.h"
 #include "game/retail_media.h"
 #include "game/single_player_mode.h"
 #include "hud/multi_player_menu.h"
 #include "io/game_loop.h"
 #include "io/main_menu_loop.h"
+#include "io/retail_dialogs.h"
 #include "net/client.h"
 #include "net/server.h"
 #include "res_manager.h"
@@ -1188,10 +1192,9 @@ class CharCreateDialog : public ui::Window {
 
 		// Top bar (y = 10..36): Name | Sex | Age (-/val/+) | Race | Preset
 		int top_y = 10, top_h = 26;
-		m_name_edit = make_shared<EditBox>(IRect(14, top_y, 180, top_y + top_h), 16, "NAME: ",
-										   FColor(0.04f, 0.08f, 0.05f, 0.92f));
-		m_name_edit->setText(toUTF32Checked("Initiate"));
-		attach(m_name_edit);
+		// CName: opens the input_single "Change Name:" popup (catalogue §4d.2)
+		m_name_btn = make_shared<Button>(IRect(14, top_y, 180, top_y + top_h), "", 15);
+		attach(m_name_btn);
 
 		m_sex_btn = make_shared<Button>(IRect(184, top_y, 258, top_y + top_h), "", 12);
 		attach(m_sex_btn);
@@ -1237,8 +1240,8 @@ class CharCreateDialog : public ui::Window {
 		int rx0 = 410, rx1 = w - 14;
 		int rcol_w = (rx1 - rx0 - 4) / 2;
 		int ky0 = 60;
-		int krow_h = 28;
-		int kstep = 32;
+		int krow_h = 22;
+		int kstep = 25;
 		for(int i = 0; i < 18; i++) {
 			int col = i % 2;
 			int row = i / 2;
@@ -1249,9 +1252,20 @@ class CharCreateDialog : public ui::Window {
 			attach(m_tag_btns[i]);
 		}
 
-		m_diff_btn = make_shared<Button>(IRect(rx0, 382, rx1, 414), "", 50);
+		// Portrait and sprite preview with ArrowL/ArrowR (retail CharCreate right panel)
+		{
+			IRect pr = portraitRect(), sr = spriteRect();
+			m_portrait_btns[0] = make_shared<Button>(IRect(pr.x() - 24, pr.y() + 38, pr.x() - 2, pr.y() + 62), "<", 16);
+			m_portrait_btns[1] = make_shared<Button>(IRect(pr.ex() + 2, pr.y() + 38, pr.ex() + 24, pr.y() + 62), ">", 17);
+			m_rotate_btns[0] = make_shared<Button>(IRect(sr.x() - 24, sr.y() + 38, sr.x() - 2, sr.y() + 62), "<", 18);
+			m_rotate_btns[1] = make_shared<Button>(IRect(sr.ex() + 2, sr.y() + 38, sr.ex() + 24, sr.y() + 62), ">", 19);
+			for(auto *b : {&m_portrait_btns[0], &m_portrait_btns[1], &m_rotate_btns[0], &m_rotate_btns[1]})
+				attach(*b);
+		}
+
+		m_diff_btn = make_shared<Button>(IRect(rx0, 412, rx1, 436), "", 50);
 		attach(m_diff_btn);
-		m_tough_btn = make_shared<Button>(IRect(rx0, 422, rx1, 454), "", 51);
+		m_tough_btn = make_shared<Button>(IRect(rx0, 440, rx1, 464), "", 51);
 		attach(m_tough_btn);
 
 		// Bottom bar: START CAMPAIGN | CANCEL
@@ -1283,7 +1297,8 @@ class CharCreateDialog : public ui::Window {
 				if(m_premade_idx >= 0) {
 					applyPremade(m_premade_idx);
 				} else {
-					m_name_edit->setText(toUTF32Checked("Initiate"));
+					m_name = "Initiate";
+					m_portrait_idx = 0;
 					m_female = false;
 					m_age = 24;
 					m_race_idx = 0;
@@ -1301,18 +1316,35 @@ class CharCreateDialog : public ui::Window {
 				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				for(int i = 0; i < 7; i++)
 					m_stats[i] = clamp(m_stats[i], race.stat_min[i], race.stat_max[i]);
-				// Slot 0 changes meaning with the race (Fast Metabolism <-> Beta Software)
-				for(const char *tn : {"Fast Metabolism", "Beta Software"})
-					if(auto it = std::find(m_selected_traits.begin(), m_selected_traits.end(), tn);
-					   it != m_selected_traits.end() && !hasTraitSlot(tn))
-						m_selected_traits.erase(it);
+				// The trait list is per race (optional + racial traits, perks.xml races)
+				for(int n = (int)m_selected_traits.size() - 1; n >= 0; n--)
+					if(!hasTraitSlot(m_selected_traits[n]))
+						m_selected_traits.erase(m_selected_traits.begin() + n);
+				m_portrait_idx = 0;
 				while((int)m_tag_skills.size() > maxTagSkills())
 					m_tag_skills.pop_back();
 				refreshLabels();
 				return true;
 			}
+			if(event.value == 15) { // CName -> input_single
+				m_name_popup = make_shared<io::InputSingleDialog>(
+					size() / 2, locale::get("charCreate_nameTitle", "NAME"),
+					locale::get("charCreate_nameSub", "Change Name:"), m_name, 16);
+				attach(m_name_popup, true);
+				return true;
+			}
+			if(event.value == 16 || event.value == 17) { // portrait ArrowL / ArrowR
+				int count = max(1, (int)portraitList().size());
+				m_portrait_idx = (m_portrait_idx + (event.value == 17 ? 1 : count - 1)) % count;
+				return true;
+			}
+			if(event.value == 18 || event.value == 19) { // rotate the sprite preview
+				m_preview_dir = (m_preview_dir + (event.value == 19 ? 1 : 7)) % 8;
+				return true;
+			}
 			if(event.value == 12) { // Toggle sex
 				m_female = !m_female;
+				m_portrait_idx = 0;
 				refreshLabels();
 				return true;
 			}
@@ -1373,7 +1405,21 @@ class CharCreateDialog : public ui::Window {
 				refreshLabels();
 				return true;
 			}
+		} else if(event.type == Event::window_closed && m_name_popup &&
+				  event.source == m_name_popup.get()) {
+			if(event.value == 1) {
+				string name = m_name_popup->text();
+				size_t first = name.find_first_not_of(" \t");
+				size_t last = name.find_last_not_of(" \t");
+				if(first != string::npos)
+					m_name = name.substr(first, last - first + 1);
+			}
+			m_name_popup.reset();
+			refreshLabels();
+			return true;
 		} else if(event.type == Event::escape) {
+			if(m_name_popup)
+				return false;
 			close(0);
 			return true;
 		}
@@ -1504,15 +1550,20 @@ class CharCreateDialog : public ui::Window {
 			}
 		}
 
-		font.draw(out, float2(412.0f, 362.0f), {Color(255, 200, 0), ColorId::black},
-				  "CAMPAIGN SETTINGS");
+		drawPortraitAndPreview(out);
 	}
 
   private:
 	void applyPremade(int idx) {
 		m_premade_idx = idx;
 		const auto &p = s_premade_initiates[idx];
-		m_name_edit->setText(toUTF32Checked(p.name));
+		m_name = p.name;
+		m_portrait_idx = 0;
+		auto ports = portraitList();
+		string want = string(p.portrait).starts_with("char/") ? string(p.portrait).substr(5) : p.portrait;
+		for(int n = 0; n < (int)ports.size(); n++)
+			if(ports[n] == want)
+				m_portrait_idx = n;
 		m_female = p.female;
 		m_age = p.age;
 		m_race_idx = p.race_idx;
@@ -1530,23 +1581,140 @@ class CharCreateDialog : public ui::Window {
 		return 40 - sum;
 	}
 
-	// Robots have no use for Fast Metabolism (perks.xml races); their slot offers the robot
-	// trait Beta Software ("It gets 4 tag skills", trait.txt desc_betaSoftware) instead.
-	const char *traitName(int i) const {
-		if(i == 0 && string(s_race_ids[m_race_idx]) == "robot")
-			return "Beta Software";
-		return s_trait_names[i];
+	// Traits offered for the current race (perks.xml races): the optional traits the race may
+	// take followed by its racial traits (Glowing One, Vat Skin, Tight Nuts, Beta Software...).
+	// At most 16 per race, the number of retail trait lamps.
+	vector<string> raceTraits() const {
+		vector<string> optional, racial;
+		const auto &db = PerkDatabase::instance();
+		for(const auto &t : db.allTraits())
+			if(db.isRaceAllowed(t.races, s_race_ids[m_race_idx]))
+				(t.racial ? racial : optional).push_back(t.name);
+		optional.insert(optional.end(), racial.begin(), racial.end());
+		if(optional.size() > 16)
+			optional.resize(16);
+		return optional;
 	}
-	bool hasTraitSlot(const char *name) const {
-		for(int i = 0; i < 16; i++)
-			if(string(traitName(i)) == name)
-				return true;
-		return false;
+	string traitName(int i) const {
+		auto list = raceTraits();
+		return i >= 0 && i < (int)list.size() ? list[i] : string();
 	}
+	bool hasTraitSlot(const string &name) const { return isOneOf(name, raceTraits()); }
 	int maxTagSkills() const { return hasTrait("Beta Software") ? 4 : 3; }
-	bool hasTrait(const char *name) const {
-		return std::find(m_selected_traits.begin(), m_selected_traits.end(), string(name)) !=
-			   m_selected_traits.end();
+	bool hasTrait(const string &name) const {
+		return !name.empty() && std::find(m_selected_traits.begin(), m_selected_traits.end(),
+										  name) != m_selected_traits.end();
+	}
+
+	// Retail CharCreate right panel, scaled from back/CharCreate.zar (800x600): portrait well
+	// (660,32)-(740,137) and sprite well (660,163)-(740,268); here placed in the right column
+	// below the skills (FreeFT layout).
+	IRect portraitRect() const {
+		int x = 410 + 26, y = 290;
+		return IRect(x, y, x + 75, y + 100);
+	}
+	IRect spriteRect() const {
+		int x = width() - 14 - 24 - 90, y = 290;
+		return IRect(x, y, x + 90, y + 100);
+	}
+	// Portrait choices: the retail MP portrait sets per race/sex (gui/char/mp_*), humans also
+	// get the CORE_prefab initiates. Retail's own SP list is not documented.
+	vector<string> portraitList() const {
+		string race = s_race_ids[m_race_idx];
+		vector<string> out;
+		auto add = [&](const char *prefix, int first, int last, bool two_digits = true) {
+			for(int n = first; n <= last; n++)
+				out.push_back(two_digits ? stdFormat("%s%02d", prefix, n) : stdFormat("%s%d", prefix, n));
+		};
+		if(race == "human") {
+			if(m_female) {
+				add("mp_hf", 1, 16);
+			} else {
+				add("CORE_prefab", 1, 5, false);
+				out.push_back("CORE_rex");
+				add("mp_hm", 1, 16);
+			}
+		} else if(race == "super_mutant") {
+			add("mp_sm", 1, 5);
+		} else if(race == "ghoul") {
+			add("mp_go", 1, 6);
+		} else if(race == "deathclaw") {
+			out = {"mp_dc02", "mp_dc04"};
+		} else if(race == "robot") {
+			add("mp_robby", 1, 2, false);
+		}
+		vector<string> valid;
+		for(auto &name : out)
+			if(res::getGuiTexture(("char/" + name).c_str()))
+				valid.push_back(name);
+		return valid;
+	}
+	string portraitName() const {
+		auto list = portraitList();
+		if(list.empty())
+			return m_female ? "mp_hf01" : "CORE_prefab1";
+		return list[clamp(m_portrait_idx, 0, (int)list.size() - 1)];
+	}
+	string actorProtoName() const {
+		string race = s_race_ids[m_race_idx];
+		const char *proto = race == "super_mutant" ? "mutant" :
+							race == "ghoul"		   ? "ghoul" :
+							race == "deathclaw"	   ? "deathclaw" :
+							race == "robot"		   ? "robot" :
+							m_female			   ? "female" :
+													 "male";
+		return findProto(proto, ProtoId::actor).isValid() ? string(proto) : string("male");
+	}
+
+	void drawPortraitAndPreview(Canvas2D &out) const {
+		IRect pr = portraitRect(), sr = spriteRect();
+		out.setMaterial({});
+		out.addFilledRect(FRect(pr), FColor(0.0f, 0.06f, 0.0f, 1.0f));
+		out.addFilledRect(FRect(sr), FColor(0.10f, 0.09f, 0.07f, 1.0f));
+		// Retail shows the portrait as a green hologram
+		if(auto tex = res::getGuiTexture(("char/" + portraitName()).c_str())) {
+			out.setMaterial({tex, IColor(FColor(0.55f, 1.0f, 0.45f, 1.0f)), SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(pr));
+		}
+		out.setMaterial({});
+		out.addRect(FRect(pr), FColor(0.32f, 0.50f, 0.30f, 0.92f));
+		out.addRect(FRect(sr), FColor(0.45f, 0.38f, 0.26f, 0.92f));
+
+		// Rotating sprite preview: idle (stand, unarmed) frame of the race's actor sprite
+		const auto &proto = getProto(actorProtoName(), ProtoId::actor);
+		const auto *aproto = dynamic_cast<const ActorArmourProto *>(&proto);
+		if(!aproto || aproto->sprite_name.empty())
+			return;
+		const Sprite &sprite = Sprite::get(aproto->sprite_name);
+		int seq = aproto->animId(Action::idle, Stance::stand, WeaponClass::unarmed);
+		if(seq < 0 || seq >= sprite.size())
+			seq = sprite.findSequence("StandBreathe");
+		if(seq < 0 || seq >= sprite.size())
+			return;
+		int frame = -1;
+		for(int f = 0; f < sprite.frameCount(seq); f++)
+			if(sprite.frame(seq, f).id >= 0) {
+				frame = f;
+				break;
+			}
+		if(frame < 0)
+			return;
+		int dir = m_preview_dir * max(1, sprite.dirCount(seq)) / 8;
+		FRect tex_rect;
+		auto tex = sprite.getFrame(seq, frame, dir, tex_rect);
+		IRect frect = sprite.getRect(seq, frame, dir);
+		if(!tex)
+			return;
+		float2 anchor(float(sr.center().x), float(sr.ey() - 16));
+		float scale = min(1.0f, min(float(sr.width() - 6) / max(1, frect.width()),
+									float(sr.height() - 6) / max(1, frect.height())));
+		FRect dst(anchor + float2(frect.min()) * scale, anchor + float2(frect.max()) * scale);
+		float2 shift(0.0f, 0.0f);
+		if(dst.y() < sr.y() + 3)
+			shift.y = sr.y() + 3 - dst.y();
+		out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(dst + shift, tex_rect);
+		out.setMaterial({});
 	}
 
 	bool isSkillTagged(int sk) const {
@@ -1554,6 +1722,8 @@ class CharCreateDialog : public ui::Window {
 	}
 
 	void refreshLabels() {
+		if(m_name_btn)
+			m_name_btn->setText(format("%: %", locale::get("charCreate_nameTitle", "NAME"), m_name).c_str());
 		if(m_sex_btn)
 			m_sex_btn->setText(m_female ? "Female" : "Male");
 		if(m_age_btn)
@@ -1576,8 +1746,10 @@ class CharCreateDialog : public ui::Window {
 
 		for(int i = 0; i < 16; i++) {
 			if(m_trait_btns[i]) {
-				bool sel = hasTrait(traitName(i));
-				m_trait_btns[i]->setText(format("% %", sel ? "[X]" : "[ ]", traitName(i)).c_str());
+				string tname = traitName(i);
+				bool sel = hasTrait(tname);
+				m_trait_btns[i]->setVisible(!tname.empty());
+				m_trait_btns[i]->setText(format("% %", sel ? "[X]" : "[ ]", tname).c_str());
 			}
 		}
 
@@ -1615,7 +1787,7 @@ class CharCreateDialog : public ui::Window {
 	}
 
 	void commitCharacterAndConfig() {
-		string raw_name = toUTF8Checked(m_name_edit->text());
+		string raw_name = m_name;
 		size_t first = raw_name.find_first_not_of(" \t\r\n");
 		size_t last = raw_name.find_last_not_of(" \t\r\n");
 		string char_name = (first == string::npos) ? string("Rex") :
@@ -1641,22 +1813,20 @@ class CharCreateDialog : public ui::Window {
 		rpg.agi = m_stats[5];
 		rpg.lck = m_stats[6];
 		rpg.race = s_race_ids[m_race_idx];
-		rpg.actor_proto = m_female ? "female" : "male";
-		if(m_premade_idx > 0 && m_premade_idx <= (int)arraySize(s_premade_initiates)) {
-			string port = s_premade_initiates[m_premade_idx - 1].portrait;
-			if(port.starts_with("char/"))
-				port = port.substr(5);
-			rpg.portrait_icon = port;
-		} else {
-			rpg.portrait_icon = m_female ? "mp_hf01" : "CORE_prefab1";
-		}
+		rpg.actor_proto = actorProtoName();
+		rpg.portrait_icon = portraitName();
 		rpg.tag_skills = m_tag_skills;
 		rpg.traits = m_selected_traits;
 		SinglePlayerMode::finalizeNewSoldier(rpg);
 		cs.soldiers[char_name] = rpg;
 	}
 
-	PEditBox m_name_edit;
+	PButton m_name_btn;
+	PButton m_portrait_btns[2], m_rotate_btns[2];
+	io::PInputSingleDialog m_name_popup;
+	string m_name = "Initiate";
+	int m_portrait_idx = 0;
+	int m_preview_dir = 0; // sprite preview facing (0..7)
 	PButton m_sex_btn, m_age_btn, m_premade_btn, m_race_btn, m_diff_btn, m_tough_btn;
 	PButton m_stat_btns[7];
 	PButton m_trait_btns[16];

@@ -15,6 +15,8 @@ class EditBox : public Window {
 	void setText(string32);
 	const string32 &text() const { return m_text; }
 	void reset(bool is_editing);
+	// Enters editing mode keeping the current text, cursor at the end.
+	void startEditing();
 
 	void drawContents(Canvas2D &) const override;
 	void onInput(const InputState &) override;

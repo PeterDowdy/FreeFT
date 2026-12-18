@@ -49,6 +49,12 @@ void EditBox::reset(bool is_editing) {
 	m_old_text = m_text = string32();
 }
 
+void EditBox::startEditing() {
+	m_old_text = m_text;
+	m_cursor_pos = (int)m_text.size();
+	setFocus((m_is_editing = true));
+}
+
 void EditBox::onInput(const InputState &state) {
 	auto mouse_pos = state.mousePos() - clippedRect().min();
 
