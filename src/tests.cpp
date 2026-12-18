@@ -8,6 +8,7 @@
 #include "game/impact.h"
 #include "game/perks.h"
 #include "game/projectile.h"
+#include "game/retail_campaign.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
@@ -529,6 +530,71 @@ void testPerksVehiclesAndWorldMap() {
 	printf("  PASS\n");
 }
 
+
+void testRetailCampaignGraph() {
+	printf("[TEST] Retail campaign tables: mission keys, exits, forces, recruits, quartermaster...\n");
+	using namespace game::retail;
+
+	// Retail generic_mission keys -> maps (mission08 is the optional Springfield, key _00)
+	CHECK(mapForKey("mission_name_00") == "mission08.xml");
+	CHECK(mapForKey("MISSION_NAME_08") == "mission09.xml");
+	CHECK(mapForKey("mission_name_12") == "mission15.xml");
+	CHECK(mapForKey("mission_name_19") == "mission24.xml");
+	CHECK(mapForKey("mission_name_20") == "mission25.xml");
+	CHECK(mapForKey("mission_name_B03") == "bunker03.xml");
+	CHECK(mapForKey("bunker02") == "bunker02.xml");
+	CHECK(mapForKey("mission_name_99").empty());
+
+	// Exit routing per mission_to_cd acts; Cheyenne Mtn -> Vault 0 -> mission26 -> ending
+	CHECK(exitDestination("mission03.xml") == "bunker01.xml");
+	CHECK(exitDestination("mission04.xml") == "bunker02.xml");
+	CHECK(exitDestination("mission08.xml") == "bunker02.xml");
+	CHECK(exitDestination("mission12.xml") == "bunker03.xml");
+	CHECK(exitDestination("mission19.xml") == "bunker04.xml");
+	CHECK(exitDestination("mission23.xml") == "bunker05.xml");
+	CHECK(exitDestination("mission24.xml") == "mission25.xml");
+	CHECK(exitDestination("mission25.xml") == "mission26.xml");
+	CHECK(exitDestination("mission26.xml") == "VICTORY");
+	CHECK(exitDestination("bunker01.xml").empty());
+	CHECK(startsUnlocked("mission01.xml") && !startsUnlocked("mission02.xml"));
+
+	// campaign.txt: 109 random forces, 42 Y landscapes, 66 bos.cam recruits, 13 ranks
+	CHECK(g_force_count == 109);
+	CHECK(g_landscape_count == 42);
+	CHECK(g_recruit_count == 66);
+	CHECK(rank_count == 13 && rankIndex("General") == 12 && rankIndex("Senior Initiate") == 1);
+
+	const Force *raiders = findForce("RaiderFight03_Hard");
+	CHECK(raiders != nullptr);
+	if(raiders) {
+		for(int seed = 0; seed < 50; seed++) {
+			auto units = rollForceUnits(*raiders, seed * 7919);
+			CHECK((int)units.size() >= raiders->min_units && (int)units.size() <= raiders->max_units);
+		}
+		std::map<string, int> off = {{raiders->name, 0}};
+		CHECK(!forceEnabled(*raiders, off));
+	}
+
+	// Stitch: Initiate, tags Small Guns / First Aid / Doctor
+	const Recruit *stitch = findRecruit("Stitch");
+	CHECK(stitch && stitch->tags[0] == 0 && stitch->tags[1] == 6 && stitch->tags[2] == 7);
+	CHECK(recruitsForTags({"mission00"}).size() < recruitsForTags({"mission00", "mission01"}).size());
+
+	// Quartermaster: later tags remove stock with -1000
+	auto has = [](const vector<pair<string, int>> &stock, const char *item) {
+		for(auto &e : stock)
+			if(e.first == item)
+				return true;
+		return false;
+	};
+	auto qm4 = quartermasterStock({"mission01", "mission02", "mission03", "mission04"});
+	auto qm5 = quartermasterStock({"mission01", "mission02", "mission03", "mission04", "mission05"});
+	CHECK(!qm4.empty() && !has(qm5, "sapGlove"));
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 int main() {
@@ -539,6 +605,7 @@ int main() {
 	testNaviMapPathfinding();
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
+	testRetailCampaignGraph();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
