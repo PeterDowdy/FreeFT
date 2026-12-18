@@ -350,6 +350,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string target_map;
 			int damage = 0;
 			const char *trap_proto = nullptr; // trap_zone: Other_items trap proto
+			int trap_difficulty = 25, trap_skill_roll = 0; // retail trap Difficulty / Skill Roll
 		};
 		struct WaypointSpec {
 			float3 pos;
@@ -1631,6 +1632,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					if(auto item = retail::mapItem(ent_table.fileName(ent), ent_table.str(ent, "Sprite"));
 					   item && strcmp(item->proto_type, "other") == 0)
 						triggers.back().trap_proto = item->proto_id;
+					// Retail disarm inputs: the instance's Difficulty (smallMine_dissarm_hard: 1000)
+					// and Skill Roll (the setter's margin, -10..300 on the campaign maps)
+					if(auto diff = ent_table.integer(ent, "Difficulty"))
+						triggers.back().trap_difficulty = *diff;
+					if(auto roll = ent_table.integer(ent, "Skill Roll"))
+						triggers.back().trap_skill_roll = *roll;
 				} else if(lo_path.find("radiation") != string::npos ||
 						  lo_path.find("radzone") != string::npos) {
 					addPointTrigger(float3(fx, fy, fz), float3(18.0f, 10.0f, 18.0f),
@@ -2184,6 +2191,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("target_map", ed_doc.own(t.target_map));
 				if(t.trap_proto)
 					node.addAttrib("trap_proto", t.trap_proto);
+				if(t.trap_difficulty != 25)
+					node.addAttrib("trap_difficulty", t.trap_difficulty);
+				if(t.trap_skill_roll != 0)
+					node.addAttrib("trap_skill_roll", t.trap_skill_roll);
 			}
 		}
 

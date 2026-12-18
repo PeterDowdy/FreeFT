@@ -58,6 +58,10 @@ class Trigger : public Entity {
 	// trap_zone of a converted retail trap: Other_items proto with the retail trap data
 	const string &trapProto() const { return m_trap_proto; }
 	void setTrapProto(string proto) { m_trap_proto = std::move(proto); }
+	// Retail trap "Difficulty" (default 25) and "Skill Roll" (the setter's margin), used by the
+	// retail disarm roll: D = Difficulty + Skill Roll
+	int trapDifficulty() const { return m_trap_difficulty; }
+	int trapSkillRoll() const { return m_trap_skill_roll; }
 
   private:
 	TriggerClassId m_class_id;
@@ -67,6 +71,7 @@ class Trigger : public Entity {
 	string m_target_map, m_tag, m_trap_proto;
 	bool m_active = true;
 	int m_damage = 0;
+	int m_trap_difficulty = 25, m_trap_skill_roll = 0;
 };
 
 }

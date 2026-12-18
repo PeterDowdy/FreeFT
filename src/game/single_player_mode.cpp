@@ -4929,12 +4929,12 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	if(!best_trap)
 		return false;
 
-	// Retail disarm roll (BOS.exe 0x5d0750, retail_effects.h). Map traps carry no Difficulty in
-	// FreeFT (converter); retail mines and traps use Difficulty 25.
-	constexpr int map_trap_difficulty = 25;
+	// Retail disarm roll (BOS.exe 0x5d0750, retail_effects.h) with the map trap's retail
+	// Difficulty and Skill Roll (converter; set by the map's side, never the squad's)
 	RetailDisarmParams params;
 	params.traps_skill = rpg->skills[(int)SkillId::traps];
-	params.difficulty = map_trap_difficulty;
+	params.difficulty = best_trap->trapDifficulty();
+	params.skill_roll = best_trap->trapSkillRoll();
 	params.demolition_expert = hasPerkName(*rpg, "Demolition Expert");
 	params.crazy_bomber = hasPerkName(*rpg, "Crazy Bomber");
 	params.jinxed = hasTrait(*rpg, "Jinxed");
