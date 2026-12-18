@@ -138,6 +138,7 @@ set(SOURCES_freeft_game
     game/bunker_roster.cpp
     game/character.cpp
     game/chr_format.cpp
+    game/character_rules.cpp
     game/container.cpp
     game/combat_rules.cpp
     game/crit_table.cpp
