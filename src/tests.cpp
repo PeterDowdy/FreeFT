@@ -605,8 +605,8 @@ void testPerksVehiclesAndWorldMap() {
 	// 2. VehicleInstance: hull DT/DR mitigation, seat boarding/firing ports, weighted trunk limits
 	VehicleInstance apc("APC", 1, float3(10.0f, 0.0f, 10.0f), 0.0f, 0);
 	CHECK(apc.type == "APC");
-	CHECK(apc.spec().has_turret);
-	CHECK(apc.spec().seat_capacity == 6);
+	CHECK(!apc.spec().has_turret); // retail APC: 7 passengers, no gunner
+	CHECK(apc.spec().seat_capacity == 7);
 	CHECK(apc.spec().firing_ports == 4);
 	CHECK(apc.hp == apc.max_hp && apc.hp == 450);
 
@@ -620,24 +620,32 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK(apc.hp < hp_before && apc.hp > hp_before - 54);
 	CHECK(!apc.destroyed);
 
-	// Seat boarding & firing ports (seat 0 = driver, seat 1 = gunner, seats 2..5 = firing ports)
+	// Seat boarding & firing ports (seat 0 = driver; no turret, so seats 1.. are firing ports)
 	EntityRef driver = makeTestEntityRef(1, 101);
-	EntityRef gunner = makeTestEntityRef(2, 102);
-	EntityRef port1 = makeTestEntityRef(3, 103);
-	EntityRef port2 = makeTestEntityRef(4, 104);
+	EntityRef port1 = makeTestEntityRef(2, 102);
+	EntityRef port2 = makeTestEntityRef(3, 103);
+	EntityRef port3 = makeTestEntityRef(4, 104);
 	int seat = -1;
 	CHECK(apc.board(driver, seat) && seat == 0);
-	CHECK(apc.board(gunner, seat) && seat == 1);
-	CHECK(apc.board(port1, seat) && seat == 2);
-	CHECK(apc.board(port2, seat) && seat == 3);
-	CHECK(apc.hasDriver() && apc.hasGunner());
+	CHECK(apc.board(port1, seat) && seat == 1);
+	CHECK(apc.board(port2, seat) && seat == 2);
+	CHECK(apc.board(port3, seat) && seat == 3);
+	CHECK(apc.hasDriver() && !apc.hasGunner());
 	CHECK(apc.occupantCount() == 4);
 	CHECK(!apc.canFireFromPort(driver));
-	CHECK(!apc.canFireFromPort(gunner));
 	CHECK(apc.canFireFromPort(port1));
-	CHECK(apc.canFireFromPort(port2));
-	CHECK(apc.disembark(port2));
+	CHECK(apc.canFireFromPort(port3));
+	CHECK(apc.disembark(port3));
 	CHECK(apc.occupantCount() == 3);
+
+	// Retail seat counts; only the Tank has a gunner/turret
+	CHECK(VehicleSpec::forType("Buggy").seat_capacity == 1);
+	CHECK(VehicleSpec::forType("Hummer").seat_capacity == 6);
+	CHECK(VehicleSpec::forType("NukeAPC").seat_capacity == 2 && !VehicleSpec::forType("NukeAPC").has_turret);
+	VehicleInstance tank("Tank", 2, float3(0.0f), 0.0f, 0);
+	CHECK(tank.spec().has_turret && tank.spec().seat_capacity == 3);
+	CHECK(tank.board(driver, seat) && seat == 0 && tank.board(port1, seat) && seat == 1);
+	CHECK(tank.hasGunner());
 
 	// Weighted trunk limits (APC trunk capacity = 500 lbs)
 	CHECK_NEAR(apc.trunkCapacity(), 500.0f, 1e-3f);

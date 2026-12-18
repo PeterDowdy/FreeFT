@@ -2858,17 +2858,8 @@ bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
 	if(state.vehicle_hp < 0)
 		state.vehicle_hp = ref_stats.max_hp;
 
-	if(state.vehicle_fuel <= 0.0f)
-		return false;
-
-	if(squadHasPerk("Road Warrior"))
-		amount *= 0.75f;
-	state.vehicle_fuel = max(0.0f, state.vehicle_fuel - amount);
-	if(m_vehicle_initialized) {
-		m_vehicle.fuel = clamp(state.vehicle_fuel, 0.0f, m_vehicle.max_fuel);
-		m_vehicle_inst.fuel = m_vehicle.fuel;
-	}
-	return state.vehicle_fuel > 0.0f;
+	// Retail vehicles use no fuel: travel never runs dry.
+	return true;
 }
 
 string SinglePlayerMode::canonicalVehicleType(const string &name) {
@@ -7065,8 +7056,6 @@ void SinglePlayerMode::tick(double time_diff) {
 			float speed_mult = m_vehicle.speed_mult * (1.0f + float(pilot) * 0.004f);
 			if(has_lead_foot)
 				speed_mult *= 1.20f;
-			if(m_vehicle.fuel <= 0.0f)
-				speed_mult = 0.50f;
 			float ram_dmg = 20.0f * (1.0f + float(pilot) * 0.006f);
 			if(has_road_warrior)
 				ram_dmg *= 1.25f;
@@ -7074,19 +7063,6 @@ void SinglePlayerMode::tick(double time_diff) {
 			float3 prev_pos = m_vehicle.pos;
 			float3 move_delta = driver->pos() - prev_pos;
 			float move_dist = length(move_delta);
-			if(move_dist > 0.01f && move_dist < 25.0f) {
-				if(m_vehicle.fuel > 0.0f) {
-					float fuel_burn = move_dist * 0.08f * (has_road_warrior ? 0.75f : 1.0f);
-					m_vehicle.fuel = max(0.0f, m_vehicle.fuel - fuel_burn);
-					if(m_vehicle.fuel <= 0.0f && m_low_fuel_toast_cooldown <= 0.0) {
-						pushToast(m_vehicle.type + " is out of fuel! Return to Bunker to refuel.");
-						m_low_fuel_toast_cooldown = 10.0;
-					}
-				} else if(m_low_fuel_toast_cooldown <= 0.0) {
-					pushToast(m_vehicle.type + " out of fuel (crawling speed)!");
-					m_low_fuel_toast_cooldown = 10.0;
-				}
-			}
 			if(move_dist > 0.001f && move_dist < 25.0f && speed_mult != 1.0f) {
 				float3 boosted_pos = prev_pos + move_delta * speed_mult;
 				FBox dest_box(boosted_pos, boosted_pos + driver->bboxSize());
