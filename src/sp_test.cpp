@@ -957,6 +957,10 @@ struct EndingSolver {
 				auto pcs = livingPcs();
 				if(!pcs.empty() && step("science on " + c.p1)) {
 					moveInto(pcs[0], tr->boundingBox(), 0);
+					// A skilled user, so the (non-retail) hack roll cannot make the run flaky
+					if(SoldierRPG *rpg = sp.activeSoldierRPG())
+						rpg->skills[(int)SkillId::science] =
+							max(rpg->skills[(int)SkillId::science], 100);
 					sp.toggleNearbySwitch();
 					if(getenv("ENDINGS_DEBUG")) {
 						auto &st = vm.objectStates();
