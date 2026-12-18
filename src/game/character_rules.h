@@ -1,0 +1,125 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+// Retail Fallout Tactics 1.27 character rules (catalogue §1), recovered from BOS.exe:
+// race/trait modifiers @0x608300, SPECIAL->derived @0x6088d0, skill formulas @0x60f320,
+// level-up @0x607b30, XP table @0x4a3e74; stat ranges from tables/races.txt.
+
+#include "game/base.h"
+
+namespace game {
+
+struct SoldierRPG;
+
+enum class RetailRace { human, ghoul, mutant, deathclaw, robot, dog };
+
+// Damage type order used by retail Derived stats: normal, energy, fire, gas, explode, electrical
+enum class RetailDamageType { normal, energy, fire, gas, explode, electrical, count };
+constexpr int retail_damage_type_count = (int)RetailDamageType::count;
+
+struct RetailRaceRules {
+	RetailRace race;
+	const char *id;
+	int hp_base;
+	int perk_rate;			// levels per perk (99 = never)
+	int skill_rate_bonus;	// extra skill points per level
+	int bonus_damage;		// % bonus damage
+	int rad_resist;			// racial radiation resistance
+	int poison_resist;		// racial poison resistance
+	bool fixed_resists;		// robot: rad/poison resist are exactly the racial value (100)
+	int thresh[retail_damage_type_count];
+	int resist[retail_damage_type_count];
+	int stat_min[7];
+	int stat_median[7];
+	int stat_max[7];
+};
+
+struct RetailDerivedStats {
+	int max_hp = 0;
+	int carry_weight = 0;
+	int max_ap = 0;
+	int rad_resist = 0;
+	int poison_resist = 0;
+	int armor_class = 0; // AG + perk/trait AC (armour not included)
+	int crit_chance = 0;
+	int heal_rate = 0;
+	int melee_damage = 0;
+	int bonus_damage = 0;
+	int skill_rate = 0;
+	int perk_rate = 0;
+	int thresh[retail_damage_type_count] = {};
+	int resist[retail_damage_type_count] = {};
+};
+
+namespace retail {
+
+	constexpr int max_level = 50;
+	constexpr int skill_cap = 300;
+	constexpr int tag_bonus = 20;
+	constexpr int never_perk_rate = 99;
+	constexpr int num_skills = 18;
+
+	RetailRace raceFromString(const string &race);
+	const RetailRaceRules &raceRules(RetailRace race);
+	const RetailRaceRules &raceRules(const string &race);
+
+	// Experience needed to reach given level (level 1 = 0)
+	int xpForLevel(int level);
+	int levelForXP(int xp);
+
+	// Base value of skill (SkillId order) derived from SPECIAL {S,P,E,C,I,A,L}
+	int skillBase(int skill, const int special[7]);
+	// Skill % gained per skill point bought
+	inline int skillGainPerPoint(bool tagged) { return tagged ? 2 : 1; }
+	// Skill points needed to raise a skill by one step (exe 0x60f9f0)
+	int skillPointCost(int current_skill);
+
+	inline int baseActionPoints(int agi) { return 5 + agi / 2; }
+	int hpPerLevel(int end, bool brutish_hulk, int lifegiver_ranks);
+
+	// Brotherhood ranks (exe @0x4a8f30): 0 Civilian, 1 Initiate ... 13 General
+	constexpr int rank_count = 14;
+	const char *rankName(int idx);
+	int rankIndex(const string &name); // -1 if not a retail rank
+	// FreeFT promotion placeholder (retail promotions are scripted): Initiate at L1, one rank
+	// every 2 levels up to General at L25
+	int rankIndexForLevel(int level);
+	// Recruit tier (bunker_roster min_rank_idx 0..5) -> required rank index
+	int recruitTierRankIndex(int tier);
+	// Reputation title (exe @0x4a8f6c, lookup 0x2300b0)
+	const char *reputationTitle(int reputation);
+
+	// SPECIAL/skill modifiers granted by a trait
+	void traitModifiers(const string &trait, int special_delta[7], int skill_delta[num_skills]);
+
+}
+
+// SoldierRPG-aware helpers
+int retailPerkRank(const SoldierRPG &rpg, const char *perk);
+bool retailHasTrait(const SoldierRPG &rpg, const char *trait);
+RetailDerivedStats retailDerivedStats(const SoldierRPG &rpg);
+// HP gained from level-ups so far (stored per soldier; estimated for old saves)
+int retailLevelHP(const SoldierRPG &rpg);
+// Base SPECIAL (before trait modifiers)
+void retailBaseSpecial(const SoldierRPG &rpg, int out[7]);
+void retailSpecial(const SoldierRPG &rpg, int out[7]);
+
+// Skill bonuses granted directly by perks (flat retail amounts)
+void retailPerkSkillBonus(const string &perk, int skill_delta[retail::num_skills]);
+
+// Recompute all skills from SPECIAL: base + tag bonus + trait & perk modifiers (no bought points)
+void retailInitSkills(SoldierRPG &rpg);
+// After SPECIAL changed, shift skills by the change of their SPECIAL-derived base
+void retailRebaseSkills(SoldierRPG &rpg, const int old_special[7]);
+
+struct RetailLevelUp {
+	int hp_gain = 0;
+	int sp_gain = 0;
+	bool perk = false;
+};
+// Applies a single retail level-up (exe 0x607b30) to rpg (level must already be incremented)
+RetailLevelUp retailApplyLevelUp(SoldierRPG &rpg);
+
+}

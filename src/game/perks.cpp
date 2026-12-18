@@ -3,7 +3,10 @@
 
 #include "game/perks.h"
 
+#include "game/character_rules.h"
+
 #include <cctype>
+#include <sstream>
 #include <fwk/io/xml.h>
 
 namespace game {
@@ -71,17 +74,30 @@ bool PerkDatabase::parseXmlDocument(const fwk::XmlDocument &doc) const {
 				continue;
 			if(p.id.empty())
 				p.id = toLowerTrimmed(p.name);
+			p.retail_index = node.tryAttrib<int>("retail_index", -1);
 			p.min_level = node.tryAttrib<int>("min_level", 3);
-			p.max_ranks = max(1, node.tryAttrib<int>("max_ranks", 1));
-			p.min_str = node.tryAttrib<int>("min_str", 0);
-			p.min_per = node.tryAttrib<int>("min_per", 0);
-			p.min_end = node.tryAttrib<int>("min_end", 0);
-			p.min_cha = node.tryAttrib<int>("min_cha", 0);
-			p.min_int = node.tryAttrib<int>("min_int", 0);
-			p.min_agi = node.tryAttrib<int>("min_agi", 0);
-			p.min_lck = node.tryAttrib<int>("min_lck", 0);
-			p.min_skill_idx = node.tryAttrib<int>("min_skill_idx", -1);
-			p.min_skill_val = node.tryAttrib<int>("min_skill_val", 0);
+			int ranks = node.tryAttrib<int>("ranks", node.tryAttrib<int>("max_ranks", 1));
+			p.disabled = ranks < 0;
+			p.max_ranks = max(1, ranks);
+			if(string special(node.tryAttrib("special", "")); !special.empty()) {
+				std::istringstream iss(special);
+				for(int i = 0; i < 7; i++)
+					iss >> p.special_req[i];
+			} else {
+				static const char *s_legacy[7] = {"min_str", "min_per", "min_end", "min_cha",
+												  "min_int", "min_agi", "min_lck"};
+				for(int i = 0; i < 7; i++)
+					p.special_req[i] = node.tryAttrib<int>(s_legacy[i], 0);
+			}
+			p.skill1 = retailSkillIndex(string(node.tryAttrib("skill1", "")));
+			p.skill1_val = node.tryAttrib<int>("skill1_val", 0);
+			p.skill2 = retailSkillIndex(string(node.tryAttrib("skill2", "")));
+			p.skill2_val = node.tryAttrib<int>("skill2_val", 0);
+			p.skill_op = node.tryAttrib<int>("skill_op", 0);
+			p.effect_stat = string(node.tryAttrib("effect_stat", ""));
+			p.effect_amount = node.tryAttrib<int>("effect_amount", 0);
+			p.exclude_races = string(node.tryAttrib("exclude_races", ""));
+			p.only_race = string(node.tryAttrib("only_race", ""));
 			p.races = string(node.tryAttrib("races", "all"));
 			p.desc = string(node.tryAttrib("desc", ""));
 			m_perks.emplace_back(std::move(p));
@@ -98,6 +114,7 @@ bool PerkDatabase::parseXmlDocument(const fwk::XmlDocument &doc) const {
 			if(t.id.empty())
 				t.id = toLowerTrimmed(t.name);
 			t.races = string(node.tryAttrib("races", "all"));
+			t.racial = node.tryAttrib<int>("racial", 0) != 0;
 			t.desc = string(node.tryAttrib("desc", ""));
 			m_traits.emplace_back(std::move(t));
 		}
@@ -138,15 +155,11 @@ void PerkDatabase::loadFallback() const {
 		def.name = name;
 		def.min_level = min_lv;
 		def.max_ranks = max_r;
-		def.min_str = s;
-		def.min_per = p;
-		def.min_end = e;
-		def.min_cha = c;
-		def.min_int = i;
-		def.min_agi = a;
-		def.min_lck = l;
-		def.min_skill_idx = sk_idx;
-		def.min_skill_val = sk_val;
+		int req[7] = {s, p, e, c, i, a, l};
+		for(int n = 0; n < 7; n++)
+			def.special_req[n] = req[n];
+		def.skill1 = sk_idx;
+		def.skill1_val = sk_val;
 		def.races = races;
 		def.desc = desc;
 		m_perks.emplace_back(std::move(def));
@@ -229,10 +242,8 @@ void PerkDatabase::loadFallback() const {
 	addTrait("vat_skin", "Vat Skin", "mutant", "+10 Armor Class, -1 Perception and Charisma.");
 	addTrait("tech_wizard", "Tech Wizard", "human,ghoul,robot",
 			 "+15% Science, Repair, and Lockpick; -1 Perception.");
-	addTrait("domesticated", "Domesticated", "dog",
+	addTrait("domesticated", "Domesticated", "deathclaw",
 			 "+2 Intelligence and Charisma, -2 base Melee Damage.");
-	addTrait("sex_appeal", "Sex Appeal", "human",
-			 "Improved reactions with opposite-sex NPCs, penalties with same-sex NPCs.");
 }
 
 const vector<PerkDef> &PerkDatabase::allPerks() const {
@@ -270,9 +281,11 @@ const TraitDef *PerkDatabase::findTrait(const string &name) const {
 }
 
 int PerkDatabase::perkLevelInterval(const string &race, bool has_skilled_trait) {
-	string r = normalizeRace(race);
-	int base_interval = (r == "human" || r == "ghoul") ? 3 : 4;
-	return base_interval + (has_skilled_trait ? 1 : 0);
+	// Retail perk rate: Human 3, Ghoul/Mutant/Deathclaw 4, Dog 2, Robot 99 (never); Skilled +1
+	int rate = retail::raceRules(race).perk_rate;
+	if(rate >= retail::never_perk_rate)
+		return rate;
+	return rate + (has_skilled_trait ? 1 : 0);
 }
 
 bool PerkDatabase::isRaceAllowed(const string &allowed_races, const string &race) const {
@@ -295,29 +308,90 @@ bool PerkDatabase::isRaceAllowed(const string &allowed_races, const string &race
 	return false;
 }
 
+
+int PerkDatabase::retailSkillIndex(const string &name) {
+	static const char *s_names[18] = {
+		"smallguns", "bigguns", "energyweapons", "unarmed",	 "meleeweapons", "throwing",
+		"firstaid",	 "doctor",	"sneak",		 "lockpick", "steal",		 "traps",
+		"science",	 "repair",	"pilot",		 "barter",	 "gambling",	 "outdoorsman",
+	};
+	string n;
+	for(char c : name)
+		if(!std::isspace(static_cast<unsigned char>(c)) && c != '_')
+			n.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+	if(n.empty())
+		return -1;
+	if(n == "melee")
+		return 4;
+	for(int i = 0; i < 18; i++)
+		if(n == s_names[i])
+			return i;
+	return -1;
+}
+
+const char *PerkDatabase::retailRaceName(const string &race) {
+	switch(retail::raceFromString(race)) {
+	case RetailRace::ghoul: return "Ghoul";
+	case RetailRace::mutant: return "Mutant";
+	case RetailRace::deathclaw: return "Deathclaw";
+	case RetailRace::robot: return "RobotHumanoid";
+	case RetailRace::dog: return "Dog";
+	default: return "Human";
+	}
+}
+
+bool PerkDatabase::isPerkRaceAllowed(const PerkDef &p, const string &race) const {
+	string rname = toLowerTrimmed(retailRaceName(race));
+	if(!p.only_race.empty() && toLowerTrimmed(p.only_race).find(rname) == string::npos)
+		return false;
+	if(!p.exclude_races.empty() && toLowerTrimmed(p.exclude_races).find(rname) != string::npos)
+		return false;
+	return isRaceAllowed(p.races, race);
+}
+
 bool PerkDatabase::meetsRequirements(const PerkDef &p, int level, const int special[7],
-									 const int skills[15], const string &race,
-									 int current_ranks) const {
-	if(current_ranks >= p.max_ranks)
+									 const int racial_max[7], const int skills[18],
+									 const string &race, int current_ranks) const {
+	// Retail perk eligibility (exe 0x60ec70)
+	if(p.disabled || current_ranks >= p.max_ranks)
 		return false;
 	if(level < p.min_level)
 		return false;
-	if(!isRaceAllowed(p.races, race))
+	if(!isPerkRaceAllowed(p, race))
 		return false;
 
 	if(special) {
 		for(int i = 0; i < 7; i++) {
-			int req = p.minSpecial(i);
-			if(req > 0 && special[i] < req)
-				return false;
+			int req = p.special_req[i];
+			if(req == PerkDef::below_racial_max) {
+				if(racial_max && special[i] >= racial_max[i])
+					return false;
+			} else if(req > 0) {
+				if(special[i] < req)
+					return false;
+			} else if(req < 0) {
+				if(special[i] >= -req)
+					return false;
+			}
 		}
 	}
 
-	if(p.min_skill_idx >= 0 && p.min_skill_idx < 15 && p.min_skill_val > 0) {
-		if(!skills || skills[p.min_skill_idx] < p.min_skill_val)
+	auto skillOk = [&](int idx, int val) {
+		return skills && idx >= 0 && idx < 18 && skills[idx] >= val;
+	};
+	bool has1 = p.skill1 >= 0 && p.skill1_val > 0;
+	bool has2 = p.skill2 >= 0 && p.skill2_val > 0;
+	if(has1 && has2) {
+		bool ok1 = skillOk(p.skill1, p.skill1_val), ok2 = skillOk(p.skill2, p.skill2_val);
+		if(p.skill_op == 2 ? !(ok1 && ok2) : !(ok1 || ok2))
+			return false;
+	} else if(has1) {
+		if(!skillOk(p.skill1, p.skill1_val))
+			return false;
+	} else if(has2) {
+		if(!skillOk(p.skill2, p.skill2_val))
 			return false;
 	}
-
 	return true;
 }
 

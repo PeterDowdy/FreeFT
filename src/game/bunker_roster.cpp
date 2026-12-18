@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/bunker_roster.h"
+#include "game/character_rules.h"
 
 #include <algorithm>
 #include <cctype>
@@ -251,7 +252,7 @@ vector<const RetailRecruit *> BunkerRoster::availableRecruits(int bunker_tier, i
 	for(const auto &r : allRecruits()) {
 		if(r.min_bunker > tier)
 			continue;
-		if(r.min_rank_idx > rank)
+		if(retail::recruitTierRankIndex(r.min_rank_idx) > rank)
 			continue;
 		if(hired_names.count(r.name) > 0)
 			continue;
