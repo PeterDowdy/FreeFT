@@ -21,6 +21,7 @@ Trigger::Trigger(CXmlNode node) : Entity(Sprite::getDummy(), node) {
 	m_tag = string(node.tryAttrib("tag", ""));
 	m_active = node.attrib<int>("active", 1) != 0;
 	m_damage = node.attrib<int>("damage", 0);
+	m_trap_proto = string(node.tryAttrib("trap_proto", ""));
 }
 
 Trigger::Trigger(MemoryStream &sr) : Entity(Sprite::getDummy(), sr) {
@@ -52,6 +53,8 @@ XmlNode Trigger::save(XmlNode parent) const {
 		out.addAttrib("active", 0);
 	if(m_damage != 0)
 		out.addAttrib("damage", m_damage);
+	if(!m_trap_proto.empty())
+		out.addAttrib("trap_proto", out.own(m_trap_proto));
 	return out;
 }
 

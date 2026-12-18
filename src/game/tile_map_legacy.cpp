@@ -250,13 +250,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 	bool is_campaign_mod_base =
 		(base_map_name == "mission02" || base_map_name == "mission05" || base_map_name == "mission06");
-	bool is_mod_base = is_campaign_mod_base || (base_map_name == "lost vault");
+	bool is_mp_mod_base = base_map_name == "lost vault";
+	bool is_mod_base = is_campaign_mod_base || is_mp_mod_base;
 	bool is_bunker = (base_map_name.size() >= 6 && base_map_name.compare(0, 6, "bunker") == 0);
 
+	// .mod bases (FreeFT .mod files are diffs against the converted tile map): the retail
+	// entities and triggers go to a sibling <map>.sp.xml (loaded by Level when the map itself
+	// has no entity_map), so the base stays bit-identical.
 	XmlDocument sp_doc;
-	XmlDocument &ed_doc = is_campaign_mod_base ? sp_doc : doc;
+	XmlDocument &ed_doc = is_mod_base ? sp_doc : doc;
+	string sp_doc_path = format("data/maps/%.sp.xml", base_map_name);
+	if(is_mp_mod_base) // MP Assault map: keep its directory and case ("Assault/Lost Vault")
+		sp_doc_path = "data/maps/Assault/Lost Vault.sp.xml";
 
-	if((!is_mod_base || is_campaign_mod_base) && box_min.x != INT_MAX && out.dimensions().x >= 2 &&
+	if(box_min.x != INT_MAX && out.dimensions().x >= 2 &&
 	   out.dimensions().y >= 2) {
 		auto readI32 = [&](int off) -> i32 {
 			i32 v = 0;
@@ -341,6 +348,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string tag;
 			string target_map;
 			int damage = 0;
+			const char *trap_proto = nullptr; // trap_zone: Other_items trap proto
 		};
 		struct WaypointSpec {
 			float3 pos;
@@ -1607,6 +1615,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					}
 					addPointTrigger(float3(fx, fy, fz), float3(8.0f, 6.0f, 8.0f), "trap_zone",
 									std::move(trig_tag), dmg);
+					// Retail trap entity -> Other_items trap proto (damage roll, type, radius)
+					if(auto item = retail::mapItem(ent_table.fileName(ent), ent_table.str(ent, "Sprite"));
+					   item && strcmp(item->proto_type, "other") == 0)
+						triggers.back().trap_proto = item->proto_id;
 				} else if(lo_path.find("radiation") != string::npos ||
 						  lo_path.find("radzone") != string::npos) {
 					addPointTrigger(float3(fx, fy, fz), float3(18.0f, 10.0f, 18.0f),
@@ -1628,7 +1640,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							(!display_name.empty() ? display_name : string("ForceBarrier"));
 					addPointTrigger(float3(fx, fy, fz), float3(10.0f, 10.0f, 10.0f),
 									"force_barrier", std::move(trig_tag));
-				} else if((lo_path.find("vehicles/") != string::npos ||
+				} else if(ent_class == "Breakable" && toLower(tag_name) == "goal") {
+					// MP Assault objective (Uphill Battle: three fuel tanks tagged "Goal",
+					// "VICTORY - Gastanks Dead" when Quantity - Unit Goal reaches 0)
+					addPointTrigger(float3(fx, fy, fz), float3(10.0f, 10.0f, 10.0f),
+									"objective_zone", tag_name);
+				} else if(ent_class != "Breakable" &&
+						  (lo_path.find("vehicles/") != string::npos ||
 						   lo_path.find("hummer") != string::npos ||
 						   lo_path.find("buggy") != string::npos ||
 						   lo_path.find("apc") != string::npos ||
@@ -2150,6 +2168,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("tag", ed_doc.own(t.tag));
 				if(!t.target_map.empty())
 					node.addAttrib("target_map", ed_doc.own(t.target_map));
+				if(t.trap_proto)
+					node.addAttrib("trap_proto", t.trap_proto);
 			}
 		}
 
@@ -2644,11 +2664,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
-		if(is_campaign_mod_base &&
+		if(is_mod_base &&
 		   (sp_doc.child("entity_map") || sp_doc.child("trigger_script") ||
 			sp_doc.child("waypoints") || sp_doc.child("lights") ||
 			sp_doc.child("ambient_emitters")))
-			sp_doc.save(format("data/maps/%.sp.xml", base_map_name)).check();
+			sp_doc.save(sp_doc_path).check();
 	}
 
 	return doc.save(sr_out);

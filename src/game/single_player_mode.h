@@ -15,6 +15,8 @@
 
 namespace game {
 
+class Trigger;
+
 struct RetailRecruit;
 
 enum class CombatMode { real_time, ctb, turn_based, itb };
@@ -505,6 +507,9 @@ class SinglePlayerMode : public GameMode {
 	int applyRetailConsumable(Actor *actor, SoldierRPG &rpg, const string &name,
 							  const OtherItemProto &);
 	bool placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_id);
+	// Sets off a converted retail map trap (trap_zone with a trap proto): retail Min..Max damage x
+	// ammo variant, damage type and radius from Other_items. False if the trap has no retail data.
+	bool detonateRetailMapTrap(Trigger &trap);
 	bool useToolCharge(Actor *actor, SoldierRPG &rpg, const char *skill);
 	void tickRetailItems(Actor *actor, SoldierRPG &rpg, const string &name, double game_seconds);
 

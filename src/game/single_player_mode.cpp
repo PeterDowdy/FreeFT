@@ -4923,7 +4923,9 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	}
 
 	int dmg = best_trap->damage() > 0 ? best_trap->damage() : 35;
-	actor->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f), best_trap->ref());
+	if(!detonateRetailMapTrap(*best_trap))
+		actor->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f),
+						best_trap->ref());
 	best_trap->setActive(false);
 	m_detected_traps.erase(best_trap->ref().index());
 	pushToast("Failed to disarm trap!");
@@ -8255,8 +8257,9 @@ void SinglePlayerMode::tick(double time_diff) {
 							continue;
 						}
 						int dmg = trigger->damage() > 0 ? trigger->damage() : 35;
-						actor->onImpact(DamageType::explosive, float(dmg),
-										float3(0.0f, 8.0f, 0.0f), trigger->ref());
+						if(!detonateRetailMapTrap(*trigger))
+							actor->onImpact(DamageType::explosive, float(dmg),
+											float3(0.0f, 8.0f, 0.0f), trigger->ref());
 						trigger->setActive(false);
 						m_detected_traps.erase(trap_idx);
 						pushToast("Triggered mine/trap!");
@@ -8696,6 +8699,45 @@ bool SinglePlayerMode::consumeRetailItem(Actor *actor, SoldierRPG &rpg, const st
 	SoldierEffectHost host(*this, m_world, actor, rpg, name);
 	int healed = useRetailConsumable(rpg, proto, host, add_mult);
 	pushToast("Used " + proto.name + (healed > 0 ? " (+" + std::to_string(healed) + " HP)" : string()));
+	return true;
+}
+
+bool SinglePlayerMode::detonateRetailMapTrap(Trigger &trap) {
+	if(trap.trapProto().empty())
+		return false;
+	ProtoIndex pidx = findProto(trap.trapProto(), ProtoId::other);
+	if(!pidx.isValid())
+		return false;
+	const auto &proto = static_cast<const OtherItemProto &>(getProto(pidx));
+	if(!proto.trap)
+		return false;
+	const auto &td = *proto.trap;
+	float3 center = trap.boundingBox().center();
+	float radius = max(1.0f, td.radius) * retail_tile_units;
+	vector<EntityRef> victims;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *other = m_world.refEntity<Actor>(n);
+		if(other && !other->isDead() &&
+		   (distance(other->boundingBox(), trap.boundingBox()) <= 0.0f ||
+			distance(other->boundingBox().center(), center) <= radius))
+			victims.push_back(other->ref());
+	}
+	for(auto ref : victims) {
+		Actor *other = m_world.refEntity<Actor>(ref);
+		if(!other)
+			continue;
+		float d = distance(other->boundingBox().center(), center);
+		float falloff = clamp(1.0f - d / (radius * 1.25f), 0.35f, 1.0f);
+		float rolled = float(td.min_dmg) + float(td.max_dmg - td.min_dmg) * m_world.random();
+		float3 dir = other->pos() - center;
+		float len = length(dir);
+		float3 force = len > 0.001f ? (dir / len) * 22.0f : float3(0.0f, 10.0f, 0.0f);
+		other->onImpact(td.damage_type, rolled * td.dmg_mult * falloff, force, trap.ref(), 0.0f,
+						1.0f - td.armour_mult);
+	}
+	if(td.damage_type == DamageType::explosive)
+		audio::playSound("grenadeexplode", 1.0f);
+	pushToast(proto.name + " triggered!");
 	return true;
 }
 

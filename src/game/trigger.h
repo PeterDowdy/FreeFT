@@ -55,12 +55,16 @@ class Trigger : public Entity {
 	int damage() const { return m_damage; }
 	void setDamage(int dmg) { m_damage = dmg; }
 
+	// trap_zone of a converted retail trap: Other_items proto with the retail trap data
+	const string &trapProto() const { return m_trap_proto; }
+	void setTrapProto(string proto) { m_trap_proto = std::move(proto); }
+
   private:
 	TriggerClassId m_class_id;
 	int m_faction_id, m_spawn_limit;
 	float m_spawn_delay;
 	float3 m_box_size;
-	string m_target_map, m_tag;
+	string m_target_map, m_tag, m_trap_proto;
 	bool m_active = true;
 	int m_damage = 0;
 };
