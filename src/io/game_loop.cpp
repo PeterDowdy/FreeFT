@@ -58,11 +58,11 @@ GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main, bo
 	DASSERT(world && world->mode() == World::Mode::single_player);
 	m_gfx_device = &gfx_device;
 	m_world = world;
-	if(!loaded_from_save) {
-		auto &cs = SinglePlayerMode::campaignState();
-		cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 3));
+	auto &cs = SinglePlayerMode::campaignState();
+	// Retail game.difficulty is a global option: it also applies to loaded campaigns
+	cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 3));
+	if(!loaded_from_save)
 		cs.tough_guy = m_config.tough_guy;
-	}
 	m_world->assignGameMode<SinglePlayerMode>(Character("Player", "CORE_prefab2", "male"));
 	m_controller.reset(new Controller(gfx_device, m_world));
 }

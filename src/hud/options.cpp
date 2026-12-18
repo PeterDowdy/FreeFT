@@ -3,6 +3,7 @@
 
 #include "hud/options.h"
 #include "audio/device.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 #include "hud/button.h"
 #include "res_manager.h"
@@ -765,6 +766,9 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			return true;
 		} else if(event.source == m_btn_opt_done) {
 			m_pending_config.save();
+			// Retail game.difficulty is a live game option, not fixed at campaign start
+			game::SinglePlayerMode::campaignState().difficulty =
+				static_cast<game::Difficulty>(clamp(m_pending_config.difficulty, 0, 3));
 			applyAudioPreview(m_pending_config);
 			s_keybind_revision++;
 			m_options_session_active = false;

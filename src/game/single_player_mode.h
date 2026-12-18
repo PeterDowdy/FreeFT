@@ -315,7 +315,6 @@ class SinglePlayerMode : public GameMode {
 		return (m == CombatMode::turn_based || m == CombatMode::itb) && !m_enemy_turn;
 	}
 	float enemyTurnRemaining() const { return float(m_enemy_turn_timer); }
-	void deleteCampaignSaves();
 	void setPendingCameraTarget(const float3 &pos);
 	bool hasPendingCameraTarget() const { return m_has_pending_camera_target; }
 	float3 consumePendingCameraTarget();

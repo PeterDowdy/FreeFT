@@ -4808,7 +4808,7 @@ void Controller::onInput(const InputEvent &event) {
 	}
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
-		bool tough_guy = SinglePlayerMode::campaignState().tough_guy;
+		// Retail Tough Guy has no permadeath: failure offers the normal retry/bunker choice
 		auto retryMission = [&]() {
 			sp->dismissMissionFail();
 			m_requested_map = string(m_world->mapName());
@@ -4820,24 +4820,7 @@ void Controller::onInput(const InputEvent &event) {
 				bunker = "bunker01.xml";
 			m_requested_map = std::move(bunker);
 		};
-		auto exitToMainMenuToughGuy = [&]() {
-			sp->deleteCampaignSaves();
-			sp->dismissMissionFail();
-			m_is_exiting = 1;
-		};
-		if(tough_guy) {
-			if(event.keyDown(InputKey::esc)) {
-				exitToMainMenuToughGuy();
-			} else if(event.mouseButtonDown(InputButton::left)) {
-				float2 vp_size = float2(m_gfx_device.window_ref->size());
-				float2 mpos = float2(event.mousePos());
-				FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
-				FRect menu_btn(float2(panel.x() + 24.0f, panel.ey() - 56.0f),
-							   float2(panel.ex() - 24.0f, panel.ey() - 14.0f));
-				if(pointInRect(mpos, menu_btn))
-					exitToMainMenuToughGuy();
-			}
-		} else if(event.keyDown('r') || event.keyDown(InputKey::enter) ||
+		if(event.keyDown('r') || event.keyDown(InputKey::enter) ||
 				  event.keyDown(InputKey::kp_enter)) {
 			retryMission();
 		} else if(event.keyDown('b') || event.keyDown(InputKey::esc)) {
@@ -9267,28 +9250,6 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	string wrapped = wrapText(font, reason, panel.width() - 48.0f);
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 64.0f),
 			  {(IColor)FColor(0.96f, 0.92f, 0.88f, 1.0f), ColorId::black}, wrapped);
-
-	bool tough_guy = SinglePlayerMode::campaignState().tough_guy;
-	if(tough_guy) {
-		string permadeath_msg =
-			"TOUGH GUY PERMADEATH — Campaign Save Deleted. Press [ESC] for Main Menu.";
-		string wrapped_pd = wrapText(font, permadeath_msg, panel.width() - 48.0f);
-		font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 124.0f),
-				  {(IColor)FColor(1.0f, 0.42f, 0.30f, 1.0f), ColorId::black}, wrapped_pd);
-
-		FRect menu_btn(float2(panel.x() + 24.0f, panel.ey() - 56.0f),
-					   float2(panel.ex() - 24.0f, panel.ey() - 14.0f));
-		bool hovered = pointInRect(mpos, menu_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(menu_btn, hovered ? FColor(0.24f, 0.08f, 0.08f, 0.96f) :
-												 FColor(0.11f, 0.05f, 0.05f, 0.92f));
-		canvas.addRect(menu_btn, hovered ? FColor(1.0f, 0.45f, 0.35f, 0.98f) :
-										   FColor(0.90f, 0.30f, 0.24f, 0.92f));
-		font.draw(canvas, float2(menu_btn.x() + 14.0f, menu_btn.y() + 12.0f),
-				  {(IColor)FColor(1.0f, 0.92f, 0.88f, 1.0f), ColorId::black},
-				  "[ESC] Return to Main Menu");
-		return;
-	}
 
 	FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
 					float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
