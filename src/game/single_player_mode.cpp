@@ -2144,9 +2144,10 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 		if(actor->hitPoints() * 4 < max_hp)
 			mult *= 0.80f;
 	}
-	if(dmg_type == DamageType::electric && hasPerkName(*rpg, "EMP Shielding") &&
+	// EMP Shielding is a retail robot trait: electricalResist +30
+	if(dmg_type == DamageType::electric && hasTrait(*rpg, "EMP Shielding") &&
 	   isRobotSoldier(*rpg, actor))
-		mult *= 0.50f;
+		mult *= 0.70f;
 	if(rpg->psycho_timer > 0.0)
 		mult *= 0.75f;
 	if(rpg->mutie_timer > 0.0)
@@ -6875,8 +6876,8 @@ void SinglePlayerMode::tick(double time_diff) {
 							const SoldierRPG *target_rpg = soldierRPGForEntity(other->ref());
 							if(isRobotActor(other, target_rpg)) {
 								dmg *= 2.0f;
-								if(target_rpg && hasPerkName(*target_rpg, "EMP Shielding"))
-									dmg *= 0.50f;
+								if(target_rpg && hasTrait(*target_rpg, "EMP Shielding"))
+									dmg *= 0.70f;
 							}
 						}
 						other->onImpact(dmg_type, dmg, force, source_ref);
