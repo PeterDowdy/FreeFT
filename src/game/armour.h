@@ -15,18 +15,25 @@ struct ArmourProto : public ProtoImpl<ArmourProto, ItemProto, ProtoId::armour> {
 	float damageResistance(DamageType dt) const;
 
 	// Per-damage-type DT/DR slots:
-	// 0:normal, 1:laser, 2:fire, 3:plasma, 4:explosive, 5:electric, 6:emp
+	// 0:normal, 1:laser, 2:fire, 3:plasma, 4:explosive, 5:electric, 6:emp, 7:gas
+	// (retail energy = laser; retail plasma weapons deal fire damage)
+	static constexpr int num_slots = 8;
 	static int damageTypeSlot(DamageType type);
+
+	// Retail armour "Effect" attribs (e.g. {"strength", 3}, {"sneak", -75}, {"radiationResist", 30})
+	int effect(Str attrib_name) const;
 
 	ArmourClass class_id;
 	float damage_resistance;
 	float melee_mod;
 	int armor_class = 0;
-	float dt[7] = {};
-	float dr[7] = {};
-	bool has_custom_dt[7] = {};
-	bool has_custom_dr[7] = {};
+	float dt[num_slots] = {};
+	float dr[num_slots] = {};
+	bool has_custom_dt[num_slots] = {};
+	bool has_custom_dr[num_slots] = {};
 	int cost = 0;
+	int min_str = 0;
+	vector<Pair<string, int>> effects;
 	string sound_prefix;
 };
 

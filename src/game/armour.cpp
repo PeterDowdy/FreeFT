@@ -35,9 +35,18 @@ int ArmourProto::damageTypeSlot(DamageType type) {
 		return 4;
 	case DamageType::electric:
 		return 5;
+	case DamageType::gas:
+		return 7;
 	default:
 		return 6;
 	}
+}
+
+int ArmourProto::effect(Str attrib_name) const {
+	for(auto &[name, value] : effects)
+		if(name == attrib_name)
+			return value;
+	return 0;
 }
 
 ArmourProto::ArmourProto(const TupleParser &parser) : ProtoImpl(parser) {
@@ -62,23 +71,36 @@ ArmourProto::ArmourProto(const TupleParser &parser) : ProtoImpl(parser) {
 			armor_class = clamp(int(damage_resistance * 40.0f), 0, 25);
 	}
 
-	static constexpr const char *s_dt_cols[7] = {"dt_normal", "dt_laser",     "dt_fire",
-												 "dt_plasma", "dt_explosive", "dt_electric",
-												 "dt_emp"};
-	static constexpr const char *s_dr_cols[7] = {"dr_normal", "dr_laser",     "dr_fire",
-												 "dr_plasma", "dr_explosive", "dr_electric",
-												 "dr_emp"};
-	static constexpr DamageType s_slot_types[7] = {
+	static constexpr const char *s_dt_cols[num_slots] = {
+		"dt_normal", "dt_laser", "dt_fire", "dt_plasma", "dt_explosive", "dt_electric", "dt_emp",
+		"dt_gas"};
+	static constexpr const char *s_dr_cols[num_slots] = {
+		"dr_normal", "dr_laser", "dr_fire", "dr_plasma", "dr_explosive", "dr_electric", "dr_emp",
+		"dr_gas"};
+	static constexpr DamageType s_slot_types[num_slots] = {
 		DamageType::bullet,    DamageType::laser,    DamageType::fire, DamageType::plasma,
-		DamageType::explosive, DamageType::electric, DamageType::electric};
+		DamageType::explosive, DamageType::electric, DamageType::electric, DamageType::gas};
 
-	for(int i = 0; i < 7; i++) {
+	for(int i = 0; i < num_slots; i++) {
 		has_custom_dt[i] = tryParseOptional(parser, s_dt_cols[i], dt[i]);
 		has_custom_dr[i] = tryParseOptional(parser, s_dr_cols[i], dr[i]);
 	}
 
+	tryParseOptional(parser, "min_str", min_str);
+	if(parser.has("effects")) {
+		// Format: "name:value name:value ..."
+		TextParser eparser(parser("effects"));
+		while(!eparser.empty()) {
+			string token;
+			eparser >> token;
+			auto colon = token.find(':');
+			if(colon != string::npos)
+				effects.emplace_back(token.substr(0, colon), atoi(token.c_str() + colon + 1));
+		}
+	}
+
 	// Populate fallback class DT/DR values for any slot without explicit table columns
-	for(int i = 0; i < 7; i++) {
+	for(int i = 0; i < num_slots; i++) {
 		if(!has_custom_dt[i])
 			dt[i] = damageThreshold(s_slot_types[i]);
 		if(!has_custom_dr[i])

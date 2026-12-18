@@ -502,6 +502,9 @@ static int soldierMaxHP(const Actor *actor, const SoldierRPG *rpg) {
 
 static int effectiveStrength(const SoldierRPG &rpg, const Actor *actor) {
 	int str = rpg.str;
+	// Retail armour Effect attribs: Power Armour STR +3, Advanced Power Armour +4 ...
+	if(actor)
+		str += actor->inventory().armour().proto().effect("strength");
 	if(actor && !actor->isDead() && hasPerkName(rpg, "Adrenaline Rush")) {
 		int max_hp = soldierMaxHP(actor, &rpg);
 		if(actor->hitPoints() * 2 < max_hp)
@@ -3869,11 +3872,8 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 		if(weapon.isDummy()) {
 			cost = 3;
 		} else {
-			const WeaponProto &wp = weapon.proto();
-			if(mode == AttackMode::burst)
-				cost = wp.ap_burst > 0 ? wp.ap_burst : (wp.ap_single > 0 ? wp.ap_single + 1 : 6);
-			else
-				cost = wp.ap_single > 0 ? wp.ap_single : (is_ranged_attack ? 4 : 3);
+			// Retail per-mode action-cost type (falls back to ap_single / ap_burst)
+			cost = weapon.proto().apCost(mode);
 		}
 		if(aim_zone != 0)
 			cost += 1;
