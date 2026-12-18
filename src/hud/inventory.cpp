@@ -892,54 +892,110 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			{
 				FRect crt(r.x() + 214.0f, r.y() + 190.0f, r.x() + 368.0f, r.y() + 328.0f);
 				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-				out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.88f * a));
-				out.addRect(crt, FColor(0.24f, 0.62f, 0.24f, 0.88f * a));
-				out.setMaterial({});
+				out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.90f * a));
+				out.addRect(crt, FColor(0.24f, 0.62f, 0.24f, 0.90f * a));
 
 				int max_hp = sp ? sp->soldierMaxHPForEntity(actor->ref()) :
 								  (int)actor->proto().actor->hit_points;
-				int ac = rpg ? rpg->agi : 7;
+				int s_str = rpg ? rpg->str : 6;
+				int s_per = rpg ? rpg->per : 6;
+				int s_end = rpg ? rpg->end : 6;
+				int s_chr = rpg ? rpg->cha : 5;
+				int s_int = rpg ? rpg->intel : 6;
+				int s_agi = rpg ? rpg->agi : 7;
+				int s_lck = rpg ? rpg->lck : 5;
+
+				int ac = s_agi;
 				if(!inv.armour().isDummy())
 					ac += inv.armour().proto().armor_class;
 				bool is_prone = (actor->stance() == Stance::prone);
 				if(is_prone)
 					ac += 4;
-				int dr_pct = inv.armour().isDummy() ?
-								 0 :
-								 (int)std::lround(
-									 inv.armour().proto().damageResistance(DamageType::bullet) *
-									 100.0f);
+
+				auto armDr = [&](DamageType dt) -> int {
+					if(inv.armour().isDummy())
+						return 0;
+					return (int)std::lround(inv.armour().proto().damageResistance(dt) * 100.0f);
+				};
+				int dr_norm = armDr(DamageType::bullet);
+				int dr_fire = armDr(DamageType::fire);
+				int dr_expl = armDr(DamageType::explosive);
+				int dr_enrg = max(armDr(DamageType::laser), armDr(DamageType::plasma));
+				int dr_elec = armDr(DamageType::electric);
+				int dr_gas = clamp(s_end * 5 +
+									   (!inv.armour().isDummy() &&
+												(inv.armour().proto().class_id ==
+													 ArmourClass::environmental ||
+												 inv.armour().proto().class_id ==
+													 ArmourClass::power) ?
+											30 :
+											0),
+								   0, 95);
 
 				const Weapon &w = inv.weapon();
 				string dmg_str;
 				if(w.proto().max_dmg > 0.0f)
-					dmg_str = stdFormat("Dmg: %.0f-%.0f", w.proto().min_dmg, w.proto().max_dmg);
+					dmg_str = stdFormat("Dmg:%.0f-%.0f", w.proto().min_dmg, w.proto().max_dmg);
 				else
-					dmg_str = stdFormat("Dmg: %d", max(1, (int)std::lround(w.estimateDamage(false))));
-
+					dmg_str = stdFormat("Dmg:%d", max(1, (int)std::lround(w.estimateDamage(false))));
 				int rng = (int)std::lround(w.hasRangedAttack() ? w.proto().ranged_range :
 																 w.proto().melee_range);
 				string ammo_str = w.proto().max_ammo > 0 ?
-									  stdFormat("Ammo: %d/%d", inv.ammo().count, w.proto().max_ammo) :
-									  string("Ammo: --");
+									  stdFormat("Am:%d/%d", inv.ammo().count, w.proto().max_ammo) :
+									  string("Am:--");
 
-				string lines[6] = {
-					stdFormat("HP: %d/%d", actor->hitPoints(), max_hp),
-					is_prone ? stdFormat("AC: %d (+4)", ac) : stdFormat("AC: %d", ac),
-					stdFormat("DR: %d%%", dr_pct),
-					dmg_str,
-					stdFormat("Rng: %d", rng),
-					ammo_str,
-				};
+				// Horizontal CRT divider separating core stats from 6 damage resistances
+				float div_y = crt.y() + 72.0f;
+				out.addFilledRect(FRect(crt.x() + 5.0f, div_y, crt.ex() - 5.0f, div_y + 1.0f),
+								  FColor(0.20f, 0.56f, 0.22f, 0.85f * a));
+				out.setMaterial({});
 
 				Color crt_col(130, 245, 135, (u8)(255 * a));
+				Color crt_dim(96, 215, 108, (u8)(255 * a));
 				Color crt_shadow(0, 0, 0, (u8)(255 * a));
-				float ty = crt.y() + 8.0f;
-				for(int i = 0; i < 6; i++) {
-					small_font.draw(out, float2(crt.x() + 8.0f, ty), {crt_col, crt_shadow},
-									lines[i]);
-					ty += 20.0f;
-				}
+				float lx = crt.x() + 5.0f;
+				float rx = crt.ex() - 5.0f;
+				float y0 = crt.y() + 4.0f;
+
+				// Row 0: HP & AC
+				small_font.draw(out, float2(lx, y0), {crt_col, crt_shadow},
+								stdFormat("HP:%d/%d", actor->hitPoints(), max_hp));
+				small_font.draw(out, FRect(lx, y0, rx, y0 + 16.0f),
+								{crt_col, crt_shadow, HAlign::right, VAlign::top},
+								is_prone ? stdFormat("AC:%d+", ac) : stdFormat("AC:%d", ac));
+
+				// Row 1 & 2: Compact SPECIAL summary + Range
+				small_font.draw(out, float2(lx, y0 + 16.0f), {crt_dim, crt_shadow},
+								stdFormat("ST:%d PE:%d EN:%d CH:%d", s_str, s_per, s_end, s_chr));
+				small_font.draw(out, float2(lx, y0 + 32.0f), {crt_dim, crt_shadow},
+								stdFormat("IN:%d AG:%d LK:%d", s_int, s_agi, s_lck));
+				small_font.draw(out, FRect(lx, y0 + 32.0f, rx, y0 + 48.0f),
+								{crt_col, crt_shadow, HAlign::right, VAlign::top},
+								stdFormat("R:%d", rng));
+
+				// Row 3: Weapon Damage & Ammo
+				small_font.draw(out, float2(lx, y0 + 48.0f), {crt_col, crt_shadow}, dmg_str);
+				small_font.draw(out, FRect(lx, y0 + 48.0f, rx, y0 + 64.0f),
+								{crt_col, crt_shadow, HAlign::right, VAlign::top}, ammo_str);
+
+				// Rows 4-6: Compact 2-column Damage Resistance readout (all 6 retail types)
+				float col0_x = crt.x() + 5.0f;
+				float col1_x = crt.x() + 80.0f;
+				float ry = div_y + 5.0f;
+				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
+								stdFormat("Norm:%d%%", dr_norm));
+				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
+								stdFormat("Expl:%d%%", dr_expl));
+				ry += 18.0f;
+				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
+								stdFormat("Fire:%d%%", dr_fire));
+				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
+								stdFormat("Enrg:%d%%", dr_enrg));
+				ry += 18.0f;
+				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
+								stdFormat("Gas:%d%%", dr_gas));
+				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
+								stdFormat("Elec:%d%%", dr_elec));
 			}
 
 			float cur_w = inv.weight();

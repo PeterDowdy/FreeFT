@@ -44,11 +44,11 @@ const char *SoldierRPG::skillName(int idx) {
 static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 	SoldierRPG rpg;
 	if(name == "Rex") {
-		rpg.str = 7;
-		rpg.per = 7;
+		rpg.str = 6;
+		rpg.per = 5;
 		rpg.end = 7;
-		rpg.cha = 6;
-		rpg.intel = 6;
+		rpg.cha = 4;
+		rpg.intel = 5;
 		rpg.agi = 8;
 		rpg.lck = 5;
 		int sk[SoldierRPG::skill_count] = {70, 35, 45, 45, 45, 40, 40, 25, 45,

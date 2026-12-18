@@ -84,6 +84,9 @@ namespace {
 		"Passive",
 	};
 
+	static bool s_mp_aimed = false;
+	static int s_mp_ai_stance = 2;
+
 	class HudBayIconButton : public HudClickButton {
 	  public:
 		enum class IconKind { radar, log };
@@ -306,6 +309,7 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 		}
 
 		if(isOneOf(source, m_hud_ai_stances)) {
+			s_mp_ai_stance = clamp(source->id(), 0, 2);
 			handleEvent(HudEvent::ai_stance_changed, source->id());
 			return true;
 		}
@@ -339,6 +343,7 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 		}
 		if(m_hud_weapon2.get() == source) {
 			m_reload_mode = false;
+			s_mp_aimed = false;
 			handleEvent(HudEvent::swap_hands);
 			return true;
 		}
@@ -351,7 +356,7 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			auto modes = w.attackModes();
 			bool has_single = bool(modes & AttackMode::single);
 			bool has_burst = bool(modes & AttackMode::burst);
-			bool has_aimed = sp && !w.isDummy() && has_single;
+			bool has_aimed = !w.isDummy() && has_single;
 			bool has_reload = w.proto().max_ammo > 0;
 
 			auto doReload = [&]() {
@@ -374,6 +379,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 					if(sp)
 						sp->pushToast(mag_full ? "Magazine is already full." :
 												 "No spare ammunition in inventory.");
+					else
+						playSound(HudSound::error);
 					return;
 				}
 				if(sp && sp->combatMode() != CombatMode::real_time &&
@@ -386,11 +393,13 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 					return;
 				}
 				m_pc_controller->reload();
+				if(!sp)
+					playSound(HudSound::button);
 			};
 
 			// Right-click cycles weapon modes: Single -> Aimed -> Burst -> Reload -> Single
 			if(event.value == 1) {
-				int cur_aim = sp ? sp->aimZone(actor) : 0;
+				int cur_aim = sp ? sp->aimZone(actor) : (s_mp_aimed ? 1 : 0);
 				enum CycleState { st_single, st_aimed, st_burst, st_reload };
 				CycleState cur = st_single;
 				if(m_reload_mode)
@@ -432,6 +441,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 				if(next == cur) {
 					if(sp)
 						sp->pushToast("No alternate fire mode for this weapon");
+					else
+						playSound(HudSound::error);
 					return true;
 				}
 
@@ -447,6 +458,9 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 						sp->pushToast("Fire Mode: Burst");
 					else if(next == st_reload)
 						sp->pushToast("Weapon Mode: Reload (LMB to reload)");
+				} else {
+					s_mp_aimed = (next == st_aimed);
+					playSound(HudSound::button);
 				}
 				return true;
 			}
@@ -463,6 +477,10 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 					if(m_prefer_burst)
 						sp->setAimZone(0, actor);
 					sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
+				} else {
+					if(m_prefer_burst)
+						s_mp_aimed = false;
+					playSound(HudSound::button);
 				}
 			}
 		}
@@ -530,16 +548,20 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.addFilledRect(pri_bay.inset(float2(1.0f, 1.0f)),
 						  FColor(0.35f, 0.38f, 0.30f, 0.14f * alpha()));
 		out.addRect(pri_bay, FColor(0.62f, 0.56f, 0.38f, 0.45f * alpha()));
-		if(m_reload_mode) {
+		const bool mp_aimed_badge =
+			!m_reload_mode && s_mp_aimed && (!m_world || m_world->mode() != World::Mode::single_player);
+		if(m_reload_mode || mp_aimed_badge) {
 			FRect badge(pri_bay.x() + 4.0f, pri_bay.y() + 4.0f, pri_bay.x() + 62.0f,
 						pri_bay.y() + 22.0f);
 			out.addFilledRect(badge, FColor(0.05f, 0.16f, 0.05f, 0.92f * alpha()));
-			out.addRect(badge, FColor(0.32f, 0.94f, 0.38f, 0.92f * alpha()));
+			out.addRect(badge, m_reload_mode ? FColor(0.32f, 0.94f, 0.38f, 0.92f * alpha()) :
+											   FColor(0.95f, 0.78f, 0.25f, 0.92f * alpha()));
 			const Font &sfont = res::getFont("liberation_16");
 			sfont.draw(out, badge,
-					   {Color(145, 250, 145, (u8)(255 * alpha())),
+					   {m_reload_mode ? Color(145, 250, 145, (u8)(255 * alpha())) :
+										Color(255, 220, 110, (u8)(255 * alpha())),
 						Color(0, 0, 0, (u8)(255 * alpha())), HAlign::center, VAlign::center},
-					   "RELOAD");
+					   m_reload_mode ? "RELOAD" : "AIMED");
 		}
 		out.setMaterial({});
 	}
@@ -590,13 +612,13 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_hud_buttons[n]->setVisible(true, false);
 	}
 	if(m_btn_radar)
-		m_btn_radar->setVisible(is_sp, false);
+		m_btn_radar->setVisible(true, false);
 	if(m_btn_log)
-		m_btn_log->setVisible(is_sp, false);
+		m_btn_log->setVisible(true, false);
 
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
 	m_is_tb_mode = sp && sp->combatMode() != CombatMode::real_time;
-	int ai_idx = 2; // Passive / follow default
+	int ai_idx = s_mp_ai_stance;
 	if(sp) {
 		if(sp->squadStance() == SquadStance::aggressive)
 			ai_idx = 0;
@@ -607,7 +629,7 @@ void HudMainPanel::onUpdate(double time_diff) {
 			ai_idx = 2;
 	}
 	for(int n = 0; n < (int)m_hud_ai_stances.size(); n++) {
-		m_hud_ai_stances[n]->setVisible(is_sp, false);
+		m_hud_ai_stances[n]->setVisible(true, false);
 		m_hud_ai_stances[n]->setEnabled(n == ai_idx);
 	}
 
@@ -634,6 +656,7 @@ void HudMainPanel::onUpdate(double time_diff) {
 			m_last_actor_ref = actor->ref();
 			m_last_weapon_id = weapon.id();
 			m_reload_mode = false;
+			s_mp_aimed = false;
 		}
 		if(weapon.proto().max_ammo <= 0)
 			m_reload_mode = false;
@@ -703,6 +726,7 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_last_actor_ref = EntityRef();
 		m_last_weapon_id.clear();
 		m_reload_mode = false;
+		s_mp_aimed = false;
 		m_cur_ap = 0;
 		m_max_ap = 0;
 		m_hud_char_icon->setHP(0, 0);

@@ -73,7 +73,7 @@ void HudClassButton::onDraw(Canvas2D &out) const {
 				FRect trect = {irect.min(), {irect.ex(), irect.ey() - 5.0f}};
 				m_font->draw(out, trect,
 							 {textColor(), textShadowColor(), HAlign::right, VAlign::bottom},
-							 format("%d", item.second));
+							 format("%", item.second));
 			}
 
 			pos.x += irect.width() + spacing;

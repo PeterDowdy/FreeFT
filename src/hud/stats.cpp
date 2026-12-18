@@ -8,6 +8,7 @@
 #include "game/world.h"
 #include "hud/button.h"
 #include "hud/grid.h"
+#include "res_manager.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -16,23 +17,119 @@
 
 namespace hud {
 
+namespace {
+
+	class CrtScoreGrid : public HudGrid {
+	  public:
+		CrtScoreGrid(const FRect &rect) : HudGrid(rect) {
+			HudStyle st = defaultStyle();
+			st.font_name = "liberation_16";
+			setStyle(st);
+		}
+
+	  protected:
+		void onDraw(Canvas2D &out) const override {
+			FRect r = this->rect();
+			float a = alpha();
+			const Font &font = m_font ? *m_font : res::getFont("liberation_16");
+			float header_h = float(font.lineHeight()) + 4.0f;
+
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r, FColor(0.02f, 0.06f, 0.03f, 0.92f * a));
+			out.addRect(r, FColor(0.24f, 0.72f, 0.30f, 0.90f * a));
+
+			// Header bar background & divider
+			FRect hdr_bar(r.x() + 1.0f, r.y() + 1.0f, r.ex() - 1.0f, min(r.ey() - 1.0f, r.y() + header_h));
+			out.addFilledRect(hdr_bar, FColor(0.04f, 0.14f, 0.06f, 0.94f * a));
+			out.addFilledRect(FRect(r.x() + 1.0f, hdr_bar.ey(), r.ex() - 1.0f, hdr_bar.ey() + 1.0f),
+							  FColor(0.24f, 0.72f, 0.30f, 0.85f * a));
+
+			// Alternating row shading & hover/selection highlight
+			int row_counter = 0;
+			for(const auto &row_it : m_rows) {
+				int view_index = row_counter++ - m_scroll_pos;
+				if(view_index < 0 || view_index >= m_max_visible_rows)
+					continue;
+				const Row &row = row_it.second;
+				if(row.rect.empty())
+					continue;
+				FRect rr(r.x() + 1.0f, row.rect.y(), r.ex() - 1.0f, row.rect.ey());
+				if(row.highlighted_time > 0.01f) {
+					out.addFilledRect(rr, FColor(0.08f, 0.26f, 0.10f, (0.45f + 0.35f * row.highlighted_time) * a));
+				} else if(view_index & 1) {
+					out.addFilledRect(rr, FColor(0.03f, 0.10f, 0.04f, 0.60f * a));
+				}
+			}
+
+			// Subtle vertical column dividers
+			for(int col = 1; col < (int)m_columns.size(); col++) {
+				float vx = m_columns[col].rect.x() - 2.0f;
+				out.addFilledRect(FRect(vx, r.y() + 1.0f, vx + 1.0f, r.ey() - 1.0f),
+								  FColor(0.14f, 0.42f, 0.18f, 0.45f * a));
+			}
+			out.setMaterial({});
+
+			Color hdr_col(160, 255, 165, (u8)(255 * a));
+			Color text_col(125, 240, 135, (u8)(255 * a));
+			Color hi_col(195, 255, 200, (u8)(255 * a));
+			Color shadow_col(0, 0, 0, (u8)(255 * a));
+
+			for(int col = 0; col < (int)m_columns.size(); col++) {
+				const Column &column = m_columns[col];
+				FRect col_rect = column.rect;
+				HAlign align = (col == 0) ? HAlign::left : HAlign::center;
+				FRect hdr_rect(col_rect.x() + (col == 0 ? 4.0f : 0.0f), r.y() + 1.0f, col_rect.ex(),
+							   hdr_bar.ey());
+				font.draw(out, hdr_rect, {hdr_col, shadow_col, align, VAlign::center}, column.title);
+
+				int counter = 0;
+				for(const auto &row_it : m_rows) {
+					int view_index = counter++ - m_scroll_pos;
+					if(view_index < 0 || view_index >= m_max_visible_rows)
+						continue;
+					const Row &row = row_it.second;
+					const string &cell_value =
+						col >= (int)row.cells.size() ? string() : row.cells[col];
+
+					Color col_fg = (Color)lerp((FColor)text_col, (FColor)hi_col, row.highlighted_time);
+					if(col == 1) {
+						if(cell_value == "RED")
+							col_fg = Color(255, 120, 105, (u8)(255 * a));
+						else if(cell_value == "BLU")
+							col_fg = Color(115, 200, 255, (u8)(255 * a));
+					}
+
+					FRect cell_rect(col_rect.x() + (col == 0 ? 4.0f : 0.0f), row.rect.y(),
+									col_rect.ex(), row.rect.ey());
+					font.draw(out, cell_rect, {col_fg, shadow_col, align, VAlign::center},
+							  cell_value);
+				}
+			}
+		}
+	};
+
+}
+
 HudStats::HudStats(const FRect &target_rect) : HudLayer(target_rect) {
-	setTitle("Statistics:");
-	setBackTexture("back/player_list");
+	setTitle("");
+	setBackTexture(nullptr);
 
+	const float2 btn_size(17.0f, 17.0f);
 	FRect sub_rect(rect().size());
-	sub_rect = {{sub_rect.x(), sub_rect.y() + topOffset()}, sub_rect.max()};
-	sub_rect = sub_rect.inset(float2(spacing, spacing));
-	sub_rect = {sub_rect.min(), {sub_rect.ex(), sub_rect.y() + 360.0f}};
+	float header_h = 28.0f;
+	float grid_bottom = max(header_h + 72.0f, rect().height() - btn_size.y - layer_spacing * 2 - 4.0f);
+	sub_rect = FRect(float2(10.0f, header_h), float2(rect().width() - 10.0f, grid_bottom));
 
-	m_grid = make_shared<HudGrid>(sub_rect);
-	m_grid->addColumn("Nick name", 120.0f);
-	m_grid->addColumn("Kills", 40.0f);
-	m_grid->addColumn("Deaths", 40.0f);
+	m_grid = make_shared<CrtScoreGrid>(sub_rect);
+	m_grid->addColumn("NICK NAME", 92.0f);
+	m_grid->addColumn("TEAM", 38.0f);
+	m_grid->addColumn("KILLS", 36.0f);
+	m_grid->addColumn("DEATHS", 44.0f);
+	m_grid->addColumn("SCORE", 44.0f);
+	m_grid->addColumn("PING", 36.0f);
 
 	attach(m_grid);
 
-	const float2 btn_size(17.0f, 17.0f);
 	float btn_y = sub_rect.ey() + layer_spacing;
 
 	FRect down_rect(sub_rect.ex() - btn_size.x, btn_y, sub_rect.ex(), btn_y + btn_size.y);
@@ -97,8 +194,18 @@ void HudStats::onUpdate(double time_diff) {
 }
 
 void HudStats::updateData() {
+	struct RowEntry {
+		string nick_name;
+		string team;
+		int kills = 0;
+		int deaths = 0;
+		int score = 0;
+		string ping;
+	};
+
+	vector<RowEntry> rows;
 	vector<CachedStat> current;
-	string header_text = "Statistics:";
+	string header_text = "SCOREBOARD";
 
 	if(m_pc_controller) {
 		const GameMode *base_mode = m_pc_controller->world().gameMode();
@@ -120,23 +227,25 @@ void HudStats::updateData() {
 					header_text = format("RED % - % BLU  [%]", dm->teamScore(0), dm->teamScore(1),
 										 time_buf);
 				else
-					header_text = format("Scoreboard  [%]", time_buf);
+					header_text = format("SCOREBOARD  [%]", time_buf);
 			}
 		}
 
 		if(game_mode) {
 			const auto &stats = game_mode->stats();
-			current.reserve(stats.size());
+			rows.reserve(stats.size());
 			bool team_mode = dm && dm->isTeamMode();
 			for(const auto &stat : stats) {
-				string display_name = stat.nick_name;
-				if(team_mode) {
-					int team = dm->clientTeam(stat.client_id);
-					display_name = (team == 0 ? "[RED] " : "[BLU] ") + stat.nick_name;
-				}
-				current.push_back({std::move(display_name), stat.kills, stat.deaths});
+				string team_str = "FFA";
+				if(team_mode)
+					team_str = dm->clientTeam(stat.client_id) == 0 ? "RED" : "BLU";
+				int score = stat.kills * 100;
+				rows.push_back({stat.nick_name, std::move(team_str), stat.kills, stat.deaths, score,
+								"0ms"});
 			}
-			std::sort(current.begin(), current.end(), [](const CachedStat &a, const CachedStat &b) {
+			std::sort(rows.begin(), rows.end(), [](const RowEntry &a, const RowEntry &b) {
+				if(a.score != b.score)
+					return a.score > b.score;
 				if(a.kills != b.kills)
 					return a.kills > b.kills;
 				if(a.deaths != b.deaths)
@@ -146,24 +255,34 @@ void HudStats::updateData() {
 		}
 	}
 
-	if(header_text != m_header_text) {
+	if(header_text != m_header_text)
 		m_header_text = header_text;
-		setTitle(m_header_text);
+
+	string fingerprint;
+	current.reserve(rows.size());
+	for(const auto &row : rows) {
+		current.push_back({row.nick_name, row.kills, row.deaths});
+		fingerprint +=
+			format("%|%|%|%|%|%;", row.nick_name, row.team, row.kills, row.deaths, row.score, row.ping);
 	}
 
-	if(current == m_cached_stats)
+	if(current == m_cached_stats && fingerprint == m_stats)
 		return;
 
 	int saved_scroll = m_grid->scrollPos();
 	m_cached_stats = std::move(current);
+	m_stats = std::move(fingerprint);
 	m_grid->clearRows();
 
 	int counter = 0;
-	for(const auto &stat : m_cached_stats) {
+	for(const auto &row : rows) {
 		m_grid->addRow(counter);
-		m_grid->setCell(counter, 0, stat.nick_name);
-		m_grid->setCell(counter, 1, format("%", stat.kills));
-		m_grid->setCell(counter, 2, format("%", stat.deaths));
+		m_grid->setCell(counter, 0, row.nick_name);
+		m_grid->setCell(counter, 1, row.team);
+		m_grid->setCell(counter, 2, format("%", row.kills));
+		m_grid->setCell(counter, 3, format("%", row.deaths));
+		m_grid->setCell(counter, 4, format("%", row.score));
+		m_grid->setCell(counter, 5, row.ping);
 		counter++;
 	}
 
@@ -177,20 +296,34 @@ void HudStats::updateData() {
 }
 
 void HudStats::onDraw(Canvas2D &out) const {
-	HudLayer::onDraw(out);
+	FRect r = rect();
+	float a = alpha();
+
+	out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	out.addFilledRect(r, FColor(0.02f, 0.06f, 0.03f, 0.92f * a));
+	out.addRect(r, FColor(0.26f, 0.78f, 0.32f, 0.92f * a));
+	out.addRect(r.inset(float2(2.0f, 2.0f)), FColor(0.14f, 0.44f, 0.18f, 0.70f * a));
+	out.setMaterial({});
+
+	const Font &title_font = res::getFont("liberation_16");
+	FRect title_rect(r.x() + 10.0f, r.y() + 5.0f, r.ex() - 10.0f, r.y() + 25.0f);
+	title_font.draw(out, title_rect,
+					{Color(150, 255, 155, (u8)(255 * a)), Color(0, 0, 0, (u8)(255 * a)),
+					 HAlign::left, VAlign::center},
+					m_header_text.empty() ? "SCOREBOARD" : m_header_text);
 
 	if(m_grid && m_grid->numRows() > 0 && m_grid->numRows() > m_grid->numVisibleRows()) {
 		int total = m_grid->numRows();
 		int visible = max(1, m_grid->numVisibleRows());
 		int first = m_grid->scrollPos() + 1;
 		int last = min(total, m_grid->scrollPos() + visible);
-		FRect label_rect(rect().min() + float2(spacing, m_button_up->targetRect().y()),
+		FRect label_rect(rect().min() + float2(10.0f, m_button_up->targetRect().y()),
 						 rect().min() + float2(m_button_up->targetRect().x() - layer_spacing,
 											   m_button_up->targetRect().ey()));
-		m_font->draw(out, label_rect,
-					 {(IColor)mulAlpha(ColorId::white, alpha()),
-					  (IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::center},
-					 format("%-% / %", first, last, total));
+		title_font.draw(out, label_rect,
+						{Color(125, 240, 135, (u8)(255 * a)), Color(0, 0, 0, (u8)(255 * a)),
+						 HAlign::left, VAlign::center},
+						format("%-% / %", first, last, total));
 	}
 }
 

@@ -127,6 +127,8 @@ class Controller {
 
 	void openHubModal(HubModal modal);
 	void closeHubModal();
+	void snapshotCharSheetSkills();
+	void revertCharSheetSkills();
 	void triggerBunkerMedic();
 	void triggerBunkerBriefing();
 	bool handleBunkerTopBarClick(float2 pos);
@@ -206,7 +208,17 @@ class Controller {
 	std::map<string, string> m_locale_strings;
 
 	HubModal m_hub_modal = HubModal::none;
-	int m_charsheet_tab = 0; // 0=PERKS, 1=TRAITS, 2=KARMA
+	int m_charsheet_tab = 0; // 0=PERKS, 1=STATUS, 2=KILLS
+	struct SkillAllocStep {
+		int skill_idx = 0;
+		int skill_delta = 0;
+		int sp_cost = 0;
+	};
+	string m_charsheet_saved_soldier;
+	int m_charsheet_saved_skills[18] = {};
+	int m_charsheet_saved_sp = 0;
+	bool m_charsheet_has_snapshot = false;
+	vector<SkillAllocStep> m_charsheet_alloc_history;
 	int m_recruit_scroll = 0;
 	int m_perk_scroll = 0;
 	int m_trait_scroll = 0;
@@ -315,6 +327,7 @@ class Controller {
 
 	// Inline MP chat input bar & one-shot MP camera centering
 	bool m_mp_chat_open = false;
+	bool m_mp_chat_ignore_backtick = false;
 	string m_mp_chat_buf;
 	bool m_mp_camera_centered = false;
 
