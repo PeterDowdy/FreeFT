@@ -10,6 +10,7 @@
 #include "game/sprite.h"
 #include "game/retail_media.h"
 #include "game/single_player_mode.h"
+#include "hud/cursor.h"
 #include "hud/multi_player_menu.h"
 #include "hud/retail_dial.h"
 #include "io/game_loop.h"
@@ -2804,6 +2805,36 @@ bool MainMenuLoop::onTick(double time_diff) {
 	return m_mode != mode_quitting;
 }
 
+// Retail caret cursor (def_style.cfg cursor_caret) over a visible ui::EditBox
+static bool uiTextFieldAt(const ui::Window &window, int2 pos) {
+	if(!window.isVisible() || !window.clippedRect().contains(pos))
+		return false;
+	if(dynamic_cast<const ui::EditBox *>(&window))
+		return true;
+	for(const auto &child : window.children())
+		if(child && uiTextFieldAt(*child, pos))
+			return true;
+	return false;
+}
+
+// Menus draw the retail pointer (gui/cursor/normal, caret over text fields) instead of the
+// OS cursor, like the game screen does (Controller::drawRetailPointer)
+void MainMenuLoop::drawMenuCursor(Canvas2D &canvas) const {
+	auto &window = m_gfx_device.window_ref;
+	int2 mp = window->inputState().mousePos();
+	IRect vp = canvas.viewport();
+	if(mp.x < 0 || mp.y < 0 || mp.x >= vp.width() || mp.y >= vp.height()) {
+		window->showCursor(true);
+		return;
+	}
+	bool caret = m_sub_menu ? m_sub_menu->textFieldAt(float2(mp)) : uiTextFieldAt(*this, mp);
+	canvas.setViewPos(float2());
+	bool drawn = hud::drawRetailCursor(canvas, float2(mp),
+									   caret ? hud::RetailCursor::caret : hud::RetailCursor::normal);
+	canvas.setMaterial({});
+	window->showCursor(!drawn);
+}
+
 void MainMenuLoop::onDraw(Canvas2D &canvas) {
 	if(m_mode == mode_intro_video && m_intro_video.isPlaying()) {
 		float2 vp_size = float2(canvas.viewport().size());
@@ -2847,6 +2878,7 @@ void MainMenuLoop::onDraw(Canvas2D &canvas) {
 
 	if(m_mode == mode_loading)
 		m_loading.draw(canvas, canvas.viewport().size() - int2(180, 50));
+	drawMenuCursor(canvas);
 }
 
 }

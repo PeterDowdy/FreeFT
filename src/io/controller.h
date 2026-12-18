@@ -463,6 +463,7 @@ class Controller {
 	void sendGameSetupCommand(const string &);
 	bool handleGameSetupInput(const InputEvent &);
 	void drawGameSetup(Canvas2D &) const;
+	bool gameSetupTextFieldAt(float2 pos) const;
 	string m_pmap_selected; // selected briefing-map marker (locale key)
 
 	struct WarningBoxState {

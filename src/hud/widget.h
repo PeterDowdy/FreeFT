@@ -62,6 +62,10 @@ class HudWidget {
 
 	const vector<PHudWidget> &children() const { return m_children; }
 
+	// True if a visible text field (HudEditBox) is under `pos` (parent coordinates); used for
+	// the retail caret cursor (def_style.cfg cursor_caret)
+	virtual bool textFieldAt(float2 pos) const;
+
   protected:
 	virtual void onUpdate(double time_diff) {}
 	virtual void onLayout() {}

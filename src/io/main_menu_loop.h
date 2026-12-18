@@ -40,6 +40,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	MenuPage m_menu_page = MenuPage::root;
 	bool m_intro_starts_campaign = false;
 
+	void drawMenuCursor(Canvas2D &) const;
 	GfxDevice &m_gfx_device;
 	vector<ui::PImageButton> m_menu_buttons;
 

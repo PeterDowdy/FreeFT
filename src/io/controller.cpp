@@ -6132,7 +6132,7 @@ void Controller::update(double time_diff) {
 	// Smooth camera panning with Arrow keys or screen-edge cursor when no modal/dialogue is active
 	{
 		bool can_pan = !m_video_player.isPlaying() && m_hub_modal == HubModal::none &&
-					   !m_dialogue_open && !m_mp_chat_open;
+					   !m_dialogue_open && !m_mp_chat_open && !m_game_setup.open;
 		if(const auto *sp = singlePlayerMode();
 		   sp && (sp->isDebriefPending() || sp->isMissionFailed()))
 			can_pan = false;

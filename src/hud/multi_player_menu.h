@@ -33,6 +33,7 @@ class MultiPlayerMenu : public HudLayer {
 	const MpLobbyState &lobbyState() const { return m_lobby_state; }
 	MpLobbyState &lobbyState() { return m_lobby_state; }
 	void openSquadBuilder();
+	bool textFieldAt(float2 pos) const override;
 
   protected:
 	static inline bool s_local_host = false;

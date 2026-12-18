@@ -913,7 +913,7 @@ void Controller::drawRetailPointer(Canvas2D &canvas) const {
 	int2 res = m_last_viewport_size;
 	int2 mp = m_last_mouse_pos;
 	bool modal = m_hub_modal != HubModal::none || m_dialogue_open || m_warning_box.open ||
-				 m_video_player.isPlaying();
+				 m_video_player.isPlaying() || m_game_setup.open;
 	bool no_hud_layer = !m_hud || m_hud->selectedLayer() == hud::layer_none;
 	if(!modal && no_hud_layer && !m_mp_chat_open && res.x > 20 && res.y > 20 && mp.x >= 0 &&
 	   mp.y >= 0 && mp.x < res.x && mp.y < res.y) {
@@ -928,6 +928,10 @@ void Controller::drawRetailPointer(Canvas2D &canvas) const {
 	}
 	if(m_hud && m_hud->isDraggingItem())
 		cursor = RC::drag; // retail cursors.cfg cursor_drag while an item is dragged
+	// Retail caret (def_style.cfg cursor_caret) over text fields
+	if(cursor == RC::normal &&
+	   ((m_hud && m_hud->textFieldAt(float2(mp))) || gameSetupTextFieldAt(float2(mp))))
+		cursor = RC::caret;
 	if(cursor == RC::normal && m_tactical_cursor_drawn && !modal) {
 		window->showCursor(false);
 		return;

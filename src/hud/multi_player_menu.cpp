@@ -237,6 +237,17 @@ bool MultiPlayerMenu::onInput(const InputEvent &event) {
 	return false;
 }
 
+bool MultiPlayerMenu::textFieldAt(float2 pos) const {
+	if(m_mp_equip)
+		return false;
+	for(const HudWidget *dialog : {(const HudWidget *)m_join_prompt.get(),
+								   (const HudWidget *)m_host_setup.get(),
+								   (const HudWidget *)m_squad_builder.get()})
+		if(dialog)
+			return dialog->textFieldAt(pos);
+	return HudWidget::textFieldAt(pos);
+}
+
 void MultiPlayerMenu::setMenuControlsVisible(bool visible) {
 	if(m_grid)
 		m_grid->setVisible(visible, false);

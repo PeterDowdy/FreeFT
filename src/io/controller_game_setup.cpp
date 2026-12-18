@@ -277,6 +277,15 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 	return true;
 }
 
+bool Controller::gameSetupTextFieldAt(float2 pos) const {
+	if(!m_game_setup.open)
+		return false;
+	float2 vp = float2(m_last_viewport_size);
+	if(m_game_setup.text_mode == 2)
+		return inRect(pos, gsPromptField(gsPromptRect(vp)));
+	return inRect(pos, gsLayout(vp).map(s_gs_chat_field));
+}
+
 void Controller::drawGameSetup(Canvas2D &canvas) const {
 	if(!m_game_setup.open)
 		return;
