@@ -13,6 +13,7 @@
 #include "game/sprite.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
+#include "game/weapon.h"
 #include "game/world_map.h"
 #include "grid.h"
 #include "navi_heightmap.h"
@@ -677,6 +678,50 @@ void testPerksVehiclesAndWorldMap() {
 	printf("  PASS\n");
 }
 
+void testRetailWeaponModes() {
+	printf("[TEST] Retail weapon modes: BOS.exe AP-cost table & tables.fods mode parsing...\n");
+
+	// BOS.exe action-cost table (catalogue §2.1 / §3)
+	CHECK(retailApCost(ApCostType::punch) == 3);
+	CHECK(retailApCost(ApCostType::kick) == 4);
+	CHECK(retailApCost(ApCostType::h2h_jab) == 6);
+	CHECK(retailApCost(ApCostType::h2h_exp_jab) == 8);
+	CHECK(retailApCost(ApCostType::melee_cheap) == 3);
+	CHECK(retailApCost(ApCostType::melee) == 4);
+	CHECK(retailApCost(ApCostType::melee_exp) == 5);
+	CHECK(retailApCost(ApCostType::ranged_single_cheap) == 3);
+	CHECK(retailApCost(ApCostType::ranged_single) == 4);
+	CHECK(retailApCost(ApCostType::ranged_single_exp) == 6);
+	CHECK(retailApCost(ApCostType::ranged_burst) == 5);
+	CHECK(retailApCost(ApCostType::ranged_spray) == 6);
+	CHECK(retailApCost(ApCostType::throw_cheap) == 3);
+	CHECK(retailApCost(ApCostType::throw_exp) == 6);
+	CHECK(retailApCost(ApCostType::set_trap) == 4);
+	CHECK(retail_reload_ap == 2 && retail_use_item_ap == 1);
+
+	// Beretta M9FS: single (Short 22, AP4, aim) / triple (Short 17, x3, AP5)
+	auto modes = parseWeaponModes(
+		"single|single|short_range|22|1|ranged_single|1|1|0|straight|smallGuns|1|0;"
+		"burst|triple|short_range|17|3|ranged_burst|0|0.9|0|burst|smallGuns|1|0");
+	CHECK(modes.size() == 2);
+	CHECK(modes[0].mode == AttackMode::single && modes[0].name == "single");
+	CHECK(modes[0].range_class == RangeClass::short_range);
+	CHECK(fabs(modes[0].max_range - 22.0f) < 1e-4f);
+	CHECK(modes[0].can_call_shot && modes[0].ap_type == ApCostType::ranged_single);
+	CHECK(modes[1].mode == AttackMode::burst && modes[1].ammo_usage == 3);
+	CHECK(!modes[1].can_call_shot && fabs(modes[1].damage_mult - 0.9f) < 1e-4f);
+	CHECK(modes[1].spread == SpreadType::burst && modes[1].skill == "smallGuns");
+
+	// Empty fields fall back to defaults
+	auto melee = parseWeaponModes("swing|swing|melee||1|melee_cheap|1|1|0|straight|meleeWeapons|1|0");
+	CHECK(melee.size() == 1 && melee[0].max_range == 0.0f);
+	CHECK(melee[0].ap_type == ApCostType::melee_cheap && retailApCost(melee[0].ap_type) == 3);
+	CHECK(parseWeaponModes("").empty());
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 int main() {
@@ -688,6 +733,7 @@ int main() {
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
 	testRetailCharacterRules();
+	testRetailWeaponModes();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -276,7 +276,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	}
 
 	const ArmourProto &armour_proto = m_inventory.armour().proto();
-	float bypass_scale = clamp(1.0f - armor_bypass, 0.0f, 1.0f);
+	// armor_bypass < 0 makes armour more effective (retail ammo armour multiplier > 1, e.g. JHP)
+	float bypass_scale = clamp(1.0f - armor_bypass, 0.0f, 2.0f);
 	float dt = armour_proto.damageThreshold(damage_type) * bypass_scale;
 	float dr = armour_proto.damageResistance(damage_type) * bypass_scale;
 	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
@@ -690,9 +691,18 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 						(m_order && m_order->typeId() == OrderTypeId::attack &&
 						 static_cast<const AttackOrder *>(m_order.get())->m_mode ==
 							 AttackMode::burst);
+		// Retail per-mode damage multiplier and "Can Call Shot" flag
+		AttackMode fire_mode = AttackMode::single;
+		if(m_order && m_order->typeId() == OrderTypeId::attack &&
+		   static_cast<const AttackOrder *>(m_order.get())->m_mode)
+			fire_mode = *static_cast<const AttackOrder *>(m_order.get())->m_mode;
+		else if(is_burst)
+			fire_mode = AttackMode::burst;
+		dmg_mod *= weapon.proto().modeDamageMult(fire_mode);
+		bool can_aim = !is_burst && weapon.proto().canCallShot(fire_mode);
 		if(const auto *sp = SinglePlayerMode::activeInstance()) {
 			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), is_crit, !is_burst);
-			if(!is_burst && sp->soldierRPGForEntity(ref()) != nullptr)
+			if(can_aim && sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
 		}
 		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
@@ -723,9 +733,17 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 		int aim_zone = 0;
 		bool crit = false;
 		float armor_bypass = 0.0f;
+		// Retail per-mode damage multiplier and "Can Call Shot" flag
+		bool can_aim = true;
+		if(m_order && m_order->typeId() == OrderTypeId::attack &&
+		   static_cast<const AttackOrder *>(m_order.get())->m_mode) {
+			AttackMode melee_mode = *static_cast<const AttackOrder *>(m_order.get())->m_mode;
+			damage_mod *= weapon.proto().modeDamageMult(melee_mode);
+			can_aim = weapon.proto().canCallShot(melee_mode);
+		}
 		if(sp) {
 			damage_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
-			if(sp->soldierRPGForEntity(ref()) != nullptr)
+			if(can_aim && sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
 		}
 		if(aim_zone == 1)

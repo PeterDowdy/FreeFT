@@ -3,6 +3,9 @@
 
 #include "game/impact.h"
 #include "game/actor.h"
+#include "game/ammo.h"
+#include "game/orders/get_hit.h"
+#include "game/single_player_mode.h"
 
 namespace game {
 
@@ -50,15 +53,41 @@ void Impact::applyDamage() {
 	Entity *source = refEntity(m_source);
 
 	const WeaponProto *src_weapon_proto = nullptr;
+	const AmmoProto *src_ammo_proto = nullptr;
+	DamageType damage_type = m_proto.damage_type;
+	SpecialDamage special_damage = SpecialDamage::none;
+	float armour_mult = 1.0f;
 	if(source && source->typeId() == EntityId::actor) {
-		const WeaponProto &wp = static_cast<const Actor *>(source)->inventory().weapon().proto();
+		const auto &inventory = static_cast<const Actor *>(source)->inventory();
+		const Weapon &weapon = inventory.weapon();
+		const WeaponProto &wp = weapon.proto();
 		bool matches_impact =
 			(wp.impact.isValid() && &(*wp.impact) == &m_proto) ||
 			(wp.projectile.isValid() && wp.projectile->impact.isValid() &&
 			 &(*wp.projectile->impact) == &m_proto);
-		if(matches_impact && wp.min_dmg > 0.0f && wp.max_dmg >= wp.min_dmg)
+		if(matches_impact && wp.max_dmg > 0.0f && wp.max_dmg >= wp.min_dmg)
 			src_weapon_proto = &wp;
+
+		// Retail: weapon base / special damage type, overridden by the loaded ammo's;
+		// ammo variant armour multiplier scales the target's DT & DR.
+		if(matches_impact) {
+			if(wp.damage_type)
+				damage_type = *wp.damage_type;
+			special_damage = wp.special_damage;
+			if(weapon.needAmmo() && !inventory.ammo().item.isDummy() &&
+			   weapon.canUseAmmo(inventory.ammo().item))
+				src_ammo_proto = &Ammo(inventory.ammo().item).proto();
+		}
+		if(src_ammo_proto) {
+			if(src_ammo_proto->damage_type)
+				damage_type = *src_ammo_proto->damage_type;
+			if(src_ammo_proto->special_damage != SpecialDamage::none)
+				special_damage = src_ammo_proto->special_damage;
+			armour_mult = src_ammo_proto->armour_mult;
+		}
 	}
+	// armor_bypass scales DT/DR by (1 - bypass); fold the ammo armour multiplier into it
+	float armor_bypass = 1.0f - (1.0f - m_armor_bypass) * armour_mult;
 
 	auto roll_damage = [&](float base_dmg) -> float {
 		if(base_dmg <= 0.0f)
@@ -77,13 +106,15 @@ void Impact::applyDamage() {
 
 	auto deliver_impact = [&](Entity *ent, float dmg, const float3 &force) {
 		dmg = roll_damage(dmg);
-		if(m_proto.damage_type == DamageType::electric && ent->typeId() == EntityId::turret)
+		if(damage_type == DamageType::electric && ent->typeId() == EntityId::turret)
 			dmg *= 1.35f;
-		if(ent->typeId() == EntityId::actor && (m_dr_mod != 0.0f || m_armor_bypass != 0.0f))
-			static_cast<Actor *>(ent)->onImpact(m_proto.damage_type, dmg, force, m_source,
-												m_dr_mod, m_armor_bypass);
+		if(ent->typeId() == EntityId::actor && (m_dr_mod != 0.0f || armor_bypass != 0.0f))
+			static_cast<Actor *>(ent)->onImpact(damage_type, dmg, force, m_source, m_dr_mod,
+												armor_bypass);
 		else
-			ent->onImpact(m_proto.damage_type, dmg, force, m_source);
+			ent->onImpact(damage_type, dmg, force, m_source);
+		if(special_damage != SpecialDamage::none && ent->typeId() == EntityId::actor)
+			applySpecialDamage(static_cast<Actor *>(ent), special_damage, dmg, force);
 	};
 
 	if(m_proto.type == ImpactType::area || m_proto.type == ImpactType::area_safe) {
@@ -134,6 +165,40 @@ void Impact::applyDamage() {
 				deliver_impact(target, m_proto.damage * m_damage_mod, force);
 			}
 		}
+	}
+}
+
+void Impact::applySpecialDamage(Actor *target, SpecialDamage special, float damage,
+								const float3 &force) {
+	if(target->isDead() || target->isDying())
+		return;
+
+	// Retail special damage (weapon "Default Special Damage Type" / ammo "Special Damage Type").
+	// The retail chance/magnitude formulas are unknown: knockover always knocks the target down,
+	// stun knocks it out, poison / radiation add the rolled damage as poison / rad points.
+	switch(special) {
+	case SpecialDamage::knockover:
+	case SpecialDamage::stun: {
+		float3 dir(force.x, 0.0f, force.z);
+		float len = length(dir);
+		float mag = special == SpecialDamage::stun ? 9.0f : 7.0f;
+		float3 knock = len > 0.01f ? dir * (mag / len) : float3(mag, 0.0f, 0.0f);
+		target->setOrder(POrder(new GetHitOrder(knock, special == SpecialDamage::stun ? 4.5f : 2.5f)),
+						 true);
+		break;
+	}
+	case SpecialDamage::poison:
+	case SpecialDamage::radiation:
+		if(auto *sp = SinglePlayerMode::activeInstance())
+			if(auto *rpg = sp->soldierRPGForEntity(target->ref())) {
+				if(special == SpecialDamage::poison)
+					rpg->poison += max(1, int(damage));
+				else
+					rpg->radiation += max(1, int(damage));
+			}
+		break;
+	default:
+		break;
 	}
 }
 

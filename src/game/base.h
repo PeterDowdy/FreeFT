@@ -17,7 +17,11 @@ DEFINE_ENUM(WeaponClass, unarmed, club, heavy, knife, minigun, pistol, rifle, ro
 DEFINE_ENUM(ArmourClass, none, leather, metal, environmental, power);
 
 DEFINE_ENUM(DamageType, bludgeoning, slashing, piercing, bullet, fire, plasma, laser, electric,
-			explosive);
+			explosive, gas);
+
+// Retail Fallout Tactics special damage carried by weapons / ammo
+// ("Default Special Damage Type" / "Special Damage Type" in the .ent files).
+DEFINE_ENUM(SpecialDamage, none, knockover, stun, poison, radiation);
 
 DEFINE_ENUM(DeathId, normal, big_hole, cut_in_half, electrify, explode, fire, melt, riddled);
 

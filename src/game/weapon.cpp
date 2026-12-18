@@ -50,6 +50,80 @@ static bool tryParseOptionalString(const T &parser, const char *col, string &out
 	return false;
 }
 
+int retailApCost(ApCostType type) {
+	// BOS.exe action-cost table @0x8a8a34
+	static const EnumMap<ApCostType, int> costs = {{
+		6, // h2h_jab
+		4, // kick
+		3, // punch
+		4, // side_kick
+		8, // h2h_exp_jab
+		4, // h2h_exp_punch
+		6, // h2h_exp_side_kick
+		3, // melee_cheap
+		4, // melee
+		5, // melee_exp
+		5, // ranged_burst
+		6, // ranged_spray
+		3, // ranged_single_cheap
+		4, // ranged_single
+		6, // ranged_single_exp
+		4, // set_trap
+		3, // throw_cheap
+		6, // throw_exp
+	}};
+	return costs[type];
+}
+
+vector<WeaponMode> parseWeaponModes(Str text) {
+	vector<WeaponMode> out;
+	string str(text);
+	size_t pos = 0;
+	while(pos < str.size()) {
+		size_t end = str.find(';', pos);
+		if(end == string::npos)
+			end = str.size();
+		string entry = str.substr(pos, end - pos);
+		pos = end + 1;
+		if(entry.empty())
+			continue;
+
+		vector<string> fields;
+		size_t fpos = 0;
+		while(true) {
+			size_t fend = entry.find('|', fpos);
+			fields.emplace_back(entry.substr(fpos, fend == string::npos ? string::npos : fend - fpos));
+			if(fend == string::npos)
+				break;
+			fpos = fend + 1;
+		}
+		fields.resize(13);
+
+		auto toFloat = [](const string &s, float def) { return s.empty() ? def : (float)atof(s.c_str()); };
+		auto toInt = [](const string &s, int def) { return s.empty() ? def : atoi(s.c_str()); };
+
+		WeaponMode mode;
+		mode.mode = fromString<AttackMode>(fields[0].c_str());
+		mode.name = fields[1];
+		if(!fields[2].empty())
+			mode.range_class = fromString<RangeClass>(fields[2].c_str());
+		mode.max_range = toFloat(fields[3], 0.0f);
+		mode.ammo_usage = toInt(fields[4], 1);
+		if(!fields[5].empty())
+			mode.ap_type = fromString<ApCostType>(fields[5].c_str());
+		mode.can_call_shot = toInt(fields[6], 0) != 0;
+		mode.damage_mult = toFloat(fields[7], 1.0f);
+		mode.crit_chance = toInt(fields[8], 0);
+		if(!fields[9].empty())
+			mode.spread = fromString<SpreadType>(fields[9].c_str());
+		mode.skill = fields[10];
+		mode.knockover_mult = toFloat(fields[11], 1.0f);
+		mode.destroy_on_use = toInt(fields[12], 0) != 0;
+		out.emplace_back(std::move(mode));
+	}
+	return out;
+}
+
 WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 	ammo_class_id = parser("ammo_class_id");
 	impact = parser("impact_id");
@@ -68,6 +142,17 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 
 	tryParseOptional(parser, "min_dmg", min_dmg);
 	tryParseOptional(parser, "max_dmg", max_dmg);
+
+	{
+		string modes_text;
+		if(tryParseOptionalString(parser, "modes", modes_text))
+			modes = parseWeaponModes(modes_text);
+		string text;
+		if(tryParseOptionalString(parser, "damage_type", text))
+			damage_type = fromString<DamageType>(text.c_str());
+		if(tryParseOptionalString(parser, "special_damage", text))
+			special_damage = fromString<SpecialDamage>(text.c_str());
+	}
 
 	if(!tryParseOptional(parser, "ap_single", ap_single)) {
 		switch(class_id) {
@@ -220,6 +305,14 @@ void WeaponProto::link() {
 	if(attack_modes & projectile_modes) {
 		ASSERT(projectile.isValid());
 		ranged_range = projectile->max_range;
+
+		// Retail: range comes from the weapon mode, not from the projectile type
+		float retail_range = 0.0f;
+		for(auto &mode : modes)
+			if(isRanged(mode.mode) && (attack_modes & mode.mode))
+				retail_range = max(retail_range, mode.max_range * retail_tile_units);
+		if(retail_range > 0.0f)
+			ranged_range = retail_range;
 	}
 
 	if(attack_modes & ~projectile_modes) {
@@ -243,9 +336,48 @@ void WeaponProto::link() {
 	}
 }
 
-float Weapon::range(AttackMode mode) const {
-	return isRanged(mode) ? proto().ranged_range : proto().melee_range;
+const WeaponMode *WeaponProto::findMode(AttackMode mode) const {
+	for(auto &wmode : modes)
+		if(wmode.mode == mode)
+			return &wmode;
+	return nullptr;
 }
+
+int WeaponProto::apCost(AttackMode mode) const {
+	if(auto *wmode = findMode(mode))
+		return retailApCost(wmode->ap_type);
+	if(mode == AttackMode::burst)
+		return ap_burst > 0 ? ap_burst : (ap_single > 0 ? ap_single + 1 : 6);
+	return ap_single > 0 ? ap_single : (isRanged(mode) ? 4 : 3);
+}
+
+float WeaponProto::maxRange(AttackMode mode) const {
+	if(isRanged(mode)) {
+		if(auto *wmode = findMode(mode); wmode && wmode->max_range > 0.0f)
+			return wmode->max_range * retail_tile_units;
+		return ranged_range;
+	}
+	return melee_range;
+}
+
+bool WeaponProto::canCallShot(AttackMode mode) const {
+	if(auto *wmode = findMode(mode))
+		return wmode->can_call_shot;
+	return mode != AttackMode::burst;
+}
+
+float WeaponProto::modeDamageMult(AttackMode mode) const {
+	auto *wmode = findMode(mode);
+	return wmode ? wmode->damage_mult : 1.0f;
+}
+
+int WeaponProto::ammoUsage(AttackMode mode) const {
+	if(auto *wmode = findMode(mode))
+		return wmode->ammo_usage;
+	return mode == AttackMode::burst ? max(1, burst_ammo) : 1;
+}
+
+float Weapon::range(AttackMode mode) const { return proto().maxRange(mode); }
 
 bool Weapon::canKick() const {
 	return isOneOf(classId(), WeaponClass::unarmed, WeaponClass::knife, WeaponClass::pistol,

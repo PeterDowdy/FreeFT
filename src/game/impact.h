@@ -8,6 +8,8 @@
 
 namespace game {
 
+class Actor;
+
 DEFINE_ENUM(ImpactType, ranged, melee, area,
 			area_safe // Safe for spawner
 );
@@ -38,6 +40,7 @@ class Impact : public EntityImpl<Impact, ImpactProto, EntityId::impact> {
 	void onAnimFinished() override;
 	void think() override;
 	void applyDamage();
+	void applySpecialDamage(Actor *, SpecialDamage, float damage, const float3 &force);
 
 	EntityRef m_target, m_source;
 	float m_damage_mod;

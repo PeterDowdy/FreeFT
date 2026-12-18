@@ -52,6 +52,12 @@ AmmoProto::AmmoProto(const TupleParser &parser) : ProtoImpl(parser) {
 			dmg_mult = damage_mod > 0.0f ? damage_mod : 1.0f;
 	}
 
+	tryParseOptional(parser, "armour_mult", armour_mult);
+	if(parser.has("damage_type"))
+		damage_type = fromString<DamageType>(parser("damage_type"));
+	if(parser.has("special_damage"))
+		special_damage = fromString<SpecialDamage>(parser("special_damage"));
+
 	if(!tryParseOptional(parser, "dmg_div", dmg_div)) {
 		dmg_div = 1.0f;
 	}
@@ -80,6 +86,8 @@ const string Ammo::paramDesc() const {
 	if(proto().dr_mod != 0.0f)
 		out.stdFormat("DR mod: %c%.0f%%\n", proto().dr_mod >= 0.0f ? '+' : '-',
 					  fabs(proto().dr_mod * 100.0f));
+	if(proto().armour_mult != 1.0f)
+		out.stdFormat("Armour mod: x%.2f\n", proto().armour_mult);
 	if(proto().ac_mod != 0)
 		out.stdFormat("AC mod: %+d\n", proto().ac_mod);
 	return string(out.text());
