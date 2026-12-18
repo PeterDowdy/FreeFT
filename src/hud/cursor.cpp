@@ -56,6 +56,8 @@ const char *tacticalCursorName(TacticalCursor mode) {
 		return "RUN";
 	case TacticalCursor::use_cancel:
 		return "CANCEL";
+	case TacticalCursor::vehicle_out:
+		return "VEHICLE";
 	}
 	return "";
 }
@@ -91,6 +93,7 @@ static FColor cursorColor(TacticalCursor mode) {
 	case TacticalCursor::steal:
 		return FColor(0.88f, 0.40f, 1.0f, 0.94f);
 	case TacticalCursor::vehicle:
+	case TacticalCursor::vehicle_out:
 		return FColor(0.76f, 0.88f, 0.42f, 0.94f);
 	case TacticalCursor::exit_grid:
 		return FColor(0.36f, 1.0f, 0.64f, 0.96f);
@@ -158,6 +161,8 @@ RetailCursor retailCursorFor(TacticalCursor mode) {
 		return RetailCursor::hand;
 	case TacticalCursor::vehicle:
 		return RetailCursor::vehicle_in;
+	case TacticalCursor::vehicle_out:
+		return RetailCursor::vehicle_out;
 	case TacticalCursor::exit_grid:
 		return RetailCursor::use;
 	case TacticalCursor::blocked:

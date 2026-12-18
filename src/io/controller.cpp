@@ -7126,8 +7126,9 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 				out_label = "REPAIR";
 				return hud::TacticalCursor::repair;
 			}
+			// The squad rides in this vehicle: retail vehicleOut cursor (E disembarks)
 			out_label = "VEHICLE";
-			return hud::TacticalCursor::vehicle;
+			return hud::TacticalCursor::vehicle_out;
 		}
 
 		for(int n = 0; n < m_world->entityCount(); n++) {

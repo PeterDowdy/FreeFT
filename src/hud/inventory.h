@@ -73,6 +73,7 @@ class HudInventory : public HudLayer {
 
 	bool canShow() const override;
 	void setVisible(bool is_visible, bool animate = true) override;
+	bool isDraggingItem() const { return m_dragging; }
 
   protected:
 	bool onInput(const InputEvent &) override;

@@ -29,6 +29,7 @@ class Hud : public HudWidget {
 	bool preferBurst() const;
 	void setTooltipsSuppressed(bool suppressed);
 	HudMainPanel *mainPanel() { return m_main_panel.get(); }
+	bool isDraggingItem() const; // inventory item drag in progress (retail drag cursor)
 
 	int exitRequested() const { return m_exit_value; }
 	void clearExitRequest() { m_exit_value = 0; }

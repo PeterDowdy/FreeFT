@@ -922,6 +922,8 @@ void Controller::drawRetailPointer(Canvas2D &canvas) const {
 									  {RC::scroll6, RC::scroll5, RC::scroll4}};
 		cursor = dirs[dy + 1][dx + 1];
 	}
+	if(m_hud && m_hud->isDraggingItem())
+		cursor = RC::drag; // retail cursors.cfg cursor_drag while an item is dragged
 	if(cursor == RC::normal && m_tactical_cursor_drawn && !modal) {
 		window->showCursor(false);
 		return;

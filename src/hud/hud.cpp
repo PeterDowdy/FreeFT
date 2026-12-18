@@ -203,6 +203,11 @@ bool Hud::consumeUseItemRequest(game::Item &out_item) {
 	return true;
 }
 
+bool Hud::isDraggingItem() const {
+	auto *inv = dynamic_cast<const HudInventory *>(m_layers[layer_inventory].get());
+	return inv && inv->isVisible() && inv->isDraggingItem();
+}
+
 void Hud::showLayer(int layer_id) { handleEvent(HudEvent::layer_changed, layer_id); }
 
 // Retail H = {help}: shows the Quick Keys page (help.txt)
