@@ -281,6 +281,7 @@ set(SOURCES_freeft_hud
     hud/options.cpp
     hud/retail_dial.cpp
     hud/squad_builder.cpp
+    hud/mp_equip.cpp
     hud/host_setup.cpp
     hud/prompt_dialog.cpp
     hud/stats.cpp
@@ -302,6 +303,7 @@ set(SOURCES_freeft_io
     io/controller_retail_ui.cpp
     io/controller_retail_hud.cpp
     io/controller_retail_screens.cpp
+    io/controller_game_setup.cpp
     io/retail_dialogs.cpp
     io/game_loop.cpp
     io/loop.cpp

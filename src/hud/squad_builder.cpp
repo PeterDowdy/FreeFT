@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "hud/squad_builder.h"
+#include "sys/locale.h"
 
 #include "game/mp_options.h"
 
@@ -153,8 +154,11 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	m_btn_store_item =
 		makeBtn(FRect(float2(rx + half_w * 0.7f + sp, ry), float2(rx + rw, ry + bh)), "");
 	ry += bh + sp + 2.0f;
-	m_btn_buy = makeBtn(FRect(float2(rx, ry), float2(rx + half_w, ry + bh)), "Buy");
-	m_btn_sell = makeBtn(FRect(float2(rx + half_w + sp, ry), float2(rx + rw, ry + bh)), "Sell");
+	float third = (rw - sp * 2.0f) / 3.0f;
+	m_btn_buy = makeBtn(FRect(float2(rx, ry), float2(rx + third, ry + bh)), "Buy");
+	m_btn_sell = makeBtn(FRect(float2(rx + third + sp, ry), float2(rx + third * 2 + sp, ry + bh)), "Sell");
+	m_btn_equip = makeBtn(FRect(float2(rx + third * 2 + sp * 2, ry), float2(rx + rw, ry + bh)),
+						  locale::get("recruitGUI_equip", "EQUIP"));
 	m_store_cats = game::mpStoreCategories();
 	m_btn_store_cat->setGreyed(m_store_cats.empty());
 
@@ -217,6 +221,12 @@ void SquadBuilderDialog::syncFromActiveSoldier() {
 	const auto &s = m_squad[m_active_slot];
 	m_name_box->setText(s.name);
 	refreshButtonLabels();
+}
+
+void SquadBuilderDialog::onSquadEdited(int active_slot) {
+	m_active_slot = active_slot;
+	syncFromActiveSoldier();
+	syncToLobby();
 }
 
 void SquadBuilderDialog::syncToLobby() {
@@ -468,6 +478,10 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 			syncToLobby();
 		}
 		refreshButtonLabels();
+		return true;
+	}
+	if(event.source == m_btn_equip.get()) {
+		m_equip_requested = true;
 		return true;
 	}
 	if(event.source == m_btn_team.get()) {

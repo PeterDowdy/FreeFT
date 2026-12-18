@@ -81,6 +81,7 @@ class Window {
 	PVImageView background() const { return m_background; }
 
 	Window *parent() const { return m_parent; }
+	const vector<PWindow> &children() const { return m_children; }
 	Window *mainWindow() { return m_parent ? m_parent->mainWindow() : this; }
 
 	void setVisible(bool is_visible) { m_is_visible = is_visible; }

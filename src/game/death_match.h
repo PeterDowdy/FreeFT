@@ -343,6 +343,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool hasJoined() const;
 	// Retail player_list status of a client
 	string connectStatus(int client_id) const;
+	// Ready flag of a client (server's /ready toggle, replicated in ClientInfo)
+	bool isClientReady(int client_id) const;
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }

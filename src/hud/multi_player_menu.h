@@ -5,6 +5,7 @@
 
 #include "hud/host_setup.h"
 #include "hud/layer.h"
+#include "hud/mp_equip.h"
 #include "hud/mp_lobby.h"
 #include "hud/prompt_dialog.h"
 #include "hud/squad_builder.h"
@@ -14,6 +15,10 @@ namespace hud {
 
 class MultiPlayerMenu : public HudLayer {
   public:
+	// True while connected (or connecting) to the server this menu started with HOST: its client
+	// is the server's local admin (/start, /kick, /password; see ServerConfig::m_local_admin)
+	static bool isLocalHost() { return s_local_host; }
+
 	struct ServerInfo : public net::ServerStatusChunk {
 		int ping;
 	};
@@ -28,8 +33,10 @@ class MultiPlayerMenu : public HudLayer {
 	const MpLobbyState &lobbyState() const { return m_lobby_state; }
 	MpLobbyState &lobbyState() { return m_lobby_state; }
 	void openSquadBuilder();
+	bool textFieldAt(float2 pos) const override;
 
   protected:
+	static inline bool s_local_host = false;
 	void onUpdate(double time_diff) override;
 	bool onInput(const InputEvent &) override;
 	bool onEvent(const HudEvent &) override;
@@ -37,7 +44,7 @@ class MultiPlayerMenu : public HudLayer {
 
 	const string cellText(int server_id, int col_id) const;
 	void setMessage(const string &, Color color);
-	void connectToAddress(const net::Address &address);
+	void connectToAddress(const net::Address &address, bool as_host = false);
 
 	void updateLobbyData();
 	void updateGrid();
@@ -75,6 +82,7 @@ class MultiPlayerMenu : public HudLayer {
 	PHostSetupDialog m_host_setup;
 	// Retail JOIN "Requires Password:" prompt (Multi-take) for passworded servers
 	PHudPromptDialog m_join_prompt;
+	std::unique_ptr<MpEquipScreen> m_mp_equip;
 	net::Address m_join_address;
 };
 

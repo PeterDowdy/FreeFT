@@ -1628,6 +1628,23 @@ void testMissionMinimaps() {
 	printf("  PASS\n");
 }
 
+// retail_lab FINDINGS §16 (SPECIAL words) and the hover health label (misc.txt healthStatus*)
+static void testRetailUiLabels() {
+	printf("[TEST] Retail SPECIAL rating words and health labels...\n");
+	CHECK(game::retailStatRatingWord(1) == "V. Bad" && game::retailStatRatingWord(4) == "Fair");
+	CHECK(game::retailStatRatingWord(7) == "V. Good" && game::retailStatRatingWord(9) == "Excellent");
+	CHECK(game::retailStatRatingWord(10) == "Heroic" && game::retailStatRatingWord(13) == "Heroic");
+	// 10/37 HP is "Almost Dead" in retail
+	CHECK(game::healthStatusFromHP(10.0f / 37.0f) == game::HealthStatus::near_death);
+	CHECK(string(game::describe(game::HealthStatus::near_death)) == "Almost Dead");
+	CHECK(string(game::describe(game::HealthStatus::seriously_wounded)) == "Severely Wounded");
+	CHECK(game::healthStatusFromHP(1.0f) == game::HealthStatus::unhurt &&
+		  game::healthStatusFromHP(0.8f) == game::HealthStatus::wounded &&
+		  game::healthStatusFromHP(0.0f) == game::HealthStatus::dead);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1654,6 +1671,7 @@ int main() {
 	testStandaloneTutorials();
 	testStatusMessageFlow();
 	testMissionMinimaps();
+	testRetailUiLabels();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

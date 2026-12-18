@@ -5,6 +5,7 @@
 #include "game/retail_effects.h"
 
 #include "game/single_player_mode.h"
+#include "sys/locale.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -254,6 +255,13 @@ int retailPerkRank(const SoldierRPG &rpg, const char *perk) {
 		if(p == perk)
 			n++;
 	return n;
+}
+
+string retailStatRatingWord(int value) {
+	static const char *s_fallback[10] = {"V. Bad", "Bad",	  "Poor",	   "Fair",		"Average",
+										 "Good",   "V. Good", "Great", "Excellent", "Heroic"};
+	int v = clamp(value, 1, 10);
+	return locale::get(format("stat_rate%", v).c_str(), s_fallback[v - 1]);
 }
 
 bool retailHasTrait(const SoldierRPG &rpg, const char *trait) {

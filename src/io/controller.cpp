@@ -62,6 +62,22 @@ static int s_loot_right_scroll = 0;
 
 namespace fs = std::filesystem;
 
+// Hover / click hostility towards the squad (converter2 faction encoding: 0 squad, 2+t hostile
+// team, -2-t neutral team, -1 set dressing). SP uses the retail team alignment; MP keeps the
+// team-faction rule (every faction but 0 is an enemy of the local side).
+static bool hostileToSquad(const World &world, int faction_id) {
+	if(game::SinglePlayerMode::activeInstance())
+		return world.factionsHostile(0, faction_id);
+	return faction_id != 0;
+}
+
+// Target info faction badge: 0 friendly (squad side), 1 hostile, 2 neutral.
+static int squadRelation(const World &world, int faction_id) {
+	if(faction_id == 0)
+		return 0;
+	return hostileToSquad(world, faction_id) ? 1 : 2;
+}
+
 static fs::path mapsRootDir() {
 	std::error_code ec;
 	fs::path res_maps = fs::path(ResManager::instance().dataPath()) / "maps";
@@ -442,6 +458,23 @@ static const bool s_world_map_retail_positions = [] {
 	return true;
 }();
 
+// Free scrolling of the continuous retail map (catalogue 5b.7): offset of the visible window
+// from the act page's window, in fractions of the page window (0 = the page's own framing).
+// Clamped so the window stays on the map; reset when the map opens or the page changes.
+static float2 s_world_map_scroll;
+
+static void scrollWorldMap(int page, float2 delta) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	float2 lo = -view.min() / view.size(), hi = (float2(1.0f) - view.max()) / view.size();
+	s_world_map_scroll = vclamp(s_world_map_scroll + delta, vmin(lo, float2(0.0f)), vmax(hi, float2(0.0f)));
+}
+
+// The page window shifted by the scroll offset (normalized map coordinates)
+static FRect worldMapVisibleView(int page) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	return view + s_world_map_scroll * view.size();
+}
+
 // Normalized position on the continuous retail map of a point in a page's view
 static float2 worldMapGlobalPos(int page, float2 norm_pos) {
 	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
@@ -685,21 +718,7 @@ static string formatActorDisplayName(const Actor *actor) {
 }
 
 static const char *formatHealthStatusLabel(HealthStatus status) {
-	switch(status) {
-	case HealthStatus::unhurt:
-		return "Unhurt";
-	case HealthStatus::barely_wounded:
-		return "Barely Wounded";
-	case HealthStatus::wounded:
-		return "Wounded";
-	case HealthStatus::seriously_wounded:
-		return "Badly Wounded";
-	case HealthStatus::near_death:
-		return "Near Death";
-	case HealthStatus::dead:
-		return "Dead";
-	}
-	return "Unhurt";
+	return describe(status); // retail misc.txt healthStatus0..4
 }
 
 static FRect charSheetSquadSlotRect(const FRect &panel, int idx) {
@@ -854,7 +873,8 @@ static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
 	int p = clamp(page, 0, s_world_map_pages_count - 1);
 	int i = clamp(idx, 0, s_world_map_nodes_per_page - 1);
 	const auto &n = s_world_map_pages[p][i];
-	return float2(map_rect.x() + n.nx * map_rect.width(), map_rect.y() + n.ny * map_rect.height());
+	return float2(map_rect.x() + (n.nx - s_world_map_scroll.x) * map_rect.width(),
+				  map_rect.y() + (n.ny - s_world_map_scroll.y) * map_rect.height());
 }
 
 static string mapStem(Str map_name) {
@@ -1908,6 +1928,8 @@ void Controller::openHubModal(HubModal modal) {
 		m_perk_scroll = 0;
 		m_charsheet_tab = 0;
 		snapshotCharSheetSkills();
+		if(mutatePending())
+			openMutateWindow(); // unfinished Mutate! swap (char_loseTrait / char_pickTrait)
 	}
 	if(modal == HubModal::char_create) {
 		m_trait_scroll = 0;
@@ -1923,6 +1945,7 @@ void Controller::openHubModal(HubModal modal) {
 		s_loot_right_scroll = 0;
 	}
 	if(modal == HubModal::world_map) {
+		s_world_map_scroll = float2();
 		m_world_map_page = findWorldMapPageForMap(m_world->mapName());
 		int cur_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
 		const auto &node = s_world_map_pages[m_world_map_page][cur_idx];
@@ -2742,6 +2765,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 
 		if(event.keyDown(InputKey::tab)) {
 			m_world_map_page = (m_world_map_page + 1) % s_world_map_pages_count;
+			s_world_map_scroll = float2();
 			m_free_roam_near_node = -1;
 			revealWorldFogAround(m_world_map_page, m_free_roam_pos);
 			m_modal_status.clear();
@@ -2803,6 +2827,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			for(int p = 0; p < s_world_map_pages_count; p++) {
 				if(pointInRect(mpos, worldMapPageButtonRect(panel, p))) {
 					m_world_map_page = p;
+					s_world_map_scroll = float2();
 					m_free_roam_near_node = -1;
 					revealWorldFogAround(m_world_map_page, m_free_roam_pos);
 					m_modal_status.clear();
@@ -2833,7 +2858,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 									 0.75f);
 					float ny = clamp((mpos.y - map_rect.y()) / max(1.0f, map_rect.height()), 0.08f,
 									 0.92f);
-					m_free_roam_target = float2(nx, ny);
+					m_free_roam_target = float2(nx, ny) + s_world_map_scroll;
 					m_modal_status = "Driving across the Midwest Wasteland...";
 					return;
 				}
@@ -4721,7 +4746,7 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(handleWarningBoxInput(event) || handleTargetWindowInput(event) ||
+	if(handleWarningBoxInput(event) || handleGameSetupInput(event) || handleTargetWindowInput(event) ||
 	   handleTagPickerInput(event) || handlePerkWindowInput(event))
 		return;
 
@@ -4821,6 +4846,8 @@ void Controller::onInput(const InputEvent &event) {
 					m_dialogue_scroll += 3;
 					return;
 				}
+				if(m_pipboy_tab == 2 && handlePipboyBriefingMapClick(crt, mpos))
+					return;
 				if(m_pipboy_tab == 3 && singlePlayerMode()) {
 					auto movies = archiveMovies();
 					for(int i = 0; i < (int)movies.size(); i++)
@@ -4894,7 +4921,9 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
-			if(!m_mp_chat_buf.empty()) {
+			if(m_mp_chat_buf == "/setup") {
+				openGameSetup(); // MP game setup screen (controller_game_setup.cpp)
+			} else if(!m_mp_chat_buf.empty()) {
 				// Team: and Say: (whisper) channels go through the server's /t and /w commands
 				static const char *const s_prefix[3] = {"", "/t ", "/w "};
 				bool command = m_mp_chat_buf[0] == '/';
@@ -5675,7 +5704,7 @@ void Controller::onInput(const InputEvent &event) {
 		// object there (e.g. stop behind a closed door).
 		if(entity && (event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl))) {
 			auto *ca = dynamic_cast<Actor *>(entity);
-			bool hostile = ca && !ca->isDead() && ca->factionId() != 0;
+			bool hostile = ca && !ca->isDead() && hostileToSquad(*m_world, ca->factionId());
 			if(!hostile) {
 				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
 				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
@@ -5694,7 +5723,8 @@ void Controller::onInput(const InputEvent &event) {
 			if(actor &&
 			   ((clicked_actor && !clicked_actor->isDead() &&
 				 m_world->factionsHostile(0, clicked_actor->factionId())) ||
-				(clicked_turret && !clicked_turret->isDead() && clicked_turret->factionId() != 0))) {
+				(clicked_turret && !clicked_turret->isDead() &&
+				 hostileToSquad(*m_world, clicked_turret->factionId())))) {
 				fireWeaponAtWorldTarget(entity);
 				return;
 			}
@@ -5967,8 +5997,9 @@ void Controller::onInput(const InputEvent &event) {
 		}
 	} else if(event.mouseButtonDown(InputButton::right) && !mouse_over_hud) {
 		// Retail mouse model (help.txt "Right Click: Fire", "Ctrl-Right Click: Force Fire";
-		// manual p.15): RMB fires at an enemy or at a point on the ground, Ctrl+RMB force-fires
-		// even at a neutral or allied character. RMB cancels a pending Skilldex skill.
+		// manual p.15; retail_lab FINDINGS §1): RMB fires at an enemy, Ctrl+RMB force-fires at
+		// a neutral or allied character or at the ground. Plain RMB on empty ground does
+		// nothing (it does not fire or cycle the cursor). RMB cancels a pending Skilldex skill.
 		if(m_cursor_mode == CursorMode::skill_target) {
 			m_cursor_mode = CursorMode::move;
 			m_active_skill_id = -1;
@@ -5978,11 +6009,13 @@ void Controller::onInput(const InputEvent &event) {
 			Entity *entity = !m_isect.empty() ? m_world->refEntity(m_isect) : nullptr;
 			auto *ent_actor = dynamic_cast<Actor *>(entity);
 			auto *ent_turret = dynamic_cast<Turret *>(entity);
-			bool hostile = (ent_actor && !ent_actor->isDead() && ent_actor->factionId() != 0) ||
-						   (ent_turret && !ent_turret->isDead() && ent_turret->factionId() != 0);
+			bool hostile = (ent_actor && !ent_actor->isDead() &&
+							hostileToSquad(*m_world, ent_actor->factionId())) ||
+						   (ent_turret && !ent_turret->isDead() &&
+							hostileToSquad(*m_world, ent_turret->factionId()));
 			if(hostile || (ctrl_held && entity && (ent_actor || ent_turret))) {
 				fireWeaponAtWorldTarget(entity);
-			} else {
+			} else if(ctrl_held) {
 				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
 				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
 				if(!ground.empty()) {
@@ -6000,6 +6033,9 @@ void Controller::onInput(const InputEvent &event) {
 void Controller::update(double time_diff) {
 	updatePC();
 	updateRetailCombatText(time_diff);
+	updateGameSetup();
+	if(m_hub_modal == HubModal::world_map && !m_travel_active)
+		updateWorldMapScroll(time_diff);
 
 	auto resolution = m_gfx_device.window_ref->size();
 	if(resolution != m_last_viewport_size && resolution.x > 0 && resolution.y > 0) {
@@ -6083,7 +6119,7 @@ void Controller::update(double time_diff) {
 	// Smooth camera panning with Arrow keys or screen-edge cursor when no modal/dialogue is active
 	{
 		bool can_pan = !m_video_player.isPlaying() && m_hub_modal == HubModal::none &&
-					   !m_dialogue_open && !m_mp_chat_open;
+					   !m_dialogue_open && !m_mp_chat_open && !m_game_setup.open;
 		if(const auto *sp = singlePlayerMode();
 		   sp && (sp->isDebriefPending() || sp->isMissionFailed()))
 			can_pan = false;
@@ -6387,8 +6423,10 @@ void Controller::update(double time_diff) {
 				}
 			}
 			m_free_roam_pos += (delta / dist) * step;
-			m_free_roam_pos.x = clamp(m_free_roam_pos.x, 0.05f, 0.75f);
-			m_free_roam_pos.y = clamp(m_free_roam_pos.y, 0.08f, 0.92f);
+			m_free_roam_pos.x = clamp(m_free_roam_pos.x, 0.05f + s_world_map_scroll.x,
+									  0.75f + s_world_map_scroll.x);
+			m_free_roam_pos.y = clamp(m_free_roam_pos.y, 0.08f + s_world_map_scroll.y,
+									  0.92f + s_world_map_scroll.y);
 			revealWorldFogAround(m_world_map_page, m_free_roam_pos);
 			m_free_roam_enc_dist += step;
 
@@ -6790,7 +6828,7 @@ void Controller::update(double time_diff) {
 							   target_actor->proto().actor->hit_points;
 			float hp_frac = max_hp > 0.0f ? float(target_actor->hitPoints()) / max_hp : 0.0f;
 			int ac = is_sp_target ? target_actor->armorClass() : mp_kills;
-			int faction = is_sp_target ? (target_actor->factionId() == 0 ? 0 : 1) : mp_deaths;
+			int faction = is_sp_target ? squadRelation(*m_world, target_actor->factionId()) : mp_deaths;
 			m_target_info->setCharacter(nullptr);
 			m_target_info->setStats({target_actor->proto().id, -1, ac, faction});
 			m_target_info->setHealth(hp_frac);
@@ -6810,7 +6848,7 @@ void Controller::update(double time_diff) {
 			float max_hp = target_turret->proto().hit_points;
 			float hp_frac = max_hp > 0.0f ? float(target_turret->hitPoints()) / max_hp : 0.0f;
 			int ac = is_sp_target ? 10 : 0;
-			int faction = is_sp_target ? (target_turret->factionId() == 0 ? 0 : 1) : 0;
+			int faction = is_sp_target ? squadRelation(*m_world, target_turret->factionId()) : 0;
 			m_target_info->setCharacter(nullptr);
 			m_target_info->setStats({target_turret->proto().id, -1, ac, faction});
 			m_target_info->setHealth(hp_frac);
@@ -6842,7 +6880,8 @@ void Controller::update(double time_diff) {
 			}
 		}
 		bool is_hostile_turret =
-			target_turret && !target_turret->isDead() && target_turret->factionId() != 0;
+			target_turret && !target_turret->isDead() &&
+			hostileToSquad(*m_world, target_turret->factionId());
 		bool is_destructible = target_entity && (target_entity->flags() & Flags::door);
 
 		bool show_actor_pct =
@@ -7316,7 +7355,8 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	// Awareness perk: show exact HP and equipped weapon when hovering a hostile Actor
 	if(const auto *sp = singlePlayerMode(); sp && sp->hasAwareness() && !m_isect.empty()) {
 		const Actor *target_actor = m_world->refEntity<Actor>(m_isect);
-		if(target_actor && !target_actor->isDead() && target_actor->factionId() != 0 &&
+		if(target_actor && !target_actor->isDead() &&
+		   hostileToSquad(*m_world, target_actor->factionId()) &&
 		   !m_game_mode->isValidIndex(m_game_mode->findPC(target_actor->ref()))) {
 			auto &font = res::getFont("liberation_16");
 			int cur_hp = int(target_actor->hitPoints());
@@ -7363,10 +7403,13 @@ void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 	if(m_target_tip.is_sp) {
 		int hp_pct = (int)std::lround(clamp(m_target_tip.health, 0.0f, 1.0f) * 100.0f);
 		line2 = stdFormat("%s (%d%% HP)", health_label, hp_pct);
-		bool friendly = (m_target_tip.faction_or_deaths == 0);
+		int rel = m_target_tip.faction_or_deaths;
 		line3 = stdFormat("AC: %d | %s", m_target_tip.ac_or_kills,
-						  friendly ? "Friendly" : "Hostile");
-		line3_col = (Color)mulAlpha(friendly ? Color(100, 240, 130) : Color(255, 110, 95), a);
+						  rel == 0 ? "Friendly" : rel == 2 ? "Neutral" : "Hostile");
+		line3_col = (Color)mulAlpha(rel == 0   ? Color(100, 240, 130) :
+									rel == 2 ? Color(235, 225, 120) :
+											   Color(255, 110, 95),
+									a);
 	} else {
 		line2 = health_label;
 		line3 = stdFormat("k/d: %d/%d", m_target_tip.ac_or_kills, m_target_tip.faction_or_deaths);
@@ -10311,6 +10354,37 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
+// Free scrolling of the continuous world map: arrow keys, or the mouse at the map's edge
+// (retail scroll cursors), at 60% of the window per second.
+void Controller::updateWorldMapScroll(double time_diff) {
+	const auto &input = m_gfx_device.window_ref->inputState();
+	float2 vp_size = float2(m_gfx_device.window_ref->size());
+	FRect map_rect = worldMapAreaRect(centeredPanelRect(vp_size, 780.0f, 540.0f));
+	float2 dir;
+	if(input.isKeyPressed(InputKey::left))
+		dir.x -= 1.0f;
+	if(input.isKeyPressed(InputKey::right))
+		dir.x += 1.0f;
+	if(input.isKeyPressed(InputKey::up))
+		dir.y -= 1.0f;
+	if(input.isKeyPressed(InputKey::down))
+		dir.y += 1.0f;
+	float2 mp = float2(m_last_mouse_pos);
+	const float edge = 14.0f;
+	if(pointInRect(mp, map_rect)) {
+		if(mp.x < map_rect.x() + edge)
+			dir.x -= 1.0f;
+		if(mp.x > map_rect.ex() - edge)
+			dir.x += 1.0f;
+		if(mp.y < map_rect.y() + edge)
+			dir.y -= 1.0f;
+		if(mp.y > map_rect.ey() - edge)
+			dir.y += 1.0f;
+	}
+	if(dir != float2())
+		scrollWorldMap(m_world_map_page, vclamp(dir, float2(-1.0f), float2(1.0f)) * float(0.6 * time_diff));
+}
+
 void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	const auto &state = SinglePlayerMode::campaignState();
@@ -10414,7 +10488,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		FColor tint(0.92f, 0.98f, 0.92f, 0.96f);
 		FColor tints[4] = {tint, tint, tint, tint};
 		canvas.setMaterial(m_world_terrain_tex);
-		canvas.addFilledRect(map_rect, s_world_map_views[page], tints);
+		canvas.addFilledRect(map_rect, worldMapVisibleView(page), tints);
 		canvas.setMaterial({});
 	}
 	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
@@ -10469,7 +10543,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				for(int gx = 0; gx < cols_per_page; gx++) {
 					float nx = (float(gx) + 0.5f) / float(cols_per_page);
 					float ny = (float(gy) + 0.5f) / float(rows);
-					float2 sample_pt = worldMapGlobalPos(page, float2(nx, ny));
+					float2 sample_pt = worldMapGlobalPos(page, float2(nx, ny) + s_world_map_scroll);
 					float vis = clamp(wfow.sampleVisibility(sample_pt), 0.0f, 1.0f);
 					float fog_alpha = (1.0f - vis) * 0.62f;
 					if(fog_alpha > 0.02f) {
@@ -10520,10 +10594,10 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	}
 	// Free-Roam yellow squad marker + target path
 	if(m_world_free_roam && !m_travel_active) {
-		float2 cur_px(map_rect.x() + m_free_roam_pos.x * map_rect.width(),
-					  map_rect.y() + m_free_roam_pos.y * map_rect.height());
-		float2 tgt_px(map_rect.x() + m_free_roam_target.x * map_rect.width(),
-					  map_rect.y() + m_free_roam_target.y * map_rect.height());
+		float2 cur_px(map_rect.x() + (m_free_roam_pos.x - s_world_map_scroll.x) * map_rect.width(),
+					  map_rect.y() + (m_free_roam_pos.y - s_world_map_scroll.y) * map_rect.height());
+		float2 tgt_px(map_rect.x() + (m_free_roam_target.x - s_world_map_scroll.x) * map_rect.width(),
+					  map_rect.y() + (m_free_roam_target.y - s_world_map_scroll.y) * map_rect.height());
 		if(distance(tgt_px, cur_px) > 4.0f) {
 			canvas.setSegmentWidth(2.0f);
 			canvas.addSegment(cur_px, tgt_px, FColor(1.0f, 0.88f, 0.25f, 0.75f));
@@ -10589,10 +10663,42 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				  sub);
 	}
 
+	// Retail date / clock cluster of back/WorldMap.zar (top right, 800x600 frame pixels
+	// (640,8)-(800,116)) at native size: hour dial gui/misc/hourdial/<HH> in the dial glass
+	// (696,52)-(744,76) and the counter strip windows (648-670 day, 673-706 month, 707-750
+	// year, 752-794 time; y 16-38). FreeFT's campaign clock has a day count and the hour only,
+	// so the day window shows the campaign day and the month / year windows stay empty (the
+	// retail start date is not in the data).
+	FRect clock_rect(map_rect.ex() - 160.0f, map_rect.y(), map_rect.ex(), map_rect.y() + 108.0f);
+	{
+		auto frame_px = [&](float x0, float y0, float x1, float y1) {
+			return FRect(clock_rect.x() + x0 - 640.0f, clock_rect.y() + y0 - 8.0f,
+						 clock_rect.x() + x1 - 640.0f, clock_rect.y() + y1 - 8.0f);
+		};
+		if(m_world_map_tex) {
+			canvas.setMaterial({m_world_map_tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(clock_rect, FRect(640.0f / 800.0f, 8.0f / 600.0f, 1.0f, 116.0f / 600.0f));
+			canvas.setMaterial({});
+		}
+		int hour = clamp(state.campaign_hours, 0, 23);
+		if(auto dial = res::getGuiTexture(stdFormat("misc/hourdial/%02d", hour))) {
+			canvas.setMaterial({dial, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(frame_px(696.0f, 52.0f, 744.0f, 76.0f));
+			canvas.setMaterial({});
+		}
+		Color digit_col(230, 200, 120);
+		font.draw(canvas, frame_px(648.0f, 16.0f, 670.0f, 38.0f),
+				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%02d", clamp(state.campaign_days, 0, 99)));
+		font.draw(canvas, frame_px(752.0f, 16.0f, 794.0f, 38.0f),
+				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%02d00", hour));
+	}
+
 	// Right-hand World Map CRT readout panel (inside the black CRT box below the compass dial)
 	{
 		FRect info_crt(float2(map_rect.x() + map_rect.width() * 0.815f,
-							  map_rect.y() + map_rect.height() * 0.215f),
+							  max(map_rect.y() + map_rect.height() * 0.215f, clock_rect.ey() + 6.0f)),
 					   float2(map_rect.x() + map_rect.width() * 0.975f,
 							  map_rect.y() + map_rect.height() * 0.615f));
 		int focus_idx = -1;
@@ -10962,17 +11068,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		{"STR", rpg->str},   {"PER", rpg->per}, {"END", rpg->end}, {"CHR", rpg->cha},
 		{"INT", rpg->intel}, {"AGL", rpg->agi}, {"LCK", rpg->lck},
 	};
-	auto specialRatingWord = [](int val) -> const char * {
-		if(val <= 3)
-			return "Poor";
-		if(val <= 5)
-			return "Average";
-		if(val <= 7)
-			return "Good";
-		if(val <= 9)
-			return "Great";
-		return "Heroic";
-	};
+	auto specialRatingWord = [](int val) { return game::retailStatRatingWord(val); };
 	for(int i = 0; i < 7; i++) {
 		float sy = panel.y() + h * ((40.0f + i * 31.0f) / 472.0f);
 		float sh = h * (22.0f / 472.0f);
@@ -11018,7 +11114,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	int heal_rate = rd.heal_rate;
 	int poison_res = rd.poison_resist;
 	int rad_res = rd.rad_resist;
-	int seq = rpg->sequence();
+	// (Sequence is not shown, see below)
 	float cw = pc_actor ? sp->carryWeight(pc_actor) : 0.0f;
 	float max_cw = sp->maxCarryWeight(*rpg);
 
@@ -11051,8 +11147,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		 "POISON RESISTANCE: Reduces incoming poison accumulation (5% per END + race)."},
 		{stdFormat("Rad Res: %d%%", rad_res),
 		 "RADIATION RESISTANCE: Reduces radiation exposure (2% per END + race)."},
-		{stdFormat("Sequence: %d", seq),
-		 "SEQUENCE: Determines turn order initiative in Turn-Based combat."},
+		// No Sequence row: retail does not show Sequence, Fallover or Camouflage on the
+		// character sheet (retail_lab FINDINGS §17)
 		{stdFormat("Heal Rate: %d", heal_rate),
 		 "HEAL RATE: Passive HP recovered while resting or traveling overland."},
 		{stdFormat("Crit Chance: %d%%", rd.crit_chance),

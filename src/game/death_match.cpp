@@ -3104,6 +3104,11 @@ void DeathMatchClient::sendChatMessage(const string &msg) {
 	m_world.sendMessage(temp.data());
 }
 
+bool DeathMatchClient::isClientReady(int client_id) const {
+	auto it = m_client_infos.find(client_id);
+	return it != m_client_infos.end() && it->second.is_ready;
+}
+
 string DeathMatchClient::connectStatus(int client_id) const {
 	// gui_text connectList_* / misc_observer / scoreList_lobbyTeam
 	auto info = m_client_infos.find(client_id);

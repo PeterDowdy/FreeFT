@@ -10,6 +10,7 @@
 #include "game/sprite.h"
 #include "game/retail_media.h"
 #include "game/single_player_mode.h"
+#include "hud/cursor.h"
 #include "hud/multi_player_menu.h"
 #include "hud/retail_dial.h"
 #include "io/game_loop.h"
@@ -830,17 +831,7 @@ static constexpr const char *s_race_ids[] = {
 static constexpr const char *s_stat_names[7] = {
 	"STR", "PER", "END", "CHR", "INT", "AGL", "LCK"};
 
-const char *specialRatingWord(int val) {
-	if(val <= 3)
-		return "Poor";
-	if(val <= 5)
-		return "Average";
-	if(val <= 7)
-		return "Good";
-	if(val <= 9)
-		return "Great";
-	return "Heroic";
-}
+string specialRatingWord(int val) { return game::retailStatRatingWord(val); }
 
 Color specialRatingColor(int val) {
 	if(val <= 3)
@@ -1093,7 +1084,6 @@ class SelectCharDialog : public ui::Window {
 		int ap = 6 + (p.stats[5] + 1) / 2;
 		int ac = p.stats[5];
 		int carry = 25 + p.stats[0] * 25;
-		int seq = 2 * p.stats[1];
 		int crit = p.stats[6];
 
 		float dx = float(drv_box.x() + 10);
@@ -1112,9 +1102,7 @@ class SelectCharDialog : public ui::Window {
 		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
 				  format("Carry Wt: %", carry));
 		dy += 20.0f;
-		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
-				  format("Seq:      %", seq));
-		dy += 20.0f;
+		// No Sequence: retail creation does not show it (retail_lab FINDINGS §17)
 		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
 				  format("Crit:     %%", crit, "%"));
 
@@ -1494,7 +1482,6 @@ class CharCreateDialog : public ui::Window {
 		int ap = max(1, 6 + (m_stats[5] + 1) / 2 - (has_bruiser ? 2 : 0));
 		int ac = has_kamikaze ? 0 : m_stats[5];
 		int carry = 25 + m_stats[0] * (has_small_frame ? 15 : 25);
-		int seq = 2 * m_stats[1] + (has_kamikaze ? 5 : 0);
 		int crit = m_stats[6] + (has_finesse ? 10 : 0);
 
 		float ix = float(info_box.x() + 10);
@@ -1513,9 +1500,7 @@ class CharCreateDialog : public ui::Window {
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("Carry Wt:  %", carry));
 		iy += 20.0f;
-		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Seq:       %", seq));
-		iy += 20.0f;
+		// No Sequence: retail creation does not show it (retail_lab FINDINGS §17)
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("Crit:      %%", crit, "%"));
 		iy += 22.0f;
@@ -2804,6 +2789,36 @@ bool MainMenuLoop::onTick(double time_diff) {
 	return m_mode != mode_quitting;
 }
 
+// Retail caret cursor (def_style.cfg cursor_caret) over a visible ui::EditBox
+static bool uiTextFieldAt(const ui::Window &window, int2 pos) {
+	if(!window.isVisible() || !window.clippedRect().contains(pos))
+		return false;
+	if(dynamic_cast<const ui::EditBox *>(&window))
+		return true;
+	for(const auto &child : window.children())
+		if(child && uiTextFieldAt(*child, pos))
+			return true;
+	return false;
+}
+
+// Menus draw the retail pointer (gui/cursor/normal, caret over text fields) instead of the
+// OS cursor, like the game screen does (Controller::drawRetailPointer)
+void MainMenuLoop::drawMenuCursor(Canvas2D &canvas) const {
+	auto &window = m_gfx_device.window_ref;
+	int2 mp = window->inputState().mousePos();
+	IRect vp = canvas.viewport();
+	if(mp.x < 0 || mp.y < 0 || mp.x >= vp.width() || mp.y >= vp.height()) {
+		window->showCursor(true);
+		return;
+	}
+	bool caret = m_sub_menu ? m_sub_menu->textFieldAt(float2(mp)) : uiTextFieldAt(*this, mp);
+	canvas.setViewPos(float2());
+	bool drawn = hud::drawRetailCursor(canvas, float2(mp),
+									   caret ? hud::RetailCursor::caret : hud::RetailCursor::normal);
+	canvas.setMaterial({});
+	window->showCursor(!drawn);
+}
+
 void MainMenuLoop::onDraw(Canvas2D &canvas) {
 	if(m_mode == mode_intro_video && m_intro_video.isPlaying()) {
 		float2 vp_size = float2(canvas.viewport().size());
@@ -2847,6 +2862,7 @@ void MainMenuLoop::onDraw(Canvas2D &canvas) {
 
 	if(m_mode == mode_loading)
 		m_loading.draw(canvas, canvas.viewport().size() - int2(180, 50));
+	drawMenuCursor(canvas);
 }
 
 }

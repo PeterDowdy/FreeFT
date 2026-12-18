@@ -27,6 +27,17 @@ class SquadBuilderDialog : public HudLayer {
 	bool isLocalReady() const;
 	int localTeam() const;
 
+	// EQUIP (gui_text recruitGUI_equip) opens the retail MP equip screen (hud/mp_equip.h),
+	// owned by MultiPlayerMenu so it can cover the whole window
+	bool consumeEquipRequest() {
+		bool out = m_equip_requested;
+		m_equip_requested = false;
+		return out;
+	}
+	vector<game::CustomSoldierDef> *squadForEdit() { return &m_squad; }
+	int activeSlot() const { return m_active_slot; }
+	void onSquadEdited(int active_slot);
+
   protected:
 	void onUpdate(double time_diff) override;
 	bool onInput(const InputEvent &) override;
@@ -71,6 +82,8 @@ class SquadBuilderDialog : public HudLayer {
 	PHudButton m_btn_store_item;
 	PHudButton m_btn_buy;
 	PHudButton m_btn_sell;
+	PHudButton m_btn_equip;
+	bool m_equip_requested = false;
 	vector<string> m_store_cats;
 	int m_store_cat = 0;
 	int m_store_item = 0;
