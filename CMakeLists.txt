@@ -112,6 +112,7 @@ set(HEADERS_freeft_game
     game/projectile.h
     game/proto.h
     game/retail_media.h
+    game/mp_options.h
     game/single_player_mode.h
     game/sprite.h
     game/thinking_entity.h
@@ -159,6 +160,7 @@ set(SOURCES_freeft_game
     game/projectile.cpp
     game/proto.cpp
     game/retail_media.cpp
+    game/mp_options.cpp
     game/single_player_mode.cpp
     game/sprite.cpp
     game/sprite_legacy.cpp
@@ -238,6 +240,7 @@ set(HEADERS_freeft_hud
     hud/multi_player_menu.h
     hud/options.h
     hud/squad_builder.h
+    hud/host_setup.h
     hud/stats.h
     hud/target_info.h
     hud/weapon.h
@@ -263,6 +266,7 @@ set(SOURCES_freeft_hud
     hud/multi_player_menu.cpp
     hud/options.cpp
     hud/squad_builder.cpp
+    hud/host_setup.cpp
     hud/stats.cpp
     hud/target_info.cpp
     hud/weapon.cpp

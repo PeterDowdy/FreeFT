@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "hud/host_setup.h"
 #include "hud/layer.h"
 #include "hud/mp_lobby.h"
 #include "hud/squad_builder.h"
@@ -41,6 +42,9 @@ class MultiPlayerMenu : public HudLayer {
 	void updateGrid();
 	void triggerLanScan();
 	void hostLocalServer();
+	void openHostSetup();
+	void startHostedServer(const net::ServerConfig &);
+	void rememberPlayer() const;
 	void setMenuControlsVisible(bool visible);
 
 	PHudGrid m_grid;
@@ -67,6 +71,7 @@ class MultiPlayerMenu : public HudLayer {
 
 	MpLobbyState m_lobby_state;
 	PSquadBuilderDialog m_squad_builder;
+	PHostSetupDialog m_host_setup;
 };
 
 }

@@ -1,0 +1,64 @@
+// This file is part of FreeFT. See license.txt for details.
+//
+// Retail Fallout Tactics multiplayer server options (bos.cfg net.* / game.* keys,
+// gui_text optionsNet_*) and the multiplayer map table (<mph> headers of the 12 retail MP
+// missions, see tools/extract_mp_maps.py). Catalogue §6.2-6.5.
+
+#pragma once
+
+#include "game/base.h"
+
+namespace game {
+
+// Retail <mph> game types
+enum class MpGameType { skirmish = 1, assault = 2, ctf = 3, scavenger = 4 };
+
+// FreeFT DeathMatchServer mode name for a retail game type
+const char *mpModeForGameType(int type);
+// Retail game type for a FreeFT mode name (deathmatch/team_deathmatch -> skirmish)
+int mpGameTypeForMode(Str mode);
+// Retail label used for the points limit: Frags / Points / Caps / Items
+const char *mpPointsLimitLabel(int type);
+
+struct MpMapInfo {
+	string file;			// relative to data/maps/, e.g. "Assault/Lost Vault.xml"
+	int type = 1;			// MpGameType
+	int max_players = 16;
+	vector<string> teams; // retail team name keys (team_defenders, Team 1, ...)
+	string name_key, desc_key, author;
+};
+
+// data/mp_maps.xml (empty if missing)
+const vector<MpMapInfo> &mpMapInfos();
+const MpMapInfo *findMpMap(Str map_name);
+
+struct MpServerOptions {
+	// Defaults are the shipped core/bos.cfg values
+	int line_of_sight = 0;		// net.lineOfSightType: 0 Squad, 1 Team, 2 Off
+	int time_of_day = 0;		// net.timeOfDay: 0 Default, 1 Pre-Dawn, 2 Day, 3 Evening, 4 Night, 5 Random
+	int ap_regen = 100;			// game.ctbSpeed as percent (25..200)
+	int num_games = 1;			// net.numGames: games before the server stops rematching
+	bool allow_xp = false;		// net.allowXP
+	bool custom_chars = false;	// net.customChars: false = premade pool only
+	int squad_select_time = 120; // net.squadSelectTime (seconds, 0 = no limit)
+	bool team_observer = false; // net.spectateAlliesOnly
+	bool respawning = false;	// net.respawning
+	int respawn_delay = 5;		// optionsNet_respawnDelay (no shipped key; FreeFT default)
+	int turn_time_limit = 0;	// net.turnTimeLimitOn ? net.turnTimeLimit : 0 (seconds)
+	int friendly_fire = 25;		// game.friendlyFire as percent chance (0..100)
+	int num_teams = 2;			// net.numTeams (2..8)
+	bool allow_team_changes = true; // net.allowTeamChanges
+
+	void load(CXmlNode);
+	void save(XmlNode) const;
+	void save(MemoryStream &) const;
+	void load(MemoryStream &);
+
+	// Lighting hour for the time-of-day option; `random_seed` picks the Random hour
+	int lightingHour(int random_seed = 0) const;
+};
+
+static constexpr int mp_max_teams = 8;
+static constexpr int mp_default_game_points = 10000; // net.gamePoints, per character (1.27)
+
+}

@@ -212,11 +212,19 @@ void HudStats::updateData() {
 		const GameModeClient *game_mode = dynamic_cast<const GameModeClient *>(base_mode);
 		const DeathMatch *dm = dynamic_cast<const DeathMatch *>(base_mode);
 
+		// Scores of every team (net.numTeams up to 8)
+		auto teamScores = [dm]() {
+			if(dm->teamCount() <= 2)
+				return format("RED % - % BLU", dm->teamScore(0), dm->teamScore(1));
+			string out;
+			for(int t = 0; t < dm->teamCount(); t++)
+				out += format("%T%:%", t ? " " : "", t + 1, dm->teamScore(t));
+			return out;
+		};
 		if(dm) {
 			if(dm->isMatchOver() && !dm->winnerText().empty()) {
 				if(dm->isTeamMode())
-					header_text = format("% (RED % - % BLU)", dm->winnerText(), dm->teamScore(0),
-										 dm->teamScore(1));
+					header_text = format("% (%)", dm->winnerText(), teamScores());
 				else
 					header_text = dm->winnerText();
 			} else {
@@ -224,8 +232,7 @@ void HudStats::updateData() {
 				char time_buf[16];
 				std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", rem / 60, rem % 60);
 				if(dm->isTeamMode())
-					header_text = format("RED % - % BLU  [%]", dm->teamScore(0), dm->teamScore(1),
-										 time_buf);
+					header_text = format("%  [%]", teamScores(), time_buf);
 				else
 					header_text = format("SCOREBOARD  [%]", time_buf);
 			}
@@ -238,7 +245,11 @@ void HudStats::updateData() {
 			for(const auto &stat : stats) {
 				string team_str = "FFA";
 				if(team_mode)
-					team_str = dm->clientTeam(stat.client_id) == 0 ? "RED" : "BLU";
+				{
+					int team = dm->clientTeam(stat.client_id);
+					team_str = team == 0 ? string("RED") : team == 1 ? string("BLU") :
+																		 format("T%", team + 1);
+				}
 				int score = stat.kills * 100;
 				rows.push_back({stat.nick_name, std::move(team_str), stat.kills, stat.deaths, score,
 								"0ms"});

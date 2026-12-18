@@ -145,13 +145,16 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_nick_name = make_shared<HudEditBox>(button_rect, net::limits::max_nick_name_size,
 										  HudEditBox::mode_nick);
 	m_nick_name->setLabel("Nick: ");
-	m_nick_name->setText("random_dude");
+	// misc.playerName / misc.lastIP persist across sessions (1.27)
+	Config saved_cfg("game");
+	m_nick_name->setText(saved_cfg.player_name.empty() ? string("Unnamed") : saved_cfg.player_name);
 
 	FRect direct_rect(float2(290, s_button_size.y));
 	direct_rect += float2(24.0f, spacing * 2 + topOffset() + s_button_size.y);
 	m_direct_address = make_shared<HudEditBox>(direct_rect, 64, HudEditBox::mode_normal);
 	m_direct_address->setLabel("Direct: ");
-	m_direct_address->setText("127.0.0.1:54321");
+	m_direct_address->setText(saved_cfg.last_ip.empty() ? string("127.0.0.1:54321") :
+														   saved_cfg.last_ip);
 
 	FRect direct_btn_rect(float2(90, s_button_size.y));
 	direct_btn_rect += float2(direct_rect.ex() + spacing * 2, direct_rect.y());
@@ -209,6 +212,10 @@ MultiPlayerMenu::~MultiPlayerMenu() = default;
 float MultiPlayerMenu::backAlpha() const { return alpha() * 0.6f; }
 
 bool MultiPlayerMenu::onInput(const InputEvent &event) {
+	if(m_host_setup) {
+		m_host_setup->handleInput(event);
+		return true;
+	}
 	if(m_squad_builder) {
 		m_squad_builder->handleInput(event);
 		return true;
@@ -242,6 +249,14 @@ void MultiPlayerMenu::openSquadBuilder() {
 	m_squad_builder->layout();
 }
 
+void MultiPlayerMenu::rememberPlayer() const {
+	Config cfg("game");
+	cfg.player_name = m_nick_name ? m_nick_name->text() : cfg.player_name;
+	if(m_direct_address && !m_direct_address->text().empty())
+		cfg.last_ip = m_direct_address->text();
+	cfg.save();
+}
+
 void MultiPlayerMenu::hostLocalServer() {
 	if(!m_client)
 		return;
@@ -251,18 +266,26 @@ void MultiPlayerMenu::hostLocalServer() {
 				   s_error_color);
 		return;
 	}
+	openHostSetup();
+}
 
+void MultiPlayerMenu::openHostSetup() {
+	setMenuControlsVisible(false);
+	FRect dlg_rect(float2(640, 400));
+	dlg_rect += float2(m_window_size) * 0.5f - dlg_rect.size() * 0.5f;
+	m_host_setup = make_shared<HostSetupDialog>(dlg_rect, m_window_size, m_nick_name->text(),
+												m_password ? m_password->text() : string());
+	m_host_setup->layout();
+}
+
+void MultiPlayerMenu::startHostedServer(const net::ServerConfig &host_config) {
 	const string config_path = "mp_host.xml";
 	XmlDocument doc;
 	XmlNode server_node = doc.addChild("server");
-	server_node.addAttrib("name", "Local Host");
-	server_node.addAttrib("map_name", "Skirmish/Junkyard.xml");
-	server_node.addAttrib("port", 54321);
-	server_node.addAttrib("max_players", 8);
-	server_node.addAttrib("console_mode", true);
-	server_node.addAttrib("mode", "deathmatch");
-	if(m_password && !m_password->text().empty())
-		server_node.addAttrib("password", doc.own(m_password->text()));
+	net::ServerConfig config = host_config;
+	config.save(server_node);
+	if(m_password)
+		m_password->setText(config.m_password);
 
 	if(auto res = doc.save(config_path); !res) {
 		setMessage("Failed to write mp_host.xml server config", s_error_color);
@@ -371,6 +394,7 @@ void MultiPlayerMenu::connectToAddress(const Address &address) {
 	if(address.isValid()) {
 		if(auto *local_player = m_lobby_state.findPlayer(0))
 			local_player->nick_name = m_nick_name->text();
+		rememberPlayer();
 		m_last_connect_time = getTime();
 		m_client->connect(address, m_nick_name->text(), m_password->text());
 		m_waiting_to_connect = true;
@@ -380,6 +404,15 @@ void MultiPlayerMenu::connectToAddress(const Address &address) {
 
 void MultiPlayerMenu::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
+	if(m_host_setup) {
+		m_host_setup->update(time_diff);
+		if(!m_host_setup->isVisible() && !m_host_setup->isShowing()) {
+			PHostSetupDialog dlg = std::move(m_host_setup);
+			setMenuControlsVisible(true);
+			if(dlg->accepted())
+				startHostedServer(dlg->config());
+		}
+	}
 	if(m_squad_builder) {
 		m_squad_builder->update(time_diff);
 		if(!m_squad_builder->isVisible() && !m_squad_builder->isShowing()) {
@@ -593,7 +626,7 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 	out.addFilledRect(back_quad, mulAlpha(ColorId::black, m_visible_time * 0.8f));
 	HudLayer::onDraw(out);
 
-	if(!m_squad_builder && m_grid && m_grid->isVisible()) {
+	if(!m_squad_builder && !m_host_setup && m_grid && m_grid->isVisible()) {
 		FRect grid_screen = m_grid->rect() + rect().min();
 		FRect crt_outer = grid_screen.enlarge(float2(6.0f, 22.0f), float2(6.0f, 6.0f));
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
@@ -637,13 +670,15 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 							(IColor)mulAlpha(ColorId::black, hint_alpha), HAlign::left,
 							VAlign::center};
 			m_font->draw(out, text_rect, style,
-						 "Modes: deathmatch | skirmish | ctf | assault | scavenger (squad 1-6)");
+						 "HOST: pick a mission (sets Skirmish / Assault / CTF / Scavenger) and server options");
 		}
 		out.setMaterial({});
 	}
 
 	if(m_squad_builder)
 		m_squad_builder->draw(out);
+	if(m_host_setup)
+		m_host_setup->draw(out);
 }
 
 const string MultiPlayerMenu::cellText(int server_id, int col_id) const {

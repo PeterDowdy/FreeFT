@@ -6227,6 +6227,13 @@ void Controller::update(double time_diff) {
 		}
 		if(!alive_refs.empty())
 			trySetSpectators(m_viewer, alive_refs);
+	} else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode)) {
+		// MP line of sight: squad / team shared vision or off (catalogue §6.3)
+		vector<EntityRef> vision;
+		bool limited = dm->visionRefs(vision);
+		m_viewer.setSeeAll(!limited);
+		if(limited && !vision.empty())
+			trySetSpectators(m_viewer, vision);
 	}
 
 	if(m_video_player.isPlaying())
@@ -6254,6 +6261,8 @@ void Controller::update(double time_diff) {
 		float dt = float(min(time_diff, 0.1));
 		if(singlePlayerMode())
 			m_lighting.setTimeOfDay(SinglePlayerMode::campaignState().campaign_hours);
+		else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode))
+			m_lighting.setTimeOfDay(dm->lightingHour()); // net.timeOfDay (§6.3)
 		m_lighting.tick(dt);
 
 		float3 listener_pos(0.0f, 0.0f, 0.0f);

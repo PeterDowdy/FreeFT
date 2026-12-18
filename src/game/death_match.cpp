@@ -200,7 +200,7 @@ DeathMatchServer::DeathMatchServer(World &world, string mode, int squad_size, do
 								   int score_limit, bool friendly_fire, bool turn_based,
 								   int point_budget)
 	: GameModeServer(world), m_mode_name(std::move(mode)), m_squad_size(clamp(squad_size, 1, 6)),
-	  m_match_time_limit(time_limit > 0.0 ? time_limit : 600.0),
+	  m_match_time_limit(max(0.0, time_limit)), // 0 = until all enemy squads are defeated
 	  m_score_limit(max(0, score_limit)), m_friendly_fire(friendly_fire), m_turn_based(turn_based),
 	  m_point_budget(clamp(point_budget, 500, 100000)) {
 	if(m_mode_name != "deathmatch" && m_mode_name != "team_deathmatch" &&
@@ -213,6 +213,95 @@ DeathMatchServer::DeathMatchServer(World &world, string mode, int squad_size, do
 		initCtfFlags();
 	if(m_mode_name == "scavenger")
 		initScavengerTags();
+}
+
+// "Red" / "Blue" for the first two teams, retail "Team N" names for the rest
+static string teamDisplayName(int team) {
+	if(team == 0)
+		return "Red";
+	if(team == 1)
+		return "Blue";
+	return format("Team %", team + 1);
+}
+
+// The only team with living PCs while at least two teams have squads, or -1
+static int soleSurvivingTeam(const int *total_pcs, const int *alive_pcs, int team_count) {
+	int teams_present = 0, teams_alive = 0, survivor = -1;
+	for(int t = 0; t < team_count; t++) {
+		if(total_pcs[t] > 0)
+			teams_present++;
+		if(alive_pcs[t] > 0) {
+			teams_alive++;
+			survivor = t;
+		}
+	}
+	return teams_present >= 2 && teams_alive == 1 ? survivor : -1;
+}
+
+static int teamsAlive(const int *alive_pcs, int team_count) {
+	int out = 0;
+	for(int t = 0; t < team_count; t++)
+		out += alive_pcs[t] > 0;
+	return out;
+}
+
+void DeathMatchServer::setOptions(const MpServerOptions &options) {
+	m_options = options;
+	m_friendly_fire = m_options.friendly_fire > 0;
+	m_lighting_hour = m_options.lightingHour(std::rand());
+	m_turn_timer = turnTimeLimit();
+}
+
+bool DeathMatchServer::friendlyFire() const {
+	if(m_options.friendly_fire <= 0)
+		return false;
+	return m_options.friendly_fire >= 100 || std::rand() % 100 < m_options.friendly_fire;
+}
+
+double DeathMatchServer::turnTimeLimit() const {
+	// net.turnTimeLimitOn is off by default: a turn then lasts until /endturn or AP run out
+	return m_options.turn_time_limit > 0 ? double(m_options.turn_time_limit) : 0.0;
+}
+
+bool DeathMatchServer::checkLastSideStanding() {
+	// Without respawning (retail default) the game ends when one squad / team is left
+	if(m_options.respawning || m_mode_name == "skirmish" || m_match_elapsed < 3.0)
+		return false;
+	std::map<int, bool> side_alive; // side -> any PC alive or still to spawn
+	for(const auto &cit : m_clients) {
+		auto ci = m_client_infos.find(cit.first);
+		if((ci != m_client_infos.end() && ci->second.is_spectator) || cit.second.pcs.empty())
+			continue;
+		int side = isTeamMode() ? clientTeamFaction(cit.first) : cit.first;
+		bool &alive = side_alive[side];
+		for(int i = 0; i < (int)cit.second.pcs.size(); i++) {
+			const Actor *actor = m_world.refEntity<Actor>(cit.second.pcs[i].entityRef());
+			if(actor ? (!actor->isDead() && !actor->isDying()) :
+					   !m_dead_pcs.count({cit.first, i}))
+				alive = true;
+		}
+	}
+	if(side_alive.size() < 2)
+		return false;
+	int alive_count = 0, winner = -1;
+	for(const auto &[side, alive] : side_alive)
+		if(alive) {
+			alive_count++;
+			winner = side;
+		}
+	if(alive_count > 1)
+		return false;
+	m_match_over = true;
+	if(alive_count == 0) {
+		m_winner_text = "Draw!";
+	} else if(isTeamMode()) {
+		m_winner_text = format("% Team Wins!", teamDisplayName(winner));
+	} else {
+		const GameClient *c = client(winner);
+		m_winner_text =
+			format("% Wins!", (c && !c->nick_name.empty()) ? c->nick_name : format("Player%", winner));
+	}
+	return true;
 }
 
 float DeathMatchServer::clientTurnAp(int client_id) const {
@@ -228,16 +317,24 @@ int DeathMatchServer::effectiveScoreLimit() const {
 	return m_mode_name == "ctf" ? ctf_score_limit : dm_score_limit;
 }
 
-void DeathMatchServer::countTeamActors(int total_pcs[2], int alive_pcs[2],
+int DeathMatchServer::teamCount() const {
+	if(!isTeamMode())
+		return 0;
+	if(m_mode_name == "ctf" || m_mode_name == "assault")
+		return 2;
+	return clamp(m_options.num_teams, 2, mp_max_teams);
+}
+
+void DeathMatchServer::countTeamActors(int total_pcs[mp_max_teams], int alive_pcs[mp_max_teams],
 									   EntityRef exclude_ref) const {
-	total_pcs[0] = total_pcs[1] = 0;
-	alive_pcs[0] = alive_pcs[1] = 0;
+	for(int t = 0; t < mp_max_teams; t++)
+		total_pcs[t] = alive_pcs[t] = 0;
 	for(const auto &cit : m_clients) {
 		if(auto ci = m_client_infos.find(cit.first);
 		   ci != m_client_infos.end() && ci->second.is_spectator)
 			continue;
 		int team = clientTeamFaction(cit.first);
-		if(team < 0 || team >= 2)
+		if(team < 0 || team >= mp_max_teams)
 			continue;
 		for(const auto &pc : cit.second.pcs) {
 			total_pcs[team]++;
@@ -678,13 +775,12 @@ void DeathMatchServer::checkVictoryConditions() {
 			m_winner_text = "Blue Team Wins!";
 		}
 	} else if(isTeamMode()) {
-		if(m_team_scores[0] >= score_limit) {
-			m_match_over = true;
-			m_winner_text = "Red Team Wins!";
-		} else if(m_team_scores[1] >= score_limit) {
-			m_match_over = true;
-			m_winner_text = "Blue Team Wins!";
-		}
+		for(int t = 0; t < teamCount(); t++)
+			if(m_team_scores[t] >= score_limit) {
+				m_match_over = true;
+				m_winner_text = format("% Team Wins!", teamDisplayName(t));
+				break;
+			}
 	} else {
 		for(const auto &it : m_client_infos) {
 			if(it.second.kills >= score_limit) {
@@ -698,16 +794,24 @@ void DeathMatchServer::checkVictoryConditions() {
 		}
 	}
 
-	if(!m_match_over && m_match_elapsed >= m_match_time_limit) {
+	if(!m_match_over)
+		checkLastSideStanding();
+
+	if(!m_match_over && m_match_time_limit > 0.0 && m_match_elapsed >= m_match_time_limit) {
 		m_match_elapsed = m_match_time_limit;
 		m_match_over = true;
 		if(isTeamMode()) {
-			if(m_team_scores[0] > m_team_scores[1])
-				m_winner_text = "Red Team Wins!";
-			else if(m_team_scores[1] > m_team_scores[0])
-				m_winner_text = "Blue Team Wins!";
-			else
-				m_winner_text = "Draw!";
+			int best = 0;
+			bool tied = false;
+			for(int t = 1; t < teamCount(); t++) {
+				if(m_team_scores[t] > m_team_scores[best]) {
+					best = t;
+					tied = false;
+				} else if(m_team_scores[t] == m_team_scores[best]) {
+					tied = true;
+				}
+			}
+			m_winner_text = tied ? string("Draw!") : format("% Team Wins!", teamDisplayName(best));
 		} else {
 			int best_kills = -1;
 			int best_client = -1;
@@ -752,8 +856,9 @@ void DeathMatchServer::checkVictoryConditions() {
 }
 
 void DeathMatchServer::resetMatch() {
-	m_team_scores[0] = 0;
-	m_team_scores[1] = 0;
+	m_dead_pcs.clear();
+	for(int &score : m_team_scores)
+		score = 0;
 	m_match_elapsed = 0.0;
 	m_match_over = false;
 	m_skirmish_round_started = false;
@@ -764,7 +869,7 @@ void DeathMatchServer::resetMatch() {
 	m_assault_capture_progress.clear();
 	m_rematch_timer = 0.0;
 	m_active_turn_client = -1;
-	m_turn_timer = turn_duration;
+	m_turn_timer = turnTimeLimit();
 	m_client_turn_ap.clear();
 	m_winner_text.clear();
 
@@ -782,7 +887,7 @@ void DeathMatchServer::resetMatch() {
 		it.second.self_kills = 0;
 		it.second.deaths = 0;
 		it.second.is_respawning = false;
-		it.second.next_respawn_time = respawn_delay;
+		it.second.next_respawn_time = m_options.respawn_delay;
 		it.second.in_vehicle = false;
 		it.second.vehicle_type.clear();
 		it.second.vehicle_angle = 0.0f;
@@ -849,6 +954,7 @@ void DeathMatchServer::resetMatch() {
 }
 
 void DeathMatchServer::resetSkirmishRound() {
+	m_dead_pcs.clear();
 	m_skirmish_round_started = false;
 	m_vehicle_drivers.clear();
 	m_vehicle_driver_last_hp.clear();
@@ -859,7 +965,7 @@ void DeathMatchServer::resetSkirmishRound() {
 
 	for(auto &it : m_client_infos) {
 		it.second.is_respawning = false;
-		it.second.next_respawn_time = respawn_delay;
+		it.second.next_respawn_time = m_options.respawn_delay;
 		it.second.in_vehicle = false;
 		it.second.vehicle_type.clear();
 		it.second.vehicle_angle = 0.0f;
@@ -921,6 +1027,11 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	encodeInt(temp, (int)m_scavenger_tags.size());
 	for(const auto &tag : m_scavenger_tags)
 		temp.pack(tag.id, tag.pos, tag.carrier_client, tag.last_owner_client, tag.collected);
+	m_options.save(temp);
+	temp.pack(m_lighting_hour, m_all_games_played);
+	encodeInt(temp, teamCount());
+	for(int t = 2; t < mp_max_teams; t++)
+		encodeInt(temp, m_team_scores[t]);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -982,7 +1093,7 @@ void DeathMatchServer::advanceTurn() {
 	}
 	if(candidates.empty()) {
 		m_active_turn_client = -1;
-		m_turn_timer = turn_duration;
+		m_turn_timer = turnTimeLimit();
 		return;
 	}
 
@@ -994,14 +1105,17 @@ void DeathMatchServer::advanceTurn() {
 		}
 	}
 	m_active_turn_client = next_client;
-	m_turn_timer = turn_duration;
+	m_turn_timer = turnTimeLimit();
 	m_client_turn_ap[m_active_turn_client] = max_turn_ap;
 
 	const GameClient *c = client(m_active_turn_client);
 	string nick =
 		(c && !c->nick_name.empty()) ? c->nick_name : format("Player%", m_active_turn_client);
-	string line = format("[TURN] %'s turn (%s, % AP) - type /endturn to finish.", nick,
-						 (int)turn_duration, (int)max_turn_ap);
+	string line =
+		turnTimeLimit() > 0.0 ?
+			format("[TURN] %'s turn (%s, % AP) - type /endturn to finish.", nick,
+				   (int)turnTimeLimit(), (int)max_turn_ap) :
+			format("[TURN] %'s turn (% AP) - type /endturn to finish.", nick, (int)max_turn_ap);
 	pushChatLine(m_chat_log, line);
 	broadcastChatLine(line);
 	replicateMatchState(-1);
@@ -1151,7 +1265,7 @@ int DeathMatchServer::clientTeamFaction(int client_id) const {
 	auto it = m_team_overrides.find(client_id);
 	if(it != m_team_overrides.end())
 		return it->second;
-	return client_id & 1;
+	return client_id % max(2, teamCount());
 }
 
 int DeathMatchServer::hostTeamFaction() const {
@@ -1233,6 +1347,16 @@ bool DeathMatchServer::dismountClientVehicle(int client_id) {
 
 void DeathMatchServer::tick(double time_diff) {
 	bool match_state_dirty = false;
+	m_server_clock += time_diff;
+	if(m_all_games_played) {
+		// net.numGames reached: the server stops rematching on this map
+		m_match_sync_timer += time_diff;
+		if(m_match_sync_timer >= 0.5) {
+			m_match_sync_timer = 0.0;
+			replicateMatchState(-1);
+		}
+		return;
+	}
 	if(!m_match_over) {
 		m_match_elapsed += time_diff;
 		bool prev_over = m_match_over;
@@ -1244,7 +1368,17 @@ void DeathMatchServer::tick(double time_diff) {
 		}
 	} else {
 		m_rematch_timer = max(0.0, m_rematch_timer - time_diff);
+		if(m_rematch_timer <= 0.0 && m_games_played + 1 >= m_options.num_games) {
+			m_games_played++;
+			m_all_games_played = true;
+			const string line = format("All % game(s) played.", m_options.num_games);
+			pushChatLine(m_chat_log, line);
+			broadcastChatLine(line);
+			replicateMatchState(-1);
+			return;
+		}
 		if(m_rematch_timer <= 0.0) {
+			m_games_played++;
 			resetMatch();
 			match_state_dirty = true;
 		} else {
@@ -1261,9 +1395,9 @@ void DeathMatchServer::tick(double time_diff) {
 
 	bool skirmish_mid_round = false;
 	if(m_mode_name == "skirmish") {
-		int total_pcs[2], alive_pcs[2];
+		int total_pcs[mp_max_teams], alive_pcs[mp_max_teams];
 		countTeamActors(total_pcs, alive_pcs);
-		if(alive_pcs[0] > 0 && alive_pcs[1] > 0) {
+		if(teamsAlive(alive_pcs, teamCount()) >= 2) {
 			m_skirmish_round_started = true;
 			skirmish_mid_round = true;
 		}
@@ -1275,6 +1409,17 @@ void DeathMatchServer::tick(double time_diff) {
 		info.team_id = clientTeamFaction(client_id);
 		info.max_pcs = m_squad_size;
 		vector<PlayableCharacter> &pcs = it.second.pcs;
+
+		// net.squadSelectTime: a player without a squad when it runs out becomes an observer
+		if(!info.is_spectator && pcs.empty() && m_options.squad_select_time > 0) {
+			auto jt = m_client_join_time.find(client_id);
+			if(jt != m_client_join_time.end() &&
+			   m_server_clock - jt->second > m_options.squad_select_time) {
+				info.is_spectator = true;
+				sendSystemMessage(client_id, "You have run out of time. Observer Mode");
+				replicateClientInfo(client_id, -1);
+			}
+		}
 
 		if(info.is_spectator) {
 			bool removed_any = false;
@@ -1304,7 +1449,10 @@ void DeathMatchServer::tick(double time_diff) {
 				pcs[i].setEntityRef(EntityRef());
 				client_dirty = true;
 			}
-			if(!actor || actor->isDead())
+			// net.respawning off (retail default): the dead stay dead until the next game
+			if(actor && actor->isDead() && !m_options.respawning)
+				m_dead_pcs.insert({client_id, i});
+			if((!actor || actor->isDead()) && !m_dead_pcs.count({client_id, i}))
 				any_needs_respawn = true;
 		}
 		if(client_dirty)
@@ -1326,7 +1474,7 @@ void DeathMatchServer::tick(double time_diff) {
 				}
 			} else if(!info.is_respawning) {
 				info.is_respawning = true;
-				info.next_respawn_time = respawn_delay + time_diff;
+				info.next_respawn_time = m_options.respawn_delay + time_diff;
 				notify_client = true;
 			}
 
@@ -1339,7 +1487,7 @@ void DeathMatchServer::tick(double time_diff) {
 
 					for(int i = 0; i < (int)pcs.size(); i++) {
 						const Actor *actor = m_world.refEntity<Actor>(pcs[i].entityRef());
-						if(actor && !actor->isDead())
+						if((actor && !actor->isDead()) || m_dead_pcs.count({client_id, i}))
 							continue;
 
 						EntityRef spawn_zone = findSpawnZone(team_faction);
@@ -1533,7 +1681,7 @@ void DeathMatchServer::tick(double time_diff) {
 					for(auto &other_it : m_clients) {
 						if(other_it.first == client_id)
 							continue;
-						if(!m_friendly_fire && isTeamMode() &&
+						if(!friendlyFire() && isTeamMode() &&
 						   clientTeamFaction(other_it.first) == driver_team)
 							continue;
 						if(auto oinfo = m_client_infos.find(other_it.first);
@@ -1743,7 +1891,7 @@ void DeathMatchServer::tick(double time_diff) {
 		}
 		if(!active_valid) {
 			advanceTurn();
-		} else {
+		} else if(turnTimeLimit() > 0.0) {
 			m_turn_timer -= time_diff;
 			if(m_turn_timer <= 0.0)
 				advanceTurn();
@@ -1756,24 +1904,21 @@ void DeathMatchServer::tick(double time_diff) {
 			resetSkirmishRound();
 			match_state_dirty = true;
 		}
-		int total_pcs[2], alive_pcs[2];
+		int total_pcs[mp_max_teams], alive_pcs[mp_max_teams];
 		countTeamActors(total_pcs, alive_pcs);
-		if(alive_pcs[0] > 0 && alive_pcs[1] > 0)
+		bool several_alive = teamsAlive(alive_pcs, teamCount()) >= 2;
+		if(several_alive)
 			m_skirmish_round_started = true;
 		if(m_skirmish_round_awarded) {
-			if(alive_pcs[0] > 0 && alive_pcs[1] > 0)
+			if(several_alive)
 				m_skirmish_round_awarded = false;
-		} else if(m_skirmish_round_started && total_pcs[0] >= 1 && total_pcs[1] >= 1) {
-			int winner_team = -1;
-			if(alive_pcs[0] == 0 && alive_pcs[1] > 0)
-				winner_team = 1;
-			else if(alive_pcs[1] == 0 && alive_pcs[0] > 0)
-				winner_team = 0;
+		} else if(m_skirmish_round_started) {
+			int winner_team = soleSurvivingTeam(total_pcs, alive_pcs, teamCount());
 			if(winner_team >= 0) {
 				m_team_scores[winner_team]++;
 				m_skirmish_round_awarded = true;
 				string line = format("% Team eliminated the opposition! (+1 round point)",
-									 winner_team == 0 ? "Red" : "Blue");
+									 teamDisplayName(winner_team));
 				pushChatLine(m_chat_log, line);
 				broadcastChatLine(line);
 				checkVictoryConditions();
@@ -1891,14 +2036,14 @@ bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &targ
 		if(other_pc.client_id >= 0) {
 			if(other_pc.client_id == client_id)
 				continue;
-			if(!m_friendly_fire && isTeamMode() &&
+			if(!friendlyFire() && isTeamMode() &&
 			   clientTeamFaction(other_pc.client_id) == shooter_team)
 				continue;
 			if(auto oinfo = m_client_infos.find(other_pc.client_id);
 			   oinfo != m_client_infos.end() && oinfo->second.in_vehicle &&
 			   oinfo->second.vehicle_id == info.vehicle_id && info.vehicle_id > 0)
 				continue;
-		} else if(!m_friendly_fire && isTeamMode() && other->factionId() == shooter_team) {
+		} else if(!friendlyFire() && isTeamMode() && other->factionId() == shooter_team) {
 			continue;
 		}
 
@@ -1979,18 +2124,18 @@ void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 
 		bool state_changed = false;
 		if(!is_team_kill && isTeamMode() && m_mode_name != "ctf" && killer_team >= 0 &&
-		   killer_team < 2 && killer_team != target_team) {
+		   killer_team < mp_max_teams && killer_team != target_team) {
 			if(m_mode_name == "skirmish") {
-				int total_pcs[2], alive_pcs[2];
+				int total_pcs[mp_max_teams], alive_pcs[mp_max_teams];
 				countTeamActors(total_pcs, alive_pcs, target_ref);
 				if(m_skirmish_round_started && !m_skirmish_round_awarded && target_team >= 0 &&
-				   target_team < 2 && total_pcs[0] >= 1 && total_pcs[1] >= 1 &&
-				   alive_pcs[target_team] == 0 && alive_pcs[killer_team] > 0) {
+				   target_team < mp_max_teams &&
+				   soleSurvivingTeam(total_pcs, alive_pcs, teamCount()) == killer_team) {
 					m_team_scores[killer_team]++;
 					m_skirmish_round_awarded = true;
 					m_skirmish_round_reset_pending = true;
 					string line = format("% Team eliminated the opposition! (+1 round point)",
-										 killer_team == 0 ? "Red" : "Blue");
+										 teamDisplayName(killer_team));
 					pushChatLine(m_chat_log, line);
 					broadcastChatLine(line);
 					state_changed = true;
@@ -2075,16 +2220,16 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			replicateClient(source_id, source_id);
 			return;
 		}
-		int total_cost = 0;
+		int max_unit_cost = 0; // net.gamePoints applies per character (1.27)
 		for(auto &pc : pending.pcs) {
 			int class_id = pc.classId();
 			if(!CharacterClass::isValidId(class_id) ||
 			   !CharacterClass::get(class_id).isValidForActor(pc.character().proto().id))
 				class_id = CharacterClass::defaultId();
 			pc.setClassId(class_id);
-			total_cost += estimateClassCost(class_id);
+			max_unit_cost = max(max_unit_cost, estimateClassCost(class_id));
 		}
-		if(total_cost > m_point_budget) {
+		if(max_unit_cost > m_point_budget) {
 			sendSystemMessage(source_id, "Loadout exceeds point budget!");
 			replicateClient(source_id, source_id);
 			return;
@@ -2191,18 +2336,28 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 						}
 						replicateClientInfo(source_id, -1);
 					} else if(msg.compare(0, 6, "/team ") == 0) {
+						bool lobby_choice = !m_options.allow_team_changes && hasLivingPC(source_id);
 						if(!isTeamMode()) {
 							sendSystemMessage(source_id,
 											  "Team switching is only available in team modes.");
+						} else if(lobby_choice) {
+							// net.allowTeamChanges off: teams are fixed once the squad has spawned
+							sendSystemMessage(source_id, "Team changes are not allowed on this server.");
 						} else {
 							string arg = msg.substr(6);
 							int new_team = -1;
-							if(arg == "0" || arg == "red" || arg == "Red")
+							if(arg == "red" || arg == "Red")
 								new_team = 0;
-							else if(arg == "1" || arg == "blue" || arg == "Blue")
+							else if(arg == "blue" || arg == "Blue")
 								new_team = 1;
+							else if(arg.size() == 1 && arg[0] >= '0' && arg[0] <= '9')
+								new_team = arg[0] - '0';
+							if(new_team >= teamCount())
+								new_team = -1;
 							if(new_team < 0) {
-								sendSystemMessage(source_id, "Usage: /team 0 (Red) or /team 1 (Blue)");
+								sendSystemMessage(source_id,
+												  format("Usage: /team 0..% (0 Red, 1 Blue)",
+														 teamCount() - 1));
 							} else {
 								m_team_overrides[source_id] = new_team;
 								ClientInfo &info = m_client_infos[source_id];
@@ -2226,7 +2381,7 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 								}
 								replicateClientInfo(source_id, -1);
 								string line = format("% switched to % Team.", nick,
-													 new_team == 0 ? "Red" : "Blue");
+													 teamDisplayName(new_team));
 								pushChatLine(m_chat_log, line);
 								broadcastChatLine(line);
 							}
@@ -2263,12 +2418,7 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 						if(found_id < 0) {
 							sendSystemMessage(source_id, format("Unknown class '%'.", query));
 						} else {
-							int unit_cost = estimateClassCost(found_id);
-							int squad_count = 1;
-							if(auto cit = m_clients.find(source_id);
-							   cit != m_clients.end() && !cit->second.pcs.empty())
-								squad_count = (int)cit->second.pcs.size();
-							int total_cost = unit_cost * squad_count;
+							int total_cost = estimateClassCost(found_id); // per character
 							if(total_cost > m_point_budget) {
 								sendSystemMessage(
 									source_id,
@@ -2356,6 +2506,7 @@ void DeathMatchServer::onClientConnected(int client_id, const string &nick_name)
 	info.team_id = clientTeamFaction(client_id);
 	info.max_pcs = m_squad_size;
 	m_client_infos[client_id] = info;
+	m_client_join_time[client_id] = m_server_clock;
 	replicateClientInfo(client_id, -1);
 	for(const auto &it : m_client_infos)
 		replicateClientInfo(it.first, client_id);
@@ -2409,7 +2560,7 @@ void DeathMatchClient::tick(double time_diff) {
 		m_match_elapsed = min(m_match_time_limit, m_match_elapsed + time_diff);
 	if(m_match_over && m_rematch_timer > 0.0)
 		m_rematch_timer = max(0.0, m_rematch_timer - time_diff);
-	if(m_turn_based && !m_match_over && m_turn_timer > 0.0)
+	if(m_turn_based && !m_match_over && m_turn_timer > 0.0 && m_options.turn_time_limit > 0)
 		m_turn_timer = max(0.0, m_turn_timer - time_diff);
 }
 
@@ -2449,6 +2600,15 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 						}
 					}
 				}
+				if(!sr.atEnd()) {
+					m_options.load(sr);
+					sr.unpack(m_lighting_hour, m_all_games_played);
+				}
+				if(!sr.atEnd()) {
+					m_team_count = clamp(decodeInt(sr), 2, mp_max_teams);
+					for(int t = 2; t < mp_max_teams && !sr.atEnd(); t++)
+						m_team_scores[t] = decodeInt(sr);
+				}
 				s_dm_client_join_state[this].has_match_state = true;
 			}
 		} else if(client_id == kServerMsgChat) {
@@ -2487,11 +2647,10 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				for(int i = 0; i < max_units; i++) {
 					const auto &s = pending.squad[i];
 					string proto = resolveSoldierActorProto(s);
+					budget_left = m_point_budget; // per character (1.27)
 					int class_id = resolveSoldierClassId(s, proto, budget_left);
 					if(class_id < 0)
 						break;
-					int cost = 1000 + max(0, CharacterClass::get(class_id).tier()) * 1000;
-					budget_left -= cost;
 
 					string name = s.name.empty() ? format("Soldier_%", i + 1) : s.name;
 					if((int)name.size() > Character::max_name_size)
@@ -2598,7 +2757,42 @@ int DeathMatchClient::clientTeam(int client_id) const {
 	auto it = m_client_infos.find(client_id);
 	if(it != m_client_infos.end())
 		return it->second.team_id;
-	return m_is_team_mode ? (client_id & 1) : 0;
+	return m_is_team_mode ? client_id % max(2, m_team_count) : 0;
+}
+
+bool DeathMatchClient::visionRefs(vector<EntityRef> &out) const {
+	out.clear();
+	if(m_options.line_of_sight == 2)
+		return false;
+	const int my_team = clientTeam(m_current_id);
+	auto addLiving = [&](int client_id) {
+		auto it = m_clients.find(client_id);
+		if(it == m_clients.end())
+			return;
+		for(const auto &pc : it->second.pcs) {
+			const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+			if(actor && !actor->isDead())
+				out.push_back(pc.entityRef());
+		}
+	};
+	auto addAllies = [&] {
+		if(!m_is_team_mode)
+			return;
+		for(const auto &it : m_clients)
+			if(it.first != m_current_id && clientTeam(it.first) == my_team)
+				addLiving(it.first);
+	};
+	addLiving(m_current_id);
+	if(m_options.line_of_sight == 1)
+		addAllies();
+	if(out.empty() || m_current_info.is_spectator) {
+		// Observer: allies only with "team observer", otherwise free camera
+		if(!m_options.team_observer)
+			return false;
+		out.clear();
+		addAllies();
+	}
+	return true;
 }
 
 void DeathMatchClient::sendChatMessage(const string &msg) {
@@ -2625,6 +2819,9 @@ const vector<GameClientStats> DeathMatchClient::stats() const {
 
 const UserMessage DeathMatchClient::userMessage(UserMessageType type) {
 	if(type == UserMessageType::main) {
+		if(m_all_games_played && m_match_over)
+			return UserMessage{m_winner_text.empty() ? string("Game over") :
+													   format("% - Game over", m_winner_text)};
 		if(m_match_over) {
 			int secs = (int)std::ceil(max(0.0, m_rematch_timer));
 			if(!m_winner_text.empty() && secs > 0)
@@ -2643,6 +2840,15 @@ const UserMessage DeathMatchClient::userMessage(UserMessageType type) {
 		}
 		if(m_turn_based && m_active_turn_client >= 0) {
 			int secs = (int)std::ceil(max(0.0, m_turn_timer));
+			if(m_options.turn_time_limit <= 0) {
+				if(m_active_turn_client == m_current_id)
+					return UserMessage{format("YOUR TURN (% AP) - /endturn", (int)m_active_turn_ap)};
+				const GameClient *c = client(m_active_turn_client);
+				return UserMessage{format("Waiting for %'s turn",
+										  (c && !c->nick_name.empty()) ?
+											  c->nick_name :
+											  format("Player%", m_active_turn_client))};
+			}
 			if(m_active_turn_client == m_current_id)
 				return UserMessage{
 					format("YOUR TURN (%s, % AP) - /endturn", secs, (int)m_active_turn_ap)};

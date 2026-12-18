@@ -6,6 +6,7 @@
 #include "game/entity.h"
 #include "game/entity_map.h"
 #include "game/impact.h"
+#include "game/mp_options.h"
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/retail_media.h"
@@ -16,6 +17,7 @@
 #include "grid.h"
 #include "navi_heightmap.h"
 #include "navi_map.h"
+#include "net/server.h"
 
 #include <cmath>
 #include <cstdio>
@@ -596,6 +598,97 @@ void testRetailMedia() {
 
 }
 
+void testMpServerOptions() {
+	printf("[TEST] MP server options, map table, ServerConfig retail defaults...\n");
+	using namespace game;
+	// Retail bos.cfg defaults
+	MpServerOptions def;
+	CHECK(def.line_of_sight == 0 && def.time_of_day == 0 && def.num_games == 1);
+	CHECK(!def.allow_xp && !def.custom_chars && !def.respawning && !def.team_observer);
+	CHECK(def.squad_select_time == 120 && def.friendly_fire == 25 && def.num_teams == 2);
+	CHECK(def.turn_time_limit == 0 && def.ap_regen == 100 && def.allow_team_changes);
+
+	CHECK(string(mpModeForGameType(1)) == "skirmish");
+	CHECK(string(mpModeForGameType(2)) == "assault");
+	CHECK(string(mpModeForGameType(3)) == "ctf");
+	CHECK(string(mpModeForGameType(4)) == "scavenger");
+	CHECK(mpGameTypeForMode("deathmatch") == 1 && mpGameTypeForMode("ctf") == 3);
+	CHECK(string(mpPointsLimitLabel(3)) == "Caps" && string(mpPointsLimitLabel(1)) == "Frags");
+
+	// XML round trip, legacy bool friendly fire, clamping
+	MpServerOptions opt;
+	opt.line_of_sight = 1;
+	opt.time_of_day = 4;
+	opt.num_games = 3;
+	opt.allow_xp = true;
+	opt.respawning = true;
+	opt.respawn_delay = 15;
+	opt.turn_time_limit = 30;
+	opt.friendly_fire = 75;
+	opt.num_teams = 8;
+	opt.team_observer = true;
+	XmlDocument doc;
+	XmlNode node = doc.addChild("server");
+	opt.save(node);
+	MpServerOptions loaded;
+	loaded.load(doc.child("server"));
+	CHECK(loaded.line_of_sight == 1 && loaded.time_of_day == 4 && loaded.num_games == 3);
+	CHECK(loaded.allow_xp && loaded.respawning && loaded.respawn_delay == 15);
+	CHECK(loaded.turn_time_limit == 30 && loaded.friendly_fire == 75 && loaded.num_teams == 8);
+	CHECK(loaded.team_observer);
+	CHECK(loaded.lightingHour() == 23);
+
+	XmlDocument legacy;
+	XmlNode lnode = legacy.addChild("server");
+	lnode.addAttrib("friendly_fire", "true");
+	lnode.addAttrib("num_teams", 12);
+	MpServerOptions lopt;
+	lopt.load(legacy.child("server"));
+	CHECK(lopt.friendly_fire == 25 && lopt.num_teams == mp_max_teams);
+
+	// Network round trip
+	auto saver = memorySaver();
+	opt.save(saver);
+	auto loader = memoryLoader(saver.data());
+	MpServerOptions net_opt;
+	net_opt.load(loader);
+	CHECK(net_opt.num_teams == 8 && net_opt.turn_time_limit == 30 && net_opt.team_observer);
+
+	// Map table from data/mp_maps.xml (tools/extract_mp_maps.py)
+	CHECK(mpMapInfos().size() == 12);
+	if(const auto *lv = findMpMap("Assault/Lost Vault.xml")) {
+		CHECK(lv->type == 2 && lv->max_players == 16 && lv->teams.size() == 2);
+		CHECK(lv->teams[0] == "team_defenders");
+	} else {
+		CHECK(false && "Lost Vault missing");
+	}
+	const auto *junk = findMpMap("data/maps/Skirmish/junkyard.xml");
+	CHECK(junk && junk->type == 1 && junk->teams.size() == 8);
+	CHECK(findMpMap("mission02.mod") == nullptr);
+
+	// ServerConfig retail defaults and game type from the map header
+	net::ServerConfig cfg;
+	CHECK(cfg.m_squad_size == 6 && cfg.m_point_budget == 10000 && cfg.m_score_limit == 3);
+	CHECK(cfg.m_time_limit == 900.0f && cfg.m_game_mode_name == "auto");
+	cfg.m_map_name = "Assault/Lost Vault.xml";
+	CHECK(cfg.resolvedGameMode() == "assault");
+	cfg.m_map_name = "mission02.mod";
+	CHECK(cfg.resolvedGameMode() == "deathmatch");
+	cfg.m_game_mode_name = "ctf";
+	CHECK(cfg.resolvedGameMode() == "ctf");
+
+	XmlDocument sdoc;
+	XmlNode snode = sdoc.addChild("server");
+	snode.addAttrib("map_name", "CTF/Motor Sports.xml");
+	snode.addAttrib("time_limit", 0);
+	snode.addAttrib("respawning", true);
+	net::ServerConfig parsed(sdoc.child("server"));
+	CHECK(parsed.resolvedGameMode() == "ctf" && parsed.m_time_limit == 0.0f);
+	CHECK(parsed.m_options.respawning);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -605,6 +698,7 @@ int main() {
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
 	testRetailMedia();
+	testMpServerOptions();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

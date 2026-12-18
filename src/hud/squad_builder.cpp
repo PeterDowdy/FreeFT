@@ -370,7 +370,8 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 	}
 	if(event.source == m_btn_ready.get()) {
 		if(!m_lobby->toggleReady(m_local_client_id))
-			setStatus("Squad exceeds point budget!", s_err_color);
+			setStatus(format("You must choose a squad with less than % points.", m_point_budget),
+					  s_err_color);
 		else
 			setStatus(isLocalReady() ? "Marked Ready for match!" : "Marked Not Ready.", s_ok_color);
 		refreshButtonLabels();
@@ -412,7 +413,10 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 	const auto &s = m_squad[m_active_slot];
 	int unit_cost = game::evaluatePointBuyCost(s);
 	int total_cost = totalSquadCost();
-	bool over_budget = total_cost > m_point_budget;
+	int max_unit_cost = 0;
+	for(const auto &unit : m_squad)
+		max_unit_cost = max(max_unit_cost, game::evaluatePointBuyCost(unit));
+	bool over_budget = max_unit_cost > m_point_budget; // per character (1.27)
 
 	FontStyle label_style{(IColor)mulAlpha(ColorId::white, alpha()),
 						  (IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::center};
@@ -434,8 +438,8 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 	FontStyle summary_style{(IColor)mulAlpha(budget_col, alpha()),
 							(IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::top};
 	string summary =
-		format("Slot %/%  |  Unit: % pts  |  Squad Total: % / % pts%  |  Team: %",
-			   m_active_slot + 1, (int)m_squad.size(), unit_cost, total_cost, m_point_budget,
+		format("Slot %/%  |  Unit: % / % pts  |  Squad Total: % pts%  |  Team: %",
+			   m_active_slot + 1, (int)m_squad.size(), unit_cost, m_point_budget, total_cost,
 			   over_budget ? " (OVER BUDGET!)" : "", localTeam() == 0 ? "Red" : "Blue");
 	m_font->draw(out, FRect(float2(r.x() + sp, summary_y), float2(r.ex() - sp, summary_y + 20)),
 				 summary_style, summary);
