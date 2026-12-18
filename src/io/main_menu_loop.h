@@ -29,6 +29,8 @@ class MainMenuLoop : public ui::Window, public Loop {
 	void onTransitionFinished() override;
 	void launchMap(const string &map_name, bool fresh_campaign);
 	void launchNewCampaign();
+	void openCharCreate(int premade_idx);
+	void launchFirstMission();
 	void launchSavedSlot(const string &slot_name);
 	void playIntroMovie(bool start_campaign_after);
 	void rebuildMenuButtons();
@@ -44,6 +46,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	ui::PMessageBox m_message_box;
 	ui::PFileDialog m_file_dialog;
 	ui::PWindow m_options_dialog;
+	ui::PWindow m_select_char_dialog;
 	ui::PWindow m_char_create_dialog;
 	ui::PWindow m_credits_dialog;
 	ui::PWindow m_load_dialog;

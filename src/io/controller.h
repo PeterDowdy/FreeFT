@@ -280,7 +280,7 @@ class Controller {
 	std::deque<string> m_combat_log;
 	bool m_show_combat_log = true;
 	int m_combat_log_scroll = 0;
-	bool m_show_radar_in_crt = false;
+	bool m_show_radar_in_crt = true;
 	float m_radar_zoom = 1.0f;
 
 	// Save / Load slots modal cursor (0 = QuickSave, 1..5 = Slot 1..5)

@@ -16,6 +16,7 @@
 #include "game/vehicle.h"
 #include "game/world.h"
 #include "game/world_map.h"
+#include "sys/locale.h"
 #include <fwk/math/rotation.h>
 #include <algorithm>
 #include <cctype>
@@ -70,6 +71,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science};
 	} else if(name == "Farsight") {
+		rpg.actor_proto = "female";
 		rpg.str = 5;
 		rpg.per = 9;
 		rpg.end = 5;
@@ -1289,6 +1291,66 @@ ActorInventory SinglePlayerMode::tutorial1Inventory() {
 	return inventory;
 }
 
+static ActorInventory defaultMemberInventory(const string &name) {
+	if(name == "Farsight") {
+		ActorInventory inventory;
+		if(auto p = findProto("hunting_rifle", ProtoId::weapon); p.isValid())
+			inventory.add(p, 1);
+		if(auto p = findProto("combat_knife", ProtoId::weapon); p.isValid())
+			inventory.add(p, 1);
+		if(auto p = findProto("leather_armour", ProtoId::armour); p.isValid())
+			inventory.add(p, 1);
+		if(auto p = findProto("762mm", ProtoId::ammo); p.isValid())
+			inventory.add(p, 40);
+		if(auto p = findProto("stimpak", ProtoId::other); p.isValid())
+			inventory.add(p, 2);
+
+		int armour_id = inventory.find(findProto("leather_armour", ProtoId::armour));
+		if(armour_id != -1)
+			inventory.equip(armour_id);
+		int weapon_id = inventory.find(findProto("hunting_rifle", ProtoId::weapon));
+		if(weapon_id != -1)
+			inventory.equip(weapon_id);
+		int ammo_id = inventory.find(findProto("762mm", ProtoId::ammo));
+		if(ammo_id != -1) {
+			int mag = inventory.weapon().maxAmmo() > 0 ? inventory.weapon().maxAmmo() : 10;
+			inventory.equip(ammo_id, min(40, mag));
+		}
+		return inventory;
+	}
+	if(name == "Stitch") {
+		ActorInventory inventory;
+		if(auto p = findProto("mp5", ProtoId::weapon); p.isValid())
+			inventory.add(p, 1);
+		if(auto p = findProto("beretta", ProtoId::weapon); p.isValid())
+			inventory.add(p, 1);
+		if(auto p = findProto("leather_armour", ProtoId::armour); p.isValid())
+			inventory.add(p, 1);
+		if(auto p = findProto("9mm_ball", ProtoId::ammo); p.isValid())
+			inventory.add(p, 90);
+		if(auto p = findProto("first_aid_kit", ProtoId::other); p.isValid())
+			inventory.add(p, 2);
+		if(auto p = findProto("stimpak", ProtoId::other); p.isValid())
+			inventory.add(p, 3);
+
+		int armour_id = inventory.find(findProto("leather_armour", ProtoId::armour));
+		if(armour_id != -1)
+			inventory.equip(armour_id);
+		int weapon_id = inventory.find(findProto("mp5", ProtoId::weapon));
+		if(weapon_id == -1)
+			weapon_id = inventory.find(findProto("beretta", ProtoId::weapon));
+		if(weapon_id != -1)
+			inventory.equip(weapon_id);
+		int ammo_id = inventory.find(findProto("9mm_ball", ProtoId::ammo));
+		if(ammo_id != -1) {
+			int mag = inventory.weapon().maxAmmo() > 0 ? inventory.weapon().maxAmmo() : 30;
+			inventory.equip(ammo_id, min(90, mag));
+		}
+		return inventory;
+	}
+	return ActorInventory();
+}
+
 ActorInventory SinglePlayerMode::buildInventoryFromSnapshot(const SoldierRPG &rpg) {
 	if(rpg.saved_items.empty() && rpg.equipped_weapon.empty() && rpg.equipped_armour.empty() &&
 	   rpg.equipped_ammo.empty())
@@ -1413,9 +1475,23 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		for(int i = 0; i < (int)zones.size() && i < 6; i++)
 			spawn_names.push_back(s_squad_names[i]);
 	} else {
-		auto &roster = campaignState().squad_roster;
+		auto &state = campaignState();
+		auto &roster = state.squad_roster;
 		if(roster.empty())
 			roster.push_back("Rex");
+		if(!is_bunker && roster.size() == 1 && state.hired_recruits.count("Farsight") == 0 &&
+		   state.hired_recruits.count("Stitch") == 0) {
+			if(roster[0] != "Farsight") {
+				roster.push_back("Farsight");
+				state.hired_recruits.insert("Farsight");
+				soldierRPG("Farsight");
+			}
+			if(roster[0] != "Stitch") {
+				roster.push_back("Stitch");
+				state.hired_recruits.insert("Stitch");
+				soldierRPG("Stitch");
+			}
+		}
 		if(is_bunker && roster.size() > 1) {
 			vector<string> surviving;
 			surviving.push_back(roster[0]);
@@ -1477,10 +1553,16 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		}
 		bool has_snapshot = !rpg.saved_items.empty() || !rpg.equipped_weapon.empty() ||
 							!rpg.equipped_armour.empty() || !rpg.equipped_ammo.empty();
-		ActorInventory inv =
-			(rpg.saved_hp > 0 || rpg.unconscious || has_snapshot) ?
-				buildInventoryFromSnapshot(rpg) :
-				(map_name == "tut1.xml" ? tutorial1Inventory() : defaultSquadInventory());
+		ActorInventory inv;
+		if(rpg.saved_hp > 0 || rpg.unconscious || has_snapshot) {
+			inv = buildInventoryFromSnapshot(rpg);
+		} else if(map_name == "tut1.xml") {
+			inv = tutorial1Inventory();
+		} else if(spawn_names[i] == "Farsight" || spawn_names[i] == "Stitch") {
+			inv = defaultMemberInventory(spawn_names[i]);
+		} else {
+			inv = defaultSquadInventory();
+		}
 		respawnPC(PCIndex(0, i), m_pc_spawn_zones[i % (int)m_pc_spawn_zones.size()], inv);
 
 		if(PlayableCharacter *p = pcAt(i)) {
@@ -2518,28 +2600,9 @@ int SinglePlayerMode::activeBarterSkill() const {
 	return best;
 }
 
-int SinglePlayerMode::recruitCost(int base_cost) const {
-	const SoldierRPG *rpg = activeSoldierRPG();
-	int cha = rpg ? rpg->cha : 5;
-	float mult = clamp(1.0f - float(max(0, cha - 5)) * 0.05f, 0.65f, 1.0f);
-	if(rpg && hasTrait(*rpg, "Sex Appeal"))
-		mult = max(0.55f, mult * 0.90f);
-	if(squadHasPerk("Negotiator"))
-		mult *= 0.90f;
-	if(squadHasPerk("Speaker"))
-		mult *= 0.92f;
-	if(int st_ranks = squadPerkRank("Smooth Talker"); st_ranks > 0)
-		mult *= max(0.70f, 1.0f - 0.06f * float(st_ranks));
-	if(squadHasPerk("Bluff Master"))
-		mult *= 0.94f;
-	if(squadHasPerk("Kama Sutra Master"))
-		mult *= 0.95f;
-	if(squadHasPerk("Cult of Personality") || squadHasPerk("Karma Beacon"))
-		mult *= 0.90f;
-	if(int pres_ranks = squadPerkRank("Presence"); pres_ranks > 0)
-		mult *= max(0.60f, 1.0f - 0.10f * float(pres_ranks));
-	mult = max(0.45f, mult);
-	return max(1, int(std::round(float(base_cost) * mult)));
+int SinglePlayerMode::recruitCost(int /*base_cost*/) const {
+	// Brotherhood recruitment in retail Fallout Tactics is free (rank-gated, not Scrip-gated).
+	return 0;
 }
 
 int SinglePlayerMode::barterBuyPrice(int base_price) const {
@@ -3591,10 +3654,37 @@ void SinglePlayerMode::triggerMissionFailed(const string &reason) {
 	if(m_mission_failed || m_mission_complete)
 		return;
 	m_mission_failed = true;
-	if(!m_custom_death_text.empty())
-		m_mission_fail_reason = m_custom_death_text;
-	else
-		m_mission_fail_reason = reason.empty() ? string("Mission failed.") : reason;
+	string raw_reason = !m_custom_death_text.empty() ? m_custom_death_text : reason;
+	if(raw_reason.empty()) {
+		m_mission_fail_reason = "Mission failed.";
+	} else {
+		auto isUnresolvedLocaleKey = [](const string &s) {
+			if(s.empty() || s.find(' ') != string::npos || s.find('_') == string::npos)
+				return false;
+			bool has_alpha = false;
+			for(char c : s) {
+				unsigned char uc = (unsigned char)c;
+				if(std::isalpha(uc)) {
+					has_alpha = true;
+					if(!std::isupper(uc))
+						return false;
+				} else if(!std::isdigit(uc) && c != '_' && c != '-') {
+					return false;
+				}
+			}
+			return has_alpha;
+		};
+		const char *localized = locale::get(raw_reason.c_str(), "");
+		if(localized && localized[0] != '\0' && !isUnresolvedLocaleKey(localized)) {
+			m_mission_fail_reason = localized;
+		} else if(isUnresolvedLocaleKey(raw_reason)) {
+			m_mission_fail_reason =
+				"Failure — Your last breath is a pathetic attempt to clear your blood filled "
+				"lungs. If only you had another chance.";
+		} else {
+			m_mission_fail_reason = raw_reason;
+		}
+	}
 
 	if(campaignState().tough_guy) {
 		bool squad_wiped = (toLower(reason).find("wiped") != string::npos);
@@ -6165,11 +6255,15 @@ void SinglePlayerMode::setMissionTimer(double seconds) {
 	m_mission_timer = seconds > 0.0 ? seconds : -1.0;
 }
 
-bool SinglePlayerMode::recruitMember(const string &name, int cost, const string &actor_proto) {
+bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const string &actor_proto) {
 	auto &state = campaignState();
 	bool already_hired = state.hired_recruits.count(name) > 0;
-	int effective_cost = already_hired ? 0 : cost;
-	if(pcCount() >= 6 || state.scrip < effective_cost || m_pc_spawn_zones.empty())
+	const RetailRecruit *rr = BunkerRoster::findRecruit(name);
+	if(rr && !already_hired && brotherhoodRankIndex() < rr->min_rank_idx) {
+		pushToast("Requires higher Brotherhood rank to recruit " + name + ".");
+		return false;
+	}
+	if(pcCount() >= 6 || m_pc_spawn_zones.empty())
 		return false;
 	if(std::find(state.squad_roster.begin(), state.squad_roster.end(), name) !=
 	   state.squad_roster.end())
@@ -6179,11 +6273,9 @@ bool SinglePlayerMode::recruitMember(const string &name, int cost, const string 
 	if(client_it == m_clients.end())
 		return false;
 
-	state.scrip -= effective_cost;
+	// Brotherhood recruitment is free (rank-gated, 0 Scrip cost).
 	state.hired_recruits.insert(name);
 	state.squad_roster.push_back(name);
-
-	const RetailRecruit *rr = BunkerRoster::findRecruit(name);
 
 	string proto_id = actor_proto.empty() ?
 						  (rr && !rr->actor_proto.empty() ? rr->actor_proto : string("male")) :

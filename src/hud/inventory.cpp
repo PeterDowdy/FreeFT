@@ -398,7 +398,7 @@ FRect HudInventory::secondarySlotRect() const {
 
 FRect HudInventory::armourSlotRect() const {
 	FRect r = rect();
-	return FRect(r.x() + 222.0f, r.y() + 336.0f, r.x() + 356.0f, r.y() + 394.0f);
+	return FRect(r.x() + 222.0f, r.y() + 348.0f, r.x() + 356.0f, r.y() + 406.0f);
 }
 
 bool HudInventory::matchesFilter(const Item &item) const {
@@ -866,11 +866,13 @@ void HudInventory::onDraw(Canvas2D &out) const {
 									empty_text);
 				}
 
-				// Compact corner tag (1, 2, ARMOR) without truncated item text
-				small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 2.0f),
-								{(IColor)mulAlpha(accent, 0.92f * a),
-								 (IColor)mulAlpha(ColorId::black, a)},
-								tag);
+				// Compact corner tag (1, 2) without truncated item text
+				if(tag && tag[0] != '\0') {
+					small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 2.0f),
+									{(IColor)mulAlpha(accent, 0.92f * a),
+									 (IColor)mulAlpha(ColorId::black, a)},
+									tag);
+				}
 			};
 
 			bool drag_weapon = m_dragging && m_drag_item.type() == ItemType::weapon;
@@ -881,7 +883,12 @@ void HudInventory::onDraw(Canvas2D &out) const {
 					 FColor(0.45f, 1.0f, 0.55f, 1.0f), drag_weapon || drag_ammo);
 			drawSlot(secondarySlotRect(), "2", "Empty", inv.secondaryWeapon(),
 					 FColor(0.95f, 0.84f, 0.36f, 1.0f), drag_weapon);
-			drawSlot(armourSlotRect(), "ARMOR", "None", inv.armour(),
+			FRect arm_rect = armourSlotRect();
+			small_font.draw(out, float2(arm_rect.x() + 2.0f, arm_rect.y() - 16.0f),
+							{(IColor)mulAlpha(FColor(0.42f, 0.86f, 1.0f, 1.0f), 0.95f * a),
+							 (IColor)mulAlpha(ColorId::black, a)},
+							"ARMOR");
+			drawSlot(arm_rect, "", "None", inv.armour(),
 					 FColor(0.42f, 0.86f, 1.0f, 1.0f), drag_armor);
 
 			FRect r = rect();
@@ -890,7 +897,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 
 			// Compact green CRT stats readout in right bay below SWAP (y=190..328)
 			{
-				FRect crt(r.x() + 214.0f, r.y() + 190.0f, r.x() + 368.0f, r.y() + 328.0f);
+				FRect crt(r.x() + 212.0f, r.y() + 190.0f, r.x() + 370.0f, r.y() + 328.0f);
 				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 				out.addFilledRect(crt, FColor(0.02f, 0.06f, 0.02f, 0.90f * a));
 				out.addRect(crt, FColor(0.24f, 0.62f, 0.24f, 0.90f * a));
@@ -912,11 +919,26 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				if(is_prone)
 					ac += 4;
 
+				auto armDt = [&](DamageType dt) -> int {
+					if(inv.armour().isDummy())
+						return 0;
+					return (int)std::lround(inv.armour().proto().damageThreshold(dt));
+				};
 				auto armDr = [&](DamageType dt) -> int {
 					if(inv.armour().isDummy())
 						return 0;
 					return (int)std::lround(inv.armour().proto().damageResistance(dt) * 100.0f);
 				};
+				int dt_norm = armDt(DamageType::bullet);
+				int dt_fire = armDt(DamageType::fire);
+				int dt_expl = armDt(DamageType::explosive);
+				int dt_enrg = max(armDt(DamageType::laser), armDt(DamageType::plasma));
+				int dt_elec = armDt(DamageType::electric);
+				int dt_gas = (!inv.armour().isDummy() &&
+							  (inv.armour().proto().class_id == ArmourClass::environmental ||
+							   inv.armour().proto().class_id == ArmourClass::power)) ?
+								 2 :
+								 0;
 				int dr_norm = armDr(DamageType::bullet);
 				int dr_fire = armDr(DamageType::fire);
 				int dr_expl = armDr(DamageType::explosive);
@@ -978,24 +1000,24 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				small_font.draw(out, FRect(lx, y0 + 48.0f, rx, y0 + 64.0f),
 								{crt_col, crt_shadow, HAlign::right, VAlign::top}, ammo_str);
 
-				// Rows 4-6: Compact 2-column Damage Resistance readout (all 6 retail types)
-				float col0_x = crt.x() + 5.0f;
+				// Rows 4-6: Compact 2-column DT/DR% readout (all 6 retail types)
+				float col0_x = crt.x() + 4.0f;
 				float col1_x = crt.x() + 80.0f;
 				float ry = div_y + 5.0f;
 				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Norm:%d%%", dr_norm));
+								stdFormat("Norm: %d/%d%%", dt_norm, dr_norm));
 				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("Expl:%d%%", dr_expl));
+								stdFormat("Expl: %d/%d%%", dt_expl, dr_expl));
 				ry += 18.0f;
 				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Fire:%d%%", dr_fire));
+								stdFormat("Fire: %d/%d%%", dt_fire, dr_fire));
 				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("Enrg:%d%%", dr_enrg));
+								stdFormat("Enrg: %d/%d%%", dt_enrg, dr_enrg));
 				ry += 18.0f;
 				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Gas:%d%%", dr_gas));
+								stdFormat("Gas: %d/%d%%", dt_gas, dr_gas));
 				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("Elec:%d%%", dr_elec));
+								stdFormat("Elec: %d/%d%%", dt_elec, dr_elec));
 			}
 
 			float cur_w = inv.weight();

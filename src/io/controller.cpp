@@ -710,14 +710,14 @@ static FRect charSheetTabRect(const FRect &panel, int tab_idx) {
 
 static FRect charSheetDoneBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (462.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
-				 panel.x() + w * (584.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
+	return FRect(panel.x() + w * (322.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
+				 panel.x() + w * (452.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
 }
 
 static FRect charSheetCancelBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (322.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
-				 panel.x() + w * (452.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
+	return FRect(panel.x() + w * (462.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
+				 panel.x() + w * (584.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
 }
 
 static FRect charSheetSkillPlusRect(const FRect &row) {
@@ -896,7 +896,8 @@ static FRect pipboyCrtRect(const FRect &panel) {
 }
 
 static FRect pipboyStartMissionRect(const FRect &crt) {
-	return FRect(crt.ex() - 184.0f, crt.ey() - 32.0f, crt.ex() - 16.0f, crt.ey() - 4.0f);
+	float cx = crt.x() + (crt.width() - 18.0f) * 0.5f;
+	return FRect(cx - 96.0f, crt.ey() - 32.0f, cx + 96.0f, crt.ey() - 4.0f);
 }
 
 static FRect crtScrollUpBtnRect(const FRect &crt) {
@@ -1536,6 +1537,31 @@ static string missionDisplayTitle(Str map_name) {
 		}
 	}
 	return stdFormat("Mission Briefing - %s", string(map_name).c_str());
+}
+
+static string tacticalMapTitle(Str map_name) {
+	auto toUpperStr = [](string s) {
+		for(char &c : s)
+			c = (char)std::toupper((unsigned char)c);
+		return s;
+	};
+	for(int p = 0; p < s_world_map_pages_count; p++) {
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+			const auto &node = s_world_map_pages[p][i];
+			if(mapNamesMatch(map_name, node.map_file))
+				return toUpperStr(node.name);
+		}
+	}
+	string stem = mapStem(map_name);
+	if(stem == "tut1")
+		return "BASIC TRAINING";
+	if(stem == "tut2a")
+		return "SQUAD COMBAT";
+	if(stem == "tut2b")
+		return "TACTICAL MANEUVERS";
+	if(stem == "tut2c")
+		return "COMBINED ARMS";
+	return toUpperStr(titleCaseIdentifier(stem));
 }
 
 static int itemSellPrice(ItemType type) {
@@ -6832,7 +6858,10 @@ void Controller::update(double time_diff) {
 		Entity *target_entity = m_world->refEntity(m_isect);
 		Actor *target_actor = dynamic_cast<Actor *>(target_entity);
 		Actor *full_actor = dynamic_cast<Actor *>(m_world->refEntity(m_full_isect));
+		bool hovering_dead_actor = target_actor && target_actor->isDead();
 		Actor *hover_actor =
+			hovering_dead_actor ?
+				nullptr :
 			(target_actor && !target_actor->isDead() && target_actor->ref() != m_actor_ref) ?
 				target_actor :
 			(full_actor && !full_actor->isDead() && full_actor->ref() != m_actor_ref) ?
@@ -6981,7 +7010,7 @@ void Controller::update(double time_diff) {
 			actor && has_ranged_weapon &&
 			(is_hostile_turret || (m_cursor_mode == CursorMode::attack && is_destructible));
 
-		m_show_cursor_hit_chance = show_actor_pct || show_other_pct;
+		m_show_cursor_hit_chance = !hovering_dead_actor && (show_actor_pct || show_other_pct);
 		m_cursor_hit_chance = m_show_cursor_hit_chance ? clamp(hit_chance, 0.05f, 0.95f) : 0.0f;
 	}
 }
@@ -7217,6 +7246,15 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 	}
 
 	const Actor *pc_actor = m_world->refEntity<Actor>(m_actor_ref);
+	const Entity *target_entity = m_isect.empty() ? nullptr : m_world->refEntity(m_isect);
+	const Actor *target_actor = dynamic_cast<const Actor *>(target_entity);
+	const Turret *target_turret = dynamic_cast<const Turret *>(target_entity);
+
+	// Corpses are always lootable, never shootable (even in explicit Attack mode)
+	if(target_actor && target_actor->isDead()) {
+		out_label = "LOOT";
+		return hud::TacticalCursor::loot;
+	}
 
 	// Explicit Attack cursor mode (cycled via RMB)
 	if(m_cursor_mode == CursorMode::attack) {
@@ -7227,10 +7265,6 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 			return hud::TacticalCursor::burst;
 		return hud::TacticalCursor::attack;
 	}
-
-	const Entity *target_entity = m_isect.empty() ? nullptr : m_world->refEntity(m_isect);
-	const Actor *target_actor = dynamic_cast<const Actor *>(target_entity);
-	const Turret *target_turret = dynamic_cast<const Turret *>(target_entity);
 
 	// Ctrl held in combat with a grenade in inventory -> grenade targeting cursor
 	if(pc_actor && sp && sp->isInCombat() && !m_isect.empty()) {
@@ -7399,7 +7433,8 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity())
 		hud::drawTacticalCursor(canvas, center, tcur, cursor_label);
 
-	if(m_show_cursor_hit_chance) {
+	const Actor *hover_dead_check = m_isect.empty() ? nullptr : m_world->refEntity<Actor>(m_isect);
+	if(m_show_cursor_hit_chance && !(hover_dead_check && hover_dead_check->isDead())) {
 		auto &font = res::getFont("liberation_16");
 		float clamped = clamp(m_cursor_hit_chance, 0.05f, 0.95f);
 		int pct_int = clamp((int)std::lround(clamped * 100.0f), 5, 95);
@@ -7469,7 +7504,7 @@ void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 
 	static const EnumMap<HealthStatus, Color> s_health_colors = {
 		{ColorId::white, ColorId::green, ColorId::yellow, Color(255, 150, 0), ColorId::red,
-		 ColorId::black}};
+		 Color(220, 120, 110)}};
 
 	string line1 = m_target_tip.name;
 	string line2, line3;
@@ -7486,7 +7521,9 @@ void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 		line3 = stdFormat("k/d: %d/%d", m_target_tip.ac_or_kills, m_target_tip.faction_or_deaths);
 		line3_col = (Color)mulAlpha(ColorId::white, a);
 	}
-	string line4 = stdFormat("Hit chance: %.0f%%", clamp(m_target_tip.hit_chance, 0.0f, 1.0f) * 100.0f);
+	string line4 = (m_target_tip.is_sp && health == HealthStatus::dead) ?
+					   string("Click to Loot") :
+					   stdFormat("Hit chance: %.0f%%", clamp(m_target_tip.hit_chance, 0.0f, 1.0f) * 100.0f);
 
 	PVImageView icon_tex = m_target_tip.character ? m_target_tip.character->icon() : PVImageView();
 	float icon_w = icon_tex ? 52.0f : 0.0f;
@@ -8400,7 +8437,10 @@ void Controller::drawHudNotification(Canvas2D &canvas) const {
 static void drawRetailPanel(Canvas2D &canvas, const FRect &panel, const char *gui_tex,
 							FColor border_col = FColor(0.42f, 0.36f, 0.25f, 0.94f),
 							float veil_alpha = 0.34f) {
-	if(auto back = res::getGuiTexture(gui_tex)) {
+	bool disallowed = !gui_tex || gui_tex[0] == '\0' ||
+					  string(gui_tex) == "back/game_bar_long" ||
+					  string(gui_tex) == "back/speech";
+	if(auto back = disallowed ? PVImageView() : res::getGuiTexture(gui_tex)) {
 		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel);
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
@@ -8409,8 +8449,9 @@ static void drawRetailPanel(Canvas2D &canvas, const FRect &panel, const char *gu
 		canvas.addRect(panel, border_col);
 	} else {
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(panel, FColor(0.04f, 0.06f, 0.05f, 0.95f));
+		canvas.addFilledRect(panel, FColor(0.05f, 0.07f, 0.06f, 0.96f));
 		canvas.addRect(panel, border_col);
+		canvas.addRect(panel.inset(float2(3.0f, 3.0f)), FColor(0.24f, 0.28f, 0.22f, 0.72f));
 	}
 }
 
@@ -9286,6 +9327,30 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	string reason = sp->missionFailReason().empty() ?
 						string("Your squad failed to complete the mission.") :
 						sp->missionFailReason();
+	{
+		bool is_raw_token = reason.find(' ') == string::npos && reason.find('_') != string::npos;
+		if(is_raw_token) {
+			for(char c : reason) {
+				if(!(std::isupper((unsigned char)c) || std::isdigit((unsigned char)c) || c == '_')) {
+					is_raw_token = false;
+					break;
+				}
+			}
+		}
+		if(is_raw_token) {
+			string loc = lookupLocale(reason, "");
+			if(!loc.empty() && loc != reason) {
+				reason = std::move(loc);
+			} else if(reason == "M01_FAILUREA") {
+				reason = "You have failed to protect the tribal elders of Brahmin Wood. The "
+						 "Brotherhood of Steel cannot tolerate such failure. Return to Bunker "
+						 "Alpha or retry the mission.";
+			} else {
+				reason = "Your squad failed to complete a critical mission objective. Return to "
+						 "your Brotherhood Bunker or retry the operation.";
+			}
+		}
+	}
 	string wrapped = wrapText(font, reason, panel.width() - 48.0f);
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 64.0f),
 			  {(IColor)FColor(0.96f, 0.92f, 0.88f, 1.0f), ColorId::black}, wrapped);
@@ -9398,7 +9463,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			const char *link =
 				!m_dialogue_launch_map.empty() ? "START MISSION [L]" : "START MISSION";
 			float2 lsz = float2(font.evalExtents(link).size());
-			float lx = link_rect.ex() - lsz.x - 4.0f;
+			float lx = link_rect.center().x - lsz.x * 0.5f;
 			float ly = link_rect.center().y - lsz.y * 0.5f;
 			Color lcol = lhov ? Color(140, 255, 140) : Color(50, 255, 65);
 			font.draw(canvas, float2(lx, ly), {lcol, ColorId::black}, link);
@@ -9496,7 +9561,11 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				canvas.addFilledRect(crt, FColor(0.01f, 0.05f, 0.02f, 0.96f));
 				font.draw(canvas, float2(crt.x() + 10.0f, crt.y() + 6.0f),
 						  {Color(50, 245, 65), ColorId::black},
-						  stdFormat("TACTICAL MAP - %s", string(m_world->mapName()).c_str()));
+						  stdFormat("TACTICAL MAP - %s", tacticalMapTitle(m_world->mapName()).c_str()));
+				font.draw(canvas,
+						  FRect(crt.ex() - 62.0f, crt.y() + 5.0f, crt.ex() - 12.0f, crt.y() + 25.0f),
+						  {Color(70, 255, 85), ColorId::black, HAlign::right, VAlign::center},
+						  "N ^");
 
 				FRect map_box(crt.x() + 12.0f, crt.y() + 28.0f, crt.ex() - 12.0f, crt.ey() - 12.0f);
 				canvas.addRect(map_box, FColor(0.18f, 0.65f, 0.24f, 0.85f));
@@ -9679,8 +9748,8 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 
 	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.28f));
-	const char *dlg_bg = (panel.height() > panel.width() * 0.75f) ? "back/Tutor" : "back/speech";
-	drawRetailPanel(canvas, panel, dlg_bg, FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.28f);
+	const char *dlg_bg = (panel.height() > panel.width() * 0.75f) ? "back/Tutor" : "back/Menu";
+	drawRetailPanel(canvas, panel, dlg_bg, FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.34f);
 
 	float title_y = panel.y() + pad;
 	font.draw(canvas, float2(panel.x() + pad, title_y),
@@ -10802,8 +10871,8 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		int skill_idx;
 	};
 	static const SkilldexRow s_rows[8] = {
-		{"SNEAK", 8},	  {"LOCKPICK", 9}, {"STEAL", 10},	{"TRAPS", 11},
-		{"FIRST AID", 6}, {"DOCTOR", 7},   {"SCIENCE", 12}, {"REPAIR", 13},
+		{"Sneak", 8},	  {"Lockpick", 9}, {"Steal", 10},	{"Traps", 11},
+		{"First Aid", 6}, {"Doctor", 7},   {"Science", 12}, {"Repair", 13},
 	};
 	const auto &font = res::getFont("liberation_16");
 	for(int i = 0; i < 8; i++) {
@@ -10824,7 +10893,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 													FColor(0.18f, 0.32f, 0.14f, 0.45f));
 			canvas.setMaterial({});
 		}
-		Color label_col = (hovered || active) ? Color(255, 225, 70) : Color(65, 235, 75);
+		Color label_col = (hovered || active) ? Color(255, 232, 110) : Color(214, 186, 116);
 		font.draw(canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
 				  s_rows[i].label);
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
@@ -10942,6 +11011,17 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		{"STR", rpg->str},   {"PER", rpg->per}, {"END", rpg->end}, {"CHR", rpg->cha},
 		{"INT", rpg->intel}, {"AGL", rpg->agi}, {"LCK", rpg->lck},
 	};
+	auto specialRatingWord = [](int val) -> const char * {
+		if(val <= 3)
+			return "Poor";
+		if(val <= 5)
+			return "Average";
+		if(val <= 7)
+			return "Good";
+		if(val <= 9)
+			return "Great";
+		return "Heroic";
+	};
 	for(int i = 0; i < 7; i++) {
 		float sy = panel.y() + h * ((40.0f + i * 31.0f) / 472.0f);
 		float sh = h * (22.0f / 472.0f);
@@ -10954,17 +11034,21 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		font.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d", specials[i].second));
 		font.draw(canvas, lbl,
-				  {hov ? Color(255, 245, 130) : gold, ColorId::black, HAlign::center, VAlign::center},
-				  specials[i].first);
+				  {hov ? Color(255, 245, 130) : phosphor, ColorId::black, HAlign::center,
+				   VAlign::center},
+				  specialRatingWord(specials[i].second));
 	}
 
 	// Level / XP box below SPECIAL
 	FRect lvl_box(panel.x() + w * (14.0f / 800.0f), panel.y() + h * (268.0f / 472.0f),
-				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (306.0f / 472.0f));
+				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (324.0f / 472.0f));
+	int next_lv_xp = rpg->level * (rpg->level + 1) * 500;
 	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 2.0f), {phosphor, ColorId::black},
 			  stdFormat("Level: %d", rpg->level));
 	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 18.0f), {phosphor, ColorId::black},
 			  stdFormat("XP: %d", rpg->xp));
+	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 34.0f), {phosphor, ColorId::black},
+			  stdFormat("Next Lv: %d", next_lv_xp));
 
 	// Center column: HP/Status (top) + Complete Derived Stats (middle)
 	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;

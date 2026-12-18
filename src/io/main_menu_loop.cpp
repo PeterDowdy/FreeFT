@@ -133,6 +133,94 @@ bool mapExistsInData(const string &map_name) {
 								ec));
 }
 
+class SoundSlider : public ui::Window {
+  public:
+	SoundSlider(const IRect &rect, const char *label, int channel_idx)
+		: Window(rect, ColorId::transparent), m_label(label), m_channel_idx(channel_idx) {}
+
+	const char *typeName() const override { return "SoundSlider"; }
+
+	void setValue(float v) { m_value = clamp(v, 0.0f, 1.0f); }
+	float value() const { return m_value; }
+
+	bool onMouseDrag(const InputState &, int2, int2 current, int key, int is_final) override {
+		if(key == 0 && is_final >= 0) {
+			float pad = 8.0f;
+			float span = max(1.0f, float(width()) - pad * 2.0f);
+			float frac = clamp((float(current.x) - pad) / span, 0.0f, 1.0f);
+			int step = clamp((int)std::lround(frac * 10.0f), 0, 10);
+			m_value = float(step) * 0.1f;
+			sendEvent(this, Event::progress_bar_moved, m_channel_idx * 100 + step);
+			return true;
+		}
+		return false;
+	}
+
+	void drawContents(Canvas2D &out) const override {
+		float fw = float(width()), fh = float(height());
+		FRect full(float2(0.0f, 0.0f), float2(fw, fh));
+
+		// Dark recessed slider housing over retail rack
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(full, FColor(0.03f, 0.06f, 0.04f, 0.94f));
+		out.addRect(full, isMouseOver() ? FColor(0.55f, 0.85f, 0.45f, 0.95f) :
+										  FColor(0.32f, 0.48f, 0.30f, 0.90f));
+
+		// Recessed inner track
+		float pad_x = 7.0f;
+		float track_y0 = 5.0f;
+		float track_y1 = fh - 5.0f;
+		float track_w = max(4.0f, fw - pad_x * 2.0f);
+		FRect track(float2(pad_x, track_y0), float2(pad_x + track_w, track_y1));
+		out.addFilledRect(track, FColor(0.01f, 0.03f, 0.02f, 0.96f));
+
+		// Retail-style horizontal green filled bar
+		float fill_w = track_w * clamp(m_value, 0.0f, 1.0f);
+		if(fill_w > 0.5f) {
+			FRect fill(float2(pad_x, track_y0 + 1.0f), float2(pad_x + fill_w, track_y1 - 1.0f));
+			out.addFilledRect(fill, FColor(0.14f, 0.58f, 0.20f, 0.92f));
+			// Top phosphor highlight strip
+			FRect hi(float2(pad_x, track_y0 + 1.0f),
+					 float2(pad_x + fill_w, min(track_y1 - 1.0f, track_y0 + 5.0f)));
+			out.addFilledRect(hi, FColor(0.38f, 0.92f, 0.42f, 0.85f));
+		}
+
+		// 11 vertical tick marks (0% .. 100%)
+		for(int i = 0; i <= 10; i++) {
+			float tx = pad_x + (track_w * float(i)) / 10.0f;
+			bool major = (i % 5 == 0);
+			float th = major ? (track_y1 - track_y0) : 6.0f;
+			FColor tcol = (float(i) / 10.0f <= m_value + 0.001f) ?
+							  FColor(0.65f, 1.0f, 0.65f, 0.72f) :
+							  FColor(0.26f, 0.46f, 0.28f, 0.75f);
+			out.addFilledRect(FRect(float2(tx - 0.5f, track_y1 - th), float2(tx + 0.5f, track_y1)),
+							  tcol);
+		}
+
+		// Slider thumb cap at current volume position
+		float thumb_x = pad_x + fill_w;
+		FRect thumb(float2(clamp(thumb_x - 3.0f, pad_x, pad_x + track_w - 6.0f), track_y0 - 1.0f),
+					float2(clamp(thumb_x + 3.0f, pad_x + 6.0f, pad_x + track_w), track_y1 + 1.0f));
+		out.addFilledRect(thumb, FColor(0.72f, 0.95f, 0.62f, 0.95f));
+		out.addRect(thumb, FColor(0.12f, 0.24f, 0.12f, 0.95f));
+
+		// Centered crisp label over the bar
+		const auto &font = res::getFont(WindowStyle::fonts[0]);
+		string text = format("%: %%", m_label, (int)std::lround(m_value * 100.0f), "%");
+		IRect ext = font.evalExtents(text);
+		float tx = (fw - float(ext.width())) * 0.5f;
+		float ty = (fh - float(font.lineHeight())) * 0.5f - 1.0f;
+		font.draw(out, float2(tx, ty), {Color(235, 255, 230), ColorId::black}, text);
+	}
+
+  private:
+	string m_label;
+	int m_channel_idx = 0;
+	float m_value = 1.0f;
+};
+
+using PSoundSlider = shared_ptr<SoundSlider>;
+
 class OptionsDialog : public ui::Window {
   public:
 	static constexpr int s_resolutions[][2] = {
@@ -282,6 +370,21 @@ class OptionsDialog : public ui::Window {
 			applyAudio();
 			refreshLabels();
 			return true;
+		} else if(event.type == Event::progress_bar_moved) {
+			int ch = event.value / 100;
+			float v = clamp(float(event.value % 100) * 0.1f, 0.0f, 1.0f);
+			switch(ch) {
+			case 0: m_config.master_volume = v; break;
+			case 1: m_config.sfx_volume = v; break;
+			case 2: m_config.voice_volume = v; break;
+			case 3: m_config.music_volume = v; break;
+			case 4: m_config.movies_volume = v; break;
+			case 5: m_config.ambient_volume = v; break;
+			default: break;
+			}
+			applyAudio();
+			refreshLabels();
+			return true;
 		} else if(event.type == Event::escape) {
 			m_config = m_initial_config;
 			applyAudio();
@@ -360,6 +463,93 @@ class OptionsDialog : public ui::Window {
 		float tx = float(width() - ext.width() - 56);
 		float ty = 10.0f;
 		stencil.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, title);
+
+		// Display tab: crisp green CRT preview readouts inside the two right-hand CRT monitor bays
+		if(m_tab == 1) {
+			int crt_x0 = max(362, width() / 2 + 44);
+			int crt_x1 = width() - 28;
+			if(crt_x1 - crt_x0 >= 140) {
+				const auto &font = res::getFont(WindowStyle::fonts[0]);
+
+				auto drawCrtBay = [&](const IRect &bay) {
+					out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+					out.addFilledRect(FRect(bay), FColor(0.02f, 0.07f, 0.03f, 0.90f));
+					for(int sy = bay.y() + 2; sy < bay.ey(); sy += 4)
+						out.addFilledRect(
+							FRect(float(bay.x() + 1), float(sy), float(bay.ex() - 1), float(sy + 1)),
+							FColor(0.0f, 0.0f, 0.0f, 0.22f));
+					out.addRect(FRect(bay), FColor(0.30f, 0.68f, 0.34f, 0.95f));
+				};
+
+				// Upper CRT bay: 12-step gamma brightness gradient + "GAMMA: XX%"
+				IRect crt_top(crt_x0, 74, crt_x1, 214);
+				drawCrtBay(crt_top);
+				font.draw(out, float2(float(crt_top.x() + 10), float(crt_top.y() + 8)),
+						  {Color(165, 255, 175), ColorId::black}, "GAMMA PREVIEW");
+
+				int gx0 = crt_top.x() + 12;
+				int gx1 = crt_top.ex() - 12;
+				int gy0 = crt_top.y() + 36;
+				int gy1 = crt_top.y() + 92;
+				float step_w = float(gx1 - gx0) / 12.0f;
+				float inv_gamma = 1.0f / max(0.35f, m_config.gamma);
+				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				for(int i = 0; i < 12; i++) {
+					float t = float(i + 1) / 12.0f;
+					float lum = clamp(std::pow(t, inv_gamma), 0.0f, 1.0f);
+					float sx0 = float(gx0) + float(i) * step_w;
+					float sx1 = float(gx0) + float(i + 1) * step_w - 1.0f;
+					out.addFilledRect(FRect(float2(sx0, float(gy0)), float2(sx1, float(gy1))),
+									  FColor(lum * 0.22f, lum * 0.95f, lum * 0.28f, 1.0f));
+				}
+				out.addRect(FRect(float(gx0 - 1), float(gy0 - 1), float(gx1 + 1), float(gy1 + 1)),
+							FColor(0.42f, 0.85f, 0.45f, 0.92f));
+
+				string gamma_txt =
+					format("GAMMA: %%", (int)std::lround(m_config.gamma * 100.0f), "%");
+				font.draw(out, float2(float(crt_top.x() + 12), float(crt_top.ey() - 32)),
+						  {Color(195, 255, 200), ColorId::black}, gamma_txt);
+
+				// Lower CRT bay: "SCROLL: XX%" + level bar + "TOOLTIPS: ON/OFF"
+				IRect crt_bot(crt_x0, 236, crt_x1, 382);
+				drawCrtBay(crt_bot);
+				string scroll_txt =
+					format("SCROLL: %%", (int)std::lround(m_config.scroll_speed * 100.0f), "%");
+				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 12)),
+						  {Color(165, 255, 175), ColorId::black}, scroll_txt);
+
+				int bx0 = crt_bot.x() + 12;
+				int bx1 = crt_bot.ex() - 12;
+				int by0 = crt_bot.y() + 42;
+				int by1 = crt_bot.y() + 66;
+				float scroll_frac = clamp((m_config.scroll_speed - 0.5f) / 1.5f, 0.0f, 1.0f);
+				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				out.addFilledRect(FRect(float(bx0), float(by0), float(bx1), float(by1)),
+								  FColor(0.01f, 0.04f, 0.02f, 0.95f));
+				float bw = float(bx1 - bx0 - 2) * scroll_frac;
+				if(bw > 1.0f) {
+					out.addFilledRect(
+						FRect(float(bx0 + 1), float(by0 + 1), float(bx0 + 1) + bw, float(by1 - 1)),
+						FColor(0.22f, 0.82f, 0.28f, 0.95f));
+				}
+				for(int t = 1; t < 10; t++) {
+					float tx_tick = float(bx0) + float(bx1 - bx0) * (float(t) / 10.0f);
+					out.addFilledRect(FRect(tx_tick - 0.5f, float(by0 + 1), tx_tick + 0.5f,
+											float(by1 - 1)),
+									  FColor(0.02f, 0.08f, 0.03f, 0.65f));
+				}
+				out.addRect(FRect(float(bx0), float(by0), float(bx1), float(by1)),
+							FColor(0.38f, 0.78f, 0.42f, 0.92f));
+
+				Color tt_col = m_config.show_tooltips ? Color(165, 255, 175) : Color(235, 185, 95);
+				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 86)),
+						  {tt_col, ColorId::black},
+						  format("TOOLTIPS: %", m_config.show_tooltips ? "ON" : "OFF"));
+				font.draw(out, float2(float(crt_bot.x() + 12), float(crt_bot.y() + 112)),
+						  {Color(125, 195, 135), ColorId::black},
+						  format("RES: %x%", m_config.resolution.x, m_config.resolution.y));
+			}
+		}
 	}
 
   private:
@@ -470,19 +660,21 @@ class OptionsDialog : public ui::Window {
 			int sy = 104;
 			int row_h = 30;
 			int step = max(36, min(44, (h - 152 - row_h) / 5));
-			auto addVolRow = [&](int dec_id, int inc_id, PButton &lbl_btn) {
+			auto addVolRow = [&](int dec_id, int inc_id, const char *label, int ch_idx,
+								 PSoundSlider &slider) {
 				addTabWidget(make_shared<Button>(IRect(sx0, sy, sx0 + 36, sy + row_h), "-", dec_id));
-				lbl_btn = make_shared<Button>(IRect(sx0 + 40, sy, sx1 - 40, sy + row_h), "", 999);
-				addTabWidget(lbl_btn);
+				slider = make_shared<SoundSlider>(IRect(sx0 + 40, sy, sx1 - 40, sy + row_h), label,
+												  ch_idx);
+				addTabWidget(slider);
 				addTabWidget(make_shared<Button>(IRect(sx1 - 36, sy, sx1, sy + row_h), "+", inc_id));
 				sy += step;
 			};
-			addVolRow(400, 401, m_master_lbl);
-			addVolRow(402, 403, m_sfx_lbl);
-			addVolRow(404, 405, m_voice_lbl);
-			addVolRow(406, 407, m_music_lbl);
-			addVolRow(408, 409, m_movies_lbl);
-			addVolRow(410, 411, m_ambient_lbl);
+			addVolRow(400, 401, "MASTER", 0, m_master_lbl);
+			addVolRow(402, 403, "SFX", 1, m_sfx_lbl);
+			addVolRow(404, 405, "VOICE", 2, m_voice_lbl);
+			addVolRow(406, 407, "MUSIC", 3, m_music_lbl);
+			addVolRow(408, 409, "MOVIES", 4, m_movies_lbl);
+			addVolRow(410, 411, "AMBIENT", 5, m_ambient_lbl);
 		}
 		refreshLabels();
 	}
@@ -532,26 +724,17 @@ class OptionsDialog : public ui::Window {
 				format("TOOLTIPS: %", m_config.show_tooltips ? "On" : "Off").c_str());
 
 		if(m_master_lbl)
-			m_master_lbl->setText(
-				format("MASTER: %%", (int)std::lround(m_config.master_volume * 100.0f), "%")
-					.c_str());
+			m_master_lbl->setValue(m_config.master_volume);
 		if(m_sfx_lbl)
-			m_sfx_lbl->setText(
-				format("SFX: %%", (int)std::lround(m_config.sfx_volume * 100.0f), "%").c_str());
+			m_sfx_lbl->setValue(m_config.sfx_volume);
 		if(m_voice_lbl)
-			m_voice_lbl->setText(
-				format("VOICE: %%", (int)std::lround(m_config.voice_volume * 100.0f), "%").c_str());
+			m_voice_lbl->setValue(m_config.voice_volume);
 		if(m_music_lbl)
-			m_music_lbl->setText(
-				format("MUSIC: %%", (int)std::lround(m_config.music_volume * 100.0f), "%").c_str());
+			m_music_lbl->setValue(m_config.music_volume);
 		if(m_movies_lbl)
-			m_movies_lbl->setText(
-				format("MOVIES: %%", (int)std::lround(m_config.movies_volume * 100.0f), "%")
-					.c_str());
+			m_movies_lbl->setValue(m_config.movies_volume);
 		if(m_ambient_lbl)
-			m_ambient_lbl->setText(
-				format("AMBIENT: %%", (int)std::lround(m_config.ambient_volume * 100.0f), "%")
-					.c_str());
+			m_ambient_lbl->setValue(m_config.ambient_volume);
 	}
 
 	Config m_config;
@@ -564,55 +747,425 @@ class OptionsDialog : public ui::Window {
 	PButton m_diff_btn, m_msg_flow_btn, m_lang_filter_btn, m_violence_btn;
 	PButton m_run_mode_btn, m_formations_btn, m_turn_based_btn, m_fast_tb_btn;
 	PButton m_res_btn, m_fullscreen_btn, m_gamma_lbl, m_scroll_lbl, m_tooltips_btn;
-	PButton m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl, m_movies_lbl, m_ambient_lbl;
+	PSoundSlider m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl, m_movies_lbl, m_ambient_lbl;
+};
+
+struct PremadeInitiate {
+	const char *name;
+	bool female;
+	int age;
+	int race_idx;
+	int stats[7]; // S, P, E, C, I, A, L
+	int tags[3];  // 3 default SkillId indices
+	const char *portrait;
+	const char *fallback_portrait;
+	const char *role;
+	const char *bio;
+};
+
+static constexpr PremadeInitiate s_premade_initiates[] = {
+	{"Mick", false, 25, 0, {6, 7, 6, 5, 6, 6, 4},
+	 {(int)SkillId::small_guns, (int)SkillId::first_aid, (int)SkillId::outdoorsman},
+	 "char/mick", "char/mp_hm01", "Rifleman / Field Medic",
+	 "Balanced Brotherhood initiate trained in small arms, field medicine, and wasteland survival. Reliable squad leader for any tactical assignment."},
+	{"Rex", false, 26, 0, {7, 7, 7, 5, 5, 6, 3},
+	 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman},
+	 "char/rex", "char/mp_hm02", "Point Man / Scout",
+	 "Steadfast Brotherhood scout and frontline rifleman. Excels at reconnaissance, flanking maneuvers, and holding ground under heavy fire."},
+	{"Farsight", true, 23, 0, {5, 9, 5, 4, 6, 7, 4},
+	 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman},
+	 "char/farsight", "char/mp_hf01", "Sharpshooter / Recon",
+	 "Eagle-eyed marksman with keen perception and steady nerves. Eliminates high-priority targets from concealment before they can return fire."},
+	{"Jax", false, 29, 0, {9, 5, 8, 4, 4, 6, 4},
+	 {(int)SkillId::big_guns, (int)SkillId::melee, (int)SkillId::throwing},
+	 "char/jax", "char/mp_hm03", "Heavy Weapons / Breacher",
+	 "Broad-shouldered bruiser built to absorb punishment, carry heavy ordnance, and clear fortified rooms with overwhelming firepower."},
+	{"Stitch", false, 27, 0, {5, 6, 6, 6, 8, 5, 4},
+	 {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science},
+	 "char/stitch", "char/mp_hm04", "Combat Medic / Tech",
+	 "Dedicated battlefield surgeon and technical specialist. Keeps squadmates on their feet and decodes pre-war terminals under pressure."},
+	{"Ice", true, 22, 0, {5, 7, 5, 5, 8, 6, 4},
+	 {(int)SkillId::energy_weapons, (int)SkillId::lockpick, (int)SkillId::science},
+	 "char/ice", "char/mp_hf02", "Infiltrator / Energy Tech",
+	 "Cool-headed security specialist adept at bypassing locks, hacking defense grids, and wielding advanced Brotherhood energy weaponry."},
+};
+
+static constexpr const char *s_race_labels[] = {
+	"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot"};
+static constexpr const char *s_race_ids[] = {
+	"human", "super_mutant", "ghoul", "deathclaw", "robot"};
+static constexpr const char *s_stat_names[7] = {
+	"STR", "PER", "END", "CHR", "INT", "AGL", "LCK"};
+
+const char *specialRatingWord(int val) {
+	if(val <= 3)
+		return "Poor";
+	if(val <= 5)
+		return "Average";
+	if(val <= 7)
+		return "Good";
+	if(val <= 9)
+		return "Great";
+	return "Heroic";
+}
+
+Color specialRatingColor(int val) {
+	if(val <= 3)
+		return Color(235, 130, 110);
+	if(val <= 5)
+		return Color(210, 220, 185);
+	if(val <= 7)
+		return Color(165, 240, 175);
+	if(val <= 9)
+		return Color(255, 220, 100);
+	return Color(120, 255, 230);
+}
+
+void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float max_w, float line_h,
+					 Color col, const string &text) {
+	size_t pos = 0;
+	string cur;
+	while(pos < text.size()) {
+		size_t sp = text.find(' ', pos);
+		string word = (sp == string::npos) ? text.substr(pos) : text.substr(pos, sp - pos);
+		pos = (sp == string::npos) ? text.size() : sp + 1;
+		string cand = cur.empty() ? word : (cur + " " + word);
+		if(!cur.empty() && float(font.evalExtents(cand).width()) > max_w) {
+			font.draw(out, float2(x, y), {col, ColorId::black}, cur);
+			y += line_h;
+			cur = word;
+		} else {
+			cur = cand;
+		}
+	}
+	if(!cur.empty())
+		font.draw(out, float2(x, y), {col, ColorId::black}, cur);
+}
+
+class SelectCharDialog : public ui::Window {
+  public:
+	SelectCharDialog(const IRect &rect) : Window(rect) {
+		Config cfg("game");
+		m_difficulty = clamp(cfg.difficulty, 0, 3);
+		m_tough_guy = cfg.tough_guy;
+
+		int w = width(), h = height();
+
+		// Top-right initiate switcher: < | Name (i/N) | >
+		attach(make_shared<Button>(IRect(380, 12, 418, 40), "<", 10));
+		attach(make_shared<Button>(IRect(w - 54, 12, w - 16, 40), ">", 11));
+
+		// Left-lower campaign settings
+		m_diff_btn = make_shared<Button>(IRect(18, 422, 342, 450), "", 50);
+		attach(m_diff_btn);
+		m_tough_btn = make_shared<Button>(IRect(18, 456, 342, 484), "", 51);
+		attach(m_tough_btn);
+
+		// Footer action bar: TAKE | MODIFY | CREATE | BACK
+		int fy0 = h - 42, fy1 = h - 12;
+		int gap = 10;
+		int bw = (w - 36 - gap * 3) / 4;
+		attach(make_shared<Button>(IRect(18, fy0, 18 + bw, fy1), "TAKE", 1));
+		attach(make_shared<Button>(IRect(18 + (bw + gap), fy0, 18 + bw * 2 + gap, fy1), "MODIFY", 2));
+		attach(make_shared<Button>(IRect(18 + (bw + gap) * 2, fy0, 18 + bw * 3 + gap * 2, fy1), "CREATE", 3));
+		attach(make_shared<Button>(IRect(18 + (bw + gap) * 3, fy0, w - 18, fy1), "BACK", 0));
+
+		refreshLabels();
+	}
+
+	const char *typeName() const override { return "SelectCharDialog"; }
+
+	void onInput(const InputState &state) override {
+		if(state.isKeyDown(InputKey::left)) {
+			m_idx = (m_idx + arraySize(s_premade_initiates) - 1) % arraySize(s_premade_initiates);
+			return;
+		}
+		if(state.isKeyDown(InputKey::right)) {
+			m_idx = (m_idx + 1) % arraySize(s_premade_initiates);
+			return;
+		}
+		Window::onInput(state);
+	}
+
+	bool onEvent(const Event &event) override {
+		if(event.type == Event::button_clicked) {
+			if(event.value == 0) { // BACK
+				close(0);
+				return true;
+			}
+			if(event.value == 1) { // TAKE
+				commitSelectedInitiate();
+				close(1);
+				return true;
+			}
+			if(event.value == 2) { // MODIFY chosen initiate
+				saveDifficultyConfig();
+				close(100 + m_idx);
+				return true;
+			}
+			if(event.value == 3) { // CREATE blank custom initiate
+				saveDifficultyConfig();
+				close(2);
+				return true;
+			}
+			if(event.value == 10) { // <
+				m_idx = (m_idx + arraySize(s_premade_initiates) - 1) % arraySize(s_premade_initiates);
+				return true;
+			}
+			if(event.value == 11) { // >
+				m_idx = (m_idx + 1) % arraySize(s_premade_initiates);
+				return true;
+			}
+			if(event.value == 50) {
+				m_difficulty = (m_difficulty + 1) % 4;
+				refreshLabels();
+				return true;
+			}
+			if(event.value == 51) {
+				m_tough_guy = !m_tough_guy;
+				refreshLabels();
+				return true;
+			}
+		} else if(event.type == Event::escape) {
+			close(0);
+			return true;
+		}
+		return false;
+	}
+
+	void drawContents(Canvas2D &out) const override {
+		int w = width(), h = height();
+		FRect r(float2(0, 0), float2(w, h));
+
+		// Retail back/sel_char.zar with back/CharCreate fallback, NO heavy dark veil
+		PVImageView back = res::getGuiTexture("back/sel_char");
+		if(!back)
+			back = res::getGuiTexture("back/CharCreate");
+		if(!back)
+			back = res::getGuiTexture("back/Menu");
+		if(back) {
+			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(r);
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
+		} else {
+			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
+		}
+
+		const auto &p = s_premade_initiates[m_idx];
+		const auto &font = res::getFont(WindowStyle::fonts[0]);
+		const auto &stencil = res::getFont("transformers_20");
+
+		// Retail yellow stencil header
+		stencil.draw(out, float2(18.0f, 12.0f), {Color(255, 200, 0), ColorId::black},
+					 "SELECT CHARACTER");
+
+		// Initiate name & index box between < and >
+		IRect name_box(422, 12, w - 58, 40);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(FRect(name_box), FColor(0.02f, 0.06f, 0.03f, 0.86f));
+		out.addRect(FRect(name_box), FColor(0.35f, 0.58f, 0.34f, 0.94f));
+		string hdr = format("%  ( % / % )", p.name, m_idx + 1, (int)arraySize(s_premade_initiates));
+		IRect hext = font.evalExtents(hdr);
+		font.draw(out,
+				  float2(float(name_box.x() + (name_box.width() - hext.width()) / 2),
+						 float(name_box.y() + 5)),
+				  {Color(255, 215, 70), ColorId::black}, hdr);
+
+		auto drawCrtBox = [&](const IRect &box) {
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(box), FColor(0.02f, 0.06f, 0.03f, 0.84f));
+			out.addRect(FRect(box), FColor(0.32f, 0.52f, 0.30f, 0.92f));
+		};
+
+		// Left-upper: Identity + SPECIAL with rating words
+		IRect spec_box(18, 52, 342, 286);
+		drawCrtBox(spec_box);
+		float lx = float(spec_box.x() + 12);
+		float ly = float(spec_box.y() + 10);
+		font.draw(out, float2(lx, ly), {Color(255, 200, 0), ColorId::black},
+				  format("NAME: %", p.name));
+		ly += 22.0f;
+		font.draw(out, float2(lx, ly), {Color(195, 235, 200), ColorId::black},
+				  format("Age: %   Sex: %   Race: %", p.age, p.female ? "Female" : "Male",
+						 s_race_labels[p.race_idx]));
+		ly += 24.0f;
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(
+			FRect(float(spec_box.x() + 8), ly, float(spec_box.ex() - 8), ly + 1.0f),
+			FColor(0.30f, 0.50f, 0.30f, 0.75f));
+		ly += 8.0f;
+		font.draw(out, float2(lx, ly), {Color(255, 200, 0), ColorId::black}, "SPECIAL ATTRIBUTES");
+		ly += 22.0f;
+		for(int i = 0; i < 7; i++) {
+			int val = p.stats[i];
+			font.draw(out, float2(lx, ly), {Color(195, 235, 200), ColorId::black}, s_stat_names[i]);
+			font.draw(out, float2(lx + 68.0f, ly), {Color(255, 220, 90), ColorId::black},
+					  format("%", val));
+			font.draw(out, float2(lx + 112.0f, ly), {specialRatingColor(val), ColorId::black},
+					  specialRatingWord(val));
+			ly += 20.0f;
+		}
+
+		// Left-middle: 3 Tagged Skills
+		IRect tag_box(18, 296, 342, 412);
+		drawCrtBox(tag_box);
+		float tx = float(tag_box.x() + 12);
+		float ty = float(tag_box.y() + 10);
+		font.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black},
+				  "TAGGED SKILLS (+20%)");
+		ty += 26.0f;
+		SoldierRPG base_rpg;
+		for(int i = 0; i < 3; i++) {
+			int sk = p.tags[i];
+			int val = base_rpg.skills[sk] + 20;
+			font.draw(out, float2(tx, ty), {Color(145, 245, 155), ColorId::black},
+					  stdFormat("[*] %s", SoldierRPG::skillName(sk)));
+			font.draw(out, float2(float(tag_box.ex() - 56), ty),
+					  {Color(255, 220, 90), ColorId::black}, stdFormat("%d%%", val));
+			ty += 24.0f;
+		}
+
+		// Right-upper-left: Portrait Preview
+		IRect port_box(356, 52, 488, 234);
+		drawCrtBox(port_box);
+		PVImageView port = res::getGuiTexture(p.portrait);
+		if(!port)
+			port = res::getGuiTexture(p.fallback_portrait);
+		if(!port)
+			port = res::getGuiTexture("char/no_char");
+		if(port) {
+			FRect pr(float(port_box.x() + 4), float(port_box.y() + 4), float(port_box.ex() - 4),
+					 float(port_box.ey() - 4));
+			out.setMaterial({port, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(pr);
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			out.addRect(pr, FColor(0.32f, 0.56f, 0.32f, 0.85f));
+		}
+
+		// Right-upper-right: Derived Stats
+		IRect drv_box(498, 52, w - 18, 234);
+		drawCrtBox(drv_box);
+		int hp = 15 + p.stats[0] + 2 * p.stats[2];
+		int ap = 6 + (p.stats[5] + 1) / 2;
+		int ac = p.stats[5];
+		int carry = 25 + p.stats[0] * 25;
+		int seq = 2 * p.stats[1];
+		int crit = p.stats[6];
+
+		float dx = float(drv_box.x() + 10);
+		float dy = float(drv_box.y() + 10);
+		font.draw(out, float2(dx, dy), {Color(255, 200, 0), ColorId::black}, "DERIVED STATS");
+		dy += 24.0f;
+		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
+				  format("HP:       %", hp));
+		dy += 20.0f;
+		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
+				  format("AP:       %", ap));
+		dy += 20.0f;
+		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
+				  format("AC:       %", ac));
+		dy += 20.0f;
+		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
+				  format("Carry Wt: %", carry));
+		dy += 20.0f;
+		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
+				  format("Seq:      %", seq));
+		dy += 20.0f;
+		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
+				  format("Crit:     %%", crit, "%"));
+
+		// Right-lower: Initiate Bio
+		IRect bio_box(356, 246, w - 18, 484);
+		drawCrtBox(bio_box);
+		float bx = float(bio_box.x() + 12);
+		float by = float(bio_box.y() + 10);
+		font.draw(out, float2(bx, by), {Color(255, 200, 0), ColorId::black}, "INITIATE DOSSIER");
+		by += 24.0f;
+		font.draw(out, float2(bx, by), {Color(150, 235, 165), ColorId::black},
+				  format("Specialty: %", p.role));
+		by += 26.0f;
+		drawWrappedText(out, font, bx, by, float(bio_box.width() - 24), 21.0f,
+						Color(195, 235, 200), p.bio);
+		font.draw(out, float2(bx, float(bio_box.ey() - 32)),
+				  {m_tough_guy ? Color(255, 160, 80) : Color(150, 195, 155), ColorId::black},
+				  m_tough_guy ? "Mission 1: Brahmin Wood (Ironman)" : "Mission 1: Brahmin Wood");
+	}
+
+  private:
+	void refreshLabels() {
+		if(m_diff_btn)
+			m_diff_btn->setText(format("DIFFICULTY: %", difficultyName(m_difficulty)).c_str());
+		if(m_tough_btn)
+			m_tough_btn->setText(
+				format("TOUGH GUY MODE: %", m_tough_guy ? "On" : "Off").c_str());
+	}
+
+	void saveDifficultyConfig() const {
+		Config cfg("game");
+		cfg.difficulty = clamp(m_difficulty, 0, 3);
+		cfg.tough_guy = m_tough_guy;
+		cfg.save();
+	}
+
+	void commitSelectedInitiate() const {
+		const auto &p = s_premade_initiates[m_idx];
+		saveDifficultyConfig();
+
+		SinglePlayerMode::campaignState() = game::CampaignState();
+		auto &cs = SinglePlayerMode::campaignState();
+		cs.difficulty = static_cast<game::Difficulty>(clamp(m_difficulty, 0, 3));
+		cs.tough_guy = m_tough_guy;
+		cs.squad_roster = {p.name};
+
+		SoldierRPG rpg;
+		rpg.str = p.stats[0];
+		rpg.per = p.stats[1];
+		rpg.end = p.stats[2];
+		rpg.cha = p.stats[3];
+		rpg.intel = p.stats[4];
+		rpg.agi = p.stats[5];
+		rpg.lck = p.stats[6];
+		rpg.race = s_race_ids[p.race_idx];
+		rpg.actor_proto = p.female ? "female" : "male";
+		SinglePlayerMode::clampRacialStats(rpg);
+		rpg.tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
+		for(int sk : rpg.tag_skills) {
+			if(sk >= 0 && sk < SoldierRPG::skill_count)
+				rpg.skills[sk] += 20;
+		}
+		rpg.max_ap = float(6 + (rpg.agi + 1) / 2);
+		rpg.ap = rpg.max_ap;
+		cs.soldiers[p.name] = rpg;
+	}
+
+	PButton m_diff_btn, m_tough_btn;
+	int m_idx = 0;
+	int m_difficulty = 1;
+	bool m_tough_guy = false;
 };
 
 class CharCreateDialog : public ui::Window {
   public:
-	struct PremadeTemplate {
-		const char *label;
-		const char *name;
-		bool female;
-		int age;
-		int race_idx;
-		int stats[7]; // S, P, E, C, I, A, L
-		int tags[3];  // 3 default SkillId indices
+	static constexpr const char *s_trait_names[16] = {
+		"Fast Metabolism", "Bruiser",      "Small Frame",   "One Hander",
+		"Finesse",         "Kamikaze",     "Heavy Handed",  "Fast Shot",
+		"Bloody Mess",     "Jinxed",       "Good Natured",  "Chem Reliant",
+		"Chem Resistant",  "Night Person", "Skilled",       "Gifted",
+	};
+	static constexpr int s_tag_skill_ids[18] = {
+		(int)SkillId::small_guns,     (int)SkillId::big_guns,
+		(int)SkillId::energy_weapons, (int)SkillId::unarmed,
+		(int)SkillId::melee,          (int)SkillId::throwing,
+		(int)SkillId::first_aid,      (int)SkillId::doctor,
+		(int)SkillId::sneak,          (int)SkillId::lockpick,
+		(int)SkillId::steal,          (int)SkillId::traps,
+		(int)SkillId::science,        (int)SkillId::repair,
+		(int)SkillId::pilot,          (int)SkillId::barter,
+		(int)SkillId::gambling,       (int)SkillId::outdoorsman,
 	};
 
-	static constexpr PremadeTemplate s_premades[] = {
-		{"Custom", "Rex", false, 24, 0, {6, 6, 6, 5, 6, 6, 5},
-		 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman}},
-		{"Rex", "Rex", false, 26, 0, {7, 7, 7, 5, 5, 6, 3},
-		 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman}},
-		{"Farsight", "Farsight", true, 23, 0, {5, 9, 5, 4, 6, 7, 4},
-		 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman}},
-		{"Jax", "Jax", false, 29, 0, {9, 5, 8, 4, 4, 6, 4},
-		 {(int)SkillId::big_guns, (int)SkillId::melee, (int)SkillId::throwing}},
-		{"Stitch", "Stitch", false, 27, 0, {5, 6, 6, 6, 8, 5, 4},
-		 {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science}},
-		{"Ice", "Ice", true, 22, 0, {5, 7, 5, 5, 8, 6, 4},
-		 {(int)SkillId::energy_weapons, (int)SkillId::lockpick, (int)SkillId::science}},
-	};
-
-	static constexpr const char *s_race_labels[] = {
-		"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot"};
-	static constexpr const char *s_race_ids[] = {
-		"human", "super_mutant", "ghoul", "deathclaw", "robot"};
-	static constexpr const char *s_stat_names[7] = {
-		"STR", "PER", "END", "CHR", "INT", "AGL", "LCK"};
-	static constexpr const char *s_trait_names[8] = {
-		"Fast Shot", "Gifted", "Small Frame", "Heavy Handed",
-		"Finesse",   "Kamikaze", "Bloody Mess", "Good Natured"};
-	static constexpr int s_tag_skill_ids[12] = {
-		(int)SkillId::small_guns,    (int)SkillId::big_guns,
-		(int)SkillId::energy_weapons,(int)SkillId::melee,
-		(int)SkillId::throwing,      (int)SkillId::first_aid,
-		(int)SkillId::doctor,        (int)SkillId::sneak,
-		(int)SkillId::lockpick,      (int)SkillId::science,
-		(int)SkillId::repair,        (int)SkillId::outdoorsman,
-	};
-
-	CharCreateDialog(const IRect &rect) : Window(rect) {
+	CharCreateDialog(const IRect &rect, int initial_premade_idx = -1) : Window(rect) {
 		Config cfg("game");
 		m_difficulty = clamp(cfg.difficulty, 0, 3);
 		m_tough_guy = cfg.tough_guy;
@@ -620,74 +1173,82 @@ class CharCreateDialog : public ui::Window {
 
 		int w = width(), h = height();
 
-		// Top bar (y = 12..40): Name | Sex | Age (-/val/+) | Race | Premade
-		int top_y = 12, top_h = 28;
-		m_name_edit = make_shared<EditBox>(IRect(16, top_y, 182, top_y + top_h), 16, "NAME: ",
+		// Top bar (y = 10..36): Name | Sex | Age (-/val/+) | Race | Preset
+		int top_y = 10, top_h = 26;
+		m_name_edit = make_shared<EditBox>(IRect(14, top_y, 180, top_y + top_h), 16, "NAME: ",
 										   FColor(0.04f, 0.08f, 0.05f, 0.92f));
-		m_name_edit->setText(toUTF32Checked("Rex"));
+		m_name_edit->setText(toUTF32Checked("Initiate"));
 		attach(m_name_edit);
 
-		m_sex_btn = make_shared<Button>(IRect(186, top_y, 264, top_y + top_h), "", 12);
+		m_sex_btn = make_shared<Button>(IRect(184, top_y, 258, top_y + top_h), "", 12);
 		attach(m_sex_btn);
 
-		attach(make_shared<Button>(IRect(268, top_y, 290, top_y + top_h), "-", 13));
-		m_age_btn = make_shared<Button>(IRect(292, top_y, 350, top_y + top_h), "", 999);
+		attach(make_shared<Button>(IRect(262, top_y, 284, top_y + top_h), "-", 13));
+		m_age_btn = make_shared<Button>(IRect(286, top_y, 342, top_y + top_h), "", 999);
 		attach(m_age_btn);
-		attach(make_shared<Button>(IRect(352, top_y, 374, top_y + top_h), "+", 14));
+		attach(make_shared<Button>(IRect(344, top_y, 366, top_y + top_h), "+", 14));
 
-		m_race_btn = make_shared<Button>(IRect(378, top_y, 524, top_y + top_h), "", 11);
+		m_race_btn = make_shared<Button>(IRect(370, top_y, 516, top_y + top_h), "", 11);
 		attach(m_race_btn);
 
-		m_premade_btn = make_shared<Button>(IRect(528, top_y, w - 16, top_y + top_h), "", 10);
+		m_premade_btn = make_shared<Button>(IRect(520, top_y, w - 14, top_y + top_h), "", 10);
 		attach(m_premade_btn);
 
-		// Left column: 7 SPECIAL stats with -/+ buttons (x = 16..252, y = 70..256)
-		int sy = 70;
-		int srow_h = 24;
-		int sstep = 27;
+		// Left column: 7 SPECIAL stats with -/+ buttons + rating words (x = 14..234, y = 60..232)
+		int sy = 60;
+		int srow_h = 22;
+		int sstep = 25;
 		for(int i = 0; i < 7; i++) {
-			attach(make_shared<Button>(IRect(16, sy, 46, sy + srow_h), "-", 20 + i * 2));
-			m_stat_btns[i] = make_shared<Button>(IRect(50, sy, 218, sy + srow_h), "", 999);
+			attach(make_shared<Button>(IRect(14, sy, 38, sy + srow_h), "-", 20 + i * 2));
+			m_stat_btns[i] = make_shared<Button>(IRect(40, sy, 208, sy + srow_h), "", 999);
 			attach(m_stat_btns[i]);
-			attach(make_shared<Button>(IRect(222, sy, 252, sy + srow_h), "+", 21 + i * 2));
+			attach(make_shared<Button>(IRect(210, sy, 234, sy + srow_h), "+", 21 + i * 2));
 			sy += sstep;
 		}
 
-		// Middle/lower-left: 8 retail Traits (select up to 2), 2 cols x 4 rows (x = 16..424, y = 288..418)
-		int ty0 = 288;
-		int trow_h = 28;
-		int tstep = 34;
-		for(int i = 0; i < 8; i++) {
+		// Lower-left: all 16 retail Optional Traits (compact 2x8 grid, x = 14..404, y = 260..457)
+		int ty0 = 260;
+		int trow_h = 22;
+		int tstep = 25;
+		for(int i = 0; i < 16; i++) {
 			int col = i % 2;
 			int row = i / 2;
-			int tx0 = col == 0 ? 16 : 224;
-			int tx1 = col == 0 ? 216 : 424;
+			int tx0 = col == 0 ? 14 : 212;
+			int tx1 = col == 0 ? 206 : 404;
 			int ty = ty0 + row * tstep;
-			m_trait_btns[i] = make_shared<Button>(IRect(tx0, ty, tx1, ty + trow_h), "", 60 + i);
+			m_trait_btns[i] = make_shared<Button>(IRect(tx0, ty, tx1, ty + trow_h), "", 100 + i);
 			attach(m_trait_btns[i]);
 		}
 
-		// Right column: 12 clickable Tag Skills (select up to 3) + Difficulty & Tough Guy toggles
-		int rx0 = 436, rx1 = w - 16;
-		int ky = 70;
-		int krow_h = 23;
-		int kstep = 26;
-		for(int i = 0; i < 12; i++) {
-			m_tag_btns[i] = make_shared<Button>(IRect(rx0, ky, rx1, ky + krow_h), "", 70 + i);
+		// Right column: all 18 retail Tag Skills (compact 2x9 grid, x = 410..w-14, y = 60..344)
+		int rx0 = 410, rx1 = w - 14;
+		int rcol_w = (rx1 - rx0 - 4) / 2;
+		int ky0 = 60;
+		int krow_h = 28;
+		int kstep = 32;
+		for(int i = 0; i < 18; i++) {
+			int col = i % 2;
+			int row = i / 2;
+			int kx0 = col == 0 ? rx0 : (rx0 + rcol_w + 4);
+			int kx1 = col == 0 ? (rx0 + rcol_w) : rx1;
+			int ky = ky0 + row * kstep;
+			m_tag_btns[i] = make_shared<Button>(IRect(kx0, ky, kx1, ky + krow_h), "", 200 + i);
 			attach(m_tag_btns[i]);
-			ky += kstep;
 		}
 
-		m_diff_btn = make_shared<Button>(IRect(rx0, 412, rx1, 444), "", 50);
+		m_diff_btn = make_shared<Button>(IRect(rx0, 382, rx1, 414), "", 50);
 		attach(m_diff_btn);
-		m_tough_btn = make_shared<Button>(IRect(rx0, 452, rx1, 484), "", 51);
+		m_tough_btn = make_shared<Button>(IRect(rx0, 422, rx1, 454), "", 51);
 		attach(m_tough_btn);
 
 		// Bottom bar: START CAMPAIGN | CANCEL
-		attach(make_shared<Button>(IRect(w - 284, h - 42, w - 124, h - 12), "START CAMPAIGN", 1));
-		attach(make_shared<Button>(IRect(w - 114, h - 42, w - 16, h - 12), "CANCEL", 0));
+		attach(make_shared<Button>(IRect(w - 284, h - 40, w - 124, h - 10), "START CAMPAIGN", 1));
+		attach(make_shared<Button>(IRect(w - 114, h - 40, w - 14, h - 10), "CANCEL", 0));
 
-		refreshLabels();
+		if(initial_premade_idx >= 0 && initial_premade_idx < arraySize(s_premade_initiates))
+			applyPremade(initial_premade_idx);
+		else
+			refreshLabels();
 	}
 
 	const char *typeName() const override { return "CharCreateDialog"; }
@@ -703,17 +1264,23 @@ class CharCreateDialog : public ui::Window {
 				close(1);
 				return true;
 			}
-			if(event.value == 10) { // Cycle premade
-				m_premade_idx = (m_premade_idx + 1) % arraySize(s_premades);
-				const auto &p = s_premades[m_premade_idx];
-				m_name_edit->setText(toUTF32Checked(p.name));
-				m_female = p.female;
-				m_age = p.age;
-				m_race_idx = p.race_idx;
-				for(int i = 0; i < 7; i++)
-					m_stats[i] = p.stats[i];
-				m_tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
-				refreshLabels();
+			if(event.value == 10) { // Cycle Custom -> 6 premade initiates
+				int total = arraySize(s_premade_initiates);
+				m_premade_idx = (m_premade_idx + 2) % (total + 1) - 1;
+				if(m_premade_idx >= 0) {
+					applyPremade(m_premade_idx);
+				} else {
+					m_name_edit->setText(toUTF32Checked("Initiate"));
+					m_female = false;
+					m_age = 24;
+					m_race_idx = 0;
+					int def_stats[7] = {6, 6, 6, 5, 6, 6, 5};
+					for(int i = 0; i < 7; i++)
+						m_stats[i] = def_stats[i];
+					m_tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak,
+									(int)SkillId::outdoorsman};
+					refreshLabels();
+				}
 				return true;
 			}
 			if(event.value == 11) { // Cycle race
@@ -746,12 +1313,12 @@ class CharCreateDialog : public ui::Window {
 					if(m_stats[idx] > 1)
 						m_stats[idx]--;
 				}
-				m_premade_idx = 0;
+				m_premade_idx = -1;
 				refreshLabels();
 				return true;
 			}
-			if(event.value >= 60 && event.value < 68) { // Toggle trait (max 2)
-				string tname = s_trait_names[event.value - 60];
+			if(event.value >= 100 && event.value < 116) { // Toggle trait (max 2)
+				string tname = s_trait_names[event.value - 100];
 				auto it = std::find(m_selected_traits.begin(), m_selected_traits.end(), tname);
 				if(it != m_selected_traits.end()) {
 					m_selected_traits.erase(it);
@@ -761,8 +1328,8 @@ class CharCreateDialog : public ui::Window {
 				refreshLabels();
 				return true;
 			}
-			if(event.value >= 70 && event.value < 82) { // Toggle tag skill (max 3)
-				int sk = s_tag_skill_ids[event.value - 70];
+			if(event.value >= 200 && event.value < 218) { // Toggle tag skill (max 3)
+				int sk = s_tag_skill_ids[event.value - 200];
 				auto it = std::find(m_tag_skills.begin(), m_tag_skills.end(), sk);
 				if(it != m_tag_skills.end()) {
 					m_tag_skills.erase(it);
@@ -790,7 +1357,8 @@ class CharCreateDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		FRect r(float2(0, 0), float2(rect().size()));
+		int w = width(), h = height();
+		FRect r(float2(0, 0), float2(w, h));
 		PVImageView back = res::getGuiTexture("back/CharCreate");
 		if(!back)
 			back = res::getGuiTexture("back/CharReview");
@@ -812,11 +1380,11 @@ class CharCreateDialog : public ui::Window {
 		// Left column header: SPECIAL + Points Left
 		int pts = pointsLeft();
 		Color pts_col = pts > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
-		font.draw(out, float2(18.0f, 50.0f), {pts_col, ColorId::black},
-				  format("SPECIAL   Points Left: %", pts));
+		font.draw(out, float2(16.0f, 42.0f), {pts_col, ColorId::black},
+				  format("SPECIAL  Points Left: %", pts));
 
-		// Middle-upper: Derived Stats CRT box (x = 262..424, y = 50..256)
-		IRect info_box(262, 50, 424, 256);
+		// Middle-upper: Derived Stats CRT box (x = 240..404, y = 44..234)
+		IRect info_box(240, 44, 404, 234);
 		out.setMaterial({});
 		out.addFilledRect(FRect(info_box), FColor(0.02f, 0.06f, 0.03f, 0.84f));
 		out.addRect(FRect(info_box), FColor(0.32f, 0.50f, 0.30f, 0.92f));
@@ -824,48 +1392,44 @@ class CharCreateDialog : public ui::Window {
 		bool has_kamikaze = hasTrait("Kamikaze");
 		bool has_small_frame = hasTrait("Small Frame");
 		bool has_finesse = hasTrait("Finesse");
+		bool has_bruiser = hasTrait("Bruiser");
 
 		int hp = 15 + m_stats[0] + 2 * m_stats[2];
-		int ap = 6 + (m_stats[5] + 1) / 2;
+		int ap = max(1, 6 + (m_stats[5] + 1) / 2 - (has_bruiser ? 2 : 0));
 		int ac = has_kamikaze ? 0 : m_stats[5];
 		int carry = 25 + m_stats[0] * (has_small_frame ? 15 : 25);
 		int seq = 2 * m_stats[1] + (has_kamikaze ? 5 : 0);
 		int crit = m_stats[6] + (has_finesse ? 10 : 0);
 
 		float ix = float(info_box.x() + 10);
-		float iy = float(info_box.y() + 10);
+		float iy = float(info_box.y() + 8);
 		font.draw(out, float2(ix, iy), {Color(255, 200, 0), ColorId::black}, "DERIVED STATS");
 		iy += 24.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("HP:        %", hp));
-		iy += 21.0f;
+		iy += 20.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("AP:        %", ap));
-		iy += 21.0f;
+		iy += 20.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("AC:        %", ac));
-		iy += 21.0f;
+		iy += 20.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("Carry Wt:  %", carry));
-		iy += 21.0f;
+		iy += 20.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("Seq:       %", seq));
-		iy += 21.0f;
+		iy += 20.0f;
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("Crit:      %%", crit, "%"));
-		iy += 26.0f;
-		if(m_tough_guy) {
-			font.draw(out, float2(ix, iy), {Color(255, 160, 80), ColorId::black},
-					  "Tough Guy: Ironman");
-		} else {
-			font.draw(out, float2(ix, iy), {Color(150, 190, 155), ColorId::black},
-					  "Mission 1: Brahmin");
-		}
+		iy += 22.0f;
+		font.draw(out, float2(ix, iy), {Color(150, 195, 155), ColorId::black},
+				  format("Age %, %", m_age, m_female ? "Female" : "Male"));
 
-		// Middle/lower-left: Traits header + active trait highlight borders + summary strip
-		font.draw(out, float2(18.0f, 266.0f), {Color(255, 200, 0), ColorId::black},
+		// Lower-left: 16 Optional Traits header + active trait highlight borders
+		font.draw(out, float2(16.0f, 240.0f), {Color(255, 200, 0), ColorId::black},
 				  format("OPTIONAL TRAITS  (%/2 Selected)", (int)m_selected_traits.size()));
-		for(int i = 0; i < 8; i++) {
+		for(int i = 0; i < 16; i++) {
 			if(m_trait_btns[i] && hasTrait(s_trait_names[i])) {
 				IRect br = m_trait_btns[i]->rect();
 				out.setMaterial({});
@@ -875,13 +1439,14 @@ class CharCreateDialog : public ui::Window {
 			}
 		}
 
-		IRect trait_strip(16, 428, 424, 484);
+		// Summary & Mission 1 strip (x = 14..404, y = 464..h-10) — plenty of room, never clips
+		IRect status_strip(14, 464, 404, h - 10);
 		out.setMaterial({});
-		out.addFilledRect(FRect(trait_strip), FColor(0.02f, 0.06f, 0.03f, 0.84f));
-		out.addRect(FRect(trait_strip), FColor(0.32f, 0.50f, 0.30f, 0.90f));
-		string trait_summary = "Selected Traits: ";
+		out.addFilledRect(FRect(status_strip), FColor(0.02f, 0.06f, 0.03f, 0.84f));
+		out.addRect(FRect(status_strip), FColor(0.32f, 0.50f, 0.30f, 0.90f));
+		string trait_summary = "Traits: ";
 		if(m_selected_traits.empty()) {
-			trait_summary += "None (optional, max 2)";
+			trait_summary += "None (max 2)";
 		} else {
 			for(size_t i = 0; i < m_selected_traits.size(); i++) {
 				if(i > 0)
@@ -889,19 +1454,23 @@ class CharCreateDialog : public ui::Window {
 				trait_summary += m_selected_traits[i];
 			}
 		}
-		font.draw(out, float2(float(trait_strip.x() + 10), float(trait_strip.y() + 10)),
+		font.draw(out, float2(float(status_strip.x() + 10), float(status_strip.y() + 8)),
 				  {Color(195, 235, 200), ColorId::black}, trait_summary);
-		font.draw(out, float2(float(trait_strip.x() + 10), float(trait_strip.y() + 31)),
-				  {Color(150, 195, 155), ColorId::black},
-				  format("Recruit: %, Age %, %", m_female ? "Female" : "Male", m_age,
-						 s_race_labels[m_race_idx]));
+		if(m_tough_guy) {
+			font.draw(out, float2(float(status_strip.x() + 10), float(status_strip.y() + 34)),
+					  {Color(255, 160, 80), ColorId::black},
+					  "Mission 1: Brahmin Wood  (Tough Guy)");
+		} else {
+			font.draw(out, float2(float(status_strip.x() + 10), float(status_strip.y() + 34)),
+					  {Color(150, 210, 160), ColorId::black}, "Mission 1: Brahmin Wood");
+		}
 
-		// Right column: Tag Skills header + tagged highlight borders + Campaign Settings header
+		// Right column: 18 Tag Skills header + tagged highlight borders + Campaign Settings header
 		int tags_left = max(0, 3 - (int)m_tag_skills.size());
 		Color tag_col = tags_left > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
-		font.draw(out, float2(438.0f, 50.0f), {tag_col, ColorId::black},
+		font.draw(out, float2(412.0f, 42.0f), {tag_col, ColorId::black},
 				  format("TAG SKILLS  (Tags Left: %/3)", tags_left));
-		for(int i = 0; i < 12; i++) {
+		for(int i = 0; i < 18; i++) {
 			if(m_tag_btns[i] && isSkillTagged(s_tag_skill_ids[i])) {
 				IRect br = m_tag_btns[i]->rect();
 				out.setMaterial({});
@@ -911,11 +1480,25 @@ class CharCreateDialog : public ui::Window {
 			}
 		}
 
-		font.draw(out, float2(438.0f, 392.0f), {Color(255, 200, 0), ColorId::black},
+		font.draw(out, float2(412.0f, 362.0f), {Color(255, 200, 0), ColorId::black},
 				  "CAMPAIGN SETTINGS");
 	}
 
   private:
+	void applyPremade(int idx) {
+		m_premade_idx = idx;
+		const auto &p = s_premade_initiates[idx];
+		m_name_edit->setText(toUTF32Checked(p.name));
+		m_female = p.female;
+		m_age = p.age;
+		m_race_idx = p.race_idx;
+		for(int i = 0; i < 7; i++)
+			m_stats[i] = p.stats[i];
+		m_tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
+		m_selected_traits.clear();
+		refreshLabels();
+	}
+
 	int pointsLeft() const {
 		int sum = 0;
 		for(int i = 0; i < 7; i++)
@@ -939,16 +1522,21 @@ class CharCreateDialog : public ui::Window {
 			m_age_btn->setText(format("Age: %", m_age).c_str());
 		if(m_race_btn)
 			m_race_btn->setText(format("Race: %", s_race_labels[m_race_idx]).c_str());
-		if(m_premade_btn)
-			m_premade_btn->setText(
-				format("Preset: %", s_premades[m_premade_idx].label).c_str());
+		if(m_premade_btn) {
+			const char *plabel = (m_premade_idx >= 0 && m_premade_idx < arraySize(s_premade_initiates)) ?
+									 s_premade_initiates[m_premade_idx].name :
+									 "Custom";
+			m_premade_btn->setText(format("Preset: %", plabel).c_str());
+		}
 
 		for(int i = 0; i < 7; i++) {
 			if(m_stat_btns[i])
-				m_stat_btns[i]->setText(format("%: %", s_stat_names[i], m_stats[i]).c_str());
+				m_stat_btns[i]->setText(
+					format("%: % (%)", s_stat_names[i], m_stats[i], specialRatingWord(m_stats[i]))
+						.c_str());
 		}
 
-		for(int i = 0; i < 8; i++) {
+		for(int i = 0; i < 16; i++) {
 			if(m_trait_btns[i]) {
 				bool sel = hasTrait(s_trait_names[i]);
 				m_trait_btns[i]->setText(
@@ -957,17 +1545,17 @@ class CharCreateDialog : public ui::Window {
 		}
 
 		SoldierRPG base_rpg;
-		for(int i = 0; i < 12; i++) {
+		for(int i = 0; i < 18; i++) {
 			if(m_tag_btns[i]) {
 				int sk = s_tag_skill_ids[i];
 				bool tagged = isSkillTagged(sk);
 				int val = base_rpg.skills[sk] + (tagged ? 20 : 0);
 				if(tagged)
 					m_tag_btns[i]->setText(
-						stdFormat("[*] %s  %d%% (+20%%)", SoldierRPG::skillName(sk), val).c_str());
+						stdFormat("*%s %d%%", SoldierRPG::skillName(sk), val).c_str());
 				else
 					m_tag_btns[i]->setText(
-						format("[ ] %  %%", SoldierRPG::skillName(sk), val, "%").c_str());
+						stdFormat("%s %d%%", SoldierRPG::skillName(sk), val).c_str());
 			}
 		}
 
@@ -1021,9 +1609,9 @@ class CharCreateDialog : public ui::Window {
 	PEditBox m_name_edit;
 	PButton m_sex_btn, m_age_btn, m_premade_btn, m_race_btn, m_diff_btn, m_tough_btn;
 	PButton m_stat_btns[7];
-	PButton m_trait_btns[8];
-	PButton m_tag_btns[12];
-	int m_premade_idx = 0;
+	PButton m_trait_btns[16];
+	PButton m_tag_btns[18];
+	int m_premade_idx = -1;
 	int m_race_idx = 0;
 	bool m_female = false;
 	int m_age = 24;
@@ -1470,6 +2058,23 @@ void MainMenuLoop::launchMap(const string &map_name, bool fresh_campaign) {
 void MainMenuLoop::launchNewCampaign() {
 	m_intro_video.close();
 	m_intro_starts_campaign = false;
+	// Exact 4:3 (800x600) aspect ratio for native back/sel_char.zar: 720x540 centered in 1280x720
+	int max_w = min(rect().width() - 40, 720);
+	int max_h = min(rect().height() - 40, 540);
+	int bw = min(max_w, (max_h * 4) / 3);
+	int bh = (bw * 3) / 4;
+	int2 box_size(bw, bh);
+	int2 pos = center();
+	m_select_char_dialog =
+		make_shared<SelectCharDialog>(IRect(pos - box_size / 2, pos + box_size / 2));
+	setMenuButtonsVisible(false);
+	attach(m_select_char_dialog, true);
+	m_mode = mode_dialog;
+}
+
+void MainMenuLoop::openCharCreate(int premade_idx) {
+	m_intro_video.close();
+	m_intro_starts_campaign = false;
 	// Exact 4:3 (800x600) aspect ratio for native back/CharCreate.zar: 720x540 centered in 1280x720
 	int max_w = min(rect().width() - 40, 720);
 	int max_h = min(rect().height() - 40, 540);
@@ -1477,11 +2082,18 @@ void MainMenuLoop::launchNewCampaign() {
 	int bh = (bw * 3) / 4;
 	int2 box_size(bw, bh);
 	int2 pos = center();
-	m_char_create_dialog =
-		make_shared<CharCreateDialog>(IRect(pos - box_size / 2, pos + box_size / 2));
+	m_char_create_dialog = make_shared<CharCreateDialog>(
+		IRect(pos - box_size / 2, pos + box_size / 2), premade_idx);
 	setMenuButtonsVisible(false);
 	attach(m_char_create_dialog, true);
 	m_mode = mode_dialog;
+}
+
+void MainMenuLoop::launchFirstMission() {
+	m_intro_starts_campaign = false;
+	string target_map =
+		mapExistsInData("mission01.xml") ? string("mission01.xml") : string("bunker01.xml");
+	launchMap(target_map, false);
 }
 
 void MainMenuLoop::playIntroMovie(bool start_campaign_after) {
@@ -1506,7 +2118,7 @@ void MainMenuLoop::playIntroMovie(bool start_campaign_after) {
 	if(!intro_path.empty() && m_intro_video.open(intro_path))
 		m_mode = mode_intro_video;
 	else if(start_campaign_after)
-		launchNewCampaign();
+		launchFirstMission();
 	else
 		startMusic();
 }
@@ -1588,8 +2200,8 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		} else if(id == 10) { // TUTORIALS
 			m_menu_page = MenuPage::tutorials;
 			rebuildMenuButtons();
-		} else if(id == 11) { // NEW CAMPAIGN
-			playIntroMovie(true);
+		} else if(id == 11) { // NEW CAMPAIGN -> Select Character first (matching retail BOS.exe)
+			launchNewCampaign();
 		} else if(id == 12) { // LOAD CAMPAIGN — always open retail back/saveload.zar
 			m_load_slots = SinglePlayerMode::listSaveSlots();
 			int max_w = min(rect().width() - 40, 680);
@@ -1680,16 +2292,29 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		setMenuButtonsVisible(true);
 		m_mode = mode_normal;
 		return true;
+	} else if(ev.type == Event::window_closed && m_select_char_dialog.get() == ev.source) {
+		m_select_char_dialog.reset();
+		if(ev.value == 1) { // TAKE -> play intro then launch Mission 1
+			setMenuButtonsVisible(true);
+			m_mode = mode_normal;
+			playIntroMovie(true);
+		} else if(ev.value >= 100) { // MODIFY chosen initiate
+			openCharCreate(ev.value - 100);
+		} else if(ev.value == 2) { // CREATE blank custom initiate
+			openCharCreate(-1);
+		} else { // BACK
+			setMenuButtonsVisible(true);
+			m_mode = mode_normal;
+		}
+		return true;
 	} else if(ev.type == Event::window_closed && m_char_create_dialog.get() == ev.source) {
 		m_char_create_dialog.reset();
-		setMenuButtonsVisible(true);
-		m_mode = mode_normal;
-		if(ev.value == 1) {
-			string target_map =
-				mapExistsInData("mission01.xml") ? string("mission01.xml") : string("bunker01.xml");
-			launchMap(target_map, false);
-		} else {
-			startMusic();
+		if(ev.value == 1) { // START CAMPAIGN -> play intro then launch Mission 1
+			setMenuButtonsVisible(true);
+			m_mode = mode_normal;
+			playIntroMovie(true);
+		} else { // CANCEL -> return to SelectCharDialog
+			launchNewCampaign();
 		}
 		return true;
 	} else if(ev.type == Event::window_closed && m_credits_dialog.get() == ev.source) {
@@ -1736,7 +2361,7 @@ bool MainMenuLoop::onTick(double time_diff) {
 
 		if(!m_intro_video.isPlaying()) {
 			if(m_intro_starts_campaign) {
-				launchNewCampaign();
+				launchFirstMission();
 			} else {
 				m_mode = mode_normal;
 				startMusic();
@@ -1832,6 +2457,11 @@ bool MainMenuLoop::onTick(double time_diff) {
 			m_options_dialog->onEvent(Event(m_options_dialog.get(), Event::escape));
 			detach(m_options_dialog);
 			m_options_dialog.reset();
+			setMenuButtonsVisible(true);
+		}
+		if(m_select_char_dialog) {
+			detach(m_select_char_dialog);
+			m_select_char_dialog.reset();
 			setMenuButtonsVisible(true);
 		}
 		if(m_char_create_dialog) {
