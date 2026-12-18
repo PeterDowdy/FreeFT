@@ -2521,7 +2521,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 								switch(cmp_code) {
 								case 0: cmp_op_str = "<"; break;
 								case 1: cmp_op_str = ">"; break;
-								case 2: cmp_op_str = "<="; break;
+								case 2: cmp_op_str = "=="; break; // "Exactly" (BOS.exe 0x66fe60)
 								case 3: cmp_op_str = ">="; break;
 								case 4: cmp_op_str = "!="; break;
 								case 5: cmp_op_str = "=="; break;
