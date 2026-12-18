@@ -641,6 +641,18 @@ int parseFactionSpec(const string &spec, int fallback) {
 	return fallback;
 }
 
+// Faction spec from parseFactionSpec vs an actor's faction id. "Hostile" (2) means any faction
+// hostile to the squad (retail team factions are 2 + team, see FactionRelations); other
+// numbers match exactly.
+bool factionMatches(const World &world, int spec_faction, int faction_id) {
+	if(spec_faction == 0)
+		return faction_id == 0;
+	if(spec_faction == 2)
+		return world.factionsHostile(0, faction_id);
+	return faction_id == spec_faction;
+}
+bool hostileToSquad(const World &world, int faction_id) { return world.factionsHostile(0, faction_id); }
+
 // "player_<N>" / "team_<N>" references of retail trigger Player arguments
 Maybe<int> parseIndexedRef(const string &spec, const char *prefix) {
 	int len = strlen(prefix);
@@ -859,7 +871,8 @@ vector<Actor *> collectActorsForSpec(World &world, SinglePlayerMode &sp, const s
 	if(spec.empty()) {
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(a && !a->isDead() && (default_hostile ? (a->factionId() > 0) : (a->factionId() == 0)))
+			if(a && !a->isDead() &&
+			   (default_hostile ? hostileToSquad(world, a->factionId()) : (a->factionId() == 0)))
 				out.push_back(a);
 		}
 		return out;
@@ -888,9 +901,7 @@ vector<Actor *> collectActorsForSpec(World &world, SinglePlayerMode &sp, const s
 			Actor *a = world.refEntity<Actor>(n);
 			if(!a || a->isDead())
 				continue;
-			bool match = (fac == 0) ? (a->factionId() == 0) :
-									  (a->factionId() == fac || (fac == 2 && a->factionId() > 0));
-			if(match)
+			if(factionMatches(world, fac, a->factionId()))
 				out.push_back(a);
 		}
 	}
@@ -1317,14 +1328,14 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 	// of it is engine-side (unknown), the level is kept as ai_priority_<player>.
 }
 
-void TriggerVM::reapplyTeamChanges(World &world) {
+void TriggerVM::reapplyTeamChanges(World &world, SinglePlayerMode *sp) {
 	auto ops = std::move(m_team_ops);
 	m_team_ops.clear();
 	for(const auto &op : ops)
-		applyTeamOp(op, world);
+		applyTeamOp(op, world, sp);
 }
 
-bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world) {
+bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world, SinglePlayerMode *sp) {
 	const auto &factions = world.factions();
 	if(!factions.isValid())
 		return false;
@@ -1357,7 +1368,9 @@ bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world) {
 		}
 	} else if(lo == "change player") {
 		// Unit p1 (tag) is given to player p2 ("player_<N>") and so to that player's team.
-		// Units given to player 1 join the squad's team (they are not made controllable).
+		// Player 1 is the human player: the unit becomes a controllable squad member for the
+		// mission (mission19 Elders, MissionZ01/Z03 Pipboy); given back to another player it
+		// leaves the squad again.
 		auto player = parseIndexedRef(op.p2, "player_");
 		if(!player || op.p1.empty())
 			return false;
@@ -1369,6 +1382,12 @@ bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world) {
 			a->setRetailPlayer(*player);
 			if(team)
 				world.setRetailTeam(a->ref(), *team);
+			if(sp) {
+				if(*player == 1)
+					sp->adoptMissionPC(a->ref());
+				else
+					sp->releaseMissionPC(a->ref());
+			}
 			changed = true;
 		}
 	} else {
@@ -1747,7 +1766,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		int dead_hostiles = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
-			if(a && a->isDead() && a->factionId() > 0)
+			if(a && a->isDead() && hostileToSquad(world, a->factionId()))
 				dead_hostiles++;
 		}
 		int sp_kills = std::max(0, sp.initialEnemies() - sp.livingEnemies());
@@ -1786,11 +1805,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 					alive_count++;
 				continue;
 			}
-			bool match = (target_faction == 0) ?
-							 (a->factionId() == 0) :
-							 (a->factionId() == target_faction ||
-							  (target_faction == 2 && a->factionId() > 0));
-			if(!match)
+			if(!factionMatches(world, target_faction, a->factionId()))
 				continue;
 			if(a->isDead())
 				dead_count++;
@@ -1813,7 +1828,8 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			const Actor *a = world.refEntity<Actor>(n);
 			if(!a)
 				continue;
-			bool match = op.p1.empty() ? (a->factionId() > 0) : actorMatchesTag(a, op.p1);
+			bool match =
+				op.p1.empty() ? hostileToSquad(world, a->factionId()) : actorMatchesTag(a, op.p1);
 			if(!match)
 				continue;
 			total_matched++;
@@ -2237,7 +2253,8 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			if(!op.p1.empty() && !actorMatchesTag(a, op.p1))
 				continue;
 			found_any = true;
-			bool aligned = (expected_faction == 0) ? (a->factionId() == 0) : (a->factionId() > 0);
+			bool aligned = (expected_faction == 0) ? (a->factionId() == 0) :
+													  hostileToSquad(world, a->factionId());
 			if(aligned)
 				return true;
 		}
@@ -2600,7 +2617,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			spawned->setFactionId(faction);
 			if(!op.p1.empty())
 				spawned->setTag(op.p1);
-			if(faction > 0)
+			if(isAiFaction(faction))
 				spawned->attachAI<ActorBrain>(&world);
 		}
 		return;
@@ -2884,14 +2901,20 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 
 	if(lo == "change player") {
 		if(world.factions().isValid()) {
-			applyTeamOp(op, world);
+			applyTeamOp(op, world, &sp);
 			return;
 		}
 		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 0);
+		auto player = parseIndexedRef(op.p2, "player_");
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(a && !a->isDead() && !op.p1.empty() && actorMatchesTag(a, op.p1))
+			if(a && !a->isDead() && !op.p1.empty() && actorMatchesTag(a, op.p1)) {
 				a->setFactionId(new_faction);
+				if(player && *player == 1)
+					sp.adoptMissionPC(a->ref());
+				else if(player)
+					sp.releaseMissionPC(a->ref());
+			}
 		}
 		return;
 	}
@@ -3043,7 +3066,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(isPcEntity(sp, a->ref()))
 				continue;
 			a->setFactionId(new_faction);
-			if(new_faction > 0 && !a->AI())
+			if(isAiFaction(new_faction) && !a->AI())
 				a->attachAI<ActorBrain>(&world);
 			updated++;
 		}
@@ -3184,7 +3207,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				Actor *a = world.refEntity<Actor>(n);
 				if(!a || a->isDead())
 					continue;
-				if(a->factionId() > 0 || !a->tag().empty()) {
+				if(isAiFaction(a->factionId()) || !a->tag().empty()) {
 					assignPatrol(a);
 				}
 			}

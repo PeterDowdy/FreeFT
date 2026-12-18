@@ -532,6 +532,52 @@ int testRetailTeams(const string &map_name) {
 	check(moved2 == moved, "reloaded state: Change Team re-applied");
 	check(sp2->triggerVM().serializeState().find("TO:") != string::npos,
 		  "re-applied changes stay in the trigger state");
+
+	// Change Player to player 1 (mission19 Elders, Z01/Z03 Pipboy): the unit becomes a
+	// controllable squad member; given back to its player it leaves the squad.
+	auto pickUnit = [&](World &w) -> Actor * {
+		for(int n = 0; n < w.entityCount(); n++) {
+			auto *a = w.refEntity<Actor>(n);
+			if(!a || a->isDead() || a->tag().empty() || a->retailPlayer() <= 1 ||
+			   a->retailPlayer() == hostile_player)
+				continue;
+			int same = 0;
+			for(int m = 0; m < w.entityCount(); m++)
+				if(auto *b = w.refEntity<Actor>(m); b && b->tag() == a->tag())
+					same++;
+			if(same == 1)
+				return a;
+		}
+		return nullptr;
+	};
+	Actor *unit = pickUnit(*world2);
+	check(unit != nullptr, "map has a uniquely tagged unit of another player");
+	if(!unit)
+		return failures;
+	string unit_tag = unit->tag();
+	int unit_player = unit->retailPlayer(), pcs_before = sp2->pcCount();
+	TriggerOp give;
+	give.name = "Change Player";
+	give.p1 = unit_tag;
+	give.p2 = "player_1";
+	sp2->triggerVM().runAction(give, *world2, *sp2);
+	check(sp2->pcCount() == pcs_before + 1 && sp2->isMissionPC(unit->ref()) &&
+			  unit->factionId() == 0 && unit->clientId() == 0 && !unit->AI(),
+		  "Change Player " + unit_tag + " -> player_1: controllable squad member");
+	TriggerOp back = give;
+	back.p2 = format("player_%", unit_player);
+	sp2->triggerVM().runAction(back, *world2, *sp2);
+	check(sp2->pcCount() == pcs_before && !sp2->isMissionPC(unit->ref()) &&
+			  unit->retailPlayer() == unit_player,
+		  "Change Player " + unit_tag + " -> " + back.p2 + ": leaves the squad");
+	sp2->triggerVM().runAction(give, *world2, *sp2);
+	string state2 = sp2->triggerVM().serializeState();
+	auto world3 = makeWorld();
+	auto *sp3 = dynamic_cast<SinglePlayerMode *>(world3->gameMode());
+	int pcs3 = sp3->pcCount();
+	sp3->triggerVM().deserializeState(state2);
+	sp3->triggerVM().reapplyTeamChanges(*world3, sp3);
+	check(sp3->pcCount() == pcs3 + 1, "reloaded state: the unit is a squad member again");
 	return failures;
 }
 

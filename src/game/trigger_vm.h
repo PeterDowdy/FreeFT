@@ -94,7 +94,7 @@ class TriggerVM {
 
 	// Re-applies the team changes (Set Team Alignment Matrix / Change Team / Change Player) made
 	// by triggers before the state was saved: the world is rebuilt from the map on load.
-	void reapplyTeamChanges(World &world);
+	void reapplyTeamChanges(World &world, SinglePlayerMode *sp = nullptr);
 	// Runs one action op directly (sp_test harness)
 	void runAction(const TriggerOp &op, World &world, SinglePlayerMode &sp) {
 		execAction(op, world, sp);
@@ -108,7 +108,8 @@ class TriggerVM {
 	bool evalConditionRaw(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
 	void execAction(const TriggerOp &op, World &world, SinglePlayerMode &sp);
 	// Retail team actions on converted maps; true if the op changed teams (it is then logged).
-	bool applyTeamOp(const TriggerOp &op, World &world);
+	// `sp`: Change Player to / from player 1 also adds / removes the unit as a squad member.
+	bool applyTeamOp(const TriggerOp &op, World &world, SinglePlayerMode *sp = nullptr);
 	void applyPlayerPriority(const TriggerOp &op, World &world, SinglePlayerMode &sp);
 
 	vector<TriggerRule> m_triggers;

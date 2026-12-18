@@ -175,6 +175,7 @@ set(SOURCES_freeft_game
     game/mission_minimap.cpp
     game/mp_options.cpp
     game/single_player_mode.cpp
+    game/sp_mission_pcs.cpp
     game/sprite.cpp
     game/sprite_legacy.cpp
     game/sprites.cpp

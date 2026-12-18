@@ -303,6 +303,12 @@ class SinglePlayerMode : public GameMode {
 	bool recruitMember(const string &name, int cost, const string &actor_proto = "male");
 	int recruitCost(int base_cost) const;
 	bool dismissMember(const string &name);
+	// Retail "Change Player" to / away from player 1 (catalogue §5g): a map unit joins the squad as
+	// a controllable member for the rest of the mission (mission19 Elders, Z01/Z03 Pipboy) and
+	// leaves it again. Mission-only: such units are not added to the campaign roster.
+	bool adoptMissionPC(EntityRef ref);
+	bool releaseMissionPC(EntityRef ref);
+	bool isMissionPC(EntityRef ref) const;
 	void healSquad();
 	string restSquadOnWorldMap();
 	bool useStimpak(Actor *actor, int *out_healed = nullptr, string *out_item_name = nullptr);
