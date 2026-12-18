@@ -175,15 +175,19 @@ void Impact::applySpecialDamage(Actor *target, SpecialDamage special, float dama
 
 	// Retail special damage (weapon "Default Special Damage Type" / ammo "Special Damage Type").
 	// The retail chance/magnitude formulas are unknown: knockover always knocks the target down,
-	// stun knocks it out, poison / radiation add the rolled damage as poison / rad points.
+	// stun gives the Stunned status, poison / radiation add the rolled damage as poison / rad points.
 	switch(special) {
-	case SpecialDamage::knockover:
-	case SpecialDamage::stun: {
+	case SpecialDamage::stun:
+		// Retail Stunned status (stat.txt: "effects Perception and Agility", log_stunned).
+		// Duration UNDOCUMENTED: 10 s.
+		target->applyStun(10.0f);
+		break;
+	case SpecialDamage::knockover: {
 		float3 dir(force.x, 0.0f, force.z);
 		float len = length(dir);
-		float mag = special == SpecialDamage::stun ? 9.0f : 7.0f;
+		float mag = 7.0f;
 		float3 knock = len > 0.01f ? dir * (mag / len) : float3(mag, 0.0f, 0.0f);
-		target->setOrder(POrder(new GetHitOrder(knock, special == SpecialDamage::stun ? 4.5f : 2.5f)),
+		target->setOrder(POrder(new GetHitOrder(knock, 2.5f)),
 						 true);
 		break;
 	}

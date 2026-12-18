@@ -6,6 +6,11 @@
 #include "game/inventory.h"
 #include "game/path.h"
 #include "game/thinking_entity.h"
+#include "game/crit_table.h"
+
+namespace game {
+struct SoldierRPG;
+}
 
 namespace game {
 
@@ -157,6 +162,52 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void applyLegCripple(float duration) { m_leg_cripple_timer = max(m_leg_cripple_timer, duration); }
 	void applyEyeCripple(float duration) { m_eye_cripple_timer = max(m_eye_cripple_timer, duration); }
 
+	// Character sheet used by the retail combat rules: the PC's SoldierRPG in single player,
+	// the soldier sheet the MP server stores for the owning client (DeathMatchServer::
+	// soldierDef, converted), else nullptr (NPCs).
+	const SoldierRPG *combatSheet() const;
+	// Weapon skill % of a sheet for a retail mode skill name (smallGuns, ...); empty: by class.
+	static int sheetWeaponSkill(const SoldierRPG &, const Weapon &, const string &mode_skill);
+	// Retail damage terms of a sheet without the SP-only modifiers (MP): Bonus Damage % and
+	// flat Melee Damage for HtH weapons (character_rules.h).
+	static float sheetDamageMultiplier(const SoldierRPG &, const Weapon &);
+
+	// Retail injuries (catalogue rows 141-148, 182-186): crit location injuries persist until
+	// healed. PCs keep them in their SoldierRPG (saved), other actors on the actor.
+	enum InjuryBits {
+		injury_winded = 1,
+		injury_concussed = 2,
+		injury_blinded = 4,
+		injury_right_arm = 8,
+		injury_left_arm = 16,
+		injury_right_leg = 32,
+		injury_left_leg = 64,
+		injury_arms = injury_right_arm | injury_left_arm,
+		injury_legs = injury_right_leg | injury_left_leg,
+	};
+	int injuries() const;
+	void addInjuries(int bits);
+	void clearInjuries();
+	// "If both legs have been crippled, you cannot walk" (stat.txt desc_cripRLeg): Immobile
+	bool isImmobile() const { return (injuries() & injury_legs) == injury_legs; }
+	// "If both arms have been crippled, you cannot attack with weapons" (stat.txt desc_cripRArm)
+	bool canUseArms() const { return (injuries() & injury_arms) != injury_arms; }
+	// Winded: "cannot run" (stat.txt desc_winded)
+	bool isWinded() const { return injuries() & injury_winded; }
+	// Retail Stunned status (special damage `stun`): "effects Perception and Agility"
+	bool isStunned() const { return m_stun_timer > 0.0f; }
+	void applyStun(float seconds);
+	// Hit chance modifier from the shooter's / target's status (catalogue rows 82-83).
+	int statusHitModifier(bool as_target) const;
+	// Retail critical hits (crit_table.h): rolls the general table (and the HtH table for
+	// melee / unarmed attacks) against `target`. Result has any() == false when no crit.
+	CritResult rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,
+								  bool hth);
+	// Applies the non-damage effects (knock over / out, drop or damage weapon, injuries).
+	void applyRetailCritical(Actor &target, const CritResult &, const float3 &dir);
+	// Drops the equipped weapon to the ground (or destroys it); false if nothing to drop.
+	bool dropEquippedWeapon(bool destroy = false);
+
 	bool canSee(EntityRef ref, bool simple_test = false) override;
 	bool canEquipItem(const Item &item) const;
 	bool canChangeStance() const;
@@ -283,6 +334,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float m_leg_cripple_timer = 0.0f;
 	float m_eye_cripple_timer = 0.0f;
 	int m_bonus_ac = 0;
+	int m_injuries = 0;
+	float m_stun_timer = 0.0f;
 	const WeaponProto *m_punch_override = nullptr;
 	const WeaponProto *m_kick_override = nullptr;
 };

@@ -224,7 +224,7 @@ namespace retail {
 			for(int k : {first_aid, doctor, barter})
 				kd[k] += 20;
 		} else if(t == "Night Person") {
-			// Retail: +1 PE/IN at night, -1 by day; FreeFT has no day/night hook, keeps night bonus
+			// Retail: +1 PE/IN at night, -1 by day; the day switch is SinglePlayerMode::updateNightPerson
 			sd[P] += 1;
 			sd[I] += 1;
 		} else if(t == "Gifted") {

@@ -69,6 +69,9 @@ namespace combat_text {
 							const FumbleResult &, bool dropped_weapon);
 	void reportDeath(const class Actor *person, DeathId);
 	void reportAttack(const class Actor *attacker);
+	// taunts.txt <race>_Advance / <race>_Flee barks from AI demeanour changes
+	void reportAdvance(const class Actor *);
+	void reportFlee(const class Actor *);
 	void post(string text, MsgClass);
 	void popup(EntityRef target, string text, bool is_bark = false);
 

@@ -119,12 +119,8 @@ void Projectile::think() {
 			EntityRef hit_ref = world()->toEntityRef(isect);
 			if(Actor *hit_actor = refEntity<Actor>(hit_ref)) {
 				combat_text::noteHitLocation(m_spawner, hit_ref, m_aim_zone);
-				if(m_aim_zone == 1)
-					m_damage_mod *= 1.50f; // head +50%
-				else if(m_aim_zone == 2)
-					m_damage_mod *= 1.80f; // eyes +80%
-				else if(m_aim_zone == 5)
-					m_damage_mod *= 1.30f; // groin +30%
+				// Retail: an aimed location changes the to-hit and crit chance only; damage
+				// multipliers and effects come from critical hits (catalogue rows 151-153).
 
 				bool ff_blocked = false;
 				if(m_spawner && m_spawner != hit_ref && hit_actor->clientId() >= 0) {
@@ -141,117 +137,15 @@ void Projectile::think() {
 				}
 
 				if(!hit_actor->isDead() && !ff_blocked) {
-					if(m_aim_zone == 2) {
-						hit_actor->applyEyeCripple(8.0f);
-					} else if(m_aim_zone == 3) {
-						hit_actor->applyArmCripple(8.0f);
-						if(!hit_actor->isDying())
-							hit_actor->setOrder(POrder(new IdleOrder()), true);
-					} else if(m_aim_zone == 4) {
-						hit_actor->applyLegCripple(8.0f);
-					} else if(m_aim_zone == 5) {
-						if(!hit_actor->isDying()) {
-							float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
-							float len = length(knock_dir);
-							float3 knock_force = len > 0.01f ? (knock_dir / len) * 6.0f :
-															   float3(6.0f, 0.0f, 0.0f);
-							hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
-						}
-					}
-
-					// Fallout 1.27 6-zone x 6-tier critical hit table
-					if(m_is_crit || ((m_aim_zone == 1 || m_aim_zone == 2) && random() < 0.15f)) {
-						auto *sp_crit = SinglePlayerMode::activeInstance();
-						int better_crits_rank = 0;
-						bool heavy_handed = false;
-						if(sp_crit) {
-							if(const SoldierRPG *shooter_rpg =
-								   sp_crit->soldierRPGForEntity(m_spawner)) {
-								for(const string &perk : shooter_rpg->perks)
-									if(perk == "Better Criticals")
-										better_crits_rank++;
-								for(const string &trait : shooter_rpg->traits)
-									if(trait == "Heavy Handed")
-										heavy_handed = true;
-							}
-						}
-						int crit_roll = clamp(int(random() * 100.0f), 0, 100);
-						CritResult cr = rollCritTable(m_aim_zone, crit_roll, better_crits_rank,
-													  heavy_handed);
-
-						// rpgDamageMultiplier already applies a ~2.0x base crit multiplier when
-						// m_is_crit is true, so scale relative to 2.0f; aimed-shot bonus crits
-						// apply the full table multiplier.
-						if(m_is_crit)
-							m_damage_mod *= cr.dmg_mult * 0.5f;
-						else
+					// Retail critical hit tables (crit_table.h), rolled when the shot hits.
+					if(Actor *shooter = refEntity<Actor>(m_spawner)) {
+						CritResult cr = shooter->rollRetailCritical(
+							*hit_actor, shooter->attackWeapon(), m_aim_zone, false);
+						if(cr.any()) {
 							m_damage_mod *= cr.dmg_mult;
-
-						m_armor_bypass = max(m_armor_bypass, cr.armor_bypass);
-
-						if(cr.blind)
-							hit_actor->applyEyeCripple(10.0f);
-						if(cr.cripple_arm)
-							hit_actor->applyArmCripple(10.0f);
-						if(cr.cripple_leg)
-							hit_actor->applyLegCripple(10.0f);
-
-						if(cr.instant_kill && !hit_actor->isDying()) {
-							m_damage_mod *= 4.0f;
-							m_armor_bypass = 1.0f;
-						}
-
-						// Bonehead: knock-out chance -50% (first rank), -25% more after (gui/pip/bonehead.txt)
-						if(cr.knockout && SinglePlayerMode::activeInstance() &&
-						   SinglePlayerMode::activeInstance()->resistsKnockout(hit_actor->ref(), random()))
-							cr.knockout = false;
-						if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
-							float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
-							float len = length(knock_dir);
-							float force_mag = cr.knockout ? 9.0f : 7.0f;
-							float3 knock_force = len > 0.01f ? (knock_dir / len) * force_mag :
-															   float3(force_mag, 0.0f, 0.0f);
-							float stun_time = cr.knockout ? 4.5f : 2.5f;
-							hit_actor->setOrder(POrder(new GetHitOrder(knock_force, stun_time)),
-												true);
-						}
-
-						combat_text::noteCritical(m_spawner, hit_ref, cr, m_aim_zone);
-					}
-
-					if(auto *sp = SinglePlayerMode::activeInstance()) {
-						float est_dmg = 0.0f;
-						if(m_proto.impact.isValid()) {
-							float raw_dmg = m_proto.impact->damage * m_damage_mod;
-							DamageType dmg_type = m_proto.impact->damage_type;
-							const ArmourProto &armour_proto = hit_actor->inventory().armour().proto();
-							float dt = armour_proto.damageThreshold(dmg_type);
-							float dr = armour_proto.damageResistance(dmg_type);
-							est_dmg = max(0.0f, (raw_dmg - dt) *
-													(1.0f - clamp(dr + m_ammo_dr_mod, 0.0f, 0.90f)));
-							if(est_dmg > 0.0f)
-								est_dmg *= sp->rpgDefenseMultiplier(hit_ref, dmg_type);
-						}
-						if(est_dmg > 35.0f) {
-							PCIndex pc_idx = sp->findPC(hit_ref);
-							if(PlayableCharacter *pc = sp->pc(pc_idx)) {
-								SoldierRPG &rpg = sp->soldierRPG(pc->character().name());
-								if(random() < 0.35f) {
-									if(m_aim_zone == 3 || (m_aim_zone != 4 && random() < 0.5f)) {
-										if(!rpg.crippled_arm) {
-											rpg.crippled_arm = true;
-											sp->pushToast(pc->character().name() +
-														  ": Arm crippled!");
-										}
-									} else {
-										if(!rpg.crippled_leg) {
-											rpg.crippled_leg = true;
-											sp->pushToast(pc->character().name() +
-														  ": Leg crippled!");
-										}
-									}
-								}
-							}
+							m_armor_bypass = max(m_armor_bypass, cr.armor_bypass);
+							shooter->applyRetailCritical(*hit_actor, cr, m_dir);
+							combat_text::noteCritical(m_spawner, hit_ref, cr, m_aim_zone);
 						}
 					}
 				}

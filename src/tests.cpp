@@ -342,104 +342,90 @@ void testNaviMapPathfinding() {
 }
 
 void testCritAndFumbleTables() {
-	printf("[TEST] Fallout 1.27 6x6 Crit Table & Fumble Table (Better Criticals, Heavy Handed, "
-		   "Jinxed)...\n");
+	printf("[TEST] Retail critical hit tables (BOS.exe 0x8A6C54), crit chance & fumbles...\n");
+	auto half = []() { return 0.5f; };
+	auto zero = []() { return 0.0f; };
 
-	// Representative rolls for each of the 6 severity tiers (0..5)
-	static constexpr int kTierRolls[kCritTierCount] = {5, 25, 45, 65, 85, 98};
+	// Raw BOS.exe bytes
+	int torso_total = 0;
+	for(int k = 0; k < 9; k++)
+		torso_total += retailCritWeight(CritTable::general, 1, k);
+	CHECK(torso_total == 98);
+	CHECK(retailCritWeight(CritTable::general, 4, 4) == 12); // right arm: drop right weapon
+	CHECK(retailCritWeight(CritTable::general, 5, 5) == 12); // left arm: drop left weapon
+	CHECK(retailCritWeight(CritTable::general, 7, 2) == 40); // legs: knock over
+	CHECK(retailCritWeight(CritTable::melee, 4, 4) == 35);
+	CHECK(retailCritWeight(CritTable::unarmed, 3, 3) == 50);
+	CHECK(retailLocationCritBonus(RetailLoc::eyes) == 30);
+	CHECK(retailLocationCritBonus(RetailLoc::torso) == 3);
+	CHECK(retailLocationFromAimZone(0, 0.3f) == RetailLoc::none);
+	CHECK(retailLocationFromAimZone(3, 0.3f) == RetailLoc::right_arm);
+	CHECK(retailLocationFromAimZone(4, 0.7f) == RetailLoc::left_leg);
 
-	// Verify all 36 cells (6 zones x 6 tiers) via both critTableEntry and rollCritTable
-	for(int zone = 0; zone < kCritZoneCount; zone++) {
-		float prev_dmg = 0.0f;
-		float prev_bypass = -1.0f;
-		for(int tier = 0; tier < kCritTierCount; tier++) {
-			const CritResult &cell = critTableEntry(zone, tier);
-			CritResult rolled = rollCritTable(zone, kTierRolls[tier], 0, false);
+	// General table walk: torso {25, 25, 30, 13, 0, 0, 5, 0, 0}
+	CHECK(rollRetailCrit(CritTable::general, RetailLoc::torso, 1, half).bypass_armour);
+	CHECK(rollRetailCrit(CritTable::general, RetailLoc::torso, 30, half).double_damage);
+	CHECK(rollRetailCrit(CritTable::general, RetailLoc::torso, 60, half).knockdown);
+	CritResult winded = rollRetailCrit(CritTable::general, RetailLoc::torso, 85, half);
+	CHECK(winded.injury && winded.winded && !winded.cripple_arm);
+	CritResult arm = rollRetailCrit(CritTable::general, RetailLoc::right_arm, 75, half);
+	CHECK(arm.cripple_arm && arm.right_side);
+	CHECK(rollRetailCrit(CritTable::general, RetailLoc::right_arm, 85, half).drop_weapon);
+	CHECK(rollRetailCrit(CritTable::general, RetailLoc::head, 90, half).knockout);
+	CHECK(!rollRetailCrit(CritTable::general, RetailLoc::none, 85, half).winded);
+	// Multiple: roll >= row total (98) -> rand(50, 93) = 71 (knock over) + rand(1, 49) = 25
+	// (double damage)
+	CritResult multi = rollRetailCrit(CritTable::general, RetailLoc::torso, 100, half);
+	CHECK(multi.multiple && multi.knockdown && multi.double_damage && !multi.bypass_armour);
+	// HtH column walk (0x61C6C0): melee table, location none reads {15, 25, 20, ...}
+	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 10, half).bypass_armour);
+	CHECK(rollRetailCrit(CritTable::melee, RetailLoc::none, 20, half).double_damage);
 
-			CHECK_NEAR(rolled.dmg_mult, cell.dmg_mult, 1e-5f);
-			CHECK_NEAR(rolled.armor_bypass, cell.armor_bypass, 1e-5f);
-			CHECK(rolled.knockdown == cell.knockdown);
-			CHECK(rolled.knockout == cell.knockout);
-			CHECK(rolled.blind == cell.blind);
-			CHECK(rolled.cripple_arm == cell.cripple_arm);
-			CHECK(rolled.cripple_leg == cell.cripple_leg);
-			CHECK(rolled.instant_kill == cell.instant_kill);
-			CHECK(cell.desc != nullptr && cell.desc[0] != '\0');
+	// Effect roll
+	CHECK(retailCritEffectRoll(9, false, false, zero) == 1);
+	CHECK(retailCritEffectRoll(9, false, false, half) == 55);
+	CHECK(retailCritEffectRoll(9, true, false, half) == 66);
+	CHECK(retailCritEffectRoll(9, true, true, half) == 33);
+	CHECK(retailCritEffectRoll(500, false, false, half) == 100);
 
-			// Monotonic escalation within each zone
-			CHECK(cell.dmg_mult >= 1.5f);
-			CHECK(cell.dmg_mult >= prev_dmg);
-			CHECK(cell.armor_bypass >= 0.0f && cell.armor_bypass <= 1.0f);
-			CHECK(cell.armor_bypass >= prev_bypass);
-			prev_dmg = cell.dmg_mult;
-			prev_bypass = cell.armor_bypass;
-		}
+	// Damage multiplier
+	CritResult dd;
+	dd.double_damage = true;
+	CHECK_NEAR(retailCritDamageMultiplier(dd, false, half), 2.0f, 1e-5f);
+	CritResult mega;
+	mega.mega_damage = true;
+	CHECK_NEAR(retailCritDamageMultiplier(mega, true, half), 4.0f, 1e-5f);
+	CHECK_NEAR(retailCritDamageMultiplier(mega, false, half), 10.0f, 1e-5f);
+
+	// Crit chance
+	RetailCritChanceParams p;
+	p.crit_stat = 5;
+	p.location = RetailLoc::head;
+	p.mode_crit = 15;
+	p.sneaking = true;
+	CHECK(retailGeneralCritChance(p) == 35);
+	p.doctor = 75;
+	CHECK(retailGeneralCritChance(p) == 38);
+	RetailCritChanceParams h;
+	h.crit_stat = 5;
+	h.strength = 6;
+	h.target_ac = 10;
+	h.weapon_skill = 90;
+	CHECK(retailHtHCritChance(h) == 29);
+	h.unarmed = true;
+	CHECK(retailHtHCritChance(h) == 34);
+	h.slayer = true;
+	CHECK(retailHtHCritChance(h) == 94);
+
+	// Critical misses: the 8 retail outcomes
+	CHECK(rollFumbleTable(0, true).fumble);
+	CHECK(rollFumbleTable(99, true).critical_self);
+	CHECK(rollFumbleTable(25, true).drop_ammo);
+	CHECK(rollFumbleTable(30, false).lose_ap);
+	for(int r = 0; r < 100; r++) {
+		FumbleResult f = rollFumbleTable(r, false);
+		CHECK(!f.lose_ammo && !f.drop_ammo);
 	}
-
-	// Zone-specific hallmark effects
-	CHECK(critTableEntry(0, 5).instant_kill); // Torso T5
-	CHECK(critTableEntry(1, 2).knockout);     // Head T2
-	CHECK(critTableEntry(1, 5).instant_kill); // Head T5
-	for(int tier = 0; tier < kCritTierCount; tier++)
-		CHECK(critTableEntry(2, tier).blind); // Eyes T0..T5 always blind
-	CHECK(critTableEntry(2, 5).instant_kill); // Eyes T5
-	for(int tier = 1; tier < kCritTierCount; tier++)
-		CHECK(critTableEntry(3, tier).cripple_arm); // Arms T1..T5 cripple arm
-	for(int tier = 1; tier < kCritTierCount; tier++) {
-		CHECK(critTableEntry(4, tier).cripple_leg); // Legs T1..T5 cripple leg
-		CHECK(critTableEntry(4, tier).knockdown);   // Legs T1..T5 knockdown
-	}
-	CHECK(critTableEntry(5, 1).knockdown);    // Groin T1 knockdown
-	CHECK(critTableEntry(5, 3).knockout);     // Groin T3 knockout
-	CHECK(critTableEntry(5, 5).instant_kill); // Groin T5 instant kill
-
-	// Better Criticals (+20/rank) shifts severity upward
-	CHECK(critRollToTier(50, 0, false) == 2);
-	CHECK(critRollToTier(50, 1, false) == 3);
-	CHECK(critRollToTier(50, 2, false) == 4);
-	CHECK(critRollToTier(75, 0, false) == 3);
-	CHECK(critRollToTier(75, 1, false) == 5);
-	CritResult bc_head = rollCritTable(1, 75, 1, false);
-	CHECK(bc_head.instant_kill);
-
-	// Heavy Handed (-30) shifts severity downward and caps maximum severity without Better Criticals
-	CHECK(critRollToTier(50, 0, true) == 1);
-	CHECK(critRollToTier(20, 0, true) == 0);
-	CHECK(critRollToTier(100, 0, true) == 3);
-	CritResult hh_head = rollCritTable(1, 100, 0, true);
-	CHECK(!hh_head.instant_kill);
-	// Better Criticals rank 2 (+40) overcomes Heavy Handed (-30)
-	CHECK(critRollToTier(90, 2, true) == 5);
-
-	// Out-of-range clamping safety
-	CHECK(critTableEntry(-5, -2).desc[0] != '\0');
-	CHECK(critTableEntry(99, 99).desc[0] != '\0');
-
-	// Critical Miss (Fumble) Table: verify all 6 outcomes
-	FumbleResult f0 = rollFumbleTable(5, false);
-	CHECK(f0.lose_turn && !f0.lose_ammo && !f0.drop_weapon && !f0.weapon_jam && !f0.self_hit);
-	CHECK(f0.desc != nullptr && f0.desc[0] != '\0');
-
-	FumbleResult f1 = rollFumbleTable(25, false);
-	CHECK(f1.lose_turn && f1.lose_ammo && !f1.drop_weapon && !f1.weapon_jam && !f1.self_hit);
-
-	FumbleResult f2 = rollFumbleTable(45, false);
-	CHECK(f2.lose_turn && f2.drop_weapon && !f2.lose_ammo && !f2.weapon_jam && !f2.self_hit);
-
-	FumbleResult f3 = rollFumbleTable(65, false);
-	CHECK(f3.lose_turn && f3.lose_ammo && f3.weapon_jam && !f3.drop_weapon && !f3.self_hit);
-
-	FumbleResult f4 = rollFumbleTable(85, false);
-	CHECK(f4.lose_turn && f4.drop_weapon && f4.lose_ammo && f4.weapon_jam && !f4.self_hit);
-
-	FumbleResult f5 = rollFumbleTable(98, false);
-	CHECK(f5.lose_turn && f5.lose_ammo && f5.self_hit);
-
-	// Jinxed (+25) escalates fumble severity
-	FumbleResult jinx_mid = rollFumbleTable(45, true); // 45 + 25 = 70 -> weapon_jam + lose_ammo
-	CHECK(jinx_mid.weapon_jam && jinx_mid.lose_ammo);
-	FumbleResult jinx_high = rollFumbleTable(75, true); // 75 + 25 = 100 -> self_hit
-	CHECK(jinx_high.self_hit && jinx_high.lose_ammo);
 
 	g_passed++;
 	printf("  PASS\n");
@@ -1347,6 +1333,22 @@ void testMpServerOptions() {
 	printf("  PASS\n");
 }
 
+void testCombat3Rules() {
+	printf("[TEST] Combat3: cell melee ammo usage, legacy faction hostility, MP sheet damage...\n");
+	// Cattle prod overload uses 10 charges (retail Mode[1] Ammo Usage)
+	auto modes = parseWeaponModes("thrust|swing|melee||1|melee_cheap|1|1|0|straight|meleeWeapons|1|0;"
+								  "swing|overload|melee||10|melee_exp|1|0.33|0|straight|meleeWeapons|1|0");
+	CHECK(modes.size() == 2 && modes[0].ammo_usage == 1 && modes[1].ammo_usage == 10);
+	CHECK(fabs(modes[1].damage_mult - 0.33f) < 0.001f);
+	// Legacy maps: the squad is hostile to every AI team id 2+t, not just 1 and 2
+	game::FactionRelations rel;
+	CHECK(rel.hostile(0, 2) && rel.hostile(0, 7) && rel.hostile(0, 1) && !rel.hostile(0, -1));
+	CHECK(game::isAiFaction(7) && game::isAiFaction(-4) && !game::isAiFaction(0) &&
+		  !game::isAiFaction(-1));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1365,6 +1367,7 @@ int main() {
 	testRetailMedia();
 	testMpServerOptions();
 	testRetailTimedEffects();
+	testCombat3Rules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

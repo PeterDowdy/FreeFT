@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/single_player_mode.h"
+#include "game/impact.h"
 #include "audio/device.h"
 #include "game/actor.h"
 #include "game/all_orders.h"
@@ -181,16 +182,19 @@ static Difficulty difficultyFromString(const string &str) {
 	return Difficulty::normal;
 }
 
+// Retail difficulty damage factor m (BOS.exe 0x61B990, switch on game.difficulty): Easy 0.7,
+// Normal 1.0, Hard 1.3, Insane 2.0 (a 5th entry, 5.0, is unused by the options). AI -> player
+// damage is multiplied by m, player -> AI damage by 1/m (catalogue row 130).
 static float difficultyEnemyDamageScale(Difficulty diff) {
 	switch(diff) {
 	case Difficulty::easy:
-		return 0.75f;
+		return 0.7f;
 	case Difficulty::normal:
 		return 1.0f;
 	case Difficulty::hard:
-		return 1.35f;
+		return 1.3f;
 	case Difficulty::insane:
-		return 1.75f;
+		return 2.0f;
 	}
 	return 1.0f;
 }
@@ -706,6 +710,9 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "      <addiction_timer>" << float(s.addiction_timer) << "</addiction_timer>\n";
 		file << "      <crippled_leg>" << (s.crippled_leg ? 1 : 0) << "</crippled_leg>\n";
 		file << "      <crippled_arm>" << (s.crippled_arm ? 1 : 0) << "</crippled_arm>\n";
+		file << "      <injuries>" << s.injuries << "</injuries>\n";
+		file << "      <night_person_day>" << (s.night_person_day ? 1 : 0) << "</night_person_day>\n";
+		file << "      <mutate_used>" << (s.mutate_used ? 1 : 0) << "</mutate_used>\n";
 		file << "      <unconscious>" << (s.unconscious ? 1 : 0) << "</unconscious>\n";
 		if(s.bleedout_accum > 0.0)
 			file << "      <bleedout_accum>" << float(s.bleedout_accum) << "</bleedout_accum>\n";
@@ -1013,6 +1020,12 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				cur_soldier.crippled_leg = (val == "1" || val == "true");
 			} else if(extractXmlTag(line, "crippled_arm", val)) {
 				cur_soldier.crippled_arm = (val == "1" || val == "true");
+			} else if(extractXmlTag(line, "injuries", val)) {
+				cur_soldier.injuries = atoi(val.c_str());
+			} else if(extractXmlTag(line, "night_person_day", val)) {
+				cur_soldier.night_person_day = atoi(val.c_str()) != 0;
+			} else if(extractXmlTag(line, "mutate_used", val)) {
+				cur_soldier.mutate_used = atoi(val.c_str()) != 0;
 			} else if(extractXmlTag(line, "unconscious", val)) {
 				cur_soldier.unconscious = (val == "1" || val == "true");
 			} else if(extractXmlTag(line, "bleedout_accum", val)) {
@@ -2058,8 +2071,7 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 			mult *= 1.08f;
 		if(int pres_ranks = squadPerkRank("Presence"); pres_ranks > 0)
 			mult *= 1.0f + 0.10f * float(pres_ranks);
-		int hr = campaignState().campaign_hours;
-		if((hr >= 20 || hr < 6) && hasPerkName(*rpg, "Night Vision"))
+		if(isNight() && hasPerkName(*rpg, "Night Vision"))
 			mult *= 1.10f;
 		{
 			const auto &soldiers = campaignState().soldiers;
@@ -2077,8 +2089,6 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 				}
 			}
 		}
-		if(hasPerkName(*rpg, "Mutate!"))
-			mult *= 1.10f;
 		if(rpg->voodoo_timer > 0.0)
 			mult *= 1.10f;
 		if(rpg->healing_powder_timer > 0.0)
@@ -2121,7 +2131,7 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg) {
 		const Actor *actor = m_world.refEntity<Actor>(ref);
-		if(actor && actor->factionId() > 0)
+		if(actor && isAiFaction(actor->factionId())) // any AI team (2+t hostile, -2-t neutral)
 			return difficultyEnemyDamageScale(campaignState().difficulty);
 		return 1.0f;
 	}
@@ -2162,61 +2172,17 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 		flat_bonus += 5.0f;
 	if(hasPerkName(*rpg, "Brutal Damage"))
 		mult *= 1.15f;
-	if(rpg->sneaking && hasPerkName(*rpg, "Silent Death"))
-		mult *= 2.0f;
-	if(hasPerkName(*rpg, "Mutate!"))
-		mult *= 1.10f;
+	// Silent Death (HtH from behind while sneaking) is applied in Actor::makeImpact
 	// Finesse is part of bonus_damage; Bloody Mess only changes death animations.
 	mult *= (base_dmg + flat_bonus) / base_dmg;
 
-	float crit_chance = float(derived.crit_chance) * 0.01f;
-	// Retail per-mode `Critical Chance` (e.g. piercing strike 40, haymaker 15).
-	if(!weapon.isDummy()) {
-		const WeaponMode *wmode = nullptr;
-		if(const Actor *att = m_world.refEntity<Actor>(ref))
-			if(auto *atk = att->currentAttackMode())
-				wmode = weapon.proto().findMode(*atk);
-		if(!wmode && !weapon.proto().modes.empty())
-			wmode = &weapon.proto().modes.front();
-		if(wmode)
-			crit_chance += 0.01f * float(wmode->crit_chance);
-	}
-	if(rpg->voodoo_timer > 0.0)
-		crit_chance += 0.15f;
-	if(allow_aimed) {
-		const Actor *attacker = m_world.refEntity<Actor>(ref);
-		// BOS.exe body table (0x8A8DAC) second column, inferred to be the location's
-		// critical bonus (catalogue row 96 ❓): Torso 3, Head 10, Eyes 30, Arms 7, Legs 5,
-		// Groin 8.
-		static const int loc_crit[6] = {3, 10, 30, 7, 5, 8};
-		crit_chance += 0.01f * float(loc_crit[clamp(aimZone(attacker), 0, 5)]);
-	}
-	if(melee && hasPerkName(*rpg, "Talon of Fear"))
-		crit_chance += 0.20f;
-	if(hasPerkName(*rpg, "Mysterious Stranger") && m_living_enemies > pcCount())
-		crit_chance += 0.10f;
-	if(hasPerkName(*rpg, "Way of the Fruit"))
-		crit_chance += 0.10f;
-	if(hasPerkName(*rpg, "Divine Favor"))
-		crit_chance += 0.10f;
-	if(hasPerkName(*rpg, "Gambler"))
-		crit_chance += 0.08f;
-	crit_chance = clamp(crit_chance, 0.0f, 0.95f);
-	if(melee && hasPerkName(*rpg, "Slayer"))
-		crit_chance = 1.0f;
-
-	bool crit = crit_chance >= 1.0f || rand01 < crit_chance;
-	// Sniper: "any successful hit with a ranged weapon will be upgraded to a critical hit if
-	// you also make a Luck roll" (LK x 10%). Second roll derived from the same random draw.
-	if(!crit && !melee && hasPerkName(*rpg, "Sniper")) {
-		float luck_roll = std::fmod(rand01 * 97.0f, 1.0f);
-		crit = luck_roll < float(rpg->lck) * 0.10f;
-	}
-	if(crit) {
-		out_crit = true;
-		// Better Criticals and Heavy Handed act on the critical table roll only (+20 / -30).
-		mult *= 2.0f;
-	}
+	// Critical hits are rolled when the attack hits (Actor::rollRetailCritical, retail tables in
+	// crit_table.h); the invented crit adders (Talon of Fear, Mysterious Stranger, Way of the
+	// Fruit, Divine Favor, Gambler, Voodoo +15) and the flat x2 crit damage are gone.
+	(void)allow_aimed;
+	// Retail: player -> AI damage x 1/m (see difficultyEnemyDamageScale; the target is assumed
+	// to be an AI actor).
+	mult /= difficultyEnemyDamageScale(campaignState().difficulty);
 	return mult;
 }
 
@@ -2250,8 +2216,6 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 		mult *= hasPerkName(*rpg, "Psychotic") ? 0.5f : 0.75f;
 	if(rpg->mutie_timer > 0.0)
 		mult *= 0.80f;
-	if(hasPerkName(*rpg, "Mutate!"))
-		mult *= 0.90f;
 	if(rpg->radiation >= 800)
 		mult *= 1.40f;
 	else if(rpg->radiation >= 600)
@@ -2288,18 +2252,24 @@ float SinglePlayerMode::rpgDodgeBonus(EntityRef ref) const {
 	return bonus;
 }
 
+bool SinglePlayerMode::isNight() const {
+	// Retail lighting is per mission; FreeFT uses the campaign clock (20:00-06:00, UNDOCUMENTED,
+	// same window as Night Vision).
+	int hr = campaignState().campaign_hours;
+	return hr >= 20 || hr < 6;
+}
+
 float SinglePlayerMode::rpgSneakDetectionFactor(EntityRef ref) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg || !rpg->sneaking)
 		return 1.0f;
-	float factor = clamp(1.0f - float(rpg->skills[(int)SkillId::sneak]) * 0.0045f, 0.20f, 0.85f);
-	if(hasPerkName(*rpg, "Ghost"))
-		factor = clamp(factor * 0.80f, 0.15f, 0.85f);
-	if(hasPerkName(*rpg, "Silent Running"))
-		factor = clamp(factor * 0.85f, 0.15f, 0.85f);
-	if(hasPerkName(*rpg, "Harmless"))
-		factor = clamp(factor * 0.85f, 0.15f, 0.85f);
-	return factor;
+	// Detection-radius model (UNDOCUMENTED; the retail detection roll is not decoded).
+	int sneak = rpg->skills[(int)SkillId::sneak];
+	// perk.txt Ghost: "Your Sneak skill is enhanced +20% in dark conditions" (night hours, see
+	// isNight). Silent Running / Harmless have no detection effect in retail.
+	if(isNight() && hasPerkName(*rpg, "Ghost"))
+		sneak += 20;
+	return clamp(1.0f - float(sneak) * 0.0045f, 0.15f, 0.85f);
 }
 
 const vector<string> &SinglePlayerMode::availablePerks() {
@@ -2457,6 +2427,27 @@ bool SinglePlayerMode::choosePerk(const string &perk_name, int tag_skill) {
 	return true;
 }
 
+bool SinglePlayerMode::mutateTrait(const string &lose, const string &pick) {
+	// perk.txt Mutate!: "One trait mutates into another" (gui_text char_loseTrait /
+	// char_pickTrait). One swap per Mutate! perk.
+	SoldierRPG *rpg = activeSoldierRPG();
+	if(!rpg || !hasPerkName(*rpg, "Mutate!") || rpg->mutate_used || lose == pick)
+		return false;
+	if(!retailHasTrait(*rpg, lose.c_str()) || retailHasTrait(*rpg, pick.c_str()))
+		return false;
+	const TraitDef *td = PerkDatabase::instance().findTrait(pick);
+	if(!td || !PerkDatabase::instance().isRaceAllowed(td->races, rpg->race))
+		return false;
+	if(!toggleTrait(lose))
+		return false;
+	if(!toggleTrait(pick)) {
+		toggleTrait(lose);
+		return false;
+	}
+	rpg->mutate_used = true;
+	return true;
+}
+
 bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 	SoldierRPG *rpg = activeSoldierRPG();
 	if(!rpg)
@@ -2484,6 +2475,8 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		clampRacialStats(*rpg);
 		retailRebaseSkills(*rpg, old_special);
 		recalcMaxAP(*rpg);
+		if(trait_name == "Night Person")
+			updateNightPerson(*rpg);
 	};
 
 	auto it = std::find(rpg->traits.begin(), rpg->traits.end(), trait_name);
@@ -2504,7 +2497,7 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		return false;
 	}
 
-	size_t max_traits = hasPerkName(*rpg, "Mutate!") ? 3 : 2;
+	size_t max_traits = 2; // retail: at most 2 traits (Mutate! swaps one, see mutateTrait)
 	if(rpg->traits.size() >= max_traits) {
 		pushToast("Maximum " + std::to_string(max_traits) + " traits allowed!");
 		return false;
@@ -4443,6 +4436,23 @@ bool SinglePlayerMode::toggleSneak() {
 	if(!actor || actor->isDead() || !rpg)
 		return false;
 
+	if(!rpg->sneaking) {
+		// reason.txt log_cannotSneak "You cannot sneak." (BOS.exe 0x5447d5: skill value <= 0)
+		if(rpg->skills[(int)SkillId::sneak] <= 0) {
+			pushToast("You cannot sneak.");
+			return false;
+		}
+		// reason.txt log_failedSneak "You cannot sneak while enemies can detect you." (§3.12 row 220)
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Actor *other = m_world.refEntity<Actor>(n);
+			if(other && !other->isDead() && other != actor &&
+			   m_world.factionsHostile(other->factionId(), actor->factionId()) &&
+			   other->canSee(actor->ref())) {
+				pushToast("You cannot sneak while enemies can detect you.");
+				return false;
+			}
+		}
+	}
 	// Retail `sneak` action: 2 AP (BOS.exe ActionTypes).
 	if(!spendAP(float(ap_cost::sneak())))
 		return rpg->sneaking;
@@ -6051,6 +6061,7 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 			return false;
 		inv.remove(entry_id, 1);
 		rpg.crippled_leg = false;
+		rpg.injuries = 0;
 		rpg.crippled_arm = false;
 		rpg.poison = 0;
 		rpg.poison_accum = 0.0;
@@ -6170,13 +6181,14 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 	}
 
 	// Trauma Kit (+60 HP scaled by Doctor skill, cures crippled limbs & poison)
-	if(!is_robot && (missing > 0 || rpg.crippled_leg || rpg.crippled_arm || rpg.poison > 0)) {
+	if(!is_robot && (missing > 0 || rpg.crippled_leg || rpg.crippled_arm || rpg.injuries || rpg.poison > 0)) {
 		ProtoIndex proto = findProto("trauma_kit", ProtoId::other);
 		if(proto.isValid()) {
 			int entry_id = inv.find(Item(proto));
 			if(entry_id != -1) {
 				inv.remove(entry_id, 1);
 				rpg.crippled_leg = false;
+				rpg.injuries = 0;
 				rpg.crippled_arm = false;
 				rpg.poison = 0;
 				rpg.poison_accum = 0.0;
@@ -6749,6 +6761,7 @@ void SinglePlayerMode::healSquad() {
 		rpg.super_stim_timer = 0.0;
 		rpg.super_stim_pending_dmg = 0;
 		rpg.crippled_leg = false;
+		rpg.injuries = 0;
 		rpg.crippled_arm = false;
 		rpg.unconscious = false;
 		rpg.bleedout_accum = 0.0;
@@ -6809,8 +6822,9 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 			healed_count++;
 			total_healed += heal;
 		}
-		if((rpg.crippled_leg || rpg.crippled_arm) && best_doc >= 40) {
+		if((rpg.crippled_leg || rpg.crippled_arm || rpg.injuries) && best_doc >= 40) {
 			rpg.crippled_leg = false;
+			rpg.injuries = 0;
 			rpg.crippled_arm = false;
 			limbs_cured++;
 		}
@@ -6986,7 +7000,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 		}
 	}
 
-	if(target_rpg && (target_rpg->crippled_leg || target_rpg->crippled_arm || target_rpg->poison > 0)) {
+	if(target_rpg && (target_rpg->crippled_leg || target_rpg->crippled_arm || target_rpg->injuries || target_rpg->poison > 0)) {
 		// Doctor's Bag is the retail Doctor skill item (4 uses, Skills panel); the heal hotkey
 		// only uses chems.
 		ProtoIndex trauma_pidx = findProto("trauma_kit", ProtoId::other);
@@ -6995,6 +7009,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			if(entry_id != -1) {
 				inv.remove(entry_id, 1);
 				target_rpg->crippled_leg = false;
+				target_rpg->injuries = 0;
 				target_rpg->crippled_arm = false;
 				target_rpg->poison = 0;
 				target_rpg->poison_accum = 0.0;
@@ -7119,7 +7134,26 @@ PlayableCharacter *SinglePlayerMode::pcAt(int index) { return pc(PCIndex(0, inde
 
 const PlayableCharacter *SinglePlayerMode::pcAt(int index) const { return pc(PCIndex(0, index)); }
 
+void SinglePlayerMode::updateNightPerson(SoldierRPG &rpg) {
+	// Retail Night Person: +1 PE & IN at night, -1 by day (doNightPerson). The trait's stored
+	// SPECIAL holds the night bonus; by day PE & IN are 2 lower.
+	bool want_day = retailHasTrait(rpg, "Night Person") && !isNight();
+	if(want_day == rpg.night_person_day)
+		return;
+	int old_special[7];
+	retailSpecial(rpg, old_special);
+	int delta = want_day ? -2 : 2;
+	rpg.per += delta;
+	rpg.intel += delta;
+	rpg.night_person_day = want_day;
+	retailRebaseSkills(rpg, old_special);
+}
+
 void SinglePlayerMode::tick(double time_diff) {
+	for(int i = 0; i < pcCount(); i++)
+		if(const PlayableCharacter *p = pcAt(i))
+			if(SoldierRPG *rpg = soldierRPGForEntity(p->entityRef()))
+				updateNightPerson(*rpg);
 	auto freezeHostiles = [&](EntityRef except_ref = EntityRef()) {
 		for(int n = 0; n < m_world.entityCount(); n++) {
 			if(Actor *actor = m_world.refEntity<Actor>(n)) {
@@ -7332,7 +7366,7 @@ void SinglePlayerMode::tick(double time_diff) {
 						}
 						other->onImpact(dmg_type, dmg, force, source_ref);
 						if(is_flash)
-							other->applyEyeCripple(8.0f);
+							other->applyStun(10.0f); // flash grenade: retail special damage `stun`
 					}
 				} else if(Turret *turret = m_world.refEntity<Turret>(n)) {
 					if(turret->isDead())
@@ -7665,6 +7699,9 @@ void SinglePlayerMode::tick(double time_diff) {
 						float dmg = rolled * trap_data->dmg_mult * mine_dmg * falloff;
 						other->onImpact(trap_data->damage_type, dmg, force, source_ref, 0.0f,
 										1.0f - trap_data->armour_mult);
+						// Retail trap `Special Damage Type` (e.g. stun / knockover / poison)
+						if(trap_data->special != SpecialDamage::none)
+							Impact::applySpecialDamage(other, trap_data->special, dmg, force);
 					} else {
 						other->onImpact(DamageType::explosive, mine_dmg * falloff, force,
 										source_ref);
@@ -8125,7 +8162,9 @@ void SinglePlayerMode::tick(double time_diff) {
 										true);
 						if(ow_cm != CombatMode::real_time)
 							rpg.ap = max(0.0f, rpg.ap - ow_cost);
-						// Retail overwatch does not stop the target's movement.
+						// Retail overwatch does not stop the target's movement, and it is a single
+						// shot: "fire a shot during another character's turn" (Manual p.18).
+						rpg.overwatch = false;
 					}
 				}
 			}

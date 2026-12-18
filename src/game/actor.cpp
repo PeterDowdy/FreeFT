@@ -19,6 +19,7 @@
 #include "gfx/scene_renderer.h"
 #include "net/socket.h"
 #include "sys/data_sheet.h"
+#include <algorithm>
 #include <cmath>
 #include <fwk/math/rotation.h>
 #include <map>
@@ -163,6 +164,8 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
 	m_eye_cripple_timer = rhs.m_eye_cripple_timer;
 	m_bonus_ac = rhs.m_bonus_ac;
+	m_injuries = rhs.m_injuries;
+	m_stun_timer = rhs.m_stun_timer;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
@@ -327,7 +330,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	float dr = armour_proto.damageResistance(damage_type);
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
-	if(rpg) {
+	const SoldierRPG *sheet = rpg ? rpg : combatSheet(); // MP: server-side soldier sheet
+	if(sheet) {
 		// Retail derived DT/DR per damage type (race, Toughness, Tough Hide, Hide of Scars,
 		// Tight Nuts, EMP Shielding) add to the armour's (catalogue §1, §3.5 row 116).
 		RetailDamageType rt = RetailDamageType::normal;
@@ -351,11 +355,11 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		default:
 			break;
 		}
-		RetailDerivedStats derived = retailDerivedStats(*rpg);
+		RetailDerivedStats derived = retailDerivedStats(*sheet);
 		dt += float(derived.thresh[(int)rt]);
 		float extra_dr = float(derived.resist[(int)rt]);
 		// Die Hard: "When your hit points get below 20% you get an additional 10% to resistances"
-		if(retailPerkRank(*rpg, "Die Hard") > 0 && m_hit_points * 5 < max(1, m_max_hit_points))
+		if(retailPerkRank(*sheet, "Die Hard") > 0 && m_hit_points * 5 < max(1, m_max_hit_points))
 			extra_dr += 10.0f;
 		dr += extra_dr / 100.0f;
 	}
@@ -594,6 +598,8 @@ void Actor::think() {
 		m_leg_cripple_timer = max(0.0f, m_leg_cripple_timer - dt);
 	if(m_eye_cripple_timer > 0.0f)
 		m_eye_cripple_timer = max(0.0f, m_eye_cripple_timer - dt);
+	if(m_stun_timer > 0.0f)
+		m_stun_timer = max(0.0f, m_stun_timer - dt);
 	ThinkingEntity::think();
 	m_move_vec = float3(0, 0, 0);
 }
@@ -698,7 +704,7 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		if(sp->isEncumbered(this))
 			encumbered = true;
 	}
-	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered;
+	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered && !isWinded();
 	float speed = m_actor.speeds[can_run ? 3 : (int)m_stance];
 	if(leg_crippled)
 		speed *= 0.55f;
@@ -841,6 +847,8 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 			dmg_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), is_crit, !is_burst);
 			if(can_aim && sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
+		} else if(const SoldierRPG *sheet = combatSheet()) {
+			dmg_mod *= sheetDamageMultiplier(*sheet, weapon);
 		}
 		combat_text::reportAttack(this);
 		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
@@ -855,7 +863,7 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 		Actor *hit_actor = refEntity<Actor>(target);
 		SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 		// Retail percentage roll: Melee/Unarmed skill - target AC - aimed penalty (Manual p.30)
-		if(sp && hit_actor && !hit_actor->isDead()) {
+		if((sp || combatSheet()) && hit_actor && !hit_actor->isDead()) {
 			float chance = retailHitChance(weapon, hit_actor, false);
 			if(random() >= chance) {
 				onAttackMiss(false);
@@ -880,14 +888,18 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 			damage_mod *= sp->rpgDamageMultiplier(ref(), weapon, random(), crit);
 			if(can_aim && sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
+			// perk.txt Silent Death: "While Sneaking, if you hit a critter in the back, you will
+			// cause double damage using a hand-to-hand attack."
+			if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref());
+			   rpg && rpg->sneaking && hit_actor && retailPerkRank(*rpg, "Silent Death") > 0) {
+				float3 to_target = hit_actor->pos() - pos();
+				float2 dir2(to_target.x, to_target.z);
+				if(length(dir2) > 0.01f && dot(hit_actor->actualDir(), dir2 / length(dir2)) > 0.0f)
+					damage_mod *= 2.0f;
+			}
+		} else if(const SoldierRPG *sheet = combatSheet()) {
+			damage_mod *= sheetDamageMultiplier(*sheet, weapon);
 		}
-		if(aim_zone == 1)
-			damage_mod *= 1.50f; // head
-		else if(aim_zone == 2)
-			damage_mod *= 1.80f; // eyes
-		else if(aim_zone == 5)
-			damage_mod *= 1.30f; // groin
-
 		bool ff_blocked = false;
 		if(hit_actor && hit_actor != this && clientId() >= 0 && hit_actor->clientId() >= 0) {
 			if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
@@ -899,73 +911,12 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 		}
 
 		if(hit_actor && !hit_actor->isDead() && !ff_blocked) {
-			if(aim_zone == 2) {
-				hit_actor->applyEyeCripple(8.0f);
-			} else if(aim_zone == 3) {
-				hit_actor->applyArmCripple(8.0f);
-			} else if(aim_zone == 4) {
-				hit_actor->applyLegCripple(8.0f);
-			} else if(aim_zone == 5 && !hit_actor->isDying()) {
-				float3 dir = hit_actor->pos() - pos();
-				dir.y = 0.0f;
-				float len = length(dir);
-				float3 knock_force =
-					len > 0.01f ? (dir / len) * 6.0f : float3(6.0f, 0.0f, 0.0f);
-				hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
-			}
-
-			// Fallout 1.27 6-zone x 6-tier critical hit table
-			if(crit || ((aim_zone == 1 || aim_zone == 2) && random() < 0.15f)) {
-				int better_crits_rank = 0;
-				bool heavy_handed = false;
-				if(sp) {
-					if(const SoldierRPG *attacker_rpg = sp->soldierRPGForEntity(ref())) {
-						for(const string &perk : attacker_rpg->perks)
-							if(perk == "Better Criticals")
-								better_crits_rank++;
-						for(const string &trait : attacker_rpg->traits)
-							if(trait == "Heavy Handed")
-								heavy_handed = true;
-					}
-				}
-				int crit_roll = clamp(int(random() * 100.0f), 0, 100);
-				CritResult cr =
-					rollCritTable(aim_zone, crit_roll, better_crits_rank, heavy_handed);
-
-				if(crit)
-					damage_mod *= cr.dmg_mult * 0.5f;
-				else
-					damage_mod *= cr.dmg_mult;
-
+			// Retail critical hits: general + HtH tables (crit_table.h)
+			CritResult cr = rollRetailCritical(*hit_actor, weapon, aim_zone, true);
+			if(cr.any()) {
+				damage_mod *= cr.dmg_mult;
 				armor_bypass = max(armor_bypass, cr.armor_bypass);
-
-				if(cr.blind)
-					hit_actor->applyEyeCripple(10.0f);
-				if(cr.cripple_arm)
-					hit_actor->applyArmCripple(10.0f);
-				if(cr.cripple_leg)
-					hit_actor->applyLegCripple(10.0f);
-
-				if(cr.instant_kill && !hit_actor->isDying()) {
-					damage_mod *= 4.0f;
-					armor_bypass = 1.0f;
-				}
-
-				// Bonehead: knock-out chance -50% (first rank), -25% more after (gui/pip/bonehead.txt)
-				if(cr.knockout && SinglePlayerMode::activeInstance() &&
-				   SinglePlayerMode::activeInstance()->resistsKnockout(hit_actor->ref(), random()))
-					cr.knockout = false;
-				if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
-					float3 dir = hit_actor->pos() - pos();
-					dir.y = 0.0f;
-					float len = length(dir);
-					float force_mag = cr.knockout ? 9.0f : 7.0f;
-					float3 knock_force = len > 0.01f ? (dir / len) * force_mag :
-													   float3(force_mag, 0.0f, 0.0f);
-					float stun_time = cr.knockout ? 4.5f : 2.5f;
-					hit_actor->setOrder(POrder(new GetHitOrder(knock_force, stun_time)), true);
-				}
-
+				applyRetailCritical(*hit_actor, cr, hit_actor->pos() - pos());
 				combat_text::noteCritical(ref(), target, cr, aim_zone);
 			}
 		}
@@ -1068,6 +1019,8 @@ int Actor::armorClass() const {
 		// Retail derived AC: AG (0 for Kamikaze) + Dodger 5/rank + Vat Skin + Tough Hide.
 		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
 			base_agi_ac = retailDerivedStats(*rpg).armor_class;
+	} else if(const SoldierRPG *sheet = combatSheet()) {
+		base_agi_ac = retailDerivedStats(*sheet).armor_class;
 	}
 	return max(0, m_inventory.armour().proto().armor_class + m_bonus_ac + base_agi_ac);
 }
@@ -1075,7 +1028,8 @@ int Actor::armorClass() const {
 float Actor::estimateHitChance(const Weapon &weapon, const Entity *target) {
 	if(!target)
 		return 0.0f;
-	if(!SinglePlayerMode::activeInstance() || target->typeId() != EntityId::actor) {
+	if((!SinglePlayerMode::activeInstance() && !combatSheet()) ||
+	   target->typeId() != EntityId::actor) {
 		// Multiplayer keeps FreeFT's physical model.
 		float chance = ThinkingEntity::estimateHitChance(weapon, target->boundingBox());
 		if(target->typeId() == EntityId::actor) {
@@ -1136,6 +1090,10 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 
 	HitChanceParams p;
 	int skill = sp ? sp->weaponSkill(ref(), weapon, wmode ? wmode->skill : string()) : -1;
+	// Multiplayer: the soldier sheet the server stores (catalogue §6.5)
+	const SoldierRPG *mp_sheet = sp ? nullptr : combatSheet();
+	if(skill < 0 && mp_sheet)
+		skill = sheetWeaponSkill(*mp_sheet, weapon, wmode ? wmode->skill : string());
 	if(skill < 0) {
 		// UNDOCUMENTED: retail NPC skills come from their .ent files, which FreeFT does not
 		// import yet; FreeFT fallback derived from the weapon proto accuracy (0..85).
@@ -1143,6 +1101,8 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	}
 	p.skill = skill;
 	int per = sp ? sp->hitChancePerception(ref()) : -1;
+	if(per < 0 && mp_sheet)
+		per = mp_sheet->per + (retailPerkRank(*mp_sheet, "Sharpshooter") > 0 ? 2 : 0);
 	p.perception = per >= 0 ? per : 5;
 	p.is_ranged = is_ranged;
 	// Retail per-mode Range Class (items: WeaponMode::range_class)
@@ -1170,6 +1130,14 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	p.aim_zone = aim_zone;
 	if(sp)
 		p.other_modifier += sp->hitChanceBonus(ref());
+	else if(mp_sheet && (retailPerkRank(*mp_sheet, "Targeting Computer") > 0 ||
+						 std::count(mp_sheet->traits.begin(), mp_sheet->traits.end(),
+									"Targeting Computer")))
+		p.other_modifier += 15;
+	// Retail status terms (Immobile / Concussed / Winded / Injured, both sides)
+	p.other_modifier += statusHitModifier(false);
+	if(target->typeId() == EntityId::actor)
+		p.other_modifier += static_cast<const Actor *>(target)->statusHitModifier(true);
 	p.stance_bonus = retailShooterStanceBonus(m_stance == Stance::crouch ? 1 :
 											  m_stance == Stance::prone ? 2 : 0);
 	float chance = float(game::retailHitChance(p));
@@ -1200,23 +1168,26 @@ void Actor::onAttackMiss(bool is_pellet) {
 		return;
 
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+	// Jinxed: "everyone around you has more critical failures, and so do you"
+	// (gui/pip/jinxed.txt). Radius UNDOCUMENTED: 10 retail tiles.
 	bool is_jinxed = false;
-	string actor_name;
 	if(sp) {
-		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
-			for(const auto &t : rpg->traits)
-				if(t == "Jinxed") {
-					is_jinxed = true;
-					break;
-				}
-		}
-		PCIndex pc_idx = sp->findPC(ref());
-		if(PlayableCharacter *pc = sp->pc(pc_idx))
-			actor_name = pc->character().name();
+		auto jinxed = [&](EntityRef r) {
+			if(const SoldierRPG *rpg = sp->soldierRPGForEntity(r))
+				for(const auto &t : rpg->traits)
+					if(t == "Jinxed")
+						return true;
+			return false;
+		};
+		is_jinxed = jinxed(ref());
+		for(int i = 0; !is_jinxed && i < sp->pcCount(); i++)
+			if(const PlayableCharacter *pc = sp->pcAt(i))
+				if(const Actor *pca = refEntity<Actor>(pc->entityRef()); pca && !pca->isDead() &&
+				   distance(pca->pos(), pos()) <= 10.0f * world_units_per_retail_tile)
+					is_jinxed = jinxed(pca->ref());
 	}
-	if(actor_name.empty())
-		actor_name = !m_tag.empty() ? m_tag : m_actor.id;
 
+	// UNDOCUMENTED (catalogue row 160): base fumble chance 3%, doubled by Jinxed.
 	float fumble_chance = is_jinxed ? 0.06f : 0.03f;
 	if(is_pellet)
 		fumble_chance *= 0.2f;
@@ -1224,46 +1195,58 @@ void Actor::onAttackMiss(bool is_pellet) {
 	bool fumbled = random() < fumble_chance;
 	if(!fumbled && !is_pellet)
 		combat_text::reportMiss(this, target_actor);
-	if(fumbled) {
-		FumbleResult fr = rollFumbleTable(int(random() * 100.0f), is_jinxed);
-		bool uses_ammo = m_inventory.weapon().needAmmo();
-		string fumble_desc = (!uses_ammo && (fr.weapon_jam || fr.lose_ammo)) ?
-								 string("Critical miss! Stumbled and lost balance.") :
-								 string(fr.desc);
-		if(fr.drop_weapon) {
-			bool dropped = false;
-			if(!m_inventory.weapon().isDummy() &&
-			   !(m_inventory.weapon() == m_inventory.dummyWeapon())) {
-				dropped = (m_inventory.unequip(ItemType::weapon) != -1);
-			}
-			if(!dropped)
-				fumble_desc = "Critical miss! Fumbled weapon!";
-		}
-		combat_text::reportCriticalMiss(this, target_actor, fr,
-										fr.drop_weapon && fumble_desc != "Critical miss! Fumbled weapon!");
+	if(!fumbled)
+		return;
 
-		if(!fr.drop_weapon && (fr.weapon_jam || fr.lose_ammo) && uses_ammo &&
-		   m_inventory.ammo().count > 0) {
-			int lost = (fr.weapon_jam && fr.lose_ammo) ? min(2, m_inventory.ammo().count) : 1;
-			m_inventory.useAmmo(lost);
-		}
-		bool downed_by_self_hit = false;
-		if(fr.self_hit) {
-			int graze = clamp(int(m_actor.hit_points) / 10, 1, 8);
-			if(m_hit_points > 1) {
-				m_hit_points = max(1, m_hit_points - graze);
-			} else {
-				m_hit_points = 0;
-				downed_by_self_hit = true;
-				// Retail: 0 HP is death (no bleed-out).
-				setOrder(new DieOrder(DeathId::normal), true);
-				onKill(ref(), ref());
-			}
-		}
-		if(!downed_by_self_hit && (fr.lose_turn || fr.drop_weapon || fr.weapon_jam || fr.self_hit)) {
-			setOrder(POrder(new GetHitOrder(false)), true);
+	Weapon weapon = attackWeapon();
+	bool uses_ammo = weapon.needAmmo();
+	FumbleResult fr = rollFumbleTable(int(random() * 100.0f), uses_ammo);
+	bool dropped = false;
+	if(fr.drop_weapon)
+		dropped = dropEquippedWeapon(false);
+	if(fr.weapon_jam)
+		dropEquippedWeapon(true); // FreeFT has no item condition: the weapon is ruined
+	combat_text::reportCriticalMiss(this, target_actor, fr, dropped);
+
+	if(fr.lose_ammo && uses_ammo && m_inventory.ammo().count > 0)
+		m_inventory.useAmmo(1);
+	if(fr.drop_ammo && uses_ammo && m_inventory.ammo().count > 0) {
+		Item ammo = m_inventory.ammo().item;
+		int count = m_inventory.ammo().count;
+		int id = m_inventory.unequip(ItemType::ammo);
+		if(id != -1) {
+			m_inventory.remove(id, count);
+			addNewEntity<ItemEntity>(pos(), ammo, count);
 		}
 	}
+	if(fr.lose_ap && sp) {
+		// "stumbling badly": UNDOCUMENTED amount, the remaining AP are lost.
+		if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
+			rpg->ap = 0.0f;
+	}
+	if(fr.self_hit || fr.critical_self) {
+		const WeaponProto &wp = weapon.proto();
+		float dmg = wp.max_dmg > 0.0f ? wp.min_dmg + (wp.max_dmg - wp.min_dmg) * random() :
+										weapon.estimateDamage(false);
+		float bypass = 0.0f;
+		if(fr.critical_self) {
+			auto rnd = [this]() { return random(); };
+			CritResult cr = rollRetailCrit(CritTable::general, RetailLoc::torso,
+										   retailRandInt(1.0f, 100.0f, rnd), rnd);
+			cr.dmg_mult = retailCritDamageMultiplier(cr, false, rnd);
+			dmg *= cr.dmg_mult;
+			bypass = cr.armor_bypass;
+			applyRetailCritical(*this, cr, float3(actualDir().x, 0.0f, actualDir().y));
+			combat_text::noteCritical(ref(), ref(), cr, 0);
+		}
+		DamageType dtype = wp.damage_type ? *wp.damage_type :
+						   wp.impact.isValid() ? wp.impact->damage_type :
+												  DamageType::bludgeoning;
+		onImpact(dtype, max(1.0f, dmg), float3(), ref(), 0.0f, bypass);
+	}
+	if(!isDead() && !isDying() && (fr.lose_ap || fr.drop_weapon) &&
+	   !(m_order && m_order->typeId() == OrderTypeId::get_hit))
+		setOrder(POrder(new GetHitOrder(false)), true);
 }
 
 Maybe<AttackMode> Actor::validateAttackMode(Maybe<AttackMode> in_mode) const {
