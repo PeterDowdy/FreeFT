@@ -1098,6 +1098,10 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	const SoldierRPG *mp_sheet = sp ? nullptr : combatSheet();
 	if(skill < 0 && mp_sheet)
 		skill = sheetWeaponSkill(*mp_sheet, weapon, wmode ? wmode->skill : string());
+	if(int npc_unarmed = 0, npc_str = 0;
+	   skill < 0 && (weapon.isDummy() || weapon.classId() == WeaponClass::unarmed) &&
+	   retailNpcUnarmed(npc_unarmed, npc_str))
+		skill = npc_unarmed; // converted NPC: retail Unarmed (Attributes)
 	if(skill < 0) {
 		// UNDOCUMENTED: retail NPC skills come from their .ent files, which FreeFT does not
 		// import yet; FreeFT fallback derived from the weapon proto accuracy (0..85).

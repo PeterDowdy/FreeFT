@@ -9,6 +9,7 @@
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
 #include "game/crit_table.h"
+#include <cstdio>
 #include "game/death_match.h"
 #include "game/item.h"
 #include "game/single_player_mode.h"
@@ -38,6 +39,12 @@ namespace {
 
 	// UNDOCUMENTED: the retail stat roll (vtable+0x3CC) formula is unknown; LK x 10%.
 	bool luckRoll(int luck, float rand01) { return rand01 < float(luck) * 0.1f; }
+}
+
+bool Actor::retailNpcUnarmed(int &unarmed, int &str) const {
+	int xp = 0, agi = 0;
+	return !m_retail_unarmed.empty() &&
+		   sscanf(m_retail_unarmed.c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) == 4;
 }
 
 const SoldierRPG *Actor::combatSheet() const {
@@ -229,6 +236,13 @@ CritResult Actor::rollRetailCritical(const Actor &target, const Weapon &weapon, 
 		// import: Critical Chance = LK 5, ST 5, weapon skill 50.
 		p.crit_stat = 5;
 		p.weapon_skill = 50;
+		// Converted maps carry the retail ST and Unarmed skill of each NPC
+		int unarmed = 0, str = 0;
+		if(retailNpcUnarmed(unarmed, str)) {
+			p.strength = str;
+			if(weapon.isDummy() || weapon.classId() == WeaponClass::unarmed)
+				p.weapon_skill = unarmed;
+		}
 	}
 	if(trpg) {
 		p.jinxed |= hasEntry(trpg->traits, "Jinxed");

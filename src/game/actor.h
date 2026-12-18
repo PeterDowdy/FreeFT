@@ -229,6 +229,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &tag() const { return m_tag; }
 	// Retail unarmed progression inputs of converted NPCs: "xp unarmed str agi" (or empty)
 	const string &retailUnarmed() const { return m_retail_unarmed; }
+	// Converted NPC's retail Unarmed skill / ST from retailUnarmed() ("xp unarmed str agi")
+	bool retailNpcUnarmed(int &unarmed, int &str) const;
 	void setTag(string tag) { m_tag = std::move(tag); }
 
 	// Retail "deactivated" / "Start Burrowed" actors (catalogue §5f.2) are dormant: their AI
