@@ -281,6 +281,7 @@ set(SOURCES_freeft_hud
     hud/options.cpp
     hud/retail_dial.cpp
     hud/squad_builder.cpp
+    hud/mp_equip.cpp
     hud/host_setup.cpp
     hud/prompt_dialog.cpp
     hud/stats.cpp

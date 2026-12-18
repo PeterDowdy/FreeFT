@@ -221,6 +221,10 @@ bool MultiPlayerMenu::onInput(const InputEvent &event) {
 		m_host_setup->handleInput(event);
 		return true;
 	}
+	if(m_mp_equip) {
+		m_mp_equip->handleInput(event);
+		return true;
+	}
 	if(m_squad_builder) {
 		m_squad_builder->handleInput(event);
 		return true;
@@ -449,6 +453,15 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 				startHostedServer(dlg->config());
 		}
 	}
+	if(m_mp_equip && !m_mp_equip->isOpen()) {
+		if(m_squad_builder)
+			m_squad_builder->onSquadEdited(m_mp_equip->activeSlot());
+		m_mp_equip.reset();
+	}
+	if(m_squad_builder && !m_mp_equip && m_squad_builder->consumeEquipRequest())
+		m_mp_equip = std::make_unique<MpEquipScreen>(m_window_size, m_squad_builder->squadForEdit(),
+												m_squad_builder->activeSlot(),
+												m_squad_builder->pointBudget());
 	if(m_squad_builder) {
 		m_squad_builder->update(time_diff);
 		if(!m_squad_builder->isVisible() && !m_squad_builder->isShowing()) {
@@ -713,6 +726,8 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 
 	if(m_squad_builder)
 		m_squad_builder->draw(out);
+	if(m_mp_equip)
+		m_mp_equip->draw(out);
 	if(m_host_setup)
 		m_host_setup->draw(out);
 	if(m_join_prompt)

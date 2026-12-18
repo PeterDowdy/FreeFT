@@ -5,6 +5,7 @@
 
 #include "hud/host_setup.h"
 #include "hud/layer.h"
+#include "hud/mp_equip.h"
 #include "hud/mp_lobby.h"
 #include "hud/prompt_dialog.h"
 #include "hud/squad_builder.h"
@@ -80,6 +81,7 @@ class MultiPlayerMenu : public HudLayer {
 	PHostSetupDialog m_host_setup;
 	// Retail JOIN "Requires Password:" prompt (Multi-take) for passworded servers
 	PHudPromptDialog m_join_prompt;
+	std::unique_ptr<MpEquipScreen> m_mp_equip;
 	net::Address m_join_address;
 };
 
