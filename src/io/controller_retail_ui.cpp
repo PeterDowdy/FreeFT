@@ -234,6 +234,7 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 
 void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
 	drawEndTurnPanel(canvas);
+	drawTargetWindow(canvas);
 	// Gamma slider (Options > Video): FreeFT has no gamma ramp, approximate with a full-screen
 	// brighten/darken wash so the setting is not inert.
 	if(float g = m_config.gamma; std::abs(g - 1.0f) > 0.01f) {
@@ -1027,6 +1028,177 @@ bool Controller::handleEndTurnPanelInput(const InputEvent &event) {
 		retailToggleTurnBased();
 	}
 	return true;
+}
+
+}
+
+namespace io {
+
+float computeRetailAttackHitChance(const Actor *attacker, const Actor *target,
+								   const SinglePlayerMode *sp, World &world,
+								   const LightingSystem &lighting, int aim_zone, bool prefer_burst);
+
+// back/Target.zar (502x302): CRT well at (68,30) 366x220 holding the gui/target/<species>
+// silhouette, whose leader lines run to 4 sockets per side. Line order read off
+// gui/target/Humanoid.zar: left = head, right arm, right leg, groin; right = eyes, torso,
+// left arm, left leg. Click a socket to fire at that location, right-click to make it the
+// default (help_text right_target). FreeFT aim zones: 0 torso 1 head 2 eyes 3 arms 4 legs 5 groin.
+namespace {
+	const float2 s_tw_size(502.0f, 302.0f);
+	const float2 s_tw_crt(68.0f, 30.0f);
+	const float s_tw_rows[4] = {42.0f, 106.0f, 170.0f, 235.0f};
+	struct TargetSlot {
+		int retail_loc; // combat.txt CombatLocation index
+		int zone;		// FreeFT aim zone
+	};
+	const TargetSlot s_tw_slots[8] = {{2, 1}, {4, 3}, {8, 4}, {6, 5},	// left column
+									  {3, 2}, {1, 0}, {5, 3}, {7, 4}}; // right column
+	FRect targetSocketRect(int slot) {
+		float x = slot < 4 ? 26.0f : 448.0f;
+		float y = s_tw_rows[slot % 4];
+		return FRect(x, y - 12.0f, x + 27.0f, y + 12.0f);
+	}
+	const char *targetSilhouette(const string &race) {
+		static const std::map<string, const char *> names = {
+			{"Deathclaw", "target/DeathClaw"},	   {"DeathclawEgg", "target/DeathClawEgg"},
+			{"Dog", "target/Dog"},				   {"GiantRat", "target/GiantRat"},
+			{"Radscorpion", "target/RadScorpion"}, {"Wasp", "target/Wasp"},
+			{"Brahmin", "target/Brahmin"},		   {"Komodo", "target/Komodo"},
+			{"Cockroach", "target/Cockroach"},	   {"RobotHumanoid", "target/RobotHumanoid"},
+			{"RobotBehemoth", "target/RobotBehemoth"}};
+		auto it = names.find(race);
+		return it != names.end() ? it->second : "target/Humanoid";
+	}
+}
+
+bool Controller::maybeOpenTargetWindow(game::Entity *entity, const InputEvent &event) {
+	if(m_target_window_replay || !entity)
+		return false;
+	auto *sp = singlePlayerMode();
+	Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+	const Actor *target = dynamic_cast<const Actor *>(entity);
+	if(!sp || !actor || !target || target->isDead() || sp->aimZone(actor) == 0)
+		return false;
+	bool multi = (m_command_all_squad && sp->pcCount() > 1) || m_selected_pcs.size() > 1;
+	bool shift = event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+	if(multi || m_prefer_burst || shift)
+		return false; // targeted shots are single-shot, single-soldier
+	m_target_window.open = true;
+	m_target_window.target = target->ref();
+	m_target_window.attack_event = event;
+	return true;
+}
+
+static FRect targetWindowRect(int2 vp) {
+	float2 tl(std::floor((float(vp.x) - s_tw_size.x) * 0.5f),
+			  std::floor((float(vp.y) - s_tw_size.y) * 0.5f));
+	return FRect(tl, tl + s_tw_size);
+}
+
+bool Controller::handleTargetWindowInput(const InputEvent &event) {
+	if(!m_target_window.open || m_target_window_replay)
+		return false;
+	auto *sp = singlePlayerMode();
+	Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+	const Actor *target = m_world->refEntity<Actor>(m_target_window.target);
+	if(!sp || !actor || !target || target->isDead() || sp->isEnemyTurn()) {
+		m_target_window = {};
+		return false;
+	}
+	if(event.keyDown(InputKey::esc)) {
+		m_target_window = {};
+		return true;
+	}
+	bool lmb = event.mouseButtonDown(InputButton::left);
+	bool rmb = event.mouseButtonDown(InputButton::right);
+	if(!lmb && !rmb)
+		return event.isMouseEvent() || event.isKeyEvent(); // modal
+	FRect r = targetWindowRect(m_last_viewport_size);
+	float2 mp = float2(event.mousePos());
+	if(!inRect(mp, r)) {
+		if(lmb || rmb)
+			m_target_window = {};
+		return true;
+	}
+	for(int s = 0; s < 8; s++) {
+		if(!inRect(mp, targetSocketRect(s) + r.min()))
+			continue;
+		int zone = s_tw_slots[s].zone;
+		if(rmb) {
+			// "Right Click - Set default target location"
+			if(zone != 0)
+				m_default_aim_zone = zone;
+			return true;
+		}
+		sp->setAimZone(zone, actor);
+		m_aim_zone = zone;
+		InputEvent replay = m_target_window.attack_event;
+		Intersection target_isect(ObjectRef(m_target_window.target), 0.0f);
+		m_target_window = {};
+		auto saved_isect = m_isect, saved_full = m_full_isect;
+		m_isect = m_full_isect = target_isect;
+		m_target_window_replay = true;
+		onInput(replay);
+		m_target_window_replay = false;
+		m_isect = saved_isect;
+		m_full_isect = saved_full;
+		return true;
+	}
+	return true;
+}
+
+void Controller::drawTargetWindow(Canvas2D &canvas) const {
+	if(!m_target_window.open)
+		return;
+	const auto *sp = singlePlayerMode();
+	const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+	const Actor *target = m_world->refEntity<Actor>(m_target_window.target);
+	if(!sp || !actor || !target)
+		return;
+	FRect r = targetWindowRect(m_last_viewport_size);
+	if(PVImageView tex = res::getGuiTexture("back/Target")) {
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(r);
+	} else {
+		canvas.setMaterial({});
+		canvas.addFilledRect(r, FColor(0.2f, 0.16f, 0.1f, 0.97f));
+	}
+	string race = combat_text::combatRace(target);
+	if(PVImageView sil = res::getGuiTexture(targetSilhouette(race))) {
+		float2 tl = r.min() + s_tw_crt;
+		canvas.setMaterial({sil, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(tl, tl + float2(sil->size2D())));
+	}
+	auto &font = res::getFont("liberation_16");
+	font.draw(canvas, FRect(r.x() + 68.0f, r.y() + 4.0f, r.x() + 434.0f, r.y() + 28.0f),
+			  {Color(196, 160, 40), ColorId::black, HAlign::center, VAlign::center},
+			  combat_text::actorName(target));
+	float2 mp = float2(m_last_mouse_pos);
+	for(int s = 0; s < 8; s++) {
+		const auto &slot = s_tw_slots[s];
+		float chance = computeRetailAttackHitChance(actor, target, sp, *m_world, m_lighting,
+													slot.zone, false);
+		int pct = int(std::lround(clamp(chance, 0.0f, 0.95f) * 100.0f));
+		string label = stdFormat("%s %d%%",
+								 combat_text::locationName(race, slot.retail_loc).c_str(), pct);
+		FRect sock = targetSocketRect(s) + r.min();
+		bool hover = inRect(mp, sock);
+		if(hover) {
+			canvas.setMaterial({});
+			canvas.addRect(sock, FColor(0.24f, 0.97f, 0.0f, 1.0f));
+		}
+		bool left = s < 4;
+		float y = r.y() + s_tw_rows[s % 4] - 20.0f;
+		FRect text_r = left ? FRect(r.x() + 72.0f, y, r.x() + 250.0f, y + 16.0f) :
+							  FRect(r.x() + 252.0f, y, r.x() + 430.0f, y + 16.0f);
+		Color col = hover ? Color(255, 255, 255) : Color(60, 248, 0);
+		font.draw(canvas, text_r, {col, ColorId::black, left ? HAlign::left : HAlign::right,
+								   VAlign::center},
+				  label);
+	}
+	string hint = locale::helpText("right_target", "Right Click - Set default target location");
+	font.draw(canvas, FRect(r.x() + 68.0f, r.ey() - 34.0f, r.x() + 434.0f, r.ey() - 4.0f),
+			  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, hint);
 }
 
 }

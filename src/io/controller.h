@@ -375,6 +375,16 @@ class Controller {
 	FRect endTurnPanelRect() const;
 	void drawEndTurnPanel(Canvas2D &) const;
 	bool handleEndTurnPanelInput(const InputEvent &);
+	// Aimed-shot targeting window (back/Target + gui/target/<species>)
+	bool maybeOpenTargetWindow(game::Entity *target, const InputEvent &attack_event);
+	bool handleTargetWindowInput(const InputEvent &);
+	void drawTargetWindow(Canvas2D &) const;
+	struct TargetWindowState {
+		bool open = false;
+		game::EntityRef target;
+		InputEvent attack_event;
+	} m_target_window;
+	bool m_target_window_replay = false;
 	bool confirmSaveSlotAction(char action, int slot);
 
 	struct WarningBoxState {

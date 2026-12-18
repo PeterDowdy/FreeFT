@@ -4917,7 +4917,7 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(handleWarningBoxInput(event))
+	if(handleWarningBoxInput(event) || handleTargetWindowInput(event))
 		return;
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
@@ -5676,6 +5676,8 @@ void Controller::onInput(const InputEvent &event) {
 										   (!target_isect.empty() ? m_world->refEntity(target_isect) : nullptr);
 		if(!entity && target_isect.empty())
 			return;
+		if(entity && maybeOpenTargetWindow(entity, event))
+			return;
 
 		float3 target_pos;
 		if(!entity) {
@@ -6143,7 +6145,7 @@ void Controller::onInput(const InputEvent &event) {
 	}
 }
 
-static float computeRetailAttackHitChance(const Actor *attacker, const Actor *target,
+float computeRetailAttackHitChance(const Actor *attacker, const Actor *target,
 										  const SinglePlayerMode *sp, World &world,
 										  const LightingSystem &lighting, int aim_zone,
 										  bool prefer_burst) {
