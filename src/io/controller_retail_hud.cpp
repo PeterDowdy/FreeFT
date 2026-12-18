@@ -138,8 +138,6 @@ void Controller::drawAccuracyGauge(Canvas2D &canvas) const {
 			FColor c = s_acc_lamp_col[n];
 			canvas.addFilledRect(lamp, FColor(c.r, c.g, c.b, 0.55f));
 			canvas.addRect(lamp, FColor(1.0f, 1.0f, 0.8f, 0.9f));
-		} else {
-			canvas.addFilledRect(lamp, FColor(0.0f, 0.0f, 0.0f, 0.35f));
 		}
 	}
 	float2 mp = float2(m_last_mouse_pos);
