@@ -94,6 +94,7 @@ struct HitChanceParams {
 	int stance_bonus = 0;		// attacker stance bonus (see retailShooterStanceBonus)
 	int target_stance_penalty = 0; // see retailTargetStancePenalty
 	int other_modifier = 0;		// additive situational modifiers (status etc.)
+	int difficulty_modifier = 0; // retailDifficultyHitModifier (player squad <-> AI only)
 };
 
 // Retail cap: "No attack can have more than a 95% chance of success" (Manual p.30).
@@ -101,9 +102,12 @@ constexpr int max_hit_chance = 95;
 
 // Retail measured range terms (retail_lab/FINDINGS.md §4/8), in percentage points.
 // Distance is in FreeFT world units (Euclidean, converted to retail tiles internally).
-// Close bonus: max(0, 34.67 - 7.67*d). Independent of PE / range class.
+// Close bonus: max(0, 34.67 - 7.67*d), independent of PE. Short-range weapons only
+// (FINDINGS R2.4b: a hunting rifle / sniper rifle at 1 tile shows the base %).
 float retailCloseBonus(float distance);
-// Range penalty: max(0, 6*d - 8*PE - 4) for Short (measured); other classes see the .cpp.
+float retailCloseBonus(float distance, RetailRangeClass range_class);
+// Range penalty: max(0, 6*d - K*PE - 4), K = 8 Short, 16 Long / Only Long, 20 Scoped
+// (all measured, FINDINGS §4 and R2.4b).
 float retailRangePenalty(float distance, int perception, RetailRangeClass range_class);
 // penalty - close bonus (> 0 lowers the chance, < 0 raises it).
 float retailRangeModifier(float distance, int perception, RetailRangeClass range_class);
@@ -128,15 +132,48 @@ constexpr double retail_fast_tb_pace = 1.45 / 7.7;
 // ---------------------------------------------------------------------------
 // Turn-based movement / stance AP (retail_lab/FINDINGS.md §10/11, measured)
 // ---------------------------------------------------------------------------
-// AP per retail tile moved: standing walk or run 2/3, crouched 20/17. Prone crawl is NOT
-// measured yet (TODO(retail_lab)); the crouched rate is used. AP stay fractional (retail
-// stores AP as a float and the LED bar shows floor(AP)).
+// AP per retail tile moved: standing walk or run 20/30, crouched 20/17, prone crawl 20/13
+// (FINDINGS §10, R2.10). AP stay fractional (retail stores AP as a float and the LED bar shows
+// floor(AP)).
 float retailMoveAPPerTile(int stance /*0 stand, 1 crouch, 2 prone*/);
+// Length of the grid path between two points (FINDINGS R2.10: moves are measured along
+// straight + 45-degree diagonal segments, not the Euclidean distance): with dx, dz the axis
+// distances, max - min + sqrt(2) * min. Same units as the input (FreeFT world units).
+float retailGridPathLength(float dx, float dz);
 // AP to change stance: 2 per step (stand<->crouch<->prone), so prone->stand costs 4.
 int retailStanceChangeAP(int from_stance, int to_stance);
 
-// Returns the to-hit chance in percent (rounded to nearest), clamped to [0, 95].
+// Returns the to-hit chance in percent (rounded to nearest), clamped to [0, 95]; the
+// displayed % floors at 0 (FINDINGS R2.4b).
 int retailHitChance(const HitChanceParams &params);
+
+// ---------------------------------------------------------------------------
+// Difficulty (BOS.exe 0x61B990, checked against retail_lab FINDINGS R2.26)
+// ---------------------------------------------------------------------------
+// m = Easy 0.7 / Normal 1.0 / Hard 1.3 / Insane 2.0 (float constants; a 5th entry 5.0 is not
+// selectable). The factor f for an attack is m when an AI-team unit attacks a player-team unit,
+// 1/m when a player-team unit attacks an AI-team unit, else 1 (squad on squad, AI on AI).
+// f multiplies the damage (0x6131b7) and adds trunc((f - 1) * 40) to the hit chance
+// (0x6179e8). Measured: hit % squad -> squad unchanged; damage taken by the squad Easy x0.6,
+// Hard x1.1-1.2, Insane x1.8 (per hit, = m within the sample); damage dealt to hostiles per
+// firing interval Easy x1.7, Hard x0.6, Insane x0.33, which is 1/m x the change in hit chance
+// (e.g. Insane 0.5 x 54/74 = 0.36).
+float retailDifficultyMult(int difficulty /*0 easy .. 3 insane*/);
+// f for an attack: attacker_is_player / target_is_player = player team; *_is_ai = AI team.
+float retailDifficultyFactor(int difficulty, bool attacker_is_player, bool attacker_is_ai,
+							 bool target_is_player, bool target_is_ai);
+// trunc((f - 1) * 40), computed in double like the x87 code: Easy +17 / -12, Hard -9 / +11,
+// Insane -20 / +40 (player attacking / AI attacking).
+int retailDifficultyHitModifier(float factor);
+
+// ---------------------------------------------------------------------------
+// Damage after armour (Actor::onImpact): (damage - DT*a) * (1 - DR*a), a = ammo armour
+// multiplier (items wave: BOS.exe ammo table 2nd float; JHP 1.2, AP 0.5, Ball 1.2 for 9mm).
+// Checked against FINDINGS R2.25: 9mm JHP/Ball dmg 1.6/0.9 = 1.78 (measured 1.7), AP/Ball
+// 0.75/0.9 = 0.83 (measured 0.84); vs DT2/DR25 the kept share orders AP > JHP > Ball as measured.
+// ---------------------------------------------------------------------------
+// dr_mod: extra additive DR (fractions); the total DR is clamped to [0, 0.9].
+float retailArmourDamage(float damage, float dt, float dr, float armour_mult, float dr_mod = 0.0f);
 
 // ---------------------------------------------------------------------------
 // Sentry (catalogue §3.14, row 100/250). Modes: base.h SentryMode (passive = retail Off).

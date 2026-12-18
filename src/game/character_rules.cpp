@@ -408,6 +408,23 @@ void retailInitSkills(SoldierRPG &rpg) {
 	}
 }
 
+int retailSkillBaseline(const SoldierRPG &rpg, int skill) {
+	if(skill < 0 || skill >= retail::num_skills)
+		return 0;
+	int sp[7];
+	retailSpecial(rpg, sp);
+	int sd[7] = {}, kd[retail::num_skills] = {};
+	for(const auto &t : rpg.traits)
+		retail::traitModifiers(t, sd, kd);
+	for(const auto &p : rpg.perks)
+		retailPerkSkillBonus(p, kd);
+	bool tagged =
+		std::find(rpg.tag_skills.begin(), rpg.tag_skills.end(), skill) != rpg.tag_skills.end() ||
+		(skill == (int)unarmed && retailHasTrait(rpg, "Ham Fisted"));
+	return clamp(retail::skillBase(skill, sp) + (tagged ? retail::tag_bonus : 0) + kd[skill], 0,
+				 retail::skill_cap);
+}
+
 void retailRebaseSkills(SoldierRPG &rpg, const int old_special[7]) {
 	int sp[7];
 	retailSpecial(rpg, sp);

@@ -114,6 +114,9 @@ void retailPerkSkillBonus(const string &perk, int skill_delta[retail::num_skills
 
 // Recompute all skills from SPECIAL: base + tag bonus + trait & perk modifiers (no bought points)
 void retailInitSkills(SoldierRPG &rpg);
+// A skill's value without bought points (what retailInitSkills sets): SPECIAL formula + tag
+// bonus + trait / perk modifiers.
+int retailSkillBaseline(const SoldierRPG &rpg, int skill);
 // After SPECIAL changed, shift skills by the change of their SPECIAL-derived base
 void retailRebaseSkills(SoldierRPG &rpg, const int old_special[7]);
 

@@ -494,7 +494,8 @@ void ActorBrain::think() {
 						// Retail measured move AP per tile (FINDINGS §10)
 						int st = actor->stance() == Stance::crouch ? 1 :
 								 actor->stance() == Stance::prone ? 2 : 0;
-						float cover_ap = distance(actor->pos().xz(), cover_spot->xz()) /
+						float cover_ap = retailGridPathLength(cover_spot->x - actor->pos().x,
+															  cover_spot->z - actor->pos().z) /
 										 world_units_per_retail_tile * retailMoveAPPerTile(st);
 						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, cover_ap)) {
 							m_world->sendOrder(new MoveOrder((int3)*cover_spot, true), m_entity_ref);

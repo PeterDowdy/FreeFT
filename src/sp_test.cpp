@@ -317,8 +317,15 @@ int testRetailItems(const string &map_name) {
 	Item buffout = give("buffout", ProtoId::other);
 	bool used = sp->useRetailItem(actor, buffout, handled);
 	check(used && handled, "Buffout used through retail data");
-	check(rpg.timed_effects.size() >= 1 && rpg.timed_effects[0].stage == 0 &&
-			  rpg.timed_effects[0].remaining > 6 * 3600.0 - 1.0,
+	// The dose (the overdose counter is a separate entry, added first: BOS.exe 0x5c39a6)
+	auto buffoutDose = [&]() -> const TimedEffect * {
+		for(auto &e : rpg.timed_effects)
+			if(e.isDose() && e.item == "buffout")
+				return &e;
+		return nullptr;
+	};
+	check(buffoutDose() && buffoutDose()->stage == 0 &&
+			  buffoutDose()->remaining > 6 * 3600.0 - 1.0,
 		  "Buffout stage 1 runs for 6 game hours");
 	check(rpg.str >= str && rpg.end >= end && rpg.agi >= agi &&
 			  (rpg.str + rpg.end + rpg.agi) > (str + end + agi),
@@ -338,7 +345,7 @@ int testRetailItems(const string &map_name) {
 			   (int)rpg.timed_effects.size());
 	}
 	sp->advanceSquadGameTime(7 * 3600.0);
-	check(!rpg.timed_effects.empty() && rpg.timed_effects[0].stage == 1 && rpg.str <= str &&
+	check(buffoutDose() && buffoutDose()->stage == 1 && rpg.str <= str &&
 			  rpg.agi <= agi,
 		  "Buffout secondary (crash) stage after 7 game hours");
 	sp->advanceSquadGameTime(20 * 3600.0);

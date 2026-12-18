@@ -353,14 +353,21 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 			extra_dr += 10.0f;
 		dr += extra_dr / 100.0f;
 	}
-	dt *= bypass_scale;
-	dr *= bypass_scale;
-	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
+	// Retail difficulty (BOS.exe 0x61B990 / 0x6131b7): the damage of an AI-team attack on the
+	// player's squad is x m, of a squad attack on an AI team x 1/m; squad on squad and AI on AI
+	// are unchanged (retail_lab FINDINGS R2.26).
+	if(sp && source && source != ref())
+		if(const Actor *source_actor = refEntity<Actor>(source))
+			damage *= sp->difficultyFactor(*source_actor, *this);
+	damage = retailArmourDamage(damage, dt, dr, bypass_scale, dr_mod);
 	// Retail bos.cfg game.friendlyFire = 0.25: "the damage percentage friendly fire causes"
-	// (catalogue row 99). Applies to hits from another member of the same faction.
+	// (catalogue row 99). Applies to stray hits on another member of the same faction; a
+	// deliberate (force-fire) attack on a squadmate does full damage (retail_lab FINDINGS R2.25:
+	// Mick's MP5 on Farsight 8-17 per hit, MP5 10-20 x Ball 0.9).
 	if(sp && source && source != ref()) {
 		if(const Actor *source_actor = refEntity<Actor>(source);
-		   source_actor && source_actor->factionId() == factionId())
+		   source_actor && source_actor->factionId() == factionId() &&
+		   !source_actor->isAttacking(ref()))
 			damage *= retail_friendly_fire_scale;
 	}
 	if(rpg && damage >= 1.0f)
@@ -1031,6 +1038,15 @@ const AttackMode *Actor::currentAttackMode() const {
 	return nullptr;
 }
 
+bool Actor::isAttacking(EntityRef target) const {
+	if(!target)
+		return false;
+	if(m_order && m_order->typeId() == OrderTypeId::attack &&
+	   static_cast<const AttackOrder *>(m_order.get())->m_target == target)
+		return true;
+	return m_last_attack_target == target;
+}
+
 float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 							 int aim_zone) const {
 	if(!target)
@@ -1095,9 +1111,13 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	if(mode && !weapon.isDummy() && !weapon.proto().canCallShot(*mode))
 		aim_zone = 0; // retail per-mode `Can Call Shot`
 	p.aim_zone = aim_zone;
-	if(sp)
+	if(sp) {
 		p.other_modifier += sp->hitChanceBonus(ref());
-	else if(mp_sheet && (retailPerkRank(*mp_sheet, "Targeting Computer") > 0 ||
+		// Retail difficulty hit term (BOS.exe 0x6179e8), player squad <-> AI teams only
+		if(target->typeId() == EntityId::actor)
+			p.difficulty_modifier = retailDifficultyHitModifier(
+				sp->difficultyFactor(*this, *static_cast<const Actor *>(target)));
+	} else if(mp_sheet && (retailPerkRank(*mp_sheet, "Targeting Computer") > 0 ||
 						 std::count(mp_sheet->traits.begin(), mp_sheet->traits.end(),
 									"Targeting Computer")))
 		p.other_modifier += 15;
