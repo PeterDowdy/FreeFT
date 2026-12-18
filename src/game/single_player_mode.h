@@ -125,6 +125,12 @@ struct SoldierRPG {
 	double addiction_timer = 0.0;
 	double first_aid_cooldown = 0.0;
 	double doctor_cooldown = 0.0;
+	// Retail skill items: First Aid Kit (5 uses), Doctor's Bag (4 uses). Remaining uses of the
+	// kit currently opened by this soldier.
+	int first_aid_kit_uses = 0, doctors_bag_uses = 0;
+	// Retail `Bandaged` status (stat.txt: "bandaged to the point where First Aid is no longer
+	// possible"). Interpretation: set by a successful First Aid, cleared by new damage or rest.
+	bool bandaged = false;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int psycho_int_penalty = 0;
@@ -301,6 +307,13 @@ class SinglePlayerMode : public GameMode {
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const;
 	float movementAPCost(float world_dist) const;
 	bool spendAP(float cost, bool is_weapon_attack = false);
+	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
+	// Long skills (First Aid 10, Doctor 15, Repair 15) are capped at the active soldier's max AP,
+	// i.e. they take a full turn for characters with a smaller pool.
+	int skillAPCost(int skill_id) const;
+	// Consumes one use of the retail skill item `kit_id` (first_aid_kit / doctors_bag /
+	// repair_kit) carried by `medic`; opens a new kit from the inventory when needed.
+	bool consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
 	CombatMode cycleCombatMode();

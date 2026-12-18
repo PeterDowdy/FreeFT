@@ -4,6 +4,7 @@
 #include "game/weapon.h"
 
 #include "game/ammo.h"
+#include "game/combat_rules.h"
 
 namespace game {
 
@@ -69,6 +70,32 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 	tryParseOptional(parser, "min_dmg", min_dmg);
 	tryParseOptional(parser, "max_dmg", max_dmg);
 
+	// Retail AP costs (catalogue §3.2). Preferred source: the retail per-mode
+	// `Action Cost (type)` name (e.g. "Ranged Single Cheap"), resolved through the BOS.exe
+	// ActionTypes table in combat_rules.cpp. Accepted columns: `ap_type` (all modes) and
+	// `ap_type_<mode>` / `action_cost_<mode>` (single, burst, thrust, slash, swing, throwing,
+	// punch, kick). Explicit numeric `ap_single`/`ap_burst` columns override the class default.
+	{
+		string generic;
+		if(!tryParseOptionalString(parser, "ap_type", generic))
+			tryParseOptionalString(parser, "action_cost", generic);
+		for(auto mode : all<AttackMode>) {
+			string col_a = string("ap_type_") + toString(mode);
+			string col_b = string("action_cost_") + toString(mode);
+			string value;
+			if(!tryParseOptionalString(parser, col_a.c_str(), value))
+				tryParseOptionalString(parser, col_b.c_str(), value);
+			if(value.empty())
+				value = generic;
+			ap_types[mode] = value;
+		}
+	}
+
+	// Class defaults = the retail Action Cost (type) used by most retail weapons of that class
+	// (entities.jsonl): pistols/SMGs/rifles/heavy single "Ranged Single" 4, every burst
+	// "Ranged Burst" 5, rockets "Ranged Single Expensive" 6, knives "Melee Cheap" 3,
+	// clubs/spears "Melee" 4, punch "H2H (Punch)" 3. Per-weapon exceptions (cheap pistols 3,
+	// sledges 5, ...) come from the ap_type columns.
 	if(!tryParseOptional(parser, "ap_single", ap_single)) {
 		switch(class_id) {
 		case WeaponClass::unarmed:
@@ -79,42 +106,23 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 		case WeaponClass::spear:
 		case WeaponClass::pistol:
 		case WeaponClass::smg:
-			ap_single = 4;
-			break;
 		case WeaponClass::rifle:
-			ap_single = 5;
-			break;
 		case WeaponClass::heavy:
 		case WeaponClass::minigun:
+			ap_single = 4;
+			break;
 		case WeaponClass::rocket:
 			ap_single = 6;
 			break;
 		}
 	}
 
-	if(!tryParseOptional(parser, "ap_burst", ap_burst)) {
-		switch(class_id) {
-		case WeaponClass::pistol:
-		case WeaponClass::smg:
-			ap_burst = 5;
-			break;
-		case WeaponClass::rifle:
-		case WeaponClass::heavy:
-		case WeaponClass::minigun:
-		case WeaponClass::rocket:
-			ap_burst = 6;
-			break;
-		default:
-			ap_burst = ap_single + 1;
-			break;
-		}
-	}
+	if(!tryParseOptional(parser, "ap_burst", ap_burst))
+		ap_burst = 5; // "Ranged Burst"
 
-	if(!tryParseOptional(parser, "ap_reload", ap_reload)) {
-		ap_reload = isOneOf(class_id, WeaponClass::heavy, WeaponClass::minigun, WeaponClass::rocket)
-						? 3
-						: 2;
-	}
+	// Retail `reload` is a flat 2 AP for every weapon.
+	if(!tryParseOptional(parser, "ap_reload", ap_reload))
+		ap_reload = 2;
 
 	if(!tryParseOptional(parser, "min_str", min_str)) {
 		switch(class_id) {
@@ -308,6 +316,23 @@ const string Weapon::paramDesc() const {
 	if(hasRangedAttack())
 		out.stdFormat("Accuracy: %.0f", proto().accuracy);
 	return string(out.text());
+}
+
+int WeaponProto::apCost(AttackMode mode) const {
+	if(const RetailActionType *type = findRetailActionType(ap_types[mode].c_str()))
+		return type->cost;
+	switch(mode) {
+	case AttackMode::burst:
+		return ap_burst;
+	case AttackMode::kick:
+		return retailActionCost("H2H (Kick)", 4);
+	case AttackMode::throwing:
+		return class_id == WeaponClass::spear || class_id == WeaponClass::knife ?
+				   retailActionCost("Throw", 3) :
+				   ap_single;
+	default:
+		return ap_single;
+	}
 }
 
 }

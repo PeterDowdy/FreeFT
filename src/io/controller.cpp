@@ -4618,10 +4618,13 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	int chance = clamp(skill_val, 5, 95);
 
 	auto spendSkillAP = [&]() -> bool {
-		if(uses_ap && !sp->spendAP(2.0f, false)) {
+		// Retail ActionTypes table (catalogue §3.2 rows 51-58).
+		float cost = float(sp->skillAPCost(skill_id));
+		if(uses_ap && !sp->spendAP(cost, false)) {
+			string msg = stdFormat("Not enough AP to use skill (%d AP)", int(cost));
 			showHudNotification(sp->combatMode() == CombatMode::turn_based ?
-									"Not enough AP to use skill (2 AP) - Press ENTER to End Turn" :
-									"Not enough AP to use skill (2 AP)");
+									msg + " - Press ENTER to End Turn" :
+									msg);
 			return false;
 		}
 		return true;
@@ -4633,25 +4636,34 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			showHudNotification("First Aid must be used on a living character.");
 			return false;
 		}
-		if(rpg->first_aid_cooldown > 0.0) {
-			showHudNotification(
-				stdFormat("First Aid on cooldown (%.0fs remaining).", rpg->first_aid_cooldown));
-			return false;
-		}
 		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
 		if(max_hp <= 0)
 			max_hp = int(tgt_actor->proto().actor->hit_points);
 		if(tgt_actor->hitPoints() >= max_hp) {
-			showHudNotification("Target is already at full health.");
+			showHudNotification("Target is already at full health."); // log_healDoesntNeed
+			return false;
+		}
+		// Retail (reason.txt log_healBandaged / log_healRequiresFirstAid, Manual: "A First Aid
+		// kit is required"): no cooldown, but a kit use per attempt and a Bandaged limit.
+		SoldierRPG *tgt_rpg = sp->soldierRPGForEntity(tgt_actor->ref());
+		if(tgt_rpg && tgt_rpg->bandaged) {
+			showHudNotification("Target is fully Bandaged.");
+			return false;
+		}
+		if(rpg->first_aid_kit_uses <= 0 &&
+		   actor->inventory().find(Item(findProto("first_aid_kit", ProtoId::other))) == -1) {
+			showHudNotification("Requires a First Aid item.");
 			return false;
 		}
 		if(!spendSkillAP())
 			return false;
-		rpg->first_aid_cooldown = 15.0;
+		sp->consumeSkillKitUse(actor, *rpg, skill_id);
 		if((rand() % 100) < chance) {
 			int raw_heal = 8 + skill_val / 4 + (rand() % 7);
 			int delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
 			tgt_actor->adjustHitPoints(delta);
+			if(tgt_rpg)
+				tgt_rpg->bandaged = true;
 			sp->awardXP(15, "First Aid");
 			showHudNotification(stdFormat("First Aid succeeded: healed +%d HP.", delta));
 		} else {
@@ -4666,11 +4678,6 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			showHudNotification("Doctor must be used on a living character.");
 			return false;
 		}
-		if(rpg->doctor_cooldown > 0.0) {
-			showHudNotification(
-				stdFormat("Doctor on cooldown (%.0fs remaining).", rpg->doctor_cooldown));
-			return false;
-		}
 		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
 		if(max_hp <= 0)
 			max_hp = int(tgt_actor->proto().actor->hit_points);
@@ -4682,9 +4689,15 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			showHudNotification("Target does not require medical treatment.");
 			return false;
 		}
+		// Retail: "A Doctor's Bag is required" (log_healRequiresDoctor); no cooldown.
+		if(rpg->doctors_bag_uses <= 0 &&
+		   actor->inventory().find(Item(findProto("doctors_bag", ProtoId::other))) == -1) {
+			showHudNotification("Requires a Doctor item.");
+			return false;
+		}
 		if(!spendSkillAP())
 			return false;
-		rpg->doctor_cooldown = 25.0;
+		sp->consumeSkillKitUse(actor, *rpg, skill_id);
 		if((rand() % 100) < chance) {
 			int delta = 0;
 			if(needs_hp) {

@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "base.h"
+#include "game/combat_rules.h"
 #include "game/crit_table.h"
 #include "game/entity.h"
 #include "game/entity_map.h"
@@ -531,6 +532,102 @@ void testPerksVehiclesAndWorldMap() {
 
 }
 
+void testRetailCombatRules() {
+	printf("[TEST] Retail AP table, hit chance, sentry thresholds, stimpak...\n");
+
+	// BOS.exe ActionTypes table (VA 0x8A8A30): 40 records
+	CHECK(retailActionTypeCount() == 40);
+	CHECK(retailActionCost("Ranged Single", -1) == 4);
+	CHECK(retailActionCost("Ranged Single Cheap", -1) == 3);
+	CHECK(retailActionCost("Ranged Single Expensive", -1) == 6);
+	CHECK(retailActionCost("Ranged Burst", -1) == 5);
+	CHECK(retailActionCost("Ranged Spray", -1) == 6);
+	CHECK(retailActionCost("Throw", -1) == 3);
+	CHECK(retailActionCost("Throw Expensive", -1) == 6);
+	CHECK(retailActionCost("H2H (Punch)", -1) == 3);
+	CHECK(retailActionCost("H2H (Kick)", -1) == 4);
+	CHECK(retailActionCost("H2H Expensive (Jab)", -1) == 8);
+	CHECK(retailActionCost("Melee Cheap", -1) == 3);
+	CHECK(retailActionCost("Melee", -1) == 4);
+	CHECK(retailActionCost("Melee Expensive", -1) == 5);
+	CHECK(retailActionCost("Set Trap", -1) == 4);
+	CHECK(retailActionCost("ranged single cheap", -1) == 3); // case-insensitive
+	CHECK(retailActionCost("no such action", 7) == 7);
+	CHECK(retailActionCost("", 7) == 7);
+	CHECK(ap_cost::reload() == 2 && ap_cost::stance() == 2 && ap_cost::targeted() == 1);
+	CHECK(ap_cost::useItem() == 1 && ap_cost::pickup() == 1 && ap_cost::drop() == 1);
+	CHECK(ap_cost::moveItem() == 1 && ap_cost::activate() == 2 && ap_cost::equip() == 2);
+	CHECK(ap_cost::firstAid() == 10 && ap_cost::doctor() == 15 && ap_cost::repair() == 15);
+	CHECK(ap_cost::traps() == 4 && ap_cost::sneak() == 2 && ap_cost::lockpick() == 2);
+	CHECK(findRetailActionType("firstAid")->flag == 2);
+	CHECK(findRetailActionType("Ranged Burst")->category == 5);
+
+	// Aimed-shot penalties (BOS.exe body table 0x8A8DAC)
+	CHECK(retailAimPenalty(0) == 0);
+	CHECK(retailAimPenalty(1) == 20);
+	CHECK(retailAimPenalty(2) == 30);
+	CHECK(retailAimPenalty(3) == 15);
+	CHECK(retailAimPenalty(4) == 10);
+	CHECK(retailAimPenalty(5) == 15);
+
+	// Hit chance: base = skill, minus AC and aim penalty, capped at 95
+	HitChanceParams p;
+	p.skill = 80;
+	p.perception = 5;
+	p.distance = 10.0f * world_units_per_retail_tile; // exactly 2*PE tiles: no range modifier
+	CHECK(retailRangeModifier(p.distance, 5, RetailRangeClass::short_range) == 0);
+	CHECK(retailHitChance(p) == 80);
+	p.target_ac = 15;
+	CHECK(retailHitChance(p) == 65);
+	p.aim_zone = 2;
+	CHECK(retailHitChance(p) == 35);
+	p.aim_zone = 0;
+	p.target_ac = 0;
+	p.skill = 200;
+	CHECK(retailHitChance(p) == max_hit_chance);
+	p.skill = 5;
+	p.target_ac = 50;
+	CHECK(retailHitChance(p) == 0);
+	// Range: farther is worse, higher PE and long-range weapons offset it
+	p.skill = 60;
+	p.target_ac = 0;
+	p.distance = 20.0f * world_units_per_retail_tile;
+	int far_short = retailHitChance(p);
+	CHECK(far_short == 60 - 4 * (20 - 10));
+	p.range_class = RetailRangeClass::scoped;
+	CHECK(retailHitChance(p) > far_short);
+	p.range_class = RetailRangeClass::short_range;
+	p.perception = 10;
+	CHECK(retailHitChance(p) > far_short);
+	// Melee ignores range
+	p.is_ranged = false;
+	p.perception = 1;
+	CHECK(retailHitChance(p) == 60);
+	// Point-blank bonus is capped at 8*PE
+	p.is_ranged = true;
+	p.perception = 5;
+	p.distance = 0.0f;
+	CHECK(retailRangeModifier(0.0f, 5, RetailRangeClass::scoped) == -40);
+
+	// Sentry thresholds (Manual p.18)
+	CHECK(sentryThresholdPercent(0) == 95);
+	CHECK(sentryThresholdPercent(1) == 66);
+	CHECK(sentryThresholdPercent(2) == 33);
+	CHECK(sentryThresholdPercent(3) == 1);
+
+	// Stimpak 5..20 (stimPack.ent)
+	CHECK(retailStimpakHeal(0.0f) == 5);
+	CHECK(retailStimpakHeal(0.9999f) == 20);
+	for(int i = 0; i < 100; i++) {
+		int v = retailStimpakHeal(float(i) / 100.0f);
+		CHECK(v >= 5 && v <= 20);
+	}
+	CHECK(retail_friendly_fire_scale == 0.25f);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -539,6 +636,7 @@ int main() {
 	testNaviMapPathfinding();
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
+	testRetailCombatRules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

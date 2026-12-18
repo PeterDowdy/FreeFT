@@ -6,6 +6,7 @@
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
+#include "game/combat_rules.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
 #include "game/door.h"
@@ -3860,33 +3861,35 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 }
 
 int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const {
-	int cost = 3;
+	// Retail ActionTypes table (BOS.exe 0x8A8A30, catalogue §3.2): the weapon mode's
+	// `Action Cost (type)` + "targeted" surcharge for aimed shots.
+	int cost = mode == AttackMode::kick ? retailActionCost("H2H (Kick)", 4) : retailActionCost("H2H (Punch)", 3);
 	bool is_ranged_attack = false;
+	bool is_thrown = mode == AttackMode::throwing;
 	if(actor) {
 		const Weapon &weapon = actor->inventory().weapon();
-		is_ranged_attack = !weapon.isDummy() && !isMeleeWeapon(weapon) &&
-						   mode != AttackMode::throwing && !isMelee(mode);
-		if(weapon.isDummy()) {
-			cost = 3;
-		} else {
-			const WeaponProto &wp = weapon.proto();
-			if(mode == AttackMode::burst)
-				cost = wp.ap_burst > 0 ? wp.ap_burst : (wp.ap_single > 0 ? wp.ap_single + 1 : 6);
-			else
-				cost = wp.ap_single > 0 ? wp.ap_single : (is_ranged_attack ? 4 : 3);
+		is_ranged_attack =
+			!weapon.isDummy() && !isMeleeWeapon(weapon) && !is_thrown && !isMelee(mode);
+		if(mode == AttackMode::kick) {
+			if(actor->proto().actor->kick_weapon.isValid())
+				cost = actor->proto().actor->kick_weapon->apCost(mode);
+		} else if(!weapon.isDummy()) {
+			cost = weapon.proto().apCost(mode);
 		}
-		if(aim_zone != 0)
-			cost += 1;
-	} else {
-		if(mode == AttackMode::burst || aim_zone != 0)
-			cost += 1;
+	} else if(mode == AttackMode::burst) {
+		cost = retailActionCost("Ranged Burst", 5);
 	}
+	if(aim_zone != 0)
+		cost += ap_cost::targeted();
 
 	const SoldierRPG *rpg = actor ? soldierRPGForEntity(actor->ref()) : activeSoldierRPG();
 	if(rpg) {
-		if(is_ranged_attack) {
+		if(is_ranged_attack || is_thrown) {
+			// Fast Shot: "one less action point for guns and thrown weapons"
 			if(hasTrait(*rpg, "Fast Shot") && aim_zone == 0)
 				cost -= 1;
+		}
+		if(is_ranged_attack) {
 			if(hasPerkName(*rpg, "Bonus Rate of Fire"))
 				cost -= 1;
 			if(mode == AttackMode::burst && hasPerkName(*rpg, "Steady Arm"))
@@ -3913,6 +3916,79 @@ float SinglePlayerMode::movementAPCost(float world_dist) const {
 			cost = max(1.0f, cost - 1.0f);
 	}
 	return cost;
+}
+
+int SinglePlayerMode::skillAPCost(int skill_id) const {
+	int cost = ap_cost::science();
+	bool long_skill = false;
+	switch(skill_id) {
+	case int(SkillId::sneak):
+		cost = ap_cost::sneak();
+		break;
+	case 6:
+		cost = ap_cost::firstAid();
+		long_skill = true;
+		break;
+	case 7:
+		cost = ap_cost::doctor();
+		long_skill = true;
+		break;
+	case 9:
+		cost = ap_cost::lockpick();
+		break;
+	case 10:
+		cost = ap_cost::steal();
+		break;
+	case 11:
+		cost = ap_cost::traps();
+		break;
+	case 12:
+		cost = ap_cost::science();
+		break;
+	case 13:
+		cost = ap_cost::repair();
+		long_skill = true;
+		break;
+	}
+	// Retail flags these as "long skills" (flag 2). How retail spends a cost above the AP pool
+	// is undocumented; interpretation: they need the character's full AP.
+	if(long_skill)
+		if(const SoldierRPG *rpg = activeSoldierRPG())
+			cost = min(cost, max(1, int(effectiveMaxAP(*rpg))));
+	return cost;
+}
+
+bool SinglePlayerMode::consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id) {
+	if(!medic)
+		return false;
+	const char *kit_id = nullptr;
+	int uses_per_kit = 1;
+	int *uses_left = nullptr;
+	if(skill_id == int(SkillId::first_aid)) {
+		kit_id = "first_aid_kit"; // firstAidKit.ent: Number of uses 5
+		uses_per_kit = 5;
+		uses_left = &rpg.first_aid_kit_uses;
+	} else if(skill_id == int(SkillId::doctor)) {
+		kit_id = "doctors_bag"; // doctorsBag.ent: Number of uses 4
+		uses_per_kit = 4;
+		uses_left = &rpg.doctors_bag_uses;
+	} else {
+		return true;
+	}
+	if(*uses_left > 0) {
+		(*uses_left)--;
+		return true;
+	}
+	ProtoIndex pidx = findProto(kit_id, ProtoId::other);
+	if(!pidx.isValid())
+		return false;
+	auto &inv = const_cast<ActorInventory &>(medic->inventory());
+	int entry_id = inv.find(Item(pidx));
+	if(entry_id == -1)
+		return false;
+	inv.remove(entry_id, 1);
+	*uses_left = uses_per_kit - 1;
+	return true;
 }
 
 bool SinglePlayerMode::spendAP(float cost, bool is_weapon_attack) {
@@ -4311,6 +4387,9 @@ bool SinglePlayerMode::toggleSneak() {
 	if(!actor || actor->isDead() || !rpg)
 		return false;
 
+	// Retail `sneak` action: 2 AP (BOS.exe ActionTypes).
+	if(!spendAP(float(ap_cost::sneak())))
+		return rpg->sneaking;
 	rpg->sneaking = !rpg->sneaking;
 	if(actor->canChangeStance())
 		actor->setOrder(POrder(new ChangeStanceOrder(rpg->sneaking ? Stance::crouch : Stance::stand)),
@@ -4373,8 +4452,17 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 		return false;
 	}
 
-	if(!spendAP(4.0f))
-		return false;
+	{
+		// Retail grenade modes (entities.jsonl): flash grenade = "Throw" (3 AP), every other
+		// grenade = "Throw Expensive" (6 AP). Fast Shot: -1 AP for thrown weapons.
+		int throw_ap = grenade_type.find("flash") != string::npos ?
+						   retailActionCost("Throw", 3) :
+						   retailActionCost("Throw Expensive", 6);
+		if(rpg && hasTrait(*rpg, "Fast Shot"))
+			throw_ap = max(1, throw_ap - 1);
+		if(!spendAP(float(throw_ap)))
+			return false;
+	}
 
 	inv.remove(grenade_entry_id, 1);
 
@@ -5496,6 +5584,33 @@ bool SinglePlayerMode::useRadAway(Actor *actor) {
 	return false;
 }
 
+// Retail `useItem` costs 1 AP (BOS.exe ActionTypes, catalogue row 43). Charged when the
+// wrapped call actually consumed an inventory item.
+namespace {
+struct UseItemAPGuard {
+	SinglePlayerMode &sp;
+	const ActorInventory &inv;
+	int before;
+	static int totalCount(const ActorInventory &inv) {
+		int total = 0;
+		for(int i = 0; i < inv.size(); i++)
+			total += inv[i].count;
+		return total;
+	}
+	UseItemAPGuard(SinglePlayerMode &sp, const ActorInventory &inv)
+		: sp(sp), inv(inv), before(totalCount(inv)) {}
+	~UseItemAPGuard() {
+		if(totalCount(inv) < before)
+			sp.spendAP(float(ap_cost::useItem()));
+	}
+};
+bool hasAPForItemUse(const SinglePlayerMode &sp, const SoldierRPG *rpg) {
+	if(!rpg || sp.combatMode() == CombatMode::real_time)
+		return true;
+	return rpg->ap >= float(ap_cost::useItem());
+}
+}
+
 bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 	if(!actor || actor->isDead())
 		return false;
@@ -5516,7 +5631,12 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		pushToast("Robots are immune to biological chems!");
 		return false;
 	}
+	if(!hasAPForItemUse(*this, activeSoldierRPG())) {
+		pushToast("Not enough AP!");
+		return false;
+	}
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	UseItemAPGuard ap_guard(*this, inv);
 
 	double dur_mult = 1.0;
 	if(hasTrait(rpg, "Chem Reliant"))
@@ -5574,7 +5694,8 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		rpg.buffout_timer = 60.0 * dur_mult;
 		int max_hp = soldierMaxHP(actor, &rpg);
 		actor->setMaxHitPoints(max_hp);
-		int heal = min(15, max(0, max_hp - actor->hitPoints()));
+		// healingPowder.ent: Minimum 8, Maximum 18 HP.
+		int heal = min(8 + int(m_world.random() * 11.0f), max(0, max_hp - actor->hitPoints()));
 		if(heal > 0)
 			adjustActorHP(actor, heal);
 		pushToast("Used Buffout (+2 STR, +2 END, +15 HP)");
@@ -5882,9 +6003,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 				rpg.crippled_arm = false;
 				rpg.poison = 0;
 				rpg.poison_accum = 0.0;
-				int scaled_heal =
-					int(std::round(60.0f * (1.0f + float(rpg.skills[(int)SkillId::doctor]) * 0.006f)));
-				int heal = min(scaled_heal, missing);
+				int heal = min(150, missing); // traumaPack.ent: Minimum/Maximum 150
 				if(heal > 0)
 					adjustActorHP(actor, heal);
 				pushToast("Used Trauma Kit (cured limbs/poison, +" + std::to_string(heal) + " HP)!");
@@ -6544,6 +6663,7 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 			limbs_cured++;
 		}
 		rpg.first_aid_cooldown = 0.0;
+		rpg.bandaged = false;
 		rpg.doctor_cooldown = 0.0;
 		if(rpg.addiction_timer > 0.0)
 			rpg.addiction_timer = max(0.0, rpg.addiction_timer - 30.0);
@@ -6636,6 +6756,11 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	int max_hp = soldierMaxHP(target_actor, target_rpg);
 	int missing = max(0, max_hp - target_actor->hitPoints());
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(!hasAPForItemUse(*this, activeSoldierRPG())) {
+		pushToast("Not enough AP!");
+		return false;
+	}
+	UseItemAPGuard ap_guard(*this, inv);
 
 	auto checkRevive = [&]() {
 		if(target_rpg && target_rpg->unconscious && target_actor->hitPoints() > 0) {
@@ -6710,30 +6835,8 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	}
 
 	if(target_rpg && (target_rpg->crippled_leg || target_rpg->crippled_arm || target_rpg->poison > 0)) {
-		float doc_scale = 1.0f + float(medic_rpg ? medic_rpg->skills[(int)SkillId::doctor] : 0) * 0.006f;
-		ProtoIndex doc_pidx = findProto("doctors_bag", ProtoId::other);
-		if(doc_pidx.isValid()) {
-			int entry_id = inv.find(Item(doc_pidx));
-			if(entry_id != -1) {
-				inv.remove(entry_id, 1);
-				target_rpg->crippled_leg = false;
-				target_rpg->crippled_arm = false;
-				target_rpg->poison = 0;
-				target_rpg->poison_accum = 0.0;
-				int heal_amount = min(missing, int(std::round(35.0f * doc_scale)));
-				if(heal_amount > 0)
-					adjustActorHP(target_actor, heal_amount);
-				checkRevive();
-				if(out_healed)
-					*out_healed = heal_amount;
-				if(out_item_name)
-					*out_item_name = "Doctor's Bag";
-				pushToast("Used Doctor's Bag (cured limbs/poison, +" + std::to_string(heal_amount) +
-						  " HP)");
-				return true;
-			}
-		}
-
+		// Doctor's Bag is the retail Doctor skill item (4 uses, Skills panel); the heal hotkey
+		// only uses chems.
 		ProtoIndex trauma_pidx = findProto("trauma_kit", ProtoId::other);
 		if(trauma_pidx.isValid()) {
 			int entry_id = inv.find(Item(trauma_pidx));
@@ -6743,7 +6846,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 				target_rpg->crippled_arm = false;
 				target_rpg->poison = 0;
 				target_rpg->poison_accum = 0.0;
-				int heal_amount = min(missing, int(std::round(60.0f * doc_scale)));
+				int heal_amount = min(missing, 150); // traumaPack.ent: 150 HP
 				if(heal_amount > 0)
 					adjustActorHP(target_actor, heal_amount);
 				checkRevive();
@@ -6757,68 +6860,31 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			}
 		}
 
-		// Doctor field skill check (15s cooldown)
-		if(medic_rpg && medic_rpg->doctor_cooldown <= 0.0) {
-			medic_rpg->doctor_cooldown = 15.0;
-			bool success =
-				medic_rpg->skills[(int)SkillId::doctor] >= 45 ||
-				(m_world.random() * 100.0f < float(medic_rpg->skills[(int)SkillId::doctor]));
-			if(success) {
-				target_rpg->crippled_leg = false;
-				target_rpg->crippled_arm = false;
-				target_rpg->poison = 0;
-				target_rpg->poison_accum = 0.0;
-				int heal_amount = min(missing, 8 + medic_rpg->skills[(int)SkillId::doctor] / 8);
-				if(heal_amount > 0)
-					adjustActorHP(target_actor, heal_amount);
-				checkRevive();
-				awardXP(25, "Doctor field treatment");
-				if(out_healed)
-					*out_healed = heal_amount;
-				if(out_item_name)
-					*out_item_name = "Doctor";
-				pushToast("Doctor cured limbs/poison (+" + std::to_string(heal_amount) +
-						  " HP, +25 XP)!");
-				return true;
-			}
-			pushToast("Doctor skill check failed (Doctor " +
-					  std::to_string(medic_rpg->skills[(int)SkillId::doctor]) + "%)");
+		// Retail: Doctor requires a Doctor's Bag (log_healRequiresDoctor); no free fallback.
+		if(missing <= 0)
 			return false;
-		}
-		if(missing <= 0 && medic_rpg) {
-			pushToast("Doctor on cooldown (" + std::to_string(int(std::ceil(medic_rpg->doctor_cooldown))) +
-					  "s)");
-			return false;
-		}
 	}
 
 	if(missing <= 0)
 		return false;
 
+	// Retail healing chems (entities.jsonl, catalogue rows 196-200): instant HP in
+	// [Minimum, Maximum]. Super Stimpak: +75 then -3 and -6 in later effect phases;
+	// Ultra Stimpak: +125 then -10. The heal is not scaled by skills or perks.
+	// First Aid Kits / Doctor's Bags are skill items, not chems (see useSkillOnTarget).
 	struct MedItem {
 		const char *proto_id;
 		const char *display_name;
-		int heal_hp;
+		int min_hp, max_hp;
+		int later_dmg;
 	};
-	static constexpr MedItem s_med_items[3] = {
-		{"super_stimpak", "Super Stimpak", 80},
-		{"stimpak", "Stimpak", 40},
-		{"first_aid_kit", "First Aid Kit", 30},
+	static constexpr MedItem s_med_items[] = {
+		{"trauma_kit", "BOS Trauma Pack", 150, 150, 0},
+		{"ultra_stimpak", "Ultra Stimpak", 125, 125, 10},
+		{"super_stimpak", "Super Stimpak", 75, 75, 9},
+		{"stimpak", "Stimpak", 5, 20, 0},
 	};
 
-	float fa_scale = 1.0f + float(medic_rpg ? medic_rpg->skills[(int)SkillId::first_aid] : 0) * 0.005f;
-	if(medic_rpg) {
-		if(int healer_ranks = perkRank(*medic_rpg, "Healer"); healer_ranks > 0)
-			fa_scale *= 1.0f + 0.15f * float(healer_ranks);
-	}
-	if(target_rpg) {
-		if(int fh_ranks = perkRank(*target_rpg, "Faster Healing"); fh_ranks > 0)
-			fa_scale *= 1.0f + 0.15f * float(fh_ranks);
-	}
-	if(target_rpg && hasPerkName(*target_rpg, "Way of the Fruit"))
-		fa_scale *= 1.10f;
-	if(target_rpg && hasTrait(*target_rpg, "Fast Metabolism"))
-		fa_scale *= 1.25f;
 	for(const auto &med : s_med_items) {
 		ProtoIndex pidx = findProto(med.proto_id, ProtoId::other);
 		if(!pidx.isValid())
@@ -6828,14 +6894,17 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			continue;
 
 		inv.remove(entry_id, 1);
-		int scaled_hp = int(std::round(float(med.heal_hp) * fa_scale));
-		int heal_amount = min(missing, scaled_hp);
+		int rolled = string(med.proto_id) == "stimpak" ?
+						 retailStimpakHeal(m_world.random()) :
+						 med.min_hp + int(m_world.random() * float(med.max_hp - med.min_hp + 1));
+		rolled = clamp(rolled, med.min_hp, med.max_hp);
+		int heal_amount = min(missing, rolled);
 		adjustActorHP(target_actor, heal_amount);
 		checkRevive();
 
-		if(target_rpg && string(med.proto_id) == "super_stimpak") {
+		if(target_rpg && med.later_dmg > 0) {
 			target_rpg->super_stim_timer = 15.0;
-			target_rpg->super_stim_pending_dmg += 9;
+			target_rpg->super_stim_pending_dmg += med.later_dmg;
 		}
 
 		if(out_healed)
@@ -6845,24 +6914,8 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 		return true;
 	}
 
-	// First Aid field heal (15s cooldown) when out of Stimpaks
-	if(medic_rpg) {
-		if(medic_rpg->first_aid_cooldown <= 0.0) {
-			medic_rpg->first_aid_cooldown = 15.0;
-			int heal_amount = min(missing, 10 + medic_rpg->skills[(int)SkillId::first_aid] / 5);
-			adjustActorHP(target_actor, heal_amount);
-			checkRevive();
-			awardXP(15, "First Aid");
-			if(out_healed)
-				*out_healed = heal_amount;
-			if(out_item_name)
-				*out_item_name = "First Aid";
-			pushToast("First Aid field heal (+" + std::to_string(heal_amount) + " HP, +15 XP)!");
-			return true;
-		}
-		pushToast("First Aid on cooldown (" +
-				  std::to_string(int(std::ceil(medic_rpg->first_aid_cooldown))) + "s)");
-	}
+	// Retail: First Aid is a skill that needs a First Aid Kit (Skills panel / skill target);
+	// there is no free fallback heal when out of chems (catalogue rows 189/191).
 	return false;
 }
 
@@ -7608,30 +7661,15 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(!m_enemy_turn)
 				actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
 
-			// Unconscious / bleedout (0..-15 HP): bleeds 1 HP every 3s, dies if < -15 HP
-			if(rpg.unconscious) {
-				if(actor->hitPoints() > 0) {
-					rpg.unconscious = false;
-					rpg.bleedout_accum = 0.0;
-					pushToast(pc_entry.character().name() + " regained consciousness!");
-				} else {
-					if(actor->currentOrder() != OrderTypeId::idle &&
-					   actor->currentOrder() != OrderTypeId::change_stance)
-						actor->setOrder(POrder(new IdleOrder()), true);
-					rpg.bleedout_accum += time_diff;
-					if(rpg.bleedout_accum >= 3.0) {
-						int ticks = int(rpg.bleedout_accum / 3.0);
-						rpg.bleedout_accum -= double(ticks) * 3.0;
-						adjustActorHP(actor, -ticks);
-						if(actor->hitPoints() <= -15) {
-							rpg.unconscious = false;
-							rpg.bleedout_accum = 0.0;
-							rpg.kia = true;
-							actor->setOrder(POrder(new DieOrder(DeathId::normal)), true);
-							pushToast(pc_entry.character().name() + " bled out!");
-							continue;
-						}
-					}
+			// Retail has no bleed-out (catalogue row 177): a PC left at <= 0 HP (e.g. by a script
+			// or a stale save) is dead.
+			if(rpg.unconscious || actor->hitPoints() <= 0) {
+				rpg.unconscious = false;
+				rpg.bleedout_accum = 0.0;
+				if(actor->hitPoints() <= 0 && !actor->isDying()) {
+					rpg.kia = true;
+					actor->setOrder(POrder(new DieOrder(DeathId::normal)), true);
+					continue;
 				}
 			}
 

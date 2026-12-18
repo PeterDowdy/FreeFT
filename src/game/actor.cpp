@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/combat_rules.h"
 #include "game/all_orders.h"
 #include "game/crit_table.h"
 #include "game/death_match.h"
@@ -282,6 +283,15 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+	// Retail bos.cfg game.friendlyFire = 0.25: "the damage percentage friendly fire causes"
+	// (catalogue row 99). Applies to hits from another member of the same faction.
+	if(sp && source && source != ref()) {
+		if(const Actor *source_actor = refEntity<Actor>(source);
+		   source_actor && source_actor->factionId() == factionId())
+			damage *= retail_friendly_fire_scale;
+	}
+	if(rpg && damage >= 1.0f)
+		rpg->bandaged = false;
 	if(damage > 0.0f && sp) {
 		damage *= sp->rpgDefenseMultiplier(ref(), damage_type);
 		if(rpg && rpg->in_vehicle) {
@@ -342,22 +352,15 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	}
 
 	if(m_hit_points <= 0) {
-		if(rpg && m_hit_points > -15) {
-			if(!rpg->unconscious) {
-				rpg->unconscious = true;
-				rpg->bleedout_accum = 0.0;
-				sp->pushToast("Squad member knocked unconscious! Heal before bleedout!");
-			}
-			if(canChangeStance())
-				m_stance = Stance::prone;
-			setOrder(new IdleOrder(), true);
-		} else {
-			if(rpg)
-				rpg->unconscious = false;
-			DeathId death_id = deathType(damage_type, damage, force);
-			setOrder(new DieOrder(death_id), true);
-			onKill(ref(), source);
+		// Manual p.32: "When characters are reduced to 0 hit points or less, they are dead."
+		// Retail has no bleed-out state (catalogue row 177).
+		if(rpg) {
+			rpg->unconscious = false;
+			rpg->bleedout_accum = 0.0;
 		}
+		DeathId death_id = deathType(damage_type, damage, force);
+		setOrder(new DieOrder(death_id), true);
+		onKill(ref(), source);
 	} else {
 		if(will_fall) {
 			float fall_time = (damage / float(m_actor.hit_points)) * length(force) * random();
@@ -470,12 +473,13 @@ bool Actor::useStimpakFromInventory() {
 	if(max_hp <= 0 || m_hit_points >= max_hp)
 		return false;
 
+	// Retail values (superStimPack.ent +75, stimPack.ent 5..20); 0 = roll 5..20.
 	static constexpr struct {
 		const char *id;
 		int heal;
 	} s_stims[2] = {
-		{"super_stimpak", 80},
-		{"stimpak", 40},
+		{"super_stimpak", 75},
+		{"stimpak", 0},
 	};
 	for(const auto &s : s_stims) {
 		ProtoIndex pidx = findProto(s.id, ProtoId::other);
@@ -484,7 +488,8 @@ bool Actor::useStimpakFromInventory() {
 		int entry_id = m_inventory.find(Item(pidx));
 		if(entry_id != -1) {
 			m_inventory.remove(entry_id, 1);
-			m_hit_points += min(max_hp - m_hit_points, s.heal);
+			int heal = s.heal > 0 ? s.heal : retailStimpakHeal(random());
+			m_hit_points += min(max_hp - m_hit_points, heal);
 			return true;
 		}
 	}
@@ -994,20 +999,9 @@ void Actor::onAttackMiss(bool is_pellet) {
 			} else {
 				m_hit_points = 0;
 				downed_by_self_hit = true;
-				SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
-				if(rpg) {
-					if(!rpg->unconscious) {
-						rpg->unconscious = true;
-						rpg->bleedout_accum = 0.0;
-						sp->pushToast("Squad member knocked unconscious! Heal before bleedout!");
-					}
-					if(canChangeStance())
-						m_stance = Stance::prone;
-					setOrder(new IdleOrder(), true);
-				} else {
-					setOrder(new DieOrder(DeathId::normal), true);
-					onKill(ref(), ref());
-				}
+				// Retail: 0 HP is death (no bleed-out).
+				setOrder(new DieOrder(DeathId::normal), true);
+				onKill(ref(), ref());
 			}
 		}
 		if(!downed_by_self_hit && (fr.lose_turn || fr.drop_weapon || fr.weapon_jam || fr.self_hit)) {
