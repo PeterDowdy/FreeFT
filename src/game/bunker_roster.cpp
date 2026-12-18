@@ -84,6 +84,12 @@ const vector<RetailRecruit> &BunkerRoster::allRecruits() {
 			r.hit_points = src.hit_points;
 			r.xp = src.xp;
 			r.armour = src.armour;
+			if(src.ent && *src.ent) {
+				string stem = src.ent;
+				if(auto dot = stem.rfind('.'); dot != string::npos)
+					stem.resize(dot);
+				r.portrait = "CORE_rec_" + stem;
+			}
 			out.push_back(std::move(r));
 		}
 		return out;

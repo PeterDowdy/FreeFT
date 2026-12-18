@@ -9697,7 +9697,19 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 												 string(SoldierRPG::skillName(rec.tag_skills[0]));
 		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name.c_str(),
 									 rec.race.c_str(), tag0.c_str(), cost_str.c_str());
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 6.0f),
+		// Retail recruit portrait (gui/char/CORE_rec_<ent>, 75x100) at the left of the row
+		float text_x = row.x() + 12.0f;
+		if(!rec.portrait.empty())
+			if(auto ptex = res::getGuiTexture("char/" + rec.portrait)) {
+				float ph = row.height() - 4.0f, pw = ph * 0.75f;
+				FRect pr(row.x() + 3.0f, row.y() + 2.0f, row.x() + 3.0f + pw, row.y() + 2.0f + ph);
+				canvas.setMaterial({ptex, locked ? IColor(140, 140, 140) : IColor(ColorId::white),
+									SimpleBlendingMode::normal});
+				canvas.addFilledRect(pr);
+				canvas.setMaterial({});
+				text_x = pr.ex() + 8.0f;
+			}
+		font.draw(canvas, float2(text_x, row.y() + 6.0f),
 				  {(IColor)(locked ? FColor(0.60f, 0.62f, 0.60f, 0.90f) :
 									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
 				   ColorId::black},
@@ -9707,7 +9719,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 			stdFormat("S:%d P:%d E:%d C:%d I:%d A:%d L:%d | %s", rec.special[0], rec.special[1],
 					  rec.special[2], rec.special[3], rec.special[4], rec.special[5],
 					  rec.special[6], recruitMinRankName(rec.min_rank_idx));
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 26.0f),
+		font.draw(canvas, float2(text_x, row.y() + 26.0f),
 				  {(IColor)FColor(0.68f, 0.80f, 0.70f, 0.90f), ColorId::black}, sub_text);
 
 		string action_text = in_squad	   ? "[IN SQUAD: Dismiss]" :
@@ -9761,6 +9773,29 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	float2 footer_sz = float2(font.evalExtents(footer).size());
 	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+}
+
+// Draws the item's small inventory sprite fitted into the left square of a list row and
+// returns the x where row text should start.
+static float drawBarterItemIcon(Canvas2D &canvas, const Item &item, const FRect &row) {
+	float x = row.x() + 8.0f;
+	if(item.isDummy())
+		return x;
+	FRect uv_rect;
+	auto texture = item.guiImage(true, uv_rect);
+	if(!texture)
+		return x;
+	auto tex_size = texture->size2D();
+	float2 size(tex_size.x * uv_rect.width(), tex_size.y * uv_rect.height());
+	float box = row.height() - 2.0f;
+	float scale = min(1.0f, min(box * 1.6f / max(size.x, 1.0f), box / max(size.y, 1.0f)));
+	size *= scale;
+	float2 center(row.x() + 4.0f + box * 0.8f, row.center().y);
+	FRect r(center - size * 0.5f, center + size * 0.5f);
+	canvas.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(r, uv_rect);
+	canvas.setMaterial({});
+	return row.x() + 8.0f + box * 1.6f + 4.0f;
 }
 
 void Controller::drawMerchantModal(Canvas2D &canvas) const {
@@ -9867,7 +9902,9 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 		string left = stdFormat("[%d] %s", i + 1, item_def.label.c_str());
 		string right = stdFormat("%d Sc", buy_price);
 		float2 right_sz = float2(font.evalExtents(right).size());
-		font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
+		float text_x = pidx.isValid() && isItem(pidx.type()) ? drawBarterItemIcon(canvas, Item(pidx), row) :
+														 row.x() + 8.0f;
+		font.draw(canvas, float2(text_x, row.y() + 6.0f),
 				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
 		font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
 				  {(IColor)(can_afford ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
@@ -9912,7 +9949,8 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 				sell_price *= max(1, entry.count / 10);
 			string right = stdFormat("+%d Sc", sell_price);
 			float2 right_sz = float2(font.evalExtents(right).size());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
+			float text_x = drawBarterItemIcon(canvas, entry.item, row);
+			font.draw(canvas, float2(text_x, row.y() + 6.0f),
 					  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
 			font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
 					  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, right);
@@ -10283,6 +10321,31 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addRect(terrain_rect, FColor(0.24f, 0.62f, 0.30f, 0.75f));
 	}
 	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
+	// Retail world map frame corners (gui/back/wm_TL/TR 44x50, wm_BL/BR 44x44) round off
+	// the scrolling terrain viewport inside the WorldMap frame.
+	if(m_world_terrain_tex) {
+		FRect vp_rect(float2(map_rect.x() + map_rect.width() * 0.04f,
+							 map_rect.y() + map_rect.height() * 0.06f),
+					  float2(map_rect.x() + map_rect.width() * 0.77f,
+							 map_rect.y() + map_rect.height() * 0.94f));
+		struct Corner {
+			const char *tex;
+			float2 size;
+			bool right, bottom;
+		};
+		static const Corner s_corners[4] = {{"back/wm_TL", {44, 50}, false, false},
+											{"back/wm_TR", {44, 50}, true, false},
+											{"back/wm_BL", {44, 44}, false, true},
+											{"back/wm_BR", {44, 44}, true, true}};
+		for(const auto &c : s_corners)
+			if(auto tex = res::getGuiTexture(c.tex)) {
+				float2 tl(c.right ? vp_rect.ex() - c.size.x : vp_rect.x(),
+						  c.bottom ? vp_rect.ey() - c.size.y : vp_rect.y());
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(tl, tl + c.size));
+			}
+		canvas.setMaterial({});
+	}
 
 	FRect grid_rect =
 		m_world_terrain_tex ?
@@ -10721,6 +10784,14 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	if(auto tex = res::getGuiTexture("back/CharReview")) {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel);
+		// back/char_filler (800x128) completes the 800x600 retail character screen below
+		// CharReview (800x472) when there is room.
+		float fill_h = w * (128.0f / 800.0f);
+		if(panel.ey() + fill_h <= vp_size.y)
+			if(auto fill = res::getGuiTexture("back/char_filler")) {
+				canvas.setMaterial({fill, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(panel.x(), panel.ey(), panel.ex(), panel.ey() + fill_h));
+			}
 	} else {
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel, FColor(0.06f, 0.08f, 0.06f, 0.95f));
@@ -11788,40 +11859,46 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 									  FColor(0.28f, 0.48f, 0.32f, 0.75f));
 			string nm = e.item.name().empty() ? e.item.id() : e.item.name();
 			string lbl = stdFormat("[%d] %s x%d (%.1flb)", i + 1, nm.c_str(), e.count, e.weight());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
+			float text_x = drawBarterItemIcon(canvas, e.item, row);
+			font.draw(canvas, float2(text_x, row.y() + 6.0f),
 					  {(IColor)FColor(0.92f, 0.96f, 0.90f, 1.0f), ColorId::black}, lbl);
 		}
 	}
 
 	// Right pane: Container or Corpse items
-	vector<Pair<string, int>> right_items;
+	struct LootRow {
+		string name;
+		int count;
+		Item item;
+	};
+	vector<LootRow> right_items;
 	if(container) {
 		const Inventory &cinv = container->inventory();
 		for(int i = 0; i < cinv.size(); i++) {
 			if(!cinv[i].item.isDummy() && cinv[i].count > 0) {
 				string nm = cinv[i].item.name().empty() ? cinv[i].item.id() : cinv[i].item.name();
-				right_items.emplace_back(std::move(nm), cinv[i].count);
+				right_items.push_back({std::move(nm), cinv[i].count, cinv[i].item});
 			}
 		}
 	} else if(corpse) {
 		const ActorInventory &cinv = corpse->inventory();
 		if(!cinv.weapon().isDummy()) {
 			string nm = cinv.weapon().name().empty() ? cinv.weapon().id() : cinv.weapon().name();
-			right_items.emplace_back(std::move(nm), 1);
+			right_items.push_back({std::move(nm), 1, cinv.weapon()});
 		}
 		if(!cinv.armour().isDummy()) {
 			string nm = cinv.armour().name().empty() ? cinv.armour().id() : cinv.armour().name();
-			right_items.emplace_back(std::move(nm), 1);
+			right_items.push_back({std::move(nm), 1, cinv.armour()});
 		}
 		if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0) {
 			string nm =
 				cinv.ammo().item.name().empty() ? cinv.ammo().item.id() : cinv.ammo().item.name();
-			right_items.emplace_back(std::move(nm), cinv.ammo().count);
+			right_items.push_back({std::move(nm), cinv.ammo().count, cinv.ammo().item});
 		}
 		for(int i = 0; i < cinv.size(); i++) {
 			if(!cinv[i].item.isDummy() && cinv[i].count > 0) {
 				string nm = cinv[i].item.name().empty() ? cinv[i].item.id() : cinv[i].item.name();
-				right_items.emplace_back(std::move(nm), cinv[i].count);
+				right_items.push_back({std::move(nm), cinv[i].count, cinv[i].item});
 			}
 		}
 	}
@@ -11842,8 +11919,9 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 			canvas.addRect(row, hov ? FColor(1.0f, 0.90f, 0.38f, 0.96f) :
 									  FColor(0.32f, 0.58f, 0.36f, 0.80f));
 			const auto &ri = right_items[right_scroll + i];
-			string lbl = stdFormat("[%d] %s x%d", i + 1, ri.first.c_str(), ri.second);
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
+			string lbl = stdFormat("[%d] %s x%d", i + 1, ri.name.c_str(), ri.count);
+			float text_x = drawBarterItemIcon(canvas, ri.item, row);
+			font.draw(canvas, float2(text_x, row.y() + 6.0f),
 					  {(IColor)FColor(0.95f, 0.98f, 0.88f, 1.0f), ColorId::black}, lbl);
 		}
 	}
