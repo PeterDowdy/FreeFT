@@ -287,6 +287,12 @@ int ActorArmourProto::climbAnimId(Action::Type action) {
 
 int ActorArmourProto::attackAnimId(AttackMode mode, Stance stance, WeaponClass weapon) const {
 	int anim_id = m_attack_idx[weapon][mode][stance];
+	// Retail weapons have several melee modes (swing + thrust, overload, jab ...) but sprites
+	// have one melee animation per weapon class: play that one for the other melee modes.
+	if(anim_id == invalid_id && isOneOf(mode, AttackMode::thrust, AttackMode::slash, AttackMode::swing))
+		for(auto alt : {AttackMode::slash, AttackMode::thrust, AttackMode::swing, AttackMode::punch})
+			if(m_attack_idx[weapon][alt][stance] != invalid_id)
+				return m_attack_idx[weapon][alt][stance];
 	return anim_id == invalid_id ? -1 : anim_id;
 }
 

@@ -88,6 +88,8 @@ struct WeaponProto : public ProtoImpl<WeaponProto, ItemProto, ProtoId::weapon> {
 	vector<WeaponMode> modes;
 	Maybe<DamageType> damage_type; // overrides the impact's damage type
 	SpecialDamage special_damage = SpecialDamage::none;
+	// Retail unarmed progression requirements (natural punch / kick protos only)
+	Maybe<UnarmedReq> unarmed_req;
 
 	const WeaponMode *findMode(AttackMode) const;
 	// AP cost of an attack in given mode (retail action-cost type, else ap_single / ap_burst)
@@ -97,6 +99,8 @@ struct WeaponProto : public ProtoImpl<WeaponProto, ItemProto, ProtoId::weapon> {
 	bool canCallShot(AttackMode) const;
 	float modeDamageMult(AttackMode) const;
 	int ammoUsage(AttackMode) const;
+	// Second retail melee mode (thrust after swing, cattle prod overload, jab, ...), if any
+	Maybe<AttackMode> alternateMeleeMode() const;
 
 	EnumMap<WeaponSoundType, SoundId> sound_ids;
 };

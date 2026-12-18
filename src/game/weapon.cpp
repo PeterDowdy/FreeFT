@@ -153,6 +153,8 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 			damage_type = fromString<DamageType>(text.c_str());
 		if(tryParseOptionalString(parser, "special_damage", text))
 			special_damage = fromString<SpecialDamage>(text.c_str());
+		if(tryParseOptionalString(parser, "unarmed_req", text))
+			unarmed_req = parseUnarmedReq(text);
 	}
 
 	if(!tryParseOptional(parser, "ap_single", ap_single)) {
@@ -362,6 +364,14 @@ int WeaponProto::ammoUsage(AttackMode mode) const {
 	if(auto *wmode = findMode(mode))
 		return wmode->ammo_usage;
 	return mode == AttackMode::burst ? max(1, burst_ammo) : 1;
+}
+
+Maybe<AttackMode> WeaponProto::alternateMeleeMode() const {
+	int count = 0;
+	for(auto &wmode : modes)
+		if(isMelee(wmode.mode) && (attack_modes & wmode.mode) && ++count == 2)
+			return wmode.mode;
+	return none;
 }
 
 float Weapon::range(AttackMode mode) const { return proto().maxRange(mode); }

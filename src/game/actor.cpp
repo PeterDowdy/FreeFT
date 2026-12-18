@@ -1212,11 +1212,43 @@ Maybe<AttackMode> Actor::validateAttackMode(Maybe<AttackMode> in_mode) const {
 	if(mode)
 		modes &= *mode;
 	mode = getFirst(modes);
+	// Default: the first retail mode (Mode[0]) rather than the lowest AttackMode
+	if(!in_mode)
+		for(auto &wmode : weapon.proto().modes)
+			if(modes & wmode.mode) {
+				mode = wmode.mode;
+				break;
+			}
 
 	if(!mode)
-		if(weapon.canKick() && in_mode == AttackMode::kick && m_actor.kick_weapon.isValid())
+		if(weapon.canKick() && in_mode == AttackMode::kick && kickWeapon())
 			return AttackMode::kick;
 	return mode;
+}
+
+void Actor::setNaturalWeapons(const WeaponProto *punch, const WeaponProto *kick) {
+	m_kick_override = kick;
+	if(punch != m_punch_override) {
+		m_punch_override = punch;
+		m_inventory.setDummyWeapon(Weapon(*punchWeapon()));
+	}
+}
+
+const WeaponProto *Actor::punchWeapon() const {
+	return m_punch_override ? m_punch_override : &*m_actor.punch_weapon;
+}
+
+const WeaponProto *Actor::kickWeapon() const {
+	if(m_kick_override)
+		return m_kick_override;
+	return m_actor.kick_weapon.isValid() ? &*m_actor.kick_weapon : nullptr;
+}
+
+Weapon Actor::attackWeapon() const {
+	if(m_order && m_order->typeId() == OrderTypeId::attack &&
+	   static_cast<const AttackOrder *>(m_order.get())->m_is_kick_weapon && kickWeapon())
+		return Weapon(*kickWeapon());
+	return m_inventory.weapon();
 }
 
 }
