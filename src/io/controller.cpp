@@ -748,6 +748,17 @@ static FRect pipboyStartMissionRect(const FRect &crt) {
 	return FRect(cx - 96.0f, crt.ey() - 32.0f, cx + 96.0f, crt.ey() - 4.0f);
 }
 
+// Pip-Boy ARCHIVES: replayable movie rows at the bottom of the CRT (retail Archive Title Key)
+static constexpr float s_archive_row_h = 18.0f;
+static float pipboyArchiveListHeight(int count) {
+	return count > 0 ? 24.0f + count * s_archive_row_h : 0.0f;
+}
+static FRect pipboyArchiveRowRect(const FRect &crt, int idx, int count) {
+	float top = crt.ey() - pipboyArchiveListHeight(count) + 20.0f;
+	return FRect(crt.x() + 14.0f, top + idx * s_archive_row_h, crt.ex() - 24.0f,
+				 top + (idx + 1) * s_archive_row_h);
+}
+
 static FRect crtScrollUpBtnRect(const FRect &crt) {
 	return FRect(crt.ex() - 16.0f, crt.y() + 6.0f, crt.ex() - 3.0f, crt.y() + 20.0f);
 }
@@ -3991,96 +4002,6 @@ void Controller::stopBackgroundMusic(float blend_out) {
 	m_bgm_track.clear();
 }
 
-static string resolveMusicPath(const string &rel_path) {
-	if(rel_path.empty())
-		return {};
-	std::error_code ec;
-	if(fs::exists(rel_path, ec) && fs::is_regular_file(rel_path, ec))
-		return rel_path;
-	if(rel_path.starts_with("data/")) {
-		fs::path alt = fs::path(ResManager::instance().dataPath()) / rel_path.substr(5);
-		if(fs::exists(alt, ec) && fs::is_regular_file(alt, ec))
-			return alt.generic_string();
-	}
-	return {};
-}
-
-string Controller::selectDesiredMusicTrack() const {
-	if(m_hub_modal == HubModal::world_map)
-		return "data/music/gui/MX_MENU_WORLDMAP1.mp3";
-
-	if(isBunkerMap())
-		return "data/music/mission/MX_ENV_BOS1.mp3";
-
-	string low = toLowerCopy(string(m_world->mapName()));
-	auto hasAny = [&](std::initializer_list<const char *> needles) {
-		for(const char *n : needles)
-			if(low.find(n) != string::npos)
-				return true;
-		return false;
-	};
-
-	if(const auto *sp = singlePlayerMode(); sp && sp->isInCombat()) {
-		if(hasAny({"mut", "mission10", "mission11", "mission12", "mission13", "mission14",
-				   "osceola", "stlouis", "jefferson", "kansas"}))
-			return "data/music/battle/MX_BA_MUT.mp3";
-		if(hasAny({"rob", "calc", "mission18", "mission19", "mission20", "mission21", "mission22",
-				   "cheyenne", "vault0"}))
-			return "data/music/battle/MX_BA_ROB.mp3";
-		if(hasAny({"reav", "mission15", "mission16", "mission17", "newton", "coldwater", "canyon"}))
-			return "data/music/battle/MX_BA_REA.mp3";
-		if(hasAny({"raid", "mission01", "mission02", "mission03", "mission04", "brahmin",
-				   "freeport", "rockfalls", "macomb"}))
-			return "data/music/battle/MX_BA_RAI.mp3";
-		if(hasAny({"gho", "mission05", "mission06", "mission07", "quincy", "gravestone"}))
-			return "data/music/battle/MX_BA_GHO.mp3";
-		return "data/music/battle/MX_BA_GEN.mp3";
-	}
-
-	if(hasAny({"calc", "vault", "mission20", "mission21", "mission22"}))
-		return "data/music/mission/MX_ENV_CAL1.mp3";
-	if(hasAny({"mnt", "cheyenne", "canyon", "mission17", "mission18", "mission19"}))
-		return "data/music/mission/MX_ENV_MNT1.mp3";
-	if(hasAny({"fac", "coldwater", "newton", "peoria", "mission08", "mission09", "mission14",
-			   "mission15", "mission16"}))
-		return "data/music/mission/MX_ENV_FAC1.mp3";
-	if(hasAny({"urb", "quincy", "stlouis", "kansas", "jefferson", "macomb", "mission05",
-			   "mission06", "mission07", "mission10", "mission11", "mission12", "mission13"}))
-		return "data/music/mission/MX_ENV_URB1.mp3";
-	return "data/music/mission/MX_ENV_DES1.mp3";
-}
-
-void Controller::updateBackgroundMusic(double /*time_diff*/) {
-	if(!audio::isInitialized())
-		return;
-	if(m_video_player.isPlaying()) {
-		if(m_bgm)
-			stopBackgroundMusic(0.4f);
-		return;
-	}
-
-	string desired = selectDesiredMusicTrack();
-	auto playTrack = [](const string &track, const string &path) {
-		if(track.find("MX_ENV_") != string::npos)
-			return audio::playAmbient(path, 0.55f);
-		return audio::playMusic(path, 0.55f);
-	};
-	if(desired != m_bgm_track) {
-		if(m_bgm) {
-			m_bgm->stop(0.8f);
-			m_bgm.reset();
-		}
-		m_bgm_track = desired;
-		string path = resolveMusicPath(desired);
-		if(!path.empty())
-			m_bgm = playTrack(desired, path);
-	} else if(!m_bgm || !m_bgm->isPlaying()) {
-		string path = resolveMusicPath(m_bgm_track);
-		if(!path.empty())
-			m_bgm = playTrack(m_bgm_track, path);
-	}
-}
-
 void Controller::initFogOfWar() {
 	if(!m_world)
 		return;
@@ -4228,60 +4149,6 @@ void Controller::tryPlayBriefingVoiceover(Str map_name) {
 	std::error_code ec;
 	if(fs::exists(path, ec) && fs::is_regular_file(path, ec))
 		m_voiceover = audio::playVoice(path, 1.0f);
-}
-
-bool Controller::playMovie(const string &movie_name) {
-	if(movie_name.empty())
-		return false;
-
-	std::error_code ec;
-	vector<fs::path> movie_dirs = {
-		fs::path(ResManager::instance().dataPath()) / "movies",
-		fs::path("data/movies"),
-	};
-
-	string found_path;
-	const vector<string> direct_names = {
-		movie_name,
-		movie_name + ".bik",
-		movie_name + ".BIK",
-	};
-
-	for(const auto &dir : movie_dirs) {
-		if(!fs::exists(dir, ec) || !fs::is_directory(dir, ec))
-			continue;
-		for(const auto &cand : direct_names) {
-			fs::path p = dir / cand;
-			if(fs::exists(p, ec) && fs::is_regular_file(p, ec)) {
-				found_path = p.generic_string();
-				break;
-			}
-		}
-		if(!found_path.empty())
-			break;
-
-		// Case-insensitive search in data/movies/
-		string low_target = toLowerCopy(movie_name);
-		string low_target_bik =
-			low_target.ends_with(".bik") ? low_target : (low_target + ".bik");
-		for(fs::directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)) {
-			if(!it->is_regular_file(ec))
-				continue;
-			string low_fname = toLowerCopy(it->path().filename().string());
-			if(low_fname == low_target || low_fname == low_target_bik) {
-				found_path = it->path().generic_string();
-				break;
-			}
-		}
-		if(!found_path.empty())
-			break;
-	}
-
-	if(found_path.empty())
-		return false;
-
-	stopVoiceover();
-	return m_video_player.open(found_path);
 }
 
 void Controller::revealWorldFogAround(int page, float2 norm_pos) {
@@ -4685,6 +4552,19 @@ void Controller::handleSpeechTag(const string &tag) {
 	}
 	Str map_name = m_world->mapName();
 	if(map_name == "tut1.xml") {
+		// Tutorial step voice-over (Tuto1_Tutor_1_*.mp3)
+		static const pair<const char *, const char *> s_tut1_vo[] = {
+			{"Room1Dummy2", "TUTO1_TUTOR_1_C"}, {"Room2", "TUTO1_TUTOR_1_E"},
+			{"Room3", "TUTO1_TUTOR_1_G"},		{"Room4", "TUTO1_TUTOR_1_I"},
+			{"SneakZone", "TUTO1_TUTOR_1_M"},	{"BOSElder", "TUTO1_TUTOR_1_Q"}};
+		bool played = false;
+		for(auto [step_tag, vo_key] : s_tut1_vo)
+			if(tag == step_tag)
+				played = playKeyVoiceover(vo_key);
+		if(!played && m_locale_strings.count(tag))
+			playKeyVoiceover(tag);
+	}
+	if(map_name == "tut1.xml") {
 		if(tag == "Room1Dummy2") {
 			showDialogue("Basic Training - Combat",
 						 lookupLocale("TUTO1_TUTOR_1_C",
@@ -4726,8 +4606,10 @@ void Controller::handleSpeechTag(const string &tag) {
 		string text = key.empty() ?
 						  "Mission Complete! All hostiles neutralized. Advancing..." :
 						  lookupLocale(key, "Mission Complete! All hostiles neutralized. Advancing...");
+		playKeyVoiceover(key);
 		showDialogue("Mission Complete", text);
 	} else if(m_locale_strings.count(tag)) {
+		playKeyVoiceover(tag);
 		showDialogue("Briefing", m_locale_strings[tag]);
 	}
 }
@@ -4796,7 +4678,7 @@ void Controller::onInput(const InputEvent &event) {
 	}
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
-		bool tough_guy = SinglePlayerMode::campaignState().tough_guy;
+		// Retail Tough Guy has no permadeath: failure offers the normal retry/bunker choice
 		auto retryMission = [&]() {
 			sp->dismissMissionFail();
 			m_requested_map = string(m_world->mapName());
@@ -4808,24 +4690,7 @@ void Controller::onInput(const InputEvent &event) {
 				bunker = "bunker01.xml";
 			m_requested_map = std::move(bunker);
 		};
-		auto exitToMainMenuToughGuy = [&]() {
-			sp->deleteCampaignSaves();
-			sp->dismissMissionFail();
-			m_is_exiting = 1;
-		};
-		if(tough_guy) {
-			if(event.keyDown(InputKey::esc)) {
-				exitToMainMenuToughGuy();
-			} else if(event.mouseButtonDown(InputButton::left)) {
-				float2 vp_size = float2(m_gfx_device.window_ref->size());
-				float2 mpos = float2(event.mousePos());
-				FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
-				FRect menu_btn(float2(panel.x() + 24.0f, panel.ey() - 56.0f),
-							   float2(panel.ex() - 24.0f, panel.ey() - 14.0f));
-				if(pointInRect(mpos, menu_btn))
-					exitToMainMenuToughGuy();
-			}
-		} else if(event.keyDown('r') || event.keyDown(InputKey::enter) ||
+		if(event.keyDown('r') || event.keyDown(InputKey::enter) ||
 				  event.keyDown(InputKey::kp_enter)) {
 			retryMission();
 		} else if(event.keyDown('b') || event.keyDown(InputKey::esc)) {
@@ -4903,6 +4768,14 @@ void Controller::onInput(const InputEvent &event) {
 				if(pointInRect(mpos, crtScrollDownBtnRect(crt))) {
 					m_dialogue_scroll += 3;
 					return;
+				}
+				if(m_pipboy_tab == 3 && singlePlayerMode()) {
+					auto movies = archiveMovies();
+					for(int i = 0; i < (int)movies.size(); i++)
+						if(pointInRect(mpos, pipboyArchiveRowRect(crt, i, (int)movies.size()))) {
+							playMovie(movies[i]);
+							return;
+						}
 				}
 				if((m_pipboy_is_premission || !m_dialogue_launch_map.empty()) &&
 				   m_pipboy_tab == 0 && pointInRect(mpos, pipboyStartMissionRect(crt))) {
@@ -5778,6 +5651,7 @@ void Controller::onInput(const InputEvent &event) {
 					openHubModal(HubModal::mechanic);
 				} else if(m_world->mapName() == "tut1.xml") {
 					string text = lookupLocale("TUTO1_TUTOR_1_Q", "");
+					playKeyVoiceover("TUTO1_TUTOR_1_Q");
 					if(text.empty())
 						text = lookupLocale(
 							"TUTO1_TUTOR_1_R",
@@ -5791,8 +5665,13 @@ void Controller::onInput(const InputEvent &event) {
 					string speech_text;
 					if(auto *sp = singlePlayerMode(); sp && !npc_tag.empty()) {
 						string vm_speech = trySpeechForActor(sp->triggerVM(), npc_tag);
-						if(!vm_speech.empty())
-							speech_text = lookupLocale(vm_speech, vm_speech);
+						if(!vm_speech.empty()) {
+							// Retail speech node -> Mxx_<NPC>_xxx(_W) line key + VO
+							string key = resolveSpeechNodeKey(vm_speech);
+							speech_text = lookupLocale(key, key == vm_speech ? vm_speech : "");
+							if(!speech_text.empty())
+								playKeyVoiceover(key);
+						}
 					}
 					if(speech_text.empty() && !npc_tag.empty())
 						speech_text = lookupLocale(npc_tag, "");
@@ -6132,10 +6011,18 @@ void Controller::update(double time_diff) {
 		}
 		if(!alive_refs.empty())
 			trySetSpectators(m_viewer, alive_refs);
+	} else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode)) {
+		// MP line of sight: squad / team shared vision or off (catalogue §6.3)
+		vector<EntityRef> vision;
+		bool limited = dm->visionRefs(vision);
+		m_viewer.setSeeAll(!limited);
+		if(limited && !vision.empty())
+			trySetSpectators(m_viewer, vision);
 	}
 
 	if(m_video_player.isPlaying())
 		m_video_player.update(time_diff);
+	updateMediaQueues();
 
 	updateBackgroundMusic(time_diff);
 
@@ -6165,6 +6052,8 @@ void Controller::update(double time_diff) {
 		float dt = float(min(time_diff, 0.1));
 		if(singlePlayerMode())
 			m_lighting.setTimeOfDay(SinglePlayerMode::campaignState().campaign_hours);
+		else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode))
+			m_lighting.setTimeOfDay(dm->lightingHour()); // net.timeOfDay (§6.3)
 		m_lighting.tick(dt);
 
 		float3 listener_pos(0.0f, 0.0f, 0.0f);
@@ -6585,17 +6474,24 @@ void Controller::update(double time_diff) {
 			} else if(toast.starts_with("[Radio] ")) {
 				size_t colon = toast.rfind(": ");
 				if(colon != string::npos && colon + 2 < toast.size()) {
-					string key = toast.substr(colon + 2);
+					string key = resolveSpeechNodeKey(toast.substr(colon + 2));
+					playKeyVoiceover(key);
 					toast = toast.substr(0, colon + 2) + lookupLocale(key, key);
+				} else if(toast.find(' ', 8) == string::npos) {
+					string key = toast.substr(8);
+					playKeyVoiceover(key);
+					toast = "[Radio] " + lookupLocale(key, key);
 				}
 			} else if(toast.find(' ') == string::npos && toast.find('_') != string::npos) {
-				toast = lookupLocale(toast, toast);
+				string key = resolveSpeechNodeKey(toast);
+				playKeyVoiceover(key); // Mxx_SUCCESSx, TUT2x_BEGIN/SUCCESS/FAILURE...
+				toast = lookupLocale(key, key);
 			}
 			showHudNotification(std::move(toast));
 		}
 		string pending_movie = tryConsumePendingMovie(sp->triggerVM());
 		if(!pending_movie.empty())
-			playMovie(pending_movie);
+			playMovie(pending_movie, true);
 		string pending_gui = sp->consumePendingGuiOpen();
 		if(!pending_gui.empty()) {
 			string low_gui = toLowerCopy(pending_gui);
@@ -9159,28 +9055,6 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 64.0f),
 			  {(IColor)FColor(0.96f, 0.92f, 0.88f, 1.0f), ColorId::black}, wrapped);
 
-	bool tough_guy = SinglePlayerMode::campaignState().tough_guy;
-	if(tough_guy) {
-		string permadeath_msg =
-			"TOUGH GUY PERMADEATH — Campaign Save Deleted. Press [ESC] for Main Menu.";
-		string wrapped_pd = wrapText(font, permadeath_msg, panel.width() - 48.0f);
-		font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 124.0f),
-				  {(IColor)FColor(1.0f, 0.42f, 0.30f, 1.0f), ColorId::black}, wrapped_pd);
-
-		FRect menu_btn(float2(panel.x() + 24.0f, panel.ey() - 56.0f),
-					   float2(panel.ex() - 24.0f, panel.ey() - 14.0f));
-		bool hovered = pointInRect(mpos, menu_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(menu_btn, hovered ? FColor(0.24f, 0.08f, 0.08f, 0.96f) :
-												 FColor(0.11f, 0.05f, 0.05f, 0.92f));
-		canvas.addRect(menu_btn, hovered ? FColor(1.0f, 0.45f, 0.35f, 0.98f) :
-										   FColor(0.90f, 0.30f, 0.24f, 0.92f));
-		font.draw(canvas, float2(menu_btn.x() + 14.0f, menu_btn.y() + 12.0f),
-				  {(IColor)FColor(1.0f, 0.92f, 0.88f, 1.0f), ColorId::black},
-				  "[ESC] Return to Main Menu");
-		return;
-	}
-
 	FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
 					float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
 	FRect bunker_btn(float2(panel.x() + 24.0f, panel.ey() - 52.0f),
@@ -9491,7 +9365,32 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 							body += stdFormat("  [DONE] %s\n", missionDisplayTitle(cm).c_str());
 					}
 				}
-				drawScrollableCrtLines(crt, body, false, false);
+				vector<string> movies = sp ? archiveMovies() : vector<string>();
+				FRect text_crt = crt;
+				if(!movies.empty()) {
+					int count = (int)movies.size();
+					text_crt = FRect(crt.x(), crt.y(), crt.ex(), crt.ey() - pipboyArchiveListHeight(count));
+					float hdr_y = crt.ey() - pipboyArchiveListHeight(count);
+					canvas.setMaterial({});
+					canvas.addSegment(float2(crt.x() + 10.0f, hdr_y + 2.0f),
+									  float2(crt.ex() - 22.0f, hdr_y + 2.0f),
+									  FColor(0.18f, 0.92f, 0.24f, 0.6f));
+					font.draw(canvas, float2(crt.x() + 14.0f, hdr_y + 4.0f),
+							  {Color(90, 255, 110), ColorId::black}, "MOVIES (click to replay):");
+					for(int i = 0; i < count; i++) {
+						FRect row = pipboyArchiveRowRect(crt, i, count);
+						bool hov = pointInRect(mpos, row);
+						if(hov) {
+							canvas.setMaterial({});
+							canvas.addFilledRect(row, FColor(0.10f, 0.45f, 0.14f, 0.55f));
+						}
+						font.draw(canvas, row,
+								  {hov ? Color(220, 255, 140) : Color(110, 235, 120), ColorId::black,
+								   HAlign::left, VAlign::center},
+								  "  > " + movieArchiveTitle(movies[i]));
+					}
+				}
+				drawScrollableCrtLines(text_crt, body, false, false);
 			}
 			return;
 		}

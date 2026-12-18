@@ -32,7 +32,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	void openCharCreate(int premade_idx);
 	void launchFirstMission();
 	void launchSavedSlot(const string &slot_name);
-	void playIntroMovie(bool start_campaign_after);
+	void playIntroMovie(bool start_campaign_after, const char *movie = "intro.bik");
 	void rebuildMenuButtons();
 	void setMenuButtonsVisible(bool visible);
 

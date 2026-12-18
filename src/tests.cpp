@@ -4,10 +4,12 @@
 #include "base.h"
 #include "game/combat_rules.h"
 #include "game/character_rules.h"
+#include "game/chr_format.h"
 #include "game/crit_table.h"
 #include "game/entity.h"
 #include "game/entity_map.h"
 #include "game/impact.h"
+#include "game/mp_options.h"
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/bunker_roster.h"
@@ -15,6 +17,7 @@
 #include "game/retail_campaign.h"
 #include "game/single_player_mode.h"
 #include "game/retail_entities.h"
+#include "game/retail_media.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
@@ -23,6 +26,7 @@
 #include "grid.h"
 #include "navi_heightmap.h"
 #include "navi_map.h"
+#include "net/server.h"
 
 #include <cmath>
 #include <cstdio>
@@ -848,6 +852,70 @@ void testRetailCampaignGraph() {
 	printf("  PASS\n");
 }
 
+void testRetailMedia() {
+	printf("[TEST] Retail media: movie paths, mission music sets, speech nodes, VO lookup...\n");
+	using namespace retail_media;
+	CHECK(normalizeMovieName("movie\\ss01.bik") == "ss01.bik");
+	CHECK(normalizeMovieName("movie/nuked_brahmin.bik") == "nuked_brahmin.bik");
+	CHECK(normalizeMovieName("LOCALE\\MISSIONS\\TUTORIAL2\\tut2a.bik") ==
+		  "missions/tutorial2/tut2a.bik");
+	CHECK(normalizeMovieName("intro") == "intro.bik");
+	auto playlist = splitMoviePlaylist("movie\\end_movie.bik;movie\\end_A.bik");
+	CHECK(playlist.size() == 2 && playlist[0] == "end_movie.bik" && playlist[1] == "end_a.bik");
+	CHECK(movieTitleKey("ss01.bik") == "movie_name_ss01");
+	CHECK(battleEndStinger("data/music/battle/MX_BA_RAI.mp3") == "MX_BA_RAI_END");
+	CHECK(battleEndStinger("MX_BA_RAI_END").empty());
+
+	namespace fs = std::filesystem;
+	fs::path tmp = fs::temp_directory_path() / "freeft_retail_media_test";
+	std::error_code ec;
+	fs::remove_all(tmp, ec);
+	fs::create_directories(tmp / "movies/missions/tutorial2", ec);
+	fs::create_directories(tmp / "music/locale/missions/mission02", ec);
+	for(const char *f : {"movies/SS01.bik", "movies/missions/tutorial2/tut2a.bik",
+						 "music/locale/missions/mission02/M02_Cypher_B00_W.mp3",
+						 "music/locale/missions/mission02/M02_Cypher_B00_Wclean.mp3",
+						 "music/locale/missions/mission02/M02_Charon_A00_W.mp3"})
+		if(FILE *fp = fopen((tmp / f).string().c_str(), "wb"))
+			fclose(fp);
+	string root = tmp.string() + "/";
+	resetCaches();
+	CHECK(findMovieFile(root, "movie\\ss01.bik").ends_with("SS01.bik"));
+	CHECK(findMovieFile(root, "LOCALE\\MISSIONS\\TUTORIAL2\\tut2a.bik").ends_with("tut2a.bik"));
+	CHECK(findMovieFile(root, "movie\\nope.bik").empty());
+	CHECK(findVoiceFile(root, "M02_Cypher_B00_W", false).ends_with("M02_Cypher_B00_W.mp3"));
+	CHECK(findVoiceFile(root, "m02_cypher_b00_w", true).ends_with("M02_Cypher_B00_Wclean.mp3"));
+	CHECK(findVoiceFile(root, "M02_Charon_A00_W", true).ends_with("M02_Charon_A00_W.mp3"));
+	CHECK(findVoiceFile(root, "M02_Nobody", false).empty());
+
+	// data/mission_media.xml (extracted from the retail .mis headers)
+	auto m01 = missionMusicSet(root, "mission01.xml");
+	CHECK(m01 && m01->base == "MX_ENV_DES" && m01->extra.size() == 3);
+	if(m01) {
+		auto tracks = musicSetTracks(*m01);
+		CHECK(tracks.size() == 6 && tracks[0] == "MX_ENV_DES1.mp3" &&
+			  tracks[1] == "MX_ENV_DES_SS1.mp3" && tracks[2] == "MX_ENV_DES2.mp3" &&
+			  tracks[5] == "MX_ENV_DES_SP1.mp3");
+	}
+	auto b04 = missionMusicSet(root, "maps/bunker04.xml");
+	CHECK(b04 && b04->base == "MX_ENV_DES");
+	auto m04 = missionMusicSet(root, "Mission04.xml");
+	CHECK(m04 && m04->base == "MX_ENV_URB");
+	auto m25 = missionMusicSet(root, "mission25.xml");
+	CHECK(m25 && m25->base == "MX_ENV_CAL" && m25->extra.size() == 1);
+	CHECK(!missionMusicSet(root, "mission09.xml"));
+	const SpeechNode *node = findSpeechNode(root, "mission02.xml", "nCypher_MainDialogue");
+	CHECK(node && node->talk && node->lines.size() == 1 &&
+		  node->lines[0].first == "M02_Cypher_C00_W" && node->lines[0].second == "evPC_TalkToCypher");
+	const SpeechNode *ditty = findSpeechNode(root, "mission02.xml", "ncharon_ditty");
+	CHECK(ditty && !ditty->talk && ditty->lines.size() == 4);
+	resetCaches();
+	fs::remove_all(tmp, ec);
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 void testRetailCombatRules() {
@@ -972,6 +1040,152 @@ void testRetailCombatRules() {
 	printf("  PASS\n");
 }
 
+void testMpServerOptions() {
+	printf("[TEST] MP server options, map table, ServerConfig retail defaults...\n");
+	using namespace game;
+	// Retail bos.cfg defaults
+	MpServerOptions def;
+	CHECK(def.line_of_sight == 0 && def.time_of_day == 0 && def.num_games == 1);
+	CHECK(!def.allow_xp && !def.custom_chars && !def.respawning && !def.team_observer);
+	CHECK(def.squad_select_time == 120 && def.friendly_fire == 25 && def.num_teams == 2);
+	CHECK(def.turn_time_limit == 0 && def.ap_regen == 100 && def.allow_team_changes);
+
+	CHECK(string(mpModeForGameType(1)) == "skirmish");
+	CHECK(string(mpModeForGameType(2)) == "assault");
+	CHECK(string(mpModeForGameType(3)) == "ctf");
+	CHECK(string(mpModeForGameType(4)) == "scavenger");
+	CHECK(mpGameTypeForMode("deathmatch") == 1 && mpGameTypeForMode("ctf") == 3);
+	CHECK(string(mpPointsLimitLabel(3)) == "Caps" && string(mpPointsLimitLabel(1)) == "Frags");
+
+	// XML round trip, legacy bool friendly fire, clamping
+	MpServerOptions opt;
+	opt.line_of_sight = 1;
+	opt.time_of_day = 4;
+	opt.num_games = 3;
+	opt.allow_xp = true;
+	opt.respawning = true;
+	opt.respawn_delay = 15;
+	opt.turn_time_limit = 30;
+	opt.friendly_fire = 75;
+	opt.num_teams = 8;
+	opt.team_observer = true;
+	XmlDocument doc;
+	XmlNode node = doc.addChild("server");
+	opt.save(node);
+	MpServerOptions loaded;
+	loaded.load(doc.child("server"));
+	CHECK(loaded.line_of_sight == 1 && loaded.time_of_day == 4 && loaded.num_games == 3);
+	CHECK(loaded.allow_xp && loaded.respawning && loaded.respawn_delay == 15);
+	CHECK(loaded.turn_time_limit == 30 && loaded.friendly_fire == 75 && loaded.num_teams == 8);
+	CHECK(loaded.team_observer);
+	CHECK(loaded.lightingHour() == 23);
+
+	XmlDocument legacy;
+	XmlNode lnode = legacy.addChild("server");
+	lnode.addAttrib("friendly_fire", "true");
+	lnode.addAttrib("num_teams", 12);
+	MpServerOptions lopt;
+	lopt.load(legacy.child("server"));
+	CHECK(lopt.friendly_fire == 25 && lopt.num_teams == mp_max_teams);
+
+	// Network round trip
+	auto saver = memorySaver();
+	opt.save(saver);
+	auto loader = memoryLoader(saver.data());
+	MpServerOptions net_opt;
+	net_opt.load(loader);
+	CHECK(net_opt.num_teams == 8 && net_opt.turn_time_limit == 30 && net_opt.team_observer);
+
+	// Map table from data/mp_maps.xml (tools/extract_mp_maps.py)
+	CHECK(mpMapInfos().size() == 12);
+	if(const auto *lv = findMpMap("Assault/Lost Vault.xml")) {
+		CHECK(lv->type == 2 && lv->max_players == 16 && lv->teams.size() == 2);
+		CHECK(lv->teams[0] == "team_defenders");
+	} else {
+		CHECK(false && "Lost Vault missing");
+	}
+	const auto *junk = findMpMap("data/maps/Skirmish/junkyard.xml");
+	CHECK(junk && junk->type == 1 && junk->teams.size() == 8);
+	CHECK(findMpMap("mission02.mod") == nullptr);
+
+	// ServerConfig retail defaults and game type from the map header
+	net::ServerConfig cfg;
+	CHECK(cfg.m_squad_size == 6 && cfg.m_point_budget == 10000 && cfg.m_score_limit == 3);
+	CHECK(cfg.m_time_limit == 900.0f && cfg.m_game_mode_name == "auto");
+	cfg.m_map_name = "Assault/Lost Vault.xml";
+	CHECK(cfg.resolvedGameMode() == "assault");
+	cfg.m_map_name = "mission02.mod";
+	CHECK(cfg.resolvedGameMode() == "deathmatch");
+	cfg.m_game_mode_name = "ctf";
+	CHECK(cfg.resolvedGameMode() == "ctf");
+
+	XmlDocument sdoc;
+	XmlNode snode = sdoc.addChild("server");
+	snode.addAttrib("map_name", "CTF/Motor Sports.xml");
+	snode.addAttrib("time_limit", 0);
+	snode.addAttrib("respawning", true);
+	net::ServerConfig parsed(sdoc.child("server"));
+	CHECK(parsed.resolvedGameMode() == "ctf" && parsed.m_time_limit == 0.0f);
+	CHECK(parsed.m_options.respawning);
+
+	// Soldier sheets travel to the server intact (and clamped)
+	CustomSoldierDef soldier;
+	soldier.name = "Farsight";
+	soldier.special[0] = 8; // ST
+	soldier.special[2] = 6; // EN
+	soldier.skills[3] = 150;
+	soldier.perks = {"sharpshooter", "toughness"};
+	soldier.traits = {"gifted"};
+	soldier.weapon_id = "sniper_rifle";
+	auto ssave = memorySaver();
+	saveSoldier(ssave, soldier);
+	auto sload = memoryLoader(ssave.data());
+	CustomSoldierDef got;
+	loadSoldier(sload, got);
+	CHECK(got.name == "Farsight" && got.special[0] == 8 && got.special[2] == 6);
+	CHECK(got.skills[3] == 150 && got.perks.size() == 2 && got.perks[1] == "toughness");
+	CHECK(got.traits.size() == 1 && got.weapon_id == "sniper_rifle");
+	CHECK(soldierMaxHitPoints(got) == 15 + 8 + 12);
+	CustomSoldierDef cheat;
+	cheat.special[0] = 99;
+	cheat.skills[0] = 999;
+	auto csave = memorySaver();
+	saveSoldier(csave, cheat);
+	auto cload = memoryLoader(csave.data());
+	loadSoldier(cload, got);
+	CHECK(got.special[0] == CustomSoldierDef::kMaxSpecial && got.skills[0] == CustomSoldierDef::kMaxSkill);
+
+	// Retail premade pool (39 .chr) and MP store (214 items)
+	const auto &pool = mpPremadePool();
+	CHECK(pool.size() == 39);
+	CHECK(mpStoreItems().size() == 214);
+	int over_budget = 0, max_cost = 0;
+	for(const auto &premade : pool) {
+		int cost = evaluatePointBuyCost(premade);
+		max_cost = max(max_cost, cost);
+		over_budget += cost > mp_default_game_points;
+	}
+	printf("  premade pool: max cost %d, %d over %d\n", max_cost, over_budget,
+		   mp_default_game_points);
+	const CustomSoldierDef *hm04 = nullptr;
+	for(const auto &premade : pool)
+		if(premade.name == "mp_hm04")
+			hm04 = &premade;
+	CHECK(hm04 && hm04->special[0] == 6 && hm04->special[1] == 8 && hm04->hp_bonus == 24);
+	CHECK(hm04->weapon_id == "sniper_rifle" && hm04->armour_id == "metal");
+	CHECK(!hm04->perks.empty() && hm04->perks[0] == "awareness");
+	CustomSoldierDef renamed = *hm04;
+	renamed.name = "Farsight";
+	renamed.hp_bonus = 0;
+	renamed.weapon_id = "pistol_9mm";
+	CHECK(findPremade(renamed) == hm04);
+	renamed.special[0]++;
+	CHECK(findPremade(renamed) == nullptr);
+	CHECK(soldierMaxHitPoints(*hm04) == 15 + 6 + 12 + 24);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -985,6 +1199,8 @@ int main() {
 	testRetailCharacterRules();
 	testRetailWeaponModes();
 	testRetailConversionMapping();
+	testRetailMedia();
+	testMpServerOptions();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

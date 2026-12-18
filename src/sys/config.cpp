@@ -53,6 +53,11 @@ void Config::load(CXmlNode node) {
 	scroll_speed = clamp(node.attrib<float>("scroll_speed", scroll_speed), 0.5f, 2.0f);
 	show_tooltips = node.attrib<bool>("show_tooltips", show_tooltips);
 	tough_guy = node.attrib<bool>("tough_guy", tough_guy);
+	played_intro = node.attrib<bool>("played_intro", played_intro);
+	if(auto v = node.tryAttrib("player_name"); v && !Str(v).empty())
+		player_name = string(v);
+	if(auto v = node.tryAttrib("last_ip"))
+		last_ip = string(v);
 
 	keybinds.clear();
 	if(CXmlNode kb = node.child("keybinds")) {
@@ -132,6 +137,9 @@ void Config::save(ZStr file_name) const {
 		node.addAttrib("scroll_speed", scroll_speed);
 		node.addAttrib("show_tooltips", show_tooltips);
 		node.addAttrib("tough_guy", tough_guy);
+		node.addAttrib("played_intro", played_intro);
+		node.addAttrib("player_name", node.own(player_name));
+		node.addAttrib("last_ip", node.own(last_ip));
 	};
 
 	XmlDocument doc;
@@ -153,7 +161,8 @@ void Config::save(ZStr file_name) const {
 			   k == "difficulty" || k == "run_mode" || k == "message_flow" ||
 			   k == "formations_on" || k == "language_filter" || k == "turn_based_mode" ||
 			   k == "violence_level" || k == "fast_turn_based" || k == "gamma" ||
-			   k == "scroll_speed" || k == "show_tooltips" || k == "tough_guy")
+			   k == "scroll_speed" || k == "show_tooltips" || k == "tough_guy" ||
+			   k == "played_intro" || k == "player_name" || k == "last_ip")
 				continue;
 			node.addAttrib(doc.own(k), doc.own(attr.second));
 		}

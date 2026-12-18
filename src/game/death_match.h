@@ -3,10 +3,13 @@
 
 #pragma once
 
+#include "game/chr_format.h"
 #include "game/game_mode.h"
+#include "game/mp_options.h"
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 
 namespace game {
 
@@ -68,6 +71,8 @@ class DeathMatch {
 	virtual double matchTimeRemaining() const { return 0.0; }
 	virtual int teamScore(int team) const { return 0; }
 	virtual bool isTeamMode() const { return false; }
+	// Number of teams in team modes (net.numTeams, up to 8; CTF and Assault use 2)
+	virtual int teamCount() const { return isTeamMode() ? 2 : 0; }
 	virtual int clientTeam(int client_id) const { return 0; }
 	virtual bool isTurnBased() const { return false; }
 	virtual int activeTurnClient() const { return -1; }
@@ -75,6 +80,15 @@ class DeathMatch {
 	virtual float activeTurnAp() const { return 0.0f; }
 	virtual float clientTurnAp(int client_id) const { return 0.0f; }
 	virtual int pointBudget() const { return 5000; }
+	// Retail server options (line of sight, time of day, team observer, ...)
+	virtual const MpServerOptions &serverOptions() const {
+		static const MpServerOptions defaults;
+		return defaults;
+	}
+	virtual int lightingHour() const { return 12; }
+	// Actors whose sight the local player shares (net.lineOfSightType, net.spectateAlliesOnly).
+	// Returns false when everything is visible (line of sight Off, or a free observer).
+	virtual bool visionRefs(vector<EntityRef> &out) const { return false; }
 
 	virtual void sendChatMessage(const string &msg) {}
 	virtual const std::deque<string> &chatLog() const {
@@ -112,8 +126,16 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	const string &modeName() const { return m_mode_name; }
 	int squadSize() const { return m_squad_size; }
 	int effectiveScoreLimit() const;
-	bool friendlyFire() const { return m_friendly_fire; }
+	// Retail game.friendlyFire is a chance (0-100%) that a squaddie in the line of fire is hit;
+	// every call rolls it once.
+	bool friendlyFire() const;
+	void setOptions(const MpServerOptions &);
+	// The soldier sheet (SPECIAL / skills / perks / traits) a client sent for this PC
+	const CustomSoldierDef *soldierDef(EntityRef) const;
+	const MpServerOptions &serverOptions() const override { return m_options; }
+	int lightingHour() const override { return m_lighting_hour; }
 	bool isTeamMode() const override;
+	int teamCount() const override;
 	int clientTeam(int client_id) const override { return clientTeamFaction(client_id); }
 	bool isTurnBased() const override { return m_turn_based; }
 	int activeTurnClient() const override { return m_active_turn_client; }
@@ -134,7 +156,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	const string &winnerText() const override { return m_winner_text; }
 	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
 	int teamScore(int team) const override {
-		return (team >= 0 && team < 2) ? m_team_scores[team] : 0;
+		return (team >= 0 && team < mp_max_teams) ? m_team_scores[team] : 0;
 	}
 
 	void sendChatMessage(const string &msg) override;
@@ -185,8 +207,14 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void sendSystemMessage(int target_id, const string &line);
 	void advanceTurn();
 	bool hasLivingPC(int client_id) const;
+	bool checkLastSideStanding();
+	bool hasRetailAssaultGoals();
+	bool updateRetailAssault(double time_diff);
+	void receiveSoldierDefs(int client_id, MemoryStream &);
+	void applySoldierDef(const PCIndex &, bool keep_damage = false);
+	double turnTimeLimit() const;
 	static int estimateClassCost(int class_id);
-	void countTeamActors(int total_pcs[2], int alive_pcs[2],
+	void countTeamActors(int total_pcs[mp_max_teams], int alive_pcs[mp_max_teams],
 						 EntityRef exclude_ref = EntityRef()) const;
 
 	int clientTeamFaction(int client_id) const;
@@ -206,6 +234,14 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_friendly_fire = false;
 	bool m_turn_based = false;
 	int m_point_budget = 5000;
+	MpServerOptions m_options;
+	int m_lighting_hour = 12;
+	int m_games_played = 0;
+	bool m_all_games_played = false;
+	double m_server_clock = 0.0;
+	std::set<pair<int, int>> m_dead_pcs; // (client, pc) killed while respawning is off
+	std::map<int, double> m_client_join_time;
+	std::map<int, vector<CustomSoldierDef>> m_soldier_defs;
 	int m_active_turn_client = -1;
 	double m_turn_timer = turn_duration;
 	AdminCallback m_admin_callback;
@@ -215,10 +251,15 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_skirmish_round_reset_pending = false;
 	int m_assault_attacker_team = 0;
 	bool m_assault_halftime_swapped = false;
+	// Retail assault: the map's goal switches (tag "GoalSwitch", the "MP - Team Victory"
+	// condition). Attackers (team 1) win by throwing one; defenders (team 0) win on time.
+	vector<EntityRef> m_assault_goals;
+	bool m_assault_goals_scanned = false;
+	double m_assault_goal_progress = 0.0;
 	std::map<int, double> m_assault_capture_progress;
 	double m_match_elapsed = 0.0;
 	double m_match_sync_timer = 0.0;
-	int m_team_scores[2] = {0, 0};
+	int m_team_scores[mp_max_teams] = {};
 	bool m_match_over = false;
 	double m_rematch_timer = 0.0;
 	string m_winner_text;
@@ -258,9 +299,10 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	const string &winnerText() const override { return m_winner_text; }
 	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
 	int teamScore(int team) const override {
-		return (team >= 0 && team < 2) ? m_team_scores[team] : 0;
+		return (team >= 0 && team < mp_max_teams) ? m_team_scores[team] : 0;
 	}
 	bool isTeamMode() const override { return m_is_team_mode; }
+	int teamCount() const override { return m_is_team_mode ? m_team_count : 0; }
 	int clientTeam(int client_id) const override;
 	bool isTurnBased() const override { return m_turn_based; }
 	int activeTurnClient() const override { return m_active_turn_client; }
@@ -270,6 +312,9 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 		return (m_turn_based && client_id == m_active_turn_client) ? m_active_turn_ap : 0.0f;
 	}
 	int pointBudget() const override { return m_point_budget; }
+	const MpServerOptions &serverOptions() const override { return m_options; }
+	int lightingHour() const override { return m_lighting_hour; }
+	bool visionRefs(vector<EntityRef> &out) const override;
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
@@ -283,6 +328,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	ClientInfo m_current_info;
 	std::map<int, ClientInfo> m_client_infos;
 	bool m_is_team_mode = false;
+	int m_team_count = 2;
 	double m_match_time_limit = 600.0;
 	int m_score_limit = 0;
 	bool m_friendly_fire = false;
@@ -291,8 +337,11 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int m_active_turn_client = -1;
 	double m_turn_timer = 0.0;
 	float m_active_turn_ap = 0.0f;
+	MpServerOptions m_options;
+	int m_lighting_hour = 12;
+	bool m_all_games_played = false;
 	double m_match_elapsed = 0.0;
-	int m_team_scores[2] = {0, 0};
+	int m_team_scores[mp_max_teams] = {};
 	bool m_match_over = false;
 	double m_rematch_timer = 0.0;
 	string m_winner_text;

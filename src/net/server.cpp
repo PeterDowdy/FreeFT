@@ -34,8 +34,8 @@ using namespace net;
 namespace net {
 
 static bool isValidGameModeName(const string &mode) {
-	return mode == "deathmatch" || mode == "team_deathmatch" || mode == "skirmish" ||
-		   mode == "ctf" || mode == "assault" || mode == "scavenger";
+	return mode == "auto" || mode == "deathmatch" || mode == "team_deathmatch" ||
+		   mode == "skirmish" || mode == "ctf" || mode == "assault" || mode == "scavenger";
 }
 
 static u64 hashEntityBytes(CSpan<char> data) {
@@ -65,10 +65,15 @@ static string ipToString(u32 ip) {
 	return string(buf);
 }
 
-ServerConfig::ServerConfig()
-	: m_console_mode(false), m_game_mode_name("deathmatch"), m_port(0), m_max_players(16),
-	  m_squad_size(1), m_time_limit(600.0f), m_score_limit(0), m_friendly_fire(false),
-	  m_turn_based(false), m_point_budget(5000) {}
+ServerConfig::ServerConfig() : m_console_mode(false), m_port(0), m_max_players(16) {}
+
+string ServerConfig::resolvedGameMode() const {
+	if(m_game_mode_name != "auto")
+		return m_game_mode_name;
+	if(const auto *info = game::findMpMap(m_map_name))
+		return game::mpModeForGameType(info->type);
+	return "deathmatch";
+}
 
 ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	if(auto attrib = node.tryAttrib("max_players"))
@@ -81,20 +86,19 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 		m_password = attrib;
 	if(auto attrib = node.tryAttrib("mode")) {
 		string mode(attrib);
-		m_game_mode_name = isValidGameModeName(mode) ? mode : "deathmatch";
+		m_game_mode_name = isValidGameModeName(mode) ? mode : "auto";
 	}
 	if(auto attrib = node.tryAttrib("squad_size"))
 		m_squad_size = clamp(fromString<int>(attrib), 1, 6);
-	if(auto attrib = node.tryAttrib("time_limit"))
-		m_time_limit = clamp(fromString<float>(attrib), 60.0f, 7200.0f);
+	if(auto attrib = node.tryAttrib("time_limit")) // 0 = until all enemy squads are defeated
+		m_time_limit = clamp(fromString<float>(attrib), 0.0f, 7200.0f);
 	if(auto attrib = node.tryAttrib("score_limit"))
 		m_score_limit = clamp(fromString<int>(attrib), 0, 1000);
-	if(auto attrib = node.tryAttrib("friendly_fire"))
-		m_friendly_fire = fromString<bool>(attrib);
 	if(auto attrib = node.tryAttrib("turn_based"))
 		m_turn_based = fromString<bool>(attrib);
 	if(auto attrib = node.tryAttrib("point_budget"))
 		m_point_budget = clamp(fromString<int>(attrib), 500, 100000);
+	m_options.load(node);
 	if(auto attrib = node.tryAttrib("map_name"))
 		m_map_name = attrib;
 	if(auto attrib = node.tryAttrib("name"))
@@ -120,15 +124,15 @@ void ServerConfig::save(XmlNode &node) {
 	node.addAttrib("squad_size", m_squad_size);
 	node.addAttrib("time_limit", m_time_limit);
 	node.addAttrib("score_limit", m_score_limit);
-	node.addAttrib("friendly_fire", m_friendly_fire);
 	node.addAttrib("turn_based", m_turn_based);
 	node.addAttrib("point_budget", m_point_budget);
+	m_options.save(node);
 }
 
 Server::Server(const ServerConfig &config)
 	: LocalHost(Address(config.m_port)), m_config(config), m_game_mode(nullptr) {
 	if(!isValidGameModeName(m_config.m_game_mode_name))
-		m_config.m_game_mode_name = "deathmatch";
+		m_config.m_game_mode_name = "auto";
 	m_config.m_squad_size = clamp(m_config.m_squad_size, 1, 6);
 	m_config.m_max_players = clamp(m_config.m_max_players, 1, (int)max_remote_hosts);
 	m_config.m_point_budget = clamp(m_config.m_point_budget, 500, 100000);
@@ -137,7 +141,7 @@ Server::Server(const ServerConfig &config)
 	initLanDiscovery();
 	printf("Creating server: %s (map: %s, mode: %s, squad: %d, turn_based: %s, budget: %d)\n",
 		   m_config.m_server_name.c_str(), m_config.m_map_name.c_str(),
-		   m_config.m_game_mode_name.c_str(), m_config.m_squad_size,
+		   m_config.resolvedGameMode().c_str(), m_config.m_squad_size,
 		   m_config.m_turn_based ? "on" : "off", m_config.m_point_budget);
 }
 
@@ -687,10 +691,13 @@ void Server::setWorld(PWorld world) {
 	if(!world)
 		return;
 
-	world->assignGameMode<DeathMatchServer>(m_config.m_game_mode_name, m_config.m_squad_size,
-											(double)m_config.m_time_limit, m_config.m_score_limit,
-											m_config.m_friendly_fire, m_config.m_turn_based,
-											m_config.m_point_budget);
+	m_config.m_map_name = world->mapName();
+	world->assignGameMode<DeathMatchServer>(
+		m_config.resolvedGameMode(), m_config.m_squad_size, (double)m_config.m_time_limit,
+		m_config.m_score_limit, m_config.m_options.friendly_fire > 0, m_config.m_turn_based,
+		m_config.m_point_budget);
+	if(auto *dms = dynamic_cast<DeathMatchServer *>(world->gameMode()))
+		dms->setOptions(m_config.m_options);
 
 	//TODO send level_info to clients
 	m_world = world;

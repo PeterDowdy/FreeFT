@@ -36,6 +36,9 @@ struct Config {
 	float scroll_speed = 1.0f;
 	bool show_tooltips = true;
 	bool tough_guy = false;
+	bool played_intro = false; // retail misc.playedIntro: intro auto-plays on first launch
+	string player_name = "Unnamed"; // retail misc.playerName
+	string last_ip; // retail misc.lastIP
 	std::map<string, int> keybinds;
 	string m_section_name = "default";
 };

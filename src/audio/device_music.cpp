@@ -36,6 +36,8 @@ float Playback::channelVolume() const {
 		return voiceVolume();
 	case StreamChannel::ambient:
 		return ambientVolume();
+	case StreamChannel::movies:
+		return moviesVolume();
 	default:
 		return musicVolume();
 	}
@@ -170,6 +172,15 @@ const PPlayback playVoice(const string &file_name, float volume) {
 		return PPlayback();
 
 	PPlayback out(new Playback(file_name, volume, StreamChannel::voice));
+	s_playbacks.emplace_back(out);
+	return out;
+}
+
+const PPlayback playMovieAudio(const string &file_name, float volume) {
+	if(!isInitialized())
+		return PPlayback();
+
+	PPlayback out(new Playback(file_name, volume, StreamChannel::movies));
 	s_playbacks.emplace_back(out);
 	return out;
 }

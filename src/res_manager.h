@@ -21,6 +21,7 @@ class ResManager {
 		DASSERT(g_instance);
 		return *g_instance;
 	}
+	static bool hasInstance() { return g_instance != nullptr; }
 
 	Ex<PVImageView> getTexture(Str, bool font_tex);
 	const Font &getFont(Str);

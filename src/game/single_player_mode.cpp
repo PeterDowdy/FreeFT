@@ -636,6 +636,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 	for(const auto &mission : state.completed_missions)
 		file << "    <mission>" << xmlEscape(mission) << "</mission>\n";
 	file << "  </completed_missions>\n";
+	for(const auto &movie : state.seen_movies)
+		file << "  <seen_movie>" << xmlEscape(movie) << "</seen_movie>\n";
 	file << "  <campaign_days>" << state.campaign_days << "</campaign_days>\n";
 	file << "  <campaign_hours>" << state.campaign_hours << "</campaign_hours>\n";
 	file << "  <world_map_return_x>" << state.world_map_return_x << "</world_map_return_x>\n";
@@ -802,6 +804,7 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 	CampaignState loaded;
 	loaded.squad_roster.clear();
 	loaded.completed_missions.clear();
+	loaded.seen_movies.clear();
 	loaded.soldiers.clear();
 	string parsed_map;
 
@@ -1089,6 +1092,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "mission", val)) {
 			if(!val.empty())
 				loaded.completed_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "seen_movie", val)) {
+			if(!val.empty())
+				loaded.seen_movies.insert(std::move(val));
 		} else if(extractXmlTag(line, "campaign_days", val)) {
 			parseIntStrict(val, loaded.campaign_days);
 		} else if(extractXmlTag(line, "campaign_hours", val)) {
@@ -3604,33 +3610,6 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
 	return spawned;
 }
 
-void SinglePlayerMode::deleteCampaignSaves() {
-	if(!campaignState().tough_guy)
-		return;
-	namespace fs = std::filesystem;
-	std::error_code ec;
-	fs::path data_dir("data");
-	if(fs::exists(data_dir, ec) && fs::is_directory(data_dir, ec)) {
-		for(const auto &entry : fs::directory_iterator(data_dir, ec)) {
-			if(!entry.is_regular_file(ec))
-				continue;
-			string fname = entry.path().filename().string();
-			if(fname.starts_with("campaign_save") && entry.path().extension() == ".xml")
-				fs::remove(entry.path(), ec);
-		}
-	}
-	fs::path saves_dir("data/saves");
-	if(fs::exists(saves_dir, ec) && fs::is_directory(saves_dir, ec)) {
-		for(const auto &entry : fs::directory_iterator(saves_dir, ec)) {
-			if(!entry.is_regular_file(ec))
-				continue;
-			if(entry.path().extension() == ".xml")
-				fs::remove(entry.path(), ec);
-		}
-	}
-	pushToast("Tough Guy Permadeath: all campaign saves deleted!");
-}
-
 void SinglePlayerMode::setPendingCameraTarget(const float3 &pos) {
 	m_pending_camera_target = pos;
 	m_has_pending_camera_target = true;
@@ -3677,23 +3656,6 @@ void SinglePlayerMode::triggerMissionFailed(const string &reason) {
 		}
 	}
 
-	if(campaignState().tough_guy) {
-		bool squad_wiped = (toLower(reason).find("wiped") != string::npos);
-		if(!squad_wiped) {
-			int alive = 0;
-			if(auto client_it = m_clients.find(0); client_it != m_clients.end()) {
-				for(const auto &pc_entry : client_it->second.pcs) {
-					const Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
-					if(pc_actor && !pc_actor->isDead())
-						alive++;
-				}
-			}
-			squad_wiped = (m_had_living_pc && alive == 0);
-		}
-		if(squad_wiped)
-			deleteCampaignSaves();
-	}
-
 	pushToast("MISSION FAILED: " + m_mission_fail_reason);
 }
 
@@ -3721,7 +3683,8 @@ void SinglePlayerMode::awardXP(int amount, const char *reason) {
 			recipients.emplace_back(name, nullptr);
 	}
 
-	int base_amount = state.tough_guy ? int(std::round(float(amount) * 1.5f)) : amount;
+	// Patch 1.27: "Tough Guy is now double XP"
+	int base_amount = state.tough_guy ? amount * 2 : amount;
 	int highest_level = 1;
 	bool leveled_any = false;
 	for(const auto &rec : recipients) {

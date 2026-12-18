@@ -5,6 +5,7 @@
 
 #include "audio/device.h"
 #include "game/character_rules.h"
+#include "game/retail_media.h"
 #include "game/single_player_mode.h"
 #include "hud/multi_player_menu.h"
 #include "io/game_loop.h"
@@ -122,6 +123,7 @@ void applyConfigAudio(const Config &cfg) {
 	audio::setMusicVolume(clamp(cfg.music_volume * master, 0.0f, 1.0f));
 	audio::setVoiceVolume(clamp(cfg.voice_volume * master, 0.0f, 1.0f));
 	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
+	audio::setMoviesVolume(clamp(cfg.movies_volume * master, 0.0f, 1.0f));
 }
 
 bool mapExistsInData(const string &map_name) {
@@ -2023,6 +2025,17 @@ MainMenuLoop::MainMenuLoop(GfxDevice &gfx_device)
 	applyConfigAudio(cfg);
 
 	startMusic();
+
+	// Retail misc.playedIntro: the intro movie plays automatically on the first launch
+	static bool s_startup_intro_checked = false;
+	if(!s_startup_intro_checked) {
+		s_startup_intro_checked = true;
+		if(!cfg.played_intro) {
+			cfg.played_intro = true;
+			cfg.save();
+			playIntroMovie(false);
+		}
+	}
 }
 
 MainMenuLoop::~MainMenuLoop() { m_intro_video.close(); }
@@ -2124,25 +2137,11 @@ void MainMenuLoop::launchFirstMission() {
 	launchMap(target_map, false);
 }
 
-void MainMenuLoop::playIntroMovie(bool start_campaign_after) {
+void MainMenuLoop::playIntroMovie(bool start_campaign_after, const char *movie) {
 	stopMusic();
 	m_intro_starts_campaign = start_campaign_after;
-	string intro_path;
-	std::error_code ec;
-	namespace fs = std::filesystem;
-	for(const fs::path &cand : {
-			fs::path("data/movies/intro.bik"),
-			fs::path("data/movies/Intro.bik"),
-			fs::path("data/movies/INTRO.BIK"),
-			fs::path(ResManager::instance().dataPath()) / "movies/intro.bik",
-			fs::path(ResManager::instance().dataPath()) / "movies/Intro.bik",
-			fs::path(ResManager::instance().dataPath()) / "movies/INTRO.BIK",
-		}) {
-		if(fs::exists(cand, ec) && fs::is_regular_file(cand, ec)) {
-			intro_path = cand.generic_string();
-			break;
-		}
-	}
+	string intro_path =
+		retail_media::findMovieFile(string(ResManager::instance().dataPath()), movie);
 	if(!intro_path.empty() && m_intro_video.open(intro_path))
 		m_mode = mode_intro_video;
 	else if(start_campaign_after)
@@ -2210,8 +2209,8 @@ void MainMenuLoop::startMusic() {
 		return;
 
 	const char *music_files[] = {
-		"data/music/gui/MX_ENV_MENU_MAIN1.mp3", "data/music/gui/MX_ENV_MENU_MAIN2.mp3",
-		"data/music/gui/MX_MENU_WORLDMAP1.mp3", "data/music/gui/MX_MENU_WORLDMAP2.mp3"};
+		// Retail main menu: gui/MX_ENV_MENU_MAIN + n (the WORLDMAP tracks belong to the world map)
+		"data/music/gui/MX_ENV_MENU_MAIN1.mp3", "data/music/gui/MX_ENV_MENU_MAIN2.mp3"};
 
 	m_music = audio::playMusic(music_files[rand() % arraySize(music_files)], 1.0f);
 	m_start_music_time = -1.0;
@@ -2322,10 +2321,10 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_select_char_dialog.get() == ev.source) {
 		m_select_char_dialog.reset();
-		if(ev.value == 1) { // TAKE -> play intro then launch Mission 1
+		if(ev.value == 1) { // TAKE -> Intro Slide Show (ss00) then launch Mission 1
 			setMenuButtonsVisible(true);
 			m_mode = mode_normal;
-			playIntroMovie(true);
+			playIntroMovie(true, "ss00.bik");
 		} else if(ev.value >= 100) { // MODIFY chosen initiate
 			openCharCreate(ev.value - 100);
 		} else if(ev.value == 2) { // CREATE blank custom initiate
@@ -2337,10 +2336,10 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_char_create_dialog.get() == ev.source) {
 		m_char_create_dialog.reset();
-		if(ev.value == 1) { // START CAMPAIGN -> play intro then launch Mission 1
+		if(ev.value == 1) { // START CAMPAIGN -> Intro Slide Show (ss00) then launch Mission 1
 			setMenuButtonsVisible(true);
 			m_mode = mode_normal;
-			playIntroMovie(true);
+			playIntroMovie(true, "ss00.bik");
 		} else { // CANCEL -> return to SelectCharDialog
 			launchNewCampaign();
 		}

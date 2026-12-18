@@ -16,6 +16,8 @@ struct MpLobbyPlayer {
 	vector<game::CustomSoldierDef> squad;
 
 	int totalSquadCost() const;
+	// Retail 1.27 applies net.gamePoints per character
+	int maxUnitCost() const;
 };
 
 class MpLobbyState {
@@ -60,7 +62,7 @@ class MpLobbyState {
   private:
 	string m_map_name;
 	string m_game_mode = "deathmatch";
-	int m_point_budget = 5000;
+	int m_point_budget = 10000; // net.gamePoints, per character
 	int m_max_squad_size = 6;
 	bool m_turn_based = false;
 	vector<MpLobbyPlayer> m_players;

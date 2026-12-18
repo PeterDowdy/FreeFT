@@ -269,7 +269,7 @@ void VideoPlayer::update(double time_diff) {
 		}
 		m_audio_started = true;
 		if(!audio_path.empty()) {
-			m_audio = audio::playVoice(audio_path, 1.0f);
+			m_audio = audio::playMovieAudio(audio_path, 1.0f);
 			if(!m_audio)
 				m_audio = audio::playMusic(audio_path, 1.0f);
 		}

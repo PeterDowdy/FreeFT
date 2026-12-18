@@ -3,6 +3,7 @@
 
 #include "hud/options.h"
 #include "audio/device.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 #include "hud/button.h"
 #include "res_manager.h"
@@ -417,6 +418,7 @@ void HudOptions::applyAudioPreview(const Config &cfg) {
 	audio::setMusicVolume(clamp(cfg.music_volume * master, 0.0f, 1.0f));
 	audio::setVoiceVolume(clamp(cfg.voice_volume * master, 0.0f, 1.0f));
 	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
+	audio::setMoviesVolume(clamp(cfg.movies_volume * master, 0.0f, 1.0f));
 }
 
 void HudOptions::rebuildQuickKeys() {
@@ -764,6 +766,9 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			return true;
 		} else if(event.source == m_btn_opt_done) {
 			m_pending_config.save();
+			// Retail game.difficulty is a live game option, not fixed at campaign start
+			game::SinglePlayerMode::campaignState().difficulty =
+				static_cast<game::Difficulty>(clamp(m_pending_config.difficulty, 0, 3));
 			applyAudioPreview(m_pending_config);
 			s_keybind_revision++;
 			m_options_session_active = false;

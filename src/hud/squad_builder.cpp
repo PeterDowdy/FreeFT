@@ -3,6 +3,8 @@
 
 #include "hud/squad_builder.h"
 
+#include "game/mp_options.h"
+
 #include "gfx/drawing.h"
 #include "hud/button.h"
 #include "hud/edit_box.h"
@@ -135,10 +137,14 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	m_btn_perk = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
 	ry += bh + sp + 6.0f;
 
-	float half_w = (rw - sp) * 0.5f;
-	m_btn_save_chr = makeBtn(FRect(float2(rx, ry), float2(rx + half_w, ry + bh)), "Save .chr");
-	m_btn_load_chr =
-		makeBtn(FRect(float2(rx + half_w + sp, ry), float2(rx + rw, ry + bh)), "Load .chr");
+	float third_w = (rw - sp * 2.0f) / 3.0f;
+	m_btn_save_chr = makeBtn(FRect(float2(rx, ry), float2(rx + third_w, ry + bh)), "Save .chr");
+	m_btn_load_chr = makeBtn(
+		FRect(float2(rx + third_w + sp, ry), float2(rx + third_w * 2 + sp, ry + bh)), "Load .chr");
+	// Retail premade pool (tables/mplayer.txt); the only choice when net.customChars is off
+	m_btn_premade = makeBtn(
+		FRect(float2(rx + third_w * 2 + sp * 2, ry), float2(rx + rw, ry + bh)), "Premade >");
+	m_btn_premade->setGreyed(game::mpPremadePool().empty());
 
 	// Bottom row: Pre-game Lobby Team, Ready, Close
 	float by = h - sp - bh;
@@ -342,6 +348,19 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 			setStatus(format("Failed to save %", path), s_err_color);
 		return true;
 	}
+	if(event.source == m_btn_premade.get()) {
+		const auto &pool = game::mpPremadePool();
+		if(!pool.empty()) {
+			m_premade_index = (m_premade_index + 1) % (int)pool.size();
+			s = pool[m_premade_index];
+			syncFromActiveSoldier();
+			syncToLobby();
+			setStatus(format("Premade %/%: % (% pts)", m_premade_index + 1, (int)pool.size(),
+							 s.name, game::evaluatePointBuyCost(s)),
+					  s_ok_color);
+		}
+		return true;
+	}
 	if(event.source == m_btn_load_chr.get()) {
 		string path = activeChrPath();
 		game::CustomSoldierDef loaded;
@@ -370,7 +389,8 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 	}
 	if(event.source == m_btn_ready.get()) {
 		if(!m_lobby->toggleReady(m_local_client_id))
-			setStatus("Squad exceeds point budget!", s_err_color);
+			setStatus(format("You must choose a squad with less than % points.", m_point_budget),
+					  s_err_color);
 		else
 			setStatus(isLocalReady() ? "Marked Ready for match!" : "Marked Not Ready.", s_ok_color);
 		refreshButtonLabels();
@@ -412,7 +432,10 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 	const auto &s = m_squad[m_active_slot];
 	int unit_cost = game::evaluatePointBuyCost(s);
 	int total_cost = totalSquadCost();
-	bool over_budget = total_cost > m_point_budget;
+	int max_unit_cost = 0;
+	for(const auto &unit : m_squad)
+		max_unit_cost = max(max_unit_cost, game::evaluatePointBuyCost(unit));
+	bool over_budget = max_unit_cost > m_point_budget; // per character (1.27)
 
 	FontStyle label_style{(IColor)mulAlpha(ColorId::white, alpha()),
 						  (IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::center};
@@ -434,8 +457,8 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 	FontStyle summary_style{(IColor)mulAlpha(budget_col, alpha()),
 							(IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::top};
 	string summary =
-		format("Slot %/%  |  Unit: % pts  |  Squad Total: % / % pts%  |  Team: %",
-			   m_active_slot + 1, (int)m_squad.size(), unit_cost, total_cost, m_point_budget,
+		format("Slot %/%  |  Unit: % / % pts  |  Squad Total: % pts%  |  Team: %",
+			   m_active_slot + 1, (int)m_squad.size(), unit_cost, m_point_budget, total_cost,
 			   over_budget ? " (OVER BUDGET!)" : "", localTeam() == 0 ? "Red" : "Blue");
 	m_font->draw(out, FRect(float2(r.x() + sp, summary_y), float2(r.ex() - sp, summary_y + 20)),
 				 summary_style, summary);

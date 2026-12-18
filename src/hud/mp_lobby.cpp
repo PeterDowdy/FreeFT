@@ -14,6 +14,13 @@ int MpLobbyPlayer::totalSquadCost() const {
 	return total;
 }
 
+int MpLobbyPlayer::maxUnitCost() const {
+	int out = 0;
+	for(const auto &s : squad)
+		out = max(out, game::evaluatePointBuyCost(s));
+	return out;
+}
+
 MpLobbyState::MpLobbyState() {
 	auto &local = ensurePlayer(0, "LocalPlayer");
 	local.squad.push_back(game::CustomSoldierDef());
@@ -110,7 +117,7 @@ bool MpLobbyState::isPlayerSquadValid(int client_id) const {
 	const auto *p = findPlayer(client_id);
 	if(!p || p->squad.empty() || (int)p->squad.size() > m_max_squad_size)
 		return false;
-	return p->totalSquadCost() <= m_point_budget;
+	return p->maxUnitCost() <= m_point_budget;
 }
 
 bool MpLobbyState::allPlayersReady() const {

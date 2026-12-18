@@ -44,7 +44,7 @@ class SquadBuilderDialog : public HudLayer {
 	MpLobbyState m_owned_lobby;
 	MpLobbyState *m_lobby = nullptr;
 	int m_local_client_id = 0;
-	int m_point_budget = 5000;
+	int m_point_budget = 10000;
 
 	vector<game::CustomSoldierDef> m_squad;
 	int m_active_slot = 0;
@@ -64,6 +64,8 @@ class SquadBuilderDialog : public HudLayer {
 	PHudButton m_btn_perk;
 	PHudButton m_btn_save_chr;
 	PHudButton m_btn_load_chr;
+	PHudButton m_btn_premade;
+	int m_premade_index = -1;
 	PHudButton m_btn_team;
 	PHudButton m_btn_ready;
 
