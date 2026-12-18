@@ -22,12 +22,17 @@ namespace combat_text {
 	enum class MsgClass {
 		system, // always logged (Message Flow: Very Little and up)
 		combat, // hit / miss / death lines (Message Flow: Default and up)
-		info,	// FreeFT status toasts (Message Flow: All)
+		info,	// inconsequential FreeFT toasts (Message Flow: All)
+		status, // consequential non-combat FreeFT toasts: skill / item results (Few and up)
 	};
 	enum class Sex { male, female, thing };
 
 	// Message Flow option (0=Very Little, 1=Few, 2=Default, 3=All): is this class logged?
 	bool passesMessageFlow(MsgClass, int message_flow);
+	// Message Flow class of a FreeFT status / toast message: mission, objective, promotion and
+	// save messages are system; turn / AP / ammo / enemy messages are combat; skill and item
+	// results are status; UI feedback (selection, fire mode, refusals) is info.
+	MsgClass classifyStatusMessage(Str text);
 
 	// ---- pure formatting helpers (unit tested) ----
 	string amountString(int damage);

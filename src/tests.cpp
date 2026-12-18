@@ -1347,6 +1347,29 @@ void testMpServerOptions() {
 	printf("  PASS\n");
 }
 
+// Message Flow classification of FreeFT's own status toasts (ui2)
+void testStatusMessageFlow() {
+	using namespace game::combat_text;
+	printf("Testing Message Flow status classification...\n");
+	CHECK(classifyStatusMessage("MISSION FAILED: Rex died") == MsgClass::system);
+	CHECK(classifyStatusMessage("New Objective: Find the generator") == MsgClass::system);
+	CHECK(classifyStatusMessage("Promoted to Brotherhood Knight") == MsgClass::system);
+	CHECK(classifyStatusMessage("Enemy turn in progress!") == MsgClass::combat);
+	CHECK(classifyStatusMessage("Not enough AP!") == MsgClass::combat);
+	CHECK(classifyStatusMessage("Out of ammo! Press R to reload.") == MsgClass::combat);
+	CHECK(classifyStatusMessage("Lockpick succeeded: door unlocked!") == MsgClass::status);
+	CHECK(classifyStatusMessage("Used RadAway (-50 RAD)") == MsgClass::status);
+	CHECK(classifyStatusMessage("Selected 3 of 4 squad members") == MsgClass::info);
+	CHECK(classifyStatusMessage("Door is not locked.") == MsgClass::info);
+	CHECK(classifyStatusMessage("No grenades in inventory!") == MsgClass::info);
+	// Very Little: system only; Few: + status; Default: + combat; All: + info
+	CHECK(!passesMessageFlow(MsgClass::status, 0) && passesMessageFlow(MsgClass::status, 1) &&
+		  !passesMessageFlow(MsgClass::combat, 1) && !passesMessageFlow(MsgClass::info, 2) &&
+		  passesMessageFlow(MsgClass::info, 3));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1365,6 +1388,7 @@ int main() {
 	testRetailMedia();
 	testMpServerOptions();
 	testRetailTimedEffects();
+	testStatusMessageFlow();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

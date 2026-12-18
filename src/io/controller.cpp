@@ -26,6 +26,7 @@
 #include "game/visibility.h"
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
+#include "game/combat_text.h"
 #include "hud/button.h"
 #include "hud/hud.h"
 #include "hud/options.h"
@@ -3966,7 +3967,10 @@ void Controller::showHudNotification(string text, float duration, bool log_to_co
 	if(text.starts_with("Interface: "))
 		return;
 	text = stripRetailColorTags(text);
-	if(!text.empty() && log_to_combat && !isTransientUiToast(text)) {
+	// Message Flow option: FreeFT's own status messages are classified like retail messages
+	if(!text.empty() && log_to_combat && !isTransientUiToast(text) &&
+	   combat_text::passesMessageFlow(combat_text::classifyStatusMessage(text),
+									  m_config.message_flow)) {
 		if(m_combat_log.empty() || m_combat_log.back() != text) {
 			m_combat_log.push_back(text);
 			while(m_combat_log.size() > 40)
