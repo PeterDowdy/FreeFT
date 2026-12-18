@@ -370,6 +370,11 @@ class Controller {
 	hud::TacticalCursor refineRetailCursor(hud::TacticalCursor) const;
 	void drawRetailPointer(Canvas2D &) const;
 	mutable bool m_tactical_cursor_drawn = false;
+	// TB end_turn panel (back/end_turn + btn/endtrn): TURN and CMBT buttons
+	bool endTurnPanelVisible() const;
+	FRect endTurnPanelRect() const;
+	void drawEndTurnPanel(Canvas2D &) const;
+	bool handleEndTurnPanelInput(const InputEvent &);
 	bool confirmSaveSlotAction(char action, int slot);
 
 	struct WarningBoxState {

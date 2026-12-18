@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <fwk/gfx/canvas_2d.h>
 #include "game/combat_text.h"
+#include "hud/main_panel.h"
 #include <fwk/gfx/font.h>
 #include <map>
 #include <fwk/vulkan/vulkan_window.h>
@@ -232,6 +233,7 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 }
 
 void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
+	drawEndTurnPanel(canvas);
 	// Gamma slider (Options > Video): FreeFT has no gamma ramp, approximate with a full-screen
 	// brighten/darken wash so the setting is not inert.
 	if(float g = m_config.gamma; std::abs(g - 1.0f) > 0.01f) {
@@ -507,6 +509,8 @@ void Controller::retailEndCharacterTurn() {
 }
 
 bool Controller::handleRetailHotkey(const InputEvent &event) {
+	if(handleEndTurnPanelInput(event))
+		return true;
 	if(event.type() != InputEventType::key_down)
 		return false;
 	bool alt = event.pressed(InputModifier::lalt) || event.pressed(InputModifier::ralt);
@@ -916,6 +920,113 @@ void Controller::drawRetailPointer(Canvas2D &canvas) const {
 	}
 	bool drawn = hud::drawRetailCursor(canvas, float2(mp), cursor);
 	window->showCursor(!drawn);
+}
+
+}
+
+namespace io {
+
+// back/end_turn.zar is 119x52: a title strip, a small left well (MP turn timer) and two 32x24
+// wells that take the 33x23 btn/endtrn_up/dn stones. Labels misc_turn ("TURN") and
+// misc_scombat ("CMBT"), tooltips help_text end_turn / end_combat. Placement (above the
+// right end of the main panel) is a FreeFT choice: no retail layout source.
+namespace {
+	const float2 s_et_size(119.0f, 52.0f);
+	const FRect s_et_buttons[2] = {FRect(40.0f, 21.0f, 73.0f, 44.0f),
+								   FRect(78.0f, 21.0f, 111.0f, 44.0f)};
+	const FRect s_et_title(8.0f, 4.0f, 111.0f, 17.0f);
+}
+
+bool Controller::endTurnPanelVisible() const {
+	const auto *sp = singlePlayerMode();
+	if(!sp || !m_hud || m_hub_modal != HubModal::none || m_dialogue_open || m_warning_box.open)
+		return false;
+	if(m_hud->selectedLayer() != hud::layer_none)
+		return false;
+	return sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb;
+}
+
+FRect Controller::endTurnPanelRect() const {
+	FRect panel = m_hud && m_hud->mainPanel() ? m_hud->mainPanel()->rect() : FRect();
+	float2 vp = float2(m_last_viewport_size);
+	float ex = panel.empty() ? vp.x : panel.ex();
+	float y = panel.empty() ? vp.y - 140.0f : panel.y();
+	float2 tl(std::floor(ex - s_et_size.x), std::floor(y - s_et_size.y));
+	return FRect(tl, tl + s_et_size);
+}
+
+void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
+	if(!endTurnPanelVisible())
+		return;
+	const auto *sp = singlePlayerMode();
+	FRect r = endTurnPanelRect();
+	if(PVImageView tex = res::getGuiTexture("back/end_turn")) {
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(r);
+	} else {
+		canvas.setMaterial({});
+		canvas.addFilledRect(r, FColor(0.25f, 0.2f, 0.12f, 0.95f));
+	}
+	auto &font = res::getFont("liberation_16");
+	bool enemy = sp->isEnemyTurn();
+	string title = enemy ? retailText("misc_computer", "Turn: Computer") :
+						   retailText("misc_yourturn", "Your Turn");
+	font.draw(canvas, s_et_title + r.min(),
+			  {enemy ? Color(255, 80, 60) : Color(196, 160, 40), ColorId::black, HAlign::center,
+			   VAlign::center},
+			  title);
+
+	float2 mp = float2(m_last_mouse_pos);
+	bool lmb = m_gfx_device.window_ref->inputState().isMouseButtonPressed(InputButton::left);
+	static const char *labels[2] = {"misc_turn", "misc_scombat"};
+	static const char *fallback[2] = {"TURN", "CMBT"};
+	static const char *tips[2] = {"end_turn", "end_combat"};
+	int hovered = -1;
+	for(int i = 0; i < 2; i++) {
+		FRect b = s_et_buttons[i] + r.min();
+		bool hover = inRect(mp, b);
+		if(hover)
+			hovered = i;
+		bool down = hover && lmb && !enemy;
+		if(PVImageView tex = res::getGuiTexture(down ? "btn/endtrn_dn" : "btn/endtrn_up")) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(b);
+		}
+		Color col = enemy ? Color(110, 110, 110) : Color(196, 160, 40);
+		font.draw(canvas, b + float2(down ? 1.0f : 0.0f, down ? 1.0f : 0.0f),
+				  {col, ColorId::black, HAlign::center, VAlign::center},
+				  retailText(labels[i], fallback[i]));
+	}
+	if(hovered >= 0) {
+		string tip = locale::helpText(tips[hovered], hovered ? "End Combat (Enter)" :
+															   "End Turn (Ctrl-Space)");
+		float2 ts = float2(font.evalExtents(tip).size());
+		float2 tl(clamp(mp.x - ts.x * 0.5f, 2.0f, float(m_last_viewport_size.x) - ts.x - 6.0f),
+				  r.y() - ts.y - 8.0f);
+		FRect box(tl, tl + ts + float2(6.0f, 4.0f));
+		canvas.setMaterial({});
+		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 0.85f));
+		font.draw(canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
+	}
+}
+
+bool Controller::handleEndTurnPanelInput(const InputEvent &event) {
+	if(!event.mouseButtonDown(InputButton::left) || !endTurnPanelVisible())
+		return false;
+	FRect r = endTurnPanelRect();
+	float2 mp = float2(event.mousePos());
+	if(!inRect(mp, r))
+		return false;
+	auto *sp = singlePlayerMode();
+	if(sp->isEnemyTurn())
+		return true;
+	if(inRect(mp, s_et_buttons[0] + r.min())) { // TURN = keys.cfg squadEndTurn
+		sp->endTurn();
+		m_selected_pcs = {sp->activePCIndex()};
+	} else if(inRect(mp, s_et_buttons[1] + r.min())) { // CMBT = leave turn-based (Enter)
+		retailToggleTurnBased();
+	}
+	return true;
 }
 
 }
