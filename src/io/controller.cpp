@@ -4396,7 +4396,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			max_hp = int(tgt_actor->proto().actor->hit_points);
 		SoldierRPG *trpg = sp->soldierRPGForEntity(tgt_actor->ref());
 		bool needs_hp = tgt_actor->hitPoints() < max_hp;
-		bool needs_limb = trpg && (trpg->crippled_arm || trpg->crippled_leg);
+		bool needs_limb = trpg && (trpg->crippled_arm || trpg->crippled_leg || trpg->injuries);
 		bool needs_poison = trpg && trpg->poison > 0;
 		if(!needs_hp && !needs_limb && !needs_poison) {
 			showHudNotification("Target does not require medical treatment.");
@@ -4421,9 +4421,10 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 				tgt_actor->adjustHitPoints(delta);
 			}
 			bool cured_limb = false;
-			if(trpg && (trpg->crippled_arm || trpg->crippled_leg)) {
+			if(trpg && (trpg->crippled_arm || trpg->crippled_leg || trpg->injuries)) {
 				trpg->crippled_arm = false;
 				trpg->crippled_leg = false;
+				trpg->injuries = 0;
 				cured_limb = true;
 			}
 			if(trpg && trpg->poison > 0)

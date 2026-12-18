@@ -126,6 +126,11 @@ struct SoldierRPG {
 	bool crippled_leg = false, crippled_arm = false, sneaking = false, overwatch = false,
 		 in_vehicle = false, unconscious = false, kia = false;
 	int aim_zone = 0;
+	// Retail crit injuries (Actor::InjuryBits; arms/legs mirror crippled_arm / crippled_leg)
+	int injuries = 0;
+	// Night Person: PE & IN currently carry the day penalty (-2 from the stored night value)
+	bool night_person_day = false;
+	bool mutate_used = false; // Mutate! trait swap spent
 	double bleedout_accum = 0.0;
 	double regen_accum = 0.0;
 	double glowing_aura_accum = 0.0;
@@ -320,6 +325,8 @@ class SinglePlayerMode : public GameMode {
 	// tag_skill: skill picked in the UI for Tag! (char_pickTag); -1 = lowest untagged combat skill
 	bool choosePerk(const string &perk_name, int tag_skill = -1);
 	bool toggleTrait(const string &trait_name);
+	// Mutate! perk: swaps one trait for another (once); UI prompt: char_loseTrait/char_pickTrait
+	bool mutateTrait(const string &lose, const string &pick);
 	bool hasAwareness() const;
 	int barterBuyPrice(int base_price) const;
 	int barterSellPrice(int base_price) const;
@@ -454,6 +461,9 @@ class SinglePlayerMode : public GameMode {
 	void saveWorldDelta();
 	void loadWorldDelta();
 	void pushToast(string msg);
+	// Night by the campaign clock (Night Person, Ghost, Night Vision)
+	bool isNight() const;
+	void updateNightPerson(SoldierRPG &);
 	string consumeToast();
 	int remainingObjectives() const;
 

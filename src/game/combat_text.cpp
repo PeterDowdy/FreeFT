@@ -34,7 +34,8 @@ namespace {
 		int aim_zone = 0;
 		bool crit = false;
 		bool knockout = false, knockdown = false, blind = false, cripple_arm = false,
-			 cripple_leg = false;
+			 cripple_leg = false, drop_weapon = false, weapon_damage = false;
+		int injury_location = 0; // retail location of a crit injury (0 = none)
 	};
 	vector<PendingCrit> s_pending_crits;
 	std::map<int, double> s_bark_cooldown; // entity index -> last bark time
@@ -285,12 +286,17 @@ string criticalHitSuffix(const CritResult &cr, Sex) {
 		parts.push_back(text("CriticalHitBypassArmour", " bypassing<sex1_his>defenses"));
 	if(cr.instant_kill)
 		parts.push_back(text("CriticalHitMegaDamage", " tearing<sex1_him>to pieces"));
-	else if(cr.dmg_mult >= 2.0f)
+	else if(cr.dmg_mult >= 2.0f || cr.double_damage)
 		parts.push_back(text("CriticalHitDoubleDamage", " scoring a wicked hit"));
 	if(cr.knockout)
 		parts.push_back(text("CriticalHitKnockout", " knocking<sex1_him>unconscious"));
 	else if(cr.knockdown)
 		parts.push_back(text("CriticalHitKnockOver", " smashing<sex1_him>to the ground"));
+	if(cr.weapon_damage)
+		parts.push_back(text("CriticalHitWeaponDamage", " destroying<sex1_his>means of attack"));
+	else if(cr.drop_weapon)
+		parts.push_back(text("CriticalHitDropWeapon",
+							 " neatly smacking<sex1_his>weapon out of<sex1_his>hands"));
 	string out;
 	for(size_t i = 0; i < parts.size(); i++) {
 		if(i > 0)
@@ -306,11 +312,15 @@ string criticalMissSuffix(const FumbleResult &fr, Sex, bool dropped_weapon) {
 		parts.push_back(text("CriticalMissDropWeapon", " dropping<sex1_his>weapon"));
 	if(fr.lose_ammo)
 		parts.push_back(text("CriticalMissLoseAmmo", " losing<sex1_his>ammo"));
+	if(fr.drop_ammo)
+		parts.push_back(text("CriticalMissDropAmmo", " dropping all<sex1_his>ammo"));
 	if(fr.weapon_jam)
 		parts.push_back(text("CriticalMissWeaponDamage", " damaging<sex1_his>weapon"));
 	if(fr.self_hit)
 		parts.push_back(text("CriticalMissHitSelf", " hitting<sex1_himself>"));
-	if(fr.lose_turn)
+	if(fr.critical_self)
+		parts.push_back(text("CriticalMissCriticalSelf", " critically hitting<sex1_himself>!"));
+	if(fr.lose_turn || fr.lose_ap)
 		parts.push_back(text("CriticalMissLoseAP", " stumbling badly"));
 	if(parts.empty())
 		parts.push_back(text("CriticalMissFumble", " must have been something in<sex1_his>eye"));
@@ -510,6 +520,9 @@ void noteCritical(EntityRef attacker, EntityRef target, const CritResult &cr, in
 	pc.blind = cr.blind;
 	pc.cripple_arm = cr.cripple_arm;
 	pc.cripple_leg = cr.cripple_leg;
+	pc.drop_weapon = cr.drop_weapon;
+	pc.weapon_damage = cr.weapon_damage;
+	pc.injury_location = cr.injury ? (int)cr.location : 0;
 }
 
 void reportDamage(const Actor *attacker, const Actor *target, int damage, int aim_zone) {
@@ -557,13 +570,12 @@ void reportDamage(const Actor *attacker, const Actor *target, int damage, int ai
 	if(is_crit && !target->isDead()) {
 		if(crit.knockout)
 			popup(target->ref(), text("POPUP_knockOut", "Knocked Out"));
-		else if(crit.knockdown)
-			popup(target->ref(), text("POPUP_stunned", "Stunned"));
-		int loc = crit.blind			 ? 3 :
-				  crit.cripple_arm ? 4 :
-				  crit.cripple_leg ? 7 :
-									 0;
-		if(loc)
+		if(crit.weapon_damage)
+			popup(target->ref(), text("POPUP_weaponDamage", "Damaged Weapon"));
+		else if(crit.drop_weapon)
+			popup(target->ref(), text("POPUP_dropWeapon", "Dropped Weapon"));
+		int loc = crit.injury_location;
+		if(loc > 0 && loc < 9)
 			popup(target->ref(), text(s_location_popups[loc], s_popup_fallback[loc]));
 	}
 
@@ -624,6 +636,9 @@ void reportDeath(const Actor *person, DeathId death) {
 }
 
 void reportAttack(const Actor *attacker) { bark(attacker, "Attack", 0.08f); }
+// Bark chances are UNDOCUMENTED (same scale as the other categories).
+void reportAdvance(const Actor *actor) { bark(actor, "Advance", 0.25f); }
+void reportFlee(const Actor *actor) { bark(actor, "Flee", 0.5f); }
 
 vector<Message> drainMessages() {
 	s_clock += 1.0 / 30.0; // coarse UI clock for bark cooldowns (drained once per frame)

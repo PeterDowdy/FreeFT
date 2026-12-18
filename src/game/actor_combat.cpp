@@ -1,0 +1,361 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+// Retail critical hits, injuries and status effects of actors (catalogue §3.6-3.9).
+
+#include "game/actor.h"
+#include "game/all_orders.h"
+#include "game/character_rules.h"
+#include "game/combat_rules.h"
+#include "game/combat_text.h"
+#include "game/crit_table.h"
+#include <cstdio>
+#include "game/death_match.h"
+#include "game/item.h"
+#include "game/single_player_mode.h"
+#include "game/weapon.h"
+#include "game/world.h"
+#include "sys/locale.h"
+
+namespace game {
+
+namespace {
+	bool hasEntry(const vector<string> &list, const char *name) {
+		for(auto &s : list)
+			if(s == name)
+				return true;
+		return false;
+	}
+
+	// Doctor vs Science term of the crit chance: vtable+0x100 of the target (inferred: organic).
+	bool isOrganic(const Actor &actor) {
+		string race = combat_text::combatRace(&actor);
+		for(const char *mech : {"Robot", "GunTurret", "Tank", "Hummer", "Scouter", "APC", "Car",
+								"DuneBuggy"})
+			if(race.rfind(mech, 0) == 0)
+				return false;
+		return true;
+	}
+
+	// UNDOCUMENTED: the retail stat roll (vtable+0x3CC) formula is unknown; LK x 10%.
+	bool luckRoll(int luck, float rand01) { return rand01 < float(luck) * 0.1f; }
+}
+
+bool Actor::retailNpcUnarmed(int &unarmed, int &str) const {
+	int xp = 0, agi = 0;
+	return !m_retail_unarmed.empty() &&
+		   sscanf(m_retail_unarmed.c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) == 4;
+}
+
+const SoldierRPG *Actor::combatSheet() const {
+	if(const auto *sp = SinglePlayerMode::activeInstance())
+		return sp->soldierRPGForEntity(ref());
+	const World *w = world();
+	const auto *dm = w ? dynamic_cast<const DeathMatchServer *>(w->gameMode()) : nullptr;
+	if(!dm)
+		return nullptr;
+	const CustomSoldierDef *def = dm->soldierDef(ref());
+	if(!def)
+		return nullptr;
+	struct Cached {
+		CustomSoldierDef def;
+		SoldierRPG rpg;
+	};
+	static std::map<const CustomSoldierDef *, Cached> cache;
+	auto it = cache.find(def);
+	if(it == cache.end() || !sameSoldierSheet(it->second.def, *def)) {
+		Cached c;
+		c.def = *def;
+		int *stats[7] = {&c.rpg.str, &c.rpg.per, &c.rpg.end, &c.rpg.cha,
+						 &c.rpg.intel, &c.rpg.agi, &c.rpg.lck};
+		for(int i = 0; i < 7; i++)
+			*stats[i] = def->special[i];
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			c.rpg.skills[i] = i < CustomSoldierDef::kNumSkills ? def->skills[i] : 0;
+		c.rpg.perks = def->perks;
+		c.rpg.traits = def->traits;
+		c.rpg.race = def->race;
+		it = cache.insert_or_assign(def, std::move(c)).first;
+	}
+	return &it->second.rpg;
+}
+
+int Actor::sheetWeaponSkill(const SoldierRPG &rpg, const Weapon &weapon, const string &mode_skill) {
+	auto sk = [&](SkillId id) { return rpg.skills[(int)id]; };
+	if(mode_skill == "smallGuns")
+		return sk(SkillId::small_guns);
+	if(mode_skill == "bigGuns")
+		return sk(SkillId::big_guns);
+	if(mode_skill == "energyWeapons")
+		return sk(SkillId::energy_weapons);
+	if(mode_skill == "unarmed")
+		return sk(SkillId::unarmed);
+	if(mode_skill == "meleeWeapons" || mode_skill == "melee")
+		return sk(SkillId::melee);
+	if(mode_skill == "throwing")
+		return sk(SkillId::throwing);
+	switch(weapon.isDummy() ? WeaponClass::unarmed : weapon.classId()) {
+	case WeaponClass::unarmed:
+		return sk(SkillId::unarmed);
+	case WeaponClass::club:
+	case WeaponClass::knife:
+	case WeaponClass::spear:
+		return sk(SkillId::melee);
+	case WeaponClass::heavy:
+	case WeaponClass::minigun:
+	case WeaponClass::rocket:
+		return sk(SkillId::big_guns);
+	default:
+		return sk(SkillId::small_guns);
+	}
+}
+
+float Actor::sheetDamageMultiplier(const SoldierRPG &rpg, const Weapon &weapon) {
+	RetailDerivedStats derived = retailDerivedStats(rpg);
+	float mult = 1.0f + float(derived.bonus_damage) / 100.0f;
+	bool melee = weapon.isDummy() || weapon.classId() == WeaponClass::unarmed ||
+				 weapon.classId() == WeaponClass::club || weapon.classId() == WeaponClass::knife ||
+				 weapon.classId() == WeaponClass::spear;
+	if(melee) {
+		float base = max(1.0f, weapon.isDummy() ? 1.0f : weapon.estimateDamage(false));
+		mult *= (base + float(derived.melee_damage)) / base;
+	}
+	return max(0.0f, mult);
+}
+
+int Actor::injuries() const {
+	int bits = m_injuries;
+	if(const auto *sp = SinglePlayerMode::activeInstance())
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+			bits |= rpg->injuries;
+			// crippled_arm / crippled_leg are the persistent (healable) PC flags
+			if(!rpg->crippled_arm)
+				bits &= ~injury_arms;
+			else if(!(bits & injury_arms))
+				bits |= injury_right_arm;
+			if(!rpg->crippled_leg)
+				bits &= ~injury_legs;
+			else if(!(bits & injury_legs))
+				bits |= injury_right_leg;
+		}
+	return bits;
+}
+
+void Actor::addInjuries(int bits) {
+	if(auto *sp = SinglePlayerMode::activeInstance())
+		if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+			if(!rpg->crippled_arm)
+				rpg->injuries &= ~injury_arms;
+			if(!rpg->crippled_leg)
+				rpg->injuries &= ~injury_legs;
+			rpg->injuries |= bits;
+			if(bits & injury_arms)
+				rpg->crippled_arm = true;
+			if(bits & injury_legs)
+				rpg->crippled_leg = true;
+			return;
+		}
+	m_injuries |= bits;
+}
+
+void Actor::clearInjuries() {
+	m_injuries = 0;
+	if(auto *sp = SinglePlayerMode::activeInstance())
+		if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+			rpg->injuries = 0;
+			rpg->crippled_arm = rpg->crippled_leg = false;
+		}
+}
+
+void Actor::applyStun(float seconds) {
+	bool was_stunned = isStunned();
+	m_stun_timer = max(m_stun_timer, seconds);
+	if(!was_stunned)
+		combat_text::popup(ref(), locale::get("POPUP_stunned", "Stunned"));
+}
+
+int Actor::statusHitModifier(bool as_target) const {
+	// "Being Immobile, Concussed, Winded or Injured will also reduce your chance to hit"; a
+	// target in one of these states is easier to hit (Manual p.30). The amounts are
+	// UNDOCUMENTED (catalogue rows 82-83): 10 points per state.
+	int bits = injuries();
+	int count = 0;
+	if(isImmobile())
+		count++;
+	if(bits & injury_concussed)
+		count++;
+	if(bits & injury_winded)
+		count++;
+	if(bits & (injury_arms | injury_legs | injury_blinded))
+		count++;
+	int mod = 10 * count;
+	if(!as_target) {
+		// Blinded "affects Perception", Stunned "effects Perception and Agility": applied as a
+		// to-hit penalty here (UNDOCUMENTED amounts: -10 each).
+		if(bits & injury_blinded)
+			mod += 10;
+		if(isStunned())
+			mod += 10;
+	}
+	return as_target ? mod : -mod;
+}
+
+CritResult Actor::rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,
+									 bool hth) {
+	CritResult none;
+	if(target.isDead() || target.isDying())
+		return none;
+	auto rnd = [this]() { return random(); };
+
+	const auto *sp = SinglePlayerMode::activeInstance();
+	const SoldierRPG *rpg = combatSheet();
+	const SoldierRPG *trpg = target.combatSheet();
+
+	const AttackMode *mode = currentAttackMode();
+	const WeaponMode *wmode = nullptr;
+	if(!weapon.isDummy() || weapon.proto().modes.size()) {
+		if(mode)
+			wmode = weapon.proto().findMode(*mode);
+		if(!wmode && !weapon.proto().modes.empty())
+			wmode = &weapon.proto().modes.front();
+	}
+
+	RetailCritChanceParams p;
+	if(rpg) {
+		RetailDerivedStats derived = retailDerivedStats(*rpg);
+		p.crit_stat = derived.crit_chance;
+		p.doctor = rpg->skills[(int)SkillId::doctor];
+		p.science = rpg->skills[(int)SkillId::science];
+		p.strength = rpg->str;
+		p.sneaking = rpg->sneaking;
+		p.jinxed = hasEntry(rpg->traits, "Jinxed");
+		p.slayer = hasEntry(rpg->perks, "Slayer");
+		p.weapon_skill = sheetWeaponSkill(*rpg, weapon, wmode ? wmode->skill : string());
+	} else {
+		// UNDOCUMENTED: retail NPC stats live in their .ent files, which FreeFT does not
+		// import: Critical Chance = LK 5, ST 5, weapon skill 50.
+		p.crit_stat = 5;
+		p.weapon_skill = 50;
+		// Converted maps carry the retail ST and Unarmed skill of each NPC
+		int unarmed = 0, str = 0;
+		if(retailNpcUnarmed(unarmed, str)) {
+			p.strength = str;
+			if(weapon.isDummy() || weapon.classId() == WeaponClass::unarmed)
+				p.weapon_skill = unarmed;
+		}
+	}
+	if(trpg) {
+		p.jinxed |= hasEntry(trpg->traits, "Jinxed");
+		p.target_unarmed = trpg->skills[(int)SkillId::unarmed];
+		p.target_melee = trpg->skills[(int)SkillId::melee];
+	}
+	p.location = retailLocationFromAimZone(aim_zone, random());
+	p.mode_crit = wmode ? wmode->crit_chance : 0;
+	p.target_prone = target.stance() == Stance::prone;
+	p.target_down = target.m_order && target.m_order->typeId() == OrderTypeId::get_hit;
+	float3 to_target = target.pos() - pos();
+	float2 dir2(to_target.x, to_target.z);
+	p.distance_tiles = length(dir2) / world_units_per_retail_tile;
+	if(length(dir2) > 0.01f)
+		p.from_behind = dot(target.actualDir(), dir2 / length(dir2)) > 0.0f;
+	p.target_organic = isOrganic(target);
+	p.target_ac = target.armorClass();
+	p.unarmed = weapon.classId() == WeaponClass::unarmed ||
+				(mode && (*mode == AttackMode::punch || *mode == AttackMode::kick));
+
+	bool better_crits = rpg && hasEntry(rpg->perks, "Better Criticals");
+	bool heavy_handed = rpg && hasEntry(rpg->traits, "Heavy Handed");
+
+	CritResult out;
+	out.location = p.location;
+	bool any_crit = false;
+
+	// General table (0x61A420)
+	int margin = retailGeneralCritChance(p) - retailRandInt(0.0f, 100.0f, rnd);
+	if(margin <= 0 && rpg) {
+		RangeClass rc = wmode ? wmode->range_class : RangeClass::short_range;
+		if(hth && p.slayer) // Slayer: Hand2Hand range class
+			margin = retailRandInt(1.0f, 100.0f, rnd);
+		else if(!hth && hasEntry(rpg->perks, "Sniper") &&
+				(rc == RangeClass::long_range || rc == RangeClass::scoped) &&
+				luckRoll(rpg->lck, random()))
+			margin = retailRandInt(1.0f, 100.0f, rnd);
+	}
+	if(margin > 0) {
+		int roll = retailCritEffectRoll(margin, better_crits, heavy_handed, rnd);
+		out.merge(rollRetailCrit(CritTable::general, p.location, roll, rnd));
+		any_crit = true;
+	}
+	// HtH table (0x61AB00)
+	if(hth) {
+		int hth_margin = retailHtHCritChance(p) - retailRandInt(0.0f, 100.0f, rnd);
+		if(hth_margin > 0) {
+			int roll = retailCritEffectRoll(hth_margin, better_crits, heavy_handed, rnd);
+			out.merge(rollRetailCrit(p.unarmed ? CritTable::unarmed : CritTable::melee,
+									 p.location, roll, rnd));
+			any_crit = true;
+		}
+	}
+	if(!any_crit)
+		return none;
+
+	// Bonehead: knock-out chance -50% (first rank), -25% more after (gui/pip/bonehead.txt)
+	if(out.knockout && sp && sp->resistsKnockout(target.ref(), random()))
+		out.knockout = false;
+	out.finalize();
+	int target_luck = trpg ? trpg->lck : 5;
+	out.dmg_mult = retailCritDamageMultiplier(out, luckRoll(target_luck, random()), rnd);
+	return out;
+}
+
+bool Actor::dropEquippedWeapon(bool destroy) {
+	const Weapon &weapon = m_inventory.weapon();
+	if(weapon.isDummy() || weapon == m_inventory.dummyWeapon() || !weapon.proto().lootable)
+		return false;
+	Item item = weapon;
+	int id = m_inventory.unequip(ItemType::weapon);
+	if(id == -1)
+		return false;
+	m_inventory.remove(id, 1);
+	if(!destroy)
+		addNewEntity<ItemEntity>(pos(), item, 1);
+	return true;
+}
+
+void Actor::applyRetailCritical(Actor &target, const CritResult &cr, const float3 &dir) {
+	if(!cr.any() || target.isDead())
+		return;
+	int bits = 0;
+	if(cr.winded)
+		bits |= injury_winded;
+	if(cr.concussed)
+		bits |= injury_concussed;
+	if(cr.blind)
+		bits |= injury_blinded;
+	if(cr.cripple_arm)
+		bits |= cr.right_side ? injury_right_arm : injury_left_arm;
+	if(cr.cripple_leg)
+		bits |= cr.right_side ? injury_right_leg : injury_left_leg;
+	if(bits)
+		target.addInjuries(bits);
+
+	// CriticalHitDropWeapon "smacking his weapon out of his hands"; CriticalHitWeaponDamage
+	// "destroying his means of attack" (FreeFT has no item condition: the weapon is destroyed).
+	if(cr.weapon_damage)
+		target.dropEquippedWeapon(true);
+	else if(cr.drop_weapon)
+		target.dropEquippedWeapon(false);
+
+	if((cr.knockdown || cr.knockout) && !target.isDying()) {
+		float3 knock_dir(dir.x, 0.0f, dir.z);
+		float len = length(knock_dir);
+		// FreeFT fall animation parameters (retail knock-back distance / durations ❓)
+		float force_mag = cr.knockout ? 9.0f : 7.0f;
+		float3 knock_force = len > 0.01f ? (knock_dir / len) * force_mag :
+										   float3(force_mag, 0.0f, 0.0f);
+		float stun_time = cr.knockout ? 4.5f : 2.5f;
+		target.setOrder(POrder(new GetHitOrder(knock_force, stun_time)), true);
+	}
+}
+
+}

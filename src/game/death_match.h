@@ -285,6 +285,11 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	std::map<int, ClientInfo> m_client_infos;
 	std::map<int, int> m_team_overrides;
 	std::map<int, float> m_client_turn_ap;
+	// Real-time (CTB) MP: per-soldier action points, regenerated at net ctbSpeed (ap_regen %)
+	std::map<EntityRef, float> m_ctb_ap;
+	void tickCtbAP(double time_diff);
+	// Returns false (and tells the client) if the soldier lacks AP for the order; else pays.
+	bool payCtbAP(int client_id, EntityRef actor_ref, const Order &order);
 	std::map<int, double> m_objective_cooldowns;
 	std::map<pair<int, int>, ScavengerTrack> m_scavenger_tracks;
 	std::map<int, EntityRef> m_vehicle_drivers;

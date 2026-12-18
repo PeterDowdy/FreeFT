@@ -143,6 +143,7 @@ set(SOURCES_freeft_game
     game/chr_format.cpp
     game/character_rules.cpp
     game/container.cpp
+    game/actor_combat.cpp
     game/combat_rules.cpp
     game/combat_text.cpp
     game/crit_table.cpp

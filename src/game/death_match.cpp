@@ -4,7 +4,11 @@
 #include "game/death_match.h"
 #include "game/actor.h"
 #include "game/chr_format.h"
+#include "game/all_orders.h"
+#include "game/character_rules.h"
 #include "game/orders/idle.h"
+#include "game/single_player_mode.h"
+#include "game/weapon.h"
 #include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
@@ -1459,6 +1463,8 @@ bool DeathMatchServer::dismountClientVehicle(int client_id) {
 void DeathMatchServer::tick(double time_diff) {
 	bool match_state_dirty = false;
 	m_server_clock += time_diff;
+	if(!m_turn_based)
+		tickCtbAP(time_diff);
 	if(m_all_games_played) {
 		// net.numGames reached: the server stops rematching on this map
 		m_match_sync_timer += time_diff;
@@ -2325,7 +2331,21 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			}
 			return;
 		}
-		GameModeServer::onMessage(sr, msg_type, source_id);
+		// Retail MP is Continuous Turn Based: attacks cost the weapon's AP and AP regenerate
+		// at the server's AP Regeneration Rate (catalogue §6.3, §3.1 row 10).
+		EntityRef actor_ref;
+		POrder order;
+		actor_ref.load(sr);
+		order.reset(Order::construct(sr));
+		auto cit = m_clients.find(source_id);
+		if(!order || cit == m_clients.end())
+			return;
+		for(const auto &pc : cit->second.pcs)
+			if(pc.entityRef() == actor_ref) {
+				if(payCtbAP(source_id, actor_ref, *order))
+					sendOrder(std::move(order), actor_ref);
+				break;
+			}
 		return;
 	}
 	if(msg_type == MessageId::update_client) {
@@ -3131,6 +3151,58 @@ const UserMessage DeathMatchClient::userMessage(UserMessageType type) {
 	}
 
 	return UserMessage();
+}
+
+}
+
+namespace game {
+
+static float ctbMaxAP(const Actor &actor) {
+	// Retail AP: 5 + AG / 2 (character_rules.h); actors without a sheet: 10 (UNDOCUMENTED)
+	if(const SoldierRPG *sheet = actor.combatSheet())
+		return float(max(1, retailDerivedStats(*sheet).max_ap));
+	return 10.0f;
+}
+
+void DeathMatchServer::tickCtbAP(double time_diff) {
+	// Same UNDOCUMENTED base rate as single player CTB (a full pool in 5 s at ctbSpeed 1),
+	// scaled by the AP Regeneration Rate option (game.ctbSpeed, 25..200 %).
+	constexpr float full_refill_seconds = 5.0f;
+	float speed = float(m_options.ap_regen) / 100.0f;
+	for(auto it = m_ctb_ap.begin(); it != m_ctb_ap.end();) {
+		const Actor *actor = m_world.refEntity<Actor>(it->first);
+		if(!actor || actor->isDead()) {
+			it = m_ctb_ap.erase(it);
+			continue;
+		}
+		float max_ap = ctbMaxAP(*actor);
+		it->second = min(max_ap, it->second + float(time_diff) * speed * max_ap / full_refill_seconds);
+		++it;
+	}
+}
+
+bool DeathMatchServer::payCtbAP(int client_id, EntityRef actor_ref, const Order &order) {
+	if(order.typeId() != OrderTypeId::attack)
+		return true; // CTB movement is free (Manual p.29)
+	const Actor *actor = m_world.refEntity<Actor>(actor_ref);
+	if(!actor)
+		return false;
+	const auto &attack = static_cast<const AttackOrder &>(order);
+	Weapon weapon = actor->inventory().weapon();
+	AttackMode mode = attack.m_mode ? *attack.m_mode : AttackMode::single;
+	if(mode == AttackMode::kick && actor->kickWeapon())
+		weapon = Weapon(*actor->kickWeapon());
+	float cost = float(weapon.proto().apCost(mode));
+	auto it = m_ctb_ap.find(actor_ref);
+	if(it == m_ctb_ap.end())
+		it = m_ctb_ap.emplace(actor_ref, ctbMaxAP(*actor)).first;
+	if(it->second < cost) {
+		sendSystemMessage(client_id, format("Not enough AP (% / % required).", (int)it->second,
+											(int)cost));
+		return false;
+	}
+	it->second -= cost;
+	return true;
 }
 
 }

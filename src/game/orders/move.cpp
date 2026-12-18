@@ -3,6 +3,8 @@
 
 #include "game/orders/move.h"
 #include "game/actor.h"
+#include "game/character_rules.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 #include "net/socket.h"
 
@@ -31,9 +33,24 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 		int3 cur_pos = (int3)pos();
 		if(cur_pos == order.m_target_pos)
 			return false;
+		if(isImmobile()) // both legs crippled: "you cannot walk"
+			return false;
 
 		if(!world()->findPath(order.m_path, cur_pos, order.m_target_pos, ref()))
 			return false;
+
+		// Retail sneak.txt: "You cannot run and sneak at the same time"; perk.txt Silent Running:
+		// "Without this Perk, you would automatically stop Sneaking if you ran."
+		if(order.m_please_run)
+			if(auto *sp = SinglePlayerMode::activeInstance())
+				if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref());
+				   rpg && rpg->sneaking && retailPerkRank(*rpg, "Silent Running") <= 0) {
+					rpg->sneaking = false;
+					if(m_stance == Stance::crouch &&
+					   m_proto.simpleAnimId(Action::run, Stance::stand) != -1)
+						m_stance = Stance::stand;
+					sp->pushToast("Exited Sneak mode: you cannot run and sneak at the same time.");
+				}
 
 		if(order.m_please_run && m_proto.simpleAnimId(Action::run, m_stance) == -1)
 			order.m_please_run = 0;

@@ -63,10 +63,17 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			auto mode = validateAttackMode(order.m_mode);
 			if(!mode)
 				return failOrder();
-			if(weapon.needAmmo() && !m_inventory.ammo().count) {
+			// Cell-powered melee weapons need the mode's retail `Ammo Usage` (cattle prod
+			// overload uses 10 charges, other modes 1).
+			int needed = isMelee(*mode) ? max(1, weapon.proto().ammoUsage(*mode)) : 1;
+			if(*mode != AttackMode::kick && weapon.needAmmo() &&
+			   m_inventory.ammo().count < needed) {
 				replicateSound(weapon.soundId(WeaponSoundType::out_of_ammo), pos());
 				return failOrder();
 			}
+			// Both arms crippled: "you cannot attack with weapons" (kicks still work)
+			if(!canUseArms() && mode != AttackMode::kick)
+				return failOrder();
 
 			order.m_is_kick_weapon = mode == AttackMode::kick;
 			order.m_mode = mode;
@@ -125,8 +132,9 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		// Single player uses retail's percentage roll per projectile (catalogue §3.3 row 67):
 		// the roll decides hit/miss and the projectile is only aimed accordingly.
 		// Shots at a position (no target entity) and multiplayer keep the physical spread.
-		const bool use_roll = SinglePlayerMode::activeInstance() && target != nullptr &&
-							  target->typeId() == EntityId::actor;
+		// The MP server rolls too when the shooter has a stored soldier sheet (§6.5).
+		const bool use_roll = (SinglePlayerMode::activeInstance() || combatSheet()) &&
+							  target != nullptr && target->typeId() == EntityId::actor;
 		auto fire_one = [&](float spread, float dmg_mod, bool allow_aimed) {
 			if(use_roll) {
 				float chance = retailHitChance(weapon, target, mode == AttackMode::burst);
@@ -171,7 +179,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 	} else {
 		if(event == EntityEvent::hit) {
-			if(weapon.needAmmo() && !m_inventory.useAmmo(1))
+			if(weapon.needAmmo() && !m_inventory.useAmmo(max(1, weapon.proto().ammoUsage(mode))))
 				return false;
 			makeImpact(order.m_target, weapon);
 		}
