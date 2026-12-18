@@ -34,6 +34,7 @@
 #include "res_manager.h"
 #include "sys/gfx_device.h"
 #include "sys/locale.h"
+#include "sys/retail_messages.h"
 #include "sys/retail_keys.h"
 
 #include <algorithm>
@@ -3672,6 +3673,13 @@ void Controller::showHudNotification(string text, float duration, bool log_to_co
 	if(text.starts_with("Interface: "))
 		return;
 	text = stripRetailColorTags(text);
+	if(const auto *sp = singlePlayerMode()) {
+		const PlayableCharacter *pc = sp->pcAt(sp->activePCIndex());
+		text = retail_messages::toRetail(text, m_locale_strings,
+										 pc ? pc->character().name() : string());
+		if(text.empty())
+			return;
+	}
 	// Message Flow option: FreeFT's own status messages are classified like retail messages
 	if(!text.empty() && log_to_combat && !isTransientUiToast(text) &&
 	   combat_text::passesMessageFlow(combat_text::classifyStatusMessage(text),
