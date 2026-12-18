@@ -161,6 +161,9 @@ set(SOURCES_freeft_game
     game/projectile.cpp
     game/proto.cpp
     game/retail_entities.cpp
+    game/retail_campaign.cpp
+    game/retail_campaign_data.cpp
+    game/retail_campaign_spawn.cpp
     game/single_player_mode.cpp
     game/sprite.cpp
     game/sprite_legacy.cpp

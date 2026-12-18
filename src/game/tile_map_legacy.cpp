@@ -4,6 +4,7 @@
 #include "tile_map.h"
 
 #include "game/retail_entities.h"
+#include "game/retail_campaign.h"
 #include "game/tile.h"
 
 #include <algorithm>
@@ -953,22 +954,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return "tut2c.xml";
 			if(mname == "tut2c")
 				return "bunker01.xml";
-			if(mname.size() == 9 && mname.compare(0, 7, "mission") == 0) {
-				int num = atoi(mname.c_str() + 7);
-				if(num >= 1 && num <= 4)
-					return "bunker01.xml";
-				if(num >= 5 && num <= 8)
-					return "bunker02.xml";
-				if(num >= 9 && num <= 12)
-					return "bunker03.xml";
-				if(num >= 15 && num <= 19)
-					return "bunker04.xml";
-				if(num >= 21 && num <= 25)
-					return "bunker05.xml";
-				if(num == 26)
-					return "VICTORY";
-			}
-			return "";
+			// Retail act routing (mission_to_cd.txt) and the m24 -> m25 -> m26 chain
+			return retail::exitDestination(mname);
 		};
 
 		vector<DoorSpec> doors;
@@ -2201,7 +2188,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					   lo == "campaign variable" || lo == "global variable" ||
 					   lo == "team alignment" || lo == "check team alignment" ||
 					   lo == "skill check" || lo == "difficulty" || lo == "time of day" ||
-					   lo == "combat mode";
+					   lo == "combat mode" || lo == "gui open";
 			};
 
 			struct ParsedOp {
@@ -2218,6 +2205,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string cmp_op;
 				bool negate = false;
 				bool is_or = false;
+				bool campaign = false; // "Campaign" scope flag of Variable / Set Variable
 			};
 			struct ParsedTrigger {
 				string name;
@@ -2271,13 +2259,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							cand.pop_back();
 						if(isPrintable(cand)) {
 							ptrig.name = std::move(cand);
+							// Header after the name: f32 (1.0 / 2.0) + 6 bytes; the last byte is
+							// the re-arm (repeatable) flag.
 							int after_name = h + 4 + nlen;
-							if(after_name + 2 <= first_esh) {
-								unsigned char b0 = (unsigned char)bytes[after_name];
-								unsigned char b1 = (unsigned char)bytes[after_name + 1];
-								if(b0 <= 1 && b1 <= 1)
-									ptrig.repeatable = (b1 != 0);
-							}
+							if(after_name + 10 <= first_esh)
+								ptrig.repeatable = bytes[after_name + 9] != 0;
 							break;
 						}
 					}
@@ -2491,6 +2477,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							int bv = (bytes[cur] != 0) ? 1 : 0;
 							if(lo_fname == "repeatable" || lo_fname == "repeat")
 								ptrig.repeatable = (bv != 0);
+							else if(lo_fname == "campaign")
+								pop.campaign = (bv != 0);
 							else if(lo_fname == "not" || lo_fname == "negate" ||
 									lo_fname == "invert" || lo_fname == "inverted")
 								pop.negate = (bv != 0);
@@ -2578,6 +2566,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							onode.addAttrib("negate", 1);
 						if(op.is_or)
 							onode.addAttrib("logic", "or");
+						if(op.campaign)
+							onode.addAttrib("campaign", 1);
 					}
 				}
 			}

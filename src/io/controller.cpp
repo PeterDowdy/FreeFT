@@ -8,6 +8,7 @@
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
+#include "game/retail_campaign.h"
 #include "game/death_match.h"
 #include "game/door.h"
 #include "game/game_mode.h"
@@ -277,14 +278,6 @@ static string wrapText(const Font &font, const string &text, float max_width) {
 	return result;
 }
 
-struct RecruitDef {
-	const char *name;
-	const char *role;
-	const char *actor_proto;
-	const char *species;
-	int cost;
-};
-
 static int currentBunkerTier(Str map_name) {
 	if(map_name.startsWith("bunker05"))
 		return 5;
@@ -315,7 +308,7 @@ static const char *bunkerNameForTier(int tier) {
 static const char *quartermasterNameForTier(int tier) {
 	switch(clamp(tier, 1, 5)) {
 	case 2:
-		return "Quartermaster Kerr";
+		return "Quartermaster Caligari";
 	case 3:
 		return "Quartermaster Arugula";
 	case 4:
@@ -339,152 +332,6 @@ static const char *mechanicNameForTier(int tier) {
 		return "Mechanic Allen";
 	default:
 		return "Mechanic Smith";
-	}
-}
-
-static vector<RecruitDef> recruitsForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return {
-			{"Stitch", "Combat Medic", "male", "Human", 0},
-			{"Farsight", "Recon Sniper", "female", "Human", 0},
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Buster", "Attack Hound", "dog", "Dog", 250},
-			{"Rebecca", "Energy Tech", "female", "Human", 450},
-		};
-	case 3:
-		return {
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
-			{"Buster", "Attack Hound", "dog", "Dog", 250},
-			{"Mandy", "Ghoul Marksman", "ghoul", "Ghoul", 400},
-			{"Goliath", "Big Guns Brute", "mutant", "Super Mutant", 650},
-		};
-	case 4:
-		return {
-			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"BOS-Bot", "Security Drone", "robot", "Robot", 850},
-			{"Kerrigan", "Plasma Specialist", "female", "Human", 650},
-			{"Buster", "Attack Hound", "dog", "Dog", 250},
-		};
-	case 5:
-		return {
-			{"BOS-Bot", "Security Drone", "robot", "Robot", 850},
-			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"Omega-7", "Assault Automaton", "robot", "Robot", 1000},
-			{"Valkyrie", "Elite Paladin", "female", "Human", 900},
-		};
-	default:
-		return {
-			{"Stitch", "Combat Medic", "male", "Human", 0},
-			{"Farsight", "Recon Sniper", "female", "Human", 0},
-			{"Jax", "Heavy Weapons", "male", "Human", 300},
-			{"Ice", "Assault Trooper", "male", "Human", 400},
-			{"Fargo", "Stealth Scout", "male", "Human", 350},
-			{"Rebecca", "Energy Tech", "female", "Human", 500},
-		};
-	}
-}
-
-struct MerchantItemDef {
-	const char *display_name;
-	const char *proto_id;
-	ProtoId proto_type;
-	int count;
-	int cost;
-};
-
-static constexpr int s_merchant_item_count = 11;
-
-static vector<MerchantItemDef> quartermasterStockForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return {
-			{"AK-47", "ak47", ProtoId::weapon, 1, 400},
-			{"M16 Assault Rifle", "m16", ProtoId::weapon, 1, 550},
-			{"Sniper Rifle", "sniper_rifle", ProtoId::weapon, 1, 750},
-			{"Pancor Jackhammer", "pancor_jackhammer", ProtoId::weapon, 1, 650},
-			{"Metal Armour", "metal_armour", ProtoId::armour, 1, 600},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
-			{"Stimpak", "stimpak", ProtoId::other, 1, 100},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Doctor's Bag", "doctors_bag", ProtoId::other, 1, 250},
-			{"Buffout", "buffout", ProtoId::other, 1, 180},
-			{"Healing Powder", "healing_powder", ProtoId::other, 1, 60},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	case 3:
-		return {
-			{"M16 Assault Rifle", "m16", ProtoId::weapon, 1, 550},
-			{"M249 SAW", "m249_saw", ProtoId::weapon, 1, 950},
-			{"Laser Rifle", "laser_rifle", ProtoId::weapon, 1, 900},
-			{"Rocket Launcher", "rocket_launcher", ProtoId::weapon, 1, 1200},
-			{"Environmental Armour", "environmental_armour", ProtoId::armour, 1, 1100},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
-			{"AP Rockets (x10)", "rocket_ap", ProtoId::ammo, 10, 320},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Mentats", "mentats", ProtoId::other, 1, 180},
-			{"Rad-X", "rad_x", ProtoId::other, 1, 150},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	case 4:
-		return {
-			{"Heavy Laser Rifle", "heavy_laser_rifle", ProtoId::weapon, 1, 1250},
-			{"Plasma Rifle", "plasma_rifle", ProtoId::weapon, 1, 1400},
-			{"Browning M2", "browning_m2", ProtoId::weapon, 1, 1500},
-			{"Bozar", "bozar", ProtoId::weapon, 1, 1650},
-			{"Power Armour", "power_armour", ProtoId::armour, 1, 1800},
-			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"Plasma Grenade", "plasma_grenade", ProtoId::other, 1, 220},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Trauma Kit", "trauma_kit", ProtoId::other, 1, 300},
-			{"Stealth Boy", "stealth_boy", ProtoId::other, 1, 350},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	case 5:
-		return {
-			{"Gauss Rifle", "gauss_rifle", ProtoId::weapon, 1, 1900},
-			{"Pulse Rifle", "pulse_rifle", ProtoId::weapon, 1, 2100},
-			{"Gatling Laser", "gatling_laser", ProtoId::weapon, 1, 2200},
-			{"Gauss Minigun", "gauss_minigun", ProtoId::weapon, 1, 2500},
-			{"Vindicator Minigun", "vindicator", ProtoId::weapon, 1, 2400},
-			{"Power Armour", "power_armour", ProtoId::armour, 1, 1800},
-			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
-			{"Plasma Grenade", "plasma_grenade", ProtoId::other, 1, 220},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Trauma Kit", "trauma_kit", ProtoId::other, 1, 300},
-			{"Stealth Boy", "stealth_boy", ProtoId::other, 1, 350},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	default:
-		return {
-			{"Hunting Rifle", "hunting_rifle", ProtoId::weapon, 1, 220},
-			{"MP5 SMG", "mp5", ProtoId::weapon, 1, 300},
-			{"AK-47", "ak47", ProtoId::weapon, 1, 400},
-			{"Leather Armour", "leather_armour", ProtoId::armour, 1, 250},
-			{"Metal Armour", "metal_armour", ProtoId::armour, 1, 600},
-			{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"Stimpak", "stimpak", ProtoId::other, 1, 100},
-			{"RadAway", "rad_away", ProtoId::other, 1, 140},
-			{"Frag Grenade", "frag_grenade", ProtoId::other, 1, 120},
-			{"Frag Mine", "mine_frag", ProtoId::other, 1, 150},
-			{"Healing Powder", "healing_powder", ProtoId::other, 1, 60},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
 	}
 }
 
@@ -523,30 +370,30 @@ static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world
 		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
 		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
 		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.45f, 0.28f},
-		{"Peoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
+		{"Preoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
 		{"Quincy", "Mission 06", "mission06.xml", 0.60f, 0.48f},
 		{"Mardin", "Mission 07", "mission07.xml", 0.71f, 0.16f},
 	},
 	{
-		{"St. Louis", "Mission 08", "mission08.xml", 0.09f, 0.22f},
+		{"Springfield", "Mission 08", "mission08.xml", 0.09f, 0.22f},
 		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.19f, 0.52f},
-		{"Jefferson", "Mission 09", "mission09.xml", 0.27f, 0.20f},
-		{"Kansas City", "Mission 10", "mission10.xml", 0.36f, 0.48f},
-		{"Osceola", "Mission 11", "mission11.xml", 0.29f, 0.78f},
-		{"Junction City", "Mission 12", "mission12.xml", 0.45f, 0.74f},
+		{"St.Louis", "Mission 09", "mission09.xml", 0.27f, 0.20f},
+		{"Jefferson", "Mission 10", "mission10.xml", 0.36f, 0.48f},
+		{"Kansas City", "Mission 11", "mission11.xml", 0.29f, 0.78f},
+		{"Osceolla", "Mission 12", "mission12.xml", 0.45f, 0.74f},
 		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.48f, 0.24f},
-		{"Springfield", "Mission 15", "mission15.xml", 0.60f, 0.52f},
-		{"Coldwater", "Mission 16", "mission16.xml", 0.69f, 0.24f},
+		{"Junction City", "Mission 15", "mission15.xml", 0.60f, 0.52f},
+		{"Great Bend", "Mission 16", "mission16.xml", 0.69f, 0.24f},
 	},
 	{
-		{"Newton", "Mission 17", "mission17.xml", 0.09f, 0.24f},
-		{"Canyon City", "Mission 19", "mission19.xml", 0.19f, 0.56f},
+		{"Coldwater", "Mission 17", "mission17.xml", 0.09f, 0.24f},
+		{"Newton", "Mission 19", "mission19.xml", 0.19f, 0.56f},
 		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.29f, 0.22f},
-		{"Buena Vista", "Mission 21", "mission21.xml", 0.34f, 0.76f},
-		{"Scott City", "Mission 22", "mission22.xml", 0.45f, 0.48f},
-		{"Great Bend", "Mission 23", "mission23.xml", 0.52f, 0.20f},
-		{"Gunnison", "Mission 24", "mission24.xml", 0.57f, 0.76f},
-		{"Cheyenne Mtn", "Mission 25", "mission25.xml", 0.66f, 0.50f},
+		{"Canyon City", "Mission 21", "mission21.xml", 0.34f, 0.76f},
+		{"Beuna Vista", "Mission 22", "mission22.xml", 0.45f, 0.48f},
+		{"Scott City", "Mission 23", "mission23.xml", 0.52f, 0.20f},
+		{"Cheyenne Mtn", "Mission 24", "mission24.xml", 0.57f, 0.76f},
+		{"Vault 0", "Mission 25", "mission25.xml", 0.66f, 0.50f},
 		{"Vault 0", "Mission 26", "mission26.xml", 0.70f, 0.18f},
 	},
 };
@@ -989,21 +836,22 @@ static bool isWorldNodeUnlocked(const CampaignState &state, int page, int idx, S
 	   isMissionCompleted(state.completed_missions, node.map_file) ||
 	   isMissionCompleted(state.unlocked_missions, node.map_file))
 		return true;
-	int flat = p * s_world_map_nodes_per_page + i;
-	if(flat <= 1) // bunker01 & mission01 start unlocked
+	// Retail: locations are uncovered by the bunker "Open Mission" / "Set Mission State"
+	// triggers (keys such as mission_name_04, stored as map files); only Brahmin Wood starts
+	// visited. Bunker Alpha is kept reachable as the FreeFT campaign hub.
+	if(game::retail::startsUnlocked(node.map_file) || mapNamesMatch(node.map_file, "bunker01.xml"))
 		return true;
-	for(int k = flat - 1; k >= 0; k--) {
-		const auto &prev =
-			s_world_map_pages[k / s_world_map_nodes_per_page][k % s_world_map_nodes_per_page];
-		if(Str(prev.map_file).startsWith("mission"))
-			return isMissionCompleted(state.completed_missions, prev.map_file);
+	for(const auto &key : state.unlocked_missions) {
+		string map = game::retail::mapForKey(key);
+		if(!map.empty() && mapNamesMatch(map, node.map_file))
+			return true;
 	}
-	return true;
+	return false;
 }
 
 static void nextUncompletedMissionBriefing(const CampaignState &state, int bunker_tier,
 										   string &out_officer, string &out_text) {
-	out_officer = bunker_tier >= 4 ? "General Dekker" : "General Barnaky";
+	out_officer = bunker_tier >= 3 ? "General Dekker" : "General Barnaky";
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			const auto &node = s_world_map_pages[p][i];
@@ -1584,12 +1432,22 @@ template <class T> static const T *asPtr(const T *p) { return p; }
 template <class T> static const T *asPtr(const T &r) { return &r; }
 
 static string formatRank(const string &rank) { return rank.empty() ? "Initiate" : rank; }
-static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) {
-	return game::retail::recruitTierRankIndex(min_rank_idx);
-}
+// Retail recruits carry their real rank index (recruit .ent Rank field)
+static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) { return min_rank_idx; }
 
 static const char *recruitMinRankName(int min_rank_idx) {
-	return game::retail::rankName(game::retail::recruitTierRankIndex(min_rank_idx));
+	return game::retail::rankName(min_rank_idx);
+}
+
+// Recruiter list: recruits whose pool tag was added by "Modify RecruitPool list" (plus anyone
+// already hired), in bos.cam order.
+static vector<RetailRecruit> recruiterList(const CampaignState &state) {
+	vector<RetailRecruit> out;
+	for(const auto &r : BunkerRoster::allRecruits())
+		if(state.unlock_all_missions || state.hired_recruits.count(r.name) ||
+		   BunkerRoster::isRecruitAvailable(r, state.recruit_pool_tags))
+			out.push_back(r);
+	return out;
 }
 
 static const char *aimZoneName(int zone) {
@@ -2210,7 +2068,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	if(m_hub_modal == HubModal::recruit) {
 		constexpr int rows_per_page = 6;
 		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-		const auto &recruits = BunkerRoster::allRecruits();
+		const auto recruits = recruiterList(state);
 		int max_scroll = max(0, (int)recruits.size() - rows_per_page);
 		m_recruit_scroll = clamp(m_recruit_scroll, 0, max_scroll);
 
@@ -2240,11 +2098,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name.c_str());
 				}
 			} else {
-				if(rec.min_bunker > bunker_tier && !state.unlock_all_missions) {
-					m_modal_status = stdFormat("%s requires %s or higher.", rec.name.c_str(),
-											   bunkerNameForTier(rec.min_bunker));
-					return;
-				}
 				int req_rank_idx = recruitMinRankToBrotherhoodIdx(rec.min_rank_idx);
 				if(req_rank_idx > sp->brotherhoodRankIndex() && !state.unlock_all_missions) {
 					m_modal_status = stdFormat("%s requires rank %s or higher.", rec.name.c_str(),
@@ -2308,8 +2161,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	} else if(m_hub_modal == HubModal::merchant) {
 		constexpr int rows_per_page = 5;
 		int base_bunker_tier = currentBunkerTier(m_world->mapName());
-		auto stock = BunkerRoster::buildQuartermasterStock(
-			base_bunker_tier, state.quartermaster_tier, sp->unlockedQuartermasterItems());
+		auto stock = BunkerRoster::buildQuartermasterStock(state.quartermaster_tags,
+															sp->unlockedQuartermasterItems());
 		Actor *actor = getActor();
 		int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
 		int max_buy_scroll = max(0, (int)stock.size() - rows_per_page);
@@ -4822,7 +4675,12 @@ void Controller::handleSpeechTag(const string &tag) {
 		return;
 	}
 	if(tag == "CAMPAIGN_VICTORY") {
-		openHubModal(HubModal::ending_choice);
+		// Retail: mission26 triggers pick the ending (end_A..end_D movie) and go to the Win
+		// Screen; there is no ending choice.
+		auto *sp = singlePlayerMode();
+		char ending = sp ? sp->retailEnding() : 0;
+		showDialogue(ending ? stdFormat("VICTORY (Ending %c)", ending) : string("VICTORY"),
+					 "The Brotherhood of Steel campaign is complete.");
 		return;
 	}
 	Str map_name = m_world->mapName();
@@ -5888,6 +5746,20 @@ void Controller::onInput(const InputEvent &event) {
 			if(clicked_actor && clicked_actor->factionId() <= 0 && !clicked_actor->isDead() &&
 			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
 				const string &npc_tag = clicked_actor->tag();
+				// Retail: clicking a unit plays its bound Click Speech node, which the bunker
+				// triggers test with "Speech Occured" (e.g. Barnaky_Z00_W moves the squad to the
+				// next bunker).
+				string click_speech, click_text;
+				if(auto *sp = singlePlayerMode(); sp && !npc_tag.empty()) {
+					click_speech = trySpeechForActor(sp->triggerVM(), npc_tag);
+					if(!click_speech.empty()) {
+						sp->triggerVM().noteSpeechOccurred(click_speech);
+						click_text = lookupLocale(click_speech, "");
+						string stem = toLowerCopy(mapStem(m_world->mapName()));
+						if(click_text.empty() && stem.starts_with("bunker") && stem.size() >= 8)
+							click_text = lookupLocale("B" + stem.substr(6, 2) + "_" + click_speech, "");
+					}
+				}
 				if(npc_tag == "Recruits") {
 					openHubModal(HubModal::recruit);
 				} else if(npc_tag == "Octavius" || npc_tag == "Kerr" ||
@@ -5897,7 +5769,11 @@ void Controller::onInput(const InputEvent &event) {
 						  npc_tag == "Patches" || npc_tag.starts_with("Med")) {
 					triggerBunkerMedic();
 				} else if(npc_tag == "Barnaky" || npc_tag == "GenDekker") {
-					triggerBunkerBriefing();
+					if(!click_text.empty())
+						showDialogue(npc_tag == "Barnaky" ? "General Barnaky" : "General Dekker",
+									 click_text);
+					else
+						triggerBunkerBriefing();
 				} else if(npc_tag == "Smith" || npc_tag.starts_with("Mech")) {
 					openHubModal(HubModal::mechanic);
 				} else if(m_world->mapName() == "tut1.xml") {
@@ -6134,6 +6010,24 @@ void Controller::update(double time_diff) {
 			float3 listener_pos = mid_ray.at(isect.distance());
 			audio::setListener(listener_pos, float3(0, 0, 0), normalize(float3(-1, 0, -1)));
 		}
+	}
+
+	if(auto *sp_gui = singlePlayerMode()) {
+		// Feeds the retail "Gui Open" trigger condition (tut1 Loot / Char / Inv screens)
+		string gui, other;
+		if(m_hub_modal == HubModal::loot_transfer) {
+			gui = "Loot";
+			if(auto *cont = m_world->refEntity<Container>(m_loot_target_ref))
+				other = cont->tag();
+			else if(auto *dead = m_world->refEntity<Actor>(m_loot_target_ref))
+				other = dead->tag();
+		} else if(m_hub_modal == HubModal::char_sheet ||
+				  (m_hud && m_hud->selectedLayer() == hud::layer_character)) {
+			gui = "Char";
+		} else if(m_hud && m_hud->selectedLayer() == hud::layer_inventory) {
+			gui = "Inv";
+		}
+		sp_gui->setOpenGui(std::move(gui), std::move(other));
 	}
 
 	if(actor && actor->isDead())
@@ -9771,7 +9665,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	constexpr int rows_per_page = 6;
 	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
 	int player_rank = sp->brotherhoodRankIndex();
-	const auto &recruits = BunkerRoster::allRecruits();
+	const auto recruits = recruiterList(state);
 	int total = (int)recruits.size();
 	int scroll = clamp(m_recruit_scroll, 0, max(0, total - rows_per_page));
 	int cur_page = (scroll / rows_per_page) + 1;
@@ -9802,7 +9696,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		const auto &rec = recruits[idx];
 		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
 						state.squad_roster.end();
-		bool bunker_locked = rec.min_bunker > bunker_tier && !state.unlock_all_missions;
+		bool bunker_locked = false;
 		bool rank_locked =
 			recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) > player_rank &&
 			!state.unlock_all_missions;
@@ -9831,7 +9725,8 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 						  final_cost < rec.cost ?
 							  stdFormat("%d Sc (CHA -%d)", final_cost, rec.cost - final_cost) :
 							  stdFormat("%d Sc", final_cost);
-		string tag0 = rec.tag_skills[0].empty() ? string("General") : rec.tag_skills[0];
+		string tag0 = rec.tag_skills[0] < 0 ? string("General") :
+												 string(SoldierRPG::skillName(rec.tag_skills[0]));
 		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name.c_str(),
 									 rec.race.c_str(), tag0.c_str(), cost_str.c_str());
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 6.0f),
@@ -9843,12 +9738,11 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		string sub_text =
 			stdFormat("S:%d P:%d E:%d C:%d I:%d A:%d L:%d | %s", rec.special[0], rec.special[1],
 					  rec.special[2], rec.special[3], rec.special[4], rec.special[5],
-					  rec.special[6], bunkerNameForTier(rec.min_bunker));
+					  rec.special[6], recruitMinRankName(rec.min_rank_idx));
 		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 26.0f),
 				  {(IColor)FColor(0.68f, 0.80f, 0.70f, 0.90f), ColorId::black}, sub_text);
 
 		string action_text = in_squad	   ? "[IN SQUAD: Dismiss]" :
-							 bunker_locked ? stdFormat("[%s]", bunkerNameForTier(rec.min_bunker)) :
 							 rank_locked   ? stdFormat("[Req: %s]",
 													   recruitMinRankName(rec.min_rank_idx)) :
 											 "[RECRUIT]";
@@ -9914,13 +9808,12 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	drawRetailPanel(canvas, panel, "back/BarterNew", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
 
 	int base_bunker_tier = currentBunkerTier(m_world->mapName());
-	int bunker_tier = clamp(base_bunker_tier + state.quartermaster_tier, 1, 5);
+	int bunker_tier = clamp(base_bunker_tier, 1, 5);
 	auto stock = BunkerRoster::buildQuartermasterStock(
-		base_bunker_tier, state.quartermaster_tier,
-		sp ? sp->unlockedQuartermasterItems() : vector<string>{});
+		state.quartermaster_tags, sp ? sp->unlockedQuartermasterItems() : vector<string>{});
 	int barter_skill = sp ? sp->activeBarterSkill() : 0;
-	string title = stdFormat("%s (Tier %d) — %s  |  Scrip: %d  |  Barter: %d%%",
-							 quartermasterNameForTier(bunker_tier), bunker_tier,
+	string title = stdFormat("%s — %s  |  Scrip: %d  |  Barter: %d%%",
+							 quartermasterNameForTier(bunker_tier),
 							 locale::get("equipMenu_barter", "BARTER"), state.scrip, barter_skill);
 	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);

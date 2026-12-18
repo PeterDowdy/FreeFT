@@ -10,6 +10,7 @@
 #include "game/door.h"
 #include "game/impact.h"
 #include "game/proto.h"
+#include "game/retail_campaign.h"
 #include "game/single_player_mode.h"
 #include "game/trigger.h"
 #include "game/world.h"
@@ -42,6 +43,17 @@ bool ciEquals(const string &a, const string &b) {
 			return false;
 	}
 	return true;
+}
+
+// Retail campaign-scope variables (Set Variable with "Campaign" set) are all CVAR_* plus
+// SPRINGFIELD_EXISTS; maps converted before the flag was emitted rely on the name.
+bool isCampaignVariable(const string &name) {
+	string up = name;
+	while(!up.empty() && std::isspace((unsigned char)up.front()))
+		up.erase(up.begin());
+	for(char &c : up)
+		c = (char)std::toupper((unsigned char)c);
+	return up.starts_with("CVAR_") || up == "SPRINGFIELD_EXISTS";
 }
 
 bool ciContains(const string &haystack, const string &needle) {
@@ -950,6 +962,15 @@ bool isPcEntity(SinglePlayerMode &sp, EntityRef ref) {
 
 } // namespace
 
+ProtoIndex TriggerVM::retailItemProto(const string &retail_name) {
+	return resolveRetailItemProto(retail_name);
+}
+
+bool TriggerVM::spawnPositionNear(World &world, const float3 &anchor, const float3 &bbox_size,
+								  float3 &out_pos) {
+	return findSpawnPositionNear(world, anchor, bbox_size, out_pos);
+}
+
 void TriggerVM::addDebriefLine(const string &line) {
 	if(line.empty())
 		return;
@@ -1303,6 +1324,8 @@ void TriggerVM::loadForMap(ZStr map_name) {
 				 op_lo == "actor has item" || op_lo == "unit health percent" ||
 				 op_lo == "check health percent");
 			op.is_condition = ciEquals(kind, "cond") || (!explicit_action && is_known_cond);
+			if(op_lo == "gui open") // retail condition; older converted maps list it as an action
+				op.is_condition = true;
 			op.p1 = string(op_node.tryAttrib("p1", ""));
 			op.p2 = string(op_node.tryAttrib("p2", ""));
 			op.p3 = string(op_node.tryAttrib("p3", ""));
@@ -1312,6 +1335,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 			op.cmp_op = string(op_node.tryAttrib("op", ""));
 			op.negate = (op_node.tryAttrib<int>("negate", 0) != 0);
 			op.is_or = ciEquals(string(op_node.tryAttrib("logic", "")), "or");
+			op.campaign = (op_node.tryAttrib<int>("campaign", 0) != 0);
 			if(op.name.empty())
 				continue;
 			if(op.is_condition)
@@ -1474,6 +1498,17 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 	if(lo == "never" || lo == "false")
 		return false;
 
+	if(lo == "gui open") {
+		// Gui: Loot / Char / Inv (empty: no interface open); Other Unit: loot target
+		const string &open = sp.openGui();
+		if(op.p1.empty())
+			return open.empty();
+		if(!ciEquals(open, op.p1))
+			return false;
+		const string &other = sp.openGuiOther();
+		return op.p2.empty() || (!other.empty() && (ciContains(other, op.p2) || ciContains(op.p2, other)));
+	}
+
 	if(lo == "variable" || lo == "mission variable" || lo == "campaign variable" ||
 	   lo == "global variable") {
 		int cur = 0;
@@ -1510,6 +1545,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 	if(lo == "quantity - player") {
 		string metric, cmp;
 		splitMetricCmp(op.p2, metric, cmp);
+		if(metric == "reputation") {
+			// mission26 "Good Player" tests Reputation > 0; its "Bad Player" twin has no
+			// comparator and is taken as the complement (<= 0).
+			int rep = SinglePlayerMode::campaignState().karma;
+			if(op.cmp_op.empty())
+				return rep <= op.v;
+			return compareValue(rep, op, cmp);
+		}
 		if(isHumanPlayerRef(op.p1)) {
 			int alive_pcs = 0;
 			int dead_pcs = 0;
@@ -2060,7 +2103,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			else if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
 				val = 0;
 			m_vars[op.p1] = val;
-			if(sp.hasGlobalVar(op.p1))
+			if(op.campaign || isCampaignVariable(op.p1) || sp.hasGlobalVar(op.p1))
 				sp.setGlobalVar(op.p1, val);
 			else
 				sp.setScriptVar(op.p1, val);
@@ -2402,12 +2445,30 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		return;
 	}
 
-	if(lo == "end mission" || lo == "mission complete") {
-		if(toLower(op.p1).find("fail") != string::npos ||
-		   toLower(op.p2).find("fail") != string::npos)
+	if(lo == "end mission") {
+		// Exit to: World Map / Fail Screen / Death Screen / Win Screen
+		string dest = toLower(op.p1 + " " + op.p2);
+		if(dest.find("fail") != string::npos || dest.find("death") != string::npos) {
 			sp.triggerMissionFailed(op.p1);
-		else
-			sp.triggerMissionComplete(op.p1);
+		} else if(dest.find("win") != string::npos) {
+			sp.triggerMissionComplete("VICTORY");
+		} else {
+			string cur = world.mapName();
+			const retail::Location *loc = retail::findLocationByMap(cur);
+			bool encounter = toLower(cur).starts_with("missiony") ||
+							 (loc && loc->kind == retail::LocationKind::special);
+			if((loc && loc->is_bunker) || encounter)
+				sp.requestWorldMap();
+			else
+				sp.triggerMissionComplete(SinglePlayerMode::nextCampaignMap(cur));
+		}
+		return;
+	}
+
+	if(lo == "mission complete") {
+		// Marks MISSION_NAME_xx (or the bunker) complete; the map is left through the exit grid
+		// or a following "End Mission".
+		sp.markMissionComplete(op.p1);
 		return;
 	}
 
@@ -2415,15 +2476,21 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(!op.p1.empty()) {
 			m_vars["mission_open_" + op.p1] = 1;
 			sp.setGlobalVar("mission_open_" + op.p1, 1);
-			SinglePlayerMode::campaignState().unlocked_missions.insert(op.p1);
-			sp.pushToast("Mission unlocked: " + op.p1);
+			string map = retail::mapForKey(op.p1);
+			auto &unlocked = SinglePlayerMode::campaignState().unlocked_missions;
+			if(unlocked.insert(!map.empty() ? map : op.p1).second) {
+				const retail::Location *loc = retail::findLocationByKey(op.p1);
+				sp.pushToast("Mission unlocked: " +
+							 string(loc && loc->name[0] ? loc->name : op.p1.c_str()));
+			}
 		}
 		return;
 	}
 
 	if(lo == "brain extraction") {
-		sp.pushToast("Brain Extraction complete — Vault 0 Calculator neutralized!");
-		sp.triggerMissionComplete("VICTORY");
+		// Retail: the extractor effect only; the trigger then sets Player_Gives_Brain /
+		// General_Gives_Brain and the VICTORY triggers play end_A..end_D.
+		sp.pushToast("Brain extraction in progress...");
 		return;
 	}
 
@@ -2443,59 +2510,25 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "modify recruitpool" || lo == "modify recruitpool list") {
-		int delta = (op.v != 0 ? op.v : 1);
-		m_vars["recruit_pool"] += delta;
+		// Adds a recruitsPool tag (bos.cam): its recruits become available at the recruit master
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.recruit_pool_tier += delta;
-		sp.setGlobalVar("recruit_pool", cs.recruit_pool_tier);
-
-		string unlocked_name;
-		for(const string &cand : {op.p1, op.p2}) {
-			if(!cand.empty() && !isComparisonToken(cand)) {
-				string key = "recruit_unlock_" + cand;
-				m_vars[key] = 1;
-				sp.setGlobalVar(key, 1);
-				if(unlocked_name.empty())
-					unlocked_name = cand;
-			}
+		if(!op.p1.empty() && !isComparisonToken(op.p1) && cs.recruit_pool_tags.insert(op.p1).second) {
+			m_vars["recruit_unlock_" + op.p1] = 1;
+			sp.setGlobalVar("recruit_unlock_" + op.p1, 1);
+			if(!retail::recruitsForTags({op.p1}).empty())
+				sp.pushToast("Brotherhood Recruit Pool updated.");
 		}
-		if(!unlocked_name.empty())
-			sp.pushToast("Brotherhood Recruit Pool updated: " + unlocked_name + " available!");
-		else
-			sp.pushToast("Brotherhood Recruit Pool updated.");
 		return;
 	}
 
 	if(lo == "modify quartermaster" || lo == "add items to quartermaster list") {
-		int bonus = op.v > 0 ? op.v : 250;
+		// Adds a quarterMaster tag (campaign.txt): its items join (or with -1000 leave) the stock
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.quartermaster_tier += 1;
-		cs.scrip += bonus;
-		sp.setGlobalVar("quartermaster_tier", cs.quartermaster_tier);
-
-		string unlocked_item;
-		for(const string &cand : {op.p1, op.p2}) {
-			if(!cand.empty() && !isComparisonToken(cand)) {
-				string key = "qm_unlock_" + cand;
-				m_vars[key] = 1;
-				sp.setGlobalVar(key, 1);
-				if(ProtoIndex pid = resolveRetailItemProto(cand); pid.isValid()) {
-					string pkey = "qm_unlock_" + string(getProto(pid).id);
-					m_vars[pkey] = 1;
-					sp.setGlobalVar(pkey, 1);
-				}
-				if(unlocked_item.empty())
-					unlocked_item = cand;
-			}
+		if(!op.p1.empty() && !isComparisonToken(op.p1) && cs.quartermaster_tags.insert(op.p1).second) {
+			m_vars["qm_unlock_" + op.p1] = 1;
+			sp.setGlobalVar("qm_unlock_" + op.p1, 1);
+			sp.pushToast("Quartermaster requisition list updated.");
 		}
-		if(!unlocked_item.empty())
-			sp.pushToast("Quartermaster unlocked " + unlocked_item + " (Tier " +
-						 std::to_string(cs.quartermaster_tier) + ", +" + std::to_string(bonus) +
-						 " Scrip)");
-		else
-			sp.pushToast("Quartermaster requisition updated (Tier " +
-						 std::to_string(cs.quartermaster_tier) + ", +" + std::to_string(bonus) +
-						 " Scrip)");
 		return;
 	}
 
@@ -2519,9 +2552,12 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "modify karma" || lo == "modify reputation" || lo == "add reputation") {
-		int delta = (op.v != 0) ? op.v : 5;
+		// Retail "Reputation Amount" (+-100 per use; titles on a +-1000 scale)
+		int delta = op.v;
+		if(delta == 0)
+			return;
 		SinglePlayerMode::campaignState().karma += delta;
-		sp.pushToast("Karma " + string(delta > 0 ? "+" : "") + std::to_string(delta));
+		sp.pushToast("Reputation " + string(delta > 0 ? "+" : "") + std::to_string(delta));
 		return;
 	}
 
@@ -2546,6 +2582,13 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(!mv.empty()) {
 			m_vars["last_bink_movie"] = 1;
 			m_pending_movie = mv;
+			// mission26 ending movies end_A..end_D decide the campaign ending
+			string lo_mv = toLower(mv);
+			if(auto pos = lo_mv.find("end_"); pos != string::npos && pos + 4 < lo_mv.size()) {
+				char c = lo_mv[pos + 4];
+				if(c >= 'a' && c <= 'd')
+					sp.setRetailEnding(char(c - 'a' + 'A'));
+			}
 		}
 		return;
 	}
@@ -2570,21 +2613,36 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "goto mission") {
-		sp.triggerMissionComplete(!op.p1.empty() ? op.p1 : "NEXT");
+		// mission24 -> MISSION_NAME_20 (mission25), mission25 -> MISSION_NAME_21 (mission26)
+		string map = retail::mapForKey(op.p1);
+		if(map.empty())
+			map = SinglePlayerMode::nextCampaignMap(world.mapName());
+		if(!map.empty())
+			sp.triggerMissionComplete(map);
 		return;
 	}
 
 	if(lo == "set mission state") {
+		// Set Mission <key>, State covered / visited / uncovered (world-map visibility)
+		string state = toLower(op.p2);
 		m_vars["mission_state"] = op.v;
 		if(!op.p1.empty())
-			m_vars["mission_state_" + op.p1] = op.v;
-		if(ciContains(op.p1, "complete") || ciContains(op.p1, "win"))
-			sp.triggerMissionComplete(op.p1);
+			m_vars["mission_state_" + op.p1] = state == "covered" ? 0 : 1;
+		string map = retail::mapForKey(op.p1);
+		if(!map.empty()) {
+			auto &unlocked = SinglePlayerMode::campaignState().unlocked_missions;
+			if(state == "covered")
+				unlocked.erase(map);
+			else
+				unlocked.insert(map);
+		}
 		return;
 	}
 
 	if(lo == "set random encounter enable") {
-		m_vars["random_encounters_enabled"] = (op.v != 0) ? 1 : 0;
+		// Per-force switch (campaign.txt "forces" enabled flag)
+		if(!op.p1.empty())
+			SinglePlayerMode::campaignState().random_force_enabled[op.p1] = op.v != 0 ? 1 : 0;
 		return;
 	}
 

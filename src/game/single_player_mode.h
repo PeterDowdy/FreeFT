@@ -14,6 +14,8 @@
 
 namespace game {
 
+struct RetailRecruit;
+
 enum class CombatMode { real_time, ctb, turn_based, itb };
 
 enum class Difficulty { easy = 0, normal = 1, hard = 2, insane = 3 };
@@ -234,6 +236,12 @@ struct CampaignState {
 	vector<string> seen_special_encounters;
 	vector<string> vehicle_trunk;
 	std::set<string> hired_recruits;
+	// Retail campaign tables (bos.cam): tags added by "Modify RecruitPool list" and
+	// "Add items to QuarterMaster list", and per-force "Set Random Encounter Enable" overrides.
+	std::set<string> recruit_pool_tags = {"mission00"};
+	std::set<string> quartermaster_tags;
+	std::map<string, int> random_force_enabled;
+	string pending_encounter_force;
 	WorldFogOfWar world_fow;
 	WorldDeltaState world_delta;
 };
@@ -435,6 +443,22 @@ class SinglePlayerMode : public GameMode {
 	void addScriptObjective(const string &obj);
 	void completeScriptObjective(const string &obj);
 	void triggerMissionComplete(const string &next_map = "");
+	// Retail "Mission Complete <key>": marks the location complete without leaving the map.
+	void markMissionComplete(const string &mission_key);
+	// Retail "End Mission: World Map" from a bunker.
+	void requestWorldMap();
+	// Currently open interface ("Loot", "Char", "Inv" or ""), for the "Gui Open" condition.
+	void setOpenGui(string gui, string other_unit) {
+		m_open_gui = std::move(gui);
+		m_open_gui_other = std::move(other_unit);
+	}
+	const string &openGui() const { return m_open_gui; }
+	// Retail ending (mission26 end_A..end_D movie), 0 if none played
+	void setRetailEnding(char ending) { m_retail_ending = ending; }
+	char retailEnding() const { return m_retail_ending; }
+	const string &openGuiOther() const { return m_open_gui_other; }
+	// Random encounters: spawn the retail force on a missionY landscape. Returns units spawned.
+	int spawnRandomForce(const string &force_name, int seed);
 	void triggerMissionFailed(const string &reason);
 	bool isMissionFailed() const { return m_mission_failed; }
 	const string &missionFailReason() const { return m_mission_fail_reason; }
@@ -479,6 +503,10 @@ class SinglePlayerMode : public GameMode {
 	void addCampaignKarma(int delta);
 
 	static SinglePlayerMode *s_active_instance;
+	static void applyRetailRecruitStats(SoldierRPG &, const RetailRecruit &);
+	string m_open_gui, m_open_gui_other;
+	char m_retail_ending = 0;
+	bool m_encounter_exit_requested = false;
 
 	PlayableCharacter *m_pc = nullptr;
 	int m_active_pc = 0;

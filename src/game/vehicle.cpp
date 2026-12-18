@@ -25,6 +25,8 @@ string toLowerAscii(const string &input) {
 
 } // namespace
 
+// Seats and turrets per retail entities/vehicles/*.ent (passengers; only the Tank has a gunner
+// and turret, vehicletankturret.ent). Other values are FreeFT's.
 const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 	static const vector<VehicleSpec> s_specs = {
 		{
@@ -32,7 +34,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Dune Buggy",
 			160,
 			80.0f,
-			2,
+			1,
 			58.0f,
 			2.60f,
 			150.0f,
@@ -49,7 +51,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Scout Car",
 			200,
 			100.0f,
-			2,
+			1,
 			52.0f,
 			2.30f,
 			200.0f,
@@ -66,7 +68,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Brotherhood Hummer",
 			280,
 			120.0f,
-			4,
+			6,
 			46.0f,
 			1.90f,
 			350.0f,
@@ -83,12 +85,12 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Armored Personnel Carrier",
 			450,
 			150.0f,
-			6,
+			7,
 			40.0f,
 			1.45f,
 			500.0f,
-			true,
-			10,
+			false,
+			0,
 			4,
 			float3(22.0f, 16.0f, 30.0f),
 			"vehicles/apc",
@@ -117,12 +119,12 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Nuclear APC",
 			600,
 			250.0f,
-			4,
+			2,
 			42.0f,
 			1.40f,
 			600.0f,
-			true,
-			16,
+			false,
+			0,
 			2,
 			float3(22.0f, 16.0f, 30.0f),
 			"vehicles/nuke_apc",
@@ -194,7 +196,7 @@ void VehicleInstance::steerAndDrive(float dt, float3 target_pos, int pilot_skill
 		return;
 
 	const auto &sp = spec();
-	if(destroyed || fuel <= 0.0f) {
+	if(destroyed) {
 		float decel = sp.max_speed * 2.5f;
 		speed = max(0.0f, speed - decel * dt);
 		return;
@@ -237,11 +239,7 @@ void VehicleInstance::steerAndDrive(float dt, float3 target_pos, int pilot_skill
 	pos.x += forward.x * step;
 	pos.z += forward.y * step;
 
-	float fuel_efficiency = 1.0f / (0.85f + clamped_skill * 0.0015f);
-	float fuel_burn = step * 0.04f * fuel_efficiency;
-	fuel = max(0.0f, fuel - fuel_burn);
-	if(fuel <= 0.0f)
-		speed = 0.0f;
+	// Retail vehicles have no fuel (vehicle .ent files carry no fuel field)
 
 	if(!sp.has_turret)
 		turret_angle = angle;

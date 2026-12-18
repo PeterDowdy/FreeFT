@@ -10,6 +10,9 @@
 #include "game/impact.h"
 #include "game/perks.h"
 #include "game/projectile.h"
+#include "game/bunker_roster.h"
+#include "game/character_rules.h"
+#include "game/retail_campaign.h"
 #include "game/single_player_mode.h"
 #include "game/retail_entities.h"
 #include "game/sprite.h"
@@ -605,8 +608,8 @@ void testPerksVehiclesAndWorldMap() {
 	// 2. VehicleInstance: hull DT/DR mitigation, seat boarding/firing ports, weighted trunk limits
 	VehicleInstance apc("APC", 1, float3(10.0f, 0.0f, 10.0f), 0.0f, 0);
 	CHECK(apc.type == "APC");
-	CHECK(apc.spec().has_turret);
-	CHECK(apc.spec().seat_capacity == 6);
+	CHECK(!apc.spec().has_turret); // retail APC: 7 passengers, no gunner
+	CHECK(apc.spec().seat_capacity == 7);
 	CHECK(apc.spec().firing_ports == 4);
 	CHECK(apc.hp == apc.max_hp && apc.hp == 450);
 
@@ -620,24 +623,32 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK(apc.hp < hp_before && apc.hp > hp_before - 54);
 	CHECK(!apc.destroyed);
 
-	// Seat boarding & firing ports (seat 0 = driver, seat 1 = gunner, seats 2..5 = firing ports)
+	// Seat boarding & firing ports (seat 0 = driver; no turret, so seats 1.. are firing ports)
 	EntityRef driver = makeTestEntityRef(1, 101);
-	EntityRef gunner = makeTestEntityRef(2, 102);
-	EntityRef port1 = makeTestEntityRef(3, 103);
-	EntityRef port2 = makeTestEntityRef(4, 104);
+	EntityRef port1 = makeTestEntityRef(2, 102);
+	EntityRef port2 = makeTestEntityRef(3, 103);
+	EntityRef port3 = makeTestEntityRef(4, 104);
 	int seat = -1;
 	CHECK(apc.board(driver, seat) && seat == 0);
-	CHECK(apc.board(gunner, seat) && seat == 1);
-	CHECK(apc.board(port1, seat) && seat == 2);
-	CHECK(apc.board(port2, seat) && seat == 3);
-	CHECK(apc.hasDriver() && apc.hasGunner());
+	CHECK(apc.board(port1, seat) && seat == 1);
+	CHECK(apc.board(port2, seat) && seat == 2);
+	CHECK(apc.board(port3, seat) && seat == 3);
+	CHECK(apc.hasDriver() && !apc.hasGunner());
 	CHECK(apc.occupantCount() == 4);
 	CHECK(!apc.canFireFromPort(driver));
-	CHECK(!apc.canFireFromPort(gunner));
 	CHECK(apc.canFireFromPort(port1));
-	CHECK(apc.canFireFromPort(port2));
-	CHECK(apc.disembark(port2));
+	CHECK(apc.canFireFromPort(port3));
+	CHECK(apc.disembark(port3));
 	CHECK(apc.occupantCount() == 3);
+
+	// Retail seat counts; only the Tank has a gunner/turret
+	CHECK(VehicleSpec::forType("Buggy").seat_capacity == 1);
+	CHECK(VehicleSpec::forType("Hummer").seat_capacity == 6);
+	CHECK(VehicleSpec::forType("NukeAPC").seat_capacity == 2 && !VehicleSpec::forType("NukeAPC").has_turret);
+	VehicleInstance tank("Tank", 2, float3(0.0f), 0.0f, 0);
+	CHECK(tank.spec().has_turret && tank.spec().seat_capacity == 3);
+	CHECK(tank.board(driver, seat) && seat == 0 && tank.board(port1, seat) && seat == 1);
+	CHECK(tank.hasGunner());
 
 	// Weighted trunk limits (APC trunk capacity = 500 lbs)
 	CHECK_NEAR(apc.trunkCapacity(), 500.0f, 1e-3f);
@@ -760,6 +771,78 @@ void testRetailConversionMapping() {
 	CHECK(teams.alignmentToSquad(2) == -10);
 	CHECK(teams.alignmentToSquad(3) == 0); // min of both directions: neutral
 	CHECK(!teams.alignmentToSquad(7));
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
+void testRetailCampaignGraph() {
+	printf("[TEST] Retail campaign tables: mission keys, exits, forces, recruits, quartermaster...\n");
+	using namespace game::retail;
+
+	// Retail generic_mission keys -> maps (mission08 is the optional Springfield, key _00)
+	CHECK(mapForKey("mission_name_00") == "mission08.xml");
+	CHECK(mapForKey("MISSION_NAME_08") == "mission09.xml");
+	CHECK(mapForKey("mission_name_12") == "mission15.xml");
+	CHECK(mapForKey("mission_name_19") == "mission24.xml");
+	CHECK(mapForKey("mission_name_20") == "mission25.xml");
+	CHECK(mapForKey("mission_name_B03") == "bunker03.xml");
+	CHECK(mapForKey("bunker02") == "bunker02.xml");
+	CHECK(mapForKey("mission_name_99").empty());
+
+	// Exit routing per mission_to_cd acts; Cheyenne Mtn -> Vault 0 -> mission26 -> ending
+	CHECK(exitDestination("mission03.xml") == "bunker01.xml");
+	CHECK(exitDestination("mission04.xml") == "bunker02.xml");
+	CHECK(exitDestination("mission08.xml") == "bunker02.xml");
+	CHECK(exitDestination("mission12.xml") == "bunker03.xml");
+	CHECK(exitDestination("mission19.xml") == "bunker04.xml");
+	CHECK(exitDestination("mission23.xml") == "bunker05.xml");
+	CHECK(exitDestination("mission24.xml") == "mission25.xml");
+	CHECK(exitDestination("mission25.xml") == "mission26.xml");
+	CHECK(exitDestination("mission26.xml") == "VICTORY");
+	CHECK(exitDestination("bunker01.xml").empty());
+	CHECK(startsUnlocked("mission01.xml") && !startsUnlocked("mission02.xml"));
+
+	// campaign.txt: 109 random forces, 42 Y landscapes, 66 bos.cam recruits
+	CHECK(g_force_count == 109);
+	CHECK(g_landscape_count == 42);
+	CHECK(g_recruit_count == 66);
+
+	const Force *raiders = findForce("RaiderFight03_Hard");
+	CHECK(raiders != nullptr);
+	if(raiders) {
+		for(int seed = 0; seed < 50; seed++) {
+			auto units = rollForceUnits(*raiders, seed * 7919);
+			CHECK((int)units.size() >= raiders->min_units && (int)units.size() <= raiders->max_units);
+		}
+		std::map<string, int> off = {{raiders->name, 0}};
+		CHECK(!forceEnabled(*raiders, off));
+	}
+
+	// Stitch: Initiate, tags Small Guns / First Aid / Doctor
+	const Recruit *stitch = findRecruit("Stitch");
+	CHECK(stitch && stitch->tags[0] == 0 && stitch->tags[1] == 6 && stitch->tags[2] == 7);
+	CHECK(recruitsForTags({"mission00"}).size() < recruitsForTags({"mission00", "mission01"}).size());
+
+	// BunkerRoster is the retail pool: rank from the .ent, gated by pool tags
+	CHECK(game::BunkerRoster::allRecruits().size() == 66);
+	const auto *mother = game::BunkerRoster::findRecruit("Mother");
+	CHECK(mother && mother->race == "deathclaw" && mother->pool_tag == "mission07" &&
+		  mother->min_rank_idx == game::retail::rankIndex("Junior Knight"));
+	CHECK(!game::BunkerRoster::findRecruit("Gunnison"));
+	auto initial = game::BunkerRoster::availableRecruits({"mission00"}, 1);
+	CHECK(initial.size() == 5); // Robin, Jax, Stitch, Farsight, Torn
+
+	// Quartermaster: later tags remove stock with -1000
+	auto has = [](const vector<pair<string, int>> &stock, const char *item) {
+		for(auto &e : stock)
+			if(e.first == item)
+				return true;
+		return false;
+	};
+	auto qm4 = quartermasterStock({"mission01", "mission02", "mission03", "mission04"});
+	auto qm5 = quartermasterStock({"mission01", "mission02", "mission03", "mission04", "mission05"});
+	CHECK(!qm4.empty() && !has(qm5, "sapGlove"));
 
 	g_passed++;
 	printf("  PASS\n");
@@ -898,6 +981,7 @@ int main() {
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
 	testRetailCombatRules();
+	testRetailCampaignGraph();
 	testRetailCharacterRules();
 	testRetailWeaponModes();
 	testRetailConversionMapping();
