@@ -1406,6 +1406,27 @@ static void testMpStoreTeamsAndKits() {
 	printf("  PASS\n");
 }
 
+static void testRetailBattleMusic() {
+	printf("[TEST] Retail battle music by foe race (BOS.exe weight table)...\n");
+	using namespace retail_media;
+	CHECK(retailRaceIndex("raider_huge") == 6 && retailRaceIndex("robot_behemoth") == 25);
+	CHECK(retailRaceIndex("male:metal_armour") == 0 && retailRaceIndex("male") == 2);
+	vector<string> none;
+	CHECK(retailBattleTrack("mission03.xml", none) == "MX_BA_GEN");
+	CHECK(retailBattleTrack("mission26.xml", none) == "MX_BA_FIN");
+	vector<string> mutants = {"mutant", "mutant", "raider_male"};
+	CHECK(retailBattleTrack("mission10.xml", mutants) == "MX_BA_MUT");
+	vector<string> robots = {"robot_behemoth", "mutant", "mutant"};
+	CHECK(retailBattleTrack("mission20.xml", robots) == "MX_BA_ROB"); // 5.0 vs 3.6
+	vector<string> reavers = {"reaver_male", "ghoul"};
+	CHECK(retailBattleTrack("mission15.xml", reavers) == "MX_BA_REA");
+	// Retail quirk: the argmax loop starts at track 1, so raiders alone give GEN
+	vector<string> raiders = {"raider_male", "raider_huge"};
+	CHECK(retailBattleTrack("mission02.xml", raiders) == "MX_BA_GEN");
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1425,6 +1446,7 @@ int main() {
 	testMpServerOptions();
 	testRetailTimedEffects();
 	testMpStoreTeamsAndKits();
+	testRetailBattleMusic();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

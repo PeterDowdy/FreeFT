@@ -119,6 +119,8 @@ class Controller {
 	void stopVoiceover();
 	void updateBackgroundMusic(double time_diff);
 	string selectDesiredMusicTrack() const;
+	string battleTrackForFoes() const;
+	mutable string m_battle_track; // MX_BA_* stem latched for the current combat
 	void stopBackgroundMusic(float blend_out = 0.8f);
 	void initFogOfWar();
 	void updateFogOfWar();
