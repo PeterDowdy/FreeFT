@@ -352,11 +352,13 @@ int testRetailItems(const string &map_name) {
 
 	// Trap: T13 mine placed with retail data
 	size_t mines = sp->placedMines().size();
+	rpg.ap = max(rpg.ap, 10.0f);
 	Item mine = give("mine_frag", ProtoId::other);
 	sp->useRetailItem(actor, mine, handled);
 	check(sp->placedMines().size() == mines + 1 && sp->placedMines().back().proto_id == "mine_frag" &&
 			  fabs(sp->placedMines().back().radius - 20.0f) < 0.01f,
 		  "T13 mine placed with retail radius (5 tiles)");
+	rpg.ap = max(rpg.ap, 10.0f); // Set Trap costs 4 AP when the map is in turn-based combat
 	Item dyn = give("dynamite_charge", ProtoId::other);
 	sp->useRetailItem(actor, dyn, handled);
 	check(sp->placedMines().size() == mines + 2 && sp->placedMines().back().timed,
