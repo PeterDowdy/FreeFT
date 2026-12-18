@@ -749,6 +749,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			 << "</actor_proto>\n";
 		if(!s.portrait_icon.empty())
 			file << "      <portrait_icon>" << xmlEscape(s.portrait_icon) << "</portrait_icon>\n";
+		if(!s.colors.isIdentity())
+			file << "      <colors>" << xmlEscape(s.colors.toString()) << "</colors>\n";
 		file << "      <equipped_weapon>" << xmlEscape(s.equipped_weapon) << "</equipped_weapon>\n";
 		file << "      <equipped_armour>" << xmlEscape(s.equipped_armour) << "</equipped_armour>\n";
 		file << "      <equipped_ammo>" << xmlEscape(s.equipped_ammo) << "</equipped_ammo>\n";
@@ -1071,6 +1073,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			} else if(extractXmlTag(line, "portrait_icon", val)) {
 				if(!val.empty())
 					cur_soldier.portrait_icon = std::move(val);
+			} else if(extractXmlTag(line, "colors", val)) {
+				cur_soldier.colors = SpriteColors::fromString(val);
 			} else if(extractXmlTag(line, "equipped_weapon", val)) {
 				cur_soldier.equipped_weapon = std::move(val);
 			} else if(extractXmlTag(line, "equipped_armour", val)) {
@@ -1527,6 +1531,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 				icon_id = (proto_id == "female") ? "mp_hf01" : "CORE_prefab1";
 		}
 		Character member(name, icon_id, proto_id);
+		member.setColors(rpg.colors);
 		client.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 	}
 	m_clients[0] = client;

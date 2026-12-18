@@ -52,6 +52,41 @@ namespace {
 
 CSpan<RetailPrefab> retailPrefabs() { return s_prefabs; }
 
+SpriteColors retailPrefabColors(const RetailPrefab &p) {
+	// entities.jsonl Special/prefab/prefab<N>.ent Skin / Hair / Team ColorVectors
+	// (r, g, b, amount, desat); no Base vector (identity)
+	struct Entry {
+		float skin[5], hair[5], team[5];
+	};
+	static const Entry entries[] = {
+		{{0.196078435f, 0.117647059f, 0.0392156877f, 0.742857158f, 0.5f},
+		 {0.396153867f, 0.29132545f, 0.134082839f, 1.0f, 0.5f},
+		 {0.0588235296f, 0.588235319f, 0.0f, 0.728571415f, 0.5f}},
+		{{0.784313738f, 0.588235319f, 0.352941185f, 0.742857158f, 0.5f},
+		 {0.176470593f, 0.137254909f, 0.0588235296f, 0.899999976f, 0.5f},
+		 {0.326923072f, 0.177118808f, 0.0226331446f, 0.771428585f, 0.5f}},
+		{{1.0f, 0.784313738f, 0.470588237f, 0.0f, 0.0f},
+		 {0.588235319f, 0.431372553f, 0.196078435f, 0.742857158f, 0.5f},
+		 {0.588235319f, 0.0f, 0.0f, 0.571428597f, 0.5f}},
+		{{1.0f, 0.784313738f, 0.470588237f, 0.0f, 0.0f},
+		 {0.176470593f, 0.137254909f, 0.0588235296f, 0.828571439f, 0.5f},
+		 {1.0f, 1.0f, 0.0f, 0.757142842f, 0.5f}},
+		{{1.0f, 0.784313738f, 0.470588237f, 0.742857158f, 0.5f},
+		 {0.392156869f, 0.313725501f, 0.137254909f, 1.0f, 0.5f},
+		 {0.0f, 0.0f, 0.0f, 0.714285731f, 0.5f}},
+	};
+	static_assert(arraySize(entries) == arraySize(s_prefabs));
+	SpriteColors out;
+	int idx = int(&p - s_prefabs);
+	if(idx < 0 || idx >= arraySize(entries))
+		return out;
+	auto vec = [](const float *v) { return SegmentColor(float3(v[0], v[1], v[2]), v[3], v[4]); };
+	out[SpriteSegment::skin] = vec(entries[idx].skin);
+	out[SpriteSegment::hair] = vec(entries[idx].hair);
+	out[SpriteSegment::team] = vec(entries[idx].team);
+	return out;
+}
+
 string retailPrefabName(const RetailPrefab &p) {
 	return locale::get((string("name_") + p.key).c_str(), p.name);
 }
@@ -74,6 +109,7 @@ SoldierRPG retailPrefabSoldier(const RetailPrefab &p) {
 	rpg.race = "human";
 	rpg.actor_proto = p.female ? "female" : "male";
 	rpg.portrait_icon = p.key;
+	rpg.colors = retailPrefabColors(p);
 	rpg.tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
 	for(auto *t : p.traits)
 		if(t)

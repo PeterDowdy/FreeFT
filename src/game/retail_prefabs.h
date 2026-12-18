@@ -8,6 +8,7 @@
 #pragma once
 
 #include "base.h"
+#include "game/sprite_colors.h"
 
 namespace game {
 
@@ -28,6 +29,8 @@ CSpan<RetailPrefab> retailPrefabs();
 // Localized name / story (locale/game/characters.txt name_/desc_<key>)
 string retailPrefabName(const RetailPrefab &);
 string retailPrefabStory(const RetailPrefab &);
+// The prefab's retail Skin / Hair / Team colours
+SpriteColors retailPrefabColors(const RetailPrefab &);
 // Finalized starting soldier: base SPECIAL, tags and traits with the retail creation rules
 SoldierRPG retailPrefabSoldier(const RetailPrefab &);
 
