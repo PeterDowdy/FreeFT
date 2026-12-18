@@ -4554,7 +4554,7 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	string grenade_type;
 	static const char *s_known_grenades[] = {
 		"frag_grenade", "plasma_grenade", "pulse_grenade",
-		"flash_grenade", "molotov", "smoke_grenade",
+		"flash_grenade", "molotov",
 	};
 	for(int idx = 0; idx < inv.size(); idx++) {
 		const auto &entry = inv[idx];
@@ -6070,18 +6070,6 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		return true;
 	};
 
-	auto tryJet = [&]() -> bool {
-		int entry_id = findChemEntry("jet");
-		if(entry_id == -1)
-			return false;
-		inv.remove(entry_id, 1);
-		rpg.jet_timer = 60.0 * dur_mult;
-		rpg.ap = min(effectiveMaxAP(rpg), rpg.ap + 2.0f);
-		pushToast("Used Jet (+2 AP/turn for 60s)");
-		rollAddiction(0.35f);
-		return true;
-	};
-
 	auto tryVoodoo = [&]() -> bool {
 		int entry_id = findChemEntry("voodoo");
 		if(entry_id == -1)
@@ -6173,8 +6161,6 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 
 	if(chem_id == "antidote")
 		return tryAntidote();
-	if(chem_id == "jet")
-		return tryJet();
 	if(chem_id == "voodoo")
 		return tryVoodoo();
 	if(chem_id == "alcohol" || chem_id == "beer" || chem_id == "booze" || chem_id == "rot_gut")
@@ -6216,7 +6202,7 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 	if(chem_id == "psycho")
 		return tryPsycho();
 
-	return tryJet() || tryVoodoo() || tryPsycho() || tryBuffout() || tryMentats() ||
+	return tryVoodoo() || tryPsycho() || tryBuffout() || tryMentats() ||
 		   tryAfterburnerGum() || tryMutie() || tryAlcohol() || tryHealingPowder();
 }
 
@@ -6280,24 +6266,6 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 	int missing = max(0, max_hp - actor->hitPoints());
 	bool is_robot = isRobotSoldier(rpg, actor);
 
-	// Fusion Battery repairs robots
-	if(is_robot && missing > 0) {
-		ProtoIndex proto = findProto("fusion_battery", ProtoId::other);
-		if(!proto.isValid())
-			proto = findProto("fusion_battery", ProtoId::ammo);
-		if(proto.isValid()) {
-			int entry_id = inv.find(Item(proto));
-			if(entry_id != -1) {
-				inv.remove(entry_id, 1);
-				int heal = min(missing, 50 + rpg.skills[(int)SkillId::repair] / 2);
-				if(heal > 0)
-					adjustActorHP(actor, heal);
-				pushToast("Used Fusion Battery to repair robot (+" + std::to_string(heal) + " HP)!");
-				return true;
-			}
-		}
-	}
-
 	// Antidote (cures poison for biological soldiers)
 	if(!is_robot && rpg.poison > 0) {
 		ProtoIndex proto = findProto("antidote", ProtoId::other);
@@ -6340,42 +6308,6 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 			return true;
 	}
 
-	// Nuka-Cola (+15 HP)
-	if(!is_robot && missing > 0) {
-		ProtoIndex proto = findProto("nuka_cola", ProtoId::other);
-		if(proto.isValid()) {
-			int entry_id = inv.find(Item(proto));
-			if(entry_id != -1) {
-				inv.remove(entry_id, 1);
-				int heal = min(15, missing);
-				if(heal > 0)
-					adjustActorHP(actor, heal);
-				pushToast("Drank Nuka-Cola (+15 HP)!");
-				return true;
-			}
-		}
-	}
-
-	// Stealth Boy (activates sneaking + 30s stealth boost)
-	if(rpg.stealth_boy_timer <= 0.0) {
-		ProtoIndex proto = findProto("stealth_boy", ProtoId::other);
-		if(proto.isValid()) {
-			int entry_id = inv.find(Item(proto));
-			if(entry_id != -1) {
-				inv.remove(entry_id, 1);
-				rpg.sneaking = true;
-				if(actor->canChangeStance())
-					actor->setOrder(POrder(new ChangeStanceOrder(Stance::crouch)), true);
-				rpg.stealth_boy_sneak_bonus =
-					min(50, max(0, 300 - rpg.skills[(int)SkillId::sneak]));
-				rpg.skills[(int)SkillId::sneak] += rpg.stealth_boy_sneak_bonus;
-				rpg.stealth_boy_timer = 30.0;
-				pushToast("Stealth Boy activated (30s)!");
-				return true;
-			}
-		}
-	}
-
 	// Pressure mines (retail Trap data: plants an armed proximity mine at the PC's feet)
 	for(int idx = 0; idx < inv.size(); idx++) {
 		const Item &item = inv[idx].item;
@@ -6389,7 +6321,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 	// Retail chems delegation (biological soldiers only)
 	if(!is_robot) {
 		static const char *s_utility_chems[] = {
-			"jet", "voodoo", "psycho", "buffout", "mentats", "mutie", "afterburner_gum", "alcohol",
+			"voodoo", "psycho", "buffout", "mentats", "mutie", "afterburner_gum", "alcohol",
 		};
 		for(const char *cid : s_utility_chems) {
 			if(useChem(actor, cid))
@@ -6402,7 +6334,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 	if(!is_robot) {
 		static const char *s_dedicated[] = {"stimpak",	  "super_stimpak", "rad_away", "rad_x",
 											"antidote",	  "trauma_kit",	   "healing_powder",
-											"nuka_cola",  "jet",		   "voodoo",
+											"voodoo",
 											"psycho",	  "buffout",	   "mentats",
 											"mutie",	  "afterburner_gum", "alcohol",
 											"beer",		  "booze",		   "rot_gut"};
@@ -6425,18 +6357,6 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 			if(only_heals && actor->hitPoints() >= max_hp)
 				continue;
 			return consumeRetailItem(actor, rpg, soldier_name, idx);
-		}
-	}
-
-	// Geiger Counter (non-consumable, checked last)
-	{
-		ProtoIndex proto = findProto("geiger_counter", ProtoId::other);
-		if(proto.isValid() && inv.find(Item(proto)) != -1) {
-			char buf[64];
-			std::snprintf(buf, sizeof(buf), "Geiger Counter: Rad %d (%s)", rpg.radiation,
-						  (m_in_radiation_zone || rpg.radiation > 0) ? "Elevated" : "Safe");
-			pushToast(buf);
-			return true;
 		}
 	}
 
