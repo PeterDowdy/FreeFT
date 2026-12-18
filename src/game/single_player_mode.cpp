@@ -218,54 +218,15 @@ static bool isOneHandedWeapon(const Weapon &weapon) {
 		   wc == WeaponClass::unarmed;
 }
 
-static int brotherhoodRankIndexForLevel(int level) {
-	if(level >= 23)
-		return 11;
-	if(level >= 21)
-		return 10;
-	if(level >= 19)
-		return 9;
-	if(level >= 17)
-		return 8;
-	if(level >= 15)
-		return 7;
-	if(level >= 13)
-		return 6;
-	if(level >= 11)
-		return 5;
-	if(level >= 9)
-		return 4;
-	if(level >= 7)
-		return 3;
-	if(level >= 5)
-		return 2;
-	if(level >= 3)
-		return 1;
-	return 0;
-}
+static int brotherhoodRankIndexForLevel(int level) { return retail::rankIndexForLevel(level); }
 
 static int brotherhoodRankIndexForName(const string &rank_name) {
-	static const char *s_ranks[12] = {
-		"Initiate",        "Apprentice",      "Squire",
-		"Junior Knight",   "Knight",          "Senior Knight",
-		"Junior Paladin",  "Paladin",         "Senior Paladin",
-		"Paladin Commander", "Elder",         "General",
-	};
-	for(int i = 0; i < 12; i++) {
-		if(rank_name == s_ranks[i])
-			return i;
-	}
-	return 0;
+	int idx = retail::rankIndex(rank_name);
+	return idx < 0 ? 1 : idx;
 }
 
 static string brotherhoodRankForLevel(int level) {
-	static const char *s_ranks[12] = {
-		"Initiate",        "Apprentice",      "Squire",
-		"Junior Knight",   "Knight",          "Senior Knight",
-		"Junior Paladin",  "Paladin",         "Senior Paladin",
-		"Paladin Commander", "Elder",         "General",
-	};
-	return s_ranks[brotherhoodRankIndexForLevel(level)];
+	return retail::rankName(brotherhoodRankIndexForLevel(level));
 }
 
 static int skillIndexByName(const string &name) {
@@ -2698,8 +2659,9 @@ string SinglePlayerMode::brotherhoodRank() const {
 	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
 	auto it = state.soldiers.find(leader_name);
 	if(it != state.soldiers.end()) {
-		int eff_level = it->second.level + (hasPerkName(it->second, "Brown Noser") ? 2 : 0);
-		return brotherhoodRankForLevel(eff_level);
+		// Brown Noser: one extra promotion per rank
+		int idx = brotherhoodRankIndexForLevel(it->second.level) + perkRank(it->second, "Brown Noser");
+		return retail::rankName(min(idx, retail::rank_count - 1));
 	}
 	return state.rank.empty() ? string("Initiate") : state.rank;
 }
@@ -2709,8 +2671,8 @@ int SinglePlayerMode::brotherhoodRankIndex() const {
 	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
 	auto it = state.soldiers.find(leader_name);
 	if(it != state.soldiers.end()) {
-		int eff_level = it->second.level + (hasPerkName(it->second, "Brown Noser") ? 2 : 0);
-		return brotherhoodRankIndexForLevel(eff_level);
+		int idx = brotherhoodRankIndexForLevel(it->second.level) + perkRank(it->second, "Brown Noser");
+		return min(idx, retail::rank_count - 1);
 	}
 	return brotherhoodRankIndexForName(state.rank);
 }
@@ -6138,7 +6100,7 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 	auto &state = campaignState();
 	bool already_hired = state.hired_recruits.count(name) > 0;
 	const RetailRecruit *rr = BunkerRoster::findRecruit(name);
-	if(rr && !already_hired && brotherhoodRankIndex() < rr->min_rank_idx) {
+	if(rr && !already_hired && brotherhoodRankIndex() < retail::recruitTierRankIndex(rr->min_rank_idx)) {
 		pushToast("Requires higher Brotherhood rank to recruit " + name + ".");
 		return false;
 	}

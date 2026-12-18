@@ -1584,21 +1584,12 @@ template <class T> static const T *asPtr(const T *p) { return p; }
 template <class T> static const T *asPtr(const T &r) { return &r; }
 
 static string formatRank(const string &rank) { return rank.empty() ? "Initiate" : rank; }
-static string formatRank(int rank) {
-	static const char *s_ranks[] = {"Initiate", "Apprentice", "Junior Knight", "Knight",
-									"Senior Knight", "Paladin", "Senior Paladin", "General"};
-	return s_ranks[clamp(rank, 0, 7)];
-}
-
 static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) {
-	static constexpr int kTierToRankIdx[6] = {0, 1, 2, 4, 7, 10};
-	return kTierToRankIdx[clamp(min_rank_idx, 0, 5)];
+	return game::retail::recruitTierRankIndex(min_rank_idx);
 }
 
 static const char *recruitMinRankName(int min_rank_idx) {
-	static const char *kTierRankNames[6] = {"Initiate", "Apprentice", "Squire",
-											"Knight",   "Paladin",    "Elder"};
-	return kTierRankNames[clamp(min_rank_idx, 0, 5)];
+	return game::retail::rankName(game::retail::recruitTierRankIndex(min_rank_idx));
 }
 
 static const char *aimZoneName(int zone) {
@@ -11199,11 +11190,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py),
 				  {has_crip ? warn_col : phosphor, ColorId::black}, limb_str);
 		py += 17.0f;
-		const char *rep_title = state.karma >= 500	? "Champion" :
-								state.karma >= 200	? "Defender" :
-								state.karma >= 0	? "Initiate" :
-								state.karma >= -200 ? "Enforcer" :
-													  "Scourge";
+		const char *rep_title = game::retail::reputationTitle(state.karma);
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
 				  stdFormat("Karma: %d (%s)", state.karma, rep_title));
 		py += 18.0f;

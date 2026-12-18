@@ -513,6 +513,17 @@ void testRetailCharacterRules() {
 	CHECK(rd.max_hp == 54); // recruits/robby.ent
 	CHECK(rd.rad_resist == 100 && rd.poison_resist == 100);
 	CHECK(rd.skill_rate == 5 + 8 + 5);
+	// Brotherhood ranks & reputation titles (exe @0x4a8f30 / @0x4a8f6c)
+	CHECK(string(retail::rankName(0)) == "Civilian" && string(retail::rankName(13)) == "General");
+	CHECK(retail::rankIndex("Knight Commander") == 8 && retail::rankIndex("Elder") == -1);
+	CHECK(retail::rankIndexForLevel(1) == 1 && retail::rankIndexForLevel(99) == 13);
+	CHECK(string(retail::reputationTitle(1001)) == "Savior of the Wasteland");
+	CHECK(string(retail::reputationTitle(1000)) == "Guardian of the Wastes");
+	CHECK(string(retail::reputationTitle(100)) == "Warrior");
+	CHECK(string(retail::reputationTitle(-99)) == "Warrior");
+	CHECK(string(retail::reputationTitle(-100)) == "Betrayer");
+	CHECK(string(retail::reputationTitle(-1000)) == "Demon Spawn");
+
 	SoldierRPG lvr = robby;
 	lvr.levels_since_perk = 1;
 	for(int l = 2; l <= 50; l++) {

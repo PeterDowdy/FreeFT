@@ -160,6 +160,52 @@ namespace retail {
 		return hp + 4 * lifegiver_ranks;
 	}
 
+	static const char *s_rank_names[rank_count] = {
+		"Civilian",			"Initiate",			 "Senior Initiate", "Squire",		 "Senior Squire",
+		"Junior Knight",	"Knight",			 "Senior Knight",	"Knight Commander", "Junior Paladin",
+		"Paladin",			"Paladin Commander", "Paladin Lord",	"General",
+	};
+
+	const char *rankName(int idx) { return s_rank_names[clamp(idx, 0, rank_count - 1)]; }
+
+	int rankIndex(const string &name) {
+		for(int i = 0; i < rank_count; i++)
+			if(name == s_rank_names[i])
+				return i;
+		return -1;
+	}
+
+	int rankIndexForLevel(int level) { return clamp(1 + (max(level, 1) - 1) / 2, 1, rank_count - 1); }
+
+	int recruitTierRankIndex(int tier) {
+		// Initiate, Senior Initiate, Squire, Knight, Paladin, Paladin Commander
+		static const int s_tier_rank[6] = {1, 2, 3, 6, 10, 11};
+		return s_tier_rank[clamp(tier, 0, 5)];
+	}
+
+	const char *reputationTitle(int rep) {
+		if(rep > 0) {
+			if(rep > 1000)
+				return "Savior of the Wasteland";
+			if(rep > 600)
+				return "Guardian of the Wastes";
+			if(rep > 300)
+				return "Shield of Hope";
+			if(rep > 100)
+				return "Defender";
+			return "Warrior";
+		}
+		if(rep <= -1000)
+			return "Demon Spawn";
+		if(rep <= -600)
+			return "Scourge of the Wastes";
+		if(rep <= -300)
+			return "Sword of Despair";
+		if(rep <= -100)
+			return "Betrayer";
+		return "Warrior";
+	}
+
 	void traitModifiers(const string &t, int sd[7], int kd[num_skills]) {
 		// exe 0x608607..0x6088b2
 		if(t == "Bruiser")

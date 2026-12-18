@@ -79,6 +79,18 @@ namespace retail {
 	inline int baseActionPoints(int agi) { return 5 + agi / 2; }
 	int hpPerLevel(int end, bool brutish_hulk, int lifegiver_ranks);
 
+	// Brotherhood ranks (exe @0x4a8f30): 0 Civilian, 1 Initiate ... 13 General
+	constexpr int rank_count = 14;
+	const char *rankName(int idx);
+	int rankIndex(const string &name); // -1 if not a retail rank
+	// FreeFT promotion placeholder (retail promotions are scripted): Initiate at L1, one rank
+	// every 2 levels up to General at L25
+	int rankIndexForLevel(int level);
+	// Recruit tier (bunker_roster min_rank_idx 0..5) -> required rank index
+	int recruitTierRankIndex(int tier);
+	// Reputation title (exe @0x4a8f6c, lookup 0x2300b0)
+	const char *reputationTitle(int reputation);
+
 	// SPECIAL/skill modifiers granted by a trait
 	void traitModifiers(const string &trait, int special_delta[7], int skill_delta[num_skills]);
 
