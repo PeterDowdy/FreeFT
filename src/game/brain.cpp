@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/brain.h"
+#include "game/combat_text.h"
 #include "game/actor.h"
 #include "game/ai_tactics.h"
 #include "game/all_orders.h"
@@ -52,8 +53,17 @@ void ActorBrain::onAIEvent(AIEvent event) {
 		// MiscDisarmTrap (no AI trap/corpse support in FreeFT).
 	}
 	AIDemeanour d = aiChooseDemeanour(m_nature, event, frand(), allowed);
+	AIDemeanour prev = m_demeanour;
 	m_demeanour = d == AIDemeanour::count ? AIDemeanour::attack : d;
 	m_demeanour_time = float(m_world->currentTime());
+	// taunts.txt Advance / Flee categories (catalogue §4g)
+	if(actor) {
+		if(m_demeanour == AIDemeanour::move_flee && prev != m_demeanour)
+			combat_text::reportFlee(actor);
+		else if((m_demeanour == AIDemeanour::misc_investigate && prev != m_demeanour) ||
+				(m_demeanour == AIDemeanour::attack && event == AIEvent::see_target))
+			combat_text::reportAdvance(actor);
+	}
 }
 
 bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, bool budgeted) {
@@ -350,8 +360,15 @@ void ActorBrain::think() {
 
 			m_failed_orders = 0;
 			m_target = best;
-			if(m_target)
+			if(m_target) {
 				onAIEvent(AIEvent::see_target);
+				// reason.txt log_sneakRevealed "<user> has been detected." (§3.12 row 223)
+				if(sp)
+					if(const SoldierRPG *trpg = sp->soldierRPGForEntity(m_target);
+					   trpg && trpg->sneaking)
+						if(const Actor *ta = m_world->refEntity<Actor>(m_target))
+							sp->pushToast(combat_text::actorName(ta) + " has been detected.");
+			}
 		}
 
 		bool can_see = entity->canSee(m_target);

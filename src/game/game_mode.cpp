@@ -56,12 +56,10 @@ void GameMode::attachAIs() {
 			ActorBrain *brain = static_cast<ActorBrain *>(turret->AI());
 			// Converted retail maps: team relations decide (friendly turrets attack every team
 			// hostile to the squad, hostile turrets the squad's side).
-			if(!m_world.factions().isValid()) {
-				if(turret->factionId() == 0)
-					brain->setEnemyFactions({1, 2});
-				else
-					brain->setEnemyFactions({0});
-			}
+			// Maps without relations: a friendly turret uses the legacy rule (every faction
+			// id > 0 is hostile, so hostile teams 2+t of any index), others shoot the squad.
+			if(!m_world.factions().isValid() && turret->factionId() != 0)
+				brain->setEnemyFactions({0});
 		}
 	}
 }
