@@ -243,11 +243,100 @@ vector<TimedEffect> deserializeTimedEffects(Str text) {
 }
 
 int overdosePoints(const SoldierRPG &rpg) {
-	int sum = 0;
 	for(auto &effect : rpg.timed_effects)
-		if(effect.isDose())
-			sum += effect.overdose;
-	return sum;
+		if(effect.stage == TimedEffect::overdose_stage)
+			return effect.overdose;
+	return 0;
+}
+
+bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
+	if(points == 0)
+		return false;
+	auto &effects = rpg.timed_effects;
+	TimedEffect *od = nullptr;
+	for(auto &effect : effects)
+		if(effect.stage == TimedEffect::overdose_stage)
+			od = &effect;
+	if(!od) {
+		if(points < 0)
+			return false;
+		TimedEffect effect;
+		effect.item = "_overdose";
+		effect.stage = TimedEffect::overdose_stage;
+		effects.emplace_back(std::move(effect));
+		od = &effects.back();
+	}
+	od->overdose = max(0, od->overdose + points);
+	bool overdosed = false;
+	if(points > 0 && od->overdose > overdoseThreshold(rpg.end)) {
+		overdosed = true;
+		if(od->overdose > overdoseDeathThreshold(rpg.end)) {
+			host.message("has died from chemical overdose."); // retail log_overdoseDeath
+			host.kill();
+		} else {
+			host.message("falls to the ground twitching!"); // retail log_overdose
+			host.knockDown();
+		}
+	}
+	// Next tick: max(scheduled, now) + 5 s
+	if(od->overdose > 0)
+		od->remaining = max(od->remaining, 0.0) + overdose_tick;
+	else
+		for(size_t n = 0; n < effects.size(); n++)
+			if(effects[n].stage == TimedEffect::overdose_stage) {
+				effects.erase(effects.begin() + n);
+				break;
+			}
+	return overdosed;
+}
+
+int retailBookGain(int skill, bool comprehension) {
+	int gain = clamp((100 - skill) / 3, 0, 15);
+	return comprehension ? int(float(gain) * 1.5f) : gain;
+}
+
+RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool jinxed) {
+	RetailRoll out;
+	if(chance > 95 && d100_a > 95)
+		chance = 95;
+	out.margin = chance - d100_a;
+	if(out.margin >= 0) {
+		out.success = true;
+		out.critical = d100_b <= out.margin / 10 + crit_mod;
+	} else {
+		int threshold = 1 - out.margin / 10 - crit_mod / 5;
+		if(jinxed)
+			threshold = clamp(threshold * 2, 5, 25);
+		out.critical = d100_b <= threshold;
+	}
+	return out;
+}
+
+RetailTrapSetResult retailSetTrap(int traps_skill, int difficulty, bool demolition_expert,
+								  bool crazy_bomber, int d100_a, int d100_b, bool jinxed) {
+	auto roll = retailSkillRoll(traps_skill - difficulty, 0, d100_a, d100_b, jinxed);
+	RetailTrapSetResult out;
+	out.skill_roll = demolition_expert ? 100 : roll.margin;
+	out.set_off = !roll.success && roll.critical && !crazy_bomber;
+	return out;
+}
+
+RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &p, int d100_a, int d100_b,
+									 int *out_difficulty) {
+	int warn = 25 * (2 + (p.demolition_expert ? 1 : 0));
+	int diff = p.difficulty + (p.own_side ? 0 : p.skill_roll);
+	if(out_difficulty)
+		*out_difficulty = diff;
+	int chance = p.traps_skill - diff;
+	if(!p.crazy_bomber && 100 - chance - warn > 0 && !p.owner)
+		return RetailDisarmOutcome::boggled;
+	auto roll = retailSkillRoll(chance, 0, d100_a, d100_b, p.jinxed);
+	bool crit_fail = (!roll.success && roll.critical) || roll.margin < -warn;
+	if(!p.crazy_bomber && crit_fail)
+		return RetailDisarmOutcome::set_off;
+	if(!roll.success && !p.same_team)
+		return RetailDisarmOutcome::failed;
+	return RetailDisarmOutcome::disarmed;
 }
 
 bool isAddicted(const SoldierRPG &rpg, Str item_id) {
@@ -276,19 +365,16 @@ int useRetailConsumable(SoldierRPG &rpg, const OtherItemProto &proto, RetailEffe
 			healed += roll;
 	}
 
-	int od_before = overdosePoints(rpg);
 	if(int first = nextStage(proto, -1); first != -1) {
 		TimedEffect effect;
 		effect.item = proto.id;
-		effect.overdose = proto.overdose;
 		for(auto &[name, value] : proto.stages[first].status)
 			if(name == "hitPoints")
 				healed += value;
 		startStage(rpg, effect, proto, first, host);
 		rpg.timed_effects.emplace_back(std::move(effect));
 	}
-	if(od_before <= overdose_threshold && overdosePoints(rpg) > overdose_threshold)
-		host.message("falls to the ground twitching!"); // retail log_overdose
+	addOverdose(rpg, proto.overdose, host);
 
 	if(proto.addiction && proto.addiction->chance > 0 &&
 	   host.random() * 100.0f < float(proto.addiction->chance) * addiction_mult) {
@@ -370,17 +456,29 @@ void advanceTimedEffects(SoldierRPG &rpg, double dt, RetailEffectHost &host) {
 			n++;
 	}
 
-	// Overdose damage (stand-in rate, see overdose_damage_interval)
-	if(overdosePoints(rpg) > overdose_threshold) {
-		rpg.overdose_accum += dt;
-		int ticks = int(rpg.overdose_accum / overdose_damage_interval);
-		if(ticks > 0) {
-			rpg.overdose_accum -= ticks * overdose_damage_interval;
-			host.adjustHP(-ticks);
-			host.message("has taken damage from chemical overdose.");
+	// Overdose tick every 5 s: -1 point; 1 normal damage while overdosed and HP > 1
+	auto findCounter = [&]() -> TimedEffect * {
+		for(auto &effect : effects)
+			if(effect.stage == TimedEffect::overdose_stage)
+				return &effect;
+		return nullptr;
+	};
+	if(TimedEffect *od = findCounter()) {
+		double left = od->remaining - dt;
+		int damage = 0;
+		while(left <= 0.0 && (od = findCounter())) {
+			od->remaining = 0.0;
+			addOverdose(rpg, -1, host); // removes the counter when it reaches 0
+			left += overdose_tick;
+			if(overdosePoints(rpg) > overdoseThreshold(rpg.end) && host.hitPoints() - damage > 1)
+				damage++;
 		}
-	} else {
-		rpg.overdose_accum = 0.0;
+		if((od = findCounter()))
+			od->remaining = left;
+		if(damage > 0) {
+			host.adjustHP(-damage);
+			host.message("has taken damage from chemical overdose."); // retail overdoseDamage
+		}
 	}
 }
 

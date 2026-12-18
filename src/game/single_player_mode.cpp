@@ -362,6 +362,24 @@ static bool startsWithIgnoreCase(const string &str, const char *prefix) {
 	return true;
 }
 
+namespace {
+	int rollD100(World &world) { return clamp(1 + int(world.random() * 100.0f), 1, 100); }
+}
+
+namespace {
+	bool trapTargetOpen(const Entity *ent) {
+		if(!ent)
+			return false;
+		if(ent->typeId() == EntityId::door) {
+			auto *door = static_cast<const Door *>(ent);
+			return door->isOpened() || door->isOpening();
+		}
+		if(ent->typeId() == EntityId::container)
+			return static_cast<const Container *>(ent)->isOpened();
+		return false;
+	}
+}
+
 static bool hasTrait(const SoldierRPG &rpg, const char *name) {
 	for(const auto &t : rpg.traits)
 		if(t == name)
@@ -799,7 +817,7 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 				 << m.owner_faction << " " << m.radius << " " << m.damage << " "
 				 << (m.armed ? 1 : 0) << " " << m.arm_timer << " "
 				 << (m.proto_id.empty() ? string("-") : m.proto_id) << " " << (m.timed ? 1 : 0)
-				 << "</placed_mine>\n";
+				 << " " << m.skill_roll << "</placed_mine>\n";
 		}
 		file << "  </world_delta>\n";
 	}
@@ -949,6 +967,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 						mine.proto_id = pid;
 						mine.timed = timed_i != 0;
 					}
+					int skill_roll = 0;
+					if(iss >> skill_roll)
+						mine.skill_roll = skill_roll;
 					loaded.world_delta.placed_mines.push_back(mine);
 				}
 			}
@@ -3779,7 +3800,8 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 	return true;
 }
 
-int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const {
+int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
+								   bool kick_special) const {
 	// Retail ActionTypes table (BOS.exe 0x8A8A30, catalogue §3.2): the weapon mode's
 	// `Action Cost (type)` + "targeted" surcharge for aimed shots.
 	int cost = mode == AttackMode::kick ? retailActionCost("H2H (Kick)", 4) : retailActionCost("H2H (Punch)", 3);
@@ -3790,8 +3812,11 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 		is_ranged_attack =
 			!weapon.isDummy() && !isMeleeWeapon(weapon) && !is_thrown && !isMelee(mode);
 		if(mode == AttackMode::kick) {
-			if(actor->proto().actor->kick_weapon.isValid())
-				cost = actor->proto().actor->kick_weapon->apCost(mode);
+			// the actor's kick weapon (retail kick_table progression / innate attack)
+			if(const WeaponProto *kick = actor->kickWeapon()) {
+				auto special = kick_special ? kick->alternateMeleeMode() : Maybe<AttackMode>();
+				cost = kick->apCost(special ? *special : mode);
+			}
 		} else if(!weapon.isDummy()) {
 			cost = weapon.proto().apCost(mode);
 		}
@@ -4896,18 +4921,40 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 			best_trap = trigger;
 		}
 	}
-
+	// Traps set with items (mines, timer charges, item traps) are closer: disarm those
+	if(disarmPlacedMine(actor, *rpg, best_trap ? best_dist : 24.0f))
+		return true;
 	if(!best_trap)
 		return false;
 
-	int traps_skill = rpg->skills[(int)SkillId::traps];
-	float traps_chance = clamp(float(traps_skill + rpg->per * 2 + rpg->lck), 10.0f, 95.0f);
-	if(traps_skill >= 45 || (m_world.random() * 100.0f < traps_chance)) {
+	// Retail disarm roll (BOS.exe 0x5d0750, retail_effects.h). Map traps carry no Difficulty in
+	// FreeFT (converter); retail mines and traps use Difficulty 25.
+	constexpr int map_trap_difficulty = 25;
+	RetailDisarmParams params;
+	params.traps_skill = rpg->skills[(int)SkillId::traps];
+	params.difficulty = map_trap_difficulty;
+	params.demolition_expert = hasPerkName(*rpg, "Demolition Expert");
+	params.crazy_bomber = hasPerkName(*rpg, "Crazy Bomber");
+	params.jinxed = hasTrait(*rpg, "Jinxed");
+	int diff = 0;
+	auto outcome = retailDisarmTrap(params, rollD100(m_world), rollD100(m_world), &diff);
+	string trap_name = best_trap->tag().empty() ? string("trap") : best_trap->tag();
+
+	if(outcome == RetailDisarmOutcome::boggled) {
+		pushToast("Boggled by the complexity of the " + trap_name + "."); // log_trapFailWarning
+		return true;
+	}
+	if(outcome == RetailDisarmOutcome::failed) {
+		pushToast("Failed to disarm the " + trap_name + "."); // log_trapFailDisarm
+		return true;
+	}
+	if(outcome == RetailDisarmOutcome::disarmed) {
 		best_trap->setActive(false);
 		m_detected_traps.erase(best_trap->ref().index());
-		awardXP(50, "Trap disarmed");
+		int xp = retailSkillXP(diff);
+		awardXP(xp, "Trap disarmed");
 		bool recovered_frag = false;
-		if(traps_skill >= 55) {
+		if(params.traps_skill >= 55) {
 			ProtoIndex frag_proto = findProto("frag_grenade", ProtoId::other);
 			if(!frag_proto.isValid())
 				frag_proto = findProto("frag_grenade", ProtoId::weapon);
@@ -4917,16 +4964,73 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 					recovered_frag = true;
 			}
 		}
-		pushToast(recovered_frag ? "Trap disarmed! (+50 XP, recovered Frag Grenade)" :
-								   "Trap disarmed! (+50 XP)");
+		pushToast(format("Disarmed the %! (+% XP%)", trap_name, xp,
+						 recovered_frag ? ", recovered Frag Grenade" : ""));
 		return true;
 	}
 
+	// Critical failure: "fumbles carelessly and sets off the <thing>"
 	int dmg = best_trap->damage() > 0 ? best_trap->damage() : 35;
 	actor->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f), best_trap->ref());
 	best_trap->setActive(false);
 	m_detected_traps.erase(best_trap->ref().index());
-	pushToast("Failed to disarm trap!");
+	pushToast("Fumbled carelessly and set off the " + trap_name + "!");
+	return true;
+}
+
+bool SinglePlayerMode::disarmPlacedMine(Actor *actor, SoldierRPG &rpg, float max_dist) {
+	int best = -1;
+	float best_dist = max_dist;
+	for(int i = 0; i < (int)m_placed_mines.size(); i++) {
+		auto &mine = m_placed_mines[i];
+		// Only traps the squad knows about: its own (enemies do not set traps in FreeFT)
+		if(mine.owner_faction != actor->factionId())
+			continue;
+		float d = distance(actor->boundingBox(), FBox(mine.pos, mine.pos));
+		if(d <= best_dist) {
+			best_dist = d;
+			best = i;
+		}
+	}
+	if(best == -1)
+		return false;
+	auto &mine = m_placed_mines[best];
+	const OtherItemProto *proto = nullptr;
+	if(ProtoIndex pidx = findProto(mine.proto_id.empty() ? string("mine_frag") : mine.proto_id,
+								   ProtoId::other);
+	   pidx.isValid())
+		proto = &static_cast<const OtherItemProto &>(getProto(pidx));
+	string trap_name = proto ? proto->name : string("Frag Mine");
+
+	RetailDisarmParams params;
+	params.traps_skill = rpg.skills[(int)SkillId::traps];
+	params.difficulty = proto && proto->trap ? proto->trap->difficulty : 25;
+	params.skill_roll = mine.skill_roll;
+	params.own_side = params.same_team = true;
+	params.owner = !mine.owner.isValid() || mine.owner == actor->ref();
+	params.demolition_expert = hasPerkName(rpg, "Demolition Expert");
+	params.crazy_bomber = hasPerkName(rpg, "Crazy Bomber");
+	params.jinxed = hasTrait(rpg, "Jinxed");
+	auto outcome = retailDisarmTrap(params, rollD100(m_world), rollD100(m_world));
+	if(outcome == RetailDisarmOutcome::boggled) {
+		pushToast("Boggled by the complexity of the " + trap_name + ".");
+		return true;
+	}
+	if(outcome == RetailDisarmOutcome::set_off) {
+		mine.timed = true;
+		mine.armed = true;
+		mine.arm_timer = 0.0f;
+		pushToast("Fumbled carelessly and set off the " + trap_name + "!");
+		return true;
+	}
+	// Disarmed (a plain failure on the own side's trap still disarms it): the item comes back
+	if(proto) {
+		auto &inv = const_cast<ActorInventory &>(actor->inventory());
+		if(inv.add(Item(findProto(proto->id, ProtoId::other)), 1) == -1)
+			m_world.addNewEntity<ItemEntity>(actor->pos(), Item(findProto(proto->id, ProtoId::other)), 1);
+	}
+	m_placed_mines.erase(m_placed_mines.begin() + best);
+	pushToast("Disarmed the " + trap_name + "."); // log_trapDisarm
 	return true;
 }
 
@@ -6123,7 +6227,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 			int entry_id = inv.find(Item(proto));
 			if(entry_id != -1) {
 				inv.remove(entry_id, 1);
-				int gain = hasPerkName(rpg, "Comprehension") ? 8 : 5;
+				int gain = retailBookGain(rpg.skills[book.skill_idx], hasPerkName(rpg, "Comprehension"));
 				rpg.skills[book.skill_idx] = min(300, rpg.skills[book.skill_idx] + gain);
 				pushToast(string("Read ") + book.display_name + ": +" + std::to_string(gain) + " " +
 						  SoldierRPG::skillName(book.skill_idx) + "!");
@@ -7625,7 +7729,40 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 
 		bool triggered = mine.timed;
-		for(int n = 0; n < m_world.entityCount() && !triggered; n++) {
+		bool is_item_trap = trap_data && trap_data->kind == RetailTrapKind::item;
+		bool is_remote = trap_data && trap_data->kind == RetailTrapKind::trigger;
+		if(!triggered && is_item_trap) {
+			// Retail Item Trap: goes off when someone of another side opens the trapped object
+			const Entity *tent = m_world.refEntity<Entity>(mine.target);
+			if(!tent) {
+				mine.target = findTrapTarget(mine.pos, 4.0f);
+				tent = m_world.refEntity<Entity>(mine.target);
+				mine.target_open = trapTargetOpen(tent);
+				if(!tent) { // object gone: the trap stays inert
+					i++;
+					continue;
+				}
+			}
+			bool open = trapTargetOpen(tent);
+			if(open && !mine.target_open) {
+				const Actor *opener = nullptr;
+				float best = 24.0f;
+				for(int n = 0; n < m_world.entityCount(); n++) {
+					const Actor *a = m_world.refEntity<Actor>(n);
+					if(!a || a->isDead())
+						continue;
+					float d = distance(a->boundingBox(), tent->boundingBox());
+					if(d < best) {
+						best = d;
+						opener = a;
+					}
+				}
+				triggered = opener && opener->factionId() != mine.owner_faction;
+			}
+			mine.target_open = open;
+		}
+		for(int n = 0; n < m_world.entityCount() && !triggered && !is_item_trap && !is_remote;
+			n++) {
 			Actor *actor = m_world.refEntity<Actor>(n);
 			if(!actor || actor->isDead() || actor->factionId() == mine.owner_faction)
 				continue;
@@ -7640,7 +7777,15 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 		}
 
+		if(triggered && trap_data && trap_data->max_dmg <= 0) {
+			// Bull Horn Trap: "a loud tone when the alarm is tripped" (alerts the trapper)
+			pushToast(trap_name + ": alarm tripped!");
+			m_placed_mines.erase(m_placed_mines.begin() + i);
+			continue;
+		}
 		if(triggered) {
+			if(is_item_trap)
+				pushToast(trap_name + " was tripped!"); // claymore: "alert the trapper"
 			EntityRef source_ref = m_pc ? m_pc->entityRef() : EntityRef();
 			float mine_dmg = mine.damage;
 			if(mine.owner_faction == 0 && squadHasPerk("Crazy Bomber"))
@@ -7791,6 +7936,11 @@ void SinglePlayerMode::tick(double time_diff) {
 	m_living_vips = living_vips;
 
 	// Passive trap detection scan every 0.5s
+	m_npc_unarmed_accum -= time_diff;
+	if(m_npc_unarmed_accum <= 0.0) {
+		m_npc_unarmed_accum = 2.0;
+		updateNpcUnarmed();
+	}
 	m_trap_scan_accum += time_diff;
 	if(m_trap_scan_accum >= 0.5) {
 		m_trap_scan_accum = std::fmod(m_trap_scan_accum, 0.5);
@@ -8603,6 +8753,22 @@ namespace {
 				m_actor->setMaxHitPoints(soldierMaxHP(m_actor, &m_rpg));
 			recalcMaxAP(m_rpg);
 		}
+		int hitPoints() const override {
+			if(m_actor && !m_actor->isDead())
+				return m_actor->hitPoints();
+			return m_rpg.saved_hp > 0 ? m_rpg.saved_hp : 1000;
+		}
+		void knockDown() override {
+			if(m_actor && !m_actor->isDead() && !m_actor->isDying())
+				m_actor->setOrder(POrder(new GetHitOrder(float3(1.0f, 0.0f, 0.0f), 2.5f)), true);
+		}
+		void kill() override {
+			if(m_actor && !m_actor->isDead())
+				m_actor->onImpact(DamageType::bludgeoning, 100000.0f, float3(0.0f, 0.0f, 0.0f),
+								  EntityRef());
+			else
+				m_rpg.saved_hp = 1; // off-map: retail kills; keep the soldier at 1 HP
+		}
 
 	  private:
 		SinglePlayerMode &m_mode;
@@ -8616,6 +8782,23 @@ namespace {
 		// races.txt: BOS ... BOSElder (incl. Ghoul, Mutant) share punch_table / kick_table
 		string race = toLower(rpg.race);
 		return race.empty() || race == "human" || race == "ghoul" || race == "mutant";
+	}
+
+	const WeaponProto *bestNaturalWeapon(const char *prefix, int first, int last, int level,
+										 int unarmed, int str, int agi) {
+		const WeaponProto *best = nullptr;
+		for(int v = first; v <= last; v++) {
+			ProtoIndex index = findProto(string(prefix) + std::to_string(v), ProtoId::weapon);
+			if(!index.isValid())
+				continue;
+			auto &proto = static_cast<const WeaponProto &>(getProto(index));
+			if(!proto.unarmed_req)
+				continue;
+			auto &req = *proto.unarmed_req;
+			if(level >= req.level && unarmed >= req.unarmed && str >= req.str && agi >= req.agi)
+				best = &proto;
+		}
+		return best;
 	}
 
 	const WeaponProto *bestNaturalWeapon(const char *prefix, int first, int last,
@@ -8696,6 +8879,26 @@ bool SinglePlayerMode::consumeRetailItem(Actor *actor, SoldierRPG &rpg, const st
 	return true;
 }
 
+EntityRef SinglePlayerMode::findTrapTarget(const float3 &pos, float max_dist) const {
+	EntityRef best;
+	float best_dist = max_dist;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Entity *ent = m_world.refEntity<Entity>(n);
+		if(!ent || !isOneOf(ent->typeId(), EntityId::door, EntityId::container))
+			continue;
+		if(ent->typeId() == EntityId::container &&
+		   static_cast<const Container *>(ent)->isAlwaysOpened())
+			continue;
+		float d = distance(ent->boundingBox(), FBox(pos, pos));
+		if(d <= best_dist) {
+			best_dist = d;
+			best = ent->ref();
+		}
+	}
+	return best;
+}
+
+
 bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_id) {
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	if(entry_id < 0 || entry_id >= inv.size() || inv[entry_id].item.type() != ItemType::other)
@@ -8704,10 +8907,18 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	if(!proto.trap)
 		return false;
 	const auto &td = *proto.trap;
-	if(!isOneOf(td.kind, RetailTrapKind::pressure, RetailTrapKind::timer)) {
-		pushToast(proto.name + " can only be set on objects."); // retail Item / Trigger traps
-		return false;
+
+	// Retail Item Traps are set on a door or container ("Use it to trap doors, objects etc.")
+	EntityRef target;
+	if(td.kind == RetailTrapKind::item) {
+		target = findTrapTarget(actor->boundingBox().center(), 12.0f);
+		const Entity *tent = m_world.refEntity<Entity>(target);
+		if(!tent || trapTargetOpen(tent)) {
+			pushToast("Cannot trap that."); // retail log_trapCannot
+			return false;
+		}
 	}
+
 	// Retail "Set Trap" action cost (BOS.exe table): 4 AP
 	if(combatMode() != CombatMode::real_time &&
 	   !spendAP(float(retailApCost(ApCostType::set_trap)))) {
@@ -8716,20 +8927,70 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 		return false;
 	}
 	inv.remove(entry_id, 1);
+
+	// Retail Traps roll (BOS.exe 0x5cf330): Traps - Difficulty, margin kept as Skill Roll
+	auto set = retailSetTrap(rpg.skills[(int)SkillId::traps], td.difficulty,
+							 hasPerkName(rpg, "Demolition Expert"), hasPerkName(rpg, "Crazy Bomber"),
+							 rollD100(m_world), rollD100(m_world), hasTrait(rpg, "Jinxed"));
+
 	PlacedMine mine;
 	mine.pos = actor->pos();
 	mine.owner_faction = actor->factionId();
+	mine.owner = actor->ref();
 	mine.proto_id = proto.id;
 	mine.radius = max(1.0f, td.radius) * retail_tile_units;
 	mine.damage = hasPerkName(rpg, "Demolition Expert") ? 1.25f : 1.0f; // damage multiplier
 	mine.timed = td.kind == RetailTrapKind::timer;
+	mine.skill_roll = set.skill_roll;
+	if(const Entity *tent = m_world.refEntity<Entity>(target)) {
+		mine.target = target;
+		mine.pos = tent->boundingBox().center();
+	}
 	// Timer mines: retail lets the player set the timer; Detonation TimeLo when given, else 5 s
 	// (mis06_dynamite: 5001 ms)
 	mine.arm_timer = mine.timed ? float(td.timer_ms > 0 ? td.timer_ms : 5000) * 0.001f : 1.5f;
+	if(set.set_off) {
+		// Critical failure: the trap goes off in the setter's hands
+		mine.timed = true;
+		mine.armed = true;
+		mine.arm_timer = 0.0f;
+		m_placed_mines.push_back(mine);
+		pushToast("Fumbled carelessly and set off the " + proto.name + "!"); // log_trapCriticalFail
+		return true;
+	}
 	m_placed_mines.push_back(mine);
-	pushToast(mine.timed ? format("Set % (% s)", proto.name, int(mine.arm_timer + 0.5f)) :
-						   "Set " + proto.name + "!");
+	if(td.kind == RetailTrapKind::item)
+		pushToast("Trapped the " +
+				  string(m_world.refEntity<Entity>(target)->typeId() == EntityId::door ? "door" :
+																						  "container") +
+				  " with " + proto.name + ".");
+	else if(td.kind == RetailTrapKind::trigger)
+		pushToast("Set " + proto.name + " (use the Detonator to set it off).");
+	else
+		pushToast(mine.timed ? format("Set % (% s)", proto.name, int(mine.arm_timer + 0.5f)) :
+							   "Set " + proto.name + "!");
 	return true;
+}
+
+bool SinglePlayerMode::useRetailDetonator(Actor *actor) {
+	// Retail TrapTrigger: sets off the user's side's Trigger Mines (Remote Det. Trap)
+	int count = 0;
+	for(auto &mine : m_placed_mines) {
+		if(mine.owner_faction != actor->factionId() || mine.proto_id.empty())
+			continue;
+		ProtoIndex pidx = findProto(mine.proto_id, ProtoId::other);
+		if(!pidx.isValid())
+			continue;
+		auto &tproto = static_cast<const OtherItemProto &>(getProto(pidx));
+		if(!tproto.trap || tproto.trap->kind != RetailTrapKind::trigger)
+			continue;
+		mine.timed = true;
+		mine.armed = true;
+		mine.arm_timer = 0.0f;
+		count++;
+	}
+	pushToast(count ? "Detonator: charges set off!" : "Detonator: no remote charges set.");
+	return count > 0;
 }
 
 bool SinglePlayerMode::useToolCharge(Actor *actor, SoldierRPG &rpg, const char *skill) {
@@ -8768,9 +9029,12 @@ bool SinglePlayerMode::useRetailItem(Actor *actor, const Item &item, bool &handl
 	bool is_book = !proto.book_skill.empty();
 	bool is_consumable = proto.isRetailConsumable() && proto.id != "stimpak" &&
 						 isOneOf(proto.category, "drug", "drink", "food");
-	if(!proto.trap && !is_book && !is_consumable)
+	bool is_detonator = proto.category == "detonator";
+	if(!proto.trap && !is_book && !is_consumable && !is_detonator)
 		return false;
 	handled = true;
+	if(is_detonator)
+		return !actor->isDead() && useRetailDetonator(actor);
 
 	string name;
 	SoldierRPG *rpg = retailItemUser(actor, name);
@@ -8793,9 +9057,8 @@ bool SinglePlayerMode::useRetailItem(Actor *actor, const Item &item, bool &handl
 		if(skill == -1)
 			return false;
 		inv.remove(entry_id, 1);
-		// Retail books name only the skill; the increment is the engine's (FreeFT: +5, +8 with
-		// Comprehension)
-		int gain = hasPerkName(*rpg, "Comprehension") ? 8 : 5;
+		// Retail increment (BOS.exe 0x5c08a2): min(15, (100 - skill) / 3), x1.5 Comprehension
+		int gain = retailBookGain(rpg->skills[skill], hasPerkName(*rpg, "Comprehension"));
 		rpg->skills[skill] = min(retail::skill_cap, rpg->skills[skill] + gain);
 		pushToast("Read " + proto.name + ": +" + std::to_string(gain) + " " +
 				  SoldierRPG::skillName(skill) + "!");
@@ -8818,6 +9081,28 @@ void SinglePlayerMode::tickRetailItems(Actor *actor, SoldierRPG &rpg, const stri
 		int str = effectiveStrength(rpg, actor);
 		auto *punch = bestNaturalWeapon("_punch_v", 0, 7, rpg, str);
 		auto *kick = bestNaturalWeapon("_kick_v", 1, 7, rpg, str);
+		if(punch || kick)
+			actor->setNaturalWeapons(punch, kick);
+	}
+}
+
+void SinglePlayerMode::updateNpcUnarmed() {
+	// Retail re-selects every humanoid's unarmed slots from races.txt punch_table / kick_table
+	// (BOS.exe 0x54f4e0); converted NPCs carry their retail level / Unarmed / ST / AG.
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *actor = m_world.refEntity<Actor>(n);
+		if(!actor || actor->isDead() || actor->retailUnarmed().empty() ||
+		   findPC(actor->ref()).pc_id != -1)
+			continue;
+		auto &base = actor->proto().actor->punch_weapon;
+		if(!base.isValid() || !isOneOf(base->id, "_punch_light", "_punch_heavy"))
+			continue; // creatures and robots keep their innate attacks
+		int xp = 0, unarmed = 0, str = 0, agi = 0;
+		if(sscanf(actor->retailUnarmed().c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) != 4)
+			continue;
+		int level = retail::levelForXP(xp);
+		auto *punch = bestNaturalWeapon("_punch_v", 0, 7, level, unarmed, str, agi);
+		auto *kick = bestNaturalWeapon("_kick_v", 1, 7, level, unarmed, str, agi);
 		if(punch || kick)
 			actor->setNaturalWeapons(punch, kick);
 	}
