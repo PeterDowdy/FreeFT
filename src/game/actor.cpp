@@ -233,6 +233,9 @@ float Actor::interruptChance(DamageType type, float damage, const float3 &force_
 
 DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &force_vec) const {
 	float damage_rate = damage / float(m_actor.hit_points);
+	// Violence Level None/Minimal: "No extravagant deaths" (gui_text optionsGameHelp_violenceLevel_2)
+	if(combat_text::violenceLevel() <= 1)
+		return DeathId::normal;
 
 	if(damage_type == DamageType::plasma || damage_type == DamageType::laser)
 		return DeathId::melt;

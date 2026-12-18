@@ -6365,7 +6365,7 @@ void Controller::update(double time_diff) {
 
 			if(pan.x != 0.0f || pan.y != 0.0f) {
 				pan = float2(clamp(pan.x, -1.0f, 1.0f), clamp(pan.y, -1.0f, 1.0f));
-				constexpr float pan_speed = 650.0f;
+				float pan_speed = 650.0f * clamp(m_config.scroll_speed, 0.25f, 4.0f);
 				float step = pan_speed * float(min(time_diff, 0.1));
 				m_view_pos += int2(int(std::round(pan.x * step)), int(std::round(pan.y * step)));
 			}
