@@ -7,6 +7,7 @@
 #pragma once
 
 #include "game/base.h"
+#include "game/chr_format.h"
 
 namespace game {
 
@@ -31,6 +32,13 @@ struct MpMapInfo {
 // data/mp_maps.xml (empty if missing)
 const vector<MpMapInfo> &mpMapInfos();
 const MpMapInfo *findMpMap(Str map_name);
+
+// Retail premade character pool (tables/mplayer.txt, see tools/extract_mp_pool.py)
+const vector<CustomSoldierDef> &mpPremadePool();
+// Retail MP store item entity paths (tables/multiplayer items.txt)
+const vector<string> &mpStoreItems();
+// Pool soldier with the same sheet, or nullptr (net.customChars off allows only these)
+const CustomSoldierDef *findPremade(const CustomSoldierDef &);
 
 struct MpServerOptions {
 	// Defaults are the shipped core/bos.cfg values

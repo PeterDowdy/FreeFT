@@ -18,6 +18,7 @@ namespace {
 	constexpr int kClientMsgFireVehicleCannon = 1;
 	constexpr int kClientMsgDismountVehicle = 2;
 	constexpr int kClientMsgChat = 3;
+	constexpr int kClientMsgSoldierDefs = 4;
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
@@ -912,6 +913,7 @@ void DeathMatchServer::resetMatch() {
 				spawn_zone = findSpawnZone(0);
 			const ActorInventory &inv = pcs[i].characterClass().inventory(true);
 			if(respawnPC(PCIndex(client_id, i), spawn_zone, inv)) {
+				applySoldierDef(PCIndex(client_id, i));
 				if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
 					spawned->setFactionId(team_faction);
 				any_spawned = true;
@@ -990,6 +992,7 @@ void DeathMatchServer::resetSkirmishRound() {
 				spawn_zone = findSpawnZone(0);
 			const ActorInventory &inv = pcs[i].characterClass().inventory(true);
 			if(respawnPC(PCIndex(client_id, i), spawn_zone, inv)) {
+				applySoldierDef(PCIndex(client_id, i));
 				if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
 					spawned->setFactionId(team_faction);
 				any_spawned = true;
@@ -1496,6 +1499,7 @@ void DeathMatchServer::tick(double time_diff) {
 
 						const ActorInventory &inv = pcs[i].characterClass().inventory(true);
 						if(respawnPC(PCIndex(client_id, i), spawn_zone, inv)) {
+				applySoldierDef(PCIndex(client_id, i));
 							if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
 								spawned->setFactionId(team_faction);
 							any_spawned = true;
@@ -1793,6 +1797,7 @@ void DeathMatchServer::tick(double time_diff) {
 						spawn_zone = findSpawnZone(0);
 					const ActorInventory &inv = pcs[i].characterClass().inventory(true);
 					if(respawnPC(PCIndex(cid, i), spawn_zone, inv)) {
+				applySoldierDef(PCIndex(cid, i));
 						if(Actor *spawned = m_world.refEntity<Actor>(pcs[i].entityRef()))
 							spawned->setFactionId(team_faction);
 						any_spawned = true;
@@ -2295,6 +2300,8 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				fireClientVehicleCannon(source_id, target_pos);
 			} else if(cmd == kClientMsgDismountVehicle) {
 				dismountClientVehicle(source_id);
+			} else if(cmd == kClientMsgSoldierDefs && !sr.atEnd()) {
+				receiveSoldierDefs(source_id, sr);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
 				string msg;
 				sr >> msg;
@@ -2513,7 +2520,64 @@ void DeathMatchServer::onClientConnected(int client_id, const string &nick_name)
 	replicateMatchState(client_id);
 }
 
+void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
+	int count = decodeInt(sr);
+	if(count <= 0 || count > m_squad_size) {
+		sendSystemMessage(client_id, "Squad size exceeds server limit!");
+		return;
+	}
+	vector<CustomSoldierDef> defs(count);
+	for(auto &def : defs) {
+		if(sr.atEnd())
+			return;
+		loadSoldier(sr, def);
+		// Level HP bonus comes from the pool, never from the client
+		const CustomSoldierDef *premade = findPremade(def);
+		def.hp_bonus = premade ? premade->hp_bonus : 0;
+		if(!m_options.custom_chars && !premade && !mpPremadePool().empty()) {
+			sendSystemMessage(client_id,
+							  "Custom characters are not allowed on this server; pick premade "
+							  "characters.");
+			return;
+		}
+		if(evaluatePointBuyCost(def) > m_point_budget) {
+			sendSystemMessage(client_id, format("You must choose a squad with less than % points.",
+												m_point_budget));
+			return;
+		}
+	}
+	m_soldier_defs[client_id] = std::move(defs);
+	if(auto cit = m_clients.find(client_id); cit != m_clients.end())
+		for(int i = 0; i < (int)cit->second.pcs.size(); i++)
+			applySoldierDef(PCIndex(client_id, i), true);
+}
+
+const CustomSoldierDef *DeathMatchServer::soldierDef(EntityRef ref) const {
+	PCIndex idx = findPC(ref);
+	if(idx.client_id < 0)
+		return nullptr;
+	auto it = m_soldier_defs.find(idx.client_id);
+	if(it == m_soldier_defs.end() || idx.pc_id < 0 || idx.pc_id >= (int)it->second.size())
+		return nullptr;
+	return &it->second[idx.pc_id];
+}
+
+void DeathMatchServer::applySoldierDef(const PCIndex &index, bool keep_damage) {
+	auto it = m_soldier_defs.find(index.client_id);
+	if(it == m_soldier_defs.end() || index.pc_id < 0 || index.pc_id >= (int)it->second.size())
+		return;
+	const PlayableCharacter *pc = this->pc(index);
+	Actor *actor = pc ? m_world.refEntity<Actor>(pc->entityRef()) : nullptr;
+	if(!actor || actor->isDead())
+		return;
+	int max_hp = soldierMaxHitPoints(it->second[index.pc_id]);
+	int damage = keep_damage ? max(0, actor->maxHitPoints() - actor->hitPoints()) : 0;
+	actor->setMaxHitPoints(max_hp);
+	actor->setHitPoints(max(1, max_hp - damage));
+}
+
 void DeathMatchServer::onClientDisconnected(int client_id) {
+	m_soldier_defs.erase(client_id);
 	if(auto it = m_client_infos.find(client_id); it != m_client_infos.end() && it->second.in_vehicle)
 		dismountClient(client_id, true);
 	dropClientFlags(client_id, nullptr);
@@ -2643,6 +2707,7 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			if(m_current.pcs.empty()) {
 				int budget_left = m_point_budget;
 				std::set<string> used_names;
+				vector<CustomSoldierDef> sent_defs;
 				int max_units = min(m_max_pcs, (int)pending.squad.size());
 				for(int i = 0; i < max_units; i++) {
 					const auto &s = pending.squad[i];
@@ -2666,6 +2731,18 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					auto icons = Character::findIcons(proto);
 					string icon = icons.empty() ? string("CORE_prefab2") : icons[i % icons.size()];
 					addPC(PlayableCharacter(Character(name, icon, proto), class_id));
+					sent_defs.push_back(s);
+					sent_defs.back().name = name;
+				}
+				// The server keeps each soldier's SPECIAL / skills / perks (catalogue §6.5)
+				if(!sent_defs.empty()) {
+					auto temp = memorySaver();
+					temp << MessageId::update_client_info;
+					temp.pack(kClientMsgSoldierDefs);
+					encodeInt(temp, (int)sent_defs.size());
+					for(const auto &def : sent_defs)
+						saveSoldier(temp, def);
+					m_world.sendMessage(temp.data());
 				}
 			}
 		}

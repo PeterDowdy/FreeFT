@@ -26,6 +26,8 @@ struct CustomSoldierDef {
 	string armour_id = "leather";
 	string ammo_id = "ammo_9mm";
 	int ammo_count = 30;
+	// Extra max HP from levels (retail attribute 18); only premade pool soldiers have it
+	int hp_bonus = 0;
 };
 
 const char *specialStatName(int index);
@@ -34,6 +36,17 @@ const char *skillName(int index);
 int evaluatePointBuyCost(const CustomSoldierDef &s);
 bool saveChrFile(const string &path, const CustomSoldierDef &s);
 bool loadChrFile(const string &path, CustomSoldierDef &out);
+// Parses a <character> node (the .chr XML format, also used by data/mp_pool.xml)
+bool loadChrNode(CXmlNode, CustomSoldierDef &out);
 vector<string> listChrFiles(const string &dir = "data/characters");
+
+// Network form of a soldier (MP squads keep SPECIAL / skills / perks on the server).
+// load() clamps every value into its legal range.
+void saveSoldier(MemoryStream &, const CustomSoldierDef &);
+void loadSoldier(MemoryStream &, CustomSoldierDef &);
+// Retail hit points: 15 + STR + 2 x END + level bonus
+int soldierMaxHitPoints(const CustomSoldierDef &);
+// Same SPECIAL, skills, perks, traits and race (name and equipment may differ)
+bool sameSoldierSheet(const CustomSoldierDef &, const CustomSoldierDef &);
 
 }

@@ -64,6 +64,8 @@ class SquadBuilderDialog : public HudLayer {
 	PHudButton m_btn_perk;
 	PHudButton m_btn_save_chr;
 	PHudButton m_btn_load_chr;
+	PHudButton m_btn_premade;
+	int m_premade_index = -1;
 	PHudButton m_btn_team;
 	PHudButton m_btn_ready;
 

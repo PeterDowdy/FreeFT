@@ -113,6 +113,58 @@ namespace {
 	}
 }
 
+namespace {
+	struct MpPool {
+		vector<CustomSoldierDef> soldiers;
+		vector<string> store;
+	};
+
+	MpPool loadMpPool() {
+		MpPool out;
+		vector<string> candidates = {"data/mp_pool.xml"};
+		if(ResManager::hasInstance())
+			candidates.insert(candidates.begin(),
+							  string(ResManager::instance().dataPath()) + "mp_pool.xml");
+		for(const auto &path : candidates) {
+			std::error_code ec;
+			if(!std::filesystem::exists(path, ec))
+				continue;
+			auto doc = XmlDocument::load(path);
+			if(!doc)
+				continue;
+			CXmlNode root = doc->child("mp_pool");
+			for(auto node = root ? root.child("character") : CXmlNode(); node;
+				node = node.sibling("character")) {
+				CustomSoldierDef def;
+				if(loadChrNode(node, def))
+					out.soldiers.emplace_back(std::move(def));
+			}
+			if(CXmlNode store = root ? root.child("store") : CXmlNode())
+				for(auto item = store.child("item"); item; item = item.sibling("item"))
+					out.store.emplace_back(item.tryAttrib("path", ""));
+			break;
+		}
+		return out;
+	}
+
+	const MpPool &mpPool() {
+		static std::once_flag s_once;
+		static MpPool s_pool;
+		std::call_once(s_once, [] { s_pool = loadMpPool(); });
+		return s_pool;
+	}
+}
+
+const vector<CustomSoldierDef> &mpPremadePool() { return mpPool().soldiers; }
+const vector<string> &mpStoreItems() { return mpPool().store; }
+
+const CustomSoldierDef *findPremade(const CustomSoldierDef &def) {
+	for(const auto &premade : mpPremadePool())
+		if(sameSoldierSheet(premade, def))
+			return &premade;
+	return nullptr;
+}
+
 const vector<MpMapInfo> &mpMapInfos() {
 	static std::once_flag s_once;
 	static vector<MpMapInfo> s_maps;

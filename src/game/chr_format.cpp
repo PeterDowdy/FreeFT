@@ -264,8 +264,14 @@ bool loadChrFile(const string &path, CustomSoldierDef &out) {
 	CXmlNode root = doc->child("character");
 	if(!root)
 		return false;
+	return loadChrNode(root, out);
+}
 
+bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
+	if(!root)
+		return false;
 	CustomSoldierDef loaded;
+	loaded.hp_bonus = clamp(root.tryAttrib<int>("hp_bonus", 0), 0, 999);
 	if(auto a = root.tryAttrib("name"))
 		loaded.name = string(a);
 	if(auto a = root.tryAttrib("race"))
@@ -324,6 +330,72 @@ bool loadChrFile(const string &path, CustomSoldierDef &out) {
 
 	out = std::move(loaded);
 	return true;
+}
+
+void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
+	sr << s.name << s.race << s.actor_proto;
+	for(int v : s.special)
+		encodeInt(sr, v);
+	for(int v : s.skills)
+		encodeInt(sr, v);
+	encodeInt(sr, (int)s.traits.size());
+	for(const auto &t : s.traits)
+		sr << t;
+	encodeInt(sr, (int)s.perks.size());
+	for(const auto &p : s.perks)
+		sr << p;
+	sr << s.weapon_id << s.armour_id << s.ammo_id;
+	encodeInt(sr, s.ammo_count);
+}
+
+void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
+	auto clampStr = [](string &str, int max_len) {
+		if((int)str.size() > max_len)
+			str.resize(max_len);
+	};
+	CustomSoldierDef s;
+	sr >> s.name >> s.race >> s.actor_proto;
+	for(int &v : s.special)
+		v = clamp(decodeInt(sr), CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
+	for(int &v : s.skills)
+		v = clamp(decodeInt(sr), CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
+	int num_traits = clamp(decodeInt(sr), 0, 2);
+	s.traits.resize(num_traits);
+	for(auto &t : s.traits) {
+		sr >> t;
+		clampStr(t, 64);
+	}
+	int num_perks = clamp(decodeInt(sr), 0, 32);
+	s.perks.resize(num_perks);
+	for(auto &p : s.perks) {
+		sr >> p;
+		clampStr(p, 64);
+	}
+	sr >> s.weapon_id >> s.armour_id >> s.ammo_id;
+	s.ammo_count = clamp(decodeInt(sr), 0, 999);
+	clampStr(s.name, 32);
+	clampStr(s.race, 32);
+	clampStr(s.actor_proto, 64);
+	out = std::move(s);
+}
+
+int soldierMaxHitPoints(const CustomSoldierDef &s) {
+	return 15 + s.special[0] + 2 * s.special[2] + s.hp_bonus;
+}
+
+bool sameSoldierSheet(const CustomSoldierDef &a, const CustomSoldierDef &b) {
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		if(a.special[i] != b.special[i])
+			return false;
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+		if(a.skills[i] != b.skills[i])
+			return false;
+	auto sorted = [](vector<string> v) {
+		std::sort(v.begin(), v.end());
+		return v;
+	};
+	return a.race == b.race && sorted(a.perks) == sorted(b.perks) &&
+		   sorted(a.traits) == sorted(b.traits);
 }
 
 vector<string> listChrFiles(const string &dir) {

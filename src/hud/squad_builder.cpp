@@ -3,6 +3,8 @@
 
 #include "hud/squad_builder.h"
 
+#include "game/mp_options.h"
+
 #include "gfx/drawing.h"
 #include "hud/button.h"
 #include "hud/edit_box.h"
@@ -135,10 +137,14 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	m_btn_perk = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
 	ry += bh + sp + 6.0f;
 
-	float half_w = (rw - sp) * 0.5f;
-	m_btn_save_chr = makeBtn(FRect(float2(rx, ry), float2(rx + half_w, ry + bh)), "Save .chr");
-	m_btn_load_chr =
-		makeBtn(FRect(float2(rx + half_w + sp, ry), float2(rx + rw, ry + bh)), "Load .chr");
+	float third_w = (rw - sp * 2.0f) / 3.0f;
+	m_btn_save_chr = makeBtn(FRect(float2(rx, ry), float2(rx + third_w, ry + bh)), "Save .chr");
+	m_btn_load_chr = makeBtn(
+		FRect(float2(rx + third_w + sp, ry), float2(rx + third_w * 2 + sp, ry + bh)), "Load .chr");
+	// Retail premade pool (tables/mplayer.txt); the only choice when net.customChars is off
+	m_btn_premade = makeBtn(
+		FRect(float2(rx + third_w * 2 + sp * 2, ry), float2(rx + rw, ry + bh)), "Premade >");
+	m_btn_premade->setGreyed(game::mpPremadePool().empty());
 
 	// Bottom row: Pre-game Lobby Team, Ready, Close
 	float by = h - sp - bh;
@@ -340,6 +346,19 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 			setStatus(format("Saved %", path), s_ok_color);
 		else
 			setStatus(format("Failed to save %", path), s_err_color);
+		return true;
+	}
+	if(event.source == m_btn_premade.get()) {
+		const auto &pool = game::mpPremadePool();
+		if(!pool.empty()) {
+			m_premade_index = (m_premade_index + 1) % (int)pool.size();
+			s = pool[m_premade_index];
+			syncFromActiveSoldier();
+			syncToLobby();
+			setStatus(format("Premade %/%: % (% pts)", m_premade_index + 1, (int)pool.size(),
+							 s.name, game::evaluatePointBuyCost(s)),
+					  s_ok_color);
+		}
 		return true;
 	}
 	if(event.source == m_btn_load_chr.get()) {

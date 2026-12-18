@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "base.h"
+#include "game/chr_format.h"
 #include "game/crit_table.h"
 #include "game/entity.h"
 #include "game/entity_map.h"
@@ -685,6 +686,61 @@ void testMpServerOptions() {
 	net::ServerConfig parsed(sdoc.child("server"));
 	CHECK(parsed.resolvedGameMode() == "ctf" && parsed.m_time_limit == 0.0f);
 	CHECK(parsed.m_options.respawning);
+
+	// Soldier sheets travel to the server intact (and clamped)
+	CustomSoldierDef soldier;
+	soldier.name = "Farsight";
+	soldier.special[0] = 8; // ST
+	soldier.special[2] = 6; // EN
+	soldier.skills[3] = 150;
+	soldier.perks = {"sharpshooter", "toughness"};
+	soldier.traits = {"gifted"};
+	soldier.weapon_id = "sniper_rifle";
+	auto ssave = memorySaver();
+	saveSoldier(ssave, soldier);
+	auto sload = memoryLoader(ssave.data());
+	CustomSoldierDef got;
+	loadSoldier(sload, got);
+	CHECK(got.name == "Farsight" && got.special[0] == 8 && got.special[2] == 6);
+	CHECK(got.skills[3] == 150 && got.perks.size() == 2 && got.perks[1] == "toughness");
+	CHECK(got.traits.size() == 1 && got.weapon_id == "sniper_rifle");
+	CHECK(soldierMaxHitPoints(got) == 15 + 8 + 12);
+	CustomSoldierDef cheat;
+	cheat.special[0] = 99;
+	cheat.skills[0] = 999;
+	auto csave = memorySaver();
+	saveSoldier(csave, cheat);
+	auto cload = memoryLoader(csave.data());
+	loadSoldier(cload, got);
+	CHECK(got.special[0] == CustomSoldierDef::kMaxSpecial && got.skills[0] == CustomSoldierDef::kMaxSkill);
+
+	// Retail premade pool (39 .chr) and MP store (214 items)
+	const auto &pool = mpPremadePool();
+	CHECK(pool.size() == 39);
+	CHECK(mpStoreItems().size() == 214);
+	int over_budget = 0, max_cost = 0;
+	for(const auto &premade : pool) {
+		int cost = evaluatePointBuyCost(premade);
+		max_cost = max(max_cost, cost);
+		over_budget += cost > mp_default_game_points;
+	}
+	printf("  premade pool: max cost %d, %d over %d\n", max_cost, over_budget,
+		   mp_default_game_points);
+	const CustomSoldierDef *hm04 = nullptr;
+	for(const auto &premade : pool)
+		if(premade.name == "mp_hm04")
+			hm04 = &premade;
+	CHECK(hm04 && hm04->special[0] == 6 && hm04->special[1] == 8 && hm04->hp_bonus == 24);
+	CHECK(hm04->weapon_id == "sniper_rifle" && hm04->armour_id == "metal");
+	CHECK(!hm04->perks.empty() && hm04->perks[0] == "awareness");
+	CustomSoldierDef renamed = *hm04;
+	renamed.name = "Farsight";
+	renamed.hp_bonus = 0;
+	renamed.weapon_id = "pistol_9mm";
+	CHECK(findPremade(renamed) == hm04);
+	renamed.special[0]++;
+	CHECK(findPremade(renamed) == nullptr);
+	CHECK(soldierMaxHitPoints(*hm04) == 15 + 6 + 12 + 24);
 	g_passed++;
 	printf("  PASS\n");
 }

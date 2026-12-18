@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "game/chr_format.h"
 #include "game/game_mode.h"
 #include "game/mp_options.h"
 #include <deque>
@@ -129,6 +130,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// every call rolls it once.
 	bool friendlyFire() const;
 	void setOptions(const MpServerOptions &);
+	// The soldier sheet (SPECIAL / skills / perks / traits) a client sent for this PC
+	const CustomSoldierDef *soldierDef(EntityRef) const;
 	const MpServerOptions &serverOptions() const override { return m_options; }
 	int lightingHour() const override { return m_lighting_hour; }
 	bool isTeamMode() const override;
@@ -205,6 +208,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void advanceTurn();
 	bool hasLivingPC(int client_id) const;
 	bool checkLastSideStanding();
+	void receiveSoldierDefs(int client_id, MemoryStream &);
+	void applySoldierDef(const PCIndex &, bool keep_damage = false);
 	double turnTimeLimit() const;
 	static int estimateClassCost(int class_id);
 	void countTeamActors(int total_pcs[mp_max_teams], int alive_pcs[mp_max_teams],
@@ -234,6 +239,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	double m_server_clock = 0.0;
 	std::set<pair<int, int>> m_dead_pcs; // (client, pc) killed while respawning is off
 	std::map<int, double> m_client_join_time;
+	std::map<int, vector<CustomSoldierDef>> m_soldier_defs;
 	int m_active_turn_client = -1;
 	double m_turn_timer = turn_duration;
 	AdminCallback m_admin_callback;
