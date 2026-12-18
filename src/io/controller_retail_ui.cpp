@@ -232,7 +232,6 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 }
 
 void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
-	drawCombatPopups(canvas);
 	// Gamma slider (Options > Video): FreeFT has no gamma ramp, approximate with a full-screen
 	// brighten/darken wash so the setting is not inert.
 	if(float g = m_config.gamma; std::abs(g - 1.0f) > 0.01f) {
@@ -846,6 +845,77 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 		return !sp ? false : true;
 	}
 	return false;
+}
+
+}
+
+namespace io {
+
+hud::TacticalCursor Controller::refineRetailCursor(hud::TacticalCursor tc) const {
+	using TC = hud::TacticalCursor;
+	const auto *sp = singlePlayerMode();
+	if(sp && sp->isEnemyTurn())
+		return tc;
+	const Actor *hover = m_isect.isEntity() ? m_world->refEntity<Actor>(m_isect) : nullptr;
+	if(hover && !hover->isDead()) {
+		bool own = sp && sp->isValidIndex(sp->findPC(hover->ref()));
+		if(own && m_cursor_mode == CursorMode::move)
+			return TC::select;
+		if((tc == TC::attack || tc == TC::aimed || tc == TC::burst) && hover->factionId() == 0)
+			return TC::attack_friendly;
+	}
+	if(m_cursor_mode == CursorMode::skill_target && tc == TC::blocked)
+		return TC::use_cancel;
+	if(tc == TC::move_ok) {
+		bool uses_ap = sp && sp->combatMode() != CombatMode::real_time;
+		bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
+		if(multi_all && !uses_ap && m_config.formations_on != m_formation_key_held)
+			return TC::move_formation;
+		if(const Actor *actor = m_world->refEntity<Actor>(m_actor_ref)) {
+			const auto &input = m_gfx_device.window_ref->inputState();
+			bool shift = input.isKeyPressed(InputKey::lshift) || input.isKeyPressed(InputKey::rshift);
+			bool base_run = m_config.run_mode >= 2;
+			if(m_config.run_mode == 1) {
+				const SoldierRPG *rpg = sp ? sp->activeSoldierRPG() : nullptr;
+				base_run = actor->stance() == Stance::stand && !(rpg && rpg->sneaking);
+			}
+			if(base_run != shift)
+				return TC::run;
+		}
+	}
+	return tc;
+}
+
+void Controller::drawRetailPointer(Canvas2D &canvas) const {
+	auto &window = m_gfx_device.window_ref;
+	if(!m_mouse_seen_inside) {
+		window->showCursor(true);
+		return;
+	}
+	using RC = hud::RetailCursor;
+	RC cursor = RC::normal;
+	int2 res = m_last_viewport_size;
+	int2 mp = m_last_mouse_pos;
+	bool modal = m_hub_modal != HubModal::none || m_dialogue_open || m_warning_box.open ||
+				 m_video_player.isPlaying();
+	bool no_hud_layer = !m_hud || m_hud->selectedLayer() == hud::layer_none;
+	if(!modal && no_hud_layer && !m_mp_chat_open && res.x > 20 && res.y > 20 && mp.x >= 0 &&
+	   mp.y >= 0 && mp.x < res.x && mp.y < res.y) {
+		// same 10px band as the edge-scroll code in Controller::update
+		constexpr int edge_px = 10;
+		int dx = mp.x < edge_px ? -1 : mp.x >= res.x - edge_px ? 1 : 0;
+		int dy = mp.y < edge_px ? -1 : mp.y >= res.y - edge_px ? 1 : 0;
+		static const RC dirs[3][3] = {{RC::scroll0, RC::scroll1, RC::scroll2},
+									  {RC::scroll7, RC::normal, RC::scroll3},
+									  {RC::scroll6, RC::scroll5, RC::scroll4}};
+		cursor = dirs[dy + 1][dx + 1];
+	}
+	if(cursor == RC::normal && m_tactical_cursor_drawn && !modal) {
+		window->showCursor(false);
+		return;
+	}
+	bool drawn = hud::drawRetailCursor(canvas, float2(mp), cursor);
+	window->showCursor(!drawn);
 }
 
 }

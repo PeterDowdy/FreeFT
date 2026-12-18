@@ -46,6 +46,16 @@ const char *tacticalCursorName(TacticalCursor mode) {
 		return "EXIT";
 	case TacticalCursor::blocked:
 		return "BLOCKED";
+	case TacticalCursor::select:
+		return "SELECT";
+	case TacticalCursor::attack_friendly:
+		return "ATTACK";
+	case TacticalCursor::move_formation:
+		return "MOVE";
+	case TacticalCursor::run:
+		return "RUN";
+	case TacticalCursor::use_cancel:
+		return "CANCEL";
 	}
 	return "";
 }
@@ -90,48 +100,90 @@ static FColor cursorColor(TacticalCursor mode) {
 	return FColor(1.0f, 1.0f, 1.0f, 0.9f);
 }
 
-static const char *retailCursorName(TacticalCursor mode) {
+namespace {
+struct RetailCursorDef {
+	const char *tex;
+	int2 hotspot;
+};
+// gui/cursors.cfg (+ cursor_normal / cursor_caret from gui/def_style.cfg)
+const RetailCursorDef s_retail_cursors[] = {
+	{"cursor/normal", {1, 1}},		  {"cursor/hand", {3, 3}},
+	{"cursor/skill", {12, 12}},		  {"cursor/use", {12, 12}},
+	{"cursor/attack", {12, 12}},	  {"cursor/attackFriendly", {12, 12}},
+	{"cursor/Move", {15, 9}},		  {"cursor/moveFormation", {20, 10}},
+	{"cursor/MoveBad", {15, 9}},	  {"cursor/Run", {15, 9}},
+	{"cursor/useCancel", {12, 12}},	  {"cursor/select", {12, 12}},
+	{"cursor/speech", {12, 12}},	  {"cursor/drag", {9, 9}},
+	{"cursor/climbUp", {15, 9}},	  {"cursor/climbDown", {15, 9}},
+	{"cursor/vehicleIn", {15, 9}},	  {"cursor/vehicleOut", {15, 9}},
+	{"cursor/loot", {15, 9}},		  {"cursor/scroll0", {1, 1}},
+	{"cursor/scroll1", {12, 1}},	  {"cursor/scroll2", {22, 1}},
+	{"cursor/scroll3", {23, 12}},	  {"cursor/scroll4", {22, 21}},
+	{"cursor/scroll5", {12, 23}},	  {"cursor/scroll6", {1, 21}},
+	{"cursor/scroll7", {1, 12}},	  {"cursor/caret", {11, 11}},
+};
+static_assert(sizeof(s_retail_cursors) / sizeof(s_retail_cursors[0]) == int(RetailCursor::count));
+}
+
+int2 retailCursorHotspot(RetailCursor c) { return s_retail_cursors[int(c)].hotspot; }
+const char *retailCursorTexture(RetailCursor c) { return s_retail_cursors[int(c)].tex; }
+
+RetailCursor retailCursorFor(TacticalCursor mode) {
 	switch(mode) {
 	case TacticalCursor::move_ok:
-		return "cursor/Move";
 	case TacticalCursor::move_far:
-		return "cursor/Run";
+		return RetailCursor::move;
+	case TacticalCursor::run:
+		return RetailCursor::run;
+	case TacticalCursor::move_formation:
+		return RetailCursor::move_formation;
 	case TacticalCursor::attack:
 	case TacticalCursor::aimed:
 	case TacticalCursor::burst:
 	case TacticalCursor::grenade:
-		return "cursor/attack";
+		return RetailCursor::attack;
+	case TacticalCursor::attack_friendly:
+		return RetailCursor::attack_friendly;
 	case TacticalCursor::loot:
-		return "cursor/loot";
+		return RetailCursor::loot;
 	case TacticalCursor::talk:
-		return "cursor/speech";
+		return RetailCursor::speech;
 	case TacticalCursor::lockpick:
 	case TacticalCursor::traps:
 	case TacticalCursor::science:
 	case TacticalCursor::repair:
 	case TacticalCursor::heal:
-		return "cursor/skill";
+		return RetailCursor::skill;
 	case TacticalCursor::steal:
-		return "cursor/hand";
+		return RetailCursor::hand;
 	case TacticalCursor::vehicle:
-		return "cursor/vehicleIn";
+		return RetailCursor::vehicle_in;
 	case TacticalCursor::exit_grid:
-		return "cursor/use";
+		return RetailCursor::use;
 	case TacticalCursor::blocked:
-		return "cursor/MoveBad";
+		return RetailCursor::move_bad;
+	case TacticalCursor::select:
+		return RetailCursor::select;
+	case TacticalCursor::use_cancel:
+		return RetailCursor::cancel_use;
 	}
-	return "cursor/normal";
+	return RetailCursor::normal;
+}
+
+bool drawRetailCursor(Canvas2D &canvas, float2 pos, RetailCursor cursor) {
+	PVImageView tex = res::getGuiTexture(retailCursorTexture(cursor));
+	if(!tex)
+		return false;
+	float2 sz(tex->size2D());
+	float2 tl = pos - float2(retailCursorHotspot(cursor));
+	canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(tl, tl + sz));
+	return true;
 }
 
 void drawTacticalCursor(Canvas2D &canvas, float2 pos, TacticalCursor mode, const string &label) {
 	FColor col = cursorColor(mode);
-	PVImageView tex = res::getGuiTexture(retailCursorName(mode));
-	if(tex) {
-		float2 sz(tex->size2D());
-		float2 tl = pos - sz * 0.5f;
-		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(FRect(tl, tl + sz));
-	} else {
+	if(!drawRetailCursor(canvas, pos, retailCursorFor(mode))) {
 		canvas.setMaterial({});
 		canvas.addEllipse(pos, float2(7.0f, 7.0f), col, 16);
 	}

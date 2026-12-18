@@ -1898,6 +1898,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 }
 
 Controller::~Controller() {
+	m_gfx_device.window_ref->showCursor(true); // hidden while drawRetailPointer is active
 	m_video_player.close();
 	stopVoiceover();
 	stopBackgroundMusic(0.4f);
@@ -7193,6 +7194,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawFogOfWar(canvas);
 	drawWorldOverlays(canvas);
 	drawDragSelectionBox(canvas);
+	drawCombatPopups(canvas);
 
 	m_hud->draw(canvas);
 	drawTargetTooltip(canvas);
@@ -7208,6 +7210,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawDebriefModal(canvas);
 	drawMissionFailedModal(canvas);
 	drawRetailUiOverlays(canvas);
+	m_tactical_cursor_drawn = false;
 	drawCursorIndicator(canvas);
 
 	if(m_video_player.isPlaying()) {
@@ -7237,6 +7240,7 @@ void Controller::draw(Canvas2D &canvas) const {
 		auto shadow_color = (IColor)mulAlpha(ColorId::black, m_main_message.anim_time);
 		font.draw(canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
 	}
+	drawRetailPointer(canvas);
 }
 
 int2 Controller::mouseToWorldScreen(int2 mouse_pos) const {
@@ -7492,9 +7496,11 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 
 	float2 center = float2(m_last_mouse_pos);
 	string cursor_label;
-	hud::TacticalCursor tcur = computeTacticalCursor(cursor_label);
-	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity())
+	hud::TacticalCursor tcur = refineRetailCursor(computeTacticalCursor(cursor_label));
+	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity()) {
 		hud::drawTacticalCursor(canvas, center, tcur, cursor_label);
+		m_tactical_cursor_drawn = true;
+	}
 
 	const Actor *hover_dead_check = m_isect.empty() ? nullptr : m_world->refEntity<Actor>(m_isect);
 	if(m_show_cursor_hit_chance && !(hover_dead_check && hover_dead_check->isDead())) {

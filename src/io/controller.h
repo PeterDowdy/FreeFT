@@ -366,6 +366,10 @@ class Controller {
 	void updateRetailCombatText(double time_diff);
 	void drawCombatPopups(Canvas2D &) const;
 	void appendCombatLog(string line);
+	// Retail cursors (gui/cursors.cfg): refine the tactical cursor, draw the pointer itself
+	hud::TacticalCursor refineRetailCursor(hud::TacticalCursor) const;
+	void drawRetailPointer(Canvas2D &) const;
+	mutable bool m_tactical_cursor_drawn = false;
 	bool confirmSaveSlotAction(char action, int slot);
 
 	struct WarningBoxState {
