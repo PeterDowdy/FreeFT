@@ -272,6 +272,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float estimateHitChance(const Weapon &weapon, const Entity *target);
 	// Mode of the current attack order, if any.
 	const AttackMode *currentAttackMode() const;
+	// True if `target` is the target of this actor's current (or last started) attack order:
+	// a deliberate attack, as opposed to a stray hit (friendly-fire scale, combat_rules.h).
+	bool isAttacking(EntityRef target) const;
 	// Retail percentage to-hit roll (catalogue §3.3, combat_rules.h) in [0, 0.95].
 	// aim_zone < 0: use the attacker's current aim zone (non-burst modes only).
 	float retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
@@ -340,6 +343,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float3 m_move_vec;
 	string m_tag;
 	string m_retail_unarmed;
+	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly
 	float m_arm_cripple_timer = 0.0f;
 	float m_leg_cripple_timer = 0.0f;
 	float m_eye_cripple_timer = 0.0f;

@@ -325,6 +325,9 @@ class SinglePlayerMode : public GameMode {
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit, bool allow_aimed = true) const;
 	float rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type = DamageType::bullet) const;
+	// Retail difficulty factor f for an attack (combat_rules.h retailDifficultyFactor): damage
+	// x f, hit chance + trunc((f - 1) * 40); 1 unless squad <-> AI team.
+	float difficultyFactor(const Actor &attacker, const Actor &target) const;
 	float rpgSneakDetectionFactor(EntityRef ref) const;
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
@@ -368,6 +371,9 @@ class SinglePlayerMode : public GameMode {
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
 					 bool kick_special = false) const;
 	float movementAPCost(float world_dist) const;
+	// Same along the grid path from `from` to `to` (straight + 45-degree diagonal segments,
+	// retail_lab FINDINGS R2.10); prefer this over the distance overload.
+	float movementAPCost(const float3 &from, const float3 &to) const;
 	// Retail CTB persistent attack (retail_lab FINDINGS §1): after an attack click the soldier
 	// keeps attacking that target whenever his AP refill to `ap_cost`. Ends when he gets any
 	// other order, the target dies, the weapon is empty or the game leaves CTB. The caller has
@@ -378,6 +384,10 @@ class SinglePlayerMode : public GameMode {
 	// Retail measured stance-change AP: 2 per step (FINDINGS §11).
 	static float stanceChangeAPCost(Stance from, Stance to);
 	bool spendAP(float cost, bool is_weapon_attack = false);
+	// Retail AP for using an object (ActionTypes `activate` 2: doors, also a failed try on a
+	// locked door) or picking an item up (`pickup` 1), MEASURED in TB (FINDINGS R2.11).
+	// Charged to the squad member `actor` outside real time; false if the AP are missing.
+	bool chargeInteractionAP(EntityRef actor, bool pickup);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
 	// Long skills (First Aid 10, Doctor 15, Repair 15) are capped at the active soldier's max AP,
 	// i.e. they take a full turn for characters with a smaller pool.
