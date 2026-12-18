@@ -2253,7 +2253,7 @@ bool SinglePlayerMode::canChoosePerk(const string &perk_name) const {
 								current_ranks);
 }
 
-bool SinglePlayerMode::choosePerk(const string &perk_name) {
+bool SinglePlayerMode::choosePerk(const string &perk_name, int tag_skill) {
 	SoldierRPG *rpg = activeSoldierRPG();
 	if(!rpg || rpg->pending_perk_points <= 0)
 		return false;
@@ -2342,6 +2342,8 @@ bool SinglePlayerMode::choosePerk(const string &perk_name) {
 		}
 		if(lowest_idx < 0)
 			lowest_idx = (int)SkillId::small_guns;
+		if(tag_skill >= 0 && tag_skill < SoldierRPG::skill_count && !isTagSkill(*rpg, tag_skill))
+			lowest_idx = tag_skill;
 		rpg->skills[lowest_idx] = min(300, rpg->skills[lowest_idx] + 20);
 		if(!isTagSkill(*rpg, lowest_idx))
 			rpg->tag_skills.push_back(lowest_idx);

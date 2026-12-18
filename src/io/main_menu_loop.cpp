@@ -1299,6 +1299,13 @@ class CharCreateDialog : public ui::Window {
 				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				for(int i = 0; i < 7; i++)
 					m_stats[i] = clamp(m_stats[i], race.stat_min[i], race.stat_max[i]);
+				// Slot 0 changes meaning with the race (Fast Metabolism <-> Beta Software)
+				for(const char *tn : {"Fast Metabolism", "Beta Software"})
+					if(auto it = std::find(m_selected_traits.begin(), m_selected_traits.end(), tn);
+					   it != m_selected_traits.end() && !hasTraitSlot(tn))
+						m_selected_traits.erase(it);
+				while((int)m_tag_skills.size() > maxTagSkills())
+					m_tag_skills.pop_back();
 				refreshLabels();
 				return true;
 			}
@@ -1333,7 +1340,7 @@ class CharCreateDialog : public ui::Window {
 				return true;
 			}
 			if(event.value >= 100 && event.value < 116) { // Toggle trait (max 2)
-				string tname = s_trait_names[event.value - 100];
+				string tname = traitName(event.value - 100);
 				auto it = std::find(m_selected_traits.begin(), m_selected_traits.end(), tname);
 				if(it != m_selected_traits.end()) {
 					m_selected_traits.erase(it);
@@ -1348,7 +1355,7 @@ class CharCreateDialog : public ui::Window {
 				auto it = std::find(m_tag_skills.begin(), m_tag_skills.end(), sk);
 				if(it != m_tag_skills.end()) {
 					m_tag_skills.erase(it);
-				} else if(m_tag_skills.size() < 3) {
+				} else if((int)m_tag_skills.size() < maxTagSkills()) {
 					m_tag_skills.push_back(sk);
 				}
 				refreshLabels();
@@ -1445,7 +1452,7 @@ class CharCreateDialog : public ui::Window {
 		font.draw(out, float2(16.0f, 240.0f), {Color(255, 200, 0), ColorId::black},
 				  format("OPTIONAL TRAITS  (%/2 Selected)", (int)m_selected_traits.size()));
 		for(int i = 0; i < 16; i++) {
-			if(m_trait_btns[i] && hasTrait(s_trait_names[i])) {
+			if(m_trait_btns[i] && hasTrait(traitName(i))) {
 				IRect br = m_trait_btns[i]->rect();
 				out.setMaterial({});
 				out.addRect(FRect(float(br.x() - 1), float(br.y() - 1), float(br.ex() + 1),
@@ -1481,10 +1488,10 @@ class CharCreateDialog : public ui::Window {
 		}
 
 		// Right column: 18 Tag Skills header + tagged highlight borders + Campaign Settings header
-		int tags_left = max(0, 3 - (int)m_tag_skills.size());
+		int tags_left = max(0, maxTagSkills() - (int)m_tag_skills.size());
 		Color tag_col = tags_left > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
 		font.draw(out, float2(412.0f, 42.0f), {tag_col, ColorId::black},
-				  format("TAG SKILLS  (Tags Left: %/3)", tags_left));
+				  format("TAG SKILLS  (Tags Left: %/%)", tags_left, maxTagSkills()));
 		for(int i = 0; i < 18; i++) {
 			if(m_tag_btns[i] && isSkillTagged(s_tag_skill_ids[i])) {
 				IRect br = m_tag_btns[i]->rect();
@@ -1521,6 +1528,20 @@ class CharCreateDialog : public ui::Window {
 		return 40 - sum;
 	}
 
+	// Robots have no use for Fast Metabolism (perks.xml races); their slot offers the robot
+	// trait Beta Software ("It gets 4 tag skills", trait.txt desc_betaSoftware) instead.
+	const char *traitName(int i) const {
+		if(i == 0 && string(s_race_ids[m_race_idx]) == "robot")
+			return "Beta Software";
+		return s_trait_names[i];
+	}
+	bool hasTraitSlot(const char *name) const {
+		for(int i = 0; i < 16; i++)
+			if(string(traitName(i)) == name)
+				return true;
+		return false;
+	}
+	int maxTagSkills() const { return hasTrait("Beta Software") ? 4 : 3; }
 	bool hasTrait(const char *name) const {
 		return std::find(m_selected_traits.begin(), m_selected_traits.end(), string(name)) !=
 			   m_selected_traits.end();
@@ -1553,9 +1574,8 @@ class CharCreateDialog : public ui::Window {
 
 		for(int i = 0; i < 16; i++) {
 			if(m_trait_btns[i]) {
-				bool sel = hasTrait(s_trait_names[i]);
-				m_trait_btns[i]->setText(
-					format("% %", sel ? "[X]" : "[ ]", s_trait_names[i]).c_str());
+				bool sel = hasTrait(traitName(i));
+				m_trait_btns[i]->setText(format("% %", sel ? "[X]" : "[ ]", traitName(i)).c_str());
 			}
 		}
 

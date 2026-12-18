@@ -385,6 +385,10 @@ class Controller {
 		InputEvent attack_event;
 	} m_target_window;
 	bool m_target_window_replay = false;
+	// Tag! perk: "PICK TAG SKILL" (gui_text char_pickTag)
+	bool m_tag_picker_open = false;
+	bool handleTagPickerInput(const InputEvent &);
+	void drawTagPicker(Canvas2D &) const;
 	bool confirmSaveSlotAction(char action, int slot);
 
 	struct WarningBoxState {

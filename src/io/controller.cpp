@@ -3037,6 +3037,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(idx < 0 || idx >= (int)sorted_perks.size())
 				return;
 			const string &pname = sorted_perks[idx];
+			if(pname == "Tag!") {
+				m_tag_picker_open = true; // char_pickTag picker (controller_retail_ui.cpp)
+				return;
+			}
 			if(sp->choosePerk(pname)) {
 				m_modal_status = stdFormat("Acquired Perk: %s! (%d perk pt left)", pname.c_str(),
 										   rpg->pending_perk_points);
@@ -4909,7 +4913,8 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(handleWarningBoxInput(event) || handleTargetWindowInput(event))
+	if(handleWarningBoxInput(event) || handleTargetWindowInput(event) ||
+	   handleTagPickerInput(event))
 		return;
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {

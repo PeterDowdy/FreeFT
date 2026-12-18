@@ -235,6 +235,7 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
 	drawEndTurnPanel(canvas);
 	drawTargetWindow(canvas);
+	drawTagPicker(canvas);
 	// Gamma slider (Options > Video): FreeFT has no gamma ramp, approximate with a full-screen
 	// brighten/darken wash so the setting is not inert.
 	if(float g = m_config.gamma; std::abs(g - 1.0f) > 0.01f) {
@@ -1199,6 +1200,91 @@ void Controller::drawTargetWindow(Canvas2D &canvas) const {
 	string hint = locale::helpText("right_target", "Right Click - Set default target location");
 	font.draw(canvas, FRect(r.x() + 68.0f, r.ey() - 34.0f, r.x() + 434.0f, r.ey() - 4.0f),
 			  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, hint);
+}
+
+}
+
+namespace io {
+
+// Tag! perk skill picker: 18 skills in two columns, already-tagged ones greyed out.
+namespace {
+	FRect tagPickerRect(int2 vp) {
+		float2 sz(420.0f, 300.0f);
+		float2 tl(std::floor((float(vp.x) - sz.x) * 0.5f), std::floor((float(vp.y) - sz.y) * 0.5f));
+		return FRect(tl, tl + sz);
+	}
+	FRect tagPickerRow(const FRect &r, int idx) {
+		int col = idx / 9, row = idx % 9;
+		float x = r.x() + 14.0f + col * 198.0f, y = r.y() + 40.0f + row * 26.0f;
+		return FRect(x, y, x + 190.0f, y + 22.0f);
+	}
+}
+
+bool Controller::handleTagPickerInput(const InputEvent &event) {
+	if(!m_tag_picker_open)
+		return false;
+	auto *sp = singlePlayerMode();
+	SoldierRPG *rpg = sp ? sp->activeSoldierRPG() : nullptr;
+	if(!rpg || rpg->pending_perk_points <= 0) {
+		m_tag_picker_open = false;
+		return false;
+	}
+	if(event.keyDown(InputKey::esc)) {
+		m_tag_picker_open = false;
+		return true;
+	}
+	if(!event.mouseButtonDown(InputButton::left))
+		return event.isMouseEvent() || event.isKeyEvent();
+	FRect r = tagPickerRect(m_last_viewport_size);
+	float2 mp = float2(event.mousePos());
+	for(int idx = 0; idx < SoldierRPG::skill_count; idx++) {
+		if(!inRect(mp, tagPickerRow(r, idx)))
+			continue;
+		if(std::find(rpg->tag_skills.begin(), rpg->tag_skills.end(), idx) != rpg->tag_skills.end())
+			return true;
+		m_tag_picker_open = false;
+		if(sp->choosePerk("Tag!", idx))
+			m_modal_status = stdFormat("Acquired Perk: Tag! (%s) (%d perk pt left)",
+									   string(SoldierRPG::skillName(idx)).c_str(),
+									   rpg->pending_perk_points);
+		else
+			m_modal_status = "Cannot acquire perk: Tag! (already owned or reqs unmet)";
+		return true;
+	}
+	return true;
+}
+
+void Controller::drawTagPicker(Canvas2D &canvas) const {
+	if(!m_tag_picker_open)
+		return;
+	const auto *sp = singlePlayerMode();
+	const SoldierRPG *rpg = sp ? sp->activeSoldierRPG() : nullptr;
+	if(!rpg)
+		return;
+	FRect r = tagPickerRect(m_last_viewport_size);
+	canvas.setMaterial({});
+	canvas.addFilledRect(r, FColor(0.0f, 0.0f, 0.0f, 0.95f));
+	canvas.addRect(r, FColor(0.5f, 0.5f, 0.5f, 1.0f));
+	auto &font = res::getFont("liberation_16");
+	font.draw(canvas, FRect(r.x(), r.y() + 6.0f, r.ex(), r.y() + 30.0f),
+			  {Color(196, 160, 40), ColorId::black, HAlign::center, VAlign::center},
+			  retailText("char_pickTag", "PICK TAG SKILL"));
+	float2 mp = float2(m_last_mouse_pos);
+	for(int idx = 0; idx < SoldierRPG::skill_count; idx++) {
+		FRect row = tagPickerRow(r, idx);
+		bool tagged = std::find(rpg->tag_skills.begin(), rpg->tag_skills.end(), idx) !=
+					  rpg->tag_skills.end();
+		bool hover = !tagged && inRect(mp, row);
+		if(hover) {
+			canvas.setMaterial({});
+			canvas.addRect(row, FColor(0.24f, 0.97f, 0.0f, 1.0f));
+		}
+		Color col = tagged ? Color(110, 110, 110) : hover ? Color(255, 255, 255) : Color(60, 248, 0);
+		font.draw(canvas, row + float2(6.0f, 0.0f),
+				  {col, ColorId::black, HAlign::left, VAlign::center},
+				  stdFormat("%s  %d%%", string(SoldierRPG::skillName(idx)).c_str(),
+							rpg->skills[idx]));
+	}
 }
 
 }
