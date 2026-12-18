@@ -977,7 +977,9 @@ bool Controller::endTurnPanelVisible() const {
 FRect Controller::endTurnPanelRect() const {
 	FRect panel = m_hud && m_hud->mainPanel() ? m_hud->mainPanel()->rect() : FRect();
 	float2 vp = float2(m_last_viewport_size);
-	float ex = panel.empty() ? vp.x : panel.ex();
+	// The 1024-wide bar is centred and clipped on narrower screens: stay on screen (at 800x600
+	// retail draws the end_turn panel flush with the right edge, retail_lab/shots/tb1)
+	float ex = panel.empty() ? vp.x : min(panel.ex(), vp.x);
 	float y = panel.empty() ? vp.y - 140.0f : panel.y();
 	float2 tl(std::floor(ex - s_et_size.x), std::floor(y - s_et_size.y));
 	return FRect(tl, tl + s_et_size);
@@ -1020,6 +1022,9 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 					  format("%", secs));
 		}
 	}
+	// Retail prints "Your Turn:" (retail_lab/shots/tb1)
+	if(!enemy && !title.empty() && title.back() != ':')
+		title += ":";
 	font.draw(canvas, s_et_title + r.min(),
 			  {enemy ? Color(255, 80, 60) : Color(196, 160, 40), ColorId::black, HAlign::center,
 			   VAlign::center},
@@ -1042,10 +1047,21 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 			canvas.addFilledRect(b);
 		}
 		bool greyed = enemy || (mpm && i == 1); // MP: turn-based is a server option
-		Color col = greyed ? Color(110, 110, 110) : Color(196, 160, 40);
-		font.draw(canvas, b + float2(down ? 1.0f : 0.0f, down ? 1.0f : 0.0f),
-				  {col, ColorId::black, HAlign::center, VAlign::center},
-				  retailText(labels[i], fallback[i]));
+		// Retail (retail_lab/shots/tb1): two small light-grey lines "END" / "TURN" ("CMBT")
+		Color col = greyed ? Color(110, 110, 110) : Color(215, 215, 205);
+		float2 off(down ? 1.0f : 0.0f, down ? 1.0f : 0.0f);
+		const string lines[2] = {retailText("misc_end", "END"), retailText(labels[i], fallback[i])};
+		for(int l = 0; l < 2; l++) {
+			float2 size(font.evalExtents(lines[l]).size());
+			float scale = min(0.72f, (b.width() - 4.0f) / max(1.0f, size.x));
+			float2 anchor(b.center().x + off.x, b.y() + 6.0f + l * 11.0f + off.y);
+			canvas.pushViewMatrix();
+			canvas.mulViewMatrix(translation(anchor.x, anchor.y, 0.0f));
+			canvas.mulViewMatrix(scaling(scale));
+			font.draw(canvas, float2(-size.x * 0.5f, -font.lineHeight() * 0.5f),
+					  {col, ColorId::black}, lines[l]);
+			canvas.popViewMatrix();
+		}
 	}
 	if(hovered >= 0) {
 		string tip = locale::helpText(tips[hovered], hovered ? "End Combat (Enter)" :
