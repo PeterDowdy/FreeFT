@@ -13,7 +13,9 @@
 #include "hud/cursor.h"
 #include "io/video_player.h"
 #include "sys/config.h"
+#include <array>
 #include <deque>
+#include <functional>
 #include <set>
 #include <fwk/sys/input.h>
 
@@ -362,6 +364,67 @@ class Controller {
 	vector<string> m_ending_slides;
 	int m_ending_slide_idx = 0;
 	string m_ending_title;
+
+	// ---- Retail UI layer (io/controller_retail_ui.cpp) ----
+	// keys.cfg hotkeys (catalogue 4a), WarningBox confirmations (4d.11)
+	bool handleRetailHotkey(const InputEvent &);
+	void retailSelectMember(int idx, bool modify);
+	void retailSelectAll();
+	void beginSkilldexSkill(int row);
+	void retailEndCharacterTurn();
+	void retailToggleTurnBased();
+	void openWarningBox(string text, std::function<void()> on_yes, bool ok_only = false);
+	bool handleWarningBoxInput(const InputEvent &);
+	void drawWarningBox(Canvas2D &) const;
+	void drawRetailUiOverlays(Canvas2D &) const;
+	// Retail combat log lines + POPUP_* / taunt floating text (game/combat_text)
+	void updateRetailCombatText(double time_diff);
+	void drawCombatPopups(Canvas2D &) const;
+	void appendCombatLog(string line);
+	// Retail cursors (gui/cursors.cfg): refine the tactical cursor, draw the pointer itself
+	hud::TacticalCursor refineRetailCursor(hud::TacticalCursor) const;
+	void drawRetailPointer(Canvas2D &) const;
+	mutable bool m_tactical_cursor_drawn = false;
+	// TB end_turn panel (back/end_turn + btn/endtrn): TURN and CMBT buttons
+	bool endTurnPanelVisible() const;
+	FRect endTurnPanelRect() const;
+	void drawEndTurnPanel(Canvas2D &) const;
+	bool handleEndTurnPanelInput(const InputEvent &);
+	// Aimed-shot targeting window (back/Target + gui/target/<species>)
+	bool maybeOpenTargetWindow(game::Entity *target, const InputEvent &attack_event);
+	bool handleTargetWindowInput(const InputEvent &);
+	void drawTargetWindow(Canvas2D &) const;
+	struct TargetWindowState {
+		bool open = false;
+		game::EntityRef target;
+		InputEvent attack_event;
+	} m_target_window;
+	bool m_target_window_replay = false;
+	// Tag! perk: "PICK TAG SKILL" (gui_text char_pickTag)
+	bool m_tag_picker_open = false;
+	bool handleTagPickerInput(const InputEvent &);
+	void drawTagPicker(Canvas2D &) const;
+	bool confirmSaveSlotAction(char action, int slot);
+
+	struct WarningBoxState {
+		bool open = false;
+		bool ok_only = false;
+		string text;
+		std::function<void()> on_yes;
+	};
+	WarningBoxState m_warning_box;
+	char m_save_confirm_granted = 0; // 's' / 'l' / 'd' when the WarningBox was accepted
+	std::array<vector<int>, 5> m_select_groups;
+	int m_default_aim_zone = 1; // retail "default target location" (Head)
+	bool m_formation_key_held = false; // F inverts the Formations option while held
+	int m_pending_pipboy_tab = -1;
+	struct CombatPopup {
+		game::EntityRef target;
+		string text;
+		float age = 0.0f;
+		bool is_bark = false;
+	};
+	vector<CombatPopup> m_combat_popups;
 };
 
 }

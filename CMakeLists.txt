@@ -95,6 +95,7 @@ set(HEADERS_freeft_game
     game/chr_format.h
     game/container.h
     game/combat_rules.h
+    game/combat_text.h
     game/crit_table.h
     game/death_match.h
     game/door.h
@@ -143,6 +144,7 @@ set(SOURCES_freeft_game
     game/character_rules.cpp
     game/container.cpp
     game/combat_rules.cpp
+    game/combat_text.cpp
     game/crit_table.cpp
     game/death_match.cpp
     game/door.cpp
@@ -290,6 +292,7 @@ set(HEADERS_freeft_io
 set(SOURCES_freeft_io
     io/controller.cpp
     io/controller_media.cpp
+    io/controller_retail_ui.cpp
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp
@@ -320,6 +323,7 @@ set(HEADERS_freeft_sys
     sys/data_sheet.h
     sys/gfx_device.h
     sys/locale.h
+    sys/retail_keys.h
 )
 
 set(SOURCES_freeft_sys
@@ -327,6 +331,7 @@ set(SOURCES_freeft_sys
     sys/data_sheet.cpp
     sys/gfx_device.cpp
     sys/locale.cpp
+    sys/retail_keys.cpp
 )
 
 set(HEADERS_freeft_ui

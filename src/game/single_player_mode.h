@@ -299,7 +299,8 @@ class SinglePlayerMode : public GameMode {
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
 	bool canChoosePerk(const string &perk_name) const;
-	bool choosePerk(const string &perk_name);
+	// tag_skill: skill picked in the UI for Tag! (char_pickTag); -1 = lowest untagged combat skill
+	bool choosePerk(const string &perk_name, int tag_skill = -1);
 	bool toggleTrait(const string &trait_name);
 	bool hasAwareness() const;
 	int barterBuyPrice(int base_price) const;

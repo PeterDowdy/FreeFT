@@ -32,6 +32,7 @@
 #include "res_manager.h"
 #include "sys/gfx_device.h"
 #include "sys/locale.h"
+#include "sys/retail_keys.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1127,6 +1128,8 @@ static vector<TacticalToolbarBtn> layoutTacticalToolbar(float2 vp_size, const Fo
 	auto keyName = [&](const char *action, int def_key) {
 		return formatToolbarKeyName(cfg.keyForAction(action, def_key));
 	};
+	// Retail keys.cfg bindings for the actions that have one
+	auto retailKey = [](const char *fn) { return retail_keys::keyLabel(fn); };
 
 	struct Spec {
 		string label;
@@ -1134,21 +1137,21 @@ static vector<TacticalToolbarBtn> layoutTacticalToolbar(float2 vp_size, const Fo
 		bool active;
 	};
 	vector<Spec> specs = {
-		{stdFormat("[%s] Swap (%s)", keyName("swap_weapon", InputKey::f5).c_str(),
+		{stdFormat("[%s] Swap (%s)", retailKey("swapHands").c_str(),
 				   sec_name.c_str()),
 		 0, sec_name != "None"},
-		{stdFormat("[%s] Mode (%s)", keyName("combat_mode", InputKey::f2).c_str(),
+		{stdFormat("[%s] Mode (%s)", retailKey("shout/toggleTurnBased").c_str(),
 				   combatModeShortName(sp->combatMode())),
 		 1, sp->combatMode() != CombatMode::real_time},
-		{stdFormat("[%s] Aim (%s)", keyName("aim", 'y').c_str(), aimZoneName(cur_aim)), 2,
+		{stdFormat("[%s] Aim (%s)", retailKey("toggleTargettedShot").c_str(), aimZoneName(cur_aim)), 2,
 		 cur_aim != 0},
-		{stdFormat("[%s] Sneak", keyName("sneak", 'x').c_str()), 3, rpg && rpg->sneaking},
-		{stdFormat("[%s] Overwatch", keyName("overwatch", 'w').c_str()), 4, rpg && rpg->overwatch},
+		{stdFormat("[%s] Sneak", retailKey("sneak").c_str()), 3, rpg && rpg->sneaking},
+		{stdFormat("[%s] Overwatch", retailKey("sentryOn").c_str()), 4, rpg && rpg->overwatch},
 		{stdFormat("[%s] Grenade", keyName("grenade", 'g').c_str()), 5, false},
-		{stdFormat("[%s] Form (%s)", keyName("formation", 'h').c_str(),
+		{stdFormat("Form (%s)",
 				   SinglePlayerMode::formationName(sp->squadFormation())),
 		 6, false},
-		{stdFormat("[%s] AI (%s)", keyName("stance", 't').c_str(),
+		{stdFormat("[,./] AI (%s)",
 				   SinglePlayerMode::stanceName(sp->squadStance())),
 		 7, false},
 	};
@@ -1756,6 +1759,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 }
 
 Controller::~Controller() {
+	m_gfx_device.window_ref->showCursor(true); // hidden while drawRetailPointer is active
 	m_video_player.close();
 	stopVoiceover();
 	stopBackgroundMusic(0.4f);
@@ -2802,25 +2806,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return;
 		}
 		// 8 retail Skilldex active skills matching back/Skilldex.zar (200x472) & 18-skill SoldierRPG
-		static constexpr int s_skilldex_ids[8] = {8, 9, 10, 11, 6, 7, 12, 13};
-		static const char *s_skilldex_names[8] = {
-			"Sneak", "Lockpick", "Steal", "Traps", "First Aid", "Doctor", "Science", "Repair",
-		};
-		auto triggerSkilldex = [&](int row_idx) {
-			if(row_idx < 0 || row_idx >= 8)
-				return;
-			closeHubModal();
-			if(row_idx == 0) { // Sneak toggles immediately (retail)
-				sp->toggleSneak();
-			} else {
-				m_cursor_mode = CursorMode::skill_target;
-				m_active_skill_id = s_skilldex_ids[row_idx];
-				m_pending_skill_target_ref = EntityRef();
-				m_pending_skill_id = -1;
-				showHudNotification(
-					stdFormat("Select target for %s.", s_skilldex_names[row_idx]));
-			}
-		};
+		auto triggerSkilldex = [&](int row_idx) { beginSkilldexSkill(row_idx); };
 		for(int i = 0; i < 8; i++) {
 			if(event.keyDown('1' + i)) {
 				triggerSkilldex(i);
@@ -2916,6 +2902,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(idx < 0 || idx >= (int)sorted_perks.size())
 				return;
 			const string &pname = sorted_perks[idx];
+			if(pname == "Tag!") {
+				m_tag_picker_open = true; // char_pickTag picker (controller_retail_ui.cpp)
+				return;
+			}
 			if(sp->choosePerk(pname)) {
 				m_modal_status = stdFormat("Acquired Perk: %s! (%d perk pt left)", pname.c_str(),
 										   rpg->pending_perk_points);
@@ -3485,16 +3475,19 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 		if(event.keyDown('s')) {
-			doSaveSlot(m_save_slot_cursor);
+			if(confirmSaveSlotAction('s', m_save_slot_cursor))
+				doSaveSlot(m_save_slot_cursor);
 			return;
 		}
 		if(event.keyDown('l') || event.keyDown(InputKey::enter) ||
 		   event.keyDown(InputKey::kp_enter)) {
-			doLoadSlot(m_save_slot_cursor);
+			if(confirmSaveSlotAction('l', m_save_slot_cursor))
+				doLoadSlot(m_save_slot_cursor);
 			return;
 		}
 		if(event.keyDown('d')) {
-			doDeleteSlot(m_save_slot_cursor);
+			if(confirmSaveSlotAction('d', m_save_slot_cursor))
+				doDeleteSlot(m_save_slot_cursor);
 			return;
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
@@ -3503,15 +3496,18 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			for(int i = 0; i < 6; i++) {
 				FRect row = saveSlotRowRect(panel, i);
 				if(pointInRect(mpos, saveSlotSaveBtnRect(row))) {
-					doSaveSlot(i);
+					if(confirmSaveSlotAction('s', i))
+						doSaveSlot(i);
 					return;
 				}
 				if(pointInRect(mpos, saveSlotLoadBtnRect(row))) {
-					doLoadSlot(i);
+					if(confirmSaveSlotAction('l', i))
+						doLoadSlot(i);
 					return;
 				}
 				if(pointInRect(mpos, saveSlotDelBtnRect(row))) {
-					doDeleteSlot(i);
+					if(confirmSaveSlotAction('d', i))
+						doDeleteSlot(i);
 					return;
 				}
 				if(pointInRect(mpos, row)) {
@@ -4677,6 +4673,10 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
+	if(handleWarningBoxInput(event) || handleTargetWindowInput(event) ||
+	   handleTagPickerInput(event))
+		return;
+
 	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
 		// Retail Tough Guy has no permadeath: failure offers the normal retry/bunker choice
 		auto retryMission = [&]() {
@@ -4917,8 +4917,7 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if((event.mouseButtonPressed(InputButton::left) && event.pressed(InputModifier::lctrl)) ||
-	   event.mouseButtonPressed(InputButton::middle)) {
+	if(event.mouseButtonPressed(InputButton::middle)) {
 		float2 pan_delta = float2(event.mouseMove()) / m_camera_zoom;
 		m_view_pos -= int2((int)std::lround(pan_delta.x), (int)std::lround(pan_delta.y));
 	}
@@ -4936,6 +4935,12 @@ void Controller::onInput(const InputEvent &event) {
 			pc_unconscious = true;
 		enemy_turn = sp->isEnemyTurn();
 	}
+
+	if(event.type() == InputEventType::key_up &&
+	   (event.key() == 'f' || event.key() == 'F'))
+		m_formation_key_held = false;
+	if(handleRetailHotkey(event))
+		return;
 
 	if(event.keyDown(InputKey::esc)) {
 		if(m_cursor_mode == CursorMode::skill_target) {
@@ -5419,6 +5424,8 @@ void Controller::onInput(const InputEvent &event) {
 										   (!target_isect.empty() ? m_world->refEntity(target_isect) : nullptr);
 		if(!entity && target_isect.empty())
 			return;
+		if(entity && maybeOpenTargetWindow(entity, event))
+			return;
 
 		float3 target_pos;
 		if(!entity) {
@@ -5589,6 +5596,20 @@ void Controller::onInput(const InputEvent &event) {
 		}
 
 		// 3. Move / Default cursor mode
+		// Ctrl+LMB = force move (help.txt / manual p.15): walk to the spot without using the
+		// object there (e.g. stop behind a closed door).
+		if(entity && (event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl))) {
+			auto *ca = dynamic_cast<Actor *>(entity);
+			bool hostile = ca && !ca->isDead() && ca->factionId() != 0;
+			if(!hostile) {
+				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
+				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
+				if(!ground.empty() && ground.isTile()) {
+					m_isect = ground;
+					entity = nullptr;
+				}
+			}
+		}
 		if(entity) {
 			auto *clicked_actor = dynamic_cast<Actor *>(entity);
 			auto *clicked_turret = dynamic_cast<Turret *>(entity);
@@ -5693,10 +5714,19 @@ void Controller::onInput(const InputEvent &event) {
 		} else if(m_isect.isTile()) {
 			// TODO: pixel intersect always returns distance == 0
 			int3 wpos = int3(m_screen_ray.at(m_isect.distance()) + float3(0, 0.5f, 0));
-			bool run =
-				actor &&
-				!event.pressed(
-					InputModifier::lshift); // && distance(float3(wpos), actor->pos()) > 10.0f;
+			// Game option RUN MODE (Always Walk / Smart Run / Always Run); Shift inverts it
+			bool run = false;
+			if(actor) {
+				bool shift_held =
+					event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+				bool base_run = m_config.run_mode >= 2;
+				if(m_config.run_mode == 1) { // "Run only when standing and not sneaking."
+					const SoldierRPG *rpg =
+						singlePlayerMode() ? singlePlayerMode()->activeSoldierRPG() : nullptr;
+					base_run = actor->stance() == Stance::stand && !(rpg && rpg->sneaking);
+				}
+				run = base_run != shift_held;
+			}
 			auto *sp = singlePlayerMode();
 			bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
 			bool multi_sel = sp && !multi_all && m_selected_pcs.size() > 1;
@@ -5705,7 +5735,9 @@ void Controller::onInput(const InputEvent &event) {
 			bool uses_ap = sp && (sp->combatMode() == CombatMode::turn_based ||
 								  sp->combatMode() == CombatMode::itb);
 
-			if(multi_all && !uses_ap) {
+			// Game option FORMATIONS, inverted while F is held
+			bool use_formation = m_config.formations_on != m_formation_key_held;
+			if(multi_all && !uses_ap && use_formation) {
 				sp->moveSquadInFormation(float3(wpos), run);
 			} else if(multi_all || multi_sel) {
 				vector<int> move_indices;
@@ -5857,21 +5889,40 @@ void Controller::onInput(const InputEvent &event) {
 			handleLeftClickWorld();
 		}
 	} else if(event.mouseButtonDown(InputButton::right) && !mouse_over_hud) {
-		// Retail mouse interaction model: RMB NEVER fires a weapon!
-		// RMB cycles Move <-> Attack cursor mode (or cancels Skill Target back to Move).
+		// Retail mouse model (help.txt "Right Click: Fire", "Ctrl-Right Click: Force Fire";
+		// manual p.15): RMB fires at an enemy or at a point on the ground, Ctrl+RMB force-fires
+		// even at a neutral or allied character. RMB cancels a pending Skilldex skill.
 		if(m_cursor_mode == CursorMode::skill_target) {
 			m_cursor_mode = CursorMode::move;
 			m_active_skill_id = -1;
-		} else if(m_cursor_mode == CursorMode::move) {
-			m_cursor_mode = CursorMode::attack;
-		} else {
-			m_cursor_mode = CursorMode::move;
+		} else if(actor && !enemy_turn && !pc_unconscious) {
+			bool ctrl_held =
+				event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl);
+			Entity *entity = !m_isect.empty() ? m_world->refEntity(m_isect) : nullptr;
+			auto *ent_actor = dynamic_cast<Actor *>(entity);
+			auto *ent_turret = dynamic_cast<Turret *>(entity);
+			bool hostile = (ent_actor && !ent_actor->isDead() && ent_actor->factionId() != 0) ||
+						   (ent_turret && !ent_turret->isDead() && ent_turret->factionId() != 0);
+			if(hostile || (ctrl_held && entity && (ent_actor || ent_turret))) {
+				fireWeaponAtWorldTarget(entity);
+			} else {
+				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
+				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
+				if(!ground.empty()) {
+					Intersection saved_isect = m_isect, saved_full = m_full_isect;
+					m_isect = m_full_isect = ground;
+					fireWeaponAtWorldTarget(nullptr);
+					m_isect = saved_isect;
+					m_full_isect = saved_full;
+				}
+			}
 		}
 	}
 }
 
 void Controller::update(double time_diff) {
 	updatePC();
+	updateRetailCombatText(time_diff);
 
 	auto resolution = m_gfx_device.window_ref->size();
 	if(resolution != m_last_viewport_size && resolution.x > 0 && resolution.y > 0) {
@@ -5932,8 +5983,13 @@ void Controller::update(double time_diff) {
 	if(!m_is_exiting) {
 		for(auto event : m_gfx_device.window_ref->inputEvents())
 			onInput(event);
-		if(!m_is_exiting)
-			m_is_exiting = m_hud->exitRequested();
+		if(!m_is_exiting && m_hud->exitRequested()) {
+			// Manual p.23: EXIT TO MAIN must be confirmed (WarningBox, menu_quit text)
+			int req = m_hud->exitRequested();
+			m_hud->clearExitRequest();
+			openWarningBox(locale::get("menu_quit", "Are you sure you want to quit?"),
+						   [this, req]() { m_is_exiting = req; });
+		}
 	}
 
 	if(auto *sp = singlePlayerMode(); sp && sp->hasPendingCameraTarget()) {
@@ -5980,7 +6036,7 @@ void Controller::update(double time_diff) {
 
 			if(pan.x != 0.0f || pan.y != 0.0f) {
 				pan = float2(clamp(pan.x, -1.0f, 1.0f), clamp(pan.y, -1.0f, 1.0f));
-				constexpr float pan_speed = 650.0f;
+				float pan_speed = 650.0f * clamp(m_config.scroll_speed, 0.25f, 4.0f);
 				float step = pan_speed * float(min(time_diff, 0.1));
 				m_view_pos += int2(int(std::round(pan.x * step)), int(std::round(pan.y * step)));
 			}
@@ -6372,6 +6428,10 @@ void Controller::update(double time_diff) {
 				showDialogue(title, body);
 			}
 		}
+		// keys.cfg M = {pipboyMap}: open straight on the MAP tab
+		if(m_pending_pipboy_tab >= 0 && m_dialogue_open)
+			m_pipboy_tab = m_pending_pipboy_tab;
+		m_pending_pipboy_tab = -1;
 	}
 	if(m_hud->consumeSkilldexRequest() && singlePlayerMode()) {
 		if(m_hub_modal == HubModal::skilldex)
@@ -6440,7 +6500,8 @@ void Controller::update(double time_diff) {
 	int req_ai_stance = -1;
 	if(m_hud->consumeAiStanceRequest(req_ai_stance)) {
 		if(auto *sp = singlePlayerMode()) {
-			SquadStance st = req_ai_stance == 0 ? SquadStance::aggressive :
+			// HUD sentry buttons: 0 = Off, 1 = Defensive, 2 = Aggressive (retail order)
+			SquadStance st = req_ai_stance == 2 ? SquadStance::aggressive :
 							 req_ai_stance == 1 ? SquadStance::defensive :
 												  SquadStance::follow;
 			sp->setSquadStance(st);
@@ -6831,6 +6892,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawFogOfWar(canvas);
 	drawWorldOverlays(canvas);
 	drawDragSelectionBox(canvas);
+	drawCombatPopups(canvas);
 
 	m_hud->draw(canvas);
 	drawTargetTooltip(canvas);
@@ -6845,6 +6907,8 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawDialogueOverlay(canvas);
 	drawDebriefModal(canvas);
 	drawMissionFailedModal(canvas);
+	drawRetailUiOverlays(canvas);
+	m_tactical_cursor_drawn = false;
 	drawCursorIndicator(canvas);
 
 	if(m_video_player.isPlaying()) {
@@ -6874,6 +6938,7 @@ void Controller::draw(Canvas2D &canvas) const {
 		auto shadow_color = (IColor)mulAlpha(ColorId::black, m_main_message.anim_time);
 		font.draw(canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
 	}
+	drawRetailPointer(canvas);
 }
 
 int2 Controller::mouseToWorldScreen(int2 mouse_pos) const {
@@ -7129,9 +7194,11 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 
 	float2 center = float2(m_last_mouse_pos);
 	string cursor_label;
-	hud::TacticalCursor tcur = computeTacticalCursor(cursor_label);
-	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity())
+	hud::TacticalCursor tcur = refineRetailCursor(computeTacticalCursor(cursor_label));
+	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity()) {
 		hud::drawTacticalCursor(canvas, center, tcur, cursor_label);
+		m_tactical_cursor_drawn = true;
+	}
 
 	const Actor *hover_dead_check = m_isect.empty() ? nullptr : m_world->refEntity<Actor>(m_isect);
 	if(m_show_cursor_hit_chance && !(hover_dead_check && hover_dead_check->isDead())) {
@@ -10496,14 +10563,11 @@ void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
 	float max_cw = sp->maxCarryWeight(*rpg);
 	bool encumbered = actor && sp->isEncumbered(actor);
 
-	string form_key = formatToolbarKeyName(m_config.keyForAction("formation", 'h'));
-	string stance_key = formatToolbarKeyName(m_config.keyForAction("stance", 't'));
-	string swap_key = formatToolbarKeyName(m_config.keyForAction("swap_weapon", InputKey::f5));
+	string swap_key = retail_keys::keyLabel("swapHands");
 
-	string form_txt = stdFormat("[%s] %s", form_key.c_str(),
-								SinglePlayerMode::formationName(sp->squadFormation()));
+	string form_txt = SinglePlayerMode::formationName(sp->squadFormation());
 	string stance_txt =
-		stdFormat("[%s] %s", stance_key.c_str(), SinglePlayerMode::stanceName(sp->squadStance()));
+		stdFormat("[,./] %s", SinglePlayerMode::stanceName(sp->squadStance()));
 	string cw_txt = encumbered ? stdFormat("CW %.0f/%.0f [ENC]", cw, max_cw) :
 								 stdFormat("CW %.0f/%.0f", cw, max_cw);
 	string swap_txt = stdFormat("[%s] Swap", swap_key.c_str());

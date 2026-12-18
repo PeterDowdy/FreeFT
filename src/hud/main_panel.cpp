@@ -14,6 +14,7 @@
 #include "game/world.h"
 #include "res_manager.h"
 #include "sys/config.h"
+#include "sys/locale.h"
 
 #include <cmath>
 #include <fwk/gfx/canvas_2d.h>
@@ -45,6 +46,7 @@ namespace {
 
 	struct RightButtonDef {
 		int id;
+		const char *help_key; // locale/gui/help_text.txt
 		const char *sp_label;
 		const char *mp_label;
 		const char *sp_tooltip;
@@ -53,39 +55,42 @@ namespace {
 	};
 
 	static const RightButtonDef s_right_buttons[] = {
-		{rbtn_skilldex, "SKL", "CLS", "Skilldex", "Class", layer_class},
-		{rbtn_inventory, "INV", "INV", "Inventory", "Inventory", layer_inventory},
-		{rbtn_character, "CHR", "CHR", "Character Screen", "Character Screen", layer_character},
-		{rbtn_pipboy, "PIP", "STS", "Pip-Boy", "Stats", layer_stats},
-		{rbtn_menu, "MNU", "MNU", "Menu (Esc)", "Menu (Esc)", layer_options},
+		{rbtn_skilldex, "skilldex", "SKL", "CLS", "Skilldex", "Class", layer_class},
+		{rbtn_inventory, "inventory", "INV", "INV", "Inventory", "Inventory", layer_inventory},
+		{rbtn_character, "character", "CHR", "CHR", "Character Screen", "Character Screen", layer_character},
+		{rbtn_pipboy, "pipboy", "PIP", "STS", "Pipboy 2000BE", "Stats", layer_stats},
+		{rbtn_menu, "menu", "MNU", "MNU", "Menu (Esc)", "Menu (Esc)", layer_options},
 	};
 
 	struct StanceButton {
 		Stance stance_id;
 		HudIcon icon_id;
+		const char *help_key;
 		const char *tooltip;
 	};
 
 	static const StanceButton s_stance_buttons[] = {
-		{Stance::stand, HudIcon::stance_stand, "Stand"},
-		{Stance::crouch, HudIcon::stance_crouch, "Crouch"},
-		{Stance::prone, HudIcon::stance_prone, "Prone"},
+		{Stance::stand, HudIcon::stance_stand, "stand", "Stand (Q)"},
+		{Stance::crouch, HudIcon::stance_crouch, "crouch", "Crouch (A)"},
+		{Stance::prone, HudIcon::stance_prone, "prone", "Prone (Z)"},
 	};
 
+	// Retail order top to bottom: Sentry Off (Sentry1), Defensive (Sentry2), Aggressive (Sentry3)
 	static const HudIcon s_ai_stance_icons[3] = {
-		HudIcon::sentry_aggressive,
-		HudIcon::sentry_defensive,
 		HudIcon::sentry_passive,
+		HudIcon::sentry_defensive,
+		HudIcon::sentry_aggressive,
 	};
 
+	static const char *s_ai_stance_help_keys[3] = {"sentry1", "sentry2", "sentry3"};
 	static const char *s_ai_stance_tooltips[3] = {
-		"Aggressive",
-		"Defensive",
-		"Passive",
+		"Sentry Mode Off (,)",
+		"Sentry Mode Defensive (.)",
+		"Sentry Mode Aggressive (/)",
 	};
 
 	static bool s_mp_aimed = false;
-	static int s_mp_ai_stance = 2;
+	static int s_mp_ai_stance = 0;
 
 	class HudBayIconButton : public HudClickButton {
 	  public:
@@ -213,10 +218,10 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	// Stacked retail Radar / Log icon buttons left of the portrait bay (x=351..377, y=42..92)
 	m_btn_radar = make_shared<HudBayIconButton>(FRect(351.0f, 42.0f, 377.0f, 66.0f),
 												HudBayIconButton::IconKind::radar);
-	m_btn_radar->setTooltip("Toggle Radar");
+	m_btn_radar->setTooltip(locale::helpText("mmmap", "Minimap (Numpad Enter)").c_str());
 	m_btn_log = make_shared<HudBayIconButton>(FRect(351.0f, 68.0f, 377.0f, 92.0f),
 											  HudBayIconButton::IconKind::log);
-	m_btn_log->setTooltip("Toggle Log");
+	m_btn_log->setTooltip(locale::helpText("mmtext", "Text Log (Numpad Enter)").c_str());
 
 	// 3 Vault-Boy AI Aggression buttons (Aggressive / Defensive / Passive) on LEFT at x=767
 	{
@@ -225,7 +230,7 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 			FRect sr(float2(767.0f, y), float2(767.0f, y) + s_hud_stance_size);
 			PHudButton btn(new HudRadioButton(sr, n, 2));
 			btn->setIcon(s_ai_stance_icons[n]);
-			btn->setTooltip(s_ai_stance_tooltips[n]);
+			btn->setTooltip(locale::helpText(s_ai_stance_help_keys[n], s_ai_stance_tooltips[n]).c_str());
 			m_hud_ai_stances.push_back(std::move(btn));
 			y += s_hud_stance_size.y + 3.0f;
 		}
@@ -238,7 +243,8 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 			FRect sr(float2(799.0f, y), float2(799.0f, y) + s_hud_stance_size);
 			PHudButton stance(new HudRadioButton(sr, (int)s_stance_buttons[n].stance_id, 1));
 			stance->setIcon(s_stance_buttons[n].icon_id);
-			stance->setTooltip(s_stance_buttons[n].tooltip);
+			stance->setTooltip(
+				locale::helpText(s_stance_buttons[n].help_key, s_stance_buttons[n].tooltip).c_str());
 			m_hud_stances.push_back(std::move(stance));
 			y += s_hud_stance_size.y + 3.0f;
 		}
@@ -252,7 +258,8 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 					 float2(s_right_btn_origin.x, y) + s_right_btn_size);
 			PHudButton button(new HudToggleButton(br, s_right_buttons[n].id));
 			button->setLabel(s_right_buttons[n].sp_label);
-			button->setTooltip(s_right_buttons[n].sp_tooltip);
+			button->setTooltip(
+				locale::helpText(s_right_buttons[n].help_key, s_right_buttons[n].sp_tooltip).c_str());
 			button->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 			m_hud_buttons.emplace_back(std::move(button));
 			y += s_right_btn_size.y + s_right_btn_gap;
@@ -607,7 +614,9 @@ void HudMainPanel::onUpdate(double time_diff) {
 	for(int n = 0; n < (int)m_hud_buttons.size() && n < arraySize(s_right_buttons); n++) {
 		m_hud_buttons[n]->setLabel(is_sp ? s_right_buttons[n].sp_label :
 										   s_right_buttons[n].mp_label);
-		m_hud_buttons[n]->setTooltip(is_sp ? s_right_buttons[n].sp_tooltip :
+		m_hud_buttons[n]->setTooltip(is_sp ? locale::helpText(s_right_buttons[n].help_key,
+															   s_right_buttons[n].sp_tooltip)
+												 .c_str() :
 											 s_right_buttons[n].mp_tooltip);
 		m_hud_buttons[n]->setVisible(true, false);
 	}
@@ -621,12 +630,12 @@ void HudMainPanel::onUpdate(double time_diff) {
 	int ai_idx = s_mp_ai_stance;
 	if(sp) {
 		if(sp->squadStance() == SquadStance::aggressive)
-			ai_idx = 0;
+			ai_idx = 2;
 		else if(sp->squadStance() == SquadStance::defensive ||
 				sp->squadStance() == SquadStance::guard)
 			ai_idx = 1;
 		else
-			ai_idx = 2;
+			ai_idx = 0;
 	}
 	for(int n = 0; n < (int)m_hud_ai_stances.size(); n++) {
 		m_hud_ai_stances[n]->setVisible(true, false);

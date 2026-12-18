@@ -4,6 +4,7 @@
 #include "game/actor.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
+#include "game/combat_text.h"
 #include "game/all_orders.h"
 #include "game/crit_table.h"
 #include "game/death_match.h"
@@ -254,6 +255,9 @@ float Actor::interruptChance(DamageType type, float damage, const float3 &force_
 
 DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &force_vec) const {
 	float damage_rate = damage / float(m_actor.hit_points);
+	// Violence Level None/Minimal: "No extravagant deaths" (gui_text optionsGameHelp_violenceLevel_2)
+	if(combat_text::violenceLevel() <= 1)
+		return DeathId::normal;
 
 	if(damage_type == DamageType::plasma || damage_type == DamageType::laser)
 		return DeathId::melt;
@@ -381,6 +385,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 	if(!will_dodge) {
 		m_hit_points -= int(damage);
+		if(!isClient())
+			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);
 
 		if(sp && rpg && damage > 0.0f && factionId() == 0 && source && source != ref() &&
 		   toLower(rpg->race) != "robot") {
@@ -420,6 +426,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		}
 		DeathId death_id = deathType(damage_type, damage, force);
 		setOrder(new DieOrder(death_id), true);
+		if(!isClient())
+			combat_text::reportDeath(this, death_id);
 		onKill(ref(), source);
 	} else {
 		if(will_fall) {
@@ -786,6 +794,7 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 			if(can_aim && sp->soldierRPGForEntity(ref()) != nullptr)
 				aim_zone = queryAimZone(sp, this);
 		}
+		combat_text::reportAttack(this);
 		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
 								 ref(), dmg_mod, ammo_dr_mod, aim_zone, is_crit);
 	}
@@ -909,9 +918,10 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 					hit_actor->setOrder(POrder(new GetHitOrder(knock_force, stun_time)), true);
 				}
 
-				pushCombatLogHelper(sp, string(cr.desc));
+				combat_text::noteCritical(ref(), target, cr, aim_zone);
 			}
 		}
+		combat_text::noteHitLocation(ref(), target, aim_zone);
 		addNewEntity<Impact>(pos(), *weapon.proto().impact, ref(), target, damage_mod, 0.0f,
 							 armor_bypass);
 	}
@@ -1163,7 +1173,10 @@ void Actor::onAttackMiss(bool is_pellet) {
 	if(is_pellet)
 		fumble_chance *= 0.2f;
 
-	if(random() < fumble_chance) {
+	bool fumbled = random() < fumble_chance;
+	if(!fumbled && !is_pellet)
+		combat_text::reportMiss(this, target_actor);
+	if(fumbled) {
 		FumbleResult fr = rollFumbleTable(int(random() * 100.0f), is_jinxed);
 		bool uses_ammo = m_inventory.weapon().needAmmo();
 		string fumble_desc = (!uses_ammo && (fr.weapon_jam || fr.lose_ammo)) ?
@@ -1178,7 +1191,8 @@ void Actor::onAttackMiss(bool is_pellet) {
 			if(!dropped)
 				fumble_desc = "Critical miss! Fumbled weapon!";
 		}
-		pushCombatLogHelper(sp, actor_name + ": " + fumble_desc);
+		combat_text::reportCriticalMiss(this, target_actor, fr,
+										fr.drop_weapon && fumble_desc != "Critical miss! Fumbled weapon!");
 
 		if(!fr.drop_weapon && (fr.weapon_jam || fr.lose_ammo) && uses_ammo &&
 		   m_inventory.ammo().count > 0) {

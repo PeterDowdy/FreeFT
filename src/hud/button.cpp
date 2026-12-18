@@ -29,9 +29,10 @@ namespace {
 		{FRect(0.75f, 0.25f, 1.00f, 0.50f), "btn/ArrowR_Up", "btn/ArrowR_Dn"},
 
 		{FRect(0.00f, 0.50f, 0.25f, 0.75f), "btn/roundsm_up", "btn/roundsm_dn"},
-		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry1_Up", "btn/Sentry1_Dn"},
-		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry2_Up", "btn/Sentry2_Dn"},
-		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry3_Up", "btn/Sentry3_Dn"},
+		// help_text.txt: sentry1 = Off, sentry2 = Defensive, sentry3 = Aggressive
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry3_Up", "btn/Sentry3_Dn"}, // aggressive
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry2_Up", "btn/Sentry2_Dn"}, // defensive
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry1_Up", "btn/Sentry1_Dn"}, // passive/off
 	}};
 }
 

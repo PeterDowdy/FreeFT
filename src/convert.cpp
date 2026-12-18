@@ -465,6 +465,13 @@ void convertAll(const char *fot_path, const string &filter) {
 	std::sort(begin(all_files), end(all_files));
 	printf("Found: %d files\n", (int)all_files.size());
 
+	// Retail hotkey table (read at runtime by sys/retail_keys.cpp)
+	if(auto keys_cfg = loadFile(core_path / "keys.cfg")) {
+		mkdirRecursive("data").check();
+		saveFile("data/keys.cfg", *keys_cfg).check();
+		printf("keys.cfg\n");
+	}
+
 	std::map<string, string> files[arraySize(s_paths)];
 	bool only_archives = 0;
 	unsigned long long bytes = 0;
