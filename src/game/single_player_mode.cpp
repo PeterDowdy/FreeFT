@@ -1978,25 +1978,6 @@ bool SinglePlayerMode::squadHasPerk(const char *perk_name) const {
 	return perk_name && squadPerkRank(perk_name) > 0;
 }
 
-int SinglePlayerMode::scaleScripReward(int base_scrip) const {
-	if(base_scrip <= 0)
-		return 0;
-	float mult = 1.0f;
-	if(squadHasPerk("Fortune Finder"))
-		mult *= 1.25f;
-	if(squadHasPerk("Gambler"))
-		mult *= 1.15f;
-	return max(1, int(std::round(float(base_scrip) * mult)));
-}
-
-void SinglePlayerMode::addCampaignKarma(int delta) {
-	if(delta == 0)
-		return;
-	if(delta > 0 && (squadHasPerk("Cult of Personality") || squadHasPerk("Karma Beacon")))
-		delta *= 2;
-	campaignState().karma += delta;
-}
-
 void SinglePlayerMode::syncVehicleInstanceFromState() {
 	string target_type = m_vehicle.type.empty() ? string("Hummer") : m_vehicle.type;
 	string canon = VehicleSpec::canonicalType(target_type);
@@ -2247,27 +2228,6 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	   rpg->mutie_timer <= 0.0)
 		mult *= hasPerkName(*rpg, "Psychotic") ? 1.05f : 1.10f; // Psychotic: withdrawal halved
 	return clamp(mult, 0.35f, 1.40f);
-}
-
-float SinglePlayerMode::rpgDodgeBonus(EntityRef ref) const {
-	const SoldierRPG *rpg = soldierRPGForEntity(ref);
-	if(!rpg)
-		return 0.0f;
-	float bonus = float(max(0, rpg->agi - 5)) * 0.025f;
-	if(hasPerkName(*rpg, "Dodger"))
-		bonus += 0.08f;
-	if(hasPerkName(*rpg, "HtH Evade")) {
-		const Actor *actor = m_world.refEntity<Actor>(ref);
-		if(!actor || isMeleeWeapon(actor->inventory().weapon()))
-			bonus += 0.10f;
-	}
-	if(int th_ranks = perkRank(*rpg, "Tough Hide"); th_ranks > 0)
-		bonus += 0.05f * float(th_ranks);
-	if(hasTrait(*rpg, "Vat Skin"))
-		bonus += 0.10f;
-	if(hasTrait(*rpg, "Kamikaze"))
-		bonus -= 0.05f;
-	return bonus;
 }
 
 bool SinglePlayerMode::isNight() const {
@@ -3139,9 +3099,8 @@ bool SinglePlayerMode::tryStealNearby() {
 			}
 			m_stolen_npcs.insert(best_npc->ref().index());
 			if(stolen_label.empty()) {
-				int scrip_gain = scaleScripReward(25 + rpg->lck * 5);
-				campaignState().scrip += scrip_gain;
-				stolen_label = std::to_string(scrip_gain) + " Scrip";
+				pushToast("Target's pockets are already empty.");
+				return false;
 			}
 			awardXP(35, "Steal");
 			pushToast("Stole " + stolen_label + "! (+35 XP)");
@@ -3157,45 +3116,8 @@ bool SinglePlayerMode::tryStealNearby() {
 		return false;
 	}
 
-	Container *best_container = nullptr;
-	float best_cont_dist = 16.0f;
-	for(int n = 0; n < m_world.entityCount(); n++) {
-		Container *c = m_world.refEntity<Container>(n);
-		if(!c || c->isLocked() || c->inventory().empty())
-			continue;
-		float d = min(distance(pc_actor->pos(), c->pos()),
-					  distance(pc_actor->pos(), c->boundingBox().center()));
-		if(d <= best_cont_dist) {
-			best_cont_dist = d;
-			best_container = c;
-		}
-	}
-
-	if(!best_container) {
-		pushToast("Nothing nearby to steal from.");
-		return false;
-	}
-
-	float chance = clamp(float(steal_score), 15.0f, 95.0f);
-	if(m_world.random() * 100.0f < chance) {
-		ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
-		Inventory &cinv = best_container->inventory();
-		for(int i = 0; i < cinv.size(); i++) {
-			const auto &entry = cinv[i];
-			if(!entry.item.isDummy() && entry.count > 0) {
-				if(pc_inv.add(entry.item, 1) == -1) {
-					pushToast("Inventory full! Cannot pilfer item.");
-					return false;
-				}
-				string label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-				cinv.remove(i, 1);
-				awardXP(25, "Steal");
-				pushToast("Pilfered " + label + " from container! (+25 XP)");
-				return true;
-			}
-		}
-	}
-	pushToast("Failed to pilfer container.");
+	// Retail Steal works on characters only; FreeFT's container "pilfering" was removed.
+	pushToast("Nothing nearby to steal from.");
 	return false;
 }
 

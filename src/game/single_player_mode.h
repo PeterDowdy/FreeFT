@@ -327,7 +327,6 @@ class SinglePlayerMode : public GameMode {
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit, bool allow_aimed = true) const;
 	float rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type = DamageType::bullet) const;
-	float rpgDodgeBonus(EntityRef ref) const;
 	float rpgSneakDetectionFactor(EntityRef ref) const;
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
@@ -569,8 +568,6 @@ class SinglePlayerMode : public GameMode {
 	bool hasNearbySquadmate(EntityRef ref, float radius) const;
 	bool squadHasPerk(const char *perk_name) const;
 	int squadPerkRank(const string &perk_name) const;
-	int scaleScripReward(int base_scrip) const;
-	void addCampaignKarma(int delta);
 
 	static SinglePlayerMode *s_active_instance;
 	static void applyRetailRecruitStats(SoldierRPG &, const RetailRecruit &);
