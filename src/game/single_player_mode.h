@@ -362,7 +362,12 @@ class SinglePlayerMode : public GameMode {
 	bool canChooseBarnakyEnding() const;
 	vector<string> buildEndingSlides(int ending_idx) const;
 	string endingMovieForChoice(int ending_idx) const;
-	void awardXP(int amount, const char *reason = nullptr);
+	// Experience for every living squad member, or only for `only`
+	void awardXP(int amount, const char *reason = nullptr, EntityRef only = EntityRef());
+	void awardKillXP(int amount);
+	static int retailKillXP(const Actor &victim);
+	// int(max(XP Reward, 1) * 2^((level - 1) / 4)), level from the victim's experience
+	static int retailKillXP(int xp_reward, int victim_xp);
 	static int skillPointCost(int current_skill);
 	bool spendSkillPoint(const string &name, int skill_index);
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
@@ -444,7 +449,9 @@ class SinglePlayerMode : public GameMode {
 	bool disarmOrInteract();
 	bool lootNearbyContainer();
 	bool lootNearbyCorpse();
-	bool sabotageNearbyObjective();
+	// FreeFT-only objective sabotage, removed (retail objectives are trigger-driven); kept as a
+	// no-op for the io/controller.cpp Science key until that call is removed.
+	bool sabotageNearbyObjective() { return false; }
 	bool boardNearbyVehicle();
 	SquadFormation squadFormation() const { return m_squad_formation; }
 	void cycleSquadFormation();
@@ -466,6 +473,7 @@ class SinglePlayerMode : public GameMode {
 	bool isEncumbered(const Actor *actor) const;
 	bool isMinimapJammed() const { return m_trigger_vm.isMinimapJammed(); }
 	const VehicleState &vehicleState() const { return m_vehicle; }
+	EntityRef parkedVehicleZone() const { return m_parked_vehicle_zone; }
 	bool useRadAway(Actor *actor);
 	bool useChem(Actor *actor, const string &chem_id = "");
 	bool useUtilityItem(Actor *actor);

@@ -232,6 +232,13 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// Converted NPC's retail Unarmed skill / ST from retailUnarmed() ("xp unarmed str agi")
 	bool retailNpcUnarmed(int &unarmed, int &str) const;
 	void setTag(string tag) { m_tag = std::move(tag); }
+	// Retail "XP Reward": experience for killing this unit (converted maps; 0 if none)
+	int xpReward() const { return m_xp_reward; }
+	void setXpReward(int xp) { m_xp_reward = xp; }
+	// Who last damaged this unit (kill experience) and whether its death was counted
+	EntityRef lastAttacker() const { return m_last_attacker; }
+	bool killCounted() const { return m_kill_counted; }
+	void setKillCounted() { m_kill_counted = true; }
 
 	// Retail "deactivated" / "Start Burrowed" actors (catalogue §5f.2) are dormant: their AI
 	// does nothing until they are woken: by damage, by seeing an enemy (ActorBrain) or by a
@@ -340,6 +347,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float3 m_move_vec;
 	string m_tag;
 	string m_retail_unarmed;
+	int m_xp_reward = 0;
+	EntityRef m_last_attacker;
+	bool m_kill_counted = false;
 	float m_arm_cripple_timer = 0.0f;
 	float m_leg_cripple_timer = 0.0f;
 	float m_eye_cripple_timer = 0.0f;

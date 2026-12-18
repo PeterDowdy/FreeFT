@@ -5,6 +5,8 @@
 #include "base.h"
 #include "game/actor.h"
 #include "game/breakable.h"
+#include "game/container.h"
+#include "game/item.h"
 #include "game/all_orders.h"
 #include "game/base.h"
 #include "game/character.h"
@@ -734,6 +736,481 @@ int testRetailBreakables(const string &map_name) {
 	return failures;
 }
 
+// Retail mission endings (catalogue §5): missions end only through their triggers (End Mission /
+// Goto Mission). For each map the harness plays the script forward like a player would: it
+// kills the units a condition counts, moves the squad into the named locations and the exit
+// grid, marks speech nodes as heard, uses the named objects and waits for timers; Variable
+// conditions are traced back to the rules that set them. Units that a failure rule watches
+// are never killed. Passes when a success ending (End Mission World Map / Win Screen /
+// Goto Mission) fires without a failure.
+struct EndingSolver {
+	World &world;
+	SinglePlayerMode &sp;
+	TriggerVM &vm;
+	vector<const Entity *> protected_units;
+	std::map<string, int> attempts;
+	string last_step;
+
+	EndingSolver(World &w, SinglePlayerMode &s) : world(w), sp(s), vm(s.triggerVM()) {}
+
+	static bool isEndAction(const TriggerOp &op) {
+		return ciEqual(op.name, "End Mission") || ciEqual(op.name, "Goto Mission");
+	}
+	static bool ciEqual(const string &a, const char *b) {
+		if(a.size() != strlen(b))
+			return false;
+		for(size_t i = 0; i < a.size(); i++)
+			if(std::tolower((unsigned char)a[i]) != std::tolower((unsigned char)b[i]))
+				return false;
+		return true;
+	}
+	static string lower(string s) {
+		for(char &c : s)
+			c = (char)std::tolower((unsigned char)c);
+		return s;
+	}
+	static bool isFailRule(const TriggerRule &r) {
+		for(auto &op : r.actions)
+			if(ciEqual(op.name, "End Mission")) {
+				string d = lower(op.p1 + " " + op.p2);
+				if(d.find("fail") != string::npos || d.find("death") != string::npos)
+					return true;
+			}
+		return false;
+	}
+	static bool isSuccessRule(const TriggerRule &r) {
+		bool end = false;
+		for(auto &op : r.actions)
+			end |= isEndAction(op);
+		return end && !isFailRule(r);
+	}
+
+	void collectProtected() {
+		for(auto &r : vm.rules())
+			if(isFailRule(r))
+				for(auto &c : r.conditions)
+					if(lower(c.name).rfind("quantity", 0) == 0)
+						for(Entity *e : vm.conditionSubjects(c, world, sp))
+							protected_units.push_back(e);
+	}
+	bool isProtected(const Entity *e) const {
+		return std::find(protected_units.begin(), protected_units.end(), e) !=
+			   protected_units.end();
+	}
+	bool isPc(const Entity *e) const {
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(auto *p = sp.pcAt(i); p && p->entityRef() == e->ref())
+				return true;
+		return false;
+	}
+	bool isDeadEnt(const Entity *e) const {
+		if(auto *a = dynamic_cast<const Actor *>(e))
+			return a->isDead();
+		if(auto *b = dynamic_cast<const Breakable *>(e))
+			return b->isDead();
+		return true;
+	}
+	EntityRef pcRef() const {
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(auto *p = sp.pcAt(i))
+				if(auto *a = world.refEntity<Actor>(p->entityRef()); a && !a->isDead())
+					return a->ref();
+		return EntityRef();
+	}
+	vector<Actor *> livingPcs() const {
+		vector<Actor *> out;
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(auto *p = sp.pcAt(i))
+				if(auto *a = world.refEntity<Actor>(p->entityRef()); a && !a->isDead())
+					out.push_back(a);
+		return out;
+	}
+	void moveInto(Entity *e, const FBox &box, int slot) {
+		float3 c = box.center();
+		float dx = float(slot % 3 - 1) * min(3.0f, box.width() * 0.25f);
+		float dz = float(slot / 3 % 3 - 1) * min(3.0f, box.depth() * 0.25f);
+		e->setPos(float3(c.x + dx - e->bboxSize().x * 0.5f, box.min().y,
+						 c.z + dz - e->bboxSize().z * 0.5f));
+		if(auto *a = dynamic_cast<Actor *>(e)) {
+			a->fixPosition();
+			a->setOrder(POrder(new IdleOrder), true);
+		}
+	}
+	bool moveGroupInto(const vector<Entity *> &ents, const FBox &box) {
+		int slot = 0;
+		for(Entity *e : ents)
+			if(!isDeadEnt(e))
+				moveInto(e, box, slot++);
+		return slot > 0;
+	}
+	const Trigger *zone(const string &name) const {
+		const Trigger *partial = nullptr;
+		for(int n = 0; n < world.entityCount(); n++)
+			if(auto *tr = world.refEntity<Trigger>(n); tr && !tr->tag().empty()) {
+				if(lower(tr->tag()) == lower(name))
+					return tr;
+				if(!partial && lower(tr->tag()).find(lower(name)) != string::npos)
+					partial = tr;
+			}
+		return partial;
+	}
+	bool kill(Entity *e) {
+		EntityRef src = pcRef();
+		if(auto *a = dynamic_cast<Actor *>(e)) {
+			for(int i = 0; i < 5 && !a->isDead(); i++)
+				a->onImpact(DamageType::bullet, 100000.0f, float3(), src);
+			return true;
+		}
+		if(auto *b = dynamic_cast<Breakable *>(e)) {
+			b->kill(src);
+			return true;
+		}
+		return false;
+	}
+
+	bool step(const string &what) {
+		if(attempts[what]++ > 6)
+			return false;
+		last_step = what;
+		printf("    step: %s\n", what.c_str());
+		return true;
+	}
+
+	// One forward step for a false condition; true if something was done
+	bool satisfy(const TriggerOp &c, int depth) {
+		string lo = lower(c.name);
+		string metric, cmp = c.cmp_op;
+		if(auto colon = c.p2.find(':'); colon != string::npos)
+			metric = lower(c.p2.substr(0, colon));
+		if(lo == "never")
+			return false;
+		if(lo == "variable" || lo == "mission variable" || lo == "campaign variable") {
+			auto &rules = vm.rules();
+			for(size_t r = 0; r < rules.size(); r++) {
+				if(isFailRule(rules[r]))
+					continue;
+				for(auto &a : rules[r].actions)
+					if(ciEqual(a.name, "Set Variable") && lower(a.p1) == lower(c.p1) &&
+					   vm.setterSatisfies(a, c, world, sp) && advance((int)r, depth + 1))
+						return true;
+			}
+			return false;
+		}
+		if(lo == "all alive at exit grid") {
+			for(int n = 0; n < world.entityCount(); n++)
+				if(auto *tr = world.refEntity<Trigger>(n);
+				   tr && tr->classId() == TriggerClassId::exit_zone && tr->isActive()) {
+					vector<Entity *> pcs;
+					for(Actor *a : livingPcs())
+						pcs.push_back(a);
+					return step("squad to exit grid " + tr->tag()) && moveGroupInto(pcs, tr->boundingBox());
+				}
+			// No active exit grid: a rule has to switch it on
+			auto &rules = vm.rules();
+			for(size_t r = 0; r < rules.size(); r++)
+				if(!isFailRule(rules[r]))
+					for(auto &a : rules[r].actions)
+						if(ciEqual(a.name, "Toggle Exit Grids") && a.v != 0 &&
+						   advance((int)r, depth + 1))
+							return true;
+			return false;
+		}
+		if(lo == "speech occured" || lo == "speech occurred") {
+			vm.noteSpeechOccurred(c.p1);
+			return step("speech " + c.p1);
+		}
+		if(lo == "timer") {
+			// A pending "Zone of death ... Outside location" (mission24 nuke): the squad shelters
+			// inside the location while the timer runs out
+			for(auto &r : vm.rules())
+				for(auto &a : r.actions)
+					if(ciEqual(a.name, "Zone of death") && a.outside && !a.loc.empty())
+						if(const Trigger *tr = zone(a.loc)) {
+							auto pcs = livingPcs();
+							bool inside = true;
+							for(Actor *pc : pcs)
+								inside &= overlaps(pc->boundingBox(), tr->boundingBox());
+							if(!inside) {
+								vector<Entity *> movers(pcs.begin(), pcs.end());
+								return step("squad shelters in " + a.loc) &&
+									   moveGroupInto(movers, tr->boundingBox());
+							}
+						}
+			return step("wait for timer " + c.p1);
+		}
+		if(lo == "object script state") {
+			for(int n = 0; n < world.entityCount(); n++)
+				if(auto *b = world.refEntity<Breakable>(n);
+				   b && b->isStateBreakable() && !b->isDead() && lower(b->tag()) == lower(c.p1)) {
+					b->interact(nullptr);
+					return step("use " + c.p1);
+				}
+			if(const Trigger *tr = zone(c.p1)) {
+				// Science on a switch / node: the squad leader walks up to it and uses it
+				auto pcs = livingPcs();
+				if(!pcs.empty() && step("science on " + c.p1)) {
+					moveInto(pcs[0], tr->boundingBox(), 0);
+					sp.toggleNearbySwitch();
+					return true;
+				}
+			}
+			printf("    cannot operate object %s\n", c.p1.c_str());
+			return false;
+		}
+		if(lo == "can see") {
+			auto obs = vm.conditionSubjects(c, world, sp);
+			auto tgt = vm.conditionSubjects(c, world, sp, true);
+			if(tgt.empty()) {
+				for(Actor *a : livingPcs())
+					tgt.push_back(a);
+			}
+			for(Entity *t : tgt)
+				if(!isDeadEnt(t)) {
+					FBox box(t->pos() - float3(6, 0, 6), t->pos() + float3(6, 4, 6));
+					vector<Entity *> movers;
+					for(Entity *o : obs)
+						if(!isDeadEnt(o) && o != t)
+							movers.push_back(o);
+					return step("can see: " + c.p1 + " -> " + c.p2) && moveGroupInto(movers, box);
+				}
+			return false;
+		}
+		if(lo.rfind("quantity", 0) == 0) {
+			auto subjects = vm.conditionSubjects(c, world, sp);
+			if(!c.loc.empty() && metric.empty() &&
+			   (cmp == ">" || cmp == ">=" || (cmp == "==" && c.v > 0))) {
+				if(const Trigger *tr = zone(c.loc)) {
+					vector<Entity *> movers;
+					for(Entity *e : subjects)
+						if(!isDeadEnt(e))
+							movers.push_back(e);
+					// The squad's vehicle (a vehicle_zone carrying the unit tag): drive it there
+					for(int n = 0; movers.empty() && n < world.entityCount(); n++)
+						if(auto *vz = world.refEntity<Trigger>(n);
+						   vz && vz->classId() == TriggerClassId::vehicle_zone &&
+						   lower(vz->targetMap()) == lower(c.p1)) {
+							float3 cc = tr->boundingBox().center(), sz = vz->boundingBox().size();
+							vz->setBox(FBox(float3(cc.x - sz.x * 0.5f, tr->boundingBox().min().y,
+												   cc.z - sz.z * 0.5f),
+											float3(cc.x + sz.x * 0.5f, tr->boundingBox().min().y + sz.y,
+												   cc.z + sz.z * 0.5f)));
+							bool now = vm.runCondition(c, world, sp);
+							return step("drive " + c.p1 + " to " + c.loc + (now ? "" : " (condition still false)"));
+						}
+					return step(c.p1 + " into " + c.loc) && moveGroupInto(movers, tr->boundingBox());
+				}
+			}
+			bool want_fewer_alive =
+				lo == "quantity - player kills" || metric == "deaths" ||
+				(metric.empty() && (cmp.empty() || cmp == "<" || cmp == "<=" || cmp == "=="));
+			if(metric == "itemstagged" && (cmp == ">" || cmp == ">=" || cmp == "==")) {
+				// Pick up a tagged mission item lying on the map / in a container / on a body
+				auto pcs = livingPcs();
+				if(pcs.empty())
+					return false;
+				auto &tagged = vm.taggedItemProtos();
+				auto isTagged = [&](const Item &it) {
+					return std::find(tagged.begin(), tagged.end(), it.proto().index()) !=
+						   tagged.end();
+				};
+				for(int n = 0; n < world.entityCount(); n++) {
+					if(auto *ie = world.refEntity<ItemEntity>(n); ie && isTagged(ie->item())) {
+						const_cast<ActorInventory &>(pcs[0]->inventory()).add(ie->item(), ie->count());
+						world.removeEntity(ie->ref());
+						return step("pick up tagged " + ie->item().id());
+					}
+					Inventory *inv = nullptr;
+					if(auto *c = world.refEntity<Container>(n))
+						inv = &c->inventory();
+					else if(auto *a = world.refEntity<Actor>(n); a && a->isDead())
+						inv = &const_cast<ActorInventory &>(a->inventory());
+					if(inv)
+						for(int i = 0; i < inv->size(); i++)
+							if(isTagged((*inv)[i].item)) {
+								Item it = (*inv)[i].item;
+								inv->remove(i, 1);
+								const_cast<ActorInventory &>(pcs[0]->inventory()).add(it, 1);
+								return step("take tagged " + it.id());
+							}
+				}
+				// Carried by a living unit: kill it (unless protected) and loot the body
+				for(int n = 0; n < world.entityCount(); n++)
+					if(auto *a = world.refEntity<Actor>(n);
+					   a && !a->isDead() && !isPc(a) && !isProtected(a))
+						for(int i = 0; i < a->inventory().size(); i++)
+							if(isTagged(a->inventory()[i].item) && kill(a))
+								return step("kill carrier of tagged item");
+				return false;
+			}
+			if(metric == "hitpoints" && (cmp == ">" || cmp == ">=")) {
+				for(Entity *e : subjects)
+					if(auto *a = dynamic_cast<Actor *>(e);
+					   a && !a->isDead() && a->hitPoints() < a->maxHitPoints()) {
+						a->setHitPoints(a->maxHitPoints());
+						return step("heal " + c.p1);
+					}
+				printf("    %s: hit points cannot reach %s %d\n", c.p1.c_str(), cmp.c_str(), c.v);
+				return false;
+			}
+			if(metric == "hitpoints") {
+				for(Entity *e : subjects)
+					if(auto *a = dynamic_cast<Actor *>(e); a && !a->isDead() && !isPc(a)) {
+						a->setHitPoints(1);
+						return step("wound " + c.p1);
+					}
+				return false;
+			}
+			if(want_fewer_alive) {
+				for(Entity *e : subjects)
+					if(!isDeadEnt(e) && !isPc(e) && !isProtected(e) && kill(e))
+						return step(format("kill % #%", c.p1, e->ref().index()));
+				int prot = 0, alive = 0;
+				for(Entity *e : subjects)
+					if(!isDeadEnt(e)) {
+						alive++;
+						prot += isProtected(e);
+					}
+				printf("    cannot reduce %s: %d subjects, %d alive, %d protected\n", c.p1.c_str(),
+					   (int)subjects.size(), alive, prot);
+				return false;
+			}
+			return false;
+		}
+		return false;
+	}
+
+	// Moves rule `r` one step towards firing; true if something was done
+	bool advance(int r, int depth) {
+		if(depth > 8)
+			return false;
+		const TriggerRule &rule = vm.rules()[r];
+		if(rule.executing)
+			return true;
+		if(rule.fired && !rule.repeatable)
+			return false;
+		if(!rule.enabled) {
+			auto &rules = vm.rules();
+			for(size_t e = 0; e < rules.size(); e++)
+				for(auto &a : rules[e].actions)
+					if(ciEqual(a.name, "Enable Trigger") && lower(a.p1) == lower(rule.name) &&
+					   advance((int)e, depth + 1))
+						return true;
+			return false;
+		}
+		for(auto &c : rule.conditions)
+			if(!vm.runCondition(c, world, sp))
+				return satisfy(c, depth);
+		return false; // all true: fires on the next tick
+	}
+};
+
+// Returns 0 on a success ending, 1 otherwise
+int testMissionEnding(const string &map_name) {
+	auto &camp = SinglePlayerMode::campaignState();
+	camp.completed_missions.clear();
+	camp.karma = 0;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	if(!sp) {
+		printf("  %-16s FAILED (no single player mode)\n", map_name.c_str());
+		return 1;
+	}
+	EndingSolver solver(*world, *sp);
+	solver.collectProtected();
+	// The squad and the units a failure rule watches are kept alive (the harness plays the
+	// script, not the fights)
+	std::set<int> reported_deaths;
+	double elapsed = 0.0;
+	auto tick = [&](double secs) {
+		for(int i = 0; i < int(secs * 60.0); i++) {
+			world->simulate(1.0 / 60.0);
+			sp->tick(1.0 / 60.0);
+			auto keep = [](Entity *e) {
+				if(auto *a = dynamic_cast<Actor *>(e); a && !a->isDead() && !a->isDying())
+					a->setHitPoints(max(a->hitPoints(), 5000));
+			};
+			for(int p = 0; p < sp->pcCount(); p++)
+				if(auto *pc = sp->pcAt(p))
+					if(auto *a = world->refEntity<Actor>(pc->entityRef());
+					   a && (a->isDead() || a->isDying()) && !reported_deaths.count(p)) {
+						reported_deaths.insert(p);
+						const Entity *k = world->refEntity(a->lastAttacker());
+						printf("    PC %d died at %.1f s (attacker: %s)\n", p, elapsed,
+							   k ? (dynamic_cast<const Actor *>(k) ?
+										static_cast<const Actor *>(k)->tag().c_str() :
+										"entity") :
+								   "none");
+					}
+			elapsed += 1.0 / 60.0;
+			for(Actor *a : solver.livingPcs())
+				keep(a);
+			for(const Entity *e : solver.protected_units)
+				keep(const_cast<Entity *>(e));
+		}
+	};
+	auto &rules = sp->triggerVM().rules();
+	vector<int> goals;
+	for(size_t r = 0; r < rules.size(); r++)
+		if(EndingSolver::isSuccessRule(rules[r]))
+			goals.push_back((int)r);
+	printf("%s: %d rules, %d success endings, %d protected units\n", map_name.c_str(),
+		   (int)rules.size(), (int)goals.size(), (int)solver.protected_units.size());
+	if(goals.empty()) {
+		printf("  FAILED: no End Mission / Goto Mission success rule\n");
+		return 1;
+	}
+	// Nothing ends on its own: 30 s with no player action must leave the mission running
+	tick(30.0);
+	if(sp->isMissionComplete() || sp->isMissionFailed()) {
+		printf("  %-70s FAILED\n", (map_name + ": still running after 30 s idle").c_str());
+		if(sp->isMissionFailed())
+			printf("    mission failed: %s\n", sp->missionFailReason().c_str());
+		for(auto &r : rules)
+			if(r.fired)
+				printf("    fired: %s\n", r.name.c_str());
+		return 1;
+	}
+	printf("  %-70s ok\n", (map_name + ": still running after 30 s idle").c_str());
+	int idle = 0;
+	for(int round = 0; round < 400 && idle < 40; round++) {
+		if(sp->isMissionFailed() || sp->isMissionComplete())
+			break;
+		bool did = false;
+		for(int g : goals)
+			if((did = solver.advance(g, 0)))
+				break;
+		idle = did ? 0 : idle + 1;
+		tick(did ? 1.0 : 2.0);
+	}
+	auto fired = [&](const char *action) {
+		for(auto &r : rules)
+			if(r.fired)
+				for(auto &op : r.actions)
+					if(EndingSolver::ciEqual(op.name, action))
+						return true;
+		return false;
+	};
+	bool ok = sp->isMissionComplete() && !sp->isMissionFailed();
+	bool marked = fired("Mission Complete");
+	printf("  %-70s %s\n",
+		   (map_name + ": success ending" + (marked ? " (Mission Complete fired)" : "")).c_str(),
+		   ok ? "ok" : "FAILED");
+	if(!ok) {
+		if(sp->isMissionFailed())
+			printf("    mission failed: %s\n", sp->missionFailReason().c_str());
+		for(int g : goals) {
+			printf("    goal \"%s\"%s%s\n", rules[g].name.c_str(), rules[g].enabled ? "" : " (disabled)",
+				   rules[g].fired ? " (fired)" : "");
+			for(auto &c : rules[g].conditions)
+				printf("      %s %s %s %s%s %d loc=%s: %s\n", c.name.c_str(), c.p1.c_str(),
+					   c.p2.c_str(), c.negate ? "!" : "", c.cmp_op.c_str(), c.v, c.loc.c_str(),
+					   sp->triggerVM().runCondition(c, *world, *sp) ? "true" : "false");
+		}
+	}
+	return ok ? 0 : 1;
+}
+
 void printUsage(const char *prog) {
 	printf("Usage: %s [options]\n"
 		   "Options:\n"
@@ -745,6 +1222,7 @@ void printUsage(const char *prog) {
 		   "  --force <name>   Inject a retail random force (campaign.txt) into missionY maps\n"
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
+		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
 		   "  --help, -h       Show this help message\n",
 		   prog);
 }
@@ -812,6 +1290,24 @@ int main(int argc, char **argv) {
 			printf("Retail breakable checks on %s:\n", argv[a + 1]);
 			int failures = testRetailBreakables(argv[a + 1]);
 			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--endings") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			vector<string> maps;
+			if(strcmp(argv[a + 1], "all") == 0) {
+				for(auto &m : discoverMaps(fs::path(res_mgr.dataPath()) / "maps"))
+					if((m.rfind("mission", 0) == 0 && m.find("missionY") == string::npos &&
+						m.find("missionZ") == string::npos && m.ends_with(".xml")) ||
+					   m.rfind("tut2", 0) == 0)
+						maps.push_back(m);
+			} else
+				maps.push_back(argv[a + 1]);
+			int failures = 0;
+			for(auto &m : maps)
+				failures += testMissionEnding(m);
+			printf("%d of %d maps without a success ending\n", failures, (int)maps.size());
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--tb") == 0 && a + 1 < argc) {
 			g_tb_option = atoi(argv[++a]);
