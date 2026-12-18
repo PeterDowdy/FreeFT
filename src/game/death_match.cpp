@@ -310,12 +310,18 @@ bool DeathMatchServer::hasRetailAssaultGoals() {
 		m_assault_goals_scanned = true;
 		for(int n = 0; n < m_world.entityCount(); n++) {
 			const Trigger *trigger = m_world.refEntity<Trigger>(n);
-			if(trigger && trigger->classId() == TriggerClassId::switch_zone &&
-			   trigger->tag() == "GoalSwitch")
+			// Downtown / Robotica / Lost Vault: the "GoalSwitch" switch; Uphill Battle: the
+			// "Goal" fuel tanks (converted as objective zones), all of which must go.
+			if(trigger && ((trigger->classId() == TriggerClassId::switch_zone &&
+							trigger->tag() == "GoalSwitch") ||
+						   (trigger->classId() == TriggerClassId::objective_zone &&
+							trigger->tag() == "Goal")))
 				m_assault_goals.push_back(trigger->ref());
 		}
-		if(!m_assault_goals.empty())
+		if(!m_assault_goals.empty()) {
 			m_assault_attacker_team = 1; // retail team order: team_defenders, team_attackers
+			printf("Assault: %d retail goal(s)\n", (int)m_assault_goals.size());
+		}
 	}
 	return !m_assault_goals.empty();
 }
@@ -324,6 +330,7 @@ bool DeathMatchServer::updateRetailAssault(double time_diff) {
 	// An attacker must stand at the goal switch for 3 s to throw it
 	bool attacker_at_goal = false;
 	int thrower = -1;
+	EntityRef goal_ref;
 	for(const auto &cit : m_clients) {
 		if(auto ci = m_client_infos.find(cit.first);
 		   (ci != m_client_infos.end() && ci->second.is_spectator) ||
@@ -335,9 +342,11 @@ bool DeathMatchServer::updateRetailAssault(double time_diff) {
 				continue;
 			for(EntityRef goal : m_assault_goals) {
 				const Trigger *trigger = m_world.refEntity<Trigger>(goal);
-				if(trigger && areOverlapping(trigger->boundingBox(), actor->boundingBox())) {
+				if(trigger && trigger->isActive() &&
+				   areOverlapping(trigger->boundingBox(), actor->boundingBox())) {
 					attacker_at_goal = true;
 					thrower = cit.first;
+					goal_ref = goal;
 				}
 			}
 		}
@@ -345,6 +354,22 @@ bool DeathMatchServer::updateRetailAssault(double time_diff) {
 	m_assault_goal_progress = attacker_at_goal ? m_assault_goal_progress + time_diff : 0.0;
 	if(m_assault_goal_progress < 3.0)
 		return false;
+
+	// Fuel-tank goals: the attacker blows this one up; the attackers win when none is left
+	if(Trigger *goal = m_world.refEntity<Trigger>(goal_ref);
+	   goal && goal->classId() == TriggerClassId::objective_zone) {
+		goal->setActive(false);
+		m_assault_goal_progress = 0.0;
+		int left = 0;
+		for(EntityRef other : m_assault_goals)
+			if(const Trigger *t = m_world.refEntity<Trigger>(other); t && t->isActive())
+				left++;
+		const string line = format("A goal was destroyed (% left).", left);
+		pushChatLine(m_chat_log, line);
+		broadcastChatLine(line);
+		if(left > 0)
+			return false;
+	}
 
 	m_team_scores[m_assault_attacker_team]++;
 	if(thrower >= 0) {

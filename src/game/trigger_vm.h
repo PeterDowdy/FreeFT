@@ -26,6 +26,8 @@ struct TriggerOp {
 	bool negate = false;
 	bool is_or = false;
 	bool campaign = false; // retail "Campaign" scope: variable persists across maps
+	string loc;			   // retail Location argument (named zone), e.g. Zone of death "Location"
+	bool outside = false;  // Zone of death "Outside location"
 };
 
 struct TriggerRule {
@@ -90,6 +92,14 @@ class TriggerVM {
 	bool isMinimapJammed() const { return m_minimap_jammed; }
 	const vector<MapWaypoint> &waypoints() const { return m_waypoints; }
 
+	// Re-applies the team changes (Set Team Alignment Matrix / Change Team / Change Player) made
+	// by triggers before the state was saved: the world is rebuilt from the map on load.
+	void reapplyTeamChanges(World &world);
+	// Runs one action op directly (sp_test harness)
+	void runAction(const TriggerOp &op, World &world, SinglePlayerMode &sp) {
+		execAction(op, world, sp);
+	}
+
 	string speechForActor(const string &tag) const;
 	string consumePendingMovie();
 
@@ -97,6 +107,9 @@ class TriggerVM {
 	bool evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
 	bool evalConditionRaw(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
 	void execAction(const TriggerOp &op, World &world, SinglePlayerMode &sp);
+	// Retail team actions on converted maps; true if the op changed teams (it is then logged).
+	bool applyTeamOp(const TriggerOp &op, World &world);
+	void applyPlayerPriority(const TriggerOp &op, World &world, SinglePlayerMode &sp);
 
 	vector<TriggerRule> m_triggers;
 	std::map<string, int> m_vars;
@@ -108,6 +121,7 @@ class TriggerVM {
 	vector<string> m_debrief_lines;
 	vector<MapWaypoint> m_waypoints;
 	vector<MultiWaypointPatrol> m_multi_patrols;
+	vector<TriggerOp> m_team_ops; // applied team actions, saved with the state
 	string m_pending_movie;
 	int m_fired_count = 0;
 	bool m_minimap_jammed = false;

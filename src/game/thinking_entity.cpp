@@ -11,7 +11,10 @@ namespace game {
 ThinkingEntity::ThinkingEntity(const Sprite &sprite) : Entity(sprite) {}
 ThinkingEntity::ThinkingEntity(const ThinkingEntity &) = default;
 ThinkingEntity::~ThinkingEntity() = default;
-ThinkingEntity::ThinkingEntity(const Sprite &sprite, CXmlNode node) : Entity(sprite, node) {}
+ThinkingEntity::ThinkingEntity(const Sprite &sprite, CXmlNode node) : Entity(sprite, node) {
+	m_retail_player = node.tryAttrib<int>("retail_player", -1);
+	m_retail_team = node.tryAttrib<int>("retail_team", -1);
+}
 
 static constexpr int flag_has_order = 1, flag_has_following_orders = 2;
 
@@ -30,7 +33,14 @@ ThinkingEntity::ThinkingEntity(const Sprite &sprite, MemoryStream &sr) : Entity(
 	}
 }
 
-XmlNode ThinkingEntity::save(XmlNode parent) const { return Entity::save(parent); }
+XmlNode ThinkingEntity::save(XmlNode parent) const {
+	auto node = Entity::save(parent);
+	if(m_retail_player >= 0)
+		node.addAttrib("retail_player", m_retail_player);
+	if(m_retail_team >= 0)
+		node.addAttrib("retail_team", m_retail_team);
+	return node;
+}
 
 void ThinkingEntity::save(MemoryStream &sr) const {
 	Entity::save(sr);

@@ -3,6 +3,8 @@
 
 #include "game/world.h"
 #include "game/actor.h"
+#include "game/brain.h"
+#include "game/turret.h"
 #include "game/door.h"
 #include "audio/device.h"
 #include "game/game_mode.h"
@@ -500,12 +502,42 @@ void World::setTeamAlignment(int team, int towards, int value) {
 	if(!relations.isValid())
 		return;
 	relations.setAlignment(team, towards, value);
-	for(int n = 0; n < m_entity_map.size(); n++) {
-		auto *actor = dynamic_cast<Actor *>(m_entity_map[n].ptr);
-		if(!actor || actor->isDead() || actor->factionId() == 0)
-			continue;
-		if(auto actor_team = relations.teamOf(actor->factionId()))
-			actor->setFactionId(relations.factionOf(*actor_team));
+	for(int n = 0; n < m_entity_map.size(); n++)
+		if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))
+			resignTeamEntity(*entity);
+}
+
+void World::setRetailTeam(EntityRef ref, int team) {
+	auto *entity = refEntity<ThinkingEntity>(ref);
+	if(!entity || !factions().isValid() || team < 0 || team >= factions().teamCount())
+		return;
+	entity->setRetailTeam(team);
+	resignTeamEntity(*entity);
+}
+
+void World::resignTeamEntity(ThinkingEntity &entity) {
+	const auto &relations = factions();
+	if(!relations.isValid() || entity.isDead())
+		return;
+	int faction = entity.factionId();
+	if(faction == neutral_faction_id)
+		return; // set dressing
+	// Converted maps store the team on every team actor (friendly ones included); older saves /
+	// spawned actors only have it encoded in a non-zero faction id. Squad PCs have neither.
+	Maybe<int> team = entity.retailTeam() >= 0 ? Maybe<int>(entity.retailTeam()) :
+					  faction != 0			   ? relations.teamOf(faction) :
+												 Maybe<int>();
+	if(!team || *team >= relations.teamCount())
+		return;
+	int new_faction = relations.factionOf(*team);
+	if(new_faction == faction)
+		return;
+	entity.setFactionId(new_faction);
+	if(auto *actor = dynamic_cast<Actor *>(&entity)) {
+		if(isAiFaction(new_faction) && !actor->AI())
+			actor->attachAI<ActorBrain>(this);
+		else if(new_faction == 0 && actor->AI())
+			actor->detachAI();
 	}
 }
 

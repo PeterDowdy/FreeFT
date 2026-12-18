@@ -448,15 +448,15 @@ static bool isRandomEncounterMap(const string &map_str) {
 	return lo.starts_with("missiony") || lo.starts_with("missionz");
 }
 
+bool SinglePlayerMode::isTutorialMap(Str map_name) {
+	return isOneOf(map_name, "tut1.xml", "tut2a.xml", "tut2b.xml", "tut2c.xml");
+}
+
 string SinglePlayerMode::nextCampaignMap(Str current_map) {
-	if(current_map == "tut1.xml")
-		return "tut2a.xml";
-	if(current_map == "tut2a.xml")
-		return "tut2b.xml";
-	if(current_map == "tut2b.xml")
-		return "tut2c.xml";
-	if(current_map == "tut2c.xml")
-		return "bunker01.xml";
+	// Retail tutorials end with "End Mission" and no destination: back to the main menu
+	// (catalogue 5b.16), they are not chained into the campaign.
+	if(isTutorialMap(current_map))
+		return "";
 
 	// Random (Y) and special (Z) encounters return to the world map (no destination map).
 	if(isRandomEncounterMap(string(current_map)))
@@ -3519,6 +3519,8 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 		campaignState().completed_missions.insert(cur_map);
 	}
 	bool is_victory = (next_map == "VICTORY" || cur_map.starts_with("mission26"));
+	if(isTutorialMap(cur_map))
+		requestReturnToMenu();
 	if(is_victory) {
 		m_victory_triggered = true;
 		m_pending_speech_tag = "CAMPAIGN_VICTORY";
@@ -4937,12 +4939,12 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	if(!best_trap)
 		return false;
 
-	// Retail disarm roll (BOS.exe 0x5d0750, retail_effects.h). Map traps carry no Difficulty in
-	// FreeFT (converter); retail mines and traps use Difficulty 25.
-	constexpr int map_trap_difficulty = 25;
+	// Retail disarm roll (BOS.exe 0x5d0750, retail_effects.h) with the map trap's retail
+	// Difficulty and Skill Roll (converter; set by the map's side, never the squad's)
 	RetailDisarmParams params;
 	params.traps_skill = rpg->skills[(int)SkillId::traps];
-	params.difficulty = map_trap_difficulty;
+	params.difficulty = best_trap->trapDifficulty();
+	params.skill_roll = best_trap->trapSkillRoll();
 	params.demolition_expert = hasPerkName(*rpg, "Demolition Expert");
 	params.crazy_bomber = hasPerkName(*rpg, "Crazy Bomber");
 	params.jinxed = hasTrait(*rpg, "Jinxed");
@@ -4981,7 +4983,9 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 
 	// Critical failure: "fumbles carelessly and sets off the <thing>"
 	int dmg = best_trap->damage() > 0 ? best_trap->damage() : 35;
-	actor->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f), best_trap->ref());
+	if(!detonateRetailMapTrap(*best_trap))
+		actor->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f),
+						best_trap->ref());
 	best_trap->setActive(false);
 	m_detected_traps.erase(best_trap->ref().index());
 	pushToast("Fumbled carelessly and set off the " + trap_name + "!");
@@ -6610,8 +6614,11 @@ int SinglePlayerMode::applyWorldDelta() {
 		}
 	}
 
-	if(!delta.trigger_vm_state.empty())
+	if(!delta.trigger_vm_state.empty()) {
 		m_trigger_vm.deserializeState(delta.trigger_vm_state);
+		// Team alignment / Change Team made before the save (the world is rebuilt from the map)
+		m_trigger_vm.reapplyTeamChanges(m_world);
+	}
 
 	if(delta.vehicle_active) {
 		m_vehicle.active = true;
@@ -8387,6 +8394,11 @@ void SinglePlayerMode::tick(double time_diff) {
 								}
 								continue;
 							}
+							if(isTutorialMap(m_world.mapName())) {
+								// Standalone tutorial: its exit grid leads back to the menu
+								requestReturnToMenu();
+								continue;
+							}
 							string next = nextCampaignMap(m_world.mapName());
 							if(next.empty())
 								next = trigger->targetMap();
@@ -8441,8 +8453,9 @@ void SinglePlayerMode::tick(double time_diff) {
 							continue;
 						}
 						int dmg = trigger->damage() > 0 ? trigger->damage() : 35;
-						actor->onImpact(DamageType::explosive, float(dmg),
-										float3(0.0f, 8.0f, 0.0f), trigger->ref());
+						if(!detonateRetailMapTrap(*trigger))
+							actor->onImpact(DamageType::explosive, float(dmg),
+											float3(0.0f, 8.0f, 0.0f), trigger->ref());
 						trigger->setActive(false);
 						m_detected_traps.erase(trap_idx);
 						pushToast("Triggered mine/trap!");
@@ -8752,7 +8765,9 @@ void SinglePlayerMode::tick(double time_diff) {
 		m_complete_timer -= time_diff;
 		if(m_complete_timer <= 0.0) {
 			string next = nextCampaignMap(map_name);
-			if(!next.empty()) {
+			if(next.empty())
+				requestReturnToMenu();
+			else {
 				syncSquadToCampaignState();
 				printf("Mission complete! Advancing to %s\n", next.c_str());
 				m_pending_next_map = std::move(next);
@@ -8915,6 +8930,45 @@ bool SinglePlayerMode::consumeRetailItem(Actor *actor, SoldierRPG &rpg, const st
 	SoldierEffectHost host(*this, m_world, actor, rpg, name);
 	int healed = useRetailConsumable(rpg, proto, host, add_mult);
 	pushToast("Used " + proto.name + (healed > 0 ? " (+" + std::to_string(healed) + " HP)" : string()));
+	return true;
+}
+
+bool SinglePlayerMode::detonateRetailMapTrap(Trigger &trap) {
+	if(trap.trapProto().empty())
+		return false;
+	ProtoIndex pidx = findProto(trap.trapProto(), ProtoId::other);
+	if(!pidx.isValid())
+		return false;
+	const auto &proto = static_cast<const OtherItemProto &>(getProto(pidx));
+	if(!proto.trap)
+		return false;
+	const auto &td = *proto.trap;
+	float3 center = trap.boundingBox().center();
+	float radius = max(1.0f, td.radius) * retail_tile_units;
+	vector<EntityRef> victims;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *other = m_world.refEntity<Actor>(n);
+		if(other && !other->isDead() &&
+		   (distance(other->boundingBox(), trap.boundingBox()) <= 0.0f ||
+			distance(other->boundingBox().center(), center) <= radius))
+			victims.push_back(other->ref());
+	}
+	for(auto ref : victims) {
+		Actor *other = m_world.refEntity<Actor>(ref);
+		if(!other)
+			continue;
+		float d = distance(other->boundingBox().center(), center);
+		float falloff = clamp(1.0f - d / (radius * 1.25f), 0.35f, 1.0f);
+		float rolled = float(td.min_dmg) + float(td.max_dmg - td.min_dmg) * m_world.random();
+		float3 dir = other->pos() - center;
+		float len = length(dir);
+		float3 force = len > 0.001f ? (dir / len) * 22.0f : float3(0.0f, 10.0f, 0.0f);
+		other->onImpact(td.damage_type, rolled * td.dmg_mult * falloff, force, trap.ref(), 0.0f,
+						1.0f - td.armour_mult);
+	}
+	if(td.damage_type == DamageType::explosive)
+		audio::playSound("grenadeexplode", 1.0f);
+	pushToast(proto.name + " triggered!");
 	return true;
 }
 

@@ -71,6 +71,13 @@ class ActorBrain : public Brain {
 	void setEnemyFactions(const vector<int> &);
 	bool isEnemy(int faction_id) const;
 
+	// Retail trigger AI priorities (catalogue §5g "Player Priority - *"):
+	// Kill Unit / Kill Player: these units are attacked first (whatever their team);
+	// Aggression 0: no unprovoked attacks (the actor fights back when hit). -1: default.
+	void setPriorityTargets(vector<EntityRef> targets) { m_priority_targets = std::move(targets); }
+	void setAggression(int level) { m_aggression = level; }
+	int aggression() const { return m_aggression; }
+
   protected:
 	Mode m_mode;
 	EntityRef m_target;
@@ -90,6 +97,9 @@ class ActorBrain : public Brain {
 	void onAIEvent(AIEvent event);
 	bool executeDemeanour(Actor &actor, Actor *target, bool can_see, bool budgeted);
 	mutable string m_last_message;
+	vector<EntityRef> m_priority_targets;
+	int m_aggression = -1;
+	EntityRef findPriorityTarget();
 };
 
 }

@@ -1,6 +1,7 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/trigger_vm.h"
 #include "base.h"
 #include "game/combat_rules.h"
 #include "game/character_rules.h"
@@ -1517,6 +1518,68 @@ void testRetailTrapsOverdoseBooks() {
 	printf("  PASS\n");
 }
 
+static void testRetailTeamActions() {
+	printf("[TEST] Retail team names, player teams, trigger team-op state...\n");
+	FactionRelations rel;
+	vector<vector<int>> m = {{10, 0, 0}, {0, 10, -5}, {0, -5, 10}};
+	rel.setTeams({"No Team", "1 BOS (B)", "Raiders (R)"}, m, 1);
+	rel.setPlayerTeams({0, 1, 2, 2, 1});
+	CHECK(rel.findTeam("1 BOS (B)") == 1);
+	CHECK(rel.findTeam("bos") == 1);		// retail triggers: "BOS" -> "1 BOS (B)"
+	CHECK(rel.findTeam("2 Raiders") == 2);	// "<index> <name>"
+	CHECK(rel.findTeam("Team 2") == 2);
+	CHECK(rel.findTeam("Raiders") == 2);
+	CHECK(!rel.findTeam("Ghouls"));
+	CHECK(rel.teamOfPlayer(1) == 1 && rel.teamOfPlayer(3) == 2 && !rel.teamOfPlayer(7));
+	CHECK(rel.factionOf(2) == 2 + 2 && rel.factionOf(1) == 0);
+	rel.setAlignment(2, 1, 10);
+	rel.setAlignment(1, 2, 10);
+	CHECK(rel.factionOf(2) == 0);
+
+	XmlDocument doc;
+	auto node = doc.addChild("entity_map");
+	rel.save(node);
+	FactionRelations loaded;
+	loaded.load(node);
+	CHECK(loaded.isValid() && loaded.teamCount() == 3 && loaded.teamOfPlayer(4) == 1 &&
+		  loaded.factionOf(2) == 0);
+
+	// Team actions are kept in the trigger state (re-applied on load)
+	TriggerVM vm;
+	vm.deserializeState("M:0,0;TO:Set Team Alignment Matrix,Raiders (R),1 BOS (B),-5;"
+						"TO:Change Team,player_3,1 BOS (B),0");
+	string state = vm.serializeState();
+	CHECK(state.find("TO:Set Team Alignment Matrix,Raiders (R),1 BOS (B),-5") != string::npos);
+	CHECK(state.find("TO:Change Team,player_3,1 BOS (B),0") != string::npos);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testStandaloneTutorials() {
+	printf("[TEST] Standalone tutorials, retail world map positions...\n");
+	for(const char *map : {"tut1.xml", "tut2a.xml", "tut2b.xml", "tut2c.xml"}) {
+		CHECK(SinglePlayerMode::isTutorialMap(map));
+		CHECK(SinglePlayerMode::nextCampaignMap(map).empty());
+	}
+	CHECK(!SinglePlayerMode::isTutorialMap("mission01.xml"));
+
+	// Retail world map positions (bos.cam Loc x / Loc y) for every core location and bunker
+	const auto *m01 = retail::findLocationByMap("mission01.xml");
+	CHECK(m01 && m01->loc_x == 4326 && m01->loc_y == 868);
+	int placed = 0;
+	for(int i = 0; i < retail::g_location_count; i++) {
+		const auto &loc = retail::g_locations[i];
+		if(loc.kind != retail::LocationKind::core)
+			continue;
+		CHECK(loc.loc_x > 0 && loc.loc_x < retail::world_map_width);
+		CHECK(loc.loc_y > 0 && loc.loc_y < retail::world_map_height);
+		placed++;
+	}
+	CHECK(placed == 27);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1539,6 +1602,8 @@ int main() {
 	testMpStoreTeamsAndKits();
 	testRetailBattleMusic();
 	testRetailTrapsOverdoseBooks();
+	testRetailTeamActions();
+	testStandaloneTutorials();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

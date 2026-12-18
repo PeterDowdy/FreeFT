@@ -45,6 +45,23 @@ void FactionRelations::setAlignment(int team, int towards, int value) {
 		m_alignment[team][towards] = clamp(value, -10, 10);
 }
 
+static string coreTeamName(Str name) {
+	// "1 BOS (B)" -> "bos", "Beast Lords (T)" -> "beast lords"
+	string out = toLower(name);
+	int digits = 0;
+	while(digits < (int)out.size() && isdigit((unsigned char)out[digits]))
+		digits++;
+	if(digits > 0 && digits < (int)out.size() && out[digits] == ' ')
+		out = out.substr(digits + 1);
+	if(auto paren = out.rfind('('); paren != string::npos && out.back() == ')')
+		out.resize(paren);
+	while(!out.empty() && out.back() == ' ')
+		out.pop_back();
+	while(!out.empty() && out.front() == ' ')
+		out.erase(out.begin());
+	return out;
+}
+
 Maybe<int> FactionRelations::findTeam(Str name) const {
 	string lo_name = toLower(name);
 	for(int n = 0; n < (int)m_team_names.size(); n++)
@@ -59,7 +76,32 @@ Maybe<int> FactionRelations::findTeam(Str name) const {
 		if(index >= 0 && index < teamCount())
 			return index;
 	}
+	// "Team 8"
+	if(lo_name.size() > 5 && lo_name.compare(0, 5, "team ") == 0 &&
+	   isdigit((unsigned char)lo_name[5])) {
+		int index = atoi(lo_name.c_str() + 5);
+		if(index >= 0 && index < teamCount())
+			return index;
+	}
+	// Name without the index prefix / "(X)" suffix on either side ("BOS" -> "1 BOS (B)")
+	string core = coreTeamName(name);
+	if(core.empty())
+		return none;
+	for(int n = 0; n < (int)m_team_names.size(); n++)
+		if(coreTeamName(m_team_names[n]) == core)
+			return n;
 	return none;
+}
+
+Maybe<int> FactionRelations::teamOfPlayer(int player) const {
+	if(player == 1)
+		return m_squad_team;
+	if(player < 0 || player >= (int)m_player_team.size())
+		return none;
+	int team = m_player_team[player];
+	if(team < 0 || team >= teamCount())
+		return none;
+	return team;
 }
 
 void FactionRelations::setTeams(vector<string> names, vector<vector<int>> alignment,
@@ -97,6 +139,10 @@ void FactionRelations::load(CXmlNode node) {
 		for(int j = 0; j < count; j++)
 			matrix[i][j] = values[i * count + j];
 	setTeams(std::move(names), std::move(matrix), node.tryAttrib<int>("squad_team", 1));
+	if(auto players_attrib = node.tryAttrib("player_teams"))
+		for(auto token : tokenize(players_attrib, ' '))
+			if(!token.empty())
+				m_player_team.push_back(atoi(string(token).c_str()));
 }
 
 void FactionRelations::save(XmlNode node) const {
@@ -111,6 +157,12 @@ void FactionRelations::save(XmlNode node) const {
 	node.addAttrib("teams", node.own(names.text()));
 	node.addAttrib("squad_team", m_squad_team);
 	node.addAttrib("team_alignment", node.own(values.text()));
+	if(!m_player_team.empty()) {
+		TextFormatter players;
+		for(int n = 0; n < (int)m_player_team.size(); n++)
+			players("%%", n ? " " : "", m_player_team[n]);
+		node.addAttrib("player_teams", node.own(players.text()));
+	}
 }
 
 }

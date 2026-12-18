@@ -641,11 +641,30 @@ int parseFactionSpec(const string &spec, int fallback) {
 	return fallback;
 }
 
+// "player_<N>" / "team_<N>" references of retail trigger Player arguments
+Maybe<int> parseIndexedRef(const string &spec, const char *prefix) {
+	int len = strlen(prefix);
+	if((int)spec.size() <= len || !ciEquals(spec.substr(0, len), prefix))
+		return none;
+	char *end = nullptr;
+	long val = std::strtol(spec.c_str() + len, &end, 10);
+	if(!end || *end != '\0' || val < 0)
+		return none;
+	return (int)val;
+}
+
 bool actorMatchesTag(const Actor *actor, const string &tag) {
 	if(!actor)
 		return false;
 	if(tag.empty())
 		return true;
+	// Converted retail actors keep their Player index and Team (catalogue §5g.2)
+	if(actor->retailPlayer() >= 0)
+		if(auto player = parseIndexedRef(tag, "player_"))
+			return actor->retailPlayer() == *player;
+	if(actor->retailTeam() >= 0)
+		if(auto team = parseIndexedRef(tag, "team_"))
+			return actor->retailTeam() == *team;
 	if(!actor->tag().empty() && (ciEquals(actor->tag(), tag) || ciContains(actor->tag(), tag)))
 		return true;
 	return false;
@@ -665,6 +684,15 @@ const Trigger *findZoneTrigger(World &world, const string &zone_name) {
 			partial = tr;
 	}
 	return partial;
+}
+
+// Retail "at <Location>" argument of Quantity conditions: only units inside the zone count.
+// Unknown zones (and older converted maps without the argument) do not filter.
+bool actorInLocation(World &world, const Actor *actor, const string &loc) {
+	if(loc.empty())
+		return true;
+	const Trigger *zone = findZoneTrigger(world, loc);
+	return !zone || overlaps(actor->boundingBox(), zone->boundingBox());
 }
 
 bool findSpawnPositionNear(World &world, const float3 &anchor, const float3 &bbox_size,
@@ -1076,6 +1104,11 @@ string TriggerVM::serializeState() const {
 		emitSep();
 		oss << "D:" << escapeVmField(d);
 	}
+	for(const auto &op : m_team_ops) {
+		emitSep();
+		oss << "TO:" << escapeVmField(op.name) << ',' << escapeVmField(op.p1) << ','
+			<< escapeVmField(op.p2) << ',' << op.v;
+	}
 	return oss.str();
 }
 
@@ -1091,6 +1124,7 @@ void TriggerVM::deserializeState(const string &data) {
 	m_speeches_fired.clear();
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
+	m_team_ops.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1226,8 +1260,123 @@ void TriggerVM::deserializeState(const string &data) {
 				m_completed_objectives.insert(std::move(c));
 		} else if(kind == "D") {
 			addDebriefLine(unescapeVmField(payload));
+		} else if(kind == "TO") {
+			auto parts = splitChar(payload, ',');
+			if(parts.size() >= 4) {
+				TriggerOp op;
+				op.name = unescapeVmField(parts[0]);
+				op.p1 = unescapeVmField(parts[1]);
+				op.p2 = unescapeVmField(parts[2]);
+				op.v = std::atoi(parts[3].c_str());
+				m_team_ops.push_back(std::move(op));
+			}
 		}
 	}
+}
+
+void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePlayerMode &sp) {
+	string lo = toLower(op.name);
+	// Player argument ("player_<N>"); Kill Unit lists the unit first, the player second.
+	bool p1_is_player = bool(parseIndexedRef(op.p1, "player_"));
+	const string &player_spec = (lo == "player priority - kill unit" && !p1_is_player) ? op.p2 : op.p1;
+	const string &other = &player_spec == &op.p1 ? op.p2 : op.p1;
+	m_vars["ai_priority_" + player_spec] = op.v;
+
+	vector<ActorBrain *> brains;
+	for(int n = 0; n < world.entityCount(); n++) {
+		Actor *a = world.refEntity<Actor>(n);
+		if(!a || a->isDead() || isHumanPlayerRef(player_spec) || !actorMatchesTag(a, player_spec))
+			continue;
+		if(auto *brain = dynamic_cast<ActorBrain *>(a->AI()))
+			brains.push_back(brain);
+	}
+
+	if(lo == "player priority - aggression") {
+		for(auto *brain : brains)
+			brain->setAggression(op.v);
+	} else if(lo == "player priority - kill unit" || lo == "player priority - kill player") {
+		vector<EntityRef> targets;
+		bool kill_squad = lo == "player priority - kill player" && isHumanPlayerRef(other);
+		for(int i = 0; kill_squad && i < sp.pcCount(); i++)
+			if(const PlayableCharacter *p = sp.pcAt(i))
+				targets.push_back(p->entityRef());
+		for(int n = 0; !kill_squad && !other.empty() && n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead())
+				continue;
+			bool match = lo == "player priority - kill unit" ?
+							 (!a->tag().empty() && actorMatchesTag(a, other)) :
+							 actorMatchesTag(a, other);
+			if(match)
+				targets.push_back(a->ref());
+		}
+		for(auto *brain : brains)
+			brain->setPriorityTargets(op.v > 0 ? targets : vector<EntityRef>());
+	}
+	// Move State / Mobility: retail priority of the scripted move state over combat; the AI's use
+	// of it is engine-side (unknown), the level is kept as ai_priority_<player>.
+}
+
+void TriggerVM::reapplyTeamChanges(World &world) {
+	auto ops = std::move(m_team_ops);
+	m_team_ops.clear();
+	for(const auto &op : ops)
+		applyTeamOp(op, world);
+}
+
+bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world) {
+	const auto &factions = world.factions();
+	if(!factions.isValid())
+		return false;
+	string lo = toLower(op.name);
+	bool changed = false;
+
+	if(lo == "set team alignment matrix") {
+		// One-way alignment of team p1 towards team p2 (retail n x n matrix, -10..10)
+		auto team = factions.findTeam(op.p1), towards = factions.findTeam(op.p2);
+		if(!team || !towards)
+			return false;
+		world.setTeamAlignment(*team, *towards, op.v);
+		changed = true;
+	} else if(lo == "change team") {
+		// Player p1 ("player_<N>") joins team p2: all its units (actors and turrets)
+		auto player = parseIndexedRef(op.p1, "player_");
+		auto team = factions.findTeam(op.p2);
+		if(!team)
+			return false;
+		for(int n = 0; n < world.entityCount(); n++) {
+			auto *entity = world.refEntity<ThinkingEntity>(n);
+			if(!entity || entity->isDead())
+				continue;
+			bool match = player ? entity->retailPlayer() == *player :
+								  actorMatchesTag(dynamic_cast<Actor *>(entity), op.p1);
+			if(!match || (!player && op.p1.empty()))
+				continue;
+			world.setRetailTeam(entity->ref(), *team);
+			changed = true;
+		}
+	} else if(lo == "change player") {
+		// Unit p1 (tag) is given to player p2 ("player_<N>") and so to that player's team.
+		// Units given to player 1 join the squad's team (they are not made controllable).
+		auto player = parseIndexedRef(op.p2, "player_");
+		if(!player || op.p1.empty())
+			return false;
+		auto team = factions.teamOfPlayer(*player);
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead() || a->tag().empty() || !actorMatchesTag(a, op.p1))
+				continue;
+			a->setRetailPlayer(*player);
+			if(team)
+				world.setRetailTeam(a->ref(), *team);
+			changed = true;
+		}
+	} else {
+		return false;
+	}
+	if(changed)
+		m_team_ops.push_back(op);
+	return changed;
 }
 
 void TriggerVM::loadForMap(ZStr map_name) {
@@ -1241,6 +1390,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_debrief_lines.clear();
 	m_waypoints.clear();
 	m_multi_patrols.clear();
+	m_team_ops.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1337,6 +1487,8 @@ void TriggerVM::loadForMap(ZStr map_name) {
 			op.negate = (op_node.tryAttrib<int>("negate", 0) != 0);
 			op.is_or = ciEquals(string(op_node.tryAttrib("logic", "")), "or");
 			op.campaign = (op_node.tryAttrib<int>("campaign", 0) != 0);
+			op.loc = string(op_node.tryAttrib("loc", ""));
+			op.outside = op_node.tryAttrib<int>("outside", 0) != 0;
 			if(op.name.empty())
 				continue;
 			if(op.is_condition)
@@ -1564,7 +1716,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 				const Actor *a = world.refEntity<Actor>(p->entityRef());
 				if(!a || a->isDead())
 					dead_pcs++;
-				else
+				else if(actorInLocation(world, a, op.loc))
 					alive_pcs++;
 			}
 			int val = (metric == "deaths") ? dead_pcs : alive_pcs;
@@ -1580,7 +1732,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			total_matched++;
 			if(a->isDead())
 				dead_matched++;
-			else
+			else if(actorInLocation(world, a, op.loc))
 				alive_matched++;
 		}
 		if(total_matched == 0)
@@ -1609,10 +1761,31 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		int target_faction = parseFactionSpec(op.p1, 2);
 		int alive_count = 0;
 		int dead_count = 0;
+		// Converted retail maps: count the units of the named retail team (the squad's PCs
+		// belong to the squad's team).
+		Maybe<int> retail_team =
+			world.factions().isValid() ? world.factions().findTeam(op.p1) : Maybe<int>();
+		if(!retail_team)
+			if(auto idx = parseIndexedRef(op.p1, "team_"); idx && world.factions().isValid())
+				retail_team = idx;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
 			if(!a)
 				continue;
+			if(retail_team) {
+				bool is_pc = a->retailTeam() < 0 && sp.isValidIndex(sp.findPC(a->ref()));
+				int team = a->retailTeam() >= 0 ? a->retailTeam() :
+						   is_pc				 ? world.factions().squadTeam() :
+						   a->factionId() != 0	 ? world.factions().teamOf(a->factionId()).orElse(-1) :
+												   -1;
+				if(team != *retail_team)
+					continue;
+				if(a->isDead())
+					dead_count++;
+				else if(actorInLocation(world, a, op.loc))
+					alive_count++;
+				continue;
+			}
 			bool match = (target_faction == 0) ?
 							 (a->factionId() == 0) :
 							 (a->factionId() == target_faction ||
@@ -1646,7 +1819,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			total_matched++;
 			if(a->isDead()) {
 				dead_count++;
-			} else {
+			} else if(actorInLocation(world, a, op.loc)) {
 				alive_count++;
 				if(metric == "hitpoints" && compareValue(a->hitPoints(), op, cmp))
 					return true;
@@ -2342,16 +2515,12 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set team alignment matrix" || lo == "change team") {
-		// Converted retail maps: real matrix semantics (one-way alignment of team p1 towards team
-		// p2, value v); actors of p1 are re-signed when their relation to the squad changes.
-		if(lo == "set team alignment matrix") {
-			const auto &factions = world.factions();
-			auto team = factions.findTeam(op.p1), towards = factions.findTeam(op.p2);
-			if(team && towards) {
-				world.setTeamAlignment(*team, *towards, op.v);
-				return;
-			}
+		// Converted retail maps: real matrix / team semantics (catalogue §5g.2)
+		if(world.factions().isValid()) {
+			applyTeamOp(op, world);
+			return;
 		}
+		// Legacy maps without a team table: faction flip
 		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 2);
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
@@ -2513,17 +2682,31 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "zone of death") {
-		const Trigger *zone = findZoneTrigger(world, op.p1);
-		float dmg = float(op.v > 0 ? op.v : 50);
-		if(zone) {
-			FBox zbox = zone->boundingBox();
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(a && !a->isDead() && overlaps(a->boundingBox(), zbox))
-					a->onImpact(DamageType::electric, dmg, float3(0.0f, 6.0f, 0.0f), zone->ref());
-			}
+		// Retail: every unit inside the Location (or, with "Outside location", outside it; with no
+		// Location, on the whole map: mission11 "Nuke is fired and everyone dies") dies with the
+		// given Death Type (Melt: gas vent, nuke).
+		const Trigger *zone = findZoneTrigger(world, op.loc);
+		if(!op.loc.empty() && !zone)
+			return;
+		string death = toLower(op.p1);
+		DamageType type = death == "melt"		 ? DamageType::plasma :
+						  death == "electrify"	 ? DamageType::electric :
+						  death == "fire"		 ? DamageType::fire :
+						  death == "explode"	 ? DamageType::explosive :
+						  death == "cut in half" ? DamageType::slashing :
+												   DamageType::bludgeoning;
+		vector<EntityRef> victims;
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead())
+				continue;
+			bool inside = !zone || overlaps(a->boundingBox(), zone->boundingBox());
+			if(zone && op.outside ? !inside : inside)
+				victims.push_back(a->ref());
 		}
-		sp.pushToast("Warning: Zone of death activated!");
+		for(auto ref : victims)
+			if(Actor *a = world.refEntity<Actor>(ref))
+				a->onImpact(type, 9999.0f, float3(0.0f, 0.0f, 0.0f), EntityRef());
 		return;
 	}
 
@@ -2664,16 +2847,29 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		return;
 	}
 
-	if(lo == "player move state - stationary" || lo == "player move state - deactivate") {
+	if(lo == "player move state - stationary" || lo == "player move state - deactivate" ||
+	   lo == "player move state - wander" || lo == "player move state - perimeter" ||
+	   lo == "player move state - follow" || lo == "player move state - flee") {
+		// Retail move states. Deactivate switches the player's units off (like the entity
+		// "deactivated" flag); any other move state switches them on again: mission22
+		// "Trench4_Troops_Activate" / "Corridor_Rob_Activate" are Move State - Stationary on
+		// deactivated players (catalogue §5f.2).
 		bool deactivate = (lo == "player move state - deactivate");
+		bool by_player = bool(parseIndexedRef(op.p1, "player_"));
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(!a || a->isDead() || a->factionId() == 0)
+			if(!a || a->isDead() || (!by_player && a->factionId() == 0))
+				continue;
+			if(isHumanPlayerRef(op.p1) && !op.p1.empty())
 				continue;
 			if(op.p1.empty() || actorMatchesTag(a, op.p1)) {
-				a->setOrder(POrder(new IdleOrder()));
-				if(deactivate)
+				if(deactivate) {
+					a->deactivate();
 					m_object_states["deactivated_" + a->tag()] = 1;
+				} else {
+					a->wakeUp();
+				}
+				a->setOrder(POrder(new IdleOrder()));
 			}
 		}
 		return;
@@ -2682,23 +2878,15 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "player priority - move state" || lo == "player priority - aggression" ||
 	   lo == "player priority - mobility" || lo == "player priority - kill player" ||
 	   lo == "player priority - kill unit") {
-		bool hostile_prio = (lo == "player priority - aggression" ||
-							 lo == "player priority - kill player" ||
-							 lo == "player priority - kill unit");
-		if(hostile_prio && !op.p1.empty()) {
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(a && !a->isDead() && actorMatchesTag(a, op.p1) && a->factionId() == 0)
-					continue;
-				if(a && !a->isDead() && actorMatchesTag(a, op.p1))
-					a->setFactionId(2);
-			}
-		}
-		m_vars["ai_priority_" + op.p1] = op.v;
+		applyPlayerPriority(op, world, sp);
 		return;
 	}
 
 	if(lo == "change player") {
+		if(world.factions().isValid()) {
+			applyTeamOp(op, world);
+			return;
+		}
 		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 0);
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
@@ -2952,6 +3140,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		};
 
 		auto assignPatrol = [&](Actor *a) {
+			a->wakeUp(); // a new move state activates deactivated units
 			vector<float3> nodes = resolveWaypointsForActor(a);
 			if(nodes.empty())
 				return;

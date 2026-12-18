@@ -24,6 +24,7 @@ class Replicator {
 };
 
 class GameMode;
+class ThinkingEntity;
 
 class World {
   public:
@@ -136,6 +137,11 @@ class World {
 	// Hook for retail "Set Team Alignment Matrix": sets the one-way alignment and re-signs the
 	// faction ids of team actors whose relation to the squad changed.
 	void setTeamAlignment(int team, int towards, int value);
+	// Hook for retail "Change Team": moves an actor / turret to retail team `team` and re-signs it.
+	void setRetailTeam(EntityRef ref, int team);
+	// Recomputes the faction of a team actor / turret from its retail team (attaches an AI brain
+	// to actors that became hostile / neutral, detaches it from actors that joined the squad's side).
+	void resignTeamEntity(ThinkingEntity &entity);
 
   private:
 	const Mode m_mode;

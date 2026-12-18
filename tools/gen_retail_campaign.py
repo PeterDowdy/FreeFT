@@ -89,15 +89,32 @@ for s in re.findall(r'"([^"]+)"', block(camp, "specials")):
     kind = "trader" if stem.lower().startswith("missiont") else "special"
     locs.append((stem, f[1], int(f[2]), "covered", kind == "trader", kind))
 
+# World map pixel coordinates of the core / bunker locations: compiled bos.cam mission
+# records (<esh> "Name" mission_name_xx, "Loc x", "Loc y"); specials / traders have none.
+cam_bytes = open(BOS + "/campaigns/bos.cam", "rb").read()
+loc_xy = {}
+for m in re.finditer(rb"\x04\x00\x00\x00Name\x04\x00\x00\x00.{4}(.{4})", cam_bytes, re.S):
+    ln = struct.unpack("<i", m.group(1))[0]
+    if ln <= 0 or ln > 64:
+        continue
+    nm = cam_bytes[m.end():m.end() + ln].rstrip(b"\0").decode("latin-1").lower()
+    q = m.end() + ln
+    xi, yi = cam_bytes.find(b"Loc x", q, q + 64), cam_bytes.find(b"Loc y", q, q + 96)
+    if xi < 0 or yi < 0:
+        continue
+    loc_xy[nm] = (struct.unpack_from("<i", cam_bytes, xi + 13)[0],
+                  struct.unpack_from("<i", cam_bytes, yi + 13)[0])
+
 w("const Location g_locations[] = {")
 for stem, key, radius, state, is_bunker, kind in locs:
     name = names.get(key.lower(), "")
     act = acts.get(stem.lower(), "")
-    w("\t{%s, %s, %s, '%s', %d, %s, %s, %s}," % (
+    lx, ly = loc_xy.get(key.lower(), (-1, -1))
+    w("\t{%s, %s, %s, '%s', %d, %s, %s, %s, %d, %d}," % (
         cstr(stem.lower() + ".xml"), cstr(key.lower()), cstr(name), act or "-", radius,
         "true" if state == "visited" else "false", "true" if is_bunker else "false",
         {"core": "LocationKind::core", "special": "LocationKind::special",
-         "trader": "LocationKind::trader"}[kind]))
+         "trader": "LocationKind::trader"}[kind], lx, ly))
 w("};")
 w("const int g_location_count = sizeof(g_locations) / sizeof(g_locations[0]);")
 w("")

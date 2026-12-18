@@ -45,18 +45,24 @@ class FactionRelations {
 	// one-way alignment of `team` towards `towards`. The caller re-signs the faction ids of
 	// actors whose team relation to the squad changed (see World::setTeamAlignment).
 	void setAlignment(int team, int towards, int value);
+	// Team by retail name: exact (case-insensitive), "<index> <name>" ("3 Tribals (T)"),
+	// "Team <index>", or the name without its index / "(X)" suffix ("BOS" for "1 BOS (B)").
 	Maybe<int> findTeam(Str name) const;
+	// Retail Player -> Team table (player 1 is the squad); used by "Change Player".
+	Maybe<int> teamOfPlayer(int player) const;
+	void setPlayerTeams(vector<int> player_team) { m_player_team = std::move(player_team); }
 	const string &teamName(int team) const { return m_team_names[team]; }
 
 	void setTeams(vector<string> names, vector<vector<int>> alignment, int squad_team);
 
-	// <entity_map teams="A|B|..." squad_team="1" team_alignment="a00 a01 ...">
+	// <entity_map teams="A|B|..." squad_team="1" team_alignment="a00 a01 ..." player_teams="...">
 	void load(CXmlNode entity_map_node);
 	void save(XmlNode entity_map_node) const;
 
   private:
 	vector<string> m_team_names;
 	vector<vector<int>> m_alignment;
+	vector<int> m_player_team;
 	int m_squad_team = 1;
 };
 

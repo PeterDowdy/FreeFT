@@ -2747,6 +2747,25 @@
      <table:table-cell table:content-validation-name="val4"/>
      <table:table-cell table:number-columns-repeated="1016"/>
     </table:table-row>
+<table:table-row table:style-name="ro1">
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>mutant:diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string" calcext:value-type="string">
+      <text:p>characters/MutantArmour</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+      <text:p>mutant</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell/>
+     <table:table-cell table:content-validation-name="val4"/>
+     <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string" calcext:value-type="string">
       <text:p>raider_male:raider_armour</text:p>

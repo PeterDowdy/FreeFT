@@ -7,6 +7,7 @@
 #include "game/retail_campaign.h"
 
 #include "game/actor.h"
+#include "game/retail_entities.h"
 #include <cctype>
 
 namespace game::retail {
@@ -43,6 +44,17 @@ ActorSpriteMatch actorProtoForSprite(Str sprite) {
 			return out;
 		}
 	}
+	// The converter's retail sprite table (cockroaches BDC/SDC/MDC, MutantLizard -> komodo, ...)
+	if(auto mapping = mapActorSprite(lo)) {
+		if(ProtoIndex actor = findProto(mapping->proto_id, ProtoId::actor); actor.isValid()) {
+			out.actor = actor;
+			if(mapping->default_armour)
+				if(ProtoIndex armour = findProto(mapping->default_armour, ProtoId::armour);
+				   armour.isValid())
+					out.armour = armour;
+			return out;
+		}
+	}
 	string stem = lo.substr(lo.find('/') == string::npos ? 0 : lo.find('/') + 1);
 	bool female = stem.find("female") != string::npos;
 	static const struct {
@@ -53,7 +65,6 @@ ActorSpriteMatch actorProtoForSprite(Str sprite) {
 		{"raidermale", "raider_male"},	   {"raiderfemale", "raider_female"},
 		{"reavermale", "reaver_male"},	   {"reaverfemale", "reaver_female"},
 		{"ghoul", "ghoul"},				   {"mutantdog", "dog"},
-		{"mutantlizard", ""}, // no FreeFT Komodo actor
 		{"mutant", "mutant"},			   {"deathclawbaby", "deathclaw_baby"},
 		{"deathclaw", "deathclaw"},		   {"twoheadedbrahmin", "brahmin"},
 		{"giantrat", "rat"},			   {"wasp", "wasp"},

@@ -221,6 +221,28 @@ void ActorBrain::findActors(int faction_id, const float3 &range, vector<EntityRe
 	}
 }
 
+EntityRef ActorBrain::findPriorityTarget() {
+	ThinkingEntity *entity = this->entity();
+	if(!entity || m_priority_targets.empty())
+		return {};
+	EntityRef best;
+	float best_dist = inf;
+	vector<EntityRef> alive;
+	for(auto ref : m_priority_targets) {
+		auto *target = m_world->refEntity<ThinkingEntity>(ref);
+		if(!target || target->isDead())
+			continue;
+		alive.push_back(ref);
+		float dist = distance(entity->boundingBox(), target->boundingBox());
+		if(dist < best_dist && entity->canSee(ref)) {
+			best_dist = dist;
+			best = ref;
+		}
+	}
+	m_priority_targets = std::move(alive);
+	return best;
+}
+
 void ActorBrain::informBuddies(EntityRef enemy) {
 	Actor *actor = this->actor();
 	if(!actor)
@@ -316,7 +338,13 @@ void ActorBrain::think() {
 			}
 		}
 
-		if(!m_target) {
+		if(EntityRef priority = findPriorityTarget(); priority && priority != m_target) {
+			m_target = priority;
+			m_failed_orders = 0;
+		}
+		// Aggression 0: wait until attacked
+		bool passive = m_aggression == 0 && m_world->currentTime() - m_last_damage_time > 10.0f;
+		if(!m_target && !passive) {
 			vector<EntityRef> enemies;
 			findActors(-1, float3(100, 30, 100), enemies);
 
