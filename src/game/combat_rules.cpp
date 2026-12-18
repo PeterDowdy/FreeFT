@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 
 namespace game {
 
@@ -88,6 +89,7 @@ namespace ap_cost {
 	int getup() { return retailActionCost("getup", 2); }
 	int equip() { return retailActionCost("equip", 2); }
 	int useItem() { return retailActionCost("useItem", 1); }
+	int useConsumable() { return 2; }
 	int pickup() { return retailActionCost("pickup", 1); }
 	int drop() { return retailActionCost("drop", 1); }
 	int moveItem() { return retailActionCost("moveItem", 1); }
@@ -122,48 +124,82 @@ int retailAimPenalty(int aim_zone) {
 	}
 }
 
-int retailRangeModifier(float distance, int perception, RetailRangeClass range_class) {
-	// UNDOCUMENTED CONSTANTS: the Manual (p.30) only says the chance is "reduced by the range
-	// penalty ... offset by a higher Perception and the weapon range". No coefficients ship in
-	// retail data or strings (catalogue row 70 ❓). The constants below are the Fallout 2
-	// determine-to-hit rules that FoT's engine derives from:
-	//  - perception multiplier 2 (short), 4 (long range), 5 (scoped),
-	//  - -4% per tile beyond multiplier*PE,
-	//  - point-blank bonus capped at +4% * 2*PE.
-	int mult = 2;
-	if(range_class == RetailRangeClass::long_range || range_class == RetailRangeClass::only_long)
-		mult = 4;
-	else if(range_class == RetailRangeClass::scoped)
-		mult = 5;
+float retailCloseBonus(float distance) {
+	// MEASURED (retail_lab/FINDINGS.md §4): +34.67 - 7.67 per retail tile, never negative
+	// (+27 at 1 tile, 0 from ~4.5 tiles). Independent of PE, AC and skill.
+	float d = std::max(0.0f, distance) / world_units_per_retail_tile;
+	return std::max(0.0f, 34.67f - 7.67f * d);
+}
 
-	int tiles = int(std::floor(std::max(0.0f, distance) / world_units_per_retail_tile));
-	int pe = std::max(1, perception);
-	int dist_mod = tiles - mult * pe;
-	dist_mod = std::max(dist_mod, -2 * pe);
-	return 4 * dist_mod;
+float retailRangePenalty(float distance, int perception, RetailRangeClass range_class) {
+	// MEASURED for `Range Class` Short (MP5, retail_lab/FINDINGS.md §4/8):
+	//   rangePen = max(0, 6*d - 8*PE - 4), d = Euclidean distance in retail tiles.
+	// PE5 starts at 7.33 tiles, PE2 at 3.33, PE8 at 11.33; 6% per tile after that.
+	// TODO(retail_lab): Long / Scoped / Only Long are NOT measured yet. Until they are, the PE
+	// coefficient is scaled by the Fallout 2 perception multipliers (short 2, long 4,
+	// scoped 5) relative to the measured short value: 8 / 16 / 20 per PE point (UNMEASURED).
+	int pe_coeff = 8;
+	if(range_class == RetailRangeClass::long_range || range_class == RetailRangeClass::only_long)
+		pe_coeff = 16;
+	else if(range_class == RetailRangeClass::scoped)
+		pe_coeff = 20;
+	float d = std::max(0.0f, distance) / world_units_per_retail_tile;
+	return std::max(0.0f, 6.0f * d - float(pe_coeff * perception) - 4.0f);
+}
+
+float retailRangeModifier(float distance, int perception, RetailRangeClass range_class) {
+	return retailRangePenalty(distance, perception, range_class) - retailCloseBonus(distance);
 }
 
 int retailShooterStanceBonus(int stance) {
-	// UNDOCUMENTED: Manual p.30 says the chance is "improved ... by your stance" but gives no
-	// numbers (catalogue rows 79/268 ❓). Placeholder FreeFT values, additive percentage points.
+	// MEASURED (retail_lab/FINDINGS.md §5): crouch +5, prone +15, flat at every distance.
 	if(stance == 1)
 		return 5;
 	if(stance == 2)
-		return 10;
+		return 15;
+	return 0;
+}
+
+int retailTargetStancePenalty(int stance) {
+	// MEASURED (retail_lab/FINDINGS.md §5): target crouching -2, prone -4, flat.
+	if(stance == 1)
+		return 2;
+	if(stance == 2)
+		return 4;
 	return 0;
 }
 
 int retailHitChance(const HitChanceParams &p) {
-	// Manual p.30: "Your base chance to hit is your weapon skill", then modifiers.
-	int chance = p.skill + p.weapon_accuracy_bonus;
+	// MEASURED (retail_lab/FINDINGS.md §4/5/6/7/8/9):
+	//   hit = skill - AC + closeBonus - rangePen + shooter stance - target stance - aim penalty
+	// skill and AC are 1:1; burst shows the same per-bullet chance as single; capped at 95.
+	// TODO(retail_lab): lighting changes the chance a lot (37% vs 59% at the same 4 tiles,
+	// FINDINGS §4) but is not isolated yet; no lighting term is applied.
+	float chance = float(p.skill + p.weapon_accuracy_bonus);
 	if(p.is_ranged)
 		chance -= retailRangeModifier(p.distance, p.perception, p.range_class);
-	// Target armour class subtracts directly (Fallout rule; catalogue row 76 ❓ for exact scale).
-	chance -= std::max(0, p.target_ac);
-	chance -= retailAimPenalty(p.aim_zone);
-	chance += p.stance_bonus;
-	chance += p.other_modifier;
-	return std::clamp(chance, 0, max_hit_chance);
+	chance -= float(std::max(0, p.target_ac));
+	chance -= float(retailAimPenalty(p.aim_zone));
+	chance += float(p.stance_bonus);
+	chance -= float(p.target_stance_penalty);
+	chance += float(p.other_modifier);
+	// The measured points fit to within +-1 with round-to-nearest.
+	int rounded = int(std::floor(chance + 0.5f));
+	return std::clamp(rounded, 0, max_hit_chance);
+}
+
+float retailMoveAPPerTile(int stance) {
+	// MEASURED (FINDINGS §10, stored-AP deltas in quicksaves): walk 3.00 tiles = 2.000 AP,
+	// 1.25 tiles = 0.833 AP; run the same; crouched 3.00 tiles = 3.529 AP (= 20/17 per tile).
+	if(stance == 0)
+		return 2.0f / 3.0f;
+	// TODO(retail_lab): prone crawl not measured; crouched rate used (UNMEASURED for prone).
+	return 20.0f / 17.0f;
+}
+
+int retailStanceChangeAP(int from_stance, int to_stance) {
+	// MEASURED (FINDINGS §11): stand->crouch 2, crouch->prone 2, prone->stand 4.
+	return 2 * std::abs(std::clamp(to_stance, 0, 2) - std::clamp(from_stance, 0, 2));
 }
 
 int sentryThresholdPercent(int level) {

@@ -3848,22 +3848,27 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 }
 
 float SinglePlayerMode::movementAPCost(float world_dist) const {
-	float cost = clamp(std::round(world_dist / 10.0f), 1.0f, 8.0f);
-	if(const SoldierRPG *rpg = activeSoldierRPG()) {
-		if(m_pc) {
-			if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
-				if((actor->stance() == Stance::crouch || actor->stance() == Stance::prone) &&
-				   hasPerkName(*rpg, "Tunnel Rat"))
-					cost = max(1.0f, std::round(cost * 0.85f));
-			}
-		}
-		if(hasPerkName(*rpg, "Quick Recovery") && cost > 1.0f)
-			cost = max(1.0f, cost - 1.0f);
-		// Bonus Move: move 20% further per AP per rank
+	// Retail measured (FINDINGS §10): AP per tile by stance, fractional, no minimum.
+	int stance = 0;
+	if(m_pc)
+		if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef()))
+			stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
+	const SoldierRPG *rpg = activeSoldierRPG();
+	// Tunnel Rat: "move at walking speed whilst prone" (perk.txt); interpreted as the walking
+	// AP rate while prone.
+	if(stance == 2 && rpg && hasPerkName(*rpg, "Tunnel Rat"))
+		stance = 0;
+	float cost = max(0.0f, world_dist) / world_units_per_retail_tile * retailMoveAPPerTile(stance);
+	// Bonus Move: "move 20% further per action point" per rank (perk.txt)
+	if(rpg)
 		if(int bm = perkRank(*rpg, "Bonus Move"); bm > 0)
-			cost = max(1.0f, std::round(cost / (1.0f + 0.2f * float(bm))));
-	}
+			cost /= 1.0f + 0.2f * float(bm);
 	return cost;
+}
+
+float SinglePlayerMode::stanceChangeAPCost(Stance from, Stance to) {
+	auto idx = [](Stance st) { return st == Stance::crouch ? 1 : st == Stance::prone ? 2 : 0; };
+	return float(retailStanceChangeAP(idx(from), idx(to)));
 }
 
 int SinglePlayerMode::skillAPCost(int skill_id) const {
@@ -4094,7 +4099,7 @@ void SinglePlayerMode::advanceITBUnifiedTurn() {
 						m_enemy_turn_queue.clear();
 						m_enemy_turn_idx = 0;
 						selectPC(pc_idx.pc_id);
-						actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
+						actor->setBonusAC(0);
 						rpg.ap = effectiveMaxAP(rpg);
 						pushToast("ITB Turn: " + p->character().name() + " (Seq " +
 								  std::to_string(rpg.sequence()) + ") - AP Refilled!");
@@ -4134,7 +4139,7 @@ void SinglePlayerMode::endTurn() {
 				rpg.ap = effectiveMaxAP(rpg);
 				if(Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 					if(!actor->isDead())
-						actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
+						actor->setBonusAC(0);
 				}
 			}
 		}
@@ -4229,8 +4234,7 @@ void SinglePlayerMode::endTurn() {
 			if(Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef())) {
 				if(!actor->isDead()) {
 					SoldierRPG &rpg = soldierRPG(m_pc->character().name());
-					int prone_ac = (actor->stance() == Stance::prone) ? 4 : 0;
-					actor->setBonusAC(max(0, int(rpg.ap)) + prone_ac);
+					actor->setBonusAC(max(0, int(rpg.ap)));
 				}
 			}
 		}
@@ -4262,8 +4266,7 @@ void SinglePlayerMode::endTurn() {
 				Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
 				if(pc_actor && !pc_actor->isDead()) {
 					SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-					int prone_ac = (pc_actor->stance() == Stance::prone) ? 4 : 0;
-					pc_actor->setBonusAC(max(0, int(rpg.ap)) + prone_ac);
+					pc_actor->setBonusAC(max(0, int(rpg.ap)));
 				}
 			}
 		}
@@ -5848,8 +5851,8 @@ bool SinglePlayerMode::useRadAway(Actor *actor) {
 	return false;
 }
 
-// Retail `useItem` costs 1 AP (BOS.exe ActionTypes, catalogue row 43). Charged when the
-// wrapped call actually consumed an inventory item.
+// Consumable use costs 2 AP, measured in retail (FINDINGS §18; the ActionTypes `useItem` = 1
+// was not observed). Charged when the wrapped call actually consumed an inventory item.
 namespace {
 struct UseItemAPGuard {
 	SinglePlayerMode &sp;
@@ -5865,13 +5868,13 @@ struct UseItemAPGuard {
 		: sp(sp), inv(inv), before(totalCount(inv)) {}
 	~UseItemAPGuard() {
 		if(totalCount(inv) < before)
-			sp.spendAP(float(ap_cost::useItem()));
+			sp.spendAP(float(ap_cost::useConsumable()));
 	}
 };
 bool hasAPForItemUse(const SinglePlayerMode &sp, const SoldierRPG *rpg) {
 	if(!rpg || sp.combatMode() == CombatMode::real_time)
 		return true;
-	return rpg->ap >= float(ap_cost::useItem());
+	return rpg->ap >= float(ap_cost::useConsumable());
 }
 }
 
@@ -7270,7 +7273,9 @@ void SinglePlayerMode::tick(double time_diff) {
 	auto freezeHostiles = [&](EntityRef except_ref = EntityRef()) {
 		for(int n = 0; n < m_world.entityCount(); n++) {
 			if(Actor *actor = m_world.refEntity<Actor>(n)) {
-				if(actor->factionId() <= 0 || actor->isDead() || actor->isDying())
+				// Same set that gets enemy turns (buildITBUnifiedQueue / beginEnemyTurn): hostile
+				// and neutral AI teams. Neutral teams used to be skipped here and ran in real time.
+				if(!isAiFaction(actor->factionId()) || actor->isDead() || actor->isDying())
 					continue;
 				if(except_ref && actor->ref() == except_ref)
 					continue;
@@ -7365,7 +7370,7 @@ void SinglePlayerMode::tick(double time_diff) {
 								rpg.ap = effectiveMaxAP(rpg);
 								if(Actor *a = m_world.refEntity<Actor>(pc_entry.entityRef())) {
 									if(!a->isDead())
-										a->setBonusAC(a->stance() == Stance::prone ? 4 : 0);
+										a->setBonusAC(0);
 								}
 							}
 						}
@@ -8039,7 +8044,7 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 			if(!m_enemy_turn)
-				actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
+				actor->setBonusAC(0);
 
 			// Retail has no bleed-out (catalogue row 177): a PC left at <= 0 HP (e.g. by a script
 			// or a stale save) is dead.

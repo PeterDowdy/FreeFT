@@ -5274,11 +5274,14 @@ void Controller::onInput(const InputEvent &event) {
 				return;
 			if(auto *sp = singlePlayerMode()) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
-				if(sp->combatMode() != CM::real_time && !sp->spendAP(2.0f)) {
+				float stance_ap =
+					actor ? SinglePlayerMode::stanceChangeAPCost(actor->stance(), target_stance) : 2.0f;
+				if(sp->combatMode() != CM::real_time && !sp->spendAP(stance_ap)) {
 					showHudNotification(
 						sp->combatMode() == CM::turn_based ?
-							"Not enough AP to change stance (2 AP) - Press ENTER to End Turn" :
-							"Not enough AP to change stance (2 AP)");
+							stdFormat("Not enough AP to change stance (%.0f AP) - Press ENTER to "
+									  "End Turn", stance_ap) :
+							stdFormat("Not enough AP to change stance (%.0f AP)", stance_ap));
 					return;
 				}
 			}

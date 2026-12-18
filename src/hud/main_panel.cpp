@@ -374,8 +374,12 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 						sp->pushToast("Active soldier is unconscious!");
 						return true;
 					}
-					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
-						sp->pushToast("Not enough AP to change stance (2 AP)");
+					const Actor *st_actor = m_pc_controller->actor();
+					float stance_ap = st_actor ? SinglePlayerMode::stanceChangeAPCost(
+													 st_actor->stance(), (Stance)event.value) :
+												 2.0f;
+					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(stance_ap)) {
+						sp->pushToast(stdFormat("Not enough AP to change stance (%.0f AP)", stance_ap));
 						return true;
 					}
 				}

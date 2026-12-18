@@ -1109,8 +1109,8 @@ void testRetailCombatRules() {
 	HitChanceParams p;
 	p.skill = 80;
 	p.perception = 5;
-	p.distance = 10.0f * world_units_per_retail_tile; // exactly 2*PE tiles: no range modifier
-	CHECK(retailRangeModifier(p.distance, 5, RetailRangeClass::short_range) == 0);
+	p.distance = 6.0f * world_units_per_retail_tile; // no close bonus, no range penalty at PE5
+	CHECK(retailRangeModifier(p.distance, 5, RetailRangeClass::short_range) == 0.0f);
 	CHECK(retailHitChance(p) == 80);
 	p.target_ac = 15;
 	CHECK(retailHitChance(p) == 65);
@@ -1123,26 +1123,14 @@ void testRetailCombatRules() {
 	p.skill = 5;
 	p.target_ac = 50;
 	CHECK(retailHitChance(p) == 0);
-	// Range: farther is worse, higher PE and long-range weapons offset it
+	// Melee ignores range
 	p.skill = 60;
 	p.target_ac = 0;
 	p.distance = 20.0f * world_units_per_retail_tile;
-	int far_short = retailHitChance(p);
-	CHECK(far_short == 60 - 4 * (20 - 10));
-	p.range_class = RetailRangeClass::scoped;
-	CHECK(retailHitChance(p) > far_short);
-	p.range_class = RetailRangeClass::short_range;
-	p.perception = 10;
-	CHECK(retailHitChance(p) > far_short);
-	// Melee ignores range
 	p.is_ranged = false;
 	p.perception = 1;
 	CHECK(retailHitChance(p) == 60);
-	// Point-blank bonus is capped at 8*PE
 	p.is_ranged = true;
-	p.perception = 5;
-	p.distance = 0.0f;
-	CHECK(retailRangeModifier(0.0f, 5, RetailRangeClass::scoped) == -40);
 
 	// Sentry thresholds (Manual p.18)
 	CHECK(sentryThresholdPercent(0) == 95);
@@ -1628,6 +1616,76 @@ void testMissionMinimaps() {
 	printf("  PASS\n");
 }
 
+static void testRetailMeasuredHitChance() {
+	printf("Retail measured hit chance (retail_lab FINDINGS 4-9)...\n");
+	using namespace game;
+	// Mick: Small Guns 77, PE5, MP5 (Short); target Farsight AC 22
+	auto hit = [](float tiles, int skill = 77, int pe = 5, int ac = 22) {
+		HitChanceParams p;
+		p.skill = skill;
+		p.perception = pe;
+		p.target_ac = ac;
+		p.distance = tiles * world_units_per_retail_tile;
+		return retailHitChance(p);
+	};
+	CHECK(hit(1) == 82);
+	CHECK(hit(2) == 74);
+	CHECK(hit(3) == 67);
+	CHECK(hit(4) == 59);
+	CHECK(hit(5) == 55 && hit(6) == 55 && hit(7) == 55);
+	CHECK(hit(8) == 51);
+	CHECK(hit(9) == 45);
+	CHECK(hit(10) == 39);
+	CHECK(hit(11) == 33);
+	CHECK(hit(12) == 27);
+	// diagonal points (Euclidean distance)
+	CHECK(hit(1.41f) == 79 && hit(2.12f) == 73 && hit(2.83f) == 68);
+	CHECK(hit(3.54f) == 63 && hit(4.24f) == 57 && hit(4.95f) == 55);
+	// skill and AC are 1:1
+	CHECK(hit(2, 57) == 54 && hit(6, 57) == 35);
+	CHECK(hit(2, 77, 5, 25) == 71 && hit(6, 77, 5, 25) == 52);
+	// PE 8 and PE 2
+	CHECK(hit(2, 77, 8) == 74 && hit(6, 77, 8) == 55 && hit(10, 77, 8) == 55);
+	CHECK(hit(2, 77, 2) == 74 && hit(6, 77, 2) == 39);
+	// cap 95
+	CHECK(hit(2, 117) == 95 && hit(1, 137) == 95);
+	// Stance (FINDINGS 5): shooter crouch +5 / prone +15, target crouch -2 / prone -4
+	CHECK(retailShooterStanceBonus(0) == 0 && retailShooterStanceBonus(1) == 5 &&
+		  retailShooterStanceBonus(2) == 15);
+	CHECK(retailTargetStancePenalty(0) == 0 && retailTargetStancePenalty(1) == 2 &&
+		  retailTargetStancePenalty(2) == 4);
+	HitChanceParams p;
+	p.skill = 77;
+	p.target_ac = 22;
+	p.distance = 10.0f * world_units_per_retail_tile;
+	p.stance_bonus = retailShooterStanceBonus(2);
+	CHECK(retailHitChance(p) == 54);
+	p.stance_bonus = 0;
+	p.target_stance_penalty = retailTargetStancePenalty(2);
+	CHECK(retailHitChance(p) == 35);
+	p.target_stance_penalty = 0;
+	// Aimed shots at d=10 (FINDINGS 6): torso 39, head 19, eyes 9, arms/groin 24, legs 29
+	int aimed[6] = {39, 19, 9, 24, 29, 24};
+	for(int z = 0; z < 6; z++) {
+		p.aim_zone = z;
+		CHECK(retailHitChance(p) == aimed[z]);
+	}
+	// Targeted single costs +1 AP; single 4, burst 5 (FINDINGS 6/7)
+	CHECK(ap_cost::targeted() == 1);
+	CHECK(retailActionCost("Ranged Single", 0) == 4 && retailActionCost("Ranged Burst", 0) == 5);
+	// Stimpak (FINDINGS 18): 5..20, use from hand 2 AP
+	CHECK(retailStimpakHeal(0.0f) == 5 && retailStimpakHeal(0.99999f) == 20);
+	CHECK(ap_cost::useConsumable() == 2 && ap_cost::equip() == 2);
+	// Movement AP (FINDINGS 10): walk 3 tiles = 2 AP, 1.25 tiles = 0.833; crouched 3 = 3.529
+	CHECK(std::abs(3.0f * retailMoveAPPerTile(0) - 2.0f) < 0.001f);
+	CHECK(std::abs(1.25f * retailMoveAPPerTile(0) - 0.8333f) < 0.001f);
+	CHECK(std::abs(3.0f * retailMoveAPPerTile(1) - 3.5294f) < 0.001f);
+	CHECK(std::abs(2.25f * retailMoveAPPerTile(1) - 2.6471f) < 0.001f);
+	// Stance AP (FINDINGS 11): 2 per step, prone -> stand 4
+	CHECK(retailStanceChangeAP(0, 1) == 2 && retailStanceChangeAP(1, 2) == 2);
+	CHECK(retailStanceChangeAP(2, 0) == 4 && retailStanceChangeAP(0, 0) == 0);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1654,6 +1712,7 @@ int main() {
 	testStandaloneTutorials();
 	testStatusMessageFlow();
 	testMissionMinimaps();
+	testRetailMeasuredHitChance();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -365,6 +365,8 @@ class SinglePlayerMode : public GameMode {
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
 					 bool kick_special = false) const;
 	float movementAPCost(float world_dist) const;
+	// Retail measured stance-change AP: 2 per step (FINDINGS §11).
+	static float stanceChangeAPCost(Stance from, Stance to);
 	bool spendAP(float cost, bool is_weapon_attack = false);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
 	// Long skills (First Aid 10, Doctor 15, Repair 15) are capped at the active soldier's max AP,
