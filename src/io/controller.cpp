@@ -821,6 +821,32 @@ static LootLayout lootLayout(float2 vp_size) {
 	return out;
 }
 
+// Retail barter: the loot screen's two item columns (lequip x 0-190 = soldier, rloot x 212-401 =
+// trader) with back/Barter (422x292, BOS.exe's only barter art) over the centre: its left CRT is
+// the soldier's offer, its right CRT the trader's offer.
+struct BarterLayout : LootLayout {
+	static constexpr int offer_cols = 2, offer_rows = 3, offer_page = offer_cols * offer_rows;
+	FRect barter() const { return FRect(origin + float2(190.0f, 0.0f), origin + float2(612.0f, 292.0f)); }
+	FRect offerCell(bool trader, int i) const {
+		float x = (trader ? 482.0f : 202.0f) + float(i % offer_cols) * 60.0f;
+		float y = 26.0f + float(i / offer_cols) * 56.0f;
+		return FRect(origin + float2(x, y), origin + float2(x + 56.0f, y + 52.0f));
+	}
+	FRect offerValue(bool trader) const {
+		float x = trader ? 480.0f : 200.0f;
+		return FRect(origin + float2(x, 196.0f), origin + float2(x + 122.0f, 218.0f));
+	}
+	FRect info() const { return FRect(origin + float2(204.0f, 238.0f), origin + float2(598.0f, 286.0f)); }
+	FRect offer() const { return done(); }
+	FRect close() const { return FRect(origin + float2(447.0f, 426.0f), origin + float2(557.0f, 452.0f)); }
+};
+
+static BarterLayout barterLayout(float2 vp_size) {
+	BarterLayout out;
+	out.origin = lootLayout(vp_size).origin;
+	return out;
+}
+
 static FRect pipboyPanelRect(float2 vp_size) {
 	// Retail: back/Pipboy (800x472) sits right above the 128-px game bar, unscaled at 800x600
 	float avail_h = max(320.0f, vp_size.y - 128.0f);
@@ -2092,16 +2118,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 	} else if(m_hub_modal == HubModal::merchant) {
-		constexpr int rows_per_page = 5;
-		int base_bunker_tier = currentBunkerTier(m_world->mapName());
 		auto stock = BunkerRoster::buildQuartermasterStock(state.quartermaster_tags,
 															sp->unlockedQuartermasterItems());
 		Actor *actor = getActor();
 		int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
-		int max_buy_scroll = max(0, (int)stock.size() - rows_per_page);
-		int max_sell_scroll = max(0, inv_size - rows_per_page);
-		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, max_buy_scroll);
-		m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, max_sell_scroll);
 
 		auto computeStockPrice = [&](const auto &item_def) -> int {
 			int buy_price = 0;
@@ -2137,8 +2157,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			oe.unit_value = computeStockPrice(item_def);
 			oe.source_index = stock_idx;
 			m_barter.addTraderOffer(oe);
-			m_modal_status = stdFormat("Staged trader item: %s (%d Sc)", item_def.label.c_str(),
-									   oe.unit_value);
 		};
 
 		auto stagePlayerItem = [&](int inv_idx) {
@@ -2152,12 +2170,12 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			oe.label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
 			oe.proto_id = entry.item.id();
 			oe.proto_type = entry.item.proto().protoId();
-			oe.count = entry.item.type() == ItemType::ammo ? entry.count : 1;
-			oe.unit_value = computeInvSellPrice(entry);
+			// The whole stack goes on the table (it leaves the soldier's column while offered)
+			oe.count = entry.count;
+			oe.unit_value = computeInvSellPrice(entry) *
+							(entry.item.type() == ItemType::ammo ? 1 : max(1, entry.count));
 			oe.source_index = inv_idx;
 			m_barter.addPlayerOffer(oe);
-			m_modal_status =
-				stdFormat("Staged player offer: %s (+%d Sc)", oe.label.c_str(), oe.unit_value);
 		};
 
 		auto confirmBarterTrade = [&]() {
@@ -2198,238 +2216,81 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			state.scrip += net;
 			m_barter.clearOffers();
-			m_merchant_sell_scroll =
-				clamp(m_merchant_sell_scroll, 0, max(0, inv.size() - rows_per_page));
+			m_merchant_sell_scroll = 0;
 			m_modal_status = stdFormat("Balanced trade complete! (%d received, Net: %+d Scrip)",
 									   added, net);
 		};
 
-		if(event.keyDown(InputKey::tab)) {
-			m_merchant_sell_mode = !m_merchant_sell_mode;
-			m_modal_status.clear();
-			return;
-		}
-		if(event.keyDown(InputKey::enter)) {
-			confirmBarterTrade();
-			return;
-		}
-		if(event.keyDown('c')) {
-			m_barter.clearOffers();
-			m_modal_status = "Cleared barter offer tables.";
-			return;
-		}
-		if(event.keyDown(InputKey::space)) {
-			if(!m_merchant_sell_mode)
-				stageTraderItem(m_merchant_buy_scroll);
-			else
-				stagePlayerItem(m_merchant_sell_scroll);
-			return;
-		}
-		if(event.keyDown(InputKey::pageup)) {
-			if(!m_merchant_sell_mode)
-				m_merchant_buy_scroll = max(0, m_merchant_buy_scroll - rows_per_page);
-			else
-				m_merchant_sell_scroll = max(0, m_merchant_sell_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown)) {
-			if(!m_merchant_sell_mode)
-				m_merchant_buy_scroll = min(max_buy_scroll, m_merchant_buy_scroll + rows_per_page);
+		// Retail barter: click an item to put it on (or take it off) the offer CRTs, OFFER makes
+		// the trade. The soldier's offered items leave his column while they are on the table.
+		BarterLayout lay = barterLayout(vp_size);
+		constexpr int page = BarterLayout::per_page, step = BarterLayout::cols;
+		auto visibleInv = [&]() {
+			vector<int> out;
+			for(int i = 0; i < inv_size; i++) {
+				bool offered = false;
+				for(const auto &po : m_barter.player_offer)
+					offered |= po.source_index == i;
+				if(!offered)
+					out.push_back(i);
+			}
+			return out;
+		};
+		auto shown = visibleInv();
+		auto maxScroll = [&](int count) { return max(0, (count - page + step - 1) / step * step); };
+		m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, maxScroll((int)shown.size()));
+		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, maxScroll((int)stock.size()));
+		auto scrollPane = [&](bool trader, int delta) {
+			if(trader)
+				m_merchant_buy_scroll =
+					clamp(m_merchant_buy_scroll + delta, 0, maxScroll((int)stock.size()));
 			else
 				m_merchant_sell_scroll =
-					min(max_sell_scroll, m_merchant_sell_scroll + rows_per_page);
-			return;
-		}
+					clamp(m_merchant_sell_scroll + delta, 0, maxScroll((int)shown.size()));
+		};
+
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -2 : 2;
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
-			if(mpos.x < panel.center().x)
-				m_merchant_buy_scroll = clamp(m_merchant_buy_scroll + delta, 0, max_buy_scroll);
-			else
-				m_merchant_sell_scroll = clamp(m_merchant_sell_scroll + delta, 0, max_sell_scroll);
+			scrollPane(mpos.x >= lay.barter().ex(), event.mouseWheel() > 0 ? -step : step);
 			return;
 		}
-
-		auto buyStockItem = [&](int stock_idx) {
-			if(!actor || actor->isDead()) {
-				m_modal_status = "No living active squad member.";
-				return;
-			}
-			if(stock_idx < 0 || stock_idx >= (int)stock.size())
-				return;
-			const auto &item_def = stock[stock_idx];
-			ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
-			if(!pidx.isValid()) {
-				m_modal_status = stdFormat("Item unavailable: %s", item_def.label.c_str());
-				return;
-			}
-			Item item(pidx);
-			int buy_price = computeStockPrice(item_def);
-			if(state.scrip < buy_price) {
-				m_modal_status = "Insufficient scrip.";
-				return;
-			}
-			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(inv.add(item, item_def.count) == -1) {
-				m_modal_status = "Inventory full.";
-				return;
-			}
-			state.scrip -= buy_price;
-			m_modal_status =
-				stdFormat("Purchased %s for %d scrip!", item_def.label.c_str(), buy_price);
-		};
-
-		auto sellInvItem = [&](int inv_idx) {
-			if(!actor || actor->isDead()) {
-				m_modal_status = "No living active squad member.";
-				return;
-			}
-			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(inv_idx < 0 || inv_idx >= inv.size())
-				return;
-			const auto &entry = inv[inv_idx];
-			int price = computeInvSellPrice(entry);
-			string item_name = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			int remove_count = entry.item.type() == ItemType::ammo ? entry.count : 1;
-			inv.remove(inv_idx, remove_count);
-			state.scrip += price;
-			m_barter.clearOffers();
-			m_modal_status = stdFormat("Sold %s for %d scrip!", item_name.c_str(), price);
-			int new_max = max(0, inv.size() - rows_per_page);
-			m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, new_max);
-		};
-
-		for(int i = 0; i < rows_per_page; i++) {
-			if(event.keyDown('1' + i)) {
-				if(!m_merchant_sell_mode)
-					buyStockItem(m_merchant_buy_scroll + i);
-				else
-					sellInvItem(m_merchant_sell_scroll + i);
-				return;
-			}
-		}
-
-		FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
-		float pane_w = (panel.width() - 56.0f) * 0.5f;
-		float left_x = panel.x() + 20.0f;
-		float right_x = left_x + pane_w + 16.0f;
-		float list_y = panel.y() + 80.0f;
-		float row_h = 30.0f;
-		float nav_y = list_y + rows_per_page * (row_h + 4.0f) + 4.0f;
-		float offer_top = nav_y + 34.0f;
-		float offer_list_y = offer_top + 28.0f;
-		float action_y = panel.ey() - 72.0f;
-
-		if(event.mouseButtonDown(InputButton::right)) {
+		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			for(int i = 0; i < rows_per_page; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, lrow)) {
-					m_merchant_sell_mode = false;
+			for(int i = 0; i < page; i++) {
+				if(pointInRect(mpos, lay.cell(false, i))) {
+					int idx = m_merchant_sell_scroll + i;
+					if(idx < (int)shown.size())
+						stagePlayerItem(shown[idx]);
+					return;
+				}
+				if(pointInRect(mpos, lay.cell(true, i))) {
 					stageTraderItem(m_merchant_buy_scroll + i);
 					return;
 				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, rrow)) {
-					m_merchant_sell_mode = true;
-					stagePlayerItem(m_merchant_sell_scroll + i);
+			}
+			for(int i = 0; i < BarterLayout::offer_page; i++) {
+				if(pointInRect(mpos, lay.offerCell(false, i))) {
+					m_barter.removePlayerOffer(i);
 					return;
 				}
-			}
-		}
-
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-
-			// Pagination buttons
-			FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 24.0f));
-			FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
-						 float2(left_x + pane_w - 8.0f, nav_y + 24.0f));
-			FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 24.0f));
-			FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
-						 float2(right_x + pane_w - 8.0f, nav_y + 24.0f));
-			if(pointInRect(mpos, l_prev)) {
-				m_merchant_sell_mode = false;
-				m_merchant_buy_scroll = max(0, m_merchant_buy_scroll - rows_per_page);
-				return;
-			}
-			if(pointInRect(mpos, l_next)) {
-				m_merchant_sell_mode = false;
-				m_merchant_buy_scroll = min(max_buy_scroll, m_merchant_buy_scroll + rows_per_page);
-				return;
-			}
-			if(pointInRect(mpos, r_prev)) {
-				m_merchant_sell_mode = true;
-				m_merchant_sell_scroll = max(0, m_merchant_sell_scroll - rows_per_page);
-				return;
-			}
-			if(pointInRect(mpos, r_next)) {
-				m_merchant_sell_mode = true;
-				m_merchant_sell_scroll =
-					min(max_sell_scroll, m_merchant_sell_scroll + rows_per_page);
-				return;
-			}
-
-			// Barter action buttons: [Offer] [Confirm Trade] [Clear]
-			FRect btn_offer(float2(panel.ex() - 360.0f, action_y),
-							float2(panel.ex() - 256.0f, action_y + 28.0f));
-			FRect btn_confirm(float2(panel.ex() - 248.0f, action_y),
-							  float2(panel.ex() - 108.0f, action_y + 28.0f));
-			FRect btn_clear(float2(panel.ex() - 100.0f, action_y),
-							float2(panel.ex() - 20.0f, action_y + 28.0f));
-			if(pointInRect(mpos, btn_offer)) {
-				if(!m_merchant_sell_mode)
-					stageTraderItem(m_merchant_buy_scroll);
-				else
-					stagePlayerItem(m_merchant_sell_scroll);
-				return;
-			}
-			if(pointInRect(mpos, btn_confirm)) {
-				confirmBarterTrade();
-				return;
-			}
-			if(pointInRect(mpos, btn_clear)) {
-				m_barter.clearOffers();
-				m_modal_status = "Cleared barter offer tables.";
-				return;
-			}
-
-			// Click offer table rows to unstage (up to 8 visible rows)
-			for(int i = 0; i < min(8, (int)m_barter.trader_offer.size()); i++) {
-				FRect orow(float2(left_x + 6.0f, offer_list_y + i * 22.0f),
-						   float2(left_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-				if(pointInRect(mpos, orow)) {
+				if(pointInRect(mpos, lay.offerCell(true, i))) {
 					m_barter.removeTraderOffer(i);
 					return;
 				}
 			}
-			for(int i = 0; i < min(8, (int)m_barter.player_offer.size()); i++) {
-				FRect orow(float2(right_x + 6.0f, offer_list_y + i * 22.0f),
-						   float2(right_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-				if(pointInRect(mpos, orow)) {
-					m_barter.removePlayerOffer(i);
-					return;
-				}
+			for(bool trader : {false, true})
+				for(bool down : {false, true})
+					if(pointInRect(mpos, lay.scroll(trader, down))) {
+						scrollPane(trader, down ? step : -step);
+						return;
+					}
+			if(pointInRect(mpos, lay.offer())) {
+				confirmBarterTrade();
+				return;
 			}
-
-			for(int i = 0; i < rows_per_page; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, lrow)) {
-					m_merchant_sell_mode = false;
-					buyStockItem(m_merchant_buy_scroll + i);
-					return;
-				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, rrow)) {
-					m_merchant_sell_mode = true;
-					sellInvItem(m_merchant_sell_scroll + i);
-					return;
-				}
+			if(pointInRect(mpos, lay.close())) {
+				closeHubModal();
+				return;
 			}
 		}
 	} else if(m_hub_modal == HubModal::mechanic) {
@@ -8970,268 +8831,151 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	const auto &state = SinglePlayerMode::campaignState();
 	auto &font = res::getFont("liberation_16");
+	auto &stencil = res::getFont("transformers_20");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
+	BarterLayout lay = barterLayout(vp_size);
+	constexpr int page = BarterLayout::per_page;
 
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.56f));
+	for(auto [tex_name, rect] : {std::pair{"back/lequip", lay.lequip()}, std::pair{"back/rloot", lay.rloot()},
+								 std::pair{"back/Barter", lay.barter()}})
+		if(auto tex = res::getGuiTexture(tex_name)) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(rect);
+		}
 	canvas.setMaterial({});
-	drawRetailPanel(canvas, panel, "back/BarterNew", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
 
-	int base_bunker_tier = currentBunkerTier(m_world->mapName());
-	int bunker_tier = clamp(base_bunker_tier, 1, 5);
 	auto stock = BunkerRoster::buildQuartermasterStock(
 		state.quartermaster_tags, sp ? sp->unlockedQuartermasterItems() : vector<string>{});
-	int barter_skill = sp ? sp->activeBarterSkill() : 0;
-	string title = stdFormat("%s — %s  |  Scrip: %d  |  Barter: %d%%",
-							 quartermasterNameForTier(bunker_tier),
-							 locale::get("equipMenu_barter", "BARTER"), state.scrip, barter_skill);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
-
-	constexpr int rows_per_page = 5;
-	float pane_w = (panel.width() - 56.0f) * 0.5f;
-	float left_x = panel.x() + 20.0f;
-	float right_x = left_x + pane_w + 16.0f;
-	float pane_top = panel.y() + 46.0f;
-	float list_y = panel.y() + 80.0f;
-	float row_h = 30.0f;
-	float nav_y = list_y + rows_per_page * (row_h + 4.0f) + 4.0f;
-	float top_pane_bot = nav_y + 28.0f;
-	float offer_top = nav_y + 34.0f;
-	float offer_bot = panel.ey() - 80.0f;
-	float action_y = panel.ey() - 72.0f;
-
-	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, top_pane_bot));
-	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, top_pane_bot));
-	FRect offer_left_pane(float2(left_x, offer_top), float2(left_x + pane_w, offer_bot));
-	FRect offer_right_pane(float2(right_x, offer_top), float2(right_x + pane_w, offer_bot));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(left_pane, !m_merchant_sell_mode ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-													  FColor(0.32f, 0.52f, 0.36f, 0.82f));
-	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(right_pane, m_merchant_sell_mode ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-													  FColor(0.32f, 0.52f, 0.36f, 0.82f));
-	canvas.addFilledRect(offer_left_pane, FColor(0.03f, 0.05f, 0.04f, 0.90f));
-	canvas.addRect(offer_left_pane, FColor(0.45f, 0.65f, 0.42f, 0.85f));
-	canvas.addFilledRect(offer_right_pane, FColor(0.03f, 0.05f, 0.04f, 0.90f));
-	canvas.addRect(offer_right_pane, FColor(0.45f, 0.65f, 0.42f, 0.85f));
-
 	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
-	int buy_scroll = clamp(m_merchant_buy_scroll, 0, max(0, (int)stock.size() - rows_per_page));
-	int sell_scroll = clamp(m_merchant_sell_scroll, 0, max(0, inv_size - rows_per_page));
+	if(actor && actor->isDead())
+		actor = nullptr;
 
-	// The key hints are in the footer line; on the 350-px panes they ran into the other pane
-	string left_hdr = stdFormat("QUARTERMASTER STOCK (%d)", (int)stock.size());
-	string right_hdr = stdFormat("SQUAD INVENTORY (%d)", inv_size);
-	font.draw(canvas, float2(left_x + 10.0f, pane_top + 7.0f),
-			  {(IColor)(!m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-												FColor(0.75f, 0.90f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  left_hdr);
-	font.draw(canvas, float2(right_x + 10.0f, pane_top + 7.0f),
-			  {(IColor)(m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											   FColor(0.75f, 0.90f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  right_hdr);
-
-	// Pane 1 (Top-Left): Quartermaster Stock
-	for(int i = 0; i < rows_per_page; i++) {
-		int idx = buy_scroll + i;
-		if(idx >= (int)stock.size())
-			break;
-		const auto &item_def = stock[idx];
-		int buy_price = 0;
-		ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
-		if(sp && pidx.isValid()) {
-			buy_price = sp->itemBuyPrice(Item(pidx));
-			if(buy_price > 0 && item_def.proto_type == ProtoId::ammo && item_def.count > 1)
-				buy_price *= max(1, item_def.count / 10);
-		}
-		if(buy_price <= 0)
-			buy_price = sp ? sp->barterBuyPrice(defaultStockFallbackCost(item_def.proto_type)) :
-							 defaultStockFallbackCost(item_def.proto_type);
-
-		FRect row(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
-				  float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-		bool hovered = pointInRect(mpos, row);
-		bool can_afford = state.scrip >= buy_price;
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, hovered ? FColor(0.12f, 0.19f, 0.12f, 0.94f) :
-											FColor(0.05f, 0.08f, 0.06f, 0.88f));
-		canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.96f) :
-									  FColor(0.32f, 0.44f, 0.36f, 0.75f));
-
-		string left = stdFormat("[%d] %s", i + 1, item_def.label.c_str());
-		string right = stdFormat("%d Sc", buy_price);
-		float2 right_sz = float2(font.evalExtents(right).size());
-		float text_x = pidx.isValid() && isItem(pidx.type()) ? drawBarterItemIcon(canvas, Item(pidx), row) :
-														 row.x() + 8.0f;
-		font.draw(canvas, float2(text_x, row.y() + 6.0f),
-				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-		font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
-				  {(IColor)(can_afford ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-										 FColor(0.95f, 0.40f, 0.35f, 1.0f)),
-				   ColorId::black},
-				  right);
-	}
-
-	// Pane 2 (Top-Right): Active PC Inventory
-	if(!actor || actor->isDead() || inv_size == 0) {
-		font.draw(canvas, float2(right_x + 12.0f, list_y + 10.0f),
-				  {(IColor)FColor(0.68f, 0.75f, 0.68f, 0.90f), ColorId::black},
-				  "No unequipped items in active pack.");
-	} else {
-		const auto &inv = actor->inventory();
-		for(int i = 0; i < rows_per_page; i++) {
-			int idx = sell_scroll + i;
-			if(idx >= inv.size())
-				break;
-			const auto &entry = inv[idx];
-			FRect row(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
-					  float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-			bool hovered = pointInRect(mpos, row);
-
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hovered ? FColor(0.16f, 0.15f, 0.09f, 0.94f) :
-												FColor(0.05f, 0.08f, 0.06f, 0.88f));
-			canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.96f) :
-										  FColor(0.32f, 0.44f, 0.36f, 0.75f));
-
-			string iname = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			if(iname.size() > 22)
-				iname = iname.substr(0, 20) + "..";
-			string left = entry.count > 1 ?
-							  stdFormat("[%d] %s x%d", i + 1, iname.c_str(), entry.count) :
-							  stdFormat("[%d] %s", i + 1, iname.c_str());
-			int sell_price = sp ? sp->itemSellPrice(entry.item) : 0;
-			if(sell_price <= 0)
-				sell_price = sp ? sp->barterSellPrice(itemSellPrice(entry.item.type())) :
-								  itemSellPrice(entry.item.type());
-			if(entry.item.type() == ItemType::ammo && entry.count > 1)
-				sell_price *= max(1, entry.count / 10);
-			string right = stdFormat("+%d Sc", sell_price);
-			float2 right_sz = float2(font.evalExtents(right).size());
-			float text_x = drawBarterItemIcon(canvas, entry.item, row);
-			font.draw(canvas, float2(text_x, row.y() + 6.0f),
-					  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-			font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, right);
-		}
-	}
-
-	// Pagination controls on both top panes
-	auto drawBtn = [&](const FRect &r, const char *lbl, bool enabled, FColor accent) {
-		bool hov = enabled && pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
-		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-						  enabled ? accent :
-									FColor(0.24f, 0.30f, 0.26f, 0.55f));
-		float2 tsz = float2(font.evalExtents(lbl).size());
-		font.draw(canvas, float2(r.center().x - tsz.x * 0.5f, r.y() + 4.0f),
-				  {(IColor)(enabled ? FColor(0.90f, 0.96f, 0.88f, 1.0f) :
-									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
-				   ColorId::black},
-				  lbl);
+	struct Cell {
+		Item item;
+		int count;
+		int value = -1;
 	};
-	FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 24.0f));
-	FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
-				 float2(left_x + pane_w - 8.0f, nav_y + 24.0f));
-	FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 24.0f));
-	FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
-				 float2(right_x + pane_w - 8.0f, nav_y + 24.0f));
-	drawBtn(l_prev, "< Prev", buy_scroll > 0, FColor(0.40f, 0.65f, 0.42f, 0.88f));
-	drawBtn(l_next, "Next >", buy_scroll + rows_per_page < (int)stock.size(),
-			FColor(0.40f, 0.65f, 0.42f, 0.88f));
-	drawBtn(r_prev, "< Prev", sell_scroll > 0, FColor(0.40f, 0.65f, 0.42f, 0.88f));
-	drawBtn(r_next, "Next >", sell_scroll + rows_per_page < inv_size,
-			FColor(0.40f, 0.65f, 0.42f, 0.88f));
+	auto protoItem = [](const string &id, ProtoId type) -> Maybe<Item> {
+		ProtoIndex pidx = findProto(id, type);
+		if(!pidx.isValid())
+			return none;
+		return Item(pidx);
+	};
+	vector<Cell> left_items, right_items, left_offer, right_offer;
+	if(actor) {
+		const auto &inv = actor->inventory();
+		for(int i = 0; i < inv.size(); i++) {
+			bool offered = false;
+			for(const auto &po : m_barter.player_offer)
+				offered |= po.source_index == i;
+			if(!offered)
+				left_items.push_back({inv[i].item, inv[i].count});
+		}
+	}
+	for(const auto &def : stock)
+		if(auto item = protoItem(def.proto_id, def.proto_type))
+			right_items.push_back({*item, def.count});
+		else
+			right_items.push_back({Item(), def.count});
+	for(const auto &po : m_barter.player_offer)
+		if(auto item = protoItem(po.proto_id, po.proto_type))
+			left_offer.push_back({*item, po.count, po.unit_value});
+	for(const auto &to : m_barter.trader_offer)
+		if(auto item = protoItem(to.proto_id, to.proto_type))
+			right_offer.push_back({*item, to.count, to.unit_value});
 
-	string l_pg = stdFormat("%d-%d / %d", stock.empty() ? 0 : buy_scroll + 1,
-							min((int)stock.size(), buy_scroll + rows_per_page), (int)stock.size());
-	string r_pg = stdFormat("%d-%d / %d", inv_size == 0 ? 0 : sell_scroll + 1,
-							min(inv_size, sell_scroll + rows_per_page), inv_size);
-	float2 l_pg_sz = float2(font.evalExtents(l_pg).size());
-	float2 r_pg_sz = float2(font.evalExtents(r_pg).size());
-	font.draw(canvas, float2(left_pane.center().x - l_pg_sz.x * 0.5f, nav_y + 4.0f),
-			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, l_pg);
-	font.draw(canvas, float2(right_pane.center().x - r_pg_sz.x * 0.5f, nav_y + 4.0f),
-			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, r_pg);
-
-	// Pane 3 (Bottom-Left): Trader Offer Table (up to 8 visible rows)
-	string to_hdr = stdFormat("TRADER OFFER (%d) — %d Sc", (int)m_barter.trader_offer.size(),
-							  m_barter.traderOfferValue());
-	font.draw(canvas, float2(left_x + 10.0f, offer_top + 6.0f),
-			  {(IColor)FColor(0.95f, 0.78f, 0.35f, 1.0f), ColorId::black}, to_hdr);
-	float offer_list_y = offer_top + 28.0f;
-	for(int i = 0; i < min(8, (int)m_barter.trader_offer.size()); i++) {
-		const auto &oe = m_barter.trader_offer[i];
-		FRect orow(float2(left_x + 6.0f, offer_list_y + i * 22.0f),
-				   float2(left_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-		bool hov = pointInRect(mpos, orow);
+	Color crt_col(110, 235, 110);
+	Color count_col(230, 230, 210);
+	const Cell *hovered = nullptr;
+	auto drawItem = [&](const Cell &c, const FRect &cell) {
+		if(pointInRect(mpos, cell)) {
+			hovered = &c;
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addRect(cell, FColor(0.35f, 0.95f, 0.40f, 0.90f));
+		}
+		FRect uv;
+		if(auto tex = c.item.isDummy() ? PVImageView() : c.item.guiImage(false, uv)) {
+			float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+			float scale = min(1.0f, min((cell.width() - 6.0f) / max(1.0f, sz.x),
+										(cell.height() - 6.0f) / max(1.0f, sz.y)));
+			sz *= scale;
+			float2 pos = (float2)(int2)(cell.center() - sz * 0.5f);
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(pos, pos + sz), uv);
+		}
 		canvas.setMaterial({});
-		canvas.addFilledRect(orow, hov ? FColor(0.18f, 0.12f, 0.08f, 0.92f) :
-										 FColor(0.05f, 0.08f, 0.06f, 0.86f));
-		string txt = stdFormat("- %s (%d Sc)", oe.label.c_str(), oe.totalValue());
-		font.draw(canvas, float2(orow.x() + 6.0f, orow.y() + 2.0f),
-				  {(IColor)FColor(0.90f, 0.94f, 0.88f, 1.0f), ColorId::black}, txt);
+		if(c.count > 1)
+			font.draw(canvas, FRect(cell.x(), cell.y() + 1.0f, cell.ex() - 3.0f, cell.y() + 17.0f),
+					  {count_col, ColorId::black, HAlign::right, VAlign::top}, stdFormat("%d", c.count));
+	};
+	auto drawColumn = [&](bool trader, const vector<Cell> &items, int scroll) {
+		scroll = clamp(scroll, 0, max(0, (int)items.size() - 1));
+		for(int i = 0; i < page && scroll + i < (int)items.size(); i++)
+			drawItem(items[scroll + i], lay.cell(trader, i));
+	};
+	drawColumn(false, left_items, m_merchant_sell_scroll);
+	drawColumn(true, right_items, m_merchant_buy_scroll);
+	for(int i = 0; i < BarterLayout::offer_page; i++) {
+		if(i < (int)left_offer.size())
+			drawItem(left_offer[i], lay.offerCell(false, i));
+		if(i < (int)right_offer.size())
+			drawItem(right_offer[i], lay.offerCell(true, i));
 	}
 
-	// Pane 4 (Bottom-Right): Player Offer Table (up to 8 visible rows)
-	string po_hdr = stdFormat("PLAYER OFFER (%d) — +%d Sc", (int)m_barter.player_offer.size(),
-							  m_barter.playerOfferValue());
-	font.draw(canvas, float2(right_x + 10.0f, offer_top + 6.0f),
-			  {(IColor)FColor(0.48f, 1.0f, 0.56f, 1.0f), ColorId::black}, po_hdr);
-	for(int i = 0; i < min(8, (int)m_barter.player_offer.size()); i++) {
-		const auto &oe = m_barter.player_offer[i];
-		FRect orow(float2(right_x + 6.0f, offer_list_y + i * 22.0f),
-				   float2(right_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-		bool hov = pointInRect(mpos, orow);
+	for(bool trader : {false, true})
+		for(bool down : {false, true})
+			if(auto tex = res::getGuiTexture(down ? "btn/scrolld_up" : "btn/scrollu_up")) {
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(lay.scroll(trader, down));
+			}
+	canvas.setMaterial({});
+
+	// Values under the offer tables (retail manual: "the values are shown under the tables")
+	font.draw(canvas, lay.offerValue(false), {crt_col, ColorId::black, HAlign::center, VAlign::center},
+			  stdFormat("$%d", m_barter.playerOfferValue()));
+	font.draw(canvas, lay.offerValue(true), {crt_col, ColorId::black, HAlign::center, VAlign::center},
+			  stdFormat("$%d", m_barter.traderOfferValue()));
+
+	// Bottom plate of Barter.zar: the hovered item, else the quartermaster and the soldier's scrip
+	FRect info = lay.info();
+	string line1, line2;
+	if(hovered) {
+		line1 = hovered->item.name().empty() ? hovered->item.id() : hovered->item.name();
+		if(hovered->value >= 0)
+			line2 = stdFormat("$%d", hovered->value);
+	} else {
+		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()), 1, 5);
+		line1 = stdFormat("%s  -  $%d", quartermasterNameForTier(bunker_tier), state.scrip);
+		line2 = m_modal_status;
+	}
+	Color plate_col(235, 220, 160);
+	font.draw(canvas, FRect(info.x(), info.y(), info.ex(), info.y() + 22.0f),
+			  {plate_col, ColorId::black, HAlign::center, VAlign::center}, line1);
+	if(!line2.empty())
+		font.draw(canvas, FRect(info.x(), info.y() + 24.0f, info.ex(), info.ey()),
+				  {plate_col, ColorId::black, HAlign::center, VAlign::center}, line2);
+
+	// Armour slot (display only) as on the loot screen
+	FRect arm = lay.armour();
+	stencil.draw(canvas, FRect(arm.x(), arm.y() - 22.0f, arm.ex(), arm.y() - 1.0f),
+				 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center},
+				 locale::get("equipMenu_armor", "ARMOR"));
+	if(actor && !actor->inventory().armour().isDummy())
+		drawItem({actor->inventory().armour(), 1}, arm);
+
+	auto drawButton = [&](const FRect &r, const string &label) {
+		bool hov = pointInRect(mpos, r);
+		if(auto tex = res::getGuiTexture(hov ? "btn/gbar_std_dn" : "btn/gbar_std_up")) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r);
+		}
 		canvas.setMaterial({});
-		canvas.addFilledRect(orow, hov ? FColor(0.18f, 0.12f, 0.08f, 0.92f) :
-										 FColor(0.05f, 0.08f, 0.06f, 0.86f));
-		string txt = stdFormat("+ %s (+%d Sc)", oe.label.c_str(), oe.totalValue());
-		font.draw(canvas, float2(orow.x() + 6.0f, orow.y() + 2.0f),
-				  {(IColor)FColor(0.90f, 0.94f, 0.88f, 1.0f), ColorId::black}, txt);
-	}
-
-	// Balanced Trade Summary & Action Buttons
-	int net = m_barter.netBalance();
-	bool can_confirm = m_barter.canConfirm(state.scrip);
-	string bal_str = net >= 0 ? stdFormat("Net Balance: +%d Scrip (You Receive)", net) :
-								stdFormat("Net Balance: %d Scrip (You Pay)", net);
-	FColor bal_col = net >= 0			 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-					 state.scrip >= -net ? FColor(1.0f, 0.86f, 0.35f, 1.0f) :
-										   FColor(1.0f, 0.35f, 0.30f, 1.0f);
-	font.draw(canvas, float2(panel.x() + 20.0f, action_y + 5.0f),
-			  {(IColor)bal_col, ColorId::black}, bal_str);
-
-	FRect btn_offer(float2(panel.ex() - 360.0f, action_y),
-					float2(panel.ex() - 256.0f, action_y + 28.0f));
-	FRect btn_confirm(float2(panel.ex() - 248.0f, action_y),
-					  float2(panel.ex() - 108.0f, action_y + 28.0f));
-	FRect btn_clear(float2(panel.ex() - 100.0f, action_y),
-					float2(panel.ex() - 20.0f, action_y + 28.0f));
-	drawBtn(btn_offer, "[SPACE] Offer", true, FColor(0.55f, 0.78f, 0.45f, 0.92f));
-	drawBtn(btn_confirm, "[ENTER] Trade", can_confirm, FColor(0.45f, 1.0f, 0.55f, 0.96f));
-	drawBtn(btn_clear, "[C] Clear", m_barter.hasOffers(), FColor(0.90f, 0.55f, 0.35f, 0.92f));
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 52.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	}
-	string footer = "[1-5/L-Clk] Instant | [R-Clk/SPACE] Offer | [ENTER] Confirm | [C] Clear | [ESC]";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 30.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+		stencil.draw(canvas, FRect(r.x() + r.width() * 0.22f, r.y(), r.ex(), r.ey()),
+					 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center}, label);
+	};
+	drawButton(lay.offer(), locale::get("barterGUI_offer", "OFFER"));
+	drawButton(lay.close(), locale::get("genericGui_done", "DONE"));
 }
 
 void Controller::drawMechanicModal(Canvas2D &canvas) const {
