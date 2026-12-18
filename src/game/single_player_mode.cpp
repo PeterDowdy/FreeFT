@@ -730,6 +730,15 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "      <equipped_armour>" << xmlEscape(s.equipped_armour) << "</equipped_armour>\n";
 		file << "      <equipped_ammo>" << xmlEscape(s.equipped_ammo) << "</equipped_ammo>\n";
 		file << "      <equipped_ammo_count>" << s.equipped_ammo_count << "</equipped_ammo_count>\n";
+		if(!s.timed_effects.empty())
+			file << "      <timed_effects>" << xmlEscape(serializeTimedEffects(s.timed_effects))
+				 << "</timed_effects>\n";
+		if(!s.tool_uses.empty()) {
+			file << "      <tool_uses>";
+			for(auto &[id, used] : s.tool_uses)
+				file << xmlEscape(id) << "=" << used << " ";
+			file << "</tool_uses>\n";
+		}
 		file << "      <saved_items>\n";
 		for(const auto &item : s.saved_items)
 			file << "        <saved_item>" << xmlEscape(item.first) << "|" << item.second
@@ -788,7 +797,9 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		for(const auto &m : state.world_delta.placed_mines) {
 			file << "    <placed_mine>" << m.pos.x << " " << m.pos.y << " " << m.pos.z << " "
 				 << m.owner_faction << " " << m.radius << " " << m.damage << " "
-				 << (m.armed ? 1 : 0) << " " << m.arm_timer << "</placed_mine>\n";
+				 << (m.armed ? 1 : 0) << " " << m.arm_timer << " "
+				 << (m.proto_id.empty() ? string("-") : m.proto_id) << " " << (m.timed ? 1 : 0)
+				 << "</placed_mine>\n";
 		}
 		file << "  </world_delta>\n";
 	}
@@ -932,6 +943,12 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				if(iss >> mine.pos.x >> mine.pos.y >> mine.pos.z >> mine.owner_faction >>
 				   mine.radius >> mine.damage >> armed_i >> mine.arm_timer) {
 					mine.armed = (armed_i != 0);
+					string pid;
+					int timed_i = 0;
+					if(iss >> pid >> timed_i && pid != "-") {
+						mine.proto_id = pid;
+						mine.timed = timed_i != 0;
+					}
 					loaded.world_delta.placed_mines.push_back(mine);
 				}
 			}
@@ -980,6 +997,14 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			} else if(extractXmlTag(line, "race", val)) {
 				if(!val.empty())
 					cur_soldier.race = std::move(val);
+			} else if(extractXmlTag(line, "timed_effects", val)) {
+				cur_soldier.timed_effects = deserializeTimedEffects(val);
+			} else if(extractXmlTag(line, "tool_uses", val)) {
+				std::istringstream iss(val);
+				string tok;
+				while(iss >> tok)
+					if(auto eq = tok.find('='); eq != string::npos)
+						cur_soldier.tool_uses[tok.substr(0, eq)] = atoi(tok.c_str() + eq + 1);
 			} else if(extractXmlTag(line, "addiction_timer", val)) {
 				float at = 0.0f;
 				if(parseFloatStrict(val, at))
@@ -2629,7 +2654,8 @@ static int itemSkillBonus(const Actor *actor, const char *skill) {
 		if(inv[idx].item.type() == ItemType::other && inv[idx].count > 0)
 			best = max(best,
 					   static_cast<const OtherItemProto &>(inv[idx].item.proto()).skillBonus(skill));
-	return best + inv.armour().proto().effect(skill);
+	// (armour skill effects are applied to the skills by syncEquipmentEffects)
+	return best;
 }
 
 static int itemBaseValue(const Item &item) {
@@ -2918,6 +2944,7 @@ bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
 		int hours_add = int(m_travel_hour_accum);
 		m_travel_hour_accum -= float(hours_add);
 		state.campaign_hours += hours_add;
+		advanceSquadGameTime(hours_add * 3600.0);
 		while(state.campaign_hours >= 24) {
 			state.campaign_hours -= 24;
 			state.campaign_days++;
@@ -5019,6 +5046,9 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 		int gain = min(m_vehicle.max_hp - m_vehicle.hp, 20 + repair / 2);
 		m_vehicle.hp = min(m_vehicle.max_hp, m_vehicle.hp + gain);
 		syncVehicleInstanceFromState();
+		// Retail SkillConsumable: a Tool Kit / Super Tool Kit charge per Repair use (5 uses)
+		if(rpg)
+			useToolCharge(actor, *rpg, "repair");
 		awardXP(25, "Vehicle repaired");
 		pushToast("Repaired vehicle (+" + std::to_string(gain) + " HP, Repair " +
 				  std::to_string(repair) + "%)!");
@@ -5658,6 +5688,19 @@ bool SinglePlayerMode::useRadAway(Actor *actor) {
 	}
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 
+	// Retail RadAway (radPoints -35/-50/-75 over 6 h) and Rad-X (radiationResist +50 for 24 h)
+	auto retailEntry = [&](const char *id) {
+		ProtoIndex pidx = findProto(id, ProtoId::other);
+		if(!pidx.isValid() ||
+		   !static_cast<const OtherItemProto &>(getProto(pidx)).isRetailConsumable())
+			return -1;
+		return inv.find(Item(pidx));
+	};
+	if(int entry = retailEntry("rad_away"); entry != -1 && rpg.radiation > 0)
+		return consumeRetailItem(actor, rpg, soldier_name, entry);
+	if(int entry = retailEntry("rad_x"); entry != -1 && timedEffectMod(rpg, "radiationResist") <= 0)
+		return consumeRetailItem(actor, rpg, soldier_name, entry);
+
 	if(rpg.radiation > 0) {
 		ProtoIndex pidx = findProto("rad_away", ProtoId::other);
 		if(pidx.isValid()) {
@@ -5743,6 +5786,24 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 	}
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	UseItemAPGuard ap_guard(*this, inv);
+
+	// Retail data-driven chems: timed stages, addiction, overdose (retail_effects.h)
+	{
+		vector<string> ids;
+		if(chem_id == "alcohol")
+			ids = {"beer", "booze", "rot_gut", "xxxxx_beer", "gamma_gulp", "ol_flakey", "roentgen_rum"};
+		else if(!chem_id.empty())
+			ids = {chem_id};
+		for(auto &id : ids) {
+			ProtoIndex pidx = findProto(id, ProtoId::other);
+			if(!pidx.isValid() ||
+			   !static_cast<const OtherItemProto &>(getProto(pidx)).isRetailConsumable())
+				continue;
+			int entry_id = inv.find(Item(pidx));
+			if(entry_id != -1)
+				return consumeRetailItem(actor, rpg, soldier_name, entry_id);
+		}
+	}
 
 	double dur_mult = 1.0;
 	if(hasTrait(rpg, "Chem Reliant"))
@@ -6033,6 +6094,16 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 		return false;
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 
+	// Retail books (Skill Effected; pilot / traps books included)
+	for(int idx = 0; idx < inv.size(); idx++) {
+		const Item &item = inv[idx].item;
+		if(item.type() == ItemType::other && inv[idx].count > 0 &&
+		   !static_cast<const OtherItemProto &>(item.proto()).book_skill.empty()) {
+			bool handled = false;
+			return useRetailItem(actor, Item(item), handled);
+		}
+	}
+
 	// Skill books (+5 permanent skill)
 	struct SkillBook {
 		const char *proto_id;
@@ -6160,25 +6231,14 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 		}
 	}
 
-	// Frag Mine (plants armed proximity PlacedMine at PC's feet)
-	{
-		ProtoIndex proto = findProto("mine_frag", ProtoId::other);
-		if(proto.isValid()) {
-			int entry_id = inv.find(Item(proto));
-			if(entry_id != -1) {
-				inv.remove(entry_id, 1);
-				PlacedMine mine;
-				mine.pos = actor->pos();
-				mine.owner_faction = actor->factionId();
-				mine.radius = 16.0f;
-				mine.damage = hasPerkName(rpg, "Demolition Expert") ? 75.0f * 1.25f : 75.0f;
-				mine.armed = false;
-				mine.arm_timer = 1.5f;
-				m_placed_mines.push_back(mine);
-				pushToast("Planted Frag Mine!");
-				return true;
-			}
-		}
+	// Pressure mines (retail Trap data: plants an armed proximity mine at the PC's feet)
+	for(int idx = 0; idx < inv.size(); idx++) {
+		const Item &item = inv[idx].item;
+		if(item.type() != ItemType::other || inv[idx].count <= 0)
+			continue;
+		const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+		if(proto.trap && proto.trap->kind == RetailTrapKind::pressure)
+			return placeRetailTrap(actor, rpg, idx);
 	}
 
 	// Retail chems delegation (biological soldiers only)
@@ -6193,8 +6253,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 	}
 
 	// Retail consumables without a dedicated handler above (foods, Ultra Stimpak, Poison, ...):
-	// instant Minimum..Maximum roll and the hitPoints / radPoints / poisonPoints deltas of all
-	// retail effect stages (timed stat stages are not modelled).
+	// instant Minimum..Maximum roll and timed effect stages (retail_effects.h).
 	if(!is_robot) {
 		static const char *s_dedicated[] = {"stimpak",	  "super_stimpak", "rad_away", "rad_x",
 											"antidote",	  "trauma_kit",	   "healing_powder",
@@ -6213,30 +6272,14 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 				dedicated |= proto.id == id;
 			if(!proto.isRetailConsumable() || dedicated)
 				continue;
-			int hp = proto.statusEffect("hitPoints"), rads = proto.statusEffect("radPoints");
-			int poison = proto.statusEffect("poisonPoints");
-			if(!proto.instant_attrib.empty()) {
-				int roll = proto.instant_min +
-						   int(m_world.random() * float(proto.instant_max - proto.instant_min + 1));
-				roll = min(roll, proto.instant_max);
-				if(proto.instant_attrib == "poisonPoints")
-					poison += roll;
-				else if(proto.instant_attrib == "radPoints")
-					rads += roll;
-				else
-					hp += roll;
-			}
-			bool only_heals = rads == 0 && poison == 0 && hp > 0;
+			int hp = proto.statusEffect("hitPoints") +
+					 (proto.instant_attrib == "hitPoints" ? proto.instant_max : 0);
+			bool only_heals = proto.statusEffect("radPoints") == 0 &&
+							  proto.statusEffect("poisonPoints") == 0 && hp > 0 &&
+							  (proto.instant_attrib.empty() || proto.instant_attrib == "hitPoints");
 			if(only_heals && actor->hitPoints() >= max_hp)
 				continue;
-			string name = item.name();
-			inv.remove(idx, 1);
-			if(hp != 0)
-				adjustActorHP(actor, hp > 0 ? min(hp, max(0, max_hp - actor->hitPoints())) : hp);
-			rpg.radiation = max(0, rpg.radiation + rads);
-			rpg.poison = max(0, rpg.poison + poison);
-			pushToast("Used " + name + (hp > 0 ? " (+" + std::to_string(hp) + " HP)" : string()));
-			return true;
+			return consumeRetailItem(actor, rpg, soldier_name, idx);
 		}
 	}
 
@@ -6727,6 +6770,7 @@ void SinglePlayerMode::healSquad() {
 string SinglePlayerMode::restSquadOnWorldMap() {
 	auto &state = campaignState();
 	state.campaign_hours += 8;
+	advanceSquadGameTime(8 * 3600.0);
 	while(state.campaign_hours >= 24) {
 		state.campaign_hours -= 24;
 		state.campaign_days++;
@@ -7007,6 +7051,19 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			continue;
 
 		inv.remove(entry_id, 1);
+		// Retail timed stages (Super Stimpak +75 then -3 / -6 HP, Ultra Stimpak -10 HP after
+		// 1 h, Trauma Pack STR/END/DR stages): run them on the game-time effect system
+		if(const auto &oproto = static_cast<const OtherItemProto &>(getProto(pidx));
+		   target_rpg && !oproto.stages.empty()) {
+			int before = target_actor->hitPoints();
+			applyRetailConsumable(target_actor, *target_rpg, target_name, oproto);
+			checkRevive();
+			if(out_healed)
+				*out_healed = max(0, target_actor->hitPoints() - before);
+			if(out_item_name)
+				*out_item_name = med.display_name;
+			return true;
+		}
 		int rolled = string(med.proto_id) == "stimpak" ?
 						 retailStimpakHeal(m_world.random()) :
 						 med.min_hp + int(m_world.random() * float(med.max_hp - med.min_hp + 1));
@@ -7549,12 +7606,26 @@ void SinglePlayerMode::tick(double time_diff) {
 				mine.arm_timer = 0.0f;
 				mine.armed = true;
 			}
-			i++;
-			continue;
+			if(!(mine.timed && mine.armed)) {
+				i++;
+				continue;
+			}
 		}
 
-		bool triggered = false;
-		for(int n = 0; n < m_world.entityCount(); n++) {
+		// Retail trap data of the placed item (timer mines explode when the timer runs out)
+		const RetailTrapData *trap_data = nullptr;
+		string trap_name = "Frag Mine";
+		if(!mine.proto_id.empty())
+			if(ProtoIndex pidx = findProto(mine.proto_id, ProtoId::other); pidx.isValid()) {
+				auto &tproto = static_cast<const OtherItemProto &>(getProto(pidx));
+				if(tproto.trap) {
+					trap_data = &*tproto.trap;
+					trap_name = tproto.name;
+				}
+			}
+
+		bool triggered = mine.timed;
+		for(int n = 0; n < m_world.entityCount() && !triggered; n++) {
 			Actor *actor = m_world.refEntity<Actor>(n);
 			if(!actor || actor->isDead() || actor->factionId() == mine.owner_faction)
 				continue;
@@ -7586,13 +7657,25 @@ void SinglePlayerMode::tick(double time_diff) {
 					float len = length(dir);
 					float3 force =
 						len > 0.001f ? (dir / len) * 22.0f : float3(0.0f, 10.0f, 0.0f);
-					other->onImpact(DamageType::explosive, mine_dmg * falloff, force,
-									source_ref);
+					if(trap_data) {
+						// Retail Min..Max Damage x ammo variant; variant armour x scales DT/DR
+						float rolled = float(trap_data->min_dmg) +
+									   float(trap_data->max_dmg - trap_data->min_dmg) *
+										   m_world.random();
+						float dmg = rolled * trap_data->dmg_mult * mine_dmg * falloff;
+						other->onImpact(trap_data->damage_type, dmg, force, source_ref, 0.0f,
+										1.0f - trap_data->armour_mult);
+					} else {
+						other->onImpact(DamageType::explosive, mine_dmg * falloff, force,
+										source_ref);
+					}
 				}
 			}
 			audio::playSound("grenadeexplode", 1.0f);
+			if(trap_data)
+				mine_dmg *= float(trap_data->max_dmg);
 			applyExplosionBreach(mine.pos, mine.radius, mine_dmg);
-			pushToast("Frag Mine detonated!");
+			pushToast(trap_name + " detonated!");
 			m_placed_mines.erase(m_placed_mines.begin() + i);
 		} else {
 			i++;
@@ -7773,6 +7856,9 @@ void SinglePlayerMode::tick(double time_diff) {
 					continue;
 				}
 			}
+
+			// Retail timed item effects (game time = simulation time in missions)
+			tickRetailItems(actor, rpg, pc_entry.character().name(), time_diff);
 
 			// Tick temporary chem timers and skill cooldowns
 			if(rpg.rad_resist_timer > 0.0)
@@ -8483,6 +8569,268 @@ void SinglePlayerMode::tick(double time_diff) {
 				m_pending_next_map = std::move(next);
 			}
 		}
+	}
+}
+
+
+// ---------------------------------------------------------------------------------------------
+// Retail item use: timed consumables, books, traps, tool charges, natural attacks (catalogue §2)
+
+namespace {
+
+	class SoldierEffectHost : public RetailEffectHost {
+	  public:
+		SoldierEffectHost(SinglePlayerMode &mode, World &world, Actor *actor, SoldierRPG &rpg,
+						  string name)
+			: m_mode(mode), m_world(world), m_actor(actor), m_rpg(rpg), m_name(std::move(name)) {}
+
+		void adjustHP(int delta) override {
+			if(m_actor && !m_actor->isDead()) {
+				if(delta > 0)
+					delta = min(delta, max(0, soldierMaxHP(m_actor, &m_rpg) - m_actor->hitPoints()));
+				adjustActorHP(m_actor, delta);
+			} else if(m_rpg.saved_hp > 0) {
+				m_rpg.saved_hp =
+					clamp(m_rpg.saved_hp + delta, 1, max(1, retailDerivedStats(m_rpg).max_hp));
+			}
+		}
+		void message(const string &text) override {
+			m_mode.pushToast((m_name.empty() ? string() : m_name + " ") + text);
+		}
+		float random() override { return m_world.random(); }
+		void statsChanged() override {
+			if(m_actor && !m_actor->isDead())
+				m_actor->setMaxHitPoints(soldierMaxHP(m_actor, &m_rpg));
+			recalcMaxAP(m_rpg);
+		}
+
+	  private:
+		SinglePlayerMode &m_mode;
+		World &m_world;
+		Actor *m_actor;
+		SoldierRPG &m_rpg;
+		string m_name;
+	};
+
+	bool isUnarmedProgressionRace(const SoldierRPG &rpg) {
+		// races.txt: BOS ... BOSElder (incl. Ghoul, Mutant) share punch_table / kick_table
+		string race = toLower(rpg.race);
+		return race.empty() || race == "human" || race == "ghoul" || race == "mutant";
+	}
+
+	const WeaponProto *bestNaturalWeapon(const char *prefix, int first, int last,
+										 const SoldierRPG &rpg, int str) {
+		const WeaponProto *best = nullptr;
+		for(int v = first; v <= last; v++) {
+			ProtoIndex index = findProto(string(prefix) + std::to_string(v), ProtoId::weapon);
+			if(!index.isValid())
+				continue;
+			auto &proto = static_cast<const WeaponProto &>(getProto(index));
+			if(!proto.unarmed_req)
+				continue;
+			auto &req = *proto.unarmed_req;
+			if(rpg.level >= req.level && rpg.skills[(int)SkillId::unarmed] >= req.unarmed &&
+			   str >= req.str && rpg.agi >= req.agi)
+				best = &proto;
+		}
+		return best;
+	}
+
+	int retailSkillId(Str name) {
+		static const char *names[] = {"smallGuns", "bigGuns",	"energyWeapons", "unarmed",
+									  "meleeWeapons", "throwing", "firstAid",	   "doctor",
+									  "sneak",		"lockpick", "steal",		   "traps",
+									  "science",	"repair",	"pilot",		   "barter",
+									  "gambling",	"outdoorsman"};
+		for(int n = 0; n < arraySize(names); n++)
+			if(name == names[n])
+				return n;
+		return -1;
+	}
+
+}
+
+SoldierRPG *SinglePlayerMode::retailItemUser(Actor *actor, string &name) {
+	name.clear();
+	if(!actor || actor->isDead())
+		return nullptr;
+	PCIndex pc_idx = findPC(actor->ref());
+	if(PlayableCharacter *p = pc(pc_idx))
+		name = p->character().name();
+	else if(m_pc)
+		name = m_pc->character().name();
+	if(name.empty())
+		return nullptr;
+	SoldierRPG &rpg = soldierRPG(name);
+	return rpg.unconscious ? nullptr : &rpg;
+}
+
+int SinglePlayerMode::applyRetailConsumable(Actor *actor, SoldierRPG &rpg, const string &name,
+											const OtherItemProto &proto) {
+	SoldierEffectHost host(*this, m_world, actor, rpg, name);
+	return useRetailConsumable(rpg, proto, host);
+}
+
+bool SinglePlayerMode::consumeRetailItem(Actor *actor, SoldierRPG &rpg, const string &name,
+										 int entry_id) {
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(entry_id < 0 || entry_id >= inv.size() || inv[entry_id].item.type() != ItemType::other)
+		return false;
+	if(isRobotSoldier(rpg, actor)) {
+		pushToast("Robots are immune to biological chems!");
+		return false;
+	}
+	const auto &proto = static_cast<const OtherItemProto &>(inv[entry_id].item.proto());
+	// Chem Reliant / Chem Resistant / Flower Child addiction modifiers (FreeFT values)
+	float add_mult = 1.0f;
+	if(hasTrait(rpg, "Chem Reliant"))
+		add_mult *= 2.0f;
+	if(hasTrait(rpg, "Chem Resistant"))
+		add_mult *= 0.35f;
+	if(hasPerkName(rpg, "Flower Child"))
+		add_mult *= 0.50f;
+	inv.remove(entry_id, 1);
+	SoldierEffectHost host(*this, m_world, actor, rpg, name);
+	int healed = useRetailConsumable(rpg, proto, host, add_mult);
+	pushToast("Used " + proto.name + (healed > 0 ? " (+" + std::to_string(healed) + " HP)" : string()));
+	return true;
+}
+
+bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_id) {
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(entry_id < 0 || entry_id >= inv.size() || inv[entry_id].item.type() != ItemType::other)
+		return false;
+	const auto &proto = static_cast<const OtherItemProto &>(inv[entry_id].item.proto());
+	if(!proto.trap)
+		return false;
+	const auto &td = *proto.trap;
+	if(!isOneOf(td.kind, RetailTrapKind::pressure, RetailTrapKind::timer)) {
+		pushToast(proto.name + " can only be set on objects."); // retail Item / Trigger traps
+		return false;
+	}
+	// Retail "Set Trap" action cost (BOS.exe table): 4 AP
+	if(combatMode() != CombatMode::real_time &&
+	   !spendAP(float(retailApCost(ApCostType::set_trap)))) {
+		pushToast(format("Not enough AP to set % (% AP)", proto.name,
+						 retailApCost(ApCostType::set_trap)));
+		return false;
+	}
+	inv.remove(entry_id, 1);
+	PlacedMine mine;
+	mine.pos = actor->pos();
+	mine.owner_faction = actor->factionId();
+	mine.proto_id = proto.id;
+	mine.radius = max(1.0f, td.radius) * retail_tile_units;
+	mine.damage = hasPerkName(rpg, "Demolition Expert") ? 1.25f : 1.0f; // damage multiplier
+	mine.timed = td.kind == RetailTrapKind::timer;
+	// Timer mines: retail lets the player set the timer; Detonation TimeLo when given, else 5 s
+	// (mis06_dynamite: 5001 ms)
+	mine.arm_timer = mine.timed ? float(td.timer_ms > 0 ? td.timer_ms : 5000) * 0.001f : 1.5f;
+	m_placed_mines.push_back(mine);
+	pushToast(mine.timed ? format("Set % (% s)", proto.name, int(mine.arm_timer + 0.5f)) :
+						   "Set " + proto.name + "!");
+	return true;
+}
+
+bool SinglePlayerMode::useToolCharge(Actor *actor, SoldierRPG &rpg, const char *skill) {
+	if(!actor)
+		return false;
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	int best = -1, best_bonus = -1;
+	for(int idx = 0; idx < inv.size(); idx++) {
+		if(inv[idx].item.type() != ItemType::other || inv[idx].count <= 0)
+			continue;
+		auto &proto = static_cast<const OtherItemProto &>(inv[idx].item.proto());
+		if(proto.skill_use != skill || proto.uses <= 0)
+			continue;
+		if(proto.skillBonus(skill) > best_bonus) {
+			best_bonus = proto.skillBonus(skill);
+			best = idx;
+		}
+	}
+	if(best == -1)
+		return false;
+	auto &proto = static_cast<const OtherItemProto &>(inv[best].item.proto());
+	int &used = rpg.tool_uses[proto.id];
+	if(++used >= proto.uses) {
+		used = 0;
+		inv.remove(best, 1);
+		pushToast(proto.name + " used up.");
+	}
+	return true;
+}
+
+bool SinglePlayerMode::useRetailItem(Actor *actor, const Item &item, bool &handled) {
+	handled = false;
+	if(item.isDummy() || item.type() != ItemType::other)
+		return false;
+	const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+	bool is_book = !proto.book_skill.empty();
+	bool is_consumable = proto.isRetailConsumable() && proto.id != "stimpak" &&
+						 isOneOf(proto.category, "drug", "drink", "food");
+	if(!proto.trap && !is_book && !is_consumable)
+		return false;
+	handled = true;
+
+	string name;
+	SoldierRPG *rpg = retailItemUser(actor, name);
+	if(!rpg)
+		return false;
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	int entry_id = inv.find(item);
+	if(entry_id == -1)
+		return false;
+
+	if(proto.trap)
+		return placeRetailTrap(actor, *rpg, entry_id);
+	if(!hasAPForItemUse(*this, rpg)) {
+		pushToast("Not enough AP to use " + proto.name);
+		return false;
+	}
+	UseItemAPGuard ap_guard(*this, inv);
+	if(is_book) {
+		int skill = retailSkillId(proto.book_skill);
+		if(skill == -1)
+			return false;
+		inv.remove(entry_id, 1);
+		// Retail books name only the skill; the increment is the engine's (FreeFT: +5, +8 with
+		// Comprehension)
+		int gain = hasPerkName(*rpg, "Comprehension") ? 8 : 5;
+		rpg->skills[skill] = min(retail::skill_cap, rpg->skills[skill] + gain);
+		pushToast("Read " + proto.name + ": +" + std::to_string(gain) + " " +
+				  SoldierRPG::skillName(skill) + "!");
+		return true;
+	}
+	return consumeRetailItem(actor, *rpg, name, entry_id);
+}
+
+void SinglePlayerMode::tickRetailItems(Actor *actor, SoldierRPG &rpg, const string &name,
+									   double game_seconds) {
+	SoldierEffectHost host(*this, m_world, actor, rpg, name);
+	if(actor && !actor->isDead()) {
+		const auto &armour = actor->inventory().armour();
+		syncEquipmentEffects(rpg, armour.isDummy() ? nullptr : &armour.proto(), host);
+	}
+	advanceTimedEffects(rpg, game_seconds, host);
+
+	// Retail unarmed progression: punchVersion0-7 / kickVersion1-7 by level, Unarmed, ST, AG
+	if(actor && !actor->isDead() && isUnarmedProgressionRace(rpg) && !isRobotSoldier(rpg, actor)) {
+		int str = effectiveStrength(rpg, actor);
+		auto *punch = bestNaturalWeapon("_punch_v", 0, 7, rpg, str);
+		auto *kick = bestNaturalWeapon("_kick_v", 1, 7, rpg, str);
+		if(punch || kick)
+			actor->setNaturalWeapons(punch, kick);
+	}
+}
+
+void SinglePlayerMode::advanceSquadGameTime(double game_seconds) {
+	auto &state = campaignState();
+	for(const auto &name : state.squad_roster) {
+		auto it = state.soldiers.find(name);
+		if(it == state.soldiers.end() || it->second.kia)
+			continue;
+		SoldierEffectHost host(*this, m_world, nullptr, it->second, name);
+		advanceTimedEffects(it->second, game_seconds, host);
 	}
 }
 

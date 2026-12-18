@@ -198,6 +198,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	Maybe<AttackMode> validateAttackMode(Maybe<AttackMode>) const;
 
+	// Natural (unarmed) attacks: per-actor override of the proto's punch / kick weapon
+	// (retail punchVersion / kickVersion progression, chosen by the game mode; not saved).
+	void setNaturalWeapons(const WeaponProto *punch, const WeaponProto *kick);
+	const WeaponProto *punchWeapon() const;
+	const WeaponProto *kickWeapon() const;
+	// Weapon used by the current attack (kick weapon for kicks, else the equipped one)
+	Weapon attackWeapon() const;
+
 	const FBox shootingBox(const Weapon &weapon) const override;
 	float accuracy(const Weapon &weapon) const override;
 	using ThinkingEntity::estimateHitChance;
@@ -275,6 +283,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float m_leg_cripple_timer = 0.0f;
 	float m_eye_cripple_timer = 0.0f;
 	int m_bonus_ac = 0;
+	const WeaponProto *m_punch_override = nullptr;
+	const WeaponProto *m_kick_override = nullptr;
 };
 
 }

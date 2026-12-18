@@ -270,6 +270,9 @@ NEW_OTHER = {
     'happy_pie': 'items/Food/happyPie.ent',
     'meat_pie': 'items/Food/meat.ent',
     'stinky_meat_platter': 'items/Food/stinkyFood.ent',
+    # retail timer mines (FreeFT's `dynamite` / `c4_explosive` weapons stay throwables)
+    'dynamite_charge': 'weapons/Explosives/dynamite.ent',
+    'plastique': 'weapons/Explosives/plastique.ent',
     # books / magazines / papers
     'zen_and_piloting': 'items/Books/pilotBook.ent',
     'tricks_and_traps': 'items/Books/trapsBook.ent',
@@ -325,6 +328,19 @@ NEW_OTHER = {
     'puffer_mine': 'weapons/Explosives/pufferMine.ent',
 }
 STATUS_NAMES = ('hitPoints', 'radPoints', 'poisonPoints')
+
+# Natural attacks (tables/races.txt punch_table / kick_table). Humanoid races (BOS ... BOSElder,
+# incl. Ghoul and Mutant) use the punchVersion0-7 / kickVersion1-7 progression; other races have
+# one fixed punch and kick entity. FreeFT actor id -> retail RaceIndex for the fixed ones.
+DEF_RACES = FT_AI + '/extracted/bos_unpacked/tables/races.txt'
+PROGRESSION_RACE = 0   # BOS row of the (identical) humanoid progression tables
+ACTOR_RACE = {
+    'deathclaw': 16, 'deathclaw_baby': 17, 'roach_small': 18, 'roach_big': 19, 'roach_king': 19,
+    'robot': 20, 'robot_pacification': 21, 'robot_lifter': 22, 'robot_hover': 23,
+    'robot_tank': 24, 'robot_behemoth': 25, 'robot_security': 26, 'robot_scurry': 27,
+    'dog': 28, 'wasp': 29, 'rad_scorpion': 30, 'rat': 31, 'brahmin': 32, 'brahmin_tippable': 32,
+    'komodo': 33, 'wolf': 41,
+}
 
 # FreeFT class for retail "Weapon Item Type" (new protos only)
 ITEM_TYPE_CLASS = {
@@ -442,6 +458,8 @@ def fmt(v):
 
 
 def mode_kind(m):
+    if m.get('Range Class') == 'Thrown':
+        return 'throw'
     ap = AP_TYPES.get(m.get('Action Cost (type)'), '')
     if ap.startswith('ranged'):
         return 'ranged'
@@ -469,6 +487,7 @@ def default_ap(kind):
 
 
 MELEE_MODES = ['thrust', 'slash', 'swing', 'punch', 'kick']
+ALT_MELEE_MODES = ['thrust', 'slash', 'swing']
 
 
 def map_modes(retail_modes, freeft_modes, report, wid):
@@ -494,6 +513,13 @@ def map_modes(retail_modes, freeft_modes, report, wid):
                     break
             if target is None and cands:
                 target = cands[0]
+            if target is None:
+                # Further retail melee modes (thrust + swing, cattle prod overload, jab, ...):
+                # use a melee attack mode the weapon class has no animation for; the actor
+                # plays the class's melee animation for it (ActorArmourProto::attackAnimId).
+                alts = [x for x in ALT_MELEE_MODES if x not in used and x not in freeft_modes]
+                if alts:
+                    target = alts[0]
         if target is None or target in used:
             report.append('%s: retail mode %r has no FreeFT attack mode' % (wid, m.get('Display Name')))
             continue
@@ -504,7 +530,8 @@ def map_modes(retail_modes, freeft_modes, report, wid):
 
 def mode_string(attack_mode, m):
     kind = mode_kind(m)
-    ap = AP_TYPES.get(m.get('Action Cost (type)')) or default_ap(kind)
+    # a missing field is the enum's default value 0 = 'H2H (Jab)' (only the punch jab modes)
+    ap = AP_TYPES.get(m.get('Action Cost (type)')) or 'h2h_jab'
     rc = RANGE_CLASSES.get(m.get('Range Class'))
     if rc is None:
         rc = {'ranged': 'short_range', 'throw': 'thrown', 'melee': 'melee', 'h2h': 'hand2hand'}[kind]
@@ -531,6 +558,7 @@ class Generator:
         self.ents = load_entities(args.entities)
         self.loc = load_locale(args.locale)
         self.sprites_dir = args.sprites
+        self.races = args.races
         self.doc = fods.Document(args.fods)
         self.report = []
         self.by_sprite = {}
@@ -616,6 +644,10 @@ class Generator:
 
         mapped = map_modes(modes, new_modes, self.report, rid)
         sh.set(rid, 'modes', ';'.join(mode_string(a, m) for a, m in mapped))
+        extra = [a for a, _ in mapped if a not in new_modes]
+        if extra:
+            new_modes = [m for m in order if m in set(new_modes) | set(extra)]
+            sh.set(rid, 'attack_modes', ' '.join(new_modes))
 
         mn, mx = e.get('Minimum Damage'), e.get('MaximumDamage')
         if mn is None:
@@ -642,8 +674,8 @@ class Generator:
         burst = by_mode.get('burst')
         sh.set(rid, 'burst_ammo', fmt(int(burst.get('Ammo Usage', 1))) if burst else
                (sh.get(rid, 'burst_ammo') and '1'))
-        primary = next((by_mode[k] for k in ('single', 'throwing', 'thrust', 'slash', 'swing',
-                                             'punch', 'kick') if k in by_mode), None)
+        # primary: the first retail mode that is not a burst (retail Mode[0] order)
+        primary = next((m for a, m in mapped if a != 'burst'), None)
         if primary:
             ap = AP_TYPES.get(primary.get('Action Cost (type)')) or default_ap(mode_kind(primary))
             sh.set(rid, 'ap_single', fmt(AP_COST[ap]))
@@ -922,12 +954,38 @@ class Generator:
             else:
                 sh.set(rid, 'addiction', '')
             sh.set(rid, 'overdose', fmt(e.get('Overdose Points', '')))
+        if t == 'Book':
+            sh.set(rid, 'book_skill', e.get('Skill Effected') or 'smallGuns')
+        if t == 'Trap':
+            self.fill_trap(sh, rid, e)
         if t in ('Lockpick', 'SkillConsumable'):
             eff = attribs(e, 'Effect')
             sh.set(rid, 'skill_bonus', ' '.join('%s:%d' % (ATTRIB_NAMES[k], v)
                                                 for k, v in sorted(eff.items()) if k in ATTRIB_NAMES))
             sh.set(rid, 'skill_use', e.get('skillType', ''))
             sh.set(rid, 'uses', fmt(e.get('Number of uses', '')))
+
+    def fill_trap(self, sh, rid, e):
+        """Retail Trap entity: kind, damage, radius (tiles), ammo variant, disarm difficulty,
+        timer (ms; retail timer mines are set by the player, Detonation TimeLo when given)."""
+        kind = (e.get('Trap Type') or e.get('Item Type') or '').lower()
+        kind = {'pressure mine': 'pressure', 'timer mine': 'timer', 'trigger mine': 'trigger',
+                'item trap': 'item'}.get(kind, 'pressure')
+        sh.set(rid, 'trap_kind', kind)
+        mn, mx = e.get('Min Damage'), e.get('Max Damage')
+        sh.set(rid, 'trap_damage', '%d:%d' % (mn or 0, mx if mx is not None else (mn or 0))
+               if (mn or mx) else '')
+        base = e.get('Damage Base Type') or 'normal'
+        sh.set(rid, 'trap_damage_type', DAMAGE_TYPES.get(base, 'explosive' if base == 'normal'
+                                                          else ''))
+        sp = e.get('Damage Special Type')
+        sh.set(rid, 'trap_special', sp if sp in SPECIALS else '')
+        sh.set(rid, 'trap_radius', fmt(float(e.get('Damage Radius') or 0)))
+        dmg, arm = AMMO_VARIANTS[e.get('Ammo Variant')]
+        sh.set(rid, 'trap_variant', '%s:%s' % (fmt(dmg), fmt(arm)))
+        sh.set(rid, 'trap_difficulty', fmt(e.get('Difficulty', '')))
+        lo = e.get('Detonation TimeLo')
+        sh.set(rid, 'trap_timer', fmt(lo) if lo and lo > 0 else '')
 
     def others(self):
         sh = self.doc.sheet('Other_items')
@@ -952,8 +1010,88 @@ class Generator:
             elif rid not in OTHER_MAP:
                 self.report.append('other %s: no retail entity' % rid)
 
+    # -- natural attacks
+    def natural_proto(self, rid, template, path, req=None):
+        sh = self.doc.sheet('Weapons')
+        if rid not in sh.rows:
+            sh.add_row(rid)
+        for col in ('class_id', 'impact_id', 'attack_modes', 'sound_prefix', 'damage_mod'):
+            sh.set(rid, col, sh.get(template, col))
+        sh.set(rid, 'attack_modes', sh.get(template, 'attack_modes'))
+        self.fill_weapon(rid, path)
+        sh.set(rid, 'unarmed_req', '|'.join(str(v) for v in req) if req else '')
+
+    def natural(self, races_path):
+        text = open(races_path, encoding='latin-1').read()
+
+        def str_list(name):
+            body = re.search(name + r'\s*=\s*\{(.*?)\}', text, re.S).group(1)
+            body = re.sub(r'//[^\n]*', '', body)
+            return re.findall(r'"([^"]*)"', body)   # commas are optional separators
+
+        def table(name):
+            body = re.search(name + r'\s*=\s*\{(.*?)\n\}', text, re.S).group(1)
+            rows = []
+            for line in body.splitlines():
+                line = line.split('//')[0]
+                m = re.match(r'\s*\{([^}]*)\}', line)
+                if m:
+                    rows.append([int(v) for v in re.split(r'[,\s]+', m.group(1)) if v])
+            return rows
+
+        ents = {'punch': str_list('punch_entities'), 'kick': str_list('kick_entities')}
+        tables = {'punch': table('punch_table'), 'kick': table('kick_table')}
+        folder = {'punch': 'Punches', 'kick': 'Kicks'}
+        sh = self.doc.sheet('Weapons')
+
+        def ent_path(kind, idx):
+            name = ents[kind][idx]
+            for k in (kind, 'kick' if kind == 'punch' else 'punch'):
+                for p in self.ents:
+                    if p.lower() == ('weapons/%s/%s.ent' % (folder[k], name)).lower():
+                        return p
+            return None
+
+        count = 0
+        # humanoid progression: _punch_v0.._punch_v7, _kick_v1.._kick_v7
+        for kind, template in (('punch', '_punch_light'), ('kick', '_kick_light')):
+            for race, idx, level, unarmed, st, ag in tables[kind]:
+                if race != PROGRESSION_RACE:
+                    continue
+                path = ent_path(kind, idx)
+                self.natural_proto('_%s_v%d' % (kind, idx), template, path, (level, unarmed, st, ag))
+                count += 1
+
+        # fixed natural attacks of creatures and robots
+        actors = self.doc.sheet('Actors')
+        for aid, race in ACTOR_RACE.items():
+            if aid not in actors.rows:
+                self.report.append('natural: actor %s not in Actors sheet' % aid)
+                continue
+            for kind in ('punch', 'kick'):
+                rows = [r for r in tables[kind] if r[0] == race]
+                path = ent_path(kind, rows[0][1]) if rows else None
+                if not path:
+                    continue
+                kinds = {mode_kind(m) for m in modes_of(self.ents[path])}
+                if kinds & {'ranged', 'throw'}:
+                    self.report.append('natural: %s %s %s is a ranged innate weapon, kept FreeFT %s'
+                                       % (aid, kind, path, actors.get(aid, kind + '_weapon')))
+                    continue
+                col = kind + '_weapon'
+                cur = actors.get(aid, col)
+                template = cur if not cur.startswith('_nat_') else sh.get(cur, 'template')
+                rid = '_nat_%s_%s' % (kind, os.path.splitext(os.path.basename(path))[0].lower())
+                if rid not in sh.rows or not sh.get(rid, 'template'):
+                    self.natural_proto(rid, template, path)
+                    sh.set(rid, 'template', template)
+                    count += 1
+                actors.set(aid, col, rid)
+        self.report.append('natural attack protos: %d' % count)
+
     def run(self):
         self.weapons()
+        self.natural(self.races)
         self.ammo()
         self.armours()
         self.others()
@@ -965,6 +1103,7 @@ def main():
     ap.add_argument('--entities', default=DEF_ENTITIES)
     ap.add_argument('--locale', default=DEF_LOCALE)
     ap.add_argument('--sprites', default=DEF_SPRITES)
+    ap.add_argument('--races', default=DEF_RACES)
     ap.add_argument('--fods', default=os.path.join(ROOT, 'data', 'tables.fods'))
     ap.add_argument('-q', '--quiet', action='store_true')
     args = ap.parse_args()

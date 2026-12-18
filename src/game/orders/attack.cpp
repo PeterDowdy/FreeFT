@@ -64,7 +64,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 	DASSERT(order.m_mode);
 	auto mode = *order.m_mode;
 
-	Weapon weapon = order.m_is_kick_weapon ? Weapon(*m_actor.kick_weapon) : m_inventory.weapon();
+	Weapon weapon = order.m_is_kick_weapon && kickWeapon() ? Weapon(*kickWeapon()) : m_inventory.weapon();
 
 	FBox target_box;
 	if(target) {

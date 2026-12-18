@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/entity.h"
+#include "game/retail_effects.h"
 
 namespace game {
 
@@ -40,11 +41,18 @@ struct OtherItemProto : public ProtoImpl<OtherItemProto, ItemProto, ProtoId::oth
 	vector<Pair<string, int>> skill_bonus;
 	string skill_use; // SkillConsumable skillType (firstAid, doctor, repair)
 	int uses = 0;	  // SkillConsumable charges
+	// Retail timed consumable data (see retail_effects.h)
+	vector<RetailStage> stages;
+	Maybe<RetailAddiction> addiction;
+	int overdose = 0;
+	string book_skill; // retail Book "Skill Effected"
+	Maybe<RetailTrapData> trap;
 
 	int skillBonus(Str skill) const;
 	int statusEffect(Str name) const;
 	bool isRetailConsumable() const {
-		return !instant_attrib.empty() || !status_effects.empty();
+		return !instant_attrib.empty() || !status_effects.empty() || !stages.empty() ||
+			   addiction;
 	}
 };
 

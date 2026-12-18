@@ -362,7 +362,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			auto *sp = m_world ? dynamic_cast<SinglePlayerMode *>(m_world->gameMode()) : nullptr;
 			auto modes = w.attackModes();
 			bool has_single = bool(modes & AttackMode::single);
-			bool has_burst = bool(modes & AttackMode::burst);
+			auto alt_melee = w.proto().alternateMeleeMode();
+			bool has_burst = bool(modes & AttackMode::burst) || bool(alt_melee);
 			bool has_aimed = !w.isDummy() && has_single;
 			bool has_reload = w.proto().max_ammo > 0;
 
@@ -436,7 +437,7 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 				} else if(cur == st_burst) {
 					if(has_reload)
 						next = st_reload;
-					else if(has_single)
+					else if(has_single || alt_melee)
 						next = st_single;
 				} else if(cur == st_reload) {
 					if(has_single)
@@ -461,6 +462,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 						sp->pushToast("Fire Mode: Single");
 					else if(next == st_aimed)
 						sp->pushToast("Fire Mode: Aimed (Head)");
+					else if(next == st_burst && alt_melee && !(modes & AttackMode::burst))
+						sp->pushToast("Attack Mode: " + w.proto().findMode(*alt_melee)->name);
 					else if(next == st_burst)
 						sp->pushToast("Fire Mode: Burst");
 					else if(next == st_reload)
@@ -478,12 +481,17 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 				return true;
 			}
 
-			if(has_single && has_burst) {
+			if((has_single || alt_melee) && has_burst) {
 				m_prefer_burst = !m_prefer_burst;
 				if(sp) {
 					if(m_prefer_burst)
 						sp->setAimZone(0, actor);
-					sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
+					if(alt_melee && !(modes & AttackMode::burst)) {
+						auto mode = m_prefer_burst ? *alt_melee : *actor->validateAttackMode(none);
+						const auto *wmode = w.proto().findMode(mode);
+						sp->pushToast("Attack Mode: " + (wmode ? wmode->name : string("melee")));
+					} else
+						sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
 				} else {
 					if(m_prefer_burst)
 						s_mp_aimed = false;
@@ -702,6 +710,8 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_hud_weapon->setAmmoCount(actor->inventory().ammo().count);
 		if(m_prefer_burst && (weapon.attackModes() & AttackMode::burst))
 			m_hud_weapon->setAttackMode(AttackMode::burst);
+		else if(auto alt = weapon.proto().alternateMeleeMode(); m_prefer_burst && alt)
+			m_hud_weapon->setAttackMode(*alt);
 		else if(auto mode = actor->validateAttackMode(none))
 			m_hud_weapon->setAttackMode(*mode);
 		else if(weapon.attackModes() & AttackMode::single)

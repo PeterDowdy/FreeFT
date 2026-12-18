@@ -59,7 +59,7 @@ void Impact::applyDamage() {
 	float armour_mult = 1.0f;
 	if(source && source->typeId() == EntityId::actor) {
 		const auto &inventory = static_cast<const Actor *>(source)->inventory();
-		const Weapon &weapon = inventory.weapon();
+		const Weapon weapon = static_cast<const Actor *>(source)->attackWeapon();
 		const WeaponProto &wp = weapon.proto();
 		bool matches_impact =
 			(wp.impact.isValid() && &(*wp.impact) == &m_proto) ||

@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/character_rules.h"
+#include "game/retail_effects.h"
 
 #include "game/single_player_mode.h"
 #include <algorithm>
@@ -342,6 +343,7 @@ RetailDerivedStats retailDerivedStats(const SoldierRPG &rpg) {
 		if(t != (int)RetailDamageType::fire)
 			d.resist[t] += 15 * rank("Hide of Scars");
 	}
+	applyTimedEffects(rpg, d); // retail chem stages, withdrawal, armour Effect attribs
 	return d;
 }
 
