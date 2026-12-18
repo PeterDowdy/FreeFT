@@ -5421,7 +5421,7 @@ void Controller::update(double time_diff) {
 
 			if(pan.x != 0.0f || pan.y != 0.0f) {
 				pan = float2(clamp(pan.x, -1.0f, 1.0f), clamp(pan.y, -1.0f, 1.0f));
-				float pan_speed = 650.0f * clamp(m_config.scroll_speed, 0.25f, 4.0f);
+				float pan_speed = 650.0f;
 				float step = pan_speed * float(min(time_diff, 0.1));
 				m_view_pos += int2(int(std::round(pan.x * step)), int(std::round(pan.y * step)));
 			}
@@ -6894,9 +6894,8 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		(void)selected;
 	}
 
-	if(m_config.show_tooltips)
-		for(int i = 0; i < count; i++)
-			if(FRect card = squadTabRect(vp_size, i); pointInRect(mpos, card)) {
+	for(int i = 0; i < count; i++)
+		if(FRect card = squadTabRect(vp_size, i); pointInRect(mpos, card)) {
 				hud::HudButton::drawTooltipBox(canvas, card, squadTabTooltip(i), 1.0f, 2.0f,
 											   vp_size.x - 2.0f);
 				break;
@@ -9478,8 +9477,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 				  stdFormat("%03d", pct));
 	}
 	// Retail help_text useskill = "Use %s Skill (%d)" (skill name, Skilldex hotkey 1..8)
-	if(m_config.show_tooltips)
-		for(int i = 0; i < 8; i++) {
+	for(int i = 0; i < 8; i++) {
 			float ry = panel.y() + h * ((86.0f + i * 38.0f) / 472.0f);
 			FRect hit_box(panel.x() + w * (20.0f / 200.0f), ry, panel.x() + w * (158.0f / 200.0f),
 						  ry + h * (28.0f / 472.0f));

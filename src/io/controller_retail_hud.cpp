@@ -145,7 +145,7 @@ void Controller::drawAccuracyGauge(Canvas2D &canvas) const {
 		}
 	}
 	float2 mp = float2(m_last_mouse_pos);
-	if(inRect(mp, r) && m_config.show_tooltips) {
+	if(inRect(mp, r)) {
 		auto &font = res::getFont("liberation_16");
 		string tip = stdFormat("%d%% - ", sp->sentryThreshold(sp->activePCIndex())) +
 					 locale::helpText("right_accuracy", "Right Click - Set accuracy threshold");

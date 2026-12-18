@@ -239,15 +239,6 @@ void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
 	drawTargetWindow(canvas);
 	drawPerkWindow(canvas);
 	drawTagPicker(canvas);
-	// Gamma slider (Options > Video): FreeFT has no gamma ramp, approximate with a full-screen
-	// brighten/darken wash so the setting is not inert.
-	if(float g = m_config.gamma; std::abs(g - 1.0f) > 0.01f) {
-		float a = g > 1.0f ? clamp((g - 1.0f) * 0.30f, 0.0f, 0.25f) :
-							 clamp((1.0f - g) * 0.70f, 0.0f, 0.45f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(FRect(float2(0.0f), float2(canvas.viewport().size())),
-							 g > 1.0f ? FColor(1.0f, 1.0f, 1.0f, a) : FColor(0.0f, 0.0f, 0.0f, a));
-	}
 	drawGameSetup(canvas);
 	drawWarningBox(canvas);
 }
