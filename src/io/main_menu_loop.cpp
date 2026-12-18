@@ -1128,6 +1128,12 @@ class SelectCharDialog : public ui::Window {
 		rpg.lck = p.stats[6];
 		rpg.race = s_race_ids[p.race_idx];
 		rpg.actor_proto = p.female ? "female" : "male";
+		{
+			string port = p.portrait ? string(p.portrait) : string();
+			if(port.starts_with("char/"))
+				port = port.substr(5);
+			rpg.portrait_icon = port;
+		}
 		SinglePlayerMode::clampRacialStats(rpg);
 		rpg.tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
 		for(int sk : rpg.tag_skills) {
@@ -1594,6 +1600,14 @@ class CharCreateDialog : public ui::Window {
 		rpg.lck = m_stats[6];
 		rpg.race = s_race_ids[m_race_idx];
 		rpg.actor_proto = m_female ? "female" : "male";
+		if(m_premade_idx > 0 && m_premade_idx <= (int)arraySize(s_premade_initiates)) {
+			string port = s_premade_initiates[m_premade_idx - 1].portrait;
+			if(port.starts_with("char/"))
+				port = port.substr(5);
+			rpg.portrait_icon = port;
+		} else {
+			rpg.portrait_icon = m_female ? "mp_hf01" : "CORE_prefab1";
+		}
 		SinglePlayerMode::clampRacialStats(rpg);
 		rpg.tag_skills = m_tag_skills;
 		for(int sk : rpg.tag_skills) {

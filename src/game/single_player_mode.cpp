@@ -45,6 +45,7 @@ const char *SoldierRPG::skillName(int idx) {
 static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 	SoldierRPG rpg;
 	if(name == "Rex") {
+		rpg.portrait_icon = "CORE_rex";
 		rpg.str = 6;
 		rpg.per = 5;
 		rpg.end = 7;
@@ -58,6 +59,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
 	} else if(name == "Stitch") {
+		rpg.portrait_icon = "CORE_prefab5";
 		rpg.str = 5;
 		rpg.per = 6;
 		rpg.end = 6;
@@ -72,6 +74,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.tag_skills = {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science};
 	} else if(name == "Farsight") {
 		rpg.actor_proto = "female";
+		rpg.portrait_icon = "CORE_prefab3";
 		rpg.str = 5;
 		rpg.per = 9;
 		rpg.end = 5;
@@ -85,6 +88,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
 	} else if(name == "Jax") {
+		rpg.portrait_icon = "CORE_prefab4";
 		rpg.str = 9;
 		rpg.per = 6;
 		rpg.end = 8;
@@ -98,6 +102,8 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::big_guns, (int)SkillId::melee, (int)SkillId::throwing};
 	} else if(name == "Ice") {
+		rpg.actor_proto = "female";
+		rpg.portrait_icon = "mp_hf02";
 		rpg.str = 6;
 		rpg.per = 8;
 		rpg.end = 6;
@@ -841,6 +847,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "      <saved_hp>" << s.saved_hp << "</saved_hp>\n";
 		file << "      <actor_proto>" << xmlEscape(s.actor_proto.empty() ? string("male") : s.actor_proto)
 			 << "</actor_proto>\n";
+		if(!s.portrait_icon.empty())
+			file << "      <portrait_icon>" << xmlEscape(s.portrait_icon) << "</portrait_icon>\n";
 		file << "      <equipped_weapon>" << xmlEscape(s.equipped_weapon) << "</equipped_weapon>\n";
 		file << "      <equipped_armour>" << xmlEscape(s.equipped_armour) << "</equipped_armour>\n";
 		file << "      <equipped_ammo>" << xmlEscape(s.equipped_ammo) << "</equipped_ammo>\n";
@@ -1117,6 +1125,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			} else if(extractXmlTag(line, "actor_proto", val)) {
 				if(!val.empty())
 					cur_soldier.actor_proto = std::move(val);
+			} else if(extractXmlTag(line, "portrait_icon", val)) {
+				if(!val.empty())
+					cur_soldier.portrait_icon = std::move(val);
 			} else if(extractXmlTag(line, "equipped_weapon", val)) {
 				cur_soldier.equipped_weapon = std::move(val);
 			} else if(extractXmlTag(line, "equipped_armour", val)) {
@@ -1481,16 +1492,30 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			roster.push_back("Rex");
 		if(!is_bunker && roster.size() == 1 && state.hired_recruits.count("Farsight") == 0 &&
 		   state.hired_recruits.count("Stitch") == 0) {
-			if(roster[0] != "Farsight") {
-				roster.push_back("Farsight");
-				state.hired_recruits.insert("Farsight");
-				soldierRPG("Farsight");
+			auto addPartner = [&](const char *partner) {
+				if(std::find(roster.begin(), roster.end(), partner) == roster.end()) {
+					roster.push_back(partner);
+					state.hired_recruits.insert(partner);
+					soldierRPG(partner);
+				}
+			};
+			if(roster[0] != "Farsight")
+				addPartner("Farsight");
+			if(roster[0] != "Stitch")
+				addPartner("Stitch");
+			if(roster.size() < 3)
+				addPartner("Rex");
+			if(roster.size() < 3)
+				addPartner("Jax");
+		}
+		// Deduplicate roster preserving order
+		{
+			vector<string> dedup;
+			for(const auto &rname : roster) {
+				if(std::find(dedup.begin(), dedup.end(), rname) == dedup.end())
+					dedup.push_back(rname);
 			}
-			if(roster[0] != "Stitch") {
-				roster.push_back("Stitch");
-				state.hired_recruits.insert("Stitch");
-				soldierRPG("Stitch");
-			}
+			roster = std::move(dedup);
 		}
 		if(is_bunker && roster.size() > 1) {
 			vector<string> surviving;
@@ -1523,10 +1548,23 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		string proto_id = rpg.actor_proto.empty() ? string("male") : rpg.actor_proto;
 		if(!findProto(proto_id, ProtoId::actor).isValid())
 			proto_id = "male";
-		string icon_id = "CORE_prefab2";
-		auto icons = Character::findIcons(proto_id);
-		if(!icons.empty())
-			icon_id = icons[0];
+		string icon_id = rpg.portrait_icon;
+		if(icon_id.empty()) {
+			if(name == "Mick")
+				icon_id = "CORE_prefab1";
+			else if(name == "Rex")
+				icon_id = "CORE_rex";
+			else if(name == "Farsight")
+				icon_id = "CORE_prefab3";
+			else if(name == "Jax")
+				icon_id = "CORE_prefab4";
+			else if(name == "Stitch")
+				icon_id = "CORE_prefab5";
+			else if(name == "Ice")
+				icon_id = "mp_hf02";
+			else
+				icon_id = (proto_id == "female") ? "mp_hf01" : "CORE_prefab1";
+		}
 		Character member(name, icon_id, proto_id);
 		client.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 	}
@@ -1563,7 +1601,14 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		} else {
 			inv = defaultSquadInventory();
 		}
-		respawnPC(PCIndex(0, i), m_pc_spawn_zones[i % (int)m_pc_spawn_zones.size()], inv);
+		bool spawned = respawnPC(PCIndex(0, i), m_pc_spawn_zones[i % (int)m_pc_spawn_zones.size()], inv);
+		if(!spawned) {
+			for(size_t z = 0; z < m_pc_spawn_zones.size() && !spawned; z++)
+				spawned = respawnPC(PCIndex(0, i), m_pc_spawn_zones[z], inv);
+		}
+		if(!spawned)
+			printf("Warning: Failed to spawn squad member '%s' on '%s'\n", spawn_names[i].c_str(),
+				   map_name.c_str());
 
 		if(PlayableCharacter *p = pcAt(i)) {
 			if(Actor *actor = m_world.refEntity<Actor>(p->entityRef())) {
@@ -8057,26 +8102,26 @@ void SinglePlayerMode::tick(double time_diff) {
 	if(!overlapping_radiation)
 		m_in_radiation_zone = false;
 
-	// Squad AI stances for idle non-active alive PCs in Real-Time mode
-	if(combatMode() == CombatMode::real_time && pcCount() > 1) {
+	// Squad AI stances for all alive idle PCs in CTB and Real-Time modes
+	if(combatMode() == CombatMode::real_time || combatMode() == CombatMode::ctb) {
 		Actor *leader = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
 		int follow_slot = 1;
 		for(int i = 0; i < pcCount(); i++) {
-			if(i == m_active_pc)
-				continue;
 			PlayableCharacter *p = pcAt(i);
 			if(!p)
 				continue;
 			Actor *actor = m_world.refEntity<Actor>(p->entityRef());
 			if(!actor || actor->isDead())
 				continue;
-			int my_slot = follow_slot++;
-			const SoldierRPG &rpg = soldierRPG(p->character().name());
+			bool is_active = (i == m_active_pc);
+			int my_slot = is_active ? 0 : follow_slot++;
+			SoldierRPG &rpg = soldierRPG(p->character().name());
 			if(rpg.in_vehicle || rpg.unconscious || actor->currentOrder() != OrderTypeId::idle)
 				continue;
 
 			if(m_squad_stance == SquadStance::follow) {
-				if(leader && !leader->isDead() && distance(actor->pos(), leader->pos()) > 14.0f) {
+				if(!is_active && leader && !leader->isDead() &&
+				   distance(actor->pos(), leader->pos()) > 14.0f) {
 					float3 target =
 						leader->pos() +
 						computeFormationOffset(m_squad_formation, my_slot, leader->dirAngle());
@@ -8088,19 +8133,21 @@ void SinglePlayerMode::tick(double time_diff) {
 					actor->setOrder(POrder(new MoveOrder(dest_i, true)), true);
 				}
 			} else {
-				float range = 22.0f;
+				const Weapon &w = actor->inventory().weapon();
+				float w_range = w.isDummy() ? 10.0f : max(12.0f, max(w.proto().ranged_range, w.proto().melee_range));
+				float range = w_range;
 				if(m_squad_stance == SquadStance::aggressive)
-					range = 28.0f;
+					range = max(36.0f, w_range);
 				else if(m_squad_stance == SquadStance::defensive)
-					range = 16.0f;
+					range = max(18.0f, w_range * 0.65f);
 				else if(m_squad_stance == SquadStance::guard)
-					range = 22.0f;
+					range = max(26.0f, w_range * 0.85f);
 
 				Actor *best_hostile = nullptr;
 				float best_dist = range;
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					Actor *other = m_world.refEntity<Actor>(n);
-					if(!other || other->factionId() <= 0 || other->isDead())
+					if(!other || other->factionId() <= 0 || other->isDead() || other->isDying())
 						continue;
 					float d = distance(actor->pos(), other->pos());
 					if(d <= best_dist && actor->canSee(other->ref(), false)) {
@@ -8108,8 +8155,60 @@ void SinglePlayerMode::tick(double time_diff) {
 						best_hostile = other;
 					}
 				}
-				if(best_hostile)
-					actor->setOrder(POrder(new AttackOrder(none, best_hostile->ref())), true);
+				if(best_hostile) {
+					// Auto-reload if magazine is empty and compatible ammo is in backpack
+					if(w.needAmmo() && actor->inventory().ammo().count == 0) {
+						int ammo_id = actor->inventory().find(actor->inventory().ammo().item);
+						if(ammo_id == -1) {
+							for(int k = 0; k < actor->inventory().size(); k++) {
+								if(w.canUseAmmo(actor->inventory()[k].item)) {
+									ammo_id = k;
+									break;
+								}
+							}
+						}
+						if(ammo_id != -1) {
+							float reload_ap = float(w.proto().ap_reload > 0 ? w.proto().ap_reload : 2);
+							if(combatMode() != CombatMode::ctb || rpg.ap >= reload_ap) {
+								if(combatMode() == CombatMode::ctb)
+									rpg.ap = max(0.0f, rpg.ap - reload_ap);
+								actor->setOrder(
+									POrder(new EquipItemOrder(actor->inventory()[ammo_id].item)),
+									true);
+							}
+						}
+						continue;
+					}
+
+					auto modes = w.attackModes();
+					AttackMode mode = AttackMode::single;
+					if(modes & AttackMode::single)
+						mode = AttackMode::single;
+					else if(modes & AttackMode::burst)
+						mode = AttackMode::burst;
+					else if(modes & AttackMode::throwing)
+						mode = AttackMode::throwing;
+					else if(modes & AttackMode::slash)
+						mode = AttackMode::slash;
+					else if(modes & AttackMode::thrust)
+						mode = AttackMode::thrust;
+					else if(modes & AttackMode::swing)
+						mode = AttackMode::swing;
+					else if(modes & AttackMode::punch)
+						mode = AttackMode::punch;
+					else if(modes & AttackMode::kick)
+						mode = AttackMode::kick;
+
+					if(w.isDummy() || actor->proto().canUseWeapon(w.classId(), actor->stance())) {
+						float ap_cost = float(weaponAPCost(actor, mode, 0));
+						if(combatMode() != CombatMode::ctb || rpg.ap >= ap_cost) {
+							if(combatMode() == CombatMode::ctb)
+								rpg.ap = max(0.0f, rpg.ap - ap_cost);
+							actor->setOrder(POrder(new AttackOrder(mode, best_hostile->ref())),
+											true);
+						}
+					}
+				}
 			}
 		}
 	}
