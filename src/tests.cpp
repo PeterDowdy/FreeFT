@@ -8,6 +8,7 @@
 #include "game/impact.h"
 #include "game/perks.h"
 #include "game/projectile.h"
+#include "game/retail_entities.h"
 #include "game/sprite.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
@@ -529,6 +530,48 @@ void testPerksVehiclesAndWorldMap() {
 	printf("  PASS\n");
 }
 
+
+void testRetailConversionMapping() {
+	printf("[TEST] Retail map conversion: actor sprites, armour, items & team alignment...\n");
+	using namespace game::retail;
+
+	// Actor sprites (catalogue §5a): armour sprites map to body + equipped armour
+	auto metal = mapActorSprite("sprites/characters/MetalMale.spr");
+	CHECK(metal && Str(metal->proto_id) == "male" && Str(metal->default_armour) == "metal_armour");
+	auto tribal = mapActorSprite("sprites/characters/TribalMaleLarge.spr");
+	CHECK(tribal && Str(tribal->proto_id) == "tribal_large" && !tribal->default_armour);
+	auto mtt = mapActorSprite("sprites/robots/MTT.spr");
+	CHECK(mtt && Str(mtt->proto_id) == "robot_tank");
+	auto roach = mapActorSprite("sprites/critters/SDC.spr");
+	CHECK(roach && Str(roach->proto_id) == "roach_small");
+	CHECK(!mapActorSprite("sprites/misc/barrel.spr"));
+
+	CHECK(hasActorArmour("male", "metal_armour"));
+	CHECK(hasActorArmour("raider_large", "raider_armour_mk2"));
+	CHECK(!hasActorArmour("dog", "metal_armour"));
+
+	// Items by retail identity (catalogue §2 Top Gap 1); "2" suffix is Mk II
+	auto ithaca = mapItem("ithacashotgun", "");
+	CHECK(ithaca && Str(ithaca->proto_type) == "weapon" && Str(ithaca->proto_id) == "ithaca_shotgun");
+	auto metal2 = mapItem("bosmetal2", "");
+	CHECK(metal2 && Str(metal2->proto_id) == "metal_armour_mk2");
+	auto wrench = mapItem("monkeywrench", "");
+	CHECK(wrench && Str(wrench->proto_id) == "monkey_wrench");
+	CHECK(!mapItem("no_such_item", "sprites/nothing.spr"));
+
+	// Team alignment (catalogue §5f.2): squad team 0 falls back to team 1
+	TeamTable teams;
+	teams.player_team = {0, 0, 2, 3};
+	teams.alignment = {{0, 0, 0, 0}, {0, 10, -10, 0}, {0, -10, 10, 5}, {0, 5, 5, 10}};
+	CHECK(teams.alignmentToSquad(1) == 10);
+	CHECK(teams.alignmentToSquad(2) == -10);
+	CHECK(teams.alignmentToSquad(3) == 0); // min of both directions: neutral
+	CHECK(!teams.alignmentToSquad(7));
+
+	g_passed++;
+	printf("  PASS\n");
+}
+
 }
 
 int main() {
@@ -539,6 +582,7 @@ int main() {
 	testNaviMapPathfinding();
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
+	testRetailConversionMapping();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
