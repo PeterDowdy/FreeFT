@@ -766,32 +766,30 @@ static FRect hudRadarZoomOutRect(const FRect &crt) {
 	return FRect(crt.ex() - 20.0f, crt.y() + 22.0f, crt.ex() - 4.0f, crt.y() + 38.0f);
 }
 
+// Retail squad tabs (btn/squad_Up / squad_Dn, 80x30) sit in the recessed slot along the top of
+// the game bar: six tabs fill bar x 347..839 (retail shot 12_mission1_live at 800x600).
 static FRect squadTabRect(float2 vp_size, int idx) {
 	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
 	float bar_y = vp_size.y - 128.0f;
-	constexpr float tab_w = 74.0f;
-	constexpr float tab_h = 26.0f;
-	constexpr float gap = 3.0f;
-	float x = bar_x + 381.0f + float(idx) * (tab_w + gap);
-	float y = bar_y - tab_h;
+	constexpr float tab_w = 80.0f;
+	constexpr float tab_h = 30.0f;
+	constexpr float step = 82.0f;
+	float x = bar_x + 347.0f + float(idx) * step;
+	float y = bar_y - 2.0f;
 	return FRect(x, y, x + tab_w, y + tab_h);
 }
 
 static FRect squadAllTabRect(float2 vp_size, int pc_count) {
-	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
-	float bar_y = vp_size.y - 128.0f;
-	constexpr float tab_w = 74.0f;
-	constexpr float tab_h = 26.0f;
-	constexpr float gap = 3.0f;
-	float x = bar_x + 381.0f + float(pc_count) * (tab_w + gap);
-	float y = bar_y - tab_h;
-	return FRect(x, y, x + 54.0f, y + tab_h);
+	// FreeFT extra (command the whole squad): next free place in the slot
+	FRect r = squadTabRect(vp_size, pc_count);
+	return FRect(r.x(), r.y(), r.x() + 54.0f, r.ey());
 }
 
 static FRect pipboyPanelRect(float2 vp_size) {
-	float avail_h = max(320.0f, vp_size.y - 132.0f);
-	float w = min(vp_size.x - 24.0f, 800.0f);
-	float h = min(avail_h - 12.0f, w * (472.0f / 800.0f));
+	// Retail: back/Pipboy (800x472) sits right above the 128-px game bar, unscaled at 800x600
+	float avail_h = max(320.0f, vp_size.y - 128.0f);
+	float w = min(vp_size.x, 800.0f);
+	float h = min(avail_h, w * (472.0f / 800.0f));
 	w = h * (800.0f / 472.0f);
 	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
 	return FRect(tl, tl + float2(w, h));
@@ -799,10 +797,11 @@ static FRect pipboyPanelRect(float2 vp_size) {
 
 static FRect pipboyButtonRect(const FRect &panel, int idx) {
 	float w = panel.width(), h = panel.height();
-	float by = panel.y() + h * ((264.0f + idx * 39.0f) / 472.0f);
-	float bx = panel.x() + w * (20.0f / 800.0f);
-	float bw = w * (162.0f / 800.0f);
-	float bh = h * (32.0f / 472.0f);
+	// Retail shot 11_mission1_briefing: btn/small plates (125x24) at x 21, y 322 + 30 * idx
+	float by = panel.y() + h * ((322.0f + idx * 30.0f) / 472.0f);
+	float bx = panel.x() + w * (21.0f / 800.0f);
+	float bw = w * (125.0f / 800.0f);
+	float bh = h * (24.0f / 472.0f);
 	return FRect(bx, by, bx + bw, by + bh);
 }
 
@@ -810,6 +809,13 @@ static FRect pipboyCrtRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
 	return FRect(panel.x() + w * 0.285f, panel.y() + h * 0.075f,
 				 panel.x() + w * 0.955f, panel.y() + h * 0.905f);
+}
+
+// BRIEFINGS text column inside the Pip-Boy CRT (retail: x 280..680, from y 70 at 800x600)
+static FRect pipboyBriefingTextRect(const FRect &crt) {
+	float sx = crt.width() / 536.0f, sy = crt.height() / 392.0f;
+	return FRect(crt.x() + 44.0f * sx, crt.y() + 27.0f * sy, crt.ex() - 64.0f * sx,
+				 crt.ey() - 6.0f * sy);
 }
 
 static FRect pipboyStartMissionRect(const FRect &crt) {
@@ -4838,11 +4844,12 @@ void Controller::onInput(const InputEvent &event) {
 					}
 				}
 				FRect crt = pipboyCrtRect(panel);
-				if(pointInRect(mpos, crtScrollUpBtnRect(crt))) {
+				FRect scroll_crt = m_pipboy_tab == 0 ? pipboyBriefingTextRect(crt) : crt;
+				if(pointInRect(mpos, crtScrollUpBtnRect(scroll_crt))) {
 					m_dialogue_scroll = max(0, m_dialogue_scroll - 3);
 					return;
 				}
-				if(pointInRect(mpos, crtScrollDownBtnRect(crt))) {
+				if(pointInRect(mpos, crtScrollDownBtnRect(scroll_crt))) {
 					m_dialogue_scroll += 3;
 					return;
 				}
@@ -4857,7 +4864,8 @@ void Controller::onInput(const InputEvent &event) {
 						}
 				}
 				if((m_pipboy_is_premission || !m_dialogue_launch_map.empty()) &&
-				   m_pipboy_tab == 0 && pointInRect(mpos, pipboyStartMissionRect(crt))) {
+				   m_pipboy_tab == 0 &&
+				   pointInRect(mpos, pipboyStartMissionRect(pipboyBriefingTextRect(crt)))) {
 					if(!m_dialogue_launch_map.empty()) {
 						m_requested_map = m_dialogue_launch_map;
 						m_dialogue_launch_map.clear();
@@ -7015,9 +7023,9 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawDragSelectionBox(canvas);
 	drawCombatPopups(canvas);
 
-	// Squad tabs sit above the HUD bar; draw them first so HUD tooltips overlap them
-	drawSquadBar(canvas);
+	// Squad tabs sit in the slot at the top of the HUD bar, so they go over it
 	m_hud->draw(canvas);
+	drawSquadBar(canvas);
 	drawTargetTooltip(canvas);
 	drawCombatLog(canvas);
 	drawMpChatBar(canvas);
@@ -7825,7 +7833,34 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
 
-	// Multiplayer: render docked squad tab for active MP character above HUD bar
+	// One retail tab: squad_Dn (raised) for the active soldier, squad_Up otherwise; yellow name
+	// above the green HP bar in the tab's groove.
+	auto drawTab = [&](const FRect &card, bool active, Color name_col, const string &name,
+					   bool alive, float hp_frac, FColor tint) {
+		if(auto tex = res::getGuiTexture(active ? "btn/squad_Dn" : "btn/squad_Up")) {
+			canvas.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
+			canvas.addFilledRect(card);
+		} else {
+			canvas.setMaterial({});
+			canvas.addFilledRect(card, FColor(0.25f, 0.24f, 0.20f, 0.95f));
+		}
+		canvas.setMaterial({});
+		float k = card.height() / 30.0f;
+		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f * k, card.ex() - 3.0f, card.y() + 19.0f * k);
+		font.draw(canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
+				  name);
+		if(alive && hp_frac > 0.0f) {
+			FRect hp_bg(card.x() + 8.0f, card.y() + 20.0f * k, card.ex() - 8.0f, card.y() + 24.0f * k);
+			FColor hp_col = hp_frac > 0.5f	? FColor(0.05f, 0.70f, 0.08f, 1.0f) :
+							hp_frac > 0.25f ? FColor(0.90f, 0.75f, 0.15f, 1.0f) :
+											  FColor(0.90f, 0.20f, 0.12f, 1.0f);
+			canvas.addFilledRect(
+				FRect(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey()), hp_col);
+		}
+	};
+	const Color tab_yellow(215, 205, 100), tab_dead(200, 80, 70);
+
+	// Multiplayer: the active MP character's tab
 	if(!sp) {
 		if(!m_actor_ref)
 			return;
@@ -7841,17 +7876,6 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		float hp_frac = alive ? clamp(float(hp) / float(max_hp), 0.0f, 1.0f) : 0.0f;
 
 		FRect card = squadTabRect(vp_size, 0);
-		bool hovered = pointInRect(mpos, card);
-		FColor bg = hovered ? FColor(0.16f, 0.22f, 0.14f, 0.95f) :
-							  FColor(0.14f, 0.19f, 0.12f, 0.94f);
-		FColor border = !alive ? FColor(0.68f, 0.24f, 0.22f, 0.92f) :
-								 FColor(0.38f, 1.0f, 0.45f, 0.98f);
-		FColor text_col = !alive ? FColor(0.85f, 0.38f, 0.35f, 0.95f) :
-								   FColor(1.0f, 0.95f, 0.55f, 1.0f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(card, bg);
-		canvas.addRect(card, border);
 
 		string name;
 		if(m_pc && !m_pc->character().name().empty())
@@ -7863,20 +7887,8 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 			name = formatActorDisplayName(mp_actor);
 		if(name.size() > 8)
 			name = name.substr(0, 8);
-		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f, card.ex() - 3.0f, card.ey() - 7.0f);
-		font.draw(canvas, name_rect,
-				  {(IColor)text_col, ColorId::black, HAlign::center, VAlign::center}, name);
-
-		FRect hp_bg(card.x() + 4.0f, card.ey() - 6.0f, card.ex() - 4.0f, card.ey() - 2.0f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(hp_bg, FColor(0.05f, 0.07f, 0.05f, 0.95f));
-		if(alive && hp_frac > 0.0f) {
-			FColor hp_col = hp_frac > 0.5f	? FColor(0.24f, 0.94f, 0.32f, 0.98f) :
-							hp_frac > 0.25f ? FColor(0.96f, 0.78f, 0.22f, 0.98f) :
-											  FColor(0.96f, 0.26f, 0.20f, 0.98f);
-			FRect hp_fill(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey());
-			canvas.addFilledRect(hp_fill, hp_col);
-		}
+		drawTab(card, true, alive ? tab_yellow : tab_dead, name, alive, hp_frac,
+				FColor(1.0f, 1.0f, 1.0f, 1.0f));
 		return;
 	}
 
@@ -7905,46 +7917,25 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		bool is_active = (i == sp->activePCIndex());
 		bool selected = is_active || (m_command_all_squad && alive) || in_subset;
 
-		FColor bg = is_active  ? FColor(0.14f, 0.19f, 0.12f, 0.94f) :
-					selected   ? FColor(0.10f, 0.15f, 0.10f, 0.90f) :
-					hovered    ? FColor(0.12f, 0.14f, 0.11f, 0.92f) :
-								 FColor(0.08f, 0.09f, 0.07f, 0.88f);
-		FColor border = !alive				? FColor(0.68f, 0.24f, 0.22f, 0.92f) :
-						m_command_all_squad ? FColor(1.0f, 0.85f, 0.25f, 0.96f) :
-						is_active			? FColor(0.38f, 1.0f, 0.45f, 0.98f) :
-						in_subset			? FColor(0.32f, 0.92f, 0.80f, 0.96f) :
-						hovered				? FColor(0.86f, 0.78f, 0.36f, 0.94f) :
-											  FColor(0.42f, 0.38f, 0.28f, 0.88f);
-		FColor text_col = !alive	? FColor(0.85f, 0.38f, 0.35f, 0.95f) :
-						  is_active ? FColor(1.0f, 0.95f, 0.55f, 1.0f) :
-									  FColor(0.86f, 0.92f, 0.84f, 0.96f);
-
-		if(alive && squadTabAlertFlash(i)) { // sentry has spotted a target
-			bg = FColor(0.45f, 0.10f, 0.06f, 0.95f);
-			border = FColor(1.0f, 0.30f, 0.20f, 1.0f);
-		}
-		canvas.setMaterial({});
-		canvas.addFilledRect(card, bg);
-		canvas.addRect(card, border);
-
+		// FreeFT extras on top of the retail tab: outline for squad subsets / ALL / hover,
+		// red tint while a sentry has spotted a target
+		FColor tint(1.0f, 1.0f, 1.0f, 1.0f);
+		if(alive && squadTabAlertFlash(i))
+			tint = FColor(1.0f, 0.45f, 0.40f, 1.0f);
 		string name = member->character().name();
 		if(name.size() > 8)
 			name = name.substr(0, 8);
-		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f, card.ex() - 3.0f, card.ey() - 7.0f);
-		font.draw(canvas, name_rect, {(IColor)text_col, ColorId::black, HAlign::center, VAlign::center},
-				  name);
-
-		// Green HP bar docked along the bottom edge of the tab
-		FRect hp_bg(card.x() + 4.0f, card.ey() - 6.0f, card.ex() - 4.0f, card.ey() - 2.0f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(hp_bg, FColor(0.05f, 0.07f, 0.05f, 0.95f));
-		if(alive && hp_frac > 0.0f) {
-			FColor hp_col = hp_frac > 0.5f	? FColor(0.24f, 0.94f, 0.32f, 0.98f) :
-							hp_frac > 0.25f ? FColor(0.96f, 0.78f, 0.22f, 0.98f) :
-											  FColor(0.96f, 0.26f, 0.20f, 0.98f);
-			FRect hp_fill(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey());
-			canvas.addFilledRect(hp_fill, hp_col);
+		Color name_col = !alive ? tab_dead : is_active ? Color(255, 240, 130) : tab_yellow;
+		drawTab(card, is_active, name_col, name, alive, hp_frac, tint);
+		FColor outline = m_command_all_squad && alive ? FColor(1.0f, 0.85f, 0.25f, 0.9f) :
+						 in_subset && !is_active	   ? FColor(0.32f, 0.92f, 0.80f, 0.9f) :
+						 hovered					   ? FColor(0.86f, 0.78f, 0.36f, 0.7f) :
+														 FColor();
+		if(outline.a > 0.0f) {
+			canvas.setMaterial({});
+			canvas.addRect(card.inset(1.0f), outline);
 		}
+		(void)selected;
 	}
 
 	if(m_config.show_tooltips)
@@ -7963,9 +7954,13 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 												  FColor(0.42f, 0.38f, 0.28f, 0.88f);
 		FColor all_text = m_command_all_squad ? FColor(1.0f, 0.90f, 0.35f, 1.0f) :
 												FColor(0.80f, 0.84f, 0.78f, 0.94f);
+		if(auto tex = res::getGuiTexture(m_command_all_squad ? "btn/squad_Dn" : "btn/squad_Up")) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(all_rect);
+		}
 		canvas.setMaterial({});
-		canvas.addFilledRect(all_rect, FColor(0.08f, 0.09f, 0.07f, 0.90f));
-		canvas.addRect(all_rect, all_border);
+		if(hov || m_command_all_squad)
+			canvas.addRect(all_rect.inset(1.0f), all_border);
 		font.draw(canvas, all_rect,
 				  {(IColor)all_text, ColorId::black, HAlign::center, VAlign::center},
 				  m_command_all_squad ? "ALL*" : "ALL");
@@ -9399,13 +9394,13 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				FRect br = pipboyButtonRect(panel, i);
 				bool is_active = (i < 4 && i == m_pipboy_tab);
 				bool is_hov = pointInRect(mpos, br);
-				if(auto bar = res::getGuiTexture("btn/big/1")) {
+				if(auto bar = res::getGuiTexture("btn/small/1")) {
 					canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 					canvas.addFilledRect(br);
 				}
-				float led_w = br.width() * (43.0f / 240.0f);
-				if(auto led = res::getGuiTexture(is_active ? "btn/big/Dn" : "btn/big/Up")) {
-					float led_h = br.height() * (float(led->size2D().y) / 40.0f);
+				float led_w = br.width() * (27.0f / 125.0f);
+				if(auto led = res::getGuiTexture(is_active ? "btn/small/dn" : "btn/small/up")) {
+					float led_h = br.height() * (float(led->size2D().y) / 24.0f);
 					canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
 					canvas.addFilledRect(FRect(br.x(), br.y(), br.x() + led_w, br.y() + led_h));
 				}
@@ -9422,9 +9417,17 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			const auto *sp = singlePlayerMode();
 
 			if(m_pipboy_tab == 0) { // BRIEFINGS
-				string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
+				// Retail shot 11_mission1_briefing: no title line, one blank line between
+				// paragraphs, text column x 280..680 / y 70.. with the scroll bar right of it
+				string full_text;
+				for(char c : m_dialogue_text)
+					if(!(c == '\n' && full_text.size() >= 2 && full_text.back() == '\n' &&
+						 full_text[full_text.size() - 2] == '\n'))
+						full_text += c;
+				while(!full_text.empty() && full_text[0] == '\n')
+					full_text.erase(0, 1);
 				bool show_start = m_pipboy_is_premission || !m_dialogue_launch_map.empty();
-				drawScrollableCrtLines(crt, full_text, show_start, false);
+				drawScrollableCrtLines(pipboyBriefingTextRect(crt), full_text, show_start, false);
 			} else if(m_pipboy_tab == 1) { // DIALOGUE
 				string body = "PIP-BOY 2000 B.E. - DIALOGUE & RADIO LOG\n\n";
 				bool any = false;
