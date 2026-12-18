@@ -2729,6 +2729,20 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 	return max(1, int(std::round(float(base_price) * mult)));
 }
 
+// Retail tool items carried in the inventory (Lockpicks +20, Expanded / Electronic MkII +40,
+// Super Tool Kit repair +30) and the equipped armour's skill effects (e.g. Power armour -10).
+static int itemSkillBonus(const Actor *actor, const char *skill) {
+	if(!actor)
+		return 0;
+	const auto &inv = actor->inventory();
+	int best = 0;
+	for(int idx = 0; idx < inv.size(); idx++)
+		if(inv[idx].item.type() == ItemType::other && inv[idx].count > 0)
+			best = max(best,
+					   static_cast<const OtherItemProto &>(inv[idx].item.proto()).skillBonus(skill));
+	return best + inv.armour().proto().effect(skill);
+}
+
 static int itemBaseValue(const Item &item) {
 	if(item.isDummy())
 		return 0;
@@ -4886,7 +4900,7 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 							 m_vehicle.hp < m_vehicle.max_hp &&
 							 distance(actor->pos(), m_vehicle.pos) <= 18.0f;
 	if(can_repair_active || can_repair_parked) {
-		int repair = rpg ? rpg->skills[(int)SkillId::repair] : 30;
+		int repair = (rpg ? rpg->skills[(int)SkillId::repair] : 30) + itemSkillBonus(actor, "repair");
 		if(rpg && hasPerkName(*rpg, "Mr. Fixit"))
 			repair += 15;
 		int gain = min(m_vehicle.max_hp - m_vehicle.hp, 20 + repair / 2);
@@ -4929,7 +4943,8 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 			pushToast("Opened door.");
 			return true;
 		}
-		int lockpick = rpg ? rpg->skills[(int)SkillId::lockpick] : 30;
+		int lockpick = (rpg ? rpg->skills[(int)SkillId::lockpick] : 30) +
+					   itemSkillBonus(actor, "lockpick");
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
 		int diff = best_closed_door->lockDifficulty();
 		int threshold = 45 + diff;
@@ -4953,7 +4968,8 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 			pushToast("Opened container.");
 			return true;
 		}
-		int lockpick = rpg ? rpg->skills[(int)SkillId::lockpick] : 30;
+		int lockpick = (rpg ? rpg->skills[(int)SkillId::lockpick] : 30) +
+					   itemSkillBonus(actor, "lockpick");
 		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
 		int diff = best_closed_container->lockDifficulty();
 		int threshold = 45 + diff;
@@ -5967,6 +5983,54 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 		for(const char *cid : s_utility_chems) {
 			if(useChem(actor, cid))
 				return true;
+		}
+	}
+
+	// Retail consumables without a dedicated handler above (foods, Ultra Stimpak, Poison, ...):
+	// instant Minimum..Maximum roll and the hitPoints / radPoints / poisonPoints deltas of all
+	// retail effect stages (timed stat stages are not modelled).
+	if(!is_robot) {
+		static const char *s_dedicated[] = {"stimpak",	  "super_stimpak", "rad_away", "rad_x",
+											"antidote",	  "trauma_kit",	   "healing_powder",
+											"nuka_cola",  "jet",		   "voodoo",
+											"psycho",	  "buffout",	   "mentats",
+											"mutie",	  "afterburner_gum", "alcohol",
+											"beer",		  "booze",		   "rot_gut"};
+		int max_hp = soldierMaxHP(actor, &rpg);
+		for(int idx = 0; idx < inv.size(); idx++) {
+			const Item &item = inv[idx].item;
+			if(item.type() != ItemType::other || inv[idx].count <= 0)
+				continue;
+			const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+			bool dedicated = false;
+			for(const char *id : s_dedicated)
+				dedicated |= proto.id == id;
+			if(!proto.isRetailConsumable() || dedicated)
+				continue;
+			int hp = proto.statusEffect("hitPoints"), rads = proto.statusEffect("radPoints");
+			int poison = proto.statusEffect("poisonPoints");
+			if(!proto.instant_attrib.empty()) {
+				int roll = proto.instant_min +
+						   int(m_world.random() * float(proto.instant_max - proto.instant_min + 1));
+				roll = min(roll, proto.instant_max);
+				if(proto.instant_attrib == "poisonPoints")
+					poison += roll;
+				else if(proto.instant_attrib == "radPoints")
+					rads += roll;
+				else
+					hp += roll;
+			}
+			bool only_heals = rads == 0 && poison == 0 && hp > 0;
+			if(only_heals && actor->hitPoints() >= max_hp)
+				continue;
+			string name = item.name();
+			inv.remove(idx, 1);
+			if(hp != 0)
+				adjustActorHP(actor, hp > 0 ? min(hp, max(0, max_hp - actor->hitPoints())) : hp);
+			rpg.radiation = max(0, rpg.radiation + rads);
+			rpg.poison = max(0, rpg.poison + poison);
+			pushToast("Used " + name + (hp > 0 ? " (+" + std::to_string(hp) + " HP)" : string()));
+			return true;
 		}
 	}
 

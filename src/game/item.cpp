@@ -22,6 +22,59 @@ namespace game {
 
 ProtoId toProtoId(ItemType id) { return (ProtoId)((int)id + (int)ProtoId::item + 1); }
 
+static vector<Pair<string, int>> parseNamedValues(const char *text) {
+	// Format: "name:value name:value ..."
+	vector<Pair<string, int>> out;
+	TextParser parser(text);
+	while(!parser.empty()) {
+		string token;
+		parser >> token;
+		auto colon = token.find(':');
+		if(colon != string::npos)
+			out.emplace_back(token.substr(0, colon), atoi(token.c_str() + colon + 1));
+	}
+	return out;
+}
+
+OtherItemProto::OtherItemProto(const TupleParser &parser) : ProtoImpl(parser) {
+	if(parser.has("category"))
+		category = parser("category");
+	if(parser.has("instant")) {
+		// Format: "attrib:min:max"
+		string text = parser("instant");
+		auto c1 = text.find(':');
+		auto c2 = c1 == string::npos ? string::npos : text.find(':', c1 + 1);
+		if(c1 != string::npos && c2 != string::npos) {
+			instant_attrib = text.substr(0, c1);
+			instant_min = atoi(text.c_str() + c1 + 1);
+			instant_max = max(instant_min, atoi(text.c_str() + c2 + 1));
+		}
+	}
+	if(parser.has("status_effects"))
+		status_effects = parseNamedValues(parser("status_effects"));
+	if(parser.has("skill_bonus"))
+		skill_bonus = parseNamedValues(parser("skill_bonus"));
+	if(parser.has("skill_use"))
+		skill_use = parser("skill_use");
+	if(parser.has("uses"))
+		uses = parser.get<int>("uses");
+}
+
+int OtherItemProto::skillBonus(Str skill) const {
+	for(auto &[name, value] : skill_bonus)
+		if(name == skill)
+			return value;
+	return 0;
+}
+
+int OtherItemProto::statusEffect(Str name) const {
+	int sum = 0;
+	for(auto &[sname, value] : status_effects)
+		if(sname == name)
+			sum += value;
+	return sum;
+}
+
 ItemProto::ItemProto(const TupleParser &parser) : ProtoImpl(parser) {
 	name = parser("name");
 	description = parser("description");

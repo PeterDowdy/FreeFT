@@ -109,6 +109,12 @@ ATTRIB_NAMES = {
     49: 'throwing', 50: 'firstAid', 51: 'doctor', 52: 'sneak', 53: 'lockpick', 54: 'steal',
     55: 'traps', 56: 'science', 57: 'repair', 58: 'pilot', 59: 'barter', 60: 'gambling',
     61: 'outdoorsman', 85: 'radResistancePerk',
+    26: 'normalThresh', 27: 'energyThresh', 28: 'fireThresh', 29: 'gasThresh',
+    30: 'explodeThresh', 31: 'electricalThresh', 32: 'normalResist', 33: 'energyResist',
+    34: 'fireResist', 35: 'gasResist', 36: 'explodeResist', 37: 'electricalResist',
+    187: 'buffoutAddiction', 188: 'afterburnerAddiction', 189: 'mentatsAddiction',
+    190: 'psychoAddiction', 191: 'radAwayAddiction', 192: 'voodooAddiction',
+    193: 'nukaColaAddiction', 194: 'boozeAddiction', 195: 'withdrawal', 196: 'drunk',
 }
 DT_IDX = {'normal': 26, 'energy': 27, 'fire': 28, 'gas': 29, 'explode': 30, 'electrical': 31}
 DR_IDX = {k: v + 6 for k, v in DT_IDX.items()}
@@ -150,18 +156,20 @@ ARMOUR_MAP = {
     'combat_armour': None,   # second proto on the Environmental MkII sprite: not retail
 }
 
-# Retail weapons FreeFT lacks: new proto id -> retail entity (sprites exist in the converted data)
+# Retail weapons FreeFT lacks: new proto id -> retail entity (sprites exist in the converted data).
+# Ids already used by Other_items (thrown via the grenade hotkey) get an '_item' suffix, like
+# frag_grenade_item.
 NEW_WEAPONS = {
     'zip_gun': 'weapons/Pistols/zipGunPistol.ent',
     'calico_liberty': 'weapons/SMG/calicoLibertySub.ent',
     'spasm_disruptor': 'weapons/SMG/spasmSub.ent',
     'super_soaker': 'weapons/SMG/superSoakerSub.ent',
     'boom_bugs': 'weapons/Grenades/boomBug.ent',
-    'flash_grenade': 'weapons/Grenades/flashGrenade.ent',
+    'flash_grenade_item': 'weapons/Grenades/flashGrenade.ent',
     'boomerang': 'weapons/Thrown/boomerang.ent',
     'chakram': 'weapons/Thrown/chakram.ent',
     'dart': 'weapons/Thrown/dart.ent',
-    'molotov': 'weapons/Thrown/molotov.ent',
+    'molotov_item': 'weapons/Thrown/molotov.ent',
     'phantasm_ball': 'weapons/Thrown/phantasmBall.ent',
     'powder_bag': 'weapons/Thrown/powderBag.ent',
     'rock': 'weapons/Thrown/rock.ent',
@@ -170,6 +178,54 @@ NEW_AMMO = {
     'hcl_acid': 'items/Ammo/ammoAcid.ent',
     '75mm_shell': 'items/Ammo/ammoTankShell.ent',
 }
+
+OTHER_MAP = {
+    'nuka_cola': 'items/Drinks/nukaNormal.ent',
+    'gamma_gulp': 'items/Drinks/gammaGulpBeer.ent',
+    'repair_kit': 'items/Enhancers/toolKit.ent',
+    'tool_kit': 'items/Enhancers/toolKit.ent',
+    'super_tool_kit': 'items/Enhancers/superToolKit.ent',
+    'prison_key': 'items/Keys/keyPrison.ent',
+    'vault_key': 'items/Keys/keyPassRed.ent',
+    'access_card': 'items/Keys/keyPassYellow.ent',
+    'quest_holodisk': 'items/Holodisk/holo1Good.ent',
+    'landmine': 'weapons/Explosives/smallMine.ent',
+    'sensor_mine': 'weapons/Traps/remoteTrap.ent',
+    'mine_frag': 'weapons/Explosives/antiPersonnelMine.ent',
+    'frag_grenade': 'weapons/Grenades/fragGrenade.ent',
+    'plasma_grenade': 'weapons/Grenades/plasmaGrenade.ent',
+    'pulse_grenade': 'weapons/Grenades/pulseGrenade.ent',
+    'flash_grenade': 'weapons/Grenades/flashGrenade.ent',
+    'molotov': 'weapons/Thrown/molotov.ent',
+    'healing_powder': 'items/Drugs/healingPowder.ent',
+    'rad_x': 'items/Drugs/radxChem.ent',
+    'buffout': 'items/Drugs/buffoutChem.ent',
+    'mentats': 'items/Drugs/mentatsChem.ent',
+    'afterburner_gum': 'items/Drugs/afterBurner.ent',
+    # FreeFT-only items on retail sprites
+    'jet': None, 'psyker': None,
+}
+# Retail consumables FreeFT lacks (sprites exist in the converted data)
+NEW_OTHER = {
+    'ol_flakey': 'items/Drinks/olFlakey.ent',
+    'xxxxx_beer': 'items/Drinks/xxxxxBeer.ent',
+    'nuka_cola_cherry': 'items/Drinks/nukaCherry.ent',
+    'nuka_cola_classic': 'items/Drinks/nukaClassic.ent',
+    'nuka_cola_yellow': 'items/Drinks/nukaUrine.ent',
+    'elixir_of_life': 'items/Drugs/elixirOfLife.ent',
+    'fusion_cola': 'items/Drugs/fusionCola.ent',
+    'poison': 'items/Drugs/poisonChem.ent',
+    'bug_on_the_shell': 'items/Food/bugFood.ent',
+    'chitlins': 'items/Food/chitlinsFood.ent',
+    'cookie': 'items/Food/cookieFood.ent',
+    'prewar_donut': 'items/Food/donutFood.ent',
+    'pie_floater': 'items/Food/floaterPie.ent',
+    'fruit': 'items/Food/fruitFood.ent',
+    'happy_pie': 'items/Food/happyPie.ent',
+    'meat_pie': 'items/Food/meat.ent',
+    'stinky_meat_platter': 'items/Food/stinkyFood.ent',
+}
+STATUS_NAMES = ('hitPoints', 'radPoints', 'poisonPoints')
 
 # FreeFT class for retail "Weapon Item Type" (new protos only)
 ITEM_TYPE_CLASS = {
@@ -680,10 +736,106 @@ class Generator:
             else:
                 self.report.append('armour %s: no retail entity' % rid)
 
+    # -- other items (consumables, tools, books, keys, explosives)
+    def stage_status(self, e, key):
+        st = e.get(key)
+        if isinstance(st, str):
+            try:
+                st = ast.literal_eval(st)
+            except (ValueError, SyntaxError):
+                st = {}
+        if not isinstance(st, dict):
+            return {}
+        return {k: int(v) for k, v in st.items() if k in STATUS_NAMES and v}
+
+    def fill_other(self, rid, path):
+        sh = self.doc.sheet('Other_items')
+        e = self.ents[path]
+        self.set_name(sh, rid, e)
+        if e.get('ValueBase') is not None:
+            sh.set(rid, 'value', fmt(int(e['ValueBase'])))
+        if e.get('Weight') is not None:
+            sh.set(rid, 'weight', fmt(float(e['Weight'])))
+        t = e['_type']
+        cat = {'Consumable': e.get('Category') or ('drink' if '/Drinks/' in path else 'drug'),
+               'SkillConsumable': 'skill_tool', 'Lockpick': 'lockpick', 'Book': 'book',
+               'Keys': 'key', 'Holodisk': 'holodisk', 'Trap': 'trap', 'Weapon': 'thrown',
+               }.get(t, 'misc')
+        if t == 'GenericItem':
+            cat = ('key' if '/Keys/' in path else 'holodisk' if '/Holodisk/' in path else
+                   'money' if '/Money/' in path else 'quest' if path.startswith('Special/') else 'misc')
+        sh.set(rid, 'category', cat)
+
+        if t == 'Consumable':
+            mn, mx = e.get('Minimum'), e.get('Maximum')
+            attr = e.get('Effected Attribute') or 'hitPoints'
+            sh.set(rid, 'instant', '%s:%d:%d' % (attr, mn or 0, mx if mx is not None else (mn or 0))
+                   if (mn or mx) else '')
+            total = {}
+            stages = []
+            for i, (eff, status) in enumerate((('Primary Effect', 'Primary Status Effect'),
+                                                ('Secondary Effect', 'Secondary Status Effect'),
+                                                ('Final Effect', 'Final Status Effect'))):
+                if e.get('Effect[%d] Enabled' % i, True) is False:
+                    stages.append('')
+                    continue
+                stat = self.stage_status(e, status)
+                for k, v in stat.items():
+                    total[k] = total.get(k, 0) + v
+                atr = attribs(e, eff)
+                dur = '%s%s' % (e.get('Effect[%d] Duration' % i, 1),
+                                (e.get('Effect[%d] Duration Type' % i) or 'Minutes')[0].lower())
+                stages.append('%s|%s|%s' % (
+                    dur, ' '.join('%s:%d' % (ATTRIB_NAMES.get(k, 'attr%d' % k), v)
+                                  for k, v in sorted(atr.items())),
+                    ' '.join('%s:%d' % kv for kv in sorted(stat.items()))))
+            sh.set(rid, 'status_effects', ' '.join('%s:%d' % kv for kv in sorted(total.items())))
+            sh.set(rid, 'stages', ';'.join(stages) if any(stages) else '')
+            if e.get('Addiction Enabled', True) is not False and e.get('ChanceOfAddiction'):
+                add = attribs(e, 'Addiction Effect')
+                sh.set(rid, 'addiction', '%d|%s%s|%s' % (
+                    e['ChanceOfAddiction'], e.get('Addiction Duration', 1),
+                    (e.get('Addiction Duration Type') or 'Minutes')[0].lower(),
+                    ' '.join('%s:%d' % (ATTRIB_NAMES.get(k, 'attr%d' % k), v)
+                             for k, v in sorted(add.items()))))
+            else:
+                sh.set(rid, 'addiction', '')
+            sh.set(rid, 'overdose', fmt(e.get('Overdose Points', '')))
+        if t in ('Lockpick', 'SkillConsumable'):
+            eff = attribs(e, 'Effect')
+            sh.set(rid, 'skill_bonus', ' '.join('%s:%d' % (ATTRIB_NAMES[k], v)
+                                                for k, v in sorted(eff.items()) if k in ATTRIB_NAMES))
+            sh.set(rid, 'skill_use', e.get('skillType', ''))
+            sh.set(rid, 'uses', fmt(e.get('Number of uses', '')))
+
+    def others(self):
+        sh = self.doc.sheet('Other_items')
+        for rid, path in NEW_OTHER.items():
+            if rid not in sh.rows:
+                spr = self.sprite_name(self.ents[path]['Sprite'])
+                if spr is None:
+                    self.report.append('%s: sprite not converted' % rid)
+                    continue
+                sh.add_row(rid)
+                sh.set(rid, 'sprite_name', spr)
+                sh.set(rid, 'weight', '0.1')
+            OTHER_MAP.setdefault(rid, path)
+        types = ('Consumable', 'SkillConsumable', 'Lockpick', 'Book', 'Keys', 'Holodisk',
+                 'GenericItem', 'Trap', 'Weapon')
+        for rid in list(sh.order):
+            if rid.startswith('_'):
+                continue
+            path = self.match('Other_items', rid, OTHER_MAP, types)
+            if path:
+                self.fill_other(rid, path)
+            elif rid not in OTHER_MAP:
+                self.report.append('other %s: no retail entity' % rid)
+
     def run(self):
         self.weapons()
         self.ammo()
         self.armours()
+        self.others()
         self.doc.save()
 
 
