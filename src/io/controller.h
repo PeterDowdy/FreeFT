@@ -320,6 +320,7 @@ class Controller {
 	// Remappable keybinds config
 	Config m_config;
 	uint32_t m_keybind_revision = 0;
+	int m_applied_tb_mode = -1; // last Config::turn_based_mode pushed to SinglePlayerMode
 
 	// Dynamic lighting & spatial ambient emitters
 	LightingSystem m_lighting;

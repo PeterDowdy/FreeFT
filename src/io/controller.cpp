@@ -1928,7 +1928,8 @@ void Controller::trySwapActiveWeapon(Actor *actor) {
 	if(sp) {
 		const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
 		CombatMode cm = sp->combatMode();
-		if(cm == CombatMode::turn_based || cm == CombatMode::itb) {
+		// Retail `equip` 2 AP is charged in CTB as well as TB (catalogue row 41).
+		if(cm != CombatMode::real_time) {
 			swap_ap_cost = 2.0f;
 			if(rpg) {
 				for(const auto &perk : rpg->perks) {
@@ -5946,7 +5947,10 @@ void Controller::onInput(const InputEvent &event) {
 			auto *sp = singlePlayerMode();
 			bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
 			bool multi_sel = sp && !multi_all && m_selected_pcs.size() > 1;
-			bool uses_ap = sp && sp->combatMode() != CombatMode::real_time;
+			// Manual p.13: in CTB "Walking and Running do not cost Action Points"; movement is
+			// charged only in the turn-based modes (catalogue row 9).
+			bool uses_ap = sp && (sp->combatMode() == CombatMode::turn_based ||
+								  sp->combatMode() == CombatMode::itb);
 
 			if(multi_all && !uses_ap) {
 				sp->moveSquadInFormation(float3(wpos), run);
@@ -6255,6 +6259,13 @@ void Controller::update(double time_diff) {
 	if(uint32_t rev = hud::HudOptions::keybindRevision(); rev != m_keybind_revision) {
 		m_keybind_revision = rev;
 		m_config = Config("game");
+	}
+	// Retail Turn Based (Off/Individual/Squad) and Fast Turn Based game options.
+	if(auto *sp_opts = singlePlayerMode(); sp_opts && m_config.turn_based_mode != m_applied_tb_mode) {
+		m_applied_tb_mode = m_config.turn_based_mode;
+		sp_opts->setTurnBasedOptions(m_config.turn_based_mode, m_config.fast_turn_based);
+	} else if(sp_opts && sp_opts->fastTurnBased() != m_config.fast_turn_based) {
+		sp_opts->setTurnBasedOptions(sp_opts->turnBasedPreference(), m_config.fast_turn_based);
 	}
 
 	// Dynamic lighting & spatial ambient emitter update
@@ -7303,7 +7314,7 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 
 	if(m_isect.isTile() && pc_actor) {
 		float3 wpos = m_screen_ray.at(m_isect.distance());
-		if(sp && sp->combatMode() != CombatMode::real_time) {
+		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
 			float ap_cost = sp->movementAPCost(distance(pc_actor->pos().xz(), wpos.xz()));
 			const SoldierRPG *rpg = sp->soldierRPGForEntity(m_actor_ref);
 			if(rpg && ap_cost > rpg->ap) {

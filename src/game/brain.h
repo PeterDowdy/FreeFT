@@ -64,6 +64,7 @@ class ActorBrain : public Brain {
 		attacking_ranged,
 	};
 
+	EntityRef target() const { return m_target; }
 	void setEnemyFactions(const vector<int> &);
 	bool isEnemy(int faction_id) const;
 

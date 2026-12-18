@@ -98,6 +98,9 @@ struct MapResult {
 	string note;
 };
 
+// --tb N: Turn Based option (0 Off, 1 Individual, 2 Squad); reports combat/TB transitions.
+int g_tb_option = -1;
+
 MapResult testMap(const string &map_name, int total_ticks) {
 	MapResult res;
 	res.map_name = map_name;
@@ -142,11 +145,28 @@ MapResult testMap(const string &map_name, int total_ticks) {
 		auto t_sim_start = std::chrono::steady_clock::now();
 		int ticks_done = 0;
 
+		auto *sp_mode = dynamic_cast<SinglePlayerMode *>(mode);
+		if(sp_mode && g_tb_option >= 0)
+			sp_mode->setTurnBasedOptions(g_tb_option, false);
+		bool saw_combat = false, saw_tb = false, saw_enemy_turn = false, back_to_ctb = false;
+
 		auto stepTicks = [&](int count) {
 			int n = std::min(count, std::max(0, total_ticks - ticks_done));
 			for(int i = 0; i < n; i++) {
 				world.simulate(dt);
 				ticks_done++;
+				if(sp_mode && g_tb_option >= 0) {
+					bool tb = sp_mode->combatMode() == CombatMode::turn_based ||
+							  sp_mode->combatMode() == CombatMode::itb;
+					saw_combat |= sp_mode->inCombat();
+					saw_enemy_turn |= sp_mode->isEnemyTurn();
+					if(saw_tb && !tb)
+						back_to_ctb = true;
+					saw_tb |= tb;
+					// Auto-end player turns so enemy turns get exercised.
+					if(tb && sp_mode->isTurnBasedPlayerTurn() && ticks_done % 30 == 0)
+						sp_mode->endTurn();
+				}
 			}
 		};
 
@@ -219,6 +239,9 @@ MapResult testMap(const string &map_name, int total_ticks) {
 
 		res.passed = true;
 		res.note = has_move_target ? "ok" : "ok (no distant navi target)";
+		if(sp_mode && g_tb_option >= 0)
+			res.note += format(" combat:% tb:% enemy_turn:% back_to_ctb:%", saw_combat, saw_tb,
+							   saw_enemy_turn, back_to_ctb);
 	} catch(const std::exception &ex) {
 		res.note = string("exception: ") + ex.what();
 	} catch(...) {
@@ -280,6 +303,8 @@ int main(int argc, char **argv) {
 				fprintf(stderr, "Error: --max-maps must be >= 1\n");
 				return 1;
 			}
+		} else if(strcmp(argv[a], "--tb") == 0 && a + 1 < argc) {
+			g_tb_option = atoi(argv[++a]);
 		} else if(strcmp(argv[a], "--help") == 0 || strcmp(argv[a], "-h") == 0) {
 			printUsage(argv[0]);
 			return 0;

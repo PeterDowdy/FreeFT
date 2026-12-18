@@ -207,7 +207,7 @@ struct CampaignState {
 	int karma = 0;
 	string rank = "Initiate";
 	std::map<string, SoldierRPG> soldiers;
-	CombatMode combat_mode = CombatMode::real_time;
+	CombatMode combat_mode = CombatMode::ctb;
 	Difficulty difficulty = Difficulty::normal;
 	bool tough_guy = false;
 	std::map<string, int> global_vars;
@@ -320,7 +320,21 @@ class SinglePlayerMode : public GameMode {
 	bool consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
+	// Cycles the Turn Based preference Off (CTB) -> Individual -> Squad; while in combat the
+	// mode switches immediately. Returns the resulting combat mode.
 	CombatMode cycleCombatMode();
+	// Retail game options `turnBasedSingle` (0 Off/CTB, 1 Individual, 2 Squad) and
+	// `fastTurnBased`. Outside combat play is always CTB (real-time); when combat begins the
+	// game switches to the chosen turn-based mode and back when it ends (catalogue §3.1).
+	void setTurnBasedOptions(int turn_based_mode, bool fast_turn_based);
+	int turnBasedPreference() const { return m_tb_preference; }
+	bool fastTurnBased() const { return m_fast_tb; }
+	bool inCombat() const { return m_in_combat; }
+	// END CMBT (Manual p.18): ends combat if no hostile wants to continue, otherwise ends the
+	// current turn. Returns true if combat ended.
+	bool requestEndCombat();
+	// True while any living hostile is engaged with the player side.
+	bool detectHostilities() const;
 	CombatMode combatMode() const;
 	bool isEnemyTurn() const { return m_enemy_turn; }
 	bool isActiveEnemyTurnEntity(EntityRef ref) const;
@@ -494,6 +508,15 @@ class SinglePlayerMode : public GameMode {
 	vector<EntityRef> m_itb_unified_queue;
 	int m_itb_unified_idx = 0;
 	std::map<int, EnemyTurnAP> m_enemy_turn_ap;
+	int m_tb_preference = 0;
+	bool m_fast_tb = false;
+	bool m_in_combat = false;
+	double m_combat_quiet_time = 0.0;
+	void updateCombatState(double time_diff);
+	CombatMode preferredCombatMode() const;
+	// STB: index one past the last queue entry of the current enemy squad.
+	int enemyGroupEnd(int start) const;
+	void beginEnemyGroup(int start);
 	bool m_has_pending_camera_target = false;
 	float3 m_pending_camera_target = float3(0.0f, 0.0f, 0.0f);
 	string m_custom_death_text;

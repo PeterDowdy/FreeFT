@@ -175,7 +175,9 @@ static CombatMode combatModeFromString(const string &str) {
 		return CombatMode::turn_based;
 	if(str == "itb")
 		return CombatMode::itb;
-	return CombatMode::real_time;
+	// FreeFT's no-AP "real_time" combat mode does not exist in retail (CTB is retail's
+	// real-time mode); old saves load as CTB.
+	return CombatMode::ctb;
 }
 
 static string difficultyToString(Difficulty diff) {
@@ -4165,10 +4167,8 @@ void SinglePlayerMode::advanceITBUnifiedTurn() {
 					m_enemy_turn_queue.clear();
 					m_enemy_turn_queue.push_back(ref);
 					m_enemy_turn_idx = 0;
-					initEnemyTurnAP(ref);
-					m_enemy_unit_timer = 1.25;
-					m_enemy_unit_elapsed = 0.0;
-					m_enemy_turn_timer = 1.25;
+					beginEnemyGroup(0);
+					m_enemy_turn_timer = m_enemy_unit_timer;
 					pushToast("ITB Enemy Turn (" + std::to_string(m_itb_unified_idx + 1) + "/" +
 							  std::to_string(m_itb_unified_queue.size()) + ")...");
 					return;
@@ -4246,8 +4246,16 @@ void SinglePlayerMode::endTurn() {
 			}
 		}
 
+		// Group by faction (enemy squad) so a whole squad acts at once in Squad TB.
+		auto factionOf = [&](EntityRef r) {
+			const ThinkingEntity *e = m_world.refEntity<ThinkingEntity>(r);
+			return e ? e->factionId() : 0;
+		};
 		std::sort(candidates.begin(), candidates.end(),
-				  [](const EnemyCandidate &a, const EnemyCandidate &b) {
+				  [&](const EnemyCandidate &a, const EnemyCandidate &b) {
+					  int fa = factionOf(a.ref), fb = factionOf(b.ref);
+					  if(fa != fb)
+						  return fa < fb;
 					  if(a.sequence != b.sequence)
 						  return a.sequence > b.sequence;
 					  return a.dist < b.dist;
@@ -4265,10 +4273,8 @@ void SinglePlayerMode::endTurn() {
 		}
 
 		m_enemy_turn_idx = 0;
-		initEnemyTurnAP(m_enemy_turn_queue[0]);
-		m_enemy_unit_timer = 1.25;
-		m_enemy_unit_elapsed = 0.0;
 		m_enemy_turn = true;
+		beginEnemyGroup(0);
 		m_enemy_turn_timer = double(m_enemy_turn_queue.size()) * 1.25;
 		pushToast("Enemy Turn (1/" + std::to_string(m_enemy_turn_queue.size()) + ")...");
 	};
@@ -4330,12 +4336,137 @@ void SinglePlayerMode::endTurn() {
 }
 
 bool SinglePlayerMode::isActiveEnemyTurnEntity(EntityRef ref) const {
-	return m_enemy_turn && m_enemy_turn_idx >= 0 &&
-		   m_enemy_turn_idx < (int)m_enemy_turn_queue.size() &&
-		   m_enemy_turn_queue[m_enemy_turn_idx] == ref;
+	if(!m_enemy_turn || m_enemy_turn_idx < 0 || m_enemy_turn_idx >= (int)m_enemy_turn_queue.size())
+		return false;
+	int end = enemyGroupEnd(m_enemy_turn_idx);
+	for(int i = m_enemy_turn_idx; i < end; i++)
+		if(m_enemy_turn_queue[i] == ref)
+			return true;
+	return false;
+}
+
+int SinglePlayerMode::enemyGroupEnd(int start) const {
+	int count = (int)m_enemy_turn_queue.size();
+	if(start < 0 || start >= count)
+		return start;
+	// Squad TB (Manual p.30): "all characters for a particular squad act at the same time".
+	// FreeFT has no explicit enemy squads; a squad is a faction. Individual TB: one at a time.
+	if(combatMode() != CombatMode::turn_based)
+		return start + 1;
+	const ThinkingEntity *first = m_world.refEntity<ThinkingEntity>(m_enemy_turn_queue[start]);
+	int faction = first ? first->factionId() : -1;
+	int end = start + 1;
+	while(end < count) {
+		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(m_enemy_turn_queue[end]);
+		if(!ent || ent->factionId() != faction)
+			break;
+		end++;
+	}
+	return end;
+}
+
+void SinglePlayerMode::beginEnemyGroup(int start) {
+	int end = enemyGroupEnd(start);
+	for(int i = start; i < end; i++)
+		initEnemyTurnAP(m_enemy_turn_queue[i]);
+	// Fast Turn Based (bos.cfg game.fastTurnBased): retail effect undocumented
+	// (catalogue row 11 ❓); interpreted as faster enemy-turn pacing.
+	double pace = m_fast_tb ? 0.4 : 1.0;
+	m_enemy_unit_timer = 1.25 * pace;
+	m_enemy_unit_elapsed = 0.0;
+}
+
+CombatMode SinglePlayerMode::preferredCombatMode() const {
+	if(!m_in_combat || m_tb_preference == 0)
+		return CombatMode::ctb;
+	return m_tb_preference == 1 ? CombatMode::itb : CombatMode::turn_based;
+}
+
+void SinglePlayerMode::setTurnBasedOptions(int turn_based_mode, bool fast_turn_based) {
+	m_fast_tb = fast_turn_based;
+	turn_based_mode = clamp(turn_based_mode, 0, 2);
+	if(turn_based_mode == m_tb_preference)
+		return;
+	m_tb_preference = turn_based_mode;
+	if(m_in_combat && combatMode() != preferredCombatMode() && !m_enemy_turn)
+		setCombatMode(preferredCombatMode());
+}
+
+bool SinglePlayerMode::detectHostilities() const {
+	// Combat starts when you attack or are attacked (Manual p.30): a living hostile that has
+	// acquired a player-side target, or a PC attacking a hostile.
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
+		if(!ent || ent->isDead() || ent->factionId() <= 0)
+			continue;
+		if(const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI())) {
+			EntityRef tref = brain->target();
+			const ThinkingEntity *tgt = tref ? m_world.refEntity<ThinkingEntity>(tref) : nullptr;
+			if(tgt && !tgt->isDead() && tgt->factionId() == 0)
+				return true;
+		}
+	}
+	for(int i = 0; i < pcCount(); i++) {
+		const PlayableCharacter *p = pcAt(i);
+		const Actor *a = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
+		if(!a || a->isDead() || a->currentOrder() != OrderTypeId::attack)
+			continue;
+		return true;
+	}
+	return false;
+}
+
+void SinglePlayerMode::updateCombatState(double time_diff) {
+	bool hostile = detectHostilities();
+	if(hostile) {
+		m_combat_quiet_time = 0.0;
+		if(!m_in_combat) {
+			m_in_combat = true;
+			if(m_tb_preference != 0 && !isTurnBasedMode(combatMode())) {
+				pushToast("Combat!");
+				setCombatMode(preferredCombatMode());
+			}
+		}
+		return;
+	}
+	if(!m_in_combat) {
+		// Not in combat: always CTB (covers saves made in a TB mode).
+		if(isTurnBasedMode(combatMode()) && !m_enemy_turn)
+			setCombatMode(CombatMode::ctb);
+		return;
+	}
+	m_combat_quiet_time += time_diff;
+	// UNDOCUMENTED: grace period before an automatic return to real time.
+	if(m_combat_quiet_time >= 3.0 && !m_enemy_turn) {
+		m_in_combat = false;
+		if(isTurnBasedMode(combatMode())) {
+			setCombatMode(CombatMode::ctb);
+			pushToast("Combat over");
+		}
+	}
+}
+
+bool SinglePlayerMode::requestEndCombat() {
+	if(m_enemy_turn)
+		return false;
+	if(!detectHostilities()) {
+		m_in_combat = false;
+		m_combat_quiet_time = 0.0;
+		if(isTurnBasedMode(combatMode()))
+			setCombatMode(CombatMode::ctb);
+		pushToast("Combat ended");
+		return true;
+	}
+	// "if other critters wish to continue, your turn ends"
+	pushToast("Enemies wish to continue the fight");
+	if(isTurnBasedMode(combatMode()))
+		endTurn();
+	return false;
 }
 
 void SinglePlayerMode::setCombatMode(CombatMode mode) {
+	if(mode == CombatMode::real_time)
+		mode = CombatMode::ctb; // retail has no AP-free combat mode
 	campaignState().combat_mode = mode;
 	if(!isTurnBasedMode(mode)) {
 		m_enemy_turn = false;
@@ -4379,13 +4510,14 @@ void SinglePlayerMode::setCombatMode(CombatMode mode) {
 }
 
 CombatMode SinglePlayerMode::cycleCombatMode() {
-	CombatMode cur = combatMode();
-	CombatMode next = cur == CombatMode::real_time  ? CombatMode::ctb :
-					  cur == CombatMode::ctb        ? CombatMode::turn_based :
-					  cur == CombatMode::turn_based ? CombatMode::itb :
-													  CombatMode::real_time;
-	setCombatMode(next);
-	return next;
+	int next = (m_tb_preference + 1) % 3;
+	m_tb_preference = next;
+	pushToast(next == 0 ? "Turn Based: Off (CTB)" :
+			  next == 1 ? "Turn Based: Individual" :
+						  "Turn Based: Squad");
+	if(!m_enemy_turn && combatMode() != preferredCombatMode())
+		setCombatMode(preferredCombatMode());
+	return combatMode();
 }
 
 CombatMode SinglePlayerMode::combatMode() const { return campaignState().combat_mode; }
@@ -4417,6 +4549,18 @@ bool SinglePlayerMode::toggleOverwatch() {
 	if(!actor || actor->isDead() || !rpg)
 		return false;
 
+	if(!rpg->overwatch) {
+		// Manual p.18: Overwatch is a TB button that "can only be selected at the beginning of a
+		// character's turn"; reason.txt log_overwatchRequiresAP "requires full action points".
+		if(!isTurnBasedMode(combatMode())) {
+			pushToast("Overwatch is only available in turn-based combat");
+			return false;
+		}
+		if(rpg->ap + 0.01f < effectiveMaxAP(*rpg)) {
+			pushToast(m_pc->character().name() + " requires full action points for Overwatch");
+			return false;
+		}
+	}
 	rpg->overwatch = !rpg->overwatch;
 	pushToast(m_pc->character().name() + (rpg->overwatch ? " Overwatch ON" : " Overwatch OFF"));
 	return rpg->overwatch;
@@ -6968,6 +7112,8 @@ void SinglePlayerMode::tick(double time_diff) {
 					continue;
 				if(except_ref && actor->ref() == except_ref)
 					continue;
+				if(m_enemy_turn && isActiveEnemyTurnEntity(actor->ref()))
+					continue;
 				auto ord = actor->currentOrder();
 				if(ord && *ord != OrderTypeId::idle && *ord != OrderTypeId::die &&
 				   *ord != OrderTypeId::get_hit)
@@ -6976,6 +7122,8 @@ void SinglePlayerMode::tick(double time_diff) {
 				if(turret->factionId() == 0 || turret->isDead() || turret->isDying())
 					continue;
 				if(except_ref && turret->ref() == except_ref)
+					continue;
+				if(m_enemy_turn && isActiveEnemyTurnEntity(turret->ref()))
 					continue;
 				auto ord = turret->currentOrder();
 				if(ord && *ord != OrderTypeId::idle && *ord != OrderTypeId::die)
@@ -6987,47 +7135,51 @@ void SinglePlayerMode::tick(double time_diff) {
 	if(isTurnBasedMode(combatMode())) {
 		if(!m_enemy_turn) {
 			freezeHostiles();
-		} else if(m_enemy_turn_idx >= 0 && m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
-			freezeHostiles(m_enemy_turn_queue[m_enemy_turn_idx]);
 		} else {
 			freezeHostiles();
 		}
 	}
 
 	GameMode::tick(time_diff);
+	updateCombatState(time_diff);
 
 	if(isTurnBasedMode(combatMode())) {
 		if(!m_enemy_turn) {
 			freezeHostiles();
 		} else {
-			EntityRef active_enemy =
-				(m_enemy_turn_idx >= 0 && m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) ?
-					m_enemy_turn_queue[m_enemy_turn_idx] :
-					EntityRef();
-			freezeHostiles(active_enemy);
+			// Active enemy group: one entity in ITB, a whole faction/squad in Squad TB.
+			int group_start = m_enemy_turn_idx;
+			int group_end = enemyGroupEnd(group_start);
+			freezeHostiles();
 
 			m_enemy_unit_timer -= time_diff;
 			m_enemy_unit_elapsed += time_diff;
 			m_enemy_turn_timer = max(0.0, m_enemy_turn_timer - time_diff);
 
-			const ThinkingEntity *cur_ent =
-				active_enemy ? m_world.refEntity<ThinkingEntity>(active_enemy) : nullptr;
-			bool cur_dead = !cur_ent || cur_ent->isDead();
-			bool cur_attacking =
-				cur_ent && !cur_dead && cur_ent->currentOrder() == OrderTypeId::attack;
-			bool cur_idle = cur_ent && !cur_dead && cur_ent->currentOrder() == OrderTypeId::idle;
-			bool out_of_ap = active_enemy && enemyTurnAP(active_enemy) < 1.0f && cur_idle &&
-							 m_enemy_unit_elapsed >= 0.35;
+			bool all_done = true, any_attacking = false;
+			for(int gi = group_start; gi < group_end; gi++) {
+				EntityRef gref = m_enemy_turn_queue[gi];
+				const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(gref);
+				if(!ent || ent->isDead())
+					continue;
+				bool attacking = ent->currentOrder() == OrderTypeId::attack;
+				bool idle = ent->currentOrder() == OrderTypeId::idle;
+				any_attacking |= attacking;
+				bool out_of_ap = enemyTurnAP(gref) < 1.0f && idle && m_enemy_unit_elapsed >= 0.35;
+				if(!out_of_ap)
+					all_done = false;
+			}
+			double max_elapsed = m_fast_tb ? 1.2 : 2.2;
 			bool timed_out =
-				m_enemy_unit_timer <= 0.0 && (!cur_attacking || m_enemy_unit_elapsed >= 2.2);
-			if(timed_out || cur_dead || out_of_ap) {
+				m_enemy_unit_timer <= 0.0 && (!any_attacking || m_enemy_unit_elapsed >= max_elapsed);
+			if(group_start >= (int)m_enemy_turn_queue.size() || timed_out || all_done) {
 				if(combatMode() == CombatMode::itb) {
 					m_itb_unified_idx++;
 					advanceITBUnifiedTurn();
 					if(!m_enemy_turn)
 						freezeHostiles();
 				} else {
-					m_enemy_turn_idx++;
+					m_enemy_turn_idx = max(group_end, m_enemy_turn_idx + 1);
 					while(m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
 						const ThinkingEntity *next_ent =
 							m_world.refEntity<ThinkingEntity>(m_enemy_turn_queue[m_enemy_turn_idx]);
@@ -7058,9 +7210,7 @@ void SinglePlayerMode::tick(double time_diff) {
 						freezeHostiles();
 						pushToast("Player Turn - AP Refilled!");
 					} else {
-						initEnemyTurnAP(m_enemy_turn_queue[m_enemy_turn_idx]);
-						m_enemy_unit_timer = 1.25;
-						m_enemy_unit_elapsed = 0.0;
+						beginEnemyGroup(m_enemy_turn_idx);
 						m_enemy_turn_timer =
 							double((int)m_enemy_turn_queue.size() - m_enemy_turn_idx) * 1.25;
 						pushToast("Enemy Turn (" + std::to_string(m_enemy_turn_idx + 1) + "/" +
@@ -7892,14 +8042,18 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 
 			// Regenerate AP in CTB mode
-			if(campaignState().combat_mode == CombatMode::ctb)
-				rpg.ap = min(effectiveMaxAP(rpg),
-							 rpg.ap + float(time_diff) * (1.2f + float(rpg.agi) * 0.15f));
+			// Manual p.13/p.29: "Characters with more APs regenerate them faster", scaled by
+			// bos.cfg game.ctbSpeed (= 1). UNDOCUMENTED rate: a full pool refills in 5 s.
+			if(campaignState().combat_mode == CombatMode::ctb) {
+				constexpr float ctb_speed = 1.0f, full_refill_seconds = 5.0f;
+				float max_ap = effectiveMaxAP(rpg);
+				rpg.ap = min(max_ap, rpg.ap + float(time_diff) * ctb_speed * max_ap /
+												  full_refill_seconds);
+			}
 
-			// Overwatch sentry auto-fire & enemy-turn movement interrupt when idle
+			// Overwatch (Manual p.18): TB only, fires during another character's turn.
 			CombatMode ow_cm = campaignState().combat_mode;
-			bool ow_turn_ok = (ow_cm != CombatMode::turn_based && ow_cm != CombatMode::itb) ||
-							  m_enemy_turn;
+			bool ow_turn_ok = isTurnBasedMode(ow_cm) && m_enemy_turn;
 			if(rpg.overwatch && !rpg.unconscious && ow_turn_ok &&
 			   actor->currentOrder() == OrderTypeId::idle) {
 				const Weapon &ow_weapon = actor->inventory().weapon();
@@ -7945,10 +8099,7 @@ void SinglePlayerMode::tick(double time_diff) {
 										true);
 						if(ow_cm != CombatMode::real_time)
 							rpg.ap = max(0.0f, rpg.ap - ow_cost);
-						if(m_enemy_turn && best_is_moving) {
-							closest_hostile->setOrder(POrder(new IdleOrder()), true);
-							pushToast(pc_entry.character().name() + " Overwatch interrupt!");
-						}
+						// Retail overwatch does not stop the target's movement.
 					}
 				}
 			}
