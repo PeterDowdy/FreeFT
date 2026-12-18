@@ -12864,7 +12864,9 @@
      <table:table-cell office:value-type="string">
       <text:p>unarmed</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>sec_cell</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
       <text:p>punch_attack</text:p>
@@ -12875,7 +12877,9 @@
      <table:table-cell office:value-type="float" office:value="2.5">
       <text:p>2.5</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="25">
+      <text:p>25</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
@@ -14151,7 +14155,9 @@
      <table:table-cell office:value-type="string">
       <text:p>knife</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>sec_cell</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
       <text:p>knife_attack</text:p>
@@ -14162,7 +14168,9 @@
      <table:table-cell office:value-type="float" office:value="2">
       <text:p>2</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="30">
+      <text:p>30</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
@@ -16455,7 +16463,9 @@
      <table:table-cell office:value-type="string">
       <text:p>club</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>sec_cell</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
       <text:p>club_attack</text:p>
@@ -16466,7 +16476,9 @@
      <table:table-cell office:value-type="float" office:value="1.3">
       <text:p>1.3</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
@@ -20023,7 +20035,9 @@
      <table:table-cell office:value-type="string">
       <text:p>unarmed</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>12ga</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
       <text:p>punch_attack</text:p>
@@ -20034,7 +20048,9 @@
      <table:table-cell office:value-type="float" office:value="1">
       <text:p>1</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="float" office:value="50">
       <text:p>50</text:p>

@@ -660,7 +660,9 @@ class Generator:
         else:
             self.report.append('%s: retail damage %s-%s, left FreeFT default' % (rid, mn, mx))
 
-        cal = e.get('Type of ammo') if retail_ranged else None
+        # Melee weapons powered by cells (cattle prod, power fist, ripper) load them too
+        # (retail `Magazine capacity` / `Type of ammo`; modes use `Ammo Usage`).
+        cal = e.get('Type of ammo') if (retail_ranged or e.get('Magazine capacity')) else None
         if cal:
             cls = CALIBRES.get(cal)
             if cls:
