@@ -20,7 +20,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fwk/gfx/canvas_2d.h>
+#include "game/combat_text.h"
 #include <fwk/gfx/font.h>
+#include <map>
 #include <fwk/vulkan/vulkan_window.h>
 
 using namespace game;
@@ -229,7 +231,84 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 	}
 }
 
-void Controller::drawRetailUiOverlays(Canvas2D &canvas) const { drawWarningBox(canvas); }
+void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
+	drawCombatPopups(canvas);
+	drawWarningBox(canvas);
+}
+
+void Controller::appendCombatLog(string line) {
+	if(line.empty())
+		return;
+	m_combat_log.push_back(std::move(line));
+	while(m_combat_log.size() > 40)
+		m_combat_log.pop_front();
+	m_combat_log_scroll = 0;
+}
+
+template <class Vec, class Pred> static void eraseIf(Vec &vec, Pred pred) {
+	vec.erase(std::remove_if(vec.begin(), vec.end(), pred), vec.end());
+}
+
+static constexpr float s_popup_time = 2.5f, s_bark_time = 3.5f;
+
+void Controller::updateRetailCombatText(double time_diff) {
+	combat_text::setOptions(m_config.message_flow, m_config.language_filter,
+							m_config.violence_level);
+	for(auto &msg : combat_text::drainMessages()) {
+		if(!combat_text::passesMessageFlow(msg.cls, m_config.message_flow))
+			continue;
+		appendCombatLog(m_config.language_filter ? combat_text::filterLanguage(msg.text) :
+												   std::move(msg.text));
+	}
+	for(auto &p : combat_text::drainPopups()) {
+		// One bark per speaker; a new status popup replaces an older bark
+		eraseIf(m_combat_popups, [&](const CombatPopup &old) {
+			return old.target == p.target && (old.is_bark || p.is_bark);
+		});
+		CombatPopup popup;
+		popup.target = p.target;
+		popup.text = std::move(p.text);
+		popup.is_bark = p.is_bark;
+		m_combat_popups.push_back(std::move(popup));
+	}
+	for(auto &p : m_combat_popups)
+		p.age += float(time_diff);
+	eraseIf(m_combat_popups, [&](const CombatPopup &p) {
+		const Actor *a = m_world->refEntity<Actor>(p.target);
+		return !a || p.age > (p.is_bark ? s_bark_time : s_popup_time) ||
+			   (p.is_bark && (a->isDead() || a->isDying()));
+	});
+	if(m_combat_popups.size() > 24)
+		m_combat_popups.erase(m_combat_popups.begin(),
+							  m_combat_popups.begin() + (m_combat_popups.size() - 24));
+}
+
+void Controller::drawCombatPopups(Canvas2D &canvas) const {
+	if(m_combat_popups.empty())
+		return;
+	auto &font = res::getFont("liberation_16");
+	std::map<int, int> stack; // per-actor line offset
+	for(int i = (int)m_combat_popups.size() - 1; i >= 0; i--) {
+		const auto &p = m_combat_popups[i];
+		const Actor *a = m_world->refEntity<Actor>(p.target);
+		if(!a)
+			continue;
+		FBox bbox = a->boundingBox();
+		float3 top((bbox.x() + bbox.ex()) * 0.5f, bbox.ey(), (bbox.z() + bbox.ez()) * 0.5f);
+		float2 pos = worldToViewport(top);
+		int line = stack[p.target.index()]++;
+		float life = p.is_bark ? s_bark_time : s_popup_time;
+		// status popups drift upwards; barks stay put
+		float rise = p.is_bark ? 0.0f : p.age * 10.0f;
+		pos.y -= 14.0f + rise + float(line) * 16.0f;
+		float alpha = clamp((life - p.age) / 0.5f, 0.0f, 1.0f);
+		Color col = p.is_bark ? Color(230, 230, 230) : Color(255, 200, 0);
+		col.a = u8(alpha * 255.0f);
+		Color shadow(0, 0, 0, u8(alpha * 255.0f));
+		font.draw(canvas, FRect(pos.x - 200.0f, pos.y - 10.0f, pos.x + 200.0f, pos.y + 10.0f),
+				  {col, shadow, HAlign::center, VAlign::center}, p.text);
+	}
+}
 
 // Save-slot modal confirmations: overwrite (saveLoad_confirmOverwrite), load (menu_load),
 // delete (saveLoad_confirmDelete). Returns true if the action may proceed now.

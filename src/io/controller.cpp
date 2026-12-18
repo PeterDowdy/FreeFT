@@ -6269,6 +6269,7 @@ static float computeRetailAttackHitChance(const Actor *attacker, const Actor *ta
 
 void Controller::update(double time_diff) {
 	updatePC();
+	updateRetailCombatText(time_diff);
 
 	auto resolution = m_gfx_device.window_ref->size();
 	if(resolution != m_last_viewport_size && resolution.x > 0 && resolution.y > 0) {

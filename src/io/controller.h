@@ -362,6 +362,10 @@ class Controller {
 	bool handleWarningBoxInput(const InputEvent &);
 	void drawWarningBox(Canvas2D &) const;
 	void drawRetailUiOverlays(Canvas2D &) const;
+	// Retail combat log lines + POPUP_* / taunt floating text (game/combat_text)
+	void updateRetailCombatText(double time_diff);
+	void drawCombatPopups(Canvas2D &) const;
+	void appendCombatLog(string line);
 	bool confirmSaveSlotAction(char action, int slot);
 
 	struct WarningBoxState {
@@ -376,6 +380,13 @@ class Controller {
 	int m_default_aim_zone = 1; // retail "default target location" (Head)
 	bool m_formation_key_held = false; // F inverts the Formations option while held
 	int m_pending_pipboy_tab = -1;
+	struct CombatPopup {
+		game::EntityRef target;
+		string text;
+		float age = 0.0f;
+		bool is_bark = false;
+	};
+	vector<CombatPopup> m_combat_popups;
 };
 
 }

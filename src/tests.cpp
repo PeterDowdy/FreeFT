@@ -16,6 +16,7 @@
 #include "navi_heightmap.h"
 #include "navi_map.h"
 #include "sys/retail_keys.h"
+#include "game/combat_text.h"
 
 #include <cmath>
 #include <cstdio>
@@ -532,6 +533,31 @@ void testPerksVehiclesAndWorldMap() {
 }
 
 // Retail core/keys.cfg hotkeys (catalogue section 4a)
+void testCombatText() {
+	printf("[TEST] Retail combat.txt log formats (4g)...\n");
+	using namespace game::combat_text;
+	Party att{"Stitch", Sex::male}, tgt{"Farsight", Sex::female}, rat{"Rat", Sex::thing};
+	CHECK(amountString(0) == "no points of damage");
+	CHECK(amountString(1) == "1 point of damage");
+	CHECK(amountString(7) == "7 points of damage");
+	CHECK(hitVariant(2, 40) == 1 && hitVariant(12, 40) == 2 && hitVariant(30, 40) == 3);
+	CHECK(hitLine(att, tgt, 7, 40, "", "") == "Stitch hit Farsight for 7 points of damage.");
+	CHECK(hitLine(att, tgt, 7, 40, "head", "") ==
+		  "Stitch hit Farsight in the head for 7 points of damage.");
+	CHECK(hitLine(att, tgt, 30, 40, "", "") ==
+		  "Stitch smacked the living shit out of Farsight doing 30 points of damage.");
+	CHECK(hitLine(att, tgt, 9, 40, "eyes", " knocking<sex1_him>unconscious") ==
+		  "Stitch critically hit Farsight in the eyes for 9 points of damage knocking her "
+		  "unconscious.");
+	CHECK(substitute("<attacker> hit<sex1_himself>for <amount_string>.", rat, nullptr, 1) ==
+		  "Rat hit itself for 1 point of damage.");
+	CHECK(retailLocation(0) == 1 && retailLocation(1) == 2 && retailLocation(2) == 3 &&
+		  retailLocation(5) == 6);
+	CHECK(passesMessageFlow(MsgClass::system, 0) && !passesMessageFlow(MsgClass::combat, 1) &&
+		  passesMessageFlow(MsgClass::combat, 2) && !passesMessageFlow(MsgClass::info, 2));
+	CHECK(deathLine(rat, "Humanoid", DeathId::normal).find("Rat") != string::npos);
+}
+
 void testRetailKeys() {
 	printf("[TEST] Retail keys.cfg hotkey table (4a)...\n");
 	auto parsed = retail_keys::parse("// c\n<alt>X = {quit}\n<ctrl>F7 = {setGroup1}\n"
@@ -591,6 +617,7 @@ int main() {
 	testCritAndFumbleTables();
 	testPerksVehiclesAndWorldMap();
 	testRetailKeys();
+	testCombatText();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/projectile.h"
+#include "game/combat_text.h"
 
 #include "game/actor.h"
 #include "game/all_orders.h"
@@ -117,6 +118,7 @@ void Projectile::think() {
 		if(!isClient()) {
 			EntityRef hit_ref = world()->toEntityRef(isect);
 			if(Actor *hit_actor = refEntity<Actor>(hit_ref)) {
+				combat_text::noteHitLocation(m_spawner, hit_ref, m_aim_zone);
 				if(m_aim_zone == 1)
 					m_damage_mod *= 1.50f; // head +50%
 				else if(m_aim_zone == 2)
@@ -210,7 +212,7 @@ void Projectile::think() {
 												true);
 						}
 
-						pushCombatLogHelper(sp_crit, string(cr.desc));
+						combat_text::noteCritical(m_spawner, hit_ref, cr, m_aim_zone);
 					}
 
 					if(auto *sp = SinglePlayerMode::activeInstance()) {
