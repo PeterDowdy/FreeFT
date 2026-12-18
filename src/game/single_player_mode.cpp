@@ -11,6 +11,7 @@
 #include "game/door.h"
 #include "game/epilogue.h"
 #include "game/perks.h"
+#include "game/retail_campaign.h"
 #include "game/trigger.h"
 #include "game/turret.h"
 #include "game/vehicle.h"
@@ -557,29 +558,9 @@ string SinglePlayerMode::nextCampaignMap(Str current_map) {
 			return "bunker02.xml";
 		return "bunker01.xml";
 	}
-	if(map_str.starts_with("mission")) {
-		int num = 0;
-		bool has_digits = false;
-		for(size_t i = 7; i < map_str.size() && std::isdigit((unsigned char)map_str[i]); i++) {
-			num = num * 10 + (map_str[i] - '0');
-			has_digits = true;
-		}
-		if(has_digits) {
-			if(num >= 1 && num <= 4)
-				return "bunker01.xml";
-			if(num >= 5 && num <= 8)
-				return "bunker02.xml";
-			if(num >= 9 && num <= 12)
-				return "bunker03.xml";
-			if(num >= 15 && num <= 19)
-				return "bunker04.xml";
-			if(num >= 21 && num <= 25)
-				return "bunker05.xml";
-			if(num == 26)
-				return "VICTORY";
-		}
-	}
-	return "";
+	// Retail: End Mission -> "World Map"; core missions return to the bunker of their act
+	// (mission_to_cd.txt), mission24 -> mission25 -> mission26 via Goto Mission.
+	return retail::exitDestination(current_map);
 }
 
 static string xmlEscape(const string &text) {
@@ -754,6 +735,16 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "  <recruit_pool_tier>" << state.recruit_pool_tier << "</recruit_pool_tier>\n";
 	for(const auto &um : state.unlocked_missions)
 		file << "  <unlocked_mission>" << xmlEscape(um) << "</unlocked_mission>\n";
+	for(const auto &tag : state.recruit_pool_tags)
+		file << "  <recruit_pool_tag>" << xmlEscape(tag) << "</recruit_pool_tag>\n";
+	for(const auto &tag : state.quartermaster_tags)
+		file << "  <quartermaster_tag>" << xmlEscape(tag) << "</quartermaster_tag>\n";
+	for(const auto &kv : state.random_force_enabled)
+		file << "  <random_force_enabled>" << xmlEscape(kv.first) << "|" << kv.second
+			 << "</random_force_enabled>\n";
+	if(!state.pending_encounter_force.empty())
+		file << "  <pending_encounter_force>" << xmlEscape(state.pending_encounter_force)
+			 << "</pending_encounter_force>\n";
 	for(const auto &veh : state.owned_vehicles)
 		file << "  <owned_vehicle>" << xmlEscape(veh) << "</owned_vehicle>\n";
 	file << "  <squad_roster>\n";
@@ -1182,6 +1173,21 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "unlocked_mission", val)) {
 			if(!val.empty())
 				loaded.unlocked_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "recruit_pool_tag", val)) {
+			if(!val.empty())
+				loaded.recruit_pool_tags.insert(std::move(val));
+		} else if(extractXmlTag(line, "quartermaster_tag", val)) {
+			if(!val.empty())
+				loaded.quartermaster_tags.insert(std::move(val));
+		} else if(extractXmlTag(line, "random_force_enabled", val)) {
+			size_t bar = val.rfind('|');
+			if(bar != string::npos) {
+				int en = 0;
+				if(parseIntStrict(val.substr(bar + 1), en))
+					loaded.random_force_enabled[val.substr(0, bar)] = en;
+			}
+		} else if(extractXmlTag(line, "pending_encounter_force", val)) {
+			loaded.pending_encounter_force = std::move(val);
 		} else if(extractXmlTag(line, "owned_vehicle", val)) {
 			if(!val.empty())
 				loaded.owned_vehicles.insert(std::move(val));
@@ -1629,6 +1635,16 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	m_trigger_vm.loadForMap(m_world.mapName());
 
 	int restored_dead_enemies = applyWorldDelta();
+
+	// Retail random encounters: the force chosen on the world map is injected into the empty
+	// missionY landscape (campaign.txt "forces" / "landscapes").
+	if(startsWithIgnoreCase(map_name, "missiony")) {
+		auto &camp = campaignState();
+		if(!camp.pending_encounter_force.empty()) {
+			spawnRandomForce(camp.pending_encounter_force, std::rand());
+			camp.pending_encounter_force.clear();
+		}
+	}
 
 	if(is_bunker) {
 		auto &camp = campaignState();
@@ -3126,70 +3142,21 @@ bool SinglePlayerMode::takeFromVehicleTrunk(int trunk_idx) {
 }
 
 string SinglePlayerMode::pickRegionalRandomEncounter() const {
-	const auto &completed = campaignState().completed_missions;
-	int highest_num = 0;
-	for(const auto &m : completed) {
-		string lm = toLower(m);
-		if(lm.starts_with("mission")) {
-			int num = 0;
-			bool has_digits = false;
-			for(size_t i = 7; i < lm.size() && std::isdigit((unsigned char)lm[i]); i++) {
-				num = num * 10 + (lm[i] - '0');
-				has_digits = true;
-			}
-			if(has_digits && num > highest_num)
-				highest_num = num;
-		}
-	}
-
-	int min_idx = 1, max_idx = 4;
-	if(highest_num >= 17) {
-		min_idx = 17;
-		max_idx = 999;
-	} else if(highest_num >= 12) {
-		min_idx = 13;
-		max_idx = 16;
-	} else if(highest_num >= 8) {
-		min_idx = 9;
-		max_idx = 12;
-	} else if(highest_num >= 4) {
-		min_idx = 5;
-		max_idx = 8;
-	}
-
-	namespace fs = std::filesystem;
-	std::error_code ec;
-	vector<string> act_candidates;
-	vector<string> all_candidates;
-	fs::path maps_dir("data/maps");
-	if(fs::exists(maps_dir, ec) && fs::is_directory(maps_dir, ec)) {
-		for(const auto &entry : fs::directory_iterator(maps_dir, ec)) {
-			if(!entry.is_regular_file(ec))
-				continue;
-			fs::path p = entry.path();
-			if(toLower(p.extension().string()) != ".xml")
-				continue;
-			string fname = p.filename().string();
-			string low = toLower(fname);
-			if(!low.starts_with("missiony") && !low.starts_with("missionz"))
-				continue;
-			all_candidates.push_back(fname);
-			int num = 0;
-			bool has_digits = false;
-			for(size_t i = 8; i < low.size() && std::isdigit((unsigned char)low[i]); i++) {
-				num = num * 10 + (low[i] - '0');
-				has_digits = true;
-			}
-			if(has_digits && num >= min_idx && num <= max_idx)
-				act_candidates.push_back(fname);
-		}
-	}
-
-	const vector<string> &pool = !act_candidates.empty() ? act_candidates : all_candidates;
-	if(pool.empty())
+	// Retail: a random "landscapes" map (missionY01-42) populated with a random force from the
+	// enabled "forces" pool; bunker triggers toggle force families with
+	// "Set Random Encounter Enable". Special (Z) maps are never ordinary encounters.
+	auto &state = campaignState();
+	const retail::Force *force = retail::pickForce(state.random_force_enabled, std::rand());
+	if(!force)
 		return "";
-	size_t idx = size_t(std::rand()) % pool.size();
-	return pool[idx];
+	for(int attempt = 0; attempt < 8; attempt++) {
+		string map = retail::pickLandscape(std::rand());
+		if(!map.empty() && std::filesystem::exists("data/maps/" + map)) {
+			state.pending_encounter_force = force->name;
+			return map;
+		}
+	}
+	return "";
 }
 
 bool SinglePlayerMode::tryTriggerSpecialEncounter(string &out_title, string &out_desc,
@@ -3656,6 +3623,129 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 			m_pending_next_map = next_map;
 	}
 	finalizeMissionDebrief(cur_map, is_victory);
+}
+
+void SinglePlayerMode::markMissionComplete(const string &mission_key) {
+	string map = retail::mapForKey(mission_key);
+	if(map.empty())
+		map = m_world.mapName();
+	auto &completed = campaignState().completed_missions;
+	if(completed.insert(map).second)
+		printf("Campaign: %s complete (%s)\n", map.c_str(), mission_key.c_str());
+}
+
+void SinglePlayerMode::requestWorldMap() {
+	if(m_pending_speech_tag.empty())
+		m_pending_speech_tag = "OPEN_WORLD_MAP";
+}
+
+static ActorInventory retailForceInventory(const retail::ForceMember &fm, ProtoIndex sprite_armour) {
+	ActorInventory inv;
+	auto addWeapon = [&](const char *name) {
+		ProtoIndex pid = TriggerVM::retailItemProto(name);
+		if(!pid.isValid() || pid.type() != ProtoId::weapon)
+			return;
+		Weapon weapon{Item(pid)};
+		int wid = inv.add(weapon, 1);
+		if(wid == -1 || !inv.weapon().isDummy())
+			return;
+		inv.equip(wid);
+		if(!weapon.needAmmo())
+			return;
+		for(int a = 0, count = countProtos(ProtoId::ammo); a < count; a++) {
+			Item ammo(ProtoIndex(a, ProtoId::ammo));
+			if(ammo.isDummy() || !weapon.canUseAmmo(ammo))
+				continue;
+			int mag = weapon.maxAmmo() > 0 ? weapon.maxAmmo() : 20;
+			int aid = inv.add(ammo, mag * 3);
+			if(aid != -1)
+				inv.equip(aid, mag);
+			break;
+		}
+	};
+	addWeapon(fm.hand1);
+	addWeapon(fm.hand2);
+	ProtoIndex armour = fm.armour[0] ? TriggerVM::retailItemProto(fm.armour) : ProtoIndex();
+	if(!armour.isValid() || armour.type() != ProtoId::armour)
+		armour = sprite_armour;
+	if(armour.isValid() && armour.type() == ProtoId::armour) {
+		int aid = inv.add(Item(armour), 1);
+		if(aid != -1)
+			inv.equip(aid);
+	}
+	return inv;
+}
+
+int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
+	const retail::Force *force = retail::findForce(force_name);
+	if(!force)
+		return 0;
+
+	// Landscape spawn points not used by the squad, farthest first from the squad's spawn.
+	float3 squad_pos(0.0f);
+	if(!m_pc_spawn_zones.empty())
+		if(const Trigger *tr = m_world.refEntity<Trigger>(m_pc_spawn_zones[0]))
+			squad_pos = tr->boundingBox().center();
+	vector<Pair<float, float3>> anchors;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Trigger *tr = m_world.refEntity<Trigger>(n);
+		if(!tr || tr->classId() != TriggerClassId::spawn_zone)
+			continue;
+		if(std::find(m_pc_spawn_zones.begin(), m_pc_spawn_zones.end(), tr->ref()) !=
+		   m_pc_spawn_zones.end())
+			continue;
+		float3 c = tr->boundingBox().center();
+		anchors.emplace_back(distance(c, squad_pos), c);
+	}
+	if(anchors.empty()) {
+		int2 dims = m_world.tileMap().dimensions();
+		anchors.emplace_back(0.0f, float3(dims.x * 0.5f, 0.0f, dims.y * 0.5f));
+	}
+	std::sort(anchors.begin(), anchors.end(),
+			  [](const auto &a, const auto &b) { return a.first > b.first; });
+	// Retail places the force at a random spawn point; keep it out of the squad's lap by
+	// choosing among the farther half.
+	int far_count = max(1, (int)anchors.size() / 2);
+	float3 anchor = anchors[(unsigned)seed % (unsigned)far_count].second;
+
+	bool hostile = toLower(force->align) != "good";
+	int spawned = 0;
+	for(auto &unit : retail::rollForceUnits(*force, seed)) {
+		const retail::ForceMember &fm = *unit.member;
+		if(fm.kind == retail::ForceKind::item) {
+			// Loose items (TribalUnlucky / CitizenUnlucky) are left out: FreeFT has no
+			// free-standing item entity placement here.
+			continue;
+		}
+		auto match = retail::actorProtoForSprite(fm.sprite);
+		if(!match.actor.isValid())
+			continue;
+		ActorInventory inv = retailForceInventory(fm, match.armour);
+		PEntity ent(new Actor(getProto(match.actor), inv));
+		float3 pos;
+		if(!TriggerVM::spawnPositionNear(m_world, anchor, ent->bboxSize(), pos))
+			continue;
+		ent->setPos(pos);
+		EntityRef ref = m_world.addEntity(std::move(ent));
+		Actor *actor = m_world.refEntity<Actor>(ref);
+		if(!actor)
+			continue;
+		actor->fixPosition();
+		actor->setTag(fm.entity);
+		if(fm.kind == retail::ForceKind::corpse) {
+			// Actors/Dead entries are the victims lying around the encounter
+			actor->setFactionId(0);
+			actor->onImpact(DamageType::bullet, 1000.0f, float3(0.0f), EntityRef());
+			continue;
+		}
+		actor->setFactionId(hostile ? 1 : 0);
+		if(hostile)
+			actor->attachAI<ActorBrain>(&m_world);
+		spawned++;
+	}
+	printf("Random encounter: force %s spawned %d units on %s\n", force->name, spawned,
+		   m_world.mapName());
+	return spawned;
 }
 
 void SinglePlayerMode::deleteCampaignSaves() {
@@ -7960,9 +8050,12 @@ void SinglePlayerMode::tick(double time_diff) {
 							}
 							if(blocked_by_cohesion)
 								continue;
-							string next = !trigger->targetMap().empty() ?
-											  trigger->targetMap() :
-											  nextCampaignMap(m_world.mapName());
+							// Route by the retail campaign table first: exit targets baked into
+							// older converted maps sent mission04 to bunker01 and m24/m25 to
+							// bunker05.
+							string next = nextCampaignMap(m_world.mapName());
+							if(next.empty())
+								next = trigger->targetMap();
 							if(next == "VICTORY") {
 								string cur_map = m_world.mapName();
 								if(cur_map.starts_with("mission") && m_living_enemies == 0 &&

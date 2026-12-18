@@ -25,6 +25,7 @@ struct TriggerOp {
 	string cmp_op;
 	bool negate = false;
 	bool is_or = false;
+	bool campaign = false; // retail "Campaign" scope: variable persists across maps
 };
 
 struct TriggerRule {
@@ -67,11 +68,21 @@ class TriggerVM {
 	void loadForMap(ZStr map_name);
 	void tick(double dt, World &world, SinglePlayerMode &sp);
 
+	// Shared helpers (also used by the random-encounter force spawner)
+	static ProtoIndex retailItemProto(const string &retail_name);
+	static bool spawnPositionNear(World &world, const float3 &anchor, const float3 &bbox_size,
+								  float3 &out_pos);
+
 	string serializeState() const;
 	void deserializeState(const string &data);
 
 	const vector<string> &debriefLines() const { return m_debrief_lines; }
 	void addDebriefLine(const string &line);
+	// A unit's speech node was shown (click speech); feeds the "Speech Occured" condition.
+	void noteSpeechOccurred(const string &node) {
+		if(!node.empty())
+			m_speeches_fired.insert(node);
+	}
 	void clearDebriefLines() { m_debrief_lines.clear(); }
 
 	int triggerCount() const { return (int)m_triggers.size(); }

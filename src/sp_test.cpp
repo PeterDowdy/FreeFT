@@ -98,9 +98,13 @@ struct MapResult {
 	string note;
 };
 
+string g_encounter_force; // --force: retail random force injected into missionY maps
+
 MapResult testMap(const string &map_name, int total_ticks) {
 	MapResult res;
 	res.map_name = map_name;
+	if(!g_encounter_force.empty())
+		SinglePlayerMode::campaignState().pending_encounter_force = g_encounter_force;
 
 	constexpr double dt = 1.0 / 60.0;
 
@@ -219,6 +223,14 @@ MapResult testMap(const string &map_name, int total_ticks) {
 
 		res.passed = true;
 		res.note = has_move_target ? "ok" : "ok (no distant navi target)";
+		if(!g_encounter_force.empty()) {
+			int units = 0;
+			for(int n = 0; n < world.entityCount(); n++)
+				if(const Actor *a = world.refEntity<Actor>(n))
+					if(!a->isDead() && !mode->isValidIndex(mode->findPC(a->ref())))
+						units++;
+			res.note += " force:" + std::to_string(units);
+		}
 	} catch(const std::exception &ex) {
 		res.note = string("exception: ") + ex.what();
 	} catch(...) {
@@ -236,6 +248,7 @@ void printUsage(const char *prog) {
 		   "  --all            Test all discovered maps (default if --map not given)\n"
 		   "  --ticks <N>      Simulation ticks per map at 1/60s (default: 60)\n"
 		   "  --max-maps <N>   Optional cap on number of maps tested\n"
+		   "  --force <name>   Inject a retail random force (campaign.txt) into missionY maps\n"
 		   "  --help, -h       Show this help message\n",
 		   prog);
 }
@@ -280,6 +293,12 @@ int main(int argc, char **argv) {
 				fprintf(stderr, "Error: --max-maps must be >= 1\n");
 				return 1;
 			}
+		} else if(strcmp(argv[a], "--force") == 0) {
+			if(a + 1 >= argc) {
+				fprintf(stderr, "Error: --force requires an argument\n");
+				return 1;
+			}
+			g_encounter_force = argv[++a];
 		} else if(strcmp(argv[a], "--help") == 0 || strcmp(argv[a], "-h") == 0) {
 			printUsage(argv[0]);
 			return 0;

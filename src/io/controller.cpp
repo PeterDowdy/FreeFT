@@ -8,6 +8,7 @@
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
+#include "game/retail_campaign.h"
 #include "game/death_match.h"
 #include "game/door.h"
 #include "game/game_mode.h"
@@ -314,7 +315,7 @@ static const char *bunkerNameForTier(int tier) {
 static const char *quartermasterNameForTier(int tier) {
 	switch(clamp(tier, 1, 5)) {
 	case 2:
-		return "Quartermaster Kerr";
+		return "Quartermaster Caligari";
 	case 3:
 		return "Quartermaster Arugula";
 	case 4:
@@ -522,30 +523,30 @@ static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world
 		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
 		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
 		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.45f, 0.28f},
-		{"Peoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
+		{"Preoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
 		{"Quincy", "Mission 06", "mission06.xml", 0.60f, 0.48f},
 		{"Mardin", "Mission 07", "mission07.xml", 0.71f, 0.16f},
 	},
 	{
-		{"St. Louis", "Mission 08", "mission08.xml", 0.09f, 0.22f},
+		{"Springfield", "Mission 08", "mission08.xml", 0.09f, 0.22f},
 		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.19f, 0.52f},
-		{"Jefferson", "Mission 09", "mission09.xml", 0.27f, 0.20f},
-		{"Kansas City", "Mission 10", "mission10.xml", 0.36f, 0.48f},
-		{"Osceola", "Mission 11", "mission11.xml", 0.29f, 0.78f},
-		{"Junction City", "Mission 12", "mission12.xml", 0.45f, 0.74f},
+		{"St.Louis", "Mission 09", "mission09.xml", 0.27f, 0.20f},
+		{"Jefferson", "Mission 10", "mission10.xml", 0.36f, 0.48f},
+		{"Kansas City", "Mission 11", "mission11.xml", 0.29f, 0.78f},
+		{"Osceolla", "Mission 12", "mission12.xml", 0.45f, 0.74f},
 		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.48f, 0.24f},
-		{"Springfield", "Mission 15", "mission15.xml", 0.60f, 0.52f},
-		{"Coldwater", "Mission 16", "mission16.xml", 0.69f, 0.24f},
+		{"Junction City", "Mission 15", "mission15.xml", 0.60f, 0.52f},
+		{"Great Bend", "Mission 16", "mission16.xml", 0.69f, 0.24f},
 	},
 	{
-		{"Newton", "Mission 17", "mission17.xml", 0.09f, 0.24f},
-		{"Canyon City", "Mission 19", "mission19.xml", 0.19f, 0.56f},
+		{"Coldwater", "Mission 17", "mission17.xml", 0.09f, 0.24f},
+		{"Newton", "Mission 19", "mission19.xml", 0.19f, 0.56f},
 		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.29f, 0.22f},
-		{"Buena Vista", "Mission 21", "mission21.xml", 0.34f, 0.76f},
-		{"Scott City", "Mission 22", "mission22.xml", 0.45f, 0.48f},
-		{"Great Bend", "Mission 23", "mission23.xml", 0.52f, 0.20f},
-		{"Gunnison", "Mission 24", "mission24.xml", 0.57f, 0.76f},
-		{"Cheyenne Mtn", "Mission 25", "mission25.xml", 0.66f, 0.50f},
+		{"Canyon City", "Mission 21", "mission21.xml", 0.34f, 0.76f},
+		{"Beuna Vista", "Mission 22", "mission22.xml", 0.45f, 0.48f},
+		{"Scott City", "Mission 23", "mission23.xml", 0.52f, 0.20f},
+		{"Cheyenne Mtn", "Mission 24", "mission24.xml", 0.57f, 0.76f},
+		{"Vault 0", "Mission 25", "mission25.xml", 0.66f, 0.50f},
 		{"Vault 0", "Mission 26", "mission26.xml", 0.70f, 0.18f},
 	},
 };
@@ -988,21 +989,22 @@ static bool isWorldNodeUnlocked(const CampaignState &state, int page, int idx, S
 	   isMissionCompleted(state.completed_missions, node.map_file) ||
 	   isMissionCompleted(state.unlocked_missions, node.map_file))
 		return true;
-	int flat = p * s_world_map_nodes_per_page + i;
-	if(flat <= 1) // bunker01 & mission01 start unlocked
+	// Retail: locations are uncovered by the bunker "Open Mission" / "Set Mission State"
+	// triggers (keys such as mission_name_04, stored as map files); only Brahmin Wood starts
+	// visited. Bunker Alpha is kept reachable as the FreeFT campaign hub.
+	if(game::retail::startsUnlocked(node.map_file) || mapNamesMatch(node.map_file, "bunker01.xml"))
 		return true;
-	for(int k = flat - 1; k >= 0; k--) {
-		const auto &prev =
-			s_world_map_pages[k / s_world_map_nodes_per_page][k % s_world_map_nodes_per_page];
-		if(Str(prev.map_file).startsWith("mission"))
-			return isMissionCompleted(state.completed_missions, prev.map_file);
+	for(const auto &key : state.unlocked_missions) {
+		string map = game::retail::mapForKey(key);
+		if(!map.empty() && mapNamesMatch(map, node.map_file))
+			return true;
 	}
-	return true;
+	return false;
 }
 
 static void nextUncompletedMissionBriefing(const CampaignState &state, int bunker_tier,
 										   string &out_officer, string &out_text) {
-	out_officer = bunker_tier >= 4 ? "General Dekker" : "General Barnaky";
+	out_officer = bunker_tier >= 3 ? "General Dekker" : "General Barnaky";
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			const auto &node = s_world_map_pages[p][i];
@@ -5876,6 +5878,20 @@ void Controller::onInput(const InputEvent &event) {
 			if(clicked_actor && clicked_actor->factionId() == 0 && !clicked_actor->isDead() &&
 			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
 				const string &npc_tag = clicked_actor->tag();
+				// Retail: clicking a unit plays its bound Click Speech node, which the bunker
+				// triggers test with "Speech Occured" (e.g. Barnaky_Z00_W moves the squad to the
+				// next bunker).
+				string click_speech, click_text;
+				if(auto *sp = singlePlayerMode(); sp && !npc_tag.empty()) {
+					click_speech = trySpeechForActor(sp->triggerVM(), npc_tag);
+					if(!click_speech.empty()) {
+						sp->triggerVM().noteSpeechOccurred(click_speech);
+						click_text = lookupLocale(click_speech, "");
+						string stem = toLowerCopy(mapStem(m_world->mapName()));
+						if(click_text.empty() && stem.starts_with("bunker") && stem.size() >= 8)
+							click_text = lookupLocale("B" + stem.substr(6, 2) + "_" + click_speech, "");
+					}
+				}
 				if(npc_tag == "Recruits") {
 					openHubModal(HubModal::recruit);
 				} else if(npc_tag == "Octavius" || npc_tag == "Kerr" ||
@@ -5885,7 +5901,11 @@ void Controller::onInput(const InputEvent &event) {
 						  npc_tag == "Patches" || npc_tag.starts_with("Med")) {
 					triggerBunkerMedic();
 				} else if(npc_tag == "Barnaky" || npc_tag == "GenDekker") {
-					triggerBunkerBriefing();
+					if(!click_text.empty())
+						showDialogue(npc_tag == "Barnaky" ? "General Barnaky" : "General Dekker",
+									 click_text);
+					else
+						triggerBunkerBriefing();
 				} else if(npc_tag == "Smith" || npc_tag.starts_with("Mech")) {
 					openHubModal(HubModal::mechanic);
 				} else if(m_world->mapName() == "tut1.xml") {
@@ -6244,6 +6264,24 @@ void Controller::update(double time_diff) {
 			float3 listener_pos = mid_ray.at(isect.distance());
 			audio::setListener(listener_pos, float3(0, 0, 0), normalize(float3(-1, 0, -1)));
 		}
+	}
+
+	if(auto *sp_gui = singlePlayerMode()) {
+		// Feeds the retail "Gui Open" trigger condition (tut1 Loot / Char / Inv screens)
+		string gui, other;
+		if(m_hub_modal == HubModal::loot_transfer) {
+			gui = "Loot";
+			if(auto *cont = m_world->refEntity<Container>(m_loot_target_ref))
+				other = cont->tag();
+			else if(auto *dead = m_world->refEntity<Actor>(m_loot_target_ref))
+				other = dead->tag();
+		} else if(m_hub_modal == HubModal::char_sheet ||
+				  (m_hud && m_hud->selectedLayer() == hud::layer_character)) {
+			gui = "Char";
+		} else if(m_hud && m_hud->selectedLayer() == hud::layer_inventory) {
+			gui = "Inv";
+		}
+		sp_gui->setOpenGui(std::move(gui), std::move(other));
 	}
 
 	if(actor && actor->isDead())
