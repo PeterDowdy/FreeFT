@@ -71,7 +71,25 @@ Actor::Actor(CXmlNode node)
 	m_tag = string(node.tryAttrib("tag", ""));
 	m_hit_points = m_actor.hit_points;
 	m_max_hit_points = max(1, int(m_actor.hit_points));
+	// Retail "Start Posture" (converted maps)
+	if(auto stance = node.tryAttrib("stance"))
+		if(auto value = maybeFromString<Stance>(stance))
+			m_stance = *value;
 	animate(Action::idle);
+
+	// Retail "Make Dead" actors and Overlay corpses are placed already dead.
+	if(node.attrib<bool>("dead", false)) {
+		m_hit_points = 0;
+		auto *order = new DieOrder(DeathId::normal);
+		order->m_is_dead = true;
+		m_order.reset(order);
+		// No frame events: the entity is not in the world yet (no sounds can be played).
+		if(int anim_id = m_proto.deathAnimId(DeathId::normal); anim_id != -1) {
+			playSequence(anim_id, false);
+			m_action = Action::death;
+			finishSequence();
+		}
+	}
 }
 
 Actor::Actor(const Proto &proto, Stance stance)

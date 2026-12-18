@@ -99,8 +99,7 @@ void ActorBrain::findActors(int faction_id, const float3 &range, vector<EntityRe
 		ThinkingEntity *nearby = m_world->refEntity<ThinkingEntity>(close_ents[n]);
 
 		if(nearby && !nearby->isDying())
-			if(faction_id == nearby->factionId() ||
-			   (faction_id == -1 && isEnemy(nearby->factionId())))
+			if(faction_id == -1 ? isEnemy(nearby->factionId()) : faction_id == nearby->factionId())
 				if(entity->canSee(nearby->ref()))
 					out.push_back(nearby->ref());
 	}
@@ -447,7 +446,8 @@ const string ActorBrain::status() const {
 void ActorBrain::setEnemyFactions(const vector<int> &enemies) { m_enemy_factions = enemies; }
 
 bool ActorBrain::isEnemy(int faction_id) const {
-	return m_enemy_factions.empty() ? faction_id != factionId() :
+	// Neutral actors (negative faction) are never auto-targeted.
+	return m_enemy_factions.empty() ? faction_id >= 0 && faction_id != factionId() :
 									  isOneOf(faction_id, m_enemy_factions);
 }
 

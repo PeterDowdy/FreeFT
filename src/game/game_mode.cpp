@@ -46,7 +46,8 @@ bool GameMode::sendOrder(POrder &&order, EntityRef entity_ref) {
 void GameMode::attachAIs() {
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Actor *actor = m_world.refEntity<Actor>(n);
-		if(actor && actor->factionId() != 0)
+		// Neutral actors (negative faction, retail alignment 0) get no AI: they don't attack.
+		if(actor && actor->factionId() > 0)
 			actor->attachAI<ActorBrain>(&m_world);
 		Turret *turret = m_world.refEntity<Turret>(n);
 		if(turret) {

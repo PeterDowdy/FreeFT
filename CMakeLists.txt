@@ -158,6 +158,7 @@ set(SOURCES_freeft_game
     game/perks.cpp
     game/projectile.cpp
     game/proto.cpp
+    game/retail_entities.cpp
     game/single_player_mode.cpp
     game/sprite.cpp
     game/sprite_legacy.cpp
