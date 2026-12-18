@@ -52,7 +52,7 @@ void HudTargetInfo::onDraw(Canvas2D &out) const {
 	HudLayer::onDraw(out);
 
 	HealthStatus health = healthStatusFromHP(m_health);
-	const char *health_desc = toString(health);
+	const char *health_desc = describe(health);
 
 	Color text_color = (Color)mulAlpha(ColorId::white, alpha());
 	Color shadow_color = (Color)mulAlpha(ColorId::black, alpha());

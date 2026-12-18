@@ -718,21 +718,7 @@ static string formatActorDisplayName(const Actor *actor) {
 }
 
 static const char *formatHealthStatusLabel(HealthStatus status) {
-	switch(status) {
-	case HealthStatus::unhurt:
-		return "Unhurt";
-	case HealthStatus::barely_wounded:
-		return "Barely Wounded";
-	case HealthStatus::wounded:
-		return "Wounded";
-	case HealthStatus::seriously_wounded:
-		return "Badly Wounded";
-	case HealthStatus::near_death:
-		return "Near Death";
-	case HealthStatus::dead:
-		return "Dead";
-	}
-	return "Unhurt";
+	return describe(status); // retail misc.txt healthStatus0..4
 }
 
 static FRect charSheetSquadSlotRect(const FRect &panel, int idx) {
@@ -6011,8 +5997,9 @@ void Controller::onInput(const InputEvent &event) {
 		}
 	} else if(event.mouseButtonDown(InputButton::right) && !mouse_over_hud) {
 		// Retail mouse model (help.txt "Right Click: Fire", "Ctrl-Right Click: Force Fire";
-		// manual p.15): RMB fires at an enemy or at a point on the ground, Ctrl+RMB force-fires
-		// even at a neutral or allied character. RMB cancels a pending Skilldex skill.
+		// manual p.15; retail_lab FINDINGS §1): RMB fires at an enemy, Ctrl+RMB force-fires at
+		// a neutral or allied character or at the ground. Plain RMB on empty ground does
+		// nothing (it does not fire or cycle the cursor). RMB cancels a pending Skilldex skill.
 		if(m_cursor_mode == CursorMode::skill_target) {
 			m_cursor_mode = CursorMode::move;
 			m_active_skill_id = -1;
@@ -6028,7 +6015,7 @@ void Controller::onInput(const InputEvent &event) {
 							hostileToSquad(*m_world, ent_turret->factionId()));
 			if(hostile || (ctrl_held && entity && (ent_actor || ent_turret))) {
 				fireWeaponAtWorldTarget(entity);
-			} else {
+			} else if(ctrl_held) {
 				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
 				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
 				if(!ground.empty()) {
@@ -11081,17 +11068,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		{"STR", rpg->str},   {"PER", rpg->per}, {"END", rpg->end}, {"CHR", rpg->cha},
 		{"INT", rpg->intel}, {"AGL", rpg->agi}, {"LCK", rpg->lck},
 	};
-	auto specialRatingWord = [](int val) -> const char * {
-		if(val <= 3)
-			return "Poor";
-		if(val <= 5)
-			return "Average";
-		if(val <= 7)
-			return "Good";
-		if(val <= 9)
-			return "Great";
-		return "Heroic";
-	};
+	auto specialRatingWord = [](int val) { return game::retailStatRatingWord(val); };
 	for(int i = 0; i < 7; i++) {
 		float sy = panel.y() + h * ((40.0f + i * 31.0f) / 472.0f);
 		float sh = h * (22.0f / 472.0f);
@@ -11137,7 +11114,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	int heal_rate = rd.heal_rate;
 	int poison_res = rd.poison_resist;
 	int rad_res = rd.rad_resist;
-	int seq = rpg->sequence();
+	// (Sequence is not shown, see below)
 	float cw = pc_actor ? sp->carryWeight(pc_actor) : 0.0f;
 	float max_cw = sp->maxCarryWeight(*rpg);
 
@@ -11170,8 +11147,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		 "POISON RESISTANCE: Reduces incoming poison accumulation (5% per END + race)."},
 		{stdFormat("Rad Res: %d%%", rad_res),
 		 "RADIATION RESISTANCE: Reduces radiation exposure (2% per END + race)."},
-		{stdFormat("Sequence: %d", seq),
-		 "SEQUENCE: Determines turn order initiative in Turn-Based combat."},
+		// No Sequence row: retail does not show Sequence, Fallover or Camouflage on the
+		// character sheet (retail_lab FINDINGS §17)
 		{stdFormat("Heal Rate: %d", heal_rate),
 		 "HEAL RATE: Passive HP recovered while resting or traveling overland."},
 		{stdFormat("Crit Chance: %d%%", rd.crit_chance),

@@ -831,17 +831,7 @@ static constexpr const char *s_race_ids[] = {
 static constexpr const char *s_stat_names[7] = {
 	"STR", "PER", "END", "CHR", "INT", "AGL", "LCK"};
 
-const char *specialRatingWord(int val) {
-	if(val <= 3)
-		return "Poor";
-	if(val <= 5)
-		return "Average";
-	if(val <= 7)
-		return "Good";
-	if(val <= 9)
-		return "Great";
-	return "Heroic";
-}
+string specialRatingWord(int val) { return game::retailStatRatingWord(val); }
 
 Color specialRatingColor(int val) {
 	if(val <= 3)
@@ -1094,7 +1084,6 @@ class SelectCharDialog : public ui::Window {
 		int ap = 6 + (p.stats[5] + 1) / 2;
 		int ac = p.stats[5];
 		int carry = 25 + p.stats[0] * 25;
-		int seq = 2 * p.stats[1];
 		int crit = p.stats[6];
 
 		float dx = float(drv_box.x() + 10);
@@ -1113,9 +1102,7 @@ class SelectCharDialog : public ui::Window {
 		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
 				  format("Carry Wt: %", carry));
 		dy += 20.0f;
-		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
-				  format("Seq:      %", seq));
-		dy += 20.0f;
+		// No Sequence: retail creation does not show it (retail_lab FINDINGS §17)
 		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
 				  format("Crit:     %%", crit, "%"));
 
@@ -1495,7 +1482,6 @@ class CharCreateDialog : public ui::Window {
 		int ap = max(1, 6 + (m_stats[5] + 1) / 2 - (has_bruiser ? 2 : 0));
 		int ac = has_kamikaze ? 0 : m_stats[5];
 		int carry = 25 + m_stats[0] * (has_small_frame ? 15 : 25);
-		int seq = 2 * m_stats[1] + (has_kamikaze ? 5 : 0);
 		int crit = m_stats[6] + (has_finesse ? 10 : 0);
 
 		float ix = float(info_box.x() + 10);
@@ -1514,9 +1500,7 @@ class CharCreateDialog : public ui::Window {
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("Carry Wt:  %", carry));
 		iy += 20.0f;
-		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Seq:       %", seq));
-		iy += 20.0f;
+		// No Sequence: retail creation does not show it (retail_lab FINDINGS §17)
 		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
 				  format("Crit:      %%", crit, "%"));
 		iy += 22.0f;

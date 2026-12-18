@@ -99,6 +99,9 @@ namespace retail {
 // SoldierRPG-aware helpers
 int retailPerkRank(const SoldierRPG &rpg, const char *perk);
 bool retailHasTrait(const SoldierRPG &rpg, const char *trait);
+// SPECIAL rating word: locale/game/stat.txt stat_rate<value> (retail_lab FINDINGS §16: 1 "V. Bad"
+// ... 10 "Heroic", 1:1); values above 10 show "Heroic", below 1 "V. Bad".
+string retailStatRatingWord(int value);
 RetailDerivedStats retailDerivedStats(const SoldierRPG &rpg);
 // HP gained from level-ups so far (stored per soldier; estimated for old saves)
 int retailLevelHP(const SoldierRPG &rpg);
