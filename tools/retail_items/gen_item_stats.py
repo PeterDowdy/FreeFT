@@ -224,6 +224,53 @@ NEW_OTHER = {
     'happy_pie': 'items/Food/happyPie.ent',
     'meat_pie': 'items/Food/meat.ent',
     'stinky_meat_platter': 'items/Food/stinkyFood.ent',
+    # books / magazines / papers
+    'zen_and_piloting': 'items/Books/pilotBook.ent',
+    'tricks_and_traps': 'items/Books/trapsBook.ent',
+    'cats_paw_magazine': 'items/Books/catsPawMag.ent',
+    'naked_moose_magazine': 'items/Books/nakedMooseMag.ent',
+    'notebook': 'items/Books/noteBook.ent',
+    'strange_papers': 'items/Books/mouseDebacle.ent',
+    'clipboard_1': 'items/Papers/clipBoard01.ent',
+    'clipboard_2': 'items/Papers/clipBoard02.ent',
+    'clipboard_3': 'items/Papers/clipBoard03.ent',
+    'pamphlet_1': 'items/Papers/pamphlet01.ent',
+    'pamphlet_2': 'items/Papers/pamphlet02.ent',
+    'papers': 'items/Papers/papers.ent',
+    'passport': 'items/Papers/passport.ent',
+    # keys / pass keys / holodisks
+    'house_key': 'items/Keys/keyHouse1.ent',
+    'house_key_rusty': 'items/Keys/keyHouse2.ent',
+    'house_key_really_rusty': 'items/Keys/keyHouse3.ent',
+    'special_key': 'items/Keys/keySpecial.ent',
+    'jet_bike_key': 'items/Keys/keyJetBike.ent',
+    'bos_bracelet_blue': 'items/Keys/keyBOSBlue.ent',
+    'bos_bracelet_green': 'items/Keys/keyBOSGreen.ent',
+    'bos_bracelet_red': 'items/Keys/keyBOSRed.ent',
+    'bos_bracelet_white': 'items/Keys/keyBOSWhite.ent',
+    'bos_bracelet_yellow': 'items/Keys/keyBOSYellow.ent',
+    'holodisk_2': 'items/Holodisk/holo2Good.ent',
+    'holodisk_3': 'items/Holodisk/holo3Good.ent',
+    'holodisk_4': 'items/Holodisk/holo4Average.ent',
+    'holodisk_5': 'items/Holodisk/holo5Average.ent',
+    'holodisk_6': 'items/Holodisk/holo6Average.ent',
+    'holodisk_7': 'items/Holodisk/holo7Average.ent',
+    'holodisk_8': 'items/Holodisk/holo8Poor.ent',
+    'holodisk_9': 'items/Holodisk/holo9Poor.ent',
+    'holodisk_10': 'items/Holodisk/holo10Poor.ent',
+    # unique mission items
+    'mechanical_arm': 'Special/Mission03/mis03_robotarm.ent',
+    'spectacles': 'Special/Mission04/mis04_glasses.ent',
+    'briefcase_detonator': 'Special/Mission12/briefcase.ent',
+    'robot_actuator': 'Special/Mission15/mis15_robotactuator.ent',
+    'robot_arm': 'Special/Mission15/mis15_robotarm.ent',
+    'robot_part_fake': 'Special/Mission15/mis15_robotfake.ent',
+    'robot_head': 'Special/Mission15/mis15_robothead.ent',
+    'robot_torso': 'Special/Mission15/mis15_robottorso.ent',
+    'broken_power_armour': 'Special/Mission17/mis17_PowerArmour.ent',
+    'severed_head': 'Special/Mission25/mis25_head.ent',
+    'titanic_gem': 'Special/Random/Z23/z23_titanicGem.ent',
+    'titanic_sketch': 'Special/Random/Z23/z23_titanicSketch.ent',
 }
 STATUS_NAMES = ('hitPoints', 'radPoints', 'poisonPoints')
 
@@ -489,6 +536,9 @@ class Generator:
 
     def set_name(self, sheet, rid, e):
         name, desc = self.display_name(e)
+        if not name and not sheet.get(rid, 'name') and e.get('Sprite'):
+            # No locale entry (some mission items): use the retail sprite file name
+            name = os.path.splitext(os.path.basename(e['Sprite']))[0]
         if name:
             sheet.set(rid, 'name', name)
         if desc:

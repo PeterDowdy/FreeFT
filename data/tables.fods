@@ -2475,7 +2475,7 @@
       <text:p>2h||radPoints:-35;4h||radPoints:-50;1m||radPoints:-75</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>10|240h|radiationResist:-20 attr191:1</text:p>
+      <text:p>10|240h|radiationResist:-20 radAwayAddiction:1</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="15">
       <text:p>15</text:p>
@@ -2595,7 +2595,7 @@
       <text:p>6h|strength:2 endurance:3 agility:2|;18h|strength:-2 endurance:-1 agility:-2|;</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>25|48h|strength:-2 endurance:-2 agility:-3 attr187:1</text:p>
+      <text:p>25|48h|strength:-2 endurance:-2 agility:-3 buffoutAddiction:1</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="50">
       <text:p>50</text:p>
@@ -2629,7 +2629,7 @@
       <text:p>24h|perception:2 charisma:1 intelligence:2|;96h|perception:-2 charisma:-2 intelligence:-2|;</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>15|168h|perception:-4 charisma:-4 intelligence:-4 attr189:1</text:p>
+      <text:p>15|168h|perception:-4 charisma:-4 intelligence:-4 mentatsAddiction:1</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="35">
       <text:p>35</text:p>
@@ -2660,10 +2660,10 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>4h|intelligence:-3 agility:3 attr32:50|;8h|intelligence:-2 attr32:-25|;</text:p>
+      <text:p>4h|intelligence:-3 agility:3 normalResist:50|;8h|intelligence:-2 normalResist:-25|;</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>20|168h|intelligence:1 agility:-3 attr32:-25 attr190:1</text:p>
+      <text:p>20|168h|intelligence:1 agility:-3 normalResist:-25 psychoAddiction:1</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="80">
       <text:p>80</text:p>
@@ -2756,7 +2756,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1h|strength:4 endurance:4 charisma:-4 intelligence:-4 maxHitPoints:5 radiationResist:25 attr32:25|;4h|strength:-2 endurance:-2 maxHitPoints:-10 attr32:-50|;</text:p>
+      <text:p>1h|strength:4 endurance:4 charisma:-4 intelligence:-4 maxHitPoints:5 radiationResist:25 normalResist:25|;4h|strength:-2 endurance:-2 maxHitPoints:-10 normalResist:-50|;</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>10|240h|radiationResist:-20</text:p>
@@ -2793,7 +2793,7 @@
       <text:p>48h|strength:1 perception:1 maxActionPoints:2|;48h|strength:-2 perception:-2|;</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>50|48h|strength:-3 perception:-3 maxActionPoints:-2 attr188:1</text:p>
+      <text:p>50|48h|strength:-3 perception:-3 maxActionPoints:-2 afterburnerAddiction:1</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="60">
       <text:p>60</text:p>
@@ -3070,7 +3070,7 @@
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1h|strength:2 endurance:2 attr32:25|;24h|strength:-1 perception:-3 endurance:-1 attr32:-25|;</text:p>
+      <text:p>1h|strength:2 endurance:2 normalResist:25|;24h|strength:-1 perception:-3 endurance:-1 normalResist:-25|;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -3134,7 +3134,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>10|168h|attr193:1</text:p>
+      <text:p>10|168h|nukaColaAddiction:1</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -3162,7 +3162,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|perception:-1 attr196:30|;;</text:p>
+      <text:p>1m|perception:-1 drunk:30|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -3423,10 +3423,10 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|agility:2 luck:3 criticalChance:20 attr32:20|;1h|agility:-1 luck:-3 attr32:-20|;</text:p>
+      <text:p>1m|agility:2 luck:3 criticalChance:20 normalResist:20|;1h|agility:-1 luck:-3 normalResist:-20|;</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>20|24h|perception:1 charisma:-1 intelligence:-1 attr192:1</text:p>
+      <text:p>20|24h|perception:1 charisma:-1 intelligence:-1 voodooAddiction:1</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="35">
       <text:p>35</text:p>
@@ -3666,7 +3666,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|perception:-1 attr196:60|;;</text:p>
+      <text:p>1m|perception:-1 drunk:60|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -3694,7 +3694,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|perception:-1 attr196:20|;;</text:p>
+      <text:p>1m|perception:-1 drunk:20|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -3722,7 +3722,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|perception:-1 attr196:40|;;</text:p>
+      <text:p>1m|perception:-1 drunk:40|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -3750,7 +3750,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|perception:-1 attr196:30|;;</text:p>
+      <text:p>1m|perception:-1 drunk:30|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1">
@@ -4221,7 +4221,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|perception:-1 attr196:50|;;</text:p>
+      <text:p>1m|perception:-1 drunk:50|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row>
@@ -4249,7 +4249,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1m|perception:-1 attr196:10|;;</text:p>
+      <text:p>1m|perception:-1 drunk:10|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row>
@@ -4301,7 +4301,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>10|168h|attr193:1</text:p>
+      <text:p>10|168h|nukaColaAddiction:1</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row>
@@ -4387,10 +4387,10 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>5m|strength:2 perception:3 endurance:5 charisma:-2 intelligence:-2 agility:3 maxHitPoints:20 maxActionPoints:1 attr27:5 attr28:5 attr30:5 attr33:30 attr34:60 attr36:30|;38h|strength:1 perception:1 endurance:2 charisma:-1 intelligence:-1 agility:1|;96h||</text:p>
+      <text:p>5m|strength:2 perception:3 endurance:5 charisma:-2 intelligence:-2 agility:3 maxHitPoints:20 maxActionPoints:1 energyThresh:5 fireThresh:5 explodeThresh:5 energyResist:30 fireResist:60 explodeResist:30|;38h|strength:1 perception:1 endurance:2 charisma:-1 intelligence:-1 agility:1|;96h||</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
-      <text:p>100|1000h|attr193:1</text:p>
+      <text:p>100|1000h|nukaColaAddiction:1</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="15">
       <text:p>15</text:p>
@@ -4565,7 +4565,7 @@
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>4h|attr32:-25|;;</text:p>
+      <text:p>4h|normalResist:-25|;;</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row>
@@ -4677,7 +4677,917 @@
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>1h|endurance:-2 radiationResist:-25 attr32:-25|;;</text:p>
+      <text:p>1h|endurance:-2 radiationResist:-25 normalResist:-25|;;</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>zen_and_piloting</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Zen and the Art of Piloting</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/books/Zen and Piloting</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Essential reading for anyone who wants to advance their driving skills.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>book</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="225">
+      <text:p>225</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>tricks_and_traps</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Maddock's Tricks &amp; Traps</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/books/Maddock's Tricks and Traps</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Impress your friends and colleagues with this easy to guide to traps and antipersonnel devices.  Great Fun!</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>book</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="200">
+      <text:p>200</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>cats_paw_magazine</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Cat's Paw Magazine</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/books/Cat's Paw</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>An issue of Cat's Paw Magazine.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>naked_moose_magazine</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Naked Moose Mag.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/books/Naked Mooses</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>An under the counter magazine featuring the finest moose flesh in the land. The articles are exceptional.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>notebook</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Note Book</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/books/Notebook</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2">
+      <text:p>2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A black book with red corners and stitching.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>strange_papers</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Strange Papers</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Papers</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>clipboard_1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Clipboard</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Clipboard 1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>no desc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>clipboard_2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Clipboard</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Clipboard 2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>no desc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>clipboard_3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Clipboard</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Clipboard 3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>no desc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>pamphlet_1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Pamphlet</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Pamphlet 1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>no desc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>pamphlet_2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Pamphlet</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Pamphlet 2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>no desc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>papers</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Papers</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Papers</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>no desc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>passport</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Passport</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/papers/Passport</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>no desc.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>misc</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>house_key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>House Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/House key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A key. A key will open a particular lock.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>house_key_rusty</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>House Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/House Key Rusty</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A key. A key will open a particular lock.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>house_key_really_rusty</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>House Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/House Key Really Rusty</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A key. A key will open a particular lock.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>special_key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/Special Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A bizarre looking key.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>jet_bike_key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Jet Bike Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/Special Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>The ignition key for the MX-1000E Jet Bike.  The key was still warm when you found it...</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>bos_bracelet_blue</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Blue Pass Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/BOS Bracelet Blue</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A electronic security bracelet, colour coded blue.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>bos_bracelet_green</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Green Pass Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/BOS Bracelet Green</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A electronic security bracelet, colour coded Green</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>bos_bracelet_red</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Red Pass Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/BOS Bracelet Red</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A electronic security key, colour coded red.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>bos_bracelet_white</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>White Pass Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/BOS Bracelet White</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A electronic security bracelet, colour coded white.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>bos_bracelet_yellow</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Yellow Pass Key</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/keys/BOS Bracelet Yellow</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>An electronic security bracelet, colour coded yellow</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Good Condition</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Good Condition</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Average Condition</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Average Condition</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 6</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Average Condition</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_7</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 7</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Average Condition</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_8</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 8</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Looks prety battered</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_9</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 9</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Looks prety battered</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk_10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Holodisk</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/holodisks/Holodisk 10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A Wattz Electronics Holodisc tape. Looks prety battered</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>holodisk</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>mechanical_arm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Mechanical Arm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission03/Terminator Arm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Some kind of mechanical artefact</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>spectacles</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Spectacles</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission04/Librarians Glasses</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A set of spectacles for eye correction.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="300">
+      <text:p>300</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>briefcase_detonator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Briefcase Detonator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission12/Briefcase Detonator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_actuator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Actuator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission15/Robot Actuator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1000">
+      <text:p>1000</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_arm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Arm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission15/Robot Arm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3000">
+      <text:p>3000</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_part_fake</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Part</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission15/Fraudulent Robot Parts</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>This is a fake. Its components aren't robotic, but an antique toaster cooking device, an electronic mixer or blender, and a vibrating sex toy. You have been duped.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="2000">
+      <text:p>2000</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_head</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Head</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission15/Robot Head</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="500">
+      <text:p>500</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>robot_torso</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Robot Torso</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission15/Robot Torso</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="500">
+      <text:p>500</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>broken_power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Broken Power Armor</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>armour/Power Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="42">
+      <text:p>42</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A suit of Power Armor, broken beyond your ability to repair.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="100">
+      <text:p>100</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>severed_head</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Severed Head</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>extra sprites/Vault0Head</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>The severed head of an unfortunate Vault 0 scientist.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>key</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>titanic_gem</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Gem</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/TitanicJewel</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A bloody enormous gemstone.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="20000">
+      <text:p>20000</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>titanic_sketch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Sketch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/TitanicSketch</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.1">
+      <text:p>0.1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>A sketch of a stick figure with crudely drawn breasts.</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>quest</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048515">
