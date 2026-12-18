@@ -1920,7 +1920,8 @@ void Controller::trySwapActiveWeapon(Actor *actor) {
 	if(sp) {
 		const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
 		CombatMode cm = sp->combatMode();
-		if(cm == CombatMode::turn_based || cm == CombatMode::itb) {
+		// Retail `equip` 2 AP is charged in CTB as well as TB (catalogue row 41).
+		if(cm != CombatMode::real_time) {
 			swap_ap_cost = 2.0f;
 			if(rpg) {
 				for(const auto &perk : rpg->perks) {
@@ -4610,10 +4611,13 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	int chance = clamp(skill_val, 5, 95);
 
 	auto spendSkillAP = [&]() -> bool {
-		if(uses_ap && !sp->spendAP(2.0f, false)) {
+		// Retail ActionTypes table (catalogue §3.2 rows 51-58).
+		float cost = float(sp->skillAPCost(skill_id));
+		if(uses_ap && !sp->spendAP(cost, false)) {
+			string msg = stdFormat("Not enough AP to use skill (%d AP)", int(cost));
 			showHudNotification(sp->combatMode() == CombatMode::turn_based ?
-									"Not enough AP to use skill (2 AP) - Press ENTER to End Turn" :
-									"Not enough AP to use skill (2 AP)");
+									msg + " - Press ENTER to End Turn" :
+									msg);
 			return false;
 		}
 		return true;
@@ -4625,25 +4629,38 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			showHudNotification("First Aid must be used on a living character.");
 			return false;
 		}
-		if(rpg->first_aid_cooldown > 0.0) {
-			showHudNotification(
-				stdFormat("First Aid on cooldown (%.0fs remaining).", rpg->first_aid_cooldown));
-			return false;
-		}
 		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
 		if(max_hp <= 0)
 			max_hp = int(tgt_actor->proto().actor->hit_points);
 		if(tgt_actor->hitPoints() >= max_hp) {
-			showHudNotification("Target is already at full health.");
+			showHudNotification("Target is already at full health."); // log_healDoesntNeed
+			return false;
+		}
+		// Retail (reason.txt log_healBandaged / log_healRequiresFirstAid, Manual: "A First Aid
+		// kit is required"): no cooldown, but a kit use per attempt and a Bandaged limit.
+		SoldierRPG *tgt_rpg = sp->soldierRPGForEntity(tgt_actor->ref());
+		if(tgt_rpg && tgt_rpg->bandaged) {
+			showHudNotification("Target is fully Bandaged.");
+			return false;
+		}
+		if(rpg->first_aid_kit_uses <= 0 &&
+		   actor->inventory().find(Item(findProto("first_aid_kit", ProtoId::other))) == -1) {
+			showHudNotification("Requires a First Aid item.");
 			return false;
 		}
 		if(!spendSkillAP())
 			return false;
-		rpg->first_aid_cooldown = 15.0;
+		sp->consumeSkillKitUse(actor, *rpg, skill_id);
 		if((rand() % 100) < chance) {
+			// Heal amount undocumented in retail data (catalogue row 191 ❓); FreeFT formula.
 			int raw_heal = 8 + skill_val / 4 + (rand() % 7);
+			// Healer: "+4-10 HP per level" (gui/pip/healer.txt)
+			for(int r = 0; r < game::retailPerkRank(*rpg, "Healer"); r++)
+				raw_heal += 4 + rand() % 7;
 			int delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
 			tgt_actor->adjustHitPoints(delta);
+			if(tgt_rpg)
+				tgt_rpg->bandaged = true;
 			sp->awardXP(15, "First Aid");
 			showHudNotification(stdFormat("First Aid succeeded: healed +%d HP.", delta));
 		} else {
@@ -4658,11 +4675,6 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			showHudNotification("Doctor must be used on a living character.");
 			return false;
 		}
-		if(rpg->doctor_cooldown > 0.0) {
-			showHudNotification(
-				stdFormat("Doctor on cooldown (%.0fs remaining).", rpg->doctor_cooldown));
-			return false;
-		}
 		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
 		if(max_hp <= 0)
 			max_hp = int(tgt_actor->proto().actor->hit_points);
@@ -4674,13 +4686,21 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			showHudNotification("Target does not require medical treatment.");
 			return false;
 		}
+		// Retail: "A Doctor's Bag is required" (log_healRequiresDoctor); no cooldown.
+		if(rpg->doctors_bag_uses <= 0 &&
+		   actor->inventory().find(Item(findProto("doctors_bag", ProtoId::other))) == -1) {
+			showHudNotification("Requires a Doctor item.");
+			return false;
+		}
 		if(!spendSkillAP())
 			return false;
-		rpg->doctor_cooldown = 25.0;
+		sp->consumeSkillKitUse(actor, *rpg, skill_id);
 		if((rand() % 100) < chance) {
 			int delta = 0;
 			if(needs_hp) {
 				int raw_heal = 16 + skill_val / 3 + (rand() % 11);
+				for(int r = 0; r < game::retailPerkRank(*rpg, "Healer"); r++)
+					raw_heal += 4 + rand() % 7; // Healer
 				delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
 				tgt_actor->adjustHitPoints(delta);
 			}
@@ -5925,7 +5945,10 @@ void Controller::onInput(const InputEvent &event) {
 			auto *sp = singlePlayerMode();
 			bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
 			bool multi_sel = sp && !multi_all && m_selected_pcs.size() > 1;
-			bool uses_ap = sp && sp->combatMode() != CombatMode::real_time;
+			// Manual p.13: in CTB "Walking and Running do not cost Action Points"; movement is
+			// charged only in the turn-based modes (catalogue row 9).
+			bool uses_ap = sp && (sp->combatMode() == CombatMode::turn_based ||
+								  sp->combatMode() == CombatMode::itb);
 
 			if(multi_all && !uses_ap) {
 				sp->moveSquadInFormation(float3(wpos), run);
@@ -6092,131 +6115,6 @@ void Controller::onInput(const InputEvent &event) {
 	}
 }
 
-static float computeRetailAttackHitChance(const Actor *attacker, const Actor *target,
-										  const SinglePlayerMode *sp, World &world,
-										  const LightingSystem &lighting, int aim_zone,
-										  bool prefer_burst) {
-	if(!attacker || !target)
-		return 0.05f;
-
-	const Weapon &weapon = attacker->inventory().weapon();
-	bool is_ranged = !weapon.isDummy() && weapon.hasRangedAttack();
-
-	int skill_idx = (int)SkillId::small_guns;
-	if(!is_ranged) {
-		WeaponClass wc = weapon.isDummy() ? WeaponClass::unarmed : weapon.classId();
-		skill_idx = (wc == WeaponClass::unarmed) ? (int)SkillId::unarmed : (int)SkillId::melee;
-	} else {
-		auto modes = weapon.attackModes();
-		if((modes & AttackMode::throwing) && !(modes & (AttackMode::single | AttackMode::burst))) {
-			skill_idx = (int)SkillId::throwing;
-		} else {
-			string wid = toLowerCopy(weapon.id());
-			string aid = toLowerCopy(weapon.proto().ammo_class_id);
-			WeaponClass wc = weapon.classId();
-			if(wid.find("laser") != string::npos || wid.find("plasma") != string::npos ||
-			   wid.find("pulse") != string::npos || aid.find("fusion") != string::npos ||
-			   aid.find("micro") != string::npos) {
-				skill_idx = (int)SkillId::energy_weapons;
-			} else if(wc == WeaponClass::heavy || wc == WeaponClass::minigun ||
-					  wc == WeaponClass::rocket) {
-				skill_idx = (int)SkillId::big_guns;
-			} else {
-				skill_idx = (int)SkillId::small_guns;
-			}
-		}
-	}
-
-	float base_skill = 65.0f;
-	float per_val = 6.0f;
-	if(sp) {
-		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(attacker->ref())) {
-			base_skill = float(rpg->skills[clamp(skill_idx, 0, SoldierRPG::skill_count - 1)]);
-			per_val = float(rpg->per);
-		}
-	} else {
-		base_skill = 65.0f + clamp(weapon.proto().accuracy, 0.0f, 1.0f) * 20.0f;
-	}
-
-	// Base chance from weapon skill + weapon inherent accuracy bonus
-	float chance = base_skill + (clamp(weapon.proto().accuracy, 0.0f, 1.0f) - 0.5f) * 16.0f;
-
-	// Distance penalty (Perception offsets range falloff)
-	float dist = distance(attacker->pos().xz(), target->pos().xz());
-	if(is_ranged) {
-		float max_range = max(12.0f, weapon.proto().ranged_range);
-		float eff_dist = max(0.0f, dist - max(0.0f, per_val - 2.0f) * 2.5f);
-		float dist_pen = eff_dist * 1.15f;
-		if(dist > max_range)
-			dist_pen += (dist - max_range) * 2.5f;
-		chance -= dist_pen;
-	} else {
-		float mrange = max(3.5f, weapon.proto().melee_range);
-		if(dist > mrange)
-			chance -= (dist - mrange) * 1.2f;
-	}
-
-	// Attacker & target stance modifiers
-	if(attacker->stance() == Stance::prone)
-		chance += 12.0f;
-	else if(attacker->stance() == Stance::crouch)
-		chance += 6.0f;
-	if(target->stance() == Stance::prone)
-		chance -= 12.0f;
-	else if(target->stance() == Stance::crouch)
-		chance -= 6.0f;
-
-	// Target Armor Class
-	chance -= float(max(0, target->armorClass())) * 0.5f;
-
-	// Cover / Line-of-sight obstruction penalty
-	if(is_ranged) {
-		FBox abox = attacker->boundingBox();
-		FBox tbox = target->boundingBox();
-		float3 eye = abox.center() + float3(0.0f, max(0.5f, abox.height() * 0.25f), 0.0f);
-		float3 aim_pt = tbox.center();
-		float seg_len = distance(eye, aim_pt);
-		if(seg_len > 1.5f) {
-			Intersection hit = world.trace(Segment3F(eye, aim_pt),
-										   {Flags::wall_tile | Flags::door, attacker->ref()});
-			if(!hit.empty() && hit.distance() < seg_len - 1.0f) {
-				const Door *door = world.refEntity<Door>(hit);
-				if(!door || !door->isOpened())
-					chance -= 25.0f;
-			}
-		}
-	}
-
-	// Darkness penalty from ambient lighting
-	FColor amb = lighting.sampleAmbient();
-	float luma = 0.299f * amb.r + 0.587f * amb.g + 0.114f * amb.b;
-	if(luma < 0.85f)
-		chance -= (0.85f - luma) * 25.0f;
-
-	// Aimed shot & burst modifiers
-	switch(aim_zone) {
-	case 1: // Head
-		chance -= 20.0f;
-		break;
-	case 2: // Eyes
-		chance -= 35.0f;
-		break;
-	case 3: // Arms
-	case 4: // Legs
-		chance -= 15.0f;
-		break;
-	case 5: // Groin
-		chance -= 20.0f;
-		break;
-	default:
-		break;
-	}
-	if(is_ranged && prefer_burst && (weapon.attackModes() & AttackMode::burst))
-		chance -= 10.0f;
-
-	return clamp(chance, 5.0f, 95.0f) / 100.0f;
-}
-
 void Controller::update(double time_diff) {
 	updatePC();
 
@@ -6359,6 +6257,13 @@ void Controller::update(double time_diff) {
 	if(uint32_t rev = hud::HudOptions::keybindRevision(); rev != m_keybind_revision) {
 		m_keybind_revision = rev;
 		m_config = Config("game");
+	}
+	// Retail Turn Based (Off/Individual/Squad) and Fast Turn Based game options.
+	if(auto *sp_opts = singlePlayerMode(); sp_opts && m_config.turn_based_mode != m_applied_tb_mode) {
+		m_applied_tb_mode = m_config.turn_based_mode;
+		sp_opts->setTurnBasedOptions(m_config.turn_based_mode, m_config.fast_turn_based);
+	} else if(sp_opts && sp_opts->fastTurnBased() != m_config.fast_turn_based) {
+		sp_opts->setTurnBasedOptions(sp_opts->turnBasedPreference(), m_config.fast_turn_based);
 	}
 
 	// Dynamic lighting & spatial ambient emitter update
@@ -6885,9 +6790,13 @@ void Controller::update(double time_diff) {
 				int cur_aim = m_aim_zone;
 				if(const auto *sp = singlePlayerMode())
 					cur_aim = sp->aimZone(actor);
-				hit_chance = computeRetailAttackHitChance(actor, hover_actor, singlePlayerMode(),
-														  *m_world, m_lighting, cur_aim,
-														  m_prefer_burst);
+				// Same retail roll the attack uses (Actor::retailHitChance, catalogue §3.3).
+				bool burst = m_prefer_burst && weapon.hasRangedAttack() &&
+							 (weapon.attackModes() & AttackMode::burst);
+				hit_chance = actor->retailHitChance(weapon, hover_actor, burst, burst ? 0 : cur_aim);
+				if(hit_chance > 0.0f && singlePlayerMode() &&
+				   actor->estimateHitChance(weapon, hover_actor) <= 0.0f)
+					hit_chance = 0.0f; // line of fire fully blocked
 			} else if(!m_isect.empty() && has_ranged_weapon) {
 				if(target_entity) {
 					hit_chance = actor->estimateHitChance(weapon, target_entity);
@@ -6895,7 +6804,7 @@ void Controller::update(double time_diff) {
 					FBox bbox = m_viewer.refBBox(m_isect);
 					hit_chance = actor->estimateHitChance(weapon, bbox);
 				}
-				hit_chance = clamp(hit_chance, 0.05f, 0.95f);
+				hit_chance = clamp(hit_chance, 0.0f, 0.95f);
 			}
 		}
 
@@ -7012,7 +6921,7 @@ void Controller::update(double time_diff) {
 			(is_hostile_turret || (m_cursor_mode == CursorMode::attack && is_destructible));
 
 		m_show_cursor_hit_chance = !hovering_dead_actor && (show_actor_pct || show_other_pct);
-		m_cursor_hit_chance = m_show_cursor_hit_chance ? clamp(hit_chance, 0.05f, 0.95f) : 0.0f;
+		m_cursor_hit_chance = m_show_cursor_hit_chance ? clamp(hit_chance, 0.0f, 0.95f) : 0.0f;
 	}
 }
 
@@ -7403,7 +7312,7 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 
 	if(m_isect.isTile() && pc_actor) {
 		float3 wpos = m_screen_ray.at(m_isect.distance());
-		if(sp && sp->combatMode() != CombatMode::real_time) {
+		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
 			float ap_cost = sp->movementAPCost(distance(pc_actor->pos().xz(), wpos.xz()));
 			const SoldierRPG *rpg = sp->soldierRPGForEntity(m_actor_ref);
 			if(rpg && ap_cost > rpg->ap) {
@@ -7437,7 +7346,7 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	const Actor *hover_dead_check = m_isect.empty() ? nullptr : m_world->refEntity<Actor>(m_isect);
 	if(m_show_cursor_hit_chance && !(hover_dead_check && hover_dead_check->isDead())) {
 		auto &font = res::getFont("liberation_16");
-		float clamped = clamp(m_cursor_hit_chance, 0.05f, 0.95f);
+		float clamped = clamp(m_cursor_hit_chance, 0.0f, 0.95f);
 		int pct_int = clamp((int)std::lround(clamped * 100.0f), 5, 95);
 		int cur_aim = m_aim_zone;
 		if(const auto *sp = singlePlayerMode())

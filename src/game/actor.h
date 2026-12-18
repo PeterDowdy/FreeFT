@@ -98,6 +98,7 @@ struct ActorProto : public ProtoImpl<ActorProto, ActorArmourProto, ProtoId::acto
 
 	ProtoRef<WeaponProto> punch_weapon;
 	ProtoRef<WeaponProto> kick_weapon;
+	string ai_nature; // retail BaseAI Nature name (aitable.txt), empty = Default
 	string sound_prefix;
 	bool is_heavy;
 	bool is_alive;
@@ -150,6 +151,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void clearInventory() { m_inventory = ActorInventory(); }
 	void adjustHitPoints(int delta) { m_hit_points += delta; }
 	bool useStimpakFromInventory();
+	// Uses a stimpak from this actor's inventory on `patient` (retail values).
+	bool useStimpakOn(Actor &patient);
 	void applyArmCripple(float duration) { m_arm_cripple_timer = max(m_arm_cripple_timer, duration); }
 	void applyLegCripple(float duration) { m_leg_cripple_timer = max(m_leg_cripple_timer, duration); }
 	void applyEyeCripple(float duration) { m_eye_cripple_timer = max(m_eye_cripple_timer, duration); }
@@ -191,6 +194,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float accuracy(const Weapon &weapon) const override;
 	using ThinkingEntity::estimateHitChance;
 	float estimateHitChance(const Weapon &weapon, const Entity *target);
+	// Mode of the current attack order, if any.
+	const AttackMode *currentAttackMode() const;
+	// Retail percentage to-hit roll (catalogue §3.3, combat_rules.h) in [0, 0.95].
+	// aim_zone < 0: use the attacker's current aim zone (non-burst modes only).
+	float retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
+						  int aim_zone = -1) const;
 
   private:
 	void think() override;
@@ -202,8 +211,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	void addToRender(SceneRenderer &out, Color color) const override;
 
+	// miss_offset: 0 = legacy perturbation by `randomness`; otherwise the shot is a rolled miss
+	// and is deflected sideways so the projectile passes beside the target (visual only).
 	void fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness = 0.0f,
-						float extra_damage_mod = 1.0f, bool allow_aimed = true);
+						float extra_damage_mod = 1.0f, bool allow_aimed = true,
+						bool forced_miss = false);
 	void makeImpact(EntityRef target, const Weapon &weapon);
 
 	bool animateDeath(DeathId);

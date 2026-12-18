@@ -131,6 +131,22 @@ struct SoldierRPG {
 	double addiction_timer = 0.0;
 	double first_aid_cooldown = 0.0;
 	double doctor_cooldown = 0.0;
+	// Retail skill items: First Aid Kit (5 uses), Doctor's Bag (4 uses). Remaining uses of the
+	// kit currently opened by this soldier.
+	int first_aid_kit_uses = 0, doctors_bag_uses = 0;
+	// Retail `Bandaged` status (stat.txt: "bandaged to the point where First Aid is no longer
+	// possible"). Interpretation: set by a successful First Aid, cleared by new damage or rest.
+	bool bandaged = false;
+	// Retail per-character sentry (Manual p.17-18, catalogue §3.14): mode Off / Defensive /
+	// Aggressive and the accuracy threshold level 0..3 (95/66/33/1%, right-click).
+	// -1 = follow the squad-wide stance.
+	int sentry_mode = -1;
+	int sentry_threshold = 1; // default level undocumented
+	// Defensive "returns fire": the last attacker of this soldier and when it hit.
+	EntityRef last_attacker;
+	double last_hit_time = -100.0;
+	// Defensive: "alert you when an enemy is spotted by flashing their character tab".
+	bool sentry_alert = false;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int psycho_int_penalty = 0;
@@ -207,7 +223,7 @@ struct CampaignState {
 	int karma = 0;
 	string rank = "Initiate";
 	std::map<string, SoldierRPG> soldiers;
-	CombatMode combat_mode = CombatMode::real_time;
+	CombatMode combat_mode = CombatMode::ctb;
 	Difficulty difficulty = Difficulty::normal;
 	bool tough_guy = false;
 	std::map<string, int> global_vars;
@@ -310,9 +326,40 @@ class SinglePlayerMode : public GameMode {
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const;
 	float movementAPCost(float world_dist) const;
 	bool spendAP(float cost, bool is_weapon_attack = false);
+	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
+	// Long skills (First Aid 10, Doctor 15, Repair 15) are capped at the active soldier's max AP,
+	// i.e. they take a full turn for characters with a smaller pool.
+	int skillAPCost(int skill_id) const;
+	// Weapon skill % used for the retail to-hit roll, or -1 if `ref` has no RPG sheet.
+	// `mode_skill` is the retail per-mode skill name (smallGuns, bigGuns, energyWeapons,
+	// unarmed, meleeWeapons, throwing); empty = choose by weapon class.
+	int weaponSkill(EntityRef ref, const Weapon &weapon, const string &mode_skill = {}) const;
+	// Perception used by the retail range modifier (incl. Sharpshooter), -1 if no RPG sheet.
+	int hitChancePerception(EntityRef ref) const;
+	// Additive to-hit bonus from traits/perks (Targeting Computer +15).
+	int hitChanceBonus(EntityRef ref) const;
+	// Bonehead: true if a critical knock-out on `ref` is resisted.
+	bool resistsKnockout(EntityRef ref, float rand01) const;
+	// Consumes one use of the retail skill item `kit_id` (first_aid_kit / doctors_bag /
+	// repair_kit) carried by `medic`; opens a new kit from the inventory when needed.
+	bool consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
+	// Cycles the Turn Based preference Off (CTB) -> Individual -> Squad; while in combat the
+	// mode switches immediately. Returns the resulting combat mode.
 	CombatMode cycleCombatMode();
+	// Retail game options `turnBasedSingle` (0 Off/CTB, 1 Individual, 2 Squad) and
+	// `fastTurnBased`. Outside combat play is always CTB (real-time); when combat begins the
+	// game switches to the chosen turn-based mode and back when it ends (catalogue §3.1).
+	void setTurnBasedOptions(int turn_based_mode, bool fast_turn_based);
+	int turnBasedPreference() const { return m_tb_preference; }
+	bool fastTurnBased() const { return m_fast_tb; }
+	bool inCombat() const { return m_in_combat; }
+	// END CMBT (Manual p.18): ends combat if no hostile wants to continue, otherwise ends the
+	// current turn. Returns true if combat ended.
+	bool requestEndCombat();
+	// True while any living hostile is engaged with the player side.
+	bool detectHostilities() const;
 	CombatMode combatMode() const;
 	bool isEnemyTurn() const { return m_enemy_turn; }
 	bool isActiveEnemyTurnEntity(EntityRef ref) const;
@@ -352,7 +399,14 @@ class SinglePlayerMode : public GameMode {
 	void cycleSquadFormation();
 	static const char *formationName(SquadFormation f);
 	SquadStance squadStance() const { return m_squad_stance; }
-	void setSquadStance(SquadStance s) { m_squad_stance = s; }
+	void setSquadStance(SquadStance s);
+	// Per-character sentry mode (SentryMode::passive = retail Off) for PC slot `pc_index`.
+	SentryMode sentryMode(int pc_index) const;
+	void setSentryMode(int pc_index, SentryMode mode);
+	// Accuracy threshold % below which the sentry won't fire (95/66/33/1).
+	int sentryThreshold(int pc_index) const;
+	void cycleSentryThreshold(int pc_index);
+	bool sentryAlert(int pc_index) const;
 	void cycleSquadStance();
 	static const char *stanceName(SquadStance s);
 	void moveSquadInFormation(const float3 &dest, bool run);
@@ -486,6 +540,15 @@ class SinglePlayerMode : public GameMode {
 	vector<EntityRef> m_itb_unified_queue;
 	int m_itb_unified_idx = 0;
 	std::map<int, EnemyTurnAP> m_enemy_turn_ap;
+	int m_tb_preference = 0;
+	bool m_fast_tb = false;
+	bool m_in_combat = false;
+	double m_combat_quiet_time = 0.0;
+	void updateCombatState(double time_diff);
+	CombatMode preferredCombatMode() const;
+	// STB: index one past the last queue entry of the current enemy squad.
+	int enemyGroupEnd(int start) const;
+	void beginEnemyGroup(int start);
 	bool m_has_pending_camera_target = false;
 	float3 m_pending_camera_target = float3(0.0f, 0.0f, 0.0f);
 	string m_custom_death_text;

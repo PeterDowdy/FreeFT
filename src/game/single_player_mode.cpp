@@ -7,6 +7,7 @@
 #include "game/all_orders.h"
 #include "game/brain.h"
 #include "game/character_rules.h"
+#include "game/combat_rules.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
 #include "game/door.h"
@@ -150,7 +151,9 @@ static CombatMode combatModeFromString(const string &str) {
 		return CombatMode::turn_based;
 	if(str == "itb")
 		return CombatMode::itb;
-	return CombatMode::real_time;
+	// FreeFT's no-AP "real_time" combat mode does not exist in retail (CTB is retail's
+	// real-time mode); old saves load as CTB.
+	return CombatMode::ctb;
 }
 
 static string difficultyToString(Difficulty diff) {
@@ -1777,6 +1780,54 @@ static int weaponSkillForProto(const SoldierRPG &rpg, const Weapon &weapon) {
 	return rpg.skills[(int)SkillId::small_guns];
 }
 
+int SinglePlayerMode::weaponSkill(EntityRef ref, const Weapon &weapon,
+								  const string &mode_skill) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return -1;
+	// Retail per-mode `Weapon Skill` (catalogue row 68)
+	if(mode_skill == "smallGuns")
+		return rpg->skills[(int)SkillId::small_guns];
+	if(mode_skill == "bigGuns")
+		return rpg->skills[(int)SkillId::big_guns];
+	if(mode_skill == "energyWeapons")
+		return rpg->skills[(int)SkillId::energy_weapons];
+	if(mode_skill == "unarmed")
+		return rpg->skills[(int)SkillId::unarmed];
+	if(mode_skill == "meleeWeapons" || mode_skill == "melee")
+		return rpg->skills[(int)SkillId::melee];
+	if(mode_skill == "throwing")
+		return rpg->skills[(int)SkillId::throwing];
+	return weaponSkillForProto(*rpg, weapon);
+}
+
+int SinglePlayerMode::hitChanceBonus(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return 0;
+	// Targeting Computer: "+15% chance to hit" (gui/pip/targetingComputer.txt)
+	return (hasPerkName(*rpg, "Targeting Computer") || hasTrait(*rpg, "Targeting Computer")) ? 15 : 0;
+}
+
+bool SinglePlayerMode::resistsKnockout(EntityRef ref, float rand01) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return false;
+	int ranks = perkRank(*rpg, "Bonehead");
+	if(ranks <= 0)
+		return false;
+	float reduction = min(1.0f, 0.5f + 0.25f * float(ranks - 1));
+	return rand01 < reduction;
+}
+
+int SinglePlayerMode::hitChancePerception(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg)
+		return -1;
+	// Sharpshooter: "+2 PE for range modifiers" (gui/pip/sharpshooter.txt)
+	return rpg->per + (hasPerkName(*rpg, "Sharpshooter") ? 2 : 0);
+}
+
 bool SinglePlayerMode::isLonerActive(EntityRef ref) const {
 	const Actor *self = m_world.refEntity<Actor>(ref);
 	if(!self)
@@ -1904,21 +1955,23 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	float mult = 1.0f;
 	if(rpg) {
-		int skill = weaponSkillForProto(*rpg, weapon);
-		int eff_per = rpg->per;
+		// Weapon skill, Perception and Sharpshooter (+2 PE for range) are terms of the retail
+		// percentage roll (combat_rules.h retailHitChance); this multiplier only carries the
+		// remaining FreeFT perk/status modifiers.
 		const Actor *attacker = m_world.refEntity<Actor>(ref);
-		mult = 1.0f + max(0, skill - 50) * 0.015f + max(0, eff_per - 5) * 0.12f;
 		if(!weapon.isDummy()) {
 			const WeaponProto &wp = weapon.proto();
 			int eff_str = effectiveStrength(*rpg, attacker);
+			// Bracing: "+2 ST for the purpose of firing large guns from standing position"
+			if(hasPerkName(*rpg, "Bracing") && attacker && attacker->stance() == Stance::stand &&
+			   isOneOf(wp.class_id, WeaponClass::heavy, WeaponClass::minigun, WeaponClass::rocket))
+				eff_str += 2;
 			int req_str = max(1, wp.min_str - (hasPerkName(*rpg, "Weapon Handling") ? 3 : 0));
 			if(eff_str < req_str) {
 				int deficit = req_str - eff_str;
 				mult *= max(0.40f, 1.0f - 0.20f * float(deficit));
 			}
 		}
-		if(hasPerkName(*rpg, "Sharpshooter"))
-			mult *= 1.35f;
 		if(hasPerkName(*rpg, "Death Sense"))
 			mult *= 1.15f;
 		if(isMeleeWeapon(weapon) && rpg->alcohol_timer > 0.0 && hasPerkName(*rpg, "Drunken Master"))
@@ -1987,7 +2040,7 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 		if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
 		   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
 		   rpg->mutie_timer <= 0.0)
-			mult *= 0.85f;
+			mult *= hasPerkName(*rpg, "Psychotic") ? 0.925f : 0.85f; // Psychotic: withdrawal halved
 	}
 	if(!m_smoke_clouds.empty()) {
 		if(const Actor *attacker = m_world.refEntity<Actor>(ref)) {
@@ -2012,28 +2065,26 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 			return difficultyEnemyDamageScale(campaignState().difficulty);
 		return 1.0f;
 	}
-	int skill = weaponSkillForProto(*rpg, weapon);
-	float mult = 1.0f + max(0, skill - 50) * 0.0025f;
-	const Actor *attacker_actor = m_world.refEntity<Actor>(ref);
+	// Retail derived stats (character_rules.h): flat Melee Damage (ST, Heavy Handed +4,
+	// Bonus HtH Damage, Domesticated) for HtH/melee, Bonus Damage % (race, Finesse -25,
+	// Kamikaze +25) for every attack, Critical Chance (LK, Finesse, More Criticals +5/rank).
+	// Weapon skill does not scale damage in retail (catalogue row 122).
+	const RetailDerivedStats derived = retailDerivedStats(*rpg);
+	float mult = 1.0f + float(derived.bonus_damage) / 100.0f;
 	bool melee = isMeleeWeapon(weapon);
+	// Flat bonuses are folded into the multiplier relative to the weapon's mean base damage.
+	float base_dmg = max(1.0f, weapon.isDummy() ? 1.0f : weapon.estimateDamage(false));
+	float flat_bonus = 0.0f;
 	if(melee) {
-		int eff_str = effectiveStrength(*rpg, attacker_actor);
-		mult *= 1.0f + float(max(0, eff_str - 5)) * 0.08f;
-		if(hasTrait(*rpg, "Heavy Handed"))
-			mult *= 1.30f;
-		if(hasTrait(*rpg, "Domesticated"))
-			mult *= 0.85f;
-		if(int hth_ranks = perkRank(*rpg, "Bonus HtH Damage"); hth_ranks > 0)
-			mult *= 1.0f + 0.25f * float(hth_ranks);
-		if(hasPerkName(*rpg, "Bonus HtH Attacks"))
-			mult *= 1.20f;
+		flat_bonus += float(derived.melee_damage);
 		if(rpg->alcohol_timer > 0.0 && hasPerkName(*rpg, "Drunken Master"))
 			mult *= 1.20f;
 		if(rpg->mutie_timer > 0.0)
 			mult *= 1.20f;
 	} else {
+		// Bonus Ranged Damage: "+15% damage with ranged weapons" per level
 		if(int ranged_ranks = perkRank(*rpg, "Bonus Ranged Damage"); ranged_ranks > 0)
-			mult *= 1.0f + 0.25f * float(ranged_ranks);
+			mult *= 1.0f + 0.15f * float(ranged_ranks);
 		if(!weapon.isDummy()) {
 			string wid = toLower(weapon.id());
 			string wammo = toLower(weapon.proto().ammo_class_id);
@@ -2046,50 +2097,40 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 				mult *= 1.25f;
 		}
 	}
+	// Living Anatomy: "+5 damage to living creatures" (target kind is not known here)
 	if(hasPerkName(*rpg, "Living Anatomy"))
-		mult *= 1.10f;
+		flat_bonus += 5.0f;
 	if(hasPerkName(*rpg, "Brutal Damage"))
 		mult *= 1.15f;
 	if(rpg->sneaking && hasPerkName(*rpg, "Silent Death"))
 		mult *= 2.0f;
 	if(hasPerkName(*rpg, "Mutate!"))
 		mult *= 1.10f;
-	if(hasTrait(*rpg, "Finesse"))
-		mult *= 0.85f;
-	if(hasTrait(*rpg, "Bloody Mess"))
-		mult *= 1.05f;
+	// Finesse is part of bonus_damage; Bloody Mess only changes death animations.
+	mult *= (base_dmg + flat_bonus) / base_dmg;
 
-	float crit_chance = float(rpg->lck) * 0.02f;
+	float crit_chance = float(derived.crit_chance) * 0.01f;
+	// Retail per-mode `Critical Chance` (e.g. piercing strike 40, haymaker 15).
+	if(!weapon.isDummy()) {
+		const WeaponMode *wmode = nullptr;
+		if(const Actor *att = m_world.refEntity<Actor>(ref))
+			if(auto *atk = att->currentAttackMode())
+				wmode = weapon.proto().findMode(*atk);
+		if(!wmode && !weapon.proto().modes.empty())
+			wmode = &weapon.proto().modes.front();
+		if(wmode)
+			crit_chance += 0.01f * float(wmode->crit_chance);
+	}
 	if(rpg->voodoo_timer > 0.0)
 		crit_chance += 0.15f;
 	if(allow_aimed) {
 		const Actor *attacker = m_world.refEntity<Actor>(ref);
-		switch(aimZone(attacker)) {
-		case 1: // Head
-			crit_chance += 0.15f;
-			break;
-		case 2: // Eyes
-			crit_chance += 0.30f;
-			break;
-		case 3: // Arms
-		case 4: // Legs
-			crit_chance += 0.05f;
-			break;
-		case 5: // Groin
-			crit_chance += 0.10f;
-			break;
-		default:
-			break;
-		}
+		// BOS.exe body table (0x8A8DAC) second column, inferred to be the location's
+		// critical bonus (catalogue row 96 ❓): Torso 3, Head 10, Eyes 30, Arms 7, Legs 5,
+		// Groin 8.
+		static const int loc_crit[6] = {3, 10, 30, 7, 5, 8};
+		crit_chance += 0.01f * float(loc_crit[clamp(aimZone(attacker), 0, 5)]);
 	}
-	if(!melee && hasPerkName(*rpg, "Sniper"))
-		crit_chance += 0.30f + float(rpg->lck) * 0.05f;
-	if(int mc_ranks = perkRank(*rpg, "More Criticals"); mc_ranks > 0)
-		crit_chance += 0.08f * float(mc_ranks);
-	if(hasPerkName(*rpg, "Finesse") || hasTrait(*rpg, "Finesse"))
-		crit_chance += 0.10f;
-	if(hasTrait(*rpg, "Jinxed"))
-		crit_chance += 0.10f;
 	if(melee && hasPerkName(*rpg, "Talon of Fear"))
 		crit_chance += 0.20f;
 	if(hasPerkName(*rpg, "Mysterious Stranger") && m_living_enemies > pcCount())
@@ -2100,16 +2141,21 @@ float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon,
 		crit_chance += 0.10f;
 	if(hasPerkName(*rpg, "Gambler"))
 		crit_chance += 0.08f;
-	crit_chance = clamp(crit_chance, 0.02f, 0.95f);
+	crit_chance = clamp(crit_chance, 0.0f, 0.95f);
 	if(melee && hasPerkName(*rpg, "Slayer"))
 		crit_chance = 1.0f;
 
-	if(crit_chance >= 1.0f || rand01 < crit_chance) {
+	bool crit = crit_chance >= 1.0f || rand01 < crit_chance;
+	// Sniper: "any successful hit with a ranged weapon will be upgraded to a critical hit if
+	// you also make a Luck roll" (LK x 10%). Second roll derived from the same random draw.
+	if(!crit && !melee && hasPerkName(*rpg, "Sniper")) {
+		float luck_roll = std::fmod(rand01 * 97.0f, 1.0f);
+		crit = luck_roll < float(rpg->lck) * 0.10f;
+	}
+	if(crit) {
 		out_crit = true;
-		float crit_mult = hasPerkName(*rpg, "Better Criticals") ? 2.5f : 2.0f;
-		if(melee && hasTrait(*rpg, "Heavy Handed"))
-			crit_mult = max(1.35f, crit_mult - 0.35f);
-		mult *= crit_mult;
+		// Better Criticals and Heavy Handed act on the critical table roll only (+20 / -30).
+		mult *= 2.0f;
 	}
 	return mult;
 }
@@ -2119,15 +2165,12 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	if(!rpg)
 		return 1.0f;
 	const Actor *actor = m_world.refEntity<Actor>(ref);
-	float mult = 1.0f - max(0, rpg->end - 5) * 0.03f;
-	if(int tough_ranks = perkRank(*rpg, "Toughness"); tough_ranks > 0)
-		mult *= max(0.55f, 1.0f - 0.15f * float(tough_ranks));
-	if(int th_ranks = perkRank(*rpg, "Tough Hide"); th_ranks > 0)
-		mult *= max(0.70f, 1.0f - 0.10f * float(th_ranks));
-	if(int hos_ranks = perkRank(*rpg, "Hide of Scars"); hos_ranks > 0)
-		mult *= max(0.55f, 1.0f - 0.15f * float(hos_ranks));
+	// Endurance, Toughness, Tough Hide, Hide of Scars, EMP Shielding and Die Hard are retail
+	// DT/DR (character_rules.h, applied in Actor::onImpact), not damage multipliers.
+	float mult = 1.0f;
+	// Hit The Deck: "Halves the damage from area attacks and splash damage"
 	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Hit the Deck!"))
-		mult *= 0.75f;
+		mult *= 0.5f;
 	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Stunt Man"))
 		mult *= 0.75f;
 	if(hasPerkName(*rpg, "Stonewall"))
@@ -2142,17 +2185,9 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 		dmg_type == DamageType::piercing) &&
 	   hasPerkName(*rpg, "Animal Friend"))
 		mult *= 0.85f;
-	if(actor && !actor->isDead() && hasPerkName(*rpg, "Die Hard")) {
-		int max_hp = soldierMaxHP(actor, rpg);
-		if(actor->hitPoints() * 4 < max_hp)
-			mult *= 0.80f;
-	}
-	// EMP Shielding is a retail robot trait: electricalResist +30
-	if(dmg_type == DamageType::electric && hasTrait(*rpg, "EMP Shielding") &&
-	   isRobotSoldier(*rpg, actor))
-		mult *= 0.70f;
+	// Psychotic: "Effects of Psycho are doubled"
 	if(rpg->psycho_timer > 0.0)
-		mult *= 0.75f;
+		mult *= hasPerkName(*rpg, "Psychotic") ? 0.5f : 0.75f;
 	if(rpg->mutie_timer > 0.0)
 		mult *= 0.80f;
 	if(hasPerkName(*rpg, "Mutate!"))
@@ -2168,7 +2203,7 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
 	   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
 	   rpg->mutie_timer <= 0.0)
-		mult *= 1.10f;
+		mult *= hasPerkName(*rpg, "Psychotic") ? 1.05f : 1.10f; // Psychotic: withdrawal halved
 	return clamp(mult, 0.35f, 1.40f);
 }
 
@@ -3680,30 +3715,39 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 }
 
 int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone) const {
-	int cost = 3;
+	// Retail ActionTypes table (BOS.exe 0x8A8A30, catalogue §3.2): the weapon mode's
+	// `Action Cost (type)` + "targeted" surcharge for aimed shots.
+	int cost = mode == AttackMode::kick ? retailActionCost("H2H (Kick)", 4) : retailActionCost("H2H (Punch)", 3);
 	bool is_ranged_attack = false;
+	bool is_thrown = mode == AttackMode::throwing;
 	if(actor) {
 		const Weapon &weapon = actor->inventory().weapon();
-		is_ranged_attack = !weapon.isDummy() && !isMeleeWeapon(weapon) &&
-						   mode != AttackMode::throwing && !isMelee(mode);
-		if(weapon.isDummy()) {
-			cost = 3;
-		} else {
-			// Retail per-mode action-cost type (falls back to ap_single / ap_burst)
+		is_ranged_attack =
+			!weapon.isDummy() && !isMeleeWeapon(weapon) && !is_thrown && !isMelee(mode);
+		if(mode == AttackMode::kick) {
+			if(actor->proto().actor->kick_weapon.isValid())
+				cost = actor->proto().actor->kick_weapon->apCost(mode);
+		} else if(!weapon.isDummy()) {
 			cost = weapon.proto().apCost(mode);
 		}
-		if(aim_zone != 0)
-			cost += 1;
-	} else {
-		if(mode == AttackMode::burst || aim_zone != 0)
-			cost += 1;
+	} else if(mode == AttackMode::burst) {
+		cost = retailActionCost("Ranged Burst", 5);
 	}
+	if(aim_zone != 0)
+		cost += ap_cost::targeted();
+	// Targeting Computer: "All attacks cost +1 action points"
+	if(const SoldierRPG *tc_rpg = actor ? soldierRPGForEntity(actor->ref()) : activeSoldierRPG())
+		if(hasPerkName(*tc_rpg, "Targeting Computer") || hasTrait(*tc_rpg, "Targeting Computer"))
+			cost += 1;
 
 	const SoldierRPG *rpg = actor ? soldierRPGForEntity(actor->ref()) : activeSoldierRPG();
 	if(rpg) {
-		if(is_ranged_attack) {
+		if(is_ranged_attack || is_thrown) {
+			// Fast Shot: "one less action point for guns and thrown weapons"
 			if(hasTrait(*rpg, "Fast Shot") && aim_zone == 0)
 				cost -= 1;
+		}
+		if(is_ranged_attack) {
 			if(hasPerkName(*rpg, "Bonus Rate of Fire"))
 				cost -= 1;
 			if(mode == AttackMode::burst && hasPerkName(*rpg, "Steady Arm"))
@@ -3733,6 +3777,83 @@ float SinglePlayerMode::movementAPCost(float world_dist) const {
 			cost = max(1.0f, std::round(cost / (1.0f + 0.2f * float(bm))));
 	}
 	return cost;
+}
+
+int SinglePlayerMode::skillAPCost(int skill_id) const {
+	int cost = ap_cost::science();
+	bool long_skill = false;
+	switch(skill_id) {
+	case int(SkillId::sneak):
+		cost = ap_cost::sneak();
+		break;
+	case 6:
+		cost = ap_cost::firstAid();
+		long_skill = true;
+		break;
+	case 7:
+		cost = ap_cost::doctor();
+		long_skill = true;
+		break;
+	case 9:
+		cost = ap_cost::lockpick();
+		break;
+	case 10:
+		cost = ap_cost::steal();
+		break;
+	case 11:
+		cost = ap_cost::traps();
+		break;
+	case 12:
+		cost = ap_cost::science();
+		break;
+	case 13:
+		cost = ap_cost::repair();
+		long_skill = true;
+		break;
+	}
+	// Stat!: "Reduce the AP cost for First Aid and Doctor skill use by 2 APs for each rank"
+	if(skill_id == int(SkillId::first_aid) || skill_id == int(SkillId::doctor))
+		if(const SoldierRPG *rpg = activeSoldierRPG())
+			cost = max(1, cost - 2 * perkRank(*rpg, "Stat!"));
+	// Retail flags these as "long skills" (flag 2). How retail spends a cost above the AP pool
+	// is undocumented; interpretation: they need the character's full AP.
+	if(long_skill)
+		if(const SoldierRPG *rpg = activeSoldierRPG())
+			cost = min(cost, max(1, int(effectiveMaxAP(*rpg))));
+	return cost;
+}
+
+bool SinglePlayerMode::consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id) {
+	if(!medic)
+		return false;
+	const char *kit_id = nullptr;
+	int uses_per_kit = 1;
+	int *uses_left = nullptr;
+	if(skill_id == int(SkillId::first_aid)) {
+		kit_id = "first_aid_kit"; // firstAidKit.ent: Number of uses 5
+		uses_per_kit = 5;
+		uses_left = &rpg.first_aid_kit_uses;
+	} else if(skill_id == int(SkillId::doctor)) {
+		kit_id = "doctors_bag"; // doctorsBag.ent: Number of uses 4
+		uses_per_kit = 4;
+		uses_left = &rpg.doctors_bag_uses;
+	} else {
+		return true;
+	}
+	if(*uses_left > 0) {
+		(*uses_left)--;
+		return true;
+	}
+	ProtoIndex pidx = findProto(kit_id, ProtoId::other);
+	if(!pidx.isValid())
+		return false;
+	auto &inv = const_cast<ActorInventory &>(medic->inventory());
+	int entry_id = inv.find(Item(pidx));
+	if(entry_id == -1)
+		return false;
+	inv.remove(entry_id, 1);
+	*uses_left = uses_per_kit - 1;
+	return true;
 }
 
 bool SinglePlayerMode::spendAP(float cost, bool is_weapon_attack) {
@@ -3898,10 +4019,8 @@ void SinglePlayerMode::advanceITBUnifiedTurn() {
 					m_enemy_turn_queue.clear();
 					m_enemy_turn_queue.push_back(ref);
 					m_enemy_turn_idx = 0;
-					initEnemyTurnAP(ref);
-					m_enemy_unit_timer = 1.25;
-					m_enemy_unit_elapsed = 0.0;
-					m_enemy_turn_timer = 1.25;
+					beginEnemyGroup(0);
+					m_enemy_turn_timer = m_enemy_unit_timer;
 					pushToast("ITB Enemy Turn (" + std::to_string(m_itb_unified_idx + 1) + "/" +
 							  std::to_string(m_itb_unified_queue.size()) + ")...");
 					return;
@@ -3979,8 +4098,16 @@ void SinglePlayerMode::endTurn() {
 			}
 		}
 
+		// Group by faction (enemy squad) so a whole squad acts at once in Squad TB.
+		auto factionOf = [&](EntityRef r) {
+			const ThinkingEntity *e = m_world.refEntity<ThinkingEntity>(r);
+			return e ? e->factionId() : 0;
+		};
 		std::sort(candidates.begin(), candidates.end(),
-				  [](const EnemyCandidate &a, const EnemyCandidate &b) {
+				  [&](const EnemyCandidate &a, const EnemyCandidate &b) {
+					  int fa = factionOf(a.ref), fb = factionOf(b.ref);
+					  if(fa != fb)
+						  return fa < fb;
 					  if(a.sequence != b.sequence)
 						  return a.sequence > b.sequence;
 					  return a.dist < b.dist;
@@ -3998,10 +4125,8 @@ void SinglePlayerMode::endTurn() {
 		}
 
 		m_enemy_turn_idx = 0;
-		initEnemyTurnAP(m_enemy_turn_queue[0]);
-		m_enemy_unit_timer = 1.25;
-		m_enemy_unit_elapsed = 0.0;
 		m_enemy_turn = true;
+		beginEnemyGroup(0);
 		m_enemy_turn_timer = double(m_enemy_turn_queue.size()) * 1.25;
 		pushToast("Enemy Turn (1/" + std::to_string(m_enemy_turn_queue.size()) + ")...");
 	};
@@ -4063,12 +4188,132 @@ void SinglePlayerMode::endTurn() {
 }
 
 bool SinglePlayerMode::isActiveEnemyTurnEntity(EntityRef ref) const {
-	return m_enemy_turn && m_enemy_turn_idx >= 0 &&
-		   m_enemy_turn_idx < (int)m_enemy_turn_queue.size() &&
-		   m_enemy_turn_queue[m_enemy_turn_idx] == ref;
+	if(!m_enemy_turn || m_enemy_turn_idx < 0 || m_enemy_turn_idx >= (int)m_enemy_turn_queue.size())
+		return false;
+	int end = enemyGroupEnd(m_enemy_turn_idx);
+	for(int i = m_enemy_turn_idx; i < end; i++)
+		if(m_enemy_turn_queue[i] == ref)
+			return true;
+	return false;
+}
+
+int SinglePlayerMode::enemyGroupEnd(int start) const {
+	int count = (int)m_enemy_turn_queue.size();
+	if(start < 0 || start >= count)
+		return start;
+	// Squad TB (Manual p.30): "all characters for a particular squad act at the same time".
+	// FreeFT has no explicit enemy squads; a squad is a faction. Individual TB: one at a time.
+	if(combatMode() != CombatMode::turn_based)
+		return start + 1;
+	const ThinkingEntity *first = m_world.refEntity<ThinkingEntity>(m_enemy_turn_queue[start]);
+	int faction = first ? first->factionId() : -1;
+	int end = start + 1;
+	while(end < count) {
+		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(m_enemy_turn_queue[end]);
+		if(!ent || ent->factionId() != faction)
+			break;
+		end++;
+	}
+	return end;
+}
+
+void SinglePlayerMode::beginEnemyGroup(int start) {
+	int end = enemyGroupEnd(start);
+	for(int i = start; i < end; i++)
+		initEnemyTurnAP(m_enemy_turn_queue[i]);
+	// Fast Turn Based (bos.cfg game.fastTurnBased): retail effect undocumented
+	// (catalogue row 11 ❓); interpreted as faster enemy-turn pacing.
+	double pace = m_fast_tb ? 0.4 : 1.0;
+	m_enemy_unit_timer = 1.25 * pace;
+	m_enemy_unit_elapsed = 0.0;
+}
+
+CombatMode SinglePlayerMode::preferredCombatMode() const {
+	if(!m_in_combat || m_tb_preference == 0)
+		return CombatMode::ctb;
+	return m_tb_preference == 1 ? CombatMode::itb : CombatMode::turn_based;
+}
+
+void SinglePlayerMode::setTurnBasedOptions(int turn_based_mode, bool fast_turn_based) {
+	m_fast_tb = fast_turn_based;
+	turn_based_mode = clamp(turn_based_mode, 0, 2);
+	if(turn_based_mode == m_tb_preference)
+		return;
+	m_tb_preference = turn_based_mode;
+	if(m_in_combat && combatMode() != preferredCombatMode() && !m_enemy_turn)
+		setCombatMode(preferredCombatMode());
+}
+
+bool SinglePlayerMode::detectHostilities() const {
+	// Combat starts when you attack or are attacked (Manual p.30): a living hostile that has
+	// acquired a player-side target.
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
+		if(!ent || ent->isDead() || ent->factionId() <= 0)
+			continue;
+		if(const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI())) {
+			EntityRef tref = brain->target();
+			const ThinkingEntity *tgt = tref ? m_world.refEntity<ThinkingEntity>(tref) : nullptr;
+			if(tgt && !tgt->isDead() && tgt->factionId() == 0)
+				return true;
+		}
+	}
+	// A PC attacking a hostile engages it (its brain targets the attacker on impact), so PC
+	// attacks are covered by the check above; shooting at empty ground starts no combat.
+	return false;
+}
+
+void SinglePlayerMode::updateCombatState(double time_diff) {
+	bool hostile = detectHostilities();
+	if(hostile) {
+		m_combat_quiet_time = 0.0;
+		if(!m_in_combat) {
+			m_in_combat = true;
+			if(m_tb_preference != 0 && !isTurnBasedMode(combatMode())) {
+				pushToast("Combat!");
+				setCombatMode(preferredCombatMode());
+			}
+		}
+		return;
+	}
+	if(!m_in_combat) {
+		// Not in combat: always CTB (covers saves made in a TB mode).
+		if(isTurnBasedMode(combatMode()) && !m_enemy_turn)
+			setCombatMode(CombatMode::ctb);
+		return;
+	}
+	m_combat_quiet_time += time_diff;
+	// UNDOCUMENTED: grace period before an automatic return to real time.
+	if(m_combat_quiet_time >= 3.0 && !m_enemy_turn) {
+		m_in_combat = false;
+		if(isTurnBasedMode(combatMode())) {
+			setCombatMode(CombatMode::ctb);
+			pushToast("Combat over");
+		}
+	}
+}
+
+bool SinglePlayerMode::requestEndCombat() {
+	if(m_enemy_turn)
+		return false;
+	if(!detectHostilities()) {
+		m_in_combat = false;
+		m_combat_quiet_time = 0.0;
+		if(isTurnBasedMode(combatMode()))
+			setCombatMode(CombatMode::ctb);
+		pushToast("Combat ended");
+		return true;
+	}
+	// "if other critters wish to continue, your turn ends"
+	pushToast("Enemies wish to continue the fight");
+	if(isTurnBasedMode(combatMode()))
+		endTurn();
+	return false;
 }
 
 void SinglePlayerMode::setCombatMode(CombatMode mode) {
+	if(mode == CombatMode::real_time)
+		mode = CombatMode::ctb; // retail has no AP-free combat mode
 	campaignState().combat_mode = mode;
 	if(!isTurnBasedMode(mode)) {
 		m_enemy_turn = false;
@@ -4112,13 +4357,14 @@ void SinglePlayerMode::setCombatMode(CombatMode mode) {
 }
 
 CombatMode SinglePlayerMode::cycleCombatMode() {
-	CombatMode cur = combatMode();
-	CombatMode next = cur == CombatMode::real_time  ? CombatMode::ctb :
-					  cur == CombatMode::ctb        ? CombatMode::turn_based :
-					  cur == CombatMode::turn_based ? CombatMode::itb :
-													  CombatMode::real_time;
-	setCombatMode(next);
-	return next;
+	int next = (m_tb_preference + 1) % 3;
+	m_tb_preference = next;
+	pushToast(next == 0 ? "Turn Based: Off (CTB)" :
+			  next == 1 ? "Turn Based: Individual" :
+						  "Turn Based: Squad");
+	if(!m_enemy_turn && combatMode() != preferredCombatMode())
+		setCombatMode(preferredCombatMode());
+	return combatMode();
 }
 
 CombatMode SinglePlayerMode::combatMode() const { return campaignState().combat_mode; }
@@ -4131,6 +4377,9 @@ bool SinglePlayerMode::toggleSneak() {
 	if(!actor || actor->isDead() || !rpg)
 		return false;
 
+	// Retail `sneak` action: 2 AP (BOS.exe ActionTypes).
+	if(!spendAP(float(ap_cost::sneak())))
+		return rpg->sneaking;
 	rpg->sneaking = !rpg->sneaking;
 	if(actor->canChangeStance())
 		actor->setOrder(POrder(new ChangeStanceOrder(rpg->sneaking ? Stance::crouch : Stance::stand)),
@@ -4147,6 +4396,18 @@ bool SinglePlayerMode::toggleOverwatch() {
 	if(!actor || actor->isDead() || !rpg)
 		return false;
 
+	if(!rpg->overwatch) {
+		// Manual p.18: Overwatch is a TB button that "can only be selected at the beginning of a
+		// character's turn"; reason.txt log_overwatchRequiresAP "requires full action points".
+		if(!isTurnBasedMode(combatMode())) {
+			pushToast("Overwatch is only available in turn-based combat");
+			return false;
+		}
+		if(rpg->ap + 0.01f < effectiveMaxAP(*rpg)) {
+			pushToast(m_pc->character().name() + " requires full action points for Overwatch");
+			return false;
+		}
+	}
 	rpg->overwatch = !rpg->overwatch;
 	pushToast(m_pc->character().name() + (rpg->overwatch ? " Overwatch ON" : " Overwatch OFF"));
 	return rpg->overwatch;
@@ -4193,8 +4454,17 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 		return false;
 	}
 
-	if(!spendAP(4.0f))
-		return false;
+	{
+		// Retail grenade modes (entities.jsonl): flash grenade = "Throw" (3 AP), every other
+		// grenade = "Throw Expensive" (6 AP). Fast Shot: -1 AP for thrown weapons.
+		int throw_ap = grenade_type.find("flash") != string::npos ?
+						   retailActionCost("Throw", 3) :
+						   retailActionCost("Throw Expensive", 6);
+		if(rpg && hasTrait(*rpg, "Fast Shot"))
+			throw_ap = max(1, throw_ap - 1);
+		if(!spendAP(float(throw_ap)))
+			return false;
+	}
 
 	inv.remove(grenade_entry_id, 1);
 
@@ -5013,6 +5283,70 @@ void SinglePlayerMode::cycleSquadStance() {
 	pushToast(string("Squad Stance: ") + stanceName(m_squad_stance));
 }
 
+void SinglePlayerMode::setSquadStance(SquadStance st) {
+	m_squad_stance = st;
+	// The squad-wide stance button sets every character's sentry mode.
+	for(int i = 0; i < pcCount(); i++)
+		if(const PlayableCharacter *p = pcAt(i))
+			soldierRPG(p->character().name()).sentry_mode = -1;
+}
+
+static SentryMode sentryFromSquadStance(SquadStance st) {
+	switch(st) {
+	case SquadStance::aggressive:
+		return SentryMode::aggresive;
+	case SquadStance::defensive:
+	case SquadStance::guard:
+		return SentryMode::defensive;
+	default:
+		return SentryMode::passive;
+	}
+}
+
+SentryMode SinglePlayerMode::sentryMode(int pc_index) const {
+	const PlayableCharacter *p = pcAt(pc_index);
+	if(!p)
+		return SentryMode::passive;
+	auto it = campaignState().soldiers.find(p->character().name());
+	if(it == campaignState().soldiers.end() || it->second.sentry_mode < 0)
+		return sentryFromSquadStance(m_squad_stance);
+	return SentryMode(clamp(it->second.sentry_mode, 0, 2));
+}
+
+void SinglePlayerMode::setSentryMode(int pc_index, SentryMode mode) {
+	if(const PlayableCharacter *p = pcAt(pc_index)) {
+		soldierRPG(p->character().name()).sentry_mode = (int)mode;
+		static const char *names[3] = {"Off", "Defensive", "Aggressive"};
+		pushToast(p->character().name() + " sentry: " + names[(int)mode]);
+	}
+}
+
+int SinglePlayerMode::sentryThreshold(int pc_index) const {
+	const PlayableCharacter *p = pcAt(pc_index);
+	if(!p)
+		return sentryThresholdPercent(1);
+	auto it = campaignState().soldiers.find(p->character().name());
+	return sentryThresholdPercent(it == campaignState().soldiers.end() ? 1 :
+																		  it->second.sentry_threshold);
+}
+
+void SinglePlayerMode::cycleSentryThreshold(int pc_index) {
+	if(const PlayableCharacter *p = pcAt(pc_index)) {
+		SoldierRPG &rpg = soldierRPG(p->character().name());
+		rpg.sentry_threshold = (rpg.sentry_threshold + 1) % sentry_threshold_count;
+		pushToast(p->character().name() + " sentry accuracy threshold: " +
+				  std::to_string(sentryThresholdPercent(rpg.sentry_threshold)) + "%");
+	}
+}
+
+bool SinglePlayerMode::sentryAlert(int pc_index) const {
+	const PlayableCharacter *p = pcAt(pc_index);
+	if(!p)
+		return false;
+	auto it = campaignState().soldiers.find(p->character().name());
+	return it != campaignState().soldiers.end() && it->second.sentry_alert;
+}
+
 const char *SinglePlayerMode::stanceName(SquadStance s) {
 	switch(s) {
 	case SquadStance::aggressive:
@@ -5312,6 +5646,33 @@ bool SinglePlayerMode::useRadAway(Actor *actor) {
 	return false;
 }
 
+// Retail `useItem` costs 1 AP (BOS.exe ActionTypes, catalogue row 43). Charged when the
+// wrapped call actually consumed an inventory item.
+namespace {
+struct UseItemAPGuard {
+	SinglePlayerMode &sp;
+	const ActorInventory &inv;
+	int before;
+	static int totalCount(const ActorInventory &inv) {
+		int total = 0;
+		for(int i = 0; i < inv.size(); i++)
+			total += inv[i].count;
+		return total;
+	}
+	UseItemAPGuard(SinglePlayerMode &sp, const ActorInventory &inv)
+		: sp(sp), inv(inv), before(totalCount(inv)) {}
+	~UseItemAPGuard() {
+		if(totalCount(inv) < before)
+			sp.spendAP(float(ap_cost::useItem()));
+	}
+};
+bool hasAPForItemUse(const SinglePlayerMode &sp, const SoldierRPG *rpg) {
+	if(!rpg || sp.combatMode() == CombatMode::real_time)
+		return true;
+	return rpg->ap >= float(ap_cost::useItem());
+}
+}
+
 bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 	if(!actor || actor->isDead())
 		return false;
@@ -5332,7 +5693,17 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		pushToast("Robots are immune to biological chems!");
 		return false;
 	}
+	// Rabid: "chemicals, including stim packs, have no effect on you"
+	if(hasPerkName(rpg, "Rabid")) {
+		pushToast(soldier_name + " is Rabid: chems have no effect");
+		return false;
+	}
+	if(!hasAPForItemUse(*this, activeSoldierRPG())) {
+		pushToast("Not enough AP!");
+		return false;
+	}
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	UseItemAPGuard ap_guard(*this, inv);
 
 	double dur_mult = 1.0;
 	if(hasTrait(rpg, "Chem Reliant"))
@@ -5390,7 +5761,8 @@ bool SinglePlayerMode::useChem(Actor *actor, const string &chem_id) {
 		rpg.buffout_timer = 60.0 * dur_mult;
 		int max_hp = soldierMaxHP(actor, &rpg);
 		actor->setMaxHitPoints(max_hp);
-		int heal = min(15, max(0, max_hp - actor->hitPoints()));
+		// healingPowder.ent: Minimum 8, Maximum 18 HP.
+		int heal = min(8 + int(m_world.random() * 11.0f), max(0, max_hp - actor->hitPoints()));
 		if(heal > 0)
 			adjustActorHP(actor, heal);
 		pushToast("Used Buffout (+2 STR, +2 END, +15 HP)");
@@ -5698,9 +6070,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 				rpg.crippled_arm = false;
 				rpg.poison = 0;
 				rpg.poison_accum = 0.0;
-				int scaled_heal =
-					int(std::round(60.0f * (1.0f + float(rpg.skills[(int)SkillId::doctor]) * 0.006f)));
-				int heal = min(scaled_heal, missing);
+				int heal = min(150, missing); // traumaPack.ent: Minimum/Maximum 150
 				if(heal > 0)
 					adjustActorHP(actor, heal);
 				pushToast("Used Trauma Kit (cured limbs/poison, +" + std::to_string(heal) + " HP)!");
@@ -6398,6 +6768,7 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 			limbs_cured++;
 		}
 		rpg.first_aid_cooldown = 0.0;
+		rpg.bandaged = false;
 		rpg.doctor_cooldown = 0.0;
 		if(rpg.addiction_timer > 0.0)
 			rpg.addiction_timer = max(0.0, rpg.addiction_timer - 30.0);
@@ -6490,6 +6861,11 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	int max_hp = soldierMaxHP(target_actor, target_rpg);
 	int missing = max(0, max_hp - target_actor->hitPoints());
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(!hasAPForItemUse(*this, activeSoldierRPG())) {
+		pushToast("Not enough AP!");
+		return false;
+	}
+	UseItemAPGuard ap_guard(*this, inv);
 
 	auto checkRevive = [&]() {
 		if(target_rpg && target_rpg->unconscious && target_actor->hitPoints() > 0) {
@@ -6564,30 +6940,8 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 	}
 
 	if(target_rpg && (target_rpg->crippled_leg || target_rpg->crippled_arm || target_rpg->poison > 0)) {
-		float doc_scale = 1.0f + float(medic_rpg ? medic_rpg->skills[(int)SkillId::doctor] : 0) * 0.006f;
-		ProtoIndex doc_pidx = findProto("doctors_bag", ProtoId::other);
-		if(doc_pidx.isValid()) {
-			int entry_id = inv.find(Item(doc_pidx));
-			if(entry_id != -1) {
-				inv.remove(entry_id, 1);
-				target_rpg->crippled_leg = false;
-				target_rpg->crippled_arm = false;
-				target_rpg->poison = 0;
-				target_rpg->poison_accum = 0.0;
-				int heal_amount = min(missing, int(std::round(35.0f * doc_scale)));
-				if(heal_amount > 0)
-					adjustActorHP(target_actor, heal_amount);
-				checkRevive();
-				if(out_healed)
-					*out_healed = heal_amount;
-				if(out_item_name)
-					*out_item_name = "Doctor's Bag";
-				pushToast("Used Doctor's Bag (cured limbs/poison, +" + std::to_string(heal_amount) +
-						  " HP)");
-				return true;
-			}
-		}
-
+		// Doctor's Bag is the retail Doctor skill item (4 uses, Skills panel); the heal hotkey
+		// only uses chems.
 		ProtoIndex trauma_pidx = findProto("trauma_kit", ProtoId::other);
 		if(trauma_pidx.isValid()) {
 			int entry_id = inv.find(Item(trauma_pidx));
@@ -6597,7 +6951,7 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 				target_rpg->crippled_arm = false;
 				target_rpg->poison = 0;
 				target_rpg->poison_accum = 0.0;
-				int heal_amount = min(missing, int(std::round(60.0f * doc_scale)));
+				int heal_amount = min(missing, 150); // traumaPack.ent: 150 HP
 				if(heal_amount > 0)
 					adjustActorHP(target_actor, heal_amount);
 				checkRevive();
@@ -6611,56 +6965,36 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			}
 		}
 
-		// Doctor field skill check (15s cooldown)
-		if(medic_rpg && medic_rpg->doctor_cooldown <= 0.0) {
-			medic_rpg->doctor_cooldown = 15.0;
-			bool success =
-				medic_rpg->skills[(int)SkillId::doctor] >= 45 ||
-				(m_world.random() * 100.0f < float(medic_rpg->skills[(int)SkillId::doctor]));
-			if(success) {
-				target_rpg->crippled_leg = false;
-				target_rpg->crippled_arm = false;
-				target_rpg->poison = 0;
-				target_rpg->poison_accum = 0.0;
-				int heal_amount = min(missing, 8 + medic_rpg->skills[(int)SkillId::doctor] / 8);
-				if(heal_amount > 0)
-					adjustActorHP(target_actor, heal_amount);
-				checkRevive();
-				awardXP(25, "Doctor field treatment");
-				if(out_healed)
-					*out_healed = heal_amount;
-				if(out_item_name)
-					*out_item_name = "Doctor";
-				pushToast("Doctor cured limbs/poison (+" + std::to_string(heal_amount) +
-						  " HP, +25 XP)!");
-				return true;
-			}
-			pushToast("Doctor skill check failed (Doctor " +
-					  std::to_string(medic_rpg->skills[(int)SkillId::doctor]) + "%)");
+		// Retail: Doctor requires a Doctor's Bag (log_healRequiresDoctor); no free fallback.
+		if(missing <= 0)
 			return false;
-		}
-		if(missing <= 0 && medic_rpg) {
-			pushToast("Doctor on cooldown (" + std::to_string(int(std::ceil(medic_rpg->doctor_cooldown))) +
-					  "s)");
-			return false;
-		}
 	}
 
 	if(missing <= 0)
 		return false;
+	// Rabid: "chemicals, including stim packs, have no effect on you"
+	if(target_rpg && hasPerkName(*target_rpg, "Rabid")) {
+		pushToast(target_name + " is Rabid: stimpaks have no effect");
+		return false;
+	}
 
+	// Retail healing chems (entities.jsonl, catalogue rows 196-200): instant HP in
+	// [Minimum, Maximum]. Super Stimpak: +75 then -3 and -6 in later effect phases;
+	// Ultra Stimpak: +125 then -10. The heal is not scaled by skills or perks.
+	// First Aid Kits / Doctor's Bags are skill items, not chems (see useSkillOnTarget).
 	struct MedItem {
 		const char *proto_id;
 		const char *display_name;
-		int heal_hp;
+		int min_hp, max_hp;
+		int later_dmg;
 	};
-	static constexpr MedItem s_med_items[3] = {
-		{"super_stimpak", "Super Stimpak", 80},
-		{"stimpak", "Stimpak", 40},
-		{"first_aid_kit", "First Aid Kit", 30},
+	static constexpr MedItem s_med_items[] = {
+		{"trauma_kit", "BOS Trauma Pack", 150, 150, 0},
+		{"ultra_stimpak", "Ultra Stimpak", 125, 125, 10},
+		{"super_stimpak", "Super Stimpak", 75, 75, 9},
+		{"stimpak", "Stimpak", 5, 20, 0},
 	};
 
-	float fa_scale = 1.0f + float(medic_rpg ? medic_rpg->skills[(int)SkillId::first_aid] : 0) * 0.005f;
 	for(const auto &med : s_med_items) {
 		ProtoIndex pidx = findProto(med.proto_id, ProtoId::other);
 		if(!pidx.isValid())
@@ -6670,14 +7004,17 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 			continue;
 
 		inv.remove(entry_id, 1);
-		int scaled_hp = int(std::round(float(med.heal_hp) * fa_scale));
-		int heal_amount = min(missing, scaled_hp);
+		int rolled = string(med.proto_id) == "stimpak" ?
+						 retailStimpakHeal(m_world.random()) :
+						 med.min_hp + int(m_world.random() * float(med.max_hp - med.min_hp + 1));
+		rolled = clamp(rolled, med.min_hp, med.max_hp);
+		int heal_amount = min(missing, rolled);
 		adjustActorHP(target_actor, heal_amount);
 		checkRevive();
 
-		if(target_rpg && string(med.proto_id) == "super_stimpak") {
+		if(target_rpg && med.later_dmg > 0) {
 			target_rpg->super_stim_timer = 15.0;
-			target_rpg->super_stim_pending_dmg += 9;
+			target_rpg->super_stim_pending_dmg += med.later_dmg;
 		}
 
 		if(out_healed)
@@ -6687,28 +7024,8 @@ bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_ite
 		return true;
 	}
 
-	// First Aid field heal (15s cooldown) when out of Stimpaks
-	if(medic_rpg) {
-		if(medic_rpg->first_aid_cooldown <= 0.0) {
-			medic_rpg->first_aid_cooldown = 15.0;
-			int heal = 10 + medic_rpg->skills[(int)SkillId::first_aid] / 5;
-			// Healer: +4..10 HP per First Aid / Doctor use
-			if(hasPerkName(*medic_rpg, "Healer"))
-				heal += 4 + int(m_world.random() * 7.0f) % 7;
-			int heal_amount = min(missing, heal);
-			adjustActorHP(target_actor, heal_amount);
-			checkRevive();
-			awardXP(15, "First Aid");
-			if(out_healed)
-				*out_healed = heal_amount;
-			if(out_item_name)
-				*out_item_name = "First Aid";
-			pushToast("First Aid field heal (+" + std::to_string(heal_amount) + " HP, +15 XP)!");
-			return true;
-		}
-		pushToast("First Aid on cooldown (" +
-				  std::to_string(int(std::ceil(medic_rpg->first_aid_cooldown))) + "s)");
-	}
+	// Retail: First Aid is a skill that needs a First Aid Kit (Skills panel / skill target);
+	// there is no free fallback heal when out of chems (catalogue rows 189/191).
 	return false;
 }
 
@@ -6750,6 +7067,8 @@ void SinglePlayerMode::tick(double time_diff) {
 					continue;
 				if(except_ref && actor->ref() == except_ref)
 					continue;
+				if(m_enemy_turn && isActiveEnemyTurnEntity(actor->ref()))
+					continue;
 				auto ord = actor->currentOrder();
 				if(ord && *ord != OrderTypeId::idle && *ord != OrderTypeId::die &&
 				   *ord != OrderTypeId::get_hit)
@@ -6758,6 +7077,8 @@ void SinglePlayerMode::tick(double time_diff) {
 				if(turret->factionId() == 0 || turret->isDead() || turret->isDying())
 					continue;
 				if(except_ref && turret->ref() == except_ref)
+					continue;
+				if(m_enemy_turn && isActiveEnemyTurnEntity(turret->ref()))
 					continue;
 				auto ord = turret->currentOrder();
 				if(ord && *ord != OrderTypeId::idle && *ord != OrderTypeId::die)
@@ -6769,47 +7090,51 @@ void SinglePlayerMode::tick(double time_diff) {
 	if(isTurnBasedMode(combatMode())) {
 		if(!m_enemy_turn) {
 			freezeHostiles();
-		} else if(m_enemy_turn_idx >= 0 && m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
-			freezeHostiles(m_enemy_turn_queue[m_enemy_turn_idx]);
 		} else {
 			freezeHostiles();
 		}
 	}
 
 	GameMode::tick(time_diff);
+	updateCombatState(time_diff);
 
 	if(isTurnBasedMode(combatMode())) {
 		if(!m_enemy_turn) {
 			freezeHostiles();
 		} else {
-			EntityRef active_enemy =
-				(m_enemy_turn_idx >= 0 && m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) ?
-					m_enemy_turn_queue[m_enemy_turn_idx] :
-					EntityRef();
-			freezeHostiles(active_enemy);
+			// Active enemy group: one entity in ITB, a whole faction/squad in Squad TB.
+			int group_start = m_enemy_turn_idx;
+			int group_end = enemyGroupEnd(group_start);
+			freezeHostiles();
 
 			m_enemy_unit_timer -= time_diff;
 			m_enemy_unit_elapsed += time_diff;
 			m_enemy_turn_timer = max(0.0, m_enemy_turn_timer - time_diff);
 
-			const ThinkingEntity *cur_ent =
-				active_enemy ? m_world.refEntity<ThinkingEntity>(active_enemy) : nullptr;
-			bool cur_dead = !cur_ent || cur_ent->isDead();
-			bool cur_attacking =
-				cur_ent && !cur_dead && cur_ent->currentOrder() == OrderTypeId::attack;
-			bool cur_idle = cur_ent && !cur_dead && cur_ent->currentOrder() == OrderTypeId::idle;
-			bool out_of_ap = active_enemy && enemyTurnAP(active_enemy) < 1.0f && cur_idle &&
-							 m_enemy_unit_elapsed >= 0.35;
+			bool all_done = true, any_attacking = false;
+			for(int gi = group_start; gi < group_end; gi++) {
+				EntityRef gref = m_enemy_turn_queue[gi];
+				const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(gref);
+				if(!ent || ent->isDead())
+					continue;
+				bool attacking = ent->currentOrder() == OrderTypeId::attack;
+				bool idle = ent->currentOrder() == OrderTypeId::idle;
+				any_attacking |= attacking;
+				bool out_of_ap = enemyTurnAP(gref) < 1.0f && idle && m_enemy_unit_elapsed >= 0.35;
+				if(!out_of_ap)
+					all_done = false;
+			}
+			double max_elapsed = m_fast_tb ? 1.2 : 2.2;
 			bool timed_out =
-				m_enemy_unit_timer <= 0.0 && (!cur_attacking || m_enemy_unit_elapsed >= 2.2);
-			if(timed_out || cur_dead || out_of_ap) {
+				m_enemy_unit_timer <= 0.0 && (!any_attacking || m_enemy_unit_elapsed >= max_elapsed);
+			if(group_start >= (int)m_enemy_turn_queue.size() || timed_out || all_done) {
 				if(combatMode() == CombatMode::itb) {
 					m_itb_unified_idx++;
 					advanceITBUnifiedTurn();
 					if(!m_enemy_turn)
 						freezeHostiles();
 				} else {
-					m_enemy_turn_idx++;
+					m_enemy_turn_idx = max(group_end, m_enemy_turn_idx + 1);
 					while(m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
 						const ThinkingEntity *next_ent =
 							m_world.refEntity<ThinkingEntity>(m_enemy_turn_queue[m_enemy_turn_idx]);
@@ -6840,9 +7165,7 @@ void SinglePlayerMode::tick(double time_diff) {
 						freezeHostiles();
 						pushToast("Player Turn - AP Refilled!");
 					} else {
-						initEnemyTurnAP(m_enemy_turn_queue[m_enemy_turn_idx]);
-						m_enemy_unit_timer = 1.25;
-						m_enemy_unit_elapsed = 0.0;
+						beginEnemyGroup(m_enemy_turn_idx);
 						m_enemy_turn_timer =
 							double((int)m_enemy_turn_queue.size() - m_enemy_turn_idx) * 1.25;
 						pushToast("Enemy Turn (" + std::to_string(m_enemy_turn_idx + 1) + "/" +
@@ -7454,30 +7777,15 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(!m_enemy_turn)
 				actor->setBonusAC(actor->stance() == Stance::prone ? 4 : 0);
 
-			// Unconscious / bleedout (0..-15 HP): bleeds 1 HP every 3s, dies if < -15 HP
-			if(rpg.unconscious) {
-				if(actor->hitPoints() > 0) {
-					rpg.unconscious = false;
-					rpg.bleedout_accum = 0.0;
-					pushToast(pc_entry.character().name() + " regained consciousness!");
-				} else {
-					if(actor->currentOrder() != OrderTypeId::idle &&
-					   actor->currentOrder() != OrderTypeId::change_stance)
-						actor->setOrder(POrder(new IdleOrder()), true);
-					rpg.bleedout_accum += time_diff;
-					if(rpg.bleedout_accum >= 3.0) {
-						int ticks = int(rpg.bleedout_accum / 3.0);
-						rpg.bleedout_accum -= double(ticks) * 3.0;
-						adjustActorHP(actor, -ticks);
-						if(actor->hitPoints() <= -15) {
-							rpg.unconscious = false;
-							rpg.bleedout_accum = 0.0;
-							rpg.kia = true;
-							actor->setOrder(POrder(new DieOrder(DeathId::normal)), true);
-							pushToast(pc_entry.character().name() + " bled out!");
-							continue;
-						}
-					}
+			// Retail has no bleed-out (catalogue row 177): a PC left at <= 0 HP (e.g. by a script
+			// or a stale save) is dead.
+			if(rpg.unconscious || actor->hitPoints() <= 0) {
+				rpg.unconscious = false;
+				rpg.bleedout_accum = 0.0;
+				if(actor->hitPoints() <= 0 && !actor->isDying()) {
+					rpg.kia = true;
+					actor->setOrder(POrder(new DieOrder(DeathId::normal)), true);
+					continue;
 				}
 			}
 
@@ -7689,14 +7997,18 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 
 			// Regenerate AP in CTB mode
-			if(campaignState().combat_mode == CombatMode::ctb)
-				rpg.ap = min(effectiveMaxAP(rpg),
-							 rpg.ap + float(time_diff) * (1.2f + float(rpg.agi) * 0.15f));
+			// Manual p.13/p.29: "Characters with more APs regenerate them faster", scaled by
+			// bos.cfg game.ctbSpeed (= 1). UNDOCUMENTED rate: a full pool refills in 5 s.
+			if(campaignState().combat_mode == CombatMode::ctb) {
+				constexpr float ctb_speed = 1.0f, full_refill_seconds = 5.0f;
+				float max_ap = effectiveMaxAP(rpg);
+				rpg.ap = min(max_ap, rpg.ap + float(time_diff) * ctb_speed * max_ap /
+												  full_refill_seconds);
+			}
 
-			// Overwatch sentry auto-fire & enemy-turn movement interrupt when idle
+			// Overwatch (Manual p.18): TB only, fires during another character's turn.
 			CombatMode ow_cm = campaignState().combat_mode;
-			bool ow_turn_ok = (ow_cm != CombatMode::turn_based && ow_cm != CombatMode::itb) ||
-							  m_enemy_turn;
+			bool ow_turn_ok = isTurnBasedMode(ow_cm) && m_enemy_turn;
 			if(rpg.overwatch && !rpg.unconscious && ow_turn_ok &&
 			   actor->currentOrder() == OrderTypeId::idle) {
 				const Weapon &ow_weapon = actor->inventory().weapon();
@@ -7742,10 +8054,7 @@ void SinglePlayerMode::tick(double time_diff) {
 										true);
 						if(ow_cm != CombatMode::real_time)
 							rpg.ap = max(0.0f, rpg.ap - ow_cost);
-						if(m_enemy_turn && best_is_moving) {
-							closest_hostile->setOrder(POrder(new IdleOrder()), true);
-							pushToast(pc_entry.character().name() + " Overwatch interrupt!");
-						}
+						// Retail overwatch does not stop the target's movement.
 					}
 				}
 			}
@@ -7897,6 +8206,11 @@ void SinglePlayerMode::tick(double time_diff) {
 										if(m_world.random() < rad_scale)
 											rad_gain++;
 									rpg.radiation = min(1000, rpg.radiation + rad_gain);
+									// Rad Child: "you gain extra healing while being exposed"
+									// (rate undocumented: 1 HP per rad absorbed).
+									if(rad_gain > 0 && hasPerkName(rpg, "Rad Child"))
+										adjustActorHP(actor, min(rad_gain, max(0,
+											soldierMaxHP(actor, &rpg) - actor->hitPoints())));
 								}
 							}
 						}
@@ -7962,7 +8276,9 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(rpg.in_vehicle || rpg.unconscious || actor->currentOrder() != OrderTypeId::idle)
 				continue;
 
-			if(m_squad_stance == SquadStance::follow) {
+			SentryMode sentry = sentryMode(i);
+			rpg.sentry_alert = false;
+			if(m_squad_stance == SquadStance::follow && sentry == SentryMode::passive) {
 				if(!is_active && leader && !leader->isDead() &&
 				   distance(actor->pos(), leader->pos()) > 14.0f) {
 					float3 target =
@@ -7975,18 +8291,15 @@ void SinglePlayerMode::tick(double time_diff) {
 								(int)std::lround(target.z));
 					actor->setOrder(POrder(new MoveOrder(dest_i, true)), true);
 				}
-			} else {
+			} else if(sentry != SentryMode::passive) {
+				// Retail sentry (CTB): range is the weapon's; the per-character accuracy threshold
+				// (95/66/33/1%) gates each shot instead of FreeFT's invented range caps.
 				const Weapon &w = actor->inventory().weapon();
-				float w_range =
-					w.isDummy() ? 6.0f : max(6.0f, max(w.proto().ranged_range, w.proto().melee_range));
-				float cap = 36.0f;
-				if(m_squad_stance == SquadStance::aggressive)
-					cap = 44.0f;
-				else if(m_squad_stance == SquadStance::defensive)
-					cap = 26.0f;
-				else if(m_squad_stance == SquadStance::guard)
-					cap = 36.0f;
-				float range = min(w_range, cap);
+				float range = w.isDummy() ? 6.0f :
+											max(6.0f, max(w.range(AttackMode::single),
+														  max(w.proto().ranged_range,
+															  w.proto().melee_range)));
+				float threshold = float(sentryThreshold(i)) / 100.0f;
 
 				FBox abox = actor->boundingBox();
 				float3 eye_pos = asXZY(abox.center().xz(), abox.y() + abox.height() * 0.72f);
@@ -8034,13 +8347,19 @@ void SinglePlayerMode::tick(double time_diff) {
 						continue;
 					if(toLower(other->proto().id) == "brahmin")
 						continue;
-					// Retail Defensive mode only returns fire at hostiles actively attacking
-					if(m_squad_stance == SquadStance::defensive &&
-					   other->currentOrder() != OrderTypeId::attack)
-						continue;
 					float d = distance(actor->pos(), other->pos());
+					if(sentry == SentryMode::defensive) {
+						// Manual p.17: Defensive flashes the tab when an enemy is spotted and
+						// returns fire only if this character is fired on.
+						if(d <= 100.0f && actor->canSee(other->ref(), false))
+							rpg.sentry_alert = true;
+						if(other->ref() != rpg.last_attacker ||
+						   m_world.currentTime() - rpg.last_hit_time > 10.0)
+							continue;
+					}
 					if(d <= best_dist && actor->canSee(other->ref(), false) &&
-					   hasClearLineOfFire(other)) {
+					   hasClearLineOfFire(other) &&
+					   actor->estimateHitChance(w, other) >= threshold) {
 						best_dist = d;
 						best_hostile = other;
 					}

@@ -148,6 +148,12 @@ ActorProto::ActorProto(const TupleParser &parser) : ProtoImpl(parser, true) {
 	speeds[3] = speed_vec.w;
 
 	hit_points = parser.get<float>("hit_points");
+	// Optional retail BaseAI `Nature` (tables/aitable.txt natures); empty = Default.
+	if constexpr(requires(const TupleParser &p) { p.has("ai_nature"); }) {
+		if(parser.has("ai_nature"))
+			if(const char *raw = parser.get("ai_nature"); raw && raw[0])
+				ai_nature = raw;
+	}
 }
 
 static const EnumMap<DeathId, const char *> s_death_names = {

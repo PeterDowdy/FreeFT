@@ -2,6 +2,8 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/character_rules.h"
+#include "game/combat_rules.h"
 #include "game/all_orders.h"
 #include "game/crit_table.h"
 #include "game/death_match.h"
@@ -216,8 +218,10 @@ float Actor::dodgeChance(DamageType type, float damage) const {
 						   type == DamageType::piercing ?
 					   0.2f :
 					   0.0f;
-	if(const auto *sp = SinglePlayerMode::activeInstance())
-		chance += sp->rpgDodgeBonus(ref());
+	// Retail has no second "dodge" roll after a hit lands (catalogue row 128); single player
+	// resolves avoidance in the percentage to-hit roll (target AC). Multiplayer keeps it.
+	if(SinglePlayerMode::activeInstance())
+		return 0.0f;
 	return clamp(chance, 0.0f, 0.75f);
 }
 
@@ -296,11 +300,58 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	const ArmourProto &armour_proto = m_inventory.armour().proto();
 	// armor_bypass < 0 makes armour more effective (retail ammo armour multiplier > 1, e.g. JHP)
 	float bypass_scale = clamp(1.0f - armor_bypass, 0.0f, 2.0f);
-	float dt = armour_proto.damageThreshold(damage_type) * bypass_scale;
-	float dr = armour_proto.damageResistance(damage_type) * bypass_scale;
-	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
+	float dt = armour_proto.damageThreshold(damage_type);
+	float dr = armour_proto.damageResistance(damage_type);
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+	if(rpg) {
+		// Retail derived DT/DR per damage type (race, Toughness, Tough Hide, Hide of Scars,
+		// Tight Nuts, EMP Shielding) add to the armour's (catalogue §1, §3.5 row 116).
+		RetailDamageType rt = RetailDamageType::normal;
+		switch(damage_type) {
+		case DamageType::laser:
+		case DamageType::plasma:
+			rt = RetailDamageType::energy;
+			break;
+		case DamageType::fire:
+			rt = RetailDamageType::fire;
+			break;
+		case DamageType::electric:
+			rt = RetailDamageType::electrical;
+			break;
+		case DamageType::explosive:
+			rt = RetailDamageType::explode;
+			break;
+		case DamageType::gas:
+			rt = RetailDamageType::gas;
+			break;
+		default:
+			break;
+		}
+		RetailDerivedStats derived = retailDerivedStats(*rpg);
+		dt += float(derived.thresh[(int)rt]);
+		float extra_dr = float(derived.resist[(int)rt]);
+		// Die Hard: "When your hit points get below 20% you get an additional 10% to resistances"
+		if(retailPerkRank(*rpg, "Die Hard") > 0 && m_hit_points * 5 < max(1, m_max_hit_points))
+			extra_dr += 10.0f;
+		dr += extra_dr / 100.0f;
+	}
+	dt *= bypass_scale;
+	dr *= bypass_scale;
+	damage = max(0.0f, (damage - dt) * (1.0f - clamp(dr + dr_mod, 0.0f, 0.90f)));
+	// Retail bos.cfg game.friendlyFire = 0.25: "the damage percentage friendly fire causes"
+	// (catalogue row 99). Applies to hits from another member of the same faction.
+	if(sp && source && source != ref()) {
+		if(const Actor *source_actor = refEntity<Actor>(source);
+		   source_actor && source_actor->factionId() == factionId())
+			damage *= retail_friendly_fire_scale;
+	}
+	if(rpg && damage >= 1.0f)
+		rpg->bandaged = false;
+	if(rpg && source && source != ref()) {
+		rpg->last_attacker = source;
+		rpg->last_hit_time = world() ? world()->currentTime() : 0.0;
+	}
 	if(damage > 0.0f && sp) {
 		damage *= sp->rpgDefenseMultiplier(ref(), damage_type);
 		if(rpg && rpg->in_vehicle) {
@@ -361,22 +412,15 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	}
 
 	if(m_hit_points <= 0) {
-		if(rpg && m_hit_points > -15) {
-			if(!rpg->unconscious) {
-				rpg->unconscious = true;
-				rpg->bleedout_accum = 0.0;
-				sp->pushToast("Squad member knocked unconscious! Heal before bleedout!");
-			}
-			if(canChangeStance())
-				m_stance = Stance::prone;
-			setOrder(new IdleOrder(), true);
-		} else {
-			if(rpg)
-				rpg->unconscious = false;
-			DeathId death_id = deathType(damage_type, damage, force);
-			setOrder(new DieOrder(death_id), true);
-			onKill(ref(), source);
+		// Manual p.32: "When characters are reduced to 0 hit points or less, they are dead."
+		// Retail has no bleed-out state (catalogue row 177).
+		if(rpg) {
+			rpg->unconscious = false;
+			rpg->bleedout_accum = 0.0;
 		}
+		DeathId death_id = deathType(damage_type, damage, force);
+		setOrder(new DieOrder(death_id), true);
+		onKill(ref(), source);
 	} else {
 		if(will_fall) {
 			float fall_time = (damage / float(m_actor.hit_points)) * length(force) * random();
@@ -482,19 +526,23 @@ bool Actor::setOrder(POrder &&order, bool force) {
 	return ThinkingEntity::setOrder(std::move(order), force);
 }
 
-bool Actor::useStimpakFromInventory() {
-	if(isDying() || isDead())
+bool Actor::useStimpakFromInventory() { return useStimpakOn(*this); }
+
+bool Actor::useStimpakOn(Actor &patient) {
+	if(isDying() || isDead() || patient.isDying() || patient.isDead())
 		return false;
-	int max_hp = m_max_hit_points > 0 ? m_max_hit_points : int(m_actor.hit_points);
-	if(max_hp <= 0 || m_hit_points >= max_hp)
+	int max_hp = patient.m_max_hit_points > 0 ? patient.m_max_hit_points :
+												int(patient.m_actor.hit_points);
+	if(max_hp <= 0 || patient.m_hit_points >= max_hp)
 		return false;
 
+	// Retail values (superStimPack.ent +75, stimPack.ent 5..20); 0 = roll 5..20.
 	static constexpr struct {
 		const char *id;
 		int heal;
 	} s_stims[2] = {
-		{"super_stimpak", 80},
-		{"stimpak", 40},
+		{"super_stimpak", 75},
+		{"stimpak", 0},
 	};
 	for(const auto &s : s_stims) {
 		ProtoIndex pidx = findProto(s.id, ProtoId::other);
@@ -503,7 +551,8 @@ bool Actor::useStimpakFromInventory() {
 		int entry_id = m_inventory.find(Item(pidx));
 		if(entry_id != -1) {
 			m_inventory.remove(entry_id, 1);
-			m_hit_points += min(max_hp - m_hit_points, s.heal);
+			int heal = s.heal > 0 ? s.heal : retailStimpakHeal(random());
+			patient.m_hit_points += min(max_hp - patient.m_hit_points, heal);
 			return true;
 		}
 	}
@@ -669,7 +718,7 @@ void Actor::fixPosition() {
 }
 
 void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness,
-						   float extra_damage_mod, bool allow_aimed) {
+						   float extra_damage_mod, bool allow_aimed, bool forced_miss) {
 	if(isClient())
 		return;
 
@@ -677,7 +726,21 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 	DASSERT(!seg.empty());
 	Ray3F best_ray = *seg.asRay();
 
-	if(randomness > 0.0f) {
+	if(forced_miss) {
+		// The retail roll decided this is a miss: aim beside the target so the projectile is
+		// still visible but passes it (it can still hit whoever stands in its way).
+		float3 dir = best_ray.dir();
+		float3 side = cross(dir, float3(0.0f, 1.0f, 0.0f));
+		if(length(side) < 0.01f)
+			side = float3(1.0f, 0.0f, 0.0f);
+		side = normalize(side);
+		float3 tsize = target_box.size();
+		float radius = max(tsize.x, tsize.z) * 0.75f + 0.75f + random() * 2.0f;
+		float sign = random() < 0.5f ? -1.0f : 1.0f;
+		float3 aim = target_box.center() + side * (radius * sign) +
+					 float3(0.0f, (random() - 0.5f) * tsize.y, 0.0f);
+		best_ray = Ray3F(best_ray.origin(), normalize(aim - best_ray.origin()));
+	} else if(randomness > 0.0f) {
 		float3 dir = normalize(perturbVector(best_ray.dir(), random(), random(), randomness));
 		best_ray = Ray3F(best_ray.origin(), dir);
 	}
@@ -734,15 +797,12 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 	if(target) {
 		Actor *hit_actor = refEntity<Actor>(target);
 		SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
-		// Apply target Armor Class (AC) hit-chance penalty for melee
-		if(hit_actor && !hit_actor->isDead()) {
-			const SoldierRPG *hit_rpg = sp ? sp->soldierRPGForEntity(target) : nullptr;
-			if(!(hit_rpg && hit_rpg->unconscious)) {
-				float ac_penalty = clamp(hit_actor->armorClass() * 0.005f, 0.0f, 0.25f);
-				if(ac_penalty > 0.0f && random() < ac_penalty) {
-					onAttackMiss(false);
-					return;
-				}
+		// Retail percentage roll: Melee/Unarmed skill - target AC - aimed penalty (Manual p.30)
+		if(sp && hit_actor && !hit_actor->isDead()) {
+			float chance = retailHitChance(weapon, hit_actor, false);
+			if(random() >= chance) {
+				onAttackMiss(false);
+				return;
 			}
 		}
 
@@ -834,6 +894,10 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 					armor_bypass = 1.0f;
 				}
 
+				// Bonehead: knock-out chance -50% (first rank), -25% more after (gui/pip/bonehead.txt)
+				if(cr.knockout && SinglePlayerMode::activeInstance() &&
+				   SinglePlayerMode::activeInstance()->resistsKnockout(hit_actor->ref(), random()))
+					cr.knockout = false;
 				if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
 					float3 dir = hit_actor->pos() - pos();
 					dir.y = 0.0f;
@@ -943,8 +1007,9 @@ float Actor::accuracy(const Weapon &weapon) const {
 int Actor::armorClass() const {
 	int base_agi_ac = 5;
 	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+		// Retail derived AC: AG (0 for Kamikaze) + Dodger 5/rank + Vat Skin + Tough Hide.
 		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
-			base_agi_ac = rpg->agi;
+			base_agi_ac = retailDerivedStats(*rpg).armor_class;
 	}
 	return max(0, m_inventory.armour().proto().armor_class + m_bonus_ac + base_agi_ac);
 }
@@ -952,19 +1017,117 @@ int Actor::armorClass() const {
 float Actor::estimateHitChance(const Weapon &weapon, const Entity *target) {
 	if(!target)
 		return 0.0f;
-	float chance = ThinkingEntity::estimateHitChance(weapon, target->boundingBox());
-	bool already_applied =
-		m_order && m_order->typeId() == OrderTypeId::attack &&
-		static_cast<const AttackOrder *>(m_order.get())->m_target == target->ref();
-	if(!already_applied && target->typeId() == EntityId::actor) {
-		const auto *target_actor = static_cast<const Actor *>(target);
-		int effective_ac = target_actor->armorClass();
-		if(weapon.needAmmo() && !m_inventory.ammo().item.isDummy())
-			effective_ac = max(0, effective_ac + Ammo(m_inventory.ammo().item).acMod());
-		float ac_penalty = clamp(effective_ac * 0.005f, 0.0f, 0.25f);
-		chance = clamp(chance - ac_penalty, 0.0f, 1.0f);
+	if(!SinglePlayerMode::activeInstance() || target->typeId() != EntityId::actor) {
+		// Multiplayer keeps FreeFT's physical model.
+		float chance = ThinkingEntity::estimateHitChance(weapon, target->boundingBox());
+		if(target->typeId() == EntityId::actor) {
+			const auto *target_actor = static_cast<const Actor *>(target);
+			int effective_ac = target_actor->armorClass();
+			if(weapon.needAmmo() && !m_inventory.ammo().item.isDummy())
+				effective_ac = max(0, effective_ac + Ammo(m_inventory.ammo().item).acMod());
+			float ac_penalty = clamp(effective_ac * 0.005f, 0.0f, 0.25f);
+			chance = clamp(chance - ac_penalty, 0.0f, 1.0f);
+		}
+		return chance;
+	}
+
+	bool is_burst = m_order && m_order->typeId() == OrderTypeId::attack &&
+					static_cast<const AttackOrder *>(m_order.get())->m_mode == AttackMode::burst;
+	float chance = retailHitChance(weapon, target, is_burst);
+	// Cover: a fully blocked line of fire cannot hit (projectiles are still traced).
+	if(weapon.hasRangedAttack() && chance > 0.0f) {
+		auto seg = computeBestShootingRay(target->boundingBox(), weapon);
+		if(!seg.empty()) {
+			Intersection isect = trace(seg, {Flags::all | Flags::colliding, ref()});
+			if(!isect.empty() &&
+			   isect.distance() + big_epsilon < isectDist(seg, target->boundingBox()))
+				return 0.0f;
+		}
 	}
 	return chance;
+}
+
+const AttackMode *Actor::currentAttackMode() const {
+	if(m_order && m_order->typeId() == OrderTypeId::attack) {
+		const auto &mode = static_cast<const AttackOrder *>(m_order.get())->m_mode;
+		if(mode)
+			return &*mode;
+	}
+	return nullptr;
+}
+
+float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
+							 int aim_zone) const {
+	if(!target)
+		return 0.0f;
+	const SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
+	// Attack mode: burst if requested, else the current attack order's, else the weapon's
+	// first ranged (or melee) mode.
+	Maybe<AttackMode> mode;
+	if(is_burst)
+		mode = AttackMode::burst;
+	else if(m_order && m_order->typeId() == OrderTypeId::attack &&
+			static_cast<const AttackOrder *>(m_order.get())->m_mode)
+		mode = *static_cast<const AttackOrder *>(m_order.get())->m_mode;
+	else if(!weapon.isDummy() && weapon.hasRangedAttack())
+		mode = (weapon.attackModes() & AttackMode::single) ? AttackMode::single :
+			   (weapon.attackModes() & AttackMode::throwing) ? AttackMode::throwing :
+																AttackMode::burst;
+	bool is_ranged = mode && isRanged(*mode) && !weapon.isDummy();
+	const WeaponMode *wmode = (mode && !weapon.isDummy()) ? weapon.proto().findMode(*mode) : nullptr;
+
+	HitChanceParams p;
+	int skill = sp ? sp->weaponSkill(ref(), weapon, wmode ? wmode->skill : string()) : -1;
+	if(skill < 0) {
+		// UNDOCUMENTED: retail NPC skills come from their .ent files, which FreeFT does not
+		// import yet; FreeFT fallback derived from the weapon proto accuracy (0..85).
+		skill = 50 + int(clamp(weapon.proto().accuracy, 0.0f, 100.0f) * 0.4f);
+	}
+	p.skill = skill;
+	int per = sp ? sp->hitChancePerception(ref()) : -1;
+	p.perception = per >= 0 ? per : 5;
+	p.is_ranged = is_ranged;
+	// Retail per-mode Range Class (items: WeaponMode::range_class)
+	p.range_class = RetailRangeClass::short_range;
+	if(wmode) {
+		if(wmode->range_class == RangeClass::long_range)
+			p.range_class = RetailRangeClass::long_range;
+		else if(wmode->range_class == RangeClass::scoped)
+			p.range_class = RetailRangeClass::scoped;
+		else if(wmode->range_class == RangeClass::only_long)
+			p.range_class = RetailRangeClass::only_long;
+	}
+	p.distance = distance(pos().xz(), target->pos().xz());
+	if(target->typeId() == EntityId::actor) {
+		const auto *target_actor = static_cast<const Actor *>(target);
+		int ac = target_actor->armorClass();
+		if(weapon.needAmmo() && !m_inventory.ammo().item.isDummy())
+			ac = max(0, ac + Ammo(m_inventory.ammo().item).acMod());
+		p.target_ac = ac;
+	}
+	if(aim_zone < 0)
+		aim_zone = (is_burst || !sp || !sp->soldierRPGForEntity(ref())) ? 0 : queryAimZone(sp, this);
+	if(mode && !weapon.isDummy() && !weapon.proto().canCallShot(*mode))
+		aim_zone = 0; // retail per-mode `Can Call Shot`
+	p.aim_zone = aim_zone;
+	if(sp)
+		p.other_modifier += sp->hitChanceBonus(ref());
+	p.stance_bonus = retailShooterStanceBonus(m_stance == Stance::crouch ? 1 :
+											  m_stance == Stance::prone ? 2 : 0);
+	float chance = float(game::retailHitChance(p));
+
+	// FreeFT status/perk modifiers (crippled arm, blinded, radiation, perks) are kept as a
+	// multiplier on the roll; retail values for these are undocumented (catalogue row 82).
+	float mult = 1.0f;
+	if(sp)
+		mult *= sp->rpgAccuracyMultiplier(ref(), weapon);
+	const SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
+	if(m_arm_cripple_timer > 0.0f && !(rpg && rpg->crippled_arm))
+		mult *= 0.70f;
+	if(m_eye_cripple_timer > 0.0f)
+		mult *= 0.65f;
+	chance *= mult;
+	return clamp(chance, 0.0f, float(max_hit_chance)) / 100.0f;
 }
 
 void Actor::onAttackMiss(bool is_pellet) {
@@ -1030,20 +1193,9 @@ void Actor::onAttackMiss(bool is_pellet) {
 			} else {
 				m_hit_points = 0;
 				downed_by_self_hit = true;
-				SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
-				if(rpg) {
-					if(!rpg->unconscious) {
-						rpg->unconscious = true;
-						rpg->bleedout_accum = 0.0;
-						sp->pushToast("Squad member knocked unconscious! Heal before bleedout!");
-					}
-					if(canChangeStance())
-						m_stance = Stance::prone;
-					setOrder(new IdleOrder(), true);
-				} else {
-					setOrder(new DieOrder(DeathId::normal), true);
-					onKill(ref(), ref());
-				}
+				// Retail: 0 HP is death (no bleed-out).
+				setOrder(new DieOrder(DeathId::normal), true);
+				onKill(ref(), ref());
 			}
 		}
 		if(!downed_by_self_hit && (fr.lose_turn || fr.drop_weapon || fr.weapon_jam || fr.self_hit)) {

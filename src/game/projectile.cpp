@@ -199,6 +199,10 @@ void Projectile::think() {
 							m_armor_bypass = 1.0f;
 						}
 
+						// Bonehead: knock-out chance -50% (first rank), -25% more after (gui/pip/bonehead.txt)
+						if(cr.knockout && SinglePlayerMode::activeInstance() &&
+						   SinglePlayerMode::activeInstance()->resistsKnockout(hit_actor->ref(), random()))
+							cr.knockout = false;
 						if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
 							float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
 							float len = length(knock_dir);
