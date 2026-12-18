@@ -441,6 +441,7 @@ class Controller {
 	// False when the mission has no retail briefing map (or its image was not converted).
 	bool drawPipboyBriefingMap(Canvas2D &, const FRect &crt, const string &title) const;
 	bool handlePipboyBriefingMapClick(const FRect &crt, float2 pos);
+	void updateWorldMapScroll(double time_diff);
 	// MP game setup screen (back/game_setup.zar), controller_game_setup.cpp
 	struct GameSetupRow {
 		int client_id = -1;
