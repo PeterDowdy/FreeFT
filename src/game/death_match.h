@@ -208,6 +208,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void advanceTurn();
 	bool hasLivingPC(int client_id) const;
 	bool checkLastSideStanding();
+	bool hasRetailAssaultGoals();
+	bool updateRetailAssault(double time_diff);
 	void receiveSoldierDefs(int client_id, MemoryStream &);
 	void applySoldierDef(const PCIndex &, bool keep_damage = false);
 	double turnTimeLimit() const;
@@ -249,6 +251,11 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_skirmish_round_reset_pending = false;
 	int m_assault_attacker_team = 0;
 	bool m_assault_halftime_swapped = false;
+	// Retail assault: the map's goal switches (tag "GoalSwitch", the "MP - Team Victory"
+	// condition). Attackers (team 1) win by throwing one; defenders (team 0) win on time.
+	vector<EntityRef> m_assault_goals;
+	bool m_assault_goals_scanned = false;
+	double m_assault_goal_progress = 0.0;
 	std::map<int, double> m_assault_capture_progress;
 	double m_match_elapsed = 0.0;
 	double m_match_sync_timer = 0.0;

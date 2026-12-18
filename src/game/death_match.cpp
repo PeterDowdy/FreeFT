@@ -305,6 +305,61 @@ bool DeathMatchServer::checkLastSideStanding() {
 	return true;
 }
 
+bool DeathMatchServer::hasRetailAssaultGoals() {
+	if(!m_assault_goals_scanned) {
+		m_assault_goals_scanned = true;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			const Trigger *trigger = m_world.refEntity<Trigger>(n);
+			if(trigger && trigger->classId() == TriggerClassId::switch_zone &&
+			   trigger->tag() == "GoalSwitch")
+				m_assault_goals.push_back(trigger->ref());
+		}
+		if(!m_assault_goals.empty())
+			m_assault_attacker_team = 1; // retail team order: team_defenders, team_attackers
+	}
+	return !m_assault_goals.empty();
+}
+
+bool DeathMatchServer::updateRetailAssault(double time_diff) {
+	// An attacker must stand at the goal switch for 3 s to throw it
+	bool attacker_at_goal = false;
+	int thrower = -1;
+	for(const auto &cit : m_clients) {
+		if(auto ci = m_client_infos.find(cit.first);
+		   (ci != m_client_infos.end() && ci->second.is_spectator) ||
+		   clientTeamFaction(cit.first) != m_assault_attacker_team)
+			continue;
+		for(const auto &pc : cit.second.pcs) {
+			const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+			if(!actor || actor->isDead() || actor->isDying())
+				continue;
+			for(EntityRef goal : m_assault_goals) {
+				const Trigger *trigger = m_world.refEntity<Trigger>(goal);
+				if(trigger && areOverlapping(trigger->boundingBox(), actor->boundingBox())) {
+					attacker_at_goal = true;
+					thrower = cit.first;
+				}
+			}
+		}
+	}
+	m_assault_goal_progress = attacker_at_goal ? m_assault_goal_progress + time_diff : 0.0;
+	if(m_assault_goal_progress < 3.0)
+		return false;
+
+	m_team_scores[m_assault_attacker_team]++;
+	if(thrower >= 0) {
+		m_client_infos[thrower].kills++;
+		replicateClientInfo(thrower, -1);
+	}
+	m_match_over = true;
+	m_winner_text = "Attackers Win!";
+	m_rematch_timer = rematch_delay;
+	const string line = "The attackers threw the goal switch!";
+	pushChatLine(m_chat_log, line);
+	broadcastChatLine(line);
+	return true;
+}
+
 float DeathMatchServer::clientTurnAp(int client_id) const {
 	if(!m_turn_based || client_id < 0)
 		return 0.0f;
@@ -801,7 +856,9 @@ void DeathMatchServer::checkVictoryConditions() {
 	if(!m_match_over && m_match_time_limit > 0.0 && m_match_elapsed >= m_match_time_limit) {
 		m_match_elapsed = m_match_time_limit;
 		m_match_over = true;
-		if(isTeamMode()) {
+		if(m_mode_name == "assault" && hasRetailAssaultGoals()) {
+			m_winner_text = "Defenders Win!"; // the goal held until time ran out
+		} else if(isTeamMode()) {
 			int best = 0;
 			bool tied = false;
 			for(int t = 1; t < teamCount(); t++) {
@@ -865,7 +922,8 @@ void DeathMatchServer::resetMatch() {
 	m_skirmish_round_started = false;
 	m_skirmish_round_awarded = false;
 	m_skirmish_round_reset_pending = false;
-	m_assault_attacker_team = 0;
+	m_assault_attacker_team = m_mode_name == "assault" && hasRetailAssaultGoals() ? 1 : 0;
+	m_assault_goal_progress = 0.0;
 	m_assault_halftime_swapped = false;
 	m_assault_capture_progress.clear();
 	m_rematch_timer = 0.0;
@@ -1768,7 +1826,10 @@ void DeathMatchServer::tick(double time_diff) {
 	updateCtfFlags(time_diff, match_state_dirty);
 	updateScavengerTags(time_diff, match_state_dirty);
 
-	if(m_mode_name == "assault" && !m_match_over) {
+	if(m_mode_name == "assault" && !m_match_over && hasRetailAssaultGoals()) {
+		if(updateRetailAssault(time_diff))
+			match_state_dirty = true;
+	} else if(m_mode_name == "assault" && !m_match_over) {
 		if(!m_assault_halftime_swapped && m_match_time_limit > 0.0 &&
 		   m_match_elapsed >= m_match_time_limit * 0.5) {
 			m_assault_halftime_swapped = true;
