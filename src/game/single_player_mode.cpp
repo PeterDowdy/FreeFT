@@ -2640,7 +2640,7 @@ int SinglePlayerMode::itemBuyPrice(const Item &item) const {
 	if(base <= 0)
 		return 0;
 	int barter_price = barterBuyPrice(base);
-	float karma_norm = clamp(float(campaignState().karma) / 100.0f, -1.0f, 1.0f);
+	float karma_norm = clamp(float(campaignState().karma) / 1000.0f, -1.0f, 1.0f); // retail ±1000 reputation
 	if(karma_norm < 0.0f && squadHasPerk("Cult of Personality"))
 		karma_norm = 0.0f;
 	if(karma_norm > 0.0f && squadHasPerk("Karma Beacon"))
@@ -2655,7 +2655,7 @@ int SinglePlayerMode::itemSellPrice(const Item &item) const {
 		return 0;
 	int sell_base = max(1, base / 2);
 	int barter_price = barterSellPrice(sell_base);
-	float karma_norm = clamp(float(campaignState().karma) / 100.0f, -1.0f, 1.0f);
+	float karma_norm = clamp(float(campaignState().karma) / 1000.0f, -1.0f, 1.0f); // retail ±1000 reputation
 	if(karma_norm < 0.0f && squadHasPerk("Cult of Personality"))
 		karma_norm = 0.0f;
 	if(karma_norm > 0.0f && squadHasPerk("Karma Beacon"))
@@ -3420,16 +3420,10 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 		return;
 	m_mission_complete = true;
 	string cur_map = m_world.mapName();
-	if(isRandomEncounterMap(cur_map)) {
-		campaignState().scrip += scaleScripReward(100);
-		awardXP(100, "Random encounter cleared");
-	} else if(cur_map.starts_with("mission") &&
+	if(!isRandomEncounterMap(cur_map) && cur_map.starts_with("mission") &&
 			  campaignState().completed_missions.find(cur_map) ==
 				  campaignState().completed_missions.end()) {
 		campaignState().completed_missions.insert(cur_map);
-		campaignState().scrip += scaleScripReward(500);
-		addCampaignKarma(10);
-		awardXP(250, "Mission complete");
 	}
 	bool is_victory = (next_map == "VICTORY" || cur_map.starts_with("mission26"));
 	if(is_victory) {
@@ -7402,11 +7396,8 @@ void SinglePlayerMode::tick(double time_diff) {
 		pushToast("Enemy reinforcements inbound!");
 	}
 
-	if(is_mission && living_vips < m_living_vips) {
-		int lost = m_living_vips - living_vips;
-		campaignState().karma -= 15 * lost;
-		pushToast("Warning: Friendly VIP casualty! (-15 Karma)");
-	}
+	if(is_mission && living_vips < m_living_vips)
+		pushToast("Warning: Friendly VIP casualty!");
 	m_living_vips = living_vips;
 
 	// Passive trap detection scan every 0.5s
@@ -7829,7 +7820,6 @@ void SinglePlayerMode::tick(double time_diff) {
 								   campaignState().completed_missions.find(cur_map) ==
 									   campaignState().completed_missions.end()) {
 									campaignState().completed_missions.insert(cur_map);
-									campaignState().scrip += 500;
 								}
 								syncSquadToCampaignState();
 								if(!m_victory_triggered) {
@@ -7840,15 +7830,10 @@ void SinglePlayerMode::tick(double time_diff) {
 								string cur_map = m_world.mapName();
 								if(m_living_enemies == 0 && remainingObjectives() == 0 &&
 								   !m_mission_complete) {
-									if(isRandomEncounterMap(cur_map)) {
-										campaignState().scrip += 100;
-										awardXP(100, "Random encounter cleared");
-									} else if(cur_map.starts_with("mission") &&
-											  campaignState().completed_missions.find(cur_map) ==
-												  campaignState().completed_missions.end()) {
+									// No completion bonus in retail (rewards are trigger-driven)
+									if(!isRandomEncounterMap(cur_map) &&
+									   cur_map.starts_with("mission"))
 										campaignState().completed_missions.insert(cur_map);
-										campaignState().scrip += 500;
-									}
 								}
 								syncSquadToCampaignState();
 								finalizeMissionDebrief(cur_map, false);
@@ -8162,21 +8147,10 @@ void SinglePlayerMode::tick(double time_diff) {
 	} else if(is_mission && (m_initial_enemies > 0 || m_initial_objectives > 0) &&
 			  m_living_enemies == 0 && remainingObjectives() == 0 && !m_mission_complete) {
 		m_mission_complete = true;
-		if(isRandomEncounterMap(map_str)) {
-			campaignState().scrip += scaleScripReward(100);
-			awardXP(100, "Random encounter cleared");
-		} else if(campaignState().completed_missions.find(map_str) ==
-				  campaignState().completed_missions.end()) {
+		// Retail rewards come only from mission triggers (Add Experience To Player,
+		// Add Reputation); completion itself grants no scrip, XP or reputation.
+		if(!isRandomEncounterMap(map_str))
 			campaignState().completed_missions.insert(map_str);
-			campaignState().scrip += scaleScripReward(500);
-			addCampaignKarma(10);
-			awardXP(250, "Mission complete");
-			if(m_initial_vips > 0 && m_living_vips == m_initial_vips) {
-				addCampaignKarma(20);
-				awardXP(250);
-				pushToast("All VIPs survived! +250 XP, +20 Karma");
-			}
-		}
 		bool is_victory = map_str.starts_with("mission26");
 		if(is_victory) {
 			m_victory_triggered = true;

@@ -2541,9 +2541,12 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "modify karma" || lo == "modify reputation" || lo == "add reputation") {
-		int delta = (op.v != 0) ? op.v : 5;
+		// Retail "Reputation Amount" (+-100 per use; titles on a +-1000 scale)
+		int delta = op.v;
+		if(delta == 0)
+			return;
 		SinglePlayerMode::campaignState().karma += delta;
-		sp.pushToast("Karma " + string(delta > 0 ? "+" : "") + std::to_string(delta));
+		sp.pushToast("Reputation " + string(delta > 0 ? "+" : "") + std::to_string(delta));
 		return;
 	}
 
