@@ -84,11 +84,14 @@ void HudTargetInfo::onDraw(Canvas2D &out) const {
 		drawFit(font_rect, health_color, stdFormat("%s (%d%% HP)", health_desc, hp_pct));
 
 		font_rect += offset;
-		bool friendly = (m_deaths == 0);
-		Color faction_color =
-			(Color)mulAlpha(friendly ? Color(100, 240, 130) : Color(255, 110, 95), alpha());
+		int rel = m_deaths; // 0 friendly, 1 hostile, 2 neutral
+		Color faction_color = (Color)mulAlpha(rel == 0   ? Color(100, 240, 130) :
+											  rel == 2 ? Color(235, 225, 120) :
+														 Color(255, 110, 95),
+											  alpha());
 		drawFit(font_rect, faction_color,
-				stdFormat("AC: %d | %s", m_kills, friendly ? "Friendly" : "Hostile"));
+				stdFormat("AC: %d | %s", m_kills,
+						  rel == 0 ? "Friendly" : rel == 2 ? "Neutral" : "Hostile"));
 	} else {
 		drawFit(font_rect, health_color, health_desc);
 

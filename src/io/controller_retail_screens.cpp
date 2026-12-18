@@ -110,6 +110,22 @@ vector<string> Controller::perkWindowEntries() const {
 	const auto *sp = singlePlayerMode();
 	if(!sp)
 		return out;
+	if(m_perk_window.mode != PerkWindowState::perk) {
+		const SoldierRPG *rpg = sp->activeSoldierRPG();
+		if(!rpg)
+			return out;
+		if(m_perk_window.mode == PerkWindowState::lose_trait)
+			return rpg->traits; // LOSE A TRAIT: the character's current traits
+		// PICK NEW TRAIT: every trait the race may take that the character does not have
+		// (same rule as SinglePlayerMode::mutateTrait / the character creator's trait list)
+		const auto &db = PerkDatabase::instance();
+		for(const auto &name : SinglePlayerMode::availableTraits()) {
+			const TraitDef *td = db.findTrait(name);
+			if(td && db.isRaceAllowed(td->races, rpg->race) && !isOneOf(name, rpg->traits))
+				out.push_back(name);
+		}
+		return out;
+	}
 	// Retail lists only the perks the character qualifies for
 	for(const auto &name : SinglePlayerMode::availablePerks())
 		if(sp->canChoosePerk(name))
@@ -117,8 +133,26 @@ vector<string> Controller::perkWindowEntries() const {
 	return out;
 }
 
+bool Controller::mutatePending() const {
+	const auto *sp = singlePlayerMode();
+	const SoldierRPG *rpg = sp ? sp->activeSoldierRPG() : nullptr;
+	return rpg && !rpg->mutate_used && isOneOf(string("Mutate!"), rpg->perks);
+}
+
+// Mutate! (perk.txt "One of your Traits has mutated into something else"): LOSE A TRAIT,
+// then PICK NEW TRAIT, then SinglePlayerMode::mutateTrait does the swap.
+void Controller::openMutateWindow() {
+	m_perk_window.open = true;
+	m_perk_window.mode = PerkWindowState::lose_trait;
+	m_perk_window.lose.clear();
+	m_perk_window.scroll = 0;
+	auto entries = perkWindowEntries();
+	m_perk_window.selected = entries.empty() ? string() : entries[0];
+}
+
 void Controller::openPerkWindow(const string &preselect) {
 	m_perk_window.open = true;
+	m_perk_window.mode = PerkWindowState::perk;
 	m_perk_window.scroll = 0;
 	auto entries = perkWindowEntries();
 	m_perk_window.selected = isOneOf(preselect, entries) ? preselect :
@@ -134,17 +168,50 @@ bool Controller::handlePerkWindowInput(const InputEvent &event) {
 		return false;
 	auto *sp = singlePlayerMode();
 	SoldierRPG *rpg = sp ? sp->activeSoldierRPG() : nullptr;
-	if(!rpg || rpg->pending_perk_points <= 0 || m_tag_picker_open) {
+	bool trait_mode = m_perk_window.mode != PerkWindowState::perk;
+	if(!rpg || (trait_mode ? !mutatePending() : rpg->pending_perk_points <= 0) ||
+	   m_tag_picker_open) {
 		if(!m_tag_picker_open)
 			m_perk_window.open = false;
 		return false;
 	}
 	auto entries = perkWindowEntries();
 	int max_scroll = max(0, (int)entries.size() - s_pw_rows);
+	auto selectFirst = [&]() {
+		auto list = perkWindowEntries();
+		m_perk_window.scroll = 0;
+		m_perk_window.selected = list.empty() ? string() : list[0];
+	};
+	// CANCEL: the trait choice steps back to LOSE A TRAIT; there it closes the window and the
+	// swap stays pending (it reopens with the character sheet, see mutatePending()).
+	auto cancel = [&]() {
+		if(m_perk_window.mode == PerkWindowState::pick_trait) {
+			m_perk_window.mode = PerkWindowState::lose_trait;
+			m_perk_window.selected = m_perk_window.lose;
+			m_perk_window.scroll = 0;
+		} else {
+			m_perk_window.open = false;
+		}
+	};
 	auto accept = [&]() {
 		const string name = m_perk_window.selected;
 		if(name.empty())
 			return;
+		if(m_perk_window.mode == PerkWindowState::lose_trait) {
+			m_perk_window.lose = name;
+			m_perk_window.mode = PerkWindowState::pick_trait;
+			selectFirst();
+			return;
+		}
+		if(m_perk_window.mode == PerkWindowState::pick_trait) {
+			if(sp->mutateTrait(m_perk_window.lose, name)) {
+				m_modal_status = stdFormat("Mutate!: %s -> %s", m_perk_window.lose.c_str(),
+										   name.c_str());
+				m_perk_window.open = false;
+				m_perk_window.mode = PerkWindowState::perk;
+			}
+			return;
+		}
 		if(name == "Tag!") {
 			m_perk_window.open = false;
 			m_tag_picker_open = true; // char_pickTag
@@ -154,10 +221,12 @@ bool Controller::handlePerkWindowInput(const InputEvent &event) {
 			m_modal_status = stdFormat("Acquired Perk: %s! (%d perk pt left)", name.c_str(),
 									   rpg->pending_perk_points);
 			m_perk_window.open = false;
+			if(name == "Mutate!" && mutatePending())
+				openMutateWindow();
 		}
 	};
 	if(event.keyDown(InputKey::esc)) {
-		m_perk_window.open = false;
+		cancel();
 		return true;
 	}
 	if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
@@ -191,7 +260,7 @@ bool Controller::handlePerkWindowInput(const InputEvent &event) {
 		return true;
 	}
 	if(inRect(mp, perkButtonRect(r, 1))) {
-		m_perk_window.open = false;
+		cancel();
 		return true;
 	}
 	FRect list = s_pw_list + r.min();
@@ -227,6 +296,7 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 	const SoldierRPG *rpg = sp ? sp->activeSoldierRPG() : nullptr;
 	if(!rpg)
 		return;
+	const auto mode = m_perk_window.mode;
 	float2 vp = float2(m_last_viewport_size);
 	canvas.setMaterial({});
 	canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 0.45f));
@@ -239,7 +309,9 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	const Color yellow(196, 160, 40), green(60, 248, 0), ink(40, 28, 12);
 	font.draw(canvas, s_pw_title + r.min(), {yellow, ColorId::black, HAlign::center, VAlign::center},
-			  text("char_pickPerk", "PICK A PERK"));
+			  mode == PerkWindowState::lose_trait ? text("char_loseTrait", "LOSE A TRAIT") :
+			  mode == PerkWindowState::pick_trait ? text("char_pickTrait", "PICK NEW TRAIT") :
+													text("char_pickPerk", "PICK A PERK"));
 
 	auto entries = perkWindowEntries();
 	float2 mp = float2(m_last_mouse_pos);
@@ -257,7 +329,8 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 		}
 		int rank = (int)std::count(rpg->perks.begin(), rpg->perks.end(), entries[idx]);
 		string label = entries[idx];
-		if(const PerkDef *def = PerkDatabase::instance().findPerk(entries[idx]); def && def->max_ranks > 1)
+		if(const PerkDef *def = PerkDatabase::instance().findPerk(entries[idx]);
+		   def && def->max_ranks > 1 && mode == PerkWindowState::perk)
 			label += stdFormat(" (%d/%d)", rank + 1, def->max_ranks);
 		font.draw(canvas, rr + float2(4.0f, 0.0f),
 				  {sel || hover ? Color(255, 255, 255) : green, ColorId::black, HAlign::left,
@@ -280,7 +353,17 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 
 	// Paper: retail pip picture top-left, name beside it, description flowing around it
 	FRect paper = s_pw_paper + r.min();
-	if(const PerkDef *def = PerkDatabase::instance().findPerk(m_perk_window.selected)) {
+	struct PaperEntry {
+		string id, name, desc;
+	};
+	Maybe<PaperEntry> paper_entry;
+	if(mode == PerkWindowState::perk) {
+		if(const PerkDef *pd = PerkDatabase::instance().findPerk(m_perk_window.selected))
+			paper_entry = PaperEntry{pd->id, pd->name, pd->desc};
+	} else if(const TraitDef *td = PerkDatabase::instance().findTrait(m_perk_window.selected)) {
+		paper_entry = PaperEntry{td->id, td->name, td->desc};
+	}
+	if(const PaperEntry *def = paper_entry ? &*paper_entry : nullptr) {
 		float img_right = paper.x() + 4.0f, img_bottom = paper.y();
 		string img = pipImageName(def->id);
 		if(!img.empty()) {
@@ -317,19 +400,82 @@ void Controller::drawPerkWindow(Canvas2D &canvas) const {
 
 // The retail .mis stores a pre-rendered map (data/maps/<mission>.pmap.zar, extracted by
 // tools/extract_mission_minimaps.py) and <mnob> intel markers drawn with the white
-// gui/misc/pmap circles: red = enemy activity, blue = additional information (M01_MiniMap_01),
-// untinted = insertion / extraction. Hovering a marker shows its intel text (mission locale).
-bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
-									   const string &title) const {
-	const auto *minimap = findMissionMinimap(m_world->mapName(), ResManager::instance().dataPath());
+// gui/misc/pmap circles. Retail look (campaign_duel/retail/11b_pipboy_map.png, mission01):
+// every marker is shown; red enemy circles carry their briefing step number (1..7), blue
+// information circles and the green insertion / extraction circle are unnumbered, and the
+// selected marker is drawn white with its intel text (mission locale) under the map.
+namespace {
+	struct PmapLayout {
+		FRect map_rect, text_rect;
+		float scale = 1.0f;
+	};
+	const float s_pmap_radius[3] = {10.0f, 20.0f, 30.0f};
+
+	const MissionMinimap *briefingMinimap(Str map_name) {
+		const auto *minimap = findMissionMinimap(map_name, ResManager::instance().dataPath());
+		if(!minimap)
+			return nullptr;
+		std::error_code ec;
+		if(!std::filesystem::is_regular_file(std::filesystem::path(ResManager::instance().dataPath()) /
+												 ("maps/" + minimap->mission + ".pmap.zar"),
+											 ec))
+			return nullptr;
+		return minimap;
+	}
+
+	PmapLayout pmapLayout(const MissionMinimap &minimap, const FRect &crt) {
+		const float text_h = 92.0f;
+		FRect area(crt.x() + 12.0f, crt.y() + 28.0f, crt.ex() - 12.0f, crt.ey() - 12.0f - text_h);
+		float2 img_size(minimap.image_size);
+		PmapLayout out;
+		out.scale = min(area.width() / img_size.x, area.height() / img_size.y);
+		float2 map_size = img_size * out.scale;
+		float2 map_tl(area.center().x - map_size.x * 0.5f, area.y());
+		out.map_rect = FRect(map_tl, map_tl + map_size);
+		out.text_rect = FRect(crt.x() + 14.0f, out.map_rect.ey() + 8.0f, crt.ex() - 14.0f, crt.ey() - 8.0f);
+		return out;
+	}
+
+	// The smallest marker circle under `pos`
+	const MinimapMarker *pmapMarkerAt(const MissionMinimap &minimap, const PmapLayout &layout,
+									  float2 pos) {
+		const MinimapMarker *hit = nullptr;
+		for(auto &marker : minimap.markers) {
+			float2 c = layout.map_rect.min() + float2(marker.pos) * layout.scale;
+			float r = max(s_pmap_radius[marker.size] * layout.scale, 6.0f);
+			if(distance(pos, c) <= r && (!hit || marker.size < hit->size))
+				hit = &marker;
+		}
+		return hit;
+	}
+
+	// Default selection: the enemy marker numbered 1 (selected in the retail screenshot)
+	const MinimapMarker *pmapDefaultMarker(const MissionMinimap &minimap) {
+		const MinimapMarker *best = nullptr;
+		for(auto &marker : minimap.markers)
+			if(marker.kind == MinimapMarker::enemy && marker.step > 0 && (!best || marker.step < best->step))
+				best = &marker;
+		return best;
+	}
+}
+
+bool Controller::handlePipboyBriefingMapClick(const FRect &crt, float2 pos) {
+	const auto *minimap = briefingMinimap(m_world->mapName());
 	if(!minimap)
 		return false;
-	string tex_name = "maps/" + minimap->mission + ".pmap.zar";
-	std::error_code ec;
-	if(!std::filesystem::is_regular_file(
-		   std::filesystem::path(ResManager::instance().dataPath()) / tex_name, ec))
+	if(const auto *marker = pmapMarkerAt(*minimap, pmapLayout(*minimap, crt), pos)) {
+		m_pmap_selected = marker->key;
+		return true;
+	}
+	return false;
+}
+
+bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
+									   const string &title) const {
+	const auto *minimap = briefingMinimap(m_world->mapName());
+	if(!minimap)
 		return false;
-	auto map_tex = ResManager::instance().getTexture(tex_name, false);
+	auto map_tex = ResManager::instance().getTexture("maps/" + minimap->mission + ".pmap.zar", false);
 	if(!map_tex)
 		return false;
 
@@ -341,65 +487,60 @@ bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
 	font.draw(canvas, float2(crt.x() + 10.0f, crt.y() + 6.0f), {Color(50, 245, 65), ColorId::black},
 			  "TACTICAL MAP - " + title);
 
-	const float text_h = 92.0f;
-	FRect area(crt.x() + 12.0f, crt.y() + 28.0f, crt.ex() - 12.0f, crt.ey() - 12.0f - text_h);
-	float2 img_size(minimap->image_size);
-	float scale = min(area.width() / img_size.x, area.height() / img_size.y);
-	float2 map_size = img_size * scale;
-	float2 map_tl(area.center().x - map_size.x * 0.5f, area.y());
-	FRect map_rect(map_tl, map_tl + map_size);
+	PmapLayout layout = pmapLayout(*minimap, crt);
+	const FRect &map_rect = layout.map_rect;
+	float2 map_tl = map_rect.min();
+	float scale = layout.scale;
 	canvas.setMaterial({*map_tex, ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(map_rect);
 	canvas.setMaterial({});
-	canvas.addRect(map_rect, FColor(0.18f, 0.65f, 0.24f, 0.85f));
 
 	if(auto north = res::getGuiTexture("misc/pmap/north")) {
 		float2 nsz(north->size2D());
-		float2 ntl(map_rect.ex() - nsz.x - 6.0f, map_rect.y() + 6.0f);
+		float2 ntl(map_rect.x() + 6.0f, map_rect.y() + 6.0f); // retail: top-left of the CRT
 		canvas.setMaterial({north, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(ntl, ntl + nsz));
 		canvas.setMaterial({});
 	}
 
-	// Hovered marker: the smallest circle under the mouse
-	static const char *s_sizes[3] = {"small", "medium", "large"};
-	static const float s_radius[3] = {10.0f, 20.0f, 30.0f};
-	const MinimapMarker *hovered = nullptr;
-	for(auto &marker : minimap->markers) {
-		float2 c = map_tl + float2(marker.pos) * scale;
-		float r = max(s_radius[marker.size] * scale, 6.0f);
-		if(distance(mp, c) <= r && (!hovered || marker.size < hovered->size))
-			hovered = &marker;
-	}
+	const MinimapMarker *hovered = pmapMarkerAt(*minimap, layout, mp);
+	const MinimapMarker *selected = hovered;
+	if(!selected)
+		for(auto &marker : minimap->markers)
+			if(marker.key == m_pmap_selected)
+				selected = &marker;
+	if(!selected)
+		selected = pmapDefaultMarker(*minimap);
 
+	static const char *s_sizes[3] = {"small", "medium", "large"};
 	for(auto &marker : minimap->markers) {
-		bool is_hovered = &marker == hovered;
-		IColor tint = marker.kind == MinimapMarker::enemy ? IColor(255, 50, 40) :
-					  marker.kind == MinimapMarker::info  ? IColor(70, 130, 255) :
-															IColor(ColorId::white);
+		bool is_sel = &marker == selected;
+		// Retail colours sampled from the screenshot: red (255,0,0), green (0,255,0), blue-grey
+		// (127,127,153), selected white.
+		IColor tint = is_sel									 ? IColor(ColorId::white) :
+					  marker.kind == MinimapMarker::enemy ? IColor(255, 0, 0) :
+					  marker.kind == MinimapMarker::squad ? IColor(0, 255, 0) :
+															IColor(127, 127, 153);
 		float2 c = map_tl + float2(marker.pos) * scale;
-		string tex = format("misc/pmap/%%", s_sizes[marker.size], is_hovered ? "S" : "");
+		string tex = format("misc/pmap/%%", s_sizes[marker.size], is_sel ? "S" : "");
 		if(auto circle = res::getGuiTexture(tex)) {
 			float2 sz = float2(circle->size2D()) * scale;
 			canvas.setMaterial({circle, tint, SimpleBlendingMode::normal});
 			canvas.addFilledRect(FRect(c - sz * 0.5f, c + sz * 0.5f));
 			canvas.setMaterial({});
 		}
-		if(int num = marker.number()) {
-			float r = s_radius[marker.size] * scale * 0.72f;
-			font.draw(canvas, c + float2(r, -r - 8.0f), {tint, ColorId::black}, toString(num));
-		}
+		if(marker.kind == MinimapMarker::enemy && marker.step > 0)
+			font.draw(canvas, FRect(c - float2(10.0f), c + float2(10.0f)),
+					  {tint, ColorId::black, HAlign::center, VAlign::center}, toString(marker.step));
 	}
 
-	// Intel text of the hovered marker (mission locale, e.g. MIS_01_Speech.txt M01_MiniMap_03)
-	FRect text_rect(crt.x() + 14.0f, map_rect.ey() + 8.0f, crt.ex() - 14.0f, crt.ey() - 8.0f);
-	if(hovered) {
-		string intel = lookupLocale(hovered->key, "");
+	// Intel text of the selected marker (mission locale, e.g. MIS_01_Speech.txt M01_MiniMap_02)
+	FRect text_rect = layout.text_rect;
+	if(selected) {
+		string intel = lookupLocale(selected->key, "");
 		for(auto &ch : intel)
 			if(ch == '\n' || ch == '\r')
 				ch = ' ';
-		if(int num = hovered->number())
-			intel = toString(num) + ". " + intel;
 		string wrapped = wrap(font, intel, text_rect.width());
 		float y = text_rect.y();
 		for(size_t start = 0; start <= wrapped.size() && y < text_rect.ey(); y += 18.0f) {
@@ -410,9 +551,6 @@ bool Controller::drawPipboyBriefingMap(Canvas2D &canvas, const FRect &crt,
 				break;
 			start = end + 1;
 		}
-	} else {
-		font.draw(canvas, text_rect.min(), {Color(40, 170, 50), ColorId::black},
-				  "Point at a marker for intelligence reports.");
 	}
 	canvas.setScissorRect(none);
 	return true;

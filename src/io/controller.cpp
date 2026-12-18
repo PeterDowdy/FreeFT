@@ -62,6 +62,22 @@ static int s_loot_right_scroll = 0;
 
 namespace fs = std::filesystem;
 
+// Hover / click hostility towards the squad (converter2 faction encoding: 0 squad, 2+t hostile
+// team, -2-t neutral team, -1 set dressing). SP uses the retail team alignment; MP keeps the
+// team-faction rule (every faction but 0 is an enemy of the local side).
+static bool hostileToSquad(const World &world, int faction_id) {
+	if(game::SinglePlayerMode::activeInstance())
+		return world.factionsHostile(0, faction_id);
+	return faction_id != 0;
+}
+
+// Target info faction badge: 0 friendly (squad side), 1 hostile, 2 neutral.
+static int squadRelation(const World &world, int faction_id) {
+	if(faction_id == 0)
+		return 0;
+	return hostileToSquad(world, faction_id) ? 1 : 2;
+}
+
 static fs::path mapsRootDir() {
 	std::error_code ec;
 	fs::path res_maps = fs::path(ResManager::instance().dataPath()) / "maps";
@@ -1908,6 +1924,8 @@ void Controller::openHubModal(HubModal modal) {
 		m_perk_scroll = 0;
 		m_charsheet_tab = 0;
 		snapshotCharSheetSkills();
+		if(mutatePending())
+			openMutateWindow(); // unfinished Mutate! swap (char_loseTrait / char_pickTrait)
 	}
 	if(modal == HubModal::char_create) {
 		m_trait_scroll = 0;
@@ -4821,6 +4839,8 @@ void Controller::onInput(const InputEvent &event) {
 					m_dialogue_scroll += 3;
 					return;
 				}
+				if(m_pipboy_tab == 2 && handlePipboyBriefingMapClick(crt, mpos))
+					return;
 				if(m_pipboy_tab == 3 && singlePlayerMode()) {
 					auto movies = archiveMovies();
 					for(int i = 0; i < (int)movies.size(); i++)
@@ -5675,7 +5695,7 @@ void Controller::onInput(const InputEvent &event) {
 		// object there (e.g. stop behind a closed door).
 		if(entity && (event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl))) {
 			auto *ca = dynamic_cast<Actor *>(entity);
-			bool hostile = ca && !ca->isDead() && ca->factionId() != 0;
+			bool hostile = ca && !ca->isDead() && hostileToSquad(*m_world, ca->factionId());
 			if(!hostile) {
 				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
 				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
@@ -5694,7 +5714,8 @@ void Controller::onInput(const InputEvent &event) {
 			if(actor &&
 			   ((clicked_actor && !clicked_actor->isDead() &&
 				 m_world->factionsHostile(0, clicked_actor->factionId())) ||
-				(clicked_turret && !clicked_turret->isDead() && clicked_turret->factionId() != 0))) {
+				(clicked_turret && !clicked_turret->isDead() &&
+				 hostileToSquad(*m_world, clicked_turret->factionId())))) {
 				fireWeaponAtWorldTarget(entity);
 				return;
 			}
@@ -5978,8 +5999,10 @@ void Controller::onInput(const InputEvent &event) {
 			Entity *entity = !m_isect.empty() ? m_world->refEntity(m_isect) : nullptr;
 			auto *ent_actor = dynamic_cast<Actor *>(entity);
 			auto *ent_turret = dynamic_cast<Turret *>(entity);
-			bool hostile = (ent_actor && !ent_actor->isDead() && ent_actor->factionId() != 0) ||
-						   (ent_turret && !ent_turret->isDead() && ent_turret->factionId() != 0);
+			bool hostile = (ent_actor && !ent_actor->isDead() &&
+							hostileToSquad(*m_world, ent_actor->factionId())) ||
+						   (ent_turret && !ent_turret->isDead() &&
+							hostileToSquad(*m_world, ent_turret->factionId()));
 			if(hostile || (ctrl_held && entity && (ent_actor || ent_turret))) {
 				fireWeaponAtWorldTarget(entity);
 			} else {
@@ -6790,7 +6813,7 @@ void Controller::update(double time_diff) {
 							   target_actor->proto().actor->hit_points;
 			float hp_frac = max_hp > 0.0f ? float(target_actor->hitPoints()) / max_hp : 0.0f;
 			int ac = is_sp_target ? target_actor->armorClass() : mp_kills;
-			int faction = is_sp_target ? (target_actor->factionId() == 0 ? 0 : 1) : mp_deaths;
+			int faction = is_sp_target ? squadRelation(*m_world, target_actor->factionId()) : mp_deaths;
 			m_target_info->setCharacter(nullptr);
 			m_target_info->setStats({target_actor->proto().id, -1, ac, faction});
 			m_target_info->setHealth(hp_frac);
@@ -6810,7 +6833,7 @@ void Controller::update(double time_diff) {
 			float max_hp = target_turret->proto().hit_points;
 			float hp_frac = max_hp > 0.0f ? float(target_turret->hitPoints()) / max_hp : 0.0f;
 			int ac = is_sp_target ? 10 : 0;
-			int faction = is_sp_target ? (target_turret->factionId() == 0 ? 0 : 1) : 0;
+			int faction = is_sp_target ? squadRelation(*m_world, target_turret->factionId()) : 0;
 			m_target_info->setCharacter(nullptr);
 			m_target_info->setStats({target_turret->proto().id, -1, ac, faction});
 			m_target_info->setHealth(hp_frac);
@@ -6842,7 +6865,8 @@ void Controller::update(double time_diff) {
 			}
 		}
 		bool is_hostile_turret =
-			target_turret && !target_turret->isDead() && target_turret->factionId() != 0;
+			target_turret && !target_turret->isDead() &&
+			hostileToSquad(*m_world, target_turret->factionId());
 		bool is_destructible = target_entity && (target_entity->flags() & Flags::door);
 
 		bool show_actor_pct =
@@ -7316,7 +7340,8 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	// Awareness perk: show exact HP and equipped weapon when hovering a hostile Actor
 	if(const auto *sp = singlePlayerMode(); sp && sp->hasAwareness() && !m_isect.empty()) {
 		const Actor *target_actor = m_world->refEntity<Actor>(m_isect);
-		if(target_actor && !target_actor->isDead() && target_actor->factionId() != 0 &&
+		if(target_actor && !target_actor->isDead() &&
+		   hostileToSquad(*m_world, target_actor->factionId()) &&
 		   !m_game_mode->isValidIndex(m_game_mode->findPC(target_actor->ref()))) {
 			auto &font = res::getFont("liberation_16");
 			int cur_hp = int(target_actor->hitPoints());
@@ -7363,10 +7388,13 @@ void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 	if(m_target_tip.is_sp) {
 		int hp_pct = (int)std::lround(clamp(m_target_tip.health, 0.0f, 1.0f) * 100.0f);
 		line2 = stdFormat("%s (%d%% HP)", health_label, hp_pct);
-		bool friendly = (m_target_tip.faction_or_deaths == 0);
+		int rel = m_target_tip.faction_or_deaths;
 		line3 = stdFormat("AC: %d | %s", m_target_tip.ac_or_kills,
-						  friendly ? "Friendly" : "Hostile");
-		line3_col = (Color)mulAlpha(friendly ? Color(100, 240, 130) : Color(255, 110, 95), a);
+						  rel == 0 ? "Friendly" : rel == 2 ? "Neutral" : "Hostile");
+		line3_col = (Color)mulAlpha(rel == 0   ? Color(100, 240, 130) :
+									rel == 2 ? Color(235, 225, 120) :
+											   Color(255, 110, 95),
+									a);
 	} else {
 		line2 = health_label;
 		line3 = stdFormat("k/d: %d/%d", m_target_tip.ac_or_kills, m_target_tip.faction_or_deaths);

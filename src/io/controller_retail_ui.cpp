@@ -874,7 +874,9 @@ hud::TacticalCursor Controller::refineRetailCursor(hud::TacticalCursor tc) const
 		bool own = sp && sp->isValidIndex(sp->findPC(hover->ref()));
 		if(own && m_cursor_mode == CursorMode::move)
 			return TC::select;
-		if((tc == TC::attack || tc == TC::aimed || tc == TC::burst) && hover->factionId() == 0)
+		// attackFriendly over anything the squad is not hostile to (squad side or neutral team).
+		bool friendly = sp ? !m_world->factionsHostile(0, hover->factionId()) : hover->factionId() == 0;
+		if((tc == TC::attack || tc == TC::aimed || tc == TC::burst) && friendly)
 			return TC::attack_friendly;
 	}
 	if(m_cursor_mode == CursorMode::skill_target && tc == TC::blocked)

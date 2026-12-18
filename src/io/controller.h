@@ -427,7 +427,12 @@ class Controller {
 		string selected; // perk name
 		int scroll = 0;
 		double last_click = -1.0;
+		// Mutate! trait swap (gui_text char_loseTrait / char_pickTrait), same Perks.zar window
+		enum Mode { perk, lose_trait, pick_trait } mode = perk;
+		string lose; // trait chosen in the lose_trait step
 	} m_perk_window;
+	void openMutateWindow();
+	bool mutatePending() const;
 	void openPerkWindow(const string &preselect = "");
 	bool handlePerkWindowInput(const InputEvent &);
 	void drawPerkWindow(Canvas2D &) const;
@@ -435,6 +440,8 @@ class Controller {
 	// Pip-Boy MAP tab: retail pre-rendered briefing map with numbered intel markers.
 	// False when the mission has no retail briefing map (or its image was not converted).
 	bool drawPipboyBriefingMap(Canvas2D &, const FRect &crt, const string &title) const;
+	bool handlePipboyBriefingMapClick(const FRect &crt, float2 pos);
+	string m_pmap_selected; // selected briefing-map marker (locale key)
 
 	struct WarningBoxState {
 		bool open = false;
