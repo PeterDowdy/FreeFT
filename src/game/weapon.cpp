@@ -4,6 +4,7 @@
 #include "game/weapon.h"
 
 #include "game/ammo.h"
+#include "game/combat_rules.h"
 
 namespace game {
 
@@ -164,42 +165,23 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 		case WeaponClass::spear:
 		case WeaponClass::pistol:
 		case WeaponClass::smg:
-			ap_single = 4;
-			break;
 		case WeaponClass::rifle:
-			ap_single = 5;
-			break;
 		case WeaponClass::heavy:
 		case WeaponClass::minigun:
+			ap_single = 4;
+			break;
 		case WeaponClass::rocket:
 			ap_single = 6;
 			break;
 		}
 	}
 
-	if(!tryParseOptional(parser, "ap_burst", ap_burst)) {
-		switch(class_id) {
-		case WeaponClass::pistol:
-		case WeaponClass::smg:
-			ap_burst = 5;
-			break;
-		case WeaponClass::rifle:
-		case WeaponClass::heavy:
-		case WeaponClass::minigun:
-		case WeaponClass::rocket:
-			ap_burst = 6;
-			break;
-		default:
-			ap_burst = ap_single + 1;
-			break;
-		}
-	}
+	if(!tryParseOptional(parser, "ap_burst", ap_burst))
+		ap_burst = 5; // "Ranged Burst"
 
-	if(!tryParseOptional(parser, "ap_reload", ap_reload)) {
-		ap_reload = isOneOf(class_id, WeaponClass::heavy, WeaponClass::minigun, WeaponClass::rocket)
-						? 3
-						: 2;
-	}
+	// Retail `reload` is a flat 2 AP for every weapon.
+	if(!tryParseOptional(parser, "ap_reload", ap_reload))
+		ap_reload = 2;
 
 	if(!tryParseOptional(parser, "min_str", min_str)) {
 		switch(class_id) {
@@ -346,8 +328,13 @@ const WeaponMode *WeaponProto::findMode(AttackMode mode) const {
 int WeaponProto::apCost(AttackMode mode) const {
 	if(auto *wmode = findMode(mode))
 		return retailApCost(wmode->ap_type);
+	// Fallbacks: retail-majority class defaults (catalogue §3.2).
 	if(mode == AttackMode::burst)
-		return ap_burst > 0 ? ap_burst : (ap_single > 0 ? ap_single + 1 : 6);
+		return ap_burst > 0 ? ap_burst : 5;
+	if(mode == AttackMode::kick)
+		return retailActionCost("H2H (Kick)", 4);
+	if(mode == AttackMode::throwing && (class_id == WeaponClass::spear || class_id == WeaponClass::knife))
+		return retailActionCost("Throw", 3);
 	return ap_single > 0 ? ap_single : (isRanged(mode) ? 4 : 3);
 }
 
@@ -441,5 +428,6 @@ const string Weapon::paramDesc() const {
 		out.stdFormat("Accuracy: %.0f", proto().accuracy);
 	return string(out.text());
 }
+
 
 }

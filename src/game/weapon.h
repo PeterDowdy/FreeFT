@@ -76,8 +76,8 @@ struct WeaponProto : public ProtoImpl<WeaponProto, ItemProto, ProtoId::weapon> {
 
 	float min_dmg = 0.0f;
 	float max_dmg = 0.0f;
-	int ap_single = 5;
-	int ap_burst = 6;
+	int ap_single = 4;
+	int ap_burst = 5;
 	int ap_reload = 2;
 	int min_str = 1;
 	int pellets = 1;
