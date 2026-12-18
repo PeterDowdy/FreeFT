@@ -7,6 +7,7 @@
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
+#include "game/retail_effects.h"
 #include "game/container.h"
 #include "game/combat_rules.h"
 #include "game/path.h"
@@ -3967,7 +3968,8 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			tgt_actor->adjustHitPoints(delta);
 			if(tgt_rpg)
 				tgt_rpg->bandaged = true;
-			sp->awardXP(15, "First Aid");
+			// Retail: clamp(healed, 15, 150) XP to the user only (campaign4 skill XP rule)
+			sp->awardXP(game::retailSkillXP(delta), "First Aid", actor->ref());
 			showHudNotification(stdFormat("First Aid succeeded: healed +%d HP.", delta));
 		} else {
 			showHudNotification("First Aid failed to heal the target.");
@@ -4011,6 +4013,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 				tgt_actor->adjustHitPoints(delta);
 			}
 			bool cured_limb = false;
+			int cured_limbs = trpg ? int(trpg->crippled_arm) + int(trpg->crippled_leg) : 0;
 			if(trpg && (trpg->crippled_arm || trpg->crippled_leg || trpg->injuries)) {
 				trpg->crippled_arm = false;
 				trpg->crippled_leg = false;
@@ -4019,7 +4022,8 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			}
 			if(trpg && trpg->poison > 0)
 				trpg->poison = max(0, trpg->poison - 15);
-			sp->awardXP(25, "Doctor");
+			// Retail: clamp(healed + 15 per crippled limb, 15, 150) XP to the user only
+			sp->awardXP(game::retailSkillXP(delta + 15 * cured_limbs), "Doctor", actor->ref());
 			if(cured_limb && delta > 0)
 				showHudNotification(
 					stdFormat("Doctor succeeded: +%d HP and cured crippled limbs.", delta));
@@ -4042,7 +4046,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			} else if((rand() % 100) < clamp(skill_val - door->lockDifficulty(), 5, 95)) {
 				door->setLocked(false);
 				door->interact(actor);
-				sp->awardXP(25, "Lockpick");
+				sp->awardXP(game::retailSkillXP(door->lockDifficulty()), "Lockpick", actor->ref());
 				showHudNotification("Lockpick succeeded: door unlocked!");
 			} else {
 				showHudNotification("Failed to pick the door lock.");
@@ -4055,7 +4059,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			} else if((rand() % 100) < clamp(skill_val - cont->lockDifficulty(), 5, 95)) {
 				cont->setLocked(false);
 				cont->open();
-				sp->awardXP(25, "Lockpick");
+				sp->awardXP(game::retailSkillXP(cont->lockDifficulty()), "Lockpick", actor->ref());
 				showHudNotification("Lockpick succeeded: container unlocked!");
 			} else {
 				showHudNotification("Failed to pick the container lock.");
@@ -4085,7 +4089,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	if(skill_id == 12) { // SCIENCE
 		if(!spendSkillAP())
 			return false;
-		if(sp->sabotageNearbyObjective() || sp->toggleNearbySwitch())
+		if(sp->toggleNearbySwitch())
 			return true;
 		if((rand() % 100) < chance)
 			showHudNotification("Science scan complete: no active terminal nearby.");
@@ -5479,6 +5483,7 @@ void Controller::update(double time_diff) {
 	if(uint32_t rev = hud::HudOptions::keybindRevision(); rev != m_keybind_revision) {
 		m_keybind_revision = rev;
 		m_config = Config("game");
+		applyDisplayMode(m_gfx_device); // Display tab DISPLAY MODE (options DONE)
 	}
 	// Retail Turn Based (Off/Individual/Squad) and Fast Turn Based game options.
 	if(auto *sp_opts = singlePlayerMode(); sp_opts && m_config.turn_based_mode != m_applied_tb_mode) {
