@@ -9,6 +9,7 @@
 #include "game/perks.h"
 #include "game/sprite.h"
 #include "game/retail_media.h"
+#include "game/retail_prefabs.h"
 #include "game/single_player_mode.h"
 #include "hud/cursor.h"
 #include "hud/multi_player_menu.h"
@@ -811,66 +812,11 @@ class OptionsDialog : public ui::Window {
 	PSoundSlider m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl, m_movies_lbl, m_ambient_lbl;
 };
 
-struct PremadeInitiate {
-	const char *name;
-	bool female;
-	int age;
-	int race_idx;
-	int stats[7]; // S, P, E, C, I, A, L
-	int tags[3];  // 3 default SkillId indices
-	const char *portrait;
-	const char *fallback_portrait;
-	const char *role;
-	const char *bio;
-};
-
-static constexpr PremadeInitiate s_premade_initiates[] = {
-	{"Mick", false, 25, 0, {6, 7, 6, 5, 6, 6, 4},
-	 {(int)SkillId::small_guns, (int)SkillId::first_aid, (int)SkillId::outdoorsman},
-	 "char/CORE_prefab1", "char/mp_hm01", "Rifleman / Field Medic",
-	 "Balanced Brotherhood initiate trained in small arms, field medicine, and wasteland survival. Reliable squad leader for any tactical assignment."},
-	{"Rex", false, 26, 0, {6, 5, 7, 4, 5, 8, 5},
-	 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman},
-	 "char/CORE_rex", "char/CORE_prefab2", "Point Man / Scout",
-	 "Steadfast Brotherhood scout and frontline rifleman. Excels at reconnaissance, flanking maneuvers, and holding ground under heavy fire."},
-	{"Farsight", true, 23, 0, {5, 9, 5, 4, 6, 7, 4},
-	 {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman},
-	 "char/mp_hf01", "char/mp_hf02", "Sharpshooter / Recon",
-	 "Eagle-eyed marksman with keen perception and steady nerves. Eliminates high-priority targets from concealment before they can return fire."},
-	{"Jax", false, 29, 0, {9, 5, 8, 4, 4, 6, 4},
-	 {(int)SkillId::big_guns, (int)SkillId::melee, (int)SkillId::throwing},
-	 "char/CORE_prefab4", "char/mp_hm03", "Heavy Weapons / Breacher",
-	 "Broad-shouldered bruiser built to absorb punishment, carry heavy ordnance, and clear fortified rooms with overwhelming firepower."},
-	{"Stitch", false, 27, 0, {5, 6, 6, 6, 8, 5, 4},
-	 {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science},
-	 "char/mp_hm04", "char/CORE_prefab2", "Combat Medic / Tech",
-	 "Dedicated battlefield surgeon and technical specialist. Keeps squadmates on their feet and decodes pre-war terminals under pressure."},
-	{"Ice", true, 22, 0, {5, 7, 5, 5, 8, 6, 4},
-	 {(int)SkillId::energy_weapons, (int)SkillId::lockpick, (int)SkillId::science},
-	 "char/mp_hf02", "char/CORE_prefab3", "Infiltrator / Energy Tech",
-	 "Cool-headed security specialist adept at bypassing locks, hacking defense grids, and wielding advanced Brotherhood energy weaponry."},
-};
-
 static constexpr const char *s_race_labels[] = {
 	"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot"};
 static constexpr const char *s_race_ids[] = {
 	"human", "super_mutant", "ghoul", "deathclaw", "robot"};
-static constexpr const char *s_stat_names[7] = {
-	"STR", "PER", "END", "CHR", "INT", "AGL", "LCK"};
-
 string specialRatingWord(int val) { return game::retailStatRatingWord(val); }
-
-Color specialRatingColor(int val) {
-	if(val <= 3)
-		return Color(235, 130, 110);
-	if(val <= 5)
-		return Color(210, 220, 185);
-	if(val <= 7)
-		return Color(165, 240, 175);
-	if(val <= 9)
-		return Color(255, 220, 100);
-	return Color(120, 255, 230);
-}
 
 void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float max_w, float line_h,
 					 Color col, const string &text) {
@@ -893,46 +839,37 @@ void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float ma
 		font.draw(out, float2(x, y), {col, ColorId::black}, cur);
 }
 
+// Retail character selection (WCharacterSelection, back/sel_char.zar 800x600): the green
+// hologram of char/big/<prefab> on the CRT, name / SPECIAL with ratings / Hit Points, Armor Class,
+// Action Points, Melee Damage / the three tag skills in the middle and "<NAME>'S STORY:" on the
+// right; ArrowL / ArrowR cycle the five retail prefabs, TAKE / MODIFY / CREATE / BACK sit around
+// the CHARACTER SELECTION plate. Difficulty lives in the options (no control here).
 class SelectCharDialog : public ui::Window {
   public:
 	SelectCharDialog(const IRect &rect) : Window(rect) {
-		Config cfg("game");
-		m_difficulty = clamp(cfg.difficulty, 0, 3);
-		m_tough_guy = cfg.tough_guy;
-
-		int w = width(), h = height();
-
-		// Top-right initiate switcher: < | Name (i/N) | >
-		attach(make_shared<Button>(IRect(380, 12, 418, 40), "<", 10));
-		attach(make_shared<Button>(IRect(w - 54, 12, w - 16, 40), ">", 11));
-
-		// Left-lower campaign settings
-		m_diff_btn = make_shared<Button>(IRect(18, 422, 342, 450), "", 50);
-		attach(m_diff_btn);
-		m_tough_btn = make_shared<Button>(IRect(18, 456, 342, 484), "", 51);
-		attach(m_tough_btn);
-
-		// Footer action bar: TAKE | MODIFY | CREATE | BACK
-		int fy0 = h - 42, fy1 = h - 12;
-		int gap = 10;
-		int bw = (w - 36 - gap * 3) / 4;
-		attach(make_shared<Button>(IRect(18, fy0, 18 + bw, fy1), "TAKE", 1));
-		attach(make_shared<Button>(IRect(18 + (bw + gap), fy0, 18 + bw * 2 + gap, fy1), "MODIFY", 2));
-		attach(make_shared<Button>(IRect(18 + (bw + gap) * 2, fy0, 18 + bw * 3 + gap * 2, fy1), "CREATE", 3));
-		attach(make_shared<Button>(IRect(18 + (bw + gap) * 3, fy0, w - 18, fy1), "BACK", 0));
-
-		refreshLabels();
+		auto arrow = [&](int2 pos, bool right, int id) {
+			ImageButtonProto proto("", right ? "btn/ArrowR_Up" : "btn/ArrowL_Up",
+								   right ? "btn/ArrowR_Dn" : "btn/ArrowL_Dn", "", FRect());
+			proto.sound_name = "butn_bigred";
+			attach(make_shared<ImageButton>(pos, std::move(proto), "", ImageButton::mode_normal, id));
+		};
+		arrow(int2(363, 405), false, 10);
+		arrow(int2(412, 405), true, 11);
+		attach(makeRetailButton(int2(112, 394), false, locale::get("charSelectMenu_select", "TAKE"), 1));
+		attach(makeRetailButton(int2(527, 394), false, locale::get("charSelectMenu_modify", "MODIFY"), 2));
+		attach(makeRetailButton(int2(112, 522), false, locale::get("charSelectMenu_new", "CREATE"), 3));
+		attach(makeRetailButton(int2(527, 522), false, locale::get("charSelectMenu_back", "BACK"), 0));
 	}
 
 	const char *typeName() const override { return "SelectCharDialog"; }
 
 	void onInput(const InputState &state) override {
 		if(state.isKeyDown(InputKey::left)) {
-			m_idx = (m_idx + arraySize(s_premade_initiates) - 1) % arraySize(s_premade_initiates);
+			cycle(-1);
 			return;
 		}
 		if(state.isKeyDown(InputKey::right)) {
-			m_idx = (m_idx + 1) % arraySize(s_premade_initiates);
+			cycle(1);
 			return;
 		}
 		Window::onInput(state);
@@ -945,36 +882,20 @@ class SelectCharDialog : public ui::Window {
 				return true;
 			}
 			if(event.value == 1) { // TAKE
-				commitSelectedInitiate();
+				commitSelectedPrefab();
 				close(1);
 				return true;
 			}
-			if(event.value == 2) { // MODIFY chosen initiate
-				saveDifficultyConfig();
+			if(event.value == 2) { // MODIFY: the prefab in CharCreate
 				close(100 + m_idx);
 				return true;
 			}
-			if(event.value == 3) { // CREATE blank custom initiate
-				saveDifficultyConfig();
+			if(event.value == 3) { // CREATE
 				close(2);
 				return true;
 			}
-			if(event.value == 10) { // <
-				m_idx = (m_idx + arraySize(s_premade_initiates) - 1) % arraySize(s_premade_initiates);
-				return true;
-			}
-			if(event.value == 11) { // >
-				m_idx = (m_idx + 1) % arraySize(s_premade_initiates);
-				return true;
-			}
-			if(event.value == 50) {
-				m_difficulty = (m_difficulty + 1) % 4;
-				refreshLabels();
-				return true;
-			}
-			if(event.value == 51) {
-				m_tough_guy = !m_tough_guy;
-				refreshLabels();
+			if(event.value == 10 || event.value == 11) {
+				cycle(event.value == 11 ? 1 : -1);
 				return true;
 			}
 		} else if(event.type == Event::escape) {
@@ -985,336 +906,275 @@ class SelectCharDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		int w = width(), h = height();
-		FRect r(float2(0, 0), float2(w, h));
-
-		// Retail back/sel_char.zar with back/CharCreate fallback, NO heavy dark veil
-		PVImageView back = res::getGuiTexture("back/sel_char");
-		if(!back)
-			back = res::getGuiTexture("back/CharCreate");
-		if(!back)
-			back = res::getGuiTexture("back/Menu");
-		if(back) {
+		FRect r(float2(0, 0), float2(width(), height()));
+		if(PVImageView back = res::getGuiTexture("back/sel_char")) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r);
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}
 
-		const auto &p = s_premade_initiates[m_idx];
-		const auto &font = res::getFont(WindowStyle::fonts[0]);
-		const auto &stencil = res::getFont("transformers_20");
+		const auto &p = game::retailPrefabs()[m_idx];
+		SoldierRPG rpg = game::retailPrefabSoldier(p);
+		auto derived = retailDerivedStats(rpg);
+		const auto &font = res::getFont("liberation_16");
+		const Color green(60, 248, 0);
+		FontStyle left{green, ColorId::black, HAlign::left, VAlign::top};
+		FontStyle right{green, ColorId::black, HAlign::right, VAlign::top};
 
-		// Retail yellow stencil header
-		stencil.draw(out, float2(18.0f, 12.0f), {Color(255, 200, 0), ColorId::black},
-					 "SELECT CHARACTER");
-
-		// Initiate name & index box between < and >
-		IRect name_box(422, 12, w - 58, 40);
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(name_box), FColor(0.02f, 0.06f, 0.03f, 0.86f));
-		out.addRect(FRect(name_box), FColor(0.35f, 0.58f, 0.34f, 0.94f));
-		string hdr = format("%  ( % / % )", p.name, m_idx + 1, (int)arraySize(s_premade_initiates));
-		IRect hext = font.evalExtents(hdr);
-		font.draw(out,
-				  float2(float(name_box.x() + (name_box.width() - hext.width()) / 2),
-						 float(name_box.y() + 5)),
-				  {Color(255, 215, 70), ColorId::black}, hdr);
-
-		auto drawCrtBox = [&](const IRect &box) {
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(FRect(box), FColor(0.02f, 0.06f, 0.03f, 0.84f));
-			out.addRect(FRect(box), FColor(0.32f, 0.52f, 0.30f, 0.92f));
-		};
-
-		// Left-upper: Identity + SPECIAL with rating words
-		IRect spec_box(18, 52, 342, 286);
-		drawCrtBox(spec_box);
-		float lx = float(spec_box.x() + 12);
-		float ly = float(spec_box.y() + 10);
-		font.draw(out, float2(lx, ly), {Color(255, 200, 0), ColorId::black},
-				  format("NAME: %", p.name));
-		ly += 22.0f;
-		font.draw(out, float2(lx, ly), {Color(195, 235, 200), ColorId::black},
-				  format("Age: %   Sex: %   Race: %", p.age, p.female ? "Female" : "Male",
-						 s_race_labels[p.race_idx]));
-		ly += 24.0f;
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(
-			FRect(float(spec_box.x() + 8), ly, float(spec_box.ex() - 8), ly + 1.0f),
-			FColor(0.30f, 0.50f, 0.30f, 0.75f));
-		ly += 8.0f;
-		font.draw(out, float2(lx, ly), {Color(255, 200, 0), ColorId::black}, "SPECIAL ATTRIBUTES");
-		ly += 22.0f;
-		for(int i = 0; i < 7; i++) {
-			int val = p.stats[i];
-			font.draw(out, float2(lx, ly), {Color(195, 235, 200), ColorId::black}, s_stat_names[i]);
-			font.draw(out, float2(lx + 68.0f, ly), {Color(255, 220, 90), ColorId::black},
-					  format("%", val));
-			font.draw(out, float2(lx + 112.0f, ly), {specialRatingColor(val), ColorId::black},
-					  specialRatingWord(val));
-			ly += 20.0f;
-		}
-
-		// Left-middle: 3 Tagged Skills
-		IRect tag_box(18, 296, 342, 412);
-		drawCrtBox(tag_box);
-		float tx = float(tag_box.x() + 12);
-		float ty = float(tag_box.y() + 10);
-		font.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black},
-				  "TAGGED SKILLS (+20%)");
-		ty += 26.0f;
-		SoldierRPG base_rpg;
-		base_rpg.str = p.stats[0];
-		base_rpg.per = p.stats[1];
-		base_rpg.end = p.stats[2];
-		base_rpg.cha = p.stats[3];
-		base_rpg.intel = p.stats[4];
-		base_rpg.agi = p.stats[5];
-		base_rpg.lck = p.stats[6];
-		base_rpg.race = s_race_ids[p.race_idx];
-		base_rpg.tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
-		SinglePlayerMode::finalizeNewSoldier(base_rpg);
-		for(int i = 0; i < 3; i++) {
-			int sk = p.tags[i];
-			int val = base_rpg.skills[sk];
-			font.draw(out, float2(tx, ty), {Color(145, 245, 155), ColorId::black},
-					  stdFormat("[*] %s", SoldierRPG::skillName(sk)));
-			font.draw(out, float2(float(tag_box.ex() - 56), ty),
-					  {Color(255, 220, 90), ColorId::black}, stdFormat("%d%%", val));
-			ty += 24.0f;
-		}
-
-		// Right-upper-left: Portrait Preview
-		IRect port_box(356, 52, 488, 234);
-		drawCrtBox(port_box);
-		PVImageView port = res::getGuiTexture(p.portrait);
+		// Hologram: grey char/big portrait tinted CRT green, with scan lines
+		PVImageView port = res::getGuiTexture(format("char/big/%", p.key));
 		if(!port)
-			port = res::getGuiTexture(p.fallback_portrait);
-		if(!port)
-			port = res::getGuiTexture("char/no_char");
+			port = res::getGuiTexture(format("char/%", p.key));
 		if(port) {
-			FRect pr(float(port_box.x() + 4), float(port_box.y() + 4), float(port_box.ex() - 4),
-					 float(port_box.ey() - 4));
-			out.setMaterial({port, ColorId::white, SimpleBlendingMode::normal});
+			FRect pr(float2(62, 44), float2(62, 44) + float2(port->size2D()));
+			out.setMaterial({port, IColor(FColor(0.35f, 1.0f, 0.3f, 0.92f)), SimpleBlendingMode::normal});
 			out.addFilledRect(pr);
 			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addRect(pr, FColor(0.32f, 0.56f, 0.32f, 0.85f));
+			for(float y = pr.y(); y < pr.ey(); y += 3.0f)
+				out.addFilledRect(FRect(pr.x(), y, pr.ex(), y + 1.0f), FColor(0.0f, 0.0f, 0.0f, 0.18f));
+			out.setMaterial({});
 		}
 
-		// Right-upper-right: Derived Stats
-		IRect drv_box(498, 52, w - 18, 234);
-		drawCrtBox(drv_box);
-		int hp = 15 + p.stats[0] + 2 * p.stats[2];
-		int ap = 6 + (p.stats[5] + 1) / 2;
-		int ac = p.stats[5];
-		int carry = 25 + p.stats[0] * 25;
-		int crit = p.stats[6];
+		string name = game::retailPrefabName(p);
+		font.draw(out, FRect(330, 48, 450, 66), {green, ColorId::black, HAlign::center, VAlign::top}, name);
 
-		float dx = float(drv_box.x() + 10);
-		float dy = float(drv_box.y() + 10);
-		font.draw(out, float2(dx, dy), {Color(255, 200, 0), ColorId::black}, "DERIVED STATS");
-		dy += 24.0f;
-		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
-				  format("HP:       %", hp));
-		dy += 20.0f;
-		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
-				  format("AP:       %", ap));
-		dy += 20.0f;
-		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
-				  format("AC:       %", ac));
-		dy += 20.0f;
-		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
-				  format("Carry Wt: %", carry));
-		dy += 20.0f;
-		// No Sequence: retail creation does not show it (retail_lab FINDINGS §17)
-		font.draw(out, float2(dx, dy), {Color(195, 235, 200), ColorId::black},
-				  format("Crit:     %%", crit, "%"));
+		// SPECIAL (current values) with stat.txt names and rating words
+		static const char *stat_keys[7] = {"name_strength", "name_perception", "name_endurance",
+										   "name_charisma", "name_intelligence", "name_agility",
+										   "name_luck"};
+		static const char *stat_names[7] = {"Strength", "Perception", "Endurance", "Charisma",
+											"Intelligence", "Agility", "Luck"};
+		int special[7];
+		retailSpecial(rpg, special);
+		float y = 82.0f, lh = 15.0f;
+		for(int i = 0; i < 7; i++, y += lh) {
+			font.draw(out, FRect(300, y, 428, y + lh), right, locale::get(stat_keys[i], stat_names[i]));
+			font.draw(out, float2(434, y), left, stdFormat("%02d", special[i]));
+			font.draw(out, float2(462, y), left, specialRatingWord(special[i]));
+		}
 
-		// Right-lower: Initiate Bio
-		IRect bio_box(356, 246, w - 18, 484);
-		drawCrtBox(bio_box);
-		float bx = float(bio_box.x() + 12);
-		float by = float(bio_box.y() + 10);
-		font.draw(out, float2(bx, by), {Color(255, 200, 0), ColorId::black}, "INITIATE DOSSIER");
-		by += 24.0f;
-		font.draw(out, float2(bx, by), {Color(150, 235, 165), ColorId::black},
-				  format("Specialty: %", p.role));
-		by += 26.0f;
-		drawWrappedText(out, font, bx, by, float(bio_box.width() - 24), 21.0f,
-						Color(195, 235, 200), p.bio);
-		font.draw(out, float2(bx, float(bio_box.ey() - 32)),
-				  {m_tough_guy ? Color(255, 160, 80) : Color(150, 195, 155), ColorId::black},
-				  m_tough_guy ? "Mission 1: Brahmin Wood (Ironman)" : "Mission 1: Brahmin Wood");
+		y += 10.0f;
+		auto row = [&](const char *label, const string &value) {
+			font.draw(out, FRect(300, y, 428, y + lh), right, label);
+			font.draw(out, float2(434, y), left, value);
+			y += lh;
+		};
+		row(locale::get("name_maxHitPoints", "Hit Points"), format("%/%", derived.max_hp, derived.max_hp));
+		row(locale::get("name_armorClass", "Armor Class"), toString(derived.armor_class));
+		row(locale::get("name_maxActionPoints", "Action Points"), toString(derived.max_ap));
+		row(locale::get("name_meleeDamage", "Melee Damage"), toString(derived.melee_damage));
+
+		y += 10.0f;
+		for(int t : rpg.tag_skills)
+			row(SoldierRPG::skillName(t), stdFormat("%d%%", rpg.skills[t]));
+
+		// "<NAME>'S STORY:"
+		string head = toUpper(name) + locale::get("charSelect_story", "'S STORY:");
+		font.draw(out, float2(546, 48), left, head);
+		drawWrappedText(out, font, 546.0f, 70.0f, 206.0f, 16.0f, green, game::retailPrefabStory(p));
+
+		// CHARACTER SELECTION title plate
+		const auto &stencil = res::getFont("transformers_30");
+		stencil.draw(out, FRect(200, 452, 600, 484),
+					 {Color(232, 196, 104), ColorId::black, HAlign::center, VAlign::center},
+					 locale::get("charSelectMenu_title", "CHARACTER SELECTION"));
 	}
 
   private:
-	void refreshLabels() {
-		if(m_diff_btn)
-			m_diff_btn->setText(format("DIFFICULTY: %", difficultyName(m_difficulty)).c_str());
-		if(m_tough_btn)
-			m_tough_btn->setText(
-				format("TOUGH GUY MODE: %", m_tough_guy ? "On" : "Off").c_str());
+	void cycle(int dir) {
+		int count = (int)game::retailPrefabs().size();
+		m_idx = (m_idx + dir + count) % count;
 	}
 
-	void saveDifficultyConfig() const {
+	void commitSelectedPrefab() const {
+		const auto &p = game::retailPrefabs()[m_idx];
 		Config cfg("game");
-		cfg.difficulty = clamp(m_difficulty, 0, 3);
-		cfg.tough_guy = m_tough_guy;
-		cfg.save();
-	}
-
-	void commitSelectedInitiate() const {
-		const auto &p = s_premade_initiates[m_idx];
-		saveDifficultyConfig();
-
 		SinglePlayerMode::campaignState() = game::CampaignState();
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.difficulty = static_cast<game::Difficulty>(clamp(m_difficulty, 0, 3));
-		cs.tough_guy = m_tough_guy;
-		cs.squad_roster = {p.name};
-
-		SoldierRPG rpg;
-		rpg.str = p.stats[0];
-		rpg.per = p.stats[1];
-		rpg.end = p.stats[2];
-		rpg.cha = p.stats[3];
-		rpg.intel = p.stats[4];
-		rpg.agi = p.stats[5];
-		rpg.lck = p.stats[6];
-		rpg.race = s_race_ids[p.race_idx];
-		rpg.actor_proto = p.female ? "female" : "male";
-		{
-			string port = p.portrait ? string(p.portrait) : string();
-			if(port.starts_with("char/"))
-				port = port.substr(5);
-			rpg.portrait_icon = port;
-		}
-		rpg.tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
-		SinglePlayerMode::finalizeNewSoldier(rpg);
-		cs.soldiers[p.name] = rpg;
+		// Difficulty and Tough Guy: the options / the CharCreate checkbox (config)
+		cs.difficulty = static_cast<game::Difficulty>(clamp(cfg.difficulty, 0, 3));
+		cs.tough_guy = cfg.tough_guy;
+		string name = game::retailPrefabName(p);
+		cs.squad_roster = {name};
+		cs.soldiers[name] = game::retailPrefabSoldier(p);
 	}
 
-	PButton m_diff_btn, m_tough_btn;
 	int m_idx = 0;
-	int m_difficulty = 1;
-	bool m_tough_guy = false;
 };
 
+// Invisible click area (sends button_clicked with its id); draws nothing itself
+class HotArea : public Button {
+  public:
+	HotArea(IRect rect, int id) : Button(rect, "", id) {}
+	void drawContents(Canvas2D &) const override {}
+};
+
+// Retail CharCreate top plates (btn/CName, CAge, CSex, CRace): the label is centred in gold
+// stencil on the plate image.
+class PlateButton : public ImageButton {
+  public:
+	PlateButton(int2 pos, const char *tex, int id)
+		: ImageButton(pos, makeProto(tex), "", ImageButton::mode_normal, id) {}
+	void setLabel(const string &label) { m_label = label; }
+	void drawContents(Canvas2D &out) const override {
+		ImageButton::drawContents(out);
+		const auto &font = res::getFont("transformers_20");
+		FRect r(float2(0, 0), float2(size()));
+		if(isMouseOver())
+			r += float2(1, 1);
+		font.draw(out, r, {Color(232, 196, 104), ColorId::black, HAlign::center, VAlign::center},
+				  m_label);
+	}
+
+  private:
+	static ImageButtonProto makeProto(const char *tex) {
+		ImageButtonProto proto("", format("btn/%_Up", tex), format("btn/%_Dn", tex), "", FRect());
+		proto.sound_name = "butn_bigred";
+		return proto;
+	}
+	string m_label;
+};
+
+// Small retail image button (splus / sminus / tag lamp / check box / arrows) without text
+static PImageButton makeArtButton(int2 pos, const char *up, const char *down, int id,
+								  ImageButton::Mode mode = ImageButton::mode_normal) {
+	ImageButtonProto proto("", up, down, "", FRect());
+	proto.sound_name = "butn_bigred";
+	return make_shared<ImageButton>(pos, std::move(proto), "", mode, id);
+}
+
+// locale key stem of a retail display name: "Melee Weapons" -> "meleeWeapons",
+// "EMP Shielding" -> "empShielding"
+static string retailLocaleStem(const string &name) {
+	string out;
+	bool first = true, upper_next = false;
+	for(char c : name) {
+		if(c == ' ' || c == '-') {
+			if(!out.empty())
+				first = false, upper_next = true;
+			continue;
+		}
+		if(!isalnum((unsigned char)c))
+			continue;
+		if(first)
+			out.push_back((char)tolower(c));
+		else if(upper_next)
+			out.push_back((char)toupper(c)), upper_next = false;
+		else
+			out.push_back(c);
+	}
+	return out;
+}
+
+static void drawScaledText(Canvas2D &out, const Font &font, float2 pos, float scale,
+						   const FontStyle &style, const string &text) {
+	out.pushViewMatrix();
+	out.mulViewMatrix(translation(pos.x, pos.y, 0.0f));
+	out.mulViewMatrix(scaling(scale));
+	font.draw(out, float2(0, 0), style, text);
+	out.popViewMatrix();
+}
+
+// Retail character creation (back/CharCreate.zar, 800x600, WCharacter): NAME / AGE / SEX /
+// RACE plates; SPECIAL rows with odometer counters, rating words and splus/sminus; CHAR PTS
+// counter; Hit Points and derived-stat CRTs; OPTIONAL TRAITS list with tag lamps; SKILLS list
+// with tag lamps and the TAGS counter; the info paper (name + description of the last clicked
+// stat / skill / trait); portrait and sprite wells with ArrowL / ArrowR; HAIR / SKIN / OTHER
+// swatches; the Tough Guy check box; DONE / CANCEL with the char_* validation messages.
 class CharCreateDialog : public ui::Window {
   public:
-	static constexpr const char *s_trait_names[16] = {
-		"Fast Metabolism", "Bruiser",      "Small Frame",   "One Hander",
-		"Finesse",         "Kamikaze",     "Heavy Handed",  "Fast Shot",
-		"Bloody Mess",     "Jinxed",       "Good Natured",  "Chem Reliant",
-		"Chem Resistant",  "Night Person", "Skilled",       "Gifted",
+	enum {
+		id_cancel = 0,
+		id_done = 1,
+		id_race = 11,
+		id_sex = 12,
+		id_age = 14,
+		id_name = 15,
+		id_port_prev = 16,
+		id_port_next = 17,
+		id_rot_prev = 18,
+		id_rot_next = 19,
+		id_stat = 20, // 20 + 2 * i (minus), 21 + 2 * i (plus)
+		id_stat_info = 40,
+		id_tough = 51,
+		id_trait = 100,
+		id_trait_info = 130,
+		id_tag = 200,
+		id_skill_info = 230,
 	};
+
 	static constexpr int s_tag_skill_ids[18] = {
-		(int)SkillId::small_guns,     (int)SkillId::big_guns,
-		(int)SkillId::energy_weapons, (int)SkillId::unarmed,
-		(int)SkillId::melee,          (int)SkillId::throwing,
-		(int)SkillId::first_aid,      (int)SkillId::doctor,
-		(int)SkillId::sneak,          (int)SkillId::lockpick,
-		(int)SkillId::steal,          (int)SkillId::traps,
-		(int)SkillId::science,        (int)SkillId::repair,
-		(int)SkillId::pilot,          (int)SkillId::barter,
-		(int)SkillId::gambling,       (int)SkillId::outdoorsman,
+		(int)SkillId::small_guns,	  (int)SkillId::big_guns,	(int)SkillId::energy_weapons,
+		(int)SkillId::unarmed,		  (int)SkillId::melee,		(int)SkillId::throwing,
+		(int)SkillId::first_aid,	  (int)SkillId::doctor,		(int)SkillId::sneak,
+		(int)SkillId::lockpick,		  (int)SkillId::steal,		(int)SkillId::traps,
+		(int)SkillId::science,		  (int)SkillId::repair,		(int)SkillId::pilot,
+		(int)SkillId::barter,		  (int)SkillId::gambling,	(int)SkillId::outdoorsman,
 	};
 
-	CharCreateDialog(const IRect &rect, int initial_premade_idx = -1) : Window(rect) {
+	// Layout (back/CharCreate.zar pixels)
+	static int statRowY(int i) { return 40 + i * 32; }
+	static int traitRowY(int i) { return 349 + (i % 8) * 12; }
+	static int skillRowY(int i) { return 69 + i * 10; }
+	static IRect portraitRect() { return IRect(660, 32, 740, 137); }
+	static IRect spriteRect() { return IRect(660, 163, 740, 268); }
+
+	CharCreateDialog(const IRect &rect, int prefab_idx = -1) : Window(rect) {
 		Config cfg("game");
-		m_difficulty = clamp(cfg.difficulty, 0, 3);
 		m_tough_guy = cfg.tough_guy;
-		m_tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
+		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
+		for(int i = 0; i < 7; i++)
+			m_stats[i] = race.stat_median[i];
 
-		int w = width(), h = height();
+		m_name_btn = make_shared<PlateButton>(int2(0, 0), "CName", id_name);
+		m_age_btn = make_shared<PlateButton>(int2(135, 0), "CAge", id_age);
+		m_sex_btn = make_shared<PlateButton>(int2(215, 0), "CSex", id_sex);
+		m_race_btn = make_shared<PlateButton>(int2(296, 0), "CRace", id_race);
+		for(auto &b : {m_name_btn, m_age_btn, m_sex_btn, m_race_btn})
+			attach(b);
 
-		// Top bar (y = 10..36): Name | Sex | Age (-/val/+) | Race | Preset
-		int top_y = 10, top_h = 26;
-		// CName: opens the input_single "Change Name:" popup (catalogue §4d.2)
-		m_name_btn = make_shared<Button>(IRect(14, top_y, 180, top_y + top_h), "", 15);
-		attach(m_name_btn);
-
-		m_sex_btn = make_shared<Button>(IRect(184, top_y, 258, top_y + top_h), "", 12);
-		attach(m_sex_btn);
-
-		attach(make_shared<Button>(IRect(262, top_y, 284, top_y + top_h), "-", 13));
-		m_age_btn = make_shared<Button>(IRect(286, top_y, 342, top_y + top_h), "", 999);
-		attach(m_age_btn);
-		attach(make_shared<Button>(IRect(344, top_y, 366, top_y + top_h), "+", 14));
-
-		m_race_btn = make_shared<Button>(IRect(370, top_y, 516, top_y + top_h), "", 11);
-		attach(m_race_btn);
-
-		m_premade_btn = make_shared<Button>(IRect(520, top_y, w - 14, top_y + top_h), "", 10);
-		attach(m_premade_btn);
-
-		// Left column: 7 SPECIAL stats with -/+ buttons + rating words (x = 14..234, y = 60..232)
-		int sy = 60;
-		int srow_h = 22;
-		int sstep = 25;
 		for(int i = 0; i < 7; i++) {
-			attach(make_shared<Button>(IRect(14, sy, 38, sy + srow_h), "-", 20 + i * 2));
-			m_stat_btns[i] = make_shared<Button>(IRect(40, sy, 208, sy + srow_h), "", 999);
-			attach(m_stat_btns[i]);
-			attach(make_shared<Button>(IRect(210, sy, 234, sy + srow_h), "+", 21 + i * 2));
-			sy += sstep;
+			int y = statRowY(i);
+			attach(make_shared<HotArea>(IRect(4, y, 132, y + 22), id_stat_info + i));
+			attach(makeArtButton(int2(136, y + 1), "btn/splus_up", "btn/splus_dn", id_stat + 1 + i * 2));
+			attach(makeArtButton(int2(136, y + 12), "btn/sminus_up", "btn/sminus_dn", id_stat + i * 2));
 		}
 
-		// Lower-left: all 16 retail Optional Traits (compact 2x8 grid, x = 14..404, y = 260..457)
-		int ty0 = 260;
-		int trow_h = 22;
-		int tstep = 25;
 		for(int i = 0; i < 16; i++) {
-			int col = i % 2;
-			int row = i / 2;
-			int tx0 = col == 0 ? 14 : 212;
-			int tx1 = col == 0 ? 206 : 404;
-			int ty = ty0 + row * tstep;
-			m_trait_btns[i] = make_shared<Button>(IRect(tx0, ty, tx1, ty + trow_h), "", 100 + i);
+			int y = traitRowY(i);
+			int2 lamp = i < 8 ? int2(10, y) : int2(279, y);
+			m_trait_btns[i] = makeArtButton(lamp, "btn/tag_up", "btn/tag_dn", id_trait + i,
+											ImageButton::mode_toggle);
 			attach(m_trait_btns[i]);
+			int x0 = i < 8 ? 30 : 152;
+			m_trait_info[i] = make_shared<HotArea>(IRect(x0, y - 1, x0 + 120, y + 12), id_trait_info + i);
+			attach(m_trait_info[i]);
 		}
 
-		// Right column: all 18 retail Tag Skills (compact 2x9 grid, x = 410..w-14, y = 60..344)
-		int rx0 = 410, rx1 = w - 14;
-		int rcol_w = (rx1 - rx0 - 4) / 2;
-		int ky0 = 60;
-		int krow_h = 22;
-		int kstep = 25;
 		for(int i = 0; i < 18; i++) {
-			int col = i % 2;
-			int row = i / 2;
-			int kx0 = col == 0 ? rx0 : (rx0 + rcol_w + 4);
-			int kx1 = col == 0 ? (rx0 + rcol_w) : rx1;
-			int ky = ky0 + row * kstep;
-			m_tag_btns[i] = make_shared<Button>(IRect(kx0, ky, kx1, ky + krow_h), "", 200 + i);
+			int y = skillRowY(i);
+			m_tag_btns[i] = makeArtButton(int2(309, y), "btn/tag_up", "btn/tag_dn", id_tag + i,
+										  ImageButton::mode_toggle);
 			attach(m_tag_btns[i]);
+			attach(make_shared<HotArea>(IRect(334, y, 576, y + 10), id_skill_info + i));
 		}
 
-		// Portrait and sprite preview with ArrowL/ArrowR (retail CharCreate right panel)
-		{
-			IRect pr = portraitRect(), sr = spriteRect();
-			m_portrait_btns[0] = make_shared<Button>(IRect(pr.x() - 24, pr.y() + 38, pr.x() - 2, pr.y() + 62), "<", 16);
-			m_portrait_btns[1] = make_shared<Button>(IRect(pr.ex() + 2, pr.y() + 38, pr.ex() + 24, pr.y() + 62), ">", 17);
-			m_rotate_btns[0] = make_shared<Button>(IRect(sr.x() - 24, sr.y() + 38, sr.x() - 2, sr.y() + 62), "<", 18);
-			m_rotate_btns[1] = make_shared<Button>(IRect(sr.ex() + 2, sr.y() + 38, sr.ex() + 24, sr.y() + 62), ">", 19);
-			for(auto *b : {&m_portrait_btns[0], &m_portrait_btns[1], &m_rotate_btns[0], &m_rotate_btns[1]})
-				attach(*b);
-		}
+		IRect pr = portraitRect(), sr = spriteRect();
+		attach(makeArtButton(int2(622, pr.y() + 69), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_port_prev));
+		attach(makeArtButton(int2(752, pr.y() + 69), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_port_next));
+		attach(makeArtButton(int2(622, sr.y() + 63), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_rot_prev));
+		attach(makeArtButton(int2(752, sr.y() + 63), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_rot_next));
 
-		m_diff_btn = make_shared<Button>(IRect(rx0, 412, rx1, 436), "", 50);
-		attach(m_diff_btn);
-		m_tough_btn = make_shared<Button>(IRect(rx0, 440, rx1, 464), "", 51);
+		m_tough_btn = makeArtButton(int2(639, 400), "btn/check_up", "btn/check_dn", id_tough,
+									ImageButton::mode_toggle);
 		attach(m_tough_btn);
 
-		// Bottom bar: START CAMPAIGN | CANCEL
-		attach(make_shared<Button>(IRect(w - 284, h - 40, w - 124, h - 10), "START CAMPAIGN", 1));
-		attach(make_shared<Button>(IRect(w - 114, h - 40, w - 14, h - 10), "CANCEL", 0));
+		attach(makeSmallButton(int2(320, 441), locale::get("genericGui_done", "DONE"), id_done));
+		attach(makeSmallButton(int2(451, 441), locale::get("genericGui_cancel", "CANCEL"), id_cancel));
 
-		if(initial_premade_idx >= 0 && initial_premade_idx < arraySize(s_premade_initiates))
-			applyPremade(initial_premade_idx);
+		if(prefab_idx >= 0 && prefab_idx < (int)game::retailPrefabs().size())
+			applyPrefab(prefab_idx);
 		else
 			refreshLabels();
 	}
@@ -1323,36 +1183,21 @@ class CharCreateDialog : public ui::Window {
 
 	bool onEvent(const Event &event) override {
 		if(event.type == Event::button_clicked) {
-			if(event.value == 0) {
+			int id = event.value;
+			if(id == id_cancel) {
 				close(0);
 				return true;
 			}
-			if(event.value == 1) {
-				commitCharacterAndConfig();
-				close(1);
-				return true;
-			}
-			if(event.value == 10) { // Cycle Custom -> 6 premade initiates
-				int total = arraySize(s_premade_initiates);
-				m_premade_idx = (m_premade_idx + 2) % (total + 1) - 1;
-				if(m_premade_idx >= 0) {
-					applyPremade(m_premade_idx);
-				} else {
-					m_name = "Initiate";
-					m_portrait_idx = 0;
-					m_female = false;
-					m_age = 24;
-					m_race_idx = 0;
-					int def_stats[7] = {6, 6, 6, 5, 6, 6, 5};
-					for(int i = 0; i < 7; i++)
-						m_stats[i] = def_stats[i];
-					m_tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak,
-									(int)SkillId::outdoorsman};
-					refreshLabels();
+			if(id == id_done) {
+				if(string err = validationError(); !err.empty())
+					showError(err);
+				else {
+					commitCharacterAndConfig();
+					close(1);
 				}
 				return true;
 			}
-			if(event.value == 11) { // Cycle race
+			if(id == id_race) {
 				m_race_idx = (m_race_idx + 1) % arraySize(s_race_labels);
 				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				for(int i = 0; i < 7; i++)
@@ -1367,82 +1212,88 @@ class CharCreateDialog : public ui::Window {
 				refreshLabels();
 				return true;
 			}
-			if(event.value == 15) { // CName -> input_single
+			if(id == id_name) { // CName -> input_single
 				m_name_popup = make_shared<io::InputSingleDialog>(
 					size() / 2, locale::get("charCreate_nameTitle", "NAME"),
 					locale::get("charCreate_nameSub", "Change Name:"), m_name, 16);
 				attach(m_name_popup, true);
 				return true;
 			}
-			if(event.value == 16 || event.value == 17) { // portrait ArrowL / ArrowR
+			if(id == id_port_prev || id == id_port_next) {
 				int count = max(1, (int)portraitList().size());
-				m_portrait_idx = (m_portrait_idx + (event.value == 17 ? 1 : count - 1)) % count;
+				m_portrait_idx = (m_portrait_idx + (id == id_port_next ? 1 : count - 1)) % count;
 				return true;
 			}
-			if(event.value == 18 || event.value == 19) { // rotate the sprite preview
-				m_preview_dir = (m_preview_dir + (event.value == 19 ? 1 : 7)) % 8;
+			if(id == id_rot_prev || id == id_rot_next) {
+				m_preview_dir = (m_preview_dir + (id == id_rot_next ? 1 : 7)) % 8;
 				return true;
 			}
-			if(event.value == 12) { // Toggle sex
+			if(id == id_sex) {
 				m_female = !m_female;
 				m_portrait_idx = 0;
 				refreshLabels();
 				return true;
 			}
-			if(event.value == 13) { // Age -
-				m_age = max(16, m_age - 1);
+			if(id == id_age) { // CAge: the retail age picker is undocumented; cycles 16..35
+				m_age = m_age >= 35 ? 16 : m_age + 1;
 				refreshLabels();
 				return true;
 			}
-			if(event.value == 14) { // Age +
-				m_age = min(35, m_age + 1);
-				refreshLabels();
-				return true;
-			}
-			if(event.value >= 20 && event.value < 34) {
-				int idx = (event.value - 20) / 2;
-				bool inc = ((event.value - 20) % 2) == 1;
+			if(id >= id_stat && id < id_stat + 14) {
+				int idx = (id - id_stat) / 2;
+				bool inc = ((id - id_stat) % 2) == 1;
 				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				if(inc) {
 					if(pointsLeft() > 0 && m_stats[idx] < race.stat_max[idx])
 						m_stats[idx]++;
-				} else {
-					if(m_stats[idx] > race.stat_min[idx])
-						m_stats[idx]--;
+				} else if(m_stats[idx] > race.stat_min[idx]) {
+					m_stats[idx]--;
 				}
-				m_premade_idx = -1;
+				m_info = {Info::stat, idx};
 				refreshLabels();
 				return true;
 			}
-			if(event.value >= 100 && event.value < 116) { // Toggle trait (max 2)
-				string tname = traitName(event.value - 100);
+			if(id >= id_stat_info && id < id_stat_info + 7) {
+				m_info = {Info::stat, id - id_stat_info};
+				return true;
+			}
+			if(id >= id_trait && id < id_trait + 16) { // trait lamp (max 2: char_traitserr)
+				string tname = traitName(id - id_trait);
 				auto it = std::find(m_selected_traits.begin(), m_selected_traits.end(), tname);
-				if(it != m_selected_traits.end()) {
+				if(it != m_selected_traits.end())
 					m_selected_traits.erase(it);
-				} else if(m_selected_traits.size() < 2) {
+				else if(m_selected_traits.size() < 2)
 					m_selected_traits.push_back(tname);
-				}
+				else
+					showError(locale::get("char_traitserr", "You already have the maximum of two traits!"));
+				m_info = {Info::trait, id - id_trait};
 				refreshLabels();
 				return true;
 			}
-			if(event.value >= 200 && event.value < 218) { // Toggle tag skill (max 3)
-				int sk = s_tag_skill_ids[event.value - 200];
+			if(id >= id_trait_info && id < id_trait_info + 16) {
+				m_info = {Info::trait, id - id_trait_info};
+				return true;
+			}
+			if(id >= id_tag && id < id_tag + 18) { // tag lamp (max 3: char_tagserr)
+				int sk = s_tag_skill_ids[id - id_tag];
 				auto it = std::find(m_tag_skills.begin(), m_tag_skills.end(), sk);
-				if(it != m_tag_skills.end()) {
+				if(it != m_tag_skills.end())
 					m_tag_skills.erase(it);
-				} else if((int)m_tag_skills.size() < maxTagSkills()) {
+				else if((int)m_tag_skills.size() < maxTagSkills())
 					m_tag_skills.push_back(sk);
-				}
+				else
+					showError(locale::get("char_tagserr", "You already have the maximum of three tag skills!"));
+				m_info = {Info::skill, id - id_tag};
 				refreshLabels();
 				return true;
 			}
-			if(event.value == 50) {
-				m_difficulty = (m_difficulty + 1) % 4;
-				refreshLabels();
+			if(id >= id_skill_info && id < id_skill_info + 18) {
+				m_info = {Info::skill, id - id_skill_info};
 				return true;
 			}
-			if(event.value == 51) {
+			if(id == id_tough) {
 				m_tough_guy = !m_tough_guy;
+				m_info = {Info::tough_guy, 0};
 				refreshLabels();
 				return true;
 			}
@@ -1452,14 +1303,17 @@ class CharCreateDialog : public ui::Window {
 				string name = m_name_popup->text();
 				size_t first = name.find_first_not_of(" \t");
 				size_t last = name.find_last_not_of(" \t");
-				if(first != string::npos)
-					m_name = name.substr(first, last - first + 1);
+				m_name = first == string::npos ? string() : name.substr(first, last - first + 1);
 			}
 			m_name_popup.reset();
 			refreshLabels();
 			return true;
+		} else if(event.type == Event::window_closed && m_error_box &&
+				  event.source == m_error_box.get()) {
+			m_error_box.reset();
+			return true;
 		} else if(event.type == Event::escape) {
-			if(m_name_popup)
+			if(m_name_popup || m_error_box)
 				return false;
 			close(0);
 			return true;
@@ -1468,155 +1322,244 @@ class CharCreateDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		int w = width(), h = height();
-		FRect r(float2(0, 0), float2(w, h));
-		PVImageView back = res::getGuiTexture("back/CharCreate");
-		if(!back)
-			back = res::getGuiTexture("back/CharReview");
-		if(!back)
-			back = res::getGuiTexture("back/Menu");
-		if(back) {
+		FRect r(float2(0, 0), float2(width(), height()));
+		if(PVImageView back = res::getGuiTexture("back/CharCreate")) {
 			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
 			out.addFilledRect(r);
-			// Subtle tint only (<= 0.12) so native retail CharCreate.zar artwork shines through
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(r, FColor(0.02f, 0.03f, 0.02f, 0.10f));
-			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
+			out.setMaterial({});
 		} else {
 			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
 		}
 
-		const auto &font = res::getFont(WindowStyle::fonts[0]);
+		const auto &font = res::getFont("liberation_16");
+		const auto &digits = res::getFont("liberation_24");
+		const auto &stencil = res::getFont("transformers_20");
+		const auto &stencil30 = res::getFont("transformers_30");
+		const Color green(60, 248, 0), red(255, 60, 40), gold(232, 196, 104), counter(225, 225, 215);
+		FontStyle green_left{green, ColorId::black, HAlign::left, VAlign::top};
+		const float small = 0.72f;
 
-		// Left column header: SPECIAL + Points Left
-		int pts = pointsLeft();
-		Color pts_col = pts > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
-		font.draw(out, float2(16.0f, 42.0f), {pts_col, ColorId::black},
-				  format("SPECIAL  Points Left: %", pts));
+		SoldierRPG rpg = previewSoldier();
+		int special[7];
+		retailSpecial(rpg, special);
+		auto derived = retailDerivedStats(rpg);
+		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 
-		// Middle-upper: Derived Stats CRT box (x = 240..404, y = 44..234)
-		IRect info_box(240, 44, 404, 234);
-		out.setMaterial({});
-		out.addFilledRect(FRect(info_box), FColor(0.02f, 0.06f, 0.03f, 0.84f));
-		out.addRect(FRect(info_box), FColor(0.32f, 0.50f, 0.30f, 0.92f));
+		auto drawCounter = [&](IRect well, int value) {
+			digits.draw(out, FRect(well), {counter, ColorId::black, HAlign::center, VAlign::center},
+						stdFormat("%02d", clamp(value, 0, 99)));
+		};
 
-		bool has_kamikaze = hasTrait("Kamikaze");
-		bool has_small_frame = hasTrait("Small Frame");
-		bool has_finesse = hasTrait("Finesse");
-		bool has_bruiser = hasTrait("Bruiser");
+		// SPECIAL rows: stencil label, odometer, rating word (red outside the racial range)
+		static const char *short_names[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+		for(int i = 0; i < 7; i++) {
+			int y = statRowY(i);
+			stencil30.draw(out, FRect(4, y - 2, 36, y + 24),
+						   {gold, ColorId::black, HAlign::center, VAlign::center}, short_names[i]);
+			drawCounter(IRect(40, y, 72, y + 22), special[i]);
+			bool bad = m_stats[i] < race.stat_min[i] || m_stats[i] > race.stat_max[i];
+			drawScaledText(out, font, float2(77, y + 6), small,
+						   {bad ? red : green, ColorId::black}, specialRatingWord(special[i]));
+		}
+		stencil.draw(out, FRect(8, 278, 104, 302), {gold, ColorId::black, HAlign::left, VAlign::center},
+					   toUpper(locale::get("name_charPoints", "Char Pts:")));
+		drawCounter(IRect(108, 279, 143, 301), pointsLeft());
 
-		int hp = 15 + m_stats[0] + 2 * m_stats[2];
-		int ap = max(1, 6 + (m_stats[5] + 1) / 2 - (has_bruiser ? 2 : 0));
-		int ac = has_kamikaze ? 0 : m_stats[5];
-		int carry = 25 + m_stats[0] * (has_small_frame ? 15 : 25);
-		int crit = m_stats[6] + (has_finesse ? 10 : 0);
-
-		float ix = float(info_box.x() + 10);
-		float iy = float(info_box.y() + 8);
-		font.draw(out, float2(ix, iy), {Color(255, 200, 0), ColorId::black}, "DERIVED STATS");
-		iy += 24.0f;
-		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("HP:        %", hp));
-		iy += 20.0f;
-		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("AP:        %", ap));
-		iy += 20.0f;
-		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("AC:        %", ac));
-		iy += 20.0f;
-		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Carry Wt:  %", carry));
-		iy += 20.0f;
-		// No Sequence: retail creation does not show it (retail_lab FINDINGS §17)
-		font.draw(out, float2(ix, iy), {Color(195, 235, 200), ColorId::black},
-				  format("Crit:      %%", crit, "%"));
-		iy += 22.0f;
-		font.draw(out, float2(ix, iy), {Color(150, 195, 155), ColorId::black},
-				  format("Age %, %", m_age, m_female ? "Female" : "Male"));
-
-		// Lower-left: 16 Optional Traits header + active trait highlight borders
-		font.draw(out, float2(16.0f, 240.0f), {Color(255, 200, 0), ColorId::black},
-				  format("OPTIONAL TRAITS  (%/2 Selected)", (int)m_selected_traits.size()));
-		for(int i = 0; i < 16; i++) {
-			if(m_trait_btns[i] && hasTrait(traitName(i))) {
-				IRect br = m_trait_btns[i]->rect();
-				out.setMaterial({});
-				out.addRect(FRect(float(br.x() - 1), float(br.y() - 1), float(br.ex() + 1),
-								  float(br.ey() + 1)),
-							FColor(0.95f, 0.80f, 0.18f, 0.98f));
-			}
+		// Hit Points CRT and the derived statistics CRT
+		drawScaledText(out, font, float2(170, 46), small, green_left,
+					   format("% %/%", locale::get("name_maxHitPoints", "Hit Points"), derived.max_hp,
+							  derived.max_hp));
+		int dmg_res = derived.resist[0];
+		struct DerivedRow {
+			const char *label;
+			string value;
+		} rows[] = {
+			{"Armor Class", toString(derived.armor_class)},
+			{"Melee Dmg.", toString(derived.melee_damage)},
+			{"Bonus Dmg.", stdFormat("%d%%", derived.bonus_damage)},
+			{"Damage Res.", stdFormat("%d%%", dmg_res)},
+			{"Poison Res.", stdFormat("%d%%", derived.poison_resist)},
+			{"Rad. Res.", stdFormat("%d%%", derived.rad_resist)},
+			{"Action Pts.", toString(derived.max_ap)},
+			{"Carry Wt.", toString(derived.carry_weight)},
+			{"Heal Rate", toString(derived.heal_rate)},
+			{"Crit. Chance", toString(derived.crit_chance)},
+			{"Skill rate", toString(derived.skill_rate)},
+			{"Perk rate", toString(derived.perk_rate)},
+		};
+		for(int n = 0; n < arraySize(rows); n++) {
+			float y = 172.0f + n * 11.0f;
+			drawScaledText(out, font, float2(170, y), small, green_left, rows[n].label);
+			drawScaledText(out, font, float2(250, y), small, green_left, rows[n].value);
 		}
 
-		// Summary & Mission 1 strip (x = 14..404, y = 464..h-10) — plenty of room, never clips
-		IRect status_strip(14, 464, 404, h - 10);
-		out.setMaterial({});
-		out.addFilledRect(FRect(status_strip), FColor(0.02f, 0.06f, 0.03f, 0.84f));
-		out.addRect(FRect(status_strip), FColor(0.32f, 0.50f, 0.30f, 0.90f));
-		string trait_summary = "Traits: ";
-		if(m_selected_traits.empty()) {
-			trait_summary += "None (max 2)";
-		} else {
-			for(size_t i = 0; i < m_selected_traits.size(); i++) {
-				if(i > 0)
-					trait_summary += ", ";
-				trait_summary += m_selected_traits[i];
-			}
-		}
-		font.draw(out, float2(float(status_strip.x() + 10), float(status_strip.y() + 8)),
-				  {Color(195, 235, 200), ColorId::black}, trait_summary);
-		if(m_tough_guy) {
-			font.draw(out, float2(float(status_strip.x() + 10), float(status_strip.y() + 34)),
-					  {Color(255, 160, 80), ColorId::black},
-					  "Mission 1: Brahmin Wood  (Tough Guy)");
-		} else {
-			font.draw(out, float2(float(status_strip.x() + 10), float(status_strip.y() + 34)),
-					  {Color(150, 210, 160), ColorId::black}, "Mission 1: Brahmin Wood");
+		// OPTIONAL TRAITS
+		stencil30.draw(out, FRect(30, 318, 270, 344), {gold, ColorId::black, HAlign::center, VAlign::center},
+					   toUpper(locale::get("name_otraits", "Optional Traits")));
+		auto traits = raceTraits();
+		for(int i = 0; i < (int)traits.size() && i < 16; i++) {
+			string label = locale::get(("short_" + retailLocaleStem(traits[i])).c_str(), traits[i].c_str());
+			int x = i < 8 ? 32 : 154;
+			drawScaledText(out, font, float2(x, traitRowY(i)), small,
+						   {hasTrait(traits[i]) ? Color(255, 255, 255) : green, ColorId::black}, label);
 		}
 
-		// Right column: 18 Tag Skills header + tagged highlight borders + Campaign Settings header
-		int tags_left = max(0, maxTagSkills() - (int)m_tag_skills.size());
-		Color tag_col = tags_left > 0 ? Color(255, 210, 60) : Color(160, 235, 165);
-		font.draw(out, float2(412.0f, 42.0f), {tag_col, ColorId::black},
-				  format("TAG SKILLS  (Tags Left: %/%)", tags_left, maxTagSkills()));
+		// SKILLS with the TAGS counter
+		stencil30.draw(out, FRect(322, 38, 420, 62), {gold, ColorId::black, HAlign::left, VAlign::center},
+					   toUpper(locale::get("name_skills", "Skills")));
+		drawCounter(IRect(488, 40, 516, 62), max(0, maxTagSkills() - (int)m_tag_skills.size()));
+		stencil30.draw(out, FRect(528, 38, 590, 62), {gold, ColorId::black, HAlign::left, VAlign::center},
+					   "TAGS");
 		for(int i = 0; i < 18; i++) {
-			if(m_tag_btns[i] && isSkillTagged(s_tag_skill_ids[i])) {
-				IRect br = m_tag_btns[i]->rect();
-				out.setMaterial({});
-				out.addRect(FRect(float(br.x() - 1), float(br.y() - 1), float(br.ex() + 1),
-								  float(br.ey() + 1)),
-							FColor(0.38f, 0.95f, 0.45f, 0.98f));
-			}
+			int sk = s_tag_skill_ids[i];
+			Color c = isSkillTagged(sk) ? Color(255, 255, 255) : green;
+			drawScaledText(out, font, float2(338, skillRowY(i) - 1), small, {c, ColorId::black},
+						   skillLabel(sk));
+			drawScaledText(out, font, float2(536, skillRowY(i) - 1), small, {c, ColorId::black},
+						   stdFormat("%d%%", rpg.skills[sk]));
 		}
+
+		drawInfoPaper(out);
+
+		// HAIR / SKIN / OTHER swatches (colours of the retail default; recolouring is not
+		// supported by the sprite renderer)
+		const char *swatch_keys[3] = {"charCreate_colorHair", "charCreate_colorSkin", "charCreate_colorOther"};
+		const char *swatch_defs[3] = {"HAIR", "SKIN", "OTHER"};
+		const FColor swatch_cols[3] = {FColor(0.78f, 0.72f, 0.05f), FColor(0.72f, 0.55f, 0.36f),
+									   FColor(0.75f, 0.05f, 0.02f)};
+		for(int i = 0; i < 3; i++) {
+			float y = 286.0f + i * 31.0f;
+			out.setMaterial({});
+			out.addFilledRect(FRect(651, y, 672, y + 22), FColor(0.12f, 0.10f, 0.06f));
+			out.addFilledRect(FRect(653, y + 2, 670, y + 20), swatch_cols[i]);
+			stencil30.draw(out, FRect(680, y - 2, 790, y + 24),
+						   {gold, ColorId::black, HAlign::left, VAlign::center},
+						   locale::get(swatch_keys[i], swatch_defs[i]));
+		}
+		font.draw(out, float2(667, 398), {Color(220, 210, 180), ColorId::black},
+				  locale::get("option_toughGuy", "Tough Guy"));
 
 		drawPortraitAndPreview(out);
 	}
 
   private:
-	void applyPremade(int idx) {
-		m_premade_idx = idx;
-		const auto &p = s_premade_initiates[idx];
-		m_name = p.name;
-		m_portrait_idx = 0;
-		auto ports = portraitList();
-		string want = string(p.portrait).starts_with("char/") ? string(p.portrait).substr(5) : p.portrait;
-		for(int n = 0; n < (int)ports.size(); n++)
-			if(ports[n] == want)
-				m_portrait_idx = n;
+	struct Info {
+		enum Kind { none, stat, skill, trait, tough_guy };
+		Kind kind = none;
+		int idx = 0;
+	};
+
+	static PImageButton makeSmallButton(int2 pos, const char *title, int id) {
+		ImageButtonProto proto("btn/small/7", "btn/small/up", "btn/small/dn", "transformers_20",
+							   FRect(0.25f, 0.0f, 0.98f, 1.0f));
+		proto.sound_name = "butn_bigred";
+		return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal, id);
+	}
+
+	static string skillLabel(int sk) {
+		string name = SoldierRPG::skillName(sk);
+		return locale::get(("name_" + retailLocaleStem(name)).c_str(), name.c_str());
+	}
+
+	// Info paper: name + description (locale stat.txt / skill.txt / trait.txt desc_*)
+	void drawInfoPaper(Canvas2D &out) const {
+		string title, desc;
+		static const char *stat_stems[7] = {"strength", "perception", "endurance", "charisma",
+											"intelligence", "agility", "luck"};
+		if(m_info.kind == Info::stat) {
+			string stem = stat_stems[m_info.idx];
+			title = locale::get(("name_" + stem).c_str(), stem.c_str());
+			desc = locale::get(("desc_" + stem).c_str(), "");
+		} else if(m_info.kind == Info::skill) {
+			int sk = s_tag_skill_ids[m_info.idx];
+			title = skillLabel(sk);
+			desc = locale::get(("desc_" + retailLocaleStem(SoldierRPG::skillName(sk))).c_str(), "");
+		} else if(m_info.kind == Info::trait) {
+			string t = traitName(m_info.idx);
+			if(t.empty())
+				return;
+			string stem = retailLocaleStem(t);
+			title = locale::get(("name_" + stem).c_str(), t.c_str());
+			desc = locale::get(("desc_" + stem).c_str(), "");
+		} else if(m_info.kind == Info::tough_guy) {
+			title = locale::get("option_toughGuy", "Tough Guy");
+			desc = locale::get("optionHelp_toughGuy",
+							   "This option is for advanced players only.  You will only be allowed to "
+							   "save your game while inside Brotherhood bunkers, and you will gain 30% "
+							   "more XP rewards.");
+		} else {
+			return;
+		}
+		const Color ink(40, 30, 16);
+		res::getFont("transformers_30").draw(out, FRect(316, 266, 580, 294),
+											 {ink, ColorId::transparent, HAlign::left, VAlign::center},
+											 toUpper(title));
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(FRect(316, 296, 586, 297), FColor(0.16f, 0.12f, 0.06f, 0.8f));
+		out.setMaterial({});
+		drawWrappedText(out, res::getFont("liberation_16"), 318.0f, 302.0f, 262.0f, 17.0f, ink, desc);
+	}
+
+	void showError(const string &msg) {
+		if(m_error_box)
+			return;
+		m_error_box = make_shared<io::WarningDialog>(size() / 2, msg);
+		attach(m_error_box, true);
+	}
+
+	// Retail DONE checks (gui_text char_nameerror / char_statsused / char_statsrange / char_tagsused)
+	string validationError() const {
+		if(m_name.empty())
+			return locale::get("char_nameerror",
+							   "You must choose a name, click on the name button to set your name.");
+		if(pointsLeft() > 0)
+			return locale::get("char_statsused",
+							   "You must use all character points before starting the game!");
+		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
+		for(int i = 0; i < 7; i++)
+			if(m_stats[i] < race.stat_min[i] || m_stats[i] > race.stat_max[i])
+				return locale::get("char_statsrange", "All stats must be within valid ranges (not "
+													  "red) before starting the game!");
+		if((int)m_tag_skills.size() < maxTagSkills())
+			return locale::get("char_tagsused",
+							   "You must select all tag skills before starting the game!");
+		return {};
+	}
+
+	void applyPrefab(int idx) {
+		const auto &p = game::retailPrefabs()[idx];
+		m_name = game::retailPrefabName(p);
 		m_female = p.female;
 		m_age = p.age;
-		m_race_idx = p.race_idx;
+		m_race_idx = 0;
+		m_portrait_idx = 0;
+		auto ports = portraitList();
+		for(int n = 0; n < (int)ports.size(); n++)
+			if(ports[n] == p.key)
+				m_portrait_idx = n;
 		for(int i = 0; i < 7; i++)
-			m_stats[i] = p.stats[i];
+			m_stats[i] = p.special[i];
 		m_tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
 		m_selected_traits.clear();
+		for(auto *t : p.traits)
+			if(t)
+				m_selected_traits.emplace_back(t);
 		refreshLabels();
 	}
 
+	// Retail pool: racial median SPECIAL + 5 (humans 35 + 5 = 40)
+	int pointPool() const {
+		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
+		int sum = 5;
+		for(int i = 0; i < 7; i++)
+			sum += race.stat_median[i];
+		return sum;
+	}
 	int pointsLeft() const {
 		int sum = 0;
 		for(int i = 0; i < 7; i++)
 			sum += m_stats[i];
-		return 40 - sum;
+		return pointPool() - sum;
 	}
 
 	// Traits offered for the current race (perks.xml races): the optional traits the race may
@@ -1644,17 +1587,6 @@ class CharCreateDialog : public ui::Window {
 										  name) != m_selected_traits.end();
 	}
 
-	// Retail CharCreate right panel, scaled from back/CharCreate.zar (800x600): portrait well
-	// (660,32)-(740,137) and sprite well (660,163)-(740,268); here placed in the right column
-	// below the skills (FreeFT layout).
-	IRect portraitRect() const {
-		int x = 410 + 26, y = 290;
-		return IRect(x, y, x + 75, y + 100);
-	}
-	IRect spriteRect() const {
-		int x = width() - 14 - 24 - 90, y = 290;
-		return IRect(x, y, x + 90, y + 100);
-	}
 	// Portrait choices: the retail MP portrait sets per race/sex (gui/char/mp_*), humans also
 	// get the CORE_prefab initiates. Retail's own SP list is not documented.
 	vector<string> portraitList() const {
@@ -1666,10 +1598,10 @@ class CharCreateDialog : public ui::Window {
 		};
 		if(race == "human") {
 			if(m_female) {
+				out = {"CORE_prefab4", "CORE_prefab5"};
 				add("mp_hf", 1, 16);
 			} else {
-				add("CORE_prefab", 1, 5, false);
-				out.push_back("CORE_rex");
+				out = {"CORE_prefab1", "CORE_prefab2", "CORE_prefab3"};
 				add("mp_hm", 1, 16);
 			}
 		} else if(race == "super_mutant") {
@@ -1706,17 +1638,12 @@ class CharCreateDialog : public ui::Window {
 
 	void drawPortraitAndPreview(Canvas2D &out) const {
 		IRect pr = portraitRect(), sr = spriteRect();
-		out.setMaterial({});
-		out.addFilledRect(FRect(pr), FColor(0.0f, 0.06f, 0.0f, 1.0f));
-		out.addFilledRect(FRect(sr), FColor(0.10f, 0.09f, 0.07f, 1.0f));
 		// Retail shows the portrait as a green hologram
 		if(auto tex = res::getGuiTexture(("char/" + portraitName()).c_str())) {
 			out.setMaterial({tex, IColor(FColor(0.55f, 1.0f, 0.45f, 1.0f)), SimpleBlendingMode::normal});
 			out.addFilledRect(FRect(pr));
+			out.setMaterial({});
 		}
-		out.setMaterial({});
-		out.addRect(FRect(pr), FColor(0.32f, 0.50f, 0.30f, 0.92f));
-		out.addRect(FRect(sr), FColor(0.45f, 0.38f, 0.26f, 0.92f));
 
 		// Rotating sprite preview: idle (stand, unarmed) frame of the race's actor sprite
 		const auto &proto = getProto(actorProtoName(), ProtoId::actor);
@@ -1759,89 +1686,7 @@ class CharCreateDialog : public ui::Window {
 		return std::find(m_tag_skills.begin(), m_tag_skills.end(), sk) != m_tag_skills.end();
 	}
 
-	void refreshLabels() {
-		if(m_name_btn)
-			m_name_btn->setText(format("%: %", locale::get("charCreate_nameTitle", "NAME"), m_name).c_str());
-		if(m_sex_btn)
-			m_sex_btn->setText(m_female ? "Female" : "Male");
-		if(m_age_btn)
-			m_age_btn->setText(format("Age: %", m_age).c_str());
-		if(m_race_btn)
-			m_race_btn->setText(format("Race: %", s_race_labels[m_race_idx]).c_str());
-		if(m_premade_btn) {
-			const char *plabel = (m_premade_idx >= 0 && m_premade_idx < arraySize(s_premade_initiates)) ?
-									 s_premade_initiates[m_premade_idx].name :
-									 "Custom";
-			m_premade_btn->setText(format("Preset: %", plabel).c_str());
-		}
-
-		for(int i = 0; i < 7; i++) {
-			if(m_stat_btns[i])
-				m_stat_btns[i]->setText(
-					format("%: % (%)", s_stat_names[i], m_stats[i], specialRatingWord(m_stats[i]))
-						.c_str());
-		}
-
-		for(int i = 0; i < 16; i++) {
-			if(m_trait_btns[i]) {
-				string tname = traitName(i);
-				bool sel = hasTrait(tname);
-				m_trait_btns[i]->setVisible(!tname.empty());
-				m_trait_btns[i]->setText(format("% %", sel ? "[X]" : "[ ]", tname).c_str());
-			}
-		}
-
-		SoldierRPG base_rpg;
-		base_rpg.str = m_stats[0];
-		base_rpg.per = m_stats[1];
-		base_rpg.end = m_stats[2];
-		base_rpg.cha = m_stats[3];
-		base_rpg.intel = m_stats[4];
-		base_rpg.agi = m_stats[5];
-		base_rpg.lck = m_stats[6];
-		base_rpg.race = s_race_ids[m_race_idx];
-		base_rpg.tag_skills = m_tag_skills;
-		base_rpg.traits = m_selected_traits;
-		SinglePlayerMode::finalizeNewSoldier(base_rpg);
-		for(int i = 0; i < 18; i++) {
-			if(m_tag_btns[i]) {
-				int sk = s_tag_skill_ids[i];
-				bool tagged = isSkillTagged(sk);
-				int val = base_rpg.skills[sk];
-				if(tagged)
-					m_tag_btns[i]->setText(
-						stdFormat("*%s %d%%", SoldierRPG::skillName(sk), val).c_str());
-				else
-					m_tag_btns[i]->setText(
-						stdFormat("%s %d%%", SoldierRPG::skillName(sk), val).c_str());
-			}
-		}
-
-		if(m_diff_btn)
-			m_diff_btn->setText(format("DIFFICULTY: %", difficultyName(m_difficulty)).c_str());
-		if(m_tough_btn)
-			m_tough_btn->setText(
-				format("TOUGH GUY MODE: %", m_tough_guy ? "On" : "Off").c_str());
-	}
-
-	void commitCharacterAndConfig() {
-		string raw_name = m_name;
-		size_t first = raw_name.find_first_not_of(" \t\r\n");
-		size_t last = raw_name.find_last_not_of(" \t\r\n");
-		string char_name = (first == string::npos) ? string("Rex") :
-													 raw_name.substr(first, last - first + 1);
-
-		Config cfg("game");
-		cfg.difficulty = clamp(m_difficulty, 0, 3);
-		cfg.tough_guy = m_tough_guy;
-		cfg.save();
-
-		SinglePlayerMode::campaignState() = game::CampaignState();
-		auto &cs = SinglePlayerMode::campaignState();
-		cs.difficulty = static_cast<game::Difficulty>(clamp(m_difficulty, 0, 3));
-		cs.tough_guy = m_tough_guy;
-		cs.squad_roster = {char_name};
-
+	SoldierRPG previewSoldier() const {
 		SoldierRPG rpg;
 		rpg.str = m_stats[0];
 		rpg.per = m_stats[1];
@@ -1851,32 +1696,62 @@ class CharCreateDialog : public ui::Window {
 		rpg.agi = m_stats[5];
 		rpg.lck = m_stats[6];
 		rpg.race = s_race_ids[m_race_idx];
-		rpg.actor_proto = actorProtoName();
-		rpg.portrait_icon = portraitName();
 		rpg.tag_skills = m_tag_skills;
 		rpg.traits = m_selected_traits;
 		SinglePlayerMode::finalizeNewSoldier(rpg);
-		cs.soldiers[char_name] = rpg;
+		return rpg;
 	}
 
-	PButton m_name_btn;
-	PButton m_portrait_btns[2], m_rotate_btns[2];
+	void refreshLabels() {
+		m_name_btn->setLabel(m_name.empty() ? string(locale::get("charCreate_nameTitle", "NAME")) :
+											  toUpper(m_name));
+		m_age_btn->setLabel(format("% %", toUpper(locale::get("name_age", "Age")), m_age));
+		m_sex_btn->setLabel(m_female ? "FEMALE" : "MALE");
+		m_race_btn->setLabel(toUpper(s_race_labels[m_race_idx]));
+		auto traits = raceTraits();
+		for(int i = 0; i < 16; i++) {
+			bool used = i < (int)traits.size();
+			m_trait_btns[i]->setVisible(used);
+			m_trait_info[i]->setVisible(used);
+			m_trait_btns[i]->press(used && hasTrait(traits[i]));
+		}
+		for(int i = 0; i < 18; i++)
+			m_tag_btns[i]->press(isSkillTagged(s_tag_skill_ids[i]));
+		m_tough_btn->press(m_tough_guy);
+	}
+
+	void commitCharacterAndConfig() {
+		Config cfg("game");
+		cfg.tough_guy = m_tough_guy;
+		cfg.save();
+
+		SinglePlayerMode::campaignState() = game::CampaignState();
+		auto &cs = SinglePlayerMode::campaignState();
+		cs.difficulty = static_cast<game::Difficulty>(clamp(cfg.difficulty, 0, 3));
+		cs.tough_guy = m_tough_guy;
+		cs.squad_roster = {m_name};
+
+		SoldierRPG rpg = previewSoldier();
+		rpg.actor_proto = actorProtoName();
+		rpg.portrait_icon = portraitName();
+		cs.soldiers[m_name] = rpg;
+	}
+
+	shared_ptr<PlateButton> m_name_btn, m_age_btn, m_sex_btn, m_race_btn;
+	PImageButton m_trait_btns[16], m_tag_btns[18], m_tough_btn;
+	PButton m_trait_info[16];
 	io::PInputSingleDialog m_name_popup;
-	string m_name = "Initiate";
+	io::PWarningDialog m_error_box;
+	string m_name;
 	int m_portrait_idx = 0;
 	int m_preview_dir = 0; // sprite preview facing (0..7)
-	PButton m_sex_btn, m_age_btn, m_premade_btn, m_race_btn, m_diff_btn, m_tough_btn;
-	PButton m_stat_btns[7];
-	PButton m_trait_btns[16];
-	PButton m_tag_btns[18];
-	int m_premade_idx = -1;
 	int m_race_idx = 0;
 	bool m_female = false;
-	int m_age = 24;
-	int m_stats[7] = {6, 6, 6, 5, 6, 6, 5};
+	int m_age = 19;
+	int m_stats[7] = {5, 5, 5, 5, 5, 5, 5};
 	vector<int> m_tag_skills;
 	vector<string> m_selected_traits;
-	int m_difficulty = 1;
+	Info m_info;
 	bool m_tough_guy = false;
 };
 
@@ -2340,12 +2215,8 @@ void MainMenuLoop::launchMap(const string &map_name, bool fresh_campaign) {
 void MainMenuLoop::launchNewCampaign() {
 	m_intro_video.close();
 	m_intro_starts_campaign = false;
-	// Exact 4:3 (800x600) aspect ratio for native back/sel_char.zar: 720x540 centered in 1280x720
-	int max_w = min(rect().width() - 40, 720);
-	int max_h = min(rect().height() - 40, 540);
-	int bw = min(max_w, (max_h * 4) / 3);
-	int bh = (bw * 3) / 4;
-	int2 box_size(bw, bh);
+	// Native 800x600 back/sel_char.zar, centred on larger windows
+	int2 box_size(800, 600);
 	int2 pos = center();
 	m_select_char_dialog =
 		make_shared<SelectCharDialog>(IRect(pos - box_size / 2, pos + box_size / 2));
@@ -2357,12 +2228,8 @@ void MainMenuLoop::launchNewCampaign() {
 void MainMenuLoop::openCharCreate(int premade_idx) {
 	m_intro_video.close();
 	m_intro_starts_campaign = false;
-	// Exact 4:3 (800x600) aspect ratio for native back/CharCreate.zar: 720x540 centered in 1280x720
-	int max_w = min(rect().width() - 40, 720);
-	int max_h = min(rect().height() - 40, 540);
-	int bw = min(max_w, (max_h * 4) / 3);
-	int bh = (bw * 3) / 4;
-	int2 box_size(bw, bh);
+	// Native 800x600 back/CharCreate.zar, centred on larger windows
+	int2 box_size(800, 600);
 	int2 pos = center();
 	m_char_create_dialog = make_shared<CharCreateDialog>(
 		IRect(pos - box_size / 2, pos + box_size / 2), premade_idx);

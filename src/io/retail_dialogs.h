@@ -34,4 +34,23 @@ class InputSingleDialog : public ui::Window {
 
 using PInputSingleDialog = shared_ptr<InputSingleDialog>;
 
+// Retail error box (def_style panel, back/WarningBox title strip "Error", green wrapped
+// message, OK), as the in-game Controller::drawWarningBox. Closes with 1 (OK / Enter / Esc).
+class WarningDialog : public ui::Window {
+  public:
+	static constexpr int width_px = 360, height_px = 170;
+
+	WarningDialog(int2 center, const string &message);
+	const char *typeName() const override { return "WarningDialog"; }
+
+	bool onEvent(const ui::Event &) override;
+	void process(const InputState &) override;
+	void drawContents(Canvas2D &) const override;
+
+  private:
+	string m_message;
+};
+
+using PWarningDialog = shared_ptr<WarningDialog>;
+
 }

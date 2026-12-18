@@ -74,4 +74,69 @@ void InputSingleDialog::drawContents(Canvas2D &out) const {
 			  {Color(230, 230, 220), ColorId::black, HAlign::left, VAlign::center}, m_prompt);
 }
 
+WarningDialog::WarningDialog(int2 center, const string &message)
+	: Window(IRect(center - int2(width_px, height_px) / 2,
+				   center - int2(width_px, height_px) / 2 + int2(width_px, height_px))),
+	  m_message(message) {
+	setBackgroundColor(FColor(Color(64, 64, 64)));
+	int bw = 125;
+	attach(make_shared<ui::Button>(IRect((width_px - bw) / 2, height_px - 38, (width_px + bw) / 2,
+										 height_px - 14),
+								   locale::get("genericGui_ok", "OK"), 1));
+}
+
+bool WarningDialog::onEvent(const ui::Event &ev) {
+	if(ev.type == ui::Event::button_clicked || ev.type == ui::Event::escape) {
+		close(1);
+		return true;
+	}
+	return false;
+}
+
+void WarningDialog::process(const InputState &state) {
+	if(state.isKeyDown(InputKey::enter) || state.isKeyDown(InputKey::esc)) {
+		close(1);
+		return;
+	}
+	Window::process(state);
+}
+
+void WarningDialog::drawContents(Canvas2D &out) const {
+	FRect box(float2(0, 0), float2(width_px, height_px));
+	out.setMaterial({});
+	out.addFilledRect(FRect(0, 0, box.ex(), 1), FColor(Color(128, 128, 128)));
+	out.addFilledRect(FRect(0, 0, 1, box.ey()), FColor(Color(128, 128, 128)));
+	out.addFilledRect(FRect(0, box.ey() - 1, box.ex(), box.ey()), FColor(Color(0, 0, 0)));
+	out.addFilledRect(FRect(box.ex() - 1, 0, box.ex(), box.ey()), FColor(Color(0, 0, 0)));
+	FRect title(4, 4, box.ex() - 4, 26);
+	if(auto strip = res::getGuiTexture("back/WarningBox")) {
+		out.setMaterial({strip, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(title);
+		out.setMaterial({});
+	}
+	auto &font = res::getFont("liberation_16");
+	font.draw(out, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+			  locale::get("genericGui_error", "Error"));
+	// Word-wrapped message (def_style color_buttonText)
+	float max_w = box.width() - 32.0f, y = title.ey() + 10.0f;
+	string line;
+	auto flush = [&]() {
+		font.draw(out, FRect(16, y, box.ex() - 16, y + 18), {Color(60, 248, 0), ColorId::black,
+															 HAlign::center, VAlign::top}, line);
+		y += 18.0f;
+		line.clear();
+	};
+	for(const string &word : tokenize(m_message, ' ')) {
+		string cand = line.empty() ? word : line + " " + word;
+		if(!line.empty() && float(font.evalExtents(cand).width()) > max_w) {
+			flush();
+			line = word;
+		} else {
+			line = std::move(cand);
+		}
+	}
+	if(!line.empty())
+		flush();
+}
+
 }
