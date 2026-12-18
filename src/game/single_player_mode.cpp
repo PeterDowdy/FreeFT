@@ -59,7 +59,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 			rpg.skills[i] = sk[i];
 		rpg.tag_skills = {(int)SkillId::small_guns, (int)SkillId::sneak, (int)SkillId::outdoorsman};
 	} else if(name == "Stitch") {
-		rpg.portrait_icon = "CORE_prefab5";
+		rpg.portrait_icon = "mp_hm04";
 		rpg.str = 5;
 		rpg.per = 6;
 		rpg.end = 6;
@@ -74,7 +74,7 @@ static SoldierRPG makeDefaultSoldierRPG(const string &name) {
 		rpg.tag_skills = {(int)SkillId::first_aid, (int)SkillId::doctor, (int)SkillId::science};
 	} else if(name == "Farsight") {
 		rpg.actor_proto = "female";
-		rpg.portrait_icon = "CORE_prefab3";
+		rpg.portrait_icon = "mp_hf01";
 		rpg.str = 5;
 		rpg.per = 9;
 		rpg.end = 5;
@@ -1555,11 +1555,11 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			else if(name == "Rex")
 				icon_id = "CORE_rex";
 			else if(name == "Farsight")
-				icon_id = "CORE_prefab3";
+				icon_id = "mp_hf01";
 			else if(name == "Jax")
 				icon_id = "CORE_prefab4";
 			else if(name == "Stitch")
-				icon_id = "CORE_prefab5";
+				icon_id = "mp_hm04";
 			else if(name == "Ice")
 				icon_id = "mp_hf02";
 			else

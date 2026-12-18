@@ -3,6 +3,9 @@
 
 #include "gfx_device.h"
 
+#include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_video.h>
+
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/vulkan/vulkan_command_queue.h>
 #include <fwk/vulkan/vulkan_device.h>
@@ -47,6 +50,14 @@ Ex<GfxDevice> GfxDevice::create(ZStr name, const Config &config) {
 
 	// TODO: better window setup
 	auto window = EX_PASS(VulkanWindow::create(instance, title, window_rect, window_flags));
+	{
+		int win_count = 0;
+		if(SDL_Window **wins = SDL_GetWindows(&win_count)) {
+			for(int i = 0; i < win_count; i++)
+				SDL_StartTextInput(wins[i]);
+			SDL_free(wins);
+		}
+	}
 
 	// TODO: prefer integrated device
 	VDeviceSetup dev_setup;

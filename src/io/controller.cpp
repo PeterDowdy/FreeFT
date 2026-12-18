@@ -11052,11 +11052,11 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	FRect lvl_box(panel.x() + w * (14.0f / 800.0f), panel.y() + h * (268.0f / 472.0f),
 				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (324.0f / 472.0f));
 	int next_lv_xp = rpg->level * (rpg->level + 1) * 500;
-	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 2.0f), {phosphor, ColorId::black},
+	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 0.0f), {phosphor, ColorId::black},
 			  stdFormat("Level: %d", rpg->level));
-	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 18.0f), {phosphor, ColorId::black},
+	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 14.0f), {phosphor, ColorId::black},
 			  stdFormat("XP: %d", rpg->xp));
-	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 34.0f), {phosphor, ColorId::black},
+	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 28.0f), {phosphor, ColorId::black},
 			  stdFormat("Next Lv: %d", next_lv_xp));
 
 	// Center column: HP/Status (top) + Complete Derived Stats (middle)
