@@ -159,6 +159,8 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_max_hit_points = rhs.m_max_hit_points;
 	m_tag = rhs.m_tag;
 	m_dormancy = rhs.m_dormancy;
+	m_retail_player = rhs.m_retail_player;
+	m_retail_team = rhs.m_retail_team;
 	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
 	m_eye_cripple_timer = rhs.m_eye_cripple_timer;

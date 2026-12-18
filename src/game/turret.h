@@ -46,7 +46,7 @@ class Turret : public EntityImpl<Turret, TurretProto, EntityId::turret, Thinking
 
 	int hitPoints() const { return m_hit_points; }
 	int factionId() const override { return m_faction_id; }
-	void setFactionId(int faction_id) { m_faction_id = faction_id; }
+	void setFactionId(int faction_id) override { m_faction_id = faction_id; }
 	DeathId deathType(DamageType, float damage, const float3 &force) const;
 
   private:

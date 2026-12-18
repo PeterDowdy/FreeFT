@@ -6494,8 +6494,11 @@ int SinglePlayerMode::applyWorldDelta() {
 		}
 	}
 
-	if(!delta.trigger_vm_state.empty())
+	if(!delta.trigger_vm_state.empty()) {
 		m_trigger_vm.deserializeState(delta.trigger_vm_state);
+		// Team alignment / Change Team made before the save (the world is rebuilt from the map)
+		m_trigger_vm.reapplyTeamChanges(m_world);
+	}
 
 	if(delta.vehicle_active) {
 		m_vehicle.active = true;

@@ -173,7 +173,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	int factionId() const override { return m_faction_id; }
 	int clientId() const { return m_client_id; }
-	void setFactionId(int faction_id) { m_faction_id = faction_id; }
+	void setFactionId(int faction_id) override { m_faction_id = faction_id; }
 	void setClientId(int client_id) { m_client_id = client_id; }
 	const string &tag() const { return m_tag; }
 	void setTag(string tag) { m_tag = std::move(tag); }

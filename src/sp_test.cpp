@@ -393,6 +393,112 @@ int testRetailItems(const string &map_name) {
 	return failures;
 }
 
+// Retail team actions (catalogue §5g.2): Set Team Alignment Matrix / Change Team / Change Player
+// re-sign friendly and hostile team actors; the changes survive a save (world delta) reload.
+int testRetailTeams(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto makeWorld = [&]() {
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto world = makeWorld();
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const auto &factions = world->factions();
+	if(!sp || !factions.isValid()) {
+		printf("  map has no retail team table\n");
+		return 1;
+	}
+	auto teamFactions = [](World &w, int team) {
+		vector<int> out;
+		for(int n = 0; n < w.entityCount(); n++)
+			if(auto *e = w.refEntity<ThinkingEntity>(n); e && !e->isDead() && e->retailTeam() == team)
+				out.push_back(e->factionId());
+		return out;
+	};
+	auto allOf = [](const vector<int> &v, auto pred) {
+		return !v.empty() && std::all_of(v.begin(), v.end(), pred);
+	};
+
+	// Pick a friendly (faction 0) team and a hostile team present on the map
+	Maybe<int> friendly, hostile;
+	for(int t = 0; t < factions.teamCount(); t++) {
+		if(t == factions.squadTeam())
+			continue;
+		auto facs = teamFactions(*world, t);
+		if(!friendly && allOf(facs, [](int f) { return f == 0; }))
+			friendly = t;
+		if(!hostile && allOf(facs, [](int f) { return f > 0; }))
+			hostile = t;
+	}
+	check(bool(friendly), "map has a friendly team with retail team ids");
+	check(bool(hostile), "map has a hostile team");
+	if(!friendly || !hostile)
+		return failures;
+	string fname = factions.teamName(*friendly), hname = factions.teamName(*hostile);
+	string squad_name = factions.teamName(factions.squadTeam());
+
+	TriggerOp align;
+	align.name = "Set Team Alignment Matrix";
+	align.p1 = fname;
+	align.p2 = squad_name;
+	align.v = -4;
+	sp->triggerVM().runAction(align, *world, *sp);
+	check(allOf(teamFactions(*world, *friendly), [](int f) { return f > 0; }),
+		  "Set Team Alignment Matrix " + fname + " -> " + squad_name + " -4: team turns hostile");
+	bool has_brain = false;
+	for(int n = 0; n < world->entityCount(); n++)
+		if(auto *a = world->refEntity<Actor>(n); a && a->retailTeam() == *friendly && !a->isDead())
+			has_brain |= a->AI() != nullptr;
+	check(has_brain, "re-aligned actors get an AI brain");
+
+	// Change Team: a hostile player's units join the (now hostile) team and back
+	int hostile_player = -1;
+	for(int n = 0; n < world->entityCount(); n++)
+		if(auto *a = world->refEntity<Actor>(n); a && !a->isDead() && a->retailTeam() == *hostile)
+			hostile_player = a->retailPlayer();
+	TriggerOp change;
+	change.name = "Change Team";
+	change.p1 = format("player_%", hostile_player);
+	change.p2 = squad_name;
+	sp->triggerVM().runAction(change, *world, *sp);
+	int moved = 0, moved_friendly = 0;
+	for(int n = 0; n < world->entityCount(); n++)
+		if(auto *a = world->refEntity<Actor>(n);
+		   a && !a->isDead() && a->retailPlayer() == hostile_player) {
+			moved++;
+			moved_friendly += a->factionId() == 0 && a->retailTeam() == factions.squadTeam();
+		}
+	check(moved > 0 && moved == moved_friendly,
+		  format("Change Team player_% -> %: % units join the squad's side", hostile_player,
+				 squad_name, moved));
+
+	// Save / reload: the world is rebuilt from the map, the trigger state re-applies the changes
+	string state = sp->triggerVM().serializeState();
+	check(state.find("TO:") != string::npos, "team actions are saved with the trigger state");
+	auto world2 = makeWorld();
+	auto *sp2 = dynamic_cast<SinglePlayerMode *>(world2->gameMode());
+	check(allOf(teamFactions(*world2, *friendly), [](int f) { return f == 0; }),
+		  "fresh world: team is friendly again");
+	sp2->triggerVM().deserializeState(state);
+	sp2->triggerVM().reapplyTeamChanges(*world2);
+	check(allOf(teamFactions(*world2, *friendly), [](int f) { return f > 0; }),
+		  "reloaded state: alignment change re-applied");
+	int moved2 = 0;
+	for(int n = 0; n < world2->entityCount(); n++)
+		if(auto *a = world2->refEntity<Actor>(n);
+		   a && !a->isDead() && a->retailPlayer() == hostile_player && a->factionId() == 0)
+			moved2++;
+	check(moved2 == moved, "reloaded state: Change Team re-applied");
+	check(sp2->triggerVM().serializeState().find("TO:") != string::npos,
+		  "re-applied changes stay in the trigger state");
+	return failures;
+}
+
 void printUsage(const char *prog) {
 	printf("Usage: %s [options]\n"
 		   "Options:\n"
@@ -402,6 +508,7 @@ void printUsage(const char *prog) {
 		   "  --ticks <N>      Simulation ticks per map at 1/60s (default: 60)\n"
 		   "  --max-maps <N>   Optional cap on number of maps tested\n"
 		   "  --force <name>   Inject a retail random force (campaign.txt) into missionY maps\n"
+		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --help, -h       Show this help message\n",
 		   prog);
 }
@@ -452,6 +559,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Retail item checks on %s:\n", argv[a + 1]);
 			int failures = testRetailItems(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--teams") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Retail team checks on %s:\n", argv[a + 1]);
+			int failures = testRetailTeams(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--tb") == 0 && a + 1 < argc) {

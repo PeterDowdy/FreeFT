@@ -17,6 +17,7 @@
 #include "game/retail_campaign.h"
 #include "game/single_player_mode.h"
 #include "game/faction.h"
+#include "game/trigger_vm.h"
 #include "game/retail_entities.h"
 #include "game/retail_media.h"
 #include "game/sprite.h"
@@ -1347,6 +1348,43 @@ void testMpServerOptions() {
 	printf("  PASS\n");
 }
 
+static void testRetailTeamActions() {
+	printf("[TEST] Retail team names, player teams, trigger team-op state...\n");
+	FactionRelations rel;
+	vector<vector<int>> m = {{10, 0, 0}, {0, 10, -5}, {0, -5, 10}};
+	rel.setTeams({"No Team", "1 BOS (B)", "Raiders (R)"}, m, 1);
+	rel.setPlayerTeams({0, 1, 2, 2, 1});
+	CHECK(rel.findTeam("1 BOS (B)") == 1);
+	CHECK(rel.findTeam("bos") == 1);		// retail triggers: "BOS" -> "1 BOS (B)"
+	CHECK(rel.findTeam("2 Raiders") == 2);	// "<index> <name>"
+	CHECK(rel.findTeam("Team 2") == 2);
+	CHECK(rel.findTeam("Raiders") == 2);
+	CHECK(!rel.findTeam("Ghouls"));
+	CHECK(rel.teamOfPlayer(1) == 1 && rel.teamOfPlayer(3) == 2 && !rel.teamOfPlayer(7));
+	CHECK(rel.factionOf(2) == 2 + 2 && rel.factionOf(1) == 0);
+	rel.setAlignment(2, 1, 10);
+	rel.setAlignment(1, 2, 10);
+	CHECK(rel.factionOf(2) == 0);
+
+	XmlDocument doc;
+	auto node = doc.addChild("entity_map");
+	rel.save(node);
+	FactionRelations loaded;
+	loaded.load(node);
+	CHECK(loaded.isValid() && loaded.teamCount() == 3 && loaded.teamOfPlayer(4) == 1 &&
+		  loaded.factionOf(2) == 0);
+
+	// Team actions are kept in the trigger state (re-applied on load)
+	TriggerVM vm;
+	vm.deserializeState("M:0,0;TO:Set Team Alignment Matrix,Raiders (R),1 BOS (B),-5;"
+						"TO:Change Team,player_3,1 BOS (B),0");
+	string state = vm.serializeState();
+	CHECK(state.find("TO:Set Team Alignment Matrix,Raiders (R),1 BOS (B),-5") != string::npos);
+	CHECK(state.find("TO:Change Team,player_3,1 BOS (B),0") != string::npos);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -1365,6 +1403,7 @@ int main() {
 	testRetailMedia();
 	testMpServerOptions();
 	testRetailTimedEffects();
+	testRetailTeamActions();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

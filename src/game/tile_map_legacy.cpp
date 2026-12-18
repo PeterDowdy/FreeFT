@@ -310,6 +310,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			float angle;
 			const char *proto_id;
 			Maybe<int> faction_id = none;
+			int retail_player = -1, retail_team = -1;
 		};
 		struct ActorSpec {
 			float3 pos;
@@ -327,6 +328,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			bool deactivated = false;
 			bool burrowed = false;
 			const char *stance = nullptr;
+			int retail_player = -1, retail_team = -1; // catalogue §5f.2 / §5g.2
 		};
 		struct FloorItemSpec {
 			float3 pos;
@@ -982,8 +984,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		bool has_teams = team_table.parse(cspan(bytes));
 		// Pairwise team relations written to <entity_map> (catalogue §5f.2)
 		FactionRelations factions;
-		if(has_teams)
+		if(has_teams) {
 			factions.setTeams(team_table.team_names, team_table.alignment, team_table.squadTeam());
+			vector<int> player_teams;
+			for(int p = 0; p < (int)team_table.player_team.size(); p++)
+				player_teams.push_back(team_table.teamOf(p).orElse(-1));
+			factions.setPlayerTeams(std::move(player_teams));
+		}
 
 		// `count`: the map's stack size; loose ammo without one is a retail box (box_count).
 		auto convertItem = [&](const retail::Entity &item, Maybe<int> count) -> Maybe<ItemSpec> {
@@ -1276,6 +1283,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						return none;
 					return factions.factionOf(*team);
 				};
+				// Retail team kept on every team actor (friendly ones too), so that triggers can
+				// re-align or move them later (Set Team Alignment Matrix / Change Team).
+				int retail_team = -1;
+				if(factions.isValid())
+					if(auto team = team_table.teamOf(player_index))
+						retail_team = *team;
 
 				// Items placed directly on the map (catalogue §2 Top Gap 2, §5f Ammo/Consumable/...).
 				if(isOneOf(ent_class, "Weapon", "Ammo", "Armour", "Consumable", "SkillConsumable",
@@ -1372,11 +1385,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					const char *proto_id = (lo_combined.find("popup") != string::npos)	 ? "popup" :
 										   (lo_combined.find("roboturret") != string::npos) ? "robo" :
 																							  "generic";
-					// Turrets default to hostile; only friendly retail turrets need a faction.
-					Maybe<int> turret_faction = none;
-					if(auto fac = retailFaction(); fac && *fac == 0)
-						turret_faction = 0;
-					turrets.push_back(TurretSpec{float3(fx, fy, fz), angle, proto_id, turret_faction});
+					// Turrets default to hostile (legacy maps); converted maps with retail teams
+					// give them the team's faction (friendly, hostile or neutral).
+					Maybe<int> turret_faction = retailFaction();
+					turrets.push_back(TurretSpec{float3(fx, fy, fz), angle, proto_id, turret_faction,
+												 retail_team >= 0 ? (int)player_index : -1,
+												 retail_team});
 				} else if(is_character && !is_misc_or_effect && actor_sprite) {
 					// Retail actor: proto from its sprite (catalogue §5a), armour / weapons /
 					// inventory from its entity references, faction from the retail teams.
@@ -1464,6 +1478,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						spec.faction_id = neutral_faction_id;
 					spec.deactivated = ent_table.flag(ent, "deactivated");
 					spec.burrowed = ent_table.flag(ent, "Start Burrowed");
+					if(retail_team >= 0 && !is_bunker && !spec.dead) {
+						spec.retail_player = player_index;
+						spec.retail_team = retail_team;
+					}
 					string posture = toLower(ent_table.str(ent, "Start Posture"));
 					if(posture == "crouch")
 						spec.stance = "crouch";
@@ -2060,6 +2078,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("proto_id", tu.proto_id);
 				if(tu.faction_id)
 					node.addAttrib("faction_id", *tu.faction_id);
+				if(tu.retail_player >= 0)
+					node.addAttrib("retail_player", tu.retail_player);
+				if(tu.retail_team >= 0)
+					node.addAttrib("retail_team", tu.retail_team);
 			}
 
 			for(const auto &fi : floor_items) {
@@ -2089,6 +2111,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("deactivated", 1);
 				if(a.burrowed)
 					node.addAttrib("burrowed", 1);
+				if(a.retail_player >= 0)
+					node.addAttrib("retail_player", a.retail_player);
+				if(a.retail_team >= 0)
+					node.addAttrib("retail_team", a.retail_team);
 
 				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon) {
 					auto inv = node.addChild("inventory");
@@ -2232,6 +2258,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				bool negate = false;
 				bool is_or = false;
 				bool campaign = false; // "Campaign" scope flag of Variable / Set Variable
+				string loc;			   // Location argument (vtype 21): a named zone
+				bool outside = false;  // Zone of death "Outside location"
 			};
 			struct ParsedTrigger {
 				string name;
@@ -2456,6 +2484,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 								}
 							}
 							has_cmp_op = true;
+						} else if(vtype == 21 && vsize >= 4) {
+							// Location (named zone): Zone of death "Location", Quantity "at"
+							i32 slen = readI32(cur);
+							if(slen > 0 && 4 + slen <= vsize) {
+								string sval(bytes.data() + cur + 4, slen);
+								while(!sval.empty() && sval.back() == '\0')
+									sval.pop_back();
+								pop.loc = sanitizeAscii(sval);
+							}
 						} else if(vtype == 20 && vsize >= 4) {
 							i32 len1 = readI32(cur);
 							if(len1 >= 0 && 4 + len1 <= vsize) {
@@ -2503,6 +2540,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							int bv = (bytes[cur] != 0) ? 1 : 0;
 							if(lo_fname == "repeatable" || lo_fname == "repeat")
 								ptrig.repeatable = (bv != 0);
+							else if(lo_fname == "outside location")
+								pop.outside = (bv != 0);
+							else if(lo_fname == "blocking")
+								; // UI blocking flag of Zone of death
 							else if(lo_fname == "campaign")
 								pop.campaign = (bv != 0);
 							else if(lo_fname == "not" || lo_fname == "negate" ||
@@ -2594,6 +2635,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							onode.addAttrib("logic", "or");
 						if(op.campaign)
 							onode.addAttrib("campaign", 1);
+						if(!op.loc.empty())
+							onode.addAttrib("loc", ed_doc.own(op.loc));
+						if(op.outside)
+							onode.addAttrib("outside", 1);
 					}
 				}
 			}
