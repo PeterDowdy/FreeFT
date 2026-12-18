@@ -986,11 +986,11 @@ void HudInventory::onDraw(Canvas2D &out) const {
 								{crt_col, crt_shadow, HAlign::right, VAlign::top},
 								is_prone ? stdFormat("AC:%d+", ac) : stdFormat("AC:%d", ac));
 
-				// Row 1 & 2: Compact SPECIAL summary + Range
+				// Row 1 & 2: Compact SPECIAL summary + Range (no overlap even with 2-digit stats)
 				small_font.draw(out, float2(lx, y0 + 16.0f), {crt_dim, crt_shadow},
-								stdFormat("ST:%d PE:%d EN:%d CH:%d", s_str, s_per, s_end, s_chr));
+								stdFormat("S:%d P:%d E:%d C:%d", s_str, s_per, s_end, s_chr));
 				small_font.draw(out, float2(lx, y0 + 32.0f), {crt_dim, crt_shadow},
-								stdFormat("IN:%d AG:%d LK:%d", s_int, s_agi, s_lck));
+								stdFormat("I:%d A:%d L:%d", s_int, s_agi, s_lck));
 				small_font.draw(out, FRect(lx, y0 + 32.0f, rx, y0 + 48.0f),
 								{crt_col, crt_shadow, HAlign::right, VAlign::top},
 								stdFormat("R:%d", rng));
@@ -1000,24 +1000,24 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				small_font.draw(out, FRect(lx, y0 + 48.0f, rx, y0 + 64.0f),
 								{crt_col, crt_shadow, HAlign::right, VAlign::top}, ammo_str);
 
-				// Rows 4-6: Compact 2-column DT/DR% readout (all 6 retail types)
+				// Rows 4-6: Compact 2-column DT/DR% readout (fits 2-digit Power Armor DT/DR cleanly)
 				float col0_x = crt.x() + 4.0f;
 				float col1_x = crt.x() + 80.0f;
 				float ry = div_y + 5.0f;
 				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Norm: %d/%d%%", dt_norm, dr_norm));
+								stdFormat("Nm:%d/%d%%", dt_norm, dr_norm));
 				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("Expl: %d/%d%%", dt_expl, dr_expl));
+								stdFormat("Ex:%d/%d%%", dt_expl, dr_expl));
 				ry += 18.0f;
 				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Fire: %d/%d%%", dt_fire, dr_fire));
+								stdFormat("Fr:%d/%d%%", dt_fire, dr_fire));
 				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("Enrg: %d/%d%%", dt_enrg, dr_enrg));
+								stdFormat("En:%d/%d%%", dt_enrg, dr_enrg));
 				ry += 18.0f;
 				small_font.draw(out, float2(col0_x, ry), {crt_col, crt_shadow},
-								stdFormat("Gas: %d/%d%%", dt_gas, dr_gas));
+								stdFormat("Gs:%d/%d%%", dt_gas, dr_gas));
 				small_font.draw(out, float2(col1_x, ry), {crt_col, crt_shadow},
-								stdFormat("Elec: %d/%d%%", dt_elec, dr_elec));
+								stdFormat("El:%d/%d%%", dt_elec, dr_elec));
 			}
 
 			float cur_w = inv.weight();

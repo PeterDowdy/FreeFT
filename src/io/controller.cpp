@@ -1904,7 +1904,8 @@ bool Controller::isSimulationPaused() const {
 	const auto *sp = singlePlayerMode();
 	return m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none ||
 		   m_video_player.isPlaying() || (sp && (sp->isDebriefPending() || sp->isMissionFailed())) ||
-		   (m_hud && m_hud->selectedLayer() == hud::layer_options);
+		   (m_hud && (m_hud->selectedLayer() == hud::layer_options ||
+					  (sp && m_hud->selectedLayer() == hud::layer_inventory)));
 }
 
 string Controller::consumeRequestedMap() {
@@ -5445,8 +5446,16 @@ void Controller::onInput(const InputEvent &event) {
 		if(!opened_trunk)
 			m_hud->showLayer(hud::layer_class);
 	}
-	else if(event.keyDown('s'))
-		m_hud->showLayer(hud::layer_stats);
+	else if(event.keyDown('s')) {
+		if(singlePlayerMode()) {
+			if(m_hub_modal == HubModal::skilldex)
+				closeHubModal();
+			else
+				openHubModal(HubModal::skilldex);
+		} else {
+			m_hud->showLayer(hud::layer_stats);
+		}
+	}
 	else if(event.keyDown('q') || event.keyDown('a') || event.keyDown('z')) {
 		Stance target_stance = event.keyDown('q') ? Stance::stand :
 							   event.keyDown('a') ? Stance::crouch :
@@ -10247,12 +10256,12 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	drawBtn(btn_clear, "[C] Clear", m_barter.hasOffers(), FColor(0.90f, 0.55f, 0.35f, 0.92f));
 
 	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 32.0f),
+		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 52.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
 	string footer = "[1-5/L-Clk] Instant | [R-Clk/SPACE] Offer | [ENTER] Confirm | [C] Clear | [ESC]";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 32.0f),
+	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 30.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
