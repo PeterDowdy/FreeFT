@@ -56,6 +56,9 @@ Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 	m_sound_variation = decodeInt(sr);
 	m_client_id = decodeInt(sr);
 	m_faction_id = decodeInt(sr);
+	m_dormancy = flags & 2 ? Dormancy::deactivated :
+				 flags & 4 ? Dormancy::burrowed :
+							 Dormancy::none;
 
 	if(flags & 1)
 		sr >> m_target_angle;
@@ -77,7 +80,12 @@ Actor::Actor(CXmlNode node)
 	if(auto stance = node.tryAttrib("stance"))
 		if(auto value = maybeFromString<Stance>(stance))
 			m_stance = *value;
-	animate(Action::idle);
+	if(node.attrib<bool>("deactivated", false))
+		m_dormancy = Dormancy::deactivated;
+	else if(node.attrib<bool>("burrowed", false))
+		m_dormancy = Dormancy::burrowed;
+	if(!animateBurrowed())
+		animate(Action::idle);
 
 	// Retail "Make Dead" actors and Overlay corpses are placed already dead.
 	if(node.attrib<bool>("dead", false)) {
@@ -149,6 +157,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_hit_points = rhs.m_hit_points;
 	m_max_hit_points = rhs.m_max_hit_points;
 	m_tag = rhs.m_tag;
+	m_dormancy = rhs.m_dormancy;
 	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
 	m_eye_cripple_timer = rhs.m_eye_cripple_timer;
@@ -161,6 +170,10 @@ XmlNode Actor::save(XmlNode parent) const {
 	node.addAttrib("sound_variation", m_sound_variation);
 	if(!m_tag.empty())
 		node.addAttrib("tag", node.own(m_tag));
+	if(m_dormancy == Dormancy::deactivated)
+		node.addAttrib("deactivated", 1);
+	else if(m_dormancy == Dormancy::burrowed)
+		node.addAttrib("burrowed", 1);
 	if(!m_inventory.empty())
 		m_inventory.save(node.addChild("inventory"));
 	return node;
@@ -169,6 +182,10 @@ XmlNode Actor::save(XmlNode parent) const {
 void Actor::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
 	u8 flags = (m_target_angle != dirAngle() ? 1 : 0);
+	if(m_dormancy == Dormancy::deactivated)
+		flags |= 2;
+	else if(m_dormancy == Dormancy::burrowed)
+		flags |= 4;
 
 	sr.pack(flags, m_stance, m_action);
 	encodeInt(sr, m_hit_points);
@@ -280,6 +297,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
+	if(damage > 0.0f)
+		wakeUp(); // dormant (deactivated / burrowed) actors wake up when hit
 	if(!isClient() && source && source != ref() && clientId() >= 0) {
 		if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
 									  nullptr;
@@ -591,6 +610,35 @@ void Actor::nextFrame() {
 }
 
 bool Actor::isDying() const { return m_order && m_order->typeId() == OrderTypeId::die; }
+
+// Burrowed actors (scurrybots) idle in their "StandBurrowed" sequence.
+bool Actor::animateBurrowed() {
+	if(m_dormancy != Dormancy::burrowed)
+		return false;
+	int seq_id = m_sprite.findSequence("StandBurrowed");
+	if(seq_id == -1)
+		return false;
+	playSequence(seq_id);
+	m_action = Action::idle;
+	return true;
+}
+
+void Actor::wakeUp() {
+	if(m_dormancy == Dormancy::none)
+		return;
+	bool was_burrowed = m_dormancy == Dormancy::burrowed;
+	m_dormancy = Dormancy::none;
+	if(isDying() || currentOrder() != OrderTypeId::idle)
+		return;
+	if(was_burrowed) {
+		if(int seq_id = m_sprite.findSequence("StandBurrowOut"); seq_id != -1) {
+			playSequence(seq_id);
+			m_action = Action::idle;
+			return;
+		}
+	}
+	animate(Action::idle);
+}
 
 bool Actor::isDead() const {
 	return m_order && m_order->typeId() == OrderTypeId::die &&

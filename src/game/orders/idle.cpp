@@ -26,6 +26,8 @@ bool Actor::handleOrder(IdleOrder &order, EntityEvent event, const EntityEventPa
 		order.m_fancy_anim_time -= timeDelta();
 
 	if(event == EntityEvent::anim_finished || event == EntityEvent::init_order) {
+		if(animateBurrowed())
+			return true;
 		if(order.m_fancy_anim_time < 0.0f) {
 			order.m_fancy_anim_time = 1.5f;
 			bool fidget = rand() % 10 == 0; //TODO: multiplayer mode?
