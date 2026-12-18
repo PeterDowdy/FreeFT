@@ -122,6 +122,13 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 
 	void setAdminCallback(AdminCallback cb) { m_admin_callback = std::move(cb); }
 	void setUnbanCallback(UnbanCallback cb) { m_unban_callback = std::move(cb); }
+	// Clients allowed to use host commands (/start, /kick, /ban, /unban, /password)
+	void setIsAdminCallback(std::function<bool(int client_id)> cb) {
+		m_is_admin_callback = std::move(cb);
+	}
+	void setPasswordCallback(std::function<void(const string &)> cb) {
+		m_password_callback = std::move(cb);
+	}
 
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	const string &modeName() const { return m_mode_name; }
@@ -215,6 +222,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void applySoldierDef(const PCIndex &, bool keep_damage = false);
 	string teamDisplayName(int team) const;
 	string teamWinText(int team) const;
+	string changePassword(const string &command);
 	vector<int> whisperListeners(int speaker) const;
 	ActorInventory pcInventory(const PCIndex &, const PlayableCharacter &) const;
 	double turnTimeLimit() const;
@@ -251,6 +259,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	double m_turn_timer = turn_duration;
 	AdminCallback m_admin_callback;
 	UnbanCallback m_unban_callback;
+	std::function<bool(int)> m_is_admin_callback;
+	std::function<void(const string &)> m_password_callback;
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;

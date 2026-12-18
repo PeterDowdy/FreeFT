@@ -98,6 +98,8 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 		m_turn_based = fromString<bool>(attrib);
 	if(auto attrib = node.tryAttrib("point_budget"))
 		m_point_budget = clamp(fromString<int>(attrib), 500, 100000);
+	if(auto attrib = node.tryAttrib("local_admin"))
+		m_local_admin = fromString<bool>(attrib);
 	m_options.load(node);
 	if(auto attrib = node.tryAttrib("map_name"))
 		m_map_name = attrib;
@@ -126,6 +128,7 @@ void ServerConfig::save(XmlNode &node) {
 	node.addAttrib("score_limit", m_score_limit);
 	node.addAttrib("turn_based", m_turn_based);
 	node.addAttrib("point_budget", m_point_budget);
+	node.addAttrib("local_admin", m_local_admin);
 	m_options.save(node);
 }
 
@@ -205,6 +208,16 @@ bool Server::kickClient(int client_id, const string &reason) {
 		   reason.empty() ? "Kicked by admin" : reason.c_str());
 	disconnectClient(client_id);
 	return true;
+}
+
+bool Server::isLocalAdmin(int client_id) const {
+	if(!m_config.m_local_admin || client_id < 0 || client_id >= (int)m_clients.size())
+		return false;
+	const ClientInfo &client = m_clients[client_id];
+	if(!client.isValid() || client.host_id < 0 || client.host_id >= numRemoteHosts())
+		return false;
+	const RemoteHost *host = getRemoteHost(client.host_id);
+	return host && host->address().ip == ((127u << 24) | 1u);
 }
 
 bool Server::banClient(int client_id, const string &reason) {
@@ -698,6 +711,7 @@ void Server::setWorld(PWorld world) {
 		m_config.m_point_budget);
 	if(auto *dms = dynamic_cast<DeathMatchServer *>(world->gameMode()))
 		dms->setOptions(m_config.m_options);
+	setPacketsPerFrame(m_config.m_options.bandwidth);
 
 	//TODO send level_info to clients
 	m_world = world;
@@ -708,6 +722,11 @@ void Server::setWorld(PWorld world) {
 			return ban ? banClient(client_id, reason) : kickClient(client_id, reason);
 		});
 		dm->setUnbanCallback([this](const string &ip) { return unbanIp(ip); });
+		dm->setIsAdminCallback([this](int client_id) { return isLocalAdmin(client_id); });
+		dm->setPasswordCallback([this](const string &pass) {
+			m_config.m_password = pass;
+			printf("Server password %s\n", pass.empty() ? "removed" : "changed");
+		});
 	}
 
 	m_config.m_map_name = m_world ? m_world->mapName() : "";

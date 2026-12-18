@@ -289,6 +289,7 @@ void MultiPlayerMenu::startHostedServer(const net::ServerConfig &host_config) {
 	XmlDocument doc;
 	XmlNode server_node = doc.addChild("server");
 	net::ServerConfig config = host_config;
+	config.m_local_admin = true; // the host's own client may use /start, /kick, /password
 	config.save(server_node);
 	if(m_password)
 		m_password->setText(config.m_password);

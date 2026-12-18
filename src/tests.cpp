@@ -1391,6 +1391,17 @@ static void testMpStoreTeamsAndKits() {
 	CHECK(mpTeamName("CTF/Motor Sports.xml", 3) == "Team4");
 	CHECK(mpMapTeamCount("Skirmish/Junkyard.xml") == 8 && mpMapTeamCount("CTF/Motor Sports") == 4);
 	CHECK(mpTeamName("mission02.mod", 0) == "Red" && mpTeamName("mission02.mod", 2) == "Team 3");
+
+	// net.bandwidth (shipped bos.cfg: 4 = High) survives the option stream
+	MpServerOptions opts;
+	CHECK(opts.bandwidth == 4);
+	opts.bandwidth = 2;
+	auto osave = memorySaver();
+	opts.save(osave);
+	MpServerOptions oload;
+	auto oloader = memoryLoader(osave.data());
+	oload.load(oloader);
+	CHECK(oload.bandwidth == 2);
 	g_passed++;
 	printf("  PASS\n");
 }

@@ -362,6 +362,7 @@ void MpServerOptions::load(CXmlNode node) {
 	turn_time_limit = clamp(node.tryAttrib<int>("turn_time_limit", turn_time_limit), 0, 600);
 	num_teams = clamp(node.tryAttrib<int>("num_teams", num_teams), 2, mp_max_teams);
 	allow_team_changes = node.tryAttrib<bool>("allow_team_changes", allow_team_changes);
+	bandwidth = clamp(node.tryAttrib<int>("bandwidth", bandwidth), 1, 4);
 	// "friendly_fire" was a bool before; accept true/false as 25% / 0%
 	if(auto ff = node.tryAttrib("friendly_fire")) {
 		Str s(ff);
@@ -389,21 +390,23 @@ void MpServerOptions::save(XmlNode node) const {
 	node.addAttrib("friendly_fire", friendly_fire);
 	node.addAttrib("num_teams", num_teams);
 	node.addAttrib("allow_team_changes", allow_team_changes);
+	node.addAttrib("bandwidth", bandwidth);
 }
 
 void MpServerOptions::save(MemoryStream &sr) const {
 	sr.pack(line_of_sight, time_of_day, ap_regen, num_games, allow_xp, custom_chars,
 			squad_select_time, team_observer, respawning, respawn_delay, turn_time_limit,
-			friendly_fire, num_teams, allow_team_changes);
+			friendly_fire, num_teams, allow_team_changes, bandwidth);
 }
 
 void MpServerOptions::load(MemoryStream &sr) {
 	sr.unpack(line_of_sight, time_of_day, ap_regen, num_games, allow_xp, custom_chars,
 			  squad_select_time, team_observer, respawning, respawn_delay, turn_time_limit,
-			  friendly_fire, num_teams, allow_team_changes);
+			  friendly_fire, num_teams, allow_team_changes, bandwidth);
 	line_of_sight = clamp(line_of_sight, 0, 2);
 	time_of_day = clamp(time_of_day, 0, 5);
 	num_teams = clamp(num_teams, 2, mp_max_teams);
+	bandwidth = clamp(bandwidth, 1, 4);
 }
 
 int MpServerOptions::lightingHour(int random_seed) const {

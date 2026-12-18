@@ -84,6 +84,9 @@ struct MpServerOptions {
 	int friendly_fire = 25;		// game.friendlyFire as percent chance (0..100)
 	int num_teams = 2;			// net.numTeams (2..8)
 	bool allow_team_changes = true; // net.allowTeamChanges
+	// net.bandwidth: 1 Super Low, 2 Low (modem), 3 Medium (cable), 4 High (LAN); caps the
+	// server's per-client send rate at 1..4 packets per frame (4 = FreeFT's old fixed rate)
+	int bandwidth = 4;
 
 	void load(CXmlNode);
 	void save(XmlNode) const;

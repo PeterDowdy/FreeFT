@@ -1197,6 +1197,21 @@ void DeathMatchServer::sendTeamChatLine(int team, const string &line) {
 	}
 }
 
+string DeathMatchServer::changePassword(const string &command) {
+	// Retail CHANGE PASSWORD dialog (multiplayerPCTitle / multiplayerPCNew): "/password <new>",
+	// an empty password opens the server
+	string pass = command.size() > 10 ? command.substr(10) : string();
+	while(!pass.empty() && pass.back() == ' ')
+		pass.pop_back();
+	if(pass.size() > 32)
+		pass.resize(32);
+	if(!m_password_callback)
+		return "[Server]: Password can't be changed on this server.";
+	m_password_callback(pass);
+	return pass.empty() ? string("[Server]: Password removed.") :
+						  format("[Server]: New password: %", pass);
+}
+
 string DeathMatchServer::teamWinText(int team) const {
 	string name = teamDisplayName(team);
 	// "Red Team Wins!", "Team 3 Wins!", "Defenders Win!"
@@ -1282,6 +1297,10 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 		} else {
 			pushChatLine(m_chat_log, format("[Server]: IP '%' is not banned.", ip));
 		}
+		return;
+	}
+	if(trimmed.compare(0, 9, "/password") == 0) {
+		pushChatLine(m_chat_log, changePassword(trimmed));
 		return;
 	}
 	if(trimmed == "/start") {
@@ -2403,7 +2422,19 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					const GameClient *c = client(source_id);
 					string nick = (c && !c->nick_name.empty()) ? c->nick_name :
 																 format("Player%", source_id);
-					if(msg == "/spec") {
+					bool admin_cmd = msg == "/start" || msg.compare(0, 6, "/kick ") == 0 ||
+									 msg.compare(0, 5, "/ban ") == 0 ||
+									 msg.compare(0, 7, "/unban ") == 0 ||
+									 msg.compare(0, 9, "/password") == 0;
+					if(admin_cmd && m_is_admin_callback && m_is_admin_callback(source_id)) {
+						// The GUI host's own client (see ServerConfig::m_local_admin)
+						if(msg.compare(0, 9, "/password") == 0)
+							sendSystemMessage(source_id, changePassword(msg));
+						else
+							sendChatMessage(msg);
+					} else if(msg.compare(0, 9, "/password") == 0) {
+						sendSystemMessage(source_id, "Only the server host can change the password.");
+					} else if(msg == "/spec") {
 						ClientInfo &info = m_client_infos[source_id];
 						info.is_spectator = !info.is_spectator;
 						if(info.is_spectator) {
