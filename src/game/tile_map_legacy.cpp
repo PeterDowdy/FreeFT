@@ -1861,7 +1861,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			vector<std::pair<string, int>> timer_durations;
 			vector<string> shown_timers;
 			bool has_key_doors = false;
-			bool has_reinforce = false;
 
 			auto isPrintableAscii = [](const string &s) -> bool {
 				for(unsigned char ch : s)
@@ -1909,10 +1908,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					   lo_action.find("lock door") != string::npos ||
 					   lo_action.find("unlock door") != string::npos)
 						has_key_doors = true;
-					if(lo_action.find("spawn") != string::npos ||
-					   lo_action.find("reinforce") != string::npos ||
-					   lo_action.find("enable") != string::npos)
-						has_reinforce = true;
 				}
 
 				if(action_kind == 0) {
@@ -2022,25 +2017,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				}
 			}
 
-			int mission_timer_secs = 0;
-			for(const auto &td : timer_durations) {
-				if(std::find(shown_timers.begin(), shown_timers.end(), td.first) !=
-				   shown_timers.end())
-					mission_timer_secs = std::max(mission_timer_secs, td.second);
-			}
-			if(mission_timer_secs == 0) {
-				for(const auto &td : timer_durations) {
-					if(td.second >= 30)
-						mission_timer_secs = std::max(mission_timer_secs, td.second);
-				}
-			}
-			if(mission_timer_secs > 0) {
-				int clamped = std::clamp(mission_timer_secs, 120, 900);
-				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
-											   "speech_zone",
-											   "MISSION_TIMER:" + std::to_string(clamped), ""});
-			}
-
 			for(const auto &key : objective_keys) {
 				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
 											   "speech_zone", "OBJECTIVE_TEXT:" + key, ""});
@@ -2054,11 +2030,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			if(has_key_doors) {
 				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
 											   "speech_zone", "SCRIPT_RULE:KEY_DOORS", ""});
-			}
-
-			if(has_reinforce) {
-				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
-											   "speech_zone", "SCRIPT_RULE:REINFORCE", ""});
 			}
 		}
 

@@ -1707,16 +1707,12 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		if(!trigger || trigger->classId() != TriggerClassId::speech_zone)
 			continue;
 		const string &tag = trigger->tag();
-		if(tag.starts_with("MISSION_TIMER:")) {
-			int secs = std::atoi(tag.c_str() + 14);
-			if(secs > 0)
-				setMissionTimer(double(secs));
-		} else if(tag.starts_with("OBJECTIVE_TEXT:")) {
+		// MISSION_TIMER: / SCRIPT_RULE:REINFORCE tags from older converted maps are ignored:
+		// retail timers run in the trigger VM, and reinforcements come only from map triggers.
+		if(tag.starts_with("OBJECTIVE_TEXT:")) {
 			string text = tag.substr(15);
 			if(!text.empty())
 				m_script_objectives.push_back(std::move(text));
-		} else if(tag == "SCRIPT_RULE:REINFORCE") {
-			m_has_reinforce_rule = true;
 		} else if(tag.starts_with("SCRIPT_RULE:WORLD_TEXT:")) {
 			string key = tag.substr(23);
 			if(!key.empty())
@@ -7721,11 +7717,11 @@ void SinglePlayerMode::tick(double time_diff) {
 	}
 
 	if(m_mission_timer > 0.0) {
+		// Display countdown only: retail timers never fail a mission by themselves; the map's
+		// triggers decide what happens when one runs out.
 		m_mission_timer -= time_diff;
-		if(m_mission_timer <= 0.0) {
+		if(m_mission_timer <= 0.0)
 			m_mission_timer = -1.0;
-			triggerMissionFailed("Mission timer expired.");
-		}
 	}
 
 	m_trigger_vm.tick(time_diff, m_world, *this);
@@ -7926,86 +7922,6 @@ void SinglePlayerMode::tick(double time_diff) {
 		awardXP(killed * 75, "Enemy eliminated");
 	}
 	m_living_enemies = living;
-
-	if(m_has_reinforce_rule && !m_reinforce_triggered && m_initial_enemies >= 4 &&
-	   m_living_enemies <= m_initial_enemies / 2 && m_living_enemies > 0) {
-		m_reinforce_triggered = true;
-
-		const Actor *template_enemy = nullptr;
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			const Actor *a = m_world.refEntity<Actor>(n);
-			if(a && a->factionId() > 0 && !a->isDead()) {
-				template_enemy = a;
-				break;
-			}
-		}
-
-		const Proto &reinforce_proto = template_enemy ? (const Proto &)*template_enemy->proto().actor :
-														getProto("rad_scorpion", ProtoId::actor);
-		ActorInventory template_inv = template_enemy ? template_enemy->inventory() : ActorInventory();
-		int reinforce_faction = template_enemy ? template_enemy->factionId() : 1;
-
-		const NaviMap *navi = m_world.naviMap(2);
-		if(navi && navi->quadCount() > 0) {
-			int2 dims = m_world.tileMap().dimensions();
-			float2 map_center(float(dims.x) * 0.5f, float(dims.y) * 0.5f);
-			vector<Pair<float, int>> perimeter_quads;
-			for(int q = 0; q < navi->quadCount(); q++) {
-				const auto &quad = (*navi)[q];
-				if(quad.is_disabled || quad.rect.width() < 4 || quad.rect.height() < 4)
-					continue;
-				float dsq = distanceSq(float2(quad.rect.center()), map_center);
-				perimeter_quads.emplace_back(dsq, q);
-			}
-			std::sort(perimeter_quads.begin(), perimeter_quads.end(),
-					  [](const Pair<float, int> &a, const Pair<float, int> &b) {
-						  return a.first > b.first;
-					  });
-
-			for(int spawned_idx = 0; spawned_idx < 2; spawned_idx++) {
-				ActorInventory inv = template_inv;
-				PEntity ent(new Actor(reinforce_proto, inv));
-				float3 bbox_size = ent->bboxSize();
-				float3 spawn_pos(0.0f, 0.0f, 0.0f);
-				bool found = false;
-
-				for(const auto &pq : perimeter_quads) {
-					const auto &quad = (*navi)[pq.second];
-					float y = float(quad.max_height);
-					int step_x = max(2, (int)std::ceil(bbox_size.x));
-					int step_z = max(2, (int)std::ceil(bbox_size.z));
-					for(int z = quad.rect.y(); z < quad.rect.ey() && !found; z += step_z) {
-						for(int x = quad.rect.x(); x < quad.rect.ex(); x += step_x) {
-							float3 cand(float(x), y, float(z));
-							float3 test_pos = cand + float3(0.0f, 1.0f, 0.0f);
-							FBox bbox(test_pos, test_pos + bbox_size);
-							if(m_world.isInside(bbox) &&
-							   m_world.findAny(bbox, {Flags::all | Flags::colliding}).empty()) {
-								spawn_pos = cand;
-								found = true;
-								break;
-							}
-						}
-					}
-					if(found)
-						break;
-				}
-
-				if(found) {
-					ent->setPos(spawn_pos);
-					EntityRef ref = m_world.addEntity(std::move(ent));
-					if(Actor *reinforce_actor = m_world.refEntity<Actor>(ref)) {
-						reinforce_actor->fixPosition();
-						reinforce_actor->setFactionId(reinforce_faction);
-						reinforce_actor->attachAI<ActorBrain>(&m_world);
-						m_living_enemies++;
-					}
-				}
-			}
-		}
-
-		pushToast("Enemy reinforcements inbound!");
-	}
 
 	if(is_mission && living_vips < m_living_vips)
 		pushToast("Warning: Friendly VIP casualty!");

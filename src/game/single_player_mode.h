@@ -622,8 +622,6 @@ class SinglePlayerMode : public GameMode {
 	EntityRef m_parked_vehicle_zone;
 	int m_aim_zone = 0;
 	vector<int3> m_removed_actor_positions;
-	bool m_has_reinforce_rule = false;
-	bool m_reinforce_triggered = false;
 	bool m_has_key_doors_rule = false;
 	vector<string> m_world_text_rules;
 	bool m_world_text_announced = false;
