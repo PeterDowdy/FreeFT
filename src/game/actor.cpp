@@ -28,16 +28,6 @@
 
 namespace game {
 
-template <class T> static void pushCombatLogHelper(T *sp, const string &msg) {
-	if(!sp)
-		return;
-	if constexpr(requires(T *p, string s) { p->pushCombatLog(s); }) {
-		sp->pushCombatLog(msg);
-	} else if constexpr(requires(T *p, string s) { p->pushToast(s); }) {
-		sp->pushToast(msg);
-	}
-}
-
 template <class T> static int queryAimZone(const T *sp, const Actor *actor) {
 	if constexpr(requires(const T *p, const Actor *a) { p->aimZone(a); }) {
 		return int(sp->aimZone(actor));
@@ -240,16 +230,10 @@ SurfaceId Actor::surfaceUnder() const {
 	return tile ? tile->surfaceId() : SurfaceId::unknown;
 }
 
-float Actor::dodgeChance(DamageType type, float damage) const {
-	float chance = type == DamageType::bludgeoning || type == DamageType::slashing ||
-						   type == DamageType::piercing ?
-					   0.2f :
-					   0.0f;
-	// Retail has no second "dodge" roll after a hit lands (catalogue row 128); single player
-	// resolves avoidance in the percentage to-hit roll (target AC). Multiplayer keeps it.
-	if(SinglePlayerMode::activeInstance())
-		return 0.0f;
-	return clamp(chance, 0.0f, 0.75f);
+float Actor::dodgeChance(DamageType, float) const {
+	// Retail has no second "dodge" roll after a hit lands (catalogue row 128): avoidance is
+	// resolved in the percentage to-hit roll (target AC), in single player and multiplayer.
+	return 0.0f;
 }
 
 float Actor::fallChance(DamageType type, float damage, const float3 &force_vec) const {
@@ -407,8 +391,9 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 	//TODO: randomization provided by world class
 	//TODO: synchronization problems in multiplayer, seed should be passed with damage
-	bool will_dodge =
-		!is_fallen && !(rpg && rpg->unconscious) && random() <= dodgeChance(damage_type, damage);
+	float dodge_chance = dodgeChance(damage_type, damage);
+	bool will_dodge = dodge_chance > 0.0f && !is_fallen && !(rpg && rpg->unconscious) &&
+					  random() <= dodge_chance;
 	bool will_fall = !will_dodge && random() <= fallChance(damage_type, damage, force);
 	bool will_interrupt = damage > 0.0f && random() <= interruptChance(damage_type, damage, force);
 
@@ -416,34 +401,6 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		m_hit_points -= int(damage);
 		if(!isClient())
 			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);
-
-		if(sp && rpg && damage > 0.0f && factionId() == 0 && source && source != ref() &&
-		   toLower(rpg->race) != "robot") {
-			if(const Actor *source_actor = refEntity<Actor>(source)) {
-				string src_id = toLower(source_actor->proto().id);
-				if(src_id.find("scorpion") != string::npos ||
-				   src_id.find("rad_scorpion") != string::npos ||
-				   src_id.find("deathclaw") != string::npos ||
-				   src_id.find("venom") != string::npos ||
-				   src_id.find("spitter") != string::npos) {
-					bool has_snakeater = false;
-					for(const auto &p : rpg->perks) {
-						if(p == "Snakeater") {
-							has_snakeater = true;
-							break;
-						}
-					}
-					rpg->poison += has_snakeater ? 5 : 10;
-					string pc_name;
-					PCIndex pc_idx = sp->findPC(ref());
-					if(PlayableCharacter *pc = sp->pc(pc_idx))
-						pc_name = pc->character().name();
-					if(pc_name.empty())
-						pc_name = !m_tag.empty() ? m_tag : m_actor.id;
-					pushCombatLogHelper(sp, pc_name + " was poisoned!");
-				}
-			}
-		}
 	}
 
 	if(m_hit_points <= 0) {

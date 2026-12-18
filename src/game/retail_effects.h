@@ -147,11 +147,14 @@ struct RetailDisarmParams {
 RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &, int d100_a, int d100_b,
 									 int *out_difficulty = nullptr);
 // Retail trap detection (BOS.exe 0x5ce341..0x5ce3e9, run for every unit near a hidden trap):
-// range = X + min(0, Traps - Difficulty - Skill Roll) / 5 (C truncation), not below 0, in
+// range = PE + min(0, Traps - Difficulty - Skill Roll) / 5 (C truncation), not below 0, in
 // retail tiles; the trap is found (log_trapFound, "<user> discovered an active <thing>.") when
-// range^2 >= the squared distance and a further check (0x553790, probably line of sight)
-// passes. No random roll. X is the int at +0xd of the unit's stats block (two ints before the
-// attribute array); it is UNIDENTIFIED, Perception is used as a stand-in.
+// range^2 >= the squared distance and a further check (0x553790, probably line of sight, not
+// modelled) passes. No random roll. PE is the int at +0xd of the unit's stats block: the
+// current Perception. The derived-stat pass (0x608a60) lays SPECIAL out at +0x9..+0x21 (ST +0x9,
+// PE +0xd, EN +0x11 ... LK +0x21) after clamping to [1, racial max + 2]; skills start at +0xc5,
+// so Traps is +0xf1, the other value read at 0x5ce341. 0x5599f7 reads the same +0xd as
+// PE x 0.1 x Steal.
 inline int retailTrapDetectRange(int perception, int traps_skill, int difficulty, int skill_roll) {
 	int margin = traps_skill - difficulty - skill_roll;
 	if(margin > 0)

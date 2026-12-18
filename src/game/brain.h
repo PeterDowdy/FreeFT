@@ -57,6 +57,7 @@ class ActorBrain : public Brain {
 	const string status() const override;
 
 	const float3 findClosePos(float range) const;
+	void sendBudgetedTrack(const Actor &actor, const Actor &target, float min_dist, bool budgeted);
 	void tryRandomMove();
 
 	enum class Mode {

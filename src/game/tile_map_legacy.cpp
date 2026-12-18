@@ -524,12 +524,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "buffout", 1);
 			if(has("mentats"))
 				return set("other", "mentats", 1);
-			if(has("psyker"))
-				return set("other", "psyker", 1);
 			if(has("psycho"))
 				return set("other", "psycho", 1);
-			if(has("jet"))
-				return set("other", "jet", 1);
 			if(has("voodoo"))
 				return set("other", "voodoo", 1);
 			if(has("healing_powder") || has("healing powder"))
@@ -572,8 +568,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "pulse_grenade", 2);
 			if(has("flash") && (has("grenade") || has("bang")))
 				return set("other", "flash_grenade", 2);
-			if(has("smoke") && has("grenade"))
-				return set("other", "smoke_grenade", 2);
 			if(has("frag") && has("grenade"))
 				return set("other", "frag_grenade", 2);
 			if(has("grenade") && !has("launcher") && !has("pistol") && !has("40mm"))
@@ -584,12 +578,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("weapon", "c4_explosive", 1);
 			if(has("dynamite"))
 				return set("weapon", "dynamite", 1);
-			if(has("bear") && has("trap"))
-				return set("other", "bear_trap", 1);
-			if((has("spiked") && has("pit")) || (has("spike") && has("trap")))
-				return set("other", "spiked_pit", 1);
-			if(has("tripwire") || has("trip_wire") || has("trip wire"))
-				return set("other", "tripwire", 1);
 			if(has("plasma") && has("mine"))
 				return set("other", "plasma_mine", 1);
 			if((has("emp") || has("pulse")) && has("mine"))
@@ -619,18 +607,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				return set("other", "tool_kit", 1);
 			if(has("repair") || has("wrench"))
 				return set("other", "repair_kit", 1);
-			if(has("motion") && has("sensor"))
-				return set("other", "motion_sensor", 1);
-			if((has("night") && has("vision")) || has("nvg") || has("goggles"))
-				return set("other", "night_vision_goggles", 1);
-			if(has("flare"))
-				return set("other", "flare", 2);
-			if(has("rope"))
-				return set("other", "rope", 1);
-			if(has("stealth"))
-				return set("other", "stealth_boy", 1);
-			if(has("geiger"))
-				return set("other", "geiger_counter", 1);
 			if(has("holodisk") || has("holotape"))
 				return set("other", "quest_holodisk", 1);
 			if(has("access") || has("keycard") || has("passkey"))
@@ -660,8 +636,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							   1);
 				if(has("tesla"))
 					return set("armour", "tesla_armour", 1);
-				if(has("combat"))
-					return set("armour", "combat_armour", 1);
 				if(has("environmental") || has("env"))
 					return set("armour",
 							   has("mk2") ? "environmental_armour_mk2" : "environmental_armour", 1);
@@ -1861,7 +1835,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			vector<std::pair<string, int>> timer_durations;
 			vector<string> shown_timers;
 			bool has_key_doors = false;
-			bool has_reinforce = false;
 
 			auto isPrintableAscii = [](const string &s) -> bool {
 				for(unsigned char ch : s)
@@ -1909,10 +1882,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					   lo_action.find("lock door") != string::npos ||
 					   lo_action.find("unlock door") != string::npos)
 						has_key_doors = true;
-					if(lo_action.find("spawn") != string::npos ||
-					   lo_action.find("reinforce") != string::npos ||
-					   lo_action.find("enable") != string::npos)
-						has_reinforce = true;
 				}
 
 				if(action_kind == 0) {
@@ -2022,25 +1991,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				}
 			}
 
-			int mission_timer_secs = 0;
-			for(const auto &td : timer_durations) {
-				if(std::find(shown_timers.begin(), shown_timers.end(), td.first) !=
-				   shown_timers.end())
-					mission_timer_secs = std::max(mission_timer_secs, td.second);
-			}
-			if(mission_timer_secs == 0) {
-				for(const auto &td : timer_durations) {
-					if(td.second >= 30)
-						mission_timer_secs = std::max(mission_timer_secs, td.second);
-				}
-			}
-			if(mission_timer_secs > 0) {
-				int clamped = std::clamp(mission_timer_secs, 120, 900);
-				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
-											   "speech_zone",
-											   "MISSION_TIMER:" + std::to_string(clamped), ""});
-			}
-
 			for(const auto &key : objective_keys) {
 				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
 											   "speech_zone", "OBJECTIVE_TEXT:" + key, ""});
@@ -2054,11 +2004,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			if(has_key_doors) {
 				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
 											   "speech_zone", "SCRIPT_RULE:KEY_DOORS", ""});
-			}
-
-			if(has_reinforce) {
-				triggers.push_back(TriggerSpec{float3(0.0f, 0.0f, 0.0f), float3(1.0f, 1.0f, 1.0f),
-											   "speech_zone", "SCRIPT_RULE:REINFORCE", ""});
 			}
 		}
 

@@ -101,9 +101,7 @@ struct SoldierRPG {
 	int sequence() const {
 		int seq = 2 * per;
 		for(const auto &p : perks) {
-			if(p == "Earlier Sequence")
-				seq += 2;
-			else if(p == "Cautious Nature")
+			if(p == "Cautious Nature")
 				seq += 3;
 		}
 		for(const auto &t : traits)
@@ -327,7 +325,6 @@ class SinglePlayerMode : public GameMode {
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit, bool allow_aimed = true) const;
 	float rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type = DamageType::bullet) const;
-	float rpgDodgeBonus(EntityRef ref) const;
 	float rpgSneakDetectionFactor(EntityRef ref) const;
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
@@ -569,8 +566,6 @@ class SinglePlayerMode : public GameMode {
 	bool hasNearbySquadmate(EntityRef ref, float radius) const;
 	bool squadHasPerk(const char *perk_name) const;
 	int squadPerkRank(const string &perk_name) const;
-	int scaleScripReward(int base_scrip) const;
-	void addCampaignKarma(int delta);
 
 	static SinglePlayerMode *s_active_instance;
 	static void applyRetailRecruitStats(SoldierRPG &, const RetailRecruit &);
@@ -622,8 +617,6 @@ class SinglePlayerMode : public GameMode {
 	EntityRef m_parked_vehicle_zone;
 	int m_aim_zone = 0;
 	vector<int3> m_removed_actor_positions;
-	bool m_has_reinforce_rule = false;
-	bool m_reinforce_triggered = false;
 	bool m_has_key_doors_rule = false;
 	vector<string> m_world_text_rules;
 	bool m_world_text_announced = false;

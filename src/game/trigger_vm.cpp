@@ -181,12 +181,8 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("buffout", ProtoId::other);
 	if(has("mentats"))
 		return tryId("mentats", ProtoId::other);
-	if(has("psyker"))
-		return tryId("psyker", ProtoId::other);
 	if(has("psycho"))
 		return tryId("psycho", ProtoId::other);
-	if(has("jet"))
-		return tryId("jet", ProtoId::other);
 	if(has("voodoo"))
 		return tryId("voodoo", ProtoId::other);
 	if(has("healing_powder") || has("healing powder"))
@@ -229,8 +225,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("pulse_grenade", ProtoId::other);
 	if(has("flash") && (has("grenade") || has("bang")))
 		return tryId("flash_grenade", ProtoId::other);
-	if(has("smoke") && has("grenade"))
-		return tryId("smoke_grenade", ProtoId::other);
 	if(has("frag") && has("grenade"))
 		return tryId("frag_grenade", ProtoId::other);
 	if(has("grenade") && !has("launcher") && !has("pistol") && !has("40mm"))
@@ -241,12 +235,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("c4_explosive", ProtoId::weapon);
 	if(has("dynamite"))
 		return tryId("dynamite", ProtoId::weapon);
-	if(has("bear") && has("trap"))
-		return tryId("bear_trap", ProtoId::other);
-	if((has("spiked") && has("pit")) || (has("spike") && has("trap")))
-		return tryId("spiked_pit", ProtoId::other);
-	if(has("tripwire") || has("trip_wire") || has("trip wire"))
-		return tryId("tripwire", ProtoId::other);
 	if(has("plasma") && has("mine"))
 		return tryId("plasma_mine", ProtoId::other);
 	if((has("emp") || has("pulse")) && has("mine"))
@@ -276,18 +264,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("tool_kit", ProtoId::other);
 	if(has("repair") || has("wrench"))
 		return tryId("repair_kit", ProtoId::other);
-	if(has("motion") && has("sensor"))
-		return tryId("motion_sensor", ProtoId::other);
-	if((has("night") && has("vision")) || has("nvg") || has("goggles"))
-		return tryId("night_vision_goggles", ProtoId::other);
-	if(has("flare"))
-		return tryId("flare", ProtoId::other);
-	if(has("rope"))
-		return tryId("rope", ProtoId::other);
-	if(has("stealth"))
-		return tryId("stealth_boy", ProtoId::other);
-	if(has("geiger"))
-		return tryId("geiger_counter", ProtoId::other);
 	if(has("holodisk") || has("holotape"))
 		return tryId("quest_holodisk", ProtoId::other);
 	if(has("access") || has("keycard") || has("passkey"))
@@ -316,8 +292,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 						 ProtoId::armour);
 		if(has("tesla"))
 			return tryId("tesla_armour", ProtoId::armour);
-		if(has("combat"))
-			return tryId("combat_armour", ProtoId::armour);
 		if(has("environmental") || has("env"))
 			return tryId(has("mk2") ? "environmental_armour_mk2" : "environmental_armour",
 						 ProtoId::armour);
