@@ -461,6 +461,21 @@ int testRetailTeams(const string &map_name) {
 		return !v.empty() && std::all_of(v.begin(), v.end(), pred);
 	};
 
+	// retail_lab FINDINGS §22 (mission01): the Brotherhood sentries and a raider 8 tiles away
+	// ignore each other (Sentries (B) <-> Raiders (R) alignment 0 both ways)
+	if(auto sentries = factions.findTeam("Sentries (B)"), raiders = factions.findTeam("Raiders (R)");
+	   sentries && raiders) {
+		vector<int> sf = teamFactions(*world, *sentries), rf = teamFactions(*world, *raiders);
+		bool any_hostile = false;
+		for(int a : sf)
+			for(int b : rf)
+				any_hostile |= world->factionsHostile(a, b) || world->factionsHostile(b, a);
+		check(!sf.empty() && !rf.empty() && !any_hostile,
+			  format("Sentries (%) and Raiders (%) ignore each other", sf.size(), rf.size()));
+		check(allOf(rf, [&](int f) { return world->factionsHostile(f, 0); }),
+			  "Raiders are hostile to the squad");
+	}
+
 	// Pick a friendly (faction 0) team and a hostile team present on the map
 	Maybe<int> friendly, hostile;
 	for(int t = 0; t < factions.teamCount(); t++) {
