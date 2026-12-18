@@ -8,6 +8,7 @@
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
+#include "game/path.h"
 #include "game/retail_campaign.h"
 #include "game/death_match.h"
 #include "game/door.h"
@@ -3669,6 +3670,23 @@ static string stripRetailColorTags(const string &in) {
 	return out;
 }
 
+float Controller::walkDistance(const Actor *actor, const float3 &target) const {
+	if(!actor)
+		return 0.0f;
+	float straight = distance(actor->pos().xz(), target.xz());
+	int3 from = (int3)actor->pos(), to = (int3)target;
+	if(from == m_walk_cache_from && to == m_walk_cache_to)
+		return m_walk_cache_len;
+	Path path;
+	float len = straight;
+	if(m_world->findPath(path, from, to, actor->ref()) && !path.empty())
+		len = max(straight, path.length());
+	m_walk_cache_from = from;
+	m_walk_cache_to = to;
+	m_walk_cache_len = len;
+	return len;
+}
+
 void Controller::showHudNotification(string text, float duration, bool log_to_combat) {
 	if(text.starts_with("Interface: "))
 		return;
@@ -4985,22 +5003,25 @@ void Controller::onInput(const InputEvent &event) {
 					continue;
 				}
 				Maybe<AttackMode> member_mode = pickAttackMode(member_actor);
+				float member_ap_cost = float(sp->weaponAPCost(
+					member_actor, resolveAttackMode(member_actor, member_mode),
+					sp->aimZone(member_actor), kickSpecial(member_actor, member_mode)));
 				if(uses_ap) {
 					SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
-					AttackMode eff_mode = resolveAttackMode(member_actor, member_mode);
-					float ap_cost =
-						float(sp->weaponAPCost(member_actor, eff_mode, sp->aimZone(member_actor),
-											   kickSpecial(member_actor, member_mode)));
-					if(!mrpg || mrpg->unconscious || mrpg->ap < ap_cost) {
+					if(!mrpg || mrpg->unconscious || mrpg->ap < member_ap_cost) {
 						low_ap = true;
 						continue;
 					}
-					mrpg->ap = max(0.0f, mrpg->ap - ap_cost);
+					mrpg->ap = max(0.0f, mrpg->ap - member_ap_cost);
 				}
-				if(entity)
+				if(entity) {
 					m_world->sendOrder(makeAttack(member_actor, member_mode, entity->ref()),
 									   member->entityRef());
-				else
+					// Retail CTB persistent attack, as for the single-soldier click (FINDINGS §1)
+					if(entity->typeId() == EntityId::actor)
+						sp->setAutoAttack(member->entityRef(), entity->ref(), member_mode,
+										  kickSpecial(member_actor, member_mode), member_ap_cost);
+				} else
 					m_world->sendOrder(makeAttack(member_actor, member_mode, target_pos),
 									   member->entityRef());
 				fired_count++;
@@ -5258,7 +5279,7 @@ void Controller::onInput(const InputEvent &event) {
 						   (mrpg->in_vehicle && pc_idx != sp->activePCIndex()))
 							continue;
 						float member_ap = sp->movementAPCost(
-							distance(member_actor->pos().xz(), float3(wpos + offset).xz()));
+							walkDistance(member_actor, float3(wpos + offset)));
 						if(mrpg->ap < member_ap)
 							continue;
 						mrpg->ap = max(0.0f, mrpg->ap - member_ap);
@@ -5279,8 +5300,7 @@ void Controller::onInput(const InputEvent &event) {
 					float move_ap = 2.0f;
 					if(actor) {
 						float3 target_pos = float3(wpos);
-						move_ap =
-							sp->movementAPCost(distance(actor->pos().xz(), target_pos.xz()));
+						move_ap = sp->movementAPCost(walkDistance(actor, target_pos));
 					}
 					if(uses_ap && !sp->spendAP(move_ap)) {
 						showHudNotification(
@@ -6581,7 +6601,7 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 	if(m_isect.isTile() && pc_actor) {
 		float3 wpos = m_screen_ray.at(m_isect.distance());
 		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
-			float ap_cost = sp->movementAPCost(distance(pc_actor->pos().xz(), wpos.xz()));
+			float ap_cost = sp->movementAPCost(walkDistance(pc_actor, wpos));
 			const SoldierRPG *rpg = sp->soldierRPGForEntity(m_actor_ref);
 			if(rpg && ap_cost > rpg->ap) {
 				out_label = stdFormat("%.0f AP", ap_cost);
@@ -6886,10 +6906,20 @@ bool Controller::handleMinimapClick(float2 pos) {
 	return true;
 }
 
+// Retail keeps the game bar live (squad tabs, minimap) under the Pip-Boy briefing and the
+// character sheet, which both sit above the bar.
+bool Controller::hudBarStaysLive() const {
+	if(m_video_player.isPlaying())
+		return false;
+	bool modal_ok = m_hub_modal == HubModal::none || m_hub_modal == HubModal::char_sheet;
+	bool dialogue_ok = !m_dialogue_open || isPipBoyDialogue();
+	return modal_ok && dialogue_ok;
+}
+
 void Controller::drawSquadBar(Canvas2D &canvas) const {
 	if(!m_hud || !m_hud->isVisible())
 		return;
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+	if(!hudBarStaysLive())
 		return;
 	const auto *sp = singlePlayerMode();
 	auto &font = res::getFont("liberation_16");
@@ -7202,7 +7232,7 @@ void Controller::drawDragSelectionBox(Canvas2D &canvas) const {
 void Controller::drawCombatLog(Canvas2D &canvas) const {
 	if(!m_hud || !m_hud->isVisible())
 		return;
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+	if(!hudBarStaysLive())
 		return;
 	const auto *sp = singlePlayerMode();
 	if(sp && (sp->isDebriefPending() || sp->isMissionFailed()))
@@ -9807,7 +9837,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	auto &stencil_big = res::getFont("transformers_30");
 	Color plate_yellow(225, 190, 70);
 
-	// Top header tabs: Name | Race | Rank (upper case, as retail prints them)
+	// Top header plates as retail prints them (16_mission1_charsheet): NAME | AGE nn SEX | RACE
 	string name = m_pc ? m_pc->character().name() : string("Rex");
 	string race_str = rpg->race.empty() ? string("Human") : capitalizeWords(rpg->race);
 	string rank_str = sp->brotherhoodRank();
@@ -9818,18 +9848,54 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			c = (char)std::toupper((unsigned char)c);
 		return s;
 	};
-	stencil_big.draw(canvas,
-			  FRect(panel.x() + w * (12.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
-					panel.x() + w * (130.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(name));
-	stencil.draw(canvas,
-			  FRect(panel.x() + w * (136.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
-					panel.x() + w * (212.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(race_str));
-	stencil.draw(canvas,
-			  FRect(panel.x() + w * (218.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
-					panel.x() + w * (495.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(rank_str));
+	// Retail attribs age / sex (index 14 / 16) of the recruit entities; every other retail
+	// actor (the pregens included: Mick shows AGE 19) keeps the default age 19.
+	struct RecruitAgeSex {
+		const char *ent;
+		int age, female;
+	};
+	static const RecruitAgeSex s_recruit_age_sex[] = {
+		{"dc01.ent", 19, 0}, {"dc02.ent", 19, 0}, {"dc03.ent", 19, 0}, {"dc04.ent", 19, 1},
+		{"go01.ent", 19, 1}, {"go02.ent", 19, 1}, {"go03.ent", 19, 0}, {"go04.ent", 19, 0},
+		{"go05.ent", 19, 0}, {"go06.ent", 19, 0}, {"hf01.ent", 18, 1}, {"hf02.ent", 19, 1},
+		{"hf03.ent", 20, 1}, {"hf04.ent", 21, 1}, {"hf05.ent", 22, 1}, {"hf06.ent", 23, 1},
+		{"hf07.ent", 25, 1}, {"hf08.ent", 19, 1}, {"hf09.ent", 18, 1}, {"hf10.ent", 21, 1},
+		{"hf11.ent", 24, 1}, {"hf12.ent", 25, 1}, {"hf13.ent", 26, 1}, {"hf14.ent", 19, 1},
+		{"hf15.ent", 18, 1}, {"hf16.ent", 24, 1}, {"hm01.ent", 18, 0}, {"hm02.ent", 19, 0},
+		{"hm03.ent", 20, 0}, {"hm04.ent", 19, 0}, {"hm05.ent", 22, 0}, {"hm06.ent", 23, 0},
+		{"hm07.ent", 25, 0}, {"hm08.ent", 19, 0}, {"hm09.ent", 18, 0}, {"hm10.ent", 21, 0},
+		{"hm11.ent", 24, 0}, {"hm12.ent", 25, 0}, {"hm13.ent", 26, 0}, {"hm14.ent", 19, 0},
+		{"hm15.ent", 18, 0}, {"hm16.ent", 24, 0}, {"ra01.ent", 19, 0}, {"ra02.ent", 23, 0},
+		{"ra03.ent", 21, 1}, {"ra04.ent", 25, 0}, {"ra05.ent", 24, 1}, {"rv01.ent", 18, 1},
+		{"rv02.ent", 20, 0}, {"rv03.ent", 25, 1}, {"rv04.ent", 26, 1}, {"sm01.ent", 19, 0},
+		{"sm02.ent", 19, 0}, {"sm03.ent", 19, 1}, {"sm04.ent", 19, 0}, {"sm05.ent", 19, 1},
+		{"tr01.ent", 19, 0}, {"tr02.ent", 23, 1}, {"tr03.ent", 21, 0}, {"tr04.ent", 25, 1},
+		{"tr05.ent", 24, 0},
+	};
+	int age = 19;
+	bool female = rpg->actor_proto.find("female") != string::npos;
+	if(const auto *rec = game::retail::findRecruit(name))
+		for(const auto &ras : s_recruit_age_sex)
+			if(string(ras.ent) == rec->ent) {
+				age = ras.age;
+				female = ras.female != 0;
+				break;
+			}
+	auto plate = [&](float x0, float x1) {
+		return FRect(panel.x() + w * (x0 / 800.0f), panel.y() + h * (4.0f / 472.0f),
+					 panel.x() + w * (x1 / 800.0f), panel.y() + h * (28.0f / 472.0f));
+	};
+	stencil_big.draw(canvas, plate(12.0f, 130.0f),
+					 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(name));
+	stencil.draw(canvas, plate(140.0f, 186.0f),
+				 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "AGE");
+	stencil.draw(canvas, plate(190.0f, 232.0f),
+				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, stdFormat("%d", age));
+	stencil.draw(canvas, plate(232.0f, 294.0f),
+				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
+				 female ? "FEMALE" : "MALE");
+	stencil.draw(canvas, plate(300.0f, 495.0f),
+				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(race_str));
 
 	string hover_desc;
 
@@ -9888,8 +9954,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	int max_hp = pc_actor ? sp->soldierMaxHPForEntity(pc_actor->ref()) : 100;
 	bool has_armour = pc_actor && !pc_actor->inventory().armour().isDummy();
 	auto rd = game::retailDerivedStats(*rpg);
-	int ac = rd.armor_class + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0) +
-			 (pc_actor && pc_actor->stance() == Stance::prone ? 4 : 0);
+	// No prone bonus: retail applies prone as a -4 hit-chance term on the attacker (combat4)
+	int ac = rd.armor_class + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0);
 	int dmg_res = has_armour ?
 					  int(std::lround(
 						  pc_actor->inventory().armour().proto().damageResistance(DamageType::bullet) *
