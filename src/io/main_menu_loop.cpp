@@ -32,6 +32,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <fwk/io/file_system.h>
 #include <fwk/sys/input.h>
 #include <fwk/vulkan/vulkan_window.h>
@@ -1871,44 +1872,56 @@ class CreditsDialog : public ui::Window {
   public:
 	struct CreditLine {
 		bool is_heading;
-		const char *text;
+		string text;
 	};
 
-	static constexpr CreditLine s_lines[] = {
-		{true, "FREEFT ENGINE"},
-		{false, "Original Author: Krzysztof Jakubowski (nadult)"},
-		{false, "Open-Source Fallout Tactics Reimplementation"},
-		{false, "Built with libfwk, Vulkan, SDL3, OpenAL & FreeType"},
-		{false, ""},
-		{true, "FALLOUT TACTICS: BROTHERHOOD OF STEEL"},
-		{false, "Developed by Micro Forte"},
-		{false, "Published by 14 Degrees East / Interplay Entertainment"},
-		{false, ""},
-		{true, "DESIGN & DIRECTION"},
-		{false, "Executive Producer: Tony Oakden"},
-		{false, "Lead Designer: Ed Orman"},
-		{false, "Designers: Chris Taylor, Karl Burdack, Gareth Davies"},
-		{false, ""},
-		{true, "PROGRAMMING"},
-		{false, "Lead Programmer: Robert 'Binky' Binkley"},
-		{false, "Engine & Tools: Micro Forte Engineering Team"},
-		{false, ""},
-		{true, "ART & ANIMATION"},
-		{false, "Art Direction: Tramell Ray Isaac, Steve 'Ratz' Wang"},
-		{false, "Isometric Sprites, Portraits & Cinematics"},
-		{false, ""},
-		{true, "AUDIO & MUSIC"},
-		{false, "Original Score: Inon Zur"},
-		{false, "Voice Cast featuring R. Lee Ermey as General Barnaky"},
-		{false, "and Ron Perlman as the Narrator"},
-		{false, ""},
-		{true, "SPECIAL THANKS"},
-		{false, "To the Fallout modding & preservation community"},
-		{false, "War. War never changes."},
-	};
+	// Retail credits: data/locale/gui/credits.txt. <rgb:r,g,b> starts heading text (gold),
+	// <C-> returns to body text; <J*> justification tags are ignored (everything is centred).
+	static vector<CreditLine> loadCredits() {
+		vector<CreditLine> out = {
+			{true, "FREEFT ENGINE"},
+			{false, "Original Author: Krzysztof Jakubowski (nadult)"},
+			{false, "Open-Source Fallout Tactics Reimplementation"},
+			{false, ""},
+			{false, ""},
+		};
+		std::ifstream file("data/locale/gui/credits.txt", std::ios::binary);
+		if(!file)
+			return out;
+		bool heading = false, started = false;
+		string line;
+		while(std::getline(file, line)) {
+			if(!line.empty() && line.back() == '\r')
+				line.pop_back();
+			string text;
+			bool line_heading = heading;
+			for(size_t i = 0; i < line.size(); i++) {
+				if(line[i] == '<') {
+					size_t close = line.find('>', i);
+					if(close != string::npos) {
+						string tag = line.substr(i + 1, close - i - 1);
+						if(tag.starts_with("rgb:"))
+							heading = true;
+						else if(tag == "C-")
+							heading = false;
+						if(text.empty())
+							line_heading = heading;
+						i = close;
+						continue;
+					}
+				}
+				text += line[i];
+			}
+			if(!started && text.empty())
+				continue; // leading blank screen of the retail scroller
+			started = true;
+			out.push_back({line_heading && !text.empty(), std::move(text)});
+		}
+		return out;
+	}
 
 	CreditsDialog(const IRect &rect)
-		: Window(rect), m_last_time(std::chrono::steady_clock::now()) {
+		: Window(rect), m_lines(loadCredits()), m_last_time(std::chrono::steady_clock::now()) {
 		int w = width(), h = height();
 		attach(make_shared<Button>(IRect(24, h - 40, 102, h - 12), "UP", 10));
 		attach(make_shared<Button>(IRect(110, h - 40, 188, h - 12), "DOWN", 11));
@@ -2002,22 +2015,22 @@ class CreditsDialog : public ui::Window {
 			out.setScissorRect(clip);
 			const auto &font = res::getFont(WindowStyle::fonts[0]);
 			const float line_step = 24.0f;
-			const float total_h = float(arraySize(s_lines)) * line_step;
+			const float total_h = float(m_lines.size()) * line_step;
 			const float loop_h = total_h + float(vp.height()) + 40.0f;
 			if(m_scroll_y > loop_h)
 				m_scroll_y = 0.0f;
 
 			float base_y = float(vp.ey() - 16) - m_scroll_y;
-			for(int i = 0; i < arraySize(s_lines); i++) {
+			for(int i = 0; i < (int)m_lines.size(); i++) {
 				float ly = base_y + float(i) * line_step;
 				if(ly < float(vp.y()) - line_step || ly > float(vp.ey()) + line_step)
 					continue;
-				const char *line = s_lines[i].text;
-				if(!line || !*line)
+				const string &line = m_lines[i].text;
+				if(line.empty())
 					continue;
 				IRect lex = font.evalExtents(line);
 				float lx = float(vp.x() + (vp.width() - lex.width()) / 2);
-				Color col = s_lines[i].is_heading ? Color(255, 200, 0) : Color(195, 240, 200);
+				Color col = m_lines[i].is_heading ? Color(255, 200, 0) : Color(195, 240, 200);
 				font.draw(out, float2(lx, ly), {col, ColorId::black}, line);
 			}
 			out.setScissorRect(clippedRect());
@@ -2025,6 +2038,7 @@ class CreditsDialog : public ui::Window {
 	}
 
   private:
+	vector<CreditLine> m_lines;
 	PButton m_pause_btn;
 	mutable std::chrono::steady_clock::time_point m_last_time;
 	mutable float m_scroll_y = 0.0f;
