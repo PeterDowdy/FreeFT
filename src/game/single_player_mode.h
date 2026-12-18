@@ -371,6 +371,8 @@ class SinglePlayerMode : public GameMode {
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
 					 bool kick_special = false) const;
 	float movementAPCost(float world_dist) const;
+	// Same for a given squad member: his own stance, Tunnel Rat and Bonus Move.
+	float movementAPCost(EntityRef member_ref, float world_dist) const;
 	// Same along the grid path from `from` to `to` (straight + 45-degree diagonal segments,
 	// retail_lab FINDINGS R2.10); prefer this over the distance overload.
 	float movementAPCost(const float3 &from, const float3 &to) const;

@@ -5142,7 +5142,7 @@ void Controller::onInput(const InputEvent &event) {
 						   (mrpg->in_vehicle && pc_idx != sp->activePCIndex()))
 							continue;
 						float member_ap = sp->movementAPCost(
-							walkDistance(member_actor, float3(wpos + offset)));
+							member->entityRef(), walkDistance(member_actor, float3(wpos + offset)));
 						if(mrpg->ap < member_ap)
 							continue;
 						mrpg->ap = max(0.0f, mrpg->ap - member_ap);

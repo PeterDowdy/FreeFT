@@ -3597,12 +3597,16 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 }
 
 float SinglePlayerMode::movementAPCost(float world_dist) const {
+	return movementAPCost(m_pc ? m_pc->entityRef() : EntityRef(), world_dist);
+}
+
+float SinglePlayerMode::movementAPCost(EntityRef member_ref, float world_dist) const {
 	// Retail measured (FINDINGS §10): AP per tile by stance, fractional, no minimum.
+	// Each squad member pays with his own stance (group moves included).
 	int stance = 0;
-	if(m_pc)
-		if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef()))
-			stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
-	const SoldierRPG *rpg = activeSoldierRPG();
+	if(const Actor *actor = m_world.refEntity<Actor>(member_ref))
+		stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
+	const SoldierRPG *rpg = soldierRPGForEntity(member_ref);
 	// Tunnel Rat: "move at walking speed whilst prone" (perk.txt); interpreted as the walking
 	// AP rate while prone.
 	if(stance == 2 && rpg && hasPerkName(*rpg, "Tunnel Rat"))
