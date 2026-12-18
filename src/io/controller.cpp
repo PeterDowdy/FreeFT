@@ -789,6 +789,37 @@ static FRect squadTabRect(float2 vp_size, int idx) {
 	return FRect(x, y, x + tab_w, y + tab_h);
 }
 
+// Retail loot screen: back/lequip (the soldier, left) beside back/rloot (the container, right),
+// unscaled above the game bar. Item cells are the inventory's 2-column grid.
+struct LootLayout {
+	float2 origin;
+	static constexpr int cols = 2, rows = 6, per_page = cols * rows;
+
+	FRect lequip() const { return FRect(origin, origin + float2(401.0f, 472.0f)); }
+	FRect rloot() const { return FRect(origin + float2(400.0f, 0.0f), origin + float2(801.0f, 473.0f)); }
+	FRect cell(bool right, int i) const {
+		float x = (right ? 632.0f : 20.0f) + float(i % cols) * 80.0f;
+		float y = 44.0f + float(i / cols) * 62.0f;
+		return FRect(origin + float2(x, y), origin + float2(x + 74.0f, y + 58.0f));
+	}
+	FRect leftCrt() const { return FRect(origin + float2(212.0f, 32.0f), origin + float2(370.0f, 276.0f)); }
+	FRect rightCrt() const { return FRect(origin + float2(430.0f, 34.0f), origin + float2(584.0f, 160.0f)); }
+	FRect armour() const { return FRect(origin + float2(222.0f, 348.0f), origin + float2(356.0f, 406.0f)); }
+	FRect done() const { return FRect(origin + float2(286.0f, 424.0f), origin + float2(368.0f, 450.0f)); }
+	FRect takeAll() const { return FRect(origin + float2(450.0f, 172.0f), origin + float2(564.0f, 198.0f)); }
+	FRect scroll(bool right, bool down) const {
+		float x = (right ? 742.0f : 142.0f) + (down ? 18.0f : 0.0f);
+		return FRect(origin + float2(x, 434.0f), origin + float2(x + 15.0f, 449.0f));
+	}
+};
+
+static LootLayout lootLayout(float2 vp_size) {
+	LootLayout out;
+	out.origin = float2(floor(max(0.0f, (vp_size.x - 801.0f) * 0.5f)),
+						floor(max(0.0f, vp_size.y - 128.0f - 472.0f)));
+	return out;
+}
+
 static FRect pipboyPanelRect(float2 vp_size) {
 	// Retail: back/Pipboy (800x472) sits right above the 128-px game bar, unscaled at 800x600
 	float avail_h = max(320.0f, vp_size.y - 128.0f);
@@ -3341,90 +3372,58 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_modal_status = "Nothing left to take.";
 		};
 
-		constexpr int rows_per_page = 9;
+		LootLayout lay = lootLayout(vp_size);
+		constexpr int page = LootLayout::per_page, step = LootLayout::cols;
 		int left_count = pc_actor->inventory().size();
 		int right_count = (int)gatherTargetEntries().size();
-		int max_left_scroll = max(0, left_count - rows_per_page);
-		int max_right_scroll = max(0, right_count - rows_per_page);
+		auto maxScroll = [&](int count) {
+			return max(0, (count - page + step - 1) / step * step);
+		};
+		int max_left_scroll = maxScroll(left_count);
+		int max_right_scroll = maxScroll(right_count);
 		s_loot_left_scroll = clamp(s_loot_left_scroll, 0, max_left_scroll);
 		s_loot_right_scroll = clamp(s_loot_right_scroll, 0, max_right_scroll);
+		auto scrollPane = [&](bool right, int delta) {
+			if(right)
+				s_loot_right_scroll = clamp(s_loot_right_scroll + delta, 0, max_right_scroll);
+			else
+				s_loot_left_scroll = clamp(s_loot_left_scroll + delta, 0, max_left_scroll);
+		};
 
-		if(event.keyDown(InputKey::tab)) {
-			m_loot_left_focus = !m_loot_left_focus;
-			return;
-		}
-		if(event.keyDown(InputKey::pageup)) {
-			if(m_loot_left_focus)
-				s_loot_left_scroll = max(0, s_loot_left_scroll - rows_per_page);
-			else
-				s_loot_right_scroll = max(0, s_loot_right_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown)) {
-			if(m_loot_left_focus)
-				s_loot_left_scroll = min(max_left_scroll, s_loot_left_scroll + rows_per_page);
-			else
-				s_loot_right_scroll = min(max_right_scroll, s_loot_right_scroll + rows_per_page);
+		if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::pagedown)) {
+			scrollPane(!m_loot_left_focus, event.keyDown(InputKey::pageup) ? -page : page);
 			return;
 		}
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			if(mpos.x < panel.center().x)
-				s_loot_left_scroll = clamp(s_loot_left_scroll + delta, 0, max_left_scroll);
-			else
-				s_loot_right_scroll = clamp(s_loot_right_scroll + delta, 0, max_right_scroll);
+			scrollPane(mpos.x >= lay.rloot().x(), event.mouseWheel() > 0 ? -step : step);
 			return;
-		}
-		if(event.keyDown('a')) {
-			takeAll();
-			return;
-		}
-		for(int i = 0; i < 9; i++) {
-			if(event.keyDown('1' + i)) {
-				if(m_loot_left_focus)
-					storePcEntry(s_loot_left_scroll + i);
-				else
-					takeTargetEntry(s_loot_right_scroll + i);
-				return;
-			}
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			float pane_w = (panel.width() - 60.0f) * 0.5f;
-			float left_x = panel.x() + 20.0f;
-			float right_x = left_x + pane_w + 20.0f;
-			float list_y = panel.y() + 82.0f;
-			float row_h = 34.0f;
-
-			for(int i = 0; i < 9; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * row_h),
-						   float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, lrow)) {
+			for(int i = 0; i < page; i++) {
+				if(pointInRect(mpos, lay.cell(false, i))) {
 					m_loot_left_focus = true;
 					storePcEntry(s_loot_left_scroll + i);
 					return;
 				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * row_h),
-						   float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, rrow)) {
+				if(pointInRect(mpos, lay.cell(true, i))) {
 					m_loot_left_focus = false;
 					takeTargetEntry(s_loot_right_scroll + i);
 					return;
 				}
 			}
-
-			FRect take_all_btn(float2(panel.ex() - 280.0f, panel.ey() - 48.0f),
-							   float2(panel.ex() - 150.0f, panel.ey() - 16.0f));
-			FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-							float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-			if(pointInRect(mpos, take_all_btn)) {
+			for(bool right : {false, true})
+				for(bool down : {false, true})
+					if(pointInRect(mpos, lay.scroll(right, down))) {
+						scrollPane(right, down ? step : -step);
+						return;
+					}
+			if(pointInRect(mpos, lay.takeAll())) {
 				takeAll();
 				return;
 			}
-			if(pointInRect(mpos, close_btn)) {
+			if(pointInRect(mpos, lay.done())) {
 				closeHubModal();
 				return;
 			}
@@ -10746,201 +10745,141 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 		return;
 
 	auto &font = res::getFont("liberation_16");
+	auto &stencil = res::getFont("transformers_20");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
+	LootLayout lay = lootLayout(vp_size);
+	constexpr int page = LootLayout::per_page;
 
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.setMaterial({});
-	{
-		float mid_x = panel.x() + panel.width() * 0.5f;
-		FRect left_half(panel.min(), float2(mid_x, panel.ey()));
-		FRect right_half(float2(mid_x, panel.y()), panel.max());
-		auto left_tex = res::getGuiTexture("back/lequip");
-		auto right_tex = res::getGuiTexture("back/rloot");
-		if(left_tex && right_tex) {
-			canvas.setMaterial({left_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(left_half);
-			canvas.setMaterial({right_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(right_half);
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(panel, FColor(0.03f, 0.04f, 0.03f, 0.24f));
-			canvas.addRect(panel, FColor(0.45f, 0.72f, 0.42f, 0.95f));
-		} else {
-			drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.42f, 0.95f), 0.24f);
+	for(auto [tex_name, rect] : {std::pair{"back/lequip", lay.lequip()}, std::pair{"back/rloot", lay.rloot()}})
+		if(auto tex = res::getGuiTexture(tex_name)) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(rect);
 		}
-	}
-
-	string target_title = container ? string("CONTAINER") : string("CORPSE");
-	if(container && !container->proto().name.empty())
-		target_title = container->proto().name;
-	else if(corpse && !corpse->proto().id.empty())
-		target_title = stdFormat("CORPSE (%s)", corpse->proto().id.c_str());
-
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.90f, 0.42f, 1.0f), ColorId::black},
-			  stdFormat("LOOT TRANSFER — %s", target_title.c_str()));
-
-	float pane_w = (panel.width() - 60.0f) * 0.5f;
-	float left_x = panel.x() + 20.0f;
-	float right_x = left_x + pane_w + 20.0f;
-	float pane_top = panel.y() + 48.0f;
-	float pane_bot = panel.ey() - 60.0f;
-	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, pane_bot));
-	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, pane_bot));
-
 	canvas.setMaterial({});
-	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(left_pane, m_loot_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-												  FColor(0.32f, 0.58f, 0.36f, 0.85f));
-	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(right_pane, !m_loot_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-													FColor(0.32f, 0.58f, 0.36f, 0.85f));
 
-	float cur_w = sp->carryWeight(pc_actor);
-	float max_w = 150.0f;
-	if(const auto *rpg = sp->activeSoldierRPG())
-		max_w = sp->maxCarryWeight(*rpg);
-
-	string left_hdr = stdFormat("PC INVENTORY (%.0f / %.0f lb)%s", cur_w, max_w,
-								m_loot_left_focus ? " [1-9 STORE]" : "");
-	string right_hdr = stdFormat("%s%s", target_title.c_str(),
-								 !m_loot_left_focus ? " [1-9 TAKE]" : "");
-	font.draw(canvas, float2(left_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(m_loot_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  left_hdr);
-	font.draw(canvas, float2(right_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(!m_loot_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											 FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  right_hdr);
-
-	float list_y = panel.y() + 82.0f;
-	float row_h = 34.0f;
-
-	// Left pane: Active PC inventory
-	const ActorInventory &pc_inv = pc_actor->inventory();
-	int left_scroll = clamp(s_loot_left_scroll, 0, max(0, pc_inv.size() - 9));
-	int left_shown = min(9, pc_inv.size() - left_scroll);
-	if(left_shown <= 0) {
-		font.draw(canvas, float2(left_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Backpack empty)");
-	} else {
-		for(int i = 0; i < left_shown; i++) {
-			const auto &e = pc_inv[left_scroll + i];
-			FRect row(float2(left_x + 6.0f, list_y + i * row_h),
-					  float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.12f, 0.22f, 0.13f, 0.94f) :
-											FColor(0.05f, 0.09f, 0.06f, 0.88f));
-			canvas.addRect(row, hov ? FColor(0.95f, 0.86f, 0.35f, 0.95f) :
-									  FColor(0.28f, 0.48f, 0.32f, 0.75f));
-			string nm = e.item.name().empty() ? e.item.id() : e.item.name();
-			string lbl = stdFormat("[%d] %s x%d (%.1flb)", i + 1, nm.c_str(), e.count, e.weight());
-			float text_x = drawBarterItemIcon(canvas, e.item, row);
-			font.draw(canvas, float2(text_x, row.y() + 6.0f),
-					  {(IColor)FColor(0.92f, 0.96f, 0.90f, 1.0f), ColorId::black}, lbl);
-		}
-	}
-
-	// Right pane: Container or Corpse items
-	struct LootRow {
-		string name;
-		int count;
+	struct Cell {
 		Item item;
+		int count;
 	};
-	vector<LootRow> right_items;
+	vector<Cell> left_items, right_items;
+	const ActorInventory &pc_inv = pc_actor->inventory();
+	for(int i = 0; i < pc_inv.size(); i++)
+		left_items.push_back({pc_inv[i].item, pc_inv[i].count});
 	if(container) {
 		const Inventory &cinv = container->inventory();
-		for(int i = 0; i < cinv.size(); i++) {
-			if(!cinv[i].item.isDummy() && cinv[i].count > 0) {
-				string nm = cinv[i].item.name().empty() ? cinv[i].item.id() : cinv[i].item.name();
-				right_items.push_back({std::move(nm), cinv[i].count, cinv[i].item});
-			}
-		}
+		for(int i = 0; i < cinv.size(); i++)
+			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+				right_items.push_back({cinv[i].item, cinv[i].count});
 	} else if(corpse) {
 		const ActorInventory &cinv = corpse->inventory();
-		if(!cinv.weapon().isDummy()) {
-			string nm = cinv.weapon().name().empty() ? cinv.weapon().id() : cinv.weapon().name();
-			right_items.push_back({std::move(nm), 1, cinv.weapon()});
-		}
-		if(!cinv.armour().isDummy()) {
-			string nm = cinv.armour().name().empty() ? cinv.armour().id() : cinv.armour().name();
-			right_items.push_back({std::move(nm), 1, cinv.armour()});
-		}
-		if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0) {
-			string nm =
-				cinv.ammo().item.name().empty() ? cinv.ammo().item.id() : cinv.ammo().item.name();
-			right_items.push_back({std::move(nm), cinv.ammo().count, cinv.ammo().item});
-		}
-		for(int i = 0; i < cinv.size(); i++) {
-			if(!cinv[i].item.isDummy() && cinv[i].count > 0) {
-				string nm = cinv[i].item.name().empty() ? cinv[i].item.id() : cinv[i].item.name();
-				right_items.push_back({std::move(nm), cinv[i].count, cinv[i].item});
+		if(!cinv.weapon().isDummy())
+			right_items.push_back({cinv.weapon(), 1});
+		if(!cinv.armour().isDummy())
+			right_items.push_back({cinv.armour(), 1});
+		if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0)
+			right_items.push_back({cinv.ammo().item, cinv.ammo().count});
+		for(int i = 0; i < cinv.size(); i++)
+			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+				right_items.push_back({cinv[i].item, cinv[i].count});
+	}
+
+	Color crt_col(110, 235, 110);
+	Color count_col(230, 230, 210);
+	const Item *hovered = nullptr;
+	bool hovered_right = false;
+	auto drawCells = [&](bool right, const vector<Cell> &items, int scroll) {
+		for(int i = 0; i < page && scroll + i < (int)items.size(); i++) {
+			const Cell &c = items[scroll + i];
+			FRect cell = lay.cell(right, i);
+			if(pointInRect(mpos, cell)) {
+				hovered = &c.item;
+				hovered_right = right;
+				canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				canvas.addRect(cell, FColor(0.35f, 0.95f, 0.40f, 0.90f));
 			}
-		}
-	}
-
-	int right_scroll = clamp(s_loot_right_scroll, 0, max(0, (int)right_items.size() - 9));
-	int right_shown = min(9, (int)right_items.size() - right_scroll);
-	if(right_shown <= 0) {
-		font.draw(canvas, float2(right_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Empty)");
-	} else {
-		for(int i = 0; i < right_shown; i++) {
-			FRect row(float2(right_x + 6.0f, list_y + i * row_h),
-					  float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
+			FRect uv;
+			if(auto tex = c.item.guiImage(false, uv)) {
+				float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+				float scale = min(1.0f, min((cell.width() - 6.0f) / max(1.0f, sz.x),
+											(cell.height() - 6.0f) / max(1.0f, sz.y)));
+				sz *= scale;
+				float2 pos = (float2)(int2)(cell.center() - sz * 0.5f);
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(pos, pos + sz), uv);
+			}
 			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.14f, 0.24f, 0.14f, 0.94f) :
-											FColor(0.05f, 0.10f, 0.06f, 0.88f));
-			canvas.addRect(row, hov ? FColor(1.0f, 0.90f, 0.38f, 0.96f) :
-									  FColor(0.32f, 0.58f, 0.36f, 0.80f));
-			const auto &ri = right_items[right_scroll + i];
-			string lbl = stdFormat("[%d] %s x%d", i + 1, ri.name.c_str(), ri.count);
-			float text_x = drawBarterItemIcon(canvas, ri.item, row);
-			font.draw(canvas, float2(text_x, row.y() + 6.0f),
-					  {(IColor)FColor(0.95f, 0.98f, 0.88f, 1.0f), ColorId::black}, lbl);
+			if(c.count > 1)
+				font.draw(canvas, FRect(cell.x(), cell.y() + 1.0f, cell.ex() - 3.0f, cell.y() + 17.0f),
+						  {count_col, ColorId::black, HAlign::right, VAlign::top},
+						  stdFormat("%d", c.count));
+		}
+	};
+	drawCells(false, left_items, clamp(s_loot_left_scroll, 0, max(0, (int)left_items.size() - 1)));
+	drawCells(true, right_items, clamp(s_loot_right_scroll, 0, max(0, (int)right_items.size() - 1)));
+
+	// Scroll arrows under both item columns
+	for(bool right : {false, true})
+		for(bool down : {false, true})
+			if(auto tex = res::getGuiTexture(down ? "btn/scrolld_up" : "btn/scrollu_up")) {
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(lay.scroll(right, down));
+			}
+	canvas.setMaterial({});
+
+	// Left CRT: the soldier, carried weight and the hovered item
+	string pc_name = m_pc ? m_pc->character().name() : pc_actor->proto().id;
+	float cur_w = sp->carryWeight(pc_actor);
+	float max_w = 150.0f;
+	if(const auto *rpg = sp->soldierRPGForEntity(pc_actor->ref()))
+		max_w = sp->maxCarryWeight(*rpg);
+	FRect lcrt = lay.leftCrt(), rcrt = lay.rightCrt();
+	font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 2.0f), {crt_col, ColorId::black}, pc_name);
+	font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 22.0f), {crt_col, ColorId::black},
+			  stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"), cur_w, max_w));
+	string target_title = container ? container->proto().name : string();
+	if(target_title.empty())
+		target_title = corpse ? formatActorDisplayName(corpse) : string("Container");
+	font.draw(canvas, float2(rcrt.x() + 4.0f, rcrt.y() + 2.0f), {crt_col, ColorId::black},
+			  target_title);
+	if(hovered) {
+		FRect crt = hovered_right ? rcrt : lcrt;
+		string nm = hovered->name().empty() ? hovered->id() : hovered->name();
+		font.draw(canvas, FRect(crt.x() + 4.0f, crt.ey() - 40.0f, crt.ex() - 4.0f, crt.ey() - 2.0f),
+				  {crt_col, ColorId::black, HAlign::left, VAlign::top}, wrapText(font, nm, crt.width() - 8.0f));
+	}
+
+	// Armour slot of lequip (display only, as on the inventory screen)
+	FRect arm = lay.armour();
+	stencil.draw(canvas, FRect(arm.x(), arm.y() - 22.0f, arm.ex(), arm.y() - 1.0f),
+				 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center},
+				 locale::get("equipMenu_armor", "ARMOR"));
+	if(!pc_inv.armour().isDummy()) {
+		FRect uv;
+		if(auto tex = pc_inv.armour().guiImage(false, uv)) {
+			float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+			float scale = min(1.0f, min(arm.width() / max(1.0f, sz.x), arm.height() / max(1.0f, sz.y)));
+			sz *= scale;
+			float2 pos = (float2)(int2)(arm.center() - sz * 0.5f);
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(pos, pos + sz), uv);
+			canvas.setMaterial({});
 		}
 	}
 
-	// Footer buttons + status
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	} else {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.92f), ColorId::black},
-				  "[Click/1-9] Transfer | [TAB] Pane | [PgUp/PgDn] Scroll");
-	}
-
-	FRect take_all_btn(float2(panel.ex() - 280.0f, panel.ey() - 48.0f),
-					   float2(panel.ex() - 150.0f, panel.ey() - 16.0f));
-	FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-					float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-
-	bool ta_hov = pointInRect(mpos, take_all_btn);
-	canvas.setMaterial({});
-	canvas.addFilledRect(take_all_btn, ta_hov ? FColor(0.16f, 0.32f, 0.16f, 0.98f) :
-												FColor(0.08f, 0.18f, 0.09f, 0.92f));
-	canvas.addRect(take_all_btn, ta_hov ? FColor(0.55f, 1.0f, 0.60f, 1.0f) :
-										  FColor(0.38f, 0.78f, 0.42f, 0.90f));
-	font.draw(canvas, float2(take_all_btn.x() + 14.0f, take_all_btn.y() + 7.0f),
-			  {(IColor)FColor(0.90f, 1.0f, 0.86f, 1.0f), ColorId::black}, "[A] Take All");
-
-	bool cl_hov = pointInRect(mpos, close_btn);
-	canvas.setMaterial({});
-	canvas.addFilledRect(close_btn, cl_hov ? FColor(0.24f, 0.14f, 0.10f, 0.98f) :
-											 FColor(0.10f, 0.08f, 0.07f, 0.92f));
-	canvas.addRect(close_btn, cl_hov ? FColor(1.0f, 0.82f, 0.35f, 1.0f) :
-									   FColor(0.65f, 0.55f, 0.35f, 0.88f));
-	font.draw(canvas, float2(close_btn.x() + 16.0f, close_btn.y() + 7.0f),
-			  {(IColor)FColor(0.96f, 0.94f, 0.86f, 1.0f), ColorId::black}, "[ESC] Close");
+	// TAKE ALL (rloot) and DONE (lequip) on the retail lamp buttons
+	auto drawButton = [&](const FRect &r, const char *label) {
+		bool hov = pointInRect(mpos, r);
+		if(auto tex = res::getGuiTexture(hov ? "btn/gbar_std_dn" : "btn/gbar_std_up")) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r);
+		}
+		canvas.setMaterial({});
+		stencil.draw(canvas, FRect(r.x() + r.width() * 0.22f, r.y(), r.ex(), r.ey()),
+					 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center}, label);
+	};
+	drawButton(lay.takeAll(), locale::get("equipMenu_takeAll", "TAKE ALL"));
+	drawButton(lay.done(), locale::get("genericGui_done", "DONE"));
 }
 
 void Controller::drawVehicleTrunkModal(Canvas2D &canvas) const {
