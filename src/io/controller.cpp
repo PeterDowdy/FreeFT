@@ -4843,8 +4843,13 @@ void Controller::onInput(const InputEvent &event) {
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
 			if(!m_mp_chat_buf.empty()) {
+				// Team: and Say: (whisper) channels go through the server's /t and /w commands
+				static const char *const s_prefix[3] = {"", "/t ", "/w "};
+				bool command = m_mp_chat_buf[0] == '/';
 				if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode))
-					dm->sendChatMessage(m_mp_chat_buf);
+					dm->sendChatMessage(
+						(command ? string() : string(s_prefix[clamp(m_mp_chat_mode, 0, 2)])) +
+						m_mp_chat_buf);
 			}
 			m_mp_chat_open = false;
 			m_mp_chat_buf.clear();
@@ -4859,7 +4864,7 @@ void Controller::onInput(const InputEvent &event) {
 		if(event.type() == InputEventType::key_char) {
 			s_chat_seen_key_char = true;
 			int ch = (int)event.keyChar();
-			if(m_mp_chat_ignore_backtick && ch == '`') {
+			if(m_mp_chat_ignore_backtick && (ch == '`' || ch == '\'')) {
 				m_mp_chat_ignore_backtick = false;
 				return;
 			}
@@ -4871,7 +4876,7 @@ void Controller::onInput(const InputEvent &event) {
 		if(!s_chat_seen_key_char && event.type() == InputEventType::key_down &&
 		   event.key() >= 32 && event.key() < 127) {
 			int ch = event.key();
-			if(m_mp_chat_ignore_backtick && ch == '`') {
+			if(m_mp_chat_ignore_backtick && (ch == '`' || ch == '\'')) {
 				m_mp_chat_ignore_backtick = false;
 				return;
 			}
@@ -5298,11 +5303,15 @@ void Controller::onInput(const InputEvent &event) {
 			}
 		}
 	} else if((event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
-			   event.keyDown('`')) &&
+			   event.keyDown('`') || event.keyDown('\'')) &&
 			  !singlePlayerMode()) {
 		if(dynamic_cast<DeathMatch *>(m_game_mode)) {
+			// Retail keys.cfg: return = shout, <shift>return = teamChat, apostrophe = whisper
+			bool shifted =
+				event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+			m_mp_chat_mode = event.keyDown('\'') ? 2 : (shifted && !event.keyDown('`')) ? 1 : 0;
 			m_mp_chat_open = true;
-			m_mp_chat_ignore_backtick = event.keyDown('`');
+			m_mp_chat_ignore_backtick = event.keyDown('`') || event.keyDown('\'');
 			m_mp_chat_buf.clear();
 		}
 	} else if(event.keyDown(InputKey::space) || event.keyDown(InputKey::home)) {
@@ -8190,14 +8199,17 @@ void Controller::drawMpChatBar(Canvas2D &canvas) const {
 	canvas.addFilledRect(bar, FColor(0.03f, 0.07f, 0.04f, 0.92f));
 	canvas.addRect(bar, FColor(0.45f, 0.98f, 0.50f, 0.96f));
 
-	string text = "Say: " + m_mp_chat_buf + "_";
+	// gui_text chatWindow_chat / chatWindow_team / chatWindow_whisper
+	static const char *const s_labels[3] = {"Shout: ", "Team: ", "Say: "};
+	const string label = s_labels[clamp(m_mp_chat_mode, 0, 2)];
+	string text = label + m_mp_chat_buf + "_";
 	float max_w = bar_w - 16.0f;
 	if(float(font.evalExtents(text).width()) > max_w) {
 		string visible = m_mp_chat_buf;
 		while(visible.size() > 1 &&
-			  float(font.evalExtents("Say: ..." + visible + "_").width()) > max_w)
+			  float(font.evalExtents(label + "..." + visible + "_").width()) > max_w)
 			visible.erase(visible.begin());
-		text = "Say: ..." + visible + "_";
+		text = label + "..." + visible + "_";
 	}
 	font.draw(canvas, float2(bx + 8.0f, by + 5.0f),
 			  {(IColor)FColor(0.88f, 1.0f, 0.86f, 1.0f), ColorId::black}, text);

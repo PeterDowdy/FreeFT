@@ -345,6 +345,7 @@ class Controller {
 	// Inline MP chat input bar & one-shot MP camera centering
 	bool m_mp_chat_open = false;
 	bool m_mp_chat_ignore_backtick = false;
+	int m_mp_chat_mode = 0; // 0 Shout (all), 1 Team, 2 Say (whisper)
 	string m_mp_chat_buf;
 	bool m_mp_camera_centered = false;
 
