@@ -6811,7 +6811,8 @@ void Controller::update(double time_diff) {
 	int req_ai_stance = -1;
 	if(m_hud->consumeAiStanceRequest(req_ai_stance)) {
 		if(auto *sp = singlePlayerMode()) {
-			SquadStance st = req_ai_stance == 0 ? SquadStance::aggressive :
+			// HUD sentry buttons: 0 = Off, 1 = Defensive, 2 = Aggressive (retail order)
+			SquadStance st = req_ai_stance == 2 ? SquadStance::aggressive :
 							 req_ai_stance == 1 ? SquadStance::defensive :
 												  SquadStance::follow;
 			sp->setSquadStance(st);
