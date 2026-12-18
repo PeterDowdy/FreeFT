@@ -424,7 +424,7 @@ static WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes
 static FRect s_world_map_views[s_world_map_pages_count];
 
 static const bool s_world_map_retail_positions = [] {
-	constexpr float view_aspect = 740.0f / 386.0f; // map area of the 780 x 540 panel
+	constexpr float view_aspect = 605.0f / 565.0f; // map viewport of back/WorldMap.zar
 	const float map_w = float(game::retail::world_map_width);
 	const float map_h = float(game::retail::world_map_height);
 	for(int p = 0; p < s_world_map_pages_count; p++) {
@@ -498,25 +498,40 @@ static FRect centeredPanelRect(float2 vp_size, float desired_w, float desired_h)
 	return FRect(tl, tl + float2(w, h));
 }
 
+// World map screen = back/WorldMap.zar (800x600) at native size (scaled down only on smaller
+// screens). Frame pixels: map viewport (25,15)-(630,580), counter strip + hour dial top right,
+// black info pane (652,123)-(787,370), plain brass below it for FreeFT's page / mode buttons.
+static FRect worldMapPanelRect(float2 vp_size) {
+	float s = min(1.0f, min(vp_size.x / 800.0f, vp_size.y / 600.0f));
+	float2 size(800.0f * s, 600.0f * s);
+	float2 tl = vfloor((vp_size - size) * 0.5f);
+	return FRect(tl, tl + size);
+}
+
+static FRect worldMapFramePx(const FRect &panel, float x0, float y0, float x1, float y1) {
+	float s = panel.width() / 800.0f;
+	return FRect(panel.x() + x0 * s, panel.y() + y0 * s, panel.x() + x1 * s, panel.y() + y1 * s);
+}
+
 static FRect worldMapAreaRect(const FRect &panel) {
-	return FRect(float2(panel.x() + 20.0f, panel.y() + 94.0f),
-				 float2(panel.ex() - 20.0f, panel.ey() - 60.0f));
+	return worldMapFramePx(panel, 25.0f, 15.0f, 630.0f, 580.0f);
+}
+
+static FRect worldMapSideButtonRect(const FRect &panel, int idx) {
+	float y = 384.0f + float(idx) * 27.0f;
+	return worldMapFramePx(panel, 657.0f, y, 782.0f, y + 24.0f);
 }
 
 static FRect worldMapPageButtonRect(const FRect &panel, int page) {
-	float btn_w = 136.0f;
-	float x = panel.x() + 20.0f + float(page) * (btn_w + 6.0f);
-	return FRect(float2(x, panel.y() + 60.0f), float2(x + btn_w, panel.y() + 86.0f));
+	return worldMapSideButtonRect(panel, page);
 }
 
 static FRect worldMapFreeRoamButtonRect(const FRect &panel) {
-	float x = panel.x() + 20.0f + 3.0f * (136.0f + 6.0f) + 4.0f;
-	return FRect(float2(x, panel.y() + 60.0f), float2(x + 152.0f, panel.y() + 86.0f));
+	return worldMapSideButtonRect(panel, 3);
 }
 
 static FRect worldMapRestButtonRect(const FRect &panel) {
-	float x = panel.x() + 20.0f + 3.0f * (136.0f + 6.0f) + 162.0f;
-	return FRect(float2(x, panel.y() + 60.0f), float2(panel.ex() - 20.0f, panel.y() + 86.0f));
+	return worldMapSideButtonRect(panel, 4);
 }
 
 static FRect charCreateNameBoxRect(const FRect &panel) {
@@ -2829,7 +2844,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
+			FRect panel = worldMapPanelRect(vp_size);
 			for(int p = 0; p < s_world_map_pages_count; p++) {
 				if(pointInRect(mpos, worldMapPageButtonRect(panel, p))) {
 					m_world_map_page = p;
@@ -10362,7 +10377,7 @@ void Controller::drawMechanicModal(Canvas2D &canvas) const {
 void Controller::updateWorldMapScroll(double time_diff) {
 	const auto &input = m_gfx_device.window_ref->inputState();
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
-	FRect map_rect = worldMapAreaRect(centeredPanelRect(vp_size, 780.0f, 540.0f));
+	FRect map_rect = worldMapAreaRect(worldMapPanelRect(vp_size));
 	float2 dir;
 	if(input.isKeyPressed(InputKey::left))
 		dir.x -= 1.0f;
@@ -10394,18 +10409,19 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
+	FRect panel = worldMapPanelRect(vp_size);
 	FRect map_rect = worldMapAreaRect(panel);
 	int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
 
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.96f));
-	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
-
-	string title = "Midwest Tactical World Map - Brotherhood of Steel";
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.85f));
+	if(m_world_map_tex) {
+		canvas.setMaterial({m_world_map_tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel);
+		canvas.setMaterial({});
+	} else {
+		canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.96f));
+	}
 
 	float2 header_pos = m_free_roam_pos;
 	if(m_travel_active) {
@@ -10416,76 +10432,41 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		header_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
 	}
 	const char *terrain_str = game::terrainName(game::sampleTerrain(header_pos));
-	string info = stdFormat("Transport: %s  |  Terrain: %s  |  Squad: %d/6  |  Scrip: %d",
-							state.vehicle.c_str(), terrain_str, sp ? sp->pcCount() : 1, state.scrip);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 36.0f),
-			  {(IColor)FColor(0.55f, 0.92f, 0.55f, 1.0f), ColorId::black}, info);
 
-	// Page / Region toggle buttons
-	static const char *s_page_labels[s_world_map_pages_count] = {
-		"[P1: Act I-II]",
-		"[P2: Act II-IV]",
-		"[P3: Vault 0]",
+	// FreeFT page / mode buttons: retail btn/small plates on the brass below the info pane
+	auto drawSideButton = [&](const FRect &btn, const char *label, bool active, bool hovered) {
+		if(auto bar = res::getGuiTexture("btn/small/1")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		float led_w = btn.width() * (27.0f / 125.0f);
+		if(auto led = res::getGuiTexture(active ? "btn/small/dn" : "btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
+		}
+		canvas.setMaterial({});
+		Color col = active ? Color(255, 235, 90) : hovered ? Color(255, 220, 80) : Color(196, 160, 40);
+		font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
+				  {col, ColorId::black, HAlign::center, VAlign::center}, label);
 	};
+	static const char *s_page_labels[s_world_map_pages_count] = {"Act I-II", "Act II-IV",
+																 "Vault 0"};
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		FRect btn = worldMapPageButtonRect(panel, p);
-		bool active = (p == page);
-		bool hovered = !m_travel_active && pointInRect(mpos, btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(btn, active  ? FColor(0.14f, 0.24f, 0.13f, 0.96f) :
-								  hovered ? FColor(0.10f, 0.16f, 0.10f, 0.92f) :
-											FColor(0.05f, 0.08f, 0.06f, 0.85f));
-		canvas.addRect(btn, active	? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-							hovered ? FColor(0.55f, 0.92f, 0.55f, 0.90f) :
-									  FColor(0.35f, 0.45f, 0.38f, 0.80f));
-		font.draw(canvas, float2(btn.x() + 10.0f, btn.y() + 5.0f),
-				  {(IColor)(active ? FColor(1.0f, 0.94f, 0.55f, 1.0f) :
-									 FColor(0.75f, 0.82f, 0.75f, 0.92f)),
-				   ColorId::black},
-				  s_page_labels[p]);
+		drawSideButton(btn, s_page_labels[p], p == page, !m_travel_active && pointInRect(mpos, btn));
 	}
-	// Free-Roam mode toggle button
 	{
-		FRect fr_btn = worldMapFreeRoamButtonRect(panel);
-		bool hovered = !m_travel_active && pointInRect(mpos, fr_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(fr_btn, m_world_free_roam ? FColor(0.24f, 0.20f, 0.05f, 0.96f) :
-									 hovered		   ? FColor(0.10f, 0.16f, 0.10f, 0.92f) :
-														 FColor(0.05f, 0.08f, 0.06f, 0.85f));
-		canvas.addRect(fr_btn, m_world_free_roam ? FColor(1.0f, 0.88f, 0.25f, 0.98f) :
-							   hovered			 ? FColor(0.55f, 0.92f, 0.55f, 0.90f) :
-												   FColor(0.35f, 0.45f, 0.38f, 0.80f));
-		string fr_label = m_world_free_roam ? "[F] Free-Roam: ON" : "[F] Free-Roam";
-		font.draw(canvas, float2(fr_btn.x() + 10.0f, fr_btn.y() + 5.0f),
-				  {(IColor)(m_world_free_roam ? FColor(1.0f, 0.94f, 0.40f, 1.0f) :
-												FColor(0.75f, 0.82f, 0.75f, 0.92f)),
-				   ColorId::black},
-				  fr_label);
+		FRect btn = worldMapFreeRoamButtonRect(panel);
+		drawSideButton(btn, "Free-Roam", m_world_free_roam,
+					   !m_travel_active && pointInRect(mpos, btn));
 	}
-	// Camp / Rest button
 	{
-		FRect rest_btn = worldMapRestButtonRect(panel);
-		bool hovered = !m_travel_active && pointInRect(mpos, rest_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(rest_btn, hovered ? FColor(0.14f, 0.26f, 0.14f, 0.95f) :
-												 FColor(0.06f, 0.12f, 0.07f, 0.90f));
-		canvas.addRect(rest_btn, hovered ? FColor(0.55f, 1.0f, 0.60f, 0.98f) :
-										   FColor(0.38f, 0.72f, 0.42f, 0.88f));
-		font.draw(canvas, float2(rest_btn.x() + 10.0f, rest_btn.y() + 5.0f),
-				  {(IColor)(hovered ? FColor(0.75f, 1.0f, 0.72f, 1.0f) :
-									  FColor(0.60f, 0.92f, 0.62f, 0.96f)),
-				   ColorId::black},
-				  "[R] Camp / Rest");
+		FRect btn = worldMapRestButtonRect(panel);
+		drawSideButton(btn, "Camp / Rest", false, !m_travel_active && pointInRect(mpos, btn));
 	}
 
-	// Dark green Pip-Boy grid background + retail WorldMap artwork + decoded bos.cam terrain
-	canvas.setMaterial({});
-	canvas.addFilledRect(map_rect, FColor(0.02f, 0.09f, 0.04f, 0.95f));
-	if(m_world_map_tex) {
-		canvas.setMaterial(m_world_map_tex);
-		canvas.addFilledRect(map_rect, FColor(0.85f, 0.92f, 0.85f, 0.95f));
-		canvas.setMaterial({});
-	}
+	// Decoded bos.cam terrain in the frame's map viewport
+	canvas.setScissorRect(IRect(map_rect));
 	if(m_world_terrain_tex) {
 		// This page's window of the continuous retail map (bos.cam tiles)
 		FColor tint(0.92f, 0.98f, 0.92f, 0.96f);
@@ -10494,14 +10475,10 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addFilledRect(map_rect, worldMapVisibleView(page), tints);
 		canvas.setMaterial({});
 	}
-	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
 	// Retail world map frame corners (gui/back/wm_TL/TR 44x50, wm_BL/BR 44x44) round off
 	// the scrolling terrain viewport inside the WorldMap frame.
 	if(m_world_terrain_tex) {
-		FRect vp_rect(float2(map_rect.x() + map_rect.width() * 0.04f,
-							 map_rect.y() + map_rect.height() * 0.06f),
-					  float2(map_rect.x() + map_rect.width() * 0.77f,
-							 map_rect.y() + map_rect.height() * 0.94f));
+		FRect vp_rect = map_rect;
 		struct Corner {
 			const char *tex;
 			float2 size;
@@ -10645,8 +10622,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 					   is_done		? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
 									  stdFormat("[%d] %s", i + 1, node.name);
 		float2 label_sz = float2(font.evalExtents(label).size());
-		float crt_left = map_rect.x() + map_rect.width() * 0.045f;
-		float crt_right = map_rect.x() + map_rect.width() * 0.765f;
+		float crt_left = map_rect.x() + 4.0f;
+		float crt_right = map_rect.ex() - 4.0f;
 		float lx = clamp(npos.x - label_sz.x * 0.5f, crt_left,
 						 max(crt_left, crt_right - label_sz.x));
 		float ly = npos.y + 12.0f;
@@ -10672,17 +10649,11 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	// year, 752-794 time; y 16-38). FreeFT's campaign clock has a day count and the hour only,
 	// so the day window shows the campaign day and the month / year windows stay empty (the
 	// retail start date is not in the data).
-	FRect clock_rect(map_rect.ex() - 160.0f, map_rect.y(), map_rect.ex(), map_rect.y() + 108.0f);
+	canvas.setScissorRect(none);
 	{
 		auto frame_px = [&](float x0, float y0, float x1, float y1) {
-			return FRect(clock_rect.x() + x0 - 640.0f, clock_rect.y() + y0 - 8.0f,
-						 clock_rect.x() + x1 - 640.0f, clock_rect.y() + y1 - 8.0f);
+			return worldMapFramePx(panel, x0, y0, x1, y1);
 		};
-		if(m_world_map_tex) {
-			canvas.setMaterial({m_world_map_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(clock_rect, FRect(640.0f / 800.0f, 8.0f / 600.0f, 1.0f, 116.0f / 600.0f));
-			canvas.setMaterial({});
-		}
 		int hour = clamp(state.campaign_hours, 0, 23);
 		if(auto dial = res::getGuiTexture(stdFormat("misc/hourdial/%02d", hour))) {
 			canvas.setMaterial({dial, ColorId::white, SimpleBlendingMode::normal});
@@ -10700,10 +10671,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 
 	// Right-hand World Map CRT readout panel (inside the black CRT box below the compass dial)
 	{
-		FRect info_crt(float2(map_rect.x() + map_rect.width() * 0.815f,
-							  max(map_rect.y() + map_rect.height() * 0.215f, clock_rect.ey() + 6.0f)),
-					   float2(map_rect.x() + map_rect.width() * 0.975f,
-							  map_rect.y() + map_rect.height() * 0.615f));
+		FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
+		canvas.setScissorRect(IRect(info_crt));
 		int focus_idx = -1;
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			float2 npos = worldMapNodePos(map_rect, page, i);
@@ -10748,6 +10717,14 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
 				  m_travel_active ? "Transit: EN ROUTE" :
 									(m_world_free_roam ? "Mode: Free-Roam" : "Mode: Waypoint"));
+		iy += 26.0f;
+		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, state.vehicle);
+		iy += 18.0f;
+		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, terrain_str);
+		iy += 18.0f;
+		font.draw(canvas, float2(ix, iy), {c_gold, ColorId::black},
+				  stdFormat("Scrip: %d", state.scrip));
+		canvas.setScissorRect(none);
 	}
 
 	string status_line = m_modal_status;
@@ -10755,16 +10732,21 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		status_line = stdFormat("Near %s - [ENTER] or Click to Enter",
 								s_world_map_pages[page][m_free_roam_near_node].name);
 	}
-	if(!status_line.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 36.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, status_line);
-	}
 	string footer = m_world_free_roam ?
 						"[Click] Drive | [ENTER] Enter | [R] Rest | [F] Mode | [TAB] Region" :
 						"[1-9/Click] Travel | [R] Rest | [F] Free-Roam | [TAB] Region | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 36.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+	// Status and key help along the bottom of the map viewport
+	auto drawMapLine = [&](float y, const string &text, Color col) {
+		float2 sz = float2(font.evalExtents(text).size());
+		float x = map_rect.x() + (map_rect.width() - sz.x) * 0.5f;
+		canvas.setMaterial({});
+		canvas.addFilledRect(FRect(x - 6.0f, y - 1.0f, x + sz.x + 6.0f, y + sz.y + 1.0f),
+							 FColor(0.0f, 0.0f, 0.0f, 0.65f));
+		font.draw(canvas, float2(x, y), {col, ColorId::black}, text);
+	};
+	if(!status_line.empty())
+		drawMapLine(map_rect.ey() - 62.0f, status_line, Color(242, 230, 115));
+	drawMapLine(map_rect.ey() - 40.0f, footer, Color(153, 217, 153));
 }
 
 void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
