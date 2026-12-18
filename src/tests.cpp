@@ -719,6 +719,10 @@ void testRetailWeaponModes() {
 	CHECK(melee[0].ap_type == ApCostType::melee_cheap && retailApCost(melee[0].ap_type) == 3);
 	CHECK(parseWeaponModes("").empty());
 
+	g_passed++;
+	printf("  PASS\n");
+}
+
 void testRetailConversionMapping() {
 	printf("[TEST] Retail map conversion: actor sprites, armour, items & team alignment...\n");
 	using namespace game::retail;
