@@ -114,6 +114,18 @@ int retailShooterStanceBonus(int stance /*0 stand, 1 crouch, 2 prone*/);
 int retailTargetStancePenalty(int stance /*0 stand, 1 crouch, 2 prone*/);
 
 // ---------------------------------------------------------------------------
+// Turn flow, measured (retail_lab/FINDINGS.md)
+// ---------------------------------------------------------------------------
+// §12 CTB AP regeneration: a full pool refills in ~7 s (±0.5) whatever its size
+// (9 AP: 1 AP / 0.80 s; 6 AP: 1 AP / 1.12 s), i.e. rate = maxAP / 7 per second.
+constexpr float retail_ctb_full_refill_seconds = 7.0f;
+// §14 End of combat: back to real time <= 1.0 s after the last visible enemy died (burst
+// animation included); AP are not refilled on the way out.
+constexpr double retail_end_combat_delay = 1.0;
+// §13 Fast Turn Based ("Will accelerate computer AI turns."): computer turn 7.7 s -> 1.45 s.
+constexpr double retail_fast_tb_pace = 1.45 / 7.7;
+
+// ---------------------------------------------------------------------------
 // Turn-based movement / stance AP (retail_lab/FINDINGS.md §10/11, measured)
 // ---------------------------------------------------------------------------
 // AP per retail tile moved: standing walk or run 2/3, crouched 20/17. Prone crawl is NOT

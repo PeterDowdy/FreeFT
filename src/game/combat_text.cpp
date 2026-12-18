@@ -288,10 +288,12 @@ string locationName(Str race, int loc) {
 int hitVariant(int damage, int max_hp) {
 	// combat.txt CombatHitTarget_Size = 3 ("hit" / "really hit ... hard" / "smacked the living
 	// shit out of"); BOS.exe's selection rule is unknown, FreeFT scales it with the damage share.
+	// MEASURED lower bound (retail_lab FINDINGS §24): hits of 2..13 damage on 30..37 HP targets
+	// (up to ~43%) all used _1, so _2 starts above that. Exact thresholds UNDOCUMENTED.
 	if(max_hp <= 0)
 		return 1;
 	float share = float(damage) / float(max_hp);
-	return share >= 0.5f ? 3 : share >= 0.25f ? 2 : 1;
+	return share >= 0.75f ? 3 : share >= 0.5f ? 2 : 1;
 }
 
 string hitLine(const Party &attacker, const Party &target, int damage, int max_hp, Str location,

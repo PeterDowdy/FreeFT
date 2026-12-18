@@ -173,8 +173,9 @@ int retailHitChance(const HitChanceParams &p) {
 	// MEASURED (retail_lab/FINDINGS.md §4/5/6/7/8/9):
 	//   hit = skill - AC + closeBonus - rangePen + shooter stance - target stance - aim penalty
 	// skill and AC are 1:1; burst shows the same per-bullet chance as single; capped at 95.
-	// TODO(retail_lab): lighting changes the chance a lot (37% vs 59% at the same 4 tiles,
-	// FINDINGS §4) but is not isolated yet; no lighting term is applied.
+	// No lighting term: lit vs shaded ground gave the same % at dawn (FINDINGS §8; night maps
+	// not tested). The 37% vs 59% case was a rubble pile partly on the line of fire: partial
+	// obstruction lowers the % a lot (-22 there) but is not quantified (not modelled here).
 	float chance = float(p.skill + p.weapon_accuracy_bonus);
 	if(p.is_ranged)
 		chance -= retailRangeModifier(p.distance, p.perception, p.range_class);

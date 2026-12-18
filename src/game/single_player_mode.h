@@ -365,6 +365,13 @@ class SinglePlayerMode : public GameMode {
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
 					 bool kick_special = false) const;
 	float movementAPCost(float world_dist) const;
+	// Retail CTB persistent attack (retail_lab FINDINGS §1): after an attack click the soldier
+	// keeps attacking that target whenever his AP refill to `ap_cost`. Ends when he gets any
+	// other order, the target dies, the weapon is empty or the game leaves CTB. The caller has
+	// already sent (and paid for) the first attack.
+	void setAutoAttack(EntityRef attacker, EntityRef target, Maybe<AttackMode> mode,
+					   bool kick_special, float ap_cost);
+	void clearAutoAttack(EntityRef attacker) { m_auto_attacks.erase(attacker); }
 	// Retail measured stance-change AP: 2 per step (FINDINGS §11).
 	static float stanceChangeAPCost(Stance from, Stance to);
 	bool spendAP(float cost, bool is_weapon_attack = false);
@@ -627,6 +634,16 @@ class SinglePlayerMode : public GameMode {
 	vector<EntityRef> m_itb_unified_queue;
 	int m_itb_unified_idx = 0;
 	std::map<int, EnemyTurnAP> m_enemy_turn_ap;
+	struct AutoAttack {
+		EntityRef target;
+		Maybe<AttackMode> mode;
+		bool kick_special = false;
+		float ap_cost = 0.0f;
+		bool issued = true; // an attack order was sent and has not been seen running yet
+		double wait = 0.0;
+	};
+	std::map<EntityRef, AutoAttack> m_auto_attacks;
+	void updateAutoAttacks(double time_diff);
 	int m_tb_preference = 0;
 	bool m_fast_tb = false;
 	bool m_in_combat = false;

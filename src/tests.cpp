@@ -863,7 +863,8 @@ void testCombatText() {
 	CHECK(amountString(0) == "no points of damage");
 	CHECK(amountString(1) == "1 point of damage");
 	CHECK(amountString(7) == "7 points of damage");
-	CHECK(hitVariant(2, 40) == 1 && hitVariant(12, 40) == 2 && hitVariant(30, 40) == 3);
+	CHECK(hitVariant(2, 40) == 1 && hitVariant(20, 40) == 2 && hitVariant(30, 40) == 3);
+	CHECK(hitVariant(13, 30) == 1 && hitVariant(13, 33) == 1); // retail_lab FINDINGS 24
 	CHECK(hitLine(att, tgt, 7, 40, "", "") == "Stitch hit Farsight for 7 points of damage.");
 	CHECK(hitLine(att, tgt, 7, 40, "head", "") ==
 		  "Stitch hit Farsight in the head for 7 points of damage.");

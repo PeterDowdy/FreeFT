@@ -3866,6 +3866,72 @@ float SinglePlayerMode::movementAPCost(float world_dist) const {
 	return cost;
 }
 
+void SinglePlayerMode::setAutoAttack(EntityRef attacker, EntityRef target,
+									 Maybe<AttackMode> mode, bool kick_special, float ap_cost) {
+	if(!attacker || !target || combatMode() != CombatMode::ctb)
+		return;
+	AutoAttack aa;
+	aa.target = target;
+	aa.mode = mode;
+	aa.kick_special = kick_special;
+	aa.ap_cost = ap_cost;
+	m_auto_attacks[attacker] = aa;
+}
+
+void SinglePlayerMode::updateAutoAttacks(double time_diff) {
+	if(combatMode() != CombatMode::ctb) {
+		m_auto_attacks.clear();
+		return;
+	}
+	for(auto it = m_auto_attacks.begin(); it != m_auto_attacks.end();) {
+		auto &aa = it->second;
+		Actor *actor = m_world.refEntity<Actor>(it->first);
+		const ThinkingEntity *target = m_world.refEntity<ThinkingEntity>(aa.target);
+		SoldierRPG *rpg = soldierRPGForEntity(it->first);
+		bool target_dead = !target || target->isDead() ||
+						   (target->typeId() == EntityId::actor &&
+							static_cast<const Actor *>(target)->isDying());
+		if(!actor || actor->isDead() || actor->isDying() || target_dead || !rpg ||
+		   rpg->unconscious) {
+			it = m_auto_attacks.erase(it);
+			continue;
+		}
+		auto ord = actor->currentOrder();
+		if(aa.issued) {
+			if(ord && *ord == OrderTypeId::attack) {
+				aa.issued = false;
+			} else if((aa.wait += time_diff) > 1.0) {
+				it = m_auto_attacks.erase(it); // the order was refused
+				continue;
+			}
+			++it;
+			continue;
+		}
+		if(ord && (*ord == OrderTypeId::attack || *ord == OrderTypeId::get_hit)) {
+			++it;
+			continue;
+		}
+		if(ord && *ord != OrderTypeId::idle) {
+			it = m_auto_attacks.erase(it); // the player gave another order
+			continue;
+		}
+		const auto &inv = actor->inventory();
+		if(inv.weapon().needAmmo() && inv.ammo().count == 0) {
+			it = m_auto_attacks.erase(it);
+			continue;
+		}
+		if(rpg->ap >= aa.ap_cost) {
+			rpg->ap = max(0.0f, rpg->ap - aa.ap_cost);
+			auto *order = new AttackOrder(aa.mode, aa.target);
+			order->m_kick_special = aa.kick_special;
+			m_world.sendOrder(order, it->first);
+			aa.issued = true;
+			aa.wait = 0.0;
+		}
+		++it;
+	}
+}
+
 float SinglePlayerMode::stanceChangeAPCost(Stance from, Stance to) {
 	auto idx = [](Stance st) { return st == Stance::crouch ? 1 : st == Stance::prone ? 2 : 0; };
 	return float(retailStanceChangeAP(idx(from), idx(to)));
@@ -4312,9 +4378,10 @@ void SinglePlayerMode::beginEnemyGroup(int start) {
 	int end = enemyGroupEnd(start);
 	for(int i = start; i < end; i++)
 		initEnemyTurnAP(m_enemy_turn_queue[i]);
-	// Fast Turn Based (bos.cfg game.fastTurnBased): retail effect undocumented
-	// (catalogue row 11 ❓); interpreted as faster enemy-turn pacing.
-	double pace = m_fast_tb ? 0.4 : 1.0;
+	// Fast Turn Based: "Will accelerate computer AI turns." MEASURED (FINDINGS §13): the
+	// computer turn takes 1.45 s instead of 7.7 s. The per-unit wait scales by that ratio;
+	// a unit still mid-attack keeps the attack cap so its shot is not cut off.
+	double pace = m_fast_tb ? retail_fast_tb_pace : 1.0;
 	m_enemy_unit_timer = 1.25 * pace;
 	m_enemy_unit_elapsed = 0.0;
 }
@@ -4374,8 +4441,8 @@ void SinglePlayerMode::updateCombatState(double time_diff) {
 		return;
 	}
 	m_combat_quiet_time += time_diff;
-	// UNDOCUMENTED: grace period before an automatic return to real time.
-	if(m_combat_quiet_time >= 3.0 && !m_enemy_turn) {
+	// MEASURED (FINDINGS §14): back to real time within ~1 s of the last enemy dying.
+	if(m_combat_quiet_time >= retail_end_combat_delay && !m_enemy_turn) {
 		m_in_combat = false;
 		if(isTurnBasedMode(combatMode())) {
 			setCombatMode(CombatMode::ctb);
@@ -4425,7 +4492,8 @@ void SinglePlayerMode::setCombatMode(CombatMode mode) {
 			for(const auto &pc_entry : client_it->second.pcs) {
 				SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
 				float eff_max = effectiveMaxAP(rpg);
-				if(rpg.ap <= 0.0f)
+				// Retail keeps the AP left when combat ends (FINDINGS §14): no refill into CTB.
+				if(rpg.ap <= 0.0f && isTurnBasedMode(mode))
 					rpg.ap = eff_max;
 				else
 					rpg.ap = min(rpg.ap, eff_max);
@@ -7309,6 +7377,7 @@ void SinglePlayerMode::tick(double time_diff) {
 
 	GameMode::tick(time_diff);
 	updateCombatState(time_diff);
+	updateAutoAttacks(time_diff);
 
 	if(isTurnBasedMode(combatMode())) {
 		if(!m_enemy_turn) {
@@ -8270,9 +8339,9 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			// Regenerate AP in CTB mode
 			// Manual p.13/p.29: "Characters with more APs regenerate them faster", scaled by
-			// bos.cfg game.ctbSpeed (= 1). UNDOCUMENTED rate: a full pool refills in 5 s.
+			// bos.cfg game.ctbSpeed (= 1). MEASURED: a full pool refills in ~7 s (FINDINGS §12).
 			if(campaignState().combat_mode == CombatMode::ctb) {
-				constexpr float ctb_speed = 1.0f, full_refill_seconds = 5.0f;
+				constexpr float ctb_speed = 1.0f, full_refill_seconds = retail_ctb_full_refill_seconds;
 				float max_ap = effectiveMaxAP(rpg);
 				rpg.ap = min(max_ap, rpg.ap + float(time_diff) * ctb_speed * max_ap /
 												  full_refill_seconds);

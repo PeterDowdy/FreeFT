@@ -5624,12 +5624,14 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification("Cannot use weapon in current stance.");
 				return;
 			}
+			int click_ap_cost = 0;
 			if(sp) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
 				int cur_aim = sp->aimZone(actor);
 				m_aim_zone = cur_aim;
 				AttackMode eff_mode = resolveAttackMode(actor, mode);
 				int ap_cost = sp->weaponAPCost(actor, eff_mode, cur_aim, kickSpecial(actor, mode));
+				click_ap_cost = ap_cost;
 				if(sp->combatMode() != CM::real_time && !sp->spendAP(float(ap_cost))) {
 					showHudNotification(
 						sp->combatMode() == CM::turn_based ?
@@ -5643,6 +5645,10 @@ void Controller::onInput(const InputEvent &event) {
 				m_world->sendOrder(makeAttack(actor, mode, entity->ref()), m_actor_ref);
 			else
 				m_world->sendOrder(makeAttack(actor, mode, target_pos), m_actor_ref);
+			// Retail CTB: the soldier keeps attacking as AP refill (FINDINGS §1)
+			if(sp && entity && entity->typeId() == EntityId::actor)
+				sp->setAutoAttack(m_actor_ref, entity->ref(), mode, kickSpecial(actor, mode),
+								  float(click_ap_cost));
 		}
 	};
 
