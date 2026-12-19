@@ -277,6 +277,14 @@ const Entity *WorldViewer::refEntity(EntityRef ref) const {
 	return nullptr;
 }
 
+bool WorldViewer::isEntityShown(EntityRef ref) const {
+	int index = ref.index();
+	if(index < 0 || index >= (int)m_entities.size() || !m_world->refEntity(ref))
+		return false;
+	auto mode = m_entities[index].mode;
+	return mode != VisEntity::invisible && mode != VisEntity::shadowed;
+}
+
 void WorldViewer::addToRender(SceneRenderer &renderer) const {
 	vector<int> inds;
 	inds.reserve(8192);

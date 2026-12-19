@@ -21,6 +21,7 @@ class MultiPlayerMenu : public HudLayer {
 
 	struct ServerInfo : public net::ServerStatusChunk {
 		int ping;
+		double last_seen = 0.0; // the list drops servers that stop answering (mp15)
 	};
 
 	MultiPlayerMenu(const FRect &rect, int2 window_size);
@@ -42,8 +43,11 @@ class MultiPlayerMenu : public HudLayer {
 			m_squad_builder->applyCreatedChar(slot, def);
 	}
 	bool textFieldAt(float2 pos) const override;
+	// JOIN password box / error box, drawn over the list by PopupOverlay
+	void drawPopups(Canvas2D &) const;
 
   protected:
+	class PopupOverlay;
 	static inline bool s_local_host = false;
 	void onUpdate(double time_diff) override;
 	bool onInput(const InputEvent &) override;
@@ -52,6 +56,9 @@ class MultiPlayerMenu : public HudLayer {
 
 	const string cellText(int server_id, int col_id) const;
 	void setMessage(const string &, Color color);
+	// Retail Network Configuration popups (R6.3), placed in the 800x600 frame
+	void openJoinPrompt(const net::Address &);
+	void openErrorBox(const string &message);
 	void connectToAddress(const net::Address &address, bool as_host = false);
 
 	void updateLobbyData();
@@ -91,6 +98,8 @@ class MultiPlayerMenu : public HudLayer {
 	PHostSetupDialog m_host_setup;
 	// Retail JOIN "Requires Password:" prompt (Multi-take) for passworded servers
 	PHudPromptDialog m_join_prompt;
+	// Retail error box (back/Error): "Password was not correct", refused / failed joins
+	PHudErrorBox m_error_box;
 	std::unique_ptr<MpEquipScreen> m_mp_equip;
 	net::Address m_join_address;
 };

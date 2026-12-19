@@ -35,11 +35,13 @@ namespace {
 	constexpr int kClientMsgSteal = 9; // steal window move {thief, victim, index, count, plant}
 	constexpr int kClientMsgUseHandItem = 10; // [ / ] {user, hand}
 	constexpr int kClientMsgLevelUp = 11; // character screen DONE {pc, n, actions}
+	constexpr int kClientMsgSay = 12; // Say: bar (retail 0x12e) {speaker, text}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
 	constexpr int kServerMsgGameSetup = -102;
 	constexpr int kServerMsgPcState = -103; // own soldiers: XP, points, game sheet, caught
+	constexpr int kServerMsgSay = -104; // relayed Say: {client, nick, speaker, text}
 	constexpr size_t kMaxChatLog = 50;
 
 	void pushChatLine(std::deque<string> &log, const string &line) {
@@ -1305,6 +1307,32 @@ void DeathMatchServer::broadcastChatLine(const string &line) {
 	encodeInt(temp, kServerMsgChat);
 	temp << line;
 	m_world.sendMessage(temp.data(), -1);
+}
+
+void DeathMatchServer::relaySay(int client_id, EntityRef speaker, const string &text_in) {
+	string text = text_in.size() > 256 ? text_in.substr(0, 256) : text_in;
+	const GameClient *c = client_id >= 0 ? client(client_id) : nullptr;
+	string nick = client_id < 0 ? string("Server") :
+				  (c && !c->nick_name.empty()) ? c->nick_name : format("Player%", client_id);
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	encodeInt(temp, kServerMsgSay);
+	encodeInt(temp, client_id);
+	temp << nick;
+	speaker.save(temp);
+	temp << text;
+	m_world.sendMessage(temp.data(), -1);
+	// The server's own view (a listen server): as a client would show it
+	if(m_world.refEntity<Actor>(speaker)) {
+		if(m_say_events.size() < 64) // a dedicated server never drains them
+			m_say_events.push_back({client_id, speaker, text});
+	} else
+		pushChatLine(m_chat_log, format("%: %", nick, text));
+}
+
+void DeathMatchServer::sendSay(EntityRef speaker, const string &text) {
+	if(!text.empty())
+		relaySay(-1, speaker, text);
 }
 
 void DeathMatchServer::sendTeamChatLine(int team, const string &line) {
@@ -2797,6 +2825,21 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				string msg = mpLevelUp(source_id, pc_ref, sr);
 				if(!msg.empty())
 					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgSay && !sr.atEnd()) {
+				// Retail 0x63e1a0: the server takes the speaker's handle as sent and relays
+				// 0x12e to every player in the game (0x63e860, no range check). FreeFT only
+				// drops a unit that is not the sender's own.
+				EntityRef speaker;
+				string text;
+				speaker.load(sr);
+				sr >> text;
+				bool own = !speaker;
+				if(auto cit = m_clients.find(source_id); cit != m_clients.end())
+					for(const auto &pc : cit->second.pcs)
+						if(speaker && pc.entityRef() == speaker)
+							own = true;
+				if(own && !text.empty())
+					relaySay(source_id, speaker, text);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
 				string msg;
 				sr >> msg;
@@ -3319,6 +3362,22 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			if(!sr.atEnd())
 				m_steal_caught = decodeInt(sr);
 			m_pc_sheets = std::move(sheets);
+		} else if(client_id == kServerMsgSay) {
+			if(!sr.atEnd()) {
+				int speaker_client = decodeInt(sr);
+				string nick, text;
+				EntityRef speaker;
+				sr >> nick;
+				speaker.load(sr);
+				sr >> text;
+				// Retail client 0x632fe2: a unit this world has gets the floating text
+				// (ClientWindow 0x4776e0); otherwise the line goes to the chat log (0x6330a0)
+				if(m_world.refEntity<Actor>(speaker)) {
+					if(m_say_events.size() < 64)
+						m_say_events.push_back({speaker_client, speaker, text});
+				} else if(!text.empty())
+					pushChatLine(m_chat_log, format("%: %", nick, text));
+			}
 		} else if(client_id == kServerMsgChat) {
 			if(!sr.atEnd()) {
 				string line;
@@ -3541,6 +3600,17 @@ bool DeathMatchClient::visionRefs(vector<EntityRef> &out) const {
 		addAllies();
 	}
 	return true;
+}
+
+void DeathMatchClient::sendSay(EntityRef speaker, const string &text) {
+	if(text.empty())
+		return;
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgSay);
+	speaker.save(temp);
+	temp << (text.size() > 256 ? text.substr(0, 256) : text);
+	m_world.sendMessage(temp.data());
 }
 
 void DeathMatchClient::sendChatMessage(const string &msg) {
