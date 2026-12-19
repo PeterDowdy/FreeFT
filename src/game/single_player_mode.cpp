@@ -5038,7 +5038,9 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	params.skill_roll = best_trap->trapSkillRoll();
 	params.demolition_expert = hasPerkName(*rpg, "Demolition Expert");
 	params.crazy_bomber = hasPerkName(*rpg, "Crazy Bomber");
-	params.jinxed = hasTrait(*rpg, "Jinxed");
+	auto cf_traits = retailCritFailTraits(*rpg);
+	params.jinxed = cf_traits.doubled;
+	params.can_crit_fail = cf_traits.can_crit_fail;
 	int diff = 0;
 	auto outcome = retailDisarmTrap(params, rollD100(m_world), rollD100(m_world), &diff);
 	string trap_name = best_trap->tag().empty() ? string("trap") : best_trap->tag();
@@ -5115,7 +5117,9 @@ bool SinglePlayerMode::disarmPlacedMine(Actor *actor, SoldierRPG &rpg, float max
 	params.owner = !mine.owner.isValid() || mine.owner == actor->ref();
 	params.demolition_expert = hasPerkName(rpg, "Demolition Expert");
 	params.crazy_bomber = hasPerkName(rpg, "Crazy Bomber");
-	params.jinxed = hasTrait(rpg, "Jinxed");
+	auto cf_traits = retailCritFailTraits(rpg);
+	params.jinxed = cf_traits.doubled;
+	params.can_crit_fail = cf_traits.can_crit_fail;
 	auto outcome = retailDisarmTrap(params, rollD100(m_world), rollD100(m_world));
 	if(outcome == RetailDisarmOutcome::boggled) {
 		pushToast("Boggled by the complexity of the " + trap_name + ".");
@@ -8906,7 +8910,8 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	// Retail Traps roll (BOS.exe 0x5cf330): Traps - Difficulty, margin kept as Skill Roll
 	auto set = retailSetTrap(rpg.skills[(int)SkillId::traps], td.difficulty,
 							 hasPerkName(rpg, "Demolition Expert"), hasPerkName(rpg, "Crazy Bomber"),
-							 rollD100(m_world), rollD100(m_world), hasTrait(rpg, "Jinxed"));
+							 rollD100(m_world), rollD100(m_world), retailCritFailTraits(rpg).doubled,
+							 retailCritFailTraits(rpg).can_crit_fail);
 
 	PlacedMine mine;
 	mine.pos = actor->pos();
