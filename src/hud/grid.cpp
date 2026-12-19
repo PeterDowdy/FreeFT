@@ -101,6 +101,29 @@ static const Font &cellFont(const Font *style_font) {
 }
 
 void HudGrid::onDraw(Canvas2D &out) const {
+	if(m_retail) {
+		// r4_mp1: (60,248,0) header text at the top, a 1-px rule 9 px below, rows 11 px apart.
+		// The selected row is white (the retail selection look is not known).
+		const Color green(60, 248, 0);
+		auto &font = res::getFont("liberation_16");
+		FRect r = rect();
+		for(const auto &column : m_columns)
+			font.draw(out, float2(column.rect.x() + 2.0f, r.y() + 1.0f), {green, ColorId::black},
+					  column.title);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(FRect(r.x(), r.y() + 10.0f, r.ex(), r.y() + 11.0f), FColor(green));
+		out.setMaterial({});
+		for(auto &row_it : m_rows) {
+			const Row &row = row_it.second;
+			if(row.rect.empty())
+				continue;
+			Color col = row_it.first == m_selected_row ? Color(255, 255, 255) : green;
+			for(int c = 0; c < (int)m_columns.size() && c < (int)row.cells.size(); c++)
+				font.draw(out, float2(m_columns[c].rect.x() + 2.0f, row.rect.y()),
+						  {col, ColorId::black}, row.cells[c]);
+		}
+		return;
+	}
 	for(int col = 0; col < (int)m_columns.size(); col++) {
 		const Column &column = m_columns[col];
 		FRect rect = column.rect;
@@ -163,6 +186,11 @@ void HudGrid::onLayout() {
 
 	float header_size = m_font->lineHeight();
 	float row_size = cellFont(m_font).lineHeight() + (res::retailFonts() ? 4 : 0);
+	if(m_retail) {
+		header_size = 14.0f - spacing;
+		row_size = 11.0f;
+		spacing = 0;
+	}
 	m_max_visible_rows = (int)((rect.height() - header_size) / (row_size + spacing));
 
 	while(m_scroll_pos >= (int)m_rows.size())

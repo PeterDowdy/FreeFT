@@ -517,8 +517,8 @@ class SinglePlayerMode : public GameMode {
 	int turnBasedPreference() const { return m_tb_preference; }
 	bool fastTurnBased() const { return m_fast_tb; }
 	bool inCombat() const { return m_in_combat; }
-	// END CMBT (Manual p.18): ends combat (retail never refuses; hostiles restart it only by
-	// attacking). Returns true if combat ended (false during the enemy turn).
+	// END CMBT (Manual p.18): ends combat at once (retail never refuses; attacking hostiles fight
+	// on in real time). Returns true if combat ended (false during the enemy turn).
 	bool requestEndCombat();
 	// True while any living hostile is engaged with the player side.
 	bool detectHostilities() const;
@@ -780,7 +780,8 @@ class SinglePlayerMode : public GameMode {
 	// Hostiles that took part in the current combat: retail combat does not end while one of
 	// them lives, even out of sight (FINDINGS R3.6).
 	vector<EntityRef> m_combat_engaged;
-	// Hostiles left in view by END CMBT: they do not restart combat until they attack.
+	// Hostiles engaged when END CMBT was pressed: they fight on in real time without restarting
+	// combat until they drop their PC target (retail4 R4.7).
 	vector<EntityRef> m_end_combat_ignored;
 	// Retail kill XP earned in turn-based mode, paid when the game returns to real time
 	// (Squad::OnKill 0x4e0617 pools it while the TB flag is set; 0x5071c5 flushes it).

@@ -93,4 +93,33 @@ const string Ammo::paramDesc() const {
 	return string(out.text());
 }
 
+// Retail "Ammo: 30/30 [Ball]" (r3_inv): the loaded ammo's "Ammo Variant" (items/Ammo/*.ent)
+// shown by its locale/game/ammo.txt name_<variant> text. Ammo with no variant shows nothing.
+// ammo50CalDU's variant is misspelt "Depleted Uranuim" in the .ent, so it misses the
+// name_Depleted Uranium entry; shown as spelt (retail's fallback for a missing key not seen).
+const char *retailAmmoVariant(const string &ammo_id) {
+	static const std::pair<const char *, const char *> table[] = {
+		{"9mm_ball", "Ball"},
+		{"9mm_ap", "Armour Piercing"},
+		{"9mm_jhp", "Jacketed Hollow Point"},
+		{"44_mag", "Ball"},
+		{"44_mag_ap", "Armour Piercing"},
+		{"44_mag_jhp", "Jacketed Hollow Point"},
+		{"12ga_flechette", "Jacketed Hollow Point"},
+		{"12ga_rubber", "Non-Lethal"},
+		{"12ga_slug", "Composite"},
+		{"50_du", "Depleted Uranuim"},
+		{"40mm_grenade", "Explosive"},
+		{"rocket_ap", "Armour Piercing"},
+		{"rocket_he", "Explosive"},
+		{"rocket_sabot", "Composite"},
+		{"75mm_shell", "Large Explosive"},
+		{"hcl_acid", "Composite"},
+	};
+	for(auto &[id, name] : table)
+		if(ammo_id == id)
+			return name;
+	return nullptr;
+}
+
 }

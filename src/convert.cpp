@@ -606,6 +606,22 @@ static void saveRetailEndScreenFile(Str path, CSpan<char> data) {
 	printf("%s\n", dst.c_str());
 }
 
+// gui/misc/wallpaper.jpg -> data/gui/misc/wallpaper.jpg: def_style.cfg misc_wallpaper, shown
+// darkened through the list area of the save / load screen
+static bool isRetailWallpaperFile(Str path) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	return lo.ends_with("gui/misc/wallpaper.jpg");
+}
+
+static void saveRetailWallpaperFile(CSpan<char> data) {
+	mkdirRecursive("data/gui/misc").check();
+	saveFile("data/gui/misc/wallpaper.jpg", data).check();
+	printf("data/gui/misc/wallpaper.jpg\n");
+}
+
 void convertAll(const char *fot_path, const string &filter) {
 	FilePath core_path = (FilePath(fot_path) / "core").absolute().get();
 
@@ -707,6 +723,12 @@ void convertAll(const char *fot_path, const string &filter) {
 					vector<char> data;
 					archive.readFile(n, data);
 					saveRetailFontFile(names[n], data);
+					continue;
+				}
+				if(isRetailWallpaperFile(names[n])) {
+					vector<char> data;
+					archive.readFile(n, data);
+					saveRetailWallpaperFile(data);
 					continue;
 				}
 				if(isRetailEndScreenFile(names[n])) {

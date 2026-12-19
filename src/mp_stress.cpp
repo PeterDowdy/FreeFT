@@ -298,6 +298,7 @@ struct MatchChecks {
 	int kit_checks = 0, kit_failures = 0;
 	int los_checks = 0, los_failures = 0;
 	int deaths = 0, respawns = 0;
+	int server_blood = 0, client_blood = 0; // blood events (World::bloodEvent replication)
 	bool goal_thrown = false;
 	std::set<int> ready_status; // bots whose player_list status reached "Ready"
 	string winner;
@@ -733,6 +734,7 @@ int main(int argc, char **argv) {
 			server->beginFrame();
 			server_world = server->world(); // replaced by a mission reload (--hosted)
 			server_world->simulate(dt);
+			checks.server_blood = max(checks.server_blood, server_world->bloodFx().eventCount());
 			server->finishFrame();
 			auto t1 = Clock::now();
 			server_tick_ms.push_back(
@@ -804,6 +806,8 @@ int main(int argc, char **argv) {
 
 				if(slot.world) {
 					slot.world->simulate(dt);
+					checks.client_blood =
+						max(checks.client_blood, slot.world->bloodFx().eventCount());
 
 					if(auto *gm = dynamic_cast<GameModeClient *>(slot.world->gameMode())) {
 						const GameClient *cur = gm->currentClient();
@@ -1028,6 +1032,8 @@ int main(int argc, char **argv) {
 		int waiting_bots = opts.hosted && opts.clients > 2 ? 1 : 0; // the late joiner
 		if((int)checks.ready_status.size() < (int)submitted_bots.size() - waiting_bots)
 			check_failures.push_back("player_list status never reached Ready");
+		if(checks.server_blood > 0 && checks.client_blood == 0)
+			check_failures.push_back("blood events were not sent to the clients");
 		if(opts.respawn && checks.respawns == 0)
 			check_failures.push_back("nobody respawned");
 		if(opts.expect_goal && !checks.goal_thrown)
@@ -1091,6 +1097,8 @@ int main(int argc, char **argv) {
 		printf("Line of sight:      %d checks, %d failures\n", checks.los_checks,
 			   checks.los_failures);
 		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
+		printf("Blood events:       server %d, best client %d\n", checks.server_blood,
+			   checks.client_blood);
 		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
 		if(opts.medic)
 			printf("First Aid:          %d requests, max bandages %d, decayed %d\n",

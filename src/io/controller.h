@@ -8,6 +8,7 @@
 #include "game/game_mode.h"
 #include "game/item.h"
 #include "game/retail_barter.h"
+#include "game/retail_media.h"
 #include "game/visibility.h"
 #include "game/world.h"
 #include "gfx/lighting.h"
@@ -102,7 +103,8 @@ class Controller {
 	mutable PVImageView m_end_screen_tex;
 	mutable string m_end_screen_name;
 	void loadEndScreen(const string &name) const;
-	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {}) const;
+	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {},
+					   bool close_button = true) const;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
@@ -150,6 +152,7 @@ class Controller {
 	string battleTrackForFoes() const;
 	mutable string m_battle_track; // MX_BA_* stem latched for the current combat
 	void stopBackgroundMusic(float blend_out = 0.8f);
+	void stopMusicOverlay(float blend_out);
 	void initFogOfWar();
 	void updateFogOfWar();
 	bool playMovie(const string &movie_name, bool scripted = false);
@@ -286,6 +289,9 @@ class Controller {
 	bool m_charsheet_has_snapshot = false;
 	vector<SkillAllocStep> m_charsheet_alloc_history;
 	int m_recruit_scroll = 0;
+	// Recruit screen selection: a pool index, or recruit_sel_squad + squad slot (-1: none)
+	static constexpr int recruit_sel_squad = 1000;
+	int m_recruit_sel = -1;
 	int m_perk_scroll = 0;
 	int m_trait_scroll = 0;
 	bool m_merchant_sell_mode = false;
@@ -378,9 +384,9 @@ class Controller {
 	bool m_bgm_done = false;
 	bool m_bgm_pending_start = false;
 	// retail environment music state (controller_media.cpp)
-	double m_bgm_clock = 0.0, m_bgm_env_next = 0.0, m_bgm_env_overlay_due = 0.0;
-	bool m_bgm_env_silent = false, m_bgm_env_overlay_queued = false;
-	int m_bgm_env_last_overlay = -1;
+	double m_bgm_clock = 0.0;
+	retail_media::EnvMusicScheduler m_bgm_env;
+	audio::PPlayback m_bgm_overlay; // ambientOverlay_N, mixed over m_bgm (sample channel -2)
 	vector<string> m_movie_queue;
 	vector<string> m_vo_queue;
 	bool m_vo_debrief_seen = false;
