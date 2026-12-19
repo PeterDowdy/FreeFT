@@ -656,16 +656,21 @@ string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef v
 						  combat_text::actorName(victim));
 	auto &src = const_cast<ActorInventory &>((plant ? thief : victim)->inventory());
 	auto &dst = const_cast<ActorInventory &>((plant ? victim : thief)->inventory());
-	if(!src.isValidId(inv_idx) || src[inv_idx].item.isDummy() || src[inv_idx].count <= 0)
+	// The stack is gone (another player moved it after the window was filled): retail still
+	// pays the AP and rolls (0x559920 has no stack check before the remove), and the failed
+	// remove (0x55a4f4 -> 0x55a60b) gives the thief 15 XP (quirk)
+	bool stale = inv_idx < 0 || !src.isValidId(inv_idx) || src[inv_idx].item.isDummy() ||
+				 src[inv_idx].count <= 0;
+	if(stale && inv_idx < 0)
 		return "";
 	// 0x5753c5: the "steal" AP, paid for every move
 	if(!chargeMpSkillAP(client_id, *thief, int(SkillId::steal)))
 		return "";
-	Item item = src[inv_idx].item;
-	count = clamp(count, 1, src[inv_idx].count);
-	int difficulty = SinglePlayerMode::stealDifficulty(*thief, *trpg, thief->mpSneaking(), *victim,
-													   victim->combatSheet(), false, item,
-													   src[inv_idx].count);
+	Item item = stale ? Item() : src[inv_idx].item;
+	count = stale ? 0 : clamp(count, 1, src[inv_idx].count);
+	int difficulty = SinglePlayerMode::stealDifficulty(
+		*thief, *trpg, thief->mpSneaking(), *victim, victim->combatSheet(),
+		SinglePlayerMode::stealVictimOut(*victim, nullptr), item, stale ? 0 : src[inv_idx].count);
 	// 0x559e18: only a unit of another player (+0x163) can catch the thief
 	bool same_player = victim->clientId() == thief->clientId();
 	int roll = (std::rand() & 0x7fff) % 100;
@@ -689,6 +694,10 @@ string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef v
 			sendSystemMessage(victim->clientId(), line);
 		sendPcState(client_id); // the caught counter closes the steal window
 		return line;
+	}
+	if(stale) {
+		addMpXP(thief_ref, retail_steal_fail_xp);
+		return "";
 	}
 	// 0x55a442..0x55a5eb: move the stack; back to the source if the target cannot take it
 	src.remove(inv_idx, count);

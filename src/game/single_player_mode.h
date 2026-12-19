@@ -467,6 +467,8 @@ class SinglePlayerMode : public GameMode {
 	// thief was caught (the window closes).
 	string stealItem(Actor *thief, Actor *victim, int inv_idx, int count, bool plant,
 					 bool &caught);
+	// Steal difficulty -100 term (0x559cf3 / 0x559d47): asleep (BaseAI +0x1db) or knocked out
+	static bool stealVictimOut(const Actor &victim, const SoldierRPG *vrpg);
 	// The difficulty of stealing `item` (a stack of `stack_count`) from `victim`; shared with
 	// the MP server. `vrpg`: the victim's sheet (PCs), else its retail NPC attributes.
 	static int stealDifficulty(const Actor &thief, const SoldierRPG &trpg, bool thief_sneaking,
