@@ -1104,7 +1104,8 @@ static Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const s
 }
 
 // Draws the message window. Returns false when the art is missing.
-static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const string &body) {
+static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const string &body,
+									bool centre_short = true) {
 	auto tex = res::getGuiTexture("back/Tutor");
 	if(!tex)
 		return false;
@@ -1127,9 +1128,10 @@ static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const
 	float area_h = crt.height();
 	st.max_scroll = max(0.0f, content_h - area_h);
 	st.scroll = clamp(st.scroll, 0.0f, st.max_scroll);
-	// Short texts are centred vertically (r4_end_failure_window); long ones start at the top
+	// Display World Text centres a short text vertically (r4_end_failure_window, r3_m1s); the
+	// Debrief starts at the top (r4_end_debrief_window, r3_m1u); long texts start at the top
 	float y = crt.y() + 2.0f - st.scroll;
-	if(st.max_scroll <= 0.0f)
+	if(st.max_scroll <= 0.0f && centre_short)
 		y = crt.y() + std::floor((area_h - line_h * float(lines.size())) * 0.5f) + 2.0f;
 	canvas.setScissorRect(IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
 	Color col = s_msg_green;
@@ -7250,7 +7252,7 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 			}
 			body += (body.empty() ? "" : "\n\n") + resolved;
 		}
-		if(drawRetailMessageWindow(canvas, lookupLocale("title_debrief", "Debrief"), body))
+		if(drawRetailMessageWindow(canvas, lookupLocale("title_debrief", "Debrief"), body, false))
 			return;
 	}
 
@@ -7354,7 +7356,8 @@ bool Controller::handleEndScreenInput(const InputEvent &event) {
 	bool close = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				 event.keyDown(InputKey::esc);
 	if(event.mouseButtonDown(InputButton::left))
-		close |= pointInRect(float2(event.mousePos()), endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
+		close |= sp || pointInRect(float2(event.mousePos()),
+								   endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
 	if(dm && dm->isMatchOver()) {
 		// Retail MP: after the end screen the players are back in game_setup (0x638000)
 		if(m_mp_end_closed)
@@ -7409,7 +7412,7 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 		// Retail Win Screen (0x63783d): gui/back/winscreen.jpg with misc_victory
 		if(m_end_screen_name != "winscreen")
 			loadEndScreen("winscreen");
-		drawEndScreen(canvas, locale::get("misc_victory", "Your team was Victorious!"));
+		drawEndScreen(canvas, {}, {}, false);
 		return;
 	}
 	if(!sp || !sp->isMissionFailed())
@@ -7425,7 +7428,9 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 			loadEndScreen(std::rand() % 2 ? "deathscreen2" : "deathscreen");
 		}
 	}
-	drawEndScreen(canvas, locale::get("misc_failure", "Your team has Failed!"));
+	// MEASURED (retail4 R4.9, r4_end_death_screen): in SP the picture is shown alone, with no
+	// label and no CLOSE button, until a click; then the Single Player menu
+	drawEndScreen(canvas, {}, {}, false);
 }
 
 void Controller::loadEndScreen(const string &name) const {
@@ -7446,7 +7451,7 @@ void Controller::loadEndScreen(const string &name) const {
 }
 
 void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
-							   CSpan<pair<string, int>> scores) const {
+							   CSpan<pair<string, int>> scores, bool close_button) const {
 	float2 vp = float2(canvas.viewport().size());
 	FRect frame = endScreenFrame(vp);
 	float k = frame.width() / 800.0f;
@@ -7457,9 +7462,10 @@ void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
 		canvas.addFilledRect(frame);
 		canvas.setMaterial({});
 	}
-	res::getFont("transformers_20")
-		.draw(canvas, FRect(frame.x(), frame.y() + 50.0f * k, frame.ex(), frame.y() + 75.0f * k),
-			  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
+	if(!label.empty())
+		res::getFont("transformers_20")
+			.draw(canvas, FRect(frame.x(), frame.y() + 50.0f * k, frame.ex(), frame.y() + 75.0f * k),
+				  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
 
 	if(!scores.empty()) {
 		// 0x63a960: the score list box (125, 200)-(675, 530), black at alpha 150
@@ -7481,6 +7487,8 @@ void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
 			row(name, toString(score));
 	}
 
+	if(!close_button)
+		return;
 	FRect close_btn = endScreenCloseRect(vp);
 	if(auto bar = res::getGuiTexture("btn/big/1")) {
 		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});

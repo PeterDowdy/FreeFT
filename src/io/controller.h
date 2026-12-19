@@ -102,7 +102,8 @@ class Controller {
 	mutable PVImageView m_end_screen_tex;
 	mutable string m_end_screen_name;
 	void loadEndScreen(const string &name) const;
-	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {}) const;
+	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {},
+					   bool close_button = true) const;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
