@@ -2014,6 +2014,8 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	// its vehicle on mission maps too.
 	if(!is_tut && !is_mid_mission_restore)
 		placeArrivingSquad(true);
+	else if(is_tut && !is_mid_mission_restore)
+		placeTutorialSquad();
 
 	if(!m_vehicle_initialized && !campaignState().vehicle.empty() &&
 	   campaignState().vehicle != "None (On Foot)") {
@@ -6268,6 +6270,29 @@ void SinglePlayerMode::placeBunkerVehicles() {
 			}
 			m_world.addEntity(std::move(veh_ent));
 		}
+	}
+}
+
+void SinglePlayerMode::placeTutorialSquad() {
+	// Retail starts a tutorial through the mission start 0x637050 like any map, but the
+	// player's arrival list is empty: 0x4f4fb0 picks the SpawnPoint (tut2a-c) or, with none
+	// (tut1), only centres the view on the first player-1 unit, and 0x4f5a10 places nobody.
+	// The squad is the units the map holds for player 1, each at its map position.
+	vector<const Trigger *> own;
+	for(auto ref : m_pc_spawn_zones)
+		if(const Trigger *tr = m_world.refEntity<Trigger>(ref);
+		   tr && tr->tag().starts_with("player_char:"))
+			own.push_back(tr);
+	if(own.empty())
+		return;
+	for(int i = 0; i < pcCount(); i++) {
+		PlayableCharacter *p = pcAt(i);
+		Actor *a = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
+		if(!a || i >= (int)own.size())
+			continue;
+		FBox ob = own[i]->boundingBox();
+		a->setPos(float3(ob.center().x, ob.min().y, ob.center().z));
+		a->fixPosition();
 	}
 }
 

@@ -705,6 +705,10 @@ class SinglePlayerMode : public GameMode {
 	// ring search for a free cell; riders stay inside the vehicle. `vehicle`: the squad brings
 	// its campaign vehicle (no vehicle restored from a save).
 	void placeArrivingSquad(bool vehicle);
+	// Tutorials (BOS.exe 0x4c9420 -> 0x637050 -> 0x4f4fb0 with an empty arrival list): nothing
+	// is placed through 0x4f6720; the squad is the map's player-1 units, standing where the map
+	// puts them ("player_char:<stem>" zones, in map order)
+	void placeTutorialSquad();
 	// The SpawnPoint the squad arrives at (0x4f71f0 / 0x4f7350: a random one of the least used
 	// SinglePlayerSpawn zones; maps converted without tags: the first player spawn zone)
 	EntityRef arrivalSpawnZone() const { return m_arrival_spawn; }
