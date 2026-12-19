@@ -566,6 +566,8 @@ class SinglePlayerMode : public GameMode {
 	bool isActiveEnemyTurnEntity(EntityRef ref) const;
 	float enemyTurnAP(EntityRef ref) const;
 	bool consumeEnemyTurnAP(EntityRef ref, float cost);
+	// Max AP of an AI unit's turn budget (0 when it has none)
+	float enemyTurnMaxAP(EntityRef ref) const;
 	bool isTurnBasedPlayerTurn() const {
 		CombatMode m = combatMode();
 		return (m == CombatMode::turn_based || m == CombatMode::itb) && !m_enemy_turn;

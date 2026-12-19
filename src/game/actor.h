@@ -233,6 +233,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	RetailUseReason retailCanUse(const Item &item, int slot, Maybe<AttackMode> mode = none) const;
 	// The check for an attack with the active hand item (natural weapons: punch) or a kick
 	RetailUseReason retailCanAttackWith(bool kick, Maybe<AttackMode> mode = none) const;
+	// Retail attack check 0x610d20 (RetailAttackFlag, combat_rules.h) for the item in `hand`
+	// (-1: the active hand; an empty hand: the natural punch) against `target`. Modelled:
+	// target dead 0x02, bad weapon 0x04, empty ranged weapon 0x08, out of range 0x10, too close
+	// 0x400 (line of fire, sequence and AP are checked by the callers).
+	int retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int hand = -1) const;
+	// SentryAI weapon check 0x53fed0 (retailSentryWeaponReady) for the item in `hand` against
+	// `target`; flag 0x40 is FreeFT's "Cannot use weapon in current stance"
+	bool retailSentryReady(const Entity &target, int hand) const;
 	// Retail minimum range: an OnlyLong mode closer than 15 retail tiles (combat_rules.h)
 	bool tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &target_pos) const;
 	// Living target (retail vtable+0x100): not a robot, turret or vehicle

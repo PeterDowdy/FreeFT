@@ -232,6 +232,11 @@ class ActorBrain : public Brain {
 	bool startAlarm(Actor &actor);
 	bool executeAlarm(Actor &actor);
 	void executeAttack(Actor &actor, Actor *target, bool can_see, bool budgeted);
+	// BaseAI reaction fire (0x513490 arms, 0x518ec0 fires while it is not the unit's turn):
+	// armed flag (actor +0xfe8) and the AP / max AP it was armed with
+	bool m_reaction_armed = false;
+	float m_reaction_ap = 0.0f, m_reaction_max_ap = 0.0f;
+	void reactionFire(Actor &actor);
 	// Attack movement 0x515130: true when a move was started
 	bool attackMove(Actor &actor, const Actor &target, AIAttackMove mode, float range_tiles,
 					bool budgeted);
