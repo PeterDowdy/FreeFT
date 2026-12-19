@@ -181,9 +181,6 @@ class Controller {
 	// fin22: Alt-click move reserve (0x546100 -> item vfunc 0x698): the AP of the unit's active
 	// weapon mode, as the attack click prices it (mode button, aimed-shot surcharge)
 	float moveReserveAP(const game::Actor *actor) const;
-	// The point `share` of the way along the unit's path to `target` (a TB / ITB move cut where
-	// the AP run out, 0x55ba20)
-	int3 cutMoveTarget(const game::Actor *actor, const int3 &target, float share) const;
 	void tryPlayBriefingVoiceover(Str map_name);
 	void stopVoiceover();
 	void updateBackgroundMusic(double time_diff);

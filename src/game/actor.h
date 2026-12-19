@@ -567,9 +567,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 		moved,
 		finished,
 		collided,
+		out_of_ap, // fin23: a TB / ITB step the AP do not pay for (0x55ba20)
 	};
 
-	FollowPathResult followPath(const Path &, PathPos &, bool run);
+	// `ap_reserve`: the move's Alt-click reserve (retail +0x102f), see payMoveStep
+	FollowPathResult followPath(const Path &, PathPos &, bool run, float ap_reserve = 0.0f);
 
 	const ActorProto &m_actor;
 

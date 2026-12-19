@@ -622,13 +622,14 @@ class SinglePlayerMode : public GameMode {
 	// attack command that is refused, or that first moves (0x546100), gives that charge back here
 	// (outside real time), and the attack after the move pays with chargeCommandAttackAP.
 	void refundCommandAttackAP(EntityRef actor, float cost);
-	// The approach move pays its walk in TB / ITB (0x55ba20: AP per step, the move stops at 0 AP;
-	// CTB moves are free). Charges the AP and returns the share of the walk they pay for.
-	float chargeCommandApproachAP(EntityRef actor, float walk_dist);
-	// fin22: a ground move click in TB / ITB (0x55ba20): the share of the walk the AP pay for,
-	// keeping `reserve` AP (Alt-click: the active weapon mode's AP, 0x546100); the AP go down
-	// by that share of the cost. 1 (no charge) in CTB / real time; 0: no step can be paid.
-	float chargeMoveAP(EntityRef actor, float walk_dist, float reserve);
+	// fin23: a TB / ITB move pays each step as it is taken (0x55ba20, retailMoveStep): the cost
+	// of `step_dist` world units (movementAPCost) comes off the squad member's AP; false: the
+	// move stops before this step (the AP would drop below `reserve`, the Alt-click reserve
+	// +0x102f, or they reached 0). Always true in CTB / real time and for units without a sheet.
+	bool payMoveStep(EntityRef actor, float step_dist, float reserve);
+	// fin22 / fin23: whether a TB / ITB move click can take a step at all (else the click shows
+	// "Not enough AP to move"): the AP above `reserve` pay for some of `walk_dist`.
+	bool canStartMove(EntityRef actor, float walk_dist, float reserve) const;
 	// The attack queued after the approach: false (nothing charged) when the AP are short.
 	bool chargeCommandAttackAP(EntityRef actor, float cost);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.

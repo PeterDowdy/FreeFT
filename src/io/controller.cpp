@@ -3746,17 +3746,6 @@ float Controller::moveReserveAP(const Actor *actor) const {
 	return float(sp->weaponAPCost(actor, *mode, sp->aimZone(actor), kick_special));
 }
 
-int3 Controller::cutMoveTarget(const Actor *actor, const int3 &target, float share) const {
-	if(!actor || share >= 1.0f)
-		return target;
-	Path path;
-	if(!m_world->findPath(path, int3(actor->pos()), target, actor->ref()) || path.empty())
-		return int3(actor->pos());
-	PathPos path_pos;
-	path.follow(path_pos, path.length() * max(share, 0.0f));
-	return int3(path.pos(path_pos));
-}
-
 void Controller::showHudNotification(string text, float duration, bool log_to_combat) {
 	if(text.starts_with("Interface: "))
 		return;
@@ -5168,21 +5157,23 @@ void Controller::onInput(const InputEvent &event) {
 						offset = int3(side * ring * 3, 0, -ring * 2);
 					}
 					int3 member_target = wpos + offset;
+					float reserve = 0.0f;
 					if(uses_ap) {
 						SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
 						if(!mrpg || mrpg->unconscious ||
 						   (mrpg->in_vehicle && pc_idx != sp->activePCIndex()))
 							continue;
-						// fin22: each member walks what his AP pay for, keeping the Alt
-						// reserve (0x55ba20)
-						float share = sp->chargeMoveAP(
-							member->entityRef(), walkDistance(member_actor, float3(member_target)),
-							alt_held ? moveReserveAP(member_actor) : 0.0f);
-						if(share <= 0.0f)
+						// fin22 / fin23: each member pays his steps as he walks and stops where
+						// his AP (or the Alt reserve) run out (0x55ba20)
+						reserve = alt_held ? moveReserveAP(member_actor) : 0.0f;
+						if(!sp->canStartMove(member->entityRef(),
+											 walkDistance(member_actor, float3(member_target)),
+											 reserve))
 							continue;
-						member_target = cutMoveTarget(member_actor, member_target, share);
 					}
-					m_world->sendOrder(new MoveOrder(member_target, run), member->entityRef());
+					auto *move = new MoveOrder(member_target, run);
+					move->m_ap_reserve = reserve;
+					m_world->sendOrder(move, member->entityRef());
 					slot++;
 					moved_count++;
 				}
@@ -5194,14 +5185,15 @@ void Controller::onInput(const InputEvent &event) {
 					return;
 				}
 			} else {
+				float reserve = 0.0f;
 				if(sp && uses_ap && actor) {
-					// fin22: the move walks what the AP pay for (0x55ba20: it stops at 0 AP, or
-					// before the AP drop below the Alt-click reserve of the active weapon mode)
+					// fin22 / fin23: the move pays each step as it is taken (0x55ba20: it stops
+					// at 0 AP, or before the AP drop below the Alt-click reserve of the active
+					// weapon mode), so an interrupted move keeps the AP of the steps not taken
 					float walk = walkDistance(actor, float3(wpos));
 					float move_ap = sp->movementAPCost(walk);
-					float share = sp->chargeMoveAP(m_actor_ref, walk,
-												   alt_held ? moveReserveAP(actor) : 0.0f);
-					if(share <= 0.0f) {
+					reserve = alt_held ? moveReserveAP(actor) : 0.0f;
+					if(!sp->canStartMove(m_actor_ref, walk, reserve)) {
 						showHudNotification(
 							sp->combatMode() == CombatMode::turn_based ?
 								stdFormat(
@@ -5210,9 +5202,10 @@ void Controller::onInput(const InputEvent &event) {
 								stdFormat("Not enough AP to move (%.1f AP)", move_ap));
 						return;
 					}
-					wpos = cutMoveTarget(actor, wpos, share);
 				}
-				m_world->sendOrder(new MoveOrder(wpos, run), m_actor_ref);
+				auto *move = new MoveOrder(wpos, run);
+				move->m_ap_reserve = reserve;
+				m_world->sendOrder(move, m_actor_ref);
 			}
 		}
 	};

@@ -860,14 +860,25 @@ bool retailCommandApproaches(float mode_range_tiles);
 // block 0x57c + 0x181). So Shift runs under Always Walk / Smart Run and walks under Always Run.
 bool retailCommandRun(int run_mode, bool shift, bool standing, bool sneaking, bool silent_running);
 
-// fin21: the approach move of an attack command in TB / ITB pays its steps from the AP like any
-// move (0x55ba20: each step costs AP, the move stops once the AP reach 0). The share of the
-// walk that `ap` pays for: 1 when it covers `move_cost`.
-float retailApproachWalkFraction(float ap, float move_cost);
 // fin22: the share of a TB / ITB move walked with `ap` (0x55ba20): every step stops the move
 // when AP minus the step would drop below the reserve +0x102f (if > 0), else pays it and stops
 // at 0 AP. The reserve is set by an Alt-click move (0x49c730 flag 0x40 -> 0x631610 +0x17 bit 2
 // -> 0x546100: the active weapon mode's AP, item vfunc 0x698). 1 = the whole move.
 float retailMoveWalkFraction(float ap, float move_cost, float reserve);
+
+// fin23: retail adds AP with 0x56fcf0 (actor vfunc 0x598): the sum is capped at the maximum,
+// and anything below 0.05 becomes 0.
+float retailAddAP(float ap, float delta, float max_ap);
+
+// fin23: one step of a TB / ITB move (0x55ba20, run every frame of the walk): the step costs
+// dist / ((AP stat * 0.2 + 1) * stance factor) AP (FreeFT: movementAPCost of the distance).
+// If the reserve +0x102f is above 0 and AP - cost < reserve, the move stops before the step
+// (0x55cf90(1) also clears the reserve). Else the step is paid (retailAddAP); at AP <= 0 the
+// move stops, and the frame's motion is not applied. CTB / real time: no charge, no stop.
+struct RetailMoveStep {
+	bool walk = true; // false: the move stops here, without this step's motion
+	float ap = 0.0f;  // the AP after the step
+};
+RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve);
 
 }

@@ -369,7 +369,7 @@ struct MatchChecks {
 	// --review-sheet (fin22): the leveled soldier as sent and as the server keeps it
 	bool sheet_sent = false;
 	CustomSoldierDef sheet_def;
-	int sheet_level = 0, sheet_seen = 0, sheet_wrong = 0;
+	int sheet_level = 0, sheet_seen = 0, sheet_wrong = 0, sheet_top_skill = 0, sheet_cap_skill = 0;
 	int chem_hp_failures = 0, chem_trap_tries = 0;
 	// fin18: a chem and a book used straight from the backpack (inventory screen)
 	bool pack_chem_used = false, pack_book_used = false;
@@ -695,6 +695,7 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 			checks.sheet_seen++;
 			const auto &want = checks.sheet_def;
 			if(def->xp != want.xp || def->hp_bonus != want.hp_bonus || !xp ||
+			   def->skills[0] != want.skills[0] ||
 			   xp->level != checks.sheet_level || (xp->gained == 0 && (xp->skill_points != want.skill_points ||
 			   xp->perk_points != want.perk_points)))
 				checks.sheet_wrong++;
@@ -1200,13 +1201,26 @@ int main(int argc, char **argv) {
 									}
 								if(opts.review_sheet && i == 0 && !squad.empty()) {
 									// Edit Char.: Level + three times, the points into the
-									// first skill but one step, a perk if one is due
+									// first skill but one step, a perk if one is due. fin23: a
+									// .chr skill of 199 % goes past FreeFT's old 200 cap
+									squad[0].skills[0] = max(squad[0].skills[0], 199);
 									MpCharSheet sheet(squad[0]);
 									for(int l = 0; l < 3; l++)
 										sheet.levelUp();
 									while(sheet.raiseSkill(0))
 										;
+									checks.sheet_top_skill = sheet.def().skills[0];
 									sheet.lowerSkill(0);
+									{ // and stops at retail's 300 (0x60a490)
+										CustomSoldierDef top = squad[0];
+										top.skills[0] = 296;
+										MpCharSheet top_sheet(top);
+										for(int l = 0; l < 3; l++)
+											top_sheet.levelUp();
+										while(top_sheet.raiseSkill(0))
+											;
+										checks.sheet_cap_skill = top_sheet.def().skills[0];
+									}
 									if(auto perks = sheet.eligiblePerks(); !perks.empty())
 										sheet.choosePerk(perks[0]);
 									squad[0] = sheet.def();
@@ -1450,6 +1464,10 @@ int main(int argc, char **argv) {
 		}
 		if(opts.review_sheet && (checks.sheet_seen == 0 || checks.sheet_wrong > 0))
 			check_failures.push_back("the review sheet's level-ups did not reach the server");
+		// fin23: the sheet raises a skill past 200 and stops at retail's 300 (0x60a490, 0x4639e0)
+		if(opts.review_sheet && (checks.sheet_def.skills[0] <= 200 || checks.sheet_cap_skill < 299 ||
+								 checks.sheet_cap_skill > 300))
+			check_failures.push_back("the review sheet's skill cap is not retail's 300");
 		if(opts.chems) {
 			if(!checks.chem_used || checks.chem_hp_failures > 0)
 				check_failures.push_back("Buffout from a hand did not raise ST on the server");
@@ -1538,10 +1556,12 @@ int main(int argc, char **argv) {
 				   checks.steal_requests, checks.steals_caught, checks.levelup_requests,
 				   checks.levelups_applied);
 		if(opts.review_sheet)
-			printf("Review sheet:       level %d, XP %d, level HP %d, %d skill / %d perk points; "
-				   "%d server checks, %d wrong\n",
+			printf("Review sheet:       level %d, XP %d, level HP %d, %d skill / %d perk points, "
+				   "top skill %d%% (sent %d%%), from 296%%: %d%%; %d server checks, %d wrong\n",
 				   checks.sheet_level, checks.sheet_def.xp, checks.sheet_def.hp_bonus,
-				   checks.sheet_def.skill_points, checks.sheet_def.perk_points, checks.sheet_seen,
+				   checks.sheet_def.skill_points, checks.sheet_def.perk_points,
+				   checks.sheet_top_skill, checks.sheet_def.skills[0], checks.sheet_cap_skill,
+				   checks.sheet_seen,
 				   checks.sheet_wrong);
 		if(opts.chems)
 			printf("Chems / book / trap: buffout used=%d replicated=%d crash=%d ended=%d; "

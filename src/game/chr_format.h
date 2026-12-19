@@ -15,7 +15,10 @@ struct CustomSoldierDef {
 	static constexpr int kMinSpecial = 1;
 	static constexpr int kMaxSpecial = 16; // highest racial maximum (Deathclaw AG)
 	static constexpr int kMinSkill = 0;
-	static constexpr int kMaxSkill = 200;
+	// fin23: retail's skill cap (retail::skill_cap): a bought point is refused when the skill
+	// would pass 300 (attribute 0xe in 0x60a490: 300 < skill + 1 (2 tagged)), and the sheet's
+	// spin takes values below 301 (0x4639e0), in SP and on the MP sheets alike. FreeFT had 200.
+	static constexpr int kMaxSkill = 300;
 	static constexpr int kMaxItems = 40;
 
 	string name = "Recruit";

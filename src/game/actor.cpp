@@ -914,10 +914,12 @@ const Path Actor::currentPath() const {
 
 const float3 Actor::estimateMove(float time_advance) const { return m_move_vec * time_advance; }
 
-Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, bool run) {
+Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, bool run,
+										  float ap_reserve) {
 	bool leg_crippled = m_leg_cripple_timer > 0.0f;
 	bool encumbered = false;
-	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+	auto *sp = SinglePlayerMode::activeInstance();
+	if(sp) {
 		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
 			if(rpg->crippled_leg)
 				leg_crippled = true;
@@ -946,6 +948,7 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 	while(dist > 0.0f && !has_finished) {
 		float step = min(dist, max_step);
 		dist -= step;
+		float walked = min(step, path.length(path_pos));
 		if(path.follow(path_pos, step))
 			has_finished = true;
 
@@ -989,6 +992,15 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 			fixPosition();
 			//TODO: response to collision
 			return FollowPathResult::collided;
+		}
+
+		// fin23: in TB / ITB each step is paid as it is taken (0x55ba20); a step the AP do not
+		// pay for stops the move where it is, and the AP of the steps not taken are kept
+		// (FreeFT: a climb is finished, its steps still paid; a unit left hanging on a ladder
+		// could not path on)
+		if(sp && !isClient() && !sp->payMoveStep(ref(), walked, ap_reserve) && !on_ladder) {
+			fixPosition();
+			return FollowPathResult::out_of_ap;
 		}
 
 		m_move_vec = (new_pos - pos()) * speed / step;

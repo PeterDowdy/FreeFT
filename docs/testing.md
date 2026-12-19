@@ -13,7 +13,7 @@ Every program exits with status 0 when all its checks pass and 1 otherwise.
 ```
 
 Rule, formula and format checks against retail values (combat, character rules, perks, items,
-campaign graph, triggers, saves, multiplayer messages and more). Most need only the repository's
+campaign graph, triggers, saves, multiplayer messages, the MP review sheet layout and more). Most need only the repository's
 own `data/`; the output ends with a "finished" line, and a failed check prints `FAIL`.
 
 ## freeft_sp_test: single-player checks on the converted maps
@@ -36,7 +36,7 @@ The other options run one group of checks and exit. `<map>` is a map file name s
 
 | Option | What it checks |
 |---|---|
-| `--items <map>` | Retail item rules (chems and books, natural punches / kicks and melee modes, traps and their disarming), the SentryAI state across a save, the attack command (out-of-reach targets, refusal message, run bit, turn-based approach AP), and the turn-based move cut where the AP run out, with the Alt-click reserve of the weapon mode's AP |
+| `--items <map>` | Retail item rules (chems and books, natural punches / kicks and melee modes, traps and their disarming), the SentryAI state across a save, the attack command (out-of-reach targets, refusal message, run bit, turn-based approach AP), and the turn-based move AP paid step by step: the walk stops where the AP, or the Alt-click reserve of the weapon mode's AP, run out, and a move stopped by the player, a hit, a blocker or a save and load keeps the AP of the steps not taken |
 | `--encounters <map>` | A random encounter with four forces on a missionY map (e.g. `missionY01.xml`): each force's own player and team by its alignment (good on the squad's side, bad, critter), the all-hostile team matrix, two forces fighting each other, and a mid-mission save / load keeping it all |
 | `--specials <map>` | World-map specials and traders: each fires only in its own world-map cell, the marker and its save |
 | `--reentry <map>` | Leave a location map and come back: it is as it was left (units, bodies, doors, containers, triggers) |
@@ -62,7 +62,7 @@ different `--port` for runs that overlap.
 | Out-of-sync report | `./freeft_mp_stress --desync --clients 3 --ticks 1500 --churn 0 --verify` |
 | Hosted game (lobby, mission change, Start Game, late joiner) | `./freeft_mp_stress --hosted --clients 4 --squad-size 2 --map Skirmish/Junkyard.xml --ticks 2400 --churn 0 --verify` |
 | Chems, books and traps from a hand | `./freeft_mp_stress --chems --clients 4 --respawn` |
-| MP review sheet (Edit Char.): Level +, skill and perk points reach the server | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
+| MP review sheet (Edit Char.): Level +, skill and perk points reach the server, and a skill stops at retail's cap of 300 | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
 
 `--hosted`, `--skills`, `--chems`, `--medic`, `--desync` and `--review-sheet` imply `--squads`;
 `--review-sheet` turns Custom Characters on. The `--hosted` checks run with `--verify`, and the

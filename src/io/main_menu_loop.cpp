@@ -1851,12 +1851,13 @@ class CharCreateDialog : public ui::Window {
 
 // Retail MP review sheet (WCharacter 0x458b40 with flags 0x60: bit 5 + bit 6, not create mode):
 // "Edit Char." (0x4a9fd0) opens it on the chosen character, "Create Char." (0x4a9da0) after
-// CharCreate's DONE. CharReview with Char_filler at (0, 472) and CharRightFill at (600, 0); no
-// SAVE button (bit 6); DONE and CANCEL. Name, age, sex, race, SPECIAL, traits and tags are shown
-// only. Level + (bit 5, 0x460970), the selected skill's +/- spin (0x463b00 / 0x463ba0 ->
-// 0x4639e0) with the skill points drum, the PERKS chooser (0x45aa90, opened by itself while perk
-// points are left until it is closed without a perk) and the character value in Pts. under the
-// sprite (0x4bcd10). The rules are game::MpCharSheet.
+// CharCreate's DONE. CharReview with char_filler and CharRightFill; no SAVE button (bit 6); DONE
+// and CANCEL. Name, age, sex, race, SPECIAL, traits and tags are shown only. Level + (bit 5,
+// 0x460970), the selected skill's slider with its +/- (0x463b00 / 0x463ba0 -> 0x4639e0) and the
+// skill points drum, the perk chooser (0x45aa90, opened by itself while perk points are left
+// until it is closed without a perk; then the PERKS button) and the character value in Pts. in
+// the portrait widget (0x4bcd10). The rules are game::MpCharSheet; every position is
+// game::mp_sheet_layout (fin23, decoded from the WCharacter builders).
 class MpCharSheetDialog : public ui::Window {
   public:
 	enum {
@@ -1868,31 +1869,47 @@ class MpCharSheetDialog : public ui::Window {
 		id_perks = 5,
 		id_rot_prev = 6,
 		id_rot_next = 7,
-		id_perk_close = 8,
+		id_perk_done = 8,
+		id_perk_cancel = 9,
+		id_tab = 10, // + tab (PERKS / STATUS / KILLS)
 		id_skill = 100, // + skill index
 		id_perk_row = 200, // + row of the open chooser
 	};
-	static constexpr int perk_rows = 12;
+	// Perk chooser list rows (0x6cd7c0 list (36, 47, 276, 181) of the Perks window)
+	static constexpr int perk_rows = 12, perk_row_h = 11;
 
 	MpCharSheetDialog(const IRect &rect, const game::CustomSoldierDef &def)
 		: Window(rect), m_sheet(def) {
+		namespace L = game::mp_sheet_layout;
 		for(int i = 0; i < game::CustomSoldierDef::kNumSkills; i++)
-			attach(make_shared<HotArea>(skillRowRect(i), id_skill + i));
-		m_level_btn = makeArtButton(int2(122, 270), "btn/splus_up", "btn/splus_dn", id_level_up);
+			attach(make_shared<HotArea>(L::skillRow(i), id_skill + i));
+		for(int t = 0; t < 3; t++)
+			attach(make_shared<HotArea>(L::tab(t), id_tab + t));
+		m_level_btn = makeArtButton(L::levelPlusPos(), "btn/splus_up", "btn/splus_dn", id_level_up);
 		attach(m_level_btn);
-		attach(makeArtButton(int2(462, 38), "btn/splus_up", "btn/splus_dn", id_spin_up));
-		attach(makeArtButton(int2(462, 49), "btn/sminus_up", "btn/sminus_dn", id_spin_down));
-		attach(make_shared<HotArea>(IRect(12, 330, 148, 356), id_perks));
-		attach(makeArtButton(int2(616, 230), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_rot_prev));
-		attach(makeArtButton(int2(758, 230), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_rot_next));
-		attach(makeSmallButton(int2(320, 441), locale::get("genericGui_done", "DONE"), id_done));
-		attach(makeSmallButton(int2(451, 441), locale::get("genericGui_cancel", "CANCEL"), id_cancel));
-		m_perk_close = make_shared<HotArea>(perkCloseRect(), id_perk_close);
-		attach(m_perk_close);
+		m_spin_up = makeArtButton(L::sliderPlusPos(0), "btn/splus_up", "btn/splus_dn", id_spin_up);
+		m_spin_down = makeArtButton(L::sliderMinusPos(0), "btn/sminus_up", "btn/sminus_dn", id_spin_down);
+		attach(m_spin_up);
+		attach(m_spin_down);
+		attach(makeArtButton(L::arrowLPos(), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_rot_prev));
+		attach(makeArtButton(L::arrowRPos(), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_rot_next));
+		m_perks_btn = makeSmallButton(L::perksPos(), locale::get("name_perks", "Perks"), id_perks);
+		attach(m_perks_btn);
+		attach(makeSmallButton(L::donePos(), locale::get("genericGui_done", "DONE"), id_done));
+		attach(makeSmallButton(L::cancelPos(), locale::get("genericGui_cancel", "CANCEL"), id_cancel));
+
+		// The perk chooser is modal: a cover over the sheet, then its list and buttons
+		m_perk_cover = make_shared<HotArea>(IRect(0, 0, L::width, L::height), -1);
+		attach(m_perk_cover);
 		for(int r = 0; r < perk_rows; r++) {
 			m_perk_rows[r] = make_shared<HotArea>(perkRowRect(r), id_perk_row + r);
 			attach(m_perk_rows[r]);
 		}
+		m_perk_done = makeSmallButton(L::perkDonePos(), locale::get("genericGui_done", "DONE"), id_perk_done);
+		m_perk_cancel =
+			makeSmallButton(L::perkCancelPos(), locale::get("genericGui_cancel", "CANCEL"), id_perk_cancel);
+		attach(m_perk_done);
+		attach(m_perk_cancel);
 		// 0x458b40 runs the perk chooser on open when perk points are left
 		openPerkChooserIfDue();
 		refresh();
@@ -1914,14 +1931,19 @@ class MpCharSheetDialog : public ui::Window {
 			return false;
 		int id = event.value;
 		if(m_chooser) {
+			auto perks = m_sheet.eligiblePerks();
 			if(id >= id_perk_row && id < id_perk_row + perk_rows) {
-				auto perks = m_sheet.eligiblePerks();
-				int idx = id - id_perk_row;
-				if(idx < (int)perks.size() && m_sheet.choosePerk(perks[idx], m_selected))
+				int idx = m_perk_scroll + id - id_perk_row;
+				if(idx < (int)perks.size())
+					m_perk_pick = idx;
+			} else if(id == id_perk_done) { // 0x4b64b0: the picked perk, if any
+				if(m_perk_pick >= 0 && m_perk_pick < (int)perks.size() &&
+				   m_sheet.choosePerk(perks[m_perk_pick], m_selected))
 					closePerkChooser(true);
-			} else if(id == id_perk_close) {
+			} else if(id == id_perk_cancel) {
 				closePerkChooser(false);
 			}
+			refresh();
 			return true;
 		}
 		if(id == id_cancel) {
@@ -1932,15 +1954,16 @@ class MpCharSheetDialog : public ui::Window {
 			if(m_sheet.levelUp())
 				openPerkChooserIfDue(); // 0x460b80
 		} else if(id >= id_skill && id < id_skill + game::CustomSoldierDef::kNumSkills) {
-			m_selected = id - id_skill; // 0x463d90
+			m_selected = id - id_skill; // 0x463d90: the slider moves to the row
+		} else if(id >= id_tab && id < id_tab + 3) {
+			m_tab = id - id_tab;
 		} else if(id == id_spin_up || id == id_spin_down) {
 			// Ctrl / Shift: ten steps, or until one fails
 			for(int n = 0; n < (m_many ? 10 : 1); n++)
 				if(!(id == id_spin_up ? m_sheet.raiseSkill(m_selected) : m_sheet.lowerSkill(m_selected)))
 					break;
-		} else if(id == id_perks) {
-			if(!m_sheet.eligiblePerks().empty())
-				m_chooser = true;
+		} else if(id == id_perks) { // 0x45b5e0
+			openPerkChooser();
 		} else if(id == id_rot_prev || id == id_rot_next) {
 			m_dir = (m_dir + (id == id_rot_next ? 1 : 7)) % 8;
 		}
@@ -1949,19 +1972,20 @@ class MpCharSheetDialog : public ui::Window {
 	}
 
 	void drawContents(Canvas2D &out) const override {
-		auto drawTex = [&](const char *name, FRect r) {
+		namespace L = game::mp_sheet_layout;
+		auto drawTex = [&](const char *name, int2 pos) {
 			if(auto tex = res::getGuiTexture(name)) {
 				out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-				out.addFilledRect(r);
+				out.addFilledRect(FRect(float2(pos), float2(pos + tex->size().xy())));
 				out.setMaterial({});
 				return true;
 			}
 			return false;
 		};
-		if(!drawTex("back/CharReview", FRect(0, 0, 800, 472)))
+		if(!drawTex("back/CharReview", int2(0, 0)))
 			drawWindow(out, IRect(0, 0, 800, 472), WindowStyle::gui_dark, 3);
-		drawTex("back/char_filler", FRect(0, 472, 800, 600));
-		drawTex("back/CharRightFill", FRect(600, 0, 800, 470));
+		drawTex("back/char_filler", L::fillerPos());
+		drawTex("back/CharRightFill", L::rightFillPos());
 
 		const auto &def = m_sheet.def();
 		SoldierRPG rpg = game::mpSheetSoldier(def, m_sheet.level());
@@ -1971,118 +1995,169 @@ class MpCharSheetDialog : public ui::Window {
 		const auto &digits = res::getFont("bos_spin_large");
 		const auto &stencil = res::getFont("transformers_20");
 		const auto &stencil30 = res::getFont("transformers_30");
-		const Color green(40, 240, 55), gold(255, 210, 60), plate(225, 190, 70), white(255, 255, 255);
+		const Color green(60, 248, 0), gold(232, 196, 104), white(255, 255, 255), counter(225, 225, 215);
+		const float small = res::textScale(0.72f);
 		auto upper = [](string t) { return toUpper(t); };
+		auto drawSmall = [&](IRect r, Color c, const string &text, int dx = 0) {
+			drawScaledText(out, font, float2(r.x() + dx, r.y() - 1), small, {c, ColorId::black}, text);
+		};
+		auto drawDrum = [&](int2 pos, int value) { // 2 digit spin_large drum
+			digits.draw(out, FRect(float2(pos), float2(pos + int2(32, 22))),
+						{res::retailFonts() ? white : counter, ColorId::black, HAlign::center, VAlign::center},
+						stdFormat("%02d", clamp(value, 0, 99)));
+		};
 
-		// Header plates: NAME | AGE | SEX | RACE (shown only)
-		auto plateRect = [](float x0, float x1) { return FRect(x0, 4, x1, 28); };
-		stencil30.draw(out, plateRect(12, 130), {plate, ColorId::black, HAlign::center, VAlign::center},
-					   upper(def.name));
-		stencil.draw(out, plateRect(140, 186), {plate, ColorId::black, HAlign::left, VAlign::center}, "AGE");
-		stencil.draw(out, plateRect(190, 232), {plate, ColorId::black, HAlign::center, VAlign::center}, "19");
-		stencil.draw(out, plateRect(232, 294), {plate, ColorId::black, HAlign::center, VAlign::center},
-					 def.actor_proto == "female" ? "FEMALE" : "MALE");
-		stencil.draw(out, plateRect(300, 495), {plate, ColorId::black, HAlign::center, VAlign::center},
-					 upper(def.race));
+		// Header plates (0x45ba70): NAME | AGE | SEX | RACE, shown only
+		const char *plates[4] = {"btn/CName_Up", "btn/CAge_Up", "btn/CSex_Up", "btn/CRace_Up"};
+		string plate_text[4] = {upper(def.name), "19", def.actor_proto == "female" ? "FEMALE" : "MALE",
+								upper(def.race)};
+		for(int i = 0; i < 4; i++) {
+			int2 pos = L::platePos(i);
+			auto tex = res::getGuiTexture(plates[i]);
+			int2 size = tex ? tex->size().xy() : int2(80, 33);
+			if(tex)
+				drawTex(plates[i], pos);
+			(i == 0 ? stencil30 : stencil)
+				.draw(out, FRect(float2(pos), float2(pos + size)),
+					  {gold, ColorId::black, HAlign::center, VAlign::center}, plate_text[i]);
+		}
 
-		// SPECIAL (shown only)
+		// SPECIAL (0x45f1e0), shown only
 		static const char *abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
 		int special[7] = {rpg.str, rpg.per, rpg.end, rpg.cha, rpg.intel, rpg.agi, rpg.lck};
 		for(int i = 0; i < 7; i++) {
-			float y = 40.0f + i * 31.0f;
-			stencil30.draw(out, FRect(6, y - 3, 36, y + 22), {plate, ColorId::black, HAlign::center, VAlign::center},
+			stencil30.draw(out, FRect(L::specialLabel(i)), {gold, ColorId::black, HAlign::center, VAlign::center},
 						   abbr[i]);
-			digits.draw(out, FRect(38, y, 70, y + 22),
-						{Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
-						stdFormat("%02d", special[i]));
-			font.draw(out, FRect(76, y, 148, y + 22), {green, ColorId::black, HAlign::center, VAlign::center},
-					  game::retailStatRatingWord(special[i]));
+			drawDrum(L::specialDrumPos(i), special[i]);
+			IRect r = L::specialRating(i);
+			drawScaledText(out, font, float2(r.x(), r.y() + 5), small, {green, ColorId::black},
+						   game::retailStatRatingWord(special[i]));
 		}
 
 		// Level box with Level + (bit 5)
-		font.draw(out, float2(18, 268), {green, ColorId::black}, stdFormat("Level: %d", m_sheet.level()));
-		font.draw(out, float2(18, 282), {green, ColorId::black}, stdFormat("XP: %d", def.xp));
-		font.draw(out, float2(18, 296), {green, ColorId::black},
-				  stdFormat("Next Lv: %d", game::retail::xpForLevel(min(m_sheet.level() + 1, game::retail::max_level))));
+		int next = game::retail::xpForLevel(min(m_sheet.level() + 1, game::retail::max_level));
+		drawSmall(L::levelLine(0), green, format("% %", locale::get("name_level", "Level:"), m_sheet.level()));
+		drawSmall(L::levelLine(1), green, format("% %", locale::get("name_experience", "Exp:"), def.xp));
+		drawSmall(L::levelLine(2), green, format("% %", locale::get("name_nextLevel", "Next Lv:"), next));
 
-		// Derived statistics
+		// Status lines (Hit Points first) and the derived statistics (0x460e90)
 		int max_hp = derived.max_hp + def.hp_bonus;
-		font.draw(out, float2(162, 40), {green, ColorId::black}, stdFormat("HP: %d/%d", max_hp, max_hp));
-		const pair<const char *, string> rows[] = {
-			{"Armor Class", toString(derived.armor_class)},
-			{"Action Pts", toString(derived.max_ap)},
-			{"Carry Wt", toString(derived.carry_weight)},
-			{"Melee Dmg", toString(derived.melee_damage)},
-			{"Poison Res", stdFormat("%d%%", derived.poison_resist)},
-			{"Rad Res", stdFormat("%d%%", derived.rad_resist)},
-			{"Heal Rate", toString(derived.heal_rate)},
-			{"Crit Chance", stdFormat("%d%%", derived.crit_chance)},
+		drawSmall(L::statusLine(0), green,
+				  format("% %/%", locale::get("name_maxHitPoints", "Hit Points"), max_hp, max_hp));
+		const pair<const char *, string> rows[L::num_derived] = {
+			{"armorClass", toString(derived.armor_class)},
+			{"meleeDamage", toString(derived.melee_damage)},
+			{"bonusDamage", stdFormat("%d%%", derived.bonus_damage)},
+			{"normalResist", stdFormat("%d%%", derived.resist[0])},
+			{"poisonResist", stdFormat("%d%%", derived.poison_resist)},
+			{"radiationResist", stdFormat("%d%%", derived.rad_resist)},
+			{"maxActionPoints", toString(derived.max_ap)},
+			{"maxCarryWeight", toString(derived.carry_weight)},
+			{"healRate", toString(derived.heal_rate)},
+			{"criticalChance", toString(derived.crit_chance)},
+			{"skillPerLevel", toString(derived.skill_rate)},
+			{"levelsPerPerk", toString(derived.perk_rate)},
 		};
-		for(int n = 0; n < arraySize(rows); n++)
-			font.draw(out, float2(162, 112 + n * 18.0f), {green, ColorId::black},
-					  format("%: %", rows[n].first, rows[n].second));
-
-		// PERKS (the chooser opens from the tab while perk points are left) and the perk list
-		stencil30.draw(out, FRect(12, 330, 148, 356), {m_sheet.perkPoints() > 0 ? gold : plate, ColorId::black,
-													   HAlign::center, VAlign::center},
-					   toUpper(locale::get("name_perks", "Perks")));
-		float py = 362.0f;
-		for(const auto &perk : rpg.perks) {
-			if(py > 452.0f)
-				break;
-			font.draw(out, float2(18, py), {green, ColorId::black}, "* " + perk);
-			py += 16.0f;
+		for(int n = 0; n < L::num_derived; n++) {
+			string key = string("short_") + rows[n].first;
+			drawSmall(L::derivedRow(n), green, locale::get(key.c_str(), rows[n].first));
+			drawSmall(L::derivedRow(n), green, rows[n].second, L::derived_value_dx);
 		}
 
-		// SKILLS with the skill points drum; the selected skill is white
-		stencil30.draw(out, FRect(322, 34, 400, 60), {plate, ColorId::black, HAlign::left, VAlign::center},
-					   "SKILLS");
-		digits.draw(out, FRect(484, 38, 522, 56), {Color(240, 240, 225), ColorId::black, HAlign::center,
-												   VAlign::center},
-					stdFormat("%02d", clamp(m_sheet.skillPoints(), 0, 99)));
-		stencil30.draw(out, FRect(528, 34, 580, 60), {plate, ColorId::black, HAlign::left, VAlign::center},
-					   "PTS.");
+		// PERKS / STATUS / KILLS tabs (0x464b30); the list shows the perks
+		const char *tab_tex[3] = {"btn/statustab1", "btn/statustab2", "btn/statustab3"};
+		drawTex(tab_tex[m_tab], L::tabStrip().min());
+		const char *tab_keys[3] = {"name_perks", "name_status", "name_kills"};
+		const char *tab_defs[3] = {"Perks", "Status", "Kills"};
+		for(int t = 0; t < 3; t++)
+			stencil.draw(out, FRect(L::tab(t)), {gold, ColorId::black, HAlign::center, VAlign::center},
+						 upper(locale::get(tab_keys[t], tab_defs[t])));
+		if(m_tab == 0) {
+			IRect list = L::tabList();
+			int y = list.y();
+			for(const auto &perk : rpg.perks) {
+				if(y + 10 > list.ey())
+					break;
+				drawSmall(IRect(list.x(), y, list.ex(), y + 10), green, perk);
+				y += 10;
+			}
+		}
+
+		// SKILLS (0x4624c0): title, the skill points drum, tag lamps, rows; the slider marks the
+		// selected skill
+		stencil30.draw(out, FRect(L::skillsTitle()), {gold, ColorId::black, HAlign::left, VAlign::center},
+					   upper(locale::get("name_skills", "Skills")));
+		drawDrum(L::skillPointsDrumPos(), m_sheet.skillPoints());
+		stencil30.draw(out, FRect(L::skillPointsLabel()), {gold, ColorId::black, HAlign::left, VAlign::center},
+					   upper(locale::get("short_skillPoints", "Pts.")));
 		for(int i = 0; i < game::CustomSoldierDef::kNumSkills; i++) {
-			IRect row = skillRowRect(i);
 			bool tagged = isOneOf(i, def.tag_skills);
-			Color c = i == m_selected ? white : tagged ? gold : green;
-			font.draw(out, float2(row.x() + 2, row.y()), {c, ColorId::black}, rpg.skillName(i));
-			font.draw(out, FRect(row), {c, ColorId::black, HAlign::right, VAlign::top},
-					  stdFormat("%d%%", def.skills[i]));
+			drawTex(tagged ? "btn/tag_dn" : "btn/tag_up", L::skillTagPos(i));
+			Color c = i == m_selected ? white : green;
+			drawSmall(L::skillRow(i), c, rpg.skillName(i));
+			drawSmall(L::skillRow(i), c, stdFormat("%d%%", def.skills[i]), L::skill_value_dx);
+		}
+		drawTex("btn/sk_slider", L::sliderPos(m_selected));
+
+		// Info panel (0x4ba380): the selected skill
+		{
+			string name = rpg.skillName(m_selected);
+			string stem = retailLocaleStem(name);
+			const Color ink(40, 30, 16);
+			stencil30.draw(out, FRect(L::infoTitle()), {ink, ColorId::transparent, HAlign::left, VAlign::center},
+						   upper(locale::get(("name_" + stem).c_str(), name.c_str())));
+			IRect t = L::infoText();
+			drawWrappedText(out, font, float(t.x()), float(t.y()), float(t.width()), 17.0f, ink,
+							locale::get(("desc_" + stem).c_str(), ""));
 		}
 
-		// Right column: the sprite and the character value
-		drawSprite(out, IRect(636, 60, 760, 240));
-		font.draw(out, FRect(610, 264, 790, 284), {Color(170, 255, 140), ColorId::black, HAlign::center,
-												   VAlign::center},
-				  format("% Pts.", game::mpCharacterValue(def) / 10));
+		// Right column: the sprite and the character value under the portrait
+		drawSprite(out, L::sprite());
+		font.draw(out, FRect(L::pointsLine()), {Color(170, 255, 140), ColorId::black, HAlign::center,
+												VAlign::center},
+				  format("% %", game::mpCharacterValue(def) / 10, locale::get("name_points", "Pts.")));
 
 		if(m_chooser)
 			drawPerkChooser(out);
 	}
 
-  private:
-	static IRect skillRowRect(int i) { return IRect(334, 66 + i * 12, 584, 78 + i * 12); }
-	static IRect perkPanelRect() { return IRect(200, 60, 600, 420); }
-	static IRect perkRowRect(int r) {
-		IRect p = perkPanelRect();
-		return IRect(p.x() + 16, p.y() + 40 + r * 24, p.ex() - 16, p.y() + 62 + r * 24);
+	void onInput(const InputState &state) override {
+		m_many = state.isKeyPressed(InputKey::lctrl) || state.isKeyPressed(InputKey::rctrl) ||
+				 state.isKeyPressed(InputKey::lshift) || state.isKeyPressed(InputKey::rshift);
+		if(m_chooser) {
+			int wheel = state.mouseWheelMove();
+			int count = (int)m_sheet.eligiblePerks().size();
+			if(wheel != 0) {
+				m_perk_scroll = clamp(m_perk_scroll - wheel, 0, max(0, count - perk_rows));
+				refresh();
+			}
+		}
 	}
-	static IRect perkCloseRect() { return IRect(0, 0, 800, 600); }
 
-	static PImageButton makeSmallButton(int2 pos, const char *title, int id) {
+  private:
+	static IRect perkRowRect(int r) {
+		IRect l = game::mp_sheet_layout::perkList();
+		return IRect(l.x(), l.y() + r * perk_row_h, l.ex(), l.y() + (r + 1) * perk_row_h);
+	}
+
+	static PImageButton makeSmallButton(int2 pos, const string &title, int id) {
 		ImageButtonProto proto("btn/small/7", "btn/small/up", "btn/small/dn", "transformers_20",
 							   FRect(0.25f, 0.0f, 0.98f, 1.0f));
 		proto.sound_name = "butn_bigred";
 		return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal, id);
 	}
 
-	void onInput(const InputState &state) override {
-		m_many = state.isKeyPressed(InputKey::lctrl) || state.isKeyPressed(InputKey::rctrl) ||
-				 state.isKeyPressed(InputKey::lshift) || state.isKeyPressed(InputKey::rshift);
+	void openPerkChooser() {
+		if(m_sheet.eligiblePerks().empty())
+			return;
+		m_chooser = true;
+		m_perk_pick = -1;
+		m_perk_scroll = 0;
 	}
-
-	void openPerkChooserIfDue() { m_chooser = m_sheet.perkChooserDue(); }
+	void openPerkChooserIfDue() {
+		if(m_sheet.perkChooserDue())
+			openPerkChooser();
+	}
 	void closePerkChooser(bool chosen) {
 		m_sheet.perkChooserClosed(chosen);
 		m_chooser = false;
@@ -2090,27 +2165,54 @@ class MpCharSheetDialog : public ui::Window {
 	}
 
 	void refresh() {
-		m_level_btn->setVisible(m_sheet.canLevelUp());
-		m_perk_close->setVisible(m_chooser);
+		namespace L = game::mp_sheet_layout;
+		m_level_btn->setVisible(!m_chooser && m_sheet.canLevelUp());
+		m_perks_btn->setVisible(!m_chooser && m_sheet.perksButtonShown());
+		m_spin_up->setRect(IRect(L::sliderPlusPos(m_selected), L::sliderPlusPos(m_selected) + m_spin_up->size()));
+		m_spin_down->setRect(
+			IRect(L::sliderMinusPos(m_selected), L::sliderMinusPos(m_selected) + m_spin_down->size()));
+		m_perk_cover->setVisible(m_chooser);
+		m_perk_done->setVisible(m_chooser);
+		m_perk_cancel->setVisible(m_chooser);
 		int count = m_chooser ? (int)m_sheet.eligiblePerks().size() : 0;
 		for(int r = 0; r < perk_rows; r++)
-			m_perk_rows[r]->setVisible(r < count);
+			m_perk_rows[r]->setVisible(m_perk_scroll + r < count);
 	}
 
 	void drawPerkChooser(Canvas2D &out) const {
-		IRect p = perkPanelRect();
-		drawWindow(out, p, WindowStyle::gui_dark, 3);
+		namespace L = game::mp_sheet_layout;
+		IRect p = L::perkChooser();
+		if(auto tex = res::getGuiTexture("back/Perks")) {
+			out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(p));
+			out.setMaterial({});
+		} else {
+			drawWindow(out, p, WindowStyle::gui_dark, 3);
+		}
 		const auto &font = res::getFont("liberation_16");
+		const float small = res::textScale(0.72f);
 		res::getFont("transformers_30")
-			.draw(out, FRect(p.x(), p.y() + 6, p.ex(), p.y() + 34),
-				  {Color(255, 210, 60), ColorId::black, HAlign::center, VAlign::center},
-				  toUpper(locale::get("name_perks", "Perks")));
+			.draw(out, FRect(L::perkTitle()), {Color(232, 196, 104), ColorId::black, HAlign::left, VAlign::center},
+				  toUpper(locale::get("char_pickPerk", "Pick a Perk")));
 		auto perks = m_sheet.eligiblePerks();
-		for(int r = 0; r < perk_rows && r < (int)perks.size(); r++)
-			font.draw(out, FRect(perkRowRect(r)),
-					  {m_perk_rows[r]->isMouseOver() ? Color(255, 210, 60) : Color(40, 240, 55),
-					   ColorId::black, HAlign::left, VAlign::center},
-					  perks[r]);
+		for(int r = 0; r < perk_rows && m_perk_scroll + r < (int)perks.size(); r++) {
+			int idx = m_perk_scroll + r;
+			Color c = idx == m_perk_pick ? Color(255, 255, 255) :
+					  m_perk_rows[r]->isMouseOver() ? Color(232, 196, 104) : Color(60, 248, 0);
+			IRect rr = perkRowRect(r);
+			drawScaledText(out, font, float2(rr.x(), rr.y()), small, {c, ColorId::black}, perks[idx]);
+		}
+		if(m_perk_pick >= 0 && m_perk_pick < (int)perks.size()) {
+			IRect info = L::perkInfo();
+			string stem = retailLocaleStem(perks[m_perk_pick]);
+			const Color ink(40, 30, 16);
+			res::getFont("transformers_30")
+				.draw(out, FRect(info.x() + 12, info.y() + 9, info.x() + 287, info.y() + 39),
+					  {ink, ColorId::transparent, HAlign::left, VAlign::center},
+					  toUpper(locale::get(("name_" + stem).c_str(), perks[m_perk_pick].c_str())));
+			drawWrappedText(out, font, float(info.x() + 10), float(info.y() + 47), 148.0f, 17.0f, ink,
+							locale::get(("desc_" + stem).c_str(), ""));
+		}
 	}
 
 	void drawSprite(Canvas2D &out, IRect sr) const {
@@ -2144,10 +2246,12 @@ class MpCharSheetDialog : public ui::Window {
 	}
 
 	game::MpCharSheet m_sheet;
-	PImageButton m_level_btn;
-	PButton m_perk_close, m_perk_rows[perk_rows];
-	int m_selected = 0;
+	PImageButton m_level_btn, m_spin_up, m_spin_down, m_perks_btn, m_perk_done, m_perk_cancel;
+	PButton m_perk_cover, m_perk_rows[perk_rows];
+	int m_selected = 0; // 0x181a: the slider's row
+	int m_tab = 0;
 	int m_dir = 0;
+	int m_perk_pick = -1, m_perk_scroll = 0;
 	bool m_chooser = false, m_many = false;
 };
 

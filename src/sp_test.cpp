@@ -1766,52 +1766,182 @@ int testFin22MoveReserve(const string &map_name) {
 	check(sp->combatMode() == CombatMode::turn_based && sp->isTurnBasedPlayerTurn(),
 		  "TB combat, the player's turn");
 
-	Path path;
-	bool has_path = world->findPath(path, int3(actor->pos()), far_target, ref) && !path.empty();
-	float walk = max(retailGridPathLength(float(far_target.x) - actor->pos().x,
-										  float(far_target.z) - actor->pos().z),
-					 has_path ? path.length() : 0.0f);
-	float cost = sp->movementAPCost(ref, walk);
+	// fin23: every step is paid as it is taken (0x55ba20); the click only refuses a move no
+	// step of which can be paid. Each case walks from where the last one stopped.
 	float reserve = float(sp->weaponAPCost(actor, AttackMode::single, 0));
-	check(has_path && cost > 2.0f && reserve > 0.0f,
-		  format("a % AP walk, the weapon mode's AP (reserve) %", cost, reserve));
-
-	// Enough AP for the walk and the reserve: the whole walk, AP - cost left
-	rpg->ap = cost + reserve + 1.0f;
-	check(sp->chargeMoveAP(ref, walk, reserve) == 1.0f && fabsf(rpg->ap - (reserve + 1.0f)) < 1e-3f,
-		  "AP for walk + reserve: the whole walk is paid");
-	// Not enough: the walk stops with the reserve left
-	float ap0 = reserve + cost * 0.5f;
-	rpg->ap = ap0;
-	float share = sp->chargeMoveAP(ref, walk, reserve);
-	check(fabsf(share - 0.5f) < 1e-3f && fabsf(rpg->ap - reserve) < 1e-3f,
-		  format("Alt: half the walk paid, % AP kept (the weapon's)", rpg->ap));
-	// The unit walks the cut path and stops there
-	PathPos path_pos;
-	path.follow(path_pos, path.length() * share);
-	int3 cut = int3(path.pos(path_pos));
-	world->sendOrder(new MoveOrder(cut, false), ref);
-	for(int i = 0; i < 60 * 20; i++) {
-		world->simulate(1.0 / 60.0);
+	int3 target;
+	Path path;
+	float cost = 0.0f;
+	auto pickWalk = [&]() {
 		actor = world->refEntity<Actor>(ref);
-		if(actor && actor->currentOrder() != OrderTypeId::move && i > 10)
-			break;
+		for(int tries = 0; tries < 8; tries++) {
+			if(!pickReachableTarget(*navi, (int3)actor->pos(), target))
+				continue;
+			if(world->findPath(path, int3(actor->pos()), target, ref) && !path.empty() &&
+			   path.length() > 3.0f * world_units_per_retail_tile) {
+				cost = sp->movementAPCost(ref, path.length());
+				return true;
+			}
+		}
+		return false;
+	};
+	auto send = [&](float res) {
+		auto *move = new MoveOrder(target, false);
+		move->m_ap_reserve = res;
+		world->sendOrder(move, ref);
+	};
+	auto run = [&](int frames) {
+		for(int i = 0; i < frames; i++) {
+			world->simulate(1.0 / 60.0);
+			actor = world->refEntity<Actor>(ref);
+			if(actor && actor->currentOrder() != OrderTypeId::move && i > 3)
+				break;
+		}
+	};
+	// the AP of one frame's walk at most (the step that is paid when the AP run out)
+	float frame_ap = sp->movementAPCost(ref, actor->proto().actor->speeds[0] / 60.0f + 1.0f);
+	check(reserve > 0.0f && frame_ap > 0.0f && frame_ap < 0.5f,
+		  format("the weapon mode's AP (reserve) %, a frame's step % AP", reserve, frame_ap));
+
+	// 1. AP for the walk and the reserve: the AP go down step by step, the whole walk is paid
+	if(pickWalk()) {
+		float ap0 = cost + reserve + 1.0f;
+		rpg->ap = ap0;
+		send(reserve);
+		for(int i = 0; i < 20; i++)
+			world->simulate(1.0 / 60.0);
+		float mid = rpg->ap;
+		check(mid < ap0 - 0.05f && mid > ap0 - cost + 0.5f,
+			  format("walking: % of % AP paid so far, not the whole % up front", ap0 - mid, ap0, cost));
+		run(60 * 30);
+		check(distance(actor->pos(), float3(target)) < 2.0f && fabsf(rpg->ap - (ap0 - cost)) < 0.3f,
+			  format("arrived, % AP paid for a % AP walk", ap0 - rpg->ap, cost));
+	} else
+		check(false, "a walk (1)");
+
+	// 2. Alt: the walk stops before the AP drop below the weapon mode's AP
+	if(pickWalk()) {
+		float3 start = actor->pos();
+		rpg->ap = reserve + cost * 0.5f;
+		send(reserve);
+		run(60 * 30);
+		check(rpg->ap >= reserve && rpg->ap < reserve + frame_ap + 1e-3f &&
+				  distance(actor->pos(), start) > 2.0f &&
+				  distance(actor->pos(), float3(target)) > 3.0f,
+			  format("Alt: stops short of the click with % AP kept (the weapon's %)", rpg->ap,
+					 reserve));
+	} else
+		check(false, "a walk (2)");
+
+	// 3. No reserve: the walk goes on until the AP are gone
+	if(pickWalk()) {
+		float3 start = actor->pos();
+		rpg->ap = cost * 0.25f;
+		send(0.0f);
+		run(60 * 30);
+		check(rpg->ap == 0.0f && distance(actor->pos(), start) > 1.0f &&
+				  distance(actor->pos(), float3(target)) > 3.0f,
+			  "no Alt: walks until the AP are 0, stops short");
+	} else
+		check(false, "a walk (3)");
+
+	// 4. Interrupted (the Stop button / BACKSPACE, a recoil from a hit): the AP of the steps
+	// not taken are kept
+	for(int variant = 0; variant < 2; variant++) {
+		if(!pickWalk()) {
+			check(false, "a walk (4)");
+			continue;
+		}
+		float ap0 = cost + 1.0f;
+		rpg->ap = ap0;
+		send(0.0f);
+		for(int i = 0; i < 30; i++)
+			world->simulate(1.0 / 60.0);
+		actor = world->refEntity<Actor>(ref);
+		if(variant == 0)
+			actor->setOrder(POrder(new IdleOrder()), true);
+		else
+			actor->setOrder(POrder(new GetHitOrder(false)), true);
+		run(60 * 3);
+		float paid = ap0 - rpg->ap;
+		for(int i = 0; i < 30; i++)
+			world->simulate(1.0 / 60.0);
+		check(paid > 0.05f && paid < cost - 1.0f && fabsf(ap0 - rpg->ap - paid) < 1e-4f,
+			  format("%: % AP paid of a % AP walk, the rest kept",
+					 variant == 0 ? "stopped" : "hit", paid, cost));
 	}
-	check(actor && distance(actor->pos(), float3(cut)) < 3.0f &&
-			  distance(actor->pos(), float3(far_target)) > 3.0f,
-		  "the unit stops at the cut point, short of the click");
-	// No reserve: the walk goes on until the AP are gone
-	rpg->ap = cost * 0.25f;
-	share = sp->chargeMoveAP(ref, walk, 0.0f);
-	check(fabsf(share - 0.25f) < 1e-3f && rpg->ap < 1e-3f, "no Alt: a quarter walked, AP 0");
-	// AP at or below the reserve: no step
+
+	// 5. Blocked by a unit stepping into the path: the blocked step is not paid, the rest kept
+	if(pickWalk()) {
+		Actor *blocker = nullptr;
+		for(int n = 0; n < world->entityCount() && !blocker; n++) {
+			Actor *a = world->refEntity<Actor>(n);
+			if(a && a != actor && !a->isDead() && a != far_hostile &&
+			   !sp->isValidIndex(sp->findPC(a->ref())))
+				blocker = a;
+		}
+		if(blocker) {
+			PathPos pp;
+			path.follow(pp, min(path.length() * 0.6f, 4.0f * world_units_per_retail_tile));
+			float ap0 = cost + 1.0f;
+			rpg->ap = ap0;
+			send(0.0f);
+			for(int i = 0; i < 3; i++)
+				world->simulate(1.0 / 60.0);
+			blocker->setPos(path.pos(pp));
+			blocker->setOrder(POrder(new IdleOrder()), true);
+			run(60 * 20);
+			float paid = ap0 - rpg->ap;
+			float walked = sp->movementAPCost(ref, distance(path.pos(PathPos()), actor->pos()));
+			check(actor->currentOrder() != OrderTypeId::move && distance(actor->pos(), float3(target)) > 3.0f &&
+					  paid < cost - 1.0f && paid > 0.05f && paid < walked + 1.0f,
+				  format("blocked on the way: % AP paid (% for the distance), the rest kept", paid,
+						 walked));
+		} else
+			check(false, "a unit to block the path");
+	} else
+		check(false, "a walk (5)");
+
+	// 6. Saved in the middle of a walk: the save holds the AP paid so far (orders are not saved)
+	if(pickWalk()) {
+		const string slot = "fin23_move_check";
+		float ap0 = cost + 1.0f;
+		rpg->ap = ap0;
+		send(0.0f);
+		for(int i = 0; i < 40; i++)
+			world->simulate(1.0 / 60.0);
+		float at_save = rpg->ap;
+		check(SinglePlayerMode::saveCampaignSlot(slot, map_name), "a save in the middle of a walk");
+		auto keep = state;
+		string loaded_map;
+		check(SinglePlayerMode::loadCampaignSlot(slot, loaded_map) && loaded_map == map_name,
+			  "the save loads");
+		auto it = state.soldiers.find(pc->character().name());
+		if(it == state.soldiers.end())
+			for(auto &[k, v] : state.soldiers)
+				printf("  (loaded soldier '%s')\n", k.c_str());
+		check(it != state.soldiers.end() && fabsf(it->second.ap - at_save) < 1e-3f &&
+				  at_save > ap0 - cost + 0.5f && at_save < ap0,
+			  format("loaded AP % (% paid of a % AP walk, the rest kept)",
+					 it != state.soldiers.end() ? it->second.ap : -1.0f, ap0 - at_save, cost));
+		state = keep;
+		rpg = sp->soldierRPGForEntity(ref); // the map was replaced
+		std::error_code ec;
+		std::filesystem::remove(saveFilePath(slot), ec);
+	} else
+		check(false, "a walk (6)");
+
+	// 7. The click refuses only a move no step of which can be paid
 	rpg->ap = reserve;
-	check(sp->chargeMoveAP(ref, walk, reserve) == 0.0f && fabsf(rpg->ap - reserve) < 1e-3f,
-		  "Alt with only the reserve: no move, no AP spent");
+	check(!sp->canStartMove(ref, 8.0f, reserve) && sp->canStartMove(ref, 8.0f, 0.0f),
+		  "Alt with only the reserve: \"Not enough AP to move\"; without Alt it walks");
+	rpg->ap = 0.0f;
+	check(!sp->canStartMove(ref, 8.0f, 0.0f), "0 AP: \"Not enough AP to move\"");
 	// CTB: moves cost nothing, the reserve does nothing
 	state.combat_mode = CombatMode::ctb;
 	rpg->ap = 1.0f;
-	check(sp->chargeMoveAP(ref, walk, reserve) == 1.0f && rpg->ap == 1.0f,
+	check(sp->canStartMove(ref, 80.0f, reserve) && sp->payMoveStep(ref, 8.0f, reserve) &&
+			  rpg->ap == 1.0f,
 		  "CTB: the whole move, nothing charged");
 	state = saved_state;
 	return failures;
@@ -1964,13 +2094,17 @@ int testFin21AttackCommand(const string &map_name) {
 		rpg->ap = 60.0f;
 		combat_text::drainMessages();
 		command(true);
-		step(2);
+		step(12);
+		check(actor->isAttackApproach() && rpg->ap < 60.0f && rpg->ap > 60.0f - move_ap + 0.5f,
+			  format("TB approach: the walk is paid step by step (% AP walk, AP now %)", move_ap,
+					 rpg->ap));
 		float after_move = rpg->ap;
-		check(actor->isAttackApproach() && std::abs(after_move - (60.0f - move_ap)) < 0.01f,
-			  format("TB approach: the walk is charged at once (% AP of 60, AP now %)", move_ap,
-					 after_move));
-		for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
+		for(int i = 0; i < 1200 && actor->isAttackApproach(); i++) {
+			after_move = rpg->ap;
 			step(1);
+		}
+		check(std::abs(after_move - (60.0f - move_ap)) < 0.4f,
+			  format("the walk paid on arrival: % AP (% priced)", 60.0f - after_move, move_ap));
 		step(2);
 		check(std::abs(rpg->ap - (after_move - punch_ap)) < 0.01f,
 			  format("then the queued punch pays its % AP (AP %)", punch_ap, rpg->ap));
@@ -2010,11 +2144,10 @@ int testFin21AttackCommand(const string &map_name) {
 		combat_text::drainMessages();
 		command(true);
 		step(2);
-		check(actor->isAttackApproach() && rpg->ap == 0.0f,
-			  format("AP for 0.4 of the walk (% of %): all spent on the move", move_ap * 0.4f,
-					 move_ap));
 		for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
 			step(1);
+		check(rpg->ap == 0.0f, format("AP for 0.4 of the walk (% of %): all spent on the move",
+									  move_ap * 0.4f, move_ap));
 		step(2);
 		float dist1 = distance(actor->boundingBox(), target->boundingBox());
 		check(dist1 < dist0 && dist1 > world_units_per_retail_tile && saw("Target out of range."),
