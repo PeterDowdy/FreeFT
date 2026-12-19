@@ -70,6 +70,16 @@ OVERRIDES = {
     'powercell': ('other', 'fusion_battery'), 'mis05_powercell': ('other', 'fusion_battery'),
     'mis05_elder_powercell': ('other', 'fusion_battery'),
 }
+# Retail sprite -> proto where several retail items share one sprite and the first entity would
+# win: diabloPlate (the DevilThorn Coat) reuses the SuperMutant MkII armour sprite, whose own
+# item is mutantArmor2.
+SPRITE_OVERRIDES = {
+    'armour/supermutant mkii armour': ('armour', 'mutant_armour_mk2'),
+}
+# Comments written after a file row (retail display names that differ from the file name).
+ROW_COMMENTS = {
+    'diabloplate': 'DevilThorn Coat',
+}
 # Retail holodisks (holo<N><quality>, mission holodisks) share FreeFT's single holodisk proto.
 HOLODISK = ('other', 'quest_holodisk')
 
@@ -151,7 +161,7 @@ def main():
         if res and base not in rows:
             rows[base] = res
         if res and s and s not in sprite_rows:
-            sprite_rows[s] = res
+            sprite_rows[s] = SPRITE_OVERRIDES.get(s, res)
     def box(t, i):
         try:
             return int(float(tabs[t][i].get('box_count') or 0)) if t == 'ammo' else 0
@@ -166,7 +176,8 @@ def main():
         f.write('static const RetailItemMapping s_retail_item_by_file[] = {\n')
         for k in sorted(rows):
             t, i = rows[k]
-            f.write('\t{"%s", "%s", "%s", %d},\n' % (k.replace('\\', '\\\\').replace('"', '\\"'), t, i, box(t, i)))
+            comment = ' // %s' % ROW_COMMENTS[k] if k in ROW_COMMENTS else ''
+            f.write('\t{"%s", "%s", "%s", %d},%s\n' % (k.replace('\\', '\\\\').replace('"', '\\"'), t, i, box(t, i), comment))
         f.write('};\n\n// Retail item sprite (lower case, without sprites/ and .spr) -> FreeFT item proto.\n')
         f.write('static const RetailItemMapping s_retail_item_by_sprite[] = {\n')
         for k in sorted(sprite_rows):
