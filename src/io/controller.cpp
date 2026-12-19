@@ -1718,6 +1718,7 @@ void Controller::openHubModal(HubModal modal) {
 void Controller::closeHubModal() {
 	m_hub_modal = HubModal::none;
 	m_barter_drag = {};
+	m_move_items = {};
 	m_cc_editing_name = false;
 	m_modal_status.clear();
 	m_charsheet_has_snapshot = false;
@@ -1934,13 +1935,23 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		bool in_scrip = !npc || (npc->retailNpc() & (Actor::npc_barter_scrip | Actor::npc_quarter_master));
 		bool qm = barterTraderIsQM();
 
-		auto offeredFrom = [&](bool trader, int idx) {
+		auto offeredCount = [&](bool trader, int idx) {
+			int n = 0;
 			for(const auto &e : trader ? m_barter.trader_offer : m_barter.player_offer)
 				if(e.source_index == idx && !e.auto_scrip)
-					return true;
-			return false;
+					n += e.count;
+			return n;
 		};
-		auto stage = [&](bool trader, int idx) {
+		auto stackCount = [&](bool trader, int idx) {
+			if(trader)
+				return idx >= 0 && idx < (int)stock.size() ? stock[idx].count : 0;
+			return actor && idx >= 0 && idx < inv_size ? actor->inventory()[idx].count : 0;
+		};
+		auto offeredFrom = [&](bool trader, int idx) {
+			return offeredCount(trader, idx) >= stackCount(trader, idx);
+		};
+		// amount < 0: ask with the retail MOVE ITEMS box when more than one would move
+		auto stage = [&](bool trader, int idx, int amount = -1) {
 			const Item *item = nullptr;
 			int count = 0;
 			if(trader) {
@@ -1961,13 +1972,29 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_modal_status = locale::get("barter_badItem", "I'm not interested in that");
 				return;
 			}
+			int remaining = count - offeredCount(trader, idx);
+			if(remaining <= 0)
+				return;
+			if(amount < 0 && remaining > 1) {
+				m_move_items = {true, trader, false, idx, remaining, remaining, true};
+				return;
+			}
+			int n = amount < 0 ? remaining : min(amount, remaining);
+			if(n <= 0)
+				return;
+			m_modal_status.clear();
+			for(auto &e : trader ? m_barter.trader_offer : m_barter.player_offer)
+				if(e.source_index == idx && !e.auto_scrip) {
+					e.count += n;
+					refreshBarterTable();
+					return;
+				}
 			hud::BarterOfferEntry oe;
 			oe.label = item->name().empty() ? item->id() : item->name();
 			oe.proto_id = item->id();
 			oe.proto_type = item->proto().protoId();
-			oe.count = count;
+			oe.count = n;
 			oe.source_index = idx;
-			m_modal_status.clear();
 			if(trader)
 				m_barter.addTraderOffer(oe);
 			else
@@ -2003,17 +2030,68 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			scrollPane(mpos.x >= lay.barter().ex(), event.mouseWheel() > 0 ? -step : step);
 			return;
 		}
-		auto unstage = [&](bool trader, int i) {
-			if(!trader && i < (int)m_barter.player_offer.size() &&
-			   !(qm && m_barter.player_offer[i].is_money)) {
-				m_barter.removePlayerOffer(i);
-				refreshBarterTable();
+		auto unstage = [&](bool trader, int i, int amount = -1) {
+			auto &offer = trader ? m_barter.trader_offer : m_barter.player_offer;
+			if(i < 0 || i >= (int)offer.size())
+				return;
+			if((!trader && qm && offer[i].is_money) || (trader && offer[i].auto_scrip))
+				return;
+			if(amount < 0 && offer[i].count > 1) {
+				m_move_items = {true, trader, true, i, offer[i].count, offer[i].count, true};
+				return;
 			}
-			if(trader && i < (int)m_barter.trader_offer.size() && !m_barter.trader_offer[i].auto_scrip) {
+			int n = amount < 0 ? offer[i].count : min(amount, offer[i].count);
+			if(n <= 0)
+				return;
+			if(n < offer[i].count)
+				offer[i].count -= n;
+			else if(trader)
 				m_barter.removeTraderOffer(i);
-				refreshBarterTable();
-			}
+			else
+				m_barter.removePlayerOffer(i);
+			refreshBarterTable();
 		};
+		// Retail MOVE ITEMS box: modal while open
+		if(m_move_items.active) {
+			auto &mi = m_move_items;
+			if(event.keyDown(InputKey::esc)) {
+				mi.active = false;
+				return;
+			}
+			int digit = -1;
+			for(int d = 0; d <= 9; d++)
+				if(event.keyDown('0' + d))
+					digit = d;
+			int btn = event.mouseButtonDown(InputButton::left) ?
+						  moveItemsButtonAt(float2(event.mousePos())) :
+						  event.keyDown(InputKey::enter) ? 12 : digit;
+			if(btn >= 0 && btn <= 9) { // 0x4a5730: (value * 10 + digit) % 100000
+				if(mi.fresh)
+					mi.value = 0;
+				mi.fresh = false;
+				mi.value = (mi.value * 10 + btn) % 100000;
+				audio::playSound("BUTN_Number", 1.0f);
+			} else if(btn == 10) {
+				mi.value = 0;
+				mi.fresh = false;
+			} else if(btn == 11) {
+				mi.value = mi.max;
+				mi.fresh = true;
+			} else if(btn == 12) {
+				MoveItemsBox done = mi;
+				mi.active = false;
+				int n = min(done.value, done.max);
+				if(n > 0) {
+					if(done.from_table)
+						unstage(done.trader, done.index, n);
+					else
+						stage(done.trader, done.index, n);
+				}
+			} else if(btn == 13) {
+				mi.active = false;
+			}
+			return;
+		}
 		// Drag & drop (retail, Manual p. 24): items go from an inventory to its owner's side of
 		// the table and back, "only ... into the inventory of their current owner". A press
 		// without a drag keeps the click-to-move.
@@ -3680,33 +3758,40 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	}
 
 	if(skill_id == 13) { // REPAIR
-		// Retail has no mechanic screen: vehicle damage is fixed with the Repair skill and a
-		// repair item (Manual "Vehicle Combat"; reason.txt log_repairRequiresItem / repairFail)
-		bool vehicle_damaged = sp->campaignVehicleNeedsRepair();
-		if(vehicle_damaged) {
-			bool has_item = false;
-			for(const char *id : {"tool_kit", "super_tool_kit", "repair_kit"})
-				if(auto pidx = findProto(id, ProtoId::other); pidx.isValid())
-					has_item |= actor->inventory().find(Item(pidx)) != -1;
-			if(!has_item) {
-				showHudNotification("Requires a repair item.");
-				return false;
+		// Retail: the Repair skill is used on a targeted vehicle (Vehicle::Repair 0x58b4c0;
+		// Manual "Vehicle Combat": a Tool Kit and the Repair skill). FreeFT's vehicles are not
+		// entities, so the click position picks the squad's vehicle.
+		float3 vpos;
+		EntityRef zone;
+		bool on_vehicle = false;
+		if(target && dynamic_cast<const Trigger *>(target) &&
+		   static_cast<const Trigger *>(target)->classId() == TriggerClassId::vehicle_zone) {
+			zone = target->ref() == sp->parkedVehicleZone() ? EntityRef() : target->ref();
+			on_vehicle = sp->vehicleZonePos(zone, vpos);
+		} else if(!target && m_has_skill_click_pos) {
+			on_vehicle = sp->vehicleAt(m_skill_click_pos, 14.0f, zone, vpos);
+		}
+		m_has_skill_click_pos = false;
+		if(on_vehicle) {
+			if(distance(actor->pos().xz(), vpos.xz()) > 24.0f) {
+				m_pending_vehicle_repair = true;
+				m_pending_repair_zone = zone;
+				m_world->sendOrder(new MoveOrder(int3(vpos), true), m_actor_ref);
+				showHudNotification("Moving into range to use skill...");
+				return true;
 			}
+			string msg = sp->repairVehicle(actor, zone);
+			if(!msg.empty())
+				showHudNotification(msg);
+			return !msg.empty();
 		}
 		if(!spendSkillAP())
 			return false;
-		if(vehicle_damaged) {
-			if((rand() % 100) < chance && sp->repairCampaignVehicle())
-				showHudNotification("Repair succeeded: vehicle hull restored.");
-			else
-				showHudNotification("Repair failed.");
-			return true;
-		}
 		if(!sp->disarmOrInteract()) {
-			if((rand() % 100) < chance)
-				showHudNotification("Repair check: target requires no mechanical repair.");
-			else
-				showHudNotification("Repair failed.");
+			string msg = locale::get("log_repairDoesntNeed", "<thing> does not need repairing.");
+			if(auto pos = msg.find("<thing>"); pos != string::npos)
+				msg.replace(pos, 7, "That");
+			showHudNotification(msg);
 		}
 		return true;
 	}
@@ -4553,6 +4638,9 @@ void Controller::onInput(const InputEvent &event) {
 			int sid = m_active_skill_id;
 			m_cursor_mode = CursorMode::move;
 			m_active_skill_id = -1;
+			m_has_skill_click_pos = !m_isect.empty();
+			if(m_has_skill_click_pos)
+				m_skill_click_pos = m_screen_ray.at(m_isect.distance());
 			executeTargetedSkill(sid, entity);
 			return;
 		}
@@ -5293,6 +5381,22 @@ void Controller::update(double time_diff) {
 			executeTargetedSkill(sid, tgt);
 		}
 	}
+	// Complete walk-then-repair once the actor reaches the squad's vehicle
+	if(m_pending_vehicle_repair && m_hub_modal == HubModal::none) {
+		auto *sp = singlePlayerMode();
+		Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
+		float3 vpos;
+		if(!sp || !pc_act || pc_act->isDead() || !sp->vehicleZonePos(m_pending_repair_zone, vpos)) {
+			m_pending_vehicle_repair = false;
+		} else if(distance(pc_act->pos().xz(), vpos.xz()) <= 24.0f) {
+			m_pending_vehicle_repair = false;
+			string msg = sp->repairVehicle(pc_act, m_pending_repair_zone);
+			if(!msg.empty())
+				showHudNotification(msg);
+		} else if(pc_act->currentOrder() == OrderTypeId::idle) {
+			m_pending_vehicle_repair = false; // could not get there
+		}
+	}
 	// Complete walk-then-loot once actor arrives near corpse or container
 	if(m_pending_loot_ref && m_hub_modal == HubModal::none && singlePlayerMode()) {
 		const Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
@@ -5933,11 +6037,6 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		float3 isect_pos = m_screen_ray.at(m_isect.distance());
 		if(sp && sp->vehicleState().active &&
 		   distance(isect_pos.xz(), sp->vehicleState().pos.xz()) < 14.0f) {
-			if(sp->vehicleState().passenger_pcs.empty() &&
-			   sp->vehicleState().hp < sp->vehicleState().max_hp) {
-				out_label = "REPAIR";
-				return hud::TacticalCursor::repair;
-			}
 			// The squad rides in this vehicle: retail vehicleOut cursor (E disembarks)
 			out_label = "VEHICLE";
 			return hud::TacticalCursor::vehicle_out;
@@ -5962,18 +6061,10 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 			}
 			if(cid == TriggerClassId::vehicle_zone && sp && !sp->vehicleState().active &&
 			   dist_xz <= max(12.0f, half_r + 4.0f)) {
-				const auto &cs = SinglePlayerMode::campaignState();
-				int max_hp = 250, seats = 4;
-				float max_fuel = 100.0f;
-				SinglePlayerMode::vehicleStatsForType(cs.vehicle, max_hp, max_fuel, seats);
-				if(cs.vehicle_hp > 0 && cs.vehicle_hp < max_hp) {
-					out_label = "REPAIR";
-					return hud::TacticalCursor::repair;
-				}
-				if(cs.vehicle != "None (On Foot)") {
-					out_label = "VEHICLE";
-					return hud::TacticalCursor::vehicle;
-				}
+				// retail cursor_vehicleIn over any vehicle (the repair cursor only comes with the
+				// Repair skill selected)
+				out_label = "VEHICLE";
+				return hud::TacticalCursor::vehicle;
 			}
 			if(cid == TriggerClassId::exit_zone && dist_xz <= max(10.0f, half_r + 2.0f)) {
 				out_label = "EXIT";
@@ -7302,11 +7393,22 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 								  exit_col);
 				lbl_font.draw(canvas, pt + float2(-18.0f, -24.0f),
 							  {(IColor)FColor(0.55f, 1.0f, 0.60f, 0.96f), ColorId::black}, "[EXIT]");
-			} else if(cid == TriggerClassId::vehicle_zone && !vs_tr.active && !drew_parked_vehicle) {
-				int vhp = vs_tr.hp > 0 ? vs_tr.hp : 250;
-				int vmax_hp = vs_tr.max_hp > 0 ? vs_tr.max_hp : 250;
-				drawParkedVehicleMarker(center, SinglePlayerMode::campaignState().vehicle, vhp,
-										vmax_hp, vs_tr.dir_angle);
+			} else if(cid == TriggerClassId::vehicle_zone && !vs_tr.active &&
+					  (!drew_parked_vehicle || !trig->tag().empty())) {
+				// Motor-pool / map vehicles carry their type in the zone tag; HP from the pool
+				const auto &camp = SinglePlayerMode::campaignState();
+				string vtype = trig->tag().empty() ? camp.vehicle :
+													 SinglePlayerMode::canonicalVehicleType(trig->tag());
+				int vmax_hp = 0, seats = 0;
+				SinglePlayerMode::vehicleStatsForType(vtype, vmax_hp, seats);
+				if(vs_tr.max_hp > 0 && trig->tag().empty())
+					vmax_hp = vs_tr.max_hp;
+				int vhp = vmax_hp;
+				if(auto it = camp.vehicle_pool_hp.find(vtype); it != camp.vehicle_pool_hp.end() && it->second > 0)
+					vhp = min(it->second, vmax_hp);
+				else if(vs_tr.hp > 0 && trig->tag().empty())
+					vhp = vs_tr.hp;
+				drawParkedVehicleMarker(center, vtype, vhp, max(1, vmax_hp), vs_tr.dir_angle);
 				drew_parked_vehicle = true;
 			}
 		}
@@ -8350,19 +8452,21 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	if(actor) {
 		const auto &inv = actor->inventory();
 		for(int i = 0; i < inv.size(); i++) {
-			bool offered = false;
+			int left = inv[i].count; // what MOVE ITEMS left in the column
 			for(const auto &po : m_barter.player_offer)
-				offered |= po.source_index == i;
-			if(!offered)
-				left_items.push_back({inv[i].item, inv[i].count});
+				if(po.source_index == i && !po.auto_scrip)
+					left -= po.count;
+			if(left > 0)
+				left_items.push_back({inv[i].item, left});
 		}
 	}
 	for(int i = 0; i < (int)stock.size(); i++) {
-		bool offered = false;
+		int left = stock[i].count;
 		for(const auto &to : m_barter.trader_offer)
-			offered |= to.source_index == i && !to.auto_scrip;
-		if(!offered)
-			right_items.push_back({stock[i].item, stock[i].count});
+			if(to.source_index == i && !to.auto_scrip)
+				left -= to.count;
+		if(left > 0)
+			right_items.push_back({stock[i].item, left});
 	}
 	for(const auto &po : m_barter.player_offer)
 		if(auto item = protoItem(po.proto_id, po.proto_type))
@@ -8506,6 +8610,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 				canvas.setMaterial({});
 			}
 	}
+	drawMoveItemsBox(canvas);
 }
 
 // Free scrolling of the continuous world map: arrow keys, or the mouse at the map's edge

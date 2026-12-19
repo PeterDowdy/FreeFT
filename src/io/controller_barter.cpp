@@ -15,6 +15,10 @@
 #include "game/inventory.h"
 #include "game/single_player_mode.h"
 #include "sys/locale.h"
+#include "io/retail_widgets.h"
+#include "res_manager.h"
+#include "sys/gfx_device.h"
+#include <fwk/vulkan/vulkan_window.h>
 
 using namespace game;
 
@@ -320,6 +324,92 @@ void Controller::executeGamble() {
 			}
 	}
 	m_barter.clearOffers();
+}
+
+// Retail WMoveStackInput layout (multi-take 322x254; ctor 0x4a4840): title (76,9)-(246,36),
+// spinner at (221,46), digit 0 roundsm at (179,190), 1..9 in rows of three from (180,159)
+// stepping 39 right / 31 up (0x4a4f33), CLEAR roundlg (218,190), ALL roundlg (25,130),
+// DONE / CANCEL small buttons at (25,190) / (25,215).
+static FRect moveItemsPanel(float2 vp) {
+	float2 tl = (float2)(int2)((vp - float2(322.0f, 254.0f)) * 0.5f);
+	return FRect(tl, tl + float2(322.0f, 254.0f));
+}
+
+static FRect moveItemsButtonRect(const FRect &panel, int id) {
+	float2 o = panel.min();
+	auto at = [&](float x, float y, float w, float h) { return FRect(o + float2(x, y), o + float2(x + w, y + h)); };
+	if(id == 0)
+		return at(179, 190, 39, 30);
+	if(id >= 1 && id <= 9) {
+		int row = (id - 1) / 3, col = (id - 1) % 3;
+		return at(180 + 39 * col, 159 - 31 * row, 39, 30);
+	}
+	switch(id) {
+	case 10:
+		return at(218, 190, 78, 30);
+	case 11:
+		return at(25, 130, 78, 30);
+	case 12:
+		return at(25, 190, 125, 24);
+	case 13:
+		return at(25, 215, 125, 24);
+	}
+	return FRect();
+}
+
+int Controller::moveItemsButtonAt(float2 pos) const {
+	FRect panel = moveItemsPanel(float2(m_gfx_device.window_ref->size()));
+	for(int id = 0; id <= 13; id++)
+		if(moveItemsButtonRect(panel, id).contains(pos))
+			return id;
+	return -1;
+}
+
+void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
+	if(!m_move_items.active)
+		return;
+	float2 vp(m_gfx_device.window_ref->size());
+	float2 mpos = float2(m_last_mouse_pos);
+	FRect panel = moveItemsPanel(vp);
+	if(auto back = res::getGuiTexture("back/Multi-take")) {
+		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel);
+	} else {
+		canvas.setMaterial({});
+		canvas.addFilledRect(panel, FColor(0.25f, 0.22f, 0.15f, 1.0f));
+	}
+	canvas.setMaterial({});
+	auto &stencil = res::getFont("transformers_20");
+	auto &font = res::getFont("liberation_16");
+	auto &digits = res::getFont("liberation_24");
+	Color gold(225, 190, 75);
+	stencil.draw(canvas, FRect(panel.min() + float2(76, 9), panel.min() + float2(246, 36)),
+				 {gold, ColorId::black, HAlign::center, VAlign::center},
+				 locale::get("misc_moveItems", "MOVE ITEMS"));
+	// spinner (gui/font/spin_large, 5 digits) in the counter slot
+	digits.draw(canvas, FRect(panel.min() + float2(182, 44), panel.min() + float2(294, 68)),
+				{Color(235, 225, 200), ColorId::black, HAlign::right, VAlign::center},
+				stdFormat("%05d", clamp(m_move_items.value, 0, 99999)));
+	int hover = moveItemsButtonAt(mpos);
+	for(int id = 0; id <= 11; id++) {
+		FRect r = moveItemsButtonRect(panel, id);
+		bool large = id >= 10;
+		string up = large ? "btn/roundlg_up" : "btn/roundsm_up";
+		string dn = large ? "btn/roundlg_dn" : "btn/roundsm_dn";
+		if(auto tex = res::getGuiTexture((hover == id ? dn : up).c_str())) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r);
+		}
+		canvas.setMaterial({});
+		string label = id < 10	  ? stdFormat("%d", id) :
+					   id == 10 ? string(locale::get("calc_clear", "CLEAR")) :
+								  string(locale::get("genericGui_all", "ALL"));
+		font.draw(canvas, r, {gold, ColorId::black, HAlign::center, VAlign::center}, label);
+	}
+	retail_ui::drawSmallButton(canvas, moveItemsButtonRect(panel, 12), locale::get("genericGui_done", "DONE"),
+					hover == 12);
+	retail_ui::drawSmallButton(canvas, moveItemsButtonRect(panel, 13),
+					locale::get("genericGui_cancel", "CANCEL"), hover == 13);
 }
 
 }

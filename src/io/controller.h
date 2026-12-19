@@ -185,6 +185,11 @@ class Controller {
 	int m_active_skill_id = -1;
 	game::EntityRef m_pending_skill_target_ref;
 	int m_pending_skill_id = -1;
+	// Repair skill aimed at the squad's vehicle (not an entity): click position / walk-then-repair
+	float3 m_skill_click_pos;
+	bool m_has_skill_click_pos = false;
+	bool m_pending_vehicle_repair = false;
+	game::EntityRef m_pending_repair_zone;
 	bool m_show_cursor_hit_chance;
 	float m_cursor_hit_chance;
 
@@ -242,6 +247,18 @@ class Controller {
 		int pane = -1, index = -1;
 		float2 start;
 	} m_barter_drag;
+	// Retail "MOVE ITEMS" (BOS.exe WMoveStackInput, back/multi-take, ctor 0x4a4840): moving a
+	// stack asks how many; keypad 0-9, CLEAR, ALL, DONE, CANCEL; 5-digit spinner that opens
+	// on the whole stack, the first digit typed replacing it (0x4a5730)
+	struct MoveItemsBox {
+		bool active = false;
+		bool trader = false, from_table = false;
+		int index = -1, max = 0, value = 0;
+		bool fresh = true;
+	} m_move_items;
+	void drawMoveItemsBox(Canvas2D &) const;
+	// -1: none, 0..9 digits, 10 CLEAR, 11 ALL, 12 DONE, 13 CANCEL
+	int moveItemsButtonAt(float2 pos) const;
 	struct BarterStockItem {
 		game::Item item;
 		int count = 0;

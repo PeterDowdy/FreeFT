@@ -101,6 +101,9 @@ namespace retail {
 	void firstAidHealRange(int skill, int healer_ranks, bool crit, int &out_min, int &out_max);
 	// Doctor heal range (0x57ac7d): a = skill*35/100, [a, a*166/100] + 4 per Healer rank.
 	void doctorHealRange(int skill, int healer_ranks, int &out_min, int &out_max);
+	// Vehicle repair range (Vehicle::Repair 0x58bdda): a = skill*35/100, [a*200/100, a*350/100];
+	// the amount is healRoll(min, max, 1, ..) + 1 (0x58e7b0).
+	void vehicleRepairRange(int skill, int &out_min, int &out_max);
 	// Heal amount (0x56f720): both bounds raised by max(0, 10*HealingRate - 10)% of the target,
 	// then v = min + (max-min)*(0.5 + n/8), n = sqrt(-2 ln u1) * cos(pi*u2) (0x708580),
 	// clamped to [min, max] and truncated. u1, u2 in (0, 1].

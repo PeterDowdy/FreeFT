@@ -6,6 +6,7 @@
 #include "audio/device.h"
 #include "game/actor.h"
 #include "game/character_rules.h"
+#include "game/chr_format.h"
 #include "game/perks.h"
 #include "game/sprite.h"
 #include "game/retail_media.h"
@@ -669,9 +670,11 @@ class OptionsDialog : public ui::Window {
 };
 
 static constexpr const char *s_race_labels[] = {
-	"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot"};
+	"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot", "Dog"};
 static constexpr const char *s_race_ids[] = {
-	"human", "super_mutant", "ghoul", "deathclaw", "robot"};
+	"human", "super_mutant", "ghoul", "deathclaw", "robot", "dog"};
+// Dogs exist only in the MP creator (retail MP portrait mp_dg01, race value 25 Pts.)
+static constexpr int s_dog_race_idx = 5;
 string specialRatingWord(int val) { return game::retailStatRatingWord(val); }
 
 void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float max_w, float line_h,
@@ -1011,7 +1014,12 @@ class CharCreateDialog : public ui::Window {
 		}
 	}
 
-	CharCreateDialog(const IRect &rect, int prefab_idx = -1) : Window(rect) {
+	// mp: retail MP "Create Char." / "Edit Char." (retail_lab v_hu_init): the same screen with
+	// the character value in Pts. under the portrait and no Tough Guy box; DONE hands the
+	// character back (mpResult) instead of starting a campaign. `edit` pre-fills it.
+	CharCreateDialog(const IRect &rect, int prefab_idx = -1, bool mp = false,
+					 const game::CustomSoldierDef *edit = nullptr)
+		: Window(rect), m_mp(mp) {
 		Config cfg("game");
 		m_tough_guy = cfg.tough_guy;
 		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
@@ -1075,10 +1083,42 @@ class CharCreateDialog : public ui::Window {
 			attach(m_color_rows[r]);
 		}
 
-		if(prefab_idx >= 0 && prefab_idx < (int)game::retailPrefabs().size())
+		if(m_mp)
+			m_tough_btn->setVisible(false);
+		if(edit)
+			applySoldierDef(*edit);
+		else if(prefab_idx >= 0 && prefab_idx < (int)game::retailPrefabs().size())
 			applyPrefab(prefab_idx);
 		else
 			refreshLabels();
+	}
+
+	const game::CustomSoldierDef &mpResult() const { return m_mp_result; }
+
+	void applySoldierDef(const game::CustomSoldierDef &def) {
+		m_mp_result = def;
+		m_name = def.name;
+		string race = toLower(def.race);
+		if(race == "mutant" || race == "supermutant")
+			race = "super_mutant";
+		m_race_idx = 0;
+		for(int i = 0; i < (int)arraySize(s_race_ids); i++)
+			if(race == s_race_ids[i])
+				m_race_idx = i;
+		m_female = def.actor_proto == "female";
+		for(int i = 0; i < 7; i++)
+			m_stats[i] = def.special[i];
+		m_selected_traits.clear();
+		for(const auto &t : def.traits)
+			if(hasTraitSlot(t) && m_selected_traits.size() < 2)
+				m_selected_traits.push_back(t);
+		m_tag_skills = def.tag_skills;
+		m_colors = game::soldierColors(def);
+		for(int i = 0; i < 3; i++) {
+			m_color_pick[i] = def.color_picks[i];
+			m_color_idx[i] = max(0, def.color_picks[i]);
+		}
+		refreshLabels();
 	}
 
 	const char *typeName() const override { return "CharCreateDialog"; }
@@ -1096,6 +1136,7 @@ class CharCreateDialog : public ui::Window {
 				if(m_open_picker >= 0 && id - id_color_row < colorTable(m_open_picker).size()) {
 					int row = id - id_color_row;
 					m_color_idx[m_open_picker] = row;
+					m_color_pick[m_open_picker] = row;
 					m_colors[s_color_segs[m_open_picker]] = colorTable(m_open_picker)[row];
 				}
 				m_open_picker = -1;
@@ -1123,6 +1164,8 @@ class CharCreateDialog : public ui::Window {
 			}
 			if(id == id_race) {
 				m_race_idx = (m_race_idx + 1) % arraySize(s_race_labels);
+				if(!m_mp && m_race_idx == s_dog_race_idx)
+					m_race_idx = 0;
 				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				for(int i = 0; i < 7; i++)
 					m_stats[i] = clamp(m_stats[i], race.stat_min[i], race.stat_max[i]);
@@ -1356,10 +1399,18 @@ class CharCreateDialog : public ui::Window {
 						   {gold, ColorId::black, HAlign::left, VAlign::center},
 						   locale::get(swatch_keys[i], swatch_defs[i]));
 		}
-		font.draw(out, float2(667, 398), {Color(220, 210, 180), ColorId::black},
-				  locale::get("option_toughGuy", "Tough Guy"));
+		if(!m_mp)
+			font.draw(out, float2(667, 398), {Color(220, 210, 180), ColorId::black},
+					  locale::get("option_toughGuy", "Tough Guy"));
 
 		drawPortraitAndPreview(out);
+		if(m_mp) { // retail MP: the character value under the portrait ("100 Pts.")
+			const game::CustomSoldierDef def = buildMpSoldier();
+			string pts = format("% Pts.", game::mpRaceRules(def.race).value);
+			IRect pr = portraitRect();
+			font.draw(out, FRect(pr.x() - 10, pr.ey() - 16, pr.ex() + 10, pr.ey()),
+					  {Color(170, 255, 140), ColorId::black, HAlign::center, VAlign::center}, pts);
+		}
 		drawColorList(out);
 	}
 
@@ -1534,6 +1585,8 @@ class CharCreateDialog : public ui::Window {
 			out = {"mp_dc02", "mp_dc04"};
 		} else if(race == "robot") {
 			add("mp_robby", 1, 2, false);
+		} else if(race == "dog") {
+			add("mp_dg", 1, 1);
 		}
 		vector<string> valid;
 		for(auto &name : out)
@@ -1553,6 +1606,7 @@ class CharCreateDialog : public ui::Window {
 							race == "ghoul"		   ? "ghoul" :
 							race == "deathclaw"	   ? "deathclaw" :
 							race == "robot"		   ? "robot" :
+							race == "dog"		   ? "dog" :
 							m_female			   ? "female" :
 													 "male";
 		return findProto(proto, ProtoId::actor).isValid() ? string(proto) : string("male");
@@ -1680,7 +1734,29 @@ class CharCreateDialog : public ui::Window {
 		m_tough_btn->press(m_tough_guy);
 	}
 
+	game::CustomSoldierDef buildMpSoldier() const {
+		game::CustomSoldierDef def = m_mp_result;
+		def.name = m_name;
+		string race = s_race_ids[m_race_idx];
+		def.race = race == "super_mutant" ? "mutant" : race;
+		def.actor_proto = actorProtoName();
+		for(int i = 0; i < 7; i++)
+			def.special[i] = m_stats[i];
+		def.traits = m_selected_traits;
+		def.tag_skills = m_tag_skills;
+		SoldierRPG rpg = previewSoldier();
+		for(int i = 0; i < game::CustomSoldierDef::kNumSkills; i++)
+			def.skills[i] = rpg.skills[i];
+		for(int i = 0; i < 3; i++)
+			def.color_picks[i] = m_color_pick[i];
+		return def;
+	}
+
 	void commitCharacterAndConfig() {
+		if(m_mp) {
+			m_mp_result = buildMpSoldier();
+			return;
+		}
 		Config cfg("game");
 		cfg.tough_guy = m_tough_guy;
 		cfg.save();
@@ -1719,7 +1795,10 @@ class CharCreateDialog : public ui::Window {
 	// an entry is picked: none for a new character, the .ent colours for a MODIFY'd prefab.
 	int m_color_idx[3] = {0, 0, 0};
 	int m_open_picker = -1;
+	int m_color_pick[3] = {-1, -1, -1}; // -1: not picked (keeps the character's own colours)
 	game::SpriteColors m_colors;
+	bool m_mp = false;
+	game::CustomSoldierDef m_mp_result;
 	PButton m_color_rows[16];
 };
 
@@ -2206,6 +2285,15 @@ void MainMenuLoop::openCharCreate(int premade_idx) {
 	m_mode = mode_dialog;
 }
 
+void MainMenuLoop::openMpCharCreate(int slot, const game::CustomSoldierDef &def) {
+	int2 box_size(800, 600);
+	int2 pos = center();
+	m_mp_char_slot = slot;
+	m_mp_char_create = make_shared<CharCreateDialog>(IRect(pos - box_size / 2, pos + box_size / 2),
+													 -1, true, slot >= 0 ? &def : nullptr);
+	attach(m_mp_char_create, true);
+}
+
 void MainMenuLoop::launchFirstMission() {
 	m_intro_starts_campaign = false;
 	string target_map =
@@ -2413,6 +2501,13 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			m_mode = mode_normal;
 		}
 		return true;
+	} else if(ev.type == Event::window_closed && m_mp_char_create.get() == ev.source) {
+		if(ev.value == 1 && m_multi_menu)
+			m_multi_menu->applyCreatedChar(
+				m_mp_char_slot,
+				static_cast<CharCreateDialog *>(m_mp_char_create.get())->mpResult());
+		m_mp_char_create.reset();
+		return true;
 	} else if(ev.type == Event::window_closed && m_char_create_dialog.get() == ev.source) {
 		m_char_create_dialog.reset();
 		if(ev.value == 1) { // START CAMPAIGN -> Intro Slide Show (ss00) then launch Mission 1
@@ -2562,12 +2657,12 @@ bool MainMenuLoop::onTick(double time_diff) {
 					return true;
 		return false;
 	};
-	if(esc_pressed && (has_popup(m_char_create_dialog) || has_popup(m_select_char_dialog) ||
+	if(esc_pressed && (has_popup(m_char_create_dialog) || has_popup(m_mp_char_create) || has_popup(m_select_char_dialog) ||
 					   has_popup(m_options_dialog) || has_popup(m_load_dialog)))
 		m_esc_blocked = true;
 	if(m_esc_blocked) {
 		if(!m_gfx_device.window_ref->inputState().isKeyDown(InputKey::esc) &&
-		   !(has_popup(m_char_create_dialog) || has_popup(m_select_char_dialog) ||
+		   !(has_popup(m_char_create_dialog) || has_popup(m_mp_char_create) || has_popup(m_select_char_dialog) ||
 			 has_popup(m_options_dialog) || has_popup(m_load_dialog)))
 			m_esc_blocked = false;
 		esc_pressed = false;
@@ -2625,11 +2720,17 @@ bool MainMenuLoop::onTick(double time_diff) {
 		}
 	}
 
+	if(m_multi_menu && !m_mp_char_create) {
+		int slot = -1;
+		game::CustomSoldierDef def;
+		if(m_multi_menu->consumeCharCreateRequest(slot, def))
+			openMpCharCreate(slot, def);
+	}
 	if(!closed_dialog_with_esc && m_mode != mode_quitting && m_mode != mode_transitioning &&
-	   !m_sub_menu)
+	   (!m_sub_menu || m_mp_char_create))
 		process(m_gfx_device.window_ref->inputState());
 	if(m_sub_menu) {
-		if(m_mode != mode_transitioning) {
+		if(m_mode != mode_transitioning && !m_mp_char_create) {
 			for(auto &event : m_gfx_device.window_ref->inputEvents())
 				m_sub_menu->handleInput(event);
 		}
@@ -2742,7 +2843,7 @@ void MainMenuLoop::onDraw(Canvas2D &canvas) {
 	Window::draw(canvas);
 
 	canvas.setViewPos(float2());
-	if(m_sub_menu)
+	if(m_sub_menu && !m_mp_char_create)
 		m_sub_menu->draw(canvas);
 
 	if(m_mode == mode_loading)

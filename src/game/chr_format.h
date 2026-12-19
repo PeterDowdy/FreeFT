@@ -40,6 +40,8 @@ struct CustomSoldierDef {
 	// and the CharCreate HAIR / SKIN / OTHER picks (-1: not picked, the segment keeps `colors`)
 	string colors;
 	int color_picks[3] = {-1, -1, -1};
+	// CharCreate tag skills (SkillId values), kept for "Edit Char." (not sent / saved)
+	vector<int> tag_skills;
 };
 
 // Retail MP character creator per race (measured in retail 1.27, retail_lab FINDINGS §15):

@@ -26,14 +26,14 @@ string toLowerAscii(const string &input) {
 } // namespace
 
 // Seats and turrets per retail entities/vehicles/*.ent (passengers; only the Tank has a gunner
-// and turret, vehicletankturret.ent). Other values are FreeFT's.
+// and turret, vehicletankturret.ent) and max HP (Vehicle Attributes maxHitPoints). Other values
+// are FreeFT's. Retail vehicles have no fuel.
 const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 	static const vector<VehicleSpec> s_specs = {
 		{
 			"Buggy",
 			"Dune Buggy",
-			160,
-			80.0f,
+			100,
 			1,
 			58.0f,
 			2.60f,
@@ -49,8 +49,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 		{
 			"Scouter",
 			"Scout Car",
-			200,
-			100.0f,
+			150,
 			1,
 			52.0f,
 			2.30f,
@@ -66,8 +65,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 		{
 			"Hummer",
 			"Brotherhood Hummer",
-			280,
-			120.0f,
+			200,
 			6,
 			46.0f,
 			1.90f,
@@ -83,8 +81,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 		{
 			"APC",
 			"Armored Personnel Carrier",
-			450,
-			150.0f,
+			350,
 			7,
 			40.0f,
 			1.45f,
@@ -100,8 +97,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 		{
 			"Tank",
 			"Sherman Tank",
-			700,
-			140.0f,
+			500,
 			3,
 			32.0f,
 			1.05f,
@@ -117,8 +113,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 		{
 			"NukeAPC",
 			"Nuclear APC",
-			600,
-			250.0f,
+			350,
 			2,
 			42.0f,
 			1.40f,
@@ -180,8 +175,6 @@ void VehicleInstance::initFromType(const string &vehicle_type) {
 	type = sp.id;
 	max_hp = sp.max_hp;
 	hp = sp.max_hp;
-	max_fuel = sp.max_fuel;
-	fuel = sp.max_fuel;
 	max_cannon_ammo = sp.max_cannon_ammo;
 	cannon_ammo = sp.max_cannon_ammo;
 	speed = 0.0f;
@@ -238,8 +231,6 @@ void VehicleInstance::steerAndDrive(float dt, float3 target_pos, int pilot_skill
 	float step = min(speed * dt, dist);
 	pos.x += forward.x * step;
 	pos.z += forward.y * step;
-
-	// Retail vehicles have no fuel (vehicle .ent files carry no fuel field)
 
 	if(!sp.has_turret)
 		turret_angle = angle;
@@ -440,8 +431,6 @@ XmlNode VehicleInstance::save(XmlNode parent) const {
 		node.addAttrib("speed", speed);
 	node.addAttrib("hp", hp);
 	node.addAttrib("max_hp", max_hp);
-	node.addAttrib("fuel", fuel);
-	node.addAttrib("max_fuel", max_fuel);
 	if(max_cannon_ammo > 0 || cannon_ammo > 0) {
 		node.addAttrib("cannon_ammo", cannon_ammo);
 		node.addAttrib("max_cannon_ammo", max_cannon_ammo);
@@ -482,8 +471,6 @@ void VehicleInstance::load(CXmlNode node) {
 	speed = max(0.0f, node.tryAttrib<float>("speed", 0.0f));
 	max_hp = max(1, node.tryAttrib<int>("max_hp", max_hp));
 	hp = clamp(node.tryAttrib<int>("hp", max_hp), 0, max_hp);
-	max_fuel = max(0.0f, node.tryAttrib<float>("max_fuel", max_fuel));
-	fuel = clamp(node.tryAttrib<float>("fuel", max_fuel), 0.0f, max_fuel);
 	max_cannon_ammo = max(0, node.tryAttrib<int>("max_cannon_ammo", max_cannon_ammo));
 	cannon_ammo = clamp(node.tryAttrib<int>("cannon_ammo", max_cannon_ammo), 0, max_cannon_ammo);
 	faction_id = node.tryAttrib<int>("faction_id", 0);
@@ -508,7 +495,7 @@ void VehicleInstance::load(CXmlNode node) {
 }
 
 void VehicleInstance::save(MemoryStream &sr) const {
-	sr << id << type << pos << angle << turret_angle << speed << hp << max_hp << fuel << max_fuel
+	sr << id << type << pos << angle << turret_angle << speed << hp << max_hp
 	   << cannon_ammo << max_cannon_ammo << faction_id << destroyed;
 
 	int seat_count = (int)seats.size();
@@ -526,7 +513,7 @@ void VehicleInstance::save(MemoryStream &sr) const {
 }
 
 void VehicleInstance::load(MemoryStream &sr) {
-	sr >> id >> type >> pos >> angle >> turret_angle >> speed >> hp >> max_hp >> fuel >> max_fuel >>
+	sr >> id >> type >> pos >> angle >> turret_angle >> speed >> hp >> max_hp >>
 		cannon_ammo >> max_cannon_ammo >> faction_id >> destroyed;
 
 	int seat_count = decodeInt(sr);

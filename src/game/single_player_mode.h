@@ -206,7 +206,6 @@ struct VehicleState {
 	float3 pos = float3(0, 0, 0);
 	float dir_angle = 0.0f;
 	int hp = 250, max_hp = 250;
-	float fuel = 100.0f, max_fuel = 100.0f;
 	float speed_mult = 1.0f;
 	bool has_cannon = false;
 	int seat_capacity = 4;
@@ -236,7 +235,6 @@ struct WorldDeltaState {
 	float3 vehicle_pos = float3(0.0f, 0.0f, 0.0f);
 	float vehicle_angle = 0.0f;
 	int vehicle_hp = 0;
-	float vehicle_fuel = 100.0f;
 	int vehicle_cannon_ammo = -1;
 	vector<PlacedMine> placed_mines;
 };
@@ -246,9 +244,11 @@ struct CampaignState {
 	vector<string> squad_roster = {"Rex"};
 	string vehicle = "None (On Foot)";
 	int vehicle_hp = -1;
-	float vehicle_fuel = -1.0f;
 	bool owns_apc = false;
 	std::set<string> owned_vehicles;
+	// Retail motor pool (Manual p. 26 "Mechanic - Vehicles": the Mechanic keeps the vehicles
+	// you salvaged; get into one and drive out). HP of each pooled vehicle by canonical type.
+	std::map<string, int> vehicle_pool_hp;
 	bool unlock_all_missions = false;
 	std::set<string> completed_missions;
 	std::set<string> seen_movies; // Pip-Boy Archives (normalized names, e.g. "ss01.bik")
@@ -366,13 +366,18 @@ class SinglePlayerMode : public GameMode {
 	void creditMissionComplete();
 	vector<string> unlockedQuartermasterItems() const;
 	string consumePendingGuiOpen();
-	bool repairCampaignVehicle();
-	bool campaignVehicleNeedsRepair() const;
-	bool refuelCampaignVehicle();
-	bool consumeWorldMapFuel(float amount);
+	// The squad's vehicle on this map (driven, or parked in its vehicle zone): its position
+	bool vehicleWorldPos(float3 &out) const;
+	bool vehicleNeedsRepair() const;
+	// Vehicle under a world position (the squad's vehicle or a parked motor-pool / map
+	// vehicle zone); `zone` empty means the squad's vehicle
+	bool vehicleAt(const float3 &pos, float radius, EntityRef &zone, float3 &center) const;
+	bool vehicleZonePos(EntityRef zone, float3 &out) const;
+	// Retail Repair skill on the vehicle (BOS.exe 0x58b4c0): AP, repair item use, roll, HP;
+	// returns the reason.txt log line ("" if the AP were refused)
+	string repairVehicle(Actor *user, EntityRef zone = {});
 	static string canonicalVehicleType(const string &name);
-	static void vehicleStatsForType(const string &name, int &out_max_hp, float &out_max_fuel,
-									int &out_seats);
+	static void vehicleStatsForType(const string &name, int &out_max_hp, int &out_seats);
 	bool storeInVehicleTrunk(int inv_idx);
 	bool takeFromVehicleTrunk(int trunk_idx);
 	string pickRegionalRandomEncounter() const;
@@ -514,6 +519,8 @@ class SinglePlayerMode : public GameMode {
 	// no-op for the io/controller.cpp Science key until that call is removed.
 	bool sabotageNearbyObjective() { return false; }
 	bool boardNearbyVehicle();
+	// Bunker maps: park every salvaged vehicle in the motor pool (near the squad's entry)
+	void spawnMotorPoolVehicles();
 	SquadFormation squadFormation() const { return m_squad_formation; }
 	void cycleSquadFormation();
 	static const char *formationName(SquadFormation f);
@@ -665,7 +672,6 @@ class SinglePlayerMode : public GameMode {
 	int m_living_vips = 0;
 	int m_initial_objectives = 0;
 	double m_barrier_toast_cooldown = 0.0;
-	double m_low_fuel_toast_cooldown = 0.0;
 	double m_exit_cohesion_toast_cooldown = 0.0;
 	double m_trap_scan_accum = 0.0;
 	double m_npc_unarmed_accum = 0.0;
@@ -699,7 +705,6 @@ class SinglePlayerMode : public GameMode {
 	int m_enemy_turn_idx = 0;
 	double m_enemy_unit_timer = 0.0;
 	double m_enemy_unit_elapsed = 0.0;
-	float m_travel_hour_accum = 0.0f;
 	float m_wm_leg_px = 0.0f, m_wm_travelled_px = 0.0f, m_wm_frame_accum = 0.0f;
 	float m_wm_from_radius = 0.0f, m_wm_to_radius = 0.0f;
 	vector<int> m_itb_pc_queue;
