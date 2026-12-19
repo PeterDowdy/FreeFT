@@ -97,6 +97,28 @@ struct MpServerOptions {
 	int lightingHour(int random_seed = 0) const;
 };
 
+// The host's game_setup settings (retail WGameSetup Mission ... / Options ... / Host ...):
+// the mission and options of the next game and the CreateServer box values. The server
+// replicates them to the clients (the password only to the host); the host sends changed
+// settings between games and Start Game reloads the mission with them.
+struct MpGameSetup {
+	string map_name;			// mission of the next game, relative to data/maps/
+	string game_mode = "auto"; // "auto": the map's retail <mph> game type
+	string server_name, password;
+	int max_players = 16;
+	int squad_size = 6;
+	float time_limit = 900.0f;
+	int score_limit = 3;
+	bool turn_based = false;
+	int point_budget = 10000;
+	MpServerOptions options;
+
+	void save(MemoryStream &) const;
+	void load(MemoryStream &);
+	// Clamps the values to the ranges the HOST / OPTIONS screens offer
+	void sanitize();
+};
+
 static constexpr int mp_max_teams = 8;
 static constexpr int mp_default_game_points = 10000; // net.gamePoints, per character (1.27)
 

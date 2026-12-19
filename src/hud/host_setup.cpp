@@ -207,6 +207,23 @@ HostSetupDialog::HostSetupDialog(const FRect &rect, int2 window_size, const stri
 	setPage(page_host);
 }
 
+HostSetupDialog::HostSetupDialog(const FRect &rect, int2 window_size,
+								 const net::ServerConfig &config, Page page)
+	: HostSetupDialog(rect, window_size, config.m_server_name, config.m_password) {
+	m_single_page = true;
+	m_config = config;
+	const auto &maps = game::mpMapInfos();
+	for(int i = 0; i < (int)maps.size(); i++)
+		if(maps[i].file == config.m_map_name)
+			m_map_index = i;
+	m_name_box->setText(m_config.m_server_name);
+	m_password_box->setText(m_config.m_password);
+	m_max_clients_box->setText(toString(m_config.m_max_players));
+	m_rows[row_map]->setGreyed(true);
+	applyMapLimits();
+	setPage(page);
+}
+
 HostSetupDialog::~HostSetupDialog() = default;
 
 float HostSetupDialog::backAlpha() const { return alpha() * 0.85f; }
@@ -265,9 +282,12 @@ void HostSetupDialog::setDefaults() {
 	applyMapLimits();
 }
 
-string HostSetupDialog::rowLabel(int row) const {
-	const auto &maps = game::mpMapInfos();
-	int type = maps.empty() ? 1 : maps[m_map_index].type;
+string HostSetupDialog::rowLabel(int row) const { return optionLabel(row, m_config); }
+string HostSetupDialog::rowValue(int row) const { return optionValue(row, m_config); }
+
+string HostSetupDialog::optionLabel(int row, const net::ServerConfig &config) {
+	const auto *info = game::findMpMap(config.m_map_name);
+	int type = info ? info->type : 1;
 	switch(row) {
 	case row_map:
 		return text("gameSetupChooseMission", "Mission ...");
@@ -311,7 +331,7 @@ string HostSetupDialog::rowLabel(int row) const {
 	return {};
 }
 
-string HostSetupDialog::rowValue(int row) const {
+string HostSetupDialog::optionValue(int row, const net::ServerConfig &m_config) {
 	const auto &opt = m_config.m_options;
 	const auto &maps = game::mpMapInfos();
 	string secs = " " + text("abrev_seconds", "secs");
@@ -375,6 +395,34 @@ string HostSetupDialog::rowValue(int row) const {
 	}
 	(void)maps;
 	return {};
+}
+
+vector<pair<string, string>> HostSetupDialog::infoLines(const net::ServerConfig &config) {
+	// Retail WGameSetup info box (0x485f20): "<Fy>%s:<C-> %s" lines, mission first
+	vector<pair<string, string>> out;
+	auto strip = [](string label) {
+		while(!label.empty() && (label.back() == ':' || label.back() == ' '))
+			label.pop_back();
+		return label;
+	};
+	const auto *info = game::findMpMap(config.m_map_name);
+	if(info) {
+		out.emplace_back(text("optionsNet_gameType", "Game Type"), gameTypeName(info->type));
+		out.emplace_back(text("mission_maxPlayers", "Max Players"), toString(info->max_players));
+		out.emplace_back(text("mission_name", "Name"), missionName(*info));
+		out.emplace_back(text("mission_author", "Author"), info->author);
+		out.emplace_back(text("mission_description", "Description"),
+						 info->desc_key.empty() ? string() : text(info->desc_key.c_str(), ""));
+	} else {
+		out.emplace_back(text("mission_name", "Name"), mapStem(config.m_map_name));
+	}
+	static const Row rows[] = {row_turn_based,	  row_bandwidth,	row_los,		row_game_points,
+							   row_time_of_day,	  row_friendly_fire, row_ap_regen,	row_team_observer,
+							   row_allow_xp,	  row_custom_chars, row_squad,		row_num_games,
+							   row_respawning,	  row_points_limit, row_turn_time, row_game_time};
+	for(Row row : rows)
+		out.emplace_back(strip(optionLabel(row, config)), optionValue(row, config));
+	return out;
 }
 
 void HostSetupDialog::cycle(int row, int dir) {
@@ -461,7 +509,7 @@ void HostSetupDialog::cycle(int row, int dir) {
 
 bool HostSetupDialog::onInput(const InputEvent &event) {
 	if(event.keyDown(InputKey::esc)) {
-		if(m_page == page_options)
+		if(m_page == page_options && !m_single_page)
 			setPage(page_host);
 		else
 			setVisible(false);
@@ -489,11 +537,19 @@ bool HostSetupDialog::onEvent(const HudEvent &event) {
 				clients = clients * 10 + (c - '0');
 		m_config.m_max_players = clamp(clients > 0 ? clients : 16, 2, 16);
 		applyMapLimits();
-		setPage(page_options);
+		if(m_single_page) {
+			m_accepted = true;
+			setVisible(false);
+		} else {
+			setPage(page_options);
+		}
 		return true;
 	}
 	if(event.source == m_btn_opt_cancel.get()) {
-		setPage(page_host);
+		if(m_single_page)
+			setVisible(false);
+		else
+			setPage(page_host);
 		return true;
 	}
 	if(event.source == m_btn_opt_default.get()) {
@@ -507,7 +563,7 @@ bool HostSetupDialog::onEvent(const HudEvent &event) {
 		return true;
 	}
 	for(int r = 0; r < row_count; r++)
-		if(event.source == m_rows[r].get()) {
+		if(event.source == m_rows[r].get() && !(m_single_page && r == row_map)) {
 			cycle(r, event.value < 0 ? -1 : 1);
 			return true;
 		}

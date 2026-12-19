@@ -409,6 +409,41 @@ void MpServerOptions::load(MemoryStream &sr) {
 	bandwidth = clamp(bandwidth, 1, 4);
 }
 
+void MpGameSetup::save(MemoryStream &sr) const {
+	sr << map_name << game_mode << server_name << password;
+	sr.pack(max_players, squad_size, time_limit, score_limit, turn_based, point_budget);
+	options.save(sr);
+}
+
+void MpGameSetup::load(MemoryStream &sr) {
+	sr >> map_name >> game_mode >> server_name >> password;
+	sr.unpack(max_players, squad_size, time_limit, score_limit, turn_based, point_budget);
+	options.load(sr);
+	sanitize();
+}
+
+void MpGameSetup::sanitize() {
+	if(map_name.size() > 128)
+		map_name.resize(128);
+	if(server_name.size() > 20)
+		server_name.resize(20);
+	if(server_name.size() < 4)
+		server_name.append(4 - server_name.size(), '_');
+	if(password.size() > 32)
+		password.resize(32);
+	max_players = clamp(max_players, 2, 32);
+	squad_size = clamp(squad_size, 1, 6);
+	time_limit = clamp(time_limit, 0.0f, 7200.0f);
+	score_limit = clamp(score_limit, 0, 1000);
+	point_budget = clamp(point_budget, 500, 100000);
+	options.ap_regen = clamp(options.ap_regen, 25, 200);
+	options.num_games = clamp(options.num_games, 1, 100);
+	options.friendly_fire = clamp(options.friendly_fire, 0, 100);
+	options.respawn_delay = clamp(options.respawn_delay, 0, 600);
+	options.turn_time_limit = clamp(options.turn_time_limit, 0, 600);
+	options.squad_select_time = clamp(options.squad_select_time, 0, 3600);
+}
+
 int MpServerOptions::lightingHour(int random_seed) const {
 	// The exact retail hours are not in data; these match the option names.
 	static const int s_hours[] = {12, 5, 12, 19, 23};

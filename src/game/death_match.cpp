@@ -13,6 +13,7 @@
 #include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
+#include "sys/locale.h"
 #include <cctype>
 #include <cmath>
 #include <set>
@@ -24,9 +25,11 @@ namespace {
 	constexpr int kClientMsgDismountVehicle = 2;
 	constexpr int kClientMsgChat = 3;
 	constexpr int kClientMsgSoldierDefs = 4;
+	constexpr int kClientMsgGameSetup = 5;
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
+	constexpr int kServerMsgGameSetup = -102;
 	constexpr size_t kMaxChatLog = 50;
 
 	void pushChatLine(std::deque<string> &log, const string &line) {
@@ -162,7 +165,7 @@ void DeathMatchServer::ClientInfo::save(MemoryStream &sr) const {
 	sr.pack(in_vehicle, vehicle_angle, vehicle_hp);
 	sr << vehicle_type;
 	sr.pack(vehicle_seat, vehicle_id, vehicle_cannon_cooldown);
-	sr.pack(is_spectator, is_ready);
+	sr.pack(is_spectator, is_ready, is_waiting);
 }
 
 void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
@@ -178,6 +181,9 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 					sr.unpack(is_ready);
 				else
 					is_ready = false;
+				is_waiting = false;
+				if(!sr.atEnd())
+					sr.unpack(is_waiting);
 			} else {
 				is_spectator = false;
 				is_ready = false;
@@ -1134,6 +1140,7 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	encodeInt(temp, teamCount());
 	for(int t = 2; t < mp_max_teams; t++)
 		encodeInt(temp, m_team_scores[t]);
+	temp.pack(m_hosted, m_lobby);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -1253,8 +1260,128 @@ string DeathMatchServer::changePassword(const string &command) {
 	if(!m_password_callback)
 		return "[Server]: Password can't be changed on this server.";
 	m_password_callback(pass);
+	m_setup.password = pass;
+	replicateGameSetup(-1);
 	return pass.empty() ? string("[Server]: Password removed.") :
 						  format("[Server]: New password: %", pass);
+}
+
+void DeathMatchServer::setGameSetup(const MpGameSetup &setup, bool hosted) {
+	m_setup = setup;
+	m_setup.map_name = m_world.mapName();
+	m_hosted = hosted;
+	m_lobby = hosted; // a hosted server starts in game_setup
+}
+
+bool DeathMatchServer::isClientWaiting(int client_id) const {
+	auto it = m_client_infos.find(client_id);
+	return it != m_client_infos.end() && it->second.is_waiting;
+}
+
+void DeathMatchServer::replicateGameSetup(int target_id) {
+	auto send = [&](int target, bool with_password) {
+		MpGameSetup copy = m_setup;
+		if(!with_password)
+			copy.password.clear();
+		auto temp = memorySaver();
+		temp << MessageId::update_client_info;
+		encodeInt(temp, kServerMsgGameSetup);
+		copy.save(temp);
+		m_world.sendMessage(temp.data(), target);
+	};
+	// The password goes only to the host (CreateServer box), not to the other players
+	for(const auto &it : m_clients)
+		if(target_id == -1 || it.first == target_id)
+			send(it.first, m_is_admin_callback && m_is_admin_callback(it.first));
+}
+
+void DeathMatchServer::receiveGameSetup(int client_id, MemoryStream &sr) {
+	MpGameSetup setup;
+	setup.load(sr);
+	if(!m_hosted || !m_is_admin_callback || !m_is_admin_callback(client_id)) {
+		sendSystemMessage(client_id, "Only the server host can change the game setup.");
+		return;
+	}
+	// Retail: Mission ... and Options ... are game_setup buttons, i.e. between games
+	if(!m_lobby) {
+		sendSystemMessage(client_id, "The game setup can only be changed between games.");
+		replicateGameSetup(client_id);
+		return;
+	}
+	if(setup.map_name.empty() ||
+	   (setup.map_name != m_world.mapName() && !findMpMap(setup.map_name)))
+		setup.map_name = m_setup.map_name;
+	m_setup = setup;
+	if(m_password_callback)
+		m_password_callback(m_setup.password);
+	if(m_setup_callback)
+		m_setup_callback(m_setup);
+	replicateGameSetup(-1);
+}
+
+void DeathMatchServer::startGame(int requester) {
+	if(!m_hosted || !m_start_callback) {
+		resetMatch();
+		replicateMatchState(-1);
+		return;
+	}
+	if(!m_lobby) {
+		if(requester >= 0)
+			sendSystemMessage(requester, "The game is already in progress.");
+		return;
+	}
+	// Retail Start Game (0x484925): every other player must be Ready (net_playersReady)
+	for(const auto &it : m_clients) {
+		if(it.first == requester ||
+		   (requester < 0 && m_is_admin_callback && m_is_admin_callback(it.first)))
+			continue;
+		auto ci = m_client_infos.find(it.first);
+		if(ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_ready))
+			continue;
+		string msg = locale::get("net_playersReady", "Not all players were ready");
+		if(requester >= 0)
+			sendSystemMessage(requester, msg);
+		else
+			pushChatLine(m_chat_log, msg);
+		return;
+	}
+	m_start_callback();
+}
+
+void DeathMatchServer::enterLobby() {
+	m_lobby = true;
+	for(auto &it : m_client_infos) {
+		it.second.is_waiting = false;
+		it.second.is_ready = false;
+	}
+	for(const auto &it : m_client_infos)
+		replicateClientInfo(it.first, -1);
+	replicateMatchState(-1);
+}
+
+DeathMatchServer::Carry DeathMatchServer::exportCarry() const {
+	Carry out;
+	for(const auto &it : m_clients) {
+		GameClient gc = it.second;
+		for(auto &pc : gc.pcs)
+			pc.setEntityRef(EntityRef());
+		out.clients[it.first] = std::move(gc);
+	}
+	out.soldier_defs = m_soldier_defs;
+	out.team_overrides = m_team_overrides;
+	for(const auto &it : m_client_infos)
+		if(it.second.is_spectator)
+			out.spectators.insert(it.first);
+	out.chat_log = m_chat_log;
+	out.games_played = m_games_played;
+	return out;
+}
+
+void DeathMatchServer::importCarry(Carry carry) {
+	m_carry = std::move(carry);
+	m_chat_log = m_carry.chat_log;
+	m_games_played = m_carry.games_played;
+	m_lobby = false; // Start Game: this mission load is the next game
 }
 
 string DeathMatchServer::teamWinText(int team) const {
@@ -1349,8 +1476,7 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 		return;
 	}
 	if(trimmed == "/start") {
-		resetMatch();
-		replicateMatchState(-1);
+		startGame(-1);
 		return;
 	}
 	if(trimmed == "/ready") {
@@ -1507,6 +1633,17 @@ void DeathMatchServer::tick(double time_diff) {
 	if(!m_turn_based)
 		tickCtbAP(time_diff);
 	tickNaturalHealing(time_diff);
+	// Hosted game over: back to game_setup until the host starts the next game
+	if(m_hosted && m_match_over && !m_lobby)
+		enterLobby();
+	if(m_lobby) {
+		m_match_sync_timer += time_diff;
+		if(m_match_sync_timer >= 0.5) {
+			m_match_sync_timer = 0.0;
+			replicateMatchState(-1);
+		}
+		return;
+	}
 	if(m_all_games_played) {
 		// net.numGames reached: the server stops rematching on this map
 		m_match_sync_timer += time_diff;
@@ -1568,6 +1705,8 @@ void DeathMatchServer::tick(double time_diff) {
 		info.team_id = clientTeamFaction(client_id);
 		info.max_pcs = m_squad_size;
 		vector<PlayableCharacter> &pcs = it.second.pcs;
+		if(info.is_waiting)
+			continue; // game_setup_panel: the squad spawns in the next game
 
 		// net.squadSelectTime: a player without a squad when it runs out becomes an observer
 		if(!info.is_spectator && pcs.empty() && m_options.squad_select_time > 0) {
@@ -2475,6 +2614,8 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				dismountClientVehicle(source_id);
 			} else if(cmd == kClientMsgSoldierDefs && !sr.atEnd()) {
 				receiveSoldierDefs(source_id, sr);
+			} else if(cmd == kClientMsgGameSetup && !sr.atEnd()) {
+				receiveGameSetup(source_id, sr);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
 				string msg;
 				sr >> msg;
@@ -2492,6 +2633,8 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 						// The GUI host's own client (see ServerConfig::m_local_admin)
 						if(msg.compare(0, 9, "/password") == 0)
 							sendSystemMessage(source_id, changePassword(msg));
+						else if(msg == "/start")
+							startGame(source_id);
 						else
 							sendChatMessage(msg);
 					} else if(msg.compare(0, 9, "/password") == 0) {
@@ -2710,6 +2853,23 @@ void DeathMatchServer::replicateClientInfo(int client_id, int target_id) {
 void DeathMatchServer::onClientConnected(int client_id, const string &nick_name) {
 	GameModeServer::onClientConnected(client_id, nick_name);
 	ClientInfo info;
+	bool carried = false;
+	if(auto it = m_carry.clients.find(client_id); it != m_carry.clients.end()) {
+		// Back from a mission reload: the squad, sheets and team of the last game
+		GameClient gc = std::move(it->second);
+		gc.nick_name = nick_name;
+		m_clients[client_id] = std::move(gc);
+		m_carry.clients.erase(it);
+		if(auto dit = m_carry.soldier_defs.find(client_id); dit != m_carry.soldier_defs.end())
+			m_soldier_defs[client_id] = dit->second;
+		if(auto tit = m_carry.team_overrides.find(client_id); tit != m_carry.team_overrides.end())
+			m_team_overrides[client_id] = tit->second;
+		info.is_spectator = m_carry.spectators.count(client_id) > 0;
+		replicateClient(client_id, -1);
+		carried = true;
+	}
+	// Retail game_setup_panel: a player who joins a hosted game in progress waits for its end
+	info.is_waiting = m_hosted && !carried && !m_lobby && !m_match_over;
 	info.team_id = clientTeamFaction(client_id);
 	info.max_pcs = m_squad_size;
 	m_client_infos[client_id] = info;
@@ -2718,6 +2878,7 @@ void DeathMatchServer::onClientConnected(int client_id, const string &nick_name)
 	for(const auto &it : m_client_infos)
 		replicateClientInfo(it.first, client_id);
 	replicateMatchState(client_id);
+	replicateGameSetup(client_id);
 }
 
 void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
@@ -2898,8 +3059,13 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					for(int t = 2; t < mp_max_teams && !sr.atEnd(); t++)
 						m_team_scores[t] = decodeInt(sr);
 				}
+				if(!sr.atEnd())
+					sr.unpack(m_hosted, m_lobby);
 				s_dm_client_join_state[this].has_match_state = true;
 			}
+		} else if(client_id == kServerMsgGameSetup) {
+			if(!sr.atEnd())
+				m_setup.load(sr);
 		} else if(client_id == kServerMsgChat) {
 			if(!sr.atEnd()) {
 				string line;
@@ -3129,12 +3295,25 @@ bool DeathMatchClient::isClientReady(int client_id) const {
 	return it != m_client_infos.end() && it->second.is_ready;
 }
 
+bool DeathMatchClient::isClientWaiting(int client_id) const {
+	auto it = m_client_infos.find(client_id);
+	return it != m_client_infos.end() && it->second.is_waiting;
+}
+
+void DeathMatchClient::sendGameSetup(const MpGameSetup &setup) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgGameSetup);
+	setup.save(temp);
+	m_world.sendMessage(temp.data());
+}
+
 string DeathMatchClient::connectStatus(int client_id) const {
 	// gui_text connectList_* / misc_observer / scoreList_lobbyTeam
 	auto info = m_client_infos.find(client_id);
 	if(info != m_client_infos.end() && info->second.is_spectator)
 		return "Observer Mode";
-	if(m_match_over)
+	if(m_match_over || m_lobby || (info != m_client_infos.end() && info->second.is_waiting))
 		return "Waiting in Lobby";
 	auto cit = m_clients.find(client_id);
 	if(cit == m_clients.end() || cit->second.pcs.empty())

@@ -325,14 +325,16 @@ void Client::beginFrame() {
 					}
 				}
 			} else if(chunk.type() == ChunkType::level_info) {
+				// The server reloaded the mission (retail game_setup Start Game): load the map
+				// again, also when it is the same one, and answer level_loaded
 				LevelInfoChunk new_info;
 				new_info.load(chunk);
-				if(new_info.map_name != m_level_info.map_name)
-					m_mode = Mode::waiting_for_world_update;
+				m_mode = Mode::waiting_for_world_update;
 				m_level_info = new_info;
-
-				//TODO: message about changed map first?
+				if(m_world)
+					m_world->setReplicator(nullptr);
 				m_world.reset();
+				m_remote_interp.clear();
 				break;
 			} else if(chunk.type() == ChunkType::message) {
 				if(m_world)
