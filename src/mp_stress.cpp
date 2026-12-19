@@ -628,6 +628,9 @@ int main(int argc, char **argv) {
 	int timeout_count = 0;
 	int orders_fight = 0;
 	int squads_submitted = 0;
+	// Bots that submitted a squad (a churned bot resubmits after reconnecting, so this is the
+	// count the player_list Ready check compares with, not squads_submitted)
+	std::set<int> submitted_bots;
 	MatchChecks checks;
 
 	using Clock = std::chrono::steady_clock;
@@ -739,6 +742,7 @@ int main(int argc, char **argv) {
 									slot.squad_sent = true;
 									slot.pc_added = true;
 									squads_submitted++;
+									submitted_bots.insert(i);
 								}
 							}
 							if(self_hosted && tick % 10 == 0) {
@@ -911,7 +915,7 @@ int main(int argc, char **argv) {
 		if(checks.los_checks == 0 || checks.los_failures > 0)
 			check_failures.push_back("line of sight shares enemy vision");
 		int waiting_bots = opts.hosted && opts.clients > 2 ? 1 : 0; // the late joiner
-		if((int)checks.ready_status.size() < squads_submitted - waiting_bots)
+		if((int)checks.ready_status.size() < (int)submitted_bots.size() - waiting_bots)
 			check_failures.push_back("player_list status never reached Ready");
 		if(opts.respawn && checks.respawns == 0)
 			check_failures.push_back("nobody respawned");
