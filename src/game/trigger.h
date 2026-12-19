@@ -66,6 +66,11 @@ class Trigger : public Entity {
 	// max HP ("Vehicle Attributes") and "Requires Repair Object" flag; -1 / false when absent
 	int vehicleHP() const { return m_vehicle_hp; }
 	int vehicleMaxHP() const { return m_vehicle_max_hp; }
+	void setVehicleHP(int hp, int max_hp = -1) {
+		m_vehicle_hp = hp;
+		if(max_hp > 0)
+			m_vehicle_max_hp = max_hp;
+	}
 	bool requiresRepair() const { return m_requires_repair; }
 	void setRequiresRepair(bool on) { m_requires_repair = on; }
 
