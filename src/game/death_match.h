@@ -275,6 +275,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	const MpXpState *mpXpState(EntityRef) const;
 	// The XP state of a soldier at the start of a game (the sheet's XP and its level)
 	static MpXpState newMpXpState(int sheet_xp);
+	// ... with the sheet's unspent level-up points and perk counter (review sheet, fin22)
+	static MpXpState newMpXpState(const CustomSoldierDef &sheet);
 	// Adds XP to `st` and applies the level-ups (retailApplyLevelUp with `sheet`); returns the
 	// number of levels gained
 	static int applyMpXP(MpXpState &st, const SoldierRPG &sheet, int amount);

@@ -173,6 +173,11 @@ class World {
 	void driftTeamAlignment(double time_diff);
 	// Hook for retail "Change Team": moves an actor / turret to retail team `team` and re-signs it.
 	void setRetailTeam(EntityRef ref, int team);
+	// Retail random encounter teams (0x4f7690): the all-hostile 9 x 9 matrix
+	// (FactionRelations::setRetailEncounterAlignment), every team actor re-signed
+	void applyRetailEncounterAlignment();
+	// Retail player `player` belongs to team `team` (the "Change Player" table)
+	void setRetailPlayerTeam(int player, int team);
 	// Recomputes the faction of a team actor / turret from its retail team (attaches an AI brain
 	// to actors that became hostile / neutral, detaches it from actors that joined the squad's side).
 	void resignTeamEntity(ThinkingEntity &entity);

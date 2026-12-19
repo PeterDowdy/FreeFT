@@ -149,6 +149,30 @@ void FactionRelations::setTeams(vector<string> names, vector<vector<int>> alignm
 	m_squad_team = clamp(squad_team, 0, max(count - 1, 0));
 }
 
+void FactionRelations::setRetailEncounterAlignment() {
+	int count = max(teamCount(), retail_team_count);
+	vector<string> names = m_team_names;
+	names.resize(count);
+	for(int n = 0; n < count; n++)
+		if(names[n].empty())
+			names[n] = n == 0 ? string("No Team") : format("Team %", n);
+	vector<vector<int>> matrix(count, vector<int>(count, 0));
+	for(int i = 0; i < count; i++)
+		for(int j = 0; j < count; j++)
+			matrix[i][j] = i == j ? 1 : -10;
+	matrix[0][0] = -10;
+	int squad_team = isValid() ? m_squad_team : 1;
+	setTeams(std::move(names), std::move(matrix), squad_team);
+}
+
+void FactionRelations::setPlayerTeam(int player, int team) {
+	if(player < 0 || player > 64)
+		return;
+	if((int)m_player_team.size() <= player)
+		m_player_team.resize(player + 1, 0);
+	m_player_team[player] = team;
+}
+
 void FactionRelations::load(CXmlNode node) {
 	*this = {};
 	auto values_attrib = node.tryAttrib("team_alignment");

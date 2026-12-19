@@ -8,6 +8,7 @@
 #include "game/character.h"
 #include "game/character_rules.h"
 #include "game/death_match.h"
+#include "game/mp_char_sheet.h"
 #include "game/game_mode.h"
 #include "game/mp_options.h"
 #include "game/item.h"
@@ -62,6 +63,7 @@ struct StressOptions {
 	bool medic = false;  // bots use First Aid on their wounded soldiers
 	bool skills = false; // Allow XP on; even bots sneak (MP sneak detection, kill XP)
 	bool chems = false;  // bot00 uses a chem, a book and a trap from a hand, then disarms it
+	bool review_sheet = false; // bot00's first soldier is leveled on the MP review sheet (fin22)
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -153,6 +155,9 @@ void printUsage(const char *prog) {
 		   "  --chems             bot00's soldier uses Buffout, a book and a Remote Det. Trap\n"
 		   "                      from a hand; the server's timed stages, the replicated sheet\n"
 		   "                      and the Traps skill on the set trap are checked (self-hosted)\n"
+		   "  --review-sheet      bot00's first soldier gets 3 x Level +, skill points and a perk\n"
+		   "                      on the MP review sheet (Edit Char.); the server must keep its\n"
+		   "                      XP, level HP and unspent points (Custom Characters on)\n"
 		   "  --desync            bot01 reports out of sync; the others must see it once\n"
 		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
@@ -222,6 +227,9 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--chems") == 0) {
 			opts.chems = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--review-sheet") == 0) {
+			opts.review_sheet = true;
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--medic") == 0) {
 			opts.medic = true;
@@ -358,6 +366,10 @@ struct MatchChecks {
 	int chem_str0 = 0, chem_str1 = 0, chem_skill0 = 0, chem_traps0 = 0;
 	bool chem_used = false, chem_replicated = false, chem_crash = false, chem_ended = false;
 	bool book_used = false, book_replicated = false, trap_set = false, trap_disarmed = false;
+	// --review-sheet (fin22): the leveled soldier as sent and as the server keeps it
+	bool sheet_sent = false;
+	CustomSoldierDef sheet_def;
+	int sheet_level = 0, sheet_seen = 0, sheet_wrong = 0;
 	int chem_hp_failures = 0, chem_trap_tries = 0;
 	// fin18: a chem and a book used straight from the backpack (inventory screen)
 	bool pack_chem_used = false, pack_book_used = false;
@@ -679,6 +691,14 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 			continue;
 		checks.sheet_checks++;
 		const auto *xp = dms.mpXpState(actor->ref());
+		if(checks.sheet_sent && def->name == checks.sheet_def.name) {
+			checks.sheet_seen++;
+			const auto &want = checks.sheet_def;
+			if(def->xp != want.xp || def->hp_bonus != want.hp_bonus || !xp ||
+			   xp->level != checks.sheet_level || (xp->gained == 0 && (xp->skill_points != want.skill_points ||
+			   xp->perk_points != want.perk_points)))
+				checks.sheet_wrong++;
+		}
 		int level_hp = xp ? xp->level_hp : 0; // Allow XP level-ups of this game
 		if(actor->maxHitPoints() !=
 		   soldierMaxHitPoints(*def) + level_hp + dms.mpEffectMaxHPDelta(actor->ref()))
@@ -956,7 +976,7 @@ int main(int argc, char **argv) {
 			cfg.m_squad_size = opts.squad_size;
 			// premade pool only (retail default); --medic buys a First Aid Kit, which needs the
 			// store and so Custom Characters on (retail5 R5.6: no equipment step otherwise)
-			cfg.m_options.custom_chars = opts.medic;
+			cfg.m_options.custom_chars = opts.medic || opts.review_sheet;
 			cfg.m_options.squad_select_time = 0;
 		}
 		if(opts.los >= 0)
@@ -1178,6 +1198,23 @@ int main(int argc, char **argv) {
 										def.hands[0] = hands[0];
 										def.hands[1] = (int)def.items.size() - 1;
 									}
+								if(opts.review_sheet && i == 0 && !squad.empty()) {
+									// Edit Char.: Level + three times, the points into the
+									// first skill but one step, a perk if one is due
+									MpCharSheet sheet(squad[0]);
+									for(int l = 0; l < 3; l++)
+										sheet.levelUp();
+									while(sheet.raiseSkill(0))
+										;
+									sheet.lowerSkill(0);
+									if(auto perks = sheet.eligiblePerks(); !perks.empty())
+										sheet.choosePerk(perks[0]);
+									squad[0] = sheet.def();
+									squad[0].name = "Sheet00";
+									checks.sheet_def = squad[0];
+									checks.sheet_level = sheet.level();
+									checks.sheet_sent = true;
+								}
 								if(dmc->submitSquad(squad, team) > 0) {
 									slot.squad_sent = true;
 									slot.pc_added = true;
@@ -1411,6 +1448,8 @@ int main(int argc, char **argv) {
 			if(checks.levelup_requests > 0 && checks.levelups_applied == 0)
 				check_failures.push_back("level-up spending never reached the server sheet");
 		}
+		if(opts.review_sheet && (checks.sheet_seen == 0 || checks.sheet_wrong > 0))
+			check_failures.push_back("the review sheet's level-ups did not reach the server");
 		if(opts.chems) {
 			if(!checks.chem_used || checks.chem_hp_failures > 0)
 				check_failures.push_back("Buffout from a hand did not raise ST on the server");
@@ -1498,6 +1537,12 @@ int main(int argc, char **argv) {
 				   "sheets spent\n",
 				   checks.steal_requests, checks.steals_caught, checks.levelup_requests,
 				   checks.levelups_applied);
+		if(opts.review_sheet)
+			printf("Review sheet:       level %d, XP %d, level HP %d, %d skill / %d perk points; "
+				   "%d server checks, %d wrong\n",
+				   checks.sheet_level, checks.sheet_def.xp, checks.sheet_def.hp_bonus,
+				   checks.sheet_def.skill_points, checks.sheet_def.perk_points, checks.sheet_seen,
+				   checks.sheet_wrong);
 		if(opts.chems)
 			printf("Chems / book / trap: buffout used=%d replicated=%d crash=%d ended=%d; "
 				   "book used=%d replicated=%d; trap set=%d disarmed=%d\n",

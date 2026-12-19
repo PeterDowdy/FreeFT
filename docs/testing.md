@@ -36,7 +36,8 @@ The other options run one group of checks and exit. `<map>` is a map file name s
 
 | Option | What it checks |
 |---|---|
-| `--items <map>` | Retail item rules (chems and books, natural punches / kicks and melee modes, traps and their disarming), the SentryAI state across a save, and the attack command (out-of-reach targets, refusal message, run bit, turn-based approach AP) |
+| `--items <map>` | Retail item rules (chems and books, natural punches / kicks and melee modes, traps and their disarming), the SentryAI state across a save, the attack command (out-of-reach targets, refusal message, run bit, turn-based approach AP), and the turn-based move cut where the AP run out, with the Alt-click reserve of the weapon mode's AP |
+| `--encounters <map>` | A random encounter with four forces on a missionY map (e.g. `missionY01.xml`): each force's own player and team by its alignment (good on the squad's side, bad, critter), the all-hostile team matrix, two forces fighting each other, and a mid-mission save / load keeping it all |
 | `--specials <map>` | World-map specials and traders: each fires only in its own world-map cell, the marker and its save |
 | `--reentry <map>` | Leave a location map and come back: it is as it was left (units, bodies, doors, containers, triggers) |
 | `--teams <map>` | Trigger team actions: alignment, Change Team, saved state |
@@ -47,7 +48,7 @@ The other options run one group of checks and exit. `<map>` is a map file name s
 | `--ladders <map\|all>` | Climbs every ladder of the map up and down |
 | `--arrivals <map\|all>` | Squad arrival placement: spawn slots, ring search, the vehicle |
 | `--npcs <map>` | Every actor has its retail sprite (unique actors, armour combos), a Looter takes its tagged item from a corpse, a Glowing One squad member doses NPCs |
-| `--help` | Usage (it does not list every option; this table does) |
+| `--help` | Usage, with every option above |
 
 ## freeft_mp_stress: multiplayer checks
 
@@ -61,10 +62,12 @@ different `--port` for runs that overlap.
 | Out-of-sync report | `./freeft_mp_stress --desync --clients 3 --ticks 1500 --churn 0 --verify` |
 | Hosted game (lobby, mission change, Start Game, late joiner) | `./freeft_mp_stress --hosted --clients 4 --squad-size 2 --map Skirmish/Junkyard.xml --ticks 2400 --churn 0 --verify` |
 | Chems, books and traps from a hand | `./freeft_mp_stress --chems --clients 4 --respawn` |
+| MP review sheet (Edit Char.): Level +, skill and perk points reach the server | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
 
-`--hosted` implies `--squads`. Its checks run with `--verify`, and the late-joiner check needs more
-than 2 clients. `--desync` needs `--churn 0`, because a reconnect is a new player. The default
-map is `mission02.mod`.
+`--hosted`, `--skills`, `--chems`, `--medic`, `--desync` and `--review-sheet` imply `--squads`;
+`--review-sheet` turns Custom Characters on. The `--hosted` checks run with `--verify`, and the
+late-joiner check needs more than 2 clients. `--desync` needs `--churn 0`, because a reconnect is
+a new player. The default map is `mission02.mod`.
 
 ## Full regression set
 
@@ -78,6 +81,7 @@ pass (0 failures, `RESULT: PASS`):
 ./freeft_sp_test --specials mission01.xml
 for m in mission01.xml MissionZ03.xml bunker02.xml; do ./freeft_sp_test --reentry $m; done
 ./freeft_sp_test --teams mission01.xml
+./freeft_sp_test --encounters missionY01.xml
 for m in mission10.xml mission06.xml mission23.xml; do ./freeft_sp_test --breakables $m; done
 for b in bunker01.xml bunker03.xml; do ./freeft_sp_test --bunker-vehicles $b; done
 ./freeft_sp_test --endings all
@@ -90,6 +94,7 @@ for m in mission06.xml mission11.xml mission23.xml; do ./freeft_sp_test --npcs $
 ./freeft_mp_stress --desync --clients 3 --ticks 1500 --churn 0 --verify --port 29412
 ./freeft_mp_stress --hosted --clients 4 --squad-size 2 --map Skirmish/Junkyard.xml --ticks 2400 --churn 0 --verify --port 29413
 ./freeft_mp_stress --chems --clients 4 --respawn --port 29414
+./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify --port 29415
 ```
 
 The longest runs (`--all --tb 2 --ticks 1500`, `--endings all`) take several minutes each.

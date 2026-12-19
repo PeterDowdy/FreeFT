@@ -3716,6 +3716,47 @@ float Controller::walkDistance(const Actor *actor, const float3 &target) const {
 	return len;
 }
 
+float Controller::moveReserveAP(const Actor *actor) const {
+	auto *sp = singlePlayerMode();
+	if(!actor || !sp)
+		return 0.0f;
+	// The mode the attack click would use (pickAttackMode / resolveAttackMode there)
+	const Weapon &weapon = actor->inventory().weapon();
+	Maybe<AttackMode> mode;
+	if(m_prefer_burst) {
+		if(weapon.proto().attack_modes & AttackMode::burst)
+			mode = AttackMode::burst;
+		else if(auto alt = weapon.proto().alternateMeleeMode())
+			mode = *alt;
+	}
+	if(!mode) {
+		if(auto valid = actor->validateAttackMode(none))
+			mode = *valid;
+		else if(auto modes = weapon.attackModes(); modes & AttackMode::single)
+			mode = AttackMode::single;
+		else if(modes & AttackMode::burst)
+			mode = AttackMode::burst;
+		else if(modes & AttackMode::throwing)
+			mode = AttackMode::throwing;
+		else
+			mode = AttackMode::punch;
+	}
+	bool kick_special = *mode == AttackMode::kick && m_prefer_burst && actor->kickWeapon() &&
+						actor->kickWeapon()->alternateMeleeMode();
+	return float(sp->weaponAPCost(actor, *mode, sp->aimZone(actor), kick_special));
+}
+
+int3 Controller::cutMoveTarget(const Actor *actor, const int3 &target, float share) const {
+	if(!actor || share >= 1.0f)
+		return target;
+	Path path;
+	if(!m_world->findPath(path, int3(actor->pos()), target, actor->ref()) || path.empty())
+		return int3(actor->pos());
+	PathPos path_pos;
+	path.follow(path_pos, path.length() * max(share, 0.0f));
+	return int3(path.pos(path_pos));
+}
+
 void Controller::showHudNotification(string text, float duration, bool log_to_combat) {
 	if(text.starts_with("Interface: "))
 		return;
@@ -5088,6 +5129,9 @@ void Controller::onInput(const InputEvent &event) {
 									   rpg && rpg->sneaking,
 									   rpg && retailPerkRank(*rpg, "Silent Running") > 0);
 			}
+			// Alt (click flag 0x40) is the move command's reserve bit (0x631610 +0x17 bit 2)
+			bool alt_held =
+				event.pressed(InputModifier::lalt) || event.pressed(InputModifier::ralt);
 			auto *sp = singlePlayerMode();
 			bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
 			bool multi_sel = sp && !multi_all && m_selected_pcs.size() > 1;
@@ -5123,18 +5167,22 @@ void Controller::onInput(const InputEvent &event) {
 						int side = (slot % 2 == 1) ? 1 : -1;
 						offset = int3(side * ring * 3, 0, -ring * 2);
 					}
+					int3 member_target = wpos + offset;
 					if(uses_ap) {
 						SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
 						if(!mrpg || mrpg->unconscious ||
 						   (mrpg->in_vehicle && pc_idx != sp->activePCIndex()))
 							continue;
-						float member_ap = sp->movementAPCost(
-							member->entityRef(), walkDistance(member_actor, float3(wpos + offset)));
-						if(mrpg->ap < member_ap)
+						// fin22: each member walks what his AP pay for, keeping the Alt
+						// reserve (0x55ba20)
+						float share = sp->chargeMoveAP(
+							member->entityRef(), walkDistance(member_actor, float3(member_target)),
+							alt_held ? moveReserveAP(member_actor) : 0.0f);
+						if(share <= 0.0f)
 							continue;
-						mrpg->ap = max(0.0f, mrpg->ap - member_ap);
+						member_target = cutMoveTarget(member_actor, member_target, share);
 					}
-					m_world->sendOrder(new MoveOrder(wpos + offset, run), member->entityRef());
+					m_world->sendOrder(new MoveOrder(member_target, run), member->entityRef());
 					slot++;
 					moved_count++;
 				}
@@ -5146,13 +5194,14 @@ void Controller::onInput(const InputEvent &event) {
 					return;
 				}
 			} else {
-				if(sp) {
-					float move_ap = 2.0f;
-					if(actor) {
-						float3 target_pos = float3(wpos);
-						move_ap = sp->movementAPCost(walkDistance(actor, target_pos));
-					}
-					if(uses_ap && !sp->spendAP(move_ap)) {
+				if(sp && uses_ap && actor) {
+					// fin22: the move walks what the AP pay for (0x55ba20: it stops at 0 AP, or
+					// before the AP drop below the Alt-click reserve of the active weapon mode)
+					float walk = walkDistance(actor, float3(wpos));
+					float move_ap = sp->movementAPCost(walk);
+					float share = sp->chargeMoveAP(m_actor_ref, walk,
+												   alt_held ? moveReserveAP(actor) : 0.0f);
+					if(share <= 0.0f) {
 						showHudNotification(
 							sp->combatMode() == CombatMode::turn_based ?
 								stdFormat(
@@ -5161,6 +5210,7 @@ void Controller::onInput(const InputEvent &event) {
 								stdFormat("Not enough AP to move (%.1f AP)", move_ap));
 						return;
 					}
+					wpos = cutMoveTarget(actor, wpos, share);
 				}
 				m_world->sendOrder(new MoveOrder(wpos, run), m_actor_ref);
 			}

@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/chr_format.h"
+#include "game/perks.h"
 #include "game/sprite_colors.h"
 
 #include <algorithm>
@@ -145,12 +146,29 @@ const MpRaceRules &mpRaceRules(const string &race) {
 
 string mpSpecialError(const CustomSoldierDef &s) {
 	const auto &rules = mpRaceRules(s.race);
+	// The creator's SPECIAL: without the Gain perks taken on the review sheet (fin22; Gain X
+	// +1, Death Sense PE +2, as DeathMatchServer::applyMpLevelUp)
+	int special[CustomSoldierDef::kNumSpecial];
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		special[i] = s.special[i];
+	static const char *gains[7] = {"Gain Strength", "Gain Perception",	"Gain Endurance",
+								   "Gain Charisma", "Gain Intelligence", "Gain Agility",
+								   "Gain Luck"};
+	for(const auto &id : s.perks) {
+		const PerkDef *perk = PerkDatabase::instance().findPerk(id);
+		string name = perk ? perk->name : id;
+		for(int i = 0; i < 7; i++)
+			if(name == gains[i])
+				special[i]--;
+		if(name == "Death Sense")
+			special[1] -= 2;
+	}
 	int total = 0;
 	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
-		if(s.special[i] < rules.min[i] || s.special[i] > rules.max[i])
+		if(special[i] < rules.min[i] || special[i] > rules.max[i])
 			return format("% must be %..% for this race", s_special_short[i], rules.min[i],
 						  rules.max[i]);
-		total += s.special[i];
+		total += special[i];
 	}
 	if(total > rules.pool)
 		return format("SPECIAL uses % of % points", total, rules.pool);
@@ -266,6 +284,14 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 	}
 	if(s.xp > 0)
 		root.addAttrib("xp", s.xp);
+	if(s.hp_bonus > 0)
+		root.addAttrib("hp_bonus", s.hp_bonus);
+	if(s.skill_points > 0)
+		root.addAttrib("skill_points", s.skill_points);
+	if(s.perk_points > 0)
+		root.addAttrib("perk_points", s.perk_points);
+	if(s.levels_since_perk != 1)
+		root.addAttrib("levels_since_perk", s.levels_since_perk);
 	if(s.explicit_hands)
 		root.addAttrib("hands", doc.own(format("% %", s.hands[0], s.hands[1])));
 	if(!s.colors.empty())
@@ -311,6 +337,9 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	readInts("retail_counts", loaded.item_counts);
 	readInts("retail_values", loaded.item_values);
 	loaded.xp = clamp(root.tryAttrib<int>("xp", 0), 0, 10000000);
+	loaded.skill_points = clamp(root.tryAttrib<int>("skill_points", 0), 0, 100000);
+	loaded.perk_points = clamp(root.tryAttrib<int>("perk_points", 0), 0, 50);
+	loaded.levels_since_perk = clamp(root.tryAttrib<int>("levels_since_perk", 1), 0, 50);
 	if(auto hands = root.tryAttrib("hands")) {
 		int h[2] = {-1, -1};
 		if(sscanf(string(hands).c_str(), "%d %d", &h[0], &h[1]) == 2) {
@@ -418,6 +447,11 @@ void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
 		for(int i = 0; i < n; i++)
 			encodeInt(sr, (*v)[i]);
 	}
+	// The review sheet's level-ups (fin22): HP from levels, unspent points, perk counter
+	encodeInt(sr, s.hp_bonus);
+	encodeInt(sr, s.skill_points);
+	encodeInt(sr, s.perk_points);
+	encodeInt(sr, s.levels_since_perk);
 }
 
 void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
@@ -474,6 +508,10 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 		for(int &x : *v)
 			x = clamp(decodeInt(sr), 0, 10000000);
 	}
+	s.hp_bonus = clamp(decodeInt(sr), 0, 999);
+	s.skill_points = clamp(decodeInt(sr), 0, 100000);
+	s.perk_points = clamp(decodeInt(sr), 0, 50);
+	s.levels_since_perk = clamp(decodeInt(sr), 0, 50);
 	clampStr(s.name, 32);
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);

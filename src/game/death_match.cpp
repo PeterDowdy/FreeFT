@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/death_match.h"
+#include "game/mp_char_sheet.h"
 #include "game/mp_screens.h"
 #include "game/retail_formulas.h"
 #include "game/actor.h"
@@ -3134,9 +3135,15 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 		if(sr.atEnd())
 			return;
 		loadSoldier(sr, def);
-		// Level HP bonus comes from the pool, never from the client
+		// Level HP: the pool's for a premade, plus what the levels gained on the review sheet
+		// can give (Level +, fin22); never more than the sheet's END / Lifegiver allow
 		const CustomSoldierDef *premade = findPremade(def);
-		def.hp_bonus = premade ? premade->hp_bonus : 0;
+		{
+			int base_hp = premade ? premade->hp_bonus : 0, base_xp = premade ? premade->xp : 0;
+			int gained = mpMaxLevelHP(def, mpLevelForXP(def.xp)) -
+						 mpMaxLevelHP(def, mpLevelForXP(min(base_xp, def.xp)));
+			def.hp_bonus = clamp(def.hp_bonus, base_hp, base_hp + max(0, gained));
+		}
 		// Kit stack counts and values come from the pool too (unit cost 0x4d8230)
 		mpApplyKitStacks(def);
 		if(!m_options.custom_chars && !premade && !mpPremadePool().empty()) {

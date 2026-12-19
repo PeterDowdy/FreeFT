@@ -45,6 +45,7 @@
 #include "game/retail_list_scroll.h"
 #include "game/save_info.h"
 #include "game/faction.h"
+#include "game/mp_char_sheet.h"
 #include "game/retail_entities.h"
 #include "game/retail_media.h"
 #include "game/sprite.h"
@@ -5727,6 +5728,122 @@ static void testFin21AttackCommandRunApMessage() {
 	CHECK(string(retailAttackFlagKey(attack_bad_ap)) == "CombatFailBadAP");
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin22EncounterTeams() {
+	printf("Testing fin22 random encounter teams (0x4f7690)...\n");
+	using namespace game;
+	int next = 3;
+	CHECK(retailEncounterTeam("good", next) == 1 && retailEncounterTeam("Bad", next) == 2);
+	CHECK(retailEncounterTeam("critter", next) == 3 && retailEncounterTeam("critter", next) == 4);
+	CHECK(retailEncounterTeam("bad", next) == 2 && next == 5); // bad forces share team 2
+	CHECK(retailEncounterTeam("neutral", next) == 0);
+	next = 8;
+	CHECK(retailEncounterTeam("critter", next) == 8 && retailEncounterTeam("critter", next) == 8);
+	// The matrix: 1 on the diagonal, -10 elsewhere, [0][0] -10 (base and current); a map with
+	// only 2 teams grows to 9
+	FactionRelations rel;
+	rel.setTeams({"No Team", "BOS"}, {{0, 0}, {0, 10}}, 1);
+	rel.setRetailEncounterAlignment();
+	CHECK(rel.teamCount() == 9 && rel.squadTeam() == 1 && rel.teamName(1) == "BOS");
+	CHECK(rel.baseAlignment(0, 0) == -10 && rel.baseAlignment(4, 4) == 1 && rel.baseAlignment(2, 3) == -10);
+	CHECK(rel.alignmentTowards(3, 2) == -10 && rel.alignmentTowards(1, 2) == -10);
+	// Factions: a bad (team 2) and a critter (team 3) force are hostile to the squad and to each
+	// other; a good force (team 1) is the squad's side
+	int bad = rel.factionOf(2), critter = rel.factionOf(3), good = rel.factionOf(1);
+	CHECK(good == 0 && bad > 0 && critter > 0 && bad != critter);
+	CHECK(rel.hostile(bad, critter) && rel.hostile(critter, bad) && rel.hostile(0, bad) &&
+		  rel.hostile(critter, 0) && !rel.hostile(bad, bad));
+	rel.setPlayerTeam(5, 4);
+	CHECK(rel.teamOfPlayer(5) == 4 && rel.teamOfPlayer(1) == 1);
+	g_passed++; printf("  PASS\n"); }
+
+static void testFin22AltMoveReserve() {
+	printf("Testing fin22 Alt-click move reserve (0x546100, 0x55ba20)...\n");
+	using namespace game;
+	// The move stops before AP - step < reserve; without a reserve at 0 AP
+	CHECK(retailMoveWalkFraction(10.0f, 4.0f, 4.0f) == 1.0f);
+	CHECK(fabsf(retailMoveWalkFraction(6.0f, 4.0f, 4.0f) - 0.5f) < 1e-6f);
+	CHECK(retailMoveWalkFraction(4.0f, 4.0f, 4.0f) == 0.0f);
+	CHECK(retailMoveWalkFraction(3.0f, 4.0f, 4.0f) == 0.0f);
+	CHECK(fabsf(retailMoveWalkFraction(2.0f, 8.0f, 0.0f) - 0.25f) < 1e-6f);
+	CHECK(retailMoveWalkFraction(2.0f, 8.0f, 0.0f) == retailApproachWalkFraction(2.0f, 8.0f));
+	CHECK(retailMoveWalkFraction(1.0f, 0.0f, 5.0f) == 1.0f);
+	g_passed++; printf("  PASS\n"); }
+
+static void testFin22MpReviewSheet() {
+	printf("Testing fin22 MP review sheet (WCharacter flags 0x60, 0x460970, 0x4639e0)...\n");
+	using namespace game;
+	CustomSoldierDef def;
+	def.name = "Sheet";
+	def.race = "human";
+	int special[7] = {6, 6, 6, 5, 7, 5, 5};
+	for(int i = 0; i < 7; i++)
+		def.special[i] = special[i];
+	def.tag_skills = {0};
+	CHECK(mpSpecialError(def).empty());
+	MpCharSheet sheet(def);
+	CHECK(sheet.level() == 1 && sheet.skillPoints() == 0 && sheet.canLevelUp());
+	CHECK(!sheet.raiseSkill(0) && !sheet.lowerSkill(0)); // no points, the open values are the floor
+	// Level +: the XP of level 2 and its level-up (HP, skill points)
+	CHECK(sheet.levelUp() && sheet.level() == 2 && sheet.def().xp == retail::xpForLevel(2));
+	SoldierRPG rpg = mpSheetSoldier(def, 1);
+	int rate = retailDerivedStats(rpg).skill_rate;
+	CHECK(sheet.skillPoints() == rate && rate > 0);
+	CHECK(sheet.def().hp_bonus == retail::hpPerLevel(6, false, 0));
+	CHECK(mpCharacterValue(sheet.def()) > mpCharacterValue(def)); // Pts. grow with the XP
+	// Spin: a tagged skill moves by 2; down gives the points back, never under the open value
+	int s0 = def.skills[0], s1 = def.skills[1];
+	CHECK(sheet.raiseSkill(0) && sheet.def().skills[0] == s0 + 2);
+	CHECK(sheet.skillPoints() == rate - retail::skillPointCost(s0));
+	CHECK(sheet.lowerSkill(0) && sheet.def().skills[0] == s0 && sheet.skillPoints() == rate);
+	CHECK(!sheet.lowerSkill(0));
+	CHECK(sheet.raiseSkill(1) && sheet.def().skills[1] == s1 + 1);
+	// Level + takes a new snapshot: what was bought before stays
+	CHECK(sheet.levelUp() && sheet.level() == 3);
+	CHECK(!sheet.lowerSkill(1) && sheet.skillFloor(1) == s1 + 1);
+	// Perk points come with the perk rate; the chooser is due, until closed without a perk
+	while(sheet.perkPoints() == 0 && sheet.level() < 10)
+		sheet.levelUp();
+	CHECK(sheet.perkPoints() == 1 && sheet.perkChooserDue());
+	auto perks = sheet.eligiblePerks();
+	CHECK(!perks.empty());
+	CHECK(sheet.choosePerk(perks[0]) && sheet.perkPoints() == 0 && !sheet.perkChooserDue());
+	CHECK(sheet.def().perks.size() == 1);
+	// A Gain perk raises the SPECIAL over the creator's pool; the server check takes it off
+	{
+		CustomSoldierDef gained = def;
+		gained.special[0]++;
+		CHECK(!mpSpecialError(gained).empty());
+		gained.perks = {"Gain Strength"};
+		CHECK(mpSpecialError(gained).empty());
+	}
+	// The points and the perk counter go with the character (.chr and the net sheet)
+	CustomSoldierDef out = sheet.def();
+	out.skill_points = 7;
+	out.perk_points = 1;
+	out.levels_since_perk = 2;
+	auto saver = memorySaver();
+	saveSoldier(saver, out);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef got;
+	loadSoldier(loader, got);
+	CHECK(got.xp == out.xp && got.hp_bonus == out.hp_bonus && got.skill_points == 7 &&
+		  got.perk_points == 1 && got.levels_since_perk == 2);
+	string path = "/tmp/freeft_fin22_sheet_test.chr";
+	CHECK(saveChrFile(path, out));
+	CustomSoldierDef file;
+	CHECK(loadChrFile(path, file));
+	CHECK(file.xp == out.xp && file.hp_bonus == out.hp_bonus && file.skill_points == 7 &&
+		  file.perk_points == 1 && file.levels_since_perk == 2);
+	std::remove(path.c_str());
+	// The server starts the game with them
+	auto st = DeathMatchServer::newMpXpState(out);
+	CHECK(st.level == sheet.level() && st.skill_points == 7 && st.perk_points == 1 &&
+		  st.levels_since_perk == 2);
+	// The server's bound on the level HP
+	CHECK(mpMaxLevelHP(def, 1) == 0 && mpMaxLevelHP(def, 3) == 2 * retail::hpPerLevel(6, false, 0));
+	CHECK(mpLevelForXP(retail::xpForLevel(4)) == 4 && mpLevelForXP(retail::xpForLevel(4) - 1) == 3);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5826,6 +5943,9 @@ int main() {
 	testBin5WheelAndMpHeal();
 	testWf22TauntsEncounterPlayers();
 	testFin21AttackCommandRunApMessage();
+	testFin22EncounterTeams();
+	testFin22AltMoveReserve();
+	testFin22MpReviewSheet();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

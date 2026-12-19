@@ -676,6 +676,17 @@ void World::driftTeamAlignment(double time_diff) {
 				resignTeamEntity(*entity);
 }
 
+void World::applyRetailEncounterAlignment() {
+	m_level.entity_map.factions().setRetailEncounterAlignment();
+	for(int n = 0; n < m_entity_map.size(); n++)
+		if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))
+			resignTeamEntity(*entity);
+}
+
+void World::setRetailPlayerTeam(int player, int team) {
+	m_level.entity_map.factions().setPlayerTeam(player, team);
+}
+
 void World::setRetailTeam(EntityRef ref, int team) {
 	auto *entity = refEntity<ThinkingEntity>(ref);
 	if(!entity || !factions().isValid() || team < 0 || team >= factions().teamCount())

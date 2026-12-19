@@ -701,6 +701,8 @@ static void writeWorldDelta(std::ostream &file, const WorldDeltaState &d, const 
 			file << "    <ground_item>" << g.pos.x << " " << g.pos.y << " " << g.pos.z << "|"
 				 << g.count << "|" << xmlEscape(g.key) << "</ground_item>\n";
 	}
+	if(d.encounter_teams)
+		file << "    <encounter_teams>1</encounter_teams>\n";
 	for(const auto &m : d.placed_mines) {
 		file << "    <placed_mine>" << m.pos.x << " " << m.pos.y << " " << m.pos.z << " "
 			 << m.owner_faction << " " << m.radius << " " << m.damage << " "
@@ -713,9 +715,14 @@ static void writeWorldDelta(std::ostream &file, const WorldDeltaState &d, const 
 		// retail unarmed|<the actor_state fields></spawned_actor>
 		const char *tag = a.spawned ? "spawned_actor" : "actor_state";
 		file << "    <" << tag << ">";
-		if(a.spawned)
-			file << a.faction << "|" << (a.ai ? 1 : 0) << "|" << a.max_hp << "|" << a.xp_reward
+		if(a.spawned) {
+			// faction[;team;player;taunt] (fin22: encounter forces keep their retail team)
+			file << a.faction;
+			if(a.team >= 0 || a.player >= 0 || !a.taunt.empty())
+				file << ";" << a.team << ";" << a.player << ";" << xmlEscape(a.taunt);
+			file << "|" << (a.ai ? 1 : 0) << "|" << a.max_hp << "|" << a.xp_reward
 				 << "|" << xmlEscape(a.tag) << "|" << xmlEscape(a.retail_unarmed) << "|";
+		}
 		file << a.idx << "|" << xmlEscape(a.proto) << "|" << a.pos.x << " "
 			 << a.pos.y << " " << a.pos.z << "|" << a.angle << "|" << a.hp << "|" << (a.dead ? 1 : 0)
 			 << "|" << a.active_hand << "|" << xmlEscape(a.armour);
@@ -1016,7 +1023,18 @@ static Maybe<WorldDeltaState::ActorState> parseSpawnedActorLine(const string &va
 	}
 	auto st = parseActorStateLine(val.substr(pos));
 	int ai = 0;
-	if(!st || !parseIntStrict(head[0], st->faction) || !parseIntStrict(head[1], ai) ||
+	// faction[;team;player;taunt]
+	string faction_field = head[0];
+	if(size_t semi = faction_field.find(';'); semi != string::npos && st) {
+		string rest = faction_field.substr(semi + 1);
+		faction_field.resize(semi);
+		size_t s1 = rest.find(';'), s2 = s1 == string::npos ? s1 : rest.find(';', s1 + 1);
+		if(s2 == string::npos || !parseIntStrict(rest.substr(0, s1), st->team) ||
+		   !parseIntStrict(rest.substr(s1 + 1, s2 - s1 - 1), st->player))
+			return none;
+		st->taunt = rest.substr(s2 + 1);
+	}
+	if(!st || !parseIntStrict(faction_field, st->faction) || !parseIntStrict(head[1], ai) ||
 	   !parseIntStrict(head[2], st->max_hp) || !parseIntStrict(head[3], st->xp_reward))
 		return none;
 	st->spawned = true;
@@ -1179,6 +1197,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				parseIntStrict(val, wd->vehicle_cannon_ammo);
 			} else if(extractXmlTag(line, "ground_items_saved", val)) {
 				wd->ground_items_saved = val == "1";
+			} else if(extractXmlTag(line, "encounter_teams", val)) {
+				wd->encounter_teams = val == "1";
 			} else if(extractXmlTag(line, "ground_item", val)) {
 				size_t s1 = val.find('|');
 				size_t s2 = s1 == string::npos ? s1 : val.find('|', s1 + 1);
@@ -1977,10 +1997,19 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		if(!camp.pending_encounter_force.empty()) {
 			// One or more forces ("Raiders and Wolves and Cockroaches"), ';'-separated
 			std::istringstream forces(camp.pending_encounter_force);
-			int force_index = 0;
-			for(string name; std::getline(forces, name, ';');)
-				if(!name.empty())
-					spawnRandomForce(name, std::rand(), force_index++);
+			int force_index = 0, next_critter_team = 3;
+			// fin22: 0x4f7690 ends with the all-hostile team matrix (0x4f8567); each force's
+			// player gets the team of its Force Alignment, so two hostile forces fight each other
+			m_world.applyRetailEncounterAlignment();
+			m_encounter_teams = true;
+			for(string name; std::getline(forces, name, ';');) {
+				if(name.empty())
+					continue;
+				int team = -1;
+				if(const retail::Force *force = retail::findForce(name))
+					team = retailEncounterTeam(force->align, next_critter_team);
+				spawnRandomForce(name, std::rand(), force_index++, team);
+			}
 			camp.pending_encounter_force.clear();
 		}
 	}
@@ -4121,7 +4150,8 @@ static ActorInventory retailForceInventory(const retail::ForceMember &fm, ProtoI
 	return inv;
 }
 
-int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed, int force_index) {
+int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed, int force_index,
+										int team) {
 	const retail::Force *force = retail::findForce(force_name);
 	if(!force)
 		return 0;
@@ -4153,7 +4183,16 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed, int f
 	int far_count = max(1, (int)anchors.size() / 2);
 	float3 anchor = anchors[(unsigned)seed % (unsigned)far_count].second;
 
-	bool hostile = toLower(force->align) != "good";
+	if(team < 0) {
+		int next_critter_team = 3;
+		team = retailEncounterTeam(force->align, next_critter_team);
+	}
+	int player = retailEncounterPlayer(force_index);
+	if(!m_encounter_teams) {
+		m_world.applyRetailEncounterAlignment();
+		m_encounter_teams = true;
+	}
+	m_world.setRetailPlayerTeam(player, team);
 	int spawned = 0;
 	// P = the main character's level (campaign+0x18, written from squad member 0; default 10)
 	int main_level = 10;
@@ -4190,11 +4229,15 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed, int f
 			actor->onImpact(DamageType::bullet, 1000.0f, float3(0.0f), EntityRef());
 			continue;
 		}
-		actor->setFactionId(hostile ? 1 : 0);
 		// Retail 0x4f7690: force i of the encounter is AI player i + 2 (a new player with a
 		// default AI controller when the map has fewer, 0x527670: Communicate 10, so an event
-		// reaches every member of the force and no other force)
-		actor->setRetailPlayer(retailEncounterPlayer(force_index));
+		// reaches every member of the force and no other force). The player's team (fin22):
+		// good forces join the squad's team, the others are hostile to it and to each other
+		// (the faction id follows from the team, World::resignTeamEntity; hostile units get
+		// their AI brain there)
+		actor->setFactionId(0);
+		actor->setRetailPlayer(player);
+		m_world.setRetailTeam(ref, team);
 		if(fm.taunt && *fm.taunt)
 			actor->setRetailTaunt(fm.taunt);
 		actor->setXpReward(fm.xp_reward);
@@ -4206,7 +4249,7 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed, int f
 			actor->setMaxHitPoints(hp);
 			actor->setHitPoints(hp);
 		}
-		if(hostile)
+		if(isAiFaction(actor->factionId()) && !actor->AI())
 			actor->attachAI<ActorBrain>(&m_world);
 		spawned++;
 	}
@@ -4465,6 +4508,23 @@ float SinglePlayerMode::chargeCommandApproachAP(EntityRef actor_ref, float walk_
 	float cost = movementAPCost(actor_ref, walk_dist);
 	float share = retailApproachWalkFraction(rpg->ap, cost);
 	rpg->ap = share < 1.0f ? 0.0f : max(0.0f, rpg->ap - cost);
+	return share;
+}
+
+float SinglePlayerMode::chargeMoveAP(EntityRef actor_ref, float walk_dist, float reserve) {
+	CombatMode mode = campaignState().combat_mode;
+	if(mode != CombatMode::turn_based && mode != CombatMode::itb)
+		return 1.0f;
+	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
+	if(!rpg)
+		return 1.0f;
+	float cost = movementAPCost(actor_ref, walk_dist);
+	// the Flexible exemption of spendAP (costs <= 1 AP are free)
+	if(cost <= 1.0f && hasPerkName(*rpg, "Flexible") && rpg->ap >= reserve)
+		return 1.0f;
+	float share = retailMoveWalkFraction(rpg->ap, cost, reserve);
+	if(share > 0.0f)
+		rpg->ap = max(0.0f, rpg->ap - cost * share);
 	return share;
 }
 
@@ -7470,6 +7530,9 @@ void SinglePlayerMode::saveWorldDelta() {
 				st.xp_reward = actor->xpReward();
 				st.tag = actor->tag();
 				st.retail_unarmed = actor->retailUnarmed();
+				st.team = actor->retailTeam();
+				st.player = actor->retailPlayer();
+				st.taunt = actor->retailTaunt();
 			}
 			st.pos = actor->pos();
 			st.angle = actor->dirAngle();
@@ -7514,6 +7577,7 @@ void SinglePlayerMode::saveWorldDelta() {
 	delta.vehicle_hp = m_vehicle.hp;
 	delta.vehicle_cannon_ammo = m_vehicle.cannon_ammo;
 	delta.placed_mines = m_placed_mines;
+	delta.encounter_teams = m_encounter_teams;
 }
 
 int SinglePlayerMode::applyWorldDelta() {
@@ -7523,6 +7587,11 @@ int SinglePlayerMode::applyWorldDelta() {
 	string map_name = m_world.mapName();
 	if(delta.map_name.empty() || delta.map_name != map_name)
 		return 0;
+	// fin22: the random encounter's team matrix (0x4f7690) before its units come back
+	if(delta.encounter_teams && !m_encounter_teams) {
+		m_world.applyRetailEncounterAlignment();
+		m_encounter_teams = true;
+	}
 
 	for(int i = 0; i < pcCount(); i++) {
 		if(PlayableCharacter *p = pcAt(i)) {
@@ -7573,6 +7642,15 @@ int SinglePlayerMode::applyWorldDelta() {
 			// Saved references (sentry targets) name the unit by its old index
 			m_delta_index_remap[st.idx] = actor->ref().index();
 			actor->setFactionId(st.faction);
+			if(st.player >= 0)
+				actor->setRetailPlayer(st.player);
+			if(!st.taunt.empty())
+				actor->setRetailTaunt(st.taunt);
+			if(st.team >= 0) {
+				actor->setRetailTeam(st.team);
+				if(st.player >= 0)
+					m_world.setRetailPlayerTeam(st.player, st.team);
+			}
 			actor->setTag(st.tag);
 			actor->setXpReward(st.xp_reward);
 			actor->setRetailUnarmed(st.retail_unarmed);
@@ -7766,6 +7844,7 @@ int SinglePlayerMode::applyWorldDelta() {
 	delta.ground_items.clear();
 	delta.ground_items_saved = false;
 	delta.actor_states.clear();
+	delta.encounter_teams = false;
 	return restored_dead_enemies;
 }
 

@@ -34,7 +34,8 @@ class MultiPlayerMenu : public HudLayer {
 	const MpLobbyState &lobbyState() const { return m_lobby_state; }
 	MpLobbyState &lobbyState() { return m_lobby_state; }
 	void openSquadBuilder();
-	// Squad builder Create Char. / Edit Char.: the menu loop runs CharCreate for it
+	// Squad builder Create Char. / Edit Char.: the menu loop runs CharCreate and / or the review
+	// sheet (MpCharSheetDialog) for it
 	bool consumeCharCreateRequest(int &out_slot, game::CustomSoldierDef &out_def) {
 		return m_squad_builder && m_squad_builder->consumeCharCreateRequest(out_slot, out_def);
 	}

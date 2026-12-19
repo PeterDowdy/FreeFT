@@ -1723,6 +1723,100 @@ int testFin20AttackCommand(const string &map_name) {
 
 // fin21: the attack command's refusal message, AP refund and the TB approach AP (BOS.exe
 // 0x545a80 -> 0x54a410 -> 0x624cf0 message, 0x55ba20 step AP, 0x54a980 AP check at the attack)
+// fin22: Alt-click move reserve (0x49c730 flag 0x40 -> 0x631610 +0x17 bit 2 -> 0x546100 sets
+// +0x102f to the active weapon mode's AP; 0x55ba20 stops a TB / ITB move before the AP drop below
+// it; without the reserve the move walks until the AP run out)
+int testFin22MoveReserve(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::turn_based;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	state.combat_mode = CombatMode::turn_based;
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+	Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	SoldierRPG *rpg = actor ? sp->soldierRPGForEntity(actor->ref()) : nullptr;
+	const NaviMap *navi = actor ? world->naviMap(actor->ref()) : nullptr;
+	int3 far_target;
+	if(!actor || !rpg || !navi || !pickReachableTarget(*navi, (int3)actor->pos(), far_target)) {
+		check(false, "a squad member and a far walkable spot");
+		state = saved_state;
+		return failures;
+	}
+	EntityRef ref = actor->ref();
+	Actor *far_hostile = nullptr;
+	for(int n = 0; n < world->entityCount(); n++) {
+		Actor *a = world->refEntity<Actor>(n);
+		if(a && !a->isDead() && a->factionId() > 0 &&
+		   (!far_hostile || distance(a->pos(), actor->pos()) > distance(far_hostile->pos(), actor->pos())))
+			far_hostile = a;
+	}
+	if(far_hostile)
+		sp->engageForTest(far_hostile->ref());
+	for(int i = 0; i < 2; i++)
+		world->simulate(1.0 / 60.0);
+	actor = world->refEntity<Actor>(ref);
+	check(sp->combatMode() == CombatMode::turn_based && sp->isTurnBasedPlayerTurn(),
+		  "TB combat, the player's turn");
+
+	Path path;
+	bool has_path = world->findPath(path, int3(actor->pos()), far_target, ref) && !path.empty();
+	float walk = max(retailGridPathLength(float(far_target.x) - actor->pos().x,
+										  float(far_target.z) - actor->pos().z),
+					 has_path ? path.length() : 0.0f);
+	float cost = sp->movementAPCost(ref, walk);
+	float reserve = float(sp->weaponAPCost(actor, AttackMode::single, 0));
+	check(has_path && cost > 2.0f && reserve > 0.0f,
+		  format("a % AP walk, the weapon mode's AP (reserve) %", cost, reserve));
+
+	// Enough AP for the walk and the reserve: the whole walk, AP - cost left
+	rpg->ap = cost + reserve + 1.0f;
+	check(sp->chargeMoveAP(ref, walk, reserve) == 1.0f && fabsf(rpg->ap - (reserve + 1.0f)) < 1e-3f,
+		  "AP for walk + reserve: the whole walk is paid");
+	// Not enough: the walk stops with the reserve left
+	float ap0 = reserve + cost * 0.5f;
+	rpg->ap = ap0;
+	float share = sp->chargeMoveAP(ref, walk, reserve);
+	check(fabsf(share - 0.5f) < 1e-3f && fabsf(rpg->ap - reserve) < 1e-3f,
+		  format("Alt: half the walk paid, % AP kept (the weapon's)", rpg->ap));
+	// The unit walks the cut path and stops there
+	PathPos path_pos;
+	path.follow(path_pos, path.length() * share);
+	int3 cut = int3(path.pos(path_pos));
+	world->sendOrder(new MoveOrder(cut, false), ref);
+	for(int i = 0; i < 60 * 20; i++) {
+		world->simulate(1.0 / 60.0);
+		actor = world->refEntity<Actor>(ref);
+		if(actor && actor->currentOrder() != OrderTypeId::move && i > 10)
+			break;
+	}
+	check(actor && distance(actor->pos(), float3(cut)) < 3.0f &&
+			  distance(actor->pos(), float3(far_target)) > 3.0f,
+		  "the unit stops at the cut point, short of the click");
+	// No reserve: the walk goes on until the AP are gone
+	rpg->ap = cost * 0.25f;
+	share = sp->chargeMoveAP(ref, walk, 0.0f);
+	check(fabsf(share - 0.25f) < 1e-3f && rpg->ap < 1e-3f, "no Alt: a quarter walked, AP 0");
+	// AP at or below the reserve: no step
+	rpg->ap = reserve;
+	check(sp->chargeMoveAP(ref, walk, reserve) == 0.0f && fabsf(rpg->ap - reserve) < 1e-3f,
+		  "Alt with only the reserve: no move, no AP spent");
+	// CTB: moves cost nothing, the reserve does nothing
+	state.combat_mode = CombatMode::ctb;
+	rpg->ap = 1.0f;
+	check(sp->chargeMoveAP(ref, walk, reserve) == 1.0f && rpg->ap == 1.0f,
+		  "CTB: the whole move, nothing charged");
+	state = saved_state;
+	return failures;
+}
+
 int testFin21AttackCommand(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const string &what) {
@@ -3181,7 +3275,15 @@ void printUsage(const char *prog) {
 		   "  --all            Test all discovered maps (default if --map not given)\n"
 		   "  --ticks <N>      Simulation ticks per map at 1/60s (default: 60)\n"
 		   "  --max-maps <N>   Optional cap on number of maps tested\n"
+		   "  --tb <0|1|2>     Turn-based option during the run: 0 off (continuous), 1 individual,\n"
+		   "                   2 squad turns; reports combat / turn changes\n"
 		   "  --force <name>   Inject a retail random force (campaign.txt) into missionY maps\n"
+		   "                   (several: \"a;b\")\n"
+		   "  --encounters <map> Random encounter checks on a missionY map: each force's own\n"
+		   "                   team and player, forces fight each other, save / load\n"
+		   "  --items <map>    Retail item / combat command checks (use, sentry, attack command,\n"
+		   "                   Alt-click move reserve)\n"
+		   "  --bunker-vehicles <map> Bunker vehicle checks (arrival in a vehicle, crew hits)\n"
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
 		   "  --specials <map> World-map special / trader firing and marker checks (retail7 R7.1)\n"
@@ -3334,6 +3436,160 @@ static string joinStrings(const vector<string> &v) {
 	for(const auto &x : v)
 		out += (out.empty() ? "" : ", ") + x;
 	return out;
+}
+
+// --encounters <missionY map> (fin22): a random encounter with several forces. Retail 0x4f7690
+// gives force i AI player i + 2 and the team of its Force Alignment (good 1 = the squad's, bad 2,
+// critter 3, 4 ...), and sets the all-hostile team matrix (1 on the diagonal, -10 elsewhere), so
+// forces fight each other. Checks the teams, the factions, a fight between two forces and a
+// mid-mission save / load.
+int testEncounters(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-78s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::ctb;
+	const char *forces[4] = {"RaiderFight02_Medium", "Komodo02_Medium", "TribalWarParty",
+							 "Radscorp02_Medium"};
+	const int want_team[4] = {2, 3, 1, 4};
+	auto enter = [&]() {
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto unitsOf = [](World &w, int player) {
+		vector<Actor *> out;
+		for(int n = 0; n < w.entityCount(); n++)
+			if(Actor *a = w.refEntity<Actor>(n);
+			   a && !a->isDead() && !a->isDying() && a->retailPlayer() == player)
+				out.push_back(a);
+		return out;
+	};
+	auto checkTeams = [&](World &w, const char *when) {
+		const auto &rel = w.factions();
+		bool matrix = rel.isValid() && rel.teamCount() >= 9 && rel.alignmentTowards(2, 3) == -10 &&
+					  rel.alignmentTowards(1, 4) == -10 && rel.baseAlignment(3, 3) == 1 &&
+					  rel.baseAlignment(0, 0) == -10 && rel.baseAlignment(2, 1) == -10;
+		check(matrix, format("% the team matrix: 1 on the diagonal, -10 elsewhere, [0][0] -10", when));
+		for(int f = 0; f < 4; f++) {
+			auto units = unitsOf(w, retailEncounterPlayer(f));
+			bool ok = !units.empty();
+			int faction = units.empty() ? -99 : units[0]->factionId();
+			for(auto *a : units)
+				ok &= a->retailTeam() == want_team[f] && a->factionId() == faction &&
+					  rel.teamOfPlayer(retailEncounterPlayer(f)) == want_team[f];
+			bool squad_side = want_team[f] == 1;
+			ok &= squad_side ? faction == 0 : w.factionsHostile(0, faction) && w.factionsHostile(faction, 0);
+			check(ok, format("% % (% units): player %, team %, %", when, forces[f], (int)units.size(),
+							 retailEncounterPlayer(f), want_team[f],
+							 squad_side ? "on the squad's side" : "hostile to the squad"));
+		}
+		auto fac = [&](int f) {
+			auto units = unitsOf(w, retailEncounterPlayer(f));
+			return units.empty() ? -99 : units[0]->factionId();
+		};
+		check(fac(0) != fac(1) && w.factionsHostile(fac(0), fac(1)) && w.factionsHostile(fac(1), fac(0)) &&
+				  w.factionsHostile(fac(1), fac(3)) && w.factionsHostile(fac(0), fac(3)),
+			  format("% raiders, komodos and radscorpions are enemies of each other", when));
+		check(w.factionsHostile(fac(2), fac(0)) && w.factionsHostile(fac(2), fac(1)),
+			  format("% the good force is hostile to the bad and critter forces", when));
+	};
+
+	int next_critter = 3;
+	check(retailEncounterTeam("good", next_critter) == 1 && retailEncounterTeam("BAD", next_critter) == 2 &&
+			  retailEncounterTeam("critter", next_critter) == 3 &&
+			  retailEncounterTeam("critter", next_critter) == 4 && retailEncounterTeam("x", next_critter) == 0,
+		  "Force Alignment -> team: good 1, bad 2, critter 3, 4 ..., other 0");
+	next_critter = 7;
+	retailEncounterTeam("critter", next_critter);
+	check(retailEncounterTeam("critter", next_critter) == 8 && retailEncounterTeam("critter", next_critter) == 8,
+		  "critter teams stop at 8");
+
+	const string slot = "fin22_encounter_check";
+	{
+		state.pending_encounter_force = string(forces[0]) + ";" + forces[1] + ";" + forces[2] + ";" + forces[3];
+		auto world = enter();
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		if(!sp || !sp->pcAt(0)) {
+			check(false, "the encounter map with a squad");
+			state = saved_state;
+			return failures;
+		}
+		checkTeams(*world, "spawn:");
+
+		// Two forces alone: one raider next to one komodo, everybody else gone, the squad far
+		// away. The AI picks the other force as its enemy.
+		auto raiders = unitsOf(*world, 2), komodos = unitsOf(*world, 3);
+		if(raiders.empty() || komodos.empty()) {
+			check(false, "a raider and a komodo");
+			state = saved_state;
+			return failures;
+		}
+		EntityRef raider = raiders[0]->ref(), komodo = komodos[0]->ref();
+		for(int n = 0; n < world->entityCount(); n++)
+			if(Actor *a = world->refEntity<Actor>(n); a && a->retailPlayer() >= 2 &&
+			   a->ref() != raider && a->ref() != komodo)
+				world->removeEntity(a->ref());
+		// The squad stays within 90 units (FreeFT's AI looks at non-squad enemies only with a squad
+		// member that close) but far enough for the two forces to prefer each other
+		Actor *ra = world->refEntity<Actor>(raider);
+		for(int i = 0; i < sp->pcCount(); i++)
+			if(Actor *pc = world->refEntity<Actor>(sp->pcAt(i)->entityRef())) {
+				float3 pos;
+				float3 away = pc->pos() - ra->pos();
+				away.y = 0.0f;
+				away = length(away) > 1.0f ? away / length(away) : float3(1, 0, 0);
+				if(TriggerVM::spawnPositionNear(*world, ra->pos() + away * 70.0f, pc->bboxSize(), pos)) {
+					pc->setPos(pos);
+					pc->fixPosition();
+				}
+			}
+		if(Actor *ko = world->refEntity<Actor>(komodo)) {
+			float3 pos;
+			if(TriggerVM::spawnPositionNear(*world, ra->pos() + float3(4, 0, 0), ko->bboxSize(), pos)) {
+				ko->setPos(pos);
+				ko->fixPosition();
+			}
+		}
+		int raider_hp = ra->hitPoints(), komodo_hp = world->refEntity<Actor>(komodo)->hitPoints();
+		bool fought = false;
+		for(int t = 0; t < 60 * 40 && !fought; t++) {
+			world->simulate(1.0 / 60.0);
+			Actor *r = world->refEntity<Actor>(raider), *k = world->refEntity<Actor>(komodo);
+			fought = !r || !k || r->hitPoints() < raider_hp || k->hitPoints() < komodo_hp;
+		}
+		bool aimed = false;
+		auto brainTarget = [&](EntityRef ref) {
+			const Actor *a = world->refEntity<Actor>(ref);
+			const auto *brain = a ? dynamic_cast<const ActorBrain *>(a->AI()) : nullptr;
+			return brain ? brain->target() : EntityRef();
+		};
+		aimed = brainTarget(raider) == komodo || brainTarget(komodo) == raider;
+		check(fought && aimed, "the raider and the komodo fight each other (one targets the other, one is hurt)");
+
+		// Mid-mission save and load: teams, players and the matrix come back
+		world.reset();
+		state.pending_encounter_force = string(forces[0]) + ";" + forces[1] + ";" + forces[2] + ";" + forces[3];
+		world = enter();
+		sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		sp->syncSquadToCampaignState();
+		sp->saveWorldDelta();
+		bool ok = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+		string loaded_map;
+		ok = ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map) && loaded_map == map_name;
+		check(ok && state.world_delta.encounter_teams, "mid-mission save and load");
+	}
+	{
+		check(state.pending_encounter_force.empty(), "the force is not injected again on the load");
+		auto world = enter();
+		checkTeams(*world, "load:");
+	}
+	state = saved_state;
+	return failures;
 }
 
 int testMapReentry(const string &map_name) {
@@ -3822,6 +4078,15 @@ int main(int argc, char **argv) {
 			failures += testFin19bSentry(argv[a + 1]);
 			failures += testFin20AttackCommand(argv[a + 1]);
 			failures += testFin21AttackCommand(argv[a + 1]);
+			failures += testFin22MoveReserve(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--encounters") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Retail random encounter checks on %s:\n", argv[a + 1]);
+			int failures = testEncounters(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--teams") == 0 && a + 1 < argc) {

@@ -283,8 +283,14 @@ struct WorldDeltaState {
 		int faction = 0, max_hp = 0, xp_reward = 0;
 		bool ai = false;
 		string tag, retail_unarmed;
+		// Retail team / player / taunt prefix of a spawned unit (random encounter forces);
+		// -1 / empty: none
+		int team = -1, player = -1;
+		string taunt;
 	};
 	vector<ActorState> actor_states;
+	// fin22: the retail random encounter team matrix was set on this map (0x4f7690)
+	bool encounter_teams = false;
 };
 
 // A vehicle left parked in a bunker. Retail keeps it in that bunker's own saved map only
@@ -619,6 +625,10 @@ class SinglePlayerMode : public GameMode {
 	// The approach move pays its walk in TB / ITB (0x55ba20: AP per step, the move stops at 0 AP;
 	// CTB moves are free). Charges the AP and returns the share of the walk they pay for.
 	float chargeCommandApproachAP(EntityRef actor, float walk_dist);
+	// fin22: a ground move click in TB / ITB (0x55ba20): the share of the walk the AP pay for,
+	// keeping `reserve` AP (Alt-click: the active weapon mode's AP, 0x546100); the AP go down
+	// by that share of the cost. 1 (no charge) in CTB / real time; 0: no step can be paid.
+	float chargeMoveAP(EntityRef actor, float walk_dist, float reserve);
 	// The attack queued after the approach: false (nothing charged) when the AP are short.
 	bool chargeCommandAttackAP(EntityRef actor, float cost);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
@@ -841,7 +851,8 @@ class SinglePlayerMode : public GameMode {
 	char retailEnding() const { return m_retail_ending; }
 	const string &openGuiOther() const { return m_open_gui_other; }
 	// Random encounters: spawn the retail force on a missionY landscape. Returns units spawned.
-	int spawnRandomForce(const string &force_name, int seed, int force_index = 0);
+	// team: the force's retail team (retailEncounterTeam); -1 derives it from the force alone
+	int spawnRandomForce(const string &force_name, int seed, int force_index = 0, int team = -1);
 	void triggerMissionFailed(const string &reason);
 	bool isMissionFailed() const { return m_mission_failed; }
 	const string &missionFailReason() const { return m_mission_fail_reason; }
@@ -929,6 +940,9 @@ class SinglePlayerMode : public GameMode {
 	double m_mission_timer = -1.0;
 	double m_natural_heal_clock = 0.0; // mission seconds since the last natural heal
 	int m_initial_vips = 0;
+	// fin22: the retail random encounter team matrix is in force on this map (0x4f7690); saved
+	// with the map state (WorldDeltaState::encounter_teams)
+	bool m_encounter_teams = false;
 	int m_living_vips = 0;
 	int m_initial_objectives = 0;
 	double m_barrier_toast_cooldown = 0.0;

@@ -101,9 +101,10 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	float y = top;
 	m_btn_prev_slot = makeBtn(FRect(float2(sp, y), float2(sp + 56, y + bh)), "< Prev");
 	m_btn_next_slot = makeBtn(FRect(float2(sp + 62, y), float2(sp + 118, y + bh)), "Next >");
-	// Retail MP "Create Char." / "Edit Char." open the CharCreate screen (retail_lab v_hu_init),
-	// run by the menu loop (consumeCharCreateRequest); SPECIAL, race, traits, tags and colours
-	// are set there, not on this panel.
+	// Retail MP "Create Char." opens the CharCreate screen (retail_lab v_hu_init) and then the
+	// review sheet (WCharacter flags 0x60); "Edit Char." opens the review sheet only (0x4a9fd0),
+	// where Level +, skills and perks change. Run by the menu loop (consumeCharCreateRequest);
+	// SPECIAL, race, traits, tags and colours are set on CharCreate, not on this panel.
 	m_btn_add_soldier = makeBtn(FRect(float2(sp + 128, y), float2(sp + 230, y + bh)),
 								locale::get("multiplayer_createChar", "Create Char."));
 	m_btn_remove_soldier =
@@ -120,7 +121,7 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	float row_y = top + bh + sp * 3.0f;
 	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
 		float sy = row_y + i * (bh + sp + 2.0f);
-		(void)sy; // SPECIAL is edited on CharCreate (Edit Char.)
+		(void)sy; // SPECIAL is set on CharCreate (Create Char.)
 	}
 
 	// Right column: Race, Save/Load .chr
@@ -146,7 +147,7 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	// Retail MP characters start without perks (the MP CharCreate has traits and tags only):
 	// the FreeFT perk cycle is kept unattached as well.
 	m_btn_perk = makeDetached("");
-	// HAIR / SKIN / OTHER are picked on CharCreate (Create Char. / Edit Char.)
+	// HAIR / SKIN / OTHER are picked on CharCreate (Create Char.)
 	ry += bh + sp + 6.0f;
 
 	float third_w = (rw - sp * 2.0f) / 3.0f;
