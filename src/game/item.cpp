@@ -195,7 +195,8 @@ void Item::save(MemoryStream &sr) const {
 
 void Item::saveStateBin(MemoryStream &sr) const {
 	u8 flags = (m_state.tagged ? 1 : 0) | (m_state.uses_left >= 0 ? 2 : 0) |
-			   (m_state.ammo.isValid() ? 4 : 0) | (m_state.broken ? 8 : 0);
+			   (m_state.ammo.isValid() ? 4 : 0) | (m_state.broken ? 8 : 0) |
+			   (m_state.xp_flag ? 16 : 0);
 	sr << flags;
 	if(flags & 2)
 		encodeInt(sr, m_state.uses_left);
@@ -211,6 +212,7 @@ void Item::loadStateBin(MemoryStream &sr) {
 	m_state = {};
 	m_state.tagged = flags & 1;
 	m_state.broken = flags & 8;
+	m_state.xp_flag = flags & 16;
 	if(flags & 2)
 		m_state.uses_left = i16(decodeInt(sr));
 	if(flags & 4) {
@@ -228,6 +230,7 @@ void Item::loadState(CXmlNode node) {
 		return;
 	m_state.tagged = node.tryAttrib<int>("tagged", 0) != 0;
 	m_state.broken = node.tryAttrib<int>("broken", 0) != 0;
+	m_state.xp_flag = node.tryAttrib<int>("xpflag", 0) != 0;
 	if(auto uses = node.tryAttrib("uses"))
 		setUsesLeft(fromString<int>(uses));
 	if(auto ammo_id = node.tryAttrib("ammo_id"); ammo_id && type() == ItemType::weapon) {
@@ -242,6 +245,8 @@ void Item::saveState(XmlNode node) const {
 		node.addAttrib("tagged", 1);
 	if(m_state.broken)
 		node.addAttrib("broken", 1);
+	if(m_state.xp_flag)
+		node.addAttrib("xpflag", 1);
 	if(m_state.uses_left >= 0)
 		node.addAttrib("uses", int(m_state.uses_left));
 	if(m_state.ammo.isValid()) {
@@ -261,6 +266,8 @@ string Item::stateString() const {
 		add("t");
 	if(m_state.broken)
 		add("b");
+	if(m_state.xp_flag)
+		add("x");
 	if(m_state.uses_left >= 0)
 		add(format("u%", int(m_state.uses_left)));
 	if(m_state.ammo.isValid())
@@ -283,6 +290,8 @@ bool Item::parseStateString(Str text) {
 			m_state.tagged = true;
 		else if(part == "b")
 			m_state.broken = true;
+		else if(part == "x")
+			m_state.xp_flag = true;
 		else if(part[0] == 'u')
 			setUsesLeft(atoi(part.c_str() + 1));
 		else if(part[0] == 'a') {

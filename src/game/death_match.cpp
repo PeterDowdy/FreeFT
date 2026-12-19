@@ -261,6 +261,11 @@ void DeathMatchServer::setOptions(const MpServerOptions &options) {
 	m_options = options;
 	m_friendly_fire = m_options.friendly_fire > 0;
 	m_lighting_hour = m_options.lightingHour(std::rand());
+	// Default time of day keeps the map's own start hour (world+0x62f / +0x630; Lost Vault 3)
+	if(const auto &lighting = m_world.retailLighting();
+	   m_options.time_of_day == 0 && lighting.has_start_hour && lighting.start_hour >= 0)
+		m_lighting_hour = lighting.start_hour;
+	m_world.setRetailClock(retailMpClock(m_lighting_hour));
 	m_turn_timer = turnTimeLimit();
 }
 
@@ -3070,6 +3075,7 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				if(!sr.atEnd()) {
 					m_options.load(sr);
 					sr.unpack(m_lighting_hour, m_all_games_played);
+					m_world.setRetailClock(retailMpClock(m_lighting_hour));
 				}
 				if(!sr.atEnd()) {
 					m_team_count = clamp(decodeInt(sr), 2, mp_max_teams);

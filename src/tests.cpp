@@ -21,6 +21,7 @@
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
+#include "game/retail_light.h"
 #include "game/burst_rules.h"
 #include "game/character_rules.h"
 #include "game/chr_format.h"
@@ -2142,10 +2143,11 @@ static void testRules6RetailRound3() {
 
 	// R3.5 night: MP5 (Short), skill 77 + bought 20 -> same rig as §4, target AC 22.
 	// Day PE5 (round 1) and night PE5 / PE8 (round 3), d in tiles.
-	CHECK(retailLightFactor(false, 0) == 1.0f);
-	CHECK(std::abs(retailLightFactor(true, 0) - retail_night_light) < 1e-6f);
-	CHECK(std::abs(retailLightFactor(retail_r35_night_light, 1) - 0.65f) < 1e-6f);
-	CHECK(retailLightFactor(true, 3) == 1.0f);
+	// R3.5's random encounter: 4 Jun 2197 23:32, moon 1 (retail_light.h)
+	const float r35_light = retailLightLevel(retailTimeOfDay(i64(4455673117) * 3), false, float3());
+	CHECK(retailLightFactor(1.0f, 0) == 1.0f);
+	CHECK(std::abs(retailLightFactor(r35_light, 1) - (r35_light + 0.2f)) < 1e-6f);
+	CHECK(retailLightFactor(r35_light, 3) == 1.0f);
 	HitChanceParams p;
 	p.skill = 77;
 	p.target_ac = 22;
@@ -2159,7 +2161,7 @@ static void testRules6RetailRound3() {
 	}
 	for(auto &d : night) {
 		p.distance = float(d[0]) * world_units_per_retail_tile;
-		p.light = retail_r35_night_light; // R3.5's random map (combat10: surface distance)
+		p.light = r35_light; // R3.5's random map (combat10: surface distance)
 		CHECK(retailHitChance(p) == d[1]);
 	}
 	p.perception = 8;
@@ -2409,13 +2411,16 @@ static void testCombat7RetailTerms() {
 	CHECK(!retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long, 0.0f));
 	CHECK(retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long, 0.5f)); // surface 14.5
 	CHECK(!retailTooClose(1.0f, RetailRangeClass::long_range));
-	// Light level (0x4f2e40): 0.5 x (r + g + b) of ambient / (ambient + 2 sun) / 3 + point lights
+	// Light level (0x4f2e40): 0.5 x (r + g + b) of C in the open / (C + 2 k C) / 3 in shadow,
+	// plus point lights
 	{
-		float amb[3] = {0.3f, 0.3f, 0.3f}, sun[3] = {0.6f, 0.6f, 0.6f}, none[3] = {0, 0, 0};
-		float lamp[3] = {0.2f, 0.2f, 0.2f};
-		CHECK(std::abs(retailLightLevel(amb, sun, true, none) - 0.45f) < 1e-5f);
-		CHECK(std::abs(retailLightLevel(amb, sun, false, none) - 0.75f) < 1e-5f);
-		CHECK(retailLightLevel(amb, sun, false, lamp) == 1.0f);
+		RetailTimeOfDay tod;
+		tod.ambient = float3(0.3f, 0.3f, 0.3f);
+		tod.sun_factor = 0.5f;
+		CHECK(std::abs(retailLightLevel(tod, false, float3()) - 0.45f) < 1e-5f);
+		CHECK(std::abs(retailLightLevel(tod, true, float3()) - 0.3f) < 1e-5f);
+		CHECK(std::abs(retailLightLevel(tod, false, float3(0.2f, 0.2f, 0.2f)) - 0.75f) < 1e-5f);
+		CHECK(retailLightLevel(tod, false, float3(1.0f, 1.0f, 1.0f)) == 1.0f);
 	}
 	// Skill roll crit-fail traits (0x60fe82..0x60fffd)
 	CHECK(retailSkillRoll(20, 0, 50, 8, true).critical);
@@ -3342,20 +3347,24 @@ static void testCombat10Rules() {
 	CHECK(retailCloseBonus(8.0f, 1.0f) == 22.0f);
 	// Range penalty trunc(4 d - L K PE): PE5 Short at 10 tiles = trunc(56.25 - 40) = 16
 	CHECK(retailRangePenalty(40.0f, 5, RetailRangeClass::short_range) == 16.0f);
-	CHECK(retailRangePenalty(40.0f, 5, RetailRangeClass::short_range, retail_night_light) == 35.0f);
-	// R4.3 clock light: night 0.52 -> hit 20, dawn 06:21 -> 28, dusk 17:21 -> 24, day 39
-	auto hit_at = [](int h, int m) {
+	// R4.3 light (retail_light.h; the lab saves: 3 Jan 2197 from 11:52, 4 Jan after midnight):
+	// night 0.527 (moon 3) -> hit 20, dawn 06:21 -> 28, dusk 17:21 -> 24, day 39
+	auto light_at = [](int h, int m) {
+		return retailLightLevel(retailTimeOfDay(retailClockMs(h < 11 ? 4 : 3, h, m)), false,
+								float3());
+	};
+	CHECK(retailRangePenalty(40.0f, 5, RetailRangeClass::short_range, light_at(0, 21)) == 35.0f);
+	auto hit_at = [&](int h, int m) {
 		HitChanceParams p;
 		p.skill = 77;
 		p.target_ac = 22;
 		p.distance = 40.0f;
-		p.light = retailClockLight(h, m);
+		p.light = light_at(h, m);
 		return retailHitChance(p);
 	};
 	CHECK(hit_at(0, 21) == 20 && hit_at(5, 21) == 20 && hit_at(18, 21) == 20);
 	CHECK(hit_at(6, 21) == 28 && hit_at(17, 21) == 24);
 	CHECK(hit_at(7, 21) == 39 && hit_at(11, 52) == 39 && hit_at(16, 21) == 39);
-	CHECK(retailClockLight(6, 40) > 0.72f && retailClockLight(6, 40) < 1.0f);
 	// Spray chance cap 70, close-friend skip within sqrt(6) surface tiles
 	CHECK(retailSprayChance(95) == 70 && retailSprayChance(40) == 40);
 	CHECK(retailCloseFriendSkipped(true, false, 2.4f) && !retailCloseFriendSkipped(true, false, 2.5f));
@@ -3583,6 +3592,157 @@ static void testCombat10HandAttackOrder() {
 	delete loaded2;
 	g_passed++; printf("  PASS\n"); }
 
+// light11: retail light model (retail_light.h, BOS.exe 0x4f2e40 / 0x4f2770 / 0x59cc50)
+static void testLight11RetailLightModel() {
+	printf("testLight11RetailLightModel\n");
+	auto open_light = [](int day, int h, int m) {
+		return retailLightLevel(retailTimeOfDay(retailClockMs(day, h, m)), false, float3());
+	};
+	// Clock: 0 = 1 Jan 2197 06:29; campaign day 155 = 4 Jun
+	CHECK(retailClockMs(1, 6, 29) == 0);
+	auto date = retailClockDate(retailClockMs(155, 23, 32));
+	CHECK(date.year == 2197 && date.month == 6 && date.day == 4 && date.hour == 23 &&
+		  date.minute == 32);
+	// January: sunrise 06:00, night from 18:00, dawn to 06:25, dusk from 17:15
+	auto tod = [](int day, int h, int m) { return retailTimeOfDay(retailClockMs(day, h, m)); };
+	CHECK(tod(4, 5, 59).flags & retail_tod_night);
+	CHECK(tod(4, 6, 21).flags & retail_tod_dawn && tod(4, 6, 21).isDay());
+	CHECK(!(tod(4, 6, 30).flags & retail_tod_dawn));
+	CHECK(tod(3, 17, 21).flags & retail_tod_dusk && tod(3, 17, 21).isDay());
+	CHECK(tod(3, 18, 1).flags & retail_tod_night);
+	CHECK(tod(4, 0, 21).moon == 3 && tod(155, 23, 32).moon == 1);
+	// FINDINGS R4.3 (3 / 4 Jan): night 0.527, dawn 0.712, dusk 0.626, day 1
+	CHECK(std::abs(open_light(4, 0, 21) - 0.5266f) < 5e-4f);
+	CHECK(open_light(4, 0, 21) > 0.506f && open_light(4, 0, 21) <= 0.531f);
+	CHECK(std::abs(open_light(4, 6, 21) - 0.7118f) < 5e-4f);
+	CHECK(std::abs(open_light(3, 17, 21) - 0.6255f) < 5e-4f);
+	CHECK(open_light(3, 11, 52) == 1.0f);
+	// R3.5 random encounter (4 Jun 23:32, moon 1): 0.45
+	CHECK(std::abs(open_light(155, 23, 32) - 0.4513f) < 5e-4f);
+	// Shadow: (C + 2 k C) / 3, k = 0.5 + 0.1 (4 - moon) at night
+	auto night = tod(4, 0, 21);
+	CHECK(std::abs(night.sun_factor - 0.6f) < 1e-6f);
+	CHECK(std::abs(retailLightLevel(night, true, float3()) - 0.5266f * 2.2f / 3.0f) < 1e-3f);
+	// Cloudy (w = month * year * day % 7 >= 5, hours divisible by 2, 3 or 5): x 0.7
+	// 6 Jan: 1 * 2197 * 6 % 7 = 1; 5 Jan: 10985 % 7 = 2; 8 Jan: 17576 % 7 = 6
+	CHECK(tod(8, 12, 0).flags & retail_tod_cloudy && !(tod(8, 7, 0).flags & retail_tod_cloudy));
+	CHECK(std::abs(open_light(8, 12, 0) - 1.0f) < 1e-6f); // 0.7 x 2.94 / 2 still > 1
+	CHECK(std::abs(tod(8, 12, 0).sun_factor - 0.65f) < 1e-6f);
+	// Map start hour (0x4f2c80): forward to the hour, minutes kept, + 24 h when past it
+	i64 c = retailClockMs(3, 11, 52);
+	CHECK(retailClockDate(retailClockAtHour(c, 23)).hour == 23);
+	CHECK(retailClockDate(retailClockAtHour(c, 23)).day == 3);
+	CHECK(retailClockDate(retailClockAtHour(c, 9)).day == 4);
+	CHECK(retailClockDate(retailClockAtHour(c, 9)).minute == 52);
+	CHECK(retailClockAtHour(c, 11) == c);
+	CHECK(retailClockDate(retailMpClock(3)).hour == 3 && retailMpClock(6) == 0);
+	// Start hour < 0 (MissionZ08): no time-of-day colours
+	CHECK(retailLightLevel(retailTimeOfDay(c, true), false, float3()) == 0.0f);
+
+	// Point lights (0x59cc50): m10's fire-falloff light (Color1, radius 12) 0.75 / 5.25 tiles
+	// from the target at night: 0.962 (hit 38); 18 tiles away: none
+	RetailPointLight fire;
+	fire.pos = float3(100.0f, 10.0f, 100.0f);
+	fire.radius = 48.0f;
+	fire.color1 = float3(0.638462f, 0.400757f, 0.044201f);
+	float3 target = fire.pos + float3(3.0f, 0.0f, 21.0f);
+	float3 lit = fire.colorAt(target, 0.0);
+	CHECK(std::abs(retailLightLevel(night, false, lit) - 0.962f) < 1e-3f);
+	CHECK(fire.colorAt(fire.pos + float3(0.0f, 0.0f, 49.0f), 0.0) == float3());
+	// High / Low Bound
+	RetailPointLight bounded = fire;
+	bounded.high_bound = 8.0f;
+	CHECK(bounded.colorAt(fire.pos + float3(0.0f, 9.0f, 0.0f), 0.0) == float3());
+	CHECK(bounded.colorAt(fire.pos + float3(0.0f, 7.0f, 0.0f), 0.0) != float3());
+	bounded.low_bound = 4.0f;
+	CHECK(bounded.colorAt(fire.pos - float3(0.0f, 5.0f, 0.0f), 0.0) == float3());
+	// Arc: lit only within arc / 2 of the facing
+	RetailPointLight spot = fire;
+	spot.use_arc = true;
+	spot.arc = 90;
+	spot.arc_dir = float3(1.0f, 0.0f, 0.0f);
+	CHECK(spot.colorAt(fire.pos + float3(10.0f, 0.0f, 5.0f), 0.0) != float3());
+	CHECK(spot.colorAt(fire.pos + float3(5.0f, 0.0f, 10.0f), 0.0) == float3());
+	// Color2: lerp(Color2, Color1, f)
+	RetailPointLight two = fire;
+	two.use_color2 = true;
+	two.color2 = float3(1.0f, 1.0f, 1.0f);
+	CHECK(distance(two.colorAt(fire.pos, 0.0), fire.color1) < 1e-6f); // f = 1
+	CHECK(distance(two.colorAt(fire.pos + float3(0.0f, 0.0f, 24.0f), 0.0),
+				   (two.color2 + (fire.color1 - two.color2) * 0.75f) * 0.75f) < 1e-5f);
+	// Intensity string: letter c scales by 1 - (c - 'a') x 0.04, one letter per rate ms
+	RetailPointLight flicker = fire;
+	flicker.intensity = "az";
+	flicker.rate_ms = 100;
+	CHECK(flicker.colorAt(fire.pos, 0.05) == fire.color1);
+	CHECK(flicker.colorAt(fire.pos, 0.15) == float3());
+	CHECK(flicker.colorAt(fire.pos, 0.25) == fire.color1); // repeating
+	flicker.repeating = false;
+	CHECK(flicker.colorAt(fire.pos, 0.25) == float3());
+	// Night Only lamps burn at night, dawn and dusk
+	CHECK(tod(4, 0, 21).lampsOn() && tod(4, 6, 21).lampsOn() && !tod(3, 11, 52).lampsOn());
+	RetailMapLighting map;
+	RetailPointLight lamp = fire;
+	lamp.on = false;
+	lamp.night_only = true;
+	map.lights.push_back(lamp);
+	CHECK(retailLightAt(nullptr, map, retailClockMs(3, 11, 52), target, 0.0) == 1.0f);
+	CHECK(std::abs(retailLightAt(nullptr, map, retailClockMs(4, 0, 21), target, 0.0) - 0.962f) <
+		  1e-3f);
+	map.lights[0].night_only = false;
+	CHECK(std::abs(retailLightAt(nullptr, map, retailClockMs(4, 0, 21), target, 0.0) - 0.5266f) <
+		  5e-4f);
+	// <retail_lighting> round trip
+	map.has_start_hour = true;
+	map.start_hour = 23;
+	map.lights[0] = flicker;
+	XmlDocument doc;
+	map.save(doc.addChild("retail_lighting"));
+	RetailMapLighting loaded;
+	loaded.load(doc.child("retail_lighting"));
+	CHECK(loaded.valid && loaded.has_start_hour && loaded.start_hour == 23);
+	CHECK(loaded.lights.size() == 1 && loaded.lights[0].intensity == "az" &&
+		  loaded.lights[0].rate_ms == 100 && !loaded.lights[0].repeating &&
+		  loaded.lights[0].radius == 48.0f);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+// light11: item "xpflag" (byte +0x189): repair XP once per item, saved with the item state
+static void testLight11RepairXpFlag() {
+	printf("testLight11RepairXpFlag\n");
+	ItemState plain, flagged;
+	flagged.xp_flag = true;
+	CHECK(plain.empty() && !flagged.empty() && !(plain == flagged));
+	ProtoIndex proto = mpItemProto("entities/weapons/Rifles/ak47Rifle.ent");
+	if(!proto.isValid()) {
+		printf("  item checks skipped: protos not loaded\n");
+		g_passed++;
+		printf("  PASS\n");
+		return;
+	}
+	Item item(proto);
+	item.setBroken(true);
+	item.setXpFlag(true);
+	auto saver = memorySaver();
+	item.saveStateBin(saver);
+	auto loader = memoryLoader(saver.data());
+	Item copy(proto);
+	copy.loadStateBin(loader);
+	CHECK(copy.xpFlag() && copy.isBroken());
+	CHECK(item.stateString().find('x') != string::npos);
+	Item parsed(proto);
+	CHECK(parsed.parseStateString(item.stateString()) && parsed.xpFlag() && parsed.isBroken());
+	XmlDocument doc;
+	auto node = doc.addChild("item");
+	item.saveState(node);
+	Item from_xml(proto);
+	from_xml.loadState(node);
+	CHECK(from_xml.xpFlag());
+	g_passed++;
+	printf("  PASS\n");
+}
+
 static void testUi10RetailAmmoVariant() {
 	printf("Test: ui10 retail ammo variant suffix (r3_inv \"Ammo: 30/30 [Ball]\")\n");
 	CHECK(game::retailAmmoVariant("9mm_ball") && string(game::retailAmmoVariant("9mm_ball")) == "Ball");
@@ -3660,6 +3820,8 @@ int main() {
 	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
 	testCombat10HandAttackOrder();
+	testLight11RetailLightModel();
+	testLight11RepairXpFlag();
 	testUi10RetailAmmoVariant();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
