@@ -4324,6 +4324,11 @@ float SinglePlayerMode::enemyTurnAP(EntityRef ref) const {
 	return it->second.ap;
 }
 
+float SinglePlayerMode::enemyTurnMaxAP(EntityRef ref) const {
+	auto it = ref ? m_enemy_turn_ap.find(ref.index()) : m_enemy_turn_ap.end();
+	return it == m_enemy_turn_ap.end() ? 0.0f : it->second.max_ap;
+}
+
 bool SinglePlayerMode::consumeEnemyTurnAP(EntityRef ref, float cost) {
 	if(!ref || cost <= 0.0f)
 		return true;
@@ -8947,6 +8952,25 @@ void SinglePlayerMode::tick(double time_diff) {
 					}
 				}
 				if(best_hostile) {
+					// SentryAI 0x53fc80: Hand1's weapon not ready (0x53fed0) -> swap to Hand2;
+					// Hand2's not ready either -> swap back, no shot this think. FreeFT swaps
+					// with an order (no AP) and shoots on the next think.
+					{
+						const ActorInventory &sinv = actor->inventory();
+						int active = sinv.activeHand();
+						const Item &held = sinv.handItem(active);
+						bool held_weapon = !held.isDummy() && held.type() == ItemType::weapon;
+						bool ready = actor->retailSentryReady(*best_hostile, active);
+						bool other_ready = !ready && active == 0 && held_weapon &&
+										   actor->retailSentryReady(*best_hostile, 1);
+						auto swap = retailSentryHandSwap(ready, true, active, held_weapon, other_ready);
+						if(swap == RetailHandSwap::swap_back)
+							continue;
+						if(swap == RetailHandSwap::swap) {
+							actor->setOrder(POrder(EquipItemOrder::selectHand(1)), true);
+							continue;
+						}
+					}
 					// Auto-reload if magazine is empty and compatible ammo is in backpack
 					if(w.needAmmo() && actor->inventory().ammo().count == 0) {
 						int ammo_id = actor->inventory().find(actor->inventory().ammo().item);

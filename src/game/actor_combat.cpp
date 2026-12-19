@@ -757,4 +757,70 @@ RetailUseReason Actor::retailCanAttackWith(bool kick, Maybe<AttackMode> mode) co
 	return retailCanUse(item, hand, mode);
 }
 
+int Actor::retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int hand) const {
+	int active = m_inventory.activeHand();
+	if(hand < 0 || hand >= ActorInventory::num_hands)
+		hand = active;
+	const Item &item = m_inventory.handItem(hand);
+	int flags = 0;
+	if(const Actor *atarget = dynamic_cast<const Actor *>(&target))
+		if(atarget->isDead() || atarget->isDying())
+			flags |= attack_target_dead;
+	// 0x5581a0: a non-weapon item in the hand is the "weapon" of the check: flag 0x04
+	if(!item.isDummy() && item.type() != ItemType::weapon)
+		return flags | attack_bad_weapon;
+	Weapon weapon = item.isDummy() ? Weapon(m_inventory.dummyWeapon()) : Weapon(item);
+	Maybe<AttackMode> amode = mode;
+	if(!amode) {
+		// Mode[0] of the weapon (the default of validateAttackMode)
+		for(auto &wmode : weapon.proto().modes)
+			if(weapon.attackModes() & wmode.mode) {
+				amode = wmode.mode;
+				break;
+			}
+		if(!amode)
+			amode = getFirst(weapon.attackModes());
+	}
+	bool mode_enabled = amode && (weapon.attackModes() & *amode);
+	RetailUseReason use = item.isDummy() ?
+							  retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch, amode) :
+							  retailCanUse(item, hand, amode);
+	if(retailAttackBadWeapon(true, mode_enabled, use == RetailUseReason::ok))
+		flags |= attack_bad_weapon;
+	if(!mode_enabled)
+		return flags;
+	AttackMode m = *amode;
+	// Weapon vfunc 0x68c; FreeFT keeps the measured empty cattle prod swing (melee modes)
+	if(isRanged(m) && weapon.needAmmo() && !item.isDummy()) {
+		const WeaponMode *wmode = weapon.proto().findMode(m);
+		if(!retailWeaponHasAmmo(true, wmode ? wmode->ammo_usage : 1, m_inventory.handAmmo(hand).count))
+			flags |= attack_bad_ammo;
+	}
+	FBox target_box = target.boundingBox();
+	if(distance(boundingBox(), target_box) > weapon.range(m) + big_epsilon)
+		flags |= attack_bad_range;
+	if(tooCloseFor(weapon, m, target_box.center()))
+		flags |= attack_too_close;
+	return flags;
+}
+
+bool Actor::retailSentryReady(const Entity &target, int hand) const {
+	const Item &item = m_inventory.handItem(hand);
+	RetailUseReason use = item.isDummy() ?
+							  retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch) :
+							  retailCanUse(item, hand);
+	int flags = retailAttackFlags(none, target, hand);
+	bool reload = false;
+	if(!item.isDummy() && item.type() == ItemType::weapon) {
+		Weapon weapon(item);
+		if(!m_proto.canUseWeapon(weapon.classId(), m_stance))
+			flags |= attack_bad_sequence;
+		if(flags & attack_bad_ammo) {
+			int entry = m_inventory.findAmmo(weapon);
+			reload = entry != -1 && m_inventory[entry].count > 0;
+		}
+	}
+	return retailSentryWeaponReady(use == RetailUseReason::ok, flags, reload);
+}
+
 }

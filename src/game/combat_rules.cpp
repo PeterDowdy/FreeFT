@@ -541,14 +541,23 @@ void AIDemeanourWeights::sort() {
 
 AIAttackMove aiAttackMove(AITactic tactic, float range, float dist, bool in_range, bool can_hit,
 						  int chance, bool reposition, float roll) {
+	return aiAttackMoveFlags(tactic, range, dist, in_range ? 0 : attack_bad_range, can_hit, chance,
+							 reposition, roll);
+}
+
+AIAttackMove aiAttackMoveFlags(AITactic tactic, float range, float dist, int flags, bool can_hit,
+							   int chance, bool reposition, float roll) {
 	using M = AIAttackMove;
 	bool back_off = reposition && range > 5.0f &&
 					((tactic == AITactic::hold && dist < 5.0f) ||
 					 (tactic == AITactic::retreat && dist < 10.0f));
+	// 0x51a8bf: no flag, or the AP flag (quirk: it hides every other flag)
+	bool clear = flags == 0 || (flags & attack_bad_ap);
+	bool in_range = !(flags & attack_bad_range);
 	M mode = M::fire;
-	if(!(in_range && chance > 29 && can_hit && !back_off)) {
+	if(!(clear && chance > 29 && can_hit && !back_off)) {
 		if(range >= 5.0f) {
-			if(back_off)
+			if(back_off || (flags & attack_too_close)) // 0x51a91a: flag 0x400
 				mode = M::back_off;
 			else if(tactic == AITactic::retreat && !can_hit)
 				mode = M::retreat;
@@ -743,6 +752,48 @@ RetailRadiationPenalty retailRadiationPenalty(int level) {
 	out.special[6] = 0;
 	out.heal_rate = table[level][7];
 	return out;
+}
+
+// --- ai15 ----------------------------------------------------------------------------------
+
+const char *retailAttackFlagKey(int flags) {
+	// 0x624d37..0x62504d: tested from bit 0 up, the first set one wins
+	static const char *const keys[] = {"CombatFailIsBlocked", "CombatFailIsDead",
+									   "CombatBadWeapon",	 "CombatFailBadAmmo",
+									   "CombatFailBadRange",	 "CombatFailBadTarget",
+									   "CombatFailBadSequence", "CombatFailBadAP",
+									   "CombatBadStats",		 "CombatTooInjured",
+									   "CombatTooClose"};
+	for(int bit = 0; bit < 11; bit++)
+		if(flags & (1 << bit))
+			return keys[bit];
+	return nullptr;
+}
+
+bool retailSentryWeaponReady(bool can_use, int attack_flags, bool reload_found) {
+	if(!can_use)
+		return false;
+	if(attack_flags & attack_bad_sequence)
+		return false;
+	if(attack_flags & attack_bad_ammo)
+		return reload_found;
+	return true;
+}
+
+RetailHandSwap retailSentryHandSwap(bool active_ready, bool own_turn, int active_hand,
+									bool active_is_weapon, bool other_ready) {
+	if(active_ready || !own_turn || active_hand != 0 || !active_is_weapon)
+		return RetailHandSwap::keep;
+	return other_ready ? RetailHandSwap::swap : RetailHandSwap::swap_back;
+}
+
+AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,
+								  bool can_use, bool target_ok, int attack_flags) {
+	if(max_ap <= 0.0f || ap / max_ap < 1.0f)
+		return AiReactionFire::disarm;
+	if(!is_weapon || !has_ammo || !can_use || !target_ok || attack_flags != 0)
+		return AiReactionFire::hold;
+	return AiReactionFire::fire;
 }
 
 }

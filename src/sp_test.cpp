@@ -586,6 +586,81 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 	return failures;
 }
 
+// ai15: attack check 0x610d20 flag 0x04 and the SentryAI hand swap 0x53fc80 / 0x53fed0
+static int testAi15AttackCheck(World &world, Actor *actor, SoldierRPG &rpg) {
+	int failures = 0;
+	auto check = [&](bool ok, const char *what) {
+		printf("  %-60s %s\n", what, ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto item = [](const char *id, ProtoId type) {
+		ProtoIndex idx = findProto(id, type);
+		return idx.isValid() ? Item(idx) : Item();
+	};
+	EntityRef ref = actor->ref();
+	const Actor *target = nullptr;
+	for(int n = 0; n < world.entityCount() && !target; n++)
+		if(const Actor *a = world.refEntity<Actor>(n); a && a != actor && !a->isDead())
+			target = a;
+	if(!target) {
+		check(false, "a second unit for the attack check");
+		return failures;
+	}
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	Item hand0 = inv.handItem(0), hand1 = inv.handItem(1);
+	int count0 = inv.handEmpty(0) ? 0 : inv.handCount(0), count1 = inv.handEmpty(1) ? 0 : inv.handCount(1);
+	int active = inv.activeHand();
+	inv.unequipHand(0);
+	inv.unequipHand(1);
+
+	// A stimpak in the active hand is the attack's item: flag 0x04, the attack is refused
+	Item stim = item("stimpak", ProtoId::other);
+	if(!stim.isDummy()) {
+		actor->giveItem(stim, 1);
+		inv.equipHand(inv.find(stim), 0, 1);
+		inv.setActiveHand(0);
+		check(actor->retailAttackFlags(none, *target) & attack_bad_weapon,
+			  "stimpak in the active hand: attack flag 0x04 (CombatBadWeapon)");
+		world.sendOrder(new AttackOrder(Maybe<AttackMode>(), target->ref()), ref);
+		for(int i = 0; i < 5; i++)
+			world.simulate(1.0 / 60.0);
+		actor = world.refEntity<Actor>(ref);
+		check(actor->currentOrder() != OrderTypeId::attack, "the attack with it is refused");
+		inv.unequipHand(0);
+	}
+	check(!(actor->retailAttackFlags(none, *target) & attack_bad_weapon),
+		  "empty hand: the punch is a weapon (no flag 0x04)");
+
+	// Sentry: a Hand1 minigun above the unit's ST is not ready, a Hand2 knife is: swap
+	Item gun = item("minigun", ProtoId::weapon), knife = item("knife", ProtoId::weapon);
+	if(!gun.isDummy() && !knife.isDummy()) {
+		int old_str = rpg.str;
+		rpg.str = 3;
+		actor->giveItem(gun, 1);
+		actor->giveItem(knife, 1);
+		inv.equipHand(inv.find(gun), 0, 1);
+		inv.equipHand(inv.find(knife), 1, 1);
+		inv.setActiveHand(0);
+		bool r0 = actor->retailSentryReady(*target, 0), r1 = actor->retailSentryReady(*target, 1);
+		check(!r0 && r1, "sentry: Hand1 minigun (ST 3) not ready, Hand2 knife ready");
+		check(retailSentryHandSwap(r0, true, 0, true, r1) == RetailHandSwap::swap,
+			  "sentry swaps to Hand2");
+		rpg.str = 10;
+		check(actor->retailSentryReady(*target, 0) || (actor->retailAttackFlags(none, *target, 0) &
+														attack_bad_ammo),
+			  "with ST 10 the minigun passes CanUseItem");
+		rpg.str = old_str;
+		inv.unequipHand(0);
+		inv.unequipHand(1);
+	}
+	if(count0 > 0 && inv.find(hand0) != -1)
+		inv.equipHand(inv.find(hand0), 0, count0);
+	if(count1 > 0 && inv.find(hand1) != -1)
+		inv.equipHand(inv.find(hand1), 1, count1);
+	inv.setActiveHand(active);
+	return failures;
+}
+
 int testRetailItems(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const char *what) {
@@ -750,6 +825,8 @@ int testRetailItems(const string &map_name) {
 
 	failures += testRetailHandsAndInstances(world, *sp, actor, rpg);
 	failures += testRetailUseChecks(world, actor, rpg);
+	actor = world.refEntity<Actor>(ref);
+	failures += testAi15AttackCheck(world, actor, rpg);
 	actor = world.refEntity<Actor>(ref);
 
 	// NPC humanoids: retail punch/kick progression from their converted Attributes

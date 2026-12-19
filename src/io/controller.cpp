@@ -4680,6 +4680,16 @@ void Controller::onInput(const InputEvent &event) {
 					showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
 					return;
 				}
+			// Retail 0x610d20 flag 0x04: a non-weapon item in the active hand (the exe asks for
+			// "CombatBadWeapon", combat.txt only has CombatFailBadWeapon)
+			if(!(mode && *mode == AttackMode::kick)) {
+				const Item &held = actor->inventory().handItem(actor->inventory().activeHand());
+				if(!held.isDummy() && held.type() != ItemType::weapon) {
+					showHudNotification(locale::get("CombatFailBadWeapon",
+													"Not a weapon, or valid weapon mode."));
+					return;
+				}
+			}
 			if(w.needAmmo() && !w.hasMeleeAttack() && actor->inventory().ammo().count == 0) {
 				showHudNotification("Out of ammo! Press R to reload.");
 				return;

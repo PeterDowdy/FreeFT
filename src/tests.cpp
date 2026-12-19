@@ -4523,6 +4523,71 @@ static void testMp13RecruitPrices() {
 		CHECK(mpSoldierCost(*dog) == 157);
 	g_passed++; printf("  PASS\n"); }
 
+static void testAi15AttackCheckHandSwap() {
+	printf("testAi15AttackCheckHandSwap\n");
+	using M = AIAttackMove;
+	// 0x610d20 flag 0x04: not a weapon, mode not enabled, or CanUseItem fails
+	CHECK(!retailAttackBadWeapon(true, true, true));
+	CHECK(retailAttackBadWeapon(false, true, true) && retailAttackBadWeapon(true, false, true) &&
+		  retailAttackBadWeapon(true, true, false));
+	// weapon vfunc 0x68c (flag 0x08): one round is enough even for a burst
+	CHECK(retailWeaponHasAmmo(true, 5, 1) && !retailWeaponHasAmmo(true, 1, 0));
+	CHECK(retailWeaponHasAmmo(true, 0, 0) && !retailWeaponHasAmmo(false, 0, 5));
+	// CombatResultMessage 0x624cf0: the lowest flag wins
+	CHECK(retailAttackFlagKey(0) == nullptr);
+	CHECK(string(retailAttackFlagKey(attack_bad_weapon | attack_bad_range)) == "CombatBadWeapon");
+	CHECK(string(retailAttackFlagKey(attack_too_close)) == "CombatTooClose");
+	CHECK(string(retailAttackFlagKey(attack_blocked | attack_bad_ap)) == "CombatFailIsBlocked");
+
+	// SentryAI 0x53fed0: CanUse first; 0x40 not ready; 0x08 ready only with a reload; others
+	CHECK(!retailSentryWeaponReady(false, 0, true));
+	CHECK(!retailSentryWeaponReady(true, attack_bad_sequence, true));
+	CHECK(!retailSentryWeaponReady(true, attack_bad_ammo, false));
+	CHECK(retailSentryWeaponReady(true, attack_bad_ammo, true));
+	CHECK(retailSentryWeaponReady(true, attack_bad_range | attack_bad_weapon | attack_blocked, false));
+	// 0x53fc80: only a Hand1 weapon that is not ready swaps; back when Hand2 is not ready either
+	using S = RetailHandSwap;
+	CHECK(retailSentryHandSwap(true, true, 0, true, false) == S::keep);
+	CHECK(retailSentryHandSwap(false, true, 0, true, true) == S::swap);
+	CHECK(retailSentryHandSwap(false, true, 0, true, false) == S::swap_back);
+	CHECK(retailSentryHandSwap(false, true, 1, true, true) == S::keep);  // Hand2 active
+	CHECK(retailSentryHandSwap(false, true, 0, false, true) == S::keep); // not a weapon
+	CHECK(retailSentryHandSwap(false, false, 0, true, true) == S::keep); // not its turn
+
+	// 0x519d50 with flags: any flag but AP stops "fire"; the AP flag hides the others (quirk)
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 12, 0, true, 60, false, 0.5f) == M::fire);
+	// (a weapon reaching 5+ tiles keeps mode 0 anyway; the attack itself is then refused)
+	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, 0, true, 60, false, 0.5f) == M::fire);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, attack_bad_weapon, true, 60, false, 0.5f) ==
+		  M::approach);
+	CHECK(aiAttackMoveFlags(AITactic::hold, 3, 2, attack_bad_weapon | attack_bad_ap, true, 60,
+							false, 0.5f) == M::fire);
+	// too close (0x400) backs off like the reposition back-off
+	CHECK(aiAttackMoveFlags(AITactic::retreat, 20, 3, attack_too_close, true, 60, false, 0.5f) ==
+		  M::back_off);
+	// in_range form = only flag 0x10
+	CHECK(aiAttackMoveFlags(AITactic::hold, 20, 30, attack_bad_range, false, 60, false, 0.5f) ==
+		  aiAttackMove(AITactic::hold, 20, 30, false, false, 60, false, 0.5f));
+
+	// BaseAI reaction fire: armed only with AP above the maximum (0x513490), disarmed below
+	// full AP (0x518ec0), fires only with no flag at all
+	CHECK(!aiReactionFireArms(true, 10.0f, 10.0f) && aiReactionFireArms(true, 11.0f, 10.0f));
+	CHECK(!aiReactionFireArms(false, 11.0f, 10.0f));
+	using R = AiReactionFire;
+	CHECK(aiReactionFireStep(9.0f, 10.0f, true, true, true, true, 0) == R::disarm);
+	CHECK(aiReactionFireStep(10.0f, 10.0f, true, true, true, true, 0) == R::fire);
+	CHECK(aiReactionFireStep(10.0f, 10.0f, true, true, true, true, attack_bad_ap) == R::hold);
+	CHECK(aiReactionFireStep(10.0f, 10.0f, true, true, false, true, 0) == R::hold);
+	CHECK(aiReactionFireStep(10.0f, 10.0f, false, true, true, true, 0) == R::hold);
+
+	// barnaky_gun keeps its 6 retail modes; the extra "single" entries are never selected
+	auto modes = parseWeaponModes(
+		"single|single|long_range|50|1|ranged_single|1|1|0|straight|smallGuns|1|0;"
+		"single|powerKick|short_range|2|1|ranged_single|0|0.5|0|straight|unarmed|1|0;"
+		"single|single|short_range|25|1|ranged_single|0|1.33|0|straight|bigGuns|4|0");
+	CHECK(modes.size() == 3 && modes[1].name == "powerKick" && modes[2].max_range == 25.0f);
+	g_passed++; printf("  PASS\n"); }
+
 static void testMp14ConnectingGate() {
 	printf("testMp14ConnectingGate\n");
 	// CONNECTING row status (0x641900): record+5 / +2 / +3 and the local load flag
@@ -4710,6 +4775,7 @@ int main() {
 	testMisc13TraceRamPlacementScience();
 	testItems14RetailUseChecks();
 	testMp13RecruitPrices();
+	testAi15AttackCheckHandSwap();
 	testMp14ConnectingGate();
 	testSp16RamHandsPlacement();
 

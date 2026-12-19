@@ -637,4 +637,80 @@ inline bool aiFleeAllowedByAggression(int aggression, float hp, float max_hp) {
 	return !(float(aggression) * 0.1f > damage);
 }
 
+// --- ai15: attack check 0x610d20, SentryAI hand swap 0x53fc80, AI reaction fire 0x518ec0 ------
+
+// Flags of the attack check 0x610d20 (attacker, target, aim point, weapon = the active item of
+// actor vfunc 0x4c8; empty Hand1 = punch +0xf9e, empty Hand2 = kick +0xfa6, 0x5581a0). They are
+// bytes 3-4 of its 5-byte result (byte 0: the hit chance of 0x615e80 / 0x617b90 / 0x619610,
+// which add flag 0x10 for a target outside the fire cone). CombatResultMessage (0x624cf0) shows
+// the combat.txt key of the lowest set flag. The exe keys for 0x04 / 0x100 / 0x200 / 0x400
+// ("CombatBadWeapon", "CombatBadStats", "CombatTooInjured", "CombatTooClose") are not in
+// combat.txt, which has CombatFailBadWeapon = "Not a weapon, or valid weapon mode.".
+enum RetailAttackFlag : int {
+	attack_blocked = 0x001,		 // something on the line of fire (0x6e73e0 / 0x519a10)
+	attack_target_dead = 0x002,	 // CombatFailIsDead
+	attack_bad_weapon = 0x004,	 // retailAttackBadWeapon
+	attack_bad_ammo = 0x008,	 // weapon vfunc 0x68c (retailWeaponHasAmmo) false
+	attack_bad_range = 0x010,	 // weapon max range (0x6e0) < distance (0x61bbc0)
+	attack_bad_target = 0x020,	 // CombatFailBadTarget
+	attack_bad_sequence = 0x040, // animation state (actor vfuncs 0x378 / 0x37c)
+	attack_bad_ap = 0x080,		 // AP (0x5a0) < the mode's AP cost (0x698)
+	attack_bad_stats = 0x100,	 // CombatBadStats (not set by 0x610d20)
+	attack_too_injured = 0x200,	 // arms (0x434 / 0x438) or 0x450
+	attack_too_close = 0x400,	 // minimum range (0x6e4) > distance
+};
+// Flag 0x04 (0x6111d7..0x61123d): the item is not a weapon (vfunc 0xbc), its current mode is
+// not enabled (mode +4 = "Enable this mode", vfunc 0x674), or CanUseItem (actor vfunc 0x570)
+// rejects it.
+inline bool retailAttackBadWeapon(bool is_weapon, bool mode_enabled, bool can_use) {
+	return !is_weapon || !mode_enabled || !can_use;
+}
+// Weapon vfunc 0x68c = 0x5da320 (flag 0x08 when false): the current mode is enabled and uses no
+// ammo (Ammo Usage < 1) or the magazine holds at least one round (not a whole burst).
+inline bool retailWeaponHasAmmo(bool mode_enabled, int ammo_usage, int loaded) {
+	return mode_enabled && (ammo_usage < 1 || loaded > 0);
+}
+// 0x624cf0: the exe key of the lowest set flag; nullptr for none
+const char *retailAttackFlagKey(int flags);
+
+// SentryAI (vtable 0x80b870, think = vfunc 0x68 = 0x53df00; the per-character sentry) weapon
+// check 0x53fed0: CanUseItem (0x570) on the active item fails -> not ready. Else the attack
+// check 0x6115f0 against the sentry target: flag 0x40 -> not ready; flag 0x08 -> a compatible
+// ammo stack is looked for (weapon vfuncs 0x64c / 0x648, 0x6d4): none -> not ready, else the
+// reload (actor vfunc 0x4d4) is ordered and the weapon counts as ready; any other flag (range,
+// line of fire, ...) does not matter here.
+bool retailSentryWeaponReady(bool can_use, int attack_flags, bool reload_found);
+// 0x53fc80, run by the sentry think before every shot: when the active weapon is not ready, a
+// unit whose turn it is (actor vfunc 0x7fc = 0x570be0; always true in real time) with Hand1
+// active (+0x1029 == 0, vfunc 0x544) and a weapon in it (item vfunc 0xbc) swaps hands (vfunc
+// 0x53c = 0x557ef0: no AP, no animation) and checks again; if the Hand2 weapon is not ready
+// either it swaps back and the sentry does nothing this think (0). With Hand2 active or no
+// weapon in Hand1 there is no swap and the think goes on (the attack is then refused).
+enum class RetailHandSwap { keep, swap, swap_back };
+RetailHandSwap retailSentryHandSwap(bool active_ready, bool own_turn, int active_hand,
+									bool active_is_weapon, bool other_ready);
+
+// BaseAI reaction fire (turn-based). The turn end 0x513490 arms the unit (actor +0xfe8, vfunc
+// 0x808(1)) when BaseAI vfunc 0x2c0 (0x514b00: +0x201 > 0.5) holds and AP / max AP (vfunc
+// 0x5a4 = 0x56ff70: +0x289 / +0xcae) is > 1.0. The TB turn start (0x570260) sets AP to max AP,
+// so only AP above the maximum arms it (retail quirk: practically never).
+inline bool aiReactionFireArms(bool attack_ready, float ap, float max_ap) {
+	return attack_ready && max_ap > 0.0f && ap / max_ap > 1.0f;
+}
+// 0x518ec0, the BaseAI think (0x512b24 -> 0x512c18) while it is not the unit's turn: an armed
+// unit whose AP / max AP is below 1.0 is disarmed. Otherwise the active item must be a weapon
+// (vfunc 0xbc) with ammo (0x68c) that CanUseItem (0x570) accepts, the target update (0x5203c0)
+// must find a living (0x480), hostile (0x5e31e0) target and the attack check (0x6115f0) must
+// report no flag at all; then 0x522b30 picks the mode and the unit attacks (vfunc 0x4a0 =
+// 0x54a980).
+// Attack execute 0x519d50 with the flags of its attack check (0x6115f0): fire needs no flag
+// (or the AP flag 0x80, which hides the others: quirk); too close (0x400) backs off like the
+// reposition back-off; the Tactic part reads flag 0x10. aiAttackMove(in_range) is this with
+// only flag 0x10.
+AIAttackMove aiAttackMoveFlags(AITactic tactic, float weapon_range, float dist, int flags,
+							   bool can_hit, int chance, bool reposition, float roll);
+enum class AiReactionFire { disarm, hold, fire };
+AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,
+								  bool can_use, bool target_ok, int attack_flags);
+
 }
