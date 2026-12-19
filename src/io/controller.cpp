@@ -6142,10 +6142,16 @@ void Controller::submitSaveShot(Canvas2D &frame) const {
 	float2 vp_size = float2(frame.viewport().size());
 	if(m_save_from_world_map || m_hub_modal == HubModal::world_map) {
 		drawWorldMapModal(shot);
-		m_save_shot_view = IRect(worldMapAreaRect(worldMapPanelRect(vp_size)));
+		// Retail renders the map widget at 600x375 shifted by (30, 100) (0x6bd1b0): panel
+		// (57, 124) - (657, 499), matched against r3_wm_first / the "R3 WorldMap after M1" save
+		FRect panel = worldMapPanelRect(vp_size);
+		m_save_shot_view = IRect(worldMapFramePx(panel, 57.0f, 124.0f, 657.0f, 499.0f));
+		m_save_shot_content = IRect(worldMapAreaRect(panel));
 	} else {
 		drawScene(shot);
-		m_save_shot_view = IRect(frame.viewport().size());
+		// Retail renders 800x472 of the view off-screen (0x4c0090 / 0x6eabc0)
+		m_save_shot_view = retailSaveShotRect(frame.viewport().size(), 128, m_camera_zoom);
+		m_save_shot_content = {};
 	}
 	frame_capture::submit(std::move(shot));
 	m_save_shot_waiting = true;

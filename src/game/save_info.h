@@ -11,6 +11,7 @@
 
 #include "game/base.h"
 #include <filesystem>
+#include <fwk/gfx/color.h>
 #include <fwk/gfx/image.h>
 
 namespace game {
@@ -34,6 +35,11 @@ struct SaveHeader {
 	string location;
 	string date;
 	vector<string> faces; // portrait icon names (gui/char/<name>)
+	// Retail <saveh> keeps, per squad member, the 25x33 face picture (the portrait scaled down
+	// with the triangle filter, 0x4c0090) and the member's HP (6 floats after the face zars).
+	// Saves without them (FreeFT v2 / v3 before blk3) fall back to the portrait names and alive.
+	vector<Image> face_pictures;
+	vector<float> face_hp;
 	bool on_world_map = false; // saved on the world map: loading returns to it
 	Image preview;		  // empty if the save has no picture
 	Image thumbnail;
@@ -50,9 +56,36 @@ Maybe<SaveHeader> loadSaveHeader(const std::filesystem::path &, bool load_images
 string encodeSaveImage(const Image &);
 Maybe<Image> decodeSaveImage(Str encoded, int2 size);
 
-// Crops the top of a game-view frame to the preview's aspect ratio and scales it down to size
-// (retail captures the view above the HUD bar: 800x471 at 800x600 is 280:165)
-Image makeSavePicture(const Image &frame, IRect view, int2 size);
+// Retail picture filter (0x6f3ca0 with "triangle", support 1.0): separable tent resampling of
+// the source rectangle to size; when shrinking, the tent is widened by the reduction (each
+// target pixel averages the source pixels it covers, weighted by distance)
+Image resampleSaveImage(const Image &src, IRect rect, int2 size);
+
+// Map preview from a game-view frame: the rectangle (clamped to the frame) resampled to size;
+// pixels outside content (if not empty) are black. Retail (0x4c0090) renders the game view at
+// 800x472 off-screen and filters it to 280x165; the thumbnail is the 280x165 picture filtered
+// to 128x76 (not a second capture). On the world map (0x4c0bc0 / 0x6bd1b0) it renders the map
+// widget at 600x375, shifted by (30, 100), and stretches it to 280x165.
+Image makeSavePicture(const Image &frame, IRect rect, int2 size, IRect content = {});
+Image makeSaveThumbnail(const Image &preview);
+
+// The rectangle of a game-view frame that retail's 800x472 off-screen render covers: 800x472
+// world pixels (times the camera zoom) centred in the view above the HUD bar; at 800x600 it is
+// exactly (0, 0) - (800, 472). Shrunk (same aspect) when the view is smaller.
+IRect retailSaveShotRect(int2 viewport, int hud_height, float zoom);
+inline const int2 retail_save_shot_size(800, 472), retail_world_map_shot_size(600, 375);
+
+// A squad face for the save: the portrait in grey (Rec. 709 luminance, as the retail faces
+// are stored) filtered to 25x33
+Image makeSaveFace(const Image &portrait);
+// Rec. 709 luminance grey (the sprite colour effect 0x708d20 with weights 0.212671 / 0.71516 /
+// 0.072169): unselected thumbnails are drawn this way
+Image saveGreyscale(const Image &src);
+// Face tint of the list (WSaveGameItem draw 0x4bf640): colour multiply 0.25 + 0.75 * the
+// item's text colour (green 60,248,0), or 0.25 + 0.75 * 0.2 grey when the member's stored HP
+// is not above 0. World-map saves store uninitialised HP (0xcfcfcfcf, negative), so retail
+// draws their faces grey; FreeFT keeps that quirk.
+FColor saveFaceTint(const SaveHeader &, int face_index);
 
 // "Jan 1 2197.  06:29": BOS.exe 0x8ae724 "%s %d %d.  %02d:%02d" with month_abbrev_%d.
 // Campaign day 1 is Jan 1 2197 (the r3_ld / v_r2_load saves of mission 1 start).
@@ -89,8 +122,13 @@ struct SaveFileEntry {
 	i64 size = 0;
 	std::filesystem::file_time_type mtime;
 };
-// Quick save + data/saves/*.xml, newest first (r3_ld / r3_ld4 / r3_ld5 order)
+// Quick save + data/saves/*.xml in retail order (WSaveLoad list fill 0x4bebb0): the _findfirst
+// entries sorted by time_write (whole seconds) with the newest first (0x4c7800, key compared
+// unsigned); saves written in the same second keep the directory order (case-insensitive name).
 vector<SaveFileEntry> listSaveFiles();
+void sortSaveFiles(vector<SaveFileEntry> &);
+// File name retail would list the entry under (QuickSave for the quick save)
+string saveFileListName(const SaveFileEntry &);
 std::filesystem::path saveFilePath(const string &slot);
 
 }
