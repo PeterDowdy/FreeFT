@@ -4730,6 +4730,74 @@ static void testMp15NetConfigSayRaces() {
 	printf("  PASS\n");
 }
 
+// camp16 (retail7 R7.1 / R7.2): fired specials keep a marker at the squad's position; the encounter
+// flash; CONNECTING status dots
+static void testCamp16SpecialMarkersConnectDots() {
+	printf("Testing camp16 special markers, encounter flash and CONNECTING dots...\n");
+	using namespace game;
+	// campaign.txt `specials` order: Z01-Z12, Z14-Z27, T01-T04 (bos.cam weight vector index)
+	vector<const retail::Location *> specials;
+	for(int i = 0; i < retail::g_location_count; i++)
+		if(retail::g_locations[i].kind != retail::LocationKind::core)
+			specials.push_back(&retail::g_locations[i]);
+	CHECK(specials.size() == 30);
+	if(specials.size() == 30) {
+		CHECK(string(specials[0]->map_file) == "missionz01.xml");
+		CHECK(string(specials[11]->map_file) == "missionz12.xml");
+		CHECK(string(specials[12]->map_file) == "missionz14.xml");
+		CHECK(string(specials[25]->map_file) == "missionz27.xml");
+		CHECK(string(specials[26]->map_file) == "missiont01.xml");
+		CHECK(specials[0]->radius == 20 && specials[26]->radius == 25);
+	}
+	// One cell each: Z weight 40, T weight 80. On foot (S = 1.75) the roll fires for
+	// r = rand % 40 < 40 / 10 * 0.4 * 1.75 = 2.8 (Z) and r % 80 < 5.6 (T): 7.5 % a frame
+	float s = retailWorldMapSpeedFactor(1.0f, false, 1.0f);
+	vector<Pair<int>> z = {{2, 40}}, t = {{26, 80}};
+	CHECK(retailSpecialRoll(z, 2, s, false) == 2);
+	CHECK(retailSpecialRoll(z, 3, s, false) == -1);
+	CHECK(retailSpecialRoll(t, 5, s, false) == 26);
+	CHECK(retailSpecialRoll(t, 6, s, false) == -1);
+	// "Fires within a few pixels" (R7.1): mean frames to fire 40 / 3, each 30 * S / 168 px
+	float px_per_frame = 30.0f * s / retail_wm_nominal_fps;
+	CHECK(px_per_frame * 40.0f / 3.0f < 5.0f);
+	// Encounter flash: counter 1 at once, +1 per 180 ms, runs once it passes 7 (1.26 s)
+	CHECK(retailEncounterFlashCount(0.0f) == 1);
+	CHECK(retailEncounterFlashCount(0.17f) == 1);
+	CHECK(retailEncounterFlashCount(0.19f) == 2);
+	CHECK(!retailEncounterFlashDone(1.2f));
+	CHECK(retailEncounterFlashDone(1.27f));
+	// Markers: a fired special is placed where it fired (truncated); the squad stands there
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state.special_markers.clear();
+	state.world_map_return_x = state.world_map_return_y = -1.0f;
+	CHECK(!SinglePlayerMode::worldMapLocationPx("MissionZ03.xml"));
+	auto m01 = SinglePlayerMode::worldMapLocationPx("mission01.xml");
+	CHECK(m01 && *m01 == float2(4326.0f, 868.0f));
+	state.special_markers["missionz03.xml"] = int2(3232, 1612);
+	auto z03 = SinglePlayerMode::worldMapLocationPx("MissionZ03.xml");
+	CHECK(z03 && *z03 == float2(3232.0f, 1612.0f));
+	auto squad = SinglePlayerMode::worldMapSquadPx("MissionZ03.xml");
+	CHECK(squad && *squad == float2(3232.0f, 1612.0f));
+	CHECK(!SinglePlayerMode::worldMapSquadPx("missionY01.xml"));
+	state.world_map_return_x = 2000.5f;
+	state.world_map_return_y = 1500.25f;
+	squad = SinglePlayerMode::worldMapSquadPx("missionY01.xml");
+	CHECK(squad && *squad == float2(2000.5f, 1500.25f));
+	state = saved;
+	// CONNECTING row (0x6420f0): status-code many dots, 10 px apart from the first dot
+	CHECK(mpConnectStatusDots(MpConnectStatus::lobby) == 0);
+	CHECK(mpConnectStatusDots(MpConnectStatus::select) == 1);
+	CHECK(mpConnectStatusDots(MpConnectStatus::wait) == 2);
+	CHECK(mpConnectStatusDots(MpConnectStatus::spawning) == 3);
+	CHECK(mpConnectStatusDots(MpConnectStatus::ready) == 4);
+	CHECK(mpConnectStatus(false, false, false, false) == MpConnectStatus::lobby);
+	CHECK(mpConnectStatus(true, true, false, false) == MpConnectStatus::wait);
+	CHECK(mpConnectDotX(0) == 331.0f && mpConnectDotX(3) == 361.0f);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -4813,6 +4881,7 @@ int main() {
 	testAi15AttackCheckHandSwap();
 	testMp14ConnectingGate();
 	testMp15NetConfigSayRaces();
+	testCamp16SpecialMarkersConnectDots();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

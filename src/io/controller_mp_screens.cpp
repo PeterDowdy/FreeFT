@@ -148,6 +148,9 @@ void Controller::updateMpScreens(double time_diff) {
 		m_mp_scores_held = false;
 		return;
 	}
+	// r7_A_st1: START GAME with a player not ready -> "Not all players were ready" (OK)
+	for(auto &msg : dm->drainNoticeBoxes())
+		openWarningBox(msg, {}, true);
 	int own = dm->currentClientId();
 	const GameClient *client = dm->currentClient();
 	bool has_squad = client && !client->pcs.empty();
@@ -576,16 +579,20 @@ void Controller::drawMpScores(Canvas2D &canvas) const {
 		canvas.setScissorRect(IRect(at(28, 118, 580, 440)));
 		for(const auto &st : dm->stats()) {
 			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			auto status = dm->connectListStatus(st.client_id);
 			if(st.client_id == own)
 				canvas.addFilledRect(at(37, y + 4, 42, y + 9), FColor(mpPlayerColor(slot)));
-			canvas.addFilledRect(at(331, y + 4, 336, y + 9), FColor(mpPlayerColor(slot)));
+			// Row draw 0x6420f0 (FINDINGS R7.2): status-code many dots (0 lobby .. 4 ready)
+			for(int i = 0; i < mpConnectStatusDots(status); i++)
+				canvas.addFilledRect(at(mpConnectDotX(i), y + 4, mpConnectDotX(i) + 5, y + 9),
+									 FColor(mpPlayerColor(slot)));
 			canvas.setMaterial({});
 			string name = st.nick_name.empty() ? format("Player%", st.client_id) : st.nick_name;
 			font.draw(canvas, at(47, y, 320, y + 13),
 					  {white, ColorId::black, HAlign::left, VAlign::center}, name);
 			font.draw(canvas, at(378, y, 510, y + 13),
 					  {white, ColorId::black, HAlign::left, VAlign::center},
-					  mpConnectStatusText(dm->connectListStatus(st.client_id)));
+					  mpConnectStatusText(status));
 			if(host && st.client_id != own)
 				font.draw(canvas, at(514, y, 570, y + 13),
 						  {white, ColorId::black, HAlign::left, VAlign::center},
