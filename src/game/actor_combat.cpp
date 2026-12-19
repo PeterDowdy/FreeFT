@@ -152,6 +152,34 @@ bool Actor::retailNpcPerception(int &per) const {
 	return true;
 }
 
+void Actor::retailAIMoveType(int &mobility, string &type) const {
+	mobility = 10;
+	type = "Stationary";
+	int v[4];
+	char buf[64] = {};
+	int n = m_retail_ai.empty() ? 0 :
+		sscanf(m_retail_ai.c_str(), "%d %d %d %d %63s", &v[0], &v[1], &v[2], &v[3], buf);
+	if(n >= 4)
+		mobility = v[3];
+	if(n >= 5)
+		type = buf;
+}
+
+bool Actor::retailBaseAI(int &tactic, bool &use_cover, bool &use_sneak, bool &sleeping) const {
+	tactic = 0;
+	use_cover = true;
+	use_sneak = sleeping = false;
+	int v[4];
+	if(m_retail_baseai.empty() ||
+	   sscanf(m_retail_baseai.c_str(), "%d %d %d %d", &v[0], &v[1], &v[2], &v[3]) != 4)
+		return false;
+	tactic = clamp(v[0], 0, 3);
+	use_cover = v[1] != 0;
+	use_sneak = v[2] != 0;
+	sleeping = v[3] != 0;
+	return true;
+}
+
 bool Actor::retailAIController(int &aggression, int &move_priority, int &communicate) const {
 	aggression = ai_default_aggression;
 	move_priority = ai_default_move_priority;
