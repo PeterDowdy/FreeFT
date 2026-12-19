@@ -6128,8 +6128,8 @@ static void testUi24CharCreateLayout() {
 		CHECK(L::colorLabel(i) == IRect(0x2a9, 0x11d + 0x1f * i, 0x30d, 0x133 + 0x1f * i));
 	}
 	CHECK(L::toughGuyPos() == int2(0x280, 400));
-	CHECK(L::toughGuyLabel(int2(18, 17)).min() == int2(0x280 + 18 + 10, 400) &&
-		  L::toughGuyLabel(int2(18, 17)).height() == 17);
+	CHECK(L::toughGuyLabel(int2(18, 17), 60).min() == int2(0x280 + 18 + 10, 400) &&
+		  L::toughGuyLabel(int2(18, 17), 60).height() == 17);
 	// 0x45f1e0 create: d = 0x3b + 0x20 i, splus (0x87, d - 0x14), sminus (0x87, d - 8)
 	for(int i = 0; i < 7; i++) {
 		int d = 0x3b + 0x20 * i;
@@ -6194,6 +6194,125 @@ static void testUi24EffectiveSkillNoCap() {
 	CHECK(value == 5 + 4 * 8 + 20 + 290);
 	// The roll caps the chance at 95, not the skill (0x60fd60)
 	CHECK(retail::skillRollSucceeds(330, 95) && !retail::skillRollSucceeds(330, 96));
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi25SheetTextAndChrTags() {
+	printf("Testing ui25 sheet text alignment (0x731bc0), info panel (0x4bab00), .chr tags, name plate, SAVE...\n");
+	using namespace game;
+	namespace R = mp_sheet_layout;
+	namespace L = char_create_layout;
+	// 0x731bc0 styles 0..2: x left / left + (w - tw) / left + (w - tw) / 2, y top + (h - fh) / 2
+	IRect row = R::skillRow(0); // (340, 68, 575, 78)
+	CHECK(retailTextPos(row, 50, 14, RetailTextAlign::left) == int2(340, 66));
+	CHECK(retailTextPos(row, 50, 14, RetailTextAlign::right) == int2(525, 66));
+	CHECK(retailTextPos(row, 50, 14, RetailTextAlign::center) == int2(432, 66));
+	// C division truncates towards zero: a text wider than its box moves 2, not 3, left
+	CHECK(retailTextPos(IRect(0, 0, 10, 10), 15, 13, RetailTextAlign::center) == int2(-2, -1));
+	CHECK(retailWrapLineAdvance(13) == 16 && retailWrapLineAdvance(16) == 20);
+	// The value of a skill row from x + 200 and of a derived line from x + 87 (0x65e380)
+	CHECK(R::valueBox(row, R::skill_value_dx) == IRect(540, 68, 575, 78));
+	CHECK(R::valueBox(R::derivedRow(0), R::derived_value_dx) == IRect(257, 174, 288, 185));
+	// Decoded styles: plates (button 0x6d0d60 default 2), short_ labels and tabs 2, Char Pts 2,
+	// Tough Guy 2, the info panel's mod_ label 1, everything else 0 (titles, rows, traits)
+	CHECK(R::plate_align == RetailTextAlign::center && R::special_label_align == RetailTextAlign::center &&
+		  R::tab_align == RetailTextAlign::center && R::points_line_align == RetailTextAlign::center);
+	CHECK(R::info_label_align == RetailTextAlign::right && R::text_align == RetailTextAlign::left);
+	CHECK(L::char_points_align == RetailTextAlign::center && L::traits_title_align == RetailTextAlign::left &&
+		  L::tough_guy_align == RetailTextAlign::center);
+	// Tough Guy: the label box (box w + 10, 0, box w + 20 + text w, box h) centres the text 15
+	// px right of the box (0x65c780)
+	IRect tg = L::toughGuyLabel(int2(18, 17), 60);
+	CHECK(tg == IRect(640 + 28, 400, 640 + 98, 417));
+	CHECK(retailTextPos(tg, 60, 13, L::tough_guy_align) == int2(640 + 18 + 15, 402));
+
+	// Info panel 0x4ba380 at (305, 261), 288 x 180: mod_ label (8, 25, 283, 35); 0x4bab00:
+	// picture box W = clamp(image w + 10, 120, 170) (50 without a picture) at the right edge,
+	// text box 293 - W wide from x 10
+	CHECK(R::infoLabel() == IRect(0x131 + 8, 0x105 + 0x19, 0x131 + 0x11b, 0x105 + 0x23));
+	CHECK(R::infoPictureBoxWidth(0) == 50 && R::infoPictureBoxWidth(60) == 120 &&
+		  R::infoPictureBoxWidth(128) == 138 && R::infoPictureBoxWidth(200) == 170);
+	CHECK(R::infoPictureBox(128) == IRect(305 + 150, 261 + 47, 305 + 288, 261 + 172));
+	CHECK(R::infoTextBox(128) == IRect(305 + 10, 261 + 47, 305 + 10 + 155, 261 + 172));
+	CHECK(R::infoTextBox(0) == IRect(305 + 10, 261 + 47, 305 + 10 + 243, 261 + 172));
+	CHECK(R::infoPicturePos(int2(100, 80)) == int2(305 + 168 + 10, 261 + 47 + 22));
+	CHECK(L::infoLabel() == R::infoLabel());
+
+	// Tags in .chr files (retail: a flag byte per skill at attribute 62, 0x60f320 + 0x4c)
+	CustomSoldierDef def;
+	def.name = "Ui25";
+	def.tag_skills = {0, 8, 15};
+	string path = (std::filesystem::temp_directory_path() / "freeft_ui25_test.chr").string();
+	CHECK(saveChrFile(path, def));
+	CustomSoldierDef got;
+	CHECK(loadChrFile(path, got) && got.tag_skills == def.tag_skills && got.display_name.empty());
+	{ // an old file (no <tags>) still loads, without tags; bad / repeated indices are dropped
+		XmlDocument doc;
+		XmlNode root = doc.addChild("character");
+		root.addAttrib("name", "Old");
+		XmlNode tags = root.addChild("tags");
+		for(int idx : {3, 3, 40, -1, 5})
+			tags.addChild("tag").addAttrib("index", idx);
+		CHECK(doc.save(path));
+		CustomSoldierDef t;
+		CHECK(loadChrFile(path, t) && t.tag_skills == vector<int>({3, 5}));
+		XmlDocument old_doc;
+		old_doc.addChild("character").addAttrib("name", "Older");
+		CHECK(old_doc.save(path));
+		CustomSoldierDef o;
+		o.tag_skills = {1};
+		CHECK(loadChrFile(path, o) && o.tag_skills.empty());
+	}
+	// The retail premades: their tags, traits and the skill formula over the bought points
+	const CustomSoldierDef *hm04 = nullptr, *br01 = nullptr, *robby1 = nullptr;
+	for(const auto &premade : mpPremadePool()) {
+		CHECK(!premade.display_name.empty() && premade.tag_skills.size() >= 3);
+		if(premade.display_name == "mp_hm04")
+			hm04 = &premade;
+		if(premade.display_name == "mp_br01")
+			br01 = &premade;
+		if(premade.display_name == "mp_robby1")
+			robby1 = &premade;
+	}
+	CHECK(hm04 && br01 && robby1);
+	if(hm04 && br01 && robby1) {
+		CHECK(hm04->tag_skills == vector<int>({0, 1, 6}));
+		// mp_hm04 bought 50 Small Guns points: the formula with the tag (+20) + 50
+		CHECK(hm04->skills[0] == mpSkillBaseline(*hm04, 0) + 50);
+		CustomSoldierDef untagged = *hm04;
+		untagged.tag_skills.clear();
+		CHECK(mpSkillBaseline(*hm04, 0) == mpSkillBaseline(untagged, 0) + 20);
+		CHECK(br01->traits == vector<string>({"bruiser", "heavy_handed"}));
+		CHECK(robby1->tag_skills.size() == 4); // retail quirk: 4 tags without Beta Software
+		// Name plate (0x64f5d0): no Name -> locale name_<Display Name>
+		string stein = locale::get("name_mp_hm04", "mp_hm04");
+		CHECK(soldierSheetName(*hm04) == stein);
+		if(locale::loadedCount() > 0)
+			CHECK(stein == "Stein");
+		CustomSoldierDef renamed = *hm04;
+		renamed.name = "Rex";
+		CHECK(soldierSheetName(renamed) == "Rex");
+		// A premade's tags survive a .chr file
+		CHECK(saveChrFile(path, *hm04) && loadChrFile(path, got) && got.tag_skills == hm04->tag_skills &&
+			  got.display_name == "mp_hm04" && sameSoldierSheet(got, *hm04));
+	}
+
+	// SAVE on the SP sheet (0x4c4d80): a creator-built character to a .chr file
+	SoldierRPG rpg;
+	rpg.race = "human";
+	rpg.actor_proto = "female";
+	rpg.traits = {"Gifted"};
+	rpg.tag_skills = {2, 9, 12};
+	rpg.portrait_icon = "CORE_prefab4";
+	rpg.xp = 1200;
+	rpg.creator_built = true;
+	CustomSoldierDef chr = soldierChrDef("Max Stone", rpg);
+	CHECK(chr.name == "Max Stone" && chr.traits == vector<string>({"gifted"}) && chr.tag_skills == rpg.tag_skills &&
+		  chr.portrait == "CORE_prefab4" && chr.xp == 1200 && chr.special[5] == rpg.agi &&
+		  chr.skills[12] == rpg.skills[12] && chr.items.empty());
+	CHECK(soldierChrPath("Max Stone") == "data/characters/max_stone.chr");
+	CHECK(saveChrFile(path, chr) && loadChrFile(path, got) && got.tag_skills == rpg.tag_skills &&
+		  got.traits == chr.traits && got.skills[2] == rpg.skills[2]);
+	std::filesystem::remove(path);
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
@@ -6304,6 +6423,7 @@ int main() {
 	testUi24MpSkillsPortrait();
 	testUi24CharCreateLayout();
 	testUi24EffectiveSkillNoCap();
+	testUi25SheetTextAndChrTags();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
