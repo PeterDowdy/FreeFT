@@ -61,7 +61,7 @@ void drawWpButton(Canvas2D &canvas, const Font &font, const IRect &r, const char
 	IRect ext = font.evalExtents(label);
 	float tx = (float)r.x() + max(4.0f, ((float)r.width() - (float)ext.width()) * 0.5f);
 	float ty = (float)r.y() + max(2.0f, ((float)r.height() - (float)ext.height()) * 0.5f);
-	font.draw(canvas, float2(tx, ty), {fg, ColorId::black}, label);
+	res::drawText(font, canvas, float2(tx, ty), {fg, ColorId::black}, label);
 }
 
 float2 worldToViewport(const float3 &wpos, const int2 &view_pos, const IRect &viewport_rect) {
@@ -507,11 +507,11 @@ void WaypointEditor::drawViewport(Canvas2D &canvas, const int2 &view_pos,
 			canvas.addEllipse(p, float2(rad, rad), rim_col, 16);
 
 			string num = toString(n);
-			font.draw(canvas, p + float2(rad + 3.0f, -7.0f),
+			res::drawText(font, canvas, p + float2(rad + 3.0f, -7.0f),
 					  {node_sel ? ColorId::yellow : Color(160, 250, 255), ColorId::black}, num);
 
 			if(n == 0 && !chain.tag.empty()) {
-				font.draw(canvas, p + float2(-10.0f, -22.0f),
+				res::drawText(font, canvas, p + float2(-10.0f, -22.0f),
 						  {chain_sel ? ColorId::white : Color(140, 225, 240), ColorId::black},
 						  format("[%]", chain.tag));
 			}
@@ -542,7 +542,7 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 					   format("Waypoint Chains [F5]  (%-%/%)", scroll + 1,
 							  scroll + visible_count, (int)m_chains.size()) :
 					   format("Waypoint Chains [F5]  (% chains)", (int)m_chains.size());
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
 			  {ColorId::white, ColorId::black}, title);
 
 	IRect btn_close(pr.ex() - 28, pr.y() + 4, pr.ex() - 6, pr.y() + kWpHeaderHeight - 4);
@@ -572,7 +572,7 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 	canvas.addRect(FRect(list_box), Color(55, 110, 125, 200));
 
 	if(m_chains.empty()) {
-		font.draw(canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
+		res::drawText(font, canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
 				  {Color(160, 180, 190), ColorId::black},
 				  "Click on map to create a patrol chain.");
 	} else {
@@ -585,7 +585,7 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 				canvas.addFilledRect(FRect(row_r), Color(24, 88, 106, 225));
 			string line = format("%: %  (% nodes) [%]", i + 1, ch.tag, (int)ch.nodes.size(),
 								 ch.loop ? "LOOP" : "ONCE");
-			font.draw(canvas, float2((float)(row_r.x() + 6), (float)(row_r.y() + 2)),
+			res::drawText(font, canvas, float2((float)(row_r.x() + 6), (float)(row_r.y() + 2)),
 					  {i == m_selected_chain ? ColorId::yellow : Color(190, 245, 255),
 					   ColorId::black},
 					  line);
@@ -595,16 +595,16 @@ void WaypointEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 	int info_y = list_y0 + max_shown * kWpRowHeight + 10;
 	if(has_node) {
 		const float3 &np = m_chains[m_selected_chain].nodes[m_selected_node];
-		font.draw(canvas, float2((float)(pr.x() + 10), (float)info_y),
+		res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)info_y),
 				  {Color(170, 250, 255), ColorId::black},
 				  format("Selected Node #%  (%, %, %)", m_selected_node, (int)std::round(np.x),
 						 (int)std::round(np.y), (int)std::round(np.z)));
 	}
 
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 34)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 34)),
 			  {Color(150, 205, 215), ColorId::black},
 			  "LMB map: Append / Select node");
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
 			  {Color(150, 205, 215), ColorId::black},
 			  "RMB/[Del] Del  [L] Loop  [PgUp/Dn] Scroll  [Esc]");
 }

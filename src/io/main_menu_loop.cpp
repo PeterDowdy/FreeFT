@@ -223,10 +223,9 @@ class SoundSlider : public ui::Window {
 		// Centered crisp label over the bar
 		const auto &font = res::getFont(WindowStyle::fonts[0]);
 		string text = format("%: %%", m_label, (int)std::lround(m_value * 100.0f), "%");
-		IRect ext = font.evalExtents(text);
-		float tx = (fw - float(ext.width())) * 0.5f;
-		float ty = (fh - float(font.lineHeight())) * 0.5f - 1.0f;
-		font.draw(out, float2(tx, ty), {Color(235, 255, 230), ColorId::black}, text);
+		float tx = res::retailCentre(0.0f, fw, float(res::textAdvance(font, text)));
+		float ty = res::retailCentre(0.0f, fh, float(font.lineHeight())) - 1.0f;
+		res::drawText(font, out, float2(tx, ty), {Color(235, 255, 230), ColorId::black}, text);
 	}
 
   private:
@@ -264,7 +263,7 @@ class OptionsTabButton : public Button {
 		const auto &font = res::getFont("transformers_30");
 		Color col = m_active ? Color(255, 210, 60) : isMouseOver() ? Color(240, 200, 80) :
 																	   Color(196, 160, 40);
-		font.draw(out, FRect(IRect(int2(0, 0), size())),
+		res::drawText(font, out, FRect(IRect(int2(0, 0), size())),
 				  {col, ColorId::black, HAlign::center, VAlign::center}, m_text);
 	}
 
@@ -511,7 +510,7 @@ class OptionsDialog : public ui::Window {
 		const auto &stencil = res::getFont("transformers_30");
 		// Centred on the riveted title plate of options_top (x 472..700 of 800)
 		FRect title_r(fw - 328.0f, 8.0f, fw - 100.0f, 50.0f);
-		stencil.draw(out, title_r, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(stencil, out, title_r, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
 					 title);
 
 		// Display tab: "DISPLAY MODE" on the plate above the mode CRT (the two monitors on the
@@ -689,7 +688,7 @@ void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float ma
 		pos = (sp == string::npos) ? text.size() : sp + 1;
 		string cand = cur.empty() ? word : (cur + " " + word);
 		if(!cur.empty() && float(font.evalExtents(cand).width()) > max_w) {
-			font.draw(out, float2(x, y), {col, ColorId::black}, cur);
+			res::drawText(font, out, float2(x, y), {col, ColorId::black}, cur);
 			y += line_h;
 			cur = word;
 		} else {
@@ -697,7 +696,7 @@ void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float ma
 		}
 	}
 	if(!cur.empty())
-		font.draw(out, float2(x, y), {col, ColorId::black}, cur);
+		res::drawText(font, out, float2(x, y), {col, ColorId::black}, cur);
 }
 
 // Retail CRT type (shot 02_select_char) is a wide ~8 px pixel font: liberation_16 at its own
@@ -708,13 +707,14 @@ static float crtTextScaleY() { return res::textScale(0.7f); }
 static void drawCrtText(Canvas2D &out, const Font &font, float x, float y, Color col,
 						const string &text, HAlign align = HAlign::left) {
 	const float k = crtTextScale();
+	// ui27: retail alignment on the text's advance, centring truncated
 	if(align == HAlign::right)
-		x -= float(font.evalExtents(text).width()) * k;
+		x -= float(res::textAdvance(font, text)) * k;
 	else if(align == HAlign::center)
-		x -= float(font.evalExtents(text).width()) * k * 0.5f;
+		x = res::retailCentre(x, 0.0f, float(res::textAdvance(font, text)) * k);
 	out.pushViewMatrix();
 	out.mulViewMatrix(translation(float3(x, y, 0.0f)) * scaling(float3(k, crtTextScaleY(), 1.0f)));
-	font.draw(out, float2(0.0f, 0.0f), {col, ColorId::black}, text);
+	res::drawText(font, out, float2(0.0f, 0.0f), {col, ColorId::black}, text);
 	out.popViewMatrix();
 }
 
@@ -881,7 +881,7 @@ class SelectCharDialog : public ui::Window {
 
 		// CHARACTER SELECTION title plate
 		const auto &stencil = res::getFont("transformers_30");
-		stencil.draw(out, FRect(200, 452, 600, 484),
+		res::drawText(stencil, out, FRect(200, 452, 600, 484),
 					 {Color(232, 196, 104), ColorId::black, HAlign::center, VAlign::center},
 					 locale::get("charSelectMenu_title", "CHARACTER SELECTION"));
 	}
@@ -928,7 +928,7 @@ class PlateButton : public ImageButton {
 		FRect r(float2(0, 0), float2(size()));
 		if(isMouseOver())
 			r += float2(1, 1);
-		font.draw(out, r, {Color(232, 196, 104), ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(font, out, r, {Color(232, 196, 104), ColorId::black, HAlign::center, VAlign::center},
 				  m_label);
 	}
 
@@ -977,7 +977,7 @@ static void drawScaledText(Canvas2D &out, const Font &font, float2 pos, float sc
 	out.pushViewMatrix();
 	out.mulViewMatrix(translation(pos.x, pos.y, 0.0f));
 	out.mulViewMatrix(scaling(scale));
-	font.draw(out, float2(0, 0), style, text);
+	res::drawText(font, out, float2(0, 0), style, text);
 	out.popViewMatrix();
 }
 
@@ -989,7 +989,7 @@ static void drawRetailBoxText(Canvas2D &out, const Font &font, float scale, cons
 							  IColor shadow = ColorId::black) {
 	if(text.empty())
 		return;
-	int text_w = (int)std::lround(float(font.evalExtents(text).ex()) * scale);
+	int text_w = (int)std::lround(float(res::textAdvance(font, text)) * scale); // ui27: advance
 	int font_h = (int)std::lround(float(font.lineHeight()) * scale);
 	float2 pos(game::retailTextPos(box, text_w, font_h, align));
 	drawScaledText(out, font, pos, scale, {color, shadow}, text);
@@ -1441,7 +1441,7 @@ class CharCreateDialog : public ui::Window {
 		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 
 		auto drawCounter = [&](IRect well, int value) {
-			digits.draw(out, FRect(well),
+			res::drawText(digits, out, FRect(well),
 						{res::retailFonts() ? Color(255, 255, 255) : counter, ColorId::black,
 						 HAlign::center, VAlign::center},
 						stdFormat("%02d", clamp(value, 0, 99)));
@@ -2053,7 +2053,7 @@ class MpCharSheetDialog : public ui::Window {
 			drawRetailBoxText(out, font, small, dx ? L::valueBox(r, dx) : r, L::text_align, c, text);
 		};
 		auto drawDrum = [&](int2 pos, int value) { // 2 digit spin_large drum
-			digits.draw(out, FRect(float2(pos), float2(pos + int2(32, 22))),
+			res::drawText(digits, out, FRect(float2(pos), float2(pos + int2(32, 22))),
 						{res::retailFonts() ? white : counter, ColorId::black, HAlign::center, VAlign::center},
 						stdFormat("%02d", clamp(value, 0, 99)));
 		};
@@ -2427,8 +2427,7 @@ class CreditsDialog : public ui::Window {
 		// Header stencil title
 		const auto &stencil = res::getFont("transformers_20");
 		const char *title = "CREDITS";
-		IRect ext = stencil.evalExtents(title);
-		stencil.draw(out, float2(float((w - ext.width()) / 2), 12.0f),
+		res::drawText(stencil, out, float2(res::retailCentre(0.0f, float(w), float(res::textAdvance(stencil, title))), 12.0f),
 					 {Color(255, 200, 0), ColorId::black}, title);
 
 		// Dark CRT viewport
@@ -2461,10 +2460,9 @@ class CreditsDialog : public ui::Window {
 				const string &line = m_lines[i].text;
 				if(line.empty())
 					continue;
-				IRect lex = font.evalExtents(line);
-				float lx = float(vp.x() + (vp.width() - lex.width()) / 2);
+				float lx = res::retailCentre(float(vp.x()), float(vp.width()), float(res::textAdvance(font, line)));
 				Color col = m_lines[i].is_heading ? Color(255, 200, 0) : Color(195, 240, 200);
-				font.draw(out, float2(lx, ly), {col, ColorId::black}, line);
+				res::drawText(font, out, float2(lx, ly), {col, ColorId::black}, line);
 			}
 			out.setScissorRect(clippedRect());
 		}
@@ -3217,7 +3215,7 @@ void MainMenuLoop::onDraw(Canvas2D &canvas) {
 	canvas.setMaterial({});
 	if(m_menu_page == MenuPage::root && !m_sub_menu && m_mode == mode_normal) {
 		const auto &vfont = res::getFont("liberation_16");
-		vfont.draw(canvas, float2(float(m_back_rect.x() + 10), float(m_back_rect.ey() - 22)),
+		res::drawText(vfont, canvas, float2(float(m_back_rect.x() + 10), float(m_back_rect.ey() - 22)),
 				   {ColorId::white, ColorId::black}, "Fallout: Tactics (TM).  FreeFT");
 	}
 	Window::draw(canvas);

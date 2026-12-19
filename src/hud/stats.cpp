@@ -80,7 +80,7 @@ namespace {
 				HAlign align = (col == 0) ? HAlign::left : HAlign::center;
 				FRect hdr_rect(col_rect.x() + (col == 0 ? 4.0f : 0.0f), r.y() + 1.0f, col_rect.ex(),
 							   hdr_bar.ey());
-				font.draw(out, hdr_rect, {hdr_col, shadow_col, align, VAlign::center}, column.title);
+				res::drawText(font, out, hdr_rect, {hdr_col, shadow_col, align, VAlign::center}, column.title);
 
 				int counter = 0;
 				for(const auto &row_it : m_rows) {
@@ -101,7 +101,7 @@ namespace {
 
 					FRect cell_rect(col_rect.x() + (col == 0 ? 4.0f : 0.0f), row.rect.y(),
 									col_rect.ex(), row.rect.ey());
-					font.draw(out, cell_rect, {col_fg, shadow_col, align, VAlign::center},
+					res::drawText(font, out, cell_rect, {col_fg, shadow_col, align, VAlign::center},
 							  cell_value);
 				}
 			}
@@ -318,7 +318,7 @@ void HudStats::onDraw(Canvas2D &out) const {
 
 	const Font &title_font = res::getFont("liberation_16");
 	FRect title_rect(r.x() + 10.0f, r.y() + 5.0f, r.ex() - 10.0f, r.y() + 25.0f);
-	title_font.draw(out, title_rect,
+	res::drawText(title_font, out, title_rect,
 					{Color(150, 255, 155, (u8)(255 * a)), Color(0, 0, 0, (u8)(255 * a)),
 					 HAlign::left, VAlign::center},
 					m_header_text.empty() ? "SCOREBOARD" : m_header_text);
@@ -331,7 +331,7 @@ void HudStats::onDraw(Canvas2D &out) const {
 		FRect label_rect(rect().min() + float2(10.0f, m_button_up->targetRect().y()),
 						 rect().min() + float2(m_button_up->targetRect().x() - layer_spacing,
 											   m_button_up->targetRect().ey()));
-		title_font.draw(out, label_rect,
+		res::drawText(title_font, out, label_rect,
 						{Color(125, 240, 135, (u8)(255 * a)), Color(0, 0, 0, (u8)(255 * a)),
 						 HAlign::left, VAlign::center},
 						format("%-% / %", first, last, total));

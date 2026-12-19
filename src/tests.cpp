@@ -6670,6 +6670,77 @@ static void testUi27CreatorTraitSpecial() {
 	CHECK(CustomSoldierDef::kMaxSpecial == 18);
 	g_passed++; printf("  PASS\n"); }
 
+static void testUi27ChrListAndTextCentring() {
+	printf("Testing ui27 .chr list rows (0x6cd7c0 / 0x6cd9d0 / 0x6cd4a0), NTFS order, retail text centring (0x731bc0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	namespace L = chr_dialog_layout;
+	// Rows: 0 x 20 entries (auto width) in the (64,72)-(372,552) box with its 12 px bar
+	CHECK(L::row_height == 20 && L::row_width == 294 && L::scroll_bar_width == 12);
+	CHECK(L::list == IRect(64, 72, 372, 552) && L::picture == IRect(457, 58, 737, 225));
+	CHECK(L::iconPos({16, 16}) == int2(2, 1) && L::iconPos({16, 17}) == int2(2, 0));
+	CHECK(L::iconPos({10, 25}) == int2(2, -3)); // C division truncates towards zero
+	CHECK(L::textX(16) == 22 && L::textY(10) == 5 && L::textY(11) == 5 && L::textY(12) == 4);
+	CHECK(L::text_color == IColor(60, 248, 0) && L::selected_text_color == IColor(252, 252, 124));
+	// The selected icon: halfway to (252, 252, 124), truncated, alpha kept
+	CHECK(L::selectedIconPixel(IColor(255, 255, 255, 200)) == IColor(253, 253, 189, 200));
+	IColor black = L::selectedIconPixel(IColor(0, 0, 0, 255));
+	CHECK(black.r >= 125 && black.r <= 126 && black.b == 62 && black.a == 255);
+
+	// _findfirst order on NTFS: upper-cased UTF-16 names
+	CHECK(ntfsNameLess("alpha.chr", "Beta.chr") && ntfsNameLess("Beta.chr", "charlie.chr"));
+	CHECK(ntfsNameLess("a b.chr", "a.chr"));		  // ' ' (0x20) before '.' (0x2e)
+	CHECK(ntfsNameLess("zed.chr", "_x.chr"));		  // 'Z' (0x5a) before '_' (0x5f)
+	CHECK(ntfsNameLess("a.chr", "a1.chr"));			  // '.' before '1'
+	CHECK(ntfsNameLess("f.chr", "\xc3\xa9t\xc3\xa9.chr")); // E9 -> C9, after 'F'
+	CHECK(ntfsNameLess("Bob.chr", "bob.chr") && !ntfsNameLess("bob.chr", "Bob.chr"));
+	string dir = (fs::temp_directory_path() / "freeft_ui27_order").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	for(const char *n : {"zed", "Alpha", "_x", "beta", "a b", "a"})
+		std::ofstream(dir + "/" + n + ".chr") << "<character/>";
+	vector<string> names;
+	for(auto &path : listChrFiles(dir))
+		names.push_back(fs::path(path).stem().generic_string());
+	CHECK(names == vector<string>({"a b", "a", "Alpha", "beta", "zed", "_x"}));
+	fs::remove_all(dir, ec);
+
+	// Text placement: centred on the advance, truncated (fwk rounded half up)
+	IRect ext(0, 0, 10, 11);
+	CHECK(res::retailTextOrigin(FRect(10, 20, 31, 40), 10, ext, HAlign::center, VAlign::center) ==
+		  float2(15, 24));
+	CHECK(res::retailTextOrigin(FRect(10, 20, 31, 40), 10, ext, HAlign::right, VAlign::bottom) ==
+		  float2(21, 29));
+	CHECK(res::retailTextOrigin(FRect(10, 20, 20, 40), 15, ext, HAlign::center, VAlign::top) ==
+		  float2(8, 20)); // wider than the box: -2.5 -> -2
+	CHECK(res::retailCentre(100, 0, 7) == 97 && res::retailCentre(0, 21, 10) == 5);
+	// The advance: fnt_monitor_outline's last glyph is 1 px wider than its advance (2 px
+	// overlap); the advance is retail's width
+	Image img(int2(10, 4), IColor(255, 255, 255, 0));
+	for(int x : {0, 3, 7, 9})
+		img.pixels<IColor>()(int2(x, 0)) = IColor(255, 0, 255, 0);
+	if(auto outline = makeRetailBitmapFont(std::move(img), -2)) {
+		CHECK(res::textAdvance(outline->core, "!!") == retailBitmapTextWidth(outline->core, "!!"));
+		CHECK(res::textAdvance(outline->core, "!!") == 4 && outline->core.evalExtents(U"!!").width() == 5);
+		CHECK(res::textAdvance(outline->core, "") == 0);
+	}
+	int fonts = 0;
+	for(const char *file : {"fnt_monitor", "fnt_medium", "fnt_large", "fnt_lite", "fnt_tallthin",
+							"fnt_monitor_outline"}) {
+		string path = format("data/gui/font/%.png", file);
+		if(!access(path))
+			continue;
+		if(auto image = Image::load(path))
+			if(auto data = makeRetailBitmapFont(std::move(*image), retailFontSpacing(file))) {
+				for(const char *t : {"SAVE", "Name: Max Stone", "Hit Points 45/45"})
+					CHECK(res::textAdvance(data->core, t) == retailBitmapTextWidth(data->core, t));
+				fonts++;
+			}
+	}
+	printf("  retail font advances checked: %d of 6\n", fonts);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6784,6 +6855,7 @@ int main() {
 	testUi26RetailFontMetrics();
 	testFin25ClimbCommandsCursor();
 	testUi27CreatorTraitSpecial();
+	testUi27ChrListAndTextCentring();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

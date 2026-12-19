@@ -815,6 +815,47 @@ vector<string> splitItemList(Str list) {
 	return out;
 }
 
+namespace {
+	vector<char32_t> ntfsUpcaseUnits(const string &name) {
+		// UTF-8 -> UTF-16 code units (invalid bytes as themselves), upper-cased
+		vector<char32_t> out;
+		for(size_t i = 0; i < name.size();) {
+			unsigned char c = name[i];
+			char32_t cp = c;
+			int len = 1;
+			if(c >= 0xc0 && c < 0xe0 && i + 1 < name.size())
+				cp = ((c & 0x1f) << 6) | (name[i + 1] & 0x3f), len = 2;
+			else if(c >= 0xe0 && c < 0xf0 && i + 2 < name.size())
+				cp = ((c & 0x0f) << 12) | ((name[i + 1] & 0x3f) << 6) | (name[i + 2] & 0x3f), len = 3;
+			else if(c >= 0xf0 && i + 3 < name.size())
+				cp = ((c & 0x07) << 18) | ((name[i + 1] & 0x3f) << 12) | ((name[i + 2] & 0x3f) << 6) |
+					 (name[i + 3] & 0x3f),
+				len = 4;
+			i += len;
+			if(cp >= 'a' && cp <= 'z')
+				cp -= 0x20;
+			else if(cp >= 0xe0 && cp <= 0xfe && cp != 0xf7)
+				cp -= 0x20;
+			else if(cp == 0xff)
+				cp = 0x178;
+			if(cp >= 0x10000) { // surrogate pair
+				cp -= 0x10000;
+				out.push_back(0xd800 + (cp >> 10));
+				out.push_back(0xdc00 + (cp & 0x3ff));
+			} else
+				out.push_back(cp);
+		}
+		return out;
+	}
+}
+
+bool ntfsNameLess(const string &a, const string &b) {
+	auto ua = ntfsUpcaseUnits(a), ub = ntfsUpcaseUnits(b);
+	if(ua != ub)
+		return std::lexicographical_compare(ua.begin(), ua.end(), ub.begin(), ub.end());
+	return a < b;
+}
+
 vector<string> listChrFiles(const string &dir) {
 	namespace fs = std::filesystem;
 	vector<string> out;
@@ -830,7 +871,11 @@ vector<string> listChrFiles(const string &dir) {
 		if(fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".chr") == 0)
 			out.push_back(entry.path().generic_string());
 	}
-	std::sort(out.begin(), out.end());
+	std::sort(out.begin(), out.end(), [](const string &a, const string &b) {
+		namespace fs = std::filesystem;
+		return ntfsNameLess(fs::path(a).filename().generic_string(),
+							fs::path(b).filename().generic_string());
+	});
 	return out;
 }
 
@@ -898,6 +943,15 @@ ChrSaveCheck chrDialogCheck(const string &name, const string &folder) {
 	if(std::filesystem::exists(chrDialogPath(name, folder), ec))
 		return ChrSaveCheck::exists;
 	return ChrSaveCheck::ok;
+}
+
+IColor chr_dialog_layout::selectedIconPixel(IColor c) {
+	auto mix = [](int v, int to) {
+		float f = float(v) / 255.0f, t = float(to) / 255.0f;
+		return clamp(int((f + (t - f) * 0.5f) * 255.0f), 0, 255);
+	};
+	const IColor sel = selected_text_color;
+	return IColor(mix(c.r, sel.r), mix(c.g, sel.g), mix(c.b, sel.b), c.a);
 }
 
 void retailPremadeSpecial(const int base[7], const string &race, const vector<string> &traits,

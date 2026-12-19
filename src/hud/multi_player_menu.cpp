@@ -108,7 +108,7 @@ namespace {
 			out.setMaterial({});
 			auto &font = res::getFont(m_big ? "transformers_30" : "transformers_20");
 			Color col = isGreyed() ? Color(110, 100, 70) : s_label_col;
-			font.draw(out, FRect(r.x() + (m_big ? 54.0f : 32.0f), r.y(), r.ex(), r.ey()),
+			res::drawText(font, out, FRect(r.x() + (m_big ? 54.0f : 32.0f), r.y(), r.ex(), r.ey()),
 					  {col, ColorId::black, HAlign::left, VAlign::center}, label());
 		}
 		bool m_big;
@@ -796,10 +796,10 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 	auto &title_font = res::getFont("transformers_30");
 	auto &label_font = res::getFont("transformers_20");
 	auto label = [&](float x, float y, const char *key, const char *def) {
-		label_font.draw(out, float2(o.x + x, o.y + y), {s_label_col, ColorId::black},
+		res::drawText(label_font, out, float2(o.x + x, o.y + y), {s_label_col, ColorId::black},
 						locale::get(key, def));
 	};
-	title_font.draw(out, FRect(o.x, o.y + 12, o.x + 800, o.y + 40),
+	res::drawText(title_font, out, FRect(o.x, o.y + 12, o.x + 800, o.y + 40),
 					{s_label_col, ColorId::black, HAlign::center, VAlign::center},
 					locale::get("multiplayerTitle", "NETWORK CONFIGURATION"));
 	label(47, 68, "multiplayerEnterName", "Enter Name:");

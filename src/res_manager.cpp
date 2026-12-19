@@ -427,6 +427,75 @@ PVImageView getGuiTexture(Str name, bool fix_trans) {
 }
 
 const Font &getFont(Str name) { return ResManager::instance().getFont(name); }
+
+template <class TFont> static int textAdvance32(const TFont &font, const string32 &text) {
+	// evalExtents measures every glyph but the last by its advance (+ kerning) and a space by
+	// its advance, so text + " " less " " is the advance of the text (no kerning before a
+	// space in FreeFT's fonts)
+	if(text.empty())
+		return 0;
+	string32 spaced = text;
+	spaced.push_back(U' ');
+	return font.evalExtents(spaced).ex() - font.evalExtents(string32(U" ")).ex();
+}
+
+int textAdvance(const FontCore &core, Str text) {
+	auto text32 = toUTF32(text);
+	return text32 ? textAdvance32(core, *text32) : 0;
+}
+
+int textAdvance(const Font &font, Str text) {
+	auto text32 = toUTF32(text);
+	return text32 ? textAdvance32(font, *text32) : 0;
+}
+
+float retailCentre(float box_x, float box_w, float text_w) {
+	return box_x + std::trunc((box_w - text_w) / 2.0f);
+}
+
+float2 retailTextOrigin(const FRect &box, int advance_w, const IRect &ext, HAlign halign,
+						VAlign valign) {
+	float x = box.x(), y = box.y();
+	if(halign == HAlign::center)
+		x = retailCentre(box.x(), box.width(), float(advance_w));
+	else if(halign == HAlign::right)
+		x = box.ex() - float(advance_w);
+	if(valign == VAlign::center)
+		y += std::trunc((box.height() - float(ext.height())) / 2.0f) - float(ext.y());
+	else if(valign == VAlign::bottom)
+		y = box.ey() - float(ext.ey());
+	return {x, y};
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const FRect &box, const FontStyle &style,
+			   const string32 &text) {
+	if((style.halign == HAlign::left && style.valign == VAlign::top) ||
+	   std::find(text.begin(), text.end(), U'\n') != text.end())
+		return font.draw(out, box, style, text);
+	float2 pos = retailTextOrigin(box, textAdvance32(font, text), font.evalExtents(text),
+								  style.halign, style.valign);
+	FontStyle left_top = style;
+	left_top.halign = HAlign::left;
+	left_top.valign = VAlign::top;
+	return font.draw(out, FRect(pos, pos), left_top, text);
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const float2 &pos, const FontStyle &style,
+			   const string32 &text) {
+	return drawText(font, out, FRect(pos, pos), style, text);
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const FRect &box, const FontStyle &style,
+			   Str text) {
+	auto text32 = toUTF32(text);
+	return text32 ? drawText(font, out, box, style, *text32) : FRect();
+}
+
+FRect drawText(const Font &font, Canvas2D &out, const float2 &pos, const FontStyle &style,
+			   Str text) {
+	return drawText(font, out, FRect(pos, pos), style, text);
+}
+
 bool retailFonts() { return ResManager::instance().retailFontsActive(); }
 float textScale(float ttf_scale) { return retailFonts() ? 1.0f : ttf_scale; }
 const game::Tile &getTile(Str name) { return ResManager::instance().getTile(name); }

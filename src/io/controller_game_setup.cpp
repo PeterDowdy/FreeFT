@@ -550,7 +550,7 @@ void Controller::drawMissionChooser(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	auto &title_font = res::getFont("transformers_20");
 	const Color yellow(214, 180, 60), green(30, 240, 45), white_yellow(236, 230, 150);
-	title_font.draw(canvas, l.map(s_mc_title),
+	res::drawText(title_font, canvas, l.map(s_mc_title),
 					{yellow, ColorId::black, HAlign::center, VAlign::center},
 					text("loadMission_loadTitle", "LOAD MISSION"));
 
@@ -573,7 +573,7 @@ void Controller::drawMissionChooser(Canvas2D &canvas) const {
 		const char *icon = kind == -1 ? "misc/folder" : kind == -2 ? "misc/folder_up" : "misc/file";
 		drawGui(canvas, icon, FRect(row.x() + 2.0f, row.y() + 2.0f, row.x() + rh - 2.0f, row.ey() - 2.0f));
 		Color c = idx == gs.mission_cursor || inRect(mp, row) ? white_yellow : green;
-		font.draw(canvas, FRect(row.x() + rh + 2.0f, row.y(), row.ex(), row.ey()),
+		res::drawText(font, canvas, FRect(row.x() + rh + 2.0f, row.y(), row.ex(), row.ey()),
 				  {c, ColorId::black, HAlign::left, VAlign::center}, entries[idx].first);
 	}
 	canvas.setScissorRect(none);
@@ -586,11 +586,11 @@ void Controller::drawMissionChooser(Canvas2D &canvas) const {
 	const Color cg(*retail_markup::tagColor("Cg", IColor())), cy(*retail_markup::tagColor("Cy", IColor()));
 	auto line = [&](const string &label, const string &value) {
 		string lab = label + ": ";
-		font.draw(canvas, float2(info.x() + 4.0f, y), {cg, ColorId::black}, lab);
+		res::drawText(font, canvas, float2(info.x() + 4.0f, y), {cg, ColorId::black}, lab);
 		float lw = float(font.evalExtents(lab).width());
 		string wrapped = wrap(font, value, max(40.0f, info.width() - 8.0f - lw));
 		for(const string &part : tokenize(wrapped, '\n')) {
-			font.draw(canvas, float2(info.x() + 4.0f + lw, y), {cy, ColorId::black}, part);
+			res::drawText(font, canvas, float2(info.x() + 4.0f + lw, y), {cy, ColorId::black}, part);
 			y += lh;
 		}
 		if(wrapped.empty())
@@ -659,10 +659,10 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	const Color yellow(196, 160, 40), white(255, 255, 255);
 	const Color green(*retail_markup::tagColor("Fg", IColor())), label_col(retail_markup::labelColor());
 	auto left = [&](const FRect &r, Color c, const string &s) {
-		font.draw(canvas, r + float2(4.0f, 0.0f), {c, ColorId::black, HAlign::left, VAlign::center}, s);
+		res::drawText(font, canvas, r + float2(4.0f, 0.0f), {c, ColorId::black, HAlign::left, VAlign::center}, s);
 	};
 	auto center = [&](const FRect &r, Color c, const string &s) {
-		font.draw(canvas, r, {c, ColorId::black, HAlign::center, VAlign::center}, s);
+		res::drawText(font, canvas, r, {c, ColorId::black, HAlign::center, VAlign::center}, s);
 	};
 	auto fill = [&](const FRect &r, FColor c) {
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
@@ -679,7 +679,7 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	auto &plate_big = res::getFont(res::retailFonts() ? "bos_large" : "transformers_30");
 	auto &plate_med = res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20");
 	auto plate = [&](const Font &f, const FRect &r, const string &s) {
-		f.draw(canvas, r, {yellow, ColorId::black, HAlign::center, VAlign::center}, s);
+		res::drawText(f, canvas, r, {yellow, ColorId::black, HAlign::center, VAlign::center}, s);
 	};
 	{
 		string title = text("gameSetupTitle", "Game Configuration");
@@ -759,11 +759,11 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		bool first = true;
 		for(const string &part : tokenize(wrapped, '\n')) {
 			if(first && part.size() >= lab.size()) {
-				font.draw(canvas, float2(info.x() + 6.0f, y), {label_col, ColorId::black}, lab);
+				res::drawText(font, canvas, float2(info.x() + 6.0f, y), {label_col, ColorId::black}, lab);
 				string rest = part.substr(min(part.size(), lab.size() + 1));
-				font.draw(canvas, float2(info.x() + 6.0f + lw, y), {green, ColorId::black}, rest);
+				res::drawText(font, canvas, float2(info.x() + 6.0f + lw, y), {green, ColorId::black}, rest);
 			} else {
-				font.draw(canvas, float2(info.x() + 6.0f, y), {green, ColorId::black}, string(part));
+				res::drawText(font, canvas, float2(info.x() + 6.0f, y), {green, ColorId::black}, string(part));
 			}
 			first = false;
 			y += lh;
@@ -816,7 +816,7 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		FRect plate = l.map(s_gs_ready_plate);
 		drawGui(canvas, "btn/ready_txt", plate);
 		auto &plate_font = res::getFont("transformers_20");
-		plate_font.draw(canvas, plate, {yellow, ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(plate_font, canvas, plate, {yellow, ColorId::black, HAlign::center, VAlign::center},
 						text("gameSetupReady", "Ready:"));
 		drawGui(canvas, own_ready ? "btn/Ready_Dn" : "btn/Ready_Up", l.map(s_gs_ready_switch));
 	}

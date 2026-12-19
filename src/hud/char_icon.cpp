@@ -46,7 +46,7 @@ void HudCharIcon::onDraw(Canvas2D &out) const {
 		const auto &sfont = res::getFont("liberation_16");
 		FRect inset = rect.inset(float2(2.0f, 1.0f));
 		if(hp_value <= 0.0f) {
-			sfont.draw(out, inset, {Color(255, 70, 70), ColorId::black, HAlign::left, VAlign::bottom},
+			res::drawText(sfont, out, inset, {Color(255, 70, 70), ColorId::black, HAlign::left, VAlign::bottom},
 					   "DEAD");
 		} else {
 			Color hp_col = hp_value < 0.35f ? Color(255, 90, 90) : Color(165, 240, 145);
@@ -54,12 +54,12 @@ void HudCharIcon::onDraw(Canvas2D &out) const {
 			string hp_str = format("%HP", m_current_hp);
 			if(m_ac > 0) {
 				string ac_str = format("%AC", m_ac);
-				sfont.draw(out, FRect(inset.x(), inset.y(), inset.ex(), inset.ey() - 14.0f),
+				res::drawText(sfont, out, FRect(inset.x(), inset.y(), inset.ex(), inset.ey() - 14.0f),
 						   {hp_col, ColorId::black, HAlign::left, VAlign::bottom}, hp_str);
-				sfont.draw(out, inset, {ac_col, ColorId::black, HAlign::left, VAlign::bottom},
+				res::drawText(sfont, out, inset, {ac_col, ColorId::black, HAlign::left, VAlign::bottom},
 						   ac_str);
 			} else {
-				sfont.draw(out, inset, {hp_col, ColorId::black, HAlign::left, VAlign::bottom},
+				res::drawText(sfont, out, inset, {hp_col, ColorId::black, HAlign::left, VAlign::bottom},
 						   hp_str);
 			}
 		}

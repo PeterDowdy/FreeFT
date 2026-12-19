@@ -89,19 +89,19 @@ class Resource {
 				m_seq_id, (int)m_sprite->size(), seq.name.c_str(), seq.frame_count,
 				m_sprite->bboxSize(), max_frame_size);
 
-			font.draw(out, (float2)pos, {ColorId::white, ColorId::black}, fmt.text());
+			res::drawText(font, out, (float2)pos, {ColorId::white, ColorId::black}, fmt.text());
 			pos.y += font.evalExtents(fmt.text()).height();
 
 			double time = getTime();
 			for(int n = 0; n < (int)m_events.size(); n++) {
 				FColor col((float)(m_events[n].second - time + 1.0), 0.0f, 0.0f);
-				font.draw(out, (float2)pos, {IColor(col), ColorId::black}, m_events[n].first);
+				res::drawText(font, out, (float2)pos, {IColor(col), ColorId::black}, m_events[n].first);
 				pos.y += font.lineHeight();
 			}
 
 		} else if(m_type == ResType::texture) {
 			fmt("Size: (%)", m_texture->size());
-			font.draw(out, (float2)pos, {ColorId::white, ColorId::black}, fmt.text());
+			res::drawText(font, out, (float2)pos, {ColorId::white, ColorId::black}, fmt.text());
 		}
 	}
 

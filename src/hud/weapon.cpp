@@ -45,7 +45,7 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 	FRect label_area(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
 	auto drawStackCount = [&] {
 		if(m_stack_count > 1)
-			label_font.draw(out, label_area,
+			res::drawText(label_font, out, label_area,
 							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::top},
 							format("x%", m_stack_count));
 	};
@@ -78,11 +78,11 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		// The item picture is drawn over the bay's texts (r3_inv, r6_bays_q2: the stimpak over
 		// "USE ON"). Kits show their AP in either bay, at the bay's intensity (R6.1: an inactive
 		// First Aid kit "USE ON" "10AP"); stimpaks never show AP (m_use_ap -1).
-		label_font.draw(out, label_area,
+		res::drawText(label_font, out, label_area,
 						{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top},
 						use_label);
 		if(m_use_ap >= 0)
-			label_font.draw(out, label_area,
+			res::drawText(label_font, out, label_area,
 							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
 							format("%AP", m_use_ap));
 		drawStackCount();
@@ -193,12 +193,12 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		// Retail draws the mode and AP cost in fnt_large
 		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
 		FontStyle mode_style{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top};
-		sfont.draw(out, label_rect, mode_style, mode_text);
+		res::drawText(sfont, out, label_rect, mode_style, mode_text);
 
 		// The inactive bay shows its own weapon's AP too, at half intensity (retail R6.1:
 		// Farsight's Hand2 knife "SWING" "3AP")
 		FontStyle ap_style{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom};
-		sfont.draw(out, label_rect, ap_style, format("%AP", ap_cost));
+		res::drawText(sfont, out, label_rect, ap_style, format("%AP", ap_cost));
 		drawStackCount();
 		if(!m_active_hand) {
 			drawPicture();
@@ -215,7 +215,7 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 				out.setMaterial({});
 				FontStyle empty_style{(IColor)FColor(0.98f, 0.26f, 0.22f, 1.0f), ColorId::black,
 									  HAlign::right, VAlign::bottom};
-				sfont.draw(out, label_rect, empty_style, "EMPTY");
+				res::drawText(sfont, out, label_rect, empty_style, "EMPTY");
 			} else {
 				float frac =
 					clamp(float(m_ammo_count) / float(m_weapon.proto().max_ammo), 0.0f, 1.0f);
@@ -240,10 +240,10 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		// (R6.1 r6_bays_after: "STRONG KICK" "4AP")
 		string label = m_unarmed_label.empty() ? string(locale::get("mode_punch", "Punch")) :
 												 m_unarmed_label;
-		sfont.draw(out, label_rect,
+		res::drawText(sfont, out, label_rect,
 				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::top},
 				   toUpper(label));
-		sfont.draw(out, label_rect,
+		res::drawText(sfont, out, label_rect,
 				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
 				   format("%AP", m_unarmed_ap >= 0 ? m_unarmed_ap : 3));
 	}

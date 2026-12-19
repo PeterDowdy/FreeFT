@@ -132,10 +132,10 @@ void Controller::drawMpChatLog(Canvas2D &canvas, const FRect &log,
 								 FColor(mpPlayerColor(p.slot)));
 			canvas.setMaterial({});
 			x += 6.0f;
-			font.draw(canvas, float2(x, y), {name_col, ColorId::black}, p.name);
+			res::drawText(font, canvas, float2(x, y), {name_col, ColorId::black}, p.name);
 			x += float(font.evalExtents(p.name).width());
 		}
-		font.draw(canvas, float2(x, y), {green, ColorId::black}, p.text);
+		res::drawText(font, canvas, float2(x, y), {green, ColorId::black}, p.text);
 	}
 }
 
@@ -362,12 +362,12 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 	drawGui(canvas, "back/RecruitMulti", lay.at(0, 0, 800, 600));
 	auto &title_font = res::getFont(res::retailFonts() ? "bos_large" : "transformers_30");
-	title_font.draw(canvas, lay.at(0, 16, 800, 24),
+	res::drawText(title_font, canvas, lay.at(0, 16, 800, 24),
 					{label, ColorId::black, HAlign::center, VAlign::center},
 					text("singleMenu_recruit", "RECRUITS"));
 	string timer = mpRecruitsTimer(dm->serverOptions().squad_select_time, rs.elapsed);
 	if(!timer.empty())
-		title_font.draw(canvas, lay.at(626, 16, 80, 28),
+		res::drawText(title_font, canvas, lay.at(626, 16, 80, 28),
 						{label, ColorId::black, HAlign::center, VAlign::center}, timer);
 
 	// Portraits: green CRT tint with scan lines (as the SP recruit screen); over the Game Points
@@ -399,7 +399,7 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 		drawPortrait(mpRecruitFile(def), r,
 					 hired ? tint_grey : over ? tint_red : idx == rs.sel ? tint_sel : tint_norm);
 		// r5_mpA2_three: a hired recruit's price is grey
-		crt_font.draw(canvas, FRect(r.x(), r.ey() - 14.0f, r.ex(), r.ey()),
+		res::drawText(crt_font, canvas, FRect(r.x(), r.ey() - 14.0f, r.ex(), r.ey()),
 					  {hired ? Color(170, 170, 170) : over ? red : green, ColorId::black,
 					   HAlign::center, VAlign::center},
 					  pts(cost));
@@ -420,7 +420,7 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 	}
 
 	// Squad panel
-	crt_font.draw(canvas, lay.at(640, 70, 140, 12).min(), {green, ColorId::black}, pts(cap));
+	res::drawText(crt_font, canvas, lay.at(640, 70, 140, 12).min(), {green, ColorId::black}, pts(cap));
 	for(int j = 0; j < (int)rs.squad.size() && j < 6; j++) {
 		const auto &def = pool[order[rs.squad[j]]];
 		drawPortrait(mpRecruitFile(def), lay.squad(j), rs.sel == -1 - j ? tint_sel : tint_norm);
@@ -430,7 +430,7 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 			canvas.addRect(r, FColor(green));
 			canvas.setMaterial({});
 		}
-		crt_font.draw(canvas, FRect(r.x(), r.ey() - 14.0f, r.ex(), r.ey()),
+		res::drawText(crt_font, canvas, FRect(r.x(), r.ey() - 14.0f, r.ex(), r.ey()),
 					  {green, ColorId::black, HAlign::center, VAlign::center},
 					  pts(mpSoldierCost(def)));
 	}
@@ -466,7 +466,7 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 		const auto &def = pool[order[sel_idx]];
 		drawPortrait(mpRecruitFile(def), lay.preview(), tint_sel);
 		FRect t = lay.at(426, 201, 150, 242);
-		crt_font.draw(canvas, t.min(), {green, ColorId::black}, mpRecruitName(def));
+		res::drawText(crt_font, canvas, t.min(), {green, ColorId::black}, mpRecruitName(def));
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(t.x(), t.y() + 11, t.x() + 150.0f, t.y() + 12), FColor(green));
 		canvas.addFilledRect(FRect(t.x(), t.ey() - 6, t.x() + 150.0f, t.ey() - 5), FColor(green));
@@ -476,11 +476,11 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 		string wrapped = wrap(crt_font, retail_markup::strip(desc), t.width());
 		for(auto &line : tokenize(wrapped, '\n'))
 			if(y + lh <= t.ey() - 8.0f) {
-				crt_font.draw(canvas, float2(t.x(), y), {green, ColorId::black}, line);
+				res::drawText(crt_font, canvas, float2(t.x(), y), {green, ColorId::black}, line);
 				y += lh;
 			}
 		int cost = mpSoldierCost(def);
-		crt_font.draw(canvas, float2(t.x(), t.ey() - 4.0f),
+		res::drawText(crt_font, canvas, float2(t.x(), t.ey() - 4.0f),
 					  {mpRecruitOverCap(cost, cap) ? red : green, ColorId::black}, pts(cost));
 	}
 
@@ -490,7 +490,7 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 		.draw(canvas, lay.chatLabel(), {label, ColorId::black, HAlign::right, VAlign::center},
 			  text("gameSetupChatTitle", "Chat:"));
 	if(rs.chat_focus)
-		crt_font.draw(canvas, lay.chatField() + float2(4.0f, 0.0f),
+		res::drawText(crt_font, canvas, lay.chatField() + float2(4.0f, 0.0f),
 					  {green, ColorId::black, HAlign::left, VAlign::center},
 					  rs.buf + ((int(getTime() * 2.0) & 1) ? "_" : " "));
 
@@ -564,13 +564,13 @@ void Controller::drawMpScores(Canvas2D &canvas) const {
 	};
 	if(m_mp_connecting) {
 		// The same widget titled Connecting (session+0x24d == 0): Players / Status
-		title_font.draw(canvas, at(200, 18, 406, 46),
+		res::drawText(title_font, canvas, at(200, 18, 406, 46),
 						{plate, ColorId::black, HAlign::center, VAlign::center},
 						upper(text("connectList_connect", "Connecting")));
-		hdr_font.draw(canvas, at(40, 62, 200, 84),
+		res::drawText(hdr_font, canvas, at(40, 62, 200, 84),
 					  {plate, ColorId::black, HAlign::left, VAlign::center},
 					  text("connectList_players", "Players"));
-		hdr_font.draw(canvas, at(328, 62, 480, 84),
+		res::drawText(hdr_font, canvas, at(328, 62, 480, 84),
 					  {plate, ColorId::black, HAlign::left, VAlign::center},
 					  text("connectList_status", "Status"));
 		int own = dm->currentClientId(), slot = 0;
@@ -588,13 +588,13 @@ void Controller::drawMpScores(Canvas2D &canvas) const {
 									 FColor(mpPlayerColor(slot)));
 			canvas.setMaterial({});
 			string name = st.nick_name.empty() ? format("Player%", st.client_id) : st.nick_name;
-			font.draw(canvas, at(47, y, 320, y + 13),
+			res::drawText(font, canvas, at(47, y, 320, y + 13),
 					  {white, ColorId::black, HAlign::left, VAlign::center}, name);
-			font.draw(canvas, at(378, y, 510, y + 13),
+			res::drawText(font, canvas, at(378, y, 510, y + 13),
 					  {white, ColorId::black, HAlign::left, VAlign::center},
 					  mpConnectStatusText(status));
 			if(host && st.client_id != own)
-				font.draw(canvas, at(514, y, 570, y + 13),
+				res::drawText(font, canvas, at(514, y, 570, y + 13),
 						  {white, ColorId::black, HAlign::left, VAlign::center},
 						  text("connectList_kick", "Kick"));
 			y += 18.0f;
@@ -603,13 +603,13 @@ void Controller::drawMpScores(Canvas2D &canvas) const {
 		canvas.setScissorRect(none);
 		return;
 	}
-	title_font.draw(canvas, at(200, 18, 406, 46), {plate, ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(title_font, canvas, at(200, 18, 406, 46), {plate, ColorId::black, HAlign::center, VAlign::center},
 					upper(text("scoreList_score", "Scores")));
-	hdr_font.draw(canvas, at(40, 62, 200, 84), {plate, ColorId::black, HAlign::left, VAlign::center},
+	res::drawText(hdr_font, canvas, at(40, 62, 200, 84), {plate, ColorId::black, HAlign::left, VAlign::center},
 				  text("scoreList_teams", "Teams"));
-	hdr_font.draw(canvas, at(332, 62, 432, 84), {plate, ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(hdr_font, canvas, at(332, 62, 432, 84), {plate, ColorId::black, HAlign::center, VAlign::center},
 				  text("scoreList_frags", "Frags"));
-	hdr_font.draw(canvas, at(432, 62, 532, 84), {plate, ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(hdr_font, canvas, at(432, 62, 532, 84), {plate, ColorId::black, HAlign::center, VAlign::center},
 				  text("scoreList_alive", "Alive"));
 
 	int own = dm->currentClientId();
@@ -640,7 +640,7 @@ void Controller::drawMpScores(Canvas2D &canvas) const {
 			canvas.addFilledRect(at(32, y, 534, y + 13), line.team == own_team ? FColor(0.0f, 1.0f, 0.0f, 1.0f)
 																			  : FColor(1.0f, 0.0f, 0.0f, 1.0f));
 			canvas.setMaterial({});
-			font.draw(canvas, at(37, y, 300, y + 13), {dark, ColorId::transparent, HAlign::left, VAlign::center},
+			res::drawText(font, canvas, at(37, y, 300, y + 13), {dark, ColorId::transparent, HAlign::left, VAlign::center},
 					  mpTeamName(string(m_world->mapName()), line.team));
 		} else {
 			const auto &e = *line.entry;
@@ -651,11 +651,11 @@ void Controller::drawMpScores(Canvas2D &canvas) const {
 				canvas.addFilledRect(dot, FColor(mpPlayerColor(slots[slot])));
 				canvas.setMaterial({});
 			}
-			font.draw(canvas, at(47, y, 330, y + 13), {white, ColorId::black, HAlign::left, VAlign::center},
+			res::drawText(font, canvas, at(47, y, 330, y + 13), {white, ColorId::black, HAlign::left, VAlign::center},
 					  e.name);
-			font.draw(canvas, at(332, y, 432, y + 13), {white, ColorId::black, HAlign::center, VAlign::center},
+			res::drawText(font, canvas, at(332, y, 432, y + 13), {white, ColorId::black, HAlign::center, VAlign::center},
 					  toString(e.frags));
-			font.draw(canvas, at(439, y, 539, y + 13), {white, ColorId::black, HAlign::center, VAlign::center},
+			res::drawText(font, canvas, at(439, y, 539, y + 13), {white, ColorId::black, HAlign::center, VAlign::center},
 					  format("%/%", e.alive, e.total));
 		}
 		y += 18.0f;

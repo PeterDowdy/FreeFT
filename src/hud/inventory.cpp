@@ -161,11 +161,11 @@ void HudItemButton::onDraw(Canvas2D &out) const {
 					  rect.ey() - float(font.lineHeight()) * k - 1.0f);
 			out.pushViewMatrix();
 			out.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
-			font.draw(out, float2(0, 0), {Color(235, 235, 235), ColorId::black}, text);
+			res::drawText(font, out, float2(0, 0), {Color(235, 235, 235), ColorId::black}, text);
 			out.popViewMatrix();
 		}
 		if(isDropping())
-			m_font->draw(out, rect,
+			res::drawText(*m_font, out, rect,
 						 {textColor(true), textShadowColor(), HAlign::left, VAlign::bottom},
 						 format("-%", dropCount()));
 	}
@@ -805,7 +805,7 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 		out.pushViewMatrix();
 		out.mulViewMatrix(translation(float3(r.x() + x - tw, r.y() + y, 0.0f)) *
 						  scaling(float3(k, k, 1.0f)));
-		small_font.draw(out, float2(0.0f, 0.0f), {crt_col, crt_shadow}, str);
+		res::drawText(small_font, out, float2(0.0f, 0.0f), {crt_col, crt_shadow}, str);
 		out.popViewMatrix();
 	};
 	auto rule = [&](float y) {
@@ -914,7 +914,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 						out.setMaterial({});
 					}
 				} else {
-					small_font.draw(out, slot_rect,
+					res::drawText(small_font, out, slot_rect,
 									{Color(145, 160, 145, (u8)(200 * a)),
 									 (IColor)mulAlpha(ColorId::black, a), HAlign::center,
 									 VAlign::center},
@@ -923,7 +923,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 
 				// Compact corner tag (1, 2) without truncated item text
 				if(tag && tag[0] != '\0') {
-					small_font.draw(out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 2.0f),
+					res::drawText(small_font, out, float2(slot_rect.x() + 4.0f, slot_rect.y() + 2.0f),
 									{(IColor)mulAlpha(accent, 0.92f * a),
 									 (IColor)mulAlpha(ColorId::black, a)},
 									tag);
@@ -988,7 +988,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 					out.pushViewMatrix();
 					out.mulViewMatrix(translation(float3(crt.x() + 4.0f, y, 0.0f)) *
 									  scaling(float3(k, k, 1.0f)));
-					small_font.draw(out, float2(0.0f, 0.0f), {crt_col, crt_shadow}, line);
+					res::drawText(small_font, out, float2(0.0f, 0.0f), {crt_col, crt_shadow}, line);
 					out.popViewMatrix();
 					y += line_h;
 				}
@@ -1014,7 +1014,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				out.setMaterial({});
 			}
 			const char *fname = s_filter_names[clamp((int)m_filter, 0, (int)InvFilter::count - 1)];
-			small_font.draw(out, float2(fbar.x() + 8.0f, fbar.y() + 4.0f),
+			res::drawText(small_font, out, float2(fbar.x() + 8.0f, fbar.y() + 4.0f),
 							{Color(65, 235, 75, (int)(255 * a)), (IColor)mulAlpha(ColorId::black, a)},
 							fname);
 			// Crisp stepped downward triangle dropdown glyph
@@ -1043,7 +1043,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				out.pushViewMatrix();
 				out.mulViewMatrix(translation(float3(r.x() + 24.0f, r.y() + 424.0f, 0.0f)) *
 								  scaling(float3(k, k, 1.0f)));
-				small_font.draw(out, float2(0, 0),
+				res::drawText(small_font, out, float2(0, 0),
 								{(IColor)mulAlpha(w_col, a), (IColor)mulAlpha(ColorId::black, a)},
 								w_str);
 				out.popViewMatrix();

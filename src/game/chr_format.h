@@ -159,7 +159,14 @@ bool loadChrNode(CXmlNode, CustomSoldierDef &out);
 // A skill's SPECIAL formula value with the soldier's traits, perks and tags (the value a .chr
 // file without the skill gets)
 int mpSkillBaseline(const CustomSoldierDef &, int skill);
+// ui27: the folder's .chr files (paths) in the order retail's _findfirst / _findnext walk
+// user/char on NTFS (0x4c5db0): the directory index order, file names compared after the upcase
+// table (ntfsNameLess); the same on every platform and file system
 vector<string> listChrFiles(const string &dir = "data/characters");
+// NTFS $I30 index order of two file names (UTF-8): UTF-16 code units compared after upper-casing
+// (ASCII and Latin-1 letters, as NTFS's upcase table maps them; U+00FF -> U+0178), then byte order
+// for names that only differ in case (not possible on NTFS; keeps the order deterministic)
+bool ntfsNameLess(const string &a, const string &b);
 // ui26: a retail premade's current SPECIAL from its .ent base (ui27: every soldier's) (attributes 0..6, not clamped):
 // base + the trait modifiers, clamped to [1, racial max + 2] (0x6088d0: the race's statbase
 // max row, races.txt via 0x626e10 + 0x44). Only the current value is clamped: a base above
@@ -193,6 +200,34 @@ string chrDialogPath(const string &name, const string &folder);
 // (saveLoad_confirmOverwrite, YES / NO)
 enum class ChrSaveCheck { ok, invalid_chars, no_name, exists };
 ChrSaveCheck chrDialogCheck(const string &name, const string &folder);
+
+// ui27: the dialog's list (decoded from 0x4c4170, 0x4c5db0, WListBox 0x6cd7c0 / 0x6cd9d0 and
+// its item 0x6cd2c0 / 0x6cd4a0). The list box (64,72)-(372,552) keeps its last 12 px for the
+// scroll bar (0x6cd7c0); each entry is created 0 x 20 (0x4c5db0: auto width), so 0x6cd9d0
+// makes it the box width less the bar less 2 (294) and stacks the rows 20 px apart from the
+// box corner, no gap. An entry draws its icon (gui/misc/new_file / file) at (2, (h - 1 - icon
+// h - 1) / 2) and its label from x = icon w + 6 in (x, 1, w, h - 1), left-aligned (style
+// draw-text 0x731bc0 align 0: y = 1 + (19 - font h) / 2) in font_normal (fnt_monitor). The
+// entries are made with the highlight flag (+0x13d = 1): no selection fill; the label is
+// color_consoleGreen (60,248,0), the selected one's color_consoleSelect (252,252,124), and
+// the selected entry's .zar icon is blended halfway to color_consoleSelect (0x709870(colour,
+// 0.5): c + (select - c) * 0.5 per channel in the palette pass 0x708e70, truncated).
+// The picture box (457,58)-(737,225) (0x7189a0 with picture name "", +0xff = 1) never gets a
+// picture: 0x4c5720 only shows it (vtable +0xc), so it stays empty, as FreeFT draws it.
+namespace chr_dialog_layout {
+	inline const IRect list(64, 72, 372, 552);
+	inline const IRect picture(457, 58, 737, 225);
+	constexpr int scroll_bar_width = 12;
+	constexpr int row_width = 372 - 64 - scroll_bar_width - 2; // 294
+	constexpr int row_height = 20;
+	// Positions inside a row (C division: truncation toward zero)
+	inline int2 iconPos(int2 icon_size) { return {2, (row_height - 1 - icon_size.y - 1) / 2}; }
+	inline int textX(int icon_width) { return icon_width + 6; }
+	inline int textY(int font_height) { return 1 + (row_height - 1 - font_height) / 2; }
+	inline const IColor text_color(60, 248, 0), selected_text_color(252, 252, 124);
+	// The selected entry's icon pixel (alpha kept)
+	IColor selectedIconPixel(IColor);
+}
 
 // Network form of a soldier (MP squads keep SPECIAL / skills / perks on the server).
 // load() clamps every value into its legal range.
