@@ -693,3 +693,56 @@ bool Actor::burrowedWakeNearby() const {
 }
 
 }
+
+namespace game {
+
+RetailUseReason Actor::retailCanUse(const Item &item, int slot, Maybe<AttackMode> mode) const {
+	RetailUseParams p;
+	p.slot = slot;
+	p.broken = item.isBroken();
+	int bits = effectiveInjuries(); // Rabid: the getters report nothing
+	p.left_arm_crippled = bits & injury_left_arm;
+	p.right_arm_crippled = bits & injury_right_arm;
+	p.leg_crippled = bits & injury_legs;
+	if(item.type() == ItemType::weapon && !item.isDummy()) {
+		Weapon weapon(item);
+		p.weapon = true;
+		p.allowed = canEquipItem(item);
+		// Natural weapons (punch / kick protos) carry the unarmed progression instead
+		if(slot != RetailUseParams::punch && slot != RetailUseParams::kick &&
+		   weapon.classId() != WeaponClass::unarmed) {
+			p.min_strength = weapon.proto().min_str;
+			const WeaponMode *wmode = mode ? weapon.proto().findMode(*mode) : nullptr;
+			if(!wmode && !weapon.proto().modes.empty())
+				wmode = &weapon.proto().modes.front();
+			p.big_or_energy_skill =
+				wmode && (wmode->skill == "bigGuns" || wmode->skill == "energyWeapons");
+			p.standing = m_stance == Stance::stand;
+			if(const SoldierRPG *rpg = combatSheet()) {
+				p.strength = rpg->str;
+				p.weapon_handling = retailPerkRank(*rpg, "Weapon Handling");
+				p.bracing = retailPerkRank(*rpg, "Bracing") > 0;
+			} else {
+				int unarmed = 0, str = 0;
+				if(retailNpcUnarmed(unarmed, str))
+					p.strength = str;
+			}
+		}
+	}
+	return retailCanUseItem(p);
+}
+
+RetailUseReason Actor::retailCanAttackWith(bool kick, Maybe<AttackMode> mode) const {
+	if(kick) {
+		const WeaponProto *proto = kickWeapon();
+		return proto ? retailCanUse(Item(*proto), RetailUseParams::kick, mode) :
+					   RetailUseReason::ok;
+	}
+	int hand = m_inventory.activeHand();
+	const Item &item = m_inventory.handItem(hand);
+	if(item.isDummy())
+		return retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch, mode);
+	return retailCanUse(item, hand, mode);
+}
+
+}

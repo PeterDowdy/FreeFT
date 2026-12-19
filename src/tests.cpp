@@ -4211,6 +4211,96 @@ static void testAi13WeaponsZoneDrift() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// ai14: 0x502200 callers (damage 1, kill 4 / 2, attack 5 while > 0), CanUseItem (vfunc 0x570),
+// the saved drift timer, and the fewest-rounds mode (0x6f0 = Mode[0] for every weapon)
+static void testAi14AlignmentCanUse() {
+	printf("testAi14AlignmentCanUse\n");
+	using game::retailAlignmentChange;
+	// x > 3 halves (signed, truncated), then - amount, clamped to -10..10
+	CHECK(retailAlignmentChange(10, game::retail_alignment_damage) == 4);
+	CHECK(retailAlignmentChange(3, game::retail_alignment_damage) == 2);
+	CHECK(retailAlignmentChange(0, game::retail_alignment_damage) == -1);
+	CHECK(retailAlignmentChange(-10, game::retail_alignment_damage) == -10);
+	CHECK(retailAlignmentChange(10, game::retail_alignment_kill_target) == 1);
+	CHECK(retailAlignmentChange(10, game::retail_alignment_kill_other) == 3);
+	CHECK(retailAlignmentChange(5, game::retail_alignment_attack) == -3);
+	CHECK(retailAlignmentChange(-4, game::retail_alignment_attack) == -9);
+	CHECK(game::retailStealCaughtAlignment(10) == retailAlignmentChange(10, 5));
+	// CanUseItem
+	{
+		using game::RetailUseParams;
+		using game::RetailUseReason;
+		RetailUseParams p;
+		p.weapon = true;
+		p.strength = 5;
+		p.min_strength = 6;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
+		p.weapon_handling = 1; // +3
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.weapon_handling = 0;
+		p.bracing = true;
+		p.big_or_energy_skill = true;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements); // not standing
+		p.standing = true;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.weapon = false; // the perk bonuses are weapon-only
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
+		p.weapon = true;
+		p.strength = -1; // unknown ST: no requirement check
+		p.min_strength = 10;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.allowed = false;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::item_not_allowed);
+		p.allowed = true;
+		p.left_arm_crippled = true;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok); // not held
+		p.slot = RetailUseParams::hand1;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::left_arm_broken);
+		p.slot = RetailUseParams::hand2;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.right_arm_crippled = true;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::right_arm_broken);
+		p.broken = true; // checked before the limbs
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::broken_item);
+		p.broken = false;
+		p.slot = RetailUseParams::punch;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::left_arm_broken);
+		p.slot = RetailUseParams::kick;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.leg_crippled = true;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::leg_broken);
+		CHECK(string(game::retailUseReasonKey(RetailUseReason::leg_broken)) == "log_legBroken");
+		CHECK(string(game::retailUseReasonText(RetailUseReason::bad_requirements)) ==
+			  "Cannot use that item.");
+	}
+	// The drift timer is saved with the matrices
+	{
+		game::FactionRelations rel;
+		rel.setTeams({"No Team", "BOS", "Raiders"}, {{0, 0, 0}, {0, 10, -10}, {0, 5, 10}}, 1);
+		rel.setCurrentAlignment(2, 1, 1);
+		rel.setDriftTime(12.5);
+		XmlDocument doc;
+		rel.save(doc.addChild("entity_map"));
+		game::FactionRelations loaded;
+		loaded.load(doc.child("entity_map"));
+		CHECK(loaded.isValid() && loaded.driftTime() == 12.5);
+		CHECK(loaded.alignmentTowards(2, 1) == 1 && loaded.baseAlignment(2, 1) == 5);
+		game::FactionRelations fresh;
+		rel.setDriftTime(0.0);
+		XmlDocument doc2;
+		rel.save(doc2.addChild("entity_map"));
+		fresh.load(doc2.child("entity_map"));
+		CHECK(fresh.driftTime() == 0.0 && !doc2.child("entity_map").hasAttrib("alignment_drift_time"));
+	}
+	// 0x6f0 picks the mode with the fewest Ammo Usage (first wins ties); FreeFT's default attack
+	// mode is Mode[0], which is that mode for every retail weapon (ai14 checked all 176 .ent / tables.fods rows)
+	{
+		auto modes = parseWeaponModes("single|single|short_range|35|1|ranged_single|1|1|0|straight|"
+									  "smallGuns|1|0;burst|burst|short_range|28|5|ranged_burst|0|"
+									  "0.9|0|burst|smallGuns|1|0");
+		CHECK(modes.size() == 2 && modes[0].ammo_usage <= modes[1].ammo_usage);
+	}
+	g_passed++; printf("  PASS\n"); }
 static void testMisc13TraceRamPlacementScience() {
 	printf("Test: misc13 trace behind the origin, ram damage, free-cell test, broken switch\n");
 	using namespace game;
@@ -4485,6 +4575,7 @@ int main() {
 	testMp11RecruitKit();
 	testMp12ClockScreensSteal();
 	testAi13WeaponsZoneDrift();
+	testAi14AlignmentCanUse();
 	testMisc13TraceRamPlacementScience();
 	testMp13RecruitPrices();
 

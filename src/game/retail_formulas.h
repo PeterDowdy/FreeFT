@@ -144,4 +144,56 @@ inline int retailRepairSkill(int repair_skill, bool target_tight_nuts) {
 	return target_tight_nuts ? int(double(repair_skill) * 0.5) : repair_skill;
 }
 
+// In-game alignment change 0x502200(player a, player b, amount): when the two players' teams
+// differ, b's team alignment towards a's team, x (read and written through 0x505880 /
+// 0x5059e0, which swap the index for a human player (state 2) against an AI player (state 1),
+// so it is always the AI team's entry towards the human team), becomes
+// clamp((x > 3 ? x / 2 : x) - amount, -10, 10) in the current matrix only (it drifts back,
+// 0x502320). Callers, all for a human player's unit against an AI player's unit that is not a
+// Brain Jar (vfunc 0x12c) and has actor+0xf9c clear (only the ctor / save load write it):
+//   0x55a29e steal caught: 5;   0x54bb73 any damage taken (Actor 0x54b720): 1;
+//   0x54d1a5 death (0x54cc40): 4 if the victim was the killer's attack target (+0x1108), else 2;
+//   0x54eba0 attack (0x54dc40): 5, only while that alignment is > 0 (0x5e6ac0).
+int retailAlignmentChange(int alignment, int amount);
+constexpr int retail_alignment_steal = 5, retail_alignment_damage = 1,
+			  retail_alignment_kill_target = 4, retail_alignment_kill_other = 2,
+			  retail_alignment_attack = 5;
+
+// Retail CanUseItem (actor vfunc 0x570 = 0x558f60), checked in this order:
+//  1. 0x626e20 (actor+0x156 vs item+0x156): the unit's body may hold the item: "itemNotAllowed".
+//  2. Requirements (item vfunc 0x170 = 0x5c1750: every SPECIAL >= the item's Requirements): for a
+//     weapon the unit's ST counts 3 x Weapon Handling (perk 67, actor+0xea6) and +2 with
+//     Bracing (perk 74, actor+0xec2) while standing (vfunc 0x3a4) and the weapon's current mode
+//     skill is bigGuns or energyWeapons (quirk: energy weapons too): "badRequirements".
+//  3. A broken item (+0x18a): "brokenItem". Otherwise, for an item the unit holds (vfunc 0x558):
+//     slot 0 (Hand1) needs the left arm (vfunc 0x438), slot 1 (Hand2) the right arm (0x434):
+//     "leftArmBroken" / "rightArmBroken"; the natural punch (+0xf9e) the left arm; the natural
+//     kick (+0xfa6) both legs (0x42c / 0x430): "legBroken". The injury getters report nothing
+//     for a Rabid unit.
+enum class RetailUseReason {
+	ok,
+	item_not_allowed,
+	bad_requirements,
+	broken_item,
+	left_arm_broken,
+	right_arm_broken,
+	leg_broken
+};
+struct RetailUseParams {
+	bool allowed = true;
+	bool weapon = false;
+	int strength = -1; // < 0: unknown, the requirement is not checked
+	int min_strength = 0;
+	int weapon_handling = 0;
+	bool bracing = false, standing = false, big_or_energy_skill = false;
+	bool broken = false;
+	enum { not_held = -1, hand1 = 0, hand2 = 1, punch = 2, kick = 3 };
+	int slot = not_held;
+	bool left_arm_crippled = false, right_arm_crippled = false, leg_crippled = false;
+};
+RetailUseReason retailCanUseItem(const RetailUseParams &);
+// locale/game/reason.txt key ("log_badRequirements") and its English text
+const char *retailUseReasonKey(RetailUseReason);
+const char *retailUseReasonText(RetailUseReason);
+
 }

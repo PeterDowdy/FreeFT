@@ -60,6 +60,10 @@ class FactionRelations {
 	// world+0x2c9 = 0x7530 ms (set in the world ctor 0x504715); the first step is one interval
 	// after the map starts (0x5054b3)
 	static constexpr double retail_alignment_drift_interval = 30.0;
+	// Game time since the last drift step (world+0x518 holds the next due time; saved as
+	// alignment_drift_time so a loaded game steps on schedule)
+	double driftTime() const { return m_drift_time; }
+	void setDriftTime(double time) { m_drift_time = time; }
 	// Team by retail name: exact (case-insensitive), "<index> <name>" ("3 Tribals (T)"),
 	// "Team <index>", or the name without its index / "(X)" suffix ("BOS" for "1 BOS (B)").
 	Maybe<int> findTeam(Str name) const;
@@ -79,6 +83,7 @@ class FactionRelations {
 	vector<vector<int>> m_alignment;
 	vector<vector<int>> m_base_alignment;
 	vector<int> m_player_team;
+	double m_drift_time = 0.0;
 	int m_squad_team = 1;
 };
 

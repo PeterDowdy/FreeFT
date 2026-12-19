@@ -4661,6 +4661,13 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification(locale::get("log_brokenItem", "That item is broken."));
 				return;
 			}
+			// Retail CanUseItem reasons (ST requirement, crippled arm of the hand / legs)
+			if(use_hand < 0 || use_hand == actor->inventory().activeHand())
+				if(auto why = actor->retailCanAttackWith(mode && *mode == AttackMode::kick, mode);
+				   why != RetailUseReason::ok) {
+					showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
+					return;
+				}
 			if(w.needAmmo() && !w.hasMeleeAttack() && actor->inventory().ammo().count == 0) {
 				showHudNotification("Out of ammo! Press R to reload.");
 				return;

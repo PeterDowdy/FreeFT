@@ -187,6 +187,7 @@ void FactionRelations::load(CXmlNode node) {
 		for(auto token : tokenize(players_attrib, ' '))
 			if(!token.empty())
 				m_player_team.push_back(atoi(string(token).c_str()));
+	m_drift_time = max(0.0f, node.tryAttrib<float>("alignment_drift_time", 0.0f));
 }
 
 void FactionRelations::save(XmlNode node) const {
@@ -214,6 +215,8 @@ void FactionRelations::save(XmlNode node) const {
 			players("%%", n ? " " : "", m_player_team[n]);
 		node.addAttrib("player_teams", node.own(players.text()));
 	}
+	if(m_drift_time > 0.0)
+		node.addAttrib("alignment_drift_time", float(m_drift_time));
 }
 
 }

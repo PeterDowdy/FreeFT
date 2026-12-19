@@ -9,6 +9,7 @@
 #include "game/crit_table.h"
 #include "game/burst_rules.h"
 #include "game/sprite_colors.h"
+#include "game/retail_formulas.h"
 
 namespace game {
 struct SoldierRPG;
@@ -226,6 +227,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void applyStun(float seconds);
 	// Hit chance modifier from the shooter's / target's status (catalogue rows 82-83).
 	int statusHitModifier(bool as_target) const;
+	// Retail CanUseItem (vfunc 0x570, retailCanUseItem): `slot` is a RetailUseParams slot (a hand
+	// index, punch, kick or not_held); `mode` picks the mode skill for Bracing (default: Mode[0]).
+	// NPCs: ST from the converted retail stats, no perks; units without stats skip the ST check.
+	RetailUseReason retailCanUse(const Item &item, int slot, Maybe<AttackMode> mode = none) const;
+	// The check for an attack with the active hand item (natural weapons: punch) or a kick
+	RetailUseReason retailCanAttackWith(bool kick, Maybe<AttackMode> mode = none) const;
 	// Retail minimum range: an OnlyLong mode closer than 15 retail tiles (combat_rules.h)
 	bool tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &target_pos) const;
 	// Living target (retail vtable+0x100): not a robot, turret or vehicle
@@ -479,6 +486,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool handleOrder(MoveOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(TrackOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(AttackOrder &, EntityEvent, const EntityEventParams &) override;
+	void retailAttackAlignment(EntityRef target);
 	bool handleOrder(ChangeStanceOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(InteractOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(DropItemOrder &, EntityEvent, const EntityEventParams &) override;

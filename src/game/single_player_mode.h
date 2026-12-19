@@ -650,6 +650,12 @@ class SinglePlayerMode : public GameMode {
 	// target with the vehicle): FreeFT's squad vehicle has no entity, so its driver (the first
 	// passenger) stands in for it; hits on any passenger go to the hull. Empty if not riding.
 	EntityRef vehicleTargetOf(EntityRef) const;
+	// Retail in-game alignment change 0x502200 (retailAlignmentChange) for a squad unit (the
+	// human player) acting on an AI unit: the AI unit's team alignment towards the squad's team
+	// changes in the current matrix only (it drifts back). `only_if_friendly`: the attack caller
+	// 0x54eba0 applies it only while that alignment is > 0.
+	void retailAlignmentEvent(EntityRef squad_unit, EntityRef ai_unit, int amount,
+							  bool only_if_friendly = false);
 	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor): 1 with
 	// a Night Scope weapon or when attacker or target is a Glowing One (BOS.exe 0x61641a).
 	float hitLightFactor(EntityRef attacker, const Entity *target, const Weapon &weapon) const;
