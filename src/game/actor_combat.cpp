@@ -208,8 +208,29 @@ void Actor::parseRetailAIMove(const string &retail_ai, bool &group_move, bool &r
 	rand_move = v[5] != 0;
 	if(tail >= 0 && tail <= (int)retail_ai.size())
 		move_tag = retail_ai.substr(tail);
+	if(auto bar = move_tag.find('|'); bar != string::npos)
+		move_tag.resize(bar);
 	while(!move_tag.empty() && move_tag.back() == ' ')
 		move_tag.pop_back();
+}
+
+void Actor::retailAIWorkingZone(string &zone, bool &never_leave) const {
+	parseRetailAIWorkingZone(m_retail_ai, zone, never_leave);
+}
+
+void Actor::parseRetailAIWorkingZone(const string &retail_ai, string &zone, bool &never_leave) {
+	zone = "Anywhere";
+	never_leave = false;
+	auto bar = retail_ai.find('|');
+	if(bar == string::npos)
+		return;
+	auto bar2 = retail_ai.find('|', bar + 1);
+	if(bar2 == string::npos)
+		return;
+	string name = retail_ai.substr(bar + 1, bar2 - bar - 1);
+	if(!name.empty())
+		zone = name;
+	never_leave = retail_ai.substr(bar2 + 1) == "1";
 }
 
 bool Actor::retailBaseAI(int &tactic, bool &use_cover, bool &use_sneak, bool &sleeping) const {

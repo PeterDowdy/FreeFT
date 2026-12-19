@@ -80,6 +80,9 @@ struct MapWaypoint {
 // (controller vfuncs 0x210..0x228: Controller Type and, for WayPoint / Follow, Move Target Tag)
 struct AIMoveState {
 	string type, tag;
+	// Working Zone set by Stationary / Perimeter / Flee (controller vfunc 0x1cc = 0x528210, the
+	// action's "At" zone, default "Anywhere"); empty: the controller keeps its zone
+	string zone;
 };
 
 class TriggerVM {

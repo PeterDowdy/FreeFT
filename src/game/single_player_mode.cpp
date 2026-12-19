@@ -2261,6 +2261,16 @@ bool SinglePlayerMode::firesFromMovingVehicle(EntityRef ref) const {
 	return rpg && rpg->in_vehicle && m_vehicle_inst.speed != 0.0f;
 }
 
+EntityRef SinglePlayerMode::vehicleTargetOf(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg || !rpg->in_vehicle || !m_vehicle.active)
+		return EntityRef();
+	for(int pc_idx : m_vehicle.passenger_pcs)
+		if(const PlayableCharacter *p = pcAt(pc_idx))
+			return p->entityRef();
+	return EntityRef();
+}
+
 bool SinglePlayerMode::isNight() const {
 	// Retail lighting is per mission; FreeFT uses the campaign clock (20:00-06:00, UNDOCUMENTED,
 	// same window as Night Vision).

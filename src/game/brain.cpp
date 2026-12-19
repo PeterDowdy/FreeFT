@@ -11,10 +11,13 @@
 #include "game/trigger.h"
 #include "game/turret.h"
 #include "game/weapon.h"
+#include "game/impact.h"
+#include "game/projectile.h"
 #include "game/orders/change_stance.h"
 #include "game/door.h"
 #include "navi_map.h"
 #include <fwk/math/rotation.h>
+#include <strings.h>
 
 namespace game {
 
@@ -47,6 +50,7 @@ ActorBrain::ActorBrain(World *world, EntityRef ref)
 		m_home_pos = a->pos();
 		m_home_angle = a->dirAngle();
 		a->retailAIMoveFields(m_group_move, m_rand_move, m_move_tag);
+		a->retailAIWorkingZone(m_working_zone, m_never_leave_zone);
 	}
 	m_weights.init(m_nature);
 }
@@ -318,8 +322,10 @@ bool ActorBrain::startFlee(Actor &actor, bool budgeted) {
 		m_world->sendOrder(new IdleOrder, m_entity_ref);
 	float step = ai_flee_distance_tiles * world_units_per_retail_tile;
 	// not walkable: the variants with one axis mirrored
+	// 0x51b6de: controller vfunc 0x274 with "ignore the zone"
 	for(float3 dir : {away, float3(-away.x, 0, away.z), float3(away.x, 0, -away.z)})
-		if(sendMove(actor, actor.pos() + dir * step, true, budgeted))
+		if(canMoveTo(actor.pos() + dir * step, true) &&
+		   sendMove(actor, actor.pos() + dir * step, true, budgeted))
 			break;
 	return true;
 }
@@ -347,8 +353,10 @@ static bool sameTag(const string &a, const string &b) {
 	return !a.empty() && toLower(a) == toLower(b);
 }
 
-void ActorBrain::setMoveState(const string &type, const string &tag) {
+void ActorBrain::setMoveState(const string &type, const string &tag, const string &zone) {
 	m_move_type = type;
+	if(!zone.empty())
+		m_working_zone = zone; // controller vfunc 0x1cc (0x528210)
 	// only "Player Move State - WayPoint" sets the Move Target Tag (controller 0x214); the other
 	// move states keep the controller's own tag (Follow follows it)
 	if(type == "Waypoints")
@@ -467,8 +475,12 @@ float ActorBrain::controllerDest(const Actor &actor, float3 &dest) {
 		dest = formation(target->pos(), target->dir());
 		float dist = distance(actor.boundingBox(), target->boundingBox()) / world_units_per_retail_tile;
 		far_behind = dist * dist > 25.0f;
-		// Working Zone "Anywhere" (the whole map): (width + depth) / 3, at most 6
-		radius = 6.0f;
+		// 0x5322d0: a third of the Working Zone's width + depth, clamped to 2..6 ("Anywhere",
+		// the whole map: 6)
+		FBox zone;
+		radius = workingZoneBox(zone) ?
+					 aiWaypointArrivalRadius((zone.width() + zone.depth()) / world_units_per_retail_tile) :
+					 6.0f;
 	} else if(m_move_type == "Waypoints" || m_move_type == "RandomWaypoints") {
 		buildRoute();
 		if(m_route.empty()) {
@@ -522,14 +534,40 @@ float ActorBrain::controllerDest(const Actor &actor, float3 &dest) {
 		return 0.0f;
 	}
 	float fv[3] = {v.x, v.y, v.z};
-	// Working Zone test 0x4ffdd0: every retail Controller keeps "Anywhere" (the whole map)
-	AIWanderStep step = aiControllerStep(fv, m_mobility, true);
+	// Working Zone test 0x4ffdd0: the unit's box overlaps the zone ("Anywhere": always)
+	FBox zone;
+	bool in_zone = !workingZoneBox(zone) || overlaps(actor.boundingBox(), zone);
+	AIWanderStep step = aiControllerStep(fv, m_mobility, in_zone);
 	if(step.fraction < 1.0f) {
 		float3 near = dest - v * world_units_per_retail_tile;
 		dest = near + v * (step.fraction * world_units_per_retail_tile);
 		return far_behind ? 10.0f : step.weight;
 	}
 	return step.weight;
+}
+
+bool ActorBrain::workingZoneBox(FBox &box) const {
+	if(m_working_zone.empty() || m_working_zone == "Anywhere")
+		return false;
+	// Retail zone names match whole (findZoneTrigger)
+	for(int n = 0; n < m_world->entityCount(); n++)
+		if(const Trigger *tr = m_world->refEntity<Trigger>(n);
+		   tr && strcasecmp(tr->tag().c_str(), m_working_zone.c_str()) == 0) {
+			box = tr->boundingBox();
+			return true;
+		}
+	return false;
+}
+
+bool ActorBrain::canMoveTo(const float3 &dest, bool ignore_zone) const {
+	if(!aiControllerCanMove(m_move_type == "Stationary", m_move_priority))
+		return false;
+	FBox zone;
+	bool has_zone = m_never_leave_zone && !ignore_zone && workingZoneBox(zone);
+	float zmin[3] = {zone.min().x, zone.min().y, zone.min().z};
+	float zmax[3] = {zone.max().x, zone.max().y, zone.max().z};
+	float p[3] = {dest.x, dest.y, dest.z};
+	return aiZoneAllowsMove(m_never_leave_zone, ignore_zone, has_zone, zmin, zmax, p);
 }
 
 bool ActorBrain::wanderMove(const Actor &actor, const float3 &dest, bool run, bool budgeted) {
@@ -637,7 +675,7 @@ float ActorBrain::startWander(Actor &actor, bool budgeted) {
 	// 0x51c486: run when the weight is above 7, in turn-based mode or with Move Type
 	// Priority > 8; controller vfunc 0x274 (0x52b920): Stationary units with Move Type
 	// Priority > 8 never move
-	if(!aiControllerCanMove(m_move_type == "Stationary", m_move_priority))
+	if(!canMoveTo(dest, false))
 		return 0.0f;
 	bool run = aiWanderRuns(weight, m_move_priority, budgeted);
 	if(!wanderMove(actor, dest, run, budgeted))
@@ -673,7 +711,8 @@ bool ActorBrain::startInvestigate(Actor &actor) {
 		return false;
 	if(actor.stance() == Stance::prone)
 		m_world->sendOrder(new ChangeStanceOrder(Stance::stand), m_entity_ref);
-	return sendMove(actor, corpse->pos(), false, false) ||
+	// 0x51d839: controller vfunc 0x274 on the corpse's position
+	return (canMoveTo(corpse->pos(), false) && sendMove(actor, corpse->pos(), false, false)) ||
 		   areAdjacent(actor, *corpse);
 }
 
@@ -709,8 +748,7 @@ bool ActorBrain::executeInvestigate(Actor &actor, Actor *target, bool can_see) {
 	if(len < 0.001f)
 		return false;
 	float3 dest = actor.pos() + v / len * (ai_investigate_step_tiles * world_units_per_retail_tile);
-	if(!aiControllerCanMove(m_move_type == "Stationary", m_move_priority) ||
-	   !wanderMove(actor, dest, false, false))
+	if(!canMoveTo(dest, false) || !wanderMove(actor, dest, false, false))
 		return false;
 	return true;
 }
@@ -855,6 +893,11 @@ bool ActorBrain::executeEatCorpse(Actor &actor) {
 	if(!m_corpse_started) {
 		if(actor.currentOrder() != OrderTypeId::idle)
 			return true;
+		// 0x51ce54: controller vfunc 0x274 on the corpse's position
+		if(!areAdjacent(actor, *corpse) && !canMoveTo(corpse->pos(), false)) {
+			done();
+			return false;
+		}
 		// InteractOrder walks up and plays Magiclow (magic_low on a corpse)
 		m_world->sendOrder(new InteractOrder(m_corpse), m_entity_ref);
 		m_corpse_started = true;
@@ -895,6 +938,17 @@ int ActorBrain::relationTo(const Actor &self, const Actor &other) const {
 	if(self.factionId() == other.factionId())
 		return 10;
 	return isEnemy(other.factionId()) ? -10 : 0;
+}
+
+// Weapon vfunc 0x6ac (+0xb91): the blast radius in tiles; FreeFT: the area impact's range
+static float aiBlastRadiusTiles(const Weapon &weapon) {
+	const auto &proto = weapon.proto();
+	const ImpactProto *impact = proto.impact;
+	if(proto.projectile.isValid() && proto.projectile->impact.isValid())
+		impact = proto.projectile->impact;
+	if(!impact || !isOneOf(impact->type, ImpactType::area, ImpactType::area_safe))
+		return 0.0f;
+	return impact->range / world_units_per_retail_tile;
 }
 
 // BaseAI 0x520ac0: every 2 s the unit checks its weapons against the target and picks the
@@ -944,24 +998,44 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 	   aiSwapsHands(true, usable(other), rangeTiles(inv.handWeapon(active)),
 					rangeTiles(inv.handWeapon(other)), frand()))
 		return send(EquipItemOrder::selectHand(other));
-	// C. 0x5224c0: the backpack weapon with the best hit chance (later ones win ties); it is
-	// equipped only if it reaches farther than the active weapon. FreeFT: no ground items.
+	// C. 0x5224c0: the backpack weapons, then the weapons lying around the unit (a cube of
+	// +-r tiles, aiGroundWeaponRadiusTiles); the best hit chance wins, later ones win ties. A
+	// ground weapon that wins is picked up at once (actor vfunc 0x48c); a backpack one is
+	// equipped only if it reaches farther than the active weapon.
 	Weapon weapon = inv.weapon();
-	int best = -1;
-	float best_chance = 0.0f;
-	for(int n = 0; n < inv.size(); n++) {
-		const Item &item = inv[n].item;
+	int best = -1, best_chance = 0;
+	EntityRef best_ground;
+	auto consider = [&](const Item &item) {
 		if(item.type() != ItemType::weapon || !actor.canEquipItem(item))
-			continue;
+			return false;
 		Weapon w(item);
 		if(w.needAmmo() && spareAmmo(w) == 0)
-			continue;
-		float chance = actor.estimateHitChance(w, &target);
-		if(chance >= best_chance) {
-			best_chance = chance;
+			return false; // 0x521f90 flag 0x8000000
+		int chance = int(actor.estimateHitChance(w, &target) * 100.0f); // byte compare
+		if(chance < best_chance)
+			return false;
+		best_chance = chance;
+		return true;
+	};
+	for(int n = 0; n < inv.size(); n++)
+		if(consider(inv[n].item))
 			best = n;
-		}
+	{
+		FBox box = actor.boundingBox();
+		float3 size = box.size(), center = box.center();
+		center.y = actor.pos().y;
+		float r = aiGroundWeaponRadiusTiles(size.x, size.z) * world_units_per_retail_tile;
+		vector<ObjectRef> items;
+		m_world->findAll(items, FBox(center - float3(r), center + float3(r)), Flags::item);
+		for(auto &ref : items)
+			if(const ItemEntity *ground = m_world->refEntity<ItemEntity>(ref))
+				if(consider(ground->item())) {
+					best = -1;
+					best_ground = ground->ref();
+				}
 	}
+	if(best_ground)
+		return send(new InteractOrder(best_ground, InteractionMode::pickup));
 	if(best != -1 && rangeTiles(weapon) < rangeTiles(Weapon(inv[best].item)))
 		return send(new EquipItemOrder(inv[best].item));
 
@@ -980,7 +1054,8 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 		}
 		return false;
 	}
-	// E. vfunc 0x6ec: the max-output mode (burst); fewer than 10 spare rounds: fewest rounds
+	// E. vfunc 0x6ec: the max-output mode (FreeFT: burst); fewer than 10 spare rounds (vfunc 0x6d4
+	// stack): the fewest-rounds mode (0x6f0)
 	m_burst = bool(weapon.attackModes() & AttackMode::burst);
 	if(!m_burst)
 		return false;
@@ -988,38 +1063,24 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 		m_burst = false;
 		return false;
 	}
-	// Friendly-fire check (0x526a30 area ahead of the unit, range + 3 tiles): enemies add their
-	// hit chance, friends subtract it (relation * -0.1 * chance); below 0: single shots
-	float range = weapon.proto().maxRange(AttackMode::burst) + 3.0f * world_units_per_retail_tile;
-	float3 from = actor.boundingBox().center(), to = target.boundingBox().center();
-	float3 dir = to - from;
-	if(length(dir) < 0.001f)
+	// 0x521865: a weapon with a blast radius (vfunc 0x6ac) is checked as "Radius"; otherwise
+	// only Burst / Spray / Radial / Cone modes are checked, any other keeps the mode
+	float blast = aiBlastRadiusTiles(weapon);
+	const WeaponMode *wmode = weapon.proto().findMode(AttackMode::burst);
+	if(blast <= 0.0f && wmode && wmode->spread == SpreadType::straight)
 		return false;
-	dir = dir / length(dir);
+	// Friendly-fire sum over the living units of the 0x526a30 area (sphere of range + 3 tiles
+	// ahead of the unit; Radial: around it; Radius: the blast around the target), relation != 0:
+	// relation * -0.1 * chance (aiFireChanceKind: 0x615e80 / 0x617b90 / 0x619610; units with
+	// result flags set add nothing). Below 0: the fewest-rounds mode.
 	float acc = 0.0f;
-	vector<ObjectRef> ents;
-	float3 center = from + dir * range;
-	m_world->findAll(ents, FBox(center - float3(range), center + float3(range)), {Flags::actor});
-	for(auto &ref : ents) {
-		const Actor *e = m_world->refEntity<Actor>(ref);
-		if(!e || e == &actor || e->isDying() || e->isDead())
-			continue;
+	for(Actor *e : actor.retailAiFireArea(weapon, AttackMode::burst, target, blast)) {
 		int rel = relationTo(actor, *e);
 		if(rel == 0)
 			continue;
-		float chance = const_cast<Actor &>(actor).estimateHitChance(weapon, e);
-		int hit = clamp(int(chance * 100.0f), 0, 95);
-		if(e != &target) {
-			// 0x617b90: bystanders within the burst angle, at most 40 %
-			float3 to_e = e->boundingBox().center() - from;
-			if(length(to_e) < 0.001f)
-				continue;
-			float angle = std::acos(clamp(dot(to_e / length(to_e), dir), -1.0f, 1.0f)) / pi;
-			if(!aiBurstAngleGate(angle, false))
-				continue;
-			hit = min(hit, 40);
-		}
-		acc += aiBurstFireTerm(rel, hit);
+		int chance = actor.retailAiFireChance(weapon, AttackMode::burst, *e, target, blast > 0.0f);
+		if(chance >= 0)
+			acc += aiBurstFireTerm(rel, chance);
 	}
 	if(acc < 0.0f)
 		m_burst = false; // vfunc 0x6f0
@@ -1123,6 +1184,12 @@ void ActorBrain::evaluateTarget(const Actor &actor) {
 	}
 	if(!full)
 		best = EntityRef();
+	// 0x5204d4..0x5205f0: after a full update with a threat value != 0, a target riding a vehicle
+	// (entity +0x193) is replaced by the vehicle
+	if(full && best_score != 0.0f)
+		if(auto *sp = SinglePlayerMode::activeInstance())
+			if(EntityRef vehicle = sp->vehicleTargetOf(best))
+				best = vehicle;
 	if(best != m_target)
 		m_failed_orders = 0;
 	m_target = best;
@@ -1188,6 +1255,8 @@ void ActorBrain::think() {
 			m_move_type = ms->type;
 			if(ms->type == "Waypoints")
 				m_move_tag = ms->tag;
+			if(!ms->zone.empty())
+				m_working_zone = ms->zone;
 			m_route_built = false;
 		}
 	}
@@ -1554,6 +1623,9 @@ bool ActorBrain::attackMove(Actor &actor, const Actor &target, AIAttackMove mode
 		else if(!isOneOf(mode, M::fire, M::approach, M::retreat))
 			return false;
 	}
+	// 0x515830 / 0x51c004: controller vfunc 0x274 on the destination
+	if(!canMoveTo(dest, false))
+		return false;
 	return sendMove(actor, dest, true, budgeted);
 }
 

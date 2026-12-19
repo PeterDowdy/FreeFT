@@ -640,6 +640,10 @@ class SinglePlayerMode : public GameMode {
 	i64 retailClock() const;
 	// The unit fires from the squad vehicle while it moves (0x617b90 / 0x616c4c)
 	bool firesFromMovingVehicle(EntityRef) const;
+	// Entity +0x193 (the vehicle a unit rides) as an AI target (BaseAI 0x5203c0 replaces such a
+	// target with the vehicle): FreeFT's squad vehicle has no entity, so its driver (the first
+	// passenger) stands in for it; hits on any passenger go to the hull. Empty if not riding.
+	EntityRef vehicleTargetOf(EntityRef) const;
 	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor): 1 with
 	// a Night Scope weapon or when attacker or target is a Glowing One (BOS.exe 0x61641a).
 	float hitLightFactor(EntityRef attacker, const Entity *target, const Weapon &weapon) const;

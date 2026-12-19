@@ -87,7 +87,9 @@ class ActorBrain : public Brain {
 	void setCommunicate(int level) { m_communicate = level; }
 	// "Player Move State - *": the player's Controller Type (and Move Target Tag) changed; the
 	// unit is reset as by 0x531850 (stored destination = its position, waypoint index -1)
-	void setMoveState(const string &type, const string &tag);
+	// zone: the Working Zone set by Stationary / Perimeter / Flee (empty: unchanged)
+	void setMoveState(const string &type, const string &tag, const string &zone = "");
+	const string &workingZone() const { return m_working_zone; }
 	const string &moveType() const { return m_move_type; }
 	// Destination stored on the unit (actor vfunc 0x634, +0x107a): Stationary home spot or the
 	// current waypoint; Group Move followers line up behind their leader's one
@@ -164,6 +166,16 @@ class ActorBrain : public Brain {
 	// Controller move fields: Move Target Tag (+0x1b5), Group Move (+0x1c1), Rand Move (+0x1c2)
 	string m_move_tag;
 	bool m_group_move = false, m_rand_move = false;
+	// Working Zone (+0x1c3 box, +0x1e7 name; "Anywhere" = the whole map) and Never Leave Zone
+	// (+0x263)
+	string m_working_zone = "Anywhere";
+	bool m_never_leave_zone = false;
+	// The Working Zone's box (0x500230: the map zone of that name); false for "Anywhere" or an
+	// unknown name (whole map)
+	bool workingZoneBox(FBox &box) const;
+	// Controller vfunc 0x274 (0x52b920): Stationary + Move Type Priority > 8 never moves; Never
+	// Leave Zone keeps destinations inside the Working Zone (unless ignore_zone: MoveFlee)
+	bool canMoveTo(const float3 &dest, bool ignore_zone) const;
 	bool m_move_state_synced = false; // trigger-set move state looked up (after a load)
 	float m_home_angle = 0.0f;		   // Stationary record direction (controller vfunc 0x268)
 	int m_wp_index = -1;			   // actor vfunc 0x618 / 0x630 (+0x1076)
