@@ -46,6 +46,8 @@ class ThinkingEntity : public Entity {
 
 	template <class TAI, class... Args> void attachAI(World *world, const Args &...args);
 	void detachAI();
+	// Called before a new current order gets its init_order event
+	virtual void onOrderStart() {}
 	Brain *AI() const;
 
 	bool setOrder(Order *order, bool force = false);

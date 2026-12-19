@@ -720,7 +720,8 @@ void ActorBrain::think() {
 
 	// Dormant actors take no turns (catalogue §5f.2). Deactivated ones (retail move state
 	// "Deactivate") have no wake radius: only a trigger setting a new Player Move State wakes
-	// them (BOS.exe 0x531850, TriggerVM). Burrowed actors wake when they see an enemy or are hit.
+	// them (BOS.exe 0x531850, TriggerVM). Burrowed actors wake when an enemy comes within the
+	// measured radius (Actor::burrowedWakeNearby, FINDINGS R4.1) or are hit.
 	if(actor && actor->isDormant()) {
 		if(actor->dormancy() == Actor::Dormancy::deactivated)
 			return;
@@ -728,9 +729,7 @@ void ActorBrain::think() {
 		if(m_delay > 0.0f)
 			return;
 		m_delay = 0.5f;
-		vector<EntityRef> enemies;
-		findActors(-1, float3(100, 30, 100), enemies);
-		if(!enemies.empty() || m_target)
+		if(actor->burrowedWakeNearby() || m_target)
 			actor->wakeUp();
 		return;
 	}

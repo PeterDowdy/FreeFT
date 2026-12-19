@@ -26,9 +26,14 @@ class AttackOrder : public OrderImpl<AttackOrder, OrderTypeId::attack> {
 	// Retail special kick (hip / hook / piercing kick): the kick weapon's second mode
 	bool m_kick_special = false;
 
+	// Hand to attack with (retail `[` / `]` useHand1 / useHand2): -1 = the active hand. The hand
+	// is used for this attack only; the active hand comes back when the next order starts.
+	int m_hand = -1;
+	int m_restore_hand = -1;
+
 	int m_burst_mode;
-	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); not saved:
-	// a burst interrupted by a save/load fires its remaining rounds as misses.
+	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); saved with
+	// the order, so a burst cut by a save/load resumes with the same planned outcome.
 	vector<RetailRound> m_retail_rounds;
 };
 

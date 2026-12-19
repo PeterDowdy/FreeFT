@@ -119,6 +119,11 @@ namespace retail {
 	// -= trunc(t + 0.5), not below 0.
 	constexpr double natural_heal_period = 3600.0, natural_heal_period_mp = 30.0;
 	inline int naturalHealHP(int heal_rate, double t) { return int((heal_rate + 0.5) * t); }
+	// HP lost by 0x57c770 with a negative healRate: HP - trunc(HP + (healRate + 0.5) t), >= 0
+	inline int naturalHealLoss(int hp, int heal_rate, double t) {
+		double v = double(hp) + (heal_rate + 0.5) * t;
+		return v >= double(hp) ? 0 : hp - int(v);
+	}
 	inline int naturalHealBandages(int bandages, double t) {
 		return bandages > 0 ? std::max(0, bandages - int(t + 0.5)) : 0;
 	}

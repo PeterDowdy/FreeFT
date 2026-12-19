@@ -107,6 +107,7 @@ void ThinkingEntity::think() {
 			}
 		}
 
+		onOrderStart();
 		handleOrder(EntityEvent::init_order);
 		need_replicate = true;
 	}

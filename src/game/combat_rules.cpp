@@ -124,43 +124,46 @@ int retailAimPenalty(int aim_zone) {
 	}
 }
 
-float retailCloseBonus(float distance) {
-	// MEASURED (retail_lab/FINDINGS.md §4): +34.67 - 7.67 per retail tile, never negative
-	// (+27 at 1 tile, 0 from ~4.5 tiles). Independent of PE, AC and skill.
-	float d = std::max(0.0f, distance) / world_units_per_retail_tile;
-	return std::max(0.0f, 34.67f - 7.67f * d);
+float retailSurfaceDistanceTiles(float centre_distance, float radii_tiles) {
+	// 0x61bbc0: |c1 - c2| - (r1 + r2), at least 0.001 (0x80a6e8)
+	return std::max(0.001f, std::max(0.0f, centre_distance) / world_units_per_retail_tile -
+								radii_tiles);
 }
 
-float retailCloseBonus(float distance, RetailRangeClass range_class) {
-	// MEASURED (FINDINGS R2.4b): hunting rifle (Long) and sniper rifle (Scoped) show the base %
-	// at 1-2 tiles; the close bonus belongs to the Short class only.
-	return range_class == RetailRangeClass::short_range ? retailCloseBonus(distance) : 0.0f;
+float retailCloseBonus(float distance, float radii_tiles) {
+	// 0x617a01..0x617a36: d < 6 (0x80a734) -> trunc((1 - d / 6) * 30). With Mick + Farsight
+	// (0.625) this is the measured 34.67 - 7.67 c (FINDINGS §4: c 1 -> 27, 2 -> 19, 3 -> 12).
+	float d = retailHitDistance(distance, radii_tiles);
+	if(!(d < 6.0f))
+		return 0.0f;
+	return float(int((1.0f - d * (1.0f / 6.0f)) * 30.0f));
+}
+
+float retailCloseBonus(float distance, RetailRangeClass range_class, float radii_tiles) {
+	// MEASURED (FINDINGS R2.4b) and 0x61671a: Long / Scoped / OnlyLong set the no-bonus flag
+	return range_class == RetailRangeClass::short_range ? retailCloseBonus(distance, radii_tiles) :
+														  0.0f;
 }
 
 float retailRangePenalty(float distance, int perception, RetailRangeClass range_class,
-						 float light) {
-	// MEASURED (retail_lab/FINDINGS.md §4/8 and R2.4b), d = Euclidean distance in retail tiles:
-	//   rangePen = max(0, 6*d - K*PE - 4), K = 8 Short (MP5), 16 Long (hunting rifle),
-	//   20 Scoped (sniper rifle). Long PE5: 55 up to 14 tiles, 43 at 16, 7 at 22; PE8 d26 31.
-	//   Scoped PE5: 55 up to 16, 27 at 22, 3 at 26; PE8 d30 39.
-	// BOS.exe 0x6165cc..0x616713 sets K/4 = 2 Short, 4 "Long", 5 "Scoped" or "OnlyLong", so
-	// Only Long uses the Scoped value (no retail weapon mode has it; not measurable).
+						 float light, float radii_tiles) {
+	// 0x6165cc..0x61676a: trunc(4 * (d - k * 2 PE * L')), k = 2 Short, 4 Long, 5 Scoped /
+	// OnlyLong, floored at 0; in measured terms 4 d - L K PE with K = 8 / 16 / 20 (FINDINGS §4,
+	// R2.4b, R3.5; the light L scales the PE part only).
 	int pe_coeff = 8;
 	if(range_class == RetailRangeClass::long_range)
 		pe_coeff = 16;
 	else if(range_class == RetailRangeClass::scoped || range_class == RetailRangeClass::only_long)
 		pe_coeff = 20;
-	// Light (FINDINGS R3.5; BOS.exe 0x61673e: the exe multiplies the whole free range,
-	// PE and weapon range terms together, by L) shrinks the free range.
-	float d = std::max(0.0f, distance) / world_units_per_retail_tile;
-	float free_range = std::clamp(light, 0.0f, 1.0f) * float(pe_coeff * perception + 4);
-	return std::max(0.0f, 6.0f * d - free_range);
+	float d = retailHitDistance(distance, radii_tiles);
+	float free_range = std::clamp(light, 0.0f, 1.0f) * float(pe_coeff * perception);
+	return float(std::max(0, int(4.0f * d - free_range)));
 }
 
 float retailRangeModifier(float distance, int perception, RetailRangeClass range_class,
-						  float light) {
-	return retailRangePenalty(distance, perception, range_class, light) -
-		   retailCloseBonus(distance, range_class);
+						  float light, float radii_tiles) {
+	return retailRangePenalty(distance, perception, range_class, light, radii_tiles) -
+		   retailCloseBonus(distance, range_class, radii_tiles);
 }
 
 float retailMinimumRange(RetailRangeClass range_class) {
@@ -168,10 +171,10 @@ float retailMinimumRange(RetailRangeClass range_class) {
 	return range_class == RetailRangeClass::only_long ? 15.0f : 0.0f;
 }
 
-bool retailTooClose(float distance, RetailRangeClass range_class) {
+bool retailTooClose(float distance, RetailRangeClass range_class, float radii_tiles) {
 	// 0x611470: flag 0x400 (CombatTooClose) when the minimum range > the distance (0x61bbc0,
 	// retail tiles)
-	return retailMinimumRange(range_class) > std::max(0.0f, distance) / world_units_per_retail_tile;
+	return retailMinimumRange(range_class) > retailSurfaceDistanceTiles(distance, radii_tiles);
 }
 
 float retailLightLevel(const float ambient[3], const float sun[3], bool in_shadow,
@@ -185,7 +188,29 @@ float retailLightLevel(const float ambient[3], const float sun[3], bool in_shado
 }
 
 float retailLightFactor(bool night, int night_vision_ranks) {
-	float ambient = night ? retail_night_light : 1.0f;
+	return retailLightFactor(night ? retail_night_light : 1.0f, night_vision_ranks);
+}
+
+float retailClockLight(int hours, int minutes) {
+	// MEASURED (FINDINGS R4.3): piecewise linear through (6:00 night), (6:21 0.72), (7:00 1),
+	// (17:00 1), (17:21 0.62), (18:00 night)
+	float t = float(((hours % 24) + 24) % 24) + float(std::clamp(minutes, 0, 59)) / 60.0f;
+	const float n = retail_night_light, t_dawn = 6.0f + 21.0f / 60.0f, t_dusk = 17.0f + 21.0f / 60.0f;
+	auto lerp = [](float a, float b, float f) { return a + (b - a) * f; };
+	if(t < 6.0f || t >= 18.0f)
+		return n;
+	if(t < t_dawn)
+		return lerp(n, 0.72f, (t - 6.0f) / (t_dawn - 6.0f));
+	if(t < 7.0f)
+		return lerp(0.72f, 1.0f, (t - t_dawn) / (7.0f - t_dawn));
+	if(t < 17.0f)
+		return 1.0f;
+	if(t < t_dusk)
+		return lerp(1.0f, 0.62f, (t - 17.0f) / (t_dusk - 17.0f));
+	return lerp(0.62f, n, (t - t_dusk) / (18.0f - t_dusk));
+}
+
+float retailLightFactor(float ambient, int night_vision_ranks) {
 	return std::clamp(ambient + 0.2f * float(std::max(0, night_vision_ranks)), 0.0f, 1.0f);
 }
 
@@ -217,7 +242,8 @@ int retailHitChance(const HitChanceParams &p) {
 	// quantified (not modelled here).
 	float chance = float(p.skill + p.weapon_accuracy_bonus);
 	if(p.is_ranged)
-		chance -= retailRangeModifier(p.distance, p.perception, p.range_class, p.light);
+		chance -= retailRangeModifier(p.distance, p.perception, p.range_class, p.light,
+									  p.radii_tiles);
 	chance -= float(std::max(0, p.target_ac));
 	chance -= float(retailAimPenalty(p.aim_zone));
 	chance += float(p.stance_bonus);
@@ -228,11 +254,11 @@ int retailHitChance(const HitChanceParams &p) {
 	// The measured points fit to within +-1 with round-to-nearest.
 	int rounded = int(std::floor(chance + 0.5f));
 	return retailRangeEndScaling(std::clamp(rounded, 0, max_hit_chance), p.distance,
-								 p.max_range_tiles);
+								 p.max_range_tiles, p.radii_tiles);
 }
 
 int retailHitGeometryModifier(const HitChanceParams &p) {
-	float d = 1.5f * p.distance / world_units_per_retail_tile;
+	float d = retailHitDistance(p.distance, p.radii_tiles);
 	int mod = 0;
 	int rays = std::clamp(p.cover_rays_blocked, 0, 4);
 	mod -= rays * 30 / 4;
@@ -250,10 +276,10 @@ int retailHitGeometryModifier(const HitChanceParams &p) {
 	return mod;
 }
 
-int retailRangeEndScaling(int chance, float distance, float max_range_tiles) {
+int retailRangeEndScaling(int chance, float distance, float max_range_tiles, float radii_tiles) {
 	if(max_range_tiles <= 15.0f)
 		return chance;
-	float r = distance / world_units_per_retail_tile / max_range_tiles;
+	float r = retailSurfaceDistanceTiles(distance, radii_tiles) / max_range_tiles;
 	if(r > 0.8f && double(r) < 1.001)
 		return int((1.0f - r) * float(chance) * 5.0f);
 	return chance;
