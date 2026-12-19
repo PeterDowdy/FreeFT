@@ -69,19 +69,32 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 		   FollowPathResult::moved)
 			return false;
 
-		// Retail StandClimb while on the ladder, then back to walking / running
-		bool climbing = order.m_path.isClimb(order.m_path_pos);
-		if(climbing && m_action != Action::climb) {
-			if(int anim_id = m_proto.climbAnimId(Action::climb); anim_id != -1) {
-				playSequence(anim_id);
-				m_action = Action::climb;
+		// Retail 0x55b5e0: on a ladder the sprite plays StandClimbup while moving up and
+		// StandClimbdown while moving down (18-entry loops), StandClimb (one still frame)
+		// while it hangs there; then back to walking / running
+		int climb_dir = order.m_path.climbDir(order.m_path_pos);
+		bool in_climb_anim = isOneOf(m_action, Action::climb, Action::climb_up, Action::climb_down);
+		if(climb_dir != 0) {
+			Action::Type want = climb_dir > 0 ? Action::climb_up : Action::climb_down;
+			if(m_action != want) {
+				int anim_id = m_proto.climbAnimId(want);
+				if(anim_id == -1)
+					anim_id = m_proto.climbAnimId(Action::climb);
+				if(anim_id != -1) {
+					playSequence(anim_id);
+					m_action = want;
+				}
 			}
-		} else if(!climbing && m_action == Action::climb) {
+		} else if(in_climb_anim) {
 			animate(order.m_please_run ? Action::run : Action::walk);
 		}
 	}
-	if(event == EntityEvent::anim_finished && m_action == Action::climb) {
-		if(int anim_id = m_proto.climbAnimId(Action::climb); anim_id != -1)
+	if(event == EntityEvent::anim_finished &&
+	   isOneOf(m_action, Action::climb, Action::climb_up, Action::climb_down)) {
+		int anim_id = m_proto.climbAnimId(m_action);
+		if(anim_id == -1)
+			anim_id = m_proto.climbAnimId(Action::climb);
+		if(anim_id != -1)
 			playSequence(anim_id);
 	} else if(event == EntityEvent::anim_finished && m_stance == Stance::crouch) {
 		animate(m_action);

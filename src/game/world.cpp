@@ -62,7 +62,7 @@ World::World(string map_name, Mode mode)
 		mix(coords, sizeof(coords));
 	}
 	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
-	m_ladders.build(m_tile_map);
+	m_ladders.build(m_tile_map, m_level.has_climbable_tiles ? &m_level.climbable_tiles : nullptr);
 }
 
 World::~World() {}

@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/ladders.h"
 #include "game/brain.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
@@ -747,6 +748,10 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 	}
 	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered && !isWinded();
 	float speed = m_actor.speeds[can_run ? 3 : (int)m_stance];
+	// Retail climb speed: the climb animation's movement (ladders.h)
+	if(int climb_dir = path.climbDir(path_pos))
+		speed = m_actor.speeds[(int)Stance::stand] *
+				climbSpeedFactor(m_proto.sprite_name, climb_dir > 0);
 	if(leg_crippled)
 		speed *= 0.55f;
 	if(encumbered)
