@@ -1,104 +1,193 @@
-# FreeFT [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0) [![Build status](https://github.com/nadult/freeft/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/nadult/freeft/actions)
+# FreeFT: retail Fallout Tactics 1.27 port [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 
-## Introduction
-FreeFT is an open-source, real-time, isometric action game engine strongly inspired by Fallout
-Tactics, a game from 2001 created by an Australian company, Micro Forte.
- 
-Old compiled binaries for Windows can be downloaded from SourceForge
-[https://sourceforge.net/projects/freeft](https://sourceforge.net/projects/freeft/files)
+## What this is
 
-**Important note: FreeFT is far from being finished and is not being actively developed. Many
-features are missing, for example: lighting system, RPG elements, dialogues or scripting
-system.**
+This repository ([github.com/PeterDowdy/FreeFT](https://github.com/PeterDowdy/FreeFT)) is a fork
+of [FreeFT](https://github.com/nadult/FreeFT), the open-source isometric engine that Krzysztof
+Jakubowski wrote, inspired by Fallout Tactics (Micro Forte, 2001).
+
+The fork changes FreeFT from a game of its own into a **retail-exact port of Fallout Tactics:
+Brotherhood of Steel, version 1.27**:
+
+* It runs on **your own retail game data**. The `convert` tool turns an installed copy of Fallout
+  Tactics into FreeFT data. No retail art, sound, maps or text is in this repository.
+* It plays the retail single-player campaign (tutorials, core missions, bunkers, world map,
+  random and special encounters, recruits, barter, endings) and the retail multiplayer modes, on
+  the retail screens and with the retail rules.
+* The rules come from the retail data files, the manual, measurements of the retail game and the
+  retail executable (BOS.exe). Code comments give the BOS.exe address a rule comes from.
+* **Retail quirks and bugs are kept on purpose.** Behaviour that looks odd but is what 1.27 does
+  counts as parity. FreeFT features that retail does not have were removed.
+* The known differences from retail are listed in
+  [docs/retail-parity.md](docs/retail-parity.md).
+
+## Branches and releases
+
+| Branch | What it is |
+|---|---|
+| `retail-parity` | The retail-exact line. It behaves like 1.27, bugs included. Releases are tagged `retail-parity-vX.Y.Z`; the first is `retail-parity-v1.0.0`. |
+| `main` | Starts at the same point as `retail-parity` and goes on with fixes for retail bugs, so it will differ from 1.27 where 1.27 is broken. |
+
+Both lines are published. Tags from before this split were removed.
+
+## Requirements
+
+* **Fallout Tactics: Brotherhood of Steel, patched to 1.27** (the GOG and Steam versions are 1.27).
+  Point `convert` at the install folder, the one that contains `core/`.
+* Linux (CI builds on Ubuntu 22.04) or Windows (Visual Studio 2022 with its LLVM / clang-cl
+  toolset; MSVC itself is not supported, see the libfwk readme).
+* CMake 3.10 or newer, Ninja, Python 3 and a C++20 compiler.
+* Linux: OpenSSL development files (`convert` links them).
+* A GPU and driver with Vulkan support (libfwk renders through Vulkan and SDL3).
+* Optional, at run time: `ffmpeg` on the `PATH`, to play the retail Bink (.bik) movies. Without it
+  the movies are skipped.
+
+## Getting the source
+
+libfwk is a git submodule, and it has its own submodule (dear imgui). Clone recursively:
+
+```
+git clone --recursive https://github.com/PeterDowdy/FreeFT.git
+```
+
+For a clone made without `--recursive`, run `git submodule update --init --recursive`.
+
+Everything comes from this fork's own repositories:
+
+* `libfwk/` is [PeterDowdy/libfwk](https://github.com/PeterDowdy/libfwk) (branch `freeft`), a
+  pinned copy of Krzysztof Jakubowski's [libfwk](https://github.com/nadult/libfwk).
+* `libfwk/extern/imgui` is [PeterDowdy/extern_imgui](https://github.com/PeterDowdy/extern_imgui).
+* Prebuilt dependency packages are downloaded from the releases of this repository
+  (`windows-deps-1`, `linux-deps-1`: mpg123, libzip) and of the libfwk fork (`deps-windows-1`,
+  `deps-linux-1`: SDL3, freetype, OpenAL Soft, ogg / vorbis, shaderc, Vulkan headers, zlib). See
+  `dependencies.json` and `libfwk/dependencies.json`.
 
 ## Building
 
-FreeFT is based on CMake and [libfwk](https://github.com/nadult/libfwk) (which is included as a
-submodule) and requires the same tools / dependencies as libfwk. Please take a look at libfwk README
-first to learn how to build it. Besides libfwk, FreeFT has some additional dependencies: mpg123,
-libzip. Those can be installed by using libfwk's
-[configure.py](https://github.com/nadult/libfwk/blob/main/tools/configure.py) script for
-downloading/building dependencies. 
+Run these from the repository root:
 
-There are [github actions](https://github.com/nadult/FreeFT/blob/main/.github/workflows/test.yml)
-available which build FreeFT for Windows & linux. They are a good reference of what is required to
-properly build this project.
+```
+python3 libfwk/tools/configure.py download-deps        # prebuilt packages -> dependencies/
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+ninja -C build
+```
+
+On Windows, configure through the script so that the clang-cl environment is set up:
+
+```
+python libfwk/tools/configure.py download-deps
+python libfwk/tools/configure.py configure -T Release -G ninja-clang-cl
+cmake --build build
+```
+
+`configure.py configure` works on Linux too (`-G ninja`). Its default build type is Debug.
+`configure.py build-deps` builds the packages locally with conan instead of downloading them.
+
+The executables are written to the **repository root**, not to `build/`. Debug builds get a `_dbg`
+suffix and Develop builds a `_dev` suffix. The targets are:
+
+| Target | What it is |
+|---|---|
+| `freeft` | The game |
+| `convert` | Converts the retail game data into `data/` |
+| `editor` | FreeFT's own map / tile editor (not the retail mission editor) |
+| `freeft_tests` | Unit tests |
+| `freeft_sp_test` | Single-player checks on the converted maps |
+| `freeft_mp_stress` | Multiplayer server / client checks |
+| `lobby_server` | FreeFT's server-list service for multiplayer |
+
+`ninja -C build` with no target builds all of them.
+
+## Converting the retail data
+
+Run `convert` from the repository root. It writes into `./data/`:
+
+```
+./convert -p "<Fallout Tactics install folder>" all
+```
+
+On Linux with a Wine install the folder is, for example, `~/.wine/drive_c/<install folder>`.
+On Windows, `convert.exe` with no arguments looks for the install itself and converts everything.
+
+The `all` command takes a few minutes. It converts the files under `<install>/core` and inside its
+`.bos` archives:
+
+* `data/tiles`, `data/sprites`: tiles and sprites;
+* `data/maps`: every campaign, tutorial, bunker, random / special encounter and multiplayer map
+  (`.xml`, the retail entity layer in `.sp.xml`, Pip-Boy map images in `.pmap.zar`);
+* `data/sounds`, `data/music`, `data/movies`, `data/locale`: sound, music, movies and text;
+* `data/gui`: the retail screens, cursors, fonts and end-screen pictures;
+* `data/campaign`: world-map cells and terrain from `bos.cam`;
+* `data/keys.cfg`: the retail hotkey table.
+
+The converted files are retail content: do not commit them. The data that is in the repository
+(`data/tables.fods`, `data/perks.xml`, `data/mp_pool.xml`, `data/mp_maps.xml`,
+`data/mission_media.xml`, `data/mission_minimaps.xml`, fonts and a few FreeFT files) is
+FreeFT's own tables, generated from the retail data with the scripts in `tools/` and checked in.
+The `data/maps/*.mod` files are FreeFT map patches, applied as a diff to the converted map of
+the same name.
+
+`convert` can also do one part at a time (`tiles`, `sprites`, `maps`, `sounds`, `campaign`),
+with `-p` pointing at unpacked retail files and `-f <text>` to convert only matching files. Run
+`./convert` with no command for the list.
 
 ## Running
-To run this program, resources from original Fallout Tactics are required. You can buy it on GOG,
-Steam or in Epic Store.
 
-FT has to be installed and resources converted with a convert program. After instaling FT just run
-convert.exe. It might ask you to provide a path to original Fallout Tactics. The conversion
-shouldn't take more than a few minutes.  
+Run `./freeft` from the repository root after converting. It reads `data/` next to the
+executable and keeps its settings (`data/config.xml`) and saves (`data/saves/`) there.
 
-To convert resources under linux, you can use this command:
+The game opens on the retail main menu. Controls, screens and rules are those of retail
+Fallout Tactics, so the retail manual applies.
 
-	./convert -p "/home/user_name/.wine/drive_c/tactics/" all
+Command-line options:
 
+* `-res <w> <h>`, `-pos <x> <y>`, `-fullscreen`: window size, position and full screen;
+* `-nosound`, `-nomusic`;
+* `-server <config.xml>`: run a dedicated multiplayer server (see `default_server.cfg`);
+* `-connect <host:port>` and `-nick <name>`: join a server directly.
 
-## Basic controls in the game
+## Testing
 
-* LMB on tile: move (shift: walk)
-* LMB on entity: interact
-* RMB: attack (shift: secondary attack)
-* Middle mouse dragging: change view
-* keypad + / -: change stance
-* T key: teleport to cursor
+See [docs/testing.md](docs/testing.md) for the full regression set. In short:
 
-Inventory (bottom left corner):
+* `./freeft_tests` runs the unit tests. Most of them need only the repository's own `data/`.
+* `./freeft_sp_test` loads and simulates the converted maps and runs the single-player checks
+  (`--all`, `--endings all`, `--navi all`, `--ladders all`, `--arrivals all`, ...).
+* `./freeft_mp_stress` runs a server and bot clients in one process (`--desync`, `--hosted`,
+  `--chems`, ...).
 
-* up / down: select item
-* up / down + CTRL: select item in container
-* left / right: move item to / from container
-* E key: equip / unequip selected item
+`freeft_sp_test` and `freeft_mp_stress` need the converted retail data.
 
-## Used libraries and resources
-* **libfwk and all of its dependencies**  
-  Used under MIT license.  
-	[https://github.com/nadult/libfwk](https://github.com/nadult/libfwk)
+## Repository layout
 
-* **mpg123**  
-  Used under LGPL 2.1 license.  
-	[https://www.mpg123.de/](https://www.mpg123.de/)
+* `src/`: the engine, game, converter and test programs;
+* `data/`: FreeFT's own data (see above); the converted retail data goes here too;
+* `tools/`: scripts that generated the checked-in tables from retail data, code formatting, and
+  older test harnesses (see [docs/tools.md](docs/tools.md));
+* `docs/`: this fork's documentation;
+* `plan/`, `todo.txt`, `bugs.txt`: the original FreeFT author's plans and notes, kept as history.
 
-* **libzip**  
-  Used under BSD 3-clause license.  
-	[http://www.nih.at/libzip/](http://www.nih.at/libzip/)
+## Credits and license
 
-* **Fonts**  
-  Liberation (used under SIL Open Font License)  
-  Transformers (freeware)  
+FreeFT was created by **Krzysztof Jakubowski** (nadult), who wrote the engine this port is built
+on, and libfwk. This fork keeps his copyright notices.
 
-  BMFont was used to convert fonts to bitmaps  
-  [http://www.angelcode.com/products/bmfont/](http://www.angelcode.com/products/bmfont/)
+FreeFT is licensed under the GNU General Public License v3; see [license.txt](license.txt).
+Fallout Tactics is a game by Micro Forte, published by Interplay. Its data is not part of this
+project: you need your own copy of the game.
 
+### Libraries and resources
 
-## Screenshots
+* **libfwk and its dependencies**, used under the MIT license.
+  [https://github.com/nadult/libfwk](https://github.com/nadult/libfwk) (this fork's copy:
+  [https://github.com/PeterDowdy/libfwk](https://github.com/PeterDowdy/libfwk))
+* **mpg123**, used under the LGPL 2.1 license. [https://www.mpg123.de/](https://www.mpg123.de/)
+* **libzip**, used under the BSD 3-clause license. [https://libzip.org/](https://libzip.org/)
+* **Fonts**: Liberation (SIL Open Font License) and Transformers (freeware), converted to bitmaps
+  with [BMFont](http://www.angelcode.com/products/bmfont/). The retail screens use the retail
+  bitmap fonts from the converted data.
 
-Third tech-demo:
-![](https://cloud.githubusercontent.com/assets/3227675/6886151/e705b616-d634-11e4-8f22-ee2f7c1dca01.jpg "Tech-demo #3")
-
-Fourth tech-demo:
-![](https://cloud.githubusercontent.com/assets/3227675/6886145/be9290d2-d634-11e4-80de-95b558f82cf9.jpg "Tech-demo #4")
-
-Early version of game editor:
-![](https://cloud.githubusercontent.com/assets/3227675/6886143/a67135a8-d634-11e4-93ef-e98c754e5cad.jpg "Editor")
-
-
-## Videos
-
-[Multi-player gamplay with bots](https://vimeo.com/101652935)
-
-[Single-player gameplay demo](https://vimeo.com/91863672)
-
-[First tech-demo](https://vimeo.com/58703722)
-
-[Editor in action](https://vimeo.com/88563626)
-
-[Path-finding demo](https://vimeo.com/58703723)
-
-## Disclaimer
+### Disclaimer
 
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR
 IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND

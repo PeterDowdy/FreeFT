@@ -1,3 +1,7 @@
+HISTORICAL - RETIRED: an issue of the plan for FreeFT's own game (see plan/main.txt). This fork is a
+retail-exact Fallout Tactics 1.27 port and does not follow this plan; kept for reference only.
+---------------------------------------------------------------------------------------------------
+
 - Funkcje do obsługi systemu plików (klasa Path, findFiles), na razie w wersji na linuxa (6h 30min) DONE
   26.11.12: 23:30 - 2:00
   27.11.12: 13:00 - 17:00
