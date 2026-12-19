@@ -459,4 +459,131 @@ void AIDemeanourWeights::sort() {
 	}
 }
 
+// --- ai10: demeanour execute bodies --------------------------------------------------------
+
+AIAttackMove aiAttackMove(AITactic tactic, float range, float dist, bool in_range, bool can_hit,
+						  int chance, bool reposition, float roll) {
+	using M = AIAttackMove;
+	bool back_off = reposition && range > 5.0f &&
+					((tactic == AITactic::hold && dist < 5.0f) ||
+					 (tactic == AITactic::retreat && dist < 10.0f));
+	M mode = M::fire;
+	if(!(in_range && chance > 29 && can_hit && !back_off)) {
+		if(range >= 5.0f) {
+			if(back_off)
+				mode = M::back_off;
+			else if(tactic == AITactic::retreat && !can_hit)
+				mode = M::retreat;
+		} else {
+			mode = M::approach;
+		}
+	}
+	// 0x51a96e: out of range (check flag 0x10) without a line of fire
+	if(!in_range && !can_hit)
+		return M::advance_cover;
+	switch(tactic) {
+	case AITactic::advance:
+		if(!in_range || (reposition && roll < 0.8f))
+			return M::advance_cover;
+		return can_hit ? mode : M::approach;
+	case AITactic::hold:
+		return can_hit ? mode : M::approach;
+	case AITactic::flank:
+		if(!can_hit)
+			return M::approach;
+		return reposition && roll < 0.8f ? M::flank_cover : M::flank;
+	case AITactic::retreat:
+	default:
+		return mode;
+	}
+}
+
+bool aiPickCoverSpot(const float unit[3], float unit_size, const float target[3], AIAttackMove mode,
+					 const AICoverBox *boxes, int count, float out[3]) {
+	auto dist3 = [](const float *a, const float *b) {
+		float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+		return std::sqrt(dx * dx + dy * dy + dz * dz);
+	};
+	using M = AIAttackMove;
+	float d_unit_target = dist3(unit, target);
+	float min_top = unit[1] + 0.3f;
+	float min_target_dist = mode == M::retreat ? 16.0f : 11.0f;
+	int best = -1;
+	float best_score = 0.0f;
+	for(int n = 0; n < count; n++) {
+		const AICoverBox &b = boxes[n];
+		float c[3] = {(b.min[0] + b.max[0]) * 0.5f, (b.min[1] + b.max[1]) * 0.5f,
+					 (b.min[2] + b.max[2]) * 0.5f};
+		if(b.max[1] < min_top)
+			continue;
+		float d_obj_target = dist3(c, target);
+		if(d_obj_target < min_target_dist)
+			continue;
+		float d_obj_unit = dist3(c, unit);
+		if(std::fabs(d_unit_target - d_obj_target) < 3.0f)
+			continue;
+		if((mode == M::advance_cover || mode == M::approach) && d_obj_unit > d_unit_target)
+			continue;
+		if((mode == M::back_off || mode == M::retreat) && d_unit_target > d_obj_unit)
+			continue;
+		float score = 5.0f / std::max(d_obj_unit, 0.001f);
+		if(score > best_score) {
+			best_score = score;
+			best = n;
+		}
+	}
+	if(best < 0)
+		return false;
+	const AICoverBox &b = boxes[best];
+	// Direction from the target to the unit: the side of the box facing away from the target
+	float dir[3] = {unit[0] - target[0], unit[1] - target[1], unit[2] - target[2]};
+	float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+	for(int i = 0; i < 3; i++)
+		dir[i] = len > 0.0f ? dir[i] / len : 0.0f;
+	out[0] = dir[0] <= 0.0f ? b.min[0] : b.max[0];
+	out[2] = dir[2] <= 0.0f ? b.min[2] : b.max[2];
+	out[1] = b.min[1];
+	// |dx| > 2 |dz|: centred along z (the x-centring branch can never be taken: retail quirk)
+	if(std::fabs(dir[0]) > 2.0f * std::fabs(dir[2]))
+		out[2] = (b.min[2] + b.max[2]) * 0.5f;
+	float push = unit_size * 0.25f;
+	for(int i = 0; i < 3; i++)
+		out[i] += dir[i] * push;
+	return true;
+}
+
+float aiWanderWaitSeconds(bool stationary, int mobility, bool rand_move, float roll) {
+	if(stationary) {
+		float t = 10.0f + 20.0f * roll;
+		return rand_move ? t * 0.1f : t;
+	}
+	return 20.0f - 2.0f * float(mobility);
+}
+
+int retailRadiationLevel(int rads) {
+	if(rads < 100)
+		return 0;
+	if(rads < 200)
+		return 1;
+	if(rads < 400)
+		return 2;
+	if(rads < 600)
+		return 3;
+	return rads > 999 ? 5 : 4;
+}
+
+RetailRadiationPenalty retailRadiationPenalty(int level) {
+	// 0x8a9110: {ST, PE, EN, CH, IN, AG, (unused), healRate} per level
+	static const int table[6][8] = {{0, 0, 0, 0, 0, 0, 0, 0},		{-1, 0, 0, 0, 0, 0, 0, 0},
+									{-1, 0, 0, 0, 0, -1, 0, -3},	{-2, 0, -1, 0, 0, -2, -5, -5},
+									{-4, -3, -3, -3, -1, -5, -15, -10}, {-6, -5, -5, -5, -3, -6, -20, -10}};
+	level = std::clamp(level, 0, 5);
+	RetailRadiationPenalty out = {};
+	for(int i = 0; i < 6; i++)
+		out.special[i] = table[level][i];
+	out.special[6] = 0;
+	out.heal_rate = table[level][7];
+	return out;
+}
+
 }
