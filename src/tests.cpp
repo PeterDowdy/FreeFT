@@ -4327,19 +4327,11 @@ static void testMisc13TraceRamPlacementScience() {
 		CHECK(grid.trace(inside, -1, 1).first == id2);
 	}
 
-	// Ram 0x613bb0 / 0x612170: one round, crit x1, FMJ (x1.0, armour x0.85); crouching or
-	// prone within 2 ignores armour (0x612cd4)
+	// Ram 0x613bb0 / 0x612170: one round, crit x1, FMJ x1.0, no armour (sp16: empty damage type)
 	{
 		// Pilot 40 walking: p = 0.7, roll from trunc(3.5) = 3 down to 0
-		CHECK(retailRamDamage(40, false, 0.0f, 0.0f, 0, false, 5.0f) == 3);
-		CHECK(retailRamDamage(40, false, 0.5f, 0.0f, 0, false, 5.0f) == 1);
-		// leather (Thresh 2, Resist 25) standing: trunc(r - 1.7) then x (1 - 0.2125)
-		for(int i = 0; i < 100; i++)
-			CHECK(retailRamDamage(40, false, i / 100.0f, 2.0f, 25, false, 1.0f) == 0);
-		CHECK(retailRamDamage(101, false, 0.0f, 2.0f, 25, false, 1.0f) == 2); // r0 5 -> 3 -> 2
-		// crouching / prone and closer than 2: no armour
-		CHECK(retailRamDamage(40, false, 0.0f, 2.0f, 25, true, 1.5f) == 3);
-		CHECK(retailRamDamage(40, false, 0.0f, 2.0f, 25, true, 2.0f) == 0);
+		CHECK(retailRamDamage(40, false, 0.0f) == 3);
+		CHECK(retailRamDamage(40, false, 0.5f) == 1);
 	}
 
 	// 0x4f6720 slots: hexagon of 1.5; slot 3 = (-1.5, 0) retail = FreeFT (0, 6); the first
@@ -4754,6 +4746,52 @@ static void testAi16SentryKickFlags() {
 	CHECK(!aiReactionFireReady(0.5f) && aiReactionFireReady(0.51f));
 	CHECK(!aiReactionFireArms(aiReactionFireReady(0.4f), 11.0f, 10.0f));
 	g_passed++; printf("  PASS\n"); }
+
+// sp16: retail6 measurements. Ram (FINDINGS R6.5, n 95) = the raw Pilot roll, no armour (the
+// vehicle's damage type is empty, so 0x60dd70 reads Thresh / Resist 0); hand moves 2 AP.
+void testSp16RamHandsPlacement() {
+	printf("testSp16RamHandsPlacement\n");
+	auto support = [](int pilot) {
+		std::set<int> out;
+		for(int i = 0; i < 32768; i++)
+			out.insert(retailRamDamage(pilot, false, float(i) * 3.0518e-5f));
+		return out;
+	};
+	auto mean = [](int pilot) {
+		double sum = 0.0;
+		for(int i = 0; i < 32768; i++)
+			sum += retailRamDamage(pilot, false, float(i) * 3.0518e-5f);
+		return sum / 32768.0;
+	};
+	// Pilot 0 standing: retail 0 x5, 1 x5 (a 2 only at u = 0)
+	auto s0 = support(0);
+	CHECK(s0.count(0) && s0.count(1) && *s0.rbegin() <= 2);
+	CHECK(std::abs(mean(0) - 0.5) < 0.01);
+	// Pilot 30: retail 0-2 in every stance (standing 12/10/8, crouched 3/3/9, prone 7/6/2)
+	auto s30 = support(30);
+	CHECK(s30.count(0) && s30.count(1) && s30.count(2) && *s30.rbegin() <= 3);
+	CHECK(std::abs(mean(30) - 1.0) < 0.01); // retail pooled n 60: 0.95
+	// Pilot 90: retail 0-3
+	auto s90 = support(90);
+	CHECK(s90.count(0) && s90.count(3) && *s90.rbegin() <= 4);
+	// Pilot 150: retail 6-9 (6 x3, 7 x3, 8 x2, 9 x7); armour would have given 3-5
+	auto s150 = support(150);
+	CHECK(*s150.begin() == 6 && *s150.rbegin() == 9);
+	CHECK(std::abs(mean(150) - 7.5) < 0.01); // retail 7.87 (n 15)
+	// Every retail sample lies in the model's support
+	const int retail[][3] = {{0, 0, 1}, {30, 0, 2}, {90, 0, 3}, {150, 6, 9}};
+	for(auto &r : retail) {
+		auto s = support(r[0]);
+		for(int d = r[1]; d <= r[2]; d++)
+			CHECK(s.count(d));
+	}
+	// Running doubles the first bound: Pilot 0 running rolls 5 .. 0
+	CHECK(retailRamDamage(0, true, 0.0f) == 5);
+
+	// Hand <-> backpack moves: 2 AP both ways (R6.1), Quick Pockets halves it
+	SoldierRPG rpg;
+	CHECK(SinglePlayerMode::handMoveAPCost(&rpg) == 2.0f);
+	g_passed++; printf("  PASS\n"); }
 static void testMp15NetConfigSayRaces() {
 	printf("testMp15NetConfigSayRaces\n");
 	// Network Configuration rows (R6.3): the game type line is the mission folder
@@ -4910,6 +4948,7 @@ int main() {
 	testAi15AttackCheckHandSwap();
 	testMp14ConnectingGate();
 	testAi16SentryKickFlags();
+	testSp16RamHandsPlacement();
 	testMp15NetConfigSayRaces();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

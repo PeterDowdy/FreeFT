@@ -4057,17 +4057,20 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 }
 
 int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
-								   bool kick_special) const {
+								   bool kick_special, const Weapon *for_weapon) const {
 	// Retail ActionTypes table (BOS.exe 0x8A8A30, catalogue §3.2): the weapon mode's
 	// `Action Cost (type)` + "targeted" surcharge for aimed shots.
 	int cost = mode == AttackMode::kick ? retailActionCost("H2H (Kick)", 4) : retailActionCost("H2H (Punch)", 3);
 	bool is_ranged_attack = false;
 	bool is_thrown = mode == AttackMode::throwing;
 	if(actor) {
-		const Weapon &weapon = actor->inventory().weapon();
+		const Weapon &weapon = for_weapon ? *for_weapon : actor->inventory().weapon();
 		is_ranged_attack =
 			!weapon.isDummy() && !isMeleeWeapon(weapon) && !is_thrown && !isMelee(mode);
-		if(mode == AttackMode::kick) {
+		if(mode == AttackMode::kick && for_weapon && !for_weapon->isDummy()) {
+			// the natural kick weapon of an empty Hand2 (retail 0x5581a0)
+			cost = for_weapon->proto().apCost(mode);
+		} else if(mode == AttackMode::kick) {
 			// the actor's kick weapon (retail kick_table progression / innate attack)
 			if(const WeaponProto *kick = actor->kickWeapon()) {
 				auto special = kick_special ? kick->alternateMeleeMode() : Maybe<AttackMode>();
@@ -7988,8 +7991,10 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			// Ram (retail VehicleController 0x580830, combat_rules.h retailRamDamage): every
 			// unit the moving vehicle runs into, friend or foe, takes an attack by the driver:
-			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket (armour
-			// x0.85); armour is ignored for a crouching / prone target closer than 2 (0x612cd4).
+			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket. No armour:
+			// the vehicle's damage type is empty, so DT / DR read as 0 (retailRamDamage, sp16;
+			// FINDINGS R6.5: Pilot 150 does 6-9 to Stitch in leather, the raw roll). Squadmates
+			// take the full roll too (no friendly-fire scale: R6.5's target was a squadmate).
 			// A "large" unit is rammed only at >= Max Speed / 2; others at any speed. The
 			// vehicle itself takes nothing. FINDINGS R5.1: "critically hit ... smashing him to
 			// the ground". FreeFT keeps a 1 s cooldown per vehicle.
@@ -8012,20 +8017,18 @@ void SinglePlayerMode::tick(double time_diff) {
 					bool large = osz.x * osz.y * osz.z > 81.0f; // last10's "large" (volume > 81)
 					if(large && ram_speed < 0.5f * m_vehicle_inst.spec().max_speed)
 						continue;
-					bool low = other->stance() == Stance::crouch || other->stance() == Stance::prone;
-					float surf = retailSurfaceDistanceTiles(distance(driver->pos(), other->pos()),
-															driver->retailRadiiTiles(other));
-					int dmg_from = 0, dmg_to = 0;
-					retailVehicleRamRange(pilot, running, true, dmg_from, dmg_to);
-					int dmg = retailDamageRoll(dmg_from, dmg_to, random());
+					int dmg = retailRamDamage(pilot, running, random());
 					CritResult cr;
 					cr.knock_over = true;
 					cr.finalize();
 					float3 push_dir = other->pos() - m_vehicle.pos;
 					combat_text::noteCritical(driver->ref(), other->ref(), cr, 0);
 					driver->applyRetailCritical(*other, cr, push_dir);
-					other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
-									0.0f, low && surf < 2.0f ? 1.0f : 1.0f - 0.85f);
+					{
+						Actor::DeliberateHitScope deliberate;
+						other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
+										0.0f, 1.0f);
+					}
 					rammed = true;
 				}
 				if(rammed)

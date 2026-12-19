@@ -1144,6 +1144,33 @@ int testBunkerVehicles(const string &map_name) {
 		camp.bunker_vehicles.clear();
 	}
 
+	// The other vehicles in the empty bunker (retail6 R6.3): Hummer and Tank land on the APC
+	// spot. (The 2-seat Scout (-2.25, +0.75) and Buggy (-2.0, +0.5) were measured with a third
+	// member on foot standing in the way; this one-man squad has nobody on foot.)
+	{
+		struct Case {
+			const char *type;
+			float rx, rz;
+		};
+		for(auto c : {Case{"Hummer", -1.75f, -0.25f}, Case{"Tank", -1.75f, -0.25f},
+					  Case{"Scout", -1.75f, -0.25f}, Case{"Buggy", -1.75f, -0.25f}}) {
+			camp.vehicle = c.type;
+			camp.vehicle_angle = 0.0f;
+			camp.vehicle_hp = 0;
+			auto w = make_shared<World>(map_name, World::Mode::single_player);
+			w->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+			auto *spm = dynamic_cast<SinglePlayerMode *>(w->gameMode());
+			const auto &v = spm->vehicleState();
+			float ex = -c.rz * 4.0f, ez = -c.rx * 4.0f;
+			check(v.active && std::abs(v.pos.x - spawn.x - ex) < 0.01f &&
+					  std::abs(v.pos.z - spawn.z - ez) < 0.01f,
+				  format("% (squad of 1) arrives at spawn + (% %) (retail % %)", c.type, v.pos.x - spawn.x,
+						 v.pos.z - spawn.z, c.rx, c.rz));
+		}
+		camp.vehicle = "None (On Foot)";
+		camp.bunker_vehicles.clear();
+	}
+
 	// APC parked on the arrival spot; the squad arrives in the Buggy
 	float ax = 0, az = 0;
 	retailBunkerArrivalOffset(false, ax, az);

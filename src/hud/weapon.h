@@ -23,6 +23,12 @@ class HudWeapon : public HudButton {
 		m_item = item;
 		m_use_ap = use_ap;
 	}
+	// Empty hand: the natural weapon's mode name and AP (retail 0x5581a0: Hand1 punch, Hand2
+	// kick; R6.1 "STRONG KICK 4AP"); an empty label draws the generic PUNCH
+	void setUnarmed(const string &label, int ap) {
+		m_unarmed_label = label;
+		m_unarmed_ap = ap;
+	}
 	// Hand stack size ("x3" in the retail bay)
 	void setStackCount(int count) { m_stack_count = count; }
 	// Retail draws the active hand's labels in (230, 200, 75), the other one at half
@@ -49,6 +55,8 @@ class HudWeapon : public HudButton {
 	Maybe<AttackMode> m_attack_mode;
 	int m_ammo_count = 0;
 	int m_use_ap = -1;
+	string m_unarmed_label;
+	int m_unarmed_ap = -1;
 	int m_stack_count = 1;
 	bool m_active_hand = true;
 	bool m_pass_mouse_input = false;
