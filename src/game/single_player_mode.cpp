@@ -4354,6 +4354,18 @@ void SinglePlayerMode::setAutoAttack(EntityRef attacker, EntityRef target,
 	aa.kick_special = kick_special;
 	aa.ap_cost = ap_cost;
 	m_auto_attacks[attacker] = aa;
+	// SentryAI 0x53ef20 (vfunc 0x2e0, from the real-time attack command 0x546760): the targets
+	// are cleared (0x2c4), the commanded one set, a non-zero aim location of the command becomes
+	// the sentry's (+0x1b5) and the next think is due at once
+	if(SoldierRPG *rpg = soldierRPGForEntity(attacker)) {
+		rpg->sentry_target = EntityRef();
+		rpg->sentry_next_think = 0.0;
+		const Actor *actor = m_world.refEntity<Actor>(attacker);
+		const Weapon w = actor ? actor->inventory().weapon() : Weapon(Item::dummyWeapon());
+		int zone = actor ? aimZone(actor) : 0;
+		if(zone != 0 && (!mode || w.isDummy() || w.proto().canCallShot(*mode)))
+			rpg->sentry_aim_zone = zone;
+	}
 }
 
 void SinglePlayerMode::updateAutoAttacks(double time_diff) {
@@ -4385,7 +4397,9 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			++it;
 			continue;
 		}
-		if(ord && (*ord == OrderTypeId::attack || *ord == OrderTypeId::get_hit)) {
+		// (track: the sentry walking up to this commanded melee target, 0x53e58d)
+		if(ord && (*ord == OrderTypeId::attack || *ord == OrderTypeId::get_hit ||
+				   *ord == OrderTypeId::track)) {
 			++it;
 			continue;
 		}
@@ -9151,8 +9165,19 @@ void SinglePlayerMode::tick(double time_diff) {
 				continue;
 
 			SentryMode sentry = sentryMode(i);
-			rpg.sentry_alert = false;
-			if(m_squad_stance == SquadStance::follow && sentry == SentryMode::passive) {
+			// Commanded target (+0x1bd): FreeFT's CTB persistent attack. Retail's 0x53f480 looks
+			// at it before the Off test, so an Off sentry still thinks while it has one.
+			EntityRef commanded;
+			if(auto it = m_auto_attacks.find(actor->ref()); it != m_auto_attacks.end()) {
+				// its attack order was just sent (updateAutoAttacks / the click): wait for it
+				if(it->second.issued)
+					continue;
+				commanded = it->second.target;
+			}
+			if(sentry == SentryMode::passive)
+				rpg.sentry_alert = false;
+			if(m_squad_stance == SquadStance::follow && sentry == SentryMode::passive &&
+			   !commanded) {
 				if(!is_active && leader && !leader->isDead() &&
 				   distance(actor->pos(), leader->pos()) > 14.0f) {
 					float3 target =
@@ -9165,61 +9190,84 @@ void SinglePlayerMode::tick(double time_diff) {
 								(int)std::lround(target.z));
 					actor->setOrder(POrder(new MoveOrder(dest_i, true)), true);
 				}
-			} else if(sentry != SentryMode::passive) {
+			} else if(sentry != SentryMode::passive || commanded) {
 				// Retail SentryAI (0x53df00 think, 0x53f480 target search; combat_rules.h)
+				double now = m_world.currentTime();
+				if(now < rpg.sentry_next_think)
+					continue;
+				rpg.sentry_next_think = now + retail_sentry_think_seconds;
 				const ActorInventory &sinv = actor->inventory();
-				int retail_mode = sentry == SentryMode::defensive ? 1 : 2;
+				int retail_mode = sentry == SentryMode::passive	  ? 0 :
+								  sentry == SentryMode::defensive ? 1 :
+																	2;
 				FBox abox = actor->boundingBox();
 				float a_radius = retailBBoxRadiusTiles(abox.width(), abox.depth());
-				auto gapTo = [&](const Actor *u) {
+				auto gapTo = [&](const Entity *u) {
 					FBox ubox = u->boundingBox();
 					return retailSurfaceDistanceTiles(
 						distance(abox.center(), ubox.center()),
 						a_radius + retailBBoxRadiusTiles(ubox.width(), ubox.depth()));
 				};
-				// Commanded target (+0x1bd): FreeFT's persistent CTB attack
-				EntityRef commanded;
-				if(auto it = m_auto_attacks.find(actor->ref()); it != m_auto_attacks.end())
-					commanded = it->second.target;
-				const Actor *cmd_actor = m_world.refEntity<Actor>(commanded);
-				bool cmd_alive = cmd_actor && !cmd_actor->isDead() && !cmd_actor->isDying();
-				bool cmd_ok = cmd_alive && actor->canSee(commanded, false);
+				// vfunc 0x480: alive (retail turrets are actors: FreeFT Turrets count too)
+				auto living = [&](EntityRef ref) -> ThinkingEntity * {
+					ThinkingEntity *u = ref ? m_world.refEntity<ThinkingEntity>(ref) : nullptr;
+					return u && !u->isDead() && !u->isDying() ? u : nullptr;
+				};
+				bool cmd_alive = living(commanded) != nullptr;
 
-				std::vector<RetailSentryUnit> attackers, enemies;
-				for(auto aref : rpg.sentry_attackers)
-					if(const Actor *u = m_world.refEntity<Actor>(aref)) {
+				// 0x53f480 every 0.5 s (+0x1a9); in between the last target is kept
+				if(now >= rpg.sentry_next_search) {
+					rpg.sentry_next_search = now + retail_sentry_search_seconds;
+					bool cmd_ok = cmd_alive && actor->canSee(commanded, false);
+					std::vector<RetailSentryUnit> attackers, enemies;
+					for(auto aref : rpg.sentry_attackers)
+						if(const ThinkingEntity *u = m_world.refEntity<ThinkingEntity>(aref)) {
+							RetailSentryUnit unit;
+							unit.id = aref.index();
+							unit.alive = !u->isDead() && !u->isDying();
+							unit.visible = unit.alive && actor->canSee(aref, false);
+							unit.gap = gapTo(u);
+							attackers.push_back(unit);
+						}
+					// 0x4e3fd0: living units of teams hostile to the unit's within 100 units;
+					// hidden popup turrets are skipped
+					float search_radius = retail_sentry_search_radius * world_units_per_retail_tile;
+					for(int n = 0; n < m_world.entityCount(); n++) {
+						bool hidden = false;
+						ThinkingEntity *other = m_world.refEntity<Actor>(n);
+						if(!other)
+							if(const Turret *turret = m_world.refEntity<Turret>(n)) {
+								other = m_world.refEntity<ThinkingEntity>(n);
+								auto act = turret->action();
+								hidden = retailSentryTurretHidden(
+									turret->proto().canHide(),
+									act != TurretAction::hiding && act != TurretAction::hidden);
+							}
+						if(!other || other == actor || other->isDead() || other->isDying() ||
+						   !m_world.factionsHostile(actor->factionId(), other->factionId()))
+							continue;
+						float d = distance(abox.center(), other->boundingBox().center());
+						if(d > search_radius)
+							continue;
 						RetailSentryUnit unit;
-						unit.id = aref.index();
-						unit.alive = !u->isDead() && !u->isDying();
-						unit.visible = unit.alive && actor->canSee(aref, false);
-						unit.gap = gapTo(u);
-						attackers.push_back(unit);
+						unit.id = n;
+						unit.hidden_turret = hidden;
+						unit.visible = actor->canSee(other->ref(), false);
+						float dt = d / world_units_per_retail_tile;
+						unit.dist_sq = dt * dt;
+						enemies.push_back(unit);
 					}
-				// 0x4e3fd0: living units of teams hostile to the unit's within 100 units
-				float search_radius = retail_sentry_search_radius * world_units_per_retail_tile;
-				for(int n = 0; n < m_world.entityCount(); n++) {
-					Actor *other = m_world.refEntity<Actor>(n);
-					if(!other || other == actor || other->isDead() || other->isDying() ||
-					   !m_world.factionsHostile(actor->factionId(), other->factionId()))
+					auto search = retailSentrySearch(retail_mode, false, commanded.index(), cmd_ok,
+													 attackers, enemies);
+					// Defensive: an enemy in sight but no attacker flashes the tab (Manual p.17)
+					rpg.sentry_alert = search.alert;
+					const Entity *found =
+						search.target >= 0 ? m_world.refEntity<Entity>(search.target) : nullptr;
+					rpg.sentry_target = found ? found->ref() : EntityRef();
+					if(!search.found)
 						continue;
-					float d = distance(abox.center(), other->boundingBox().center());
-					if(d > search_radius)
-						continue;
-					RetailSentryUnit unit;
-					unit.id = n;
-					unit.visible = actor->canSee(other->ref(), false);
-					float dt = d / world_units_per_retail_tile;
-					unit.dist_sq = dt * dt;
-					enemies.push_back(unit);
 				}
-				auto search = retailSentrySearch(retail_mode, false, commanded.index(), cmd_ok,
-												 attackers, enemies);
-				// Defensive: an enemy in sight but no attacker flashes the tab (Manual p.17)
-				rpg.sentry_alert = search.alert;
-				Actor *best_hostile = search.target >= 0 ? m_world.refEntity<Actor>(search.target)
-														 : nullptr;
-				if(best_hostile && best_hostile->isDead())
-					best_hostile = nullptr;
+				ThinkingEntity *best_hostile = living(rpg.sentry_target);
 				if(best_hostile) {
 					// SentryAI 0x53fc80: Hand1's weapon not ready (0x53fed0) -> swap to Hand2;
 					// Hand2's not ready either -> swap back, no shot this think. FreeFT swaps
@@ -9284,22 +9332,47 @@ void SinglePlayerMode::tick(double time_diff) {
 					auto shot = retailSentryShot(flags, chance, sentryThreshold(i),
 												 best_hostile->ref() == commanded, cmd_alive,
 												 range_tiles, gapTo(best_hostile));
-					// pursue (commanded melee target) and face are left to FreeFT's persistent
-					// attack / the idle unit
-					if(shot != RetailSentryShot::fire)
+					if(shot == RetailSentryShot::none)
 						continue;
+					// past the range / threshold gate: the next think in 0.075 s
+					rpg.sentry_next_think = now + retail_sentry_engaged_think_seconds;
+					if(shot == RetailSentryShot::pursue) {
+						// 0x53e58d: walk to the commanded melee target every 1 s (+0x1a5),
+						// running with the unit's run flag (+0x102e; FreeFT: Smart Run)
+						if(now >= rpg.sentry_next_pursue) {
+							rpg.sentry_next_pursue = now + retail_sentry_pursue_seconds;
+							bool run = actor->stance() == Stance::stand && !rpg.sneaking;
+							actor->setOrder(POrder(new TrackOrder(best_hostile->ref(),
+																  w.range(mode) * 0.9f, run)),
+											true);
+						}
+						continue;
+					}
+					if(shot == RetailSentryShot::face) {
+						// 0x53eaf6..0x53ed83: the unit only turns to the target (at once, no
+						// animation; its turn: always in real time)
+						FBox tbox = best_hostile->boundingBox();
+						if(length((tbox.center() - abox.center()).xz()) > 0.01f)
+							actor->faceAt(tbox.center());
+						continue;
+					}
 					// FreeFT stance limit (no animation for the weapon in this stance)
 					if(!w.isDummy() && !actor->proto().canUseWeapon(w.classId(), actor->stance()))
 						continue;
-					// Item vfunc 0x684: aimed with the aim location (+0x1b5; FreeFT: the
-					// character's aim zone) unless Fast Shot / no call shot / not aimed
+					// Item vfunc 0x684 (aimed shot: no Fast Shot, the aimed toggle, Can Call
+					// Shot; FreeFT's toggle = a non-zero aim zone): the shot is aimed at the
+					// sentry's own location (+0x1b5: Torso unless a commanded attack set
+					// another), else unaimed (0); 0x5da3d0 adds the targeted AP when aimed
 					bool aimed = retailWeaponAimedShot(hasTrait(rpg, "Fast Shot"), rpg.aim_zone != 0,
 													   w.proto().canCallShot(mode));
-					float ap_cost = float(weaponAPCost(actor, mode, aimed ? aimZone(actor) : 0));
+					int zone = aimed ? rpg.sentry_aim_zone : 0;
+					float ap_cost = float(weaponAPCost(actor, mode, zone));
 					if(combatMode() != CombatMode::ctb || rpg.ap >= ap_cost) {
 						if(combatMode() == CombatMode::ctb)
 							rpg.ap = max(0.0f, rpg.ap - ap_cost);
-						actor->setOrder(POrder(new AttackOrder(mode, best_hostile->ref())), true);
+						auto *order = new AttackOrder(mode, best_hostile->ref());
+						order->m_aim_zone = zone;
+						actor->setOrder(POrder(order), true);
 					}
 				}
 			}

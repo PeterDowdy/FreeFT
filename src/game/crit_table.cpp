@@ -129,6 +129,8 @@ RetailLoc retailLocationFromAimZone(int aim_zone, float side01) {
 		return right ? RetailLoc::right_leg : RetailLoc::left_leg;
 	case 5:
 		return RetailLoc::groin;
+	case aim_zone_aimed_torso:
+		return RetailLoc::torso;
 	default:
 		return RetailLoc::none;
 	}

@@ -435,6 +435,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const WeaponProto *kickWeapon() const;
 	// Weapon used by the current attack (kick weapon for kicks, else the equipped one)
 	Weapon attackWeapon() const;
+	// Aim zone set on the current attack order (AttackOrder::m_aim_zone), -1 if none
+	int orderAimZone() const;
+	// Turns to the point at once, no animation (SentryAI "face the target", 0x53ed7c)
+	void faceAt(const float3 &pos) { lookAt(pos, true); }
 
 	const FBox shootingBox(const Weapon &weapon) const override;
 	float accuracy(const Weapon &weapon) const override;

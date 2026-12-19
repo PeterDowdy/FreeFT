@@ -4761,7 +4761,8 @@ void Controller::onInput(const InputEvent &event) {
 					m_world->sendOrder(makeAttack(member_actor, member_mode, entity->ref()),
 									   member->entityRef());
 					// Retail CTB persistent attack, as for the single-soldier click (FINDINGS §1)
-					if(entity->typeId() == EntityId::actor)
+					// (retail turrets are actors too)
+					if(isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
 						sp->setAutoAttack(member->entityRef(), entity->ref(), member_mode,
 										  kickSpecial(member_actor, member_mode), member_ap_cost);
 				} else
@@ -4839,7 +4840,7 @@ void Controller::onInput(const InputEvent &event) {
 			else
 				m_world->sendOrder(makeAttack(actor, mode, target_pos), m_actor_ref);
 			// Retail CTB: the soldier keeps attacking as AP refill (FINDINGS §1)
-			if(sp && entity && entity->typeId() == EntityId::actor)
+			if(sp && entity && isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
 				sp->setAutoAttack(m_actor_ref, entity->ref(), mode, kickSpecial(actor, mode),
 								  float(click_ap_cost));
 		}
