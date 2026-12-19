@@ -2218,22 +2218,30 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 	const Actor *sneaker = m_world.refEntity<Actor>(target);
 	if(!sneaker)
 		return false;
-	SneakDetectParams p;
-	p.sneak = rpg->skills[(int)SkillId::sneak];
 	// Retail lighting is per mission; FreeFT uses the campaign clock (see hitLightFactor)
-	p.light = clockLight();
-	p.ghost = hasPerkName(*rpg, "Ghost");
-	p.silent_running = hasPerkName(*rpg, "Silent Running");
-	p.posture = sneaker->stance() == Stance::crouch ? 1 : sneaker->stance() == Stance::prone ? 2 : 0;
-	int pace = sneaker->movePace();
+	return !sneakSpotted(*observer, *sneaker, *rpg, soldierRPGForEntity(observer->ref()),
+						 clockLight(), false);
+}
+
+bool SinglePlayerMode::sneakSpotted(const Entity &observer, const Actor &sneaker,
+									const SoldierRPG &srpg, const SoldierRPG *orpg, float light,
+									bool multiplayer) {
+	SneakDetectParams p;
+	p.sneak = srpg.skills[(int)SkillId::sneak];
+	p.light = light;
+	p.ghost = hasPerkName(srpg, "Ghost");
+	p.silent_running = hasPerkName(srpg, "Silent Running");
+	p.posture = sneaker.stance() == Stance::crouch ? 1 : sneaker.stance() == Stance::prone ? 2 : 0;
+	int pace = sneaker.movePace();
 	p.walking = pace == 1;
 	p.running = pace == 2;
-	if(const SoldierRPG *orpg = soldierRPGForEntity(observer->ref())) {
+	p.multiplayer = multiplayer;
+	if(orpg) {
 		p.observer_per = orpg->per;
 		p.observer_sneak = orpg->skills[(int)SkillId::sneak];
 		p.death_sense = hasPerkName(*orpg, "Death Sense");
-	} else if(observer->typeId() == EntityId::actor) {
-		const Actor *oa = static_cast<const Actor *>(observer);
+	} else if(observer.typeId() == EntityId::actor) {
+		const Actor *oa = static_cast<const Actor *>(&observer);
 		int per = 5, sneak = 0;
 		if(oa->retailNpcPerception(per))
 			p.observer_per = per;
@@ -2241,15 +2249,15 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 			p.observer_sneak = sneak;
 		p.burrowed = oa->dormancy() == Actor::Dormancy::burrowed;
 	}
-	float3 to_target = sneaker->boundingBox().center() - observer->boundingBox().center();
+	float3 to_target = sneaker.boundingBox().center() - observer.boundingBox().center();
 	float2 to_xz(to_target.x, to_target.z);
 	if(length(to_xz) > 0.001f) {
-		float2 fwd = observer->dir();
+		float2 fwd = observer.dir();
 		float c = clamp(dot(fwd, to_xz / length(to_xz)) / max(length(fwd), 0.001f), -1.0f, 1.0f);
 		p.facing_angle = std::acos(c) * 180.0f / 3.14159265f;
 	}
-	float d = distance(observer->boundingBox(), sneaker->boundingBox()) / retail_tile_units;
-	return !retailSneakDetected(p, d);
+	float d = distance(observer.boundingBox(), sneaker.boundingBox()) / retail_tile_units;
+	return retailSneakDetected(p, d);
 }
 
 const vector<string> &SinglePlayerMode::availablePerks() {
@@ -9371,15 +9379,29 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 
 string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
-	Door *door = dynamic_cast<Door *>(target);
-	Container *cont = dynamic_cast<Container *>(target);
-	if(!user || (!door && !cont))
+	if(!user || (!dynamic_cast<Door *>(target) && !dynamic_cast<Container *>(target)))
 		return "";
 	if(rpg && !chargeSkillAP(*rpg, int(SkillId::lockpick)))
 		return "";
-	string name = combat_text::actorName(user);
-	string thing = door ? "door" : "container";
 	int skill = (rpg ? rpg->skills[int(SkillId::lockpick)] : 30) + itemSkillBonus(user, "lockpick");
+	int xp_value = 0;
+	string msg = applyLockpick(target, skill, combat_text::actorName(user), xp_value);
+	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
+	// when the object's xpflag is already set, and the flag is set either way. Map objects start
+	// with 0, so the first successful pick of an object gives no XP and later ones do.
+	if(xp_value > 0 && takeObjectXPFlag(target->ref()))
+		awardXP(retailSkillXP(xp_value), "Lockpick", user->ref());
+	return msg;
+}
+
+string SinglePlayerMode::applyLockpick(Entity *target, int skill, const string &name,
+									   int &out_xp_value) {
+	out_xp_value = 0;
+	Door *door = dynamic_cast<Door *>(target);
+	Container *cont = dynamic_cast<Container *>(target);
+	if(!door && !cont)
+		return "";
+	string thing = door ? "door" : "container";
 	int diff = door ? door->lockDifficulty() : cont->lockDifficulty();
 	int eff = skill - diff; // "Chance to Unlock" is subtracted
 	bool locked = door ? door->isLocked() : cont->isLocked();
@@ -9397,10 +9419,6 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 		return eff < 10 ? line("log_lockpickImpossible",
 							   "<user> failed to pick the lock on the <thing>. It seems very difficult.") :
 						  line("log_lockpickFail", "<user> failed to pick the lock on the <thing>.");
-	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
-	// when the object's xpflag is already set, and the flag is set either way. Map objects start
-	// with 0, so the first successful pick of an object gives no XP and later ones do.
-	bool xpflag = takeObjectXPFlag(target->ref());
 	if(!locked) {
 		// Locking: Difficulty = max(D, 10), XP clamp(15, 15, 150) when xpflag
 		int new_diff = max(roll.margin, 10);
@@ -9411,16 +9429,14 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 			cont->setLocked(true);
 			cont->setLockDifficulty(new_diff);
 		}
-		if(xpflag)
-			awardXP(retailSkillXP(15), "Lockpick", user->ref());
+		out_xp_value = 15;
 		return line("log_lockpickLocked", "<user> locked the <thing>.");
 	}
 	if(door)
 		door->setLocked(false);
 	else
 		cont->setLocked(false);
-	if(xpflag)
-		awardXP(retailSkillXP(diff), "Lockpick", user->ref()); // 0x5ad3f0
+	out_xp_value = max(diff, 1); // 0x5ad3f0: XP = lock difficulty (clamped by retailSkillXP)
 	return line("log_lockpickUnlocked", "<user> unlocked the <thing>.");
 }
 

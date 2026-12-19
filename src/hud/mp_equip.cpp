@@ -107,41 +107,47 @@ vector<string> MpEquipScreen::storeItems() const {
 	return out;
 }
 
-std::array<int, 3> MpEquipScreen::slotItems(const vector<string> &items) {
-	std::array<int, 3> out = {-1, -1, -1};
-	for(int n = 0; n < (int)items.size(); n++) {
-		auto type = typeOf(items[n]);
-		if(type == game::ItemType::weapon) {
-			if(out[0] == -1)
-				out[0] = n;
-			else if(out[1] == -1)
-				out[1] = n;
-		} else if(type == game::ItemType::armour && out[2] == -1) {
+std::array<int, 3> MpEquipScreen::slotItems(const game::CustomSoldierDef &def) {
+	auto hands = game::mpSoldierHands(def);
+	std::array<int, 3> out = {hands[0], hands[1], -1};
+	for(int n = 0; n < (int)def.items.size() && out[2] == -1; n++)
+		if(typeOf(def.items[n]) == game::ItemType::armour)
 			out[2] = n;
-		}
-	}
 	return out;
 }
 
-bool MpEquipScreen::placeInSlot(vector<string> &items, int idx, int slot) {
+bool MpEquipScreen::placeInSlot(game::CustomSoldierDef &def, int idx, int slot) {
+	auto &items = def.items;
 	if(idx < 0 || idx >= (int)items.size() || slot < 0 || slot > 2)
 		return false;
 	auto type = typeOf(items[idx]);
-	auto want = slot == 2 ? game::ItemType::armour : game::ItemType::weapon;
-	if(type != want)
+	if(!type || (slot == 2) != (*type == game::ItemType::armour))
 		return false;
-	string item = items[idx];
-	items.erase(items.begin() + idx);
-	// Insert before the item that currently takes the slot (HAND 2: after the first weapon)
-	auto slots = slotItems(items);
-	int pos = (int)items.size();
-	if(slot == 0 || slot == 2) {
-		if(slots[slot] != -1)
-			pos = slots[slot];
-	} else {
-		pos = slots[1] != -1 ? slots[1] : slots[0] != -1 ? slots[0] + 1 : (int)items.size();
+	if(slot == 2) {
+		// ARMOR: the first armour of the list
+		auto hands = game::mpSoldierHands(def);
+		string item = items[idx];
+		game::mpEraseSoldierItem(def, idx);
+		if(!def.explicit_hands) { // keep the shown hands when the order changes
+			def.explicit_hands = true;
+			for(int h = 0; h < 2; h++)
+				def.hands[h] = hands[h] == -1 ? -1 : hands[h] > idx ? hands[h] - 1 : hands[h];
+		}
+		items.insert(items.begin(), item);
+		for(int &h : def.hands)
+			h = h == -1 ? -1 : h + 1;
+		return true;
 	}
-	items.insert(items.begin() + pos, item);
+	if(!def.explicit_hands) {
+		auto hands = game::mpSoldierHands(def);
+		def.explicit_hands = true;
+		def.hands[0] = hands[0];
+		def.hands[1] = hands[1];
+	}
+	// The item leaves the other hand if it was there; what the slot held goes to the backpack
+	if(def.hands[1 - slot] == idx)
+		def.hands[1 - slot] = -1;
+	def.hands[slot] = idx;
 	return true;
 }
 
@@ -151,7 +157,7 @@ void MpEquipScreen::buy(const string &item, int slot) {
 		return;
 	s.items.push_back(item);
 	if(slot != -1)
-		placeInSlot(s.items, (int)s.items.size() - 1, slot);
+		placeInSlot(s, (int)s.items.size() - 1, slot);
 	m_changed = true;
 	m_selected = item;
 	m_status = format("+ % (% Pts)", game::mpItemName(item), game::mpItemValue(item));
@@ -162,7 +168,7 @@ void MpEquipScreen::sell(int index) {
 	if(index < 0 || index >= (int)s.items.size())
 		return;
 	m_status = format("- %", game::mpItemName(s.items[index]));
-	s.items.erase(s.items.begin() + index);
+	game::mpEraseSoldierItem(s, index);
 	m_changed = true;
 }
 
@@ -270,7 +276,7 @@ bool MpEquipScreen::handleInput(const InputEvent &event) {
 		else if(hit.pane == Pane::store && hit.index >= 0)
 			m_drag_item = store[hit.index];
 		else if(hit.pane == Pane::slot) {
-			auto slots = slotItems(s.items);
+			auto slots = slotItems(s);
 			if(slots[hit.index] != -1)
 				m_drag_item = s.items[slots[hit.index]];
 		}
@@ -303,21 +309,37 @@ bool MpEquipScreen::handleInput(const InputEvent &event) {
 			if(from == Pane::inventory && m_press.index >= 0)
 				from_index = inv[m_press.index].indices.back();
 			else if(from == Pane::slot)
-				from_index = slotItems(s.items)[m_press.index];
+				from_index = slotItems(s)[m_press.index];
 			if(from == Pane::store && (to.pane == Pane::inventory || to.pane == Pane::slot))
 				buy(m_drag_item, to.pane == Pane::slot ? to.index : -1);
 			else if((from == Pane::inventory || from == Pane::slot) && to.pane == Pane::store)
 				sell(from_index);
 			else if((from == Pane::inventory || from == Pane::slot) && to.pane == Pane::slot) {
-				if(placeInSlot(s.items, from_index, to.index))
+				if(placeInSlot(s, from_index, to.index))
 					m_changed = true;
 				else
 					m_status = "That item does not go there.";
 			} else if(from == Pane::slot && to.pane == Pane::inventory && from_index != -1) {
-				// Unequip: move to the end of the kit
-				string item = s.items[from_index];
-				s.items.erase(s.items.begin() + from_index);
-				s.items.push_back(item);
+				// Unequip: a hand item goes to the backpack (the hand is empty); armour moves
+				// to the end of the kit
+				if(m_press.index < 2) {
+					auto hands = game::mpSoldierHands(s);
+					s.explicit_hands = true;
+					s.hands[0] = hands[0];
+					s.hands[1] = hands[1];
+					s.hands[m_press.index] = -1;
+				} else {
+					string item = s.items[from_index];
+					auto hands = game::mpSoldierHands(s);
+					game::mpEraseSoldierItem(s, from_index);
+					if(!s.explicit_hands) {
+						s.explicit_hands = true;
+						for(int h = 0; h < 2; h++)
+							s.hands[h] = hands[h] == -1 ? -1 :
+										 hands[h] > from_index ? hands[h] - 1 : hands[h];
+					}
+					s.items.push_back(item);
+				}
 				m_changed = true;
 			}
 		}
@@ -359,7 +381,7 @@ void MpEquipScreen::draw(Canvas2D &canvas) const {
 		   s_green, s.race);
 	center(small_font, FRect(portrait.x(), portrait.ey() - lh - 4.0f, portrait.ex(), portrait.ey() - 4.0f), s_green,
 		   format("%/%", m_active + 1, (int)m_squad->size()));
-	auto slots = slotItems(s.items);
+	auto slots = slotItems(s);
 	const char *slot_keys[3] = {"equipMenu_hand1", "equipMenu_hand2", "equipMenu_armor"};
 	const char *slot_def[3] = {"HAND 1", "HAND 2", "ARMOR"};
 	for(int n = 0; n < 3; n++) {

@@ -36,6 +36,11 @@ struct CustomSoldierDef {
 	vector<string> items;
 	// Experience carried between MP maps (net.allowXP, 1.27)
 	int xp = 0;
+	// HAND 1 / HAND 2 of the MP equip screen (retail Actor Hand1 / Hand2 hold any item stack:
+	// weapon, kit, stimpaks, grenades ...): indices into `items`, -1 an empty hand. Without
+	// explicit_hands the first two weapons of `items` are the hands (premade kits).
+	bool explicit_hands = false;
+	int hands[2] = {-1, -1};
 	// Sprite colours: the premade's retail .ent Base / Skin / Hair / Team (SpriteColors string)
 	// and the CharCreate HAIR / SKIN / OTHER picks (-1: not picked, the segment keeps `colors`)
 	string colors;

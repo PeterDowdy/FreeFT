@@ -9,6 +9,7 @@
 #include "game/base.h"
 #include "game/chr_format.h"
 #include "game/inventory.h"
+#include <array>
 
 namespace game {
 
@@ -61,6 +62,11 @@ string mpInvalidItem(const CustomSoldierDef &);
 // Inventory from the soldier's retail items for `actor_proto`: first weapon equipped with
 // matching ammo, first armour that the actor sprite can show. Empty if nothing maps.
 ActorInventory mpSoldierInventory(const CustomSoldierDef &, const string &actor_proto);
+// HAND 1 / HAND 2 items of a sheet (indices into items, -1 empty): the explicit hands, else the
+// first two weapons
+std::array<int, 2> mpSoldierHands(const CustomSoldierDef &);
+// Removes items[idx], keeping the hand indices valid (a hand holding it becomes empty)
+void mpEraseSoldierItem(CustomSoldierDef &, int idx);
 
 // Retail team name for `team` on `map_name` (<mph> header: team_defenders -> Defenders,
 // "Team 1", "Team1", ...). Maps without an <mph> header use Red / Blue / Team N.

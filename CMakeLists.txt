@@ -157,6 +157,7 @@ set(SOURCES_freeft_game
     game/combat_text.cpp
     game/crit_table.cpp
     game/death_match.cpp
+    game/death_match_skills.cpp
     game/door.cpp
     game/entities.cpp
     game/entity.cpp
