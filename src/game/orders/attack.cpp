@@ -180,10 +180,11 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		// The MP server rolls too when the shooter has a stored soldier sheet (§6.5).
 		const bool use_roll = (SinglePlayerMode::activeInstance() || combatSheet()) &&
 							  target != nullptr && target->typeId() == EntityId::actor;
+		bool crit_fail = false; // retail critical failure: rolled once per attack (0x611730)
 		auto fire_one = [&](float spread, float dmg_mod, bool allow_aimed) {
 			if(use_roll) {
 				float chance = retailHitChance(weapon, target, mode == AttackMode::burst);
-				bool hit = random() < chance;
+				bool hit = !crit_fail && random() < chance;
 				// 0x613a40: a hit is a hit on the target, a miss hits nobody else
 				fireProjectile(target_box, weapon, 0.0f, dmg_mod, allow_aimed, !hit,
 							   hit ? order.m_target : EntityRef());
@@ -192,6 +193,8 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			}
 		};
 		auto fire_shot = [&](float spread) {
+			if(use_roll)
+				crit_fail = rollRetailCriticalFailure(refEntity<Actor>(order.m_target));
 			bool allow_aimed = (mode != AttackMode::burst);
 			int pellets = max(1, weapon.proto().pellets);
 			if(pellets > 1) {

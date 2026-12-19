@@ -3,6 +3,9 @@
 
 #pragma once
 
+#include <utility>
+#include <vector>
+
 // Retail Fallout Tactics 1.27 combat rules that are pure data / pure functions
 // (catalogue §3). Kept free of game-state dependencies so they can be unit tested.
 
@@ -244,6 +247,49 @@ int retailDifficultyHitModifier(float factor);
 // ---------------------------------------------------------------------------
 // dr_mod: extra additive DR (fractions); the total DR is clamped to [0, 0.9].
 float retailArmourDamage(float damage, float dt, float dr, float armour_mult, float dr_mod = 0.0f);
+
+// Retail per-round damage pipeline (BOS.exe 0x612e79..0x612f0e), all steps truncated (__ftol)
+// on the x87 stack:
+//   r0 = trunc(draw(min, max))      draw 0x7084b0 = min + (max - min) * rand15 / 32767.5
+//   r1 = trunc(r0 * m)              m = ammo damage multiplier x critical multiplier (float)
+//   r2 = trunc(r1 - Thresh * a)     a = ammo armour multiplier (float, e.g. Ball 1.2f)
+//   r2 < 0: nothing; else r3 = trunc(r2 - r2 * Resist * a * 0.01), Resist in percent
+// FINDINGS R5.3: MP5 10-20 with Ball 0.9f gives 8-17 flat (10 * 0.9f = 8.99999976 -> 8) and
+// against bosLeather (Thresh 2, Resist 25) 3-9 with the pile at 9 (r0 18 and 19 both give 9).
+int retailDamageRoll(int min_dmg, int max_dmg, float u);			  // r0, u in [0, 1)
+int retailDamageScale(int r0, float mult);							  // r1
+int retailArmourRound(int damage, float dt, int resist_pct, float a); // r3 (0 when r2 < 0)
+
+// Retail critical failure of an attack (BOS.exe 0x6118b6..0x611b09): chance
+// c = clamp(trunc(6 - LK / 2), 1, 4) %; Jinxed (attacker or target) or Fear the Reaper
+// (attacker) -> clamp(2c, 5, 25); a RobotHumanoid without Beta Software never fails; vehicle
+// rams never fail. A failure zeroes the attack's hits; its outcome setter (0x61c850) is an
+// empty function, so no fumble effect is applied and no CriticalMiss bits are ever set
+// (retail quirk; FINDINGS R5.2: no critical-miss line in 412 shots at LK 1).
+int retailCriticalFailureChance(int luck, bool jinxed, bool fear_the_reaper, bool robot_no_beta);
+
+// Vehicle ram (VehicleController 0x580830 -> attack mode "vehicle" 0x611730 -> 0x613bb0):
+// one round by the driver, always critical with KnockOver (crit bit 4), Full Metal Jacket ammo
+// (x1.0 damage, x0.85 armour). Damage range from the vehicle (vfunc 0x664 0x589460 / 0x668
+// 0x589510): p = 0.5 + 0.005 * driver Pilot (1.0 without a driver), k = 2 when running
+// (Vehicle +0x571): draw(trunc(5 * k * p), trunc(p) * 10 * k). Below Pilot 100 the second
+// bound is 0, so the roll runs from the first bound down to 0. Rams happen when the speed is at
+// least half the vehicle's Max Speed; the final damage is x damageMulti (1.0 on every retail .ent).
+void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_from, int &out_to);
+
+// Vehicle arriving in a bunker (FINDINGS R5.1, measured in B01-B05): placed at the bunker's
+// SinglePlayerSpawn + a fixed per-vehicle offset in retail (x, z) units: APC (-1.75, -0.25),
+// Buggy (-2.0, +0.5). Other vehicles were not measured; they use the APC offset.
+// Returned in FreeFT units (x, z): the converter maps retail (x, z) to FreeFT
+// (-z * 4, -x * 4) (tile_map_legacy.cpp).
+void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z);
+
+// Free-spot search of BOS.exe 0x506820 (used by the placement 0x4f6720 when the spot is taken):
+// the retail grid is 1/4 unit (ROUND(pos * 4), constant 0x8095d0) = 1 FreeFT unit. Ring r
+// (r = 1, 2, ...) visits, in this order, with step 2 cells: x = -r..r at z = -r; z = -r..r at
+// x = -r; x = -r..r at z = +r; z = -r..r at x = +r. The first cell where 0x505c20 accepts the
+// entity wins; 8 rings, or 128 for vehicles. Cells are retail (x, z) quarter units.
+void retailPlacementRing(int ring, std::vector<std::pair<int, int>> &out_cells);
 
 // ---------------------------------------------------------------------------
 // Sentry (catalogue §3.14, row 100/250). Modes: base.h SentryMode (passive = retail Off).

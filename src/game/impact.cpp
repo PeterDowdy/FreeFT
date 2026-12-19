@@ -8,6 +8,7 @@
 #include "game/single_player_mode.h"
 #include "game/character_rules.h"
 #include "game/retail_formulas.h"
+#include "game/combat_rules.h"
 
 namespace game {
 
@@ -105,9 +106,13 @@ void Impact::applyDamage() {
 		if(src_weapon_proto) {
 			float nominal = m_proto.damage * src_weapon_proto->damage_mod;
 			float extra_mult = nominal > 0.0f ? (base_dmg / nominal) : 1.0f;
-			float rolled = src_weapon_proto->min_dmg +
-						   (src_weapon_proto->max_dmg - src_weapon_proto->min_dmg) * random();
-			return max(1.0f, rolled * extra_mult);
+			// Retail 0x612e8e: r0 = trunc(draw(min, max)), then trunc(r0 * multiplier) with the
+			// multiplier a float (9mm Ball 0.9f: MP5 10-20 gives 8-17, FINDINGS R5.3). The
+			// multiplier is rebuilt from float products here, so it is snapped back to 5 digits.
+			int r0 = retailDamageRoll(int(std::lround(src_weapon_proto->min_dmg)),
+									  int(std::lround(src_weapon_proto->max_dmg)), random());
+			float mult = float(std::round(double(extra_mult) * 1e5) / 1e5);
+			return float(retailDamageScale(r0, mult));
 		}
 		// Fallout-style stochastic damage roll between 0.75 * base and 1.25 * base
 		float roll = 0.75f + 0.50f * random();

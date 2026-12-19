@@ -179,6 +179,11 @@ vector<RetailRound> Actor::planRetailRounds(const Weapon &weapon, AttackMode mod
 												   int rounds) {
 	rounds = clamp(rounds, 1, 500);
 	vector<RetailRound> out;
+	// Retail critical failure (0x611730): the attack's hits are zeroed before it is dispatched
+	if(rollRetailCriticalFailure(target && target->typeId() == EntityId::actor ?
+									 static_cast<const Actor *>(target) :
+									 nullptr))
+		return vector<RetailRound>(rounds);
 	const WeaponMode *wmode = weapon.proto().findMode(mode);
 	RetailSpread spread = retailSpreadOf(wmode, mode);
 	const Actor *target_actor = target && target->typeId() == EntityId::actor ?
