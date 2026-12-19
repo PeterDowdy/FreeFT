@@ -1251,7 +1251,8 @@ void Actor::onAttackMiss(bool is_pellet) {
 	}
 	if(fr.self_hit || fr.critical_self) {
 		const WeaponProto &wp = weapon.proto();
-		float dmg = wp.max_dmg > 0.0f ? wp.min_dmg + (wp.max_dmg - wp.min_dmg) * random() :
+		float dmg = wp.zero_damage	   ? 0.0f :
+					wp.max_dmg > 0.0f ? wp.min_dmg + (wp.max_dmg - wp.min_dmg) * random() :
 										weapon.estimateDamage(false);
 		float bypass = 0.0f;
 		if(fr.critical_self) {
