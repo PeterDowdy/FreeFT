@@ -164,6 +164,8 @@ class Controller {
 	int2 mouseToWorldScreen(int2 mouse_pos) const;
 	float2 worldToViewport(const float3 &world_pos) const;
 	hud::TacticalCursor computeTacticalCursor(string &out_label) const;
+	// Ladder column (ladders.h) under the mouse, -1 if none
+	int hoveredLadderColumn() const;
 
 	struct ShownMessage {
 		ShownMessage() : anim_time(0.0f) {}

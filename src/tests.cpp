@@ -2,6 +2,8 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/blood_fx.h"
+#include "game/ladders.h"
+#include "game/path.h"
 #include "game/actor.h"
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
@@ -2552,6 +2554,31 @@ static void testWorld9BloodFx() {
 	CHECK(string(BloodFx::hitSprite(50, true)) == "impactfx/RobotSparks");
 	g_passed++; printf("  PASS\n"); }
 
+static void testWorld9Ladders() {
+	printf("World9 retail ladders...\n");
+	using namespace game;
+	// Instance flag 0x10 "Climbable" is set on exactly these tiles in the retail maps
+	CHECK(LadderMap::isLadderTileName(
+		"Generic tiles/Ladders/Generic_Object_Metal_Ladder Small Rusty_O1_1_NW"));
+	CHECK(LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_Ladder_O1_1_SE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_LadderFoldedUp_O3_1_NE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Wasteland/Wasteland OBJECTS/Pumping Station/Waste_Object_Metal_PumpLadder_O2_1_NE"));
+	// A climb is a vertical path segment
+	vector<int3> nodes = {{10, 5, 10}, {10, 5, 12}, {10, 20, 12}, {12, 20, 12}, {20, 20, 12}};
+	CHECK(!isClimbSegment(nodes[0], nodes[1]) && isClimbSegment(nodes[1], nodes[2]));
+	Path path(nodes);
+	PathPos pos;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos));
+	pos.node_id = 1;
+	CHECK(path.isClimb(pos) && path.climbDir(pos) == 1);
+	pos.node_id = 3;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos) && path.climbDir(pos) == 0);
+	CHECK(std::abs(path.length() - 2.0f - 15.0f - 10.0f) < 0.01f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2602,6 +2629,7 @@ int main() {
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
 	testWorld9BloodFx();
+	testWorld9Ladders();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

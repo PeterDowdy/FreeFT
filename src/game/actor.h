@@ -67,7 +67,7 @@ struct ActorArmourProto : public ProtoImpl<ActorArmourProto, EntityProto, ProtoI
 
 	void link();
 
-	int climbAnimId(Action::Type);
+	int climbAnimId(Action::Type) const;
 	int attackAnimId(AttackMode, Stance, WeaponClass) const;
 	int deathAnimId(DeathId) const;
 	int simpleAnimId(Action::Type, Stance) const;

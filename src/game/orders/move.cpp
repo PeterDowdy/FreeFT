@@ -59,15 +59,31 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 			return false;
 	}
 	if(event == EntityEvent::think) {
-		if(order.needCancel()) {
+		// A unit on a ladder finishes the climb before it takes a new order
+		bool on_ladder = order.m_path.nearClimb(order.m_path_pos);
+		if(order.needCancel() && !on_ladder) {
 			fixPosition();
 			return false;
 		}
-		if(followPath(order.m_path, order.m_path_pos, order.m_please_run) !=
+		if(followPath(order.m_path, order.m_path_pos, order.m_please_run && !on_ladder) !=
 		   FollowPathResult::moved)
 			return false;
+
+		// Retail StandClimb while on the ladder, then back to walking / running
+		bool climbing = order.m_path.isClimb(order.m_path_pos);
+		if(climbing && m_action != Action::climb) {
+			if(int anim_id = m_proto.climbAnimId(Action::climb); anim_id != -1) {
+				playSequence(anim_id);
+				m_action = Action::climb;
+			}
+		} else if(!climbing && m_action == Action::climb) {
+			animate(order.m_please_run ? Action::run : Action::walk);
+		}
 	}
-	if(event == EntityEvent::anim_finished && m_stance == Stance::crouch) {
+	if(event == EntityEvent::anim_finished && m_action == Action::climb) {
+		if(int anim_id = m_proto.climbAnimId(Action::climb); anim_id != -1)
+			playSequence(anim_id);
+	} else if(event == EntityEvent::anim_finished && m_stance == Stance::crouch) {
 		animate(m_action);
 	}
 	if(event == EntityEvent::step) {

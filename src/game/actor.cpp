@@ -737,8 +737,10 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 
 		float3 new_pos = path.pos(path_pos);
 		FBox bbox = (FBox)encloseIntegral(boundingBox() + new_pos - pos());
+		// On a ladder and stepping on / off it the unit passes the wall and roof edge
+		bool on_ladder = path.nearClimb(path_pos);
 
-		ObjectRef tile_ref = findAny(bbox, Flags::tile | Flags::colliding);
+		ObjectRef tile_ref = on_ladder ? ObjectRef() : findAny(bbox, Flags::tile | Flags::colliding);
 		if(tile_ref) {
 			const FBox tile_bbox = refBBox(tile_ref);
 			float diff = bbox.y() - tile_bbox.ey();
@@ -776,7 +778,8 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		}
 
 		m_move_vec = (new_pos - pos()) * speed / step;
-		lookAt(new_pos + bboxSize() * 0.5f);
+		if(std::abs(new_pos.x - pos().x) + std::abs(new_pos.z - pos().z) > 0.001f)
+			lookAt(new_pos + bboxSize() * 0.5f);
 		setPos(new_pos);
 	}
 

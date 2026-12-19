@@ -44,6 +44,7 @@ World::World(string map_name, Mode mode)
 	//		m_tile_map.printInfo();
 	m_map_name = map_name;
 	updateNaviMap(true);
+	m_ladders.build(m_tile_map);
 }
 
 World::~World() {}
@@ -411,7 +412,21 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 		const NaviMap *navi_map = naviMap(agent->boundingBox());
 		if(navi_map) {
 			vector<int3> path;
+			// Retail: paths cross ladders (climbable tiles), for every unit; a ladder is
+			// taken when there is no other way or the way round is much longer
 			if(navi_map->findPath(path, start, end, agent_ref.index())) {
+				out = Path(path);
+				float direct = distance(float3(start), float3(end));
+				vector<int3> via_ladder;
+				if(m_ladders.columnCount() && out.length() > direct * 1.5f + 10.0f &&
+				   m_ladders.findPath(*navi_map, via_ladder, start, end, agent_ref.index())) {
+					Path ladder_path(via_ladder);
+					if(ladder_path.length() < out.length() * 0.75f)
+						out = ladder_path;
+				}
+				return true;
+			}
+			if(m_ladders.findPath(*navi_map, path, start, end, agent_ref.index())) {
 				out = Path(path);
 				return true;
 			}
