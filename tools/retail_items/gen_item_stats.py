@@ -212,6 +212,8 @@ INNATE_WEAPONS = {
     'robot_mini_rocket': ('weapons/Kicks/robotMiniRocket.ent', 'rocket_launcher'),
     'robot_flamer': ('weapons/Kicks/robotFlamer.ent', 'flamer'),
     'robot_grenade_launcher': ('weapons/Kicks/robotGrenLauncher.ent', 'm79_grenade_launcher'),
+    # General Barnaky's cyborg gun (CORE_BarnakyGun, mission26): 50 cal, Weapon Perk "Night Scope"
+    'barnaky_gun': ('Special/Mission26/mis26_UberWeapon.ent', 'browning_m2'),
 }
 NEW_AMMO = {
     'hcl_acid': 'items/Ammo/ammoAcid.ent',
@@ -795,6 +797,10 @@ class Generator:
         for rid in INNATE_WEAPONS:
             if rid in sh.rows:
                 sh.set(rid, 'ammo_class_id', '')
+                # retail hand-to-hand modes (Barnaky's hammer punch / shred) need a melee impact
+                modes = (sh.get(rid, 'attack_modes') or '').split()
+                if not sh.get(rid, 'impact_id') and ('thrust' in modes or 'slash' in modes):
+                    sh.set(rid, 'impact_id', 'punch_attack')
         self.report.append('weapons filled from retail: %d' % filled)
 
     # -- ammo
