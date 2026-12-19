@@ -23,20 +23,6 @@ struct HudItemEntry {
 	bool operator==(const HudItemEntry &) const;
 };
 
-class HudItemDesc : public HudLayer {
-  public:
-	HudItemDesc(const FRect &rect);
-	void setItem(const Item &item);
-
-	const FRect rect() const override;
-	float alpha() const override;
-
-  protected:
-	void onDraw(Canvas2D &) const override;
-
-	Item m_item;
-};
-
 class HudItemButton : public HudButton {
   public:
 	HudItemButton(const FRect &rect);
@@ -92,6 +78,7 @@ class HudInventory : public HudLayer {
 	FRect primarySlotRect() const;
 	FRect secondarySlotRect() const;
 	FRect armourSlotRect() const;
+	FRect crtRect() const;
 	bool matchesFilter(const Item &item) const;
 	bool performWeaponSwap();
 	bool equipToSecondarySlot(const Item &weapon_item);
@@ -113,8 +100,9 @@ class HudInventory : public HudLayer {
 	PHudButton m_button_up, m_button_down;
 	PHudButton m_button_done;
 	FRect m_hand1_bay, m_hand2_bay;
-	PHudItemDesc m_item_desc;
-	float m_out_of_item_time;
+	// Retail: a clicked item's description replaces the stats in the right CRT
+	Item m_desc_item, m_last_click_item;
+	double m_last_click_time = -1.0;
 };
 
 }

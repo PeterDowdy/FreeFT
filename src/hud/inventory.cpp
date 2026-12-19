@@ -23,11 +23,9 @@ namespace hud {
 
 namespace {
 	const float2 s_item_size(74, 58);
-	const float2 s_item_desc_size(280, 300);
 	const float2 s_button_size(15, 15);
 	const float s_paperdoll_height = 78.0f;
 	const float s_bottom_size = 30.0f;
-	const float s_desc_visible_time = 1.0f;
 
 	const int2 s_grid_size(2, 6);
 
@@ -123,117 +121,6 @@ bool HudItemEntry::operator==(const HudItemEntry &rhs) const {
 	return item == rhs.item && count == rhs.count && is_equipped == rhs.is_equipped;
 }
 
-HudItemDesc::HudItemDesc(const FRect &rect) : HudLayer(rect) {
-	m_anim_speed = 10.0f;
-	setBackTexture("back/lequip");
-}
-
-const FRect HudItemDesc::rect() const { return targetRect(); }
-
-float HudItemDesc::alpha() const { return m_visible_time * HudLayer::alpha(); }
-
-void HudItemDesc::setItem(const Item &item) {
-	m_item = item;
-	setTitle(m_item.proto().name);
-}
-
-void HudItemDesc::onDraw(Canvas2D &out) const {
-	HudLayer::onDraw(out);
-	FRect rect = this->rect();
-
-	if(!m_item.isDummy()) {
-		float ypos = topOffset() + rect.y();
-
-		FRect uv_rect;
-		auto texture = m_item.guiImage(false, uv_rect);
-		auto tex_size = texture->size2D();
-		float2 size(tex_size.x * uv_rect.width(), tex_size.y * uv_rect.height());
-
-		float2 pos = (float2)(int2)(float2(rect.center().x - size.x * 0.5f, ypos));
-		IColor color(mulAlpha(ColorId::white, alpha()));
-		out.setMaterial({texture, color, SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(pos, pos + size), uv_rect);
-
-		ypos += size.y + 10.0f;
-		FRect desc_rect(rect.x() + 8.0f, ypos, rect.ex() - 8.0f, rect.ey() - 8.0f);
-
-		string params_desc;
-		if(m_item.type() == ItemType::weapon)
-			params_desc = Weapon(m_item).paramDesc();
-		else if(m_item.type() == ItemType::ammo)
-			params_desc = Ammo(m_item).paramDesc();
-		else if(m_item.type() == ItemType::armour)
-			params_desc = Armour(m_item).paramDesc();
-		else if(m_item.type() == ItemType::other) {
-			string low = m_item.id();
-			for(char &c : low)
-				c = (char)tolower((unsigned char)c);
-			string name_low = m_item.name();
-			for(char &c : name_low)
-				c = (char)tolower((unsigned char)c);
-			string combined = low + " " + name_low;
-
-			TextFormatter fmt;
-			if(combined.find("super_stim") != string::npos ||
-			   combined.find("super stim") != string::npos) {
-				fmt("Type: Medical\nEffect: Major HP heal\nNote: Delayed fatigue\n");
-			} else if(combined.find("stimpak") != string::npos ||
-					  combined.find("trauma") != string::npos) {
-				fmt("Type: Medical\nEffect: Restores HP\n");
-			} else if(combined.find("radaway") != string::npos ||
-					  combined.find("rad-away") != string::npos ||
-					  combined.find("rad_away") != string::npos) {
-				fmt("Type: Chem\nEffect: Purges radiation\n");
-			} else if(combined.find("radx") != string::npos ||
-					  combined.find("rad-x") != string::npos ||
-					  combined.find("rad_x") != string::npos) {
-				fmt("Type: Chem\nEffect: Boosts Rad Resist\n");
-			} else if(combined.find("buffout") != string::npos) {
-				fmt("Type: Chem\nEffect: +2 STR, +2 END (60s)\n");
-			} else if(combined.find("mentats") != string::npos) {
-				fmt("Type: Chem\nEffect: +2 PER/INT/CHA (60s)\n");
-			} else if(combined.find("psycho") != string::npos) {
-				fmt.stdFormat("Type: Chem\nEffect: +25%% DR, -2 INT (60s)\n");
-			} else if(combined.find("stealth") != string::npos) {
-				fmt("Type: Utility\nEffect: +50 Sneak cloak (45s)\n");
-			} else if(combined.find("mine") != string::npos) {
-				fmt("Type: Explosive\nEffect: Proximity landmine\n");
-			} else if(combined.find("book") != string::npos ||
-					  combined.find("handbook") != string::npos ||
-					  combined.find("guns_and_bullets") != string::npos ||
-					  combined.find("electronics") != string::npos) {
-				fmt("Type: Skill Book\nEffect: +5 permanent skill\n");
-			} else if(combined.find("first_aid") != string::npos ||
-					  combined.find("doctor") != string::npos ||
-					  combined.find("medkit") != string::npos) {
-				fmt("Type: Medical Kit\nEffect: Field healing\n");
-			} else if(combined.find("lockpick") != string::npos ||
-					  combined.find("tool") != string::npos ||
-					  combined.find("repair") != string::npos) {
-				fmt("Type: Tool\nEffect: Lockpick / Repair\n");
-			} else {
-				fmt("Type: Utility / Misc\n");
-			}
-			if(!m_item.proto().description.empty())
-				fmt("%\n", m_item.proto().description);
-			fmt.stdFormat("Weight: %.1f lbs\n", m_item.weight());
-			params_desc = string(fmt.text());
-		}
-
-		const Font &desc_font = res::getFont("liberation_16");
-		float line_h = max(16.0f, float(desc_font.lineHeight()) + 1.0f);
-		float ty = desc_rect.y();
-		for(const string &line : wrapTextLines(desc_font, params_desc, desc_rect.width())) {
-			if(ty + line_h > desc_rect.ey())
-				break;
-			if(!line.empty())
-				desc_font.draw(out, float2(desc_rect.x(), ty), {titleColor(), titleShadowColor()},
-							   line);
-			ty += line_h;
-		}
-	}
-}
-
 HudItemButton::HudItemButton(const FRect &rect) : HudButton(rect), m_drop_count(-1) {
 	setClickSound(HudSound::none);
 }
@@ -319,7 +206,7 @@ void HudItemButton::onUpdate(double time_diff) {
 }
 
 HudInventory::HudInventory(const FRect &target_rect)
-	: HudLayer(target_rect), m_out_of_item_time(s_desc_visible_time), m_row_offset(0) {
+	: HudLayer(target_rect), m_row_offset(0) {
 	setTitle("");
 	setBackTexture("back/lequip");
 
@@ -352,9 +239,6 @@ HudInventory::HudInventory(const FRect &target_rect)
 	attach(m_button_up);
 	attach(m_button_down);
 
-	m_item_desc =
-		make_shared<HudItemDesc>(FRect(s_item_desc_size) + float2(layer_spacing, layer_spacing));
-	m_item_desc->setVisible(false, false);
 }
 
 HudInventory::~HudInventory() {}
@@ -362,8 +246,10 @@ HudInventory::~HudInventory() {}
 bool HudInventory::canShow() const { return m_pc_controller && m_pc_controller->actor(); }
 
 void HudInventory::setVisible(bool is_visible, bool animate) {
-	if(!is_visible)
+	if(!is_visible) {
 		cancelDrag();
+		m_desc_item = Item();
+	}
 	HudLayer::setVisible(is_visible, animate);
 }
 
@@ -383,6 +269,12 @@ FRect HudInventory::filterBarRect() const {
 FRect HudInventory::primarySlotRect() const { return m_hand1_bay; }
 
 FRect HudInventory::secondarySlotRect() const { return m_hand2_bay; }
+
+// Right CRT of back/lequip (stats, or the clicked item's description)
+FRect HudInventory::crtRect() const {
+	FRect r = rect();
+	return FRect(r.x() + 212.0f, r.y() + 28.0f, r.x() + 370.0f, r.y() + 262.0f);
+}
 
 FRect HudInventory::armourSlotRect() const {
 	FRect r = rect();
@@ -511,8 +403,6 @@ bool HudInventory::equipToSecondarySlot(const Item &weapon_item) {
 }
 
 bool HudInventory::onInput(const InputEvent &event) {
-	if(event.isMouseOverEvent() && !isMouseOver(event))
-		m_out_of_item_time = s_desc_visible_time;
 	if(event.isMouseEvent()) {
 		m_last_mouse_pos = event.mousePos();
 		float2 mpos = float2(event.mousePos());
@@ -520,22 +410,6 @@ bool HudInventory::onInput(const InputEvent &event) {
 			m_drag_cur_pos = mpos;
 			if(!m_dragging && length(mpos - m_drag_start_pos) > 6.0f)
 				m_dragging = true;
-		} else if(canShow() && isVisible()) {
-			// Hovering over equipped slots shows their item description too
-			const Actor *actor = m_pc_controller->actor();
-			if(actor) {
-				const ActorInventory &inv = actor->inventory();
-				if(primarySlotRect().contains(mpos) && !inv.weapon().isDummy()) {
-					m_item_desc->setItem(inv.weapon());
-					m_out_of_item_time = 0.0f;
-				} else if(secondarySlotRect().contains(mpos) && !inv.secondaryWeapon().isDummy()) {
-					m_item_desc->setItem(inv.secondaryWeapon());
-					m_out_of_item_time = 0.0f;
-				} else if(armourSlotRect().contains(mpos) && !inv.armour().isDummy()) {
-					m_item_desc->setItem(inv.armour());
-					m_out_of_item_time = 0.0f;
-				}
-			}
 		}
 	}
 
@@ -579,8 +453,19 @@ bool HudInventory::onInput(const InputEvent &event) {
 			return true;
 		}
 
-		// Short click (not dragged): dispatch normal equip / unequip / use_item
+		// Retail (Manual p. 20): one click shows the item's description in the CRT, a
+		// double-click uses it on the current character
 		if(src_btn && !dragged.isDummy()) {
+			bool dbl = m_last_click_time >= 0.0 && getTime() - m_last_click_time < 0.4 &&
+					   m_last_click_item == dragged;
+			if(!dbl) {
+				m_desc_item = dragged;
+				m_last_click_item = dragged;
+				m_last_click_time = getTime();
+				return true;
+			}
+			m_last_click_time = -1.0;
+			m_desc_item = Item();
 			if(src_btn->isEnabled()) {
 				handleEvent(src_btn, HudEvent::item_unequip);
 			} else if(dragged.type() == ItemType::other) {
@@ -595,6 +480,12 @@ bool HudInventory::onInput(const InputEvent &event) {
 
 	if(event.mouseButtonDown(InputButton::left)) {
 		float2 mpos = float2(event.mousePos());
+
+		// "To view your statistics again, left-click on the item description."
+		if(!m_desc_item.isDummy() && crtRect().contains(mpos)) {
+			m_desc_item = Item();
+			return true;
+		}
 
 		// Clickable category filter bar at top-left of back/lequip.zar
 		if(filterBarRect().contains(mpos)) {
@@ -675,10 +566,6 @@ bool HudInventory::onEvent(const HudEvent &event) {
 	const Item &item = item_button ? item_button->entry().item : Item();
 
 	if(item_button && !item.isDummy()) {
-		if(event.type == HudEvent::item_focused) {
-			m_item_desc->setItem(item);
-			m_out_of_item_time = 0.0f;
-		}
 		if(event.type == HudEvent::item_unequip) {
 			playSound(HudSound::item_equip);
 			m_pc_controller->unequipItem(item);
@@ -787,16 +674,6 @@ void HudInventory::onUpdate(double time_diff) {
 
 	updateData();
 
-	FRect cur_rect = rect();
-	FRect desc_rect(float2(m_item_desc->targetRect().width(), cur_rect.height()));
-	desc_rect += float2(cur_rect.ex() + layer_spacing, cur_rect.y());
-	m_item_desc->setRect(desc_rect);
-
-	m_out_of_item_time += time_diff;
-	m_item_desc->setVisible(isVisible() && !isHiding() && !m_dragging &&
-							m_out_of_item_time < s_desc_visible_time);
-	m_item_desc->update(time_diff);
-	m_item_desc->layout();
 }
 
 void HudInventory::onDraw(Canvas2D &out) const {
@@ -885,7 +762,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 
 			// Retail right CRT (15_mission1_inventory): name, green figure with ST..LK, Hit Points,
 			// weapon damage / range, Armor Class with the six threshold / resistance pairs.
-			{
+			if(m_desc_item.isDummy()) {
 				int max_hp = sp ? sp->soldierMaxHPForEntity(actor->ref()) :
 								  (int)actor->proto().actor->hit_points;
 				int special[7] = {6, 6, 6, 5, 6, 7, 5};
@@ -999,6 +876,31 @@ void HudInventory::onDraw(Canvas2D &out) const {
 					text(296.0f, 197.0f + i * 10.5f,
 						 stdFormat("%d/%d%%", resists[i].dt, resists[i].dr));
 				}
+			} else {
+				// Item description in the CRT (Manual p. 20): name, then the description text
+				const float k = 0.66f;
+				FRect crt = crtRect();
+				Color crt_col(110, 235, 110, (u8)(255 * a));
+				Color crt_shadow(0, 0, 0, (u8)(160 * a));
+				string name = m_desc_item.name().empty() ? m_desc_item.id() : m_desc_item.name();
+				string body = m_desc_item.proto().description;
+				float wrap_w = (crt.width() - 8.0f) / k;
+				float line_h = float(small_font.lineHeight()) * k;
+				float y = crt.y() + 4.0f;
+				auto lines = wrapTextLines(small_font, name, wrap_w);
+				lines.emplace_back();
+				for(auto &l : wrapTextLines(small_font, body, wrap_w))
+					lines.emplace_back(std::move(l));
+				for(const string &line : lines) {
+					if(y + line_h > crt.ey())
+						break;
+					out.pushViewMatrix();
+					out.mulViewMatrix(translation(float3(crt.x() + 4.0f, y, 0.0f)) *
+									  scaling(float3(k, k, 1.0f)));
+					small_font.draw(out, float2(0.0f, 0.0f), {crt_col, crt_shadow}, line);
+					out.popViewMatrix();
+					y += line_h;
+				}
 			}
 
 			float cur_w = inv.weight();
@@ -1064,7 +966,6 @@ void HudInventory::onDraw(Canvas2D &out) const {
 		}
 	}
 
-	m_item_desc->draw(out);
 }
 
 }
