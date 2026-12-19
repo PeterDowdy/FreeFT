@@ -3026,6 +3026,279 @@ int testMissionEnding(const string &map_name) {
 }
 
 // Retail ladders (ladders.h): a squad member climbs every ladder of the map up and back down
+// fin24: an AI unit's TB move pays each step from its enemy-turn AP as it is taken (0x55ba20
+// charges every actor, SinglePlayerMode::payMoveStep), stops when they are gone, and its turn
+// ends by BaseAI 0x5128f0's rules (enemyTurnThink): AP below 1, or no AP change while idle.
+int testFin24AITurn(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::turn_based;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	state.combat_mode = CombatMode::turn_based;
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+	Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	Actor *hostile = nullptr;
+	for(int n = 0; actor && n < world->entityCount(); n++) {
+		Actor *a = world->refEntity<Actor>(n);
+		if(a && !a->isDead() && !a->isDormant() && a->factionId() > 0 &&
+		   !sp->isValidIndex(sp->findPC(a->ref())) && dynamic_cast<ActorBrain *>(a->AI()) &&
+		   (!hostile || distance(a->pos(), actor->pos()) < distance(hostile->pos(), actor->pos())))
+			hostile = a;
+	}
+	if(!actor || !hostile) {
+		check(false, "a squad member and an AI unit");
+		state = saved_state;
+		return failures;
+	}
+	EntityRef ref = actor->ref(), href = hostile->ref();
+	// One AI unit: the others (and turrets) are taken off the map
+	for(int n = 0; n < world->entityCount(); n++)
+		if(Entity *e = world->refEntity(n); e && e != actor && e != hostile &&
+		   (dynamic_cast<Actor *>(e) || dynamic_cast<Turret *>(e)))
+			world->removeEntity(e->ref());
+	const NaviMap *hnavi = world->naviMap(href);
+	// The AI unit 10 - 25 tiles from the squad member, on a spot it can walk from
+	auto farSpot = [&](const int3 &from, float lo, float hi, int3 &out) {
+		for(int q = 0; hnavi && q < hnavi->quadCount(); q++) {
+			const auto &quad = (*hnavi)[q];
+			if(quad.is_disabled || quad.rect.width() < 2 || quad.rect.height() < 2)
+				continue;
+			int3 c(quad.rect.center().x, (int)quad.min_height, quad.rect.center().y);
+			float d = distance(float3(from), float3(c));
+			if(d >= lo && d <= hi && hnavi->isReachable(from, c)) {
+				out = c;
+				return true;
+			}
+		}
+		return false;
+	};
+	int3 spot;
+	if(!farSpot((int3)actor->pos(), 40.0f, 100.0f, spot)) {
+		check(false, "a spot for the AI unit");
+		state = saved_state;
+		return failures;
+	}
+	hostile->setPos(float3(spot));
+	auto *brain = dynamic_cast<ActorBrain *>(hostile->AI());
+	AINature nature = brain->nature();
+	brain->setNature(AINature::dummy); // part 1 drives the unit's move itself
+	sp->engageForTest(href);
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++)
+			world->simulate(1.0 / 60.0);
+		actor = world->refEntity<Actor>(ref);
+		hostile = world->refEntity<Actor>(href);
+	};
+	step(2);
+	check(sp->combatMode() == CombatMode::turn_based && sp->isTurnBasedPlayerTurn(),
+		  "TB combat, the player's turn");
+	sp->endTurn();
+	step(1);
+	check(sp->isEnemyTurn() && sp->isActiveEnemyTurnEntity(href), "the AI unit's turn");
+	float ap0 = sp->enemyTurnAP(href);
+
+	// 1. A walk longer than its AP: paid step by step, stops where the AP are gone
+	int3 target;
+	Path path;
+	float cost = 0.0f;
+	bool found = false;
+	for(float lo : {60.0f, 40.0f, 24.0f})
+		if(farSpot((int3)hostile->pos(), lo, 400.0f, target) &&
+		   world->findPath(path, (int3)hostile->pos(), target, href) && !path.empty()) {
+			cost = sp->movementAPCost(href, path.length());
+			if(cost > ap0 + 1.0f) {
+				found = true;
+				break;
+			}
+		}
+	if(found) {
+		world->sendOrder(new MoveOrder(target, false), href);
+		float walked = 0.0f;
+		float3 last = hostile->pos();
+		float max_drop = 0.0f, prev_ap = ap0;
+		for(int i = 0; i < 20; i++) {
+			step(1);
+			walked += distance(hostile->pos(), last);
+			last = hostile->pos();
+			max_drop = max(max_drop, prev_ap - sp->enemyTurnAP(href));
+			prev_ap = sp->enemyTurnAP(href);
+		}
+		float mid = sp->enemyTurnAP(href);
+		check(mid < ap0 - 0.05f && mid > ap0 - 2.0f && max_drop < 0.5f,
+			  format("walking: % of % AP paid so far (at most % a frame), not % up front",
+					 ap0 - mid, ap0, max_drop, cost));
+		for(int i = 0; i < 60 * 30 && hostile->currentOrder() == OrderTypeId::move; i++) {
+			step(1);
+			walked += distance(hostile->pos(), last);
+			last = hostile->pos();
+		}
+		float walk_cost = sp->movementAPCost(href, walked);
+		check(sp->enemyTurnAP(href) == 0.0f && distance(hostile->pos(), float3(target)) > 3.0f &&
+				  fabsf(walk_cost - ap0) < 0.5f,
+			  format("stopped short at 0 AP: walked % AP worth of its %", walk_cost, ap0));
+	} else
+		check(false, "a walk longer than the AI unit's AP");
+
+	// 2. Its turn ends once it is out of AP; the player's turn comes back
+	int frames = 0;
+	while(frames < 60 * 10 && !sp->isTurnBasedPlayerTurn()) {
+		step(1);
+		frames++;
+	}
+	check(sp->isTurnBasedPlayerTurn() && frames < 60 * 3,
+		  format("the enemy turn ended % s after the AP ran out", frames / 60.0f));
+
+	// 3. An idle unit (nothing to do, its AP unchanged) ends its turn on its own (0x5128f0)
+	sp->endTurn();
+	frames = 0;
+	while(frames < 60 * 40 && !sp->isTurnBasedPlayerTurn()) {
+		step(1);
+		frames++;
+	}
+	check(sp->isTurnBasedPlayerTurn() && frames < 60,
+		  format("an idle AI unit's turn ends after % s with its AP kept", frames / 60.0f));
+
+	// 4. Its own brain: the turn ends, and no move is paid when it is ordered
+	brain->setNature(nature);
+	hostile->setPos(float3(spot));
+	sp->endTurn();
+	frames = 0;
+	bool upfront = false, moved = false;
+	auto was = hostile->currentOrder();
+	float ap_prev = sp->enemyTurnAP(href);
+	while(frames < 60 * 60 && !sp->isTurnBasedPlayerTurn()) {
+		step(1);
+		frames++;
+		if(!hostile || hostile->isDead())
+			break;
+		auto now = hostile->currentOrder();
+		float ap = sp->enemyTurnAP(href);
+		bool moving = isOneOf(now, OrderTypeId::move, OrderTypeId::track);
+		if(moving && !isOneOf(was, OrderTypeId::move, OrderTypeId::track) && ap_prev - ap > 0.5f)
+			upfront = true;
+		moved |= moving;
+		was = now;
+		ap_prev = ap;
+	}
+	check(sp->isTurnBasedPlayerTurn() && !upfront,
+		  format("its own turn ends after % s (moved: %), no move paid up front", frames / 60.0f,
+				 moved ? "yes" : "no"));
+	state = saved_state;
+	return failures;
+}
+
+// fin24: a ladder climb pays each step at the climbing rate (0x55ba20 factor 1.0: 1 AP per
+// tile) and stops where the AP run out; the unit hangs there (Climb) and its next move climbs
+// on up or down (LadderMap::hangingPath).
+int testFin24LadderAP(World &world, SinglePlayerMode &sp, EntityRef ref, EntityRef keeper,
+					  const LadderMap::Link &link) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("    %-68s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	CombatMode saved_mode = state.combat_mode;
+	state.combat_mode = CombatMode::turn_based;
+	SoldierRPG *rpg = sp.soldierRPGForEntity(ref);
+	Actor *actor = world.refEntity<Actor>(ref);
+	if(!rpg || !actor) {
+		check(false, "a squad member with a sheet");
+		state.combat_mode = saved_mode;
+		return failures;
+	}
+	// TB lasts while combat does: the one hostile testLadders keeps (deactivated, far away) is
+	// engaged
+	if(Actor *k = world.refEntity<Actor>(keeper)) {
+		sp.engageForTest(keeper);
+		if(const NaviMap *navi = world.naviMap(keeper))
+			for(int q = 0; q < navi->quadCount(); q++) {
+				const auto &quad = (*navi)[q];
+				int3 p = asXZY(quad.rect.min(), (int)quad.max_height);
+				if(!quad.is_disabled && quad.rect.width() >= 4 && quad.rect.height() >= 4 &&
+				   distance(float2(p.xz()), float2(link.bottom.xz())) > 60.0f) {
+					k->setPos(float3(p));
+					break;
+				}
+			}
+	}
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++) {
+			world.simulate(1.0 / 60.0);
+			actor = world.refEntity<Actor>(ref);
+			actor->setHitPoints(max(actor->hitPoints(), 5000));
+		}
+	};
+	auto settle = [&]() {
+		for(int i = 0; i < 60 * 40 && (actor->currentOrder() == OrderTypeId::move ||
+										actor->hasPendingOrders());
+			i++)
+			step(1);
+		step(3);
+	};
+	check(fabsf(sp.movementAPCost(ref, 4.0f, true) - 1.0f) < 1e-4f &&
+			  fabsf(sp.movementAPCost(ref, 4.0f, true) / sp.movementAPCost(ref, 4.0f) - 1.5f) < 1e-3f,
+		  "a climbed tile costs 1 AP, 1.5 times a walked one");
+	// Up the ladder; once on it, AP for 40 % of the rest of the climb
+	auto stopMidClimb = [&](float &paid, float &climbed) {
+		actor->setPos(float3(link.bottom));
+		step(2);
+		rpg->ap = 100.0f;
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		for(int i = 0; i < 60 * 20 && actor->action() != Action::climb_up; i++)
+			step(1);
+		if(actor->action() != Action::climb_up)
+			return false;
+		float y0 = actor->pos().y;
+		paid = (float(link.top.y) - y0) / world_units_per_retail_tile * 0.4f;
+		rpg->ap = paid;
+		settle();
+		climbed = actor->pos().y - y0;
+		return true;
+	};
+	float paid = 0.0f, climbed = 0.0f;
+	if(stopMidClimb(paid, climbed)) {
+		float rate = climbed > 0.5f ? paid / (climbed / world_units_per_retail_tile) : 0.0f;
+		check(rpg->ap == 0.0f && world.isHangingOnLadder(ref) &&
+				  actor->pos().y > float(link.bottom.y) && actor->pos().y < float(link.top.y) &&
+				  rate > 0.8f && rate < 1.25f,
+			  format("out of AP mid-climb: hangs at y % (% - %), % AP for % tiles up",
+					 actor->pos().y, link.bottom.y, link.top.y, paid,
+					 climbed / world_units_per_retail_tile));
+		if(actor->proto().climbAnimId(Action::climb) != -1)
+			check(actor->action() == Action::climb, "hanging: the Climb animation");
+		// next turn: on down the ladder
+		rpg->ap = 100.0f;
+		world.sendOrder(new MoveOrder(link.bottom, false), ref);
+		settle();
+		check(distance(actor->pos(), float3(link.bottom)) < 2.5f && !world.isHangingOnLadder(ref),
+			  format("with AP again: climbs down from there (at % % %)", actor->pos().x,
+					 actor->pos().y, actor->pos().z));
+	} else
+		check(false, "the climb starts");
+	if(stopMidClimb(paid, climbed)) {
+		rpg->ap = 100.0f;
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		settle();
+		check(distance(actor->pos(), float3(link.top)) < 2.5f && !world.isHangingOnLadder(ref),
+			  format("with AP again: climbs on up from there (at % % %)", actor->pos().x,
+					 actor->pos().y, actor->pos().z));
+		// CTB: a stop on the ladder never happens (no AP charge)
+	} else
+		check(false, "the second climb starts");
+	state.combat_mode = saved_mode;
+	rpg->ap = 100.0f;
+	return failures;
+}
+
 int testLadders(const string &map_name, bool verbose) {
 	auto world = make_shared<World>(map_name, World::Mode::single_player);
 	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
@@ -3070,10 +3343,20 @@ int testLadders(const string &map_name, bool verbose) {
 		return distance(actor->pos(), float3(target)) < 2.5f;
 	};
 	// The other units (guards, raiders shooting the tester) are taken off the map: this checks
-	// the climb, not the fights
+	// the climb, not the fights. One hostile is kept, deactivated, for the TB climb check
+	// (combat, and with it TB, lasts while an engaged hostile lives)
+	EntityRef keeper;
+	for(int n = 0; n < world->entityCount(); n++)
+		if(Actor *a = world->refEntity<Actor>(n);
+		   a && a != actor && !keeper && a->factionId() > 0 && !a->isDead()) {
+			a->deactivate();
+			a->setOrder(POrder(new IdleOrder()), true);
+			keeper = a->ref();
+		}
 	for(int n = 0; n < world->entityCount(); n++)
 		if(Entity *other = world->refEntity(n);
-		   other && other != actor && (dynamic_cast<Actor *>(other) || dynamic_cast<Turret *>(other)))
+		   other && other != actor && other->ref() != keeper &&
+		   (dynamic_cast<Actor *>(other) || dynamic_cast<Turret *>(other)))
 			world->removeEntity(other->ref());
 	world->simulate(1.0 / 60.0);
 	for(auto &link : links) {
@@ -3139,6 +3422,11 @@ int testLadders(const string &map_name, bool verbose) {
 			climbed++;
 		else
 			failures++;
+	}
+	// fin24: the AP of a TB climb, on the first ladder climbed
+	for(auto &link : links) {
+		failures += testFin24LadderAP(*world, *sp, actor->ref(), keeper, link);
+		break;
 	}
 	// Every ladder must be usable, except mission19's two whose foot hangs in the air in the
 	// retail data (no tile top between the ground at y 15 and the foot at y 60 / 64)
@@ -4212,6 +4500,7 @@ int main(int argc, char **argv) {
 			failures += testFin20AttackCommand(argv[a + 1]);
 			failures += testFin21AttackCommand(argv[a + 1]);
 			failures += testFin22MoveReserve(argv[a + 1]);
+			failures += testFin24AITurn(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--encounters") == 0 && a + 1 < argc) {

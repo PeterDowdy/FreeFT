@@ -62,6 +62,7 @@ class ThinkingEntity : public Entity {
 	float estimateHitChance(const Weapon &weapon, const FBox &bbox);
 
 	Maybe<OrderTypeId> currentOrder() const;
+	bool hasPendingOrders() const { return !m_following_orders.empty(); }
 
 	virtual bool canSee(EntityRef ref, bool simple_test = false) = 0;
 

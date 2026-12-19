@@ -4452,12 +4452,15 @@ float SinglePlayerMode::movementAPCost(float world_dist) const {
 	return movementAPCost(m_pc ? m_pc->entityRef() : EntityRef(), world_dist);
 }
 
-float SinglePlayerMode::movementAPCost(EntityRef member_ref, float world_dist) const {
+float SinglePlayerMode::movementAPCost(EntityRef member_ref, float world_dist, bool climb) const {
 	// Retail measured (FINDINGS §10): AP per tile by stance, fractional, no minimum.
 	// Each squad member pays with his own stance (group moves included).
 	int stance = 0;
 	if(const Actor *actor = m_world.refEntity<Actor>(member_ref))
 		stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
+	// fin24: on a ladder 0x55ba20 takes the climbing factor before any stance
+	if(climb)
+		stance = retail_move_climb;
 	const SoldierRPG *rpg = soldierRPGForEntity(member_ref);
 	// Tunnel Rat: "move at walking speed whilst prone" (perk.txt); interpreted as the walking
 	// AP rate while prone.
@@ -4499,15 +4502,26 @@ void SinglePlayerMode::refundCommandAttackAP(EntityRef actor_ref, float cost) {
 		rpg->ap = min(rpg->ap + cost, float(effectiveMaxAP(*rpg)));
 }
 
-bool SinglePlayerMode::payMoveStep(EntityRef actor_ref, float step_dist, float reserve) {
+bool SinglePlayerMode::payMoveStep(EntityRef actor_ref, float step_dist, float reserve,
+								   bool climb) {
 	CombatMode mode = campaignState().combat_mode;
 	if((mode != CombatMode::turn_based && mode != CombatMode::itb) || step_dist <= 0.0f)
 		return true;
+	float cost = movementAPCost(actor_ref, step_dist, climb);
 	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
-	if(!rpg)
-		return true;
-	auto step = retailMoveStep(rpg->ap, float(effectiveMaxAP(*rpg)),
-							   movementAPCost(actor_ref, step_dist), reserve);
+	if(!rpg) {
+		// fin24: 0x55ba20 charges every actor the same way; an AI unit pays from its enemy-turn
+		// AP while it is its turn (other units are frozen then; free as before otherwise)
+		if(!isActiveEnemyTurnEntity(actor_ref))
+			return true;
+		auto it = m_enemy_turn_ap.find(actor_ref.index());
+		if(it == m_enemy_turn_ap.end())
+			return true;
+		auto step = retailMoveStep(it->second.ap, it->second.max_ap, cost, reserve);
+		it->second.ap = step.ap;
+		return step.walk;
+	}
+	auto step = retailMoveStep(rpg->ap, float(effectiveMaxAP(*rpg)), cost, reserve);
 	rpg->ap = step.ap;
 	return step.walk;
 }
@@ -4740,6 +4754,16 @@ bool SinglePlayerMode::consumeEnemyTurnAP(EntityRef ref, float cost) {
 		return false;
 	it->second.ap = max(0.0f, it->second.ap - cost);
 	return true;
+}
+
+bool SinglePlayerMode::enemyTurnThink(EntityRef ref, bool busy) {
+	auto it = ref ? m_enemy_turn_ap.find(ref.index()) : m_enemy_turn_ap.end();
+	if(it == m_enemy_turn_ap.end())
+		return false;
+	if(aiTurnContinues(it->second.progress, it->second.ap, busy))
+		return true;
+	it->second.ap = 0.0f;
+	return false;
 }
 
 void SinglePlayerMode::buildITBUnifiedQueue() {
@@ -5066,6 +5090,7 @@ void SinglePlayerMode::beginEnemyGroup(int start) {
 	double pace = m_fast_tb ? retail_fast_tb_pace : 1.0;
 	m_enemy_unit_timer = 1.25 * pace;
 	m_enemy_unit_elapsed = 0.0;
+	m_enemy_group_move_time = -1.0;
 }
 
 CombatMode SinglePlayerMode::preferredCombatMode() const {
@@ -8422,7 +8447,7 @@ void SinglePlayerMode::tick(double time_diff) {
 			m_enemy_unit_elapsed += time_diff;
 			m_enemy_turn_timer = max(0.0, m_enemy_turn_timer - time_diff);
 
-			bool all_done = true, any_attacking = false;
+			bool all_done = true, any_attacking = false, any_moving = false;
 			for(int gi = group_start; gi < group_end; gi++) {
 				EntityRef gref = m_enemy_turn_queue[gi];
 				const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(gref);
@@ -8431,13 +8456,24 @@ void SinglePlayerMode::tick(double time_diff) {
 				bool attacking = ent->currentOrder() == OrderTypeId::attack;
 				bool idle = ent->currentOrder() == OrderTypeId::idle;
 				any_attacking |= attacking;
+				any_moving |= isOneOf(ent->currentOrder(), OrderTypeId::move, OrderTypeId::track);
 				bool out_of_ap = enemyTurnAP(gref) < 1.0f && idle && m_enemy_unit_elapsed >= 0.35;
 				if(!out_of_ap)
 					all_done = false;
 			}
+			// fin24: AI moves pay step by step (payMoveStep), so a walk lasts as long as its AP
+			// do: FreeFT's per-unit pacing timer does not cut a unit that is still moving, nor
+			// one that stopped moving less than 0.5 s ago (its brain may still attack from
+			// there). The turn ends when every unit is done (BaseAI 0x5128f0, enemyTurnThink);
+			// enemy_turn_cap_seconds is FreeFT's guard against a turn that never ends.
+			if(any_moving)
+				m_enemy_group_move_time = m_enemy_unit_elapsed;
+			double since_move = m_enemy_unit_elapsed - max(0.0, m_enemy_group_move_time);
 			double max_elapsed = m_fast_tb ? 1.2 : 2.2;
-			bool timed_out =
-				m_enemy_unit_timer <= 0.0 && (!any_attacking || m_enemy_unit_elapsed >= max_elapsed);
+			bool timed_out = (m_enemy_unit_timer <= 0.0 && !any_moving &&
+							  (m_enemy_group_move_time < 0.0 || since_move >= 0.5) &&
+							  (!any_attacking || since_move >= max_elapsed)) ||
+							 m_enemy_unit_elapsed >= enemy_turn_cap_seconds;
 			if(group_start >= (int)m_enemy_turn_queue.size() || timed_out || all_done) {
 				if(combatMode() == CombatMode::itb) {
 					m_itb_unified_idx++;
