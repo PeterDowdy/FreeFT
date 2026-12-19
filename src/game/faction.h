@@ -37,6 +37,9 @@ class FactionRelations {
 	int factionOf(int team) const;
 	// Lower of the two alignment directions (retail: hostile if either side is negative).
 	int alignment(int team1, int team2) const;
+	// Retail 0x505880 as the AI target score uses it (0x5206f0 -> 0x5e6790): the one-way value of
+	// `team` towards `towards` (matrix row `team`); "No Team" (team 0) on either side is -10
+	int alignmentTowards(int team, int towards) const;
 
 	// True if actors of faction `self` should attack actors of faction `other`.
 	bool hostile(int self, int other) const;

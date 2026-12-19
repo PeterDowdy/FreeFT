@@ -12,6 +12,7 @@
 #include "game/door.h"
 #include "game/single_player_mode.h"
 #include "game/game_mode.h"
+#include "game/item.h"
 #include "game/projectile.h"
 #include "game/sprite.h"
 #include "game/tile.h"
@@ -628,27 +629,39 @@ bool Actor::useStimpakOn(Actor &patient) {
 	if(max_hp <= 0 || patient.m_hit_points >= max_hp)
 		return false;
 
-	// Retail values (superStimPack.ent +75, stimPack.ent 5..20); 0 = roll 5..20.
-	static constexpr struct {
-		const char *id;
-		int heal;
-	} s_stims[2] = {
-		{"super_stimpak", 75},
-		{"stimpak", 0},
+	// Backpack entries, then both hands (vfunc 0x54c); the first highest value wins
+	int best_entry = -1, best_hand = -1;
+	float best_value = 0.0f;
+	auto value = [&](const Item &item) {
+		if(item.isDummy() || item.type() != ItemType::other)
+			return 0.0f;
+		const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+		return aiHealItemValue(proto.instant_attrib == "hitPoints", proto.instant_min,
+							   proto.instant_max, patient.m_hit_points, max_hp);
 	};
-	for(const auto &s : s_stims) {
-		ProtoIndex pidx = findProto(s.id, ProtoId::other);
-		if(!pidx.isValid())
-			continue;
-		int entry_id = m_inventory.find(Item(pidx));
-		if(entry_id != -1) {
-			m_inventory.remove(entry_id, 1);
-			int heal = s.heal > 0 ? s.heal : retailStimpakHeal(random());
-			patient.m_hit_points += min(max_hp - patient.m_hit_points, heal);
-			return true;
+	for(int n = 0; n < m_inventory.size(); n++)
+		if(float v = value(m_inventory[n].item); v > best_value) {
+			best_value = v;
+			best_entry = n;
 		}
-	}
-	return false;
+	for(int hand = 0; hand < ActorInventory::num_hands; hand++)
+		if(float v = value(m_inventory.handItem(hand)); v > best_value) {
+			best_value = v;
+			best_entry = -1;
+			best_hand = hand;
+		}
+	if(best_entry == -1 && best_hand == -1)
+		return false;
+	const Item &item = best_hand != -1 ? m_inventory.handItem(best_hand) : m_inventory[best_entry].item;
+	const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+	int heal = proto.instant_min + min(proto.instant_max - proto.instant_min,
+									   int(random() * float(proto.instant_max - proto.instant_min + 1)));
+	if(best_hand != -1)
+		m_inventory.consumeHand(best_hand, 1);
+	else
+		m_inventory.remove(best_entry, 1);
+	patient.m_hit_points += clamp(heal, 0, max_hp - patient.m_hit_points);
+	return true;
 }
 
 void Actor::think() {

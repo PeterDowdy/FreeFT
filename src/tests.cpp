@@ -3511,6 +3511,40 @@ static void testCombat10HandAttackOrder() {
 	delete loaded2;
 	g_passed++; printf("  PASS\n"); }
 
+static void testAi12TargetWeaponsHealing() {
+	printf("testAi12TargetWeaponsHealing\n");
+	using namespace game;
+	// 0x5203c0: +0x21b set, rand >= 0.5, Attack floor down: target dropped
+	CHECK(aiTargetUpdateDropsTarget(true, 0.5f, false));
+	CHECK(!aiTargetUpdateDropsTarget(true, 0.49f, false));
+	CHECK(!aiTargetUpdateDropsTarget(true, 0.9f, true));
+	CHECK(!aiTargetUpdateDropsTarget(false, 0.9f, false));
+	// 0x505880: one-way alignment, row = own team; "No Team" -10
+	FactionRelations rel;
+	rel.setTeams({"No Team", "BOS", "Raiders", "Tribals"},
+				 {{0, 0, 0, 0}, {0, 10, -10, 5}, {0, -10, 10, -3}, {0, 2, 4, 10}}, 1);
+	CHECK(rel.alignmentTowards(2, 3) == -3 && rel.alignmentTowards(3, 2) == 4);
+	CHECK(rel.alignmentTowards(0, 2) == -10 && rel.alignmentTowards(2, 0) == -10);
+	CHECK(rel.alignment(2, 3) == -3); // the lower direction (hostility test) is unchanged
+	// 0x520ac0 hand swap, Cyborg General threshold, burst friendly-fire terms
+	CHECK(aiSwapsHands(false, true, 20.0f, 1.0f, 0.9f));
+	CHECK(!aiSwapsHands(true, true, 20.0f, 30.0f, 0.0f));
+	CHECK(aiSwapsHands(true, true, 1.0f, 20.0f, 0.9f));
+	CHECK(aiSwapsHands(true, true, 1.0f, 1.0f, 0.29f) && !aiSwapsHands(true, true, 1.0f, 1.0f, 0.3f));
+	CHECK(!aiSwapsHands(true, false, 1.0f, 20.0f, 0.0f));
+	CHECK(aiGeneralModeThreshold(0.05f, 0.0f) == 0 && aiGeneralModeThreshold(0.5f, 0.0f) == 1);
+	CHECK(aiGeneralModeThreshold(0.5f, 0.99f) == 3 && aiGeneralModeThreshold(0.5f, 0.6f) == 2);
+	CHECK(aiBurstFireTerm(-10, 50) == 50.0f && aiBurstFireTerm(10, 30) == -30.0f);
+	CHECK(aiBurstAngleGate(0.12f, false) && !aiBurstAngleGate(0.13f, false) &&
+		  aiBurstAngleGate(0.17f, true));
+	// 0x5c5210: only instant hitPoints consumables; HP fraction after use, else 1 - overflow
+	CHECK(aiHealItemValue(false, 66, 66, 10, 100) == 0.0f); // super stimpak: no instant roll
+	CHECK(std::abs(aiHealItemValue(true, 5, 20, 50, 100) - 0.62f) < 1e-5f);
+	CHECK(std::abs(aiHealItemValue(true, 5, 20, 90, 100) - 0.98f) < 1e-5f);
+	CHECK(std::abs(aiHealItemValue(true, 150, 150, 50, 100) - 0.9f) < 1e-5f);
+	CHECK(ai_waypoint_door_radius_tiles == 3.0f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3575,6 +3609,7 @@ int main() {
 	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
 	testCombat10HandAttackOrder();
+	testAi12TargetWeaponsHealing();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
