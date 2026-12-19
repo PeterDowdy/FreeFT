@@ -5,6 +5,7 @@
 
 #include "game/actor.h"
 #include "game/crit_table.h"
+#include "game/retail_formulas.h"
 #include "game/game_mode.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
@@ -38,7 +39,6 @@ namespace {
 		int injury_location = 0; // retail location of a crit injury (0 = none)
 	};
 	vector<PendingCrit> s_pending_crits;
-	std::map<int, double> s_bark_cooldown; // entity index -> last bark time
 	double s_clock = 0.0;
 
 	std::mt19937 &rng() {
@@ -134,24 +134,42 @@ namespace {
 		return sp->isValidIndex(sp->findPC(actor->ref()));
 	}
 
-	bool barkReady(const Actor *actor, float chance) {
+	// Retail taunt timer per controller (Controller+0x264 / +0x268): last taunt time and unit.
+	struct TauntState {
+		double last_time = -1e9;
+		int last_unit = -1;
+	};
+	std::map<int, TauntState> s_taunt_state; // faction -> state
+
+	double tauntClock() {
+		if(auto *sp = SinglePlayerMode::activeInstance())
+			return sp->worldTime();
+		return s_clock;
+	}
+
+	// Controller vfunc 0x238 = 0x52ac10: chance = clamp(p x 0.5 x (now - last - 2 s), 0, 1),
+	// x 0.25 when the same unit taunted last.
+	bool barkReady(const Actor *actor, RetailTaunt taunt) {
 		if(!actor)
 			return false;
-		auto it = s_bark_cooldown.find(actor->ref().index());
-		if(it != s_bark_cooldown.end() && s_clock - it->second < 6.0)
-			return false;
+		auto &state = s_taunt_state[actor->factionId()];
+		double now = tauntClock();
+		bool same_unit = state.last_unit == actor->ref().index();
+		float chance =
+			retailTauntChance(retailTauntBaseChance(taunt), now - state.last_time, same_unit);
 		std::uniform_real_distribution<float> dist(0.0f, 1.0f);
-		if(dist(rng()) > chance)
+		if(chance <= 0.0f || dist(rng()) >= chance)
 			return false;
-		s_bark_cooldown[actor->ref().index()] = s_clock;
+		state.last_time = now;
+		state.last_unit = actor->ref().index();
 		return true;
 	}
 
-	void bark(const Actor *actor, Str category, float chance) {
+	void bark(const Actor *actor, Str category, RetailTaunt taunt) {
 		if(!actor || actor->isDead() || isPC(actor))
 			return;
 		string race = tauntRace(actor);
-		if(race.empty() || !barkReady(actor, chance))
+		if(race.empty() || !barkReady(actor, taunt))
 			return;
 		string line = randomTaunt(race, category);
 		if(line.empty() && category == "Missed")
@@ -622,11 +640,10 @@ void reportDamage(const Actor *attacker, const Actor *target, int damage, int ai
 			popup(target->ref(), text(s_location_popups[loc], s_popup_fallback[loc]));
 	}
 
-	// taunts.txt: the target reacts to the hit location, or generic damage
-	if(damage > 0 && target->hitPoints() > 0) {
-		static const char *zone_cat[6] = {"Torso", "Head", "Eyes", "Arm", "Leg", "Groin"};
-		bark(target, aim_zone != 0 ? zone_cat[clamp(aim_zone, 0, 5)] : "Damage", 0.25f);
-	}
+	// Retail raises no damage / hit-location taunts (0x52ac10 events 4..10 have no caller); after
+	// an attack that did damage the attacker may taunt (0x54e101)
+	if(damage > 0 && attacker != target)
+		bark(attacker, "Attack", RetailTaunt::attack);
 }
 
 void reportMiss(const Actor *attacker, const Actor *target) {
@@ -637,7 +654,7 @@ void reportMiss(const Actor *attacker, const Actor *target) {
 		Party tgt{actorName(target), actorSex(target)};
 		post(substitute(text("CombatMissTarget", "<attacker> missed <target>."), att, &tgt),
 			 MsgClass::combat);
-		bark(target, "Missed", 0.2f);
+		bark(target, "Missed", RetailTaunt::missed);
 	} else {
 		post(substitute(text("CombatMiss", "<attacker> missed."), att, nullptr), MsgClass::combat);
 	}
@@ -678,10 +695,10 @@ void reportDeath(const Actor *person, DeathId death) {
 						  s_pending_crits.end());
 }
 
-void reportAttack(const Actor *attacker) { bark(attacker, "Attack", 0.08f); }
-// Bark chances are UNDOCUMENTED (same scale as the other categories).
-void reportAdvance(const Actor *actor) { bark(actor, "Advance", 0.25f); }
-void reportFlee(const Actor *actor) { bark(actor, "Flee", 0.5f); }
+// Retail base chances (0x52ac10): Advance 0.4, Attack 0.2, Missed 0.3, Flee 0.8
+void reportAttack(const Actor *attacker) { bark(attacker, "Attack", RetailTaunt::attack); }
+void reportAdvance(const Actor *actor) { bark(actor, "Advance", RetailTaunt::advance); }
+void reportFlee(const Actor *actor) { bark(actor, "Flee", RetailTaunt::flee); }
 
 vector<Message> drainMessages() {
 	s_clock += 1.0 / 30.0; // coarse UI clock for bark cooldowns (drained once per frame)
@@ -700,7 +717,7 @@ void clear() {
 	s_messages.clear();
 	s_popups.clear();
 	s_pending_crits.clear();
-	s_bark_cooldown.clear();
+	s_taunt_state.clear();
 }
 
 void setOptions(int message_flow, bool language_filter, int violence_level) {

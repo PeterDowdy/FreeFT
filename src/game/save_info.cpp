@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/save_info.h"
+#include "game/retail_formulas.h"
 
 #include "game/retail_campaign.h"
 #include "sys/locale.h"
@@ -287,24 +288,13 @@ Image makeSavePicture(const Image &frame, IRect view, int2 size) {
 }
 
 string retailSaveDate(int campaign_day, int hours, int minutes) {
-	static const int s_month_days[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	// Retail calendar (0x6ad6a0 / 0x6ada90): 365-day years, no leap years
 	static const char *s_months[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
 									   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-	int year = 2197, day = max(1, campaign_day), month = 0;
-	auto leap = [](int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; };
-	while(true) {
-		int len = s_month_days[month] + (month == 1 && leap(year) ? 1 : 0);
-		if(day <= len)
-			break;
-		day -= len;
-		if(++month == 12) {
-			month = 0;
-			year++;
-		}
-	}
-	string key = format("month_abbrev_%", month + 1);
-	return stdFormat("%s %d %d.  %02d:%02d", locale::get(key.c_str(), s_months[month]), day, year,
-					 clamp(hours, 0, 23), clamp(minutes, 0, 59));
+	RetailDate date = retailDate(max(1, campaign_day) - 1);
+	string key = format("month_abbrev_%", date.month);
+	return stdFormat("%s %d %d.  %02d:%02d", locale::get(key.c_str(), s_months[date.month - 1]),
+					 date.day, date.year, clamp(hours, 0, 23), clamp(minutes, 0, 59));
 }
 
 string retailSaveSize(i64 bytes) { return stdFormat("%dK", int(max(i64(0), bytes) / 1024)); }

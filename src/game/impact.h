@@ -37,7 +37,9 @@ class Impact : public EntityImpl<Impact, ImpactProto, EntityId::impact> {
 	FlagsType flags() const override { return Flags::impact | Flags::dynamic_entity; }
 
 	// Retail special damage (knockover / stun / poison / radiation); also used by placed traps
-	static void applySpecialDamage(Actor *, SpecialDamage, float damage, const float3 &force);
+	// knockover_mult: the attack mode's retail "KnockOver Multiplier" (1 for traps / breakables)
+	static void applySpecialDamage(Actor *, SpecialDamage, float damage, const float3 &force,
+								   float knockover_mult = 1.0f);
 
   protected:
 	void onAnimFinished() override;
