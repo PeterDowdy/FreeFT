@@ -1908,11 +1908,6 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						string ztag = is_bunker ? string("BunkerExit") : std::move(zname);
 						triggers.push_back(TriggerSpec{zpos, zsize, "exit_zone", std::move(ztag),
 													   std::move(target_map)});
-					} else if(base_map_name == "tut1" &&
-							  (zname == "Room1Dummy2" || zname == "Room2" || zname == "Room3" ||
-							   zname == "Room4" || zname == "SneakZone" || zname == "BOSElder")) {
-						seen_world_zones.insert(zname);
-						triggers.push_back(TriggerSpec{zpos, zsize, "speech_zone", std::move(zname), ""});
 					} else if(!zname.empty() && seen_world_zones.insert(zname).second) {
 						triggers.push_back(TriggerSpec{zpos, zsize, "generic", std::move(zname), ""});
 					}

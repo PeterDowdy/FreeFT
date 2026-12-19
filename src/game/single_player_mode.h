@@ -503,7 +503,6 @@ class SinglePlayerMode : public GameMode {
 	void setPendingCameraTarget(const float3 &pos);
 	bool hasPendingCameraTarget() const { return m_has_pending_camera_target; }
 	float3 consumePendingCameraTarget();
-	void setCustomDeathText(string text) { m_custom_death_text = std::move(text); }
 
 	bool toggleSneak();
 	bool toggleOverwatch();
@@ -751,7 +750,6 @@ class SinglePlayerMode : public GameMode {
 	void beginEnemyGroup(int start);
 	bool m_has_pending_camera_target = false;
 	float3 m_pending_camera_target = float3(0.0f, 0.0f, 0.0f);
-	string m_custom_death_text;
 	TriggerVM m_trigger_vm;
 	bool m_debrief_pending = false;
 	string m_debrief_title;

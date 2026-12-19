@@ -679,12 +679,19 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK_NEAR(fow.sampleVisibility(float2(0.50f, 0.50f)), 0.0f, 1e-5f);
 	CHECK_NEAR(fow.exploredFraction(), 0.0f, 1e-5f);
 
-	fow.revealAround(float2(0.50f, 0.50f), 0.12f, false);
+	// Retail: the squad's bos.cam cell and the 8 around it (Scout: 5 x 5)
+	fow.revealAround(float2(0.50f, 0.50f), false);
 	float vis_center = fow.sampleVisibility(float2(0.50f, 0.50f));
 	float vis_far = fow.sampleVisibility(float2(0.05f, 0.05f));
 	CHECK(vis_center > 0.90f);
 	CHECK_NEAR(vis_far, 0.0f, 1e-5f);
-	CHECK(fow.exploredFraction() > 0.0f);
+	CHECK_NEAR(fow.exploredFraction(), 9.0f / (65 * 34), 1e-5f);
+	CHECK(fow.isExplored(32 + 1, 17 + 1) && !fow.isExplored(32 + 2, 17));
+	{
+		WorldFogOfWar scout;
+		scout.revealAround(float2(0.50f, 0.50f), true);
+		CHECK_NEAR(scout.exploredFraction(), 25.0f / (65 * 34), 1e-5f);
+	}
 
 	string encoded = fow.serialize();
 	CHECK(!encoded.empty());
@@ -2503,6 +2510,28 @@ static void testRules8NaturalHealInjuries() {
 	printf("  PASS\n");
 }
 
+// ui9: retail leader-death failure trigger (TriggerManager 0x67a3d8 / 0x68a8c0)
+static void testUi9LeaderDeathFailure() {
+	printf("testUi9LeaderDeathFailure\n");
+	TriggerVM vm;
+	vm.loadForMap("");
+	// before_first_tick (0x67a500): failure01..04
+	const string &key = vm.failureTextKey();
+	CHECK(key.size() == 9 && key.starts_with("failure0") && key[8] >= '1' && key[8] <= '4');
+	CHECK(!vm.leaderDeathFailureStarted());
+	vm.startLeaderDeathFailure();
+	vm.startLeaderDeathFailure(); // built once
+	CHECK(vm.leaderDeathFailureStarted());
+	CHECK(vm.rules().size() == 1);
+	const auto &rule = vm.rules().back();
+	CHECK(rule.executing && rule.actions.size() == 4);
+	CHECK(rule.actions[0].name == "Wait" && rule.actions[0].v == 3 && rule.actions[0].blocking);
+	CHECK(rule.actions[1].name == "Display World Text" && rule.actions[1].p1 == key);
+	CHECK(rule.actions[2].name == "Wait" && rule.actions[2].v == 1);
+	CHECK(rule.actions[3].name == "End Mission" && rule.actions[3].p1 == "Death Screen");
+	CHECK(!vm.hasUiRequests());
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2551,6 +2580,7 @@ int main() {
 	testCombat7RetailTerms();
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
+	testUi9LeaderDeathFailure();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

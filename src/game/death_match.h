@@ -68,6 +68,8 @@ class DeathMatch {
 		static const string empty;
 		return empty;
 	}
+	// Did this client win the finished match (its team in team modes)
+	virtual bool clientWon(int client_id) const { return false; }
 	virtual double matchTimeRemaining() const { return 0.0; }
 	virtual int teamScore(int team) const { return 0; }
 	virtual bool isTeamMode() const { return false; }
@@ -162,6 +164,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	const vector<ScavengerTag> &scavengerTags() const override { return m_scavenger_tags; }
 	bool isMatchOver() const override { return m_match_over; }
 	const string &winnerText() const override { return m_winner_text; }
+	bool clientWon(int client_id) const override {
+		return isTeamMode() ? m_winner_team >= 0 && clientTeam(client_id) == m_winner_team :
+							  m_winner_client >= 0 && client_id == m_winner_client;
+	}
 	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
 	int teamScore(int team) const override {
 		return (team >= 0 && team < mp_max_teams) ? m_team_scores[team] : 0;
@@ -278,6 +284,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_match_over = false;
 	double m_rematch_timer = 0.0;
 	string m_winner_text;
+	int m_winner_team = -1, m_winner_client = -1; // winning team (team modes) or client, -1 none
 	vector<CtfFlag> m_ctf_flags;
 	vector<ScavengerTag> m_scavenger_tags;
 	std::deque<string> m_chat_log;
@@ -320,6 +327,10 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	const vector<ScavengerTag> &scavengerTags() const override { return m_scavenger_tags; }
 	bool isMatchOver() const override { return m_match_over; }
 	const string &winnerText() const override { return m_winner_text; }
+	bool clientWon(int client_id) const override {
+		return isTeamMode() ? m_winner_team >= 0 && clientTeam(client_id) == m_winner_team :
+							  m_winner_client >= 0 && client_id == m_winner_client;
+	}
 	double matchTimeRemaining() const override { return max(0.0, m_match_time_limit - m_match_elapsed); }
 	int teamScore(int team) const override {
 		return (team >= 0 && team < mp_max_teams) ? m_team_scores[team] : 0;
@@ -378,6 +389,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool m_match_over = false;
 	double m_rematch_timer = 0.0;
 	string m_winner_text;
+	int m_winner_team = -1, m_winner_client = -1; // winning team (team modes) or client, -1 none
 	vector<CtfFlag> m_ctf_flags;
 	vector<ScavengerTag> m_scavenger_tags;
 	std::deque<string> m_chat_log;

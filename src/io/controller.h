@@ -83,6 +83,22 @@ class Controller {
 	void drawDialogueOverlay(Canvas2D &) const;
 	void drawDebriefModal(Canvas2D &) const;
 	void drawMissionFailedModal(Canvas2D &) const;
+	void drawWorldTextWindow(Canvas2D &) const;
+	// Trigger windows (TriggerVM::UiRequest): the WTutor message window and Force Speech
+	void takeTriggerUiRequests();
+	bool handleWorldTextInput(const InputEvent &);
+	bool handleEndScreenInput(const InputEvent &);
+	struct WorldTextWindow {
+		bool open = false;
+		string title, text;
+	};
+	WorldTextWindow m_world_text;
+	bool m_save_slots_load = false; // save-slot screen opened by LOAD (title LOAD GAME)
+	// End screen (BOS.exe 0x63783d / WEndScreen 0x639bc0): image, "Your team has Failed!", CLOSE
+	mutable PVImageView m_end_screen_tex;
+	mutable string m_end_screen_name;
+	void loadEndScreen(const string &name) const;
+	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {}) const;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
@@ -275,6 +291,8 @@ class Controller {
 		int source = -1; // trader inventory index, or -1 for quartermaster stock
 	};
 	vector<BarterStockItem> barterTraderStock() const;
+	// The soldier's barter column: the backpack, then the hand weapon (r3_barter1)
+	vector<Pair<game::Item, int>> barterPlayerItems() const;
 	game::RetailBarterSide barterPlayerSide() const;
 	game::RetailBarterSide barterTraderSide() const;
 	bool barterTraderIsQM() const;
@@ -293,6 +311,8 @@ class Controller {
 	SpeechWindow m_speech;
 	bool handleRetailNpcClick(game::Actor &npc);
 	void openSpeechWindow(game::Actor &npc, string text);
+	// Says a retail speech node: talking-head nodes open the speech window, others float
+	void sayRetailSpeech(game::Actor &npc, const string &speech);
 	void closeSpeechWindow();
 	bool handleSpeechWindowInput(const InputEvent &);
 	void drawSpeechWindow(Canvas2D &) const;

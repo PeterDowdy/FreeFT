@@ -193,7 +193,7 @@ void Controller::updateMediaQueues() {
 		m_voiceover = audio::playVoice(next, 1.0f);
 	}
 
-	// Debrief and failure-notice voice-over (MISSION_xx_DEBRIEF_*, Mxx_FAILUREx)
+	// Debrief voice-over (MISSION_xx_DEBRIEF_*); the failure text plays with its message window
 	auto *sp = singlePlayerMode();
 	bool debrief = sp && sp->isDebriefPending();
 	bool failed = sp && sp->isMissionFailed();
@@ -203,8 +203,6 @@ void Controller::updateMediaQueues() {
 			if(playKeyVoiceover(line, !first))
 				first = false;
 	}
-	if(failed && !m_vo_failed_seen)
-		playKeyVoiceover(sp->missionFailReason(), false);
 	m_vo_debrief_seen = debrief;
 	m_vo_failed_seen = failed;
 }

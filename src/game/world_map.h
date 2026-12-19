@@ -7,16 +7,20 @@
 
 namespace game {
 
+// Retail world-map exploration (FINDINGS R3.3, r3_bw_wm): the map is uncovered in the bos.cam
+// cells (65 x 34 of 75 px); the squad uncovers its cell and the 8 around it, one more ring with
+// the Scout perk ("+1 square", perk.txt). Unexplored cells are black.
 struct WorldFogOfWar {
-	static constexpr int kCols = 48;
-	static constexpr int kRows = 32;
+	static constexpr int kCols = 65;
+	static constexpr int kRows = 34;
 
 	float cells[kRows][kCols];
 
 	WorldFogOfWar();
 
 	void reset();
-	void revealAround(float2 norm_pos, float radius, bool has_scout);
+	void revealAround(float2 norm_pos, bool has_scout);
+	bool isExplored(int col, int row) const;
 	float sampleVisibility(float2 norm_pos) const;
 	float exploredFraction() const;
 

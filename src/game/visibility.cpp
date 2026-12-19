@@ -3,6 +3,8 @@
 
 #include "game/visibility.h"
 #include "game/tile.h"
+#include "game/trigger.h"
+#include "game/world.h"
 #include "gfx/scene_renderer.h"
 #include <algorithm>
 
@@ -285,11 +287,30 @@ void WorldViewer::addToRender(SceneRenderer &renderer) const {
 	bool apply_cutaway = isRoofCutawayActive();
 	float cutaway_y = m_cur_pos.y + 14.0f + m_roof_slice_offset;
 
+	// Retail exit grid (r3_m1q -> r3_m1s): the floor tiles under an active exit zone are drawn
+	// with their red and blue scaled to ~0.57 (green kept), not covered by an overlay
+	vector<FBox> exit_boxes;
+	for(int n = 0; n < m_world->entityCount(); n++)
+		if(const Trigger *trig = m_world->refEntity<Trigger>(n))
+			if(trig->isActive() && trig->classId() == TriggerClassId::exit_zone)
+				exit_boxes.emplace_back(trig->boundingBox());
+	const Color exit_tint(146, 255, 146);
+	auto inExitZone = [&](const FBox &tb) {
+		float3 c = tb.center();
+		for(const auto &eb : exit_boxes)
+			if(c.x >= eb.x() && c.x <= eb.ex() && c.z >= eb.z() && c.z <= eb.ez() &&
+			   tb.y() >= eb.y() - 2.0f && tb.y() <= eb.y() + 2.0f && tb.height() <= 2.0f)
+				return true;
+		return false;
+	};
+
 	for(int n = 0; n < inds.size(); n++) {
 		const auto &desc = tile_map[inds[n]];
 		if(apply_cutaway && desc.bbox.y() > cutaway_y)
 			continue;
-		desc.ptr->addToRender(renderer, (int3)desc.bbox.min());
+		bool exit_tile = !exit_boxes.empty() && inExitZone(FBox(desc.bbox));
+		desc.ptr->addToRender(renderer, (int3)desc.bbox.min(),
+							  exit_tile ? exit_tint : Color(ColorId::white));
 	}
 
 	for(int n = 0; n < (int)m_entities.size(); n++) {
