@@ -295,7 +295,11 @@ void Controller::updateRetailCombatText(double time_diff) {
 void Controller::drawCombatPopups(Canvas2D &canvas) const {
 	if(m_combat_popups.empty())
 		return;
-	auto &font = res::getFont("liberation_16");
+	// Retail (retail4, r4_popup_stunned): fnt_monitor_outline, pure red #FF0000 with a black
+	// outline (taunts / speech white), fixed above the head, no fade until it disappears
+	bool retail_font = res::retailFonts();
+	auto &font = res::getFont(retail_font ? "bos_monitor_outline" : "liberation_16");
+	float line_h = retail_font ? float(font.lineHeight()) + 1.0f : 16.0f;
 	std::map<int, int> stack; // per-actor line offset
 	for(int i = (int)m_combat_popups.size() - 1; i >= 0; i--) {
 		const auto &p = m_combat_popups[i];
@@ -306,17 +310,17 @@ void Controller::drawCombatPopups(Canvas2D &canvas) const {
 		float3 top((bbox.x() + bbox.ex()) * 0.5f, bbox.ey(), (bbox.z() + bbox.ez()) * 0.5f);
 		float2 pos = worldToViewport(top);
 		int line = stack[p.target.index()]++;
-		float life = popupLife(p.text);
-		// status popups drift upwards; barks stay put
-		float rise = p.is_bark ? 0.0f : p.age * 10.0f;
-		pos.y -= 14.0f + rise + float(line) * 16.0f;
-		float alpha = clamp((life - p.age) / 0.5f, 0.0f, 1.0f);
+		pos.y -= 14.0f + float(line) * line_h;
 		// Retail colours (0x8be1c8 / 0x8be1cc): taunts and speech white, combat popups red
 		Color col = p.is_bark ? Color(255, 255, 255) : Color(255, 0, 0);
-		col.a = u8(alpha * 255.0f);
-		Color shadow(0, 0, 0, u8(alpha * 255.0f));
-		font.draw(canvas, FRect(pos.x - 200.0f, pos.y - 10.0f, pos.x + 200.0f, pos.y + 10.0f),
-				  {col, shadow, HAlign::center, VAlign::center}, p.text);
+		FRect rect(pos.x - 200.0f, pos.y - 10.0f, pos.x + 200.0f, pos.y + 10.0f);
+		if(!retail_font) // the TTF fallback has no outline glyphs: draw one
+			for(int dy = -1; dy <= 1; dy++)
+				for(int dx = -1; dx <= 1; dx++)
+					if(dx || dy)
+						font.draw(canvas, rect + float2(dx, dy),
+								  {Color(0, 0, 0), HAlign::center, VAlign::center}, p.text);
+		font.draw(canvas, rect, {col, HAlign::center, VAlign::center}, p.text);
 	}
 }
 
