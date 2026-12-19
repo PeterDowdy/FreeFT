@@ -8,6 +8,7 @@
 #include "game/all_orders.h"
 #include "game/brain.h"
 #include "game/character_rules.h"
+#include "game/faction.h"
 #include "game/combat_text.h"
 #include "game/combat_rules.h"
 #include "game/bunker_roster.h"
@@ -2688,8 +2689,14 @@ int SinglePlayerMode::soldierRankIndex(const SoldierRPG &rpg) const {
 	int brown_noser = perkRank(rpg, "Brown Noser");
 	if(rpg.esh_rank >= 0)
 		return retail::recruitRankIndex(rpg.esh_rank, rpg.missions_completed, brown_noser);
-	return retail::playerRankIndex(rpg.cha, rpg.missions_completed, campaignState().karma,
+	return retail::playerRankIndex(rpg.cha, rpg.missions_completed, soldierReputation(rpg),
 								   brown_noser);
+}
+
+int SinglePlayerMode::soldierReputation(const SoldierRPG &rpg) const {
+	if(rpg.esh_rank >= 0) // recruits: no reputation change ever reaches them
+		return 0;
+	return clamp(campaignState().karma, -1000, 1000);
 }
 
 string SinglePlayerMode::brotherhoodRank() const {
@@ -7870,6 +7877,14 @@ void SinglePlayerMode::tick(double time_diff) {
 		EntityRef killer = actor->lastAttacker();
 		if(!killer || killer == actor->ref() || !isValidIndex(findPC(killer)))
 			continue;
+		// Retail Actor death (0x54cf60..0x54d06f): a squad kill of a unit whose team is not
+		// hostile to the squad (own side or neutral) costs the main character 100 reputation
+		// if it was the killer's target, else 10.
+		if(actor->factionId() == 0 || actor->factionId() <= FactionRelations::neutralFactionId(0)) {
+			const Actor *killer_actor = m_world.refEntity<Actor>(killer);
+			campaignState().karma -=
+				killer_actor && killer_actor->isAttacking(actor->ref()) ? 100 : 10;
+		}
 		// Squadmates count too (retail: "Gained 1 experience points." for killing one): a PC's
 		// XP Reward is the default 1 floor, scaled by its own level
 		if(SoldierRPG *victim_rpg = soldierRPGForEntity(actor->ref())) {

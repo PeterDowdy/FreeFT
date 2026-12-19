@@ -362,6 +362,11 @@ class SinglePlayerMode : public GameMode {
 	int brotherhoodRankIndex() const;
 	// Retail rank of one soldier (computed live; BOS.exe 0x56cae0)
 	int soldierRankIndex(const SoldierRPG &rpg) const;
+	// Retail reputation is per actor (actor+0xfed, vfunc 0x350 = 0x56cdd0, clamped to +-1000), but
+	// every change goes to the main character ("Add %d reputation to main character", 0x684380;
+	// kill penalty 0x54d06f), so recruits always have 0. FreeFT keeps the main character's value
+	// in CampaignState::karma.
+	int soldierReputation(const SoldierRPG &rpg) const;
 	// Retail "Mission Complete" action: missionscom for the squad (BOS.exe 0x68a4ac)
 	void creditMissionComplete();
 	vector<string> unlockedQuartermasterItems() const;
