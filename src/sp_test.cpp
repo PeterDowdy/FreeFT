@@ -3336,6 +3336,160 @@ static string joinStrings(const vector<string> &v) {
 	return out;
 }
 
+// --encounters <missionY map> (fin22): a random encounter with several forces. Retail 0x4f7690
+// gives force i AI player i + 2 and the team of its Force Alignment (good 1 = the squad's, bad 2,
+// critter 3, 4 ...), and sets the all-hostile team matrix (1 on the diagonal, -10 elsewhere), so
+// forces fight each other. Checks the teams, the factions, a fight between two forces and a
+// mid-mission save / load.
+int testEncounters(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-78s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::ctb;
+	const char *forces[4] = {"RaiderFight02_Medium", "Komodo02_Medium", "TribalWarParty",
+							 "Radscorp02_Medium"};
+	const int want_team[4] = {2, 3, 1, 4};
+	auto enter = [&]() {
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto unitsOf = [](World &w, int player) {
+		vector<Actor *> out;
+		for(int n = 0; n < w.entityCount(); n++)
+			if(Actor *a = w.refEntity<Actor>(n);
+			   a && !a->isDead() && !a->isDying() && a->retailPlayer() == player)
+				out.push_back(a);
+		return out;
+	};
+	auto checkTeams = [&](World &w, const char *when) {
+		const auto &rel = w.factions();
+		bool matrix = rel.isValid() && rel.teamCount() >= 9 && rel.alignmentTowards(2, 3) == -10 &&
+					  rel.alignmentTowards(1, 4) == -10 && rel.baseAlignment(3, 3) == 1 &&
+					  rel.baseAlignment(0, 0) == -10 && rel.baseAlignment(2, 1) == -10;
+		check(matrix, format("% the team matrix: 1 on the diagonal, -10 elsewhere, [0][0] -10", when));
+		for(int f = 0; f < 4; f++) {
+			auto units = unitsOf(w, retailEncounterPlayer(f));
+			bool ok = !units.empty();
+			int faction = units.empty() ? -99 : units[0]->factionId();
+			for(auto *a : units)
+				ok &= a->retailTeam() == want_team[f] && a->factionId() == faction &&
+					  rel.teamOfPlayer(retailEncounterPlayer(f)) == want_team[f];
+			bool squad_side = want_team[f] == 1;
+			ok &= squad_side ? faction == 0 : w.factionsHostile(0, faction) && w.factionsHostile(faction, 0);
+			check(ok, format("% % (% units): player %, team %, %", when, forces[f], (int)units.size(),
+							 retailEncounterPlayer(f), want_team[f],
+							 squad_side ? "on the squad's side" : "hostile to the squad"));
+		}
+		auto fac = [&](int f) {
+			auto units = unitsOf(w, retailEncounterPlayer(f));
+			return units.empty() ? -99 : units[0]->factionId();
+		};
+		check(fac(0) != fac(1) && w.factionsHostile(fac(0), fac(1)) && w.factionsHostile(fac(1), fac(0)) &&
+				  w.factionsHostile(fac(1), fac(3)) && w.factionsHostile(fac(0), fac(3)),
+			  format("% raiders, komodos and radscorpions are enemies of each other", when));
+		check(w.factionsHostile(fac(2), fac(0)) && w.factionsHostile(fac(2), fac(1)),
+			  format("% the good force is hostile to the bad and critter forces", when));
+	};
+
+	int next_critter = 3;
+	check(retailEncounterTeam("good", next_critter) == 1 && retailEncounterTeam("BAD", next_critter) == 2 &&
+			  retailEncounterTeam("critter", next_critter) == 3 &&
+			  retailEncounterTeam("critter", next_critter) == 4 && retailEncounterTeam("x", next_critter) == 0,
+		  "Force Alignment -> team: good 1, bad 2, critter 3, 4 ..., other 0");
+	next_critter = 7;
+	retailEncounterTeam("critter", next_critter);
+	check(retailEncounterTeam("critter", next_critter) == 8 && retailEncounterTeam("critter", next_critter) == 8,
+		  "critter teams stop at 8");
+
+	const string slot = "fin22_encounter_check";
+	{
+		state.pending_encounter_force = string(forces[0]) + ";" + forces[1] + ";" + forces[2] + ";" + forces[3];
+		auto world = enter();
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		if(!sp || !sp->pcAt(0)) {
+			check(false, "the encounter map with a squad");
+			state = saved_state;
+			return failures;
+		}
+		checkTeams(*world, "spawn:");
+
+		// Two forces alone: one raider next to one komodo, everybody else gone, the squad far
+		// away. The AI picks the other force as its enemy.
+		auto raiders = unitsOf(*world, 2), komodos = unitsOf(*world, 3);
+		if(raiders.empty() || komodos.empty()) {
+			check(false, "a raider and a komodo");
+			state = saved_state;
+			return failures;
+		}
+		EntityRef raider = raiders[0]->ref(), komodo = komodos[0]->ref();
+		for(int n = 0; n < world->entityCount(); n++)
+			if(Actor *a = world->refEntity<Actor>(n); a && a->retailPlayer() >= 2 &&
+			   a->ref() != raider && a->ref() != komodo)
+				world->removeEntity(a->ref());
+		// The squad stays within 90 units (FreeFT's AI looks at non-squad enemies only with a squad
+		// member that close) but far enough for the two forces to prefer each other
+		Actor *ra = world->refEntity<Actor>(raider);
+		for(int i = 0; i < sp->pcCount(); i++)
+			if(Actor *pc = world->refEntity<Actor>(sp->pcAt(i)->entityRef())) {
+				float3 pos;
+				float3 away = pc->pos() - ra->pos();
+				away.y = 0.0f;
+				away = length(away) > 1.0f ? away / length(away) : float3(1, 0, 0);
+				if(TriggerVM::spawnPositionNear(*world, ra->pos() + away * 70.0f, pc->bboxSize(), pos)) {
+					pc->setPos(pos);
+					pc->fixPosition();
+				}
+			}
+		if(Actor *ko = world->refEntity<Actor>(komodo)) {
+			float3 pos;
+			if(TriggerVM::spawnPositionNear(*world, ra->pos() + float3(4, 0, 0), ko->bboxSize(), pos)) {
+				ko->setPos(pos);
+				ko->fixPosition();
+			}
+		}
+		int raider_hp = ra->hitPoints(), komodo_hp = world->refEntity<Actor>(komodo)->hitPoints();
+		bool fought = false;
+		for(int t = 0; t < 60 * 40 && !fought; t++) {
+			world->simulate(1.0 / 60.0);
+			Actor *r = world->refEntity<Actor>(raider), *k = world->refEntity<Actor>(komodo);
+			fought = !r || !k || r->hitPoints() < raider_hp || k->hitPoints() < komodo_hp;
+		}
+		bool aimed = false;
+		auto brainTarget = [&](EntityRef ref) {
+			const Actor *a = world->refEntity<Actor>(ref);
+			const auto *brain = a ? dynamic_cast<const ActorBrain *>(a->AI()) : nullptr;
+			return brain ? brain->target() : EntityRef();
+		};
+		aimed = brainTarget(raider) == komodo || brainTarget(komodo) == raider;
+		check(fought && aimed, "the raider and the komodo fight each other (one targets the other, one is hurt)");
+
+		// Mid-mission save and load: teams, players and the matrix come back
+		world.reset();
+		state.pending_encounter_force = string(forces[0]) + ";" + forces[1] + ";" + forces[2] + ";" + forces[3];
+		world = enter();
+		sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		sp->syncSquadToCampaignState();
+		sp->saveWorldDelta();
+		bool ok = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+		string loaded_map;
+		ok = ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map) && loaded_map == map_name;
+		check(ok && state.world_delta.encounter_teams, "mid-mission save and load");
+	}
+	{
+		check(state.pending_encounter_force.empty(), "the force is not injected again on the load");
+		auto world = enter();
+		checkTeams(*world, "load:");
+	}
+	state = saved_state;
+	return failures;
+}
+
 int testMapReentry(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const string &what) {
@@ -3822,6 +3976,14 @@ int main(int argc, char **argv) {
 			failures += testFin19bSentry(argv[a + 1]);
 			failures += testFin20AttackCommand(argv[a + 1]);
 			failures += testFin21AttackCommand(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--encounters") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Retail random encounter checks on %s:\n", argv[a + 1]);
+			int failures = testEncounters(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--teams") == 0 && a + 1 < argc) {

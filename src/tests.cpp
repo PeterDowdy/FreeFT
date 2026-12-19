@@ -5727,6 +5727,34 @@ static void testFin21AttackCommandRunApMessage() {
 	CHECK(string(retailAttackFlagKey(attack_bad_ap)) == "CombatFailBadAP");
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin22EncounterTeams() {
+	printf("Testing fin22 random encounter teams (0x4f7690)...\n");
+	using namespace game;
+	int next = 3;
+	CHECK(retailEncounterTeam("good", next) == 1 && retailEncounterTeam("Bad", next) == 2);
+	CHECK(retailEncounterTeam("critter", next) == 3 && retailEncounterTeam("critter", next) == 4);
+	CHECK(retailEncounterTeam("bad", next) == 2 && next == 5); // bad forces share team 2
+	CHECK(retailEncounterTeam("neutral", next) == 0);
+	next = 8;
+	CHECK(retailEncounterTeam("critter", next) == 8 && retailEncounterTeam("critter", next) == 8);
+	// The matrix: 1 on the diagonal, -10 elsewhere, [0][0] -10 (base and current); a map with
+	// only 2 teams grows to 9
+	FactionRelations rel;
+	rel.setTeams({"No Team", "BOS"}, {{0, 0}, {0, 10}}, 1);
+	rel.setRetailEncounterAlignment();
+	CHECK(rel.teamCount() == 9 && rel.squadTeam() == 1 && rel.teamName(1) == "BOS");
+	CHECK(rel.baseAlignment(0, 0) == -10 && rel.baseAlignment(4, 4) == 1 && rel.baseAlignment(2, 3) == -10);
+	CHECK(rel.alignmentTowards(3, 2) == -10 && rel.alignmentTowards(1, 2) == -10);
+	// Factions: a bad (team 2) and a critter (team 3) force are hostile to the squad and to each
+	// other; a good force (team 1) is the squad's side
+	int bad = rel.factionOf(2), critter = rel.factionOf(3), good = rel.factionOf(1);
+	CHECK(good == 0 && bad > 0 && critter > 0 && bad != critter);
+	CHECK(rel.hostile(bad, critter) && rel.hostile(critter, bad) && rel.hostile(0, bad) &&
+		  rel.hostile(critter, 0) && !rel.hostile(bad, bad));
+	rel.setPlayerTeam(5, 4);
+	CHECK(rel.teamOfPlayer(5) == 4 && rel.teamOfPlayer(1) == 1);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5826,6 +5854,7 @@ int main() {
 	testBin5WheelAndMpHeal();
 	testWf22TauntsEncounterPlayers();
 	testFin21AttackCommandRunApMessage();
+	testFin22EncounterTeams();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

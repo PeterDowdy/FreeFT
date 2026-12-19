@@ -431,6 +431,11 @@ constexpr int ai_default_aggression = 10, ai_default_move_priority = 0, ai_defau
 // Random encounters (0x4f7690): force i of the encounter becomes AI player i + 2, with the
 // default controller (0x527970: Aggression 10, Communicate 10, Mobility 10, Stationary)
 constexpr int retailEncounterPlayer(int force_index) { return force_index + 2; }
+// The team of an encounter force's player (0x4f7690, string compares at 0x4f7d47 / 0x4f7dd3 /
+// 0x4f7e60): Force Alignment "good" -> team 1 (the squad's), "bad" -> team 2 (every bad force
+// shares it), "critter" -> the next critter team: 3, 4, ... up to 8 (`next_critter_team`,
+// starting at 3, counts on); anything else team 0. Case-insensitive.
+int retailEncounterTeam(const char *align, int &next_critter_team);
 
 // ---------------------------------------------------------------------------
 // Retail demeanour execute bodies (BOS.exe base_ai_dem.cpp, ai10)

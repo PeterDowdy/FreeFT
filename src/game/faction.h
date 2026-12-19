@@ -73,6 +73,14 @@ class FactionRelations {
 	const string &teamName(int team) const { return m_team_names[team]; }
 
 	void setTeams(vector<string> names, vector<vector<int>> alignment, int squad_team);
+	// Retail random encounter setup (0x4f7690, after the forces are placed, 0x4f8567): the 9 x 9
+	// team matrix gets 1 on the diagonal and -10 everywhere else, then [0][0] = -10, in both the
+	// base and the current matrix. Every team is the enemy of every other one; the squad's
+	// team keeps its index. Maps with fewer teams get "Team n" rows up to 9.
+	void setRetailEncounterAlignment();
+	static constexpr int retail_team_count = 9;
+	// The team of retail player `player` (0x4f7690 writes player i + 2's +0x39)
+	void setPlayerTeam(int player, int team);
 
 	// <entity_map teams="A|B|..." squad_team="1" team_alignment="a00 a01 ..." player_teams="...">
 	void load(CXmlNode entity_map_node);

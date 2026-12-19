@@ -888,6 +888,25 @@ AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool h
 }
 
 
+int retailEncounterTeam(const char *align, int &next_critter_team) {
+	auto is = [align](const char *name) {
+		for(int n = 0;; n++) {
+			char a = align ? (char)std::tolower((unsigned char)align[n]) : 0;
+			if(a != name[n])
+				return false;
+			if(!a)
+				return true;
+		}
+	};
+	if(is("good"))
+		return 1;
+	if(is("bad"))
+		return 2;
+	if(is("critter"))
+		return std::min(next_critter_team++, 8);
+	return 0;
+}
+
 bool retailCommandApproaches(float tiles) { return tiles < 3.0f && tiles > 0.5f; }
 
 bool retailCommandRun(int run_mode, bool shift, bool standing, bool sneaking, bool silent_running) {
