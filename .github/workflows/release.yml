@@ -1,0 +1,92 @@
+# Publishes a FreeFT release: pushing a tag retail-parity-vX.Y.Z builds the Windows, Linux and
+# macOS packages and attaches them, with SHA256SUMS, to the GitHub release of that tag (created if
+# it does not exist yet). Started by hand (workflow_dispatch), it only builds the packages, as
+# workflow artifacts, and publishes nothing. See docs/release.md.
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'retail-parity-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            # retail-parity-v1.0.0 -> retail-parity-1.0.0
+            echo "version=${GITHUB_REF_NAME/-v/-}" >> $GITHUB_OUTPUT
+          else
+            echo "version=dev-${GITHUB_SHA::7}" >> $GITHUB_OUTPUT
+          fi
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  publish:
+    needs: [version, build]
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'retail-parity-v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: FreeFT-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd dist
+          ls -l
+          test "$(ls | wc -l)" -eq 3
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Release notes
+        run: |
+          cat > notes.md <<NOTES
+          FreeFT ${TAG#retail-parity-v} from the \`retail-parity\` line: the retail-exact port of
+          Fallout Tactics: Brotherhood of Steel 1.27, quirks and bugs included.
+
+          You need your own copy of Fallout Tactics 1.27; the packages contain no game data.
+          Unpack the package for your system, run \`convert -p <Fallout Tactics folder> all\` in
+          the unpacked folder, then start \`freeft\`. README.txt in the package lists the
+          requirements (a Vulkan 1.2 GPU driver; ffmpeg, optional, for the movies).
+
+          | Package | System |
+          |---|---|
+          | \`FreeFT-${VERSION}-windows-x64.zip\` | Windows 10 / 11, x64 |
+          | \`FreeFT-${VERSION}-linux-x64.tar.gz\` | Linux x64, glibc 2.35+ (Ubuntu 22.04 or newer) |
+          | \`FreeFT-${VERSION}-macos-arm64.tar.gz\` | macOS 13+ on Apple Silicon (Vulkan through MoltenVK) |
+
+          \`SHA256SUMS\` has the checksums. Known differences from retail:
+          [docs/retail-parity.md](https://github.com/${GH_REPO}/blob/${TAG}/docs/retail-parity.md).
+          NOTES
+          cat notes.md
+
+      - name: Create or update the release
+        run: |
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --title "FreeFT retail parity ${TAG#retail-parity-v}" \
+              --notes-file notes.md
+          fi
+          gh release upload "$TAG" dist/* --clobber

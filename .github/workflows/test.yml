@@ -4,88 +4,37 @@ on:
   push:
     branches:
       - '**'
-  workflow_call:
+  pull_request:
+  workflow_dispatch:
 
 env:
   PYTHONUNBUFFERED: 1
 
 jobs:
-  build-windows:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: 'recursive'
+  build:
+    uses: ./.github/workflows/build.yml
 
-      - name: Cache dependencies
-        id: cache-deps
-        uses: actions/cache@v3
-        env:
-            cache-name: cache-deps
-        with:
-            path: libfwk/windows/libraries
-            key: ${{ runner.os }}-build-${{ env.cache-name }}-${{ hashFiles('libfwk/tools/configure.py', 'libfwk/dependencies.json', 'dependencies.json') }}
-
-      - if: ${{ steps.cache-deps.outputs.cache-hit != 'true' }}
-        name: Install dependencies
-        shell: cmd
-        run: python libfwk/tools/configure.py download-deps
-
-      - name: Configure freeft & libfwk
-        run: python libfwk/tools/configure.py configure -T Release -G ninja-clang-cl
-
-      - name: Build freeft & libfwk
-        run:  cmake --build build -j 8
-
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: FreeFT-windows-${{ github.sha }}
-          path: |
-            data/
-            *.exe
-
-
-  build-linux:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          submodules: 'recursive'
-
-      - name: Install dependencies
-        run:  python libfwk/tools/configure.py download-deps
-
-      - name: Configure freeft & libfwk
-        run:  python libfwk/tools/configure.py configure -T Release -G ninja
-
-      - name: Build freeft & libfwk
-        run:  cmake --build build -j 8
-
+  # Not blocking: most of src/ predates the formatting rules (clang-format 20 would change
+  # thousands of lines), and reformatting it all would conflict with every branch in flight.
+  # The job shows what new code should follow; make it blocking after a one-off reformat.
   check-formatting:
-    runs-on: windows-2025
+    runs-on: ubuntu-24.04
+    continue-on-error: true
     steps:
-      - name: Disable git autocrlf
-        run: |
-          git config --global core.autocrlf false
-          git config --global core.eol lf
-
       - uses: actions/checkout@v4
         with:
           submodules: 'true'
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          architecture: 'x64'
 
-      - name: Install Dependencies
-        run:  pip install black
+      - name: Install formatters
+        run: pip install black "clang-format==20.*"
 
       - name: Check C++ formatting
-        run:  python tools/format.py -c
+        run: python tools/format.py -c
 
       - name: Check Python formatting
-        if:   '!cancelled()'
-        run:  python -m black tools/* --check --color --diff -l 100
+        if: '!cancelled()'
+        run: python -m black tools --check --diff -l 100

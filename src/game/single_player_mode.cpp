@@ -8802,7 +8802,7 @@ void SinglePlayerMode::tick(double time_diff) {
 					bool large = osz.x * osz.y * osz.z > 81.0f; // last10's "large" (volume > 81)
 					if(large && ram_speed < 0.5f * m_vehicle_inst.spec().max_speed)
 						continue;
-					int dmg = retailRamDamage(pilot, running, random());
+					int dmg = retailRamDamage(pilot, running, m_world.random());
 					CritResult cr;
 					cr.knock_over = true;
 					cr.finalize();
