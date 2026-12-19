@@ -33,8 +33,16 @@ namespace {
 	const Color sl_info_col(60, 248, 0), sl_info_sel_col(252, 252, 124);
 	const FColor sl_sel_bg(Color(9, 37, 0)), sl_sep_col(Color(45, 186, 0));
 	const FColor sl_bar_col(Color(36, 148, 0)), sl_track_col(Color(15, 62, 0));
-	// Unselected faces are drawn green (r3_ld: grey 135 -> (58,135,34))
+	// Faces are green monochrome on saves made in a mission and dim grey on saves made on the
+	// world map, selected or not (r3_ld4: the same squad is grey 58 in "R3 WorldMap after M1"
+	// and (62,142,36) in "R3 Bunker Alpha arrive"; r3_ld6: green on the selected entry)
 	const FColor sl_face_tint(0.43f, 1.0f, 0.25f, 1.0f);
+	const FColor sl_face_world_map_tint(0.41f, 0.41f, 0.41f, 1.0f);
+	// def_style.cfg misc_wallpaper "gui/misc/wallpaper.jpg" with misc_wallpaperTint 0.9: the
+	// 512x512 wallpaper, tiled from the panel's corner at 10% brightness, shows through the dark
+	// list area of back/saveload (r3_ld6 matches it with correlation 0.98, mean ratio 0.09-0.10)
+	constexpr float sl_wallpaper_brightness = 1.0f - 0.9f;
+	constexpr float sl_wall_x0 = 63, sl_wall_x1 = 377;
 
 	string s_last_used_slot;
 
@@ -457,6 +465,34 @@ void SaveLoadScreen::makeTextures(const Entry &entry) const {
 	entry.thumb_grey_tex =
 		entry.header.thumbnail.empty() ? PVImageView() : slTexture(slGreyscale(entry.header.thumbnail));
 	entry.preview_tex = slTexture(entry.header.preview);
+	entry.face_tex.clear();
+	for(auto &face : entry.header.faces) {
+		PVImageView tex;
+		if(ResManager::hasInstance()) {
+			auto path = ResManager::instance().fullPath("gui/char/" + face + ".zar", ResType::texture);
+			if(auto img = Image::load(path))
+				tex = slTexture(slGreyscale(*img));
+		}
+		entry.face_tex.emplace_back(tex);
+	}
+}
+
+PVImageView SaveLoadScreen::wallpaper() const {
+	if(!m_wallpaper_loaded) {
+		m_wallpaper_loaded = true;
+		if(ResManager::hasInstance())
+			for(auto path : {fs::path(ResManager::instance().dataPath()) / "gui/misc/wallpaper.jpg",
+							 fs::path("data/gui/misc/wallpaper.jpg")}) {
+				std::error_code ec;
+				if(!fs::is_regular_file(path, ec))
+					continue;
+				if(auto img = Image::load(path.generic_string())) {
+					m_wallpaper = slTexture(*img);
+					break;
+				}
+			}
+	}
+	return m_wallpaper;
 }
 
 void SaveLoadScreen::drawEntry(Canvas2D &canvas, const Entry &entry, FRect row,
@@ -486,11 +522,11 @@ void SaveLoadScreen::drawEntry(Canvas2D &canvas, const Entry &entry, FRect row,
 	line(entry.header.date);
 	line(entry.size >= 0 ? retailSaveSize(entry.size) : string());
 
-	for(int i = 0; i < (int)entry.header.faces.size(); i++) {
-		auto tex = res::getGuiTexture("char/" + entry.header.faces[i]);
+	FColor face_tint = entry.header.on_world_map ? sl_face_world_map_tint : sl_face_tint;
+	for(int i = 0; i < (int)entry.face_tex.size(); i++) {
 		FRect face(float2(x + i * 27, row.y() + 57),
 				   float2(x + i * 27, row.y() + 57) + float2(save_face_size));
-		slDrawTex(canvas, tex, face, is_selected ? FColor(ColorId::white) : sl_face_tint);
+		slDrawTex(canvas, entry.face_tex[i], face, face_tint);
 	}
 }
 
@@ -613,6 +649,20 @@ void SaveLoadScreen::draw(Canvas2D &canvas, float2 mouse_pos) const {
 					{Color(214, 180, 60), ColorId::black, HAlign::center, VAlign::center},
 					locale::get(m_mode == Mode::load ? "saveLoad_loadTitle" : "saveLoad_saveTitle",
 								m_mode == Mode::load ? "LOAD GAME" : "SAVE GAME"));
+
+	// The wallpaper under the list
+	if(auto wall = wallpaper()) {
+		FRect area = px(sl_wall_x0, sl_list_y0, sl_wall_x1, sl_list_y1);
+		canvas.setScissorRect(IRect(area));
+		float2 tile(wall->size2D());
+		for(float ty = m_panel.y(); ty < area.ey(); ty += tile.y)
+			for(float tx = m_panel.x(); tx < area.ex(); tx += tile.x)
+				if(ty + tile.y > area.y() && tx + tile.x > area.x())
+					slDrawTex(canvas, wall, FRect(float2(tx, ty), float2(tx, ty) + tile),
+							  FColor(sl_wallpaper_brightness, sl_wallpaper_brightness,
+									 sl_wallpaper_brightness, 1.0f));
+		canvas.setScissorRect(none);
+	}
 
 	// The list
 	FRect list = px(sl_list_x0, sl_list_y0, sl_list_x1, sl_list_y1);

@@ -7,6 +7,9 @@
 #include "gfx/drawing.h"
 #include "hud/edit_box.h"
 #include "hud/grid.h"
+#include "io/retail_widgets.h"
+#include "res_manager.h"
+#include "sys/locale.h"
 #include "net/client.h"
 #include "net/socket.h"
 #include "sys/config.h"
@@ -71,6 +74,59 @@ namespace {
 		return Address(*ip, (u16)port);
 	}
 
+	// Retail Network Configuration (back/Multi, r4_mp1), offsets in the 800x600 frame
+	const FRect s_name_field(22, 97, 318, 120);		   // "Enter Name:" plate at (40,77)
+	const FRect s_ip_field(568, 382, 764, 403);		   // "Optional Server IP:" at (390,390)
+	const FRect s_server_list(399, 101, 775, 345);	   // "Name" (401) / "Players" (620) header
+	const FRect s_back_btn(20, 437, 260, 477), s_host_btn(280, 437, 520, 477),
+		s_join_btn(540, 437, 780, 477);					   // btn/big plates
+	const FRect s_create_btn(180, 326, 330, 348), s_edit_btn(180, 358, 330, 380); // btn/med
+	const Color s_label_col(230, 200, 75), s_crt_green(60, 248, 0);
+
+	// Retail lamp plate (btn/big or btn/med art + lamp) with its label 32 px in, #E6C84B
+	class RetailPlateButton : public HudClickButton {
+	  public:
+		RetailPlateButton(const FRect &rect, string label, bool big) : HudClickButton(rect), m_big(big) {
+			setLabel(std::move(label));
+		}
+
+	  protected:
+		void onDraw(Canvas2D &out) const override {
+			FRect r = rect();
+			FColor tint = isGreyed() ? FColor(0.45f, 0.45f, 0.45f, 1.0f) : FColor(1, 1, 1, 1);
+			if(auto bar = res::getGuiTexture(m_big ? "btn/big/1" : "btn/med/1")) {
+				out.setMaterial({bar, IColor(tint), SimpleBlendingMode::normal});
+				out.addFilledRect(FRect(r.min(), r.min() + float2(bar->size2D())));
+			}
+			bool down = isHighlighted() && !isGreyed();
+			if(auto led = res::getGuiTexture(m_big ? (down ? "btn/big/Dn" : "btn/big/Up") :
+													 (down ? "btn/med/dn" : "btn/med/up"))) {
+				out.setMaterial({led, IColor(tint), SimpleBlendingMode::normal});
+				out.addFilledRect(FRect(r.min(), r.min() + float2(led->size2D())));
+			}
+			out.setMaterial({});
+			auto &font = res::getFont(m_big ? "transformers_30" : "transformers_20");
+			Color col = isGreyed() ? Color(110, 100, 70) : s_label_col;
+			font.draw(out, FRect(r.x() + (m_big ? 54.0f : 32.0f), r.y(), r.ex(), r.ey()),
+					  {col, ColorId::black, HAlign::left, VAlign::center}, label());
+		}
+		bool m_big;
+	};
+
+	// Text in a black bar of the art: green CRT text, no box
+	class RetailFieldBox : public HudEditBox {
+	  public:
+		using HudEditBox::HudEditBox;
+		Color textColor(bool = false) const override { return s_crt_green; }
+		Color backgroundColor() const override { return Color(0, 0, 0, 0); }
+		Color borderColor() const override { return Color(0, 0, 0, 0); }
+
+	  protected:
+		void onUpdate(double time_diff) override {
+			m_font = &res::getFont("liberation_16");
+			HudEditBox::onUpdate(time_diff);
+		}
+	};
 }
 
 enum ButtonType {
@@ -92,7 +148,7 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	: HudLayer(rect, HudLayer::slide_top), m_please_refresh(true), m_window_size(window_size) {
 	int spacing = layer_spacing;
 
-	setTitle("NETWORK CONFIGURATION");
+	// Retail layout (r4_mp1): the title is drawn on the art's plate (onDraw)
 	setBackTexture("back/Multi");
 	m_visible_time = 0.0f;
 
@@ -104,87 +160,49 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_last_connect_time = -1.0;
 	m_host_start_time = -1.0;
 
-	FRect button_rect(s_button_size);
-	button_rect += float2(rect.width() - spacing, rect.height() - spacing) - button_rect.size();
+	auto retail = [](const char *key, const char *def) { return string(locale::get(key, def)); };
+	auto upper = [](string t) {
+		for(char &c : t)
+			c = (char)std::toupper((unsigned char)c);
+		return t;
+	};
+	// FreeFT-only controls (close / scroll / refresh / connect-to-address / LAN scan buttons,
+	// the password box) are not on the retail screen: the list refreshes on its own, JOIN
+	// connects (to the Optional Server IP when no server is selected), a passworded server asks
+	// for the password (Requires Password:), HOST asks for it in the HOST box.
+	auto hidden = [](PHudButton b) {
+		b->setVisible(false, false);
+		return b;
+	};
+	PHudButton button_close = make_shared<RetailPlateButton>(s_back_btn, retail("genericGui_back", "BACK"), true);
+	button_close->setAccelerator(InputKey::esc);
+	PHudButton button_up = hidden(make_shared<HudClickButton>(FRect(0, 0, 1, 1)));
+	PHudButton button_down = hidden(make_shared<HudClickButton>(FRect(0, 0, 1, 1)));
+	PHudButton button_refresh = hidden(make_shared<HudClickButton>(FRect(0, 0, 1, 1)));
+	PHudButton button_connect = make_shared<RetailPlateButton>(s_join_btn, upper(retail("multiplayerJoin", "Join")), true);
+	PHudButton button_host = make_shared<RetailPlateButton>(s_host_btn, upper(retail("multiplayerHost", "Host")), true);
+	PHudButton button_direct_connect = hidden(make_shared<HudClickButton>(FRect(0, 0, 1, 1)));
+	PHudButton button_lan_scan = hidden(make_shared<HudClickButton>(FRect(0, 0, 1, 1)));
+	PHudButton button_squad_builder =
+		make_shared<RetailPlateButton>(s_create_btn, retail("multiplayer_createChar", "Create Char."), false);
+	m_edit_char = make_shared<RetailPlateButton>(s_edit_btn, retail("multiplayer_editChar", "Edit Char."), false);
 
-	PHudButton button_close = make_shared<HudClickButton>(button_rect);
-	button_close->setIcon(HudIcon::close);
+	m_password = make_shared<HudEditBox>(FRect(0, 0, 1, 1), net::limits::max_password_size);
+	m_password->setVisible(false, false);
 
-	button_rect -= float2(s_button_size.x + spacing * 2, 0.0f);
-	PHudButton button_down = make_shared<HudClickButton>(button_rect);
-	button_down->setIcon(HudIcon::down_arrow);
-	button_down->setAccelerator(InputKey::pagedown);
-
-	button_rect -= float2(s_button_size.x + spacing * 2, 0.0f);
-	PHudButton button_up = make_shared<HudClickButton>(button_rect);
-	button_up->setIcon(HudIcon::up_arrow);
-	button_up->setAccelerator(InputKey::pageup);
-
-	button_rect -= float2(s_button_size.x + spacing * 2, 0.0f);
-	button_rect = button_rect.enlarge({50, 0}, {});
-	PHudButton button_refresh = make_shared<HudClickButton>(button_rect);
-	button_refresh->setLabel("refresh");
-
-	button_rect -= float2(button_rect.width() + spacing * 2, 0.0f);
-	button_rect = button_rect.enlarge({20, 0}, {});
-	PHudButton button_connect = make_shared<HudClickButton>(button_rect);
-	button_connect->setLabel("connect");
-	button_connect->setAccelerator(InputKey::enter);
-
-	FRect host_btn_rect(float2(76, s_button_size.y));
-	host_btn_rect += float2(button_rect.x() - host_btn_rect.width() - spacing * 2, button_rect.y());
-	PHudButton button_host = make_shared<HudClickButton>(host_btn_rect);
-	button_host->setLabel("HOST");
-
-	button_rect = FRect(float2(185, s_button_size.y));
-	button_rect += float2(rect.width() - button_rect.width() - spacing, spacing + topOffset());
-	m_password = make_shared<HudEditBox>(button_rect, net::limits::max_password_size);
-	m_password->setLabel("Pass: ");
-
-	button_rect -= float2(button_rect.width() + spacing * 2, 0.0f);
-	button_rect = {{button_rect.ex() - 230, button_rect.y()}, button_rect.max()};
-	m_nick_name = make_shared<HudEditBox>(button_rect, net::limits::max_nick_name_size,
-										  HudEditBox::mode_nick);
-	m_nick_name->setLabel("Nick: ");
+	m_nick_name = make_shared<RetailFieldBox>(s_name_field, net::limits::max_nick_name_size,
+											   HudEditBox::mode_nick);
 	// misc.playerName / misc.lastIP persist across sessions (1.27)
 	Config saved_cfg("game");
 	m_nick_name->setText(saved_cfg.player_name.empty() ? string("Unnamed") : saved_cfg.player_name);
 
-	FRect direct_rect(float2(290, s_button_size.y));
-	direct_rect += float2(24.0f, spacing * 2 + topOffset() + s_button_size.y);
-	m_direct_address = make_shared<HudEditBox>(direct_rect, 64, HudEditBox::mode_normal);
-	m_direct_address->setLabel("Direct: ");
-	m_direct_address->setText(saved_cfg.last_ip.empty() ? string("127.0.0.1:54321") :
-														   saved_cfg.last_ip);
+	m_direct_address = make_shared<RetailFieldBox>(s_ip_field, 64, HudEditBox::mode_normal);
+	m_direct_address->setText(saved_cfg.last_ip);
 
-	FRect direct_btn_rect(float2(90, s_button_size.y));
-	direct_btn_rect += float2(direct_rect.ex() + spacing * 2, direct_rect.y());
-	PHudButton button_direct_connect = make_shared<HudClickButton>(direct_btn_rect);
-	button_direct_connect->setLabel("Connect");
-
-	FRect lan_btn_rect(float2(90, s_button_size.y));
-	lan_btn_rect += float2(direct_btn_rect.ex() + spacing * 2, direct_rect.y());
-	PHudButton button_lan_scan = make_shared<HudClickButton>(lan_btn_rect);
-	button_lan_scan->setLabel("LAN Scan");
-
-	FRect squad_btn_rect(float2(125, s_button_size.y));
-	squad_btn_rect += float2(lan_btn_rect.ex() + spacing * 2, direct_rect.y());
-	PHudButton button_squad_builder = make_shared<HudClickButton>(squad_btn_rect);
-	button_squad_builder->setLabel("Squad Builder");
-
-	// Position server browser cleanly inside the left/center Active Servers bay of back/Multi.zar,
-	// leaving the right DANGER/Create Char panel and bottom BACK/HOST/JOIN strip unobstructed.
-	float grid_top = direct_rect.ey() + 30.0f;
-	float grid_bottom = min(rect.height() - 126.0f, grid_top + 292.0f);
-	float grid_right = min(rect.width() - 224.0f, 560.0f);
-	FRect sub_rect(float2(24.0f, grid_top), float2(grid_right, grid_bottom));
-	m_grid = make_shared<HudGrid>(sub_rect);
-
-	m_grid->addColumn("Server name", 140.0f);
-	m_grid->addColumn("Map name", 120.0f);
-	m_grid->addColumn("Players", 65.0f);
-	m_grid->addColumn("Mode", 75.0f);
-	m_grid->addColumn("Ping", 45.0f);
+	m_grid = make_shared<HudGrid>(s_server_list);
+	m_grid->setRetailStyle(true);
+	m_grid->addColumn(locale::get("multiplayerTitleName", "Name"), 219.0f);
+	m_grid->addColumn(locale::get("multiplayerTitlePlayers", "Players"), 155.0f);
 	attach(m_grid);
 
 	m_buttons.push_back(button_close);
@@ -199,11 +217,10 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 	m_buttons.push_back(m_password);
 	m_buttons.push_back(m_nick_name);
 	m_buttons.push_back(m_direct_address);
+	m_buttons.push_back(m_edit_char);
 
-	for(auto &button : m_buttons) {
-		button->setButtonStyle(HudButtonStyle::small);
+	for(auto &button : m_buttons)
 		attach(button);
-	}
 
 	m_client.reset(new net::Client());
 }
@@ -378,6 +395,15 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 		if(event.source == m_buttons[button_refresh]) {
 			m_please_refresh = true;
 		}
+		if(event.source == m_buttons[button_connect] && m_client && m_grid->selectedRow() == -1 &&
+		   !m_direct_address->text().empty()) {
+			// Retail Optional Server IP: JOIN goes there when no listed server is picked
+			Address address = parseDirectAddress(m_direct_address->text());
+			if(!address.isValid())
+				setMessage("Invalid server address (use host[:port])", s_error_color);
+			else
+				connectToAddress(address);
+		}
 		if(event.source == m_buttons[button_connect] && m_client) {
 			if(m_grid->selectedRow() != -1) {
 				const auto &server = m_servers[m_grid->selectedRow()];
@@ -409,7 +435,7 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 		if(event.source == m_buttons[button_lan_scan] && m_client) {
 			triggerLanScan();
 		}
-		if(event.source == m_buttons[button_squad_builder]) {
+		if(event.source == m_buttons[button_squad_builder] || event.source == m_edit_char) {
 			openSquadBuilder();
 		}
 
@@ -497,7 +523,8 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 	}
 	updateLobbyData();
 
-	m_buttons[button_connect]->setGreyed(!m_client || m_grid->selectedRow() == -1);
+	m_buttons[button_connect]->setGreyed(!m_client || (m_grid->selectedRow() == -1 &&
+													   m_direct_address->text().empty()));
 	m_buttons[button_host]->setGreyed(!m_client || m_pending_host_connect);
 	m_buttons[button_direct_connect]->setGreyed(!m_client || m_direct_address->text().empty());
 	m_buttons[button_up]->setGreyed(m_grid->scrollPos() == 0);
@@ -682,57 +709,38 @@ void MultiPlayerMenu::updateGrid() {
 
 void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 	FRect back_quad((float2)m_window_size);
+	out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	out.addFilledRect(back_quad, mulAlpha(ColorId::black, m_visible_time));
+	out.setMaterial({});
 
-	out.addFilledRect(back_quad, mulAlpha(ColorId::black, m_visible_time * 0.8f));
-	HudLayer::onDraw(out);
+	// Retail r4_mp1: back/Multi at native size, the title on its plate, the labels on theirs
+	float2 o = rect().min();
+	io::retail_ui::drawGui(out, "back/Multi", FRect(o, o + float2(800, 600)));
+	auto &title_font = res::getFont("transformers_30");
+	auto &label_font = res::getFont("transformers_20");
+	auto label = [&](float x, float y, const char *key, const char *def) {
+		label_font.draw(out, float2(o.x + x, o.y + y), {s_label_col, ColorId::black},
+						locale::get(key, def));
+	};
+	title_font.draw(out, FRect(o.x, o.y + 12, o.x + 800, o.y + 40),
+					{s_label_col, ColorId::black, HAlign::center, VAlign::center},
+					locale::get("multiplayerTitle", "NETWORK CONFIGURATION"));
+	label(47, 68, "multiplayerEnterName", "Enter Name:");
+	label(399, 61, "multiplayerServerList", "Active Servers:");
+	label(389, 381, "multiplayerOptionalIP", "Optional Server IP:");
 
-	if(!m_squad_builder && !m_host_setup && !m_join_prompt && m_grid && m_grid->isVisible()) {
-		FRect grid_screen = m_grid->rect() + rect().min();
-		FRect crt_outer = grid_screen.enlarge(float2(6.0f, 22.0f), float2(6.0f, 6.0f));
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(crt_outer, FColor(0.02f, 0.05f, 0.03f, 0.92f * m_visible_time));
-		out.addRect(crt_outer, FColor(0.26f, 0.62f, 0.30f, 0.90f * m_visible_time));
-		out.addFilledRect(grid_screen, FColor(0.01f, 0.03f, 0.02f, 0.92f * m_visible_time));
-
-		FRect header_rect(crt_outer.x() + 8.0f, crt_outer.y() + 2.0f, crt_outer.ex() - 8.0f,
-						  grid_screen.y() - 2.0f);
-		m_font->draw(out, header_rect,
-					 {(IColor)mulAlpha(Color(140, 235, 145), m_visible_time),
-					  (IColor)mulAlpha(ColorId::black, m_visible_time), HAlign::left,
-					  VAlign::center},
-					 "ACTIVE SERVERS:");
-
-		// Status / mode hint strip positioned cleanly below the Active Servers CRT panel,
-		// well above the bottom HOST / CONNECT / REFRESH button row.
-		FRect status_rect(crt_outer.x(), crt_outer.ey() + 8.0f, crt_outer.ex(),
-						  crt_outer.ey() + 30.0f);
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(status_rect, FColor(0.02f, 0.05f, 0.03f, 0.85f * m_visible_time));
-		out.addRect(status_rect, FColor(0.22f, 0.50f, 0.25f, 0.70f * m_visible_time));
-
-		FRect text_rect = status_rect.inset(float2(8.0f, 0.0f));
-		bool drew_message = false;
-		if(!m_message.empty()) {
-			double msg_time = getTime() - m_message_time;
-			double alpha = min(1.0, 5.0 - msg_time);
-
-			if(msg_time < 5.0) {
-				FontStyle style{(IColor)mulAlpha(m_message_color, alpha),
-								(IColor)mulAlpha(ColorId::black, alpha), HAlign::left,
-								VAlign::center};
-				m_font->draw(out, text_rect, style, m_message);
-				drew_message = true;
-			}
+	// Only errors are shown (in the list CRT); retail has no status line for scans / progress
+	if(!m_squad_builder && !m_host_setup && !m_join_prompt && !m_message.empty() &&
+	   m_message_color == s_error_color) {
+		double msg_time = getTime() - m_message_time;
+		if(msg_time < 5.0) {
+			float alpha = (float)min(1.0, 5.0 - msg_time);
+			res::getFont("liberation_16")
+				.draw(out, FRect(o.x + 401, o.y + 330, o.x + 770, o.y + 342),
+					  {(IColor)mulAlpha(m_message_color, alpha), ColorId::black, HAlign::left,
+					   VAlign::center},
+					  m_message);
 		}
-		if(!drew_message) {
-			double hint_alpha = (double)m_visible_time * 0.85;
-			FontStyle style{(IColor)mulAlpha(Color(175, 225, 175), hint_alpha),
-							(IColor)mulAlpha(ColorId::black, hint_alpha), HAlign::left,
-							VAlign::center};
-			m_font->draw(out, text_rect, style,
-						 "HOST: pick a mission (sets Skirmish / Assault / CTF / Scavenger) and server options");
-		}
-		out.setMaterial({});
 	}
 
 	if(m_squad_builder)
@@ -749,16 +757,11 @@ const string MultiPlayerMenu::cellText(int server_id, int col_id) const {
 	DASSERT(server_id >= 0 && server_id < (int)m_servers.size());
 	const auto &row = m_servers[server_id];
 
+	// Retail list columns: Name, Players
 	if(col_id == 0)
 		return row.server_name;
 	else if(col_id == 1)
-		return row.map_name;
-	else if(col_id == 2)
-		return format("% / %", row.num_players, row.max_players);
-	else if(col_id == 3)
-		return toString(row.game_mode);
-	else if(col_id == 4)
-		return row.ping > 0 ? format("% ms", row.ping) : string("-");
+		return format("%/%", row.num_players, row.max_players);
 
 	return string();
 }

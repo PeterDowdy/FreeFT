@@ -11,6 +11,57 @@ namespace game {
 
 bool isClimbSegment(const int3 &a, const int3 &b) { return a.xz() == b.xz() && a.y != b.y; }
 
+namespace {
+	// Generated from the retail spr-*.bos sprites (per image frame, StandClimb{up,down} / StandWalk)
+	struct ClimbSpeed {
+		const char *sprite;
+		float up, down;
+	};
+	const ClimbSpeed s_climb_speeds[] = {
+		{"characters/BOSElder", 0.6667f, 0.5714f},
+		{"characters/BOSScribe", 0.5714f, 0.5714f},
+		{"characters/BeastLord", 0.8000f, 0.8000f},
+		{"characters/CitizenAlpha", 0.5238f, 0.5714f},
+		{"characters/CitizenMediumFemale", 0.5714f, 0.5714f},
+		{"characters/CitizenMediumMale", 0.5714f, 0.5714f},
+		{"characters/CitizenThinFemale", 0.5714f, 0.5714f},
+		{"characters/CitizenThinMale", 0.5714f, 0.5714f},
+		{"characters/Environmental", 0.5714f, 0.6122f},
+		{"characters/Ghoul", 0.5714f, 0.6122f},
+		{"characters/GhoulArmour", 0.5714f, 0.6122f},
+		{"characters/LeatherFemale", 0.5714f, 0.5714f},
+		{"characters/LeatherMale", 0.5714f, 0.5714f},
+		{"characters/MetalFemale", 0.5714f, 0.5714f},
+		{"characters/MetalMale", 0.5714f, 0.5714f},
+		{"characters/Mutant", 0.5714f, 0.3810f},
+		{"characters/MutantArmour", 0.5714f, 0.5714f},
+		{"characters/Pipboy", 0.8571f, 0.9286f},
+		{"characters/Power", 0.5714f, 0.5714f},
+		{"characters/RaiderFemale", 0.6122f, 0.5714f},
+		{"characters/RaiderMale", 0.5357f, 0.5357f},
+		{"characters/RaiderMaleHuge", 0.0571f, 0.0571f},
+		{"characters/RaiderMaleLarge", 0.5714f, 0.5714f},
+		{"characters/ReaverFemale", 0.5714f, 0.5714f},
+		{"characters/ReaverMale", 0.5714f, 0.5714f},
+		{"characters/TribalFemale", 0.6122f, 0.6122f},
+		{"characters/TribalMale", 0.6122f, 0.6122f},
+		{"characters/TribalMaleLarge", 0.5714f, 0.5714f},
+		{"characters/VaultFemale", 0.5714f, 0.5714f},
+		{"characters/VaultMale", 0.5714f, 0.5714f},
+		{"critters/DeathClaw", 0.5714f, 0.5714f},
+		{"critters/DeathClawBaby", 0.9375f, 0.9375f},
+		{"robots/Humanoid", 0.5714f, 0.5714f},
+	};
+}
+
+float climbSpeedFactor(Str sprite_name, bool up) {
+	string name = toLower(string(sprite_name));
+	for(auto &entry : s_climb_speeds)
+		if(toLower(string(entry.sprite)) == name)
+			return up ? entry.up : entry.down;
+	return 0.5714f;
+}
+
 bool LadderMap::isLadderTileName(Str name) {
 	// Retail "Climbable" instances: Generic_Object_Metal_Ladder Small * and
 	// City_Object_Metal_Ladder_O1_*; never the folded-up fire escape or the pump ladder
@@ -19,7 +70,7 @@ bool LadderMap::isLadderTileName(Str name) {
 		   lower.find("ladderfolded") == string::npos;
 }
 
-void LadderMap::build(const TileMap &tile_map) {
+void LadderMap::build(const TileMap &tile_map, const vector<int3> *climbable) {
 	m_columns.clear();
 	m_tile_columns.clear();
 	m_links.clear();
@@ -28,10 +79,21 @@ void LadderMap::build(const TileMap &tile_map) {
 		IBox box;
 		int tile;
 	};
+	vector<int3> flagged;
+	if(climbable) {
+		flagged = *climbable;
+		std::sort(flagged.begin(), flagged.end());
+	}
+	auto isClimbable = [&](const auto &obj) {
+		if(!climbable)
+			return isLadderTileName(obj.ptr->resourceName());
+		int3 pos(obj.bbox.min());
+		return std::binary_search(flagged.begin(), flagged.end(), pos);
+	};
 	vector<Seg> segs;
 	for(int n = 0; n < tile_map.size(); n++) {
 		const auto &obj = tile_map[n];
-		if(!obj.ptr || !isLadderTileName(obj.ptr->resourceName()))
+		if(!obj.ptr || !isClimbable(obj))
 			continue;
 		segs.push_back({encloseIntegral(obj.bbox), n});
 	}
@@ -80,6 +142,9 @@ int LadderMap::columnOfTile(int tile_index) const {
 	return it != m_tile_columns.end() && it->first == tile_index ? it->second : -1;
 }
 
+// A ladder's lowest segment may end this far above the floor under it
+static constexpr int max_foot_drop = 4;
+
 // Best stand position for an agent next to the column at the given floor height
 static bool findStand(const NaviMap &navi, const IBox &col, int floor_y, int probe_y,
 					  int max_dy, int3 &out, int &out_quad) {
@@ -123,7 +188,12 @@ const vector<LadderMap::Link> &LadderMap::links(const NaviMap &navi) const {
 		const IBox &box = m_columns[c].box;
 		int3 bottom, top;
 		int bq = -1, tq = -1;
-		if(!findStand(navi, box, box.y(), box.y() + 1, 2, bottom, bq))
+		// Retail 0x49e840 sends a unit going down to the bottom of the lowest segment; where the
+		// ladder ends a little above the floor (mission16 4, mission19 3 units) the unit lands
+		// on that floor. Ladders ending higher up (fire escapes 9 units above the street,
+		// mission19's 45 units up a wall) or leading to no floor at the top stay unusable.
+		if(!findStand(navi, box, box.y(), box.y() + 1, 2, bottom, bq) &&
+		   !findStand(navi, box, box.y(), box.y() + 1, max_foot_drop, bottom, bq))
 			continue;
 		if(!findStand(navi, box, box.ey(), box.ey() + 2, 3, top, tq))
 			continue;
@@ -132,6 +202,38 @@ const vector<LadderMap::Link> &LadderMap::links(const NaviMap &navi) const {
 		out.push_back({c, bottom, top});
 	}
 	return m_links[navi.agentSize()] = std::move(out);
+}
+
+string LadderMap::describeUnlinked(const NaviMap &navi, int column) const {
+	const IBox &box = m_columns[column].box;
+	int3 bottom, top;
+	int bq = -1, tq = -1;
+	bool has_bottom = findStand(navi, box, box.y(), box.y() + 1, max_foot_drop, bottom, bq);
+	bool has_top = findStand(navi, box, box.ey(), box.ey() + 2, 3, top, tq);
+	string out = format("column % % % - % % %: foot %, top %", box.x(), box.y(), box.z(), box.ex(),
+						box.ey(), box.ez(), has_bottom ? format("% % %", bottom.x, bottom.y, bottom.z) : "none",
+						has_top ? format("% % %", top.x, top.y, top.z) : "none");
+	if(has_bottom && has_top && top.y <= bottom.y + 3)
+		out += " (top not above the foot)";
+	// Walkable heights next to the column (any height, up to 6 cells away)
+	std::map<int, int> heights; // height -> min distance
+	for(int z = box.z() - 8; z <= box.ez() + 6; z++)
+		for(int x = box.x() - 8; x <= box.ex() + 6; x++)
+			for(int py : {box.y() + 1, box.ey() + 2}) {
+				int q = navi.findQuad(int3(x, py, z));
+				if(q == -1 || navi[q].is_disabled)
+					continue;
+				int dx = max(0, max(box.x() - x - navi.agentSize(), x - box.ex()));
+				int dz = max(0, max(box.z() - z - navi.agentSize(), z - box.ez()));
+				int h = navi[q].max_height;
+				auto it = heights.find(h);
+				if(it == heights.end() || it->second > dx + dz)
+					heights[h] = dx + dz;
+			}
+	out += "; walkable near:";
+	for(auto [h, d] : heights)
+		out += format(" y%@d%", h, d);
+	return out;
 }
 
 const LadderMap::Link *LadderMap::link(const NaviMap &navi, int column) const {

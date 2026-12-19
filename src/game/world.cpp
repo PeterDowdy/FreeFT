@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/world.h"
+#include "game/retail_light.h"
 #include "game/actor.h"
 #include "game/brain.h"
 #include "game/turret.h"
@@ -62,7 +63,7 @@ World::World(string map_name, Mode mode)
 		mix(coords, sizeof(coords));
 	}
 	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
-	m_ladders.build(m_tile_map);
+	m_ladders.build(m_tile_map, m_level.has_climbable_tiles ? &m_level.climbable_tiles : nullptr);
 }
 
 World::~World() {}
@@ -532,9 +533,62 @@ void World::sendMessage(CSpan<char> data, int target_id) {
 		m_replicator->sendMessage(data, target_id);
 }
 
+void World::bloodEvent(BloodFx::Event event, const Actor &actor, float damage,
+					   const float3 &force) const {
+	if(isClient())
+		return;
+	double now = currentTime();
+	switch(event) {
+	case BloodFx::Event::hit:
+		m_blood_fx.onActorHit(actor, damage, force, now);
+		break;
+	case BloodFx::Event::death:
+		m_blood_fx.onActorDeath(actor, now);
+		break;
+	case BloodFx::Event::wounded_step:
+		// the server rolls the 11 % drip; the clients spawn what it rolled
+		if(!BloodFx::woundedDrips(actor))
+			return;
+		m_blood_fx.onWoundedStep(actor, now, true);
+		break;
+	}
+	m_blood_fx.countEvent();
+	if(isServer()) {
+		auto temp = memorySaver();
+		temp << MessageId::blood_fx << event;
+		actor.ref().save(temp);
+		temp << damage << force;
+		if(m_replicator)
+			m_replicator->sendMessage(temp.data(), -1);
+	}
+}
+
 void World::onMessage(MemoryStream &sr, int source_id) {
 	MessageId message_id;
 	sr >> message_id;
+
+	if(message_id == MessageId::blood_fx) {
+		if(isClient()) {
+			BloodFx::Event event;
+			EntityRef ref;
+			float damage;
+			float3 force;
+			sr >> event;
+			ref.load(sr);
+			sr >> damage >> force;
+			if(const Actor *actor = refEntity<Actor>(ref)) {
+				m_blood_fx.countEvent();
+				double now = currentTime();
+				if(event == BloodFx::Event::hit)
+					m_blood_fx.onActorHit(*actor, damage, force, now);
+				else if(event == BloodFx::Event::death)
+					m_blood_fx.onActorDeath(*actor, now);
+				else
+					m_blood_fx.onWoundedStep(*actor, now, true);
+			}
+		}
+		return;
+	}
 
 	if(message_id == MessageId::sound) {
 		if(isClient()) {
@@ -630,6 +684,34 @@ void World::resignTeamEntity(ThinkingEntity &entity) {
 		else if(new_faction == 0 && actor->AI())
 			actor->detachAI();
 	}
+}
+
+// Rules light model (retail_light.h); here so that the converter, which links retail_light.cpp,
+// does not pull the world in
+float retailLightAt(const World *world, const RetailMapLighting &lighting, i64 clock_ms,
+					const float3 &pos, double time) {
+	RetailTimeOfDay tod = retailTimeOfDay(clock_ms, lighting.noDaylight());
+	bool shadow = false;
+	if(world && length(lighting.sun_dir) > 0.0f) {
+		// 0x4f2ec6..0x4f31ee: tile trace from pos - 60 x dir to pos - 0.25 x dir (retail
+		// units; x 4 here). Floor tiles are left out: the unit stands on them.
+		float3 from = pos - lighting.sun_dir * 240.0f, to = pos - lighting.sun_dir * 1.0f;
+		auto flags = Flags::wall_tile | Flags::object_tile | Flags::roof_tile;
+		shadow = !world->trace(Segment3F(from, to), FindFilter(flags)).empty();
+	}
+	float3 points;
+	bool lamps = tod.lampsOn();
+	for(const auto &light : lighting.lights)
+		if(light.on || (light.night_only && lamps)) // 0x4f238f..0x4f23ae
+			points += light.colorAt(pos, time);
+	return retailLightLevel(tod, shadow, points);
+}
+
+float retailLightAt(const World &world, const Entity &entity, Maybe<i64> clock_ms) {
+	FBox box = entity.boundingBox();
+	float3 pos(box.center().x, box.y(), box.center().z);
+	i64 clock = clock_ms ? *clock_ms : world.retailClock().orElse(0);
+	return retailLightAt(&world, world.retailLighting(), clock, pos, world.currentTime());
 }
 
 }

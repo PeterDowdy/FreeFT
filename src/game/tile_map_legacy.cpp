@@ -5,6 +5,7 @@
 
 #include "game/faction.h"
 #include "game/retail_entities.h"
+#include "game/retail_light.h"
 #include "game/retail_campaign.h"
 #include "game/sprite_colors.h"
 #include "game/tile.h"
@@ -28,6 +29,27 @@
 #endif
 
 namespace game {
+
+// World start hour of a decompressed .mis <world> (loader 0x4e8900, version > 0x34): byte
+// +0x62f ("use start hour") and int +0x630 follow the trigger manager, then the ambient sound
+// count (> 0x3a) with its <ambientSound> records, then (> 0x3c) a float and the ambient music
+// name ("MX_..."). None if the map does not set the hour.
+static Maybe<int> retailMapStartHour(CSpan<char> bytes) {
+	std::string_view all(bytes.data(), bytes.size());
+	int pos = -1;
+	if(auto amb = all.find(std::string_view("<ambientSound>\0", 15)); amb != all.npos)
+		pos = int(amb) - 9;
+	else if(auto music = all.find("MX_", size_t(max(0, bytes.size() - 4000)));
+			music != all.npos)
+		pos = int(music) - 17; // the name's length, the float, a zero sound count
+	if(pos < 0 || pos + 5 > bytes.size() || bytes[pos] != 1)
+		return none;
+	i32 hour;
+	memcpy(&hour, bytes.data() + pos + 1, 4);
+	if(hour < -1 || hour > 23)
+		return none;
+	return hour;
+}
 
 Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	ASSERT(sr.isLoading());
@@ -78,9 +100,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	// <mapManager> header lighting (world7): after "50\0", three float triples - colour A,
 	// colour B and a direction (unit vector). BOS.exe keeps 9 contiguous floats at the world's
 	// +0x61 (sun colour, 0x4f2e40), +0x6d (ambient) and +0x79 (sun direction); the file order
-	// presumably matches, but the loader is not traced and the measured hit-chance light
-	// (FINDINGS R3.5: 1.0 on mission01 at 06:29, 0.49 on a random map at 20:11) does not follow
-	// from these values alone, so they are exported raw and not used by the game yet.
+	// presumably matches. The colours are the editor's initial values: the time of day (0x4f2770)
+	// overwrites both at map start, so the rules use only the direction (<retail_lighting>).
 	float mis_light[9] = {};
 	bool has_mis_light = map_manager > 0 && map_manager + 16 + 36 <= (int)bytes.size() &&
 						 memcmp(bytes.data() + map_manager + 13, "50\0", 3) == 0;
@@ -97,6 +118,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	};
 	vector<ExitTile> exit_tiles;
 	int3 box_max(INT_MIN, INT_MIN, INT_MIN);
+	vector<int3> climbable_tiles; // retail "Climbable" instances (min corners, map space)
 
 	{
 		ASSERT(map_manager != -1);
@@ -155,6 +177,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		struct Instance {
 			int3 pos, size;
 			int tile_id;
+			bool climbable;
 		};
 		vector<Instance> instances;
 
@@ -215,7 +238,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				box_min = vmin(box_min, pos);
 				box_max = vmax(box_max, pos + size);
 
-				instances.push_back(Instance{pos, size, tile_id});
+				// Instance flag 0x10: the editor's "Climbable" (ladders.h)
+				instances.push_back(Instance{pos, size, tile_id, (instance.temp1 & 0x10) != 0});
 				if(instance.temp1 & 0x100)
 					exit_tiles.push_back(ExitTile{pos, size});
 			}
@@ -254,9 +278,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			float3 pos = float3(inst.pos - box_min);
 			TileParams &params = tile_params[inst.tile_id];
 			FBox bbox(pos, pos + float3(params.bbox_x, params.bbox_y, params.bbox_z));
-			if(out.findAny(bbox) == -1)
+			if(out.findAny(bbox) == -1) {
 				out.Grid::add(out.findFreeObject(), Grid::ObjectDef(&tiles[inst.tile_id], bbox,
 																	IRect(0, 0, 32, 32), ~0u));
+				if(inst.climbable)
+					climbable_tiles.push_back(int3(pos));
+			}
 		}
 	}
 
@@ -997,6 +1024,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		vector<TriggerSpec> triggers;
 		vector<WaypointSpec> waypoints;
 		vector<LightSpec> lights;
+		vector<RetailPointLight> retail_lights;
 		vector<AmbientEmitterSpec> ambient_emitters;
 
 		int entity_file_pos = findTag("<entity_file>\0", 14, 0);
@@ -1346,6 +1374,44 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(fx < 0.0f || fz < 0.0f || fx >= map_w || fz >= map_h)
 					continue;
 
+				// Retail Light entities for the rules' light model (retail_light.h; ESH fields,
+				// values equal to the 0x59c1c0 defaults are omitted)
+				if(ent_class == "Light") {
+					auto vec3 = [&](Str name) -> Maybe<float3> {
+						auto *field = ent.find(name);
+						if(!field || field->type != 5 || field->size != 12)
+							return none;
+						float v[3];
+						memcpy(v, bytes.data() + field->offset, sizeof(v));
+						return float3(v[0], v[1], v[2]);
+					};
+					auto flag = [&](Str name, bool def) {
+						return ent.find(name) ? ent_table.flag(ent, name) : def;
+					};
+					RetailPointLight rl;
+					rl.pos = float3(fx, fy, fz);
+					rl.radius = ent_table.real(ent, "Radius (meters)").orElse(2.0f) * 4.0f;
+					rl.color1 = vec3("Color1").orElse(float3());
+					rl.color2 = vec3("Color2").orElse(float3());
+					rl.use_color2 = flag("Use Color2", false);
+					rl.intensity = ent_table.str(ent, "Intensity string (a-z)");
+					rl.rate_ms = std::max(66, ent_table.integer(ent, "Rate of change (ms)").orElse(0));
+					rl.repeating = flag("Repeating light intenstity", true);
+					rl.on = flag("On/Off switch", true);
+					rl.night_only = flag("Night Only", false);
+					rl.use_arc = flag("Use Arc", false);
+					rl.arc = ent_table.integer(ent, "Arc (degrees)").orElse(360);
+					if(auto *frame = ent.find("frame"); frame && frame->size == 48) {
+						// facing = third row of the 3x3 frame (entity +0x8e..+0x96)
+						float v[3];
+						memcpy(v, bytes.data() + frame->offset + 6 * 4, sizeof(v));
+						rl.arc_dir = float3(-v[2], v[1], -v[0]);
+					}
+					rl.high_bound = std::max(0.0f, ent_table.real(ent, "High Bound").orElse(0.0f)) * 4.0f;
+					rl.low_bound = std::max(0.0f, ent_table.real(ent, "Low Bound").orElse(0.0f)) * 4.0f;
+					retail_lights.push_back(std::move(rl));
+				}
+
 				float angle = float(((anim_rot % 8) + 8) % 8) * kQuarterPi;
 
 				string lo_path = toLower(ent_path);
@@ -1355,6 +1421,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string lo_tag = toLower(tag_name);
 				string lo_combined = lo_path + " " + lo_sprite;
 
+				// A vehicle's main weapon (class VehicleWeapon, e.g. the mission19 Tank's
+				// entities/vehicles/vehicletankturret.ent, "Attached" to the vehicle) is part of
+				// the vehicle: drawn on it as Vehicles/Tank Turret, not a stand-alone turret
+				if(ent_class == "VehicleWeapon" || lo_path.find("vehicletankturret") != string::npos)
+					continue;
 				bool is_turret = (lo_path.find("turret") != string::npos ||
 								  lo_sprite.find("turret") != string::npos);
 				bool is_character = !is_turret && (lo_path.find("characters/") != string::npos ||
@@ -2621,6 +2692,21 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
+		{
+			// Rules light data (retail_light.h): map start hour (world+0x62f / +0x630: the byte
+			// and int just before the ambient sound count, after the triggers), sun direction
+			// (<mapManager> floats 6..8, world+0x79) and the Light entities
+			RetailMapLighting rml;
+			if(auto hour = retailMapStartHour(bytes)) {
+				rml.has_start_hour = true;
+				rml.start_hour = *hour;
+			}
+			if(has_mis_light)
+				rml.sun_dir = float3(-mis_light[8], mis_light[7], -mis_light[6]);
+			rml.lights = retail_lights;
+			rml.save(ed_doc.addChild("retail_lighting"));
+		}
+
 		if(has_mis_light) {
 			auto node = ed_doc.addChild("mis_lighting");
 			node.addAttrib("colour_a", float3(mis_light[0], mis_light[1], mis_light[2]));
@@ -3108,8 +3194,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
+		// Retail "Climbable" tile instances (flag 0x10): the ladders (ladders.h)
+		if(!climbable_tiles.empty()) {
+			auto cnode = ed_doc.addChild("climbable_tiles");
+			for(auto &pos : climbable_tiles)
+				cnode.addChild("i").addAttrib("pos", pos);
+			printf("Climbable tiles: %d\n", (int)climbable_tiles.size());
+		}
+
 		if(is_mod_base &&
-		   (sp_doc.child("entity_map") || sp_doc.child("trigger_script") ||
+		   (sp_doc.child("entity_map") || sp_doc.child("climbable_tiles") ||
+			sp_doc.child("trigger_script") ||
 			sp_doc.child("waypoints") || sp_doc.child("lights") || sp_doc.child("tagged_items") || sp_doc.child("object_states") ||
 			sp_doc.child("ambient_emitters")))
 			sp_doc.save(sp_doc_path).check();

@@ -170,31 +170,10 @@ float retailRangeModifier(float distance, int perception, RetailRangeClass range
 						  float light = 1.0f, float radii_tiles = retail_lab_radii_tiles);
 
 // Light factor of the hit roll (BOS.exe 0x6164de..0x616546): the light level at the target
-// (0x4f2e40) plus 0.2 per Night Vision rank of the attacker ("reduce the overall darkness level
-// by 20%", perk.txt), clamped to [0, 1]. It scales the penalty-free range only, so point-blank
-// shots are unchanged at night. Retail samples the map's lights; FreeFT uses the campaign clock
-// (retailClockLight). Light values are fitted with the surface-distance range penalty above.
-// MEASURED (FINDINGS R4.3, d 10, PE5): night 0.52 on m02 / m22 / b05 (hit 20 -> L in
-// (0.506, 0.531]); R3.5's random map at 20:11 was darker, 0.45 (every R3.5 point fits).
-constexpr float retail_night_light = 0.52f;
-constexpr float retail_r35_night_light = 0.45f;
-float retailLightFactor(bool night, int night_vision_ranks);
-float retailLightFactor(float ambient, int night_vision_ranks);
-// Ambient light by the clock (FINDINGS R4.3, m02, one reading per hour): night (18:00-06:00)
-// 0.52; dawn 06:21 0.72 and dusk 17:21 0.62 (hit 28 / 24); 07:00-17:00 1.0. Linear between
-// the measured points, the ramp ends taken at the whole hours. Point lights (a fire next to the
-// target: 0.98) and indoor maps (b04 at 23:52: 1.0) are not modelled (FreeFT has no light
-// sources / indoor flag; the zone light data of the .mis is not decoded).
-float retailClockLight(int hours, int minutes);
-// Light level at an entity, BOS.exe 0x4f2e40 (stored at entity+0x15f): 1 for entities without
-// lighting; else a trace toward the sun (world+0x79, x60) decides shadow; colour = ambient
-// (world+0x6d) in shadow, (ambient + 2 x sun colour (world+0x61)) / 3 in sunlight, plus the
-// map's point lights whose box contains the entity (0x4f22c0, per-light falloff vfunc, not
-// decoded); L = clamp(0.5 x (r + g + b), 0, 1). The hit roll adds 0.2 x Night Vision.
-// FreeFT has no per-map ambient / sun data yet (converter), so retailLightFactor keeps the
-// measured day / night values; this is the runtime formula for when it does.
-float retailLightLevel(const float ambient[3], const float sun[3], bool in_shadow,
-					   const float point_lights[3]);
+// (0x4f2e40, retail_light.h retailLightAt) plus 0.2 per Night Vision rank of the attacker
+// ("reduce the overall darkness level by 20%", perk.txt), clamped to [0, 1]. It scales the
+// penalty-free range only, so point-blank shots are unchanged at night.
+float retailLightFactor(float light, int night_vision_ranks);
 
 // Minimum range (BOS.exe 0x5dbc30 / 0x611470): an attack with an "OnlyLong" mode closer than
 // 15 retail tiles fails with CombatTooClose ("Target is too close.", combat.txt

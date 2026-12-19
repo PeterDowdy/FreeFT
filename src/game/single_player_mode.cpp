@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/single_player_mode.h"
+#include "game/retail_light.h"
 #include "game/impact.h"
 #include "audio/device.h"
 #include "game/actor.h"
@@ -1629,6 +1630,18 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		(!campaignState().world_delta.map_name.empty() &&
 		 campaignState().world_delta.map_name == map_name);
 
+	// Retail map start hour (BOS.exe 0x4f2c10 -> 0x4f2c80, world+0x62f / +0x630): loading the
+	// map moves the clock forward to that hour, minutes kept (bunker04 / 05: 23:xx on every
+	// visit, FINDINGS R4.3). Not when a save restores the mission; the tutorials keep theirs.
+	if(const auto &lighting = m_world.retailLighting();
+	   !is_mid_mission_restore && !is_tut && lighting.has_start_hour && lighting.start_hour >= 0) {
+		auto &cs = campaignState();
+		i64 clock = retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes);
+		cs.campaign_hours += int((retailClockAtHour(clock, lighting.start_hour) - clock) / 3600000);
+		for(; cs.campaign_hours >= 24; cs.campaign_hours -= 24)
+			cs.campaign_days++;
+	}
+
 	for(int i = 0; i < (int)spawn_names.size(); i++) {
 		SoldierRPG &rpg = soldierRPG(spawn_names[i]);
 		rpg.ap = rpg.max_ap;
@@ -2184,13 +2197,28 @@ float SinglePlayerMode::hitLightFactor(EntityRef attacker, const Entity *target,
 		else
 			full_light = static_cast<const Actor *>(target)->npcGlows();
 	}
-	return retailLightFactor(full_light ? 1.0f : clockLight(),
+	return retailLightFactor(full_light ? 1.0f : lightAt(target),
 							 rpg ? perkRank(*rpg, "Night Vision") : 0);
 }
 
-float SinglePlayerMode::clockLight() const {
+float SinglePlayerMode::mpHitLightFactor(const World &world, const SoldierRPG *sheet,
+										 const Entity *target, const Weapon &weapon) {
+	bool full_light = isNightScope(weapon) || (sheet && hasTrait(*sheet, "Glowing One"));
+	if(!full_light && target && target->typeId() == EntityId::actor)
+		if(const SoldierRPG *trpg = static_cast<const Actor *>(target)->combatSheet())
+			full_light = hasTrait(*trpg, "Glowing One") || trpg->radiation >= 400;
+	float light = full_light || !target ? 1.0f : retailLightAt(world, *target);
+	return retailLightFactor(light, sheet ? perkRank(*sheet, "Night Vision") : 0);
+}
+
+i64 SinglePlayerMode::retailClock() const {
 	const auto &cs = campaignState();
-	return retailClockLight(cs.campaign_hours, cs.campaign_minutes);
+	return retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes);
+}
+
+float SinglePlayerMode::lightAt(const Entity *entity) const {
+	// BOS.exe 0x5e0ce0 -> 0x4f2e40 at the entity's origin (feet, bbox centre)
+	return entity ? retailLightAt(m_world, *entity, retailClock()) : 1.0f;
 }
 
 bool SinglePlayerMode::firesFromMovingVehicle(EntityRef ref) const {
@@ -2218,9 +2246,9 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 	const Actor *sneaker = m_world.refEntity<Actor>(target);
 	if(!sneaker)
 		return false;
-	// Retail lighting is per mission; FreeFT uses the campaign clock (see hitLightFactor)
+	// Light at the sneaker (0x5a2120 -> 0x5e0ce0)
 	return !sneakSpotted(*observer, *sneaker, *rpg, soldierRPGForEntity(observer->ref()),
-						 clockLight(), false);
+						 lightAt(sneaker), false);
 }
 
 bool SinglePlayerMode::sneakSpotted(const Entity &observer, const Actor &sneaker,
@@ -2957,13 +2985,17 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 // - not Broken (vfunc 0x1b0 = byte +0x18a) -> log_repairDoesntNeed;
 // - Repair skill roll (0x60fd60 with the raw skill, no difficulty, no tool kit needed or used);
 // - failure -> log_repairFail;
-// - success: vfunc 0x1b4 clears Broken, log_repair, and clamp(15, 15, 150) = 15 XP the first
-//   time the item is repaired (item byte +0x189; FreeFT's ItemState has no such flag, so
-//   every successful repair gives the 15 XP).
-string SinglePlayerMode::repairItem(Actor *user, const Item &item) {
+// - success: vfunc 0x1b4 clears Broken, log_repair; clamp(15, 15, 150) = 15 XP only while the
+//   item's "xpflag" (byte +0x189) is clear, and the flag is then set: an item gives repair XP
+//   once. <amount> (formatter 0x62e0e0: result+8 = -1, so result+0x18 = the XP) is the XP
+//   given: "... repaired for 15 points of damage." the first time, "for 0" afterwards.
+// `store` puts the repaired item back where it came from (hand, pack or the ground).
+string SinglePlayerMode::repairItemWith(Actor *user, const Item &item,
+										const std::function<bool(const Item &)> &store) {
 	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
 	if(!rpg || user->isDead() || item.isDummy())
 		return "";
+	int xp = 0;
 	auto line = [&](const char *key, const char *fallback) {
 		string text = locale::get(key, fallback);
 		auto sub = [&](const string &tag, const string &val) {
@@ -2972,7 +3004,7 @@ string SinglePlayerMode::repairItem(Actor *user, const Item &item) {
 		};
 		sub("<user>", combat_text::actorName(user));
 		sub("<thing>", item.name());
-		sub("<amount>", "0");
+		sub("<amount>", toString(xp));
 		return text;
 	};
 	if(!chargeSkillAP(*rpg, int(SkillId::repair)))
@@ -2983,22 +3015,55 @@ string SinglePlayerMode::repairItem(Actor *user, const Item &item) {
 		return line("log_repairFail", "<user> failed to repair that.");
 	Item fixed = item;
 	fixed.setBroken(false);
-	auto &inv = const_cast<ActorInventory &>(user->inventory());
-	bool done = false;
-	for(int hand = 0; hand < ActorInventory::num_hands && !done; hand++)
-		if(!inv.handEmpty(hand) && inv.handItem(hand) == item) {
-			inv.replaceHandItem(hand, fixed);
-			done = true;
-		}
-	if(!done) {
+	if(!item.xpFlag()) {
+		xp = retailSkillXP(15);
+		fixed.setXpFlag(true);
+	}
+	if(!store(fixed))
+		return "";
+	if(xp > 0)
+		awardXP(xp, "Repair", user->ref());
+	return line("log_repair", "<thing> was repaired for <amount> points of damage.");
+}
+
+string SinglePlayerMode::repairItem(Actor *user, const Item &item) {
+	if(!user)
+		return "";
+	return repairItemWith(user, item, [&](const Item &fixed) {
+		auto &inv = const_cast<ActorInventory &>(user->inventory());
+		for(int hand = 0; hand < ActorInventory::num_hands; hand++)
+			if(!inv.handEmpty(hand) && inv.handItem(hand) == item) {
+				inv.replaceHandItem(hand, fixed);
+				return true;
+			}
 		int id = inv.find(item);
 		if(id == -1)
-			return "";
+			return false;
 		inv.remove(id, 1);
 		inv.add(fixed, 1);
-	}
-	awardXP(retailSkillXP(15), "Repair", user->ref());
-	return line("log_repair", "<thing> was repaired for <amount> points of damage.");
+		return true;
+	});
+}
+
+// The Repair skill aimed at an item on the ground (the item's own 0x5c2730, as for one carried).
+// A stack of several is split: the repaired one stays on the ground next to the rest.
+string SinglePlayerMode::repairGroundItem(Actor *user, EntityRef item_ref) {
+	auto *entity = m_world.refEntity<ItemEntity>(item_ref);
+	if(!user || !entity)
+		return "";
+	Item item = entity->item();
+	return repairItemWith(user, item, [&](const Item &fixed) {
+		auto *ground = m_world.refEntity<ItemEntity>(item_ref);
+		if(!ground)
+			return false;
+		if(ground->count() <= 1) {
+			ground->item() = fixed;
+			return true;
+		}
+		ground->setCount(ground->count() - 1);
+		m_world.addNewEntity<ItemEntity>(ground->pos(), fixed, 1);
+		return true;
+	});
 }
 
 string SinglePlayerMode::canonicalVehicleType(const string &name) {
@@ -4457,9 +4522,10 @@ bool SinglePlayerMode::detectHostilities() const {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
 		if(!ent || ent->isDead() || ent->factionId() <= 0)
 			continue;
+		// MEASURED (retail4 R4.7): hostiles engaged when END CMBT was pressed keep fighting in
+		// real time without restarting combat (pruned once they drop their PC target)
 		if(std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref()) !=
-			   m_end_combat_ignored.end() &&
-		   ent->currentOrder() != OrderTypeId::attack)
+		   m_end_combat_ignored.end())
 			continue;
 		if(const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI())) {
 			EntityRef tref = brain->target();
@@ -4486,9 +4552,6 @@ void SinglePlayerMode::noteEngagedHostiles() {
 		if(std::find(m_combat_engaged.begin(), m_combat_engaged.end(), ent->ref()) ==
 		   m_combat_engaged.end())
 			m_combat_engaged.push_back(ent->ref());
-		auto ig = std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref());
-		if(ig != m_end_combat_ignored.end() && ent->currentOrder() == OrderTypeId::attack)
-			m_end_combat_ignored.erase(ig);
 	}
 }
 
@@ -4509,6 +4572,18 @@ void SinglePlayerMode::flushTBKillXP() {
 }
 
 void SinglePlayerMode::updateCombatState(double time_diff) {
+	// END CMBT's ignored hostiles count again once they have dropped their PC target
+	m_end_combat_ignored.erase(
+		std::remove_if(m_end_combat_ignored.begin(), m_end_combat_ignored.end(),
+					   [&](EntityRef ref) {
+						   const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(ref);
+						   const auto *brain = ent ? dynamic_cast<const ActorBrain *>(ent->AI()) : nullptr;
+						   const ThinkingEntity *tgt = brain && brain->target() ?
+														   m_world.refEntity<ThinkingEntity>(brain->target()) :
+														   nullptr;
+						   return !ent || ent->isDead() || !tgt || tgt->isDead() || tgt->factionId() != 0;
+					   }),
+		m_end_combat_ignored.end());
 	bool hostile = detectHostilities();
 	if(hostile) {
 		m_combat_quiet_time = 0.0;
@@ -4551,8 +4626,8 @@ bool SinglePlayerMode::requestEndCombat() {
 		return false;
 	// MEASURED (FINDINGS R3.6): END CMBT ends combat at once, even with a hostile in plain view,
 	// which then stays passive in real time. It never refuses: the locale has no "wish to
-	// continue" string and the WEndCombat widget only draws end_turn / other_turn (bin4); a
-	// hostile that is attacking restarts combat with its next attack.
+	// continue" string and the WEndCombat widget only draws end_turn / other_turn (bin4).
+	// MEASURED (retail4 R4.7): hostiles attacking at that moment keep attacking in real time.
 	vector<EntityRef> in_view;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);

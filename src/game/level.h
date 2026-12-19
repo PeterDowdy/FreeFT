@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/entity_map.h"
+#include "game/retail_light.h"
 #include "game/tile_map.h"
 #include "occluder_map.h"
 
@@ -20,6 +21,13 @@ class Level {
 
 	TileMap tile_map;
 	EntityMap entity_map;
+	// Retail light data of the converted map (<retail_lighting>, map or .sp.xml layer)
+	RetailMapLighting retail_lighting;
+	// Retail "Climbable" tile instances (instance flag 0x10, kept by the converter as the
+	// <climbable_tiles> node of the map or of its .sp.xml layer): min corners. Empty and
+	// has_climbable_tiles == false for maps converted without it.
+	vector<int3> climbable_tiles;
+	bool has_climbable_tiles = false;
 };
 
 }
