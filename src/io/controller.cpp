@@ -1717,6 +1717,7 @@ void Controller::openHubModal(HubModal modal) {
 
 void Controller::closeHubModal() {
 	m_hub_modal = HubModal::none;
+	m_barter_drag = {};
 	m_cc_editing_name = false;
 	m_modal_status.clear();
 	m_charsheet_has_snapshot = false;
@@ -2002,36 +2003,73 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			scrollPane(mpos.x >= lay.barter().ex(), event.mouseWheel() > 0 ? -step : step);
 			return;
 		}
+		auto unstage = [&](bool trader, int i) {
+			if(!trader && i < (int)m_barter.player_offer.size() &&
+			   !(qm && m_barter.player_offer[i].is_money)) {
+				m_barter.removePlayerOffer(i);
+				refreshBarterTable();
+			}
+			if(trader && i < (int)m_barter.trader_offer.size() && !m_barter.trader_offer[i].auto_scrip) {
+				m_barter.removeTraderOffer(i);
+				refreshBarterTable();
+			}
+		};
+		// Drag & drop (retail, Manual p. 24): items go from an inventory to its owner's side of
+		// the table and back, "only ... into the inventory of their current owner". A press
+		// without a drag keeps the click-to-move.
+		if(event.mouseButtonUp(InputButton::left) && m_barter_drag.active) {
+			auto drag = m_barter_drag;
+			m_barter_drag = {};
+			float2 mpos = float2(event.mousePos());
+			bool trader = drag.pane == 1 || drag.pane == 3;
+			bool from_table = drag.pane >= 2;
+			FRect table(lay.offerCell(trader, 0).min() - float2(6.0f),
+						lay.offerCell(trader, BarterLayout::offer_page - 1).max() + float2(6.0f, 30.0f));
+			FRect column(lay.cell(trader, 0).min() - float2(10.0f, 30.0f),
+						 lay.cell(trader, page - 1).max() + float2(10.0f, 30.0f));
+			if(distance(mpos, drag.start) < 4.0f) {
+				if(from_table)
+					unstage(trader, drag.index);
+				else
+					stage(trader, drag.index);
+			} else if(!from_table && pointInRect(mpos, table)) {
+				stage(trader, drag.index);
+			} else if(from_table && pointInRect(mpos, column)) {
+				unstage(trader, drag.index);
+			}
+			return;
+		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
+			auto startDrag = [&](int pane, int index) {
+				m_barter_drag.active = true;
+				m_barter_drag.pane = pane;
+				m_barter_drag.index = index;
+				m_barter_drag.start = mpos;
+			};
 			for(int i = 0; i < page; i++) {
 				if(pointInRect(mpos, lay.cell(false, i))) {
 					int idx = m_merchant_sell_scroll + i;
 					if(idx < (int)shown.size())
-						stage(false, shown[idx]);
+						startDrag(0, shown[idx]);
 					return;
 				}
 				if(pointInRect(mpos, lay.cell(true, i))) {
 					int idx = m_merchant_buy_scroll + i;
 					if(idx < (int)shown_t.size())
-						stage(true, shown_t[idx]);
+						startDrag(1, shown_t[idx]);
 					return;
 				}
 			}
 			for(int i = 0; i < BarterLayout::offer_page; i++) {
 				if(pointInRect(mpos, lay.offerCell(false, i))) {
-					if(i < (int)m_barter.player_offer.size() &&
-					   !(qm && m_barter.player_offer[i].is_money)) {
-						m_barter.removePlayerOffer(i);
-						refreshBarterTable();
-					}
+					if(i < (int)m_barter.player_offer.size())
+						startDrag(2, i);
 					return;
 				}
 				if(pointInRect(mpos, lay.offerCell(true, i))) {
-					if(i < (int)m_barter.trader_offer.size() && !m_barter.trader_offer[i].auto_scrip) {
-						m_barter.removeTraderOffer(i);
-						refreshBarterTable();
-					}
+					if(i < (int)m_barter.trader_offer.size())
+						startDrag(3, i);
 					return;
 				}
 			}
@@ -8435,6 +8473,39 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	drawButton(lay.offer(), m_barter_gamble ? locale::get("barterGUI_gamble", "GAMBLE") :
 											  locale::get("barterGUI_offer", "OFFER"), can_offer);
 	drawButton(lay.close(), locale::get("genericGui_done", "DONE"), true);
+
+	// The item being dragged follows the cursor
+	if(m_barter_drag.active && distance(mpos, m_barter_drag.start) >= 4.0f) {
+		Maybe<Item> dragged;
+		int idx = m_barter_drag.index;
+		switch(m_barter_drag.pane) {
+		case 0:
+			if(actor && idx >= 0 && idx < actor->inventory().size())
+				dragged = actor->inventory()[idx].item;
+			break;
+		case 1:
+			if(idx >= 0 && idx < (int)stock.size())
+				dragged = stock[idx].item;
+			break;
+		case 2:
+			if(idx >= 0 && idx < (int)left_offer.size())
+				dragged = left_offer[idx].item;
+			break;
+		case 3:
+			if(idx >= 0 && idx < (int)right_offer.size())
+				dragged = right_offer[idx].item;
+			break;
+		}
+		FRect uv;
+		if(dragged && !dragged->isDummy())
+			if(auto tex = dragged->guiImage(false, uv)) {
+				float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+				float2 pos = (float2)(int2)(mpos - sz * 0.5f);
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(pos, pos + sz), uv);
+				canvas.setMaterial({});
+			}
+	}
 }
 
 // Free scrolling of the continuous world map: arrow keys, or the mouse at the map's edge
