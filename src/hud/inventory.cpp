@@ -154,9 +154,9 @@ void HudItemButton::onDraw(Canvas2D &out) const {
 		if(m_entry.count > 1) {
 			const auto &font = res::getFont("liberation_16");
 			string text = format("x %", m_entry.count);
-			const float k = 0.62f;
+			const float k = res::textScale(0.62f);
 			float2 tp(rect.ex() - float(font.evalExtents(text).width()) * k,
-					  rect.ey() - 16.0f * k - 1.0f);
+					  rect.ey() - float(font.lineHeight()) * k - 1.0f);
 			out.pushViewMatrix();
 			out.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
 			font.draw(out, float2(0, 0), {Color(235, 235, 235), ColorId::black}, text);
@@ -270,6 +270,7 @@ void HudInventory::cancelDrag() {
 	m_drag_pending = false;
 	m_dragging = false;
 	m_drag_source_btn = nullptr;
+	m_drag_from_armour = false;
 	m_drag_item = Item();
 }
 
@@ -437,7 +438,24 @@ bool HudInventory::onInput(const InputEvent &event) {
 		bool was_dragging = m_dragging;
 		HudItemButton *src_btn = m_drag_source_btn;
 		Item dragged = m_drag_item;
+		bool from_armour = m_drag_from_armour;
 		cancelDrag();
+
+		// The worn armour dragged out of the ARMOR slot goes back to the backpack (Manual p. 20:
+		// items are equipped and taken off by dragging); a click shows its description
+		if(from_armour) {
+			const Actor *actor = m_pc_controller->actor();
+			if(was_dragging && !armourSlotRect().contains(mpos)) {
+				if(actor && !actor->inventory().armour().isDummy()) {
+					m_pc_controller->unequipItem(actor->inventory().armour());
+					playSound(HudSound::item_equip);
+				}
+				updateData();
+			} else if(!was_dragging && !dragged.isDummy()) {
+				m_desc_item = dragged;
+			}
+			return true;
+		}
 
 		if(was_dragging && !dragged.isDummy()) {
 			if(primarySlotRect().contains(mpos)) {
@@ -513,9 +531,13 @@ bool HudInventory::onInput(const InputEvent &event) {
 		if(armourSlotRect().contains(mpos)) {
 			const Actor *actor = m_pc_controller->actor();
 			if(actor && !actor->inventory().armour().isDummy()) {
-				m_pc_controller->unequipItem(actor->inventory().armour());
-				playSound(HudSound::item_equip);
-				updateData();
+				m_drag_pending = true;
+				m_dragging = false;
+				m_drag_source_btn = nullptr;
+				m_drag_from_armour = true;
+				m_drag_item = actor->inventory().armour();
+				m_drag_start_pos = mpos;
+				m_drag_cur_pos = mpos;
 			}
 			return true;
 		}
@@ -538,15 +560,6 @@ bool HudInventory::onInput(const InputEvent &event) {
 
 	if(event.mouseButtonDown(InputButton::right)) {
 		float2 mpos = float2(event.mousePos());
-		if(armourSlotRect().contains(mpos)) {
-			const Actor *actor = m_pc_controller->actor();
-			if(actor && !actor->inventory().armour().isDummy()) {
-				m_pc_controller->unequipItem(actor->inventory().armour());
-				playSound(HudSound::item_equip);
-				updateData();
-			}
-			return true;
-		}
 		if(primarySlotRect().contains(mpos) || secondarySlotRect().contains(mpos)) {
 			performWeaponSwap();
 			return true;
@@ -616,10 +629,13 @@ void HudInventory::updateData() {
 	const Actor *actor = m_pc_controller->actor();
 	const ActorInventory inventory = actor ? actor->inventory() : ActorInventory();
 
+	// Retail (r3_inv, r3_loot): the list holds the backpack and the weapon in hand. The worn
+	// armour is only shown in the ARMOR slot and the loaded ammo stays in the weapon ("Ammo:
+	// 30/30" in the CRT; the loose box next to it keeps its own count).
 	game::ActorInventory temp = inventory;
-	temp.unequip(ItemType::armour);
-	temp.unequip(ItemType::ammo);
-	temp.unequip(ItemType::weapon);
+	const Weapon &hand = inventory.weapon();
+	if(!hand.isDummy() && hand != inventory.dummyWeapon())
+		temp.add(hand, 1);
 
 	new_entries.reserve(temp.size() + 1);
 	bool has_secondary = false;
@@ -627,10 +643,8 @@ void HudInventory::updateData() {
 	for(int n = 0; n < temp.size(); n++) {
 		if(!matchesFilter(temp[n].item))
 			continue;
-		bool is_equipped = inventory.armour() == temp[n].item ||
-						   inventory.weapon() == temp[n].item ||
-						   (!sec.isDummy() && sec == temp[n].item) ||
-						   (inventory.ammo().item == temp[n].item && inventory.ammo().count);
+		bool is_equipped = inventory.weapon() == temp[n].item ||
+						   (!sec.isDummy() && sec == temp[n].item);
 		if(!sec.isDummy() && sec == temp[n].item)
 			has_secondary = true;
 		new_entries.emplace_back(HudItemEntry{temp[n].item, temp[n].count, is_equipped});
@@ -749,7 +763,7 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	int rng = w.proto().retailDisplayRange();
 
 	// Retail CRT type is ~10 px: liberation_16 drawn at 2/3 scale
-	const float k = 0.66f;
+	const float k = res::textScale(0.66f);
 	Color crt_col(110, 235, 110, (u8)(255 * a));
 	Color crt_shadow(0, 0, 0, (u8)(160 * a));
 	auto text = [&](float x, float y, const string &str, bool right = false) {
@@ -893,8 +907,9 @@ void HudInventory::onDraw(Canvas2D &out) const {
 					  {(IColor)mulAlpha(FColor(0.88f, 0.75f, 0.30f, 1.0f), a),
 					   (IColor)mulAlpha(ColorId::black, a), HAlign::center, VAlign::center},
 					  "ARMOR");
-			drawSlot(arm_rect, "", "", inv.armour(),
-					 FColor(0.42f, 0.86f, 1.0f, 1.0f), drag_armor);
+			bool armour_lifted = m_drag_from_armour && m_dragging;
+			drawSlot(arm_rect, "", "", armour_lifted ? Item() : (const Item &)inv.armour(),
+					 FColor(0.42f, 0.86f, 1.0f, 1.0f), drag_armor && !armour_lifted);
 
 			FRect r = rect();
 			auto *sp = SinglePlayerMode::activeInstance();
@@ -906,7 +921,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				drawRetailCharacterCrt(out, r.min(), actor, a);
 			} else {
 				// Item description in the CRT (Manual p. 20): name, then the description text
-				const float k = 0.66f;
+				const float k = res::textScale(0.66f);
 				FRect crt = crtRect();
 				Color crt_col(110, 235, 110, (u8)(255 * a));
 				Color crt_shadow(0, 0, 0, (u8)(160 * a));
@@ -976,7 +991,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 			// Retail: small green CRT type at the bottom of the bay
 			string w_str = stdFormat("Total Wt: %.0f/%.0f", cur_w, max_w);
 			{
-				const float k = 0.66f;
+				const float k = res::textScale(0.66f);
 				out.pushViewMatrix();
 				out.mulViewMatrix(translation(float3(r.x() + 24.0f, r.y() + 424.0f, 0.0f)) *
 								  scaling(float3(k, k, 1.0f)));

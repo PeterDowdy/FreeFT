@@ -91,6 +91,7 @@ class HudInventory : public HudLayer {
 	bool m_drag_pending = false;
 	bool m_dragging = false;
 	HudItemButton *m_drag_source_btn = nullptr;
+	bool m_drag_from_armour = false;
 	Item m_drag_item;
 	float2 m_drag_start_pos;
 	float2 m_drag_cur_pos;
