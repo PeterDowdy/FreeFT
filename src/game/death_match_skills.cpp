@@ -274,7 +274,8 @@ string DeathMatchServer::toggleMpSneak(int client_id, Actor &actor) {
 			const Actor *other = m_world.refEntity<Actor>(n);
 			if(!other || other->isDead() || !mpEnemies(m_world, *other, actor))
 				continue;
-			if(SinglePlayerMode::sneakSpotted(*other, actor, *rpg, other->combatSheet(), night,
+			if(SinglePlayerMode::sneakSpotted(*other, actor, *rpg, other->combatSheet(),
+												 night ? retail_night_light : 1.0f,
 											  true) &&
 			   losTo(m_world, *other, actor))
 				return reasonLine("failedSneak", "You cannot sneak while enemies can detect you.",
@@ -316,7 +317,8 @@ void DeathMatchServer::tickSneak() {
 				if(!other || other->isDead() || !mpEnemies(m_world, *other, *actor))
 					continue;
 				spotted = SinglePlayerMode::sneakSpotted(*other, *actor, *rpg,
-														 other->combatSheet(), night, true) &&
+														 other->combatSheet(),
+												 night ? retail_night_light : 1.0f, true) &&
 						  losTo(m_world, *other, *actor);
 			}
 			if(!spotted)

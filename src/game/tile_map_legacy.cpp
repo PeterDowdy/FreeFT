@@ -428,6 +428,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		struct WaypointSpec {
 			float3 pos;
 			string tag;
+			// Retail WayPoint fields (controller route records, 0x52ebf0 / 0x532b40 / 0x5243c0):
+			// Waypoint Index (default 0), Next Waypoint List ("0,1,3"; "-1": none), Pause
+			// Time, Action, Repeat Action, Use Direction (waypoint_dir.ent) and its facing
+			int index = 0;
+			string next;
+			float pause = 0.0f;
+			string action;
+			bool repeat = false, use_dir = false;
+			float angle = 0.0f;
 		};
 		struct LightSpec {
 			float3 pos;
@@ -1114,14 +1123,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				auto player = ent_table.integer(ent, "Player Index");
 				if(!player)
 					continue;
-				// Mobility (+0x21f, default 10) and Controller Type (+0x1b1, default Stationary)
+				// Mobility (+0x21f, default 10), Controller Type (+0x1b1, default Stationary),
+				// Group Move (+0x1c1), Rand Move (+0x1c2) and Move Target Tag (+0x1b5: the
+				// waypoint tag of Waypoints routes, the leader's tag for Follow; last, it may
+				// contain spaces)
 				string type = ent_table.str(ent, "Controller Type");
 				retail_ai_by_player.emplace(
-					*player, format("% % % % %", ent_table.integer(ent, "Aggression").orElse(10),
+					*player, format("% % % % % % % %", ent_table.integer(ent, "Aggression").orElse(10),
 									ent_table.integer(ent, "Move Type Priority").orElse(0),
 									ent_table.integer(ent, "Communicate").orElse(10),
 									ent_table.integer(ent, "Mobility").orElse(10),
-									type.empty() ? string("Stationary") : type));
+									type.empty() ? string("Stationary") : type,
+									ent_table.flag(ent, "Group Move") ? 1 : 0,
+									ent_table.flag(ent, "Rand Move") ? 1 : 0,
+									ent_table.str(ent, "Move Target Tag")));
 			}
 			// Item protos by retail Tag Name (lower case): a Looter only loots corpses that
 			// carry an item tagged with its controller's "Item Tag"
@@ -1451,7 +1466,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					string wp_tag = !tag_name.empty() ?
 										tag_name :
 										(!display_name.empty() ? display_name : string("Waypoint"));
-					waypoints.push_back(WaypointSpec{float3(fx, fy, fz), std::move(wp_tag)});
+					WaypointSpec wp{float3(fx, fy, fz), std::move(wp_tag)};
+					if(ent_class == "WayPoint") {
+						wp.index = ent_table.integer(ent, "Waypoint Index").orElse(0);
+						wp.next = ent_table.str(ent, "Next Waypoint List");
+						wp.pause = ent_table.real(ent, "Pause Time").orElse(0.0f);
+						wp.action = ent_table.str(ent, "Action");
+						wp.repeat = ent_table.flag(ent, "Repeat Action");
+						wp.use_dir = ent_table.flag(ent, "Use Direction");
+						wp.angle = angle;
+					}
+					waypoints.push_back(std::move(wp));
 					continue;
 				}
 
@@ -2567,6 +2592,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(!wp.tag.empty())
 					node.addAttrib("tag", ed_doc.own(wp.tag));
 				node.addAttrib("pos", wp.pos);
+				if(wp.index != 0)
+					node.addAttrib("index", wp.index);
+				if(!wp.next.empty())
+					node.addAttrib("next", ed_doc.own(wp.next));
+				if(wp.pause != 0.0f)
+					node.addAttrib("pause", wp.pause);
+				if(!wp.action.empty() && wp.action != "None")
+					node.addAttrib("action", ed_doc.own(wp.action));
+				if(wp.repeat)
+					node.addAttrib("repeat", 1);
+				if(wp.use_dir) {
+					node.addAttrib("use_dir", 1);
+					node.addAttrib("angle", wp.angle);
+				}
 			}
 		}
 

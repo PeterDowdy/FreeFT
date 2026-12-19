@@ -423,6 +423,28 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 	// Critical miss "damaging his weapon": the weapon becomes Broken, not destroyed
 	check(actor->breakEquippedWeapon() && inv.weapon().isBroken() && !inv.handEmpty(0),
 		  "damaged weapon is Broken and stays in the hand");
+
+	// Retail item Repair (0x5c2730): Repair skill on the Broken weapon clears the flag
+	{
+		int old_repair = rpg.skills[int(SkillId::repair)];
+		rpg.skills[int(SkillId::repair)] = 0;
+		rpg.ap = 100.0f;
+		Item broken = inv.handItem(0);
+		sp.repairItem(actor, broken);
+		check(inv.weapon().isBroken(), "Repair 0: the roll fails, the weapon stays Broken");
+		rpg.skills[int(SkillId::repair)] = 95;
+		bool fixed = false;
+		for(int n = 0; n < 40 && !fixed; n++) {
+			rpg.ap = 100.0f;
+			sp.repairItem(actor, inv.handItem(0));
+			fixed = !inv.weapon().isBroken();
+		}
+		check(fixed && !inv.handEmpty(0), "Repair 95: the weapon is repaired in the hand");
+		rpg.ap = 100.0f;
+		string msg = sp.repairItem(actor, inv.handItem(0));
+		check(msg.find("does not need") != string::npos, "repairing a sound weapon: doesn't need");
+		rpg.skills[int(SkillId::repair)] = old_repair;
+	}
 	return failures;
 }
 

@@ -82,6 +82,25 @@ enum class RetailRangeClass { short_range, long_range, scoped, only_long };
 // (retail_lab/FINDINGS.md §4) are in those units.
 constexpr float world_units_per_retail_tile = 4.0f;
 
+// Retail distance 0x61bbc0 (combat10): the surface distance between two entities in retail
+// tiles, max(0.001, centre distance - r1 - r2) with r = (bbox x + bbox z) * 0.25 * 0.25 per
+// entity (bbox in retail sprite units = FreeFT units; the scale 0x8bd194 is set to 1/4 by the
+// static initialiser 0x61c120). Against a non-living entity only the attacker's radius is
+// subtracted (distance to the point). 0x615e80 uses d = 1.5 x this (constant 0x809580) for
+// the close bonus, range penalty, melee defence and prone terms; the range end (0x617ac2),
+// minimum range (0x611470) and the bystander function 0x617b90 use it unscaled.
+// The measured fits (FINDINGS §4: close bonus 34.67 - 7.67 c, range penalty 6 c - K PE - 4 on
+// the centre distance c) are exactly this with Mick (3x3) and Farsight (2x2): r1 + r2 = 0.625.
+constexpr float retail_lab_radii_tiles = 0.625f;
+inline float retailBBoxRadiusTiles(float bbox_x, float bbox_z) {
+	return (bbox_x + bbox_z) * 0.0625f;
+}
+float retailSurfaceDistanceTiles(float centre_distance /*FreeFT units*/, float radii_tiles);
+// 0x615e80's distance: 1.5 x retailSurfaceDistanceTiles.
+inline float retailHitDistance(float centre_distance, float radii_tiles) {
+	return 1.5f * retailSurfaceDistanceTiles(centre_distance, radii_tiles);
+}
+
 struct HitChanceParams {
 	int skill = 0;		   // weapon skill % for the mode (Small/Big/Energy/Unarmed/Melee/Throwing)
 	int perception = 5;	   // attacker PE (Sharpshooter adds +2 before calling)
@@ -106,6 +125,10 @@ struct HitChanceParams {
 	bool target_large = false;	 // target bbox volume > 81
 	float height_above = 0.0f;	 // attacker feet y - aim point y, FreeFT units
 	float max_range_tiles = 0.0f; // weapon mode range (tiles), for the range-end scaling
+	// Bounding radii of attacker + target in retail tiles (retailBBoxRadiusTiles), subtracted
+	// from the centre distance by 0x61bbc0. Default: the retail_lab rig (Mick 3x3 + Farsight
+	// 2x2 = 0.625), which every measured hit chance used.
+	float radii_tiles = retail_lab_radii_tiles;
 };
 
 // Additive geometry terms of the retail hit function 0x615e80, in points:
@@ -122,32 +145,47 @@ struct HitChanceParams {
 int retailHitGeometryModifier(const HitChanceParams &params);
 // Range end (0x617ac2..0x617b23): with a weapon range R > 15 tiles and r = tiles / R in
 // (0.8, 1.001), the clamped chance becomes trunc((1 - r) * chance * 5).
-int retailRangeEndScaling(int chance, float distance /*FreeFT units*/, float max_range_tiles);
+int retailRangeEndScaling(int chance, float distance /*FreeFT units*/, float max_range_tiles,
+						  float radii_tiles = retail_lab_radii_tiles);
 
 // Retail cap: "No attack can have more than a 95% chance of success" (Manual p.30).
 constexpr int max_hit_chance = 95;
 
-// Retail measured range terms (retail_lab/FINDINGS.md §4/8), in percentage points.
-// Distance is in FreeFT world units (Euclidean, converted to retail tiles internally).
-// Close bonus: max(0, 34.67 - 7.67*d), independent of PE. Short-range weapons only
-// (FINDINGS R2.4b: a hunting rifle / sniper rifle at 1 tile shows the base %).
-float retailCloseBonus(float distance);
-float retailCloseBonus(float distance, RetailRangeClass range_class);
-// Range penalty: max(0, 6*d - L*(K*PE + 4)), K = 8 Short, 16 Long / Only Long, 20 Scoped
-// (all measured, FINDINGS §4 and R2.4b); L = light factor (1 in daylight, FINDINGS R3.5).
+// Retail range terms of 0x615e80, in percentage points. Distance is the centre distance in
+// FreeFT world units; d = retailHitDistance(distance, radii) (1.5 x the 0x61bbc0 surface
+// distance, see above).
+// Close bonus (0x617a01): trunc(30 * (1 - d / 6)) for d < 6, Short-range modes only (Long /
+// Scoped / OnlyLong set the no-bonus flag, 0x61671a; FINDINGS R2.4b).
+float retailCloseBonus(float distance, float radii_tiles = retail_lab_radii_tiles);
+float retailCloseBonus(float distance, RetailRangeClass range_class,
+					   float radii_tiles = retail_lab_radii_tiles);
+// Range penalty (0x61673e..0x61676a): max(0, trunc(4 * d - L * K * PE)), i.e. 6 per surface
+// tile beyond the free range L * K * PE / 6, K = 8 Short, 16 Long, 20 Scoped / Only Long
+// (0x6165cc: 2 / 4 / 5 times 2 PE times 4); L = light factor. With r1 + r2 = 0.625 this is the
+// measured 6 c - K PE - 4 (FINDINGS §4, R2.4b, R3.5) to within the truncation.
 float retailRangePenalty(float distance, int perception, RetailRangeClass range_class,
-						 float light = 1.0f);
+						 float light = 1.0f, float radii_tiles = retail_lab_radii_tiles);
 // penalty - close bonus (> 0 lowers the chance, < 0 raises it).
 float retailRangeModifier(float distance, int perception, RetailRangeClass range_class,
-						  float light = 1.0f);
+						  float light = 1.0f, float radii_tiles = retail_lab_radii_tiles);
 
 // Light factor of the hit roll (BOS.exe 0x6164de..0x616546): the light level at the target
 // (0x4f2e40) plus 0.2 per Night Vision rank of the attacker ("reduce the overall darkness level
 // by 20%", perk.txt), clamped to [0, 1]. It scales the penalty-free range only, so point-blank
-// shots are unchanged at night. Retail samples the map's lights; FreeFT uses the campaign clock:
-// daylight 1.0, night 0.49 (MEASURED, FINDINGS R3.5: PE5 free range 7.33 -> 3.6 tiles at 20:11).
-constexpr float retail_night_light = 0.49f;
+// shots are unchanged at night. Retail samples the map's lights; FreeFT uses the campaign clock
+// (retailClockLight). Light values are fitted with the surface-distance range penalty above.
+// MEASURED (FINDINGS R4.3, d 10, PE5): night 0.52 on m02 / m22 / b05 (hit 20 -> L in
+// (0.506, 0.531]); R3.5's random map at 20:11 was darker, 0.45 (every R3.5 point fits).
+constexpr float retail_night_light = 0.52f;
+constexpr float retail_r35_night_light = 0.45f;
 float retailLightFactor(bool night, int night_vision_ranks);
+float retailLightFactor(float ambient, int night_vision_ranks);
+// Ambient light by the clock (FINDINGS R4.3, m02, one reading per hour): night (18:00-06:00)
+// 0.52; dawn 06:21 0.72 and dusk 17:21 0.62 (hit 28 / 24); 07:00-17:00 1.0. Linear between
+// the measured points, the ramp ends taken at the whole hours. Point lights (a fire next to the
+// target: 0.98) and indoor maps (b04 at 23:52: 1.0) are not modelled (FreeFT has no light
+// sources / indoor flag; the zone light data of the .mis is not decoded).
+float retailClockLight(int hours, int minutes);
 // Light level at an entity, BOS.exe 0x4f2e40 (stored at entity+0x15f): 1 for entities without
 // lighting; else a trace toward the sun (world+0x79, x60) decides shadow; colour = ambient
 // (world+0x6d) in shadow, (ambient + 2 x sun colour (world+0x61)) / 3 in sunlight, plus the
@@ -162,7 +200,8 @@ float retailLightLevel(const float ambient[3], const float sun[3], bool in_shado
 // 15 retail tiles fails with CombatTooClose ("Target is too close.", combat.txt
 // CombatFailTooClose). No retail weapon mode uses OnlyLong.
 float retailMinimumRange(RetailRangeClass range_class);
-bool retailTooClose(float distance /*FreeFT units*/, RetailRangeClass range_class);
+bool retailTooClose(float distance /*FreeFT units*/, RetailRangeClass range_class,
+					float radii_tiles = retail_lab_radii_tiles);
 
 // Attacker stance bonus, measured (FINDINGS §5): crouch +5, prone +15.
 int retailShooterStanceBonus(int stance /*0 stand, 1 crouch, 2 prone*/);
@@ -402,6 +441,93 @@ inline bool aiAttackFloorActive(bool has_event, double since_event, int aggressi
 								int move_priority) {
 	return !has_event || since_event <= double(aiAttackFloorSeconds(aggression, move_priority));
 }
+
+// ---------------------------------------------------------------------------
+// Retail Controller move types (BOS.exe controller_types.cpp, ai11)
+// ---------------------------------------------------------------------------
+// Controller vfunc 0x248 (0x52bc40) for Waypoints / RandomWaypoints / Follow: v = the destination
+// minus the point of the unit nearest to it (retail tiles, y up). |v.y| > 1: go to the
+// destination, weight Mobility * 0.1. Otherwise a leg of >= 5 tiles of a unit with Mobility < 9
+// is cut short: the unit goes Mobility / 9 of the way (when it is inside its Working Zone,
+// 0x4ffdd0; every retail controller has the default zone "Anywhere" = the whole map, so this
+// always holds) and the weight is Mobility * 0.1. Else the whole way with weight 1.
+struct AIWanderStep {
+	float weight;
+	float fraction; // part of v to walk, measured from the unit's position; 1: the destination
+};
+AIWanderStep aiControllerStep(const float v[3], int mobility, bool in_working_zone);
+// 0x5322d0: arrival radius around the current waypoint: a third of the leg from the previous
+// waypoint (5 tiles if it has no successors), clamped to 2..6 tiles. Routes of fewer than 2
+// nodes: 2 tiles; Follow: a third of the Working Zone's width + depth (whole map: 6).
+inline float aiWaypointArrivalRadius(float leg_tiles) {
+	float r = leg_tiles * (1.0f / 3.0f);
+	if(r >= 6.0f)
+		r = 6.0f;
+	return r < 2.0f ? 2.0f : r;
+}
+// MoveWander start (0x51c486..0x51c500): the unit runs when the controller weight is above 7
+// (Follow / Group Move units that fell behind: 10), when the Controller's Move Type Priority is
+// above 8 or in turn-based mode; else it walks.
+inline bool aiWanderRuns(float weight, int move_priority, bool turn_based) {
+	return weight > 7.0f || move_priority > 8 || turn_based;
+}
+// Controller vfunc 0x23c (0x52b5b0): MoveWander wait. Stationary: random 10..30 s (x 0.1 with
+// "Rand Move"); other types: the current waypoint's Pause Time, or 20 - 2 * Mobility s if it
+// has none.
+float aiWanderWaitSeconds(bool stationary, int mobility, bool rand_move, float roll, float pause);
+// Controller vfunc 0x274 (0x52b920): a Stationary unit whose Move Type Priority is above 8 never
+// moves.
+inline bool aiControllerCanMove(bool stationary, int move_priority) {
+	return !(move_priority > 8 && stationary);
+}
+// 0x532b40: next waypoint of Waypoints routes: a random entry of the current node's Next
+// Waypoint List (-1 if empty: the route ends); roll in [0, 1).
+int aiNextWaypoint(const int *next_list, int count, float roll);
+// Group Move / Follow formation slot (0x5326e0): 1.5 tiles behind the leader's destination;
+// follower n > 0 stands n tiles to the right (n even) or n + 1 tiles to the left (n odd).
+constexpr float ai_formation_back_tiles = 1.5f;
+inline float aiFormationSide(int slot) {
+	if(slot <= 0)
+		return 0.0f;
+	return slot % 2 == 0 ? float(slot) : -float(slot + 1);
+}
+
+// Target evaluation (0x5203c0 -> 0x520620 -> 0x5206f0): every candidate (the current target,
+// the controller's nearest threat and the unit's known enemies) gets
+//   score = threat_record * 0.1 / 3 + (1 - dist / 30) * 0.5 + (0.5 - alignment * 0.05)
+//           (+ 10 if it carries the controller's "Kill Unit" tag)
+// for hostile alignments (< 0; else 0), x 0.25 if the unit cannot see it. The best score > 0 is
+// the target and the unit's threat value (BaseAI +0x205). threat_record: the controller's
+// threat list value of the target (1 for the first event, + 0.1 for each further one up to
+// 1.5, 0x531b10), 1 when the list has none (0x52d660: 0.1).
+float aiTargetScore(float dist_tiles, int alignment, float threat_record, bool kill_unit_tag,
+					bool visible);
+inline float aiThreatRecordValue(int events) {
+	if(events <= 0)
+		return 1.0f;
+	float v = 1.0f;
+	for(int n = 1; n < events && v < 1.5f; n++)
+		v += 0.1f;
+	return v < 1.5f ? v : 1.5f;
+}
+// Threat value above which Investigate / EatCorpse stop (0x51d983 / 0x51cfa3)
+constexpr float ai_investigate_threat_stop = 0.2f;
+// Investigate after the arrival animation (0x51dd23..0x51de82): the unit walks 10 tiles from
+// where it stands towards the corpse's last attacker (the direction stored when it was hit,
+// actor +0x1092).
+constexpr float ai_investigate_step_tiles = 10.0f;
+// Attack execute (0x51ad7e): a unit hurt past half its HP uses its best healing item with 30 %
+// (actor vfunc 0x300 > 0.5, rand < 0.3, vfunc 0x304)
+inline bool aiAttackHeals(float hp, float max_hp, float roll) {
+	float damage = 1.0f - hp / (max_hp > 0.0f ? max_hp : 1.0f);
+	return damage > 0.5f && roll < 0.3f;
+}
+// Attack hold-fire gate (0x51aeb4): a unit that was moving, has no line of fire (validator flag
+// 0x01) and under 10 % to hit holds its fire for 1.5 s unless its Tactic is Advance.
+inline bool aiAttackHoldsFire(bool was_moving, bool line_of_fire, int chance, AITactic tactic) {
+	return was_moving && !line_of_fire && chance < 10 && tactic != AITactic::advance;
+}
+constexpr float ai_hold_fire_seconds = 1.5f;
 
 // Retail radiation level (0x57ba60): 0 < 100, 1 < 200, 2 < 400, 3 < 600, 4 < 1000, 5 >= 1000
 int retailRadiationLevel(int rads);

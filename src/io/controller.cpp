@@ -4220,6 +4220,25 @@ void Controller::onInput(const InputEvent &event) {
 	auto fireWeaponAtWorldTarget = [&](Entity *explicit_entity) {
 		if(!actor)
 			return;
+		// useHand1 / useHand2 armed the other hand: the checks below (weapon, ammo, mode, AP)
+		// look at that hand while the click is handled; the active hand is put back after
+		int use_hand = m_cursor_mode == CursorMode::attack && m_attack_hand >= 0 &&
+							   m_attack_hand != actor->inventory().activeHand() ?
+						   m_attack_hand :
+						   -1;
+		auto &click_inv = const_cast<ActorInventory &>(actor->inventory());
+		int click_active = click_inv.activeHand();
+		if(use_hand >= 0)
+			click_inv.setActiveHand(use_hand);
+		struct HandGuard {
+			ActorInventory &inv;
+			int hand;
+			bool on;
+			~HandGuard() {
+				if(on)
+					inv.setActiveHand(hand);
+			}
+		} hand_guard{click_inv, click_active, use_hand >= 0};
 		bool shift_held =
 			event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
 		bool want_burst = m_prefer_burst || shift_held;
@@ -4261,6 +4280,8 @@ void Controller::onInput(const InputEvent &event) {
 		auto makeAttack = [&](const Actor *a, Maybe<AttackMode> m, auto target) {
 			auto *order = new AttackOrder(m, target);
 			order->m_kick_special = kickSpecial(a, m);
+			if(a == actor && use_hand >= 0)
+				order->m_hand = use_hand;
 			return order;
 		};
 
@@ -4347,7 +4368,9 @@ void Controller::onInput(const InputEvent &event) {
 				if(!member_actor || member_actor->isDead())
 					continue;
 				const auto &mw = member_actor->inventory().weapon();
-				if(mw.needAmmo() && member_actor->inventory().ammo().count == 0) {
+				// An empty cattle prod still swings (0 damage, FINDINGS R4.11)
+				if(mw.needAmmo() && !mw.hasMeleeAttack() &&
+				   member_actor->inventory().ammo().count == 0) {
 					out_of_ammo_count++;
 					continue;
 				}
@@ -4398,7 +4421,7 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification(locale::get("log_brokenItem", "That item is broken."));
 				return;
 			}
-			if(w.needAmmo() && actor->inventory().ammo().count == 0) {
+			if(w.needAmmo() && !w.hasMeleeAttack() && actor->inventory().ammo().count == 0) {
 				showHudNotification("Out of ammo! Press R to reload.");
 				return;
 			}
@@ -4793,6 +4816,10 @@ bool Controller::handleVehicleCtrlClick(Actor *actor) {
 }
 
 void Controller::update(double time_diff) {
+	if(m_cursor_mode != CursorMode::attack)
+		m_attack_hand = -1; // useHand1 / useHand2 arm only the attack cursor they open
+	hud::HudInventory::s_item_skill_target = m_cursor_mode == CursorMode::skill_target &&
+										m_active_skill_id == 13;
 	updateSaveShot(time_diff);
 	updatePC();
 	// MP steal window: the server caught the thief (its caught counter moved on)
@@ -5230,7 +5257,15 @@ void Controller::update(double time_diff) {
 			auto *sp = singlePlayerMode();
 			EntityRef pc_ref = m_pc_controller ? m_pc_controller->pc().entityRef() : EntityRef();
 			Actor *actor = pc_ref ? m_world->refEntity<Actor>(pc_ref) : nullptr;
-			if(actor && !used_item.isDummy()) {
+			if(actor && !used_item.isDummy() && m_cursor_mode == CursorMode::skill_target &&
+			   m_active_skill_id == 13) {
+				// Skilldex Repair, then a click on a carried item (retail item Repair 0x5c2730)
+				m_cursor_mode = CursorMode::move;
+				m_active_skill_id = -1;
+				string msg = sp->repairItem(actor, used_item);
+				if(!msg.empty())
+					showHudNotification(msg);
+			} else if(actor && !used_item.isDummy()) {
 				string iname = used_item.name();
 				string low = iname;
 				for(char &c : low)

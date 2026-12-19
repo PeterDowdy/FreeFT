@@ -363,8 +363,13 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	// caller of the wake vfunc 0x7b0): damage does not wake them.
 	if(damage > 0.0f && m_dormancy == Dormancy::burrowed)
 		wakeUp();
-	if(damage > 0.0f && source && source != ref() && !isDead())
+	if(damage > 0.0f && source && source != ref() && !isDead()) {
 		m_last_attacker = source;
+		if(const Entity *src = refEntity(source)) {
+			m_attacker_dir = src->pos() - pos();
+			m_attacker_dir.y = 0.0f;
+		}
+	}
 	if(!isClient() && source && source != ref() && clientId() >= 0) {
 		if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
 									  nullptr;
@@ -656,6 +661,13 @@ void Actor::think() {
 	m_move_vec = float3(0, 0, 0);
 }
 
+void Actor::onOrderStart() {
+	if(m_attack_hand_restore >= 0) {
+		m_inventory.setActiveHand(m_attack_hand_restore);
+		m_attack_hand_restore = -1;
+	}
+}
+
 // sets direction
 void Actor::lookAt(const float3 &pos, bool at_once) { //TODO: rounding
 	float3 center = boundingBox().center();
@@ -756,7 +768,11 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		if(sp->isEncumbered(this))
 			encumbered = true;
 	}
-	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered && !isWinded();
+	// Rabid: the cripple / winded getters report nothing (0x551a20..0x551b88)
+	bool rabid = isRabid();
+	leg_crippled = leg_crippled && !rabid;
+	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered &&
+				   (rabid || !isWinded());
 	float speed = m_actor.speeds[can_run ? 3 : (int)m_stance];
 	if(leg_crippled)
 		speed *= 0.55f;
@@ -1238,6 +1254,20 @@ void Actor::fillRetailHitGeometry(HitChanceParams &p, const Entity *target,
 	}
 }
 
+float Actor::retailRadiiTiles(const Entity *target) const {
+	// 0x61bbc0: both bounding radii against a living unit, only the attacker's otherwise
+	FBox box = boundingBox();
+	float radii = retailBBoxRadiusTiles(box.width(), box.depth());
+	const Actor *tactor = target && target->typeId() == EntityId::actor ?
+							  static_cast<const Actor *>(target) :
+							  nullptr;
+	if(tactor && !tactor->isDead() && !tactor->isDying()) {
+		FBox tbox = tactor->boundingBox();
+		radii += retailBBoxRadiusTiles(tbox.width(), tbox.depth());
+	}
+	return radii;
+}
+
 float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 							 int aim_zone) const {
 	if(!target)
@@ -1277,7 +1307,8 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		else if(wmode->range_class == RangeClass::only_long)
 			p.range_class = RetailRangeClass::only_long;
 	}
-	p.distance = distance(pos().xz(), target->pos().xz());
+	p.distance = distance(boundingBox().center().xz(), target->boundingBox().center().xz());
+	p.radii_tiles = retailRadiiTiles(target);
 	if(target->typeId() == EntityId::actor) {
 		const auto *target_actor = static_cast<const Actor *>(target);
 		int ac = target_actor->armorClass();

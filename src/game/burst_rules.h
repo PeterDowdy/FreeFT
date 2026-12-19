@@ -107,6 +107,20 @@ int retailBurstTotal(const vector<int> &chances, int skill);
 // Rounds given to one entity: clamp(trunc(min(c, 70) * N / total + 0.5), 1, remaining).
 int retailBurstShare(int chance, int rounds, int total, int remaining);
 
+// Friendly-fire skip of Cone 0x615100 / Radial 0x6157b0 / the Spray chance 0x619610: a
+// friendly (relation > 0) unit that is not standing (vfunc 0x3a4) is skipped while its squared
+// surface vector (0x61bbc0) is below 6 (0x80a734), i.e. within sqrt(6) tiles. Cone / Radial
+// never skip the primary target (the caller checks that).
+bool retailCloseFriendSkipped(bool friendly, bool standing, float surface_tiles);
+// Spray 0x614560 (no retail mode uses it): like Burst, but every living unit of the list
+// (target included) uses its full 0x615e80 chance capped at 70 (0x619610); total = max(100,
+// max(0, 100 - skill) + sum); a total below 1 fires nothing (attack rounds set to 0).
+// Radial 0x6157b0 (robotElectrical): like Cone with the sphere centred on the attacker and no
+// fire-cone gate; damage x clamp(2.5 - 2 d / range, 0.2, 2.5), d = centre distance.
+// Every unit that is given rounds but takes no hit (Burst, Spray, Cone, Radial) is notified
+// (vfunc 0x4ac: the AI hears combat from the attacker).
+inline int retailSprayChance(int full_chance) { return full_chance < 70 ? full_chance : 70; }
+
 // Shotgun cone damage multiplier (0x615605: 2.5 - 2 r, clamped by 0x612265 to [0.2, 2.5]).
 float retailConeDamageMultiplier(float distance_tiles, float range_tiles);
 

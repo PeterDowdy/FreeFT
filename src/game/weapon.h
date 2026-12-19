@@ -22,7 +22,7 @@ DEFINE_ENUM(ApCostType, h2h_jab, kick, punch, side_kick, h2h_exp_jab, h2h_exp_pu
 DEFINE_ENUM(RangeClass, hand2hand, melee, thrown, short_range, long_range, scoped, only_long);
 
 // Retail per-mode "Spread (Arc)".
-DEFINE_ENUM(SpreadType, straight, burst, cone, radial);
+DEFINE_ENUM(SpreadType, straight, burst, cone, radial, spray);
 
 // Retail AP cost of an action-cost type.
 int retailApCost(ApCostType);

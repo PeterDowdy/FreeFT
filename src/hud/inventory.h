@@ -48,6 +48,9 @@ class HudItemButton : public HudButton {
 
 class HudInventory : public HudLayer {
   public:
+	// Skilldex Repair is waiting for a target: a clicked item is offered as the skill's target
+	// (HudEvent::use_item) instead of being equipped
+	static inline bool s_item_skill_target = false;
 	static constexpr int item_spacing = 17;
 
 	enum class InvFilter { all, weapons, ammo, armor, drugs, misc, count };

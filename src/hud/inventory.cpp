@@ -612,6 +612,11 @@ bool HudInventory::onEvent(const HudEvent &event) {
 			m_pc_controller->unequipItem(item);
 		}
 		if(event.type == HudEvent::item_equip) {
+			if(s_item_skill_target) {
+				playSound(HudSound::button);
+				handleEvent(item_button, HudEvent::use_item);
+				return true;
+			}
 			if(item.type() == ItemType::other) {
 				playSound(HudSound::button);
 				handleEvent(item_button, HudEvent::use_item);
