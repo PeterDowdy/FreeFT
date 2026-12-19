@@ -670,9 +670,11 @@ class OptionsDialog : public ui::Window {
 };
 
 static constexpr const char *s_race_labels[] = {
-	"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot"};
+	"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot", "Dog"};
 static constexpr const char *s_race_ids[] = {
-	"human", "super_mutant", "ghoul", "deathclaw", "robot"};
+	"human", "super_mutant", "ghoul", "deathclaw", "robot", "dog"};
+// Dogs exist only in the MP creator (retail MP portrait mp_dg01, race value 25 Pts.)
+static constexpr int s_dog_race_idx = 5;
 string specialRatingWord(int val) { return game::retailStatRatingWord(val); }
 
 void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float max_w, float line_h,
@@ -1162,6 +1164,8 @@ class CharCreateDialog : public ui::Window {
 			}
 			if(id == id_race) {
 				m_race_idx = (m_race_idx + 1) % arraySize(s_race_labels);
+				if(!m_mp && m_race_idx == s_dog_race_idx)
+					m_race_idx = 0;
 				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				for(int i = 0; i < 7; i++)
 					m_stats[i] = clamp(m_stats[i], race.stat_min[i], race.stat_max[i]);
@@ -1581,6 +1585,8 @@ class CharCreateDialog : public ui::Window {
 			out = {"mp_dc02", "mp_dc04"};
 		} else if(race == "robot") {
 			add("mp_robby", 1, 2, false);
+		} else if(race == "dog") {
+			add("mp_dg", 1, 1);
 		}
 		vector<string> valid;
 		for(auto &name : out)
@@ -1600,6 +1606,7 @@ class CharCreateDialog : public ui::Window {
 							race == "ghoul"		   ? "ghoul" :
 							race == "deathclaw"	   ? "deathclaw" :
 							race == "robot"		   ? "robot" :
+							race == "dog"		   ? "dog" :
 							m_female			   ? "female" :
 													 "male";
 		return findProto(proto, ProtoId::actor).isValid() ? string(proto) : string("male");
