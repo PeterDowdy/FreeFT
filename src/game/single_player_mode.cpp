@@ -1740,6 +1740,7 @@ void SinglePlayerMode::applyRetailRecruitStats(SoldierRPG &rpg, const RetailRecr
 	rpg.intel = rr.special[4];
 	rpg.agi = rr.special[5];
 	rpg.lck = rr.special[6];
+	rpg.colors = SpriteColors::fromString(rr.colors); // retail .ent Hair / Skin / Team / Base
 	if(!rr.race.empty())
 		rpg.race = rr.race;
 	if(!rr.actor_proto.empty())
@@ -6526,6 +6527,7 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 
 	int new_idx = (int)client_it->second.pcs.size();
 	Character member(name, icon_id, proto_id);
+	member.setColors(soldierRPG(name).colors); // the recruit's retail .ent colours
 	client_it->second.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 
 	SoldierRPG &rpg = soldierRPG(name);

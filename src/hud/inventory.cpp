@@ -969,7 +969,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				if(!spr.isPartial() && seq >= 0 && seq < spr.size() && spr.frameCount(seq) > 0) {
 					int dir = spr.dirCount(seq) > 1 ? spr.dirCount(seq) * 3 / 8 : 0;
 					FRect uv;
-					if(auto tex = spr.getFrame(seq, 0, dir, uv)) {
+					if(auto tex = spr.getFrame(seq, 0, dir, uv, actor->spriteColors())) {
 						IRect srect = spr.getRect(seq, 0, dir);
 						float2 sz(srect.width(), srect.height());
 						float scale = min(fig.width() / max(1.0f, sz.x), fig.height() / max(1.0f, sz.y));

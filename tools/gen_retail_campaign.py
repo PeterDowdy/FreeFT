@@ -249,6 +249,21 @@ def armour_name(d):
     return m.group(1) if m else ""
 
 
+def colors_str(d):
+    # Base / Skin / Hair / Team ColorVectors (r, g, b, amount, desat) in SpriteColors::toString
+    # form; absent or amount <= 0 vectors are identity and left out
+    parts = []
+    for field, seg in (("Base", "base"), ("Skin", "skin"), ("Hair", "hair"), ("Team", "team")):
+        v = d.get(field)
+        if not isinstance(v, dict) or len(v.get("i32", [])) < 5:
+            continue
+        f = [struct.unpack("<f", struct.pack("<i", x))[0] for x in v["i32"][:5]]
+        if f[3] <= 0:
+            continue
+        parts.append(seg + " " + " ".join("%.9g" % x for x in f))
+    return "; ".join(parts)
+
+
 w("const Recruit g_recruits[] = {")
 for tag, op, path in pool:
     rel = path.lower().replace("entities/", "")
@@ -266,13 +281,13 @@ for tag, op, path in pool:
     name = chars.get(("name_" + disp).lower(), disp)
     desc = chars.get(("desc_" + disp).lower(), "")
     female = 1 if ai.get(16, 0) else 0
-    w("\t{%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, {%s}, {%s}, {%s}}," % (
+    w("\t{%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, {%s}, {%s}, {%s}, %s}," % (
         cstr(tag), cstr(path.split("/")[-1]), cstr(name), cstr(desc), cstr(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", d.get("Rank") or "Initiate")),
         cstr(sprite), cstr(SPRITE_PROTO.get(sprite.lower(), "male")),
         cstr(RACE.get(d.get("Race Type"), "human")), cstr(armour_name(d)),
         d.get("Current Attributes", {}).get("hitPoints", 0), ai.get(7, 0),
         ", ".join(map(str, special)), ", ".join(map(str, skills)),
-        ", ".join(map(str, tags + [-1] * (4 - len(tags))))))
+        ", ".join(map(str, tags + [-1] * (4 - len(tags)))), cstr(colors_str(d))))
 w("};")
 w("const int g_recruit_count = sizeof(g_recruits) / sizeof(g_recruits[0]);")
 w("")

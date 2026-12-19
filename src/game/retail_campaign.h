@@ -76,6 +76,7 @@ struct Recruit {
 	int special[7];
 	int skill_bonus[18]; // retail skill point additions, FT skill order
 	int tags[4];		 // tagged skill indices, -1 terminated
+	const char *colors;	 // .ent Base / Skin / Hair / Team ColorVectors (SpriteColors string)
 };
 
 extern const Location g_locations[];
