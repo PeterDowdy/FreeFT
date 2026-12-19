@@ -3206,6 +3206,11 @@ int testFin24LadderAP(World &world, SinglePlayerMode &sp, EntityRef ref, EntityR
 		failures += ok ? 0 : 1;
 	};
 	auto &state = SinglePlayerMode::campaignState();
+	if(!world.refEntity<Actor>(keeper)) {
+		// (MP Assault maps, MissionZ18: no hostile to keep combat, and with it TB, going)
+		printf("    (TB climb check skipped: no hostile on the map to keep combat going)\n");
+		return 0;
+	}
 	CombatMode saved_mode = state.combat_mode;
 	state.combat_mode = CombatMode::turn_based;
 	SoldierRPG *rpg = sp.soldierRPGForEntity(ref);
