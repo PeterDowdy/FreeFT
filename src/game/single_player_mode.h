@@ -596,7 +596,7 @@ class SinglePlayerMode : public GameMode {
 					 bool kick_special = false, const Weapon *for_weapon = nullptr) const;
 	float movementAPCost(float world_dist) const;
 	// Same for a given squad member: his own stance, Tunnel Rat and Bonus Move.
-	float movementAPCost(EntityRef member_ref, float world_dist) const;
+	float movementAPCost(EntityRef member_ref, float world_dist, bool climb = false) const;
 	// Same along the grid path from `from` to `to` (straight + 45-degree diagonal segments,
 	// retail_lab FINDINGS R2.10); prefer this over the distance overload.
 	float movementAPCost(const float3 &from, const float3 &to) const;
@@ -631,7 +631,9 @@ class SinglePlayerMode : public GameMode {
 	// of `step_dist` world units (movementAPCost) comes off the squad member's AP; false: the
 	// move stops before this step (the AP would drop below `reserve`, the Alt-click reserve
 	// +0x102f, or they reached 0). Always true in CTB / real time and for units without a sheet.
-	bool payMoveStep(EntityRef actor, float step_dist, float reserve);
+	// fin24: AI units pay from their enemy-turn AP (enemyTurnAP) on their own turn, the same way
+	// (0x55ba20 charges every actor); `climb`: a ladder step (retail_move_climb rate).
+	bool payMoveStep(EntityRef actor, float step_dist, float reserve, bool climb = false);
 	// fin22 / fin23: whether a TB / ITB move click can take a step at all (else the click shows
 	// "Not enough AP to move"): the AP above `reserve` pay for some of `walk_dist`.
 	bool canStartMove(EntityRef actor, float walk_dist, float reserve) const;
@@ -700,6 +702,9 @@ class SinglePlayerMode : public GameMode {
 	bool isActiveEnemyTurnEntity(EntityRef ref) const;
 	float enemyTurnAP(EntityRef ref) const;
 	bool consumeEnemyTurnAP(EntityRef ref, float cost);
+	// fin24: the BaseAI turn-end test of 0x5128f0 (aiTurnContinues) for an AI unit on its turn;
+	// false: the unit's turn is over (its AP are then 0)
+	bool enemyTurnThink(EntityRef ref, bool busy);
 	// Max AP of an AI unit's turn budget (0 when it has none)
 	float enemyTurnMaxAP(EntityRef ref) const;
 	bool isTurnBasedPlayerTurn() const {
@@ -982,6 +987,8 @@ class SinglePlayerMode : public GameMode {
 	int m_enemy_turn_idx = 0;
 	double m_enemy_unit_timer = 0.0;
 	double m_enemy_unit_elapsed = 0.0;
+	double m_enemy_group_move_time = -1.0; // fin24: m_enemy_unit_elapsed when a unit last moved
+	static constexpr double enemy_turn_cap_seconds = 30.0;
 	float m_wm_leg_px = 0.0f, m_wm_travelled_px = 0.0f, m_wm_frame_accum = 0.0f;
 	float m_wm_from_radius = 0.0f, m_wm_to_radius = 0.0f;
 	float2 m_wm_pos, m_wm_target;

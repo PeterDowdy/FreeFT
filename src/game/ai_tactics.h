@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/base.h"
+#include "game/combat_rules.h"
 #include "game/entity.h"
 #include <optional>
 
@@ -16,6 +17,7 @@ class World;
 struct EnemyTurnAP {
 	float ap = 8.0f;
 	float max_ap = 8.0f;
+	AITurnProgress progress; // fin24: BaseAI 0x5128f0 turn-end bookkeeping
 };
 
 // Selects the closest visible alternate target from candidates when current_target

@@ -4,6 +4,7 @@
 #include "game/orders/idle.h"
 #include "game/actor.h"
 #include "game/turret.h"
+#include "game/world.h"
 
 namespace game {
 
@@ -28,6 +29,15 @@ bool Actor::handleOrder(IdleOrder &order, EntityEvent event, const EntityEventPa
 	if(event == EntityEvent::anim_finished || event == EntityEvent::init_order) {
 		if(animateBurrowed())
 			return true;
+		// fin24: a unit that stopped on a ladder hangs there (0x542ac0: Climb)
+		if(world() && world()->isHangingOnLadder(ref())) {
+			int anim_id = m_proto.climbAnimId(Action::climb);
+			if(anim_id != -1) {
+				playSequence(anim_id);
+				m_action = Action::climb;
+				return true;
+			}
+		}
 		if(order.m_fancy_anim_time < 0.0f) {
 			order.m_fancy_anim_time = 1.5f;
 			bool fidget = rand() % 10 == 0; //TODO: multiplayer mode?

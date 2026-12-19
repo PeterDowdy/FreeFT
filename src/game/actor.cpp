@@ -949,6 +949,9 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		float step = min(dist, max_step);
 		dist -= step;
 		float walked = min(step, path.length(path_pos));
+		// fin24: a step on the vertical part of a ladder is a climb (0x55ba20 rate 1.0)
+		bool climbing = path.isClimb(path_pos);
+		PathPos prev_path_pos = path_pos;
 		if(path.follow(path_pos, step))
 			has_finished = true;
 
@@ -995,11 +998,17 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		}
 
 		// fin23: in TB / ITB each step is paid as it is taken (0x55ba20); a step the AP do not
-		// pay for stops the move where it is, and the AP of the steps not taken are kept
-		// (FreeFT: a climb is finished, its steps still paid; a unit left hanging on a ladder
-		// could not path on)
-		if(sp && !isClient() && !sp->payMoveStep(ref(), walked, ap_reserve) && !on_ladder) {
-			fixPosition();
+		// pay for stops the move where it is, and the AP of the steps not taken are kept.
+		// fin24: on a ladder too: 0x55ba20 has no exemption for a climb (its step costs the
+		// climbing rate); the stop 0x55cf90 leaves the unit hanging there and its idle
+		// animation is Climb (0x542ac0). The next move starts from the ladder
+		// (LadderMap::hangingPath).
+		if(sp && !isClient() && !sp->payMoveStep(ref(), walked, ap_reserve, climbing)) {
+			path_pos = prev_path_pos;
+			if(on_ladder)
+				setPos(float3(int3(pos() + float3(0.5f, 0.5f, 0.5f))));
+			else
+				fixPosition();
 			return FollowPathResult::out_of_ap;
 		}
 

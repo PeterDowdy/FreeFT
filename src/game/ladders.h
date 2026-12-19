@@ -64,6 +64,15 @@ class LadderMap {
 	bool findPath(const NaviMap &, vector<int3> &out, const int3 &start, const int3 &end,
 				  int filter_collider) const;
 
+	// fin24: the link whose climb line (the foot's x, z, more than 2 above the foot, up to the
+	// top's height)
+	// `pos` is on: a unit that stopped on the ladder (out of AP, 0x55cf90) hangs there
+	const Link *hangingLink(const NaviMap &, const int3 &pos) const;
+	// fin24: path of a hanging unit: up or down the ladder (whichever gives the shorter way),
+	// then on to `end` (navi path or another ladder)
+	bool hangingPath(const NaviMap &, vector<int3> &out, const int3 &start, const int3 &end,
+					 int filter_collider) const;
+
 	// Retail 0x49e840: the target of a click on a ladder for a unit at unit_pos
 	bool clickTarget(const NaviMap &, int column, const float3 &unit_pos, int3 &out,
 					 bool &going_up) const;

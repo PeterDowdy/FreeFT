@@ -95,6 +95,8 @@ class World {
 	bool findClosestPos(int3 &out, const int3 &source, const IBox &target_box,
 						EntityRef agent) const;
 	bool findPath(Path &out, const int3 &start, const int3 &end, EntityRef agent) const;
+	// fin24: the agent stopped on a ladder (out of AP mid-climb, LadderMap::hangingLink)
+	bool isHangingOnLadder(EntityRef agent) const;
 
 	TileMap &tileMap() { return m_level.tile_map; }
 	const TileMap &tileMap() const { return m_level.tile_map; }
