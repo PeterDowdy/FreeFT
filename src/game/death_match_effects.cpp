@@ -166,10 +166,14 @@ SoldierRPG *DeathMatchServer::mpLiveSheetFor(EntityRef ref) {
 }
 
 void DeathMatchServer::mpStatsChanged(Actor &actor) {
-	// Max HP follows the live sheet (EN / ST / maxHitPoints of the running stages)
-	PCIndex idx = findPC(actor.ref());
-	if(idx.client_id >= 0)
-		applySoldierDef(idx, true);
+	// Max HP follows the live sheet (EN / ST / maxHitPoints of the running stages); the
+	// current HP stays (as SP's SoldierEffectHost::statsChanged)
+	const CustomSoldierDef *def = soldierDef(actor.ref());
+	if(!def)
+		return;
+	const MpXpState *xs = mpXpState(actor.ref());
+	actor.setMaxHitPoints(soldierMaxHitPoints(*def) + (xs ? xs->level_hp : 0) +
+						  mpEffectMaxHPDelta(actor.ref()));
 	actor.replicate();
 }
 
@@ -276,8 +280,7 @@ void DeathMatchServer::advanceMpEffects(double game_seconds) {
 			mpStatsChanged(*actor);
 		if(live->timed_effects.empty() && live->poison == 0) {
 			it->second.live.reset(); // back to the plain sheet
-			if(idx.client_id >= 0)
-				applySoldierDef(idx, true);
+			mpStatsChanged(*actor);
 			changed = true;
 		}
 		if(changed && idx.client_id >= 0)
