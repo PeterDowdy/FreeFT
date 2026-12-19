@@ -397,7 +397,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string display_name; // retail "Display Name" (CORE_QMOctavius: portrait, name_ key)
 			string ai_nature;	 // retail AI controller "Nature" (aitable), empty: proto default
 			string ai_loot_proto; // Looter "Item Tag" as "proto_type:proto_id" of the tagged item
-			string retail_ai;	  // the player's AI Controller: "aggression movepriority communicate"
+			string retail_ai;	  // the player's AI Controller: "aggression movepriority communicate
+								  // mobility controllertype"
+			string retail_baseai; // the unit's BaseAI: "tactic usecover usesneak sleeping"
 			string trade_stats;	 // traders: "barter gambling lk" skill values from Attributes
 			string colors;		 // retail Base / Skin / Hair / Team ColorVectors (SpriteColors)
 		};
@@ -1078,6 +1080,24 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					loot_tag_by_unit[unit] = toLower(ent_table.str(ent, "Item Tag"));
 				}
 			}
+			// Retail BaseAI fields (serializer 0x513730, BaseAI +0x1cd..+0x1db): Tactic (Hold /
+			// Advance / Retreat / Flank = 0..3, default Hold), Use Cover (default true), Use Sneak
+			// and Sleeping (default false). The ESH writer omits default values.
+			std::map<const retail::Entity *, string> baseai_by_unit;
+			for(int slot = 0; slot < ent_table.size(); slot++) {
+				const retail::Entity &ent = ent_table[slot];
+				if(!ent.valid() || ent_table.className(ent) != "BaseAI")
+					continue;
+				const retail::Entity *unit = ent_table.ref(ent, "Attached");
+				if(!unit)
+					continue;
+				string tactic = ent_table.str(ent, "Tactic");
+				int tactic_id = tactic == "Advance" ? 1 : tactic == "Retreat" ? 2 : tactic == "Flank" ? 3 : 0;
+				bool use_cover = ent.find("Use Cover") ? ent_table.flag(ent, "Use Cover") : true;
+				baseai_by_unit[unit] = format("% % % %", tactic_id, use_cover ? 1 : 0,
+											  ent_table.flag(ent, "Use Sneak") ? 1 : 0,
+											  ent_table.flag(ent, "Sleeping") ? 1 : 0);
+			}
 			// Retail AI Controllers, one per Player Index: Aggression (+0x217), Move Type Priority
 			// (Move State priority +0x1bd) and Communicate (+0x21b). The ESH writer omits values
 			// equal to the defaults of the Controller ctor 0x527970 (10 / 0 / 10).
@@ -1089,10 +1109,14 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				auto player = ent_table.integer(ent, "Player Index");
 				if(!player)
 					continue;
+				// Mobility (+0x21f, default 10) and Controller Type (+0x1b1, default Stationary)
+				string type = ent_table.str(ent, "Controller Type");
 				retail_ai_by_player.emplace(
-					*player, format("% % %", ent_table.integer(ent, "Aggression").orElse(10),
+					*player, format("% % % % %", ent_table.integer(ent, "Aggression").orElse(10),
 									ent_table.integer(ent, "Move Type Priority").orElse(0),
-									ent_table.integer(ent, "Communicate").orElse(10)));
+									ent_table.integer(ent, "Communicate").orElse(10),
+									ent_table.integer(ent, "Mobility").orElse(10),
+									type.empty() ? string("Stationary") : type));
 			}
 			// Item protos by retail Tag Name (lower case): a Looter only loots corpses that
 			// carry an item tagged with its controller's "Item Tag"
@@ -1649,6 +1673,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						spec.ai_nature = it->second;
 					if(auto it = retail_ai_by_player.find(player_index); it != retail_ai_by_player.end())
 						spec.retail_ai = it->second;
+					if(auto it = baseai_by_unit.find(&ent); it != baseai_by_unit.end())
+						spec.retail_baseai = it->second;
 					if(auto it = loot_tag_by_unit.find(&ent); it != loot_tag_by_unit.end())
 						if(auto pit = item_proto_by_tag.find(it->second); pit != item_proto_by_tag.end())
 							spec.ai_loot_proto = pit->second;
@@ -1836,8 +1862,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 									std::move(trig_tag));
 					// The retail class decides how it is used: a Switch is a plain Use, a
 					// ScienceSwitch / PowerNode needs Science
+					// Alarms too: AI MiscTriggerAlarm (0x51d490 -> 0x523d90) looks for them
 					if(ent_class == "Switch" || ent_class == "ScienceSwitch" ||
-					   ent_class == "PowerNode")
+					   ent_class == "PowerNode" || ent_class == "Alarm")
 						triggers.back().target_map = string(ent_class);
 					// ScienceSwitch "Science Difficulty" (+0x1ac, switch.cpp): the Science roll is
 					// skill - difficulty (0x5ba2d7); carried in trap_difficulty
@@ -2430,6 +2457,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("ai_loot_proto", ed_doc.own(a.ai_loot_proto));
 				if(!a.retail_ai.empty())
 					node.addAttrib("retail_ai", ed_doc.own(a.retail_ai));
+				if(!a.retail_baseai.empty())
+					node.addAttrib("retail_baseai", ed_doc.own(a.retail_baseai));
 				if(!a.trade_stats.empty())
 					node.addAttrib("retail_trade_stats", ed_doc.own(a.trade_stats));
 				if(!a.colors.empty())
