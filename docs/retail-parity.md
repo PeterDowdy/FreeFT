@@ -52,10 +52,7 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 | Area | Difference | Retail source |
 |---|---|---|
-| Combat | Alt-click move: retail keeps the active weapon mode's AP in reserve, so in turn-based modes the move stops before the AP drop below what a shot costs. The port has no Alt-click move. | 0x49c730 (click flag 0x40), 0x631610, 0x546100 (+0x102f reserve), 0x55ba20 |
-| Combat | A turn-based move is charged in full when it starts. Retail charges each step, so an interrupted retail move keeps the AP of the steps not taken. (The approach move of an attack command already pays per step.) | 0x55ba20 |
-| Random encounters | Retail makes the forces of one encounter hostile to each other (team alignment matrix, one team per force), so for example raiders and wolves fight. The port puts every hostile force on one side. | 0x4f7690 (world +0x520) |
-| Multiplayer UI | MP "Edit Char." should open the retail character review sheet (not editable, DONE / CANCEL). The port reopens the character creation dialog. | 0x4a9fd0 (WCharacter flags 0x60) |
+| Combat | A turn-based move is charged when it starts, for the part of the walk the AP pay for (the walk is cut where the AP, or the Alt-click reserve, run out). Retail charges each step, so an interrupted retail move keeps the AP of the steps not taken. (The approach move of an attack command already pays per step.) | 0x55ba20 |
 
 ### FreeFT's own formats and tools
 
