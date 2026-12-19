@@ -5061,21 +5061,12 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	if(outcome == RetailDisarmOutcome::disarmed) {
 		best_trap->setActive(false);
 		m_detected_traps.erase(best_trap->ref().index());
-		int xp = retailSkillXP(diff);
-		awardXP(xp, "Trap disarmed", actor->ref()); // Reason XP: the user only (0x62d940)
-		bool recovered_frag = false;
-		if(params.traps_skill >= 55) {
-			ProtoIndex frag_proto = findProto("frag_grenade", ProtoId::other);
-			if(!frag_proto.isValid())
-				frag_proto = findProto("frag_grenade", ProtoId::weapon);
-			if(frag_proto.isValid()) {
-				ActorInventory &pc_inv = const_cast<ActorInventory &>(actor->inventory());
-				if(pc_inv.add(Item(frag_proto), 1) != -1)
-					recovered_frag = true;
-			}
-		}
-		pushToast(format("Disarmed the %! (+% XP%)", trap_name, xp,
-						 recovered_frag ? ", recovered Frag Grenade" : ""));
+		// Map traps carry no xpflag (default false), so retail awards nothing here
+		int xp = retailDisarmXP(true, diff, params.difficulty, /*xpflag*/ false);
+		if(xp > 0)
+			awardXP(xp, "Trap disarmed", actor->ref()); // Reason XP: the user only (0x62d940)
+		// (FreeFT's invented "recover a Frag Grenade at Traps >= 55" is removed)
+		pushToast("Disarmed the " + trap_name + "."); // log_trapDisarm
 		return true;
 	}
 

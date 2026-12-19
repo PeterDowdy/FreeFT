@@ -2308,6 +2308,12 @@ static void testAi7NaturalHealingOverdose() {
 	CHECK(overdosePoints(rpg) == 5);
 	addOverdose(rpg, -5, host);
 	CHECK(overdosePoints(rpg) == 0);
+	// Trap disarm XP (0x5d0c22): needs D > Difficulty and the item's xpflag
+	CHECK(retailDisarmXP(true, 60, 25, true) == 60);
+	CHECK(retailDisarmXP(true, 200, 25, true) == 150);
+	CHECK(retailDisarmXP(true, 25, 25, true) == 0); // own side / Skill Roll 0
+	CHECK(retailDisarmXP(false, 60, 25, true) == 0);
+	CHECK(retailDisarmXP(true, 60, 25, false) == 0); // retail map traps: xpflag never set
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
