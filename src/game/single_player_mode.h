@@ -154,8 +154,8 @@ struct SoldierRPG {
 	// kit currently opened by this soldier.
 	int first_aid_kit_uses = 0, doctors_bag_uses = 0;
 	// Retail bandage counter (actor+0x285): +1 per First Aid success, -1 per Doctor success;
-	// at 3 the soldier is "fully Bandaged" and First Aid is refused (0x57ded0). Retail natural
-	// healing also lowers it (0x57c7ed, not modelled); FreeFT clears it on rest.
+	// at 3 the soldier is "fully Bandaged" and First Aid is refused (0x57ded0). Natural healing
+	// lowers it by one per heal (0x57c7ed, tickNaturalHealing).
 	int bandages = 0;
 	// Retail per-character sentry (Manual p.17-18, catalogue §3.14): mode Off / Defensive /
 	// Aggressive and the accuracy threshold level 0..3 (95/66/33/1%, right-click).
@@ -355,6 +355,11 @@ class SinglePlayerMode : public GameMode {
 	int brotherhoodRankIndex() const;
 	// Retail rank of one soldier (computed live; BOS.exe 0x56cae0)
 	int soldierRankIndex(const SoldierRPG &rpg) const;
+	// Retail reputation is per actor (actor+0xfed, vfunc 0x350 = 0x56cdd0, clamped to +-1000), but
+	// every change goes to the main character ("Add %d reputation to main character", 0x684380;
+	// kill penalty 0x54d06f), so recruits always have 0. FreeFT keeps the main character's value
+	// in CampaignState::karma.
+	int soldierReputation(const SoldierRPG &rpg) const;
 	// Retail "Mission Complete" action: missionscom for the squad (BOS.exe 0x68a4ac)
 	void creditMissionComplete();
 	vector<string> unlockedQuartermasterItems() const;
@@ -624,6 +629,8 @@ class SinglePlayerMode : public GameMode {
 	EntityRef findTrapTarget(const float3 &pos, float max_dist) const;
 	bool useToolCharge(Actor *actor, SoldierRPG &rpg, const char *skill);
 	void tickRetailItems(Actor *actor, SoldierRPG &rpg, const string &name, double game_seconds);
+	// Retail natural healing of the squad (BOS.exe 0x4fc84e / 0x57c770), mission seconds
+	void tickNaturalHealing(double mission_seconds);
 
 	static ActorInventory defaultSquadInventory();
 	static ActorInventory tutorial1Inventory();
@@ -661,6 +668,7 @@ class SinglePlayerMode : public GameMode {
 	std::map<string, int> m_script_vars;
 	vector<string> m_script_objectives;
 	double m_mission_timer = -1.0;
+	double m_natural_heal_clock = 0.0; // mission seconds since the last natural heal
 	int m_initial_vips = 0;
 	int m_living_vips = 0;
 	int m_initial_objectives = 0;

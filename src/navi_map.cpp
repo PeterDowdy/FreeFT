@@ -791,7 +791,9 @@ vector<NaviMap::PathNode> NaviMap::findPath(const int2 &start, const int2 &end, 
 			vector<PathNode> other = findPath(out[n].point, out[n + 3].point, out[n].quad_id,
 											  out[n + 3].quad_id, false, filter_collider);
 
-			if(!other.empty()) {
+			// A single-node path (out[n] and out[n + 3] at the same point) would make the
+			// insert range below negative (heap corruption seen in sp_test --endings mission03)
+			if(other.size() >= 2) {
 				ASSERT(other.front().point == out[n].point &&
 					   other.back().point == out[n + 3].point);
 

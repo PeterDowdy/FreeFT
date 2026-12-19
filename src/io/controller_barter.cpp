@@ -145,7 +145,11 @@ void Controller::refreshBarterTable() {
 	if(!sp || !actor)
 		return;
 	auto player = barterPlayerSide(), npc = barterTraderSide();
-	int rep = SinglePlayerMode::campaignState().karma;
+	// Retail price 0x553b40 uses the bartering soldier's own reputation (vfunc 0x350)
+	const SoldierRPG *rpg = m_pc ? sp->soldierRPGForEntity(m_pc->entityRef()) : nullptr;
+	if(!rpg)
+		rpg = sp->activeSoldierRPG();
+	int rep = rpg ? sp->soldierReputation(*rpg) : SinglePlayerMode::campaignState().karma;
 	auto stock = barterTraderStock();
 	auto owned = [&](const Item &item) {
 		int n = 0;

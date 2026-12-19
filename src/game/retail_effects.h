@@ -46,7 +46,10 @@ vector<RetailStage> parseRetailStages(Str);
 Maybe<RetailAddiction> parseRetailAddiction(Str);
 
 // Retail Trap entity data (Other_items trap_* columns)
-DEFINE_ENUM(RetailTrapKind, pressure, timer, trigger, item);
+// beacon: retail Trap Type "Beacon" (mis24 Fire Support Beacon): armed for a fixed 30 s
+// (BOS.exe 0x5d2f75), never set off by a critical failure, and on expiry it is only removed
+// (0x5d1263: no explosion; no mission script reacts to it).
+DEFINE_ENUM(RetailTrapKind, pressure, timer, trigger, item, beacon);
 
 struct RetailTrapData {
 	RetailTrapKind kind = RetailTrapKind::pressure;
@@ -176,6 +179,16 @@ struct RetailDisarmParams {
 };
 RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &, int d100_a, int d100_b,
 									 int *out_difficulty = nullptr);
+// Retail skill XP clamp (BOS.exe 0x824cf0 / 0x824cf4: 15 .. 150), used for disarm XP = D
+inline int retailSkillXP(int value) { return value < 15 ? 15 : value > 150 ? 150 : value; }
+// Disarm XP (0x5d0c22..0x5d0c6e): clamp(D, 15, 150) only when the disarm succeeded, D exceeds
+// the trap's own Difficulty (Skill Roll > 0 and not the setter's side) and the trap item's
+// "xpflag" (item+0x189, ESH bool, default false) is set. Every retail XP site reads xpflag the
+// same way (XP if set, then set it); the trap code never sets it on a skip and no retail map
+// or entity stores it, so map traps give no disarm XP (retail quirk, kept).
+inline int retailDisarmXP(bool disarmed, int d, int difficulty, bool xpflag) {
+	return disarmed && d > difficulty && xpflag ? retailSkillXP(d) : 0;
+}
 // Retail trap detection (BOS.exe 0x5ce341..0x5ce3e9, run for every unit near a hidden trap):
 // range = PE + min(0, Traps - Difficulty - Skill Roll) / 5 (C truncation), not below 0, in
 // retail tiles; the trap is found (log_trapFound, "<user> discovered an active <thing>.") when
@@ -193,8 +206,6 @@ inline int retailTrapDetectRange(int perception, int traps_skill, int difficulty
 	return range < 0 ? 0 : range;
 }
 
-// Retail skill XP clamp (BOS.exe 0x824cf0 / 0x824cf4: 15 .. 150), used for disarm XP = D
-inline int retailSkillXP(int value) { return value < 15 ? 15 : value > 150 ? 150 : value; }
 
 // Uses a retail consumable: overdose points first (an overdosed user wastes the dose), then the
 // instant roll, stage 1 and the addiction roll.

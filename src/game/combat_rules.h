@@ -251,4 +251,11 @@ int aiDemeanourWeight(AINature nature, AIEvent event, AIDemeanour d);
 AIDemeanour aiChooseDemeanour(AINature nature, AIEvent event, float roll,
 							  const bool allowed[ai_demeanour_count]);
 
+// Retail "Player Priority - Aggression" (0..10, default 10): MoveFlee is blocked while the damage
+// fraction 1 - hp/max_hp is below aggression * 0.1 (0x51b3ea, 0x518cc3).
+inline bool aiFleeAllowedByAggression(int aggression, float hp, float max_hp) {
+	float damage = 1.0f - hp / (max_hp > 0.0f ? max_hp : 1.0f);
+	return !(float(aggression) * 0.1f > damage);
+}
+
 }

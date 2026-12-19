@@ -9015,7 +9015,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(cx, cy + 17.0f), {phosphor, ColorId::black},
 			  stdFormat("Poison: %d  Rad: %d", int(rpg->poison), int(rpg->radiation)));
 	font.draw(canvas, float2(cx, cy + 34.0f), {phosphor, ColorId::black},
-			  stdFormat("Karma: %d", state.karma));
+			  stdFormat("Karma: %d", sp->soldierReputation(*rpg)));
 
 	struct DerivedRow {
 		string text;
@@ -9120,9 +9120,10 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py),
 				  {has_crip ? warn_col : phosphor, ColorId::black}, limb_str);
 		py += 17.0f;
-		const char *rep_title = game::retail::reputationTitle(state.karma);
+		int soldier_rep = sp->soldierReputation(*rpg); // per soldier (retail sheet 0x466888)
+		const char *rep_title = game::retail::reputationTitle(soldier_rep);
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
-				  stdFormat("Karma: %d (%s)", state.karma, rep_title));
+				  stdFormat("Karma: %d (%s)", soldier_rep, rep_title));
 		py += 18.0f;
 		if(rpg->traits.empty()) {
 			font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},

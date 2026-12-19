@@ -69,6 +69,7 @@ Actor::Actor(CXmlNode node)
 	m_faction_id = node.attrib<int>("faction_id");
 	m_tag = string(node.tryAttrib("tag", ""));
 	m_retail_unarmed = string(node.tryAttrib("retail_unarmed", ""));
+	m_retail_skills = string(node.tryAttrib("retail_skills", ""));
 	m_xp_reward = node.attrib<int>("xp_reward", 0);
 	m_retail_npc = node.attrib<int>("retail_npc", 0);
 	m_click_speech = string(node.tryAttrib("click_speech", ""));
@@ -160,6 +161,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_max_hit_points = rhs.m_max_hit_points;
 	m_tag = rhs.m_tag;
 	m_retail_unarmed = rhs.m_retail_unarmed;
+	m_retail_skills = rhs.m_retail_skills;
 	m_xp_reward = rhs.m_xp_reward;
 	m_retail_npc = rhs.m_retail_npc;
 	m_click_speech = rhs.m_click_speech;
@@ -183,6 +185,8 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("tag", node.own(m_tag));
 	if(!m_retail_unarmed.empty())
 		node.addAttrib("retail_unarmed", node.own(m_retail_unarmed));
+	if(!m_retail_skills.empty())
+		node.addAttrib("retail_skills", node.own(m_retail_skills));
 	if(m_xp_reward > 0)
 		node.addAttrib("xp_reward", m_xp_reward);
 	if(m_retail_npc)
@@ -1016,13 +1020,17 @@ float Actor::accuracy(const Weapon &weapon) const {
 
 int Actor::armorClass() const {
 	int base_agi_ac = 5;
-	if(const auto *sp = SinglePlayerMode::activeInstance()) {
-		// Retail derived AC: AG (0 for Kamikaze) + Dodger 5/rank + Vat Skin + Tough Hide.
-		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
-			base_agi_ac = retailDerivedStats(*rpg).armor_class;
-	} else if(const SoldierRPG *sheet = combatSheet()) {
+	const SoldierRPG *sheet = nullptr;
+	if(const auto *sp = SinglePlayerMode::activeInstance())
+		sheet = sp->soldierRPGForEntity(ref());
+	else
+		sheet = combatSheet();
+	int xp, unarmed, str, agi;
+	if(sheet) // Retail derived AC: AG (0 for Kamikaze) + Dodger 5/rank + Vat Skin + Tough Hide.
 		base_agi_ac = retailDerivedStats(*sheet).armor_class;
-	}
+	else if(!m_retail_unarmed.empty() &&
+			sscanf(m_retail_unarmed.c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) == 4)
+		base_agi_ac = max(0, agi); // converted NPC: AG from its retail Attributes (0x6088d0)
 	return max(0, m_inventory.armour().proto().armor_class + m_bonus_ac + base_agi_ac);
 }
 
@@ -1108,9 +1116,12 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	   skill < 0 && (weapon.isDummy() || weapon.classId() == WeaponClass::unarmed) &&
 	   retailNpcUnarmed(npc_unarmed, npc_str))
 		skill = npc_unarmed; // converted NPC: retail Unarmed (Attributes)
+	if(int npc_skill = 0; skill < 0 &&
+	   retailNpcSkill(weaponSkillIndex(weapon, wmode ? wmode->skill : string()), npc_skill))
+		skill = npc_skill; // converted NPC: retail skill (Attributes)
 	if(skill < 0) {
-		// UNDOCUMENTED: retail NPC skills come from their .ent files, which FreeFT does not
-		// import yet; FreeFT fallback derived from the weapon proto accuracy (0..85).
+		// Actors without retail Attributes (FreeFT maps, spawned units): fallback derived
+		// from the weapon proto accuracy (0..85).
 		skill = 50 + int(clamp(weapon.proto().accuracy, 0.0f, 100.0f) * 0.4f);
 	}
 	p.skill = skill;
@@ -1149,6 +1160,14 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		if(target->typeId() == EntityId::actor)
 			p.difficulty_modifier = retailDifficultyHitModifier(
 				sp->difficultyFactor(*this, *static_cast<const Actor *>(target)));
+		// Converted NPCs have no sheet: their retail trait bools drive Targeting Computer
+		// (+15 vs a hostile unit, -15 otherwise; BOS.exe 0x616bf5..0x616c49)
+		if(!sp->soldierRPGForEntity(ref()) && retailNpcTrait(retail_trait_targeting_computer)) {
+			bool hostile = target->typeId() == EntityId::actor &&
+						   world()->factionsHostile(factionId(),
+													static_cast<const Actor *>(target)->factionId());
+			p.other_modifier += hostile ? 15 : -15;
+		}
 	} else if(mp_sheet && (retailPerkRank(*mp_sheet, "Targeting Computer") > 0 ||
 						 std::count(mp_sheet->traits.begin(), mp_sheet->traits.end(),
 									"Targeting Computer")))

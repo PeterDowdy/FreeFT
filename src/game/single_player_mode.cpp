@@ -8,6 +8,7 @@
 #include "game/all_orders.h"
 #include "game/brain.h"
 #include "game/character_rules.h"
+#include "game/faction.h"
 #include "game/combat_text.h"
 #include "game/combat_rules.h"
 #include "game/bunker_roster.h"
@@ -2597,8 +2598,14 @@ int SinglePlayerMode::soldierRankIndex(const SoldierRPG &rpg) const {
 	int brown_noser = perkRank(rpg, "Brown Noser");
 	if(rpg.esh_rank >= 0)
 		return retail::recruitRankIndex(rpg.esh_rank, rpg.missions_completed, brown_noser);
-	return retail::playerRankIndex(rpg.cha, rpg.missions_completed, campaignState().karma,
+	return retail::playerRankIndex(rpg.cha, rpg.missions_completed, soldierReputation(rpg),
 								   brown_noser);
+}
+
+int SinglePlayerMode::soldierReputation(const SoldierRPG &rpg) const {
+	if(rpg.esh_rank >= 0) // recruits: no reputation change ever reaches them
+		return 0;
+	return clamp(campaignState().karma, -1000, 1000);
 }
 
 string SinglePlayerMode::brotherhoodRank() const {
@@ -4973,21 +4980,12 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	if(outcome == RetailDisarmOutcome::disarmed) {
 		best_trap->setActive(false);
 		m_detected_traps.erase(best_trap->ref().index());
-		int xp = retailSkillXP(diff);
-		awardXP(xp, "Trap disarmed", actor->ref()); // Reason XP: the user only (0x62d940)
-		bool recovered_frag = false;
-		if(params.traps_skill >= 55) {
-			ProtoIndex frag_proto = findProto("frag_grenade", ProtoId::other);
-			if(!frag_proto.isValid())
-				frag_proto = findProto("frag_grenade", ProtoId::weapon);
-			if(frag_proto.isValid()) {
-				ActorInventory &pc_inv = const_cast<ActorInventory &>(actor->inventory());
-				if(pc_inv.add(Item(frag_proto), 1) != -1)
-					recovered_frag = true;
-			}
-		}
-		pushToast(format("Disarmed the %! (+% XP%)", trap_name, xp,
-						 recovered_frag ? ", recovered Frag Grenade" : ""));
+		// Map traps carry no xpflag (default false), so retail awards nothing here
+		int xp = retailDisarmXP(true, diff, params.difficulty, /*xpflag*/ false);
+		if(xp > 0)
+			awardXP(xp, "Trap disarmed", actor->ref()); // Reason XP: the user only (0x62d940)
+		// (FreeFT's invented "recover a Frag Grenade at Traps >= 55" is removed)
+		pushToast("Disarmed the " + trap_name + "."); // log_trapDisarm
 		return true;
 	}
 
@@ -7393,6 +7391,8 @@ void SinglePlayerMode::tick(double time_diff) {
 		pushToast(m_world_text_rules[0]);
 	}
 
+	tickNaturalHealing(time_diff);
+
 	if(m_mission_timer > 0.0) {
 		// Display countdown only: retail timers never fail a mission by themselves; the map's
 		// triggers decide what happens when one runs out.
@@ -7525,6 +7525,11 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 		}
 
+		if(triggered && trap_data && trap_data->kind == RetailTrapKind::beacon) {
+			// Retail Beacon (0x5d1263): on expiry the trap entity is only removed, no explosion
+			m_placed_mines.erase(m_placed_mines.begin() + i);
+			continue;
+		}
 		if(triggered && trap_data && trap_data->max_dmg <= 0) {
 			// Bull Horn Trap: "a loud tone when the alarm is tripped" (alerts the trapper)
 			pushToast(trap_name + ": alarm tripped!");
@@ -7602,6 +7607,14 @@ void SinglePlayerMode::tick(double time_diff) {
 		EntityRef killer = actor->lastAttacker();
 		if(!killer || killer == actor->ref() || !isValidIndex(findPC(killer)))
 			continue;
+		// Retail Actor death (0x54cf60..0x54d06f): a squad kill of a unit whose team is not
+		// hostile to the squad (own side or neutral) costs the main character 100 reputation
+		// if it was the killer's target, else 10.
+		if(actor->factionId() == 0 || actor->factionId() <= FactionRelations::neutralFactionId(0)) {
+			const Actor *killer_actor = m_world.refEntity<Actor>(killer);
+			campaignState().karma -=
+				killer_actor && killer_actor->isAttacking(actor->ref()) ? 100 : 10;
+		}
 		// Squadmates count too (retail: "Gained 1 experience points." for killing one): a PC's
 		// XP Reward is the default 1 floor, scaled by its own level
 		if(SoldierRPG *victim_rpg = soldierRPGForEntity(actor->ref())) {
@@ -8664,7 +8677,8 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	mine.proto_id = proto.id;
 	mine.radius = max(1.0f, td.radius) * retail_tile_units;
 	mine.damage = 1.0f; // damage multiplier (Demolition Expert: Skill Roll 100 only)
-	mine.timed = td.kind == RetailTrapKind::timer;
+	bool beacon = td.kind == RetailTrapKind::beacon;
+	mine.timed = td.kind == RetailTrapKind::timer || beacon;
 	mine.skill_roll = set.skill_roll;
 	if(const Entity *tent = m_world.refEntity<Entity>(target)) {
 		mine.target = target;
@@ -8673,7 +8687,9 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	// Timer mines: retail lets the player set the timer; Detonation TimeLo when given, else 5 s
 	// (mis06_dynamite: 5001 ms)
 	mine.arm_timer = mine.timed ? float(td.timer_ms > 0 ? td.timer_ms : 5000) * 0.001f : 1.5f;
-	if(set.set_off) {
+	if(beacon)
+		mine.arm_timer = 30.0f; // BOS.exe 0x5d2f75: Beacon detonation time = now + 30000 ms
+	if(set.set_off && !beacon) {
 		// Critical failure: the trap goes off in the setter's hands
 		mine.timed = true;
 		mine.armed = true;
@@ -8791,6 +8807,31 @@ bool SinglePlayerMode::useRetailItem(Actor *actor, const Item &item, bool &handl
 		return true;
 	}
 	return consumeRetailItem(actor, *rpg, name, entry_id);
+}
+
+void SinglePlayerMode::tickNaturalHealing(double mission_seconds) {
+	// BOS.exe 0x4fc84e: one game-wide timer; when a period has passed, every entity's natural
+	// heal (vfunc 0x5ec = 0x57c770) runs with t = elapsed / period. AI-owned actors are skipped
+	// (vfunc 0xfc), so only the player's units heal.
+	m_natural_heal_clock += max(0.0, mission_seconds);
+	if(m_natural_heal_clock < retail::natural_heal_period)
+		return;
+	double t = m_natural_heal_clock / retail::natural_heal_period;
+	m_natural_heal_clock = 0.0;
+	auto client_it = m_clients.find(0);
+	if(client_it == m_clients.end())
+		return;
+	for(const auto &pc_entry : client_it->second.pcs) {
+		Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+		if(!actor || actor->isDead() || actor->isDying() || actor->hitPoints() <= 0)
+			continue;
+		SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+		int gain = retail::naturalHealHP(retailDerivedStats(rpg).heal_rate, t);
+		int missing = max(0, soldierMaxHP(actor, &rpg) - actor->hitPoints());
+		if(min(gain, missing) > 0)
+			adjustActorHP(actor, min(gain, missing)); // 0x56f040 clamps to max HP
+		rpg.bandages = retail::naturalHealBandages(rpg.bandages, t);
+	}
 }
 
 void SinglePlayerMode::tickRetailItems(Actor *actor, SoldierRPG &rpg, const string &name,
@@ -8963,15 +9004,24 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 		}
 		if(!had_bandages && !crippled) {
 			adjustActorHP(target, missing); // 0x57abc3: full heal, 30 XP
+			if(trpg)
+				trpg->bandages--; // 0x57ac0c: unconditionally, so the counter goes to -1 (quirk)
 			xp += 30;
 			msg = reason("healFull", "<thing> was fully healed.");
-		} else if(missing > 0) {
-			if(trpg)
+		} else {
+			// 0x57ac75: no missing-HP check here (the heal is then 0, XP still clamped to 15)
+			if(trpg) {
 				trpg->bandages--;
+				// 0x57ac90: the patient's overdose counter (actor+0x29d) drops by 15, unclamped
+				SoldierEffectHost host(*this, m_world, target, *trpg,
+									   combat_text::actorName(target));
+				addOverdose(*trpg, -15, host);
+			}
 			int lo, hi;
 			retail::doctorHealRange(skill, healer, lo, hi);
 			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
-			adjustActorHP(target, min(v, missing));
+			if(min(v, missing) > 0)
+				adjustActorHP(target, min(v, missing));
 			xp += retailSkillXP(min(v, missing));
 			string heal = int(target->hitPoints()) >= max_hp ?
 							  reason("healFull", "<thing> was fully healed.") :

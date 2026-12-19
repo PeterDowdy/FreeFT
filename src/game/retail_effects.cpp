@@ -262,15 +262,15 @@ bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
 		if(effect.stage == TimedEffect::overdose_stage)
 			od = &effect;
 	if(!od) {
-		if(points < 0)
-			return false;
 		TimedEffect effect;
 		effect.item = "_overdose";
 		effect.stage = TimedEffect::overdose_stage;
 		effects.emplace_back(std::move(effect));
 		od = &effects.back();
 	}
-	od->overdose = max(0, od->overdose + points);
+	// No clamp (0x57c1d0): Doctor's -15 (0x57ac90) can leave the counter negative, which then
+	// absorbs later doses (it only ticks while > 0, 0x57c39b)
+	od->overdose = od->overdose + points;
 	bool overdosed = false;
 	if(points > 0 && isOverdosed(rpg)) {
 		overdosed = true;
@@ -285,6 +285,8 @@ bool addOverdose(SoldierRPG &rpg, int points, RetailEffectHost &host) {
 	// Next tick: max(scheduled, now) + 5000 ms of mission time
 	if(od->overdose > 0)
 		od->remaining = max(od->remaining, 0.0) + overdose_tick;
+	else if(od->overdose < 0)
+		od->remaining = 0.0;
 	else
 		for(size_t n = 0; n < effects.size(); n++)
 			if(effects[n].stage == TimedEffect::overdose_stage) {
@@ -493,10 +495,10 @@ void advanceTimedEffects(SoldierRPG &rpg, double dt, RetailEffectHost &host) {
 				return &effect;
 		return nullptr;
 	};
-	if(TimedEffect *od = findCounter()) {
+	if(TimedEffect *od = findCounter(); od && od->overdose > 0) {
 		double left = od->remaining - dt;
 		int damage = 0;
-		while(left <= 0.0 && (od = findCounter())) {
+		while(left <= 0.0 && (od = findCounter()) && od->overdose > 0) {
 			od->remaining = 0.0;
 			addOverdose(rpg, -1, host); // removes the counter when it reaches 0
 			left += overdose_tick;

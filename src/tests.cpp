@@ -1,6 +1,7 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/actor.h"
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
 #include "game/breakable.h"
@@ -2259,6 +2260,85 @@ static void testFinalMpCharCreateRules() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// ai7: converted NPC skills from the retail Attributes (catalogue §3 NPC skills)
+static void testAi7NpcRetailSkills() {
+	printf("testAi7NpcRetailSkills\n");
+	// mission01 raider: S6 P7 E6 C4 I6 A6 L5, tags small guns / unarmed / melee (25), no points
+	string npc = "6 7 6 4 6 6 5 25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	int v = -1;
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::small_guns, v) && v == 5 + 4 * 6 + 20);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::big_guns, v) && v == 2 * 6);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::unarmed, v) && v == 30 + 2 * 12 + 20);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::throwing, v) && v == 4 * 6);
+	// bought points (attribs 44..61) are added; negative totals clamp to 0
+	string vet = "10 9 9 3 2 6 5 10 0 32 0 -52 -42 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	CHECK(Actor::parseRetailSkills(vet, (int)SkillId::big_guns, v) && v == 2 * 6 + 20 + 32);
+	CHECK(Actor::parseRetailSkills(vet, (int)SkillId::unarmed, v) && v == 30 + 2 * 16 + 20 - 52);
+	CHECK(Actor::parseRetailSkills(vet, (int)SkillId::melee, v) && v == 20 + 2 * 16 - 42);
+	CHECK(!Actor::parseRetailSkills("", (int)SkillId::small_guns, v));
+	CHECK(!Actor::parseRetailSkills("1 2 3", (int)SkillId::small_guns, v));
+	g_passed++; printf("  PASS\n"); }
+
+// ai7: natural healing (0x57c770) and Doctor's overdose -15 (0x57ac90)
+static void testAi7NaturalHealingOverdose() {
+	printf("testAi7NaturalHealingOverdose\n");
+	CHECK(retail::naturalHealHP(1, 1.0) == 1);
+	CHECK(retail::naturalHealHP(2, 1.0) == 2);
+	CHECK(retail::naturalHealHP(3, 1.5) == 5); // trunc(3.5 * 1.5)
+	CHECK(retail::naturalHealBandages(3, 1.0) == 2);
+	CHECK(retail::naturalHealBandages(1, 1.6) == 0); // trunc(2.1) = 2, clamped at 0
+	CHECK(retail::naturalHealBandages(-1, 1.0) == 0); // a negative counter is reset to 0
+	CHECK(retail::natural_heal_period == 3600.0 && retail::natural_heal_period_mp == 30.0);
+
+	struct Host : RetailEffectHost {
+		int hp = 50;
+		int hitPoints() const override { return hp; }
+		void adjustHP(int d) override { hp += d; }
+		float random() override { return 0.5f; }
+	} host;
+	SoldierRPG rpg;
+	rpg.end = 5;
+	// Doctor on a clean patient: the counter goes negative and absorbs the next dose
+	addOverdose(rpg, -15, host);
+	CHECK(overdosePoints(rpg) == -15);
+	RetailEffectHost &h = host;
+	advanceTimedEffects(rpg, 100.0, h); // no tick while <= 0
+	CHECK(overdosePoints(rpg) == -15);
+	addOverdose(rpg, 20, host);
+	CHECK(overdosePoints(rpg) == 5);
+	addOverdose(rpg, -5, host);
+	CHECK(overdosePoints(rpg) == 0);
+	// Trap disarm XP (0x5d0c22): needs D > Difficulty and the item's xpflag
+	CHECK(retailDisarmXP(true, 60, 25, true) == 60);
+	CHECK(retailDisarmXP(true, 200, 25, true) == 150);
+	CHECK(retailDisarmXP(true, 25, 25, true) == 0); // own side / Skill Roll 0
+	CHECK(retailDisarmXP(false, 60, 25, true) == 0);
+	CHECK(retailDisarmXP(true, 60, 25, false) == 0); // retail map traps: xpflag never set
+	g_passed++; printf("  PASS\n"); }
+
+// ai7: retail Aggression flee gate (0x51b3ea): no MoveFlee while damage < aggression/10.
+static void testAi7AggressionFleeGate() {
+	printf("testAi7AggressionFleeGate\n");
+	using namespace game;
+	CHECK(!aiFleeAllowedByAggression(10, 1.0f, 100.0f));   // aggression 10: never flees
+	CHECK(!aiFleeAllowedByAggression(10, 50.0f, 100.0f));
+	CHECK(aiFleeAllowedByAggression(5, 50.0f, 100.0f));    // damage 0.5 >= 0.5
+	CHECK(!aiFleeAllowedByAggression(5, 51.0f, 100.0f));
+	CHECK(aiFleeAllowedByAggression(0, 100.0f, 100.0f));   // aggression 0: always may flee
+	g_passed++;
+	printf("  PASS\n");
+}
+
+// ai7: retail Trap Type "Beacon" parses as its own kind (30 s, removed on expiry, no blast).
+static void testAi7BeaconTrapKind() {
+	printf("testAi7BeaconTrapKind\n");
+	using namespace game;
+	CHECK(fromString<RetailTrapKind>("beacon") == RetailTrapKind::beacon);
+	CHECK(fromString<RetailTrapKind>("timer") == RetailTrapKind::timer);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 // world7: bos.cam cells, specials / Explorer, landscape pick, terrain T, vehicle broken rule
 static void testWorld7WorldMapAndVehicles() {
 	printf("testWorld7WorldMapAndVehicles\n");
@@ -2350,6 +2430,22 @@ static void testCombat7RetailTerms() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// ai7: converted NPC trait bools (Targeting Computer / Jinxed) from retail_skills.
+static void testAi7NpcRetailTraits() {
+	printf("testAi7NpcRetailTraits\n");
+	using namespace game;
+	string base = "5 6 5 5 5 6 5 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	CHECK(!Actor::parseRetailTrait(base, Actor::retail_trait_targeting_computer)); // old maps
+	string tc = base + " " + toString(1u << 24) + " 0";
+	CHECK(Actor::parseRetailTrait(tc, Actor::retail_trait_targeting_computer));
+	CHECK(!Actor::parseRetailTrait(tc, Actor::retail_trait_jinxed));
+	string jx = base + " 512 0";
+	CHECK(Actor::parseRetailTrait(jx, Actor::retail_trait_jinxed));
+	CHECK(Actor::parseRetailTrait(base + " 0 2", 33)); // second mask
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2389,6 +2485,11 @@ int main() {
 	testRules6RetailRound3();
 	testFinalVehicleRepair();
 	testFinalMpCharCreateRules();
+	testAi7NpcRetailSkills();
+	testAi7NaturalHealingOverdose();
+	testAi7AggressionFleeGate();
+	testAi7BeaconTrapKind();
+	testAi7NpcRetailTraits();
 	testWorld7WorldMapAndVehicles();
 	testCombat7RetailTerms();
 
