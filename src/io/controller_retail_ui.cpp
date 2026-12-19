@@ -1159,8 +1159,8 @@ bool Controller::maybeOpenTargetWindow(game::Entity *entity, const InputEvent &e
 	if(!sp || !actor || !target || target->isDead() || sp->aimZone(actor) == 0)
 		return false;
 	bool multi = (m_command_all_squad && sp->pcCount() > 1) || m_selected_pcs.size() > 1;
-	bool shift = event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
-	if(multi || m_prefer_burst || shift)
+	// (Shift no longer picks a burst, fin21: it is the attack command's run bit)
+	if(multi || m_prefer_burst)
 		return false; // targeted shots are single-shot, single-soldier
 	m_target_window.open = true;
 	m_target_window.target = target->ref();
