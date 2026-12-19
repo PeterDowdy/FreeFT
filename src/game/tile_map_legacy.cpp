@@ -2550,10 +2550,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				bool campaign = false; // "Campaign" scope flag of Variable / Set Variable
 				string loc;			   // Location argument (vtype 21): a named zone
 				bool outside = false;  // Zone of death "Outside location"
+				bool blocking = false; // action ESH "blocking" (BOS.exe 0x68c92e, action +0x6)
 			};
 			struct ParsedTrigger {
 				string name;
 				bool repeatable = false;
+				float interval = 1.0f; // Trigger +0x4: seconds between condition checks
 				vector<ParsedOp> ops;
 			};
 
@@ -2606,8 +2608,14 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							// Header after the name: f32 (1.0 / 2.0) + 6 bytes; the last byte is
 							// the re-arm (repeatable) flag.
 							int after_name = h + 4 + nlen;
-							if(after_name + 10 <= first_esh)
+							// Trigger stream (0x67991d): interval f32 (+0x4), next check f32
+							// (+0x8), executing (+0x25), repeatable (+0xc).
+							if(after_name + 10 <= first_esh) {
 								ptrig.repeatable = bytes[after_name + 9] != 0;
+								float iv = readF32(after_name);
+								if(iv > 0.0f && iv < 3600.0f)
+									ptrig.interval = iv;
+							}
 							break;
 						}
 					}
@@ -2833,7 +2841,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							else if(lo_fname == "outside location")
 								pop.outside = (bv != 0);
 							else if(lo_fname == "blocking")
-								; // UI blocking flag of Zone of death
+								pop.blocking = (bv != 0);
 							else if(lo_fname == "campaign")
 								pop.campaign = (bv != 0);
 							else if(lo_fname == "not" || lo_fname == "negate" ||
@@ -2901,6 +2909,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					auto tnode = tscript.addChild("tr");
 					tnode.addAttrib("name", ed_doc.own(tr.name));
 					tnode.addAttrib("rep", tr.repeatable ? 1 : 0);
+					if(tr.interval != 1.0f)
+						tnode.addAttrib("iv", tr.interval);
 					for(const auto &op : tr.ops) {
 						auto onode = tnode.addChild("op");
 						onode.addAttrib("kind", op.is_cond ? "cond" : "act");
@@ -2929,6 +2939,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							onode.addAttrib("loc", ed_doc.own(op.loc));
 						if(op.outside)
 							onode.addAttrib("outside", 1);
+						if(op.blocking && !op.is_cond)
+							onode.addAttrib("blk", 1);
 					}
 				}
 			}
