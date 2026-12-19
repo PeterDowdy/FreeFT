@@ -6,6 +6,7 @@
 #include "game/actor.h"
 #include "game/breakable.h"
 #include "game/container.h"
+#include "game/door.h"
 #include "game/item.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
@@ -2195,6 +2196,7 @@ void printUsage(const char *prog) {
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
 		   "  --specials <map> World-map special / trader firing and marker checks (retail7 R7.1)\n"
+		   "  --reentry <map>  Leave a location map and re-enter it: the map as it was left\n"
 		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
 		   "  --ladders <map|all> Climb every ladder of the map up and down\n"
 		   "  --navi <map|all> Every actor stands on its navi map and reaches its route\n"
@@ -2332,6 +2334,265 @@ int testSpecialEncounters(const string &map_name) {
 	return failures;
 }
 
+// camp17 (BOS.exe 0x6a0020 / 0x6a2fd7 / 0x6ba704): a location map left for the world map is
+// kept as it was left (user/$$current$$/<map>.sav) and re-entering loads it: bodies where they
+// fell with what was left on them, units' HP and positions, open doors, ground items, switched
+// off triggers and the trigger state. The saved maps go into the campaign save.
+int testMapReentry(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-78s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	const string other_map = "bunker01.xml";
+
+	check(mapKeepsState(map_name) && mapKeepsState("bunker03.xml") &&
+			  mapKeepsState("MissionZ03.xml") && mapKeepsState("MissionT01.xml") &&
+			  !mapKeepsState("missionY01.xml") && !mapKeepsState("tut1.xml"),
+		  "kept: core missions, bunkers, specials / traders; not random encounters, tutorials");
+
+	auto enter = [&](const string &map) {
+		auto world = make_shared<World>(map, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto isPC = [](SinglePlayerMode &sp, EntityRef ref) {
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(const PlayableCharacter *pc = sp.pcAt(i); pc && pc->entityRef() == ref)
+				return true;
+		return false;
+	};
+
+	struct Snapshot {
+		int dead_idx = -1, live_idx = -1;
+		string dead_proto, live_proto;
+		float3 dead_pos, live_pos;
+		int live_hp = 0;
+		int door_idx = -1;
+		int trigger_idx = -1;
+		float3 dropped_pos;
+		string dropped_id;
+		int removed_item_idx = -1;
+		float3 removed_item_pos;
+	} snap;
+
+	{
+		auto world = enter(map_name);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		check(sp && !sp->mapStateRestored(), "first entry: the converted map");
+		if(!sp) {
+			state = saved_state;
+			return failures;
+		}
+		float3 pc_pos = sp->pcAt(0) ? world->refEntity<Actor>(sp->pcAt(0)->entityRef())->pos() :
+									  float3();
+		// Two units of the map: one killed after it was moved and looted, one hurt and moved
+		for(int n = 0; n < world->entityCount(); n++) {
+			Actor *a = world->refEntity<Actor>(n);
+			if(!a || a->isDead() || isPC(*sp, a->ref()))
+				continue;
+			if(snap.dead_idx < 0)
+				snap.dead_idx = n;
+			else if(snap.live_idx < 0)
+				snap.live_idx = n;
+		}
+		check(snap.dead_idx >= 0 && snap.live_idx >= 0, "map units found");
+		if(Actor *a = world->refEntity<Actor>(snap.dead_idx)) {
+			a->setPos(a->pos() + float3(3, 0, 0));
+			a->fixPosition();
+			a->onImpact(DamageType::bullet, 5000.0f, float3(), EntityRef());
+			for(int n = 0; n < 600 && !a->isDead(); n++)
+				world->simulate(1.0 / 60.0);
+			a->clearInventory(); // looted
+			snap.dead_proto = a->proto().id;
+			snap.dead_pos = a->pos();
+			check(a->isDead(), "unit killed");
+		}
+		if(Actor *a = world->refEntity<Actor>(snap.live_idx)) {
+			a->setPos(a->pos() + float3(0, 0, 2));
+			a->fixPosition();
+			a->setHitPoints(1);
+			snap.live_proto = a->proto().id;
+			snap.live_pos = a->pos();
+			snap.live_hp = a->hitPoints();
+		}
+		for(int n = 0; n < world->entityCount() && snap.door_idx < 0; n++)
+			if(Door *d = world->refEntity<Door>(n); d && !d->isOpened()) {
+				d->setLocked(false);
+				d->interact(nullptr);
+				for(int t = 0; t < 120 && !d->isOpened(); t++)
+					world->simulate(1.0 / 60.0);
+				if(d->isOpened())
+					snap.door_idx = n;
+			}
+		for(int n = 0; n < world->entityCount() && snap.trigger_idx < 0; n++)
+			if(Trigger *t = world->refEntity<Trigger>(n);
+			   t && t->isActive() && t->classId() != TriggerClassId::spawn_zone &&
+			   t->classId() != TriggerClassId::exit_zone) {
+				t->setActive(false);
+				snap.trigger_idx = n;
+			}
+		for(int n = 0; n < world->entityCount() && snap.removed_item_idx < 0; n++)
+			if(auto *g = world->refEntity<ItemEntity>(n)) {
+				snap.removed_item_idx = n;
+				snap.removed_item_pos = g->pos();
+				world->removeEntity(g->ref());
+			}
+		ProtoIndex stim = findProto("stimpak", ProtoId::other);
+		if(stim.isValid()) {
+			snap.dropped_pos = pc_pos + float3(1, 0, 1);
+			snap.dropped_id = "stimpak";
+			world->addNewEntity<ItemEntity>(snap.dropped_pos, Item(stim), 2);
+		}
+		sp->triggerVM().breakSwitch("camp17_switch");
+		if(Actor *a = world->refEntity<Actor>(snap.live_idx)) {
+			snap.live_pos = a->pos();
+			snap.live_hp = a->hitPoints();
+		}
+		sp->syncSquadToCampaignState();
+		sp->rememberLeftMap();
+		auto it = state.map_states.find(mapStateKey(map_name));
+		check(it != state.map_states.end() && !it->second.actor_states.empty() &&
+				  it->second.pc_positions.empty() && !it->second.vehicle_active &&
+				  state.world_delta.map_name.empty(),
+			  format("leaving %: its state kept (% units), no squad positions", map_name,
+					 it != state.map_states.end() ? (int)it->second.actor_states.size() : 0));
+	}
+
+	auto verify = [&](const char *when, bool kept_state = true) {
+		auto world = enter(map_name);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		check(sp && sp->mapStateRestored() == kept_state,
+			  format("% %", when, kept_state ? "re-entry: the map as it was left" :
+											   "load: the mid-mission delta, not a re-entry"));
+		if(!sp)
+			return;
+		check(!state.map_states.count(mapStateKey(map_name)),
+			  format("% the kept state is taken off the list while on the map", when));
+		Actor *dead = world->refEntity<Actor>(snap.dead_idx);
+		check(dead && dead->proto().id == snap.dead_proto && dead->isDead() &&
+				  distance(dead->pos(), snap.dead_pos) < 0.5f && dead->inventory().empty(),
+			  format("% the body lies where the unit fell, looted", when));
+		Actor *live = world->refEntity<Actor>(snap.live_idx);
+		check(live && live->proto().id == snap.live_proto && !live->isDead() &&
+				  live->hitPoints() == snap.live_hp && distance(live->pos(), snap.live_pos) < 1.0f,
+			  format("% a hurt unit keeps its HP (% / %) and position (% off)", when, snap.live_hp,
+					 live ? live->hitPoints() : -99,
+					 live ? distance(live->pos(), snap.live_pos) : -1.0f));
+		const Door *door = snap.door_idx >= 0 ? world->refEntity<Door>(snap.door_idx) : nullptr;
+		bool door_ok = snap.door_idx < 0;
+		for(int t = 0; t < 120 && door && !door_ok; t++) {
+			door_ok = door->isOpened();
+			world->simulate(1.0 / 60.0);
+		}
+		check(door_ok, format("% the opened door is open", when));
+		const Trigger *trig =
+			snap.trigger_idx >= 0 ? world->refEntity<Trigger>(snap.trigger_idx) : nullptr;
+		check(snap.trigger_idx < 0 || (trig && !trig->isActive()),
+			  format("% the switched-off trigger stays off", when));
+		int dropped = 0, removed = 0;
+		for(int n = 0; n < world->entityCount(); n++)
+			if(auto *g = world->refEntity<ItemEntity>(n)) {
+				if(g->item().id() == snap.dropped_id && distance(g->pos(), snap.dropped_pos) < 2.0f)
+					dropped += g->count();
+				if(snap.removed_item_idx >= 0 && distance(g->pos(), snap.removed_item_pos) < 0.1f)
+					removed++;
+			}
+		check(snap.dropped_id.empty() || dropped == 2, format("% the dropped stimpaks lie there", when));
+		check(removed == 0, format("% the picked-up ground item is gone", when));
+		check(sp->triggerVM().isSwitchBroken("camp17_switch"), format("% trigger state kept", when));
+		// No squad unit stands at the old spots: the squad comes in at the map's spawn
+		int living_pcs = 0;
+		for(int i = 0; i < sp->pcCount(); i++)
+			if(const PlayableCharacter *pc = sp->pcAt(i))
+				if(const Actor *a = world->refEntity<Actor>(pc->entityRef()); a && !a->isDead())
+					living_pcs++;
+		check(living_pcs > 0, format("% the squad arrives (% units)", when, living_pcs));
+		if(live) { // the unit may have walked on meanwhile: the map is kept as it is now
+			snap.live_pos = live->pos();
+			snap.live_hp = live->hitPoints();
+		}
+		sp->syncSquadToCampaignState();
+		sp->rememberLeftMap();
+		check(state.map_states.count(mapStateKey(map_name)) == 1,
+			  format("% leaving again keeps it", when));
+	};
+
+	// Another location in between; it is kept too
+	{
+		auto world = enter(other_map);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		if(sp) {
+			sp->syncSquadToCampaignState();
+			sp->rememberLeftMap();
+		}
+		check(state.map_states.count(mapStateKey(other_map)) == 1 &&
+				  state.map_states.count(mapStateKey(map_name)) == 1,
+			  format("% kept as well", other_map));
+	}
+	verify("first");
+
+	// Saved mid-campaign (on another map) and loaded: the kept maps come back
+	string slot = "camp17_reentry_check";
+	auto kept = state.map_states;
+	bool saved_ok = SinglePlayerMode::saveCampaignSlot(slot, other_map);
+	state.map_states.clear();
+	string loaded_map;
+	bool loaded_ok = saved_ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map);
+	bool same = loaded_ok && state.map_states.size() == kept.size();
+	for(const auto &[key, st] : kept) {
+		auto it = state.map_states.find(key);
+		same &= it != state.map_states.end() &&
+				it->second.actor_states.size() == st.actor_states.size() &&
+				it->second.ground_items.size() == st.ground_items.size() &&
+				it->second.open_door_positions.size() == st.open_door_positions.size() &&
+				it->second.trigger_vm_state == st.trigger_vm_state;
+		if(it != state.map_states.end())
+			for(size_t i = 0; same && i < st.actor_states.size(); i++) {
+				const auto &a = st.actor_states[i], &b = it->second.actor_states[i];
+				same &= a.idx == b.idx && a.proto == b.proto && a.dead == b.dead &&
+						a.hp == b.hp && a.items == b.items && a.hands[0] == b.hands[0] &&
+						a.hand_counts[0] == b.hand_counts[0] && a.armour == b.armour &&
+						distance(a.pos, b.pos) < 0.01f;
+			}
+	}
+	check(same, format("% kept maps saved and loaded with the campaign", (int)kept.size()));
+	verify("after load");
+
+	// A mid-mission save of the re-entered map supersedes the kept one
+	{
+		auto world = enter(map_name);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		if(sp) {
+			sp->syncSquadToCampaignState();
+			sp->saveWorldDelta();
+			bool ok = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+			ok = ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map);
+			check(ok && state.world_delta.map_name == map_name &&
+					  !state.map_states.count(mapStateKey(map_name)),
+				  "mid-mission save: the map's own delta, no second copy");
+		}
+	}
+	verify("mid-mission load", false);
+
+	// Unknown locations (State UnCovered): entering one makes it Visited
+	state.uncovered_missions.insert("mission02.xml");
+	{
+		auto world = enter("mission02.xml");
+		check(!state.uncovered_missions.count("mission02.xml") &&
+				  state.unlocked_missions.count("mission02.xml"),
+			  "entering an Unknown (UnCovered) location makes it Visited");
+	}
+
+	std::error_code ec;
+	fs::remove(saveFilePath(slot), ec);
+	state = saved_state;
+	return failures;
+}
+
 int main(int argc, char **argv) {
 	bool list_only = false;
 	bool test_all = false;
@@ -2392,6 +2653,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Special encounter checks on %s:\n", argv[a + 1]);
 			int failures = testSpecialEncounters(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--reentry") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Map re-entry checks on %s:\n", argv[a + 1]);
+			int failures = testMapReentry(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--bunker-vehicles") == 0 && a + 1 < argc) {

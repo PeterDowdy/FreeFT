@@ -2692,7 +2692,7 @@ static void testSave9SaveHeader() {
 	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
 				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
 	auto parsed = parseSaveHeader(text, true);
-	CHECK(parsed.version == current_save_version && current_save_version == 3);
+	CHECK(parsed.version == current_save_version && current_save_version == 4);
 	CHECK(parsed.description == header.description && parsed.leader == "Mick");
 	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
 	CHECK(parsed.faces == header.faces);
@@ -4933,6 +4933,76 @@ static void testCamp16SpecialMarkersConnectDots() {
 	printf("  PASS\n");
 }
 
+static void testCamp17KeptMapsUnknownLocations() {
+	printf("Testing camp17 kept location maps and Unknown locations...\n");
+	using namespace game;
+	// 0x6a0020: core missions, bunkers and specials / traders are saved as
+	// user/$$current$$/<map>.sav; random encounters go to random.sav and are never re-entered
+	CHECK(mapKeepsState("mission01.xml") && mapKeepsState("Mission01.xml"));
+	CHECK(mapKeepsState("bunker05.xml") && mapKeepsState("MissionZ03.xml"));
+	CHECK(mapKeepsState("MissionT04.xml"));
+	CHECK(!mapKeepsState("missionY01.xml") && !mapKeepsState("tut1.xml") && !mapKeepsState(""));
+	CHECK(mapStateKey("MissionZ03.xml") == "missionz03.xml");
+
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state = CampaignState();
+	WorldDeltaState kept;
+	kept.map_name = "MissionZ03.xml";
+	kept.open_door_positions.push_back(int3(10, 0, 20));
+	kept.trigger_vm_state = "M:3,0;V:x=1";
+	WorldDeltaState::ActorState a;
+	a.idx = 42;
+	a.proto = "Raider_male";
+	a.pos = float3(12.5f, 1.0f, 30.25f);
+	a.angle = 1.5f;
+	a.hp = -3;
+	a.dead = true;
+	a.active_hand = 1;
+	a.hands[0] = "pistol_10mm";
+	a.hand_counts[0] = 1;
+	a.items.emplace_back("stimpak", 2);
+	kept.actor_states.push_back(a);
+	kept.ground_items_saved = true;
+	state.map_states[mapStateKey(kept.map_name)] = kept;
+	WorldDeltaState kept2;
+	kept2.map_name = "mission01.xml";
+	state.map_states[mapStateKey(kept2.map_name)] = kept2;
+	state.uncovered_missions.insert("bunker02.xml");
+	string slot = "camp17 unit test";
+	CHECK(SinglePlayerMode::saveCampaignSlot(slot, "bunker01.xml"));
+	state = CampaignState();
+	string map;
+	CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "bunker01.xml");
+	CHECK(state.map_states.size() == 2 && state.world_delta.map_name.empty());
+	auto it = state.map_states.find("missionz03.xml");
+	CHECK(it != state.map_states.end());
+	if(it != state.map_states.end()) {
+		const auto &d = it->second;
+		CHECK(d.map_name == "MissionZ03.xml" && d.open_door_positions.size() == 1);
+		CHECK(d.trigger_vm_state == kept.trigger_vm_state);
+		CHECK(d.actor_states.size() == 1);
+		if(d.actor_states.size() == 1) {
+			const auto &b = d.actor_states[0];
+			CHECK(b.idx == 42 && b.proto == "Raider_male" && b.dead && b.hp == -3);
+			CHECK(distance(b.pos, a.pos) < 0.001f && std::abs(b.angle - 1.5f) < 0.001f);
+			CHECK(b.active_hand == 1 && b.hands[0] == "pistol_10mm" && b.hand_counts[0] == 1);
+			CHECK(b.hands[1].empty() && b.armour.empty() && b.items == a.items);
+		}
+	}
+	CHECK(state.uncovered_missions.count("bunker02.xml") == 1);
+	// A mid-mission save of a kept map writes its delta once, not a second copy
+	state.world_delta = kept2;
+	CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+	state = CampaignState();
+	CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+	CHECK(state.world_delta.map_name == "mission01.xml" && state.map_states.size() == 1 &&
+		  state.map_states.count("missionz03.xml"));
+	std::error_code ec;
+	std::filesystem::remove(saveFilePath(slot), ec);
+	state = saved;
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5019,6 +5089,7 @@ int main() {
 	testSp16RamHandsPlacement();
 	testMp15NetConfigSayRaces();
 	testCamp16SpecialMarkersConnectDots();
+	testCamp17KeptMapsUnknownLocations();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
