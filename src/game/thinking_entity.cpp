@@ -103,9 +103,10 @@ void ThinkingEntity::think() {
 			m_order =
 				m_order->getFollowup(); //TODO: maybe followup orders shouldnt be initialized twice?
 		else {
-			if(m_following_orders.empty()) {
-				if(!m_order || m_order->typeId() != OrderTypeId::idle)
-					m_order = new IdleOrder();
+			if(m_following_orders.empty() || holdsFollowingOrders()) {
+				if(!m_order || m_order->typeId() != OrderTypeId::idle ||
+				   (m_order->isFinished() && !m_following_orders.empty()))
+					m_order = new IdleOrder(); // (fin26: a held order: a fresh idle meanwhile)
 			} else {
 				m_order = std::move(m_following_orders.front());
 				DASSERT(!m_following_orders.empty());

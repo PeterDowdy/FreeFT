@@ -4612,7 +4612,8 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			++it;
 			continue;
 		}
-		if(ord && *ord != OrderTypeId::idle) {
+		// (fin26: or one waiting out its reaction delay)
+		if((ord && *ord != OrderTypeId::idle) || actor->hasPendingOrders()) {
 			it = m_auto_attacks.erase(it); // the player gave another order
 			continue;
 		}
@@ -4630,7 +4631,9 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			rpg->ap = max(0.0f, rpg->ap - aa.ap_cost);
 			auto *order = new AttackOrder(aa.mode, aa.target);
 			order->m_kick_special = aa.kick_special;
-			m_world.sendOrder(order, it->first);
+			// fin26: the persistent attack is the unit's own re-attack, not a new command (no
+			// queue emptying, no reaction delay)
+			actor->setInternalOrder(POrder(order));
 			aa.issued = true;
 			aa.wait = 0.0;
 		}
@@ -9648,7 +9651,8 @@ void SinglePlayerMode::tick(double time_diff) {
 			int my_slot = is_active ? 0 : follow_slot++;
 			SoldierRPG &rpg = soldierRPG(p->character().name());
 			// (the SentryAI think also runs during its own walk-up, 0x53e58d)
-			if(rpg.in_vehicle || rpg.unconscious ||
+			// (fin26: a command waiting out its reaction delay keeps the unit busy too)
+			if(rpg.in_vehicle || rpg.unconscious || actor->hasPendingOrders() ||
 			   (actor->currentOrder() != OrderTypeId::idle && !actor->isSentryWalkUp()))
 				continue;
 

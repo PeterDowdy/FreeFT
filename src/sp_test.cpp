@@ -1825,12 +1825,15 @@ int testFin22MoveReserve(const string &map_name) {
 		auto *move = new MoveOrder(target, false);
 		move->m_ap_reserve = res;
 		world->sendOrder(move, ref);
+		// fin26: the walk starts after the command's reaction delay (0x104b), if any
+		for(int i = 0; i < 60 && actor->hasPendingOrders(); i++)
+			world->simulate(1.0 / 60.0);
 	};
 	auto run = [&](int frames) {
 		for(int i = 0; i < frames; i++) {
 			world->simulate(1.0 / 60.0);
 			actor = world->refEntity<Actor>(ref);
-			if(actor && actor->currentOrder() != OrderTypeId::move && i > 3)
+			if(actor && actor->currentOrder() != OrderTypeId::move && !actor->hasPendingOrders() && i > 3)
 				break;
 		}
 	};
@@ -3419,6 +3422,12 @@ int testFin25LadderCommands(World &world, SinglePlayerMode &sp, EntityRef ref,
 	if(startClimb(mid)) {
 		float y0 = actor->pos().y, max_y = y0;
 		world.sendOrder(new MoveOrder(link.bottom, false), ref);
+		// fin26: during the command's reaction delay (0x104b) the climb goes on; the new move
+		// paths from where the unit is when the delay ends
+		for(int i = 0; i < 60 * 40 && actor->hasPendingOrders(); i++) {
+			step(1);
+			y0 = max_y = actor->pos().y;
+		}
 		for(int i = 0; i < 60 * 40 && (actor->currentOrder() == OrderTypeId::move ||
 										actor->hasPendingOrders());
 			i++) {
@@ -3477,6 +3486,194 @@ int testFin25LadderCommands(World &world, SinglePlayerMode &sp, EntityRef ref,
 	return failures;
 }
 
+// fin26: every command empties the unit's queue (0x545a10); a queued command waits out the
+// random reaction delay draw(0, (15 - maxAP) * 0.04 + 0.1) when it is over 0.07 (0x57669f),
+// and a pending delay is not rolled again; while climbing a use (command 4, 0x548c40) is refused
+// and the inventory commands (5 / 6 / 7) run at once, the climb going on.
+int testFin26Commands(World &world, SinglePlayerMode &sp, EntityRef ref, EntityRef other,
+					  const LadderMap::Link &link) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("    %-68s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	Actor *actor = world.refEntity<Actor>(ref);
+	SoldierRPG *rpg = sp.soldierRPGForEntity(ref);
+	if(!actor || !rpg) {
+		check(false, "a squad member");
+		return failures;
+	}
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++) {
+			world.simulate(1.0 / 60.0);
+			actor = world.refEntity<Actor>(ref);
+			actor->setHitPoints(max(actor->hitPoints(), 5000));
+		}
+	};
+	auto settle = [&]() {
+		for(int i = 0; i < 60 * 40 && (actor->currentOrder() == OrderTypeId::move ||
+										actor->hasPendingOrders());
+			i++)
+			step(1);
+		step(3);
+	};
+	if(link.top.y - link.bottom.y < 6) {
+		printf("    (ladder too short for the fin26 checks)\n");
+		return 0;
+	}
+	float saved_max_ap = rpg->max_ap;
+	rpg->max_ap = 5.0f; // delays up to 0.5 s
+
+	// The reaction delay: some moves start at once, the others after their delay (> 0.07,
+	// < 0.5 s), never sooner; a second command during a delay waits for the same delay and is
+	// the only one that runs (the first is dropped)
+	int delayed = 0, at_once = 0, early = 0, late = 0, rerolled = 0, both_ran = 0;
+	for(int n = 0; n < 24; n++) {
+		actor->setPos(float3(link.bottom));
+		actor->setOrder(POrder(new IdleOrder()), true);
+		step(40); // any delay of the last round is over
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		float delay = actor->commandDelay();
+		if(delay <= 0.0f) {
+			at_once++;
+			continue;
+		}
+		delayed++;
+		if(delay <= 0.07f || delay > 0.5f)
+			late++;
+		// a second command half way: not rolled again, it replaces the first
+		int frames = 0;
+		bool second = (n % 2) == 0;
+		bool first_ran = false;
+		while(actor->hasPendingOrders() && frames < 60) {
+			if(actor->currentOrder() == OrderTypeId::move)
+				first_ran = true;
+			if(second && frames == 2) {
+				float left = actor->commandDelay();
+				world.sendOrder(new MoveOrder(link.bottom + int3(0, 0, 0), false), ref);
+				if(fabsf(actor->commandDelay() - left) > 1e-5f)
+					rerolled++;
+			}
+			step(1);
+			frames++;
+		}
+		if(first_ran)
+			early++;
+		// started within a frame of the delay's end, not before
+		if(frames < int(delay * 60.0f) - 1 || frames > int(delay * 60.0f) + 2)
+			late++;
+		if(second) {
+			// the second move (to where the unit stands) ends at once: the first never ran
+			step(3);
+			if(actor->currentOrder() == OrderTypeId::move || actor->pos().y > link.bottom.y + 1.0f)
+				both_ran++;
+		}
+	}
+	check(delayed > 0 && at_once > 0 && early == 0 && late == 0,
+		  format("reaction delay: % of 24 moves delayed (0.07 - 0.5 s, started on time), % at once",
+				 delayed, at_once));
+	check(rerolled == 0 && both_ran == 0,
+		  "a command during a delay waits for it; the queue holds only the last command");
+
+	// Queue emptying: two moves in one frame while walking: only the last one runs
+	{
+		actor->setPos(float3(link.bottom));
+		actor->setOrder(POrder(new IdleOrder()), true);
+		step(40);
+		rpg->max_ap = 20.0f; // no delay
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		step(4);
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		world.sendOrder(new MoveOrder(link.bottom, false), ref);
+		float max_y = actor->pos().y;
+		for(int i = 0; i < 60 * 20 && (actor->currentOrder() == OrderTypeId::move ||
+										actor->hasPendingOrders());
+			i++) {
+			step(1);
+			max_y = max(max_y, actor->pos().y);
+		}
+		check(max_y < float(link.bottom.y) + 3.0f &&
+				  distance(actor->pos(), float3(link.bottom)) < 2.5f,
+			  format("two commands at once: only the last runs (highest y %, foot %)", max_y,
+					 link.bottom.y));
+	}
+
+	// While climbing: a use is refused, an equip / drop runs at once and the climb goes on
+	rpg->max_ap = 20.0f;
+	actor->setPos(float3(link.bottom));
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+	world.sendOrder(new MoveOrder(link.top, false), ref);
+	for(int i = 0; i < 60 * 30 && !(actor->action() == Action::climb_up &&
+									  actor->pos().y >= float(link.bottom.y) + 2.5f);
+		i++)
+		step(1);
+	if(actor->action() == Action::climb_up) {
+		bool use_taken = other && world.sendOrder(new InteractOrder(other), ref);
+		ProtoIndex knife = findProto("knife", ProtoId::weapon);
+		bool equipped = false, dropped = false;
+		if(knife.isValid()) {
+			actor->giveItem(Item(knife), 2);
+			bool taken = world.sendOrder(new EquipItemOrder(Item(knife), 0), ref);
+			equipped = taken && actor->inventory().handItem(0) == Item(knife) &&
+					   actor->isClimbing() && actor->currentOrder() == OrderTypeId::move &&
+					   !actor->hasPendingOrders();
+			int idx = actor->inventory().find(Item(knife));
+			int count = idx == -1 ? 0 : actor->inventory()[idx].count;
+			taken = world.sendOrder(new DropItemOrder(Item(knife), 1), ref);
+			int idx2 = actor->inventory().find(Item(knife));
+			int count2 = idx2 == -1 ? 0 : actor->inventory()[idx2].count;
+			dropped = taken && count2 == count - 1 && actor->isClimbing() &&
+					  !actor->hasPendingOrders();
+		}
+		bool still = actor->currentOrder() == OrderTypeId::move && actor->isClimbing();
+		settle();
+		check(!use_taken && still && distance(actor->pos(), float3(link.top)) < 2.5f,
+			  format("use refused while climbing; the climb ends at the top (at % % %)",
+					 actor->pos().x, actor->pos().y, actor->pos().z));
+		check(equipped && dropped, "equip / drop while climbing: done at once, still climbing");
+	} else
+		check(false, "the climb starts (fin26)");
+
+	// Walking: an equip runs at once and the walk goes on (FreeFT stopped the walk)
+	{
+		actor->setPos(float3(link.bottom));
+		actor->setOrder(POrder(new IdleOrder()), true);
+		step(2);
+		int3 dest = link.bottom;
+		Path path;
+		for(int d = 40; d >= 12 && dest == link.bottom; d -= 4)
+			for(int3 off : {int3(d, 0, 0), int3(-d, 0, 0), int3(0, 0, d), int3(0, 0, -d)})
+				if(world.findPath(path, link.bottom, link.bottom + off, ref) && !path.empty() &&
+				   path.length() < float(d) * 1.5f && !path.isClimb(PathPos())) {
+					dest = link.bottom + off;
+					break;
+				}
+		ProtoIndex knife = findProto("knife", ProtoId::weapon);
+		if(dest != link.bottom && knife.isValid()) {
+			actor->giveItem(Item(knife), 1);
+			world.sendOrder(new UnequipItemOrder(ItemType::weapon, 0), ref);
+			step(3);
+			world.sendOrder(new MoveOrder(dest, false), ref);
+			for(int i = 0; i < 60 && actor->currentOrder() != OrderTypeId::move; i++)
+				step(1);
+			step(6);
+			bool walking = actor->currentOrder() == OrderTypeId::move && !actor->isClimbing();
+			bool taken = world.sendOrder(new EquipItemOrder(Item(knife), 0), ref);
+			bool at_once = taken && actor->inventory().handItem(0) == Item(knife) &&
+						   actor->currentOrder() == OrderTypeId::move && !actor->hasPendingOrders();
+			settle();
+			check(walking && at_once && distance(actor->pos(), float3(dest)) < 2.5f,
+				  "equip while walking: done at once, the walk goes on to its end");
+		} else
+			printf("    (no straight walk from the foot: walking equip check skipped)\n");
+	}
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+	rpg->max_ap = saved_max_ap;
+	return failures;
+}
+
 int testLadders(const string &map_name, bool verbose) {
 	auto world = make_shared<World>(map_name, World::Mode::single_player);
 	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
@@ -3503,7 +3700,7 @@ int testLadders(const string &map_name, bool verbose) {
 			   actor->currentPath().empty() == false &&
 			   isOneOf(actor->action(), Action::climb, Action::climb_up, Action::climb_down))
 				saw_climb = true;
-			if(actor->currentOrder() != OrderTypeId::move && i > 2) {
+			if(actor->currentOrder() != OrderTypeId::move && !actor->hasPendingOrders() && i > 2) {
 				if(verbose && distance(actor->pos(), float3(target)) >= 2.5f)
 				{
 					printf("      move ended after %d ticks (order %d) at %.1f %.1f %.1f\n", i, actor->currentOrder() ? (int)*actor->currentOrder() : -1,
@@ -3609,6 +3806,7 @@ int testLadders(const string &map_name, bool verbose) {
 	// fin25: Stop / a new order while climbing, the hanging test
 	for(auto &link : links) {
 		failures += testFin25LadderCommands(*world, *sp, actor->ref(), link);
+		failures += testFin26Commands(*world, *sp, actor->ref(), keeper, link);
 		break;
 	}
 	// Every ladder must be usable, except mission19's two whose foot hangs in the air in the

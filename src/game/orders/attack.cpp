@@ -241,12 +241,12 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 				}
 				POrder move_order(new MoveOrder(dest, order.m_command_run));
 				move_order->setFollowup(POrder(order.clone()));
-				setOrder(std::move(move_order));
+				setInternalOrder(std::move(move_order));
 				return false;
 			}
 			POrder track_order(new TrackOrder(order.m_target, max_range * 0.9f, true));
 			track_order->setFollowup(POrder(order.clone()));
-			setOrder(std::move(track_order));
+			setInternalOrder(std::move(track_order));
 			return false;
 		}
 

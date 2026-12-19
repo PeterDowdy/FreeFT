@@ -500,4 +500,15 @@ bool climbRefusesOrder(OrderTypeId type) {
 	return isOneOf(type, OrderTypeId::attack, OrderTypeId::change_stance);
 }
 
+bool climbRefusesInteract(bool pickup) { return !pickup; }
+
+bool climbRunsAtOnce(OrderTypeId type) {
+	return isOneOf(type, OrderTypeId::drop_item, OrderTypeId::equip_item, OrderTypeId::unequip_item);
+}
+
+bool retailCommandDelayed(OrderTypeId type) {
+	return isOneOf(type, OrderTypeId::move, OrderTypeId::track, OrderTypeId::attack,
+				   OrderTypeId::interact, OrderTypeId::change_stance);
+}
+
 }

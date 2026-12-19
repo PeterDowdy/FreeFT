@@ -3725,22 +3725,32 @@ static string stripRetailColorTags(const string &in) {
 	return out;
 }
 
-float Controller::walkDistance(const Actor *actor, const float3 &target) const {
+float Controller::walkDistance(const Actor *actor, const float3 &target, bool *found) const {
+	if(found)
+		*found = false;
 	if(!actor)
 		return 0.0f;
 	// Retail grid length (straight + 45-degree segments, as SinglePlayerMode::movementAPCost(from,
 	// to)); a detour around obstacles is charged for the tiles actually walked.
 	float straight = retailGridPathLength(target.x - actor->pos().x, target.z - actor->pos().z);
 	int3 from = (int3)actor->pos(), to = (int3)target;
-	if(from == m_walk_cache_from && to == m_walk_cache_to)
+	if(from == m_walk_cache_from && to == m_walk_cache_to) {
+		if(found)
+			*found = m_walk_cache_found;
 		return m_walk_cache_len;
+	}
 	Path path;
 	float len = straight;
-	if(m_world->findPath(path, from, to, actor->ref()) && !path.empty())
+	// (the unit's own tile counts as reached: retail 0x55aff0 returns 0 there, no number)
+	bool has_path = from == to || (m_world->findPath(path, from, to, actor->ref()) && !path.empty());
+	if(has_path && !path.empty())
 		len = max(straight, path.length());
 	m_walk_cache_from = from;
 	m_walk_cache_to = to;
 	m_walk_cache_len = len;
+	m_walk_cache_found = has_path;
+	if(found)
+		*found = has_path;
 	return len;
 }
 
@@ -5933,7 +5943,7 @@ void Controller::update(double time_diff) {
 			string msg = sp->repairVehicle(pc_act, m_pending_repair_zone);
 			if(!msg.empty())
 				showHudNotification(msg);
-		} else if(pc_act->currentOrder() == OrderTypeId::idle) {
+		} else if(pc_act->currentOrder() == OrderTypeId::idle && !pc_act->hasPendingOrders()) {
 			m_pending_vehicle_repair = false; // could not get there
 		}
 	}
@@ -5960,7 +5970,7 @@ void Controller::update(double time_diff) {
 		} else if(sp->vehicleAt(pc_act->pos(), 24.0f, zone, vpos)) {
 			m_pending_vehicle_board = false;
 			sp->boardNearbyVehicle();
-		} else if(pc_act->currentOrder() == OrderTypeId::idle) {
+		} else if(pc_act->currentOrder() == OrderTypeId::idle && !pc_act->hasPendingOrders()) {
 			m_pending_vehicle_board = false;
 		}
 	}
@@ -6733,11 +6743,13 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 			// now (climbing 1.0 while it hangs on a ladder, else its stance's; no Alt reserve)
 			// and shows int(AP) - int(AP - cost - 0.01), or no number and an unreachable
 			// cursor when the AP do not cover it (retailMoveCursorAP)
-			float ap_cost = sp->movementAPCost(pc_actor->ref(), walkDistance(pc_actor, wpos),
-											   pc_actor->isClimbing());
+			// fin26: no path to the cursor point: 0x55aff0 returns -1 (no number, unreachable)
+			bool has_path = false;
+			float walk = walkDistance(pc_actor, wpos, &has_path);
+			float ap_cost = sp->movementAPCost(pc_actor->ref(), walk, pc_actor->isClimbing());
 			const SoldierRPG *rpg = sp->soldierRPGForEntity(pc_actor->ref());
 			if(rpg) {
-				int shown = retailMoveCursorAP(rpg->ap, ap_cost);
+				int shown = retailMoveCursorAP(rpg->ap, ap_cost, has_path);
 				if(shown < 0)
 					return hud::TacticalCursor::move_far;
 				if(shown > 0)

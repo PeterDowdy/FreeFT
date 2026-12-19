@@ -65,7 +65,7 @@ bool Actor::handleOrder(InteractOrder &order, EntityEvent event, const EntityEve
 					order.m_is_followup = true;
 					POrder move_order(new MoveOrder(target_pos, true));
 					move_order->setFollowup(POrder(order.clone()));
-					setOrder(std::move(move_order));
+					setInternalOrder(std::move(move_order));
 					return false;
 				}
 				return failOrder();
