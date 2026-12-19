@@ -289,6 +289,9 @@ void MultiPlayerMenu::openSquadBuilder() {
 	dlg_rect += float2(m_window_size) * 0.5f - dlg_rect.size() * 0.5f;
 	m_squad_builder = make_shared<SquadBuilderDialog>(dlg_rect, m_window_size, &m_lobby_state, 0);
 	m_squad_builder->layout();
+	// The store only with the server's Custom Characters on (unknown server: off)
+	m_squad_builder->setCustomChars(m_grid && m_servers.inRange(m_grid->selectedRow()) &&
+									m_servers[m_grid->selectedRow()].custom_chars);
 }
 
 void MultiPlayerMenu::rememberPlayer() const {

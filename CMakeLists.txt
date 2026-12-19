@@ -187,6 +187,7 @@ set(SOURCES_freeft_game
     game/retail_media.cpp
     game/mission_minimap.cpp
     game/mp_options.cpp
+    game/mp_screens.cpp
     game/save_info.cpp
     game/single_player_mode.cpp
     game/sp_mission_pcs.cpp
@@ -325,6 +326,7 @@ set(SOURCES_freeft_io
     io/controller_retail_hud.cpp
     io/controller_retail_screens.cpp
     io/controller_game_setup.cpp
+    io/controller_mp_screens.cpp
     io/retail_dialogs.cpp
     io/controller_speech.cpp
     io/controller_barter.cpp

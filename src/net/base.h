@@ -73,6 +73,9 @@ struct ServerStatusChunk {
 	game::GameModeId game_mode;
 	int num_players, max_players;
 	bool is_passworded;
+	// net.customChars of the server (mp12): off = premade recruits only, no store in the
+	// squad builder
+	bool custom_chars = false;
 };
 
 struct LevelInfoChunk {

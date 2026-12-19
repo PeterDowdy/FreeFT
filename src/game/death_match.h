@@ -6,6 +6,7 @@
 #include "game/chr_format.h"
 #include "game/game_mode.h"
 #include "game/mp_options.h"
+#include "game/retail_light.h"
 #include <deque>
 #include <functional>
 #include <map>
@@ -94,6 +95,7 @@ class DeathMatch {
 		return defaults;
 	}
 	virtual int lightingHour() const { return 12; }
+	virtual i64 worldClock() const { return retailMpClock(12); }
 	// Actors whose sight the local player shares (net.lineOfSightType, net.spectateAlliesOnly).
 	// Returns false when everything is visible (line of sight Off, or a free observer).
 	virtual bool visionRefs(vector<EntityRef> &out) const { return false; }
@@ -233,7 +235,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// the soldier `ref`; level-ups add their HP. Returns false if XP is off.
 	bool addMpXP(EntityRef ref, int amount);
 	const MpServerOptions &serverOptions() const override { return m_options; }
-	int lightingHour() const override { return m_lighting_hour; }
+	int lightingHour() const override { return m_clock.hour(); }
+	i64 worldClock() const override { return m_clock.clock_ms; }
 	bool isTeamMode() const override;
 	int teamCount() const override;
 	int clientTeam(int client_id) const override { return clientTeamFaction(client_id); }
@@ -289,6 +292,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		bool is_spectator = false;
 		bool is_ready = false;
 		bool is_waiting = false; // joined during a game in progress (game_setup_panel)
+		// Lobby list (mp12, r5_mpB2): the Team drop-down is on Auto-Select (no /team pick), and
+		// the client is the host (its row always shows the ready check)
+		bool team_auto = true;
+		bool is_host = false;
 	};
 
   private:
@@ -308,6 +315,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 								 EntityRef carrier_filter = EntityRef());
 	void checkVictoryConditions();
 	void resetMatch();
+	void startClock();
+	void tickClock(double time_diff);
 	void resetSkirmishRound();
 	void replicateMatchState(int target_id);
 	void broadcastChatLine(const string &line);
@@ -353,7 +362,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_turn_based = false;
 	int m_point_budget = 5000;
 	MpServerOptions m_options;
-	int m_lighting_hour = 12;
+	int m_lighting_hour = 12; // the game's start hour
+	RetailMpClock m_clock;	  // world clock while a game runs (mp12)
 	int m_games_played = 0;
 	bool m_all_games_played = false;
 	double m_server_clock = 0.0;
@@ -493,7 +503,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	}
 	int pointBudget() const override { return m_point_budget; }
 	const MpServerOptions &serverOptions() const override { return m_options; }
-	int lightingHour() const override { return m_lighting_hour; }
+	int lightingHour() const override { return m_clock.hour(); }
+	i64 worldClock() const override { return m_clock.clock_ms; }
 	bool visionRefs(vector<EntityRef> &out) const override;
 	// Joins `preferred_team` (team modes) and spawns the squad: one PC per soldier (classed
 	// for the server's spawn rules) and the soldier sheets / retail kits sent to the server.
@@ -505,6 +516,11 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	string connectStatus(int client_id) const;
 	// Ready flag of a client (server's /ready toggle, replicated in ClientInfo)
 	bool isClientReady(int client_id) const;
+	// Lobby list (r5_mpB2): Team drop-down on Auto-Select / the host's row
+	bool isClientTeamAuto(int client_id) const;
+	bool isClientHost(int client_id) const;
+	bool isLocalSpectator() const { return m_current_info.is_spectator; }
+	int maxSquadSize() const { return m_max_pcs; }
 	bool isLobby() const override { return m_lobby; }
 	bool isHostedGame() const override { return m_hosted; }
 	bool isClientWaiting(int client_id) const override;
@@ -561,7 +577,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	double m_turn_timer = 0.0;
 	float m_active_turn_ap = 0.0f;
 	MpServerOptions m_options;
-	int m_lighting_hour = 12;
+	int m_lighting_hour = 12; // the game's start hour
+	RetailMpClock m_clock;	  // world clock while a game runs (mp12)
 	bool m_all_games_played = false;
 	double m_match_elapsed = 0.0;
 	int m_team_scores[mp_max_teams] = {};
@@ -574,6 +591,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	std::deque<string> m_chat_log;
 	MpGameSetup m_setup;
 	bool m_hosted = false, m_lobby = false;
+	bool m_clock_synced = false;
 	bool m_out_of_sync_sent = false;
 	vector<CustomSoldierDef> m_own_defs; // sheets sent with submitSquad, in PC order
 	vector<PcSheet> m_pc_sheets;

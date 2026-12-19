@@ -51,6 +51,8 @@ class World {
 	// then a fade step every 120 frames (8.4 s) of the time passed in
 	void updateRetailLight(i64 clock_ms, double time_diff);
 	const RetailLightState &retailLightState() const { return m_retail_light; }
+	// A new map start (MP rematch): the next updateRetailLight sets the colours at once
+	void resetRetailLight() { m_retail_light.valid = false; }
 	// "Set Object Script State" on Light entities (0x682fc0 -> 0x59d430): returns how many
 	int setRetailLightsOn(Str tag, bool on);
 
