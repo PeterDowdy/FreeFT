@@ -205,6 +205,7 @@ class Controller {
 	void openSaveScreen(bool load);
 	void closeSaveScreen();
 	void handleSaveScreenInput(const InputEvent &);
+	bool handleChrSaveInput(const InputEvent &); // ui26: true while the .chr dialog is open
 	void requestSaveShot();
 	void updateSaveShot(double time_diff);
 	void submitSaveShot(Canvas2D &frame) const;
@@ -402,7 +403,10 @@ class Controller {
 	void openGeneralPipboy();
 	int m_world_map_page = 0;
 	string m_modal_status;
-	string m_charsheet_save_confirm; // ui25: the .chr SAVE asked to overwrite this file
+	// ui26: the SP sheet SAVE's character file dialog (0x4c4170 saveChar_title) and the
+	// soldier it saves
+	Dynamic<SaveLoadScreen> m_chr_save_screen;
+	string m_chr_save_soldier;
 	bool m_travel_active = false;
 	bool m_travel_encounter_checked = false;
 	float m_travel_progress = 0.0f;

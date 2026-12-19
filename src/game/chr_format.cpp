@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/chr_format.h"
+#include "game/save_info.h"
 #include "game/character_rules.h"
 #include "game/perks.h"
 #include "game/single_player_mode.h"
@@ -440,9 +441,16 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	loaded.portrait = root.tryAttrib("portrait", "");
 	loaded.display_name = root.tryAttrib("display_name", "");
 
+	// ui26: base="1" (data/mp_pool.xml): the retail base SPECIAL (attributes 0..6, e.g.
+	// mp_dc04 ST 11, CH 0 on Gifted premades); the current values are computed below, after
+	// the traits (retailPremadeSpecial, 0x6088d0)
+	bool special_is_base = false;
+	int base_special[CustomSoldierDef::kNumSpecial] = {};
 	if(CXmlNode special_node = root.child("special")) {
+		special_is_base = special_node.attrib<int>("base", 0) != 0;
 		for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
 			int v = special_node.attrib<int>(s_special_short[i], loaded.special[i]);
+			base_special[i] = clamp(v, 0, 99);
 			loaded.special[i] =
 				clamp(v, CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
 		}
@@ -509,6 +517,9 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 			loaded.ammo_id = string(a);
 		loaded.ammo_count = clamp(gear_node.attrib<int>("ammo_count", loaded.ammo_count), 0, 999);
 	}
+
+	if(special_is_base)
+		retailPremadeSpecial(base_special, loaded.race, loaded.traits, loaded.special);
 
 	// ui24: files from before the 18 MP skills (or without a skill entry) get the skill's
 	// SPECIAL formula value with the traits and perks (0x60f320)
@@ -753,16 +764,43 @@ CustomSoldierDef soldierChrDef(const string &name, const SoldierRPG &rpg) {
 	return def;
 }
 
-string soldierChrPath(const string &name) {
-	string stem;
-	for(char c : name) {
-		unsigned char uc = (unsigned char)c;
-		if(std::isalnum(uc) || c == '_' || c == '-')
-			stem.push_back((char)std::tolower(uc));
-		else if(c == ' ')
-			stem.push_back('_');
+vector<ChrDialogEntry> chrDialogEntries(const string &sheet_name, const string &folder) {
+	vector<ChrDialogEntry> out;
+	out.push_back({sheet_name, {}, sheet_name});
+	for(auto &path : listChrFiles(folder)) {
+		ChrDialogEntry entry;
+		entry.label = entry.file = std::filesystem::path(path).stem().generic_string();
+		CustomSoldierDef def;
+		entry.info_name = loadChrFile(path, def) ? soldierSheetName(def) : entry.label;
+		out.push_back(std::move(entry));
 	}
-	return format("data/characters/%.chr", stem.empty() ? string("recruit") : stem);
+	return out;
+}
+
+string chrDialogPath(const string &name, const string &folder) { return folder + "/" + name + ".chr"; }
+
+ChrSaveCheck chrDialogCheck(const string &name, const string &folder) {
+	if(hasInvalidSaveChars(name))
+		return ChrSaveCheck::invalid_chars;
+	if(name.empty())
+		return ChrSaveCheck::no_name;
+	std::error_code ec;
+	if(std::filesystem::exists(chrDialogPath(name, folder), ec))
+		return ChrSaveCheck::exists;
+	return ChrSaveCheck::ok;
+}
+
+void retailPremadeSpecial(const int base[7], const string &race, const vector<string> &traits,
+						  int out[7]) {
+	int sd[7] = {}, kd[retail::num_skills] = {};
+	const auto &db = PerkDatabase::instance();
+	for(const auto &id : traits) {
+		const auto *trait = db.findTrait(id);
+		retail::traitModifiers(trait ? trait->name : id, sd, kd);
+	}
+	const auto &rules = retail::raceRules(race);
+	for(int i = 0; i < 7; i++)
+		out[i] = clamp(base[i] + sd[i], 1, rules.stat_max[i] + 2);
 }
 
 }

@@ -6,6 +6,7 @@
 
 #include "io/controller.h"
 
+#include "game/chr_format.h"
 #include "game/save_info.h"
 #include "game/single_player_mode.h"
 #include "io/save_load_screen.h"
@@ -177,6 +178,40 @@ void Controller::handleSaveScreenInput(const InputEvent &event) {
 	}
 	if(!screen.isOpen())
 		closeSaveScreen();
+}
+
+// ui26: the SP sheet SAVE's character file dialog (0x4c4170 with save set). OK on a valid,
+// confirmed name writes <name>.chr (0x4c4d80: FreeFT's .chr of the soldier to
+// data/characters) and closes the dialog; a failed write shows saveFile_fail in it
+bool Controller::handleChrSaveInput(const InputEvent &event) {
+	if(!m_chr_save_screen || !m_chr_save_screen->isOpen())
+		return false;
+	auto &screen = *m_chr_save_screen;
+	float2 vp_size = float2(m_gfx_device.window_ref->size());
+	if(event.mouseButtonDown(InputButton::left))
+		screen.mouseDown(float2(event.mousePos()), vp_size);
+	else if(event.mouseButtonUp(InputButton::left))
+		screen.mouseUp();
+	if(event.isMouseEvent())
+		screen.mouseMove(float2(event.mousePos()), vp_size);
+	if(event.isMouseOverEvent() && event.mouseWheel() != 0)
+		screen.wheel(event.mouseWheel(), float2(event.mousePos()));
+	if(event.type() == InputEventType::key_char)
+		screen.textChar((int)event.keyChar());
+	else if(event.type() == InputEventType::key_down)
+		screen.keyDown(event.key());
+	if(auto req = screen.takeRequest()) {
+		auto *sp = singlePlayerMode();
+		auto *rpg = sp ? sp->activeSoldierRPG() : nullptr;
+		string path = screen.chrFilePath(req->slot);
+		if(rpg && saveChrFile(path, soldierChrDef(m_chr_save_soldier, *rpg))) {
+			printf("Character saved: %s\n", path.c_str());
+			screen.close();
+		} else {
+			screen.showError(locale::get("saveFile_fail", "Failed to save file!"));
+		}
+	}
+	return true;
 }
 
 void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {

@@ -1340,7 +1340,8 @@ void testMpServerOptions() {
 	for(const auto &premade : pool)
 		if(premade.name == "mp_hm04")
 			hm04 = &premade;
-	CHECK(hm04 && hm04->special[0] == 6 && hm04->special[1] == 8 && hm04->hp_bonus == 24);
+	// ui26: retail base ST 6 / PE 8 + Gifted (+1 each, 0x6080c0) = current 7 / 9 (0x6088d0)
+	CHECK(hm04 && hm04->special[0] == 7 && hm04->special[1] == 9 && hm04->hp_bonus == 24);
 	CHECK(hm04->weapon_id == "sniper_rifle" && hm04->armour_id == "metal");
 	CHECK(!hm04->perks.empty() && hm04->perks[0] == "awareness");
 	CustomSoldierDef renamed = *hm04;
@@ -1350,7 +1351,7 @@ void testMpServerOptions() {
 	CHECK(findPremade(renamed) == hm04);
 	renamed.special[0]++;
 	CHECK(findPremade(renamed) == nullptr);
-	CHECK(soldierMaxHitPoints(*hm04) == 15 + 6 + 12 + 24);
+	CHECK(soldierMaxHitPoints(*hm04) == 15 + 7 + 14 + 24); // current ST / EN (Gifted)
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -6309,7 +6310,6 @@ static void testUi25SheetTextAndChrTags() {
 	CHECK(chr.name == "Max Stone" && chr.traits == vector<string>({"gifted"}) && chr.tag_skills == rpg.tag_skills &&
 		  chr.portrait == "CORE_prefab4" && chr.xp == 1200 && chr.special[5] == rpg.agi &&
 		  chr.skills[12] == rpg.skills[12] && chr.items.empty());
-	CHECK(soldierChrPath("Max Stone") == "data/characters/max_stone.chr");
 	CHECK(saveChrFile(path, chr) && loadChrFile(path, got) && got.tag_skills == rpg.tag_skills &&
 		  got.traits == chr.traits && got.skills[2] == rpg.skills[2]);
 	std::filesystem::remove(path);
@@ -6358,6 +6358,67 @@ static void testFin24AITurnAndClimb() {
 	g_passed++;
 	printf("  PASS\n");
 }
+
+static void testUi26ChrDialogAndPremadeSpecial() {
+	printf("Testing ui26 .chr save dialog (0x4c4170 / 0x4c4d80) and premade SPECIAL (0x6080c0 / 0x6088d0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	string dir = (fs::temp_directory_path() / "freeft_ui26_chr").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	// The character first (its sheet name), then each .chr by file name; the info line is the
+	// name of the character in the file
+	CustomSoldierDef def;
+	def.name = "Max Stone";
+	CHECK(saveChrFile(dir + "/Alpha.chr", def));
+	def.name = "Betty";
+	CHECK(saveChrFile(dir + "/bravo.chr", def));
+	auto entries = chrDialogEntries("Rex", dir);
+	CHECK(entries.size() == 3 && entries[0].label == "Rex" && entries[0].file.empty() &&
+		  entries[0].info_name == "Rex");
+	CHECK(entries[1].label == "Alpha" && entries[1].file == "Alpha" && entries[1].info_name == "Max Stone");
+	CHECK(entries[2].label == "bravo" && entries[2].info_name == "Betty");
+	// 0x4c4d80's checks: invalid characters first, then empty (no trimming), then overwrite
+	CHECK(chrDialogPath("Rex Two", dir) == dir + "/Rex Two.chr");
+	CHECK(chrDialogCheck("Rex", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck("Rex Two", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck(" ", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck("", dir) == ChrSaveCheck::no_name);
+	CHECK(chrDialogCheck("a/b", dir) == ChrSaveCheck::invalid_chars);
+	CHECK(chrDialogCheck("what?", dir) == ChrSaveCheck::invalid_chars);
+	CHECK(chrDialogCheck("Alpha", dir) == ChrSaveCheck::exists);
+	fs::remove_all(dir, ec);
+
+	// Premade SPECIAL: the retail base (attributes 0..6) + trait modifiers (0x6080c0: Bruiser
+	// ST +2, Small Frame AG +1, Gifted +1 each), clamped to [1, racial max + 2] (0x6088d0)
+	int out[7];
+	const int dc04[7] = {11, 5, 8, 1, 1, 10, 4};
+	retailPremadeSpecial(dc04, "deathclaw", {"bruiser", "heavy_handed"}, out);
+	CHECK(out[0] == 13 && out[5] == 10);
+	const int go04[7] = {5, 8, 5, 0, 12, 5, 7};
+	retailPremadeSpecial(go04, "ghoul", {"bloody_mess", "gifted"}, out);
+	CHECK(out[3] == 1 && out[4] == 13 && out[0] == 6);
+	const int go02[7] = {5, 15, 5, 1, 5, 6, 5};
+	retailPremadeSpecial(go02, "ghoul", {}, out);
+	CHECK(out[1] == 15); // above the ghoul's PE 14, within 14 + 2
+	const int high[7] = {20, 0, 5, 5, 5, 5, 5};
+	retailPremadeSpecial(high, "human", {}, out);
+	CHECK(out[0] == 12 && out[1] == 1);
+	retailPremadeSpecial(high, "human", {"Gifted"}, out); // names work as well as ids
+	CHECK(out[0] == 12 && out[1] == 1 && out[2] == 6);
+	// data/mp_pool.xml keeps the base unclamped (base="1") and the loader applies the rule
+	const auto &pool = mpPremadePool();
+	const CustomSoldierDef *pd04 = nullptr, *pgo04 = nullptr;
+	for(const auto &p : pool) {
+		if(p.name == "mp_dc04")
+			pd04 = &p;
+		if(p.name == "mp_go04")
+			pgo04 = &p;
+	}
+	CHECK(pd04 && pd04->special[0] == 13 && pd04->special[5] == 10);
+	CHECK(pgo04 && pgo04->special[3] == 1 && pgo04->special[4] == 13);
+	g_passed++; printf("  PASS\n"); }
 
 int main() {
 	printf("Running FreeFT unit tests...\n");
@@ -6469,6 +6530,7 @@ int main() {
 	testUi24EffectiveSkillNoCap();
 	testUi25SheetTextAndChrTags();
 	testFin24AITurnAndClimb();
+	testUi26ChrDialogAndPremadeSpecial();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
