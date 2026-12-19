@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "io/controller.h"
+#include "sys/retail_markup.h"
 
 #include "audio/device.h"
 #include "game/actor.h"
@@ -1022,19 +1023,16 @@ namespace {
 }
 
 // Message-window text: retail keeps the spaces as written (two after a full stop) and the
-// <Cy> ... <C-> colour codes (r4_tut5: "Now click DONE" in yellow #FFFF00 on #3CF800). Only
-// the yellow code has been measured; the other codes keep the text colour.
-static const Color s_msg_green(60, 248, 0), s_msg_yellow(255, 255, 0);
+// text-box tags (r4_tut5: "Now click DONE" in yellow #FFFF00 on #3CF800). The colour table is
+// the parser's (BOS.exe 0x720360, sys/retail_markup.h); <C-> goes back to the box's green.
+static const Color s_msg_green(60, 248, 0);
 
 static string msgStripCodes(const string &text) {
 	string out;
-	for(size_t i = 0; i < text.size(); i++) {
-		if(text[i] == '<' && i + 2 < text.size() && (text[i + 1] == 'C' || text[i + 1] == 'c')) {
-			size_t close = text.find('>', i + 2);
-			if(close != string::npos && close - i <= 4) {
-				i = close;
-				continue;
-			}
+	for(int i = 0; i < (int)text.size(); i++) {
+		if(int len = retail_markup::tagLength(text, i)) {
+			i += len - 1;
+			continue;
 		}
 		out.push_back(text[i]);
 	}
@@ -1086,16 +1084,13 @@ static Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const s
 		shown += run;
 		run.clear();
 	};
-	for(size_t i = 0; i < line.size(); i++) {
-		if(line[i] == '<' && i + 2 < line.size() && (line[i + 1] == 'C' || line[i + 1] == 'c')) {
-			size_t close = line.find('>', i + 2);
-			if(close != string::npos && close - i <= 4) {
-				flush();
-				char code = line[i + 2];
-				col = code == 'y' || code == 'Y' ? s_msg_yellow : s_msg_green;
-				i = close;
-				continue;
-			}
+	for(int i = 0; i < (int)line.size(); i++) {
+		if(int len = retail_markup::tagLength(line, i)) {
+			flush();
+			if(auto tc = retail_markup::tagColor(Str(line).substr(i + 1, len - 2), s_msg_green))
+				col = *tc;
+			i += len - 1;
+			continue;
 		}
 		run.push_back(line[i]);
 	}

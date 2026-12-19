@@ -18,6 +18,7 @@
 #include <fwk/gfx/font.h>
 #include <fwk/gfx/image.h>
 #include "sys/retail_messages.h"
+#include "sys/retail_markup.h"
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
@@ -3835,6 +3836,29 @@ static void testPolish12ClockAndLights() {
 		  loaded.lights[0].intensity_pos == 2 && !loaded.lights[0].repeating);
 	g_passed++; printf("  PASS\n"); }
 
+// polish12: retail text-box tags (BOS.exe 0x720360) and their colours
+static void testPolish12MarkupColors() {
+	printf("Test: polish12 text-box colour tags (0x720360, 0x7087a0..)\n");
+	IColor box(60, 248, 0);
+	CHECK(retail_markup::tagColor("Cy", box) == IColor(255, 255, 0)); // r4_tut5
+	CHECK(retail_markup::tagColor("Cw", box) == IColor(255, 255, 255));
+	CHECK(retail_markup::tagColor("Cr", box) == IColor(255, 0, 0));
+	CHECK(retail_markup::tagColor("Cg", box) == IColor(0, 255, 0));
+	CHECK(retail_markup::tagColor("Cb", box) == IColor(0, 0, 255));
+	CHECK(retail_markup::tagColor("Cc", box) == IColor(0, 255, 255));
+	CHECK(retail_markup::tagColor("Cm", box) == IColor(255, 0, 255));
+	CHECK(retail_markup::tagColor("Ck", box) == IColor(0, 0, 0));
+	CHECK(retail_markup::tagColor("Co", box) == IColor(255, 127, 0));
+	CHECK(retail_markup::tagColor("Fg", box) == IColor(60, 248, 0));
+	CHECK(retail_markup::tagColor("Fy", box) == IColor(252, 252, 124));
+	CHECK(retail_markup::tagColor("C-", box) == box);
+	CHECK(!retail_markup::tagColor("Jc", box) && !retail_markup::tagColor("Cx", box));
+	string t = "a<Cy>b<Jc>c<img:x.zar>d<Cq>e";
+	CHECK(retail_markup::tagLength(t, 1) == 4 && retail_markup::tagLength(t, 6) == 4);
+	CHECK(retail_markup::tagLength(t, 11) == 11);
+	CHECK(retail_markup::tagLength(t, 23) == 0); // unknown tag: drawn as text
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3904,6 +3928,7 @@ int main() {
 	testLight11RepairXpFlag();
 	testUi10RetailAmmoVariant();
 	testPolish12ClockAndLights();
+	testPolish12MarkupColors();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
