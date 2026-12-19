@@ -3563,6 +3563,72 @@ static void testItems9ItemStateAndHands() {
 	printf("  PASS\n");
 }
 
+// mp11: retail steal (0x559920), Tight Nuts repair (0x579adc), MP level-up spending
+static void testMp11StealRepairLevelUp() {
+	printf("testMp11StealRepairLevelUp\n");
+	// Difficulty: trunc(PE * 0.1 * Steal) + trunc(2 * n * max(W / n, 0.1)) + 25 facing
+	RetailStealParams p;
+	p.victim_per = 6;
+	p.victim_steal = 45;			   // 27
+	p.stack_weight = 3.0f;			   // 2 * 1 * 3 = 6
+	CHECK(retailStealDifficulty(p) == 33);
+	p.stack_count = 10;
+	p.stack_weight = 0.5f;			   // 0.05 per item -> 0.1 floor: 2 * 10 * 0.1 = 2
+	CHECK(retailStealDifficulty(p) == 29);
+	p.facing_angle = 90.0f;			   // the victim faces the thief
+	CHECK(retailStealDifficulty(p) == 54);
+	p.facing_angle = 89.0f;
+	CHECK(retailStealDifficulty(p) == 29);
+	p.pickpocket = true;			   // Pickpocket: no weight and no facing term
+	p.facing_angle = 180.0f;
+	CHECK(retailStealDifficulty(p) == 27);
+	p.thief_sneaking = true;		   // -25
+	CHECK(retailStealDifficulty(p) == 2);
+	p.victim_knocked_down = true;	   // -20
+	CHECK(retailStealDifficulty(p) == -18);
+	p.victim_out = true;			   // -100 instead of -20
+	CHECK(retailStealDifficulty(p) == -98);
+	// Roll: min(skill - diff, 95) - rand%100 < 0 fails; a 95 cap even against -98
+	CHECK(retailStealSucceeds(50, 20, 30) && !retailStealSucceeds(50, 20, 31));
+	CHECK(retailStealSucceeds(80, -98, 95) && !retailStealSucceeds(80, -98, 96));
+	// Bluff Master: CH >= trunc(max(CH + 1, 10) * rand15 / 32768)
+	CHECK(retailBluffMasterRoll(5, 0) && retailBluffMasterRoll(5, 19660)); // trunc(5.9998) = 5
+	CHECK(!retailBluffMasterRoll(5, 22000));	 // trunc(10 * 0.671) = 6 > 5
+	CHECK(retailBluffMasterRoll(10, 32767));	 // trunc(11 * 0.99997) = 10
+	// Caught (0x502200, 5): alignment above 3 halves, then -5, clamped to -10..10
+	CHECK(retailStealCaughtAlignment(10) == 0);
+	CHECK(retailStealCaughtAlignment(3) == -2);
+	CHECK(retailStealCaughtAlignment(-8) == -10);
+	CHECK(retail_steal_fail_xp == 15);
+
+	// Repair on a Tight Nuts unit: (int)(skill * 0.5)
+	CHECK(retailRepairSkill(75, true) == 37 && retailRepairSkill(75, false) == 75);
+
+	// MP level-up spending on the game sheet (char screen DONE)
+	CustomSoldierDef def;
+	def.skills[0] = 50;
+	def.tag_skills = {1};
+	def.skills[1] = 50;
+	int skp = retail::skillPointCost(50) * 2, pp = 0;
+	CHECK(DeathMatchServer::applyMpLevelUp(def, skp, pp, 3, 0, 0, {}));
+	CHECK(def.skills[0] == 51);
+	CHECK(DeathMatchServer::applyMpLevelUp(def, skp, pp, 3, 0, 1, {}));
+	CHECK(def.skills[1] == 52); // tagged: +2 per point
+	CHECK(skp == 0 && !DeathMatchServer::applyMpLevelUp(def, skp, pp, 3, 0, 0, {}));
+	CHECK(!DeathMatchServer::applyMpLevelUp(def, skp, pp, 3, 0, 99, {}));
+	// No perk point, no perk; an unknown perk is refused without spending the point
+	CHECK(!DeathMatchServer::applyMpLevelUp(def, skp, pp, 3, 1, -1, "Bluff Master"));
+	pp = 1;
+	CHECK(!DeathMatchServer::applyMpLevelUp(def, skp, pp, 3, 1, -1, "No Such Perk") && pp == 1);
+	// Tag skills go over the net with the sheet
+	auto saver = memorySaver();
+	saveSoldier(saver, def);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef got;
+	loadSoldier(loader, got);
+	CHECK(got.tag_skills.size() == 1 && got.tag_skills[0] == 1 && got.skills[1] == 52);
+	g_passed++; printf("  PASS\n"); }
+
 // combat10: attack with the other hand (useHand1 / useHand2) and in-flight burst rounds survive
 // the attack order's save / load
 static void testCombat10HandAttackOrder() {
@@ -3898,6 +3964,28 @@ static void testPolish12MarkupColors() {
 	CHECK(string(retail::rankName(game::retail::recruitRankIndex(1, 0, 0))) == "Initiate");
 	g_passed++; printf("  PASS\n"); }
 
+// mp11 (retail5 R5.6): with Custom Characters off a recruit keeps its own kit
+static void testMp11RecruitKit() {
+	printf("testMp11RecruitKit\n");
+	CustomSoldierDef custom;
+	custom.name = "NotInThePool";
+	custom.special[0] = 9;
+	CHECK(!mpStoreChanged(custom)); // not a pool soldier: the creator rules apply instead
+	if(!mpPremadePool().empty()) {
+		CustomSoldierDef recruit = mpPremadePool()[0];
+		CHECK(!mpStoreChanged(recruit));
+		recruit.items.push_back("entities/items/Enhancers/firstAidKit.ent");
+		CHECK(mpStoreChanged(recruit));
+		recruit = mpPremadePool()[0];
+		if(!recruit.items.empty()) {
+			recruit.items.pop_back();
+			CHECK(mpStoreChanged(recruit));
+		}
+	} else {
+		printf("  premade checks skipped: pool not loaded\n");
+	}
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3962,6 +4050,7 @@ int main() {
 	testAi11ControllerMoves();
 	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
+	testMp11StealRepairLevelUp();
 	testCombat10HandAttackOrder();
 	testAi12TargetWeaponsHealing();
 	testLight11RetailLightModel();
@@ -3969,6 +4058,7 @@ int main() {
 	testUi10RetailAmmoVariant();
 	testPolish12ClockAndLights();
 	testPolish12MarkupColors();
+	testMp11RecruitKit();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

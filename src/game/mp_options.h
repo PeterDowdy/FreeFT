@@ -57,6 +57,8 @@ int mpItemValue(Str item_path);
 // ValueBase x count of all its items) / 10). Store purchases cost trunc(ValueBase / 10) x count
 // (mpItemValue, 0x630a90).
 int mpSoldierCost(const CustomSoldierDef &);
+// A pool soldier whose kit differs from its premade kit (items bought or sold in the store)
+bool mpStoreChanged(const CustomSoldierDef &);
 // Empty if every item is a store item or part of the soldier's premade kit; else the offender
 string mpInvalidItem(const CustomSoldierDef &);
 // Inventory from the soldier's retail items for `actor_proto`: first weapon equipped with

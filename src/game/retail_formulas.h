@@ -102,4 +102,46 @@ constexpr int retail_start_hour = 6, retail_start_minute = 29;
 // "Jan 1 2197" (locale misc.txt month_abbrev_N, 1-based; save list 0x6b50bf adds ". 06:51")
 std::string retailDateText(int day_index);
 
+// Steal (BOS.exe 0x559920, called per item move from the steal window by the unit command
+// handler 0x5747e0 after the "steal" ActionTypes AP is paid). Difficulty esi:
+//   trunc(victim PE x 0.1 x victim Steal)          (stats +0xd, +0xed of the victim)
+//   + trunc(2 x n x max(W / n, 0.1))               W weight of the whole item stack (loaded ammo
+//                                                  included), n its count; skipped with Pickpocket
+//   + 25 if the angle between thief->victim and the victim's facing is >= 90 degrees (the
+//     victim faces the thief); skipped with Pickpocket (perk 31, actor+0xe16)
+//   - 25 if the thief is sneaking (vfunc 0x3b8)
+//   - 100 if the victim is out (vfunc 0x29c: its AI's +0x1db flag; vfunc 0x450: knocked out),
+//     else - 20 if it is on the ground (vfunc 0x380: Fall/Fallen/Getup animations)
+// Roll (vfunc 0x85c = 0x5709a0): min(thief Steal - difficulty, 95) - rand15 % 100; below 0 the
+// thief is caught (only when the victim is on another player, 0x559e18).
+struct RetailStealParams {
+	int victim_per = 5, victim_steal = 0;
+	bool pickpocket = false;
+	float stack_weight = 0.0f; // weight of the whole stack
+	int stack_count = 1;
+	float facing_angle = 0.0f; // degrees
+	bool thief_sneaking = false;
+	bool victim_out = false;		  // unconscious / asleep: -100
+	bool victim_knocked_down = false; // on the ground: -20
+};
+int retailStealDifficulty(const RetailStealParams &);
+// rand100 = rand15 % 100 (0..99)
+bool retailStealSucceeds(int thief_steal, int difficulty, int rand100);
+// Bluff Master (perk 99, actor+0xf26) after being caught: a "charisma" stat roll (vfunc 0x3cc
+// = 0x570ab0): success when CH >= trunc(max(CH + 1, 10) x rand15 / 32768). Success keeps the
+// victim's team calm (no caughtThief event, no alignment change); the steal still fails.
+bool retailBluffMasterRoll(int charisma, int rand15);
+// Caught (0x55a29e -> 0x502200 with 5): the victim team's alignment towards the thief's team,
+// a, becomes clamp((a > 3 ? a / 2 : a) - 5, -10, 10). Only for a human thief and an AI victim.
+int retailStealCaughtAlignment(int alignment);
+// Skill XP of 0x55a60b: 15 (clamp(10, 15, 150)) when the item could not be taken from the
+// source (quirk: a successful steal gives no XP).
+constexpr int retail_steal_fail_xp = 15;
+
+// Repair on a unit (0x579a0b): the target's Tight Nuts trait (actor+0xd87 = stats+0x13a, trait
+// 23, read at 0x579adc) halves the repairer's skill: (int)(skill * 0.5)
+inline int retailRepairSkill(int repair_skill, bool target_tight_nuts) {
+	return target_tight_nuts ? int(double(repair_skill) * 0.5) : repair_skill;
+}
+
 }

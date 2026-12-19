@@ -452,7 +452,18 @@ class SinglePlayerMode : public GameMode {
 	void advanceMissionClockTurnPass(int groups);
 	WorldFogOfWar &worldFogOfWar() { return campaignState().world_fow; }
 	const VehicleInstance &activeVehicleInstance() const { return m_vehicle_inst; }
-	bool tryStealNearby();
+	// Retail Steal (BOS.exe 0x559920): the steal window moves one item stack at a time. Each
+	// move pays the "steal" AP and rolls min(Steal - difficulty, 95) against rand15 % 100.
+	// plant = false takes the victim's backpack stack `inv_idx`, plant = true puts the thief's
+	// stack onto the victim. Returns the log line (empty on success); `caught` is set when the
+	// thief was caught (the window closes).
+	string stealItem(Actor *thief, Actor *victim, int inv_idx, int count, bool plant,
+					 bool &caught);
+	// The difficulty of stealing `item` (a stack of `stack_count`) from `victim`; shared with
+	// the MP server. `vrpg`: the victim's sheet (PCs), else its retail NPC attributes.
+	static int stealDifficulty(const Actor &thief, const SoldierRPG &trpg, bool thief_sneaking,
+							   const Actor &victim, const SoldierRPG *vrpg, bool victim_out,
+							   const Item &item, int stack_count);
 	bool isTrapDetected(EntityRef ref) const;
 	// Experience for every living squad member, or only for `only`
 	void awardXP(int amount, const char *reason = nullptr, EntityRef only = EntityRef());
@@ -749,7 +760,6 @@ class SinglePlayerMode : public GameMode {
 	double m_npc_unarmed_accum = 0.0;
 	std::set<int> m_detected_traps;
 	std::set<int> m_light_step_traps;
-	std::set<int> m_stolen_npcs;
 
 	string m_last_speech_zone;
 	string m_pending_speech_tag;

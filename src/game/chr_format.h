@@ -45,7 +45,8 @@ struct CustomSoldierDef {
 	// and the CharCreate HAIR / SKIN / OTHER picks (-1: not picked, the segment keeps `colors`)
 	string colors;
 	int color_picks[3] = {-1, -1, -1};
-	// CharCreate tag skills (SkillId values), kept for "Edit Char." (not sent / saved)
+	// CharCreate tag skills (SkillId values): "Edit Char." and the level-up +2 per point (sent
+	// with the sheet, not saved in .chr files)
 	vector<int> tag_skills;
 };
 
