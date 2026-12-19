@@ -5994,6 +5994,178 @@ static void testFin23ReviewSheetLayout() {
 	CHECK(!perks.empty() && ms.choosePerk(perks[0]) && !ms.perksButtonShown());
 	g_passed++; printf("  PASS\n"); }
 
+static void testUi24MpSkillsPortrait() {
+	printf("Testing ui24 MP sheets: 18 skills and the portrait (0x4624c0, 0x45b650, 0x45ba70)...\n");
+	using namespace game;
+	CHECK(CustomSoldierDef::kNumSkills == 18 && CustomSoldierDef::kNumSkills == SoldierRPG::skill_count);
+	CHECK(string(skillName(15)) == "Barter" && string(skillName(16)) == "Gambling" &&
+		  string(skillName(17)) == "Outdoorsman");
+	// The creator's portrait tables (retail tables/*.txt, 0x45b650)
+	CHECK(retailPortraitList("human", false).size() == 25 && retailPortraitList("human", true).size() == 19);
+	CHECK(string(retailPortraitList("human", false)[0]) == "CORE_prefab1" &&
+		  string(retailPortraitList("human", true)[0]) == "CORE_prefab4");
+	CHECK(retailPortraitList("ghoul", false).size() == 6 && retailPortraitList("mutant", false).size() == 5 &&
+		  retailPortraitList("super_mutant", true).size() == 5 &&
+		  retailPortraitList("deathclaw", false).size() == 4 && retailPortraitList("robot", false).size() == 1 &&
+		  retailPortraitList("dog", false).size() == 1 && retailPortraitList("brahmin", false).empty());
+	CHECK(string(retailPortraitList("dog", false)[0]) == "mp_dg01" &&
+		  string(retailPortraitList("robot", false)[0]) == "CORE_rec_robby");
+	CustomSoldierDef def;
+	def.name = "Ui24";
+	def.special[3] = 6; // CH
+	def.special[6] = 7; // LK
+	def.special[4] = 4; // IN
+	def.special[2] = 3; // EN
+	CHECK(soldierPortrait(def) == "CORE_prefab1"); // no portrait: the creator's first entry
+	def.actor_proto = "female";
+	CHECK(soldierPortrait(def) == "CORE_prefab4");
+	def.portrait = "CORE_rec_hf10";
+	CHECK(isRetailPortraitChoice(def, def.portrait) && mpValidPortrait(def) == "CORE_rec_hf10");
+	def.portrait = "CORE_rec_hm10"; // a male portrait on a female sheet
+	CHECK(!isRetailPortraitChoice(def, def.portrait) && mpValidPortrait(def) == "CORE_prefab4");
+	// The pool: 18 skills and the .chr Display Name as the portrait
+	const auto &pool = mpPremadePool();
+	CHECK(pool.size() == 39);
+	int hf13 = 0;
+	for(const auto &premade : pool) {
+		CHECK(!premade.portrait.empty() && mpValidPortrait(premade) == premade.portrait);
+		// Barter 4 CH, Gambling 3 LK + 2 IN, Outdoorsman 2 (EN + IN) plus bought points
+		CHECK(premade.skills[15] >= 4 * premade.special[3] &&
+			  premade.skills[16] >= 3 * premade.special[6] + 2 * premade.special[4] &&
+			  premade.skills[17] >= 2 * (premade.special[2] + premade.special[4]));
+		if(premade.name == "CORE_rec_tr01")
+			hf13 += premade.portrait == "CORE_rec_tr01";
+	}
+	CHECK(hf13 == 1); // mp_hf13's Display Name is a recruit's
+	CHECK(pool[0].name == "mp_br01" && pool[0].skills[15] == 4 && pool[0].portrait == "mp_br01");
+
+	// .chr and net round trips keep the 18 skills and the portrait
+	def.portrait = "CORE_rec_hf10";
+	def.skills[15] = 61;
+	def.skills[16] = 72;
+	def.skills[17] = 83;
+	string path = (std::filesystem::temp_directory_path() / "freeft_ui24_test.chr").string();
+	CHECK(saveChrFile(path, def));
+	CustomSoldierDef got;
+	CHECK(loadChrFile(path, got));
+	CHECK(got.skills[15] == 61 && got.skills[16] == 72 && got.skills[17] == 83 &&
+		  got.portrait == "CORE_rec_hf10" && got.skills[0] == def.skills[0]);
+	auto saver = memorySaver();
+	saveSoldier(saver, def);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef net;
+	loadSoldier(loader, net);
+	CHECK(net.skills[15] == 61 && net.skills[16] == 72 && net.skills[17] == 83 &&
+		  net.portrait == "CORE_rec_hf10");
+	// A .chr from before ui24 (15 skills, no portrait) still loads: Barter / Gambling /
+	// Outdoorsman are the SPECIAL formula values, the portrait the creator's default
+	{
+		XmlDocument doc;
+		XmlNode root = doc.addChild("character");
+		root.addAttrib("name", "Old");
+		root.addAttrib("race", "human");
+		root.addAttrib("actor_proto", "male");
+		XmlNode sp = root.addChild("special");
+		const char *abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+		int vals[7] = {5, 5, 3, 6, 4, 5, 7};
+		for(int i = 0; i < 7; i++)
+			sp.addAttrib(abbr[i], vals[i]);
+		XmlNode sk = root.addChild("skills");
+		for(int i = 0; i < 15; i++) {
+			XmlNode n = sk.addChild("skill");
+			n.addAttrib("index", i);
+			n.addAttrib("value", 40 + i);
+		}
+		CHECK(doc.save(path));
+		CustomSoldierDef old;
+		CHECK(loadChrFile(path, old));
+		CHECK(old.skills[14] == 54 && old.skills[15] == 4 * 6 && old.skills[16] == 3 * 7 + 2 * 4 &&
+			  old.skills[17] == 2 * (3 + 4) && old.portrait.empty() && soldierPortrait(old) == "CORE_prefab1");
+	}
+	std::filesystem::remove(path);
+
+	// The review sheet raises Barter like any skill (0x4639e0) and the server takes it
+	CustomSoldierDef mp;
+	mp.name = "Ui24b";
+	MpCharSheet sheet(mp);
+	for(int l = 0; l < 3; l++)
+		sheet.levelUp();
+	int barter = sheet.def().skills[15];
+	CHECK(sheet.raiseSkill(15) && sheet.def().skills[15] == barter + 1);
+	CHECK(sheet.lowerSkill(15) && sheet.def().skills[15] == barter && !sheet.lowerSkill(15));
+	int points = 10, perks = 0;
+	CustomSoldierDef srv = mp;
+	CHECK(DeathMatchServer::applyMpLevelUp(srv, points, perks, 4, 0, 17, "") &&
+		  srv.skills[17] == mp.skills[17] + 1);
+	// A perk's flat bonus reaches Gambling (Gambler +20; 15 MP skills lost it before)
+	srv.special[6] = 10;
+	srv.special[4] = 10; // Gambler needs nothing more than the level here
+	int pp = 1;
+	int gambling = srv.skills[16];
+	if(DeathMatchServer::applyMpLevelUp(srv, points, pp, 30, 1, -1, "Gambler"))
+		CHECK(srv.skills[16] == gambling + 20);
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi24CharCreateLayout() {
+	printf("Testing ui24 creator layout (WCharacter 0x458b40 create mode, flags 0x11 / 0x51)...\n");
+	using namespace game;
+	namespace L = char_create_layout;
+	// 0x458b40: DONE (0x140, 0x1ba) and CANCEL 0x82 right of it (fin23 had DONE at y 441)
+	CHECK(L::donePos() == int2(0x140, 0x1ba) && L::cancelPos() == int2(0x140 + 0x82, 0x1ba));
+	CHECK(L::infoPanel() == IRect(0x131, 0x105, 0x131 + 0x120, 0x105 + 0xb4));
+	CHECK(L::infoTitle() == IRect(0x131 + 12, 0x105 + 9, 0x131 + 287, 0x105 + 39));
+	CHECK(L::infoText() == IRect(0x131 + 10, 0x105 + 47, 0x131 + 158, 0x105 + 172));
+	// 0x45ba70: plates, portrait 0x4bbb30 (0x296, 0x23) 75 x 100, sprite, both arrow pairs
+	CHECK(L::platePos(0) == int2(0, 0) && L::platePos(1) == int2(0x87, 0) &&
+		  L::platePos(2) == int2(0x87 + 0x50, 0) && L::platePos(3) == int2(0x87 + 0x50 + 0x51, 0));
+	CHECK(L::portrait() == IRect(0x296, 0x23, 0x296 + 0x4b, 0x23 + 100));
+	CHECK(L::portraitArrowLPos() == int2(0x26c, 100) && L::portraitArrowRPos() == int2(0x2f0, 100));
+	CHECK(L::sprite() == IRect(0x296, 0xa5, 0x2e1, 0x109));
+	CHECK(L::spriteArrowLPos() == int2(0x26c, 0xe1) && L::spriteArrowRPos() == int2(0x2f0, 0xe1));
+	for(int i = 0; i < 3; i++) {
+		CHECK(L::colorPicker(i) == IRect(0x28a, 0x11d + 0x1f * i, 0x2a0, 0x137 + 0x1f * i));
+		CHECK(L::colorLabel(i) == IRect(0x2a9, 0x11d + 0x1f * i, 0x30d, 0x133 + 0x1f * i));
+	}
+	CHECK(L::toughGuyPos() == int2(0x280, 400));
+	CHECK(L::toughGuyLabel(int2(18, 17)).min() == int2(0x280 + 18 + 10, 400) &&
+		  L::toughGuyLabel(int2(18, 17)).height() == 17);
+	// 0x45f1e0 create: d = 0x3b + 0x20 i, splus (0x87, d - 0x14), sminus (0x87, d - 8)
+	for(int i = 0; i < 7; i++) {
+		int d = 0x3b + 0x20 * i;
+		CHECK(L::specialLabel(i) == IRect(7, d - 22, 36, d));
+		CHECK(L::specialDrumPos(i) == int2(0x27, d - 0x13));
+		CHECK(L::specialRating(i) == IRect(0x4e, d - 0x12, 0x84, d + 4));
+		CHECK(L::specialPlusPos(i) == int2(0x87, d - 0x14) && L::specialMinusPos(i) == int2(0x87, d - 8));
+	}
+	CHECK(L::charPointsLabel() == IRect(5, 0x114, 0x6b, 0x12d) && L::charPointsDrumPos() == int2(0x70, 0x116));
+	CHECK(L::specialMinusPos(6).y + 11 <= L::charPointsLabel().y()); // above Char Pts
+	// 0x460e90: status / derived lines as on the review sheet
+	CHECK(L::statusLine(0) == IRect(0xaa, 0x2f, 0x120, 0x3a) &&
+		  L::derivedRow(0) == IRect(0xaa, 0xae, 0x120, 0xb9) && L::derived_value_dx == 0x57);
+	// 0x4624c0 create: tag counter drum (base + 0xbf, 0x28), short_tagSkills, rows 0x44 + 10 i
+	CHECK(L::skillsTitle() == IRect(300 + 0x19, 0x24, 300 + 0x99, 0x3f));
+	CHECK(L::tagsDrumPos() == int2(300 + 0xbf, 0x28) && L::tagsLabel() == IRect(300 + 0xe6, 0x24, 300 + 0x119, 0x3f));
+	for(int i = 0; i < 18; i++) {
+		CHECK(L::skillTagPos(i) == int2(300 + 8, 0x44 + 10 * i)); // fin23 had 69 + 10 i
+		CHECK(L::skillRow(i) == IRect(300 + 0x28, 0x44 + 10 * i, 300 + 0x113, 0x4e + 10 * i));
+	}
+	CHECK(L::skill_value_dx == 200 && L::skillRow(17).ey() <= L::infoPanel().y());
+	// 0x463e40: traits title and 2 x 8 rows of 13 px
+	CHECK(L::traitsTitle() == IRect(0x2d, 0x13d, 0x109, 0x158));
+	for(int i = 0; i < 16; i++) {
+		int y = 0x15a + 13 * (i % 8), x0 = i < 8 ? 0x23 : 0xa0;
+		CHECK(L::traitRow(i) == IRect(x0, y, x0 + 0x6e, y + 12));
+		CHECK(L::traitLampPos(i) == int2(i < 8 ? 6 : 0x117, y + 1));
+	}
+	CHECK(L::traitRow(7).ey() <= 472); // on back/CharCreate (800 x 472)
+	CHECK(L::traitsTitle().ey() <= L::traitRow(0).y() + 2);
+	// Everything on the screen, nothing under the plates
+	IRect screen(0, 0, 800, 600);
+	for(IRect r : {L::portrait(), L::sprite(), L::infoPanel(), L::traitRow(15), L::skillRow(17),
+				   L::colorLabel(2), L::charPointsLabel()})
+		CHECK(screen.contains(r) && r.y() >= 33);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6099,6 +6271,8 @@ int main() {
 	testFin23MoveStepAP();
 	testFin23SkillCap();
 	testFin23ReviewSheetLayout();
+	testUi24MpSkillsPortrait();
+	testUi24CharCreateLayout();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

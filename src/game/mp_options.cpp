@@ -172,6 +172,17 @@ const CustomSoldierDef *findPremade(const CustomSoldierDef &def) {
 	return nullptr;
 }
 
+string mpValidPortrait(const CustomSoldierDef &def) {
+	if(!def.portrait.empty()) {
+		if(isRetailPortraitChoice(def, def.portrait))
+			return def.portrait;
+		for(const auto &premade : mpPremadePool())
+			if(premade.portrait == def.portrait)
+				return def.portrait;
+	}
+	return mpDefaultPortrait(def.race, def.actor_proto == "female");
+}
+
 string mpItemCategory(Str item_path) {
 	string path = lowerAscii(item_path);
 	for(const char *prefix : {"entities/items/", "entities/weapons/"})

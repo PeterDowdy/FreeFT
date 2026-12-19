@@ -10,6 +10,8 @@ Reads tables/mplayer.txt (39 premade .chr files) and tables/multiplayer items.tx
                retail_counts="1;50;..." retail_values="1600;15;...">
       (kit: Hand1, Hand2, Armour, then the Inventory stacks, with each stack's Count and
        ValueBase; store items carry their .ent ValueBase)
+      (portrait: the .chr Display Name, the actor's gui/char portrait, e.g. CORE_rec_tr01 for
+       mp_hf13)
       <special ST=".." PE=".." .../>
       <skills>  absolute values: retail formula(SPECIAL) + bought points  </skills>
       <perks><perk id="..." ranks=".."/></perks>
@@ -33,8 +35,9 @@ from xml.sax.saxutils import quoteattr
 
 SPECIAL = ["ST", "PE", "EN", "CH", "IN", "AG", "LK"]
 
-# FreeFT skill order (chr_format.cpp): retail order minus Barter/Gambling/Outdoorsman
-# Retail: smallGuns bigGuns energy unarmed melee throwing firstAid doctor sneak lockpick
+# FreeFT skill order (chr_format.cpp) = retail order (ui24: all 18, Barter / Gambling /
+# Outdoorsman included; the MP review sheet lists them, 0x4624c0):
+#         smallGuns bigGuns energy unarmed melee throwing firstAid doctor sneak lockpick
 #         steal traps science repair pilot barter gambling outdoorsman
 def skill_bases(s):
     ST, PE, EN, CH, IN, AG, LK = s
@@ -54,6 +57,9 @@ def skill_bases(s):
         4 * IN,              # science
         3 * IN,              # repair
         2 * (AG + PE),       # pilot
+        4 * CH,              # barter
+        3 * LK + 2 * IN,     # gambling
+        2 * (EN + IN),       # outdoorsman
     ]
 
 
@@ -301,7 +307,7 @@ def main():
         a = lambda i: int(attrs.get(i, attrs.get(str(i), 0)))
         special = [max(1, min(10, a(i))) for i in range(7)]
         bases = skill_bases(special)
-        skills = [max(0, min(200, bases[i] + a(44 + i))) for i in range(15)]
+        skills = [max(0, min(300, bases[i] + a(44 + i))) for i in range(18)]
         perks = []
         for idx in range(76, 187):
             ranks = a(idx)
@@ -323,9 +329,10 @@ def main():
         name = str(d.get("Display Name", stem))
 
         print("\t<character file=%s name=%s race=%s actor_proto=%s sex=\"%d\" xp=\"%d\""
-              " hp_bonus=\"%d\" sprite=%s retail_items=%s retail_counts=%s retail_values=%s%s>" % (
+              " hp_bonus=\"%d\" sprite=%s portrait=%s retail_items=%s retail_counts=%s"
+              " retail_values=%s%s>" % (
                   quoteattr(stem), quoteattr(name), quoteattr(race), quoteattr(proto), sex,
-                  a(7), a(18), quoteattr(sprite), quoteattr(";".join(items)),
+                  a(7), a(18), quoteattr(sprite), quoteattr(name), quoteattr(";".join(items)),
                   quoteattr(";".join(str(k[1]) for k in kit)),
                   quoteattr(";".join(str(k[2]) for k in kit)),
                   " colors=" + quoteattr(colors_str(d)) if colors_str(d) else ""))

@@ -370,6 +370,8 @@ struct MatchChecks {
 	bool sheet_sent = false;
 	CustomSoldierDef sheet_def;
 	int sheet_level = 0, sheet_seen = 0, sheet_wrong = 0, sheet_top_skill = 0, sheet_cap_skill = 0;
+	int sheet_barter0 = 0; // ui24: Barter before the sheet's points
+	bool sheet_chr_ok = false;
 	int chem_hp_failures = 0, chem_trap_tries = 0;
 	// fin18: a chem and a book used straight from the backpack (inventory screen)
 	bool pack_chem_used = false, pack_book_used = false;
@@ -695,7 +697,8 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 			checks.sheet_seen++;
 			const auto &want = checks.sheet_def;
 			if(def->xp != want.xp || def->hp_bonus != want.hp_bonus || !xp ||
-			   def->skills[0] != want.skills[0] ||
+			   def->skills[0] != want.skills[0] || def->skills[15] != want.skills[15] ||
+			   def->skills[17] != want.skills[17] || def->portrait != want.portrait ||
 			   xp->level != checks.sheet_level || (xp->gained == 0 && (xp->skill_points != want.skill_points ||
 			   xp->perk_points != want.perk_points)))
 				checks.sheet_wrong++;
@@ -1223,8 +1226,28 @@ int main(int argc, char **argv) {
 									}
 									if(auto perks = sheet.eligiblePerks(); !perks.empty())
 										sheet.choosePerk(perks[0]);
+									// ui24: Barter (one of the 3 skills MP sheets lacked) gets
+									// the leftover points
+									checks.sheet_barter0 = sheet.def().skills[15];
+									while(sheet.raiseSkill(15))
+										;
 									squad[0] = sheet.def();
 									squad[0].name = "Sheet00";
+									// ... and a creator portrait (0x45b650) other than the
+									// premade's; the sheet goes through a .chr file and back
+									auto ports = retailPortraitList(squad[0].race, squad[0].actor_proto == "female");
+									if(ports.size() > 1)
+										squad[0].portrait = ports[1];
+									string chr = format("/tmp/freeft_mp_stress_%_sheet.chr", opts.port);
+									CustomSoldierDef loaded;
+									checks.sheet_chr_ok = saveChrFile(chr, squad[0]) && loadChrFile(chr, loaded);
+									std::remove(chr.c_str());
+									for(int k = 0; k < CustomSoldierDef::kNumSkills; k++)
+										checks.sheet_chr_ok &= loaded.skills[k] == squad[0].skills[k];
+									checks.sheet_chr_ok &= loaded.portrait == squad[0].portrait &&
+														   !loaded.portrait.empty();
+									loaded.tag_skills = squad[0].tag_skills; // not in .chr files
+									squad[0] = loaded;
 									checks.sheet_def = squad[0];
 									checks.sheet_level = sheet.level();
 									checks.sheet_sent = true;
@@ -1468,6 +1491,11 @@ int main(int argc, char **argv) {
 		if(opts.review_sheet && (checks.sheet_def.skills[0] <= 200 || checks.sheet_cap_skill < 299 ||
 								 checks.sheet_cap_skill > 300))
 			check_failures.push_back("the review sheet's skill cap is not retail's 300");
+		// ui24: the 18 skills (Barter raised) and the portrait survive the sheet, a .chr file
+		// and the server
+		if(opts.review_sheet && (!checks.sheet_chr_ok || checks.sheet_def.portrait.empty() ||
+								 checks.sheet_def.skills[15] <= checks.sheet_barter0))
+			check_failures.push_back("the review sheet's Barter / portrait did not round trip");
 		if(opts.chems) {
 			if(!checks.chem_used || checks.chem_hp_failures > 0)
 				check_failures.push_back("Buffout from a hand did not raise ST on the server");
@@ -1557,12 +1585,14 @@ int main(int argc, char **argv) {
 				   checks.levelups_applied);
 		if(opts.review_sheet)
 			printf("Review sheet:       level %d, XP %d, level HP %d, %d skill / %d perk points, "
-				   "top skill %d%% (sent %d%%), from 296%%: %d%%; %d server checks, %d wrong\n",
+				   "top skill %d%% (sent %d%%), from 296%%: %d%%; Barter %d%% -> %d%%, portrait %s, "
+				   ".chr round trip %s; %d server checks, %d wrong\n",
 				   checks.sheet_level, checks.sheet_def.xp, checks.sheet_def.hp_bonus,
 				   checks.sheet_def.skill_points, checks.sheet_def.perk_points,
 				   checks.sheet_top_skill, checks.sheet_def.skills[0], checks.sheet_cap_skill,
-				   checks.sheet_seen,
-				   checks.sheet_wrong);
+				   checks.sheet_barter0, checks.sheet_def.skills[15],
+				   checks.sheet_def.portrait.c_str(), checks.sheet_chr_ok ? "ok" : "FAILED",
+				   checks.sheet_seen, checks.sheet_wrong);
 		if(opts.chems)
 			printf("Chems / book / trap: buffout used=%d replicated=%d crash=%d ended=%d; "
 				   "book used=%d replicated=%d; trap set=%d disarmed=%d\n",
