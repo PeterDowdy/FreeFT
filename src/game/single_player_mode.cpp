@@ -3953,7 +3953,7 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			continue;
 		}
 		const auto &inv = actor->inventory();
-		if(inv.weapon().needAmmo() && inv.ammo().count == 0) {
+		if(inv.weapon().needAmmo() && !inv.weapon().hasMeleeAttack() && inv.ammo().count == 0) {
 			it = m_auto_attacks.erase(it);
 			continue;
 		}

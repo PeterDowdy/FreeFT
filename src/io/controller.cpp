@@ -4258,7 +4258,9 @@ void Controller::onInput(const InputEvent &event) {
 				if(!member_actor || member_actor->isDead())
 					continue;
 				const auto &mw = member_actor->inventory().weapon();
-				if(mw.needAmmo() && member_actor->inventory().ammo().count == 0) {
+				// An empty cattle prod still swings (0 damage, FINDINGS R4.11)
+				if(mw.needAmmo() && !mw.hasMeleeAttack() &&
+				   member_actor->inventory().ammo().count == 0) {
 					out_of_ammo_count++;
 					continue;
 				}
@@ -4309,7 +4311,7 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification(locale::get("log_brokenItem", "That item is broken."));
 				return;
 			}
-			if(w.needAmmo() && actor->inventory().ammo().count == 0) {
+			if(w.needAmmo() && !w.hasMeleeAttack() && actor->inventory().ammo().count == 0) {
 				showHudNotification("Out of ammo! Press R to reload.");
 				return;
 			}
