@@ -62,7 +62,6 @@ class Controller {
 		encounter_prompt,
 		save_slots,
 		loot_transfer,
-		vehicle_trunk,
 		skilldex,
 	};
 
@@ -93,7 +92,8 @@ class Controller {
 	void drawEncounterPromptModal(Canvas2D &) const;
 	void drawSaveSlotsModal(Canvas2D &) const;
 	void drawLootTransferModal(Canvas2D &) const;
-	void drawVehicleTrunkModal(Canvas2D &) const;
+	// The vehicle trunk as loot stacks (one entry per item id, in trunk order)
+	vector<Pair<game::Item, int>> vehicleTrunkStacks() const;
 	void drawSkilldexModal(Canvas2D &) const;
 
 	void sendOrder(game::POrder &&);
@@ -360,9 +360,8 @@ class Controller {
 		int slot = -1;
 		float2 start;
 	} m_loot_drag;
-	bool m_trunk_left_focus = false;
-	int m_trunk_left_scroll = 0;
-	int m_trunk_right_scroll = 0;
+	// The loot screen shows the squad vehicle's trunk (INV of a soldier in the vehicle)
+	bool m_loot_vehicle = false;
 
 	// Scrollable combat / event log ticker & bottom-left CRT isometric radar toggle
 	std::deque<string> m_combat_log;

@@ -700,23 +700,25 @@ void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float ma
 
 // Retail CRT type (shot 02_select_char) is a wide ~8 px pixel font: liberation_16 at its own
 // width and 0.7 of its height. `x` is the left edge (or the right edge with HAlign::right).
-static constexpr float crt_text_scale = 0.95f, crt_text_scale_y = 0.7f;
+// With the retail bitmap fonts (fnt_monitor) the text is drawn at its native size.
+static float crtTextScale() { return res::textScale(0.95f); }
+static float crtTextScaleY() { return res::textScale(0.7f); }
 static void drawCrtText(Canvas2D &out, const Font &font, float x, float y, Color col,
 						const string &text, HAlign align = HAlign::left) {
-	const float k = crt_text_scale;
+	const float k = crtTextScale();
 	if(align == HAlign::right)
 		x -= float(font.evalExtents(text).width()) * k;
 	else if(align == HAlign::center)
 		x -= float(font.evalExtents(text).width()) * k * 0.5f;
 	out.pushViewMatrix();
-	out.mulViewMatrix(translation(float3(x, y, 0.0f)) * scaling(float3(k, crt_text_scale_y, 1.0f)));
+	out.mulViewMatrix(translation(float3(x, y, 0.0f)) * scaling(float3(k, crtTextScaleY(), 1.0f)));
 	font.draw(out, float2(0.0f, 0.0f), {col, ColorId::black}, text);
 	out.popViewMatrix();
 }
 
 static void drawCrtWrapped(Canvas2D &out, const Font &font, float x, float y, float max_w,
 						   float line_h, Color col, const string &text) {
-	float limit = max_w / crt_text_scale;
+	float limit = max_w / crtTextScale();
 	size_t pos = 0;
 	string cur;
 	while(pos < text.size()) {
@@ -1341,12 +1343,12 @@ class CharCreateDialog : public ui::Window {
 		}
 
 		const auto &font = res::getFont("liberation_16");
-		const auto &digits = res::getFont("liberation_24");
+		const auto &digits = res::getFont("bos_spin_large"); // retail odometer digits
 		const auto &stencil = res::getFont("transformers_20");
 		const auto &stencil30 = res::getFont("transformers_30");
 		const Color green(60, 248, 0), red(255, 60, 40), gold(232, 196, 104), counter(225, 225, 215);
 		FontStyle green_left{green, ColorId::black, HAlign::left, VAlign::top};
-		const float small = 0.72f;
+		const float small = res::textScale(0.72f);
 
 		SoldierRPG rpg = previewSoldier();
 		int special[7];
@@ -1355,7 +1357,9 @@ class CharCreateDialog : public ui::Window {
 		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 
 		auto drawCounter = [&](IRect well, int value) {
-			digits.draw(out, FRect(well), {counter, ColorId::black, HAlign::center, VAlign::center},
+			digits.draw(out, FRect(well),
+						{res::retailFonts() ? Color(255, 255, 255) : counter, ColorId::black,
+						 HAlign::center, VAlign::center},
 						stdFormat("%02d", clamp(value, 0, 99)));
 		};
 
@@ -1370,8 +1374,9 @@ class CharCreateDialog : public ui::Window {
 			drawScaledText(out, font, float2(77, y + 6), small,
 						   {bad ? red : green, ColorId::black}, specialRatingWord(special[i]));
 		}
-		stencil.draw(out, FRect(8, 278, 104, 302), {gold, ColorId::black, HAlign::left, VAlign::center},
-					   toUpper(locale::get("name_charPoints", "Char Pts:")));
+		(res::retailFonts() ? stencil30 : stencil) // retail: fnt_large like the SPECIAL labels
+			.draw(out, FRect(8, 278, 104, 302), {gold, ColorId::black, HAlign::left, VAlign::center},
+				  toUpper(locale::get("name_charPoints", "Char Pts:")));
 		drawCounter(IRect(108, 279, 143, 301), pointsLeft());
 
 		// Hit Points CRT and the derived statistics CRT
@@ -1437,12 +1442,16 @@ class CharCreateDialog : public ui::Window {
 		for(int i = 0; i < 3; i++) {
 			IRect pr = colorPickerRect(i);
 			drawColorSwatch(out, pr.min(), colorTable(i)[m_color_idx[i]]);
-			stencil30.draw(out, FRect(681, pr.y() - 2, 790, pr.y() + 24),
-						   {gold, ColorId::black, HAlign::left, VAlign::center},
-						   locale::get(swatch_keys[i], swatch_defs[i]));
+			// retail 03_char_create: fnt_medium in a pale gold
+			res::getFont(res::retailFonts() ? "bos_medium" : "transformers_30")
+				.draw(out, FRect(681, pr.y() - 2, 790, pr.y() + 24),
+					  {res::retailFonts() ? Color(225, 200, 120) : gold, ColorId::black, HAlign::left,
+					   VAlign::center},
+					  locale::get(swatch_keys[i], swatch_defs[i]));
 		}
 		if(!m_mp)
-			drawCrtText(out, font, 668, 401, Color(165, 160, 150), // retail: small grey label
+			drawCrtText(out, res::getFont(res::retailFonts() ? "bos_lite" : "liberation_16"), 668, 401,
+						Color(165, 160, 150), // retail: small grey label (fnt_lite)
 						locale::get("option_toughGuy", "Tough Guy"));
 
 		drawPortraitAndPreview(out);

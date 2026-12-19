@@ -1044,7 +1044,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 		const string lines[2] = {retailText("misc_end", "END"), retailText(labels[i], fallback[i])};
 		for(int l = 0; l < 2; l++) {
 			float2 size(font.evalExtents(lines[l]).size());
-			float scale = min(0.72f, (b.width() - 4.0f) / max(1.0f, size.x));
+			float scale = min(res::textScale(0.72f), (b.width() - 4.0f) / max(1.0f, size.x));
 			float2 anchor(b.center().x + off.x, b.y() + 6.0f + l * 11.0f + off.y);
 			canvas.pushViewMatrix();
 			canvas.mulViewMatrix(translation(anchor.x, anchor.y, 0.0f));

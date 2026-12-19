@@ -86,7 +86,8 @@ inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &labe
 		canvas.addFilledRect(FRect(r.x(), r.y(), r.x() + led_w, r.y() + r.height() * 22.0f / 24.0f));
 	}
 	canvas.setMaterial({});
-	auto &font = res::getFont("liberation_16");
+	// Retail small-plate labels (Pip-Boy BRIEFINGS ... DONE) are fnt_medium
+	auto &font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
 	Color col = disabled ? Color(110, 100, 70) : hover ? Color(255, 220, 80) : Color(196, 160, 40);
 	FRect text_rect(r.x() + led_w, r.y(), r.ex(), r.ey());
 	float text_w = float(font.evalExtents(label).width());

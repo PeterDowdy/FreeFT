@@ -175,6 +175,8 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_injuries = rhs.m_injuries;
 	m_stun_timer = rhs.m_stun_timer;
 	m_colors = rhs.m_colors;
+	// Keep the owning client so the squad member is still found (findPC) after the armour swap
+	m_client_id = rhs.m_client_id;
 }
 
 XmlNode Actor::save(XmlNode parent) const {
