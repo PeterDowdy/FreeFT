@@ -246,6 +246,18 @@ class Controller {
 		int pane = -1, index = -1;
 		float2 start;
 	} m_barter_drag;
+	// Retail "MOVE ITEMS" (BOS.exe WMoveStackInput, back/multi-take, ctor 0x4a4840): moving a
+	// stack asks how many; keypad 0-9, CLEAR, ALL, DONE, CANCEL; 5-digit spinner that opens
+	// on the whole stack, the first digit typed replacing it (0x4a5730)
+	struct MoveItemsBox {
+		bool active = false;
+		bool trader = false, from_table = false;
+		int index = -1, max = 0, value = 0;
+		bool fresh = true;
+	} m_move_items;
+	void drawMoveItemsBox(Canvas2D &) const;
+	// -1: none, 0..9 digits, 10 CLEAR, 11 ALL, 12 DONE, 13 CANCEL
+	int moveItemsButtonAt(float2 pos) const;
 	struct BarterStockItem {
 		game::Item item;
 		int count = 0;

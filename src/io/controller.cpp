@@ -1718,6 +1718,7 @@ void Controller::openHubModal(HubModal modal) {
 void Controller::closeHubModal() {
 	m_hub_modal = HubModal::none;
 	m_barter_drag = {};
+	m_move_items = {};
 	m_cc_editing_name = false;
 	m_modal_status.clear();
 	m_charsheet_has_snapshot = false;
@@ -1934,13 +1935,23 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		bool in_scrip = !npc || (npc->retailNpc() & (Actor::npc_barter_scrip | Actor::npc_quarter_master));
 		bool qm = barterTraderIsQM();
 
-		auto offeredFrom = [&](bool trader, int idx) {
+		auto offeredCount = [&](bool trader, int idx) {
+			int n = 0;
 			for(const auto &e : trader ? m_barter.trader_offer : m_barter.player_offer)
 				if(e.source_index == idx && !e.auto_scrip)
-					return true;
-			return false;
+					n += e.count;
+			return n;
 		};
-		auto stage = [&](bool trader, int idx) {
+		auto stackCount = [&](bool trader, int idx) {
+			if(trader)
+				return idx >= 0 && idx < (int)stock.size() ? stock[idx].count : 0;
+			return actor && idx >= 0 && idx < inv_size ? actor->inventory()[idx].count : 0;
+		};
+		auto offeredFrom = [&](bool trader, int idx) {
+			return offeredCount(trader, idx) >= stackCount(trader, idx);
+		};
+		// amount < 0: ask with the retail MOVE ITEMS box when more than one would move
+		auto stage = [&](bool trader, int idx, int amount = -1) {
 			const Item *item = nullptr;
 			int count = 0;
 			if(trader) {
@@ -1961,13 +1972,29 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_modal_status = locale::get("barter_badItem", "I'm not interested in that");
 				return;
 			}
+			int remaining = count - offeredCount(trader, idx);
+			if(remaining <= 0)
+				return;
+			if(amount < 0 && remaining > 1) {
+				m_move_items = {true, trader, false, idx, remaining, remaining, true};
+				return;
+			}
+			int n = amount < 0 ? remaining : min(amount, remaining);
+			if(n <= 0)
+				return;
+			m_modal_status.clear();
+			for(auto &e : trader ? m_barter.trader_offer : m_barter.player_offer)
+				if(e.source_index == idx && !e.auto_scrip) {
+					e.count += n;
+					refreshBarterTable();
+					return;
+				}
 			hud::BarterOfferEntry oe;
 			oe.label = item->name().empty() ? item->id() : item->name();
 			oe.proto_id = item->id();
 			oe.proto_type = item->proto().protoId();
-			oe.count = count;
+			oe.count = n;
 			oe.source_index = idx;
-			m_modal_status.clear();
 			if(trader)
 				m_barter.addTraderOffer(oe);
 			else
@@ -2003,17 +2030,68 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			scrollPane(mpos.x >= lay.barter().ex(), event.mouseWheel() > 0 ? -step : step);
 			return;
 		}
-		auto unstage = [&](bool trader, int i) {
-			if(!trader && i < (int)m_barter.player_offer.size() &&
-			   !(qm && m_barter.player_offer[i].is_money)) {
-				m_barter.removePlayerOffer(i);
-				refreshBarterTable();
+		auto unstage = [&](bool trader, int i, int amount = -1) {
+			auto &offer = trader ? m_barter.trader_offer : m_barter.player_offer;
+			if(i < 0 || i >= (int)offer.size())
+				return;
+			if((!trader && qm && offer[i].is_money) || (trader && offer[i].auto_scrip))
+				return;
+			if(amount < 0 && offer[i].count > 1) {
+				m_move_items = {true, trader, true, i, offer[i].count, offer[i].count, true};
+				return;
 			}
-			if(trader && i < (int)m_barter.trader_offer.size() && !m_barter.trader_offer[i].auto_scrip) {
+			int n = amount < 0 ? offer[i].count : min(amount, offer[i].count);
+			if(n <= 0)
+				return;
+			if(n < offer[i].count)
+				offer[i].count -= n;
+			else if(trader)
 				m_barter.removeTraderOffer(i);
-				refreshBarterTable();
-			}
+			else
+				m_barter.removePlayerOffer(i);
+			refreshBarterTable();
 		};
+		// Retail MOVE ITEMS box: modal while open
+		if(m_move_items.active) {
+			auto &mi = m_move_items;
+			if(event.keyDown(InputKey::esc)) {
+				mi.active = false;
+				return;
+			}
+			int digit = -1;
+			for(int d = 0; d <= 9; d++)
+				if(event.keyDown('0' + d))
+					digit = d;
+			int btn = event.mouseButtonDown(InputButton::left) ?
+						  moveItemsButtonAt(float2(event.mousePos())) :
+						  event.keyDown(InputKey::enter) ? 12 : digit;
+			if(btn >= 0 && btn <= 9) { // 0x4a5730: (value * 10 + digit) % 100000
+				if(mi.fresh)
+					mi.value = 0;
+				mi.fresh = false;
+				mi.value = (mi.value * 10 + btn) % 100000;
+				audio::playSound("BUTN_Number", 1.0f);
+			} else if(btn == 10) {
+				mi.value = 0;
+				mi.fresh = false;
+			} else if(btn == 11) {
+				mi.value = mi.max;
+				mi.fresh = true;
+			} else if(btn == 12) {
+				MoveItemsBox done = mi;
+				mi.active = false;
+				int n = min(done.value, done.max);
+				if(n > 0) {
+					if(done.from_table)
+						unstage(done.trader, done.index, n);
+					else
+						stage(done.trader, done.index, n);
+				}
+			} else if(btn == 13) {
+				mi.active = false;
+			}
+			return;
+		}
 		// Drag & drop (retail, Manual p. 24): items go from an inventory to its owner's side of
 		// the table and back, "only ... into the inventory of their current owner". A press
 		// without a drag keeps the click-to-move.
@@ -8360,19 +8438,21 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	if(actor) {
 		const auto &inv = actor->inventory();
 		for(int i = 0; i < inv.size(); i++) {
-			bool offered = false;
+			int left = inv[i].count; // what MOVE ITEMS left in the column
 			for(const auto &po : m_barter.player_offer)
-				offered |= po.source_index == i;
-			if(!offered)
-				left_items.push_back({inv[i].item, inv[i].count});
+				if(po.source_index == i && !po.auto_scrip)
+					left -= po.count;
+			if(left > 0)
+				left_items.push_back({inv[i].item, left});
 		}
 	}
 	for(int i = 0; i < (int)stock.size(); i++) {
-		bool offered = false;
+		int left = stock[i].count;
 		for(const auto &to : m_barter.trader_offer)
-			offered |= to.source_index == i && !to.auto_scrip;
-		if(!offered)
-			right_items.push_back({stock[i].item, stock[i].count});
+			if(to.source_index == i && !to.auto_scrip)
+				left -= to.count;
+		if(left > 0)
+			right_items.push_back({stock[i].item, left});
 	}
 	for(const auto &po : m_barter.player_offer)
 		if(auto item = protoItem(po.proto_id, po.proto_type))
@@ -8516,6 +8596,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 				canvas.setMaterial({});
 			}
 	}
+	drawMoveItemsBox(canvas);
 }
 
 // Free scrolling of the continuous world map: arrow keys, or the mouse at the map's edge

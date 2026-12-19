@@ -1395,8 +1395,9 @@ class CharCreateDialog : public ui::Window {
 						   {gold, ColorId::black, HAlign::left, VAlign::center},
 						   locale::get(swatch_keys[i], swatch_defs[i]));
 		}
-		font.draw(out, float2(667, 398), {Color(220, 210, 180), ColorId::black},
-				  locale::get("option_toughGuy", "Tough Guy"));
+		if(!m_mp)
+			font.draw(out, float2(667, 398), {Color(220, 210, 180), ColorId::black},
+					  locale::get("option_toughGuy", "Tough Guy"));
 
 		drawPortraitAndPreview(out);
 		if(m_mp) { // retail MP: the character value under the portrait ("100 Pts.")

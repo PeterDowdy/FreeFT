@@ -651,7 +651,8 @@ void SquadBuilderDialog::applyCreatedChar(int slot, const game::CustomSoldierDef
 		m_active_slot = slot;
 	} else if((int)m_squad.size() < kMaxSquadSize) {
 		// The first Create Char. replaces the lobby's default placeholder soldier
-		if(m_squad.size() == 1 && m_squad[0].name == "Soldier_1" && !m_placeholder_replaced)
+		if(m_squad.size() == 1 && !m_placeholder_replaced &&
+		   (m_squad[0].name == "Soldier_1" || m_squad[0].name == "Recruit"))
 			m_squad[0] = def;
 		else
 			m_squad.push_back(def);
