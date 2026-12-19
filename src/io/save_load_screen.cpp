@@ -33,11 +33,8 @@ namespace {
 	const Color sl_info_col(60, 248, 0), sl_info_sel_col(252, 252, 124);
 	const FColor sl_sel_bg(Color(9, 37, 0)), sl_sep_col(Color(45, 186, 0));
 	const FColor sl_bar_col(Color(36, 148, 0)), sl_track_col(Color(15, 62, 0));
-	// Faces are green monochrome on saves made in a mission and dim grey on saves made on the
-	// world map, selected or not (r3_ld4: the same squad is grey 58 in "R3 WorldMap after M1"
-	// and (62,142,36) in "R3 Bunker Alpha arrive"; r3_ld6: green on the selected entry)
-	const FColor sl_face_tint(0.43f, 1.0f, 0.25f, 1.0f);
-	const FColor sl_face_world_map_tint(0.41f, 0.41f, 0.41f, 1.0f);
+	// Faces: tinted by saveFaceTint (green; grey for dead members and world-map saves, r3_ld /
+	// r3_ld4 / r3_ld6 / r6_save_list2, decoded from 0x4bf640)
 	// def_style.cfg misc_wallpaper "gui/misc/wallpaper.jpg" with misc_wallpaperTint 0.9: the
 	// 512x512 wallpaper, tiled from the panel's corner at 10% brightness, shows through the dark
 	// list area of back/saveload (r3_ld6 matches it with correlation 0.98, mean ratio 0.09-0.10)
@@ -48,16 +45,6 @@ namespace {
 
 	bool slInRect(float2 p, const FRect &r) {
 		return p.x >= r.x() && p.x < r.ex() && p.y >= r.y() && p.y < r.ey();
-	}
-
-	Image slGreyscale(const Image &src) {
-		Image out(src, VColorFormat::rgba8_unorm);
-		for(int y = 0; y < out.height(); y++)
-			for(auto &col : out.row<IColor>(y)) {
-				int l = (col.r * 30 + col.g * 59 + col.b * 11) / 100;
-				col = IColor(u8(l), u8(l), u8(l), col.a);
-			}
-		return out;
 	}
 
 	PVImageView slTexture(const Image &image) {
@@ -480,16 +467,22 @@ void SaveLoadScreen::makeTextures(const Entry &entry) const {
 		return;
 	entry.textures_made = true;
 	entry.thumb_tex = slTexture(entry.header.thumbnail);
-	entry.thumb_grey_tex =
-		entry.header.thumbnail.empty() ? PVImageView() : slTexture(slGreyscale(entry.header.thumbnail));
+	entry.thumb_grey_tex = entry.header.thumbnail.empty() ?
+							   PVImageView() :
+							   slTexture(saveGreyscale(entry.header.thumbnail));
 	entry.preview_tex = slTexture(entry.header.preview);
 	entry.face_tex.clear();
-	for(auto &face : entry.header.faces) {
+	for(int i = 0; i < (int)entry.header.faces.size(); i++) {
+		const auto &face = entry.header.faces[i];
 		PVImageView tex;
-		if(ResManager::hasInstance()) {
+		// Saves since blk3 carry the 25x33 face pictures (as retail does); older ones only the
+		// portrait names
+		if(i < (int)entry.header.face_pictures.size() && !entry.header.face_pictures[i].empty())
+			tex = slTexture(entry.header.face_pictures[i]);
+		else if(ResManager::hasInstance()) {
 			auto path = ResManager::instance().fullPath("gui/char/" + face + ".zar", ResType::texture);
 			if(auto img = Image::load(path))
-				tex = slTexture(slGreyscale(*img));
+				tex = slTexture(makeSaveFace(*img));
 		}
 		entry.face_tex.emplace_back(tex);
 	}
@@ -540,11 +533,10 @@ void SaveLoadScreen::drawEntry(Canvas2D &canvas, const Entry &entry, FRect row,
 	line(entry.header.date);
 	line(entry.size >= 0 ? retailSaveSize(entry.size) : string());
 
-	FColor face_tint = entry.header.on_world_map ? sl_face_world_map_tint : sl_face_tint;
 	for(int i = 0; i < (int)entry.face_tex.size(); i++) {
 		FRect face(float2(x + i * 27, row.y() + 57),
 				   float2(x + i * 27, row.y() + 57) + float2(save_face_size));
-		slDrawTex(canvas, entry.face_tex[i], face, face_tint);
+		slDrawTex(canvas, entry.face_tex[i], face, saveFaceTint(entry.header, i));
 	}
 }
 

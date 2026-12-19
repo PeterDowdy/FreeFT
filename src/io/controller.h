@@ -212,7 +212,7 @@ class Controller {
 	bool loadSaveSlot(const string &slot);
 	Dynamic<SaveLoadScreen> m_save_screen;
 	mutable bool m_save_shot_requested = false, m_save_shot_waiting = false;
-	mutable IRect m_save_shot_view;
+	mutable IRect m_save_shot_view, m_save_shot_content;
 	double m_save_shot_wait = 0.0;
 	Image m_save_shot_preview, m_save_shot_thumb;
 	bool m_quicksave_pending = false;

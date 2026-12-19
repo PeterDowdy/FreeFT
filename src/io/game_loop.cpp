@@ -88,8 +88,10 @@ bool GameLoop::onTick(double time_diff) {
 			} else {
 				printf("Hot-switching singleplayer map to '%s'\n", requested_map.c_str());
 				if(!skip_sync) {
-					if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode()))
+					if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
 						sp->syncSquadToCampaignState();
+						sp->rememberLeftMap(); // retail 0x6a0020: the map as it was left
+					}
 				}
 				m_controller.reset();
 				m_world.reset(new World(requested_map, World::Mode::single_player));

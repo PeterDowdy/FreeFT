@@ -6,6 +6,7 @@
 #include "game/actor.h"
 #include "game/breakable.h"
 #include "game/container.h"
+#include "game/door.h"
 #include "game/item.h"
 #include "game/all_orders.h"
 #include "game/brain.h"
@@ -22,6 +23,7 @@
 #include "game/world.h"
 #include "navi_map.h"
 #include "res_manager.h"
+#include <fwk/math/rotation.h>
 
 #include <algorithm>
 #include <cctype>
@@ -1213,9 +1215,9 @@ int testRetailTeams(const string &map_name) {
 
 // Retail Breakable / StateBreakable scenery (catalogue §5a): converted entities, damage, death
 // explosion, trigger conditions (Quantity - Unit, Object Script State) and Kill Entity.
-// Retail bunker vehicles (FINDINGS R5.1): no shared motor pool; arriving in a vehicle puts it
-// at SinglePlayerSpawn + offset with the squad inside and the old heading, pushed aside when
-// a parked vehicle stands there. Hits on the vehicle never hurt the crew (0x588d90); when it
+// Retail bunker vehicles (FINDINGS R5.1, R6.4): no shared motor pool; arriving in a vehicle
+// places it by the retail formation slot + ring search (0x4f6720, veh17) with the riders inside,
+// the member on foot beside it, and the vehicle facing away from the spawn. Hits on the vehicle never hurt the crew (0x588d90); when it
 // is destroyed the crew is ejected unhurt.
 int testBunkerVehicles(const string &map_name) {
 	int failures = 0;
@@ -1254,52 +1256,100 @@ int testBunkerVehicles(const string &map_name) {
 		check(vehicleZones(*world).empty(), "on foot: no vehicle in the bunker (no motor pool)");
 	}
 
-	// Arrival in the APC in an empty bunker: formation slot 3 + the first ring-1 cell of the
-	// ring search (0x4f6720 -> 0x506820 -> 0x505c20) = the measured APC spot (R5.1)
-	{
-		camp.vehicle = "APC";
+	// Arrivals of the measured 3-man squads (retail6 R6.4, FINDINGS R5.1): the members, then the
+	// vehicle, take the formation slot of their list index (vehicle = slot 3); riders stay
+	// inside, the member on foot goes through the ring search from slot 2 before the vehicle,
+	// and 0x505c20 tests sprite boxes (Buggy 16, Scout 18, Hummer 21, Tank / APC 22, walker 3).
+	// Positions are retail (x, z) offsets from SinglePlayerSpawn; FreeFT = (-4 z, -4 x).
+	auto freeftOffset = [](float rx, float rz) { return float3(-rz * 4.0f, 0.0f, -rx * 4.0f); };
+	struct Arrival {
+		shared_ptr<World> world;
+		SinglePlayerMode *sp = nullptr;
+	};
+	auto arrive = [&](const char *type, Maybe<float2> apc_at) {
+		camp.squad_roster = {"Rex", "Farsight", "Stitch"};
+		camp.vehicle = type;
 		camp.vehicle_angle = 0.0f;
-		camp.vehicle_hp = 300;
-		auto w = make_shared<World>(map_name, World::Mode::single_player);
-		w->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
-		auto *spm = dynamic_cast<SinglePlayerMode *>(w->gameMode());
-		float ax = 0, az = 0;
-		retailBunkerArrivalOffset(false, ax, az);
-		const auto &v = spm->vehicleState();
-		check(v.active && std::abs(v.pos.x - spawn.x - ax) < 0.01f &&
-				  std::abs(v.pos.z - spawn.z - az) < 0.01f,
-			  format("APC arrives at spawn + slot 3 + first ring-1 cell (% %, retail -1.75 -0.25)",
-					 v.pos.x - spawn.x, v.pos.z - spawn.z));
-		camp.vehicle = "None (On Foot)";
+		camp.vehicle_hp = 0;
 		camp.bunker_vehicles.clear();
-	}
-
-	// The other vehicles in the empty bunker (retail6 R6.3): Hummer and Tank land on the APC
-	// spot. (The 2-seat Scout (-2.25, +0.75) and Buggy (-2.0, +0.5) were measured with a third
-	// member on foot standing in the way; this one-man squad has nobody on foot.)
-	{
-		struct Case {
-			const char *type;
-			float rx, rz;
-		};
-		for(auto c : {Case{"Hummer", -1.75f, -0.25f}, Case{"Tank", -1.75f, -0.25f},
-					  Case{"Scout", -1.75f, -0.25f}, Case{"Buggy", -1.75f, -0.25f}}) {
-			camp.vehicle = c.type;
-			camp.vehicle_angle = 0.0f;
-			camp.vehicle_hp = 0;
-			auto w = make_shared<World>(map_name, World::Mode::single_player);
-			w->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
-			auto *spm = dynamic_cast<SinglePlayerMode *>(w->gameMode());
-			const auto &v = spm->vehicleState();
-			float ex = -c.rz * 4.0f, ez = -c.rx * 4.0f;
-			check(v.active && std::abs(v.pos.x - spawn.x - ex) < 0.01f &&
-					  std::abs(v.pos.z - spawn.z - ez) < 0.01f,
-				  format("% (squad of 1) arrives at spawn + (% %) (retail % %)", c.type, v.pos.x - spawn.x,
-						 v.pos.z - spawn.z, c.rx, c.rz));
+		if(apc_at) {
+			BunkerVehicle apc;
+			apc.type = "APC";
+			apc.pos = spawn + freeftOffset(apc_at->x, apc_at->y);
+			apc.hp = 200;
+			camp.bunker_vehicles[key].push_back(apc);
 		}
-		camp.vehicle = "None (On Foot)";
-		camp.bunker_vehicles.clear();
+		Arrival out;
+		out.world = make_shared<World>(map_name, World::Mode::single_player);
+		out.world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		out.sp = dynamic_cast<SinglePlayerMode *>(out.world->gameMode());
+		return out;
+	};
+	auto near = [](const float3 &a, const float3 &b) {
+		return std::abs(a.x - b.x) < 0.01f && std::abs(a.z - b.z) < 0.01f;
+	};
+	auto checkArrival = [&](const char *type, Maybe<float2> apc_at, float2 veh_at,
+							Maybe<float2> walker_at, const char *what) {
+		auto arr = arrive(type, apc_at);
+		const auto &v = arr.sp->vehicleState();
+		float3 want = spawn + freeftOffset(veh_at.x, veh_at.y);
+		bool ok = v.active && near(v.pos, want);
+		// heading: away from the spawn point (0x717860 on pos - spawn)
+		float3 d = v.pos - spawn;
+		ok = ok && std::abs(angleDistance(v.dir_angle, vectorToAngle(normalize(float2(d.x, d.z))))) <
+					   1e-3f;
+		string walker = "none";
+		int walkers = 0;
+		for(int i = 0; i < arr.sp->pcCount(); i++) {
+			const PlayableCharacter *pc = arr.sp->pcAt(i);
+			const SoldierRPG *rpg = pc ? arr.sp->soldierRPGForEntity(pc->entityRef()) : nullptr;
+			const Actor *a = pc ? arr.world->refEntity<Actor>(pc->entityRef()) : nullptr;
+			if(!rpg || !a || rpg->in_vehicle)
+				continue;
+			walkers++;
+			float3 o = a->pos() - spawn;
+			walker = format("%% (% %)", walker == "none" ? "" : walker + " + ",
+							pc->character().name(), -o.z / 4.0f, -o.x / 4.0f);
+			if(walker_at)
+				ok = ok && near(a->pos(), spawn + freeftOffset(walker_at->x, walker_at->y));
+		}
+		ok = ok && walkers == (walker_at ? 1 : 0);
+		float3 o = v.pos - spawn;
+		check(ok, format("% %: % lands at (% %) facing % deg, on foot: % (retail % %)", type,
+						 what, type, -o.z / 4.0f, -o.x / 4.0f, v.dir_angle * 180.0f / pi, walker,
+						 veh_at.x, veh_at.y));
+	};
+	// Empty bunker (R5.1, R6.4 B02)
+	checkArrival("APC", none, float2(-1.75f, -0.25f), none, "empty bunker");
+	checkArrival("Hummer", none, float2(-1.75f, -0.25f), none, "empty bunker");
+	checkArrival("Tank", none, float2(-1.75f, -0.25f), none, "empty bunker");
+	checkArrival("Scout", none, float2(-2.25f, 0.75f), float2(-1.0f, -1.75f), "empty bunker");
+	checkArrival("Buggy", none, float2(-2.0f, 0.5f), float2(-1.0f, -1.75f), "empty bunker");
+	// Bunker Alpha with its APC parked or moved (R6.4: measured in B01 only)
+	if(key.find("bunker01") != string::npos) {
+		float2 parked(-1.75f, -0.25f);
+		checkArrival("Buggy", parked, float2(3.0f, -4.5f), float2(-2.5f, -3.25f), "APC parked");
+		checkArrival("Scout", parked, float2(3.25f, -4.75f), float2(-2.5f, -3.25f), "APC parked");
+		checkArrival("Hummer", parked, float2(3.75f, -5.25f), none, "APC parked");
+		checkArrival("Tank", parked, float2(3.75f, -5.25f), none, "APC parked");
+		struct Moved {
+			float2 apc, buggy, walker;
+		};
+		for(auto m : {Moved{{0.25f, -0.25f}, {-4.5f, -1.0f}, {-2.5f, -3.25f}},
+					  Moved{{2.25f, -0.25f}, {-2.5f, 0.5f}, {-1.0f, -1.75f}},
+					  Moved{{6.25f, -0.25f}, {-2.0f, 0.5f}, {-1.0f, -1.75f}},
+					  Moved{{-5.75f, -0.25f}, {-1.0f, 0.5f}, {-1.0f, -1.75f}},
+					  Moved{{-1.75f, 1.75f}, {-4.5f, -3.0f}, {-1.0f, -1.75f}},
+					  Moved{{-1.75f, 3.75f}, {-3.5f, -2.0f}, {-1.0f, -1.75f}},
+					  Moved{{-1.75f, -2.25f}, {-4.0f, 2.5f}, {1.5f, -3.75f}},
+					  Moved{{-1.75f, -4.25f}, {-2.75f, 1.25f}, {-1.25f, -1.0f}},
+					  Moved{{-1.75f, -8.25f}, {-2.0f, 0.5f}, {-1.0f, -1.75f}}})
+			checkArrival("Buggy", m.apc, m.buggy, m.walker,
+						 format("APC at (% %)", m.apc.x, m.apc.y).c_str());
 	}
+	camp.squad_roster = {"Rex"};
+	camp.vehicle = "None (On Foot)";
+	camp.bunker_vehicles.clear();
 
 	// APC parked on the arrival spot; the squad arrives in the Buggy
 	float ax = 0, az = 0;
@@ -1324,8 +1374,8 @@ int testBunkerVehicles(const string &map_name) {
 		  "the APC parked in this bunker is back, with its own HP");
 	const auto &veh = sp->vehicleState();
 	check(veh.active && SinglePlayerMode::canonicalVehicleType(veh.type) == "Buggy" &&
-			  veh.hp == 40 && std::abs(veh.dir_angle - 1.25f) < 1e-4f,
-		  "arrives in the Buggy (HP, heading kept from the previous map)");
+			  veh.hp == 40,
+		  "arrives in the Buggy (HP kept from the previous map)");
 	FBox buggy_box(veh.pos - float3(6, 0, 6), veh.pos + float3(6, 12, 6));
 	check(apc_zone && !areOverlapping(buggy_box, apc_zone->boundingBox()),
 		  format("Buggy pushed off the APC's spot (offset % % from the spawn)", veh.pos.x - spawn.x,
@@ -2456,6 +2506,7 @@ void printUsage(const char *prog) {
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
 		   "  --specials <map> World-map special / trader firing and marker checks (retail7 R7.1)\n"
 		   "  --npcs <map>     Retail NPC checks: actor sprites, Looter item, NPC radiation\n"
+		   "  --reentry <map>  Leave a location map and re-enter it: the map as it was left\n"
 		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
 		   "  --ladders <map|all> Climb every ladder of the map up and down\n"
 		   "  --navi <map|all> Every actor stands on its navi map and reaches its route\n"
@@ -2593,6 +2644,265 @@ int testSpecialEncounters(const string &map_name) {
 	return failures;
 }
 
+// camp17 (BOS.exe 0x6a0020 / 0x6a2fd7 / 0x6ba704): a location map left for the world map is
+// kept as it was left (user/$$current$$/<map>.sav) and re-entering loads it: bodies where they
+// fell with what was left on them, units' HP and positions, open doors, ground items, switched
+// off triggers and the trigger state. The saved maps go into the campaign save.
+int testMapReentry(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-78s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	const string other_map = "bunker01.xml";
+
+	check(mapKeepsState(map_name) && mapKeepsState("bunker03.xml") &&
+			  mapKeepsState("MissionZ03.xml") && mapKeepsState("MissionT01.xml") &&
+			  !mapKeepsState("missionY01.xml") && !mapKeepsState("tut1.xml"),
+		  "kept: core missions, bunkers, specials / traders; not random encounters, tutorials");
+
+	auto enter = [&](const string &map) {
+		auto world = make_shared<World>(map, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto isPC = [](SinglePlayerMode &sp, EntityRef ref) {
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(const PlayableCharacter *pc = sp.pcAt(i); pc && pc->entityRef() == ref)
+				return true;
+		return false;
+	};
+
+	struct Snapshot {
+		int dead_idx = -1, live_idx = -1;
+		string dead_proto, live_proto;
+		float3 dead_pos, live_pos;
+		int live_hp = 0;
+		int door_idx = -1;
+		int trigger_idx = -1;
+		float3 dropped_pos;
+		string dropped_id;
+		int removed_item_idx = -1;
+		float3 removed_item_pos;
+	} snap;
+
+	{
+		auto world = enter(map_name);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		check(sp && !sp->mapStateRestored(), "first entry: the converted map");
+		if(!sp) {
+			state = saved_state;
+			return failures;
+		}
+		float3 pc_pos = sp->pcAt(0) ? world->refEntity<Actor>(sp->pcAt(0)->entityRef())->pos() :
+									  float3();
+		// Two units of the map: one killed after it was moved and looted, one hurt and moved
+		for(int n = 0; n < world->entityCount(); n++) {
+			Actor *a = world->refEntity<Actor>(n);
+			if(!a || a->isDead() || isPC(*sp, a->ref()))
+				continue;
+			if(snap.dead_idx < 0)
+				snap.dead_idx = n;
+			else if(snap.live_idx < 0)
+				snap.live_idx = n;
+		}
+		check(snap.dead_idx >= 0 && snap.live_idx >= 0, "map units found");
+		if(Actor *a = world->refEntity<Actor>(snap.dead_idx)) {
+			a->setPos(a->pos() + float3(3, 0, 0));
+			a->fixPosition();
+			a->onImpact(DamageType::bullet, 5000.0f, float3(), EntityRef());
+			for(int n = 0; n < 600 && !a->isDead(); n++)
+				world->simulate(1.0 / 60.0);
+			a->clearInventory(); // looted
+			snap.dead_proto = a->proto().id;
+			snap.dead_pos = a->pos();
+			check(a->isDead(), "unit killed");
+		}
+		if(Actor *a = world->refEntity<Actor>(snap.live_idx)) {
+			a->setPos(a->pos() + float3(0, 0, 2));
+			a->fixPosition();
+			a->setHitPoints(1);
+			snap.live_proto = a->proto().id;
+			snap.live_pos = a->pos();
+			snap.live_hp = a->hitPoints();
+		}
+		for(int n = 0; n < world->entityCount() && snap.door_idx < 0; n++)
+			if(Door *d = world->refEntity<Door>(n); d && !d->isOpened()) {
+				d->setLocked(false);
+				d->interact(nullptr);
+				for(int t = 0; t < 120 && !d->isOpened(); t++)
+					world->simulate(1.0 / 60.0);
+				if(d->isOpened())
+					snap.door_idx = n;
+			}
+		for(int n = 0; n < world->entityCount() && snap.trigger_idx < 0; n++)
+			if(Trigger *t = world->refEntity<Trigger>(n);
+			   t && t->isActive() && t->classId() != TriggerClassId::spawn_zone &&
+			   t->classId() != TriggerClassId::exit_zone) {
+				t->setActive(false);
+				snap.trigger_idx = n;
+			}
+		for(int n = 0; n < world->entityCount() && snap.removed_item_idx < 0; n++)
+			if(auto *g = world->refEntity<ItemEntity>(n)) {
+				snap.removed_item_idx = n;
+				snap.removed_item_pos = g->pos();
+				world->removeEntity(g->ref());
+			}
+		ProtoIndex stim = findProto("stimpak", ProtoId::other);
+		if(stim.isValid()) {
+			snap.dropped_pos = pc_pos + float3(1, 0, 1);
+			snap.dropped_id = "stimpak";
+			world->addNewEntity<ItemEntity>(snap.dropped_pos, Item(stim), 2);
+		}
+		sp->triggerVM().breakSwitch("camp17_switch");
+		if(Actor *a = world->refEntity<Actor>(snap.live_idx)) {
+			snap.live_pos = a->pos();
+			snap.live_hp = a->hitPoints();
+		}
+		sp->syncSquadToCampaignState();
+		sp->rememberLeftMap();
+		auto it = state.map_states.find(mapStateKey(map_name));
+		check(it != state.map_states.end() && !it->second.actor_states.empty() &&
+				  it->second.pc_positions.empty() && !it->second.vehicle_active &&
+				  state.world_delta.map_name.empty(),
+			  format("leaving %: its state kept (% units), no squad positions", map_name,
+					 it != state.map_states.end() ? (int)it->second.actor_states.size() : 0));
+	}
+
+	auto verify = [&](const char *when, bool kept_state = true) {
+		auto world = enter(map_name);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		check(sp && sp->mapStateRestored() == kept_state,
+			  format("% %", when, kept_state ? "re-entry: the map as it was left" :
+											   "load: the mid-mission delta, not a re-entry"));
+		if(!sp)
+			return;
+		check(!state.map_states.count(mapStateKey(map_name)),
+			  format("% the kept state is taken off the list while on the map", when));
+		Actor *dead = world->refEntity<Actor>(snap.dead_idx);
+		check(dead && dead->proto().id == snap.dead_proto && dead->isDead() &&
+				  distance(dead->pos(), snap.dead_pos) < 0.5f && dead->inventory().empty(),
+			  format("% the body lies where the unit fell, looted", when));
+		Actor *live = world->refEntity<Actor>(snap.live_idx);
+		check(live && live->proto().id == snap.live_proto && !live->isDead() &&
+				  live->hitPoints() == snap.live_hp && distance(live->pos(), snap.live_pos) < 1.0f,
+			  format("% a hurt unit keeps its HP (% / %) and position (% off)", when, snap.live_hp,
+					 live ? live->hitPoints() : -99,
+					 live ? distance(live->pos(), snap.live_pos) : -1.0f));
+		const Door *door = snap.door_idx >= 0 ? world->refEntity<Door>(snap.door_idx) : nullptr;
+		bool door_ok = snap.door_idx < 0;
+		for(int t = 0; t < 120 && door && !door_ok; t++) {
+			door_ok = door->isOpened();
+			world->simulate(1.0 / 60.0);
+		}
+		check(door_ok, format("% the opened door is open", when));
+		const Trigger *trig =
+			snap.trigger_idx >= 0 ? world->refEntity<Trigger>(snap.trigger_idx) : nullptr;
+		check(snap.trigger_idx < 0 || (trig && !trig->isActive()),
+			  format("% the switched-off trigger stays off", when));
+		int dropped = 0, removed = 0;
+		for(int n = 0; n < world->entityCount(); n++)
+			if(auto *g = world->refEntity<ItemEntity>(n)) {
+				if(g->item().id() == snap.dropped_id && distance(g->pos(), snap.dropped_pos) < 2.0f)
+					dropped += g->count();
+				if(snap.removed_item_idx >= 0 && distance(g->pos(), snap.removed_item_pos) < 0.1f)
+					removed++;
+			}
+		check(snap.dropped_id.empty() || dropped == 2, format("% the dropped stimpaks lie there", when));
+		check(removed == 0, format("% the picked-up ground item is gone", when));
+		check(sp->triggerVM().isSwitchBroken("camp17_switch"), format("% trigger state kept", when));
+		// No squad unit stands at the old spots: the squad comes in at the map's spawn
+		int living_pcs = 0;
+		for(int i = 0; i < sp->pcCount(); i++)
+			if(const PlayableCharacter *pc = sp->pcAt(i))
+				if(const Actor *a = world->refEntity<Actor>(pc->entityRef()); a && !a->isDead())
+					living_pcs++;
+		check(living_pcs > 0, format("% the squad arrives (% units)", when, living_pcs));
+		if(live) { // the unit may have walked on meanwhile: the map is kept as it is now
+			snap.live_pos = live->pos();
+			snap.live_hp = live->hitPoints();
+		}
+		sp->syncSquadToCampaignState();
+		sp->rememberLeftMap();
+		check(state.map_states.count(mapStateKey(map_name)) == 1,
+			  format("% leaving again keeps it", when));
+	};
+
+	// Another location in between; it is kept too
+	{
+		auto world = enter(other_map);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		if(sp) {
+			sp->syncSquadToCampaignState();
+			sp->rememberLeftMap();
+		}
+		check(state.map_states.count(mapStateKey(other_map)) == 1 &&
+				  state.map_states.count(mapStateKey(map_name)) == 1,
+			  format("% kept as well", other_map));
+	}
+	verify("first");
+
+	// Saved mid-campaign (on another map) and loaded: the kept maps come back
+	string slot = "camp17_reentry_check";
+	auto kept = state.map_states;
+	bool saved_ok = SinglePlayerMode::saveCampaignSlot(slot, other_map);
+	state.map_states.clear();
+	string loaded_map;
+	bool loaded_ok = saved_ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map);
+	bool same = loaded_ok && state.map_states.size() == kept.size();
+	for(const auto &[key, st] : kept) {
+		auto it = state.map_states.find(key);
+		same &= it != state.map_states.end() &&
+				it->second.actor_states.size() == st.actor_states.size() &&
+				it->second.ground_items.size() == st.ground_items.size() &&
+				it->second.open_door_positions.size() == st.open_door_positions.size() &&
+				it->second.trigger_vm_state == st.trigger_vm_state;
+		if(it != state.map_states.end())
+			for(size_t i = 0; same && i < st.actor_states.size(); i++) {
+				const auto &a = st.actor_states[i], &b = it->second.actor_states[i];
+				same &= a.idx == b.idx && a.proto == b.proto && a.dead == b.dead &&
+						a.hp == b.hp && a.items == b.items && a.hands[0] == b.hands[0] &&
+						a.hand_counts[0] == b.hand_counts[0] && a.armour == b.armour &&
+						distance(a.pos, b.pos) < 0.01f;
+			}
+	}
+	check(same, format("% kept maps saved and loaded with the campaign", (int)kept.size()));
+	verify("after load");
+
+	// A mid-mission save of the re-entered map supersedes the kept one
+	{
+		auto world = enter(map_name);
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		if(sp) {
+			sp->syncSquadToCampaignState();
+			sp->saveWorldDelta();
+			bool ok = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+			ok = ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map);
+			check(ok && state.world_delta.map_name == map_name &&
+					  !state.map_states.count(mapStateKey(map_name)),
+				  "mid-mission save: the map's own delta, no second copy");
+		}
+	}
+	verify("mid-mission load", false);
+
+	// Unknown locations (State UnCovered): entering one makes it Visited
+	state.uncovered_missions.insert("mission02.xml");
+	{
+		auto world = enter("mission02.xml");
+		check(!state.uncovered_missions.count("mission02.xml") &&
+				  state.unlocked_missions.count("mission02.xml"),
+			  "entering an Unknown (UnCovered) location makes it Visited");
+	}
+
+	std::error_code ec;
+	fs::remove(saveFilePath(slot), ec);
+	state = saved_state;
+	return failures;
+}
+
 int main(int argc, char **argv) {
 	bool list_only = false;
 	bool test_all = false;
@@ -2661,6 +2971,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Special encounter checks on %s:\n", argv[a + 1]);
 			int failures = testSpecialEncounters(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--reentry") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Map re-entry checks on %s:\n", argv[a + 1]);
+			int failures = testMapReentry(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--bunker-vehicles") == 0 && a + 1 < argc) {
