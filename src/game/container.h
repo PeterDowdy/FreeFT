@@ -45,6 +45,7 @@ class Container : public EntityImpl<Container, ContainerProto, EntityId::contain
 	bool isLocked() const { return m_locked; }
 	void setLocked(bool locked) { m_locked = locked; }
 	int lockDifficulty() const { return m_lock_difficulty; }
+	void setLockDifficulty(int diff) { m_lock_difficulty = diff; }
 
 	const Inventory &inventory() const { return m_inventory; }
 	Inventory &inventory() { return m_inventory; }

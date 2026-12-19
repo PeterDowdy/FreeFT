@@ -1034,7 +1034,8 @@ string TriggerVM::serializeState() const {
 		if(r.executing || r.fired || !r.enabled) {
 			emitSep();
 			oss << "R:" << i << '=' << (r.fired ? 1 : 0) << ',' << (r.enabled ? 1 : 0) << ','
-				<< (r.executing ? 1 : 0) << ',' << r.action_pc << ',' << r.wait_remaining;
+				<< (r.executing ? 1 : 0) << ',' << r.action_pc << ','
+				<< (r.wait_remaining > 0.0 ? max(1e-3, r.wait_remaining - m_clock) : 0.0);
 		}
 	}
 	for(const auto &kv : m_object_states) {
@@ -1163,8 +1164,9 @@ void TriggerVM::deserializeState(const string &data) {
 						int pc = std::atoi(parts[3].c_str());
 						m_triggers[idx].action_pc =
 							std::clamp(pc, 0, (int)m_triggers[idx].actions.size());
-						m_triggers[idx].wait_remaining =
-							std::max(0.0, std::strtod(parts[4].c_str(), nullptr));
+						// saved as the time left of a blocking Wait; kept as its end time
+						double left = std::max(0.0, std::strtod(parts[4].c_str(), nullptr));
+						m_triggers[idx].wait_remaining = left > 0.0 ? m_clock + left : 0.0;
 					}
 				}
 			}
@@ -1411,6 +1413,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_breakable_states.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
+	m_clock = 0.0;
 	m_minimap_jammed = false;
 
 	if(!map_name || map_name[0] == '\0')
@@ -1487,6 +1490,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 		TriggerRule rule;
 		rule.name = string(tr_node.tryAttrib("name", ""));
 		rule.repeatable = (tr_node.tryAttrib<int>("rep", 0) != 0);
+		rule.interval = tr_node.tryAttrib<float>("iv", 1.0f);
 
 		for(auto op_node = tr_node.child("op"); op_node; op_node = op_node.sibling("op")) {
 			TriggerOp op;
@@ -1521,8 +1525,14 @@ void TriggerVM::loadForMap(ZStr map_name) {
 			op.campaign = (op_node.tryAttrib<int>("campaign", 0) != 0);
 			op.loc = string(op_node.tryAttrib("loc", ""));
 			op.outside = op_node.tryAttrib<int>("outside", 0) != 0;
+			op.blocking = op_node.tryAttrib<int>("blk", 0) != 0;
 			if(op.name.empty())
 				continue;
+			// 0x679520: these conditions clear the poll bit (+0x26 & 1)
+			if(op.is_condition && (op_lo == "speech occured" || op_lo == "speech occurred" ||
+								   op_lo == "skill use occured" || op_lo == "skill use occurred" ||
+								   op_lo == "right click on tab"))
+				rule.event_driven = true;
 			if(op.is_condition)
 				rule.conditions.push_back(std::move(op));
 			else
@@ -1583,107 +1593,91 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 		}
 	}
 
-	constexpr int kMaxTriggersPerTick = 20;
-	int fired_this_tick = 0;
-	vector<TriggerRule *> ready;
-
+	// Retail TriggerManager::Think (0x67a180) runs Trigger::Think (0x679050) on each trigger in
+	// list order (the .mis order, push_back 0x67a800). A trigger's conditions are checked when
+	// next_check < now (then next_check = now + interval); all are ANDed and an empty list is
+	// false (0x679c50). Once they hold, its actions start in the same pass, before the next
+	// trigger is checked, so a later trigger already sees their effects. A blocking action that
+	// is not done (Wait) stops the run; it resumes on a later tick. The fire count goes up when
+	// every action is done; a non-repeatable trigger is then removed, a repeatable one reset
+	// (0x6791d0) and checked again at its next_check.
+	m_clock += dt;
 	for(auto &rule : m_triggers) {
-		if(fired_this_tick >= kMaxTriggersPerTick)
-			break;
 		if(!rule.enabled)
 			continue;
-
-		// Resume delayed action list after a Wait op
-		if(rule.executing) {
-			rule.wait_remaining -= dt;
-			if(rule.wait_remaining > 0.0)
-				continue;
-
-			bool paused_again = false;
-			while(rule.action_pc < (int)rule.actions.size()) {
-				const TriggerOp &op = rule.actions[rule.action_pc++];
-				if(ciEquals(op.name, "Wait")) {
-					double wait_secs = op.v > 0 ? double(op.v) : 1.0;
-					rule.wait_remaining = wait_secs;
-					paused_again = true;
-					break;
-				}
-				execAction(op, world, sp);
-			}
-			if(!paused_again) {
-				rule.executing = false;
-				rule.action_pc = 0;
-				rule.fired = true;
-				if(rule.repeatable)
-					rule.cooldown = 1.0;
-			}
-			fired_this_tick++;
-			continue;
-		}
-
 		if(rule.fired && !rule.repeatable)
 			continue;
-		if(rule.repeatable && rule.cooldown > 0.0) {
-			rule.cooldown = max(0.0, rule.cooldown - dt);
-			if(rule.cooldown > 0.0)
+		if(!rule.executing) {
+			// Event triggers are checked on every tick here: FreeFT keeps their events as
+			// flags instead of dispatching them (retail 0x67a760)
+			if(!rule.event_driven) {
+				if(!(rule.next_check < m_clock))
+					continue;
+				rule.next_check = m_clock + rule.interval;
+			}
+			if(rule.conditions.empty())
 				continue;
-		}
-
-		// Evaluate conditions with AND / OR combinators
-		bool all_ok = true;
-		if(!rule.conditions.empty()) {
-			all_ok = evalCondition(rule.conditions[0], world, sp);
-			for(size_t ci = 1; ci < rule.conditions.size(); ci++) {
-				const auto &cond = rule.conditions[ci];
+			bool all_ok = true;
+			for(const auto &cond : rule.conditions) {
 				if(cond.is_or) {
 					if(!all_ok)
 						all_ok = evalCondition(cond, world, sp);
-				} else {
-					if(all_ok)
-						all_ok = evalCondition(cond, world, sp);
-				}
+				} else if(all_ok)
+					all_ok = evalCondition(cond, world, sp);
 			}
+			if(!all_ok)
+				continue;
+			rule.executing = true;
+			rule.action_pc = 0;
+			rule.wait_remaining = 0.0;
+			rule.pending_wait_end = 0.0;
+			m_fired_count++;
+			static const bool trace = getenv("FREEFT_TRIGGER_TRACE") != nullptr;
+			if(trace)
+				printf("[trigger] %s\n", rule.name.c_str());
 		}
-		if(!all_ok)
+		if(!runRuleActions(rule, world, sp))
 			continue;
-		ready.push_back(&rule);
+		rule.executing = false;
+		rule.action_pc = 0;
+		// A repeatable trigger is reset (0x6791d0) and checked again at its next_check
+		rule.fired = true;
 	}
+}
 
-	// Rules whose conditions held fire after every rule was checked, so an action cannot hide
-	// a state from a later rule in the same pass (mission25: "PRESERVE - Reset Terminals"
-	// clears terminal_elevator right before "VICTORY CONDITIONS" reads it)
-	for(TriggerRule *rule_ptr : ready) {
-		auto &rule = *rule_ptr;
-		if(fired_this_tick >= kMaxTriggersPerTick)
-			break;
-		if(!rule.enabled) // disabled by a rule that fired before it
-			continue;
-		fired_this_tick++;
-		m_fired_count++;
-		static const bool trace = getenv("FREEFT_TRIGGER_TRACE") != nullptr;
-		if(trace)
-			printf("[trigger] %s\n", rule.name.c_str());
+bool TriggerVM::actionsHeld() const {
+	// Trigger::Think checks after each action: game paused (world+0x319), a speech (0x8bc384
+	// +0x136) or a movie (0x8bc494) holds the remaining actions. FreeFT: a movie requested by
+	// Play Bink Movie that the front end has not played yet (FreeFT speech is not modal).
+	return !m_pending_movie.empty();
+}
 
-		bool paused = false;
-		for(int i = 0; i < (int)rule.actions.size(); i++) {
-			const TriggerOp &op = rule.actions[i];
-			if(ciEquals(op.name, "Wait")) {
-				double wait_secs = op.v > 0 ? double(op.v) : 1.0;
-				rule.wait_remaining = wait_secs;
-				rule.action_pc = i + 1;
-				rule.executing = true;
-				paused = true;
-				break;
+bool TriggerVM::runRuleActions(TriggerRule &rule, World &world, SinglePlayerMode &sp) {
+	// A blocking Wait in progress: Wait's Update (0x67fc10) is done once now > its end time
+	if(rule.wait_remaining > 0.0) {
+		if(rule.wait_remaining > m_clock)
+			return false;
+		rule.wait_remaining = 0.0;
+	}
+	while(rule.action_pc < (int)rule.actions.size()) {
+		if(actionsHeld())
+			return false;
+		const TriggerOp &op = rule.actions[rule.action_pc++];
+		if(ciEquals(op.name, "Wait")) {
+			// Wait Start (0x67fbe0): end = now + seconds
+			double end = m_clock + (op.v > 0 ? double(op.v) : 1.0);
+			if(op.blocking) {
+				rule.wait_remaining = end;
+				return false;
 			}
-			execAction(op, world, sp);
+			rule.pending_wait_end = max(rule.pending_wait_end, end);
+			continue;
 		}
-
-		if(!paused) {
-			rule.fired = true;
-			if(rule.repeatable)
-				rule.cooldown = 1.0;
-		}
+		execAction(op, world, sp);
 	}
+	if(actionsHeld())
+		return false;
+	return rule.pending_wait_end <= m_clock;
 }
 
 bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const {
@@ -1749,7 +1743,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		if(metric == "reputation") {
 			// mission26 "Good Player" tests Reputation > 0; its "Bad Player" twin has no
 			// comparator and is taken as the complement (<= 0).
-			int rep = SinglePlayerMode::campaignState().karma;
+			// Retail 0x4e1d19: the player quantity is the sum of the unit quantity (0x577900,
+			// Reputation = unit+0xfed, no location test) over the player's units. Rep is per
+			// actor, so this is the main character's Rep plus the recruits' (0).
+			int rep = 0;
+			for(int i = 0; i < sp.pcCount(); i++)
+				if(const PlayableCharacter *p = sp.pcAt(i))
+					if(const SoldierRPG *rpg = sp.soldierRPGForEntity(p->entityRef()))
+						rep += sp.soldierReputation(*rpg);
 			if(op.cmp_op.empty())
 				return rep <= op.v;
 			return compareValue(rep, op, cmp);
@@ -2512,6 +2513,19 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set object script state") {
+		// The action calls the entity's script-state setter (vfunc 0x7d4, 0x6830d6). A plain
+		// Switch (vtable 0x81ac64) inherits the empty base setter (0x50fd90), so its on flag
+		// (+0x1a6, read by Object Script State through 0x5bb620) only changes when a unit uses
+		// it. Retail quirk kept: mission25 "PRESERVE - Reset Terminals" (repeatable, Always)
+		// never resets terminal_elevator / head_terminal.
+		bool plain_switch = false;
+		for(int n = 0; n < world.entityCount() && !op.p1.empty(); n++)
+			if(const Trigger *tr = world.refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::switch_zone && ciEquals(tr->tag(), op.p1) &&
+			   tr->targetMap() == "Switch")
+				plain_switch = true;
+		if(plain_switch)
+			return;
 		if(!op.p1.empty()) {
 			m_object_states[op.p1] = op.v;
 			forEachBreakable(world, op.p1, [&](Breakable &b) {
@@ -2521,7 +2535,6 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
 				// A switch's state is its script state; the switch itself stays usable
-				// (mission25 resets terminal_elevator to 0 every tick)
 				if(tr && !tr->tag().empty() && tr->classId() != TriggerClassId::switch_zone &&
 				   ciEquals(tr->tag(), op.p1))
 					tr->setActive(op.v != 0);

@@ -30,6 +30,7 @@ struct TriggerOp {
 	bool campaign = false; // retail "Campaign" scope: variable persists across maps
 	string loc;			   // retail Location argument (named zone), e.g. Zone of death "Location"
 	bool outside = false;  // Zone of death "Outside location"
+	bool blocking = false; // action "blocking" (action +0x6): later actions wait until it is done
 };
 
 struct TriggerRule {
@@ -41,6 +42,15 @@ struct TriggerRule {
 	int action_pc = 0;
 	double wait_remaining = 0.0;
 	double cooldown = 0.0;
+	// Retail scheduler (Trigger::Think 0x679050): conditions are checked when next_check < now,
+	// then next_check = now + interval (Trigger +0x4, 1 s or 2 s in the retail maps)
+	double interval = 1.0;
+	double next_check = 0.0;
+	// Latest end time of a started non-blocking Wait; the trigger completes after it
+	double pending_wait_end = 0.0;
+	// Has a Speech Occured / Skill Use Occured / Right Click on Tab condition: retail never polls
+	// these (+0x26 bit 1 clear) and checks them when the event happens (0x67a760)
+	bool event_driven = false;
 	vector<TriggerOp> conditions;
 	vector<TriggerOp> actions;
 };
@@ -156,6 +166,10 @@ class TriggerVM {
 	void recordBreakables(World &world);
 	void restoreBreakables(World &world);
 	string m_pending_movie;
+	double m_clock = 0.0; // retail world time (world+0x2f7) as seen by the trigger scheduler
+	// Runs the rule's actions from action_pc; false while a blocking Wait / hold stops it
+	bool runRuleActions(TriggerRule &rule, World &world, SinglePlayerMode &sp);
+	bool actionsHeld() const;
 	int m_fired_count = 0;
 	bool m_minimap_jammed = false;
 };

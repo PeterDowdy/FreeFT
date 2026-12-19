@@ -797,6 +797,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "    <open_door>" << p.x << " " << p.y << " " << p.z << "</open_door>\n";
 		for(int cid : state.world_delta.unlocked_containers)
 			file << "    <unlocked_container>" << cid << "</unlocked_container>\n";
+		for(int eid : state.world_delta.xpflag_entities)
+			file << "    <xpflag>" << eid << "</xpflag>\n";
 		for(const auto &cd : state.world_delta.container_deltas) {
 			file << "    <container_delta>\n";
 			file << "      <entity_idx>" << cd.entity_idx << "</entity_idx>\n";
@@ -941,6 +943,10 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				int cid = -1;
 				if(parseIntStrict(val, cid) && cid >= 0)
 					loaded.world_delta.unlocked_containers.push_back(cid);
+			} else if(extractXmlTag(line, "xpflag", val)) {
+				int eid = -1;
+				if(parseIntStrict(val, eid) && eid >= 0)
+					loaded.world_delta.xpflag_entities.push_back(eid);
 			} else if(extractXmlTag(line, "inactive_trigger", val)) {
 				std::istringstream iss(val);
 				int x = 0, y = 0, z = 0;
@@ -5101,7 +5107,10 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 				return true;
 			}
 			m_trigger_vm.useScriptObject(best_switch->tag());
-			awardXP(retailSkillXP(max(difficulty, 25)), "Science", actor->ref());
+			// 0x5ba520: XP only when the switch's xpflag is set; the flag is set either way
+			// (retail quirk: the first successful use of a switch gives no XP)
+			if(takeObjectXPFlag(best_switch->ref()))
+				awardXP(retailSkillXP(max(difficulty, 25)), "Science", actor->ref());
 			pushToast(locale::get("log_usedScience", "Console activated."));
 			return true;
 		}
@@ -6320,6 +6329,7 @@ void SinglePlayerMode::saveWorldDelta() {
 	delta.unlocked_containers.clear();
 	delta.container_deltas.clear();
 	delta.inactive_trigger_positions.clear();
+	delta.xpflag_entities.assign(m_xpflag_entities.begin(), m_xpflag_entities.end());
 
 	auto client_it = m_clients.find(0);
 	if(client_it != m_clients.end()) {
@@ -6428,6 +6438,7 @@ int SinglePlayerMode::applyWorldDelta() {
 		}
 	}
 
+	m_xpflag_entities.insert(delta.xpflag_entities.begin(), delta.xpflag_entities.end());
 	for(int cid : delta.unlocked_containers) {
 		if(Container *cont = m_world.refEntity<Container>(cid)) {
 			if(cont->isLocked())
@@ -6532,6 +6543,7 @@ int SinglePlayerMode::applyWorldDelta() {
 	delta.dead_actor_positions.clear();
 	delta.open_door_positions.clear();
 	delta.unlocked_containers.clear();
+	delta.xpflag_entities.clear();
 	delta.container_deltas.clear();
 	delta.inactive_trigger_positions.clear();
 	delta.trigger_vm_state.clear();
@@ -7894,24 +7906,6 @@ void SinglePlayerMode::tick(double time_diff) {
 				continue;
 			}
 
-			// Cancerous Growth passive HP regeneration (1 HP every 5s when injured)
-			if(!rpg.unconscious && !isRobotSoldier(rpg, actor) &&
-			   hasPerkName(rpg, "Cancerous Growth")) {
-				int max_hp = soldierMaxHP(actor, &rpg);
-				if(actor->hitPoints() < max_hp) {
-					rpg.regen_accum += time_diff;
-					if(rpg.regen_accum >= 5.0) {
-						int rticks = int(rpg.regen_accum / 5.0);
-						rpg.regen_accum -= double(rticks) * 5.0;
-						int heal = min(rticks, max_hp - actor->hitPoints());
-						if(heal > 0)
-							adjustActorHP(actor, heal);
-					}
-				} else {
-					rpg.regen_accum = 0.0;
-				}
-			}
-
 			// Glowing One radioactive aura (+1 rad every 2s to nearby organic non-ghoul allies)
 			if(!rpg.unconscious && hasTrait(rpg, "Glowing One")) {
 				rpg.glowing_aura_accum += time_diff;
@@ -8831,6 +8825,8 @@ void SinglePlayerMode::tickNaturalHealing(double mission_seconds) {
 		if(min(gain, missing) > 0)
 			adjustActorHP(actor, min(gain, missing)); // 0x56f040 clamps to max HP
 		rpg.bandages = retail::naturalHealBandages(rpg.bandages, t);
+		actor->naturalHealInjuries(rpg.intel, retailDerivedStats(rpg).heal_rate,
+							retailPerkRank(rpg, "Cancerous Growth") > 0, t);
 	}
 }
 
@@ -9064,23 +9060,42 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 				text.replace(pos, tag.size(), val);
 		return text;
 	};
-	if(!retail::skillRollSucceeds(eff, std::rand() % 100 + 1))
+	// 0x5ad5a2: skill roll 0x60fd60 on Lockpick - lock Difficulty; its margin D is kept
+	int d100_a = std::rand() % 100 + 1, d100_b = std::rand() % 100 + 1;
+	auto roll = retailSkillRoll(eff, 0, d100_a, d100_b);
+	if(!roll.success)
 		return eff < 10 ? line("log_lockpickImpossible",
 							   "<user> failed to pick the lock on the <thing>. It seems very difficult.") :
 						  line("log_lockpickFail", "<user> failed to pick the lock on the <thing>.");
+	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
+	// when the object's xpflag is already set, and the flag is set either way. Map objects start
+	// with 0, so the first successful pick of an object gives no XP and later ones do.
+	bool xpflag = takeObjectXPFlag(target->ref());
 	if(!locked) {
-		if(door)
+		// Locking: Difficulty = max(D, 10), XP clamp(15, 15, 150) when xpflag
+		int new_diff = max(roll.margin, 10);
+		if(door) {
 			door->setLocked(true);
-		else
+			door->setLockDifficulty(new_diff);
+		} else {
 			cont->setLocked(true);
+			cont->setLockDifficulty(new_diff);
+		}
+		if(xpflag)
+			awardXP(retailSkillXP(15), "Lockpick", user->ref());
 		return line("log_lockpickLocked", "<user> locked the <thing>.");
 	}
 	if(door)
 		door->setLocked(false);
 	else
 		cont->setLocked(false);
-	awardXP(retailSkillXP(diff), "Lockpick", user->ref()); // 0x5ad3f0
+	if(xpflag)
+		awardXP(retailSkillXP(diff), "Lockpick", user->ref()); // 0x5ad3f0
 	return line("log_lockpickUnlocked", "<user> unlocked the <thing>.");
+}
+
+bool SinglePlayerMode::takeObjectXPFlag(EntityRef ref) {
+	return !m_xpflag_entities.insert(ref.index()).second;
 }
 
 }
