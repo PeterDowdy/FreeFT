@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/blood_fx.h"
+#include "game/ammo.h"
 #include "game/ladders.h"
 #include "game/path.h"
 #include "game/actor.h"
@@ -3271,6 +3272,18 @@ static void testItems9ItemStateAndHands() {
 	printf("  PASS\n");
 }
 
+static void testUi10RetailAmmoVariant() {
+	printf("Test: ui10 retail ammo variant suffix (r3_inv \"Ammo: 30/30 [Ball]\")\n");
+	ASSERT(game::retailAmmoVariant("9mm_ball") && string(game::retailAmmoVariant("9mm_ball")) == "Ball");
+	ASSERT(string(game::retailAmmoVariant("44_mag_ap")) == "Armour Piercing");
+	ASSERT(string(game::retailAmmoVariant("12ga_rubber")) == "Non-Lethal");
+	ASSERT(string(game::retailAmmoVariant("12ga_flechette")) == "Jacketed Hollow Point");
+	// ammo with no "Ammo Variant" in its .ent: no suffix
+	ASSERT(game::retailAmmoVariant("762mm") == nullptr);
+	ASSERT(game::retailAmmoVariant("12ga_shells") == nullptr);
+	ASSERT(game::retailAmmoVariant("fusion_cell") == nullptr);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3331,6 +3344,7 @@ int main() {
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
 	testItems9ItemStateAndHands();
+	testUi10RetailAmmoVariant();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -4,6 +4,7 @@
 #include "hud/inventory.h"
 
 #include "game/actor.h"
+#include "game/ammo.h"
 #include "game/game_mode.h"
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
@@ -20,6 +21,7 @@
 #include <fwk/vulkan/vulkan_image.h>
 
 namespace hud {
+
 
 namespace {
 	const float2 s_item_size(70, 36); // retail rows ~36 px apart, two columns
@@ -831,7 +833,12 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	// Retail "Ammo: 30/30 [Ball]": the rounds loaded in the active hand's weapon (r3_inv)
 	float shift = 0.0f;
 	if(!w.isDummy() && w.needAmmo() && w.maxAmmo() > 0) {
-		text(218.0f, 178.0f, stdFormat("Ammo: %d/%d", inv.ammo().count, w.maxAmmo()));
+		auto loaded = inv.ammo();
+		string line = stdFormat("Ammo: %d/%d", loaded.count, w.maxAmmo());
+		if(loaded.count > 0 && !loaded.item.isDummy())
+			if(const char *variant = retailAmmoVariant(loaded.item.proto().id))
+				line += stdFormat(" [%s]", variant);
+		text(218.0f, 178.0f, line);
 		shift = 10.5f;
 	}
 	rule(181.0f + shift);
