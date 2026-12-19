@@ -31,9 +31,6 @@ KNOWN = {
     ('chauchat', 'min_dmg'): 'retail Chauchat is 0-0 damage; max_dmg 0 would make FreeFT fall back to '
                              'the impact damage, so FreeFT keeps its own roll',
     ('chauchat', 'max_dmg'): 'see chauchat min_dmg',
-    ('fire_support_beacon', 'trap_kind'): ('retail Trap Type "Beacon" (15 s fire-support strike) has no '
-                                           'RetailTrapKind in the C++; the generator uses the closest, '
-                                           'timer (trap_timer = retail Detonation TimeLo)', 'timer'),
 }
 # FreeFT damage types allowed for a retail base damage type ('normal' = any physical type)
 PHYSICAL = {'bullet', 'bludgeoning', 'slashing', 'piercing'}
@@ -435,7 +432,7 @@ class Verifier:
     def check_trap(self, res, sh, rid, e):
         kind = (e.get('Trap Type') or e.get('Item Type') or '').lower()
         kinds = {'pressure mine': 'pressure', 'timer mine': 'timer', 'trigger mine': 'trigger',
-                 'item trap': 'item'}
+                 'item trap': 'item', 'beacon': 'beacon'}
         self.cmp(res, rid, 'trap_kind', sh.get(rid, 'trap_kind'), kinds.get(kind, '?' + kind))
         mn, mx = e.get('Min Damage'), e.get('Max Damage')
         want = '%d:%d' % (mn or 0, mx if mx is not None else (mn or 0)) if (mn or mx) else ''
