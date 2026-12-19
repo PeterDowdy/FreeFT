@@ -14,8 +14,8 @@ Every program exits with status 0 when all its checks pass and 1 otherwise.
 
 Rule, formula and format checks against retail values (combat, character rules, perks, items,
 campaign graph, triggers, saves, multiplayer messages, the MP review sheet and character creator
-layouts, the 18 MP skills and portraits in `.chr` files and on the wire, effective skills past
-300, and more). Most need only the repository's
+layouts and their text alignment, the 18 MP skills, tag skills and portraits in `.chr` files
+and on the wire, the premades' tags and traits, effective skills past 300, and more). Most need only the repository's
 own `data/`; the output ends with a "finished" line, and a failed check prints `FAIL`.
 
 ## freeft_sp_test: single-player checks on the converted maps
@@ -64,7 +64,7 @@ different `--port` for runs that overlap.
 | Out-of-sync report | `./freeft_mp_stress --desync --clients 3 --ticks 1500 --churn 0 --verify` |
 | Hosted game (lobby, mission change, Start Game, late joiner) | `./freeft_mp_stress --hosted --clients 4 --squad-size 2 --map Skirmish/Junkyard.xml --ticks 2400 --churn 0 --verify` |
 | Chems, books and traps from a hand | `./freeft_mp_stress --chems --clients 4 --respawn` |
-| MP review sheet (Edit Char.): Level +, skill and perk points reach the server, a skill stops at retail's cap of 300, and Barter (raised on the sheet), all 18 skills and a creator portrait survive a `.chr` file and reach the server | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
+| MP review sheet (Edit Char.): Level +, skill and perk points reach the server, a skill stops at retail's cap of 300, and Barter (raised on the sheet), all 18 skills, the tag skills and a creator portrait survive a `.chr` file and reach the server, and a premade's name plate is its locale name (`name_<Display Name>`) | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
 
 `--hosted`, `--skills`, `--chems`, `--medic`, `--desync` and `--review-sheet` imply `--squads`;
 `--review-sheet` turns Custom Characters on. The `--hosted` checks run with `--verify`, and the

@@ -981,6 +981,67 @@ static void drawScaledText(Canvas2D &out, const Font &font, float2 pos, float sc
 	out.popViewMatrix();
 }
 
+// ui25: one line of text in a retail widget box, placed as the gui style's text routine
+// 0x731bc0 does for styles 0..2 (game::retailTextPos: the font's line height centred, left /
+// right / centred on the text's width); FreeFT's font at `scale`
+static void drawRetailBoxText(Canvas2D &out, const Font &font, float scale, const IRect &box,
+							  game::RetailTextAlign align, Color color, const string &text,
+							  IColor shadow = ColorId::black) {
+	if(text.empty())
+		return;
+	int text_w = (int)std::lround(float(font.evalExtents(text).ex()) * scale);
+	int font_h = (int)std::lround(float(font.lineHeight()) * scale);
+	float2 pos(game::retailTextPos(box, text_w, font_h, align));
+	drawScaledText(out, font, pos, scale, {color, shadow}, text);
+}
+
+// ui25: gui/pip/<key>, the info panel's picture (0x4ba750); retail opens it case-insensitively
+// (gui/pip/Medic.zar for "medic")
+static PVImageView retailPipPicture(const string &key) {
+	static std::map<string, string> s_names;
+	static bool s_listed = false;
+	if(!s_listed) {
+		s_listed = true;
+		std::error_code ec;
+		string dir = ResManager::instance().dataPath() + "gui/pip";
+		for(auto it = std::filesystem::directory_iterator(dir, ec);
+			!ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+			auto path = it->path();
+			if(path.extension() == ".zar")
+				s_names[toLower(path.stem().string())] = path.stem().string();
+		}
+	}
+	auto it = key.empty() ? s_names.end() : s_names.find(toLower(key));
+	return it == s_names.end() ? PVImageView() : res::getGuiTexture(("pip/" + it->second).c_str());
+}
+
+// ui25: the info panel 0x4ba380 as 0x4ba750(key) / 0x4bab00 fill it (the creator's and the
+// review sheet's): title (left), locale mod_<key> (right-aligned), the picture gui/pip/<key>
+// centred in its box at the panel's right edge, the description wrapped in the text box left
+// of it (its right 11 px are the scroll bar)
+static void drawRetailInfoPanel(Canvas2D &out, const string &key, const string &title,
+								const string &desc) {
+	namespace L = game::mp_sheet_layout;
+	const Color ink(40, 30, 16);
+	const auto &font = res::getFont("liberation_16");
+	drawRetailBoxText(out, res::getFont("transformers_30"), 1.0f, L::infoTitle(), L::text_align, ink,
+					  toUpper(title), ColorId::transparent);
+	if(!key.empty())
+		drawRetailBoxText(out, font, res::textScale(0.72f), L::infoLabel(), L::info_label_align, ink,
+						  locale::get(("mod_" + key).c_str(), ""), ColorId::transparent);
+	PVImageView pic = retailPipPicture(key);
+	int2 pic_size = pic ? pic->size().xy() : int2();
+	if(pic) {
+		int2 pos = L::infoPicturePos(pic_size);
+		out.setMaterial({pic, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(FRect(float2(pos), float2(pos + pic_size)));
+		out.setMaterial({});
+	}
+	IRect t = L::infoTextBox(pic_size.x);
+	drawWrappedText(out, font, float(t.x()), float(t.y()), float(t.width() - L::info_scrollbar_w), 17.0f,
+					ink, desc);
+}
+
 // Retail character creation (back/CharCreate.zar, 800x600, WCharacter): NAME / AGE / SEX /
 // RACE plates; SPECIAL rows with odometer counters, rating words and splus/sminus; CHAR PTS
 // counter; Hit Points and derived-stat CRTs; OPTIONAL TRAITS list with tag lamps; SKILLS list
@@ -1388,23 +1449,24 @@ class CharCreateDialog : public ui::Window {
 		namespace L = game::char_create_layout;
 		auto drumRect = [](int2 pos) { return IRect(pos, pos + int2(32, 22)); };
 		static const char *short_names[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+		// ui25: each text in its decoded box with the retail alignment (L::*_align)
 		for(int i = 0; i < 7; i++) {
-			stencil30.draw(out, FRect(L::specialLabel(i)),
-						   {gold, ColorId::black, HAlign::center, VAlign::center}, short_names[i]);
+			drawRetailBoxText(out, stencil30, 1.0f, L::specialLabel(i), L::special_label_align, gold,
+							  short_names[i]);
 			drawCounter(drumRect(L::specialDrumPos(i)), special[i]);
 			bool bad = m_stats[i] < race.stat_min[i] || m_stats[i] > race.stat_max[i];
-			IRect rr = L::specialRating(i);
-			drawScaledText(out, font, float2(rr.x(), rr.y() + 5), small,
-						   {bad ? red : green, ColorId::black}, specialRatingWord(special[i]));
+			drawRetailBoxText(out, font, small, L::specialRating(i), L::text_align, bad ? red : green,
+							  specialRatingWord(special[i]));
 		}
-		(res::retailFonts() ? stencil30 : stencil) // retail: fnt_large like the SPECIAL labels
-			.draw(out, FRect(L::charPointsLabel()), {gold, ColorId::black, HAlign::left, VAlign::center},
-				  toUpper(locale::get("name_charPoints", "Char Pts:")));
+		// retail: fnt_large like the SPECIAL labels, centred (0x45f1e0 style 2)
+		drawRetailBoxText(out, res::retailFonts() ? stencil30 : stencil, 1.0f, L::charPointsLabel(),
+						  L::char_points_align, gold, toUpper(locale::get("name_charPoints", "Char Pts:")));
 		drawCounter(drumRect(L::charPointsDrumPos()), pointsLeft());
 
 		// Hit Points CRT and the derived statistics CRT (0x460e90, as the review sheet)
 		auto lineAt = [&](IRect r, const string &text, int dx = 0) {
-			drawScaledText(out, font, float2(r.x() + dx, r.y() - 1), small, green_left, text);
+			drawRetailBoxText(out, font, small, dx ? L::valueBox(r, dx) : r, L::text_align,
+							  green_left.text_color, text);
 		};
 		lineAt(L::statusLine(0), format("% %/%", locale::get("name_maxHitPoints", "Hit Points"),
 										derived.max_hp, derived.max_hp));
@@ -1432,30 +1494,28 @@ class CharCreateDialog : public ui::Window {
 		}
 
 		// OPTIONAL TRAITS (0x463e40)
-		stencil30.draw(out, FRect(L::traitsTitle()), {gold, ColorId::black, HAlign::center, VAlign::center},
-					   toUpper(locale::get("name_otraits", "Optional Traits")));
+		drawRetailBoxText(out, stencil30, 1.0f, L::traitsTitle(), L::traits_title_align, gold,
+						  toUpper(locale::get("name_otraits", "Optional Traits")));
 		auto traits = raceTraits();
 		for(int i = 0; i < (int)traits.size() && i < 16; i++) {
 			string label = locale::get(("short_" + retailLocaleStem(traits[i])).c_str(), traits[i].c_str());
-			IRect tr = L::traitRow(i);
-			drawScaledText(out, font, float2(tr.x(), tr.y()), small,
-						   {hasTrait(traits[i]) ? Color(255, 255, 255) : green, ColorId::black}, label);
+			drawRetailBoxText(out, font, small, L::traitRow(i), L::text_align,
+							  hasTrait(traits[i]) ? Color(255, 255, 255) : green, label);
 		}
 
 		// SKILLS with the TAGS counter (0x4624c0)
-		stencil30.draw(out, FRect(L::skillsTitle()), {gold, ColorId::black, HAlign::left, VAlign::center},
-					   toUpper(locale::get("name_skills", "Skills")));
+		drawRetailBoxText(out, stencil30, 1.0f, L::skillsTitle(), L::text_align, gold,
+						  toUpper(locale::get("name_skills", "Skills")));
 		drawCounter(drumRect(L::tagsDrumPos()), max(0, maxTagSkills() - (int)m_tag_skills.size()));
-		stencil30.draw(out, FRect(L::tagsLabel()), {gold, ColorId::black, HAlign::left, VAlign::center},
-					   toUpper(locale::get("short_tagSkills", "Tags")));
+		drawRetailBoxText(out, stencil30, 1.0f, L::tagsLabel(), L::text_align, gold,
+						  toUpper(locale::get("short_tagSkills", "Tags")));
 		for(int i = 0; i < 18; i++) {
 			int sk = s_tag_skill_ids[i];
 			Color c = isSkillTagged(sk) ? Color(255, 255, 255) : green;
 			IRect row = L::skillRow(i);
-			drawScaledText(out, font, float2(row.x(), row.y() - 1), small, {c, ColorId::black},
-						   skillLabel(sk));
-			drawScaledText(out, font, float2(row.x() + L::skill_value_dx, row.y() - 1), small,
-						   {c, ColorId::black}, stdFormat("%d%%", rpg.skills[sk]));
+			drawRetailBoxText(out, font, small, row, L::text_align, c, skillLabel(sk));
+			drawRetailBoxText(out, font, small, L::valueBox(row, L::skill_value_dx), L::text_align, c,
+							  stdFormat("%d%%", rpg.skills[sk]));
 		}
 
 		drawInfoPaper(out);
@@ -1468,26 +1528,26 @@ class CharCreateDialog : public ui::Window {
 			IRect pr = colorPickerRect(i);
 			drawColorSwatch(out, pr.min(), colorTable(i)[m_color_idx[i]]);
 			// retail 03_char_create: fnt_medium in a pale gold
-			res::getFont(res::retailFonts() ? "bos_medium" : "transformers_30")
-				.draw(out, FRect(L::colorLabel(i)),
-					  {res::retailFonts() ? Color(225, 200, 120) : gold, ColorId::black, HAlign::left,
-					   VAlign::center},
-					  locale::get(swatch_keys[i], swatch_defs[i]));
+			drawRetailBoxText(out, res::getFont(res::retailFonts() ? "bos_medium" : "transformers_30"), 1.0f,
+							  L::colorLabel(i), L::text_align,
+							  res::retailFonts() ? Color(225, 200, 120) : gold,
+							  locale::get(swatch_keys[i], swatch_defs[i]));
 		}
-		if(!m_mp) {
-			IRect tl = L::toughGuyLabel(m_tough_btn->size());
-			drawCrtText(out, res::getFont(res::retailFonts() ? "bos_lite" : "liberation_16"), tl.x(),
-						tl.y() + 1,
-						Color(165, 160, 150), // retail: small grey label (fnt_lite)
-						locale::get("option_toughGuy", "Tough Guy"));
+		if(!m_mp) { // retail: small grey label (fnt_lite), centred in the check box's label box
+			const auto &lite = res::getFont(res::retailFonts() ? "bos_lite" : "liberation_16");
+			string label = locale::get("option_toughGuy", "Tough Guy");
+			float scale = res::textScale(0.72f);
+			int text_w = (int)std::lround(float(lite.evalExtents(label).ex()) * scale);
+			drawRetailBoxText(out, lite, scale, L::toughGuyLabel(m_tough_btn->size(), text_w),
+							  L::tough_guy_align, Color(165, 160, 150), label);
 		}
 
 		drawPortraitAndPreview(out);
 		if(m_mp) { // retail MP: the character value in the portrait's bottom 14 px (0x4bcd10(1))
 			const game::CustomSoldierDef def = buildMpSoldier();
 			string pts = format("% %", game::mpRaceRules(def.race).value, locale::get("name_points", "Pts."));
-			font.draw(out, FRect(L::pointsLine()),
-					  {Color(170, 255, 140), ColorId::black, HAlign::center, VAlign::center}, pts);
+			drawRetailBoxText(out, font, 1.0f, L::pointsLine(), L::points_line_align, Color(170, 255, 140),
+							  pts);
 		}
 		drawColorList(out);
 	}
@@ -1511,26 +1571,28 @@ class CharCreateDialog : public ui::Window {
 		return locale::get(("name_" + retailLocaleStem(name)).c_str(), name.c_str());
 	}
 
-	// Info paper: name + description (locale stat.txt / skill.txt / trait.txt desc_*)
+	// Info paper: name + description (locale stat.txt / skill.txt / trait.txt desc_*); ui25:
+	// with the mod_ label and the gui/pip picture of the key (0x4ba750)
 	void drawInfoPaper(Canvas2D &out) const {
-		string title, desc;
+		string key, title, desc;
 		static const char *stat_stems[7] = {"strength", "perception", "endurance", "charisma",
 											"intelligence", "agility", "luck"};
 		if(m_info.kind == Info::stat) {
-			string stem = stat_stems[m_info.idx];
-			title = locale::get(("name_" + stem).c_str(), stem.c_str());
-			desc = locale::get(("desc_" + stem).c_str(), "");
+			key = stat_stems[m_info.idx];
+			title = locale::get(("name_" + key).c_str(), key.c_str());
+			desc = locale::get(("desc_" + key).c_str(), "");
 		} else if(m_info.kind == Info::skill) {
 			int sk = s_tag_skill_ids[m_info.idx];
 			title = skillLabel(sk);
-			desc = locale::get(("desc_" + retailLocaleStem(SoldierRPG::skillName(sk))).c_str(), "");
+			key = retailLocaleStem(SoldierRPG::skillName(sk));
+			desc = locale::get(("desc_" + key).c_str(), "");
 		} else if(m_info.kind == Info::trait) {
 			string t = traitName(m_info.idx);
 			if(t.empty())
 				return;
-			string stem = retailLocaleStem(t);
-			title = locale::get(("name_" + stem).c_str(), t.c_str());
-			desc = locale::get(("desc_" + stem).c_str(), "");
+			key = retailLocaleStem(t);
+			title = locale::get(("name_" + key).c_str(), t.c_str());
+			desc = locale::get(("desc_" + key).c_str(), "");
 		} else if(m_info.kind == Info::tough_guy) {
 			title = locale::get("option_toughGuy", "Tough Guy");
 			desc = locale::get("optionHelp_toughGuy",
@@ -1540,15 +1602,8 @@ class CharCreateDialog : public ui::Window {
 		} else {
 			return;
 		}
-		// Info panel 0x4ba380 at (0x131, 0x105): title (12, 9, 287, 39), text (10, 47, 158, 172)
-		namespace L = game::char_create_layout;
-		const Color ink(40, 30, 16);
-		res::getFont("transformers_30").draw(out, FRect(L::infoTitle()),
-											 {ink, ColorId::transparent, HAlign::left, VAlign::center},
-											 toUpper(title));
-		IRect t = L::infoText();
-		drawWrappedText(out, res::getFont("liberation_16"), float(t.x()), float(t.y()), float(t.width()),
-						17.0f, ink, desc);
+		// Info panel 0x4ba380 at (0x131, 0x105)
+		drawRetailInfoPanel(out, key, title, desc);
 	}
 
 	void showError(const string &msg) {
@@ -1813,6 +1868,7 @@ class CharCreateDialog : public ui::Window {
 		rpg.actor_proto = actorProtoName();
 		rpg.portrait_icon = portraitName();
 		rpg.colors = m_colors;
+		rpg.creator_built = true; // ui25: its sheet in the game shows SAVE (0x45b0a0)
 		cs.soldiers[m_name] = rpg;
 	}
 
@@ -1993,8 +2049,9 @@ class MpCharSheetDialog : public ui::Window {
 		const Color green(60, 248, 0), gold(232, 196, 104), white(255, 255, 255), counter(225, 225, 215);
 		const float small = res::textScale(0.72f);
 		auto upper = [](string t) { return toUpper(t); };
+		// ui25: every text in its decoded box with the retail alignment (L::*_align)
 		auto drawSmall = [&](IRect r, Color c, const string &text, int dx = 0) {
-			drawScaledText(out, font, float2(r.x() + dx, r.y() - 1), small, {c, ColorId::black}, text);
+			drawRetailBoxText(out, font, small, dx ? L::valueBox(r, dx) : r, L::text_align, c, text);
 		};
 		auto drawDrum = [&](int2 pos, int value) { // 2 digit spin_large drum
 			digits.draw(out, FRect(float2(pos), float2(pos + int2(32, 22))),
@@ -2004,7 +2061,9 @@ class MpCharSheetDialog : public ui::Window {
 
 		// Header plates (0x45ba70): NAME | AGE | SEX | RACE, shown only
 		const char *plates[4] = {"btn/CName_Up", "btn/CAge_Up", "btn/CSex_Up", "btn/CRace_Up"};
-		string plate_text[4] = {upper(def.name), "19", def.actor_proto == "female" ? "FEMALE" : "MALE",
+		// ui25: the name plate is the actor's Name, else locale name_<Display Name> (0x45d9d0 ->
+		// 0x64f5d0): "STEIN" for the premade mp_hm04
+		string plate_text[4] = {upper(game::soldierSheetName(def)), "19", def.actor_proto == "female" ? "FEMALE" : "MALE",
 								upper(def.race)};
 		for(int i = 0; i < 4; i++) {
 			int2 pos = L::platePos(i);
@@ -2012,21 +2071,17 @@ class MpCharSheetDialog : public ui::Window {
 			int2 size = tex ? tex->size().xy() : int2(80, 33);
 			if(tex)
 				drawTex(plates[i], pos);
-			(i == 0 ? stencil30 : stencil)
-				.draw(out, FRect(float2(pos), float2(pos + size)),
-					  {gold, ColorId::black, HAlign::center, VAlign::center}, plate_text[i]);
+			drawRetailBoxText(out, i == 0 ? stencil30 : stencil, 1.0f, IRect(pos, pos + size), L::plate_align,
+							  gold, plate_text[i]);
 		}
 
 		// SPECIAL (0x45f1e0), shown only
 		static const char *abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
 		int special[7] = {rpg.str, rpg.per, rpg.end, rpg.cha, rpg.intel, rpg.agi, rpg.lck};
 		for(int i = 0; i < 7; i++) {
-			stencil30.draw(out, FRect(L::specialLabel(i)), {gold, ColorId::black, HAlign::center, VAlign::center},
-						   abbr[i]);
+			drawRetailBoxText(out, stencil30, 1.0f, L::specialLabel(i), L::special_label_align, gold, abbr[i]);
 			drawDrum(L::specialDrumPos(i), special[i]);
-			IRect r = L::specialRating(i);
-			drawScaledText(out, font, float2(r.x(), r.y() + 5), small, {green, ColorId::black},
-						   game::retailStatRatingWord(special[i]));
+			drawSmall(L::specialRating(i), green, game::retailStatRatingWord(special[i]));
 		}
 
 		// Level box with Level + (bit 5)
@@ -2065,8 +2120,8 @@ class MpCharSheetDialog : public ui::Window {
 		const char *tab_keys[3] = {"name_perks", "name_status", "name_kills"};
 		const char *tab_defs[3] = {"Perks", "Status", "Kills"};
 		for(int t = 0; t < 3; t++)
-			stencil.draw(out, FRect(L::tab(t)), {gold, ColorId::black, HAlign::center, VAlign::center},
-						 upper(locale::get(tab_keys[t], tab_defs[t])));
+			drawRetailBoxText(out, stencil, 1.0f, L::tab(t), L::tab_align, gold,
+							  upper(locale::get(tab_keys[t], tab_defs[t])));
 		if(m_tab == 0) {
 			IRect list = L::tabList();
 			int y = list.y();
@@ -2080,11 +2135,11 @@ class MpCharSheetDialog : public ui::Window {
 
 		// SKILLS (0x4624c0): title, the skill points drum, tag lamps, rows; the slider marks the
 		// selected skill
-		stencil30.draw(out, FRect(L::skillsTitle()), {gold, ColorId::black, HAlign::left, VAlign::center},
-					   upper(locale::get("name_skills", "Skills")));
+		drawRetailBoxText(out, stencil30, 1.0f, L::skillsTitle(), L::text_align, gold,
+						  upper(locale::get("name_skills", "Skills")));
 		drawDrum(L::skillPointsDrumPos(), m_sheet.skillPoints());
-		stencil30.draw(out, FRect(L::skillPointsLabel()), {gold, ColorId::black, HAlign::left, VAlign::center},
-					   upper(locale::get("short_skillPoints", "Pts.")));
+		drawRetailBoxText(out, stencil30, 1.0f, L::skillPointsLabel(), L::text_align, gold,
+						  upper(locale::get("short_skillPoints", "Pts.")));
 		for(int i = 0; i < game::CustomSoldierDef::kNumSkills; i++) {
 			bool tagged = isOneOf(i, def.tag_skills);
 			drawTex(tagged ? "btn/tag_dn" : "btn/tag_up", L::skillTagPos(i));
@@ -2094,25 +2149,20 @@ class MpCharSheetDialog : public ui::Window {
 		}
 		drawTex("btn/sk_slider", L::sliderPos(m_selected));
 
-		// Info panel (0x4ba380): the selected skill
+		// Info panel (0x4ba380): the selected skill (ui25: with its mod_ formula and picture)
 		{
 			string name = rpg.skillName(m_selected);
 			string stem = retailLocaleStem(name);
-			const Color ink(40, 30, 16);
-			stencil30.draw(out, FRect(L::infoTitle()), {ink, ColorId::transparent, HAlign::left, VAlign::center},
-						   upper(locale::get(("name_" + stem).c_str(), name.c_str())));
-			IRect t = L::infoText();
-			drawWrappedText(out, font, float(t.x()), float(t.y()), float(t.width()), 17.0f, ink,
-							locale::get(("desc_" + stem).c_str(), ""));
+			drawRetailInfoPanel(out, stem, locale::get(("name_" + stem).c_str(), name.c_str()),
+								locale::get(("desc_" + stem).c_str(), ""));
 		}
 
 		// Right column: the portrait (0x4bbb30, ui24), the sprite and the character value in the
 		// portrait's bottom 14 px
 		drawRetailPortrait(out, L::portrait(), game::soldierPortrait(def));
 		drawSprite(out, L::sprite());
-		font.draw(out, FRect(L::pointsLine()), {Color(170, 255, 140), ColorId::black, HAlign::center,
-												VAlign::center},
-				  format("% %", game::mpCharacterValue(def) / 10, locale::get("name_points", "Pts.")));
+		drawRetailBoxText(out, font, 1.0f, L::pointsLine(), L::points_line_align, Color(170, 255, 140),
+						  format("% %", game::mpCharacterValue(def) / 10, locale::get("name_points", "Pts.")));
 
 		if(m_chooser)
 			drawPerkChooser(out);

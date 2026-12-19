@@ -6,12 +6,14 @@
 #include "game/perks.h"
 #include "game/single_player_mode.h"
 #include "game/sprite_colors.h"
+#include "sys/locale.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <optional>
 #include <fwk/io/xml.h>
 
 namespace game {
@@ -278,7 +280,7 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 
 	XmlDocument doc;
 	XmlNode root = doc.addChild("character");
-	root.addAttrib("format_version", 1);
+	root.addAttrib("format_version", 2); // 2: <tags> and display_name (ui25)
 	root.addAttrib("name", doc.own(s.name));
 	root.addAttrib("race", doc.own(s.race));
 	root.addAttrib("actor_proto", doc.own(s.actor_proto));
@@ -297,6 +299,18 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 		sk.addAttrib("name", s_skill_names[i]);
 		sk.addAttrib("value", clamp(s.skills[i], CustomSoldierDef::kMinSkill,
 									CustomSoldierDef::kMaxSkill));
+	}
+
+	// ui25: the tag skills (retail: a flag byte per skill at Actor attribute 62)
+	if(!s.tag_skills.empty()) {
+		XmlNode tags_node = root.addChild("tags");
+		for(int t : s.tag_skills) {
+			if(t < 0 || t >= CustomSoldierDef::kNumSkills)
+				continue;
+			XmlNode tn = tags_node.addChild("tag");
+			tn.addAttrib("index", t);
+			tn.addAttrib("name", s_skill_names[t]);
+		}
 	}
 
 	if(!s.traits.empty()) {
@@ -352,6 +366,8 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 		root.addAttrib("levels_since_perk", s.levels_since_perk);
 	if(!s.portrait.empty())
 		root.addAttrib("portrait", doc.own(s.portrait));
+	if(!s.display_name.empty())
+		root.addAttrib("display_name", doc.own(s.display_name));
 	if(s.explicit_hands)
 		root.addAttrib("hands", doc.own(format("% %", s.hands[0], s.hands[1])));
 	if(!s.colors.empty())
@@ -422,6 +438,7 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	if(auto a = root.tryAttrib("actor_proto"))
 		loaded.actor_proto = string(a);
 	loaded.portrait = root.tryAttrib("portrait", "");
+	loaded.display_name = root.tryAttrib("display_name", "");
 
 	if(CXmlNode special_node = root.child("special")) {
 		for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
@@ -432,15 +449,34 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	}
 
 	bool skill_read[CustomSoldierDef::kNumSkills] = {};
+	// ui25: data/mp_pool.xml gives a premade's bought points (retail attributes 44..61) instead
+	// of the value: value = the skill formula with its traits, perks and tags + bought (0x60f320)
+	std::optional<int> skill_bought[CustomSoldierDef::kNumSkills];
 	if(CXmlNode skills_node = root.child("skills")) {
 		for(CXmlNode sk = skills_node.child("skill"); sk; sk = sk.sibling("skill")) {
 			int idx = sk.attrib<int>("index", -1);
-			if(idx >= 0 && idx < CustomSoldierDef::kNumSkills) {
+			if(idx >= 0 && idx < CustomSoldierDef::kNumSkills && !sk.tryAttrib("value") &&
+			   sk.tryAttrib("bought")) {
+				skill_bought[idx] = clamp(sk.attrib<int>("bought", 0), -1000, 1000);
+				skill_read[idx] = true;
+			} else if(idx >= 0 && idx < CustomSoldierDef::kNumSkills) {
 				int val = sk.attrib<int>("value", loaded.skills[idx]);
 				loaded.skills[idx] =
 					clamp(val, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
 				skill_read[idx] = true;
 			}
+		}
+	}
+
+	// ui25: tag skills (files from before ui25 have none). Retail premades carry 3 (mp_robby1
+	// 4); the net form takes up to 4
+	loaded.tag_skills.clear();
+	if(CXmlNode tags_node = root.child("tags")) {
+		for(CXmlNode tn = tags_node.child("tag"); tn; tn = tn.sibling("tag")) {
+			int idx = tn.attrib<int>("index", -1);
+			if(idx >= 0 && idx < CustomSoldierDef::kNumSkills && !isOneOf(idx, loaded.tag_skills) &&
+			   loaded.tag_skills.size() < 4)
+				loaded.tag_skills.push_back(idx);
 		}
 	}
 
@@ -476,9 +512,13 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 
 	// ui24: files from before the 18 MP skills (or without a skill entry) get the skill's
 	// SPECIAL formula value with the traits and perks (0x60f320)
-	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++) {
 		if(!skill_read[i])
 			loaded.skills[i] = mpSkillBaseline(loaded, i);
+		else if(skill_bought[i])
+			loaded.skills[i] = clamp(mpSkillBaseline(loaded, i) + *skill_bought[i],
+									 CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
+	}
 
 	out = std::move(loaded);
 	return true;
@@ -672,6 +712,57 @@ vector<string> listChrFiles(const string &dir) {
 	}
 	std::sort(out.begin(), out.end());
 	return out;
+}
+
+string soldierSheetName(const CustomSoldierDef &s) {
+	if(!s.display_name.empty() && (s.name.empty() || s.name == s.display_name)) {
+		string key = "name_" + s.display_name;
+		return locale::get(key.c_str(), s.display_name.c_str());
+	}
+	return s.name;
+}
+
+CustomSoldierDef soldierChrDef(const string &name, const SoldierRPG &rpg) {
+	CustomSoldierDef def;
+	def.name = name;
+	def.race = rpg.race.empty() ? string("human") : rpg.race == "super_mutant" ? string("mutant") : rpg.race;
+	def.actor_proto = rpg.actor_proto;
+	const int special[7] = {rpg.str, rpg.per, rpg.end, rpg.cha, rpg.intel, rpg.agi, rpg.lck};
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		def.special[i] = special[i];
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+		def.skills[i] = rpg.skills[i];
+	const auto &db = PerkDatabase::instance();
+	for(const auto &t : rpg.traits) {
+		const auto *trait = db.findTrait(t);
+		def.traits.push_back(trait ? trait->id : t);
+	}
+	for(const auto &p : rpg.perks) {
+		const auto *perk = db.findPerk(p);
+		def.perks.push_back(perk ? perk->id : p);
+	}
+	def.tag_skills = rpg.tag_skills;
+	def.portrait = rpg.portrait_icon;
+	def.xp = max(0, rpg.xp);
+	def.hp_bonus = max(0, rpg.level_hp);
+	def.skill_points = max(0, rpg.skill_points);
+	def.perk_points = max(0, rpg.pending_perk_points);
+	def.levels_since_perk = rpg.levels_since_perk;
+	def.weapon_id = def.armour_id = def.ammo_id = "none";
+	def.ammo_count = 0;
+	return def;
+}
+
+string soldierChrPath(const string &name) {
+	string stem;
+	for(char c : name) {
+		unsigned char uc = (unsigned char)c;
+		if(std::isalnum(uc) || c == '_' || c == '-')
+			stem.push_back((char)std::tolower(uc));
+		else if(c == ' ')
+			stem.push_back('_');
+	}
+	return format("data/characters/%.chr", stem.empty() ? string("recruit") : stem);
 }
 
 }

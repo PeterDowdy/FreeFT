@@ -625,6 +625,14 @@ static FRect charSheetCancelBtnRect(const FRect &panel) {
 				 panel.x() + w * (584.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
 }
 
+// ui25: SAVE (0x458b40: genericGui_save at (base + 0x159, 0x1ba) = (645, 442), not in MP or VIEW
+// mode; 0x45b0a0 shows it only for a creator-built character), as wide as DONE
+static FRect charSheetSaveBtnRect(const FRect &panel) {
+	float w = panel.width(), h = panel.height();
+	return FRect(panel.x() + w * (645.0f / 800.0f), panel.y() + h * (434.0f / 472.0f),
+				 panel.x() + w * (775.0f / 800.0f), panel.y() + h * (462.0f / 472.0f));
+}
+
 static FRect charSheetSkillPlusRect(const FRect &row) {
 	float sz = min(14.0f, max(11.0f, row.height() - 2.0f));
 	float cy = row.center().y;
@@ -2958,6 +2966,26 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			if(pointInRect(mpos, charSheetDoneBtnRect(panel))) {
 				closeHubModal();
+				return;
+			}
+			// ui25: SAVE (0x45a180 -> 0x4c4d80): the character to a .chr file; an existing
+			// file asks first (saveLoad_confirmOverwrite; FreeFT: SAVE again)
+			if(rpg->creator_built && m_recruit_view.empty() &&
+			   pointInRect(mpos, charSheetSaveBtnRect(panel))) {
+				string path = soldierChrPath(soldier_name);
+				std::error_code ec;
+				if(std::filesystem::exists(path, ec) && m_charsheet_save_confirm != path) {
+					m_charsheet_save_confirm = path;
+					string text = locale::get("saveLoad_confirmOverwrite", "'<name>' exists, overwrite?");
+					if(auto at = text.find("<name>"); at != string::npos)
+						text.replace(at, 6, soldier_name);
+					m_modal_status = text;
+					return;
+				}
+				m_charsheet_save_confirm.clear();
+				m_modal_status = saveChrFile(path, soldierChrDef(soldier_name, *rpg))
+									 ? format("Saved %", path)
+									 : format("Cannot save %", path);
 				return;
 			}
 			for(int t = 0; t < 3; t++) {
@@ -10027,6 +10055,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	if(!preview)
 		drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL");
 	drawCharSheetBtn(charSheetDoneBtnRect(panel), "DONE");
+	if(sp && !preview && rpg->creator_built) // ui25: 0x45b0a0
+		drawCharSheetBtn(charSheetSaveBtnRect(panel), toUpper(locale::get("genericGui_save", "SAVE")).c_str());
 
 	// Recruit preview: the recruit's portrait with its points under it ("245 Pts.",
 	// r4_recruit3) in place of the squad column

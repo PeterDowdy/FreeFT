@@ -8,6 +8,7 @@
 namespace game {
 
 struct SpriteColors;
+struct SoldierRPG;
 
 struct CustomSoldierDef {
 	static constexpr int kNumSpecial = 7;
@@ -63,9 +64,14 @@ struct CustomSoldierDef {
 	// and the CharCreate HAIR / SKIN / OTHER picks (-1: not picked, the segment keeps `colors`)
 	string colors;
 	int color_picks[3] = {-1, -1, -1};
-	// CharCreate tag skills (SkillId values): "Edit Char." and the level-up +2 per point (sent
-	// with the sheet, not saved in .chr files)
+	// Tag skills (SkillId values): +20 in the skill formula (0x60f320), +2 per level-up point
+	// (0x60fbc3). Retail keeps them in the Actor attributes as one flag byte per skill at
+	// attribute 62 (attribs + 0xf8, skill section + 0x4c); ui25: saved in .chr files (<tags>)
+	// and read from the retail premades (data/mp_pool.xml)
 	vector<int> tag_skills;
+	// ui25: the retail .chr's ESH Display Name (premades: "mp_hm04"). An actor without its own
+	// Name shows locale name_<Display Name> ("Stein") on the sheet's name plate (0x64f5d0)
+	string display_name;
 };
 
 // Retail MP character creator per race (measured in retail 1.27, retail_lab FINDINGS §15):
@@ -114,6 +120,17 @@ bool loadChrNode(CXmlNode, CustomSoldierDef &out);
 // file without the skill gets)
 int mpSkillBaseline(const CustomSoldierDef &, int skill);
 vector<string> listChrFiles(const string &dir = "data/characters");
+// ui25: the name plate of the character sheets (0x45d9d0 -> 0x64f5d0): the actor's Name, else
+// locale name_<Display Name>. Pool premades have no retail Name (their FreeFT name is the
+// Display Name), so they show the locale name ("Stein" for mp_hm04)
+string soldierSheetName(const CustomSoldierDef &);
+// ui25: the SP character sheet's SAVE (0x45a180 -> 0x4c4170 saveChar_title -> 0x4c4d80)
+// writes the actor to user/char/<name>.chr; FreeFT writes its own .chr format to
+// data/characters/<name>.chr, the folder MP Create / Edit Char. lists. The character's
+// SPECIAL, skills, tags, traits, perks, portrait, XP and level-up state; no kit (the MP EQUIP
+// screen picks it)
+CustomSoldierDef soldierChrDef(const string &name, const SoldierRPG &);
+string soldierChrPath(const string &name);
 
 // Network form of a soldier (MP squads keep SPECIAL / skills / perks on the server).
 // load() clamps every value into its legal range.

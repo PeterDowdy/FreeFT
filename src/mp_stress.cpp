@@ -21,6 +21,7 @@
 #include "net/server.h"
 #include "net/socket.h"
 #include "res_manager.h"
+#include "sys/locale.h"
 
 #include <algorithm>
 #include <chrono>
@@ -371,6 +372,9 @@ struct MatchChecks {
 	CustomSoldierDef sheet_def;
 	int sheet_level = 0, sheet_seen = 0, sheet_wrong = 0, sheet_top_skill = 0, sheet_cap_skill = 0;
 	int sheet_barter0 = 0; // ui24: Barter before the sheet's points
+	// ui25: the premade's tags went through the .chr file; its name plate (0x64f5d0)
+	bool sheet_tags_ok = false;
+	string sheet_plate, sheet_display_name;
 	bool sheet_chr_ok = false;
 	int chem_hp_failures = 0, chem_trap_tries = 0;
 	// fin18: a chem and a book used straight from the backpack (inventory screen)
@@ -1232,6 +1236,9 @@ int main(int argc, char **argv) {
 									while(sheet.raiseSkill(15))
 										;
 									squad[0] = sheet.def();
+									// ui25: the plate shows locale name_<Display Name>
+									checks.sheet_plate = soldierSheetName(squad[0]);
+									checks.sheet_display_name = squad[0].display_name;
 									squad[0].name = "Sheet00";
 									// ... and a creator portrait (0x45b650) other than the
 									// premade's; the sheet goes through a .chr file and back
@@ -1246,7 +1253,10 @@ int main(int argc, char **argv) {
 										checks.sheet_chr_ok &= loaded.skills[k] == squad[0].skills[k];
 									checks.sheet_chr_ok &= loaded.portrait == squad[0].portrait &&
 														   !loaded.portrait.empty();
-									loaded.tag_skills = squad[0].tag_skills; // not in .chr files
+									// ui25: tags are in .chr files (retail attribute 62)
+									checks.sheet_tags_ok = !squad[0].tag_skills.empty() &&
+														   loaded.tag_skills == squad[0].tag_skills;
+									checks.sheet_chr_ok &= checks.sheet_tags_ok;
 									squad[0] = loaded;
 									checks.sheet_def = squad[0];
 									checks.sheet_level = sheet.level();
@@ -1496,6 +1506,17 @@ int main(int argc, char **argv) {
 		if(opts.review_sheet && (!checks.sheet_chr_ok || checks.sheet_def.portrait.empty() ||
 								 checks.sheet_def.skills[15] <= checks.sheet_barter0))
 			check_failures.push_back("the review sheet's Barter / portrait did not round trip");
+		// ui25: a premade's name plate is its locale name (Stein, not MP_HM04) and its tags
+		// survive the .chr file
+		if(opts.review_sheet) {
+			string want = locale::get(("name_" + checks.sheet_display_name).c_str(),
+									  checks.sheet_display_name.c_str());
+			if(checks.sheet_display_name.empty() || checks.sheet_plate != want ||
+			   (locale::loadedCount() > 0 && checks.sheet_plate == checks.sheet_display_name))
+				check_failures.push_back("the review sheet's name plate is not the locale name");
+			if(!checks.sheet_tags_ok)
+				check_failures.push_back("the premade's tags did not survive the .chr file");
+		}
 		if(opts.chems) {
 			if(!checks.chem_used || checks.chem_hp_failures > 0)
 				check_failures.push_back("Buffout from a hand did not raise ST on the server");
@@ -1586,12 +1607,14 @@ int main(int argc, char **argv) {
 		if(opts.review_sheet)
 			printf("Review sheet:       level %d, XP %d, level HP %d, %d skill / %d perk points, "
 				   "top skill %d%% (sent %d%%), from 296%%: %d%%; Barter %d%% -> %d%%, portrait %s, "
-				   ".chr round trip %s; %d server checks, %d wrong\n",
+				   "plate '%s' (%s), tags %s, .chr round trip %s; %d server checks, %d wrong\n",
 				   checks.sheet_level, checks.sheet_def.xp, checks.sheet_def.hp_bonus,
 				   checks.sheet_def.skill_points, checks.sheet_def.perk_points,
 				   checks.sheet_top_skill, checks.sheet_def.skills[0], checks.sheet_cap_skill,
 				   checks.sheet_barter0, checks.sheet_def.skills[15],
-				   checks.sheet_def.portrait.c_str(), checks.sheet_chr_ok ? "ok" : "FAILED",
+				   checks.sheet_def.portrait.c_str(), checks.sheet_plate.c_str(),
+				   checks.sheet_display_name.c_str(), checks.sheet_tags_ok ? "kept" : "LOST",
+				   checks.sheet_chr_ok ? "ok" : "FAILED",
 				   checks.sheet_seen, checks.sheet_wrong);
 		if(opts.chems)
 			printf("Chems / book / trap: buffout used=%d replicated=%d crash=%d ended=%d; "

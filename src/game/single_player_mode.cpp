@@ -888,6 +888,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			}
 			file << "</tag_skills>\n";
 		}
+		if(s.creator_built)
+			file << "      <creator_built>1</creator_built>\n";
 		file << "      <radiation>" << s.radiation << "</radiation>\n";
 		if(s.poison > 0)
 			file << "      <poison>" << s.poison << "</poison>\n";
@@ -1268,6 +1270,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 					if(iss >> sk)
 						cur_soldier.skills[i] = sk;
 				}
+			} else if(extractXmlTag(line, "creator_built", val)) {
+				cur_soldier.creator_built = val == "1";
 			} else if(extractXmlTag(line, "tag_skills", val)) {
 				std::istringstream iss(val);
 				cur_soldier.tag_skills.clear();
