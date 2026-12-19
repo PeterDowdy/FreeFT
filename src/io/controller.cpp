@@ -3230,7 +3230,15 @@ void Controller::stopBackgroundMusic(float blend_out) {
 		m_bgm->stop(blend_out);
 		m_bgm.reset();
 	}
+	stopMusicOverlay(blend_out);
 	m_bgm_track.clear();
+}
+
+void Controller::stopMusicOverlay(float blend_out) {
+	if(m_bgm_overlay) {
+		m_bgm_overlay->stop(blend_out);
+		m_bgm_overlay.reset();
+	}
 }
 
 void Controller::initFogOfWar() {
