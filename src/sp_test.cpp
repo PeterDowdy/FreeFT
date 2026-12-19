@@ -525,13 +525,19 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 		return idx.isValid() ? Item(idx) : Item();
 	};
 	EntityRef ref = actor->ref();
+	ActorInventory *invp = &const_cast<ActorInventory &>(actor->inventory());
 	auto step = [&](int n) {
 		for(int i = 0; i < n; i++)
 			world.simulate(1.0 / 60.0);
 		actor = world.refEntity<Actor>(ref);
+		// (an armour swap replaces the actor: its inventory with it)
+		invp = &const_cast<ActorInventory &>(actor->inventory());
 	};
-	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	using R = RetailUseReason;
+	// (an earlier check's random criticals may have crippled the unit: these checks start whole)
+	rpg.crippled_arm = rpg.crippled_leg = false;
+	rpg.injuries = 0;
+	actor->healInjuries(~0);
 
 	// Armour: diablo_plate's .ent Requirements ST 75 refuse it; leather armour goes on
 	Item plate = item("diablo_plate", ProtoId::armour), leather = item("leather_armour", ProtoId::armour);
@@ -543,12 +549,12 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 			  "diablo_plate: CanUseItem badRequirements (ST < 75)");
 		world.sendOrder(new EquipItemOrder(plate), ref);
 		step(120);
-		check(!(inv.armour() == plate) && inv.find(plate) != -1,
+		check(!(invp->armour() == plate) && invp->find(plate) != -1,
 			  "diablo_plate is refused by the armour slot");
 		if(actor->canEquipItem(leather)) {
 			world.sendOrder(new EquipItemOrder(leather), ref);
 			step(120);
-			check(inv.armour() == leather, "leather armour (no requirement) goes on");
+			check(invp->armour() == leather, "leather armour (no requirement) goes on");
 		}
 	}
 
@@ -558,38 +564,38 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 		int old_str = rpg.str;
 		rpg.str = 3;
 		actor->giveItem(gun, 1);
-		inv.equipHand(inv.find(gun), 1, 1);
-		check(inv.handItem(1) == gun, "a weapon above the unit's ST still goes into a hand");
-		check(actor->retailCanUse(inv.handItem(1), 1) == R::bad_requirements &&
+		invp->equipHand(invp->find(gun), 1, 1);
+		check(invp->handItem(1) == gun, "a weapon above the unit's ST still goes into a hand");
+		check(actor->retailCanUse(invp->handItem(1), 1) == R::bad_requirements &&
 				  retailHandBayTint(false, false).r == 1.5f &&
 				  retailHandBayTint(false, false).g == 0.0f,
 			  "its bay is red (CanUseItem badRequirements)");
 		rpg.str = 10;
-		check(actor->retailCanUse(inv.handItem(1), 1) == R::ok, "with ST 10 the minigun is usable");
+		check(actor->retailCanUse(invp->handItem(1), 1) == R::ok, "with ST 10 the minigun is usable");
 		rpg.str = old_str;
-		inv.unequipHand(1);
+		invp->unequipHand(1);
 	}
 
 	// Item use from a hand: Hand1 needs the left arm, Hand2 the right one
 	Item stim = item("stimpak", ProtoId::other);
 	if(!stim.isDummy()) {
 		actor->giveItem(stim, 2);
-		Item hand0 = inv.handItem(0);
-		int hand0_count = inv.handEmpty(0) ? 0 : inv.handCount(0);
-		inv.unequipHand(0);
-		inv.equipHand(inv.find(stim), 0, 1);
-		inv.equipHand(inv.find(stim), 1, 1);
+		Item hand0 = invp->handItem(0);
+		int hand0_count = invp->handEmpty(0) ? 0 : invp->handCount(0);
+		invp->unequipHand(0);
+		invp->equipHand(invp->find(stim), 0, 1);
+		invp->equipHand(invp->find(stim), 1, 1);
 		actor->addInjuries(Actor::injury_left_arm);
-		check(actor->retailCanUse(inv.handItem(0), 0) == R::left_arm_broken &&
-				  actor->retailCanUse(inv.handItem(1), 1) == R::ok,
+		check(actor->retailCanUse(invp->handItem(0), 0) == R::left_arm_broken &&
+				  actor->retailCanUse(invp->handItem(1), 1) == R::ok,
 			  "crippled left arm: Hand1 stimpak refused, Hand2 one usable");
 		check(actor->retailCanUse(stim, RetailUseParams::not_held) == R::ok,
 			  "a backpack item is not checked against the arms");
 		actor->healInjuries(Actor::injury_left_arm);
-		inv.unequipHand(0);
-		inv.unequipHand(1);
-		if(hand0_count > 0 && inv.find(hand0) != -1)
-			inv.equipHand(inv.find(hand0), 0, hand0_count);
+		invp->unequipHand(0);
+		invp->unequipHand(1);
+		if(hand0_count > 0 && invp->find(hand0) != -1)
+			invp->equipHand(invp->find(hand0), 0, hand0_count);
 	}
 	return failures;
 }
@@ -807,12 +813,14 @@ static int testAi17Sentry(World &world, Actor *actor, SinglePlayerMode &sp, Sold
 			actor = world.refEntity<Actor>(ref);
 		}
 		bool waits = sp.hasAutoAttack(ref);
-		world.sendOrder(new MoveOrder(int3(actor->pos()) + int3(2, 0, 0), false), ref);
+		// (a move to where the unit stands: the command clears the targets, the unit stays)
+		world.sendOrder(new MoveOrder(int3(actor->pos()), false), ref);
 		bool after_move = !sp.hasAutoAttack(ref) && !rpg.sentry_target;
 		check(after_stop && after_hand && waits && after_move,
 			  "commanded target: kept by Stop / hand, dropped by a move (0x576c8a)");
-		actor->setOrder(POrder(new IdleOrder()), true);
-		for(int f = 0; f < 60; f++) {
+		for(int f = 0; f < 600 && (actor->currentOrder() != OrderTypeId::idle ||
+								   actor->hasPendingOrders() || actor->commandDelay() > 0.0f);
+			f++) {
 			world.simulate(1.0 / 60.0);
 			actor = world.refEntity<Actor>(ref);
 		}
