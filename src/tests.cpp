@@ -2471,7 +2471,8 @@ static void testUi8RetailBitmapFont() {
 		auto space = glyphs.find(32), bang = glyphs.find(33), quote = glyphs.find(34);
 		CHECK(space && bang && quote);
 		if(space && bang && quote) {
-			CHECK(space->value.x_advance == 3 && bang->value.x_advance == 4 &&
+			// ui10: the space advances 1 px more than its cell (retail word gaps, r4_tutor_long_text)
+			CHECK(space->value.x_advance == 4 && bang->value.x_advance == 4 &&
 				  quote->value.x_advance == 2);
 			CHECK(bang->value.tex_pos == short2(3, 1) && bang->value.size == short2(4, 3));
 		}
