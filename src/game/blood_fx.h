@@ -56,6 +56,10 @@ class BloodFx {
 	void addToRender(SceneRenderer &, float max_y) const;
 	int size() const { return (int)m_items.size(); }
 	int spawnedTotal() const { return m_spawned_total; }
+	// Blood events applied here (World::bloodEvent on the server / SP, blood_fx messages on
+	// MP clients), whether or not a sprite could be spawned
+	void countEvent() { m_event_count++; }
+	int eventCount() const { return m_event_count; }
 	const vector<Item> &items() const { return m_items; }
 
 	// Hooks (no-ops at Violence Level None)
@@ -79,7 +83,7 @@ class BloodFx {
 			   int fixed_frame = -1, int last_frame = -1, float dir_angle = 0.0f);
 
 	vector<Item> m_items;
-	int m_spawned_total = 0;
+	int m_spawned_total = 0, m_event_count = 0;
 };
 
 }

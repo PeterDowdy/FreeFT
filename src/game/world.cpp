@@ -508,6 +508,7 @@ void World::bloodEvent(BloodFx::Event event, const Actor &actor, float damage,
 		m_blood_fx.onWoundedStep(actor, now, true);
 		break;
 	}
+	m_blood_fx.countEvent();
 	if(isServer()) {
 		auto temp = memorySaver();
 		temp << MessageId::blood_fx << event;
@@ -532,6 +533,7 @@ void World::onMessage(MemoryStream &sr, int source_id) {
 			ref.load(sr);
 			sr >> damage >> force;
 			if(const Actor *actor = refEntity<Actor>(ref)) {
+				m_blood_fx.countEvent();
 				double now = currentTime();
 				if(event == BloodFx::Event::hit)
 					m_blood_fx.onActorHit(*actor, damage, force, now);
