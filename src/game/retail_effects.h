@@ -221,6 +221,9 @@ inline int retailTrapDetectRange(int perception, int traps_skill, int difficulty
 int useRetailConsumable(SoldierRPG &, const OtherItemProto &, RetailEffectHost &,
 						float addiction_mult = 1.0f);
 void advanceTimedEffects(SoldierRPG &, double game_seconds, RetailEffectHost &);
+// Applies the recorded deltas of the applied effects in rpg.timed_effects again, on a sheet
+// rebuilt from its base values (the MP live sheet after level-up spending or a book)
+void reapplyTimedEffects(SoldierRPG &, RetailEffectHost &);
 int overdosePoints(const SoldierRPG &); // the character's overdose counter
 bool isAddicted(const SoldierRPG &, Str item_id);
 bool isWithdrawing(const SoldierRPG &);

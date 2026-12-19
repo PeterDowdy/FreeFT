@@ -3976,6 +3976,12 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			return false;
 		if(skill_id != 6 && skill_id != 7) {
 			// Lockpick / Steal / Traps / Science / Repair: the server checks the target
+			if(skill_id == int(SkillId::traps) && !dynamic_cast<Trigger *>(target)) {
+				// Traps on a trap a player set: the server takes the nearest one this player
+				// knows in reach (as the campaign's disarmNearbyTrap)
+				dmc->sendSkill(actor->ref(), actor->ref(), skill_id);
+				return true;
+			}
 			if(!target)
 				return false;
 			if(target->ref() != actor->ref() &&
@@ -9287,6 +9293,15 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 				return;
 			mp_rpg = mpSheetRPG(pv.def, pv.sheet->level, pv.sheet->xp, pv.skill_points,
 								pv.perk_points);
+			{ // the unit's running chems (blk1): retail shows the effective values, as SP
+				int *stats[7] = {&mp_rpg->str, &mp_rpg->per, &mp_rpg->end, &mp_rpg->cha,
+								 &mp_rpg->intel, &mp_rpg->agi, &mp_rpg->lck};
+				for(int i = 0; i < 7; i++)
+					*stats[i] += pv.sheet->special_delta[i];
+				for(int i = 0; i < min(SoldierRPG::skill_count, 18); i++)
+					mp_rpg->skills[i] += pv.sheet->skill_delta[i];
+				mp_rpg->timed_effects = deserializeTimedEffects(pv.sheet->effects);
+			}
 			mp_name = pv.def.name;
 			mp_perks = mpEligiblePerks(pv);
 			if(const auto *premade = findPremade(pv.def))

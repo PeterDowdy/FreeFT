@@ -429,6 +429,12 @@ int useRetailConsumable(SoldierRPG &rpg, const OtherItemProto &proto, RetailEffe
 	return healed;
 }
 
+void reapplyTimedEffects(SoldierRPG &rpg, RetailEffectHost &host) {
+	for(auto &effect : rpg.timed_effects)
+		if(effect.applied)
+			effect.mods = applyAttribs(rpg, effect.mods, 1, host);
+}
+
 void advanceTimedEffects(SoldierRPG &rpg, double dt, RetailEffectHost &host) {
 	if(rpg.timed_effects.empty() || dt <= 0.0)
 		return;

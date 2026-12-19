@@ -1022,6 +1022,8 @@ void DeathMatchServer::resetMatch() {
 	m_pc_xp.clear(); // a new game: MP XP does not carry over (retail quirk)
 	m_kill_xp_pool.clear();
 	m_mp_traps.clear();
+	for(auto &st : m_pc_state)
+		st.second.live.reset(); // a new game: no chems running (blk1)
 	for(int &score : m_team_scores)
 		score = 0;
 	m_match_elapsed = 0.0;
@@ -1774,6 +1776,8 @@ void DeathMatchServer::tick(double time_diff) {
 	tickNaturalHealing(time_diff);
 	tickSneak();
 	tickMpTraps(time_diff);
+	detectMpTraps();
+	tickMpEffects();
 	// The owners' private soldier state (XP, level-up points, game sheet) every 5 s
 	if(int(m_server_clock / 5.0) != int((m_server_clock - time_diff) / 5.0))
 		for(auto &cit : m_clients)
@@ -3204,6 +3208,7 @@ void DeathMatchServer::applySoldierDef(const PCIndex &index, bool keep_damage) {
 			max_hp = soldierMaxHitPoints(xit->second.game_def);
 		max_hp += xit->second.level_hp; // level-ups of this game
 	}
+	max_hp += mpEffectMaxHPDelta(actor->ref()); // running chems (EN, maxHitPoints)
 	int damage = keep_damage ? max(0, actor->maxHitPoints() - actor->hitPoints()) : 0;
 	actor->setMaxHitPoints(max_hp);
 	actor->setHitPoints(max(1, max_hp - damage));
@@ -3361,6 +3366,17 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			}
 			if(!sr.atEnd())
 				m_steal_caught = decodeInt(sr);
+			for(auto &sheet : sheets) {
+				if(sr.atEnd())
+					break;
+				if(!decodeInt(sr))
+					continue;
+				for(int &d : sheet.special_delta)
+					d = decodeInt(sr);
+				for(int &d : sheet.skill_delta)
+					d = decodeInt(sr);
+				sr >> sheet.effects;
+			}
 			m_pc_sheets = std::move(sheets);
 		} else if(client_id == kServerMsgSay) {
 			if(!sr.atEnd()) {
@@ -3944,6 +3960,23 @@ void DeathMatchServer::sendPcState(int client_id) {
 		saveSoldier(temp, def ? *def : CustomSoldierDef());
 	}
 	encodeInt(temp, m_steal_caught[client_id]);
+	// blk1: the units' timed effects (deltas of the live sheet against the soldier sheet)
+	for(int i = 0; i < count; i++) {
+		EntityRef ref = cit->second.pcs[i].entityRef();
+		const SoldierRPG *live = mpLiveSheet(ref);
+		const CustomSoldierDef *def = soldierDef(ref);
+		int flag = live && def ? 1 : 0;
+		encodeInt(temp, flag);
+		if(!flag)
+			continue;
+		const int live_special[7] = {live->str, live->per, live->end, live->cha,
+									 live->intel, live->agi, live->lck};
+		for(int s = 0; s < 7; s++)
+			encodeInt(temp, live_special[s] - def->special[s]);
+		for(int s = 0; s < 18; s++)
+			encodeInt(temp, live->skills[s] - (s < CustomSoldierDef::kNumSkills ? def->skills[s] : 0));
+		temp << serializeTimedEffects(live->timed_effects);
+	}
 	m_world.sendMessage(temp.data(), client_id);
 }
 
