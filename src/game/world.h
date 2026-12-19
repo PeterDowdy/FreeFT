@@ -165,7 +165,12 @@ class World {
 	bool factionsHostile(int self, int other) const { return factions().hostile(self, other); }
 	// Hook for retail "Set Team Alignment Matrix": sets the one-way alignment and re-signs the
 	// faction ids of team actors whose relation to the squad changed.
-	void setTeamAlignment(int team, int towards, int value);
+	// current_only: an in-game change (0x502200) that leaves the base matrix alone, so it
+	// drifts back over time (driftTeamAlignment)
+	void setTeamAlignment(int team, int towards, int value, bool current_only = false);
+	// 0x502320 driven from the game tick: steps the current alignment matrix towards the base
+	// one every FactionRelations::retail_alignment_drift_interval seconds of game time
+	void driftTeamAlignment(double time_diff);
 	// Hook for retail "Change Team": moves an actor / turret to retail team `team` and re-signs it.
 	void setRetailTeam(EntityRef ref, int team);
 	// Recomputes the faction of a team actor / turret from its retail team (attaches an AI brain
@@ -181,6 +186,7 @@ class World {
 	double m_retail_light_time = 0.0; // world time since the last fade step
 
 	double m_time_delta;
+	double m_alignment_drift_time = 0.0;
 	double m_current_time;
 	double m_last_time;
 

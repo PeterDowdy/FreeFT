@@ -174,6 +174,67 @@ int Actor::retailBystanderChance(const Weapon &weapon, AttackMode mode, const Ac
 	return retailBystanderHitChance(p);
 }
 
+int Actor::retailAiFireChance(const Weapon &weapon, AttackMode mode, const Actor &unit,
+							  const Actor &target, bool radius) const {
+	const WeaponMode *wmode = weapon.proto().findMode(mode);
+	RetailSpread spread = retailSpreadOf(wmode, mode);
+	float3 aim_point = target.boundingBox().center();
+	switch(aiFireChanceKind(spread == RetailSpread::spray, spread == RetailSpread::burst, radius,
+							&unit == &target)) {
+	case AiFireChance::full:
+		return retailSpreadChance(weapon, mode, unit, aim_point);
+	case AiFireChance::spray: {
+		// 0x619610: close friends skipped, the full chance capped at 70
+		float surface = retailSurfaceDistanceTiles(
+			distance(aimOrigin(*this), unit.boundingBox().center()), retailRadiiTiles(&unit));
+		if(retailCloseFriendSkipped(retailFriendly(*world(), factionId(), unit.factionId()),
+									unit.stance() == Stance::stand, surface))
+			return -1;
+		int chance = retailSpreadChance(weapon, mode, unit, aim_point);
+		return chance < 0 ? -1 : retailSprayChance(chance);
+	}
+	default:
+		return retailBystanderChance(weapon, mode, unit, aim_point);
+	}
+}
+
+vector<Actor *> Actor::retailAiFireArea(const Weapon &weapon, AttackMode mode, const Actor &target,
+										float blast_radius_tiles) const {
+	const WeaponMode *wmode = weapon.proto().findMode(mode);
+	float3 origin = aimOrigin(*this), aim_point = target.boundingBox().center();
+	float radius = retailBurstSphereRadius(weapon.range(mode) / world_units_per_retail_tile) *
+				   world_units_per_retail_tile;
+	float3 center = origin;
+	if(blast_radius_tiles > 0.0f) {
+		// "Radius": the sphere is centred on the aim point, R = the blast radius
+		center = aim_point;
+		radius = blast_radius_tiles * world_units_per_retail_tile;
+	} else if(retailSpreadOf(wmode, mode) != RetailSpread::radial) {
+		float3 dir = aim_point - origin;
+		dir = length(dir) > 0.0001f ? normalize(dir) : float3();
+		center = origin + dir * radius;
+	}
+	vector<ObjectRef> objs;
+	findAll(objs, FBox(center - float3(radius), center + float3(radius)), {Flags::actor, ref()});
+	vector<pair<float, Actor *>> units;
+	for(auto oref : objs) {
+		Entity *ent = refEntity(oref);
+		Actor *actor = ent && ent->typeId() == EntityId::actor ? static_cast<Actor *>(ent) : nullptr;
+		if(!actor || actor == this || actor->isDead() || actor->isDying())
+			continue;
+		float3 c = actor->boundingBox().center();
+		if(distance(c, center) > radius)
+			continue;
+		units.emplace_back(distance(c, origin), actor);
+	}
+	std::stable_sort(units.begin(), units.end(),
+					 [](const auto &a, const auto &b) { return a.first < b.first; });
+	vector<Actor *> out;
+	for(auto &u : units)
+		out.push_back(u.second);
+	return out;
+}
+
 vector<RetailRound> Actor::planRetailRounds(const Weapon &weapon, AttackMode mode,
 												   const Entity *target, const float3 &aim_point,
 												   int rounds) {

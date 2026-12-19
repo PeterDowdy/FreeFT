@@ -1154,17 +1154,21 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				// Mobility (+0x21f, default 10), Controller Type (+0x1b1, default Stationary),
 				// Group Move (+0x1c1), Rand Move (+0x1c2) and Move Target Tag (+0x1b5: the
 				// waypoint tag of Waypoints routes, the leader's tag for Follow; last, it may
-				// contain spaces)
+				// contain spaces), then "|Working Zone|Never Leave Zone" (+0x1e7, default
+				// "Anywhere"; +0x263: moves must end inside the zone, controller vfunc 0x274)
 				string type = ent_table.str(ent, "Controller Type");
+				string zone = ent_table.str(ent, "Working Zone");
 				retail_ai_by_player.emplace(
-					*player, format("% % % % % % % %", ent_table.integer(ent, "Aggression").orElse(10),
+					*player, format("% % % % % % % %|%|%", ent_table.integer(ent, "Aggression").orElse(10),
 									ent_table.integer(ent, "Move Type Priority").orElse(0),
 									ent_table.integer(ent, "Communicate").orElse(10),
 									ent_table.integer(ent, "Mobility").orElse(10),
 									type.empty() ? string("Stationary") : type,
 									ent_table.flag(ent, "Group Move") ? 1 : 0,
 									ent_table.flag(ent, "Rand Move") ? 1 : 0,
-									ent_table.str(ent, "Move Target Tag")));
+									ent_table.str(ent, "Move Target Tag"),
+									zone.empty() ? string("Anywhere") : zone,
+									ent_table.flag(ent, "Never Leave Zone") ? 1 : 0));
 			}
 			// Item protos by retail Tag Name (lower case): a Looter only loots corpses that
 			// carry an item tagged with its controller's "Item Tag"

@@ -642,14 +642,32 @@ bool World::sendOrder(POrder &&order_ptr, EntityRef entity_ref) {
 	return false;
 }
 
-void World::setTeamAlignment(int team, int towards, int value) {
+void World::setTeamAlignment(int team, int towards, int value, bool current_only) {
 	auto &relations = m_level.entity_map.factions();
 	if(!relations.isValid())
 		return;
-	relations.setAlignment(team, towards, value);
+	if(current_only)
+		relations.setCurrentAlignment(team, towards, value);
+	else
+		relations.setAlignment(team, towards, value);
 	for(int n = 0; n < m_entity_map.size(); n++)
 		if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))
 			resignTeamEntity(*entity);
+}
+
+void World::driftTeamAlignment(double time_diff) {
+	auto &relations = m_level.entity_map.factions();
+	if(!relations.isValid() || time_diff <= 0.0)
+		return;
+	m_alignment_drift_time += time_diff;
+	if(m_alignment_drift_time < FactionRelations::retail_alignment_drift_interval)
+		return;
+	// one step per call, like retail (the next due time is now + interval)
+	m_alignment_drift_time = 0.0;
+	if(relations.driftTowardsBase())
+		for(int n = 0; n < m_entity_map.size(); n++)
+			if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))
+				resignTeamEntity(*entity);
 }
 
 void World::setRetailTeam(EntityRef ref, int team) {

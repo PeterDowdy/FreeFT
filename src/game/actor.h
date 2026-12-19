@@ -331,6 +331,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void retailAIMoveFields(bool &group_move, bool &rand_move, string &move_tag) const;
 	static void parseRetailAIMove(const string &retail_ai, bool &group_move, bool &rand_move,
 								  string &move_tag);
+	// The same Controller's Working Zone (+0x1e7 name, default "Anywhere") and Never Leave Zone
+	// (+0x263); written after the Move Target Tag as "|zone|0/1"
+	void retailAIWorkingZone(string &zone, bool &never_leave) const;
+	static void parseRetailAIWorkingZone(const string &retail_ai, string &zone, bool &never_leave);
 	// Retail BaseAI of this unit (.mis BaseAI attached to it): Tactic (0 Hold, 1 Advance,
 	// 2 Retreat, 3 Flank), Use Cover, Use Sneak, Sleeping. False (and Hold / true / false /
 	// false) when the map has none.
@@ -423,6 +427,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	int retailSpreadChance(const Weapon &, AttackMode, const Actor &entity,
 						   const float3 &aim_point) const;
 	bool retailLineOfFire(const Entity &entity) const;
+	// BaseAI 0x520ac0 friendly-fire check of the max-output mode: the chance it adds for `unit`
+	// (aiFireChanceKind; aim point = the target), -1 when the result flags are set. `radius`:
+	// the weapon has a blast radius (vfunc 0x6ac > 0, mode name replaced by "Radius").
+	int retailAiFireChance(const Weapon &, AttackMode, const Actor &unit, const Actor &target,
+						   bool radius) const;
+	// 0x526a30 entity list of that check: living units in the sphere, not this actor
+	vector<Actor *> retailAiFireArea(const Weapon &, AttackMode, const Actor &target,
+									 float blast_radius_tiles) const;
 	// Geometry inputs of the retail hit terms (cover rays, objects on the line, height, ...)
 	// Sum of the 0x61bbc0 bounding radii (retail tiles) of this actor and `target`
 	float retailRadiiTiles(const Entity *target) const;

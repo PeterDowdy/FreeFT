@@ -658,8 +658,25 @@ float aiBurstFireTerm(int relation, int hit_chance) {
 	return float(relation) * -0.1f * float(hit_chance);
 }
 
-bool aiBurstAngleGate(float angle_over_pi, bool spray_or_cone) {
-	return angle_over_pi <= (spray_or_cone ? 0.17f : 0.12f);
+bool aiZoneAllowsMove(bool never_leave, bool ignore_zone, bool has_zone, const float zone_min[3],
+					  const float zone_max[3], const float dest[3]) {
+	if(!never_leave || ignore_zone || !has_zone)
+		return true;
+	for(int i = 0; i < 3; i++)
+		if(dest[i] < zone_min[i] || dest[i] >= zone_max[i])
+			return false;
+	return true;
+}
+
+AiFireChance aiFireChanceKind(bool spray, bool burst, bool radius, bool is_target) {
+	// "Radius" replaces the mode's spread name (0x5218a3)
+	if(radius)
+		return AiFireChance::full;
+	if(spray)
+		return AiFireChance::spray;
+	if(burst && is_target)
+		return AiFireChance::full;
+	return AiFireChance::bystander;
 }
 
 bool aiTargetUpdateDropsTarget(bool flag_21b, float rand01, bool attack_floor) {

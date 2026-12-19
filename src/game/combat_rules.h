@@ -478,9 +478,9 @@ inline bool aiAttackFloorActive(bool has_event, double since_event, int aggressi
 // Controller vfunc 0x248 (0x52bc40) for Waypoints / RandomWaypoints / Follow: v = the destination
 // minus the point of the unit nearest to it (retail tiles, y up). |v.y| > 1: go to the
 // destination, weight Mobility * 0.1. Otherwise a leg of >= 5 tiles of a unit with Mobility < 9
-// is cut short: the unit goes Mobility / 9 of the way (when it is inside its Working Zone,
-// 0x4ffdd0; every retail controller has the default zone "Anywhere" = the whole map, so this
-// always holds) and the weight is Mobility * 0.1. Else the whole way with weight 1.
+// is cut short: the unit goes Mobility / 9 of the way (when its box overlaps its Working Zone,
+// 0x4ffdd0; "Anywhere" = the whole map) and the weight is Mobility * 0.1. Else the whole way
+// with weight 1.
 struct AIWanderStep {
 	float weight;
 	float fraction; // part of v to walk, measured from the unit's position; 1: the destination
@@ -510,6 +510,12 @@ float aiWanderWaitSeconds(bool stationary, int mobility, bool rand_move, float r
 inline bool aiControllerCanMove(bool stationary, int move_priority) {
 	return !(move_priority > 8 && stationary);
 }
+// The rest of 0x52b920: with Never Leave Zone (+0x263) set and a Working Zone other than
+// "Anywhere", a destination outside the zone box (min <= p < max on every axis; zones loaded
+// from the map are inclusive, zone +0x29 = 1) is refused. MoveFlee (0x51b6c9) and 0x526496
+// pass "ignore the zone".
+bool aiZoneAllowsMove(bool never_leave, bool ignore_zone, bool has_zone, const float zone_min[3],
+					  const float zone_max[3], const float dest[3]);
 // 0x532b40: next waypoint of Waypoints routes: a random entry of the current node's Next
 // Waypoint List (-1 if empty: the route ends); roll in [0, 1).
 int aiNextWaypoint(const int *next_list, int count, float roll);
@@ -547,9 +553,17 @@ int aiGeneralModeThreshold(float rand_a, float rand_b);
 // Burst friendly-fire sum term of one entity in the burst area: relation (-10..10, 0 skipped)
 // times -0.1 times its hit chance (0..95); a negative sum switches to the fewest-rounds mode
 float aiBurstFireTerm(int relation, int hit_chance);
-// Stray hit chance of a bystander (0x617b90): angle between unit->target and unit->bystander
-// (acos(dot) / pi) at most 0.12 (Spray / Cone 0.17), clamped to 40
-bool aiBurstAngleGate(float angle_over_pi, bool spray_or_cone);
+// Hit chance 0x520ac0 adds for one living unit of the burst area (0x521b4b..0x521e10), by the
+// mode's "Spread (Arc)": "Spray" -> 0x619610 for everyone (close friends skipped, capped at 70);
+// "Radius" (weapon vfunc 0x6ac > 0), or "Burst" and the unit is the target -> 0x615e80 (full);
+// anything else (Burst bystanders, Cone and Radial, the target included) -> 0x617b90 (bystander)
+enum class AiFireChance { full, bystander, spray };
+AiFireChance aiFireChanceKind(bool spray, bool burst, bool radius, bool is_target);
+// 0x5224c0 ground scan: a cube of +-r tiles around the unit's position, r = (box x size + box z
+// size) / 16 + 2 (sizes in FreeFT units = retail cells, 4 per tile)
+inline float aiGroundWeaponRadiusTiles(float size_x, float size_z) {
+	return (size_x + size_z) * 0.25f * 0.25f + 1.0f + 1.0f;
+}
 bool aiTargetUpdateDropsTarget(bool flag_21b, float rand01, bool attack_floor);
 float aiTargetScore(float dist_tiles, int alignment, float threat_record, bool kill_unit_tag,
 					bool visible);

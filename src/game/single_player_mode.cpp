@@ -2261,6 +2261,16 @@ bool SinglePlayerMode::firesFromMovingVehicle(EntityRef ref) const {
 	return rpg && rpg->in_vehicle && m_vehicle_inst.speed != 0.0f;
 }
 
+EntityRef SinglePlayerMode::vehicleTargetOf(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	if(!rpg || !rpg->in_vehicle || !m_vehicle.active)
+		return EntityRef();
+	for(int pc_idx : m_vehicle.passenger_pcs)
+		if(const PlayableCharacter *p = pcAt(pc_idx))
+			return p->entityRef();
+	return EntityRef();
+}
+
 bool SinglePlayerMode::isNight() const {
 	// Retail lighting is per mission; FreeFT uses the campaign clock (20:00-06:00, UNDOCUMENTED,
 	// same window as Night Vision).
@@ -3575,7 +3585,8 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 				if(team && *team != rel.squadTeam())
 					m_world.setTeamAlignment(
 						*team, rel.squadTeam(),
-						retailStealCaughtAlignment(rel.alignmentTowards(*team, rel.squadTeam())));
+						retailStealCaughtAlignment(rel.alignmentTowards(*team, rel.squadTeam())),
+						true);
 			} else if(victim->factionId() < 0 && victim->factionId() != neutral_faction_id) {
 				victim->setFactionId(1); // legacy maps: the victim turns hostile
 				victim->attachAI<ActorBrain>(&m_world);
@@ -7932,6 +7943,8 @@ void SinglePlayerMode::tick(double time_diff) {
 	}
 
 	tickNaturalHealing(time_diff);
+	// 0x4fc266 -> 0x502320: in-game alignment changes wear off towards the base matrix
+	m_world.driftTeamAlignment(time_diff);
 
 	if(m_mission_timer > 0.0) {
 		// Display countdown only: retail timers never fail a mission by themselves; the map's

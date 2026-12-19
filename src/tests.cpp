@@ -3684,8 +3684,6 @@ static void testAi12TargetWeaponsHealing() {
 	CHECK(aiGeneralModeThreshold(0.05f, 0.0f) == 0 && aiGeneralModeThreshold(0.5f, 0.0f) == 1);
 	CHECK(aiGeneralModeThreshold(0.5f, 0.99f) == 3 && aiGeneralModeThreshold(0.5f, 0.6f) == 2);
 	CHECK(aiBurstFireTerm(-10, 50) == 50.0f && aiBurstFireTerm(10, 30) == -30.0f);
-	CHECK(aiBurstAngleGate(0.12f, false) && !aiBurstAngleGate(0.13f, false) &&
-		  aiBurstAngleGate(0.17f, true));
 	// 0x5c5210: only instant hitPoints consumables; HP fraction after use, else 1 - overflow
 	CHECK(aiHealItemValue(false, 66, 66, 10, 100) == 0.0f); // super stimpak: no instant roll
 	CHECK(std::abs(aiHealItemValue(true, 5, 20, 50, 100) - 0.62f) < 1e-5f);
@@ -4152,6 +4150,66 @@ static void testMp12ClockScreensSteal() {
 	CHECK(retail_steal_fail_xp == 15);
 	g_passed++; printf("  PASS\n"); }
 
+// ai13: AI weapon evaluation / Working Zone / alignment drift (catalogue §5f.2, §5g)
+static void testAi13WeaponsZoneDrift() {
+	printf("testAi13WeaponsZoneDrift\n");
+	using game::AiFireChance;
+	// 0x520ac0 E: Radius -> 0x615e80 for every unit; Spray -> 0x619610; Burst at the target ->
+	// 0x615e80; any other unit (and Cone / Radial for the target too) -> 0x617b90
+	CHECK(game::aiFireChanceKind(false, false, true, false) == AiFireChance::full);
+	CHECK(game::aiFireChanceKind(true, false, true, false) == AiFireChance::full);
+	CHECK(game::aiFireChanceKind(true, false, false, true) == AiFireChance::spray);
+	CHECK(game::aiFireChanceKind(false, true, false, true) == AiFireChance::full);
+	CHECK(game::aiFireChanceKind(false, true, false, false) == AiFireChance::bystander);
+	CHECK(game::aiFireChanceKind(false, false, false, true) == AiFireChance::bystander);
+	// 0x5224c0: ground items within (sx + sz) / 16 + 2 tiles of the unit (cells / 4)
+	CHECK_NEAR(game::aiGroundWeaponRadiusTiles(3, 3), 2.375f, 1e-5f);
+	CHECK_NEAR(game::aiGroundWeaponRadiusTiles(8, 8), 3.0f, 1e-5f);
+	// 0x52b920: Never Leave Zone keeps the destination inside the zone box (half-open)
+	float zmin[3] = {10, 0, 10}, zmax[3] = {20, 5, 20};
+	float in[3] = {10, 0, 19.5f}, out[3] = {20, 0, 15}, high[3] = {15, 5, 15};
+	CHECK(game::aiZoneAllowsMove(true, false, true, zmin, zmax, in));
+	CHECK(!game::aiZoneAllowsMove(true, false, true, zmin, zmax, out));
+	CHECK(!game::aiZoneAllowsMove(true, false, true, zmin, zmax, high));
+	CHECK(game::aiZoneAllowsMove(true, true, true, zmin, zmax, out));	// flee ignores it
+	CHECK(game::aiZoneAllowsMove(false, false, true, zmin, zmax, out)); // may leave
+	CHECK(game::aiZoneAllowsMove(true, false, false, zmin, zmax, out)); // "Anywhere"
+	// Controller retail_ai: "... move_tag|working zone|never leave"
+	{
+		bool group = true, rand = true, never = true;
+		string tag, zone;
+		string ai = "0 1 2 3 Patrol 1 0 Route A|Bridge_Zone|1";
+		game::Actor::parseRetailAIMove(ai, group, rand, tag);
+		game::Actor::parseRetailAIWorkingZone(ai, zone, never);
+		CHECK(group && !rand && tag == "Route A" && zone == "Bridge_Zone" && never);
+		game::Actor::parseRetailAIWorkingZone("0 1 2 3 Patrol 1 0 Route A", zone, never);
+		CHECK(zone == "Anywhere" && !never);
+		game::Actor::parseRetailAIWorkingZone("0 1 2 3 Patrol 0 0 ||0", zone, never);
+		CHECK(zone == "Anywhere" && !never);
+	}
+	// 0x502320: the current matrix steps by 1 towards the base one; base 0 entries stay put;
+	// 0x6833b0 ("Set Team Alignment Matrix") writes both matrices
+	{
+		game::FactionRelations rel;
+		rel.setTeams({"No Team", "BOS", "Raiders", "Tribals"},
+					 {{0, 0, 0, 0}, {0, 10, -10, 0}, {0, -10, 10, 0}, {0, 5, 3, 10}}, 1);
+		rel.setCurrentAlignment(3, 1, -2); // caught stealing
+		rel.setCurrentAlignment(3, 2, -4);
+		rel.setCurrentAlignment(1, 3, 4); // base 0: never drifts
+		CHECK(rel.alignmentTowards(3, 1) == -2 && rel.baseAlignment(3, 1) == 5);
+		CHECK(rel.driftTowardsBase());
+		CHECK(rel.alignmentTowards(3, 1) == -1 && rel.alignmentTowards(3, 2) == -3);
+		CHECK(rel.alignmentTowards(1, 3) == 4);
+		for(int n = 0; n < 10; n++)
+			rel.driftTowardsBase();
+		CHECK(rel.alignmentTowards(3, 1) == 5 && rel.alignmentTowards(3, 2) == 3);
+		CHECK(!rel.driftTowardsBase() && rel.alignmentTowards(1, 3) == 4);
+		rel.setAlignment(3, 1, -6);
+		CHECK(rel.baseAlignment(3, 1) == -6 && !rel.driftTowardsBase());
+		CHECK(game::FactionRelations::retail_alignment_drift_interval == 30.0);
+	}
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -4227,6 +4285,7 @@ int main() {
 	testPolish12MarkupColors();
 	testMp11RecruitKit();
 	testMp12ClockScreensSteal();
+	testAi13WeaponsZoneDrift();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
