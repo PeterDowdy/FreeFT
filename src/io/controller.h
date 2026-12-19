@@ -103,8 +103,17 @@ class Controller {
 	mutable PVImageView m_end_screen_tex;
 	mutable string m_end_screen_name;
 	void loadEndScreen(const string &name) const;
-	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {},
+	// One team row of the MP end screen: Teams / Score / Frags, the winner's bar green
+	struct EndScoreRow {
+		string team;
+		int score = 0, frags = 0;
+		bool winner = false;
+	};
+	void drawEndScreen(Canvas2D &, const string &label, CSpan<EndScoreRow> scores = {},
 					   bool close_button = true) const;
+	// Seconds since the MP game ended: the in-world won / failed line shows first, the
+	// end screen picture about 10 s later (retail5 R5.6)
+	double m_mp_end_elapsed = 0.0;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;

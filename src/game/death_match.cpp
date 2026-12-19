@@ -241,6 +241,24 @@ string DeathMatchServer::teamDisplayName(int team) const {
 	return mpTeamName(m_world.mapName(), team);
 }
 
+int DeathMatchServer::teamFrags(int team) const {
+	int out = 0;
+	for(const auto &it : m_client_infos)
+		if(clientTeam(it.first) == team)
+			out += it.second.kills;
+	return out;
+}
+
+string DeathMatchClient::teamName(int team) const { return mpTeamName(m_world.mapName(), team); }
+
+int DeathMatchClient::teamFrags(int team) const {
+	int out = 0;
+	for(const auto &it : m_client_infos)
+		if(clientTeam(it.first) == team)
+			out += it.second.kills;
+	return out;
+}
+
 // The only team with living PCs while at least two teams have squads, or -1
 static int soleSurvivingTeam(const int *total_pcs, const int *alive_pcs, int team_count) {
 	int teams_present = 0, teams_alive = 0, survivor = -1;
@@ -909,6 +927,8 @@ void DeathMatchServer::checkVictoryConditions() {
 		if(m_mode_name == "assault" && hasRetailAssaultGoals()) {
 			m_winner_text = "Defenders Win!"; // the goal held until time ran out
 			m_winner_team = 1 - m_assault_attacker_team;
+			// retail5 R5.6 (r5_mpA_end2): the Defenders score 1 for holding to the time limit
+			m_team_scores[m_winner_team] += 1;
 		} else if(isTeamMode()) {
 			int best = 0;
 			bool tied = false;
@@ -1408,16 +1428,6 @@ string DeathMatchServer::teamWinText(int team) const {
 	return format("% Wins!", name);
 }
 
-vector<int> DeathMatchServer::whisperListeners(int speaker) const {
-	// Retail Say: (whisper) has no range check: the server relays it to every player
-	// (BOS.exe 0x63e1a0 / 0x63e860, bin4); the packet carries the whisperer's unit
-	vector<int> out = {speaker};
-	for(const auto &it : m_clients)
-		if(it.first != speaker)
-			out.push_back(it.first);
-	return out;
-}
-
 void DeathMatchServer::sendChatMessage(const string &msg) {
 	if(msg.empty())
 		return;
@@ -1525,11 +1535,11 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 			return;
 		}
 		int host_team = hostTeamFaction();
-		string line = format("[TEAM][Server]: %", payload);
+		string line = format("Team:Server: %", payload); // retail "Team:Name: text"
 		pushChatLine(m_chat_log, line);
 		sendTeamChatLine(host_team, line);
 	} else {
-		string line = format("[Server]: %", trimmed);
+		string line = format("Server: %", trimmed); // retail "Name: text"
 		pushChatLine(m_chat_log, line);
 		broadcastChatLine(line);
 	}
@@ -2857,14 +2867,6 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					} else if(msg.compare(0, 6, "/kick ") == 0 || msg.compare(0, 5, "/ban ") == 0 ||
 							  msg.compare(0, 7, "/unban ") == 0) {
 						sendSystemMessage(source_id, "Only the server host can use admin commands.");
-					} else if(msg.compare(0, 3, "/w ") == 0) {
-						// Retail whisper ("Say:"): relayed to every player, no range check
-						string payload = msg.substr(3);
-						if(!payload.empty()) {
-							string line = format("[SAY][%]: %", nick, payload);
-							for(int target : whisperListeners(source_id))
-								sendSystemMessage(target, line);
-						}
 					} else if(msg.compare(0, 3, "/t ") == 0) {
 						string payload = msg.substr(3);
 						if(!payload.empty()) {
@@ -2873,14 +2875,17 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 												  "Team chat is only available in team modes.");
 							} else {
 								int team_faction = clientTeamFaction(source_id);
-								string line = format("[TEAM][%]: %", nick, payload);
+								// Retail Shift+Enter: "Team:Name: text", own team only
+								string line = format("Team:%: %", nick, payload);
 								if(team_faction == hostTeamFaction())
 									pushChatLine(m_chat_log, line);
 								sendTeamChatLine(team_faction, line);
 							}
 						}
 					} else {
-						string line = format("[%]: %", nick, msg);
+						// Retail Shout (Enter) and lobby chat: "Name: text" to all. "/w name ..."
+						// is not parsed (retail5 R5.6): it goes out literally like any line
+						string line = format("%: %", nick, msg);
 						pushChatLine(m_chat_log, line);
 						broadcastChatLine(line);
 					}
@@ -2956,6 +2961,12 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 				sendSystemMessage(client_id, format("Invalid character %: %", def.name, err));
 				return;
 			}
+		}
+		// retail5 R5.6: with Custom Characters off the "store" is the RECRUITS screen only;
+		// recruits come with their own kit and there is no equipment step
+		if(!m_options.custom_chars && premade && mpStoreChanged(def)) {
+			sendSystemMessage(client_id, format("% must keep the recruit's own equipment.", def.name));
+			return;
 		}
 		if(string bad = mpInvalidItem(def); !bad.empty()) {
 			sendSystemMessage(client_id, format("% is not sold in the multiplayer store.", bad));

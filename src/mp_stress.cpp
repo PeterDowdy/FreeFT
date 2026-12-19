@@ -671,7 +671,9 @@ int main(int argc, char **argv) {
 		cfg.m_game_mode_name = opts.mode;
 		if(opts.squads) {
 			cfg.m_squad_size = opts.squad_size;
-			cfg.m_options.custom_chars = false; // premade pool only (retail default)
+			// premade pool only (retail default); --medic buys a First Aid Kit, which needs the
+			// store and so Custom Characters on (retail5 R5.6: no equipment step otherwise)
+			cfg.m_options.custom_chars = opts.medic;
 			cfg.m_options.squad_select_time = 0;
 		}
 		if(opts.los >= 0)

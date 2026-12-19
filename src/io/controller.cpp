@@ -4237,9 +4237,13 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
+			// Retail Say: (whisper, ') has an empty name box and its lines reached nobody,
+			// not even the sender (retail5 R5.6): the whisper bar sends nothing
+			if(m_mp_chat_mode == 2)
+				m_mp_chat_buf.clear();
 			if(!m_mp_chat_buf.empty()) {
-				// Team: and Say: (whisper) channels go through the server's /t and /w commands
-				static const char *const s_prefix[3] = {"", "/t ", "/w "};
+				// The Team: channel goes through the server's /t command
+				static const char *const s_prefix[3] = {"", "/t ", ""};
 				bool command = m_mp_chat_buf[0] == '/';
 				if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode))
 					dm->sendChatMessage(
@@ -5025,6 +5029,11 @@ void Controller::update(double time_diff) {
 										m_active_skill_id == 13;
 	updateSaveShot(time_diff);
 	updatePC();
+	// MP game end: the in-world won / failed line, then the end screen picture
+	if(auto *dmode = dynamic_cast<const DeathMatch *>(m_game_mode); dmode && dmode->isMatchOver())
+		m_mp_end_elapsed += time_diff;
+	else
+		m_mp_end_elapsed = 0.0;
 	// MP steal window: the server caught the thief (its caught counter moved on)
 	if(m_hub_modal == HubModal::loot_transfer && m_loot_steal)
 		if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
@@ -7526,6 +7535,10 @@ static FRect endScreenFrame(float2 vp) {
 	return FRect(tl, tl + size);
 }
 
+// retail5 R5.6: on time-out the in-world line "Your team has Failed!" / "Your team was
+// Victorious!" shows first; the full-screen picture follows about 10 s later
+static constexpr double mp_end_line_seconds = 10.0;
+
 static FRect endScreenCloseRect(float2 vp) {
 	FRect f = endScreenFrame(vp);
 	float k = f.width() / 800.0f;
@@ -7544,7 +7557,7 @@ bool Controller::handleEndScreenInput(const InputEvent &event) {
 								   endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
 	if(dm && dm->isMatchOver()) {
 		// Retail MP: after the end screen the players are back in game_setup (0x638000)
-		if(m_mp_end_closed)
+		if(m_mp_end_closed || m_mp_end_elapsed < mp_end_line_seconds)
 			return false;
 		if(close)
 			m_mp_end_closed = true;
@@ -7559,6 +7572,17 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode); dm && dm->isMatchOver()) {
 		if(m_mp_end_closed)
 			return; // game_setup is shown
+		string label = dm->clientWon(m_game_mode->currentClientId()) ?
+						   locale::get("misc_victory", "Your team was Victorious!") :
+						   locale::get("misc_failure", "Your team has Failed!");
+		if(m_mp_end_elapsed < mp_end_line_seconds) {
+			// The in-world line over the running map (r5_mpA_end1 / r5_mpB_end1)
+			float2 vp = float2(canvas.viewport().size());
+			res::getFont("transformers_30")
+				.draw(canvas, FRect(0.0f, vp.y * 0.25f, vp.x, vp.y * 0.25f + 40.0f),
+					  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
+			return;
+		}
 		// Retail MP game end (WGameMain 0x476c80): the local player's record won (+0x127)
 		// -> Win Screen, else Fail Screen while one of its units lives (0x4e0d20), else
 		// Death Screen; the end screen lists the scores (0x639bc0)
@@ -7579,16 +7603,13 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 		}
 		if(m_end_screen_name != name)
 			loadEndScreen(name);
-		vector<pair<string, int>> scores;
+		// Teams / Score / Frags (r5_mpA_end2, r5_mpB_end2): the winner's bar green, others red
+		vector<EndScoreRow> scores;
 		if(dm->isTeamMode())
 			for(int t = 0; t < dm->teamCount(); t++)
-				scores.emplace_back(locale::get(stdFormat("team_%d", t + 1).c_str(),
-												stdFormat("Team %d", t + 1).c_str()),
-									dm->teamScore(t));
-		drawEndScreen(canvas,
-					  dm->clientWon(own_id) ? locale::get("misc_victory", "Your team was Victorious!") :
-											  locale::get("misc_failure", "Your team has Failed!"),
-					  scores);
+				scores.push_back({dm->teamName(t), dm->teamScore(t), dm->teamFrags(t),
+								  dm->winnerTeam() == t});
+		drawEndScreen(canvas, label, scores);
 		return;
 	}
 	const auto *sp = singlePlayerMode();
@@ -7635,7 +7656,7 @@ void Controller::loadEndScreen(const string &name) const {
 }
 
 void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
-							   CSpan<pair<string, int>> scores, bool close_button) const {
+							   CSpan<EndScoreRow> scores, bool close_button) const {
 	float2 vp = float2(canvas.viewport().size());
 	FRect frame = endScreenFrame(vp);
 	float k = frame.width() / 800.0f;
@@ -7660,15 +7681,25 @@ void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
 		canvas.setMaterial({});
 		const auto &font = res::getFont("liberation_16");
 		float y = box.y() + 10.0f * k, lh = float(font.lineHeight()) + 4.0f;
-		auto row = [&](const string &a, const string &b) {
-			font.draw(canvas, float2(box.x() + 16.0f * k, y), {Color(30, 240, 45), ColorId::black}, a);
-			font.draw(canvas, FRect(box.x(), y, box.ex() - 16.0f * k, y + lh),
-					  {Color(30, 240, 45), ColorId::black, HAlign::right, VAlign::top}, b);
+		float score_x = box.x() + box.width() * 0.62f, frags_x = box.ex() - 16.0f * k;
+		auto row = [&](const string &a, const string &b, const string &c, Color col) {
+			font.draw(canvas, float2(box.x() + 16.0f * k, y), {col, ColorId::black}, a);
+			font.draw(canvas, FRect(box.x(), y, score_x, y + lh),
+					  {col, ColorId::black, HAlign::right, VAlign::top}, b);
+			font.draw(canvas, FRect(box.x(), y, frags_x, y + lh),
+					  {col, ColorId::black, HAlign::right, VAlign::top}, c);
 			y += lh;
 		};
-		row(locale::get("scoreList_teams", "Teams"), locale::get("scoreList_numGamesWon", "Score"));
-		for(auto &[name, score] : scores)
-			row(name, toString(score));
+		row(locale::get("scoreList_teams", "Teams"), locale::get("scoreList_numGamesWon", "Score"),
+			locale::get("scoreList_frags", "Frags"), Color(30, 240, 45));
+		for(const auto &r : scores) {
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(box.x() + 8.0f * k, y, box.ex() - 8.0f * k, y + lh - 2.0f),
+								 r.winner ? FColor(0.10f, 0.55f, 0.12f, 0.85f) :
+											FColor(0.60f, 0.08f, 0.06f, 0.85f));
+			canvas.setMaterial({});
+			row(r.team, toString(r.score), toString(r.frags), Color(240, 240, 225));
+		}
 	}
 
 	if(!close_button)

@@ -78,6 +78,10 @@ class DeathMatch {
 	// Number of teams in team modes (net.numTeams, up to 8; CTF and Assault use 2)
 	virtual int teamCount() const { return isTeamMode() ? 2 : 0; }
 	virtual int clientTeam(int client_id) const { return 0; }
+	// End screen table (retail5 R5.6): team name, frags (the team's kills), winning team or -1
+	virtual string teamName(int team) const { return "Team " + toString(team + 1); }
+	virtual int teamFrags(int team) const { return 0; }
+	virtual int winnerTeam() const { return -1; }
 	virtual bool isTurnBased() const { return false; }
 	virtual int activeTurnClient() const { return -1; }
 	virtual double turnTimeRemaining() const { return 0.0; }
@@ -233,6 +237,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool isTeamMode() const override;
 	int teamCount() const override;
 	int clientTeam(int client_id) const override { return clientTeamFaction(client_id); }
+	string teamName(int team) const override { return teamDisplayName(team); }
+	int teamFrags(int team) const override;
+	int winnerTeam() const override { return m_winner_team; }
 	bool isTurnBased() const override { return m_turn_based; }
 	int activeTurnClient() const override { return m_active_turn_client; }
 	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }
@@ -322,7 +329,6 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	string useMedicalSkill(int client_id, EntityRef medic, EntityRef patient, int skill_id);
 	void replicateGameSetup(int target_id);
 	void enterLobby();
-	vector<int> whisperListeners(int speaker) const;
 	ActorInventory pcInventory(const PCIndex &, const PlayableCharacter &) const;
 	double turnTimeLimit() const;
 	static int estimateClassCost(int class_id);
@@ -475,6 +481,9 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool isTeamMode() const override { return m_is_team_mode; }
 	int teamCount() const override { return m_is_team_mode ? m_team_count : 0; }
 	int clientTeam(int client_id) const override;
+	string teamName(int team) const override;
+	int teamFrags(int team) const override;
+	int winnerTeam() const override { return m_winner_team; }
 	bool isTurnBased() const override { return m_turn_based; }
 	int activeTurnClient() const override { return m_active_turn_client; }
 	double turnTimeRemaining() const override { return m_turn_based ? max(0.0, m_turn_timer) : 0.0; }

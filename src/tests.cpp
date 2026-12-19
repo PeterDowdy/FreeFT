@@ -3661,6 +3661,28 @@ static void testUi10RetailAmmoVariant() {
 	CHECK(game::retailAmmoVariant("fusion_cell") == nullptr);
 	g_passed++; printf("  PASS\n"); }
 
+// mp11 (retail5 R5.6): with Custom Characters off a recruit keeps its own kit
+static void testMp11RecruitKit() {
+	printf("testMp11RecruitKit\n");
+	CustomSoldierDef custom;
+	custom.name = "NotInThePool";
+	custom.special[0] = 9;
+	CHECK(!mpStoreChanged(custom)); // not a pool soldier: the creator rules apply instead
+	if(!mpPremadePool().empty()) {
+		CustomSoldierDef recruit = mpPremadePool()[0];
+		CHECK(!mpStoreChanged(recruit));
+		recruit.items.push_back("entities/items/Enhancers/firstAidKit.ent");
+		CHECK(mpStoreChanged(recruit));
+		recruit = mpPremadePool()[0];
+		if(!recruit.items.empty()) {
+			recruit.items.pop_back();
+			CHECK(mpStoreChanged(recruit));
+		}
+	} else {
+		printf("  premade checks skipped: pool not loaded\n");
+	}
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3728,6 +3750,7 @@ int main() {
 	testMp11StealRepairLevelUp();
 	testCombat10HandAttackOrder();
 	testUi10RetailAmmoVariant();
+	testMp11RecruitKit();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
