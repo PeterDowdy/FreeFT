@@ -2140,8 +2140,8 @@ static void testRules6RetailRound3() {
 	// R3.5 night: MP5 (Short), skill 77 + bought 20 -> same rig as §4, target AC 22.
 	// Day PE5 (round 1) and night PE5 / PE8 (round 3), d in tiles.
 	CHECK(retailLightFactor(false, 0) == 1.0f);
-	CHECK(std::abs(retailLightFactor(true, 0) - 0.49f) < 1e-6f);
-	CHECK(std::abs(retailLightFactor(true, 1) - 0.69f) < 1e-6f);
+	CHECK(std::abs(retailLightFactor(true, 0) - retail_night_light) < 1e-6f);
+	CHECK(std::abs(retailLightFactor(retail_r35_night_light, 1) - 0.65f) < 1e-6f);
 	CHECK(retailLightFactor(true, 3) == 1.0f);
 	HitChanceParams p;
 	p.skill = 77;
@@ -2156,7 +2156,7 @@ static void testRules6RetailRound3() {
 	}
 	for(auto &d : night) {
 		p.distance = float(d[0]) * world_units_per_retail_tile;
-		p.light = retail_night_light;
+		p.light = retail_r35_night_light; // R3.5's random map (combat10: surface distance)
 		CHECK(retailHitChance(p) == d[1]);
 	}
 	p.perception = 8;
@@ -2403,7 +2403,8 @@ static void testCombat7RetailTerms() {
 	CHECK(retailMinimumRange(RetailRangeClass::only_long) == 15.0f);
 	CHECK(retailMinimumRange(RetailRangeClass::scoped) == 0.0f);
 	CHECK(retailTooClose(14.9f * 4.0f, RetailRangeClass::only_long));
-	CHECK(!retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long));
+	CHECK(!retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long, 0.0f));
+	CHECK(retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long, 0.5f)); // surface 14.5
 	CHECK(!retailTooClose(1.0f, RetailRangeClass::long_range));
 	// Light level (0x4f2e40): 0.5 x (r + g + b) of ambient / (ambient + 2 sun) / 3 + point lights
 	{
@@ -2782,18 +2783,21 @@ static void testLast10RetailTerms() {
 	p.target_large = false;
 	p.height_above = -5.0f;
 	CHECK(retailHitGeometryModifier(p) == 0);
-	// Melee defence: 1 tile (d = 1.5) vs a ranged attacker, target Unarmed 100
+	// Melee defence: 1 tile centre, surface 0.375 (d = 0.5625) vs a ranged attacker, target
+	// Unarmed 100 (combat10: 0x61bbc0 surface distance)
 	p.distance = world_units_per_retail_tile;
 	p.target_defence_skill = 100;
 	p.is_ranged = true;
-	CHECK(retailHitGeometryModifier(p) == -16); // trunc(0.5 * 100 * 0.33)
+	CHECK(retailHitGeometryModifier(p) == -26); // trunc(0.8125 * 100 * 0.33)
 	p.is_ranged = false;
 	CHECK(retailHitGeometryModifier(p) == 0);
 	p.target_prone = true; // d = 1.5 < 2
 	CHECK(retailHitGeometryModifier(p) == 20);
 	// Range end: R = 20 tiles, r = 0.9 -> trunc(0.1 * 80 * 5) = 40
-	CHECK(retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 39 ||
-		  retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 40);
+	CHECK(retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f, 0.0f) == 39 ||
+		  retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f, 0.0f) == 40);
+	// combat10: surface distance 18 - 0.625 -> r 0.869 -> trunc(0.131 * 80 * 5) = 52
+	CHECK(retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 52);
 	CHECK(retailRangeEndScaling(80, 10.0f * world_units_per_retail_tile, 20.0f) == 80);
 	CHECK(retailRangeEndScaling(80, 14.0f * world_units_per_retail_tile, 15.0f) == 80);
 	// Looter seeCorpse: only MiscEatCorpse (aitable Looter 8 + seeCorpse 8) and MiscInvestigate

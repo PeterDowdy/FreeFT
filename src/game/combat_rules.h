@@ -82,6 +82,25 @@ enum class RetailRangeClass { short_range, long_range, scoped, only_long };
 // (retail_lab/FINDINGS.md §4) are in those units.
 constexpr float world_units_per_retail_tile = 4.0f;
 
+// Retail distance 0x61bbc0 (combat10): the surface distance between two entities in retail
+// tiles, max(0.001, centre distance - r1 - r2) with r = (bbox x + bbox z) * 0.25 * 0.25 per
+// entity (bbox in retail sprite units = FreeFT units; the scale 0x8bd194 is set to 1/4 by the
+// static initialiser 0x61c120). Against a non-living entity only the attacker's radius is
+// subtracted (distance to the point). 0x615e80 uses d = 1.5 x this (constant 0x809580) for
+// the close bonus, range penalty, melee defence and prone terms; the range end (0x617ac2),
+// minimum range (0x611470) and the bystander function 0x617b90 use it unscaled.
+// The measured fits (FINDINGS §4: close bonus 34.67 - 7.67 c, range penalty 6 c - K PE - 4 on
+// the centre distance c) are exactly this with Mick (3x3) and Farsight (2x2): r1 + r2 = 0.625.
+constexpr float retail_lab_radii_tiles = 0.625f;
+inline float retailBBoxRadiusTiles(float bbox_x, float bbox_z) {
+	return (bbox_x + bbox_z) * 0.0625f;
+}
+float retailSurfaceDistanceTiles(float centre_distance /*FreeFT units*/, float radii_tiles);
+// 0x615e80's distance: 1.5 x retailSurfaceDistanceTiles.
+inline float retailHitDistance(float centre_distance, float radii_tiles) {
+	return 1.5f * retailSurfaceDistanceTiles(centre_distance, radii_tiles);
+}
+
 struct HitChanceParams {
 	int skill = 0;		   // weapon skill % for the mode (Small/Big/Energy/Unarmed/Melee/Throwing)
 	int perception = 5;	   // attacker PE (Sharpshooter adds +2 before calling)
@@ -106,6 +125,10 @@ struct HitChanceParams {
 	bool target_large = false;	 // target bbox volume > 81
 	float height_above = 0.0f;	 // attacker feet y - aim point y, FreeFT units
 	float max_range_tiles = 0.0f; // weapon mode range (tiles), for the range-end scaling
+	// Bounding radii of attacker + target in retail tiles (retailBBoxRadiusTiles), subtracted
+	// from the centre distance by 0x61bbc0. Default: the retail_lab rig (Mick 3x3 + Farsight
+	// 2x2 = 0.625), which every measured hit chance used.
+	float radii_tiles = retail_lab_radii_tiles;
 };
 
 // Additive geometry terms of the retail hit function 0x615e80, in points:
@@ -122,32 +145,47 @@ struct HitChanceParams {
 int retailHitGeometryModifier(const HitChanceParams &params);
 // Range end (0x617ac2..0x617b23): with a weapon range R > 15 tiles and r = tiles / R in
 // (0.8, 1.001), the clamped chance becomes trunc((1 - r) * chance * 5).
-int retailRangeEndScaling(int chance, float distance /*FreeFT units*/, float max_range_tiles);
+int retailRangeEndScaling(int chance, float distance /*FreeFT units*/, float max_range_tiles,
+						  float radii_tiles = retail_lab_radii_tiles);
 
 // Retail cap: "No attack can have more than a 95% chance of success" (Manual p.30).
 constexpr int max_hit_chance = 95;
 
-// Retail measured range terms (retail_lab/FINDINGS.md §4/8), in percentage points.
-// Distance is in FreeFT world units (Euclidean, converted to retail tiles internally).
-// Close bonus: max(0, 34.67 - 7.67*d), independent of PE. Short-range weapons only
-// (FINDINGS R2.4b: a hunting rifle / sniper rifle at 1 tile shows the base %).
-float retailCloseBonus(float distance);
-float retailCloseBonus(float distance, RetailRangeClass range_class);
-// Range penalty: max(0, 6*d - L*(K*PE + 4)), K = 8 Short, 16 Long / Only Long, 20 Scoped
-// (all measured, FINDINGS §4 and R2.4b); L = light factor (1 in daylight, FINDINGS R3.5).
+// Retail range terms of 0x615e80, in percentage points. Distance is the centre distance in
+// FreeFT world units; d = retailHitDistance(distance, radii) (1.5 x the 0x61bbc0 surface
+// distance, see above).
+// Close bonus (0x617a01): trunc(30 * (1 - d / 6)) for d < 6, Short-range modes only (Long /
+// Scoped / OnlyLong set the no-bonus flag, 0x61671a; FINDINGS R2.4b).
+float retailCloseBonus(float distance, float radii_tiles = retail_lab_radii_tiles);
+float retailCloseBonus(float distance, RetailRangeClass range_class,
+					   float radii_tiles = retail_lab_radii_tiles);
+// Range penalty (0x61673e..0x61676a): max(0, trunc(4 * d - L * K * PE)), i.e. 6 per surface
+// tile beyond the free range L * K * PE / 6, K = 8 Short, 16 Long, 20 Scoped / Only Long
+// (0x6165cc: 2 / 4 / 5 times 2 PE times 4); L = light factor. With r1 + r2 = 0.625 this is the
+// measured 6 c - K PE - 4 (FINDINGS §4, R2.4b, R3.5) to within the truncation.
 float retailRangePenalty(float distance, int perception, RetailRangeClass range_class,
-						 float light = 1.0f);
+						 float light = 1.0f, float radii_tiles = retail_lab_radii_tiles);
 // penalty - close bonus (> 0 lowers the chance, < 0 raises it).
 float retailRangeModifier(float distance, int perception, RetailRangeClass range_class,
-						  float light = 1.0f);
+						  float light = 1.0f, float radii_tiles = retail_lab_radii_tiles);
 
 // Light factor of the hit roll (BOS.exe 0x6164de..0x616546): the light level at the target
 // (0x4f2e40) plus 0.2 per Night Vision rank of the attacker ("reduce the overall darkness level
 // by 20%", perk.txt), clamped to [0, 1]. It scales the penalty-free range only, so point-blank
-// shots are unchanged at night. Retail samples the map's lights; FreeFT uses the campaign clock:
-// daylight 1.0, night 0.49 (MEASURED, FINDINGS R3.5: PE5 free range 7.33 -> 3.6 tiles at 20:11).
-constexpr float retail_night_light = 0.49f;
+// shots are unchanged at night. Retail samples the map's lights; FreeFT uses the campaign clock
+// (retailClockLight). Light values are fitted with the surface-distance range penalty above.
+// MEASURED (FINDINGS R4.3, d 10, PE5): night 0.52 on m02 / m22 / b05 (hit 20 -> L in
+// (0.506, 0.531]); R3.5's random map at 20:11 was darker, 0.45 (every R3.5 point fits).
+constexpr float retail_night_light = 0.52f;
+constexpr float retail_r35_night_light = 0.45f;
 float retailLightFactor(bool night, int night_vision_ranks);
+float retailLightFactor(float ambient, int night_vision_ranks);
+// Ambient light by the clock (FINDINGS R4.3, m02, one reading per hour): night (18:00-06:00)
+// 0.52; dawn 06:21 0.72 and dusk 17:21 0.62 (hit 28 / 24); 07:00-17:00 1.0. Linear between
+// the measured points, the ramp ends taken at the whole hours. Point lights (a fire next to the
+// target: 0.98) and indoor maps (b04 at 23:52: 1.0) are not modelled (FreeFT has no light
+// sources / indoor flag; the zone light data of the .mis is not decoded).
+float retailClockLight(int hours, int minutes);
 // Light level at an entity, BOS.exe 0x4f2e40 (stored at entity+0x15f): 1 for entities without
 // lighting; else a trace toward the sun (world+0x79, x60) decides shadow; colour = ambient
 // (world+0x6d) in shadow, (ambient + 2 x sun colour (world+0x61)) / 3 in sunlight, plus the
@@ -162,7 +200,8 @@ float retailLightLevel(const float ambient[3], const float sun[3], bool in_shado
 // 15 retail tiles fails with CombatTooClose ("Target is too close.", combat.txt
 // CombatFailTooClose). No retail weapon mode uses OnlyLong.
 float retailMinimumRange(RetailRangeClass range_class);
-bool retailTooClose(float distance /*FreeFT units*/, RetailRangeClass range_class);
+bool retailTooClose(float distance /*FreeFT units*/, RetailRangeClass range_class,
+					float radii_tiles = retail_lab_radii_tiles);
 
 // Attacker stance bonus, measured (FINDINGS §5): crouch +5, prone +15.
 int retailShooterStanceBonus(int stance /*0 stand, 1 crouch, 2 prone*/);

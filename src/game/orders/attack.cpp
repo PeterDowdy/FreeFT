@@ -28,18 +28,34 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 		m_target.load(sr);
 	else
 		sr >> m_target_pos;
+	if(flags & 16) {
+		// Rounds of a retail burst still in flight (combat10)
+		int count = decodeInt(sr);
+		m_retail_rounds.resize(clamp(count, 0, 500));
+		for(auto &round : m_retail_rounds) {
+			round.target.load(sr);
+			sr >> round.damage_mod >> round.armor_bypass;
+		}
+	}
 }
 
 void AttackOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
 	u8 flags = (m_is_kick_weapon ? 1 : 0) | (m_is_followup ? 2 : 0) | (m_target ? 4 : 0) |
-			   (m_kick_special ? 8 : 0);
+			   (m_kick_special ? 8 : 0) | (m_retail_rounds.empty() ? 0 : 16);
 	sr << flags << m_mode;
 	encodeInt(sr, m_burst_mode);
 	if(m_target)
 		m_target.save(sr);
 	else
 		sr << m_target_pos;
+	if(!m_retail_rounds.empty()) {
+		encodeInt(sr, int(m_retail_rounds.size()));
+		for(auto &round : m_retail_rounds) {
+			round.target.save(sr);
+			sr << round.damage_mod << round.armor_bypass;
+		}
+	}
 }
 
 bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEventParams &params) {
@@ -173,7 +189,8 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 							  (SinglePlayerMode::activeInstance() || combatSheet()) &&
 							  mode != AttackMode::throwing && (!target || target_actor) &&
 							  (mode == AttackMode::burst || !target_alive ||
-							   (wmode && wmode->spread == SpreadType::cone));
+							   (wmode && isOneOf(wmode->spread, SpreadType::cone,
+												 SpreadType::radial, SpreadType::spray)));
 		auto fire_planned = [&](float spread) {
 			if(order.m_retail_rounds.empty())
 				return;

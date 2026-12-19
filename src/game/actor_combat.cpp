@@ -51,7 +51,9 @@ bool Actor::tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &tar
 	const WeaponMode *wmode = weapon.proto().findMode(mode);
 	if(!wmode || wmode->range_class != RangeClass::only_long)
 		return false;
-	return retailTooClose(distance(pos().xz(), target_pos.xz()), RetailRangeClass::only_long);
+	FBox box = boundingBox();
+	return retailTooClose(distance(box.center().xz(), target_pos.xz()), RetailRangeClass::only_long,
+						  retailBBoxRadiusTiles(box.width(), box.depth()));
 }
 
 bool Actor::retailNpcUnarmed(int &unarmed, int &str) const {

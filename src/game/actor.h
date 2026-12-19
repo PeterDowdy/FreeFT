@@ -397,6 +397,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 						   const float3 &aim_point) const;
 	bool retailLineOfFire(const Entity &entity) const;
 	// Geometry inputs of the retail hit terms (cover rays, objects on the line, height, ...)
+	// Sum of the 0x61bbc0 bounding radii (retail tiles) of this actor and `target`
+	float retailRadiiTiles(const Entity *target) const;
 	void fillRetailHitGeometry(struct HitChanceParams &, const Entity *target,
 							   float max_range_tiles) const;
 

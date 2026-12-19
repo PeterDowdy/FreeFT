@@ -574,6 +574,10 @@ class SinglePlayerMode : public GameMode {
 	void pushToast(string msg);
 	// Night by the campaign clock (Night Person, Ghost, Night Vision)
 	bool isNight() const;
+	// Retail light by the campaign clock (combat_rules retailClockLight)
+	float clockLight() const;
+	// The unit fires from the squad vehicle while it moves (0x617b90 / 0x616c4c)
+	bool firesFromMovingVehicle(EntityRef) const;
 	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor): 1 with
 	// a Night Scope weapon or when attacker or target is a Glowing One (BOS.exe 0x61641a).
 	float hitLightFactor(EntityRef attacker, const Entity *target, const Weapon &weapon) const;

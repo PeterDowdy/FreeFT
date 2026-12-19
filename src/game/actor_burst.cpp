@@ -5,6 +5,7 @@
 // burst_rules.h. FreeFT units: 4 per retail tile.
 
 #include "game/actor.h"
+#include "game/brain.h"
 #include "game/burst_rules.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
@@ -28,6 +29,8 @@ namespace {
 				return RetailSpread::cone;
 			case SpreadType::radial:
 				return RetailSpread::radial;
+			case SpreadType::spray:
+				return RetailSpread::spray;
 			default:
 				return RetailSpread::none;
 			}
@@ -123,7 +126,8 @@ int Actor::retailBystanderChance(const Weapon &weapon, AttackMode mode, const Ac
 		return -1;
 
 	BystanderHitParams p;
-	p.distance = dist_units / world_units_per_retail_tile;
+	// 0x61813e: the 0x61bbc0 surface distance (unscaled in 0x617b90)
+	p.distance = retailSurfaceDistanceTiles(dist_units, retailRadiiTiles(&bystander));
 	p.aim_distance = distance(origin, aim_point) / world_units_per_retail_tile;
 	p.angle = fireAngle(origin, center, aim_point);
 	if(!retailInFireCone(retailSpreadOf(wmode, mode), p.angle))
@@ -160,6 +164,8 @@ int Actor::retailBystanderChance(const Weapon &weapon, AttackMode mode, const Ac
 	} else {
 		p.targeting_computer = retailNpcTrait(retail_trait_targeting_computer);
 	}
+	// 0x618853..0x618894: the attacker's vehicle (+0x193) moving (vfunc 0x374)
+	p.vehicle_moving = sp && sp->firesFromMovingVehicle(ref());
 	int bits = injuries();
 	p.both_arms_crippled = (bits & injury_arms) == injury_arms;
 	p.left_arm_crippled = bits & injury_left_arm;
@@ -210,17 +216,29 @@ vector<RetailRound> Actor::planRetailRounds(const Weapon &weapon, AttackMode mod
 	vector<int> hits(units.size(), 0);
 	vector<float> damage_mod(units.size(), 1.0f);
 
-	if(spread == RetailSpread::cone) {
-		// 0x615100: every unit rolls all rounds against its full hit chance
+	// Surface distance (0x61bbc0) attacker -> unit, both radii
+	auto surface = [&](const Actor &unit) {
+		return retailSurfaceDistanceTiles(
+			distance(origin, unit.boundingBox().center()), retailRadiiTiles(&unit));
+	};
+	auto close_friend = [&](const Actor &unit) {
+		return retailCloseFriendSkipped(retailFriendly(*world(), factionId(), unit.factionId()),
+										unit.stance() == Stance::stand, surface(unit));
+	};
+	// Units given rounds (for the miss notification, vfunc 0x4ac)
+	vector<bool> shot_at(units.size(), false);
+
+	if(spread == RetailSpread::cone || spread == RetailSpread::radial) {
+		// 0x615100 / 0x6157b0: every unit rolls all rounds against its full hit chance
 		float range_tiles = weapon.range(mode) / world_units_per_retail_tile;
 		for(size_t i = 0; i < units.size(); i++) {
 			Actor &unit = *units[i].second;
-			if(&unit != target_actor && unit.stance() != Stance::stand &&
-			   retailFriendly(*world(), factionId(), unit.factionId()))
+			if(&unit != target_actor && close_friend(unit))
 				continue;
 			int chance = retailSpreadChance(weapon, mode, unit, aim_point);
 			if(chance <= 0)
 				continue;
+			shot_at[i] = true;
 			for(int r = 0; r < rounds; r++)
 				if(chance - int(random() * 100.0f) > 0)
 					hits[i]++;
@@ -228,16 +246,39 @@ vector<RetailRound> Actor::planRetailRounds(const Weapon &weapon, AttackMode mod
 				units[i].first / world_units_per_retail_tile, range_tiles);
 		}
 	} else {
-		// 0x614ac0: share the rounds out by chance
+		// 0x614ac0 (Burst) / 0x614560 (Spray): share the rounds out by chance
 		vector<int> chances(units.size(), -1);
 		for(size_t i = 0; i < units.size(); i++) {
 			Actor &unit = *units[i].second;
-			chances[i] = target_alive && &unit != target_actor ?
-							 retailBystanderChance(weapon, mode, unit, aim_point) :
-							 retailSpreadChance(weapon, mode, unit, aim_point);
+			if(spread == RetailSpread::spray) {
+				// 0x619610: the full chance capped at 70, friendly close units skipped
+				if(!close_friend(unit))
+					chances[i] =
+						retailSprayChance(retailSpreadChance(weapon, mode, unit, aim_point));
+			} else {
+				chances[i] = target_alive && &unit != target_actor ?
+								 retailBystanderChance(weapon, mode, unit, aim_point) :
+								 retailSpreadChance(weapon, mode, unit, aim_point);
+			}
 		}
-		hits = retailBurstHits(chances, rounds, retailAttackSkill(weapon, wmode), rand_fn);
+		int skill = retailAttackSkill(weapon, wmode);
+		if(spread == RetailSpread::spray && retailBurstTotal(chances, skill) < 1)
+			return out; // 0x614739: nothing fires
+		hits = retailBurstHits(chances, rounds, skill, rand_fn);
+		// Units reached while rounds remained (0x614c80 loop order) were shot at
+		int remaining = rounds, total = retailBurstTotal(chances, skill);
+		for(size_t i = 0; i < units.size() && remaining > 0; i++)
+			if(chances[i] > 0) {
+				remaining -= retailBurstShare(chances[i], rounds, total, remaining);
+				shot_at[i] = true;
+			}
 	}
+
+	// Missed units hear the attack (vfunc 0x4ac -> AI hearCombat; ai10's controller event log)
+	for(size_t i = 0; i < units.size(); i++)
+		if(shot_at[i] && !hits[i])
+			if(auto *ai = dynamic_cast<ActorBrain *>(units[i].second->AI()))
+				ai->onShotAt(ref());
 
 	int hit_rounds = 0;
 	for(size_t i = 0; i < units.size(); i++) {

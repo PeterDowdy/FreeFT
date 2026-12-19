@@ -27,8 +27,8 @@ class AttackOrder : public OrderImpl<AttackOrder, OrderTypeId::attack> {
 	bool m_kick_special = false;
 
 	int m_burst_mode;
-	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); not saved:
-	// a burst interrupted by a save/load fires its remaining rounds as misses.
+	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); saved with
+	// the order, so a burst cut by a save/load resumes with the same planned outcome.
 	vector<RetailRound> m_retail_rounds;
 };
 

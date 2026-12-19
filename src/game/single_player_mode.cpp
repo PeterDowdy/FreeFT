@@ -2153,7 +2153,18 @@ float SinglePlayerMode::hitLightFactor(EntityRef attacker, const Entity *target,
 		else
 			full_light = static_cast<const Actor *>(target)->npcGlows();
 	}
-	return retailLightFactor(isNight() && !full_light, rpg ? perkRank(*rpg, "Night Vision") : 0);
+	return retailLightFactor(full_light ? 1.0f : clockLight(),
+							 rpg ? perkRank(*rpg, "Night Vision") : 0);
+}
+
+float SinglePlayerMode::clockLight() const {
+	const auto &cs = campaignState();
+	return retailClockLight(cs.campaign_hours, cs.campaign_minutes);
+}
+
+bool SinglePlayerMode::firesFromMovingVehicle(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	return rpg && rpg->in_vehicle && m_vehicle_inst.speed != 0.0f;
 }
 
 bool SinglePlayerMode::isNight() const {
@@ -2179,7 +2190,7 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 	SneakDetectParams p;
 	p.sneak = rpg->skills[(int)SkillId::sneak];
 	// Retail lighting is per mission; FreeFT uses the campaign clock (see hitLightFactor)
-	p.light = isNight() ? retail_night_light : 1.0f;
+	p.light = clockLight();
 	p.ghost = hasPerkName(*rpg, "Ghost");
 	p.silent_running = hasPerkName(*rpg, "Silent Running");
 	p.posture = sneaker->stance() == Stance::crouch ? 1 : sneaker->stance() == Stance::prone ? 2 : 0;
