@@ -76,6 +76,11 @@ string mpInvalidItem(const CustomSoldierDef &);
 // Inventory from the soldier's retail items for `actor_proto`: first weapon equipped with
 // matching ammo, first armour that the actor sprite can show. Empty if nothing maps.
 ActorInventory mpSoldierInventory(const CustomSoldierDef &, const string &actor_proto);
+// A PC's spawn kit (mp14): the sheet's items when the client sent a sheet (empty for the pool's
+// Deathclaw mp_dc04 and dog mp_dg01: retail gives them nothing, they use claws / bite), else
+// `class_kit` (FreeFT's class kit for a PC sent without a sheet)
+ActorInventory mpSpawnInventory(const CustomSoldierDef *sheet, const string &actor_proto,
+								const ActorInventory &class_kit);
 // HAND 1 / HAND 2 items of a sheet (indices into items, -1 empty): the explicit hands, else the
 // first two weapons
 std::array<int, 2> mpSoldierHands(const CustomSoldierDef &);

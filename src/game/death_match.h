@@ -6,6 +6,7 @@
 #include "game/chr_format.h"
 #include "game/game_mode.h"
 #include "game/mp_options.h"
+#include "game/mp_screens.h"
 #include "game/retail_light.h"
 #include <deque>
 #include <functional>
@@ -124,6 +125,9 @@ bool mpEnemies(const World &, const Actor &, const Actor &);
 class DeathMatchServer : public GameModeServer, public DeathMatch {
   public:
 	static constexpr int respawn_delay = 5;
+	// net.squadSelectTime runs on the client's RECRUITS (0x4d8520); the server's own check of
+	// it waits this much longer so that a squad sent at 0:00 still counts
+	static constexpr double squad_time_slack = 2.0;
 	static constexpr double objective_cooldown = 5.0;
 	static constexpr int objective_score = 5;
 	static constexpr int ctf_score_limit = 3;
@@ -165,6 +169,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool isHostedGame() const override { return m_hosted; }
 	bool isClientWaiting(int client_id) const override;
 	const MpGameSetup &gameSetup() const override { return m_setup; }
+	// The all-squads-ready gate (0x63e090 / 0x63e0d0): held players, squads released, started
+	bool isClientHeld(int client_id) const { return m_start_gate.count(client_id) > 0; }
+	MpStartGate startGate() const { return m_gate; }
 	// Squads, teams and chat kept over a mission reload (retail keeps the squads between
 	// games: "Experience and level-ups now propagated through multiple maps", 1.27)
 	struct Carry {
@@ -382,6 +389,14 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_hosted = false;
 	bool m_lobby = false;
 	Carry m_carry;
+	// Retail all-squads-ready gate (mp14, mpStartGateStep): the players of a hosted game at its
+	// start are held until each has a squad, then spawn together; the start message closes
+	// their CONNECTING lists once every held squad is in
+	std::set<int> m_start_gate;
+	MpStartGate m_gate;
+	double m_gate_armed_time = 0.0;
+	void armStartGate(const std::set<int> &players);
+	void updateStartGate();
 	std::set<int> m_out_of_sync; // players reported out of sync (once each, 0x632c90)
 	// Mutable per-soldier state retail keeps on the unit (the sheets are read-only here)
 	struct MpPcState {
@@ -520,6 +535,11 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool isClientTeamAuto(int client_id) const;
 	bool isClientHost(int client_id) const;
 	bool isLocalSpectator() const { return m_current_info.is_spectator; }
+	// CONNECTING list (mp14): open from the squad pick until the server's start message (0xce)
+	// has come and the own squad is in the world; then Tab shows SCORES (session+0x24d)
+	bool isConnecting() const;
+	MpStartGate startGate() const { return m_gate; }
+	MpConnectStatus connectListStatus(int client_id) const;
 	int maxSquadSize() const { return m_max_pcs; }
 	bool isLobby() const override { return m_lobby; }
 	bool isHostedGame() const override { return m_hosted; }
@@ -593,6 +613,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool m_hosted = false, m_lobby = false;
 	bool m_clock_synced = false;
 	bool m_out_of_sync_sent = false;
+	MpStartGate m_gate;
+	bool m_connect_closed = false; // session+0x24d
 	vector<CustomSoldierDef> m_own_defs; // sheets sent with submitSquad, in PC order
 	vector<PcSheet> m_pc_sheets;
 	int m_steal_caught = 0;

@@ -82,6 +82,50 @@ string mpRecruitsTimer(int squad_select_time, double elapsed) {
 	return toString(left / 60) + ":" + char('0' + (left % 60) / 10) + char('0' + left % 10);
 }
 
+MpConnectStatus mpConnectStatus(bool in_game, bool has_squad, bool spawned, bool spawning) {
+	if(!in_game)
+		return MpConnectStatus::lobby;
+	if(!has_squad)
+		return MpConnectStatus::select;
+	if(!spawned)
+		return spawning ? MpConnectStatus::spawning : MpConnectStatus::wait;
+	return MpConnectStatus::ready;
+}
+
+string mpConnectStatusText(MpConnectStatus status) {
+	switch(status) {
+	case MpConnectStatus::lobby:
+		return locale::get("connectList_lobby", "Waiting in Lobby");
+	case MpConnectStatus::select:
+		return locale::get("connectList_select", "Selecting Squad");
+	case MpConnectStatus::wait:
+		return locale::get("connectList_wait", "Waiting to Spawn");
+	case MpConnectStatus::spawning:
+		return locale::get("connectList_spawn", "Spawning");
+	case MpConnectStatus::ready:
+		break;
+	}
+	return locale::get("connectList_ready", "Ready");
+}
+
+MpStartGate mpStartGateStep(MpStartGate gate, CSpan<MpGatePlayer> players) {
+	if(!gate.released) {
+		gate.released = true; // 0x63e090
+		for(const auto &p : players)
+			if(!p.has_squad)
+				gate.released = false;
+	}
+	if(gate.released && !gate.started) {
+		// 0x63e0d0: every held player's squad is in; one back in the lobby cannot spawn in this
+		// game and so does not hold the start once the squads are released
+		gate.started = true;
+		for(const auto &p : players)
+			if(!p.spawned && !p.in_lobby)
+				gate.started = false;
+	}
+	return gate;
+}
+
 vector<MpScoreLine> mpScoreLines(CSpan<MpScoreEntry> entries, int team_count) {
 	vector<MpScoreLine> out;
 	if(team_count <= 0) {

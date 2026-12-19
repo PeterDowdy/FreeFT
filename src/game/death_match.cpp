@@ -1061,6 +1061,8 @@ void DeathMatchServer::resetMatch() {
 		it.second.vehicle_id = 0;
 		it.second.vehicle_cannon_cooldown = 0.0f;
 		it.second.is_ready = false;
+		it.second.is_waiting = false; // back from the lobby (time out) for the new game
+		m_client_join_time[it.first] = m_server_clock; // RECRUITS starts again
 	}
 
 	for(auto &cit : m_clients) {
@@ -1202,6 +1204,7 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 		encodeInt(temp, m_team_scores[t]);
 	temp.pack(m_hosted, m_lobby);
 	temp.pack(m_clock.clock_ms);
+	temp.pack(m_gate.released, m_gate.started); // mp14: 0xcc / 0xce
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -1454,6 +1457,67 @@ void DeathMatchServer::importCarry(Carry carry) {
 	m_chat_log = m_carry.chat_log;
 	m_games_played = m_carry.games_played;
 	m_lobby = false; // Start Game: this mission load is the next game
+	// Start Game (0x63f0b0) puts every Ready player in the game (record+5); they are held
+	// until each has picked a squad
+	std::set<int> players;
+	for(const auto &it : m_carry.clients)
+		if(!m_carry.spectators.count(it.first))
+			players.insert(it.first);
+	armStartGate(players);
+}
+
+void DeathMatchServer::armStartGate(const std::set<int> &players) {
+	m_start_gate = players;
+	m_gate = {};
+	m_gate.released = m_gate.started = players.empty();
+	m_gate_armed_time = m_server_clock;
+}
+
+void DeathMatchServer::updateStartGate() {
+	if(m_gate.started)
+		return;
+	// A player who left before the start is dropped (0x63da00); after a mission reload the
+	// carried players reconnect one by one, so a missing one is waited for a while
+	constexpr double reconnect_wait = 30.0;
+	for(auto it = m_start_gate.begin(); it != m_start_gate.end();) {
+		auto ci = m_client_infos.find(*it);
+		bool present = m_clients.count(*it) > 0;
+		bool pending = !present && m_carry.clients.count(*it) &&
+					   m_server_clock - m_gate_armed_time < reconnect_wait;
+		if((!present && !pending) || (present && ci != m_client_infos.end() && ci->second.is_spectator))
+			it = m_start_gate.erase(it);
+		else
+			++it;
+	}
+	vector<MpGatePlayer> players;
+	for(int cid : m_start_gate) {
+		MpGatePlayer p;
+		if(auto cit = m_clients.find(cid); cit != m_clients.end()) {
+			const auto &pcs = cit->second.pcs;
+			p.has_squad = !pcs.empty();
+			p.spawned = p.has_squad;
+			for(const auto &pc : pcs)
+				if(!m_world.refEntity<Actor>(pc.entityRef()))
+					p.spawned = false;
+			auto ci = m_client_infos.find(cid);
+			p.in_lobby = ci != m_client_infos.end() && ci->second.is_waiting;
+		}
+		players.push_back(p);
+	}
+	MpStartGate prev = m_gate;
+	m_gate = mpStartGateStep(m_gate, players);
+	if(m_gate.released && !prev.released) {
+		// 0xcc to everyone: the held squads spawn now, together
+		for(int cid : m_start_gate) {
+			auto &info = m_client_infos[cid];
+			if(info.is_waiting || info.is_spectator)
+				continue;
+			info.is_respawning = true;
+			info.next_respawn_time = 0.0;
+		}
+	}
+	if(m_gate.released != prev.released || m_gate.started != prev.started)
+		replicateMatchState(-1);
 }
 
 string DeathMatchServer::teamWinText(int team) const {
@@ -1754,6 +1818,7 @@ void DeathMatchServer::tick(double time_diff) {
 		}
 	}
 
+	updateStartGate();
 	for(auto &it : m_clients) {
 		int client_id = it.first;
 		ClientInfo &info = m_client_infos[client_id];
@@ -1763,16 +1828,25 @@ void DeathMatchServer::tick(double time_diff) {
 		if(info.is_waiting)
 			continue; // game_setup_panel: the squad spawns in the next game
 
-		// net.squadSelectTime: a player without a squad when it runs out becomes an observer
+		// net.squadSelectTime: RECRUITS runs out (0x4d8520): squad_outOfTime in a message box,
+		// the window closes with 0x10 and no squad is sent; the client does not load the map
+		// and goes back round its loop to the game setup lobby (0x637a5b -> 0x63778d), where
+		// it waits for the next game. Its record stays in this game (record+5), so it still
+		// holds the all-squads gate (updateStartGate).
 		if(!info.is_spectator && pcs.empty() && m_options.squad_select_time > 0) {
 			auto jt = m_client_join_time.find(client_id);
 			if(jt != m_client_join_time.end() &&
-			   m_server_clock - jt->second > m_options.squad_select_time) {
-				info.is_spectator = true;
-				sendSystemMessage(client_id, "You have run out of time. Observer Mode");
+			   m_server_clock - jt->second > m_options.squad_select_time + squad_time_slack) {
+				info.is_waiting = true;
+				sendSystemMessage(client_id,
+								  locale::get("squad_outOfTime", "You have run out of time."));
 				replicateClientInfo(client_id, -1);
+				continue;
 			}
 		}
+		// The all-squads-ready gate: a held player's squad waits for the others' (0x63e090)
+		if(!m_gate.released && m_start_gate.count(client_id))
+			continue;
 
 		if(info.is_spectator) {
 			bool removed_any = false;
@@ -3040,15 +3114,15 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 
 ActorInventory DeathMatchServer::pcInventory(const PCIndex &index,
 											const PlayableCharacter &pc) const {
-	// Retail items from the soldier's sheet (premade kit + MP store), else the class kit
+	// Retail items from the soldier's sheet (premade kit + MP store); the class kit only for a PC
+	// sent without a sheet. A sheet with no items spawns with nothing: the pool's Deathclaw
+	// (mp_dc04) and dog (mp_dg01) have an empty .chr kit and fight with claws / bite (mp14).
 	auto it = m_soldier_defs.find(index.client_id);
-	if(it != m_soldier_defs.end() && index.pc_id >= 0 && index.pc_id < (int)it->second.size() &&
-	   !it->second[index.pc_id].items.empty()) {
-		ActorInventory inv = mpSoldierInventory(it->second[index.pc_id], pc.character().proto().id);
-		if(!inv.empty())
-			return inv;
-	}
-	return pc.characterClass().inventory(true);
+	const CustomSoldierDef *sheet = nullptr;
+	if(it != m_soldier_defs.end() && index.pc_id >= 0 && index.pc_id < (int)it->second.size())
+		sheet = &it->second[index.pc_id];
+	return mpSpawnInventory(sheet, pc.character().proto().id,
+							sheet ? ActorInventory() : pc.characterClass().inventory(true));
 }
 
 const CustomSoldierDef *DeathMatchServer::soldierDef(EntityRef ref) const {
@@ -3136,6 +3210,14 @@ void DeathMatchClient::tick(double time_diff) {
 		m_rematch_timer = max(0.0, m_rematch_timer - time_diff);
 	if(m_turn_based && !m_match_over && m_turn_timer > 0.0 && m_options.turn_time_limit > 0)
 		m_turn_timer = max(0.0, m_turn_timer - time_diff);
+	// CONNECTING closes on the start message (0xce, client 0x632c50 sets session+0x24d) once
+	// the own squad is in the world; a squad that joins without a hold closes it on spawn
+	if(!m_connect_closed && m_gate.started && !m_current.pcs.empty())
+		for(const auto &pc : m_current.pcs)
+			if(const Actor *actor = m_world.refEntity<Actor>(pc.entityRef()); actor && !actor->isDead())
+				m_connect_closed = true;
+	if(m_lobby || m_match_over)
+		m_connect_closed = false;
 	// The world clock runs between the server's match states as on the server (tickClock)
 	if(!m_lobby && !m_all_games_played && !m_match_over) {
 		if(!m_turn_based)
@@ -3205,6 +3287,11 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					m_clock.clock_ms = clock;
 					m_clock_synced = true;
 					m_world.setRetailClock(clock);
+				}
+				if(!sr.atEnd()) {
+					sr.unpack(m_gate.released, m_gate.started);
+					if(!m_gate.started)
+						m_connect_closed = false; // a new held game: CONNECTING again
 				}
 				s_dm_client_join_state[this].has_match_state = true;
 			}
@@ -3797,21 +3884,35 @@ void DeathMatchClient::sendGameSetup(const MpGameSetup &setup) {
 	m_world.sendMessage(temp.data());
 }
 
+MpConnectStatus DeathMatchClient::connectListStatus(int client_id) const {
+	auto info = m_client_infos.find(client_id);
+	bool in_game = !m_match_over && !m_lobby &&
+				   !(info != m_client_infos.end() && info->second.is_waiting);
+	bool has_squad = false, spawned = false;
+	if(auto cit = m_clients.find(client_id); cit != m_clients.end()) {
+		has_squad = !cit->second.pcs.empty();
+		for(const auto &pc : cit->second.pcs)
+			if(const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+			   actor && !actor->isDead())
+				spawned = true;
+	}
+	// "Spawning": the squads were released (0xcc) and this client is bringing them in
+	return mpConnectStatus(in_game, has_squad, spawned, m_gate.released && !m_gate.started);
+}
+
+bool DeathMatchClient::isConnecting() const {
+	if(!hasJoined() || m_connect_closed || m_lobby || m_match_over || m_all_games_played ||
+	   m_current_info.is_spectator || m_current_info.is_waiting)
+		return false;
+	return !m_current.pcs.empty();
+}
+
 string DeathMatchClient::connectStatus(int client_id) const {
 	// gui_text connectList_* / misc_observer / scoreList_lobbyTeam
 	auto info = m_client_infos.find(client_id);
 	if(info != m_client_infos.end() && info->second.is_spectator)
 		return "Observer Mode";
-	if(m_match_over || m_lobby || (info != m_client_infos.end() && info->second.is_waiting))
-		return "Waiting in Lobby";
-	auto cit = m_clients.find(client_id);
-	if(cit == m_clients.end() || cit->second.pcs.empty())
-		return "Selecting Squad";
-	for(const auto &pc : cit->second.pcs)
-		if(const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
-		   actor && !actor->isDead())
-			return "Ready";
-	return "Waiting to Spawn";
+	return mpConnectStatusText(connectListStatus(client_id));
 }
 
 const vector<GameClientStats> DeathMatchClient::stats() const {

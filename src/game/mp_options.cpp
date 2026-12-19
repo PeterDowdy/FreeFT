@@ -393,6 +393,11 @@ void mpEraseSoldierItem(CustomSoldierDef &def, int idx) {
 		h = h == idx ? -1 : h > idx ? h - 1 : h;
 }
 
+ActorInventory mpSpawnInventory(const CustomSoldierDef *sheet, const string &actor_proto,
+								const ActorInventory &class_kit) {
+	return sheet ? mpSoldierInventory(*sheet, actor_proto) : class_kit;
+}
+
 ActorInventory mpSoldierInventory(const CustomSoldierDef &def, const string &actor_proto) {
 	ActorInventory out;
 	if(def.explicit_hands) {
