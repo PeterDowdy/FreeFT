@@ -3,10 +3,12 @@
 
 #include "io/save_load_screen.h"
 
+#include "game/chr_format.h"
 #include "game/retail_list_scroll.h"
 
 #include "res_manager.h"
 #include "sys/locale.h"
+#include "sys/retail_markup.h"
 
 #include <filesystem>
 #include <fwk/gfx/canvas_2d.h>
@@ -29,6 +31,10 @@ namespace {
 	constexpr float sl_bar_x0 = 361, sl_bar_x1 = 373;
 	constexpr float sl_arrow_h = 9;
 	constexpr int sl_arrow_step = 30; // r3_ld2: one arrow click moved the list by 30 px
+	// Character mode (0x4c4170 save): a WListBox (64,72)-(372,552) of icon + name rows
+	// (gui/misc/new_file for the character, gui/misc/file per .chr, 0x6cd2c0), 20 px each
+	// like the mission chooser's; the info text box (487,300)-(707,360) (0x6c8020)
+	constexpr int chr_row_h = 20;
 
 	// Colours sampled from r3_ld / r3_ld6
 	const Color sl_name_col(252, 252, 124), sl_name_sel_col(255, 255, 255);
@@ -125,9 +131,43 @@ void SaveLoadScreen::setCurrentPictures(Image preview, Image thumbnail) {
 	}
 }
 
+void SaveLoadScreen::setCharacter(string sheet_name, string folder) {
+	m_chr_name = std::move(sheet_name);
+	m_chr_folder = std::move(folder);
+}
+
+string SaveLoadScreen::chrFilePath(const string &name) const {
+	return chrDialogPath(name, m_chr_folder);
+}
+
+vector<string> SaveLoadScreen::entryNames() const {
+	vector<string> out;
+	for(auto &entry : m_entries)
+		out.push_back(entry.name);
+	return out;
+}
+
+string SaveLoadScreen::selectedInfoName() const { return selected() ? selected()->info_name : string(); }
+
 void SaveLoadScreen::refresh() {
 	string sel_slot = selected() ? selected()->slot : string();
 	m_entries.clear();
+	if(m_mode == Mode::character) {
+		// 0x4c5db0 (game::chrDialogEntries)
+		for(auto &chr : chrDialogEntries(m_chr_name, m_chr_folder)) {
+			Entry entry;
+			entry.slot = chr.file;
+			entry.name = chr.label;
+			entry.info_name = chr.info_name;
+			m_entries.emplace_back(std::move(entry));
+		}
+		m_selected = 0;
+		for(int i = 0; i < (int)m_entries.size(); i++)
+			if(!sel_slot.empty() && m_entries[i].slot == sel_slot)
+				m_selected = i;
+		scrollTo(m_scroll);
+		return;
+	}
 	if(m_mode == Mode::save) {
 		Entry entry;
 		entry.header = m_current;
@@ -172,14 +212,15 @@ FRect SaveLoadScreen::px(float x0, float y0, float x1, float y1) const {
 	return FRect(m_panel.x() + x0, m_panel.y() + y0, m_panel.x() + x1, m_panel.y() + y1);
 }
 
-int SaveLoadScreen::contentHeight() const { return (int)m_entries.size() * sl_entry_h; }
+int SaveLoadScreen::entryHeight() const { return m_mode == Mode::character ? chr_row_h : sl_entry_h; }
+int SaveLoadScreen::contentHeight() const { return (int)m_entries.size() * entryHeight(); }
 int SaveLoadScreen::maxScroll() const {
 	return max(0, contentHeight() - int(sl_list_y1 - sl_list_y0));
 }
 void SaveLoadScreen::scrollTo(int value) { m_scroll = clamp(value, 0, maxScroll()); }
 
 void SaveLoadScreen::ensureVisible(int idx) {
-	int top = idx * sl_entry_h, bottom = top + sl_entry_h;
+	int top = idx * entryHeight(), bottom = top + entryHeight();
 	int view_h = int(sl_list_y1 - sl_list_y0);
 	if(top < m_scroll)
 		scrollTo(top);
@@ -224,6 +265,16 @@ void SaveLoadScreen::pressAction() {
 			do_load();
 		return;
 	}
+	if(m_mode == Mode::character) {
+		// 0x4c4d80: nothing selected does nothing; else the input box (saveLoad_description,
+		// 0x663710) prefilled with the selected entry's label (0x404a70: the character's
+		// name, or the file name)
+		if(!entry)
+			return;
+		openPopup(Popup::edit, locale::get("saveLoad_description", "Description"), "");
+		m_popup.edit_text = entry->name;
+		return;
+	}
 	// SAVE: the description popup (BOS.exe 0x4bdf56 saveLoad_description), prefilled with the
 	// selected entry ("New Save Game" for the new one)
 	openPopup(Popup::edit, locale::get("saveLoad_description", "Description"), "");
@@ -242,6 +293,33 @@ void SaveLoadScreen::acceptPopup() {
 }
 
 void SaveLoadScreen::submitDescription(string desc) {
+	if(m_mode == Mode::character) {
+		// 0x4c4d80 after OK: a name with a character of 0x89cf4c (0x4bde80) gets
+		// save_invalidFileName + the characters; an empty one save_noFileName (the name is
+		// not trimmed); an existing <folder>/<name>.chr asks saveLoad_confirmOverwrite
+		// (YES / NO, 0x65f900 style 3); NO keeps the dialog open
+		auto check = chrDialogCheck(desc, m_chr_folder);
+		if(check == ChrSaveCheck::invalid_chars) {
+			showError(string(locale::get("save_invalidFileName",
+										 "A filename cannot contain any of the following characters: ")) +
+					  invalid_save_chars);
+			return;
+		}
+		if(check == ChrSaveCheck::no_name) {
+			showError(locale::get("save_noFileName", "You must specify a filename."));
+			return;
+		}
+		if(check == ChrSaveCheck::exists) {
+			string text = locale::get("saveLoad_confirmOverwrite", "'<name>' exists, overwrite?");
+			if(auto pos = text.find("<name>"); pos != string::npos)
+				text.replace(pos, 6, desc);
+			openPopup(Popup::confirm, locale::get("genericGui_warning", "Warning"), text,
+					  [this, desc]() { m_request = Request{Request::save, desc}; });
+			return;
+		}
+		m_request = Request{Request::save, desc};
+		return;
+	}
 	while(!desc.empty() && desc.back() == ' ')
 		desc.pop_back();
 	while(!desc.empty() && desc.front() == ' ')
@@ -278,7 +356,9 @@ void SaveLoadScreen::pressDelete() {
 		text.replace(pos, 6, name);
 	openPopup(Popup::confirm, locale::get("genericGui_warning", "Warning"), text, [this, slot]() {
 		std::error_code ec;
-		if(!fs::remove(saveFilePath(slot), ec) || ec) {
+		// Character mode: 0x4c53d0 deletes <folder>/<name>.chr
+		auto path = m_mode == Mode::character ? fs::path(chrFilePath(slot)) : saveFilePath(slot);
+		if(!fs::remove(path, ec) || ec) {
 			showError(locale::get("saveLoad_noDelete", "Cannot Delete File!"));
 			return;
 		}
@@ -383,7 +463,7 @@ void SaveLoadScreen::mouseDown(float2 pos, float2 vp_size) {
 	}
 	FRect list = px(sl_list_x0, sl_list_y0, sl_list_x1, sl_list_y1);
 	if(slInRect(pos, list)) {
-		int idx = int(pos.y - list.y() + m_scroll) / sl_entry_h;
+		int idx = int(pos.y - list.y() + m_scroll) / entryHeight();
 		if(idx >= 0 && idx < (int)m_entries.size()) {
 			m_selected = idx;
 			// Double-click an entry: save or load it (catalogue 4d.6)
@@ -548,6 +628,26 @@ void SaveLoadScreen::drawEntry(Canvas2D &canvas, const Entry &entry, FRect row,
 	}
 }
 
+void SaveLoadScreen::drawChrEntry(Canvas2D &canvas, const Entry &entry, FRect row,
+								  bool is_selected) const {
+	auto &font = slFont();
+	if(is_selected)
+		slFill(canvas, row, sl_sel_bg);
+	float x = row.x() + 2.0f;
+	if(auto icon = res::getGuiTexture(entry.slot.empty() ? "misc/new_file" : "misc/file")) {
+		float2 size(icon->size2D());
+		float y = std::floor(row.y() + (row.height() - size.y) * 0.5f);
+		slDrawTex(canvas, icon, FRect(float2(x, y), float2(x, y) + size));
+		x += size.x + 2.0f;
+	} else {
+		x += row.height();
+	}
+	font.draw(canvas, FRect(x, row.y(), row.ex(), row.ey()),
+			  {is_selected ? sl_name_sel_col : sl_name_col, ColorId::black, HAlign::left,
+			   VAlign::center},
+			  entry.name);
+}
+
 void SaveLoadScreen::drawButton(Canvas2D &canvas, const FRect &btn, const char *label,
 								float2 mouse_pos, bool greyed) const {
 	auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
@@ -670,8 +770,10 @@ void SaveLoadScreen::draw(Canvas2D &canvas, float2 mouse_pos) const {
 	auto &title_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
 	title_font.draw(canvas, px(53.0f, 31.0f, 303.0f, 64.0f),
 					{Color(214, 180, 60), ColorId::black, HAlign::center, VAlign::center},
-					locale::get(m_mode == Mode::load ? "saveLoad_loadTitle" : "saveLoad_saveTitle",
-								m_mode == Mode::load ? "LOAD GAME" : "SAVE GAME"));
+					m_mode == Mode::character ?
+						locale::get("saveChar_title", "Save Character") :
+						locale::get(m_mode == Mode::load ? "saveLoad_loadTitle" : "saveLoad_saveTitle",
+									m_mode == Mode::load ? "LOAD GAME" : "SAVE GAME"));
 
 	// The wallpaper under the list
 	if(auto wall = wallpaper()) {
@@ -690,13 +792,17 @@ void SaveLoadScreen::draw(Canvas2D &canvas, float2 mouse_pos) const {
 	// The list
 	FRect list = px(sl_list_x0, sl_list_y0, sl_list_x1, sl_list_y1);
 	canvas.setScissorRect(IRect(list));
-	int first = m_scroll / sl_entry_h;
+	int row_h = entryHeight();
+	int first = m_scroll / row_h;
 	for(int i = first; i < (int)m_entries.size(); i++) {
-		float y = list.y() + i * sl_entry_h - m_scroll;
+		float y = list.y() + i * row_h - m_scroll;
 		if(y >= list.ey())
 			break;
-		drawEntry(canvas, m_entries[i], FRect(list.x(), y, list.ex(), y + sl_entry_h),
-				  i == m_selected);
+		FRect row(list.x(), y, list.ex(), y + row_h);
+		if(m_mode == Mode::character)
+			drawChrEntry(canvas, m_entries[i], row, i == m_selected);
+		else
+			drawEntry(canvas, m_entries[i], row, i == m_selected);
 	}
 	canvas.setScissorRect(none);
 
@@ -725,8 +831,21 @@ void SaveLoadScreen::draw(Canvas2D &canvas, float2 mouse_pos) const {
 		slFill(canvas, FRect(track.x() + 2, thumb_y, track.ex() - 2, thumb_y + thumb_h), sl_bar_col);
 	}
 
-	// Map preview on the paper and the info CRT: the selected save
-	if(auto *entry = selected()) {
+	// Character mode: the info text box "<Cg>Name:<Cy> <name>" (0x4c5720, format 0x89d1dc);
+	// the picture box above it stays empty
+	if(auto *entry = selected(); entry && m_mode == Mode::character) {
+		FRect crt = px(487.0f, 300.0f, 707.0f, 360.0f);
+		canvas.setScissorRect(IRect(crt));
+		const Color cg(*retail_markup::tagColor("Cg", IColor())),
+			cy(*retail_markup::tagColor("Cy", IColor()));
+		string label = "Name: ";
+		float2 at(crt.x(), crt.y());
+		font.draw(canvas, at, {cg, ColorId::black}, label);
+		font.draw(canvas, at + float2(font.evalExtents(label).width(), 0.0f), {cy, ColorId::black},
+				  entry->info_name);
+		canvas.setScissorRect(none);
+	} else if(auto *entry = selected()) {
+		// Map preview on the paper and the info CRT: the selected save
 		makeTextures(*entry);
 		slDrawTex(canvas, entry->preview_tex,
 				  FRect(px(459, 59, 459, 59).min(),

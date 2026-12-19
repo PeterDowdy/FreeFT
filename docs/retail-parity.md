@@ -64,9 +64,20 @@ These are not gameplay differences, but they are not retail either:
   loaded.
 * Characters are FreeFT `.chr` XML files in `data/characters/` (SPECIAL, skills, tag skills,
   traits, perks, portrait, XP, kit). Retail writes its actor `.chr` to `user/char/`. The SP
-  character sheet's SAVE (shown, as in retail, only for a character made in the creator)
-  writes one there, and MP Create / Edit Char. read them. The MP premades come from
+  character sheet's SAVE (shown, as in retail, only for a character made in the creator) opens
+  retail's character file dialog (Save Character: the character and the `.chr` files, a file
+  name box, the invalid-name, no-name and overwrite prompts, DELETE) and writes
+  `data/characters/<name>.chr`; MP Create / Edit Char. read them. The MP premades come from
   `data/mp_pool.xml`, which `tools/extract_mp_pool.py` makes from the retail premade `.chr`
-  files (their tags, traits and bought skill points).
+  files (their tags, traits, bought skill points and base SPECIAL as stored, e.g. mp_dc04's
+  ST 11; the game adds the trait modifiers and clamps the current value to 1 .. racial
+  maximum + 2, as retail does).
+* Fonts: the retail `gui/font/fnt_*.png` strips are built into fonts as BOS.exe builds them
+  (cells start after their marker, every row kept, the space one column wider, `fnt_lite`
+  spacing -1 and `fnt_monitor_outline` -2), so text widths are retail's. One difference
+  remains: FreeFT's font code measures a string's last character by its glyph, so a
+  `fnt_monitor_outline` string measures 1 px wider than in retail (its glyphs overlap by
+  2 px, and cutting the glyph would lose ink). Centred text is placed by FreeFT's rounding
+  (half up) where a screen does not use retail's own rule (truncation, `retailTextPos`).
 * Movies are decoded by an external `ffmpeg`. Retail uses the Bink player.
 * `editor` (map / tile editor) and `lobby_server` are FreeFT programs, not retail ones.

@@ -89,6 +89,8 @@ struct MpRaceRules {
 const MpRaceRules &mpRaceRules(const string &race);
 // Empty if the SPECIAL fits the race's min / max and point pool, else the problem
 string mpSpecialError(const CustomSoldierDef &);
+// The SPECIAL without the Gain perks taken on the review sheet (Gain X +1, Death Sense PE +2)
+void mpCreatorSpecial(const CustomSoldierDef &, int special[7]);
 
 const char *specialStatName(int index);
 const char *specialStatShortName(int index);
@@ -120,17 +122,39 @@ bool loadChrNode(CXmlNode, CustomSoldierDef &out);
 // file without the skill gets)
 int mpSkillBaseline(const CustomSoldierDef &, int skill);
 vector<string> listChrFiles(const string &dir = "data/characters");
+// ui26: a retail premade's current SPECIAL from its .ent base (attributes 0..6, not clamped):
+// base + the trait modifiers, clamped to [1, racial max + 2] (0x6088d0: the race's statbase
+// max row, races.txt via 0x626e10 + 0x44). Only the current value is clamped: a base above
+// the racial max (mp_go02 PE 15, the ghoul's is 14; mp_ra04 human ST 11) or of 0 (the CH of
+// Gifted premades) stands. mp_dc04: ST 11 + Bruiser 2 = 13. `traits`: .chr ids or names
+void retailPremadeSpecial(const int base[7], const string &race, const vector<string> &traits,
+						  int out[7]);
 // ui25: the name plate of the character sheets (0x45d9d0 -> 0x64f5d0): the actor's Name, else
 // locale name_<Display Name>. Pool premades have no retail Name (their FreeFT name is the
 // Display Name), so they show the locale name ("Stein" for mp_hm04)
 string soldierSheetName(const CustomSoldierDef &);
 // ui25: the SP character sheet's SAVE (0x45a180 -> 0x4c4170 saveChar_title -> 0x4c4d80)
 // writes the actor to user/char/<name>.chr; FreeFT writes its own .chr format to
-// data/characters/<name>.chr, the folder MP Create / Edit Char. lists. The character's
+// data/characters/<name>.chr (ui26: the name typed in the dialog below), the folder MP Create
+// / Edit Char. lists. The character's
 // SPECIAL, skills, tags, traits, perks, portrait, XP and level-up state; no kit (the MP EQUIP
 // screen picks it)
 CustomSoldierDef soldierChrDef(const string &name, const SoldierRPG &);
-string soldierChrPath(const string &name);
+// ui26: retail's character file dialog of that SAVE (0x4c4170 with save set, back/saveload):
+// the character first (gui/misc/new_file, labelled with its sheet name), then each .chr of the
+// folder by file name without the extension (gui/misc/file); the info line ("Name:") is the
+// name of the character in the file (0x4c5db0 / 0x4c5720)
+struct ChrDialogEntry {
+	string label, file, info_name; // file: empty for the character's own entry
+};
+vector<ChrDialogEntry> chrDialogEntries(const string &sheet_name, const string &folder);
+// The file the dialog writes for a typed name: <folder>/<name>.chr (0x4c4d80, the name as typed)
+string chrDialogPath(const string &name, const string &folder);
+// 0x4c4d80's checks after OK, in its order: a character of invalid_save_chars (0x4bde80,
+// save_invalidFileName), an empty name (save_noFileName, no trimming), an existing file
+// (saveLoad_confirmOverwrite, YES / NO)
+enum class ChrSaveCheck { ok, invalid_chars, no_name, exists };
+ChrSaveCheck chrDialogCheck(const string &name, const string &folder);
 
 // Network form of a soldier (MP squads keep SPECIAL / skills / perks on the server).
 // load() clamps every value into its legal range.

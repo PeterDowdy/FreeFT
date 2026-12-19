@@ -9,12 +9,21 @@ DEFINE_ENUM(ResType, tile, sprite, font, texture, other);
 
 namespace fwk {
 struct FontData;
+class FontCore;
 class Image;
 }
 
 // Builds a font from a retail gui/font/fnt_*.png strip (magenta cell markers in row 0, glyphs
-// for characters 32, 33, ...). none when the image has no markers.
-Maybe<FontData> makeRetailBitmapFont(Image);
+// for characters 32, 33, ...) as BOS.exe does (res_manager.cpp, 0x77f0e0 / 0x77f2d0), with the
+// style font's spacing added to every advance. none when the image has no markers.
+Maybe<FontData> makeRetailBitmapFont(Image, int spacing = 0);
+// ui26: retail's spacing of a gui/font file as def_style loads it (0x7314c7..0x731a36):
+// fnt_lite -1, fnt_monitor_outline -2, others 0
+int retailFontSpacing(Str file);
+// ui26: retail text width (0x77fcb0): the sum of the characters' advances (glyph width +
+// spacing; none for a character without a glyph). Equals FreeFT's evalExtents width for every
+// retail font but fnt_monitor_outline, whose last character's glyph is 1 px wider
+int retailBitmapTextWidth(const FontCore &, Str text_utf8);
 
 // Only single instance allowed
 class ResManager {

@@ -15,8 +15,12 @@ Every program exits with status 0 when all its checks pass and 1 otherwise.
 Rule, formula and format checks against retail values (combat, character rules, perks, items,
 campaign graph, triggers, saves, multiplayer messages, the MP review sheet and character creator
 layouts and their text alignment, the 18 MP skills, tag skills and portraits in `.chr` files
-and on the wire, the premades' tags and traits, effective skills past 300, and more). Most need only the repository's
-own `data/`; the output ends with a "finished" line, and a failed check prints `FAIL`.
+and on the wire, the premades' tags, traits and SPECIAL, the SP sheet's character file dialog,
+effective skills past 300, retail font metrics, and more). Most need only the repository's
+own `data/`; the output ends with a "finished" line, and a failed check prints `FAIL`. Run from
+a folder whose `data/gui/font/` holds the converted retail fonts, the font test also checks
+sample string widths of all six `fnt_*` strips against values worked out from retail's rules
+("retail font strips checked: 6 of 6").
 
 ## freeft_sp_test: single-player checks on the converted maps
 

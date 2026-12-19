@@ -3155,7 +3155,8 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 			return;
 		}
 		// Custom characters follow the retail creator's racial SPECIAL limits and point pool
-		if(!premade) {
+		// (a leveled premade keeps retail's SPECIAL, ui26)
+		if(!premade && !premadeSpecialOrigin(def)) {
 			if(string err = mpSpecialError(def); !err.empty()) {
 				sendSystemMessage(client_id, format("Invalid character %: %", def.name, err));
 				return;

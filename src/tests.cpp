@@ -1340,7 +1340,8 @@ void testMpServerOptions() {
 	for(const auto &premade : pool)
 		if(premade.name == "mp_hm04")
 			hm04 = &premade;
-	CHECK(hm04 && hm04->special[0] == 6 && hm04->special[1] == 8 && hm04->hp_bonus == 24);
+	// ui26: retail base ST 6 / PE 8 + Gifted (+1 each, 0x6080c0) = current 7 / 9 (0x6088d0)
+	CHECK(hm04 && hm04->special[0] == 7 && hm04->special[1] == 9 && hm04->hp_bonus == 24);
 	CHECK(hm04->weapon_id == "sniper_rifle" && hm04->armour_id == "metal");
 	CHECK(!hm04->perks.empty() && hm04->perks[0] == "awareness");
 	CustomSoldierDef renamed = *hm04;
@@ -1350,7 +1351,7 @@ void testMpServerOptions() {
 	CHECK(findPremade(renamed) == hm04);
 	renamed.special[0]++;
 	CHECK(findPremade(renamed) == nullptr);
-	CHECK(soldierMaxHitPoints(*hm04) == 15 + 6 + 12 + 24);
+	CHECK(soldierMaxHitPoints(*hm04) == 15 + 7 + 14 + 24); // current ST / EN (Gifted)
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -2483,14 +2484,14 @@ static void testUi8RetailBitmapFont() {
 	CHECK(font.hasValue());
 	if(font) {
 		const auto &glyphs = font->core.glyphs();
-		CHECK(glyphs.size() == 3);
 		auto space = glyphs.find(32), bang = glyphs.find(33), quote = glyphs.find(34);
 		CHECK(space && bang && quote);
 		if(space && bang && quote) {
 			// ui10: the space advances 1 px more than its cell (retail word gaps, r4_tutor_long_text)
 			CHECK(space->value.x_advance == 4 && bang->value.x_advance == 4 &&
 				  quote->value.x_advance == 2);
-			CHECK(bang->value.tex_pos == short2(3, 1) && bang->value.size == short2(4, 3));
+			// ui26: cells start after their marker and keep every row (0x77f0e0 / 0x77f2d0)
+			CHECK(bang->value.tex_pos == short2(4, 0) && bang->value.size == short2(4, 4));
 		}
 		CHECK(font->core.lineHeight() == 4);
 		// the marker row is cleared so it never shows
@@ -6309,7 +6310,6 @@ static void testUi25SheetTextAndChrTags() {
 	CHECK(chr.name == "Max Stone" && chr.traits == vector<string>({"gifted"}) && chr.tag_skills == rpg.tag_skills &&
 		  chr.portrait == "CORE_prefab4" && chr.xp == 1200 && chr.special[5] == rpg.agi &&
 		  chr.skills[12] == rpg.skills[12] && chr.items.empty());
-	CHECK(soldierChrPath("Max Stone") == "data/characters/max_stone.chr");
 	CHECK(saveChrFile(path, chr) && loadChrFile(path, got) && got.tag_skills == rpg.tag_skills &&
 		  got.traits == chr.traits && got.skills[2] == rpg.skills[2]);
 	std::filesystem::remove(path);
@@ -6358,6 +6358,161 @@ static void testFin24AITurnAndClimb() {
 	g_passed++;
 	printf("  PASS\n");
 }
+
+static void testUi26ChrDialogAndPremadeSpecial() {
+	printf("Testing ui26 .chr save dialog (0x4c4170 / 0x4c4d80) and premade SPECIAL (0x6080c0 / 0x6088d0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	string dir = (fs::temp_directory_path() / "freeft_ui26_chr").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	// The character first (its sheet name), then each .chr by file name; the info line is the
+	// name of the character in the file
+	CustomSoldierDef def;
+	def.name = "Max Stone";
+	CHECK(saveChrFile(dir + "/Alpha.chr", def));
+	def.name = "Betty";
+	CHECK(saveChrFile(dir + "/bravo.chr", def));
+	auto entries = chrDialogEntries("Rex", dir);
+	CHECK(entries.size() == 3 && entries[0].label == "Rex" && entries[0].file.empty() &&
+		  entries[0].info_name == "Rex");
+	CHECK(entries[1].label == "Alpha" && entries[1].file == "Alpha" && entries[1].info_name == "Max Stone");
+	CHECK(entries[2].label == "bravo" && entries[2].info_name == "Betty");
+	// 0x4c4d80's checks: invalid characters first, then empty (no trimming), then overwrite
+	CHECK(chrDialogPath("Rex Two", dir) == dir + "/Rex Two.chr");
+	CHECK(chrDialogCheck("Rex", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck("Rex Two", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck(" ", dir) == ChrSaveCheck::ok);
+	CHECK(chrDialogCheck("", dir) == ChrSaveCheck::no_name);
+	CHECK(chrDialogCheck("a/b", dir) == ChrSaveCheck::invalid_chars);
+	CHECK(chrDialogCheck("what?", dir) == ChrSaveCheck::invalid_chars);
+	CHECK(chrDialogCheck("Alpha", dir) == ChrSaveCheck::exists);
+	fs::remove_all(dir, ec);
+
+	// Premade SPECIAL: the retail base (attributes 0..6) + trait modifiers (0x6080c0: Bruiser
+	// ST +2, Small Frame AG +1, Gifted +1 each), clamped to [1, racial max + 2] (0x6088d0)
+	int out[7];
+	const int dc04[7] = {11, 5, 8, 1, 1, 10, 4};
+	retailPremadeSpecial(dc04, "deathclaw", {"bruiser", "heavy_handed"}, out);
+	CHECK(out[0] == 13 && out[5] == 10);
+	const int go04[7] = {5, 8, 5, 0, 12, 5, 7};
+	retailPremadeSpecial(go04, "ghoul", {"bloody_mess", "gifted"}, out);
+	CHECK(out[3] == 1 && out[4] == 13 && out[0] == 6);
+	const int go02[7] = {5, 15, 5, 1, 5, 6, 5};
+	retailPremadeSpecial(go02, "ghoul", {}, out);
+	CHECK(out[1] == 15); // above the ghoul's PE 14, within 14 + 2
+	const int high[7] = {20, 0, 5, 5, 5, 5, 5};
+	retailPremadeSpecial(high, "human", {}, out);
+	CHECK(out[0] == 12 && out[1] == 1);
+	retailPremadeSpecial(high, "human", {"Gifted"}, out); // names work as well as ids
+	CHECK(out[0] == 12 && out[1] == 1 && out[2] == 6);
+	// data/mp_pool.xml keeps the base unclamped (base="1") and the loader applies the rule
+	const auto &pool = mpPremadePool();
+	const CustomSoldierDef *pd04 = nullptr, *pgo04 = nullptr;
+	for(const auto &p : pool) {
+		if(p.name == "mp_dc04")
+			pd04 = &p;
+		if(p.name == "mp_go04")
+			pgo04 = &p;
+	}
+	CHECK(pd04 && pd04->special[0] == 13 && pd04->special[5] == 10);
+	CHECK(pgo04 && pgo04->special[3] == 1 && pgo04->special[4] == 13);
+	// A leveled premade keeps retail's SPECIAL (outside the creator's limits): the server
+	// accepts it by its premade origin (premadeSpecialOrigin), a custom one is checked
+	if(pd04) {
+		CustomSoldierDef leveled = *pd04;
+		leveled.name = "Claw";
+		leveled.perks.push_back("gain_strength");
+		leveled.special[0]++;
+		CHECK(!mpSpecialError(leveled).empty() && premadeSpecialOrigin(leveled) == pd04);
+		leveled.special[1]++;
+		CHECK(premadeSpecialOrigin(leveled) == nullptr);
+	}
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi26RetailFontMetrics() {
+	printf("Testing ui26 retail font metrics (0x77f0e0, 0x77f2d0, 0x77fcb0)...\n");
+	// Markers at 0, 3, 7, 9 (width 10): bounds 0, 4, 8, 10; row 0 ink kept, markers cleared
+	auto make = [](int spacing) {
+		Image img(int2(10, 4), IColor(255, 255, 255, 0));
+		auto px = img.pixels<IColor>();
+		for(int x : {0, 3, 7, 9})
+			px(int2(x, 0)) = IColor(255, 0, 255, 0);
+		px(int2(5, 0)) = IColor(255, 255, 255, 255); // ink in row 0 of '!'
+		return makeRetailBitmapFont(std::move(img), spacing);
+	};
+	auto font = make(0);
+	CHECK(font.hasValue());
+	if(font) {
+		const auto &core = font->core;
+		CHECK(font->image.pixels<IColor>()(int2(5, 0)).a == 255);
+		CHECK(font->image.pixels<IColor>()(int2(3, 0)).a == 0);
+		auto space = core.glyphs().find(32), bang = core.glyphs().find(33);
+		CHECK(space && space->value.tex_pos == short2(0, 0) && space->value.size == short2(4, 4));
+		CHECK(bang && bang->value.tex_pos == short2(4, 0) && bang->value.size == short2(4, 4));
+		CHECK(core.lineHeight() == 4);
+		// width = sum of glyph widths; no glyph ('#', a tab, 255): nothing (0x77fad0)
+		CHECK(retailBitmapTextWidth(core, " !\"") == 10);
+		CHECK(retailBitmapTextWidth(core, "!#\t!") == 8);
+		CHECK(core.evalExtents(U"!#\t!").width() == 8 && core.evalExtents(U" !\"").width() == 10);
+	}
+	// fnt_lite (-1): advance and quad width - 1; fnt_monitor_outline (-2): advance - 2, quad
+	// width - 1 (keeps the ink), so only its last character's extent is 1 px wider
+	CHECK(retailFontSpacing("fnt_lite") == -1 && retailFontSpacing("fnt_monitor_outline") == -2 &&
+		  retailFontSpacing("fnt_monitor") == 0 && retailFontSpacing("fnt_medium") == 0);
+	if(auto lite = make(-1)) {
+		auto bang = lite->core.glyphs().find(33);
+		CHECK(bang && bang->value.x_advance == 3 && bang->value.size == short2(3, 4));
+		CHECK(retailBitmapTextWidth(lite->core, " !\"") == 7);
+		CHECK(lite->core.evalExtents(U" !\"").width() == 7);
+	}
+	if(auto outline = make(-2)) {
+		auto bang = outline->core.glyphs().find(33);
+		CHECK(bang && bang->value.x_advance == 2 && bang->value.size == short2(3, 4));
+		CHECK(retailBitmapTextWidth(outline->core, "!!") == 4);
+		CHECK(outline->core.evalExtents(U"!!").width() == 5);
+	}
+	// The retail strips (when the converted data is in data/gui/font): sample widths computed
+	// from retail's rules (bounds 0 and marker + 1, + spacing per character) outside FreeFT
+	struct Sample {
+		const char *file;
+		int height, widths[6];
+	};
+	const Sample samples[] = {
+		{"fnt_monitor", 10, {33, 107, 133, 102, 110, 173}},
+		{"fnt_medium", 18, {43, 157, 193, 141, 147, 252}},
+		{"fnt_large", 28, {44, 179, 212, 175, 174, 296}},
+		{"fnt_lite", 11, {27, 99, 120, 91, 92, 158}},
+		{"fnt_tallthin", 31, {31, 128, 157, 119, 127, 210}},
+		{"fnt_monitor_outline", 12, {33, 105, 131, 100, 108, 169}},
+	};
+	const char *texts[6] = {"SAVE",			   "Name: Max Stone",  "Basic Ranged Combat",
+							"Small Guns 105%", "Hit Points 45/45", "The quick brown fox jumps"};
+	int checked = 0;
+	for(auto &sample : samples) {
+		string path = format("data/gui/font/%.png", sample.file);
+		if(!access(path))
+			continue;
+		auto img = Image::load(path);
+		CHECK(img.hasValue());
+		if(!img)
+			continue;
+		auto data = makeRetailBitmapFont(std::move(*img), retailFontSpacing(sample.file));
+		CHECK(data.hasValue());
+		if(!data)
+			continue;
+		CHECK(data->core.lineHeight() == sample.height);
+		bool outline = Str(sample.file) == "fnt_monitor_outline";
+		for(int i = 0; i < 6; i++) {
+			CHECK(retailBitmapTextWidth(data->core, texts[i]) == sample.widths[i]);
+			auto text32 = toUTF32(texts[i]);
+			CHECK(data->core.evalExtents(*text32).width() == sample.widths[i] + (outline ? 1 : 0));
+		}
+		checked++;
+	}
+	printf("  retail font strips checked: %d of 6 (data/gui/font)\n", checked);
+	g_passed++; printf("  PASS\n"); }
 
 static void testFin25ClimbCommandsCursor() {
 	printf("Testing fin25 climb commands (0x5747e0), hanging test (0x541cf0), move cursor AP "
@@ -6568,6 +6723,8 @@ int main() {
 	testUi24EffectiveSkillNoCap();
 	testUi25SheetTextAndChrTags();
 	testFin24AITurnAndClimb();
+	testUi26ChrDialogAndPremadeSpecial();
+	testUi26RetailFontMetrics();
 	testFin25ClimbCommandsCursor();
 	testFin26CommandQueueDelay();
 
