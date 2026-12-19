@@ -25,4 +25,15 @@ RetailDialDef retailGameOptionDial(int idx);
 void drawRetailDialPlate(Canvas2D &, const FRect &plate, const string &title,
 						 CSpan<string> options, int value, float alpha = 1.0f, bool hover = false);
 
+// Retail Display Mode list (optionsDisplay_mode): green "W x H x 32" rows in the wide CRT of
+// back/options_display.zar (800x483, mapped into `body`). Retail lists the driver's 800x600 and
+// 1024x768 modes; FreeFT's larger window sizes follow them. FreeFT renders 32 bpp only.
+vector<int2> retailDisplayModes(int2 current);
+string retailDisplayModeLabel(int2 res);
+FRect retailDisplayModeRowRect(int idx, const FRect &body);
+// Row under `pos`, or -1
+int retailDisplayModeAt(float2 pos, const FRect &body, int count);
+void drawRetailDisplayModeList(Canvas2D &, const FRect &body, CSpan<int2> modes, int2 selected,
+							   float alpha = 1.0f);
+
 }

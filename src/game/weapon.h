@@ -96,6 +96,8 @@ struct WeaponProto : public ProtoImpl<WeaponProto, ItemProto, ProtoId::weapon> {
 	int apCost(AttackMode) const;
 	// Maximum range in FreeFT units (retail per-mode range, else projectile / impact range)
 	float maxRange(AttackMode) const;
+	// Range as the retail item screens print it ("Rng: 20"): retail tiles, the longest mode.
+	int retailDisplayRange() const;
 	bool canCallShot(AttackMode) const;
 	float modeDamageMult(AttackMode) const;
 	int ammoUsage(AttackMode) const;

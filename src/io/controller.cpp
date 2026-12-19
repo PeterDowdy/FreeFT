@@ -7,6 +7,7 @@
 #include "game/actor.h"
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
+#include "game/retail_effects.h"
 #include "game/container.h"
 #include "game/combat_rules.h"
 #include "game/path.h"
@@ -327,20 +328,6 @@ static const char *bunkerNameForTier(int tier) {
 	}
 }
 
-static const char *quartermasterNameForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return "Quartermaster Caligari";
-	case 3:
-		return "Quartermaster Arugula";
-	case 4:
-		return "Quartermaster Hassan";
-	case 5:
-		return "Quartermaster Foletto";
-	default:
-		return "Quartermaster Octavius";
-	}
-}
 
 static const char *mechanicNameForTier(int tier) {
 	switch(clamp(tier, 1, 5)) {
@@ -821,24 +808,24 @@ static LootLayout lootLayout(float2 vp_size) {
 	return out;
 }
 
-// Retail barter: the loot screen's two item columns (lequip x 0-190 = soldier, rloot x 212-401 =
-// trader) with back/Barter (422x292, BOS.exe's only barter art) over the centre: its left CRT is
-// the soldier's offer, its right CRT the trader's offer.
+// Retail barter (retail_lab ROUND 3 shot r3_barter3): the loot screen's two item columns (lequip
+// x 0-190 = soldier, rloot x 612-800 = trader) and CRTs (soldier stats / trader), with
+// back/Barter (422x292) over the lower centre: the soldier's offer box, the vault emblem, the
+// trader's offer box with their $ totals, and OFFER / DONE.
 struct BarterLayout : LootLayout {
 	static constexpr int offer_cols = 2, offer_rows = 3, offer_page = offer_cols * offer_rows;
-	FRect barter() const { return FRect(origin + float2(190.0f, 0.0f), origin + float2(612.0f, 292.0f)); }
+	FRect barter() const { return FRect(origin + float2(190.0f, 180.0f), origin + float2(612.0f, 472.0f)); }
 	FRect offerCell(bool trader, int i) const {
-		float x = (trader ? 482.0f : 202.0f) + float(i % offer_cols) * 60.0f;
-		float y = 26.0f + float(i / offer_cols) * 56.0f;
-		return FRect(origin + float2(x, y), origin + float2(x + 56.0f, y + 52.0f));
+		float x = (trader ? 486.0f : 200.0f) + float(i % offer_cols) * 60.0f;
+		float y = 200.0f + float(i / offer_cols) * 58.0f;
+		return FRect(origin + float2(x, y), origin + float2(x + 56.0f, y + 54.0f));
 	}
 	FRect offerValue(bool trader) const {
-		float x = trader ? 480.0f : 200.0f;
-		return FRect(origin + float2(x, 196.0f), origin + float2(x + 122.0f, 218.0f));
+		float x = trader ? 498.0f : 212.0f;
+		return FRect(origin + float2(x, 382.0f), origin + float2(x + 100.0f, 402.0f));
 	}
-	FRect info() const { return FRect(origin + float2(204.0f, 238.0f), origin + float2(598.0f, 286.0f)); }
-	FRect offer() const { return done(); }
-	FRect close() const { return FRect(origin + float2(447.0f, 426.0f), origin + float2(557.0f, 452.0f)); }
+	FRect offer() const { return FRect(origin + float2(223.0f, 436.0f), origin + float2(346.0f, 458.0f)); }
+	FRect close() const { return FRect(origin + float2(441.0f, 436.0f), origin + float2(564.0f, 458.0f)); }
 };
 
 static BarterLayout barterLayout(float2 vp_size) {
@@ -924,18 +911,6 @@ static FRect tutorialDoneBtnRect(const FRect &panel) {
 				 panel.x() + w * (368.0f / 400.0f), panel.y() + h * (446.0f / 472.0f));
 }
 
-static int defaultStockFallbackCost(ProtoId proto_type) {
-	switch(proto_type) {
-	case ProtoId::weapon:
-		return 400;
-	case ProtoId::armour:
-		return 500;
-	case ProtoId::ammo:
-		return 120;
-	default:
-		return 120;
-	}
-}
 
 static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
 	int p = clamp(page, 0, s_world_map_pages_count - 1);
@@ -996,97 +971,6 @@ static bool isWorldNodeUnlocked(const CampaignState &state, int page, int idx, S
 			return true;
 	}
 	return false;
-}
-
-static void nextUncompletedMissionBriefing(const CampaignState &state, int bunker_tier,
-										   string &out_officer, string &out_text) {
-	out_officer = bunker_tier >= 3 ? "General Dekker" : "General Barnaky";
-	for(int p = 0; p < s_world_map_pages_count; p++) {
-		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			const auto &node = s_world_map_pages[p][i];
-			if(!Str(node.map_file).startsWith("mission"))
-				continue;
-			if(!isMissionCompleted(state.completed_missions, node.map_file)) {
-				string stem = mapStem(node.map_file);
-				const char *summary =
-					"Hostile forces control the sector. Eliminate all enemy resistance, protect "
-					"allied personnel, and complete mission objectives.";
-				if(stem == "mission01")
-					summary = "Raiders have overrun the tribal settlement at Brahmin Wood. "
-							  "Recruit your squad, gear up, and eliminate the raider leaders.";
-				else if(stem == "mission02")
-					summary = "Freeport has fallen to Raider forces. Rescue the village elders "
-							  "and clear the town.";
-				else if(stem == "mission03")
-					summary = "The Raider stronghold at Rock Falls holds our missing scouts. "
-							  "Assault the compound and recover all prisoners.";
-				else if(stem == "mission04")
-					summary = "Intercept and destroy the Raider supply convoy passing through "
-							  "Macomb before they reinforce the region.";
-				else if(stem == "mission05")
-					summary = "Investigate the ancient Peoria vault complex and neutralize the "
-							  "automated defenses.";
-				else if(stem == "mission06")
-					summary = "Beastlords have laid siege to Quincy. Defend the Ghoul Mayor "
-							  "and drive the Beastlords back.";
-				else if(stem == "mission07")
-					summary = "Track the Beastlord elders to their lair at Mardin and eliminate "
-							  "their leadership.";
-				else if(stem == "mission08")
-					summary = "Super Mutants have ambushed a Brotherhood patrol in St. Louis. "
-							  "Rescue General Barnaky's unit and hold the ruins.";
-				else if(stem == "mission09")
-					summary = "Disable the Super Mutant power generators in Jefferson before "
-							  "their armored assault launches.";
-				else if(stem == "mission10")
-					summary = "Protect the nuclear warhead in Kansas City from Super Mutant "
-							  "raiders led by Gammorin's lieutenants.";
-				else if(stem == "mission11")
-					summary = "Assault the Super Mutant fortress at Osceola and confront "
-							  "Gammorin's inner guard.";
-				else if(stem == "mission12")
-					summary = "Investigate the Reaver stronghold at Junction City and recover "
-							  "their energy technology.";
-				else if(stem == "mission15")
-					summary = "Reavers in Springfield are under attack by the Calculator's "
-							  "robot legions. Secure the town and salvage intelligence.";
-				else if(stem == "mission16")
-					summary = "Clear the robotic patrols occupying Coldwater and secure the "
-							  "western approach.";
-				else if(stem == "mission17")
-					summary = "Free the Reaver elders trapped in Newton and sabotage the "
-							  "Calculator's relay installations.";
-				else if(stem == "mission19")
-					summary = "Destroy the Calculator's robot repair facility in Canyon City "
-							  "to cut off enemy reinforcements.";
-				else if(stem == "mission21")
-					summary = "Infiltrate the Buena Vista power plant and shut down the "
-							  "Calculator's regional power grid.";
-				else if(stem == "mission22")
-					summary = "Eliminate the Behemoth robot divisions staging at Scott City.";
-				else if(stem == "mission23")
-					summary = "Recover the EMP schematics from Great Bend while fending off "
-							  "heavy robotic resistance.";
-				else if(stem == "mission24")
-					summary = "Push through the Gunnison industrial sector to clear the path "
-							  "to Cheyenne Mountain.";
-				else if(stem == "mission25")
-					summary = "Breach the outer bunker defenses of Cheyenne Mountain and open "
-							  "the blast doors to Vault 0.";
-				else if(stem == "mission26")
-					summary = "Enter Vault 0, defeat the Calculator's final guardians, and "
-							  "decide the fate of the Midwest Wasteland.";
-
-				out_text = stdFormat(
-					"%s: %s\n\n%s\n\nGear up with %s, check your squad at the Recruitmaster, "
-					"and deploy via [M] World Map.",
-					node.subtitle, node.name, summary, quartermasterNameForTier(bunker_tier));
-				return;
-			}
-		}
-	}
-	out_text = "Outstanding work, Soldier. All 22 Midwest Brotherhood operations are complete! "
-			   "You may revisit any sector via [M] World Map.";
 }
 
 template <class VM> static string trySpeechForActor(const VM &vm, const string &tag) {
@@ -1406,18 +1290,6 @@ static string tacticalMapTitle(Str map_name) {
 	return toUpperStr(titleCaseIdentifier(stem));
 }
 
-static int itemSellPrice(ItemType type) {
-	switch(type) {
-	case ItemType::weapon:
-		return 200;
-	case ItemType::armour:
-		return 250;
-	case ItemType::ammo:
-		return 50;
-	default:
-		return 50;
-	}
-}
 
 template <class T> static T *asPtr(T *p) { return p; }
 template <class T> static T *asPtr(T &r) { return &r; }
@@ -1539,47 +1411,6 @@ static string findBriefingVoiceoverPath(Str map_name) {
 		}
 	}
 	return "";
-}
-
-struct TopBarItem {
-	FRect rect;
-	string label;
-	int action_id; // 0=map, 1=recruit, 2=merchant, 3=medic, 4=briefing, -1=scrip badge
-};
-
-static vector<TopBarItem> layoutBunkerTopBar(float2 vp_size, const Font &font, int scrip,
-											 bool has_squad_bar) {
-	vector<pair<string, int>> specs = {
-		{"[M] World Map", 0},
-		{"[B] Recruit", 1},
-		{"[K] Merchant", 2},
-		{"[N] Medic", 3},
-		{"[J] Briefing", 4},
-		{stdFormat("Scrip: %d", scrip), -1},
-	};
-	float pad_x = 10.0f, pad_y = 5.0f, gap = 6.0f;
-	float total_w = 0.0f;
-	vector<float2> sizes;
-	sizes.reserve(specs.size());
-	for(const auto &s : specs) {
-		float2 sz = float2(font.evalExtents(s.first).size());
-		sizes.push_back(sz);
-		total_w += sz.x + pad_x * 2.0f;
-	}
-	total_w += gap * float((int)specs.size() - 1);
-
-	float x = max(12.0f, (vp_size.x - total_w) * 0.5f);
-	float y = has_squad_bar ? 46.0f : 12.0f;
-
-	vector<TopBarItem> out;
-	out.reserve(specs.size());
-	for(size_t i = 0; i < specs.size(); i++) {
-		float w = sizes[i].x + pad_x * 2.0f;
-		float h = sizes[i].y + pad_y * 2.0f;
-		out.push_back({FRect(float2(x, y), float2(x + w, y + h)), specs[i].first, specs[i].second});
-		x += w + gap;
-	}
-	return out;
 }
 
 Controller::Controller(GfxDevice &gfx_device, PWorld world)
@@ -1712,7 +1543,7 @@ Controller::~Controller() {
 
 bool Controller::isSimulationPaused() const {
 	const auto *sp = singlePlayerMode();
-	return m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none ||
+	return m_tactical_pause || m_dialogue_open || m_speech.open || m_hub_modal != HubModal::none ||
 		   m_video_player.isPlaying() || (sp && (sp->isDebriefPending() || sp->isMissionFailed())) ||
 		   (m_hud && (m_hud->selectedLayer() == hud::layer_options ||
 					  (sp && m_hud->selectedLayer() == hud::layer_inventory)));
@@ -1955,50 +1786,42 @@ void Controller::revertCharSheetSkills() {
 	m_charsheet_alloc_history.clear();
 }
 
-void Controller::triggerBunkerMedic() {
-	if(auto *sp = singlePlayerMode())
-		sp->healSquad();
-	showDialogue("Bunker Medic", "Squad patched up and cleared for duty, Initiate.");
-}
-
-void Controller::triggerBunkerBriefing() {
-	int tier = currentBunkerTier(m_world->mapName());
-	string officer, text;
-	nextUncompletedMissionBriefing(SinglePlayerMode::campaignState(), tier, officer, text);
-	showDialogue(std::move(officer), std::move(text));
-}
-
-bool Controller::handleBunkerTopBarClick(float2 pos) {
-	if(!isBunkerMap())
-		return false;
-	auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(m_gfx_device.window_ref->size());
-	auto items = layoutBunkerTopBar(vp_size, font, SinglePlayerMode::campaignState().scrip,
-									sp && sp->pcCount() > 1);
-	for(const auto &item : items) {
-		if(item.action_id >= 0 && pointInRect(pos, item.rect)) {
-			switch(item.action_id) {
-			case 0:
-				openHubModal(HubModal::world_map);
-				break;
-			case 1:
-				openHubModal(HubModal::recruit);
-				break;
-			case 2:
-				openHubModal(HubModal::merchant);
-				break;
-			case 3:
-				triggerBunkerMedic();
-				break;
-			case 4:
-				triggerBunkerBriefing();
+// Retail: a General (Is General) opens the Pip-Boy with the briefings of the missions he has
+// opened (BOS.exe 0x4cf4b0 -> WPipboy gui mode 0xb); the bunker Pip-Boy shows the same list.
+void Controller::openGeneralPipboy() {
+	const auto &state = SinglePlayerMode::campaignState();
+	string body;
+	std::set<string> seen;
+	for(int p = 0; p < s_world_map_pages_count; p++)
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+			const auto &node = s_world_map_pages[p][i];
+			string stem = mapStem(node.map_file);
+			if(!Str(stem).startsWith("mission") || !seen.insert(stem).second)
+				continue;
+			if(isMissionCompleted(state.completed_missions, node.map_file) ||
+			   !isWorldNodeUnlocked(state, p, i, m_world->mapName()))
+				continue;
+			std::map<string, string> strings;
+			std::error_code ec;
+			for(fs::path dir : {fs::path(ResManager::instance().dataPath()) / "locale" / "missions" / stem,
+								fs::path("data") / "locale" / "missions" / stem}) {
+				if(!fs::is_directory(dir, ec))
+					continue;
+				for(const auto &entry : fs::directory_iterator(dir, ec))
+					if(entry.is_regular_file(ec) &&
+					   toLowerCopy(entry.path().extension().string()) == ".txt")
+						parseLocaleText(readLocaleFileBytes(entry.path()), strings);
 				break;
 			}
-			return true;
+			auto it = strings.find("MISSION_BRIEF");
+			if(it == strings.end() || it->second.empty())
+				continue;
+			if(!body.empty())
+				body += "\n\n";
+			body += it->second;
 		}
-	}
-	return false;
+	m_pipboy_is_premission = false;
+	showDialogue("PIP-BOY 2000 B.E. - BRIEFINGS", body.empty() ? string(" ") : body);
 }
 
 void Controller::handleHubModalInput(const InputEvent &event) {
@@ -2120,132 +1943,75 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 	} else if(m_hub_modal == HubModal::merchant) {
-		auto stock = BunkerRoster::buildQuartermasterStock(state.quartermaster_tags,
-															sp->unlockedQuartermasterItems());
+		// Retail barter (WBarterTable): click an item to put its stack on (or take it off) the
+		// tables; OFFER swaps the tables when the soldier's side is worth at least the trader's,
+		// GAMBLE (gambling traders) bets them. Items on the tables leave their columns.
+		auto stock = barterTraderStock();
 		Actor *actor = getActor();
 		int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
+		const Actor *npc = m_world->refEntity<Actor>(m_barter_trader);
+		bool in_scrip = !npc || (npc->retailNpc() & (Actor::npc_barter_scrip | Actor::npc_quarter_master));
+		bool qm = barterTraderIsQM();
 
-		auto computeStockPrice = [&](const auto &item_def) -> int {
-			int buy_price = 0;
-			ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
-			if(pidx.isValid()) {
-				buy_price = sp->itemBuyPrice(Item(pidx));
-				if(buy_price > 0 && item_def.proto_type == ProtoId::ammo && item_def.count > 1)
-					buy_price *= max(1, item_def.count / 10);
+		auto offeredFrom = [&](bool trader, int idx) {
+			for(const auto &e : trader ? m_barter.trader_offer : m_barter.player_offer)
+				if(e.source_index == idx && !e.auto_scrip)
+					return true;
+			return false;
+		};
+		auto stage = [&](bool trader, int idx) {
+			const Item *item = nullptr;
+			int count = 0;
+			if(trader) {
+				if(idx < 0 || idx >= (int)stock.size())
+					return;
+				item = &stock[idx].item;
+				count = stock[idx].count;
+			} else {
+				if(!actor || idx < 0 || idx >= inv_size)
+					return;
+				item = &actor->inventory()[idx].item;
+				count = actor->inventory()[idx].count;
 			}
-			if(buy_price <= 0)
-				buy_price = sp->barterBuyPrice(defaultStockFallbackCost(item_def.proto_type));
-			return buy_price;
-		};
-
-		auto computeInvSellPrice = [&](const ActorInventory::Entry &entry) -> int {
-			int price = sp->itemSellPrice(entry.item);
-			if(price <= 0)
-				price = sp->barterSellPrice(itemSellPrice(entry.item.type()));
-			if(entry.item.type() == ItemType::ammo && entry.count > 1)
-				price *= max(1, entry.count / 10);
-			return price;
-		};
-
-		auto stageTraderItem = [&](int stock_idx) {
-			if(stock_idx < 0 || stock_idx >= (int)stock.size())
+			// Only the trader's currency is taken: pull tabs, or BOS scrip for Brotherhood
+			// traders (quartermasters make their scrip change themselves)
+			bool scrip = item->id() == "brotherhood_scrip", tabs = item->id() == "ringpulls";
+			if((tabs && in_scrip) || (scrip && !in_scrip) || (scrip && qm)) {
+				m_modal_status = locale::get("barter_badItem", "I'm not interested in that");
 				return;
-			const auto &item_def = stock[stock_idx];
+			}
 			hud::BarterOfferEntry oe;
-			oe.label = item_def.label;
-			oe.proto_id = item_def.proto_id;
-			oe.proto_type = item_def.proto_type;
-			oe.count = item_def.count;
-			oe.unit_value = computeStockPrice(item_def);
-			oe.source_index = stock_idx;
-			m_barter.addTraderOffer(oe);
+			oe.label = item->name().empty() ? item->id() : item->name();
+			oe.proto_id = item->id();
+			oe.proto_type = item->proto().protoId();
+			oe.count = count;
+			oe.source_index = idx;
+			m_modal_status.clear();
+			if(trader)
+				m_barter.addTraderOffer(oe);
+			else
+				m_barter.addPlayerOffer(oe);
+			refreshBarterTable();
 		};
 
-		auto stagePlayerItem = [&](int inv_idx) {
-			if(!actor || actor->isDead())
-				return;
-			const auto &inv = actor->inventory();
-			if(inv_idx < 0 || inv_idx >= inv.size())
-				return;
-			const auto &entry = inv[inv_idx];
-			hud::BarterOfferEntry oe;
-			oe.label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			oe.proto_id = entry.item.id();
-			oe.proto_type = entry.item.proto().protoId();
-			// The whole stack goes on the table (it leaves the soldier's column while offered)
-			oe.count = entry.count;
-			oe.unit_value = computeInvSellPrice(entry) *
-							(entry.item.type() == ItemType::ammo ? 1 : max(1, entry.count));
-			oe.source_index = inv_idx;
-			m_barter.addPlayerOffer(oe);
-		};
-
-		auto confirmBarterTrade = [&]() {
-			if(!m_barter.hasOffers()) {
-				m_modal_status = "No items staged on the barter table.";
-				return;
-			}
-			if(!actor || actor->isDead()) {
-				m_modal_status = "No living active squad member.";
-				return;
-			}
-			int net = m_barter.netBalance();
-			if(net < 0 && state.scrip < -net) {
-				m_modal_status =
-					stdFormat("Need %d more Scrip to balance trade.", -net - state.scrip);
-				return;
-			}
-			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(inv.size() + (int)m_barter.trader_offer.size() >= Inventory::max_entries) {
-				m_modal_status = "Inventory full: cannot fit all traded items.";
-				return;
-			}
-			// Remove player offered items from highest index down to keep indices valid.
-			vector<hud::BarterOfferEntry> sorted_player = m_barter.player_offer;
-			std::sort(sorted_player.begin(), sorted_player.end(),
-					  [](const hud::BarterOfferEntry &a, const hud::BarterOfferEntry &b) {
-						  return a.source_index > b.source_index;
-					  });
-			for(const auto &po : sorted_player) {
-				if(po.source_index >= 0 && po.source_index < inv.size())
-					inv.remove(po.source_index, po.count);
-			}
-			int added = 0;
-			for(const auto &to : m_barter.trader_offer) {
-				ProtoIndex pidx = findProto(to.proto_id, to.proto_type);
-				if(pidx.isValid() && inv.add(Item(pidx), to.count) != -1)
-					added++;
-			}
-			state.scrip += net;
-			m_barter.clearOffers();
-			m_merchant_sell_scroll = 0;
-			m_modal_status = stdFormat("Balanced trade complete! (%d received, Net: %+d Scrip)",
-									   added, net);
-		};
-
-		// Retail barter: click an item to put it on (or take it off) the offer CRTs, OFFER makes
-		// the trade. The soldier's offered items leave his column while they are on the table.
 		BarterLayout lay = barterLayout(vp_size);
 		constexpr int page = BarterLayout::per_page, step = BarterLayout::cols;
-		auto visibleInv = [&]() {
+		auto visible = [&](bool trader) {
 			vector<int> out;
-			for(int i = 0; i < inv_size; i++) {
-				bool offered = false;
-				for(const auto &po : m_barter.player_offer)
-					offered |= po.source_index == i;
-				if(!offered)
+			int n = trader ? (int)stock.size() : inv_size;
+			for(int i = 0; i < n; i++)
+				if(!offeredFrom(trader, i))
 					out.push_back(i);
-			}
 			return out;
 		};
-		auto shown = visibleInv();
+		auto shown = visible(false), shown_t = visible(true);
 		auto maxScroll = [&](int count) { return max(0, (count - page + step - 1) / step * step); };
 		m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, maxScroll((int)shown.size()));
-		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, maxScroll((int)stock.size()));
+		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, maxScroll((int)shown_t.size()));
 		auto scrollPane = [&](bool trader, int delta) {
 			if(trader)
 				m_merchant_buy_scroll =
-					clamp(m_merchant_buy_scroll + delta, 0, maxScroll((int)stock.size()));
+					clamp(m_merchant_buy_scroll + delta, 0, maxScroll((int)shown_t.size()));
 			else
 				m_merchant_sell_scroll =
 					clamp(m_merchant_sell_scroll + delta, 0, maxScroll((int)shown.size()));
@@ -2262,21 +2028,30 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				if(pointInRect(mpos, lay.cell(false, i))) {
 					int idx = m_merchant_sell_scroll + i;
 					if(idx < (int)shown.size())
-						stagePlayerItem(shown[idx]);
+						stage(false, shown[idx]);
 					return;
 				}
 				if(pointInRect(mpos, lay.cell(true, i))) {
-					stageTraderItem(m_merchant_buy_scroll + i);
+					int idx = m_merchant_buy_scroll + i;
+					if(idx < (int)shown_t.size())
+						stage(true, shown_t[idx]);
 					return;
 				}
 			}
 			for(int i = 0; i < BarterLayout::offer_page; i++) {
 				if(pointInRect(mpos, lay.offerCell(false, i))) {
-					m_barter.removePlayerOffer(i);
+					if(i < (int)m_barter.player_offer.size() &&
+					   !(qm && m_barter.player_offer[i].is_money)) {
+						m_barter.removePlayerOffer(i);
+						refreshBarterTable();
+					}
 					return;
 				}
 				if(pointInRect(mpos, lay.offerCell(true, i))) {
-					m_barter.removeTraderOffer(i);
+					if(i < (int)m_barter.trader_offer.size() && !m_barter.trader_offer[i].auto_scrip) {
+						m_barter.removeTraderOffer(i);
+						refreshBarterTable();
+					}
 					return;
 				}
 			}
@@ -2287,7 +2062,11 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 						return;
 					}
 			if(pointInRect(mpos, lay.offer())) {
-				confirmBarterTrade();
+				if(m_barter_gamble)
+					executeGamble();
+				else
+					executeBarterOffer();
+				m_merchant_sell_scroll = m_merchant_buy_scroll = 0;
 				return;
 			}
 			if(pointInRect(mpos, lay.close())) {
@@ -3969,7 +3748,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	if(skill_id == 12) { // SCIENCE
 		if(!spendSkillAP())
 			return false;
-		if(sp->sabotageNearbyObjective() || sp->toggleNearbySwitch())
+		if(sp->toggleNearbySwitch())
 			return true;
 		if((rand() % 100) < chance)
 			showHudNotification("Science scan complete: no active terminal nearby.");
@@ -4152,7 +3931,7 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(handleWarningBoxInput(event) || handleGameSetupInput(event) || handleTargetWindowInput(event) ||
+	if(handleWarningBoxInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleTargetWindowInput(event) ||
 	   handleTagPickerInput(event) || handlePerkWindowInput(event))
 		return;
 
@@ -4387,10 +4166,6 @@ void Controller::onInput(const InputEvent &event) {
 		if(event.isKeyEvent())
 			return;
 	}
-
-	if(isBunkerMap() && event.mouseButtonDown(InputButton::left) &&
-	   handleBunkerTopBarClick(float2(event.mousePos())))
-		return;
 
 	if(event.mouseButtonDown(InputButton::left)) {
 		bool shift_held =
@@ -4897,75 +4672,9 @@ void Controller::onInput(const InputEvent &event) {
 			if(clicked_actor && !m_world->factionsHostile(0, clicked_actor->factionId()) &&
 			   !clicked_actor->isDead() &&
 			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
-				const string &npc_tag = clicked_actor->tag();
-				// Retail: clicking a unit plays its bound Click Speech node, which the bunker
-				// triggers test with "Speech Occured" (e.g. Barnaky_Z00_W moves the squad to the
-				// next bunker).
-				string click_speech, click_text;
-				if(auto *sp = singlePlayerMode(); sp && !npc_tag.empty()) {
-					click_speech = trySpeechForActor(sp->triggerVM(), npc_tag);
-					if(!click_speech.empty()) {
-						sp->triggerVM().noteSpeechOccurred(click_speech);
-						click_text = lookupLocale(click_speech, "");
-						string stem = toLowerCopy(mapStem(m_world->mapName()));
-						if(click_text.empty() && stem.starts_with("bunker") && stem.size() >= 8)
-							click_text = lookupLocale("B" + stem.substr(6, 2) + "_" + click_speech, "");
-					}
-				}
-				if(npc_tag == "Recruits") {
-					openHubModal(HubModal::recruit);
-				} else if(npc_tag == "Octavius" || npc_tag == "Kerr" ||
-						  npc_tag == "IncMerchant" || npc_tag.starts_with("QM")) {
-					openHubModal(HubModal::merchant);
-				} else if(npc_tag == "Celsius" || npc_tag == "Timothy" ||
-						  npc_tag == "Patches" || npc_tag.starts_with("Med")) {
-					triggerBunkerMedic();
-				} else if(npc_tag == "Barnaky" || npc_tag == "GenDekker") {
-					if(!click_text.empty())
-						showDialogue(npc_tag == "Barnaky" ? "General Barnaky" : "General Dekker",
-									 click_text);
-					else
-						triggerBunkerBriefing();
-				} else if(npc_tag == "Smith" || npc_tag.starts_with("Mech")) {
-					openHubModal(HubModal::mechanic);
-				} else if(m_world->mapName() == "tut1.xml") {
-					string text = lookupLocale("TUTO1_TUTOR_1_Q", "");
-					playKeyVoiceover("TUTO1_TUTOR_1_Q");
-					if(text.empty())
-						text = lookupLocale(
-							"TUTO1_TUTOR_1_R",
-							"Good work, Initiate! Step into the Exit Grid nearby to advance to "
-							"Tactical Training.");
-					showDialogue("Paladin Ziskele", text);
-				} else {
-					string title = npc_tag.empty() ? string(clicked_actor->proto().id) : npc_tag;
-					if(title.empty())
-						title = "Wasteland Ally";
-					string speech_text;
-					if(auto *sp = singlePlayerMode(); sp && !npc_tag.empty()) {
-						string vm_speech = trySpeechForActor(sp->triggerVM(), npc_tag);
-						if(!vm_speech.empty()) {
-							// Retail speech node -> Mxx_<NPC>_xxx(_W) line key + VO
-							string key = resolveSpeechNodeKey(vm_speech);
-							speech_text = lookupLocale(key, key == vm_speech ? vm_speech : "");
-							if(!speech_text.empty())
-								playKeyVoiceover(key);
-						}
-					}
-					if(speech_text.empty() && !npc_tag.empty())
-						speech_text = lookupLocale(npc_tag, "");
-					if(speech_text.empty()) {
-						speech_text =
-							isBunkerMap() ?
-								stdFormat("%s salutes. \"Stay sharp, Soldier. The Brotherhood "
-										  "counts on your squad out there.\"",
-										  title.c_str()) :
-								stdFormat("%s nods grimly. \"Watch your flanks and clear the "
-										  "hostiles in this sector.\"",
-										  title.c_str());
-					}
-					showDialogue(title, speech_text);
-				}
+				// Retail (BOS.exe 0x4cf4b0): Click Speech, else the General's Pip-Boy, the
+				// recruit screen, barter or gamble; other units ignore the click
+				handleRetailNpcClick(*clicked_actor);
 			} else {
 				m_world->sendOrder(new InteractOrder(entity->ref()), m_actor_ref);
 			}
@@ -5026,7 +4735,7 @@ void Controller::onInput(const InputEvent &event) {
 						   (mrpg->in_vehicle && pc_idx != sp->activePCIndex()))
 							continue;
 						float member_ap = sp->movementAPCost(
-							walkDistance(member_actor, float3(wpos + offset)));
+							member->entityRef(), walkDistance(member_actor, float3(wpos + offset)));
 						if(mrpg->ap < member_ap)
 							continue;
 						mrpg->ap = max(0.0f, mrpg->ap - member_ap);
@@ -5363,6 +5072,7 @@ void Controller::update(double time_diff) {
 	if(uint32_t rev = hud::HudOptions::keybindRevision(); rev != m_keybind_revision) {
 		m_keybind_revision = rev;
 		m_config = Config("game");
+		applyDisplayMode(m_gfx_device); // Display tab DISPLAY MODE (options DONE)
 	}
 	// Retail Turn Based (Off/Individual/Squad) and Fast Turn Based game options.
 	if(auto *sp_opts = singlePlayerMode(); sp_opts && m_config.turn_based_mode != m_applied_tb_mode) {
@@ -5561,7 +5271,7 @@ void Controller::update(double time_diff) {
 		} else {
 			m_pipboy_is_premission = false;
 			if(isBunkerMap())
-				triggerBunkerBriefing();
+				openGeneralPipboy();
 			else {
 				// Open current mission Pip-Boy briefing / objectives overview
 				string title = "PIP-BOY 2000 B.E. - MISSION BRIEFING";
@@ -5725,7 +5435,7 @@ void Controller::update(double time_diff) {
 			else if(low_gui.find("merchant") != string::npos ||
 					low_gui.find("barter") != string::npos ||
 					low_gui.find("quartermaster") != string::npos)
-				openHubModal(HubModal::merchant);
+				openBarter(EntityRef(), false);
 			else if(low_gui.find("recruit") != string::npos)
 				openHubModal(HubModal::recruit);
 			else if(low_gui.find("mechanic") != string::npos)
@@ -6065,10 +5775,10 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawTargetTooltip(canvas);
 	drawCombatLog(canvas);
 	drawMpChatBar(canvas);
-	drawBunkerTopBar(canvas);
 	drawHudNotification(canvas);
 	drawTacticalPauseBadge(canvas);
 	drawEnemyTurnBanner(canvas);
+	drawSpeechWindow(canvas);
 	drawHubModal(canvas);
 	drawDialogueOverlay(canvas);
 	drawDebriefModal(canvas);
@@ -6433,7 +6143,7 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 	if(!m_target_info || m_target_info->alpha() <= 0.01f)
 		return;
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+	if(m_hub_modal != HubModal::none || m_dialogue_open || m_speech.open || m_video_player.isPlaying())
 		return;
 
 	float a = clamp(m_target_info->alpha(), 0.0f, 1.0f);
@@ -8445,38 +8155,6 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			  {(IColor)FColor(0.55f, 0.85f, 0.55f, 0.95f), ColorId::black}, footer);
 }
 
-void Controller::drawBunkerTopBar(Canvas2D &canvas) const {
-	if(!isBunkerMap())
-		return;
-	const auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	auto items = layoutBunkerTopBar(vp_size, font, SinglePlayerMode::campaignState().scrip,
-									sp && sp->pcCount() > 1);
-
-	for(const auto &item : items) {
-		bool is_badge = item.action_id < 0;
-		bool hovered = !is_badge && m_hub_modal == HubModal::none && !m_dialogue_open &&
-					   pointInRect(mpos, item.rect);
-		FColor bg = is_badge ? FColor(0.08f, 0.07f, 0.03f, 0.88f) :
-					hovered	 ? FColor(0.14f, 0.20f, 0.12f, 0.92f) :
-							   FColor(0.04f, 0.06f, 0.05f, 0.85f);
-		FColor border = is_badge ? FColor(0.90f, 0.76f, 0.28f, 0.95f) :
-						hovered	 ? FColor(0.45f, 1.0f, 0.55f, 0.98f) :
-								   FColor(0.65f, 0.60f, 0.28f, 0.85f);
-		FColor text_col = is_badge ? FColor(1.0f, 0.88f, 0.35f, 1.0f) :
-						  hovered  ? FColor(1.0f, 1.0f, 0.80f, 1.0f) :
-									 FColor(0.88f, 0.92f, 0.86f, 0.98f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(item.rect, bg);
-		canvas.addRect(item.rect, border);
-		font.draw(canvas, float2(item.rect.x() + 10.0f, item.rect.y() + 5.0f),
-				  {(IColor)text_col, ColorId::black}, item.label);
-	}
-}
-
 void Controller::drawHubModal(Canvas2D &canvas) const {
 	switch(m_hub_modal) {
 	case HubModal::recruit:
@@ -8719,8 +8397,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 		}
 	canvas.setMaterial({});
 
-	auto stock = BunkerRoster::buildQuartermasterStock(
-		state.quartermaster_tags, sp ? sp->unlockedQuartermasterItems() : vector<string>{});
+	auto stock = barterTraderStock();
 	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
 	if(actor && actor->isDead())
 		actor = nullptr;
@@ -8747,11 +8424,13 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 				left_items.push_back({inv[i].item, inv[i].count});
 		}
 	}
-	for(const auto &def : stock)
-		if(auto item = protoItem(def.proto_id, def.proto_type))
-			right_items.push_back({*item, def.count});
-		else
-			right_items.push_back({Item(), def.count});
+	for(int i = 0; i < (int)stock.size(); i++) {
+		bool offered = false;
+		for(const auto &to : m_barter.trader_offer)
+			offered |= to.source_index == i && !to.auto_scrip;
+		if(!offered)
+			right_items.push_back({stock[i].item, stock[i].count});
+	}
 	for(const auto &po : m_barter.player_offer)
 		if(auto item = protoItem(po.proto_id, po.proto_type))
 			left_offer.push_back({*item, po.count, po.unit_value});
@@ -8811,45 +8490,56 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	font.draw(canvas, lay.offerValue(true), {crt_col, ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("$%d", m_barter.traderOfferValue()));
 
-	// Bottom plate of Barter.zar: the hovered item, else the quartermaster and the soldier's scrip
-	FRect info = lay.info();
-	string line1, line2;
-	if(hovered) {
-		line1 = hovered->item.name().empty() ? hovered->item.id() : hovered->item.name();
-		if(hovered->value >= 0)
-			line2 = stdFormat("$%d", hovered->value);
-	} else {
-		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()), 1, 5);
-		line1 = stdFormat("%s  -  $%d", quartermasterNameForTier(bunker_tier), state.scrip);
-		line2 = m_modal_status;
+	// Left CRT: the soldier (name, SPECIAL, hit points), total weight under his column; right
+	// CRT: the trader, the hovered item and the trader's answer (barter_badItem)
+	FRect lcrt = lay.leftCrt(), rcrt = lay.rightCrt();
+	if(actor && sp) {
+		string pc_name = m_pc ? m_pc->character().name() : actor->proto().id;
+		font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 2.0f), {crt_col, ColorId::black}, pc_name);
+		if(const auto *rpg = sp->soldierRPGForEntity(actor->ref())) {
+			const char *names[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+			int vals[7] = {rpg->str, rpg->per, rpg->end, rpg->cha, rpg->intel, rpg->agi, rpg->lck};
+			for(int i = 0; i < 7; i++)
+				font.draw(canvas, float2(lcrt.x() + 96.0f, lcrt.y() + 22.0f + 15.0f * i),
+						  {crt_col, ColorId::black}, stdFormat("%s %2d", names[i], vals[i]));
+			font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 132.0f), {crt_col, ColorId::black},
+					  stdFormat("Hit Points: %d/%d", actor->hitPoints(), actor->maxHitPoints()));
+			font.draw(canvas, float2(lay.origin.x + 24.0f, lay.origin.y + 422.0f), {crt_col, ColorId::black},
+					  stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"),
+								sp->carryWeight(actor), sp->maxCarryWeight(*rpg)));
+		}
 	}
-	Color plate_col(235, 220, 160);
-	font.draw(canvas, FRect(info.x(), info.y(), info.ex(), info.y() + 22.0f),
-			  {plate_col, ColorId::black, HAlign::center, VAlign::center}, line1);
-	if(!line2.empty())
-		font.draw(canvas, FRect(info.x(), info.y() + 24.0f, info.ex(), info.ey()),
-				  {plate_col, ColorId::black, HAlign::center, VAlign::center}, line2);
+	font.draw(canvas, float2(rcrt.x() + 4.0f, rcrt.y() + 2.0f), {crt_col, ColorId::black},
+			  barterTraderName());
+	string info_text = m_modal_status;
+	if(hovered) {
+		info_text = hovered->item.name().empty() ? hovered->item.id() : hovered->item.name();
+		if(hovered->value >= 0)
+			info_text += stdFormat("\n$%d", hovered->value);
+	}
+	if(!info_text.empty())
+		font.draw(canvas, FRect(rcrt.x() + 4.0f, rcrt.ey() - 44.0f, rcrt.ex() - 4.0f, rcrt.ey() - 2.0f),
+				  {crt_col, ColorId::black, HAlign::left, VAlign::top},
+				  wrapText(font, info_text, rcrt.width() - 8.0f));
 
-	// Armour slot (display only) as on the loot screen
-	FRect arm = lay.armour();
-	stencil.draw(canvas, FRect(arm.x(), arm.y() - 22.0f, arm.ex(), arm.y() - 1.0f),
-				 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center},
-				 locale::get("equipMenu_armor", "ARMOR"));
-	if(actor && !actor->inventory().armour().isDummy())
-		drawItem({actor->inventory().armour(), 1}, arm);
-
-	auto drawButton = [&](const FRect &r, const string &label) {
-		bool hov = pointInRect(mpos, r);
+	auto drawButton = [&](const FRect &r, const string &label, bool enabled) {
+		bool hov = enabled && pointInRect(mpos, r);
 		if(auto tex = res::getGuiTexture(hov ? "btn/gbar_std_dn" : "btn/gbar_std_up")) {
 			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 			canvas.addFilledRect(r);
 		}
 		canvas.setMaterial({});
 		stencil.draw(canvas, FRect(r.x() + r.width() * 0.22f, r.y(), r.ex(), r.ey()),
-					 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center}, label);
+					 {enabled ? Color(225, 190, 75) : Color(120, 110, 95), ColorId::black,
+					  HAlign::center, VAlign::center},
+					 label);
 	};
-	drawButton(lay.offer(), locale::get("barterGUI_offer", "OFFER"));
-	drawButton(lay.close(), locale::get("genericGui_done", "DONE"));
+	// OFFER lights up only when the soldier's table covers the trader's (BOS.exe 0x4554e7)
+	bool can_offer = m_barter.hasOffers() &&
+					 (m_barter_gamble || m_barter.playerOfferValue() >= m_barter.traderOfferValue());
+	drawButton(lay.offer(), m_barter_gamble ? locale::get("barterGUI_gamble", "GAMBLE") :
+											  locale::get("barterGUI_offer", "OFFER"), can_offer);
+	drawButton(lay.close(), locale::get("genericGui_done", "DONE"), true);
 }
 
 void Controller::drawMechanicModal(Canvas2D &canvas) const {

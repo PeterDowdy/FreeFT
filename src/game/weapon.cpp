@@ -349,6 +349,16 @@ float WeaponProto::maxRange(AttackMode mode) const {
 	return melee_range;
 }
 
+int WeaponProto::retailDisplayRange() const {
+	float tiles = 0.0f;
+	for(auto &mode : modes)
+		if(attack_modes & mode.mode)
+			tiles = max(tiles, mode.max_range);
+	if(tiles <= 0.0f)
+		tiles = (ranged_range > 0.0f ? ranged_range : melee_range) / retail_tile_units;
+	return max(1, (int)std::lround(tiles));
+}
+
 bool WeaponProto::canCallShot(AttackMode mode) const {
 	if(auto *wmode = findMode(mode))
 		return wmode->can_call_shot;

@@ -424,8 +424,7 @@ void MpEquipScreen::draw(Canvas2D &canvas) const {
 				game::Weapon weapon(*item);
 				const auto &wp = weapon.proto();
 				line(format("% %-%", text("equipMenu_Dmg", "Dmg:"), (int)wp.min_dmg, (int)wp.max_dmg));
-				line(format("% %", text("equipMenu_Rng", "Rng:"),
-							(int)std::lround(wp.ranged_range > 0.0f ? wp.ranged_range : wp.melee_range)));
+				line(format("% %", text("equipMenu_Rng", "Rng:"), wp.retailDisplayRange()));
 			} else if(item->type() == game::ItemType::armour) {
 				game::Armour armour(*item);
 				line(format("% %", text("equipMenu_AC", "Armor Class:"), armour.proto().armor_class));

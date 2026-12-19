@@ -355,6 +355,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			int retail_player = -1, retail_team = -1; // catalogue §5f.2 / §5g.2
 			string retail_unarmed; // "xp unarmed str agi" from the retail Attributes
 			int xp_reward = -1;	   // retail "XP Reward" (kill experience), -1: not set
+			int retail_npc = 0; // Actor::npc_* role flags (barter, gamble, scrip, general, ...)
+			string click_speech; // retail "Click Speech" node (e.g. Octavius_A00_W)
+			string display_name; // retail "Display Name" (CORE_QMOctavius: portrait, name_ key)
+			string trade_stats;	 // traders: "barter gambling lk" skill values from Attributes
 		};
 		struct FloorItemSpec {
 			float3 pos;
@@ -1506,6 +1510,28 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					// Retail kill experience: the actor's "XP Reward" field. The ESH writer omits
 					// fields equal to their default, which is 10 (BOS.exe serialiser 0x570de1)
 					spec.xp_reward = max(0, ent_table.integer(ent, "XP Reward").orElse(10));
+					// Retail NPC roles (click: speech window, Pip-Boy, recruit, barter, gamble)
+					spec.retail_npc = (ent_table.flag(ent, "Can Barter") ? 1 : 0) |
+									  (ent_table.flag(ent, "Can Gamble") ? 2 : 0) |
+									  (ent_table.flag(ent, "Barter in BOSScrip") ? 4 : 0) |
+									  (ent_table.flag(ent, "Is General") ? 8 : 0) |
+									  (ent_table.flag(ent, "Is RecruitMaster") ? 16 : 0) |
+									  (ent_table.flag(ent, "Is QuarterMaster") ? 32 : 0);
+					spec.click_speech = ent_table.str(ent, "Click Speech");
+					if(spec.retail_npc || !spec.click_speech.empty())
+						spec.display_name = ent_table.str(ent, "Display Name");
+					// Trader skills for the retail barter / gamble rules: Barter = 4 CH,
+					// Gambling = 3 LK + 2 IN, + bought points (attribs 59 / 60), +20 tagged
+					// (tag bytes from attrib 62, 4 skills per attrib)
+					if(spec.retail_npc & 3)
+						if(auto attr = ent_table.attribs(ent, "Attributes"); attr.size() > 66) {
+							auto tagged = [&](int skill) {
+								return ((u32(attr[62 + skill / 4]) >> (8 * (skill % 4))) & 0xff) != 0;
+							};
+							int barter = 4 * attr[3] + attr[59] + (tagged(15) ? 20 : 0);
+							int gambling = 3 * attr[6] + 2 * attr[4] + attr[60] + (tagged(16) ? 20 : 0);
+							spec.trade_stats = format("% % %", barter, gambling, attr[6]);
+						}
 					string posture = toLower(ent_table.str(ent, "Start Posture"));
 					if(posture == "crouch")
 						spec.stance = "crouch";
@@ -2236,6 +2262,14 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("retail_unarmed", ed_doc.own(a.retail_unarmed));
 				if(a.xp_reward >= 0)
 					node.addAttrib("xp_reward", a.xp_reward);
+				if(a.retail_npc)
+					node.addAttrib("retail_npc", a.retail_npc);
+				if(!a.click_speech.empty())
+					node.addAttrib("click_speech", ed_doc.own(a.click_speech));
+				if(!a.display_name.empty())
+					node.addAttrib("display_name", ed_doc.own(a.display_name));
+				if(!a.trade_stats.empty())
+					node.addAttrib("retail_trade_stats", ed_doc.own(a.trade_stats));
 
 				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon) {
 					auto inv = node.addChild("inventory");

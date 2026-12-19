@@ -137,13 +137,14 @@ void Entity::addToRender(SceneRenderer &out, Color color) const {
 	bool as_overlay = renderAsOverlay();
 
 	FRect tex_rect;
-	auto tex = m_sprite.getFrame(m_seq_idx, m_frame_idx, m_dir_idx, tex_rect);
+	const SpriteColors *colors = spriteColors();
+	auto tex = m_sprite.getFrame(m_seq_idx, m_frame_idx, m_dir_idx, tex_rect, colors);
 	bool added = out.add(tex, rect, m_pos, bbox, color, tex_rect, as_overlay);
 
 	if(added && m_oseq_idx != -1 && m_oframe_idx != -1) {
 		//TODO: overlay may be visible, while normal sprite is not!
 		rect = m_sprite.getRect(m_oseq_idx, m_oframe_idx, m_dir_idx);
-		auto ov_tex = m_sprite.getFrame(m_oseq_idx, m_oframe_idx, m_dir_idx, tex_rect);
+		auto ov_tex = m_sprite.getFrame(m_oseq_idx, m_oframe_idx, m_dir_idx, tex_rect, colors);
 		out.add(ov_tex, rect, m_pos, bbox, color, tex_rect, true);
 	}
 

@@ -279,19 +279,44 @@ static PImageButton makeRetailButton(const int2 &pos, bool big, const char *titl
 	return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal, id);
 }
 
+// Retail DISPLAY MODE list (options_display CRT): one green "W x H x 32" row per mode; a click
+// picks the mode. The window covers the options body art (800x483 coordinates mapped onto it).
+class DisplayModeList : public ui::Window {
+  public:
+	DisplayModeList(IRect body, int2 *target)
+		: Window(body), m_target(target), m_modes(hud::retailDisplayModes(*target)) {}
+	void drawContents(Canvas2D &out) const override {
+		hud::drawRetailDisplayModeList(out, FRect(IRect(int2(0, 0), size())), m_modes, *m_target);
+	}
+	bool onMouseClick(const InputState &, int2 pos, int key, bool up) override {
+		if(key != 0 || !up)
+			return false;
+		int idx = hud::retailDisplayModeAt(float2(pos), FRect(IRect(int2(0, 0), size())),
+										   m_modes.size());
+		if(idx < 0)
+			return false;
+		*m_target = m_modes[idx];
+		return true;
+	}
+
+  private:
+	int2 *m_target;
+	vector<int2> m_modes;
+};
+
 class OptionsDialog : public ui::Window {
   public:
 	// Retail strips: back/options_top (800x57), options_game/display/sound (800x483),
 	// options_bot (800x60)
 	static constexpr int s_top_h = 57, s_bot_h = 60;
 
-	static constexpr int s_resolutions[][2] = {
-		{1280, 720}, {1280, 800}, {1600, 900}, {1920, 1080}, {1024, 768}};
-
 	OptionsDialog(const IRect &rect, int2 res, bool fullscreen)
 		: Window(rect), m_config("game"), m_initial_config(m_config), m_cur_res(res),
 		  m_cur_fullscreen(fullscreen) {
 		int w = width(), h = height();
+		// The DISPLAY MODE list shows the mode the game runs in
+		if(!fullscreen)
+			m_config.resolution = m_initial_config.resolution = res;
 
 		// Retail 3-tab header: Game | Display | Sound on the btn/optionstab<N> plates (332x56)
 		m_tab_game = make_shared<OptionsTabButton>(IRect(22, 10, 136, 50), "Game", 100);
@@ -370,20 +395,6 @@ class OptionsDialog : public ui::Window {
 				m_config.turn_based_mode = (m_config.turn_based_mode + 1) % 3;
 			} else if(event.value == 207) {
 				m_config.fast_turn_based = !m_config.fast_turn_based;
-			}
-			// Display tab controls
-			else if(event.value == 300) {
-				int next_idx = 0;
-				for(int i = 0; i < arraySize(s_resolutions); i++) {
-					if(m_config.resolution.x == s_resolutions[i][0] &&
-					   m_config.resolution.y == s_resolutions[i][1]) {
-						next_idx = (i + 1) % arraySize(s_resolutions);
-						break;
-					}
-				}
-				m_config.resolution = int2(s_resolutions[next_idx][0], s_resolutions[next_idx][1]);
-			} else if(event.value == 301) {
-				m_config.fullscreen_on = !m_config.fullscreen_on;
 			}
 			// Sound tab sliders (4 retail channels)
 			else if(event.value == 400) {
@@ -524,8 +535,6 @@ class OptionsDialog : public ui::Window {
 		m_formations_btn.reset();
 		m_turn_based_btn.reset();
 		m_fast_tb_btn.reset();
-		m_res_btn.reset();
-		m_fullscreen_btn.reset();
 		m_master_lbl.reset();
 		m_sfx_lbl.reset();
 		m_voice_lbl.reset();
@@ -572,21 +581,10 @@ class OptionsDialog : public ui::Window {
 			addTabWidget(m_turn_based_btn);
 			addTabWidget(m_fast_tb_btn);
 		} else if(m_tab == 1) {
-			// The wide CRT of back/options_display.zar (50,50)-(400,180) holds the display mode
-			// rows (retail: a list of 800x600 / 1024x768 modes). Retail's anti-aliasing check boxes
-			// and cursor mode dial are not implemented.
-			auto cur = make_shared<TextBox>(
-				artRect(60, 58, 390, 80),
-				format("Current: %x% (%)", m_cur_res.x, m_cur_res.y,
-					   m_cur_fullscreen ? "Fullscreen" : "Windowed")
-					.c_str());
-			cur->setFont(WindowStyle::fonts[0]);
-			addTabWidget(cur);
-			m_res_btn = make_shared<Button>(artRect(60, 88, 390, 120), "", 300);
-			addTabWidget(m_res_btn);
-			m_fullscreen_btn = make_shared<Button>(artRect(60, 128, 390, 160), "", 301);
-			addTabWidget(m_fullscreen_btn);
-
+			// Retail DISPLAY MODE list in the wide CRT of back/options_display.zar. Retail's
+			// anti-aliasing check boxes and cursor mode dial have no FreeFT counterpart.
+			addTabWidget(make_shared<DisplayModeList>(
+				IRect(0, s_top_h, w, h - s_bot_h), &m_config.resolution));
 		} else {
 			// back/options_sound.zar: four slider rails (x 30..430) take the four retail channels
 			// (master, sound fx, music, speech).
@@ -648,13 +646,6 @@ class OptionsDialog : public ui::Window {
 			m_fast_tb_btn->setText(
 				format("FAST TURN BASED: %", m_config.fast_turn_based ? "On" : "Off").c_str());
 
-		if(m_res_btn)
-			m_res_btn->setText(format("RESOLUTION: %x% (restart)", m_config.resolution.x,
-									  m_config.resolution.y)
-								   .c_str());
-		if(m_fullscreen_btn)
-			m_fullscreen_btn->setText(
-				format("FULLSCREEN: % (restart)", m_config.fullscreen_on ? "On" : "Off").c_str());
 		if(m_master_lbl)
 			m_master_lbl->setValue(m_config.master_volume);
 		if(m_sfx_lbl)
@@ -674,7 +665,6 @@ class OptionsDialog : public ui::Window {
 	vector<PWindow> m_tab_widgets;
 	PButton m_diff_btn, m_msg_flow_btn, m_lang_filter_btn, m_violence_btn;
 	PButton m_run_mode_btn, m_formations_btn, m_turn_based_btn, m_fast_tb_btn;
-	PButton m_res_btn, m_fullscreen_btn;
 	PSoundSlider m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl;
 };
 
@@ -964,6 +954,9 @@ class CharCreateDialog : public ui::Window {
 		id_stat = 20, // 20 + 2 * i (minus), 21 + 2 * i (plus)
 		id_stat_info = 40,
 		id_tough = 51,
+		id_color = 52,		 // 52..54: HAIR / SKIN / OTHER WPullDownColorList
+		id_color_close = 55, // click outside an open colour list
+		id_color_row = 60,	 // 60..75: entries of the open list
 		id_trait = 100,
 		id_trait_info = 130,
 		id_tag = 200,
@@ -985,6 +978,38 @@ class CharCreateDialog : public ui::Window {
 	static int skillRowY(int i) { return 69 + i * 10; }
 	static IRect portraitRect() { return IRect(660, 32, 740, 137); }
 	static IRect spriteRect() { return IRect(660, 163, 740, 268); }
+	// Retail WPullDownColorList rects (0x45cd07 / 0x45cfbd / 0x45d23b): 650..672 x 285 + 31 i;
+	// labels at 681..781
+	static IRect colorPickerRect(int i) { return IRect(650, 285 + 31 * i, 672, 311 + 31 * i); }
+	static constexpr game::SpriteSegment s_color_segs[3] = {
+		game::SpriteSegment::hair, game::SpriteSegment::skin, game::SpriteSegment::team};
+	static CSpan<game::SegmentColor> colorTable(int i) {
+		return i == 0 ? game::retailHairColors() :
+			   i == 1 ? game::retailSkinColors() :
+						game::retailOtherColors();
+	}
+	static constexpr int color_row_height = 14;
+	// Open list: gui/misc/drop_down panel (140 wide) under the picker; the retail panel is
+	// 140x300, here it is cut to the entries and kept on the 800x600 screen
+	IRect colorListRect() const {
+		int count = colorTable(m_open_picker).size();
+		int h = count * color_row_height + 24;
+		int y = min(colorPickerRect(m_open_picker).ey() + 4, 600 - h - 2);
+		return IRect(650, y, 790, y + h);
+	}
+	IRect colorRowRect(int r) const {
+		IRect list = colorListRect();
+		int y = list.y() + 12 + r * color_row_height;
+		return IRect(list.x() + 12, y, list.ex() - 12, y + color_row_height);
+	}
+	void layoutColorRows() {
+		int count = m_open_picker < 0 ? 0 : colorTable(m_open_picker).size();
+		for(int r = 0; r < 16; r++) {
+			m_color_rows[r]->setVisible(r < count);
+			if(r < count)
+				m_color_rows[r]->setRect(colorRowRect(r));
+		}
+	}
 
 	CharCreateDialog(const IRect &rect, int prefab_idx = -1) : Window(rect) {
 		Config cfg("game");
@@ -992,6 +1017,9 @@ class CharCreateDialog : public ui::Window {
 		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 		for(int i = 0; i < 7; i++)
 			m_stats[i] = race.stat_median[i];
+
+		// Bottom-most: closes an open colour list when the click hits nothing else
+		attach(make_shared<HotArea>(IRect(int2(0, 0), rect.size()), id_color_close));
 
 		m_name_btn = make_shared<PlateButton>(int2(0, 0), "CName", id_name);
 		m_age_btn = make_shared<PlateButton>(int2(135, 0), "CAge", id_age);
@@ -1039,6 +1067,14 @@ class CharCreateDialog : public ui::Window {
 		attach(makeSmallButton(int2(320, 441), locale::get("genericGui_done", "DONE"), id_done));
 		attach(makeSmallButton(int2(451, 441), locale::get("genericGui_cancel", "CANCEL"), id_cancel));
 
+		for(int i = 0; i < 3; i++)
+			attach(make_shared<HotArea>(colorPickerRect(i), id_color + i));
+		for(int r = 0; r < 16; r++) {
+			m_color_rows[r] = make_shared<HotArea>(IRect(0, 0, 1, 1), id_color_row + r);
+			m_color_rows[r]->setVisible(false);
+			attach(m_color_rows[r]);
+		}
+
 		if(prefab_idx >= 0 && prefab_idx < (int)game::retailPrefabs().size())
 			applyPrefab(prefab_idx);
 		else
@@ -1050,6 +1086,28 @@ class CharCreateDialog : public ui::Window {
 	bool onEvent(const Event &event) override {
 		if(event.type == Event::button_clicked) {
 			int id = event.value;
+			if(id >= id_color && id < id_color + 3) {
+				int picker = id - id_color;
+				m_open_picker = m_open_picker == picker ? -1 : picker;
+				layoutColorRows();
+				return true;
+			}
+			if(id >= id_color_row && id < id_color_row + 16) {
+				if(m_open_picker >= 0 && id - id_color_row < colorTable(m_open_picker).size()) {
+					int row = id - id_color_row;
+					m_color_idx[m_open_picker] = row;
+					m_colors[s_color_segs[m_open_picker]] = colorTable(m_open_picker)[row];
+				}
+				m_open_picker = -1;
+				layoutColorRows();
+				return true;
+			}
+			if(m_open_picker >= 0) {
+				m_open_picker = -1;
+				layoutColorRows();
+			}
+			if(id == id_color_close)
+				return true;
 			if(id == id_cancel) {
 				close(0);
 				return true;
@@ -1287,18 +1345,14 @@ class CharCreateDialog : public ui::Window {
 
 		drawInfoPaper(out);
 
-		// HAIR / SKIN / OTHER swatches (colours of the retail default; recolouring is not
-		// supported by the sprite renderer)
+		// HAIR / SKIN / OTHER pull-down colour lists: gui/misc/multiplayer_color modulated by
+		// the ColorVector's rgb (0x662f60); the chosen colour recolours the preview sprite
 		const char *swatch_keys[3] = {"charCreate_colorHair", "charCreate_colorSkin", "charCreate_colorOther"};
 		const char *swatch_defs[3] = {"HAIR", "SKIN", "OTHER"};
-		const FColor swatch_cols[3] = {FColor(0.78f, 0.72f, 0.05f), FColor(0.72f, 0.55f, 0.36f),
-									   FColor(0.75f, 0.05f, 0.02f)};
 		for(int i = 0; i < 3; i++) {
-			float y = 286.0f + i * 31.0f;
-			out.setMaterial({});
-			out.addFilledRect(FRect(651, y, 672, y + 22), FColor(0.12f, 0.10f, 0.06f));
-			out.addFilledRect(FRect(653, y + 2, 670, y + 20), swatch_cols[i]);
-			stencil30.draw(out, FRect(680, y - 2, 790, y + 24),
+			IRect pr = colorPickerRect(i);
+			drawColorSwatch(out, pr.min(), colorTable(i)[m_color_idx[i]]);
+			stencil30.draw(out, FRect(681, pr.y() - 2, 790, pr.y() + 24),
 						   {gold, ColorId::black, HAlign::left, VAlign::center},
 						   locale::get(swatch_keys[i], swatch_defs[i]));
 		}
@@ -1306,6 +1360,7 @@ class CharCreateDialog : public ui::Window {
 				  locale::get("option_toughGuy", "Tough Guy"));
 
 		drawPortraitAndPreview(out);
+		drawColorList(out);
 	}
 
   private:
@@ -1405,6 +1460,7 @@ class CharCreateDialog : public ui::Window {
 				m_portrait_idx = n;
 		for(int i = 0; i < 7; i++)
 			m_stats[i] = p.special[i];
+		m_colors = game::retailPrefabColors(p);
 		m_tag_skills = {p.tags[0], p.tags[1], p.tags[2]};
 		m_selected_traits.clear();
 		for(auto *t : p.traits)
@@ -1502,6 +1558,44 @@ class CharCreateDialog : public ui::Window {
 		return findProto(proto, ProtoId::actor).isValid() ? string(proto) : string("male");
 	}
 
+	static void drawColorSwatch(Canvas2D &out, int2 pos, const game::SegmentColor &col) {
+		if(auto tex = res::getGuiTexture("misc/multiplayer_color")) {
+			out.setMaterial({tex, IColor(col.swatch()), SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(float2(pos), float2(pos) + float2(tex->size2D())));
+		} else {
+			out.setMaterial({});
+			out.addFilledRect(FRect(float2(pos), float2(pos + int2(22, 26))), col.swatch());
+		}
+		out.setMaterial({});
+	}
+
+	void drawColorList(Canvas2D &out) const {
+		if(m_open_picker < 0)
+			return;
+		IRect list = colorListRect();
+		if(auto tex = res::getGuiTexture("misc/drop_down")) {
+			// top and bottom halves of the 140x300 panel (keeps the corner bolts)
+			float2 ts(tex->size2D());
+			float half = float(list.height()) * 0.5f;
+			out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(float2(list.x(), list.y()), float2(list.ex(), list.y() + half)),
+							  FRect(0, 0, 1, half / ts.y));
+			out.addFilledRect(FRect(float2(list.x(), list.y() + half), float2(list.ex(), list.ey())),
+							  FRect(0, 1 - half / ts.y, 1, 1));
+			out.setMaterial({});
+		} else {
+			drawWindow(out, list, WindowStyle::gui_dark, 3);
+		}
+		auto table = colorTable(m_open_picker);
+		int current = m_color_idx[m_open_picker];
+		for(int r = 0; r < table.size(); r++) {
+			FRect row(colorRowRect(r));
+			if(r == current || m_color_rows[r]->isMouseOver())
+				out.addFilledRect(row, FColor(0.91f, 0.77f, 0.41f));
+			out.addFilledRect(FRect(row.min() + float2(2, 2), row.max() - float2(2, 2)), table[r].swatch());
+		}
+	}
+
 	void drawPortraitAndPreview(Canvas2D &out) const {
 		IRect pr = portraitRect(), sr = spriteRect();
 		// Retail shows the portrait as a green hologram
@@ -1532,7 +1626,7 @@ class CharCreateDialog : public ui::Window {
 			return;
 		int dir = m_preview_dir * max(1, sprite.dirCount(seq)) / 8;
 		FRect tex_rect;
-		auto tex = sprite.getFrame(seq, frame, dir, tex_rect);
+		auto tex = sprite.getFrame(seq, frame, dir, tex_rect, &m_colors);
 		IRect frect = sprite.getRect(seq, frame, dir);
 		if(!tex)
 			return;
@@ -1600,6 +1694,7 @@ class CharCreateDialog : public ui::Window {
 		SoldierRPG rpg = previewSoldier();
 		rpg.actor_proto = actorProtoName();
 		rpg.portrait_icon = portraitName();
+		rpg.colors = m_colors;
 		cs.soldiers[m_name] = rpg;
 	}
 
@@ -1619,6 +1714,13 @@ class CharCreateDialog : public ui::Window {
 	vector<string> m_selected_traits;
 	Info m_info;
 	bool m_tough_guy = false;
+	// Retail quirk: the lists show entry 0 (0x662be0(0) does not fire the change callback), but
+	// the preview actor (and so the committed character, 0x45e163) keeps its own colours until
+	// an entry is picked: none for a new character, the .ent colours for a MODIFY'd prefab.
+	int m_color_idx[3] = {0, 0, 0};
+	int m_open_picker = -1;
+	game::SpriteColors m_colors;
+	PButton m_color_rows[16];
 };
 
 class CreditsDialog : public ui::Window {
@@ -2291,6 +2393,8 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_options_dialog.get() == ev.source) {
 		m_options_dialog.reset();
+		// Retail switches the display mode on DONE (windowed FreeFT resizes its window)
+		applyDisplayMode(m_gfx_device);
 		setMenuButtonsVisible(true);
 		m_mode = mode_normal;
 		return true;

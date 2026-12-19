@@ -117,6 +117,7 @@ set(HEADERS_freeft_game
     game/single_player_mode.h
     game/breakable.h
     game/sprite.h
+    game/sprite_colors.h
     game/thinking_entity.h
     game/tile.h
     game/tile_map.h
@@ -168,6 +169,7 @@ set(SOURCES_freeft_game
     game/retail_entities.cpp
     game/retail_prefabs.cpp
     game/retail_effects.cpp
+    game/retail_barter.cpp
     game/retail_campaign.cpp
     game/retail_campaign_data.cpp
     game/retail_campaign_spawn.cpp
@@ -178,6 +180,7 @@ set(SOURCES_freeft_game
     game/sp_mission_pcs.cpp
     game/breakable.cpp
     game/sprite.cpp
+    game/sprite_colors.cpp
     game/sprite_legacy.cpp
     game/sprites.cpp
     game/thinking_entity.cpp
@@ -307,6 +310,8 @@ set(SOURCES_freeft_io
     io/controller_retail_screens.cpp
     io/controller_game_setup.cpp
     io/retail_dialogs.cpp
+    io/controller_speech.cpp
+    io/controller_barter.cpp
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp

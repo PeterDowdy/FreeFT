@@ -635,6 +635,11 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "  <recruit_pool_tag>" << xmlEscape(tag) << "</recruit_pool_tag>\n";
 	for(const auto &tag : state.quartermaster_tags)
 		file << "  <quartermaster_tag>" << xmlEscape(tag) << "</quartermaster_tag>\n";
+	for(const auto &kv : state.qm_stock_delta)
+		file << "  <qm_stock_delta>" << xmlEscape(kv.first) << "|" << kv.second
+			 << "</qm_stock_delta>\n";
+	for(const auto &kv : state.gamble_hate)
+		file << "  <gamble_hate>" << xmlEscape(kv.first) << "|" << kv.second << "</gamble_hate>\n";
 	for(const auto &kv : state.random_force_enabled)
 		file << "  <random_force_enabled>" << xmlEscape(kv.first) << "|" << kv.second
 			 << "</random_force_enabled>\n";
@@ -750,6 +755,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			 << "</actor_proto>\n";
 		if(!s.portrait_icon.empty())
 			file << "      <portrait_icon>" << xmlEscape(s.portrait_icon) << "</portrait_icon>\n";
+		if(!s.colors.isIdentity())
+			file << "      <colors>" << xmlEscape(s.colors.toString()) << "</colors>\n";
 		file << "      <equipped_weapon>" << xmlEscape(s.equipped_weapon) << "</equipped_weapon>\n";
 		file << "      <equipped_armour>" << xmlEscape(s.equipped_armour) << "</equipped_armour>\n";
 		file << "      <equipped_ammo>" << xmlEscape(s.equipped_ammo) << "</equipped_ammo>\n";
@@ -1076,6 +1083,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			} else if(extractXmlTag(line, "portrait_icon", val)) {
 				if(!val.empty())
 					cur_soldier.portrait_icon = std::move(val);
+			} else if(extractXmlTag(line, "colors", val)) {
+				cur_soldier.colors = SpriteColors::fromString(val);
 			} else if(extractXmlTag(line, "equipped_weapon", val)) {
 				cur_soldier.equipped_weapon = std::move(val);
 			} else if(extractXmlTag(line, "equipped_armour", val)) {
@@ -1136,6 +1145,13 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "quartermaster_tag", val)) {
 			if(!val.empty())
 				loaded.quartermaster_tags.insert(std::move(val));
+		} else if(extractXmlTag(line, "qm_stock_delta", val) ||
+				  extractXmlTag(line, "gamble_hate", val)) {
+			bool is_qm = line.find("<qm_stock_delta>") != string::npos;
+			size_t bar = val.rfind('|');
+			int n = 0;
+			if(bar != string::npos && parseIntStrict(val.substr(bar + 1), n))
+				(is_qm ? loaded.qm_stock_delta : loaded.gamble_hate)[val.substr(0, bar)] = n;
 		} else if(extractXmlTag(line, "random_force_enabled", val)) {
 			size_t bar = val.rfind('|');
 			if(bar != string::npos) {
@@ -1534,6 +1550,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 				icon_id = (proto_id == "female") ? "mp_hf01" : "CORE_prefab1";
 		}
 		Character member(name, icon_id, proto_id);
+		member.setColors(rpg.colors);
 		client.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 	}
 	m_clients[0] = client;
@@ -3738,12 +3755,16 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 }
 
 float SinglePlayerMode::movementAPCost(float world_dist) const {
+	return movementAPCost(m_pc ? m_pc->entityRef() : EntityRef(), world_dist);
+}
+
+float SinglePlayerMode::movementAPCost(EntityRef member_ref, float world_dist) const {
 	// Retail measured (FINDINGS §10): AP per tile by stance, fractional, no minimum.
+	// Each squad member pays with his own stance (group moves included).
 	int stance = 0;
-	if(m_pc)
-		if(const Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef()))
-			stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
-	const SoldierRPG *rpg = activeSoldierRPG();
+	if(const Actor *actor = m_world.refEntity<Actor>(member_ref))
+		stance = actor->stance() == Stance::crouch ? 1 : actor->stance() == Stance::prone ? 2 : 0;
+	const SoldierRPG *rpg = soldierRPGForEntity(member_ref);
 	// Tunnel Rat: "move at walking speed whilst prone" (perk.txt); interpreted as the walking
 	// AP rate while prone.
 	if(stance == 2 && rpg && hasPerkName(*rpg, "Tunnel Rat"))

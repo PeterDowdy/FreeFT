@@ -528,6 +528,20 @@ void HudOptions::onDraw(Canvas2D &out) const {
 				   opt_title);
 	}
 
+	if(m_page == Page::options && m_opt_tab == 1) {
+		// Retail Display tab: "DISPLAY MODE" plate and the mode list in the wide CRT
+		FRect body(r.x(), r.y() + s_opt_header_h, r.ex(), r.ey() - s_opt_footer_h);
+		float sx = body.width() / 800.0f, sy = body.height() / 483.0f;
+		res::getFont("transformers_20")
+			.draw(out, FRect(body.x() + 45.0f * sx, body.y() + 6.0f * sy, body.x() + 205.0f * sx,
+							 body.y() + 36.0f * sy),
+				  {Color(232, 196, 104, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),
+				   HAlign::center, VAlign::center},
+				  locale::get("optionsDisplay_mode", "DISPLAY MODE"));
+		auto modes = retailDisplayModes(m_pending_config.resolution);
+		drawRetailDisplayModeList(out, body, modes, m_pending_config.resolution, a);
+	}
+
 	if(m_page == Page::quick_keys) {
 		const auto &font = res::getFont("liberation_16");
 		FRect crt(r.x() + 16.0f, r.y() + 58.0f, r.ex() - 16.0f, r.ey() - 58.0f);
@@ -650,6 +664,18 @@ void HudOptions::refreshKeybindLabel() {
 }
 
 bool HudOptions::onInput(const InputEvent &event) {
+	if(m_page == Page::options && m_opt_tab == 1 && isVisible() &&
+	   event.mouseButtonDown(InputButton::left)) {
+		FRect r = rect();
+		FRect body(r.x(), r.y() + s_opt_header_h, r.ex(), r.ey() - s_opt_footer_h);
+		auto modes = retailDisplayModes(m_pending_config.resolution);
+		int idx = retailDisplayModeAt(float2(event.mousePos()), body, modes.size());
+		if(idx >= 0) {
+			m_pending_config.resolution = modes[idx];
+			playSound(HudSound::button);
+			return true;
+		}
+	}
 	if(m_page == Page::quick_keys && isVisible()) {
 		int page = 14, max_scroll = max(0, (int)m_quick_keys_lines.size() - page);
 		int delta = 0;

@@ -15,3 +15,6 @@ struct GfxDevice {
 	VDeviceRef device_ref;
 	VWindowRef window_ref;
 };
+
+// Retail Options DISPLAY MODE: resize the (windowed) game window to config "game" resolution.
+void applyDisplayMode(GfxDevice &);

@@ -35,11 +35,13 @@ void Character::validate() {
 void Character::save(MemoryStream &sr) const {
 	sr << m_name << m_icon_name;
 	m_proto_idx.save(sr);
+	m_colors.save(sr);
 }
 
 void Character::load(MemoryStream &sr) {
 	sr >> m_name >> m_icon_name;
 	m_proto_idx = ProtoIndex(sr);
+	m_colors.load(sr);
 	validate();
 }
 
@@ -86,7 +88,8 @@ const vector<string> Character::findIcons(const string &proto_name) {
 }
 
 bool Character::operator==(const Character &rhs) const {
-	return m_name == rhs.m_name && m_icon_name == rhs.m_icon_name && m_proto_idx == rhs.m_proto_idx;
+	return m_name == rhs.m_name && m_icon_name == rhs.m_icon_name && m_proto_idx == rhs.m_proto_idx &&
+		   m_colors == rhs.m_colors;
 }
 
 CharacterClass::CharacterClass(XmlNode node, int id) : m_inventory(node.child("inventory")) {
