@@ -331,15 +331,17 @@ void Controller::beginSkilldexSkill(int row_idx) {
 		"Sneak", "Lockpick", "Steal", "Traps", "First Aid", "Doctor", "Science", "Repair",
 	};
 	auto *sp = singlePlayerMode();
-	// MP: the server runs First Aid and Doctor (DeathMatchServer::useMedicalSkill)
-	bool mp_medical = !sp && dynamic_cast<DeathMatchClient *>(m_game_mode) &&
-					  (row_idx == 4 || row_idx == 5);
-	if((!sp && !mp_medical) || row_idx < 0 || row_idx >= 8)
+	// MP: the server runs the Skilldex skills (DeathMatchServer::useMpSkill / useMedicalSkill)
+	auto *dmc = sp ? nullptr : dynamic_cast<DeathMatchClient *>(m_game_mode);
+	if((!sp && !dmc) || row_idx < 0 || row_idx >= 8)
 		return;
 	if(m_hub_modal == HubModal::skilldex)
 		closeHubModal();
 	if(row_idx == 0) { // Sneak toggles immediately (retail)
-		sp->toggleSneak();
+		if(sp)
+			sp->toggleSneak();
+		else if(const Actor *actor = getActor(); actor && !actor->isDead())
+			dmc->sendSkill(actor->ref(), actor->ref(), s_skilldex_ids[0]);
 		return;
 	}
 	m_cursor_mode = CursorMode::skill_target;
@@ -517,8 +519,8 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 										 "firstAid", "doctor",	 "science", "repair"};
 	for(int i = 0; i < 8; i++) {
 		if(fn == s_skill_fns[i]) {
-			if((sp || (i == 4 || i == 5)) && !blocked())
-				beginSkilldexSkill(i); // MP: First Aid / Doctor only (server-side)
+			if(!blocked())
+				beginSkilldexSkill(i); // MP: the server runs the skill
 			return true;
 		}
 	}
@@ -578,7 +580,7 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 		return true;
 	}
 	if(fn == "skilldex") {
-		if(sp) {
+		if(sp || dynamic_cast<DeathMatchClient *>(m_game_mode)) {
 			if(m_hub_modal == HubModal::skilldex)
 				closeHubModal();
 			else

@@ -59,6 +59,7 @@ Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 		m_target_angle = dirAngle();
 	if(flags & 8)
 		m_colors.load(sr);
+	m_mp_sneaking = flags & 16;
 	m_inventory.load(sr);
 }
 
@@ -168,6 +169,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_retail_unarmed = rhs.m_retail_unarmed;
 	m_retail_skills = rhs.m_retail_skills;
 	m_xp_reward = rhs.m_xp_reward;
+	m_mp_sneaking = rhs.m_mp_sneaking;
 	m_retail_npc = rhs.m_retail_npc;
 	m_click_speech = rhs.m_click_speech;
 	m_display_name = rhs.m_display_name;
@@ -239,6 +241,8 @@ void Actor::save(MemoryStream &sr) const {
 
 	if(!m_colors.isIdentity())
 		flags |= 8;
+	if(m_mp_sneaking)
+		flags |= 16;
 
 	sr.pack(flags, m_stance, m_action);
 	encodeInt(sr, m_hit_points);
@@ -547,6 +551,12 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 			if(sp->sneakHidden(this, target_ref))
 				return false;
 		}
+	} else if(target->typeId() == EntityId::actor) {
+		// MP: a sneaking enemy stays unseen until the server's detection check (BOS.exe
+		// Sneak::Update 0x5a1fe0, every 5 s) reveals it and ends the sneak
+		const Actor *ta = static_cast<const Actor *>(target);
+		if(ta->mpSneaking() && world() && mpEnemies(*world(), *this, *ta))
+			return false;
 	}
 
 	if(dist > feel_distance && !isInsideFrustum(eye_pos, asXZY(dir(), 0.0f), 0.1f, target_box))

@@ -13,6 +13,8 @@
 
 namespace game {
 
+struct SoldierRPG;
+
 struct CtfFlag {
 	int team = 0;
 	float3 home_pos = float3(0, 0, 0);
@@ -110,6 +112,9 @@ class DeathMatch {
 	}
 };
 
+// MP sides: in team modes units of another team (faction), otherwise units of another player
+bool mpEnemies(const World &, const Actor &, const Actor &);
+
 class DeathMatchServer : public GameModeServer, public DeathMatch {
   public:
 	static constexpr int respawn_delay = 5;
@@ -180,6 +185,27 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	const CustomSoldierDef *soldierDef(EntityRef) const;
 	// Retail bandage counter of a soldier (First Aid / Doctor / natural healing)
 	int bandages(EntityRef) const;
+	// Skilldex skills on the MP server (sneak toggle, lockpick, steal, traps, science, repair;
+	// First Aid / Doctor go through useMedicalSkill). Returns the retail log line for the user.
+	string useMpSkill(int client_id, EntityRef user, EntityRef target, int skill_id);
+	// Retail MP experience (net.allowXP, world+0x7b9): XP and level of a soldier in this game.
+	// Gained XP lives only as long as the game (no carry-over: retail quirk kept).
+	struct MpXpState {
+		int xp = 0;			 // total: the sheet's XP + gained in this game
+		int gained = 0;		 // gained in this game
+		int level = 1;		 // level from xp
+		int level_hp = 0;	 // max HP gained from level-ups in this game
+		int skill_points = 0, perk_points = 0, levels_since_perk = 0;
+	};
+	const MpXpState *mpXpState(EntityRef) const;
+	// The XP state of a soldier at the start of a game (the sheet's XP and its level)
+	static MpXpState newMpXpState(int sheet_xp);
+	// Adds XP to `st` and applies the level-ups (retailApplyLevelUp with `sheet`); returns the
+	// number of levels gained
+	static int applyMpXP(MpXpState &st, const SoldierRPG &sheet, int amount);
+	// Gives `amount` XP (retail AddExperience 0x576fb0: nothing in MP unless Allow XP is on) to
+	// the soldier `ref`; level-ups add their HP. Returns false if XP is off.
+	bool addMpXP(EntityRef ref, int amount);
 	const MpServerOptions &serverOptions() const override { return m_options; }
 	int lightingHour() const override { return m_lighting_hour; }
 	bool isTeamMode() const override;
@@ -323,7 +349,18 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	struct MpPcState {
 		int bandages = 0; // actor+0x285: First Aid +1 (max 3), Doctor -1, natural healing
 		int first_aid_kit_uses = 0, doctors_bag_uses = 0; // uses left in the open kit
+		int repair_tool_uses = 0; // uses of the repair tool in use (robot Repair)
+		double sneak_check = 0.0; // server clock of the next Sneak::Update test (0x5a1fe0)
 	};
+	std::map<pair<int, int>, MpXpState> m_pc_xp; // (client, pc) of this game
+	std::set<int> m_xpflag_objects; // retail xpflag of map objects (lockpick, science)
+	MpXpState &mpXp(const PCIndex &);
+	void mpKillXP(EntityRef target, EntityRef killer);
+	void tickSneak();
+	string toggleMpSneak(int client_id, Actor &actor);
+	// Charges the AP of a Skilldex skill: short skills need the full cost, long ones (Repair)
+	// run with fewer AP and take all. False if refused (not this client's turn, too few AP).
+	bool chargeMpSkillAP(int client_id, Actor &actor, int skill_id);
 	std::map<EntityRef, MpPcState> m_pc_state;
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
@@ -427,6 +464,10 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	void reportOutOfSync();
 	// Skilldex First Aid / Doctor on `patient` (the server checks range, AP, kit and rolls)
 	void sendMedicalSkill(EntityRef medic, EntityRef patient, int skill_id);
+	// Other Skilldex skills: Sneak (target ignored), Lockpick, Steal, Traps, Science, Repair
+	void sendSkill(EntityRef user, EntityRef target, int skill_id);
+	// The sheet this client sent for one of its own soldiers (the Skilldex values), else null
+	const CustomSoldierDef *ownSoldierDef(EntityRef) const;
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
@@ -464,6 +505,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	MpGameSetup m_setup;
 	bool m_hosted = false, m_lobby = false;
 	bool m_out_of_sync_sent = false;
+	vector<CustomSoldierDef> m_own_defs; // sheets sent with submitSquad, in PC order
 };
 
 }

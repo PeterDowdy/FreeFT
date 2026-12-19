@@ -29,6 +29,7 @@
 #include "game/retail_campaign.h"
 #include "game/retail_formulas.h"
 #include "game/single_player_mode.h"
+#include "game/death_match.h"
 #include "game/save_info.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
@@ -3059,6 +3060,45 @@ static void testBurst9RetailBurstRules() {
 	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
 	g_passed++; printf("  PASS\n"); }
 
+static void testMp10SneakSkillsXp() {
+	printf("testMp10SneakSkillsXp\n");
+	// MP sneak (0x5a2120 / 0x54544f): the same deterministic range, doubled in MP
+	SneakDetectParams sp;
+	sp.sneak = 60;
+	sp.observer_per = 6;
+	float r = retailSneakDetectRange(sp);
+	sp.multiplayer = true;
+	CHECK_NEAR(retailSneakDetectRange(sp), 2.0f * r, 1e-3f);
+	CHECK(retailSneakDetected(sp, 1.5f * r) && !retailSneakDetected(sp, 2.0f * r + 0.1f));
+	sp.multiplayer = false;
+	CHECK(!retailSneakDetected(sp, 1.5f * r));
+	// Still the 60-tile observer cut-off, and running without Silent Running fails at once
+	sp.multiplayer = true;
+	sp.running = true;
+	CHECK(retailSneakDetected(sp, 59.0f) && !retailSneakDetected(sp, 61.0f));
+
+	// MP XP (net.allowXP): a soldier starts the game at the sheet's level
+	auto st = DeathMatchServer::newMpXpState(retail::xpForLevel(3));
+	CHECK(st.level == 3 && st.gained == 0 && st.level_hp == 0);
+	auto st1 = DeathMatchServer::newMpXpState(0);
+	CHECK(st1.level == 1);
+	SoldierRPG sheet;
+	sheet.end = 6;
+	// Not enough for a level: XP only
+	CHECK(DeathMatchServer::applyMpXP(st1, sheet, retail::xpForLevel(2) - 1) == 0);
+	CHECK(st1.level == 1 && st1.level_hp == 0);
+	// Crossing level 2 and 3 at once: two level-ups, retail HP per level each
+	int to_l3 = retail::xpForLevel(3) - st1.xp;
+	CHECK(DeathMatchServer::applyMpXP(st1, sheet, to_l3) == 2);
+	CHECK(st1.level == 3);
+	CHECK(st1.level_hp == 2 * retail::hpPerLevel(6, false, 0));
+	CHECK(st1.skill_points > 0);
+	CHECK(st1.gained == retail::xpForLevel(3));
+	// Kill XP: an MP soldier's XP Reward is 0, so max(0, 1) x 2^((level - 1) / 4)
+	CHECK(SinglePlayerMode::retailKillXP(0, 0) == 1);
+	CHECK(SinglePlayerMode::retailKillXP(0, retail::xpForLevel(5)) == 2);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3114,6 +3154,7 @@ int main() {
 	testAi9DemeanourWeights();
 	testBurst9RetailBurstRules();
 	testRules9BinaryAnswers();
+	testMp10SneakSkillsXp();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
