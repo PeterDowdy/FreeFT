@@ -159,6 +159,15 @@ Maybe<float> EntityTable::real(const Entity &ent, Str name) const {
 	return v;
 }
 
+vector<float> EntityTable::reals(const Entity &ent, Str name) const {
+	auto *field = ent.find(name);
+	if(!field || field->type != 6 || field->size < 4 || field->size % 4)
+		return {};
+	vector<float> out(field->size / 4);
+	memcpy(out.data(), m_bytes.data() + field->offset, field->size);
+	return out;
+}
+
 bool EntityTable::flag(const Entity &ent, Str name) const {
 	auto *field = ent.find(name);
 	if(!field || field->type != 1 || field->size < 1)

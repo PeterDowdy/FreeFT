@@ -47,6 +47,8 @@ class EntityTable {
 	Maybe<int> integer(const Entity &, Str field) const;
 	Maybe<float> real(const Entity &, Str field) const;
 	bool flag(const Entity &, Str field) const;
+	// Type-6 float vector (e.g. a ColorVector "Hair": r, g, b, amount, desat); empty if absent.
+	vector<float> reals(const Entity &, Str field) const;
 	// Binary <attribs> table (197 x i32, catalogue §2.0) inside a nested value such as an
 	// Actor's "Attributes"; empty if the field has none.
 	vector<int> attribs(const Entity &, Str field) const;
