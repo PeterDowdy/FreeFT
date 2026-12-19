@@ -6598,9 +6598,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			canvas.addFilledRect(FRect(crt.x(), y0 + 1.0f, crt.ex(), y0 + 7.0f),
 								 FColor(0.35f, 0.85f, 0.42f, alpha));
 		}
-		small_font.draw(canvas, crt,
-						{Color(255, 110, 80), ColorId::black, HAlign::center, VAlign::center},
-						"[SIGNAL JAMMED]");
+		// No "[SIGNAL JAMMED]" caption: retail has no such text (gui_text has none)
 		canvas.setScissorRect(none);
 		return;
 	}
