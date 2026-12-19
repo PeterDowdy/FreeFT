@@ -6166,6 +6166,35 @@ static void testUi24CharCreateLayout() {
 		CHECK(screen.contains(r) && r.y() >= 33);
 	g_passed++; printf("  PASS\n"); }
 
+static void testUi24EffectiveSkillNoCap() {
+	printf("Testing ui24 effective skills: no clamp past 300 (0x6088d0, 0x60f320, 0x60fd60)...\n");
+	using namespace game;
+	// Bought points stay capped (0x60a490 attribute 0xe)
+	CHECK(retail::skill_cap == 300 && CustomSoldierDef::kMaxSkill == 300);
+	// The skill formula has no clamp: a SPECIAL rise rebases a 299 % skill past 300
+	SoldierRPG rpg;
+	rpg.agi = 5;
+	rpg.skills[(int)SkillId::small_guns] = 299;
+	int old_special[7];
+	retailSpecial(rpg, old_special);
+	rpg.agi = 6;
+	retailRebaseSkills(rpg, old_special);
+	CHECK(rpg.skills[(int)SkillId::small_guns] == 303);
+	// ... and none at the bottom either (Gifted -10 on a 2 % skill)
+	SoldierRPG low;
+	low.agi = 1;
+	low.traits = {"Gifted"};
+	int sp[7];
+	retailSpecial(low, sp);
+	CHECK(retailSkillBaseline(low, (int)SkillId::big_guns) == retail::skillBase((int)SkillId::big_guns, sp) - 10);
+	// NPC skills: formula + tag + bought (0x60f320), e.g. 290 bought Small Guns
+	int value = 0;
+	CHECK(Actor::parseRetailSkills("5 5 5 5 5 8 5 1 290 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0", 0, value, nullptr));
+	CHECK(value == 5 + 4 * 8 + 20 + 290);
+	// The roll caps the chance at 95, not the skill (0x60fd60)
+	CHECK(retail::skillRollSucceeds(330, 95) && !retail::skillRollSucceeds(330, 96));
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6273,6 +6302,7 @@ int main() {
 	testFin23ReviewSheetLayout();
 	testUi24MpSkillsPortrait();
 	testUi24CharCreateLayout();
+	testUi24EffectiveSkillNoCap();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

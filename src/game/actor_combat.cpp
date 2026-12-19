@@ -65,7 +65,7 @@ bool Actor::retailNpcUnarmed(int &unarmed, int &str) const {
 	// Radiation ST / AG penalties (0x57bb50); Unarmed = 30 + 2 (ST + AG) + ...
 	auto pen = retailRadiationPenalty(retailRadiationLevel(m_radiation));
 	int new_str = max(1, str + pen.special[0]), new_agi = max(1, agi + pen.special[5]);
-	unarmed = clamp(unarmed + 2 * (new_str - str) + 2 * (new_agi - agi), 0, retail::skill_cap);
+	unarmed += 2 * (new_str - str) + 2 * (new_agi - agi); // ui24: 0x60f320 does not clamp
 	str = new_str;
 	return true;
 }
@@ -129,8 +129,8 @@ bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value
 		for(int i = 0; i < 7; i++)
 			v[i] = max(1, v[i] + special_delta[i]);
 	bool tagged = (u32(v[7]) >> skill) & 1;
-	value = clamp(retail::skillBase(skill, v) + (tagged ? retail::tag_bonus : 0) + v[8 + skill], 0,
-				  retail::skill_cap);
+	// ui24: formula + tag + bought, no clamp (0x60f320)
+	value = retail::skillBase(skill, v) + (tagged ? retail::tag_bonus : 0) + v[8 + skill];
 	return true;
 }
 
