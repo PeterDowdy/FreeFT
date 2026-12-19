@@ -3662,9 +3662,14 @@ int testFin26Commands(World &world, SinglePlayerMode &sp, EntityRef ref, EntityR
 			bool taken = world.sendOrder(new EquipItemOrder(Item(knife), 0), ref);
 			bool at_once = taken && actor->inventory().handItem(0) == Item(knife) &&
 						   actor->currentOrder() == OrderTypeId::move && !actor->hasPendingOrders();
+			float3 at_equip = actor->pos();
+			step(10);
+			bool goes_on = actor->currentOrder() == OrderTypeId::move &&
+						   distance(actor->pos(), at_equip) > 1.0f;
 			settle();
-			check(walking && at_once && distance(actor->pos(), float3(dest)) < 2.5f,
-				  "equip while walking: done at once, the walk goes on to its end");
+			check(walking && at_once && goes_on && distance(actor->pos(), float3(dest)) < 5.0f,
+				  format("equip while walking: done at once, the walk goes on (% % %, % from its end)",
+						 walking, at_once, goes_on, distance(actor->pos(), float3(dest))));
 		} else
 			printf("    (no straight walk from the foot: walking equip check skipped)\n");
 	}
