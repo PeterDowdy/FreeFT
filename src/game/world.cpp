@@ -351,12 +351,19 @@ bool World::isVisible(const float3 &eye_pos, EntityRef target_ref, EntityRef ign
 	if(!target)
 		return false;
 	const FBox &box = target->boundingBox();
+	// An eye at the target's centre or on one of its sample points has nothing to trace (and a
+	// zero-length segment has no ray: Grid::traceCoherent would dereference an empty Maybe)
+	if(distanceSq(eye_pos, box.center()) < 1e-6f)
+		return true;
 
 	vector<float3> points =
 		genPointsOnPlane(box, normalize(eye_pos - box.center()), density, false);
 	vector<Segment3F> segments(points.size());
-	for(int n = 0; n < (int)points.size(); n++)
+	for(int n = 0; n < (int)points.size(); n++) {
+		if(distanceSq(eye_pos, points[n]) < 1e-6f)
+			return true;
 		segments[n] = Segment3F(eye_pos, points[n]);
+	}
 
 	vector<Intersection> isects;
 	traceCoherent(segments, isects, {Flags::all | Flags::occluding, ignore});
