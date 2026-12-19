@@ -7656,6 +7656,8 @@ void SinglePlayerMode::tick(double time_diff) {
 		pushToast(m_world_text_rules[0]);
 	}
 
+	tickNaturalHealing(time_diff);
+
 	if(m_mission_timer > 0.0) {
 		// Display countdown only: retail timers never fail a mission by themselves; the map's
 		// triggers decide what happens when one runs out.
@@ -9044,6 +9046,31 @@ bool SinglePlayerMode::useRetailItem(Actor *actor, const Item &item, bool &handl
 	return consumeRetailItem(actor, *rpg, name, entry_id);
 }
 
+void SinglePlayerMode::tickNaturalHealing(double mission_seconds) {
+	// BOS.exe 0x4fc84e: one game-wide timer; when a period has passed, every entity's natural
+	// heal (vfunc 0x5ec = 0x57c770) runs with t = elapsed / period. AI-owned actors are skipped
+	// (vfunc 0xfc), so only the player's units heal.
+	m_natural_heal_clock += max(0.0, mission_seconds);
+	if(m_natural_heal_clock < retail::natural_heal_period)
+		return;
+	double t = m_natural_heal_clock / retail::natural_heal_period;
+	m_natural_heal_clock = 0.0;
+	auto client_it = m_clients.find(0);
+	if(client_it == m_clients.end())
+		return;
+	for(const auto &pc_entry : client_it->second.pcs) {
+		Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
+		if(!actor || actor->isDead() || actor->isDying() || actor->hitPoints() <= 0)
+			continue;
+		SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
+		int gain = retail::naturalHealHP(retailDerivedStats(rpg).heal_rate, t);
+		int missing = max(0, soldierMaxHP(actor, &rpg) - actor->hitPoints());
+		if(min(gain, missing) > 0)
+			adjustActorHP(actor, min(gain, missing)); // 0x56f040 clamps to max HP
+		rpg.bandages = retail::naturalHealBandages(rpg.bandages, t);
+	}
+}
+
 void SinglePlayerMode::tickRetailItems(Actor *actor, SoldierRPG &rpg, const string &name,
 									   double game_seconds) {
 	SoldierEffectHost host(*this, m_world, actor, rpg, name);
@@ -9214,15 +9241,24 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 		}
 		if(!had_bandages && !crippled) {
 			adjustActorHP(target, missing); // 0x57abc3: full heal, 30 XP
+			if(trpg)
+				trpg->bandages--; // 0x57ac0c: unconditionally, so the counter goes to -1 (quirk)
 			xp += 30;
 			msg = reason("healFull", "<thing> was fully healed.");
-		} else if(missing > 0) {
-			if(trpg)
+		} else {
+			// 0x57ac75: no missing-HP check here (the heal is then 0, XP still clamped to 15)
+			if(trpg) {
 				trpg->bandages--;
+				// 0x57ac90: the patient's overdose counter (actor+0x29d) drops by 15, unclamped
+				SoldierEffectHost host(*this, m_world, target, *trpg,
+									   combat_text::actorName(target));
+				addOverdose(*trpg, -15, host);
+			}
 			int lo, hi;
 			retail::doctorHealRange(skill, healer, lo, hi);
 			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
-			adjustActorHP(target, min(v, missing));
+			if(min(v, missing) > 0)
+				adjustActorHP(target, min(v, missing));
 			xp += retailSkillXP(min(v, missing));
 			string heal = int(target->hitPoints()) >= max_hp ?
 							  reason("healFull", "<thing> was fully healed.") :

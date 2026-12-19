@@ -108,6 +108,15 @@ namespace retail {
 	// then v = min + (max-min)*(0.5 + n/8), n = sqrt(-2 ln u1) * cos(pi*u2) (0x708580),
 	// clamped to [min, max] and truncated. u1, u2 in (0, 1].
 	int healRoll(int min_hp, int max_hp, int target_heal_rate, float u1, float u2);
+	// Natural healing (BOS.exe 0x4fc84e -> Actor 0x57c770): every 3 600 000 mission ms (1 real
+	// hour = 3 game hours; 30 s in multiplayer) each living actor not owned by an AI player gets
+	// t = elapsed / period (>= 1): HP += trunc((healRate + 0.5) * t), bandage counter (actor+0x285)
+	// -= trunc(t + 0.5), not below 0.
+	constexpr double natural_heal_period = 3600.0, natural_heal_period_mp = 30.0;
+	inline int naturalHealHP(int heal_rate, double t) { return int((heal_rate + 0.5) * t); }
+	inline int naturalHealBandages(int bandages, double t) {
+		return bandages > 0 ? std::max(0, bandages - int(t + 0.5)) : 0;
+	}
 	// Recruit tier (bunker_roster min_rank_idx 0..5) -> required rank index
 	int recruitTierRankIndex(int tier);
 	// Reputation title (exe @0x4a8f6c, lookup 0x2300b0)

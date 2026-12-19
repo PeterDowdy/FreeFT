@@ -2279,6 +2279,37 @@ static void testAi7NpcRetailSkills() {
 	CHECK(!Actor::parseRetailSkills("1 2 3", (int)SkillId::small_guns, v));
 	g_passed++; printf("  PASS\n"); }
 
+// ai7: natural healing (0x57c770) and Doctor's overdose -15 (0x57ac90)
+static void testAi7NaturalHealingOverdose() {
+	printf("testAi7NaturalHealingOverdose\n");
+	CHECK(retail::naturalHealHP(1, 1.0) == 1);
+	CHECK(retail::naturalHealHP(2, 1.0) == 2);
+	CHECK(retail::naturalHealHP(3, 1.5) == 5); // trunc(3.5 * 1.5)
+	CHECK(retail::naturalHealBandages(3, 1.0) == 2);
+	CHECK(retail::naturalHealBandages(1, 1.6) == 0); // trunc(2.1) = 2, clamped at 0
+	CHECK(retail::naturalHealBandages(-1, 1.0) == 0); // a negative counter is reset to 0
+	CHECK(retail::natural_heal_period == 3600.0 && retail::natural_heal_period_mp == 30.0);
+
+	struct Host : RetailEffectHost {
+		int hp = 50;
+		int hitPoints() const override { return hp; }
+		void adjustHP(int d) override { hp += d; }
+		float random() override { return 0.5f; }
+	} host;
+	SoldierRPG rpg;
+	rpg.end = 5;
+	// Doctor on a clean patient: the counter goes negative and absorbs the next dose
+	addOverdose(rpg, -15, host);
+	CHECK(overdosePoints(rpg) == -15);
+	RetailEffectHost &h = host;
+	advanceTimedEffects(rpg, 100.0, h); // no tick while <= 0
+	CHECK(overdosePoints(rpg) == -15);
+	addOverdose(rpg, 20, host);
+	CHECK(overdosePoints(rpg) == 5);
+	addOverdose(rpg, -5, host);
+	CHECK(overdosePoints(rpg) == 0);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2319,6 +2350,7 @@ int main() {
 	testFinalVehicleRepair();
 	testFinalMpCharCreateRules();
 	testAi7NpcRetailSkills();
+	testAi7NaturalHealingOverdose();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
