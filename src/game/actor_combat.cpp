@@ -27,18 +27,30 @@ namespace {
 		return false;
 	}
 
-	// Doctor vs Science term of the crit chance: vtable+0x100 of the target (inferred: organic).
-	bool isOrganic(const Actor &actor) {
-		string race = combat_text::combatRace(&actor);
-		for(const char *mech : {"Robot", "GunTurret", "Tank", "Hummer", "Scouter", "APC", "Car",
-								"DuneBuggy"})
-			if(race.rfind(mech, 0) == 0)
-				return false;
-		return true;
-	}
 
 	// UNDOCUMENTED: the retail stat roll (vtable+0x3CC) formula is unknown; LK x 10%.
 	bool luckRoll(int luck, float rand01) { return rand01 < float(luck) * 0.1f; }
+}
+
+// vtable+0x100 = 0x57de80 -> 0x630220(race): false for RobotHumanoid, GunTurret01/02, Tank,
+// Hummer and the other vehicles; true otherwise (living). Used by the crit chance (Doctor vs
+// Science), electrical damage and Living Anatomy.
+bool Actor::isOrganic() const {
+	string race = combat_text::combatRace(this);
+	for(const char *mech : {"Robot", "GunTurret", "Tank", "Hummer", "Scouter", "APC", "Car",
+							"DuneBuggy"})
+		if(race.rfind(mech, 0) == 0)
+			return false;
+	return true;
+}
+
+bool Actor::tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &target_pos) const {
+	if(weapon.isDummy())
+		return false;
+	const WeaponMode *wmode = weapon.proto().findMode(mode);
+	if(!wmode || wmode->range_class != RangeClass::only_long)
+		return false;
+	return retailTooClose(distance(pos().xz(), target_pos.xz()), RetailRangeClass::only_long);
 }
 
 bool Actor::retailNpcUnarmed(int &unarmed, int &str) const {
@@ -175,29 +187,31 @@ void Actor::applyStun(float seconds) {
 }
 
 int Actor::statusHitModifier(bool as_target) const {
-	// "Being Immobile, Concussed, Winded or Injured will also reduce your chance to hit"; a
-	// target in one of these states is easier to hit (Manual p.30). The amounts are
-	// UNDOCUMENTED (catalogue rows 82-83): 10 points per state.
+	// BOS.exe 0x615e80 (0x61794a..0x6179e2), status vfuncs of the unit (vtable 0x80c1d0):
+	// 0x42c/0x430 crippled right/left leg, 0x434/0x438 right/left arm, 0x43c blind,
+	// 0x440 winded, 0x444 immobile, 0x448 concussed.
+	// Attacker: -20 for a crippled LEFT arm (retail tests 0x438 twice, so the right arm does
+	// not count; quirk kept), -50 blind, -30 winded or concussed.
+	// Target: +40 immobile, else +20 for a crippled leg; +10 winded or concussed.
+	// Stunned is not a term.
 	int bits = injuries();
-	int count = 0;
-	if(isImmobile())
-		count++;
-	if(bits & injury_concussed)
-		count++;
-	if(bits & injury_winded)
-		count++;
-	if(bits & (injury_arms | injury_legs | injury_blinded))
-		count++;
-	int mod = 10 * count;
-	if(!as_target) {
-		// Blinded "affects Perception", Stunned "effects Perception and Agility": applied as a
-		// to-hit penalty here (UNDOCUMENTED amounts: -10 each).
-		if(bits & injury_blinded)
+	int mod = 0;
+	if(as_target) {
+		if(isImmobile())
+			mod += 40;
+		else if(bits & injury_legs)
+			mod += 20;
+		if(bits & (injury_winded | injury_concussed))
 			mod += 10;
-		if(isStunned())
-			mod += 10;
+		return mod;
 	}
-	return as_target ? mod : -mod;
+	if(bits & injury_left_arm)
+		mod += 20;
+	if(bits & injury_blinded)
+		mod += 50;
+	if(bits & (injury_winded | injury_concussed))
+		mod += 30;
+	return -mod;
 }
 
 CritResult Actor::rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,
@@ -258,7 +272,7 @@ CritResult Actor::rollRetailCritical(const Actor &target, const Weapon &weapon, 
 	p.distance_tiles = length(dir2) / world_units_per_retail_tile;
 	if(length(dir2) > 0.01f)
 		p.from_behind = dot(target.actualDir(), dir2 / length(dir2)) > 0.0f;
-	p.target_organic = isOrganic(target);
+	p.target_organic = target.isOrganic();
 	p.target_ac = target.armorClass();
 	p.unarmed = weapon.classId() == WeaponClass::unarmed ||
 				(mode && (*mode == AttackMode::punch || *mode == AttackMode::kick));

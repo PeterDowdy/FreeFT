@@ -330,7 +330,6 @@ class SinglePlayerMode : public GameMode {
 	SoldierRPG *soldierRPGForEntity(EntityRef ref);
 	const SoldierRPG *soldierRPGForEntity(EntityRef ref) const;
 	int soldierMaxHPForEntity(EntityRef ref) const;
-	float rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const;
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit, bool allow_aimed = true) const;
 	float rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type = DamageType::bullet) const;
@@ -436,8 +435,9 @@ class SinglePlayerMode : public GameMode {
 	int weaponSkill(EntityRef ref, const Weapon &weapon, const string &mode_skill = {}) const;
 	// Perception used by the retail range modifier (incl. Sharpshooter), -1 if no RPG sheet.
 	int hitChancePerception(EntityRef ref) const;
-	// Additive to-hit bonus from traits/perks (Targeting Computer +15).
-	int hitChanceBonus(EntityRef ref) const;
+	// Additive to-hit terms of the retail hit function (BOS.exe 0x615e80) that depend on the
+	// sheet: Targeting Computer (+15 vs hostiles, -15 otherwise) and the vehicle term.
+	int hitChanceBonus(EntityRef ref, const Entity *target, const Weapon &weapon) const;
 	// Bonehead: true if a critical knock-out on `ref` is resisted.
 	bool resistsKnockout(EntityRef ref, float rand01) const;
 	// Consumes one use of the retail skill item `kit_id` (first_aid_kit / doctors_bag /
@@ -541,8 +541,9 @@ class SinglePlayerMode : public GameMode {
 	void pushToast(string msg);
 	// Night by the campaign clock (Night Person, Ghost, Night Vision)
 	bool isNight() const;
-	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor)
-	float hitLightFactor(EntityRef attacker) const;
+	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor): 1 with
+	// a Night Scope weapon or when attacker or target is a Glowing One (BOS.exe 0x61641a).
+	float hitLightFactor(EntityRef attacker, const Entity *target, const Weapon &weapon) const;
 	void updateNightPerson(SoldierRPG &);
 	string consumeToast();
 	int remainingObjectives() const;
@@ -590,7 +591,6 @@ class SinglePlayerMode : public GameMode {
 	bool isInCombat() const;
 
 	void registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos);
-	void applyExplosionBreach(const float3 &pos, float radius, float damage);
 	const vector<PlacedMine> &placedMines() const { return m_placed_mines; }
 
 	int livingEnemies() const { return m_living_enemies; }
@@ -626,8 +626,6 @@ class SinglePlayerMode : public GameMode {
 	void initEnemyTurnAP(EntityRef ref);
 	void syncVehicleInstanceFromState();
 	void syncVehicleTrunkFromCampaign();
-	bool isLonerActive(EntityRef ref) const;
-	bool hasNearbySquadmate(EntityRef ref, float radius) const;
 	bool squadHasPerk(const char *perk_name) const;
 	int squadPerkRank(const string &perk_name) const;
 

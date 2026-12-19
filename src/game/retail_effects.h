@@ -128,12 +128,21 @@ int retailBoughtSkillPoints(const SoldierRPG &, int skill);
 // margin = chance - d100_a (chance capped at 95 when the roll is above 95).
 // Success: critical if d100_b <= margin / 10 + crit_mod.
 // Failure: critical if d100_b <= 1 - margin / 10 - crit_mod / 5, doubled and clamped to
-// [5, 25] for Jinxed (trait flag inferred from the attribs layout).
+// [5, 25] for `doubled`, never for `!can_crit_fail` (see retailCritFailTraits).
 struct RetailRoll {
 	int margin = 0;
 	bool success = false, critical = false;
 };
-RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool jinxed = false);
+RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool doubled = false,
+						   bool can_crit_fail = true);
+// Trait flags of the crit-fail branch (BOS.exe 0x60fe82..0x60fffd; trait bools at stats+0x123+i
+// in the attribs "Traits" order, 0x8a42d0): a RobotHumanoid (+0x141) without Beta Software
+// (+0x13c) never fails critically; Jinxed (+0x12c) or Fear the Reaper (+0x135) doubles the
+// threshold (clamped to [5, 25]).
+struct RetailCritFailTraits {
+	bool doubled = false, can_crit_fail = true;
+};
+RetailCritFailTraits retailCritFailTraits(const SoldierRPG &);
 
 // Retail trap setting (BOS.exe 0x5cf330): roll Traps - Difficulty; the trap keeps the margin as
 // its "Skill Roll" (100 with Demolition Expert), which raises its disarm difficulty for others.
@@ -143,7 +152,8 @@ struct RetailTrapSetResult {
 	bool set_off = false;
 };
 RetailTrapSetResult retailSetTrap(int traps_skill, int difficulty, bool demolition_expert,
-								  bool crazy_bomber, int d100_a, int d100_b, bool jinxed = false);
+								  bool crazy_bomber, int d100_a, int d100_b, bool jinxed = false,
+								  bool can_crit_fail = true);
 
 // Retail disarming (BOS.exe 0x5d0750): effective difficulty D = Difficulty + Skill Roll (the
 // setter's margin; not added for the setter's side), chance = Traps - D. Below
@@ -161,7 +171,8 @@ struct RetailDisarmParams {
 	bool same_team = false;
 	bool demolition_expert = false;
 	bool crazy_bomber = false;
-	bool jinxed = false;
+	bool jinxed = false; // doubled crit-fail threshold (retailCritFailTraits)
+	bool can_crit_fail = true;
 };
 RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &, int d100_a, int d100_b,
 									 int *out_difficulty = nullptr);

@@ -141,8 +141,9 @@ WeaponProto::WeaponProto(const TupleParser &parser) : ProtoImpl(parser) {
 	string wid = toLower(id);
 	string wname = toLower(name);
 
-	tryParseOptional(parser, "min_dmg", min_dmg);
-	tryParseOptional(parser, "max_dmg", max_dmg);
+	bool has_min_dmg = tryParseOptional(parser, "min_dmg", min_dmg);
+	bool has_max_dmg = tryParseOptional(parser, "max_dmg", max_dmg);
+	zero_damage = has_min_dmg && has_max_dmg && min_dmg == 0.0f && max_dmg == 0.0f;
 
 	{
 		string modes_text;
@@ -304,7 +305,7 @@ void WeaponProto::link() {
 		melee_range = impact->range;
 	}
 
-	if(min_dmg <= 0.0f && max_dmg <= 0.0f) {
+	if(min_dmg <= 0.0f && max_dmg <= 0.0f && !zero_damage) {
 		float base_dmg = 0.0f;
 		if(projectile.isValid() && projectile->impact.isValid())
 			base_dmg = projectile->impact->damage * damage_mod;

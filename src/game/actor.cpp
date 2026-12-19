@@ -341,10 +341,20 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		}
 	}
 
-	if(damage_type == DamageType::electric) {
-		string aid = toLower(m_actor.id);
-		if(aid.find("robot") != string::npos || aid.find("turret") != string::npos)
-			damage *= 1.35f;
+	// Retail damage terms of the target / damage type (BOS.exe 0x612f14..0x612fc1): electrical
+	// x 0.5 on a living target (vfunc 0x100, not RobotHumanoid / turret / vehicle), x 1.5
+	// otherwise; Living Anatomy +5 on a living target; Pyromaniac fire x 1.15 (0x5d9b9a).
+	if(damage > 0.0f) {
+		bool living = isOrganic();
+		if(damage_type == DamageType::electric)
+			damage *= living ? 0.5f : 1.5f;
+		if(const auto *spm = SinglePlayerMode::activeInstance(); spm && source && source != ref())
+			if(const SoldierRPG *src_rpg = spm->soldierRPGForEntity(source)) {
+				if(living && retailPerkRank(*src_rpg, "Living Anatomy") > 0)
+					damage += 5.0f;
+				if(damage_type == DamageType::fire && retailPerkRank(*src_rpg, "Pyromaniac") > 0)
+					damage = float(int(damage * 1.15f));
+			}
 	}
 
 	const ArmourProto &armour_proto = m_inventory.armour().proto();
@@ -975,14 +985,9 @@ float Actor::accuracy(const Weapon &weapon) const {
 
 	const auto *sp = SinglePlayerMode::activeInstance();
 	const SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
-	if(m_arm_cripple_timer > 0.0f && !(rpg && rpg->crippled_arm))
-		accuracy *= 0.70f;
-	if(m_eye_cripple_timer > 0.0f)
-		accuracy *= 0.65f;
 
 	//TODO: increased accuracy, when player is not rotating for some time
 	if(sp) {
-		accuracy *= sp->rpgAccuracyMultiplier(ref(), weapon);
 		if(rpg != nullptr) {
 			bool is_burst = m_order && m_order->typeId() == OrderTypeId::attack &&
 							static_cast<const AttackOrder *>(m_order.get())->m_mode ==
@@ -1144,8 +1149,8 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		aim_zone = 0; // retail per-mode `Can Call Shot`
 	p.aim_zone = aim_zone;
 	if(sp) {
-		p.light = sp->hitLightFactor(ref());
-		p.other_modifier += sp->hitChanceBonus(ref());
+		p.light = sp->hitLightFactor(ref(), target, weapon);
+		p.other_modifier += sp->hitChanceBonus(ref(), target, weapon);
 		// Retail difficulty hit term (BOS.exe 0x6179e8), player squad <-> AI teams only
 		if(target->typeId() == EntityId::actor)
 			p.difficulty_modifier = retailDifficultyHitModifier(
@@ -1165,19 +1170,9 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		p.target_stance_penalty =
 			retailTargetStancePenalty(ts == Stance::crouch ? 1 : ts == Stance::prone ? 2 : 0);
 	}
+	// Retail sums additive terms only (BOS.exe 0x615e80): the FreeFT perk / chem / radiation /
+	// smoke / cripple multipliers are gone; perks and chems act through skills and stats.
 	float chance = float(game::retailHitChance(p));
-
-	// FreeFT status/perk modifiers (crippled arm, blinded, radiation, perks) are kept as a
-	// multiplier on the roll; retail values for these are undocumented (catalogue row 82).
-	float mult = 1.0f;
-	if(sp)
-		mult *= sp->rpgAccuracyMultiplier(ref(), weapon);
-	const SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : nullptr;
-	if(m_arm_cripple_timer > 0.0f && !(rpg && rpg->crippled_arm))
-		mult *= 0.70f;
-	if(m_eye_cripple_timer > 0.0f)
-		mult *= 0.65f;
-	chance *= mult;
 	return clamp(chance, 0.0f, float(max_hit_chance)) / 100.0f;
 }
 
@@ -1251,7 +1246,8 @@ void Actor::onAttackMiss(bool is_pellet) {
 	}
 	if(fr.self_hit || fr.critical_self) {
 		const WeaponProto &wp = weapon.proto();
-		float dmg = wp.max_dmg > 0.0f ? wp.min_dmg + (wp.max_dmg - wp.min_dmg) * random() :
+		float dmg = wp.zero_damage	   ? 0.0f :
+					wp.max_dmg > 0.0f ? wp.min_dmg + (wp.max_dmg - wp.min_dmg) * random() :
 										weapon.estimateDamage(false);
 		float bypass = 0.0f;
 		if(fr.critical_self) {
