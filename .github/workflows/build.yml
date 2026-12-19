@@ -1,0 +1,188 @@
+# Release builds of FreeFT for Windows (x64), Linux (x64) and macOS (arm64).
+#
+# Each job builds every program in Release mode, runs freeft_tests (it needs only the data/ in the
+# repository) and makes a package with tools/release/package.py, uploaded as a workflow artifact.
+# Used by test.yml (every push) and release.yml (release tags). See docs/release.md.
+
+name: build
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Package version, e.g. retail-parity-1.0.0 (default: dev-<commit>)'
+        type: string
+        default: ''
+
+env:
+  PYTHONUNBUFFERED: 1
+  MOLTENVK_VERSION: v1.4.2
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Version
+        shell: bash
+        run: v="${{ inputs.version }}"; echo "FREEFT_VERSION=${v:-dev-${GITHUB_SHA::7}}" >> $GITHUB_ENV
+
+      - name: Install tools
+        run: pip install ninja
+
+      - name: Download dependencies
+        run: python libfwk/tools/configure.py download-deps
+
+      - name: Configure
+        run: python libfwk/tools/configure.py configure -T Release -G ninja-clang-cl
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Run freeft_tests
+        run: .\freeft_tests.exe
+
+      - name: Package
+        run: python tools/release/package.py --version ${{ env.FREEFT_VERSION }} --out dist
+
+      - name: Show imported DLLs
+        shell: bash
+        run: |
+          objdump="/c/Program Files/LLVM/bin/llvm-objdump.exe"
+          if [ -x "$objdump" ]; then
+            for exe in freeft convert; do echo "== $exe.exe"; "$objdump" -p $exe.exe | grep "DLL Name" || true; done
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeFT-${{ env.FREEFT_VERSION }}-windows-x64
+          path: dist/*.zip
+          compression-level: 0
+          if-no-files-found: error
+
+  linux:
+    # Ubuntu 22.04: the packages need glibc 2.35 or newer
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Version
+        run: v="${{ inputs.version }}"; echo "FREEFT_VERSION=${v:-dev-${GITHUB_SHA::7}}" >> $GITHUB_ENV
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libssl-dev g++-12
+
+      - name: Download dependencies
+        run: python libfwk/tools/configure.py download-deps
+
+      - name: Configure
+        # libstdc++ and libgcc are linked statically, so that the packages do not depend on the
+        # compiler version of the build machine
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 \
+            "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Run freeft_tests
+        run: ./freeft_tests
+
+      - name: Package
+        run: python tools/release/package.py --version $FREEFT_VERSION --out dist
+
+      - name: Show shared library dependencies
+        run: for exe in freeft convert; do echo "== $exe"; ldd $exe; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeFT-${{ env.FREEFT_VERSION }}-linux-x64
+          path: dist/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: 'arm64'
+
+      - name: Version
+        run: v="${{ inputs.version }}"; echo "FREEFT_VERSION=${v:-dev-${GITHUB_SHA::7}}" >> $GITHUB_ENV
+
+      - name: Install tools
+        run: pip install ninja conan
+
+      # Prebuilt macOS packages are downloaded when dependencies.json lists them; otherwise they
+      # are built here (takes ~30 minutes) and cached.
+      - name: Cache dependencies
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: dependencies
+          key: macos-arm64-deps-${{ hashFiles('dependencies.json', 'libfwk/dependencies.json', 'libfwk/tools/configure.py', 'libfwk/extern/patches/*') }}
+
+      - name: Download or build dependencies
+        if: steps.cache-deps.outputs.cache-hit != 'true'
+        run: |
+          if ! python libfwk/tools/configure.py download-deps; then
+            echo "Prebuilt macOS packages not available; building them"
+            conan profile detect --force
+            python libfwk/tools/configure.py build-deps
+          fi
+
+      - name: Configure
+        run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+
+      - name: Build
+        run: cmake --build build --parallel 4
+
+      - name: Run freeft_tests
+        run: ./freeft_tests
+
+      - name: Download MoltenVK
+        run: |
+          mkdir -p moltenvk-download moltenvk
+          curl -sSfL -o moltenvk-download/MoltenVK-macos.tar \
+            "https://github.com/KhronosGroup/MoltenVK/releases/download/$MOLTENVK_VERSION/MoltenVK-macos.tar"
+          tar -xf moltenvk-download/MoltenVK-macos.tar -C moltenvk-download
+          cp "$(find moltenvk-download -path '*dynamic*' -name libMoltenVK.dylib | head -n 1)" moltenvk/
+          cp "$(find moltenvk-download -maxdepth 3 -name LICENSE | head -n 1)" moltenvk/
+          file moltenvk/libMoltenVK.dylib
+
+      - name: Package
+        run: python tools/release/package.py --version $FREEFT_VERSION --out dist --moltenvk moltenvk
+
+      - name: Show shared library dependencies
+        run: for exe in freeft convert; do echo "== $exe"; otool -L $exe; vtool -show-build $exe | head -n 12; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FreeFT-${{ env.FREEFT_VERSION }}-macos-arm64
+          path: dist/*.tar.gz
+          compression-level: 0
+          if-no-files-found: error
