@@ -1,0 +1,111 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+// Retail save / load screen (BOS.exe WSaveLoad / WSaveGameItem, back/saveload.zar, shots r3_ld,
+// r3_ld2..6, r3_load): a scrolling list of named saves, each with its description, a thumbnail
+// of the game view, the leader, location, date, file size and squad faces; the selected save's
+// map preview on the paper at the top right and its details in the info CRT; LOAD or SAVE,
+// CANCEL and DELETE. SAVE asks for the description in a popup (saveLoad_description).
+// Used by the in-game Controller (save and load) and the main menu (load).
+
+#include "base.h"
+#include "game/save_info.h"
+#include <functional>
+
+namespace io {
+
+class SaveLoadScreen {
+  public:
+	enum class Mode { load, save };
+	struct Request {
+		enum Type { save, load } type;
+		string slot; // save: the description entered; load: the slot to load
+	};
+
+	SaveLoadScreen();
+	~SaveLoadScreen();
+
+	// confirm_load: ask menu_load ("your current game will be lost") before loading (in game)
+	void open(Mode, bool confirm_load);
+	void close();
+	bool isOpen() const { return m_open; }
+	Mode mode() const { return m_mode; }
+
+	// The current game, shown as the "New Save Game" entry in save mode
+	void setCurrentGame(game::SaveHeader);
+	void setCurrentPictures(Image preview, Image thumbnail);
+	void refresh();
+
+	// Input; positions are in viewport pixels
+	void mouseDown(float2 pos, float2 vp_size);
+	void mouseUp();
+	void mouseMove(float2 pos, float2 vp_size);
+	void wheel(int delta);
+	void keyDown(int key);
+	void textChar(int ch);
+	void update(double time_diff);
+
+	void draw(Canvas2D &, float2 mouse_pos) const;
+
+	Maybe<Request> takeRequest();
+	// Shows a message box over the screen (e.g. saveFile_fail)
+	void showError(string text, string title = {});
+
+	// Most recently saved or loaded slot: selected first when the load screen opens (r3_ld4)
+	static void setLastUsedSlot(string);
+
+  private:
+	struct Entry {
+		string slot; // empty for "New Save Game"
+		string name;
+		game::SaveHeader header;
+		i64 size = -1;
+		mutable PVImageView thumb_tex, thumb_grey_tex, preview_tex;
+		mutable bool textures_made = false;
+	};
+	struct Popup {
+		enum Kind { none, message, confirm, edit } kind = none;
+		string title, text, edit_text;
+		std::function<void()> on_ok;
+	};
+
+	FRect panelRect(float2 vp_size) const;
+	FRect px(float x0, float y0, float x1, float y1) const;
+	int contentHeight() const;
+	int maxScroll() const;
+	void scrollTo(int);
+	void ensureVisible(int idx);
+	void makeTextures(const Entry &) const;
+	const Entry *selected() const;
+
+	void pressAction();
+	void pressDelete();
+	void submitDescription(string);
+	void acceptPopup();
+	void openPopup(Popup::Kind, string title, string text, std::function<void()> on_ok = {});
+	void popupMouseDown(float2 pos);
+	void drawEntry(Canvas2D &, const Entry &, FRect row, bool is_selected) const;
+	void drawPopup(Canvas2D &, float2 mouse_pos) const;
+	void drawButton(Canvas2D &, const FRect &, const char *label, float2 mouse_pos) const;
+
+	vector<Entry> m_entries;
+	game::SaveHeader m_current;
+	Popup m_popup;
+	Maybe<Request> m_request;
+	Mode m_mode = Mode::load;
+	FRect m_panel;
+	int m_selected = -1;
+	int m_scroll = 0;
+	int m_arrow_held = 0; // -1 up, +1 down
+	double m_arrow_timer = 0.0;
+	bool m_dragging_thumb = false;
+	float m_drag_offset = 0.0f;
+	bool m_confirm_load = false;
+	double m_last_click_time = -1.0;
+	int m_last_click_idx = -1;
+	bool m_open = false;
+};
+
+}

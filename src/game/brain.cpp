@@ -34,44 +34,134 @@ ActorBrain::ActorBrain(World *world, EntityRef ref)
 									a->proto().actor->ai_nature.c_str());
 	else
 		m_nature = AINature::turret; // turrets: aitable "Turret" nature (attack 10)
+	if(const Actor *a = actor())
+		a->retailAIController(m_aggression, m_move_priority, m_communicate);
+	m_weights.init(m_nature);
 }
 
-void ActorBrain::onAIEvent(AIEvent event) {
-	Actor *actor = this->actor();
-	bool allowed[ai_demeanour_count] = {};
-	allowed[(int)AIDemeanour::attack] = true;
-	if(actor) {
-		// FreeFT interpretation (retail combination rule undocumented): only Cowards flee at
-		// any health; others consider fleeing once below half HP.
-		float max_hp = max(1.0f, float(actor->proto().actor->hit_points));
-		bool hurt = float(actor->hitPoints()) < max_hp * 0.5f;
-		allowed[(int)AIDemeanour::move_flee] = hurt || m_nature == AINature::coward;
-		// Retail MoveFlee gate (0x51b1e0 / 0x518c10): no fleeing while the damage fraction
-		// (1 - HP/maxHP, vfunc 0x300) is below Aggression/10 ("Player Priority - Aggression",
-		// Controller +0x217, default 10, i.e. scripted aggression 10 never flees).
-		if(m_aggression >= 0)
-			allowed[(int)AIDemeanour::move_flee] &= aiFleeAllowedByAggression(
-				m_aggression, float(actor->hitPoints()), max_hp);
-		allowed[(int)AIDemeanour::move_cover] = true;
-		allowed[(int)AIDemeanour::misc_trigger_alarm] = true;
-		allowed[(int)AIDemeanour::misc_investigate] = event == AIEvent::hear_combat;
-		allowed[(int)AIDemeanour::misc_assist_heal] = true;
-		allowed[(int)AIDemeanour::misc_eat_corpse] = event == AIEvent::see_corpse && m_corpse;
-		// Not modelled: MoveWander (handled by idle wandering); MiscLayTrap / MiscDisarmTrap
-		// are retail stubs (0x51d390 / 0x51d410).
+bool ActorBrain::attackFloor() const {
+	return m_world->currentTime() - m_last_threat_time <=
+		   aiAttackFloorSeconds(m_aggression, m_move_priority);
+}
+
+void ActorBrain::decayWeights() {
+	double now = m_world->currentTime();
+	if(m_weights_time >= 0.0 && now > m_weights_time)
+		m_weights.decay(float(now - m_weights_time), m_move_priority, attackFloor());
+	m_weights_time = now;
+}
+
+void ActorBrain::receiveEvent(AIEvent event, EntityRef source, bool own) {
+	decayWeights();
+	m_weights.onEvent(event);
+	const Actor *src = m_world->refEntity<Actor>(source);
+	if(!src || src->isDying() || !isEnemy(src->factionId()))
+		return;
+	// 0x52a9e0 -> 0x531c30: the controller records the threat (Attack floor timer)
+	m_last_threat_time = m_world->currentTime();
+	// 0x51e31a: the source joins the unit's enemies with rand() < 0.8
+	if(!m_target && (own || frand() < 0.8f)) {
+		m_target = source;
+		m_failed_orders = 0;
+		m_last_time_visible = m_world->currentTime();
+		m_last_target_pos = src->boundingBox().center();
+		m_has_last_target_pos = true;
 	}
-	AIDemeanour d = aiChooseDemeanour(m_nature, event, frand(), allowed);
+}
+
+void ActorBrain::raiseEvent(AIEvent event, EntityRef source) {
+	receiveEvent(event, source, true);
+	Actor *actor = this->actor();
+	if(!actor)
+		return;
+	if(actor->retailPlayer() < 0) {
+		// Maps without retail players (FreeFT maps, random encounters): fellow faction members
+		// that hear the fight join in (FreeFT, no retail source)
+		if(event == AIEvent::took_damage)
+			informBuddies(source);
+		return;
+	}
+	// Retail Controller "Communicate" C (0x531e20): 0 keeps the event with this unit, 10 passes
+	// it to every unit of the player, else to those within C * C + 2 tiles of this unit or of
+	// the event's source
+	if(m_communicate <= 0)
+		return;
+	float radius = aiCommunicateRadiusTiles(m_communicate) * world_units_per_retail_tile;
+	const Entity *src = m_world->refEntity<Entity>(source);
+	for(int n = 0; n < m_world->entityCount(); n++) {
+		Actor *buddy = m_world->refEntity<Actor>(n);
+		if(!buddy || buddy == actor || buddy->isDying() ||
+		   buddy->retailPlayer() != actor->retailPlayer())
+			continue;
+		auto *ai = dynamic_cast<ActorBrain *>(buddy->AI());
+		if(!ai)
+			continue;
+		if(m_communicate < 10 && distance(buddy->pos(), actor->pos()) >= radius &&
+		   (!src || distance(buddy->pos(), src->pos()) >= radius))
+			continue;
+		ai->receiveEvent(event, source);
+	}
+}
+
+bool ActorBrain::canStartDemeanour(AIDemeanour d, Actor &actor, Actor *target, bool can_see) {
+	bool has_target = target && !target->isDying();
+	switch(d) {
+	case AIDemeanour::attack:
+		return has_target;
+	case AIDemeanour::move_flee:
+		// 0x51b1e0: no fleeing while the damage fraction (1 - HP/maxHP, vfunc 0x300) is below
+		// Aggression/10 (unless the move state is "Flee")
+		return has_target &&
+			   aiFleeAllowedByAggression(m_aggression, float(actor.hitPoints()),
+										 max(1.0f, float(actor.proto().actor->hit_points)));
+	case AIDemeanour::move_wander:
+		return true;
+	case AIDemeanour::misc_trigger_alarm:
+		return has_target;
+	case AIDemeanour::misc_investigate:
+		return m_has_last_target_pos && !can_see;
+	case AIDemeanour::misc_eat_corpse:
+		return bool(m_corpse);
+	case AIDemeanour::misc_assist_heal:
+		// 0x51c820: RepairBot only ("AI: Non reapir bot attempting to call assist heal"); it
+		// repairs its player's first unit. No retail map has a RepairBot unit; not modelled.
+	case AIDemeanour::move_cover:
+		// MoveCover (0x51bc60) is never on top: base 0.3, no nature or event weight
+	case AIDemeanour::misc_lay_trap:
+	case AIDemeanour::misc_disarm_trap:
+		// retail stubs (0x51d390 / 0x51d410) return 0
+	default:
+		return false;
+	}
+}
+
+void ActorBrain::selectDemeanour(Actor &actor, Actor *target, bool can_see) {
+	decayWeights();
+	AIDemeanour top = m_weights.top();
+	if(top == m_demeanour)
+		return;
 	AIDemeanour prev = m_demeanour;
-	m_demeanour = d == AIDemeanour::count ? AIDemeanour::attack : d;
+	if(!canStartDemeanour(top, actor, target, can_see)) {
+		m_weights.reset(top, attackFloor());
+		m_demeanour = AIDemeanour::count;
+		return;
+	}
+	m_weights.bump(top, 0.3f);
+	m_weights.sort();
+	m_demeanour = top;
 	m_demeanour_time = float(m_world->currentTime());
 	// taunts.txt Advance / Flee categories (catalogue §4g)
-	if(actor) {
-		if(m_demeanour == AIDemeanour::move_flee && prev != m_demeanour)
-			combat_text::reportFlee(actor);
-		else if((m_demeanour == AIDemeanour::misc_investigate && prev != m_demeanour) ||
-				(m_demeanour == AIDemeanour::attack && event == AIEvent::see_target))
-			combat_text::reportAdvance(actor);
-	}
+	if(m_demeanour == AIDemeanour::move_flee)
+		combat_text::reportFlee(&actor);
+	else if(m_demeanour == AIDemeanour::misc_investigate ||
+			(m_demeanour == AIDemeanour::attack && prev != AIDemeanour::attack))
+		combat_text::reportAdvance(&actor);
+}
+
+void ActorBrain::finishDemeanour() {
+	if(m_demeanour != AIDemeanour::count)
+		m_weights.reset(m_demeanour, attackFloor());
+	m_demeanour = AIDemeanour::count;
 }
 
 bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, bool budgeted) {
@@ -81,7 +171,7 @@ bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, boo
 	switch(m_demeanour) {
 	case AIDemeanour::move_flee: {
 		if(age > 6.0f || !target) {
-			m_demeanour = AIDemeanour::attack;
+			finishDemeanour();
 			return false;
 		}
 		// MoveFlee: run directly away from the threat.
@@ -106,38 +196,16 @@ bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, boo
 				Actor *buddy = m_world->refEntity<Actor>(ref);
 				if(!buddy || buddy->isDying() || buddy->factionId() != factionId())
 					continue;
-				if(auto *ai = dynamic_cast<ActorBrain *>(buddy->AI()); ai && !ai->m_target) {
-					ai->m_target = m_target;
-					ai->m_last_time_visible = m_world->currentTime();
-					ai->onAIEvent(AIEvent::hear_combat);
-				}
+				if(auto *ai = dynamic_cast<ActorBrain *>(buddy->AI()); ai && !ai->m_target)
+					ai->receiveEvent(AIEvent::hear_combat, m_target, true);
 			}
 		}
-		m_demeanour = AIDemeanour::attack;
-		return false;
-	}
-	case AIDemeanour::misc_assist_heal: {
-		m_demeanour = AIDemeanour::attack;
-		// MiscAssistHeal: stimpak a wounded squad-mate (or self) within reach.
-		vector<ObjectRef> ents;
-		m_world->findAll(ents, actor.boundingBox().enlarge(float3(20.0f, 10.0f, 20.0f)),
-						 {Flags::actor});
-		for(auto &ref : ents) {
-			Actor *buddy = m_world->refEntity<Actor>(ref);
-			if(!buddy || buddy->isDying() || buddy->factionId() != factionId())
-				continue;
-			if(float(buddy->hitPoints()) >= float(buddy->proto().actor->hit_points) * 0.5f)
-				continue;
-			if(!spend(float(ap_cost::useConsumable())))
-				return false;
-			if(actor.useStimpakOn(*buddy))
-				return true;
-		}
+		finishDemeanour();
 		return false;
 	}
 	case AIDemeanour::misc_investigate: {
 		if(age > 8.0f || can_see || !m_has_last_target_pos) {
-			m_demeanour = AIDemeanour::attack;
+			finishDemeanour();
 			return false;
 		}
 		// MiscInvestigate: walk to where the fight was heard / the target was last seen.
@@ -208,7 +276,7 @@ bool ActorBrain::executeEatCorpse(Actor &actor) {
 	auto done = [&] {
 		m_corpse = EntityRef();
 		m_corpse_started = false;
-		m_demeanour = AIDemeanour::attack;
+		finishDemeanour();
 	};
 	if(!corpse || !corpse->isDead() || corpse->inventory().empty()) {
 		done();
@@ -300,8 +368,7 @@ void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityR
 		if(!own_faction && ((src_actor && !src_actor->isDead()) || entity->canSee(source))) {
 			m_target = source;
 			m_last_time_visible = m_world->currentTime();
-			informBuddies(source);
-			onAIEvent(AIEvent::took_damage);
+			raiseEvent(AIEvent::took_damage, source);
 		}
 	}
 }
@@ -368,13 +435,8 @@ void ActorBrain::informBuddies(EntityRef enemy) {
 		   !actor->canSee(buddy->ref()))
 			continue;
 		ActorBrain *ai = dynamic_cast<ActorBrain *>(buddy->AI());
-		if(ai && !ai->m_target) {
-			ai->m_target = enemy;
-			ai->m_last_time_visible = m_world->currentTime();
-			ai->m_last_target_pos = m_world->refBBox(enemy).center();
-			ai->m_has_last_target_pos = true;
-			ai->onAIEvent(AIEvent::hear_combat);
-		}
+		if(ai && !ai->m_target)
+			ai->receiveEvent(AIEvent::hear_combat, enemy, true);
 	}
 }
 
@@ -420,9 +482,6 @@ void ActorBrain::think() {
 		}
 	}
 
-	if(m_cover_cooldown > 0.0f)
-		m_cover_cooldown = max(0.0f, m_cover_cooldown - float(m_world->timeDelta()));
-
 	//TODO: basic visibility
 	m_delay -= m_world->timeDelta();
 	if(m_delay > 0.0f)
@@ -446,9 +505,7 @@ void ActorBrain::think() {
 			m_target = priority;
 			m_failed_orders = 0;
 		}
-		// Aggression 0: wait until attacked
-		bool passive = m_aggression == 0 && m_world->currentTime() - m_last_damage_time > 10.0f;
-		if(!m_target && !passive) {
+		if(!m_target) {
 			vector<EntityRef> enemies;
 			findActors(-1, float3(100, 30, 100), enemies);
 
@@ -492,7 +549,7 @@ void ActorBrain::think() {
 			m_failed_orders = 0;
 			m_target = best;
 			if(m_target) {
-				onAIEvent(AIEvent::see_target);
+				raiseEvent(AIEvent::see_target, m_target);
 				// reason.txt log_sneakRevealed "<user> has been detected." (§3.12 row 223)
 				if(sp)
 					if(const SoldierRPG *trpg = sp->soldierRPGForEntity(m_target);
@@ -570,55 +627,30 @@ void ActorBrain::think() {
 			if(m_nature == AINature::looter && m_demeanour != AIDemeanour::misc_eat_corpse)
 				if(EntityRef corpse = findSeenCorpse(*actor)) {
 					m_corpse = corpse;
-					onAIEvent(AIEvent::see_corpse);
+					raiseEvent(AIEvent::see_corpse, corpse);
 				}
+			if(target && target->isDying())
+				target = nullptr;
+			// Retail BaseAI tick (0x51e520): the demeanour with the highest weight runs
+			selectDemeanour(*actor, target, can_see);
+			// Turn-based (0x513024 -> 0x513490): top weight <= 0.5 and Move State priority < 7:
+			// the unit ends its turn without acting
+			if(enemy_turn_budgeted && aiPassesTurn(m_weights.topWeight(), m_move_priority)) {
+				sp->consumeEnemyTurnAP(m_entity_ref, sp->enemyTurnAP(m_entity_ref));
+				return;
+			}
 			if(m_demeanour == AIDemeanour::misc_eat_corpse && executeEatCorpse(*actor))
 				return;
-			if(target && !target->isDying() &&
-			   executeDemeanour(*actor, target, can_see, enemy_turn_budgeted))
+			if(executeDemeanour(*actor, target, can_see, enemy_turn_budgeted))
 				return;
-			if(target && !target->isDying()) {
+			if(m_demeanour != AIDemeanour::attack) {
+				// MoveWander (or nothing that could start): no attack
+				if(actor->currentOrder() == OrderTypeId::idle && !enemy_turn_budgeted)
+					tryRandomMove();
+				return;
+			}
+			if(target) {
 				m_move_delay = 5.0f;
-
-				float max_hp = actor->proto().actor->hit_points;
-				bool low_hp = max_hp > 0.0f && float(actor->hitPoints()) < max_hp * 0.45f;
-				bool under_fire = (float(m_world->currentTime()) - m_last_damage_time) <= 4.0f;
-
-				if(low_hp) {
-					if(!enemy_turn_budgeted || sp->enemyTurnAP(m_entity_ref) >= float(ap_cost::useConsumable())) {
-						if(actor->useStimpakFromInventory() && enemy_turn_budgeted)
-							sp->consumeEnemyTurnAP(m_entity_ref, float(ap_cost::useConsumable()));
-					}
-				}
-
-				// MoveCover demeanour (aitable); FreeFT's cover heuristic picks the spot.
-				if((m_demeanour == AIDemeanour::move_cover || shouldSeekCover(*actor, under_fire) &&
-					m_nature != AINature::aggressor && m_nature != AINature::turret) &&
-				   m_cover_cooldown <= 0.0f) {
-					m_demeanour = AIDemeanour::attack;
-					if(auto cover_spot = findBestCoverSpot(*m_world, *actor, target->pos(), 28.0f)) {
-						// Retail measured move AP per tile (FINDINGS §10)
-						int st = actor->stance() == Stance::crouch ? 1 :
-								 actor->stance() == Stance::prone ? 2 : 0;
-						float cover_ap = retailGridPathLength(cover_spot->x - actor->pos().x,
-															  cover_spot->z - actor->pos().z) /
-										 world_units_per_retail_tile * retailMoveAPPerTile(st);
-						if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, cover_ap)) {
-							m_world->sendOrder(new MoveOrder((int3)*cover_spot, true), m_entity_ref);
-							m_cover_cooldown = 3.5f;
-							return;
-						}
-					}
-				}
-
-				if(max_hp > 0.0f && float(actor->hitPoints()) < max_hp * 0.45f &&
-				   actor->stance() == Stance::stand && actor->canChangeStance() &&
-				   actor->proto().canUseWeapon(weapon.classId(), Stance::crouch)) {
-					if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, float(ap_cost::stance()))) {
-						m_world->sendOrder(new ChangeStanceOrder(Stance::crouch), m_entity_ref);
-						return;
-					}
-				}
 
 				if(weapon.hasRangedAttack() && can_see) {
 					auto mode = (weapon.attackModes() & AttackMode::burst) ? AttackMode::burst :
@@ -656,6 +688,7 @@ void ActorBrain::think() {
 				}
 			} else { //TODO: change target if cannot do anything about it
 				m_target = EntityRef();
+				finishDemeanour(); // Attack has nothing to attack (execute returns 0)
 			}
 
 			if(!m_target && actor->currentOrder() == OrderTypeId::idle && !enemy_turn_budgeted)

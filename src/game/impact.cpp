@@ -238,6 +238,8 @@ void Impact::applySpecialDamage(Actor *target, SpecialDamage special, float dama
 				else
 					sp->addRadiation(target, *rpg, retailRadImpactPoints(int(damage),
 										retailDerivedStats(*rpg).rad_resist));
+			} else if(special == SpecialDamage::radiation) {
+				target->addNpcRadiation(max(1, int(damage)));
 			}
 		break;
 	default:

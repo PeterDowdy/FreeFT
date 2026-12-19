@@ -268,14 +268,68 @@ constexpr int ai_demeanour_count = (int)AIDemeanour::count;
 AINature aiNatureFromName(const char *name);
 const char *aiNatureName(AINature);
 
-// Weight of demeanour `d` for `nature` reacting to `event`. How retail combines the three
-// tables is UNDOCUMENTED; interpretation: starting + nature preference + event reaction.
-int aiDemeanourWeight(AINature nature, AIEvent event, AIDemeanour d);
+// aitable.txt columns (integers as listed): starting_demeanours, demeanours_versus_natures and
+// demeanours_versus_events.
+int aiStartingWeight(AIDemeanour d);
+int aiNatureWeight(AINature nature, AIDemeanour d);
+int aiEventWeight(AIEvent event, AIDemeanour d);
 
-// Weighted random choice among the allowed demeanours (roll in [0, 1)); returns
-// AIDemeanour::count if every allowed weight is zero.
-AIDemeanour aiChooseDemeanour(AINature nature, AIEvent event, float roll,
-							  const bool allowed[ai_demeanour_count]);
+// Retail demeanour weights (BOS.exe BaseAI, base_ai_dem.cpp). Each demeanour holds
+// (init 0x51e8a0 / ctor 0x51f2b0):
+//   base = starting * 0.1 (RepairBot's MiscAssistHeal: 1.0), pref = nature * 0.1, cur = base.
+// Event (BaseAI vfunc 0x27c = 0x51e1d0): first decay(elapsed), then for every demeanour with an
+//   event weight w > 0: bump(w * magnitude * 0.1); every retail event has magnitude 1.0.
+// bump(x) (0x51f340): cur += (1 - cur) * x * pref.
+// decay(s) (0x51e830 -> 0x51f360 with k = 1): s' = s * 0.04 / 7 (game+0x2c5 = 7.0);
+//   f = clamp((P - 5) * 0.2 + 1, 0.2, 1.4), P = controller Move State priority (+0x1bd, "Move
+//   Type Priority", default 0); MoveWander always uses f = 1;
+//   cur = max(base, min(cur - f * s', 1.0)).
+// reset (0x51f360 with k = 0): cur = base.
+// After either: Attack with cur > 0.5 is held at >= 0.65 while the controller saw a threat within
+//   (Aggression - P + 10) * 1.5 s (controller vfunc 0x258 = 0x52d6b0).
+// Tick (0x51e520): the demeanours are kept in a list sorted by cur (descending, stable insertion
+//   sort 0x51f700); the first one is executed. When it changes, its start function decides:
+//   > 0: bump(0.3); else reset. When its execute function returns 0 it is reset as well.
+struct AIDemeanourWeights {
+	float base[ai_demeanour_count] = {};
+	float pref[ai_demeanour_count] = {};
+	float cur[ai_demeanour_count] = {};
+	int order[ai_demeanour_count] = {}; // sorted list (persistent, ties keep their order)
+
+	void init(AINature nature);
+	void bump(AIDemeanour d, float x);
+	void onEvent(AIEvent event, float magnitude = 1.0f);
+	void decay(float seconds, int move_priority, bool attack_floor);
+	void reset(AIDemeanour d, bool attack_floor);
+	void sort();
+	AIDemeanour top() const { return AIDemeanour(order[0]); }
+	float topWeight() const { return cur[order[0]]; }
+	float weight(AIDemeanour d) const { return cur[(int)d]; }
+};
+// Decay scale of 0x51f360: clamp((P - 5) * 0.2 + 1, 0.2, 1.4)
+float aiDecayFactor(int move_priority);
+// 0x52d6b0: how long after the last threat Attack keeps its 0.65 floor, in seconds
+inline float aiAttackFloorSeconds(int aggression, int move_priority) {
+	return float(aggression - move_priority + 10) * 1.5f;
+}
+// Retail Controller "Communicate" (0x531e20): 0 = the event stays with the unit that got it,
+// 10 = every unit of the player, else units within C * C + 2 retail tiles of that unit or of
+// the event's source.
+inline float aiCommunicateRadiusTiles(int communicate) {
+	return float(communicate * communicate) + 2.0f;
+}
+// Turn-based (0x513024): a unit whose top weight is <= 0.5 (BaseAI vfunc 0x2c0 = 0x514b00) and
+// whose controller's Move State priority is below 7 ends its turn (0x513490) without acting.
+inline bool aiPassesTurn(float top_weight, int move_priority) {
+	return !(top_weight > 0.5f) && move_priority < 7;
+}
+// Retail Recoil rule (0x54bec0): damage > max_hp / 10 (integer) or the unit is idle
+inline bool retailRecoils(int damage, int max_hp, bool idle) {
+	return damage > 0 && (damage > max_hp / 10 || idle);
+}
+// Retail Controller defaults (ctor 0x527970; the .mis writer omits default values):
+// Aggression 10, Move Type Priority 0, Communicate 10.
+constexpr int ai_default_aggression = 10, ai_default_move_priority = 0, ai_default_communicate = 10;
 
 // Retail "Player Priority - Aggression" (0..10, default 10): MoveFlee is blocked while the damage
 // fraction 1 - hp/max_hp is below aggression * 0.1 (0x51b3ea, 0x518cc3).

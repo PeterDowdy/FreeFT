@@ -14,6 +14,7 @@
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
+#include "game/burst_rules.h"
 #include "game/character_rules.h"
 #include "game/chr_format.h"
 #include "game/crit_table.h"
@@ -28,6 +29,7 @@
 #include "game/retail_campaign.h"
 #include "game/retail_formulas.h"
 #include "game/single_player_mode.h"
+#include "game/save_info.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/retail_media.h"
@@ -1180,28 +1182,9 @@ void testRetailCombatRules() {
 	CHECK(aiNatureFromName("Coward") == AINature::coward);
 	CHECK(aiNatureFromName("aggressor") == AINature::aggressor);
 	CHECK(aiNatureFromName("nonsense") == AINature::def);
-	// starting 4 + Aggressor 8 + tookDamage 8
-	CHECK(aiDemeanourWeight(AINature::aggressor, AIEvent::took_damage, AIDemeanour::attack) == 20);
-	// starting 2 + Coward 5 + overrideFlee 20
-	CHECK(aiDemeanourWeight(AINature::coward, AIEvent::override_flee, AIDemeanour::move_flee) == 27);
-	CHECK(aiDemeanourWeight(AINature::dummy, AIEvent::see_target, AIDemeanour::attack) == 0);
-	{
-		bool only_attack[ai_demeanour_count] = {};
-		only_attack[(int)AIDemeanour::attack] = true;
-		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.99f, only_attack) ==
-			  AIDemeanour::attack);
-		bool none[ai_demeanour_count] = {};
-		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.5f, none) ==
-			  AIDemeanour::count);
-		bool attack_flee[ai_demeanour_count] = {};
-		attack_flee[0] = attack_flee[1] = true;
-		// Coward/tookDamage: attack 4+2+8=14, flee 2+5+4=11 -> roll 0.0 attack, 0.99 flee
-		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.0f, attack_flee) ==
-			  AIDemeanour::attack);
-		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.99f, attack_flee) ==
-			  AIDemeanour::move_flee);
-	}
-
+	CHECK(aiStartingWeight(AIDemeanour::attack) == 4);
+	CHECK(aiNatureWeight(AINature::aggressor, AIDemeanour::attack) == 8);
+	CHECK(aiEventWeight(AIEvent::override_flee, AIDemeanour::move_flee) == 20);
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -2537,6 +2520,126 @@ static void testUi9LeaderDeathFailure() {
 	CHECK(!vm.hasUiRequests());
 	g_passed++; printf("  PASS\n"); }
 
+// save9: retail save header (<saveh>): description, leader, location, date, faces and the
+// 280x165 / 128x76 pictures stored in the save; date / size labels; save list file names
+static void testSave9SaveHeader() {
+	printf("testSave9SaveHeader...\n");
+	namespace fs = std::filesystem;
+	auto gradient = [](int2 size, int seed) {
+		PodVector<IColor> pixels(size.x * size.y);
+		for(int y = 0; y < size.y; y++)
+			for(int x = 0; x < size.x; x++)
+				pixels[y * size.x + x] = IColor(u8(x * 7 + seed), u8(y * 3), u8((x ^ y) + seed), 255);
+		return Image(std::move(pixels), size, VColorFormat::rgba8_unorm);
+	};
+	auto samePixels = [](const Image &a, const Image &b) {
+		if(a.size() != b.size())
+			return false;
+		for(int y = 0; y < a.height(); y++)
+			for(int x = 0; x < a.width(); x++) {
+				auto ca = a.row<IColor>(y)[x], cb = b.row<IColor>(y)[x];
+				if(ca.r != cb.r || ca.g != cb.g || ca.b != cb.b)
+					return false;
+			}
+		return true;
+	};
+
+	// Pictures: gzip + base64 RGB round trip
+	Image preview = gradient(save_preview_size, 5), thumb = gradient(save_thumbnail_size, 9);
+	auto encoded = encodeSaveImage(preview);
+	CHECK(!encoded.empty());
+	auto decoded = decodeSaveImage(encoded, save_preview_size);
+	CHECK(decoded && samePixels(*decoded, preview));
+	CHECK(!decodeSaveImage(encoded, int2(10, 10))); // wrong size is refused
+
+	// Header round trip (escaping, faces, pictures, version)
+	SaveHeader header;
+	header.description = "R3 <Bunker> & Alpha";
+	header.leader = "Mick";
+	header.location = "Bunker Alpha";
+	header.date = "Jan 3 2197.  11:32";
+	header.faces = {"CORE_prefab1", "mp_hf01", "CORE_rex"};
+	header.preview = preview;
+	header.thumbnail = thumb;
+	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
+				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
+	auto parsed = parseSaveHeader(text, true);
+	CHECK(parsed.version == current_save_version && current_save_version == 2);
+	CHECK(parsed.description == header.description && parsed.leader == "Mick");
+	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
+	CHECK(parsed.faces == header.faces);
+	CHECK(samePixels(parsed.preview, preview) && samePixels(parsed.thumbnail, thumb));
+	auto no_images = parseSaveHeader(text, false);
+	CHECK(no_images.preview.empty() && no_images.leader == "Mick");
+	// Version-1 saves (no header) still parse, without fields
+	auto old = parseSaveHeader("<campaign>\n  <current_map>mission01.xml</current_map>\n", true);
+	CHECK(old.version == 1 && old.description.empty() && old.preview.empty());
+
+	// Retail labels: "%s %d %d.  %02d:%02d" (r3_ld: "Jan 1 2197.  06:29"), "%dK"
+	CHECK(retailSaveDate(1, 6, 29) == "Jan 1 2197.  06:29");
+	CHECK(retailSaveDate(3, 11, 32) == "Jan 3 2197.  11:32");
+	CHECK(retailSaveDate(32, 0, 5) == "Feb 1 2197.  00:05");
+	CHECK(retailSaveDate(366, 23, 59) == "Jan 1 2198.  23:59");
+	CHECK(retailSaveSize(437573) == "427K" && retailSaveSize(274222) == "267K");
+	CHECK(retailSaveSize(543741) == "530K"); // floor: 274222 bytes is 267K, not 268K
+
+	// Descriptions: retail refuses \/:*?<>|; saves are named by their description
+	CHECK(!hasInvalidSaveChars("R3 WorldMap after M1"));
+	CHECK(hasInvalidSaveChars("a/b") && hasInvalidSaveChars("why?") && hasInvalidSaveChars("x|y"));
+	CHECK(saveFilePath("R3 WorldMap after M1") == fs::path("data/saves/R3 WorldMap after M1.xml"));
+	CHECK(saveFilePath("quicksave") == fs::path("data/campaign_save.xml"));
+	CHECK(saveFilePath("slot1") == fs::path("data/saves/slot1.xml"));
+
+	// Locations: core names, Wastelands on the world map / outside core locations
+	CHECK(saveLocationName("mission01.xml", false) == "Brahmin Wood");
+	CHECK(string(saveLocationName("bunker01.xml", false)).ends_with("Bunker Alpha"));
+	CHECK(saveLocationName("bunker01.xml", true) == "Wastelands");
+	CHECK(saveLocationName("tut1.xml", false) == "Wastelands");
+
+	// Picture of the game view: the top of the frame at 280:165 (the HUD bar is cut off)
+	{
+		PodVector<IColor> pixels(800 * 600);
+		for(int y = 0; y < 600; y++)
+			for(int x = 0; x < 800; x++)
+				pixels[y * 800 + x] = y < 471 ? IColor(200, 40, 40, 255) : IColor(0, 0, 255, 255);
+		Image frame(std::move(pixels), int2(800, 600), VColorFormat::rgba8_unorm);
+		auto pic = makeSavePicture(frame, IRect(frame.size()), save_preview_size);
+		CHECK(pic.size() == save_preview_size);
+		bool all_red = true;
+		for(int y = 0; y < pic.height(); y++)
+			for(auto c : pic.row<IColor>(y))
+				all_red &= c.r == 200 && c.b == 40;
+		CHECK(all_red);
+		CHECK(makeSavePicture(frame, IRect(frame.size()), save_thumbnail_size).size() ==
+			  save_thumbnail_size);
+	}
+
+	// Full save: the header goes to the top of the campaign save, the save still loads
+	{
+		string slot = "save9 unit test";
+		setNextSaveContext(preview, thumb, false);
+		CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+		auto loaded = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(loaded && loaded->version == 2 && loaded->description == slot);
+		CHECK(loaded && loaded->location == "Brahmin Wood");
+		CHECK(loaded && samePixels(loaded->preview, preview));
+		CHECK(loaded && samePixels(loaded->thumbnail, thumb));
+		auto files = listSaveFiles();
+		bool listed = false;
+		for(auto &f : files)
+			listed |= f.slot == slot && f.size > 0;
+		CHECK(listed);
+		string map;
+		CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+		// The next save has no pictures unless the controller provides them again
+		CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+		auto again = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(again && again->preview.empty());
+		std::error_code ec;
+		fs::remove(saveFilePath(slot), ec);
+	}
+	g_passed++; printf("  PASS\n"); }
+
 static void testLast10RetailTerms() {
 	printf("testLast10RetailTerms\n");
 	// Glowing One aura dose 0x57b4c0: 2 - 2 * trunc(radResist / 100)
@@ -2581,11 +2684,15 @@ static void testLast10RetailTerms() {
 	// Looter seeCorpse: only MiscEatCorpse (aitable Looter 8 + seeCorpse 8) and MiscInvestigate
 	// carry weight; with eat-corpse allowed and every other demeanour off it is always picked
 	{
-		bool allowed[ai_demeanour_count] = {};
-		allowed[(int)AIDemeanour::misc_eat_corpse] = true;
-		CHECK(aiDemeanourWeight(AINature::looter, AIEvent::see_corpse, AIDemeanour::misc_eat_corpse) > 0);
-		CHECK(aiChooseDemeanour(AINature::looter, AIEvent::see_corpse, 0.99f, allowed) ==
-			  AIDemeanour::misc_eat_corpse);
+		// Looter seeCorpse: MiscInvestigate 0.3 + 0.7 * 0.56 = 0.692, MiscEatCorpse 0.64; once
+		// investigate cannot start (reset to 0.3) eating the corpse is on top
+		AIDemeanourWeights w;
+		w.init(AINature::looter);
+		w.onEvent(AIEvent::see_corpse);
+		CHECK(w.top() == AIDemeanour::misc_investigate);
+		CHECK(std::abs(w.weight(AIDemeanour::misc_eat_corpse) - 0.64f) < 1e-4f);
+		w.reset(AIDemeanour::misc_investigate, false);
+		CHECK(w.top() == AIDemeanour::misc_eat_corpse);
 		CHECK(aiNatureFromName("Looter") == AINature::looter);
 	}
 	// First Aid crit failure slot 6: second Winded slot, counts as Winded
@@ -2701,6 +2808,191 @@ static void testRules9BinaryAnswers() {
 	CHECK(retail_stunt_man_mult == 0.75f);
 	g_passed++; printf("  PASS\n"); }
 
+void testAi9DemeanourWeights() {
+	printf("[TEST] ai9: retail demeanour weights, Move State priority, Communicate, Recoil...\n");
+	using namespace game;
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+	// 0x51f360 decay scale clamp((P - 5) * 0.2 + 1, 0.2, 1.4)
+	CHECK(near(aiDecayFactor(0), 0.2f));
+	CHECK(near(aiDecayFactor(5), 1.0f));
+	CHECK(near(aiDecayFactor(7), 1.4f));
+	CHECK(near(aiDecayFactor(10), 1.4f));
+	CHECK(near(aiDecayFactor(4), 0.8f));
+	// init: base = starting * 0.1, at rest MoveWander (0.5) is on top
+	AIDemeanourWeights w;
+	w.init(AINature::def);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.4f));
+	CHECK(w.top() == AIDemeanour::move_wander);
+	// seeTarget, Default: Attack 0.4 + 0.6 * (0.6 * 0.5) = 0.58
+	w.onEvent(AIEvent::see_target);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.58f));
+	CHECK(near(w.weight(AIDemeanour::move_flee), 0.28f));
+	CHECK(near(w.weight(AIDemeanour::misc_trigger_alarm), 0.4f)); // Default has no alarm pref
+	CHECK(w.top() == AIDemeanour::attack);
+	// decay: 0.04 / 7 per second times the factor; P = 5: 0.08 / 7 after 2 s
+	AIDemeanourWeights d = w;
+	d.decay(2.0f, 5, false);
+	CHECK(near(d.weight(AIDemeanour::attack), 0.58f - 0.08f / 7.0f));
+	// never below base; Attack floor 0.65 while a threat is recent
+	d.decay(1000.0f, 10, false);
+	CHECK(near(d.weight(AIDemeanour::attack), 0.4f));
+	AIDemeanourWeights f = w;
+	f.decay(1.0f, 0, true);
+	CHECK(near(f.weight(AIDemeanour::attack), 0.65f));
+	CHECK(near(aiAttackFloorSeconds(10, 0), 30.0f));
+	CHECK(near(aiAttackFloorSeconds(5, 10), 7.5f));
+	// start bump 0.3: 0.58 + 0.42 * 0.3 * 0.5
+	w.bump(AIDemeanour::attack, 0.3f);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.58f + 0.42f * 0.15f));
+	// reset (k = 0): back to base
+	w.reset(AIDemeanour::attack, false);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.4f));
+	CHECK(w.top() == AIDemeanour::move_wander);
+	// Squeeler sees a target: MiscTriggerAlarm 0.4 + 0.6 * 0.7 = 0.82 beats Attack
+	AIDemeanourWeights q;
+	q.init(AINature::squeeler);
+	q.onEvent(AIEvent::see_target);
+	CHECK(q.top() == AIDemeanour::misc_trigger_alarm);
+	CHECK(near(q.topWeight(), 0.82f));
+	// Coward: one seeTarget leaves Attack (0.472) under MoveWander (0.5)
+	AIDemeanourWeights c;
+	c.init(AINature::coward);
+	c.onEvent(AIEvent::see_target);
+	CHECK(near(c.weight(AIDemeanour::attack), 0.472f));
+	CHECK(c.top() == AIDemeanour::move_wander);
+	// Dummy: no nature preference, events change nothing
+	AIDemeanourWeights z;
+	z.init(AINature::dummy);
+	z.onEvent(AIEvent::took_damage);
+	CHECK(near(z.weight(AIDemeanour::attack), 0.4f));
+	// RepairBot's MiscAssistHeal starts at 1.0; MoveCover can never get on top
+	AIDemeanourWeights r;
+	r.init(AINature::repair_bot);
+	CHECK(r.top() == AIDemeanour::misc_assist_heal);
+	for(int n = 0; n < ai_nature_count; n++)
+		for(int e = 0; e < ai_event_count; e++)
+			CHECK(aiEventWeight(AIEvent(e), AIDemeanour::move_cover) == 0 &&
+				  aiNatureWeight(AINature(n), AIDemeanour::move_cover) == 0);
+	// Turn-based pass (0x513024): top weight <= 0.5 and P < 7
+	CHECK(aiPassesTurn(0.5f, 0));
+	CHECK(!aiPassesTurn(0.58f, 0));
+	CHECK(!aiPassesTurn(0.5f, 7));
+	// Communicate radius C * C + 2 tiles
+	CHECK(near(aiCommunicateRadiusTiles(5), 27.0f));
+	CHECK(near(aiCommunicateRadiusTiles(0), 2.0f));
+	// Recoil: damage > maxHP / 10 or idle
+	CHECK(retailRecoils(6, 59, false));
+	CHECK(!retailRecoils(5, 59, false));
+	CHECK(retailRecoils(1, 59, true));
+	CHECK(!retailRecoils(0, 59, true));
+	// Controller defaults
+	CHECK(ai_default_aggression == 10 && ai_default_move_priority == 0 &&
+		  ai_default_communicate == 10);
+	g_passed++; printf("  PASS\n"); }
+
+static void testBurst9RetailBurstRules() {
+	printf("testBurst9RetailBurstRules\n");
+	// Fire cone angle in half turns (acos / pi), quirk: cos < -1 -> 0
+	CHECK_NEAR(retailFireConeAngle(1.0f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(0.0f), 0.5f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.0f), 1.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.5f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(std::cos(0.12f * 3.14159265f)), 0.12f, 1e-4f);
+	// Gates: Burst 0.12, Cone / Spray 0.17, Radial none, others 0.12
+	CHECK(retailInFireCone(RetailSpread::burst, 0.119f));
+	CHECK(!retailInFireCone(RetailSpread::burst, 0.121f));
+	CHECK(retailInFireCone(RetailSpread::cone, 0.169f));
+	CHECK(!retailInFireCone(RetailSpread::cone, 0.171f));
+	CHECK(retailInFireCone(RetailSpread::spray, 0.15f));
+	CHECK(!retailInFireCone(RetailSpread::none, 0.15f));
+	CHECK(retailInFireCone(RetailSpread::radial, 0.9f));
+	CHECK(parseRetailSpread("Burst") == RetailSpread::burst);
+	CHECK(parseRetailSpread("Cone") == RetailSpread::cone);
+	CHECK(parseRetailSpread("") == RetailSpread::none);
+	CHECK_NEAR(retailBurstSphereRadius(16.0f), 19.0f, 1e-6f);
+
+	// Cone term: 100 (1 - a) within 2 tiles, else 100 (1 - a^2) f
+	CHECK(retailBystanderConeTerm(0.0f, 1.0f, 8.0f) == 100);
+	CHECK(retailBystanderConeTerm(0.125f, 1.5f, 8.0f) == 87);
+	CHECK(retailBystanderConeTerm(0.0f, 4.0f, 8.0f) == 100);
+	CHECK(retailBystanderConeTerm(0.0f, 10.0f, 8.0f) == 25); // f = (10 - 8) / 8
+	// Exclusions: friendly not standing near the aim distance; anyone beyond twice the aim
+	CHECK(retailBystanderExcluded(9.0f, 8.0f, true, false));
+	CHECK(!retailBystanderExcluded(9.0f, 8.0f, true, true));
+	CHECK(!retailBystanderExcluded(9.0f, 8.0f, false, false));
+	CHECK(!retailBystanderExcluded(4.0f, 8.0f, true, false));
+	CHECK(retailBystanderExcluded(16.5f, 8.0f, false, true));
+	CHECK(!retailBystanderExcluded(15.0f, 8.0f, false, true));
+
+	// Bystander chance 0x617b90, clamped to [0, 40]
+	BystanderHitParams p;
+	p.skill = 50;
+	p.distance = 3.0f; // close bonus (1 - 3/6) * 30 = 15
+	p.aim_distance = 8.0f;
+	p.target_ac = 50;
+	// 15 - 50 (AC) - 50 (100 - skill) + 15 (darkness) + 100 (cone) = 30
+	CHECK(retailBystanderHitChance(p) == 30);
+	p.difficulty_modifier = 10; // subtracted (quirk)
+	CHECK(retailBystanderHitChance(p) == 20);
+	p.night_vision = 5; // darkness 0
+	CHECK(retailBystanderHitChance(p) == 5);
+	p.blind = true; // +50 (quirk: added)
+	CHECK(retailBystanderHitChance(p) == 40);
+	p.blind = false;
+	p.cover_rays_blocked = 4; // -30 at 3 tiles or more
+	CHECK(retailBystanderHitChance(p) == 0);
+	p.cover_rays_blocked = 0;
+	p.distance = 2.5f; // cover rays ignored inside 3 tiles; close bonus 17; cone 100 (1 - 0) * 1
+	p.cover_rays_blocked = 4;
+	CHECK(retailBystanderHitChance(p) == 7);
+	p.prone = true; // within 2 tiles only
+	CHECK(retailBystanderHitChance(p) == 7);
+	p.distance = 1.5f; // close 22, prone -20, cone 100 (1 - a)
+	CHECK(retailBystanderHitChance(p) == 0);
+	p = BystanderHitParams();
+	p.skill = 100;
+	p.distance = 3.0f;
+	p.aim_distance = 8.0f;
+	p.target_ac = 200;
+	p.both_arms_crippled = true;
+	p.left_arm_crippled = true; // both arms 80, not 100
+	p.targeting_computer = true;
+	// 15 - 200 + 80 + 15 + 15 + 100 = 25
+	CHECK(retailBystanderHitChance(p) == 25);
+	p.height_above = 50.0f; // +30 max
+	p.large = true;			// +15
+	CHECK(retailBystanderHitChance(p) == 40);
+
+	// Round distribution 0x614ac0
+	auto always = []() { return 0.0f; };
+	auto never = []() { return 0.999f; };
+	vector<int> chances = {60, 30, -1, 20};
+	CHECK(retailBurstTotal(chances, 80) == 130);
+	CHECK(retailBurstTotal({10}, 95) == 100); // at least 100
+	vector<int> hits = retailBurstHits(chances, 10, 80, always);
+	CHECK(hits == (vector<int>{5, 2, 0, 2}));
+	hits = retailBurstHits(chances, 10, 80, never);
+	CHECK(hits == (vector<int>{0, 0, 0, 0}));
+	// 70 cap per round, also for the primary target
+	hits = retailBurstHits({95, 95}, 10, 100, always);
+	CHECK(hits == (vector<int>{4, 4}));
+	// At least one round, at most the rounds left
+	CHECK(retailBurstShare(1, 5, 101, 5) == 1);
+	hits = retailBurstHits({70, 70}, 3, 100, always);
+	CHECK(hits == (vector<int>{2, 1}));
+	// Rolls: trunc(rand * 100) < c
+	int calls = 0;
+	auto alternate = [&]() { return (calls++ % 2) ? 0.5f : 0.1f; };
+	hits = retailBurstHits({40}, 4, 100, alternate); // k = trunc(40 * 4 / 100 + 0.5) = 2
+	CHECK(hits == (vector<int>{1}));
+
+	// Shotgun cone damage: 2.5 - 2 d / range, clamped [0.2, 2.5]
+	CHECK_NEAR(retailConeDamageMultiplier(0.0f, 14.0f), 2.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(7.0f, 14.0f), 1.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(14.0f, 14.0f), 0.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2750,7 +3042,10 @@ int main() {
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
+	testSave9SaveHeader();
 	testLast10RetailTerms();
+	testAi9DemeanourWeights();
+	testBurst9RetailBurstRules();
 	testRules9BinaryAnswers();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

@@ -7,6 +7,7 @@
 #include "game/path.h"
 #include "game/thinking_entity.h"
 #include "game/crit_table.h"
+#include "game/burst_rules.h"
 #include "game/sprite_colors.h"
 
 namespace game {
@@ -266,7 +267,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// tagged + bought points, clamped to 0..300
 	static bool parseRetailSkills(const string &retail_skills, int skill, int &value);
 	// Retail trait bool of a converted NPC (BOS.exe trait order 0x8a42d0, stats+0x123+i)
-	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24;
+	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24,
+						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16;
 	bool retailNpcTrait(int trait) const;
 	static bool parseRetailTrait(const string &retail_skills, int trait);
 	// SkillId index used by an attack with this weapon / mode skill name
@@ -300,6 +302,21 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &retailAINature() const { return m_ai_nature; }
 	// Looter "Item Tag" (controller +0x1dc) as the tagged item's "proto_type:proto_id"
 	const string &retailLootProto() const { return m_ai_loot_proto; }
+	// Retail AI Controller of this unit's player (.mis "Controller" with the same Player
+	// Index): Aggression, Move Type Priority (Move State priority) and Communicate. False (and
+	// the Controller defaults 10 / 0 / 10) when the map has none.
+	bool retailAIController(int &aggression, int &move_priority, int &communicate) const;
+
+	// Retail radiation level of the unit (stats radiation, every actor has one; squad members
+	// keep theirs in SoldierRPG::radiation). 0..1000.
+	int npcRadiation() const { return m_radiation; }
+	void addNpcRadiation(int rads) { m_radiation = clamp(m_radiation + rads, 0, 1000); }
+	// Retail radiationResist of a converted NPC (0x6088d0 from its Attributes: race value, or
+	// 2 EN + race + Glowing One 35 unless Fast Metabolism)
+	int npcRadResist() const;
+	// Glows (BOS.exe vfunc 0x360 = 0x56cec0): Glowing One trait or radiation >= 400
+	bool npcGlows() const;
+	double m_rad_accum = 0.0, m_glow_accum = 0.0; // radiation zone ticks / Glowing One aura timer
 	// Trader skills from the retail Attributes: "barter gambling lk" (empty if not a trader)
 	const string &retailTradeStats() const { return m_trade_stats; }
 	// Who last damaged this unit (kill experience) and whether its death was counted
@@ -353,6 +370,22 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// aim_zone < 0: use the attacker's current aim zone (non-burst modes only).
 	float retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 						  int aim_zone = -1) const;
+	// Weapon skill % of the attack (sheet, converted NPC Attributes, or a proto fallback).
+	int retailAttackSkill(const Weapon &weapon, const WeaponMode *) const;
+
+	// Resolves a Burst (0x614ac0), a shotgun Cone (0x615100) or a shot without a living target
+	// (0x613a40 -> 0x614ac0) at once, as retail does. Criticals are rolled (and their effects
+	// applied) once per hit entity here. `target` may be null (shot at aim_point).
+	vector<RetailRound> planRetailRounds(const Weapon &, AttackMode, const Entity *target,
+										 const float3 &aim_point, int rounds);
+	// Bystander hit chance 0x617b90 (0..40, or -1 when the entity is skipped).
+	int retailBystanderChance(const Weapon &, AttackMode, const Actor &bystander,
+							  const float3 &aim_point) const;
+	// Full hit chance 0x615e80 for an entity of a multi-round attack, with the result flags of
+	// its validator (no line of fire, out of range, outside the fire cone): -1 when skipped.
+	int retailSpreadChance(const Weapon &, AttackMode, const Actor &entity,
+						   const float3 &aim_point) const;
+	bool retailLineOfFire(const Entity &entity) const;
 	// Geometry inputs of the retail hit terms (cover rays, objects on the line, height, ...)
 	void fillRetailHitGeometry(struct HitChanceParams &, const Entity *target,
 							   float max_range_tiles) const;
@@ -369,9 +402,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	// miss_offset: 0 = legacy perturbation by `randomness`; otherwise the shot is a rolled miss
 	// and is deflected sideways so the projectile passes beside the target (visual only).
+	// forced_target: the retail roll decided this round hits that entity (see Projectile::
+	// setForcedHit); forced_miss: it hits no unit. no_crit: critical already rolled.
 	void fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness = 0.0f,
 						float extra_damage_mod = 1.0f, bool allow_aimed = true,
-						bool forced_miss = false);
+						bool forced_miss = false, EntityRef forced_target = EntityRef(),
+						bool no_crit = false, float armor_bypass = 0.0f);
 	void makeImpact(EntityRef target, const Weapon &weapon);
 
 	bool animateDeath(DeathId);
@@ -423,7 +459,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	string m_retail_skills;
 	int m_xp_reward = 0;
 	int m_retail_npc = 0;
-	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto;
+	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto, m_retail_ai;
+	int m_radiation = 0;
 	EntityRef m_last_attacker;
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly

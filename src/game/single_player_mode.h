@@ -5,6 +5,7 @@
 
 #include "game/ai_tactics.h"
 #include "game/retail_effects.h"
+#include "game/save_info.h"
 #include "game/game_mode.h"
 #include "game/trigger_vm.h"
 #include "game/vehicle.h"
@@ -303,6 +304,9 @@ class SinglePlayerMode : public GameMode {
 	static bool saveCampaignSlot(const string &slot_name, const string &current_map);
 	static bool loadCampaignSlot(const string &slot_name, string &out_map);
 	static vector<string> listSaveSlots();
+	// Retail <saveh> fields of the current game (save_info.h); no pictures
+	static SaveHeader makeSaveHeader(const string &slot_name, const string &current_map,
+									 bool on_world_map);
 	string consumeNextMap();
 	string consumeSpeechTag();
 
@@ -520,6 +524,9 @@ class SinglePlayerMode : public GameMode {
 	void setAimZone(int zone, const Actor *actor = nullptr);
 	void setAimZone(AimZone z, const Actor *actor = nullptr) { setAimZone(int(z), actor); }
 	bool applyVehicleHullDamage(EntityRef pc_ref, float raw_damage);
+	// Retail radiation of units outside the squad (Glowing One aura, radiation zones)
+	void updateNpcRadiation(double time_diff);
+	void doseNpcsAround(const Actor &source, float radius);
 	bool fireVehicleCannon(const float3 &target_pos);
 	void customizeLeader(const string &name, int s, int p, int e, int c, int i, int a, int l,
 						 int tag0, int tag1, int tag2);

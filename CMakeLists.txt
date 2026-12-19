@@ -94,6 +94,7 @@ set(HEADERS_freeft_game
     game/character.h
     game/chr_format.h
     game/container.h
+    game/burst_rules.h
     game/combat_rules.h
     game/retail_formulas.h
     game/combat_text.h
@@ -115,6 +116,7 @@ set(HEADERS_freeft_game
     game/proto.h
     game/retail_media.h
     game/mp_options.h
+    game/save_info.h
     game/single_player_mode.h
     game/breakable.h
     game/sprite.h
@@ -145,7 +147,9 @@ set(SOURCES_freeft_game
     game/chr_format.cpp
     game/character_rules.cpp
     game/container.cpp
+    game/actor_burst.cpp
     game/actor_combat.cpp
+    game/burst_rules.cpp
     game/combat_rules.cpp
     game/retail_formulas.cpp
     game/combat_text.cpp
@@ -178,6 +182,7 @@ set(SOURCES_freeft_game
     game/retail_media.cpp
     game/mission_minimap.cpp
     game/mp_options.cpp
+    game/save_info.cpp
     game/single_player_mode.cpp
     game/sp_mission_pcs.cpp
     game/breakable.cpp
@@ -301,6 +306,7 @@ set(HEADERS_freeft_io
     io/game_loop.h
     io/loop.h
     io/main_menu_loop.h
+    io/save_load_screen.h
     io/video_player.h
 )
 
@@ -308,6 +314,7 @@ set(SOURCES_freeft_io
     io/controller.cpp
     io/controller_media.cpp
     io/controller_retail_ui.cpp
+    io/controller_save_load.cpp
     io/controller_retail_hud.cpp
     io/controller_retail_screens.cpp
     io/controller_game_setup.cpp
@@ -317,6 +324,7 @@ set(SOURCES_freeft_io
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp
+    io/save_load_screen.cpp
     io/video_player.cpp
 )
 
@@ -342,6 +350,7 @@ set(HEADERS_freeft_sys
     sys/aligned_allocator.h
     sys/config.h
     sys/data_sheet.h
+    sys/frame_capture.h
     sys/gfx_device.h
     sys/locale.h
     sys/retail_keys.h
@@ -350,6 +359,7 @@ set(HEADERS_freeft_sys
 set(SOURCES_freeft_sys
     sys/config.cpp
     sys/data_sheet.cpp
+    sys/frame_capture.cpp
     sys/gfx_device.cpp
     sys/locale.cpp
     sys/retail_keys.cpp

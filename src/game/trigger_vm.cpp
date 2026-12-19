@@ -1316,6 +1316,15 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 	if(lo == "player priority - aggression") {
 		for(auto *brain : brains)
 			brain->setAggression(op.v);
+	} else if(lo == "player priority - move state") {
+		// Controller +0x1bd: demeanour decay scale (0x51f360), Attack floor timer (0x52d6b0) and
+		// the turn-based pass rule (0x513024)
+		for(auto *brain : brains)
+			brain->setMovePriority(op.v);
+	} else if(lo == "player priority - communication") {
+		// Controller +0x21b: who gets the player's AI events (0x531e20)
+		for(auto *brain : brains)
+			brain->setCommunicate(op.v);
 	} else if(lo == "player priority - kill unit" || lo == "player priority - kill player") {
 		vector<EntityRef> targets;
 		bool kill_squad = lo == "player priority - kill player" && isHumanPlayerRef(other);
@@ -1335,10 +1344,7 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 		for(auto *brain : brains)
 			brain->setPriorityTargets(op.v > 0 ? targets : vector<EntityRef>());
 	}
-	// Move State / Mobility (retail Controller +0x1bd / +0x21f): Mobility has no reader in BOS.exe
-	// (store-only). Move State priority scales the demeanour weight decay in 0x51f360 as
-	// clamp((P-5)*0.2+1, 0.2, 1.4); FreeFT has no decaying demeanour weights, so the level is
-	// only kept as ai_priority_<player>.
+	// Mobility (retail Controller +0x21f) has no reader in BOS.exe (store-only).
 }
 
 static std::array<int, 3> breakableKey(const Breakable &b) {
