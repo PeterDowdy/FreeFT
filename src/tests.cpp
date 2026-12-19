@@ -63,6 +63,8 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <chrono>
 #include <fwk/io/file_stream.h>
 #include <fwk/io/memory_stream.h>
 #include <fwk/sys/input.h>
@@ -631,8 +633,8 @@ void testPerksVehiclesAndWorldMap() {
 	// 2. VehicleInstance: hull DT/DR mitigation, seat boarding/firing ports, weighted trunk limits
 	VehicleInstance apc("APC", 1, float3(10.0f, 0.0f, 10.0f), 0.0f, 0);
 	CHECK(apc.type == "APC");
-	CHECK(!apc.spec().has_turret); // retail APC: 7 passengers, no gunner
-	CHECK(apc.spec().seat_capacity == 7);
+	CHECK(!apc.spec().has_turret); // retail APC: driver + 7 passengers, no gunner
+	CHECK(apc.spec().seat_capacity == 8);
 	CHECK(apc.spec().firing_ports == 4);
 	CHECK(apc.hp == apc.max_hp && apc.hp == 350);
 
@@ -665,11 +667,13 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK(apc.occupantCount() == 3);
 
 	// Retail seat counts; only the Tank has a gunner/turret
-	CHECK(VehicleSpec::forType("Buggy").seat_capacity == 1);
-	CHECK(VehicleSpec::forType("Hummer").seat_capacity == 6);
-	CHECK(VehicleSpec::forType("NukeAPC").seat_capacity == 2 && !VehicleSpec::forType("NukeAPC").has_turret);
+	// (driver + Num Passangers, + the gunner on the Tank; veh17: the Buggy / Scout carry 2)
+	CHECK(VehicleSpec::forType("Buggy").seat_capacity == 2);
+	CHECK(VehicleSpec::forType("Scouter").seat_capacity == 2);
+	CHECK(VehicleSpec::forType("Hummer").seat_capacity == 7);
+	CHECK(VehicleSpec::forType("NukeAPC").seat_capacity == 3 && !VehicleSpec::forType("NukeAPC").has_turret);
 	VehicleInstance tank("Tank", 2, float3(0.0f), 0.0f, 0);
-	CHECK(tank.spec().has_turret && tank.spec().seat_capacity == 3);
+	CHECK(tank.spec().has_turret && tank.spec().seat_capacity == 5);
 	CHECK(tank.board(driver, seat) && seat == 0 && tank.board(port1, seat) && seat == 1);
 	CHECK(tank.hasGunner());
 
@@ -2692,7 +2696,7 @@ static void testSave9SaveHeader() {
 	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
 				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
 	auto parsed = parseSaveHeader(text, true);
-	CHECK(parsed.version == current_save_version && current_save_version == 3);
+	CHECK(parsed.version == current_save_version && current_save_version == 4);
 	CHECK(parsed.description == header.description && parsed.leader == "Mick");
 	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
 	CHECK(parsed.faces == header.faces);
@@ -2729,17 +2733,18 @@ static void testSave9SaveHeader() {
 		PodVector<IColor> pixels(800 * 600);
 		for(int y = 0; y < 600; y++)
 			for(int x = 0; x < 800; x++)
-				pixels[y * 800 + x] = y < 471 ? IColor(200, 40, 40, 255) : IColor(0, 0, 255, 255);
+				pixels[y * 800 + x] = y < 472 ? IColor(200, 40, 40, 255) : IColor(0, 0, 255, 255);
 		Image frame(std::move(pixels), int2(800, 600), VColorFormat::rgba8_unorm);
-		auto pic = makeSavePicture(frame, IRect(frame.size()), save_preview_size);
+		CHECK(retailSaveShotRect(int2(800, 600), 128, 1.0f) == IRect(0, 0, 800, 472));
+		auto pic = makeSavePicture(frame, retailSaveShotRect(int2(800, 600), 128, 1.0f),
+								   save_preview_size);
 		CHECK(pic.size() == save_preview_size);
 		bool all_red = true;
 		for(int y = 0; y < pic.height(); y++)
 			for(auto c : pic.row<IColor>(y))
 				all_red &= c.r == 200 && c.b == 40;
 		CHECK(all_red);
-		CHECK(makeSavePicture(frame, IRect(frame.size()), save_thumbnail_size).size() ==
-			  save_thumbnail_size);
+		CHECK(makeSaveThumbnail(pic).size() == save_thumbnail_size);
 	}
 
 	// Full save: the header goes to the top of the campaign save, the save still loads
@@ -4349,12 +4354,9 @@ static void testMisc13TraceRamPlacementScience() {
 		retailSpawnSlotOffset(3, x, z);
 		CHECK(std::abs(x - float(cells[0].second) - ax) < 1e-5f &&
 			  std::abs(z - float(cells[0].first) - az) < 1e-5f);
-		// vehicle footprints (.ent Width x Length x Height, x 4)
-		float3 buggy = retailVehicleFootprint("Buggy", 0.0f);
-		CHECK(std::abs(buggy.x - 6.4f) < 1e-4f && std::abs(buggy.z - 13.0f) < 1e-4f &&
-			  std::abs(buggy.y - 6.0f) < 1e-4f);
-		float3 apc = retailVehicleFootprint("APC", 1.5707964f);
-		CHECK(std::abs(apc.x - 18.0f) < 1e-3f && std::abs(apc.z - 12.0f) < 1e-3f);
+		// boxes 0x505c20 tests: the sprite bbox (veh17), not the .ent hull
+		CHECK(retailVehicleSpriteBox("Buggy") == int3(16, 6, 16));
+		CHECK(retailVehicleSpriteBox("APC") == int3(22, 11, 22));
 	}
 
 	// 0x505c20: empty box + something within 0.25 below; heights y, y-1, y-2, y+1, y+2, y+3
@@ -4865,6 +4867,76 @@ static void testMp15NetConfigSayRaces() {
 	printf("  PASS\n");
 }
 
+static void testVeh17RetailArrivalPlacement() {
+	printf("testVeh17RetailArrivalPlacement\n");
+	// Sprite boxes of the vehicles (.spr headers): what 0x505c20 tests, heading-independent
+	CHECK(retailVehicleSpriteBox("Buggy") == int3(16, 6, 16));
+	CHECK(retailVehicleSpriteBox("Scouter") == int3(18, 8, 18));
+	CHECK(retailVehicleSpriteBox("Scout") == int3(18, 8, 18));
+	CHECK(retailVehicleSpriteBox("Hummer") == int3(21, 8, 21));
+	CHECK(retailVehicleSpriteBox("Tank") == int3(22, 6, 22));
+	CHECK(retailVehicleSpriteBox("APC") == int3(22, 11, 22));
+	CHECK(retailVehicleSpriteBox("NukeAPC") == int3(22, 11, 22));
+
+	// Entity box: retail min = trunc(4 pos - size / 2); mirrored into FreeFT: max = ceil(p + s/2)
+	{
+		FBox b = retailCentredBox(float3(157.0f, 2.0f, 181.0f), float3(22, 11, 22));
+		CHECK(b.min() == float3(146, 2, 170) && b.max() == float3(168, 13, 192));
+		b = retailCentredBox(float3(157.0f, 2.0f, 181.0f), float3(21, 8, 21));
+		CHECK(b.min() == float3(147, 2, 171) && b.max() == float3(168, 10, 192));
+		// walker 3 x 9 x 3 at retail (356.25, 343.0): [1423, 1426) x [1370, 1373) quarter units
+		// = FreeFT [163, 166) x [184, 187) with the B01 offsets (-1536, -1610)
+		b = retailCentredBox(float3(164.0f, 2.0f, 185.0f), float3(3, 9, 3));
+		CHECK(b.min() == float3(163, 2, 184) && b.max() == float3(166, 11, 187));
+		b = retailCentredBox(float3(162.2f, 2.5f, 184.0f), float3(3, 9, 3));
+		CHECK(b.min() == float3(161, 2, 183) && b.max() == float3(164, 11, 186));
+	}
+
+	// Ring search on a flat floor (B01 spawn (157, 2, 181) FreeFT, floor top at y 2)
+	{
+		FBox floor_box(0.0f, 0.0f, 0.0f, 400.0f, 2.0f, 400.0f);
+		vector<FBox> boxes = {floor_box};
+		auto occupied = [&](const FBox &b) {
+			for(auto &o : boxes)
+				if(areOverlapping(b, o))
+					return true;
+			return false;
+		};
+		float3 spawn(157.0f, 2.0f, 181.0f);
+		auto slot = [&](int s) {
+			float x = 0, z = 0;
+			retailSpawnSlotOffset(s, x, z);
+			return spawn + float3(x, 0.0f, z);
+		};
+		auto rel = [&](const float3 &p) { return float2(-(p.z - spawn.z) / 4.0f, -(p.x - spawn.x) / 4.0f); };
+		float3 out;
+		// nobody on foot: slot 3 + first ring-1 cell = retail (-1.75, -0.25) for every vehicle
+		for(const char *t : {"APC", "Hummer", "Tank", "Buggy", "Scout"}) {
+			CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox(t)), 128, occupied, out));
+			CHECK(rel(out) == float2(-1.75f, -0.25f) && out.y == 2.0f);
+		}
+		// the member on foot: slot 2 + first ring-1 cell = retail (-1, -1.75) (R5.1 / R6.4)
+		CHECK(retailRingSearch(slot(2), float3(3, 9, 3), 128, occupied, out));
+		CHECK(rel(out) == float2(-1.0f, -1.75f));
+		boxes.push_back(retailCentredBox(out, float3(3, 9, 3)));
+		// ... pushes the Buggy to (-2, +0.5) and the Scout to (-2.25, +0.75)
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.0f, 0.5f));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Scout")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.25f, 0.75f));
+		// the APC parked 6.25 units east of the spawn: the Buggy keeps (-2, +0.5); 2.25 east:
+		// (-2.5, +0.5) (R6.4)
+		boxes.push_back(retailCentredBox(spawn + float3(1.0f, 0.0f, -25.0f), float3(22, 11, 22)));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.0f, 0.5f));
+		boxes.back() = retailCentredBox(spawn + float3(1.0f, 0.0f, -9.0f), float3(22, 11, 22));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.5f, 0.5f));
+		// no free cell within the rings: false (0x4f6720 then keeps the slot itself)
+		boxes = {floor_box, FBox(0.0f, 2.0f, 0.0f, 400.0f, 40.0f, 400.0f)};
+		CHECK(!retailRingSearch(slot(3), float3(16, 6, 16), 8, occupied, out));
+	}
+	g_passed++; printf("  PASS\n"); }
 // camp16 (retail7 R7.1 / R7.2): fired specials keep a marker at the squad's position; the encounter
 // flash; CONNECTING status dots
 static void testCamp16SpecialMarkersConnectDots() {
@@ -5047,6 +5119,229 @@ void testBlk1MpEffectsTraps() {
 	CHECK(retailDisarmXP(true, 60, 20, false) == 0);
 	g_passed++; printf("  PASS\n"); }
 
+static void testBlk3SaveListPictures() {
+	printf("testBlk3SaveListPictures\n");
+	namespace fs = std::filesystem;
+	using namespace std::chrono;
+	auto solid = [](int2 size, IColor col) {
+		PodVector<IColor> pixels(size.x * size.y);
+		for(auto &p : pixels)
+			p = col;
+		return Image(std::move(pixels), size, VColorFormat::rgba8_unorm);
+	};
+	auto at = [](const Image &img, int x, int y) { return img.row<IColor>(y)[x]; };
+
+	// List order (0x4bebb0 / 0x4c7800): time_write in whole seconds, newest first; saves of the
+	// same second in directory order (case-insensitive file name, QuickSave by its name)
+	{
+		auto t0 = fs::file_time_type(seconds(1000000));
+		auto entry = [&](string slot, fs::file_time_type t) {
+			SaveFileEntry e;
+			e.slot = slot;
+			e.mtime = t;
+			return e;
+		};
+		vector<SaveFileEntry> files = {
+			entry("R4x", t0 + seconds(5)),
+			entry("quicksave", t0 + seconds(10) + milliseconds(100)),
+			entry("R6 save test", t0 + seconds(10) + milliseconds(900)),
+			entry("lab", t0 + seconds(2)),
+			entry("Edit Test", t0 + seconds(2) + milliseconds(500)),
+			entry("New Save Game", t0 + seconds(20)),
+		};
+		sortSaveFiles(files);
+		vector<string> order;
+		for(auto &f : files)
+			order.push_back(f.slot);
+		// r6_save_list2: R6 save test before QuickSave (written in the same second here: the
+		// name decides), then R4x; equal seconds ignore the sub-second part
+		vector<string> expected = {"New Save Game", "quicksave", "R6 save test", "R4x", "Edit Test", "lab"};
+		CHECK(order == expected);
+		CHECK(saveFileListName(files[1]) == "QuickSave");
+	}
+
+	// Triangle filter: a flat image stays flat, a 2:1 shrink averages pixel pairs, sizes match
+	{
+		auto flat = resampleSaveImage(solid(int2(800, 472), IColor(10, 200, 30, 255)),
+									  IRect(0, 0, 800, 472), save_preview_size);
+		CHECK(flat.size() == save_preview_size);
+		bool same = true;
+		for(int y = 0; y < flat.height(); y++)
+			for(auto c : flat.row<IColor>(y))
+				same &= c.r == 10 && c.g == 200 && c.b == 30;
+		CHECK(same);
+		PodVector<IColor> stripes(8 * 2);
+		for(int i = 0; i < 16; i++)
+			stripes[i] = (i % 8) < 4 ? IColor(0, 0, 0, 255) : IColor(240, 240, 240, 255);
+		Image src(std::move(stripes), int2(8, 2), VColorFormat::rgba8_unorm);
+		auto half = resampleSaveImage(src, IRect(0, 0, 8, 2), int2(4, 1));
+		CHECK(at(half, 0, 0).r == 0 && at(half, 3, 0).r == 240);
+		CHECK(at(half, 1, 0).r > 0 && at(half, 1, 0).r < 120);   // tent reaches the edge
+		CHECK(at(half, 2, 0).r > 120 && at(half, 2, 0).r < 240);
+		// Thumbnail = the preview filtered to 128x76 (not a second capture)
+		CHECK(makeSaveThumbnail(flat).size() == save_thumbnail_size);
+		CHECK(at(makeSaveThumbnail(flat), 64, 38).g == 200);
+	}
+
+	// Shot rectangle: 800x472 above the HUD at 800x600; centred and zoomed on bigger views
+	CHECK(retailSaveShotRect(int2(800, 600), 128, 1.0f) == IRect(0, 0, 800, 472));
+	CHECK(retailSaveShotRect(int2(1024, 768), 128, 1.0f) == IRect(112, 84, 912, 556));
+	{ // zoom 2: 1600x944 shrunk to the 1024x640 view at the same aspect (1px rounding)
+		auto r = retailSaveShotRect(int2(1024, 768), 128, 2.0f);
+		CHECK(r.width() == 1024 && std::abs(r.height() - 604) <= 1 && r.y() >= 0 && r.ey() <= 640);
+	}
+	// World map: content outside the map widget is black
+	{
+		auto frame = solid(int2(100, 100), IColor(250, 250, 250, 255));
+		auto pic = makeSavePicture(frame, IRect(0, 0, 100, 60), int2(100, 60), IRect(0, 0, 50, 100));
+		CHECK(at(pic, 10, 30).r == 250 && at(pic, 90, 30).r == 0);
+	}
+
+	// Grey (Rec. 709) and face tint
+	{
+		auto grey = saveGreyscale(solid(int2(2, 2), IColor(255, 0, 0, 255)));
+		CHECK(at(grey, 0, 0).r == 54 && at(grey, 0, 0).g == 54); // 0.212671 * 255
+		auto face = makeSaveFace(solid(int2(75, 100), IColor(0, 255, 0, 255)));
+		CHECK(face.size() == save_face_size && at(face, 12, 16).r == 182); // 0.71516 * 255
+		SaveHeader h;
+		h.faces = {"a", "b"};
+		h.face_hp = {37.0f, 0.0f};
+		auto alive = saveFaceTint(h, 0), dead = saveFaceTint(h, 1);
+		CHECK(std::abs(alive.r - (0.25f + 0.75f * 60 / 255.0f)) < 0.01f);
+		CHECK(std::abs(alive.g - (0.25f + 0.75f * 248 / 255.0f)) < 0.01f);
+		CHECK(std::abs(alive.b - 0.25f) < 0.01f);
+		CHECK(std::abs(dead.r - 0.4f) < 0.01f && dead.r == dead.g && dead.g == dead.b);
+		// No stored HP (older saves): alive; world-map saves: grey (retail stores garbage HP)
+		SaveHeader old_h;
+		old_h.faces = {"a"};
+		CHECK(saveFaceTint(old_h, 0).g > 0.9f);
+		h.on_world_map = true;
+		CHECK(std::abs(saveFaceTint(h, 0).g - 0.4f) < 0.01f);
+	}
+
+	// Header round trip with the face pictures and HP; old headers without them still parse
+	{
+		SaveHeader header;
+		header.description = "blk3";
+		header.faces = {"CORE_prefab1", "mp_hf01"};
+		header.face_hp = {37.0f, -2.5f};
+		header.face_pictures = {solid(save_face_size, IColor(90, 90, 90, 255)),
+								solid(save_face_size, IColor(30, 30, 30, 255))};
+		header.preview = solid(save_preview_size, IColor(1, 2, 3, 255));
+		header.thumbnail = makeSaveThumbnail(header.preview);
+		string text = "<campaign>\n" + formatSaveHeader(header) + "</campaign>\n";
+		auto parsed = parseSaveHeader(text, true);
+		CHECK(parsed.faces == header.faces);
+		CHECK(parsed.face_hp.size() == 2 && parsed.face_hp[0] == 37.0f && parsed.face_hp[1] == -2.5f);
+		CHECK(parsed.face_pictures.size() == 2 && parsed.face_pictures[1].size() == save_face_size);
+		CHECK(parsed.face_pictures.size() == 2 && at(parsed.face_pictures[1], 3, 3).r == 30);
+		CHECK(at(parsed.preview, 5, 5).b == 3 && parsed.thumbnail.size() == save_thumbnail_size);
+		auto no_images = parseSaveHeader(text, false);
+		CHECK(no_images.face_pictures.empty() && no_images.face_hp.size() == 2);
+		// A v3 header written before blk3: faces by name, no HP / pictures
+		string old_text = "<campaign>\n  <save_version>3</save_version>\n  <save_header>\n"
+						  "    <save_description>old</save_description>\n"
+						  "    <save_face>CORE_rex</save_face>\n  </save_header>\n"
+						  "  <current_map>mission01.xml</current_map>\n</campaign>\n";
+		auto old = parseSaveHeader(old_text, true);
+		CHECK(old.version == 3 && old.faces.size() == 1 && old.face_pictures.empty() &&
+			  old.face_hp.empty());
+		CHECK(saveFaceTint(old, 0).g > 0.9f);
+	}
+
+	// Saves without the new fields (and v1 saves without any header) still load and list
+	{
+		fs::create_directories("data/saves");
+		string slot = "blk3 old save";
+		{
+			std::ofstream f(saveFilePath(slot));
+			f << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<campaign>\n"
+				 "  <save_version>3</save_version>\n  <save_header>\n"
+				 "    <save_description>blk3 old save</save_description>\n"
+				 "    <save_face>CORE_rex</save_face>\n  </save_header>\n"
+				 "  <current_map>mission01.xml</current_map>\n</campaign>\n";
+		}
+		auto hdr = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(hdr && hdr->faces.size() == 1 && hdr->face_pictures.empty());
+		string map;
+		CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+		bool listed = false;
+		for(auto &f : listSaveFiles())
+			listed |= f.slot == slot;
+		CHECK(listed);
+		std::error_code ec;
+		fs::remove(saveFilePath(slot), ec);
+	}
+static void testCamp17KeptMapsUnknownLocations() {
+	printf("Testing camp17 kept location maps and Unknown locations...\n");
+	using namespace game;
+	// 0x6a0020: core missions, bunkers and specials / traders are saved as
+	// user/$$current$$/<map>.sav; random encounters go to random.sav and are never re-entered
+	CHECK(mapKeepsState("mission01.xml") && mapKeepsState("Mission01.xml"));
+	CHECK(mapKeepsState("bunker05.xml") && mapKeepsState("MissionZ03.xml"));
+	CHECK(mapKeepsState("MissionT04.xml"));
+	CHECK(!mapKeepsState("missionY01.xml") && !mapKeepsState("tut1.xml") && !mapKeepsState(""));
+	CHECK(mapStateKey("MissionZ03.xml") == "missionz03.xml");
+
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state = CampaignState();
+	WorldDeltaState kept;
+	kept.map_name = "MissionZ03.xml";
+	kept.open_door_positions.push_back(int3(10, 0, 20));
+	kept.trigger_vm_state = "M:3,0;V:x=1";
+	WorldDeltaState::ActorState a;
+	a.idx = 42;
+	a.proto = "Raider_male";
+	a.pos = float3(12.5f, 1.0f, 30.25f);
+	a.angle = 1.5f;
+	a.hp = -3;
+	a.dead = true;
+	a.active_hand = 1;
+	a.hands[0] = "pistol_10mm";
+	a.hand_counts[0] = 1;
+	a.items.emplace_back("stimpak", 2);
+	kept.actor_states.push_back(a);
+	kept.ground_items_saved = true;
+	state.map_states[mapStateKey(kept.map_name)] = kept;
+	WorldDeltaState kept2;
+	kept2.map_name = "mission01.xml";
+	state.map_states[mapStateKey(kept2.map_name)] = kept2;
+	state.uncovered_missions.insert("bunker02.xml");
+	string slot = "camp17 unit test";
+	CHECK(SinglePlayerMode::saveCampaignSlot(slot, "bunker01.xml"));
+	state = CampaignState();
+	string map;
+	CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "bunker01.xml");
+	CHECK(state.map_states.size() == 2 && state.world_delta.map_name.empty());
+	auto it = state.map_states.find("missionz03.xml");
+	CHECK(it != state.map_states.end());
+	if(it != state.map_states.end()) {
+		const auto &d = it->second;
+		CHECK(d.map_name == "MissionZ03.xml" && d.open_door_positions.size() == 1);
+		CHECK(d.trigger_vm_state == kept.trigger_vm_state);
+		CHECK(d.actor_states.size() == 1);
+		if(d.actor_states.size() == 1) {
+			const auto &b = d.actor_states[0];
+			CHECK(b.idx == 42 && b.proto == "Raider_male" && b.dead && b.hp == -3);
+			CHECK(distance(b.pos, a.pos) < 0.001f && std::abs(b.angle - 1.5f) < 0.001f);
+			CHECK(b.active_hand == 1 && b.hands[0] == "pistol_10mm" && b.hand_counts[0] == 1);
+			CHECK(b.hands[1].empty() && b.armour.empty() && b.items == a.items);
+		}
+	}
+	CHECK(state.uncovered_missions.count("bunker02.xml") == 1);
+	// A mid-mission save of a kept map writes its delta once, not a second copy
+	state.world_delta = kept2;
+	CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+	state = CampaignState();
+	CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+	CHECK(state.world_delta.map_name == "mission01.xml" && state.map_states.size() == 1 &&
+		  state.map_states.count("missionz03.xml"));
+	std::error_code ec;
+	std::filesystem::remove(saveFilePath(slot), ec);
+	state = saved;
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5132,8 +5427,11 @@ int main() {
 	testAi16SentryKickFlags();
 	testSp16RamHandsPlacement();
 	testMp15NetConfigSayRaces();
+	testVeh17RetailArrivalPlacement();
 	testCamp16SpecialMarkersConnectDots();
+	testCamp17KeptMapsUnknownLocations();
 	testAi17SentryLeftovers();
+	testBlk3SaveListPictures();
 	testBlk1MpEffectsTraps();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

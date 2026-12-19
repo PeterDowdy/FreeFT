@@ -250,6 +250,23 @@ struct WorldDeltaState {
 	};
 	vector<GroundItem> ground_items;
 	bool ground_items_saved = false;
+	// Units of the map that are not in the squad, by entity index (the map's own order) and
+	// proto: position, heading, HP, dead or alive and what they carry. A dead unit is restored
+	// as a corpse where it fell (retail keeps bodies in the saved map), not removed.
+	struct ActorState {
+		int idx = -1;
+		string proto;
+		float3 pos;
+		float angle = 0.0f;
+		int hp = 0;
+		bool dead = false;
+		int active_hand = 0;
+		string armour;
+		string hands[2];
+		int hand_counts[2] = {0, 0};
+		vector<Pair<string, int>> items;
+	};
+	vector<ActorState> actor_states;
 };
 
 // A vehicle left parked in a bunker. Retail keeps it in that bunker's own saved map only
@@ -317,7 +334,23 @@ struct CampaignState {
 	string pending_encounter_force;
 	WorldFogOfWar world_fow;
 	WorldDeltaState world_delta;
+	// Retail per-map saved state (BOS.exe 0x6a0020, called when the squad leaves for the world
+	// map 0x6a2fd7 and on a game save 0x6a1659): a location map (core mission, bunker, fired
+	// special) is written to user/$$current$$/<map>.sav and the location's MissionFile points
+	// there, so re-entering loads the map as it was left. Random encounters go to random.sav
+	// and are never re-entered. Keyed by lower-case map file; no squad positions (the squad
+	// arrives at the map's spawn) and no squad vehicle.
+	std::map<string, WorldDeltaState> map_states;
+	// Retail CampaignMission State (+0x24): 0 Covered (hidden), 1 UnCovered (a circle labelled
+	// mission_unknown "Unknown", 0x6bc114), 2 Visited (named; unlocked_missions). Locations set
+	// UnCovered by "Set Mission State"; entering one makes it Visited (0x6ba72d).
+	std::set<string> uncovered_missions;
 };
+
+// Retail location maps keep their state when left (core missions, bunkers, specials); random
+// encounter landscapes (missionY*) and the tutorials do not
+bool mapKeepsState(Str map_name);
+string mapStateKey(Str map_name);
 
 class SinglePlayerMode : public GameMode {
   public:
@@ -670,6 +703,11 @@ class SinglePlayerMode : public GameMode {
 	void syncSquadToCampaignState();
 	void saveWorldDelta();
 	void loadWorldDelta();
+	// The squad leaves this map for the world map or another map: a location map's state goes
+	// to CampaignState::map_states (retail 0x6a0020), the mid-mission delta is cleared
+	void rememberLeftMap();
+	// This map was loaded with the state it had when the squad last left it
+	bool mapStateRestored() const { return m_map_state_restored; }
 	void pushToast(string msg);
 	// Night by the campaign clock (Night Person, Ghost, Night Vision)
 	bool isNight() const;
@@ -899,6 +937,7 @@ class SinglePlayerMode : public GameMode {
 	// Retail per-object "xpflag" (entity+0x189): 0 for every map-placed object (Entity ctor
 	// 0x5e0963, no .mis stores it); entity indices whose flag is set
 	std::set<int> m_xpflag_entities;
+	bool m_map_state_restored = false;
 	SquadFormation m_squad_formation = SquadFormation::wedge;
 	SquadStance m_squad_stance = SquadStance::follow;
 };

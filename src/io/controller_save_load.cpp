@@ -66,8 +66,9 @@ void Controller::updateSaveShot(double time_diff) {
 	if(m_save_shot_waiting) {
 		if(auto frame = frame_capture::takeResult()) {
 			m_save_shot_waiting = false;
-			m_save_shot_preview = makeSavePicture(*frame, m_save_shot_view, save_preview_size);
-			m_save_shot_thumb = makeSavePicture(*frame, m_save_shot_view, save_thumbnail_size);
+			m_save_shot_preview =
+				makeSavePicture(*frame, m_save_shot_view, save_preview_size, m_save_shot_content);
+			m_save_shot_thumb = makeSaveThumbnail(m_save_shot_preview);
 			if(m_save_screen && m_save_screen->isOpen())
 				m_save_screen->setCurrentPictures(m_save_shot_preview, m_save_shot_thumb);
 		}
