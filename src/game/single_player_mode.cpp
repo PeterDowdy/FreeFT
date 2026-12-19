@@ -3561,7 +3561,8 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 				if(team && *team != rel.squadTeam())
 					m_world.setTeamAlignment(
 						*team, rel.squadTeam(),
-						retailStealCaughtAlignment(rel.alignmentTowards(*team, rel.squadTeam())));
+						retailStealCaughtAlignment(rel.alignmentTowards(*team, rel.squadTeam())),
+						true);
 			} else if(victim->factionId() < 0 && victim->factionId() != neutral_faction_id) {
 				victim->setFactionId(1); // legacy maps: the victim turns hostile
 				victim->attachAI<ActorBrain>(&m_world);
@@ -7914,6 +7915,8 @@ void SinglePlayerMode::tick(double time_diff) {
 	}
 
 	tickNaturalHealing(time_diff);
+	// 0x4fc266 -> 0x502320: in-game alignment changes wear off towards the base matrix
+	m_world.driftTeamAlignment(time_diff);
 
 	if(m_mission_timer > 0.0) {
 		// Display countdown only: retail timers never fail a mission by themselves; the map's

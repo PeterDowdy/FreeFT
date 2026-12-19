@@ -50,7 +50,31 @@ bool FactionRelations::hostile(int self, int other) const {
 
 void FactionRelations::setAlignment(int team, int towards, int value) {
 	if(team >= 0 && team < teamCount() && towards >= 0 && towards < teamCount())
+		m_alignment[team][towards] = m_base_alignment[team][towards] = clamp(value, -10, 10);
+}
+
+void FactionRelations::setCurrentAlignment(int team, int towards, int value) {
+	if(team >= 0 && team < teamCount() && towards >= 0 && towards < teamCount())
 		m_alignment[team][towards] = clamp(value, -10, 10);
+}
+
+int FactionRelations::baseAlignment(int team, int towards) const {
+	if(team < 0 || towards < 0 || team >= teamCount() || towards >= teamCount())
+		return 0;
+	return m_base_alignment[team][towards];
+}
+
+bool FactionRelations::driftTowardsBase() {
+	bool changed = false;
+	for(int i = 0; i < teamCount(); i++)
+		for(int j = 0; j < teamCount(); j++) {
+			int base = m_base_alignment[i][j], &cur = m_alignment[i][j];
+			if(base != cur && base != 0) {
+				cur += cur < base ? 1 : -1;
+				changed = true;
+			}
+		}
+	return changed;
 }
 
 static string coreTeamName(Str name) {
@@ -121,6 +145,7 @@ void FactionRelations::setTeams(vector<string> names, vector<vector<int>> alignm
 	names.resize(count);
 	m_team_names = std::move(names);
 	m_alignment = std::move(alignment);
+	m_base_alignment = m_alignment;
 	m_squad_team = clamp(squad_team, 0, max(count - 1, 0));
 }
 
@@ -147,6 +172,17 @@ void FactionRelations::load(CXmlNode node) {
 		for(int j = 0; j < count; j++)
 			matrix[i][j] = values[i * count + j];
 	setTeams(std::move(names), std::move(matrix), node.tryAttrib<int>("squad_team", 1));
+	// Saves made after an in-game change keep the base matrix apart from the current one
+	if(auto base_attrib = node.tryAttrib("team_base_alignment")) {
+		vector<int> base;
+		for(auto token : tokenize(base_attrib, ' '))
+			if(!token.empty())
+				base.push_back(atoi(string(token).c_str()));
+		if((int)base.size() == count * count)
+			for(int i = 0; i < count; i++)
+				for(int j = 0; j < count; j++)
+					m_base_alignment[i][j] = base[i * count + j];
+	}
 	if(auto players_attrib = node.tryAttrib("player_teams"))
 		for(auto token : tokenize(players_attrib, ' '))
 			if(!token.empty())
@@ -165,6 +201,13 @@ void FactionRelations::save(XmlNode node) const {
 	node.addAttrib("teams", node.own(names.text()));
 	node.addAttrib("squad_team", m_squad_team);
 	node.addAttrib("team_alignment", node.own(values.text()));
+	if(m_base_alignment != m_alignment) {
+		TextFormatter base;
+		for(int i = 0; i < teamCount(); i++)
+			for(int j = 0; j < teamCount(); j++)
+				base("%%", i || j ? " " : "", m_base_alignment[i][j]);
+		node.addAttrib("team_base_alignment", node.own(base.text()));
+	}
 	if(!m_player_team.empty()) {
 		TextFormatter players;
 		for(int n = 0; n < (int)m_player_team.size(); n++)
