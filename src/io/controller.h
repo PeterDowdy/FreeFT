@@ -291,6 +291,8 @@ class Controller {
 		int source = -1; // trader inventory index, or -1 for quartermaster stock
 	};
 	vector<BarterStockItem> barterTraderStock() const;
+	// The soldier's barter column: the backpack, then the hand weapon (r3_barter1)
+	vector<Pair<game::Item, int>> barterPlayerItems() const;
 	game::RetailBarterSide barterPlayerSide() const;
 	game::RetailBarterSide barterTraderSide() const;
 	bool barterTraderIsQM() const;

@@ -240,7 +240,18 @@ void Controller::drawSpeechWindow(Canvas2D &canvas) const {
 	canvas.pushViewMatrix();
 	canvas.mulViewMatrix(translation(text_rect.x(), text_rect.y(), 0.0f));
 	canvas.mulViewMatrix(scaling(scale));
-	font.draw(canvas, float2(0.0f, 0.0f), {Color(110, 235, 110), ColorId::black}, wrapped);
+	// 11 px a line as in retail (r3_m1): the glyph height + 1
+	float line_y = 0.0f;
+	for(size_t pos = 0; pos <= wrapped.size();) {
+		size_t nl = wrapped.find('\n', pos);
+		string line = wrapped.substr(pos, nl == string::npos ? string::npos : nl - pos);
+		if(!line.empty())
+			font.draw(canvas, float2(0.0f, line_y), {Color(110, 235, 110), ColorId::black}, line);
+		line_y += float(font.lineHeight()) + 1.0f;
+		if(nl == string::npos)
+			break;
+		pos = nl + 1;
+	}
 	canvas.popViewMatrix();
 
 	auto button = [&](int idx, const char *key, const char *fallback) {

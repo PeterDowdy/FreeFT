@@ -679,12 +679,19 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK_NEAR(fow.sampleVisibility(float2(0.50f, 0.50f)), 0.0f, 1e-5f);
 	CHECK_NEAR(fow.exploredFraction(), 0.0f, 1e-5f);
 
-	fow.revealAround(float2(0.50f, 0.50f), 0.12f, false);
+	// Retail: the squad's bos.cam cell and the 8 around it (Scout: 5 x 5)
+	fow.revealAround(float2(0.50f, 0.50f), false);
 	float vis_center = fow.sampleVisibility(float2(0.50f, 0.50f));
 	float vis_far = fow.sampleVisibility(float2(0.05f, 0.05f));
 	CHECK(vis_center > 0.90f);
 	CHECK_NEAR(vis_far, 0.0f, 1e-5f);
-	CHECK(fow.exploredFraction() > 0.0f);
+	CHECK_NEAR(fow.exploredFraction(), 9.0f / (65 * 34), 1e-5f);
+	CHECK(fow.isExplored(32 + 1, 17 + 1) && !fow.isExplored(32 + 2, 17));
+	{
+		WorldFogOfWar scout;
+		scout.revealAround(float2(0.50f, 0.50f), true);
+		CHECK_NEAR(scout.exploredFraction(), 25.0f / (65 * 34), 1e-5f);
+	}
 
 	string encoded = fow.serialize();
 	CHECK(!encoded.empty());

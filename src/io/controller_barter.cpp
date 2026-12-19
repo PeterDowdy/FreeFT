@@ -103,6 +103,36 @@ vector<Controller::BarterStockItem> Controller::barterTraderStock() const {
 	return out;
 }
 
+vector<Pair<Item, int>> Controller::barterPlayerItems() const {
+	vector<Pair<Item, int>> out;
+	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	if(!actor || actor->isDead())
+		return out;
+	const auto &inv = actor->inventory();
+	for(int i = 0; i < inv.size(); i++)
+		out.emplace_back(inv[i].item, inv[i].count);
+	if(!inv.weapon().isDummy())
+		out.emplace_back(Item(inv.weapon()), 1);
+	return out;
+}
+
+// Takes a staged soldier entry out of his inventory: backpack index, or the hand weapon at
+// index inventory size (barterPlayerItems)
+static Maybe<Item> takeBarterPlayerItem(ActorInventory &inv, int index, int count) {
+	if(index == inv.size() && !inv.weapon().isDummy()) {
+		Item weapon(inv.weapon());
+		int bi = inv.unequip(ItemType::weapon);
+		if(bi >= 0)
+			inv.remove(bi, 1);
+		return weapon;
+	}
+	if(index < 0 || index >= inv.size())
+		return none;
+	Item item = inv[index].item;
+	inv.remove(index, count);
+	return item;
+}
+
 RetailBarterSide Controller::barterPlayerSide() const {
 	RetailBarterSide side;
 	const auto *sp = singlePlayerMode();
@@ -252,9 +282,8 @@ void Controller::executeBarterOffer() {
 			  [](auto &a, auto &b) { return a.source_index > b.source_index; });
 	for(const auto &e : player_offer) {
 		auto item = itemOf(e);
-		if(!item || e.source_index < 0 || e.source_index >= inv.size())
+		if(!item || !takeBarterPlayerItem(inv, e.source_index, e.count))
 			continue;
-		inv.remove(e.source_index, e.count);
 		if(qm)
 			state.qm_stock_delta[stockKey(*item)] += e.count;
 		else if(npc)
@@ -323,10 +352,8 @@ void Controller::executeGamble() {
 		std::sort(offer.begin(), offer.end(),
 				  [](auto &a, auto &b) { return a.source_index > b.source_index; });
 		for(const auto &e : offer)
-			if(auto item = itemOf(e); item && e.source_index >= 0 && e.source_index < inv.size()) {
-				inv.remove(e.source_index, e.count);
+			if(auto item = itemOf(e); item && takeBarterPlayerItem(inv, e.source_index, e.count))
 				npc_inv.add(*item, e.count);
-			}
 	}
 	m_barter.clearOffers();
 }

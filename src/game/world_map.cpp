@@ -185,48 +185,23 @@ void WorldFogOfWar::reset() {
 			cells[r][c] = 0.0f;
 }
 
-void WorldFogOfWar::revealAround(float2 norm_pos, float radius, bool has_scout) {
-	float eff_radius = std::max(0.02f, radius * (has_scout ? 1.45f : 1.0f));
-	float inner_radius = eff_radius * 0.55f;
-	float2 center(clamp01(norm_pos.x), clamp01(norm_pos.y));
+void WorldFogOfWar::revealAround(float2 norm_pos, bool has_scout) {
+	int c0 = clamp((int)std::floor(clamp01(norm_pos.x) * kCols), 0, kCols - 1);
+	int r0 = clamp((int)std::floor(clamp01(norm_pos.y) * kRows), 0, kRows - 1);
+	int rad = has_scout ? 2 : 1;
+	for(int r = max(0, r0 - rad); r <= min(kRows - 1, r0 + rad); r++)
+		for(int c = max(0, c0 - rad); c <= min(kCols - 1, c0 + rad); c++)
+			cells[r][c] = 1.0f;
+}
 
-	for(int r = 0; r < kRows; r++) {
-		float cy = (r + 0.5f) / (float)kRows;
-		for(int c = 0; c < kCols; c++) {
-			float cx = (c + 0.5f) / (float)kCols;
-			float dx = cx - center.x;
-			float dy = cy - center.y;
-			float dist = std::sqrt(dx * dx + dy * dy);
-			if(dist >= eff_radius)
-				continue;
-			float vis = 1.0f;
-			if(dist > inner_radius) {
-				float t = (dist - inner_radius) / std::max(1e-4f, eff_radius - inner_radius);
-				vis = 1.0f - t * t * (3.0f - 2.0f * t); // smoothstep falloff
-			}
-			if(vis > cells[r][c])
-				cells[r][c] = vis;
-		}
-	}
+bool WorldFogOfWar::isExplored(int col, int row) const {
+	return col >= 0 && row >= 0 && col < kCols && row < kRows && cells[row][col] > 0.5f;
 }
 
 float WorldFogOfWar::sampleVisibility(float2 norm_pos) const {
-	float gx = clamp01(norm_pos.x) * (float)(kCols - 1);
-	float gy = clamp01(norm_pos.y) * (float)(kRows - 1);
-	int c0 = std::max(0, std::min(kCols - 1, (int)std::floor(gx)));
-	int r0 = std::max(0, std::min(kRows - 1, (int)std::floor(gy)));
-	int c1 = std::min(kCols - 1, c0 + 1);
-	int r1 = std::min(kRows - 1, r0 + 1);
-	float tx = gx - (float)c0;
-	float ty = gy - (float)r0;
-
-	float v00 = cells[r0][c0];
-	float v10 = cells[r0][c1];
-	float v01 = cells[r1][c0];
-	float v11 = cells[r1][c1];
-	float top = v00 + (v10 - v00) * tx;
-	float bot = v01 + (v11 - v01) * tx;
-	return clamp01(top + (bot - top) * ty);
+	int c = clamp((int)std::floor(clamp01(norm_pos.x) * kCols), 0, kCols - 1);
+	int r = clamp((int)std::floor(clamp01(norm_pos.y) * kRows), 0, kRows - 1);
+	return cells[r][c];
 }
 
 float WorldFogOfWar::exploredFraction() const {
