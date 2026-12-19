@@ -435,7 +435,7 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 	auto &stencil = res::getFont("transformers_20");
 	auto &font = res::getFont("liberation_16");
-	auto &digits = res::getFont("liberation_24");
+	auto &digits = res::getFont("bos_spin_large");
 	Color gold(225, 190, 75);
 	res::getFont("transformers_30").draw(canvas, FRect(panel.min() + float2(76, 7), panel.min() + float2(246, 38)),
 				 {gold, ColorId::black, HAlign::center, VAlign::center},
@@ -460,7 +460,7 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 		}
 		if(m_move_items.stack > 1) { // retail r3_barter2: small white "x N" at the lower right
 			string text = stdFormat("x %d", m_move_items.stack);
-			const float k = 0.66f;
+			const float k = res::textScale(0.66f);
 			float2 tp(crt.ex() - 6.0f - float(font.evalExtents(text).width()) * k, crt.ey() - 14.0f);
 			canvas.pushViewMatrix();
 			canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));

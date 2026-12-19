@@ -239,6 +239,10 @@ namespace res {
 PVImageView getTexture(Str, bool fix_transparent = false);
 PVImageView getGuiTexture(Str, bool fix_transparent = false);
 const Font &getFont(Str);
+// Retail bitmap fonts in use: text drawn at native size (callers drop their TTF down-scaling).
+bool retailFonts();
+// `ttf_scale` when FreeFT's TTF fallback fonts are in use, 1 with the retail bitmap fonts.
+float textScale(float ttf_scale);
 const game::Tile &getTile(Str);
 }
 

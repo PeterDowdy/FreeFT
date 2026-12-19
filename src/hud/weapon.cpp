@@ -9,6 +9,7 @@
 #include "game/world.h"
 #include "gfx/drawing.h"
 #include "res_manager.h"
+#include "sys/locale.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -72,26 +73,38 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 				active_mode = AttackMode::kick;
 		}
 
-		const char *mode_label = "Single";
+		// Retail bay (12_mission1_live "THRUST", r3_inv "BURST"): the weapon.txt mode name in
+		// capitals
+		string mode_label = locale::get("mode_single", "Single");
 		switch(active_mode) {
 		case AttackMode::single:
-			mode_label = "Single";
 			break;
 		case AttackMode::burst:
-			mode_label = "Burst";
+			mode_label = locale::get("mode_burst", "Burst");
 			break;
 		case AttackMode::throwing:
-			mode_label = "Throw";
+			mode_label = locale::get("mode_throw", "Throw");
 			break;
 		case AttackMode::thrust:
+			mode_label = locale::get("mode_thrust", "Thrust");
+			is_melee = true;
+			break;
 		case AttackMode::slash:
 		case AttackMode::swing:
+			mode_label = locale::get("mode_swing", "Swing");
+			is_melee = true;
+			break;
 		case AttackMode::punch:
+			mode_label = locale::get("mode_punch", "Punch");
+			is_melee = true;
+			break;
 		case AttackMode::kick:
-			mode_label = "Melee";
+			mode_label = locale::get("mode_kick", "Kick");
 			is_melee = true;
 			break;
 		}
+		if(res::retailFonts())
+			mode_label = toUpper(mode_label);
 
 		int aim_zone = 0;
 		const auto *sp = game::SinglePlayerMode::activeInstance();
@@ -111,7 +124,8 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 			ap_cost = sp->weaponAPCost(actor, active_mode, clamped_aim);
 
 		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
-		const auto &sfont = res::getFont("liberation_16");
+		// Retail draws the mode and AP cost in fnt_large
+		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
 		FontStyle mode_style{(IColor)FColor(0.95f, 0.85f, 0.45f, 1.0f), ColorId::black,
 							 HAlign::right, VAlign::top};
 		sfont.draw(out, label_rect, mode_style, mode_text);
@@ -149,10 +163,11 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 			}
 		}
 	} else {
-		const auto &sfont = res::getFont("liberation_16");
+		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
 		FRect label_rect(rect.min() + float2(6.0f, 4.0f), rect.max() - float2(6.0f, 4.0f));
 		sfont.draw(out, label_rect,
-				   {Color(200, 185, 115), ColorId::black, HAlign::left, VAlign::top}, "PUNCH");
+				   {Color(200, 185, 115), ColorId::black, HAlign::left, VAlign::top},
+				   toUpper(locale::get("mode_punch", "Punch")));
 		sfont.draw(out, label_rect,
 				   {Color(215, 200, 110), ColorId::black, HAlign::left, VAlign::bottom}, "3AP");
 	}

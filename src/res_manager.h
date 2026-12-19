@@ -7,6 +7,15 @@
 
 DEFINE_ENUM(ResType, tile, sprite, font, texture, other);
 
+namespace fwk {
+struct FontData;
+class Image;
+}
+
+// Builds a font from a retail gui/font/fnt_*.png strip (magenta cell markers in row 0, glyphs
+// for characters 32, 33, ...). none when the image has no markers.
+Maybe<FontData> makeRetailBitmapFont(Image);
+
 // Only single instance allowed
 class ResManager {
   public:
@@ -25,6 +34,9 @@ class ResManager {
 
 	Ex<PVImageView> getTexture(Str, bool font_tex);
 	const Font &getFont(Str);
+	// True when the converted retail bitmap fonts (data/gui/font/fnt_*.png) are present; getFont
+	// then returns them for FreeFT's liberation / transformers names.
+	bool retailFontsActive();
 	const game::Tile &getTile(Str);
 	const std::map<string, Dynamic<game::Tile>> &allTiles();
 
@@ -55,4 +67,5 @@ class ResManager {
 	EnumMap<ResType, Pair<string, string>> m_paths;
 	string m_data_path;
 	bool m_console_mode;
+	bool m_retail_fonts = false, m_retail_fonts_checked = false;
 };

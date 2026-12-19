@@ -7,6 +7,9 @@
 #include "game/breakable.h"
 #include "game/retail_effects.h"
 #include "base.h"
+#include "res_manager.h"
+#include <fwk/gfx/font.h>
+#include <fwk/gfx/image.h>
 #include "sys/retail_messages.h"
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
@@ -2446,6 +2449,36 @@ static void testAi7NpcRetailTraits() {
 	printf("  PASS\n");
 }
 
+
+// ui8: retail bitmap font strips (gui/font/fnt_*.png): magenta markers in row 0 start each cell;
+// a glyph runs from its marker to the next one (BOS.exe 0x76fc60), characters 32, 33, ...
+static void testUi8RetailBitmapFont() {
+	printf("testUi8RetailBitmapFont\n");
+	Image img(int2(10, 4), IColor(255, 255, 255, 0));
+	auto px = img.pixels<IColor>();
+	for(int x : {0, 3, 7, 9})
+		px(int2(x, 0)) = IColor(255, 0, 255, 0);
+	px(int2(4, 2)) = IColor(255, 255, 255, 255);
+	auto font = makeRetailBitmapFont(std::move(img));
+	CHECK(font.hasValue());
+	if(font) {
+		const auto &glyphs = font->core.glyphs();
+		CHECK(glyphs.size() == 3);
+		auto space = glyphs.find(32), bang = glyphs.find(33), quote = glyphs.find(34);
+		CHECK(space && bang && quote);
+		if(space && bang && quote) {
+			CHECK(space->value.x_advance == 3 && bang->value.x_advance == 4 &&
+				  quote->value.x_advance == 2);
+			CHECK(bang->value.tex_pos == short2(3, 1) && bang->value.size == short2(4, 3));
+		}
+		CHECK(font->core.lineHeight() == 4);
+		// the marker row is cleared so it never shows
+		CHECK(font->image.pixels<IColor>()(int2(3, 0)).a == 0);
+	}
+	Image blank(int2(4, 4), IColor(255, 255, 255, 0));
+	CHECK(!makeRetailBitmapFont(std::move(blank)));
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2492,6 +2525,7 @@ int main() {
 	testAi7NpcRetailTraits();
 	testWorld7WorldMapAndVehicles();
 	testCombat7RetailTerms();
+	testUi8RetailBitmapFont();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

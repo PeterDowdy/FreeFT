@@ -560,6 +560,27 @@ class Archive {
 	int m_file_count;
 };
 
+// gui/font/fnt_*.png, spin_*.png -> data/gui/font/ (lower case), copied as they are
+static bool isRetailFontFile(Str path) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	return (lo.find("gui/font/fnt_") != string::npos || lo.find("gui/font/spin_") != string::npos) &&
+		   lo.ends_with(".png");
+}
+
+static void saveRetailFontFile(Str path, CSpan<char> data) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	string dst = "data/gui/font/" + lo.substr(lo.rfind('/') + 1);
+	mkdirRecursive("data/gui/font").check();
+	saveFile(dst, data).check();
+	printf("%s\n", dst.c_str());
+}
+
 void convertAll(const char *fot_path, const string &filter) {
 	FilePath core_path = (FilePath(fot_path) / "core").absolute().get();
 
@@ -656,6 +677,13 @@ void convertAll(const char *fot_path, const string &filter) {
 
 			vector<string> names = archive.getNames();
 			for(int n = 0; n < (int)names.size(); n++) {
+				// Retail bitmap fonts (def_style.cfg font_*), read at runtime by ResManager::getFont
+				if(isRetailFontFile(names[n])) {
+					vector<char> data;
+					archive.readFile(n, data);
+					saveRetailFontFile(names[n], data);
+					continue;
+				}
 				string name;
 				int tindex = -1;
 
@@ -707,6 +735,14 @@ void convertAll(const char *fot_path, const string &filter) {
 
 			printf("\n");
 		}
+	}
+
+	// Loose retail font files (core/gui/font/fnt_Lite.PNG is patched in 1.27) override the archives
+	for(auto &file : all_files) {
+		string rel = file.path.relative(core_path);
+		if(isRetailFontFile(rel))
+			if(auto data = loadFile(file.path))
+				saveRetailFontFile(rel, *data);
 	}
 
 	printf("\nDone.\n");

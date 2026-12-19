@@ -229,7 +229,7 @@ void Controller::drawSpeechWindow(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	FRect text_rect(s_speech_text.min() + o, s_speech_text.max() + o);
 	// Retail's speech font is ~10 px: liberation_16 scaled down to fit 5-6 lines
-	const float scale = 0.78f;
+	const float scale = res::textScale(0.78f);
 	string wrapped = wrap(font, m_speech.text, text_rect.width() / scale);
 	canvas.pushViewMatrix();
 	canvas.mulViewMatrix(translation(text_rect.x(), text_rect.y(), 0.0f));

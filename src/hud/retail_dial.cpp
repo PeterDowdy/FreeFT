@@ -102,8 +102,8 @@ void drawRetailDialPlate(Canvas2D &out, const FRect &plate, const string &title,
 	const auto &title_font = res::getFont("transformers_30");
 	const auto &label_font = res::getFont("liberation_16");
 	float title_w = max(1.0f, float(title_font.evalExtents(title).width()));
-	float title_scale = min(0.8f * k, (plate.width() - 60.0f * k) / title_w);
-	float label_scale = min(0.85f, 0.8f * k);
+	float title_scale = min(res::textScale(0.8f) * k, (plate.width() - 60.0f * k) / title_w);
+	float label_scale = min(res::textScale(0.85f), res::textScale(0.8f) * k);
 
 	drawScaledText(out, title_font, float2(plate.center().x, plate.y() + 15.0f * ky), title_scale,
 				   Align::center, gold, shadow, title);
@@ -176,7 +176,7 @@ void drawRetailDisplayModeList(Canvas2D &out, const FRect &body, CSpan<int2> mod
 		bool sel = modes[i] == selected;
 		// Retail list text is green; the chosen mode is drawn bright
 		Color col = sel ? Color(200, 255, 200, a) : Color(60, 220, 60, a);
-		drawScaledText(out, font, float2(row.x() + 6.0f * k, row.center().y), 0.85f * max(k, 0.8f),
+		drawScaledText(out, font, float2(row.x() + 6.0f * k, row.center().y), res::textScale(0.85f) * max(k, 0.8f),
 					   Align::left, col, Color(0, 0, 0, a), retailDisplayModeLabel(modes[i]));
 	}
 }
