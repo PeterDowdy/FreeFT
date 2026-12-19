@@ -995,8 +995,10 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 	// A. a weapon in hand that cannot attack goes back to the backpack (vfunc 0x50c)
 	if(!usable(active))
 		return send(new UnequipItemOrder(ItemType::weapon, active));
-	// B. hand swap (vfunc 0x53c)
-	if(!inv.handEmpty(other) &&
+	// B. hand swap (vfunc 0x53c). The other hand's attack item is 0x5581a0's: an empty Hand1
+	// is the natural punch, an empty Hand2 the natural kick (e.g. the deathclaw gore); only a
+	// unit without that natural weapon skips the step
+	if(aiOtherHandHasAttackItem(!inv.handEmpty(other), other, inv.handIsKick(1)) &&
 	   aiSwapsHands(true, usable(other), rangeTiles(inv.handWeapon(active)),
 					rangeTiles(inv.handWeapon(other)), frand()))
 		return send(EquipItemOrder::selectHand(other));

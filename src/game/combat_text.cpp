@@ -285,9 +285,9 @@ string substitute(Str templ, const Party &first, const Party *second, int amount
 
 int retailLocation(int aim_zone) {
 	// combat.txt: 01 torso, 02 head, 03 eyes, 04 right arm, 05 left arm, 06 groin,
-	// 07 left leg, 08 right leg
-	static const int map[6] = {1, 2, 3, 4, 7, 6};
-	return map[clamp(aim_zone, 0, 5)];
+	// 07 left leg, 08 right leg; zone 6 = aimed Torso (crit_table.h aim_zone_aimed_torso)
+	static const int map[7] = {1, 2, 3, 4, 7, 6, 1};
+	return map[clamp(aim_zone, 0, 6)];
 }
 
 string locationName(Str race, int loc) {

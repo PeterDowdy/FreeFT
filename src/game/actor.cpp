@@ -32,6 +32,9 @@
 namespace game {
 
 template <class T> static int queryAimZone(const T *sp, const Actor *actor) {
+	// an attack with its own aim location (the SentryAI's +0x1b5)
+	if(int zone = actor->orderAimZone(); zone >= 0)
+		return zone;
 	if constexpr(requires(const T *p, const Actor *a) { p->aimZone(a); }) {
 		return int(sp->aimZone(actor));
 	} else if constexpr(requires(const T *p) { p->aimZone(); }) {
@@ -504,8 +507,15 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		rpg->last_hit_time = world() ? world()->currentTime() : 0.0;
 		// SentryAI attackers list (0x54c5b3 -> vfunc 0x2e4 = 0x53ef80), hostile sources only
 		// (0x5e6a90): dead entries and those beyond min(weapon range, 40) are dropped first
-		const Actor *src = refEntity<Actor>(source);
+		// (retail turrets are actors: FreeFT Turret sources count too)
+		const ThinkingEntity *src = refEntity<ThinkingEntity>(source);
 		if(src && world() && world()->factionsHostile(factionId(), src->factionId())) {
+			// 0x53ef80 starts with 0x2c4: the commanded target (FreeFT: the CTB persistent
+			// attack) and the current sentry target are dropped, the next think is due now
+			if(sp)
+				sp->clearAutoAttack(ref());
+			rpg->sentry_target = EntityRef();
+			rpg->sentry_next_think = 0.0;
 			Weapon w = m_inventory.weapon();
 			float keep = 0.0f;
 			for(auto amode : all<AttackMode>)
@@ -517,7 +527,7 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 			auto &list = rpg->sentry_attackers;
 			bool listed = false;
 			for(int n = 0; n < (int)list.size();) {
-				const Actor *u = refEntity<Actor>(list[n]);
+				const ThinkingEntity *u = refEntity<ThinkingEntity>(list[n]);
 				bool drop = !u || u->isDead() || u->isDying();
 				if(!drop) {
 					FBox ubox = u->boundingBox();
@@ -1516,6 +1526,12 @@ const WeaponProto *Actor::kickWeapon() const {
 	if(m_kick_override)
 		return m_kick_override;
 	return m_actor.kick_weapon.isValid() ? &*m_actor.kick_weapon : nullptr;
+}
+
+int Actor::orderAimZone() const {
+	if(m_order && m_order->typeId() == OrderTypeId::attack)
+		return static_cast<const AttackOrder *>(m_order.get())->m_aim_zone;
+	return -1;
 }
 
 Weapon Actor::attackWeapon() const {

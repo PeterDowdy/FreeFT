@@ -790,7 +790,7 @@ int retailAttackCheckFlags(const RetailAttackState &st) {
 		if(st.too_close)
 			flags |= attack_too_close;
 	}
-	if(st.target_is_self)
+	if(st.target_is_self || st.target_is_own_vehicle)
 		flags |= attack_bad_target;
 	if(st.climbing || (!st.skip_ready && !st.ready))
 		flags |= attack_bad_sequence;

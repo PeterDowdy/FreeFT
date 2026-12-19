@@ -30,6 +30,9 @@ class AttackOrder : public OrderImpl<AttackOrder, OrderTypeId::attack> {
 	// is used for this attack only; the active hand comes back when the next order starts.
 	int m_hand = -1;
 	int m_restore_hand = -1;
+	// Aim zone of this attack (-1: the attacker's current one). The SentryAI fires aimed shots
+	// at its own location (+0x1b5, 0x53df00 -> 0x54a980 arg 3), e.g. the aimed Torso (zone 6).
+	int m_aim_zone = -1;
 
 	int m_burst_mode;
 	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); saved with

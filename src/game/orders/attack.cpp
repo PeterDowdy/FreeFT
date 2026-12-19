@@ -32,6 +32,8 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 		m_hand = decodeInt(sr);
 		m_restore_hand = decodeInt(sr);
 	}
+	if(flags & 64)
+		m_aim_zone = decodeInt(sr);
 	if(flags & 16) {
 		// Rounds of a retail burst still in flight (combat10)
 		int count = decodeInt(sr);
@@ -47,7 +49,7 @@ void AttackOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
 	u8 flags = (m_is_kick_weapon ? 1 : 0) | (m_is_followup ? 2 : 0) | (m_target ? 4 : 0) |
 			   (m_kick_special ? 8 : 0) | (m_retail_rounds.empty() ? 0 : 16) |
-			   (m_hand >= 0 ? 32 : 0);
+			   (m_hand >= 0 ? 32 : 0) | (m_aim_zone >= 0 ? 64 : 0);
 	sr << flags << m_mode;
 	encodeInt(sr, m_burst_mode);
 	if(m_target)
@@ -58,6 +60,8 @@ void AttackOrder::save(MemoryStream &sr) const {
 		encodeInt(sr, m_hand);
 		encodeInt(sr, m_restore_hand);
 	}
+	if(m_aim_zone >= 0)
+		encodeInt(sr, m_aim_zone);
 	if(!m_retail_rounds.empty()) {
 		encodeInt(sr, int(m_retail_rounds.size()));
 		for(auto &round : m_retail_rounds) {
