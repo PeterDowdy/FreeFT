@@ -16,6 +16,7 @@
 namespace game {
 
 struct SoldierRPG;
+class MpEffectHost;
 
 struct CtfFlag {
 	int team = 0;
@@ -238,6 +239,18 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	string useMpHandItem(int client_id, EntityRef user, int hand);
 	// Level-up spending of one soldier (skill raises, perks) sent by the character screen
 	string mpLevelUp(int client_id, EntityRef pc, MemoryStream &actions);
+	// The unit's live sheet (blk1): the soldier sheet plus its running retail timed effects
+	// (chem / drink stages, withdrawal, overdose counter; retail keeps them on the unit's stats,
+	// the same unit code in MP). Null when the unit has none; Actor::combatSheet returns it.
+	const SoldierRPG *mpLiveSheet(EntityRef) const;
+	// Max HP change of the live sheet's effects against the plain sheet (0 without effects)
+	int mpEffectMaxHPDelta(EntityRef) const;
+	// Player-set traps a client knows about: its own side's and those its units detected
+	// (0x5ce341); the Traps skill can disarm them (0x5d0750)
+	bool mpTrapKnown(int trap_index, int client_id) const;
+	// Runs every unit's timed effects for `game_seconds` (the server tick passes the world
+	// clock's game time; tools use it to skip hours)
+	void advanceMpEffects(double game_seconds);
 	// The kill XP a squad holds in turn-based play (Squad +0x3f, 0x4e061c)
 	int killXPPool(int client_id) const;
 	// Traps set by players in this game
@@ -430,10 +443,27 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void updateStartGate();
 	std::set<int> m_out_of_sync; // players reported out of sync (once each, 0x632c90)
 	// Mutable per-soldier state retail keeps on the unit (the sheets are read-only here)
+	friend class MpEffectHost;
 	struct MpPcState {
 		int bandages = 0; // actor+0x285: First Aid +1 (max 3), Doctor -1, natural healing
 		double sneak_check = 0.0; // server clock of the next Sneak::Update test (0x5a1fe0)
+		// Retail timed effects on the unit (blk1): `live` = `live_def` + the effects' deltas
+		// (SoldierRPG::timed_effects keeps the effects and their applied mods)
+		std::shared_ptr<SoldierRPG> live;
+		CustomSoldierDef live_def;
 	};
+	// The live sheet of a unit, created / rebuilt from its soldier sheet (level-up spending,
+	// books) with the running effects re-applied; null for a unit without a sheet
+	SoldierRPG *mpLiveSheetFor(EntityRef);
+	// Chems, drinks, food and books from a hand (useRetailConsumable / retailBookGain, as SP)
+	string useMpConsumable(int client_id, Actor &actor, int hand);
+	// Advances every unit's timed effects by the world clock's game time
+	void tickMpEffects();
+	i64 m_effects_clock = -1;
+	void mpStatsChanged(Actor &actor);
+	// Traps skill on a player-set trap in reach (0x5d0750); "" if there is none
+	string disarmMpTrap(int client_id, Actor &user, const SoldierRPG &rpg, bool &found);
+	void detectMpTraps();
 	std::map<pair<int, int>, MpXpState> m_pc_xp; // (client, pc) of this game
 	std::set<int> m_xpflag_objects; // retail xpflag of map objects (lockpick, science)
 	MpXpState &mpXp(const PCIndex &);
@@ -462,6 +492,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		float radius = 16.0f;
 		bool timed = false, armed = false, target_open = false;
 		float arm_timer = 1.5f;
+		std::set<int> detected_by; // clients whose units found it (log_trapFound, 0x5ce341)
 	};
 	vector<MpTrap> m_mp_traps;
 	void tickMpTraps(double time_diff);
@@ -601,6 +632,11 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 		EntityRef ref;
 		int xp = 0, level = 1, skill_points = 0, perk_points = 0;
 		CustomSoldierDef def;
+		// The unit's running timed effects (blk1): SPECIAL / skill deltas they apply now and
+		// the effects themselves (serializeTimedEffects); empty without effects
+		int special_delta[7] = {};
+		int skill_delta[18] = {};
+		string effects;
 	};
 	const PcSheet *pcSheet(EntityRef) const;
 	// The sheet this client sent for one of its own soldiers (the Skilldex values), else null

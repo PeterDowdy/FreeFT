@@ -4987,6 +4987,66 @@ static void testAi17SentryLeftovers() {
 	printf("  PASS\n");
 }
 
+// blk1: MP timed effects (the live sheet rebuilt from a changed soldier sheet keeps the running
+// effects' deltas) and the MP disarm parameters (0x5d0750 / 0x5e6ac0)
+void testBlk1MpEffectsTraps() {
+	printf("[TEST] blk1: MP live sheet re-applies timed effects; MP trap disarm sides...\n");
+	struct Host : RetailEffectHost {
+		void adjustHP(int) override {}
+		float random() override { return 0.5f; }
+	} host;
+	SoldierRPG base;
+	base.str = 5;
+	base.agi = 6;
+	base.skills[(int)SkillId::small_guns] = 40;
+	TimedEffect buff;
+	buff.item = "buffout";
+	buff.stage = 0;
+	buff.remaining = 3600.0;
+	buff.applied = true;
+	buff.mods = {{"strength", 2}, {"smallGuns", 5}, {"maxHitPoints", 3}};
+	// A rebuilt sheet (level-up: small guns bought +10) with the same effect
+	SoldierRPG fresh = base;
+	fresh.skills[(int)SkillId::small_guns] += 10;
+	fresh.timed_effects = {buff};
+	reapplyTimedEffects(fresh, host);
+	CHECK(fresh.str == base.str + 2);
+	CHECK(fresh.skills[(int)SkillId::small_guns] == base.skills[(int)SkillId::small_guns] + 15);
+	CHECK(fresh.timed_effects[0].applied && fresh.timed_effects[0].mods.size() == 3);
+	CHECK(timedEffectMod(fresh, "maxHitPoints") == 3);
+	// The effect ends: the deltas come off the rebuilt sheet
+	advanceTimedEffects(fresh, 3600.0 + 1.0, host);
+	CHECK(fresh.timed_effects.empty() && fresh.str == base.str);
+	CHECK(fresh.skills[(int)SkillId::small_guns] == base.skills[(int)SkillId::small_guns] + 10);
+	// Not applied (withdrawal waiting): nothing re-applied
+	SoldierRPG idle = base;
+	TimedEffect waiting = buff;
+	waiting.applied = false;
+	idle.timed_effects = {waiting};
+	reapplyTimedEffects(idle, host);
+	CHECK(idle.str == base.str);
+
+	// Disarming a trap another player set: its Skill Roll is added (not the setter's side);
+	// Traps 60 vs Difficulty 20 + Skill Roll 40 -> chance 0 < 100 - 50: boggled. The owner is
+	// never boggled; the owner's ally (same team) does not add the Skill Roll.
+	RetailDisarmParams enemy;
+	enemy.traps_skill = 60;
+	enemy.difficulty = 20;
+	enemy.skill_roll = 40;
+	int d = 0;
+	CHECK(retailDisarmTrap(enemy, 50, 50, &d) == RetailDisarmOutcome::boggled && d == 60);
+	RetailDisarmParams ally = enemy;
+	ally.own_side = ally.same_team = true;
+	ally.traps_skill = 80; // chance 60: not boggled (an ally is, below 50)
+	CHECK(retailDisarmTrap(ally, 10, 50, &d) == RetailDisarmOutcome::disarmed && d == 20);
+	RetailDisarmParams owner = ally;
+	owner.owner = true;
+	owner.traps_skill = 10; // chance -10: a plain failure, still disarmed on the own side
+	CHECK(retailDisarmTrap(owner, 30, 99, &d) == RetailDisarmOutcome::disarmed);
+	// Disarm XP needs the trap item's xpflag: none for player-set traps either
+	CHECK(retailDisarmXP(true, 60, 20, false) == 0);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5074,6 +5134,7 @@ int main() {
 	testMp15NetConfigSayRaces();
 	testCamp16SpecialMarkersConnectDots();
 	testAi17SentryLeftovers();
+	testBlk1MpEffectsTraps();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -77,6 +77,8 @@ const SoldierRPG *Actor::combatSheet() const {
 	const auto *dm = w ? dynamic_cast<const DeathMatchServer *>(w->gameMode()) : nullptr;
 	if(!dm)
 		return nullptr;
+	if(const SoldierRPG *live = dm->mpLiveSheet(ref())) // running chems (blk1)
+		return live;
 	const CustomSoldierDef *def = dm->soldierDef(ref());
 	if(!def)
 		return nullptr;

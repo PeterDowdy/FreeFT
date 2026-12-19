@@ -10,6 +10,9 @@
 #include "game/death_match.h"
 #include "game/game_mode.h"
 #include "game/mp_options.h"
+#include "game/item.h"
+#include "game/retail_effects.h"
+#include "game/single_player_mode.h"
 #include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
@@ -58,6 +61,7 @@ struct StressOptions {
 	bool desync = false; // bot01 reports out of sync (retail 0xcf path)
 	bool medic = false;  // bots use First Aid on their wounded soldiers
 	bool skills = false; // Allow XP on; even bots sneak (MP sneak detection, kill XP)
+	bool chems = false;  // bot00 uses a chem, a book and a trap from a hand, then disarms it
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -146,6 +150,9 @@ void printUsage(const char *prog) {
 		   "                      use with --respawn so the match runs past 30 s\n"
 		   "  --skills            Allow XP on, even bots use the Skilldex Sneak: sneakers stay\n"
 		   "                      hidden from enemy clients until detected; kills give XP\n"
+		   "  --chems             bot00's soldier uses Buffout, a book and a Remote Det. Trap\n"
+		   "                      from a hand; the server's timed stages, the replicated sheet\n"
+		   "                      and the Traps skill on the set trap are checked (self-hosted)\n"
 		   "  --desync            bot01 reports out of sync; the others must see it once\n"
 		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
@@ -212,6 +219,9 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--skills") == 0) {
 			opts.skills = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--chems") == 0) {
+			opts.chems = true;
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--medic") == 0) {
 			opts.medic = true;
@@ -342,6 +352,13 @@ struct MatchChecks {
 	// --skills: steal window moves, level-up spending (char screen DONE)
 	int steal_requests = 0, steals_caught = 0, levelup_requests = 0, levelups_applied = 0;
 	std::set<EntityRef> spent_sheets;
+	// --chems (blk1): MP chems / books / player-set traps
+	int chem_phase = 0, chem_wait = 0, chem_sends = 0;
+	EntityRef chem_ref;
+	int chem_str0 = 0, chem_str1 = 0, chem_skill0 = 0, chem_traps0 = 0;
+	bool chem_used = false, chem_replicated = false, chem_crash = false, chem_ended = false;
+	bool book_used = false, book_replicated = false, trap_set = false, trap_disarmed = false;
+	int chem_hp_failures = 0, chem_trap_tries = 0;
 	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
 	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
 	std::set<EntityRef> kits_verified;
@@ -379,6 +396,166 @@ void driveStealAndLevelUp(DeathMatchClient &dmc, World &world, const GameClient 
 					return;
 				}
 		}
+	}
+}
+
+// --chems (blk1): bot00's first living soldier gets items in HAND 2 on the server and uses them
+// through the client ([ / ] -> kClientMsgUseHandItem), then the Traps skill on its trap
+namespace {
+	bool giveHand2(Actor &actor, const char *id) {
+		ProtoIndex pidx = findProto(id, ProtoId::other);
+		if(!pidx.isValid())
+			return false;
+		auto &inv = const_cast<ActorInventory &>(actor.inventory());
+		int entry = inv.add(Item(pidx), 1);
+		if(entry == -1 || !inv.equipHand(entry, 1, 1))
+			return false;
+		actor.replicate();
+		return true;
+	}
+	bool hasItem(const Actor &actor, const char *id) {
+		const auto &inv = actor.inventory();
+		for(int k = 0; k < inv.size(); k++)
+			if(inv[k].item.id() == id)
+				return true;
+		for(int h = 0; h < ActorInventory::num_hands; h++)
+			if(!inv.handEmpty(h) && inv.handItem(h).id() == id)
+				return true;
+		return false;
+	}
+	const TimedEffect *findDose(const SoldierRPG *rpg, const char *id) {
+		if(rpg)
+			for(auto &e : rpg->timed_effects)
+				if(e.isDose() && e.item == id)
+					return &e;
+		return nullptr;
+	}
+}
+
+void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, const GameClient &cur,
+				MatchChecks &c) {
+	Actor *actor = c.chem_ref ? sworld.refEntity<Actor>(c.chem_ref) : nullptr;
+	if(c.chem_phase > 0 && (!actor || actor->isDead() || actor->isDying())) {
+		c.chem_phase = 0; // the soldier died: start again with another one
+		c.chem_ref = EntityRef();
+	}
+	if(c.chem_phase == 0) {
+		for(const auto &pc : cur.pcs)
+			if(Actor *a = sworld.refEntity<Actor>(pc.entityRef()); a && !a->isDead() && !a->isDying()) {
+				actor = a;
+				break;
+			}
+		if(!actor)
+			return;
+		c.chem_ref = actor->ref();
+		c.chem_phase = c.chem_used ? (c.book_used ? (c.trap_set ? 7 : 6) : 4) : 1;
+		c.chem_wait = 0;
+		c.chem_sends = 0;
+	}
+	auto resend = [&](int hand) {
+		// every 40 ticks (the use-item AP may be short in real time), 8 tries
+		if(c.chem_wait++ % 40 == 0 && c.chem_sends < 8) {
+			dmc.sendUseHandItem(c.chem_ref, hand);
+			c.chem_sends++;
+		}
+		return c.chem_sends < 8 || c.chem_wait % 40 != 0;
+	};
+	const SoldierRPG *live = dms.mpLiveSheet(c.chem_ref);
+	const CustomSoldierDef *def = dms.soldierDef(c.chem_ref);
+	if(!def)
+		return;
+	switch(c.chem_phase) {
+	case 1: // Buffout into HAND 2
+		c.chem_str0 = def->special[0];
+		if(giveHand2(*actor, "buffout")) {
+			c.chem_phase = 2;
+			c.chem_wait = c.chem_sends = 0;
+		}
+		break;
+	case 2: // used on the server: stage 1, ST up; the owner's sheet shows it
+		if(const TimedEffect *dose = findDose(live, "buffout")) {
+			c.chem_used = true;
+			c.chem_str1 = live->str;
+			if(live->str <= c.chem_str0)
+				c.chem_hp_failures++;
+			if(const auto *sheet = dmc.pcSheet(c.chem_ref);
+			   sheet && sheet->effects.find("buffout") != string::npos &&
+			   sheet->special_delta[0] == live->str - def->special[0])
+				c.chem_replicated = true;
+			if(c.chem_replicated) {
+				(void)dose;
+				c.chem_phase = 3;
+			}
+		} else if(!resend(1))
+			c.chem_phase = 4; // never used: reported by the checks
+		break;
+	case 3: // 7 game hours: the secondary (crash) stage; 20 more: over
+		dms.advanceMpEffects(7 * 3600.0);
+		if(const TimedEffect *dose = findDose(dms.mpLiveSheet(c.chem_ref), "buffout");
+		   dose && dose->stage == 1 && dms.mpLiveSheet(c.chem_ref)->str < c.chem_str1)
+			c.chem_crash = true;
+		dms.advanceMpEffects(20 * 3600.0);
+		live = dms.mpLiveSheet(c.chem_ref);
+		if(!findDose(live, "buffout")) {
+			bool addicted = false;
+			if(live)
+				for(auto &e : live->timed_effects)
+					addicted |= e.stage == TimedEffect::addiction_stage;
+			c.chem_ended = addicted || (!live && actor->combatSheet() &&
+										actor->combatSheet()->str == c.chem_str0);
+		}
+		c.chem_phase = 4;
+		break;
+	case 4: // a book: Zen and the Art of Piloting
+		c.chem_skill0 = def->skills[(int)SkillId::pilot];
+		if(giveHand2(*actor, "zen_and_piloting")) {
+			c.chem_phase = 5;
+			c.chem_wait = c.chem_sends = 0;
+		}
+		break;
+	case 5:
+		if(def->skills[(int)SkillId::pilot] > c.chem_skill0 ||
+		   (c.chem_skill0 >= 100 && !hasItem(*actor, "zen_and_piloting"))) {
+			c.book_used = true;
+			if(const auto *sheet = dmc.pcSheet(c.chem_ref);
+			   sheet && sheet->def.skills[(int)SkillId::pilot] == def->skills[(int)SkillId::pilot])
+				c.book_replicated = true;
+			if(c.book_replicated)
+				c.chem_phase = 6;
+		} else if(!resend(1))
+			c.chem_phase = 6;
+		break;
+	case 6: // a Remote Det. Trap (no contact trigger: the setter stands on it)
+		c.chem_traps0 = dms.mpTrapCount();
+		if(giveHand2(*actor, "sensor_mine")) {
+			c.chem_phase = 7;
+			c.chem_wait = c.chem_sends = 0;
+		}
+		break;
+	case 7:
+		if(dms.mpTrapCount() > c.chem_traps0) {
+			c.trap_set = true;
+			c.chem_phase = 8;
+			c.chem_wait = c.chem_sends = 0;
+		} else if(!resend(1))
+			c.chem_phase = 9;
+		break;
+	case 8: // the Traps skill on it (own trap: never boggled, a plain failure still disarms)
+		if(dms.mpTrapCount() <= c.chem_traps0) {
+			if(hasItem(*actor, "sensor_mine")) {
+				c.trap_disarmed = true; // the item came back
+				c.chem_phase = 9;
+			} else if(++c.chem_trap_tries < 4) {
+				c.chem_phase = 6; // a critical failure set it off: another trap
+			} else
+				c.chem_phase = 9;
+		} else if(c.chem_wait++ % 40 == 0 && c.chem_sends++ < 10)
+			dmc.sendSkill(c.chem_ref, c.chem_ref, (int)SkillId::traps);
+		else if(c.chem_sends >= 10)
+			c.chem_phase = 9;
+		break;
+	default:
+		break;
 	}
 }
 
@@ -445,7 +622,8 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 		checks.sheet_checks++;
 		const auto *xp = dms.mpXpState(actor->ref());
 		int level_hp = xp ? xp->level_hp : 0; // Allow XP level-ups of this game
-		if(actor->maxHitPoints() != soldierMaxHitPoints(*def) + level_hp)
+		if(actor->maxHitPoints() !=
+		   soldierMaxHitPoints(*def) + level_hp + dms.mpEffectMaxHPDelta(actor->ref()))
 			checks.sheet_failures++;
 		if(xp && xp->has_game_def && checks.spent_sheets.insert(actor->ref()).second)
 			checks.levelups_applied++;
@@ -915,6 +1093,10 @@ int main(int argc, char **argv) {
 							   tick % 150 == (i * 37) % 150)
 								driveStealAndLevelUp(*dmc, *slot.world, *cur, slot.steal_caught,
 													 checks);
+							if(opts.chems && i == 0 && cur && server_world && tick >= 240)
+								if(auto *dms = dynamic_cast<DeathMatchServer *>(
+									   server_world->gameMode()))
+									driveChems(*dms, *server_world, *dmc, *cur, checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -992,6 +1174,8 @@ int main(int argc, char **argv) {
 										continue;
 									if(opts.medic && i % 2 == 1)
 										break; // --medic: odd bots keep their AP for First Aid
+									if(opts.chems && i == 0)
+										break; // --chems: bot00 keeps its AP for the items
 									if(Order *order = fightOrder(*slot.world, *dmc, *actor, goals))
 										if(slot.world->sendOrder(order, pc.entityRef())) {
 											total_orders++;
@@ -1168,6 +1352,18 @@ int main(int argc, char **argv) {
 			if(checks.levelup_requests > 0 && checks.levelups_applied == 0)
 				check_failures.push_back("level-up spending never reached the server sheet");
 		}
+		if(opts.chems) {
+			if(!checks.chem_used || checks.chem_hp_failures > 0)
+				check_failures.push_back("Buffout from a hand did not raise ST on the server");
+			if(!checks.chem_replicated)
+				check_failures.push_back("the owner's sheet did not show the running chem");
+			if(!checks.chem_crash || !checks.chem_ended)
+				check_failures.push_back("Buffout stages did not run / end over game time");
+			if(!checks.book_used || !checks.book_replicated)
+				check_failures.push_back("the book did not raise Pilot on the game sheet");
+			if(!checks.trap_set || !checks.trap_disarmed)
+				check_failures.push_back("the set trap was not disarmed with the Traps skill");
+		}
 		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
 			check_failures.push_back("a Say: did not reach the other players' views");
 		if(opts.hosted) {
@@ -1241,6 +1437,12 @@ int main(int argc, char **argv) {
 				   "sheets spent\n",
 				   checks.steal_requests, checks.steals_caught, checks.levelup_requests,
 				   checks.levelups_applied);
+		if(opts.chems)
+			printf("Chems / book / trap: buffout used=%d replicated=%d crash=%d ended=%d; "
+				   "book used=%d replicated=%d; trap set=%d disarmed=%d\n",
+				   (int)checks.chem_used, (int)checks.chem_replicated, (int)checks.chem_crash,
+				   (int)checks.chem_ended, (int)checks.book_used, (int)checks.book_replicated,
+				   (int)checks.trap_set, (int)checks.trap_disarmed);
 		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
 			   checks.level_checks);
 		if(opts.hosted)

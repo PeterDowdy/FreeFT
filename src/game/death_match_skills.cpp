@@ -394,8 +394,13 @@ string DeathMatchServer::useMpSkill(int client_id, EntityRef user_ref, EntityRef
 	if(skill_id == int(SkillId::traps)) {
 		// Disarm a map trap (0x5d0750) as the campaign does; MP traps carry no xpflag
 		Trigger *trap = dynamic_cast<Trigger *>(target);
-		if(!trap || trap->classId() != TriggerClassId::trap_zone || !trap->isActive())
-			return "";
+		if(!trap || trap->classId() != TriggerClassId::trap_zone || !trap->isActive()) {
+			// A trap a player set (blk1): the nearest one this player knows in reach, as the
+			// campaign's Traps skill (disarmNearbyTrap)
+			bool found = false;
+			string msg = disarmMpTrap(client_id, *user, *rpg, found);
+			return found ? msg : string("No detectable trap in range.");
+		}
 		if(!chargeMpSkillAP(client_id, *user, skill_id))
 			return "";
 		RetailDisarmParams params;
@@ -622,6 +627,8 @@ string DeathMatchServer::mpLevelUp(int client_id, EntityRef pc_ref, MemoryStream
 		st.has_game_def = true;
 		st.skill_points = skill_points;
 		st.perk_points = perk_points;
+		if(mpLiveSheet(pc_ref))
+			mpLiveSheetFor(pc_ref); // running chems on the new sheet (blk1)
 		applySoldierDef(idx, true); // Gain Strength / Endurance: max HP
 		if(Actor *actor = m_world.refEntity<Actor>(pc_ref))
 			actor->replicate();
@@ -808,7 +815,8 @@ string DeathMatchServer::useMpHandItem(int client_id, EntityRef user_ref, int ha
 		actor->replicate();
 		return "";
 	}
-	return format("Cannot use % right now.", proto.name);
+	// Chems, drinks, food and books (blk1): the campaign's rules on the unit's live sheet
+	return useMpConsumable(client_id, *actor, hand);
 }
 
 void DeathMatchServer::tickMpTraps(double time_diff) {
