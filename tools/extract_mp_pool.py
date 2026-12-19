@@ -12,7 +12,9 @@ Reads tables/mplayer.txt (39 premade .chr files) and tables/multiplayer items.tx
        ValueBase; store items carry their .ent ValueBase)
       (portrait: the .chr Display Name, the actor's gui/char portrait, e.g. CORE_rec_tr01 for
        mp_hf13)
-      <special ST=".." PE=".." .../>
+      <special base="1" ST=".." PE=".." .../>  the retail base SPECIAL (attributes 0-6) as
+                stored, not clamped (mp_dc04 ST 11, Gifted premades CH 0); the loader applies the
+                trait modifiers and retail's [1, racial max + 2] clamp (0x6088d0)
       <skills>  bought points (attributes 44-61); the loader adds the retail formula with the
                 traits, perks and tags (0x60f320)  </skills>
       <tags><tag index=".."/></tags>      (attribute 62: one flag byte per skill)
@@ -306,7 +308,7 @@ def main():
         et, d = parse_entity_blob(E, b)
         attrs = d.get("Attributes", {}).get("esbin", {}).get("_attribs_nonzero_i32_by_index", {})
         a = lambda i: int(attrs.get(i, attrs.get(str(i), 0)))
-        special = [max(1, min(10, a(i))) for i in range(7)]
+        special = [a(i) for i in range(7)]
         bought = [a(44 + i) for i in range(18)]
         tags = [k for k in range(18) if flag_byte(a, k)]
         traits = [trait_order[k] for k in range(len(trait_order)) if flag_byte(a, 18 + k)]
@@ -338,7 +340,7 @@ def main():
                   quoteattr(";".join(str(k[1]) for k in kit)),
                   quoteattr(";".join(str(k[2]) for k in kit)), quoteattr(name),
                   " colors=" + quoteattr(colors_str(d)) if colors_str(d) else ""))
-        print("\t\t<special %s/>" % " ".join('%s="%d"' % (SPECIAL[i], special[i])
+        print("\t\t<special base=\"1\" %s/>" % " ".join('%s="%d"' % (SPECIAL[i], special[i])
                                              for i in range(7)))
         print("\t\t<skills>")
         for i, v in enumerate(bought):

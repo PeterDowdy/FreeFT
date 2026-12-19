@@ -2199,6 +2199,8 @@ void Controller::openStealWindow(EntityRef victim) {
 void Controller::closeHubModal() {
 	m_hub_modal = HubModal::none;
 	m_recruit_view.clear();
+	if(m_chr_save_screen)
+		m_chr_save_screen->close();
 	m_barter_drag = {};
 	m_loot_drag = {};
 	m_move_items = {};
@@ -2850,6 +2852,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			handleMpCharSheetClick(float2(m_last_mouse_pos));
 		return;
 	} else if(m_hub_modal == HubModal::char_sheet) {
+		if(handleChrSaveInput(event))
+			return;
 		if(event.keyDown('l') || event.keyDown('c')) {
 			closeHubModal();
 			return;
@@ -2968,24 +2972,15 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				closeHubModal();
 				return;
 			}
-			// ui25: SAVE (0x45a180 -> 0x4c4d80): the character to a .chr file; an existing
-			// file asks first (saveLoad_confirmOverwrite; FreeFT: SAVE again)
+			// ui25 / ui26: SAVE (0x45a180) opens the character file dialog (0x4c4170
+			// saveChar_title; handleChrSaveInput writes the file, 0x4c4d80)
 			if(rpg->creator_built && m_recruit_view.empty() &&
 			   pointInRect(mpos, charSheetSaveBtnRect(panel))) {
-				string path = soldierChrPath(soldier_name);
-				std::error_code ec;
-				if(std::filesystem::exists(path, ec) && m_charsheet_save_confirm != path) {
-					m_charsheet_save_confirm = path;
-					string text = locale::get("saveLoad_confirmOverwrite", "'<name>' exists, overwrite?");
-					if(auto at = text.find("<name>"); at != string::npos)
-						text.replace(at, 6, soldier_name);
-					m_modal_status = text;
-					return;
-				}
-				m_charsheet_save_confirm.clear();
-				m_modal_status = saveChrFile(path, soldierChrDef(soldier_name, *rpg))
-									 ? format("Saved %", path)
-									 : format("Cannot save %", path);
+				if(!m_chr_save_screen)
+					m_chr_save_screen.emplace();
+				m_chr_save_soldier = soldier_name;
+				m_chr_save_screen->setCharacter(soldierSheetName(soldierChrDef(soldier_name, *rpg)));
+				m_chr_save_screen->open(SaveLoadScreen::Mode::character, false);
 				return;
 			}
 			for(int t = 0; t < 3; t++) {
@@ -8539,9 +8534,12 @@ void Controller::drawHubModal(Canvas2D &canvas) const {
 		drawWorldMapModal(canvas);
 		break;
 	case HubModal::char_sheet:
-		if(singlePlayerMode())
+		if(singlePlayerMode()) {
 			drawCharSheetModal(canvas);
-		else
+			// ui26: the SAVE button's character file dialog, over the sheet
+			if(m_chr_save_screen && m_chr_save_screen->isOpen())
+				m_chr_save_screen->draw(canvas, float2(m_last_mouse_pos));
+		} else
 			drawMpCharSheet(canvas);
 		break;
 	case HubModal::char_create:

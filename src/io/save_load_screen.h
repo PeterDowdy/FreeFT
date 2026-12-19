@@ -19,7 +19,9 @@ namespace io {
 
 class SaveLoadScreen {
   public:
-	enum class Mode { load, save };
+	// character (ui26): retail's character file dialog of the SP sheet's SAVE (BOS.exe 0x4c4170
+	// with save set: saveChar_title, user/char/*.chr; FreeFT: data/characters/*.chr)
+	enum class Mode { load, save, character };
 	struct Request {
 		enum Type { save, load } type;
 		string slot; // save: the description entered; load: the slot to load
@@ -33,6 +35,12 @@ class SaveLoadScreen {
 	void close();
 	bool isOpen() const { return m_open; }
 	Mode mode() const { return m_mode; }
+
+	// Character mode: the character to save (the first, gui/misc/new_file entry and its
+	// "Name:" info line, 0x4c5db0 / 0x4c5720) and the folder of .chr files to list
+	void setCharacter(string sheet_name, string folder = "data/characters");
+	// The file a character mode name is written to: <folder>/<name>.chr (0x4c4d80)
+	string chrFilePath(const string &name) const;
 
 	// The current game, shown as the "New Save Game" entry in save mode
 	void setCurrentGame(game::SaveHeader);
@@ -60,6 +68,16 @@ class SaveLoadScreen {
 	const string &popupText() const { return m_popup.kind == Popup::edit ? m_popup.edit_text : m_popup.text; }
 	bool deleteGreyed() const;
 	string selectedSlot() const;
+	// For tests: the listed entries' names and the selected index
+	vector<string> entryNames() const;
+	int selectedIndex() const { return m_selected; }
+	void select(int idx) { m_selected = idx; }
+	void pressSave() { pressAction(); }
+	void pressDeleteButton() { pressDelete(); }
+	void acceptPopupForTest() { acceptPopup(); }
+	void setPopupEditText(string text) { m_popup.edit_text = std::move(text); }
+	// Character mode: the info CRT text of the selected entry ("Name", the character's name)
+	string selectedInfoName() const;
 
 	// Most recently saved or loaded slot: selected first when the load screen opens (r3_ld4)
 	static void setLastUsedSlot(string);
@@ -68,6 +86,7 @@ class SaveLoadScreen {
 	struct Entry {
 		string slot; // empty for "New Save Game"
 		string name;
+		string info_name; // character mode: the character's name in the file
 		game::SaveHeader header;
 		i64 size = -1;
 		mutable PVImageView thumb_tex, thumb_grey_tex, preview_tex;
@@ -85,6 +104,7 @@ class SaveLoadScreen {
 
 	FRect panelRect(float2 vp_size) const;
 	FRect px(float x0, float y0, float x1, float y1) const;
+	int entryHeight() const;
 	int contentHeight() const;
 	int maxScroll() const;
 	void scrollTo(int);
@@ -100,6 +120,7 @@ class SaveLoadScreen {
 	void openPopup(Popup::Kind, string title, string text, std::function<void()> on_ok = {});
 	void popupMouseDown(float2 pos);
 	void drawEntry(Canvas2D &, const Entry &, FRect row, bool is_selected) const;
+	void drawChrEntry(Canvas2D &, const Entry &, FRect row, bool is_selected) const;
 	void drawPopup(Canvas2D &, float2 mouse_pos) const;
 	void drawButton(Canvas2D &, const FRect &, const char *label, float2 mouse_pos,
 					bool greyed = false) const;
@@ -109,6 +130,7 @@ class SaveLoadScreen {
 
 	vector<Entry> m_entries;
 	game::SaveHeader m_current;
+	string m_chr_name, m_chr_folder = "data/characters";
 	Popup m_popup;
 	Maybe<Request> m_request;
 	Mode m_mode = Mode::load;
