@@ -7,6 +7,7 @@
 #include "game/all_orders.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
+#include "game/combat_text.h"
 #include "game/orders/idle.h"
 #include "game/single_player_mode.h"
 #include "game/weapon.h"
@@ -27,6 +28,7 @@ namespace {
 	constexpr int kClientMsgSoldierDefs = 4;
 	constexpr int kClientMsgGameSetup = 5;
 	constexpr int kClientMsgOutOfSync = 6; // retail message 0xcf {player}
+	constexpr int kClientMsgMedicalSkill = 7; // First Aid / Doctor {medic, patient, skill}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
@@ -2604,6 +2606,15 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				receiveGameSetup(source_id, sr);
 			} else if(cmd == kClientMsgOutOfSync) {
 				reportOutOfSync(source_id);
+			} else if(cmd == kClientMsgMedicalSkill && !sr.atEnd()) {
+				EntityRef medic, patient;
+				int skill_id = 0;
+				medic.load(sr);
+				patient.load(sr);
+				sr.unpack(skill_id);
+				string msg = useMedicalSkill(source_id, medic, patient, skill_id);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
 				string msg;
 				sr >> msg;
@@ -3287,6 +3298,173 @@ bool DeathMatchClient::isClientWaiting(int client_id) const {
 	return it != m_client_infos.end() && it->second.is_waiting;
 }
 
+static float ctbMaxAP(const Actor &actor);
+
+string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, EntityRef patient_ref,
+										 int skill_id) {
+	// Retail First Aid (0x57a0aa) / Doctor (0x57ab00) on the MP server, the same rules as the
+	// campaign (SinglePlayerMode::useMedicalSkill). The patient's bandage counter (actor+0x285)
+	// lives in m_pc_state; the server's natural healing takes it down again.
+	bool doctor = skill_id == int(SkillId::doctor);
+	if((!doctor && skill_id != int(SkillId::first_aid)) || m_match_over || m_lobby)
+		return "";
+	if(auto ci = m_client_infos.find(client_id);
+	   ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_waiting))
+		return "";
+	auto cit = m_clients.find(client_id);
+	if(cit == m_clients.end())
+		return "";
+	bool owns = false;
+	for(const auto &pc : cit->second.pcs)
+		owns |= pc.entityRef() == medic_ref;
+	Actor *medic = m_world.refEntity<Actor>(medic_ref);
+	Actor *target = m_world.refEntity<Actor>(patient_ref);
+	if(!owns || !medic || !target || medic->isDead() || target->isDead() || target->isDying())
+		return "";
+	if(distance(medic->pos().xz(), target->pos().xz()) > 30.0f)
+		return "Too far away.";
+	const SoldierRPG *rpg = medic->combatSheet();
+	if(!rpg)
+		return "";
+
+	string user = combat_text::actorName(medic), thing = combat_text::actorName(target);
+	if(const CustomSoldierDef *def = soldierDef(medic_ref))
+		user = def->name;
+	if(const CustomSoldierDef *def = soldierDef(patient_ref))
+		thing = def->name;
+	auto reason = [&](const char *key, const char *fallback, int amount = 0,
+					  const string &location = {}) {
+		string text = locale::get(("log_" + string(key)).c_str(), fallback);
+		auto put = [&](const string &tag, const string &val) {
+			for(size_t pos; (pos = text.find(tag)) != string::npos;)
+				text.replace(pos, tag.size(), val);
+		};
+		put("<user>", user);
+		put("<thing>", thing);
+		put("<amount>", std::to_string(amount));
+		put("<location_string>", location);
+		return text;
+	};
+
+	int max_hp = target->maxHitPoints();
+	int missing = max(0, max_hp - int(target->hitPoints()));
+	MpPcState &tstate = m_pc_state[patient_ref];
+	MpPcState &mstate = m_pc_state[medic_ref];
+	int injuries = target->injuries();
+	bool crippled = (injuries & ~int(Actor::injury_winded)) != 0;
+	bool needs = missing > 0 || (doctor && (tstate.bandages > 0 || crippled));
+	if(!needs)
+		return reason("healDoesntNeed", "<thing> does not need healing.");
+	if(!doctor && tstate.bandages >= 3)
+		return reason("healBandaged", "<thing> is fully Bandaged.");
+
+	// AP: the retail ActionTypes cost, less 2 per Stat! rank. First Aid / Doctor are "long
+	// skills": with fewer AP they still run and take all AP (0x5705f4, FINDINGS R3.7)
+	float ap = float(max(1, (doctor ? ap_cost::doctor() : ap_cost::firstAid()) -
+								2 * retailPerkRank(*rpg, "Stat!")));
+	if(m_turn_based) {
+		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
+			return "";
+		auto ap_it = m_client_turn_ap.find(client_id);
+		float &left = ap_it != m_client_turn_ap.end() ? ap_it->second :
+														(m_client_turn_ap[client_id] = max_turn_ap);
+		left = max(0.0f, left - ap);
+	} else {
+		auto it = m_ctb_ap.find(medic_ref);
+		if(it == m_ctb_ap.end())
+			it = m_ctb_ap.emplace(medic_ref, ctbMaxAP(*medic)).first;
+		it->second = max(0.0f, it->second - ap);
+	}
+
+	// Kit: First Aid Kit 5 uses, Doctor's Bag 4 (the kit in a hand in retail, 0x548474)
+	{
+		int &uses = doctor ? mstate.doctors_bag_uses : mstate.first_aid_kit_uses;
+		if(uses > 0) {
+			uses--;
+		} else {
+			ProtoIndex pidx = findProto(doctor ? "doctors_bag" : "first_aid_kit", ProtoId::other);
+			int entry = pidx.isValid() ? medic->inventory().find(Item(pidx)) : -1;
+			if(entry == -1)
+				return doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
+								reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
+			auto &inv = const_cast<ActorInventory &>(medic->inventory());
+			inv.remove(entry, 1);
+			uses = (doctor ? 4 : 5) - 1;
+			medic->replicate();
+		}
+	}
+
+	int skill = rpg->skills[skill_id];
+	int healer = retailPerkRank(*rpg, "Healer");
+	const SoldierRPG *trpg = target->combatSheet();
+	int heal_rate = trpg ? retailDerivedStats(*trpg).heal_rate : 1;
+	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
+	bool success = retail::skillRollSucceeds(skill, std::rand() % 100 + 1);
+	string msg;
+	if(!doctor) {
+		if(success) {
+			int lo, hi;
+			retail::firstAidHealRange(skill, healer, true, lo, hi);
+			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
+			target->adjustHitPoints(min(v, missing));
+			tstate.bandages++;
+			msg = int(target->hitPoints()) >= max_hp ?
+					  reason("healFull", "<thing> was fully healed.") :
+					  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+		} else {
+			// Critical failure (0x57a2b9): a random location 1..7 is injured unless it is
+			int loc = 1 + std::rand() % 7;
+			static const int loc_bits[8] = {0,
+											Actor::injury_winded,
+											Actor::injury_concussed,
+											Actor::injury_blinded,
+											Actor::injury_right_arm,
+											Actor::injury_left_arm,
+											0,
+											Actor::injury_left_leg};
+			int bit = loc_bits[loc];
+			bool injured = loc == 6 || (bit && !(injuries & bit));
+			if(bit && injured)
+				target->addInjuries(bit);
+			msg = injured ? reason("healCriticalFail", "<location_string> was injured.", 0,
+								   combat_text::locationName("Humanoid", loc)) :
+							reason("healFail", "<user> failed to heal <thing>.");
+		}
+	} else if(success) {
+		bool had_bandages = tstate.bandages > 0;
+		if(crippled) {
+			target->clearInjuries();
+			msg = reason("healAllCripples", "Healed all cripples on <thing>.");
+		}
+		if(!had_bandages && !crippled) {
+			target->adjustHitPoints(missing); // 0x57abc3: full heal
+			tstate.bandages--; // 0x57ac0c: unconditionally, so the counter goes to -1 (quirk)
+			msg = reason("healFull", "<thing> was fully healed.");
+		} else {
+			tstate.bandages--;
+			int lo, hi;
+			retail::doctorHealRange(skill, healer, lo, hi);
+			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
+			if(min(v, missing) > 0)
+				target->adjustHitPoints(min(v, missing));
+			if(msg.empty())
+				msg = int(target->hitPoints()) >= max_hp ?
+						  reason("healFull", "<thing> was fully healed.") :
+						  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+		}
+	} else {
+		msg = reason("healFail", "<user> failed to heal <thing>.");
+	}
+	target->replicate();
+	replicateMatchState(-1);
+	return msg;
+}
+
+int DeathMatchServer::bandages(EntityRef ref) const {
+	auto it = m_pc_state.find(ref);
+	return it == m_pc_state.end() ? 0 : it->second.bandages;
+}
+
 void DeathMatchServer::reportOutOfSync(int client_id) {
 	// BOS.exe 0x632c90: each player is reported once; the player itself gets my_out_of_sync,
 	// the others out_of_sync with <player> replaced by the name
@@ -3308,6 +3486,16 @@ void DeathMatchServer::reportOutOfSync(int client_id) {
 								  "host's.  This can be caused for a variety of reasons, including "
 								  "hacking or using incompatible mods, either on your machine, or "
 								  "the host machine."));
+}
+
+void DeathMatchClient::sendMedicalSkill(EntityRef medic, EntityRef patient, int skill_id) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgMedicalSkill);
+	medic.save(temp);
+	patient.save(temp);
+	temp.pack(skill_id);
+	m_world.sendMessage(temp.data());
 }
 
 void DeathMatchClient::reportOutOfSync() {
@@ -3450,6 +3638,9 @@ void DeathMatchServer::tickNaturalHealing(double time_diff) {
 			int gain = min(retail::naturalHealHP(heal_rate, t),
 						   max(0, actor->maxHitPoints() - actor->hitPoints()));
 			int old_injuries = actor->injuries();
+			// Bandage counter (actor+0x285) -= trunc(t + 0.5), not below 0 (0x57c770)
+			if(auto st = m_pc_state.find(pc.entityRef()); st != m_pc_state.end())
+				st->second.bandages = retail::naturalHealBandages(st->second.bandages, t);
 			if(sheet)
 				actor->naturalHealInjuries(sheet->intel, heal_rate,
 										   retailPerkRank(*sheet, "Cancerous Growth") > 0, t);

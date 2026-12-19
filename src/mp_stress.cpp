@@ -54,6 +54,7 @@ struct StressOptions {
 	// the last bot joins during the game and must wait (game_setup_panel)
 	bool hosted = false;
 	bool desync = false; // bot01 reports out of sync (retail 0xcf path)
+	bool medic = false;  // bots use First Aid on their wounded soldiers
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -136,6 +137,8 @@ void printUsage(const char *prog) {
 		   "  --hosted            Hosted game: lobby, host mission change + Start Game, a late\n"
 		   "                      joiner waits (implies --squads; checks with --verify)\n"
 		   "  --setup-map <name>  Mission the host picks with --hosted\n"
+		   "  --medic             Odd bots use First Aid (bandage counter, natural healing);\n"
+		   "                      use with --respawn so the match runs past 30 s\n"
 		   "  --desync            bot01 reports out of sync; the others must see it once\n"
 		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
@@ -199,6 +202,9 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--hosted") == 0) {
 			opts.hosted = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--medic") == 0) {
+			opts.medic = true;
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--desync") == 0) {
 			opts.desync = true;
@@ -299,6 +305,10 @@ struct MatchChecks {
 	std::set<pair<int, int>> ready_sent; // (round, bot)
 	int out_of_sync = 0; // "out of sync" chat lines seen by bots (same data: must stay 0)
 	int level_checks = 0; // bots whose map checksum matched the server's
+	// --medic
+	int medic_requests = 0, max_bandages = 0;
+	bool bandages_decayed = false;
+	std::map<EntityRef, int> last_bandages;
 };
 
 // Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
@@ -321,6 +331,18 @@ vector<CustomSoldierDef> premadeSquad(int slot, int size) {
 }
 
 void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
+	for(const auto &cid : dms.clientIds())
+		if(const GameClient *client = dms.client(cid))
+			for(const auto &pc : client->pcs) {
+				int b = dms.bandages(pc.entityRef());
+				checks.max_bandages = max(checks.max_bandages, b);
+				int &last = checks.last_bandages[pc.entityRef()];
+				if(b < last && b >= 0)
+					checks.bandages_decayed = true; // natural healing (or Doctor)
+				last = b;
+				if(b > 3)
+					checks.max_bandages = 99; // First Aid refuses at 3
+			}
 	for(int n = 0; n < world.entityCount(); n++) {
 		const Actor *actor = world.refEntity<Actor>(n);
 		if(!actor || actor->clientId() < 0 || actor->isDead() || actor->isDying())
@@ -696,6 +718,17 @@ int main(int argc, char **argv) {
 								driveHosted(i, *dmc, opts, slots.size(), checks);
 							if(opts.desync && i == 1 && dmc->hasJoined())
 								dmc->reportOutOfSync();
+							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
+								for(const auto &pc : cur->pcs)
+									// the server's HP: the client sees the proto's max HP
+									if(auto *a = server_world ?
+													 server_world->refEntity<Actor>(pc.entityRef()) :
+													 nullptr;
+									   a && !a->isDead() && a->hitPoints() < a->maxHitPoints()) {
+										dmc->sendMedicalSkill(a->ref(), a->ref(), 6);
+										checks.medic_requests++;
+										break;
+									}
 							if(!slot.squad_sent && dmc->hasJoined() && cur && cur->pcs.empty()) {
 								int team = dmc->isTeamMode() ? i % max(2, dmc->teamCount()) : 0;
 								if(dmc->submitSquad(premadeSquad(i, opts.squad_size), team) > 0) {
@@ -729,6 +762,8 @@ int main(int argc, char **argv) {
 										slot.world->refEntity<Actor>(pc.entityRef());
 									if(!actor || actor->isDead())
 										continue;
+									if(opts.medic && i % 2 == 1)
+										break; // --medic: odd bots keep their AP for First Aid
 									if(Order *order = fightOrder(*slot.world, *dmc, *actor, goals))
 										if(slot.world->sendOrder(order, pc.entityRef())) {
 											total_orders++;
@@ -883,6 +918,14 @@ int main(int argc, char **argv) {
 			check_failures.push_back(format("out of sync reported % times", checks.out_of_sync));
 		if(self_hosted && checks.level_checks == 0)
 			check_failures.push_back("map checksums never matched");
+		if(opts.medic) {
+			if(checks.max_bandages == 0)
+				check_failures.push_back("First Aid never bandaged anyone");
+			if(checks.max_bandages > 3)
+				check_failures.push_back("bandage counter went above 3");
+			if(!checks.bandages_decayed)
+				check_failures.push_back("natural healing never took bandages off");
+		}
 		if(opts.hosted) {
 			if(checks.lobby_spawn_failures > 0)
 				check_failures.push_back("squads spawned in the lobby");
@@ -920,6 +963,9 @@ int main(int argc, char **argv) {
 			   checks.los_failures);
 		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
 		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
+		if(opts.medic)
+			printf("First Aid:          %d requests, max bandages %d, decayed %d\n",
+				   checks.medic_requests, checks.max_bandages, (int)checks.bandages_decayed);
 		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
 			   checks.level_checks);
 		if(opts.hosted)

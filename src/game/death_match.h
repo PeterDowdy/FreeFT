@@ -178,6 +178,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void setOptions(const MpServerOptions &);
 	// The soldier sheet (SPECIAL / skills / perks / traits) a client sent for this PC
 	const CustomSoldierDef *soldierDef(EntityRef) const;
+	// Retail bandage counter of a soldier (First Aid / Doctor / natural healing)
+	int bandages(EntityRef) const;
 	const MpServerOptions &serverOptions() const override { return m_options; }
 	int lightingHour() const override { return m_lighting_hour; }
 	bool isTeamMode() const override;
@@ -269,6 +271,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void startGame(int requester);
 	void receiveGameSetup(int client_id, MemoryStream &);
 	void reportOutOfSync(int client_id);
+	string useMedicalSkill(int client_id, EntityRef medic, EntityRef patient, int skill_id);
 	void replicateGameSetup(int target_id);
 	void enterLobby();
 	vector<int> whisperListeners(int speaker) const;
@@ -316,6 +319,12 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_lobby = false;
 	Carry m_carry;
 	std::set<int> m_out_of_sync; // players reported out of sync (once each, 0x632c90)
+	// Mutable per-soldier state retail keeps on the unit (the sheets are read-only here)
+	struct MpPcState {
+		int bandages = 0; // actor+0x285: First Aid +1 (max 3), Doctor -1, natural healing
+		int first_aid_kit_uses = 0, doctors_bag_uses = 0; // uses left in the open kit
+	};
+	std::map<EntityRef, MpPcState> m_pc_state;
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
@@ -416,6 +425,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	void sendGameSetup(const MpGameSetup &);
 	// Tells the server this client's game differs (retail message 0xcf), once
 	void reportOutOfSync();
+	// Skilldex First Aid / Doctor on `patient` (the server checks range, AP, kit and rolls)
+	void sendMedicalSkill(EntityRef medic, EntityRef patient, int skill_id);
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }

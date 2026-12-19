@@ -3728,6 +3728,27 @@ void Controller::dismissDialogue() {
 bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	auto *sp = singlePlayerMode();
 	Actor *actor = getActor();
+	if(!sp && actor && !actor->isDead() && (skill_id == 6 || skill_id == 7)) {
+		auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+		const Actor *patient = target && target->typeId() == EntityId::actor ?
+								   static_cast<const Actor *>(target) : nullptr;
+		if(!dmc)
+			return false;
+		if(!patient) {
+			showHudNotification("Select a soldier.");
+			return false;
+		}
+		if(patient->ref() != actor->ref() &&
+		   distance(actor->pos().xz(), patient->pos().xz()) > 30.0f) {
+			m_pending_skill_target_ref = patient->ref();
+			m_pending_skill_id = skill_id;
+			m_world->sendOrder(new MoveOrder(int3(patient->pos()), true), m_actor_ref);
+			showHudNotification("Moving into range to use skill...");
+			return true;
+		}
+		dmc->sendMedicalSkill(actor->ref(), patient->ref(), skill_id);
+		return true;
+	}
 	if(!sp || !actor || actor->isDead())
 		return false;
 	if(sp->isEnemyTurn()) {
@@ -5281,7 +5302,8 @@ void Controller::update(double time_diff) {
 		}
 	}
 	// Complete walk-then-skill once actor arrives near target entity
-	if(m_pending_skill_target_ref && m_hub_modal == HubModal::none && singlePlayerMode()) {
+	if(m_pending_skill_target_ref && m_hub_modal == HubModal::none &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		const Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
 		Entity *tgt = m_world->refEntity(m_pending_skill_target_ref);
 		if(!pc_act || pc_act->isDead() || !tgt) {
