@@ -4987,6 +4987,32 @@ static void testAi17SentryLeftovers() {
 	printf("  PASS\n");
 }
 
+// blk2: ladder landings (mission06 Nuka truck / mission12 pump house) and the retail
+// demeanour decay scale 0x51f360 (Move State priority)
+static void testBlk2LadderLandings() {
+	printf("testBlk2LadderLandings\n");
+	// mission06 fire escape: ground -> truck top (y 140) -> roof; the truck is 10 x 12 x 32
+	IBox truck(int3(895, 128, 665), int3(905, 140, 697));
+	IBox up_to_truck(int3(905, 128, 666), int3(906, 140, 668));
+	IBox truck_to_roof(int3(895, 140, 679), int3(896, 157, 681));
+	CHECK(isLadderLanding(up_to_truck, truck));   // top end
+	CHECK(isLadderLanding(truck_to_roof, truck)); // foot stands on it
+	// mission12: the pump house roof (y 32) at the top of a 21..33 ladder
+	IBox pump(int3(11, 21, 448), int3(20, 32, 462));
+	CHECK(isLadderLanding(IBox(int3(17, 21, 462), int3(20, 33, 465)), pump));
+	// Not a landing: a box away from the column, a top far from both ends, a thin object
+	CHECK(!isLadderLanding(IBox(int3(930, 128, 666), int3(931, 140, 668)), truck));
+	CHECK(!isLadderLanding(IBox(int3(905, 100, 666), int3(906, 120, 668)), truck));
+	CHECK(!isLadderLanding(up_to_truck, IBox(int3(902, 128, 666), int3(905, 140, 668))));
+	// 0x51f360 decay scale clamp((P - 5) * 0.2 + 1, 0.2, 1.4) (ai9)
+	CHECK(std::abs(aiDecayFactor(0) - 0.2f) < 1e-5f);
+	CHECK(std::abs(aiDecayFactor(5) - 1.0f) < 1e-5f);
+	CHECK(std::abs(aiDecayFactor(10) - 1.4f) < 1e-5f);
+	// NPC radiation: Glowing One aura dose 2 rads x (1 - trunc(resist / 100)) (0x57cb90)
+	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(99) == 2);
+	CHECK(retailGlowingAuraRads(100) == 0);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5074,6 +5100,7 @@ int main() {
 	testMp15NetConfigSayRaces();
 	testCamp16SpecialMarkersConnectDots();
 	testAi17SentryLeftovers();
+	testBlk2LadderLandings();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -2183,11 +2183,143 @@ int testLadders(const string &map_name, bool verbose) {
 		else
 			failures++;
 	}
+	// Every ladder must be usable, except mission19's two whose foot hangs in the air in the
+	// retail data (no tile top between the ground at y 15 and the foot at y 60 / 64)
 	for(int c = 0; c < ladders.columnCount(); c++)
-		if(!ladders.link(*navi, c))
-			printf("    no stand position: %s\n", ladders.describeUnlinked(*navi, c).c_str());
+		if(!ladders.link(*navi, c)) {
+			int3 m = ladders.column(c).box.min();
+			bool mid_air = toLower(map_name) == "mission19.xml" &&
+						   (m == int3(648, 60, 327) || m == int3(656, 64, 294));
+			printf("    no stand position%s: %s\n", mid_air ? " (retail foot in mid-air)" : "",
+				   ladders.describeUnlinked(*navi, c).c_str());
+			if(!mid_air)
+				failures++;
+		}
 	printf("  %-24s %d ladders, %d with stand positions, %d climbed, %d failed\n",
 		   map_name.c_str(), ladders.columnCount(), (int)links.size(), climbed, failures);
+	return failures;
+}
+
+// blk2: retail NPC checks on one map. Every actor has its retail sprite (unique actors such as
+// mission23 Kerr = wounded_merchant, armour combos from the BOS.exe 0x628980 rule); a Looter
+// (last10) walks to the corpse that holds its controller's tagged item (mission06 / mission11:
+// the Detonator) and takes it; a Glowing One squad member doses NPCs too (0x57cb90, NPC
+// radiation kept on the Actor).
+int testRetailNpcs(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto makeWorld = [&]() {
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	auto hasItem = [](const Actor &a, const string &loot_proto) {
+		auto colon = loot_proto.find(':');
+		if(colon == string::npos)
+			return false;
+		auto type = maybeFromString<ProtoId>(loot_proto.substr(0, colon));
+		ProtoIndex pid = type ? findProto(loot_proto.substr(colon + 1), *type) : ProtoIndex();
+		if(!pid.isValid())
+			return false;
+		const auto &inv = a.inventory();
+		for(int i = 0; i < inv.size(); i++)
+			if(inv[i].count > 0 && inv[i].item.proto().index() == pid)
+				return true;
+		auto same = [&](const Item &item) { return !item.isDummy() && item.proto().index() == pid; };
+		return same(inv.handItem(0)) || same(inv.handItem(1)) || same(inv.armour());
+	};
+
+	auto world = makeWorld();
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	if(!sp)
+		return 1;
+	int actors = 0, dummy = 0;
+	std::map<string, int> by_proto;
+	for(int n = 0; n < world->entityCount(); n++)
+		if(auto *a = world->refEntity<Actor>(n)) {
+			actors++;
+			by_proto[a->proto().id]++;
+			if(&a->sprite() == &Sprite::getDummy()) {
+				dummy++;
+				printf("    no sprite: %s\n", a->proto().id.c_str());
+			}
+		}
+	check(actors > 0 && dummy == 0, format("all % actors have their retail sprite", actors));
+	if(toLower(map_name) == "mission23.xml")
+		check(by_proto.count("wounded_merchant") == 1, "mission23 Kerr is the retail Wounded Merchant");
+
+	// Looters: kill the carrier of the tagged item; the Looter must end up holding it
+	vector<pair<EntityRef, string>> looters;
+	for(int n = 0; n < world->entityCount(); n++)
+		if(auto *a = world->refEntity<Actor>(n); a && !a->isDead() && !a->retailLootProto().empty())
+			if(auto *br = dynamic_cast<ActorBrain *>(a->AI()); br && br->nature() == AINature::looter)
+				looters.emplace_back(a->ref(), a->retailLootProto());
+	if(!looters.empty()) {
+		auto [looter_ref, loot] = looters.front();
+		Actor *looter = world->refEntity<Actor>(looter_ref);
+		Actor *carrier = nullptr;
+		float best = inf;
+		for(int n = 0; n < world->entityCount(); n++)
+			if(auto *a = world->refEntity<Actor>(n);
+			   a && a != looter && !a->isDead() && hasItem(*a, loot))
+				if(float d = distance(a->pos(), looter->pos()); d < best) {
+					best = d;
+					carrier = a;
+				}
+		check(carrier != nullptr, format("map has a unit carrying the Looter item %", loot));
+		if(carrier) {
+			// Put the carrier next to the Looter, in its seeCorpse sphere (0x62f500). These
+			// Looters are Stationary with Move Type Priority 10, so the controller (0x52b920)
+			// lets them loot only a corpse they need not walk to.
+			float2 dir = looter->dir();
+			for(float d = 1.0f; d < 12.0f; d += 0.5f) {
+				carrier->setPos(looter->pos() + float3(dir.x, 0.0f, dir.y) * d);
+				if(areAdjacent(*looter, *carrier))
+					break;
+			}
+			check(areAdjacent(*looter, *carrier), "carrier placed next to the Looter");
+			for(int i = 0; i < 5 && !carrier->isDead(); i++)
+				carrier->onImpact(DamageType::bullet, 100000.0f, float3(), EntityRef());
+			bool got = false;
+			for(int i = 0; i < 60 * 90 && !got; i++) {
+				world->simulate(1.0 / 60.0);
+				// trigger VM not run: in mission11 a script kills the Looter while it loots
+				got = !looter->isDead() && hasItem(*looter, loot);
+			}
+			check(got, format("Looter '%' takes % from the corpse", looter->tag(), loot));
+		}
+	}
+
+	// Glowing One squad member: an NPC within 10 tiles gets 2 rads at once (resist < 100)
+	{
+		auto world2 = makeWorld();
+		auto *sp2 = dynamic_cast<SinglePlayerMode *>(world2->gameMode());
+		const PlayableCharacter *pc = sp2 ? sp2->pcAt(0) : nullptr;
+		Actor *pa = pc ? world2->refEntity<Actor>(pc->entityRef()) : nullptr;
+		SoldierRPG *rpg = pc ? sp2->soldierRPGForEntity(pc->entityRef()) : nullptr;
+		Actor *npc = nullptr;
+		for(int n = 0; n < world2->entityCount() && pa; n++)
+			if(auto *a = world2->refEntity<Actor>(n);
+			   a && a != pa && !a->isDead() && !sp2->soldierRPGForEntity(a->ref()) && !a->npcGlows() &&
+			   a->npcRadResist() < 100)
+				if(!npc || distance(a->pos(), pa->pos()) < distance(npc->pos(), pa->pos()))
+					npc = a;
+		// The nearest NPC is moved next to the squad member (within the 10-tile aura)
+		if(npc && distance(npc->pos(), pa->pos()) >= 10.0f * world_units_per_retail_tile)
+			npc->setPos(pa->pos() + float3(5.0f * world_units_per_retail_tile, 0.0f, 0.0f));
+		if(pa && rpg && npc) {
+			rpg->traits.push_back("Glowing One");
+			int before = npc->npcRadiation();
+			sp2->tick(1.0 / 60.0);
+			check(npc->npcRadiation() == before + 2,
+				  format("Glowing One aura doses NPC '%' (% -> % rads)", npc->proto().id, before,
+						 npc->npcRadiation()));
+		} else
+			check(false, "map has a squad member and an NPC for the aura check");
+	}
 	return failures;
 }
 
@@ -2323,6 +2455,7 @@ void printUsage(const char *prog) {
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
 		   "  --specials <map> World-map special / trader firing and marker checks (retail7 R7.1)\n"
+		   "  --npcs <map>     Retail NPC checks: actor sprites, Looter item, NPC radiation\n"
 		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
 		   "  --ladders <map|all> Climb every ladder of the map up and down\n"
 		   "  --navi <map|all> Every actor stands on its navi map and reaches its route\n"
@@ -2512,6 +2645,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Retail team checks on %s:\n", argv[a + 1]);
 			int failures = testRetailTeams(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--npcs") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Retail NPC checks on %s:\n", argv[a + 1]);
+			int failures = testRetailNpcs(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--specials") == 0 && a + 1 < argc) {

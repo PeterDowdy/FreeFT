@@ -49,6 +49,9 @@ class LadderMap {
 	const Column &column(int idx) const { return m_columns[idx]; }
 	// Column of a tile map object, -1 if not a ladder segment
 	int columnOfTile(int tile_index) const;
+	// True for a box (an object tile, at least 4 x 4) whose top is the floor at one end of a
+	// ladder column next to it: retail climbers step off onto it (truck / pump house roofs)
+	bool isLanding(const IBox &box) const;
 
 	// Links for the navi map of one agent size (cached)
 	const vector<Link> &links(const NaviMap &) const;
@@ -70,6 +73,12 @@ class LadderMap {
 	vector<pair<int, int>> m_tile_columns; // (tile index, column), sorted
 	mutable std::map<int, vector<Link>> m_links; // per agent size (stable references)
 };
+
+// An object box (at least 4 x 4) whose top is the floor at the foot or the top of a ladder
+// column it touches: mission06's Nuka truck (fire escape ground -> truck -> roof), mission12's
+// pump house roof. Retail sends a climber to the far end of the ladder (0x49e840) and places
+// units on object tops (beds, rugs, crates in the .mis data), so these tops are walkable.
+bool isLadderLanding(const IBox &column, const IBox &box);
 
 // Path helpers for climbing (a segment is a climb when its ends share x, z and differ in y)
 bool isClimbSegment(const int3 &a, const int3 &b);

@@ -45,6 +45,8 @@ World::World(string map_name, Mode mode)
 
 	//		m_tile_map.printInfo();
 	m_map_name = map_name;
+	// Ladders first: the navi map takes the surfaces their ends land on (LadderMap::isLanding)
+	m_ladders.build(m_tile_map, m_level.has_climbable_tiles ? &m_level.climbable_tiles : nullptr);
 	updateNaviMap(true);
 
 	u64 hash = 14695981039346656037ull;
@@ -63,7 +65,6 @@ World::World(string map_name, Mode mode)
 		mix(coords, sizeof(coords));
 	}
 	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
-	m_ladders.build(m_tile_map, m_level.has_climbable_tiles ? &m_level.climbable_tiles : nullptr);
 }
 
 World::~World() {}
@@ -83,6 +84,11 @@ void World::updateNaviMap(bool full_recompute) {
 				continue;
 
 			bool is_walkable = Flags::test(tile->flags(), Flags::walkable_tile | Flags::wall_tile);
+			// Object tops that a climbable ladder ends on are floors (mission06 Nuka truck,
+			// mission12 pump house): retail sends the climber to that end (0x49e840)
+			if(!is_walkable && m_ladders.isLanding(encloseIntegral(m_tile_map[n].bbox)) &&
+			   m_ladders.columnOfTile(n) == -1)
+				is_walkable = true;
 			(is_walkable ? bboxes : blockers).push_back((IBox)m_tile_map[n].bbox);
 		}
 
