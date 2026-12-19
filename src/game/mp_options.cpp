@@ -231,11 +231,19 @@ string mpItemName(Str item_path) {
 	return itemFileName(item_path);
 }
 
-int mpItemValue(Str item_path) {
+// Retail ValueBase of one unit of a store item
+static int mpItemValueBase(Str item_path) {
 	ProtoIndex idx = mpItemProto(item_path);
 	if(!idx.isValid())
 		return 0;
 	return max(0, static_cast<const ItemProto &>(getProto(idx)).value);
+}
+
+int mpItemValue(Str item_path) {
+	// Store price (BOS.exe 0x630a90): trunc(ValueBase / 10) per unit x count
+	int count = 1;
+	mpItemProto(item_path, &count);
+	return mpItemValueBase(item_path) / 10 * max(1, count);
 }
 
 // Items of `def` beyond its premade kit (multiset difference)
@@ -256,9 +264,17 @@ static vector<string> extraItems(const CustomSoldierDef &def) {
 }
 
 int mpSoldierCost(const CustomSoldierDef &def) {
-	int total = evaluatePointBuyCost(def);
-	for(const auto &item : extraItems(def))
-		total += mpItemValue(item);
+	// Unit cost (0x4d8230): trunc(actor value / 10), actor value = character value + ValueBase x
+	// count of everything carried (the premade kit too)
+	int value = mpCharacterValue(def);
+	for(const auto &item : def.items) {
+		int count = 1;
+		mpItemProto(item, &count);
+		value += mpItemValueBase(item) * max(1, count);
+	}
+	int total = value / 10;
+	if(def.items.empty())
+		total = evaluatePointBuyCost(def);
 	return total;
 }
 
@@ -409,11 +425,48 @@ void MpServerOptions::load(MemoryStream &sr) {
 	bandwidth = clamp(bandwidth, 1, 4);
 }
 
+void MpGameSetup::save(MemoryStream &sr) const {
+	sr << map_name << game_mode << server_name << password;
+	sr.pack(max_players, squad_size, time_limit, score_limit, turn_based, point_budget);
+	options.save(sr);
+}
+
+void MpGameSetup::load(MemoryStream &sr) {
+	sr >> map_name >> game_mode >> server_name >> password;
+	sr.unpack(max_players, squad_size, time_limit, score_limit, turn_based, point_budget);
+	options.load(sr);
+	sanitize();
+}
+
+void MpGameSetup::sanitize() {
+	if(map_name.size() > 128)
+		map_name.resize(128);
+	if(server_name.size() > 20)
+		server_name.resize(20);
+	if(server_name.size() < 4)
+		server_name.append(4 - server_name.size(), '_');
+	if(password.size() > 32)
+		password.resize(32);
+	max_players = clamp(max_players, 2, 32);
+	squad_size = clamp(squad_size, 1, 6);
+	time_limit = clamp(time_limit, 0.0f, 7200.0f);
+	score_limit = clamp(score_limit, 0, 1000);
+	point_budget = clamp(point_budget, 500, 100000);
+	options.ap_regen = clamp(options.ap_regen, 25, 200);
+	options.num_games = clamp(options.num_games, 1, 100);
+	options.friendly_fire = clamp(options.friendly_fire, 0, 100);
+	options.respawn_delay = clamp(options.respawn_delay, 0, 600);
+	options.turn_time_limit = clamp(options.turn_time_limit, 0, 600);
+	options.squad_select_time = clamp(options.squad_select_time, 0, 3600);
+}
+
 int MpServerOptions::lightingHour(int random_seed) const {
-	// The exact retail hours are not in data; these match the option names.
-	static const int s_hours[] = {12, 5, 12, 19, 23};
+	// BOS.exe 0x48edf0 (jump table 0x48ee60) -> world+0x7a9, applied at 0x4f4ed2: Pre-Dawn 6,
+	// Day 12, Evening 17, Night 24 (= 0, midnight), Random rand15 % 23 (0..22). Default keeps
+	// the map's clock; FreeFT MP maps have none, so it stays at noon.
+	static const int s_hours[] = {12, 6, 12, 17, 0};
 	if(time_of_day == 5)
-		return s_hours[1 + (random_seed & 0x7fffffff) % 4];
+		return (random_seed & 0x7fff) % 23;
 	return s_hours[clamp(time_of_day, 0, 4)];
 }
 

@@ -229,9 +229,14 @@ void Client::setWorld(game::PWorld world) {
 	}
 
 	if(world->mapName() == m_level_info.map_name) {
-		if(m_level_info.game_mode == GameModeId::death_match)
+		if(m_level_info.game_mode == GameModeId::death_match) {
 			world->assignGameMode<DeathMatchClient>(m_client_id, m_nick_name);
+		}
 		world->setReplicator(this);
+		// Retail out of sync (message 0xcf): this client's map differs from the server's
+		if(m_level_info.level_checksum && m_level_info.level_checksum != world->levelChecksum())
+			if(auto *dm = dynamic_cast<DeathMatchClient *>(world->gameMode()))
+				dm->reportOutOfSync();
 		m_world = world;
 		m_mode = Mode::world_updated;
 	}
@@ -325,14 +330,16 @@ void Client::beginFrame() {
 					}
 				}
 			} else if(chunk.type() == ChunkType::level_info) {
+				// The server reloaded the mission (retail game_setup Start Game): load the map
+				// again, also when it is the same one, and answer level_loaded
 				LevelInfoChunk new_info;
 				new_info.load(chunk);
-				if(new_info.map_name != m_level_info.map_name)
-					m_mode = Mode::waiting_for_world_update;
+				m_mode = Mode::waiting_for_world_update;
 				m_level_info = new_info;
-
-				//TODO: message about changed map first?
+				if(m_world)
+					m_world->setReplicator(nullptr);
 				m_world.reset();
+				m_remote_interp.clear();
 				break;
 			} else if(chunk.type() == ChunkType::message) {
 				if(m_world)

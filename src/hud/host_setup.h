@@ -20,6 +20,12 @@ class HostSetupDialog : public HudLayer {
 	// `rect` is the whole window; the dialogs are centred in it
 	HostSetupDialog(const FRect &rect, int2 window_size, const string &player_name,
 					const string &password);
+	enum Page { page_host, page_options };
+	// In-game game_setup (Host ... / Options ...): one page of the running server's settings;
+	// OK on that page accepts, CANCEL / Esc closes. The mission is not changed here (the
+	// game_setup Mission ... chooser picks it).
+	HostSetupDialog(const FRect &rect, int2 window_size, const net::ServerConfig &config,
+					Page page);
 	~HostSetupDialog();
 
 	float backAlpha() const override;
@@ -28,6 +34,8 @@ class HostSetupDialog : public HudLayer {
 	bool accepted() const { return m_accepted; }
 	const net::ServerConfig &config() const { return m_config; }
 	bool onOptionsPage() const { return m_page == page_options; }
+	// game_setup info box lines (label, value) for a server config
+	static vector<pair<string, string>> infoLines(const net::ServerConfig &);
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -35,7 +43,6 @@ class HostSetupDialog : public HudLayer {
 	void onDraw(Canvas2D &) const override;
 
   private:
-	enum Page { page_host, page_options };
 	enum Row {
 		row_map,
 		row_turn_based,
@@ -63,6 +70,8 @@ class HostSetupDialog : public HudLayer {
 	void cycle(int row, int dir);
 	string rowLabel(int row) const;
 	string rowValue(int row) const;
+	static string optionLabel(int row, const net::ServerConfig &);
+	static string optionValue(int row, const net::ServerConfig &);
 	void applyMapLimits();
 	void setDefaults();
 	FRect hostArt() const;
@@ -72,6 +81,7 @@ class HostSetupDialog : public HudLayer {
 	net::ServerConfig m_config;
 	int m_map_index = 0;
 	bool m_accepted = false;
+	bool m_single_page = false;
 	Page m_page = page_host;
 
 	PHudEditBox m_name_box, m_password_box, m_max_clients_box;

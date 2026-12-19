@@ -44,6 +44,23 @@ World::World(string map_name, Mode mode)
 	//		m_tile_map.printInfo();
 	m_map_name = map_name;
 	updateNaviMap(true);
+
+	u64 hash = 14695981039346656037ull;
+	auto mix = [&](const void *data, size_t size) {
+		for(size_t i = 0; i < size; i++)
+			hash = (hash ^ ((const unsigned char *)data)[i]) * 1099511628211ull;
+	};
+	for(int n = 0; n < m_tile_map.size(); n++) {
+		const auto &obj = m_tile_map[n];
+		if(!obj.ptr)
+			continue;
+		const string &name = obj.ptr->resourceName();
+		mix(name.data(), name.size());
+		int coords[6] = {int(obj.bbox.x()),  int(obj.bbox.y()),  int(obj.bbox.z()),
+						 int(obj.bbox.ex()), int(obj.bbox.ey()), int(obj.bbox.ez())};
+		mix(coords, sizeof(coords));
+	}
+	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
 }
 
 World::~World() {}

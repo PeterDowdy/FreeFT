@@ -3524,6 +3524,27 @@ void Controller::dismissDialogue() {
 bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	auto *sp = singlePlayerMode();
 	Actor *actor = getActor();
+	if(!sp && actor && !actor->isDead() && (skill_id == 6 || skill_id == 7)) {
+		auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+		const Actor *patient = target && target->typeId() == EntityId::actor ?
+								   static_cast<const Actor *>(target) : nullptr;
+		if(!dmc)
+			return false;
+		if(!patient) {
+			showHudNotification("Select a soldier.");
+			return false;
+		}
+		if(patient->ref() != actor->ref() &&
+		   distance(actor->pos().xz(), patient->pos().xz()) > 30.0f) {
+			m_pending_skill_target_ref = patient->ref();
+			m_pending_skill_id = skill_id;
+			m_world->sendOrder(new MoveOrder(int3(patient->pos()), true), m_actor_ref);
+			showHudNotification("Moving into range to use skill...");
+			return true;
+		}
+		dmc->sendMedicalSkill(actor->ref(), patient->ref(), skill_id);
+		return true;
+	}
 	if(!sp || !actor || actor->isDead())
 		return false;
 	if(sp->isEnemyTurn()) {
@@ -3883,9 +3904,7 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
-			if(m_mp_chat_buf == "/setup") {
-				openGameSetup(); // MP game setup screen (controller_game_setup.cpp)
-			} else if(!m_mp_chat_buf.empty()) {
+			if(!m_mp_chat_buf.empty()) {
 				// Team: and Say: (whisper) channels go through the server's /t and /w commands
 				static const char *const s_prefix[3] = {"", "/t ", "/w "};
 				bool command = m_mp_chat_buf[0] == '/';
@@ -4630,7 +4649,7 @@ void Controller::update(double time_diff) {
 	updateSaveShot(time_diff);
 	updatePC();
 	updateRetailCombatText(time_diff);
-	updateGameSetup();
+	updateGameSetup(time_diff);
 	if(m_hub_modal == HubModal::world_map && !m_travel_active)
 		updateWorldMapScroll(time_diff);
 
@@ -5076,7 +5095,8 @@ void Controller::update(double time_diff) {
 		}
 	}
 	// Complete walk-then-skill once actor arrives near target entity
-	if(m_pending_skill_target_ref && m_hub_modal == HubModal::none && singlePlayerMode()) {
+	if(m_pending_skill_target_ref && m_hub_modal == HubModal::none &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		const Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
 		Entity *tgt = m_world->refEntity(m_pending_skill_target_ref);
 		if(!pc_act || pc_act->isDead() || !tgt) {
@@ -7078,6 +7098,14 @@ bool Controller::handleEndScreenInput(const InputEvent &event) {
 				 event.keyDown(InputKey::esc);
 	if(event.mouseButtonDown(InputButton::left))
 		close |= pointInRect(float2(event.mousePos()), endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
+	if(dm && dm->isMatchOver()) {
+		// Retail MP: after the end screen the players are back in game_setup (0x638000)
+		if(m_mp_end_closed)
+			return false;
+		if(close)
+			m_mp_end_closed = true;
+		return true;
+	}
 	if(close && !m_is_exiting)
 		m_is_exiting = 1;
 	return true;
@@ -7085,6 +7113,8 @@ bool Controller::handleEndScreenInput(const InputEvent &event) {
 
 void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode); dm && dm->isMatchOver()) {
+		if(m_mp_end_closed)
+			return; // game_setup is shown
 		// Retail MP game end (WGameMain 0x476c80): the local player's record won (+0x127)
 		// -> Win Screen, else Fail Screen while one of its units lives (0x4e0d20), else
 		// Death Screen; the end screen lists the scores (0x639bc0)

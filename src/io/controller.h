@@ -29,6 +29,7 @@ class SinglePlayerMode;
 namespace hud {
 class Hud;
 class HudTargetInfo;
+class HostSetupDialog;
 }
 
 namespace io {
@@ -553,16 +554,26 @@ class Controller {
 	};
 	struct GameSetupState {
 		bool open = false;
-		bool seen_match_over = false;
 		int selected = -1; // client id
 		int scroll = 0;
-		int text_mode = 0; // 1 chat field, 2 CHANGE PASSWORD prompt
+		int text_mode = 0; // 1 chat field
 		string buf;
+		// Mission ... chooser (retail WLoadMission on back/saveload)
+		bool mission_open = false;
+		string mission_folder; // "" = the missions/ root
+		int mission_cursor = 0, mission_scroll = 0;
+		// Host ... / Options ... (hud::HostSetupDialog, one page)
+		shared_ptr<hud::HostSetupDialog> dialog;
 	} m_game_setup;
+	// MP end screen closed with CLOSE: game_setup follows (retail 0x638000)
+	bool m_mp_end_closed = false;
 	vector<GameSetupRow> gameSetupRows() const;
 	bool gameSetupIsHost() const;
 	void openGameSetup();
-	void updateGameSetup();
+	void updateGameSetup(double time_diff);
+	bool handleMissionChooserInput(const InputEvent &);
+	void drawMissionChooser(Canvas2D &) const;
+	vector<pair<string, int>> missionChooserEntries() const; // label, mp map index / -1 folder / -2 up
 	void sendGameSetupCommand(const string &);
 	bool handleGameSetupInput(const InputEvent &);
 	void drawGameSetup(Canvas2D &) const;

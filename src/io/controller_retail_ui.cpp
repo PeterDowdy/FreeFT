@@ -328,7 +328,10 @@ void Controller::beginSkilldexSkill(int row_idx) {
 		"Sneak", "Lockpick", "Steal", "Traps", "First Aid", "Doctor", "Science", "Repair",
 	};
 	auto *sp = singlePlayerMode();
-	if(!sp || row_idx < 0 || row_idx >= 8)
+	// MP: the server runs First Aid and Doctor (DeathMatchServer::useMedicalSkill)
+	bool mp_medical = !sp && dynamic_cast<DeathMatchClient *>(m_game_mode) &&
+					  (row_idx == 4 || row_idx == 5);
+	if((!sp && !mp_medical) || row_idx < 0 || row_idx >= 8)
 		return;
 	if(m_hub_modal == HubModal::skilldex)
 		closeHubModal();
@@ -511,8 +514,8 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 										 "firstAid", "doctor",	 "science", "repair"};
 	for(int i = 0; i < 8; i++) {
 		if(fn == s_skill_fns[i]) {
-			if(sp && !blocked())
-				beginSkilldexSkill(i);
+			if((sp || (i == 4 || i == 5)) && !blocked())
+				beginSkilldexSkill(i); // MP: First Aid / Doctor only (server-side)
 			return true;
 		}
 	}

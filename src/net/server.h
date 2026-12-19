@@ -40,6 +40,9 @@ class ServerConfig {
 
 	// Resolves "auto" against the map header (FreeFT "deathmatch" for maps without one)
 	string resolvedGameMode() const;
+	// The game_setup view of the config and its inverse (the port is kept)
+	game::MpGameSetup gameSetup() const;
+	void applyGameSetup(const game::MpGameSetup &);
 };
 
 class Server : public net::LocalHost, game::Replicator {
@@ -96,6 +99,11 @@ class Server : public net::LocalHost, game::Replicator {
 
 	void setWorld(game::PWorld);
 	game::PWorld world() { return m_world; }
+	// Hosted game (retail): Start Game in game_setup reloads the mission with the host's
+	// settings. The world is replaced at the start of the next beginFrame(); every connected
+	// client gets a level_info chunk and reloads the map (the squads are carried over).
+	void requestLevelReload() { m_reload_pending = true; }
+	int levelReloads() const { return m_level_reloads; }
 
 	const ServerConfig &config() const { return m_config; }
 
@@ -105,6 +113,7 @@ class Server : public net::LocalHost, game::Replicator {
 	bool isEntityRelevant(int client_id, const game::Entity &entity) const;
 	void loadBans();
 	void saveBans() const;
+	void reloadLevel();
 	void initLanDiscovery();
 	void pollLanDiscovery();
 	void closeLanDiscovery();
@@ -123,6 +132,8 @@ class Server : public net::LocalHost, game::Replicator {
 	double m_lobby_timeout;
 	int m_lan_fd = -1;
 	size_t m_delta_skipped_updates = 0;
+	bool m_reload_pending = false;
+	int m_level_reloads = 0;
 };
 
 }
