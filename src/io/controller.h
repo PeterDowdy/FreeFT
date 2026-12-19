@@ -103,13 +103,32 @@ class Controller {
 	mutable PVImageView m_end_screen_tex;
 	mutable string m_end_screen_name;
 	void loadEndScreen(const string &name) const;
-	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {},
+	// One team row of the MP end screen: Teams / Score / Frags, the winner's bar green
+	struct EndScoreRow {
+		string team;
+		int score = 0, frags = 0;
+		bool winner = false;
+	};
+	void drawEndScreen(Canvas2D &, const string &label, CSpan<EndScoreRow> scores = {},
 					   bool close_button = true) const;
+	// Seconds since the MP game ended: the in-world won / failed line shows first, the
+	// end screen picture about 10 s later (retail5 R5.6)
+	double m_mp_end_elapsed = 0.0;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
 	void drawWorldMapModal(Canvas2D &) const;
 	void drawCharSheetModal(Canvas2D &) const;
+	// MP character screen (retail panel 3 in a net game): level-up spending on the server's
+	// sheet; DONE sends the steps (0x467900 -> 0x634aa0), CANCEL drops them
+	void drawMpCharSheet(Canvas2D &) const;
+	bool handleMpCharSheetClick(float2 mpos);
+	struct MpLevelUpStep {
+		int kind = 0, skill = -1;
+		string perk;
+	};
+	vector<MpLevelUpStep> m_mp_levelup;
+	int m_mp_perk_scroll = 0;
 	void drawCharCreateModal(Canvas2D &) const;
 	void drawEncounterPromptModal(Canvas2D &) const;
 	void drawSaveSlotsModal(Canvas2D &) const;
@@ -420,6 +439,12 @@ class Controller {
 	} m_loot_drag;
 	// The loot screen shows the squad vehicle's trunk (INV of a soldier in the vehicle)
 	bool m_loot_vehicle = false;
+	// The loot screen is the steal window (WSteal): a living unit's backpack, one stack per move
+	bool m_loot_steal = false;
+	// MP: the server's caught counter when the steal window opened (caught closes it)
+	int m_steal_caught_seen = 0;
+	// Opens the steal window on `victim` (SP and MP)
+	void openStealWindow(game::EntityRef victim);
 
 	// Scrollable combat / event log ticker & bottom-left CRT isometric radar toggle
 	std::deque<string> m_combat_log;

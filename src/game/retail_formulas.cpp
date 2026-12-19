@@ -149,3 +149,47 @@ std::string retailDateText(int day_index) {
 }
 
 }
+
+namespace game {
+
+int retailStealDifficulty(const RetailStealParams &p) {
+	// 0x5599f7: fild PE, fmul 0.1 (double), fimul Steal, ftol (x87 extended precision)
+	long double base = (long double)p.victim_per * 0.1 * (long double)p.victim_steal;
+	int difficulty = int(base);
+	if(!p.pickpocket) {
+		// 0x559a5f..0x559b0e: n = max(count - reserved, 0), unit weight max(W / n, 0.1)
+		int n = std::max(p.stack_count, 0);
+		float unit = n > 0 ? p.stack_weight / float(n) : 0.1f;
+		if(!(unit >= 0.1f))
+			unit = 0.1f;
+		long double v = (long double)n * unit;
+		difficulty = int(v + v + (long double)difficulty);
+		// 0x559c85..0x559c98
+		if(p.facing_angle >= 90.0f)
+			difficulty += 25;
+	}
+	if(p.thief_sneaking)
+		difficulty -= 25;
+	if(p.victim_out)
+		difficulty -= 100;
+	else if(p.victim_knocked_down)
+		difficulty -= 20;
+	return difficulty;
+}
+
+bool retailStealSucceeds(int thief_steal, int difficulty, int rand100) {
+	return std::min(thief_steal - difficulty, 95) - rand100 >= 0;
+}
+
+bool retailBluffMasterRoll(int charisma, int rand15) {
+	float top = float(std::max(charisma + 1, 10));
+	int roll = int(top * float(rand15) / 32768.0f);
+	return charisma >= 0 && charisma >= roll;
+}
+
+int retailStealCaughtAlignment(int alignment) {
+	int a = alignment > 3 ? alignment / 2 : alignment;
+	return std::clamp(a - 5, -10, 10);
+}
+
+}

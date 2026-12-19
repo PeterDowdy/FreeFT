@@ -158,7 +158,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void clearInventory() { m_inventory = ActorInventory(); }
 	void adjustHitPoints(int delta) { m_hit_points += delta; }
 	bool useStimpakFromInventory();
-	// Uses a stimpak from this actor's inventory on `patient` (retail values).
+	// Retail 0x56e0e0 (actor vfunc 0x304): uses the item (backpack or hands) with the best
+	// healing value (Consumable vfunc 0x32c = 0x5c5210) on `patient`: any consumable whose
+	// instant effect is hitPoints (stimpak, healing powder, trauma kit, ultra stimpak, food).
+	// Items without an instant hitPoints roll score 0: the super stimpak (timed stages only) is
+	// never used (retail quirk).
 	bool useStimpakOn(Actor &patient);
 	void applyLegCripple(float duration) { m_leg_cripple_timer = max(m_leg_cripple_timer, duration); }
 

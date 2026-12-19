@@ -594,7 +594,8 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 		return true;
 	}
 	if(fn == "character") {
-		if(sp)
+		// Retail opens panel 3 (0x471aa0(3)) in a net game as well: level-up spending
+		if(sp || dynamic_cast<DeathMatchClient *>(m_game_mode))
 			openHubModal(HubModal::char_sheet);
 		else
 			m_hud->showLayer(hud::layer_character);

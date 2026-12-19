@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/death_match.h"
+#include "game/retail_formulas.h"
 #include "game/actor.h"
 #include "game/chr_format.h"
 #include "game/all_orders.h"
@@ -30,10 +31,14 @@ namespace {
 	constexpr int kClientMsgOutOfSync = 6; // retail message 0xcf {player}
 	constexpr int kClientMsgMedicalSkill = 7; // First Aid / Doctor {medic, patient, skill}
 	constexpr int kClientMsgSkill = 8; // other Skilldex skills {user, target, skill}
+	constexpr int kClientMsgSteal = 9; // steal window move {thief, victim, index, count, plant}
+	constexpr int kClientMsgUseHandItem = 10; // [ / ] {user, hand}
+	constexpr int kClientMsgLevelUp = 11; // character screen DONE {pc, n, actions}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
 	constexpr int kServerMsgGameSetup = -102;
+	constexpr int kServerMsgPcState = -103; // own soldiers: XP, points, game sheet, caught
 	constexpr size_t kMaxChatLog = 50;
 
 	void pushChatLine(std::deque<string> &log, const string &line) {
@@ -234,6 +239,24 @@ DeathMatchServer::DeathMatchServer(World &world, string mode, int squad_size, do
 // Retail per-map team names (<mph> header), Red / Blue / Team N elsewhere
 string DeathMatchServer::teamDisplayName(int team) const {
 	return mpTeamName(m_world.mapName(), team);
+}
+
+int DeathMatchServer::teamFrags(int team) const {
+	int out = 0;
+	for(const auto &it : m_client_infos)
+		if(clientTeam(it.first) == team)
+			out += it.second.kills;
+	return out;
+}
+
+string DeathMatchClient::teamName(int team) const { return mpTeamName(m_world.mapName(), team); }
+
+int DeathMatchClient::teamFrags(int team) const {
+	int out = 0;
+	for(const auto &it : m_client_infos)
+		if(clientTeam(it.first) == team)
+			out += it.second.kills;
+	return out;
 }
 
 // The only team with living PCs while at least two teams have squads, or -1
@@ -909,6 +932,8 @@ void DeathMatchServer::checkVictoryConditions() {
 		if(m_mode_name == "assault" && hasRetailAssaultGoals()) {
 			m_winner_text = "Defenders Win!"; // the goal held until time ran out
 			m_winner_team = 1 - m_assault_attacker_team;
+			// retail5 R5.6 (r5_mpA_end2): the Defenders score 1 for holding to the time limit
+			m_team_scores[m_winner_team] += 1;
 		} else if(isTeamMode()) {
 			int best = 0;
 			bool tied = false;
@@ -970,6 +995,8 @@ void DeathMatchServer::checkVictoryConditions() {
 void DeathMatchServer::resetMatch() {
 	m_dead_pcs.clear();
 	m_pc_xp.clear(); // a new game: MP XP does not carry over (retail quirk)
+	m_kill_xp_pool.clear();
+	m_mp_traps.clear();
 	for(int &score : m_team_scores)
 		score = 0;
 	m_match_elapsed = 0.0;
@@ -1226,6 +1253,8 @@ void DeathMatchServer::advanceTurn() {
 	m_active_turn_client = next_client;
 	m_turn_timer = turnTimeLimit();
 	m_client_turn_ap[m_active_turn_client] = max_turn_ap;
+	// 0x509bd0 -> 0x50a10d: in MP the squad gets its held kill XP when its turn starts
+	flushKillXPPool(m_active_turn_client);
 
 	const GameClient *c = client(m_active_turn_client);
 	string nick =
@@ -1404,16 +1433,6 @@ string DeathMatchServer::teamWinText(int team) const {
 	return format("% Wins!", name);
 }
 
-vector<int> DeathMatchServer::whisperListeners(int speaker) const {
-	// Retail Say: (whisper) has no range check: the server relays it to every player
-	// (BOS.exe 0x63e1a0 / 0x63e860, bin4); the packet carries the whisperer's unit
-	vector<int> out = {speaker};
-	for(const auto &it : m_clients)
-		if(it.first != speaker)
-			out.push_back(it.first);
-	return out;
-}
-
 void DeathMatchServer::sendChatMessage(const string &msg) {
 	if(msg.empty())
 		return;
@@ -1521,11 +1540,11 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 			return;
 		}
 		int host_team = hostTeamFaction();
-		string line = format("[TEAM][Server]: %", payload);
+		string line = format("Team:Server: %", payload); // retail "Team:Name: text"
 		pushChatLine(m_chat_log, line);
 		sendTeamChatLine(host_team, line);
 	} else {
-		string line = format("[Server]: %", trimmed);
+		string line = format("Server: %", trimmed); // retail "Name: text"
 		pushChatLine(m_chat_log, line);
 		broadcastChatLine(line);
 	}
@@ -1629,6 +1648,12 @@ void DeathMatchServer::tick(double time_diff) {
 		tickCtbAP(time_diff);
 	tickNaturalHealing(time_diff);
 	tickSneak();
+	tickMpTraps(time_diff);
+	// The owners' private soldier state (XP, level-up points, game sheet) every 5 s
+	if(int(m_server_clock / 5.0) != int((m_server_clock - time_diff) / 5.0))
+		for(auto &cit : m_clients)
+			if(!cit.second.pcs.empty())
+				sendPcState(cit.first);
 	// Hosted game over: back to game_setup until the host starts the next game
 	if(m_hosted && m_match_over && !m_lobby)
 		enterLobby();
@@ -2633,6 +2658,29 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				string msg = useMpSkill(source_id, user, target, skill_id);
 				if(!msg.empty())
 					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgSteal && !sr.atEnd()) {
+				EntityRef thief, victim;
+				int inv_idx = -1, count = 0, plant = 0;
+				thief.load(sr);
+				victim.load(sr);
+				sr.unpack(inv_idx, count, plant);
+				string msg = mpSteal(source_id, thief, victim, inv_idx, count, plant != 0);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgUseHandItem && !sr.atEnd()) {
+				EntityRef user;
+				int hand = 0;
+				user.load(sr);
+				sr.unpack(hand);
+				string msg = useMpHandItem(source_id, user, hand);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgLevelUp && !sr.atEnd()) {
+				EntityRef pc_ref;
+				pc_ref.load(sr);
+				string msg = mpLevelUp(source_id, pc_ref, sr);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
 				string msg;
 				sr >> msg;
@@ -2824,14 +2872,6 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					} else if(msg.compare(0, 6, "/kick ") == 0 || msg.compare(0, 5, "/ban ") == 0 ||
 							  msg.compare(0, 7, "/unban ") == 0) {
 						sendSystemMessage(source_id, "Only the server host can use admin commands.");
-					} else if(msg.compare(0, 3, "/w ") == 0) {
-						// Retail whisper ("Say:"): relayed to every player, no range check
-						string payload = msg.substr(3);
-						if(!payload.empty()) {
-							string line = format("[SAY][%]: %", nick, payload);
-							for(int target : whisperListeners(source_id))
-								sendSystemMessage(target, line);
-						}
 					} else if(msg.compare(0, 3, "/t ") == 0) {
 						string payload = msg.substr(3);
 						if(!payload.empty()) {
@@ -2840,14 +2880,17 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 												  "Team chat is only available in team modes.");
 							} else {
 								int team_faction = clientTeamFaction(source_id);
-								string line = format("[TEAM][%]: %", nick, payload);
+								// Retail Shift+Enter: "Team:Name: text", own team only
+								string line = format("Team:%: %", nick, payload);
 								if(team_faction == hostTeamFaction())
 									pushChatLine(m_chat_log, line);
 								sendTeamChatLine(team_faction, line);
 							}
 						}
 					} else {
-						string line = format("[%]: %", nick, msg);
+						// Retail Shout (Enter) and lobby chat: "Name: text" to all. "/w name ..."
+						// is not parsed (retail5 R5.6): it goes out literally like any line
+						string line = format("%: %", nick, msg);
 						pushChatLine(m_chat_log, line);
 						broadcastChatLine(line);
 					}
@@ -2924,6 +2967,12 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 				return;
 			}
 		}
+		// retail5 R5.6: with Custom Characters off the "store" is the RECRUITS screen only;
+		// recruits come with their own kit and there is no equipment step
+		if(!m_options.custom_chars && premade && mpStoreChanged(def)) {
+			sendSystemMessage(client_id, format("% must keep the recruit's own equipment.", def.name));
+			return;
+		}
 		if(string bad = mpInvalidItem(def); !bad.empty()) {
 			sendSystemMessage(client_id, format("% is not sold in the multiplayer store.", bad));
 			return;
@@ -2937,9 +2986,11 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 	m_soldier_defs[client_id] = std::move(defs);
 	for(auto it = m_pc_xp.begin(); it != m_pc_xp.end();) // a new squad starts from its sheets
 		it = it->first.first == client_id ? m_pc_xp.erase(it) : std::next(it);
+	m_kill_xp_pool.erase(client_id);
 	if(auto cit = m_clients.find(client_id); cit != m_clients.end())
 		for(int i = 0; i < (int)cit->second.pcs.size(); i++)
 			applySoldierDef(PCIndex(client_id, i), true);
+	sendPcState(client_id);
 }
 
 ActorInventory DeathMatchServer::pcInventory(const PCIndex &index,
@@ -2959,6 +3010,10 @@ const CustomSoldierDef *DeathMatchServer::soldierDef(EntityRef ref) const {
 	PCIndex idx = findPC(ref);
 	if(idx.client_id < 0)
 		return nullptr;
+	// The sheet with this game's level-up spending
+	if(auto xit = m_pc_xp.find({idx.client_id, idx.pc_id});
+	   xit != m_pc_xp.end() && xit->second.has_game_def)
+		return &xit->second.game_def;
 	auto it = m_soldier_defs.find(idx.client_id);
 	if(it == m_soldier_defs.end() || idx.pc_id < 0 || idx.pc_id >= (int)it->second.size())
 		return nullptr;
@@ -2974,8 +3029,11 @@ void DeathMatchServer::applySoldierDef(const PCIndex &index, bool keep_damage) {
 	if(!actor || actor->isDead())
 		return;
 	int max_hp = soldierMaxHitPoints(it->second[index.pc_id]);
-	if(auto xit = m_pc_xp.find({index.client_id, index.pc_id}); xit != m_pc_xp.end())
+	if(auto xit = m_pc_xp.find({index.client_id, index.pc_id}); xit != m_pc_xp.end()) {
+		if(xit->second.has_game_def) // Gain Strength / Endurance taken in this game
+			max_hp = soldierMaxHitPoints(xit->second.game_def);
 		max_hp += xit->second.level_hp; // level-ups of this game
+	}
 	int damage = keep_damage ? max(0, actor->maxHitPoints() - actor->hitPoints()) : 0;
 	actor->setMaxHitPoints(max_hp);
 	actor->setHitPoints(max(1, max_hp - damage));
@@ -3089,6 +3147,19 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 		} else if(client_id == kServerMsgGameSetup) {
 			if(!sr.atEnd())
 				m_setup.load(sr);
+		} else if(client_id == kServerMsgPcState) {
+			int count = clamp(decodeInt(sr), 0, 6);
+			vector<PcSheet> sheets(count);
+			for(auto &sheet : sheets) {
+				if(sr.atEnd())
+					break;
+				sheet.ref.load(sr);
+				sr.unpack(sheet.xp, sheet.level, sheet.skill_points, sheet.perk_points);
+				loadSoldier(sr, sheet.def);
+			}
+			if(!sr.atEnd())
+				m_steal_caught = decodeInt(sr);
+			m_pc_sheets = std::move(sheets);
 		} else if(client_id == kServerMsgChat) {
 			if(!sr.atEnd()) {
 				string line;
@@ -3432,6 +3503,10 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	int skill = rpg->skills[skill_id];
 	int healer = retailPerkRank(*rpg, "Healer");
 	const SoldierRPG *trpg = target->combatSheet();
+	// 0x579adc: a Repair on a unit with the Tight Nuts trait (actor+0xd87, trait 23) uses
+	// half the Repair skill
+	if(repair && trpg)
+		skill = retailRepairSkill(skill, retailHasTrait(*trpg, "Tight Nuts"));
 	int heal_rate = trpg ? retailDerivedStats(*trpg).heal_rate : 1;
 	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
 	bool success = retail::skillRollSucceeds(skill, std::rand() % 100 + 1);
@@ -3556,6 +3631,68 @@ void DeathMatchClient::sendSkill(EntityRef user, EntityRef target, int skill_id)
 	target.save(temp);
 	temp.pack(skill_id);
 	m_world.sendMessage(temp.data());
+}
+
+void DeathMatchClient::sendSteal(EntityRef thief, EntityRef victim, int inv_idx, int count,
+								  bool plant) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgSteal);
+	thief.save(temp);
+	victim.save(temp);
+	temp.pack(inv_idx, count, int(plant));
+	m_world.sendMessage(temp.data());
+}
+
+void DeathMatchClient::sendUseHandItem(EntityRef user, int hand) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgUseHandItem);
+	user.save(temp);
+	temp.pack(hand);
+	m_world.sendMessage(temp.data());
+}
+
+void DeathMatchClient::sendLevelUp(EntityRef pc_ref, const vector<LevelUpAction> &actions) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgLevelUp);
+	pc_ref.save(temp);
+	encodeInt(temp, (int)actions.size());
+	for(const auto &action : actions) {
+		encodeInt(temp, action.kind);
+		encodeInt(temp, action.skill);
+		temp << action.perk;
+	}
+	m_world.sendMessage(temp.data());
+}
+
+const DeathMatchClient::PcSheet *DeathMatchClient::pcSheet(EntityRef ref) const {
+	for(const auto &sheet : m_pc_sheets)
+		if(sheet.ref == ref)
+			return &sheet;
+	return nullptr;
+}
+
+void DeathMatchServer::sendPcState(int client_id) {
+	auto cit = m_clients.find(client_id);
+	if(cit == m_clients.end())
+		return;
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	encodeInt(temp, kServerMsgPcState);
+	int count = min((int)cit->second.pcs.size(), 6);
+	encodeInt(temp, count);
+	for(int i = 0; i < count; i++) {
+		EntityRef ref = cit->second.pcs[i].entityRef();
+		ref.save(temp);
+		const MpXpState &st = mpXp(PCIndex(client_id, i));
+		temp.pack(st.xp, st.level, st.skill_points, st.perk_points);
+		const CustomSoldierDef *def = soldierDef(ref);
+		saveSoldier(temp, def ? *def : CustomSoldierDef());
+	}
+	encodeInt(temp, m_steal_caught[client_id]);
+	m_world.sendMessage(temp.data(), client_id);
 }
 
 void DeathMatchClient::reportOutOfSync() {

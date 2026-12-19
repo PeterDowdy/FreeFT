@@ -382,6 +382,10 @@ void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
 	encodeInt(sr, s.explicit_hands ? 1 : 0);
 	encodeInt(sr, s.hands[0]);
 	encodeInt(sr, s.hands[1]);
+	// Tag skills: level-up points raise a tagged skill by 2 (0x60fbc3)
+	encodeInt(sr, (int)s.tag_skills.size());
+	for(int t : s.tag_skills)
+		encodeInt(sr, t);
 }
 
 void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
@@ -426,6 +430,10 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 	}
 	if(s.explicit_hands && s.hands[0] != -1 && s.hands[0] == s.hands[1])
 		s.hands[1] = -1;
+	int num_tags = clamp(decodeInt(sr), 0, 4);
+	for(int n = 0; n < num_tags; n++)
+		if(int t = decodeInt(sr); t >= 0 && t < 18 && !isOneOf(t, s.tag_skills))
+			s.tag_skills.push_back(t);
 	clampStr(s.name, 32);
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);

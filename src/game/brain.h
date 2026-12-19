@@ -46,7 +46,6 @@ class ActorBrain : public Brain {
 
   public:
 	void think() override;
-	const Weapon findBestWeapon() const;
 
 	Brain *clone() const override { return new ActorBrain(*this); }
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source) override;
@@ -94,6 +93,14 @@ class ActorBrain : public Brain {
 	// current waypoint; Group Move followers line up behind their leader's one
 	const float3 &wanderDest() const { return m_home_pos; }
 	int waypointIndex() const { return m_wp_index; }
+	// The positions of the Controller's waypoint records (Waypoints / RandomWaypoints)
+	vector<float3> routePositions() {
+		buildRoute();
+		vector<float3> out;
+		for(auto &node : m_route)
+			out.push_back(node.pos);
+		return out;
+	}
 	// BaseAI threat value (+0x205): score of the current target (0x5203c0)
 	float threatValue() const { return m_threat; }
 
@@ -187,8 +194,17 @@ class ActorBrain : public Brain {
 	float m_threat = 0.0f; // BaseAI +0x205
 	void evaluateTarget(const Actor &actor);
 	float targetScore(const Actor &actor, const Actor &cand) const;
-	// BaseAI +0x21b: set by a dodge (0x518a03), cleared when Attack starts (0x519c45)
-	bool m_dodged = false;
+	// BaseAI 0x520ac0: weapon / fire-mode evaluation every 2 s (+0x235); true if it sent an
+	// order. m_burst: the fire mode it left selected (vfunc 0x6ec max-output / 0x6f0 fewest
+	// rounds); m_general_ammo: +0x23b (-1: unset)
+	bool evaluateWeapons(Actor &actor, const Actor &target, bool budgeted);
+	int relationTo(const Actor &self, const Actor &other) const;
+	double m_weapon_eval_time = -100.0;
+	bool m_burst = true;
+	int m_general_ammo = -1;
+	// BaseAI +0x21b: 1 from the constructor, set by a dodge (0x518a03), cleared when Attack
+	// starts (0x519c45); read by the hold-fire gate (0x51aeb4) and the target update (0x5203c0)
+	bool m_dodged = true;
 	double m_hold_fire_until = -1.0; // BaseAI +0x1f5 (Attack hold-fire wait)
 
 	// Demeanour start (> 0: runs) and execute (false: finished, weight reset) bodies

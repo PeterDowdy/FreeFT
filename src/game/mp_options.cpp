@@ -263,6 +263,11 @@ static vector<string> extraItems(const CustomSoldierDef &def) {
 	return out;
 }
 
+bool mpStoreChanged(const CustomSoldierDef &def) {
+	const auto *premade = findPremade(def);
+	return premade && (!extraItems(def).empty() || def.items.size() != premade->items.size());
+}
+
 int mpSoldierCost(const CustomSoldierDef &def) {
 	// Unit cost (0x4d8230): trunc(actor value / 10), actor value = character value + ValueBase x
 	// count of everything carried (the premade kit too)

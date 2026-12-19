@@ -309,6 +309,11 @@ constexpr float retail_friendly_fire_scale = 0.25f;
 // ---------------------------------------------------------------------------
 // stimPack.ent: Minimum 5, Maximum 20 HP. `roll` in [0, 1).
 int retailStimpakHeal(float roll);
+// Healing value of a consumable for the AI's choice (0x56e0e0 keeps the item with the highest
+// Consumable vfunc 0x32c = 0x5c5210): 0 unless the instant attribute is hitPoints; mean =
+// (min + max) / 2; mean <= missing HP: the HP fraction after use; else 1 - min(overflow / max HP,
+// 0.1)
+float aiHealItemValue(bool instant_hit_points, int instant_min, int instant_max, int hp, int max_hp);
 
 }
 
@@ -511,6 +516,8 @@ int aiNextWaypoint(const int *next_list, int count, float roll);
 // Group Move / Follow formation slot (0x5326e0): 1.5 tiles behind the leader's destination;
 // follower n > 0 stands n tiles to the right (n even) or n + 1 tiles to the left (n odd).
 constexpr float ai_formation_back_tiles = 1.5f;
+// Waypoint Open / Close Door: 0x5251c0 queries a sphere of 3 tiles around the unit (0x80a6ec)
+constexpr float ai_waypoint_door_radius_tiles = 3.0f;
 inline float aiFormationSide(int slot) {
 	if(slot <= 0)
 		return 0.0f;
@@ -525,6 +532,25 @@ inline float aiFormationSide(int slot) {
 // the target and the unit's threat value (BaseAI +0x205). threat_record: the controller's
 // threat list value of the target (1 for the first event, + 0.1 for each further one up to
 // 1.5, 0x531b10), 1 when the list has none (0x52d660: 0.1).
+// Target update 0x5203c0: with +0x21b set, rand >= 0.5 and the Attack floor down (controller vfunc
+// 0x258 = 0x52d6b0) the unit skips its current target and nearest threat and drops its target
+// BaseAI 0x520ac0 (every 2 s of game time): weapon and fire-mode evaluation
+constexpr double ai_weapon_eval_seconds = 2.0;
+// Hand swap (actor vfunc 0x53c): the active weapon cannot attack and the other one can; or the
+// active one reaches less than 5 tiles and the other can attack: swap if it reaches farther
+// than 5 tiles, else with 30 %
+bool aiSwapsHands(bool active_usable, bool other_usable, float active_range_tiles,
+				  float other_range_tiles, float rand01);
+// Cyborg General (actor vfunc 0x13c): the fire mode cycles once the ammo total moved by at least
+// (rand < 0.1 ? 0 : 1) - trunc(r * r * -3)
+int aiGeneralModeThreshold(float rand_a, float rand_b);
+// Burst friendly-fire sum term of one entity in the burst area: relation (-10..10, 0 skipped)
+// times -0.1 times its hit chance (0..95); a negative sum switches to the fewest-rounds mode
+float aiBurstFireTerm(int relation, int hit_chance);
+// Stray hit chance of a bystander (0x617b90): angle between unit->target and unit->bystander
+// (acos(dot) / pi) at most 0.12 (Spray / Cone 0.17), clamped to 40
+bool aiBurstAngleGate(float angle_over_pi, bool spray_or_cone);
+bool aiTargetUpdateDropsTarget(bool flag_21b, float rand01, bool attack_floor);
 float aiTargetScore(float dist_tiles, int alignment, float threat_record, bool kill_unit_tag,
 					bool visible);
 inline float aiThreatRecordValue(int events) {

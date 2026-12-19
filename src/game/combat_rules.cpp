@@ -366,6 +366,15 @@ int sentryThresholdPercent(int level) {
 	return thresholds[std::clamp(level, 0, sentry_threshold_count - 1)];
 }
 
+float aiHealItemValue(bool instant_hit_points, int instant_min, int instant_max, int hp, int max_hp) {
+	if(!instant_hit_points || max_hp <= 0)
+		return 0.0f;
+	int mean = (instant_min + instant_max) / 2, missing = max_hp - hp;
+	if(mean <= missing)
+		return float(mean + hp) / float(max_hp);
+	return 1.0f - std::min(float(mean - missing) / float(max_hp), 0.1f);
+}
+
 int retailStimpakHeal(float roll) {
 	constexpr int min_heal = 5, max_heal = 20; // stimPack.ent Minimum/Maximum
 	int span = max_heal - min_heal + 1;
@@ -628,6 +637,33 @@ int aiNextWaypoint(const int *next_list, int count, float roll) {
 	int n = count;
 	int pick = int(roll * float(n));
 	return next_list[std::clamp(pick, 0, n - 1)];
+}
+
+bool aiSwapsHands(bool active_usable, bool other_usable, float active_range_tiles,
+				  float other_range_tiles, float rand01) {
+	if(!active_usable && other_usable)
+		return true;
+	if(active_range_tiles < 5.0f && other_usable)
+		return other_range_tiles > 5.0f || rand01 < 0.3f;
+	return false;
+}
+
+int aiGeneralModeThreshold(float rand_a, float rand_b) {
+	int b = rand_a < 0.1f ? 0 : 1;
+	int k = int(rand_b * rand_b * -3.0f); // __ftol truncates
+	return b - k;
+}
+
+float aiBurstFireTerm(int relation, int hit_chance) {
+	return float(relation) * -0.1f * float(hit_chance);
+}
+
+bool aiBurstAngleGate(float angle_over_pi, bool spray_or_cone) {
+	return angle_over_pi <= (spray_or_cone ? 0.17f : 0.12f);
+}
+
+bool aiTargetUpdateDropsTarget(bool flag_21b, float rand01, bool attack_floor) {
+	return flag_21b && rand01 >= 0.5f && !attack_floor;
 }
 
 float aiTargetScore(float dist_tiles, int alignment, float threat_record, bool kill_unit_tag,

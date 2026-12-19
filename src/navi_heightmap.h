@@ -8,6 +8,8 @@
 class NaviHeightmap {
   public:
 	static constexpr int invalid_value = 0;
+	// Biggest agent (box width / depth) a navigation map can be built for
+	static constexpr int max_agent_size = 32;
 
 	NaviHeightmap(const int2 &size);
 

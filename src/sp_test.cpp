@@ -8,6 +8,7 @@
 #include "game/container.h"
 #include "game/item.h"
 #include "game/all_orders.h"
+#include "game/brain.h"
 #include "game/base.h"
 #include "game/character.h"
 #include "game/combat_rules.h"
@@ -550,10 +551,14 @@ int testRetailItems(const string &map_name) {
 			  rpg.agi <= agi,
 		  "Buffout secondary (crash) stage after 7 game hours");
 	sp->advanceSquadGameTime(20 * 3600.0);
-	bool dose_left = false;
-	for(auto &e : rpg.timed_effects)
+	bool dose_left = false, addicted = false;
+	for(auto &e : rpg.timed_effects) {
 		dose_left |= e.isDose();
-	check(!dose_left && rpg.str == str && rpg.end == end && rpg.agi == agi,
+		addicted |= e.stage == TimedEffect::addiction_stage;
+	}
+	// The addiction roll (retail chance) depends on the shared RNG: an addicted soldier keeps
+	// the addiction's penalties
+	check(!dose_left && (addicted || (rpg.str == str && rpg.end == end && rpg.agi == agi)),
 		  "Buffout ends after 24 game hours, stats restored");
 
 	// Book: Zen and the Art of Piloting raises Pilot
@@ -1740,6 +1745,126 @@ int testLadders(const string &map_name, bool verbose) {
 	return failures;
 }
 
+// Every actor must stand on the navigation map of its size; units walking a waypoint route
+// must reach their route (World::findPath, or findClosestPos as ActorBrain::wanderMove does)
+int testNavigation(const string &map_name, bool verbose) {
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	world->simulate(1.0 / 60.0);
+	int failures = 0, actors = 0, routes = 0;
+	for(int n = 0; n < world->entityCount(); n++) {
+		Actor *actor = world->refEntity<Actor>(n);
+		if(!actor || actor->isDead())
+			continue;
+		actors++;
+		FBox box = actor->boundingBox();
+		const NaviMap *navi = world->naviMapAt(box, int3(actor->pos()), n);
+		string name = actor->proto().id + (actor->tag().empty() ? "" : " '" + actor->tag() + "'");
+		if(!navi) {
+			printf("    %s: %s at %.0f %.0f %.0f: no navi map for size %.1f x %.1f\n",
+				   map_name.c_str(), name.c_str(), actor->pos().x, actor->pos().y,
+				   actor->pos().z, box.width(), box.depth());
+			failures++;
+			continue;
+		}
+		int3 pos(actor->pos());
+		// NaviMap::findPath starts from a free quad within 4 cells of the unit
+		// (or one step up)
+		bool on_map = false;
+		for(int dy = 0; dy <= 1; dy++)
+			for(int r = 0; r <= 4 && !on_map; r++)
+				for(int dz = -r; dz <= r && !on_map; dz++)
+					for(int dx = -r; dx <= r && !on_map; dx++)
+						on_map = navi->findQuad(pos + int3(dx, dy, dz), n) != -1;
+		// Retail places these units in spots closed in by tiles (a merchant inside his stall,
+		// a raider in a tent, mutants between wall tiles, a scorpion on a ledge cut off from
+		// its route); they stay put
+		static const struct {
+			const char *map;
+			int x, z;
+		} known[] = {{"MissionZ06.xml", 355, 133}, {"mission02.xml", 130, 391},
+					 {"mission05.xml", 421, 103}, {"mission09.xml", 1067, 621},
+					 {"mission09.xml", 401, 245}, {"mission09.xml", 515, 294}};
+		bool is_known = false;
+		for(auto &k : known)
+			is_known |= map_name == k.map && pos.x == k.x && pos.z == k.z;
+		if(!on_map) {
+			printf("    %s: %s at %d %d %d (size %d): not on the navi map%s\n", map_name.c_str(),
+				   name.c_str(), pos.x, pos.y, pos.z, navi->agentSize(),
+				   is_known ? " (known retail placement)" : "");
+			if(verbose)
+				for(int e = 0; e < world->entityCount(); e++)
+					if(Entity *other = world->refEntity(e); other && other != actor &&
+					   distance(other->boundingBox(), box) < 3.0f) {
+						FBox b = other->boundingBox();
+						printf("      near: %s %s box %.0f %.0f %.0f - %.0f %.0f %.0f\n",
+							   typeid(*other).name(), other->sprite().resourceName().c_str(), b.x(), b.y(),
+							   b.z(), b.ex(), b.ey(), b.ez());
+					}
+			if(verbose)
+				for(int q = 0; q < navi->quadCount(); q++) {
+					const auto &quad = (*navi)[q];
+					if(distance(float2(quad.rect.center()), float2(pos.xz())) < 12.0f)
+						printf("      quad %d: %d %d - %d %d h %d..%d%s\n", q, quad.rect.x(),
+							   quad.rect.y(), quad.rect.ex(), quad.rect.ey(), quad.min_height,
+							   quad.max_height, quad.is_disabled ? " disabled" : "");
+				}
+			failures += is_known ? 0 : 1;
+			continue;
+		}
+		auto *brain = dynamic_cast<ActorBrain *>(actor->AI());
+		if(!brain || (brain->moveType() != "Waypoints" && brain->moveType() != "RandomWaypoints"))
+			continue;
+		auto route = brain->routePositions();
+		if(route.empty())
+			continue;
+		routes++;
+		int reached = 0;
+		for(auto &wp : route) {
+			Path path;
+			int3 spot;
+			int r = int(2.0f * world_units_per_retail_tile);
+			IBox near((int3)wp - int3(r, 0, r), (int3)wp + int3(r + 1, 4, r + 1));
+			if(world->findPath(path, pos, (int3)wp, actor->ref()) ||
+			   world->findClosestPos(spot, pos, near, actor->ref()))
+				reached++;
+			else if(verbose)
+				printf("      %s: waypoint %.0f %.0f %.0f unreachable\n", name.c_str(), wp.x, wp.y,
+					   wp.z);
+		}
+		if(reached == 0) {
+			printf("    %s: %s at %d %d %d (size %d): none of its %d waypoints reachable%s\n",
+				   map_name.c_str(), name.c_str(), pos.x, pos.y, pos.z, navi->agentSize(),
+				   (int)route.size(), is_known ? " (known retail placement)" : "");
+			failures += is_known ? 0 : 1;
+		} else if(verbose)
+			printf("    %s: %d of %d waypoints reachable\n", name.c_str(), reached,
+				   (int)route.size());
+	}
+	if(verbose && routes) {
+		// One minute of play: how far the units on routes get from their spawn
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		vector<pair<Actor *, float3>> movers;
+		for(int n = 0; n < world->entityCount(); n++)
+			if(Actor *a = world->refEntity<Actor>(n); a && !a->isDead())
+				if(auto *b = dynamic_cast<ActorBrain *>(a->AI());
+				   b && (b->moveType() == "Waypoints" || b->moveType() == "RandomWaypoints"))
+					movers.emplace_back(a, a->pos());
+		for(int i = 0; i < 60 * 60; i++) {
+			world->simulate(1.0 / 60.0);
+			if(sp)
+				sp->tick(1.0 / 60.0);
+		}
+		for(auto &[a, start] : movers)
+			if(world->refEntity<Actor>(a->ref()) == a)
+				printf("    %s '%s': moved %.1f from spawn in 60 s\n", a->proto().id.c_str(),
+					   a->tag().c_str(), distance(a->pos(), start));
+	}
+	printf("  %-24s %d actors, %d on routes, %d failed\n", map_name.c_str(), actors, routes,
+		   failures);
+	return failures;
+}
+
 void printUsage(const char *prog) {
 	printf("Usage: %s [options]\n"
 		   "Options:\n"
@@ -1753,6 +1878,7 @@ void printUsage(const char *prog) {
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
 		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
 		   "  --ladders <map|all> Climb every ladder of the map up and down\n"
+		   "  --navi <map|all> Every actor stands on its navi map and reaches its route\n"
 		   "  --help, -h       Show this help message\n",
 		   prog);
 }
@@ -1866,6 +1992,22 @@ int main(int argc, char **argv) {
 			}
 			(void)with_ladders;
 			printf("%d ladder climbs failed\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--navi") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			vector<string> maps;
+			if(strcmp(argv[a + 1], "all") == 0) {
+				for(auto &m : discoverMaps(fs::path(res_mgr.dataPath()) / "maps"))
+					if(m.ends_with(".xml") && m.find(".mod") == string::npos)
+						maps.push_back(m);
+			} else
+				maps.push_back(argv[a + 1]);
+			int failures = 0;
+			for(auto &m : maps)
+				failures += testNavigation(m, maps.size() == 1);
+			printf("%d actors off the navi map or cut off from their route\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--tb") == 0 && a + 1 < argc) {
 			g_tb_option = atoi(argv[++a]);
