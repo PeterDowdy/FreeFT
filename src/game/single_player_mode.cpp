@@ -677,7 +677,7 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 	file << "  <tough_guy>" << (state.tough_guy ? 1 : 0) << "</tough_guy>\n";
 	file << "  <vehicle>" << xmlEscape(state.vehicle) << "</vehicle>\n";
 	file << "  <vehicle_hp>" << state.vehicle_hp << "</vehicle_hp>\n";
-	file << "  <owns_apc>" << (state.owns_apc ? 1 : 0) << "</owns_apc>\n";
+	file << "  <vehicle_angle>" << state.vehicle_angle << "</vehicle_angle>\n";
 	file << "  <unlock_all_missions>" << (state.unlock_all_missions ? 1 : 0) << "</unlock_all_missions>\n";
 	if(state.quartermaster_tier != 0)
 		file << "  <quartermaster_tier>" << state.quartermaster_tier << "</quartermaster_tier>\n";
@@ -700,11 +700,11 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 	if(!state.pending_encounter_force.empty())
 		file << "  <pending_encounter_force>" << xmlEscape(state.pending_encounter_force)
 			 << "</pending_encounter_force>\n";
-	for(const auto &veh : state.owned_vehicles)
-		file << "  <owned_vehicle>" << xmlEscape(veh) << "</owned_vehicle>\n";
-	for(const auto &kv : state.vehicle_pool_hp)
-		file << "  <pool_vehicle_hp>" << xmlEscape(kv.first) << "|" << kv.second
-			 << "</pool_vehicle_hp>\n";
+	for(const auto &kv : state.bunker_vehicles)
+		for(const auto &bv : kv.second)
+			file << "  <bunker_vehicle>" << xmlEscape(kv.first) << "|" << xmlEscape(bv.type) << "|"
+				 << bv.pos.x << " " << bv.pos.y << " " << bv.pos.z << "|" << bv.angle << "|" << bv.hp
+				 << "</bunker_vehicle>\n";
 	file << "  <squad_roster>\n";
 	for(const auto &member : state.squad_roster)
 		file << "    <member>" << xmlEscape(member) << "</member>\n";
@@ -1191,10 +1191,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			loaded.vehicle = std::move(val);
 		} else if(extractXmlTag(line, "vehicle_hp", val)) {
 			parseIntStrict(val, loaded.vehicle_hp);
-		} else if(extractXmlTag(line, "owns_apc", val)) {
-			loaded.owns_apc = (val == "1" || val == "true");
-			if(loaded.owns_apc)
-				loaded.owned_vehicles.insert("Armored Personnel Carrier");
+		} else if(extractXmlTag(line, "vehicle_angle", val)) {
+			parseFloatStrict(val, loaded.vehicle_angle);
 		} else if(extractXmlTag(line, "unlock_all_missions", val)) {
 			loaded.unlock_all_missions = (val == "1" || val == "true");
 		} else if(extractXmlTag(line, "quartermaster_tier", val)) {
@@ -1226,14 +1224,24 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			}
 		} else if(extractXmlTag(line, "pending_encounter_force", val)) {
 			loaded.pending_encounter_force = std::move(val);
-		} else if(extractXmlTag(line, "owned_vehicle", val)) {
-			if(!val.empty())
-				loaded.owned_vehicles.insert(std::move(val));
-		} else if(extractXmlTag(line, "pool_vehicle_hp", val)) {
-			if(auto bar = val.rfind('|'); bar != string::npos) {
-				int hp = 0;
-				if(parseIntStrict(val.substr(bar + 1), hp))
-					loaded.vehicle_pool_hp[val.substr(0, bar)] = hp;
+		} else if(extractXmlTag(line, "bunker_vehicle", val)) {
+			// map|type|x y z|angle|hp (older saves' owned_vehicle / pool_vehicle_hp are dropped)
+			vector<string> parts;
+			for(size_t a = 0;;) {
+				size_t b = val.find('|', a);
+				parts.push_back(val.substr(a, b == string::npos ? string::npos : b - a));
+				if(b == string::npos)
+					break;
+				a = b + 1;
+			}
+			float x = 0, y = 0, z = 0;
+			if(parts.size() == 5 && sscanf(parts[2].c_str(), "%f %f %f", &x, &y, &z) == 3) {
+				BunkerVehicle bv;
+				bv.type = parts[1];
+				bv.pos = float3(x, y, z);
+				parseFloatStrict(parts[3], bv.angle);
+				parseIntStrict(parts[4], bv.hp);
+				loaded.bunker_vehicles[parts[0]].push_back(std::move(bv));
 			}
 		} else if(extractXmlTag(line, "member", val)) {
 			if(!val.empty())
@@ -1772,7 +1780,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	}
 
 	if(is_bunker)
-		spawnMotorPoolVehicles();
+		placeBunkerVehicles();
 
 	if(!m_vehicle_initialized && !campaignState().vehicle.empty() &&
 	   campaignState().vehicle != "None (On Foot)") {
@@ -2908,7 +2916,7 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
 	if(!rpg || user->isDead())
 		return "";
-	// A parked vehicle other than the squad's keeps its HP in the motor pool
+	// A parked vehicle other than the squad's keeps its HP in its vehicle_zone
 	string pool_type;
 	Trigger *pool_zone = zone ? m_world.refEntity<Trigger>(zone) : nullptr;
 	if(pool_zone && !pool_zone->tag().empty())
@@ -2918,16 +2926,11 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	bool requires_repair = pool_type.empty() ? m_vehicle_requires_repair : false;
 	if(!pool_type.empty()) {
 		vehicleStatsForType(pool_type, pool_max, seats);
-		auto it = campaignState().vehicle_pool_hp.find(pool_type);
-		bool pooled = it != campaignState().vehicle_pool_hp.end();
-		pool_hp = pooled && it->second > 0 ? min(it->second, pool_max) : pool_max;
-		// A map vehicle not yet in the pool has its own .mis hit points (mission19 tank 60/500)
-		if(!pooled) {
-			if(pool_zone->vehicleMaxHP() > 0)
-				pool_max = pool_zone->vehicleMaxHP();
-			if(pool_zone->vehicleHP() >= 0)
-				pool_hp = min(pool_zone->vehicleHP(), pool_max);
-		}
+		// The parked vehicle's own hit points (.mis "Current Attributes", e.g. the mission19
+		// tank 60/500, or what it had when it was left)
+		if(pool_zone->vehicleMaxHP() > 0)
+			pool_max = pool_zone->vehicleMaxHP();
+		pool_hp = pool_zone->vehicleHP() >= 0 ? min(pool_zone->vehicleHP(), pool_max) : pool_max;
 		requires_repair = pool_zone->requiresRepair();
 	}
 	string name = combat_text::actorName(user);
@@ -2964,7 +2967,7 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	if(!pool_type.empty()) {
 		pool_zone->setRequiresRepair(false);
 		pool_hp = min(pool_max, pool_hp + amount);
-		campaignState().vehicle_pool_hp[pool_type] = pool_hp;
+		pool_zone->setVehicleHP(pool_hp, pool_max);
 		if(pool_hp >= pool_max)
 			return line("log_repairFull", "<thing> was fully repaired.");
 		awardXP(retailSkillXP(amount), "Repair", user->ref());
@@ -4956,28 +4959,6 @@ bool SinglePlayerMode::applyVehicleHullDamage(EntityRef pc_ref, float raw_damage
 
 		auto &camp = campaignState();
 		camp.vehicle = "";
-		camp.owned_vehicles.erase(destroyed_type);
-		camp.vehicle_pool_hp[canonicalVehicleType(destroyed_type)] = 0;
-		string dlo = toLower(destroyed_type);
-		if(dlo.find("nuke") != string::npos || dlo.find("nuclear") != string::npos) {
-			camp.owned_vehicles.erase("NukeAPC");
-			camp.owned_vehicles.erase("Nuke Carrier");
-		} else if(dlo.find("tank") != string::npos || dlo.find("sherman") != string::npos) {
-			camp.owned_vehicles.erase("Tank");
-			camp.owned_vehicles.erase("Brotherhood Tank");
-		} else if(dlo.find("apc") != string::npos || dlo.find("armored") != string::npos) {
-			camp.owned_vehicles.erase("APC");
-			camp.owned_vehicles.erase("Armored Personnel Carrier");
-			camp.owns_apc = false;
-		} else if(dlo.find("buggy") != string::npos) {
-			camp.owned_vehicles.erase("Buggy");
-			camp.owned_vehicles.erase("Dune Buggy");
-		} else if(dlo.find("scout") != string::npos) {
-			camp.owned_vehicles.erase("Scouter");
-			camp.owned_vehicles.erase("Scout Car");
-		} else if(dlo.find("hummer") != string::npos) {
-			camp.owned_vehicles.erase("Hummer");
-		}
 		camp.vehicle_hp = -1;
 
 		static const float3 s_eject_offsets[6] = {
@@ -5009,20 +4990,9 @@ bool SinglePlayerMode::applyVehicleHullDamage(EntityRef pc_ref, float raw_damage
 			}
 		}
 
-		constexpr float kVehicleBlastRadius = 18.0f;
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			Actor *other = m_world.refEntity<Actor>(n);
-			if(!other || other->isDead())
-				continue;
-			float d = min(distance(other->pos(), blast_pos),
-						  distance(other->boundingBox().center(), blast_pos));
-			if(d <= kVehicleBlastRadius) {
-				float3 dir = other->pos() - blast_pos;
-				float len = length(dir);
-				float3 force = len > 0.001f ? (dir / len) * 18.0f : float3(0.0f, 10.0f, 0.0f);
-				other->onImpact(DamageType::explosive, 35.0f, force, EntityRef());
-			}
-		}
+		// Retail (0x588d90 -> 0x58d2a0): the wreck stays and the crew is ejected beside it
+		// unhurt (FINDINGS R5.1, m09: Farsight / Mick / Stitch kept their HP). FreeFT's 35-point
+		// blast over 18 units is not retail and was removed.
 	}
 	return true;
 }
@@ -5761,45 +5731,139 @@ bool SinglePlayerMode::isEncumbered(const Actor *actor) const {
 	return carryWeight(actor) > max_w;
 }
 
-void SinglePlayerMode::spawnMotorPoolVehicles() {
-	// Retail keeps salvaged vehicles in the bunker (Manual p. 26); the bunker .mis files hold
-	// no vehicle, so BOS.exe places them at load (the placement code, near "vehicle%02d.sav"
-	// 0x6a2a94, is not decoded). FreeFT parks them in a row beside the squad's entry.
+void SinglePlayerMode::recordBunkerVehicles() {
+	// Every vehicle left parked on this bunker map (not the one the squad drives out)
 	auto &camp = campaignState();
-	std::set<string> types;
-	for(const auto &veh : camp.owned_vehicles)
-		if(string canon = canonicalVehicleType(veh); canon != "None (On Foot)")
-			types.insert(canon);
-	if(!camp.vehicle.empty() && camp.vehicle != "None (On Foot)")
-		types.insert(canonicalVehicleType(camp.vehicle));
-	if(types.empty() || m_pc_spawn_zones.empty())
+	string key = toLower(string(m_world.mapName()));
+	vector<BunkerVehicle> list;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Trigger *tr = m_world.refEntity<Trigger>(n);
+		if(!tr || tr->classId() != TriggerClassId::vehicle_zone || !tr->isActive() ||
+		   canonicalVehicleType(tr->tag()) == "None (On Foot)")
+			continue;
+		bool own = tr->ref() == m_parked_vehicle_zone && m_vehicle_initialized;
+		if(own && m_vehicle.active)
+			continue;
+		BunkerVehicle bv;
+		bv.type = tr->tag();
+		FBox box = tr->boundingBox();
+		bv.pos = float3(box.center().x, box.min().y, box.center().z);
+		bv.hp = tr->vehicleHP();
+		if(own) {
+			bv.pos = m_vehicle.pos;
+			bv.angle = m_vehicle.dir_angle;
+			bv.hp = m_vehicle.hp;
+		}
+		if(bv.hp == 0)
+			continue;
+		list.push_back(std::move(bv));
+	}
+	if(list.empty())
+		camp.bunker_vehicles.erase(key);
+	else
+		camp.bunker_vehicles[key] = std::move(list);
+}
+
+void SinglePlayerMode::placeBunkerVehicles() {
+	// Retail has no shared motor pool (FINDINGS R5.1): a bunker shows only the vehicles left
+	// in it, and the vehicle the squad arrives in.
+	auto &camp = campaignState();
+	string key = toLower(string(m_world.mapName()));
+	auto vehicleBox = [](const float3 &pos) {
+		return FBox(float3(pos.x - 6.0f, pos.y, pos.z - 6.0f),
+					float3(pos.x + 6.0f, pos.y + 12.0f, pos.z + 6.0f));
+	};
+	auto overlapsVehicle = [&](const FBox &box) {
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			const Trigger *tr = m_world.refEntity<Trigger>(n);
+			if(tr && tr->classId() == TriggerClassId::vehicle_zone && tr->isActive() &&
+			   areOverlapping(box, tr->boundingBox()))
+				return true;
+		}
+		return false;
+	};
+
+	if(auto it = camp.bunker_vehicles.find(key); it != camp.bunker_vehicles.end()) {
+		for(const auto &bv : it->second) {
+			bool restored = false; // already re-created from a mid-map save (world delta)
+			for(int n = 0; n < m_world.entityCount() && !restored; n++) {
+				const Trigger *tr = m_world.refEntity<Trigger>(n);
+				if(tr && tr->classId() == TriggerClassId::vehicle_zone && tr->isActive()) {
+					float3 c = tr->boundingBox().center();
+					restored = distance(float2(c.x, c.z), float2(bv.pos.x, bv.pos.z)) < 4.0f;
+				}
+			}
+			if(restored)
+				continue;
+			PEntity veh_ent(new Trigger(TriggerClassId::vehicle_zone, vehicleBox(bv.pos)));
+			if(Trigger *vtr = dynamic_cast<Trigger *>(veh_ent.get())) {
+				vtr->setTag(bv.type);
+				int max_hp = 0, seats = 0;
+				vehicleStatsForType(bv.type, max_hp, seats);
+				if(bv.hp > 0)
+					vtr->setVehicleHP(min(bv.hp, max_hp), max_hp);
+			}
+			m_world.addEntity(std::move(veh_ent));
+		}
+	}
+
+	// Arrival in a vehicle: the squad stays inside; the vehicle stands at SinglePlayerSpawn +
+	// its offset and keeps the heading it had on the previous map
+	const string &type = camp.vehicle;
+	if(m_vehicle.active || m_parked_vehicle_zone || type.empty() ||
+	   canonicalVehicleType(type) == "None (On Foot)" || m_pc_spawn_zones.empty())
 		return;
 	const Trigger *spawn = m_world.refEntity<Trigger>(m_pc_spawn_zones[0]);
 	if(!spawn)
 		return;
-	// already on the map (restored world delta)
-	for(int n = 0; n < m_world.entityCount(); n++)
-		if(const Trigger *tr = m_world.refEntity<Trigger>(n);
-		   tr && tr->classId() == TriggerClassId::vehicle_zone && tr->isActive())
-			types.erase(canonicalVehicleType(tr->tag()));
 	FBox sbox = spawn->boundingBox();
-	int slot = 0;
-	for(const auto &type : types) {
-		auto hp_it = camp.vehicle_pool_hp.find(type);
-		if(hp_it != camp.vehicle_pool_hp.end() && hp_it->second <= 0)
-			continue; // destroyed
-		float3 c(sbox.ex() + 10.0f + 16.0f * float(slot++), sbox.min().y, sbox.center().z);
-		FBox vbox(float3(c.x - 6.0f, c.y, c.z - 6.0f), float3(c.x + 6.0f, c.y + 12.0f, c.z + 6.0f));
-		if(!m_world.isInside(vbox))
-			vbox = FBox(float3(sbox.center().x - 6.0f, c.y, sbox.center().z - 6.0f),
-						float3(sbox.center().x + 6.0f, c.y + 12.0f, sbox.center().z + 6.0f));
-		PEntity veh_ent(new Trigger(TriggerClassId::vehicle_zone, vbox));
-		if(Trigger *vtr = dynamic_cast<Trigger *>(veh_ent.get()))
-			vtr->setTag(type);
-		EntityRef ref = m_world.addEntity(std::move(veh_ent));
-		if(!camp.vehicle.empty() && canonicalVehicleType(camp.vehicle) == type)
-			m_parked_vehicle_zone = ref;
+	float ox = 0.0f, oz = 0.0f;
+	retailBunkerArrivalOffset(canonicalVehicleType(type) == "Buggy", ox, oz);
+	float3 target(sbox.center().x + ox, sbox.min().y, sbox.center().z + oz);
+	float3 pos = target;
+	// Taken (a vehicle parked there): the nearest free spot by the retail ring search
+	if(overlapsVehicle(vehicleBox(pos)) || !m_world.isInside(vehicleBox(pos))) {
+		std::vector<std::pair<int, int>> cells;
+		bool found = false;
+		for(int ring = 1; ring <= 128 && !found; ring++) {
+			retailPlacementRing(ring, cells);
+			for(auto [cx, cz] : cells) {
+				// retail (x, z) quarter units -> FreeFT (-z, -x) units
+				float3 cand(target.x - float(cz), target.y, target.z - float(cx));
+				FBox box = vehicleBox(cand);
+				if(m_world.isInside(box) && !overlapsVehicle(box)) {
+					pos = cand;
+					found = true;
+					break;
+				}
+			}
+		}
 	}
+
+	m_vehicle.active = true;
+	configureVehicleStats(m_vehicle, type);
+	m_vehicle_initialized = true;
+	m_vehicle.pos = pos;
+	m_vehicle.dir_angle = camp.vehicle_angle;
+	if(camp.vehicle_hp > 0)
+		m_vehicle.hp = clamp(camp.vehicle_hp, 1, m_vehicle.max_hp);
+	m_vehicle.ram_cooldown = 0.0;
+	m_vehicle.passenger_pcs.clear();
+	for(int i = 0; i < pcCount(); i++) {
+		if((int)m_vehicle.passenger_pcs.size() >= m_vehicle.seat_capacity)
+			break;
+		PlayableCharacter *p = pcAt(i);
+		Actor *pax = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
+		if(!pax || pax->isDead())
+			continue;
+		soldierRPG(p->character().name()).in_vehicle = true;
+		m_vehicle.passenger_pcs.push_back(i);
+		pax->setPos(m_vehicle.pos);
+		pax->setDirAngle(m_vehicle.dir_angle);
+		pax->fixPosition();
+	}
+	if(m_vehicle.passenger_pcs.empty())
+		m_vehicle.active = false;
 }
 
 bool SinglePlayerMode::boardNearbyVehicle() {
@@ -5891,21 +5955,19 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 		pushToast(prev_vehicle.type + " is destroyed!");
 		return false;
 	}
+	// The vehicle left behind keeps its hit points in its own zone
 	if(had_prev && best_vehicle->ref() != m_parked_vehicle_zone && !prev_vehicle.type.empty())
-		campaignState().vehicle_pool_hp[canonicalVehicleType(prev_vehicle.type)] = prev_vehicle.hp;
+		if(Trigger *old_zone = m_parked_vehicle_zone ? m_world.refEntity<Trigger>(m_parked_vehicle_zone)
+												   : nullptr)
+			old_zone->setVehicleHP(prev_vehicle.hp, prev_vehicle.max_hp);
 	m_vehicle.active = true;
 	configureVehicleStats(m_vehicle, vtype);
-	auto pool_it = campaignState().vehicle_pool_hp.find(canonicalVehicleType(vtype));
 	m_vehicle_requires_repair = best_vehicle->requiresRepair();
 	if(best_vehicle->vehicleMaxHP() > 0)
 		m_vehicle.max_hp = best_vehicle->vehicleMaxHP();
-	if(best_vehicle->vehicleHP() >= 0 && best_vehicle->ref() != m_parked_vehicle_zone &&
-	   pool_it == campaignState().vehicle_pool_hp.end()) {
-		// A retail map vehicle boarded for the first time: its own .mis hit points
+	if(best_vehicle->vehicleHP() >= 0 && best_vehicle->ref() != m_parked_vehicle_zone) {
+		// A parked or map vehicle: its own hit points (.mis "Current Attributes")
 		m_vehicle.hp = clamp(best_vehicle->vehicleHP(), 1, m_vehicle.max_hp);
-	} else if(had_prev && best_vehicle->ref() != m_parked_vehicle_zone &&
-	   pool_it != campaignState().vehicle_pool_hp.end() && pool_it->second > 0) {
-		m_vehicle.hp = clamp(pool_it->second, 1, m_vehicle.max_hp);
 	} else if(had_prev && prev_vehicle.type == m_vehicle.type && prev_vehicle.hp > 0) {
 		m_vehicle.hp = clamp(prev_vehicle.hp, 1, m_vehicle.max_hp);
 		m_vehicle.cannon_ammo = clamp(prev_vehicle.cannon_ammo, 0, m_vehicle.max_cannon_ammo);
@@ -5950,9 +6012,6 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	}
 
 	campaignState().vehicle = m_vehicle.type;
-	// A vehicle taken in a mission is salvaged: the Mechanic keeps it in the bunker
-	if(!string(m_world.mapName()).starts_with("bunker"))
-		campaignState().owned_vehicles.insert(m_vehicle.type);
 	syncVehicleInstanceFromState();
 	syncVehicleTrunkFromCampaign();
 	string board_msg = "Boarded " + vtype + " (" + std::to_string(m_vehicle.passenger_pcs.size()) +
@@ -6559,13 +6618,14 @@ void SinglePlayerMode::syncSquadToCampaignState() {
 
 	if(m_vehicle_initialized) {
 		campaignState().vehicle_hp = m_vehicle.hp;
-		if(!m_vehicle.type.empty())
-			campaignState().vehicle_pool_hp[canonicalVehicleType(m_vehicle.type)] = m_vehicle.hp;
-		// Motor pool: a vehicle left parked in the bunker stays there; the squad only takes
-		// a vehicle out by driving it out (Manual p. 26)
+		campaignState().vehicle_angle = m_vehicle.dir_angle;
+		// A vehicle left parked in the bunker stays there (recordBunkerVehicles); the squad
+		// only takes a vehicle out by driving it out
 		if(string(m_world.mapName()).starts_with("bunker") && !m_vehicle.active)
 			campaignState().vehicle = "None (On Foot)";
 	}
+	if(string(m_world.mapName()).starts_with("bunker"))
+		recordBunkerVehicles();
 }
 
 void SinglePlayerMode::saveWorldDelta() {
@@ -7622,13 +7682,9 @@ void SinglePlayerMode::tick(double time_diff) {
 				pilot = driver_rpg->skills[(int)SkillId::pilot];
 			}
 			bool has_lead_foot = driver_rpg && hasPerkName(*driver_rpg, "Lead Foot");
-			bool has_road_warrior = driver_rpg && hasPerkName(*driver_rpg, "Road Warrior");
 			float speed_mult = m_vehicle.speed_mult * (1.0f + float(pilot) * 0.004f);
 			if(has_lead_foot)
 				speed_mult *= 1.20f;
-			float ram_dmg = 20.0f * (1.0f + float(pilot) * 0.006f);
-			if(has_road_warrior)
-				ram_dmg *= 1.25f;
 
 			float3 prev_pos = m_vehicle.pos;
 			// A broken vehicle (Requires Repair Object, or HP < 20% of max; 0x588d00) is not
@@ -7682,31 +7738,42 @@ void SinglePlayerMode::tick(double time_diff) {
 					m_vehicle_inst.aimTurretAt(nearest_hostile->pos(), float(time_diff));
 			}
 
-			// Ramming momentum: damage living hostiles within 10 units when moving rapidly
+			// Ram (retail VehicleController 0x580830): every unit the moving vehicle runs into,
+			// friend or foe, takes an attack by the driver: one round, always a critical with
+			// KnockOver, damage from the driver's Pilot (combat_rules.h retailVehicleRamRange),
+			// Full Metal Jacket armour multiplier 0.85. The vehicle itself takes nothing.
+			// FINDINGS R5.1: 14/14 passes "critically hit ... smashing him to the ground", 0-2 vs
+			// leather. FreeFT keeps its own speed test (retail: speed >= Max Speed / 2).
 			if(m_vehicle.ram_cooldown > 0.0)
 				m_vehicle.ram_cooldown = max(0.0, m_vehicle.ram_cooldown - time_diff);
 			float ram_speed = distance(driver->pos(), prev_pos) / max(float(time_diff), 1e-4f);
 			if(m_vehicle.ram_cooldown <= 0.0 && ram_speed > 8.0f) {
+				bool running = driver->movePace() == 2; // Vehicle +0x571 (double click)
 				bool rammed = false;
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					Actor *other = m_world.refEntity<Actor>(n);
-					if(!other || other->factionId() <= 0 || other->isDead())
+					if(!other || other == driver || other->isDead() || other->isDying())
 						continue;
-					if(distance(m_vehicle.pos, other->pos()) <= 10.0f) {
-						float3 push_dir = other->pos() - m_vehicle.pos;
-						float len = length(push_dir);
-						float3 force =
-							len > 0.001f ? (push_dir / len) * 20.0f : float3(0.0f, 8.0f, 0.0f);
-						other->onImpact(DamageType::bludgeoning, ram_dmg, force, driver->ref());
-						rammed = true;
-					}
+					if(const SoldierRPG *orpg = soldierRPGForEntity(other->ref());
+					   orpg && orpg->in_vehicle)
+						continue;
+					if(distance(m_vehicle.pos, other->pos()) > 10.0f)
+						continue;
+					int from = 0, to = 0;
+					retailVehicleRamRange(pilot, running, true, from, to);
+					int dmg = retailDamageRoll(from, to, random());
+					CritResult cr;
+					cr.knock_over = true;
+					cr.finalize();
+					float3 push_dir = other->pos() - m_vehicle.pos;
+					combat_text::noteCritical(driver->ref(), other->ref(), cr, 0);
+					driver->applyRetailCritical(*other, cr, push_dir);
+					other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
+									0.0f, 1.0f - 0.85f);
+					rammed = true;
 				}
-				if(rammed) {
+				if(rammed)
 					m_vehicle.ram_cooldown = 1.0;
-					applyVehicleHullDamage(driver->ref(), 10.0f);
-					pushToast("Vehicle rammed hostile! (" +
-							  std::to_string(int(std::round(ram_dmg))) + " dmg, -5 hull)");
-				}
 			}
 
 			for(int idx : m_vehicle.passenger_pcs) {

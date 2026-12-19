@@ -236,6 +236,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// melee / unarmed attacks) against `target`. Result has any() == false when no crit.
 	CritResult rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,
 								  bool hth);
+	// Retail critical failure of an attack (combat_rules.h retailCriticalFailureChance, BOS.exe
+	// 0x611730): true when this attack fails outright (no hit, no fumble effect, no message).
+	bool rollRetailCriticalFailure(const Actor *target);
 	// Applies the non-damage effects (knock over / out, drop or damage weapon, injuries).
 	void applyRetailCritical(Actor &target, const CritResult &, const float3 &dir);
 	// Drops the equipped weapon to the ground (or destroys it); false if nothing to drop.

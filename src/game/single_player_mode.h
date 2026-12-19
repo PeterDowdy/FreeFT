@@ -232,16 +232,25 @@ struct WorldDeltaState {
 	vector<PlacedMine> placed_mines;
 };
 
+// A vehicle left parked in a bunker. Retail keeps it in that bunker's own saved map only
+// (FINDINGS R5.1: bunker01.sav holds it, other bunkers show nothing; no list in save.cam).
+struct BunkerVehicle {
+	string type;
+	float3 pos = float3(0.0f, 0.0f, 0.0f);
+	float angle = 0.0f;
+	int hp = -1;
+};
+
 struct CampaignState {
 	int scrip = 2500;
 	vector<string> squad_roster = {"Rex"};
 	string vehicle = "None (On Foot)";
 	int vehicle_hp = -1;
-	bool owns_apc = false;
-	std::set<string> owned_vehicles;
-	// Retail motor pool (Manual p. 26 "Mechanic - Vehicles": the Mechanic keeps the vehicles
-	// you salvaged; get into one and drive out). HP of each pooled vehicle by canonical type.
-	std::map<string, int> vehicle_pool_hp;
+	// Heading of the squad's vehicle when it left the last map: retail keeps it on arrival
+	float vehicle_angle = 0.0f;
+	// Vehicles parked in each bunker, by lower-case map name. Retail has no shared motor pool:
+	// a vehicle stays in the bunker it was left in.
+	std::map<string, vector<BunkerVehicle>> bunker_vehicles;
 	bool unlock_all_missions = false;
 	std::set<string> completed_missions;
 	std::set<string> seen_movies; // Pip-Boy Archives (normalized names, e.g. "ss01.bik")
@@ -564,7 +573,10 @@ class SinglePlayerMode : public GameMode {
 	bool lootNearbyCorpse();
 	bool boardNearbyVehicle();
 	// Bunker maps: park every salvaged vehicle in the motor pool (near the squad's entry)
-	void spawnMotorPoolVehicles();
+	// Bunker map load: re-creates the vehicles parked in this bunker and puts the vehicle the
+	// squad arrives in at SinglePlayerSpawn + its retail offset, squad inside
+	void placeBunkerVehicles();
+	void recordBunkerVehicles();
 	SquadFormation squadFormation() const { return m_squad_formation; }
 	void cycleSquadFormation();
 	static const char *formationName(SquadFormation f);

@@ -305,6 +305,57 @@ float retailArmourDamage(float damage, float dt, float dr, float armour_mult, fl
 	return std::max(0.0f, (damage - dt * a) * (1.0f - std::clamp(dr * a + dr_mod, 0.0f, 0.90f)));
 }
 
+int retailDamageRoll(int min_dmg, int max_dmg, float u) {
+	// rand15 * 3.0518e-5 (0x808bb0) never reaches 1: the upper bound is (almost) never rolled
+	double t = double(std::clamp(int(u * 32768.0f), 0, 32767)) * double(3.0518e-05f);
+	return int(double(min_dmg) + double(max_dmg - min_dmg) * t);
+}
+
+int retailDamageScale(int r0, float mult) { return int(double(r0) * double(mult)); }
+
+int retailArmourRound(int damage, float dt, int resist_pct, float a) {
+	int r2 = int(double(damage) - double(dt) * double(a));
+	if(r2 < 0)
+		return 0;
+	int r3 = int(double(r2) - double(r2) * double(resist_pct) * double(a) * 0.01);
+	return std::max(r3, 0);
+}
+
+int retailCriticalFailureChance(int luck, bool jinxed, bool fear_the_reaper, bool robot_no_beta) {
+	if(robot_no_beta)
+		return 0;
+	int c = std::clamp(int(6.0 - double(luck) * 0.5), 1, 4);
+	if(jinxed || fear_the_reaper)
+		c = std::clamp(c * 2, 5, 25);
+	return c;
+}
+
+void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_from, int &out_to) {
+	// x87: fild Pilot, fmul 0.005f, fadd 0.5f (no float rounding in between: Pilot 100 -> 0.99999999)
+	double p = has_driver ? double(pilot) * double(0.005f) + 0.5 : 1.0;
+	int k = running ? 2 : 1;
+	out_from = int(double(5 * k) * p);
+	out_to = int(p) * 10 * k;
+}
+
+void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z) {
+	float rx = is_buggy ? -2.0f : -1.75f, rz = is_buggy ? 0.5f : -0.25f;
+	out_x = -rz * world_units_per_retail_tile;
+	out_z = -rx * world_units_per_retail_tile;
+}
+
+void retailPlacementRing(int r, std::vector<std::pair<int, int>> &out) {
+	out.clear();
+	for(int x = -r; x <= r; x += 2)
+		out.emplace_back(x, -r);
+	for(int z = -r; z <= r; z += 2)
+		out.emplace_back(-r, z);
+	for(int x = -r; x <= r; x += 2)
+		out.emplace_back(x, r);
+	for(int z = -r; z <= r; z += 2)
+		out.emplace_back(r, z);
+}
+
 int retailStanceChangeAP(int from_stance, int to_stance) {
 	// MEASURED (FINDINGS §11): stand->crouch 2, crouch->prone 2, prone->stand 4.
 	return 2 * std::abs(std::clamp(to_stance, 0, 2) - std::clamp(from_stance, 0, 2));

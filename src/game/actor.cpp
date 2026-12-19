@@ -383,21 +383,13 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		}
 	}
 
-	// Retail damage terms of the target / damage type (BOS.exe 0x612f14..0x612fc1): electrical
-	// x 0.5 on a living target (vfunc 0x100, not RobotHumanoid / turret / vehicle), x 1.5
-	// otherwise; Living Anatomy +5 on a living target; Pyromaniac fire x 1.15 (0x5d9b9a).
-	if(damage > 0.0f) {
-		bool living = isOrganic();
-		if(damage_type == DamageType::electric)
-			damage *= living ? 0.5f : 1.5f;
-		if(const auto *spm = SinglePlayerMode::activeInstance(); spm && source && source != ref())
-			if(const SoldierRPG *src_rpg = spm->soldierRPGForEntity(source)) {
-				if(living && retailPerkRank(*src_rpg, "Living Anatomy") > 0)
-					damage += 5.0f;
-				if(damage_type == DamageType::fire && retailPerkRank(*src_rpg, "Pyromaniac") > 0)
-					damage = float(int(damage * 1.15f));
-			}
-	}
+	// Pyromaniac fire x 1.15 belongs to the weapon damage roll (0x5d9b9a), before armour.
+	const SoldierRPG *src_sheet = nullptr;
+	if(const auto *spm = SinglePlayerMode::activeInstance(); spm && source && source != ref())
+		src_sheet = spm->soldierRPGForEntity(source);
+	if(damage > 0.0f && src_sheet && damage_type == DamageType::fire &&
+	   retailPerkRank(*src_sheet, "Pyromaniac") > 0)
+		damage = float(int(damage * 1.15f));
 
 	const ArmourProto &armour_proto = m_inventory.armour().proto();
 	// armor_bypass < 0 makes armour more effective (retail ammo armour multiplier > 1, e.g. JHP)
@@ -439,13 +431,42 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 			extra_dr += 10.0f;
 		dr += extra_dr / 100.0f;
 	}
-	// Retail difficulty (BOS.exe 0x61B990 / 0x6131b7): the damage of an AI-team attack on the
-	// player's squad is x m, of a squad attack on an AI team x 1/m; squad on squad and AI on AI
-	// are unchanged (retail_lab FINDINGS R2.26).
+	// Retail Vehicle vfunc 0x4a8 (0x588d90): an attack on a unit inside the vehicle is an attack
+	// on the vehicle. It takes the vehicle's HP only (the hull's own armour applies there);
+	// driver and passengers take nothing (FINDINGS R5.1: 0 damage in ~30 s of fire).
+	if(sp && rpg && rpg->in_vehicle && source != ref()) {
+		float hull_damage = damage;
+		if(source)
+			if(const Actor *source_actor = refEntity<Actor>(source))
+				hull_damage = float(int(hull_damage * sp->difficultyFactor(*source_actor, *this)));
+		if(hull_damage <= 0.0f || sp->applyVehicleHullDamage(ref(), hull_damage)) {
+			ThinkingEntity::onImpact(damage_type, 0.0f, force, source);
+			return;
+		}
+	}
+	// Retail armour per round (0x612ed3..0x612efb): trunc(d - Thresh * a), then
+	// trunc(r - r * Resist% * a * 0.01), a = the ammo armour multiplier (0 = bypass critical).
+	// FINDINGS R5.3: Ball (a 1.2f) vs bosLeather (Thresh 2, Resist 25) gives 3-9 for 8-17.
+	if(dr_mod == 0.0f && dr * bypass_scale <= 0.90f)
+		damage = float(retailArmourRound(int(max(damage, 0.0f)), dt, int(std::lround(dr * 100.0f)),
+										 bypass_scale));
+	else
+		damage = float(int(retailArmourDamage(damage, dt, dr, bypass_scale, dr_mod)));
+	// After armour, on the attack's total (0x612f14..0x6131c7, each step truncated):
+	// electrical x 0.5 on a living target (vfunc 0x100, not RobotHumanoid / turret / vehicle),
+	// x 1.5 otherwise; Living Anatomy +5 on a living target; then the difficulty factor
+	// (0x61b990: an AI-team attack on the squad x m, a squad attack on an AI team x 1/m; squad
+	// on squad and AI on AI unchanged, FINDINGS R2.26).
+	if(damage > 0.0f) {
+		bool living = isOrganic();
+		if(damage_type == DamageType::electric)
+			damage = float(int(damage * (living ? 0.5f : 1.5f)));
+		if(living && src_sheet && retailPerkRank(*src_sheet, "Living Anatomy") > 0)
+			damage += 5.0f;
+	}
 	if(sp && source && source != ref())
 		if(const Actor *source_actor = refEntity<Actor>(source))
-			damage *= sp->difficultyFactor(*source_actor, *this);
-	damage = retailArmourDamage(damage, dt, dr, bypass_scale, dr_mod);
+			damage = float(int(damage * sp->difficultyFactor(*source_actor, *this)));
 	// Retail bos.cfg game.friendlyFire = 0.25: "the damage percentage friendly fire causes"
 	// (catalogue row 99). Applies to stray hits on another member of the same faction; a
 	// deliberate (force-fire) attack on a squadmate does full damage (retail_lab FINDINGS R2.25:
@@ -462,10 +483,6 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	}
 	if(damage > 0.0f && sp) {
 		damage *= sp->rpgDefenseMultiplier(ref(), damage_type);
-		if(rpg && rpg->in_vehicle) {
-			if(sp->applyVehicleHullDamage(ref(), damage))
-				damage *= 0.5f;
-		}
 	}
 
 	if(isDying()) {
@@ -964,7 +981,7 @@ void Actor::makeImpact(EntityRef target, const Weapon &weapon) {
 		// Retail percentage roll: Melee/Unarmed skill - target AC - aimed penalty (Manual p.30)
 		if((sp || combatSheet()) && hit_actor && !hit_actor->isDead()) {
 			float chance = retailHitChance(weapon, hit_actor, false);
-			if(random() >= chance) {
+			if(rollRetailCriticalFailure(hit_actor) || random() >= chance) {
 				onAttackMiss(false);
 				return;
 			}
@@ -1394,87 +1411,12 @@ void Actor::onAttackMiss(bool is_pellet) {
 	if(auto *ai = dynamic_cast<ActorBrain *>(const_cast<Actor *>(target_actor)->AI()))
 		ai->onShotAt(ref());
 
-	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
-	// Jinxed: "everyone around you has more critical failures, and so do you"
-	// (gui/pip/jinxed.txt). Radius UNDOCUMENTED: 10 retail tiles.
-	bool is_jinxed = false;
-	if(sp) {
-		auto jinxed = [&](EntityRef r) {
-			if(const SoldierRPG *rpg = sp->soldierRPGForEntity(r))
-				for(const auto &t : rpg->traits)
-					if(t == "Jinxed")
-						return true;
-			return false;
-		};
-		is_jinxed = jinxed(ref());
-		for(int i = 0; !is_jinxed && i < sp->pcCount(); i++)
-			if(const PlayableCharacter *pc = sp->pcAt(i))
-				if(const Actor *pca = refEntity<Actor>(pc->entityRef()); pca && !pca->isDead() &&
-				   distance(pca->pos(), pos()) <= 10.0f * world_units_per_retail_tile)
-					is_jinxed = jinxed(pca->ref());
-	}
-
-	// UNDOCUMENTED (catalogue row 160): base fumble chance 3%, doubled by Jinxed.
-	float fumble_chance = is_jinxed ? 0.06f : 0.03f;
-	if(is_pellet)
-		fumble_chance *= 0.2f;
-
-	bool fumbled = random() < fumble_chance;
-	if(!fumbled && !is_pellet)
+	// Retail has no fumble outcome on a miss: the critical failure is rolled per attack before
+	// the hit roll (rollRetailCriticalFailure) and only turns the attack into a miss. Its outcome
+	// setter 0x61c850 is empty, so no CriticalMiss bit (impact +0x32) is ever set (FINDINGS
+	// R5.2: 0 critical misses in 412 shots at LK 1). FreeFT's 3 % fumble table roll is removed.
+	if(!is_pellet)
 		combat_text::reportMiss(this, target_actor);
-	if(!fumbled)
-		return;
-
-	Weapon weapon = attackWeapon();
-	bool uses_ammo = weapon.needAmmo();
-	FumbleResult fr = rollFumbleTable(int(random() * 100.0f), uses_ammo);
-	bool dropped = false;
-	if(fr.drop_weapon)
-		dropped = dropEquippedWeapon(false);
-	if(fr.weapon_jam)
-		breakEquippedWeapon(); // "damaging his weapon": the weapon becomes Broken
-	combat_text::reportCriticalMiss(this, target_actor, fr, dropped);
-
-	if(fr.lose_ammo && uses_ammo && m_inventory.ammo().count > 0)
-		m_inventory.useAmmo(1);
-	if(fr.drop_ammo && uses_ammo && m_inventory.ammo().count > 0) {
-		Item ammo = m_inventory.ammo().item;
-		int count = m_inventory.ammo().count;
-		int id = m_inventory.unequip(ItemType::ammo);
-		if(id != -1) {
-			m_inventory.remove(id, count);
-			addNewEntity<ItemEntity>(pos(), ammo, count);
-		}
-	}
-	if(fr.lose_ap && sp) {
-		// "stumbling badly": UNDOCUMENTED amount, the remaining AP are lost.
-		if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
-			rpg->ap = 0.0f;
-	}
-	if(fr.self_hit || fr.critical_self) {
-		const WeaponProto &wp = weapon.proto();
-		float dmg = wp.zero_damage	   ? 0.0f :
-					wp.max_dmg > 0.0f ? wp.min_dmg + (wp.max_dmg - wp.min_dmg) * random() :
-										weapon.estimateDamage(false);
-		float bypass = 0.0f;
-		if(fr.critical_self) {
-			auto rnd = [this]() { return random(); };
-			CritResult cr = rollRetailCrit(CritTable::general, RetailLoc::torso,
-										   retailRandInt(1.0f, 100.0f, rnd), rnd);
-			cr.dmg_mult = retailCritDamageMultiplier(cr, false, rnd);
-			dmg *= cr.dmg_mult;
-			bypass = cr.armor_bypass;
-			applyRetailCritical(*this, cr, float3(actualDir().x, 0.0f, actualDir().y));
-			combat_text::noteCritical(ref(), ref(), cr, 0);
-		}
-		DamageType dtype = wp.damage_type ? *wp.damage_type :
-						   wp.impact.isValid() ? wp.impact->damage_type :
-												  DamageType::bludgeoning;
-		onImpact(dtype, max(1.0f, dmg), float3(), ref(), 0.0f, bypass);
-	}
-	if(!isDead() && !isDying() && (fr.lose_ap || fr.drop_weapon) &&
-	   !(m_order && m_order->typeId() == OrderTypeId::get_hit))
-		setOrder(POrder(new GetHitOrder(false)), true);
 }
 
 Maybe<AttackMode> Actor::validateAttackMode(Maybe<AttackMode> in_mode) const {

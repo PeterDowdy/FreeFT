@@ -10,6 +10,7 @@
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
 #include "game/crit_table.h"
+#include "game/retail_effects.h"
 #include <cstdio>
 #include "game/death_match.h"
 #include "game/item.h"
@@ -435,6 +436,32 @@ int Actor::statusHitModifier(bool as_target) const {
 	if(bits & (injury_winded_any | injury_concussed))
 		mod += 30;
 	return -mod;
+}
+
+bool Actor::rollRetailCriticalFailure(const Actor *target) {
+	int luck = 5;
+	bool jinxed = false, reaper = false, robot_no_beta = false;
+	if(const SoldierRPG *rpg = combatSheet()) {
+		luck = rpg->lck;
+		auto traits = retailCritFailTraits(*rpg);
+		robot_no_beta = !traits.can_crit_fail;
+		jinxed = hasEntry(rpg->traits, "Jinxed");
+		reaper = hasEntry(rpg->traits, "Fear the Reaper");
+	} else {
+		retailNpcLuck(luck);
+		jinxed = retailNpcTrait(retail_trait_jinxed);
+		reaper = retailNpcTrait(18);					// fearTheReaper (+0x135)
+		robot_no_beta = retailNpcTrait(30) && !retailNpcTrait(25); // RobotHumanoid, betaSoftware
+	}
+	if(target && !jinxed) {
+		if(const SoldierRPG *trpg = target->combatSheet())
+			jinxed = hasEntry(trpg->traits, "Jinxed");
+		else
+			jinxed = target->retailNpcTrait(retail_trait_jinxed);
+	}
+	int chance = retailCriticalFailureChance(luck, jinxed, reaper, robot_no_beta);
+	// 0x611a98: chance - trunc(draw(0, 100)) > 0
+	return chance - int(random() * 100.0f) > 0;
 }
 
 CritResult Actor::rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,
