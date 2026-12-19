@@ -28,7 +28,7 @@ class HudMainPanel : public HudLayer {
 	void onUpdate(double time_diff) override;
 	void onDraw(Canvas2D &out) const override;
 
-	PVImageView m_bar_tex;
+	PVImageView m_bar_tex, m_panel_tex;
 	PHudWeapon m_hud_weapon;
 	PHudWeapon m_hud_weapon2;
 	PHudCharIcon m_hud_char_icon;

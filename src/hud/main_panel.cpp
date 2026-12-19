@@ -230,6 +230,7 @@ FRect HudMainPanel::weaponBayRect(int hand) const {
 
 HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	m_bar_tex = res::getGuiTexture("back/game_bar_long");
+	m_panel_tex = res::getGuiTexture("back/game_bar_panel");
 
 	m_hud_char_icon = make_shared<HudCharIcon>(s_portrait_bay);
 	m_hud_weapon = make_shared<HudWeapon>(s_weapon1_bay);
@@ -640,6 +641,17 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		}
 		out.setMaterial({});
 	}
+
+	// Retail WGameBar (0x47ef33 / 0x47f420 / 0x4803a0): with no living unit selected the
+	// game_bar_panel picture (389x97) covers the unit-info area at (bar_x + 261, 29)
+	if(!m_has_living_actor && m_panel_tex) {
+		FRect panel = FRect(float2(373.0f, 29.0f), float2(373.0f, 29.0f) +
+													   float2(m_panel_tex->size2D())) +
+					  r.min();
+		out.setMaterial({m_panel_tex, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(panel, FColor(1.0f, 1.0f, 1.0f, alpha()));
+		out.setMaterial({});
+	}
 }
 
 void HudMainPanel::onUpdate(double time_diff) {
@@ -673,6 +685,10 @@ void HudMainPanel::onUpdate(double time_diff) {
 	const Character *character = m_pc_controller ? &m_pc_controller->pc().character() : nullptr;
 	const Actor *actor = m_pc_controller ? m_pc_controller->actor() : nullptr;
 	m_has_living_actor = actor && !actor->isDead();
+	// The unit-info widgets give way to game_bar_panel (see onDraw)
+	m_hud_char_icon->setVisible(m_has_living_actor, false);
+	m_hud_weapon->setVisible(m_has_living_actor, false);
+	m_hud_weapon2->setVisible(m_has_living_actor, false);
 
 	int stance = m_pc_controller ? m_pc_controller->targetStance() : -1;
 	if(actor && actor->isDead())
