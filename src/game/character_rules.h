@@ -90,6 +90,21 @@ namespace retail {
 	// any other unit (recruits): clamp(trunc(ESH Rank + missionscom * 0.5) + Brown Noser, 1, 13).
 	int playerRankIndex(int charisma, int missions_completed, int reputation, int brown_noser);
 	int recruitRankIndex(int esh_rank, int missions_completed, int brown_noser);
+
+	// Retail skill roll (BOS.exe 0x60fd60): d100 = rand % 100 + 1 succeeds iff
+	// d100 <= min(skill, 95), so even 100% fails on 96..100 (FINDINGS R3.7).
+	inline bool skillRollSucceeds(int skill, int d100) { return d100 <= std::min(skill, 95); }
+	// First Aid heal range (0x57a0aa): a = skill*35/100, [a*75/100, a*125/100] + 4 per Healer
+	// rank, doubled on a "critical" roll. The roll's critical bit comes from an uninitialised
+	// stack byte (0x60fdf0); every measured heal fits only the doubled range, so FreeFT treats
+	// the bit as always set (crit = true): 0.6*skill on average, as measured.
+	void firstAidHealRange(int skill, int healer_ranks, bool crit, int &out_min, int &out_max);
+	// Doctor heal range (0x57ac7d): a = skill*35/100, [a, a*166/100] + 4 per Healer rank.
+	void doctorHealRange(int skill, int healer_ranks, int &out_min, int &out_max);
+	// Heal amount (0x56f720): both bounds raised by max(0, 10*HealingRate - 10)% of the target,
+	// then v = min + (max-min)*(0.5 + n/8), n = sqrt(-2 ln u1) * cos(pi*u2) (0x708580),
+	// clamped to [min, max] and truncated. u1, u2 in (0, 1].
+	int healRoll(int min_hp, int max_hp, int target_heal_rate, float u1, float u2);
 	// Recruit tier (bunker_roster min_rank_idx 0..5) -> required rank index
 	int recruitTierRankIndex(int tier);
 	// Reputation title (exe @0x4a8f6c, lookup 0x2300b0)

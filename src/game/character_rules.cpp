@@ -184,6 +184,31 @@ namespace retail {
 		return clamp(rank, 1, rank_count - 1);
 	}
 
+	void firstAidHealRange(int skill, int healer_ranks, bool crit, int &out_min, int &out_max) {
+		int a = max(0, skill) * 35 / 100;
+		out_min = a * 75 / 100 + 4 * healer_ranks;
+		out_max = a * 125 / 100 + 4 * healer_ranks;
+		if(crit)
+			out_min *= 2, out_max *= 2;
+	}
+
+	void doctorHealRange(int skill, int healer_ranks, int &out_min, int &out_max) {
+		int a = max(0, skill) * 35 / 100;
+		out_min = a + 4 * healer_ranks;
+		out_max = a * 166 / 100 + 4 * healer_ranks;
+	}
+
+	int healRoll(int min_hp, int max_hp, int heal_rate, float u1, float u2) {
+		int p = max(0, 10 * heal_rate - 10);
+		min_hp += min_hp * p / 100;
+		max_hp += max_hp * p / 100;
+		double n = std::sqrt(-2.0 * std::log(std::clamp(double(u1), 1e-6, 1.0))) *
+				   std::cos(3.14159265358979 * double(u2));
+		double v = double(min_hp) + double(max_hp - min_hp) * (0.5 + n / 8.0);
+		v = std::clamp(v, double(min_hp), double(max_hp));
+		return int(v);
+	}
+
 	int recruitRankIndex(int esh_rank, int missions, int brown_noser) {
 		// 0x56cc19..0x56cc75: _ftol(rank + missionscom * 0.5)
 		int rank = int(double(esh_rank) + double(missions) * 0.5) + brown_noser;

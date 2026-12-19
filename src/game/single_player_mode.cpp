@@ -8,6 +8,7 @@
 #include "game/all_orders.h"
 #include "game/brain.h"
 #include "game/character_rules.h"
+#include "game/combat_text.h"
 #include "game/combat_rules.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
@@ -3883,11 +3884,9 @@ int SinglePlayerMode::skillAPCost(int skill_id) const {
 	if(skill_id == int(SkillId::first_aid) || skill_id == int(SkillId::doctor))
 		if(const SoldierRPG *rpg = activeSoldierRPG())
 			cost = max(1, cost - 2 * perkRank(*rpg, "Stat!"));
-	// Retail flags these as "long skills" (flag 2). How retail spends a cost above the AP pool
-	// is undocumented; interpretation: they need the character's full AP.
-	if(long_skill)
-		if(const SoldierRPG *rpg = activeSoldierRPG())
-			cost = min(cost, max(1, int(effectiveMaxAP(*rpg))));
+	// Retail "long skills" (type 2) show and charge the full cost; with fewer AP they still
+	// run and take all AP (chargeSkillAP, FINDINGS R3.7).
+	(void)long_skill;
 	return cost;
 }
 
@@ -5258,23 +5257,9 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 			pushToast("Opened door.");
 			return true;
 		}
-		int lockpick = (rpg ? rpg->skills[(int)SkillId::lockpick] : 30) +
-					   itemSkillBonus(actor, "lockpick");
-		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		int diff = best_closed_door->lockDifficulty();
-		int threshold = 45 + diff;
-		bool success = lockpick >= threshold ||
-					   (m_world.random() * 100.0f <
-						clamp(float(lockpick + bonus - diff), 10.0f, 90.0f));
-		if(success) {
-			best_closed_door->setLocked(false);
-			best_closed_door->interact(actor);
-			// Retail (0x5b1c50): clamp(lock difficulty, 15, 150) to the lockpicker
-			awardXP(retailSkillXP(diff), "Lockpicked door", actor->ref());
-			pushToast("Lockpicked door (Lockpick " + std::to_string(lockpick) + "%)!");
-		} else {
-			pushToast("Failed to lockpick door (Lockpick " + std::to_string(lockpick) + "%)");
-		}
+		string msg = useLockpick(actor, best_closed_door);
+		if(!msg.empty())
+			pushToast(msg);
 		return true;
 	}
 
@@ -5284,22 +5269,9 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 			pushToast("Opened container.");
 			return true;
 		}
-		int lockpick = (rpg ? rpg->skills[(int)SkillId::lockpick] : 30) +
-					   itemSkillBonus(actor, "lockpick");
-		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		int diff = best_closed_container->lockDifficulty();
-		int threshold = 45 + diff;
-		bool success = lockpick >= threshold ||
-					   (m_world.random() * 100.0f <
-						clamp(float(lockpick + bonus - diff), 10.0f, 90.0f));
-		if(success) {
-			best_closed_container->setLocked(false);
-			best_closed_container->open();
-			awardXP(retailSkillXP(diff), "Unlocked container", actor->ref()); // 0x5ad3f0
-			pushToast("Unlocked container (Lockpick " + std::to_string(lockpick) + "%)!");
-		} else {
-			pushToast("Failed to unlock container (Lockpick " + std::to_string(lockpick) + "%)");
-		}
+		string msg = useLockpick(actor, best_closed_container);
+		if(!msg.empty())
+			pushToast(msg);
 		return true;
 	}
 
@@ -6878,7 +6850,7 @@ string SinglePlayerMode::restSquadOnWorldMap() {
 			limbs_cured++;
 		}
 		rpg.first_aid_cooldown = 0.0;
-		rpg.bandaged = false;
+		rpg.bandages = 0;
 		rpg.doctor_cooldown = 0.0;
 		if(rpg.addiction_timer > 0.0)
 			rpg.addiction_timer = max(0.0, rpg.addiction_timer - 30.0);
@@ -9054,6 +9026,194 @@ void SinglePlayerMode::advanceSquadGameTime(double game_seconds) {
 		SoldierEffectHost host(*this, m_world, nullptr, it->second, name);
 		advanceTimedEffects(it->second, game_seconds, host);
 	}
+}
+
+bool SinglePlayerMode::chargeSkillAP(SoldierRPG &rpg, int skill_id) {
+	if(campaignState().combat_mode == CombatMode::real_time)
+		return true;
+	float cost = float(skillAPCost(skill_id));
+	bool long_skill = skill_id == int(SkillId::first_aid) || skill_id == int(SkillId::doctor) ||
+					  skill_id == int(SkillId::repair);
+	if(long_skill) {
+		// MEASURED (R3.7): "USE ON 10AP" with 9 AP still runs and takes all AP
+		rpg.ap = max(0.0f, rpg.ap - cost);
+		return true;
+	}
+	if(rpg.ap < cost) {
+		pushToast("Not enough AP!");
+		return false;
+	}
+	rpg.ap -= cost;
+	return true;
+}
+
+string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_id) {
+	SoldierRPG *rpg = medic ? soldierRPGForEntity(medic->ref()) : nullptr;
+	if(!rpg || !target || target->isDead())
+		return "";
+	bool doctor = skill_id == int(SkillId::doctor);
+	if(!doctor && skill_id != int(SkillId::first_aid))
+		return "";
+	string user = combat_text::actorName(medic), thing = combat_text::actorName(target);
+	auto reason = [&](const char *key, const char *fallback, int amount = 0,
+					  const string &location = {}) {
+		string text = locale::get(("log_" + string(key)).c_str(), fallback);
+		auto sub = [&](const string &tag, const string &val) {
+			for(size_t pos; (pos = text.find(tag)) != string::npos;)
+				text.replace(pos, tag.size(), val);
+		};
+		sub("<user>", user);
+		sub("<thing>", thing);
+		sub("<amount>", std::to_string(amount));
+		sub("<location_string>", location);
+		return text;
+	};
+	if(!chargeSkillAP(*rpg, skill_id))
+		return "";
+
+	int max_hp = soldierMaxHPForEntity(target->ref());
+	if(max_hp <= 0)
+		max_hp = int(target->proto().actor->hit_points);
+	int missing = max(0, max_hp - int(target->hitPoints()));
+	SoldierRPG *trpg = soldierRPGForEntity(target->ref());
+	int injuries = target->injuries();
+	bool crippled = (injuries & ~int(Actor::injury_winded)) != 0;
+	bool needs = missing > 0 ||
+				 (doctor && ((trpg && (trpg->bandages > 0 || trpg->unconscious)) || crippled));
+	if(!needs)
+		return reason("healDoesntNeed", "<thing> does not need healing.");
+	if(!doctor && trpg && trpg->bandages >= 3)
+		return reason("healBandaged", "<thing> is fully Bandaged.");
+	// FreeFT has no hand slot for skill items, so a kit anywhere in the inventory counts
+	// (retail: the kit must be in a hand, 0x548474).
+	if(!consumeSkillKitUse(medic, *rpg, skill_id))
+		return doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
+						reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
+
+	int skill = rpg->skills[skill_id];
+	int healer = retailPerkRank(*rpg, "Healer");
+	int heal_rate = trpg ? retailDerivedStats(*trpg).heal_rate : 1;
+	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
+	int xp = 0;
+	if(doctor && trpg && trpg->unconscious && skill > 50) {
+		trpg->unconscious = false; // 0x57a8f5: revive, +15 XP
+		xp += 15;
+	}
+	bool success = retail::skillRollSucceeds(skill, std::rand() % 100 + 1);
+	string msg;
+	if(!doctor) {
+		if(success) {
+			int lo, hi;
+			retail::firstAidHealRange(skill, healer, true, lo, hi);
+			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
+			adjustActorHP(target, min(v, missing));
+			if(trpg)
+				trpg->bandages++;
+			xp += retailSkillXP(min(v, missing));
+			msg = int(target->hitPoints()) >= max_hp ?
+					  reason("healFull", "<thing> was fully healed.") :
+					  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+		} else {
+			// Critical failure (0x57a2b9): a random location 1..7 is injured, unless it
+			// already is (FreeFT has no injury for the torso/groin beyond Winded).
+			int loc = 1 + std::rand() % 7;
+			static const int loc_bits[8] = {0,
+											Actor::injury_winded,
+											Actor::injury_concussed,
+											Actor::injury_blinded,
+											Actor::injury_right_arm,
+											Actor::injury_left_arm,
+											0,
+											Actor::injury_left_leg};
+			int bit = loc_bits[loc];
+			bool injured = loc == 6 || (bit && !(injuries & bit));
+			if(bit && injured)
+				target->addInjuries(bit);
+			msg = injured ? reason("healCriticalFail", "<location_string> was injured.", 0,
+								   combat_text::locationName("Humanoid", loc)) :
+							reason("healFail", "<user> failed to heal <thing>.");
+		}
+	} else if(success) {
+		bool had_bandages = trpg && trpg->bandages > 0;
+		if(crippled) {
+			// all locations at once on a critical roll (healAllCripples), 15 XP each
+			int count = 0;
+			for(int b = Actor::injury_concussed; b <= Actor::injury_left_leg; b <<= 1)
+				count += (injuries & b) ? 1 : 0;
+			target->clearInjuries();
+			xp += 15 * count;
+			msg = reason("healAllCripples", "Healed all cripples on <thing>.");
+		}
+		if(!had_bandages && !crippled) {
+			adjustActorHP(target, missing); // 0x57abc3: full heal, 30 XP
+			xp += 30;
+			msg = reason("healFull", "<thing> was fully healed.");
+		} else if(missing > 0) {
+			if(trpg)
+				trpg->bandages--;
+			int lo, hi;
+			retail::doctorHealRange(skill, healer, lo, hi);
+			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
+			adjustActorHP(target, min(v, missing));
+			xp += retailSkillXP(min(v, missing));
+			string heal = int(target->hitPoints()) >= max_hp ?
+							  reason("healFull", "<thing> was fully healed.") :
+							  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+			msg = msg.empty() ? heal : msg + " " + heal;
+		}
+	} else {
+		// Failure on a critical roll damages the patient 1..9 HP (0x57aeae; measured 9)
+		int dmg = std::rand() % 9 + 1;
+		// (applied directly: whether armour reduces it is not traced)
+		int hp = int(target->hitPoints());
+		target->adjustHitPoints(-min(dmg, hp));
+		if(hp - dmg <= 0)
+			target->onImpact(DamageType::bludgeoning, 1.0f, float3(0.0f, 0.0f, 0.0f), medic->ref());
+		msg = reason("tookDamage", "<thing> was damaged for <amount> hitpoints.", dmg);
+	}
+	if(xp > 0)
+		awardXP(xp, doctor ? "Doctor" : "First Aid", medic->ref());
+	return msg;
+}
+
+string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
+	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
+	Door *door = dynamic_cast<Door *>(target);
+	Container *cont = dynamic_cast<Container *>(target);
+	if(!user || (!door && !cont))
+		return "";
+	if(rpg && !chargeSkillAP(*rpg, int(SkillId::lockpick)))
+		return "";
+	string name = combat_text::actorName(user);
+	string thing = door ? "door" : "container";
+	int skill = (rpg ? rpg->skills[int(SkillId::lockpick)] : 30) + itemSkillBonus(user, "lockpick");
+	int diff = door ? door->lockDifficulty() : cont->lockDifficulty();
+	int eff = skill - diff; // "Chance to Unlock" is subtracted
+	bool locked = door ? door->isLocked() : cont->isLocked();
+	auto line = [&](const char *key, const char *fallback) {
+		string text = locale::get(key, fallback);
+		for(auto [tag, val] : {std::pair<string, string>{"<user>", name}, {"<thing>", thing}})
+			for(size_t pos; (pos = text.find(tag)) != string::npos;)
+				text.replace(pos, tag.size(), val);
+		return text;
+	};
+	if(!retail::skillRollSucceeds(eff, std::rand() % 100 + 1))
+		return eff < 10 ? line("log_lockpickImpossible",
+							   "<user> failed to pick the lock on the <thing>. It seems very difficult.") :
+						  line("log_lockpickFail", "<user> failed to pick the lock on the <thing>.");
+	if(!locked) {
+		if(door)
+			door->setLocked(true);
+		else
+			cont->setLocked(true);
+		return line("log_lockpickLocked", "<user> locked the <thing>.");
+	}
+	if(door)
+		door->setLocked(false);
+	else
+		cont->setLocked(false);
+	awardXP(retailSkillXP(diff), "Lockpick", user->ref()); // 0x5ad3f0
+	return line("log_lockpickUnlocked", "<user> unlocked the <thing>.");
 }
 
 }

@@ -159,9 +159,10 @@ struct SoldierRPG {
 	// Retail skill items: First Aid Kit (5 uses), Doctor's Bag (4 uses). Remaining uses of the
 	// kit currently opened by this soldier.
 	int first_aid_kit_uses = 0, doctors_bag_uses = 0;
-	// Retail `Bandaged` status (stat.txt: "bandaged to the point where First Aid is no longer
-	// possible"). Interpretation: set by a successful First Aid, cleared by new damage or rest.
-	bool bandaged = false;
+	// Retail bandage counter (actor+0x285): +1 per First Aid success, -1 per Doctor success;
+	// at 3 the soldier is "fully Bandaged" and First Aid is refused (0x57ded0). Retail natural
+	// healing also lowers it (0x57c7ed, not modelled); FreeFT clears it on rest.
+	int bandages = 0;
 	// Retail per-character sentry (Manual p.17-18, catalogue §3.14): mode Off / Defensive /
 	// Aggressive and the accuracy threshold level 0..3 (95/66/33/1%, right-click).
 	// -1 = follow the squad-wide stance.
@@ -422,8 +423,7 @@ class SinglePlayerMode : public GameMode {
 	// Charged to the squad member `actor` outside real time; false if the AP are missing.
 	bool chargeInteractionAP(EntityRef actor, bool pickup);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
-	// Long skills (First Aid 10, Doctor 15, Repair 15) are capped at the active soldier's max AP,
-	// i.e. they take a full turn for characters with a smaller pool.
+	// Long skills (First Aid 10, Doctor 15, Repair 15) keep their cost; see chargeSkillAP.
 	int skillAPCost(int skill_id) const;
 	// Weapon skill % used for the retail to-hit roll, or -1 if `ref` has no RPG sheet.
 	// `mode_skill` is the retail per-mode skill name (smallGuns, bigGuns, energyWeapons,
@@ -438,6 +438,19 @@ class SinglePlayerMode : public GameMode {
 	// Consumes one use of the retail skill item `kit_id` (first_aid_kit / doctors_bag /
 	// repair_kit) carried by `medic`; opens a new kit from the inventory when needed.
 	bool consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id);
+	// Retail AP charge of a skill use (BOS.exe 0x54877a / 0x570400): First Aid, Doctor and
+	// Repair (type 2) run even with fewer AP than the cost and then take all AP; the others
+	// (type 0) are refused without the full cost. Charged when the action starts, before the
+	// skill resolves, so a missing kit still costs the AP (FINDINGS R3.7). False if refused.
+	bool chargeSkillAP(SoldierRPG &rpg, int skill_id);
+	// Retail First Aid / Doctor (BOS.exe 0x579550) by `medic` on `target`: charges the AP,
+	// consumes a kit use before the roll, rolls (95% cap), heals or fails (First Aid crit fail
+	// injures a location; Doctor failure damages the target 1..9 HP). Returns the retail log
+	// line (reason.txt), empty if nothing happened.
+	string useMedicalSkill(Actor *medic, Actor *target, int skill_id);
+	// Retail Lockpick (BOS.exe 0x5ad3f0): 2 AP per attempt; success iff d100 <= min(skill -
+	// lock difficulty, 95); unlocks a locked door / container, locks an unlocked one.
+	string useLockpick(Actor *user, Entity *target);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
 	// Cycles the Turn Based preference Off (CTB) -> Individual -> Squad; while in combat the

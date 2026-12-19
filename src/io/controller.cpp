@@ -3925,139 +3925,27 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 		return true;
 	};
 
-	if(skill_id == 6) { // FIRST AID
+	// First Aid / Doctor / Lockpick: retail rules in SinglePlayerMode (AP, kit, roll, heal)
+	if(skill_id == int(SkillId::first_aid) || skill_id == int(SkillId::doctor)) {
 		Actor *tgt_actor = dynamic_cast<Actor *>(target);
 		if(!tgt_actor || tgt_actor->isDead()) {
-			showHudNotification("First Aid must be used on a living character.");
+			showHudNotification("Must be used on a living character.");
 			return false;
 		}
-		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
-		if(max_hp <= 0)
-			max_hp = int(tgt_actor->proto().actor->hit_points);
-		if(tgt_actor->hitPoints() >= max_hp) {
-			showHudNotification("Target is already at full health."); // log_healDoesntNeed
-			return false;
-		}
-		// Retail (reason.txt log_healBandaged / log_healRequiresFirstAid, Manual: "A First Aid
-		// kit is required"): no cooldown, but a kit use per attempt and a Bandaged limit.
-		SoldierRPG *tgt_rpg = sp->soldierRPGForEntity(tgt_actor->ref());
-		if(tgt_rpg && tgt_rpg->bandaged) {
-			showHudNotification("Target is fully Bandaged.");
-			return false;
-		}
-		if(rpg->first_aid_kit_uses <= 0 &&
-		   actor->inventory().find(Item(findProto("first_aid_kit", ProtoId::other))) == -1) {
-			showHudNotification("Requires a First Aid item.");
-			return false;
-		}
-		if(!spendSkillAP())
-			return false;
-		sp->consumeSkillKitUse(actor, *rpg, skill_id);
-		if((rand() % 100) < chance) {
-			// Heal amount undocumented in retail data (catalogue row 191 ❓); FreeFT formula.
-			int raw_heal = 8 + skill_val / 4 + (rand() % 7);
-			// Healer: "+4-10 HP per level" (gui/pip/healer.txt)
-			for(int r = 0; r < game::retailPerkRank(*rpg, "Healer"); r++)
-				raw_heal += 4 + rand() % 7;
-			int delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
-			tgt_actor->adjustHitPoints(delta);
-			if(tgt_rpg)
-				tgt_rpg->bandaged = true;
-			sp->awardXP(15, "First Aid");
-			showHudNotification(stdFormat("First Aid succeeded: healed +%d HP.", delta));
-		} else {
-			showHudNotification("First Aid failed to heal the target.");
-		}
-		return true;
+		string msg = sp->useMedicalSkill(actor, tgt_actor, skill_id);
+		if(!msg.empty())
+			showHudNotification(msg);
+		return !msg.empty();
 	}
 
-	if(skill_id == 7) { // DOCTOR
-		Actor *tgt_actor = dynamic_cast<Actor *>(target);
-		if(!tgt_actor || tgt_actor->isDead()) {
-			showHudNotification("Doctor must be used on a living character.");
-			return false;
-		}
-		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
-		if(max_hp <= 0)
-			max_hp = int(tgt_actor->proto().actor->hit_points);
-		SoldierRPG *trpg = sp->soldierRPGForEntity(tgt_actor->ref());
-		bool needs_hp = tgt_actor->hitPoints() < max_hp;
-		bool needs_limb = trpg && (trpg->crippled_arm || trpg->crippled_leg || trpg->injuries);
-		bool needs_poison = trpg && trpg->poison > 0;
-		if(!needs_hp && !needs_limb && !needs_poison) {
-			showHudNotification("Target does not require medical treatment.");
-			return false;
-		}
-		// Retail: "A Doctor's Bag is required" (log_healRequiresDoctor); no cooldown.
-		if(rpg->doctors_bag_uses <= 0 &&
-		   actor->inventory().find(Item(findProto("doctors_bag", ProtoId::other))) == -1) {
-			showHudNotification("Requires a Doctor item.");
-			return false;
-		}
-		if(!spendSkillAP())
-			return false;
-		sp->consumeSkillKitUse(actor, *rpg, skill_id);
-		if((rand() % 100) < chance) {
-			int delta = 0;
-			if(needs_hp) {
-				int raw_heal = 16 + skill_val / 3 + (rand() % 11);
-				for(int r = 0; r < game::retailPerkRank(*rpg, "Healer"); r++)
-					raw_heal += 4 + rand() % 7; // Healer
-				delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
-				tgt_actor->adjustHitPoints(delta);
-			}
-			bool cured_limb = false;
-			if(trpg && (trpg->crippled_arm || trpg->crippled_leg || trpg->injuries)) {
-				trpg->crippled_arm = false;
-				trpg->crippled_leg = false;
-				trpg->injuries = 0;
-				cured_limb = true;
-			}
-			if(trpg && trpg->poison > 0)
-				trpg->poison = max(0, trpg->poison - 15);
-			sp->awardXP(25, "Doctor");
-			if(cured_limb && delta > 0)
-				showHudNotification(
-					stdFormat("Doctor succeeded: +%d HP and cured crippled limbs.", delta));
-			else if(cured_limb)
-				showHudNotification("Doctor succeeded: crippled limbs treated.");
-			else
-				showHudNotification(stdFormat("Doctor succeeded: healed +%d HP.", delta));
-		} else {
-			showHudNotification("Doctor treatment failed.");
-		}
-		return true;
-	}
-
-	if(skill_id == 9) { // LOCKPICK
-		if(!spendSkillAP())
-			return false;
-		if(Door *door = dynamic_cast<Door *>(target)) {
-			if(!door->isLocked()) {
-				showHudNotification("Door is not locked.");
-			} else if((rand() % 100) < clamp(skill_val - door->lockDifficulty(), 5, 95)) {
-				door->setLocked(false);
-				door->interact(actor);
-				sp->awardXP(25, "Lockpick");
-				showHudNotification("Lockpick succeeded: door unlocked!");
-			} else {
-				showHudNotification("Failed to pick the door lock.");
-			}
+	if(skill_id == int(SkillId::lockpick)) {
+		if(dynamic_cast<Door *>(target) || dynamic_cast<Container *>(target)) {
+			string msg = sp->useLockpick(actor, target);
+			if(!msg.empty())
+				showHudNotification(msg);
 			return true;
 		}
-		if(Container *cont = dynamic_cast<Container *>(target)) {
-			if(!cont->isLocked()) {
-				showHudNotification("Container is not locked.");
-			} else if((rand() % 100) < clamp(skill_val - cont->lockDifficulty(), 5, 95)) {
-				cont->setLocked(false);
-				cont->open();
-				sp->awardXP(25, "Lockpick");
-				showHudNotification("Lockpick succeeded: container unlocked!");
-			} else {
-				showHudNotification("Failed to pick the container lock.");
-			}
-			return true;
-		}
+		// (a nearby lock is picked through useLockpick, which charges the 2 AP)
 		if(!sp->disarmOrInteract())
 			showHudNotification("Lockpick requires a locked door or container.");
 		return true;

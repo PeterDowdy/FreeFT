@@ -2043,6 +2043,36 @@ static void testRules6RetailRound3() {
 	CHECK(retailEncounterAsks(1234, 35, false) && !retailEncounterAsks(1235, 35, false));
 	CHECK(retailEncounterAsks(1240, 41, true) && !retailEncounterAsks(1240, 40, false));
 	CHECK(retailEncounterAsks(99, 100, false));
+
+	// R3.7 skills (measured "~0.6 x skill"; the exe range mean is ~0.7 x skill). Roll: d100 <= min(skill, 95), so 100% fails on 96..100.
+	CHECK(retail::skillRollSucceeds(100, 95) && !retail::skillRollSucceeds(100, 96));
+	CHECK(retail::skillRollSucceeds(20, 20) && !retail::skillRollSucceeds(20, 21));
+	// Lockpick: Chance to Unlock is subtracted (chest 10, skill 23 -> 13%; door 999 never)
+	CHECK(!retail::skillRollSucceeds(23 - 10, 14) && retail::skillRollSucceeds(103 - 10, 50));
+	CHECK(!retail::skillRollSucceeds(103 - 999, 1));
+	// First Aid heals measured on a 130-HP target: 20% -> 12, 50% -> 30/33, 100% -> 63
+	const int fa[][3] = {{20, 12, 12}, {50, 30, 33}, {100, 63, 63}};
+	for(auto &f : fa) {
+		int lo, hi;
+		retail::firstAidHealRange(f[0], 0, true, lo, hi);
+		CHECK(lo <= f[1] && f[2] <= hi);
+	}
+	int lo, hi;
+	retail::firstAidHealRange(100, 0, true, lo, hi);
+	CHECK(lo == 52 && hi == 86);
+	retail::firstAidHealRange(100, 1, false, lo, hi);
+	CHECK(lo == 26 + 4 && hi == 43 + 4);
+	retail::doctorHealRange(60, 0, lo, hi);
+	CHECK(lo == 21 && hi == 34);
+	// heal roll stays in range; the mean draw (u2 = 0.5 -> n = 0) is the middle
+	CHECK(retail::healRoll(52, 86, 1, 0.5f, 0.5f) == 69);
+	for(float u1 : {0.0001f, 0.3f, 1.0f})
+		for(float u2 : {0.0f, 0.5f, 1.0f}) {
+			int v = retail::healRoll(10, 16, 1, u1, u2);
+			CHECK(v >= 10 && v <= 16);
+		}
+	// AP: First Aid 10, Doctor 15, Lockpick 2 (ActionTypes 0x8a8a30, measured R3.7)
+	CHECK(ap_cost::firstAid() == 10 && ap_cost::doctor() == 15 && ap_cost::lockpick() == 2);
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
