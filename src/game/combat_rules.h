@@ -95,6 +95,7 @@ struct HitChanceParams {
 	int target_stance_penalty = 0; // see retailTargetStancePenalty
 	int other_modifier = 0;		// additive situational modifiers (status etc.)
 	int difficulty_modifier = 0; // retailDifficultyHitModifier (player squad <-> AI only)
+	float light = 1.0f;			// light factor L on the free range (see retailLightFactor)
 };
 
 // Retail cap: "No attack can have more than a 95% chance of success" (Manual p.30).
@@ -106,11 +107,21 @@ constexpr int max_hit_chance = 95;
 // (FINDINGS R2.4b: a hunting rifle / sniper rifle at 1 tile shows the base %).
 float retailCloseBonus(float distance);
 float retailCloseBonus(float distance, RetailRangeClass range_class);
-// Range penalty: max(0, 6*d - K*PE - 4), K = 8 Short, 16 Long / Only Long, 20 Scoped
-// (all measured, FINDINGS §4 and R2.4b).
-float retailRangePenalty(float distance, int perception, RetailRangeClass range_class);
+// Range penalty: max(0, 6*d - L*(K*PE + 4)), K = 8 Short, 16 Long / Only Long, 20 Scoped
+// (all measured, FINDINGS §4 and R2.4b); L = light factor (1 in daylight, FINDINGS R3.5).
+float retailRangePenalty(float distance, int perception, RetailRangeClass range_class,
+						 float light = 1.0f);
 // penalty - close bonus (> 0 lowers the chance, < 0 raises it).
-float retailRangeModifier(float distance, int perception, RetailRangeClass range_class);
+float retailRangeModifier(float distance, int perception, RetailRangeClass range_class,
+						  float light = 1.0f);
+
+// Light factor of the hit roll (BOS.exe 0x6164de..0x616546): the light level at the target
+// (0x4f2e40) plus 0.2 per Night Vision rank of the attacker ("reduce the overall darkness level
+// by 20%", perk.txt), clamped to [0, 1]. It scales the penalty-free range only, so point-blank
+// shots are unchanged at night. Retail samples the map's lights; FreeFT uses the campaign clock:
+// daylight 1.0, night 0.49 (MEASURED, FINDINGS R3.5: PE5 free range 7.33 -> 3.6 tiles at 20:11).
+constexpr float retail_night_light = 0.49f;
+float retailLightFactor(bool night, int night_vision_ranks);
 
 // Attacker stance bonus, measured (FINDINGS §5): crouch +5, prone +15.
 int retailShooterStanceBonus(int stance /*0 stand, 1 crouch, 2 prone*/);

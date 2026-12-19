@@ -16,6 +16,7 @@ struct RetailRecruit {
 	string actor_proto;
 	string bio;
 	string pool_tag;		// available once "Modify RecruitPool list" adds this tag
+	int rank_idx = 1;		// the recruit's own ESH Rank (rank index, 0 = Civilian)
 	int min_rank_idx = 1;	// retail rank index (character_rules: 1 = Initiate .. 13 = General)
 	int cost = 0;			// Brotherhood recruits are free
 	int special[7] = {5, 5, 5, 5, 5, 5, 5}; // S, P, E, C, I, A, L

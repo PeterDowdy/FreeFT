@@ -137,7 +137,8 @@ float retailCloseBonus(float distance, RetailRangeClass range_class) {
 	return range_class == RetailRangeClass::short_range ? retailCloseBonus(distance) : 0.0f;
 }
 
-float retailRangePenalty(float distance, int perception, RetailRangeClass range_class) {
+float retailRangePenalty(float distance, int perception, RetailRangeClass range_class,
+						 float light) {
 	// MEASURED (retail_lab/FINDINGS.md §4/8 and R2.4b), d = Euclidean distance in retail tiles:
 	//   rangePen = max(0, 6*d - K*PE - 4), K = 8 Short (MP5), 16 Long (hunting rifle),
 	//   20 Scoped (sniper rifle). Long PE5: 55 up to 14 tiles, 43 at 16, 7 at 22; PE8 d26 31.
@@ -147,13 +148,22 @@ float retailRangePenalty(float distance, int perception, RetailRangeClass range_
 		pe_coeff = 16;
 	else if(range_class == RetailRangeClass::scoped)
 		pe_coeff = 20;
+	// Light (FINDINGS R3.5; BOS.exe 0x61673e: the exe multiplies the whole free range,
+	// PE and weapon range terms together, by L) shrinks the free range.
 	float d = std::max(0.0f, distance) / world_units_per_retail_tile;
-	return std::max(0.0f, 6.0f * d - float(pe_coeff * perception) - 4.0f);
+	float free_range = std::clamp(light, 0.0f, 1.0f) * float(pe_coeff * perception + 4);
+	return std::max(0.0f, 6.0f * d - free_range);
 }
 
-float retailRangeModifier(float distance, int perception, RetailRangeClass range_class) {
-	return retailRangePenalty(distance, perception, range_class) -
+float retailRangeModifier(float distance, int perception, RetailRangeClass range_class,
+						  float light) {
+	return retailRangePenalty(distance, perception, range_class, light) -
 		   retailCloseBonus(distance, range_class);
+}
+
+float retailLightFactor(bool night, int night_vision_ranks) {
+	float ambient = night ? retail_night_light : 1.0f;
+	return std::clamp(ambient + 0.2f * float(std::max(0, night_vision_ranks)), 0.0f, 1.0f);
 }
 
 int retailShooterStanceBonus(int stance) {
@@ -178,12 +188,13 @@ int retailHitChance(const HitChanceParams &p) {
 	// MEASURED (retail_lab/FINDINGS.md §4/5/6/7/8/9):
 	//   hit = skill - AC + closeBonus - rangePen + shooter stance - target stance - aim penalty
 	// skill and AC are 1:1; burst shows the same per-bullet chance as single; capped at 95.
-	// No lighting term: lit vs shaded ground gave the same % at dawn (FINDINGS §8; night maps
-	// not tested). The 37% vs 59% case was a rubble pile partly on the line of fire: partial
-	// obstruction lowers the % a lot (-22 there) but is not quantified (not modelled here).
+	// Light: p.light scales the free range (FINDINGS R3.5, see retailLightFactor); lit vs
+	// shaded ground gave the same % at dawn (§8). The 37% vs 59% case was a rubble pile partly
+	// on the line of fire: partial obstruction lowers the % a lot (-22 there) but is not
+	// quantified (not modelled here).
 	float chance = float(p.skill + p.weapon_accuracy_bonus);
 	if(p.is_ranged)
-		chance -= retailRangeModifier(p.distance, p.perception, p.range_class);
+		chance -= retailRangeModifier(p.distance, p.perception, p.range_class, p.light);
 	chance -= float(std::max(0, p.target_ac));
 	chance -= float(retailAimPenalty(p.aim_zone));
 	chance += float(p.stance_bonus);

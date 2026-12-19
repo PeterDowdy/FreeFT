@@ -53,6 +53,42 @@ float terrainSpeedMult(WorldTerrain) { return 1.0f; }
 
 float terrainEncounterRate(WorldTerrain) { return 1.0f; }
 
+float retailWorldMapVehicleSpeed(const string &vehicle) {
+	string lo = toLower(vehicle);
+	if(lo.empty() || lo.find("none") != string::npos || lo.find("foot") != string::npos)
+		return 1.0f;
+	if(lo.find("apc") != string::npos || lo.find("tank") != string::npos ||
+	   lo.find("nuke") != string::npos)
+		return 2.0f;
+	return 3.0f;
+}
+
+float retailWorldMapSpeedFactor(float vehicle_speed, bool pathfinder) {
+	// 0x6ba8ad..0x6ba8d1: [wm+0x23] * T * 1.75 (0x82daec), * 1.25 (0x809574) with Pathfinder
+	return vehicle_speed * 1.75f * (pathfinder ? 1.25f : 1.0f);
+}
+
+float retailWorldMapFramesPerPixel(float vehicle_speed, bool pathfinder) {
+	// step = dt * 30 (0x80afc0) * S px per frame, dt = 1 / fps
+	float px_per_frame = 30.0f * retailWorldMapSpeedFactor(vehicle_speed, pathfinder) /
+						 retail_wm_nominal_fps;
+	return 1.0f / px_per_frame;
+}
+
+float retailEncounterChancePerFrame(float speed_factor, int max_weight) {
+	float b = float(std::clamp(max_weight, 5, 50));
+	return (b / 10.0f) * 0.004f * speed_factor;
+}
+
+float retailExtraForceChance(int weight_sum) {
+	return float(std::clamp(weight_sum, 5, 50)) * 0.004f;
+}
+
+bool retailEncounterAsks(int rand15, int best_outdoorsman, bool all_good) {
+	int m = all_good ? 50 : 100; // 0x6bc980
+	return (rand15 % m) < best_outdoorsman;
+}
+
 bool rollOutdoorsmanAvoid(int outdoorsman_skill, int luck) {
 	int skill_clamped = std::max(0, std::min(300, outdoorsman_skill));
 	int luck_clamped = std::max(1, std::min(10, luck));
