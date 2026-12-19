@@ -44,7 +44,7 @@ jobs:
         run: python libfwk/tools/configure.py configure -T Release -G ninja-clang-cl
 
       - name: Build
-        run: cmake --build build --parallel 4
+        run: cmake --build build --parallel 4 -- -k 0
 
       - name: Run freeft_tests
         run: .\freeft_tests.exe
@@ -99,7 +99,7 @@ jobs:
             "-DCMAKE_EXE_LINKER_FLAGS=-static-libstdc++ -static-libgcc"
 
       - name: Build
-        run: cmake --build build --parallel 4
+        run: cmake --build build --parallel 4 -- -k 0
 
       - name: Run freeft_tests
         run: ./freeft_tests
@@ -159,7 +159,7 @@ jobs:
         run: cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
 
       - name: Build
-        run: cmake --build build --parallel 4
+        run: cmake --build build --parallel 4 -- -k 0
 
       - name: Run freeft_tests
         run: ./freeft_tests

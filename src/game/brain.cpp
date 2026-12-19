@@ -17,7 +17,12 @@
 #include "game/door.h"
 #include "navi_map.h"
 #include <fwk/math/rotation.h>
+#ifdef _WIN32
+#include <string.h>
+#define strcasecmp _stricmp
+#else
 #include <strings.h>
+#endif
 
 namespace game {
 
