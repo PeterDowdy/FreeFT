@@ -1,10 +1,26 @@
 # Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 # This file is part of libfwk. See license.txt for details.
 
+# Builds prebuilt dependency packages (zips) as workflow artifacts. They are hosted as releases
+# (see dependencies.json and docs/release.md); this workflow never creates releases itself.
+
 name: Build dependencies
 
 on:
   workflow_dispatch:
+    inputs:
+      deps_windows:
+        description: 'Windows packages (JSON list)'
+        type: string
+        default: '["mpg123", "libzip"]'
+      deps_linux:
+        description: 'Linux packages (JSON list)'
+        type: string
+        default: '["mpg123", "libzip"]'
+      deps_macos:
+        description: 'macOS packages (JSON list); libfwk ones can be built here too'
+        type: string
+        default: '["mpg123", "libzip"]'
   workflow_call:
   push:
     branches:
@@ -15,8 +31,9 @@ on:
 
 jobs:
   build-packages:
-    uses: PeterDowdy/libfwk/.github/workflows/build-packages.yml@427a632db883b05fa5f1bbc4e30873bcd57c2493
+    uses: PeterDowdy/libfwk/.github/workflows/build-packages.yml@d16638aa587e7c2703ad650f178c6448a2e698f8
     with:
       libfwk_path: libfwk
-      deps_windows: '["mpg123", "libzip"]'
-      deps_linux: '["mpg123", "libzip"]'
+      deps_windows: ${{ inputs.deps_windows || '["mpg123", "libzip"]' }}
+      deps_linux: ${{ inputs.deps_linux || '["mpg123", "libzip"]' }}
+      deps_macos: ${{ inputs.deps_macos || '["mpg123", "libzip"]' }}

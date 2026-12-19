@@ -28,6 +28,11 @@
   ],
   "conan-recipes": [
     {
+      "platform": "macos",
+      "package": "libzip:1.11.4",
+      "options": [ "shared=False", "with_lzma=False", "with_zstd=False", "with_bzip2=False", "crypto=False" ]
+    },
+    {
       "package": "mpg123:1.31.2",
       "options": [ "shared=False" ]
     },
