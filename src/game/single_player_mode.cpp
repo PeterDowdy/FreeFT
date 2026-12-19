@@ -4498,34 +4498,27 @@ void SinglePlayerMode::refundCommandAttackAP(EntityRef actor_ref, float cost) {
 		rpg->ap = min(rpg->ap + cost, float(effectiveMaxAP(*rpg)));
 }
 
-float SinglePlayerMode::chargeCommandApproachAP(EntityRef actor_ref, float walk_dist) {
+bool SinglePlayerMode::payMoveStep(EntityRef actor_ref, float step_dist, float reserve) {
 	CombatMode mode = campaignState().combat_mode;
-	if(mode != CombatMode::turn_based && mode != CombatMode::itb)
-		return 1.0f;
+	if((mode != CombatMode::turn_based && mode != CombatMode::itb) || step_dist <= 0.0f)
+		return true;
 	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
 	if(!rpg)
-		return 1.0f;
-	float cost = movementAPCost(actor_ref, walk_dist);
-	float share = retailApproachWalkFraction(rpg->ap, cost);
-	rpg->ap = share < 1.0f ? 0.0f : max(0.0f, rpg->ap - cost);
-	return share;
+		return true;
+	auto step = retailMoveStep(rpg->ap, float(effectiveMaxAP(*rpg)),
+							   movementAPCost(actor_ref, step_dist), reserve);
+	rpg->ap = step.ap;
+	return step.walk;
 }
 
-float SinglePlayerMode::chargeMoveAP(EntityRef actor_ref, float walk_dist, float reserve) {
+bool SinglePlayerMode::canStartMove(EntityRef actor_ref, float walk_dist, float reserve) const {
 	CombatMode mode = campaignState().combat_mode;
 	if(mode != CombatMode::turn_based && mode != CombatMode::itb)
-		return 1.0f;
-	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
+		return true;
+	const SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
 	if(!rpg)
-		return 1.0f;
-	float cost = movementAPCost(actor_ref, walk_dist);
-	// the Flexible exemption of spendAP (costs <= 1 AP are free)
-	if(cost <= 1.0f && hasPerkName(*rpg, "Flexible") && rpg->ap >= reserve)
-		return 1.0f;
-	float share = retailMoveWalkFraction(rpg->ap, cost, reserve);
-	if(share > 0.0f)
-		rpg->ap = max(0.0f, rpg->ap - cost * share);
-	return share;
+		return true;
+	return retailMoveWalkFraction(rpg->ap, movementAPCost(actor_ref, walk_dist), reserve) > 0.0f;
 }
 
 bool SinglePlayerMode::chargeCommandAttackAP(EntityRef actor_ref, float cost) {

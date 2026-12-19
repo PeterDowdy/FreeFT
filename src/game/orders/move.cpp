@@ -16,6 +16,7 @@ MoveOrder::MoveOrder(const int3 &target_pos, bool run)
 MoveOrder::MoveOrder(MemoryStream &sr) : OrderImpl(sr) {
 	m_target_pos = net::decodeInt3(sr);
 	sr >> m_please_run;
+	sr >> m_ap_reserve;
 	m_path.load(sr);
 	m_path_pos.load(sr);
 }
@@ -24,6 +25,7 @@ void MoveOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
 	net::encodeInt3(sr, m_target_pos);
 	sr << m_please_run;
+	sr << m_ap_reserve;
 	m_path.save(sr);
 	m_path_pos.save(sr);
 }
@@ -73,8 +75,8 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 			fixPosition();
 			return false;
 		}
-		if(followPath(order.m_path, order.m_path_pos, order.m_please_run && !on_ladder) !=
-		   FollowPathResult::moved)
+		if(followPath(order.m_path, order.m_path_pos, order.m_please_run && !on_ladder,
+					  order.m_ap_reserve) != FollowPathResult::moved)
 			return false;
 
 		// Retail 0x55b5e0: on a ladder the sprite plays StandClimbup while moving up and

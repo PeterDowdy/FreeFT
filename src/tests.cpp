@@ -7,6 +7,7 @@
 #include "game/path.h"
 #include "game/actor.h"
 #include "game/orders/attack.h"
+#include "game/orders/move.h"
 #include <fwk/io/file_system.h>
 #include <set>
 #include "game/retail_barter.h"
@@ -5706,12 +5707,10 @@ static void testFin21AttackCommandRunApMessage() {
 	CHECK(retailCommandRun(1, false, true, true, true));	// sneaking, Silent Running
 	CHECK(retailCommandRun(1, true, false, true, false));	// Shift always runs under Smart Run
 	CHECK(retailCommandRun(1, true, true, false, false));
-	// The approach walk stops when the AP run out
-	CHECK(retailApproachWalkFraction(10.0f, 4.0f) == 1.0f);
-	CHECK(retailApproachWalkFraction(4.0f, 4.0f) == 1.0f);
-	CHECK(fabsf(retailApproachWalkFraction(2.0f, 8.0f) - 0.25f) < 1e-6f);
-	CHECK(retailApproachWalkFraction(0.0f, 8.0f) == 0.0f);
-	CHECK(retailApproachWalkFraction(3.0f, 0.0f) == 1.0f);
+	// The approach walk stops when the AP run out (no reserve)
+	CHECK(retailMoveWalkFraction(10.0f, 4.0f, 0.0f) == 1.0f);
+	CHECK(fabsf(retailMoveWalkFraction(2.0f, 8.0f, 0.0f) - 0.25f) < 1e-6f);
+	CHECK(retailMoveWalkFraction(0.0f, 8.0f, 0.0f) == 0.0f);
 	// The deferred AP charge (bit 4 of the command byte) survives the order stream
 	{
 		AttackOrder order(AttackMode::punch, float3(1, 2, 3));
@@ -5765,7 +5764,6 @@ static void testFin22AltMoveReserve() {
 	CHECK(retailMoveWalkFraction(4.0f, 4.0f, 4.0f) == 0.0f);
 	CHECK(retailMoveWalkFraction(3.0f, 4.0f, 4.0f) == 0.0f);
 	CHECK(fabsf(retailMoveWalkFraction(2.0f, 8.0f, 0.0f) - 0.25f) < 1e-6f);
-	CHECK(retailMoveWalkFraction(2.0f, 8.0f, 0.0f) == retailApproachWalkFraction(2.0f, 8.0f));
 	CHECK(retailMoveWalkFraction(1.0f, 0.0f, 5.0f) == 1.0f);
 	g_passed++; printf("  PASS\n"); }
 
@@ -5842,6 +5840,53 @@ static void testFin22MpReviewSheet() {
 	// The server's bound on the level HP
 	CHECK(mpMaxLevelHP(def, 1) == 0 && mpMaxLevelHP(def, 3) == 2 * retail::hpPerLevel(6, false, 0));
 	CHECK(mpLevelForXP(retail::xpForLevel(4)) == 4 && mpLevelForXP(retail::xpForLevel(4) - 1) == 3);
+	g_passed++; printf("  PASS\n"); }
+
+static void testFin23MoveStepAP() {
+	printf("Testing fin23 TB move AP per step (0x55ba20, 0x56fcf0)...\n");
+	using namespace game;
+	// 0x56fcf0: min(AP + delta, max), below 0.05 -> 0
+	CHECK(fabsf(retailAddAP(5.0f, -1.0f, 10.0f) - 4.0f) < 1e-6f);
+	CHECK(retailAddAP(9.0f, 3.0f, 10.0f) == 10.0f);
+	CHECK(retailAddAP(0.5f, -0.46f, 10.0f) == 0.0f); // 0.04 < 0.05
+	CHECK(retailAddAP(0.5f, -2.0f, 10.0f) == 0.0f);
+	CHECK(fabsf(retailAddAP(0.5f, -0.44f, 10.0f) - 0.06f) < 1e-5f);
+	// A step: paid as it is taken; the reserve stops it first; at 0 AP the move stops
+	auto st = retailMoveStep(5.0f, 10.0f, 1.0f, 0.0f);
+	CHECK(st.walk && fabsf(st.ap - 4.0f) < 1e-6f);
+	st = retailMoveStep(5.0f, 10.0f, 1.0f, 4.0f); // 5 - 1 = 4, not below the reserve
+	CHECK(st.walk && fabsf(st.ap - 4.0f) < 1e-6f);
+	st = retailMoveStep(4.5f, 10.0f, 1.0f, 4.0f); // 3.5 < 4: stop, nothing paid
+	CHECK(!st.walk && st.ap == 4.5f);
+	st = retailMoveStep(0.5f, 10.0f, 1.0f, 0.0f); // paid down to 0, the step not taken
+	CHECK(!st.walk && st.ap == 0.0f);
+	st = retailMoveStep(0.0f, 10.0f, 0.1f, 0.0f);
+	CHECK(!st.walk && st.ap == 0.0f);
+	// A walk of many small steps comes to the same share as the up-front rule (to a step)
+	for(float reserve : {0.0f, 4.0f}) {
+		float ap = 6.0f, cost = 8.0f, step = 0.01f;
+		int steps = 0;
+		for(int n = 0; n < 800; n++) {
+			auto s2 = retailMoveStep(ap, 10.0f, step, reserve);
+			ap = s2.ap;
+			if(!s2.walk)
+				break;
+			steps++;
+		}
+		float share = steps * step / cost;
+		CHECK(fabsf(share - retailMoveWalkFraction(6.0f, cost, reserve)) < 0.01f);
+		CHECK(reserve == 0.0f ? ap == 0.0f : fabsf(ap - reserve) < step + 1e-4f);
+	}
+	// The move order carries its Alt reserve (+0x102f) through the order stream
+	{
+		MoveOrder order(int3(3, 0, 4), true);
+		order.m_ap_reserve = 5.0f;
+		auto saver = memorySaver();
+		order.save(saver);
+		auto loader = memoryLoader(saver.data());
+		MoveOrder loaded(loader);
+		CHECK(loaded.m_ap_reserve == 5.0f && loaded.m_please_run && loaded.m_target_pos == int3(3, 0, 4));
+	}
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
@@ -5946,6 +5991,7 @@ int main() {
 	testFin22EncounterTeams();
 	testFin22AltMoveReserve();
 	testFin22MpReviewSheet();
+	testFin23MoveStepAP();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -923,10 +923,21 @@ float retailMoveWalkFraction(float ap, float move_cost, float reserve) {
 	return budget > 0.0f ? budget / move_cost : 0.0f;
 }
 
-float retailApproachWalkFraction(float ap, float move_cost) {
-	if(move_cost <= 0.0f || ap >= move_cost)
-		return 1.0f;
-	return (ap > 0.0f ? ap : 0.0f) / move_cost;
+float retailAddAP(float ap, float delta, float max_ap) {
+	float v = std::min(ap + delta, max_ap);
+	return v < 0.05f ? 0.0f : v;
+}
+
+RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve) {
+	RetailMoveStep out;
+	out.ap = ap;
+	if(reserve > 0.0f && ap - step_cost < reserve) {
+		out.walk = false;
+		return out;
+	}
+	out.ap = retailAddAP(ap, -step_cost, std::max(max_ap, ap));
+	out.walk = out.ap > 0.0f;
+	return out;
 }
 
 }

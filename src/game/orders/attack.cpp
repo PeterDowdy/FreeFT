@@ -231,23 +231,13 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 				int3 dest;
 				if(!world()->findClosestPos(dest, int3(pos()), encloseIntegral(target_box), ref()))
 					return failOrder();
-				// fin21: the attack pays its AP when it runs (0x54a980), after the move; the move
-				// pays its steps in TB / ITB and stops when the AP run out (0x55ba20)
+				// fin21: the attack pays its AP when it runs (0x54a980), after the move. fin23:
+				// the move pays each step in TB / ITB as it is taken and stops when the AP run
+				// out (0x55ba20, Actor::followPath)
 				if(auto *sp = SinglePlayerMode::activeInstance(); sp && !isClient()) {
 					if(!order.m_command_ap)
 						sp->refundCommandAttackAP(ref(), commandAttackAPCost(order));
 					order.m_command_ap = true;
-					Path path;
-					float walk = retailGridPathLength(float(dest.x) - pos().x, float(dest.z) - pos().z);
-					bool has_path = world()->findPath(path, int3(pos()), dest, ref()) && !path.empty();
-					if(has_path)
-						walk = max(walk, path.length());
-					float share = sp->chargeCommandApproachAP(ref(), walk);
-					if(share < 1.0f && has_path) {
-						PathPos path_pos;
-						path.follow(path_pos, path.length() * share);
-						dest = int3(path.pos(path_pos));
-					}
 				}
 				POrder move_order(new MoveOrder(dest, order.m_command_run));
 				move_order->setFollowup(POrder(order.clone()));
