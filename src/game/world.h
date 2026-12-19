@@ -13,6 +13,8 @@
 #include "game/blood_fx.h"
 #include "game/ladders.h"
 
+class NaviHeightmap;
+
 namespace game {
 
 class Replicator {
@@ -99,6 +101,8 @@ class World {
 	const NaviMap *naviMap(int agent_size) const;
 	const NaviMap *naviMap(EntityRef agent) const;
 	const NaviMap *naviMap(const FBox &agent_box) const;
+	// The agent's map, or the biggest smaller one if the agent does not fit at `pos`
+	const NaviMap *naviMapAt(const FBox &agent_box, const int3 &pos, int filter_collider) const;
 
 	const Grid::ObjectDef *refDesc(ObjectRef) const;
 	const EntityMap::ObjectDef *refEntityDesc(int index) const;
@@ -186,7 +190,12 @@ class World {
 	TileMap &m_tile_map;
 	EntityMap &m_entity_map;
 
-	vector<NaviMap> m_navi_maps;
+	// One navigation map per agent size (2, 3, 4, 7 and the sizes of the units on the map,
+	// created on demand: big units such as brahmin, Phil's bike or B-1000)
+	mutable vector<std::unique_ptr<NaviMap>> m_navi_maps;
+	std::unique_ptr<NaviHeightmap> m_navi_heightmap;
+	void addNaviColliders(NaviMap &) const;
+	const NaviMap *addNaviMap(int agent_size) const;
 	mutable BloodFx m_blood_fx;
 	LadderMap m_ladders;
 

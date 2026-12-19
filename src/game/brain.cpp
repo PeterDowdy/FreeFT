@@ -349,7 +349,10 @@ static bool sameTag(const string &a, const string &b) {
 
 void ActorBrain::setMoveState(const string &type, const string &tag) {
 	m_move_type = type;
-	m_move_tag = tag;
+	// only "Player Move State - WayPoint" sets the Move Target Tag (controller 0x214); the other
+	// move states keep the controller's own tag (Follow follows it)
+	if(type == "Waypoints")
+		m_move_tag = tag;
 	m_route_built = false;
 	m_move_state_synced = true;
 	if(const Actor *a = actor())
@@ -409,7 +412,9 @@ static float3 wanderVector(const Actor &actor, const float3 &dest) {
 
 float ActorBrain::controllerDest(const Actor &actor, float3 &dest) {
 	dest = actor.pos();
-	// The units of the player in the Controller's order; the first one leads a Group Move
+	// The units of the player in the Controller's order; the first one leads a Group Move. The
+	// retail list (0x4df690 walks the player's unit list) is filled as the .mis entities load;
+	// the converter writes the actors in .mis order and the world keeps it (entity index order)
 	vector<const Actor *> units;
 	if(m_group_move || m_move_type == "Follow")
 		for(int n = 0; n < m_world->entityCount(); n++) {
@@ -572,23 +577,35 @@ void ActorBrain::waypointAction(Actor &actor, bool first) {
 						   m_entity_ref);
 		return;
 	} else if(action == "open door" || action == "close door") {
-		// the nearest door in the wanted state
+		// 0x5251c0: the first door of a 3-tile sphere query around the unit's position (here
+		// the nearest one), whatever its state. Open Door uses it if it is closed and not locked
+		// (door +0x1a6 / +0x1a8), Close Door if it is open (locked or not)
+		float radius = ai_waypoint_door_radius_tiles * world_units_per_retail_tile;
+		FBox query(actor.pos() - float3(radius), actor.pos() + float3(radius));
 		vector<ObjectRef> ents;
-		m_world->findAll(ents, actor.boundingBox().enlarge(float3(3, 2, 3) * world_units_per_retail_tile),
-						 {Flags::door});
+		m_world->findAll(ents, query, {Flags::door});
 		const Door *best = nullptr;
 		for(auto &ref : ents)
 			if(const Door *door = m_world->refEntity<Door>(ref);
-			   door && !door->isLocked() && door->isOpened() == (action == "close door") &&
-			   (!best || distance(door->boundingBox(), actor.boundingBox()) <
-							 distance(best->boundingBox(), actor.boundingBox())))
+			   door && distance(door->boundingBox(), FBox(actor.pos(), actor.pos())) <= radius &&
+			   (!best || distance(door->boundingBox(), FBox(actor.pos(), actor.pos())) <
+							 distance(best->boundingBox(), FBox(actor.pos(), actor.pos()))))
 				best = door;
-		if(best) {
+		bool use = best && (action == "close door" ? best->isOpened() :
+													 !best->isOpened() && !best->isLocked());
+		if(use) {
 			m_world->sendOrder(new InteractOrder(best->ref()), m_entity_ref);
 			return;
 		}
+	} else if(action == "punch") {
+		// standing units only (actor vfunc 0x3a4): StandAttackUnarmedOne without a target
+		if(actor.stance() == Stance::stand) {
+			m_world->sendOrder(new LookAtOrder(face ? *face : facing(actor.dirAngle()),
+											   Action::attack),
+							   m_entity_ref);
+			return;
+		}
 	}
-	// "Punch" (StandAttackUnarmedOne without a target) has no FreeFT animation order
 	if(face)
 		m_world->sendOrder(new LookAtOrder(*face), m_entity_ref);
 }
@@ -866,42 +883,147 @@ bool ActorBrain::executeEatCorpse(Actor &actor) {
 	return true;
 }
 
-const Weapon ActorBrain::findBestWeapon() const {
-	Actor *actor = this->actor();
-	if(!actor)
-		return Item::dummyWeapon();
-	;
+// 0x5e6790: relation of `self` towards `other` (-10..10): same retail player 10, else the
+// one-way team alignment (0x505880); FreeFT-only factions: enemies -10, the same faction 10
+int ActorBrain::relationTo(const Actor &self, const Actor &other) const {
+	if(self.retailPlayer() >= 0 && self.retailPlayer() == other.retailPlayer())
+		return 10;
+	const auto &rel = m_world->factions();
+	if(rel.isValid())
+		if(auto t1 = rel.teamOf(self.factionId()), t2 = rel.teamOf(other.factionId()); t1 && t2)
+			return rel.alignmentTowards(*t1, *t2);
+	if(self.factionId() == other.factionId())
+		return 10;
+	return isEnemy(other.factionId()) ? -10 : 0;
+}
 
-	ActorInventory inventory = actor->inventory();
-
-	float target_dist = distance(actor->boundingBox(), m_world->refBBox(m_target));
-
-	inventory.unequip(ItemType::weapon);
-	inventory.unequip(ItemType::ammo);
-
-	Weapon best_weapon = inventory.dummyWeapon();
-	float best_damage = best_weapon.estimateDamage();
-
-	for(int n = 0; n < inventory.size(); n++) {
-		if(inventory[n].item.type() != ItemType::weapon)
+// BaseAI 0x520ac0: every 2 s the unit checks its weapons against the target and picks the
+// fire mode (eval = 0x521f90: flag 0x8000000 = cannot attack: not usable by the unit, or empty
+// with no compatible ammo; byte 0 = hit chance)
+bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgeted) {
+	if(now() - m_weapon_eval_time < ai_weapon_eval_seconds)
+		return false;
+	m_weapon_eval_time = now();
+	auto *sp = SinglePlayerMode::activeInstance();
+	const ActorInventory &inv = actor.inventory();
+	auto spareAmmo = [&](const Weapon &w) {
+		int entry = w.needAmmo() ? inv.findAmmo(w) : -1;
+		return entry == -1 ? 0 : inv[entry].count;
+	};
+	auto usable = [&](int hand) {
+		const Item &item = inv.handItem(hand);
+		if(item.isDummy())
+			return true; // natural weapon (punch)
+		// FreeFT has no CanUseItem requirements (vfunc 0x570) for items already in a hand; a
+		// non-weapon in hand is left alone
+		if(item.type() != ItemType::weapon)
+			return true;
+		Weapon w(item);
+		return !w.needAmmo() || inv.handAmmo(hand).count > 0 || spareAmmo(w) > 0;
+	};
+	auto rangeTiles = [&](const Weapon &w) {
+		float r = 0.0f;
+		for(auto mode : all<AttackMode>)
+			if(w.attackModes() & mode)
+				r = max(r, w.proto().maxRange(mode));
+		return r / world_units_per_retail_tile;
+	};
+	auto send = [&](Order *order) {
+		if(!budgeted || (sp && sp->consumeEnemyTurnAP(m_entity_ref, 2.0f)))
+			m_world->sendOrder(order, m_entity_ref);
+		else
+			delete order;
+		return true;
+	};
+	int active = inv.activeHand(), other = 1 - active;
+	// A. a weapon in hand that cannot attack goes back to the backpack (vfunc 0x50c)
+	if(!usable(active))
+		return send(new UnequipItemOrder(ItemType::weapon, active));
+	// B. hand swap (vfunc 0x53c)
+	if(!inv.handEmpty(other) &&
+	   aiSwapsHands(true, usable(other), rangeTiles(inv.handWeapon(active)),
+					rangeTiles(inv.handWeapon(other)), frand()))
+		return send(EquipItemOrder::selectHand(other));
+	// C. 0x5224c0: the backpack weapon with the best hit chance (later ones win ties); it is
+	// equipped only if it reaches farther than the active weapon. FreeFT: no ground items.
+	Weapon weapon = inv.weapon();
+	int best = -1;
+	float best_chance = 0.0f;
+	for(int n = 0; n < inv.size(); n++) {
+		const Item &item = inv[n].item;
+		if(item.type() != ItemType::weapon || !actor.canEquipItem(item))
 			continue;
-
-		Weapon weapon = inventory[n].item;
-		if(weapon.needAmmo() && inventory.findAmmo(weapon) == -1)
+		Weapon w(item);
+		if(w.needAmmo() && spareAmmo(w) == 0)
 			continue;
-
-		float damage = weapon.estimateDamage();
-
-		if(target_dist < 8.0f && !weapon.hasMeleeAttack())
-			continue;
-
-		if(actor->canEquipItem(inventory[n].item) && damage > best_damage) {
-			best_weapon = weapon;
-			best_damage = damage;
+		float chance = actor.estimateHitChance(w, &target);
+		if(chance >= best_chance) {
+			best_chance = chance;
+			best = n;
 		}
 	}
+	if(best != -1 && rangeTiles(weapon) < rangeTiles(Weapon(inv[best].item)))
+		return send(new EquipItemOrder(inv[best].item));
 
-	return best_weapon;
+	// D. Cyborg General (vfunc 0x13c): cycles the fire mode whenever its ammo total moved
+	int total = inv.ammo().count + spareAmmo(weapon);
+	if(actor.proto().id == "cyborg_general") {
+		if(m_general_ammo == -1) {
+			m_general_ammo = total;
+			m_burst = false; // mode 0
+		}
+		float ra = frand(), rb = frand();
+		if(std::abs(m_general_ammo - total) >= aiGeneralModeThreshold(ra, rb)) {
+			m_burst = !m_burst && (weapon.attackModes() & AttackMode::burst);
+			m_general_ammo = total;
+			m_reposition = true; // +0x21a
+		}
+		return false;
+	}
+	// E. vfunc 0x6ec: the max-output mode (burst); fewer than 10 spare rounds: fewest rounds
+	m_burst = bool(weapon.attackModes() & AttackMode::burst);
+	if(!m_burst)
+		return false;
+	if(spareAmmo(weapon) < 10) {
+		m_burst = false;
+		return false;
+	}
+	// Friendly-fire check (0x526a30 area ahead of the unit, range + 3 tiles): enemies add their
+	// hit chance, friends subtract it (relation * -0.1 * chance); below 0: single shots
+	float range = weapon.proto().maxRange(AttackMode::burst) + 3.0f * world_units_per_retail_tile;
+	float3 from = actor.boundingBox().center(), to = target.boundingBox().center();
+	float3 dir = to - from;
+	if(length(dir) < 0.001f)
+		return false;
+	dir = dir / length(dir);
+	float acc = 0.0f;
+	vector<ObjectRef> ents;
+	float3 center = from + dir * range;
+	m_world->findAll(ents, FBox(center - float3(range), center + float3(range)), {Flags::actor});
+	for(auto &ref : ents) {
+		const Actor *e = m_world->refEntity<Actor>(ref);
+		if(!e || e == &actor || e->isDying() || e->isDead())
+			continue;
+		int rel = relationTo(actor, *e);
+		if(rel == 0)
+			continue;
+		float chance = const_cast<Actor &>(actor).estimateHitChance(weapon, e);
+		int hit = clamp(int(chance * 100.0f), 0, 95);
+		if(e != &target) {
+			// 0x617b90: bystanders within the burst angle, at most 40 %
+			float3 to_e = e->boundingBox().center() - from;
+			if(length(to_e) < 0.001f)
+				continue;
+			float angle = std::acos(clamp(dot(to_e / length(to_e), dir), -1.0f, 1.0f)) / pi;
+			if(!aiBurstAngleGate(angle, false))
+				continue;
+			hit = min(hit, 40);
+		}
+		acc += aiBurstFireTerm(rel, hit);
+	}
+	if(acc < 0.0f)
+		m_burst = false; // vfunc 0x6f0
+	return false;
 }
 
 void ActorBrain::onImpact(DamageType, float damage, const float3 &force, EntityRef source) {
@@ -946,19 +1068,20 @@ void ActorBrain::findActors(int faction_id, const float3 &range, vector<EntityRe
 	}
 }
 
-// 0x5206f0: alignment of the unit's team towards the candidate's (0x505880; the one-way matrix
-// in retail, here the lower direction), the controller's threat-list value of the candidate,
-// distance and the Kill Unit tag (+0x1b9)
+// 0x5206f0: alignment of the unit's team towards the candidate's (0x5e6790 -> 0x505880: the
+// one-way matrix value, row = the unit's team; the same retail player is 10), the controller's
+// threat-list value of the candidate, distance and the Kill Unit tag (+0x1b9). A candidate the
+// unit's team does not dislike scores 0, even if the candidate's team is hostile to it (retail).
 float ActorBrain::targetScore(const Actor &actor, const Actor &cand) const {
 	if(!isEnemy(cand.factionId()))
 		return 0.0f;
-	int align = -10;
+	int align = -10; // FreeFT-only enemy factions (no retail team)
 	const auto &rel = m_world->factions();
 	if(rel.isValid())
 		if(auto t1 = rel.teamOf(factionId()), t2 = rel.teamOf(cand.factionId()); t1 && t2)
-			align = rel.alignment(*t1, *t2);
-	if(align >= 0)
-		align = -10; // FreeFT-only enemy factions (no retail team)
+			align = rel.alignmentTowards(*t1, *t2);
+	if(actor.retailPlayer() >= 0 && actor.retailPlayer() == cand.retailPlayer())
+		align = 10;
 	int events = 0;
 	for(auto &rec : m_controller_events)
 		if(rec.source == cand.ref() &&
@@ -978,7 +1101,13 @@ void ActorBrain::evaluateTarget(const Actor &actor) {
 	for(int n = (int)m_known_enemies.size() - 1; n >= 0; n--)
 		if(const Actor *a = m_world->refEntity<Actor>(m_known_enemies[n]); !a || a->isDying())
 			m_known_enemies.erase(m_known_enemies.begin() + n);
-	vector<EntityRef> cands = {m_target, nearestThreat(actor)};
+	// +0x21b (set from the start and by a dodge, cleared when Attack starts): with 50 % and the
+	// Attack floor down the unit skips its current target and the controller's nearest threat;
+	// the known enemies still set the threat value, but the target is dropped (retail quirk)
+	bool full = !m_dodged || !aiTargetUpdateDropsTarget(true, frand(), attackFloor());
+	vector<EntityRef> cands;
+	if(full)
+		cands = {m_target, nearestThreat(actor)};
 	cands.insert(cands.end(), m_known_enemies.begin(), m_known_enemies.end());
 	EntityRef best;
 	float best_score = 0.0f;
@@ -992,6 +1121,8 @@ void ActorBrain::evaluateTarget(const Actor &actor) {
 			best = ref;
 		}
 	}
+	if(!full)
+		best = EntityRef();
 	if(best != m_target)
 		m_failed_orders = 0;
 	m_target = best;
@@ -1055,7 +1186,8 @@ void ActorBrain::think() {
 		m_move_state_synced = true;
 		if(const AIMoveState *ms = sp->triggerVM().aiMoveStateOf(*actor)) {
 			m_move_type = ms->type;
-			m_move_tag = ms->tag;
+			if(ms->type == "Waypoints")
+				m_move_tag = ms->tag;
 			m_route_built = false;
 		}
 	}
@@ -1186,17 +1318,10 @@ void ActorBrain::think() {
 		if(actor) {
 			const ActorInventory &inventory = actor->inventory();
 			const Weapon &weapon = inventory.weapon();
-			const Weapon &best_weapon = findBestWeapon();
-
-			if(weapon != best_weapon) {
-				if(!enemy_turn_budgeted || sp->consumeEnemyTurnAP(m_entity_ref, 2.0f)) {
-					if(best_weapon.isDummy())
-						m_world->sendOrder(new UnequipItemOrder(ItemType::weapon), m_entity_ref);
-					else
-						m_world->sendOrder(new EquipItemOrder(best_weapon), m_entity_ref);
-				}
-				return;
-			}
+			// 0x520ac0: weapon / fire-mode evaluation every 2 s
+			if(Actor *target = m_world->refEntity<Actor>(m_target))
+				if(evaluateWeapons(*actor, *target, enemy_turn_budgeted))
+					return;
 
 			if(weapon.needAmmo() && inventory.ammo().count == 0) {
 				for(int n = 0; n < inventory.size(); n++)
@@ -1318,8 +1443,9 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 	m_hold_fire_until = -1.0;
 
 	if(weapon.hasRangedAttack()) {
-		auto mode = (weapon.attackModes() & AttackMode::burst) ? AttackMode::burst :
-																 Maybe<AttackMode>();
+		// fire mode left by the weapon evaluation (0x520ac0)
+		auto mode = m_burst && (weapon.attackModes() & AttackMode::burst) ? AttackMode::burst :
+																			  Maybe<AttackMode>();
 		float dist = distance(actor.boundingBox(), target->boundingBox());
 		float range = weapon.range(mode ? *mode : AttackMode::single);
 		float chance = actor.estimateHitChance(weapon, target);
