@@ -35,7 +35,9 @@ tag. A release is not made for a failed build: fix it, move the tag, push it aga
 
 `release` can also be started by hand (Actions, release, Run workflow, or
 `gh workflow run release.yml --ref <branch>`). It then only builds the packages, as workflow
-artifacts, and publishes nothing.
+artifacts, and publishes nothing. GitHub offers this only once `release.yml` is on the default
+branch (`main`); the tag trigger works from any branch, since a tag push runs the workflow file
+of the tagged commit.
 
 Only tags matching `retail-parity-v*` publish. The `main` line has no release tag pattern yet;
 to publish it, add its pattern (e.g. `v*`) to `release.yml`, next to `retail-parity-v*`, and to
@@ -51,7 +53,7 @@ the `if:` of its `publish` job.
   `default_server.cfg` (taken with `git archive`, so nothing that was converted or written into
   the working tree gets in);
 * `README.txt` (from `tools/release/README.txt`): requirements and first steps;
-* `licenses/`: libfwk and the code it includes, SDL3, MoltenVK;
+* `licenses/`: libfwk and the code it includes; MoltenVK on macOS;
 * Windows: the Visual C++ runtime DLLs (`msvcp140.dll`, `vcruntime140.dll`,
   `vcruntime140_1.dll`);
 * macOS: `libMoltenVK.dylib` (Vulkan on Metal), from the MoltenVK release set by

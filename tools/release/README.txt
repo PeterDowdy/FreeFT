@@ -76,7 +76,7 @@ SDL3 (zlib), OpenAL Soft (LGPL 2), mpg123 (LGPL 2.1), libzip (BSD 3-clause), Fre
 license), Ogg / Vorbis (BSD 3-clause), shaderc / glslang / SPIRV-Tools (Apache 2.0 and others)
 and zlib (zlib); on macOS also MoltenVK (Apache 2.0, libMoltenVK.dylib), and on Windows the
 Microsoft Visual C++ runtime DLLs. licenses/ has the license texts of libfwk and the code it
-includes, SDL3 and MoltenVK. The source code of FreeFT and libfwk, and the exact library
+includes (and of MoltenVK on macOS). The source code of FreeFT and libfwk, and the exact library
 versions, are at https://github.com/PeterDowdy/FreeFT.
 
 Fallout Tactics is a game by Micro Forte, published by Interplay. Its data is not part of FreeFT.
