@@ -406,6 +406,15 @@ class Controller {
 	string m_encounter_label;	  // forces named in the retail encounter prompt
 	int m_travel_from_idx = 0;
 	int m_travel_to_idx = 0;
+	// The leg in retail world-map pixels (the squad can start at an encounter spot or a fired
+	// special's marker, and travel to a marker)
+	float2 m_travel_from_px, m_travel_to_px;
+	// Retail encounter flash (0x6bcaa0): the squad icon alternates encounter / encounterALT
+	// every 180 ms, then the encounter is applied (special loaded, or prompt / load)
+	bool m_wm_flash = false;
+	float m_wm_flash_time = 0.0f;
+	bool m_wm_flash_special = false, m_wm_flash_ask = false;
+	string m_wm_flash_map, m_wm_flash_label;
 	string m_travel_target_map;
 	string m_encounter_map;
 	string m_hud_toast;

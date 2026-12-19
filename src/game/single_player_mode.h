@@ -288,6 +288,10 @@ struct CampaignState {
 	float world_map_return_x = -1.0f;
 	float world_map_return_y = -1.0f;
 	vector<string> seen_special_encounters;
+	// Fired specials / traders (FINDINGS R7.1): retail adds a marker (0x6bcc72) at the squad's
+	// position when the special loads, truncated to int, keyed by lower-case map file. The
+	// marker stays on the world map (green circle + name) and re-enters the map when clicked.
+	std::map<string, int2> special_markers;
 	vector<string> vehicle_trunk;
 	std::set<string> hired_recruits;
 	// Retail campaign tables (bos.cam): tags added by "Modify RecruitPool list" and
@@ -451,6 +455,20 @@ class SinglePlayerMode : public GameMode {
 	};
 	void worldMapEntered();
 	void beginWorldMapTravel(const string &from_map, const string &to_map, float leg_px);
+	// Leg between two world-map pixel positions (a fired special's marker or the spot where the
+	// squad met an encounter); the map names are for the marker checks only
+	void beginWorldMapTravelPx(float2 from_px, float2 to_px, const string &from_map,
+							   const string &to_map);
+	// World-map pixel position of a location: a core location's bos.cam Loc, or a fired
+	// special's marker; none for unplaced specials and unknown maps
+	static Maybe<float2> worldMapLocationPx(const string &map);
+	// The squad's position on the world map while it is not travelling: the location of
+	// `cur_map`, else the spot where it met the last encounter (world_map_return)
+	static Maybe<float2> worldMapSquadPx(const string &cur_map);
+	// Map file under data/maps matching `map` case-insensitively (retail names such as
+	// missionz03.xml are converted as MissionZ03.xml); empty if none
+	static string resolveMapFile(const string &map);
+	float2 worldMapPos() const { return m_wm_pos; }
 	WorldMapTravel worldMapTravelAdvance(double real_seconds);
 	WorldMapEncounter worldMapEncounterRoll(float2 pos, float speed, bool explorer,
 											int best_outdoorsman);

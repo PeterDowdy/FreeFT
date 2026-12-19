@@ -115,6 +115,19 @@ int retailForcePick(const vector<Pair<int>> &weights, int rand15, const Enabled 
 int retailLandscapePick(const vector<Pair<int>> &weights, int count, int rand15);
 
 
+// Encounter flash (0x6bb06f / 0x6bcaa0): when a special or a force fires, a repeating 180 ms
+// timer (0x8aeb28) bumps a counter starting at 1; the squad icon is gui/misc/worldm/encounter
+// on odd counts and encounterALT on even ones (0x6bc20b); once the counter passes 7 the
+// special map loads (0x6bcbb2) or the force prompt / pull-in runs. So the flash lasts 7 ticks.
+constexpr float retail_wm_flash_tick = 0.18f;
+constexpr int retail_wm_flash_last_count = 7;
+inline int retailEncounterFlashCount(float seconds) {
+	return 1 + int(std::max(0.0f, seconds) / retail_wm_flash_tick);
+}
+inline bool retailEncounterFlashDone(float seconds) {
+	return retailEncounterFlashCount(seconds) > retail_wm_flash_last_count;
+}
+
 vector<string> discoverSpecialEncounterMaps(const string &maps_dir = "data/maps");
 
 

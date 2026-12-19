@@ -16,6 +16,8 @@
 #include "game/retail_campaign.h"
 #include "game/trigger_vm.h"
 #include "game/single_player_mode.h"
+#include "game/save_info.h"
+#include "game/world_map.h"
 #include "game/turret.h"
 #include "game/world.h"
 #include "navi_map.h"
@@ -2099,6 +2101,7 @@ void printUsage(const char *prog) {
 		   "  --force <name>   Inject a retail random force (campaign.txt) into missionY maps\n"
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
+		   "  --specials <map> World-map special / trader firing and marker checks (retail7 R7.1)\n"
 		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
 		   "  --ladders <map|all> Climb every ladder of the map up and down\n"
 		   "  --navi <map|all> Every actor stands on its navi map and reaches its route\n"
@@ -2106,6 +2109,134 @@ void printUsage(const char *prog) {
 		   prog);
 }
 
+}
+
+// camp16 (retail7 FINDINGS R7.1): every special / trader has exactly one bos.cam cell; walking
+// through it fires the special within a few px, with no prompt; the marker is the squad's
+// position truncated to int, it is saved, and the special never fires again. Z27 has no cell.
+int testSpecialEncounters(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-78s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	struct Measured {
+		const char *map;
+		int cx, cy;
+	};
+	// FINDINGS R7.1 table (campaign.txt `specials` order); Z27 has no cell
+	static const Measured s_cells[] = {
+		{"missionz01.xml", 32, 11}, {"missionz02.xml", 57, 28}, {"missionz03.xml", 43, 21},
+		{"missionz04.xml", 29, 21}, {"missionz05.xml", 17, 19}, {"missionz06.xml", 53, 17},
+		{"missionz07.xml", 56, 14}, {"missionz08.xml", 47, 18}, {"missionz09.xml", 37, 25},
+		{"missionz10.xml", 33, 18}, {"missionz11.xml", 23, 26}, {"missionz12.xml", 36, 31},
+		{"missionz14.xml", 44, 29}, {"missionz15.xml", 47, 13}, {"missionz16.xml", 27, 24},
+		{"missionz17.xml", 40, 19}, {"missionz18.xml", 43, 25}, {"missionz19.xml", 60, 21},
+		{"missionz20.xml", 26, 18}, {"missionz21.xml", 22, 8},	{"missionz22.xml", 49, 10},
+		{"missionz23.xml", 61, 7},	{"missionz24.xml", 51, 20}, {"missionz25.xml", 32, 26},
+		{"missionz26.xml", 16, 23}, {"missionz27.xml", -1, -1}, {"missiont01.xml", 50, 12},
+		{"missiont02.xml", 58, 18}, {"missiont03.xml", 40, 28}, {"missiont04.xml", 32, 30},
+	};
+	const auto &wdata = RetailWorldData::instance();
+	if(!wdata.hasCells()) {
+		check(false, "data/campaign/world_cells.txt loaded");
+		return failures;
+	}
+	// The cells' special weights: one cell per special, Z 40 / T 80
+	vector<vector<int3>> found(30);
+	for(int cx = 0; cx < 65; cx++)
+		for(int cy = 0; cy < 34; cy++)
+			if(const auto *cell = wdata.cell(float2(cx * 75 + 1, cy * 75 + 1)))
+				for(auto &[idx, w] : cell->specials)
+					if(idx >= 0 && idx < 30)
+						found[idx].push_back(int3(cx, cy, w));
+	for(int i = 0; i < 30; i++) {
+		const auto &m = s_cells[i];
+		bool trader = m.map[7] == 't';
+		bool ok = m.cx < 0 ? found[i].empty() :
+							 found[i].size() == 1 && found[i][0] == int3(m.cx, m.cy, trader ? 80 : 40);
+		check(ok, format("% cell %", m.map, m.cx < 0 ? string("none") : format("% % (w %)", m.cx, m.cy, trader ? 80 : 40)));
+	}
+
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	if(!sp) {
+		check(false, "single player mode");
+		return failures;
+	}
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state.seen_special_encounters.clear();
+	state.special_markers.clear();
+	// Random forces off, so only the specials can fire
+	for(int f = 0; f < retail::g_force_count; f++)
+		state.random_force_enabled[retail::g_forces[f].name] = 0;
+	std::srand(1234);
+
+	// Walk 50 px east from 5 px inside the cell's west edge, middle row (the lab's route)
+	auto walk = [&](float2 start, float dir) {
+		sp->beginWorldMapTravelPx(start, start + float2(50.0f * dir, 0.0f), "", "");
+		SinglePlayerMode::WorldMapTravel tr;
+		for(int n = 0; n < 4000; n++) {
+			tr = sp->worldMapTravelAdvance(0.01);
+			if(tr.enc.fired || tr.arrived || tr.stopped)
+				break;
+		}
+		return tr;
+	};
+	int fired = 0;
+	float max_px = 0.0f;
+	for(int i = 0; i < 30; i++) {
+		const auto &m = s_cells[i];
+		if(m.cx < 0)
+			continue;
+		// Z23's west edge is impassable: the lab entered it from the east (4620 562)
+		float dir = string(m.map) == "missionz23.xml" ? -1.0f : 1.0f;
+		float2 start(dir > 0.0f ? m.cx * 75 + 5.0f : m.cx * 75 + 70.0f, m.cy * 75 + 37.5f);
+		auto tr = walk(start, dir);
+		float2 pos = sp->worldMapPos();
+		string key = m.map;
+		auto it = state.special_markers.find(key);
+		bool ok = tr.enc.fired && tr.enc.special && !tr.enc.ask &&
+				  toLower(tr.enc.map) == key && it != state.special_markers.end() &&
+				  it->second == int2(int(pos.x), int(pos.y)) && it->second.x / 75 == m.cx &&
+				  it->second.y / 75 == m.cy &&
+				  std::find(state.seen_special_encounters.begin(), state.seen_special_encounters.end(),
+							key) != state.seen_special_encounters.end() &&
+				  state.world_map_return_x == pos.x && state.world_map_return_y == pos.y;
+		float px = (pos.x - start.x) * dir;
+		max_px = max(max_px, px);
+		fired += ok ? 1 : 0;
+		check(ok, format("% fires (% px in), marker % %", m.map, px,
+						 it != state.special_markers.end() ? it->second.x : -1,
+						 it != state.special_markers.end() ? it->second.y : -1));
+		// The map loads by its converted (case-preserving) file name
+		check(!tr.enc.map.empty() && fs::exists(fs::path("data/maps") / tr.enc.map),
+			  format("% resolves to data/maps/%", m.map, tr.enc.map));
+		// Once fired it is out of the list: the same walk again only arrives
+		auto again = walk(start + float2(30.0f * dir, 0.0f), dir);
+		check(!again.enc.fired && (again.arrived || again.stopped), format("% does not fire again", m.map));
+	}
+	check(fired == 29, format("29 specials fired (%), furthest % px into the cell", fired, max_px));
+	check(max_px < 30.0f, "each fired within a few px of travel");
+	// The world map's position of a fired special and of the squad standing on it
+	auto z03 = SinglePlayerMode::worldMapLocationPx("MissionZ03.xml");
+	check(z03 && *z03 == float2(state.special_markers["missionz03.xml"]),
+		  "Z03's location is its marker");
+	// Saved and loaded with the campaign
+	auto markers = state.special_markers;
+	string slot = "camp16_specials_check";
+	bool saved_ok = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+	state.special_markers.clear();
+	string loaded_map;
+	bool loaded_ok = saved_ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map);
+	check(loaded_ok && state.special_markers == markers,
+		  format("% markers saved and loaded", (int)markers.size()));
+	std::error_code ec;
+	fs::remove(saveFilePath(slot), ec);
+	state = saved;
+	return failures;
 }
 
 int main(int argc, char **argv) {
@@ -2160,6 +2291,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Retail team checks on %s:\n", argv[a + 1]);
 			int failures = testRetailTeams(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--specials") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Special encounter checks on %s:\n", argv[a + 1]);
+			int failures = testSpecialEncounters(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--bunker-vehicles") == 0 && a + 1 < argc) {
