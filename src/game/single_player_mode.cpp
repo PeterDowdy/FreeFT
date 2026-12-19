@@ -7971,7 +7971,21 @@ void SinglePlayerMode::tick(double time_diff) {
 					int range = retailTrapDetectRange(eff_per, pc_rpg.skills[(int)SkillId::traps],
 													  tr->trapDifficulty(), tr->trapSkillRoll());
 					float dist = distance(pc_actor->boundingBox(), tr->boundingBox());
-					if(dist < float(range) * retail_tile_units) {
+					// Trap::Think (0x5cdf80) also needs line of sight from the trap to the unit
+					// (0x553790 -> unit visibility 0x4ff340): no detection through walls
+					auto trapInSight = [&] {
+						const FBox &pb = pc_actor->boundingBox(), &tb = tr->boundingBox();
+						float3 eye(pb.center().x, pb.max().y - 1.0f, pb.center().z);
+						float3 spot(tb.center().x, tb.min().y + 1.0f, tb.center().z);
+						float len = distance(eye, spot);
+						if(len <= 1.0f)
+							return true;
+						Intersection hit = m_world.trace(
+							Segment3F(eye, spot),
+							{Flags::wall_tile | Flags::door | Flags::occluding, pc_actor->ref()});
+						return !hit || hit.distance() + 1.0f >= len;
+					};
+					if(dist < float(range) * retail_tile_units && trapInSight()) {
 						m_detected_traps.insert(trap_idx);
 						// log_trapFound: "<user> discovered an active <thing>."
 						string thing = "trap";
