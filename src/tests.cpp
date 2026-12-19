@@ -1179,28 +1179,9 @@ void testRetailCombatRules() {
 	CHECK(aiNatureFromName("Coward") == AINature::coward);
 	CHECK(aiNatureFromName("aggressor") == AINature::aggressor);
 	CHECK(aiNatureFromName("nonsense") == AINature::def);
-	// starting 4 + Aggressor 8 + tookDamage 8
-	CHECK(aiDemeanourWeight(AINature::aggressor, AIEvent::took_damage, AIDemeanour::attack) == 20);
-	// starting 2 + Coward 5 + overrideFlee 20
-	CHECK(aiDemeanourWeight(AINature::coward, AIEvent::override_flee, AIDemeanour::move_flee) == 27);
-	CHECK(aiDemeanourWeight(AINature::dummy, AIEvent::see_target, AIDemeanour::attack) == 0);
-	{
-		bool only_attack[ai_demeanour_count] = {};
-		only_attack[(int)AIDemeanour::attack] = true;
-		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.99f, only_attack) ==
-			  AIDemeanour::attack);
-		bool none[ai_demeanour_count] = {};
-		CHECK(aiChooseDemeanour(AINature::def, AIEvent::see_target, 0.5f, none) ==
-			  AIDemeanour::count);
-		bool attack_flee[ai_demeanour_count] = {};
-		attack_flee[0] = attack_flee[1] = true;
-		// Coward/tookDamage: attack 4+2+8=14, flee 2+5+4=11 -> roll 0.0 attack, 0.99 flee
-		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.0f, attack_flee) ==
-			  AIDemeanour::attack);
-		CHECK(aiChooseDemeanour(AINature::coward, AIEvent::took_damage, 0.99f, attack_flee) ==
-			  AIDemeanour::move_flee);
-	}
-
+	CHECK(aiStartingWeight(AIDemeanour::attack) == 4);
+	CHECK(aiNatureWeight(AINature::aggressor, AIDemeanour::attack) == 8);
+	CHECK(aiEventWeight(AIEvent::override_flee, AIDemeanour::move_flee) == 20);
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -2580,16 +2561,102 @@ static void testLast10RetailTerms() {
 	// Looter seeCorpse: only MiscEatCorpse (aitable Looter 8 + seeCorpse 8) and MiscInvestigate
 	// carry weight; with eat-corpse allowed and every other demeanour off it is always picked
 	{
-		bool allowed[ai_demeanour_count] = {};
-		allowed[(int)AIDemeanour::misc_eat_corpse] = true;
-		CHECK(aiDemeanourWeight(AINature::looter, AIEvent::see_corpse, AIDemeanour::misc_eat_corpse) > 0);
-		CHECK(aiChooseDemeanour(AINature::looter, AIEvent::see_corpse, 0.99f, allowed) ==
-			  AIDemeanour::misc_eat_corpse);
+		// Looter seeCorpse: MiscInvestigate 0.3 + 0.7 * 0.56 = 0.692, MiscEatCorpse 0.64; once
+		// investigate cannot start (reset to 0.3) eating the corpse is on top
+		AIDemeanourWeights w;
+		w.init(AINature::looter);
+		w.onEvent(AIEvent::see_corpse);
+		CHECK(w.top() == AIDemeanour::misc_investigate);
+		CHECK(std::abs(w.weight(AIDemeanour::misc_eat_corpse) - 0.64f) < 1e-4f);
+		w.reset(AIDemeanour::misc_investigate, false);
+		CHECK(w.top() == AIDemeanour::misc_eat_corpse);
 		CHECK(aiNatureFromName("Looter") == AINature::looter);
 	}
 	// First Aid crit failure slot 6: second Winded slot, counts as Winded
 	CHECK(Actor::injury_winded_any == (Actor::injury_winded | Actor::injury_winded2));
 	CHECK(Actor::naturalHealInjuries(Actor::injury_winded2, 1.0, false, 0, 0, 1.0f) == 0);
+	g_passed++; printf("  PASS\n"); }
+
+void testAi9DemeanourWeights() {
+	printf("[TEST] ai9: retail demeanour weights, Move State priority, Communicate, Recoil...\n");
+	using namespace game;
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+	// 0x51f360 decay scale clamp((P - 5) * 0.2 + 1, 0.2, 1.4)
+	CHECK(near(aiDecayFactor(0), 0.2f));
+	CHECK(near(aiDecayFactor(5), 1.0f));
+	CHECK(near(aiDecayFactor(7), 1.4f));
+	CHECK(near(aiDecayFactor(10), 1.4f));
+	CHECK(near(aiDecayFactor(4), 0.8f));
+	// init: base = starting * 0.1, at rest MoveWander (0.5) is on top
+	AIDemeanourWeights w;
+	w.init(AINature::def);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.4f));
+	CHECK(w.top() == AIDemeanour::move_wander);
+	// seeTarget, Default: Attack 0.4 + 0.6 * (0.6 * 0.5) = 0.58
+	w.onEvent(AIEvent::see_target);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.58f));
+	CHECK(near(w.weight(AIDemeanour::move_flee), 0.28f));
+	CHECK(near(w.weight(AIDemeanour::misc_trigger_alarm), 0.4f)); // Default has no alarm pref
+	CHECK(w.top() == AIDemeanour::attack);
+	// decay: 0.04 / 7 per second times the factor; P = 5: 0.08 / 7 after 2 s
+	AIDemeanourWeights d = w;
+	d.decay(2.0f, 5, false);
+	CHECK(near(d.weight(AIDemeanour::attack), 0.58f - 0.08f / 7.0f));
+	// never below base; Attack floor 0.65 while a threat is recent
+	d.decay(1000.0f, 10, false);
+	CHECK(near(d.weight(AIDemeanour::attack), 0.4f));
+	AIDemeanourWeights f = w;
+	f.decay(1.0f, 0, true);
+	CHECK(near(f.weight(AIDemeanour::attack), 0.65f));
+	CHECK(near(aiAttackFloorSeconds(10, 0), 30.0f));
+	CHECK(near(aiAttackFloorSeconds(5, 10), 7.5f));
+	// start bump 0.3: 0.58 + 0.42 * 0.3 * 0.5
+	w.bump(AIDemeanour::attack, 0.3f);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.58f + 0.42f * 0.15f));
+	// reset (k = 0): back to base
+	w.reset(AIDemeanour::attack, false);
+	CHECK(near(w.weight(AIDemeanour::attack), 0.4f));
+	CHECK(w.top() == AIDemeanour::move_wander);
+	// Squeeler sees a target: MiscTriggerAlarm 0.4 + 0.6 * 0.7 = 0.82 beats Attack
+	AIDemeanourWeights q;
+	q.init(AINature::squeeler);
+	q.onEvent(AIEvent::see_target);
+	CHECK(q.top() == AIDemeanour::misc_trigger_alarm);
+	CHECK(near(q.topWeight(), 0.82f));
+	// Coward: one seeTarget leaves Attack (0.472) under MoveWander (0.5)
+	AIDemeanourWeights c;
+	c.init(AINature::coward);
+	c.onEvent(AIEvent::see_target);
+	CHECK(near(c.weight(AIDemeanour::attack), 0.472f));
+	CHECK(c.top() == AIDemeanour::move_wander);
+	// Dummy: no nature preference, events change nothing
+	AIDemeanourWeights z;
+	z.init(AINature::dummy);
+	z.onEvent(AIEvent::took_damage);
+	CHECK(near(z.weight(AIDemeanour::attack), 0.4f));
+	// RepairBot's MiscAssistHeal starts at 1.0; MoveCover can never get on top
+	AIDemeanourWeights r;
+	r.init(AINature::repair_bot);
+	CHECK(r.top() == AIDemeanour::misc_assist_heal);
+	for(int n = 0; n < ai_nature_count; n++)
+		for(int e = 0; e < ai_event_count; e++)
+			CHECK(aiEventWeight(AIEvent(e), AIDemeanour::move_cover) == 0 &&
+				  aiNatureWeight(AINature(n), AIDemeanour::move_cover) == 0);
+	// Turn-based pass (0x513024): top weight <= 0.5 and P < 7
+	CHECK(aiPassesTurn(0.5f, 0));
+	CHECK(!aiPassesTurn(0.58f, 0));
+	CHECK(!aiPassesTurn(0.5f, 7));
+	// Communicate radius C * C + 2 tiles
+	CHECK(near(aiCommunicateRadiusTiles(5), 27.0f));
+	CHECK(near(aiCommunicateRadiusTiles(0), 2.0f));
+	// Recoil: damage > maxHP / 10 or idle
+	CHECK(retailRecoils(6, 59, false));
+	CHECK(!retailRecoils(5, 59, false));
+	CHECK(retailRecoils(1, 59, true));
+	CHECK(!retailRecoils(0, 59, true));
+	// Controller defaults
+	CHECK(ai_default_aggression == 10 && ai_default_move_priority == 0 &&
+		  ai_default_communicate == 10);
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
@@ -2642,6 +2709,7 @@ int main() {
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
 	testLast10RetailTerms();
+	testAi9DemeanourWeights();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

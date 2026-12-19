@@ -512,6 +512,9 @@ class SinglePlayerMode : public GameMode {
 	void setAimZone(int zone, const Actor *actor = nullptr);
 	void setAimZone(AimZone z, const Actor *actor = nullptr) { setAimZone(int(z), actor); }
 	bool applyVehicleHullDamage(EntityRef pc_ref, float raw_damage);
+	// Retail radiation of units outside the squad (Glowing One aura, radiation zones)
+	void updateNpcRadiation(double time_diff);
+	void doseNpcsAround(const Actor &source, float radius);
 	bool fireVehicleCannon(const float3 &target_pos);
 	void customizeLeader(const string &name, int s, int p, int e, int c, int i, int a, int l,
 						 int tag0, int tag1, int tag2);
