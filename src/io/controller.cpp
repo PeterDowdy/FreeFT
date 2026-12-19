@@ -3762,22 +3762,25 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 		// Manual "Vehicle Combat": a Tool Kit and the Repair skill). FreeFT's vehicles are not
 		// entities, so the click position picks the squad's vehicle.
 		float3 vpos;
+		EntityRef zone;
 		bool on_vehicle = false;
-		if(sp->vehicleWorldPos(vpos)) {
-			if(!target && m_has_skill_click_pos)
-				on_vehicle = distance(m_skill_click_pos.xz(), vpos.xz()) < 14.0f;
-			else if(target && target->ref() == sp->parkedVehicleZone())
-				on_vehicle = true;
+		if(target && dynamic_cast<const Trigger *>(target) &&
+		   static_cast<const Trigger *>(target)->classId() == TriggerClassId::vehicle_zone) {
+			zone = target->ref() == sp->parkedVehicleZone() ? EntityRef() : target->ref();
+			on_vehicle = sp->vehicleZonePos(zone, vpos);
+		} else if(!target && m_has_skill_click_pos) {
+			on_vehicle = sp->vehicleAt(m_skill_click_pos, 14.0f, zone, vpos);
 		}
 		m_has_skill_click_pos = false;
 		if(on_vehicle) {
 			if(distance(actor->pos().xz(), vpos.xz()) > 24.0f) {
 				m_pending_vehicle_repair = true;
+				m_pending_repair_zone = zone;
 				m_world->sendOrder(new MoveOrder(int3(vpos), true), m_actor_ref);
 				showHudNotification("Moving into range to use skill...");
 				return true;
 			}
-			string msg = sp->repairVehicle(actor);
+			string msg = sp->repairVehicle(actor, zone);
 			if(!msg.empty())
 				showHudNotification(msg);
 			return !msg.empty();
@@ -5383,11 +5386,11 @@ void Controller::update(double time_diff) {
 		auto *sp = singlePlayerMode();
 		Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
 		float3 vpos;
-		if(!sp || !pc_act || pc_act->isDead() || !sp->vehicleWorldPos(vpos)) {
+		if(!sp || !pc_act || pc_act->isDead() || !sp->vehicleZonePos(m_pending_repair_zone, vpos)) {
 			m_pending_vehicle_repair = false;
 		} else if(distance(pc_act->pos().xz(), vpos.xz()) <= 24.0f) {
 			m_pending_vehicle_repair = false;
-			string msg = sp->repairVehicle(pc_act);
+			string msg = sp->repairVehicle(pc_act, m_pending_repair_zone);
 			if(!msg.empty())
 				showHudNotification(msg);
 		} else if(pc_act->currentOrder() == OrderTypeId::idle) {
@@ -7390,11 +7393,22 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 								  exit_col);
 				lbl_font.draw(canvas, pt + float2(-18.0f, -24.0f),
 							  {(IColor)FColor(0.55f, 1.0f, 0.60f, 0.96f), ColorId::black}, "[EXIT]");
-			} else if(cid == TriggerClassId::vehicle_zone && !vs_tr.active && !drew_parked_vehicle) {
-				int vhp = vs_tr.hp > 0 ? vs_tr.hp : 250;
-				int vmax_hp = vs_tr.max_hp > 0 ? vs_tr.max_hp : 250;
-				drawParkedVehicleMarker(center, SinglePlayerMode::campaignState().vehicle, vhp,
-										vmax_hp, vs_tr.dir_angle);
+			} else if(cid == TriggerClassId::vehicle_zone && !vs_tr.active &&
+					  (!drew_parked_vehicle || !trig->tag().empty())) {
+				// Motor-pool / map vehicles carry their type in the zone tag; HP from the pool
+				const auto &camp = SinglePlayerMode::campaignState();
+				string vtype = trig->tag().empty() ? camp.vehicle :
+													 SinglePlayerMode::canonicalVehicleType(trig->tag());
+				int vmax_hp = 0, seats = 0;
+				SinglePlayerMode::vehicleStatsForType(vtype, vmax_hp, seats);
+				if(vs_tr.max_hp > 0 && trig->tag().empty())
+					vmax_hp = vs_tr.max_hp;
+				int vhp = vmax_hp;
+				if(auto it = camp.vehicle_pool_hp.find(vtype); it != camp.vehicle_pool_hp.end() && it->second > 0)
+					vhp = min(it->second, vmax_hp);
+				else if(vs_tr.hp > 0 && trig->tag().empty())
+					vhp = vs_tr.hp;
+				drawParkedVehicleMarker(center, vtype, vhp, max(1, vmax_hp), vs_tr.dir_angle);
 				drew_parked_vehicle = true;
 			}
 		}

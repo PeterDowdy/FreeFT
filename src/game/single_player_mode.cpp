@@ -2757,6 +2757,41 @@ bool SinglePlayerMode::vehicleWorldPos(float3 &out) const {
 	return false;
 }
 
+bool SinglePlayerMode::vehicleZonePos(EntityRef zone, float3 &out) const {
+	if(!zone)
+		return vehicleWorldPos(out);
+	const Trigger *vz = m_world.refEntity<Trigger>(zone);
+	if(!vz || !vz->isActive() || vz->classId() != TriggerClassId::vehicle_zone)
+		return false;
+	out = vz->boundingBox().center();
+	return true;
+}
+
+bool SinglePlayerMode::vehicleAt(const float3 &pos, float radius, EntityRef &zone,
+								 float3 &center) const {
+	float3 vpos;
+	if(m_vehicle.active && vehicleWorldPos(vpos) && distance(pos.xz(), vpos.xz()) < radius) {
+		zone = {};
+		center = vpos;
+		return true;
+	}
+	float best = radius;
+	bool found = false;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Trigger *tr = m_world.refEntity<Trigger>(n);
+		if(!tr || !tr->isActive() || tr->classId() != TriggerClassId::vehicle_zone)
+			continue;
+		float3 c = tr->boundingBox().center();
+		if(float d = distance(pos.xz(), c.xz()); d < best) {
+			best = d;
+			zone = tr->ref() == m_parked_vehicle_zone ? EntityRef() : tr->ref();
+			center = c;
+			found = true;
+		}
+	}
+	return found;
+}
+
 bool SinglePlayerMode::vehicleNeedsRepair() const {
 	float3 pos;
 	if(!vehicleWorldPos(pos) || m_vehicle.type.empty() || m_vehicle.max_hp <= 0)
@@ -2776,12 +2811,25 @@ bool SinglePlayerMode::vehicleNeedsRepair() const {
 //   (no XP), else "repaired for N" and clamp(N, 15, 150) XP.
 // Vehicles whose "Requires Repair Object" flag is set (the mission 19 tank) need a specific
 // item; FreeFT's map vehicles carry no such flag.
-string SinglePlayerMode::repairVehicle(Actor *user) {
+string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
 	if(!rpg || user->isDead())
 		return "";
+	// A parked vehicle other than the squad's keeps its HP in the motor pool
+	string pool_type;
+	if(const Trigger *vz = zone ? m_world.refEntity<Trigger>(zone) : nullptr; vz && !vz->tag().empty())
+		if(string t = canonicalVehicleType(vz->tag()); t != "None (On Foot)")
+			pool_type = t;
+	int pool_hp = 0, pool_max = 0, seats = 0;
+	if(!pool_type.empty()) {
+		vehicleStatsForType(pool_type, pool_max, seats);
+		auto it = campaignState().vehicle_pool_hp.find(pool_type);
+		pool_hp = it != campaignState().vehicle_pool_hp.end() && it->second > 0 ? min(it->second, pool_max) : pool_max;
+	}
 	string name = combat_text::actorName(user);
-	string thing = m_vehicle.type.empty() ? string("Vehicle") : m_vehicle.type;
+	string thing = !pool_type.empty()	? pool_type :
+				   m_vehicle.type.empty() ? string("Vehicle") :
+											m_vehicle.type;
 	auto line = [&](const char *key, const char *fallback, int amount = 0) {
 		string text = locale::get(key, fallback);
 		auto sub = [&](const string &tag, const string &val) {
@@ -2795,7 +2843,7 @@ string SinglePlayerMode::repairVehicle(Actor *user) {
 	};
 	if(!chargeSkillAP(*rpg, int(SkillId::repair)))
 		return "";
-	if(!vehicleNeedsRepair())
+	if(pool_type.empty() ? !vehicleNeedsRepair() : pool_hp >= pool_max)
 		return line("log_repairDoesntNeed", "<thing> does not need repairing.");
 	// Skill with the kit's effect (Super Tool Kit +30); FreeFT has no hand slot for skill
 	// items, so the best repair item anywhere in the inventory is used.
@@ -2809,6 +2857,14 @@ string SinglePlayerMode::repairVehicle(Actor *user) {
 	retail::vehicleRepairRange(skill, lo, hi);
 	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
 	int amount = retail::healRoll(lo, hi, 1, rand01(), rand01()) + 1;
+	if(!pool_type.empty()) {
+		pool_hp = min(pool_max, pool_hp + amount);
+		campaignState().vehicle_pool_hp[pool_type] = pool_hp;
+		if(pool_hp >= pool_max)
+			return line("log_repairFull", "<thing> was fully repaired.");
+		awardXP(retailSkillXP(amount), "Repair", user->ref());
+		return line("log_repair", "<thing> was repaired for <amount> points of damage.", amount);
+	}
 	m_vehicle.hp = min(m_vehicle.max_hp, m_vehicle.hp + amount);
 	if(canonicalVehicleType(campaignState().vehicle) == canonicalVehicleType(m_vehicle.type))
 		campaignState().vehicle_hp = m_vehicle.hp;

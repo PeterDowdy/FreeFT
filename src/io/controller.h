@@ -189,6 +189,7 @@ class Controller {
 	float3 m_skill_click_pos;
 	bool m_has_skill_click_pos = false;
 	bool m_pending_vehicle_repair = false;
+	game::EntityRef m_pending_repair_zone;
 	bool m_show_cursor_hit_chance;
 	float m_cursor_hit_chance;
 

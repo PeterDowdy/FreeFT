@@ -369,9 +369,13 @@ class SinglePlayerMode : public GameMode {
 	// The squad's vehicle on this map (driven, or parked in its vehicle zone): its position
 	bool vehicleWorldPos(float3 &out) const;
 	bool vehicleNeedsRepair() const;
+	// Vehicle under a world position (the squad's vehicle or a parked motor-pool / map
+	// vehicle zone); `zone` empty means the squad's vehicle
+	bool vehicleAt(const float3 &pos, float radius, EntityRef &zone, float3 &center) const;
+	bool vehicleZonePos(EntityRef zone, float3 &out) const;
 	// Retail Repair skill on the vehicle (BOS.exe 0x58b4c0): AP, repair item use, roll, HP;
 	// returns the reason.txt log line ("" if the AP were refused)
-	string repairVehicle(Actor *user);
+	string repairVehicle(Actor *user, EntityRef zone = {});
 	static string canonicalVehicleType(const string &name);
 	static void vehicleStatsForType(const string &name, int &out_max_hp, int &out_seats);
 	bool storeInVehicleTrunk(int inv_idx);
