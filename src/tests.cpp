@@ -5,6 +5,8 @@
 #include "game/ladders.h"
 #include "game/path.h"
 #include "game/actor.h"
+#include <fwk/io/file_system.h>
+#include <set>
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
 #include "game/breakable.h"
@@ -2921,6 +2923,66 @@ static void testRules9BinaryAnswers() {
 	CHECK(retail_stunt_man_mult == 0.75f);
 	g_passed++; printf("  PASS\n"); }
 
+void testArt9RetailActorSprites() {
+	printf("[TEST] art9: unique retail actor sprites, BOS.exe armour sprite combos, item maps...\n");
+	using namespace game::retail;
+
+	// Unique mission / encounter sprites get their own protos (Kerr is no citizen_male)
+	auto kerr = mapActorSprite("sprites/items/Mission Specific/Mission23/Wounded Merchant.spr");
+	CHECK(kerr && Str(kerr->proto_id) == "wounded_merchant");
+	auto ghost = mapActorSprite("sprites/items/Mission Specific/Random Encounters/BrahminGhost.spr");
+	CHECK(ghost && Str(ghost->proto_id) == "brahmin_ghost");
+	auto b1000 = mapActorSprite("sprites/items/Mission Specific/Random Encounters/BrahminTerminator.spr");
+	CHECK(b1000 && Str(b1000->proto_id) == "brahmin_terminator");
+	auto jar = mapActorSprite("sprites/items/Mission Specific/Mission25/BrainJarSW.spr");
+	CHECK(jar && Str(jar->proto_id) == "brain_jar");
+	CHECK(mapActorSprite("sprites/Tileset Sprites/Robotic/CryoMed Monitor 02 SW.spr"));
+	CHECK(retail_media::retailRaceIndex("wounded_merchant") == 45);
+	CHECK(retail_media::retailRaceIndex("mutant_test_subject") == 34);
+
+	// BOS.exe 0x628980: armour sprite per race; humans in Brahmin armour, ghouls in Power
+	CHECK(hasActorArmour("male", "brahmin_armour"));
+	CHECK(hasActorArmour("raider_male", "metal_armour"));
+	CHECK(hasActorArmour("reaver_female", "leather_armour_mk2"));
+	CHECK(hasActorArmour("ghoul", "power_armour_mk2"));
+	CHECK(hasActorArmour("ghoul", "environmental_armour"));
+	CHECK(!hasActorArmour("ghoul", "leather_armour"));
+	CHECK(!hasActorArmour("mutant", "metal_armour"));
+	CHECK(hasActorArmour("mutant", "diablo_plate"));
+
+	// The converter's Actor_armours list matches data/tables.fods
+	auto fods = fwk::loadFile("data/tables.fods");
+	CHECK(fods);
+	if(fods) {
+		string text(fods->begin(), fods->end());
+		auto begin = text.find("table:name=\"Actor_armours\"");
+		auto end = text.find("<table:table ", begin + 1);
+		CHECK(begin != string::npos);
+		std::set<string> sheet_ids;
+		for(auto pos = text.find("<text:p>", begin); pos < end; pos = text.find("<text:p>", pos + 1)) {
+			auto close = text.find("</text:p>", pos);
+			string value = text.substr(pos + 8, close - pos - 8);
+			if(value.find(':') != string::npos && value.find(' ') == string::npos)
+				sheet_ids.insert(value);
+		}
+		std::set<string> code_ids;
+		for(auto *row : actorArmourRows())
+			code_ids.insert(row);
+		CHECK(sheet_ids == code_ids);
+		CHECK(sheet_ids.size() >= 100);
+	}
+
+	// Brahmin armour and the Detonator (TrapTrigger: mission06 Gen_Det, mission11 Defcon_Detonator)
+	auto brahmin = mapItem("z19_brahminarmor", "");
+	CHECK(brahmin && Str(brahmin->proto_id) == "brahmin_armour");
+	auto det = mapItem("mis06_detonator", "");
+	CHECK(det && Str(det->proto_type) == "other" && Str(det->proto_id) == "detonator");
+	auto det11 = mapItem("mis11_defcon_detonator", "");
+	CHECK(det11 && Str(det11->proto_id) == "detonator");
+	auto uber = mapItem("mis26_uberweapon", "");
+	CHECK(uber && Str(uber->proto_id) == "barnaky_gun");
+	g_passed++; printf("  PASS\n"); }
+
 void testAi9DemeanourWeights() {
 	printf("[TEST] ai9: retail demeanour weights, Move State priority, Communicate, Recoil...\n");
 	using namespace game;
@@ -3158,6 +3220,7 @@ int main() {
 	testMp9RetailMpRules();
 	testSave9SaveHeader();
 	testLast10RetailTerms();
+	testArt9RetailActorSprites();
 	testAi9DemeanourWeights();
 	testBurst9RetailBurstRules();
 	testWorld9BloodFx();

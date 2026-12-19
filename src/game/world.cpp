@@ -372,6 +372,10 @@ bool World::isVisible(const float3 &eye_pos, EntityRef target_ref, EntityRef ign
 	if(!target)
 		return false;
 	const FBox &box = target->boundingBox();
+	// An eye at the target's centre or on one of its sample points has nothing to trace (and a
+	// zero-length segment has no ray: Grid::traceCoherent would dereference an empty Maybe)
+	if(distanceSq(eye_pos, box.center()) < 1e-6f)
+		return true;
 
 	// An eye at (or inside) the target, or a non-finite position, gives degenerate segments that
 	// Grid::traceCoherent cannot turn into rays (fatal "Dereferencing empty Maybe")
