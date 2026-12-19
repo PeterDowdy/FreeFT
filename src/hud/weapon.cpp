@@ -75,12 +75,13 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		}
 		if(res::retailFonts())
 			use_label = toUpper(use_label);
+		// The item picture is drawn over the bay's texts (r3_inv, r6_bays_q2: the stimpak over
+		// "USE ON"). Kits show their AP in either bay, at the bay's intensity (R6.1: an inactive
+		// First Aid kit "USE ON" "10AP"); stimpaks never show AP (m_use_ap -1).
 		label_font.draw(out, label_area,
 						{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top},
 						use_label);
-		// The other hand's item shows no AP and is drawn over its label (r3_inv, r3_loot,
-		// r3_barter1: the hand2 stimpak / lockpicks)
-		if(m_use_ap >= 0 && m_active_hand)
+		if(m_use_ap >= 0)
 			label_font.draw(out, label_area,
 							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
 							format("%AP", m_use_ap));
@@ -103,8 +104,14 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		}
 
 		float2 pos = (float2)(int2)(rect.center() - size / 2);
-		out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(pos, pos + size), uv_rect);
+		// The inactive bay draws its texts first and the weapon over them (r6_bays_fs_crop:
+		// the knife over "3AP")
+		auto drawPicture = [&] {
+			out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
+			out.addFilledRect(FRect(pos, pos + size), uv_rect);
+		};
+		if(m_active_hand)
+			drawPicture();
 
 		// Render current attack mode (+ aimed zone if active) and AP cost
 		AttackMode active_mode = AttackMode::single;
@@ -165,7 +172,7 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 
 		int aim_zone = 0;
 		const auto *sp = game::SinglePlayerMode::activeInstance();
-		if(sp)
+		if(sp && m_active_hand)
 			aim_zone = sp->aimZone(actor);
 		static const char *s_aim_names[6] = {"", "Head", "Eyes", "Arms", "Legs", "Groin"};
 		int clamped_aim = clamp(aim_zone, 0, 5);
@@ -178,7 +185,9 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 			ap_cost = clamped_aim != 0 ? 4 : 3;
 
 		if(sp)
-			ap_cost = sp->weaponAPCost(actor, active_mode, clamped_aim);
+			ap_cost = m_active_hand ?
+						  sp->weaponAPCost(actor, active_mode, clamped_aim) :
+						  sp->weaponAPCost(actor, active_mode, 0, false, &m_weapon);
 
 		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
 		// Retail draws the mode and AP cost in fnt_large
@@ -186,12 +195,15 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		FontStyle mode_style{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top};
 		sfont.draw(out, label_rect, mode_style, mode_text);
 
-		// The other hand shows no AP cost (retail shots show none on the inactive bay; the
-		// cost would be the active hand's)
+		// The inactive bay shows its own weapon's AP too, at half intensity (retail R6.1:
+		// Farsight's Hand2 knife "SWING" "3AP")
 		FontStyle ap_style{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom};
-		if(m_active_hand)
-			sfont.draw(out, label_rect, ap_style, format("%AP", ap_cost));
+		sfont.draw(out, label_rect, ap_style, format("%AP", ap_cost));
 		drawStackCount();
+		if(!m_active_hand) {
+			drawPicture();
+			out.setMaterial({});
+		}
 
 		if(m_weapon.proto().max_ammo > 0) {
 			// Retail vertical ammo bar inside a recessed dark channel along the right edge
@@ -224,12 +236,16 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 	} else {
 		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
 		FRect label_rect(rect.min() + float2(6.0f, 4.0f), rect.max() - float2(6.0f, 4.0f));
+		// Empty hand: the natural weapon (Hand1 punch, Hand2 kick) and its AP in either bay
+		// (R6.1 r6_bays_after: "STRONG KICK" "4AP")
+		string label = m_unarmed_label.empty() ? string(locale::get("mode_punch", "Punch")) :
+												 m_unarmed_label;
 		sfont.draw(out, label_rect,
 				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::top},
-				   toUpper(locale::get("mode_punch", "Punch")));
-		if(m_active_hand)
-			sfont.draw(out, label_rect,
-					   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom}, "3AP");
+				   toUpper(label));
+		sfont.draw(out, label_rect,
+				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
+				   format("%AP", m_unarmed_ap >= 0 ? m_unarmed_ap : 3));
 	}
 
 	if(actor && !actor->isDead() && actor->stance() == Stance::prone && is_melee) {

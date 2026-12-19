@@ -283,13 +283,18 @@ void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_fr
 //   hurts the ramming vehicle itself (the only other effect is the VehHit sound, vfunc 0x70(7)).
 // - 0x613bb0: one round, flags |= KnockOver (4), damage multiplier 1.0 (clamped 0.2..2.5).
 //   The critical multiplier 0x61d2a0 is 1, x2 only with flag bit 1, which a ram never sets.
-// - ammo Full Metal Jacket (vehicle vfunc 0x6c4): damage x1.0, armour x0.85.
-// - 0x612cd4: a crouching (vfunc 0x3a8, stance "Crouch") or prone (0x3ac, "Prone") target
-//   closer than 2.0 (0x7fded8, distance 0x61bbc0) gets flag bit 0: Threshold and Resist 0.
+// - ammo Full Metal Jacket (vehicle vfunc 0x6c4): damage x1.0.
+// - **No armour at all** (sp16 re-decode): 0x612170 builds the target's DT / DR keys as the
+//   attack's damage-type name (vfunc 0x6bc) + "Thresh" / "Resist" and reads them with 0x60dd70.
+//   A vehicle's 0x6bc is the Entity default 0x50f860, which returns the empty string, so the
+//   keys are "Thresh" / "Resist". 0x60dd70 only knows the 26 names of table 0x8a41a0
+//   (normalThresh ... levelsPerPerk) and returns 0 for anything else: Threshold 0, Resist 0
+//   for every target, armour and Toughness included. (0x612cd4's crouch / prone < 2 bypass
+//   therefore changes nothing for a ram.) Retail quirk, measured: FINDINGS R6.5 (n 95,
+//   bosLeather): Pilot 0 0/1, Pilot 30 0-2, Pilot 90 0-3, Pilot 150 6-9 = the raw roll.
 // - final damage x the vehicle's damageMulti (+0x5a9, 1.0 on every retail .ent).
-// Returns the per-round damage before difficulty (combat_rules retailDamageRoll / Armour).
-int retailRamDamage(int pilot, bool running, float u, float dt, int resist_pct, bool target_low,
-					float surface_distance);
+// Returns the per-round damage before difficulty: the raw roll of retailVehicleRamRange.
+int retailRamDamage(int pilot, bool running, float u);
 
 // Vehicle arriving in a bunker (FINDINGS R5.1, measured in B01-B05): placed at the bunker's
 // SinglePlayerSpawn + a fixed per-vehicle offset in retail (x, z) units: APC (-1.75, -0.25),

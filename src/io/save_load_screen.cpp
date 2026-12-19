@@ -169,6 +169,10 @@ const SaveLoadScreen::Entry *SaveLoadScreen::selected() const {
 	return m_selected >= 0 && m_selected < (int)m_entries.size() ? &m_entries[m_selected] : nullptr;
 }
 
+bool SaveLoadScreen::deleteGreyed() const { return !selected() || selected()->slot.empty(); }
+
+string SaveLoadScreen::selectedSlot() const { return selected() ? selected()->slot : string(); }
+
 FRect SaveLoadScreen::panelRect(float2 vp_size) const {
 	float2 size(800.0f, 600.0f);
 	float2 tl = vmax(float2(0.0f), vfloor((vp_size - size) * 0.5f));
@@ -304,34 +308,40 @@ Maybe<SaveLoadScreen::Request> SaveLoadScreen::takeRequest() {
 // ---------------------------------------------------------------------------------------------
 // Input
 
-namespace {
-	FRect slPopupRect(float2 vp) {
-		float w = 360.0f, h = 170.0f;
-		float2 tl(std::floor((vp.x - w) * 0.5f), std::floor((vp.y - h) * 0.5f));
-		return FRect(tl, tl + float2(w, h));
-	}
-	FRect slPopupButton(const FRect &box, int idx, bool single) {
-		float bw = 125.0f, bh = 24.0f;
-		float y = box.ey() - bh - 14.0f;
-		if(single)
-			return FRect(float2(box.center().x - bw * 0.5f, y),
-						 float2(box.center().x + bw * 0.5f, y + bh));
-		float gap = 24.0f;
-		float x = box.center().x - bw - gap * 0.5f + idx * (bw + gap);
-		return FRect(float2(x, y), float2(x + bw, y + bh));
-	}
-	FRect slEditRect(const FRect &box) {
-		return FRect(box.x() + 20, box.y() + 62, box.ex() - 20, box.y() + 84);
-	}
+// Retail popups over the save screen (R6.2 shots, positions relative to the 800x600 panel):
+// - Description: gui/back/input_single (330x175) at (251, 253): an empty title plate, the
+//   "Description" strip, the black edit well (24,96)-(304,115), OK (23,127) / CANCEL (172,127)
+//   (r6_save_desc, r6_save_desc_focus);
+// - messages and confirms: gui/back/Error (402x199) at (200, 214) with the text centred in
+//   orange in its screen, OK alone at (153,167), YES / NO at (70,167) / (235,167)
+//   (r6_save_invalid2, r6_save_overwrite; the same box as the world-map encounter prompt).
+FRect SaveLoadScreen::popupBoxRect() const {
+	if(m_popup.kind == Popup::edit)
+		return px(251, 253, 251 + 330, 253 + 175);
+	return px(200, 214, 200 + 402, 214 + 199);
+}
+
+FRect SaveLoadScreen::popupButtonRect(int idx) const {
+	FRect box = popupBoxRect();
+	float2 at = m_popup.kind == Popup::edit	   ? float2(idx == 0 ? 23 : 172, 127) :
+				m_popup.kind == Popup::message ? float2(153, 167) :
+												 float2(idx == 0 ? 70 : 235, 167);
+	return FRect(box.min() + at, box.min() + at + float2(125, 24));
+}
+
+FRect SaveLoadScreen::popupEditRect() const {
+	FRect box = popupBoxRect();
+	return FRect(box.min() + float2(24, 96), box.min() + float2(304, 115));
 }
 
 void SaveLoadScreen::popupMouseDown(float2 pos) {
-	float2 vp = m_panel.size() + m_panel.min() * 2.0f;
-	FRect box = slPopupRect(vp);
 	bool single = m_popup.kind == Popup::message;
-	if(slInRect(pos, slPopupButton(box, 0, single))) {
+	if(m_popup.kind == Popup::edit && slInRect(pos, popupEditRect())) {
+		m_popup.edit_focused = true;
+		m_popup.edit_select_all = true;
+	} else if(slInRect(pos, popupButtonRect(0))) {
 		acceptPopup();
-	} else if(!single && slInRect(pos, slPopupButton(box, 1, false))) {
+	} else if(!single && slInRect(pos, popupButtonRect(1))) {
 		m_popup = {};
 	}
 }
@@ -437,9 +447,13 @@ void SaveLoadScreen::keyDown(int key) {
 			acceptPopup();
 		} else if(key == InputKey::esc) {
 			m_popup = {};
-		} else if(key == InputKey::backspace && m_popup.kind == Popup::edit) {
-			if(!m_popup.edit_text.empty())
+		} else if(key == InputKey::backspace && m_popup.kind == Popup::edit &&
+				  m_popup.edit_focused) {
+			if(m_popup.edit_select_all)
+				m_popup.edit_text.clear();
+			else if(!m_popup.edit_text.empty())
 				m_popup.edit_text.pop_back();
+			m_popup.edit_select_all = false;
 		}
 		return;
 	}
@@ -448,8 +462,12 @@ void SaveLoadScreen::keyDown(int key) {
 }
 
 void SaveLoadScreen::textChar(int ch) {
-	if(m_popup.kind != Popup::edit || ch < 32 || ch >= 127)
+	if(m_popup.kind != Popup::edit || !m_popup.edit_focused || ch < 32 || ch >= 127)
 		return;
+	if(m_popup.edit_select_all) {
+		m_popup.edit_text.clear();
+		m_popup.edit_select_all = false;
+	}
 	if(m_popup.edit_text.size() < 40)
 		m_popup.edit_text.push_back(char(ch));
 }
@@ -531,51 +549,57 @@ void SaveLoadScreen::drawEntry(Canvas2D &canvas, const Entry &entry, FRect row,
 }
 
 void SaveLoadScreen::drawButton(Canvas2D &canvas, const FRect &btn, const char *label,
-								float2 mouse_pos) const {
+								float2 mouse_pos, bool greyed) const {
 	auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-	bool hovered = m_popup.kind == Popup::none && slInRect(mouse_pos, btn);
+	bool hovered = !greyed && m_popup.kind == Popup::none && slInRect(mouse_pos, btn);
+	// Greyed (r6_save0: DELETE while New Save Game is selected): grey plate, dark lamp, grey
+	// label
+	FColor tint = greyed ? FColor(0.62f, 0.66f, 0.72f, 1.0f) : FColor(1.0f, 1.0f, 1.0f, 1.0f);
 	if(auto bar = res::getGuiTexture("btn/small/1"))
-		slDrawTex(canvas, bar, btn);
+		slDrawTex(canvas, bar, btn, tint);
 	float led_w = btn.width() * (27.0f / 125.0f);
 	if(auto led = res::getGuiTexture("btn/small/up"))
 		slDrawTex(canvas, led,
-				  FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
+				  FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f),
+				  greyed ? FColor(0.25f, 0.25f, 0.25f, 1.0f) : FColor(1.0f, 1.0f, 1.0f, 1.0f));
+	Color col = greyed ? Color(150, 150, 150) : hovered ? Color(255, 220, 80) : Color(196, 160, 40);
 	btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
-				  {hovered ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
-				   HAlign::center, VAlign::center},
-				  label);
+				  {col, ColorId::black, HAlign::center, VAlign::center}, label);
 }
 
 void SaveLoadScreen::drawPopup(Canvas2D &canvas, float2 mouse_pos) const {
 	if(m_popup.kind == Popup::none)
 		return;
-	float2 vp = float2(canvas.viewport().size());
-	FRect box = slPopupRect(vp);
-	// Generic retail window (def_style.cfg panel colours) + WarningBox title strip
-	slFill(canvas, FRect(float2(0, 0), vp), FColor(0.0f, 0.0f, 0.0f, 0.35f));
-	slFill(canvas, box, FColor(Color(64, 64, 64)));
-	slFill(canvas, FRect(box.x(), box.y(), box.ex(), box.y() + 1), FColor(Color(128, 128, 128)));
-	slFill(canvas, FRect(box.x(), box.y(), box.x() + 1, box.ey()), FColor(Color(128, 128, 128)));
-	slFill(canvas, FRect(box.x(), box.ey() - 1, box.ex(), box.ey()), FColor(Color(0, 0, 0)));
-	slFill(canvas, FRect(box.ex() - 1, box.y(), box.ex(), box.ey()), FColor(Color(0, 0, 0)));
-	FRect title(box.x() + 4, box.y() + 4, box.ex() - 4, box.y() + 26);
-	if(auto strip = res::getGuiTexture("back/WarningBox"))
-		slDrawTex(canvas, strip, title);
+	FRect box = popupBoxRect();
 	auto &font = res::getFont("liberation_16");
-	font.draw(canvas, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
-			  m_popup.title);
+	bool edit = m_popup.kind == Popup::edit;
+	if(auto back = res::getGuiTexture(edit ? "back/input_single" : "back/Error"))
+		slDrawTex(canvas, back, box);
+	else
+		slFill(canvas, box, FColor(Color(64, 64, 64)));
 
-	if(m_popup.kind == Popup::edit) {
-		FRect edit = slEditRect(box);
-		slFill(canvas, edit, FColor(Color(0, 0, 0)));
-		slFill(canvas, FRect(edit.x(), edit.ey() - 1, edit.ex(), edit.ey()),
-			   FColor(Color(128, 128, 128)));
-		string text = m_popup.edit_text + "_";
-		font.draw(canvas, FRect(edit.x() + 4, edit.y(), edit.ex() - 4, edit.ey()),
-				  {Color(60, 248, 0), ColorId::black, HAlign::left, VAlign::center}, text);
+	if(edit) {
+		// Empty title plate; "Description" on the steel strip; the edit well: green text, or
+		// once clicked the whole text selected (green band, black text; r6_save_desc_focus)
+		font.draw(canvas, FRect(box.min() + float2(28, 66), box.min() + float2(304, 95)),
+				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
+				  m_popup.title);
+		FRect well = popupEditRect();
+		FRect text_rect(well.x() + 4, well.y(), well.ex() - 4, well.ey());
+		if(m_popup.edit_select_all && !m_popup.edit_text.empty()) {
+			float w = font.evalExtents(m_popup.edit_text).width();
+			slFill(canvas, FRect(text_rect.x() - 1, well.y() + 2, text_rect.x() + w + 1, well.ey() - 2),
+				   FColor(Color(60, 248, 0)));
+			font.draw(canvas, text_rect, {Color(0, 0, 0), HAlign::left, VAlign::center},
+					  m_popup.edit_text);
+		} else {
+			string text = m_popup.edit_text + (m_popup.edit_focused ? "_" : "");
+			font.draw(canvas, text_rect,
+					  {Color(60, 248, 0), ColorId::black, HAlign::left, VAlign::center}, text);
+		}
 	} else {
-		// Message (def_style color_buttonText = (60,248,0)), word-wrapped
-		FRect text_rect(box.x() + 16, title.ey() + 8, box.ex() - 16, box.ey() - 48);
+		// The message centred in the box's screen, in orange (r6_save_invalid2, r6_save_overwrite)
+		FRect text_rect(box.x() + 30, box.y() + 34, box.ex() - 30, box.y() + 118);
 		vector<string> lines;
 		string cur, word;
 		auto flush_word = [&]() {
@@ -601,11 +625,11 @@ void SaveLoadScreen::drawPopup(Canvas2D &canvas, float2 mouse_pos) const {
 		}
 		flush_word();
 		lines.push_back(cur);
-		float line_h = 18.0f;
-		float y = text_rect.y() + max(0.0f, (text_rect.height() - line_h * lines.size()) * 0.5f);
+		float line_h = font.lineHeight() + 1.0f;
+		float y = std::floor(text_rect.center().y - line_h * lines.size() * 0.5f);
 		for(auto &l : lines) {
 			font.draw(canvas, FRect(text_rect.x(), y, text_rect.ex(), y + line_h),
-					  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, l);
+					  {Color(252, 156, 72), ColorId::black, HAlign::center, VAlign::top}, l);
 			y += line_h;
 		}
 	}
@@ -617,19 +641,18 @@ void SaveLoadScreen::drawPopup(Canvas2D &canvas, float2 mouse_pos) const {
 		float led_w = 27.0f * r.height() / 24.0f;
 		if(auto led = res::getGuiTexture(hover ? "btn/small/dn" : "btn/small/up"))
 			slDrawTex(canvas, led, FRect(r.x(), r.y(), r.x() + led_w, r.y() + r.height() * 22.0f / 24.0f));
-		font.draw(canvas, FRect(r.x() + led_w, r.y(), r.ex(), r.ey()),
-				  {hover ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
-				   HAlign::center, VAlign::center},
-				  label);
+		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+		btn_font.draw(canvas, FRect(r.x() + 32.0f, r.y(), r.ex(), r.ey()),
+					  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center}, label);
 	};
 	if(m_popup.kind == Popup::message) {
-		button(slPopupButton(box, 0, true), locale::get("genericGui_ok", "OK"));
+		button(popupButtonRect(0), locale::get("genericGui_ok", "OK"));
 	} else if(m_popup.kind == Popup::confirm) {
-		button(slPopupButton(box, 0, false), locale::get("genericGui_yes", "YES"));
-		button(slPopupButton(box, 1, false), locale::get("genericGui_no", "NO"));
+		button(popupButtonRect(0), locale::get("genericGui_yes", "YES"));
+		button(popupButtonRect(1), locale::get("genericGui_no", "NO"));
 	} else {
-		button(slPopupButton(box, 0, false), locale::get("genericGui_ok", "OK"));
-		button(slPopupButton(box, 1, false), locale::get("genericGui_cancel", "CANCEL"));
+		button(popupButtonRect(0), locale::get("genericGui_ok", "OK"));
+		button(popupButtonRect(1), locale::get("genericGui_cancel", "CANCEL"));
 	}
 }
 
@@ -731,7 +754,9 @@ void SaveLoadScreen::draw(Canvas2D &canvas, float2 mouse_pos) const {
 			   mouse_pos);
 	drawButton(canvas, px(603, 411, 728, 435), locale::get("genericGui_cancel", "CANCEL"),
 			   mouse_pos);
-	drawButton(canvas, px(463, 451, 588, 475), locale::get("saveLoad_delete", "DELETE"), mouse_pos);
+	// DELETE is greyed while nothing deletable is selected (r6_save0: New Save Game)
+	drawButton(canvas, px(463, 451, 588, 475), locale::get("saveLoad_delete", "DELETE"), mouse_pos,
+			   deleteGreyed());
 
 	drawPopup(canvas, mouse_pos);
 }

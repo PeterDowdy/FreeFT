@@ -354,6 +354,8 @@ DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &for
 	return DeathId::normal;
 }
 
+int Actor::DeliberateHitScope::s_depth = 0;
+
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source) {
 	onImpact(damage_type, damage, force, source, 0.0f, 0.0f);
 }
@@ -496,7 +498,7 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	if(sp && source && source != ref()) {
 		if(const Actor *source_actor = refEntity<Actor>(source);
 		   source_actor && source_actor->factionId() == factionId() &&
-		   !source_actor->isAttacking(ref()))
+		   !source_actor->isAttacking(ref()) && DeliberateHitScope::s_depth == 0)
 			damage *= retail_friendly_fire_scale;
 	}
 	if(rpg && source && source != ref()) {
