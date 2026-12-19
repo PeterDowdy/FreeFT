@@ -6195,6 +6195,50 @@ static void testUi24EffectiveSkillNoCap() {
 	CHECK(retail::skillRollSucceeds(330, 95) && !retail::skillRollSucceeds(330, 96));
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin24AITurnAndClimb() {
+	printf("Testing fin24 AI turn end (0x5128f0) and climb step AP (0x55ba20)...\n");
+	using namespace game;
+	// 0x55ba20 factors: climbing 1.0 (taken before the stance), walk / run 1.5, crouch 0.85,
+	// prone 0.65: a climbed tile costs 1.5 times a standing one
+	CHECK(fabsf(retailMoveAPPerTile(retail_move_climb) - 1.0f) < 1e-6f);
+	CHECK(fabsf(retailMoveAPPerTile(retail_move_climb) / retailMoveAPPerTile(0) - 1.5f) < 1e-5f);
+	CHECK(fabsf(retailMoveAPPerTile(1) / retailMoveAPPerTile(0) - 1.5f / 0.85f) < 1e-3f);
+	CHECK(fabsf(retailMoveAPPerTile(2) / retailMoveAPPerTile(0) - 1.5f / 0.65f) < 1e-3f);
+	// A climb step at 0.4 AP left: paid down to 0, the move stops (no ladder exemption)
+	auto st = retailMoveStep(0.4f, 10.0f, 0.5f, 0.0f);
+	CHECK(!st.walk && st.ap == 0.0f);
+
+	// BaseAI think on the unit's turn: AP < 1 ends the turn
+	AITurnProgress p;
+	CHECK(!aiTurnContinues(p, 0.99f, true));
+	// first think; AP changing (a move paid step by step) keeps it going
+	p = AITurnProgress();
+	CHECK(aiTurnContinues(p, 10.0f, false));
+	CHECK(aiTurnContinues(p, 9.5f, true));
+	CHECK(aiTurnContinues(p, 9.0f, true));
+	// idle and no AP change since the last think: the turn ends
+	CHECK(!aiTurnContinues(p, 9.0f, false));
+	// busy (an attack animation) with no AP change: 10 more thinks, then the turn ends
+	p = AITurnProgress();
+	CHECK(aiTurnContinues(p, 8.0f, false));
+	for(int i = 0; i < 10; i++)
+		CHECK(aiTurnContinues(p, 8.0f, true));
+	CHECK(!aiTurnContinues(p, 8.0f, true));
+	// an AP change resets the count
+	p = AITurnProgress();
+	CHECK(aiTurnContinues(p, 8.0f, false));
+	for(int i = 0; i < 10; i++)
+		CHECK(aiTurnContinues(p, 8.0f, true));
+	CHECK(aiTurnContinues(p, 7.0f, true));
+	CHECK(p.still == 0);
+	for(int i = 0; i < 10; i++)
+		CHECK(aiTurnContinues(p, 7.0f, true));
+	CHECK(!aiTurnContinues(p, 7.0f, true));
+	CHECK(fabsf(ai_tb_busy_think_seconds - 0.33f) < 1e-6f);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6303,6 +6347,7 @@ int main() {
 	testUi24MpSkillsPortrait();
 	testUi24CharCreateLayout();
 	testUi24EffectiveSkillNoCap();
+	testFin24AITurnAndClimb();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

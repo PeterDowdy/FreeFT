@@ -258,6 +258,9 @@ float retailMoveAPPerTile(int stance) {
 	// Prone (FINDINGS R2.10): 2.50 tiles = 3.846 AP, grid path 2.371 = 3.648 AP (= 20/13).
 	if(stance == 0)
 		return 20.0f / 30.0f;
+	// Climbing (fin24, 0x55ba20 factor 1.0 against standing 1.5): 1.5 times the standing cost
+	if(stance == retail_move_climb)
+		return 1.0f;
 	if(stance == 2)
 		return 20.0f / 13.0f;
 	return 20.0f / 17.0f;

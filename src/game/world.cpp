@@ -493,6 +493,12 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 		const NaviMap *navi_map = naviMapAt(agent->boundingBox(), start, agent_ref.index());
 		if(navi_map) {
 			vector<int3> path;
+			// fin24: a unit hanging on a ladder climbs up or down it first
+			if(m_ladders.columnCount() && m_ladders.hangingPath(*navi_map, path, start, end,
+																   agent_ref.index())) {
+				out = Path(path);
+				return true;
+			}
 			// Retail: paths cross ladders (climbable tiles), for every unit; a ladder is
 			// taken when there is no other way or the way round is much longer
 			if(navi_map->findPath(path, start, end, agent_ref.index())) {
@@ -515,6 +521,15 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 	}
 
 	return false;
+}
+
+bool World::isHangingOnLadder(EntityRef agent_ref) const {
+	const Entity *agent = const_cast<World *>(this)->refEntity(agent_ref);
+	if(!agent || !m_ladders.columnCount())
+		return false;
+	int3 pos = (int3)agent->pos();
+	const NaviMap *navi_map = naviMapAt(agent->boundingBox(), pos, agent_ref.index());
+	return navi_map && m_ladders.hangingLink(*navi_map, pos);
 }
 
 Maybe<GameModeId> World::gameModeId() const {

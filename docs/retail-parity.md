@@ -50,10 +50,7 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 ### Open at the time of writing
 
-| Area | Difference | Retail source |
-|---|---|---|
-| AI | In turn-based combat an AI unit pays a move from FreeFT's enemy-turn AP budget when the move is ordered, for the straight-line distance. Retail charges an AI unit's steps as they are taken, as it does for the squad. | 0x55ba20 |
-| Combat | A ladder climb that has started is finished even when the AP run out on the way; the per-step charge stops the walk only off the ladder. Retail's ladder climb was not decoded. | 0x55ba20 |
+None.
 
 ### FreeFT's own formats and tools
 

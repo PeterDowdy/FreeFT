@@ -209,7 +209,12 @@ constexpr double retail_fast_tb_pace = 1.45 / 7.7;
 // AP per retail tile moved: standing walk or run 20/30, crouched 20/17, prone crawl 20/13
 // (FINDINGS §10, R2.10). AP stay fractional (retail stores AP as a float and the LED bar shows
 // floor(AP)).
-float retailMoveAPPerTile(int stance /*0 stand, 1 crouch, 2 prone*/);
+float retailMoveAPPerTile(int stance /*0 stand, 1 crouch, 2 prone, 3 climbing*/);
+// fin24: 0x55ba20's TB / ITB step cost is dist / ((stat +0xda6 * 0.2 + 1) * f) with f picked in
+// this order: climbing (vfunc 0x378 = 0x541cf0: animation Climbup / Climbdown / Climb) 1.0, run
+// 1.5, Crouch (0x3a8) 0.85, Prone (0x3ac) 0.65, else 1.5 (0x824cd8..0x824ce8). A climb step costs
+// 1.5 times a standing one whatever the stance: 1 AP per tile (FreeFT stance 3).
+constexpr int retail_move_climb = 3;
 // Length of the grid path between two points (FINDINGS R2.10: moves are measured along
 // straight + 45-degree diagonal segments, not the Euclidean distance): with dx, dz the axis
 // distances, max - min + sqrt(2) * min. Same units as the input (FreeFT world units).
@@ -421,6 +426,29 @@ inline float aiCommunicateRadiusTiles(int communicate) {
 inline bool aiPassesTurn(float top_weight, int move_priority) {
 	return !(top_weight > 0.5f) && move_priority < 7;
 }
+// fin24: BaseAI think 0x5128f0 on the unit's own TB / ITB turn (vfunc 0x7fc), before anything
+// else: AP (vfunc 0x5a0) below 1.0 ends the turn (0x513490). AP equal to those of the last think
+// (+0x209) end it too, unless the unit was busy (+0x20d: an action or move running), which may
+// wait up to 10 thinks (+0x229 < 11) with no AP change; a change resets the count. A busy unit
+// thinks again 0.33 s later (0x80a6dc), an idle one the next frame. FreeFT: `busy` = the unit
+// has an order running or queued at this think.
+struct AITurnProgress {
+	float last_ap = -1.0f; // +0x209
+	int still = 0;		   // +0x229
+};
+inline bool aiTurnContinues(AITurnProgress &p, float ap, bool busy) {
+	if(ap < 1.0f)
+		return false;
+	if(p.last_ap == ap) {
+		if(!busy || ++p.still >= 11)
+			return false;
+	} else {
+		p.still = 0;
+	}
+	p.last_ap = ap;
+	return true;
+}
+constexpr float ai_tb_busy_think_seconds = 0.33f;
 // Retail Recoil rule (0x54bec0): damage > max_hp / 10 (integer) or the unit is idle
 inline bool retailRecoils(int damage, int max_hp, bool idle) {
 	return damage > 0 && (damage > max_hp / 10 || idle);
