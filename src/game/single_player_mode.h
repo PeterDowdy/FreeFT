@@ -483,8 +483,10 @@ class SinglePlayerMode : public GameMode {
 	static int retailKillXP(int xp_reward, int victim_xp);
 	static int skillPointCost(int current_skill);
 	bool spendSkillPoint(const string &name, int skill_index);
+	// for_weapon: the weapon of another hand (the inactive bay's AP, retail R6.1); default the
+	// actor's active weapon
 	int weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
-					 bool kick_special = false) const;
+					 bool kick_special = false, const Weapon *for_weapon = nullptr) const;
 	float movementAPCost(float world_dist) const;
 	// Same for a given squad member: his own stance, Tunnel Rat and Bonus Move.
 	float movementAPCost(EntityRef member_ref, float world_dist) const;

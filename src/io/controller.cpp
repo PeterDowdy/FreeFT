@@ -4489,6 +4489,12 @@ void Controller::onInput(const InputEvent &event) {
 			event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
 		bool want_burst = m_prefer_burst || shift_held;
 		auto pickAttackMode = [&](const Actor *a) -> Maybe<AttackMode> {
+			// Retail 0x5581a0: an empty Hand2 holds the unit's kick weapon (Hand1 the punch),
+			// so attacking with it kicks (R6.1: the empty Hand2 bay shows "STRONG KICK")
+			if(a && !shift_held && a->inventory().activeHand() == 1 &&
+			   a->inventory().handEmpty(1) && a->kickWeapon() &&
+			   a->inventory().weapon().canKick())
+				return AttackMode::kick;
 			if(!a || !want_burst)
 				return none;
 			const Weapon &weapon = a->inventory().weapon();

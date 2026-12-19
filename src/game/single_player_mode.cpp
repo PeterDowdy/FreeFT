@@ -4057,17 +4057,20 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 }
 
 int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_zone,
-								   bool kick_special) const {
+								   bool kick_special, const Weapon *for_weapon) const {
 	// Retail ActionTypes table (BOS.exe 0x8A8A30, catalogue §3.2): the weapon mode's
 	// `Action Cost (type)` + "targeted" surcharge for aimed shots.
 	int cost = mode == AttackMode::kick ? retailActionCost("H2H (Kick)", 4) : retailActionCost("H2H (Punch)", 3);
 	bool is_ranged_attack = false;
 	bool is_thrown = mode == AttackMode::throwing;
 	if(actor) {
-		const Weapon &weapon = actor->inventory().weapon();
+		const Weapon &weapon = for_weapon ? *for_weapon : actor->inventory().weapon();
 		is_ranged_attack =
 			!weapon.isDummy() && !isMeleeWeapon(weapon) && !is_thrown && !isMelee(mode);
-		if(mode == AttackMode::kick) {
+		if(mode == AttackMode::kick && for_weapon && !for_weapon->isDummy()) {
+			// the natural kick weapon of an empty Hand2 (retail 0x5581a0)
+			cost = for_weapon->proto().apCost(mode);
+		} else if(mode == AttackMode::kick) {
 			// the actor's kick weapon (retail kick_table progression / innate attack)
 			if(const WeaponProto *kick = actor->kickWeapon()) {
 				auto special = kick_special ? kick->alternateMeleeMode() : Maybe<AttackMode>();
