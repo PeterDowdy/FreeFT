@@ -2817,14 +2817,25 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 		return "";
 	// A parked vehicle other than the squad's keeps its HP in the motor pool
 	string pool_type;
-	if(const Trigger *vz = zone ? m_world.refEntity<Trigger>(zone) : nullptr; vz && !vz->tag().empty())
-		if(string t = canonicalVehicleType(vz->tag()); t != "None (On Foot)")
+	Trigger *pool_zone = zone ? m_world.refEntity<Trigger>(zone) : nullptr;
+	if(pool_zone && !pool_zone->tag().empty())
+		if(string t = canonicalVehicleType(pool_zone->tag()); t != "None (On Foot)")
 			pool_type = t;
 	int pool_hp = 0, pool_max = 0, seats = 0;
+	bool requires_repair = pool_type.empty() ? m_vehicle_requires_repair : false;
 	if(!pool_type.empty()) {
 		vehicleStatsForType(pool_type, pool_max, seats);
 		auto it = campaignState().vehicle_pool_hp.find(pool_type);
-		pool_hp = it != campaignState().vehicle_pool_hp.end() && it->second > 0 ? min(it->second, pool_max) : pool_max;
+		bool pooled = it != campaignState().vehicle_pool_hp.end();
+		pool_hp = pooled && it->second > 0 ? min(it->second, pool_max) : pool_max;
+		// A map vehicle not yet in the pool has its own .mis hit points (mission19 tank 60/500)
+		if(!pooled) {
+			if(pool_zone->vehicleMaxHP() > 0)
+				pool_max = pool_zone->vehicleMaxHP();
+			if(pool_zone->vehicleHP() >= 0)
+				pool_hp = min(pool_zone->vehicleHP(), pool_max);
+		}
+		requires_repair = pool_zone->requiresRepair();
 	}
 	string name = combat_text::actorName(user);
 	string thing = !pool_type.empty()	? pool_type :
@@ -2843,7 +2854,7 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	};
 	if(!chargeSkillAP(*rpg, int(SkillId::repair)))
 		return "";
-	if(pool_type.empty() ? !vehicleNeedsRepair() : pool_hp >= pool_max)
+	if((pool_type.empty() ? !vehicleNeedsRepair() : pool_hp >= pool_max) && !requires_repair)
 		return line("log_repairDoesntNeed", "<thing> does not need repairing.");
 	// Skill with the kit's effect (Super Tool Kit +30); FreeFT has no hand slot for skill
 	// items, so the best repair item anywhere in the inventory is used.
@@ -2857,7 +2868,9 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	retail::vehicleRepairRange(skill, lo, hi);
 	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
 	int amount = retail::healRoll(lo, hi, 1, rand01(), rand01()) + 1;
+	// 0x58b926: a successful repair clears "Requires Repair Object"
 	if(!pool_type.empty()) {
+		pool_zone->setRequiresRepair(false);
 		pool_hp = min(pool_max, pool_hp + amount);
 		campaignState().vehicle_pool_hp[pool_type] = pool_hp;
 		if(pool_hp >= pool_max)
@@ -2865,6 +2878,7 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 		awardXP(retailSkillXP(amount), "Repair", user->ref());
 		return line("log_repair", "<thing> was repaired for <amount> points of damage.", amount);
 	}
+	m_vehicle_requires_repair = false;
 	m_vehicle.hp = min(m_vehicle.max_hp, m_vehicle.hp + amount);
 	if(canonicalVehicleType(campaignState().vehicle) == canonicalVehicleType(m_vehicle.type))
 		campaignState().vehicle_hp = m_vehicle.hp;
@@ -5874,7 +5888,14 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	m_vehicle.active = true;
 	configureVehicleStats(m_vehicle, vtype);
 	auto pool_it = campaignState().vehicle_pool_hp.find(canonicalVehicleType(vtype));
-	if(had_prev && best_vehicle->ref() != m_parked_vehicle_zone &&
+	m_vehicle_requires_repair = best_vehicle->requiresRepair();
+	if(best_vehicle->vehicleMaxHP() > 0)
+		m_vehicle.max_hp = best_vehicle->vehicleMaxHP();
+	if(best_vehicle->vehicleHP() >= 0 && best_vehicle->ref() != m_parked_vehicle_zone &&
+	   pool_it == campaignState().vehicle_pool_hp.end()) {
+		// A retail map vehicle boarded for the first time: its own .mis hit points
+		m_vehicle.hp = clamp(best_vehicle->vehicleHP(), 1, m_vehicle.max_hp);
+	} else if(had_prev && best_vehicle->ref() != m_parked_vehicle_zone &&
 	   pool_it != campaignState().vehicle_pool_hp.end() && pool_it->second > 0) {
 		m_vehicle.hp = clamp(pool_it->second, 1, m_vehicle.max_hp);
 	} else if(had_prev && prev_vehicle.type == m_vehicle.type && prev_vehicle.hp > 0) {
@@ -7649,6 +7670,13 @@ void SinglePlayerMode::tick(double time_diff) {
 				ram_dmg *= 1.25f;
 
 			float3 prev_pos = m_vehicle.pos;
+			// A broken vehicle (Requires Repair Object, or HP < 20% of max; 0x588d00) is not
+			// drivable (vfunc +0x38c): it stays where it is
+			if(retail::vehicleBroken(m_vehicle.hp, m_vehicle.max_hp, m_vehicle_requires_repair) &&
+			   driver->pos() != prev_pos) {
+				driver->setPos(prev_pos);
+				driver->fixPosition();
+			}
 			float3 move_delta = driver->pos() - prev_pos;
 			float move_dist = length(move_delta);
 			if(move_dist > 0.001f && move_dist < 25.0f && speed_mult != 1.0f) {
