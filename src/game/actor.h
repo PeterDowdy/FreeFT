@@ -412,6 +412,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
   private:
 	void think() override;
+	void onOrderStart() override;
 	void nextFrame() override;
 
 	void updateArmour();
@@ -494,6 +495,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly
 	float m_leg_cripple_timer = 0.0f;
+	// Active hand to give back after an attack with the other hand (AttackOrder::m_hand)
+	int m_attack_hand_restore = -1;
 	int m_bonus_ac = 0;
 	int m_injuries = 0;
 	float m_stun_timer = 0.0f;

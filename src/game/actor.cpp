@@ -646,6 +646,13 @@ void Actor::think() {
 	m_move_vec = float3(0, 0, 0);
 }
 
+void Actor::onOrderStart() {
+	if(m_attack_hand_restore >= 0) {
+		m_inventory.setActiveHand(m_attack_hand_restore);
+		m_attack_hand_restore = -1;
+	}
+}
+
 // sets direction
 void Actor::lookAt(const float3 &pos, bool at_once) { //TODO: rounding
 	float3 center = boundingBox().center();

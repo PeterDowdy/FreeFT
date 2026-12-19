@@ -5,6 +5,7 @@
 #include "game/ladders.h"
 #include "game/path.h"
 #include "game/actor.h"
+#include "game/orders/attack.h"
 #include <fwk/io/file_system.h>
 #include <set>
 #include "game/retail_barter.h"
@@ -3342,6 +3343,36 @@ static void testItems9ItemStateAndHands() {
 	printf("  PASS\n");
 }
 
+// combat10: attack with the other hand (useHand1 / useHand2) and in-flight burst rounds survive
+// the attack order's save / load
+static void testCombat10HandAttackOrder() {
+	printf("testCombat10HandAttackOrder\n");
+	AttackOrder order(AttackMode::burst, float3(1, 2, 3));
+	order.m_hand = 1;
+	order.m_restore_hand = 0;
+	order.m_retail_rounds.resize(2);
+	order.m_retail_rounds[1].damage_mod = 0.5f;
+	auto saver = memorySaver();
+	order.save(saver);
+	auto loader = memoryLoader(saver.data());
+	Order *loaded = new AttackOrder(loader);
+	CHECK(loaded->typeId() == OrderTypeId::attack);
+	if(loaded) {
+		auto *att = static_cast<AttackOrder *>(loaded);
+		CHECK(att->m_hand == 1 && att->m_restore_hand == 0);
+		CHECK(att->m_retail_rounds.size() == 2);
+		CHECK(att->m_retail_rounds.size() == 2 && att->m_retail_rounds[1].damage_mod == 0.5f);
+		delete loaded;
+	}
+	AttackOrder plain(none, float3(0, 0, 0));
+	auto saver2 = memorySaver();
+	plain.save(saver2);
+	auto loader2 = memoryLoader(saver2.data());
+	Order *loaded2 = new AttackOrder(loader2);
+	CHECK(static_cast<AttackOrder *>(loaded2)->m_hand == -1);
+	delete loaded2;
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3403,6 +3434,7 @@ int main() {
 	testRules9BinaryAnswers();
 	testCombat10Rules();
 	testItems9ItemStateAndHands();
+	testCombat10HandAttackOrder();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -28,6 +28,10 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 		m_target.load(sr);
 	else
 		sr >> m_target_pos;
+	if(flags & 32) {
+		m_hand = decodeInt(sr);
+		m_restore_hand = decodeInt(sr);
+	}
 	if(flags & 16) {
 		// Rounds of a retail burst still in flight (combat10)
 		int count = decodeInt(sr);
@@ -42,13 +46,18 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 void AttackOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
 	u8 flags = (m_is_kick_weapon ? 1 : 0) | (m_is_followup ? 2 : 0) | (m_target ? 4 : 0) |
-			   (m_kick_special ? 8 : 0) | (m_retail_rounds.empty() ? 0 : 16);
+			   (m_kick_special ? 8 : 0) | (m_retail_rounds.empty() ? 0 : 16) |
+			   (m_hand >= 0 ? 32 : 0);
 	sr << flags << m_mode;
 	encodeInt(sr, m_burst_mode);
 	if(m_target)
 		m_target.save(sr);
 	else
 		sr << m_target_pos;
+	if(m_hand >= 0) {
+		encodeInt(sr, m_hand);
+		encodeInt(sr, m_restore_hand);
+	}
 	if(!m_retail_rounds.empty()) {
 		encodeInt(sr, int(m_retail_rounds.size()));
 		for(auto &round : m_retail_rounds) {
@@ -60,9 +69,19 @@ void AttackOrder::save(MemoryStream &sr) const {
 
 bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEventParams &params) {
 	const Entity *target = refEntity(order.m_target);
+	if(order.m_restore_hand >= 0 && m_attack_hand_restore < 0)
+		m_attack_hand_restore = order.m_restore_hand; // order loaded from a save
 
 	if(event == EntityEvent::init_order) {
 		m_last_attack_target = order.m_target;
+		// Attack with the other hand (retail useHand1 / useHand2): that hand fires this attack;
+		// onOrderStart() gives the active hand back when the next order starts
+		if(order.m_hand >= 0 && order.m_hand < ActorInventory::num_hands &&
+		   order.m_hand != m_inventory.activeHand()) {
+			order.m_restore_hand = m_inventory.activeHand();
+			m_attack_hand_restore = order.m_restore_hand;
+			m_inventory.setActiveHand(order.m_hand);
+		}
 		Weapon weapon = m_inventory.weapon();
 		// Retail "brokenItem": "That item is broken." (a broken weapon can't attack; kicks can)
 		if(weapon.isBroken() && !order.m_kick_special && order.m_mode != AttackMode::kick)
@@ -86,7 +105,9 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			// Cell-powered melee weapons need the mode's retail `Ammo Usage` (cattle prod
 			// overload uses 10 charges, other modes 1).
 			int needed = isMelee(*mode) ? max(1, weapon.proto().ammoUsage(*mode)) : 1;
-			if(*mode != AttackMode::kick && weapon.needAmmo() &&
+			// MEASURED (FINDINGS R4.11): an empty cattle prod still swings and does 0 damage
+			// (the HUD shows SWING over RELOAD); only ranged modes refuse without ammo.
+			if(*mode != AttackMode::kick && !isMelee(*mode) && weapon.needAmmo() &&
 			   m_inventory.ammo().count < needed) {
 				replicateSound(weapon.soundId(WeaponSoundType::out_of_ammo), pos());
 				return failOrder();
@@ -259,8 +280,9 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 	} else {
 		if(event == EntityEvent::hit) {
+			// Without the cells the swing lands but does no damage (FINDINGS R4.11)
 			if(weapon.needAmmo() && !m_inventory.useAmmo(max(1, weapon.proto().ammoUsage(mode))))
-				return false;
+				return true;
 			makeImpact(order.m_target, weapon);
 		}
 	}
