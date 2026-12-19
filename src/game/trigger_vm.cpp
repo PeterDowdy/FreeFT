@@ -2829,6 +2829,8 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			sp.setGlobalVar("mission_open_" + op.p1, 1);
 			string map = retail::mapForKey(op.p1);
 			auto &unlocked = SinglePlayerMode::campaignState().unlocked_missions;
+			// Retail 0x6a7dd0 -> 0x6a8257: Visited, appended to the location list
+			noteLocationVisited(SinglePlayerMode::campaignState(), op.p1);
 			if(unlocked.insert(!map.empty() ? map : op.p1).second) {
 				const retail::Location *loc = retail::findLocationByKey(op.p1);
 				sp.pushToast("Mission unlocked: " +
@@ -2980,6 +2982,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "goto mission") {
 		// mission24 -> MISSION_NAME_20 (mission25), mission25 -> MISSION_NAME_21 (mission26)
 		string map = retail::mapForKey(op.p1);
+		// 0x681290: the target is Visited and appended to the location list
+		if(!map.empty())
+			noteLocationVisited(SinglePlayerMode::campaignState(), map);
 		if(map.empty())
 			map = SinglePlayerMode::nextCampaignMap(world.mapName());
 		if(!map.empty())
@@ -3003,6 +3008,8 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				cs.uncovered_missions.insert(map);
 			else if(state != "covered")
 				cs.unlocked_missions.insert(map);
+			if(state == "visited") // 0x689b70: State 2 appends it to the location list
+				noteLocationVisited(cs, map);
 		}
 		return;
 	}

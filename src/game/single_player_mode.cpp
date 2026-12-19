@@ -709,14 +709,21 @@ static void writeWorldDelta(std::ostream &file, const WorldDeltaState &d, const 
 			 << " " << m.skill_roll << "</placed_mine>\n";
 	}
 	for(const auto &a : d.actor_states) {
-		file << "    <actor_state>" << a.idx << "|" << xmlEscape(a.proto) << "|" << a.pos.x << " "
+		// A unit spawned after the map load: <spawned_actor>faction|ai|max hp|xp reward|tag|
+		// retail unarmed|<the actor_state fields></spawned_actor>
+		const char *tag = a.spawned ? "spawned_actor" : "actor_state";
+		file << "    <" << tag << ">";
+		if(a.spawned)
+			file << a.faction << "|" << (a.ai ? 1 : 0) << "|" << a.max_hp << "|" << a.xp_reward
+				 << "|" << xmlEscape(a.tag) << "|" << xmlEscape(a.retail_unarmed) << "|";
+		file << a.idx << "|" << xmlEscape(a.proto) << "|" << a.pos.x << " "
 			 << a.pos.y << " " << a.pos.z << "|" << a.angle << "|" << a.hp << "|" << (a.dead ? 1 : 0)
 			 << "|" << a.active_hand << "|" << xmlEscape(a.armour);
 		for(int h = 0; h < 2; h++)
 			file << "|" << xmlEscape(a.hands[h]) << ";" << a.hand_counts[h];
 		for(const auto &it : a.items)
 			file << "|" << xmlEscape(it.first) << ";" << it.second;
-		file << "</actor_state>\n";
+		file << "</" << tag << ">\n";
 	}
 	file << "  </" << tag << ">\n";
 }
@@ -935,6 +942,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			writeWorldDelta(file, map_state, "map_state");
 	for(const auto &um : state.uncovered_missions)
 		file << "  <uncovered_mission>" << xmlEscape(um) << "</uncovered_mission>\n";
+	for(const auto &vl : state.visited_locations)
+		file << "  <visited_location>" << xmlEscape(vl) << "</visited_location>\n";
 	file << "</campaign>\n";
 	return file.good();
 }
@@ -980,6 +989,29 @@ static Maybe<WorldDeltaState::ActorState> parseActorStateLine(const string &val)
 	return a;
 }
 
+// <spawned_actor> line: faction|ai|max hp|xp reward|tag|retail unarmed|<actor_state fields>
+static Maybe<WorldDeltaState::ActorState> parseSpawnedActorLine(const string &val) {
+	size_t pos = 0;
+	string head[6];
+	for(int i = 0; i < 6; i++) {
+		size_t sep = val.find('|', pos);
+		if(sep == string::npos)
+			return none;
+		head[i] = val.substr(pos, sep - pos);
+		pos = sep + 1;
+	}
+	auto st = parseActorStateLine(val.substr(pos));
+	int ai = 0;
+	if(!st || !parseIntStrict(head[0], st->faction) || !parseIntStrict(head[1], ai) ||
+	   !parseIntStrict(head[2], st->max_hp) || !parseIntStrict(head[3], st->xp_reward))
+		return none;
+	st->spawned = true;
+	st->ai = ai != 0;
+	st->tag = head[4];
+	st->retail_unarmed = head[5];
+	return st;
+}
+
 bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map) {
 	// Saves from a newer FreeFT are refused; version 1 (no header) still loads
 	if(auto header = loadSaveHeader(saveSlotPath(slot_name), false);
@@ -990,6 +1022,7 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		return false;
 
 	CampaignState loaded;
+	bool has_visited_list = false;
 	loaded.campaign_minutes = 0; // saves before 2026-12 wrote no minutes when they were 0
 	loaded.squad_roster.clear();
 	loaded.completed_missions.clear();
@@ -1162,6 +1195,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 						mine.skill_roll = skill_roll;
 					wd->placed_mines.push_back(mine);
 				}
+			} else if(extractXmlTag(line, "spawned_actor", val)) {
+				if(auto st = parseSpawnedActorLine(val))
+					wd->actor_states.push_back(std::move(*st));
 			} else if(extractXmlTag(line, "actor_state", val)) {
 				if(auto st = parseActorStateLine(val))
 					wd->actor_states.push_back(std::move(*st));
@@ -1392,6 +1428,10 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "uncovered_mission", val)) {
 			if(!val.empty())
 				loaded.uncovered_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "visited_location", val)) {
+			if(!val.empty())
+				noteLocationVisited(loaded, val);
+			has_visited_list = true;
 		} else if(extractXmlTag(line, "special_encounter", val)) {
 			if(!val.empty())
 				loaded.seen_special_encounters.push_back(std::move(val));
@@ -1418,6 +1458,17 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 
 	if(parsed_map.empty())
 		return false;
+	// Saves without the list: the known locations in bos.cam record order
+	if(!has_visited_list)
+		for(int i = 0; i < retail::g_location_count; i++) {
+			string m = toLower(string(retail::g_locations[i].map_file));
+			bool known = retail::g_locations[i].start_visited || loaded.unlocked_missions.count(m) ||
+						 loaded.completed_missions.count(m);
+			for(const auto &key : loaded.unlocked_missions)
+				known |= retail::mapForKey(key) == m;
+			if(known)
+				noteLocationVisited(loaded, m);
+		}
 	if(loaded.squad_roster.empty())
 		loaded.squad_roster.push_back("Rex");
 	if(loaded.vehicle.empty())
@@ -1612,6 +1663,9 @@ ActorInventory SinglePlayerMode::buildInventoryFromSnapshot(const SoldierRPG &rp
 
 SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode(world, 0) {
 	s_active_instance = this;
+	m_map_actor_slots.assign(m_world.entityCount(), false);
+	for(int n = 0; n < m_world.entityCount(); n++)
+		m_map_actor_slots[n] = m_world.refEntity<Actor>(n) != nullptr;
 
 	string map_name = m_world.mapName();
 	bool is_bunker = map_name.starts_with("bunker");
@@ -1683,12 +1737,28 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		zones.push_back(spawn_zone);
 	}
 	m_pc_spawn_zones = zones;
+	// Retail 0x4f71f0 -> 0x4f7350: the squad arrives at one SpawnPoint, a random one of those
+	// used least (none used yet on a map load)
+	{
+		vector<EntityRef> spawn_points;
+		for(auto ref : zones)
+			if(const Trigger *tr = m_world.refEntity<Trigger>(ref); tr && tr->tag() == "SinglePlayerSpawn")
+				spawn_points.push_back(ref);
+		m_arrival_spawn = spawn_points.empty() ? zones[0] : spawn_points[std::rand() % spawn_points.size()];
+	}
 
 	static const char *s_squad_names[6] = {"Rex", "Stitch", "Farsight", "Jax", "Ice", "Fargo"};
 
 	vector<string> spawn_names;
 	if(is_tut) {
-		for(int i = 0; i < (int)zones.size() && i < 6; i++)
+		// The tutorial squad: the pre-placed player characters (or the one SpawnPoint)
+		int tut_count = 0;
+		for(auto ref : zones)
+			if(const Trigger *tr = m_world.refEntity<Trigger>(ref); tr && tr->tag() != "SinglePlayerSpawn")
+				tut_count++;
+		if(tut_count == 0)
+			tut_count = (int)zones.size();
+		for(int i = 0; i < tut_count && i < 6; i++)
 			spawn_names.push_back(s_squad_names[i]);
 	} else {
 		auto &state = campaignState();
@@ -1781,6 +1851,9 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 			}
 			cs.map_states.erase(it);
 		}
+		// Arriving on a location sets it Visited and appends it to the list (0x6ba72d / 0x6ba73b)
+		if(!is_mid_mission_restore)
+			noteLocationVisited(cs, map_name);
 		// Entering an UnCovered location makes it Visited (0x6ba72d)
 		if(const auto *loc = retail::findLocationByMap(map_name)) {
 			string loc_map = toLower(string(loc->map_file));
@@ -1900,45 +1973,14 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 				tr->setActive(false);
 	}
 
-	if(is_mission) {
-		FBox spawn_box;
-		bool has_spawn_box = false;
-		if(!m_pc_spawn_zones.empty()) {
-			if(const Trigger *sp_tr = m_world.refEntity<Trigger>(m_pc_spawn_zones[0])) {
-				spawn_box = sp_tr->boundingBox();
-				has_spawn_box = true;
-			}
-		}
-
-		// Spawn campaign vehicle near mission spawn if no vehicle_zone exists within 40 units
-		// and no active/parked vehicle was already restored from save
-		const string &camp_veh = campaignState().vehicle;
-		if(!m_vehicle.active && !m_parked_vehicle_zone && !camp_veh.empty() &&
-		   camp_veh != "None (On Foot)" && has_spawn_box) {
-			bool has_nearby_vehicle = false;
-			for(int n = 0; n < m_world.entityCount(); n++) {
-				const Trigger *tr = m_world.refEntity<Trigger>(n);
-				if(tr && tr->classId() == TriggerClassId::vehicle_zone &&
-				   distance(spawn_box.center(), tr->boundingBox().center()) <= 40.0f) {
-					has_nearby_vehicle = true;
-					break;
-				}
-			}
-			if(!has_nearby_vehicle) {
-				float3 sc = spawn_box.center();
-				float gy = spawn_box.min().y;
-				FBox vbox(float3(sc.x - 6.0f, gy, sc.z - 6.0f),
-						  float3(sc.x + 6.0f, gy + 12.0f, sc.z + 6.0f));
-				PEntity veh_ent(new Trigger(TriggerClassId::vehicle_zone, vbox));
-				if(Trigger *vtr = dynamic_cast<Trigger *>(veh_ent.get()))
-					vtr->setTag(camp_veh);
-				m_parked_vehicle_zone = m_world.addEntity(std::move(veh_ent));
-			}
-		}
-	}
-
 	if(is_bunker)
 		placeBunkerVehicles();
+	// Retail arrival placement (0x4f5a10 -> 0x4f6720) on every map the squad enters; a save of
+	// this map already put the squad (and its vehicle) where they were. FreeFT's spawn-zone
+	// placement and its parked mission vehicle near the spawn are gone: the squad arrives in
+	// its vehicle on mission maps too.
+	if(!is_tut && !is_mid_mission_restore)
+		placeArrivingSquad(true);
 
 	if(!m_vehicle_initialized && !campaignState().vehicle.empty() &&
 	   campaignState().vehicle != "None (On Foot)") {
@@ -4046,7 +4088,7 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
 	// Landscape spawn points not used by the squad, farthest first from the squad's spawn.
 	float3 squad_pos(0.0f);
 	if(!m_pc_spawn_zones.empty())
-		if(const Trigger *tr = m_world.refEntity<Trigger>(m_pc_spawn_zones[0]))
+		if(const Trigger *tr = m_world.refEntity<Trigger>(m_arrival_spawn ? m_arrival_spawn : m_pc_spawn_zones[0]))
 			squad_pos = tr->boundingBox().center();
 	vector<Pair<float, float3>> anchors;
 	for(int n = 0; n < m_world.entityCount(); n++) {
@@ -6189,22 +6231,25 @@ void SinglePlayerMode::placeBunkerVehicles() {
 			m_world.addEntity(std::move(veh_ent));
 		}
 	}
+}
 
-	// Arrival in a vehicle (BOS.exe 0x4f6720, called by 0x4f5xxx for every arriving entity):
-	// the squad members and then the vehicle (its order key 0x644 is 100, the members' are
-	// slot + 1) each take the spawn formation slot of their list index (retailSpawnSlotOffset;
-	// the vehicle is last, so slot 3 for the measured 3-man squads). Riders keep their place
-	// inside; everybody else goes through the ring search 0x506660 -> 0x506820 -> 0x505c20 from
-	// the slot (the slot itself is never tested), members on foot before the vehicle. 0x505c20
-	// tests the entity's registered box: the sprite bbox around the cell (retailCentredBox),
-	// against tiles and the other entities' boxes. Afterwards the entity faces away from the
-	// spawn point (0x717860 on pos - spawn). veh17: reproduces all 11 retail6 B01 cases (APC
-	// parked / moved, Buggy / Scout / Hummer / Tank) and the empty-bunker spots.
-	const string &type = camp.vehicle;
-	if(m_vehicle.active || m_parked_vehicle_zone || type.empty() ||
-	   canonicalVehicleType(type) == "None (On Foot)" || m_pc_spawn_zones.empty())
+void SinglePlayerMode::placeArrivingSquad(bool with_vehicle) {
+	// Arrival (BOS.exe 0x4f4fb0 -> 0x4f5a10 -> 0x4f6720), the one path for every map: the
+	// arriving entities (squad members, and the vehicle with its riders) are sorted by vfunc
+	// 0x644 (0x4f5980: slot + 1 for a unit, 100 for a vehicle, so the vehicle is last) and each
+	// takes the spawn formation slot of its list index (retailSpawnSlotOffset). Riders keep
+	// their place inside; everybody else goes through the ring search 0x506660 -> 0x506820 ->
+	// 0x505c20 from the slot (the slot itself is never tested), members on foot before the
+	// vehicle. 0x505c20 tests the entity's registered box: the sprite bbox around the cell
+	// (retailCentredBox), against tiles and the other entities' boxes. Afterwards the entity
+	// faces away from the spawn point (0x717860 on pos - spawn). veh17 measured it in bunkers
+	// (all 11 retail6 B01 cases); the same code places an on-foot squad and a vehicle on any map.
+	// Units the map already holds as player characters (mission01's Farsight and Stitch,
+	// "player_char:<stem>" zones) are not in the arrival list: they stand where the map puts them.
+	auto &camp = campaignState();
+	if(m_pc_spawn_zones.empty())
 		return;
-	const Trigger *spawn = m_world.refEntity<Trigger>(m_pc_spawn_zones[0]);
+	const Trigger *spawn = m_world.refEntity<Trigger>(m_arrival_spawn ? m_arrival_spawn : m_pc_spawn_zones[0]);
 	if(!spawn)
 		return;
 	FBox sbox = spawn->boundingBox();
@@ -6219,19 +6264,48 @@ void SinglePlayerMode::placeBunkerVehicles() {
 		return length(d) > 1e-4f ? vectorToAngle(d / length(d)) : fallback;
 	};
 
-	VehicleState probe;
-	configureVehicleStats(probe, type);
-	vector<int> rider_idx, walker_idx;
-	vector<EntityRef> squad;
-	for(int i = 0; i < pcCount(); i++)
-		if(PlayableCharacter *p = pcAt(i))
-			if(Actor *a = m_world.refEntity<Actor>(p->entityRef()); a && !a->isDead()) {
-				squad.push_back(a->ref());
-				((int)rider_idx.size() < probe.seat_capacity ? rider_idx : walker_idx).push_back(i);
-			}
+	// Pre-placed player characters of the map
+	vector<int> arriving;
+	for(int i = 0; i < pcCount(); i++) {
+		PlayableCharacter *p = pcAt(i);
+		Actor *a = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
+		if(!a || a->isDead())
+			continue;
+		const Trigger *own = nullptr;
+		if(const auto *rec = retail::findRecruit(p->character().name())) {
+			string stem = toLower(string(rec->ent));
+			if(stem.ends_with(".ent"))
+				stem.resize(stem.size() - 4);
+			for(auto ref : m_pc_spawn_zones)
+				if(const Trigger *tr = m_world.refEntity<Trigger>(ref);
+				   tr && tr->tag() == "player_char:" + stem)
+					own = tr;
+		}
+		if(own) {
+			FBox ob = own->boundingBox();
+			a->setPos(float3(ob.center().x, ob.min().y, ob.center().z));
+			a->fixPosition();
+		} else {
+			arriving.push_back(i);
+		}
+	}
 
-	// Obstacles: the other entities' retail boxes (squad members don't count until placed;
-	// parked vehicles by their sprite box), tiles straight from the grid
+	const string &type = camp.vehicle;
+	bool vehicle = with_vehicle && !m_vehicle.active && !m_parked_vehicle_zone && !type.empty() &&
+				   canonicalVehicleType(type) != "None (On Foot)" && !arriving.empty();
+	VehicleState probe;
+	if(vehicle)
+		configureVehicleStats(probe, type);
+	vector<int> rider_idx, walker_slot;
+	for(int k = 0; k < (int)arriving.size(); k++) {
+		if(vehicle && (int)rider_idx.size() < probe.seat_capacity)
+			rider_idx.push_back(arriving[k]);
+		else
+			walker_slot.push_back(k);
+	}
+
+	// Obstacles: the other entities' retail boxes (arriving squad members don't count until
+	// placed; parked vehicles by their sprite box), tiles straight from the grid
 	vector<FBox> obstacles;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const Entity *e = m_world.refEntity(n);
@@ -6246,7 +6320,12 @@ void SinglePlayerMode::placeBunkerVehicles() {
 			}
 			continue;
 		}
-		if(!(e->flags() & Flags::colliding) || isOneOf(e->ref(), squad))
+		if(!(e->flags() & Flags::colliding))
+			continue;
+		bool is_arriving = false;
+		for(int i : arriving)
+			is_arriving |= pcAt(i)->entityRef() == e->ref();
+		if(is_arriving)
 			continue;
 		float3 size = e->bboxSize();
 		if(size.x > 0.0f && size.y > 0.0f && size.z > 0.0f)
@@ -6263,17 +6342,20 @@ void SinglePlayerMode::placeBunkerVehicles() {
 		return !found.empty();
 	};
 
-	// Members on foot: slot = their index in the squad, then the vehicle (index pcCount())
-	for(int i : walker_idx) {
-		Actor *a = m_world.refEntity<Actor>(pcAt(i)->entityRef());
-		float3 size(a->sprite().bboxSize()), start = slotPos(i), pos = start;
+	// Members on foot: slot = their index in the arrival list; then the vehicle (index =
+	// the list's size)
+	for(int k : walker_slot) {
+		Actor *a = m_world.refEntity<Actor>(pcAt(arriving[k])->entityRef());
+		float3 size(a->sprite().bboxSize()), start = slotPos(k), pos = start;
 		if(!retailRingSearch(start, size, 128, occupied, pos))
 			pos = start; // 0x4f6ad7: no free cell, the slot itself
 		a->setPos(pos);
 		a->setDirAngle(faceAway(pos, a->dirAngle()));
 		obstacles.push_back(retailCentredBox(pos, size));
 	}
-	float3 start = slotPos(pcCount()), pos = start;
+	if(!vehicle)
+		return;
+	float3 start = slotPos((int)arriving.size()), pos = start;
 	if(!retailRingSearch(start, float3(retailVehicleSpriteBox(canonicalVehicleType(type))), 128,
 						 occupied, pos))
 		pos = start;
@@ -7062,6 +7144,18 @@ void SinglePlayerMode::syncSquadToCampaignState() {
 		recordBunkerVehicles();
 }
 
+void noteLocationVisited(CampaignState &cs, Str map_or_key) {
+	const retail::Location *loc = retail::findLocationByMap(map_or_key);
+	if(!loc)
+		loc = retail::findLocationByKey(map_or_key);
+	if(!loc || loc->kind != retail::LocationKind::core)
+		return;
+	string map = toLower(string(loc->map_file));
+	if(std::find(cs.visited_locations.begin(), cs.visited_locations.end(), map) ==
+	   cs.visited_locations.end())
+		cs.visited_locations.push_back(std::move(map));
+}
+
 bool mapKeepsState(Str map_name) {
 	string map(map_name);
 	if(map.empty() || SinglePlayerMode::isTutorialMap(map) || startsWithIgnoreCase(map, "missiony"))
@@ -7157,6 +7251,15 @@ void SinglePlayerMode::saveWorldDelta() {
 			WorldDeltaState::ActorState st;
 			st.idx = n;
 			st.proto = actor->proto().id;
+			if(n >= (int)m_map_actor_slots.size() || !m_map_actor_slots[n]) {
+				st.spawned = true;
+				st.faction = actor->factionId();
+				st.ai = actor->AI() != nullptr;
+				st.max_hp = actor->maxHitPoints();
+				st.xp_reward = actor->xpReward();
+				st.tag = actor->tag();
+				st.retail_unarmed = actor->retailUnarmed();
+			}
 			st.pos = actor->pos();
 			st.angle = actor->dirAngle();
 			st.hp = actor->hitPoints();
@@ -7224,10 +7327,51 @@ int SinglePlayerMode::applyWorldDelta() {
 	// Units of the map by entity index and proto (saves with <actor_state>); older saves only
 	// have the positions of the dead, whose units are removed
 	for(const auto &st : delta.actor_states) {
-		Actor *actor = m_world.refEntity<Actor>(st.idx);
-		if(!actor || actor->proto().id != st.proto || isValidIndex(findPC(actor->ref())) ||
-		   actor->isDead())
-			continue;
+		Actor *actor = nullptr;
+		bool in_place = false;
+		if(st.spawned) // still there (a delta applied to the live world): restored in place
+			if(Actor *a = m_world.refEntity<Actor>(st.idx);
+			   a && a->proto().id == st.proto && !isValidIndex(findPC(a->ref())) &&
+			   (st.idx >= (int)m_map_actor_slots.size() || !m_map_actor_slots[st.idx])) {
+				actor = a;
+				in_place = true;
+			}
+		if(in_place) {
+			if(actor->isDead())
+				continue;
+		} else if(st.spawned) {
+			// Spawned after the map load: re-created with its proto and state
+			ProtoIndex pidx = findProto(st.proto, ProtoId::actor);
+			if(!pidx.isValid())
+				pidx = findProto(st.proto, ProtoId::actor_armour);
+			if(!pidx.isValid())
+				continue;
+			const auto &proto = static_cast<const ActorArmourProto &>(getProto(pidx));
+			ActorInventory inv = buildActorInventory(st);
+			// Worn armour picks the armour proto from the base actor again
+			const Proto &base = inv.isEquipped(ItemType::armour) && proto.actor.isValid() ?
+									static_cast<const Proto &>(*proto.actor.operator->()) :
+									static_cast<const Proto &>(proto);
+			PEntity ent(new Actor(base, inv));
+			ent->setPos(st.pos);
+			actor = m_world.refEntity<Actor>(m_world.addEntity(std::move(ent)));
+			if(!actor)
+				continue;
+			actor->setFactionId(st.faction);
+			actor->setTag(st.tag);
+			actor->setXpReward(st.xp_reward);
+			actor->setRetailUnarmed(st.retail_unarmed);
+			if(st.max_hp > 0)
+				actor->setMaxHitPoints(st.max_hp);
+			if(st.ai && !st.dead)
+				actor->attachAI<ActorBrain>(&m_world);
+		} else {
+			actor = m_world.refEntity<Actor>(st.idx);
+			if(!actor || actor->proto().id != st.proto || isValidIndex(findPC(actor->ref())) ||
+			   actor->isDead() || st.idx >= (int)m_map_actor_slots.size() ||
+			   !m_map_actor_slots[st.idx])
+				continue;
+		}
 		actor->setPos(st.pos);
 		actor->setDirAngle(st.angle);
 		WorldDeltaState::ActorState cur;

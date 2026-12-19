@@ -5394,6 +5394,76 @@ static void testFin18SayVisibility() {
 	CHECK(mpSayShow(true, false) == MpSayShow::nothing);
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin19aListSpawnedArrival() {
+	printf("Testing fin19a location list, spawned units, arrival slots...\n");
+	using namespace game;
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state = CampaignState();
+	// 0x6a87d0: append once, in order; keys resolve to the map; specials / traders are not
+	// location records of the list
+	noteLocationVisited(state, "mission01.xml");
+	noteLocationVisited(state, "mission_name_B01");
+	noteLocationVisited(state, "Mission01.xml");
+	noteLocationVisited(state, "MissionZ03.xml");
+	noteLocationVisited(state, "MissionT01.xml");
+	noteLocationVisited(state, "mission_name_08"); // Springfield = mission09.xml
+	CHECK((state.visited_locations ==
+		   vector<string>{"mission01.xml", "bunker01.xml", "mission09.xml"}));
+
+	// A unit spawned after the map load is saved with its proto and state (<spawned_actor>)
+	WorldDeltaState kept;
+	kept.map_name = "mission03.xml";
+	WorldDeltaState::ActorState a;
+	a.idx = 900;
+	a.proto = "raider_male:raider_armour";
+	a.pos = float3(40.0f, 8.0f, 50.0f);
+	a.hp = 7;
+	a.items.emplace_back("stimpak", 1);
+	a.spawned = true;
+	a.faction = 3;
+	a.ai = true;
+	a.max_hp = 31;
+	a.xp_reward = 120;
+	a.tag = "Raider_Leader";
+	a.retail_unarmed = "450";
+	kept.actor_states.push_back(a);
+	WorldDeltaState::ActorState m = a;
+	m.spawned = false;
+	m.idx = 12;
+	kept.actor_states.push_back(m);
+	state.map_states[mapStateKey(kept.map_name)] = kept;
+	string slot = "fin19a unit test";
+	CHECK(SinglePlayerMode::saveCampaignSlot(slot, "bunker01.xml"));
+	auto list = state.visited_locations;
+	state = CampaignState();
+	string map;
+	CHECK(SinglePlayerMode::loadCampaignSlot(slot, map));
+	CHECK(state.visited_locations == list);
+	auto it = state.map_states.find("mission03.xml");
+	CHECK(it != state.map_states.end() && it->second.actor_states.size() == 2);
+	if(it != state.map_states.end() && it->second.actor_states.size() == 2) {
+		const auto &b = it->second.actor_states[0], &c = it->second.actor_states[1];
+		CHECK(b.spawned && b.proto == a.proto && b.faction == 3 && b.ai && b.max_hp == 31);
+		CHECK(b.xp_reward == 120 && b.tag == "Raider_Leader" && b.retail_unarmed == "450");
+		CHECK(b.hp == 7 && b.items == a.items && distance(b.pos, a.pos) < 0.001f);
+		CHECK(!c.spawned && c.idx == 12 && c.proto == a.proto);
+	}
+	std::error_code ec;
+	std::filesystem::remove(saveFilePath(slot), ec);
+	state = saved;
+
+	// 0x4f6720 slots by list index (FreeFT = (-4 rz, -4 rx) of the retail offset): a 3-man
+	// squad on foot takes slots 0, 1, 2; with a vehicle it takes slot 3 (veh17)
+	float sx = 0, sz = 0;
+	retailSpawnSlotOffset(0, sx, sz);
+	CHECK(std::abs(sx) < 1e-4f && std::abs(sz + 6.0f) < 1e-4f);
+	retailSpawnSlotOffset(3, sx, sz);
+	CHECK(std::abs(sx) < 1e-4f && std::abs(sz - 6.0f) < 1e-4f);
+	retailSpawnSlotOffset(1, sx, sz);
+	CHECK(std::abs(sx - 1.299038f * 4.0f) < 1e-3f && std::abs(sz + 3.0f) < 1e-3f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5487,6 +5557,7 @@ int main() {
 	testBlk3SaveListPictures();
 	testBlk1MpEffectsTraps();
 	testFin18SayVisibility();
+	testFin19aListSpawnedArrival();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

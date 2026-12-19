@@ -265,6 +265,11 @@ struct WorldDeltaState {
 		string hands[2];
 		int hand_counts[2] = {0, 0};
 		vector<Pair<string, int>> items;
+		// A unit spawned after the map load (not in the map file): re-created from these
+		bool spawned = false;
+		int faction = 0, max_hp = 0, xp_reward = 0;
+		bool ai = false;
+		string tag, retail_unarmed;
 	};
 	vector<ActorState> actor_states;
 };
@@ -345,7 +350,15 @@ struct CampaignState {
 	// mission_unknown "Unknown", 0x6bc114), 2 Visited (named; unlocked_missions). Locations set
 	// UnCovered by "Set Mission State"; entering one makes it Visited (0x6ba72d).
 	std::set<string> uncovered_missions;
+	// Retail campaign +0xcd: the locations in the order they became Visited (0x6a87d0 appends a
+	// name once). Filled by arriving on a location (0x6ba73b), Set Mission State Visited
+	// (0x689b9e), Goto Mission (0x6812c7) and Open Mission (0x6a8257). The world map's
+	// right-hand list (0x6b52be) shows exactly this list, in this order. Lower-case map files.
+	vector<string> visited_locations;
 };
+
+// Appends a core location (mission or bunker) to CampaignState::visited_locations once
+void noteLocationVisited(CampaignState &, Str map_or_key);
 
 // Retail location maps keep their state when left (core missions, bunkers, specials); random
 // encounter landscapes (missionY*) and the tutorials do not
@@ -668,9 +681,16 @@ class SinglePlayerMode : public GameMode {
 	bool lootNearbyCorpse();
 	bool boardNearbyVehicle();
 	// Bunker maps: park every salvaged vehicle in the motor pool (near the squad's entry)
-	// Bunker map load: re-creates the vehicles parked in this bunker and puts the vehicle the
-	// squad arrives in at SinglePlayerSpawn + its retail offset, squad inside
+	// Bunker map load: re-creates the vehicles parked in this bunker
 	void placeBunkerVehicles();
+	// Retail arrival (BOS.exe 0x4f5a10 -> 0x4f6720) on every map: each arriving squad member
+	// and the vehicle take the spawn slot of their list index around the SpawnPoint, then the
+	// ring search for a free cell; riders stay inside the vehicle. `vehicle`: the squad brings
+	// its campaign vehicle (no vehicle restored from a save).
+	void placeArrivingSquad(bool vehicle);
+	// The SpawnPoint the squad arrives at (0x4f71f0 / 0x4f7350: a random one of the least used
+	// SinglePlayerSpawn zones; maps converted without tags: the first player spawn zone)
+	EntityRef arrivalSpawnZone() const { return m_arrival_spawn; }
 	void recordBunkerVehicles();
 	SquadFormation squadFormation() const { return m_squad_formation; }
 	void cycleSquadFormation();
@@ -833,6 +853,11 @@ class SinglePlayerMode : public GameMode {
 	PlayableCharacter *m_pc = nullptr;
 	int m_active_pc = 0;
 	vector<EntityRef> m_pc_spawn_zones;
+	EntityRef m_arrival_spawn;
+	// Entity slots holding the map's own units at load (before the squad and anything spawned
+	// later). A unit in another slot was spawned after the map load (a script, a random force):
+	// it is saved with its proto and state and re-created (retail 0x6a0020 saves the whole map).
+	vector<bool> m_map_actor_slots;
 
 	string m_pending_next_map;
 	bool m_mission_complete = false;

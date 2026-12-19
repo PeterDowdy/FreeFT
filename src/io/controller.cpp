@@ -1342,6 +1342,41 @@ static Color worldMapLocationColor(const CampaignState &state, const char *map_f
 	return rloc && rloc->is_bunker ? Color(4, 220, 132) : Color(5, 220, 3);
 }
 
+// Rows of the world map's right-hand location list (BOS.exe 0x6b52be): campaign +0xcd in order
+// (CampaignState::visited_locations); the "unlock all" cheat (0x6b5d60) lists every record
+struct WorldMapListRow {
+	string map_file, label;
+	FRect rect;
+};
+static vector<string> worldMapListMaps(const CampaignState &state) {
+	if(!state.unlock_all_missions)
+		return state.visited_locations;
+	vector<string> out;
+	for(int i = 0; i < game::retail::g_location_count; i++)
+		if(game::retail::g_locations[i].kind == game::retail::LocationKind::core)
+			out.push_back(toLower(string(game::retail::g_locations[i].map_file)));
+	return out;
+}
+static string worldMapListLabel(const string &map_file) {
+	for(int p = 0; p < s_world_map_pages_count; p++)
+		for(int i = 0; i < s_world_map_nodes_per_page; i++)
+			if(mapNamesMatch(map_file, s_world_map_pages[p][i].map_file))
+				return s_world_map_pages[p][i].name;
+	const auto *loc = game::retail::findLocationByMap(map_file);
+	return loc && loc->name[0] ? string(loc->name) : map_file;
+}
+template <class Font>
+static vector<WorldMapListRow> worldMapListRows(const CampaignState &state, const FRect &crt,
+												const Font &font) {
+	vector<WorldMapListRow> rows;
+	float iy = crt.y() + 6.0f, ix = crt.x() + 6.0f, h = float(font.lineHeight()) + 4.0f;
+	for(const auto &map : worldMapListMaps(state)) {
+		rows.push_back({map, worldMapListLabel(map), FRect(ix, iy, crt.ex() - 2.0f, iy + h)});
+		iy += h;
+	}
+	return rows;
+}
+
 template <class VM> static string trySpeechForActor(const VM &vm, const string &tag) {
 	if constexpr(requires { vm.speechForActor(tag); })
 		return vm.speechForActor(tag);
@@ -2701,6 +2736,23 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					clickSpecialMarker(key, float2(marker));
 					return;
 				}
+			}
+			// A row of the location list: the squad travels there (0x6b5ba0 -> 0x6ba410 with
+			// the record's Loc); its act page is shown
+			{
+				FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
+				const auto &lfont = res::getFont("liberation_16");
+				for(const auto &row : worldMapListRows(state, info_crt, lfont))
+					if(pointInRect(mpos, row.rect) && pointInRect(mpos, info_crt)) {
+						for(int p = 0; p < s_world_map_pages_count; p++)
+							for(int i = 0; i < s_world_map_nodes_per_page; i++)
+								if(mapNamesMatch(row.map_file, s_world_map_pages[p][i].map_file)) {
+									m_world_map_page = p;
+									startTravel(i);
+									return;
+								}
+						return;
+					}
 			}
 			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 				float2 npos = worldMapNodePos(map_rect, m_world_map_page, i);
@@ -8994,19 +9046,16 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				  stdFormat("%02d%02d", hour, clamp(state.campaign_minutes, 0, 59)));
 	}
 
-	// Right-hand CRT: the known locations, the squad's one in green (r3_bw_wm)
+	// Right-hand CRT: retail's location list (0x6b52be), one row per name of campaign +0xcd in
+	// order (the locations as they became Visited, every act), labelled with the record's name
+	// and drawn grey once completed (0x8bdd18), else in the record colour (r3_bw_wm)
 	{
 		FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
 		canvas.setScissorRect(IRect(info_crt));
-		float iy = info_crt.y() + 6.0f, ix = info_crt.x() + 6.0f;
-		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			const auto &node = s_world_map_pages[page][i];
-			if(!isWorldNodeUnlocked(state, page, i, cur_map))
-				continue;
-			font.draw(canvas, float2(ix, iy),
-					  {worldMapLocationColor(state, node.map_file), ColorId::black}, node.name);
-			iy += float(font.lineHeight()) + 4.0f;
-		}
+		for(const auto &row : worldMapListRows(state, info_crt, font))
+			font.draw(canvas, row.rect.min(),
+					  {worldMapLocationColor(state, row.map_file.c_str()), ColorId::black},
+					  row.label);
 		canvas.setScissorRect(none);
 	}
 	// FreeFT's status line and "[1-9/Click] Travel | [TAB] Region | [ESC] Close" footer are

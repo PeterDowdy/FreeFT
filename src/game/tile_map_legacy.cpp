@@ -1019,7 +1019,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		vector<TurretSpec> turrets;
 		vector<ActorSpec> actors;
 		vector<FloorItemSpec> floor_items;
-		vector<float3> player_char_spawns;
+		// Pre-placed player-1 characters (mission01's Farsight / Stitch: their recruit .ent stem)
+		vector<Pair<float3, string>> player_char_spawns;
 		vector<float3> sp_spawn_positions;
 		vector<TriggerSpec> triggers;
 		vector<WaypointSpec> waypoints;
@@ -1461,7 +1462,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					continue;
 				}
 				if(player_index == 1 && is_character && !is_overlay) {
-					player_char_spawns.push_back(float3(fx, fy, fz));
+					string stem = lo_path.substr(lo_path.rfind('/') + 1);
+					if(stem.ends_with(".ent"))
+						stem.resize(stem.size() - 4);
+					player_char_spawns.emplace_back(float3(fx, fy, fz), stem);
 					continue;
 				}
 
@@ -2042,17 +2046,24 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
-		// Spawn zones: prefer Player Index == 1 character positions; fall back to SinglePlayerSpawn
-		const auto &spawns = !player_char_spawns.empty() ? player_char_spawns : sp_spawn_positions;
-		for(const auto &sp : spawns) {
+		// Spawn zones: the Player Index == 1 characters first (tagged "player_char:<recruit
+		// stem>": that recruit stands there), then the retail SpawnPoints (SinglePlayerSpawn,
+		// tagged "SinglePlayerSpawn"), around which the arriving squad is placed (BOS.exe
+		// 0x4f4fb0 -> 0x4f71f0 / 0x4f7350 -> 0x4f5a10 -> 0x4f6720)
+		auto addSpawnZone = [&](const float3 &sp, string tag) {
 			float sx = std::clamp(sp.x - 6.0f, 0.0f, std::max(0.0f, map_w - 12.0f));
 			float sy = std::max(0.0f, sp.y);
 			float sz = std::clamp(sp.z - 6.0f, 0.0f, std::max(0.0f, map_h - 12.0f));
 			float bx = std::min(12.0f, map_w - sx);
 			float by = 10.0f;
 			float bz = std::min(12.0f, map_h - sz);
-			triggers.push_back(TriggerSpec{float3(sx, sy, sz), float3(bx, by, bz), "spawn_zone", "", ""});
-		}
+			triggers.push_back(
+				TriggerSpec{float3(sx, sy, sz), float3(bx, by, bz), "spawn_zone", std::move(tag), ""});
+		};
+		for(const auto &[pos, stem] : player_char_spawns)
+			addSpawnZone(pos, "player_char:" + stem);
+		for(const auto &sp : sp_spawn_positions)
+			addSpawnZone(sp, "SinglePlayerSpawn");
 
 		// Scan all <world_zone>\0 blocks
 		bool has_exit_zone = false;
@@ -2167,8 +2178,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				ex = std::clamp(70.0f, 0.0f, std::max(0.0f, map_w - 1.0f));
 				ez = std::clamp(278.0f, 0.0f, std::max(0.0f, map_h - 1.0f));
 			} else {
-				float3 base_sp =
-					!spawns.empty() ? spawns.front() : float3(map_w * 0.5f, 2.0f, map_h * 0.5f);
+				float3 base_sp = !player_char_spawns.empty() ? player_char_spawns.front().first :
+								 !sp_spawn_positions.empty() ? sp_spawn_positions.front() :
+															   float3(map_w * 0.5f, 2.0f, map_h * 0.5f);
 				ex = std::clamp(base_sp.x + 30.0f, 0.0f, std::max(0.0f, map_w - 20.0f));
 				ey = std::max(0.0f, base_sp.y);
 				ez = std::clamp(base_sp.z + 30.0f, 0.0f, std::max(0.0f, map_h - 20.0f));

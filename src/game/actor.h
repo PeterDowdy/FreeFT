@@ -345,6 +345,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 		if(m_retail_unarmed.empty())
 			m_retail_unarmed = std::to_string(xp);
 	}
+	void setRetailUnarmed(string value) { m_retail_unarmed = std::move(value); }
 	// Retail NPC role flags of converted actors ("Can Barter", "Can Gamble", "Barter in
 	// BOSScrip", "Is General", "Is RecruitMaster", "Is QuarterMaster"); BOS.exe 0x5716b0
 	enum {
