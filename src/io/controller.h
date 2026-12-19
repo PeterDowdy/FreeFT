@@ -402,6 +402,7 @@ class Controller {
 	void openGeneralPipboy();
 	int m_world_map_page = 0;
 	string m_modal_status;
+	string m_charsheet_save_confirm; // ui25: the .chr SAVE asked to overwrite this file
 	bool m_travel_active = false;
 	bool m_travel_encounter_checked = false;
 	float m_travel_progress = 0.0f;

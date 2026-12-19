@@ -6029,10 +6029,11 @@ static void testUi24MpSkillsPortrait() {
 	int hf13 = 0;
 	for(const auto &premade : pool) {
 		CHECK(!premade.portrait.empty() && mpValidPortrait(premade) == premade.portrait);
-		// Barter 4 CH, Gambling 3 LK + 2 IN, Outdoorsman 2 (EN + IN) plus bought points
-		CHECK(premade.skills[15] >= 4 * premade.special[3] &&
-			  premade.skills[16] >= 3 * premade.special[6] + 2 * premade.special[4] &&
-			  premade.skills[17] >= 2 * (premade.special[2] + premade.special[4]));
+		// Barter 4 CH, Gambling 3 LK + 2 IN, Outdoorsman 2 (EN + IN) plus bought points (ui25:
+		// the formula with the premade's traits and tags; Gifted takes 10 off)
+		CHECK(premade.skills[15] >= mpSkillBaseline(premade, 15) &&
+			  premade.skills[16] >= mpSkillBaseline(premade, 16) &&
+			  premade.skills[17] >= mpSkillBaseline(premade, 17));
 		if(premade.name == "CORE_rec_tr01")
 			hf13 += premade.portrait == "CORE_rec_tr01";
 	}

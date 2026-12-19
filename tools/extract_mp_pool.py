@@ -13,7 +13,10 @@ Reads tables/mplayer.txt (39 premade .chr files) and tables/multiplayer items.tx
       (portrait: the .chr Display Name, the actor's gui/char portrait, e.g. CORE_rec_tr01 for
        mp_hf13)
       <special ST=".." PE=".." .../>
-      <skills>  absolute values: retail formula(SPECIAL) + bought points  </skills>
+      <skills>  bought points (attributes 44-61); the loader adds the retail formula with the
+                traits, perks and tags (0x60f320)  </skills>
+      <tags><tag index=".."/></tags>      (attribute 62: one flag byte per skill)
+      <traits><trait id=".."/></traits>   (flag bytes 18-44: traits in locale trait.txt order)
       <perks><perk id="..." ranks=".."/></perks>
       <equipment weapon_id=".." armour_id=".." ammo_id=".." ammo_count=".."/>
     </character>
@@ -21,8 +24,10 @@ Reads tables/mplayer.txt (39 premade .chr files) and tables/multiplayer items.tx
   </mp_pool>
 
 Attribute layout (from the external .ent decoder): 0-6 SPECIAL, 7 XP, 16 sex, 17 race,
-18 maxHP bonus (added to 15 + ST + 2 x EN), 44-61 bought skill points, 76+ perk ranks in perk-table order. The perk-table
-order is taken from locale/game/perk.txt (perk.c message order).
+18 maxHP bonus (added to 15 + ST + 2 x EN), 44-61 bought skill points, 62-75 flag bytes (0-17
+tags, 18-44 the 27 traits in locale/game/trait.txt order, 45-50 race), 76+ perk ranks in
+perk-table order. The perk-table order is taken from locale/game/perk.txt (perk.c message
+order). Name plate: the premades have no Name, only a Display Name (display_name).
 
 Usage: extract_mp_pool.py <extracted_root> <tools_dir> > data/mp_pool.xml
 <tools_dir> is the directory of the external .ent / .chr decoder (esh_dump.py), which is not
@@ -36,31 +41,9 @@ from xml.sax.saxutils import quoteattr
 SPECIAL = ["ST", "PE", "EN", "CH", "IN", "AG", "LK"]
 
 # FreeFT skill order (chr_format.cpp) = retail order (ui24: all 18, Barter / Gambling /
-# Outdoorsman included; the MP review sheet lists them, 0x4624c0):
-#         smallGuns bigGuns energy unarmed melee throwing firstAid doctor sneak lockpick
-#         steal traps science repair pilot barter gambling outdoorsman
-def skill_bases(s):
-    ST, PE, EN, CH, IN, AG, LK = s
-    return [
-        5 + 4 * AG,          # small guns
-        2 * AG,              # big guns
-        2 * AG,              # energy weapons
-        30 + 2 * (AG + ST),  # unarmed
-        20 + 2 * (AG + ST),  # melee
-        4 * AG,              # throwing
-        2 * (PE + IN),       # first aid
-        5 + PE + IN,         # doctor
-        5 + 3 * AG,          # sneak
-        10 + PE + AG,        # lockpick
-        3 * AG,              # steal
-        10 + PE + AG,        # traps
-        4 * IN,              # science
-        3 * IN,              # repair
-        2 * (AG + PE),       # pilot
-        4 * CH,              # barter
-        3 * LK + 2 * IN,     # gambling
-        2 * (EN + IN),       # outdoorsman
-    ]
+# Outdoorsman included; the MP review sheet lists them, 0x4624c0). ui25: the skill formula
+# (game::retail::skillBase with traits, perks and the +20 per tag) is applied by the loader to
+# the bought points this script writes.
 
 
 def load_perk_order(root):
@@ -71,6 +54,23 @@ def load_perk_order(root):
         if m:
             order.append(m.group(2).strip())
     return order
+
+
+def load_trait_order(root):
+    """Trait ids (FreeFT data/perks.xml) in locale trait.txt order = the flag byte order."""
+    path = os.path.join(root, "bos_unpacked/locale/game/trait.txt")
+    order = []
+    for line in open(path, encoding="latin-1"):
+        m = re.match(r"\s*name_(\w+)\s*=", line)
+        if m:
+            order.append(re.sub(r"([A-Z])", r"_\1", m.group(1)).lower())
+    return order
+
+
+def flag_byte(a, k):
+    """Byte k of the packed flag block at attribute 62 (little-endian int32s)."""
+    v = a(62 + k // 4) & 0xFFFFFFFF
+    return (v >> (8 * (k % 4))) & 0xFF
 
 
 def snake(name):
@@ -292,6 +292,7 @@ def main():
     import esh_dump as E
 
     perk_order = load_perk_order(root)
+    trait_order = load_trait_order(root)
     pool_list = os.path.join(root, "app/core/tables/mplayer.txt")
     chr_files = [l.strip() for l in open(pool_list, encoding="latin-1") if l.strip()]
 
@@ -306,8 +307,9 @@ def main():
         attrs = d.get("Attributes", {}).get("esbin", {}).get("_attribs_nonzero_i32_by_index", {})
         a = lambda i: int(attrs.get(i, attrs.get(str(i), 0)))
         special = [max(1, min(10, a(i))) for i in range(7)]
-        bases = skill_bases(special)
-        skills = [max(0, min(300, bases[i] + a(44 + i))) for i in range(18)]
+        bought = [a(44 + i) for i in range(18)]
+        tags = [k for k in range(18) if flag_byte(a, k)]
+        traits = [trait_order[k] for k in range(len(trait_order)) if flag_byte(a, 18 + k)]
         perks = []
         for idx in range(76, 187):
             ranks = a(idx)
@@ -330,18 +332,27 @@ def main():
 
         print("\t<character file=%s name=%s race=%s actor_proto=%s sex=\"%d\" xp=\"%d\""
               " hp_bonus=\"%d\" sprite=%s portrait=%s retail_items=%s retail_counts=%s"
-              " retail_values=%s%s>" % (
+              " retail_values=%s display_name=%s%s>" % (
                   quoteattr(stem), quoteattr(name), quoteattr(race), quoteattr(proto), sex,
                   a(7), a(18), quoteattr(sprite), quoteattr(name), quoteattr(";".join(items)),
                   quoteattr(";".join(str(k[1]) for k in kit)),
-                  quoteattr(";".join(str(k[2]) for k in kit)),
+                  quoteattr(";".join(str(k[2]) for k in kit)), quoteattr(name),
                   " colors=" + quoteattr(colors_str(d)) if colors_str(d) else ""))
         print("\t\t<special %s/>" % " ".join('%s="%d"' % (SPECIAL[i], special[i])
                                              for i in range(7)))
         print("\t\t<skills>")
-        for i, v in enumerate(skills):
-            print('\t\t\t<skill index="%d" value="%d"/>' % (i, v))
+        for i, v in enumerate(bought):
+            print('\t\t\t<skill index="%d" bought="%d"/>' % (i, v))
         print("\t\t</skills>")
+        print("\t\t<tags>")
+        for k in tags:
+            print('\t\t\t<tag index="%d"/>' % k)
+        print("\t\t</tags>")
+        if traits:
+            print("\t\t<traits>")
+            for t in traits:
+                print('\t\t\t<trait id=%s/>' % quoteattr(t))
+            print("\t\t</traits>")
         print("\t\t<perks>")
         for pid, ranks in perks:
             for _ in range(ranks):

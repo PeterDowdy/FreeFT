@@ -191,6 +191,11 @@ struct SoldierRPG {
 	vector<int> tag_skills;
 	vector<string> perks;
 	vector<string> traits;
+	// ui25: built in the character creator (new or MODIFY'd prefab). Retail keeps the creator's
+	// build log in the actor's attributes (+0x6c; its first record, type 0, sets the race:
+	// 0x60aee0 / 0x60bd30); the SP character sheet shows SAVE only while that log starts with
+	// a type 0 record (0x45b0a0 -> 0x60aeb0)
+	bool creator_built = false;
 
 	// Persistent gear snapshot
 	string actor_proto = "male";

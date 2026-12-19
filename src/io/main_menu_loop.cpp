@@ -1813,6 +1813,7 @@ class CharCreateDialog : public ui::Window {
 		rpg.actor_proto = actorProtoName();
 		rpg.portrait_icon = portraitName();
 		rpg.colors = m_colors;
+		rpg.creator_built = true; // ui25: its sheet in the game shows SAVE (0x45b0a0)
 		cs.soldiers[m_name] = rpg;
 	}
 
@@ -2004,7 +2005,9 @@ class MpCharSheetDialog : public ui::Window {
 
 		// Header plates (0x45ba70): NAME | AGE | SEX | RACE, shown only
 		const char *plates[4] = {"btn/CName_Up", "btn/CAge_Up", "btn/CSex_Up", "btn/CRace_Up"};
-		string plate_text[4] = {upper(def.name), "19", def.actor_proto == "female" ? "FEMALE" : "MALE",
+		// ui25: the name plate is the actor's Name, else locale name_<Display Name> (0x45d9d0 ->
+		// 0x64f5d0): "STEIN" for the premade mp_hm04
+		string plate_text[4] = {upper(game::soldierSheetName(def)), "19", def.actor_proto == "female" ? "FEMALE" : "MALE",
 								upper(def.race)};
 		for(int i = 0; i < 4; i++) {
 			int2 pos = L::platePos(i);
