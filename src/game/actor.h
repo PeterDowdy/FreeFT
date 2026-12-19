@@ -448,6 +448,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	int orderAimZone() const;
 	// Turns to the point at once, no animation (SentryAI "face the target", 0x53ed7c)
 	void faceAt(const float3 &pos) { lookAt(pos, true); }
+	// fin19b: the unit's run flag (+0x102e, vfunc 0x818 = 0x570ca0). Every move (0x55d660) sets
+	// it to "can run (vfunc 0x38c) and the move runs" (0x55d808); a run asked for while
+	// crouching / prone becomes a walk and clears it (0x541430); the actor reset sets 1
+	// (0x56ab49); not saved. FreeFT: MoveOrder sets it to its effective run.
+	bool retailRunFlag() const { return m_retail_run; }
+	void setRetailRunFlag(bool run) { m_retail_run = run; }
+	// The current order is the SentryAI walk-up to a commanded melee target (0x53e58d)
+	bool isSentryWalkUp() const;
 
 	const FBox shootingBox(const Weapon &weapon) const override;
 	float accuracy(const Weapon &weapon) const override;
@@ -588,6 +596,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const WeaponProto *m_punch_override = nullptr;
 	const WeaponProto *m_kick_override = nullptr;
 	SpriteColors m_colors;
+	bool m_retail_run = true;
 };
 
 }

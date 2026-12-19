@@ -19,6 +19,8 @@ class MoveOrder : public OrderImpl<MoveOrder, OrderTypeId::move> {
 	Path m_path;
 	PathPos m_path_pos;
 	bool m_please_run;
+	// fin19b: a SentryAI walk-up step (0x53e58d; runtime only, not saved / replicated)
+	bool m_sentry_walkup = false;
 };
 
 }
