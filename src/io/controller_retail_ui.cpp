@@ -759,8 +759,9 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 	if(fn == "printDate") {
 		if(sp) {
 			const auto &cs = SinglePlayerMode::campaignState();
-			// BOS.exe printDate format "%s - %d:%02d"; FreeFT tracks only day count + hour
-			string msg = stdFormat("Day %d - %d:%02d", cs.campaign_days, cs.campaign_hours, 0);
+			// BOS.exe printDate format "%s - %d:%02d"; FreeFT has no calendar date (day count)
+			string msg = stdFormat("Day %d - %d:%02d", cs.campaign_days, cs.campaign_hours,
+								   clamp(cs.campaign_minutes, 0, 59));
 			m_combat_log.push_back(msg);
 			while(m_combat_log.size() > 40)
 				m_combat_log.pop_front();
