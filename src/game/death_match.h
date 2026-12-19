@@ -134,8 +134,17 @@ class DeathMatch {
 		return out;
 	}
 
+	// Server notices that retail shows in an OK message box rather than in the chat log
+	// (START GAME with a player not ready: net_playersReady, r7_A_st1)
+	vector<string> drainNoticeBoxes() {
+		vector<string> out;
+		out.swap(m_notice_boxes);
+		return out;
+	}
+
   protected:
 	vector<SayEvent> m_say_events;
+	vector<string> m_notice_boxes;
 };
 
 // MP sides: in team modes units of another team (faction), otherwise units of another player

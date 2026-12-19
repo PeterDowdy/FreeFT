@@ -730,6 +730,9 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "    <special_encounter>" << xmlEscape(se) << "</special_encounter>\n";
 		file << "  </seen_special_encounters>\n";
 	}
+	for(const auto &[map, pos] : state.special_markers)
+		file << "  <special_marker>" << xmlEscape(map) << " " << pos.x << " " << pos.y
+			 << "</special_marker>\n";
 	if(!state.vehicle_trunk.empty()) {
 		file << "  <vehicle_trunk>\n";
 		for(const auto &item_id : state.vehicle_trunk)
@@ -1289,6 +1292,11 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			parseFloatStrict(val, loaded.world_map_return_x);
 		} else if(extractXmlTag(line, "world_map_return_y", val)) {
 			parseFloatStrict(val, loaded.world_map_return_y);
+		} else if(extractXmlTag(line, "special_marker", val)) {
+			char name[128] = {};
+			int x = 0, y = 0;
+			if(sscanf(val.c_str(), "%127s %d %d", name, &x, &y) == 3)
+				loaded.special_markers[toLower(string(name))] = int2(x, y);
 		} else if(extractXmlTag(line, "special_encounter", val)) {
 			if(!val.empty())
 				loaded.seen_special_encounters.push_back(std::move(val));
@@ -3296,12 +3304,64 @@ void SinglePlayerMode::beginWorldMapTravel(const string &from_map, const string 
 	const retail::Location *to = retail::findLocationByMap(to_map);
 	m_wm_from_radius = from ? float(from->radius) : 0.0f;
 	m_wm_to_radius = to ? float(to->radius) : 0.0f;
-	m_wm_has_pos = from && to && from->loc_x >= 0 && to->loc_x >= 0;
+	auto from_px = worldMapLocationPx(from_map), to_px = worldMapLocationPx(to_map);
+	m_wm_has_pos = from_px && to_px;
 	if(m_wm_has_pos) {
-		m_wm_pos = float2(from->loc_x, from->loc_y);
-		m_wm_target = float2(to->loc_x, to->loc_y);
+		m_wm_pos = *from_px;
+		m_wm_target = *to_px;
 		m_wm_leg_px = distance(m_wm_pos, m_wm_target);
 	}
+}
+
+void SinglePlayerMode::beginWorldMapTravelPx(float2 from_px, float2 to_px, const string &from_map,
+											 const string &to_map) {
+	beginWorldMapTravel(from_map, to_map, distance(from_px, to_px));
+	m_wm_has_pos = true;
+	m_wm_pos = from_px;
+	m_wm_target = to_px;
+	m_wm_leg_px = distance(from_px, to_px);
+}
+
+Maybe<float2> SinglePlayerMode::worldMapLocationPx(const string &map) {
+	const retail::Location *loc = retail::findLocationByMap(map);
+	if(loc && loc->loc_x >= 0)
+		return float2(loc->loc_x, loc->loc_y);
+	const auto &markers = campaignState().special_markers;
+	auto it = markers.find(toLower(loc ? string(loc->map_file) : map));
+	if(it != markers.end())
+		return float2(it->second);
+	return none;
+}
+
+Maybe<float2> SinglePlayerMode::worldMapSquadPx(const string &cur_map) {
+	if(auto pos = worldMapLocationPx(cur_map))
+		return pos;
+	const auto &state = campaignState();
+	if(state.world_map_return_x >= 0.0f && state.world_map_return_y >= 0.0f)
+		return float2(state.world_map_return_x, state.world_map_return_y);
+	return none;
+}
+
+string SinglePlayerMode::resolveMapFile(const string &map) {
+	if(map.empty())
+		return {};
+	std::error_code ec;
+	if(std::filesystem::is_regular_file("data/maps/" + map, ec))
+		return map;
+	string lo = toLower(map);
+	for(const auto &entry : std::filesystem::directory_iterator("data/maps", ec)) {
+		string name = entry.path().filename().string();
+		if(toLower(name) == lo && entry.is_regular_file(ec))
+			return name;
+	}
+	return {};
+}
+
+// Fired specials' markers (FINDINGS R7.1): radius of the special (Z 20, T 25)
+template <class Func> static void forEachSpecialMarker(const CampaignState &state, Func func) {
+	for(const auto &[map, pos] : state.special_markers)
+		if(const auto *loc = retail::findLocationByMap(map))
+			func(*loc, float2(pos));
 }
 
 // Markers that block encounter rolls (0x6bad00): every location on the map whose position is
@@ -3319,7 +3379,12 @@ static bool nearWorldMapMarker(const CampaignState &state, float2 pos, const str
 		if(shown && int(distance(pos, float2(loc.loc_x, loc.loc_y))) < loc.radius + 5)
 			return true;
 	}
-	return false;
+	// A fired special's marker is in the same marker list (0x6bcc72 -> +0x1c9)
+	bool near = false;
+	forEachSpecialMarker(state, [&](const retail::Location &loc, float2 mpos) {
+		near |= int(distance(pos, mpos)) < loc.radius + 5;
+	});
+	return near;
 }
 
 SinglePlayerMode::WorldMapTravel SinglePlayerMode::worldMapTravelAdvance(double real_seconds) {
@@ -3435,10 +3500,23 @@ SinglePlayerMode::worldMapEncounterRoll(float2 pos, float speed, bool explorer,
 				   int(distance(pos, float2(m.loc_x, m.loc_y))) < m.radius + loc.radius + 10)
 					return out;
 			}
-			string map = toLower(string(loc.map_file));
-			if(!std::filesystem::exists("data/maps/" + map))
+			bool blocked = false;
+			forEachSpecialMarker(state, [&](const retail::Location &m, float2 mpos) {
+				blocked |= int(distance(pos, mpos)) < m.radius + loc.radius + 10;
+			});
+			if(blocked)
 				return out;
+			// Converted maps keep the retail case (MissionZ03.xml)
+			string map = resolveMapFile(loc.map_file);
+			if(map.empty())
+				return out;
+			// 0x6bcc72 / 0x6a6380 (FINDINGS R7.1): the special leaves the special list for
+			// good and gets a marker at the squad's position, truncated to int; the squad
+			// stays there on the world map
 			state.seen_special_encounters.push_back(loc.map_file);
+			state.special_markers[toLower(string(loc.map_file))] = int2(int(pos.x), int(pos.y));
+			state.world_map_return_x = pos.x;
+			state.world_map_return_y = pos.y;
 			out.fired = true;
 			out.special = true;
 			out.map = map;
@@ -3489,7 +3567,8 @@ SinglePlayerMode::worldMapEncounterRoll(float2 pos, float speed, bool explorer,
 	} else {
 		map = retail::pickLandscape(std::rand());
 	}
-	if(map.empty() || !std::filesystem::exists("data/maps/" + map))
+	map = resolveMapFile(map);
+	if(map.empty())
 		return out;
 	bool all_good = true;
 	string names, label;
@@ -3502,6 +3581,11 @@ SinglePlayerMode::worldMapEncounterRoll(float2 pos, float speed, bool explorer,
 					 display;
 	}
 	state.pending_encounter_force = names;
+	// The squad stays where it met the encounter (world map after leaving it)
+	if(m_wm_has_pos) {
+		state.world_map_return_x = pos.x;
+		state.world_map_return_y = pos.y;
+	}
 	out.fired = true;
 	out.map = map;
 	out.label = label;

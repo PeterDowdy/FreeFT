@@ -65,6 +65,12 @@ vector<MpScoreLine> mpScoreLines(CSpan<MpScoreEntry>, int team_count);
 enum class MpConnectStatus { lobby, select, wait, spawning, ready };
 MpConnectStatus mpConnectStatus(bool in_game, bool has_squad, bool spawned, bool spawning);
 string mpConnectStatusText(MpConnectStatus);
+// Row draw 0x6420f0 (FINDINGS R7.2, shots r7_A_conn1 / r7_B_c1 / r7_B_conn2): one dot left of
+// the name on the local player's row, then status-code (+0x13c) many dots in the player's colour
+// at row x 300 + 10 i: 0 lobby, 1 selecting, 2 waiting, 3 spawning, 4 ready. FreeFT's row is the
+// r5_mpA_store2 layout (first dot measured at 331), so the dots step 10 px from there.
+inline int mpConnectStatusDots(MpConnectStatus s) { return (int)s; }
+inline float mpConnectDotX(int i) { return 331.0f + 10.0f * float(i); }
 
 // Retail all-squads-ready spawn gate (server, BOS.exe 1.27). The players in the game at its
 // start (record+5, set by Start Game 0x63f0b0 for every Ready player) are held:

@@ -3382,7 +3382,10 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			if(!sr.atEnd()) {
 				string line;
 				sr >> line;
-				if(!line.empty())
+				if(line == locale::get("net_playersReady", "Not all players were ready")) {
+					if(m_notice_boxes.size() < 8)
+						m_notice_boxes.push_back(line);
+				} else if(!line.empty())
 					pushChatLine(m_chat_log, line);
 			}
 		} else if(client_id >= 0) {
