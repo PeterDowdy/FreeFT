@@ -380,26 +380,34 @@ class SinglePlayerMode : public GameMode {
 	static void vehicleStatsForType(const string &name, int &out_max_hp, int &out_seats);
 	bool storeInVehicleTrunk(int inv_idx);
 	bool takeFromVehicleTrunk(int trunk_idx);
-	string pickRegionalRandomEncounter() const;
 
-	// Retail world-map travel (BOS.exe; game/world_map.h). worldMapEntered() adds the 20 minutes
-	// of entering / loading the map. beginWorldMapTravel() starts a leg of `leg_px` retail map
-	// pixels; worldMapTravelStep() moves `px` further along it, advancing the clock 20 minutes
-	// per retail frame and rolling random encounters per frame. When `fired`, travel stops: if
-	// `ask`, show "Do you wish to encounter: <label>?" (YES loads `map`, NO resumes travel);
+	// Retail world-map travel (BOS.exe 0x6ba780; game/world_map.h). worldMapEntered() adds the
+	// 20 minutes of entering / loading the map. beginWorldMapTravel() starts a leg between two
+	// locations (bos.cam positions); worldMapTravelAdvance() replays the retail frames of
+	// `real_seconds`: each moves the squad 30 * S px per second (S = V * T * 1.75, T from the
+	// terrain map), adds 20 minutes and rolls the bos.cam cell's special and random-force
+	// encounters. When `enc.fired`, travel stops: a special loads `map` at once; for forces,
+	// if `ask`, show "Do you wish to encounter: <label>?" (YES loads `map`, NO resumes travel),
 	// otherwise load `map` at once. The chosen forces are queued in pending_encounter_force.
 	struct WorldMapEncounter {
 		bool fired = false;
 		bool ask = false;
+		bool special = false;
 		string map;
 		string label;
 	};
+	struct WorldMapTravel {
+		float progress = 0.0f; // fraction of the leg travelled
+		bool arrived = false;
+		bool stopped = false; // impassable terrain or off the map: the squad stops
+		WorldMapEncounter enc;
+	};
 	void worldMapEntered();
 	void beginWorldMapTravel(const string &from_map, const string &to_map, float leg_px);
-	WorldMapEncounter worldMapTravelStep(float px);
+	WorldMapTravel worldMapTravelAdvance(double real_seconds);
+	WorldMapEncounter worldMapEncounterRoll(float2 pos, float speed, bool explorer,
+											int best_outdoorsman);
 	void advanceCampaignMinutes(int minutes);
-	bool tryTriggerSpecialEncounter(string &out_title, string &out_desc,
-									string *out_map_file = nullptr);
 	WorldFogOfWar &worldFogOfWar() { return campaignState().world_fow; }
 	const VehicleInstance &activeVehicleInstance() const { return m_vehicle_inst; }
 	bool tryStealNearby();
@@ -707,6 +715,11 @@ class SinglePlayerMode : public GameMode {
 	double m_enemy_unit_elapsed = 0.0;
 	float m_wm_leg_px = 0.0f, m_wm_travelled_px = 0.0f, m_wm_frame_accum = 0.0f;
 	float m_wm_from_radius = 0.0f, m_wm_to_radius = 0.0f;
+	float2 m_wm_pos, m_wm_target;
+	bool m_wm_has_pos = false;
+	bool m_vehicle_requires_repair = false; // boarded vehicle's "Requires Repair Object"
+	float m_wm_terrain = 1.0f; // retail [wm+0x102]
+	string m_wm_from_map, m_wm_to_map;
 	vector<int> m_itb_pc_queue;
 	int m_itb_pc_idx = 0;
 	vector<EntityRef> m_itb_unified_queue;

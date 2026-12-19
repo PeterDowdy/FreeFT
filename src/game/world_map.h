@@ -7,15 +7,6 @@
 
 namespace game {
 
-enum class WorldTerrain {
-	road,
-	wasteland,
-	desert,
-	mountain,
-	city,
-	river,
-};
-
 struct WorldFogOfWar {
 	static constexpr int kCols = 48;
 	static constexpr int kRows = 32;
@@ -33,10 +24,6 @@ struct WorldFogOfWar {
 	bool deserialize(const string &data);
 };
 
-const char *terrainName(WorldTerrain terrain);
-WorldTerrain sampleTerrain(float2 norm_pos);
-float terrainSpeedMult(WorldTerrain terrain);
-float terrainEncounterRate(WorldTerrain terrain);
 // Retail world-map travel (BOS.exe; see world_map.cpp for addresses).
 // The clock gains 20 game minutes per rendered frame while the squad moves (0x6b5a00) and
 // 20 minutes when the world map is entered or loaded (0x6b56ac); the squad moves
@@ -52,19 +39,70 @@ constexpr float retail_wm_nominal_fps = 168.0f;
 float retailWorldMapVehicleSpeed(const string &vehicle);
 // Retail frames spent per map pixel.
 float retailWorldMapFramesPerPixel(float vehicle_speed, bool pathfinder);
-// Speed factor S passed to the encounter roll: V * T * 1.75 (x1.25 Pathfinder), T = 1.
-float retailWorldMapSpeedFactor(float vehicle_speed, bool pathfinder);
+// Speed factor S: V * T * 1.75 (x1.25 Pathfinder) (0x6ba8ad); the squad moves 30 * S px per
+// real second (dt capped at 0.1 s) and S is also passed to the encounter roll.
+float retailWorldMapSpeedFactor(float vehicle_speed, bool pathfinder, float terrain = 1.0f);
 // Random-force roll per frame (0x6bb0b1..): (clamp(maxW, 5, 50) / 10) * 0.004 * S, where maxW
-// is the largest enabled force weight of the map cell. FreeFT does not decode the bos.cam cell
-// weights and uses 50 (0.035 per frame on foot, which matches the measured ~3%).
+// is the largest enabled force weight of the squad's bos.cam cell.
 float retailEncounterChancePerFrame(float speed_factor, int max_weight = 50);
 // Each of up to 4 extra forces joins with clamp(sumW, 5, 50) * 0.004.
 float retailExtraForceChance(int weight_sum = 50);
 // The YES/NO prompt is shown only if rand15 % M < the squad's best Outdoorsman (0x6bcaa0),
 // M = 50 when every chosen force is "good", else 100; otherwise the squad is pulled in.
 bool retailEncounterAsks(int rand15, int best_outdoorsman, bool all_good);
-// FreeFT-only Outdoorsman/Luck evade roll; retail NO always resumes travel. Unused.
-bool rollOutdoorsmanAvoid(int outdoorsman_skill, int luck);
+
+// Retail bos.cam world-map cells and terrain (converted by `convert` into data/campaign/
+// world_cells.txt and world_terrain.png; see convertCampaignData in convert.cpp).
+struct RetailWorldCell {
+	// (index, weight) pairs, indices into retail::g_forces / the specials of retail::g_locations
+	// (campaign.txt order) / retail::g_landscapes
+	vector<Pair<int>> forces, specials, landscapes;
+};
+class RetailWorldData {
+  public:
+	static const RetailWorldData &instance(); // loads data/campaign/* on first use
+	bool loadCells(const string &text);
+	bool hasCells() const { return m_cols > 0; }
+	bool hasTerrain() const { return !m_terrain.empty(); }
+	void setTerrain(int2 size, vector<u8> values) { m_terrain_size = size, m_terrain = std::move(values); }
+	// Cell under a world-map pixel position (0x6badda: x / 75, y / 75); null outside the grid
+	const RetailWorldCell *cell(float2 world_px) const;
+	// Terrain factor T at a world-map pixel (0x6ba987: map pixel at (x/2, y/2) / 255); 1 when
+	// there is no terrain map or the point is off it. T < 0.05 is impassable (0x6ba9da).
+	float terrain(float2 world_px) const;
+
+  private:
+	int m_cols = 0, m_rows = 0, m_cell_px = 75;
+	vector<RetailWorldCell> m_cells; // column-major like bos.cam
+	int2 m_terrain_size;
+	vector<u8> m_terrain;
+};
+constexpr float retail_wm_impassable_terrain = 0.05f;
+
+// Special encounter roll per frame (0x6bae15..0x6baf37): r = rand15 % min(sumW, 100);
+// walking the cell's special weights, acc += w / 10 * F with F = 0.4 * S (0.004 * S * 100), or
+// 1.5 with the Explorer perk; the first special with acc > r fires. Returns its index or -1.
+int retailSpecialRoll(const vector<Pair<int>> &weights, int rand15, float speed_factor,
+					  bool explorer);
+// Weighted pick of a force among the enabled ones (0x6bb244..): r = rand15 % sumW, the first
+// with running sum > r. `enabled` filters indices; returns -1 if none.
+template <class Enabled>
+int retailForcePick(const vector<Pair<int>> &weights, int rand15, const Enabled &enabled) {
+	int sum = 0;
+	for(auto &[idx, w] : weights)
+		if(enabled(idx))
+			sum += w;
+	int r = (sum & 0xffff) ? rand15 % (sum & 0xffff) : 0;
+	int acc = 0;
+	for(auto &[idx, w] : weights)
+		if(enabled(idx) && (acc += w) > r)
+			return idx;
+	return -1;
+}
+// Landscape pick (0x6bab20): r = rand15 % sumW; the first landscape whose running sum >= r. The
+// sum includes the zero weights, so with r == 0 the first landscape (missionY01) is chosen even
+// if its weight is 0 (retail quirk). `count` is the number of landscapes in the cell vector.
+int retailLandscapePick(const vector<Pair<int>> &weights, int count, int rand15);
 
 
 vector<string> discoverSpecialEncounterMaps(const string &maps_dir = "data/maps");

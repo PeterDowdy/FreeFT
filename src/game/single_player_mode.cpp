@@ -2989,138 +2989,223 @@ void SinglePlayerMode::beginWorldMapTravel(const string &from_map, const string 
 	m_wm_leg_px = max(0.0f, leg_px);
 	m_wm_travelled_px = 0.0f;
 	m_wm_frame_accum = 0.0f;
-	auto radiusOf = [](const string &map) {
-		const retail::Location *loc = retail::findLocationByMap(map);
-		return loc ? float(loc->radius) : 0.0f;
-	};
-	m_wm_from_radius = radiusOf(from_map);
-	m_wm_to_radius = radiusOf(to_map);
+	m_wm_from_map = from_map;
+	m_wm_to_map = to_map;
+	const retail::Location *from = retail::findLocationByMap(from_map);
+	const retail::Location *to = retail::findLocationByMap(to_map);
+	m_wm_from_radius = from ? float(from->radius) : 0.0f;
+	m_wm_to_radius = to ? float(to->radius) : 0.0f;
+	m_wm_has_pos = from && to && from->loc_x >= 0 && to->loc_x >= 0;
+	if(m_wm_has_pos) {
+		m_wm_pos = float2(from->loc_x, from->loc_y);
+		m_wm_target = float2(to->loc_x, to->loc_y);
+		m_wm_leg_px = distance(m_wm_pos, m_wm_target);
+	}
 }
 
-SinglePlayerMode::WorldMapEncounter SinglePlayerMode::worldMapTravelStep(float px) {
-	WorldMapEncounter out;
+// Markers that block encounter rolls (0x6bad00): every location on the map whose position is
+// known. FreeFT has no runtime marker list; the visible core / bunker locations stand in.
+static bool nearWorldMapMarker(const CampaignState &state, float2 pos, const string &from,
+							   const string &to) {
+	for(int i = 0; i < retail::g_location_count; i++) {
+		const auto &loc = retail::g_locations[i];
+		if(loc.loc_x < 0)
+			continue;
+		string lo = toLower(string(loc.map_file));
+		bool shown = loc.start_visited || lo == toLower(from) || lo == toLower(to);
+		for(const auto &um : state.unlocked_missions)
+			shown |= toLower(um) == lo || toLower(um) + ".xml" == lo;
+		if(shown && int(distance(pos, float2(loc.loc_x, loc.loc_y))) < loc.radius + 5)
+			return true;
+	}
+	return false;
+}
+
+SinglePlayerMode::WorldMapTravel SinglePlayerMode::worldMapTravelAdvance(double real_seconds) {
+	WorldMapTravel out;
 	auto &state = campaignState();
-	bool pathfinder = false;
+	bool pathfinder = false, explorer = false;
 	int best_outdoorsman = 0;
 	for(const auto &name : state.squad_roster) {
 		auto it = state.soldiers.find(name);
 		if(it == state.soldiers.end() || it->second.kia)
 			continue;
-		pathfinder |= perkRank(it->second, "Pathfinder") > 0;
+		pathfinder |= perkRank(it->second, "Pathfinder") > 0; // [wm+0x21]
+		explorer |= perkRank(it->second, "Explorer") > 0;	  // [wm+0x22]
 		// [wm+0x1c]: the highest Outdoorsman in the squad (0x6a35c6)
 		best_outdoorsman = max(best_outdoorsman, it->second.skills[(int)SkillId::outdoorsman]);
 	}
 	float v = retailWorldMapVehicleSpeed(state.vehicle);
-	float frames_per_px = retailWorldMapFramesPerPixel(v, pathfinder);
-	float speed = retailWorldMapSpeedFactor(v, pathfinder);
-	auto rand01 = [] { return float(std::rand() & 0x7fff) * (1.0f / 32768.0f); };
+	const auto &wdata = RetailWorldData::instance();
 
-	m_wm_frame_accum += max(0.0f, px) * frames_per_px;
-	while(m_wm_frame_accum >= 1.0f) {
+	// FreeFT replays retail frames at a nominal rate: each frame moves dt * 30 * S px with
+	// dt = 1 / fps (0x6ba7f1: dt is capped at 0.1 s), adds 20 minutes (0x6b5a00) and rolls
+	// the encounters (0x6bad60)
+	const float frame_dt = 1.0f / retail_wm_nominal_fps;
+	m_wm_frame_accum += float(max(0.0, real_seconds)) * retail_wm_nominal_fps;
+	while(m_wm_frame_accum >= 1.0f && !out.arrived && !out.stopped) {
 		m_wm_frame_accum -= 1.0f;
-		m_wm_travelled_px += 1.0f / frames_per_px;
-		advanceCampaignMinutes(retail_wm_minutes_per_frame); // 0x6b5a00
-		// 0x6bad00: no rolls within a location's radius + 5 px
-		if(m_wm_travelled_px <= m_wm_from_radius + 5.0f ||
-		   m_wm_leg_px - m_wm_travelled_px <= m_wm_to_radius + 5.0f)
-			continue;
-		if(rand01() >= retailEncounterChancePerFrame(speed))
-			continue;
-		vector<const retail::Force *> forces;
-		if(const retail::Force *f = retail::pickForce(state.random_force_enabled, std::rand()))
-			forces.push_back(f);
-		if(forces.empty())
-			continue;
-		for(int extra = 0; extra < 4; extra++)
-			if(rand01() < retailExtraForceChance())
-				if(const retail::Force *f =
-					   retail::pickForce(state.random_force_enabled, std::rand()))
-					forces.push_back(f);
-		string map;
-		for(int attempt = 0; attempt < 8 && map.empty(); attempt++) {
-			string cand = retail::pickLandscape(std::rand());
-			if(!cand.empty() && std::filesystem::exists("data/maps/" + cand))
-				map = cand;
+		float s = retailWorldMapSpeedFactor(v, pathfinder, m_wm_terrain);
+		float step = frame_dt * 30.0f * s;
+		float2 dir = m_wm_has_pos ? m_wm_target - m_wm_pos : float2(1.0f, 0.0f);
+		float dist = m_wm_has_pos ? length(dir) : m_wm_leg_px - m_wm_travelled_px;
+		advanceCampaignMinutes(retail_wm_minutes_per_frame);
+		if(dist <= step) {
+			// 0x6baa7a: arrived when both axes are within one step
+			if(m_wm_has_pos)
+				m_wm_pos = m_wm_target;
+			m_wm_travelled_px = m_wm_leg_px;
+			out.arrived = true;
+			break;
 		}
-		if(map.empty())
-			continue;
-		bool all_good = true;
-		string names, label;
-		for(const auto *f : forces) {
-			all_good &= string(f->align) == "good";
-			names += (names.empty() ? "" : ";") + string(f->name);
-			string display = locale::get(f->name, f->name);
-			if(label.find(display) == string::npos)
-				label += (label.empty() ? "" : string(locale::get("encounter_forceSeperator", " and "))) +
-						 display;
+		float2 next_pos = m_wm_has_pos ? m_wm_pos + dir * (step / dist) : m_wm_pos;
+		if(m_wm_has_pos && wdata.hasCells() && !wdata.cell(next_pos)) {
+			out.stopped = true; // off the campaign grid (0x6ba931)
+			break;
 		}
-		state.pending_encounter_force = names;
-		out.fired = true;
-		out.map = map;
-		out.label = label;
-		out.ask = retailEncounterAsks(std::rand() & 0x7fff, best_outdoorsman, all_good);
-		m_wm_frame_accum = 0.0f;
-		break;
+
+		WorldMapEncounter enc = worldMapEncounterRoll(next_pos, s, explorer, best_outdoorsman);
+
+		// 0x6ba987: T comes from the terrain map at the new position; below 0.05 the move is
+		// refused, T resets to 1 and the squad stops (0x6ba9e7)
+		float t = m_wm_has_pos ? wdata.terrain(next_pos) : 1.0f;
+		if(t < retail_wm_impassable_terrain) {
+			m_wm_terrain = 1.0f;
+			out.stopped = true;
+		} else {
+			m_wm_terrain = t;
+			m_wm_pos = next_pos;
+			m_wm_travelled_px += step;
+		}
+		if(enc.fired) {
+			out.enc = std::move(enc);
+			m_wm_frame_accum = 0.0f;
+			break;
+		}
 	}
+	out.progress = m_wm_leg_px > 0.0f ? clamp(m_wm_travelled_px / m_wm_leg_px, 0.0f, 1.0f) : 1.0f;
 	return out;
 }
 
-string SinglePlayerMode::pickRegionalRandomEncounter() const {
-	// Retail: a random "landscapes" map (missionY01-42) populated with a random force from the
-	// enabled "forces" pool; bunker triggers toggle force families with
-	// "Set Random Encounter Enable". Special (Z) maps are never ordinary encounters.
+SinglePlayerMode::WorldMapEncounter
+SinglePlayerMode::worldMapEncounterRoll(float2 pos, float speed, bool explorer,
+										int best_outdoorsman) {
+	WorldMapEncounter out;
 	auto &state = campaignState();
-	const retail::Force *force = retail::pickForce(state.random_force_enabled, std::rand());
-	if(!force)
-		return "";
-	for(int attempt = 0; attempt < 8; attempt++) {
-		string map = retail::pickLandscape(std::rand());
-		if(!map.empty() && std::filesystem::exists("data/maps/" + map)) {
-			state.pending_encounter_force = force->name;
-			return map;
+	auto rand15 = [] { return std::rand() & 0x7fff; };
+	auto rand01 = [&] { return float(rand15()) * (1.0f / 32768.0f); };
+	string from_map = m_wm_from_map, to_map = m_wm_to_map;
+
+	// 0x6bad00: no rolls within a location's radius + 5 px
+	if(m_wm_has_pos) {
+		if(nearWorldMapMarker(state, pos, from_map, to_map))
+			return out;
+	} else if(m_wm_travelled_px <= m_wm_from_radius + 5.0f ||
+			  m_wm_leg_px - m_wm_travelled_px <= m_wm_to_radius + 5.0f)
+		return out;
+
+	const RetailWorldCell *cell = m_wm_has_pos ? RetailWorldData::instance().cell(pos) : nullptr;
+
+	// Special encounters first (0x6bae15): the cell's special weights, specials already used
+	// (onceOnly, removed from the list by 0x6a6380) skipped
+	vector<const retail::Location *> specials;
+	for(int i = 0; i < retail::g_location_count; i++)
+		if(retail::g_locations[i].kind != retail::LocationKind::core)
+			specials.push_back(&retail::g_locations[i]);
+	auto specialSeen = [&](const retail::Location &loc) {
+		for(const auto &s : state.seen_special_encounters)
+			if(toLower(s) == toLower(string(loc.map_file)) || s == loc.name)
+				return true;
+		return false;
+	};
+	if(cell && !cell->specials.empty()) {
+		vector<Pair<int>> weights;
+		for(auto &[idx, w] : cell->specials)
+			if(idx < (int)specials.size() && !specialSeen(*specials[idx]))
+				weights.emplace_back(idx, w);
+		int pick = retailSpecialRoll(weights, rand15(), speed, explorer);
+		if(pick >= 0) {
+			const retail::Location &loc = *specials[pick];
+			// 0x6bac80: a onceOnly special does not fire within (marker radius + its radius +
+			// 10) of a marker; then nothing else is rolled this frame
+			for(int i = 0; i < retail::g_location_count; i++) {
+				const auto &m = retail::g_locations[i];
+				if(m.loc_x >= 0 &&
+				   int(distance(pos, float2(m.loc_x, m.loc_y))) < m.radius + loc.radius + 10)
+					return out;
+			}
+			string map = toLower(string(loc.map_file));
+			if(!std::filesystem::exists("data/maps/" + map))
+				return out;
+			state.seen_special_encounters.push_back(loc.map_file);
+			out.fired = true;
+			out.special = true;
+			out.map = map;
+			out.label = loc.name[0] ? string(loc.name) : map;
+			out.ask = false; // specials are entered without the Outdoorsman prompt (0x6bcbe9)
+			return out;
 		}
 	}
-	return "";
-}
 
-bool SinglePlayerMode::tryTriggerSpecialEncounter(string &out_title, string &out_desc,
-												  string *out_map_file) {
-	if(out_map_file)
-		out_map_file->clear();
-	auto &state = campaignState();
-	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
-	const SoldierRPG &leader = soldierRPG(leader_name);
-
-	(void)leader;
-	// Retail: the 26 campaign.txt special (Z) maps, each offered once (onceOnly); no luck gate
-	// and no rewards beyond what the map's own triggers grant.
-	vector<string> discovered = game::discoverSpecialEncounterMaps("data/maps");
-	vector<pair<const retail::Location *, string>> candidates;
-	for(int i = 0; i < retail::g_location_count; i++) {
-		const auto &loc = retail::g_locations[i];
-		if(loc.kind != retail::LocationKind::special)
-			continue;
-		string id = loc.map_file;
-		bool seen = false;
-		for(const auto &s : state.seen_special_encounters)
-			if(toLower(s) == toLower(id) || s == loc.name)
-				seen = true;
-		if(seen)
-			continue;
-		for(const auto &d : discovered)
-			if(toLower(d) == toLower(id))
-				candidates.emplace_back(&loc, d);
+	// Random forces (0x6bb0b1): weights of the enabled forces of the cell (W = 50 everywhere
+	// when the converted cells are missing)
+	vector<Pair<int>> fweights;
+	if(cell) {
+		fweights = cell->forces;
+	} else if(!RetailWorldData::instance().hasCells()) {
+		for(int i = 0; i < retail::g_force_count; i++)
+			fweights.emplace_back(i, 50);
 	}
-	if(candidates.empty())
-		return false;
-	const auto &pick = candidates[std::rand() % candidates.size()];
-	state.seen_special_encounters.push_back(pick.first->map_file);
-	out_title = pick.first->name[0] ? string(pick.first->name) : pick.second;
-	out_desc = "Special encounter.";
-	if(out_map_file)
-		*out_map_file = pick.second;
-	pushToast("Special Encounter: " + out_title + "!");
-	return true;
+	auto enabled = [&](int idx) {
+		return idx >= 0 && idx < retail::g_force_count &&
+			   retail::forceEnabled(retail::g_forces[idx], state.random_force_enabled);
+	};
+	int sum_w = 0, max_w = 0;
+	for(auto &[idx, w] : fweights)
+		if(enabled(idx)) {
+			sum_w += w;
+			max_w = max(max_w, w);
+		}
+	vector<const retail::Force *> forces;
+	for(int k = 0; k < 5; k++) {
+		float chance =
+			forces.empty() ? retailEncounterChancePerFrame(speed, max_w) : retailExtraForceChance(sum_w);
+		if(rand01() < chance) {
+			int idx = retailForcePick(fweights, rand15(), enabled);
+			if(idx >= 0)
+				forces.push_back(&retail::g_forces[idx]);
+		}
+		if(forces.empty())
+			return out;
+	}
+
+	// Landscape map from the cell's landscape weights (0x6bab20)
+	string map;
+	if(cell) {
+		int li = retailLandscapePick(cell->landscapes, retail::g_landscape_count, rand15());
+		if(li >= 0 && li < retail::g_landscape_count)
+			map = retail::g_landscapes[li];
+	} else {
+		map = retail::pickLandscape(std::rand());
+	}
+	if(map.empty() || !std::filesystem::exists("data/maps/" + map))
+		return out;
+	bool all_good = true;
+	string names, label;
+	for(const auto *f : forces) {
+		all_good &= string(f->align) == "good";
+		names += (names.empty() ? "" : ";") + string(f->name);
+		string display = locale::get(f->name, f->name);
+		if(label.find(display) == string::npos)
+			label += (label.empty() ? "" : string(locale::get("encounter_forceSeperator", " and "))) +
+					 display;
+	}
+	state.pending_encounter_force = names;
+	out.fired = true;
+	out.map = map;
+	out.label = label;
+	out.ask = retailEncounterAsks(rand15(), best_outdoorsman, all_good);
+	return out;
 }
 
 bool SinglePlayerMode::tryStealNearby() {
