@@ -5640,6 +5640,53 @@ static void testBin5WheelAndMpHeal() {
 	// A negative rate takes HP: 20 HP at -3 for one period -> trunc(17.5) = 17
 	CHECK(retail::naturalHealLoss(20, mpNaturalHealRate(rpg, 450), 1.0) == 3);
 	CHECK(retail::naturalHealBandages(3, 1.0) == 2 && retail::naturalHealBandages(0, 1.0) == 0);
+	g_passed++; printf("  PASS\n"); }
+
+
+static void testWf22TauntsEncounterPlayers() {
+	printf("Testing wf22 racial taunts (0x61f550 / 0x8a6db0) and encounter players (0x4f7690)...\n");
+	using namespace game;
+	// Race table taunt column; the default race (index 0, empty Race Type) is BOS
+	CHECK(string(retailRacialTaunt("")) == "Generic");
+	CHECK(string(retailRacialTaunt("BOS")) == "Generic");
+	CHECK(string(retailRacialTaunt("Raider")) == "Generic");
+	CHECK(string(retailRacialTaunt("UniqueHumanoid")) == "Generic");
+	CHECK(string(retailRacialTaunt("TribalLarge")) == "Tribal");
+	CHECK(string(retailRacialTaunt("ReaverHuge")) == "Reaver");
+	CHECK(string(retailRacialTaunt("CitizenAlpha")) == "Wimpy");
+	CHECK(string(retailRacialTaunt("VaultZero")) == "Wimpy");
+	CHECK(string(retailRacialTaunt("Ghoul")) == "Ghoul");
+	CHECK(string(retailRacialTaunt("Mutant")) == "Mutant");
+	CHECK(string(retailRacialTaunt("Deathclaw")) == "Deathclaw");
+	CHECK(string(retailRacialTaunt("RobotHumanoid")) == "Robot");
+	// no taunts: baby deathclaws, other robots, critters, UniqueOther
+	CHECK(string(retailRacialTaunt("DeathclawBaby")) == "None");
+	CHECK(string(retailRacialTaunt("RobotSecurity")) == "None");
+	CHECK(string(retailRacialTaunt("Radscorpion")) == "None");
+	CHECK(string(retailRacialTaunt("UniqueOther")) == "None");
+	// BaseAI "Taunts": default / "Racial" use the race, anything else is the prefix itself
+	CHECK(string(retailUnitTaunt("", "Mutant")) == "Mutant");
+	CHECK(string(retailUnitTaunt("Racial", "CitizenThin")) == "Wimpy");
+	CHECK(string(retailUnitTaunt("None", "Raider")) == "None");
+	CHECK(string(retailUnitTaunt("Ghoul", "Raider")) == "Ghoul");
+	// Random encounter forces carry the taunt of their .ent
+	auto memberTaunt = [](const char *entity) -> string {
+		for(int f = 0; f < retail::g_force_count; f++) {
+			const auto &force = retail::g_forces[f];
+			for(int m = 0; m < force.member_count; m++) {
+				const auto &fm = retail::g_force_members[force.first_member + m];
+				if(string(fm.entity) == entity)
+					return fm.taunt;
+			}
+		}
+		return "?";
+	};
+	CHECK(memberTaunt("raider_01_noncom") == "Generic");
+	CHECK(memberTaunt("radscorp_01") == "None");
+	CHECK(memberTaunt("citizen_01_noncom") == "Wimpy");
+	// Force i of an encounter is AI player i + 2 with the default controller (Communicate 10)
+	CHECK(retailEncounterPlayer(0) == 2 && retailEncounterPlayer(2) == 4);
+	CHECK(ai_default_communicate == 10);
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -5777,6 +5824,7 @@ int main() {
 	testFin19bSentrySave();
 	testFin20AttackCommandOpenMission();
 	testBin5WheelAndMpHeal();
+	testWf22TauntsEncounterPlayers();
 	testFin21AttackCommandRunApMessage();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

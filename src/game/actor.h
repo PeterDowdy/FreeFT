@@ -384,6 +384,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// 2 Retreat, 3 Flank), Use Cover, Use Sneak, Sleeping. False (and Hold / true / false /
 	// false) when the map has none.
 	bool retailBaseAI(int &tactic, bool &use_cover, bool &use_sneak, bool &sleeping) const;
+	// taunts.txt prefix from the unit's BaseAI "Taunts" and Race Type (retailUnitTaunt;
+	// "None": no taunts), empty when unknown (FreeFT actors)
+	const string &retailTaunt() const { return m_retail_taunt; }
+	void setRetailTaunt(string taunt) { m_retail_taunt = std::move(taunt); }
 
 	// Retail radiation level of the unit (stats radiation, every actor has one; squad members
 	// keep theirs in SoldierRPG::radiation). 0..1000.
@@ -589,7 +593,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	int m_xp_reward = 0;
 	int m_retail_npc = 0;
 	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto, m_retail_ai,
-		m_retail_baseai;
+		m_retail_baseai, m_retail_taunt;
 	int m_radiation = 0;
 	EntityRef m_last_attacker;
 	float3 m_attacker_dir = float3(0, 0, 0);

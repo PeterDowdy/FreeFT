@@ -165,32 +165,31 @@ void ActorBrain::raiseEvent(AIEvent event, EntityRef source) {
 		return;
 	// 0x52a740: the controller records the event in its list (shared by the player's units)
 	recordControllerEvent(event, source);
-	if(actor->retailPlayer() >= 0)
-		for(int n = 0; n < m_world->entityCount(); n++) {
-			Actor *buddy = m_world->refEntity<Actor>(n);
-			if(!buddy || buddy == actor || buddy->retailPlayer() != actor->retailPlayer())
-				continue;
-			if(auto *ai = dynamic_cast<ActorBrain *>(buddy->AI()))
-				ai->recordControllerEvent(event, source);
-		}
-	if(actor->retailPlayer() < 0) {
-		// Maps without retail players (FreeFT maps, random encounters): fellow faction members
-		// that hear the fight join in (FreeFT, no retail source)
-		if(event == AIEvent::took_damage)
-			informBuddies(source);
-		return;
+	// Every retail unit belongs to a player whose AI controller has Communicate 10 unless the
+	// map says otherwise (ctor 0x527970). Units without a retail player (FreeFT maps) count
+	// their faction as their player, so they get the default controller.
+	auto same_player = [actor](const Actor &other) {
+		return actor->retailPlayer() >= 0 ? other.retailPlayer() == actor->retailPlayer() :
+											other.retailPlayer() < 0 &&
+												other.factionId() == actor->factionId();
+	};
+	for(int n = 0; n < m_world->entityCount(); n++) {
+		Actor *buddy = m_world->refEntity<Actor>(n);
+		if(!buddy || buddy == actor || !same_player(*buddy))
+			continue;
+		if(auto *ai = dynamic_cast<ActorBrain *>(buddy->AI()))
+			ai->recordControllerEvent(event, source);
 	}
 	// Retail Controller "Communicate" C (0x531e20): 0 keeps the event with this unit, 10 passes
 	// it to every unit of the player, else to those within C * C + 2 tiles of this unit or of
-	// the event's source
+	// the event's source. There is no hearing radius.
 	if(m_communicate <= 0)
 		return;
 	float radius = aiCommunicateRadiusTiles(m_communicate) * world_units_per_retail_tile;
 	const Entity *src = m_world->refEntity<Entity>(source);
 	for(int n = 0; n < m_world->entityCount(); n++) {
 		Actor *buddy = m_world->refEntity<Actor>(n);
-		if(!buddy || buddy == actor || buddy->isDying() ||
-		   buddy->retailPlayer() != actor->retailPlayer())
+		if(!buddy || buddy == actor || buddy->isDying() || !same_player(*buddy))
 			continue;
 		auto *ai = dynamic_cast<ActorBrain *>(buddy->AI());
 		if(!ai)
@@ -1199,30 +1198,6 @@ void ActorBrain::evaluateTarget(const Actor &actor) {
 		m_failed_orders = 0;
 	m_target = best;
 	m_threat = best_score;
-}
-
-void ActorBrain::informBuddies(EntityRef enemy) {
-	Actor *actor = this->actor();
-	if(!actor)
-		return;
-
-	constexpr float hearing_radius = 60.0f;
-	FBox hear_box = actor->boundingBox().enlarge(float3(hearing_radius, 20.0f, hearing_radius));
-	vector<ObjectRef> close_ents;
-	m_world->findAll(close_ents, hear_box, {Flags::actor, m_entity_ref});
-
-	int my_faction = factionId();
-	for(int n = 0; n < (int)close_ents.size(); n++) {
-		Actor *buddy = m_world->refEntity<Actor>(close_ents[n]);
-		if(!buddy || buddy == actor || buddy->isDying() || buddy->factionId() != my_faction)
-			continue;
-		if(distance(actor->boundingBox(), buddy->boundingBox()) > hearing_radius &&
-		   !actor->canSee(buddy->ref()))
-			continue;
-		ActorBrain *ai = dynamic_cast<ActorBrain *>(buddy->AI());
-		if(ai && !ai->m_target)
-			ai->receiveEvent(AIEvent::hear_combat, enemy, true);
-	}
 }
 
 void ActorBrain::think() {

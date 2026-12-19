@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <strings.h>
 
 namespace game {
 
@@ -275,6 +276,48 @@ const char *retailUseReasonText(RetailUseReason reason) {
 		return "Leg broken.";
 	}
 	return "";
+}
+
+
+const char *retailRacialTaunt(const char *race_type) {
+	// 0x8a6db0, column 5 (taunt) of each race row
+	static const char *const table[][2] = {
+		{"BOS", "Generic"},			   {"Ghoul", "Ghoul"},
+		{"Tribal", "Tribal"},		   {"TribalLarge", "Tribal"},
+		{"Raider", "Generic"},		   {"RaiderLarge", "Generic"},
+		{"RaiderHuge", "Generic"},	   {"Reaver", "Reaver"},
+		{"ReaverHuge", "Reaver"},	   {"Mutant", "Mutant"},
+		{"BOSScribe", "Generic"},	   {"BOSElder", "Generic"},
+		{"CitizenAlpha", "Wimpy"},	   {"CitizenThin", "Wimpy"},
+		{"CitizenMedium", "Wimpy"},	   {"VaultZero", "Wimpy"},
+		{"Deathclaw", "Deathclaw"},	   {"DeathclawBaby", "None"},
+		{"BDCSmall", "None"},		   {"BDCLarge", "None"},
+		{"RobotHumanoid", "Robot"},	   {"RobotPacification", "None"},
+		{"RobotLifter", "None"},	   {"RobotHover", "None"},
+		{"RobotTank", "None"},		   {"RobotBehemoth", "None"},
+		{"RobotSecurity", "None"},	   {"RobotScurry", "None"},
+		{"Dog", "None"},			   {"Wasp", "None"},
+		{"Radscorpion", "None"},	   {"Rat", "None"},
+		{"Brahmin", "None"},		   {"Komodo", "None"},
+		{"GunTurret01", "None"},	   {"Tank", "None"},
+		{"Hummer", "None"},			   {"Scouter", "None"},
+		{"APC", "None"},			   {"DuneBuggy", "None"},
+		{"PipBoy", "None"},			   {"Wolf", "None"},
+		{"Dummy", "None"},			   {"Object", "None"},
+		{"UniqueHumanoid", "Generic"}, {"UniqueOther", "None"},
+	};
+	if(!race_type || !*race_type)
+		return "Generic";
+	for(auto &row : table)
+		if(strcasecmp(row[0], race_type) == 0)
+			return row[1];
+	return "None";
+}
+
+const char *retailUnitTaunt(const char *baseai_taunts, const char *race_type) {
+	if(!baseai_taunts || !*baseai_taunts || strcasecmp(baseai_taunts, "Racial") == 0)
+		return retailRacialTaunt(race_type);
+	return baseai_taunts;
 }
 
 }

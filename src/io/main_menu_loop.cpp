@@ -674,8 +674,8 @@ static constexpr const char *s_race_labels[] = {
 	"Human", "Super Mutant", "Ghoul", "Deathclaw", "Robot", "Dog"};
 static constexpr const char *s_race_ids[] = {
 	"human", "super_mutant", "ghoul", "deathclaw", "robot", "dog"};
-// Dogs exist only in the MP creator (retail MP portrait mp_dg01, race value 25 Pts.)
-static constexpr int s_dog_race_idx = 5;
+// The race list is the MP creator's (tables/races.txt usable_races; dogs: portrait mp_dg01,
+// race value 25 Pts.); the campaign creator keeps Human
 string specialRatingWord(int val) { return game::retailStatRatingWord(val); }
 
 void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float max_w, float line_h,
@@ -1207,9 +1207,13 @@ class CharCreateDialog : public ui::Window {
 				return true;
 			}
 			if(id == id_race) {
+				// Retail race button 0x45dfc0 opens the race list (tables/races.txt
+				// usable_races) only on the MP creator (WCharacter mode bit 6, flags 0x51) and
+				// the developer 'Make' screen (bit 3); the campaign creator (sel_char New,
+				// flags 0x11) keeps the BOS (human) race
+				if(!m_mp)
+					return true;
 				m_race_idx = (m_race_idx + 1) % arraySize(s_race_labels);
-				if(!m_mp && m_race_idx == s_dog_race_idx)
-					m_race_idx = 0;
 				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
 				for(int i = 0; i < 7; i++)
 					m_stats[i] = clamp(m_stats[i], race.stat_min[i], race.stat_max[i]);

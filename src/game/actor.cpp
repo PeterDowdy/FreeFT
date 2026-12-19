@@ -86,6 +86,7 @@ Actor::Actor(CXmlNode node)
 	m_ai_loot_proto = string(node.tryAttrib("ai_loot_proto", ""));
 	m_retail_ai = string(node.tryAttrib("retail_ai", ""));
 	m_retail_baseai = string(node.tryAttrib("retail_baseai", ""));
+	m_retail_taunt = string(node.tryAttrib("retail_taunt", ""));
 	m_radiation = node.attrib<int>("radiation", 0);
 	m_trade_stats = string(node.tryAttrib("retail_trade_stats", ""));
 	if(auto colors = node.tryAttrib("colors"))
@@ -184,6 +185,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_ai_loot_proto = rhs.m_ai_loot_proto;
 	m_retail_ai = rhs.m_retail_ai;
 	m_retail_baseai = rhs.m_retail_baseai;
+	m_retail_taunt = rhs.m_retail_taunt;
 	m_radiation = rhs.m_radiation;
 	m_rad_accum = rhs.m_rad_accum;
 	m_glow_accum = rhs.m_glow_accum;
@@ -226,6 +228,8 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("retail_ai", node.own(m_retail_ai));
 	if(!m_retail_baseai.empty())
 		node.addAttrib("retail_baseai", node.own(m_retail_baseai));
+	if(!m_retail_taunt.empty())
+		node.addAttrib("retail_taunt", node.own(m_retail_taunt));
 	if(m_radiation > 0)
 		node.addAttrib("radiation", m_radiation);
 	if(!m_trade_stats.empty())
@@ -305,20 +309,13 @@ float Actor::dodgeChance(DamageType, float) const {
 	return 0.0f;
 }
 
-float Actor::fallChance(DamageType type, float damage, const float3 &force_vec) const {
-	float force = length(force_vec) *
-					  (m_action == Action::walk ? 1.25f :
-					   m_action == Action::run	? 1.5f :
-												  1.0f) *
-					  0.2f -
-				  0.5f;
-	if(type == DamageType::bludgeoning || type == DamageType::explosive)
-		force *= 1.25f;
-
-	if(force <= 0.0f)
-		return 0.0f;
-	// A guy in power armour shouldn't be so easy to knock down
-	return pow(force / (force + 1.0f), 2.0f);
+float Actor::fallChance(DamageType, float, const float3 &) const {
+	// Retail Actor::ApplyImpact 0x54b720: a hit knocks the unit down only when the impact
+	// flags (+0x10e1) have 0x4 or 0x40 (0x54bda0; 0x4 = the knockover special 0x61a0b3,
+	// Impact::applySpecialDamage; critical knockdowns are actor_combat's); otherwise it
+	// recoils (interruptChance). FreeFT's force-based knockdown (punches ~15 %, kicks ~43 %)
+	// has no retail source.
+	return 0.0f;
 }
 
 // Retail Recoil (BOS.exe 0x54bea5..0x54bf61, after the knock-over check): a hit makes the unit
@@ -571,7 +568,8 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	float dodge_chance = dodgeChance(damage_type, damage);
 	bool will_dodge = dodge_chance > 0.0f && !is_fallen && !(rpg && rpg->unconscious) &&
 					  random() <= dodge_chance;
-	bool will_fall = !will_dodge && random() <= fallChance(damage_type, damage, force);
+	float fall_chance = fallChance(damage_type, damage, force);
+	bool will_fall = !will_dodge && fall_chance > 0.0f && random() <= fall_chance;
 	bool will_interrupt = damage > 0.0f && random() <= interruptChance(damage_type, damage, force);
 
 	if(!will_dodge) {

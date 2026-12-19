@@ -3,6 +3,7 @@
 
 #include "tile_map.h"
 
+#include "game/retail_formulas.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/retail_light.h"
@@ -431,6 +432,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string retail_ai;	  // the player's AI Controller: "aggression movepriority communicate
 								  // mobility controllertype"
 			string retail_baseai; // the unit's BaseAI: "tactic usecover usesneak sleeping"
+			string retail_taunt; // taunts.txt prefix from BaseAI "Taunts" / Race Type ("None": none)
 			string trade_stats;	 // traders: "barter gambling lk" skill values from Attributes
 			string colors;		 // retail Base / Skin / Hair / Team ColorVectors (SpriteColors)
 		};
@@ -1126,7 +1128,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			// Retail BaseAI fields (serializer 0x513730, BaseAI +0x1cd..+0x1db): Tactic (Hold /
 			// Advance / Retreat / Flank = 0..3, default Hold), Use Cover (default true), Use Sneak
 			// and Sleeping (default false). The ESH writer omits default values.
-			std::map<const retail::Entity *, string> baseai_by_unit;
+			std::map<const retail::Entity *, string> baseai_by_unit, taunts_by_unit;
 			for(int slot = 0; slot < ent_table.size(); slot++) {
 				const retail::Entity &ent = ent_table[slot];
 				if(!ent.valid() || ent_table.className(ent) != "BaseAI")
@@ -1137,6 +1139,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string tactic = ent_table.str(ent, "Tactic");
 				int tactic_id = tactic == "Advance" ? 1 : tactic == "Retreat" ? 2 : tactic == "Flank" ? 3 : 0;
 				bool use_cover = ent.find("Use Cover") ? ent_table.flag(ent, "Use Cover") : true;
+				// "Taunts" (BaseAI +0x1e0, default "Racial"; 0x52ac10 reads it per bark)
+				taunts_by_unit[unit] = ent_table.str(ent, "Taunts");
 				baseai_by_unit[unit] = format("% % % %", tactic_id, use_cover ? 1 : 0,
 											  ent_table.flag(ent, "Use Sneak") ? 1 : 0,
 											  ent_table.flag(ent, "Sleeping") ? 1 : 0);
@@ -1795,6 +1799,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						spec.retail_ai = it->second;
 					if(auto it = baseai_by_unit.find(&ent); it != baseai_by_unit.end())
 						spec.retail_baseai = it->second;
+					{
+						auto it = taunts_by_unit.find(&ent);
+						string taunts = it != taunts_by_unit.end() ? it->second : string();
+						spec.retail_taunt = retailUnitTaunt(taunts.c_str(), race_type.c_str());
+					}
 					if(auto it = loot_tag_by_unit.find(&ent); it != loot_tag_by_unit.end())
 						if(auto pit = item_proto_by_tag.find(it->second); pit != item_proto_by_tag.end())
 							spec.ai_loot_proto = pit->second;
@@ -2591,6 +2600,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("retail_ai", ed_doc.own(a.retail_ai));
 				if(!a.retail_baseai.empty())
 					node.addAttrib("retail_baseai", ed_doc.own(a.retail_baseai));
+				if(!a.retail_taunt.empty())
+					node.addAttrib("retail_taunt", ed_doc.own(a.retail_taunt));
 				if(!a.trade_stats.empty())
 					node.addAttrib("retail_trade_stats", ed_doc.own(a.trade_stats));
 				if(!a.colors.empty())

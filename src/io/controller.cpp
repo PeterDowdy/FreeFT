@@ -9482,7 +9482,22 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel);
 		// The game bar stays visible below the sheet in retail (16_mission1_charsheet), so
-		// back/char_filler is not drawn over it.
+		// back/char_filler is not drawn over it. The MP lobby's VIEW (retail WCharacter
+		// 0x458b40 with mode bit 7, from 'char_view' 0x4d4e70; bit 6: MP Edit Char.) is an
+		// 800x600 window: Char_filler (800x128) at (0, 472) and CharRightFill (200x470) at
+		// (600, 0) over CharReview's right column.
+		if(dmc && m_mp_recruit_view >= 0) {
+			if(auto filler = res::getGuiTexture("back/char_filler")) {
+				canvas.setMaterial({filler, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(panel.x(), panel.ey(), panel.ex(),
+										   panel.ey() + h * (128.0f / 472.0f)));
+			}
+			if(auto fill = res::getGuiTexture("back/CharRightFill")) {
+				canvas.setMaterial({fill, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(panel.x() + w * (600.0f / 800.0f), panel.y(), panel.ex(),
+										   panel.y() + h * (470.0f / 472.0f)));
+			}
+		}
 	} else {
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel, FColor(0.06f, 0.08f, 0.06f, 0.95f));

@@ -51,7 +51,6 @@ class ActorBrain : public Brain {
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source) override;
 	void onFailed(OrderTypeId) override;
 	void findActors(int faction_id, const float3 &range, vector<EntityRef> &out);
-	void informBuddies(EntityRef enemy);
 
 	const string status() const override;
 

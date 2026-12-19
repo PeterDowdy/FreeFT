@@ -204,4 +204,13 @@ RetailBayTint retailHandBayTint(bool usable, bool broken);
 const char *retailUseReasonKey(RetailUseReason);
 const char *retailUseReasonText(RetailUseReason);
 
+
+// Taunt prefix of a retail Race Type (GameData::getRacialTaunt 0x61f550, race table 0x8a6db0:
+// race, skeleton, armour race, build, taunt). Used when the unit's BaseAI "Taunts" is "Racial"
+// (the BaseAI default, 0x51222f); "None" means no taunts. An empty race is the default race
+// index 0, "BOS". Returns "None" for races without taunts and for unknown races.
+const char *retailRacialTaunt(const char *race_type);
+// Taunt prefix for a BaseAI "Taunts" value (empty: the default "Racial") and Race Type
+const char *retailUnitTaunt(const char *baseai_taunts, const char *race_type);
+
 }

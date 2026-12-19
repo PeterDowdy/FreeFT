@@ -428,6 +428,9 @@ inline bool retailRecoils(int damage, int max_hp, bool idle) {
 // Retail Controller defaults (ctor 0x527970; the .mis writer omits default values):
 // Aggression 10, Move Type Priority 0, Communicate 10.
 constexpr int ai_default_aggression = 10, ai_default_move_priority = 0, ai_default_communicate = 10;
+// Random encounters (0x4f7690): force i of the encounter becomes AI player i + 2, with the
+// default controller (0x527970: Aggression 10, Communicate 10, Mobility 10, Stationary)
+constexpr int retailEncounterPlayer(int force_index) { return force_index + 2; }
 
 // ---------------------------------------------------------------------------
 // Retail demeanour execute bodies (BOS.exe base_ai_dem.cpp, ai10)
