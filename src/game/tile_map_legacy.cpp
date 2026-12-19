@@ -341,6 +341,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			const char *proto_type;
 			const char *proto_id;
 			int count;
+			// The retail item instance has a "Tag Name" (mission item, ItemsTagged metric)
+			bool tagged = false;
 		};
 		struct DoorSpec {
 			float3 pos;
@@ -389,7 +391,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			const char *armour = nullptr;
 			const char *weapon = nullptr;
 			const char *secondary_weapon = nullptr;
-			Maybe<ItemSpec> loaded_ammo = none;
+			Maybe<ItemSpec> loaded_ammo = none, secondary_loaded_ammo = none;
+			// Retail hand stacks that are not one weapon (spears x3, grenades, kits...)
+			Maybe<ItemSpec> hand_stacks[2];
 			bool dead = false;
 			bool deactivated = false;
 			bool burrowed = false;
@@ -1019,15 +1023,16 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			auto proto = retail::mapItem(ent_table.fileName(item), ent_table.str(item, "Sprite"));
 			if(!proto)
 				return none;
-			if(!ent_table.str(item, "Tag Name").empty())
+			bool tagged = !ent_table.str(item, "Tag Name").empty();
+			if(tagged)
 				tagged_item_protos.insert({proto->proto_type, proto->proto_id});
 			int num = count.orElse(max(proto->box_count, 1));
-			return ItemSpec{proto->proto_type, proto->proto_id, max(num, 1)};
+			return ItemSpec{proto->proto_type, proto->proto_id, max(num, 1), tagged};
 		};
 		auto addItem = [](vector<ItemSpec> &items, const ItemSpec &item) {
 			for(auto &ex : items)
 				if(strcmp(ex.proto_type, item.proto_type) == 0 &&
-				   strcmp(ex.proto_id, item.proto_id) == 0) {
+				   strcmp(ex.proto_id, item.proto_id) == 0 && ex.tagged == item.tagged) {
 					ex.count += item.count;
 					return;
 				}
@@ -1594,26 +1599,27 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						}
 						has_retail_weapon = true;
 						if(strcmp(item->proto_type, "weapon") != 0 || item->count > 1) {
-							addItem(spec.items, *item); // grenades, molotovs, throwing knives
+							// grenades, molotovs, throwing knives, spear stacks: the hand
+							// holds the stack (retail Hand slots hold any item)
+							spec.hand_stacks[primary ? 0 : 1] = *item;
 							return;
 						}
 						(primary ? spec.weapon : spec.secondary_weapon) = item->proto_id;
 						if(auto *ammo = ent_table.ref(*hand, "Ammo")) {
 							int rounds = ent_table.integer(*ammo, "Count").orElse(0);
 							auto ammo_item = convertItem(*ammo, rounds);
-							if(ammo_item && rounds > 0 && strcmp(ammo_item->proto_type, "ammo") == 0) {
-								if(primary)
-									spec.loaded_ammo = ammo_item;
-								else
-									addItem(spec.items, *ammo_item);
-							}
+							if(ammo_item && rounds > 0 && strcmp(ammo_item->proto_type, "ammo") == 0)
+								(primary ? spec.loaded_ammo : spec.secondary_loaded_ammo) =
+									ammo_item;
 						}
 					};
 					equipHand(slotRef("Hand1"), true);
 					equipHand(slotRef("Hand2"), false);
-					if(!spec.weapon && spec.secondary_weapon) {
+					if(!spec.weapon && spec.secondary_weapon && !spec.hand_stacks[0]) {
 						spec.weapon = spec.secondary_weapon;
 						spec.secondary_weapon = nullptr;
+						spec.loaded_ammo = spec.secondary_loaded_ammo;
+						spec.secondary_loaded_ammo = none;
 					}
 					(void)has_retail_weapon;
 
@@ -2401,6 +2407,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					item.addAttrib("proto_type", it.proto_type);
 					item.addAttrib("proto_id", it.proto_id);
 					item.addAttrib("count", it.count);
+					if(it.tagged)
+						item.addAttrib("tagged", 1);
 				}
 			}
 
@@ -2425,6 +2433,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				node.addAttrib("proto_type", fi.item.proto_type);
 				node.addAttrib("proto_id", fi.item.proto_id);
 				node.addAttrib("item_count", fi.item.count);
+				if(fi.item.tagged)
+					node.addAttrib("tagged", 1);
 			}
 
 			for(const auto &a : actors) {
@@ -2475,7 +2485,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(!a.colors.empty())
 					node.addAttrib("colors", ed_doc.own(a.colors));
 
-				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon) {
+				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon ||
+				   a.hand_stacks[0] || a.hand_stacks[1]) {
 					auto inv = node.addChild("inventory");
 					inv.addAttrib("count", (int)a.items.size());
 					for(const auto &it : a.items) {
@@ -2483,6 +2494,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						item.addAttrib("proto_type", it.proto_type);
 						item.addAttrib("proto_id", it.proto_id);
 						item.addAttrib("count", it.count);
+						if(it.tagged)
+							item.addAttrib("tagged", 1);
 					}
 					if(a.weapon)
 						inv.addChild("weapon").addAttrib("proto_id", a.weapon);
@@ -2495,6 +2508,21 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						ammo.addAttrib("proto_id", a.loaded_ammo->proto_id);
 						ammo.addAttrib("count", a.loaded_ammo->count);
 					}
+					if(a.secondary_weapon && a.secondary_loaded_ammo) {
+						auto ammo = inv.addChild("secondary_ammo");
+						ammo.addAttrib("proto_id", a.secondary_loaded_ammo->proto_id);
+						ammo.addAttrib("count", a.secondary_loaded_ammo->count);
+					}
+					for(int h = 0; h < 2; h++)
+						if(const auto &st = a.hand_stacks[h];
+						   st && !(h == 0 ? a.weapon : a.secondary_weapon)) {
+							auto hn = inv.addChild(h == 0 ? "hand1" : "hand2");
+							hn.addAttrib("proto_type", st->proto_type);
+							hn.addAttrib("proto_id", st->proto_id);
+							hn.addAttrib("count", st->count);
+							if(st->tagged)
+								hn.addAttrib("tagged", 1);
+						}
 				}
 			}
 
@@ -2535,6 +2563,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		}
 		if(!tagged_item_protos.empty()) {
 			auto root = ed_doc.addChild("tagged_items");
+			// The item instances carry tagged="1" (older converted maps only list the protos)
+			root.addAttrib("instances", 1);
 			for(auto &[type, id] : tagged_item_protos) {
 				auto node = root.addChild("item");
 				node.addAttrib("proto_type", ed_doc.own(type));

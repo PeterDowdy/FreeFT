@@ -108,24 +108,16 @@ vector<Pair<Item, int>> Controller::barterPlayerItems() const {
 	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
 	if(!actor || actor->isDead())
 		return out;
+	// Retail r3_barter1 / r3_loot: the list is the backpack; the hand items stay in the game
+	// bar's hand bays (a stimpak or a spear stack in a hand is not listed)
 	const auto &inv = actor->inventory();
 	for(int i = 0; i < inv.size(); i++)
 		out.emplace_back(inv[i].item, inv[i].count);
-	if(!inv.weapon().isDummy())
-		out.emplace_back(Item(inv.weapon()), 1);
 	return out;
 }
 
-// Takes a staged soldier entry out of his inventory: backpack index, or the hand weapon at
-// index inventory size (barterPlayerItems)
+// Takes a staged soldier entry out of his backpack (barterPlayerItems index)
 static Maybe<Item> takeBarterPlayerItem(ActorInventory &inv, int index, int count) {
-	if(index == inv.size() && !inv.weapon().isDummy()) {
-		Item weapon(inv.weapon());
-		int bi = inv.unequip(ItemType::weapon);
-		if(bi >= 0)
-			inv.remove(bi, 1);
-		return weapon;
-	}
 	if(index < 0 || index >= inv.size())
 		return none;
 	Item item = inv[index].item;

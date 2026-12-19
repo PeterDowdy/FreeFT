@@ -29,6 +29,7 @@ namespace {
 	constexpr int kClientMsgGameSetup = 5;
 	constexpr int kClientMsgOutOfSync = 6; // retail message 0xcf {player}
 	constexpr int kClientMsgMedicalSkill = 7; // First Aid / Doctor {medic, patient, skill}
+	constexpr int kClientMsgSkill = 8; // other Skilldex skills {user, target, skill}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
@@ -963,6 +964,7 @@ void DeathMatchServer::checkVictoryConditions() {
 
 void DeathMatchServer::resetMatch() {
 	m_dead_pcs.clear();
+	m_pc_xp.clear(); // a new game: MP XP does not carry over (retail quirk)
 	for(int &score : m_team_scores)
 		score = 0;
 	m_match_elapsed = 0.0;
@@ -1621,6 +1623,7 @@ void DeathMatchServer::tick(double time_diff) {
 	if(!m_turn_based)
 		tickCtbAP(time_diff);
 	tickNaturalHealing(time_diff);
+	tickSneak();
 	// Hosted game over: back to game_setup until the host starts the next game
 	if(m_hosted && m_match_over && !m_lobby)
 		enterLobby();
@@ -2376,6 +2379,7 @@ bool DeathMatchServer::fireClientVehicleCannon(int client_id, const float3 &targ
 void DeathMatchServer::onKill(EntityRef target_ref, EntityRef killer_ref) {
 	if(m_match_over)
 		return;
+	mpKillXP(target_ref, killer_ref);
 	PCIndex target_idx = findPC(target_ref);
 	PCIndex killer_idx = findPC(killer_ref);
 	PlayableCharacter *target_pc = pc(target_idx);
@@ -2613,6 +2617,15 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				patient.load(sr);
 				sr.unpack(skill_id);
 				string msg = useMedicalSkill(source_id, medic, patient, skill_id);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgSkill && !sr.atEnd()) {
+				EntityRef user, target;
+				int skill_id = 0;
+				user.load(sr);
+				target.load(sr);
+				sr.unpack(skill_id);
+				string msg = useMpSkill(source_id, user, target, skill_id);
 				if(!msg.empty())
 					sendSystemMessage(source_id, msg);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
@@ -2917,6 +2930,8 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 		}
 	}
 	m_soldier_defs[client_id] = std::move(defs);
+	for(auto it = m_pc_xp.begin(); it != m_pc_xp.end();) // a new squad starts from its sheets
+		it = it->first.first == client_id ? m_pc_xp.erase(it) : std::next(it);
 	if(auto cit = m_clients.find(client_id); cit != m_clients.end())
 		for(int i = 0; i < (int)cit->second.pcs.size(); i++)
 			applySoldierDef(PCIndex(client_id, i), true);
@@ -2954,6 +2969,8 @@ void DeathMatchServer::applySoldierDef(const PCIndex &index, bool keep_damage) {
 	if(!actor || actor->isDead())
 		return;
 	int max_hp = soldierMaxHitPoints(it->second[index.pc_id]);
+	if(auto xit = m_pc_xp.find({index.client_id, index.pc_id}); xit != m_pc_xp.end())
+		max_hp += xit->second.level_hp; // level-ups of this game
 	int damage = keep_damage ? max(0, actor->maxHitPoints() - actor->hitPoints()) : 0;
 	actor->setMaxHitPoints(max_hp);
 	actor->setHitPoints(max(1, max_hp - damage));
@@ -2961,6 +2978,8 @@ void DeathMatchServer::applySoldierDef(const PCIndex &index, bool keep_damage) {
 
 void DeathMatchServer::onClientDisconnected(int client_id) {
 	m_soldier_defs.erase(client_id);
+	for(auto it = m_pc_xp.begin(); it != m_pc_xp.end();)
+		it = it->first.first == client_id ? m_pc_xp.erase(it) : std::next(it);
 	if(auto it = m_client_infos.find(client_id); it != m_client_infos.end() && it->second.in_vehicle)
 		dismountClient(client_id, true);
 	dropClientFlags(client_id, nullptr);
@@ -3135,6 +3154,7 @@ int DeathMatchClient::submitSquad(const vector<CustomSoldierDef> &squad, int pre
 	// The server keeps each soldier's SPECIAL / skills / perks and retail kit (catalogue §6.5);
 	// sent before the PCs so that their first spawn already uses the kit
 	if(!sent_defs.empty()) {
+		m_own_defs = sent_defs;
 		auto temp = memorySaver();
 		temp << MessageId::update_client_info;
 		temp.pack(kClientMsgSoldierDefs);
@@ -3306,7 +3326,11 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	// campaign (SinglePlayerMode::useMedicalSkill). The patient's bandage counter (actor+0x285)
 	// lives in m_pc_state; the server's natural healing takes it down again.
 	bool doctor = skill_id == int(SkillId::doctor);
-	if((!doctor && skill_id != int(SkillId::first_aid)) || m_match_over || m_lobby)
+	// Repair on a unit (0x579a0b): only on a non-living one (robots); it then takes the First
+	// Aid path with the Repair skill and needs a repair item (log_repairRequiresItem, 0x57b12f).
+	// On a living unit the skill is refused without a message (result flag 0x40, 0x57b20a).
+	bool repair = skill_id == int(SkillId::repair);
+	if((!doctor && !repair && skill_id != int(SkillId::first_aid)) || m_match_over || m_lobby)
 		return "";
 	if(auto ci = m_client_infos.find(client_id);
 	   ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_waiting))
@@ -3320,6 +3344,8 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	Actor *medic = m_world.refEntity<Actor>(medic_ref);
 	Actor *target = m_world.refEntity<Actor>(patient_ref);
 	if(!owns || !medic || !target || medic->isDead() || target->isDead() || target->isDying())
+		return "";
+	if(repair && target->isOrganic())
 		return "";
 	if(distance(medic->pos().xz(), target->pos().xz()) > 30.0f)
 		return "Too far away.";
@@ -3349,7 +3375,6 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	int max_hp = target->maxHitPoints();
 	int missing = max(0, max_hp - int(target->hitPoints()));
 	MpPcState &tstate = m_pc_state[patient_ref];
-	MpPcState &mstate = m_pc_state[medic_ref];
 	int injuries = target->injuries();
 	bool crippled = (injuries & ~int(Actor::injury_winded)) != 0;
 	bool needs = missing > 0 || (doctor && (tstate.bandages > 0 || crippled));
@@ -3360,8 +3385,9 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 
 	// AP: the retail ActionTypes cost, less 2 per Stat! rank. First Aid / Doctor are "long
 	// skills": with fewer AP they still run and take all AP (0x5705f4, FINDINGS R3.7)
-	float ap = float(max(1, (doctor ? ap_cost::doctor() : ap_cost::firstAid()) -
-								2 * retailPerkRank(*rpg, "Stat!")));
+	float ap = repair ? float(ap_cost::repair()) :
+					   float(max(1, (doctor ? ap_cost::doctor() : ap_cost::firstAid()) -
+										2 * retailPerkRank(*rpg, "Stat!")));
 	if(m_turn_based) {
 		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
 			return "";
@@ -3377,21 +3403,24 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	}
 
 	// Kit: First Aid Kit 5 uses, Doctor's Bag 4 (the kit in a hand in retail, 0x548474)
-	{
-		int &uses = doctor ? mstate.doctors_bag_uses : mstate.first_aid_kit_uses;
-		if(uses > 0) {
-			uses--;
+	// The skill's item must be in a hand (0x548474: the action item, the same unit code in MP);
+	// it keeps its own uses (per-instance item state). No backpack kit.
+	auto &minv = const_cast<ActorInventory &>(medic->inventory());
+	if(int hand = minv.findSkillToolHand(repair ? "repair" : doctor ? "doctor" : "firstAid");
+	   hand != -1) {
+		Item kit = minv.handItem(hand);
+		int left = kit.usesLeft() - 1;
+		if(left <= 0) {
+			minv.consumeHand(hand, 1);
 		} else {
-			ProtoIndex pidx = findProto(doctor ? "doctors_bag" : "first_aid_kit", ProtoId::other);
-			int entry = pidx.isValid() ? medic->inventory().find(Item(pidx)) : -1;
-			if(entry == -1)
-				return doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
-								reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
-			auto &inv = const_cast<ActorInventory &>(medic->inventory());
-			inv.remove(entry, 1);
-			uses = (doctor ? 4 : 5) - 1;
-			medic->replicate();
+			kit.setUsesLeft(left);
+			minv.replaceHandItem(hand, kit);
 		}
+		medic->replicate();
+	} else {
+		return repair ? reason("repairRequiresItem", "<user> requires a repair item.") :
+			   doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
+						reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
 	}
 
 	int skill = rpg->skills[skill_id];
@@ -3401,12 +3430,14 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
 	bool success = retail::skillRollSucceeds(skill, std::rand() % 100 + 1);
 	string msg;
+	int xp = 0; // retail heal XP (0x57a1d4 ...), to the healer only
 	if(!doctor) {
 		if(success) {
 			int lo, hi;
 			retail::firstAidHealRange(skill, healer, true, lo, hi);
 			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
 			target->adjustHitPoints(min(v, missing));
+			xp += retailSkillXP(min(v, missing));
 			tstate.bandages++;
 			msg = int(target->hitPoints()) >= max_hp ?
 					  reason("healFull", "<thing> was fully healed.") :
@@ -3433,10 +3464,13 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	} else if(success) {
 		bool had_bandages = tstate.bandages > 0;
 		if(crippled) {
+			for(int b = Actor::injury_concussed; b <= Actor::injury_left_leg; b <<= 1)
+				xp += (injuries & b) ? 15 : 0; // 15 XP per location
 			target->clearInjuries();
 			msg = reason("healAllCripples", "Healed all cripples on <thing>.");
 		}
 		if(!had_bandages && !crippled) {
+			xp += 30;
 			target->adjustHitPoints(missing); // 0x57abc3: full heal
 			tstate.bandages--; // 0x57ac0c: unconditionally, so the counter goes to -1 (quirk)
 			msg = reason("healFull", "<thing> was fully healed.");
@@ -3447,6 +3481,7 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
 			if(min(v, missing) > 0)
 				target->adjustHitPoints(min(v, missing));
+			xp += retailSkillXP(min(v, missing));
 			if(msg.empty())
 				msg = int(target->hitPoints()) >= max_hp ?
 						  reason("healFull", "<thing> was fully healed.") :
@@ -3457,6 +3492,8 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	}
 	target->replicate();
 	replicateMatchState(-1);
+	if(xp > 0)
+		addMpXP(medic_ref, xp);
 	return msg;
 }
 
@@ -3494,6 +3531,23 @@ void DeathMatchClient::sendMedicalSkill(EntityRef medic, EntityRef patient, int 
 	temp.pack(kClientMsgMedicalSkill);
 	medic.save(temp);
 	patient.save(temp);
+	temp.pack(skill_id);
+	m_world.sendMessage(temp.data());
+}
+
+const CustomSoldierDef *DeathMatchClient::ownSoldierDef(EntityRef ref) const {
+	for(int i = 0; i < (int)m_current.pcs.size() && i < (int)m_own_defs.size(); i++)
+		if(m_current.pcs[i].entityRef() == ref)
+			return &m_own_defs[i];
+	return nullptr;
+}
+
+void DeathMatchClient::sendSkill(EntityRef user, EntityRef target, int skill_id) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgSkill);
+	user.save(temp);
+	target.save(temp);
 	temp.pack(skill_id);
 	m_world.sendMessage(temp.data());
 }

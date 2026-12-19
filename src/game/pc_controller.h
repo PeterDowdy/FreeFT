@@ -25,7 +25,13 @@ class PCController {
 	bool canEquipItem(const Item &) const;
 	void equipItem(const Item &);
 	void unequipItem(const Item &);
+	// Retail hands: put a backpack stack into a hand, take a hand's item back to the backpack,
+	// make a hand the active one
+	void equipToHand(const Item &, int hand, int count);
+	void unequipHand(int hand);
+	void selectHand(int hand);
 	void dropItem(const Item &, int count);
+	Actor *directActor();
 
 	int classId() const;
 	void setClassId(int id);

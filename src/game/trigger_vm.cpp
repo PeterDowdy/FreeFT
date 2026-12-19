@@ -1482,11 +1482,14 @@ void TriggerVM::loadForMap(ZStr map_name) {
 		return;
 
 	m_tagged_item_protos.clear();
+	m_tagged_instances = false;
 	auto loadWaypointsFromDoc = [&](const XmlDocument &doc) {
 		if(auto states = doc.child("object_states"))
 			for(auto node = states.child("object"); node; node = node.sibling("object"))
 				if(string tag(node.tryAttrib("tag", "")); !tag.empty() && !m_object_states.count(tag))
 					m_object_states[tag] = node.tryAttrib<int>("state", 1);
+		if(auto tagged = doc.child("tagged_items"); tagged && tagged.tryAttrib<int>("instances", 0))
+			m_tagged_instances = true;
 		if(auto tagged = doc.child("tagged_items"))
 			for(auto node = tagged.child("item"); node; node = node.sibling("item"))
 				if(auto type = maybeFromString<ProtoId>(node.tryAttrib("proto_type", "")))
@@ -3385,23 +3388,30 @@ bool TriggerVM::scriptEndsMission() const {
 	return false;
 }
 
-// Retail "ItemsTagged" metric: items carrying a Tag Name in the unit's inventory. FreeFT items
-// have no per-instance tag, so every item of a tagged item's proto counts.
+bool TriggerVM::isTaggedItem(const Item &item) const {
+	if(item.isDummy())
+		return false;
+	if(m_tagged_instances || item.isTagged())
+		return item.isTagged();
+	return std::find(m_tagged_item_protos.begin(), m_tagged_item_protos.end(), item.index()) !=
+		   m_tagged_item_protos.end();
+}
+
+// Retail "ItemsTagged" metric: items carrying a Tag Name in the unit's inventory (backpack,
+// hands and the worn armour); the tag is per item instance.
 int TriggerVM::countTaggedItems(const Actor *a) const {
 	int count = 0;
 	if(!a || m_tagged_item_protos.empty())
 		return 0;
 	const auto &inv = a->inventory();
 	for(int i = 0; i < inv.size(); i++)
-		for(auto pid : m_tagged_item_protos)
-			if(inv[i].item.proto().index() == pid)
-				count += inv[i].count;
-	for(auto pid : m_tagged_item_protos) {
-		if(!inv.weapon().isDummy() && inv.weapon().proto().index() == pid)
-			count++;
-		if(!inv.armour().isDummy() && inv.armour().proto().index() == pid)
-			count++;
-	}
+		if(isTaggedItem(inv[i].item))
+			count += inv[i].count;
+	for(int h = 0; h < ActorInventory::num_hands; h++)
+		if(!inv.handEmpty(h) && isTaggedItem(inv.handItem(h)))
+			count += inv.handCount(h);
+	if(!inv.armour().isDummy() && isTaggedItem(inv.armour()))
+		count++;
 	return count;
 }
 
