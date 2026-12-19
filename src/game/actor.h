@@ -238,6 +238,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &retailUnarmed() const { return m_retail_unarmed; }
 	// Converted NPC's retail Unarmed skill / ST from retailUnarmed() ("xp unarmed str agi")
 	bool retailNpcUnarmed(int &unarmed, int &str) const;
+	// Converted NPC's retail skill (SkillId order) / Luck from its Attributes ("retail_skills")
+	bool retailNpcSkill(int skill, int &value) const;
+	bool retailNpcLuck(int &luck) const;
+	// retail_skills = "S P E C I A L tagmask bought0..17": skill = 0x60f320 formula + 20 if
+	// tagged + bought points, clamped to 0..300
+	static bool parseRetailSkills(const string &retail_skills, int skill, int &value);
+	// SkillId index used by an attack with this weapon / mode skill name
+	static int weaponSkillIndex(const Weapon &weapon, const string &mode_skill);
 	void setTag(string tag) { m_tag = std::move(tag); }
 	// Retail "XP Reward": experience for killing this unit (converted maps; 0 if none)
 	int xpReward() const { return m_xp_reward; }
@@ -374,6 +382,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float3 m_move_vec;
 	string m_tag;
 	string m_retail_unarmed;
+	string m_retail_skills;
 	int m_xp_reward = 0;
 	int m_retail_npc = 0;
 	string m_click_speech, m_display_name, m_trade_stats;

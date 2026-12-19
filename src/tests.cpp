@@ -1,6 +1,7 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/actor.h"
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
 #include "game/breakable.h"
@@ -2259,6 +2260,25 @@ static void testFinalMpCharCreateRules() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// ai7: converted NPC skills from the retail Attributes (catalogue §3 NPC skills)
+static void testAi7NpcRetailSkills() {
+	printf("testAi7NpcRetailSkills\n");
+	// mission01 raider: S6 P7 E6 C4 I6 A6 L5, tags small guns / unarmed / melee (25), no points
+	string npc = "6 7 6 4 6 6 5 25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	int v = -1;
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::small_guns, v) && v == 5 + 4 * 6 + 20);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::big_guns, v) && v == 2 * 6);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::unarmed, v) && v == 30 + 2 * 12 + 20);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::throwing, v) && v == 4 * 6);
+	// bought points (attribs 44..61) are added; negative totals clamp to 0
+	string vet = "10 9 9 3 2 6 5 10 0 32 0 -52 -42 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	CHECK(Actor::parseRetailSkills(vet, (int)SkillId::big_guns, v) && v == 2 * 6 + 20 + 32);
+	CHECK(Actor::parseRetailSkills(vet, (int)SkillId::unarmed, v) && v == 30 + 2 * 16 + 20 - 52);
+	CHECK(Actor::parseRetailSkills(vet, (int)SkillId::melee, v) && v == 20 + 2 * 16 - 42);
+	CHECK(!Actor::parseRetailSkills("", (int)SkillId::small_guns, v));
+	CHECK(!Actor::parseRetailSkills("1 2 3", (int)SkillId::small_guns, v));
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2298,6 +2318,7 @@ int main() {
 	testRules6RetailRound3();
 	testFinalVehicleRepair();
 	testFinalMpCharCreateRules();
+	testAi7NpcRetailSkills();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -355,6 +355,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			const char *stance = nullptr;
 			int retail_player = -1, retail_team = -1; // catalogue §5f.2 / §5g.2
 			string retail_unarmed; // "xp unarmed str agi" from the retail Attributes
+			string retail_skills;  // "S P E C I A L tagmask bought0..17" from the retail Attributes
 			int xp_reward = -1;	   // retail "XP Reward" (kill experience), -1: not set
 			int retail_npc = 0; // Actor::npc_* role flags (barter, gamble, scrip, general, ...)
 			string click_speech; // retail "Click Speech" node (e.g. Octavius_A00_W)
@@ -1508,6 +1509,22 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						// skill formula 30 + 2 (ST + AG), +20 tagged (retail tag_bonus)
 						int unarmed = 30 + 2 * (st + ag) + (tagged ? 20 : 0) + attr[47];
 						spec.retail_unarmed = format("% % % %", xp, unarmed, st, ag);
+						// Inputs of every retail skill (catalogue §3 NPC skills): SPECIAL
+						// (attribs 0..6), tag mask (bytes of attribs 62..66), bought points
+						// (attribs 44..61); Actor applies the BOS.exe 0x60f320 formulas
+						if(attr.size() > 66) {
+							TextFormatter fmt;
+							u32 tags = 0;
+							for(int k = 0; k < 18; k++)
+								if((u32(attr[62 + k / 4]) >> (8 * (k % 4))) & 0xff)
+									tags |= 1u << k;
+							for(int i = 0; i < 7; i++)
+								fmt("% ", attr[i]);
+							fmt("%", tags);
+							for(int k = 0; k < 18; k++)
+								fmt(" %", attr[44 + k]);
+							spec.retail_skills = fmt.text();
+						}
 					}
 					// Retail kill experience: the actor's "XP Reward" field. The ESH writer omits
 					// fields equal to their default, which is 10 (BOS.exe serialiser 0x570de1)
@@ -2276,6 +2293,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("retail_team", a.retail_team);
 				if(!a.retail_unarmed.empty())
 					node.addAttrib("retail_unarmed", ed_doc.own(a.retail_unarmed));
+				if(!a.retail_skills.empty())
+					node.addAttrib("retail_skills", ed_doc.own(a.retail_skills));
 				if(a.xp_reward >= 0)
 					node.addAttrib("xp_reward", a.xp_reward);
 				if(a.retail_npc)

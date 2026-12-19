@@ -80,34 +80,71 @@ const SoldierRPG *Actor::combatSheet() const {
 	return &it->second.rpg;
 }
 
-int Actor::sheetWeaponSkill(const SoldierRPG &rpg, const Weapon &weapon, const string &mode_skill) {
-	auto sk = [&](SkillId id) { return rpg.skills[(int)id]; };
+bool Actor::retailNpcSkill(int skill, int &value) const {
+	return parseRetailSkills(m_retail_skills, skill, value);
+}
+
+bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value) {
+	if(retail_skills.empty() || skill < 0 || skill >= (int)SkillId::count)
+		return false;
+	// "S P E C I A L tagmask bought0..17" (converter: retail Attributes)
+	int v[26];
+	const char *p = retail_skills.c_str();
+	for(int i = 0; i < 26; i++) {
+		char *end = nullptr;
+		v[i] = int(strtol(p, &end, 10));
+		if(end == p)
+			return false;
+		p = end;
+	}
+	bool tagged = (u32(v[7]) >> skill) & 1;
+	value = clamp(retail::skillBase(skill, v) + (tagged ? retail::tag_bonus : 0) + v[8 + skill], 0,
+				  retail::skill_cap);
+	return true;
+}
+
+bool Actor::retailNpcLuck(int &luck) const {
+	if(m_retail_skills.empty())
+		return false;
+	int v[7];
+	if(sscanf(m_retail_skills.c_str(), "%d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4],
+			  &v[5], &v[6]) != 7)
+		return false;
+	luck = v[6];
+	return true;
+}
+
+int Actor::weaponSkillIndex(const Weapon &weapon, const string &mode_skill) {
 	if(mode_skill == "smallGuns")
-		return sk(SkillId::small_guns);
+		return (int)SkillId::small_guns;
 	if(mode_skill == "bigGuns")
-		return sk(SkillId::big_guns);
+		return (int)SkillId::big_guns;
 	if(mode_skill == "energyWeapons")
-		return sk(SkillId::energy_weapons);
+		return (int)SkillId::energy_weapons;
 	if(mode_skill == "unarmed")
-		return sk(SkillId::unarmed);
+		return (int)SkillId::unarmed;
 	if(mode_skill == "meleeWeapons" || mode_skill == "melee")
-		return sk(SkillId::melee);
+		return (int)SkillId::melee;
 	if(mode_skill == "throwing")
-		return sk(SkillId::throwing);
+		return (int)SkillId::throwing;
 	switch(weapon.isDummy() ? WeaponClass::unarmed : weapon.classId()) {
 	case WeaponClass::unarmed:
-		return sk(SkillId::unarmed);
+		return (int)SkillId::unarmed;
 	case WeaponClass::club:
 	case WeaponClass::knife:
 	case WeaponClass::spear:
-		return sk(SkillId::melee);
+		return (int)SkillId::melee;
 	case WeaponClass::heavy:
 	case WeaponClass::minigun:
 	case WeaponClass::rocket:
-		return sk(SkillId::big_guns);
+		return (int)SkillId::big_guns;
 	default:
-		return sk(SkillId::small_guns);
+		return (int)SkillId::small_guns;
 	}
+}
+
+int Actor::sheetWeaponSkill(const SoldierRPG &rpg, const Weapon &weapon, const string &mode_skill) {
+	return rpg.skills[weaponSkillIndex(weapon, mode_skill)];
 }
 
 float Actor::sheetDamageMultiplier(const SoldierRPG &rpg, const Weapon &weapon) {
@@ -232,22 +269,35 @@ CritResult Actor::rollRetailCritical(const Actor &target, const Weapon &weapon, 
 		p.slayer = hasEntry(rpg->perks, "Slayer");
 		p.weapon_skill = sheetWeaponSkill(*rpg, weapon, wmode ? wmode->skill : string());
 	} else {
-		// UNDOCUMENTED: retail NPC stats live in their .ent files, which FreeFT does not
-		// import: Critical Chance = LK 5, ST 5, weapon skill 50.
+		// Actors without retail Attributes: Critical Chance = LK 5, ST 5, weapon skill 50.
 		p.crit_stat = 5;
 		p.weapon_skill = 50;
-		// Converted maps carry the retail ST and Unarmed skill of each NPC
-		int unarmed = 0, str = 0;
+		// Converted maps carry the retail ST, LK and skills of each NPC
+		int unarmed = 0, str = 0, value = 0;
 		if(retailNpcUnarmed(unarmed, str)) {
 			p.strength = str;
 			if(weapon.isDummy() || weapon.classId() == WeaponClass::unarmed)
 				p.weapon_skill = unarmed;
 		}
+		if(retailNpcSkill(weaponSkillIndex(weapon, wmode ? wmode->skill : string()), value))
+			p.weapon_skill = value;
+		if(retailNpcSkill((int)SkillId::doctor, value))
+			p.doctor = value;
+		if(retailNpcSkill((int)SkillId::science, value))
+			p.science = value;
+		if(retailNpcLuck(value))
+			p.crit_stat = value; // retail Critical Chance = LK (0x6088d0)
 	}
 	if(trpg) {
 		p.jinxed |= hasEntry(trpg->traits, "Jinxed");
 		p.target_unarmed = trpg->skills[(int)SkillId::unarmed];
 		p.target_melee = trpg->skills[(int)SkillId::melee];
+	} else {
+		int value = 0;
+		if(target.retailNpcSkill((int)SkillId::unarmed, value))
+			p.target_unarmed = value;
+		if(target.retailNpcSkill((int)SkillId::melee, value))
+			p.target_melee = value;
 	}
 	p.location = retailLocationFromAimZone(aim_zone, random());
 	p.mode_crit = wmode ? wmode->crit_chance : 0;
