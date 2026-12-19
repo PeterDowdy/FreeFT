@@ -288,6 +288,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// Real-time (CTB) MP: per-soldier action points, regenerated at net ctbSpeed (ap_regen %)
 	std::map<EntityRef, float> m_ctb_ap;
 	void tickCtbAP(double time_diff);
+	// Retail natural healing in multiplayer (0x4fc84e: period 30 s when world+0x7c9 is set)
+	double m_natural_heal_clock = 0.0;
+	void tickNaturalHealing(double time_diff);
 	// Returns false (and tells the client) if the soldier lacks AP for the order; else pays.
 	bool payCtbAP(int client_id, EntityRef actor_ref, const Order &order);
 	std::map<int, double> m_objective_cooldowns;

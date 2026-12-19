@@ -1491,6 +1491,7 @@ void DeathMatchServer::tick(double time_diff) {
 	m_server_clock += time_diff;
 	if(!m_turn_based)
 		tickCtbAP(time_diff);
+	tickNaturalHealing(time_diff);
 	if(m_all_games_played) {
 		// net.numGames reached: the server stops rematching on this map
 		m_match_sync_timer += time_diff;
@@ -3212,6 +3213,36 @@ void DeathMatchServer::tickCtbAP(double time_diff) {
 		it->second = min(max_ap, it->second + float(time_diff) * speed * max_ap / full_refill_seconds);
 		++it;
 	}
+}
+
+void DeathMatchServer::tickNaturalHealing(double time_diff) {
+	// BOS.exe 0x4fc84e: one game-wide timer, period 3 600 000 ms, or 30 000 ms in a multiplayer
+	// game (world+0x7c9). When it runs out every living actor not owned by an AI player gets the
+	// natural heal 0x57c770 with t = elapsed / period: HP += trunc((healRate + 0.5) * t),
+	// clamped to max HP (0x56f040), plus the injury-flag clearing (retailNaturalHealInjuries).
+	m_natural_heal_clock += max(0.0, time_diff);
+	if(m_natural_heal_clock < retail::natural_heal_period_mp)
+		return;
+	double t = m_natural_heal_clock / retail::natural_heal_period_mp;
+	m_natural_heal_clock = 0.0;
+	for(auto &it : m_clients)
+		for(const PlayableCharacter &pc : it.second.pcs) {
+			Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
+			if(!actor || actor->isDead() || actor->isDying() || actor->hitPoints() <= 0)
+				continue;
+			const SoldierRPG *sheet = actor->combatSheet();
+			int heal_rate = sheet ? retailDerivedStats(*sheet).heal_rate : 0;
+			int gain = min(retail::naturalHealHP(heal_rate, t),
+						   max(0, actor->maxHitPoints() - actor->hitPoints()));
+			int old_injuries = actor->injuries();
+			if(sheet)
+				actor->naturalHealInjuries(sheet->intel, heal_rate,
+										   retailPerkRank(*sheet, "Cancerous Growth") > 0, t);
+			if(gain > 0)
+				actor->adjustHitPoints(gain);
+			if(gain > 0 || actor->injuries() != old_injuries)
+				actor->replicate();
+		}
 }
 
 bool DeathMatchServer::payCtbAP(int client_id, EntityRef actor_ref, const Order &order) {
