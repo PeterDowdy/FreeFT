@@ -75,6 +75,18 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		}
 	}
 
+	// <mapManager> header lighting (world7): after "50\0", three float triples - colour A,
+	// colour B and a direction (unit vector). BOS.exe keeps 9 contiguous floats at the world's
+	// +0x61 (sun colour, 0x4f2e40), +0x6d (ambient) and +0x79 (sun direction); the file order
+	// presumably matches, but the loader is not traced and the measured hit-chance light
+	// (FINDINGS R3.5: 1.0 on mission01 at 06:29, 0.49 on a random map at 20:11) does not follow
+	// from these values alone, so they are exported raw and not used by the game yet.
+	float mis_light[9] = {};
+	bool has_mis_light = map_manager > 0 && map_manager + 16 + 36 <= (int)bytes.size() &&
+						 memcmp(bytes.data() + map_manager + 13, "50\0", 3) == 0;
+	if(has_mis_light)
+		memcpy(mis_light, bytes.data() + map_manager + 16, sizeof(mis_light));
+
 	vector<Tile> tiles;
 	TileMap out;
 	int3 box_min(INT_MAX, INT_MAX, INT_MAX);
@@ -2415,6 +2427,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(!l.tag.empty())
 					node.addAttrib("tag", ed_doc.own(l.tag));
 			}
+		}
+
+		if(has_mis_light) {
+			auto node = ed_doc.addChild("mis_lighting");
+			node.addAttrib("colour_a", float3(mis_light[0], mis_light[1], mis_light[2]));
+			node.addAttrib("colour_b", float3(mis_light[3], mis_light[4], mis_light[5]));
+			node.addAttrib("direction", float3(mis_light[6], mis_light[7], mis_light[8]));
 		}
 
 		if(!ambient_emitters.empty()) {
