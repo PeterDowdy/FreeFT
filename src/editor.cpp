@@ -625,7 +625,7 @@ class EditorWindow : public Window {
 							 Color(16, 16, 20, 190));
 		canvas.addRect(FRect((float)x0, (float)y0, (float)x1, (float)y1),
 					   Color(120, 140, 120, 220));
-		font.draw(canvas, float2((float)(x0 + pad), (float)(y0 + pad)),
+		res::drawText(font, canvas, float2((float)(x0 + pad), (float)(y0 + pad)),
 				  {ColorId::white, ColorId::black}, text);
 
 		m_trigger_editor.draw(canvas, viewport_rect);
@@ -642,7 +642,7 @@ class EditorWindow : public Window {
 								 Color(18, 28, 22, 225));
 			canvas.addRect(FRect((float)bx0, (float)by0, (float)bx1, (float)by1),
 						   Color(110, 220, 140, 235));
-			font.draw(canvas, float2((float)(bx0 + pad), (float)(by0 + pad)),
+			res::drawText(font, canvas, float2((float)(bx0 + pad), (float)(by0 + pad)),
 					  {Color(220, 255, 220), ColorId::black}, m_validation_banner);
 		}
 	}

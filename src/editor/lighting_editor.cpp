@@ -98,7 +98,7 @@ void drawLtButton(Canvas2D &canvas, const Font &font, const IRect &r, const char
 	IRect ext = font.evalExtents(label);
 	float tx = (float)r.x() + max(4.0f, ((float)r.width() - (float)ext.width()) * 0.5f);
 	float ty = (float)r.y() + max(2.0f, ((float)r.height() - (float)ext.height()) * 0.5f);
-	font.draw(canvas, float2(tx, ty), {fg, ColorId::black}, label);
+	res::drawText(font, canvas, float2(tx, ty), {fg, ColorId::black}, label);
 }
 
 float2 worldToViewport(const float3 &wpos, const int2 &view_pos, const IRect &viewport_rect) {
@@ -705,7 +705,7 @@ void LightingEditor::drawViewport(Canvas2D &canvas, const int2 &view_pos,
 		if(sel)
 			canvas.addEllipse(cp, float2(13.0f, 13.0f), ColorId::yellow, 16);
 
-		font.draw(canvas, cp + float2(10.0f, -8.0f),
+		res::drawText(font, canvas, cp + float2(10.0f, -8.0f),
 				  {sel ? ColorId::yellow : Color(255, 230, 170), ColorId::black},
 				  format("L% r=%", i + 1, (int)std::round(l.radius)));
 	}
@@ -723,7 +723,7 @@ void LightingEditor::drawViewport(Canvas2D &canvas, const int2 &view_pos,
 		canvas.setSegmentWidth(1.0f);
 
 		drawSpeakerIcon(canvas, cp, sel);
-		font.draw(canvas, cp + float2(16.0f, -8.0f),
+		res::drawText(font, canvas, cp + float2(16.0f, -8.0f),
 				  {sel ? ColorId::yellow : Color(150, 245, 210), ColorId::black},
 				  format("% (%)", a.sound, (int)std::round(a.volume * 100.0f)));
 	}
@@ -757,7 +757,7 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 							  m_tool == EditTool::lights ? "L" : "A") :
 					   format("Lighting & Ambient [F6]  (%L / %A)", (int)m_lights.size(),
 							  (int)m_ambients.size());
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
 			  {ColorId::white, ColorId::black}, title);
 
 	IRect btn_close(pr.ex() - 28, pr.y() + 4, pr.ex() - 6, pr.y() + kLtHeaderHeight - 4);
@@ -818,7 +818,7 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 
 	if(m_tool == EditTool::lights) {
 		if(m_lights.empty()) {
-			font.draw(canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
+			res::drawText(font, canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
 					  {Color(180, 170, 150), ColorId::black},
 					  "Click on map to place a point light.");
 		} else {
@@ -838,7 +838,7 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 				string line = format("Light #%  r=%  (%, %, %)", i + 1, (int)std::round(l.radius),
 									 (int)std::round(l.pos.x), (int)std::round(l.pos.y),
 									 (int)std::round(l.pos.z));
-				font.draw(canvas, float2((float)(row_r.x() + 22), (float)(row_r.y() + 2)),
+				res::drawText(font, canvas, float2((float)(row_r.x() + 22), (float)(row_r.y() + 2)),
 						  {i == m_selected_light ? ColorId::yellow : ColorId::white,
 						   ColorId::black},
 						  line);
@@ -846,7 +846,7 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 		}
 	} else {
 		if(m_ambients.empty()) {
-			font.draw(canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
+			res::drawText(font, canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
 					  {Color(160, 195, 180), ColorId::black},
 					  "Click on map to place an ambient emitter.");
 		} else {
@@ -862,7 +862,7 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 				string line = format("#% %  r=%  vol=%%", i + 1, a.sound,
 									 (int)std::round(a.radius),
 									 (int)std::round(a.volume * 100.0f), "%");
-				font.draw(canvas, float2((float)(row_r.x() + 6), (float)(row_r.y() + 2)),
+				res::drawText(font, canvas, float2((float)(row_r.x() + 6), (float)(row_r.y() + 2)),
 						  {i == m_selected_ambient ? ColorId::yellow : Color(190, 250, 225),
 						   ColorId::black},
 						  line);
@@ -870,10 +870,10 @@ void LightingEditor::drawPanel(Canvas2D &canvas, const IRect &viewport_rect) con
 		}
 	}
 
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 34)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 34)),
 			  {Color(215, 190, 140), ColorId::black},
 			  "LMB map: Place / Select   RMB item: Delete");
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
 			  {Color(215, 190, 140), ColorId::black},
 			  "[Del] Delete  [PgUp/Dn] Scroll  [Esc] Close");
 }

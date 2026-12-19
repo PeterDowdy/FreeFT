@@ -87,7 +87,7 @@ void HudButton::drawTooltipBox(Canvas2D &out, const FRect &anchor_rect, const st
 	float ty = box.y() + (box_h - line_h * lines.size()) * 0.5f;
 	for(auto &line : lines) {
 		FRect line_rect(box.x(), ty, box.ex(), ty + line_h);
-		font.draw(out, line_rect,
+		res::drawText(font, out, line_rect,
 				  {Color(145, 245, 145, (u8)(255 * alpha)), Color(0, 0, 0, (u8)(255 * alpha)),
 				   HAlign::center, VAlign::center},
 				  line);
@@ -140,14 +140,14 @@ void HudButton::onDraw(Canvas2D &out) const {
 								rect.ey());
 				Color gold = m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
 										   Color(255, 200, 0, (u8)(alpha() * 255));
-				bf.draw(out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
+				res::drawText(bf, out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
 						m_label);
 			} else {
 				Color label_col =
 					m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
 					pressed		? Color(255, 220, 90, (u8)(alpha() * 255)) :
 								  Color(225, 215, 190, (u8)(alpha() * 255));
-				m_font->draw(out, rect,
+				res::drawText(*m_font, out, rect,
 							 {label_col, textShadowColor(), HAlign::center, VAlign::center},
 							 m_label);
 			}
@@ -165,7 +165,7 @@ void HudButton::onDraw(Canvas2D &out) const {
 			out.setMaterial({retail_tex, IColor(tint), SimpleBlendingMode::normal});
 			out.addFilledRect(rect);
 			if(m_icon_id == HudIcon::close) {
-				m_font->draw(out, rect,
+				res::drawText(*m_font, out, rect,
 							 {textColor(true), textShadowColor(), HAlign::center, VAlign::center},
 							 "X");
 			}
@@ -187,7 +187,7 @@ void HudButton::onDraw(Canvas2D &out) const {
 					  m_label_style == HudLabelStyle::center ? HAlign::center :
 															   HAlign::right;
 		FRect font_rect = rect.inset(float2(layer_spacing, 0.0f));
-		m_font->draw(out, font_rect, {textColor(), textShadowColor(), halign, VAlign::center},
+		res::drawText(*m_font, out, font_rect, {textColor(), textShadowColor(), halign, VAlign::center},
 					 m_label);
 	}
 
@@ -225,14 +225,14 @@ void HudButton::onDraw(Canvas2D &out) const {
 								rect.ey());
 				Color gold = m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
 										   Color(255, 200, 0, (u8)(alpha() * 255));
-				bf.draw(out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
+				res::drawText(bf, out, text_rect, {gold, textShadowColor(), HAlign::left, VAlign::center},
 						m_label);
 			} else {
 				Color label_col =
 					m_is_greyed ? Color(140, 140, 140, (u8)(alpha() * 255)) :
 					pressed		? Color(255, 220, 90, (u8)(alpha() * 255)) :
 								  Color(225, 215, 190, (u8)(alpha() * 255));
-				m_font->draw(out, rect,
+				res::drawText(*m_font, out, rect,
 							 {label_col, textShadowColor(), HAlign::center, VAlign::center},
 							 m_label);
 			}

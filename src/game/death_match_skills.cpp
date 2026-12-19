@@ -582,17 +582,21 @@ bool DeathMatchServer::applyMpLevelUp(CustomSoldierDef &def, int &skill_points, 
 	for(int k = 0; k < retail::num_skills; k++)
 		if(kd[k])
 			rpg.skills[k] += kd[k]; // ui24: 0x60f320 does not clamp
-	int *gain = perk == "Gain Strength"		 ? &rpg.str :
-				perk == "Gain Perception"	 ? &rpg.per :
-				perk == "Gain Endurance"	 ? &rpg.end :
-				perk == "Gain Charisma"		 ? &rpg.cha :
-				perk == "Gain Intelligence" ? &rpg.intel :
-				perk == "Gain Agility"		 ? &rpg.agi :
-				perk == "Gain Luck"			 ? &rpg.lck :
-				perk == "Death Sense"		 ? &rpg.per :
-											   nullptr;
-	if(gain) {
-		*gain = min(*gain + (perk == "Death Sense" ? 2 : 1), CustomSoldierDef::kMaxSpecial);
+	static const char *gain_perks[7] = {"Gain Strength", "Gain Perception",	"Gain Endurance",
+										"Gain Charisma", "Gain Intelligence", "Gain Agility",
+										"Gain Luck"};
+	int gain_idx = perk == "Death Sense" ? 1 : -1;
+	for(int i = 0; i < 7; i++)
+		if(perk == gain_perks[i])
+			gain_idx = i;
+	if(gain_idx >= 0) {
+		// ui27: the perk raises the base; the current value follows (+ traits, clamped to
+		// racial max + 2, 0x6088d0)
+		int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+		def.base_special[gain_idx] += perk == "Death Sense" ? 2 : 1;
+		int cur[7];
+		soldierCurrentSpecial(def, cur);
+		*stats[gain_idx] = cur[gain_idx];
 		retailRebaseSkills(rpg, old_special);
 	}
 	if(perk == "Tag!") {

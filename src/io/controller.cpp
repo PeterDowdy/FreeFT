@@ -837,7 +837,7 @@ static void drawRetailItemCell(Canvas2D &canvas, const Item &item, int count, co
 		float2 tp(cell.ex() - float(font.evalExtents(text).width()) * k, cell.ey() - float(font.lineHeight()) * k - 1.0f);
 		canvas.pushViewMatrix();
 		canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
-		font.draw(canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
+		res::drawText(font, canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
 		canvas.popViewMatrix();
 	}
 }
@@ -848,7 +848,7 @@ static void drawCrtLine(Canvas2D &canvas, float2 pos, const string &text, Color 
 	const float k = res::textScale(0.66f);
 	canvas.pushViewMatrix();
 	canvas.mulViewMatrix(translation(float3(pos.x, pos.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
-	font.draw(canvas, float2(0.0f, 0.0f), {col, Color(0, 0, 0, 160)}, text);
+	res::drawText(font, canvas, float2(0.0f, 0.0f), {col, Color(0, 0, 0, 160)}, text);
 	canvas.popViewMatrix();
 }
 
@@ -1114,7 +1114,7 @@ Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const string &
 	string shown, run;
 	auto flush = [&]() {
 		if(!run.empty())
-			font.draw(canvas, pos + float2(width(shown), 0.0f), {col, ColorId::black}, run);
+			res::drawText(font, canvas, pos + float2(width(shown), 0.0f), {col, ColorId::black}, run);
 		shown += run;
 		run.clear();
 	};
@@ -6491,7 +6491,7 @@ void Controller::drawHudLayers(Canvas2D &canvas, IRect viewport) const {
 		FRect rect(float2(0.0f, 58.0f), float2(float(viewport.width()), 116.0f));
 		auto text_color = (IColor)mulAlpha(ColorId::white, m_main_message.anim_time);
 		auto shadow_color = (IColor)mulAlpha(ColorId::black, m_main_message.anim_time);
-		font.draw(canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
+		res::drawText(font, canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
 	}
 	drawRetailPointer(canvas);
 }
@@ -6790,9 +6790,10 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 		// enemy and yellow on a friendly (Ctrl-hover); no box and no aim-zone tag
 		string pct_text = stdFormat("%d%%", pct_int);
 		float2 text_size = float2(font.evalExtents(pct_text).size());
-		float2 pos = vfloor(center + float2(-text_size.x * 0.5f, 12.0f));
+		float2 pos = vfloor(float2(res::retailCentre(center.x, 0.0f, float(res::textAdvance(font, pct_text))),
+								   center.y + 12.0f));
 		bool friendly = hover_dead_check && !hostileToSquad(*m_world, hover_dead_check->factionId());
-		font.draw(canvas, pos, {friendly ? Color(236, 220, 40) : Color(255, 255, 255), ColorId::black},
+		res::drawText(font, canvas, pos, {friendly ? Color(236, 220, 40) : Color(255, 255, 255), ColorId::black},
 				  pct_text);
 	}
 
@@ -6820,7 +6821,7 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 			canvas.setMaterial({});
 			canvas.addFilledRect(rect, FColor(0.04f, 0.07f, 0.05f, 0.88f));
 			canvas.addRect(rect, FColor(1.0f, 0.78f, 0.25f, 0.92f));
-			font.draw(canvas, pos, {(IColor)FColor(1.0f, 0.92f, 0.55f, 1.0f), ColorId::black},
+			res::drawText(font, canvas, pos, {(IColor)FColor(1.0f, 0.92f, 0.55f, 1.0f), ColorId::black},
 					  aware_text);
 		}
 	}
@@ -6848,8 +6849,8 @@ void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 	Color col = (Color)mulAlpha(Color(130, 190, 70), a);
 	float lh = float(font.lineHeight());
 	float2 pos = vfloor(float2(m_last_mouse_pos) + float2(0.0f, 52.0f));
-	font.draw(canvas, pos, {col, Color(0, 0, 0, 0)}, m_target_tip.name);
-	font.draw(canvas, pos + float2(0.0f, lh + 1.0f), {col, Color(0, 0, 0, 0)}, health_label);
+	res::drawText(font, canvas, pos, {col, Color(0, 0, 0, 0)}, m_target_tip.name);
+	res::drawText(font, canvas, pos + float2(0.0f, lh + 1.0f), {col, Color(0, 0, 0, 0)}, health_label);
 }
 
 bool Controller::handleSquadBarClick(float2 pos, bool right_click, bool shift_held) {
@@ -7014,7 +7015,7 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 		float k = card.height() / 30.0f;
 		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f * k, card.ex() - 3.0f, card.y() + 19.0f * k);
-		font.draw(canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(font, canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
 				  name);
 		if(alive && hp_frac > 0.0f) {
 			FRect hp_bg(card.x() + 8.0f, card.y() + 20.0f * k, card.ex() - 8.0f, card.y() + 24.0f * k);
@@ -7275,7 +7276,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 		canvas.addFilledRect(r, hov ? FColor(0.12f, 0.30f, 0.14f, 0.95f) :
 									  FColor(0.03f, 0.10f, 0.04f, 0.90f));
 		canvas.addRect(r, FColor(0.25f, 0.85f, 0.30f, 0.92f));
-		small_font.draw(canvas, r,
+		res::drawText(small_font, canvas, r,
 						{Color(80, 255, 95), ColorId::black, HAlign::center, VAlign::center}, sym);
 	};
 	drawZoomBtn(zin, "+");
@@ -7379,7 +7380,7 @@ void Controller::drawCombatLog(Canvas2D &canvas) const {
 		bool is_newest = (wl.is_newest && scroll == 0);
 		FColor col = is_newest ? FColor(0.70f, 1.0f, 0.65f, 0.98f) :
 								 FColor(0.42f, 0.76f, 0.44f, 0.85f);
-		small_font.draw(canvas, float2(bx + 5.0f, ty), {(IColor)col, ColorId::black}, wl.text);
+		res::drawText(small_font, canvas, float2(bx + 5.0f, ty), {(IColor)col, ColorId::black}, wl.text);
 		ty += line_h;
 	}
 	canvas.setScissorRect(none);
@@ -7416,7 +7417,7 @@ void Controller::drawMpChatBar(Canvas2D &canvas) const {
 			visible.erase(visible.begin());
 		text = label + "..." + visible + "_";
 	}
-	font.draw(canvas, float2(bx + 8.0f, by + 5.0f),
+	res::drawText(font, canvas, float2(bx + 8.0f, by + 5.0f),
 			  {(IColor)FColor(0.88f, 1.0f, 0.86f, 1.0f), ColorId::black}, text);
 }
 
@@ -7463,7 +7464,7 @@ void Controller::drawTacticalPauseBadge(Canvas2D &canvas) const {
 	FRect box(float2(x, y), float2(x + w, y + h));
 
 	drawRetailPanel(canvas, box, "back/pause", FColor(0.75f, 0.62f, 0.28f, 0.95f), 0.35f);
-	font.draw(canvas, float2(x + pad_x, y + pad_y),
+	res::drawText(font, canvas, float2(x + pad_x, y + pad_y),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black}, label);
 }
 
@@ -7484,7 +7485,7 @@ void Controller::drawEnemyTurnBanner(Canvas2D &canvas) const {
 	FRect box(float2(x, y), float2(x + w, y + h));
 
 	drawRetailPanel(canvas, box, "back/other_turn", FColor(0.88f, 0.28f, 0.22f, 0.98f), 0.38f);
-	font.draw(canvas, float2(x + pad_x, y + pad_y),
+	res::drawText(font, canvas, float2(x + pad_x, y + pad_y),
 			  {(IColor)FColor(1.0f, 0.90f, 0.86f, 1.0f), ColorId::black}, label);
 }
 
@@ -7621,7 +7622,7 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 			FRect brect(float2(bx - 6.0f, by - 3.0f), float2(bx + bsz.x + 6.0f, by + bsz.y + 3.0f));
 			canvas.addFilledRect(brect, FColor(0.04f, 0.06f, 0.04f, 0.90f));
 			canvas.addRect(brect, flag_col);
-			font.draw(canvas, float2(bx, by), {(IColor)text_col, ColorId::black}, badge);
+			res::drawText(font, canvas, float2(bx, by), {(IColor)text_col, ColorId::black}, badge);
 		}
 
 		// Scavenger tags (pulsing golden diamonds + "TAG" label)
@@ -7645,7 +7646,7 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 									FColor(1.0f, 0.96f, 0.65f, 1.0f), 12);
 			string tlbl = tag.carrier_client >= 0 ? "TAG (CARRIED)" : "TAG";
 			float2 tsz = float2(font.evalExtents(tlbl).size());
-			font.draw(canvas, float2(pt.x - tsz.x * 0.5f, pt.y - r - tsz.y - 4.0f),
+			res::drawText(font, canvas, float2(res::retailCentre(pt.x, 0.0f, float(res::textAdvance(font, tlbl))), pt.y - r - tsz.y - 4.0f),
 					  {(IColor)FColor(1.0f, 0.92f, 0.42f, 1.0f), ColorId::black}, tlbl);
 		}
 
@@ -7910,7 +7911,7 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 	canvas.addRect(inner_panel, FColor(0.38f, 0.55f, 0.36f, 0.50f));
 
 	float title_y = panel.y() + pad;
-	font.draw(canvas, float2(panel.x() + pad, title_y),
+	res::drawText(font, canvas, float2(panel.x() + pad, title_y),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black}, title);
 
 	float sep_y = title_y + title_size.y + 8.0f;
@@ -7929,13 +7930,13 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 					  line.find("Rank") != string::npos || line.find("VICTORY") != string::npos) ?
 						 FColor(0.65f, 0.96f, 0.62f, 1.0f) :
 						 FColor(0.90f, 0.94f, 0.88f, 1.0f);
-		font.draw(canvas, float2(panel.x() + pad, cur_y), {(IColor)col, ColorId::black}, line);
+		res::drawText(font, canvas, float2(panel.x() + pad, cur_y), {(IColor)col, ColorId::black}, line);
 		cur_y += max(18.0f, sz.y) + 6.0f;
 	}
 
 	float footer_x = panel.ex() - pad - footer_size.x;
 	float footer_y = panel.ey() - pad - footer_size.y;
-	font.draw(canvas, float2(footer_x, footer_y),
+	res::drawText(font, canvas, float2(footer_x, footer_y),
 			  {(IColor)FColor(0.55f, 0.95f, 0.55f, 0.98f), ColorId::black}, footer);
 }
 
@@ -8099,10 +8100,10 @@ void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
 		float y = box.y() + 10.0f * k, lh = float(font.lineHeight()) + 4.0f;
 		float score_x = box.x() + box.width() * 0.62f, frags_x = box.ex() - 16.0f * k;
 		auto row = [&](const string &a, const string &b, const string &c, Color col) {
-			font.draw(canvas, float2(box.x() + 16.0f * k, y), {col, ColorId::black}, a);
-			font.draw(canvas, FRect(box.x(), y, score_x, y + lh),
+			res::drawText(font, canvas, float2(box.x() + 16.0f * k, y), {col, ColorId::black}, a);
+			res::drawText(font, canvas, FRect(box.x(), y, score_x, y + lh),
 					  {col, ColorId::black, HAlign::right, VAlign::top}, b);
-			font.draw(canvas, FRect(box.x(), y, frags_x, y + lh),
+			res::drawText(font, canvas, FRect(box.x(), y, frags_x, y + lh),
 					  {col, ColorId::black, HAlign::right, VAlign::top}, c);
 			y += lh;
 		};
@@ -8203,7 +8204,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		float y = crt.y() + 8.0f;
 		Color phosphor(30, 240, 45);
 		for(int i = scroll; i < (int)lines.size() && i < scroll + vis_lines; i++) {
-			font.draw(canvas, float2(crt.x() + 10.0f, y), {phosphor, ColorId::black}, lines[i]);
+			res::drawText(font, canvas, float2(crt.x() + 10.0f, y), {phosphor, ColorId::black}, lines[i]);
 			y += line_h;
 		}
 
@@ -8212,10 +8213,10 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			bool lhov = pointInRect(mpos, link_rect);
 			const char *link = locale::get("pipboy_startMission", "START MISSION");
 			float2 lsz = float2(font.evalExtents(link).size());
-			float lx = link_rect.center().x - lsz.x * 0.5f;
-			float ly = link_rect.center().y - lsz.y * 0.5f;
+			float lx = res::retailCentre(link_rect.x(), link_rect.width(), float(res::textAdvance(font, link)));
+			float ly = res::retailCentre(link_rect.y(), link_rect.height(), lsz.y);
 			Color lcol = lhov ? Color(140, 255, 140) : Color(50, 255, 65);
-			font.draw(canvas, float2(lx, ly), {lcol, ColorId::black}, link);
+			res::drawText(font, canvas, float2(lx, ly), {lcol, ColorId::black}, link);
 			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 			canvas.addSegment(float2(lx, ly + lsz.y + 1.0f), float2(lx + lsz.x, ly + lsz.y + 1.0f),
 							  FColor(0.25f, 1.0f, 0.32f, 0.95f));
@@ -8275,7 +8276,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				Color col = is_active ? Color(255, 235, 90) :
 							is_hov	  ? Color(255, 220, 80) :
 										Color(235, 190, 45);
-				bf.draw(canvas, FRect(br.x() + led_w + 4.0f, br.y(), br.ex(), br.ey()),
+				res::drawText(bf, canvas, FRect(br.x() + led_w + 4.0f, br.y(), br.ex(), br.ey()),
 						{col, ColorId::black, HAlign::left, VAlign::center}, s_pip_labels[i]);
 			}
 
@@ -8319,10 +8320,10 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 					IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
 				canvas.setMaterial({});
 				canvas.addFilledRect(crt, FColor(0.01f, 0.05f, 0.02f, 0.96f));
-				font.draw(canvas, float2(crt.x() + 10.0f, crt.y() + 6.0f),
+				res::drawText(font, canvas, float2(crt.x() + 10.0f, crt.y() + 6.0f),
 						  {Color(50, 245, 65), ColorId::black},
 						  stdFormat("TACTICAL MAP - %s", tacticalMapTitle(m_world->mapName()).c_str()));
-				font.draw(canvas,
+				res::drawText(font, canvas,
 						  FRect(crt.ex() - 62.0f, crt.y() + 5.0f, crt.ex() - 12.0f, crt.y() + 25.0f),
 						  {Color(70, 255, 85), ColorId::black, HAlign::right, VAlign::center},
 						  "N ^");
@@ -8457,7 +8458,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 					canvas.addSegment(float2(crt.x() + 10.0f, hdr_y + 2.0f),
 									  float2(crt.ex() - 22.0f, hdr_y + 2.0f),
 									  FColor(0.18f, 0.92f, 0.24f, 0.6f));
-					font.draw(canvas, float2(crt.x() + 14.0f, hdr_y + 4.0f),
+					res::drawText(font, canvas, float2(crt.x() + 14.0f, hdr_y + 4.0f),
 							  {Color(90, 255, 110), ColorId::black}, "MOVIES (click to replay):");
 					for(int i = 0; i < count; i++) {
 						FRect row = pipboyArchiveRowRect(crt, i, count);
@@ -8466,7 +8467,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 							canvas.setMaterial({});
 							canvas.addFilledRect(row, FColor(0.10f, 0.45f, 0.14f, 0.55f));
 						}
-						font.draw(canvas, row,
+						res::drawText(font, canvas, row,
 								  {hov ? Color(220, 255, 140) : Color(110, 235, 120), ColorId::black,
 								   HAlign::left, VAlign::center},
 								  "  > " + movieArchiveTitle(movies[i]));
@@ -8505,7 +8506,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	drawRetailPanel(canvas, panel, dlg_bg, FColor(0.68f, 0.58f, 0.30f, 0.95f), 0.34f);
 
 	float title_y = panel.y() + pad;
-	font.draw(canvas, float2(panel.x() + pad, title_y),
+	res::drawText(font, canvas, float2(panel.x() + pad, title_y),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, m_dialogue_title);
 
 	float sep_y = title_y + title_size.y + 6.0f;
@@ -8513,12 +8514,12 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	canvas.addSegment(float2(panel.x() + pad, sep_y), float2(panel.ex() - pad, sep_y),
 					  FColor(0.65f, 0.58f, 0.28f, 0.75f));
 
-	font.draw(canvas, float2(panel.x() + pad, sep_y + 8.0f),
+	res::drawText(font, canvas, float2(panel.x() + pad, sep_y + 8.0f),
 			  {(IColor)FColor(0.92f, 0.94f, 0.90f, 1.0f), ColorId::black}, wrapped);
 
 	float footer_x = panel.ex() - pad - footer_size.x;
 	float footer_y = panel.ey() - pad - footer_size.y;
-	font.draw(canvas, float2(footer_x, footer_y),
+	res::drawText(font, canvas, float2(footer_x, footer_y),
 			  {(IColor)FColor(0.55f, 0.85f, 0.55f, 0.95f), ColorId::black}, footer);
 }
 
@@ -8696,14 +8697,14 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	if(!sel_name.empty()) {
 		drawPortrait(sel_portrait, lay.preview(), true, sel_rank);
 		FRect t = lay.at(427, 201, 150, 240);
-		crt_font.draw(canvas, t.min(), {green, ColorId::black}, sel_name);
+		res::drawText(crt_font, canvas, t.min(), {green, ColorId::black}, sel_name);
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(t.x(), t.y() + 11, t.ex(), t.y() + 12), FColor(green));
 		canvas.setMaterial({});
 		float y = t.y() + 14.0f, lh = float(crt_font.lineHeight()) + 1.0f;
 		for(auto &line : msgWrapLines(crt_font, msgStripCodes(sel_desc), t.width()))
 			if(y + lh <= t.ey()) {
-				crt_font.draw(canvas, float2(t.x(), y), {green, ColorId::black}, line);
+				res::drawText(crt_font, canvas, float2(t.x(), y), {green, ColorId::black}, line);
 				y += lh;
 			}
 	}
@@ -8718,9 +8719,9 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		canvas.addFilledRect(box, FColor(0, 0, 0, 1));
 		canvas.addRect(box, FColor(green));
 		canvas.setMaterial({});
-		crt_font.draw(canvas, FRect(box.x(), box.y() + 1, box.ex(), box.y() + 12),
+		res::drawText(crt_font, canvas, FRect(box.x(), box.y() + 1, box.ex(), box.y() + 12),
 					  {green, ColorId::black, HAlign::center, VAlign::top}, l1);
-		crt_font.draw(canvas, FRect(box.x(), box.y() + 12, box.ex(), box.y() + 23),
+		res::drawText(crt_font, canvas, FRect(box.x(), box.y() + 12, box.ex(), box.y() + 23),
 					  {green, ColorId::black, HAlign::center, VAlign::top}, l2);
 	}
 }
@@ -8859,9 +8860,9 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 
 	// Values under the offer tables (retail manual: "the values are shown under the tables")
-	font.draw(canvas, lay.offerValue(false), {crt_col, ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(font, canvas, lay.offerValue(false), {crt_col, ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("$%d", m_barter.playerOfferValue()));
-	font.draw(canvas, lay.offerValue(true), {crt_col, ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(font, canvas, lay.offerValue(true), {crt_col, ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("$%d", m_barter.traderOfferValue()));
 
 	// "All" over both columns, Total Wt under the soldier's (the trader's CRT shows only his figure)
@@ -8880,7 +8881,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 			info_text += stdFormat("\n$%d", hovered->value);
 	}
 	if(!info_text.empty())
-		font.draw(canvas, FRect(rcrt.x() + 4.0f, rcrt.ey() - 44.0f, rcrt.ex() - 4.0f, rcrt.ey() - 2.0f),
+		res::drawText(font, canvas, FRect(rcrt.x() + 4.0f, rcrt.ey() - 44.0f, rcrt.ex() - 4.0f, rcrt.ey() - 2.0f),
 				  {crt_col, ColorId::black, HAlign::left, VAlign::top},
 				  wrapText(font, info_text, rcrt.width() - 8.0f));
 
@@ -8997,7 +8998,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 		Color col = active ? Color(255, 235, 90) : hovered ? Color(255, 220, 80) : Color(196, 160, 40);
 		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-		btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
+		res::drawText(btn_font, canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
 				  {col, ColorId::black, HAlign::center, VAlign::center}, label);
 	};
 	static const char *s_page_labels[s_world_map_pages_count] = {"Act I-II", "Act II-IV",
@@ -9146,7 +9147,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.setSegmentWidth(2.0f);
 		canvas.addEllipse(npos, float2(22.0f, 22.0f), FColor(col), 32);
 		canvas.setSegmentWidth(prev_w);
-		font.draw(canvas, FRect(npos + float2(-90.0f, 26.0f), npos + float2(90.0f, 42.0f)),
+		res::drawText(font, canvas, FRect(npos + float2(-90.0f, 26.0f), npos + float2(90.0f, 42.0f)),
 				  {col, ColorId::black, HAlign::center, VAlign::center},
 				  uncovered ? Str(unknown_label) : Str(node.name));
 	}
@@ -9163,7 +9164,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addEllipse(p, float2(r, r), FColor(loc_green), 32);
 		canvas.setSegmentWidth(prev_w);
 		string name = loc->name[0] ? string(loc->name) : locale::get(loc->name_key, loc->name_key);
-		font.draw(canvas, FRect(p + float2(-90.0f, r + 4.0f), p + float2(90.0f, r + 20.0f)),
+		res::drawText(font, canvas, FRect(p + float2(-90.0f, r + 4.0f), p + float2(90.0f, r + 20.0f)),
 				  {loc_green, ColorId::black, HAlign::center, VAlign::center}, name);
 	}
 
@@ -9186,7 +9187,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		}
 		Color digit_col(230, 200, 120);
 		RetailDate date = retailDate(state.campaign_days - 1);
-		font.draw(canvas, frame_px(648.0f, 16.0f, 670.0f, 38.0f),
+		res::drawText(font, canvas, frame_px(648.0f, 16.0f, 670.0f, 38.0f),
 				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d", date.day));
 		if(auto month = res::getGuiTexture(
@@ -9195,10 +9196,10 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 			canvas.addFilledRect(frame_px(673.0f, 16.0f, 706.0f, 38.0f));
 			canvas.setMaterial({});
 		}
-		font.draw(canvas, frame_px(707.0f, 16.0f, 750.0f, 38.0f),
+		res::drawText(font, canvas, frame_px(707.0f, 16.0f, 750.0f, 38.0f),
 				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%d", date.year));
-		font.draw(canvas, frame_px(752.0f, 16.0f, 794.0f, 38.0f),
+		res::drawText(font, canvas, frame_px(752.0f, 16.0f, 794.0f, 38.0f),
 				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d%02d", hour, clamp(state.campaign_minutes, 0, 59)));
 	}
@@ -9210,7 +9211,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
 		canvas.setScissorRect(IRect(info_crt));
 		for(const auto &row : worldMapListRows(state, info_crt, font))
-			font.draw(canvas, row.rect.min(),
+			res::drawText(font, canvas, row.rect.min(),
 					  {worldMapLocationColor(state, row.map_file.c_str()), ColorId::black},
 					  row.label);
 		canvas.setScissorRect(none);
@@ -9258,7 +9259,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 
 	const auto &tfont = res::getFont("transformers_20");
-	tfont.draw(canvas,
+	res::drawText(tfont, canvas,
 			   FRect(panel.x() + w * 0.16f, panel.y() + h * (26.0f / 472.0f),
 					 panel.x() + w * 0.84f, panel.y() + h * (62.0f / 472.0f)),
 			   {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, "SKILLDEX");
@@ -9291,12 +9292,12 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 			canvas.setMaterial({});
 		}
 		Color label_col = (hovered || active) ? Color(255, 232, 110) : Color(214, 186, 116);
-		font.draw(canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(font, canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
 				  s_rows[i].label);
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
 					  skill_values[s_rows[i].skill_idx] :
 					  0;
-		font.draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
+		res::drawText(font, canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));
 	}
 	// Retail help_text useskill = "Use %s Skill (%d)" (skill name, Skilldex hotkey 1..8)
@@ -9341,7 +9342,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 				FRect(close_btn.x(), close_btn.y(), close_btn.x() + led_w, close_btn.y() + led_h));
 		}
 		canvas.setMaterial({});
-		tfont.draw(canvas,
+		res::drawText(tfont, canvas,
 				   FRect(close_btn.x() + led_w + 4.0f, close_btn.y(), close_btn.ex(),
 						 close_btn.ey()),
 				   {chov ? Color(255, 235, 95) : Color(255, 200, 0), ColorId::black, HAlign::left,
@@ -9654,16 +9655,16 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		return FRect(panel.x() + w * (x0 / 800.0f), panel.y() + h * (4.0f / 472.0f),
 					 panel.x() + w * (x1 / 800.0f), panel.y() + h * (28.0f / 472.0f));
 	};
-	stencil_big.draw(canvas, plate(12.0f, 130.0f),
+	res::drawText(stencil_big, canvas, plate(12.0f, 130.0f),
 					 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(name));
-	stencil.draw(canvas, plate(140.0f, 186.0f),
+	res::drawText(stencil, canvas, plate(140.0f, 186.0f),
 				 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "AGE");
-	stencil.draw(canvas, plate(190.0f, 232.0f),
+	res::drawText(stencil, canvas, plate(190.0f, 232.0f),
 				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, stdFormat("%d", age));
-	stencil.draw(canvas, plate(232.0f, 294.0f),
+	res::drawText(stencil, canvas, plate(232.0f, 294.0f),
 				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
 				 female ? "FEMALE" : "MALE");
-	stencil.draw(canvas, plate(300.0f, 495.0f),
+	res::drawText(stencil, canvas, plate(300.0f, 495.0f),
 				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(race_str));
 
 	string hover_desc;
@@ -9693,7 +9694,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		if(hov)
 			hover_desc = s_special_descs[i];
 		static const char *s_special_abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
-		stencil_big.draw(canvas,
+		res::drawText(stencil_big, canvas,
 						 FRect(panel.x() + w * (6.0f / 800.0f), sy - 3.0f,
 							   panel.x() + w * (36.0f / 800.0f), sy + sh),
 						 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
@@ -9701,7 +9702,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		res::getFont("bos_spin_large")
 			.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d", specials[i].second));
-		font.draw(canvas, lbl,
+		res::drawText(font, canvas, lbl,
 				  {hov ? Color(255, 245, 130) : phosphor, ColorId::black, HAlign::center,
 				   VAlign::center},
 				  specialRatingWord(specials[i].second));
@@ -9711,11 +9712,11 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	FRect lvl_box(panel.x() + w * (14.0f / 800.0f), panel.y() + h * (268.0f / 472.0f),
 				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (324.0f / 472.0f));
 	int next_lv_xp = game::retail::xpForLevel(min(rpg->level + 1, game::retail::max_level));
-	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 0.0f), {phosphor, ColorId::black},
+	res::drawText(font, canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 0.0f), {phosphor, ColorId::black},
 			  stdFormat("Level: %d", rpg->level));
-	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 14.0f), {phosphor, ColorId::black},
+	res::drawText(font, canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 14.0f), {phosphor, ColorId::black},
 			  stdFormat("XP: %d", rpg->xp));
-	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 28.0f), {phosphor, ColorId::black},
+	res::drawText(font, canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 28.0f), {phosphor, ColorId::black},
 			  stdFormat("Next Lv: %d", next_lv_xp));
 
 	// Center column: HP/Status (top) + Complete Derived Stats (middle)
@@ -9753,11 +9754,11 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	float cx = panel.x() + w * (162.0f / 800.0f);
 	float cex = panel.x() + w * (304.0f / 800.0f);
 	float cy = panel.y() + h * (40.0f / 472.0f);
-	font.draw(canvas, float2(cx, cy), {phosphor, ColorId::black},
+	res::drawText(font, canvas, float2(cx, cy), {phosphor, ColorId::black},
 			  stdFormat("HP: %d/%d", cur_hp, max_hp));
-	font.draw(canvas, float2(cx, cy + 17.0f), {phosphor, ColorId::black},
+	res::drawText(font, canvas, float2(cx, cy + 17.0f), {phosphor, ColorId::black},
 			  stdFormat("Poison: %d  Rad: %d", int(rpg->poison), int(rpg->radiation)));
-	font.draw(canvas, float2(cx, cy + 34.0f), {phosphor, ColorId::black},
+	res::drawText(font, canvas, float2(cx, cy + 34.0f), {phosphor, ColorId::black},
 			  stdFormat("Karma: %d", sp ? sp->soldierReputation(*rpg) : 0));
 
 	struct DerivedRow {
@@ -9795,7 +9796,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		bool hov = pointInRect(mpos, rbox);
 		if(hov)
 			hover_desc = derived_rows[i].desc;
-		font.draw(canvas, float2(cx, ry), {hov ? gold : phosphor, ColorId::black},
+		res::drawText(font, canvas, float2(cx, ry), {hov ? gold : phosphor, ColorId::black},
 				  derived_rows[i].text);
 	}
 
@@ -9806,7 +9807,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		bool active = (t == m_charsheet_tab);
 		bool hov = pointInRect(mpos, tr);
 		// The tab plates are part of CharReview; retail only prints the stencil label
-		stencil_big.draw(canvas, tr,
+		res::drawText(stencil_big, canvas, tr,
 						 {active ? Color(255, 215, 70) :
 								   (hov ? Color(240, 210, 110) : Color(170, 140, 60)),
 						  ColorId::black, HAlign::center, VAlign::center},
@@ -9823,13 +9824,13 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			int total_perks = (int)sorted_perks.size();
 			int pscroll = clamp(m_perk_scroll, 0, max(0, total_perks - perks_per_page));
 			int pcount = min(perks_per_page, max(0, total_perks - pscroll));
-			font.draw(canvas, float2(perks_box.x() + 6.0f, perks_box.y() + 2.0f),
+			res::drawText(font, canvas, float2(perks_box.x() + 6.0f, perks_box.y() + 2.0f),
 					  {gold, ColorId::black}, "PICK A PERK (Click)");
 			for(int i = 0; i < pcount; i++) {
 				const string &pname = sorted_perks[pscroll + i];
 				FRect prow = charSheetPerkRowRect(panel, i);
 				bool hov = pointInRect(mpos, prow);
-				font.draw(canvas, float2(prow.x() + 4.0f, prow.y()),
+				res::drawText(font, canvas, float2(prow.x() + 4.0f, prow.y()),
 						  {hov ? gold : phosphor, ColorId::black}, pname);
 			}
 		} else {
@@ -9837,12 +9838,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			for(const auto &perk : rpg->perks) {
 				if(py > perks_box.ey() - 18.0f)
 					break;
-				font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+				res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 						  "* " + perk);
 				py += 18.0f;
 			}
 			if(rpg->perks.empty()) {
-				font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+				res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 						  "No Perks acquired.");
 			}
 		}
@@ -9851,7 +9852,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		float py = perks_box.y() + 4.0f;
 		Color warn_col(255, 110, 75);
 		bool has_tox = (int(rpg->poison) > 0 || int(rpg->radiation) > 0);
-		font.draw(canvas, float2(perks_box.x() + 6.0f, py),
+		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py),
 				  {has_tox ? warn_col : phosphor, ColorId::black},
 				  stdFormat("Poison: %d  |  Radiation: %d", int(rpg->poison), int(rpg->radiation)));
 		py += 17.0f;
@@ -9860,16 +9861,16 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 						  rpg->crippled_arm						   ? "Crippled: Arm" :
 						  rpg->crippled_leg						   ? "Crippled: Leg" :
 																	 "Limbs: Healthy";
-		font.draw(canvas, float2(perks_box.x() + 6.0f, py),
+		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py),
 				  {has_crip ? warn_col : phosphor, ColorId::black}, limb_str);
 		py += 17.0f;
 		int soldier_rep = sp ? sp->soldierReputation(*rpg) : 0; // per soldier (retail sheet 0x466888)
 		const char *rep_title = game::retail::reputationTitle(soldier_rep);
-		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
+		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
 				  stdFormat("Karma: %d (%s)", soldier_rep, rep_title));
 		py += 18.0f;
 		if(rpg->traits.empty()) {
-			font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+			res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 					  "Traits: None");
 		} else {
 			string traits_line = "Traits: ";
@@ -9878,7 +9879,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 					traits_line += ", ";
 				traits_line += rpg->traits[i];
 			}
-			font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+			res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 					  wrapText(font, traits_line, perks_box.width() - 12.0f));
 		}
 	} else {
@@ -9894,15 +9895,15 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 							   stdFormat("Hostiles Eliminated: %d / %d", sector_kills,
 										 initial) :
 							   stdFormat("Hostiles Eliminated: %d", sector_kills);
-		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black}, kills_str);
+		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black}, kills_str);
 		py += 19.0f;
-		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 				  stdFormat("Operations Complete: %d", (int)state.completed_missions.size()));
 		py += 19.0f;
-		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 				  stdFormat("Rank: %s", rank_str.c_str()));
 		py += 19.0f;
-		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
+		res::drawText(font, canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
 				  stdFormat("XP: %d  (Level %d)", rpg->xp, rpg->level));
 	}
 
@@ -9912,11 +9913,11 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	res::getFont("bos_spin_large")
 		.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("%02d", rpg->skill_points));
-	stencil_big.draw(canvas,
+	res::drawText(stencil_big, canvas,
 					 FRect(panel.x() + w * (322.0f / 800.0f), sp_drum.y() - 4.0f,
 						   panel.x() + w * (400.0f / 800.0f), sp_drum.ey() + 2.0f),
 					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "SKILLS");
-	stencil_big.draw(canvas,
+	res::drawText(stencil_big, canvas,
 					 FRect(panel.x() + w * (528.0f / 800.0f), sp_drum.y() - 4.0f,
 						   panel.x() + w * (580.0f / 800.0f), sp_drum.ey() + 2.0f),
 					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "PTS.");
@@ -9979,9 +9980,9 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			if(can_undo)
 				hover_desc += " Click [-] to undo.";
 		}
-		font.draw(canvas, float2(row.x() + 2.0f, row.y()), {col, ColorId::black}, sname);
+		res::drawText(font, canvas, float2(row.x() + 2.0f, row.y()), {col, ColorId::black}, sname);
 		FRect val_rect(row.x(), row.y(), row.ex() - btn_reserve, row.ey());
-		font.draw(canvas, val_rect, {col, ColorId::black, HAlign::right, VAlign::top}, val);
+		res::drawText(font, canvas, val_rect, {col, ColorId::black, HAlign::right, VAlign::top}, val);
 
 		if(can_undo) {
 			bool mhov = pointInRect(mpos, minus_r);
@@ -9990,7 +9991,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 												 FColor(0.14f, 0.08f, 0.06f, 0.90f));
 			canvas.addRect(minus_r, mhov ? FColor(1.0f, 0.78f, 0.30f, 0.98f) :
 										   FColor(0.88f, 0.42f, 0.30f, 0.92f));
-			font.draw(canvas, minus_r,
+			res::drawText(font, canvas, minus_r,
 					  {mhov ? gold : Color(255, 165, 110), ColorId::black, HAlign::center,
 					   VAlign::center},
 					  "-");
@@ -10002,7 +10003,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 												FColor(0.06f, 0.18f, 0.07f, 0.90f));
 			canvas.addRect(plus_r, phov ? FColor(1.0f, 0.88f, 0.30f, 0.98f) :
 										  FColor(0.32f, 0.95f, 0.40f, 0.92f));
-			font.draw(canvas, plus_r,
+			res::drawText(font, canvas, plus_r,
 					  {phov ? gold : phosphor, ColorId::black, HAlign::center, VAlign::center},
 					  "+");
 		}
@@ -10031,7 +10032,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			"Midwest Wasteland.",
 			name.c_str(), rank_str.c_str());
 	}
-	font.draw(canvas, float2(note.x(), note.y()), {ink, ColorId::transparent},
+	res::drawText(font, canvas, float2(note.x(), note.y()), {ink, ColorId::transparent},
 			  wrapText(font, note_txt, note.width()));
 
 	// Clickable retail CANCEL and DONE buttons at bottom-right
@@ -10054,7 +10055,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		}
 		canvas.setMaterial({});
 		const auto &bf = res::getFont("transformers_20");
-		bf.draw(canvas,
+		res::drawText(bf, canvas,
 				FRect(btn_rect.x() + led_w + 4.0f, btn_rect.y(), btn_rect.ex(), btn_rect.ey()),
 				{bhov ? Color(255, 235, 95) : Color(255, 200, 0), ColorId::black, HAlign::left,
 				 VAlign::center},
@@ -10079,7 +10080,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			canvas.addFilledRect(FRect(draw_pos, draw_pos + draw_sz));
 			canvas.setMaterial({});
 		}
-		font.draw(canvas, sbox, {phosphor, ColorId::black, HAlign::center, VAlign::bottom},
+		res::drawText(font, canvas, sbox, {phosphor, ColorId::black, HAlign::center, VAlign::bottom},
 				  stdFormat("%d %s", sp ? sp->recruitPreviewPoints(m_recruit_view) : mp_preview_points,
 							locale::get("name_points", "Pts.")));
 		return;
@@ -10116,7 +10117,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 										  FColor(0.95f, 0.85f, 0.35f, 0.92f));
 			canvas.setMaterial({});
 		}
-		font.draw(canvas, sbox,
+		res::drawText(font, canvas, sbox,
 				  {active ? gold : phosphor, ColorId::black, HAlign::center, VAlign::bottom},
 				  pc->character().name());
 	}
@@ -10140,7 +10141,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 	drawRetailPanel(canvas, panel, "back/CharCreate", FColor(0.76f, 0.64f, 0.28f, 0.96f), 0.58f);
 
 	string title = "Character Creation - Squad Leader";
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
+	res::drawText(font, canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black}, title);
 
 	// Editable Leader Name box (click or press [N] / Backspace)
@@ -10157,7 +10158,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 		string name_txt = m_cc_editing_name ?
 							  stdFormat("Name: %s_", m_cc_name.c_str()) :
 							  stdFormat("Name: %s  [N]", m_cc_name.c_str());
-		font.draw(canvas, float2(name_box.x() + 10.0f, name_box.y() + 6.0f),
+		res::drawText(font, canvas, float2(name_box.x() + 10.0f, name_box.y() + 6.0f),
 				  {(IColor)(m_cc_editing_name ? FColor(0.55f, 1.0f, 0.60f, 1.0f) :
 												FColor(0.95f, 0.98f, 0.90f, 1.0f)),
 				   ColorId::black},
@@ -10165,7 +10166,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 	}
 
 	string pool_str = stdFormat("SPECIAL Pool Remaining: %d / 40  (Range 1-10 per stat)", remaining);
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 42.0f),
+	res::drawText(font, canvas, float2(panel.x() + 24.0f, panel.y() + 42.0f),
 			  {(IColor)(remaining > 0 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
 										FColor(0.85f, 0.90f, 0.75f, 1.0f)),
 			   ColorId::black},
@@ -10177,7 +10178,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 					  FColor(0.65f, 0.58f, 0.28f, 0.80f));
 
 	// Left column: S.P.E.C.I.A.L.
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 86.0f),
+	res::drawText(font, canvas, float2(panel.x() + 24.0f, panel.y() + 86.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black},
 			  "S.P.E.C.I.A.L.  ([1-7] +1 / [Shift+1-7] -1)");
 
@@ -10196,7 +10197,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 		canvas.addRect(row_bg, FColor(0.30f, 0.45f, 0.34f, 0.75f));
 
 		string label = stdFormat("[%d] %s", i + 1, s_stat_names[i]);
-		font.draw(canvas, float2(row_bg.x() + 10.0f, y + 5.0f),
+		res::drawText(font, canvas, float2(row_bg.x() + 10.0f, y + 5.0f),
 				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, label);
 
 		bool m_hov = pointInRect(mpos, minus_btn);
@@ -10209,14 +10210,14 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 														   FColor(0.08f, 0.11f, 0.09f, 0.90f));
 		canvas.addRect(minus_btn, m_hov && can_dec ? FColor(1.0f, 0.75f, 0.35f, 0.98f) :
 													 FColor(0.42f, 0.50f, 0.44f, 0.85f));
-		font.draw(canvas, float2(minus_btn.x() + 8.0f, minus_btn.y() + 5.0f),
+		res::drawText(font, canvas, float2(minus_btn.x() + 8.0f, minus_btn.y() + 5.0f),
 				  {(IColor)(can_dec ? FColor(1.0f, 0.80f, 0.55f, 1.0f) :
 									  FColor(0.45f, 0.48f, 0.45f, 0.8f)),
 				   ColorId::black},
 				  "[-]");
 
 		string val_str = stdFormat("%2d", m_cc_special[i]);
-		font.draw(canvas, float2(panel.x() + 266.0f, y + 5.0f),
+		res::drawText(font, canvas, float2(panel.x() + 266.0f, y + 5.0f),
 				  {(IColor)FColor(0.45f, 1.0f, 0.55f, 1.0f), ColorId::black}, val_str);
 
 		canvas.setMaterial({});
@@ -10224,7 +10225,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 														  FColor(0.08f, 0.11f, 0.09f, 0.90f));
 		canvas.addRect(plus_btn, p_hov && can_inc ? FColor(0.45f, 1.0f, 0.55f, 0.98f) :
 													FColor(0.42f, 0.50f, 0.44f, 0.85f));
-		font.draw(canvas, float2(plus_btn.x() + 7.0f, plus_btn.y() + 5.0f),
+		res::drawText(font, canvas, float2(plus_btn.x() + 7.0f, plus_btn.y() + 5.0f),
 				  {(IColor)(can_inc ? FColor(0.55f, 1.0f, 0.60f, 1.0f) :
 									  FColor(0.45f, 0.48f, 0.45f, 0.8f)),
 				   ColorId::black},
@@ -10232,7 +10233,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 	}
 
 	// Right column: 3 Tag Skills + Apply button
-	font.draw(canvas, float2(panel.x() + 368.0f, panel.y() + 86.0f),
+	res::drawText(font, canvas, float2(panel.x() + 368.0f, panel.y() + 86.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black},
 			  "Tag Skills (+20% each, Click or [TAB])");
 
@@ -10251,12 +10252,12 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 
 		string tag_lbl = stdFormat("Tag Skill %d: %s", slot + 1,
 								   SoldierRPG::skillName(m_cc_tags[slot]));
-		font.draw(canvas, float2(row.x() + 10.0f, row.y() + 7.0f),
+		res::drawText(font, canvas, float2(row.x() + 10.0f, row.y() + 7.0f),
 				  {(IColor)FColor(0.94f, 0.97f, 0.90f, 1.0f), ColorId::black}, tag_lbl);
 
 		string cycle_hint = "[Cycle]";
 		float2 csz = float2(font.evalExtents(cycle_hint).size());
-		font.draw(canvas, float2(row.ex() - csz.x - 10.0f, row.y() + 7.0f),
+		res::drawText(font, canvas, float2(row.ex() - csz.x - 10.0f, row.y() + 7.0f),
 				  {(IColor)FColor(1.0f, 0.86f, 0.35f, 0.95f), ColorId::black}, cycle_hint);
 	}
 
@@ -10271,7 +10272,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 	int tscroll = clamp(m_trait_scroll, 0, max(0, total_traits - traits_per_page));
 	int tcount = min(traits_per_page, max(0, total_traits - tscroll));
 	string traits_hdr = stdFormat("Traits (%d/2 Max - [A-H] / PgUp-Dn)", selected_trait_count);
-	font.draw(canvas, float2(panel.x() + 368.0f, panel.y() + 240.0f),
+	res::drawText(font, canvas, float2(panel.x() + 368.0f, panel.y() + 240.0f),
 			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, traits_hdr);
 
 	for(int i = 0; i < tcount; i++) {
@@ -10288,7 +10289,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 							  hov	 ? FColor(1.0f, 0.88f, 0.35f, 0.95f) :
 									   FColor(0.32f, 0.48f, 0.36f, 0.80f));
 		string tlbl = stdFormat("[%c] %s%s", 'A' + i, tname.c_str(), is_sel ? " *" : "");
-		small_font.draw(canvas, float2(trect.x() + 7.0f, trect.y() + 7.0f),
+		res::drawText(small_font, canvas, float2(trect.x() + 7.0f, trect.y() + 7.0f),
 						{(IColor)(is_sel ? FColor(1.0f, 0.96f, 0.62f, 1.0f) :
 								  hov	 ? FColor(0.96f, 0.98f, 0.92f, 1.0f) :
 										   FColor(0.84f, 0.90f, 0.84f, 0.95f)),
@@ -10305,7 +10306,8 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 							  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
 										FColor(0.24f, 0.30f, 0.26f, 0.55f));
 			float2 tsz = float2(small_font.evalExtents(lbl).size());
-			small_font.draw(canvas, float2(r.center().x - tsz.x * 0.5f, r.y() + 3.0f),
+			res::drawText(small_font, canvas,
+						  float2(res::retailCentre(r.x(), r.width(), float(res::textAdvance(small_font, lbl))), r.y() + 3.0f),
 							{(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
 												FColor(0.45f, 0.50f, 0.45f, 0.70f)),
 							 ColorId::black},
@@ -10318,7 +10320,8 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 							   min(total_traits, tscroll + traits_per_page), total_traits);
 		float2 tpg_sz = float2(small_font.evalExtents(tpg).size());
 		float trait_mid_x = ((panel.x() + 368.0f) + (panel.ex() - 24.0f)) * 0.5f;
-		small_font.draw(canvas, float2(trait_mid_x - tpg_sz.x * 0.5f, panel.y() + 407.0f),
+		res::drawText(small_font, canvas,
+					  float2(res::retailCentre(trait_mid_x, 0.0f, float(res::textAdvance(small_font, tpg))), panel.y() + 407.0f),
 						{(IColor)FColor(0.75f, 0.88f, 0.76f, 0.95f), ColorId::black}, tpg);
 	}
 
@@ -10326,7 +10329,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 	int preview_ap = 5 + m_cc_special[5] / 2;
 	string derived = stdFormat("Derived Preview: Max AP %d  |  Skill Pts/Lv %d", preview_ap,
 							   5 + m_cc_special[4] * 2);
-	font.draw(canvas, float2(panel.x() + 368.0f, panel.ey() - 118.0f),
+	res::drawText(font, canvas, float2(panel.x() + 368.0f, panel.ey() - 118.0f),
 			  {(IColor)FColor(0.65f, 0.88f, 0.70f, 0.95f), ColorId::black}, derived);
 
 	// Apply button
@@ -10339,12 +10342,13 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 										  FColor(0.45f, 0.95f, 0.52f, 0.95f));
 	string apply_txt = "[Apply / Enter]";
 	float2 asz = float2(font.evalExtents(apply_txt).size());
-	font.draw(canvas,
-			  float2(apply_btn.center().x - asz.x * 0.5f, apply_btn.center().y - asz.y * 0.5f),
+	res::drawText(font, canvas,
+			  float2(res::retailCentre(apply_btn.x(), apply_btn.width(), float(res::textAdvance(font, apply_txt))),
+					 res::retailCentre(apply_btn.y(), apply_btn.height(), asz.y)),
 			  {(IColor)FColor(1.0f, 0.96f, 0.65f, 1.0f), ColorId::black}, apply_txt);
 
 	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 24.0f, panel.ey() - 34.0f),
+		res::drawText(font, canvas, float2(panel.x() + 24.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
 	string footer =
@@ -10352,7 +10356,7 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 			"[Type] Leader Name | [Backspace] Delete | [ENTER/ESC] Done Editing" :
 			"[N/Click] Name | [1-7/Shift] Stats | [TAB] Tags | [A-H] Traits | [ENTER] Apply";
 	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 24.0f, panel.ey() - 34.0f),
+	res::drawText(font, canvas, float2(panel.ex() - footer_sz.x - 24.0f, panel.ey() - 34.0f),
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
@@ -10393,7 +10397,7 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 	float line_h = font.lineHeight() + 1.0f;
 	float y0 = std::floor(crt.center().y - line_h * lines.size() * 0.5f);
 	for(int l = 0; l < (int)lines.size(); l++)
-		font.draw(canvas, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
+		res::drawText(font, canvas, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
 				  {Color(252, 156, 72), ColorId::black, HAlign::center, VAlign::top}, lines[l]);
 
 	for(int b = 0; b < 2; b++) {
@@ -10412,7 +10416,7 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 		canvas.setMaterial({});
 		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
 		// r4_encounter_raiders: the label starts 32 px into the plate, #E6C84B
-		btn_font.draw(canvas, FRect(btn.x() + 32.0f * s, btn.y(), btn.ex() - 2.0f, btn.ey()),
+		res::drawText(btn_font, canvas, FRect(btn.x() + 32.0f * s, btn.y(), btn.ex() - 2.0f, btn.ey()),
 				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
 				  b == 0 ? locale::get("genericGui_yes", "YES") : locale::get("genericGui_no", "NO"));
 	}
@@ -10557,7 +10561,7 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 
 	// Armour slot of lequip (display only, as on the inventory screen)
 	FRect arm = lay.armour();
-	stencil.draw(canvas, FRect(arm.x(), lay.origin.y + 297.0f, arm.ex(), lay.origin.y + 321.0f),
+	res::drawText(stencil, canvas, FRect(arm.x(), lay.origin.y + 297.0f, arm.ex(), lay.origin.y + 321.0f),
 				 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center},
 				 locale::get("equipMenu_armor", "ARMOR"));
 	if(!pc_inv.armour().isDummy()) {

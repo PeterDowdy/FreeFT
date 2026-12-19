@@ -113,10 +113,10 @@ namespace {
 			FRect r = rect();
 			bool hover = isHighlighted() && !isGreyed();
 			Color shadow = ma(Color(ColorId::black), alpha());
-			font.draw(out, r, {ma(hover ? s_hover : s_label, alpha()), shadow, HAlign::left,
+			res::drawText(font, out, r, {ma(hover ? s_hover : s_label, alpha()), shadow, HAlign::left,
 							   VAlign::center},
 					  label());
-			font.draw(out, r, {ma(isGreyed() ? Color(120, 140, 120) : s_green, alpha()),
+			res::drawText(font, out, r, {ma(isGreyed() ? Color(120, 140, 120) : s_green, alpha()),
 							   shadow, HAlign::right, VAlign::center},
 					  value);
 		}
@@ -594,7 +594,7 @@ void HostSetupDialog::onDraw(Canvas2D &out) const {
 		FRect art = hostArt() + slide;
 		io::retail_ui::drawGui(out, "back/CreateServer", art);
 		out.setMaterial({});
-		title_font.draw(out, FRect(art.min() + float2(38, 18), art.min() + float2(292, 52)),
+		res::drawText(title_font, out, FRect(art.min() + float2(38, 18), art.min() + float2(292, 52)),
 						title_style, text("multiplayerHostTitle", "HOST"));
 		FontStyle label{ma(Color(225, 200, 120), a), shadow, HAlign::left, VAlign::center};
 		const char *keys[] = {"multiplayerHostName", "multiplayerHostPassword",
@@ -602,7 +602,7 @@ void HostSetupDialog::onDraw(Canvas2D &out) const {
 		const char *names[] = {"Server Name:", "Password (optional):", "Max Clients:"};
 		for(int i = 0; i < 3; i++) {
 			float y = 66.0f + 74.0f * i;
-			label_font.draw(out, FRect(art.min() + float2(30, y), art.min() + float2(300, y + 26)),
+			res::drawText(label_font, out, FRect(art.min() + float2(30, y), art.min() + float2(300, y + 26)),
 							label, text(keys[i], names[i]));
 		}
 		return;
@@ -612,7 +612,7 @@ void HostSetupDialog::onDraw(Canvas2D &out) const {
 	FRect art = optionsArt() + slide;
 	io::retail_ui::drawGui(out, "back/server_options", art);
 	out.setMaterial({});
-	title_font.draw(out, FRect(art.min() + float2(185, 28), art.min() + float2(615, 62)),
+	res::drawText(title_font, out, FRect(art.min() + float2(185, 28), art.min() + float2(615, 62)),
 					title_style, text("mainMenu_options", "OPTIONS"));
 
 	// Mission block (retail mission_name / mission_maxPlayers / mission_author /
@@ -623,20 +623,20 @@ void HostSetupDialog::onDraw(Canvas2D &out) const {
 		float x = art.x() + 47.0f, w = 203.0f, y = art.y() + 122.0f;
 		auto field = [&](const string &label, const string &value) {
 			string l = label + ": ";
-			font.draw(out, float2(x, y), {ma(s_label, a), shadow}, l);
+			res::drawText(font, out, float2(x, y), {ma(s_label, a), shadow}, l);
 			float lw = font.evalExtents(l).width();
-			font.draw(out, float2(x + lw, y), {ma(s_green, a), shadow}, value);
+			res::drawText(font, out, float2(x + lw, y), {ma(s_green, a), shadow}, value);
 			y += 20.0f;
 		};
 		field(text("mission_name", "Name"), missionName(info));
 		field(text("optionsNet_gameType", "Game Type"), gameTypeName(info.type));
 		field(text("mission_maxPlayers", "Max Players"), toString(info.max_players));
 		field(text("mission_author", "Author"), info.author);
-		font.draw(out, float2(x, y), {ma(s_label, a), shadow},
+		res::drawText(font, out, float2(x, y), {ma(s_label, a), shadow},
 				  text("mission_description", "Description") + ":");
 		y += 20.0f;
 		string desc = info.desc_key.empty() ? string() : text(info.desc_key.c_str(), "");
-		font.draw(out, float2(x, y), {ma(s_green, a), shadow},
+		res::drawText(font, out, float2(x, y), {ma(s_green, a), shadow},
 				  io::retail_ui::wrap(font, desc, w));
 	}
 }

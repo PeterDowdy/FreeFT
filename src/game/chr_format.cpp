@@ -205,38 +205,131 @@ const MpRaceRules &mpRaceRules(const string &race) {
 	return s_rules[0];
 }
 
-void mpCreatorSpecial(const CustomSoldierDef &s, int special[7]) {
-	// The creator's SPECIAL: without the Gain perks taken on the review sheet (fin22; Gain X
-	// +1, Death Sense PE +2, as DeathMatchServer::applyMpLevelUp)
-	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
-		special[i] = s.special[i];
-	static const char *gains[7] = {"Gain Strength", "Gain Perception",	"Gain Endurance",
-								   "Gain Charisma", "Gain Intelligence", "Gain Agility",
-								   "Gain Luck"};
-	for(const auto &id : s.perks) {
-		const PerkDef *perk = PerkDatabase::instance().findPerk(id);
-		string name = perk ? perk->name : id;
+namespace {
+	// Gain perks taken on the review sheet (fin22; Gain X +1, Death Sense PE +2, as
+	// DeathMatchServer::applyMpLevelUp)
+	void mpGainDeltas(const CustomSoldierDef &s, int delta[7]) {
+		for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+			delta[i] = 0;
+		static const char *gains[7] = {"Gain Strength", "Gain Perception",	"Gain Endurance",
+									   "Gain Charisma", "Gain Intelligence", "Gain Agility",
+									   "Gain Luck"};
+		for(const auto &id : s.perks) {
+			const PerkDef *perk = PerkDatabase::instance().findPerk(id);
+			string name = perk ? perk->name : id;
+			for(int i = 0; i < 7; i++)
+				if(name == gains[i])
+					delta[i]++;
+			if(name == "Death Sense")
+				delta[1] += 2;
+		}
+	}
+
+	void traitSpecialDelta(const vector<string> &traits, int sd[7]) {
+		int kd[retail::num_skills] = {};
 		for(int i = 0; i < 7; i++)
-			if(name == gains[i])
-				special[i]--;
-		if(name == "Death Sense")
-			special[1] -= 2;
+			sd[i] = 0;
+		const auto &db = PerkDatabase::instance();
+		for(const auto &id : traits) {
+			const auto *trait = db.findTrait(id);
+			retail::traitModifiers(trait ? trait->name : id, sd, kd);
+		}
 	}
 }
 
+void mpCreatorSpecial(const CustomSoldierDef &s, int special[7]) {
+	int gain[7];
+	mpGainDeltas(s, gain);
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		special[i] = s.special[i] - gain[i];
+}
+
+void mpCreatorBaseSpecial(const CustomSoldierDef &s, int base[7]) {
+	int gain[7];
+	mpGainDeltas(s, gain);
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		base[i] = s.base_special[i] - gain[i];
+}
+
+int creatorSpecialPool(const string &race) {
+	const auto &rules = retail::raceRules(race);
+	int pool = 5;
+	for(int i = 0; i < 7; i++)
+		pool += rules.stat_median[i];
+	return pool;
+}
+
+bool creatorCanRaise(const int base[7], const string &race, const vector<string> &traits,
+					 int stat, int points_left) {
+	if(stat < 0 || stat >= 7 || points_left <= 0)
+		return false;
+	int sd[7];
+	traitSpecialDelta(traits, sd);
+	return base[stat] + sd[stat] < retail::raceRules(race).stat_max[stat];
+}
+
+bool creatorCanLower(const int base[7], const string &race, int stat) {
+	return stat >= 0 && stat < 7 && base[stat] > retail::raceRules(race).stat_min[stat];
+}
+
+bool creatorStatInRange(const int base[7], const string &race, const vector<string> &traits,
+						int stat) {
+	if(stat < 0 || stat >= 7)
+		return false;
+	int cur[7];
+	retailPremadeSpecial(base, race, traits, cur);
+	const auto &rules = retail::raceRules(race);
+	return cur[stat] >= rules.stat_min[stat] && cur[stat] <= rules.stat_max[stat];
+}
+
+bool creatorSpecialInRange(const int base[7], const string &race, const vector<string> &traits) {
+	int sum = 0;
+	for(int i = 0; i < 7; i++) {
+		if(!creatorStatInRange(base, race, traits, i))
+			return false;
+		sum += base[i];
+	}
+	return sum <= creatorSpecialPool(race);
+}
+
+void soldierCurrentSpecial(const CustomSoldierDef &s, int out[7]) {
+	retailPremadeSpecial(s.base_special, s.race, s.traits, out);
+}
+
+void soldierSetBaseSpecial(CustomSoldierDef &s, const int base[7]) {
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		s.base_special[i] = base[i];
+	soldierCurrentSpecial(s, s.special);
+}
+
+void soldierDeriveBaseSpecial(CustomSoldierDef &s) {
+	int sd[7];
+	traitSpecialDelta(s.traits, sd);
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		s.base_special[i] = s.special[i] - sd[i];
+}
+
 string mpSpecialError(const CustomSoldierDef &s) {
-	const auto &rules = mpRaceRules(s.race);
-	int special[CustomSoldierDef::kNumSpecial];
-	mpCreatorSpecial(s, special);
+	// ui27: the retail creator's rules (0x60ba20 / 0x60a960) on the base the creator set; the
+	// current values follow from it and the traits (0x6080c0 / 0x6088d0)
+	const auto &rules = retail::raceRules(s.race);
+	int cur[7];
+	soldierCurrentSpecial(s, cur);
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		if(cur[i] != s.special[i])
+			return format("% % does not follow from its base % and traits", s_special_short[i],
+						  s.special[i], s.base_special[i]);
+	int base[7];
+	mpCreatorBaseSpecial(s, base);
 	int total = 0;
 	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
-		if(special[i] < rules.min[i] || special[i] > rules.max[i])
-			return format("% must be %..% for this race", s_special_short[i], rules.min[i],
-						  rules.max[i]);
-		total += special[i];
+		if(base[i] < rules.stat_min[i] || !creatorStatInRange(base, s.race, s.traits, i))
+			return format("% must be %..% for this race", s_special_short[i], rules.stat_min[i],
+						  rules.stat_max[i]);
+		total += base[i];
 	}
-	if(total > rules.pool)
-		return format("SPECIAL uses % of % points", total, rules.pool);
+	if(int pool = creatorSpecialPool(s.race); total > pool)
+		return format("SPECIAL uses % of % points", total, pool);
 	return {};
 }
 
@@ -285,17 +378,19 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 
 	XmlDocument doc;
 	XmlNode root = doc.addChild("character");
-	root.addAttrib("format_version", 2); // 2: <tags> and display_name (ui25)
+	// 2: <tags> and display_name (ui25); 3: <special base="1"> holds the base SPECIAL (ui27)
+	root.addAttrib("format_version", 3);
 	root.addAttrib("name", doc.own(s.name));
 	root.addAttrib("race", doc.own(s.race));
 	root.addAttrib("actor_proto", doc.own(s.actor_proto));
 	root.addAttrib("point_cost", evaluatePointBuyCost(s));
 
+	// ui27: the base SPECIAL, as a retail .chr (Actor attributes 0..6); the loader adds the
+	// traits (soldierCurrentSpecial). Files before format 3 hold the current values.
 	XmlNode special_node = root.addChild("special");
-	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
-		int v = clamp(s.special[i], CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
-		special_node.addAttrib(s_special_short[i], v);
-	}
+	special_node.addAttrib("base", 1);
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		special_node.addAttrib(s_special_short[i], clamp(s.base_special[i], 0, 99));
 
 	XmlNode skills_node = root.addChild("skills");
 	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++) {
@@ -522,8 +617,14 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 		loaded.ammo_count = clamp(gear_node.attrib<int>("ammo_count", loaded.ammo_count), 0, 999);
 	}
 
+	// ui27: every soldier keeps its base; files without base="1" (format 1 / 2: FreeFT's MP
+	// creator wrote the base without the traits, the SP SAVE and premade sheets the current
+	// values) load their values as the current SPECIAL, as before, and get base = current -
+	// the trait modifiers
 	if(special_is_base)
-		retailPremadeSpecial(base_special, loaded.race, loaded.traits, loaded.special);
+		soldierSetBaseSpecial(loaded, base_special);
+	else
+		soldierDeriveBaseSpecial(loaded);
 
 	// ui24: files from before the 18 MP skills (or without a skill entry) get the skill's
 	// SPECIAL formula value with the traits and perks (0x60f320)
@@ -596,6 +697,8 @@ void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
 	encodeInt(sr, s.perk_points);
 	encodeInt(sr, s.levels_since_perk);
 	sr << s.portrait; // ui24
+	for(int v : s.base_special) // ui27
+		encodeInt(sr, v);
 }
 
 void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
@@ -658,6 +761,8 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 	s.levels_since_perk = clamp(decodeInt(sr), 0, 50);
 	sr >> s.portrait;
 	clampStr(s.portrait, 64);
+	for(int &v : s.base_special) // ui27
+		v = clamp(decodeInt(sr), 0, 99);
 	clampStr(s.name, 32);
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);
@@ -710,6 +815,47 @@ vector<string> splitItemList(Str list) {
 	return out;
 }
 
+namespace {
+	vector<char32_t> ntfsUpcaseUnits(const string &name) {
+		// UTF-8 -> UTF-16 code units (invalid bytes as themselves), upper-cased
+		vector<char32_t> out;
+		for(size_t i = 0; i < name.size();) {
+			unsigned char c = name[i];
+			char32_t cp = c;
+			int len = 1;
+			if(c >= 0xc0 && c < 0xe0 && i + 1 < name.size())
+				cp = ((c & 0x1f) << 6) | (name[i + 1] & 0x3f), len = 2;
+			else if(c >= 0xe0 && c < 0xf0 && i + 2 < name.size())
+				cp = ((c & 0x0f) << 12) | ((name[i + 1] & 0x3f) << 6) | (name[i + 2] & 0x3f), len = 3;
+			else if(c >= 0xf0 && i + 3 < name.size())
+				cp = ((c & 0x07) << 18) | ((name[i + 1] & 0x3f) << 12) | ((name[i + 2] & 0x3f) << 6) |
+					 (name[i + 3] & 0x3f),
+				len = 4;
+			i += len;
+			if(cp >= 'a' && cp <= 'z')
+				cp -= 0x20;
+			else if(cp >= 0xe0 && cp <= 0xfe && cp != 0xf7)
+				cp -= 0x20;
+			else if(cp == 0xff)
+				cp = 0x178;
+			if(cp >= 0x10000) { // surrogate pair
+				cp -= 0x10000;
+				out.push_back(0xd800 + (cp >> 10));
+				out.push_back(0xdc00 + (cp & 0x3ff));
+			} else
+				out.push_back(cp);
+		}
+		return out;
+	}
+}
+
+bool ntfsNameLess(const string &a, const string &b) {
+	auto ua = ntfsUpcaseUnits(a), ub = ntfsUpcaseUnits(b);
+	if(ua != ub)
+		return std::lexicographical_compare(ua.begin(), ua.end(), ub.begin(), ub.end());
+	return a < b;
+}
+
 vector<string> listChrFiles(const string &dir) {
 	namespace fs = std::filesystem;
 	vector<string> out;
@@ -725,7 +871,11 @@ vector<string> listChrFiles(const string &dir) {
 		if(fname.size() > 4 && fname.compare(fname.size() - 4, 4, ".chr") == 0)
 			out.push_back(entry.path().generic_string());
 	}
-	std::sort(out.begin(), out.end());
+	std::sort(out.begin(), out.end(), [](const string &a, const string &b) {
+		namespace fs = std::filesystem;
+		return ntfsNameLess(fs::path(a).filename().generic_string(),
+							fs::path(b).filename().generic_string());
+	});
 	return out;
 }
 
@@ -756,6 +906,7 @@ CustomSoldierDef soldierChrDef(const string &name, const SoldierRPG &rpg) {
 		const auto *perk = db.findPerk(p);
 		def.perks.push_back(perk ? perk->id : p);
 	}
+	soldierDeriveBaseSpecial(def); // ui27: SP keeps the current values (base = - traits)
 	def.tag_skills = rpg.tag_skills;
 	def.portrait = rpg.portrait_icon;
 	def.xp = max(0, rpg.xp);
@@ -792,6 +943,15 @@ ChrSaveCheck chrDialogCheck(const string &name, const string &folder) {
 	if(std::filesystem::exists(chrDialogPath(name, folder), ec))
 		return ChrSaveCheck::exists;
 	return ChrSaveCheck::ok;
+}
+
+IColor chr_dialog_layout::selectedIconPixel(IColor c) {
+	auto mix = [](int v, int to) {
+		float f = float(v) / 255.0f, t = float(to) / 255.0f;
+		return clamp(int((f + (t - f) * 0.5f) * 255.0f), 0, 255);
+	};
+	const IColor sel = selected_text_color;
+	return IColor(mix(c.r, sel.r), mix(c.g, sel.g), mix(c.b, sel.b), c.a);
 }
 
 void retailPremadeSpecial(const int base[7], const string &race, const vector<string> &traits,

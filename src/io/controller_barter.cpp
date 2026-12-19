@@ -460,7 +460,7 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 				 {gold, ColorId::black, HAlign::center, VAlign::center},
 				 locale::get("misc_moveItems", "MOVE ITEMS"));
 	// spinner (gui/font/spin_large, 5 digits) in the counter slot
-	digits.draw(canvas, FRect(panel.min() + float2(182, 44), panel.min() + float2(294, 68)),
+	res::drawText(digits, canvas, FRect(panel.min() + float2(182, 44), panel.min() + float2(294, 68)),
 				{Color(235, 225, 200), ColorId::black, HAlign::right, VAlign::center},
 				stdFormat("%05d", clamp(m_move_items.value, 0, 99999)));
 	// Left CRT: the moved item's slot (0x48fd20 at (19,44)-(158,117)), picture centred and
@@ -483,7 +483,7 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 			float2 tp(crt.ex() - 6.0f - float(font.evalExtents(text).width()) * k, crt.ey() - 14.0f);
 			canvas.pushViewMatrix();
 			canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
-			font.draw(canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
+			res::drawText(font, canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
 			canvas.popViewMatrix();
 		}
 	}
@@ -501,7 +501,7 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 		string label = id < 10	  ? stdFormat("%d", id) :
 					   id == 10 ? string(locale::get("calc_clear", "CLEAR")) :
 								  string(locale::get("genericGui_all", "ALL"));
-		font.draw(canvas, r, {gold, ColorId::black, HAlign::center, VAlign::center}, label);
+		res::drawText(font, canvas, r, {gold, ColorId::black, HAlign::center, VAlign::center}, label);
 	}
 	retail_ui::drawSmallButton(canvas, moveItemsButtonRect(panel, 12), locale::get("genericGui_done", "DONE"),
 					hover == 12);

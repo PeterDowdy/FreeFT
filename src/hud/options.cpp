@@ -142,8 +142,8 @@ namespace {
 			FRect top_rect(r.x() + 8.0f, r.y() + 1.0f, r.ex() - 8.0f, r.y() + 16.0f);
 			Color text_col(140, 250, 145, (u8)(255 * a));
 			Color shadow_col(0, 0, 0, (u8)(255 * a));
-			font.draw(out, top_rect, {text_col, shadow_col, HAlign::left, VAlign::center}, m_title);
-			font.draw(out, top_rect, {text_col, shadow_col, HAlign::right, VAlign::center},
+			res::drawText(font, out, top_rect, {text_col, shadow_col, HAlign::left, VAlign::center}, m_title);
+			res::drawText(font, out, top_rect, {text_col, shadow_col, HAlign::right, VAlign::center},
 					  stdFormat("%d%%", pct));
 		}
 
@@ -460,7 +460,7 @@ void HudOptions::onDraw(Canvas2D &out) const {
 		const auto &tfont = res::getFont("transformers_20");
 		const char *plate_title = m_page == Page::menu ? "MENU" : "QUICK KEYS";
 		FRect plate_rect(r.x() + 72.0f, r.y() + 12.0f, r.ex() - 72.0f, r.y() + 44.0f);
-		tfont.draw(out, plate_rect,
+		res::drawText(tfont, out, plate_rect,
 				   {Color(255, 200, 0, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),
 					HAlign::center, VAlign::center},
 				   plate_title);
@@ -522,7 +522,7 @@ void HudOptions::onDraw(Canvas2D &out) const {
 												 "GAME OPTIONS";
 		FRect title_rect(r.ex() - 284.0f, r.y() + 4.0f, r.ex() - 54.0f,
 						 r.y() + s_opt_header_h - 2.0f);
-		tfont.draw(out, title_rect,
+		res::drawText(tfont, out, title_rect,
 				   {Color(255, 200, 0, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),
 					HAlign::right, VAlign::center},
 				   opt_title);
@@ -558,10 +558,10 @@ void HudOptions::onDraw(Canvas2D &out) const {
 			if(y + 16.0f > crt.ey() - 4.0f)
 				break;
 			if(!line.empty() && line[0] == '#') {
-				font.draw(out, float2(crt.x() + 8.0f, y), {yellow, shadow}, line.substr(1));
+				res::drawText(font, out, float2(crt.x() + 8.0f, y), {yellow, shadow}, line.substr(1));
 			} else if(auto tab = line.find('\t'); tab != string::npos) {
-				font.draw(out, float2(crt.x() + 8.0f, y), {green, shadow}, line.substr(0, tab));
-				font.draw(out, float2(crt.x() + 104.0f, y), {green, shadow}, line.substr(tab + 1));
+				res::drawText(font, out, float2(crt.x() + 8.0f, y), {green, shadow}, line.substr(0, tab));
+				res::drawText(font, out, float2(crt.x() + 104.0f, y), {green, shadow}, line.substr(tab + 1));
 			}
 			y += 18.0f;
 		}

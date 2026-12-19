@@ -38,7 +38,7 @@ void ListBox::drawContents(Canvas2D &out) const {
 	for(int n = vis_entries.x; n < vis_entries.y; n++) {
 		int2 pos = int2(0, m_line_height * n) - offset;
 		FontStyle style{IColor(m_entries[n].color), ColorId::black};
-		m_font.draw(out, (float2)(pos + int2(5, 0)), style, m_entries[n].text);
+		res::drawText(m_font, out, (float2)(pos + int2(5, 0)), style, m_entries[n].text);
 	}
 }
 

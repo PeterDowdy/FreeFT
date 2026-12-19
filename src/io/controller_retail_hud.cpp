@@ -154,7 +154,7 @@ void Controller::drawAccuracyGauge(Canvas2D &canvas) const {
 				  r.y() - ts.y - 8.0f);
 		FRect box(tl, tl + ts + float2(6.0f, 4.0f));
 		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 0.85f));
-		font.draw(canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
+		res::drawText(font, canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
 	}
 }
 

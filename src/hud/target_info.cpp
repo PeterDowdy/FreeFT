@@ -72,7 +72,7 @@ void HudTargetInfo::onDraw(Canvas2D &out) const {
 				txt.pop_back();
 			txt += "..";
 		}
-		font.draw(out, r, {col, shadow_color, HAlign::left, VAlign::center}, txt);
+		res::drawText(font, out, r, {col, shadow_color, HAlign::left, VAlign::center}, txt);
 	};
 
 	drawFit(font_rect, text_color, m_name);

@@ -119,7 +119,7 @@ void HudGrid::onDraw(Canvas2D &out) const {
 		auto &font = res::getFont("liberation_16");
 		FRect r = rect();
 		for(const auto &column : m_columns)
-			font.draw(out, float2(column.rect.x() + 2.0f, r.y() + 1.0f), {green, ColorId::black},
+			res::drawText(font, out, float2(column.rect.x() + 2.0f, r.y() + 1.0f), {green, ColorId::black},
 					  column.title);
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(FRect(r.x(), r.y() + 10.0f, r.ex(), r.y() + 11.0f), FColor(green));
@@ -148,10 +148,10 @@ void HudGrid::onDraw(Canvas2D &out) const {
 			for(int c = 0; c < (int)m_columns.size() && c < (int)row.cells.size(); c++) {
 				float2 pos = c == 0 ? float2(r.x() + 23.0f, rr.y() + 2.0f) :
 									  float2(m_columns[c].rect.x() + 2.0f, rr.y() + 10.0f);
-				font.draw(out, pos, {col, ColorId::black}, row.cells[c]);
+				res::drawText(font, out, pos, {col, ColorId::black}, row.cells[c]);
 			}
 			if(!row.sub_line.empty())
-				font.draw(out, float2(r.x() + 33.0f, rr.y() + 10.0f), {col, ColorId::black},
+				res::drawText(font, out, float2(r.x() + 33.0f, rr.y() + 10.0f), {col, ColorId::black},
 						  row.sub_line);
 		}
 		return;
@@ -166,7 +166,7 @@ void HudGrid::onDraw(Canvas2D &out) const {
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(rect, fcolor);
 		out.setMaterial({});
-		m_font->draw(out, rect, {Color(140, 235, 145), ColorId::black, HAlign::center, VAlign::top},
+		res::drawText(*m_font, out, rect, {Color(140, 235, 145), ColorId::black, HAlign::center, VAlign::top},
 					 column.title);
 
 		int counter = 0;
@@ -179,7 +179,7 @@ void HudGrid::onDraw(Canvas2D &out) const {
 			const string &cell_value = col > (int)row.cells.size() ? string() : row.cells[col];
 			auto fcolor =
 				lerp((FColor)Color(200, 200, 200), FColor(ColorId::white), row.highlighted_time);
-			cellFont(m_font).draw(out, FRect(rect.x(), row.rect.y(), rect.ex(), row.rect.ey()),
+			res::drawText(cellFont(m_font), out, FRect(rect.x(), row.rect.y(), rect.ex(), row.rect.ey()),
 								  {Color(fcolor), ColorId::black, HAlign::center, VAlign::center},
 								  cell_value);
 		}
