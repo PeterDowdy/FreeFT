@@ -105,4 +105,7 @@ class HudInventory : public HudLayer {
 	double m_last_click_time = -1.0;
 };
 
+// Retail lequip CRT character panel (name, SPECIAL, HP, weapon, AC table); origin = lequip top-left
+void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const game::Actor *actor, float alpha = 1.0f);
+
 }

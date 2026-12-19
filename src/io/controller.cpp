@@ -32,6 +32,7 @@
 #include "game/combat_text.h"
 #include "hud/button.h"
 #include "hud/hud.h"
+#include "hud/inventory.h"
 #include "hud/options.h"
 #include "hud/target_info.h"
 #include "res_manager.h"
@@ -757,29 +758,125 @@ static FRect squadTabRect(float2 vp_size, int idx) {
 	return FRect(x, y, x + tab_w, y + tab_h);
 }
 
-// Retail loot screen: back/lequip (the soldier, left) beside back/rloot (the container, right),
-// unscaled above the game bar. Item cells are the inventory's 2-column grid.
+// Retail loot screen (retail_lab r3_loot): back/lequip (the soldier, left) beside back/rloot
+// (the container, right), unscaled above the game bar. Both item columns are the inventory's bare
+// 2-column list (rows ~36 px); DONE (lequip) and TAKE ALL (rloot) are btn/med lamp plates at the
+// bottom; the left CRT is the soldier's character panel, the right one the container.
 struct LootLayout {
 	float2 origin;
-	static constexpr int cols = 2, rows = 6, per_page = cols * rows;
+	static constexpr int cols = 2, rows = 10, per_page = cols * rows;
 
 	FRect lequip() const { return FRect(origin, origin + float2(401.0f, 472.0f)); }
 	FRect rloot() const { return FRect(origin + float2(400.0f, 0.0f), origin + float2(801.0f, 473.0f)); }
 	FRect cell(bool right, int i) const {
-		float x = (right ? 632.0f : 20.0f) + float(i % cols) * 80.0f;
-		float y = 44.0f + float(i / cols) * 62.0f;
-		return FRect(origin + float2(x, y), origin + float2(x + 74.0f, y + 58.0f));
+		float x = (right ? 626.0f : 22.0f) + float(i % cols) * 70.0f;
+		float y = 46.0f + float(i / cols) * 36.0f;
+		return FRect(origin + float2(x, y), origin + float2(x + 68.0f, y + 36.0f));
 	}
 	FRect leftCrt() const { return FRect(origin + float2(212.0f, 32.0f), origin + float2(370.0f, 276.0f)); }
 	FRect rightCrt() const { return FRect(origin + float2(430.0f, 34.0f), origin + float2(584.0f, 160.0f)); }
-	FRect armour() const { return FRect(origin + float2(222.0f, 348.0f), origin + float2(356.0f, 406.0f)); }
-	FRect done() const { return FRect(origin + float2(286.0f, 424.0f), origin + float2(368.0f, 450.0f)); }
-	FRect takeAll() const { return FRect(origin + float2(450.0f, 172.0f), origin + float2(564.0f, 198.0f)); }
+	FRect armour() const { return FRect(origin + float2(222.0f, 330.0f), origin + float2(356.0f, 386.0f)); }
+	FRect done() const { return FRect(origin + float2(220.0f, 432.0f), origin + float2(345.0f, 457.0f)); }
+	FRect takeAll() const { return FRect(origin + float2(442.0f, 432.0f), origin + float2(567.0f, 457.0f)); }
 	FRect scroll(bool right, bool down) const {
 		float x = (right ? 742.0f : 142.0f) + (down ? 18.0f : 0.0f);
 		return FRect(origin + float2(x, 434.0f), origin + float2(x + 15.0f, 449.0f));
 	}
 };
+
+// One entry of the retail item list: the bare picture centred in its cell (shrunk to fit), a
+// stack's small white "x N" at the lower right (r3_inv, r3_loot, r3_barter3)
+static void drawRetailItemCell(Canvas2D &canvas, const Item &item, int count, const FRect &cell) {
+	FRect uv;
+	if(auto tex = item.isDummy() ? PVImageView() : item.guiImage(false, uv)) {
+		float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+		float scale = min(1.0f, min(cell.width() / max(1.0f, sz.x), cell.height() / max(1.0f, sz.y)));
+		sz *= scale;
+		float2 pos = (float2)(int2)(cell.center() - sz * 0.5f);
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(pos, pos + sz), uv);
+	}
+	canvas.setMaterial({});
+	if(count > 1) {
+		const auto &font = res::getFont("liberation_16");
+		string text = stdFormat("x %d", count);
+		const float k = 0.62f;
+		float2 tp(cell.ex() - float(font.evalExtents(text).width()) * k, cell.ey() - 16.0f * k - 1.0f);
+		canvas.pushViewMatrix();
+		canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
+		font.draw(canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
+		canvas.popViewMatrix();
+	}
+}
+
+// Small green CRT type (~10 px): liberation_16 at 2/3 scale
+static void drawCrtLine(Canvas2D &canvas, float2 pos, const string &text, Color col = Color(110, 235, 110)) {
+	const auto &font = res::getFont("liberation_16");
+	const float k = 0.66f;
+	canvas.pushViewMatrix();
+	canvas.mulViewMatrix(translation(float3(pos.x, pos.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
+	font.draw(canvas, float2(0.0f, 0.0f), {col, Color(0, 0, 0, 160)}, text);
+	canvas.popViewMatrix();
+}
+
+// Retail btn/med plate (125x25) with its red lamp and the gold stencil label
+static void drawRetailMedButton(Canvas2D &canvas, const FRect &r, const string &label, bool hover,
+								bool enabled = true) {
+	FColor tint = enabled ? FColor(1.0f, 1.0f, 1.0f, 1.0f) : FColor(0.6f, 0.6f, 0.6f, 1.0f);
+	float2 bar_size(125.0f, 25.0f);
+	if(auto back = res::getGuiTexture("btn/med/7")) {
+		canvas.setMaterial({back, IColor(tint), SimpleBlendingMode::normal});
+		canvas.addFilledRect(r);
+		bar_size = float2(back->size2D());
+	}
+	if(auto led = res::getGuiTexture(hover && enabled ? "btn/med/dn" : "btn/med/up")) {
+		float2 lsz = float2(led->size2D()) * float2(r.width() / bar_size.x, r.height() / bar_size.y);
+		canvas.setMaterial({led, IColor(tint), SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(r.min(), r.min() + lsz));
+	}
+	canvas.setMaterial({});
+	res::getFont("transformers_20")
+		.draw(canvas, FRect(r.x() + r.width() * 0.22f, r.y() + 1.0f, r.ex() - 4.0f, r.ey()),
+			  {enabled ? Color(232, 196, 104) : Color(120, 110, 95), ColorId::black, HAlign::center,
+			   VAlign::center},
+			  label);
+}
+
+// The green CRT picture of an entity (container / trader / corpse): its own sprite tinted
+// like the soldier figure (retail r3_loot shows the chest, r3_barter3 the trader)
+static void drawGreenEntityFigure(Canvas2D &canvas, const FRect &box, const Entity *ent) {
+	if(!ent)
+		return;
+	const Sprite &spr = ent->sprite();
+	if(spr.isPartial() || spr.size() == 0)
+		return;
+	int seq = 0;
+	if(const auto *actor = dynamic_cast<const Actor *>(ent)) {
+		seq = actor->proto().animId(Action::idle, Stance::stand, actor->inventory().weapon().classId());
+		if(seq < 0)
+			seq = actor->proto().simpleAnimId(Action::idle, Stance::stand);
+	}
+	if(seq < 0 || seq >= spr.size() || spr.frameCount(seq) <= 0)
+		return;
+	// First real image of the sequence (frame entries with id < 0 are events)
+	int frame = 0;
+	while(frame < spr.frameCount(seq) && spr.frame(seq, frame).id < 0)
+		frame++;
+	if(frame >= spr.frameCount(seq))
+		return;
+	int dir = spr.dirCount(seq) > 1 ? spr.dirCount(seq) * 3 / 8 : 0;
+	FRect uv;
+	if(auto tex = spr.getFrame(seq, frame, dir, uv, ent->spriteColors())) {
+		IRect srect = spr.getRect(seq, frame, dir);
+		float2 sz(srect.width(), srect.height());
+		float scale = min(1.5f, min(box.width() / max(1.0f, sz.x), box.height() / max(1.0f, sz.y)));
+		sz *= scale;
+		float2 pos = (float2)(int2)(box.center() - sz * 0.5f);
+		canvas.setMaterial({tex, IColor(FColor(0.35f, 1.0f, 0.40f, 1.0f)), SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(pos, pos + sz), uv);
+		canvas.setMaterial({});
+	}
+}
 
 static LootLayout lootLayout(float2 vp_size) {
 	LootLayout out;
@@ -8148,18 +8245,28 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	BarterLayout lay = barterLayout(vp_size);
 	constexpr int page = BarterLayout::per_page;
 
-	for(auto [tex_name, rect] : {std::pair{"back/lequip", lay.lequip()}, std::pair{"back/rloot", lay.rloot()},
-								 std::pair{"back/Barter", lay.barter()}})
+	auto stock = barterTraderStock();
+	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	if(actor && actor->isDead())
+		actor = nullptr;
+
+	// Retail r3_barter3: lequip / rloot, the soldier's character CRT and the trader's green
+	// figure, then back/Barter over the lower centre (it hides the lower half of the CRT)
+	for(auto [tex_name, rect] : {std::pair{"back/lequip", lay.lequip()}, std::pair{"back/rloot", lay.rloot()}})
 		if(auto tex = res::getGuiTexture(tex_name)) {
 			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 			canvas.addFilledRect(rect);
 		}
 	canvas.setMaterial({});
-
-	auto stock = barterTraderStock();
-	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	if(actor && actor->isDead())
-		actor = nullptr;
+	if(actor)
+		hud::drawRetailCharacterCrt(canvas, lay.origin, actor);
+	drawGreenEntityFigure(canvas, lay.rightCrt().inset(float2(20.0f, 18.0f)),
+						  m_world->refEntity<Actor>(m_barter_trader));
+	if(auto tex = res::getGuiTexture("back/Barter")) {
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(lay.barter());
+	}
+	canvas.setMaterial({});
 
 	struct Cell {
 		Item item;
@@ -8203,25 +8310,9 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	Color count_col(230, 230, 210);
 	const Cell *hovered = nullptr;
 	auto drawItem = [&](const Cell &c, const FRect &cell) {
-		if(pointInRect(mpos, cell)) {
+		if(pointInRect(mpos, cell))
 			hovered = &c;
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addRect(cell, FColor(0.35f, 0.95f, 0.40f, 0.90f));
-		}
-		FRect uv;
-		if(auto tex = c.item.isDummy() ? PVImageView() : c.item.guiImage(false, uv)) {
-			float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
-			float scale = min(1.0f, min((cell.width() - 6.0f) / max(1.0f, sz.x),
-										(cell.height() - 6.0f) / max(1.0f, sz.y)));
-			sz *= scale;
-			float2 pos = (float2)(int2)(cell.center() - sz * 0.5f);
-			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(FRect(pos, pos + sz), uv);
-		}
-		canvas.setMaterial({});
-		if(c.count > 1)
-			font.draw(canvas, FRect(cell.x(), cell.y() + 1.0f, cell.ex() - 3.0f, cell.y() + 17.0f),
-					  {count_col, ColorId::black, HAlign::right, VAlign::top}, stdFormat("%d", c.count));
+		drawRetailItemCell(canvas, c.item, c.count, cell);
 	};
 	auto drawColumn = [&](bool trader, const vector<Cell> &items, int scroll) {
 		scroll = clamp(scroll, 0, max(0, (int)items.size() - 1));
@@ -8251,27 +8342,15 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	font.draw(canvas, lay.offerValue(true), {crt_col, ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("$%d", m_barter.traderOfferValue()));
 
-	// Left CRT: the soldier (name, SPECIAL, hit points), total weight under his column; right
-	// CRT: the trader, the hovered item and the trader's answer (barter_badItem)
-	FRect lcrt = lay.leftCrt(), rcrt = lay.rightCrt();
-	if(actor && sp) {
-		string pc_name = m_pc ? m_pc->character().name() : actor->proto().id;
-		font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 2.0f), {crt_col, ColorId::black}, pc_name);
-		if(const auto *rpg = sp->soldierRPGForEntity(actor->ref())) {
-			const char *names[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
-			int vals[7] = {rpg->str, rpg->per, rpg->end, rpg->cha, rpg->intel, rpg->agi, rpg->lck};
-			for(int i = 0; i < 7; i++)
-				font.draw(canvas, float2(lcrt.x() + 96.0f, lcrt.y() + 22.0f + 15.0f * i),
-						  {crt_col, ColorId::black}, stdFormat("%s %2d", names[i], vals[i]));
-			font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 132.0f), {crt_col, ColorId::black},
-					  stdFormat("Hit Points: %d/%d", actor->hitPoints(), actor->maxHitPoints()));
-			font.draw(canvas, float2(lay.origin.x + 24.0f, lay.origin.y + 422.0f), {crt_col, ColorId::black},
-					  stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"),
-								sp->carryWeight(actor), sp->maxCarryWeight(*rpg)));
-		}
-	}
-	font.draw(canvas, float2(rcrt.x() + 4.0f, rcrt.y() + 2.0f), {crt_col, ColorId::black},
-			  barterTraderName());
+	// "All" over both columns, Total Wt under the soldier's (the trader's CRT shows only his figure)
+	drawCrtLine(canvas, lay.origin + float2(30.0f, 15.0f), "All");
+	drawCrtLine(canvas, lay.origin + float2(636.0f, 15.0f), "All");
+	FRect rcrt = lay.rightCrt();
+	if(actor && sp)
+		if(const auto *rpg = sp->soldierRPGForEntity(actor->ref()))
+			drawCrtLine(canvas, lay.origin + float2(24.0f, 424.0f),
+						stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"),
+								  sp->carryWeight(actor), sp->maxCarryWeight(*rpg)));
 	string info_text = m_modal_status;
 	if(hovered) {
 		info_text = hovered->item.name().empty() ? hovered->item.id() : hovered->item.name();
@@ -8284,16 +8363,7 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 				  wrapText(font, info_text, rcrt.width() - 8.0f));
 
 	auto drawButton = [&](const FRect &r, const string &label, bool enabled) {
-		bool hov = enabled && pointInRect(mpos, r);
-		if(auto tex = res::getGuiTexture(hov ? "btn/gbar_std_dn" : "btn/gbar_std_up")) {
-			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(r);
-		}
-		canvas.setMaterial({});
-		stencil.draw(canvas, FRect(r.x() + r.width() * 0.22f, r.y(), r.ex(), r.ey()),
-					 {enabled ? Color(225, 190, 75) : Color(120, 110, 95), ColorId::black,
-					  HAlign::center, VAlign::center},
-					 label);
+		drawRetailMedButton(canvas, r, label, pointInRect(mpos, r), enabled);
 	};
 	// OFFER lights up only when the soldier's table covers the trader's (BOS.exe 0x4554e7)
 	bool can_offer = m_barter.hasOffers() &&
@@ -9744,35 +9814,10 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 				right_items.push_back({cinv[i].item, cinv[i].count});
 	}
 
-	Color crt_col(110, 235, 110);
-	Color count_col(230, 230, 210);
-	const Item *hovered = nullptr;
-	bool hovered_right = false;
 	auto drawCells = [&](bool right, const vector<Cell> &items, int scroll) {
 		for(int i = 0; i < page && scroll + i < (int)items.size(); i++) {
 			const Cell &c = items[scroll + i];
-			FRect cell = lay.cell(right, i);
-			if(pointInRect(mpos, cell)) {
-				hovered = &c.item;
-				hovered_right = right;
-				canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-				canvas.addRect(cell, FColor(0.35f, 0.95f, 0.40f, 0.90f));
-			}
-			FRect uv;
-			if(auto tex = c.item.guiImage(false, uv)) {
-				float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
-				float scale = min(1.0f, min((cell.width() - 6.0f) / max(1.0f, sz.x),
-											(cell.height() - 6.0f) / max(1.0f, sz.y)));
-				sz *= scale;
-				float2 pos = (float2)(int2)(cell.center() - sz * 0.5f);
-				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(FRect(pos, pos + sz), uv);
-			}
-			canvas.setMaterial({});
-			if(c.count > 1)
-				font.draw(canvas, FRect(cell.x(), cell.y() + 1.0f, cell.ex() - 3.0f, cell.y() + 17.0f),
-						  {count_col, ColorId::black, HAlign::right, VAlign::top},
-						  stdFormat("%d", c.count));
+			drawRetailItemCell(canvas, c.item, c.count, lay.cell(right, i));
 		}
 	};
 	drawCells(false, left_items, clamp(s_loot_left_scroll, 0, max(0, (int)left_items.size() - 1)));
@@ -9787,31 +9832,25 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 			}
 	canvas.setMaterial({});
 
-	// Left CRT: the soldier, carried weight and the hovered item
-	string pc_name = m_pc ? m_pc->character().name() : pc_actor->proto().id;
+	// "All" over both columns, Total Wt under the soldier's (small green CRT type)
+	drawCrtLine(canvas, lay.origin + float2(30.0f, 15.0f), "All");
+	drawCrtLine(canvas, lay.origin + float2(636.0f, 15.0f), "All");
 	float cur_w = sp->carryWeight(pc_actor);
 	float max_w = 150.0f;
 	if(const auto *rpg = sp->soldierRPGForEntity(pc_actor->ref()))
 		max_w = sp->maxCarryWeight(*rpg);
-	FRect lcrt = lay.leftCrt(), rcrt = lay.rightCrt();
-	font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 2.0f), {crt_col, ColorId::black}, pc_name);
-	font.draw(canvas, float2(lcrt.x() + 4.0f, lcrt.y() + 22.0f), {crt_col, ColorId::black},
-			  stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"), cur_w, max_w));
-	string target_title = container ? container->proto().name : string();
-	if(target_title.empty())
-		target_title = corpse ? formatActorDisplayName(corpse) : string("Container");
-	font.draw(canvas, float2(rcrt.x() + 4.0f, rcrt.y() + 2.0f), {crt_col, ColorId::black},
-			  target_title);
-	if(hovered) {
-		FRect crt = hovered_right ? rcrt : lcrt;
-		string nm = hovered->name().empty() ? hovered->id() : hovered->name();
-		font.draw(canvas, FRect(crt.x() + 4.0f, crt.ey() - 40.0f, crt.ex() - 4.0f, crt.ey() - 2.0f),
-				  {crt_col, ColorId::black, HAlign::left, VAlign::top}, wrapText(font, nm, crt.width() - 8.0f));
-	}
+	drawCrtLine(canvas, lay.origin + float2(24.0f, 424.0f),
+				stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"), cur_w, max_w));
+
+	// Left CRT: the soldier's character panel; right CRT: the container's green picture
+	hud::drawRetailCharacterCrt(canvas, lay.origin, pc_actor);
+	FRect rcrt = lay.rightCrt();
+	drawGreenEntityFigure(canvas, rcrt.inset(float2(20.0f, 18.0f)),
+						  container ? (const Entity *)container : (const Entity *)corpse);
 
 	// Armour slot of lequip (display only, as on the inventory screen)
 	FRect arm = lay.armour();
-	stencil.draw(canvas, FRect(arm.x(), arm.y() - 22.0f, arm.ex(), arm.y() - 1.0f),
+	stencil.draw(canvas, FRect(arm.x(), lay.origin.y + 297.0f, arm.ex(), lay.origin.y + 321.0f),
 				 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center},
 				 locale::get("equipMenu_armor", "ARMOR"));
 	if(!pc_inv.armour().isDummy()) {
@@ -9827,19 +9866,11 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 		}
 	}
 
-	// TAKE ALL (rloot) and DONE (lequip) on the retail lamp buttons
-	auto drawButton = [&](const FRect &r, const char *label) {
-		bool hov = pointInRect(mpos, r);
-		if(auto tex = res::getGuiTexture(hov ? "btn/gbar_std_dn" : "btn/gbar_std_up")) {
-			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(r);
-		}
-		canvas.setMaterial({});
-		stencil.draw(canvas, FRect(r.x() + r.width() * 0.22f, r.y(), r.ex(), r.ey()),
-					 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center}, label);
-	};
-	drawButton(lay.takeAll(), locale::get("equipMenu_takeAll", "TAKE ALL"));
-	drawButton(lay.done(), locale::get("genericGui_done", "DONE"));
+	// TAKE ALL (rloot) and DONE (lequip) on the retail btn/med lamp plates
+	drawRetailMedButton(canvas, lay.takeAll(), locale::get("equipMenu_takeAll", "TAKE ALL"),
+						pointInRect(mpos, lay.takeAll()));
+	drawRetailMedButton(canvas, lay.done(), locale::get("genericGui_done", "DONE"),
+						pointInRect(mpos, lay.done()));
 
 	// The item being dragged follows the cursor
 	if(m_loot_drag.active && distance(mpos, m_loot_drag.start) >= 4.0f) {

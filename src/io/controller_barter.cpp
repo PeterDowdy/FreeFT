@@ -433,7 +433,7 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	auto &digits = res::getFont("liberation_24");
 	Color gold(225, 190, 75);
-	stencil.draw(canvas, FRect(panel.min() + float2(76, 9), panel.min() + float2(246, 36)),
+	res::getFont("transformers_30").draw(canvas, FRect(panel.min() + float2(76, 7), panel.min() + float2(246, 38)),
 				 {gold, ColorId::black, HAlign::center, VAlign::center},
 				 locale::get("misc_moveItems", "MOVE ITEMS"));
 	// spinner (gui/font/spin_large, 5 digits) in the counter slot
@@ -454,10 +454,15 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 			canvas.addFilledRect(FRect(pos, pos + sz), uv);
 			canvas.setMaterial({});
 		}
-		if(m_move_items.stack > 1)
-			font.draw(canvas, FRect(crt.x() + 2.0f, crt.y() + 1.0f, crt.ex() - 3.0f, crt.ey() - 1.0f),
-					  {Color(230, 230, 210), ColorId::black, HAlign::right, VAlign::top},
-					  stdFormat("x %d", m_move_items.stack));
+		if(m_move_items.stack > 1) { // retail r3_barter2: small white "x N" at the lower right
+			string text = stdFormat("x %d", m_move_items.stack);
+			const float k = 0.66f;
+			float2 tp(crt.ex() - 6.0f - float(font.evalExtents(text).width()) * k, crt.ey() - 14.0f);
+			canvas.pushViewMatrix();
+			canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
+			font.draw(canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
+			canvas.popViewMatrix();
+		}
 	}
 	int hover = moveItemsButtonAt(mpos);
 	for(int id = 0; id <= 11; id++) {
