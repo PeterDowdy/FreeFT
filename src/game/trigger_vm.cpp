@@ -3124,9 +3124,6 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				PEntity imp(new Impact(imp_proto, EntityRef(), EntityRef(), dmg_mod));
 				imp->setPos(center);
 				world.addEntity(std::move(imp));
-				float breach_radius = imp_proto.range > 0.0f ? imp_proto.range : 20.0f;
-				float breach_dmg = op.v > 0 ? float(op.v) : imp_proto.damage;
-				sp.applyExplosionBreach(center, breach_radius, breach_dmg);
 			}
 			pushCombatLogAndToast(sp, "Explosion detonated!");
 		}

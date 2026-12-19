@@ -308,7 +308,19 @@ int retailBoughtSkillPoints(const SoldierRPG &rpg, int skill) {
 		   timedEffectMod(rpg, s_skill_names[skill]);
 }
 
-RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool jinxed) {
+RetailCritFailTraits retailCritFailTraits(const SoldierRPG &rpg) {
+	RetailCritFailTraits out;
+	auto has = [&](const char *t) {
+		return std::find(rpg.traits.begin(), rpg.traits.end(), t) != rpg.traits.end();
+	};
+	out.can_crit_fail =
+		retail::raceFromString(rpg.race) != RetailRace::robot || has("Beta Software");
+	out.doubled = has("Jinxed") || has("Fear the Reaper");
+	return out;
+}
+
+RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, bool jinxed,
+						   bool can_crit_fail) {
 	RetailRoll out;
 	if(chance > 95 && d100_a > 95)
 		chance = 95;
@@ -320,14 +332,15 @@ RetailRoll retailSkillRoll(int chance, int crit_mod, int d100_a, int d100_b, boo
 		int threshold = 1 - out.margin / 10 - crit_mod / 5;
 		if(jinxed)
 			threshold = clamp(threshold * 2, 5, 25);
-		out.critical = d100_b <= threshold;
+		out.critical = can_crit_fail && d100_b <= threshold;
 	}
 	return out;
 }
 
 RetailTrapSetResult retailSetTrap(int traps_skill, int difficulty, bool demolition_expert,
-								  bool crazy_bomber, int d100_a, int d100_b, bool jinxed) {
-	auto roll = retailSkillRoll(traps_skill - difficulty, 0, d100_a, d100_b, jinxed);
+								  bool crazy_bomber, int d100_a, int d100_b, bool jinxed,
+								  bool can_crit_fail) {
+	auto roll = retailSkillRoll(traps_skill - difficulty, 0, d100_a, d100_b, jinxed, can_crit_fail);
 	RetailTrapSetResult out;
 	out.skill_roll = demolition_expert ? 100 : roll.margin;
 	out.set_off = !roll.success && roll.critical && !crazy_bomber;
@@ -343,7 +356,7 @@ RetailDisarmOutcome retailDisarmTrap(const RetailDisarmParams &p, int d100_a, in
 	int chance = p.traps_skill - diff;
 	if(!p.crazy_bomber && 100 - chance - warn > 0 && !p.owner)
 		return RetailDisarmOutcome::boggled;
-	auto roll = retailSkillRoll(chance, 0, d100_a, d100_b, p.jinxed);
+	auto roll = retailSkillRoll(chance, 0, d100_a, d100_b, p.jinxed, p.can_crit_fail);
 	bool crit_fail = (!roll.success && roll.critical) || roll.margin < -warn;
 	if(!p.crazy_bomber && crit_fail)
 		return RetailDisarmOutcome::set_off;

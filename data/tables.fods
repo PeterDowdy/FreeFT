@@ -15320,8 +15320,12 @@
       <text:p>Renowned as the worst machine gun ever issued to any army at any time in history.  Unreliable and poorly constructed, it was considered unusual if the gun fired more than one burst before jamming.  It makes a a completely useless addition to any arsenal.</text:p>
      </table:table-cell>
      <table:table-cell/>
-     <table:table-cell/>
-     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="float" office:value="1">
       <text:p>1</text:p>

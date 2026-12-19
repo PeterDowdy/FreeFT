@@ -1900,12 +1900,39 @@ int SinglePlayerMode::weaponSkill(EntityRef ref, const Weapon &weapon,
 	return weaponSkillForProto(*rpg, weapon);
 }
 
-int SinglePlayerMode::hitChanceBonus(EntityRef ref) const {
+int SinglePlayerMode::hitChanceBonus(EntityRef ref, const Entity *target,
+								  const Weapon &weapon) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg)
 		return 0;
-	// Targeting Computer: "+15% chance to hit" (gui/pip/targetingComputer.txt)
-	return (hasPerkName(*rpg, "Targeting Computer") || hasTrait(*rpg, "Targeting Computer")) ? 15 : 0;
+	int mod = 0;
+	// Targeting Computer trait (stats+0x13b): +15 against a hostile unit (0x5e6790 relation
+	// < 0), -15 otherwise (BOS.exe 0x616bf5..0x616c49)
+	if(hasTrait(*rpg, "Targeting Computer")) {
+		const Actor *self = m_world.refEntity<Actor>(ref);
+		bool hostile = false;
+		if(self && target && target->typeId() == EntityId::actor)
+			hostile = m_world.factionsHostile(self->factionId(),
+											  static_cast<const Actor *>(target)->factionId());
+		mod += hostile ? 15 : -15;
+	}
+	// Firing from a vehicle (0x616c4c..0x616d97): -10, -20 while it moves unless Road Warrior
+	// with a Small Guns mode; Gunner +10 ("+10% chance to hit when firing from a moving vehicle")
+	if(rpg->in_vehicle) {
+		int pen = 10;
+		if(m_vehicle_inst.speed != 0.0f) {
+			bool small_guns = false;
+			if(!weapon.isDummy())
+				for(const auto &m : weapon.proto().modes)
+					small_guns |= m.skill == "smallGuns";
+			if(!(hasPerkName(*rpg, "Road Warrior") && small_guns))
+				pen = 20;
+		}
+		if(hasPerkName(*rpg, "Gunner"))
+			pen -= 10;
+		mod -= pen;
+	}
+	return mod;
 }
 
 bool SinglePlayerMode::resistsKnockout(EntityRef ref, float rand01) const {
@@ -1925,42 +1952,6 @@ int SinglePlayerMode::hitChancePerception(EntityRef ref) const {
 		return -1;
 	// Sharpshooter: "+2 PE for range modifiers" (gui/pip/sharpshooter.txt)
 	return rpg->per + (hasPerkName(*rpg, "Sharpshooter") ? 2 : 0);
-}
-
-bool SinglePlayerMode::isLonerActive(EntityRef ref) const {
-	const Actor *self = m_world.refEntity<Actor>(ref);
-	if(!self)
-		return false;
-	int other_alive = 0;
-	for(int i = 0; i < pcCount(); i++) {
-		const PlayableCharacter *p = pcAt(i);
-		if(!p || p->entityRef() == ref)
-			continue;
-		const Actor *mate = m_world.refEntity<Actor>(p->entityRef());
-		if(!mate || mate->isDead())
-			continue;
-		other_alive++;
-		if(distance(self->pos(), mate->pos()) <= 30.0f)
-			return false;
-	}
-	return other_alive > 0;
-}
-
-bool SinglePlayerMode::hasNearbySquadmate(EntityRef ref, float radius) const {
-	const Actor *self = m_world.refEntity<Actor>(ref);
-	if(!self)
-		return false;
-	for(int i = 0; i < pcCount(); i++) {
-		const PlayableCharacter *p = pcAt(i);
-		if(!p || p->entityRef() == ref)
-			continue;
-		const Actor *mate = m_world.refEntity<Actor>(p->entityRef());
-		if(!mate || mate->isDead())
-			continue;
-		if(distance(self->pos(), mate->pos()) <= radius)
-			return true;
-	}
-	return false;
 }
 
 int SinglePlayerMode::squadPerkRank(const string &perk_name) const {
@@ -2028,122 +2019,40 @@ void SinglePlayerMode::syncVehicleTrunkFromCampaign() {
 	}
 }
 
-float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapon) const {
-	const SoldierRPG *rpg = soldierRPGForEntity(ref);
-	float mult = 1.0f;
-	if(rpg) {
-		// Weapon skill, Perception and Sharpshooter (+2 PE for range) are terms of the retail
-		// percentage roll (combat_rules.h retailHitChance); this multiplier only carries the
-		// remaining FreeFT perk/status modifiers.
-		const Actor *attacker = m_world.refEntity<Actor>(ref);
-		if(!weapon.isDummy()) {
-			const WeaponProto &wp = weapon.proto();
-			int eff_str = effectiveStrength(*rpg, attacker);
-			// Bracing: "+2 ST for the purpose of firing large guns from standing position"
-			if(hasPerkName(*rpg, "Bracing") && attacker && attacker->stance() == Stance::stand &&
-			   isOneOf(wp.class_id, WeaponClass::heavy, WeaponClass::minigun, WeaponClass::rocket))
-				eff_str += 2;
-			int req_str = max(1, wp.min_str - (hasPerkName(*rpg, "Weapon Handling") ? 3 : 0));
-			if(eff_str < req_str) {
-				int deficit = req_str - eff_str;
-				mult *= max(0.40f, 1.0f - 0.20f * float(deficit));
-			}
-		}
-		if(isMeleeWeapon(weapon) && rpg->alcohol_timer > 0.0 && hasPerkName(*rpg, "Drunken Master"))
-			mult *= 1.20f;
-		// Gunner: "+10% chance to hit when firing from a moving vehicle" (perk.txt)
-		if(hasPerkName(*rpg, "Gunner") && rpg->in_vehicle)
-			mult *= 1.10f;
-		if(hasPerkName(*rpg, "Loner") && isLonerActive(ref))
-			mult *= 1.10f;
-		if(hasPerkName(*rpg, "Team Player") && hasNearbySquadmate(ref, 15.0f))
-			mult *= 1.10f;
-		if(rpg->voodoo_timer > 0.0)
-			mult *= 1.10f;
-		if(rpg->healing_powder_timer > 0.0)
-			mult *= 0.90f;
-		if(hasTrait(*rpg, "One Hander"))
-			mult *= isOneHandedWeapon(weapon) ? 1.20f : 0.75f;
-		if(rpg->crippled_arm)
-			mult *= 0.65f;
-		if(rpg->radiation >= 800)
-			mult *= 0.50f;
-		else if(rpg->radiation >= 600)
-			mult *= 0.65f;
-		else if(rpg->radiation >= 400)
-			mult *= 0.80f;
-		else if(rpg->radiation >= 200)
-			mult *= 0.90f;
-		if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
-		   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
-		   rpg->mutie_timer <= 0.0)
-			mult *= hasPerkName(*rpg, "Psychotic") ? 0.925f : 0.85f; // Psychotic: withdrawal halved
-	}
-	if(!m_smoke_clouds.empty()) {
-		if(const Actor *attacker = m_world.refEntity<Actor>(ref)) {
-			for(const auto &cloud : m_smoke_clouds) {
-				if(distance(attacker->pos(), cloud.pos) <= cloud.radius) {
-					mult *= 0.65f;
-					break;
-				}
-			}
-		}
-	}
-	return clamp(mult, 0.35f, 8.0f);
-}
-
 float SinglePlayerMode::rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 											bool &out_crit, bool allow_aimed) const {
 	out_crit = false;
+	(void)rand01;
+	(void)allow_aimed;
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg) {
 		// Difficulty scaling is applied on impact (difficultyFactor), where the target is known.
 		return 1.0f;
 	}
-	// Retail derived stats (character_rules.h): flat Melee Damage (ST, Heavy Handed +4,
-	// Bonus HtH Damage, Domesticated) for HtH/melee, Bonus Damage % (race, Finesse -25,
-	// Kamikaze +25) for every attack, Critical Chance (LK, Finesse, More Criticals +5/rank).
+	// Retail weapon damage roll (BOS.exe 0x5d9930): a Unarmed / Melee Weapons / Throwing mode
+	// adds the flat Melee Damage (stats+0xb1), any other mode is x (1 + 0.15 x Bonus Ranged
+	// Damage); fire damage x 1.15 with Pyromaniac (applied on impact, where the damage type is
+	// known). On impact (0x612f84..0x61302c): electrical x 0.5 / 1.5, Living Anatomy +5 on a
+	// living target (both in Actor::onImpact), x (1 + Bonus Damage %), unarmed x (1 + 0.15 x
+	// Bonus HtH Attacks) (0x61300d; quirk kept: the perk text promises -1 AP).
 	// Weapon skill does not scale damage in retail (catalogue row 122).
 	const RetailDerivedStats derived = retailDerivedStats(*rpg);
 	float mult = 1.0f + float(derived.bonus_damage) / 100.0f;
-	bool melee = isMeleeWeapon(weapon);
+	bool hth_skill = isMeleeWeapon(weapon);
+	if(!hth_skill && !weapon.isDummy())
+		for(const auto &m : weapon.proto().modes)
+			hth_skill |= m.skill == "throwing";
 	// Flat bonuses are folded into the multiplier relative to the weapon's mean base damage.
 	float base_dmg = max(1.0f, weapon.isDummy() ? 1.0f : weapon.estimateDamage(false));
-	float flat_bonus = 0.0f;
-	if(melee) {
-		flat_bonus += float(derived.melee_damage);
-		if(rpg->alcohol_timer > 0.0 && hasPerkName(*rpg, "Drunken Master"))
-			mult *= 1.20f;
-		if(rpg->mutie_timer > 0.0)
-			mult *= 1.20f;
-	} else {
-		// Bonus Ranged Damage: "+15% damage with ranged weapons" per level
-		if(int ranged_ranks = perkRank(*rpg, "Bonus Ranged Damage"); ranged_ranks > 0)
-			mult *= 1.0f + 0.15f * float(ranged_ranks);
-		if(!weapon.isDummy()) {
-			string wid = toLower(weapon.id());
-			string wammo = toLower(weapon.proto().ammo_class_id);
-			if(hasPerkName(*rpg, "Pyromaniac") &&
-			   (wid.find("flamer") != string::npos || wid.find("fire") != string::npos ||
-				wid.find("incen") != string::npos || wid.find("molotov") != string::npos ||
-				wammo.find("flamer") != string::npos || wammo.find("fire") != string::npos))
-				mult *= 1.25f;
-			if(hasPerkName(*rpg, "Demolition Expert") && weapon.classId() == WeaponClass::rocket)
-				mult *= 1.25f;
-		}
-	}
-	// Living Anatomy: "+5 damage to living creatures" (target kind is not known here)
-	if(hasPerkName(*rpg, "Living Anatomy"))
-		flat_bonus += 5.0f;
-	// Silent Death (HtH from behind while sneaking) is applied in Actor::makeImpact
-	// Finesse is part of bonus_damage; Bloody Mess only changes death animations.
-	mult *= (base_dmg + flat_bonus) / base_dmg;
-
+	if(hth_skill)
+		mult *= (base_dmg + float(derived.melee_damage)) / base_dmg;
+	else if(int ranged_ranks = perkRank(*rpg, "Bonus Ranged Damage"); ranged_ranks > 0)
+		mult *= 1.0f + 0.15f * float(ranged_ranks);
+	if(weapon.isDummy() || weapon.classId() == WeaponClass::unarmed)
+		if(int ranks = perkRank(*rpg, "Bonus HtH Attacks"); ranks > 0)
+			mult *= 1.0f + 0.15f * float(ranks);
 	// Critical hits are rolled when the attack hits (Actor::rollRetailCritical, retail tables in
-	// crit_table.h); the invented crit adders (Talon of Fear, Mysterious Stranger, Way of the
-	// Fruit, Divine Favor, Gambler, Voodoo +15) and the flat x2 crit damage are gone.
-	(void)allow_aimed;
-	// Difficulty: applied on impact (difficultyFactor), only against AI teams.
+	// crit_table.h). Silent Death is applied in Actor::makeImpact. Difficulty: on impact.
 	return mult;
 }
 
@@ -2160,38 +2069,38 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	const SoldierRPG *rpg = soldierRPGForEntity(ref);
 	if(!rpg)
 		return 1.0f;
-	const Actor *actor = m_world.refEntity<Actor>(ref);
 	// Endurance, Toughness, Tough Hide, Hide of Scars, EMP Shielding and Die Hard are retail
-	// DT/DR (character_rules.h, applied in Actor::onImpact), not damage multipliers.
+	// DT/DR (character_rules.h, applied in Actor::onImpact); chems, radiation and withdrawal act
+	// through retail_effects stat changes. The only retail damage-taken multiplier:
+	// Hit The Deck halves area damage (BOS.exe 0x61398d, x 0.5 in the area-attack loop).
 	float mult = 1.0f;
-	// Hit The Deck: "Halves the damage from area attacks and splash damage"
 	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Hit the Deck!"))
 		mult *= 0.5f;
-	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Stunt Man"))
-		mult *= 0.75f;
-	// Psychotic: "Effects of Psycho are doubled"
-	if(rpg->psycho_timer > 0.0)
-		mult *= hasPerkName(*rpg, "Psychotic") ? 0.5f : 0.75f;
-	if(rpg->mutie_timer > 0.0)
-		mult *= 0.80f;
-	if(rpg->radiation >= 800)
-		mult *= 1.40f;
-	else if(rpg->radiation >= 600)
-		mult *= 1.30f;
-	else if(rpg->radiation >= 400)
-		mult *= 1.20f;
-	else if(rpg->radiation >= 200)
-		mult *= 1.10f;
-	if(rpg->addiction_timer > 0.0 && rpg->buffout_timer <= 0.0 && rpg->mentats_timer <= 0.0 &&
-	   rpg->psycho_timer <= 0.0 && rpg->jet_timer <= 0.0 && rpg->voodoo_timer <= 0.0 &&
-	   rpg->mutie_timer <= 0.0)
-		mult *= hasPerkName(*rpg, "Psychotic") ? 1.05f : 1.10f; // Psychotic: withdrawal halved
-	return clamp(mult, 0.35f, 1.40f);
+	return mult;
 }
 
-float SinglePlayerMode::hitLightFactor(EntityRef attacker) const {
+static bool isNightScope(const Weapon &weapon) {
+	if(weapon.isDummy())
+		return false;
+	string perk;
+	for(char c : weapon.proto().weapon_perk)
+		if(c != ' ' && c != '_')
+			perk.push_back(char(std::tolower((unsigned char)c)));
+	return perk == "nightscope";
+}
+
+float SinglePlayerMode::hitLightFactor(EntityRef attacker, const Entity *target,
+									  const Weapon &weapon) const {
 	const SoldierRPG *rpg = soldierRPGForEntity(attacker);
-	return retailLightFactor(isNight(), rpg ? perkRank(*rpg, "Night Vision") : 0);
+	// BOS.exe 0x61641a..0x6164dc: the light at the target is taken as 1 when the weapon's
+	// `Weapon Perk` is "Night Scope", the attacker has Glowing One (stats+0x133) or the target
+	// glows (vfunc 0x360) ("Darkness is no obstacle to you or your enemies", trait.txt).
+	// 0x360 = 0x56cec0: a glow flag (actor+0xd80, taken as Glowing One) or radiation >= 400.
+	bool full_light = isNightScope(weapon) || (rpg && hasTrait(*rpg, "Glowing One"));
+	if(!full_light && target && target->typeId() == EntityId::actor)
+		if(const SoldierRPG *trpg = soldierRPGForEntity(target->ref()))
+			full_light = hasTrait(*trpg, "Glowing One") || trpg->radiation >= 400;
+	return retailLightFactor(isNight() && !full_light, rpg ? perkRank(*rpg, "Night Vision") : 0);
 }
 
 bool SinglePlayerMode::isNight() const {
@@ -3335,82 +3244,6 @@ void SinglePlayerMode::registerPatrolWaypoint(EntityRef actor_ref, const float3 
 	route.going_to_waypoint = true;
 	route.wait_timer = 0.0;
 	m_patrol_routes.push_back(route);
-}
-
-void SinglePlayerMode::applyExplosionBreach(const float3 &pos, float radius, float damage) {
-	if(radius <= 0.0f)
-		return;
-
-	Actor *leader = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	EntityRef source_ref = leader ? leader->ref() : EntityRef();
-
-	int breached_doors = 0;
-	int breached_barriers = 0;
-	int breached_objects = 0;
-
-	for(int n = 0; n < m_world.entityCount(); n++) {
-		if(Door *door = m_world.refEntity<Door>(n)) {
-			if(door->isOpened())
-				continue;
-			float d = min(distance(door->pos(), pos), distance(door->boundingBox().center(), pos));
-			if(d <= radius) {
-				door->setKey(Item());
-				door->onImpact(DamageType::explosive, damage, float3(0.0f, 8.0f, 0.0f), source_ref);
-				if(!door->isOpened())
-					door->interact(leader);
-				breached_doors++;
-			}
-		} else if(Trigger *tr = m_world.refEntity<Trigger>(n)) {
-			if(!tr->isActive())
-				continue;
-			float d = distance(tr->boundingBox().center(), pos);
-			if(d > radius)
-				continue;
-			string lo_tag = toLower(tr->tag());
-			if(tr->classId() == TriggerClassId::force_barrier ||
-			   lo_tag.find("barrier") != string::npos) {
-				tr->setActive(false);
-				breached_barriers++;
-			} else if(tr->classId() == TriggerClassId::trap_zone) {
-				tr->setActive(false);
-				breached_objects++;
-			}
-		} else if(Container *cont = m_world.refEntity<Container>(n)) {
-			if(cont->isOpened())
-				continue;
-			float d = min(distance(cont->pos(), pos), distance(cont->boundingBox().center(), pos));
-			if(d <= radius) {
-				cont->setKey(Item());
-				cont->open();
-				breached_objects++;
-			}
-		}
-	}
-
-	int total = breached_doors + breached_barriers + breached_objects;
-	if(total > 0) {
-		string msg = "Explosion breached ";
-		bool need_comma = false;
-		if(breached_doors > 0) {
-			msg += std::to_string(breached_doors) + (breached_doors == 1 ? " door" : " doors");
-			need_comma = true;
-		}
-		if(breached_barriers > 0) {
-			if(need_comma)
-				msg += ", ";
-			msg += std::to_string(breached_barriers) +
-				   (breached_barriers == 1 ? " barrier" : " barriers");
-			need_comma = true;
-		}
-		if(breached_objects > 0) {
-			if(need_comma)
-				msg += ", ";
-			msg += std::to_string(breached_objects) +
-				   (breached_objects == 1 ? " target" : " targets");
-		}
-		msg += "!";
-		pushToast(std::move(msg));
-	}
 }
 
 void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
@@ -4710,13 +4543,9 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	grenade.cur_pos = grenade.start_pos;
 	grenade.elapsed = 0.0f;
 	grenade.duration = 0.65f;
-	grenade.damage_mult = 1.0f + float(max(0, throwing_skill - 30)) * 0.006f;
-	if(rpg && hasPerkName(*rpg, "Demolition Expert"))
-		grenade.damage_mult *= 1.25f;
-	if(rpg && hasPerkName(*rpg, "Crazy Bomber"))
-		grenade.damage_mult *= 1.30f;
-	if(rpg && grenade_type.find("molotov") != string::npos && hasPerkName(*rpg, "Pyromaniac"))
-		grenade.damage_mult *= 1.25f;
+	// No skill or perk damage scaling: Demolition Expert / Crazy Bomber only change trap rolls
+	// in retail (BOS.exe 0x5ce82d, 0x5cf3b0); Pyromaniac fire x1.15 is applied on impact.
+	grenade.damage_mult = 1.0f;
 	grenade.source_ref = actor->ref();
 	grenade.grenade_type = grenade_type;
 	m_grenades.push_back(grenade);
@@ -4766,8 +4595,6 @@ bool SinglePlayerMode::applyVehicleHullDamage(EntityRef pc_ref, float raw_damage
 		return false;
 
 	float eff_damage = raw_damage;
-	if(squadHasPerk("Stunt Man"))
-		eff_damage *= 0.75f;
 
 	syncVehicleInstanceFromState();
 	m_vehicle_inst.takeHullDamage(max(1, int(std::round(eff_damage))), false);
@@ -4911,8 +4738,7 @@ bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
 		cannon_dmg = 140.0f;
 	else if(m_vehicle.type == "NukeAPC")
 		cannon_dmg = 130.0f;
-	if(hasPerkName(*rpg, "Gunner"))
-		cannon_dmg *= 1.15f;
+	// (Gunner is a +10 hit term in retail, not a damage multiplier.)
 
 	constexpr float blast_radius = 24.0f;
 	for(int n = 0; n < m_world.entityCount(); n++) {
@@ -4929,7 +4755,6 @@ bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
 		}
 	}
 
-	applyExplosionBreach(target_pos, blast_radius, cannon_dmg);
 	audio::playSound("bigexplode", 1.0f);
 	pushToast(m_vehicle.type + " cannon fired! (" + std::to_string(m_vehicle.cannon_ammo) +
 			  " shells left)");
@@ -5045,7 +4870,9 @@ bool SinglePlayerMode::disarmNearbyTrap() {
 	params.skill_roll = best_trap->trapSkillRoll();
 	params.demolition_expert = hasPerkName(*rpg, "Demolition Expert");
 	params.crazy_bomber = hasPerkName(*rpg, "Crazy Bomber");
-	params.jinxed = hasTrait(*rpg, "Jinxed");
+	auto cf_traits = retailCritFailTraits(*rpg);
+	params.jinxed = cf_traits.doubled;
+	params.can_crit_fail = cf_traits.can_crit_fail;
 	int diff = 0;
 	auto outcome = retailDisarmTrap(params, rollD100(m_world), rollD100(m_world), &diff);
 	string trap_name = best_trap->tag().empty() ? string("trap") : best_trap->tag();
@@ -5113,7 +4940,9 @@ bool SinglePlayerMode::disarmPlacedMine(Actor *actor, SoldierRPG &rpg, float max
 	params.owner = !mine.owner.isValid() || mine.owner == actor->ref();
 	params.demolition_expert = hasPerkName(rpg, "Demolition Expert");
 	params.crazy_bomber = hasPerkName(rpg, "Crazy Bomber");
-	params.jinxed = hasTrait(rpg, "Jinxed");
+	auto cf_traits = retailCritFailTraits(rpg);
+	params.jinxed = cf_traits.doubled;
+	params.can_crit_fail = cf_traits.can_crit_fail;
 	auto outcome = retailDisarmTrap(params, rollD100(m_world), rollD100(m_world));
 	if(outcome == RetailDisarmOutcome::boggled) {
 		pushToast("Boggled by the complexity of the " + trap_name + ".");
@@ -7479,7 +7308,6 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(is_smoke) {
 				m_smoke_clouds.push_back(ActiveSmokeCloud{g.target_pos, 18.0f, 15.0f});
 			} else if(!is_flash) {
-				applyExplosionBreach(g.target_pos, blast_radius, grenade_damage);
 			}
 			audio::playSound("grenadeexplode", 1.0f);
 			pushToast(det_toast);
@@ -7802,8 +7630,6 @@ void SinglePlayerMode::tick(double time_diff) {
 				pushToast(trap_name + " was tripped!"); // claymore: "alert the trapper"
 			EntityRef source_ref = m_pc ? m_pc->entityRef() : EntityRef();
 			float mine_dmg = mine.damage;
-			if(mine.owner_faction == 0 && squadHasPerk("Crazy Bomber"))
-				mine_dmg *= 1.30f;
 			for(int n = 0; n < m_world.entityCount(); n++) {
 				Actor *other = m_world.refEntity<Actor>(n);
 				if(!other || other->isDead())
@@ -7834,9 +7660,6 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			}
 			audio::playSound("grenadeexplode", 1.0f);
-			if(trap_data)
-				mine_dmg *= float(trap_data->max_dmg);
-			applyExplosionBreach(mine.pos, mine.radius, mine_dmg);
 			pushToast(trap_name + " detonated!");
 			m_placed_mines.erase(m_placed_mines.begin() + i);
 		} else {
@@ -8919,7 +8742,8 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	// Retail Traps roll (BOS.exe 0x5cf330): Traps - Difficulty, margin kept as Skill Roll
 	auto set = retailSetTrap(rpg.skills[(int)SkillId::traps], td.difficulty,
 							 hasPerkName(rpg, "Demolition Expert"), hasPerkName(rpg, "Crazy Bomber"),
-							 rollD100(m_world), rollD100(m_world), hasTrait(rpg, "Jinxed"));
+							 rollD100(m_world), rollD100(m_world), retailCritFailTraits(rpg).doubled,
+							 retailCritFailTraits(rpg).can_crit_fail);
 
 	PlacedMine mine;
 	mine.pos = actor->pos();
@@ -8927,7 +8751,7 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	mine.owner = actor->ref();
 	mine.proto_id = proto.id;
 	mine.radius = max(1.0f, td.radius) * retail_tile_units;
-	mine.damage = hasPerkName(rpg, "Demolition Expert") ? 1.25f : 1.0f; // damage multiplier
+	mine.damage = 1.0f; // damage multiplier (Demolition Expert: Skill Roll 100 only)
 	bool beacon = td.kind == RetailTrapKind::beacon;
 	mine.timed = td.kind == RetailTrapKind::timer || beacon;
 	mine.skill_roll = set.skill_roll;

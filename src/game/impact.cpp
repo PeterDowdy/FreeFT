@@ -65,7 +65,7 @@ void Impact::applyDamage() {
 			(wp.impact.isValid() && &(*wp.impact) == &m_proto) ||
 			(wp.projectile.isValid() && wp.projectile->impact.isValid() &&
 			 &(*wp.projectile->impact) == &m_proto);
-		if(matches_impact && wp.max_dmg > 0.0f && wp.max_dmg >= wp.min_dmg)
+		if(matches_impact && ((wp.max_dmg > 0.0f && wp.max_dmg >= wp.min_dmg) || wp.zero_damage))
 			src_weapon_proto = &wp;
 
 		// Retail: weapon base / special damage type, overridden by the loaded ammo's;
@@ -90,7 +90,7 @@ void Impact::applyDamage() {
 	float armor_bypass = 1.0f - (1.0f - m_armor_bypass) * armour_mult;
 
 	auto roll_damage = [&](float base_dmg) -> float {
-		if(base_dmg <= 0.0f)
+		if(base_dmg <= 0.0f || (src_weapon_proto && src_weapon_proto->zero_damage))
 			return 0.0f;
 		if(src_weapon_proto) {
 			float nominal = m_proto.damage * src_weapon_proto->damage_mod;

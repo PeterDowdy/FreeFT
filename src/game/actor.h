@@ -200,6 +200,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void applyStun(float seconds);
 	// Hit chance modifier from the shooter's / target's status (catalogue rows 82-83).
 	int statusHitModifier(bool as_target) const;
+	// Retail minimum range: an OnlyLong mode closer than 15 retail tiles (combat_rules.h)
+	bool tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &target_pos) const;
+	// Living target (retail vtable+0x100): not a robot, turret or vehicle
+	bool isOrganic() const;
 	// Retail critical hits (crit_table.h): rolls the general table (and the HtH table for
 	// melee / unarmed attacks) against `target`. Result has any() == false when no crit.
 	CritResult rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,

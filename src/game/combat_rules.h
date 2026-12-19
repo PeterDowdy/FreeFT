@@ -122,6 +122,21 @@ float retailRangeModifier(float distance, int perception, RetailRangeClass range
 // daylight 1.0, night 0.49 (MEASURED, FINDINGS R3.5: PE5 free range 7.33 -> 3.6 tiles at 20:11).
 constexpr float retail_night_light = 0.49f;
 float retailLightFactor(bool night, int night_vision_ranks);
+// Light level at an entity, BOS.exe 0x4f2e40 (stored at entity+0x15f): 1 for entities without
+// lighting; else a trace toward the sun (world+0x79, x60) decides shadow; colour = ambient
+// (world+0x6d) in shadow, (ambient + 2 x sun colour (world+0x61)) / 3 in sunlight, plus the
+// map's point lights whose box contains the entity (0x4f22c0, per-light falloff vfunc, not
+// decoded); L = clamp(0.5 x (r + g + b), 0, 1). The hit roll adds 0.2 x Night Vision.
+// FreeFT has no per-map ambient / sun data yet (converter), so retailLightFactor keeps the
+// measured day / night values; this is the runtime formula for when it does.
+float retailLightLevel(const float ambient[3], const float sun[3], bool in_shadow,
+					   const float point_lights[3]);
+
+// Minimum range (BOS.exe 0x5dbc30 / 0x611470): an attack with an "OnlyLong" mode closer than
+// 15 retail tiles fails with CombatTooClose ("Target is too close.", combat.txt
+// CombatFailTooClose). No retail weapon mode uses OnlyLong.
+float retailMinimumRange(RetailRangeClass range_class);
+bool retailTooClose(float distance /*FreeFT units*/, RetailRangeClass range_class);
 
 // Attacker stance bonus, measured (FINDINGS §5): crouch +5, prone +15.
 int retailShooterStanceBonus(int stance /*0 stand, 1 crouch, 2 prone*/);
