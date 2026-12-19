@@ -31,6 +31,10 @@ class Order {
 	void finish() { m_is_finished = true; }
 	virtual void cancel() { m_please_cancel = true; }
 
+	// fin27: an order the unit gives itself (Actor::setInternalOrder: the CTB re-attack, attack /
+	// use approaches), not a retail command: the reaction delay never holds it (runtime only)
+	bool m_unit_order = false;
+
   private:
 	POrder m_followup;
 	bool m_is_finished;

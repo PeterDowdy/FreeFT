@@ -6613,6 +6613,43 @@ static void testFin26CommandQueueDelay() {
 	printf("  PASS\n");
 }
 
+static void testFin27ArmourSentryCommands() {
+	printf("Testing fin27 armour swap / inventory commands at once, SentryAI target clearing "
+		   "(0x576c8a), re-attack outside the queue...\n");
+	using namespace game;
+	// The dispatcher's [esp+0x13] flag: commands 0 (move), 3 (pick up), 4 (use), 0x16, 0x17
+	// clear the SentryAI's current and commanded targets (0x2c4 = 0x53edb0); attack (2) sets a
+	// new commanded target (0x2e0); Stop (1), stances, inventory commands keep them
+	CHECK(commandClearsSentryTargets(OrderTypeId::move));
+	CHECK(commandClearsSentryTargets(OrderTypeId::track));
+	CHECK(commandClearsSentryTargets(OrderTypeId::interact));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::idle));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::attack));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::change_stance));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::drop_item));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::equip_item));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::unequip_item));
+	// drop / equip / unequip (armour included) run at once, never queued nor delayed
+	CHECK(climbRunsAtOnce(OrderTypeId::equip_item) && climbRunsAtOnce(OrderTypeId::unequip_item));
+	CHECK(!retailCommandDelayed(OrderTypeId::equip_item));
+	// the unit's own orders (the SentryAI re-attack 0x53df00 -> 0x54a980) are marked, runtime
+	// only: a clone keeps the mark, the network / save stream does not carry it
+	MoveOrder move(int3(1, 2, 3), false);
+	CHECK(!move.m_unit_order);
+	move.m_unit_order = true;
+	move.m_ap_reserve = 2.5f;
+	POrder copy(move.clone());
+	CHECK(copy->m_unit_order);
+	auto saver = memorySaver();
+	move.save(saver);
+	vector<char> bytes(saver.data().begin(), saver.data().end());
+	auto loader = memoryLoader(bytes);
+	MoveOrder loaded(loader);
+	CHECK(!loaded.m_unit_order && loaded.m_ap_reserve == 2.5f && loaded.m_target_pos == int3(1, 2, 3));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6727,6 +6764,7 @@ int main() {
 	testUi26RetailFontMetrics();
 	testFin25ClimbCommandsCursor();
 	testFin26CommandQueueDelay();
+	testFin27ArmourSentryCommands();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -380,6 +380,14 @@ struct MatchChecks {
 	// fin18: a chem and a book used straight from the backpack (inventory screen)
 	bool pack_chem_used = false, pack_book_used = false;
 	int pack_skill0 = 0, pack_count0 = 0;
+	// fin27 (--chems): bot00's other soldier puts armour on and takes it off while it walks; the
+	// server's unit (a replacement actor with the armoured sprite) keeps walking, the client sees it
+	int armour_phase = 0, armour_wait = 0, armour_tries = 0;
+	EntityRef armour_ref;
+	Item armour_item;
+	float3 armour_at;
+	bool armour_on_walk = false, armour_off_walk = false, armour_replicated = false;
+	int armour_failures = 0;
 	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
 	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
 	std::set<EntityRef> kits_verified;
@@ -458,6 +466,130 @@ namespace {
 				if(e.isDose() && e.item == id)
 					return &e;
 		return nullptr;
+	}
+}
+
+// fin27 (--chems): armour put on / taken off mid-walk through the client's orders. Retail
+// changes the armour at once (commands 6 / 7 in the dispatcher) and the walk goes on; FreeFT
+// replaces the actor to change its sprite, and the replacement takes the move over.
+namespace {
+	Item usableArmour(const Actor &actor) {
+		const auto &aproto = actor.proto();
+		for(int n = 0; n < countProtos(ProtoId::armour); n++) {
+			const Proto &p = getProto(n, ProtoId::armour);
+			if(p.is_dummy)
+				continue;
+			Item item(p.index());
+			if(findProto(aproto.actor->id + ":" + p.id, ProtoId::actor_armour) &&
+			   actor.retailCanUse(item, RetailUseParams::not_held) == RetailUseReason::ok)
+				return item;
+		}
+		return Item();
+	}
+	bool wearsArmour(const Actor &actor, const Item &item) {
+		return actor.inventory().armour() == item &&
+			   actor.proto().id == actor.proto().actor->id + ":" + item.id();
+	}
+	bool wearsNoArmour(const Actor &actor) {
+		return actor.inventory().armour().isDummy() && actor.proto().id == actor.proto().actor->id;
+	}
+}
+
+void driveArmour(World &sworld, World &cworld, const GameClient &cur, EntityRef avoid,
+				 MatchChecks &c) {
+	Actor *actor = c.armour_ref ? sworld.refEntity<Actor>(c.armour_ref) : nullptr;
+	if(c.armour_phase >= 6)
+		return;
+	if(c.armour_phase > 0 && (!actor || actor->isDead() || actor->isDying())) {
+		c.armour_phase = 0;
+		c.armour_ref = EntityRef();
+	}
+	if(c.armour_phase == 0) {
+		if(++c.armour_tries > 200)
+			return;
+		for(const auto &pc : cur.pcs)
+			if(Actor *a = sworld.refEntity<Actor>(pc.entityRef());
+			   a && !a->isDead() && !a->isDying() && a->ref() != avoid) {
+				actor = a;
+				break;
+			}
+		if(!actor)
+			return;
+		c.armour_item = usableArmour(*actor);
+		if(c.armour_item.isDummy())
+			return;
+		c.armour_ref = actor->ref();
+		if(!actor->inventory().armour().isDummy() || actor->inventory().find(c.armour_item) == -1) {
+			const_cast<ActorInventory &>(actor->inventory()).add(c.armour_item, 1);
+			actor->replicate();
+		}
+		c.armour_phase = actor->inventory().armour() == c.armour_item ? 3 : 1;
+		c.armour_wait = 0;
+	}
+	auto startWalk = [&]() {
+		// a walk of 8 - 16 tiles the server can path
+		Path path;
+		int3 from = int3(actor->pos());
+		for(int d = 16; d >= 8; d -= 4)
+			for(int3 off : {int3(d, 0, 0), int3(-d, 0, 0), int3(0, 0, d), int3(0, 0, -d)})
+				if(sworld.findPath(path, from, from + off, actor->ref()) && !path.empty()) {
+					cworld.sendOrder(new MoveOrder(from + off, false), actor->ref());
+					return true;
+				}
+		return false;
+	};
+	switch(c.armour_phase) {
+	case 1: // walk, then put the armour on once it walks
+	case 3: // walk, then take it off
+		if(c.armour_wait == 0 && !startWalk()) {
+			c.armour_phase = 0; // nowhere to walk: another try later
+			return;
+		}
+		c.armour_wait++;
+		if(actor->currentOrder() == OrderTypeId::move && c.armour_wait > 4) {
+			c.armour_at = actor->pos();
+			if(c.armour_phase == 1)
+				cworld.sendOrder(new EquipItemOrder(c.armour_item), actor->ref());
+			else
+				cworld.sendOrder(new UnequipItemOrder(ItemType::armour), actor->ref());
+			c.armour_phase++;
+			c.armour_wait = 0;
+		} else if(c.armour_wait > 120) {
+			c.armour_wait = 0; // the walk never started: send it again
+		}
+		break;
+	case 2:
+	case 4: {
+		bool on = c.armour_phase == 2;
+		bool worn = wearsArmour(*actor, c.armour_item);
+		bool bare = wearsNoArmour(*actor);
+		c.armour_wait++;
+		if(on ? worn : bare) {
+			// changed while the walk goes on: the unit moves on after the change
+			if(c.armour_wait < 1000) {
+				c.armour_at = actor->pos();
+				c.armour_wait = 1000;
+			}
+			if(c.armour_wait < 1030)
+				break; // let it walk on
+			bool walked = distance(actor->pos(), c.armour_at) > 1.0f;
+			const Actor *ca = cworld.refEntity<Actor>(c.armour_ref);
+			bool client_ok = ca && (on ? wearsArmour(*ca, c.armour_item) : wearsNoArmour(*ca));
+			if(walked)
+				(on ? c.armour_on_walk : c.armour_off_walk) = true;
+			else
+				c.armour_failures++;
+			if(client_ok)
+				c.armour_replicated = true;
+			c.armour_phase = on ? 3 : 6;
+			c.armour_wait = 0;
+		} else if(c.armour_wait > 120 && c.armour_wait < 1000) {
+			c.armour_failures++;
+			c.armour_phase = on ? 1 : 3;
+			c.armour_wait = 0;
+		}
+		break;
+	}
 	}
 }
 
@@ -1184,6 +1316,9 @@ int main(int argc, char **argv) {
 									   server_world->gameMode()))
 									driveChems(*dms, *server_world, *dmc, *slot.world, *cur,
 											   checks);
+							if(opts.chems && i == 0 && cur && server_world && tick >= 300)
+								driveArmour(*server_world, *slot.world, *cur, checks.chem_ref,
+											checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -1530,6 +1665,11 @@ int main(int argc, char **argv) {
 				check_failures.push_back("the set trap was not disarmed with the Traps skill");
 			if(!checks.pack_chem_used || !checks.pack_book_used)
 				check_failures.push_back("a chem / book from the backpack was not used");
+			// fin27: armour on / off mid-walk: changed at once, the walk goes on, the client
+			// sees the armoured sprite
+			if(!checks.armour_on_walk || !checks.armour_off_walk || !checks.armour_replicated ||
+			   checks.armour_failures > 0)
+				check_failures.push_back("armour put on / taken off mid-walk stopped the walk");
 		}
 		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
 			check_failures.push_back("a Say: did not reach the other players' views");
@@ -1625,6 +1765,10 @@ int main(int argc, char **argv) {
 		if(opts.chems)
 			printf("Backpack use:       mentats used=%d; book used=%d\n",
 				   (int)checks.pack_chem_used, (int)checks.pack_book_used);
+		if(opts.chems)
+			printf("Armour mid-walk:    on=%d off=%d client=%d failures=%d tries=%d\n",
+				   (int)checks.armour_on_walk, (int)checks.armour_off_walk,
+				   (int)checks.armour_replicated, checks.armour_failures, checks.armour_tries);
 		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
 			   checks.level_checks);
 		if(opts.hosted)

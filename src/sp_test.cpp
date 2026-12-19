@@ -792,6 +792,34 @@ static int testAi17Sentry(World &world, Actor *actor, SinglePlayerMode &sp, Sold
 		listed |= a == target->ref();
 	check(listed, "hit by a hostile: attacker listed (0x2e4)");
 
+	// fin27: the dispatcher clears the SentryAI's targets (0x2c4) only after a move, pick-up,
+	// use, item / skill use (commands 0 / 3 / 4 / 0x16 / 0x17): Stop and hand / inventory
+	// commands keep the commanded target (the persistent attack); a move drops it
+	{
+		sp.setAutoAttack(ref, target->ref(), none, false, 1e6f); // (never affordable: no shot)
+		rpg.sentry_target = target->ref();
+		world.sendOrder(new IdleOrder(), ref); // Stop
+		bool after_stop = sp.hasAutoAttack(ref) && rpg.sentry_target == target->ref();
+		world.sendOrder(EquipItemOrder::selectHand(actor->inventory().activeHand()), ref);
+		bool after_hand = sp.hasAutoAttack(ref);
+		for(int f = 0; f < 30; f++) {
+			world.simulate(1.0 / 60.0);
+			actor = world.refEntity<Actor>(ref);
+		}
+		bool waits = sp.hasAutoAttack(ref);
+		world.sendOrder(new MoveOrder(int3(actor->pos()) + int3(2, 0, 0), false), ref);
+		bool after_move = !sp.hasAutoAttack(ref) && !rpg.sentry_target;
+		check(after_stop && after_hand && waits && after_move,
+			  "commanded target: kept by Stop / hand, dropped by a move (0x576c8a)");
+		actor->setOrder(POrder(new IdleOrder()), true);
+		for(int f = 0; f < 60; f++) {
+			world.simulate(1.0 / 60.0);
+			actor = world.refEntity<Actor>(ref);
+		}
+		sp.clearAutoAttack(ref);
+		rpg.sentry_target = EntityRef();
+	}
+
 	// Aimed Torso (aim zone 6): no to-hit penalty, the targeted AP, the Torso crit location
 	check(retailAimPenalty(aim_zone_aimed_torso) == 0, "aimed Torso: no to-hit penalty");
 	check(retailLocationFromAimZone(aim_zone_aimed_torso, 0.3f) == RetailLoc::torso &&
@@ -3679,6 +3707,276 @@ int testFin26Commands(World &world, SinglePlayerMode &sp, EntityRef ref, EntityR
 	return failures;
 }
 
+// fin27: armour put on / taken off while the unit climbs or walks. Retail changes it at once
+// (commands 6 / 7 in the dispatcher; the armour's slot hook 0x5bf690 swaps the sprite) and the
+// move goes on; FreeFT replaces the actor to change the sprite, and the replacement takes over
+// the running move (Actor::takeOverFrom). Checked in real time, CTB, TB and ITB: the armour is
+// on (off) at once, the unit keeps its ref, its move, its climb animation and its queued
+// command with the reaction delay, and it arrives.
+int testFin27Armour(World &world, SinglePlayerMode &sp, EntityRef ref, EntityRef keeper,
+					const LadderMap::Link &link) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("    %-68s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	Actor *actor = world.refEntity<Actor>(ref);
+	SoldierRPG *rpg = sp.soldierRPGForEntity(ref);
+	if(!actor || !rpg) {
+		check(false, "a squad member");
+		return failures;
+	}
+	if(link.top.y - link.bottom.y < 6)
+		return 0;
+	// an armour the unit can wear, with an armoured sprite
+	Item armour;
+	const auto &base = *actor->proto().actor;
+	for(int n = 0; n < countProtos(ProtoId::armour) && armour.isDummy(); n++) {
+		const Proto &p = getProto(n, ProtoId::armour);
+		if(p.is_dummy)
+			continue;
+		Item item(p.index());
+		if(findProto(base.id + ":" + p.id, ProtoId::actor_armour) &&
+		   actor->retailCanUse(item, RetailUseParams::not_held) == RetailUseReason::ok)
+			armour = item;
+	}
+	if(armour.isDummy()) {
+		printf("    (no armour with a sprite for %s: armour checks skipped)\n", base.id.c_str());
+		return 0;
+	}
+	string armoured_id = base.id + ":" + armour.id();
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++) {
+			world.simulate(1.0 / 60.0);
+			actor = world.refEntity<Actor>(ref);
+			actor->setHitPoints(max(actor->hitPoints(), 5000));
+			rpg->ap = max(rpg->ap, 50.0f);
+		}
+	};
+	auto settle = [&]() {
+		for(int i = 0; i < 60 * 40 && actor && (actor->currentOrder() == OrderTypeId::move ||
+												 actor->hasPendingOrders());
+			i++)
+			step(1);
+		step(3);
+	};
+	auto reset = [&]() {
+		if(!actor->inventory().armour().isDummy()) {
+			world.sendOrder(new UnequipItemOrder(ItemType::armour), ref);
+			step(2);
+		}
+		actor->setPos(float3(link.bottom));
+		actor->setOrder(POrder(new IdleOrder()), true);
+		step(40); // any delay is over; any armour swap done
+	};
+	auto worn = [&](bool on) {
+		return on ? actor->inventory().armour() == armour && actor->proto().id == armoured_id :
+					actor->inventory().armour().isDummy() && actor->proto().id == base.id;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	CombatMode saved_mode = state.combat_mode;
+	float saved_max_ap = rpg->max_ap;
+	rpg->max_ap = 20.0f; // no reaction delay (maxAP 20: r = draw(0, 0) never > 0.07)
+	bool has_keeper = world.refEntity<Actor>(keeper) != nullptr;
+	if(Actor *k = world.refEntity<Actor>(keeper)) {
+		sp.engageForTest(keeper);
+		if(const NaviMap *navi = world.naviMap(keeper))
+			for(int q = 0; q < navi->quadCount(); q++) {
+				const auto &quad = (*navi)[q];
+				int3 pq = asXZY(quad.rect.min(), (int)quad.max_height);
+				if(!quad.is_disabled && quad.rect.width() >= 4 && quad.rect.height() >= 4 &&
+				   distance(float2(pq.xz()), float2(link.bottom.xz())) > 60.0f) {
+					k->setPos(float3(pq));
+					break;
+				}
+			}
+	}
+	for(CombatMode mode : {CombatMode::real_time, CombatMode::ctb, CombatMode::turn_based,
+						   CombatMode::itb}) {
+		if(!has_keeper && (mode == CombatMode::turn_based || mode == CombatMode::itb))
+			continue; // (no hostile to keep combat going)
+		const char *mname = mode == CombatMode::real_time ? "RT" :
+							mode == CombatMode::ctb		  ? "CTB" :
+							mode == CombatMode::turn_based ? "TB" :
+															 "ITB";
+		state.combat_mode = mode;
+		// Up the ladder, armour on mid-climb; down, armour off mid-climb
+		for(bool on : {true, false}) {
+			if(on) {
+				reset();
+				actor->giveItem(armour, 1);
+			} else {
+				actor->setOrder(POrder(new IdleOrder()), true);
+				step(10);
+			}
+			int3 dest = on ? link.top : link.bottom;
+			world.sendOrder(new MoveOrder(dest, false), ref);
+			Action::Type want = on ? Action::climb_up : Action::climb_down;
+			float mid = float(link.bottom.y + link.top.y) * 0.5f;
+			for(int i = 0; i < 60 * 30 && !(actor->action() == want &&
+											  (on ? actor->pos().y >= float(link.bottom.y) + 2.5f :
+													actor->pos().y <= mid));
+				i++)
+				step(1);
+			if(actor->action() != want || (on != worn(false))) {
+				check(false, format("% climb % starts (%)", mname, on ? "up" : "down", on));
+				continue;
+			}
+			bool taken = on ? world.sendOrder(new EquipItemOrder(armour), ref) :
+							  world.sendOrder(new UnequipItemOrder(ItemType::armour), ref);
+			bool at_once = taken && (on ? actor->inventory().armour() == armour :
+										  actor->inventory().armour().isDummy()) &&
+						   !actor->hasPendingOrders();
+			float y0 = actor->pos().y;
+			step(1);
+			bool swapped = actor && worn(on) && actor->ref() == ref && sp.isValidIndex(sp.findPC(ref));
+			bool climbing = actor->currentOrder() == OrderTypeId::move && actor->action() == want;
+			step(10);
+			bool goes_on = on ? actor->pos().y > y0 + 0.3f : actor->pos().y < y0 - 0.3f;
+			settle();
+			check(at_once && swapped && climbing && goes_on &&
+					  distance(actor->pos(), float3(dest)) < 2.5f,
+				  format("% armour % mid-climb: at once %, new sprite %, climbs on % %, arrives "
+						 "(% from the %)",
+						 mname, on ? "on" : "off", at_once, swapped, climbing, goes_on,
+						 distance(actor->pos(), float3(dest)), on ? "top" : "foot"));
+		}
+		// Walking from the foot: armour on mid-walk, then off mid-walk on the way back
+		reset();
+		int3 dest = link.bottom;
+		Path path;
+		for(int d = 40; d >= 12 && dest == link.bottom; d -= 4)
+			for(int3 off : {int3(d, 0, 0), int3(-d, 0, 0), int3(0, 0, d), int3(0, 0, -d)})
+				if(world.findPath(path, link.bottom, link.bottom + off, ref) && !path.empty() &&
+				   path.length() < float(d) * 1.5f && !path.isClimb(PathPos())) {
+					dest = link.bottom + off;
+					break;
+				}
+		if(dest == link.bottom) {
+			printf("    (no straight walk from the foot: walking armour check skipped)\n");
+			continue;
+		}
+		actor->giveItem(armour, 1);
+		for(bool on : {true, false}) {
+			int3 to = on ? dest : link.bottom;
+			world.sendOrder(new MoveOrder(to, false), ref);
+			for(int i = 0; i < 60 && actor->currentOrder() != OrderTypeId::move; i++)
+				step(1);
+			step(6);
+			bool walking = actor->currentOrder() == OrderTypeId::move && !actor->isClimbing();
+			Action::Type walk_action = actor->action();
+			bool taken = on ? world.sendOrder(new EquipItemOrder(armour), ref) :
+							  world.sendOrder(new UnequipItemOrder(ItemType::armour), ref);
+			float3 at_equip = actor->pos();
+			step(1);
+			bool swapped = worn(on) && actor->currentOrder() == OrderTypeId::move &&
+						   actor->action() == walk_action;
+			step(10);
+			bool goes_on = actor->currentOrder() == OrderTypeId::move &&
+						   distance(actor->pos(), at_equip) > 1.0f;
+			settle();
+			check(walking && taken && swapped && goes_on &&
+					  distance(actor->pos(), float3(to)) < 5.0f,
+				  format("% armour % mid-walk: at once, same walk anim %, walks on %, arrives (% "
+						 "from its end)",
+						 mname, on ? "on" : "off", swapped, goes_on,
+						 distance(actor->pos(), float3(to))));
+		}
+	}
+	// A command waiting out its reaction delay: the equip command empties the queue first, as
+	// every retail command (0x5747e0 -> 0x545a10), and leaves the delay alone; the running walk
+	// goes on through the swap and arrives
+	state.combat_mode = CombatMode::real_time;
+	{
+		reset();
+		actor->giveItem(armour, 1);
+		rpg->max_ap = 20.0f;
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		for(int i = 0; i < 60 && actor->currentOrder() != OrderTypeId::move; i++)
+			step(1);
+		step(4);
+		rpg->max_ap = 5.0f; // delays up to 0.5 s
+		float delay = 0.0f;
+		for(int n = 0; n < 40 && delay <= 0.0f; n++) {
+			world.sendOrder(new MoveOrder(link.bottom + int3(1, 0, 0), false), ref);
+			delay = actor->commandDelay();
+		}
+		bool queued = delay > 0.0f && actor->hasPendingOrders();
+		world.sendOrder(new EquipItemOrder(armour), ref);
+		bool emptied = !actor->hasPendingOrders() && actor->commandDelay() == delay;
+		step(1);
+		bool kept = worn(true) && actor->commandDelay() > 0.0f &&
+					actor->commandDelay() < delay && actor->currentOrder() == OrderTypeId::move;
+		settle();
+		// (a roll of no delay ran its move at once: the walk may be that one)
+		bool arrived = distance(actor->pos(), float3(link.top)) < 2.5f ||
+					   distance(actor->pos(), float3(link.bottom + int3(1, 0, 0))) < 2.5f;
+		check(queued && emptied && kept && arrived,
+			  format("equip during a delay: queue emptied, delay kept, the walk arrives (% % % %)",
+					 queued, emptied, kept, arrived));
+		rpg->max_ap = 20.0f;
+	}
+	// Standing still: drop / equip / unequip are done at once with no animation (retail only
+	// re-sets the current animation, 0x5546b0 / 0x554b90); armour too
+	{
+		reset();
+		actor->giveItem(armour, 1);
+		bool taken = world.sendOrder(new EquipItemOrder(armour), ref);
+		bool at_once = taken && actor->inventory().armour() == armour &&
+					   actor->currentOrder() == OrderTypeId::idle && !actor->hasPendingOrders();
+		step(1);
+		bool idle = worn(true) && actor->action() == Action::idle;
+		world.sendOrder(new UnequipItemOrder(ItemType::armour), ref);
+		step(1);
+		bool off = worn(false) && actor->action() == Action::idle;
+		check(at_once && idle && off,
+			  format("standing: armour on / off at once, no animation (% % %)", at_once, idle, off));
+	}
+	// Saved in the middle of the walk the armour was put on in: the save holds it (orders are not
+	// saved), and a unit spawned from that inventory has the armoured sprite
+	{
+		reset();
+		actor->giveItem(armour, 1);
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		for(int i = 0; i < 60 && actor->currentOrder() != OrderTypeId::move; i++)
+			step(1);
+		step(4);
+		world.sendOrder(new EquipItemOrder(armour), ref);
+		step(1);
+		bool walking = worn(true) && actor->currentOrder() == OrderTypeId::move;
+		const PlayableCharacter *pc = nullptr;
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(const PlayableCharacter *p = sp.pcAt(i); p && p->entityRef() == ref)
+				pc = p;
+		string name = pc ? pc->character().name() : string();
+		const string slot = "fin27_armour_check";
+		auto keep = state;
+		bool saved = !name.empty() && SinglePlayerMode::saveCampaignSlot(slot, world.mapName());
+		string loaded_map;
+		bool loaded = saved && SinglePlayerMode::loadCampaignSlot(slot, loaded_map);
+		auto it = state.soldiers.find(name);
+		bool in_save = loaded && it != state.soldiers.end() &&
+					   it->second.equipped_armour == armour.id();
+		state = keep;
+		rpg = sp.soldierRPGForEntity(ref);
+		std::error_code ec;
+		std::filesystem::remove(saveFilePath(slot), ec);
+		ActorInventory inv = actor->inventory();
+		Actor spawned(*actor->proto().actor, inv);
+		check(walking && in_save && spawned.proto().id == armoured_id,
+			  format("armour put on mid-walk: in the save (% % %), respawned armoured %", walking,
+					 saved, loaded, spawned.proto().id == armoured_id));
+		settle();
+	}
+	reset();
+	int idx = actor->inventory().find(armour);
+	if(idx != -1)
+		const_cast<ActorInventory &>(actor->inventory()).remove(idx, actor->inventory()[idx].count);
+	state.combat_mode = saved_mode;
+	rpg->max_ap = saved_max_ap;
+	return failures;
+}
+
 int testLadders(const string &map_name, bool verbose) {
 	auto world = make_shared<World>(map_name, World::Mode::single_player);
 	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
@@ -3812,6 +4110,9 @@ int testLadders(const string &map_name, bool verbose) {
 	for(auto &link : links) {
 		failures += testFin25LadderCommands(*world, *sp, actor->ref(), link);
 		failures += testFin26Commands(*world, *sp, actor->ref(), keeper, link);
+		EntityRef aref = actor->ref();
+		failures += testFin27Armour(*world, *sp, aref, keeper, link);
+		actor = world->refEntity<Actor>(aref); // (replaced by the armour swaps)
 		break;
 	}
 	// Every ladder must be usable, except mission19's two whose foot hangs in the air in the

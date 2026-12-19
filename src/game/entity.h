@@ -199,6 +199,9 @@ class Entity : public EntityWorldProxy {
 	// Assumes that object is hooked to World
 	virtual void think() {}
 	virtual void nextFrame();
+	// fin27: called by World just before this entity takes the place of `old` (replaceMyself);
+	// state that changed after this entity was made can be taken over here
+	virtual void takeOverFrom(Entity &old) {}
 
   protected:
 	virtual void onFireEvent(const int3 &projectile_offset) {}

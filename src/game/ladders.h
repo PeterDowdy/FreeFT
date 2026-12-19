@@ -127,5 +127,9 @@ bool climbRunsAtOnce(OrderTypeId);
 // fin26: orders that are retail queued commands with the reaction delay (move 0, attack 2, pick up
 // 3, use 4, stances 8 / 9 / 10; combat_rules.h retailCommandDelay)
 bool retailCommandDelayed(OrderTypeId);
+// fin27: commands after which the dispatcher clears the SentryAI's current and commanded targets
+// (flag [esp+0x13] set by commands 0 move, 3 pick up, 4 use, 0x16 use item on, 0x17 use skill on;
+// 0x576c8a -> brain 0x108 (SentryAI) -> 0x2c4 = 0x53edb0). FreeFT: move, track, interact.
+bool commandClearsSentryTargets(OrderTypeId);
 
 }

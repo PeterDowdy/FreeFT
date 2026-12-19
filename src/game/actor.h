@@ -530,6 +530,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void nextFrame() override;
 
 	void updateArmour();
+	void copyUnitState(const Actor &);
+	void takeOverFrom(Entity &old) override;
 
 	void lookAt(const float3 &pos, bool at_once = false);
 

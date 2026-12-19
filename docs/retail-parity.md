@@ -50,9 +50,7 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 ### Open at the time of writing
 
-| Area | Difference | Next step |
-|---|---|---|
-| Inventory | Putting on or taking off armour while the unit climbs or walks still stops the walk, or waits for the end of the climb. Retail does it at once and the move goes on (commands 6 / 7: 0x555b50 -> 0x5546b0, 0x555ac0; neither touches the path). Weapons, ammo, other items and drops are done at once (fin26). | FreeFT changes the unit's sprite by replacing the actor (`Actor::updateArmour`), which drops its orders; the new actor would have to take over the running move. |
+None.
 
 ### FreeFT's own formats and tools
 

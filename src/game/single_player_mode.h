@@ -607,6 +607,9 @@ class SinglePlayerMode : public GameMode {
 	void setAutoAttack(EntityRef attacker, EntityRef target, Maybe<AttackMode> mode,
 					   bool kick_special, float ap_cost);
 	void clearAutoAttack(EntityRef attacker) { m_auto_attacks.erase(attacker); }
+	// fin27: SentryAI 0x2c4 (0x53edb0) after a move / pick-up / use command: the commanded target
+	// (the persistent attack) and the current sentry target are dropped
+	void clearSentryTargets(EntityRef unit);
 	bool hasAutoAttack(EntityRef attacker) const { return m_auto_attacks.count(attacker) > 0; }
 	EntityRef autoAttackTarget(EntityRef attacker) const {
 		auto it = m_auto_attacks.find(attacker);

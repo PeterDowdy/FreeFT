@@ -208,9 +208,14 @@ void World::simulate(double time_diff) {
 		int old_uid = -1;
 
 		if(index != -1) {
-			const Entity *entity = m_entity_map[index].ptr;
-			if(entity)
+			Entity *entity = m_entity_map[index].ptr;
+			if(entity) {
 				old_uid = entity->m_unique_id;
+				// fin27: the replacement takes over what the old entity did meanwhile (an armour
+				// swap keeps the running move, Actor::takeOverFrom)
+				if(pair.first.get())
+					pair.first.get()->takeOverFrom(*entity);
+			}
 			m_entity_map.remove(index);
 		}
 
