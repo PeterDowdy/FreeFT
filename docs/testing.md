@@ -36,7 +36,7 @@ The other options run one group of checks and exit. `<map>` is a map file name s
 
 | Option | What it checks |
 |---|---|
-| `--items <map>` | Retail item rules (chems and books, natural punches / kicks and melee modes, traps and their disarming), the SentryAI state across a save, the attack command (out-of-reach targets, refusal message, run bit, turn-based approach AP), and the turn-based move AP paid step by step: the walk stops where the AP, or the Alt-click reserve of the weapon mode's AP, run out, and a move stopped by the player, a hit, a blocker or a save and load keeps the AP of the steps not taken |
+| `--items <map>` | Retail item rules (chems and books, natural punches / kicks and melee modes, traps and their disarming), the SentryAI state across a save, the attack command (out-of-reach targets, refusal message, run bit, turn-based approach AP), and the turn-based move AP paid step by step: the walk stops where the AP, or the Alt-click reserve of the weapon mode's AP, run out, and a move stopped by the player, a hit, a blocker or a save and load keeps the AP of the steps not taken. An AI unit's turn-based move is paid the same way from its enemy-turn AP (nothing up front, it stops where they run out), and its turn ends once it is out of AP or has nothing left to do |
 | `--encounters <map>` | A random encounter with four forces on a missionY map (e.g. `missionY01.xml`): each force's own player and team by its alignment (good on the squad's side, bad, critter), the all-hostile team matrix, two forces fighting each other, and a mid-mission save / load keeping it all |
 | `--specials <map>` | World-map specials and traders: each fires only in its own world-map cell, the marker and its save |
 | `--reentry <map>` | Leave a location map and come back: it is as it was left (units, bodies, doors, containers, triggers) |
@@ -45,7 +45,7 @@ The other options run one group of checks and exit. `<map>` is a map file name s
 | `--bunker-vehicles <map>` | Bunker vehicles: no shared motor pool, arrival in a vehicle (slot, riders inside, facing away from the spawn), hits never hurt the crew, crew ejected unhurt |
 | `--endings <map\|all>` | Plays each campaign mission's triggers to its success ending |
 | `--navi <map\|all>` | Every actor stands on its navigation map and can reach its route |
-| `--ladders <map\|all>` | Climbs every ladder of the map up and down |
+| `--ladders <map\|all>` | Climbs every ladder of the map up and down. On the first ladder of each map, a turn-based climb pays 1 AP per tile, stops on the ladder where the AP run out (the unit hangs there), and goes on up or down with the next move |
 | `--arrivals <map\|all>` | Squad arrival placement: spawn slots, ring search, the vehicle |
 | `--npcs <map>` | Every actor has its retail sprite (unique actors, armour combos), a Looter takes its tagged item from a corpse, a Glowing One squad member doses NPCs |
 | `--help` | Usage, with every option above |
