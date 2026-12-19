@@ -177,7 +177,43 @@ namespace retail {
 		return -1;
 	}
 
-	int rankIndexForLevel(int level) { return clamp(1 + (max(level, 1) - 1) / 2, 1, rank_count - 1); }
+	int playerRankIndex(int cha, int missions, int rep, int brown_noser) {
+		// 0x56cb13..0x56cba4. C++ '/' truncates toward zero like the exe's cdq/sar pairs.
+		int rep_bonus = clamp(rep / 300, -3, 3);
+		int rank = (cha / 2 + missions + rep_bonus - 1) / 2 + brown_noser;
+		return clamp(rank, 1, rank_count - 1);
+	}
+
+	void firstAidHealRange(int skill, int healer_ranks, bool crit, int &out_min, int &out_max) {
+		int a = max(0, skill) * 35 / 100;
+		out_min = a * 75 / 100 + 4 * healer_ranks;
+		out_max = a * 125 / 100 + 4 * healer_ranks;
+		if(crit)
+			out_min *= 2, out_max *= 2;
+	}
+
+	void doctorHealRange(int skill, int healer_ranks, int &out_min, int &out_max) {
+		int a = max(0, skill) * 35 / 100;
+		out_min = a + 4 * healer_ranks;
+		out_max = a * 166 / 100 + 4 * healer_ranks;
+	}
+
+	int healRoll(int min_hp, int max_hp, int heal_rate, float u1, float u2) {
+		int p = max(0, 10 * heal_rate - 10);
+		min_hp += min_hp * p / 100;
+		max_hp += max_hp * p / 100;
+		double n = std::sqrt(-2.0 * std::log(std::clamp(double(u1), 1e-6, 1.0))) *
+				   std::cos(3.14159265358979 * double(u2));
+		double v = double(min_hp) + double(max_hp - min_hp) * (0.5 + n / 8.0);
+		v = std::clamp(v, double(min_hp), double(max_hp));
+		return int(v);
+	}
+
+	int recruitRankIndex(int esh_rank, int missions, int brown_noser) {
+		// 0x56cc19..0x56cc75: _ftol(rank + missionscom * 0.5)
+		int rank = int(double(esh_rank) + double(missions) * 0.5) + brown_noser;
+		return clamp(rank, 1, rank_count - 1);
+	}
 
 	int recruitTierRankIndex(int tier) {
 		// Initiate, Senior Initiate, Squire, Knight, Paladin, Paladin Commander
@@ -186,13 +222,15 @@ namespace retail {
 	}
 
 	const char *reputationTitle(int rep) {
+		// 0x6300b0 over the table at 0x8a8f68 (positive: first rep > threshold; zero and
+		// negative: last rep <= threshold). Names from locale/game/misc.txt.
 		if(rep > 0) {
 			if(rep > 1000)
-				return "Savior of the Wasteland";
+				return "Savior Of The Wasteland";
 			if(rep > 600)
-				return "Guardian of the Wastes";
+				return "Guardian Of The Wastes";
 			if(rep > 300)
-				return "Shield of Hope";
+				return "Shield Of Hope";
 			if(rep > 100)
 				return "Defender";
 			return "Warrior";
@@ -200,9 +238,9 @@ namespace retail {
 		if(rep <= -1000)
 			return "Demon Spawn";
 		if(rep <= -600)
-			return "Scourge of the Wastes";
+			return "Scourge Of The Wastes";
 		if(rep <= -300)
-			return "Sword of Despair";
+			return "Sword Of Despair";
 		if(rep <= -100)
 			return "Betrayer";
 		return "Warrior";

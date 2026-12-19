@@ -526,9 +526,9 @@ void testRetailCharacterRules() {
 	// Brotherhood ranks & reputation titles (exe @0x4a8f30 / @0x4a8f6c)
 	CHECK(string(retail::rankName(0)) == "Civilian" && string(retail::rankName(13)) == "General");
 	CHECK(retail::rankIndex("Knight Commander") == 8 && retail::rankIndex("Elder") == -1);
-	CHECK(retail::rankIndexForLevel(1) == 1 && retail::rankIndexForLevel(99) == 13);
-	CHECK(string(retail::reputationTitle(1001)) == "Savior of the Wasteland");
-	CHECK(string(retail::reputationTitle(1000)) == "Guardian of the Wastes");
+	CHECK(retail::playerRankIndex(3, 0, 0, 0) == 1 && retail::playerRankIndex(3, 99, 0, 0) == 13);
+	CHECK(string(retail::reputationTitle(1001)) == "Savior Of The Wasteland");
+	CHECK(string(retail::reputationTitle(1000)) == "Guardian Of The Wastes");
 	CHECK(string(retail::reputationTitle(100)) == "Warrior");
 	CHECK(string(retail::reputationTitle(-99)) == "Warrior");
 	CHECK(string(retail::reputationTitle(-100)) == "Betrayer");
@@ -2062,6 +2062,126 @@ static void testRetailSpriteColors() {
 	CHECK(retailPrefabSoldier(retailPrefabs()[2]).colors == retailPrefabColors(retailPrefabs()[2]));
 	g_passed++; printf("  PASS\n"); }
 
+// retail_lab/FINDINGS.md ROUND 3: rank (R3.2), night hit chance (R3.5).
+static void testRules6RetailRound3() {
+	printf("testRules6RetailRound3...\n");
+	using namespace game;
+	// R3.2 rank, measured on Mick (CH/2 = 1): Rep 100, missionscom -> rank
+	const int mc[][2] = {{0, 1},  {2, 1},  {3, 1},	{4, 2},	  {5, 2},	{6, 3},	  {7, 3},
+						 {8, 4},  {10, 5}, {12, 6}, {16, 8}, {20, 10}, {26, 13}};
+	for(auto &m : mc)
+		CHECK(retail::playerRankIndex(3, m[0], 100, 0) == m[1]);
+	// missionscom 2, Rep -> rank
+	const int rp[][2] = {{400, 1},	{1000, 2}, {1500, 2}, {2000, 2},
+						 {4000, 2}, {-1000, 1}, {-3000, 1}};
+	for(auto &r : rp)
+		CHECK(retail::playerRankIndex(3, 2, r[0], 0) == r[1]);
+	// missionscom 3 / 4 at various Rep
+	const int r34[][3] = {{300, 2, 2},	{700, 2, 3},   {1500, 3, 3},
+						  {3000, 3, 3}, {-300, 1, 1}, {-2000, 1, 1}};
+	for(auto &r : r34) {
+		CHECK(retail::playerRankIndex(3, 3, r[0], 0) == r[1]);
+		CHECK(retail::playerRankIndex(3, 4, r[0], 0) == r[2]);
+	}
+	CHECK(retail::playerRankIndex(3, 3, 1000, 0) == 3);
+	CHECK(retail::playerRankIndex(3, 6, 6000, 0) == 4);
+	// Negative reputation does subtract (BOS.exe clamps the term to -3): measured 8 @ -1000 -> 2
+	CHECK(retail::playerRankIndex(3, 8, -1000, 0) == 2);
+	// Brown Noser (+1) at missionscom 2 -> 2; the clamp to 13 comes last
+	CHECK(retail::playerRankIndex(3, 2, 100, 1) == 2);
+	CHECK(retail::playerRankIndex(3, 40, 2000, 2) == 13);
+	// Recruits: ESH Rank + missionscom / 2 (truncated)
+	CHECK(retail::recruitRankIndex(2, 3, 0) == 3);
+	CHECK(retail::recruitRankIndex(0, 0, 0) == 1);
+	// Reputation titles (measured: -300 Sword, 300 Defender, 400 Shield, 700 Guardian, 1500 Savior)
+	CHECK(string(retail::reputationTitle(-300)) == "Sword Of Despair");
+	CHECK(string(retail::reputationTitle(0)) == "Warrior");
+	CHECK(string(retail::reputationTitle(300)) == "Defender");
+	CHECK(string(retail::reputationTitle(400)) == "Shield Of Hope");
+	CHECK(string(retail::reputationTitle(700)) == "Guardian Of The Wastes");
+	CHECK(string(retail::reputationTitle(1500)) == "Savior Of The Wasteland");
+
+	// R3.5 night: MP5 (Short), skill 77 + bought 20 -> same rig as §4, target AC 22.
+	// Day PE5 (round 1) and night PE5 / PE8 (round 3), d in tiles.
+	CHECK(retailLightFactor(false, 0) == 1.0f);
+	CHECK(std::abs(retailLightFactor(true, 0) - 0.49f) < 1e-6f);
+	CHECK(std::abs(retailLightFactor(true, 1) - 0.69f) < 1e-6f);
+	CHECK(retailLightFactor(true, 3) == 1.0f);
+	HitChanceParams p;
+	p.skill = 77;
+	p.target_ac = 22;
+	p.perception = 5;
+	const int day[][2] = {{2, 74}, {3, 67}, {4, 59}, {5, 55}, {6, 55}, {8, 51}, {10, 39}, {12, 27}};
+	const int night[][2] = {{2, 74}, {3, 67}, {4, 57}, {5, 47}, {6, 41}, {8, 29}, {10, 17}, {12, 5}};
+	for(auto &d : day) {
+		p.distance = float(d[0]) * world_units_per_retail_tile;
+		p.light = 1.0f;
+		CHECK(retailHitChance(p) == d[1]);
+	}
+	for(auto &d : night) {
+		p.distance = float(d[0]) * world_units_per_retail_tile;
+		p.light = retail_night_light;
+		CHECK(retailHitChance(p) == d[1]);
+	}
+	p.perception = 8;
+	p.distance = 10.0f * world_units_per_retail_tile;
+	CHECK(retailHitChance(p) == 28);
+	p.distance = 14.0f * world_units_per_retail_tile;
+	CHECK(retailHitChance(p) == 4);
+
+	// R3.3 world map: 20 game minutes per retail frame; Bunker Alpha -> Brahmin Wood (149 px)
+	// took a median ~160 game hours on foot.
+	float fpp = retailWorldMapFramesPerPixel(1.0f, false);
+	float leg_hours = 149.0f * fpp * float(retail_wm_minutes_per_frame) / 60.0f;
+	CHECK(leg_hours > 150.0f && leg_hours < 170.0f);
+	CHECK(retailWorldMapFramesPerPixel(3.0f, false) < fpp / 2.9f); // vehicles: fewer frames
+	CHECK(retailWorldMapFramesPerPixel(1.0f, true) < fpp);		  // Pathfinder
+	CHECK(retailWorldMapVehicleSpeed("None (On Foot)") == 1.0f);
+	CHECK(retailWorldMapVehicleSpeed("APC") == 2.0f && retailWorldMapVehicleSpeed("Hummer") == 3.0f);
+	// Encounter roll per frame on foot (B = 50): 0.035; per pixel it does not depend on V
+	CHECK(std::abs(retailEncounterChancePerFrame(retailWorldMapSpeedFactor(1.0f, false)) - 0.035f) <
+		  1e-6f);
+	float per_px_foot = retailEncounterChancePerFrame(retailWorldMapSpeedFactor(1.0f, false)) * fpp;
+	float per_px_car = retailEncounterChancePerFrame(retailWorldMapSpeedFactor(3.0f, false)) *
+					   retailWorldMapFramesPerPixel(3.0f, false);
+	CHECK(std::abs(per_px_foot - per_px_car) < 1e-5f);
+	CHECK(std::abs(retailExtraForceChance() - 0.2f) < 1e-6f);
+	// YES/NO prompt: rand % 100 < best Outdoorsman (rand % 50 for all-good groups)
+	CHECK(retailEncounterAsks(1234, 35, false) && !retailEncounterAsks(1235, 35, false));
+	CHECK(retailEncounterAsks(1240, 41, true) && !retailEncounterAsks(1240, 40, false));
+	CHECK(retailEncounterAsks(99, 100, false));
+
+	// R3.7 skills (measured "~0.6 x skill"; the exe range mean is ~0.7 x skill). Roll: d100 <= min(skill, 95), so 100% fails on 96..100.
+	CHECK(retail::skillRollSucceeds(100, 95) && !retail::skillRollSucceeds(100, 96));
+	CHECK(retail::skillRollSucceeds(20, 20) && !retail::skillRollSucceeds(20, 21));
+	// Lockpick: Chance to Unlock is subtracted (chest 10, skill 23 -> 13%; door 999 never)
+	CHECK(!retail::skillRollSucceeds(23 - 10, 14) && retail::skillRollSucceeds(103 - 10, 50));
+	CHECK(!retail::skillRollSucceeds(103 - 999, 1));
+	// First Aid heals measured on a 130-HP target: 20% -> 12, 50% -> 30/33, 100% -> 63
+	const int fa[][3] = {{20, 12, 12}, {50, 30, 33}, {100, 63, 63}};
+	for(auto &f : fa) {
+		int lo, hi;
+		retail::firstAidHealRange(f[0], 0, true, lo, hi);
+		CHECK(lo <= f[1] && f[2] <= hi);
+	}
+	int lo, hi;
+	retail::firstAidHealRange(100, 0, true, lo, hi);
+	CHECK(lo == 52 && hi == 86);
+	retail::firstAidHealRange(100, 1, false, lo, hi);
+	CHECK(lo == 26 + 4 && hi == 43 + 4);
+	retail::doctorHealRange(60, 0, lo, hi);
+	CHECK(lo == 21 && hi == 34);
+	// heal roll stays in range; the mean draw (u2 = 0.5 -> n = 0) is the middle
+	CHECK(retail::healRoll(52, 86, 1, 0.5f, 0.5f) == 69);
+	for(float u1 : {0.0001f, 0.3f, 1.0f})
+		for(float u2 : {0.0f, 0.5f, 1.0f}) {
+			int v = retail::healRoll(10, 16, 1, u1, u2);
+			CHECK(v >= 10 && v <= 16);
+		}
+	// AP: First Aid 10, Doctor 15, Lockpick 2 (ActionTypes 0x8a8a30, measured R3.7)
+	CHECK(ap_cost::firstAid() == 10 && ap_cost::doctor() == 15 && ap_cost::lockpick() == 2);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2097,6 +2217,7 @@ int main() {
 	testRetailMessageGate();
 	testRetailBarterRules();
 	testRetailSpriteColors();
+	testRules6RetailRound3();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

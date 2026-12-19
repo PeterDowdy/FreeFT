@@ -114,6 +114,12 @@ struct SoldierRPG {
 	int level_hp = -1;
 	// Retail levSincePerk counter; new characters start at 1 (exe 0x607bf9)
 	int levels_since_perk = 1;
+	// Retail actor ESH `missionscom`: +1 for each "Mission Complete" trigger action (the player's
+	// own character always, other squad members with a 25% chance; BOS.exe 0x56ce20).
+	int missions_completed = 0;
+	// Retail actor ESH `Rank` of a recruit (rank index); -1 = the player's own character, whose
+	// rank is computed from CH, missionscom and reputation (character_rules playerRankIndex).
+	int esh_rank = -1;
 	// Retail skills = SPECIAL formula + tags + traits + bought (see character_rules.h);
 	// these defaults are the formula values for the default 6/6/6/5/6/7/5 soldier.
 	int skills[skill_count] = {33, 14, 14, 56, 46, 28, 54, 12, 21,
@@ -153,9 +159,10 @@ struct SoldierRPG {
 	// Retail skill items: First Aid Kit (5 uses), Doctor's Bag (4 uses). Remaining uses of the
 	// kit currently opened by this soldier.
 	int first_aid_kit_uses = 0, doctors_bag_uses = 0;
-	// Retail `Bandaged` status (stat.txt: "bandaged to the point where First Aid is no longer
-	// possible"). Interpretation: set by a successful First Aid, cleared by new damage or rest.
-	bool bandaged = false;
+	// Retail bandage counter (actor+0x285): +1 per First Aid success, -1 per Doctor success;
+	// at 3 the soldier is "fully Bandaged" and First Aid is refused (0x57ded0). Retail natural
+	// healing also lowers it (0x57c7ed, not modelled); FreeFT clears it on rest.
+	int bandages = 0;
 	// Retail per-character sentry (Manual p.17-18, catalogue §3.14): mode Off / Defensive /
 	// Aggressive and the accuracy threshold level 0..3 (95/66/33/1%, right-click).
 	// -1 = follow the squad-wide stance.
@@ -257,6 +264,7 @@ struct CampaignState {
 	std::map<string, int> global_vars;
 	int campaign_days = 1;
 	int campaign_hours = 8;
+	int campaign_minutes = 0; // retail clock runs in 20-minute world-map steps
 	float world_map_return_x = -1.0f;
 	float world_map_return_y = -1.0f;
 	vector<string> seen_special_encounters;
@@ -352,6 +360,10 @@ class SinglePlayerMode : public GameMode {
 	int activeBarterSkill() const;
 	string brotherhoodRank() const;
 	int brotherhoodRankIndex() const;
+	// Retail rank of one soldier (computed live; BOS.exe 0x56cae0)
+	int soldierRankIndex(const SoldierRPG &rpg) const;
+	// Retail "Mission Complete" action: missionscom for the squad (BOS.exe 0x68a4ac)
+	void creditMissionComplete();
 	vector<string> unlockedQuartermasterItems() const;
 	string consumePendingGuiOpen();
 	bool repairCampaignVehicle();
@@ -363,6 +375,23 @@ class SinglePlayerMode : public GameMode {
 	bool storeInVehicleTrunk(int inv_idx);
 	bool takeFromVehicleTrunk(int trunk_idx);
 	string pickRegionalRandomEncounter() const;
+
+	// Retail world-map travel (BOS.exe; game/world_map.h). worldMapEntered() adds the 20 minutes
+	// of entering / loading the map. beginWorldMapTravel() starts a leg of `leg_px` retail map
+	// pixels; worldMapTravelStep() moves `px` further along it, advancing the clock 20 minutes
+	// per retail frame and rolling random encounters per frame. When `fired`, travel stops: if
+	// `ask`, show "Do you wish to encounter: <label>?" (YES loads `map`, NO resumes travel);
+	// otherwise load `map` at once. The chosen forces are queued in pending_encounter_force.
+	struct WorldMapEncounter {
+		bool fired = false;
+		bool ask = false;
+		string map;
+		string label;
+	};
+	void worldMapEntered();
+	void beginWorldMapTravel(const string &from_map, const string &to_map, float leg_px);
+	WorldMapEncounter worldMapTravelStep(float px);
+	void advanceCampaignMinutes(int minutes);
 	bool tryTriggerSpecialEncounter(string &out_title, string &out_desc,
 									string *out_map_file = nullptr);
 	WorldFogOfWar &worldFogOfWar() { return campaignState().world_fow; }
@@ -403,8 +432,7 @@ class SinglePlayerMode : public GameMode {
 	// Charged to the squad member `actor` outside real time; false if the AP are missing.
 	bool chargeInteractionAP(EntityRef actor, bool pickup);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
-	// Long skills (First Aid 10, Doctor 15, Repair 15) are capped at the active soldier's max AP,
-	// i.e. they take a full turn for characters with a smaller pool.
+	// Long skills (First Aid 10, Doctor 15, Repair 15) keep their cost; see chargeSkillAP.
 	int skillAPCost(int skill_id) const;
 	// Weapon skill % used for the retail to-hit roll, or -1 if `ref` has no RPG sheet.
 	// `mode_skill` is the retail per-mode skill name (smallGuns, bigGuns, energyWeapons,
@@ -419,6 +447,19 @@ class SinglePlayerMode : public GameMode {
 	// Consumes one use of the retail skill item `kit_id` (first_aid_kit / doctors_bag /
 	// repair_kit) carried by `medic`; opens a new kit from the inventory when needed.
 	bool consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id);
+	// Retail AP charge of a skill use (BOS.exe 0x54877a / 0x570400): First Aid, Doctor and
+	// Repair (type 2) run even with fewer AP than the cost and then take all AP; the others
+	// (type 0) are refused without the full cost. Charged when the action starts, before the
+	// skill resolves, so a missing kit still costs the AP (FINDINGS R3.7). False if refused.
+	bool chargeSkillAP(SoldierRPG &rpg, int skill_id);
+	// Retail First Aid / Doctor (BOS.exe 0x579550) by `medic` on `target`: charges the AP,
+	// consumes a kit use before the roll, rolls (95% cap), heals or fails (First Aid crit fail
+	// injures a location; Doctor failure damages the target 1..9 HP). Returns the retail log
+	// line (reason.txt), empty if nothing happened.
+	string useMedicalSkill(Actor *medic, Actor *target, int skill_id);
+	// Retail Lockpick (BOS.exe 0x5ad3f0): 2 AP per attempt; success iff d100 <= min(skill -
+	// lock difficulty, 95); unlocks a locked door / container, locks an unlocked one.
+	string useLockpick(Actor *user, Entity *target);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
 	// Cycles the Turn Based preference Off (CTB) -> Individual -> Squad; while in combat the
@@ -506,6 +547,8 @@ class SinglePlayerMode : public GameMode {
 	void pushToast(string msg);
 	// Night by the campaign clock (Night Person, Ghost, Night Vision)
 	bool isNight() const;
+	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor)
+	float hitLightFactor(EntityRef attacker) const;
 	void updateNightPerson(SoldierRPG &);
 	string consumeToast();
 	int remainingObjectives() const;
@@ -656,6 +699,8 @@ class SinglePlayerMode : public GameMode {
 	double m_enemy_unit_timer = 0.0;
 	double m_enemy_unit_elapsed = 0.0;
 	float m_travel_hour_accum = 0.0f;
+	float m_wm_leg_px = 0.0f, m_wm_travelled_px = 0.0f, m_wm_frame_accum = 0.0f;
+	float m_wm_from_radius = 0.0f, m_wm_to_radius = 0.0f;
 	vector<int> m_itb_pc_queue;
 	int m_itb_pc_idx = 0;
 	vector<EntityRef> m_itb_unified_queue;
@@ -675,6 +720,17 @@ class SinglePlayerMode : public GameMode {
 	bool m_fast_tb = false;
 	bool m_in_combat = false;
 	double m_combat_quiet_time = 0.0;
+	// Hostiles that took part in the current combat: retail combat does not end while one of
+	// them lives, even out of sight (FINDINGS R3.6).
+	vector<EntityRef> m_combat_engaged;
+	// Hostiles left in view by END CMBT: they do not restart combat until they attack.
+	vector<EntityRef> m_end_combat_ignored;
+	// Retail kill XP earned in turn-based mode, paid when the game returns to real time
+	// (Squad::OnKill 0x4e0617 pools it while the TB flag is set; 0x5071c5 flushes it).
+	int m_tb_kill_xp_pool = 0;
+	void noteEngagedHostiles();
+	bool engagedHostileAlive() const;
+	void flushTBKillXP();
 	void updateCombatState(double time_diff);
 	CombatMode preferredCombatMode() const;
 	// STB: index one past the last queue entry of the current enemy squad.

@@ -404,8 +404,6 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		   !source_actor->isAttacking(ref()))
 			damage *= retail_friendly_fire_scale;
 	}
-	if(rpg && damage >= 1.0f)
-		rpg->bandaged = false;
 	if(rpg && source && source != ref()) {
 		rpg->last_attacker = source;
 		rpg->last_hit_time = world() ? world()->currentTime() : 0.0;
@@ -1146,6 +1144,7 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		aim_zone = 0; // retail per-mode `Can Call Shot`
 	p.aim_zone = aim_zone;
 	if(sp) {
+		p.light = sp->hitLightFactor(ref());
 		p.other_modifier += sp->hitChanceBonus(ref());
 		// Retail difficulty hit term (BOS.exe 0x6179e8), player squad <-> AI teams only
 		if(target->typeId() == EntityId::actor)
