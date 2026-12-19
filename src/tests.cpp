@@ -31,6 +31,7 @@
 #include "game/entity_map.h"
 #include "game/impact.h"
 #include "game/mp_options.h"
+#include "game/mp_screens.h"
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/bunker_roster.h"
@@ -4054,6 +4055,103 @@ static void testMp11RecruitKit() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+static void testMp12ClockScreensSteal() {
+	printf("testMp12ClockScreensSteal\n");
+	// MP world clock (polish12 rule): 3 game ms per world ms in real time, 7 s / groups per TB
+	// turn pass, whole raw ms only (fractions carried)
+	RetailMpClock clock;
+	clock.start(12);
+	CHECK(clock.clock_ms == retailMpClock(12));
+	CHECK(clock.hour() == 12);
+	i64 base = clock.clock_ms;
+	clock.realTime(1.0);
+	CHECK(clock.clock_ms == base + 3000);
+	clock.realTime(0.0004);
+	CHECK(clock.clock_ms == base + 3000); // 0.4 raw ms carried
+	clock.realTime(0.0006);
+	CHECK(clock.clock_ms == base + 3003);
+	clock.realTime(-1.0);
+	CHECK(clock.clock_ms == base + 3003);
+	i64 before = clock.clock_ms;
+	clock.turnPass(2);
+	CHECK(clock.clock_ms == before + retailTurnPassClockRaw(2) * 3);
+	CHECK(retailTurnPassClockRaw(2) == 3500);
+	clock.start(12);
+	clock.realTime(1200.0); // 1 game hour
+	CHECK(clock.hour() == 13);
+
+	// Retail colour codes (polish12 table) for speech and the MP setup lines
+	CHECK(retail_markup::strip("<Fy>Name:<C-> Bob") == "Name: Bob");
+	CHECK(retail_markup::labelColor() == IColor(252, 252, 124));
+	auto rs = retail_markup::runs("<Fy>Game Type:<C-> Assault", IColor(60, 248, 0));
+	CHECK(rs.size() == 2 && rs[0].color == IColor(252, 252, 124) && rs[0].text == "Game Type:" &&
+		  rs[1].color == IColor(60, 248, 0) && rs[1].text == " Assault");
+
+	// Lobby player colours: CharCreate OTHER table by slot (r5_mpB2 host red, client orange)
+	CHECK(mpPlayerColor(0) == IColor(255, 0, 0));
+	CHECK(mpPlayerColor(1) == IColor(255, 135, 0));
+	CHECK(mpPlayerColor(16) == mpPlayerColor(0));
+	vector<string> nicks = {"Bob", "Bobby"};
+	string name, text;
+	CHECK(mpSplitChatLine("Bobby: hi there", nicks, name, text) && name == "Bobby" &&
+		  text == "hi there");
+	CHECK(mpSplitChatLine("Bob: x", nicks, name, text) && name == "Bob" && text == "x");
+	CHECK(!mpSplitChatLine("Bob joined the match.", nicks, name, text));
+
+	// RECRUITS: Game Points cap each recruit; countdown m:ss
+	CHECK(mpRecruitOverCap(15468, 10000) && !mpRecruitOverCap(4065, 10000) &&
+		  !mpRecruitOverCap(10000, 10000) && !mpRecruitOverCap(99999, 0));
+	CHECK(mpRecruitsTimer(120, 10.2) == "1:50" && mpRecruitsTimer(120, 11.0) == "1:49");
+	CHECK(mpRecruitsTimer(120, 500.0) == "0:00");
+	CHECK(mpRecruitsTimer(0, 5.0).empty());
+	if(!mpPremadePool().empty()) {
+		auto order = mpRecruitOrder(mpPremadePool());
+		CHECK(order.size() == mpPremadePool().size());
+		for(int i = 1; i < (int)order.size(); i++)
+			CHECK(mpSoldierCost(mpPremadePool()[order[i - 1]]) >=
+				  mpSoldierCost(mpPremadePool()[order[i]]));
+	}
+	CustomSoldierDef same_a, same_b;
+	same_a.name = "a", same_b.name = "b";
+	vector<CustomSoldierDef> two = {same_a, same_b};
+	auto two_order = mpRecruitOrder(two);
+	CHECK(two_order.size() == 2 && two_order[0] == 0 && two_order[1] == 1); // stable
+
+	// SCORES: a bar per team then its players; no teams: players only
+	vector<MpScoreEntry> entries(3);
+	entries[0].name = "A", entries[0].team = 1;
+	entries[1].name = "B", entries[1].team = 0;
+	entries[2].name = "C", entries[2].team = 1;
+	auto lines = mpScoreLines(entries, 2);
+	CHECK(lines.size() == 5);
+	CHECK(lines[0].team_bar && lines[0].team == 0);
+	CHECK(!lines[1].team_bar && lines[1].entry == &entries[1]);
+	CHECK(lines[2].team_bar && lines[2].team == 1);
+	CHECK(lines[3].entry == &entries[0] && lines[4].entry == &entries[2]);
+	CHECK(mpScoreLines(entries, 0).size() == 3);
+
+	// Lobby list flags replicate (Auto-Select team, host row); older data loads the defaults
+	DeathMatchServer::ClientInfo info;
+	info.team_auto = false;
+	info.is_host = true;
+	info.is_ready = true;
+	auto saver = memorySaver();
+	info.save(saver);
+	auto data = saver.data();
+	auto loader = memoryLoader(data);
+	DeathMatchServer::ClientInfo back;
+	back.load(loader);
+	CHECK(!back.team_auto && back.is_host && back.is_ready);
+	auto old_data = vector<char>(data.begin(), data.end() - 2);
+	auto old_loader = memoryLoader(old_data);
+	DeathMatchServer::ClientInfo old_back;
+	old_back.load(old_loader);
+	CHECK(old_back.team_auto && !old_back.is_host && old_back.is_ready);
+
+	// Steal (decoded 0x4d9a60 / 0x494760 / 0x557500): failed take +15 XP
+	CHECK(retail_steal_fail_xp == 15);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -4128,6 +4226,7 @@ int main() {
 	testPolish12ClockAndLights();
 	testPolish12MarkupColors();
 	testMp11RecruitKit();
+	testMp12ClockScreensSteal();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
