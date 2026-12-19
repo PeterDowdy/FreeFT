@@ -475,6 +475,18 @@ static FRect worldMapAreaRect(const FRect &panel) {
 	return worldMapFramePx(panel, 25.0f, 15.0f, 630.0f, 580.0f);
 }
 
+// Encounter prompt (retail v_r3_enc1): back/Error.zar at frame (199,214), YES / NO btn/small
+// plates (125x24) at (70,167) / (235,167) inside it
+static FRect encounterPromptBoxRect(const FRect &panel) {
+	return worldMapFramePx(panel, 199.0f, 214.0f, 601.0f, 413.0f);
+}
+
+static FRect encounterPromptButtonRect(const FRect &box, int idx) {
+	float s = box.width() / 402.0f;
+	float x = (idx == 0 ? 70.0f : 235.0f) * s, y = 167.0f * s;
+	return FRect(box.x() + x, box.y() + y, box.x() + x + 125.0f * s, box.y() + y + 24.0f * s);
+}
+
 static FRect worldMapSideButtonRect(const FRect &panel, int idx) {
 	float y = 384.0f + float(idx) * 27.0f;
 	return worldMapFramePx(panel, 657.0f, y, 782.0f, y + 24.0f);
@@ -2602,11 +2614,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 580.0f, 290.0f);
-			FRect btn1(float2(panel.x() + 24.0f, panel.ey() - 104.0f),
-					   float2(panel.ex() - 24.0f, panel.ey() - 62.0f));
-			FRect btn2(float2(panel.x() + 24.0f, panel.ey() - 54.0f),
-					   float2(panel.ex() - 24.0f, panel.ey() - 12.0f));
+			FRect box = encounterPromptBoxRect(worldMapPanelRect(vp_size));
+			FRect btn1 = encounterPromptButtonRect(box, 0);
+			FRect btn2 = encounterPromptButtonRect(box, 1);
 			if(pointInRect(mpos, btn1)) {
 				engageEncounter();
 				return;
@@ -8627,8 +8637,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	// Retail date / clock cluster of back/WorldMap.zar (top right, 800x600 frame pixels
 	// (640,8)-(800,116)) at native size: hour dial gui/misc/hourdial/<HH> in the dial glass
 	// (696,52)-(744,76) and the counter strip windows (648-670 day, 673-706 month, 707-750
-	// year, 752-794 time; y 16-38). FreeFT's campaign clock has a day count and the hour only,
-	// so the day window shows the campaign day and the month / year windows stay empty (the
+	// year, 752-794 time HHMM; y 16-38). FreeFT's campaign clock has a day count, hours and
+	// minutes, so the day window shows the campaign day and the month / year windows stay empty (the
 	// retail start date is not in the data).
 	canvas.setScissorRect(none);
 	{
@@ -8647,7 +8657,7 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				  stdFormat("%02d", clamp(state.campaign_days, 0, 99)));
 		font.draw(canvas, frame_px(752.0f, 16.0f, 794.0f, 38.0f),
 				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
-				  stdFormat("%02d00", hour));
+				  stdFormat("%02d%02d", hour, clamp(state.campaign_minutes, 0, 59)));
 	}
 
 	// Right-hand World Map CRT readout panel (inside the black CRT box below the compass dial)
@@ -8893,7 +8903,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	// Top header plates as retail prints them (16_mission1_charsheet): NAME | AGE nn SEX | RACE
 	string name = m_pc ? m_pc->character().name() : string("Rex");
 	string race_str = rpg->race.empty() ? string("Human") : capitalizeWords(rpg->race);
-	string rank_str = sp->brotherhoodRank();
+	// Each soldier's own rank (retail: from the soldier's CH / esh Rank, missions and reputation)
+	string rank_str = game::retail::rankName(sp->soldierRankIndex(*rpg));
 	if(rank_str.empty())
 		rank_str = formatRank(state.rank);
 	auto upper = [](string s) {
@@ -9593,50 +9604,62 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 }
 
 void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
+	// Retail (shot retail_lab v_r3_enc1): the world map stays up, with back/Error.zar (402x199)
+	// over it holding "Do you wish to encounter:\n<forces>?" centred in orange in the CRT and
+	// YES / NO btn/small lamp plates below it.
+	drawWorldMapModal(canvas);
+	canvas.setScissorRect(none);
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 580.0f, 290.0f);
-
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
+	FRect panel = worldMapPanelRect(vp_size);
+	FRect box = encounterPromptBoxRect(panel);
+	if(auto back = res::getGuiTexture("back/Error")) {
+		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box);
+	} else {
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(Color(64, 64, 64)));
+	}
 	canvas.setMaterial({});
-	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.86f, 0.60f, 0.24f, 0.98f), 0.52f);
 
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
-			  {(IColor)FColor(1.0f, 0.78f, 0.28f, 1.0f), ColorId::black},
-			  "WASTELAND ENCOUNTER DETECTED!");
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 48.0f),
-					  float2(panel.ex() - 24.0f, panel.y() + 48.0f),
-					  FColor(0.80f, 0.58f, 0.24f, 0.80f));
-
-	// Retail (locale/game/encounters.txt): "Do you wish to encounter: <forces>?" YES / NO
-	string body = stdFormat("%s %s?", locale::get("encounter_confirm", "Do you wish to encounter:"),
+	float s = box.width() / 402.0f;
+	FRect crt(box.x() + 20.0f * s, box.y() + 30.0f * s, box.ex() - 20.0f * s, box.y() + 126.0f * s);
+	string body = stdFormat("%s\n%s?", locale::get("encounter_confirm", "Do you wish to encounter:"),
 							m_encounter_label.c_str());
-	string wrapped = wrapText(font, body, panel.width() - 48.0f);
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 62.0f),
-			  {(IColor)FColor(0.92f, 0.95f, 0.88f, 1.0f), ColorId::black}, wrapped);
+	// Each line centred, as retail prints it
+	vector<string> lines(1);
+	for(char c : wrapText(font, body, crt.width() - 8.0f)) {
+		if(c == '\n')
+			lines.emplace_back();
+		else
+			lines.back().push_back(c);
+	}
+	float line_h = font.lineHeight();
+	float y0 = crt.center().y - line_h * lines.size() * 0.5f;
+	for(int l = 0; l < (int)lines.size(); l++)
+		font.draw(canvas, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
+				  {Color(232, 160, 96), ColorId::black, HAlign::center, VAlign::center}, lines[l]);
 
-	FRect btn1(float2(panel.x() + 24.0f, panel.ey() - 104.0f),
-			   float2(panel.ex() - 24.0f, panel.ey() - 62.0f));
-	FRect btn2(float2(panel.x() + 24.0f, panel.ey() - 54.0f),
-			   float2(panel.ex() - 24.0f, panel.ey() - 12.0f));
-
-	auto drawBtn = [&](const FRect &r, const char *label, FColor accent) {
-		bool hovered = pointInRect(mpos, r);
+	for(int b = 0; b < 2; b++) {
+		FRect btn = encounterPromptButtonRect(box, b);
+		bool hovered = pointInRect(mpos, btn);
+		if(auto bar = res::getGuiTexture("btn/small/0")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		float led_w = btn.width() * (27.0f / 125.0f);
+		if(auto led = res::getGuiTexture(hovered ? "btn/small/dn" : "btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(
+				FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
+		}
 		canvas.setMaterial({});
-		canvas.addFilledRect(r, hovered ? FColor(0.14f, 0.20f, 0.12f, 0.95f) :
-										  FColor(0.06f, 0.09f, 0.06f, 0.88f));
-		canvas.addRect(r, hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) : accent);
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 12.0f),
-				  {(IColor)FColor(0.95f, 0.98f, 0.90f, 1.0f), ColorId::black}, label);
-	};
-
-	drawBtn(btn1, "[1] YES", FColor(0.95f, 0.45f, 0.30f, 0.90f));
-	drawBtn(btn2, "[2] NO", FColor(0.40f, 0.88f, 0.48f, 0.90f));
+		font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
+				  {hovered ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
+				   HAlign::center, VAlign::center},
+				  b == 0 ? locale::get("genericGui_yes", "YES") : locale::get("genericGui_no", "NO"));
+	}
 }
 
 void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {

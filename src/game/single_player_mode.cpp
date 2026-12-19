@@ -3630,7 +3630,11 @@ int SinglePlayerMode::retailKillXP(const Actor &victim) {
 void SinglePlayerMode::awardKillXP(int amount) {
 	if(campaignState().tough_guy)
 		amount *= 2;
-	awardXP(amount, "Enemy eliminated");
+	if(amount <= 0)
+		return;
+	// Retail kill payout line (e.g. "Gained 1 experience points." - plural kept, as retail)
+	pushToast("Gained " + std::to_string(amount) + " experience points.");
+	awardXP(amount, nullptr);
 }
 
 void SinglePlayerMode::awardXP(int amount, const char *reason, EntityRef only) {
