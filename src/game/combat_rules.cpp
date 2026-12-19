@@ -560,6 +560,43 @@ float aiWanderWaitSeconds(bool stationary, int mobility, bool rand_move, float r
 	return 20.0f - 2.0f * float(mobility);
 }
 
+float aiWanderWaitSeconds(bool stationary, int mobility, bool rand_move, float roll, float pause) {
+	if(!stationary && pause != 0.0f)
+		return pause;
+	return aiWanderWaitSeconds(stationary, mobility, rand_move, roll);
+}
+
+AIWanderStep aiControllerStep(const float v[3], int mobility, bool in_working_zone) {
+	float len = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+	if(std::fabs(v[1]) > 1.0f)
+		return {float(mobility) * 0.1f, 1.0f};
+	float step = in_working_zone ? float(mobility) * (1.0f / 9.0f) * len : len;
+	if(len >= 5.0f && v[1] <= 1.0f && mobility < 9) {
+		float go = step <= len ? step : len;
+		return {float(mobility) * 0.1f, len > 0.0f ? go / len : 0.0f};
+	}
+	return {1.0f, 1.0f};
+}
+
+int aiNextWaypoint(const int *next_list, int count, float roll) {
+	if(count <= 0)
+		return -1;
+	int n = count;
+	int pick = int(roll * float(n));
+	return next_list[std::clamp(pick, 0, n - 1)];
+}
+
+float aiTargetScore(float dist_tiles, int alignment, float threat_record, bool kill_unit_tag,
+					bool visible) {
+	if(alignment >= 0)
+		return 0.0f;
+	float score = threat_record * 0.1f * (1.0f / 3.0f) + (1.0f - dist_tiles * (1.0f / 30.0f)) * 0.5f +
+				  (0.5f - float(alignment) * 0.05f);
+	if(kill_unit_tag)
+		score += 10.0f;
+	return visible ? score : score * 0.25f;
+}
+
 int retailRadiationLevel(int rads) {
 	if(rads < 100)
 		return 0;
