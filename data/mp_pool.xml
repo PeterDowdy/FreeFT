@@ -101,7 +101,7 @@
 		</perks>
 		<equipment weapon_id="pistol_9mm" armour_id="none" ammo_id="ammo_9mm" ammo_count="30"/>
 	</character>
-	<character file="mp_go01" name="mp_go01" race="ghoul" actor_proto="ghoul" sex="1" xp="20000" hp_bonus="35" sprite="GhoulArmour" retail_items="entities/weapons/Pistols/casullRevolver.ent;entities/weapons/Melee/microSledge.ent;entities/items/Armor/ghoulArmor2.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo45Calibre.ent">
+	<character file="mp_go01" name="mp_go01" race="ghoul" actor_proto="ghoul" sex="1" xp="20000" hp_bonus="35" sprite="GhoulArmour" retail_items="entities/weapons/Pistols/casullRevolver.ent;entities/weapons/Melee/microSledge.ent;entities/items/Armor/ghoulArmor2.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo45Calibre.ent" colors="skin 0.627451003 1 0.509803951 0.75 0.5; hair 1 0.941176474 0.0784313753 0.75 0.5">
 		<special ST="6" PE="10" EN="4" CH="1" IN="10" AG="6" LK="5"/>
 		<skills>
 			<skill index="0" value="89"/>
@@ -126,7 +126,7 @@
 		</perks>
 		<equipment weapon_id="pistol_9mm" armour_id="none" ammo_id="ammo_9mm" ammo_count="30"/>
 	</character>
-	<character file="mp_go02" name="mp_go02" race="ghoul" actor_proto="ghoul" sex="0" xp="30000" hp_bonus="40" sprite="GhoulArmour" retail_items="entities/weapons/Rifles/sniperRifle.ent;entities/weapons/Pistols/grenadePistol.ent;entities/items/Armor/ghoulArmor2.ent;entities/weapons/Explosives/dynamite.ent;entities/weapons/Explosives/antiPersonnelMine.ent;entities/items/Ammo/ammo40mmGrenade.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/ultraStimPack.ent">
+	<character file="mp_go02" name="mp_go02" race="ghoul" actor_proto="ghoul" sex="0" xp="30000" hp_bonus="40" sprite="GhoulArmour" retail_items="entities/weapons/Rifles/sniperRifle.ent;entities/weapons/Pistols/grenadePistol.ent;entities/items/Armor/ghoulArmor2.ent;entities/weapons/Explosives/dynamite.ent;entities/weapons/Explosives/antiPersonnelMine.ent;entities/items/Ammo/ammo40mmGrenade.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/ultraStimPack.ent" colors="skin 0.627451003 1 0.509803951 0.75 0.5; hair 1 0.274509817 0.137254909 0.75 0.5; team 0.490196079 0 0.490196079 0.5 0.75">
 		<special ST="5" PE="10" EN="5" CH="1" IN="5" AG="6" LK="5"/>
 		<skills>
 			<skill index="0" value="109"/>
@@ -152,7 +152,7 @@
 		</perks>
 		<equipment weapon_id="sniper_rifle" armour_id="none" ammo_id="ammo_762" ammo_count="30"/>
 	</character>
-	<character file="mp_go03" name="mp_go03" race="ghoul" actor_proto="ghoul" sex="0" xp="20000" hp_bonus="42" sprite="GhoulArmour" retail_items="entities/weapons/Rifles/ak47Rifle.ent;entities/weapons/Blades/ripper.ent;entities/items/Armor/ghoulArmor2.ent;entities/weapons/Pistols/berettaPistol.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo9mmAP.ent;entities/items/Ammo/ammo9mmBall.ent;entities/items/Ammo/ammoSmallCell.ent">
+	<character file="mp_go03" name="mp_go03" race="ghoul" actor_proto="ghoul" sex="0" xp="20000" hp_bonus="42" sprite="GhoulArmour" retail_items="entities/weapons/Rifles/ak47Rifle.ent;entities/weapons/Blades/ripper.ent;entities/items/Armor/ghoulArmor2.ent;entities/weapons/Pistols/berettaPistol.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo9mmAP.ent;entities/items/Ammo/ammo9mmBall.ent;entities/items/Ammo/ammoSmallCell.ent" colors="skin 1 1 1 1 1; hair 0.862745106 0.784313738 0.392156869 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="6" PE="8" EN="7" CH="1" IN="10" AG="3" LK="7"/>
 		<skills>
 			<skill index="0" value="113"/>
@@ -201,7 +201,7 @@
 		</perks>
 		<equipment weapon_id="rifle_m16" armour_id="none" ammo_id="ammo_556" ammo_count="30"/>
 	</character>
-	<character file="mp_hf02" name="mp_hf02" race="human" actor_proto="female" sex="1" xp="4000" hp_bonus="15" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/ithacaShotgun.ent;entities/items/Armor/bosLeather.ent;entities/items/Ammo/ammo12Guage.ent;entities/items/Drugs/stimPack.ent">
+	<character file="mp_hf02" name="mp_hf02" race="human" actor_proto="female" sex="1" xp="4000" hp_bonus="15" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/ithacaShotgun.ent;entities/items/Armor/bosLeather.ent;entities/items/Ammo/ammo12Guage.ent;entities/items/Drugs/stimPack.ent" colors="hair 0.862745106 0.784313738 0.392156869 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="5" PE="10" EN="5" CH="1" IN="5" AG="9" LK="5"/>
 		<skills>
 			<skill index="0" value="95"/>
@@ -225,7 +225,7 @@
 		</perks>
 		<equipment weapon_id="shotgun_combat" armour_id="leather" ammo_id="ammo_12ga" ammo_count="30"/>
 	</character>
-	<character file="mp_hf03" name="mp_hf03" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/ak47Rifle.ent;entities/weapons/Pistols/browningPistol.ent;entities/items/Armor/bosLeather.ent;entities/items/Ammo/ammo9mmJHP.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/stimPack.ent">
+	<character file="mp_hf03" name="mp_hf03" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/ak47Rifle.ent;entities/weapons/Pistols/browningPistol.ent;entities/items/Armor/bosLeather.ent;entities/items/Ammo/ammo9mmJHP.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/stimPack.ent" colors="skin 1 0.784313738 0.470588237 0.75 0.5; hair 1 0.274509817 0.137254909 0.75 0.5; team 0.490196079 0 0.490196079 0.5 0.75">
 		<special ST="6" PE="10" EN="5" CH="1" IN="4" AG="9" LK="5"/>
 		<skills>
 			<skill index="0" value="41"/>
@@ -248,7 +248,7 @@
 		</perks>
 		<equipment weapon_id="rifle_m16" armour_id="leather" ammo_id="ammo_556" ammo_count="30"/>
 	</character>
-	<character file="mp_hf06" name="mp_hf06" race="human" actor_proto="female" sex="1" xp="1000" hp_bonus="5" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/ithacaShotgun.ent;entities/items/Enhancers/superToolKit.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo12Guage.ent">
+	<character file="mp_hf06" name="mp_hf06" race="human" actor_proto="female" sex="1" xp="1000" hp_bonus="5" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/ithacaShotgun.ent;entities/items/Enhancers/superToolKit.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo12Guage.ent" colors="hair 0.176470593 0.137254909 0.0588235296 0.75 0.5; team 0 1 1 0.5 0.5">
 		<special ST="6" PE="6" EN="5" CH="1" IN="8" AG="9" LK="5"/>
 		<skills>
 			<skill index="0" value="75"/>
@@ -271,7 +271,7 @@
 		</perks>
 		<equipment weapon_id="shotgun_combat" armour_id="leather" ammo_id="ammo_12ga" ammo_count="30"/>
 	</character>
-	<character file="mp_hf08" name="mp_hf08" race="human" actor_proto="female" sex="1" xp="330000" hp_bonus="102" sprite="Power" retail_items="entities/weapons/Rifles/plasmaRifle.ent;entities/weapons/Melee/microSledge.ent;entities/items/Armor/bosPower2.ent;entities/items/Drugs/mentatsChem.ent;entities/weapons/Thrown/molotov.ent;entities/items/Ammo/ammoFusionCell.ent;entities/items/Drugs/ultraStimPack.ent">
+	<character file="mp_hf08" name="mp_hf08" race="human" actor_proto="female" sex="1" xp="330000" hp_bonus="102" sprite="Power" retail_items="entities/weapons/Rifles/plasmaRifle.ent;entities/weapons/Melee/microSledge.ent;entities/items/Armor/bosPower2.ent;entities/items/Drugs/mentatsChem.ent;entities/weapons/Thrown/molotov.ent;entities/items/Ammo/ammoFusionCell.ent;entities/items/Drugs/ultraStimPack.ent" colors="hair 0.392156869 0.313725501 0.137254909 0.75 0.5; team 1 1 0 0.75 0.5">
 		<special ST="8" PE="6" EN="6" CH="1" IN="7" AG="8" LK="4"/>
 		<skills>
 			<skill index="0" value="62"/>
@@ -330,7 +330,7 @@
 		</perks>
 		<equipment weapon_id="plasma_rifle" armour_id="power" ammo_id="ammo_micro_fusion" ammo_count="30"/>
 	</character>
-	<character file="mp_hf10" name="mp_hf10" race="human" actor_proto="female" sex="1" xp="2000" hp_bonus="10" sprite="LeatherFemale" retail_items="entities/weapons/SMG/uziSub.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Armor/bosLeather2.ent;entities/items/Enhancers/paramedicsBag.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo9mmBall.ent">
+	<character file="mp_hf10" name="mp_hf10" race="human" actor_proto="female" sex="1" xp="2000" hp_bonus="10" sprite="LeatherFemale" retail_items="entities/weapons/SMG/uziSub.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Armor/bosLeather2.ent;entities/items/Enhancers/paramedicsBag.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo9mmBall.ent" colors="skin 1 0.784313798 0.470588267 0.75 0.5; hair 0.588235319 0.431372583 0.196078449 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="5" PE="7" EN="5" CH="4" IN="8" AG="6" LK="5"/>
 		<skills>
 			<skill index="0" value="47"/>
@@ -354,7 +354,7 @@
 		</perks>
 		<equipment weapon_id="smg_mp5" armour_id="leather" ammo_id="ammo_9mm" ammo_count="30"/>
 	</character>
-	<character file="mp_hf11" name="mp_hf11" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="LeatherFemale" retail_items="entities/weapons/Blades/knife.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent">
+	<character file="mp_hf11" name="mp_hf11" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="LeatherFemale" retail_items="entities/weapons/Blades/knife.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent" colors="skin 0.784313738 0.588235319 0.352941185 0.75 0.5; hair 1 0.274509817 0.137254909 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="7" PE="7" EN="6" CH="1" IN="4" AG="6" LK="6"/>
 		<skills>
 			<skill index="0" value="29"/>
@@ -377,7 +377,7 @@
 		</perks>
 		<equipment weapon_id="pistol_9mm" armour_id="leather" ammo_id="ammo_9mm" ammo_count="30"/>
 	</character>
-	<character file="mp_hf12" name="mp_hf12" race="human" actor_proto="female" sex="1" xp="10000" hp_bonus="30" sprite="MetalFemale" retail_items="entities/weapons/Blades/ripper.ent;entities/weapons/Pistols/colt45Pistol.ent;entities/items/Armor/bosMetal.ent;entities/items/Drugs/voodooChem.ent;entities/weapons/Grenades/fragGrenade.ent;entities/weapons/Grenades/flashGrenade.ent;entities/items/Ammo/ammo45Calibre.ent;entities/items/Ammo/ammoSmallCell.ent;entities/items/Drugs/superStimPack.ent">
+	<character file="mp_hf12" name="mp_hf12" race="human" actor_proto="female" sex="1" xp="10000" hp_bonus="30" sprite="MetalFemale" retail_items="entities/weapons/Blades/ripper.ent;entities/weapons/Pistols/colt45Pistol.ent;entities/items/Armor/bosMetal.ent;entities/items/Drugs/voodooChem.ent;entities/weapons/Grenades/fragGrenade.ent;entities/weapons/Grenades/flashGrenade.ent;entities/items/Ammo/ammo45Calibre.ent;entities/items/Ammo/ammoSmallCell.ent;entities/items/Drugs/superStimPack.ent" colors="skin 0.784313738 0.588235319 0.352941185 0.75 0.5; hair 1 0.941176474 0.0784313753 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="6" PE="6" EN="7" CH="1" IN="5" AG="9" LK="6"/>
 		<skills>
 			<skill index="0" value="73"/>
@@ -402,7 +402,7 @@
 		</perks>
 		<equipment weapon_id="pistol_9mm" armour_id="metal" ammo_id="ammo_9mm" ammo_count="30"/>
 	</character>
-	<character file="mp_hf13" name="CORE_rec_tr01" race="human" actor_proto="female" sex="1" xp="170000" hp_bonus="84" sprite="Power" retail_items="entities/weapons/Heavy/flamerHeavy.ent;entities/items/Armor/bosPower.ent;entities/items/Ammo/ammoFlamer.ent;entities/items/Drugs/ultraStimPack.ent">
+	<character file="mp_hf13" name="CORE_rec_tr01" race="human" actor_proto="female" sex="1" xp="170000" hp_bonus="84" sprite="Power" retail_items="entities/weapons/Heavy/flamerHeavy.ent;entities/items/Armor/bosPower.ent;entities/items/Ammo/ammoFlamer.ent;entities/items/Drugs/ultraStimPack.ent" colors="skin 1 0.509803951 0.509803951 0.75 0.5; hair 0 0 0 1 1; team 1 1 0 0.75 0.5">
 		<special ST="8" PE="8" EN="5" CH="1" IN="7" AG="8" LK="4"/>
 		<skills>
 			<skill index="0" value="37"/>
@@ -430,7 +430,7 @@
 		</perks>
 		<equipment weapon_id="pistol_9mm" armour_id="power" ammo_id="ammo_9mm" ammo_count="30"/>
 	</character>
-	<character file="mp_hf14" name="mp_hf14" race="human" actor_proto="female" sex="1" xp="510000" hp_bonus="95" sprite="Power" retail_items="entities/weapons/Rifles/plasmaRifle.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Armor/bosPower2.ent;entities/weapons/Explosives/acidMine.ent;entities/items/Ammo/ammoFusionCell.ent">
+	<character file="mp_hf14" name="mp_hf14" race="human" actor_proto="female" sex="1" xp="510000" hp_bonus="95" sprite="Power" retail_items="entities/weapons/Rifles/plasmaRifle.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Armor/bosPower2.ent;entities/weapons/Explosives/acidMine.ent;entities/items/Ammo/ammoFusionCell.ent" colors="hair 0.176470593 0.137254909 0.0588235296 0.75 0.5; team 0.588235319 1 0 0.75 0.5">
 		<special ST="6" PE="7" EN="3" CH="5" IN="8" AG="7" LK="4"/>
 		<skills>
 			<skill index="0" value="33"/>
@@ -459,7 +459,7 @@
 		</perks>
 		<equipment weapon_id="plasma_rifle" armour_id="power" ammo_id="ammo_micro_fusion" ammo_count="30"/>
 	</character>
-	<character file="mp_hf15" name="mp_hf15" race="human" actor_proto="female" sex="1" xp="2000" hp_bonus="12" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/huntingRifle.ent;entities/weapons/Blades/scalpel.ent;entities/items/Armor/bosLeather.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Drugs/stimPack.ent">
+	<character file="mp_hf15" name="mp_hf15" race="human" actor_proto="female" sex="1" xp="2000" hp_bonus="12" sprite="LeatherFemale" retail_items="entities/weapons/Rifles/huntingRifle.ent;entities/weapons/Blades/scalpel.ent;entities/items/Armor/bosLeather.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Drugs/stimPack.ent" colors="skin 1 1 0.490196079 0.75 0.5; hair 0 0 0 1 1; team 0.588235319 1 0 0.75 0.5">
 		<special ST="4" PE="10" EN="6" CH="1" IN="8" AG="6" LK="5"/>
 		<skills>
 			<skill index="0" value="63"/>
@@ -483,7 +483,7 @@
 		</perks>
 		<equipment weapon_id="rifle_m16" armour_id="leather" ammo_id="ammo_556" ammo_count="30"/>
 	</character>
-	<character file="mp_hm04" name="mp_hm04" race="human" actor_proto="male" sex="0" xp="7000" hp_bonus="24" sprite="MetalMale" retail_items="entities/weapons/Rifles/sniperRifle.ent;entities/weapons/Heavy/m60Heavy.ent;entities/items/Armor/bosMetal.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Enhancers/firstAidKit.ent">
+	<character file="mp_hm04" name="mp_hm04" race="human" actor_proto="male" sex="0" xp="7000" hp_bonus="24" sprite="MetalMale" retail_items="entities/weapons/Rifles/sniperRifle.ent;entities/weapons/Heavy/m60Heavy.ent;entities/items/Armor/bosMetal.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Enhancers/firstAidKit.ent" colors="hair 0.176470593 0.137254909 0.0588235296 0.75 0.5; team 0.490196079 0 0.490196079 0.5 0.75">
 		<special ST="6" PE="8" EN="6" CH="2" IN="7" AG="8" LK="3"/>
 		<skills>
 			<skill index="0" value="87"/>
@@ -507,7 +507,7 @@
 		</perks>
 		<equipment weapon_id="sniper_rifle" armour_id="metal" ammo_id="ammo_762" ammo_count="30"/>
 	</character>
-	<character file="mp_hm05" name="mp_hm05" race="human" actor_proto="male" sex="0" xp="60000" hp_bonus="50" sprite="Power" retail_items="entities/weapons/Rifles/fnfalRifle.ent;entities/weapons/SMG/grenadeLauncher.ent;entities/items/Armor/bosPower.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Ammo/ammo40mmGrenade.ent">
+	<character file="mp_hm05" name="mp_hm05" race="human" actor_proto="male" sex="0" xp="60000" hp_bonus="50" sprite="Power" retail_items="entities/weapons/Rifles/fnfalRifle.ent;entities/weapons/SMG/grenadeLauncher.ent;entities/items/Armor/bosPower.ent;entities/items/Drugs/superStimPack.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Ammo/ammo40mmGrenade.ent" colors="skin 1 0.784313738 0.470588237 0.75 0.5; hair 0.392156869 0.313725501 0.137254909 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="8" PE="9" EN="5" CH="1" IN="7" AG="9" LK="1"/>
 		<skills>
 			<skill index="0" value="111"/>
@@ -533,7 +533,7 @@
 		</perks>
 		<equipment weapon_id="rifle_m16" armour_id="power" ammo_id="ammo_556" ammo_count="30"/>
 	</character>
-	<character file="mp_hm07" name="mp_hm07" race="human" actor_proto="male" sex="0" xp="80000" hp_bonus="66" sprite="Power" retail_items="entities/weapons/Minigun/heavyMiniGun.ent;entities/weapons/Melee/ironPipe.ent;entities/items/Armor/bosPower.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/ultraStimPack.ent">
+	<character file="mp_hm07" name="mp_hm07" race="human" actor_proto="male" sex="0" xp="80000" hp_bonus="66" sprite="Power" retail_items="entities/weapons/Minigun/heavyMiniGun.ent;entities/weapons/Melee/ironPipe.ent;entities/items/Armor/bosPower.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/ultraStimPack.ent" colors="skin 1 0.784313798 0.470588267 0.75 0.5; hair 0.588235319 0.431372583 0.196078449 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="9" PE="9" EN="7" CH="1" IN="4" AG="8" LK="3"/>
 		<skills>
 			<skill index="0" value="37"/>
@@ -560,7 +560,7 @@
 		</perks>
 		<equipment weapon_id="minigun_avenger" armour_id="power" ammo_id="ammo_556" ammo_count="30"/>
 	</character>
-	<character file="mp_hm08" name="mp_hm08" race="human" actor_proto="male" sex="0" xp="15000" hp_bonus="36" sprite="MetalMale" retail_items="entities/weapons/Minigun/lightMiniGun.ent;entities/items/Armor/bosMetal.ent;entities/items/Ammo/ammo556mm.ent;entities/items/Drugs/superStimPack.ent">
+	<character file="mp_hm08" name="mp_hm08" race="human" actor_proto="male" sex="0" xp="15000" hp_bonus="36" sprite="MetalMale" retail_items="entities/weapons/Minigun/lightMiniGun.ent;entities/items/Armor/bosMetal.ent;entities/items/Ammo/ammo556mm.ent;entities/items/Drugs/superStimPack.ent" colors="skin 0.196078435 0.117647059 0.0392156877 0.75 0.5; hair 0 0 0 1 1">
 		<special ST="7" PE="6" EN="6" CH="4" IN="5" AG="7" LK="5"/>
 		<skills>
 			<skill index="0" value="34"/>
@@ -585,7 +585,7 @@
 		</perks>
 		<equipment weapon_id="minigun_avenger" armour_id="metal" ammo_id="ammo_556" ammo_count="30"/>
 	</character>
-	<character file="mp_hm09" name="mp_hm09" race="human" actor_proto="male" sex="0" xp="0" hp_bonus="0" sprite="LeatherMale" retail_items="entities/items/Enhancers/firstAidKit.ent;entities/weapons/Pistols/berettaPistol.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Ammo/ammo9mmAP.ent">
+	<character file="mp_hm09" name="mp_hm09" race="human" actor_proto="male" sex="0" xp="0" hp_bonus="0" sprite="LeatherMale" retail_items="entities/items/Enhancers/firstAidKit.ent;entities/weapons/Pistols/berettaPistol.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Ammo/ammo9mmAP.ent" colors="skin 1 0.784313738 0.470588237 0.75 0.5; hair 0.176470593 0.137254909 0.0588235296 0.75 0.5">
 		<special ST="4" PE="7" EN="7" CH="1" IN="5" AG="9" LK="7"/>
 		<skills>
 			<skill index="0" value="41"/>
@@ -631,7 +631,7 @@
 		</perks>
 		<equipment weapon_id="pistol_9mm" armour_id="leather" ammo_id="ammo_9mm" ammo_count="30"/>
 	</character>
-	<character file="mp_hm12" name="mp_hm12" race="human" actor_proto="male" sex="0" xp="2000" hp_bonus="14" sprite="LeatherMale" retail_items="entities/weapons/Melee/crowbar.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent">
+	<character file="mp_hm12" name="mp_hm12" race="human" actor_proto="male" sex="0" xp="2000" hp_bonus="14" sprite="LeatherMale" retail_items="entities/weapons/Melee/crowbar.ent;entities/items/Armor/bosLeather.ent;entities/items/Drugs/stimPack.ent" colors="skin 1 0.509803951 0.509803951 0.75 0.5; hair 1 0.941176474 0.0784313753 0.75 0.5; team 1 0 0 0.75 0.5">
 		<special ST="8" PE="5" EN="8" CH="1" IN="4" AG="8" LK="6"/>
 		<skills>
 			<skill index="0" value="37"/>
@@ -685,7 +685,7 @@
 		</perks>
 		<equipment weapon_id="plasma_rifle" armour_id="power" ammo_id="ammo_micro_fusion" ammo_count="30"/>
 	</character>
-	<character file="mp_hm14" name="mp_hm14" race="human" actor_proto="male" sex="0" xp="0" hp_bonus="0" sprite="MetalMale" retail_items="entities/weapons/Explosives/largeMine.ent;entities/weapons/Rifles/cawsShotgun.ent;entities/items/Armor/bosMetal2.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo12Guage.ent;entities/weapons/Explosives/largeMine.ent">
+	<character file="mp_hm14" name="mp_hm14" race="human" actor_proto="male" sex="0" xp="0" hp_bonus="0" sprite="MetalMale" retail_items="entities/weapons/Explosives/largeMine.ent;entities/weapons/Rifles/cawsShotgun.ent;entities/items/Armor/bosMetal2.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo12Guage.ent;entities/weapons/Explosives/largeMine.ent" colors="hair 0.588235319 0.431372553 0.196078435 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="7" PE="7" EN="8" CH="1" IN="5" AG="9" LK="3"/>
 		<skills>
 			<skill index="0" value="41"/>
@@ -708,7 +708,7 @@
 		</perks>
 		<equipment weapon_id="shotgun_combat" armour_id="metal" ammo_id="ammo_12ga" ammo_count="30"/>
 	</character>
-	<character file="mp_hm16" name="mp_hm16" race="human" actor_proto="male" sex="0" xp="80000" hp_bonus="66" sprite="Power" retail_items="entities/weapons/SMG/grenadeLauncher.ent;entities/weapons/Rifles/combatShotgun.ent;entities/items/Armor/bosPower.ent;entities/items/Drugs/ultraStimPack.ent;entities/items/Ammo/ammo12Slug.ent;entities/items/Ammo/ammo40mmGrenade.ent;entities/weapons/Grenades/plasmaGrenade.ent">
+	<character file="mp_hm16" name="mp_hm16" race="human" actor_proto="male" sex="0" xp="80000" hp_bonus="66" sprite="Power" retail_items="entities/weapons/SMG/grenadeLauncher.ent;entities/weapons/Rifles/combatShotgun.ent;entities/items/Armor/bosPower.ent;entities/items/Drugs/ultraStimPack.ent;entities/items/Ammo/ammo12Slug.ent;entities/items/Ammo/ammo40mmGrenade.ent;entities/weapons/Grenades/plasmaGrenade.ent" colors="hair 0 0 0 1 1; team 0.588235319 1 0 0.75 0.5">
 		<special ST="9" PE="8" EN="6" CH="1" IN="6" AG="6" LK="4"/>
 		<skills>
 			<skill index="0" value="80"/>
@@ -735,7 +735,7 @@
 		</perks>
 		<equipment weapon_id="rocket_launcher" armour_id="power" ammo_id="ammo_rocket" ammo_count="30"/>
 	</character>
-	<character file="mp_ra03" name="mp_ra03" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="MetalFemale" retail_items="entities/items/Enhancers/doctorsBag.ent;entities/weapons/Rifles/fnfalRifle.ent;entities/items/Armor/bosMetal2.ent;entities/items/Drugs/ultraStimPack.ent;entities/items/Enhancers/doctorsBag.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Ammo/ammo762mm.ent">
+	<character file="mp_ra03" name="mp_ra03" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="MetalFemale" retail_items="entities/items/Enhancers/doctorsBag.ent;entities/weapons/Rifles/fnfalRifle.ent;entities/items/Armor/bosMetal2.ent;entities/items/Drugs/ultraStimPack.ent;entities/items/Enhancers/doctorsBag.ent;entities/items/Enhancers/firstAidKit.ent;entities/items/Ammo/ammo762mm.ent" colors="skin 1 0.509803951 0.509803951 0.75 0.5; hair 0.588235319 0.431372553 0.196078435 0.75 0.5; team 1 0 0 0.75 0.5">
 		<special ST="6" PE="8" EN="4" CH="1" IN="8" AG="7" LK="6"/>
 		<skills>
 			<skill index="0" value="33"/>
@@ -758,7 +758,7 @@
 		</perks>
 		<equipment weapon_id="rifle_m16" armour_id="metal" ammo_id="ammo_556" ammo_count="30"/>
 	</character>
-	<character file="mp_ra04" name="mp_ra04" race="human" actor_proto="male" sex="0" xp="60000" hp_bonus="70" sprite="Power" retail_items="entities/weapons/Heavy/m60Heavy.ent;entities/weapons/Melee/crowbar.ent;entities/items/Armor/bosPower.ent;entities/items/Drugs/ultraStimPack.ent;entities/items/Ammo/ammo762mm.ent">
+	<character file="mp_ra04" name="mp_ra04" race="human" actor_proto="male" sex="0" xp="60000" hp_bonus="70" sprite="Power" retail_items="entities/weapons/Heavy/m60Heavy.ent;entities/weapons/Melee/crowbar.ent;entities/items/Armor/bosPower.ent;entities/items/Drugs/ultraStimPack.ent;entities/items/Ammo/ammo762mm.ent" colors="skin 0.784313738 0.588235319 0.352941185 0.75 0.5; hair 0.588235319 0.431372553 0.196078435 0.75 0.5; team 0 1 1 0.5 0.5">
 		<special ST="10" PE="6" EN="8" CH="1" IN="4" AG="6" LK="4"/>
 		<skills>
 			<skill index="0" value="87"/>
@@ -784,7 +784,7 @@
 		</perks>
 		<equipment weapon_id="minigun_avenger" armour_id="power" ammo_id="ammo_762" ammo_count="30"/>
 	</character>
-	<character file="mp_ra05" name="mp_ra05" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="RaiderFemale" retail_items="entities/weapons/Grenades/fragGrenade.ent;entities/weapons/SMG/uziSub.ent;entities/items/Armor/raiderArmor2.ent;entities/items/Drugs/stimPack.ent;entities/weapons/Grenades/fragGrenade.ent;entities/items/Ammo/ammo9mmBall.ent">
+	<character file="mp_ra05" name="mp_ra05" race="human" actor_proto="female" sex="1" xp="0" hp_bonus="0" sprite="RaiderFemale" retail_items="entities/weapons/Grenades/fragGrenade.ent;entities/weapons/SMG/uziSub.ent;entities/items/Armor/raiderArmor2.ent;entities/items/Drugs/stimPack.ent;entities/weapons/Grenades/fragGrenade.ent;entities/items/Ammo/ammo9mmBall.ent" colors="skin 0.784313738 0.588235319 0.352941185 0.75 0.5; hair 0.862745106 0.784313738 0.392156869 0.75 0.5; team 1 0 0 0.75 0.5">
 		<special ST="7" PE="9" EN="6" CH="1" IN="3" AG="9" LK="5"/>
 		<skills>
 			<skill index="0" value="41"/>
@@ -830,7 +830,7 @@
 		</perks>
 		<equipment weapon_id="plasma_rifle" armour_id="none" ammo_id="ammo_micro_fusion" ammo_count="30"/>
 	</character>
-	<character file="mp_robby2" name="mp_robby2" race="robot" actor_proto="robot" sex="0" xp="810000" hp_bonus="177" sprite="Humanoid" retail_items="entities/weapons/Minigun/gaussMiniGun.ent;entities/weapons/Heavy/flamerHeavy.ent;entities/items/Enhancers/toolKit.ent;entities/items/Ammo/ammo2mmEC.ent;entities/items/Ammo/ammoFlamer.ent">
+	<character file="mp_robby2" name="mp_robby2" race="robot" actor_proto="robot" sex="0" xp="810000" hp_bonus="177" sprite="Humanoid" retail_items="entities/weapons/Minigun/gaussMiniGun.ent;entities/weapons/Heavy/flamerHeavy.ent;entities/items/Enhancers/toolKit.ent;entities/items/Ammo/ammo2mmEC.ent;entities/items/Ammo/ammoFlamer.ent" colors="skin 1 0.509803951 0.509803951 0.75 0.5; hair 1 0.274509817 0.137254909 0.75 0.5">
 		<special ST="10" PE="8" EN="8" CH="1" IN="5" AG="5" LK="5"/>
 		<skills>
 			<skill index="0" value="109"/>
@@ -853,7 +853,7 @@
 		</perks>
 		<equipment weapon_id="sniper_rifle" armour_id="none" ammo_id="ammo_762" ammo_count="30"/>
 	</character>
-	<character file="mp_sm02" name="mp_sm02" race="mutant" actor_proto="super_mutant" sex="0" xp="100000" hp_bonus="96" sprite="MutantArmour" retail_items="entities/weapons/Heavy/m60Heavy.ent;entities/weapons/Melee/microSledge.ent;entities/items/Armor/mutantArmor2.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/ultraStimPack.ent">
+	<character file="mp_sm02" name="mp_sm02" race="mutant" actor_proto="super_mutant" sex="0" xp="100000" hp_bonus="96" sprite="MutantArmour" retail_items="entities/weapons/Heavy/m60Heavy.ent;entities/weapons/Melee/microSledge.ent;entities/items/Armor/mutantArmor2.ent;entities/items/Ammo/ammo762mm.ent;entities/items/Drugs/ultraStimPack.ent" colors="skin 0.784313798 0.588235319 0.352941185 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="10" PE="9" EN="8" CH="1" IN="3" AG="7" LK="2"/>
 		<skills>
 			<skill index="0" value="33"/>
@@ -879,7 +879,7 @@
 		</perks>
 		<equipment weapon_id="minigun_avenger" armour_id="none" ammo_id="ammo_762" ammo_count="30"/>
 	</character>
-	<character file="mp_sm03" name="mp_sm03" race="mutant" actor_proto="super_mutant" sex="1" xp="80000" hp_bonus="55" sprite="MutantArmour" retail_items="entities/weapons/Rocket/rocketLauncher.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Armor/mutantArmor2.ent;entities/items/Enhancers/paramedicsBag.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Ammo/ammoRocketExplosive.ent">
+	<character file="mp_sm03" name="mp_sm03" race="mutant" actor_proto="super_mutant" sex="1" xp="80000" hp_bonus="55" sprite="MutantArmour" retail_items="entities/weapons/Rocket/rocketLauncher.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Armor/mutantArmor2.ent;entities/items/Enhancers/paramedicsBag.ent;entities/items/Enhancers/fieldMedicKit.ent;entities/items/Ammo/ammoRocketExplosive.ent" colors="skin 0.627451003 1 0.509803951 0.75 0.5; hair 0.176470593 0.137254909 0.0588235296 0.75 0.5; team 1 1 0 0.75 0.5">
 		<special ST="10" PE="7" EN="5" CH="1" IN="6" AG="6" LK="4"/>
 		<skills>
 			<skill index="0" value="29"/>
@@ -905,7 +905,7 @@
 		</perks>
 		<equipment weapon_id="rocket_launcher" armour_id="none" ammo_id="ammo_rocket" ammo_count="30"/>
 	</character>
-	<character file="mp_sm05" name="mp_sm05" race="mutant" actor_proto="super_mutant" sex="1" xp="170000" hp_bonus="84" sprite="MutantArmour" retail_items="entities/weapons/Heavy/flamerHeavy.ent;entities/weapons/Grenades/plasmaGrenade.ent;entities/items/Armor/mutantArmor2.ent;entities/weapons/Melee/ironPipe.ent;entities/items/Ammo/ammoFlamer.ent;entities/weapons/Grenades/plasmaGrenade.ent">
+	<character file="mp_sm05" name="mp_sm05" race="mutant" actor_proto="super_mutant" sex="1" xp="170000" hp_bonus="84" sprite="MutantArmour" retail_items="entities/weapons/Heavy/flamerHeavy.ent;entities/weapons/Grenades/plasmaGrenade.ent;entities/items/Armor/mutantArmor2.ent;entities/weapons/Melee/ironPipe.ent;entities/items/Ammo/ammoFlamer.ent;entities/weapons/Grenades/plasmaGrenade.ent" colors="skin 0.627451003 1 0.509803951 0.75 0.5; hair 0.176470593 0.137254909 0.0588235296 0.75 0.5; team 0.352941185 0.352941185 0.352941185 0.75 1">
 		<special ST="10" PE="7" EN="6" CH="1" IN="2" AG="8" LK="4"/>
 		<skills>
 			<skill index="0" value="37"/>
@@ -955,7 +955,7 @@
 		</perks>
 		<equipment weapon_id="rocket_launcher" armour_id="metal" ammo_id="ammo_rocket" ammo_count="30"/>
 	</character>
-	<character file="mp_tr02" name="mp_tr02" race="human" actor_proto="female" sex="1" xp="4000" hp_bonus="12" sprite="MetalFemale" retail_items="entities/weapons/SMG/p90Sub.ent;entities/items/Enhancers/lockPicks.ent;entities/items/Armor/bosMetal.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo9mmBall.ent">
+	<character file="mp_tr02" name="mp_tr02" race="human" actor_proto="female" sex="1" xp="4000" hp_bonus="12" sprite="MetalFemale" retail_items="entities/weapons/SMG/p90Sub.ent;entities/items/Enhancers/lockPicks.ent;entities/items/Armor/bosMetal.ent;entities/items/Drugs/stimPack.ent;entities/items/Ammo/ammo9mmBall.ent" colors="skin 0.784313738 0.588235319 0.352941185 0.75 0.5; hair 1 0.941176474 0.0784313753 0.75 0.5; team 0.490196079 0 0.490196079 0.5 0.75">
 		<special ST="6" PE="8" EN="3" CH="1" IN="6" AG="10" LK="6"/>
 		<skills>
 			<skill index="0" value="87"/>

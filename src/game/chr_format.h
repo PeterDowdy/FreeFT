@@ -7,6 +7,8 @@
 
 namespace game {
 
+struct SpriteColors;
+
 struct CustomSoldierDef {
 	static constexpr int kNumSpecial = 7;
 	static constexpr int kNumSkills = 15;
@@ -34,6 +36,10 @@ struct CustomSoldierDef {
 	vector<string> items;
 	// Experience carried between MP maps (net.allowXP, 1.27)
 	int xp = 0;
+	// Sprite colours: the premade's retail .ent Base / Skin / Hair / Team (SpriteColors string)
+	// and the CharCreate HAIR / SKIN / OTHER picks (-1: not picked, the segment keeps `colors`)
+	string colors;
+	int color_picks[3] = {-1, -1, -1};
 };
 
 // Retail MP character creator per race (measured in retail 1.27, retail_lab FINDINGS §15):
@@ -70,6 +76,8 @@ void loadSoldier(MemoryStream &, CustomSoldierDef &);
 int soldierMaxHitPoints(const CustomSoldierDef &);
 // Same SPECIAL, skills, perks, traits and race (name and equipment may differ)
 bool sameSoldierSheet(const CustomSoldierDef &, const CustomSoldierDef &);
+// The soldier's sprite colours: `colors` with the HAIR / SKIN / OTHER picks applied
+SpriteColors soldierColors(const CustomSoldierDef &);
 // Splits "a;b;c" retail item lists
 vector<string> splitItemList(Str list);
 
