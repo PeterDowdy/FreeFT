@@ -3402,31 +3402,6 @@ bool SinglePlayerMode::isInCombat() const {
 	return false;
 }
 
-void SinglePlayerMode::registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos) {
-	if(!actor_ref || isValidIndex(findPC(actor_ref)))
-		return;
-	const Actor *actor = m_world.refEntity<Actor>(actor_ref);
-	if(!actor || actor->isDead())
-		return;
-
-	for(auto &route : m_patrol_routes) {
-		if(route.actor_ref == actor_ref) {
-			route.waypoint_pos = waypoint_pos;
-			route.going_to_waypoint = true;
-			route.wait_timer = 0.0;
-			return;
-		}
-	}
-
-	PatrolRoute route;
-	route.actor_ref = actor_ref;
-	route.home_pos = actor->pos();
-	route.waypoint_pos = waypoint_pos;
-	route.going_to_waypoint = true;
-	route.wait_timer = 0.0;
-	m_patrol_routes.push_back(route);
-}
-
 void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 	if(m_mission_complete)
 		return;
@@ -7577,33 +7552,6 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 		if(dummy3_dead && door1 && door1->isLocked())
 			door1->setLocked(false);
-	}
-
-	// Advance NPC patrol waypoints when idle and not in combat
-	if(!m_patrol_routes.empty() && !isTurnBasedMode(combatMode()) && !isInCombat()) {
-		for(size_t i = 0; i < m_patrol_routes.size();) {
-			PatrolRoute &route = m_patrol_routes[i];
-			Actor *actor = m_world.refEntity<Actor>(route.actor_ref);
-			if(!actor || actor->isDead()) {
-				m_patrol_routes.erase(m_patrol_routes.begin() + i);
-				continue;
-			}
-			if(route.wait_timer > 0.0)
-				route.wait_timer = max(0.0, route.wait_timer - time_diff);
-			if(actor->currentOrder() == OrderTypeId::idle && route.wait_timer <= 0.0) {
-				float3 target = route.going_to_waypoint ? route.waypoint_pos : route.home_pos;
-				if(distance(actor->pos(), target) <= 4.0f) {
-					route.going_to_waypoint = !route.going_to_waypoint;
-					route.wait_timer = 2.0;
-				} else {
-					int3 dest((int)std::lround(target.x), (int)std::lround(target.y),
-							  (int)std::lround(target.z));
-					actor->setOrder(POrder(new MoveOrder(dest, false)), false);
-					route.wait_timer = 1.5;
-				}
-			}
-			i++;
-		}
 	}
 
 	// Update proximity landmines

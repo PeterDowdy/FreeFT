@@ -1082,23 +1082,10 @@ string TriggerVM::serializeState() const {
 		emitSep();
 		oss << "SB:" << escapeVmField(kv.first) << '=' << escapeVmField(kv.second);
 	}
-	for(const auto &p : m_multi_patrols) {
-		if(!p.actor_ref.isValid() || p.nodes.size() < 2)
-			continue;
-		auto ms = memorySaver();
-		p.actor_ref.save(ms);
-		CSpan<char> ref_bytes = ms.data();
-		string ref_hex;
-		ref_hex.reserve((size_t)ref_bytes.size() * 2);
-		for(char b : ref_bytes) {
-			char buf[3];
-			std::snprintf(buf, sizeof(buf), "%02X", (unsigned char)b);
-			ref_hex += buf;
-		}
+	for(const auto &[spec, ms] : m_ai_move_states) {
 		emitSep();
-		oss << "MP:" << ref_hex << ',' << p.current_idx << ',' << p.wait_timer;
-		for(const float3 &n : p.nodes)
-			oss << ',' << n.x << ',' << n.y << ',' << n.z;
+		oss << "AM:" << escapeVmField(spec) << ',' << escapeVmField(ms.type) << ','
+			<< escapeVmField(ms.tag);
 	}
 	for(const auto &s : m_speeches_fired) {
 		emitSep();
@@ -1133,7 +1120,7 @@ void TriggerVM::deserializeState(const string &data) {
 	m_timers.clear();
 	m_object_states.clear();
 	m_speech_bindings.clear();
-	m_multi_patrols.clear();
+	m_ai_move_states.clear();
 	m_speeches_fired.clear();
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
@@ -1222,49 +1209,12 @@ void TriggerVM::deserializeState(const string &data) {
 				if(!k.empty())
 					m_speech_bindings[std::move(k)] = std::move(v);
 			}
-		} else if(kind == "MP") {
+		} else if(kind == "AM") {
 			auto parts = splitChar(payload, ',');
-			if(parts.size() >= 9 && (parts.size() - 3) % 3 == 0) {
-				const string &ref_hex = parts[0];
-				if(!ref_hex.empty() && ref_hex.size() % 2 == 0) {
-					vector<char> ref_bytes;
-					ref_bytes.reserve(ref_hex.size() / 2);
-					bool hex_ok = true;
-					for(size_t i = 0; i < ref_hex.size(); i += 2) {
-						char hex[3] = {ref_hex[i], ref_hex[i + 1], '\0'};
-						char *end = nullptr;
-						long v = std::strtol(hex, &end, 16);
-						if(!end || *end != '\0' || v < 0 || v > 255) {
-							hex_ok = false;
-							break;
-						}
-						ref_bytes.push_back((char)(unsigned char)v);
-					}
-					if(hex_ok) {
-						MultiWaypointPatrol patrol;
-						auto ml =
-							memoryLoader(CSpan<char>(ref_bytes.data(), (int)ref_bytes.size()));
-						patrol.actor_ref.load(ml);
-						if(ml.isValid() && patrol.actor_ref.isValid()) {
-							patrol.current_idx = std::atoi(parts[1].c_str());
-							patrol.wait_timer =
-								std::max(0.0, std::strtod(parts[2].c_str(), nullptr));
-							for(size_t i = 3; i + 2 < parts.size(); i += 3) {
-								float x = (float)std::strtod(parts[i].c_str(), nullptr);
-								float y = (float)std::strtod(parts[i + 1].c_str(), nullptr);
-								float z = (float)std::strtod(parts[i + 2].c_str(), nullptr);
-								patrol.nodes.push_back(float3(x, y, z));
-							}
-							if(patrol.nodes.size() >= 2) {
-								if(patrol.current_idx < 0 ||
-								   patrol.current_idx >= (int)patrol.nodes.size())
-									patrol.current_idx = 0;
-								m_multi_patrols.push_back(std::move(patrol));
-							}
-						}
-					}
-				}
-			}
+			if(parts.size() >= 3)
+				m_ai_move_states.emplace_back(
+					unescapeVmField(parts[0]),
+					AIMoveState{unescapeVmField(parts[1]), unescapeVmField(parts[2])});
 		} else if(kind == "S") {
 			string s = unescapeVmField(payload);
 			if(!s.empty())
@@ -1313,7 +1263,9 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 			brains.push_back(brain);
 	}
 
-	if(lo == "player priority - aggression") {
+	if(lo == "player priority - aggression" || lo == "player priority - kill player") {
+		// Kill Player (0x67e600) calls controller vfunc 0x1d8 = 0x528330, the Aggression
+		// setter: it only changes the Aggression (retail quirk)
 		for(auto *brain : brains)
 			brain->setAggression(op.v);
 	} else if(lo == "player priority - move state") {
@@ -1325,26 +1277,28 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 		// Controller +0x21b: who gets the player's AI events (0x531e20)
 		for(auto *brain : brains)
 			brain->setCommunicate(op.v);
-	} else if(lo == "player priority - kill unit" || lo == "player priority - kill player") {
+	} else if(lo == "player priority - kill unit") {
+		// Kill Unit (0x67e990): the tagged unit scores + 10 as a target (0x5206f0)
 		vector<EntityRef> targets;
-		bool kill_squad = lo == "player priority - kill player" && isHumanPlayerRef(other);
-		for(int i = 0; kill_squad && i < sp.pcCount(); i++)
-			if(const PlayableCharacter *p = sp.pcAt(i))
-				targets.push_back(p->entityRef());
-		for(int n = 0; !kill_squad && !other.empty() && n < world.entityCount(); n++) {
+		for(int n = 0; !other.empty() && n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(!a || a->isDead())
-				continue;
-			bool match = lo == "player priority - kill unit" ?
-							 (!a->tag().empty() && actorMatchesTag(a, other)) :
-							 actorMatchesTag(a, other);
-			if(match)
+			if(a && !a->isDead() && !a->tag().empty() && actorMatchesTag(a, other))
 				targets.push_back(a->ref());
 		}
 		for(auto *brain : brains)
 			brain->setPriorityTargets(op.v > 0 ? targets : vector<EntityRef>());
 	}
-	// Mobility (retail Controller +0x21f) has no reader in BOS.exe (store-only).
+	// Mobility (retail Controller +0x21f) is read by the wander destination 0x52bc40 and the
+	// wander wait 0x52b5b0 (ActorBrain::startWander / executeWander); "Player Priority -
+	// Mobility" has no handler in BOS.exe, so the .mis value stays.
+}
+
+const AIMoveState *TriggerVM::aiMoveStateOf(const Actor &actor) const {
+	const AIMoveState *out = nullptr;
+	for(const auto &[spec, state] : m_ai_move_states)
+		if(actorMatchesTag(&actor, spec))
+			out = &state;
+	return out;
 }
 
 static std::array<int, 3> breakableKey(const Breakable &b) {
@@ -1450,7 +1404,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
 	m_waypoints.clear();
-	m_multi_patrols.clear();
+	m_ai_move_states.clear();
 	m_team_ops.clear();
 	m_breakable_states.clear();
 	m_pending_movie.clear();
@@ -1499,6 +1453,16 @@ void TriggerVM::loadForMap(ZStr map_name) {
 				MapWaypoint wp;
 				wp.tag = string(wp_node.tryAttrib("tag", ""));
 				wp.pos = wp_node.tryAttrib<float3>("pos", float3(0.0f, 0.0f, 0.0f));
+				wp.index = wp_node.tryAttrib<int>("index", 0);
+				// "-1" or empty: no successor
+				for(auto &part : splitChar(string(wp_node.tryAttrib("next", "")), ','))
+					if(!part.empty() && std::atoi(part.c_str()) >= 0)
+						wp.next.push_back(std::atoi(part.c_str()));
+				wp.pause = wp_node.tryAttrib<float>("pause", 0.0f);
+				wp.action = string(wp_node.tryAttrib("action", ""));
+				wp.repeat = wp_node.tryAttrib<int>("repeat", 0) != 0;
+				wp.use_dir = wp_node.tryAttrib<int>("use_dir", 0) != 0;
+				wp.angle = wp_node.tryAttrib<float>("angle", 0.0f);
 				m_waypoints.push_back(std::move(wp));
 			}
 		}
@@ -1596,28 +1560,6 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 	recordBreakables(world);
 	if(dt > 1.0)
 		dt = 1.0;
-
-	// Advance multi-node waypoint patrol routes
-	for(size_t i = 0; i < m_multi_patrols.size();) {
-		auto &p = m_multi_patrols[i];
-		const Actor *a = world.refEntity<Actor>(p.actor_ref);
-		if(!a || a->isDead() || p.nodes.size() < 2) {
-			m_multi_patrols.erase(m_multi_patrols.begin() + (ptrdiff_t)i);
-			continue;
-		}
-		float dist_to_cur = distance(a->pos().xz(), p.nodes[p.current_idx].xz());
-		if(dist_to_cur <= 5.0f) {
-			p.wait_timer += dt;
-			if(p.wait_timer >= 1.5) {
-				p.wait_timer = 0.0;
-				p.current_idx = (p.current_idx + 1) % (int)p.nodes.size();
-				sp.registerPatrolWaypoint(p.actor_ref, p.nodes[p.current_idx]);
-			}
-		} else {
-			p.wait_timer = 0.0;
-		}
-		i++;
-	}
 
 	if(m_triggers.empty())
 		return;
@@ -3032,12 +2974,33 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 
 	if(lo == "player move state - stationary" || lo == "player move state - deactivate" ||
 	   lo == "player move state - wander" || lo == "player move state - perimeter" ||
-	   lo == "player move state - follow" || lo == "player move state - flee") {
-		// Retail move states. Deactivate switches the player's units off (like the entity
-		// "deactivated" flag); any other move state switches them on again: mission22
-		// "Trench4_Troops_Activate" / "Corridor_Rob_Activate" are Move State - Stationary on
-		// deactivated players (catalogue §5f.2).
+	   lo == "player move state - follow" || lo == "player move state - flee" ||
+	   lo == "player move state - waypoint") {
+		// Retail move states set the player's Controller Type (controller vfuncs 0x210..0x228
+		// -> 0x20c, which re-runs the type's setup and resets every unit, 0x531850): WayPoint
+		// also sets Move Target Tag = p2 (the route's waypoint tag); the units then walk the
+		// route in MoveWander (ActorBrain::startWander). Deactivate switches the player's units
+		// off (like the entity "deactivated" flag); any other move state switches them on
+		// again: mission22 "Trench4_Troops_Activate" / "Corridor_Rob_Activate" are Move State -
+		// Stationary on deactivated players (catalogue §5f.2).
 		bool deactivate = (lo == "player move state - deactivate");
+		AIMoveState state;
+		state.type = deactivate						   ? "Deactivate" :
+					 lo == "player move state - waypoint" ? "Waypoints" :
+					 lo == "player move state - wander"	   ? "RandomWaypoints" :
+					 lo == "player move state - perimeter" ? "PerimeterZone" :
+					 lo == "player move state - follow"	   ? "Follow" :
+					 lo == "player move state - flee"	   ? "Flee" :
+															 "Stationary";
+		if(lo == "player move state - waypoint" || lo == "player move state - wander" ||
+		   lo == "player move state - follow")
+			state.tag = op.p2;
+		if(!op.p1.empty() && !isHumanPlayerRef(op.p1)) {
+			for(int n = (int)m_ai_move_states.size() - 1; n >= 0; n--)
+				if(ciEquals(m_ai_move_states[n].first, op.p1))
+					m_ai_move_states.erase(m_ai_move_states.begin() + n);
+			m_ai_move_states.emplace_back(op.p1, state);
+		}
 		bool by_player = bool(parseIndexedRef(op.p1, "player_"));
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
@@ -3053,6 +3016,8 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 					a->wakeUp();
 				}
 				a->setOrder(POrder(new IdleOrder()));
+				if(auto *brain = dynamic_cast<ActorBrain *>(a->AI()))
+					brain->setMoveState(state.type, state.tag);
 			}
 		}
 		return;
@@ -3256,123 +3221,6 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "display debrief window and text") {
 		if(!m_debrief_lines.empty())
 			sp.openDebrief();
-		return;
-	}
-
-	if(lo == "player move state - waypoint" || lo == "player move state - patrol") {
-		const Trigger *zone = findZoneTrigger(world, op.p2.empty() ? op.p1 : op.p2);
-		if(!zone && !op.p1.empty() && !op.p2.empty())
-			zone = findZoneTrigger(world, op.p1);
-
-		auto resolveWaypointsForActor = [&](const Actor *a) -> vector<float3> {
-			vector<float3> route;
-			// 1. Prefer real map <waypoint> markers matching op.p2 or op.p1 tag
-			auto collectMatchingWaypoints = [&](const string &key) {
-				if(key.empty())
-					return;
-				for(const auto &wp : m_waypoints) {
-					if(!wp.tag.empty() && (ciEquals(wp.tag, key) || ciContains(wp.tag, key)))
-						route.push_back(wp.pos);
-				}
-			};
-			if(!op.p2.empty())
-				collectMatchingWaypoints(op.p2);
-			if(route.empty() && !op.p1.empty())
-				collectMatchingWaypoints(op.p1);
-			if(route.empty() && !a->tag().empty())
-				collectMatchingWaypoints(a->tag());
-
-			// 2. If map has waypoints but none matched by tag, pick up to 4 nearest waypoints
-			if(route.empty() && !m_waypoints.empty()) {
-				vector<Pair<float, float3>> scored;
-				scored.reserve(m_waypoints.size());
-				for(const auto &wp : m_waypoints) {
-					float d = distance(a->pos().xz(), wp.pos.xz());
-					if(d >= 4.0f && d <= 96.0f)
-						scored.push_back({d, wp.pos});
-				}
-				std::sort(scored.begin(), scored.end(),
-						  [](const auto &lhs, const auto &rhs) { return lhs.first < rhs.first; });
-				for(size_t i = 0; i < scored.size() && i < 4; i++)
-					route.push_back(scored[i].second);
-			}
-
-			// 3. Fall back to named trigger zone center
-			if(route.empty() && zone)
-				route.push_back(zone->boundingBox().center());
-
-			// 4. Final fallback: ±12 unit synthetic offsets
-			if(route.empty()) {
-				static const float3 kFallbackOffsets[] = {
-					float3(12.0f, 0.0f, 0.0f),  float3(-12.0f, 0.0f, 0.0f),
-					float3(0.0f, 0.0f, 12.0f),  float3(0.0f, 0.0f, -12.0f),
-					float3(8.0f, 0.0f, 8.0f),   float3(-8.0f, 0.0f, -8.0f),
-				};
-				for(const float3 &off : kFallbackOffsets) {
-					float3 cand = a->pos() + off;
-					FBox test_box(cand + float3(0.0f, 1.0f, 0.0f),
-								  cand + float3(0.0f, 1.0f, 0.0f) + a->bboxSize());
-					if(world.isInside(test_box)) {
-						route.push_back(cand);
-						break;
-					}
-				}
-				if(route.empty())
-					route.push_back(a->pos() + float3(8.0f, 0.0f, 0.0f));
-			}
-			return route;
-		};
-
-		auto assignPatrol = [&](Actor *a) {
-			a->wakeUp(); // a new move state activates deactivated units
-			vector<float3> nodes = resolveWaypointsForActor(a);
-			if(nodes.empty())
-				return;
-			sp.registerPatrolWaypoint(a->ref(), nodes[0]);
-			if(nodes.size() >= 2) {
-				bool updated = false;
-				for(auto &mp : m_multi_patrols) {
-					if(mp.actor_ref == a->ref()) {
-						mp.nodes = std::move(nodes);
-						mp.current_idx = 0;
-						mp.wait_timer = 0.0;
-						updated = true;
-						break;
-					}
-				}
-				if(!updated) {
-					MultiWaypointPatrol mp;
-					mp.actor_ref = a->ref();
-					mp.nodes = std::move(nodes);
-					mp.current_idx = 0;
-					mp.wait_timer = 0.0;
-					m_multi_patrols.push_back(std::move(mp));
-				}
-			}
-		};
-
-		int registered = 0;
-		if(!op.p1.empty()) {
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(!a || a->isDead())
-					continue;
-				if(actorMatchesTag(a, op.p1)) {
-					assignPatrol(a);
-					registered++;
-				}
-			}
-		}
-		if(registered == 0) {
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(!a || a->isDead())
-					continue;
-				if(isAiFaction(a->factionId()) || !a->tag().empty()) {
-					assignPatrol(a);
-				}
-			}
-		}
 		return;
 	}
 }

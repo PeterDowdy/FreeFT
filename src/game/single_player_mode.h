@@ -80,14 +80,6 @@ struct PlacedMine {
 	bool target_open = false;
 };
 
-struct PatrolRoute {
-	EntityRef actor_ref;
-	float3 home_pos = float3(0.0f, 0.0f, 0.0f);
-	float3 waypoint_pos = float3(0.0f, 0.0f, 0.0f);
-	bool going_to_waypoint = true;
-	double wait_timer = 0.0;
-};
-
 struct SoldierRPG {
 	static constexpr int skill_count = (int)SkillId::count;
 	static const char *skillName(int idx);
@@ -628,7 +620,6 @@ class SinglePlayerMode : public GameMode {
 	void openDebrief(const string &title = "");
 	bool isInCombat() const;
 
-	void registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos);
 	const vector<PlacedMine> &placedMines() const { return m_placed_mines; }
 
 	int livingEnemies() const { return m_living_enemies; }
@@ -776,7 +767,6 @@ class SinglePlayerMode : public GameMode {
 	TriggerVM m_trigger_vm;
 	bool m_debrief_pending = false;
 	string m_debrief_title;
-	vector<PatrolRoute> m_patrol_routes;
 	vector<PlacedMine> m_placed_mines;
 	// Retail per-object "xpflag" (entity+0x189): 0 for every map-placed object (Entity ctor
 	// 0x5e0963, no .mis stores it); entity indices whose flag is set

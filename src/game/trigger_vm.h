@@ -66,13 +66,20 @@ struct TriggerTimer {
 struct MapWaypoint {
 	string tag;
 	float3 pos = float3(0.0f, 0.0f, 0.0f);
+	// Retail WayPoint fields: Waypoint Index, Next Waypoint List (indices; empty: none), Pause
+	// Time, Action ("Look Around", "Magic Low", ...), Repeat Action, Use Direction and facing
+	int index = 0;
+	vector<int> next;
+	float pause = 0.0f;
+	string action;
+	bool repeat = false, use_dir = false;
+	float angle = 0.0f;
 };
 
-struct MultiWaypointPatrol {
-	EntityRef actor_ref;
-	vector<float3> nodes;
-	int current_idx = 0;
-	double wait_timer = 0.0;
+// Move state set on a player's Controller by a "Player Move State - *" trigger action
+// (controller vfuncs 0x210..0x228: Controller Type and, for WayPoint / Follow, Move Target Tag)
+struct AIMoveState {
+	string type, tag;
 };
 
 class TriggerVM {
@@ -123,6 +130,9 @@ class TriggerVM {
 	int firedCount() const { return m_fired_count; }
 	bool isMinimapJammed() const { return m_minimap_jammed; }
 	const vector<MapWaypoint> &waypoints() const { return m_waypoints; }
+	// Latest trigger-set move state of the unit's player (by "player_<N>" or tag); null: the
+	// map's Controller values apply
+	const AIMoveState *aiMoveStateOf(const Actor &) const;
 
 	// Re-applies the team changes (Set Team Alignment Matrix / Change Team / Change Player) made
 	// by triggers before the state was saved: the world is rebuilt from the map on load.
@@ -180,7 +190,7 @@ class TriggerVM {
 	vector<MapWaypoint> m_waypoints;
 	vector<ProtoIndex> m_tagged_item_protos; // protos of the map's retail tagged items
 	int countTaggedItems(const Actor *a) const;
-	vector<MultiWaypointPatrol> m_multi_patrols;
+	vector<std::pair<string, AIMoveState>> m_ai_move_states; // by player spec, in order
 	vector<TriggerOp> m_team_ops; // applied team actions, saved with the state
 	// Damaged / destroyed / switched-off breakables by rounded position (saved with the state:
 	// the world is rebuilt from the map on load): hit points, script state
