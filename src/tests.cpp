@@ -4929,6 +4929,60 @@ static void testCamp16SpecialMarkersConnectDots() {
 	CHECK(mpConnectStatus(false, false, false, false) == MpConnectStatus::lobby);
 	CHECK(mpConnectStatus(true, true, false, false) == MpConnectStatus::wait);
 	CHECK(mpConnectDotX(0) == 331.0f && mpConnectDotX(3) == 361.0f);
+	g_passed++; printf("  PASS\n"); }
+
+static void testAi17SentryLeftovers() {
+	printf("testAi17SentryLeftovers\n");
+	// Flag 0x20: the vehicle the attacker rides (attacker+0x193) counts as the attacker
+	RetailAttackState st;
+	st.target_is_own_vehicle = true;
+	CHECK(retailAttackCheckFlags(st) == attack_bad_target);
+	// Timers 0x53df00: 0.15 s think, 0.075 s engaged, 0.5 s search, 1 s walk-up
+	CHECK(retail_sentry_think_seconds == 0.15 && retail_sentry_engaged_think_seconds == 0.075);
+	CHECK(retail_sentry_search_seconds == 0.5 && retail_sentry_pursue_seconds == 1.0);
+	// Popup turrets: hidden while down or going down; rising / up counts as up; others never
+	CHECK(retailSentryTurretHidden(true, false));
+	CHECK(!retailSentryTurretHidden(true, true));
+	CHECK(!retailSentryTurretHidden(false, false));
+	// A hidden turret is skipped by the general search, an up one is a candidate
+	{
+		std::vector<RetailSentryUnit> enemies(2);
+		enemies[0].id = 7;
+		enemies[0].hidden_turret = true;
+		enemies[0].dist_sq = 1.0f;
+		enemies[1].id = 9;
+		enemies[1].dist_sq = 4.0f;
+		auto r = retailSentrySearch(2, false, -1, false, {}, enemies);
+		CHECK(r.found && r.target == 9);
+		enemies[0].hidden_turret = false;
+		CHECK(retailSentrySearch(2, false, -1, false, {}, enemies).target == 7);
+		// Off: only the commanded target
+		CHECK(!retailSentrySearch(0, false, -1, false, {}, enemies).found);
+		CHECK(retailSentrySearch(0, false, 5, true, {}, enemies).target == 5);
+	}
+	// Think outcomes: face (flags, threshold met), pursue (commanded melee out of reach)
+	CHECK(retailSentryShot(attack_blocked, 80, 33, false, false, 20.0f, 5.0f) ==
+		  RetailSentryShot::face);
+	CHECK(retailSentryShot(attack_bad_range, 80, 33, true, true, 1.0f, 4.0f) ==
+		  RetailSentryShot::pursue);
+	CHECK(retailSentryShot(0, 80, 33, false, false, 20.0f, 5.0f) == RetailSentryShot::fire);
+	// Aimed Torso (zone 6): penalty 0, location Torso (crit bonus 3); unaimed: location none
+	CHECK(retailAimPenalty(aim_zone_aimed_torso) == 0 && retailAimPenalty(0) == 0);
+	CHECK(retailLocationFromAimZone(aim_zone_aimed_torso, 0.9f) == RetailLoc::torso);
+	CHECK(retailLocationFromAimZone(0, 0.9f) == RetailLoc::none);
+	CHECK(retailLocationCritBonus(RetailLoc::torso) == 3 &&
+		  retailLocationCritBonus(RetailLoc::none) == 0);
+	CHECK(retailSentryAimLocation(true, aim_zone_aimed_torso) == aim_zone_aimed_torso);
+	CHECK(retailSentryAimLocation(false, aim_zone_aimed_torso) == 0);
+	// 0x520ac0 step B: the other hand's natural weapon is evaluated (empty Hand1: punch,
+	// empty Hand2: kick, e.g. the deathclaw gore); no kick proto: skipped
+	CHECK(aiOtherHandHasAttackItem(false, 1, true));
+	CHECK(aiOtherHandHasAttackItem(false, 0, false));
+	CHECK(!aiOtherHandHasAttackItem(false, 1, false));
+	CHECK(aiOtherHandHasAttackItem(true, 1, false));
+	// a melee active attack (< 5 tiles) and a usable natural other attack: 30 % swap
+	CHECK(aiSwapsHands(true, true, 1.0f, 1.0f, 0.1f));
+	CHECK(!aiSwapsHands(true, true, 1.0f, 1.0f, 0.5f));
 	g_passed++;
 	printf("  PASS\n");
 }
@@ -5019,6 +5073,7 @@ int main() {
 	testSp16RamHandsPlacement();
 	testMp15NetConfigSayRaces();
 	testCamp16SpecialMarkersConnectDots();
+	testAi17SentryLeftovers();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

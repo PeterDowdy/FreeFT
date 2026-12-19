@@ -161,6 +161,14 @@ struct SoldierRPG {
 	vector<EntityRef> sentry_attackers;
 	// Defensive: "alert you when an enemy is spotted by flashing their character tab".
 	bool sentry_alert = false;
+	// SentryAI runtime state (not saved): the target of the last search (+0x1b9), the next
+	// think (+0x171: 0.15 s, 0.075 s with a target in reach), the next search (+0x1a9: 0.5 s),
+	// the next walk-up step to a commanded melee target (+0x1a5: 1 s) and the aim location of
+	// aimed sentry shots (+0x1b5, FreeFT aim zone; Torso = aim_zone_aimed_torso by default, the
+	// commanded attack's location otherwise; 0x53de60 / 0x53ef20).
+	EntityRef sentry_target;
+	double sentry_next_think = 0.0, sentry_next_search = 0.0, sentry_next_pursue = 0.0;
+	int sentry_aim_zone = 6;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int psycho_int_penalty = 0;
@@ -520,6 +528,7 @@ class SinglePlayerMode : public GameMode {
 	void setAutoAttack(EntityRef attacker, EntityRef target, Maybe<AttackMode> mode,
 					   bool kick_special, float ap_cost);
 	void clearAutoAttack(EntityRef attacker) { m_auto_attacks.erase(attacker); }
+	bool hasAutoAttack(EntityRef attacker) const { return m_auto_attacks.count(attacker) > 0; }
 	// Retail measured stance-change AP: 2 per step (FINDINGS §11).
 	static float stanceChangeAPCost(Stance from, Stance to);
 	bool spendAP(float cost, bool is_weapon_attack = false);
