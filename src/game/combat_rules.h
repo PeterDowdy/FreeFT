@@ -668,6 +668,33 @@ inline bool retailWeaponHasAmmo(bool mode_enabled, int ammo_usage, int loaded) {
 // 0x624cf0: the exe key of the lowest set flag; nullptr for none
 const char *retailAttackFlagKey(int flags);
 
+// ai16: every flag of 0x610d20 from the unit / target state, in one place (as retail does):
+//   0x01 the line trace (0x6e73e0 / 0x519a10) hit something before the target;
+//   0x02 the target is not alive (0x480) or has an empty box (+0x61..+0x6d);
+//   0x04 retailAttackBadWeapon (not a weapon, mode not enabled, CanUseItem fails);
+//   0x08 weapon vfunc 0x68c false (retailWeaponHasAmmo);
+//   0x10 weapon max range (0x6e0) < the distance (0x61bbc0);
+//   0x20 the target is the attacker, its weapon, or the unit at attacker+0x193;
+//   0x40 the attacker climbs (0x378 = 0x541cf0: Climbup / Climbdown / Climb), or param_7 is 0
+//        and it is not in a ready sequence (0x37c = 0x541d80: none, Fidget, Armed, Breathe,
+//        Walk, Run, Burrowed); 0x6115f0 (AI, sentry, hit chance) passes param_7 = 1;
+//   0x80 AP (actor vfunc 0x5a0, +0x289) < the mode's AP cost (weapon vfunc 0x698);
+//   0x200 both arms crippled (0x434(0) / 0x438(0): Rabid hides them) or knocked out (0x450 =
+//        +0xfbb, set with the Fallforward knock-out and its timer +0xfbc);
+//   0x400 the distance < the minimum range (0x6e4).
+// Flags 0x08 / 0x10 / 0x80 / 0x400 need an enabled mode (the caller leaves them false).
+struct RetailAttackState {
+	bool line_blocked = false;
+	bool target_alive = true;
+	bool is_weapon = true, mode_enabled = true, can_use = true;
+	bool has_ammo = true, out_of_range = false, too_close = false;
+	bool target_is_self = false;
+	bool climbing = false, ready = true, skip_ready = true;
+	bool ap_short = false;
+	bool arms_crippled = false, knocked_out = false;
+};
+int retailAttackCheckFlags(const RetailAttackState &);
+
 // SentryAI (vtable 0x80b870, think = vfunc 0x68 = 0x53df00; the per-character sentry) weapon
 // check 0x53fed0: CanUseItem (0x570) on the active item fails -> not ready. Else the attack
 // check 0x6115f0 against the sentry target: flag 0x40 -> not ready; flag 0x08 -> a compatible
@@ -685,10 +712,75 @@ enum class RetailHandSwap { keep, swap, swap_back };
 RetailHandSwap retailSentryHandSwap(bool active_ready, bool own_turn, int active_hand,
 									bool active_is_weapon, bool other_ready);
 
+// --- ai16: SentryAI target search 0x53f480, think 0x53df00, aimed shot (item vfunc 0x684) ---
+
+// SentryAI mode (+0x1ad, vfuncs 0x2c8 / 0x2cc): 0 Off, 1 Defensive, 2 Aggressive
+// (53edd0 / 53ee40 test 0 / 1 with the unit's reaction-fire flag +0xfe8 (vfunc 0x80c) clear).
+// A candidate of the search. `dist_sq`: squared centre distance (the general search);
+// `gap`: centre distance minus 0.25 * (sum of both boxes' x + z extents), at least 0.001
+// (the attackers list).
+struct RetailSentryUnit {
+	int id = -1;
+	bool alive = true;		   // vfunc 0x480
+	bool visible = true;	   // 0x5e31e0: the unit sees it (0x553790)
+	bool hidden_turret = false; // PopupTurret (vfunc 0x140) not popped up (0x7d8 = +0x1e1 clear)
+	float dist_sq = 0.0f, gap = 0.0f;
+};
+struct RetailSentrySearch {
+	int target = -1;	// id of the new target (+0x1b9); -1: none
+	bool found = false; // 0x53f480's result (false: the think stops)
+	bool alert = false; // Defensive saw an enemy (no attacker): GUI notice (0x2b9 vfunc 8)
+};
+// 0x53f480 (run by the think every 0.5 s): (1) the commanded target (+0x1bd, set by a real-
+// time attack order 0x546760 -> vfunc 0x2e0; cleared by 0x2c4 when a hostile hits the unit)
+// if alive and seen; (2) Off: nothing; (3) Defensive: the nearest (gap) living, seen unit of
+// the attackers list (+0x1c5); (4) the nearest (centre) seen, not hidden enemy of the general
+// search (0x4e3fd0: living units of teams hostile to the unit's, alignment < 0, within 100
+// retail units); Defensive then only raises the alert and keeps no target.
+RetailSentrySearch retailSentrySearch(int mode, bool armed, int commanded, bool commanded_ok,
+									  const std::vector<RetailSentryUnit> &attackers,
+									  const std::vector<RetailSentryUnit> &enemies);
+// Radius of the general search (0x53f8a0: 100.0 around the unit) in retail units
+constexpr float retail_sentry_search_radius = 100.0f;
+// Attackers list (vfunc 0x2e4 = 0x53ef80, called by the damage code 0x54c5b3 for a hostile
+// (0x5e6a90) source): each entry that is dead or whose gap exceeds min(range^2, 1600)^0.5
+// (the active weapon's max range, 0x6e0; 40 retail units at most) is dropped, then the
+// attacker is appended unless already listed.
+float retailSentryAttackerKeepRange(float weapon_range);
+// SentryAI think 0x53df00 after the target is found (0x6115f0 flags, chance = byte 0):
+// out of range (0x10): nothing unless it is the commanded target; in range with no living
+// commanded target: nothing below the threshold (+0x1b1, 33 at 0x53de60). A weapon reaching
+// under 3 retail units (0x6e0) drops the range flag; the commanded target counts as chance
+// 100 and, with a weapon under 5 units, is walked up to (every 1 s) while the gap exceeds the
+// range. Then: no flag at all and chance >= threshold -> fire (vfunc 0x4a0), else the unit
+// only turns to face the target (its turn: always in real time). `range` / `gap` in retail
+// units.
+enum class RetailSentryShot { none, pursue, fire, face };
+RetailSentryShot retailSentryShot(int flags, int chance, int threshold, bool is_commanded,
+								  bool commanded_alive, float range, float gap);
+constexpr int retail_sentry_default_threshold = 33;
+// Item vfunc 0x684 (Weapon 0x5da170) "aimed shot": the owner lacks Fast Shot (attribs +0x12a =
+// actor+0xd77, trait 7), the weapon's aimed toggle (+0xd31, set by vfunc 0x67c = 0x5da110 only
+// when the current mode Can Call Shot) is on and the current mode (0x674) Can Call Shot
+// (mode +0x2d). Base items: false.
+inline bool retailWeaponAimedShot(bool fast_shot, bool aimed_on, bool mode_can_call_shot) {
+	return !fast_shot && aimed_on && mode_can_call_shot;
+}
+// SentryAI +0x1b5: the aim location of sentry shots (0x8a8da0 table: 1 Torso .. 8 Right Leg),
+// 1 at 0x53de60, the commanded one by 0x2e0. 0x53fc80 sets it to Torso when the weapon aims and
+// it is 0; the think fires with it when 0x684 holds, else with 0 (not aimed).
+inline int retailSentryAimLocation(bool aimed, int location) {
+	return aimed ? (location == 0 ? 1 : location) : 0;
+}
+
 // BaseAI reaction fire (turn-based). The turn end 0x513490 arms the unit (actor +0xfe8, vfunc
 // 0x808(1)) when BaseAI vfunc 0x2c0 (0x514b00: +0x201 > 0.5) holds and AP / max AP (vfunc
 // 0x5a4 = 0x56ff70: +0x289 / +0xcae) is > 1.0. The TB turn start (0x570260) sets AP to max AP,
 // so only AP above the maximum arms it (retail quirk: practically never).
+// BaseAI +0x201 = the weight (priority) of the demeanour 0x51e520 last picked (the sorted
+// list's top entry, +0x1b9 [3]); also read by 0x51e520 (TB and > 0.6: vfunc 0x598(-1)) and
+// 0x51fa40 (>= 6.5). vfunc 0x2c0 = 0x514b00: weight > 0.5.
+inline bool aiReactionFireReady(float demeanour_weight) { return demeanour_weight > 0.5f; }
 inline bool aiReactionFireArms(bool attack_ready, float ap, float max_ap) {
 	return attack_ready && max_ap > 0.0f && ap / max_ap > 1.0f;
 }

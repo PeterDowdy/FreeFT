@@ -195,7 +195,13 @@ Weapon ActorInventory::handWeapon(int hand) const {
 	const Item &item = m_hands[hand].item;
 	if(!item.isDummy() && item.type() == ItemType::weapon)
 		return Weapon(item);
+	if(handIsKick(hand))
+		return *m_kick_weapon;
 	return m_dummy_weapon;
+}
+
+bool ActorInventory::handIsKick(int hand) const {
+	return hand == 1 && m_kick_weapon && m_hands[1].item.isDummy();
 }
 
 Weapon ActorInventory::secondaryWeapon() const {
@@ -447,5 +453,7 @@ void ActorInventory::load(MemoryStream &sr) {
 }
 
 void ActorInventory::setDummyWeapon(Weapon dummy) { m_dummy_weapon = dummy; }
+
+void ActorInventory::setKickWeapon(Maybe<Weapon> kick) { m_kick_weapon = kick; }
 
 }

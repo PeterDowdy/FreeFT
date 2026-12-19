@@ -586,6 +586,70 @@ static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
 	return failures;
 }
 
+// ai16: empty Hand2 kicks (0x5581a0), attack check flags in one place (0x610d20)
+static int testAi16KickAndFlags(World &world, Actor *actor, SinglePlayerMode &sp) {
+	int failures = 0;
+	auto check = [&](bool ok, const char *what) {
+		printf("  %-60s %s\n", what, ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	const Actor *target = nullptr;
+	for(int n = 0; n < world.entityCount() && !target; n++)
+		if(const Actor *a = world.refEntity<Actor>(n); a && a != actor && !a->isDead())
+			target = a;
+	if(!target || !actor->kickWeapon()) {
+		check(false, "a second unit and a kick weapon");
+		return failures;
+	}
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	Item hand0 = inv.handItem(0), hand1 = inv.handItem(1);
+	int count0 = inv.handEmpty(0) ? 0 : inv.handCount(0), count1 = inv.handEmpty(1) ? 0 : inv.handCount(1);
+	int active = inv.activeHand();
+	inv.unequipHand(0);
+	inv.unequipHand(1);
+
+	inv.setActiveHand(0);
+	check(!inv.handIsKick(0) && inv.weapon() == inv.dummyWeapon(), "empty Hand1: the punch");
+	auto m0 = actor->validateAttackMode(none);
+	check(m0 && *m0 != AttackMode::kick, "empty Hand1 attacks with a punch mode");
+	check(!actor->validateAttackMode(AttackMode::kick), "no kick from an empty Hand1");
+	inv.setActiveHand(1);
+	check(inv.handIsKick(1) && inv.weapon().proto().id == actor->kickWeapon()->id,
+		  "empty Hand2: the natural kick is the attack item");
+	auto m1 = actor->validateAttackMode(none);
+	check(m1 && *m1 == AttackMode::kick, "empty Hand2 attacks in kick mode");
+	check(sp.weaponAPCost(actor, AttackMode::kick, 0) == actor->kickWeapon()->apCost(AttackMode::kick),
+		  "kick AP from the kick proto's mode");
+	check(!(actor->retailAttackFlags(none, *target) & attack_bad_weapon),
+		  "kick: no flag 0x04");
+	actor->addInjuries(Actor::injury_left_leg);
+	check(actor->retailCanAttackWith(false) == RetailUseReason::leg_broken,
+		  "kick with a crippled leg: Leg broken (CanUseItem kick slot)");
+	actor->healInjuries(Actor::injury_left_leg);
+	check(actor->retailCanAttackWith(false) == RetailUseReason::ok, "kick with healthy legs");
+	inv.setActiveHand(0);
+
+	// 0x610d20 flags computed in one place
+	check(actor->retailAttackFlags(none, *actor) & attack_bad_target, "itself: flag 0x20");
+	RetailAttackCheck no_ap;
+	no_ap.ap = 0.0f;
+	check(actor->retailAttackFlags(none, *target, -1, no_ap) & attack_bad_ap, "0 AP: flag 0x80");
+	RetailAttackCheck lots;
+	lots.ap = 100.0f;
+	check(!(actor->retailAttackFlags(none, *target, -1, lots) & attack_bad_ap), "100 AP: no 0x80");
+	actor->addInjuries(Actor::injury_arms);
+	check(actor->retailAttackFlags(none, *target) & attack_too_injured, "both arms: flag 0x200");
+	actor->healInjuries(Actor::injury_arms);
+	check(!(actor->retailAttackFlags(none, *target) & attack_too_injured), "healed arms: no 0x200");
+
+	if(count0 > 0 && inv.find(hand0) != -1)
+		inv.equipHand(inv.find(hand0), 0, count0);
+	if(count1 > 0 && inv.find(hand1) != -1)
+		inv.equipHand(inv.find(hand1), 1, count1);
+	inv.setActiveHand(active);
+	return failures;
+}
+
 // ai15: attack check 0x610d20 flag 0x04 and the SentryAI hand swap 0x53fc80 / 0x53fed0
 static int testAi15AttackCheck(World &world, Actor *actor, SoldierRPG &rpg) {
 	int failures = 0;
@@ -827,6 +891,8 @@ int testRetailItems(const string &map_name) {
 	failures += testRetailUseChecks(world, actor, rpg);
 	actor = world.refEntity<Actor>(ref);
 	failures += testAi15AttackCheck(world, actor, rpg);
+	actor = world.refEntity<Actor>(ref);
+	failures += testAi16KickAndFlags(world, actor, *sp);
 	actor = world.refEntity<Actor>(ref);
 
 	// NPC humanoids: retail punch/kick progression from their converted Attributes

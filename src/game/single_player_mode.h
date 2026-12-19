@@ -153,10 +153,12 @@ struct SoldierRPG {
 	// Aggressive and the accuracy threshold level 0..3 (95/66/33/1%, right-click).
 	// -1 = follow the squad-wide stance.
 	int sentry_mode = -1;
-	int sentry_threshold = 1; // default level undocumented
+	int sentry_threshold = 2; // SentryAI +0x1b1 = 33 % at 0x53de60
 	// Defensive "returns fire": the last attacker of this soldier and when it hit.
 	EntityRef last_attacker;
 	double last_hit_time = -100.0;
+	// SentryAI attackers list (+0x1c5, vfunc 0x2e4): hostile units that hit this one (not saved)
+	vector<EntityRef> sentry_attackers;
 	// Defensive: "alert you when an enemy is spotted by flashing their character tab".
 	bool sentry_alert = false;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;

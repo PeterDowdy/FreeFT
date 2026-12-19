@@ -772,6 +772,33 @@ const char *retailAttackFlagKey(int flags) {
 	return nullptr;
 }
 
+int retailAttackCheckFlags(const RetailAttackState &st) {
+	int flags = 0;
+	if(st.line_blocked)
+		flags |= attack_blocked;
+	if(!st.target_alive)
+		flags |= attack_target_dead;
+	if(retailAttackBadWeapon(st.is_weapon, st.mode_enabled, st.can_use))
+		flags |= attack_bad_weapon;
+	if(st.is_weapon && st.mode_enabled) {
+		if(!st.has_ammo)
+			flags |= attack_bad_ammo;
+		if(st.out_of_range)
+			flags |= attack_bad_range;
+		if(st.ap_short)
+			flags |= attack_bad_ap;
+		if(st.too_close)
+			flags |= attack_too_close;
+	}
+	if(st.target_is_self)
+		flags |= attack_bad_target;
+	if(st.climbing || (!st.skip_ready && !st.ready))
+		flags |= attack_bad_sequence;
+	if(st.arms_crippled || st.knocked_out)
+		flags |= attack_too_injured;
+	return flags;
+}
+
 bool retailSentryWeaponReady(bool can_use, int attack_flags, bool reload_found) {
 	if(!can_use)
 		return false;
@@ -787,6 +814,70 @@ RetailHandSwap retailSentryHandSwap(bool active_ready, bool own_turn, int active
 	if(active_ready || !own_turn || active_hand != 0 || !active_is_weapon)
 		return RetailHandSwap::keep;
 	return other_ready ? RetailHandSwap::swap : RetailHandSwap::swap_back;
+}
+
+RetailSentrySearch retailSentrySearch(int mode, bool armed, int commanded, bool commanded_ok,
+									  const std::vector<RetailSentryUnit> &attackers,
+									  const std::vector<RetailSentryUnit> &enemies) {
+	RetailSentrySearch out;
+	if(commanded_ok) {
+		out.target = commanded;
+		out.found = true;
+		return out;
+	}
+	bool off = mode == 0 && !armed, defensive = mode == 1 && !armed;
+	if(off)
+		return out;
+	if(defensive) {
+		float best = 3.4028235e38f;
+		for(auto &unit : attackers)
+			if(unit.alive && unit.visible && unit.gap * unit.gap < best) {
+				best = unit.gap * unit.gap;
+				out.target = unit.id;
+			}
+		if(out.target != -1) {
+			out.found = true;
+			return out;
+		}
+	}
+	float best = 3.4028235e38f;
+	for(auto &unit : enemies)
+		if(unit.alive && unit.visible && !unit.hidden_turret && unit.dist_sq < best) {
+			best = unit.dist_sq;
+			out.target = unit.id;
+		}
+	if(out.target == -1)
+		return out;
+	out.found = true;
+	if(defensive) {
+		out.alert = true;
+		out.target = -1;
+	}
+	return out;
+}
+
+float retailSentryAttackerKeepRange(float weapon_range) {
+	return std::sqrt(std::min(weapon_range * weapon_range, 1600.0f));
+}
+
+RetailSentryShot retailSentryShot(int flags, int chance, int threshold, bool is_commanded,
+								  bool commanded_alive, float range, float gap) {
+	if(flags & attack_bad_range) {
+		if(!is_commanded)
+			return RetailSentryShot::none;
+	} else if(!commanded_alive && chance < threshold) {
+		return RetailSentryShot::none;
+	}
+	if(range < 3.0f) // 0x53e4c9: melee reach, the range flag is dropped
+		flags &= ~attack_bad_range;
+	if(is_commanded) {
+		chance = 100;
+		if(range < 5.0f && range < gap) // 0x53e58d: walk up to the commanded target
+			return RetailSentryShot::pursue;
+	}
+	if(flags == 0 && chance >= threshold)
+		return RetailSentryShot::fire;
+	return RetailSentryShot::face;
 }
 
 AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,

@@ -4499,8 +4499,8 @@ void Controller::onInput(const InputEvent &event) {
 			const Weapon &weapon = a->inventory().weapon();
 			if(weapon.proto().attack_modes & AttackMode::burst)
 				return AttackMode::burst;
-			if(shift_held && weapon.canKick())
-				return AttackMode::kick;
+			// No shift-kick with a weapon: retail kicks only with an empty Hand2 (0x5581a0),
+			// whose attack item is the kick (its second mode below is the special kick)
 			// retail second melee mode (thrust, overload, jab ...) in place of burst
 			if(auto alt = weapon.proto().alternateMeleeMode(); alt && m_prefer_burst)
 				return *alt;

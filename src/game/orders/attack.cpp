@@ -97,7 +97,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			return failOrder();
 		// Retail 0x54a980 -> 0x610d20 flag 0x04 ("CombatBadWeapon"): a non-weapon item in the
 		// active hand is the attack's item (0x5581a0), and it is not a weapon
-		if(!order.m_kick_special && order.m_mode != AttackMode::kick) {
+		{
 			const Item &held = m_inventory.handItem(m_inventory.activeHand());
 			if(!held.isDummy() && held.type() != ItemType::weapon)
 				return failOrder();
@@ -107,9 +107,12 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			return failOrder();
 		}
 
+		// 0x5581a0: the kick is the attack item of an empty Hand2 (no kick with a weapon or an
+		// empty Hand1); its special (side / piercing kick) is the kick proto's second mode
+		bool hand_kick = m_inventory.handIsKick(m_inventory.activeHand());
 		Maybe<AttackMode> special;
-		if(order.m_kick_special && kickWeapon() && weapon.canKick())
-			special = kickWeapon()->alternateMeleeMode();
+		if(order.m_kick_special && hand_kick)
+			special = weapon.proto().alternateMeleeMode();
 		if(special) {
 			order.m_is_kick_weapon = true;
 			order.m_mode = special;
@@ -128,7 +131,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 				replicateSound(weapon.soundId(WeaponSoundType::out_of_ammo), pos());
 				return failOrder();
 			}
-			order.m_is_kick_weapon = mode == AttackMode::kick;
+			order.m_is_kick_weapon = hand_kick;
 			order.m_mode = mode;
 		}
 		// Retail attack 0x54a980 -> CanUseItem (vfunc 0x570) on the active item: ST requirement,

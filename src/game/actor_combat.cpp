@@ -752,26 +752,49 @@ RetailUseReason Actor::retailCanAttackWith(bool kick, Maybe<AttackMode> mode) co
 	}
 	int hand = m_inventory.activeHand();
 	const Item &item = m_inventory.handItem(hand);
+	// 0x5581a0: an empty Hand2 attacks with the natural kick (+0xfa6), an empty Hand1 punches
 	if(item.isDummy())
-		return retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch, mode);
+		return m_inventory.handIsKick(hand) ?
+				   retailCanUse(m_inventory.handWeapon(hand), RetailUseParams::kick, mode) :
+				   retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch, mode);
 	return retailCanUse(item, hand, mode);
 }
 
-int Actor::retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int hand) const {
+int Actor::retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int hand,
+							 const RetailAttackCheck &check) const {
 	int active = m_inventory.activeHand();
 	if(hand < 0 || hand >= ActorInventory::num_hands)
 		hand = active;
 	const Item &item = m_inventory.handItem(hand);
-	int flags = 0;
+	RetailAttackState st;
 	if(const Actor *atarget = dynamic_cast<const Actor *>(&target))
-		if(atarget->isDead() || atarget->isDying())
-			flags |= attack_target_dead;
-	// 0x5581a0: a non-weapon item in the hand is the "weapon" of the check: flag 0x04
-	if(!item.isDummy() && item.type() != ItemType::weapon)
-		return flags | attack_bad_weapon;
-	Weapon weapon = item.isDummy() ? Weapon(m_inventory.dummyWeapon()) : Weapon(item);
+		st.target_alive = !atarget->isDead() && !atarget->isDying();
+	st.target_is_self = &target == this;
+	// 0x378: climbing; 0x37c: a "ready" sequence (none, Fidget, Armed, Breathe, Walk, Run,
+	// Burrowed)
+	st.climbing = isOneOf(m_action, Action::climb, Action::climb_up, Action::climb_down);
+	st.ready = isOneOf(m_action, Action::idle, Action::breathe, Action::fidget, Action::walk,
+					   Action::run);
+	st.skip_ready = check.skip_ready;
+	// 0x434(0) / 0x438(0): both arms (Rabid hides them); 0x450 (+0xfbb): knocked out
+	st.arms_crippled = (effectiveInjuries() & injury_arms) == injury_arms;
+	st.knocked_out = isOneOf(m_action, Action::fall_back, Action::fallen_back,
+							 Action::fall_forward, Action::fallen_forward);
+	// 0x6e73e0 / 0x519a10: the first thing on the line from the attacker to the target
+	if(check.line_of_fire && world() && !st.target_is_self) {
+		FBox abox = boundingBox(), tbox = target.boundingBox();
+		float3 from = asXZY(abox.center().xz(), abox.y() + abox.height() * 0.72f);
+		float3 to = asXZY(tbox.center().xz(), tbox.y() + tbox.height() * 0.55f);
+		auto isect = world()->trace(Segment3F(from, to),
+									{Flags::actor | Flags::wall_tile | Flags::door, ref()});
+		st.line_blocked = !isect.empty() &&
+						  !(isect.isEntity() && ObjectRef(isect).index() == target.ref().index());
+	}
+	// 0x5581a0: a non-weapon item in the hand is the "weapon" of the check
+	bool non_weapon = !item.isDummy() && item.type() != ItemType::weapon;
+	Weapon weapon = non_weapon ? m_inventory.dummyWeapon() : m_inventory.handWeapon(hand);
 	Maybe<AttackMode> amode = mode;
-	if(!amode) {
+	if(!amode && !non_weapon) {
 		// Mode[0] of the weapon (the default of validateAttackMode)
 		for(auto &wmode : weapon.proto().modes)
 			if(weapon.attackModes() & wmode.mode) {
@@ -781,35 +804,47 @@ int Actor::retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int h
 		if(!amode)
 			amode = getFirst(weapon.attackModes());
 	}
-	bool mode_enabled = amode && (weapon.attackModes() & *amode);
-	RetailUseReason use = item.isDummy() ?
-							  retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch, amode) :
-							  retailCanUse(item, hand, amode);
-	if(retailAttackBadWeapon(true, mode_enabled, use == RetailUseReason::ok))
-		flags |= attack_bad_weapon;
-	if(!mode_enabled)
-		return flags;
-	AttackMode m = *amode;
-	// Weapon vfunc 0x68c; FreeFT keeps the measured empty cattle prod swing (melee modes)
-	if(isRanged(m) && weapon.needAmmo() && !item.isDummy()) {
-		const WeaponMode *wmode = weapon.proto().findMode(m);
-		if(!retailWeaponHasAmmo(true, wmode ? wmode->ammo_usage : 1, m_inventory.handAmmo(hand).count))
-			flags |= attack_bad_ammo;
+	st.is_weapon = !non_weapon;
+	st.mode_enabled = !non_weapon && amode && (weapon.attackModes() & *amode);
+	if(st.is_weapon) {
+		int slot = !item.isDummy()					 ? hand :
+				   m_inventory.handIsKick(hand) ? RetailUseParams::kick :
+												   RetailUseParams::punch;
+		const Item &use_item = item.isDummy() ? static_cast<const Item &>(weapon) : item;
+		st.can_use = retailCanUse(use_item, slot, amode) == RetailUseReason::ok;
 	}
-	FBox target_box = target.boundingBox();
-	if(distance(boundingBox(), target_box) > weapon.range(m) + big_epsilon)
-		flags |= attack_bad_range;
-	if(tooCloseFor(weapon, m, target_box.center()))
-		flags |= attack_too_close;
-	return flags;
+	if(st.mode_enabled) {
+		AttackMode m = *amode;
+		// Weapon vfunc 0x68c; FreeFT keeps the measured empty cattle prod swing (melee modes)
+		st.has_ammo = true;
+		if(isRanged(m) && weapon.needAmmo() && !item.isDummy()) {
+			const WeaponMode *wmode = weapon.proto().findMode(m);
+			st.has_ammo = retailWeaponHasAmmo(true, wmode ? wmode->ammo_usage : 1,
+											  m_inventory.handAmmo(hand).count);
+		}
+		FBox target_box = target.boundingBox();
+		st.out_of_range = distance(boundingBox(), target_box) > weapon.range(m) + big_epsilon;
+		st.too_close = tooCloseFor(weapon, m, target_box.center());
+		// 0x5a0 (AP, +0x289) against the mode's cost (weapon vfunc 0x698)
+		if(check.ap) {
+			float cost = float(weapon.proto().apCost(m));
+			if(auto *sp = SinglePlayerMode::activeInstance(); sp && hand == active)
+				cost = float(sp->weaponAPCost(this, m, 0));
+			st.ap_short = *check.ap < cost;
+		}
+	}
+	return retailAttackCheckFlags(st);
 }
 
 bool Actor::retailSentryReady(const Entity &target, int hand) const {
 	const Item &item = m_inventory.handItem(hand);
-	RetailUseReason use = item.isDummy() ?
-							  retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch) :
-							  retailCanUse(item, hand);
-	int flags = retailAttackFlags(none, target, hand);
+	RetailUseReason use =
+		!item.isDummy()					? retailCanUse(item, hand) :
+		m_inventory.handIsKick(hand) ? retailCanUse(m_inventory.handWeapon(hand), RetailUseParams::kick) :
+									   retailCanUse(m_inventory.dummyWeapon(), RetailUseParams::punch);
+	RetailAttackCheck check;
+	check.line_of_fire = false; // 0x53fed0 reads only flags 0x40 / 0x08
+	int flags = retailAttackFlags(none, target, hand, check);
 	bool reload = false;
 	if(!item.isDummy() && item.type() == ItemType::weapon) {
 		Weapon weapon(item);
