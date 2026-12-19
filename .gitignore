@@ -36,3 +36,8 @@
 *.vim
 __pycache__/
 *.pyc
+# Converted from the retail game by `convert` (never commit retail content)
+/data/campaign/
+/data/keys.cfg
+/data/maps/*.pmap.zar
+/data/saves/

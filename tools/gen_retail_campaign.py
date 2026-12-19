@@ -15,11 +15,14 @@ external .ent decoder, not part of this repository). The default is a maintainer
 """
 
 import json
+import os
 import re
 import struct
 import sys
 
-EXT = sys.argv[1] if len(sys.argv) > 1 else "/home/peter/code/fallout-tactics-ai/extracted"
+EXT = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FT_RETAIL_EXTRACTED", "")
+if not EXT:
+    sys.exit("usage: gen_retail_campaign.py <extracted retail dir> (or set FT_RETAIL_EXTRACTED)")
 BOS = EXT + "/bos_unpacked"
 
 
