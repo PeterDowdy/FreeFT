@@ -12,7 +12,7 @@ namespace game {
 // (CombatFX vfunc 0x760), Violence Level >= 1; see blood_fx.h
 void Actor::spawnDeathPool() const {
 	if(const World *w = world(); w && !w->isClient())
-		w->bloodFx().onActorDeath(*this, w->currentTime());
+		w->bloodEvent(BloodFx::Event::death, *this);
 }
 
 DieOrder::DieOrder(DeathId death_id) : m_death_id(death_id), m_is_dead(false) {}
