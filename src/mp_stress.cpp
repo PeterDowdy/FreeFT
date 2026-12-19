@@ -828,7 +828,8 @@ int main(int argc, char **argv) {
 							if(opts.skills && tick % 10 == 0)
 								checkSneakVision(*dmc, *slot.world, checks);
 							// rare and late: steal AP must not starve the fight (respawn checks)
-							if(opts.skills && cur && tick >= 1200 && tick % 300 == (i * 37) % 300)
+							if(opts.skills && cur && tick >= opts.ticks * 4 / 5 &&
+							   tick % 150 == (i * 37) % 150)
 								driveStealAndLevelUp(*dmc, *slot.world, *cur, slot.steal_caught,
 													 checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
