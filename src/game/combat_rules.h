@@ -847,4 +847,17 @@ AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool h
 // every melee / unarmed mode keeps) lies in (0.5, 3.0) first moves to the target
 bool retailCommandApproaches(float mode_range_tiles);
 
+// fin21: the run bit of a click command (BOS.exe 0x49c730 -> 0x499d60 attack / 0x631610 move).
+// The click flags' Shift bit (1; the keys.cfg modifier mask: 1/2/4 shift, 8/0x10/0x20 ctrl,
+// 0x40/0x80/0x100 alt) becomes bit 0x800, which the RUN MODE option "Always Run" (2) inverts
+// (0x49ca7e). With the bit still clear, "Smart Run" (1) runs a standing unit (actor vfunc
+// 0x3a4) that is not concealed (0x3b8, sneaking), or is concealed with Silent Running (perk
+// block 0x57c + 0x181). So Shift runs under Always Walk / Smart Run and walks under Always Run.
+bool retailCommandRun(int run_mode, bool shift, bool standing, bool sneaking, bool silent_running);
+
+// fin21: the approach move of an attack command in TB / ITB pays its steps from the AP like any
+// move (0x55ba20: each step costs AP, the move stops once the AP reach 0). The share of the
+// walk that `ap` pays for: 1 when it covers `move_cost`.
+float retailApproachWalkFraction(float ap, float move_cost);
+
 }

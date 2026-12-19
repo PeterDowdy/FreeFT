@@ -4448,6 +4448,38 @@ bool SinglePlayerMode::chargeInteractionAP(EntityRef actor_ref, bool pickup) {
 	return true;
 }
 
+void SinglePlayerMode::refundCommandAttackAP(EntityRef actor_ref, float cost) {
+	if(campaignState().combat_mode == CombatMode::real_time || cost <= 0.0f)
+		return;
+	if(SoldierRPG *rpg = soldierRPGForEntity(actor_ref))
+		rpg->ap = min(rpg->ap + cost, float(effectiveMaxAP(*rpg)));
+}
+
+float SinglePlayerMode::chargeCommandApproachAP(EntityRef actor_ref, float walk_dist) {
+	CombatMode mode = campaignState().combat_mode;
+	if(mode != CombatMode::turn_based && mode != CombatMode::itb)
+		return 1.0f;
+	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
+	if(!rpg)
+		return 1.0f;
+	float cost = movementAPCost(actor_ref, walk_dist);
+	float share = retailApproachWalkFraction(rpg->ap, cost);
+	rpg->ap = share < 1.0f ? 0.0f : max(0.0f, rpg->ap - cost);
+	return share;
+}
+
+bool SinglePlayerMode::chargeCommandAttackAP(EntityRef actor_ref, float cost) {
+	if(campaignState().combat_mode == CombatMode::real_time)
+		return true;
+	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
+	if(!rpg)
+		return true;
+	if(rpg->ap < cost)
+		return false;
+	rpg->ap = max(0.0f, rpg->ap - cost);
+	return true;
+}
+
 void SinglePlayerMode::setAutoAttack(EntityRef attacker, EntityRef target,
 									 Maybe<AttackMode> mode, bool kick_special, float ap_cost) {
 	if(!attacker || !target || combatMode() != CombatMode::ctb)

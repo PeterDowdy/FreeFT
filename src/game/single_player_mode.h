@@ -611,6 +611,16 @@ class SinglePlayerMode : public GameMode {
 	// locked door) or picking an item up (`pickup` 1), MEASURED in TB (FINDINGS R2.11).
 	// Charged to the squad member `actor` outside real time; false if the AP are missing.
 	bool chargeInteractionAP(EntityRef actor, bool pickup);
+	// fin21: retail charges an attack command's AP when the attack runs (0x54a980 -> 0x610d20:
+	// flag 0x80 when the AP are below the mode's cost); FreeFT's click charges it up front. An
+	// attack command that is refused, or that first moves (0x546100), gives that charge back here
+	// (outside real time), and the attack after the move pays with chargeCommandAttackAP.
+	void refundCommandAttackAP(EntityRef actor, float cost);
+	// The approach move pays its walk in TB / ITB (0x55ba20: AP per step, the move stops at 0 AP;
+	// CTB moves are free). Charges the AP and returns the share of the walk they pay for.
+	float chargeCommandApproachAP(EntityRef actor, float walk_dist);
+	// The attack queued after the approach: false (nothing charged) when the AP are short.
+	bool chargeCommandAttackAP(EntityRef actor, float cost);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.
 	// Long skills (First Aid 10, Doctor 15, Repair 15) keep their cost; see chargeSkillAP.
 	int skillAPCost(int skill_id) const;
@@ -659,6 +669,11 @@ class SinglePlayerMode : public GameMode {
 	int turnBasedPreference() const { return m_tb_preference; }
 	bool fastTurnBased() const { return m_fast_tb; }
 	bool inCombat() const { return m_in_combat; }
+	// sp_test: start combat with `hostile` engaged (keeps a TB mode from dropping to CTB)
+	void engageForTest(EntityRef hostile) {
+		m_in_combat = true;
+		m_combat_engaged.push_back(hostile);
+	}
 	// END CMBT (Manual p.18): ends combat at once (retail never refuses; attacking hostiles fight
 	// on in real time). Returns true if combat ended (false during the enemy turn).
 	bool requestEndCombat();

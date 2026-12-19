@@ -464,6 +464,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// fin20: moving to a melee target before a commanded attack (retail 0x546760 -> 0x546100
 	// then the queued attack 0x54a610)
 	bool isAttackApproach() const;
+	// fin21: AP of an attack command as charged at the click; a refused command's message
+	// (combat.txt key) and the click's AP given back
+	float commandAttackAPCost(const AttackOrder &) const;
+	void commandAttackRefused(AttackOrder &, const char *key, const char *text);
 
 	const FBox shootingBox(const Weapon &weapon) const override;
 	float accuracy(const Weapon &weapon) const override;
