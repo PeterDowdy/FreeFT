@@ -4391,9 +4391,10 @@ bool SinglePlayerMode::detectHostilities() const {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
 		if(!ent || ent->isDead() || ent->factionId() <= 0)
 			continue;
+		// MEASURED (retail4 R4.7): hostiles engaged when END CMBT was pressed keep fighting in
+		// real time without restarting combat (pruned once they drop their PC target)
 		if(std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref()) !=
-			   m_end_combat_ignored.end() &&
-		   ent->currentOrder() != OrderTypeId::attack)
+		   m_end_combat_ignored.end())
 			continue;
 		if(const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI())) {
 			EntityRef tref = brain->target();
@@ -4420,9 +4421,6 @@ void SinglePlayerMode::noteEngagedHostiles() {
 		if(std::find(m_combat_engaged.begin(), m_combat_engaged.end(), ent->ref()) ==
 		   m_combat_engaged.end())
 			m_combat_engaged.push_back(ent->ref());
-		auto ig = std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref());
-		if(ig != m_end_combat_ignored.end() && ent->currentOrder() == OrderTypeId::attack)
-			m_end_combat_ignored.erase(ig);
 	}
 }
 
@@ -4443,6 +4441,18 @@ void SinglePlayerMode::flushTBKillXP() {
 }
 
 void SinglePlayerMode::updateCombatState(double time_diff) {
+	// END CMBT's ignored hostiles count again once they have dropped their PC target
+	m_end_combat_ignored.erase(
+		std::remove_if(m_end_combat_ignored.begin(), m_end_combat_ignored.end(),
+					   [&](EntityRef ref) {
+						   const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(ref);
+						   const auto *brain = ent ? dynamic_cast<const ActorBrain *>(ent->AI()) : nullptr;
+						   const ThinkingEntity *tgt = brain && brain->target() ?
+														   m_world.refEntity<ThinkingEntity>(brain->target()) :
+														   nullptr;
+						   return !ent || ent->isDead() || !tgt || tgt->isDead() || tgt->factionId() != 0;
+					   }),
+		m_end_combat_ignored.end());
 	bool hostile = detectHostilities();
 	if(hostile) {
 		m_combat_quiet_time = 0.0;
@@ -4485,8 +4495,8 @@ bool SinglePlayerMode::requestEndCombat() {
 		return false;
 	// MEASURED (FINDINGS R3.6): END CMBT ends combat at once, even with a hostile in plain view,
 	// which then stays passive in real time. It never refuses: the locale has no "wish to
-	// continue" string and the WEndCombat widget only draws end_turn / other_turn (bin4); a
-	// hostile that is attacking restarts combat with its next attack.
+	// continue" string and the WEndCombat widget only draws end_turn / other_turn (bin4).
+	// MEASURED (retail4 R4.7): hostiles attacking at that moment keep attacking in real time.
 	vector<EntityRef> in_view;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
