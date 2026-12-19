@@ -142,6 +142,22 @@ int LadderMap::columnOfTile(int tile_index) const {
 	return it != m_tile_columns.end() && it->first == tile_index ? it->second : -1;
 }
 
+bool isLadderLanding(const IBox &c, const IBox &box) {
+	if(box.width() < 4 || box.depth() < 4)
+		return false;
+	// footprints touch or overlap (the column may stand on the object's top)
+	if(c.x() > box.ex() || c.ex() < box.x() || c.z() > box.ez() || c.ez() < box.z())
+		return false;
+	return std::abs(box.ey() - c.y()) <= 1 || std::abs(box.ey() - c.ey()) <= 1;
+}
+
+bool LadderMap::isLanding(const IBox &box) const {
+	for(auto &col : m_columns)
+		if(isLadderLanding(col.box, box))
+			return true;
+	return false;
+}
+
 // A ladder's lowest segment may end this far above the floor under it
 static constexpr int max_foot_drop = 4;
 
