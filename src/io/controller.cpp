@@ -2037,6 +2037,7 @@ void Controller::openHubModal(HubModal modal) {
 
 void Controller::closeHubModal() {
 	m_hub_modal = HubModal::none;
+	m_recruit_view.clear();
 	m_barter_drag = {};
 	m_loot_drag = {};
 	m_move_items = {};
@@ -2126,6 +2127,24 @@ void Controller::openGeneralPipboy() {
 }
 
 void Controller::handleHubModalInput(const InputEvent &event) {
+	if(!m_recruit_view.empty() && m_hub_modal != HubModal::char_sheet)
+		m_recruit_view.clear();
+	if(!m_recruit_view.empty()) {
+		// Recruit preview sheet: read only; DONE (or Esc) goes back to the recruit screen with
+		// the same selection
+		FRect panel = charSheetPanelRect(float2(m_gfx_device.window_ref->size()));
+		bool done = event.keyDown(InputKey::esc) ||
+					(event.mouseButtonDown(InputButton::left) &&
+					 pointInRect(float2(event.mousePos()), charSheetDoneBtnRect(panel)));
+		if(done) {
+			m_recruit_view.clear();
+			int sel = m_recruit_sel, scroll = m_recruit_scroll;
+			openHubModal(HubModal::recruit);
+			m_recruit_sel = sel;
+			m_recruit_scroll = scroll;
+		}
+		return;
+	}
 	if(m_hub_modal == HubModal::save_slots) {
 		handleSaveScreenInput(event);
 		return;
@@ -2229,6 +2248,16 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		if(pointInRect(mpos, lay.view()) && m_recruit_sel >= recruit_sel_squad) {
 			retailSelectMember(m_recruit_sel - recruit_sel_squad, false);
 			openHubModal(HubModal::char_sheet);
+			return;
+		}
+		// VIEW on a recruit not hired yet: the full sheet of the recruit (r4_recruit3)
+		if(pointInRect(mpos, lay.view()) && m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size() &&
+		   sp->recruitPreviewRPG(pool[m_recruit_sel].name)) {
+			m_recruit_view = pool[m_recruit_sel].name;
+			m_hub_modal = HubModal::char_sheet;
+			m_perk_scroll = 0;
+			m_charsheet_tab = 0;
+			m_modal_status.clear();
 			return;
 		}
 		if(pointInRect(mpos, lay.done()))
@@ -8034,7 +8063,11 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	// Selected portraits are green, the others a dim grey-green, both with CRT scan lines:
 	// odd screen rows at ~45 % (r4_recruit1 / r4_recruit2: (80,187,47) / (44,83,26) selected,
 	// (104,149,90) / (47,64,40) not)
-	auto drawPortrait = [&](const string &name, const FRect &r, bool selected) {
+	// The soldier's rank insignia (gui/rank/<rank>.zar, Initiate = the "-" of r4_recruit2) at
+	// the portrait's bottom-right corner: WPortrait draw 0x4bccaa (overlay +0x143, set by
+	// 0x4bc376 from the actor's rank, vfunc 0x340 = 0x56cae0; rank ids 0x8a8f30 without
+	// spaces). Hidden when the portrait shows points instead (+0x15b).
+	auto drawPortrait = [&](const string &name, const FRect &r, bool selected, int rank_idx = -1) {
 		if(name.empty())
 			return;
 		if(auto tex = res::getGuiTexture("char/" + name)) {
@@ -8047,6 +8080,21 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 				canvas.addFilledRect(FRect(r.x(), y, r.ex(), y + 1.0f), FColor(0.0f, 0.0f, 0.0f, 0.55f));
 			canvas.setMaterial({});
 		}
+		if(rank_idx > 0) {
+			string file = game::retail::rankName(rank_idx);
+			file.erase(std::remove(file.begin(), file.end(), ' '), file.end());
+			if(auto ins = res::getGuiTexture("rank/" + file)) {
+				float2 sz = float2(ins->size2D());
+				canvas.setMaterial({ins, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(r.max() - sz, r.max()));
+				canvas.setMaterial({});
+			}
+		}
+	};
+	auto soldierRank = [&](const string &soldier) {
+		const auto &soldiers = state.soldiers;
+		auto it = soldiers.find(soldier);
+		return it == soldiers.end() ? -1 : sp->soldierRankIndex(it->second);
 	};
 	auto drawPlate = [&](const FRect &btn, const string &text) {
 		if(auto bar = res::getGuiTexture("btn/small/1")) {
@@ -8079,7 +8127,11 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	int hovered = -1;
 	for(int i = 0; i < page && scroll + i < (int)pool.size(); i++) {
 		FRect r = lay.grid(i);
-		drawPortrait(pool[scroll + i].portrait, r, m_recruit_sel == scroll + i);
+		const auto &rec = pool[scroll + i];
+		int rank = soldierRank(rec.name);
+		if(rank < 0)
+			rank = game::retail::recruitRankIndex(rec.rank_idx, 0, 0);
+		drawPortrait(rec.portrait, r, m_recruit_sel == scroll + i, rank);
 		if(pointInRect(mpos, r))
 			hovered = scroll + i;
 	}
@@ -8088,18 +8140,24 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	int squad_n = min(6, sp->pcCount());
 	for(int j = 0; j < squad_n; j++)
 		if(const auto *pc = sp->pcAt(j))
-			drawPortrait(pc->character().iconName(), lay.squad(j), m_recruit_sel == recruit_sel_squad + j);
+			drawPortrait(pc->character().iconName(), lay.squad(j), m_recruit_sel == recruit_sel_squad + j,
+						 soldierRank(pc->character().name()));
 
 	// Selection: portrait, name and description
 	string sel_name, sel_portrait, sel_desc;
+	int sel_rank = -1;
 	if(m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size()) {
 		const auto &rec = pool[m_recruit_sel];
 		sel_name = rec.name, sel_portrait = rec.portrait, sel_desc = rec.bio;
+		sel_rank = soldierRank(rec.name);
+		if(sel_rank < 0)
+			sel_rank = game::retail::recruitRankIndex(rec.rank_idx, 0, 0);
 	} else if(m_recruit_sel >= recruit_sel_squad && m_recruit_sel - recruit_sel_squad < squad_n) {
 		int j = m_recruit_sel - recruit_sel_squad;
 		if(const auto *pc = sp->pcAt(j)) {
 			sel_name = pc->character().name();
 			sel_portrait = pc->character().iconName();
+			sel_rank = soldierRank(sel_name);
 			for(const auto &rec : BunkerRoster::allRecruits())
 				if(rec.name == sel_name)
 					sel_desc = rec.bio;
@@ -8112,7 +8170,7 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	drawPlate(lay.view(), locale::get("char_view", "VIEW"));
 	drawPlate(lay.done(), locale::get("genericGui_done", "DONE"));
 	if(!sel_name.empty()) {
-		drawPortrait(sel_portrait, lay.preview(), true);
+		drawPortrait(sel_portrait, lay.preview(), true, sel_rank);
 		FRect t = lay.at(427, 201, 150, 240);
 		crt_font.draw(canvas, t.min(), {green, ColorId::black}, sel_name);
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
@@ -8728,6 +8786,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	if(!sp)
 		return;
 	const auto *rpg = asPtr(sp->activeSoldierRPG());
+	// Recruit preview (VIEW on a pool recruit, r4_recruit3)
+	Maybe<SoldierRPG> preview_rpg =
+		m_recruit_view.empty() ? Maybe<SoldierRPG>() : sp->recruitPreviewRPG(m_recruit_view);
+	const bool preview = !!preview_rpg;
+	if(preview)
+		rpg = &*preview_rpg;
 	if(!rpg)
 		return;
 
@@ -8778,7 +8842,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	Color plate_yellow(225, 190, 70);
 
 	// Top header plates as retail prints them (16_mission1_charsheet): NAME | AGE nn SEX | RACE
-	string name = m_pc ? m_pc->character().name() : string("Rex");
+	string name = preview ? m_recruit_view : m_pc ? m_pc->character().name() : string("Rex");
 	string race_str = rpg->race.empty() ? string("Human") : capitalizeWords(rpg->race);
 	// Each soldier's own rank (retail: from the soldier's CH / esh Rank, missions and reputation)
 	string rank_str = game::retail::rankName(sp->soldierRankIndex(*rpg));
@@ -8891,9 +8955,17 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			  stdFormat("Next Lv: %d", next_lv_xp));
 
 	// Center column: HP/Status (top) + Complete Derived Stats (middle)
-	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	const Actor *pc_actor =
+		m_pc && !preview ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
 	int cur_hp = pc_actor ? pc_actor->hitPoints() : 0;
 	int max_hp = pc_actor ? sp->soldierMaxHPForEntity(pc_actor->ref()) : 100;
+	if(preview) {
+		if(const auto *rr = BunkerRoster::findRecruit(m_recruit_view); rr && rr->hit_points > 0)
+			max_hp = rr->hit_points;
+		else
+			max_hp = game::retailDerivedStats(*rpg).max_hp;
+		cur_hp = max_hp;
+	}
 	bool has_armour = pc_actor && !pc_actor->inventory().armour().isDummy();
 	auto rd = game::retailDerivedStats(*rpg);
 	// No prone bonus: retail applies prone as a -4 hit-chance term on the attacker (combat4)
@@ -9211,8 +9283,28 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 				 VAlign::center},
 				label);
 	};
-	drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL");
+	if(!preview)
+		drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL");
 	drawCharSheetBtn(charSheetDoneBtnRect(panel), "DONE");
+
+	// Recruit preview: the recruit's portrait with its points under it ("245 Pts.",
+	// r4_recruit3) in place of the squad column
+	if(preview) {
+		FRect sbox = charSheetSquadSlotRect(panel, 0);
+		FRect img_area(sbox.x() + 3.0f, sbox.y() + 3.0f, sbox.ex() - 3.0f, sbox.ey() - 18.0f);
+		if(auto tex = res::getGuiTexture("char/" + rpg->portrait_icon)) {
+			float2 isz = float2(tex->size2D());
+			float scale = min(img_area.width() / max(1.0f, isz.x), img_area.height() / max(1.0f, isz.y));
+			float2 draw_sz = isz * scale, draw_pos = img_area.center() - draw_sz * 0.5f;
+			canvas.setMaterial({tex, IColor(FColor(0.40f, 1.0f, 0.25f, 1.0f)), SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(draw_pos, draw_pos + draw_sz));
+			canvas.setMaterial({});
+		}
+		font.draw(canvas, sbox, {phosphor, ColorId::black, HAlign::center, VAlign::bottom},
+				  stdFormat("%d %s", sp->recruitPreviewPoints(m_recruit_view),
+							locale::get("name_points", "Pts.")));
+		return;
+	}
 
 	// Far-right squad column (6 slots) with actual character portrait textures
 	for(int i = 0; i < sp->pcCount() && i < 6; i++) {

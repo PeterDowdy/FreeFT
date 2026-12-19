@@ -282,6 +282,9 @@ class Controller {
 	// Recruit screen selection: a pool index, or recruit_sel_squad + squad slot (-1: none)
 	static constexpr int recruit_sel_squad = 1000;
 	int m_recruit_sel = -1;
+	// Recruit screen VIEW on a pool recruit (r4_recruit3): the sheet shows this recruit (read
+	// only, DONE back to the recruit screen); empty: the sheet shows the active soldier
+	string m_recruit_view;
 	int m_perk_scroll = 0;
 	int m_trait_scroll = 0;
 	bool m_merchant_sell_mode = false;

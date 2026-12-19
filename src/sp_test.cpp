@@ -543,6 +543,15 @@ int testRetailItems(const string &map_name) {
 				  .c_str());
 		check(world.retailLightState().valid, "the world's light colours are set");
 	}
+	// Recruit screen VIEW on a pool recruit (r4_recruit3): Trevor's sheet, 245 Pts., and no
+	// soldier entry is made for him
+	{
+		auto trevor = sp->recruitPreviewRPG("Trevor");
+		check(trevor && trevor->str == 9 && trevor->xp == 1000 &&
+				  sp->recruitPreviewPoints("Trevor") == 245 &&
+				  !SinglePlayerMode::campaignState().soldiers.count("Trevor"),
+			  "recruit VIEW: Trevor ST 9, 1000 XP, 245 Pts., not hired by viewing");
+	}
 
 	// Buffout: 1° STR +2 END +3 AGI +2 for 6 game hours
 	int str = rpg.str, end = rpg.end, agi = rpg.agi;

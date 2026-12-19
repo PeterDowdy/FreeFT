@@ -3,6 +3,7 @@
 
 #include "game/single_player_mode.h"
 #include "game/retail_light.h"
+#include "game/chr_format.h"
 #include "game/impact.h"
 #include "audio/device.h"
 #include "game/actor.h"
@@ -2803,6 +2804,31 @@ int SinglePlayerMode::soldierRankIndex(const SoldierRPG &rpg) const {
 		return retail::recruitRankIndex(rpg.esh_rank, rpg.missions_completed, brown_noser);
 	return retail::playerRankIndex(rpg.cha, rpg.missions_completed, soldierReputation(rpg),
 								   brown_noser);
+}
+
+Maybe<SoldierRPG> SinglePlayerMode::recruitPreviewRPG(const string &name) const {
+	const auto &soldiers = campaignState().soldiers;
+	if(auto it = soldiers.find(name); it != soldiers.end())
+		return it->second;
+	const RetailRecruit *rr = BunkerRoster::findRecruit(name);
+	if(!rr)
+		return none;
+	SoldierRPG rpg = makeDefaultSoldierRPG(name);
+	applyRetailRecruitStats(rpg, *rr);
+	rpg.max_ap = float(retailDerivedStats(rpg).max_ap);
+	rpg.ap = rpg.max_ap;
+	return rpg;
+}
+
+int SinglePlayerMode::recruitPreviewPoints(const string &name) const {
+	auto rpg = recruitPreviewRPG(name);
+	if(!rpg)
+		return 0;
+	int items = 0;
+	if(const RetailRecruit *rr = BunkerRoster::findRecruit(name); rr && !rr->armour.empty())
+		if(ProtoIndex idx = TriggerVM::retailItemProto(rr->armour); idx.isValid())
+			items += max(0, static_cast<const ItemProto &>(getProto(idx)).value);
+	return retailActorPoints(rpg->race.empty() ? string("human") : rpg->race, rpg->xp, items);
 }
 
 int SinglePlayerMode::soldierReputation(const SoldierRPG &rpg) const {

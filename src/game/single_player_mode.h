@@ -386,6 +386,10 @@ class SinglePlayerMode : public GameMode {
 	int brotherhoodRankIndex() const;
 	// Retail rank of one soldier (computed live; BOS.exe 0x56cae0)
 	int soldierRankIndex(const SoldierRPG &rpg) const;
+	// Recruit screen VIEW on a recruit not in the squad (r4_recruit3): the sheet of the pool
+	// recruit (its .ent stats, or the saved soldier of one hired before) and its Pts.
+	Maybe<SoldierRPG> recruitPreviewRPG(const string &name) const;
+	int recruitPreviewPoints(const string &name) const;
 	// Retail reputation is per actor (actor+0xfed, vfunc 0x350 = 0x56cdd0, clamped to +-1000), but
 	// every change goes to the main character ("Add %d reputation to main character", 0x684380;
 	// kill penalty 0x54d06f), so recruits always have 0. FreeFT keeps the main character's value

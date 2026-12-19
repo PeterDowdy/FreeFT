@@ -3857,6 +3857,11 @@ static void testPolish12MarkupColors() {
 	CHECK(retail_markup::tagLength(t, 1) == 4 && retail_markup::tagLength(t, 6) == 4);
 	CHECK(retail_markup::tagLength(t, 11) == 11);
 	CHECK(retail_markup::tagLength(t, 23) == 0); // unknown tag: drawn as text
+	// Recruit VIEW points (r4_recruit3): Trevor, human, 1000 XP, bosLeather (ValueBase 450)
+	CHECK(retailActorPoints("human", 1000, 450) == 245);
+	CHECK(retailActorPoints("human", 0, 0) == 100);
+	// Rank insignia files (gui/rank/<id>.zar; ids 0x8a8f30 are the names without spaces)
+	CHECK(string(retail::rankName(game::retail::recruitRankIndex(1, 0, 0))) == "Initiate");
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
