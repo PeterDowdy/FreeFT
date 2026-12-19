@@ -4642,7 +4642,9 @@ static void testMp14ConnectingGate() {
 	CHECK(g.released && !g.started);
 	timed_out[0].spawned = true;
 	CHECK(mpStartGateStep(g, timed_out).started);
-	CHECK(locale::get("squad_outOfTime", "You have run out of time.") == "You have run out of time.");
+	// ui27: the fallback is retail's gui_text entry, so the text is the same with the retail
+	// locale loaded (locale::get returns a const char *: compare the text, not the pointer)
+	CHECK(string(locale::get("squad_outOfTime", "You have run out of time.")) == "You have run out of time.");
 
 	// mp_dc04 / mp_dg01: no retail kit, so they spawn with nothing (not FreeFT's class kit)
 	auto find = [](Str name) -> const CustomSoldierDef * {
