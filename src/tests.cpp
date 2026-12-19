@@ -3321,6 +3321,76 @@ static void testCombat10Rules() {
 	CHECK(syncRadiationEffects(rpg, host) == 0);
 	CHECK(rpg.str == 6 && rpg.agi == 7 && rpg.end == 6 && rpg.timed_effects.empty());
 	g_passed++; printf("  PASS\n"); }
+
+static void testAi11ControllerMoves() {
+	printf("[TEST] ai11: controller wander steps, waypoints, follow slots, target score...\n");
+	using namespace game;
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+	// 0x52bc40: a 12-tile leg with Mobility 3 is cut to 3 / 9 of it, weight 0.3
+	float v1[3] = {12, 0, 0};
+	auto st = aiControllerStep(v1, 3, true);
+	CHECK(near(st.fraction, 3.0f / 9.0f) && near(st.weight, 0.3f));
+	// Mobility >= 9 or a leg < 5 tiles: the whole way, weight 1
+	CHECK(near(aiControllerStep(v1, 9, true).fraction, 1.0f) &&
+		  near(aiControllerStep(v1, 9, true).weight, 1.0f));
+	float v2[3] = {4, 0, 0};
+	CHECK(near(aiControllerStep(v2, 2, true).fraction, 1.0f));
+	// a height difference over 1 tile: the whole way, weight Mobility * 0.1
+	float v3[3] = {12, 2, 0};
+	CHECK(near(aiControllerStep(v3, 4, true).fraction, 1.0f) &&
+		  near(aiControllerStep(v3, 4, true).weight, 0.4f));
+	// outside the Working Zone the step is the whole leg
+	CHECK(near(aiControllerStep(v1, 3, false).fraction, 1.0f) &&
+		  near(aiControllerStep(v1, 3, false).weight, 0.3f));
+	// 0x5322d0: a third of the leg, 2..6 tiles
+	CHECK(near(aiWaypointArrivalRadius(3.0f), 2.0f) && near(aiWaypointArrivalRadius(12.0f), 4.0f) &&
+		  near(aiWaypointArrivalRadius(30.0f), 6.0f));
+	// 0x51c486: run above weight 7 (Group Move / Follow catching up), MTP > 8 or turn-based
+	CHECK(aiWanderRuns(10.0f, 0, false) && !aiWanderRuns(1.0f, 8, false) &&
+		  aiWanderRuns(1.0f, 9, false) && aiWanderRuns(0.3f, 0, true));
+	// 0x52b920: Stationary with MTP > 8 never moves
+	CHECK(!aiControllerCanMove(true, 9) && aiControllerCanMove(true, 8) &&
+		  aiControllerCanMove(false, 10));
+	// 0x52b5b0: waypoint Pause Time, else 20 - 2 * Mobility; Stationary ignores pauses
+	CHECK(near(aiWanderWaitSeconds(false, 5, false, 0.5f, 4.0f), 4.0f));
+	CHECK(near(aiWanderWaitSeconds(false, 5, false, 0.5f, 0.0f), 10.0f));
+	CHECK(near(aiWanderWaitSeconds(true, 5, true, 0.5f, 4.0f), 2.0f));
+	// 0x532b40: random entry of the Next Waypoint List, -1 when empty
+	int next[4] = {0, 1, 3, 4};
+	CHECK(aiNextWaypoint(next, 4, 0.0f) == 0 && aiNextWaypoint(next, 4, 0.6f) == 3 &&
+		  aiNextWaypoint(next, 4, 0.999f) == 4 && aiNextWaypoint(next, 0, 0.5f) == -1);
+	// 0x5326e0: slot 0 behind, even slots right, odd slots left
+	CHECK(aiFormationSide(0) == 0.0f && aiFormationSide(1) == -2.0f &&
+		  aiFormationSide(2) == 2.0f && aiFormationSide(3) == -4.0f);
+	// 0x5206f0: hostile only; nearer, more hostile and Kill Unit targets score higher
+	CHECK(aiTargetScore(5.0f, 0, 1.0f, false, true) == 0.0f);
+	float base = aiTargetScore(0.0f, -10, 1.0f, false, true);
+	CHECK(near(base, 0.1f / 3.0f + 0.5f + 1.0f));
+	CHECK(aiTargetScore(10.0f, -10, 1.0f, false, true) < base);
+	CHECK(near(aiTargetScore(0.0f, -10, 1.0f, false, false), base * 0.25f));
+	CHECK(near(aiTargetScore(0.0f, -10, 1.0f, true, true), base + 10.0f));
+	CHECK(aiTargetScore(0.0f, -10, 1.0f, false, true) > aiTargetScore(0.0f, -2, 1.0f, false, true));
+	// 0x531b10: + 0.1 per repeated event up to 1.5
+	CHECK(near(aiThreatRecordValue(1), 1.0f) && near(aiThreatRecordValue(3), 1.2f) &&
+		  near(aiThreatRecordValue(20), 1.5f));
+	// Attack: heal past half HP with 30 %; hold fire after a dodge without line of fire
+	CHECK(aiAttackHeals(40, 100, 0.2f) && !aiAttackHeals(40, 100, 0.3f) &&
+		  !aiAttackHeals(60, 100, 0.0f));
+	CHECK(aiAttackHoldsFire(true, false, 5, AITactic::hold) &&
+		  !aiAttackHoldsFire(true, false, 5, AITactic::advance) &&
+		  !aiAttackHoldsFire(true, true, 5, AITactic::hold) &&
+		  !aiAttackHoldsFire(false, false, 5, AITactic::hold) &&
+		  !aiAttackHoldsFire(true, false, 10, AITactic::hold));
+	// converter: "aggression mtp communicate mobility type group rand tag"
+	bool group = false, rand_move = false;
+	string tag;
+	Actor::parseRetailAIMove("10 0 10 4 Waypoints 1 0 WP Fleeing Cows", group, rand_move, tag);
+	CHECK(group && !rand_move && tag == "WP Fleeing Cows");
+	Actor::parseRetailAIMove("10 0 10 10 Stationary", group, rand_move, tag);
+	CHECK(!group && !rand_move && tag.empty());
+	Actor::parseRetailAIMove("10 0 10 10 Follow 0 1 ", group, rand_move, tag);
+	CHECK(!group && rand_move && tag.empty());
+	g_passed++; printf("  PASS\n"); }
 static void testMp10SneakSkillsXp() {
 	printf("testMp10SneakSkillsXp\n");
 	// MP sneak (0x5a2120 / 0x54544f): the same deterministic range, doubled in MP
@@ -3501,6 +3571,7 @@ int main() {
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
 	testCombat10Rules();
+	testAi11ControllerMoves();
 	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
 	testCombat10HandAttackOrder();

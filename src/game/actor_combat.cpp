@@ -189,6 +189,27 @@ void Actor::retailAIMoveType(int &mobility, string &type) const {
 		type = buf;
 }
 
+void Actor::retailAIMoveFields(bool &group_move, bool &rand_move, string &move_tag) const {
+	parseRetailAIMove(m_retail_ai, group_move, rand_move, move_tag);
+}
+
+void Actor::parseRetailAIMove(const string &retail_ai, bool &group_move, bool &rand_move,
+							  string &move_tag) {
+	group_move = rand_move = false;
+	move_tag.clear();
+	int v[6], tail = -1;
+	char buf[64] = {};
+	if(retail_ai.empty() || sscanf(retail_ai.c_str(), "%d %d %d %d %63s %d %d %n", &v[0], &v[1],
+								   &v[2], &v[3], buf, &v[4], &v[5], &tail) < 7)
+		return;
+	group_move = v[4] != 0;
+	rand_move = v[5] != 0;
+	if(tail >= 0 && tail <= (int)retail_ai.size())
+		move_tag = retail_ai.substr(tail);
+	while(!move_tag.empty() && move_tag.back() == ' ')
+		move_tag.pop_back();
+}
+
 bool Actor::retailBaseAI(int &tactic, bool &use_cover, bool &use_sneak, bool &sleeping) const {
 	tactic = 0;
 	use_cover = true;

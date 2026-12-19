@@ -363,8 +363,13 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	// caller of the wake vfunc 0x7b0): damage does not wake them.
 	if(damage > 0.0f && m_dormancy == Dormancy::burrowed)
 		wakeUp();
-	if(damage > 0.0f && source && source != ref() && !isDead())
+	if(damage > 0.0f && source && source != ref() && !isDead()) {
 		m_last_attacker = source;
+		if(const Entity *src = refEntity(source)) {
+			m_attacker_dir = src->pos() - pos();
+			m_attacker_dir.y = 0.0f;
+		}
+	}
 	if(!isClient() && source && source != ref() && clientId() >= 0) {
 		if(const auto *dm = world() ? dynamic_cast<const DeathMatchServer *>(world()->gameMode()) :
 									  nullptr;
