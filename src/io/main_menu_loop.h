@@ -39,6 +39,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	enum class MenuPage { root, single_player, tutorials };
 	MenuPage m_menu_page = MenuPage::root;
 	bool m_intro_starts_campaign = false;
+	vector<string> m_intro_queue; // movies after the current one (intro.bik -> ss00.bik)
 
 	void drawMenuCursor(Canvas2D &) const;
 	GfxDevice &m_gfx_device;

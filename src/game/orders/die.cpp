@@ -4,8 +4,16 @@
 #include "game/orders/die.h"
 #include "game/actor.h"
 #include "game/turret.h"
+#include "game/world.h"
 
 namespace game {
+
+// Retail 0x542b97: a unit that dies with the plain "Death" animation leaves a blood pool
+// (CombatFX vfunc 0x760), Violence Level >= 1; see blood_fx.h
+void Actor::spawnDeathPool() const {
+	if(const World *w = world(); w && !w->isClient())
+		w->bloodFx().onActorDeath(*this, w->currentTime());
+}
 
 DieOrder::DieOrder(DeathId death_id) : m_death_id(death_id), m_is_dead(false) {}
 
@@ -31,8 +39,10 @@ bool Actor::handleOrder(DieOrder &order, EntityEvent event, const EntityEventPar
 			play_sound = true;
 			if(m_stance == Stance::prone && !is_fallen)
 				animate(Action::fall_forward);
-			else
+			else {
 				order.m_is_dead = true;
+				spawnDeathPool();
+			}
 		} else if(!animateDeath(order.m_death_id))
 			animateDeath(DeathId::normal);
 	}
@@ -46,8 +56,11 @@ bool Actor::handleOrder(DieOrder &order, EntityEvent event, const EntityEventPar
 		if(m_actor.is_alive)
 			playSound(m_actor.human_death_sounds[order.m_death_id], pos());
 	}
-	if(event == EntityEvent::anim_finished)
+	if(event == EntityEvent::anim_finished) {
+		if(!order.m_is_dead && order.m_death_id == DeathId::normal)
+			spawnDeathPool();
 		order.m_is_dead = true;
+	}
 
 	return true;
 }

@@ -4393,9 +4393,22 @@ void Controller::onInput(const InputEvent &event) {
 			} else {
 				m_world->sendOrder(new InteractOrder(entity->ref()), m_actor_ref);
 			}
-		} else if(m_isect.isTile()) {
+		} else if(m_isect.isTile() || (actor && hoveredLadderColumn() != -1)) {
 			// TODO: pixel intersect always returns distance == 0
-			int3 wpos = int3(m_screen_ray.at(m_isect.distance()) + float3(0, 0.5f, 0));
+			int3 wpos = m_isect.isTile() ?
+							int3(m_screen_ray.at(m_isect.distance()) + float3(0, 0.5f, 0)) :
+							int3(actor->pos());
+			// Retail 0x49e840: a click on a ladder moves to its far end (the path climbs it)
+			if(actor) {
+				int column = hoveredLadderColumn();
+				const NaviMap *navi =
+					column != -1 ? m_world->naviMap(actor->boundingBox()) : nullptr;
+				int3 target;
+				bool going_up = false;
+				if(navi &&
+				   m_world->ladders().clickTarget(*navi, column, actor->pos(), target, going_up))
+					wpos = target;
+			}
 			// Game option RUN MODE (Always Walk / Smart Run / Always Run); Shift inverts it
 			bool run = false;
 			if(actor) {
@@ -5865,6 +5878,17 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		}
 	}
 
+	// Retail cursor_climbUp / cursor_climbDown over a climbable tile (ladders.h); ladders are
+	// not walkable, so they are found by the full (all tiles) pick
+	if(pc_actor && (m_isect.empty() || m_isect.isTile())) {
+		int column = hoveredLadderColumn();
+		const NaviMap *navi = column != -1 ? m_world->naviMap(pc_actor->boundingBox()) : nullptr;
+		int3 target;
+		bool going_up = false;
+		if(navi && m_world->ladders().clickTarget(*navi, column, pc_actor->pos(), target, going_up))
+			return going_up ? hud::TacticalCursor::climb_up : hud::TacticalCursor::climb_down;
+	}
+
 	if(m_isect.isTile() && pc_actor) {
 		float3 wpos = m_screen_ray.at(m_isect.distance());
 		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
@@ -5881,6 +5905,16 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 	return hud::TacticalCursor::blocked;
 }
 
+int Controller::hoveredLadderColumn() const {
+	if(m_full_isect.isTile())
+		if(int column = m_world->ladders().columnOfTile(ObjectRef(m_full_isect).index());
+		   column != -1)
+			return column;
+	if(m_isect.isTile())
+		return m_world->ladders().columnOfTile(ObjectRef(m_isect).index());
+	return -1;
+}
+
 void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	if(m_hub_modal != HubModal::none || m_dialogue_open)
 		return;
@@ -5888,8 +5922,9 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 		return;
 	const auto *sp_cur = singlePlayerMode();
 	bool enemy_turn = sp_cur && sp_cur->isEnemyTurn();
+	bool over_ladder = hoveredLadderColumn() != -1;
 	if(!enemy_turn && m_cursor_mode == CursorMode::move && !m_show_cursor_hit_chance &&
-	   m_isect.empty())
+	   m_isect.empty() && !over_ladder)
 		return;
 
 	float2 center = float2(m_last_mouse_pos);
@@ -5898,7 +5933,8 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	// Retail cursors carry no text labels ("TALK", "LOOT", "DOOR", ...); only the TB move cost
 	if(tcur != hud::TacticalCursor::move_ok && tcur != hud::TacticalCursor::move_far)
 		cursor_label.clear();
-	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity()) {
+	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity() ||
+	   over_ladder) {
 		hud::drawTacticalCursor(canvas, center, tcur, cursor_label);
 		m_tactical_cursor_drawn = true;
 	}

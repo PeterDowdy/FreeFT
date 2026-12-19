@@ -1,6 +1,9 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/blood_fx.h"
+#include "game/ladders.h"
+#include "game/path.h"
 #include "game/actor.h"
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
@@ -2585,6 +2588,50 @@ static void testMp9RetailMpRules() {
 	CHECK(got.options.time_of_day == 4);
 	g_passed++; printf("  PASS\n"); }
 
+static void testWorld9BloodFx() {
+	printf("World9 retail blood fx...\n");
+	using namespace game;
+	// 0x54cb34: n = clamp(int(ln(damage * 0.5)), 1, 10), x2 at Maximum Blood
+	CHECK(BloodFx::dropCount(3, 2) == 1);
+	CHECK(BloodFx::dropCount(10, 2) == 1);  // ln 5 = 1.6
+	CHECK(BloodFx::dropCount(20, 2) == 2);  // ln 10 = 2.3
+	CHECK(BloodFx::dropCount(50, 2) == 3);  // ln 25 = 3.2
+	CHECK(BloodFx::dropCount(50, 3) == 6);
+	CHECK(BloodFx::dropCount(100000, 2) == 10);
+	CHECK(BloodFx::dropCount(100000, 3) == 20);
+	// 0x5954d3: > 30 gushing, > 14 spraying, else spurting; robots spark
+	CHECK(string(BloodFx::hitSprite(31, false)) == "impactfx/BloodGushing");
+	CHECK(string(BloodFx::hitSprite(30, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(15, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(14, false)) == "impactfx/BloodSpurting");
+	CHECK(string(BloodFx::hitSprite(50, true)) == "impactfx/RobotSparks");
+	g_passed++; printf("  PASS\n"); }
+
+static void testWorld9Ladders() {
+	printf("World9 retail ladders...\n");
+	using namespace game;
+	// Instance flag 0x10 "Climbable" is set on exactly these tiles in the retail maps
+	CHECK(LadderMap::isLadderTileName(
+		"Generic tiles/Ladders/Generic_Object_Metal_Ladder Small Rusty_O1_1_NW"));
+	CHECK(LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_Ladder_O1_1_SE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_LadderFoldedUp_O3_1_NE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Wasteland/Wasteland OBJECTS/Pumping Station/Waste_Object_Metal_PumpLadder_O2_1_NE"));
+	// A climb is a vertical path segment
+	vector<int3> nodes = {{10, 5, 10}, {10, 5, 12}, {10, 20, 12}, {12, 20, 12}, {20, 20, 12}};
+	CHECK(!isClimbSegment(nodes[0], nodes[1]) && isClimbSegment(nodes[1], nodes[2]));
+	Path path(nodes);
+	PathPos pos;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos));
+	pos.node_id = 1;
+	CHECK(path.isClimb(pos) && path.climbDir(pos) == 1);
+	pos.node_id = 3;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos) && path.climbDir(pos) == 0);
+	CHECK(std::abs(path.length() - 2.0f - 15.0f - 10.0f) < 0.01f);
+	g_passed++; printf("  PASS\n"); }
+
 // save9: retail save header (<saveh>): description, leader, location, date, faces and the
 // 280x165 / 128x76 pictures stored in the save; date / size labels; save list file names
 static void testSave9SaveHeader() {
@@ -3004,6 +3051,8 @@ int main() {
 	testLast10RetailTerms();
 	testAi9DemeanourWeights();
 	testBurst9RetailBurstRules();
+	testWorld9BloodFx();
+	testWorld9Ladders();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -10,6 +10,8 @@
 #include "game/tile_map.h"
 #include "game/trigger.h"
 #include "navi_map.h"
+#include "game/blood_fx.h"
+#include "game/ladders.h"
 
 namespace game {
 
@@ -62,6 +64,11 @@ class World {
 	void simulate(double time_diff);
 
 	void updateNaviMap(bool full_recompute);
+
+	// Retail CombatFX blood (local visuals, see blood_fx.h)
+	BloodFx &bloodFx() const { return m_blood_fx; }
+	// Retail climbable tiles (ladders.h)
+	const LadderMap &ladders() const { return m_ladders; }
 
 	double timeDelta() const { return m_time_delta; }
 	double currentTime() const { return m_current_time; }
@@ -163,6 +170,8 @@ class World {
 	EntityMap &m_entity_map;
 
 	vector<NaviMap> m_navi_maps;
+	mutable BloodFx m_blood_fx;
+	LadderMap m_ladders;
 
 	vector<pair<Dynamic<Entity>, int>> m_replace_list;
 
