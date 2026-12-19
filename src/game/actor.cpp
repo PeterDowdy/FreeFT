@@ -440,7 +440,23 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	// Retail Vehicle vfunc 0x4a8 (0x588d90): an attack on a unit inside the vehicle is an attack
 	// on the vehicle. It takes the vehicle's HP only (the hull's own armour applies there);
 	// driver and passengers take nothing (FINDINGS R5.1: 0 damage in ~30 s of fire).
-	if(sp && rpg && rpg->in_vehicle && source != ref()) {
+	// 0x588d90: an attack aimed at location 2 (head: the driver's seat) with a driver in the
+	// vehicle is handed to the driver instead: he takes the damage worked out against the
+	// vehicle, the hull takes nothing.
+	static bool s_driver_redirect = false;
+	if(sp && rpg && rpg->in_vehicle && source && source != ref() && !s_driver_redirect &&
+	   combat_text::pendingAimZone(source, ref()) == 1) {
+		if(Actor *driver = sp->vehicleDriver()) {
+			float hull = float(sp->vehicleHullArmourDamage(damage));
+			s_driver_redirect = true;
+			driver->onImpact(damage_type, hull, force, source, 0.0f, 1.0f);
+			s_driver_redirect = false;
+			if(driver != this)
+				ThinkingEntity::onImpact(damage_type, 0.0f, force, source);
+			return;
+		}
+	}
+	if(sp && rpg && rpg->in_vehicle && source != ref() && !s_driver_redirect) {
 		float hull_damage = damage;
 		if(source)
 			if(const Actor *source_actor = refEntity<Actor>(source))
