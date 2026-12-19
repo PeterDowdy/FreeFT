@@ -795,9 +795,14 @@ int main(int argc, char **argv) {
 							if(!slot.squad_sent && dmc->hasJoined() && cur && cur->pcs.empty()) {
 								int team = dmc->isTeamMode() ? i % max(2, dmc->teamCount()) : 0;
 								auto squad = premadeSquad(i, opts.squad_size);
-								if(opts.medic && i % 2 == 1) // medics carry a First Aid Kit
-									for(auto &def : squad)
+								if(opts.medic && i % 2 == 1) // medics hold a First Aid Kit in HAND 2
+									for(auto &def : squad) {
+										auto hands = mpSoldierHands(def);
 										def.items.push_back("entities/items/Enhancers/firstAidKit.ent");
+										def.explicit_hands = true;
+										def.hands[0] = hands[0];
+										def.hands[1] = (int)def.items.size() - 1;
+									}
 								if(dmc->submitSquad(squad, team) > 0) {
 									slot.squad_sent = true;
 									slot.pc_added = true;

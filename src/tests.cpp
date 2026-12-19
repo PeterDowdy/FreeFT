@@ -3287,6 +3287,34 @@ static void testMp10SneakSkillsXp() {
 	CHECK(SinglePlayerMode::retailKillXP(0, 0) == 1);
 	CHECK(SinglePlayerMode::retailKillXP(0, retail::xpForLevel(5)) == 2);
 
+	// MP equip HAND 1 / HAND 2 hold any item (a kit in a hand: 0x548474 uses the hand item)
+	CustomSoldierDef kit;
+	kit.items = {"entities/weapons/Rifles/ak47Rifle.ent", "entities/items/Enhancers/firstAidKit.ent"};
+	kit.explicit_hands = true;
+	kit.hands[0] = 0;
+	kit.hands[1] = 1;
+	if(mpItemProto(kit.items[0]).isValid() && mpItemProto(kit.items[1]).isValid()) {
+		// Only with the protos loaded (data converted)
+		CustomSoldierDef premade = kit;
+		premade.explicit_hands = false;
+		auto hands = mpSoldierHands(premade);
+		CHECK(hands[0] == 0 && hands[1] == -1); // default: the weapons
+		hands = mpSoldierHands(kit);
+		CHECK(hands[0] == 0 && hands[1] == 1);
+		ActorInventory inv = mpSoldierInventory(kit, "male");
+		CHECK(!inv.handEmpty(1) && inv.handItem(1).type() == ItemType::other);
+		CHECK(inv.findSkillToolHand("firstAid") == 1);
+	} else {
+		printf("  hand inventory checks skipped: protos not loaded\n");
+	}
+	auto saver = memorySaver();
+	saveSoldier(saver, kit);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef got;
+	loadSoldier(loader, got);
+	CHECK(got.explicit_hands && got.hands[0] == 0 && got.hands[1] == 1);
+	mpEraseSoldierItem(got, 0); // the rifle goes: HAND 1 empty, the kit index shifts
+	CHECK(got.hands[0] == -1 && got.hands[1] == 0 && got.items.size() == 1);
 	g_passed++; printf("  PASS\n"); }
 // items9: retail per-instance item state and the hand AP cost (data-backed checks: sp_test --items)
 static void testItems9ItemStateAndHands() {
