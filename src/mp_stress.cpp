@@ -476,16 +476,23 @@ void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, con
 		if(const TimedEffect *dose = findDose(live, "buffout")) {
 			c.chem_used = true;
 			c.chem_str1 = live->str;
-			if(live->str <= c.chem_str0)
+			// Stage 1 ST +2 EN +3 AG +2, clamped to the racial maxima: the live sheet is the
+			// soldier sheet plus what the dose applied, and the dose raised something
+			int applied = 0;
+			for(auto &[name, v] : dose->mods)
+				if(name == "strength" || name == "endurance" || name == "agility")
+					applied += v;
+			int live_sum = live->str + live->end + live->agi;
+			int def_sum = def->special[0] + def->special[2] + def->special[5];
+			if(!dose->applied || live_sum != def_sum + applied ||
+			   (applied <= 0 && def_sum < 3 * 10))
 				c.chem_hp_failures++;
 			if(const auto *sheet = dmc.pcSheet(c.chem_ref);
 			   sheet && sheet->effects.find("buffout") != string::npos &&
 			   sheet->special_delta[0] == live->str - def->special[0])
 				c.chem_replicated = true;
-			if(c.chem_replicated) {
-				(void)dose;
+			if(c.chem_replicated)
 				c.chem_phase = 3;
-			}
 		} else if(!resend(1))
 			c.chem_phase = 4; // never used: reported by the checks
 		break;
