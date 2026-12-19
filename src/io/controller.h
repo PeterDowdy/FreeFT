@@ -666,6 +666,8 @@ class Controller {
 		string text;
 		float age = 0.0f;
 		bool is_bark = false;
+		bool is_say = false; // MP Say: (in the speaker's player colour)
+		IColor color = IColor(ColorId::white);
 	};
 	vector<CombatPopup> m_combat_popups;
 };

@@ -117,6 +117,25 @@ class DeathMatch {
 		static const std::deque<string> empty;
 		return empty;
 	}
+
+	// Retail Say: (the ' bar, message 0x12e, see mpSayShow): the text is spoken over the
+	// player's current unit. The server relays it to every player with no range check; the
+	// receiving view shows it as floating text in the speaker's colour when it shows the unit.
+	struct SayEvent {
+		int client_id = -1; // speaker (-1: the server's own player)
+		EntityRef speaker;
+		string text;
+	};
+	virtual void sendSay(EntityRef speaker, const string &text) {}
+	// Says received since the last call (with a unit in this world)
+	vector<SayEvent> drainSayEvents() {
+		vector<SayEvent> out;
+		out.swap(m_say_events);
+		return out;
+	}
+
+  protected:
+	vector<SayEvent> m_say_events;
 };
 
 // MP sides: in team modes units of another team (faction), otherwise units of another player
@@ -278,6 +297,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
+	void sendSay(EntityRef speaker, const string &text) override;
+	// Relays a Say: from `client_id` (-1: the server's player) to every client
+	void relaySay(int client_id, EntityRef speaker, const string &text);
 
 	struct ClientInfo {
 		ClientInfo();
@@ -577,6 +599,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
+	void sendSay(EntityRef speaker, const string &text) override;
 
 	const vector<GameClientStats> stats() const override;
 	const UserMessage userMessage(UserMessageType) override;
