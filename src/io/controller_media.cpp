@@ -325,49 +325,42 @@ void Controller::updateBackgroundMusic(double time_diff) {
 	bool one_shot = false;
 	vector<string> tracks = musicKeyTracks(desired, one_shot);
 
-	// Retail environment music (0x4f4626..0x4f4a55): no rotation. <family>1 or <family>2 at
-	// random (rand % 2 + 1, repeats allowed); while it plays, the mission's ambientOverlay_N
-	// tracks (one at random, never the same index twice running) are queued behind it every
-	// 10-20 s; once the music stops, silence for uniform(240, 540) s, then a new random pick.
+	// Retail environment music (retail_media::EnvMusicScheduler, 0x4f4626..0x4f4a55): no
+	// rotation; <family>1 or <family>2 at random; while it plays, an ambientOverlay_N track is
+	// mixed over it every 10-20 s on its own channel at the sound-effects volume (a new one
+	// stops the previous); once the music stops, 240-540 s of silence, then a new pick.
 	if(desired.starts_with("env:") && !tracks.empty() &&
 	   !(desired != m_bgm_track && musicKeyIsBattle(m_bgm_track))) { // battle end: stinger first
-		auto uniform = [](double lo, double hi) { return lo + (hi - lo) * (rand() % 32768) / 32768.0; };
-		auto startEnv = [&]() {
-			if(startTrack(tracks[0] + (rand() % 2 == 0 ? "1.mp3" : "2.mp3"))) {
-				m_bgm_env_silent = false;
-				m_bgm_env_overlay_due = m_bgm_clock + uniform(10.0, 20.0);
-				m_bgm_env_overlay_queued = false;
-			}
+		auto rand15 = []() { return rand() & 0x7fff; };
+		auto startEnv = [&](int variant) {
+			if(startTrack(tracks[0] + (variant == 1 ? "1.mp3" : "2.mp3")))
+				m_bgm_env.onBaseStarted(m_bgm_clock, rand15);
 		};
 		if(desired != m_bgm_track) {
 			if(m_bgm) {
 				m_bgm->stop(0.8f);
 				m_bgm.reset();
 			}
+			stopMusicOverlay(0.8f);
 			m_bgm_track = desired;
-			startEnv();
+			m_bgm_env = {};
+			startEnv(rand15() % 2 + 1);
 		} else if(!bgm_playing && m_bgm_pending_start) { // after the battle-end stinger
 			m_bgm_pending_start = false;
-			startEnv();
-		} else if(!bgm_playing) {
+			startEnv(rand15() % 2 + 1);
+		} else {
+			int overlay = -1, variant = 1;
 			int overlays = (int)tracks.size() - 1;
-			if(!m_bgm_env_silent && m_bgm_env_overlay_queued && overlays > 0) {
-				int idx = rand() % overlays;
-				if(idx == m_bgm_env_last_overlay)
-					idx = rand() % overlays;
-				m_bgm_env_last_overlay = idx;
-				m_bgm_env_overlay_queued = false;
-				startTrack(tracks[1 + idx]);
-				m_bgm_env_overlay_due = m_bgm_clock + uniform(10.0, 20.0);
-			} else if(!m_bgm_env_silent) {
-				m_bgm_env_silent = true;
-				m_bgm_env_next = m_bgm_clock + uniform(240.0, 540.0);
-			} else if(m_bgm_clock >= m_bgm_env_next) {
-				startEnv();
+			auto action = m_bgm_env.update(m_bgm_clock, bgm_playing, overlays, rand15, overlay,
+										   variant);
+			if(action == retail_media::EnvMusicScheduler::Action::start_base)
+				startEnv(variant);
+			else if(action == retail_media::EnvMusicScheduler::Action::play_overlay) {
+				stopMusicOverlay(0.0f);
+				string path = resolveMusicFile(tracks[1 + overlay]);
+				if(!path.empty())
+					m_bgm_overlay = audio::playAmbient(path, 0.55f);
 			}
-		} else if(!m_bgm_env_silent && m_bgm_clock >= m_bgm_env_overlay_due) {
-			m_bgm_env_overlay_queued = true;
-			m_bgm_env_overlay_due = m_bgm_clock + uniform(10.0, 20.0);
 		}
 		return;
 	}
@@ -379,6 +372,7 @@ void Controller::updateBackgroundMusic(double time_diff) {
 			m_bgm->stop(0.8f);
 			m_bgm.reset();
 		}
+		stopMusicOverlay(0.8f);
 		if(was_battle && !musicKeyIsBattle(desired) && !to_end_screen) {
 			bool dummy = false;
 			auto battle = musicKeyTracks(m_bgm_track, dummy);

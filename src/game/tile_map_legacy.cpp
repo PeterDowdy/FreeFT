@@ -97,6 +97,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	};
 	vector<ExitTile> exit_tiles;
 	int3 box_max(INT_MIN, INT_MIN, INT_MIN);
+	vector<int3> climbable_tiles; // retail "Climbable" instances (min corners, map space)
 
 	{
 		ASSERT(map_manager != -1);
@@ -155,6 +156,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		struct Instance {
 			int3 pos, size;
 			int tile_id;
+			bool climbable;
 		};
 		vector<Instance> instances;
 
@@ -215,7 +217,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				box_min = vmin(box_min, pos);
 				box_max = vmax(box_max, pos + size);
 
-				instances.push_back(Instance{pos, size, tile_id});
+				// Instance flag 0x10: the editor's "Climbable" (ladders.h)
+				instances.push_back(Instance{pos, size, tile_id, (instance.temp1 & 0x10) != 0});
 				if(instance.temp1 & 0x100)
 					exit_tiles.push_back(ExitTile{pos, size});
 			}
@@ -254,9 +257,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			float3 pos = float3(inst.pos - box_min);
 			TileParams &params = tile_params[inst.tile_id];
 			FBox bbox(pos, pos + float3(params.bbox_x, params.bbox_y, params.bbox_z));
-			if(out.findAny(bbox) == -1)
+			if(out.findAny(bbox) == -1) {
 				out.Grid::add(out.findFreeObject(), Grid::ObjectDef(&tiles[inst.tile_id], bbox,
 																	IRect(0, 0, 32, 32), ~0u));
+				if(inst.climbable)
+					climbable_tiles.push_back(int3(pos));
+			}
 		}
 	}
 
@@ -1355,6 +1361,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string lo_tag = toLower(tag_name);
 				string lo_combined = lo_path + " " + lo_sprite;
 
+				// A vehicle's main weapon (class VehicleWeapon, e.g. the mission19 Tank's
+				// entities/vehicles/vehicletankturret.ent, "Attached" to the vehicle) is part of
+				// the vehicle: drawn on it as Vehicles/Tank Turret, not a stand-alone turret
+				if(ent_class == "VehicleWeapon" || lo_path.find("vehicletankturret") != string::npos)
+					continue;
 				bool is_turret = (lo_path.find("turret") != string::npos ||
 								  lo_sprite.find("turret") != string::npos);
 				bool is_character = !is_turret && (lo_path.find("characters/") != string::npos ||
@@ -3108,8 +3119,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
+		// Retail "Climbable" tile instances (flag 0x10): the ladders (ladders.h)
+		if(!climbable_tiles.empty()) {
+			auto cnode = ed_doc.addChild("climbable_tiles");
+			for(auto &pos : climbable_tiles)
+				cnode.addChild("i").addAttrib("pos", pos);
+			printf("Climbable tiles: %d\n", (int)climbable_tiles.size());
+		}
+
 		if(is_mod_base &&
-		   (sp_doc.child("entity_map") || sp_doc.child("trigger_script") ||
+		   (sp_doc.child("entity_map") || sp_doc.child("climbable_tiles") ||
+			sp_doc.child("trigger_script") ||
 			sp_doc.child("waypoints") || sp_doc.child("lights") || sp_doc.child("tagged_items") || sp_doc.child("object_states") ||
 			sp_doc.child("ambient_emitters")))
 			sp_doc.save(sp_doc_path).check();

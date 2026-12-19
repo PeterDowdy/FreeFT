@@ -3251,7 +3251,15 @@ void Controller::stopBackgroundMusic(float blend_out) {
 		m_bgm->stop(blend_out);
 		m_bgm.reset();
 	}
+	stopMusicOverlay(blend_out);
 	m_bgm_track.clear();
+}
+
+void Controller::stopMusicOverlay(float blend_out) {
+	if(m_bgm_overlay) {
+		m_bgm_overlay->stop(blend_out);
+		m_bgm_overlay.reset();
+	}
 }
 
 void Controller::initFogOfWar() {
@@ -5551,12 +5559,28 @@ static string vehicleSpriteNameForType(const string &type) {
 	return type.empty() ? "" : ("Vehicles/" + type);
 }
 
+static bool addVehicleSprite(SceneRenderer &scene_renderer, const string &sprite_name,
+							 const float3 &pos, float dir_angle, float box_bottom);
+
+// Retail Tank: the hull (Vehicles/Tank) and its main weapon, entities/vehicles/
+// vehicletankturret.ent (class VehicleWeapon, "Attached" to the vehicle), drawn with
+// Vehicles/Tank Turret.spr at the vehicle's position (both sprites share the anchor: offsets
+// 149,257 / 149,255). The turret sorts above the 6-high hull.
 static bool tryAddVehicleSpriteToScene(SceneRenderer &scene_renderer, const string &vehicle_type,
-									   const float3 &pos, float dir_angle) {
+									   const float3 &pos, float dir_angle,
+									   float turret_angle = -1000.0f) {
 	string sprite_name = vehicleSpriteNameForType(vehicle_type);
 	if(sprite_name.empty())
 		return false;
+	bool ok = addVehicleSprite(scene_renderer, sprite_name, pos, dir_angle, 0.0f);
+	if(ok && sprite_name == "Vehicles/Tank")
+		addVehicleSprite(scene_renderer, "Vehicles/Tank Turret", pos,
+						 turret_angle > -999.0f ? turret_angle : dir_angle, 6.0f);
+	return ok;
+}
 
+static bool addVehicleSprite(SceneRenderer &scene_renderer, const string &sprite_name,
+							 const float3 &pos, float dir_angle, float box_bottom) {
 	std::error_code ec;
 	fs::path sp_path = fs::path("data/sprites") / (sprite_name + ".sprite");
 	fs::path res_sp_path =
@@ -5624,8 +5648,9 @@ static bool tryAddVehicleSpriteToScene(SceneRenderer &scene_renderer, const stri
 		return false;
 
 	int3 bsz = spr.bboxSize();
-	FBox bbox(float3(0.0f, 0.0f, 0.0f),
-			  float3(float(max(1, bsz.x)), float(max(1, bsz.y)), float(max(1, bsz.z))));
+	FBox bbox(float3(0.0f, box_bottom, 0.0f),
+			  float3(float(max(1, bsz.x)), max(box_bottom + 1.0f, float(max(1, bsz.y))),
+					 float(max(1, bsz.z))));
 	return scene_renderer.add(tex, rect, pos, bbox, ColorId::white, tex_rect, false);
 }
 
@@ -5669,7 +5694,8 @@ void Controller::drawScene(Canvas2D &canvas) const {
 		// ones (map vehicles, the motor pool, the squad's vehicle once it is left)
 		const auto &vs = sp->vehicleState();
 		if(vs.active)
-			tryAddVehicleSpriteToScene(scene_renderer, vs.type, vs.pos, vs.dir_angle);
+			tryAddVehicleSpriteToScene(scene_renderer, vs.type, vs.pos, vs.dir_angle,
+									   sp->activeVehicleInstance().turret_angle);
 		const auto &camp = SinglePlayerMode::campaignState();
 		for(int n = 0; n < m_world->entityCount(); n++) {
 			const Trigger *trig = m_world->refEntity<Trigger>(n);

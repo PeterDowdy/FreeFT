@@ -3254,6 +3254,75 @@ static void testBurst9RetailBurstRules() {
 	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
 	g_passed++; printf("  PASS\n"); }
 
+// world10: ambient overlay scheduling, ladder climb speed, blood decal sort boxes, blood fx
+// replication id, armour by race
+static int s_world10_rand = 0;
+static int world10Rand() { return s_world10_rand; }
+
+static void testWorld10RetailWorld() {
+	printf("World10 overlays, climb speed, blood sorting, armour by race...\n");
+	using namespace game;
+	using retail_media::EnvMusicScheduler;
+	using Act = EnvMusicScheduler::Action;
+
+	// BOS.exe 0x4f4600: the base track starts at once; overlays play over it every 10..20 s
+	// (0x71ccc0 channel -2: a sample, not the music stream); 240..540 s of silence after it
+	EnvMusicScheduler env;
+	int idx = -1, variant = 0;
+	s_world10_rand = 16384; // uniform(lo, hi) == (lo + hi) / 2
+	CHECK(env.update(1.0, false, 3, world10Rand, idx, variant) == Act::start_base);
+	CHECK(variant == 1);
+	env.onBaseStarted(1.0, world10Rand);
+	CHECK(std::abs(env.overlay_due - 16.0) < 1e-6);
+	CHECK(env.update(10.0, true, 3, world10Rand, idx, variant) == Act::none);
+	s_world10_rand = 5; // 5 % 3 == 2
+	CHECK(env.update(17.0, true, 3, world10Rand, idx, variant) == Act::play_overlay);
+	CHECK(idx == 2 && env.last_overlay == 2);
+	// The overlay does not stop the base: the scheduler keeps reporting it as playing
+	CHECK(env.update(17.5, true, 3, world10Rand, idx, variant) == Act::none);
+	// No overlays declared: none are played
+	EnvMusicScheduler bare;
+	bare.onBaseStarted(0.0, world10Rand);
+	CHECK(bare.update(100.0, true, 0, world10Rand, idx, variant) == Act::none);
+	// The stream stops: silence, then the next variant
+	s_world10_rand = 0;
+	CHECK(env.update(200.0, false, 3, world10Rand, idx, variant) == Act::none);
+	CHECK(std::abs(env.next_base - 440.0) < 1e-6);
+	CHECK(env.update(300.0, false, 3, world10Rand, idx, variant) == Act::none);
+	s_world10_rand = 1;
+	CHECK(env.update(441.0, false, 3, world10Rand, idx, variant) == Act::start_base);
+	CHECK(variant == 2);
+
+	// Climb speed: the per-entry movement of StandClimbup / StandClimbdown against StandWalk
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+	CHECK(near(climbSpeedFactor("characters/LeatherMale", true), 0.5714f));
+	CHECK(near(climbSpeedFactor("characters/Mutant", true), 0.5714f));
+	CHECK(near(climbSpeedFactor("characters/Mutant", false), 0.3810f));
+	CHECK(near(climbSpeedFactor("characters/RaiderMaleHuge", true), 0.0571f)); // retail data
+	CHECK(climbSpeedFactor("characters/Pipboy", false) > climbSpeedFactor("characters/Pipboy", true));
+	CHECK(near(climbSpeedFactor("no such sprite", true), 0.5714f));
+
+	// Blood decals: a zero-height box on the floor, spanning the floor area of the sprite rect
+	FBox pool = BloodFx::renderBox(BloodFx::Kind::pool, IRect(-12, -6, 12, 6));
+	CHECK(pool.min().y == 0.0f && pool.max().y == 0.0f);
+	CHECK(pool.width() > 1.0f && pool.depth() > 1.0f);
+	CHECK(near(pool.center().x, 0.0f) && near(pool.center().z, 0.0f));
+	FBox spurt = BloodFx::renderBox(BloodFx::Kind::spurt, IRect(-12, -6, 12, 6));
+	CHECK(spurt.height() > 0.0f);
+	// Replicated to MP clients as its own message
+	CHECK(MessageId::blood_fx != MessageId::sound && toString(MessageId::blood_fx) == Str("blood_fx"));
+
+	// Armour by race (locale race.txt: mutants cannot wear human armour, deathclaws no armour):
+	// BOS.exe 0x628980 builds the sprite from race + armour type, Actor_armours lists the pairs
+	CHECK(retail::hasActorArmour("mutant", "mutant_armour"));
+	CHECK(!retail::hasActorArmour("mutant", "leather_armour"));
+	CHECK(!retail::hasActorArmour("mutant", "power_armour"));
+	CHECK(!retail::hasActorArmour("male", "mutant_armour"));
+	CHECK(!retail::hasActorArmour("deathclaw", "leather_armour"));
+	CHECK(!retail::hasActorArmour("dog", "leather_armour"));
+	CHECK(retail::hasActorArmour("female", "power_armour"));
+	g_passed++; printf("  PASS\n"); }
+
 // combat10: 0x61bbc0 surface distance, clock light, Spray / Radial, squad radiation levels
 static void testCombat10Rules() {
 	printf("testCombat10Rules\n");
@@ -3391,6 +3460,7 @@ static void testAi11ControllerMoves() {
 	Actor::parseRetailAIMove("10 0 10 10 Follow 0 1 ", group, rand_move, tag);
 	CHECK(!group && rand_move && tag.empty());
 	g_passed++; printf("  PASS\n"); }
+
 static void testMp10SneakSkillsXp() {
 	printf("testMp10SneakSkillsXp\n");
 	// MP sneak (0x5a2120 / 0x54544f): the same deterministic range, doubled in MP
@@ -3570,6 +3640,7 @@ int main() {
 	testWorld9BloodFx();
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
+	testWorld10RetailWorld();
 	testCombat10Rules();
 	testAi11ControllerMoves();
 	testMp10SneakSkillsXp();

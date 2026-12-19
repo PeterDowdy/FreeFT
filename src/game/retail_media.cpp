@@ -308,6 +308,45 @@ vector<string> musicSetTracks(const MusicSet &set) {
 	return out;
 }
 
+static double envUniform(int (*rand15)(), double lo, double hi) {
+	return lo + (hi - lo) * double(rand15() & 0x7fff) / 32768.0;
+}
+
+void EnvMusicScheduler::onBaseStarted(double now, int (*rand15)()) {
+	overlay_due = now + envUniform(rand15, 10.0, 20.0);
+	was_playing = true;
+}
+
+EnvMusicScheduler::Action EnvMusicScheduler::update(double now, bool base_playing,
+													 int overlay_count, int (*rand15)(),
+													 int &overlay_index, int &base_variant) {
+	if(base_playing) {
+		// 0x4f486b: the overlay is due and the mission declares overlays
+		was_playing = true;
+		if(overlay_due < now && overlay_count > 0) {
+			int idx = (rand15() & 0x7fff) % overlay_count;
+			if(idx == last_overlay)
+				idx = (rand15() & 0x7fff) % overlay_count;
+			last_overlay = idx;
+			overlay_index = idx;
+			overlay_due = now + envUniform(rand15, 10.0, 20.0);
+			return Action::play_overlay;
+		}
+		return Action::none;
+	}
+	if(was_playing) {
+		// 0x4f465f: the stream just stopped
+		next_base = now + envUniform(rand15, 240.0, 540.0);
+		was_playing = false;
+		return Action::none;
+	}
+	if(next_base < now) {
+		base_variant = (rand15() & 0x7fff) % 2 + 1;
+		return Action::start_base;
+	}
+	return Action::none;
+}
+
 string battleEndStinger(Str battle_track_stem) {
 	string s(battle_track_stem);
 	size_t slash = s.rfind('/');

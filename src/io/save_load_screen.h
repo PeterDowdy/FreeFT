@@ -63,6 +63,7 @@ class SaveLoadScreen {
 		game::SaveHeader header;
 		i64 size = -1;
 		mutable PVImageView thumb_tex, thumb_grey_tex, preview_tex;
+		mutable vector<PVImageView> face_tex; // greyscale; tinted when drawn
 		mutable bool textures_made = false;
 	};
 	struct Popup {
@@ -78,6 +79,7 @@ class SaveLoadScreen {
 	void scrollTo(int);
 	void ensureVisible(int idx);
 	void makeTextures(const Entry &) const;
+	PVImageView wallpaper() const;
 	const Entry *selected() const;
 
 	void pressAction();
@@ -106,6 +108,8 @@ class SaveLoadScreen {
 	double m_last_click_time = -1.0;
 	int m_last_click_idx = -1;
 	bool m_open = false;
+	mutable PVImageView m_wallpaper;
+	mutable bool m_wallpaper_loaded = false;
 };
 
 }

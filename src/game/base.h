@@ -56,7 +56,7 @@ HealthStatus healthStatusFromHP(float);
 HealthStatus healthStatusFromHP(int hp, int max_hp);
 
 DEFINE_ENUM(MessageId, sound, actor_order, class_changed, update_client, remove_client, respawn,
-			update_client_info);
+			update_client_info, blood_fx);
 
 DEFINE_ENUM(SoundType, normal, explosion, shooting);
 

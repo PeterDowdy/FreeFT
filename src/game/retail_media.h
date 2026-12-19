@@ -51,6 +51,29 @@ vector<string> musicSetTracks(const MusicSet &);
 // Battle-end stinger for a battle loop: "MX_BA_RAI" -> "MX_BA_RAI_END"
 string battleEndStinger(Str battle_track_stem);
 
+// Retail environment music (BOS.exe 0x4f4626..0x4f4a55). The base track <family>1|2 is the
+// Miles stream (0x71be10, AIL_start_stream; "playing" = AIL_stream_status 0x71c120 == 4).
+// While it plays, every uniform(10, 20) s one ambientOverlay_N is started through the sample
+// player 0x71ccc0(channel -2, "music/mission/<name>.mp3", 0, 0): a separate sample channel at
+// the sound-effects volume (arg 4 != 1 -> [+0x41]; speech uses 1), so overlays mix OVER the
+// base track. Channel -2 holds one sample: a new overlay stops the previous one (0x71ced2).
+// Index: rand() % count, rolled once more if equal to the last one (0x89e604). Once the stream
+// stops: silence for uniform(240, 540) s (0x4f465f), then a new rand() % 2 + 1 base pick.
+struct EnvMusicScheduler {
+	enum class Action { none, start_base, play_overlay };
+
+	double next_base = 0.0, overlay_due = 0.0;
+	bool was_playing = false;
+	int last_overlay = -1;
+
+	// rand15: a rand() source (0..32767). Returns what to do now; overlay_index / base_variant
+	// (1 or 2) are set for the corresponding action.
+	Action update(double now, bool base_playing, int overlay_count, int (*rand15)(),
+				  int &overlay_index, int &base_variant);
+	// Call when the base track was started
+	void onBaseStarted(double now, int (*rand15)());
+};
+
 // Retail race index (tables/races.txt order, 0..45) of a FreeFT actor proto id ("raider_male",
 // "robot_behemoth", "male:metal_armour", ...); -1 if unknown
 int retailRaceIndex(Str actor_proto);

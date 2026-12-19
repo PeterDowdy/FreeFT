@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/ladders.h"
 #include "game/brain.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
@@ -492,7 +493,7 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);
 		// Retail Actor::TakeDamage 0x54c910: hit spurt + blood drops (blood_fx.h)
 		if(!isClient() && world())
-			world()->bloodFx().onActorHit(*this, damage, force, world()->currentTime());
+			world()->bloodEvent(BloodFx::Event::hit, *this, damage, force);
 	}
 
 	if(m_hit_points <= 0) {
@@ -774,6 +775,10 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered &&
 				   (rabid || !isWinded());
 	float speed = m_actor.speeds[can_run ? 3 : (int)m_stance];
+	// Retail climb speed: the climb animation's movement (ladders.h)
+	if(int climb_dir = path.climbDir(path_pos))
+		speed = m_actor.speeds[(int)Stance::stand] *
+				climbSpeedFactor(m_proto.sprite_name, climb_dir > 0);
 	if(leg_crippled)
 		speed *= 0.55f;
 	if(encumbered)

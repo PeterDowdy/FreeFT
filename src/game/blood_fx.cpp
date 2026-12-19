@@ -127,6 +127,7 @@ bool BloodFx::spawn(Kind kind, const string &sprite_name, const float3 &pos,
 				}
 	}
 	m_items.emplace_back(std::move(item));
+	m_spawned_total++;
 	return true;
 }
 
@@ -164,13 +165,17 @@ void BloodFx::onActorHit(const Actor &actor, float damage, const float3 &force, 
 	}
 }
 
-void BloodFx::onWoundedStep(const Actor &actor, double now) {
-	if(combat_text::violenceLevel() < 1 || noBlood(actor) || !actor.isOrganic())
-		return;
+bool BloodFx::woundedDrips(const Actor &actor) {
 	int hp = actor.hitPoints(), max_hp = max(1, actor.maxHitPoints());
 	if(!(hp < max_hp / 10 || (hp < max_hp && hp <= 1)))
+		return false;
+	return randInt(100) <= 10;
+}
+
+void BloodFx::onWoundedStep(const Actor &actor, double now, bool rolled) {
+	if(combat_text::violenceLevel() < 1 || noBlood(actor) || !actor.isOrganic())
 		return;
-	if(randInt(100) > 10)
+	if(!rolled && !woundedDrips(actor))
 		return;
 	FBox box = actor.boundingBox();
 	SpriteColors colors;
@@ -214,6 +219,28 @@ void BloodFx::tick(double now, float dt) {
 	}
 }
 
+FBox BloodFx::renderBox(Kind kind, const IRect &rect) {
+	if(kind == Kind::spurt)
+		return FBox(float3(-1.0f, 0.0f, -1.0f), float3(1.0f, 2.0f, 1.0f));
+	// Floor decals (drops, pools) lie on the floor: a zero-height box at the floor level, so
+	// SceneRenderer's drawingOrder puts them after the floor tile under them (its top == the
+	// decal's y) and before every wall, unit or object standing on that floor (their bottom
+	// == the decal's y): a wall behind the pool covers the pixels that reach up its face, a
+	// wall in front hides it. The xz footprint is the floor area the sprite rect covers
+	// (screen x = 6 (x - z), y = 3 (x + z) at a fixed height), so nearby walls get the strong
+	// (non-droppable) ordering edge.
+	float2 c[4] = {float2(rect.min()), float2(rect.ex(), rect.y()), float2(rect.x(), rect.ey()),
+				   float2(rect.max())};
+	float3 lo(inf, 0.0f, inf), hi(-inf, 0.0f, -inf);
+	for(auto &p : c) {
+		float d = p.x / 6.0f, s = p.y / 3.0f; // x - z, x + z
+		float x = (s + d) * 0.5f, z = (s - d) * 0.5f;
+		lo = float3(min(lo.x, x), 0.0f, min(lo.z, z));
+		hi = float3(max(hi.x, x), 0.0f, max(hi.z, z));
+	}
+	return FBox(lo, hi);
+}
+
 void BloodFx::addToRender(SceneRenderer &out, float max_y) const {
 	for(const auto &item : m_items) {
 		if(item.pos.y > max_y)
@@ -231,10 +258,7 @@ void BloodFx::addToRender(SceneRenderer &out, float max_y) const {
 								item.colors.isIdentity() ? nullptr : &item.colors);
 		if(!tex)
 			continue;
-		// Floor decals get a flat box so units standing on them sort in front
-		float h = item.kind == Kind::spurt ? 2.0f : 0.05f;
-		FBox bbox(float3(-1.0f, 0.0f, -1.0f), float3(1.0f, h, 1.0f));
-		out.add(tex, rect, item.pos, bbox, ColorId::white, tex_rect, false);
+		out.add(tex, rect, item.pos, renderBox(item.kind, rect), ColorId::white, tex_rect, false);
 	}
 }
 

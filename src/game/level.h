@@ -20,6 +20,11 @@ class Level {
 
 	TileMap tile_map;
 	EntityMap entity_map;
+	// Retail "Climbable" tile instances (instance flag 0x10, kept by the converter as the
+	// <climbable_tiles> node of the map or of its .sp.xml layer): min corners. Empty and
+	// has_climbable_tiles == false for maps converted without it.
+	vector<int3> climbable_tiles;
+	bool has_climbable_tiles = false;
 };
 
 }

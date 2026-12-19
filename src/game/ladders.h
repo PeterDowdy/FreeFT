@@ -5,8 +5,9 @@
 // the stacked 1-high segments of tiles/Generic tiles/Ladders/*Ladder* and
 // tiles/Ruined City/.../FireEscape/City_Object_Metal_Ladder*; the only ladder tile without the
 // flag is the folded-up fire escape (City_Object_Metal_LadderFoldedUp): 2180 / 2180 instances
-// over the campaign maps. FreeFT's converted tile maps keep no instance flags, so a column is
-// recognised by that tile name rule.
+// over the campaign maps. The converter keeps the flag: every climbable instance is listed in
+// the map's <climbable_tiles> node (Level::climbable_tiles); maps converted before that have
+// no list and fall back to the tile name rule (isLadderTileName).
 //
 // Picking (WGameWorld 0x49bfac): a mouse ray hitting a climbable tile is turned by 0x49e840
 // into the far end of its ladder: for a unit below the ladder the top of the highest segment
@@ -42,7 +43,8 @@ class LadderMap {
 
 	static bool isLadderTileName(Str resource_name);
 
-	void build(const TileMap &);
+	// climbable: min corners of the retail "Climbable" instances (null: tile name rule)
+	void build(const TileMap &, const vector<int3> *climbable = nullptr);
 	int columnCount() const { return (int)m_columns.size(); }
 	const Column &column(int idx) const { return m_columns[idx]; }
 	// Column of a tile map object, -1 if not a ladder segment
@@ -51,6 +53,8 @@ class LadderMap {
 	// Links for the navi map of one agent size (cached)
 	const vector<Link> &links(const NaviMap &) const;
 	const Link *link(const NaviMap &, int column) const;
+	// Why a column has no link on this navi map (for freeft_sp_test --ladders)
+	string describeUnlinked(const NaviMap &, int column) const;
 
 	// Path that crosses up to 3 ladders when start and end are not connected on the navi map.
 	// Climb segments are vertical (same xz, different y).
@@ -69,5 +73,13 @@ class LadderMap {
 
 // Path helpers for climbing (a segment is a climb when its ends share x, z and differ in y)
 bool isClimbSegment(const int3 &a, const int3 &b);
+
+// Retail climb speed. BOS.exe moves a unit by the current animation's per-entry movement value
+// (.spr sequence data after the frame list, read at 0x55c1fb as [actor+0x127][frame]), so the
+// climb speed is the StandClimbup / StandClimbdown movement per image frame. Ratio to the
+// sprite's StandWalk movement per image frame (most humans: 1.2 / 15 frames vs 0.14 = 0.571;
+// Mutant down 0.381; RaiderMaleHuge 0.057, a retail data quirk kept as is); 0.571 for sprites
+// not in the table. FreeFT's climb speed is the stand walk speed times this ratio.
+float climbSpeedFactor(Str sprite_name, bool up);
 
 }
