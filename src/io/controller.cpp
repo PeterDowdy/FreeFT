@@ -4143,7 +4143,7 @@ void Controller::onInput(const InputEvent &event) {
 
 	if(handleEndScreenInput(event))
 		return;
-	if(handleWarningBoxInput(event) || handleWorldTextInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleMpRecruitsInput(event) || handleTargetWindowInput(event) ||
+	if(handleWarningBoxInput(event) || handleWorldTextInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleMpRecruitsInput(event) || handleMpConnectingInput(event) || handleTargetWindowInput(event) ||
 	   handleTagPickerInput(event) || handlePerkWindowInput(event))
 		return;
 

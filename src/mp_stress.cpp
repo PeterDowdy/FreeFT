@@ -313,6 +313,10 @@ struct MatchChecks {
 	bool late_waiting = false, late_spawn_failure = false, late_played = false;
 	std::set<int> carried_squads; // bots whose squad spawned after the reload
 	std::set<pair<int, int>> ready_sent; // (round, bot)
+	// mp14 all-squads gate: held games seen, held squads alive before the release, bots whose
+	// CONNECTING list was up and then closed in game
+	int gate_holds = 0, gate_failures = 0;
+	std::set<int> connecting_seen, connect_closed;
 	int out_of_sync = 0; // "out of sync" chat lines seen by bots (same data: must stay 0)
 	int level_checks = 0; // bots whose map checksum matched the server's
 	// --medic
@@ -500,6 +504,9 @@ void checkHosted(DeathMatchServer &dms, World &world, net::Server &server,
 	}
 	if(dms.isLobby() && checks.started)
 		checks.lobby_returned = true;
+	MpStartGate gate = dms.startGate();
+	if(!gate.started && !dms.isLobby())
+		checks.gate_holds++;
 	for(const auto &cid : dms.clientIds()) {
 		const GameClient *client = dms.client(cid);
 		if(!client)
@@ -510,6 +517,8 @@ void checkHosted(DeathMatchServer &dms, World &world, net::Server &server,
 				living = true;
 		if(dms.isLobby() && living && !dms.isMatchOver())
 			checks.lobby_spawn_failures++;
+		if(!gate.released && dms.isClientHeld(cid) && living)
+			checks.gate_failures++;
 		bool late = client->nick_name == stdFormat("bot%02d", opts.clients - 1);
 		if(late) {
 			if(dms.isClientWaiting(cid))
@@ -899,6 +908,11 @@ int main(int argc, char **argv) {
 									submitted_bots.insert(i);
 								}
 							}
+							if(dmc->isConnecting())
+								checks.connecting_seen.insert(i);
+							else if(checks.connecting_seen.count(i) && dmc->startGate().started &&
+									dmc->connectStatus(dmc->currentClientId()) == "Ready")
+								checks.connect_closed.insert(i);
 							if(self_hosted && tick % 10 == 0) {
 								checkVision(*dmc, *slot.world, checks);
 								int seen = 0;
@@ -1109,10 +1123,16 @@ int main(int argc, char **argv) {
 				check_failures.push_back("squads were not carried over the reload");
 			if(opts.clients > 2 && (!checks.late_waiting || checks.late_spawn_failure))
 				check_failures.push_back("late joiner did not wait in game_setup");
+			if(checks.connect_closed.empty())
+				check_failures.push_back("no CONNECTING list closed on the start message");
 			if(!checks.lobby_returned || checks.reloads_seen < 2)
 				check_failures.push_back("no second game after the lobby");
 			if(opts.clients > 2 && !checks.late_played)
 				check_failures.push_back("late joiner did not play the second game");
+			if(checks.gate_holds == 0)
+				check_failures.push_back("the all-squads gate never held a game");
+			if(checks.gate_failures > 0)
+				check_failures.push_back("a held squad spawned before every squad was in");
 		}
 		passed = passed && check_failures.empty();
 	}
@@ -1142,6 +1162,11 @@ int main(int argc, char **argv) {
 		printf("Blood events:       server %d, best client %d\n", checks.server_blood,
 			   checks.client_blood);
 		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
+		printf("CONNECTING:         %d bots saw it, %d saw it close\n",
+			   (int)checks.connecting_seen.size(), (int)checks.connect_closed.size());
+		if(opts.hosted)
+			printf("Squads gate:        %d held ticks, %d early spawns\n", checks.gate_holds,
+				   checks.gate_failures);
 		if(opts.medic)
 			printf("First Aid:          %d requests, max bandages %d, decayed %d\n",
 				   checks.medic_requests, checks.max_bandages, (int)checks.bandages_decayed);

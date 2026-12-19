@@ -140,9 +140,12 @@ class Controller {
 		bool chat_focus = false; // Chat: field
 		string buf;
 		bool swallow_up = false; // DONE's button-up must not reach the HUD under it
+		bool timed_out = false;	 // squad_outOfTime: closed without a squad (0x10)
 	} m_mp_recruits;
 	int m_mp_recruit_view = -1; // VIEW: grid index shown on the char sheet
 	bool m_mp_scores_held = false; // Tab held in a net game: SCORES (r5_mpA_scores)
+	bool m_mp_connecting = false;  // CONNECTING list up (mp14): squad picked, game not started
+	bool handleMpConnectingInput(const InputEvent &);
 	void updateMpScreens(double time_diff);
 	bool handleMpRecruitsInput(const InputEvent &);
 	void drawMpRecruits(Canvas2D &) const;

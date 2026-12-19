@@ -4531,6 +4531,67 @@ static void testMp13RecruitPrices() {
 		CHECK(mpSoldierCost(*dog) == 157);
 	g_passed++; printf("  PASS\n"); }
 
+static void testMp14ConnectingGate() {
+	printf("testMp14ConnectingGate\n");
+	// CONNECTING row status (0x641900): record+5 / +2 / +3 and the local load flag
+	CHECK(mpConnectStatus(false, true, true, false) == MpConnectStatus::lobby);
+	CHECK(mpConnectStatus(true, false, false, true) == MpConnectStatus::select);
+	CHECK(mpConnectStatus(true, true, false, false) == MpConnectStatus::wait);
+	CHECK(mpConnectStatus(true, true, false, true) == MpConnectStatus::spawning);
+	CHECK(mpConnectStatus(true, true, true, true) == MpConnectStatus::ready);
+	CHECK(mpConnectStatusText(MpConnectStatus::select) == "Selecting Squad");
+	CHECK(mpConnectStatusText(MpConnectStatus::wait) == "Waiting to Spawn");
+	CHECK(mpConnectStatusText(MpConnectStatus::spawning) == "Spawning");
+	CHECK(mpConnectStatusText(MpConnectStatus::ready) == "Ready");
+	CHECK(mpConnectStatusText(MpConnectStatus::lobby) == "Waiting in Lobby");
+
+	// All-squads-ready gate (0x63e090 / 0x63e0d0)
+	MpStartGate open_gate;
+	CHECK(open_gate.released && open_gate.started); // no held players: nothing waits
+	MpStartGate held{false, false};
+	vector<MpGatePlayer> players(2);
+	players[0].has_squad = true; // r5_mpA_store2: host Waiting to Spawn, Bravo Selecting Squad
+	MpStartGate g = mpStartGateStep(held, players);
+	CHECK(!g.released && !g.started);
+	players[1].has_squad = true; // every held player picked: 0xcc, the squads spawn together
+	g = mpStartGateStep(g, players);
+	CHECK(g.released && !g.started);
+	players[0].spawned = true;
+	g = mpStartGateStep(g, players);
+	CHECK(g.released && !g.started); // 0xce waits for every squad
+	players[1].spawned = true;
+	g = mpStartGateStep(g, players);
+	CHECK(g.released && g.started);
+	// A held player whose RECRUITS ran out (back in the lobby, no squad) still holds the release
+	vector<MpGatePlayer> timed_out(2);
+	timed_out[0].has_squad = true;
+	timed_out[1].in_lobby = true;
+	g = mpStartGateStep(held, timed_out);
+	CHECK(!g.released && !g.started);
+	timed_out.pop_back(); // he leaves (or is kicked): the gate opens (0x63da00)
+	g = mpStartGateStep(g, timed_out);
+	CHECK(g.released && !g.started);
+	timed_out[0].spawned = true;
+	CHECK(mpStartGateStep(g, timed_out).started);
+	CHECK(locale::get("squad_outOfTime", "You have run out of time.") == "You have run out of time.");
+
+	// mp_dc04 / mp_dg01: no retail kit, so they spawn with nothing (not FreeFT's class kit)
+	auto find = [](Str name) -> const CustomSoldierDef * {
+		for(const auto &def : mpPremadePool())
+			if(def.name == name)
+				return &def;
+		return nullptr;
+	};
+	int kitless = 0;
+	for(const char *name : {"mp_dc04", "mp_dg01"})
+		if(const auto *def = find(name)) {
+			kitless++;
+			// mpSpawnInventory uses the sheet (not the class kit) whenever one was sent
+			CHECK(def->items.empty() && def->item_counts.empty());
+		}
+	CHECK(kitless == 2 || mpPremadePool().empty());
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -4611,6 +4672,7 @@ int main() {
 	testMisc13TraceRamPlacementScience();
 	testItems14RetailUseChecks();
 	testMp13RecruitPrices();
+	testMp14ConnectingGate();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

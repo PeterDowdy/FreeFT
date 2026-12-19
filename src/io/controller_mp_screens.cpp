@@ -155,7 +155,9 @@ void Controller::updateMpScreens(double time_diff) {
 				   !dm->isClientWaiting(own) && !m_game_setup.open;
 	if(has_squad || !in_game || dm->isLocalSpectator())
 		rs.done = false;
-	bool want = in_game && !has_squad && !rs.done && !dm->isLocalSpectator() &&
+	if(!in_game)
+		rs.timed_out = false;
+	bool want = in_game && !has_squad && !rs.done && !rs.timed_out && !dm->isLocalSpectator() &&
 				!dm->serverOptions().custom_chars && !mpPremadePool().empty();
 	if(want && !rs.open) {
 		rs = {};
@@ -166,12 +168,25 @@ void Controller::updateMpScreens(double time_diff) {
 		rs.open = false;
 		m_mp_recruit_view = -1;
 	}
-	if(rs.open)
+	if(rs.open) {
 		rs.elapsed += time_diff;
+		// Out of time (0x4d8520): squad_outOfTime in a message box; RECRUITS closes with 0x10
+		// and sends nothing. The server puts the player back in the game setup lobby.
+		int limit = dm->serverOptions().squad_select_time;
+		if(limit > 0 && rs.elapsed >= double(limit)) {
+			rs.open = false;
+			rs.timed_out = true;
+			m_mp_recruit_view = -1;
+			openWarningBox(text("squad_outOfTime", "You have run out of time."), {}, true);
+		}
+	}
 
 	const auto &input = m_gfx_device.window_ref->inputState();
-	m_mp_scores_held = in_game && !rs.open && !m_mp_chat_open && m_hub_modal == HubModal::none &&
-					   input.isKeyPressed(InputKey::tab);
+	// CONNECTING (0x63fc50 titled Connecting) is up from the squad pick until the start
+	// message; only then does held Tab show SCORES (session+0x24d, 0x476041)
+	m_mp_connecting = in_game && !rs.open && dm->isConnecting();
+	m_mp_scores_held = in_game && !rs.open && !m_mp_connecting && !m_mp_chat_open &&
+					   m_hub_modal == HubModal::none && input.isKeyPressed(InputKey::tab);
 }
 
 bool Controller::handleMpRecruitsInput(const InputEvent &event) {
@@ -480,13 +495,55 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 		drawCharSheetModal(canvas);
 }
 
+// back/player_list (607x468) over the map, centred above the HUD
+static float2 playerListOrigin(float2 vp) {
+	float2 size(607.0f, 468.0f);
+	return float2(std::floor((vp.x - size.x) * 0.5f),
+				  max(4.0f, std::floor((vp.y - 128.0f - size.y) * 0.5f)));
+}
+
+// CONNECTING rows (measured on r5_mpA_store2, widget at its top left): 18-px rows from y 122;
+// the local player's dot at x 37 and the name at 47; a dot in the player's colour at 331; the
+// status at 378; Kick at 514 on the other players' rows for the host
+static FRect connectKickRect(float2 o, int row) {
+	float y = 122.0f + 18.0f * float(row);
+	return FRect(o + float2(510.0f, y - 2.0f), o + float2(560.0f, y + 15.0f));
+}
+
+bool Controller::handleMpConnectingInput(const InputEvent &event) {
+	const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+	if(!m_mp_connecting || !dm || !event.mouseButtonDown(InputButton::left))
+		return false;
+	float2 vp = float2(m_gfx_device.window_ref->size());
+	float2 o = playerListOrigin(vp);
+	float2 mp = float2(event.mousePos());
+	if(!inRect(mp, FRect(o, o + float2(607.0f, 468.0f))))
+		return false;
+	// Kick column: the host only (session+0x248 is the host's player manager)
+	if(gameSetupIsHost()) {
+		int own = dm->currentClientId(), row = 0;
+		for(const auto &st : dm->stats()) {
+			if(st.client_id != own && inRect(mp, connectKickRect(o, row))) {
+				string name = st.nick_name.empty() ? format("Player%", st.client_id) : st.nick_name;
+				string msg = text("confirm_kick", "Are you sure you wish to kick player <name>?");
+				if(auto pos = msg.find("<name>"); pos != string::npos)
+					msg.replace(pos, 6, name);
+				int cid = st.client_id;
+				openWarningBox(msg, [this, cid]() { sendGameSetupCommand(format("/kick %", cid)); });
+			}
+			row++;
+		}
+	}
+	return true;
+}
+
 void Controller::drawMpScores(Canvas2D &canvas) const {
 	const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
-	if(!m_mp_scores_held || !dm)
+	if((!m_mp_scores_held && !m_mp_connecting) || !dm)
 		return;
 	float2 vp = float2(canvas.viewport().size());
 	float2 size(607.0f, 468.0f);
-	float2 o(std::floor((vp.x - size.x) * 0.5f), max(4.0f, std::floor((vp.y - 128.0f - size.y) * 0.5f)));
+	float2 o = playerListOrigin(vp);
 	auto at = [&](float x0, float y0, float x1, float y1) { return FRect(o + float2(x0, y0), o + float2(x1, y1)); };
 	if(!drawGui(canvas, "back/player_list", FRect(o, o + size))) {
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
@@ -502,6 +559,43 @@ void Controller::drawMpScores(Canvas2D &canvas) const {
 			c = (char)std::toupper((unsigned char)c);
 		return s;
 	};
+	if(m_mp_connecting) {
+		// The same widget titled Connecting (session+0x24d == 0): Players / Status
+		title_font.draw(canvas, at(200, 18, 406, 46),
+						{plate, ColorId::black, HAlign::center, VAlign::center},
+						upper(text("connectList_connect", "Connecting")));
+		hdr_font.draw(canvas, at(40, 62, 200, 84),
+					  {plate, ColorId::black, HAlign::left, VAlign::center},
+					  text("connectList_players", "Players"));
+		hdr_font.draw(canvas, at(328, 62, 480, 84),
+					  {plate, ColorId::black, HAlign::left, VAlign::center},
+					  text("connectList_status", "Status"));
+		int own = dm->currentClientId(), slot = 0;
+		bool host = gameSetupIsHost();
+		float y = 122.0f;
+		canvas.setScissorRect(IRect(at(28, 118, 580, 440)));
+		for(const auto &st : dm->stats()) {
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			if(st.client_id == own)
+				canvas.addFilledRect(at(37, y + 4, 42, y + 9), FColor(mpPlayerColor(slot)));
+			canvas.addFilledRect(at(331, y + 4, 336, y + 9), FColor(mpPlayerColor(slot)));
+			canvas.setMaterial({});
+			string name = st.nick_name.empty() ? format("Player%", st.client_id) : st.nick_name;
+			font.draw(canvas, at(47, y, 320, y + 13),
+					  {white, ColorId::black, HAlign::left, VAlign::center}, name);
+			font.draw(canvas, at(378, y, 510, y + 13),
+					  {white, ColorId::black, HAlign::left, VAlign::center},
+					  mpConnectStatusText(dm->connectListStatus(st.client_id)));
+			if(host && st.client_id != own)
+				font.draw(canvas, at(514, y, 570, y + 13),
+						  {white, ColorId::black, HAlign::left, VAlign::center},
+						  text("connectList_kick", "Kick"));
+			y += 18.0f;
+			slot++;
+		}
+		canvas.setScissorRect(none);
+		return;
+	}
 	title_font.draw(canvas, at(200, 18, 406, 46), {plate, ColorId::black, HAlign::center, VAlign::center},
 					upper(text("scoreList_score", "Scores")));
 	hdr_font.draw(canvas, at(40, 62, 200, 84), {plate, ColorId::black, HAlign::left, VAlign::center},
