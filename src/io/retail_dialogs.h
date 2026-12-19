@@ -30,6 +30,7 @@ class InputSingleDialog : public ui::Window {
   private:
 	string m_title, m_prompt;
 	ui::PEditBox m_edit;
+	bool m_enter_down = false;
 };
 
 using PInputSingleDialog = shared_ptr<InputSingleDialog>;

@@ -932,8 +932,7 @@ void HudInventory::onDraw(Canvas2D &out) const {
 					dmg_str = stdFormat("Dmg: %.0f-%.0f", w.proto().min_dmg, w.proto().max_dmg);
 				else
 					dmg_str = stdFormat("Dmg: %d", max(1, (int)std::lround(w.estimateDamage(false))));
-				int rng = (int)std::lround(w.hasRangedAttack() ? w.proto().ranged_range :
-																 w.proto().melee_range);
+				int rng = w.proto().retailDisplayRange();
 
 				// Retail CRT type is ~10 px: liberation_16 drawn at 2/3 scale
 				const float k = 0.66f;

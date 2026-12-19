@@ -98,3 +98,11 @@ Ex<> GfxDevice::drawFrame(Canvas2D &canvas) {
 	}
 	return device.finishFrame();
 }
+
+void applyDisplayMode(GfxDevice &gfx) {
+	Config cfg("game");
+	auto &window = *gfx.window_ref;
+	if(!window.isFullscreen() && cfg.resolution.x >= 640 && cfg.resolution.y >= 480 &&
+	   cfg.resolution != window.size())
+		window.setSize(cfg.resolution);
+}

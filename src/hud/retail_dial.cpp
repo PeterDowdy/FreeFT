@@ -139,4 +139,46 @@ void drawRetailDialPlate(Canvas2D &out, const FRect &plate, const string &title,
 	}
 }
 
+vector<int2> retailDisplayModes(int2 current) {
+	vector<int2> out = {{800, 600}, {1024, 768}, {1280, 720}, {1280, 800}, {1600, 900}, {1920, 1080}};
+	if(current.x > 0 && current.y > 0 && !anyOf(out, current))
+		out.emplace_back(current);
+	return out;
+}
+
+string retailDisplayModeLabel(int2 res) { return format("% x % x 32", res.x, res.y); }
+
+FRect retailDisplayModeRowRect(int idx, const FRect &body) {
+	// Retail shot (05b_options_display): rows start at (56, 69) of the 800x483 body art,
+	// 18 px apart, inside the CRT glass (35..422, 48..181).
+	float sx = body.width() / 800.0f, sy = body.height() / 483.0f;
+	float y0 = 69.0f + 18.0f * float(idx);
+	return FRect(body.x() + 50.0f * sx, body.y() + y0 * sy, body.x() + 400.0f * sx,
+				 body.y() + (y0 + 16.0f) * sy);
+}
+
+int retailDisplayModeAt(float2 pos, const FRect &body, int count) {
+	for(int i = 0; i < count; i++)
+		if(retailDisplayModeRowRect(i, body).contains(pos))
+			return i;
+	return -1;
+}
+
+void drawRetailDisplayModeList(Canvas2D &out, const FRect &body, CSpan<int2> modes,
+							   int2 selected, float alpha) {
+	u8 a = (u8)(clamp(alpha, 0.0f, 1.0f) * 255);
+	const auto &font = res::getFont("liberation_16");
+	float k = body.width() / 800.0f;
+	for(int i = 0; i < modes.size(); i++) {
+		FRect row = retailDisplayModeRowRect(i, body);
+		if(row.ey() > body.y() + 181.0f * body.height() / 483.0f)
+			break;
+		bool sel = modes[i] == selected;
+		// Retail list text is green; the chosen mode is drawn bright
+		Color col = sel ? Color(200, 255, 200, a) : Color(60, 220, 60, a);
+		drawScaledText(out, font, float2(row.x() + 6.0f * k, row.center().y), 0.85f * max(k, 0.8f),
+					   Align::left, col, Color(0, 0, 0, a), retailDisplayModeLabel(modes[i]));
+	}
+}
+
 }

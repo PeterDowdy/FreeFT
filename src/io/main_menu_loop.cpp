@@ -279,19 +279,44 @@ static PImageButton makeRetailButton(const int2 &pos, bool big, const char *titl
 	return make_shared<ImageButton>(pos, std::move(proto), title, ImageButton::mode_normal, id);
 }
 
+// Retail DISPLAY MODE list (options_display CRT): one green "W x H x 32" row per mode; a click
+// picks the mode. The window covers the options body art (800x483 coordinates mapped onto it).
+class DisplayModeList : public ui::Window {
+  public:
+	DisplayModeList(IRect body, int2 *target)
+		: Window(body), m_target(target), m_modes(hud::retailDisplayModes(*target)) {}
+	void drawContents(Canvas2D &out) const override {
+		hud::drawRetailDisplayModeList(out, FRect(IRect(int2(0, 0), size())), m_modes, *m_target);
+	}
+	bool onMouseClick(const InputState &, int2 pos, int key, bool up) override {
+		if(key != 0 || !up)
+			return false;
+		int idx = hud::retailDisplayModeAt(float2(pos), FRect(IRect(int2(0, 0), size())),
+										   m_modes.size());
+		if(idx < 0)
+			return false;
+		*m_target = m_modes[idx];
+		return true;
+	}
+
+  private:
+	int2 *m_target;
+	vector<int2> m_modes;
+};
+
 class OptionsDialog : public ui::Window {
   public:
 	// Retail strips: back/options_top (800x57), options_game/display/sound (800x483),
 	// options_bot (800x60)
 	static constexpr int s_top_h = 57, s_bot_h = 60;
 
-	static constexpr int s_resolutions[][2] = {
-		{1280, 720}, {1280, 800}, {1600, 900}, {1920, 1080}, {1024, 768}};
-
 	OptionsDialog(const IRect &rect, int2 res, bool fullscreen)
 		: Window(rect), m_config("game"), m_initial_config(m_config), m_cur_res(res),
 		  m_cur_fullscreen(fullscreen) {
 		int w = width(), h = height();
+		// The DISPLAY MODE list shows the mode the game runs in
+		if(!fullscreen)
+			m_config.resolution = m_initial_config.resolution = res;
 
 		// Retail 3-tab header: Game | Display | Sound on the btn/optionstab<N> plates (332x56)
 		m_tab_game = make_shared<OptionsTabButton>(IRect(22, 10, 136, 50), "Game", 100);
@@ -370,20 +395,6 @@ class OptionsDialog : public ui::Window {
 				m_config.turn_based_mode = (m_config.turn_based_mode + 1) % 3;
 			} else if(event.value == 207) {
 				m_config.fast_turn_based = !m_config.fast_turn_based;
-			}
-			// Display tab controls
-			else if(event.value == 300) {
-				int next_idx = 0;
-				for(int i = 0; i < arraySize(s_resolutions); i++) {
-					if(m_config.resolution.x == s_resolutions[i][0] &&
-					   m_config.resolution.y == s_resolutions[i][1]) {
-						next_idx = (i + 1) % arraySize(s_resolutions);
-						break;
-					}
-				}
-				m_config.resolution = int2(s_resolutions[next_idx][0], s_resolutions[next_idx][1]);
-			} else if(event.value == 301) {
-				m_config.fullscreen_on = !m_config.fullscreen_on;
 			}
 			// Sound tab sliders (4 retail channels)
 			else if(event.value == 400) {
@@ -524,8 +535,6 @@ class OptionsDialog : public ui::Window {
 		m_formations_btn.reset();
 		m_turn_based_btn.reset();
 		m_fast_tb_btn.reset();
-		m_res_btn.reset();
-		m_fullscreen_btn.reset();
 		m_master_lbl.reset();
 		m_sfx_lbl.reset();
 		m_voice_lbl.reset();
@@ -572,21 +581,10 @@ class OptionsDialog : public ui::Window {
 			addTabWidget(m_turn_based_btn);
 			addTabWidget(m_fast_tb_btn);
 		} else if(m_tab == 1) {
-			// The wide CRT of back/options_display.zar (50,50)-(400,180) holds the display mode
-			// rows (retail: a list of 800x600 / 1024x768 modes). Retail's anti-aliasing check boxes
-			// and cursor mode dial are not implemented.
-			auto cur = make_shared<TextBox>(
-				artRect(60, 58, 390, 80),
-				format("Current: %x% (%)", m_cur_res.x, m_cur_res.y,
-					   m_cur_fullscreen ? "Fullscreen" : "Windowed")
-					.c_str());
-			cur->setFont(WindowStyle::fonts[0]);
-			addTabWidget(cur);
-			m_res_btn = make_shared<Button>(artRect(60, 88, 390, 120), "", 300);
-			addTabWidget(m_res_btn);
-			m_fullscreen_btn = make_shared<Button>(artRect(60, 128, 390, 160), "", 301);
-			addTabWidget(m_fullscreen_btn);
-
+			// Retail DISPLAY MODE list in the wide CRT of back/options_display.zar. Retail's
+			// anti-aliasing check boxes and cursor mode dial have no FreeFT counterpart.
+			addTabWidget(make_shared<DisplayModeList>(
+				IRect(0, s_top_h, w, h - s_bot_h), &m_config.resolution));
 		} else {
 			// back/options_sound.zar: four slider rails (x 30..430) take the four retail channels
 			// (master, sound fx, music, speech).
@@ -648,13 +646,6 @@ class OptionsDialog : public ui::Window {
 			m_fast_tb_btn->setText(
 				format("FAST TURN BASED: %", m_config.fast_turn_based ? "On" : "Off").c_str());
 
-		if(m_res_btn)
-			m_res_btn->setText(format("RESOLUTION: %x% (restart)", m_config.resolution.x,
-									  m_config.resolution.y)
-								   .c_str());
-		if(m_fullscreen_btn)
-			m_fullscreen_btn->setText(
-				format("FULLSCREEN: % (restart)", m_config.fullscreen_on ? "On" : "Off").c_str());
 		if(m_master_lbl)
 			m_master_lbl->setValue(m_config.master_volume);
 		if(m_sfx_lbl)
@@ -674,7 +665,6 @@ class OptionsDialog : public ui::Window {
 	vector<PWindow> m_tab_widgets;
 	PButton m_diff_btn, m_msg_flow_btn, m_lang_filter_btn, m_violence_btn;
 	PButton m_run_mode_btn, m_formations_btn, m_turn_based_btn, m_fast_tb_btn;
-	PButton m_res_btn, m_fullscreen_btn;
 	PSoundSlider m_master_lbl, m_sfx_lbl, m_voice_lbl, m_music_lbl;
 };
 
@@ -2403,6 +2393,8 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_options_dialog.get() == ev.source) {
 		m_options_dialog.reset();
+		// Retail switches the display mode on DONE (windowed FreeFT resizes its window)
+		applyDisplayMode(m_gfx_device);
 		setMenuButtonsVisible(true);
 		m_mode = mode_normal;
 		return true;

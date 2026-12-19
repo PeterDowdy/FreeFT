@@ -47,7 +47,10 @@ bool InputSingleDialog::onEvent(const ui::Event &ev) {
 		return true;
 	}
 	if(ev.type == ui::Event::text_modified && ev.source == m_edit.get()) {
-		close(1); // Enter in the text well = DONE
+		// Enter in the text well = DONE; a click elsewhere only ends editing (the click
+		// itself then reaches DONE / CANCEL)
+		if(m_enter_down)
+			close(1);
 		return true;
 	}
 	if(ev.type == ui::Event::escape) {
@@ -63,6 +66,7 @@ void InputSingleDialog::process(const InputState &state) {
 		close(0);
 		return;
 	}
+	m_enter_down = state.isKeyDown(InputKey::enter);
 	Window::process(state);
 }
 

@@ -6,6 +6,8 @@
 #include "audio/ambient.h"
 #include "audio/device.h"
 #include "game/game_mode.h"
+#include "game/item.h"
+#include "game/retail_barter.h"
 #include "game/visibility.h"
 #include "game/world.h"
 #include "gfx/lighting.h"
@@ -83,7 +85,6 @@ class Controller {
 	void drawDialogueOverlay(Canvas2D &) const;
 	void drawDebriefModal(Canvas2D &) const;
 	void drawMissionFailedModal(Canvas2D &) const;
-	void drawBunkerTopBar(Canvas2D &) const;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
@@ -137,9 +138,6 @@ class Controller {
 	void closeHubModal();
 	void snapshotCharSheetSkills();
 	void revertCharSheetSkills();
-	void triggerBunkerMedic();
-	void triggerBunkerBriefing();
-	bool handleBunkerTopBarClick(float2 pos);
 	bool handleSquadBarClick(float2 pos, bool right_click = false, bool shift_held = false);
 	bool handleMinimapClick(float2 pos);
 	void handleHubModalInput(const InputEvent &);
@@ -235,6 +233,38 @@ class Controller {
 	int m_merchant_buy_scroll = 0;
 	int m_merchant_sell_scroll = 0;
 	hud::BarterState m_barter;
+	// Retail barter / gamble partner (BOS.exe WBarterTable): the NPC clicked or chosen in the
+	// speech window; none = the bunker quartermaster's campaign stock (script Gui Open)
+	game::EntityRef m_barter_trader;
+	bool m_barter_gamble = false;
+	struct BarterStockItem {
+		game::Item item;
+		int count = 0;
+		int source = -1; // trader inventory index, or -1 for quartermaster stock
+	};
+	vector<BarterStockItem> barterTraderStock() const;
+	game::RetailBarterSide barterPlayerSide() const;
+	game::RetailBarterSide barterTraderSide() const;
+	bool barterTraderIsQM() const;
+	string barterTraderName() const;
+	void refreshBarterTable();
+	void executeBarterOffer();
+	void executeGamble();
+	void openBarter(game::EntityRef trader, bool gamble);
+	// Retail speech window (gui/back/speech, BOS.exe WSpeech 0x4cf4b0)
+	struct SpeechWindow {
+		bool open = false;
+		game::EntityRef npc;
+		string name, text, portrait;
+		bool gamble = false, barter = false, recruit = false;
+	};
+	SpeechWindow m_speech;
+	bool handleRetailNpcClick(game::Actor &npc);
+	void openSpeechWindow(game::Actor &npc, string text);
+	void closeSpeechWindow();
+	bool handleSpeechWindowInput(const InputEvent &);
+	void drawSpeechWindow(Canvas2D &) const;
+	void openGeneralPipboy();
 	int m_world_map_page = 0;
 	string m_modal_status;
 	bool m_travel_active = false;

@@ -126,16 +126,27 @@ void Window::process(const InputState &state) {
 	int2 focus_point = m_dragging_mode ? m_drag_start : local_mouse_pos;
 	bool is_handled = false;
 
-	for(int n = (int)m_children.size() - 1; n >= 0; n--) {
-		Window *child = m_children[n].get();
-		if(child->isVisible() && m_has_hard_focus == child->m_has_hard_focus) {
-			if(m_has_hard_focus || child->rect().containsCell(focus_point)) {
-				child->m_is_mouse_over = child->clippedRect().containsCell(mouse_pos);
-				child->process(state);
-				is_handled = true;
-				break;
+	auto dispatch = [&]() {
+		for(int n = (int)m_children.size() - 1; n >= 0; n--) {
+			Window *child = m_children[n].get();
+			if(child->isVisible() && m_has_hard_focus == child->m_has_hard_focus) {
+				if(m_has_hard_focus || child->rect().containsCell(focus_point)) {
+					child->m_is_mouse_over = child->clippedRect().containsCell(mouse_pos);
+					child->process(state);
+					is_handled = true;
+					break;
+				}
 			}
 		}
+	};
+	bool had_hard_focus = m_has_hard_focus;
+	dispatch();
+	// A click that ends a hard-focused child's editing (e.g. a text field) also goes to the
+	// window under the cursor, so buttons work on the first click.
+	if(had_hard_focus && !m_has_hard_focus && m_dragging_mode && !finished_dragging &&
+	   state.isMouseButtonDown(button_map[m_dragging_mode - 1])) {
+		is_handled = false;
+		dispatch();
 	}
 
 	if(!is_handled) {

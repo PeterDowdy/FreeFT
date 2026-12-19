@@ -99,19 +99,35 @@ bool HudEditBox::onInput(const InputEvent &event) {
 	}
 
 	if(isEnabled()) {
-		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::esc) ||
-		   (event.mouseButtonDown(InputButton::left) && !isMouseOver(event))) {
+		bool click_outside = (event.mouseButtonDown(InputButton::left) ||
+							  event.mouseButtonDown(InputButton::right)) &&
+							 !isMouseOver(event);
+		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::esc) || click_outside) {
 			if(event.keyDown(InputKey::esc))
 				m_text = m_old_text;
 			setInputFocus(false);
 			handleEvent(this, HudEvent::text_modified, m_id);
-			handled = true;
+			// A click outside the field only ends editing here; it still reaches the widget
+			// under the cursor (OK / DONE work on the first click).
+			handled = !click_outside;
 		} else {
+			// Platforms without key_char events type from key_down. The first key_char after
+			// such a key_down repeats the same key: it replaces that character instead of
+			// adding a second one.
 			static bool s_seen_key_char = false;
+			static int s_keydown_char = -1, s_keydown_pos = -1;
 			if(event.type() == InputEventType::key_char) {
-				s_seen_key_char = true;
 				int key = event.keyChar();
-				if(isValidChar(key) && (int)m_text.size() < m_max_size)
+				bool repeat_of_keydown = !s_seen_key_char && s_keydown_char >= 0 &&
+										 s_keydown_pos >= 0 && s_keydown_pos + 1 == m_cursor_pos &&
+										 s_keydown_pos < (int)m_text.size() &&
+										 tolower(s_keydown_char) == tolower(key);
+				s_seen_key_char = true;
+				s_keydown_char = s_keydown_pos = -1;
+				if(repeat_of_keydown) {
+					if(isValidChar(key))
+						m_text[m_cursor_pos - 1] = m_mode == mode_locase_nick ? tolower(key) : key;
+				} else if(isValidChar(key) && (int)m_text.size() < m_max_size)
 					m_text.insert(m_cursor_pos++, 1,
 								  m_mode == mode_locase_nick ? tolower(key) : key);
 				handled = true;
@@ -122,9 +138,12 @@ bool HudEditBox::onInput(const InputEvent &event) {
 							   event.pressed(InputModifier::rshift);
 				if(shifted)
 					key = applyShift(key);
-				if(isValidChar(key) && (int)m_text.size() < m_max_size)
+				if(isValidChar(key) && (int)m_text.size() < m_max_size) {
+					s_keydown_char = key;
+					s_keydown_pos = m_cursor_pos;
 					m_text.insert(m_cursor_pos++, 1,
 								  m_mode == mode_locase_nick ? tolower(key) : key);
+				}
 				handled = true;
 			} else if(event.keyDown(InputKey::end)) {
 				m_cursor_pos = (int)m_text.size();

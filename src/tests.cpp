@@ -1,6 +1,7 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/retail_barter.h"
 #include "game/trigger_vm.h"
 #include "game/breakable.h"
 #include "game/retail_effects.h"
@@ -1956,6 +1957,45 @@ static void testRetailMessageGate() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// Retail barter / gamble rules (BOS.exe 0x553b40 / 0x5544f0 / 0x455e70)
+static void testRetailBarterRules() {
+	printf("[TEST] Retail barter and gamble rules...\n");
+	using namespace game;
+	// retail_lab r3_barter3: Mick (Barter 12, Rep 100) takes Lockpicks (ValueBase 500) from
+	// quartermaster Octavius (Barter 147): $618
+	RetailBarterSide mick, octavius;
+	mick.barter = 12;
+	octavius.barter = 147;
+	octavius.quarter_master = true;
+	CHECK(retailBuyPrice(mick, octavius, 100, 500, 1, false) == 618);
+	CHECK(retailBuyPrice(mick, octavius, 100, 1, 250, true) == 250); // scrip: face value
+	// ... and pays $182 for an MP5 (ValueBase 1200; retail_lab ROUND 3)
+	CHECK(retailSellPrice(mick, octavius, 100, 1200, 1, 0, false, false) == 182);
+	// Selling never pays more than 90% of the buy price, nor the trader's own view
+	int sell = retailSellPrice(mick, octavius, 100, 500, 1, 0, false, false);
+	CHECK(sell > 0 && sell <= int(0.9f * 618));
+	// Bulk: the 4th+ item of a kind is worth less to a plain trader (N = 3)
+	RetailBarterSide trader;
+	trader.barter = 12;
+	int one = retailSellPrice(mick, trader, 0, 100, 1, 0, false, false);
+	int fourth = retailSellPrice(mick, trader, 0, 100, 1, 3, false, false);
+	CHECK(fourth < one);
+	CHECK(std::abs(retailBarterFactor(300, false) - 2.0f) < 1e-4f);
+	CHECK(std::abs(retailBarterFactor(-300, true) - 0.4f) < 1e-4f);
+	// Gamble: an even stake is taken; staking > 90% of the pot is refused with line 0
+	mick.charisma = 5;
+	auto g = retailGamble(mick, trader, 0, 100, 100, 0);
+	CHECK(!g.refused && g.won);
+	g = retailGamble(mick, trader, 0, 950, 50, 0);
+	CHECK(g.refused && g.refusal_line == 0);
+	// GambleHate makes him refuse; the line follows the hate (hate 30, pct 50: margin -15)
+	g = retailGamble(mick, trader, 30, 100, 100, 0);
+	CHECK(g.refused && g.refusal_line == 4);
+	mick.charisma = 8;
+	g = retailGamble(mick, trader, 0, 200, 100, 99); // loses a stake > 100: hate - 2
+	CHECK(!g.won && g.new_gamble_hate == -2);
+	g_passed++; printf("  PASS\n"); }
+
 // Retail segment recolouring (BOS.exe 0x708e70 palette transform, CharCreate colour tables)
 static void testRetailSpriteColors() {
 	printf("Retail sprite colours...\n");
@@ -2055,6 +2095,7 @@ int main() {
 	testCombat5RetailRound2();
 	testRetailPrefabs();
 	testRetailMessageGate();
+	testRetailBarterRules();
 	testRetailSpriteColors();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

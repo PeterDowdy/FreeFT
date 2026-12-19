@@ -242,6 +242,23 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// Retail "XP Reward": experience for killing this unit (converted maps; 0 if none)
 	int xpReward() const { return m_xp_reward; }
 	void setXpReward(int xp) { m_xp_reward = xp; }
+	// Retail NPC role flags of converted actors ("Can Barter", "Can Gamble", "Barter in
+	// BOSScrip", "Is General", "Is RecruitMaster", "Is QuarterMaster"); BOS.exe 0x5716b0
+	enum {
+		npc_can_barter = 1,
+		npc_can_gamble = 2,
+		npc_barter_scrip = 4,
+		npc_general = 8,
+		npc_recruit_master = 16,
+		npc_quarter_master = 32
+	};
+	int retailNpc() const { return m_retail_npc; }
+	// Retail "Click Speech" node of converted NPCs (empty if none)
+	const string &clickSpeech() const { return m_click_speech; }
+	// Retail "Display Name" of converted NPCs with a role or click speech (CORE_QMOctavius)
+	const string &retailDisplayName() const { return m_display_name; }
+	// Trader skills from the retail Attributes: "barter gambling lk" (empty if not a trader)
+	const string &retailTradeStats() const { return m_trade_stats; }
 	// Who last damaged this unit (kill experience) and whether its death was counted
 	EntityRef lastAttacker() const { return m_last_attacker; }
 	bool killCounted() const { return m_kill_counted; }
@@ -358,6 +375,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	string m_tag;
 	string m_retail_unarmed;
 	int m_xp_reward = 0;
+	int m_retail_npc = 0;
+	string m_click_speech, m_display_name, m_trade_stats;
 	EntityRef m_last_attacker;
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly
