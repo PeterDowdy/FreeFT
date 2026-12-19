@@ -329,38 +329,6 @@ static const char *bunkerNameForTier(int tier) {
 }
 
 
-static const char *mechanicNameForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return "Mechanic Peck";
-	case 3:
-		return "Mechanic Murdock";
-	case 4:
-		return "Mechanic Midas";
-	case 5:
-		return "Mechanic Allen";
-	default:
-		return "Mechanic Smith";
-	}
-}
-
-struct VehicleDef {
-	const char *label;
-	const char *vehicle_name;
-	int cost;
-	int min_tier;
-};
-
-static constexpr int s_vehicle_count = 5;
-
-static constexpr VehicleDef s_vehicles[s_vehicle_count] = {
-	{"On Foot", "None (On Foot)", 0, 1},
-	{"Hummer (Free Requisition)", "Hummer", 0, 1},
-	{"Dune Buggy / Scouter", "Dune Buggy", 350, 2},
-	{"Armored Personnel Carrier", "Armored Personnel Carrier", 600, 3},
-	{"Brotherhood Tank", "Brotherhood Tank", 1200, 4},
-};
-
 struct WorldMapNode {
 	const char *name;
 	const char *subtitle;
@@ -2069,100 +2037,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			if(pointInRect(mpos, lay.close())) {
 				closeHubModal();
-				return;
-			}
-		}
-	} else if(m_hub_modal == HubModal::mechanic) {
-		int bunker_tier = currentBunkerTier(m_world->mapName());
-		auto selectVehicle = [&](int idx) {
-			if(idx < 0 || idx >= s_vehicle_count)
-				return;
-			const auto &v = s_vehicles[idx];
-			if(bunker_tier < v.min_tier && !state.unlock_all_missions) {
-				m_modal_status = stdFormat("%s requires %s or higher.", v.vehicle_name,
-										   bunkerNameForTier(v.min_tier));
-				return;
-			}
-			bool owned = v.cost == 0 || state.owned_vehicles.count(v.vehicle_name) > 0 ||
-						 (string(v.vehicle_name) == "Armored Personnel Carrier" && state.owns_apc);
-			int cost = owned ? 0 : sp->barterBuyPrice(v.cost);
-			if(state.scrip < cost) {
-				m_modal_status =
-					stdFormat("Insufficient scrip for %s (%d scrip).", v.vehicle_name, cost);
-				return;
-			}
-			state.scrip -= cost;
-			if(v.cost > 0)
-				state.owned_vehicles.insert(v.vehicle_name);
-			if(string(v.vehicle_name) == "Armored Personnel Carrier")
-				state.owns_apc = true;
-			string cur_canon = SinglePlayerMode::canonicalVehicleType(state.vehicle);
-			string new_canon = SinglePlayerMode::canonicalVehicleType(v.vehicle_name);
-			if(cur_canon != new_canon) {
-				state.vehicle_hp = -1;
-				state.vehicle_fuel = -1.0f;
-			}
-			state.vehicle = v.vehicle_name;
-			m_modal_status = stdFormat("Assigned transport: %s", state.vehicle.c_str());
-		};
-
-		auto doRepairVehicle = [&]() {
-			if(sp->repairCampaignVehicle())
-				m_modal_status = "Vehicle hull repaired to full integrity!";
-			else
-				m_modal_status = "No repair needed, no vehicle assigned, or insufficient scrip.";
-		};
-		auto doOpenTrunk = [&]() {
-			bool has_veh = !state.vehicle.empty() && state.vehicle != "None (On Foot)";
-			if(!has_veh) {
-				m_modal_status = "Assign a vehicle first to access its trunk.";
-				return;
-			}
-			m_trunk_left_focus = false;
-			m_trunk_left_scroll = 0;
-			m_trunk_right_scroll = 0;
-			openHubModal(HubModal::vehicle_trunk);
-		};
-
-		if(event.keyDown('r')) {
-			doRepairVehicle();
-			return;
-		}
-		if(event.keyDown('t')) {
-			doOpenTrunk();
-			return;
-		}
-		for(int i = 0; i < s_vehicle_count; i++) {
-			if(event.keyDown('1' + i)) {
-				selectVehicle(i);
-				return;
-			}
-		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 620.0f, 480.0f);
-			float row_y = panel.y() + 102.0f;
-			float row_h = 44.0f;
-			for(int i = 0; i < s_vehicle_count; i++) {
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 7.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 7.0f) + row_h));
-				if(pointInRect(mpos, row)) {
-					selectVehicle(i);
-					return;
-				}
-			}
-			float btn_y = panel.ey() - 88.0f;
-			float half_w = (panel.width() - 50.0f) / 2.0f;
-			FRect repair_btn(float2(panel.x() + 20.0f, btn_y),
-							 float2(panel.x() + 20.0f + half_w, btn_y + 38.0f));
-			FRect trunk_btn(float2(panel.x() + 30.0f + half_w, btn_y),
-							float2(panel.ex() - 20.0f, btn_y + 38.0f));
-			if(pointInRect(mpos, repair_btn)) {
-				doRepairVehicle();
-				return;
-			}
-			if(pointInRect(mpos, trunk_btn)) {
-				doOpenTrunk();
 				return;
 			}
 		}
@@ -3877,10 +3751,26 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	}
 
 	if(skill_id == 13) { // REPAIR
+		// Retail has no mechanic screen: vehicle damage is fixed with the Repair skill and a
+		// repair item (Manual "Vehicle Combat"; reason.txt log_repairRequiresItem / repairFail)
+		bool vehicle_damaged = sp->campaignVehicleNeedsRepair();
+		if(vehicle_damaged) {
+			bool has_item = false;
+			for(const char *id : {"tool_kit", "super_tool_kit", "repair_kit"})
+				if(auto pidx = findProto(id, ProtoId::other); pidx.isValid())
+					has_item |= actor->inventory().find(Item(pidx)) != -1;
+			if(!has_item) {
+				showHudNotification("Requires a repair item.");
+				return false;
+			}
+		}
 		if(!spendSkillAP())
 			return false;
-		if(sp->repairCampaignVehicle()) {
-			showHudNotification("Repair succeeded: vehicle hull restored.");
+		if(vehicle_damaged) {
+			if((rand() % 100) < chance && sp->repairCampaignVehicle())
+				showHudNotification("Repair succeeded: vehicle hull restored.");
+			else
+				showHudNotification("Repair failed.");
 			return true;
 		}
 		if(!sp->disarmOrInteract()) {
@@ -5566,8 +5456,6 @@ void Controller::update(double time_diff) {
 				openBarter(EntityRef(), false);
 			else if(low_gui.find("recruit") != string::npos)
 				openHubModal(HubModal::recruit);
-			else if(low_gui.find("mechanic") != string::npos)
-				openHubModal(HubModal::mechanic);
 		}
 	} else if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
 		static const DeathMatch *s_chat_dm = nullptr;
@@ -8291,9 +8179,6 @@ void Controller::drawHubModal(Canvas2D &canvas) const {
 	case HubModal::merchant:
 		drawMerchantModal(canvas);
 		break;
-	case HubModal::mechanic:
-		drawMechanicModal(canvas);
-		break;
 	case HubModal::world_map:
 		drawWorldMapModal(canvas);
 		break;
@@ -8668,147 +8553,6 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	drawButton(lay.offer(), m_barter_gamble ? locale::get("barterGUI_gamble", "GAMBLE") :
 											  locale::get("barterGUI_offer", "OFFER"), can_offer);
 	drawButton(lay.close(), locale::get("genericGui_done", "DONE"), true);
-}
-
-void Controller::drawMechanicModal(Canvas2D &canvas) const {
-	const auto *sp = singlePlayerMode();
-	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 620.0f, 480.0f);
-	int bunker_tier = currentBunkerTier(m_world->mapName());
-
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	canvas.setMaterial({});
-	drawRetailPanel(canvas, panel, "back/game_setup", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
-
-	string title = stdFormat("%s (%s) - Motor Pool | Scrip: %d",
-							 mechanicNameForTier(bunker_tier), bunkerNameForTier(bunker_tier),
-							 state.scrip);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 42.0f),
-					  float2(panel.ex() - 20.0f, panel.y() + 42.0f),
-					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
-
-	bool has_veh = !state.vehicle.empty() && state.vehicle != "None (On Foot)";
-	int max_hp = 250;
-	float max_fuel = 100.0f;
-	int seats = 4;
-	if(has_veh)
-		SinglePlayerMode::vehicleStatsForType(state.vehicle, max_hp, max_fuel, seats);
-	bool active_matches =
-		sp && SinglePlayerMode::canonicalVehicleType(sp->vehicleState().type) ==
-				  SinglePlayerMode::canonicalVehicleType(state.vehicle);
-	int cur_hp = state.vehicle_hp >= 0 ? state.vehicle_hp :
-				 (active_matches && sp->vehicleState().hp > 0 ? sp->vehicleState().hp : max_hp);
-
-	string cur_str = stdFormat("Current Transport: %s", state.vehicle.c_str());
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 50.0f),
-			  {(IColor)FColor(0.55f, 0.95f, 0.60f, 1.0f), ColorId::black}, cur_str);
-	string stat_str = has_veh ? stdFormat("Hull Integrity: %d / %d HP", cur_hp, max_hp) :
-								string("Assign a vehicle below to enable Repair.");
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 72.0f),
-			  {(IColor)(has_veh ? FColor(0.92f, 0.90f, 0.55f, 1.0f) :
-								  FColor(0.65f, 0.72f, 0.66f, 0.90f)),
-			   ColorId::black},
-			  stat_str);
-
-	float row_y = panel.y() + 102.0f;
-	float row_h = 44.0f;
-	for(int i = 0; i < s_vehicle_count; i++) {
-		const auto &v = s_vehicles[i];
-		bool locked = bunker_tier < v.min_tier && !state.unlock_all_missions;
-		bool equipped = SinglePlayerMode::canonicalVehicleType(state.vehicle) ==
-						SinglePlayerMode::canonicalVehicleType(v.vehicle_name);
-		bool owned = v.cost == 0 || state.owned_vehicles.count(v.vehicle_name) > 0 ||
-					 (string(v.vehicle_name) == "Armored Personnel Carrier" && state.owns_apc);
-		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 7.0f)),
-				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 7.0f) + row_h));
-		bool hovered = !locked && pointInRect(mpos, row);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, locked   ? FColor(0.04f, 0.05f, 0.04f, 0.72f) :
-								  equipped ? FColor(0.08f, 0.16f, 0.09f, 0.92f) :
-								  hovered  ? FColor(0.12f, 0.16f, 0.12f, 0.92f) :
-											 FColor(0.06f, 0.08f, 0.07f, 0.85f));
-		canvas.addRect(row, locked	 ? FColor(0.28f, 0.30f, 0.28f, 0.60f) :
-							hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
-							equipped ? FColor(0.35f, 0.90f, 0.45f, 0.90f) :
-									   FColor(0.35f, 0.42f, 0.38f, 0.75f));
-
-		string label;
-		if(locked) {
-			label = stdFormat("[%d] %s (%s+)", i + 1, v.vehicle_name,
-							  bunkerNameForTier(v.min_tier));
-		} else if(v.cost > 0 && owned) {
-			label = stdFormat("[%d] %s (Owned)", i + 1, v.vehicle_name);
-		} else if(v.cost > 0) {
-			int v_cost = sp ? sp->barterBuyPrice(v.cost) : v.cost;
-			label = stdFormat("[%d] %s (%d Scrip)", i + 1, v.vehicle_name, v_cost);
-		} else {
-			label = stdFormat("[%d] %s", i + 1, v.label);
-		}
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 13.0f),
-				  {(IColor)(locked ? FColor(0.50f, 0.54f, 0.50f, 0.85f) :
-									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
-				   ColorId::black},
-				  label);
-
-		string tag = locked	  ? "[LOCKED]" :
-					 equipped ? "[ASSIGNED]" :
-								"[SELECT]";
-		float2 tag_sz = float2(font.evalExtents(tag).size());
-		font.draw(canvas, float2(row.ex() - tag_sz.x - 12.0f, row.y() + 13.0f),
-				  {(IColor)(locked	 ? FColor(0.65f, 0.45f, 0.40f, 0.85f) :
-							equipped ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-									   FColor(1.0f, 0.86f, 0.35f, 1.0f)),
-				   ColorId::black},
-				  tag);
-	}
-
-	// [R] Repair Vehicle & [T] Vehicle Trunk action buttons
-	float btn_y = panel.ey() - 88.0f;
-	float half_w = (panel.width() - 50.0f) / 2.0f;
-	FRect repair_btn(float2(panel.x() + 20.0f, btn_y),
-					 float2(panel.x() + 20.0f + half_w, btn_y + 38.0f));
-	FRect trunk_btn(float2(panel.x() + 30.0f + half_w, btn_y),
-					float2(panel.ex() - 20.0f, btn_y + 38.0f));
-
-	auto drawActionBtn = [&](const FRect &r, const string &lbl, FColor accent) {
-		bool hov = has_veh && pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, !has_veh ? FColor(0.04f, 0.05f, 0.04f, 0.72f) :
-								hov		 ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-										   FColor(0.07f, 0.12f, 0.08f, 0.92f));
-		canvas.addRect(r, !has_veh ? FColor(0.28f, 0.30f, 0.28f, 0.60f) :
-						  hov	   ? FColor(1.0f, 0.90f, 0.38f, 0.98f) :
-									 accent);
-		float2 lsz = float2(font.evalExtents(lbl).size());
-		font.draw(canvas, float2(r.center().x - lsz.x * 0.5f, r.y() + 10.0f),
-				  {(IColor)(has_veh ? FColor(0.94f, 0.98f, 0.88f, 1.0f) :
-									  FColor(0.50f, 0.54f, 0.50f, 0.78f)),
-				   ColorId::black},
-				  lbl);
-	};
-	drawActionBtn(repair_btn, stdFormat("[R] Repair (%d/%d)", cur_hp, max_hp),
-				  FColor(0.45f, 0.90f, 0.50f, 0.92f));
-	drawActionBtn(trunk_btn, stdFormat("[T] Trunk (%d)", (int)state.vehicle_trunk.size()),
-				  FColor(0.45f, 0.80f, 0.95f, 0.92f));
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	}
-	string footer = "[1-5] Assign | [R] Repair | [T] Trunk | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
 // Free scrolling of the continuous world map: arrow keys, or the mouse at the map's edge

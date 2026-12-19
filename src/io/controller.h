@@ -57,7 +57,6 @@ class Controller {
 		world_map,
 		recruit,
 		merchant,
-		mechanic,
 		char_sheet,
 		char_create,
 		encounter_prompt,
@@ -88,7 +87,6 @@ class Controller {
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
-	void drawMechanicModal(Canvas2D &) const;
 	void drawWorldMapModal(Canvas2D &) const;
 	void drawCharSheetModal(Canvas2D &) const;
 	void drawCharCreateModal(Canvas2D &) const;

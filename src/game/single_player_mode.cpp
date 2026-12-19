@@ -2763,28 +2763,37 @@ bool SinglePlayerMode::repairCampaignVehicle() {
 		return false;
 	}
 
-	int base_cost = max(10, missing_hp * 2 + (needs_ammo ? 50 : 0));
-	int cost = barterBuyPrice(base_cost);
-	if(state.scrip < cost) {
-		pushToast("Need " + std::to_string(cost) + " Scrip to repair " + vtype + ".");
-		return false;
-	}
-
-	state.scrip -= cost;
+	// Retail repairs cost no scrip (Repair skill + a repair item; the mechanic screen and its
+	// paid repair were FreeFT-only)
 	state.vehicle_hp = max_hp;
 	if(matches_active) {
 		m_vehicle.hp = m_vehicle.max_hp;
 		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
 		syncVehicleInstanceFromState();
 	}
-	pushToast(vtype + " repaired to " + std::to_string(max_hp) + " HP for " +
-			  std::to_string(cost) + " Scrip.");
+	pushToast(vtype + " repaired to " + std::to_string(max_hp) + " HP.");
 	return true;
 }
 
+bool SinglePlayerMode::campaignVehicleNeedsRepair() const {
+	const auto &state = campaignState();
+	string canon_state = canonicalVehicleType(state.vehicle);
+	bool matches_active = m_vehicle_initialized && !m_vehicle.type.empty() &&
+						  canonicalVehicleType(m_vehicle.type) == canon_state;
+	string vtype = matches_active ? m_vehicle.type : canon_state;
+	if(vtype.empty() || vtype == "None (On Foot)")
+		return false;
+	if(matches_active)
+		return m_vehicle.hp < m_vehicle.max_hp ||
+			   (m_vehicle.has_cannon && m_vehicle.cannon_ammo < m_vehicle.max_cannon_ammo);
+	int max_hp = 0, seats = 0;
+	float max_fuel = 0.0f;
+	vehicleStatsForType(state.vehicle, max_hp, max_fuel, seats);
+	return state.vehicle_hp >= 0 && state.vehicle_hp < max_hp;
+}
+
 // Retail vehicles use no fuel (no fuel field in any vehicle .ent), so there is nothing to buy:
-// the FreeFT paid refuel (which also topped up the cannon) was removed. Kept as a stub for the
-// bunker mechanic's Refuel button in src/io.
+// the FreeFT paid refuel (which also topped up the cannon) was removed.
 bool SinglePlayerMode::refuelCampaignVehicle() { return false; }
 
 bool SinglePlayerMode::consumeWorldMapFuel(float amount) {

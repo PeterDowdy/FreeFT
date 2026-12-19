@@ -355,6 +355,7 @@ class SinglePlayerMode : public GameMode {
 	vector<string> unlockedQuartermasterItems() const;
 	string consumePendingGuiOpen();
 	bool repairCampaignVehicle();
+	bool campaignVehicleNeedsRepair() const;
 	bool refuelCampaignVehicle();
 	bool consumeWorldMapFuel(float amount);
 	static string canonicalVehicleType(const string &name);
