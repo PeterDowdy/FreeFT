@@ -1222,8 +1222,8 @@ class CharCreateDialog : public ui::Window {
 			if(race == s_race_ids[i])
 				m_race_idx = i;
 		m_female = def.actor_proto == "female";
-		for(int i = 0; i < 7; i++)
-			m_stats[i] = def.special[i];
+		for(int i = 0; i < 7; i++) // ui27: the spins hold the base
+			m_stats[i] = def.base_special[i];
 		m_selected_traits.clear();
 		for(const auto &t : def.traits)
 			if(hasTraitSlot(t) && m_selected_traits.size() < 2)
@@ -1335,11 +1335,13 @@ class CharCreateDialog : public ui::Window {
 			if(id >= id_stat && id < id_stat + 14) {
 				int idx = (id - id_stat) / 2;
 				bool inc = ((id - id_stat) % 2) == 1;
-				const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
+				// ui27: 0x60ba20 (create mode): + while points are left and base + the trait
+				// modifier is below the racial max; - while the base is above the racial min
+				const char *race = s_race_ids[m_race_idx];
 				if(inc) {
-					if(pointsLeft() > 0 && m_stats[idx] < race.stat_max[idx])
+					if(game::creatorCanRaise(m_stats, race, m_selected_traits, idx, pointsLeft()))
 						m_stats[idx]++;
-				} else if(m_stats[idx] > race.stat_min[idx]) {
+				} else if(game::creatorCanLower(m_stats, race, idx)) {
 					m_stats[idx]--;
 				}
 				m_info = {Info::stat, idx};
@@ -1454,7 +1456,9 @@ class CharCreateDialog : public ui::Window {
 			drawRetailBoxText(out, stencil30, 1.0f, L::specialLabel(i), L::special_label_align, gold,
 							  short_names[i]);
 			drawCounter(drumRect(L::specialDrumPos(i)), special[i]);
-			bool bad = m_stats[i] < race.stat_min[i] || m_stats[i] > race.stat_max[i];
+			// ui27: red when the current value (base + traits) is outside the racial range
+			// (0x460360, create mode)
+			bool bad = !game::creatorStatInRange(m_stats, s_race_ids[m_race_idx], m_selected_traits, i);
 			drawRetailBoxText(out, font, small, L::specialRating(i), L::text_align, bad ? red : green,
 							  specialRatingWord(special[i]));
 		}
@@ -1613,22 +1617,22 @@ class CharCreateDialog : public ui::Window {
 		attach(m_error_box, true);
 	}
 
-	// Retail DONE checks (gui_text char_nameerror / char_statsused / char_statsrange / char_tagsused)
+	// Retail DONE checks in 0x467560's order (ui27): char_nameerror, char_tagsused,
+	// char_statsused, char_statsrange (0x60bb50 -> 0x60a960: every current value within the
+	// racial range, the base sum within the pool)
 	string validationError() const {
 		if(m_name.empty())
 			return locale::get("char_nameerror",
 							   "You must choose a name, click on the name button to set your name.");
-		if(pointsLeft() > 0)
-			return locale::get("char_statsused",
-							   "You must use all character points before starting the game!");
-		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
-		for(int i = 0; i < 7; i++)
-			if(m_stats[i] < race.stat_min[i] || m_stats[i] > race.stat_max[i])
-				return locale::get("char_statsrange", "All stats must be within valid ranges (not "
-													  "red) before starting the game!");
 		if((int)m_tag_skills.size() < maxTagSkills())
 			return locale::get("char_tagsused",
 							   "You must select all tag skills before starting the game!");
+		if(pointsLeft() > 0)
+			return locale::get("char_statsused",
+							   "You must use all character points before starting the game!");
+		if(!game::creatorSpecialInRange(m_stats, s_race_ids[m_race_idx], m_selected_traits))
+			return locale::get("char_statsrange", "All stats must be within valid ranges (not "
+												  "red) before starting the game!");
 		return {};
 	}
 
@@ -1655,13 +1659,7 @@ class CharCreateDialog : public ui::Window {
 	}
 
 	// Retail pool: racial median SPECIAL + 5 (humans 35 + 5 = 40)
-	int pointPool() const {
-		const auto &race = game::retail::raceRules(s_race_ids[m_race_idx]);
-		int sum = 5;
-		for(int i = 0; i < 7; i++)
-			sum += race.stat_median[i];
-		return sum;
-	}
+	int pointPool() const { return game::creatorSpecialPool(s_race_ids[m_race_idx]); }
 	int pointsLeft() const {
 		int sum = 0;
 		for(int i = 0; i < 7; i++)
@@ -1836,9 +1834,10 @@ class CharCreateDialog : public ui::Window {
 		string race = s_race_ids[m_race_idx];
 		def.race = race == "super_mutant" ? "mutant" : race;
 		def.actor_proto = actorProtoName();
-		for(int i = 0; i < 7; i++)
-			def.special[i] = m_stats[i];
 		def.traits = m_selected_traits;
+		// ui27: the base and the current SPECIAL with the traits (0x6080c0 / 0x6088d0); FreeFT
+		// stored the base as the current value, without the trait modifiers
+		game::soldierSetBaseSpecial(def, m_stats);
 		def.tag_skills = m_tag_skills;
 		SoldierRPG rpg = previewSoldier();
 		for(int i = 0; i < game::CustomSoldierDef::kNumSkills; i++)

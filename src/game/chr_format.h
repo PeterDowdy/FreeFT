@@ -18,7 +18,8 @@ struct CustomSoldierDef {
 	static constexpr int kNumSkills = 18;
 	static constexpr int kNumOldSkills = 15;
 	static constexpr int kMinSpecial = 1;
-	static constexpr int kMaxSpecial = 16; // highest racial maximum (Deathclaw AG)
+	// highest current value: racial maximum + 2 (0x6088d0; Deathclaw AG 16 + 2). ui27: was 16
+	static constexpr int kMaxSpecial = 18;
 	static constexpr int kMinSkill = 0;
 	// fin23: retail's skill cap (retail::skill_cap): a bought point is refused when the skill
 	// would pass 300 (attribute 0xe in 0x60a490: 300 < skill + 1 (2 tagged)), and the sheet's
@@ -29,7 +30,13 @@ struct CustomSoldierDef {
 	string name = "Recruit";
 	string race = "human";
 	string actor_proto = "male";
+	// The current SPECIAL (what the match and the sheets use): base_special + the trait
+	// modifiers (0x6080c0), clamped to [1, racial max + 2] (0x6088d0); see soldierSyncSpecial
 	int special[kNumSpecial] = {5, 5, 5, 5, 5, 5, 5};
+	// ui27: the retail base SPECIAL (Actor attributes 0..6): what the creator's spins change
+	// (0x60ba20), what a retail .chr holds and what Gain perks raise. Premades: their .ent
+	// base (mp_dc04 ST 11 -> 13 with Bruiser)
+	int base_special[kNumSpecial] = {5, 5, 5, 5, 5, 5, 5};
 	vector<string> traits;
 	int skills[kNumSkills] = {35, 25, 25, 30, 30, 25, 20, 20, 20, 15, 15, 15, 15, 15, 15, 20, 25, 20};
 	// gui/char portrait (retail Display Name / actor portrait, e.g. CORE_rec_hm01, mp_hm04);
@@ -87,10 +94,41 @@ struct MpRaceRules {
 };
 // Rules for a race name (human, mutant, deathclaw, ghoul, robot, dog); human if unknown
 const MpRaceRules &mpRaceRules(const string &race);
-// Empty if the SPECIAL fits the race's min / max and point pool, else the problem
+// Empty if the soldier could come out of the retail creator, else the problem (ui27): the
+// base SPECIAL without the review sheet's Gain perks is at least the racial minimum (the
+// creator's minus, 0x60ba20) and within the point pool, its current value (base + traits) is
+// within the racial min .. max (DONE, 0x60a960), and `special` is the current value of
+// `base_special` (soldierCurrentSpecial)
 string mpSpecialError(const CustomSoldierDef &);
-// The SPECIAL without the Gain perks taken on the review sheet (Gain X +1, Death Sense PE +2)
+// The current SPECIAL without the Gain perks taken on the review sheet (Gain X +1, Death
+// Sense PE +2)
 void mpCreatorSpecial(const CustomSoldierDef &, int special[7]);
+// ui27: the base SPECIAL without those Gain perks (what the creator set)
+void mpCreatorBaseSpecial(const CustomSoldierDef &, int base[7]);
+
+// ui27: the retail creator's SPECIAL rules (WCharacter create mode, SP 0x11 and MP 0x51 alike).
+// `base`: the spins' values (Actor attributes 0..6); `traits`: ids or names; `race`: any
+// CustomSoldierDef / creator race name.
+// The pool: 5 + the race's median SPECIAL (races.txt statbase; humans 40)
+int creatorSpecialPool(const string &race);
+// splus 0x4608b0 -> 0x60ba20(+1): points left and base + trait modifier below the racial
+// max (the unclamped sum: Bruiser human ST stops at base 8 = 10)
+bool creatorCanRaise(const int base[7], const string &race, const vector<string> &traits,
+					 int stat, int points_left);
+// sminus 0x4608e0 -> 0x60ba20(-1): the base above the racial minimum
+bool creatorCanLower(const int base[7], const string &race, int stat);
+// The rating word is red (0x460360, create mode) when the current value is outside the racial
+// min .. max; DONE (0x467560) then refuses with char_statsrange (0x60a960: every current value
+// within min .. max and the base sum within the pool)
+bool creatorStatInRange(const int base[7], const string &race, const vector<string> &traits,
+						int stat);
+bool creatorSpecialInRange(const int base[7], const string &race, const vector<string> &traits);
+// Sets base_special and the current `special` from it (soldierCurrentSpecial)
+void soldierSetBaseSpecial(CustomSoldierDef &, const int base[7]);
+// The current SPECIAL of the soldier's base_special, race and traits
+void soldierCurrentSpecial(const CustomSoldierDef &, int out[7]);
+// Old sheets (.chr files without base="1", SP exports): base = current - trait modifiers
+void soldierDeriveBaseSpecial(CustomSoldierDef &);
 
 const char *specialStatName(int index);
 const char *specialStatShortName(int index);
@@ -122,7 +160,7 @@ bool loadChrNode(CXmlNode, CustomSoldierDef &out);
 // file without the skill gets)
 int mpSkillBaseline(const CustomSoldierDef &, int skill);
 vector<string> listChrFiles(const string &dir = "data/characters");
-// ui26: a retail premade's current SPECIAL from its .ent base (attributes 0..6, not clamped):
+// ui26: a retail premade's current SPECIAL from its .ent base (ui27: every soldier's) (attributes 0..6, not clamped):
 // base + the trait modifiers, clamped to [1, racial max + 2] (0x6088d0: the race's statbase
 // max row, races.txt via 0x626e10 + 0x44). Only the current value is clamped: a base above
 // the racial max (mp_go02 PE 15, the ghoul's is 14; mp_ra04 human ST 11) or of 0 (the CH of

@@ -1434,16 +1434,21 @@ static void testMpStoreTeamsAndKits() {
 	// Retail MP creator per race (retail_lab FINDINGS §15): pools, limits, character value
 	CustomSoldierDef human;
 	CHECK(mpSpecialError(human).empty() && evaluatePointBuyCost(human) >= 100);
-	human.special[0] = 10; human.special[1] = 10; // 45 > 40 points
-	CHECK(!mpSpecialError(human).empty());
+	{ // ui27: the check works on the base SPECIAL (soldierSetBaseSpecial)
+		int b[7] = {10, 10, 5, 5, 5, 5, 5}; // 45 > 40 points
+		soldierSetBaseSpecial(human, b);
+		CHECK(!mpSpecialError(human).empty());
+	}
 	CustomSoldierDef claw;
 	claw.race = "deathclaw";
-	for(int i = 0; i < 7; i++)
-		claw.special[i] = mpRaceRules("deathclaw").start[i];
+	soldierSetBaseSpecial(claw, mpRaceRules("deathclaw").start);
 	CHECK(mpSpecialError(claw).empty() && mpRaceRules("deathclaw").pool == 40);
-	claw.special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	CHECK(creatorSpecialPool("deathclaw") == 40 && creatorSpecialPool("ghoul") == 42);
+	claw.base_special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	soldierSetBaseSpecial(claw, claw.base_special);
 	CHECK(mpSpecialError(claw).empty());
-	claw.special[0] = 9;
+	claw.base_special[0] = 9;
+	soldierSetBaseSpecial(claw, claw.base_special);
 	CHECK(!mpSpecialError(claw).empty());
 	CHECK(mpRaceRules("robot").value == 2000 && mpRaceRules("dog").value == 25 &&
 		  mpRaceRules("ghoul").pool == 42 && mpRaceRules("robot").min[6] == 5 &&
@@ -5775,8 +5780,7 @@ static void testFin22MpReviewSheet() {
 	def.name = "Sheet";
 	def.race = "human";
 	int special[7] = {6, 6, 6, 5, 7, 5, 5};
-	for(int i = 0; i < 7; i++)
-		def.special[i] = special[i];
+	soldierSetBaseSpecial(def, special);
 	def.tag_skills = {0};
 	CHECK(mpSpecialError(def).empty());
 	MpCharSheet sheet(def);
@@ -5810,6 +5814,7 @@ static void testFin22MpReviewSheet() {
 	// A Gain perk raises the SPECIAL over the creator's pool; the server check takes it off
 	{
 		CustomSoldierDef gained = def;
+		gained.base_special[0]++; // ui27: Gain perks raise the base, the current follows
 		gained.special[0]++;
 		CHECK(!mpSpecialError(gained).empty());
 		gained.perks = {"Gain Strength"};
@@ -6563,6 +6568,106 @@ static void testFin25ClimbCommandsCursor() {
 	printf("  PASS\n");
 }
 
+static void testUi27CreatorTraitSpecial() {
+	printf("Testing ui27 creator trait SPECIAL (0x60ba20, 0x60a960, 0x6080c0 / 0x6088d0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	// Spins (0x60ba20): + while points are left and base + trait modifier < racial max
+	int base[7] = {5, 5, 5, 5, 5, 5, 5};
+	vector<string> bruiser = {"Bruiser"};
+	CHECK(creatorSpecialPool("human") == 40 && creatorSpecialPool("super_mutant") == 40);
+	base[0] = 7;
+	CHECK(creatorCanRaise(base, "human", bruiser, 0, 3)); // 7 + 2 < 10
+	base[0] = 8;
+	CHECK(!creatorCanRaise(base, "human", bruiser, 0, 2)); // 8 + 2 = 10: the max
+	CHECK(creatorCanRaise(base, "human", {}, 0, 2) && !creatorCanRaise(base, "human", {}, 0, 0));
+	CHECK(creatorCanLower(base, "human", 0));
+	int low[7] = {1, 1, 1, 1, 1, 1, 1};
+	CHECK(!creatorCanLower(low, "human", 3)); // - stops at the racial min
+	int mut[7] = {5, 5, 6, 5, 3, 3, 5};
+	CHECK(!creatorCanLower(mut, "super_mutant", 0) && creatorCanRaise(mut, "mutant", {}, 0, 1));
+	// Rating red / DONE (0x460360, 0x60a960): the current value within min .. max, the base sum
+	// within the pool. Bruiser taken after ST 10: current 12 (racial max + 2), red, refused
+	int hi[7] = {10, 5, 5, 5, 5, 5, 5};
+	CHECK(creatorStatInRange(hi, "human", {}, 0) && creatorSpecialInRange(hi, "human", {}));
+	CHECK(!creatorStatInRange(hi, "human", bruiser, 0) && !creatorSpecialInRange(hi, "human", bruiser));
+	int over[7] = {6, 5, 5, 5, 5, 5, 10}; // 41 > 40
+	CHECK(creatorStatInRange(over, "human", {}, 6) && !creatorSpecialInRange(over, "human", {}));
+	// EMP Shielding (AG -2) on a robot with base AG 1: current clamps to 1, within 1 .. 12
+	int robot[7] = {7, 7, 7, 1, 9, 1, 5};
+	CHECK(creatorStatInRange(robot, "robot", {"EMP Shielding"}, 5));
+
+	// The soldier keeps base and current: Small Frame AG +1, Gifted +1 each
+	CustomSoldierDef def;
+	def.name = "Ui27";
+	def.traits = {"small_frame", "gifted"};
+	int b[7] = {6, 5, 5, 4, 5, 9, 6};
+	soldierSetBaseSpecial(def, b);
+	CHECK(def.special[5] == 10 + 1 && def.special[0] == 7 && def.special[3] == 5);
+	CHECK(!mpSpecialError(def).empty()); // AG 11 > 10: red, DONE refuses
+	def.base_special[5] = 8;
+	def.base_special[0] = 7;
+	soldierSetBaseSpecial(def, def.base_special);
+	CHECK(def.special[5] == 10 && mpSpecialError(def).empty());
+	CustomSoldierDef tampered = def;
+	tampered.special[0]++;
+	CHECK(!mpSpecialError(tampered).empty()); // the current must follow from the base
+	tampered = def;
+	tampered.base_special[0]--;
+	tampered.base_special[1]++;
+	soldierSetBaseSpecial(tampered, tampered.base_special);
+	CHECK(mpSpecialError(tampered).empty());
+	tampered.base_special[2] = 0;
+	tampered.base_special[1] += 5;
+	soldierSetBaseSpecial(tampered, tampered.base_special);
+	CHECK(!mpSpecialError(tampered).empty()); // base under the min (the - spin stops there)
+
+	// .chr format 3 keeps the base (as retail's attributes 0..6); the wire form too
+	string dir = (fs::temp_directory_path() / "freeft_ui27_chr").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	CustomSoldierDef got;
+	CHECK(saveChrFile(dir + "/a.chr", def) && loadChrFile(dir + "/a.chr", got));
+	CHECK(std::equal(got.special, got.special + 7, def.special) &&
+		  std::equal(got.base_special, got.base_special + 7, def.base_special));
+	auto saver = memorySaver();
+	saveSoldier(saver, def);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef net;
+	loadSoldier(loader, net);
+	CHECK(std::equal(net.base_special, net.base_special + 7, def.base_special) &&
+		  std::equal(net.special, net.special + 7, def.special));
+	// Old files (format 2, no base="1") keep loading: their values are the current SPECIAL as
+	// before, the base is current - traits
+	{
+		std::ofstream f(dir + "/old.chr");
+		f << "<character format_version=\"2\" name=\"Old\" race=\"human\" actor_proto=\"male\">"
+			 "<special ST=\"8\" PE=\"6\" EN=\"5\" CH=\"5\" IN=\"5\" AG=\"6\" LK=\"5\"/>"
+			 "<traits><trait id=\"bruiser\"/></traits></character>";
+	}
+	CHECK(loadChrFile(dir + "/old.chr", got) && got.special[0] == 8 && got.base_special[0] == 6 &&
+		  got.base_special[1] == 6 && mpSpecialError(got).empty());
+	fs::remove_all(dir, ec);
+
+	// Gain perks raise the base; the current follows (clamped to racial max + 2)
+	{
+		CustomSoldierDef g = def;
+		int sp = 0, pp = 1;
+		int st0 = g.special[0], base0 = g.base_special[0];
+		CHECK(DeathMatchServer::applyMpLevelUp(g, sp, pp, 12, 1, -1, "Gain Strength"));
+		CHECK(g.base_special[0] == base0 + 1 && g.special[0] == st0 + 1 && pp == 0);
+		CHECK(mpSpecialError(g).empty()); // the creator's base is without the Gain perk
+	}
+	// Premades: base from the pool, current with their traits; Deathclaw AG may reach 18
+	for(const auto &p : mpPremadePool()) {
+		int cur[7];
+		soldierCurrentSpecial(p, cur);
+		CHECK(std::equal(cur, cur + 7, p.special));
+	}
+	CHECK(CustomSoldierDef::kMaxSpecial == 18);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6676,6 +6781,7 @@ int main() {
 	testUi26ChrDialogAndPremadeSpecial();
 	testUi26RetailFontMetrics();
 	testFin25ClimbCommandsCursor();
+	testUi27CreatorTraitSpecial();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
