@@ -6,6 +6,7 @@
 #include "game/all_orders.h"
 #include "game/base.h"
 #include "game/character.h"
+#include "game/character_rules.h"
 #include "game/death_match.h"
 #include "game/game_mode.h"
 #include "game/mp_options.h"
@@ -288,6 +289,7 @@ struct ClientSlot {
 	bool counted_failure = false;
 	int reconnect_cooldown = 0;
 	bool squad_sent = false;
+	int steal_caught = 0; // the server caught counter seen (--skills)
 };
 
 // In-match rule checks (self-hosted, --squads)
@@ -319,7 +321,45 @@ struct MatchChecks {
 	int sneak_requests = 0, max_sneaking = 0, sneak_reveals = 0, max_xp_gained = 0;
 	int max_level_hp = 0, sneak_vision_checks = 0, sneak_vision_failures = 0;
 	std::map<EntityRef, bool> was_sneaking;
+	// --skills: steal window moves, level-up spending (char screen DONE)
+	int steal_requests = 0, steals_caught = 0, levelup_requests = 0, levelups_applied = 0;
+	std::set<EntityRef> spent_sheets;
 };
+
+// --skills: a steal window move on an enemy in reach (its first backpack stack) and the
+// char screen's DONE with one skill point spent when the server sheet has points
+void driveStealAndLevelUp(DeathMatchClient &dmc, World &world, const GameClient &cur,
+						  int &caught_seen, MatchChecks &checks) {
+	if(dmc.stealCaughtCount() != caught_seen) {
+		checks.steals_caught += dmc.stealCaughtCount() - caught_seen;
+		caught_seen = dmc.stealCaughtCount();
+	}
+	for(const auto &pc : cur.pcs) {
+		const Actor *a = world.refEntity<Actor>(pc.entityRef());
+		if(!a || a->isDead())
+			continue;
+		if(const auto *sheet = dmc.pcSheet(a->ref());
+		   sheet && sheet->skill_points >= retail::skillPointCost(sheet->def.skills[10])) {
+			dmc.sendLevelUp(a->ref(), {{0, 10, {}}}); // Steal +1
+			checks.levelup_requests++;
+		}
+		for(int n = 0; n < world.entityCount(); n++) {
+			const Actor *v = world.refEntity<Actor>(n);
+			if(!v || v == a || v->isDead() || v->clientId() == a->clientId() ||
+			   distance(a->boundingBox(), v->boundingBox()) > 24.0f)
+				continue;
+			const auto &vinv = v->inventory();
+			for(int k = 0; k < vinv.size(); k++)
+				// misc items only: the bots keep their weapons and ammo to fight on
+				if(!vinv[k].item.isDummy() && vinv[k].count > 0 &&
+				   vinv[k].item.type() == ItemType::other) {
+					dmc.sendSteal(a->ref(), v->ref(), k, 1, false);
+					checks.steal_requests++;
+					return;
+				}
+		}
+	}
+}
 
 // Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
 vector<CustomSoldierDef> premadeSquad(int slot, int size) {
@@ -365,6 +405,8 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 		int level_hp = xp ? xp->level_hp : 0; // Allow XP level-ups of this game
 		if(actor->maxHitPoints() != soldierMaxHitPoints(*def) + level_hp)
 			checks.sheet_failures++;
+		if(xp && xp->has_game_def && checks.spent_sheets.insert(actor->ref()).second)
+			checks.levelups_applied++;
 		if(xp) {
 			checks.max_xp_gained = max(checks.max_xp_gained, xp->gained);
 			checks.max_level_hp = max(checks.max_level_hp, xp->level_hp);
@@ -781,6 +823,10 @@ int main(int argc, char **argv) {
 									}
 							if(opts.skills && tick % 10 == 0)
 								checkSneakVision(*dmc, *slot.world, checks);
+							// rare and late: steal AP must not starve the fight (respawn checks)
+							if(opts.skills && cur && tick >= 1200 && tick % 300 == (i * 37) % 300)
+								driveStealAndLevelUp(*dmc, *slot.world, *cur, slot.steal_caught,
+													 checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -1006,6 +1052,8 @@ int main(int argc, char **argv) {
 				check_failures.push_back("a sneaking enemy was visible before detection");
 			if(checks.deaths > 0 && checks.max_xp_gained == 0)
 				check_failures.push_back("kills gave no XP with Allow XP on");
+			if(checks.levelup_requests > 0 && checks.levelups_applied == 0)
+				check_failures.push_back("level-up spending never reached the server sheet");
 		}
 		if(opts.hosted) {
 			if(checks.lobby_spawn_failures > 0)
@@ -1053,6 +1101,11 @@ int main(int argc, char **argv) {
 				   checks.sneak_requests, checks.max_sneaking, checks.sneak_reveals,
 				   checks.sneak_vision_checks, checks.sneak_vision_failures, checks.max_xp_gained,
 				   checks.max_level_hp);
+		if(opts.skills)
+			printf("Steal / level-up:   %d steal moves, %d caught; %d level-up requests, %d "
+				   "sheets spent\n",
+				   checks.steal_requests, checks.steals_caught, checks.levelup_requests,
+				   checks.levelups_applied);
 		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
 			   checks.level_checks);
 		if(opts.hosted)
