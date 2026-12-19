@@ -3,21 +3,26 @@
 
 // MP game setup screen (catalogue §4d.12): retail gui/back/game_setup.zar (800x600) with the
 // gui_text gameSetup* strings: Player: / Team: fields of the selected player, the
-// Name / Player / Team / Ready grid, Chat:, game info, Kick (confirm_kick WarningBox), Ready,
-// CHANGE PASSWORD (multiplayerPCTitle / multiplayerPCNew on back/input_single.zar),
-// Start Game and Leave Game. FreeFT's lobby lives inside the running server, so the screen is
-// an overlay: it opens when a match ends (lobby) and with the "/setup" chat command; Esc or
-// DONE closes it. Host-only actions (Kick, Start Game, password) are sent as the server's
-// /kick, /start and /password commands, which only the local GUI host may use.
+// Name / Player / Team / Ready grid, Chat:, the game info box, Kick (confirm_kick WarningBox),
+// Ready, Start Game and Leave Game, and for the host Mission ... / Options ... / Host ....
+//
+// Retail flow (BOS.exe 0x637cf0 / 0x638000): game_setup is the lobby before every game and the
+// players return to it after the end screen; a player who joins during a game sees it with
+// game_setup_panel.zar (447x94 at (3,52), gameSetupWait1 / gameSetupWait2) until the game
+// ends. FreeFT: a hosted server (DeathMatch::isHostedGame) waits in the lobby; the screen is
+// shown while the server is in the lobby, while the local client waits, and after the end
+// screen; it closes when the next game starts. It has no close button (the old DONE overlay
+// button and the "/setup" chat command are gone).
 //
 // Widget positions are the WGameSetup ones from BOS.exe (wgame_setup.cpp): Kick (280,390),
 // Mission ... (480,340), Options ... (480,370), Host ... (620,370), Start Game (508,443) for the
 // host; for other players the ready_txt plate (466,443) and the Ready_Up / Ready_Dn switch
 // (606,402); Leave Game (508,538). Clicking the Team: field picks the next team (/team N).
-// game_setup_panel.zar (447x94) is drawn by retail at (3,52) over the Player: / Team: rows with
-// gameSetupWait1 / gameSetupWait2 ("Game already in progress. Please wait until it finishes.")
-// for a client that joined during a game; FreeFT lets such clients join the running game, so
-// the panel has no state to show.
+// Mission ... opens the mission chooser (retail WLoadMission 0x4c1340 on back/saveload:
+// loadMission_loadTitle, folders, mission_folderPrevious, "<Cg>%s:<Cy> %s" info lines);
+// Options ... the server_options page and Host ... the CreateServer box (WCreateServerBox,
+// 0x48566d), both hud::HostSetupDialog pages. The changed settings go to the server
+// (DeathMatchClient::sendGameSetup); Start Game reloads the mission with them.
 
 #include "io/controller.h"
 #include "io/retail_widgets.h"
@@ -25,7 +30,9 @@
 #include "game/death_match.h"
 #include "game/mp_options.h"
 #include "game/world.h"
+#include "hud/host_setup.h"
 #include "hud/multi_player_menu.h"
+#include "net/server.h"
 #include "sys/gfx_device.h"
 #include "game/actor.h"
 #include <fwk/vulkan/vulkan_window.h>
@@ -56,8 +63,7 @@ namespace {
 	// Grid columns: Name, Player, Team, Ready (fractions of the grid width)
 	const float s_gs_cols[5] = {0.0f, 0.40f, 0.56f, 0.84f, 1.0f};
 
-	// gs_done is the FreeFT overlay's close button (retail game_setup is a screen of its own)
-	enum GsButton { gs_kick, gs_mission, gs_options, gs_host, gs_start, gs_leave, gs_done, gs_count };
+	enum GsButton { gs_kick, gs_mission, gs_options, gs_host, gs_start, gs_leave, gs_count };
 
 	struct GsLayout {
 		float2 origin;
@@ -74,8 +80,8 @@ namespace {
 
 	// btn/small (125x24) at the retail positions
 	FRect gsButtonRect(const GsLayout &l, int idx) {
-		static const float2 pos[gs_count] = {{280, 390}, {480, 340}, {480, 370}, {620, 370},
-											 {508, 443}, {508, 538}, {620, 340}};
+		static const float2 pos[gs_count] = {{280, 390}, {480, 340}, {480, 370},
+											 {620, 370}, {508, 443}, {508, 538}};
 		return l.map(FRect(pos[idx], pos[idx] + float2(125, 24)));
 	}
 
@@ -86,12 +92,43 @@ namespace {
 		return FRect(g.x(), top + row * rh, g.ex(), top + (row + 1) * rh);
 	}
 
-	// input_single.zar 330x175 for CHANGE PASSWORD
-	FRect gsPromptRect(float2 vp) { return centered(vp, float2(330.0f, 175.0f)); }
-	FRect gsPromptField(const FRect &r) { return FRect(r.x() + 28.0f, r.y() + 78.0f, r.ex() - 28.0f, r.y() + 102.0f); }
-	FRect gsPromptButton(const FRect &r, int idx) {
-		float bw = 120.0f, gap = 20.0f, x = r.center().x - bw - gap * 0.5f + idx * (bw + gap);
-		return FRect(x, r.ey() - 46.0f, x + bw, r.ey() - 22.0f);
+	// game_setup_panel.zar (447x94) over the Player: / Team: rows
+	const FRect s_gs_panel(3.0f, 52.0f, 450.0f, 146.0f);
+	const float s_gs_info_lh = 17.0f;
+
+	// Mission chooser on back/saveload.zar (800x600): title plate (53,31)-(303,64), list
+	// (63,73)-(358,554), the paper (458,52)-(738,226) for the mission info, LOAD (463,411),
+	// CANCEL (603,411)
+	const FRect s_mc_title(53.0f, 31.0f, 303.0f, 64.0f);
+	const FRect s_mc_list(63.0f, 73.0f, 358.0f, 554.0f);
+	const FRect s_mc_info(462.0f, 56.0f, 736.0f, 224.0f);
+	const float s_mc_row_h = 20.0f;
+	FRect mcButtonRect(const GsLayout &l, int idx) {
+		float x = idx == 0 ? 463.0f : 603.0f;
+		return l.map(FRect(x, 411.0f, x + 125.0f, 435.0f));
+	}
+	int mcVisibleRows() { return int(s_mc_list.height() / s_mc_row_h); }
+
+	string mapFolder(const string &file) {
+		auto slash = file.find('/');
+		return slash == string::npos ? string() : file.substr(0, slash);
+	}
+	string mapStem(const string &file) {
+		string stem = file.substr(file.rfind('/') == string::npos ? 0 : file.rfind('/') + 1);
+		if(stem.size() > 4 && stem.ends_with(".xml"))
+			stem.resize(stem.size() - 4);
+		return stem;
+	}
+	string missionLabel(const MpMapInfo &info) {
+		string stem = mapStem(info.file);
+		return info.name_key.empty() ? stem : text(info.name_key.c_str(), stem.c_str());
+	}
+
+	net::ServerConfig setupConfig(const MpGameSetup &setup) {
+		net::ServerConfig cfg;
+		cfg.applyGameSetup(setup);
+		cfg.m_map_name = setup.map_name;
+		return cfg;
 	}
 
 	string teamLabel(const DeathMatch &dm, const string &map_name, int client_id) {
@@ -128,22 +165,44 @@ void Controller::openGameSetup() {
 	m_game_setup.open = true;
 	m_game_setup.text_mode = 0;
 	m_game_setup.buf.clear();
-	if(m_game_setup.selected < 0)
-		m_game_setup.selected = m_game_mode->currentClientId();
+	m_game_setup.selected = m_game_mode->currentClientId();
 	m_mp_chat_open = false;
 }
 
-void Controller::updateGameSetup() {
-	const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+void Controller::updateGameSetup(double time_diff) {
+	auto *dm = dynamic_cast<DeathMatchClient *>(m_game_mode);
 	if(!dm) {
 		m_game_setup.open = false;
 		return;
 	}
-	// The lobby between matches: open the screen once when a match ends
-	bool over = dm->isMatchOver();
-	if(over && !m_game_setup.seen_match_over)
+	auto &gs = m_game_setup;
+	int own = m_game_mode->currentClientId();
+	bool waiting = dm->isClientWaiting(own);
+	if(!dm->isMatchOver())
+		m_mp_end_closed = false;
+	else if(waiting)
+		m_mp_end_closed = true; // a waiting player did not play: no end screen
+	bool want = dm->hasJoined() && ((dm->isLobby() && !dm->isMatchOver()) || waiting ||
+									(dm->isMatchOver() && m_mp_end_closed));
+	if(want && !gs.open)
 		openGameSetup();
-	m_game_setup.seen_match_over = over;
+	if(!want && gs.open) {
+		gs.open = false;
+		gs.mission_open = false;
+		gs.dialog.reset();
+	}
+
+	if(gs.dialog) {
+		gs.dialog->update(time_diff);
+		if(!gs.dialog->isVisible() && !gs.dialog->isShowing()) {
+			if(gs.dialog->accepted()) {
+				MpGameSetup setup = gs.dialog->config().gameSetup();
+				setup.map_name = dm->gameSetup().map_name;
+				dm->sendGameSetup(setup);
+			}
+			gs.dialog.reset();
+		}
+	}
 }
 
 void Controller::sendGameSetupCommand(const string &cmd) {
@@ -151,13 +210,121 @@ void Controller::sendGameSetupCommand(const string &cmd) {
 		dm->sendChatMessage(cmd);
 }
 
+vector<pair<string, int>> Controller::missionChooserEntries() const {
+	vector<pair<string, int>> out;
+	const auto &maps = mpMapInfos();
+	const string &folder = m_game_setup.mission_folder;
+	if(folder.empty()) {
+		vector<string> folders;
+		for(const auto &info : maps) {
+			string f = mapFolder(info.file);
+			if(!f.empty() && !isOneOf(f, folders))
+				folders.push_back(f);
+		}
+		std::sort(folders.begin(), folders.end());
+		for(auto &f : folders)
+			out.emplace_back(f, -1);
+		for(int i = 0; i < (int)maps.size(); i++)
+			if(mapFolder(maps[i].file).empty())
+				out.emplace_back(missionLabel(maps[i]), i);
+		return out;
+	}
+	out.emplace_back(text("mission_folderPrevious", "Previous"), -2);
+	for(int i = 0; i < (int)maps.size(); i++)
+		if(mapFolder(maps[i].file) == folder)
+			out.emplace_back(missionLabel(maps[i]), i);
+	return out;
+}
+
+bool Controller::handleMissionChooserInput(const InputEvent &event) {
+	auto &gs = m_game_setup;
+	auto *dm = dynamic_cast<DeathMatchClient *>(m_game_mode);
+	float2 vp = float2(m_gfx_device.window_ref->size());
+	GsLayout l = gsLayout(vp);
+	auto entries = missionChooserEntries();
+	int count = (int)entries.size();
+	gs.mission_cursor = clamp(gs.mission_cursor, 0, max(0, count - 1));
+	auto enterFolder = [&](const string &folder) {
+		gs.mission_folder = folder;
+		gs.mission_cursor = 0;
+		gs.mission_scroll = 0;
+	};
+	auto activate = [&](bool load) {
+		if(gs.mission_cursor >= count)
+			return;
+		int idx = entries[gs.mission_cursor].second;
+		if(idx == -1) {
+			enterFolder(entries[gs.mission_cursor].first);
+		} else if(idx == -2) {
+			enterFolder("");
+		} else if(load && dm) {
+			MpGameSetup setup = dm->gameSetup();
+			setup.map_name = mpMapInfos()[idx].file;
+			setup.game_mode = "auto"; // the mission's retail game type
+			dm->sendGameSetup(setup);
+			gs.mission_open = false;
+		}
+	};
+	if(event.keyDown(InputKey::esc)) {
+		gs.mission_open = false;
+		return true;
+	}
+	if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
+		activate(true);
+		return true;
+	}
+	if(event.keyDownAuto(InputKey::up) || event.keyDownAuto(InputKey::down)) {
+		gs.mission_cursor = clamp(gs.mission_cursor + (event.keyDownAuto(InputKey::up) ? -1 : 1),
+								  0, max(0, count - 1));
+		if(gs.mission_cursor < gs.mission_scroll)
+			gs.mission_scroll = gs.mission_cursor;
+		if(gs.mission_cursor >= gs.mission_scroll + mcVisibleRows())
+			gs.mission_scroll = gs.mission_cursor - mcVisibleRows() + 1;
+		return true;
+	}
+	if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+		gs.mission_scroll = clamp(gs.mission_scroll + (event.mouseWheel() > 0 ? -1 : 1), 0,
+								  max(0, count - mcVisibleRows()));
+		return true;
+	}
+	if(!event.mouseButtonDown(InputButton::left))
+		return event.isMouseEvent() || event.isKeyEvent();
+	float2 mp = float2(event.mousePos());
+	FRect list = l.map(s_mc_list);
+	if(inRect(mp, list)) {
+		int row = gs.mission_scroll + int((mp.y - list.y()) / (s_mc_row_h * l.scale));
+		if(row < count) {
+			bool again = row == gs.mission_cursor; // a second click on the entry loads it
+			gs.mission_cursor = row;
+			if(again || entries[row].second < 0)
+				activate(again);
+		}
+		return true;
+	}
+	if(inRect(mp, mcButtonRect(l, 0)))
+		activate(true);
+	else if(inRect(mp, mcButtonRect(l, 1)))
+		gs.mission_open = false;
+	return true;
+}
+
 bool Controller::handleGameSetupInput(const InputEvent &event) {
 	if(!m_game_setup.open)
 		return false;
 	auto &gs = m_game_setup;
+	auto *dm = dynamic_cast<DeathMatchClient *>(m_game_mode);
+	if(!dm)
+		return false;
+	if(gs.dialog) {
+		gs.dialog->handleInput(event);
+		return true;
+	}
+	if(gs.mission_open)
+		return handleMissionChooserInput(event);
 	float2 vp = float2(m_gfx_device.window_ref->size());
 	GsLayout l = gsLayout(vp);
 	bool host = gameSetupIsHost();
+	bool lobby = dm->isLobby();
 	auto rows = gameSetupRows();
 	const GameSetupRow *sel = nullptr;
 	for(auto &row : rows)
@@ -166,15 +333,7 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 	// The local client (also before its squad has spawned)
 	int own_id = m_game_mode ? m_game_mode->currentClientId() : -1;
 
-	// Text entry: chat (1) or CHANGE PASSWORD prompt (2)
-	auto submitText = [&]() {
-		if(gs.text_mode == 1 && !gs.buf.empty())
-			sendGameSetupCommand(gs.buf);
-		else if(gs.text_mode == 2)
-			sendGameSetupCommand("/password " + gs.buf);
-		gs.text_mode = 0;
-		gs.buf.clear();
-	};
+	// Chat field
 	if(gs.text_mode != 0) {
 		if(event.keyDown(InputKey::esc)) {
 			gs.text_mode = 0;
@@ -182,7 +341,10 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 			return true;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
-			submitText();
+			if(!gs.buf.empty())
+				sendGameSetupCommand(gs.buf);
+			gs.text_mode = 0;
+			gs.buf.clear();
 			return true;
 		}
 		if(event.keyDownAuto(InputKey::backspace)) {
@@ -192,34 +354,16 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 		}
 		if(event.type() == InputEventType::key_char) {
 			int ch = (int)event.keyChar();
-			int max_len = gs.text_mode == 2 ? 32 : 160;
-			if(ch >= 32 && ch < 127 && (int)gs.buf.size() < max_len)
+			if(ch >= 32 && ch < 127 && (int)gs.buf.size() < 160)
 				gs.buf.push_back((char)ch);
 			return true;
 		}
-		if(gs.text_mode == 2 && event.mouseButtonDown(InputButton::left)) {
-			FRect pr = gsPromptRect(vp);
-			float2 mp = float2(event.mousePos());
-			if(inRect(mp, gsPromptButton(pr, 0)))
-				submitText();
-			else if(inRect(mp, gsPromptButton(pr, 1))) {
-				gs.text_mode = 0;
-				gs.buf.clear();
-			}
-			return true;
-		}
-		if(gs.text_mode == 2)
-			return event.isMouseEvent() || event.isKeyEvent();
-		// Chat field: a click elsewhere drops the focus and is handled below
+		// A click elsewhere drops the focus and is handled below
 		if(!event.mouseButtonDown(InputButton::left))
 			return event.isMouseEvent() || event.isKeyEvent();
 		gs.text_mode = 0;
 	}
 
-	if(event.keyDown(InputKey::esc)) {
-		gs.open = false;
-		return true;
-	}
 	if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
 		gs.text_mode = 1;
 		return true;
@@ -244,10 +388,10 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 		gs.text_mode = 1;
 		return true;
 	}
+	bool waiting = dm->isClientWaiting(own_id);
 	// Team: pick the next team of the map (server /team; honours net.allowTeamChanges)
-	if(inRect(mp, l.map(s_gs_team_field)) && (!sel || sel->client_id == own_id)) {
-		const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
-		if(dm && dm->isTeamMode() && dm->teamCount() > 0 && own_id >= 0) {
+	if(!waiting && inRect(mp, l.map(s_gs_team_field)) && (!sel || sel->client_id == own_id)) {
+		if(dm->isTeamMode() && dm->teamCount() > 0 && own_id >= 0) {
 			int team = dm->clientTeam(own_id);
 			sendGameSetupCommand(format("/team %", (team + 1 + dm->teamCount()) % dm->teamCount()));
 		}
@@ -257,6 +401,12 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 		sendGameSetupCommand("/ready");
 		return true;
 	}
+	auto openDialog = [&](hud::HostSetupDialog::Page page) {
+		int2 ws = m_gfx_device.window_ref->size();
+		gs.dialog = make_shared<hud::HostSetupDialog>(FRect(float2(ws)), ws,
+													  setupConfig(dm->gameSetup()), page);
+		gs.dialog->layout();
+	};
 	for(int b = 0; b < gs_count; b++) {
 		if(!inRect(mp, gsButtonRect(l, b)))
 			continue;
@@ -270,28 +420,34 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 				openWarningBox(msg, [this, cid]() { sendGameSetupCommand(format("/kick %", cid)); });
 			}
 			break;
-		case gs_host: // the host settings a running FreeFT server can change: the password
-			if(host) {
-				gs.text_mode = 2;
-				gs.buf.clear();
+		case gs_mission:
+			if(host && lobby) {
+				const string &cur = dm->gameSetup().map_name;
+				gs.mission_open = true;
+				gs.mission_folder = mapFolder(cur);
+				gs.mission_cursor = 0;
+				auto entries = missionChooserEntries();
+				for(int i = 0; i < (int)entries.size(); i++)
+					if(entries[i].second >= 0 && mpMapInfos()[entries[i].second].file == cur)
+						gs.mission_cursor = i;
+				gs.mission_scroll = max(0, gs.mission_cursor - mcVisibleRows() + 1);
 			}
 			break;
+		case gs_options:
+			if(host && lobby)
+				openDialog(hud::HostSetupDialog::page_options);
+			break;
+		case gs_host:
+			if(host && lobby)
+				openDialog(hud::HostSetupDialog::page_host);
+			break;
 		case gs_start:
-			if(host) {
+			if(host && lobby)
 				sendGameSetupCommand("/start");
-				gs.open = false;
-			}
 			break;
 		case gs_leave:
 			openWarningBox(text("menu_quit", "Are you sure you want to quit?"),
 						   [this]() { m_is_exiting = 1; });
-			break;
-		case gs_done:
-			gs.open = false;
-			break;
-		case gs_mission:
-		case gs_options:
-			// A FreeFT server reads the mission and options once at start (HOST window)
 			break;
 		}
 		return true;
@@ -300,12 +456,94 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 }
 
 bool Controller::gameSetupTextFieldAt(float2 pos) const {
-	if(!m_game_setup.open)
+	if(!m_game_setup.open || m_game_setup.mission_open)
 		return false;
+	if(m_game_setup.dialog)
+		return m_game_setup.dialog->textFieldAt(pos);
 	float2 vp = float2(m_last_viewport_size);
-	if(m_game_setup.text_mode == 2)
-		return inRect(pos, gsPromptField(gsPromptRect(vp)));
 	return inRect(pos, gsLayout(vp).map(s_gs_chat_field));
+}
+
+void Controller::drawMissionChooser(Canvas2D &canvas) const {
+	const auto &gs = m_game_setup;
+	const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+	float2 vp = float2(m_last_viewport_size);
+	GsLayout l = gsLayout(vp);
+	float2 mp = float2(m_last_mouse_pos);
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+	canvas.setMaterial({});
+	FRect back = l.map(FRect(0.0f, 0.0f, 800.0f, 600.0f));
+	if(!drawGui(canvas, "back/saveload", back)) {
+		canvas.addFilledRect(back, FColor(0.22f, 0.19f, 0.12f, 0.97f));
+		canvas.addFilledRect(l.map(s_mc_list), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+	}
+	auto &font = res::getFont("liberation_16");
+	auto &title_font = res::getFont("transformers_20");
+	const Color yellow(214, 180, 60), green(30, 240, 45), white_yellow(236, 230, 150);
+	title_font.draw(canvas, l.map(s_mc_title),
+					{yellow, ColorId::black, HAlign::center, VAlign::center},
+					text("loadMission_loadTitle", "LOAD MISSION"));
+
+	auto entries = missionChooserEntries();
+	FRect list = l.map(s_mc_list);
+	canvas.setScissorRect(IRect(list));
+	float rh = s_mc_row_h * l.scale;
+	for(int r = 0; r < mcVisibleRows(); r++) {
+		int idx = gs.mission_scroll + r;
+		if(idx >= (int)entries.size())
+			break;
+		FRect row(list.x(), list.y() + r * rh, list.ex(), list.y() + (r + 1) * rh);
+		if(idx == gs.mission_cursor) {
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(row, FColor(0.0f, 0.22f, 0.02f, 0.85f));
+			canvas.setMaterial({});
+		}
+		// Retail list icons: gui/misc/folder, folder_up, file
+		int kind = entries[idx].second;
+		const char *icon = kind == -1 ? "misc/folder" : kind == -2 ? "misc/folder_up" : "misc/file";
+		drawGui(canvas, icon, FRect(row.x() + 2.0f, row.y() + 2.0f, row.x() + rh - 2.0f, row.ey() - 2.0f));
+		Color c = idx == gs.mission_cursor || inRect(mp, row) ? white_yellow : green;
+		font.draw(canvas, FRect(row.x() + rh + 2.0f, row.y(), row.ex(), row.ey()),
+				  {c, ColorId::black, HAlign::left, VAlign::center}, entries[idx].first);
+	}
+	canvas.setScissorRect(none);
+
+	// "<Cg>%s:<Cy> %s" lines of the selected entry
+	FRect info = l.map(s_mc_info);
+	canvas.setScissorRect(IRect(info));
+	float y = info.y() + 2.0f, lh = float(font.lineHeight()) + 1.0f;
+	auto line = [&](const string &label, const string &value) {
+		string lab = label + ": ";
+		font.draw(canvas, float2(info.x() + 4.0f, y), {green, ColorId::black}, lab);
+		float lw = float(font.evalExtents(lab).width());
+		string wrapped = wrap(font, value, max(40.0f, info.width() - 8.0f - lw));
+		for(const string &part : tokenize(wrapped, '\n')) {
+			font.draw(canvas, float2(info.x() + 4.0f + lw, y), {yellow, ColorId::black}, part);
+			y += lh;
+		}
+		if(wrapped.empty())
+			y += lh;
+	};
+	if(gs.mission_cursor < (int)entries.size()) {
+		int kind = entries[gs.mission_cursor].second;
+		if(kind == -1) {
+			line(text("mission_folder", "Folder"), entries[gs.mission_cursor].first);
+		} else if(kind == -2) {
+			line(text("mission_folder", "Folder"), text("mission_folderPrevious", "Previous"));
+		} else {
+			MpGameSetup setup = dm ? dm->gameSetup() : MpGameSetup();
+			setup.map_name = mpMapInfos()[kind].file;
+			auto lines = hud::HostSetupDialog::infoLines(setupConfig(setup));
+			for(int i = 0; i < min(5, (int)lines.size()); i++) // the mission part
+				line(lines[i].first, lines[i].second);
+		}
+	}
+	canvas.setScissorRect(none);
+
+	FRect load = mcButtonRect(l, 0), cancel = mcButtonRect(l, 1);
+	drawSmallButton(canvas, load, text("saveLoad_load", "LOAD"), inRect(mp, load));
+	drawSmallButton(canvas, cancel, text("genericGui_cancel", "CANCEL"), inRect(mp, cancel));
 }
 
 void Controller::drawGameSetup(Canvas2D &canvas) const {
@@ -315,9 +553,14 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	if(!dm)
 		return;
 	const auto &gs = m_game_setup;
+	if(gs.mission_open) {
+		drawMissionChooser(canvas);
+		return;
+	}
 	float2 vp = float2(m_last_viewport_size);
 	GsLayout l = gsLayout(vp);
 	bool host = gameSetupIsHost();
+	bool lobby = dm->isLobby();
 	auto rows = gameSetupRows();
 	const GameSetupRow *sel = nullptr;
 	for(auto &row : rows)
@@ -325,11 +568,12 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 			sel = &row;
 	// The local client (also before its squad has spawned)
 	int own_id = m_game_mode ? m_game_mode->currentClientId() : -1;
+	bool waiting = dm->isClientWaiting(own_id);
 	float2 mp = float2(m_last_mouse_pos);
 
-	// Blended: the default material draws alpha colours opaque
+	// A screen of its own: nothing of the world shows through
 	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 0.6f));
+	canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 1.0f));
 	canvas.setMaterial({});
 	FRect back = l.map(FRect(0.0f, 0.0f, 800.0f, 600.0f));
 	if(!drawGui(canvas, "back/game_setup", back)) {
@@ -339,7 +583,7 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	}
 
 	auto &font = res::getFont("liberation_16");
-	const Color yellow(196, 160, 40), green(60, 248, 0), dim_green(30, 120, 0), white(255, 255, 255);
+	const Color yellow(196, 160, 40), green(60, 248, 0), white(255, 255, 255);
 	auto left = [&](const FRect &r, Color c, const string &s) {
 		font.draw(canvas, r + float2(4.0f, 0.0f), {c, ColorId::black, HAlign::left, VAlign::center}, s);
 	};
@@ -348,23 +592,37 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	};
 
 	center(l.map(s_gs_title), yellow, text("gameSetupTitle", "Game Configuration"));
-	center(l.map(s_gs_player_label), yellow, text("gameSetupSetPlayerTitle", "Player:"));
-	center(l.map(s_gs_team_label), yellow, text("gameSetupSetTeamTitle", "Team:"));
-	if(sel) {
-		left(l.map(s_gs_player_field), green, sel->name);
-		left(l.map(s_gs_team_field), green, sel->team);
-		FRect lamp = l.map(s_gs_ready_lamp).inset(float2(5.0f * l.scale));
-		canvas.setMaterial({});
-		canvas.addFilledRect(lamp, sel->ready ? FColor(0.2f, 0.95f, 0.1f, 1.0f) : FColor(0.35f, 0.05f, 0.02f, 1.0f));
+	if(waiting) {
+		// game_setup_panel: "Game already in progress. Please wait until it finishes."
+		FRect panel = l.map(s_gs_panel);
+		drawGui(canvas, "back/game_setup_panel", panel);
+		float half = panel.height() * 0.5f;
+		center(FRect(panel.x(), panel.y() + 8.0f * l.scale, panel.ex(), panel.y() + half), yellow,
+			   text("gameSetupWait1", "Game already in progress."));
+		center(FRect(panel.x(), panel.y() + half, panel.ex(), panel.ey() - 8.0f * l.scale), yellow,
+			   text("gameSetupWait2", "Please wait until it finishes."));
+	} else {
+		center(l.map(s_gs_player_label), yellow, text("gameSetupSetPlayerTitle", "Player:"));
+		center(l.map(s_gs_team_label), yellow, text("gameSetupSetTeamTitle", "Team:"));
+		if(sel) {
+			left(l.map(s_gs_player_field), green, sel->name);
+			left(l.map(s_gs_team_field), green, sel->team);
+			FRect lamp = l.map(s_gs_ready_lamp).inset(float2(5.0f * l.scale));
+			canvas.setMaterial({});
+			canvas.addFilledRect(lamp, sel->ready ? FColor(0.2f, 0.95f, 0.1f, 1.0f) :
+													FColor(0.35f, 0.05f, 0.02f, 1.0f));
+		}
 	}
 
 	// Name / Player / Team / Ready grid
 	FRect grid = l.map(s_gs_grid);
 	auto col = [&](int c, float top, float bottom) {
-		return FRect(grid.x() + grid.width() * s_gs_cols[c], top, grid.x() + grid.width() * s_gs_cols[c + 1], bottom);
+		return FRect(grid.x() + grid.width() * s_gs_cols[c], top,
+					 grid.x() + grid.width() * s_gs_cols[c + 1], bottom);
 	};
 	float hdr_bottom = grid.y() + s_gs_row_h * l.scale;
-	const char *hdr_keys[4] = {"gameSetupNameTitle", "gameSetupPlayerTitle", "gameSetupTeamTitle", "gameSetupReady"};
+	const char *hdr_keys[4] = {"gameSetupNameTitle", "gameSetupPlayerTitle", "gameSetupTeamTitle",
+							   "gameSetupReady"};
 	const char *hdr_def[4] = {"Name", "Player", "Team", "Ready:"};
 	for(int c = 0; c < 4; c++) {
 		string h = text(hdr_keys[c], hdr_def[c]);
@@ -373,7 +631,8 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		left(col(c, grid.y(), hdr_bottom), green, h);
 	}
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(grid.x(), hdr_bottom + 1.0f, grid.ex(), hdr_bottom + 2.0f), FColor(0.24f, 0.97f, 0.0f, 1.0f));
+	canvas.addFilledRect(FRect(grid.x(), hdr_bottom + 1.0f, grid.ex(), hdr_bottom + 2.0f),
+						 FColor(0.24f, 0.97f, 0.0f, 1.0f));
 	int scroll = clamp(gs.scroll, 0, max(0, (int)rows.size() - s_gs_rows));
 	for(int r = 0; r < s_gs_rows; r++) {
 		int idx = scroll + r;
@@ -394,33 +653,36 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 			 row.ready ? text("genericGui_yes", "YES") : text("genericGui_no", "NO"));
 	}
 
-	// Game info CRT
+	// Game info CRT: the next game's mission and options ("<Fy>%s:<C-> %s", 0x485f20)
 	FRect info = l.map(s_gs_info);
-	float lh = float(font.lineHeight());
+	canvas.setScissorRect(IRect(info));
 	float y = info.y() + 4.0f;
-	auto infoLine = [&](const string &s, Color c) {
-		if(y + lh <= info.ey())
-			font.draw(canvas, float2(info.x() + 6.0f, y), {c, ColorId::black}, s);
-		y += lh + 2.0f;
-	};
-	infoLine(string(m_world->mapName()), green);
-	infoLine(dm->isTeamMode() ? format("Teams: %", dm->teamCount()) : string("Free for all"), green);
-	infoLine(format("%: %", text("gameSetupTurnBased", "Turn based"),
-					dm->isTurnBased() ? text("genericGui_yes", "YES") : text("genericGui_no", "NO")),
-			 green);
-	infoLine(format("Points: %", dm->pointBudget()), green);
-	infoLine(format("Players: %", (int)rows.size()), green);
-	if(dm->isMatchOver() && !dm->winnerText().empty())
-		infoLine(dm->winnerText(), yellow);
+	float lh = s_gs_info_lh * l.scale;
+	float info_w = info.width() - 12.0f;
+	for(auto &[label, value] : hud::HostSetupDialog::infoLines(setupConfig(dm->gameSetup()))) {
+		string lab = label + ": ";
+		float lw = float(font.evalExtents(lab).width());
+		font.draw(canvas, float2(info.x() + 6.0f, y), {yellow, ColorId::black}, lab);
+		string wrapped = wrap(font, value, max(40.0f, info_w - lw));
+		for(const string &part : tokenize(wrapped, '\n')) {
+			font.draw(canvas, float2(info.x() + 6.0f + lw, y), {green, ColorId::black}, part);
+			y += lh;
+		}
+		if(wrapped.empty())
+			y += lh;
+	}
+	canvas.setScissorRect(none);
 
 	// Chat input and log
 	center(l.map(s_gs_chat_label), yellow, text("gameSetupChatTitle", "Chat:"));
 	FRect chat_field = l.map(s_gs_chat_field);
-	string chat_line = gs.text_mode == 1 ? gs.buf + ((int(getTime() * 2.0) & 1) ? "_" : " ") : string();
+	string chat_line =
+		gs.text_mode == 1 ? gs.buf + ((int(getTime() * 2.0) & 1) ? "_" : " ") : string();
 	left(chat_field, green, chat_line);
 	FRect log = l.map(s_gs_chat_log);
+	float clh = float(font.lineHeight());
 	const auto &chat = dm->chatLog();
-	int max_lines = max(1, int(log.height() / (lh + 1.0f)));
+	int max_lines = max(1, int(log.height() / (clh + 1.0f)));
 	// Word-wrap to the CRT width: long server messages ran off the bay
 	vector<string> wrapped;
 	float max_w = log.width() - 8.0f;
@@ -439,28 +701,28 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	}
 	int first = max(0, (int)wrapped.size() - max_lines);
 	float ly = log.y();
-	for(int n = first; n < (int)wrapped.size(); n++, ly += lh + 1.0f)
+	for(int n = first; n < (int)wrapped.size(); n++, ly += clh + 1.0f)
 		font.draw(canvas, float2(log.x() + 4.0f, ly), {green, ColorId::black}, wrapped[n]);
 
-	// Buttons (host-only ones greyed for other players)
+	// Buttons (the host's ones greyed for other players and during a game)
 	struct ButtonDef {
 		string label;
 		bool disabled;
 	};
 	ButtonDef defs[gs_count] = {
 		{text("gameSetupKickPlayer", "Kick"), !host || !sel || sel->client_id == own_id},
-		{text("gameSetupChooseMission", "Mission ..."), true},
-		{text("optionsNet_options", "Options ..."), true},
-		{text("gameSetupHost", "Host ..."), !host},
-		{text("gameSetupStartGame", "Start Game"), !host},
+		{text("gameSetupChooseMission", "Mission ..."), !host || !lobby},
+		{text("optionsNet_options", "Options ..."), !host || !lobby},
+		{text("gameSetupHost", "Host ..."), !host || !lobby},
+		{text("gameSetupStartGame", "Start Game"), !host || !lobby},
 		{text("gameSetupLeaveGame", "Leave Game"), false},
-		{text("genericGui_done", "DONE"), false},
 	};
 	for(int b = 0; b < gs_count; b++) {
 		if(b == gs_start && !host)
 			continue; // other players get the Ready plate and switch instead
 		FRect br = gsButtonRect(l, b);
-		drawSmallButton(canvas, br, defs[b].label, inRect(mp, br) && !defs[b].disabled, defs[b].disabled);
+		drawSmallButton(canvas, br, defs[b].label, inRect(mp, br) && !defs[b].disabled,
+						defs[b].disabled);
 	}
 
 	if(!host) {
@@ -476,26 +738,9 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		drawGui(canvas, own_ready ? "btn/Ready_Dn" : "btn/Ready_Up", l.map(s_gs_ready_switch));
 	}
 
-	// CHANGE PASSWORD prompt (back/input_single.zar), opened by Host ...
-	if(gs.text_mode == 2) {
-		FRect pr = gsPromptRect(vp);
-		// Blended: the default material draws alpha colours opaque
-		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(FRect(float2(), vp), FColor(0.0f, 0.0f, 0.0f, 0.4f));
-		canvas.setMaterial({});
-		if(!drawGui(canvas, "back/input_single", pr)) {
-			canvas.addFilledRect(pr, FColor(0.22f, 0.19f, 0.12f, 0.97f));
-			canvas.addFilledRect(gsPromptField(pr), FColor(0.0f, 0.0f, 0.0f, 1.0f));
-		}
-		center(FRect(pr.x(), pr.y() + 10.0f, pr.ex(), pr.y() + 36.0f), yellow,
-			   text("multiplayerPCTitle", "CHANGE PASSWORD"));
-		left(FRect(pr.x() + 24.0f, pr.y() + 50.0f, pr.ex(), pr.y() + 74.0f), yellow,
-			 text("multiplayerPCNew", "New Password:"));
-		left(gsPromptField(pr), green, gs.buf + ((int(getTime() * 2.0) & 1) ? "_" : " "));
-		FRect ok = gsPromptButton(pr, 0), cancel = gsPromptButton(pr, 1);
-		drawSmallButton(canvas, ok, text("genericGui_ok", "OK"), inRect(mp, ok));
-		drawSmallButton(canvas, cancel, text("genericGui_cancel", "CANCEL"), inRect(mp, cancel));
-	}
+	// Host ... / Options ... page
+	if(gs.dialog)
+		gs.dialog->draw(canvas);
 }
 
 }
