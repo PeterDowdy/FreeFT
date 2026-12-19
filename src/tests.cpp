@@ -5889,6 +5889,38 @@ static void testFin23MoveStepAP() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin23SkillCap() {
+	printf("Testing fin23 skill cap 300 (0x60a490 attribute 0xe, 0x4639e0, 0x60faa0)...\n");
+	using namespace game;
+	CHECK(CustomSoldierDef::kMaxSkill == retail::skill_cap && retail::skill_cap == 300);
+	// 0x60faa0: 6 points from 200 up, 1000 at 300
+	CHECK(retail::skillPointCost(199) == 5 && retail::skillPointCost(200) == 6 &&
+		  retail::skillPointCost(299) == 6);
+	CustomSoldierDef def;
+	def.tag_skills = {0};
+	int points = 100000, perks = 0;
+	// past FreeFT's old 200; an untagged skill stops at 300 exactly
+	def.skills[1] = 199;
+	CHECK(DeathMatchServer::applyMpLevelUp(def, points, perks, 30, 0, 1, "") && def.skills[1] == 200);
+	CHECK(DeathMatchServer::applyMpLevelUp(def, points, perks, 30, 0, 1, "") && def.skills[1] == 201);
+	def.skills[1] = 299;
+	CHECK(DeathMatchServer::applyMpLevelUp(def, points, perks, 30, 0, 1, "") && def.skills[1] == 300);
+	CHECK(!DeathMatchServer::applyMpLevelUp(def, points, perks, 30, 0, 1, ""));
+	// a tagged skill moves by 2 and is refused at 299 (299 + 2 > 300)
+	def.skills[0] = 297;
+	CHECK(DeathMatchServer::applyMpLevelUp(def, points, perks, 30, 0, 0, "") && def.skills[0] == 299);
+	int before = points;
+	CHECK(!DeathMatchServer::applyMpLevelUp(def, points, perks, 30, 0, 0, "") && points == before);
+	// the sheet's values survive the .chr / net stream up to 300
+	def.skills[2] = 250;
+	auto saver = memorySaver();
+	saveSoldier(saver, def);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef got;
+	loadSoldier(loader, got);
+	CHECK(got.skills[2] == 250 && got.skills[1] == 300 && got.skills[0] == 299);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5992,6 +6024,7 @@ int main() {
 	testFin22AltMoveReserve();
 	testFin22MpReviewSheet();
 	testFin23MoveStepAP();
+	testFin23SkillCap();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

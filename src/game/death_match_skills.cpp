@@ -540,15 +540,18 @@ bool DeathMatchServer::applyMpLevelUp(CustomSoldierDef &def, int &skill_points, 
 		// Skill raise (char screen +, 0x60fbc3): skillPointCost points, +1 (+2 tagged)
 		if(skill < 0 || skill >= CustomSoldierDef::kNumSkills)
 			return false;
+		// fin23: 0x60a490 attribute 0xe refuses the point when the skill would pass 300
+		// (a tagged skill stops at 299 or 300)
 		int cur = rpg.skills[skill];
-		if(cur >= min(retail::skill_cap, CustomSoldierDef::kMaxSkill))
+		bool tagged = isOneOf(skill, rpg.tag_skills);
+		int gain = retail::skillGainPerPoint(tagged);
+		if(cur + gain > retail::skill_cap)
 			return false;
 		int cost = retail::skillPointCost(cur);
 		if(skill_points < cost)
 			return false;
 		skill_points -= cost;
-		bool tagged = isOneOf(skill, rpg.tag_skills);
-		def.skills[skill] = min(CustomSoldierDef::kMaxSkill, cur + retail::skillGainPerPoint(tagged));
+		def.skills[skill] = cur + gain;
 		return true;
 	}
 	if(kind != 1 || perk_points <= 0)

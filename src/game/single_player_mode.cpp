@@ -4380,15 +4380,16 @@ bool SinglePlayerMode::spendSkillPoint(const string &name, int skill_index) {
 		return false;
 	SoldierRPG &rpg = soldierRPG(name);
 	int cur = rpg.skills[skill_index];
-	if(cur >= 300)
+	// Retail: +1% per point bought, +2% if tagged (exe 0x60fbc3); fin23: refused when the skill
+	// would pass 300 (0x60a490 attribute 0xe), so a tagged skill stops at 299 or 300
+	int gain = retail::skillGainPerPoint(isTagSkill(rpg, skill_index));
+	if(cur + gain > retail::skill_cap)
 		return false;
 	int cost = skillPointCost(cur);
 	if(rpg.skill_points < cost)
 		return false;
 	rpg.skill_points -= cost;
-	// Retail: +1% per point bought, +2% if tagged (exe 0x60fbc3)
-	int gain = retail::skillGainPerPoint(isTagSkill(rpg, skill_index));
-	rpg.skills[skill_index] = min(retail::skill_cap, cur + gain);
+	rpg.skills[skill_index] = cur + gain;
 	return true;
 }
 
