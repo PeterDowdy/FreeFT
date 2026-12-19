@@ -5664,7 +5664,23 @@ void Controller::update(double time_diff) {
 	}
 	{
 		game::Item used_item;
-		if(m_hud->consumeUseItemRequest(used_item) && singlePlayerMode()) {
+		auto *use_dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+		if(use_dmc && m_hud->consumeUseItemRequest(used_item)) {
+			// MP: a chem / drink / food / book / stimpak used straight from the backpack, as SP;
+			// the server runs it (DeathMatchServer::useMpBackpackItem -> useMpConsumable)
+			const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+			int idx = actor && !used_item.isDummy() && used_item.type() == ItemType::other ?
+						  actor->inventory().find(used_item) :
+						  -1;
+			if(idx != -1) {
+				if(auto why = actor->retailCanUse(used_item, RetailUseParams::not_held);
+				   why != RetailUseReason::ok)
+					showHudNotification(
+						locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
+				else
+					use_dmc->sendUseBackpackItem(actor->ref(), idx, used_item.proto().id);
+			}
+		} else if(m_hud->consumeUseItemRequest(used_item) && singlePlayerMode()) {
 			auto *sp = singlePlayerMode();
 			EntityRef pc_ref = m_pc_controller ? m_pc_controller->pc().entityRef() : EntityRef();
 			Actor *actor = pc_ref ? m_world->refEntity<Actor>(pc_ref) : nullptr;

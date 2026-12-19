@@ -819,6 +819,42 @@ string DeathMatchServer::useMpHandItem(int client_id, EntityRef user_ref, int ha
 	return useMpConsumable(client_id, *actor, hand);
 }
 
+string DeathMatchServer::useMpBackpackItem(int client_id, EntityRef user_ref, int inv_idx,
+										  const string &proto_id) {
+	if(m_match_over || m_lobby || inv_idx < 0)
+		return "";
+	if(auto ci = m_client_infos.find(client_id);
+	   ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_waiting))
+		return "";
+	PCIndex idx = findPC(user_ref);
+	Actor *actor = m_world.refEntity<Actor>(user_ref);
+	if(idx.client_id != client_id || !actor || actor->isDead() || actor->isDying())
+		return "";
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(inv_idx >= inv.size() || inv[inv_idx].item.type() != ItemType::other ||
+	   inv[inv_idx].item.proto().id != proto_id)
+		return "";
+	Item item = inv[inv_idx].item;
+	// Retail use-item command 0x548c40: CanUseItem (vfunc 0x570) on a carried item
+	if(auto why = actor->retailCanUse(item, RetailUseParams::not_held); why != RetailUseReason::ok)
+		return locale::get(retailUseReasonKey(why), retailUseReasonText(why));
+	const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+	if(proto.id == "stimpak") {
+		// As the hand use: stimPack.ent 5..20 HP on the user, the use-item AP
+		if(!chargeMpAP(client_id, *actor, float(ap_cost::useConsumable()), false))
+			return "";
+		int missing = max(0, actor->maxHitPoints() - actor->hitPoints());
+		if(missing <= 0)
+			return "";
+		inv.remove(inv_idx, 1);
+		actor->adjustHitPoints(min(missing, retailStimpakHeal(m_world.random())));
+		actor->replicate();
+		return "";
+	}
+	// Chems, drinks, food and books (SP's useRetailItem from the backpack)
+	return useMpConsumable(client_id, *actor, 0, inv_idx);
+}
+
 void DeathMatchServer::tickMpTraps(double time_diff) {
 	// The campaign's placed-trap update (Trap::Think 0x5cdf80): pressure traps go off under
 	// any unit (no side check), timers on expiry, item traps when another side opens the

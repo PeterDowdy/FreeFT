@@ -36,6 +36,7 @@ namespace {
 	constexpr int kClientMsgUseHandItem = 10; // [ / ] {user, hand}
 	constexpr int kClientMsgLevelUp = 11; // character screen DONE {pc, n, actions}
 	constexpr int kClientMsgSay = 12; // Say: bar (retail 0x12e) {speaker, text}
+	constexpr int kClientMsgUseBackpackItem = 13; // inventory USE {user, index, proto id}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
@@ -2823,6 +2824,16 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				string msg = useMpHandItem(source_id, user, hand);
 				if(!msg.empty())
 					sendSystemMessage(source_id, msg);
+			} else if(cmd == kClientMsgUseBackpackItem && !sr.atEnd()) {
+				EntityRef user;
+				int inv_idx = -1;
+				string proto_id;
+				user.load(sr);
+				sr.unpack(inv_idx);
+				sr >> proto_id;
+				string msg = useMpBackpackItem(source_id, user, inv_idx, proto_id);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
 			} else if(cmd == kClientMsgLevelUp && !sr.atEnd()) {
 				EntityRef pc_ref;
 				pc_ref.load(sr);
@@ -3918,6 +3929,16 @@ void DeathMatchClient::sendUseHandItem(EntityRef user, int hand) {
 	temp.pack(kClientMsgUseHandItem);
 	user.save(temp);
 	temp.pack(hand);
+	m_world.sendMessage(temp.data());
+}
+
+void DeathMatchClient::sendUseBackpackItem(EntityRef user, int inv_idx, const string &proto_id) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgUseBackpackItem);
+	user.save(temp);
+	temp.pack(inv_idx);
+	temp << proto_id;
 	m_world.sendMessage(temp.data());
 }
 
