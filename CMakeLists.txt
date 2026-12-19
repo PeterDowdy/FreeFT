@@ -13,6 +13,13 @@ endif()
 
 project(FreeFT VERSION 0.1 LANGUAGES CXX)
 
+# No fused multiply-add contraction: clang on arm64 (macOS) contracts a * b + c into one
+# instruction by default, which rounds differently than x86-64 builds do (game rules and
+# multiplayer state must come out the same on every platform)
+if(NOT MSVC)
+	add_compile_options(-ffp-contract=off)
+endif()
+
 set(FWK_BUILD_TESTS OFF CACHE BOOL "")
 set(FWK_BUILD_TOOLS OFF CACHE BOOL "")
 set(FWK_UNITY_BUILD ON CACHE BOOL "")
@@ -438,6 +445,11 @@ endfunction()
 
 include_directories(src/)
 
+if(WIN32)
+    # Keep windows.h (included by winsock2.h & convert) from defining min / max, small, etc.
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
 add_library(freeft_base)
 freeft_add_module(freeft_base freeft_base)
 
@@ -460,16 +472,6 @@ freeft_add_module(freeft_hud freeft_hud)
 add_library(freeft_io)
 freeft_add_module(freeft_io freeft_io)
 
-find_package(PkgConfig QUIET)
-if(PkgConfig_FOUND)
-    pkg_check_modules(LIBAV QUIET libavformat libavcodec libswscale libswresample libavutil)
-    if(LIBAV_FOUND)
-        target_compile_definitions(freeft_io PRIVATE FREEFT_HAVE_LIBAV=1)
-        target_include_directories(freeft_io PRIVATE ${LIBAV_INCLUDE_DIRS})
-        target_link_libraries(freeft_io PRIVATE ${LIBAV_LIBRARIES})
-    endif()
-endif()
-
 add_library(freeft_net)
 freeft_add_module(freeft_net freeft_net)
 
@@ -481,6 +483,10 @@ freeft_add_module(freeft_ui freeft_ui)
 
 if(WIN32)
     set(OPENAL_LIB OpenAL32)
+    set(CRYPTO_LIBS )
+elseif(APPLE)
+    # The macOS libzip package is built without crypto (see dependencies.json)
+    set(OPENAL_LIB openal)
     set(CRYPTO_LIBS )
 else()
     set(OPENAL_LIB openal)
