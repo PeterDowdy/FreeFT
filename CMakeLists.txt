@@ -308,6 +308,8 @@ set(SOURCES_freeft_io
     io/controller_retail_screens.cpp
     io/controller_game_setup.cpp
     io/retail_dialogs.cpp
+    io/controller_speech.cpp
+    io/controller_barter.cpp
     io/game_loop.cpp
     io/loop.cpp
     io/main_menu_loop.cpp

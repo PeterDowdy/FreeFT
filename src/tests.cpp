@@ -1968,6 +1968,8 @@ static void testRetailBarterRules() {
 	octavius.quarter_master = true;
 	CHECK(retailBuyPrice(mick, octavius, 100, 500, 1, false) == 618);
 	CHECK(retailBuyPrice(mick, octavius, 100, 1, 250, true) == 250); // scrip: face value
+	// ... and pays $182 for an MP5 (ValueBase 1200; retail_lab ROUND 3)
+	CHECK(retailSellPrice(mick, octavius, 100, 1200, 1, 0, false, false) == 182);
 	// Selling never pays more than 90% of the buy price, nor the trader's own view
 	int sell = retailSellPrice(mick, octavius, 100, 500, 1, 0, false, false);
 	CHECK(sell > 0 && sell <= int(0.9f * 618));
