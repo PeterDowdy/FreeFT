@@ -46,7 +46,10 @@ vector<RetailStage> parseRetailStages(Str);
 Maybe<RetailAddiction> parseRetailAddiction(Str);
 
 // Retail Trap entity data (Other_items trap_* columns)
-DEFINE_ENUM(RetailTrapKind, pressure, timer, trigger, item);
+// beacon: retail Trap Type "Beacon" (mis24 Fire Support Beacon): armed for a fixed 30 s
+// (BOS.exe 0x5d2f75), never set off by a critical failure, and on expiry it is only removed
+// (0x5d1263: no explosion; no mission script reacts to it).
+DEFINE_ENUM(RetailTrapKind, pressure, timer, trigger, item, beacon);
 
 struct RetailTrapData {
 	RetailTrapKind kind = RetailTrapKind::pressure;

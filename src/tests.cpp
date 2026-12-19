@@ -2329,6 +2329,16 @@ static void testAi7AggressionFleeGate() {
 	printf("  PASS\n");
 }
 
+// ai7: retail Trap Type "Beacon" parses as its own kind (30 s, removed on expiry, no blast).
+static void testAi7BeaconTrapKind() {
+	printf("testAi7BeaconTrapKind\n");
+	using namespace game;
+	CHECK(fromString<RetailTrapKind>("beacon") == RetailTrapKind::beacon);
+	CHECK(fromString<RetailTrapKind>("timer") == RetailTrapKind::timer);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2371,6 +2381,7 @@ int main() {
 	testAi7NpcRetailSkills();
 	testAi7NaturalHealingOverdose();
 	testAi7AggressionFleeGate();
+	testAi7BeaconTrapKind();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -6510,7 +6510,7 @@
      <table:table-cell/>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>timer</text:p>
+      <text:p>beacon</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>100:200</text:p>

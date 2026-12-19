@@ -7786,6 +7786,11 @@ void SinglePlayerMode::tick(double time_diff) {
 			}
 		}
 
+		if(triggered && trap_data && trap_data->kind == RetailTrapKind::beacon) {
+			// Retail Beacon (0x5d1263): on expiry the trap entity is only removed, no explosion
+			m_placed_mines.erase(m_placed_mines.begin() + i);
+			continue;
+		}
 		if(triggered && trap_data && trap_data->max_dmg <= 0) {
 			// Bull Horn Trap: "a loud tone when the alarm is tripped" (alerts the trapper)
 			pushToast(trap_name + ": alarm tripped!");
@@ -8923,7 +8928,8 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	mine.proto_id = proto.id;
 	mine.radius = max(1.0f, td.radius) * retail_tile_units;
 	mine.damage = hasPerkName(rpg, "Demolition Expert") ? 1.25f : 1.0f; // damage multiplier
-	mine.timed = td.kind == RetailTrapKind::timer;
+	bool beacon = td.kind == RetailTrapKind::beacon;
+	mine.timed = td.kind == RetailTrapKind::timer || beacon;
 	mine.skill_roll = set.skill_roll;
 	if(const Entity *tent = m_world.refEntity<Entity>(target)) {
 		mine.target = target;
@@ -8932,7 +8938,9 @@ bool SinglePlayerMode::placeRetailTrap(Actor *actor, SoldierRPG &rpg, int entry_
 	// Timer mines: retail lets the player set the timer; Detonation TimeLo when given, else 5 s
 	// (mis06_dynamite: 5001 ms)
 	mine.arm_timer = mine.timed ? float(td.timer_ms > 0 ? td.timer_ms : 5000) * 0.001f : 1.5f;
-	if(set.set_off) {
+	if(beacon)
+		mine.arm_timer = 30.0f; // BOS.exe 0x5d2f75: Beacon detonation time = now + 30000 ms
+	if(set.set_off && !beacon) {
 		// Critical failure: the trap goes off in the setter's hands
 		mine.timed = true;
 		mine.armed = true;
