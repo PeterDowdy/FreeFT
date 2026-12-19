@@ -2503,6 +2503,28 @@ static void testRules8NaturalHealInjuries() {
 	printf("  PASS\n");
 }
 
+// ui9: retail leader-death failure trigger (TriggerManager 0x67a3d8 / 0x68a8c0)
+static void testUi9LeaderDeathFailure() {
+	printf("testUi9LeaderDeathFailure\n");
+	TriggerVM vm;
+	vm.loadForMap("");
+	// before_first_tick (0x67a500): failure01..04
+	const string &key = vm.failureTextKey();
+	CHECK(key.size() == 9 && key.starts_with("failure0") && key[8] >= '1' && key[8] <= '4');
+	CHECK(!vm.leaderDeathFailureStarted());
+	vm.startLeaderDeathFailure();
+	vm.startLeaderDeathFailure(); // built once
+	CHECK(vm.leaderDeathFailureStarted());
+	CHECK(vm.rules().size() == 1);
+	const auto &rule = vm.rules().back();
+	CHECK(rule.executing && rule.actions.size() == 4);
+	CHECK(rule.actions[0].name == "Wait" && rule.actions[0].v == 3 && rule.actions[0].blocking);
+	CHECK(rule.actions[1].name == "Display World Text" && rule.actions[1].p1 == key);
+	CHECK(rule.actions[2].name == "Wait" && rule.actions[2].v == 1);
+	CHECK(rule.actions[3].name == "End Mission" && rule.actions[3].p1 == "Death Screen");
+	CHECK(!vm.hasUiRequests());
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2551,6 +2573,7 @@ int main() {
 	testCombat7RetailTerms();
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
+	testUi9LeaderDeathFailure();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

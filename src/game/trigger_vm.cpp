@@ -14,6 +14,7 @@
 #include "game/retail_campaign.h"
 #include "game/retail_entities.h"
 #include "game/retail_media.h"
+#include "sys/locale.h"
 #include "game/single_player_mode.h"
 #include "game/trigger.h"
 #include "game/world.h"
@@ -1006,6 +1007,41 @@ string TriggerVM::consumePendingMovie() {
 	return out;
 }
 
+vector<TriggerVM::UiRequest> TriggerVM::consumeUiRequests() {
+	vector<UiRequest> out = std::move(m_ui_requests);
+	m_ui_requests.clear();
+	return out;
+}
+
+void TriggerVM::startLeaderDeathFailure() {
+	if(m_leader_failure_started)
+		return;
+	m_leader_failure_started = true;
+	TriggerRule rule;
+	rule.name = "leader_death_failure";
+	rule.executing = true;
+	TriggerOp op;
+	op.name = "Wait";
+	op.v = 3;
+	op.blocking = true;
+	rule.actions.push_back(op);
+	op = {};
+	op.name = "Display World Text";
+	op.p1 = m_failure_key;
+	op.blocking = true;
+	rule.actions.push_back(op);
+	op = {};
+	op.name = "Wait";
+	op.v = 1;
+	op.blocking = true;
+	rule.actions.push_back(op);
+	op = {};
+	op.name = "End Mission";
+	op.p1 = "Death Screen";
+	rule.actions.push_back(op);
+	m_triggers.push_back(std::move(rule));
+}
+
 string TriggerVM::serializeState() const {
 	std::ostringstream oss;
 	bool first = true;
@@ -1412,6 +1448,10 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_team_ops.clear();
 	m_breakable_states.clear();
 	m_pending_movie.clear();
+	m_ui_requests.clear();
+	m_leader_failure_started = false;
+	// before_first_tick (0x67a500): failure%02d with rand() % 4 + 1
+	m_failure_key = stdFormat("failure%02d", std::rand() % 4 + 1);
 	m_fired_count = 0;
 	m_clock = 0.0;
 	m_minimap_jammed = false;
@@ -1646,10 +1686,11 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 }
 
 bool TriggerVM::actionsHeld() const {
-	// Trigger::Think checks after each action: game paused (world+0x319), a speech (0x8bc384
-	// +0x136) or a movie (0x8bc494) holds the remaining actions. FreeFT: a movie requested by
-	// Play Bink Movie that the front end has not played yet (FreeFT speech is not modal).
-	return !m_pending_movie.empty();
+	// Trigger::Think checks after each action: game paused (world+0x319), the speech window
+	// (WGameMain 0x8bc384 +0x136) or the message window (0x8bc494) holds the remaining actions.
+	// FreeFT: a movie, message window or speech window requested by an action that the front
+	// end has not taken yet (once open, the front end pauses the world, as retail's 0x4fc800).
+	return !m_pending_movie.empty() || !m_ui_requests.empty();
 }
 
 bool TriggerVM::runRuleActions(TriggerRule &rule, World &world, SinglePlayerMode &sp) {
@@ -1660,7 +1701,7 @@ bool TriggerVM::runRuleActions(TriggerRule &rule, World &world, SinglePlayerMode
 		rule.wait_remaining = 0.0;
 	}
 	while(rule.action_pc < (int)rule.actions.size()) {
-		if(actionsHeld())
+		if(actionsHeld() || sp.isDebriefPending())
 			return false;
 		const TriggerOp &op = rule.actions[rule.action_pc++];
 		if(ciEquals(op.name, "Wait")) {
@@ -1675,7 +1716,7 @@ bool TriggerVM::runRuleActions(TriggerRule &rule, World &world, SinglePlayerMode
 		}
 		execAction(op, world, sp);
 	}
-	if(actionsHeld())
+	if(actionsHeld() || sp.isDebriefPending())
 		return false;
 	return rule.pending_wait_end <= m_clock;
 }
@@ -2409,36 +2450,40 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "display world text") {
-		string msg = !op.p1.empty() ? op.p1 : op.p2;
-		if(!msg.empty())
-			sp.pushToast(std::move(msg));
+		// 0x683920: the text is the locale key's string; the title is title_<key> if the
+		// locale has it, else title_success / title_failure when the key holds "success" /
+		// "fail" (lower case), else none. The key's mp3 plays as the voice.
+		string key = !op.p1.empty() ? op.p1 : op.p2;
+		if(!key.empty()) {
+			UiRequest req;
+			req.kind = UiRequest::world_text;
+			req.text = key;
+			string lo_key = toLower(key);
+			if(const char *t = locale::get(("title_" + key).c_str(), ""); t && t[0])
+				req.title = t;
+			else if(lo_key.find("success") != string::npos)
+				req.title = locale::get("title_success", "Success");
+			else if(lo_key.find("fail") != string::npos)
+				req.title = locale::get("title_failure", "Failure");
+			m_ui_requests.push_back(std::move(req));
+		}
 		return;
 	}
 
 	if(lo == "force speech") {
+		// 0x684e40 (single player only): the named speech node is said by the unit(s); a
+		// talking-head node opens the speech window (0x4fb2b0), others float over the unit
+		// (0x4fb020). The action itself is done at once (vfunc 0x44 = 0x684fd0 returns 1).
 		string key = !op.p1.empty() ? op.p1 : op.p2;
 		if(!key.empty()) {
 			m_speeches_fired.insert(key);
 			if(!op.p2.empty())
 				m_speeches_fired.insert(op.p2);
-			string speech_id = !op.p2.empty() ? op.p2 : op.p1;
-			bool is_raw_token =
-				(speech_id.find('_') != string::npos && speech_id.find(' ') == string::npos);
-			// Retail speech nodes ("nCypher_Warning") name one or more locale/VO line keys
-			if(const auto *node = retail_media::findSpeechNode(
-				   ResManager::instance().dataPath(), world.mapName(), speech_id);
-			   node && !node->lines.empty()) {
-				speech_id = node->lines[node->talk ? 0 : std::rand() % node->lines.size()].first;
-			}
-			string resolved = locale::get(speech_id.c_str(), "");
-			if(!resolved.empty()) {
-				// Push the key so the HUD can resolve the text and play the matching VO
-				string label = !op.p1.empty() ? (op.p1 + ": " + speech_id) : speech_id;
-				sp.pushToast("[Radio] " + label);
-			} else if(!is_raw_token) {
-				string label = (!op.p1.empty() && !op.p2.empty()) ? (op.p1 + ": " + op.p2) : key;
-				sp.pushToast("[Radio] " + label);
-			}
+			UiRequest req;
+			req.kind = UiRequest::speech;
+			req.unit = op.p2.empty() ? string() : op.p1;
+			req.node = !op.p2.empty() ? op.p2 : op.p1;
+			m_ui_requests.push_back(std::move(req));
 		}
 		return;
 	}
@@ -2763,10 +2808,11 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "end mission") {
-		// Exit to: World Map / Fail Screen / Death Screen / Win Screen
+		// Exit to: World Map / Fail Screen / Death Screen / Win Screen (0x680b50: the screen
+		// flags 0x8bddbd / 0x8bddbc / 0x8bddbe, shown by 0x63783d, then the main menu)
 		string dest = toLower(op.p1 + " " + op.p2);
 		if(dest.find("fail") != string::npos || dest.find("death") != string::npos) {
-			sp.triggerMissionFailed(op.p1);
+			sp.triggerMissionFailed(dest.find("death") != string::npos ? "death" : "fail");
 		} else if(dest.find("win") != string::npos) {
 			sp.triggerMissionComplete("VICTORY");
 		} else {
@@ -3065,11 +3111,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set death text") {
+		// 0x680870: replaces the text the leader-death failure shows (global 0x8bdc58)
 		if(!op.p1.empty())
-			m_speech_bindings["death_" + op.p1] = op.p2;
-		string death_msg = !op.p2.empty() ? op.p2 : op.p1;
-		if(!death_msg.empty())
-			sp.setCustomDeathText(std::move(death_msg));
+			m_failure_key = op.p1;
 		return;
 	}
 

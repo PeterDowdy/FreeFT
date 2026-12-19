@@ -83,6 +83,19 @@ class Controller {
 	void drawDialogueOverlay(Canvas2D &) const;
 	void drawDebriefModal(Canvas2D &) const;
 	void drawMissionFailedModal(Canvas2D &) const;
+	void drawWorldTextWindow(Canvas2D &) const;
+	// Trigger windows (TriggerVM::UiRequest): the WTutor message window and Force Speech
+	void takeTriggerUiRequests();
+	bool handleWorldTextInput(const InputEvent &);
+	bool handleEndScreenInput(const InputEvent &);
+	struct WorldTextWindow {
+		bool open = false;
+		string title, text;
+	};
+	WorldTextWindow m_world_text;
+	// End screen (BOS.exe 0x63783d / WEndScreen 0x639bc0): image, "Your team has Failed!", CLOSE
+	mutable PVImageView m_end_screen_tex;
+	mutable string m_end_screen_name;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
@@ -293,6 +306,8 @@ class Controller {
 	SpeechWindow m_speech;
 	bool handleRetailNpcClick(game::Actor &npc);
 	void openSpeechWindow(game::Actor &npc, string text);
+	// Says a retail speech node: talking-head nodes open the speech window, others float
+	void sayRetailSpeech(game::Actor &npc, const string &speech);
 	void closeSpeechWindow();
 	bool handleSpeechWindowInput(const InputEvent &);
 	void drawSpeechWindow(Canvas2D &) const;

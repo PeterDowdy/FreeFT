@@ -26,6 +26,8 @@ using namespace game;
 
 namespace io {
 
+FRect retailMessageDoneRect(float2 vp_size); // controller.cpp
+
 namespace {
 	using namespace retail_ui;
 
@@ -101,26 +103,7 @@ bool Controller::handleRetailNpcClick(Actor &npc) {
 		speech = npc.clickSpeech();
 	if(!speech.empty()) {
 		sp->triggerVM().noteSpeechOccurred(speech);
-		const auto *node = retail_media::findSpeechNode(string(ResManager::instance().dataPath()), m_world->mapName(), speech);
-		string key = resolveSpeechNodeKey(speech);
-		string text = lookupLocale(key, "");
-		if(text.empty()) {
-			// Bunker speech keys carry the bunker prefix (B01_Octavius_A00_W)
-			string stem = string(m_world->mapName());
-			if(auto slash = stem.find_last_of('/'); slash != string::npos)
-				stem = stem.substr(slash + 1);
-			stem = stem.substr(0, stem.find('.'));
-			for(char &c : stem)
-				c = (char)std::tolower((unsigned char)c);
-			if(stem.starts_with("bunker") && stem.size() >= 8)
-				text = lookupLocale("B" + stem.substr(6, 2) + "_" + key, "");
-		}
-		bool window = (node && node->talk) || Str(speech).endsWith("_W") || Str(key).endsWith("_W");
-		playKeyVoiceover(key);
-		if(window)
-			openSpeechWindow(npc, stripColorCodes(text));
-		else if(!text.empty())
-			combat_text::popup(npc.ref(), stripColorCodes(text), true);
+		sayRetailSpeech(npc, speech);
 		return true;
 	}
 	if(roles & Actor::npc_general) {
@@ -140,6 +123,29 @@ bool Controller::handleRetailNpcClick(Actor &npc) {
 		return true;
 	}
 	return false;
+}
+
+void Controller::sayRetailSpeech(Actor &npc, const string &speech) {
+	const auto *node = retail_media::findSpeechNode(string(ResManager::instance().dataPath()), m_world->mapName(), speech);
+	string key = resolveSpeechNodeKey(speech);
+	string text = lookupLocale(key, "");
+	if(text.empty()) {
+		// Bunker speech keys carry the bunker prefix (B01_Octavius_A00_W)
+		string stem = string(m_world->mapName());
+		if(auto slash = stem.find_last_of('/'); slash != string::npos)
+			stem = stem.substr(slash + 1);
+		stem = stem.substr(0, stem.find('.'));
+		for(char &c : stem)
+			c = (char)std::tolower((unsigned char)c);
+		if(stem.starts_with("bunker") && stem.size() >= 8)
+			text = lookupLocale("B" + stem.substr(6, 2) + "_" + key, "");
+	}
+	bool window = (node && node->talk) || Str(speech).endsWith("_W") || Str(key).endsWith("_W");
+	playKeyVoiceover(key);
+	if(window)
+		openSpeechWindow(npc, stripColorCodes(text));
+	else if(!text.empty())
+		combat_text::popup(npc.ref(), stripColorCodes(text), true);
 }
 
 void Controller::openSpeechWindow(Actor &npc, string text) {
@@ -258,6 +264,55 @@ void Controller::drawSpeechWindow(Canvas2D &canvas) const {
 	else if(m_speech.barter)
 		button(1, "equipMenu_barter", "BARTER");
 	button(2, "genericGui_done", "DONE");
+}
+
+
+// Trigger windows (see TriggerVM::UiRequest). Display World Text opens the WTutor message
+// window; Force Speech has the tagged unit(s) say the node (the first one that opens the
+// speech window stops the loop, as 0x684f57).
+void Controller::takeTriggerUiRequests() {
+	auto *sp = singlePlayerMode();
+	if(!sp)
+		return;
+	for(auto &req : sp->triggerVM().consumeUiRequests()) {
+		if(req.kind == TriggerVM::UiRequest::world_text) {
+			string key = resolveSpeechNodeKey(req.text);
+			m_world_text.open = true;
+			m_world_text.title = req.title;
+			m_world_text.text = stripColorCodes(lookupLocale(key, ""));
+			// Locale text starts and ends with line breaks
+			auto &t = m_world_text.text;
+			size_t b = t.find_first_not_of(" \t\r\n"), e = t.find_last_not_of(" \t\r\n");
+			t = b == string::npos ? string() : t.substr(b, e - b + 1);
+			playKeyVoiceover(key);
+			m_drag_selecting = false;
+			continue;
+		}
+		for(int n = 0; n < m_world->entityCount(); n++) {
+			Actor *actor = m_world->refEntity<Actor>(n);
+			if(!actor || actor->isDead() || req.unit.empty() || !equalIgnoreCase(actor->tag(), req.unit))
+				continue;
+			sayRetailSpeech(*actor, req.node);
+			if(m_speech.open)
+				break;
+		}
+	}
+}
+
+bool Controller::handleWorldTextInput(const InputEvent &event) {
+	if(!m_world_text.open)
+		return false;
+	bool done = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+				event.keyDown(InputKey::esc);
+	if(event.mouseButtonDown(InputButton::left)) {
+		float2 vp = float2(m_gfx_device.window_ref->size());
+		done |= inRect(float2(event.mousePos()), retailMessageDoneRect(vp));
+	}
+	if(done) {
+		m_world_text = {};
+		stopVoiceover();
+	}
+	return true; // modal
 }
 
 }

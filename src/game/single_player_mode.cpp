@@ -3525,43 +3525,14 @@ float3 SinglePlayerMode::consumePendingCameraTarget() {
 	return m_pending_camera_target;
 }
 
+// End Mission: Fail Screen / Death Screen. `reason` is "fail" or "death"; the front end shows
+// the end screen (gui/back/failscreenmale|female.jpg, deathscreen.jpg / deathscreen2.jpg) with
+// "Your team has Failed!" and CLOSE, then the main menu (BOS.exe 0x63783d, WEndScreen 0x639bc0).
 void SinglePlayerMode::triggerMissionFailed(const string &reason) {
 	if(m_mission_failed || m_mission_complete)
 		return;
 	m_mission_failed = true;
-	string raw_reason = !m_custom_death_text.empty() ? m_custom_death_text : reason;
-	if(raw_reason.empty()) {
-		m_mission_fail_reason = "Mission failed.";
-	} else {
-		auto isUnresolvedLocaleKey = [](const string &s) {
-			if(s.empty() || s.find(' ') != string::npos || s.find('_') == string::npos)
-				return false;
-			bool has_alpha = false;
-			for(char c : s) {
-				unsigned char uc = (unsigned char)c;
-				if(std::isalpha(uc)) {
-					has_alpha = true;
-					if(!std::isupper(uc))
-						return false;
-				} else if(!std::isdigit(uc) && c != '_' && c != '-') {
-					return false;
-				}
-			}
-			return has_alpha;
-		};
-		const char *localized = locale::get(raw_reason.c_str(), "");
-		if(localized && localized[0] != '\0' && !isUnresolvedLocaleKey(localized)) {
-			m_mission_fail_reason = localized;
-		} else if(isUnresolvedLocaleKey(raw_reason)) {
-			m_mission_fail_reason =
-				"Failure — Your last breath is a pathetic attempt to clear your blood filled "
-				"lungs. If only you had another chance.";
-		} else {
-			m_mission_fail_reason = raw_reason;
-		}
-	}
-
-	pushToast("MISSION FAILED: " + m_mission_fail_reason);
+	m_mission_fail_reason = reason.empty() ? string("death") : reason;
 }
 
 void SinglePlayerMode::dismissMissionFail() {
@@ -8376,20 +8347,19 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 	}
 
-	// Check for squad wipe on mission maps (after initial PC spawn)
-	if(is_mission && !m_mission_complete && !m_mission_failed) {
-		int alive_pcs = 0;
-		if(auto client_it = m_clients.find(0); client_it != m_clients.end()) {
-			for(const auto &pc_entry : client_it->second.pcs) {
-				const Actor *pc_actor = m_world.refEntity<Actor>(pc_entry.entityRef());
-				if(pc_actor && !pc_actor->isDead())
-					alive_pcs++;
-			}
-		}
-		if(alive_pcs > 0)
+	// Retail TriggerManager (0x67a3d8, single player): the mission fails when the squad leader
+	// (player 1's first unit) is no longer alive; a built-in trigger then shows "Failure" and
+	// failure01..04 and ends on the Death Screen (TriggerVM::startLeaderDeathFailure).
+	if(is_mission && !m_mission_complete && !m_mission_failed &&
+	   !m_trigger_vm.leaderDeathFailureStarted()) {
+		const Actor *leader = nullptr;
+		if(auto client_it = m_clients.find(0);
+		   client_it != m_clients.end() && !client_it->second.pcs.empty())
+			leader = m_world.refEntity<Actor>(client_it->second.pcs[0].entityRef());
+		if(leader && !leader->isDead())
 			m_had_living_pc = true;
-		else if(m_had_living_pc && alive_pcs == 0)
-			triggerMissionFailed("Your Brotherhood squad has been wiped out.");
+		else if(m_had_living_pc)
+			m_trigger_vm.startLeaderDeathFailure();
 	}
 
 	// Retail missions and the combat tutorials end only through their trigger actions

@@ -138,6 +138,28 @@ class TriggerVM {
 	string speechForActor(const string &tag) const;
 	string consumePendingMovie();
 
+	// Front-end windows requested by trigger actions. Retail Display World Text (0x683920) and
+	// Display Debrief open the WTutor message window (0x4d0510, global 0x8bc494); a Force Speech
+	// of a talking-head node opens the speech window (WSpeech 0x4cf4b0, WGameMain +0x136); other
+	// speech nodes float over the unit (0x4fb020). Both windows freeze the world (world+0x2da via
+	// 0x4fc800) until DONE, and Trigger::Think (0x6790db) stops walking actions while one is open.
+	// The actions are held until the front end has taken the request; it then pauses the world.
+	struct UiRequest {
+		enum Kind { world_text, speech } kind = world_text;
+		string title, text; // world text: title (title_<key> / title_success / title_failure), key
+		string unit;		// speech: the speaking unit's tag
+		string node;		// speech: the node name (or line key)
+	};
+	vector<UiRequest> consumeUiRequests();
+	bool hasUiRequests() const { return !m_ui_requests.empty(); }
+	// Retail TriggerManager (0x67a3d8): in single player, when player 1's first unit (the squad
+	// leader) is no longer alive, a trigger is built (0x68a8c0) with Wait 3 s, Display World
+	// Text failure01..04 (picked once per map at before_first_tick, 0x67a500), Wait 1 s and
+	// End Mission: Death Screen.
+	void startLeaderDeathFailure();
+	bool leaderDeathFailureStarted() const { return m_leader_failure_started; }
+	const string &failureTextKey() const { return m_failure_key; }
+
   private:
 	bool evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
 	bool evalConditionRaw(const TriggerOp &op, World &world, SinglePlayerMode &sp) const;
@@ -166,6 +188,9 @@ class TriggerVM {
 	void recordBreakables(World &world);
 	void restoreBreakables(World &world);
 	string m_pending_movie;
+	vector<UiRequest> m_ui_requests;
+	string m_failure_key = "failure01";
+	bool m_leader_failure_started = false;
 	double m_clock = 0.0; // retail world time (world+0x2f7) as seen by the trigger scheduler
 	// Runs the rule's actions from action_pc; false while a blocking Wait / hold stops it
 	bool runRuleActions(TriggerRule &rule, World &world, SinglePlayerMode &sp);

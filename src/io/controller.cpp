@@ -1037,6 +1037,12 @@ static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const
 	return true;
 }
 
+// DONE bar of the message window (drawRetailMessageWindow)
+FRect retailMessageDoneRect(float2 vp_size) {
+	auto tex = res::getGuiTexture("back/Tutor");
+	float aspect = tex ? float(tex->size2D().x) / max(1.0f, float(tex->size2D().y)) : 400.0f / 472.0f;
+	return tutorialDoneBtnRect(tutorialPanelRect(vp_size, aspect));
+}
 
 static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
 	int p = clamp(page, 0, s_world_map_pages_count - 1);
@@ -1667,7 +1673,7 @@ Controller::~Controller() {
 
 bool Controller::isSimulationPaused() const {
 	const auto *sp = singlePlayerMode();
-	return m_tactical_pause || m_dialogue_open || m_speech.open || m_hub_modal != HubModal::none ||
+	return m_tactical_pause || m_dialogue_open || m_speech.open || m_world_text.open || m_hub_modal != HubModal::none ||
 		   m_video_player.isPlaying() || (sp && (sp->isDebriefPending() || sp->isMissionFailed())) ||
 		   (m_hud && (m_hud->selectedLayer() == hud::layer_options ||
 					  (sp && m_hud->selectedLayer() == hud::layer_inventory)));
@@ -3884,68 +3890,8 @@ void Controller::handleSpeechTag(const string &tag) {
 					 "The Brotherhood of Steel campaign is complete.");
 		return;
 	}
-	Str map_name = m_world->mapName();
-	if(map_name == "tut1.xml") {
-		// Tutorial step voice-over (Tuto1_Tutor_1_*.mp3)
-		static const pair<const char *, const char *> s_tut1_vo[] = {
-			{"Room1Dummy2", "TUTO1_TUTOR_1_C"}, {"Room2", "TUTO1_TUTOR_1_E"},
-			{"Room3", "TUTO1_TUTOR_1_G"},		{"Room4", "TUTO1_TUTOR_1_I"},
-			{"SneakZone", "TUTO1_TUTOR_1_M"},	{"BOSElder", "TUTO1_TUTOR_1_Q"}};
-		bool played = false;
-		for(auto [step_tag, vo_key] : s_tut1_vo)
-			if(tag == step_tag)
-				played = playKeyVoiceover(vo_key);
-		if(!played && m_locale_strings.count(tag))
-			playKeyVoiceover(tag);
-	}
-	if(map_name == "tut1.xml") {
-		if(tag == "Room1Dummy2") {
-			showDialogue("Basic Training - Combat",
-						 lookupLocale("TUTO1_TUTOR_1_C",
-									  "Right-click on the target dummy to attack. Hold Shift + "
-									  "right-click for burst or special attacks."));
-		} else if(tag == "Room2") {
-			showDialogue("Basic Training - Stances",
-						 lookupLocale("TUTO1_TUTOR_1_E",
-									  "Press Q to stand, A to crouch, and Z to go prone. Crouching "
-									  "and prone improve accuracy and reduce your profile."));
-		} else if(tag == "Room3") {
-			showDialogue("Basic Training - Interaction",
-						 lookupLocale("TUTO1_TUTOR_1_G",
-									  "Left-click doors and containers to interact with them. "
-									  "Press I to open your inventory."));
-		} else if(tag == "Room4") {
-			showDialogue("Basic Training - Weapons & Reload",
-						 lookupLocale("TUTO1_TUTOR_1_I",
-									  "Watch your line of sight and ammunition. Press R to reload "
-									  "your equipped weapon."));
-		} else if(tag == "SneakZone") {
-			showDialogue("Basic Training - Stealth",
-						 lookupLocale("TUTO1_TUTOR_1_M",
-									  "Use crouch (A) or prone (Z) to stay concealed when "
-									  "approaching hostile targets."));
-		} else if(tag == "BOSElder") {
-			showDialogue("Paladin Ziskele",
-						 lookupLocale("TUTO1_TUTOR_1_Q",
-									  "Well done, Initiate. Speak with Paladin Ziskele or step "
-									  "into the Exit Grid to advance to Tactical Training."));
-		} else if(m_locale_strings.count(tag)) {
-			showDialogue("Training Instructor", m_locale_strings[tag]);
-		}
-	} else if(tag == "SUCCESS") {
-		string key = map_name == "tut2a.xml" ? "TUT2A_SUCCESS" :
-					 map_name == "tut2b.xml" ? "TUT2B_SUCCESS" :
-					 map_name == "tut2c.xml" ? "TUT2C_SUCCESS" :
-											   "";
-		string text = key.empty() ?
-						  "Mission Complete! All hostiles neutralized. Advancing..." :
-						  lookupLocale(key, "Mission Complete! All hostiles neutralized. Advancing...");
-		playKeyVoiceover(key);
-		showDialogue("Mission Complete", text);
-	} else if(m_locale_strings.count(tag)) {
-		playKeyVoiceover(tag);
-		showDialogue("Briefing", m_locale_strings[tag]);
-	}
+	// The tut1 room texts and the tutorial "SUCCESS" box are the maps' own Display World
+	// Text actions (TriggerVM::UiRequest); FreeFT's speech-zone dialogs were removed.
 }
 
 // TODO: better name
@@ -4011,47 +3957,11 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(handleWarningBoxInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleTargetWindowInput(event) ||
+	if(handleEndScreenInput(event))
+		return;
+	if(handleWarningBoxInput(event) || handleWorldTextInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleTargetWindowInput(event) ||
 	   handleTagPickerInput(event) || handlePerkWindowInput(event))
 		return;
-
-	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
-		// Retail Tough Guy has no permadeath: failure offers the normal retry/bunker choice
-		auto retryMission = [&]() {
-			sp->dismissMissionFail();
-			m_requested_map = string(m_world->mapName());
-		};
-		auto returnToBunker = [&]() {
-			sp->dismissMissionFail();
-			if(SinglePlayerMode::isTutorialMap(m_world->mapName())) {
-				m_is_exiting = 1; // standalone tutorial: back to the main menu
-				return;
-			}
-			string bunker = SinglePlayerMode::nextCampaignMap(m_world->mapName());
-			if(!bunker.starts_with("bunker") || !mapFileExists(bunker))
-				bunker = "bunker01.xml";
-			m_requested_map = std::move(bunker);
-		};
-		if(event.keyDown('r') || event.keyDown(InputKey::enter) ||
-				  event.keyDown(InputKey::kp_enter)) {
-			retryMission();
-		} else if(event.keyDown('b') || event.keyDown(InputKey::esc)) {
-			returnToBunker();
-		} else if(event.mouseButtonDown(InputButton::left)) {
-			float2 vp_size = float2(m_gfx_device.window_ref->size());
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
-			FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
-							float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
-			FRect bunker_btn(float2(panel.x() + 24.0f, panel.ey() - 52.0f),
-							 float2(panel.ex() - 24.0f, panel.ey() - 10.0f));
-			if(pointInRect(mpos, retry_btn))
-				retryMission();
-			else if(pointInRect(mpos, bunker_btn))
-				returnToBunker();
-		}
-		return;
-	}
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isDebriefPending()) {
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
@@ -5490,17 +5400,6 @@ void Controller::update(double time_diff) {
 			} else if(toast.starts_with("Objective Complete: ")) {
 				string key = toast.substr(20);
 				toast = "Objective Complete: " + lookupLocale(key, key);
-			} else if(toast.starts_with("[Radio] ")) {
-				size_t colon = toast.rfind(": ");
-				if(colon != string::npos && colon + 2 < toast.size()) {
-					string key = resolveSpeechNodeKey(toast.substr(colon + 2));
-					playKeyVoiceover(key);
-					toast = toast.substr(0, colon + 2) + lookupLocale(key, key);
-				} else if(toast.find(' ', 8) == string::npos) {
-					string key = toast.substr(8);
-					playKeyVoiceover(key);
-					toast = "[Radio] " + lookupLocale(key, key);
-				}
 			} else if(toast.find(' ') == string::npos && toast.find('_') != string::npos) {
 				string key = resolveSpeechNodeKey(toast);
 				playKeyVoiceover(key); // Mxx_SUCCESSx, TUT2x_BEGIN/SUCCESS/FAILURE...
@@ -5508,6 +5407,7 @@ void Controller::update(double time_diff) {
 			}
 			showHudNotification(std::move(toast));
 		}
+		takeTriggerUiRequests();
 		string pending_movie = tryConsumePendingMovie(sp->triggerVM());
 		if(!pending_movie.empty())
 			playMovie(pending_movie, true);
@@ -5882,6 +5782,7 @@ void Controller::draw(Canvas2D &canvas) const {
 	drawHubModal(canvas);
 	drawDialogueOverlay(canvas);
 	drawDebriefModal(canvas);
+	drawWorldTextWindow(canvas);
 	drawMissionFailedModal(canvas);
 	drawRetailUiOverlays(canvas);
 	m_tactical_cursor_drawn = false;
@@ -7470,81 +7371,105 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 			  {(IColor)FColor(0.55f, 0.95f, 0.55f, 0.98f), ColorId::black}, footer);
 }
 
+// End screen (BOS.exe 0x63783d, WEndScreen 0x639bc0): Fail Screen shows
+// gui/back/failscreenmale.jpg or failscreenfemale.jpg by the leader's sex (0x8af0a8), Death
+// Screen deathscreen.jpg or deathscreen2.jpg (rand() * 2^-15 < 0.5), with gui_text misc_failure
+// in a label at (0, 50)-(800, 75) and a CLOSE button at (280, 540) in the 800x600 frame. CLOSE
+// returns to the main menu.
+static FRect endScreenFrame(float2 vp) {
+	float scale = min(vp.x / 800.0f, vp.y / 600.0f);
+	float2 size(800.0f * scale, 600.0f * scale);
+	float2 tl = (vp - size) * 0.5f;
+	return FRect(tl, tl + size);
+}
+
+static FRect endScreenCloseRect(float2 vp) {
+	FRect f = endScreenFrame(vp);
+	float k = f.width() / 800.0f;
+	return FRect(f.x() + 280.0f * k, f.y() + 540.0f * k, f.x() + 520.0f * k, f.y() + 580.0f * k);
+}
+
+bool Controller::handleEndScreenInput(const InputEvent &event) {
+	const auto *sp = singlePlayerMode();
+	if(!sp || !sp->isMissionFailed())
+		return false;
+	bool close = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+				 event.keyDown(InputKey::esc);
+	if(event.mouseButtonDown(InputButton::left))
+		close |= pointInRect(float2(event.mousePos()), endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
+	if(close && !m_is_exiting)
+		m_is_exiting = 1;
+	return true;
+}
+
 void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	if(!sp || !sp->isMissionFailed())
 		return;
 
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
-	FRect inner_panel(panel.min() + float2(4.0f, 4.0f), panel.max() - float2(4.0f, 4.0f));
-
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
-	canvas.setMaterial({});
-	drawRetailPanel(canvas, panel, "back/Error", FColor(0.88f, 0.30f, 0.24f, 0.98f), 0.50f);
-	canvas.addRect(inner_panel, FColor(0.75f, 0.52f, 0.24f, 0.50f));
-
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
-			  {(IColor)FColor(1.0f, 0.35f, 0.28f, 1.0f), ColorId::black},
-			  "MISSION FAILED - BROTHERHOOD OF STEEL");
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 48.0f),
-					  float2(panel.ex() - 24.0f, panel.y() + 48.0f),
-					  FColor(0.88f, 0.32f, 0.24f, 0.85f));
-
-	string reason = sp->missionFailReason().empty() ?
-						string("Your squad failed to complete the mission.") :
-						sp->missionFailReason();
-	{
-		bool is_raw_token = reason.find(' ') == string::npos && reason.find('_') != string::npos;
-		if(is_raw_token) {
-			for(char c : reason) {
-				if(!(std::isupper((unsigned char)c) || std::isdigit((unsigned char)c) || c == '_')) {
-					is_raw_token = false;
+	if(m_end_screen_name.empty()) {
+		if(sp->missionFailReason() == "fail") {
+			bool male = true;
+			if(const auto *pc = sp->pcAt(0))
+				if(const auto *rpg = sp->soldierRPGForEntity(pc->entityRef()))
+					male = rpg->actor_proto.find("female") == string::npos;
+			m_end_screen_name = male ? "failscreenmale" : "failscreenfemale";
+		} else {
+			m_end_screen_name = std::rand() % 2 ? "deathscreen2" : "deathscreen";
+		}
+		for(auto path : {fs::path(ResManager::instance().dataPath()) / "gui" / "back" /
+							 (m_end_screen_name + ".jpg"),
+						 fs::path("data/gui/back") / (m_end_screen_name + ".jpg")}) {
+			std::error_code ec;
+			if(!fs::is_regular_file(path, ec))
+				continue;
+			auto img = fwk::Image::load(path.generic_string());
+			if(img && m_gfx_device.device_ref)
+				if(auto vk_img = VulkanImage::createAndUpload(*m_gfx_device.device_ref, *img)) {
+					m_end_screen_tex = VulkanImageView::create(*vk_img);
 					break;
 				}
-			}
-		}
-		if(is_raw_token) {
-			string loc = lookupLocale(reason, "");
-			if(!loc.empty() && loc != reason) {
-				reason = std::move(loc);
-			} else if(reason == "M01_FAILUREA") {
-				reason = "You have failed to protect the tribal elders of Brahmin Wood. The "
-						 "Brotherhood of Steel cannot tolerate such failure. Return to Bunker "
-						 "Alpha or retry the mission.";
-			} else {
-				reason = "Your squad failed to complete a critical mission objective. Return to "
-						 "your Brotherhood Bunker or retry the operation.";
-			}
 		}
 	}
-	string wrapped = wrapText(font, reason, panel.width() - 48.0f);
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 64.0f),
-			  {(IColor)FColor(0.96f, 0.92f, 0.88f, 1.0f), ColorId::black}, wrapped);
 
-	FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
-					float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
-	FRect bunker_btn(float2(panel.x() + 24.0f, panel.ey() - 52.0f),
-					 float2(panel.ex() - 24.0f, panel.ey() - 10.0f));
-
-	auto drawBtn = [&](const FRect &r, const char *label, FColor accent) {
-		bool hovered = pointInRect(mpos, r);
+	float2 vp = float2(canvas.viewport().size());
+	FRect frame = endScreenFrame(vp);
+	float k = frame.width() / 800.0f;
+	canvas.setMaterial({});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+	if(m_end_screen_tex) {
+		canvas.setMaterial({m_end_screen_tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(frame);
 		canvas.setMaterial({});
-		canvas.addFilledRect(r, hovered ? FColor(0.20f, 0.12f, 0.08f, 0.96f) :
-										  FColor(0.09f, 0.06f, 0.05f, 0.90f));
-		canvas.addRect(r, hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) : accent);
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 12.0f),
-				  {(IColor)FColor(0.96f, 0.96f, 0.90f, 1.0f), ColorId::black}, label);
-	};
+	}
+	res::getFont("transformers_20")
+		.draw(canvas, FRect(frame.x(), frame.y() + 50.0f * k, frame.ex(), frame.y() + 75.0f * k),
+			  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+			  locale::get("misc_failure", "Your team has Failed!"));
 
-	drawBtn(retry_btn, "[R / ENTER] Retry Mission", FColor(0.95f, 0.72f, 0.28f, 0.92f));
-	drawBtn(bunker_btn, "[B / ESC] Return to Bunker", FColor(0.45f, 0.85f, 0.50f, 0.92f));
+	FRect close_btn = endScreenCloseRect(vp);
+	if(auto bar = res::getGuiTexture("btn/big/1")) {
+		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(close_btn);
+	}
+	float led_w = close_btn.width() * (43.0f / 240.0f);
+	if(auto led = res::getGuiTexture("btn/big/Up")) {
+		float led_h = close_btn.height() * (float(led->size2D().y) / 40.0f);
+		canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(
+			FRect(close_btn.x(), close_btn.y(), close_btn.x() + led_w, close_btn.y() + led_h));
+	}
+	canvas.setMaterial({});
+	res::getFont("transformers_20")
+		.draw(canvas,
+			  FRect(close_btn.x() + led_w + 6.0f, close_btn.y(), close_btn.ex(), close_btn.ey()),
+			  {Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center},
+			  locale::get("genericGui_close", "CLOSE"));
+}
+
+void Controller::drawWorldTextWindow(Canvas2D &canvas) const {
+	if(m_world_text.open)
+		drawRetailMessageWindow(canvas, m_world_text.title, m_world_text.text);
 }
 
 void Controller::drawDialogueOverlay(Canvas2D &canvas) const {

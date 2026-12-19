@@ -167,9 +167,13 @@ MapResult testMap(const string &map_name, int total_ticks) {
 			for(int i = 0; i < n; i++) {
 				world.simulate(dt);
 				ticks_done++;
-				if(sp_mode)
+				if(sp_mode) {
 					if(string m = sp_mode->triggerVM().consumePendingMovie(); !m.empty())
 						played_movie = m;
+					// The front end opens trigger windows and the player presses DONE
+					sp_mode->triggerVM().consumeUiRequests();
+					sp_mode->dismissDebrief();
+				}
 				if(sp_mode && g_tb_option >= 0) {
 					bool tb = sp_mode->combatMode() == CombatMode::turn_based ||
 							  sp_mode->combatMode() == CombatMode::itb;
@@ -1170,6 +1174,9 @@ int testMissionEnding(const string &map_name) {
 			world->simulate(1.0 / 60.0);
 			sp->tick(1.0 / 60.0);
 			sp->triggerVM().consumePendingMovie(); // the front end plays it
+			// Trigger windows (message / speech window, debrief): opened and closed with DONE
+			sp->triggerVM().consumeUiRequests();
+			sp->dismissDebrief();
 			if(sp->consumeSpeechTag() == "OPEN_WORLD_MAP" && is_bunker)
 				world_map_exit = true;
 			auto keep = [](Entity *e) {

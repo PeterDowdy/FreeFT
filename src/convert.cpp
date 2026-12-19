@@ -581,6 +581,31 @@ static void saveRetailFontFile(Str path, CSpan<char> data) {
 	printf("%s\n", dst.c_str());
 }
 
+// gui/back/{win,fail,death}screen*.jpg -> data/gui/back/ (lower case): the end screens of
+// End Mission (Win / Fail / Death Screen), loaded at runtime with fwk::Image
+static bool isRetailEndScreenFile(Str path) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	auto slash = lo.rfind('/');
+	string file = slash == string::npos ? lo : lo.substr(slash + 1);
+	return lo.find("gui/back/") != string::npos && lo.ends_with(".jpg") &&
+		   (file.starts_with("winscreen") || file.starts_with("failscreen") ||
+			file.starts_with("deathscreen"));
+}
+
+static void saveRetailEndScreenFile(Str path, CSpan<char> data) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	string dst = "data/gui/back/" + lo.substr(lo.rfind('/') + 1);
+	mkdirRecursive("data/gui/back").check();
+	saveFile(dst, data).check();
+	printf("%s\n", dst.c_str());
+}
+
 void convertAll(const char *fot_path, const string &filter) {
 	FilePath core_path = (FilePath(fot_path) / "core").absolute().get();
 
@@ -682,6 +707,12 @@ void convertAll(const char *fot_path, const string &filter) {
 					vector<char> data;
 					archive.readFile(n, data);
 					saveRetailFontFile(names[n], data);
+					continue;
+				}
+				if(isRetailEndScreenFile(names[n])) {
+					vector<char> data;
+					archive.readFile(n, data);
+					saveRetailEndScreenFile(names[n], data);
 					continue;
 				}
 				string name;
