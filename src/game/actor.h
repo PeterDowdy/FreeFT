@@ -320,6 +320,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// The same Controller's Mobility (+0x21f, default 10) and Controller Type (+0x1b1:
 	// Stationary (default), Waypoints, Follow, Deactivate, Flee, PerimeterZone, RandomWaypoints)
 	void retailAIMoveType(int &mobility, string &type) const;
+	// The same Controller's Group Move (+0x1c1), Rand Move (+0x1c2) and Move Target Tag (+0x1b5)
+	void retailAIMoveFields(bool &group_move, bool &rand_move, string &move_tag) const;
+	static void parseRetailAIMove(const string &retail_ai, bool &group_move, bool &rand_move,
+								  string &move_tag);
 	// Retail BaseAI of this unit (.mis BaseAI attached to it): Tactic (0 Hold, 1 Advance,
 	// 2 Retreat, 3 Flank), Use Cover, Use Sneak, Sleeping. False (and Hold / true / false /
 	// false) when the map has none.
@@ -339,6 +343,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &retailTradeStats() const { return m_trade_stats; }
 	// Who last damaged this unit (kill experience) and whether its death was counted
 	EntityRef lastAttacker() const { return m_last_attacker; }
+	// Vector from this unit to its last attacker, y = 0 (actor vfunc 0x63c, +0x1092, set by the
+	// damage handler 0x54c4f0); zero if never hit. Investigate walks along it (0x51dd23).
+	const float3 &attackerDir() const { return m_attacker_dir; }
 	bool killCounted() const { return m_kill_counted; }
 	void setKillCounted() { m_kill_counted = true; }
 
@@ -498,6 +505,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 		m_retail_baseai;
 	int m_radiation = 0;
 	EntityRef m_last_attacker;
+	float3 m_attacker_dir = float3(0, 0, 0);
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly
 	float m_leg_cripple_timer = 0.0f;

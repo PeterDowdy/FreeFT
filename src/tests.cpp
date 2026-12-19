@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/blood_fx.h"
+#include "game/ammo.h"
 #include "game/ladders.h"
 #include "game/path.h"
 #include "game/actor.h"
@@ -2475,7 +2476,8 @@ static void testUi8RetailBitmapFont() {
 		auto space = glyphs.find(32), bang = glyphs.find(33), quote = glyphs.find(34);
 		CHECK(space && bang && quote);
 		if(space && bang && quote) {
-			CHECK(space->value.x_advance == 3 && bang->value.x_advance == 4 &&
+			// ui10: the space advances 1 px more than its cell (retail word gaps, r4_tutor_long_text)
+			CHECK(space->value.x_advance == 4 && bang->value.x_advance == 4 &&
 				  quote->value.x_advance == 2);
 			CHECK(bang->value.tex_pos == short2(3, 1) && bang->value.size == short2(4, 3));
 		}
@@ -3259,6 +3261,75 @@ static void testBurst9RetailBurstRules() {
 	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
 	g_passed++; printf("  PASS\n"); }
 
+// world10: ambient overlay scheduling, ladder climb speed, blood decal sort boxes, blood fx
+// replication id, armour by race
+static int s_world10_rand = 0;
+static int world10Rand() { return s_world10_rand; }
+
+static void testWorld10RetailWorld() {
+	printf("World10 overlays, climb speed, blood sorting, armour by race...\n");
+	using namespace game;
+	using retail_media::EnvMusicScheduler;
+	using Act = EnvMusicScheduler::Action;
+
+	// BOS.exe 0x4f4600: the base track starts at once; overlays play over it every 10..20 s
+	// (0x71ccc0 channel -2: a sample, not the music stream); 240..540 s of silence after it
+	EnvMusicScheduler env;
+	int idx = -1, variant = 0;
+	s_world10_rand = 16384; // uniform(lo, hi) == (lo + hi) / 2
+	CHECK(env.update(1.0, false, 3, world10Rand, idx, variant) == Act::start_base);
+	CHECK(variant == 1);
+	env.onBaseStarted(1.0, world10Rand);
+	CHECK(std::abs(env.overlay_due - 16.0) < 1e-6);
+	CHECK(env.update(10.0, true, 3, world10Rand, idx, variant) == Act::none);
+	s_world10_rand = 5; // 5 % 3 == 2
+	CHECK(env.update(17.0, true, 3, world10Rand, idx, variant) == Act::play_overlay);
+	CHECK(idx == 2 && env.last_overlay == 2);
+	// The overlay does not stop the base: the scheduler keeps reporting it as playing
+	CHECK(env.update(17.5, true, 3, world10Rand, idx, variant) == Act::none);
+	// No overlays declared: none are played
+	EnvMusicScheduler bare;
+	bare.onBaseStarted(0.0, world10Rand);
+	CHECK(bare.update(100.0, true, 0, world10Rand, idx, variant) == Act::none);
+	// The stream stops: silence, then the next variant
+	s_world10_rand = 0;
+	CHECK(env.update(200.0, false, 3, world10Rand, idx, variant) == Act::none);
+	CHECK(std::abs(env.next_base - 440.0) < 1e-6);
+	CHECK(env.update(300.0, false, 3, world10Rand, idx, variant) == Act::none);
+	s_world10_rand = 1;
+	CHECK(env.update(441.0, false, 3, world10Rand, idx, variant) == Act::start_base);
+	CHECK(variant == 2);
+
+	// Climb speed: the per-entry movement of StandClimbup / StandClimbdown against StandWalk
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-3f; };
+	CHECK(near(climbSpeedFactor("characters/LeatherMale", true), 0.5714f));
+	CHECK(near(climbSpeedFactor("characters/Mutant", true), 0.5714f));
+	CHECK(near(climbSpeedFactor("characters/Mutant", false), 0.3810f));
+	CHECK(near(climbSpeedFactor("characters/RaiderMaleHuge", true), 0.0571f)); // retail data
+	CHECK(climbSpeedFactor("characters/Pipboy", false) > climbSpeedFactor("characters/Pipboy", true));
+	CHECK(near(climbSpeedFactor("no such sprite", true), 0.5714f));
+
+	// Blood decals: a zero-height box on the floor, spanning the floor area of the sprite rect
+	FBox pool = BloodFx::renderBox(BloodFx::Kind::pool, IRect(-12, -6, 12, 6));
+	CHECK(pool.min().y == 0.0f && pool.max().y == 0.0f);
+	CHECK(pool.width() > 1.0f && pool.depth() > 1.0f);
+	CHECK(near(pool.center().x, 0.0f) && near(pool.center().z, 0.0f));
+	FBox spurt = BloodFx::renderBox(BloodFx::Kind::spurt, IRect(-12, -6, 12, 6));
+	CHECK(spurt.height() > 0.0f);
+	// Replicated to MP clients as its own message
+	CHECK(MessageId::blood_fx != MessageId::sound && toString(MessageId::blood_fx) == Str("blood_fx"));
+
+	// Armour by race (locale race.txt: mutants cannot wear human armour, deathclaws no armour):
+	// BOS.exe 0x628980 builds the sprite from race + armour type, Actor_armours lists the pairs
+	CHECK(retail::hasActorArmour("mutant", "mutant_armour"));
+	CHECK(!retail::hasActorArmour("mutant", "leather_armour"));
+	CHECK(!retail::hasActorArmour("mutant", "power_armour"));
+	CHECK(!retail::hasActorArmour("male", "mutant_armour"));
+	CHECK(!retail::hasActorArmour("deathclaw", "leather_armour"));
+	CHECK(!retail::hasActorArmour("dog", "leather_armour"));
+	CHECK(retail::hasActorArmour("female", "power_armour"));
+	g_passed++; printf("  PASS\n"); }
+
 // combat10: 0x61bbc0 surface distance, clock light, Spray / Radial, squad radiation levels
 static void testCombat10Rules() {
 	printf("testCombat10Rules\n");
@@ -3330,6 +3401,77 @@ static void testCombat10Rules() {
 	CHECK(syncRadiationEffects(rpg, host) == 0);
 	CHECK(rpg.str == 6 && rpg.agi == 7 && rpg.end == 6 && rpg.timed_effects.empty());
 	g_passed++; printf("  PASS\n"); }
+
+static void testAi11ControllerMoves() {
+	printf("[TEST] ai11: controller wander steps, waypoints, follow slots, target score...\n");
+	using namespace game;
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+	// 0x52bc40: a 12-tile leg with Mobility 3 is cut to 3 / 9 of it, weight 0.3
+	float v1[3] = {12, 0, 0};
+	auto st = aiControllerStep(v1, 3, true);
+	CHECK(near(st.fraction, 3.0f / 9.0f) && near(st.weight, 0.3f));
+	// Mobility >= 9 or a leg < 5 tiles: the whole way, weight 1
+	CHECK(near(aiControllerStep(v1, 9, true).fraction, 1.0f) &&
+		  near(aiControllerStep(v1, 9, true).weight, 1.0f));
+	float v2[3] = {4, 0, 0};
+	CHECK(near(aiControllerStep(v2, 2, true).fraction, 1.0f));
+	// a height difference over 1 tile: the whole way, weight Mobility * 0.1
+	float v3[3] = {12, 2, 0};
+	CHECK(near(aiControllerStep(v3, 4, true).fraction, 1.0f) &&
+		  near(aiControllerStep(v3, 4, true).weight, 0.4f));
+	// outside the Working Zone the step is the whole leg
+	CHECK(near(aiControllerStep(v1, 3, false).fraction, 1.0f) &&
+		  near(aiControllerStep(v1, 3, false).weight, 0.3f));
+	// 0x5322d0: a third of the leg, 2..6 tiles
+	CHECK(near(aiWaypointArrivalRadius(3.0f), 2.0f) && near(aiWaypointArrivalRadius(12.0f), 4.0f) &&
+		  near(aiWaypointArrivalRadius(30.0f), 6.0f));
+	// 0x51c486: run above weight 7 (Group Move / Follow catching up), MTP > 8 or turn-based
+	CHECK(aiWanderRuns(10.0f, 0, false) && !aiWanderRuns(1.0f, 8, false) &&
+		  aiWanderRuns(1.0f, 9, false) && aiWanderRuns(0.3f, 0, true));
+	// 0x52b920: Stationary with MTP > 8 never moves
+	CHECK(!aiControllerCanMove(true, 9) && aiControllerCanMove(true, 8) &&
+		  aiControllerCanMove(false, 10));
+	// 0x52b5b0: waypoint Pause Time, else 20 - 2 * Mobility; Stationary ignores pauses
+	CHECK(near(aiWanderWaitSeconds(false, 5, false, 0.5f, 4.0f), 4.0f));
+	CHECK(near(aiWanderWaitSeconds(false, 5, false, 0.5f, 0.0f), 10.0f));
+	CHECK(near(aiWanderWaitSeconds(true, 5, true, 0.5f, 4.0f), 2.0f));
+	// 0x532b40: random entry of the Next Waypoint List, -1 when empty
+	int next[4] = {0, 1, 3, 4};
+	CHECK(aiNextWaypoint(next, 4, 0.0f) == 0 && aiNextWaypoint(next, 4, 0.6f) == 3 &&
+		  aiNextWaypoint(next, 4, 0.999f) == 4 && aiNextWaypoint(next, 0, 0.5f) == -1);
+	// 0x5326e0: slot 0 behind, even slots right, odd slots left
+	CHECK(aiFormationSide(0) == 0.0f && aiFormationSide(1) == -2.0f &&
+		  aiFormationSide(2) == 2.0f && aiFormationSide(3) == -4.0f);
+	// 0x5206f0: hostile only; nearer, more hostile and Kill Unit targets score higher
+	CHECK(aiTargetScore(5.0f, 0, 1.0f, false, true) == 0.0f);
+	float base = aiTargetScore(0.0f, -10, 1.0f, false, true);
+	CHECK(near(base, 0.1f / 3.0f + 0.5f + 1.0f));
+	CHECK(aiTargetScore(10.0f, -10, 1.0f, false, true) < base);
+	CHECK(near(aiTargetScore(0.0f, -10, 1.0f, false, false), base * 0.25f));
+	CHECK(near(aiTargetScore(0.0f, -10, 1.0f, true, true), base + 10.0f));
+	CHECK(aiTargetScore(0.0f, -10, 1.0f, false, true) > aiTargetScore(0.0f, -2, 1.0f, false, true));
+	// 0x531b10: + 0.1 per repeated event up to 1.5
+	CHECK(near(aiThreatRecordValue(1), 1.0f) && near(aiThreatRecordValue(3), 1.2f) &&
+		  near(aiThreatRecordValue(20), 1.5f));
+	// Attack: heal past half HP with 30 %; hold fire after a dodge without line of fire
+	CHECK(aiAttackHeals(40, 100, 0.2f) && !aiAttackHeals(40, 100, 0.3f) &&
+		  !aiAttackHeals(60, 100, 0.0f));
+	CHECK(aiAttackHoldsFire(true, false, 5, AITactic::hold) &&
+		  !aiAttackHoldsFire(true, false, 5, AITactic::advance) &&
+		  !aiAttackHoldsFire(true, true, 5, AITactic::hold) &&
+		  !aiAttackHoldsFire(false, false, 5, AITactic::hold) &&
+		  !aiAttackHoldsFire(true, false, 10, AITactic::hold));
+	// converter: "aggression mtp communicate mobility type group rand tag"
+	bool group = false, rand_move = false;
+	string tag;
+	Actor::parseRetailAIMove("10 0 10 4 Waypoints 1 0 WP Fleeing Cows", group, rand_move, tag);
+	CHECK(group && !rand_move && tag == "WP Fleeing Cows");
+	Actor::parseRetailAIMove("10 0 10 10 Stationary", group, rand_move, tag);
+	CHECK(!group && !rand_move && tag.empty());
+	Actor::parseRetailAIMove("10 0 10 10 Follow 0 1 ", group, rand_move, tag);
+	CHECK(!group && rand_move && tag.empty());
+	g_passed++; printf("  PASS\n"); }
+
 static void testMp10SneakSkillsXp() {
 	printf("testMp10SneakSkillsXp\n");
 	// MP sneak (0x5a2120 / 0x54544f): the same deterministic range, doubled in MP
@@ -3601,6 +3743,18 @@ static void testLight11RepairXpFlag() {
 	printf("  PASS\n");
 }
 
+static void testUi10RetailAmmoVariant() {
+	printf("Test: ui10 retail ammo variant suffix (r3_inv \"Ammo: 30/30 [Ball]\")\n");
+	CHECK(game::retailAmmoVariant("9mm_ball") && string(game::retailAmmoVariant("9mm_ball")) == "Ball");
+	CHECK(string(game::retailAmmoVariant("44_mag_ap")) == "Armour Piercing");
+	CHECK(string(game::retailAmmoVariant("12ga_rubber")) == "Non-Lethal");
+	CHECK(string(game::retailAmmoVariant("12ga_flechette")) == "Jacketed Hollow Point");
+	// ammo with no "Ammo Variant" in its .ent: no suffix
+	CHECK(game::retailAmmoVariant("762mm") == nullptr);
+	CHECK(game::retailAmmoVariant("12ga_shells") == nullptr);
+	CHECK(game::retailAmmoVariant("fusion_cell") == nullptr);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3660,12 +3814,15 @@ int main() {
 	testWorld9BloodFx();
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
+	testWorld10RetailWorld();
 	testCombat10Rules();
+	testAi11ControllerMoves();
 	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
 	testCombat10HandAttackOrder();
 	testLight11RetailLightModel();
 	testLight11RepairXpFlag();
+	testUi10RetailAmmoVariant();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

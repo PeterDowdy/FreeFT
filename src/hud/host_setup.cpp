@@ -120,9 +120,10 @@ namespace {
 	};
 }
 
+// MEASURED (retail4, r4_mp2): the HOST box offers the player name as is ("Unnamed"); the
+// multiplayerHostNameAppend " Server" suffix is not shown there
 string defaultServerName(const string &player_name) {
 	string name = player_name.empty() ? string("Unnamed") : player_name;
-	name += text("multiplayerHostNameAppend", " Server");
 	if(name.size() > 20)
 		name.resize(20);
 	return name;

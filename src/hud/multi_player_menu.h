@@ -71,6 +71,7 @@ class MultiPlayerMenu : public HudLayer {
 	PHudEditBox m_nick_name;
 	PHudEditBox m_password;
 	PHudEditBox m_direct_address;
+	PHudButton m_edit_char; // retail Edit Char. (Create Char. is button_squad_builder)
 
 	string m_message;
 	Color m_message_color;

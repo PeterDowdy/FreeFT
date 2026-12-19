@@ -118,6 +118,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	};
 	vector<ExitTile> exit_tiles;
 	int3 box_max(INT_MIN, INT_MIN, INT_MIN);
+	vector<int3> climbable_tiles; // retail "Climbable" instances (min corners, map space)
 
 	{
 		ASSERT(map_manager != -1);
@@ -176,6 +177,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		struct Instance {
 			int3 pos, size;
 			int tile_id;
+			bool climbable;
 		};
 		vector<Instance> instances;
 
@@ -236,7 +238,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				box_min = vmin(box_min, pos);
 				box_max = vmax(box_max, pos + size);
 
-				instances.push_back(Instance{pos, size, tile_id});
+				// Instance flag 0x10: the editor's "Climbable" (ladders.h)
+				instances.push_back(Instance{pos, size, tile_id, (instance.temp1 & 0x10) != 0});
 				if(instance.temp1 & 0x100)
 					exit_tiles.push_back(ExitTile{pos, size});
 			}
@@ -275,9 +278,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			float3 pos = float3(inst.pos - box_min);
 			TileParams &params = tile_params[inst.tile_id];
 			FBox bbox(pos, pos + float3(params.bbox_x, params.bbox_y, params.bbox_z));
-			if(out.findAny(bbox) == -1)
+			if(out.findAny(bbox) == -1) {
 				out.Grid::add(out.findFreeObject(), Grid::ObjectDef(&tiles[inst.tile_id], bbox,
 																	IRect(0, 0, 32, 32), ~0u));
+				if(inst.climbable)
+					climbable_tiles.push_back(int3(pos));
+			}
 		}
 	}
 
@@ -449,6 +455,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		struct WaypointSpec {
 			float3 pos;
 			string tag;
+			// Retail WayPoint fields (controller route records, 0x52ebf0 / 0x532b40 / 0x5243c0):
+			// Waypoint Index (default 0), Next Waypoint List ("0,1,3"; "-1": none), Pause
+			// Time, Action, Repeat Action, Use Direction (waypoint_dir.ent) and its facing
+			int index = 0;
+			string next;
+			float pause = 0.0f;
+			string action;
+			bool repeat = false, use_dir = false;
+			float angle = 0.0f;
 		};
 		struct LightSpec {
 			float3 pos;
@@ -1136,14 +1151,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				auto player = ent_table.integer(ent, "Player Index");
 				if(!player)
 					continue;
-				// Mobility (+0x21f, default 10) and Controller Type (+0x1b1, default Stationary)
+				// Mobility (+0x21f, default 10), Controller Type (+0x1b1, default Stationary),
+				// Group Move (+0x1c1), Rand Move (+0x1c2) and Move Target Tag (+0x1b5: the
+				// waypoint tag of Waypoints routes, the leader's tag for Follow; last, it may
+				// contain spaces)
 				string type = ent_table.str(ent, "Controller Type");
 				retail_ai_by_player.emplace(
-					*player, format("% % % % %", ent_table.integer(ent, "Aggression").orElse(10),
+					*player, format("% % % % % % % %", ent_table.integer(ent, "Aggression").orElse(10),
 									ent_table.integer(ent, "Move Type Priority").orElse(0),
 									ent_table.integer(ent, "Communicate").orElse(10),
 									ent_table.integer(ent, "Mobility").orElse(10),
-									type.empty() ? string("Stationary") : type));
+									type.empty() ? string("Stationary") : type,
+									ent_table.flag(ent, "Group Move") ? 1 : 0,
+									ent_table.flag(ent, "Rand Move") ? 1 : 0,
+									ent_table.str(ent, "Move Target Tag")));
 			}
 			// Item protos by retail Tag Name (lower case): a Looter only loots corpses that
 			// carry an item tagged with its controller's "Item Tag"
@@ -1400,6 +1421,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string lo_tag = toLower(tag_name);
 				string lo_combined = lo_path + " " + lo_sprite;
 
+				// A vehicle's main weapon (class VehicleWeapon, e.g. the mission19 Tank's
+				// entities/vehicles/vehicletankturret.ent, "Attached" to the vehicle) is part of
+				// the vehicle: drawn on it as Vehicles/Tank Turret, not a stand-alone turret
+				if(ent_class == "VehicleWeapon" || lo_path.find("vehicletankturret") != string::npos)
+					continue;
 				bool is_turret = (lo_path.find("turret") != string::npos ||
 								  lo_sprite.find("turret") != string::npos);
 				bool is_character = !is_turret && (lo_path.find("characters/") != string::npos ||
@@ -1511,7 +1537,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					string wp_tag = !tag_name.empty() ?
 										tag_name :
 										(!display_name.empty() ? display_name : string("Waypoint"));
-					waypoints.push_back(WaypointSpec{float3(fx, fy, fz), std::move(wp_tag)});
+					WaypointSpec wp{float3(fx, fy, fz), std::move(wp_tag)};
+					if(ent_class == "WayPoint") {
+						wp.index = ent_table.integer(ent, "Waypoint Index").orElse(0);
+						wp.next = ent_table.str(ent, "Next Waypoint List");
+						wp.pause = ent_table.real(ent, "Pause Time").orElse(0.0f);
+						wp.action = ent_table.str(ent, "Action");
+						wp.repeat = ent_table.flag(ent, "Repeat Action");
+						wp.use_dir = ent_table.flag(ent, "Use Direction");
+						wp.angle = angle;
+					}
+					waypoints.push_back(std::move(wp));
 					continue;
 				}
 
@@ -2627,6 +2663,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(!wp.tag.empty())
 					node.addAttrib("tag", ed_doc.own(wp.tag));
 				node.addAttrib("pos", wp.pos);
+				if(wp.index != 0)
+					node.addAttrib("index", wp.index);
+				if(!wp.next.empty())
+					node.addAttrib("next", ed_doc.own(wp.next));
+				if(wp.pause != 0.0f)
+					node.addAttrib("pause", wp.pause);
+				if(!wp.action.empty() && wp.action != "None")
+					node.addAttrib("action", ed_doc.own(wp.action));
+				if(wp.repeat)
+					node.addAttrib("repeat", 1);
+				if(wp.use_dir) {
+					node.addAttrib("use_dir", 1);
+					node.addAttrib("angle", wp.angle);
+				}
 			}
 		}
 
@@ -3144,8 +3194,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			}
 		}
 
+		// Retail "Climbable" tile instances (flag 0x10): the ladders (ladders.h)
+		if(!climbable_tiles.empty()) {
+			auto cnode = ed_doc.addChild("climbable_tiles");
+			for(auto &pos : climbable_tiles)
+				cnode.addChild("i").addAttrib("pos", pos);
+			printf("Climbable tiles: %d\n", (int)climbable_tiles.size());
+		}
+
 		if(is_mod_base &&
-		   (sp_doc.child("entity_map") || sp_doc.child("trigger_script") ||
+		   (sp_doc.child("entity_map") || sp_doc.child("climbable_tiles") ||
+			sp_doc.child("trigger_script") ||
 			sp_doc.child("waypoints") || sp_doc.child("lights") || sp_doc.child("tagged_items") || sp_doc.child("object_states") ||
 			sp_doc.child("ambient_emitters")))
 			sp_doc.save(sp_doc_path).check();

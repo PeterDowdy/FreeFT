@@ -1489,7 +1489,8 @@ int testLadders(const string &map_name, bool verbose) {
 			sp->tick(1.0 / 60.0);
 			actor->setHitPoints(max(actor->hitPoints(), 5000));
 			if(actor->currentOrder() == OrderTypeId::move &&
-			   actor->currentPath().empty() == false && actor->action() == Action::climb)
+			   actor->currentPath().empty() == false &&
+			   isOneOf(actor->action(), Action::climb, Action::climb_up, Action::climb_down))
 				saw_climb = true;
 			if(actor->currentOrder() != OrderTypeId::move && i > 2) {
 				if(verbose && distance(actor->pos(), float3(target)) >= 2.5f)
@@ -1579,6 +1580,9 @@ int testLadders(const string &map_name, bool verbose) {
 		else
 			failures++;
 	}
+	for(int c = 0; c < ladders.columnCount(); c++)
+		if(!ladders.link(*navi, c))
+			printf("    no stand position: %s\n", ladders.describeUnlinked(*navi, c).c_str());
 	printf("  %-24s %d ladders, %d with stand positions, %d climbed, %d failed\n",
 		   map_name.c_str(), ladders.columnCount(), (int)links.size(), climbed, failures);
 	return failures;

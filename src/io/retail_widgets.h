@@ -88,8 +88,10 @@ inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &labe
 	canvas.setMaterial({});
 	// Retail small-plate labels (Pip-Boy BRIEFINGS ... DONE) are fnt_medium
 	auto &font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-	Color col = disabled ? Color(110, 100, 70) : hover ? Color(255, 220, 80) : Color(196, 160, 40);
-	FRect text_rect(r.x() + led_w, r.y(), r.ex(), r.ey());
+	// Measured (retail4: r4_encounter_raiders, r4_mp2): fill #E6C84B, no hover change, the label
+	// starts 32 px into the plate
+	Color col = disabled ? Color(110, 100, 70) : Color(230, 200, 75);
+	FRect text_rect(r.x() + 32.0f * r.height() / 24.0f, r.y(), r.ex(), r.ey());
 	float text_w = float(font.evalExtents(label).width());
 	if(text_w > text_rect.width() - 4.0f && text_w > 0.0f) {
 		// Long labels (e.g. CHANGE PASSWORD) are scaled down to fit the 125-px plate
@@ -103,7 +105,7 @@ inline void drawSmallButton(Canvas2D &canvas, const FRect &r, const string &labe
 		canvas.popViewMatrix();
 		return;
 	}
-	font.draw(canvas, text_rect, {col, ColorId::black, HAlign::center, VAlign::center}, label);
+	font.draw(canvas, text_rect, {col, ColorId::black, HAlign::left, VAlign::center}, label);
 }
 
 // Draws a gui/ texture at `r`; returns false (and draws nothing) if it is missing.

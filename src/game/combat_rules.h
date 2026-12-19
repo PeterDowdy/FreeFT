@@ -421,6 +421,93 @@ inline bool aiAttackFloorActive(bool has_event, double since_event, int aggressi
 	return !has_event || since_event <= double(aiAttackFloorSeconds(aggression, move_priority));
 }
 
+// ---------------------------------------------------------------------------
+// Retail Controller move types (BOS.exe controller_types.cpp, ai11)
+// ---------------------------------------------------------------------------
+// Controller vfunc 0x248 (0x52bc40) for Waypoints / RandomWaypoints / Follow: v = the destination
+// minus the point of the unit nearest to it (retail tiles, y up). |v.y| > 1: go to the
+// destination, weight Mobility * 0.1. Otherwise a leg of >= 5 tiles of a unit with Mobility < 9
+// is cut short: the unit goes Mobility / 9 of the way (when it is inside its Working Zone,
+// 0x4ffdd0; every retail controller has the default zone "Anywhere" = the whole map, so this
+// always holds) and the weight is Mobility * 0.1. Else the whole way with weight 1.
+struct AIWanderStep {
+	float weight;
+	float fraction; // part of v to walk, measured from the unit's position; 1: the destination
+};
+AIWanderStep aiControllerStep(const float v[3], int mobility, bool in_working_zone);
+// 0x5322d0: arrival radius around the current waypoint: a third of the leg from the previous
+// waypoint (5 tiles if it has no successors), clamped to 2..6 tiles. Routes of fewer than 2
+// nodes: 2 tiles; Follow: a third of the Working Zone's width + depth (whole map: 6).
+inline float aiWaypointArrivalRadius(float leg_tiles) {
+	float r = leg_tiles * (1.0f / 3.0f);
+	if(r >= 6.0f)
+		r = 6.0f;
+	return r < 2.0f ? 2.0f : r;
+}
+// MoveWander start (0x51c486..0x51c500): the unit runs when the controller weight is above 7
+// (Follow / Group Move units that fell behind: 10), when the Controller's Move Type Priority is
+// above 8 or in turn-based mode; else it walks.
+inline bool aiWanderRuns(float weight, int move_priority, bool turn_based) {
+	return weight > 7.0f || move_priority > 8 || turn_based;
+}
+// Controller vfunc 0x23c (0x52b5b0): MoveWander wait. Stationary: random 10..30 s (x 0.1 with
+// "Rand Move"); other types: the current waypoint's Pause Time, or 20 - 2 * Mobility s if it
+// has none.
+float aiWanderWaitSeconds(bool stationary, int mobility, bool rand_move, float roll, float pause);
+// Controller vfunc 0x274 (0x52b920): a Stationary unit whose Move Type Priority is above 8 never
+// moves.
+inline bool aiControllerCanMove(bool stationary, int move_priority) {
+	return !(move_priority > 8 && stationary);
+}
+// 0x532b40: next waypoint of Waypoints routes: a random entry of the current node's Next
+// Waypoint List (-1 if empty: the route ends); roll in [0, 1).
+int aiNextWaypoint(const int *next_list, int count, float roll);
+// Group Move / Follow formation slot (0x5326e0): 1.5 tiles behind the leader's destination;
+// follower n > 0 stands n tiles to the right (n even) or n + 1 tiles to the left (n odd).
+constexpr float ai_formation_back_tiles = 1.5f;
+inline float aiFormationSide(int slot) {
+	if(slot <= 0)
+		return 0.0f;
+	return slot % 2 == 0 ? float(slot) : -float(slot + 1);
+}
+
+// Target evaluation (0x5203c0 -> 0x520620 -> 0x5206f0): every candidate (the current target,
+// the controller's nearest threat and the unit's known enemies) gets
+//   score = threat_record * 0.1 / 3 + (1 - dist / 30) * 0.5 + (0.5 - alignment * 0.05)
+//           (+ 10 if it carries the controller's "Kill Unit" tag)
+// for hostile alignments (< 0; else 0), x 0.25 if the unit cannot see it. The best score > 0 is
+// the target and the unit's threat value (BaseAI +0x205). threat_record: the controller's
+// threat list value of the target (1 for the first event, + 0.1 for each further one up to
+// 1.5, 0x531b10), 1 when the list has none (0x52d660: 0.1).
+float aiTargetScore(float dist_tiles, int alignment, float threat_record, bool kill_unit_tag,
+					bool visible);
+inline float aiThreatRecordValue(int events) {
+	if(events <= 0)
+		return 1.0f;
+	float v = 1.0f;
+	for(int n = 1; n < events && v < 1.5f; n++)
+		v += 0.1f;
+	return v < 1.5f ? v : 1.5f;
+}
+// Threat value above which Investigate / EatCorpse stop (0x51d983 / 0x51cfa3)
+constexpr float ai_investigate_threat_stop = 0.2f;
+// Investigate after the arrival animation (0x51dd23..0x51de82): the unit walks 10 tiles from
+// where it stands towards the corpse's last attacker (the direction stored when it was hit,
+// actor +0x1092).
+constexpr float ai_investigate_step_tiles = 10.0f;
+// Attack execute (0x51ad7e): a unit hurt past half its HP uses its best healing item with 30 %
+// (actor vfunc 0x300 > 0.5, rand < 0.3, vfunc 0x304)
+inline bool aiAttackHeals(float hp, float max_hp, float roll) {
+	float damage = 1.0f - hp / (max_hp > 0.0f ? max_hp : 1.0f);
+	return damage > 0.5f && roll < 0.3f;
+}
+// Attack hold-fire gate (0x51aeb4): a unit that was moving, has no line of fire (validator flag
+// 0x01) and under 10 % to hit holds its fire for 1.5 s unless its Tactic is Advance.
+inline bool aiAttackHoldsFire(bool was_moving, bool line_of_fire, int chance, AITactic tactic) {
+	return was_moving && !line_of_fire && chance < 10 && tactic != AITactic::advance;
+}
+constexpr float ai_hold_fire_seconds = 1.5f;
+
 // Retail radiation level (0x57ba60): 0 < 100, 1 < 200, 2 < 400, 3 < 600, 4 < 1000, 5 >= 1000
 int retailRadiationLevel(int rads);
 // Stat modifiers of a radiation level (0x57bb50, table 0x8a9110): SPECIAL deltas (Luck never) and

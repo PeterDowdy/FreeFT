@@ -43,4 +43,6 @@ struct Ammo : public Item {
 	const AmmoProto &proto() const { return static_cast<const AmmoProto &>(*m_proto); }
 };
 
+// Retail ammo variant name for the Ammo line ("Ball", "Armour Piercing"...), null if none
+const char *retailAmmoVariant(const string &ammo_id);
 }

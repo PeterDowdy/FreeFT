@@ -63,7 +63,7 @@ World::World(string map_name, Mode mode)
 		mix(coords, sizeof(coords));
 	}
 	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
-	m_ladders.build(m_tile_map);
+	m_ladders.build(m_tile_map, m_level.has_climbable_tiles ? &m_level.climbable_tiles : nullptr);
 }
 
 World::~World() {}
@@ -490,9 +490,62 @@ void World::sendMessage(CSpan<char> data, int target_id) {
 		m_replicator->sendMessage(data, target_id);
 }
 
+void World::bloodEvent(BloodFx::Event event, const Actor &actor, float damage,
+					   const float3 &force) const {
+	if(isClient())
+		return;
+	double now = currentTime();
+	switch(event) {
+	case BloodFx::Event::hit:
+		m_blood_fx.onActorHit(actor, damage, force, now);
+		break;
+	case BloodFx::Event::death:
+		m_blood_fx.onActorDeath(actor, now);
+		break;
+	case BloodFx::Event::wounded_step:
+		// the server rolls the 11 % drip; the clients spawn what it rolled
+		if(!BloodFx::woundedDrips(actor))
+			return;
+		m_blood_fx.onWoundedStep(actor, now, true);
+		break;
+	}
+	m_blood_fx.countEvent();
+	if(isServer()) {
+		auto temp = memorySaver();
+		temp << MessageId::blood_fx << event;
+		actor.ref().save(temp);
+		temp << damage << force;
+		if(m_replicator)
+			m_replicator->sendMessage(temp.data(), -1);
+	}
+}
+
 void World::onMessage(MemoryStream &sr, int source_id) {
 	MessageId message_id;
 	sr >> message_id;
+
+	if(message_id == MessageId::blood_fx) {
+		if(isClient()) {
+			BloodFx::Event event;
+			EntityRef ref;
+			float damage;
+			float3 force;
+			sr >> event;
+			ref.load(sr);
+			sr >> damage >> force;
+			if(const Actor *actor = refEntity<Actor>(ref)) {
+				m_blood_fx.countEvent();
+				double now = currentTime();
+				if(event == BloodFx::Event::hit)
+					m_blood_fx.onActorHit(*actor, damage, force, now);
+				else if(event == BloodFx::Event::death)
+					m_blood_fx.onActorDeath(*actor, now);
+				else
+					m_blood_fx.onWoundedStep(*actor, now, true);
+			}
+		}
+		return;
+	}
 
 	if(message_id == MessageId::sound) {
 		if(isClient()) {

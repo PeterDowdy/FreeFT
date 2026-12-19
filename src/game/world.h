@@ -72,6 +72,9 @@ class World {
 
 	// Retail CombatFX blood (local visuals, see blood_fx.h)
 	BloodFx &bloodFx() const { return m_blood_fx; }
+	// Server / single player: spawns the blood fx and sends the event to MP clients
+	void bloodEvent(BloodFx::Event, const Actor &, float damage = 0.0f,
+					const float3 &force = float3()) const;
 	// Retail climbable tiles (ladders.h)
 	const LadderMap &ladders() const { return m_ladders; }
 

@@ -82,14 +82,6 @@ struct PlacedMine {
 	bool target_open = false;
 };
 
-struct PatrolRoute {
-	EntityRef actor_ref;
-	float3 home_pos = float3(0.0f, 0.0f, 0.0f);
-	float3 waypoint_pos = float3(0.0f, 0.0f, 0.0f);
-	bool going_to_waypoint = true;
-	double wait_timer = 0.0;
-};
-
 struct SoldierRPG {
 	static constexpr int skill_count = (int)SkillId::count;
 	static const char *skillName(int idx);
@@ -519,8 +511,8 @@ class SinglePlayerMode : public GameMode {
 	int turnBasedPreference() const { return m_tb_preference; }
 	bool fastTurnBased() const { return m_fast_tb; }
 	bool inCombat() const { return m_in_combat; }
-	// END CMBT (Manual p.18): ends combat (retail never refuses; hostiles restart it only by
-	// attacking). Returns true if combat ended (false during the enemy turn).
+	// END CMBT (Manual p.18): ends combat at once (retail never refuses; attacking hostiles fight
+	// on in real time). Returns true if combat ended (false during the enemy turn).
 	bool requestEndCombat();
 	// True while any living hostile is engaged with the player side.
 	bool detectHostilities() const;
@@ -659,7 +651,6 @@ class SinglePlayerMode : public GameMode {
 	void openDebrief(const string &title = "");
 	bool isInCombat() const;
 
-	void registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos);
 	const vector<PlacedMine> &placedMines() const { return m_placed_mines; }
 
 	int livingEnemies() const { return m_living_enemies; }
@@ -789,7 +780,8 @@ class SinglePlayerMode : public GameMode {
 	// Hostiles that took part in the current combat: retail combat does not end while one of
 	// them lives, even out of sight (FINDINGS R3.6).
 	vector<EntityRef> m_combat_engaged;
-	// Hostiles left in view by END CMBT: they do not restart combat until they attack.
+	// Hostiles engaged when END CMBT was pressed: they fight on in real time without restarting
+	// combat until they drop their PC target (retail4 R4.7).
 	vector<EntityRef> m_end_combat_ignored;
 	// Retail kill XP earned in turn-based mode, paid when the game returns to real time
 	// (Squad::OnKill 0x4e0617 pools it while the TB flag is set; 0x5071c5 flushes it).
@@ -807,7 +799,6 @@ class SinglePlayerMode : public GameMode {
 	TriggerVM m_trigger_vm;
 	bool m_debrief_pending = false;
 	string m_debrief_title;
-	vector<PatrolRoute> m_patrol_routes;
 	vector<PlacedMine> m_placed_mines;
 	// Retail per-object "xpflag" (entity+0x189): 0 for every map-placed object (Entity ctor
 	// 0x5e0963, no .mis stores it); entity indices whose flag is set

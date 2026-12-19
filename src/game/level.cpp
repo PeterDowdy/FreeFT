@@ -121,6 +121,16 @@ Ex<void> Level::load(ZStr map_name) {
 				if(auto sp_doc = XmlDocument::make(sp_data))
 					retail_lighting.load(sp_doc->child("retail_lighting"));
 	}
+	climbable_tiles.clear();
+	has_climbable_tiles = false;
+	auto loadClimbable = [&](const XmlDocument &src) {
+		if(auto cnode = src.child("climbable_tiles")) {
+			has_climbable_tiles = true;
+			for(auto inode = cnode.child("i"); inode; inode = inode.sibling("i"))
+				climbable_tiles.emplace_back(inode.attrib<int3>("pos"));
+		}
+	};
+	loadClimbable(doc);
 	if(!file_name.ends_with(".mod") && !doc.child("entity_map") && file_name.ends_with(".xml")) {
 		string sp_rel = file_name.substr(0, file_name.size() - 4) + ".sp.xml";
 		string sp_full = format("%%", res_mgr.dataPath(), sp_rel);
@@ -129,6 +139,7 @@ Ex<void> Level::load(ZStr map_name) {
 			auto sp_data = res_mgr.getOther(sp_rel);
 			if(!sp_data.empty()) {
 				auto sp_doc = EX_PASS(XmlDocument::make(sp_data));
+				loadClimbable(sp_doc);
 				return entity_map.loadFromXML(sp_doc);
 			}
 		}
@@ -144,6 +155,7 @@ Ex<void> Level::load(ZStr map_name) {
 			auto sp_data = res_mgr.getOther(sp_rel);
 			if(!sp_data.empty()) {
 				auto sp_doc = EX_PASS(XmlDocument::make(sp_data));
+				loadClimbable(sp_doc);
 				for(auto node = sp_doc.child("entity_map").child(); node; node = node.sibling())
 					if(Str(node.name()) == "breakable")
 						entity_map.add(Dynamic<Entity>(Entity::construct(node)));

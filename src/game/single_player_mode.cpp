@@ -3576,31 +3576,6 @@ bool SinglePlayerMode::isInCombat() const {
 	return false;
 }
 
-void SinglePlayerMode::registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos) {
-	if(!actor_ref || isValidIndex(findPC(actor_ref)))
-		return;
-	const Actor *actor = m_world.refEntity<Actor>(actor_ref);
-	if(!actor || actor->isDead())
-		return;
-
-	for(auto &route : m_patrol_routes) {
-		if(route.actor_ref == actor_ref) {
-			route.waypoint_pos = waypoint_pos;
-			route.going_to_waypoint = true;
-			route.wait_timer = 0.0;
-			return;
-		}
-	}
-
-	PatrolRoute route;
-	route.actor_ref = actor_ref;
-	route.home_pos = actor->pos();
-	route.waypoint_pos = waypoint_pos;
-	route.going_to_waypoint = true;
-	route.wait_timer = 0.0;
-	m_patrol_routes.push_back(route);
-}
-
 void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 	if(m_mission_complete)
 		return;
@@ -4547,9 +4522,10 @@ bool SinglePlayerMode::detectHostilities() const {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
 		if(!ent || ent->isDead() || ent->factionId() <= 0)
 			continue;
+		// MEASURED (retail4 R4.7): hostiles engaged when END CMBT was pressed keep fighting in
+		// real time without restarting combat (pruned once they drop their PC target)
 		if(std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref()) !=
-			   m_end_combat_ignored.end() &&
-		   ent->currentOrder() != OrderTypeId::attack)
+		   m_end_combat_ignored.end())
 			continue;
 		if(const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI())) {
 			EntityRef tref = brain->target();
@@ -4576,9 +4552,6 @@ void SinglePlayerMode::noteEngagedHostiles() {
 		if(std::find(m_combat_engaged.begin(), m_combat_engaged.end(), ent->ref()) ==
 		   m_combat_engaged.end())
 			m_combat_engaged.push_back(ent->ref());
-		auto ig = std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref());
-		if(ig != m_end_combat_ignored.end() && ent->currentOrder() == OrderTypeId::attack)
-			m_end_combat_ignored.erase(ig);
 	}
 }
 
@@ -4599,6 +4572,18 @@ void SinglePlayerMode::flushTBKillXP() {
 }
 
 void SinglePlayerMode::updateCombatState(double time_diff) {
+	// END CMBT's ignored hostiles count again once they have dropped their PC target
+	m_end_combat_ignored.erase(
+		std::remove_if(m_end_combat_ignored.begin(), m_end_combat_ignored.end(),
+					   [&](EntityRef ref) {
+						   const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(ref);
+						   const auto *brain = ent ? dynamic_cast<const ActorBrain *>(ent->AI()) : nullptr;
+						   const ThinkingEntity *tgt = brain && brain->target() ?
+														   m_world.refEntity<ThinkingEntity>(brain->target()) :
+														   nullptr;
+						   return !ent || ent->isDead() || !tgt || tgt->isDead() || tgt->factionId() != 0;
+					   }),
+		m_end_combat_ignored.end());
 	bool hostile = detectHostilities();
 	if(hostile) {
 		m_combat_quiet_time = 0.0;
@@ -4641,8 +4626,8 @@ bool SinglePlayerMode::requestEndCombat() {
 		return false;
 	// MEASURED (FINDINGS R3.6): END CMBT ends combat at once, even with a hostile in plain view,
 	// which then stays passive in real time. It never refuses: the locale has no "wish to
-	// continue" string and the WEndCombat widget only draws end_turn / other_turn (bin4); a
-	// hostile that is attacking restarts combat with its next attack.
+	// continue" string and the WEndCombat widget only draws end_turn / other_turn (bin4).
+	// MEASURED (retail4 R4.7): hostiles attacking at that moment keep attacking in real time.
 	vector<EntityRef> in_view;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
@@ -7750,33 +7735,6 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 		if(dummy3_dead && door1 && door1->isLocked())
 			door1->setLocked(false);
-	}
-
-	// Advance NPC patrol waypoints when idle and not in combat
-	if(!m_patrol_routes.empty() && !isTurnBasedMode(combatMode()) && !isInCombat()) {
-		for(size_t i = 0; i < m_patrol_routes.size();) {
-			PatrolRoute &route = m_patrol_routes[i];
-			Actor *actor = m_world.refEntity<Actor>(route.actor_ref);
-			if(!actor || actor->isDead()) {
-				m_patrol_routes.erase(m_patrol_routes.begin() + i);
-				continue;
-			}
-			if(route.wait_timer > 0.0)
-				route.wait_timer = max(0.0, route.wait_timer - time_diff);
-			if(actor->currentOrder() == OrderTypeId::idle && route.wait_timer <= 0.0) {
-				float3 target = route.going_to_waypoint ? route.waypoint_pos : route.home_pos;
-				if(distance(actor->pos(), target) <= 4.0f) {
-					route.going_to_waypoint = !route.going_to_waypoint;
-					route.wait_timer = 2.0;
-				} else {
-					int3 dest((int)std::lround(target.x), (int)std::lround(target.y),
-							  (int)std::lround(target.z));
-					actor->setOrder(POrder(new MoveOrder(dest, false)), false);
-					route.wait_timer = 1.5;
-				}
-			}
-			i++;
-		}
 	}
 
 	// Update proximity landmines
