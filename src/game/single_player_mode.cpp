@@ -2103,9 +2103,15 @@ float SinglePlayerMode::hitLightFactor(EntityRef attacker, const Entity *target,
 	// glows (vfunc 0x360) ("Darkness is no obstacle to you or your enemies", trait.txt).
 	// 0x360 = 0x56cec0: a glow flag (actor+0xd80, taken as Glowing One) or radiation >= 400.
 	bool full_light = isNightScope(weapon) || (rpg && hasTrait(*rpg, "Glowing One"));
-	if(!full_light && target && target->typeId() == EntityId::actor)
+	if(!full_light && !rpg)
+		if(const Actor *a = m_world.refEntity<Actor>(attacker))
+			full_light = a->retailNpcTrait(Actor::retail_trait_glowing_one);
+	if(!full_light && target && target->typeId() == EntityId::actor) {
 		if(const SoldierRPG *trpg = soldierRPGForEntity(target->ref()))
 			full_light = hasTrait(*trpg, "Glowing One") || trpg->radiation >= 400;
+		else
+			full_light = static_cast<const Actor *>(target)->npcGlows();
+	}
 	return retailLightFactor(isNight() && !full_light, rpg ? perkRank(*rpg, "Night Vision") : 0);
 }
 
@@ -6993,7 +6999,72 @@ void SinglePlayerMode::updateNightPerson(SoldierRPG &rpg) {
 	retailRebaseSkills(rpg, old_special);
 }
 
+void SinglePlayerMode::doseNpcsAround(const Actor &source, float radius) {
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *a = m_world.refEntity<Actor>(n);
+		if(!a || a == &source || a->isDead() || soldierRPGForEntity(a->ref()))
+			continue;
+		if(distance(source.pos(), a->pos()) > radius || a->npcGlows())
+			continue;
+		a->addNpcRadiation(retailGlowingAuraRads(a->npcRadResist()));
+	}
+}
+
+// Radiation of the units outside the squad (retail tracks it on every actor, stats radiation):
+// a Glowing One NPC's aura (0x57cb90, every 10 s from the actor think, first at once, 2 rads to
+// every non-glowing unit within 10 tiles) and the map's radiation zones (the squad's model:
+// every 0.5 s, one rad with chance 1 - radiationResist / 100). Robots are immune to zones.
+void SinglePlayerMode::updateNpcRadiation(double time_diff) {
+	vector<const Trigger *> zones;
+	for(int n = 0; n < m_world.entityCount(); n++)
+		if(const Trigger *t = m_world.refEntity<Trigger>(n))
+			if(t->classId() == TriggerClassId::radiation_zone && t->isActive())
+				zones.push_back(t);
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *actor = m_world.refEntity<Actor>(n);
+		if(!actor || actor->isDead() || soldierRPGForEntity(actor->ref()))
+			continue;
+		if(actor->retailNpcTrait(Actor::retail_trait_glowing_one)) {
+			actor->m_glow_accum -= time_diff;
+			while(actor->m_glow_accum <= 0.0) {
+				actor->m_glow_accum += 10.0;
+				float radius = 10.0f * world_units_per_retail_tile;
+				for(int i = 0; i < pcCount(); i++) {
+					const PlayableCharacter *pc = pcAt(i);
+					Actor *pa = pc ? m_world.refEntity<Actor>(pc->entityRef()) : nullptr;
+					SoldierRPG *prpg = pc ? soldierRPGForEntity(pc->entityRef()) : nullptr;
+					if(!pa || !prpg || pa->isDead() || distance(actor->pos(), pa->pos()) > radius)
+						continue;
+					if(hasTrait(*prpg, "Glowing One") || prpg->radiation >= 400)
+						continue;
+					int gain = retailGlowingAuraRads(retailDerivedStats(*prpg).rad_resist);
+					prpg->radiation = clamp(prpg->radiation + gain, 0, 1000);
+				}
+				doseNpcsAround(*actor, radius);
+			}
+		}
+		bool in_zone = false;
+		for(auto *z : zones)
+			if(overlaps(actor->boundingBox(), z->boundingBox()))
+				in_zone = true;
+		if(!in_zone) {
+			actor->m_rad_accum = 0.0;
+			continue;
+		}
+		actor->m_rad_accum += time_diff;
+		int ticks = int(actor->m_rad_accum / 0.5);
+		actor->m_rad_accum -= double(ticks) * 0.5;
+		float rad_scale = clamp(1.0f - float(actor->npcRadResist()) / 100.0f, 0.0f, 1.0f);
+		int gain = 0;
+		for(int t = 0; t < ticks; t++)
+			if(m_world.random() < rad_scale)
+				gain++;
+		actor->addNpcRadiation(gain);
+	}
+}
+
 void SinglePlayerMode::tick(double time_diff) {
+	updateNpcRadiation(time_diff);
 	for(int i = 0; i < pcCount(); i++)
 		if(const PlayableCharacter *p = pcAt(i))
 			if(SoldierRPG *rpg = soldierRPGForEntity(p->entityRef()))
@@ -7901,7 +7972,7 @@ void SinglePlayerMode::tick(double time_diff) {
 			// 10.0) that does not glow itself (vfunc 0x360 0x56cec0: Glowing One or radiation
 			// >= 400) 2.0 rads via vfunc 0x5e0 (0x57b4c0). 0x57b4c0 scales the amount by
 			// 1 - trunc(radResist / 100), so resistance below 100 % does not help (quirk kept).
-			// No side, race or robot test. FreeFT only tracks radiation on squad members.
+			// No side, race or robot test.
 			if(hasTrait(rpg, "Glowing One")) {
 				rpg.glowing_aura_accum -= time_diff;
 				while(rpg.glowing_aura_accum <= 0.0) {
@@ -7921,6 +7992,8 @@ void SinglePlayerMode::tick(double time_diff) {
 						int gain = retailGlowingAuraRads(retailDerivedStats(ally_rpg).rad_resist);
 						ally_rpg.radiation = clamp(ally_rpg.radiation + gain, 0, 1000);
 					}
+					// Retail doses every unit, NPCs included (they keep their own radiation)
+					doseNpcsAround(*actor, 10.0f * world_units_per_retail_tile);
 				}
 			}
 

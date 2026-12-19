@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/brain.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
@@ -76,6 +77,8 @@ Actor::Actor(CXmlNode node)
 	m_display_name = string(node.tryAttrib("display_name", ""));
 	m_ai_nature = string(node.tryAttrib("ai_nature", ""));
 	m_ai_loot_proto = string(node.tryAttrib("ai_loot_proto", ""));
+	m_retail_ai = string(node.tryAttrib("retail_ai", ""));
+	m_radiation = node.attrib<int>("radiation", 0);
 	m_trade_stats = string(node.tryAttrib("retail_trade_stats", ""));
 	if(auto colors = node.tryAttrib("colors"))
 		m_colors = SpriteColors::fromString(colors);
@@ -170,6 +173,10 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_display_name = rhs.m_display_name;
 	m_ai_nature = rhs.m_ai_nature;
 	m_ai_loot_proto = rhs.m_ai_loot_proto;
+	m_retail_ai = rhs.m_retail_ai;
+	m_radiation = rhs.m_radiation;
+	m_rad_accum = rhs.m_rad_accum;
+	m_glow_accum = rhs.m_glow_accum;
 	m_trade_stats = rhs.m_trade_stats;
 	m_dormancy = rhs.m_dormancy;
 	m_retail_player = rhs.m_retail_player;
@@ -205,6 +212,10 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("ai_nature", node.own(m_ai_nature));
 	if(!m_ai_loot_proto.empty())
 		node.addAttrib("ai_loot_proto", node.own(m_ai_loot_proto));
+	if(!m_retail_ai.empty())
+		node.addAttrib("retail_ai", node.own(m_retail_ai));
+	if(m_radiation > 0)
+		node.addAttrib("radiation", m_radiation);
 	if(!m_trade_stats.empty())
 		node.addAttrib("retail_trade_stats", node.own(m_trade_stats));
 	if(!m_colors.isIdentity())
@@ -296,15 +307,16 @@ float Actor::fallChance(DamageType type, float damage, const float3 &force_vec) 
 	return pow(force / (force + 1.0f), 2.0f);
 }
 
-float Actor::interruptChance(DamageType type, float damage, const float3 &force_vec) const {
+// Retail Recoil (BOS.exe 0x54bea5..0x54bf61, after the knock-over check): a hit makes the unit
+// recoil (interrupting its action) when the damage exceeds max HP / 10 (integer division, actor
+// +0xca6) or the unit has no current action (vfunc 0x370 = 0x541ad0); never while fallen
+// (vfunc 0x380) or for gun turrets (vfunc 0x128). No random roll.
+float Actor::interruptChance(DamageType, float damage, const float3 &) const {
 	if(damage <= 0.0f)
 		return 0.0f;
-	//TODO: work on it
-	if(damage < m_actor.hit_points * 0.05f && length(force_vec) < 1.0f)
-		return 0.25f;
-	if(damage < m_actor.hit_points * 0.1f && length(force_vec) < 2.0f)
-		return 0.4f;
-	return 0.5f;
+	return retailRecoils(int(damage), m_actor.hit_points, currentOrder() == OrderTypeId::idle) ?
+			   1.0f :
+			   0.0f;
 }
 
 DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &force_vec) const {
@@ -1300,6 +1312,9 @@ void Actor::onAttackMiss(bool is_pellet) {
 	const Actor *target_actor = refEntity<Actor>(attack->m_target);
 	if(!target_actor || target_actor->isDead() || target_actor->isDying())
 		return;
+	// A missed unit hears the fight (0x613b6b: target vfunc 0x4ac raises hearCombat)
+	if(auto *ai = dynamic_cast<ActorBrain *>(const_cast<Actor *>(target_actor)->AI()))
+		ai->onShotAt(ref());
 
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	// Jinxed: "everyone around you has more critical failures, and so do you"
