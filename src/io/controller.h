@@ -339,6 +339,10 @@ class Controller {
 	int m_bgm_rotation = 0;
 	bool m_bgm_done = false;
 	bool m_bgm_pending_start = false;
+	// retail environment music state (controller_media.cpp)
+	double m_bgm_clock = 0.0, m_bgm_env_next = 0.0, m_bgm_env_overlay_due = 0.0;
+	bool m_bgm_env_silent = false, m_bgm_env_overlay_queued = false;
+	int m_bgm_env_last_overlay = -1;
 	vector<string> m_movie_queue;
 	vector<string> m_vo_queue;
 	bool m_vo_debrief_seen = false;
