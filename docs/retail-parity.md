@@ -63,5 +63,11 @@ These are not gameplay differences, but they are not retail either:
 * Saves are FreeFT XML files in `data/saves/` (save format version 6), with retail's save header
   data (description, leader, location, date, faces, pictures). Retail `.sav` files cannot be
   loaded.
+* Characters are FreeFT `.chr` XML files in `data/characters/` (SPECIAL, skills, tag skills,
+  traits, perks, portrait, XP, kit). Retail writes its actor `.chr` to `user/char/`. The SP
+  character sheet's SAVE (shown, as in retail, only for a character made in the creator)
+  writes one there, and MP Create / Edit Char. read them. The MP premades come from
+  `data/mp_pool.xml`, which `tools/extract_mp_pool.py` makes from the retail premade `.chr`
+  files (their tags, traits and bought skill points).
 * Movies are decoded by an external `ffmpeg`. Retail uses the Bink player.
 * `editor` (map / tile editor) and `lobby_server` are FreeFT programs, not retail ones.
