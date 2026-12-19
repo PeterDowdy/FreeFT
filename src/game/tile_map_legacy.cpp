@@ -16,6 +16,7 @@
 #include <map>
 #include <set>
 #include <fwk/io/file_stream.h>
+#include <fwk/io/file_system.h>
 #include <fwk/io/gzip_stream.h>
 #include <fwk/io/memory_stream.h>
 #include <fwk/io/xml.h>
@@ -51,6 +52,28 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			map_manager = n;
 			break;
 		}
+
+	// Pip-Boy MAP (briefing) image: the first <zar> after the <mph> header, written next to
+	// the map as <mission>.pmap.zar when the mission has <mnob> intel markers (the same rule
+	// as tools/extract_mission_minimaps.py, whose marker list is data/mission_minimaps.xml)
+	if(map_manager > 0) {
+		Str all(bytes.data(), map_manager);
+		auto zar = all.find(Str("<zar>\0", 6));
+		auto mph = all.find(Str("<mph>\0", 6));
+		auto mnob = Str(bytes.data(), bytes.size()).find(Str("<mnob>\0", 7));
+		if(zar != -1 && zar <= 4096 && mph != -1 && mnob != -1) {
+			string out_path = sr_out.name();
+			string lo_path = toLower(out_path);
+			if(lo_path.ends_with(".xml")) {
+				auto slash = out_path.rfind('/');
+				string dir = slash == string::npos ? string() : out_path.substr(0, slash + 1);
+				string stem = toLower(out_path.substr(dir.size(), out_path.size() - dir.size() - 4));
+				vector<char> image(bytes.begin() + zar, bytes.begin() + map_manager);
+				if(auto ret = saveFile(dir + stem + ".pmap.zar", image); !ret)
+					ret.error().print();
+			}
+		}
+	}
 
 	vector<Tile> tiles;
 	TileMap out;
@@ -375,6 +398,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			int damage = 0;
 			const char *trap_proto = nullptr; // trap_zone: Other_items trap proto
 			int trap_difficulty = 25, trap_skill_roll = 0; // retail trap Difficulty / Skill Roll
+			// vehicle_zone: retail "Current Attributes" hitPoints, "Vehicle Attributes" max HP
+			// (attribs 18) and "Requires Repair Object" (Vehicle +0x55f); -1 / false: none
+			int vehicle_hp = -1, vehicle_max_hp = -1;
+			bool requires_repair = false;
 		};
 		struct WaypointSpec {
 			float3 pos;
@@ -1709,6 +1736,13 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					if(ent_class == "Switch" || ent_class == "ScienceSwitch" ||
 					   ent_class == "PowerNode")
 						triggers.back().target_map = string(ent_class);
+					// ScienceSwitch "Science Difficulty" (+0x1ac, switch.cpp): the Science roll is
+					// skill - difficulty (0x5ba2d7); carried in trap_difficulty
+					if(ent_class == "ScienceSwitch" || ent_class == "PowerNode")
+						if(auto diff = ent_table.integer(ent, "Science Difficulty"))
+							triggers.back().trap_difficulty = *diff;
+						else
+							triggers.back().trap_difficulty = 0;
 				} else if(lo_path.find("force") != string::npos ||
 						  lo_path.find("barrier") != string::npos) {
 					string trig_tag =
@@ -1748,6 +1782,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					// The retail unit tag (e.g. "Vehicle", "v_APC") for trigger conditions,
 					// kept in the zone's target_map field
 					triggers.back().target_map = tag_name;
+					// The vehicle's own hit points (mission19's broken tank: 60 / 500)
+					if(auto hp = ent_table.nestedInteger(ent, "Current Attributes", "hitPoints"))
+						triggers.back().vehicle_hp = *hp;
+					if(auto attr = ent_table.attribs(ent, "Vehicle Attributes"); attr.size() > 18)
+						triggers.back().vehicle_max_hp = attr[18];
+					triggers.back().requires_repair = ent_table.flag(ent, "Requires Repair Object");
 				} else if(lo_path.find("generator") != string::npos ||
 						  lo_path.find("powernode") != string::npos ||
 						  lo_path.find("turbine") != string::npos ||
@@ -2327,6 +2367,12 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("trap_proto", t.trap_proto);
 				if(t.trap_difficulty != 25)
 					node.addAttrib("trap_difficulty", t.trap_difficulty);
+				if(t.vehicle_hp >= 0)
+					node.addAttrib("vehicle_hp", t.vehicle_hp);
+				if(t.vehicle_max_hp > 0)
+					node.addAttrib("vehicle_max_hp", t.vehicle_max_hp);
+				if(t.requires_repair)
+					node.addAttrib("requires_repair", 1);
 				if(t.trap_skill_roll != 0)
 					node.addAttrib("trap_skill_roll", t.trap_skill_roll);
 			}
