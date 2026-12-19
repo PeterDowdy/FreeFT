@@ -138,11 +138,17 @@ int Actor::retailBystanderChance(const Weapon &weapon, AttackMode mode, const Ac
 		p.difficulty_modifier = retailDifficultyHitModifier(sp->difficultyFactor(*this, bystander));
 	p.target_ac = bystander.armorClass();
 	p.ranged = isRanged(mode);
-	p.prone = bystander.stance() == Stance::prone;
 	{
-		float3 size = bystander.boundingBox().size();
-		p.large = int(size.x) * int(size.y) * int(size.z) > 81;
+		// Shared geometry terms (cover rays, objects on the line, melee defence, prone, large)
+		HitChanceParams geo;
+		fillRetailHitGeometry(geo, &bystander, weapon.range(mode) / world_units_per_retail_tile);
+		p.cover_rays_blocked = geo.cover_rays_blocked;
+		p.line_objects = geo.line_objects;
+		p.defence_skill = geo.target_defence_skill;
+		p.prone = geo.target_prone;
+		p.large = geo.target_large;
 	}
+	// 0x617b90 uses the attacker's height over the aim point, not over the bystander
 	p.height_above = pos().y - aim_point.y;
 
 	const SoldierRPG *rpg = sp ? sp->soldierRPGForEntity(ref()) : combatSheet();
