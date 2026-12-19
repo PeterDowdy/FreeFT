@@ -200,12 +200,14 @@ struct SoldierRPG {
 	std::map<string, int> tool_uses;
 };
 
+// The squad's vehicle; empty (no vehicle) until one is boarded or restored. Max HP comes from
+// the retail vehicle .ent (VehicleSpec) when it is set.
 struct VehicleState {
 	bool active = false;
-	string type = "Hummer";
+	string type;
 	float3 pos = float3(0, 0, 0);
 	float dir_angle = 0.0f;
-	int hp = 250, max_hp = 250;
+	int hp = 0, max_hp = 0;
 	float speed_mult = 1.0f;
 	bool has_cannon = false;
 	int seat_capacity = 4;
