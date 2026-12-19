@@ -2637,6 +2637,8 @@ void testArt9RetailActorSprites() {
 	CHECK(det11 && Str(det11->proto_id) == "detonator");
 	auto uber = mapItem("mis26_uberweapon", "");
 	CHECK(uber && Str(uber->proto_id) == "barnaky_gun");
+	g_passed++; printf("  PASS\n"); }
+
 void testAi9DemeanourWeights() {
 	printf("[TEST] ai9: retail demeanour weights, Move State priority, Communicate, Recoil...\n");
 	using namespace game;
