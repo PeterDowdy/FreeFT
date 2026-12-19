@@ -296,6 +296,13 @@ Ex<void> ResManager::loadResource(Str name, Stream &sr, ResType type) {
 	return {};
 }
 
+Ex<PVImageView> ResManager::createTexture(const Image &image) {
+	if(!m_device)
+		return ERROR("No device");
+	auto vk_image = EX_PASS(VulkanImage::createAndUpload(**m_device, image));
+	return VulkanImageView::create(vk_image);
+}
+
 Ex<void> ResManager::loadResource(Str name, CSpan<char> data, ResType type) {
 	auto mem_loader = memoryLoader(data);
 	return loadResource(name, mem_loader, type);

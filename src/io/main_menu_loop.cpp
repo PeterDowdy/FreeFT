@@ -18,6 +18,7 @@
 #include "io/game_loop.h"
 #include "io/main_menu_loop.h"
 #include "io/retail_dialogs.h"
+#include "io/save_load_screen.h"
 #include "net/client.h"
 #include "net/server.h"
 #include "res_manager.h"
@@ -2030,194 +2031,50 @@ class CreditsDialog : public ui::Window {
 	bool m_paused = false;
 };
 
+// Main menu LOAD: the retail save / load screen (io/save_load_screen.h) in load mode, full
+// screen. Closes with the 1-based index of the slot to load in m_slots (0: cancelled).
 class LoadSaveDialog : public ui::Window {
   public:
-	LoadSaveDialog(const IRect &rect, const vector<string> &slots)
-		: Window(rect), m_slots(slots) {
-		int w = width(), h = height();
-		if(!m_slots.empty())
-			m_selected_idx = 0;
-
-		// Left slot rack inside native back/saveload.zar (800x600 aspect, e.g. 680x510)
-		int bx0 = 30;
-		int bx1 = max(240, w / 2 + 16);
-		int bh = 30;
-		int step = 36;
-
-		for(int y = 66; y + bh <= h - 62; y += step) {
-			PButton btn = make_shared<Button>(IRect(bx0, y, bx1, y + bh), "",
-											  (int)m_slot_btns.size() + 1);
-			attach(btn);
-			m_slot_btns.push_back(std::move(btn));
-		}
-		if(m_slot_btns.empty()) {
-			PButton btn = make_shared<Button>(IRect(bx0, 66, bx1, 66 + bh), "", 1);
-			attach(btn);
-			m_slot_btns.push_back(std::move(btn));
-		}
-
-		// Footer buttons: optional pagination on left, LOAD & CANCEL on right
-		int fy0 = h - 44, fy1 = h - 14;
-		if(m_slots.size() > m_slot_btns.size()) {
-			m_prev_btn = make_shared<Button>(IRect(30, fy0, 114, fy1), "< Prev", -1);
-			m_next_btn = make_shared<Button>(IRect(122, fy0, 206, fy1), "Next >", -2);
-			attach(m_prev_btn);
-			attach(m_next_btn);
-		}
-		m_load_btn = make_shared<Button>(IRect(w - 260, fy0, w - 146, fy1), "LOAD", -10);
-		attach(m_load_btn);
-		attach(make_shared<Button>(IRect(w - 138, fy0, w - 28, fy1), "CANCEL", 0));
-
-		refreshPage();
+	LoadSaveDialog(const IRect &rect, vector<string> &slots) : Window(rect), m_slots(slots) {
+		m_screen.open(SaveLoadScreen::Mode::load, false);
 	}
 
 	const char *typeName() const override { return "LoadSaveDialog"; }
 
-	bool onEvent(const Event &event) override {
-		if(event.type == Event::button_clicked) {
-			if(event.value == -1) {
-				if(m_page > 0) {
-					m_page--;
-					refreshPage();
-				}
-				return true;
-			}
-			if(event.value == -2) {
-				int per_page = max(1, (int)m_slot_btns.size());
-				int total_pages = max(1, ((int)m_slots.size() + per_page - 1) / per_page);
-				if(m_page + 1 < total_pages) {
-					m_page++;
-					refreshPage();
-				}
-				return true;
-			}
-			if(event.value == -10) { // LOAD button
-				if(m_selected_idx >= 0 && m_selected_idx < (int)m_slots.size())
-					close(m_selected_idx + 1);
-				return true;
-			}
-			if(event.value > 0) {
-				int slot_idx = m_page * (int)m_slot_btns.size() + (event.value - 1);
-				if(slot_idx >= 0 && slot_idx < (int)m_slots.size()) {
-					if(m_selected_idx == slot_idx) {
-						close(slot_idx + 1);
-					} else {
-						m_selected_idx = slot_idx;
-						refreshPage();
-					}
-				}
-				return true;
-			}
-			close(0);
-			return true;
-		} else if(event.type == Event::escape) {
-			close(0);
-			return true;
+	void process(const InputState &state) override {
+		float2 vp = float2(size());
+		float2 mpos = float2(state.mousePos() - rect().min());
+		m_mouse = mpos;
+		if(state.isMouseButtonDown(InputButton::left))
+			m_screen.mouseDown(mpos, vp);
+		if(state.isMouseButtonUp(InputButton::left))
+			m_screen.mouseUp();
+		m_screen.mouseMove(mpos, vp);
+		if(state.mouseWheelMove())
+			m_screen.wheel(state.mouseWheelMove());
+		for(int key : {(int)InputKey::esc, (int)InputKey::enter, (int)InputKey::kp_enter,
+					   (int)InputKey::backspace})
+			if(state.isKeyDown(key))
+				m_screen.keyDown(key);
+		double now = getTime();
+		m_screen.update(m_last_time > 0.0 ? now - m_last_time : 0.0);
+		m_last_time = now;
+		if(auto req = m_screen.takeRequest()) {
+			m_slots = {req->slot};
+			close(1);
+			return;
 		}
-		return false;
+		if(!m_screen.isOpen())
+			close(0);
 	}
 
-	void drawContents(Canvas2D &out) const override {
-		int w = width(), h = height();
-		FRect r(float2(0, 0), float2(w, h));
-		PVImageView back = res::getGuiTexture("back/saveload");
-		if(!back)
-			back = res::getGuiTexture("back/Menu");
-		if(back) {
-			out.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(r);
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addRect(r, FColor(0.45f, 0.38f, 0.26f, 0.95f));
-		} else {
-			drawWindow(out, IRect({0, 0}, rect().size()), WindowStyle::gui_dark, 3);
-		}
-
-		// Retail yellow stencil title
-		const auto &stencil = res::getFont("transformers_20");
-		stencil.draw(out, float2(30.0f, 16.0f), {Color(255, 200, 0), ColorId::black}, "LOAD GAME");
-
-		// Highlight currently selected slot button
-		int per_page = max(1, (int)m_slot_btns.size());
-		int base = m_page * per_page;
-		if(m_selected_idx >= base && m_selected_idx < base + per_page) {
-			int local = m_selected_idx - base;
-			if(local >= 0 && local < (int)m_slot_btns.size() && m_slot_btns[local]->isVisible()) {
-				IRect br = m_slot_btns[local]->rect();
-				out.setMaterial({});
-				out.addRect(FRect(float(br.x() - 1), float(br.y() - 1), float(br.ex() + 1),
-								  float(br.ey() + 1)),
-							FColor(0.95f, 0.80f, 0.18f, 0.98f));
-			}
-		}
-
-		// Right-side CRT slot details box
-		int dx0 = max(258, w / 2 + 34);
-		int dx1 = w - 28;
-		IRect detail_box(dx0, 66, dx1, h - 62);
-		out.setMaterial({});
-		out.addFilledRect(FRect(detail_box), FColor(0.02f, 0.06f, 0.03f, 0.82f));
-		out.addRect(FRect(detail_box), FColor(0.32f, 0.50f, 0.30f, 0.92f));
-
-		const auto &font = res::getFont(WindowStyle::fonts[0]);
-		float tx = float(detail_box.x() + 12);
-		float ty = float(detail_box.y() + 14);
-		font.draw(out, float2(tx, ty), {Color(255, 200, 0), ColorId::black}, "SELECTED SLOT");
-		ty += 28.0f;
-		if(m_selected_idx >= 0 && m_selected_idx < (int)m_slots.size()) {
-			const string &slot = m_slots[m_selected_idx];
-			string label = slot == "quicksave" ? string("QuickSave (F9)") : slot;
-			font.draw(out, float2(tx, ty), {Color(195, 240, 200), ColorId::black}, label);
-			ty += 26.0f;
-			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
-					  format("Slot % of %", m_selected_idx + 1, (int)m_slots.size()));
-			ty += 30.0f;
-			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
-					  "Click LOAD or click slot");
-			ty += 20.0f;
-			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
-					  "again to resume campaign.");
-		} else {
-			font.draw(out, float2(tx, ty), {Color(150, 195, 155), ColorId::black},
-					  "No save slot selected.");
-		}
-	}
+	void drawContents(Canvas2D &out) const override { m_screen.draw(out, m_mouse); }
 
   private:
-	void refreshPage() {
-		int per_page = max(1, (int)m_slot_btns.size());
-		int total_pages = max(1, ((int)m_slots.size() + per_page - 1) / per_page);
-		m_page = clamp(m_page, 0, total_pages - 1);
-		int base = m_page * per_page;
-
-		for(int r = 0; r < (int)m_slot_btns.size(); r++) {
-			int idx = base + r;
-			if(idx < (int)m_slots.size()) {
-				string label = m_slots[idx] == "quicksave" ? string("QuickSave (F9)") : m_slots[idx];
-				if(idx == m_selected_idx)
-					label = "> " + label;
-				m_slot_btns[r]->setText(label.c_str());
-				m_slot_btns[r]->setVisible(true);
-				m_slot_btns[r]->enable(true);
-			} else {
-				m_slot_btns[r]->setVisible(false);
-				m_slot_btns[r]->enable(false);
-			}
-		}
-		if(m_prev_btn)
-			m_prev_btn->enable(m_page > 0);
-		if(m_next_btn)
-			m_next_btn->enable(m_page + 1 < total_pages);
-		if(m_load_btn)
-			m_load_btn->enable(m_selected_idx >= 0 && m_selected_idx < (int)m_slots.size());
-	}
-
-	vector<string> m_slots;
-	vector<PButton> m_slot_btns;
-	PButton m_prev_btn;
-	PButton m_next_btn;
-	PButton m_load_btn;
-	int m_page = 0;
-	int m_selected_idx = -1;
+	SaveLoadScreen m_screen;
+	vector<string> &m_slots;
+	float2 m_mouse;
+	double m_last_time = 0.0;
 };
 
 }
@@ -2407,6 +2264,7 @@ void MainMenuLoop::launchSavedSlot(const string &slot_name) {
 		attach(m_message_box, true);
 		m_mode = mode_dialog;
 	} else {
+		SaveLoadScreen::setLastUsedSlot(slot_name);
 		m_intro_video.close();
 		stopMusic();
 		m_loaded_from_save = true;
@@ -2450,15 +2308,8 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		} else if(id == 11) { // NEW CAMPAIGN -> Select Character first (matching retail BOS.exe)
 			launchNewCampaign();
 		} else if(id == 12) { // LOAD CAMPAIGN — always open retail back/saveload.zar
-			m_load_slots = SinglePlayerMode::listSaveSlots();
-			int max_w = min(rect().width() - 40, 680);
-			int max_h = min(rect().height() - 40, 510);
-			int bw = min(max_w, (max_h * 4) / 3);
-			int bh = (bw * 3) / 4;
-			int2 box_size(bw, bh);
-			int2 pos = center();
-			m_load_dialog = make_shared<LoadSaveDialog>(
-				IRect(pos - box_size / 2, pos + box_size / 2), m_load_slots);
+			m_load_slots.clear();
+			m_load_dialog = make_shared<LoadSaveDialog>(IRect(rect().size()), m_load_slots);
 			setMenuButtonsVisible(false);
 			attach(m_load_dialog, true);
 			m_mode = mode_dialog;

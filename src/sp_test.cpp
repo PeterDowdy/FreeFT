@@ -976,7 +976,7 @@ struct EndingSolver {
 					if(SoldierRPG *rpg = sp.activeSoldierRPG())
 						rpg->skills[(int)SkillId::science] =
 							max(rpg->skills[(int)SkillId::science], 100);
-					sp.toggleNearbySwitch();
+					sp.toggleNearbySwitch(true);
 					if(getenv("ENDINGS_DEBUG")) {
 						auto &st = vm.objectStates();
 						auto it = st.find(c.p1);

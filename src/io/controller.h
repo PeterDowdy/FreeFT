@@ -19,6 +19,7 @@
 #include <deque>
 #include <functional>
 #include <set>
+#include <fwk/gfx/image.h>
 #include <fwk/sys/input.h>
 
 namespace game {
@@ -31,6 +32,8 @@ class HudTargetInfo;
 }
 
 namespace io {
+
+class SaveLoadScreen;
 
 vector<string> discoverMaps();
 bool mapFileExists(const string &map_name);
@@ -147,6 +150,25 @@ class Controller {
 	void revealWorldFogAround(int page, float2 norm_pos);
 	bool quickSaveCampaign();
 	void quickLoadCampaign();
+	// Retail save / load screen and the save pictures (controller_save_load.cpp)
+	void openSaveScreen(bool load);
+	void closeSaveScreen();
+	void handleSaveScreenInput(const InputEvent &);
+	void requestSaveShot();
+	void updateSaveShot(double time_diff);
+	void submitSaveShot(Canvas2D &frame) const;
+	void drawScene(Canvas2D &) const; // map, lighting and fog of war
+	void drawHudLayers(Canvas2D &, IRect viewport) const;
+	bool performSave(const string &slot, string *error = nullptr);
+	bool performQuickSave();
+	bool loadSaveSlot(const string &slot);
+	Dynamic<SaveLoadScreen> m_save_screen;
+	mutable bool m_save_shot_requested = false, m_save_shot_waiting = false;
+	mutable IRect m_save_shot_view;
+	double m_save_shot_wait = 0.0;
+	Image m_save_shot_preview, m_save_shot_thumb;
+	bool m_quicksave_pending = false;
+	bool m_save_from_world_map = false;
 
 	void openHubModal(HubModal modal);
 	void closeHubModal();
@@ -396,8 +418,6 @@ class Controller {
 	bool m_show_radar_in_crt = true;
 	float m_radar_zoom = 1.0f;
 
-	// Save / Load slots modal cursor (0 = QuickSave, 1..5 = Slot 1..5)
-	int m_save_slot_cursor = 1;
 
 	// Free-roam Midwest world map state
 	bool m_world_fog_revealed[3][10][6] = {};
@@ -510,7 +530,6 @@ class Controller {
 	bool m_tag_picker_open = false;
 	bool handleTagPickerInput(const InputEvent &);
 	void drawTagPicker(Canvas2D &) const;
-	bool confirmSaveSlotAction(char action, int slot);
 	// Perk selection screen (gui/back/Perks.zar, gui_text char_pickPerk), controller_retail_screens.cpp
 	struct PerkWindowState {
 		bool open = false;
@@ -563,7 +582,6 @@ class Controller {
 		std::function<void()> on_yes;
 	};
 	WarningBoxState m_warning_box;
-	char m_save_confirm_granted = 0; // 's' / 'l' / 'd' when the WarningBox was accepted
 	std::array<vector<int>, 5> m_select_groups;
 	int m_default_aim_zone = 1; // retail "default target location" (Head)
 	bool m_formation_key_held = false; // F inverts the Formations option while held

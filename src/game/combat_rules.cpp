@@ -224,9 +224,39 @@ int retailHitChance(const HitChanceParams &p) {
 	chance -= float(p.target_stance_penalty);
 	chance += float(p.other_modifier);
 	chance += float(p.difficulty_modifier);
+	chance += float(retailHitGeometryModifier(p));
 	// The measured points fit to within +-1 with round-to-nearest.
 	int rounded = int(std::floor(chance + 0.5f));
-	return std::clamp(rounded, 0, max_hit_chance);
+	return retailRangeEndScaling(std::clamp(rounded, 0, max_hit_chance), p.distance,
+								 p.max_range_tiles);
+}
+
+int retailHitGeometryModifier(const HitChanceParams &p) {
+	float d = 1.5f * p.distance / world_units_per_retail_tile;
+	int mod = 0;
+	int rays = std::clamp(p.cover_rays_blocked, 0, 4);
+	mod -= rays * 30 / 4;
+	mod -= std::min(20, 5 * std::max(0, p.line_objects));
+	if(p.is_ranged && d < 3.0f) {
+		float f = 1.0f - d * (1.0f / 3.0f);
+		mod -= int(float(p.target_defence_skill) * f * 0.33f);
+	}
+	if(d < 2.0f && p.target_prone)
+		mod += 20;
+	if(p.target_large)
+		mod += 15;
+	// Retail y is in tiles and multiplied by 4, so FreeFT units (4 per tile) are used as is
+	mod += std::clamp(int(p.height_above), 0, 30);
+	return mod;
+}
+
+int retailRangeEndScaling(int chance, float distance, float max_range_tiles) {
+	if(max_range_tiles <= 15.0f)
+		return chance;
+	float r = distance / world_units_per_retail_tile / max_range_tiles;
+	if(r > 0.8f && double(r) < 1.001)
+		return int((1.0f - r) * float(chance) * 5.0f);
+	return chance;
 }
 
 float retailMoveAPPerTile(int stance) {
@@ -347,33 +377,86 @@ const char *aiNatureName(AINature nature) {
 	return s_nature_names[std::clamp((int)nature, 0, ai_nature_count - 1)];
 }
 
-int aiDemeanourWeight(AINature nature, AIEvent event, AIDemeanour d) {
-	int n = std::clamp((int)nature, 0, ai_nature_count - 1);
-	int e = std::clamp((int)event, 0, ai_event_count - 1);
-	int k = std::clamp((int)d, 0, ai_demeanour_count - 1);
-	// Dummy (all-zero preferences) never acts.
-	if(nature == AINature::dummy)
-		return 0;
-	return s_starting[k] + s_vs_nature[n][k] + s_vs_event[e][k];
+int aiStartingWeight(AIDemeanour d) {
+	return s_starting[std::clamp((int)d, 0, ai_demeanour_count - 1)];
 }
 
-AIDemeanour aiChooseDemeanour(AINature nature, AIEvent event, float roll,
-							  const bool allowed[ai_demeanour_count]) {
-	int total = 0;
-	for(int d = 0; d < ai_demeanour_count; d++)
-		if(allowed[d])
-			total += aiDemeanourWeight(nature, event, AIDemeanour(d));
-	if(total <= 0)
-		return AIDemeanour::count;
-	int pick = std::clamp(int(roll * float(total)), 0, total - 1);
+int aiNatureWeight(AINature nature, AIDemeanour d) {
+	return s_vs_nature[std::clamp((int)nature, 0, ai_nature_count - 1)]
+					  [std::clamp((int)d, 0, ai_demeanour_count - 1)];
+}
+
+int aiEventWeight(AIEvent event, AIDemeanour d) {
+	return s_vs_event[std::clamp((int)event, 0, ai_event_count - 1)]
+					 [std::clamp((int)d, 0, ai_demeanour_count - 1)];
+}
+
+float aiDecayFactor(int move_priority) {
+	return std::clamp(float(move_priority - 5) * 0.2f + 1.0f, 0.2f, 1.4f);
+}
+
+void AIDemeanourWeights::init(AINature nature) {
 	for(int d = 0; d < ai_demeanour_count; d++) {
-		if(!allowed[d])
-			continue;
-		pick -= aiDemeanourWeight(nature, event, AIDemeanour(d));
-		if(pick < 0)
-			return AIDemeanour(d);
+		base[d] = float(s_starting[d]) * 0.1f;
+		pref[d] = float(aiNatureWeight(nature, AIDemeanour(d))) * 0.1f;
+		order[d] = d;
 	}
-	return AIDemeanour::count;
+	// 0x51ec5a: a RepairBot's MiscAssistHeal starts at 1.0
+	if(nature == AINature::repair_bot)
+		base[(int)AIDemeanour::misc_assist_heal] = 1.0f;
+	for(int d = 0; d < ai_demeanour_count; d++)
+		cur[d] = base[d];
+	sort();
+}
+
+void AIDemeanourWeights::bump(AIDemeanour d, float x) {
+	int k = (int)d;
+	cur[k] += (1.0f - cur[k]) * (x * pref[k]);
+}
+
+void AIDemeanourWeights::onEvent(AIEvent event, float magnitude) {
+	for(int d = 0; d < ai_demeanour_count; d++) {
+		int w = aiEventWeight(event, AIDemeanour(d));
+		if(w > 0)
+			bump(AIDemeanour(d), float(w) * magnitude * 0.1f);
+	}
+	sort();
+}
+
+static void applyAttackFloor(AIDemeanourWeights &w, bool attack_floor) {
+	float &a = w.cur[(int)AIDemeanour::attack];
+	if(attack_floor && a > 0.5f && a < 0.65f)
+		a = 0.65f;
+}
+
+void AIDemeanourWeights::decay(float seconds, int move_priority, bool attack_floor) {
+	float s = seconds * 0.04f / 7.0f;
+	for(int d = 0; d < ai_demeanour_count; d++) {
+		float f = d == (int)AIDemeanour::move_wander ? 1.0f : aiDecayFactor(move_priority);
+		float v = std::min(cur[d] - f * s, 1.0f);
+		cur[d] = std::max(base[d], v);
+	}
+	applyAttackFloor(*this, attack_floor);
+	sort();
+}
+
+void AIDemeanourWeights::reset(AIDemeanour d, bool attack_floor) {
+	cur[(int)d] = base[(int)d];
+	if(d == AIDemeanour::attack)
+		applyAttackFloor(*this, attack_floor);
+	sort();
+}
+
+void AIDemeanourWeights::sort() {
+	// 0x51f700: insertion sort, an element moves up only past strictly smaller weights
+	for(int i = 1; i < ai_demeanour_count; i++) {
+		int v = order[i], j = i;
+		while(j > 0 && cur[v] > cur[order[j - 1]]) {
+			order[j] = order[j - 1];
+			j--;
+		}
+		order[j] = v;
+	}
 }
 
 }

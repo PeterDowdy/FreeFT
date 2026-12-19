@@ -188,14 +188,21 @@ void WorldFogOfWar::reset() {
 void WorldFogOfWar::revealAround(float2 norm_pos, bool has_scout) {
 	int c0 = clamp((int)std::floor(clamp01(norm_pos.x) * kCols), 0, kCols - 1);
 	int r0 = clamp((int)std::floor(clamp01(norm_pos.y) * kRows), 0, kRows - 1);
-	int rad = has_scout ? 2 : 1;
-	for(int r = max(0, r0 - rad); r <= min(kRows - 1, r0 + rad); r++)
-		for(int c = max(0, c0 - rad); c <= min(kCols - 1, c0 + rad); c++)
-			cells[r][c] = 1.0f;
+	// 0x6a3e60: seen (1) within 1 (2 with Scout), explored (2) within 0 (1 with Scout)
+	int seen_rad = has_scout ? 2 : 1, explored_rad = has_scout ? 1 : 0;
+	for(int r = max(0, r0 - seen_rad); r <= min(kRows - 1, r0 + seen_rad); r++)
+		for(int c = max(0, c0 - seen_rad); c <= min(kCols - 1, c0 + seen_rad); c++) {
+			bool explored = std::abs(r - r0) <= explored_rad && std::abs(c - c0) <= explored_rad;
+			cells[r][c] = max(cells[r][c], explored ? 1.0f : 0.5f);
+		}
 }
 
 bool WorldFogOfWar::isExplored(int col, int row) const {
-	return col >= 0 && row >= 0 && col < kCols && row < kRows && cells[row][col] > 0.5f;
+	return col >= 0 && row >= 0 && col < kCols && row < kRows && cells[row][col] > 0.25f;
+}
+
+bool WorldFogOfWar::isFullyExplored(int col, int row) const {
+	return col >= 0 && row >= 0 && col < kCols && row < kRows && cells[row][col] > 0.75f;
 }
 
 float WorldFogOfWar::sampleVisibility(float2 norm_pos) const {
