@@ -1179,7 +1179,7 @@ static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const
 	}
 	canvas.setMaterial({});
 	res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
-		.draw(canvas, FRect(done_btn.x() + led_w + 2.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
+		.draw(canvas, FRect(done_btn.x() + 32.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
 			  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
 			  locale::get("genericGui_done", "DONE"));
 	return true;
@@ -9429,7 +9429,9 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 
 	float s = box.width() / 402.0f;
-	FRect crt(box.x() + 20.0f * s, box.y() + 30.0f * s, box.ex() - 20.0f * s, box.y() + 126.0f * s);
+	// r4_encounter_raiders: the two lines start at box y 63 and 74 (11 px apart), centred on
+	// x 200, in (252,156,72)
+	FRect crt(box.x() + 20.0f * s, box.y() + 30.0f * s, box.ex() - 20.0f * s, box.y() + 118.0f * s);
 	string body = stdFormat("%s\n%s?", locale::get("encounter_confirm", "Do you wish to encounter:"),
 							m_encounter_label.c_str());
 	// Each line centred, as retail prints it
@@ -9440,11 +9442,11 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 		else
 			lines.back().push_back(c);
 	}
-	float line_h = font.lineHeight();
-	float y0 = crt.center().y - line_h * lines.size() * 0.5f;
+	float line_h = font.lineHeight() + 1.0f;
+	float y0 = std::floor(crt.center().y - line_h * lines.size() * 0.5f);
 	for(int l = 0; l < (int)lines.size(); l++)
 		font.draw(canvas, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
-				  {Color(232, 160, 96), ColorId::black, HAlign::center, VAlign::center}, lines[l]);
+				  {Color(252, 156, 72), ColorId::black, HAlign::center, VAlign::top}, lines[l]);
 
 	for(int b = 0; b < 2; b++) {
 		FRect btn = encounterPromptButtonRect(box, b);
@@ -9461,9 +9463,9 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 		}
 		canvas.setMaterial({});
 		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-		btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
-				  {hovered ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
-				   HAlign::center, VAlign::center},
+		// r4_encounter_raiders: the label starts 32 px into the plate, #E6C84B
+		btn_font.draw(canvas, FRect(btn.x() + 32.0f * s, btn.y(), btn.ex() - 2.0f, btn.ey()),
+				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
 				  b == 0 ? locale::get("genericGui_yes", "YES") : locale::get("genericGui_no", "NO"));
 	}
 }
