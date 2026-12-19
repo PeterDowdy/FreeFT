@@ -114,6 +114,12 @@ struct SoldierRPG {
 	int level_hp = -1;
 	// Retail levSincePerk counter; new characters start at 1 (exe 0x607bf9)
 	int levels_since_perk = 1;
+	// Retail actor ESH `missionscom`: +1 for each "Mission Complete" trigger action (the player's
+	// own character always, other squad members with a 25% chance; BOS.exe 0x56ce20).
+	int missions_completed = 0;
+	// Retail actor ESH `Rank` of a recruit (rank index); -1 = the player's own character, whose
+	// rank is computed from CH, missionscom and reputation (character_rules playerRankIndex).
+	int esh_rank = -1;
 	// Retail skills = SPECIAL formula + tags + traits + bought (see character_rules.h);
 	// these defaults are the formula values for the default 6/6/6/5/6/7/5 soldier.
 	int skills[skill_count] = {33, 14, 14, 56, 46, 28, 54, 12, 21,
@@ -255,6 +261,7 @@ struct CampaignState {
 	std::map<string, int> global_vars;
 	int campaign_days = 1;
 	int campaign_hours = 8;
+	int campaign_minutes = 0; // retail clock runs in 20-minute world-map steps
 	float world_map_return_x = -1.0f;
 	float world_map_return_y = -1.0f;
 	vector<string> seen_special_encounters;
@@ -345,6 +352,10 @@ class SinglePlayerMode : public GameMode {
 	int activeBarterSkill() const;
 	string brotherhoodRank() const;
 	int brotherhoodRankIndex() const;
+	// Retail rank of one soldier (computed live; BOS.exe 0x56cae0)
+	int soldierRankIndex(const SoldierRPG &rpg) const;
+	// Retail "Mission Complete" action: missionscom for the squad (BOS.exe 0x68a4ac)
+	void creditMissionComplete();
 	vector<string> unlockedQuartermasterItems() const;
 	string consumePendingGuiOpen();
 	bool repairCampaignVehicle();
@@ -356,6 +367,23 @@ class SinglePlayerMode : public GameMode {
 	bool storeInVehicleTrunk(int inv_idx);
 	bool takeFromVehicleTrunk(int trunk_idx);
 	string pickRegionalRandomEncounter() const;
+
+	// Retail world-map travel (BOS.exe; game/world_map.h). worldMapEntered() adds the 20 minutes
+	// of entering / loading the map. beginWorldMapTravel() starts a leg of `leg_px` retail map
+	// pixels; worldMapTravelStep() moves `px` further along it, advancing the clock 20 minutes
+	// per retail frame and rolling random encounters per frame. When `fired`, travel stops: if
+	// `ask`, show "Do you wish to encounter: <label>?" (YES loads `map`, NO resumes travel);
+	// otherwise load `map` at once. The chosen forces are queued in pending_encounter_force.
+	struct WorldMapEncounter {
+		bool fired = false;
+		bool ask = false;
+		string map;
+		string label;
+	};
+	void worldMapEntered();
+	void beginWorldMapTravel(const string &from_map, const string &to_map, float leg_px);
+	WorldMapEncounter worldMapTravelStep(float px);
+	void advanceCampaignMinutes(int minutes);
 	bool tryTriggerSpecialEncounter(string &out_title, string &out_desc,
 									string *out_map_file = nullptr);
 	WorldFogOfWar &worldFogOfWar() { return campaignState().world_fow; }
@@ -497,6 +525,8 @@ class SinglePlayerMode : public GameMode {
 	void pushToast(string msg);
 	// Night by the campaign clock (Night Person, Ghost, Night Vision)
 	bool isNight() const;
+	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor)
+	float hitLightFactor(EntityRef attacker) const;
 	void updateNightPerson(SoldierRPG &);
 	string consumeToast();
 	int remainingObjectives() const;
@@ -647,6 +677,8 @@ class SinglePlayerMode : public GameMode {
 	double m_enemy_unit_timer = 0.0;
 	double m_enemy_unit_elapsed = 0.0;
 	float m_travel_hour_accum = 0.0f;
+	float m_wm_leg_px = 0.0f, m_wm_travelled_px = 0.0f, m_wm_frame_accum = 0.0f;
+	float m_wm_from_radius = 0.0f, m_wm_to_radius = 0.0f;
 	vector<int> m_itb_pc_queue;
 	int m_itb_pc_idx = 0;
 	vector<EntityRef> m_itb_unified_queue;
@@ -666,6 +698,17 @@ class SinglePlayerMode : public GameMode {
 	bool m_fast_tb = false;
 	bool m_in_combat = false;
 	double m_combat_quiet_time = 0.0;
+	// Hostiles that took part in the current combat: retail combat does not end while one of
+	// them lives, even out of sight (FINDINGS R3.6).
+	vector<EntityRef> m_combat_engaged;
+	// Hostiles left in view by END CMBT: they do not restart combat until they attack.
+	vector<EntityRef> m_end_combat_ignored;
+	// Retail kill XP earned in turn-based mode, paid when the game returns to real time
+	// (Squad::OnKill 0x4e0617 pools it while the TB flag is set; 0x5071c5 flushes it).
+	int m_tb_kill_xp_pool = 0;
+	void noteEngagedHostiles();
+	bool engagedHostileAlive() const;
+	void flushTBKillXP();
 	void updateCombatState(double time_diff);
 	CombatMode preferredCombatMode() const;
 	// STB: index one past the last queue entry of the current enemy squad.

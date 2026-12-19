@@ -224,15 +224,9 @@ static bool isOneHandedWeapon(const Weapon &weapon) {
 		   wc == WeaponClass::unarmed;
 }
 
-static int brotherhoodRankIndexForLevel(int level) { return retail::rankIndexForLevel(level); }
-
 static int brotherhoodRankIndexForName(const string &rank_name) {
 	int idx = retail::rankIndex(rank_name);
 	return idx < 0 ? 1 : idx;
-}
-
-static string brotherhoodRankForLevel(int level) {
-	return retail::rankName(brotherhoodRankIndexForLevel(level));
 }
 
 static int skillIndexByName(const string &name) {
@@ -660,6 +654,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "  <seen_movie>" << xmlEscape(movie) << "</seen_movie>\n";
 	file << "  <campaign_days>" << state.campaign_days << "</campaign_days>\n";
 	file << "  <campaign_hours>" << state.campaign_hours << "</campaign_hours>\n";
+	if(state.campaign_minutes != 0)
+		file << "  <campaign_minutes>" << state.campaign_minutes << "</campaign_minutes>\n";
 	file << "  <world_map_return_x>" << state.world_map_return_x << "</world_map_return_x>\n";
 	file << "  <world_map_return_y>" << state.world_map_return_y << "</world_map_return_y>\n";
 	if(!state.seen_special_encounters.empty()) {
@@ -702,6 +698,10 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		if(s.level_hp >= 0)
 			file << "      <level_hp>" << s.level_hp << "</level_hp>\n";
 		file << "      <levels_since_perk>" << s.levels_since_perk << "</levels_since_perk>\n";
+		if(s.missions_completed != 0)
+			file << "      <missionscom>" << s.missions_completed << "</missionscom>\n";
+		if(s.esh_rank >= 0)
+			file << "      <esh_rank>" << s.esh_rank << "</esh_rank>\n";
 		file << "      <skills>";
 		for(int i = 0; i < SoldierRPG::skill_count; i++) {
 			if(i > 0)
@@ -999,6 +999,10 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				parseIntStrict(val, cur_soldier.level_hp);
 			} else if(extractXmlTag(line, "levels_since_perk", val)) {
 				parseIntStrict(val, cur_soldier.levels_since_perk);
+			} else if(extractXmlTag(line, "missionscom", val)) {
+				parseIntStrict(val, cur_soldier.missions_completed);
+			} else if(extractXmlTag(line, "esh_rank", val)) {
+				parseIntStrict(val, cur_soldier.esh_rank);
 			} else if(extractXmlTag(line, "skills", val)) {
 				std::istringstream iss(val);
 				for(int i = 0; i < SoldierRPG::skill_count; i++) {
@@ -1156,6 +1160,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			parseIntStrict(val, loaded.campaign_days);
 		} else if(extractXmlTag(line, "campaign_hours", val)) {
 			parseIntStrict(val, loaded.campaign_hours);
+		} else if(extractXmlTag(line, "campaign_minutes", val)) {
+			parseIntStrict(val, loaded.campaign_minutes);
 		} else if(extractXmlTag(line, "world_map_return_x", val)) {
 			parseFloatStrict(val, loaded.world_map_return_x);
 		} else if(extractXmlTag(line, "world_map_return_y", val)) {
@@ -1596,7 +1602,11 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	if(startsWithIgnoreCase(map_name, "missiony")) {
 		auto &camp = campaignState();
 		if(!camp.pending_encounter_force.empty()) {
-			spawnRandomForce(camp.pending_encounter_force, std::rand());
+			// One or more forces ("Raiders and Wolves and Cockroaches"), ';'-separated
+			std::istringstream forces(camp.pending_encounter_force);
+			for(string name; std::getline(forces, name, ';');)
+				if(!name.empty())
+					spawnRandomForce(name, std::rand());
 			camp.pending_encounter_force.clear();
 		}
 	}
@@ -1723,6 +1733,7 @@ void SinglePlayerMode::applyRetailRecruitStats(SoldierRPG &rpg, const RetailRecr
 	rpg.intel = rr.special[4];
 	rpg.agi = rr.special[5];
 	rpg.lck = rr.special[6];
+	rpg.esh_rank = rr.rank_idx;
 	if(!rr.race.empty())
 		rpg.race = rr.race;
 	if(!rr.actor_proto.empty())
@@ -2038,8 +2049,6 @@ float SinglePlayerMode::rpgAccuracyMultiplier(EntityRef ref, const Weapon &weapo
 			mult *= 1.10f;
 		if(hasPerkName(*rpg, "Team Player") && hasNearbySquadmate(ref, 15.0f))
 			mult *= 1.10f;
-		if(isNight() && hasPerkName(*rpg, "Night Vision"))
-			mult *= 1.10f;
 		if(rpg->voodoo_timer > 0.0)
 			mult *= 1.10f;
 		if(rpg->healing_powder_timer > 0.0)
@@ -2169,6 +2178,11 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	   rpg->mutie_timer <= 0.0)
 		mult *= hasPerkName(*rpg, "Psychotic") ? 1.05f : 1.10f; // Psychotic: withdrawal halved
 	return clamp(mult, 0.35f, 1.40f);
+}
+
+float SinglePlayerMode::hitLightFactor(EntityRef attacker) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(attacker);
+	return retailLightFactor(isNight(), rpg ? perkRank(*rpg, "Night Vision") : 0);
 }
 
 bool SinglePlayerMode::isNight() const {
@@ -2658,26 +2672,28 @@ int SinglePlayerMode::itemSellPrice(const Item &item) const {
 	return max(1, price);
 }
 
+// Retail rank is not stored: BOS.exe 0x56cae0 recomputes it from Charisma, missionscom,
+// reputation and Brown Noser whenever it is shown (FINDINGS R3.2: setting XP / level had no
+// effect). Reputation is per actor in retail; FreeFT keeps one campaign value (karma), which
+// is the player character's. The leader (squad_roster[0]) is the player character.
+int SinglePlayerMode::soldierRankIndex(const SoldierRPG &rpg) const {
+	int brown_noser = perkRank(rpg, "Brown Noser");
+	if(rpg.esh_rank >= 0)
+		return retail::recruitRankIndex(rpg.esh_rank, rpg.missions_completed, brown_noser);
+	return retail::playerRankIndex(rpg.cha, rpg.missions_completed, campaignState().karma,
+								   brown_noser);
+}
+
 string SinglePlayerMode::brotherhoodRank() const {
-	const auto &state = campaignState();
-	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
-	auto it = state.soldiers.find(leader_name);
-	if(it != state.soldiers.end()) {
-		// Brown Noser: one extra promotion per rank
-		int idx = brotherhoodRankIndexForLevel(it->second.level) + perkRank(it->second, "Brown Noser");
-		return retail::rankName(min(idx, retail::rank_count - 1));
-	}
-	return state.rank.empty() ? string("Initiate") : state.rank;
+	return retail::rankName(brotherhoodRankIndex());
 }
 
 int SinglePlayerMode::brotherhoodRankIndex() const {
 	const auto &state = campaignState();
 	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
 	auto it = state.soldiers.find(leader_name);
-	if(it != state.soldiers.end()) {
-		int idx = brotherhoodRankIndexForLevel(it->second.level) + perkRank(it->second, "Brown Noser");
-		return min(idx, retail::rank_count - 1);
-	}
+	if(it != state.soldiers.end())
+		return soldierRankIndex(it->second);
 	return brotherhoodRankIndexForName(state.rank);
 }
 
@@ -2895,6 +2911,110 @@ bool SinglePlayerMode::takeFromVehicleTrunk(int trunk_idx) {
 	trunk.erase(trunk.begin() + trunk_idx);
 	pushToast("Took " + label + " from vehicle trunk.");
 	return true;
+}
+
+void SinglePlayerMode::advanceCampaignMinutes(int minutes) {
+	if(minutes <= 0)
+		return;
+	auto &state = campaignState();
+	state.campaign_minutes += minutes;
+	int hours = state.campaign_minutes / 60;
+	state.campaign_minutes %= 60;
+	if(hours > 0) {
+		state.campaign_hours += hours;
+		while(state.campaign_hours >= 24) {
+			state.campaign_hours -= 24;
+			state.campaign_days++;
+		}
+	}
+	advanceSquadGameTime(minutes * 60.0);
+}
+
+void SinglePlayerMode::worldMapEntered() {
+	// BOS.exe 0x6b56ac: the clock widget's constructor adds one 20-minute step (FINDINGS R3.3:
+	// 06:51 save -> 07:11 on load)
+	advanceCampaignMinutes(retail_wm_minutes_per_frame);
+}
+
+void SinglePlayerMode::beginWorldMapTravel(const string &from_map, const string &to_map,
+										   float leg_px) {
+	m_wm_leg_px = max(0.0f, leg_px);
+	m_wm_travelled_px = 0.0f;
+	m_wm_frame_accum = 0.0f;
+	auto radiusOf = [](const string &map) {
+		const retail::Location *loc = retail::findLocationByMap(map);
+		return loc ? float(loc->radius) : 0.0f;
+	};
+	m_wm_from_radius = radiusOf(from_map);
+	m_wm_to_radius = radiusOf(to_map);
+}
+
+SinglePlayerMode::WorldMapEncounter SinglePlayerMode::worldMapTravelStep(float px) {
+	WorldMapEncounter out;
+	auto &state = campaignState();
+	bool pathfinder = false;
+	int best_outdoorsman = 0;
+	for(const auto &name : state.squad_roster) {
+		auto it = state.soldiers.find(name);
+		if(it == state.soldiers.end() || it->second.kia)
+			continue;
+		pathfinder |= perkRank(it->second, "Pathfinder") > 0;
+		// [wm+0x1c]: the highest Outdoorsman in the squad (0x6a35c6)
+		best_outdoorsman = max(best_outdoorsman, it->second.skills[(int)SkillId::outdoorsman]);
+	}
+	float v = retailWorldMapVehicleSpeed(state.vehicle);
+	float frames_per_px = retailWorldMapFramesPerPixel(v, pathfinder);
+	float speed = retailWorldMapSpeedFactor(v, pathfinder);
+	auto rand01 = [] { return float(std::rand() & 0x7fff) * (1.0f / 32768.0f); };
+
+	m_wm_frame_accum += max(0.0f, px) * frames_per_px;
+	while(m_wm_frame_accum >= 1.0f) {
+		m_wm_frame_accum -= 1.0f;
+		m_wm_travelled_px += 1.0f / frames_per_px;
+		advanceCampaignMinutes(retail_wm_minutes_per_frame); // 0x6b5a00
+		// 0x6bad00: no rolls within a location's radius + 5 px
+		if(m_wm_travelled_px <= m_wm_from_radius + 5.0f ||
+		   m_wm_leg_px - m_wm_travelled_px <= m_wm_to_radius + 5.0f)
+			continue;
+		if(rand01() >= retailEncounterChancePerFrame(speed))
+			continue;
+		vector<const retail::Force *> forces;
+		if(const retail::Force *f = retail::pickForce(state.random_force_enabled, std::rand()))
+			forces.push_back(f);
+		if(forces.empty())
+			continue;
+		for(int extra = 0; extra < 4; extra++)
+			if(rand01() < retailExtraForceChance())
+				if(const retail::Force *f =
+					   retail::pickForce(state.random_force_enabled, std::rand()))
+					forces.push_back(f);
+		string map;
+		for(int attempt = 0; attempt < 8 && map.empty(); attempt++) {
+			string cand = retail::pickLandscape(std::rand());
+			if(!cand.empty() && std::filesystem::exists("data/maps/" + cand))
+				map = cand;
+		}
+		if(map.empty())
+			continue;
+		bool all_good = true;
+		string names, label;
+		for(const auto *f : forces) {
+			all_good &= string(f->align) == "good";
+			names += (names.empty() ? "" : ";") + string(f->name);
+			string display = locale::get(f->name, f->name);
+			if(label.find(display) == string::npos)
+				label += (label.empty() ? "" : string(locale::get("encounter_forceSeperator", " and "))) +
+						 display;
+		}
+		state.pending_encounter_force = names;
+		out.fired = true;
+		out.map = map;
+		out.label = label;
+		out.ask = retailEncounterAsks(std::rand() & 0x7fff, best_outdoorsman, all_good);
+		m_wm_frame_accum = 0.0f;
+		break;
+	}
+	return out;
 }
 
 string SinglePlayerMode::pickRegionalRandomEncounter() const {
@@ -3269,6 +3389,27 @@ void SinglePlayerMode::markMissionComplete(const string &mission_key) {
 	auto &completed = campaignState().completed_missions;
 	if(completed.insert(map).second)
 		printf("Campaign: %s complete (%s)\n", map.c_str(), mission_key.c_str());
+	creditMissionComplete();
+}
+
+void SinglePlayerMode::creditMissionComplete() {
+	// Retail ActionMissionComplete (0x68a4ac) calls Actor::IncMissionsCom (0x56ce20) on every
+	// squad member, every time the action runs, even for a mission already complete: the
+	// player's own character always gains 1; others (alive) only when rand/32768 > 0.75.
+	// Both the mission's own trigger and the bunker's CVAR trigger run it, so each campaign
+	// mission counts twice (FINDINGS R3.2; kept).
+	auto &state = campaignState();
+	for(const auto &name : state.squad_roster) {
+		auto it = state.soldiers.find(name);
+		if(it == state.soldiers.end())
+			continue;
+		SoldierRPG &rpg = it->second;
+		if(rpg.esh_rank < 0)
+			rpg.missions_completed++;
+		else if(!rpg.kia && float(std::rand() & 0x7fff) * (1.0f / 32768.0f) > 0.75f)
+			rpg.missions_completed++;
+	}
+	state.rank = brotherhoodRank();
 }
 
 void SinglePlayerMode::requestWorldMap() {
@@ -3517,11 +3658,8 @@ void SinglePlayerMode::awardXP(int amount, const char *reason, EntityRef only) {
 			highest_level = rpg.level;
 	}
 
-	string new_rank = brotherhoodRank();
-	if(new_rank != state.rank) {
-		state.rank = new_rank;
-		pushToast("Promoted to Brotherhood " + new_rank + "!");
-	}
+	// Rank no longer follows XP (retail: Charisma, missionscom and reputation; see
+	// soldierRankIndex), so there is no promotion on a level-up.
 
 	if(!leveled_any && reason && reason[0] != '\0')
 		pushToast("+" + std::to_string(base_amount) + " XP (" + string(reason) + ")");
@@ -4181,6 +4319,10 @@ bool SinglePlayerMode::detectHostilities() const {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
 		if(!ent || ent->isDead() || ent->factionId() <= 0)
 			continue;
+		if(std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref()) !=
+			   m_end_combat_ignored.end() &&
+		   ent->currentOrder() != OrderTypeId::attack)
+			continue;
 		if(const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI())) {
 			EntityRef tref = brain->target();
 			const ThinkingEntity *tgt = tref ? m_world.refEntity<ThinkingEntity>(tref) : nullptr;
@@ -4191,6 +4333,41 @@ bool SinglePlayerMode::detectHostilities() const {
 	// A PC attacking a hostile engages it (its brain targets the attacker on impact), so PC
 	// attacks are covered by the check above; shooting at empty ground starts no combat.
 	return false;
+}
+
+void SinglePlayerMode::noteEngagedHostiles() {
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
+		if(!ent || ent->isDead() || ent->factionId() <= 0)
+			continue;
+		const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI());
+		const ThinkingEntity *tgt =
+			brain && brain->target() ? m_world.refEntity<ThinkingEntity>(brain->target()) : nullptr;
+		if(!tgt || tgt->isDead() || tgt->factionId() != 0)
+			continue;
+		if(std::find(m_combat_engaged.begin(), m_combat_engaged.end(), ent->ref()) ==
+		   m_combat_engaged.end())
+			m_combat_engaged.push_back(ent->ref());
+		auto ig = std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ent->ref());
+		if(ig != m_end_combat_ignored.end() && ent->currentOrder() == OrderTypeId::attack)
+			m_end_combat_ignored.erase(ig);
+	}
+}
+
+bool SinglePlayerMode::engagedHostileAlive() const {
+	for(const EntityRef &ref : m_combat_engaged) {
+		const Actor *actor = m_world.refEntity<Actor>(ref);
+		if(actor && !actor->isDead() && !actor->isDying() && actor->factionId() > 0)
+			return true;
+	}
+	return false;
+}
+
+void SinglePlayerMode::flushTBKillXP() {
+	int pool = m_tb_kill_xp_pool;
+	m_tb_kill_xp_pool = 0;
+	if(pool > 0)
+		awardKillXP(pool);
 }
 
 void SinglePlayerMode::updateCombatState(double time_diff) {
@@ -4204,6 +4381,7 @@ void SinglePlayerMode::updateCombatState(double time_diff) {
 				setCombatMode(preferredCombatMode());
 			}
 		}
+		noteEngagedHostiles();
 		return;
 	}
 	if(!m_in_combat) {
@@ -4212,10 +4390,17 @@ void SinglePlayerMode::updateCombatState(double time_diff) {
 			setCombatMode(CombatMode::ctb);
 		return;
 	}
+	// MEASURED (FINDINGS R3.6): an engaged hostile that leaves sight (its brain drops the
+	// target) does not end combat; it lasts until the engaged hostiles are dead or END CMBT.
+	if(engagedHostileAlive()) {
+		m_combat_quiet_time = 0.0;
+		return;
+	}
 	m_combat_quiet_time += time_diff;
 	// MEASURED (FINDINGS §14): back to real time within ~1 s of the last enemy dying.
 	if(m_combat_quiet_time >= retail_end_combat_delay && !m_enemy_turn) {
 		m_in_combat = false;
+		m_combat_engaged.clear();
 		if(isTurnBasedMode(combatMode())) {
 			setCombatMode(CombatMode::ctb);
 			pushToast("Combat over");
@@ -4226,19 +4411,39 @@ void SinglePlayerMode::updateCombatState(double time_diff) {
 bool SinglePlayerMode::requestEndCombat() {
 	if(m_enemy_turn)
 		return false;
-	if(!detectHostilities()) {
-		m_in_combat = false;
-		m_combat_quiet_time = 0.0;
-		if(isTurnBasedMode(combatMode()))
-			setCombatMode(CombatMode::ctb);
-		pushToast("Combat ended");
-		return true;
+	// MEASURED (FINDINGS R3.6): END CMBT ends combat at once, even with a hostile in plain view,
+	// which then stays passive in real time. Not measured: a hostile that is actively attacking;
+	// for that case FreeFT keeps the manual's "if other critters wish to continue, your turn
+	// ends" (Manual p.18).
+	vector<EntityRef> in_view;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
+		if(!ent || ent->isDead() || ent->factionId() <= 0)
+			continue;
+		const auto *brain = dynamic_cast<const ActorBrain *>(ent->AI());
+		const ThinkingEntity *tgt =
+			brain && brain->target() ? m_world.refEntity<ThinkingEntity>(brain->target()) : nullptr;
+		if(!tgt || tgt->isDead() || tgt->factionId() != 0)
+			continue;
+		if(ent->currentOrder() == OrderTypeId::attack) {
+			pushToast("Enemies wish to continue the fight");
+			if(isTurnBasedMode(combatMode()))
+				endTurn();
+			return false;
+		}
+		in_view.push_back(ent->ref());
 	}
-	// "if other critters wish to continue, your turn ends"
-	pushToast("Enemies wish to continue the fight");
+	for(const EntityRef &ref : in_view)
+		if(std::find(m_end_combat_ignored.begin(), m_end_combat_ignored.end(), ref) ==
+		   m_end_combat_ignored.end())
+			m_end_combat_ignored.push_back(ref);
+	m_in_combat = false;
+	m_combat_quiet_time = 0.0;
+	m_combat_engaged.clear();
 	if(isTurnBasedMode(combatMode()))
-		endTurn();
-	return false;
+		setCombatMode(CombatMode::ctb);
+	pushToast("Combat ended");
+	return true;
 }
 
 void SinglePlayerMode::setCombatMode(CombatMode mode) {
@@ -4246,6 +4451,7 @@ void SinglePlayerMode::setCombatMode(CombatMode mode) {
 		mode = CombatMode::ctb; // retail has no AP-free combat mode
 	campaignState().combat_mode = mode;
 	if(!isTurnBasedMode(mode)) {
+		flushTBKillXP();
 		m_enemy_turn = false;
 		m_enemy_turn_timer = 0.0;
 		m_enemy_turn_queue.clear();
@@ -6153,6 +6359,7 @@ void SinglePlayerMode::syncSquadToCampaignState() {
 	auto client_it = m_clients.find(0);
 	if(client_it == m_clients.end())
 		return;
+	flushTBKillXP(); // leaving the map returns the game to real time
 
 	for(const auto &pc_entry : client_it->second.pcs) {
 		const Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
@@ -7629,7 +7836,11 @@ void SinglePlayerMode::tick(double time_diff) {
 			kill_xp += retailKillXP(*actor);
 		}
 	}
-	if(kill_xp > 0)
+	// Retail pools TB kill XP until combat ends ("Gained N experience points" on the way back
+	// to real time, FINDINGS R3.6; Squad::OnKill 0x4e061c).
+	if(kill_xp > 0 && isTurnBasedMode(combatMode()))
+		m_tb_kill_xp_pool += kill_xp;
+	else if(kill_xp > 0)
 		awardKillXP(kill_xp);
 
 	if(is_mission && living_vips < m_living_vips)

@@ -83,9 +83,13 @@ namespace retail {
 	constexpr int rank_count = 14;
 	const char *rankName(int idx);
 	int rankIndex(const string &name); // -1 if not a retail rank
-	// FreeFT promotion placeholder (retail promotions are scripted): Initiate at L1, one rank
-	// every 2 levels up to General at L25
-	int rankIndexForLevel(int level);
+	// Retail rank, computed live (BOS.exe Actor rank update 0x56cae0; FINDINGS R3.2):
+	// the player's own character:
+	//   clamp(trunc((trunc(CH/2) + missionscom + clamp(trunc(Rep/300), -3, 3) - 1) / 2)
+	//         + Brown Noser, 1, 13)
+	// any other unit (recruits): clamp(trunc(ESH Rank + missionscom * 0.5) + Brown Noser, 1, 13).
+	int playerRankIndex(int charisma, int missions_completed, int reputation, int brown_noser);
+	int recruitRankIndex(int esh_rank, int missions_completed, int brown_noser);
 	// Recruit tier (bunker_roster min_rank_idx 0..5) -> required rank index
 	int recruitTierRankIndex(int tier);
 	// Reputation title (exe @0x4a8f6c, lookup 0x2300b0)

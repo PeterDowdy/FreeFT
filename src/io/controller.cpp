@@ -1790,6 +1790,8 @@ void Controller::openHubModal(HubModal modal) {
 	m_pipboy_is_premission = false;
 	m_drag_selecting = false;
 	m_cc_editing_name = false;
+	if(modal == HubModal::world_map && m_hub_modal != HubModal::world_map)
+		singlePlayerMode()->worldMapEntered(); // retail: +20 min on entering the world map
 	m_hub_modal = modal;
 	m_modal_status.clear();
 	if(modal != HubModal::encounter_prompt) {
@@ -2434,6 +2436,17 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			m_travel_encounter_checked = false;
 			m_encounter_map.clear();
 			m_travel_active = true;
+			{
+				// Leg length in retail map pixels (the page nodes are bos.cam positions)
+				int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
+				int from_i = clamp(m_travel_from_idx, 0, s_world_map_nodes_per_page - 1);
+				const auto &src = s_world_map_pages[page][from_i];
+				float2 delta = (float2(dest.nx, dest.ny) - float2(src.nx, src.ny)) *
+							   s_world_map_views[page].size() *
+							   float2(game::retail::world_map_width, game::retail::world_map_height);
+				m_travel_leg_px = length(delta);
+				sp->beginWorldMapTravel(src.map_file, dest.map_file, m_travel_leg_px);
+			}
 			m_modal_status = stdFormat("Traveling to %s...", dest.name);
 		};
 
@@ -2913,31 +2926,14 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_requested_map = enc_map;
 		};
 		auto evadeEncounter = [&]() {
-			int outdoorsman = 30;
-			int luck = 5;
-			if(const auto *rpg = asPtr(sp->activeSoldierRPG())) {
-				luck = rpg->lck;
-				for(int i = 0; i < rpg->skill_count; i++) {
-					if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") != string::npos) {
-						outdoorsman = rpg->skills[i];
-						break;
-					}
-				}
-			}
-			if(!game::rollOutdoorsmanAvoid(outdoorsman, luck)) {
-				showHudNotification(
-					stdFormat("Evade FAILED! (Outdoorsman %d, LCK %d) Ambushed!", outdoorsman,
-							  luck));
-				engageEncounter();
-				return;
-			}
+			// Retail NO (0x6bcde3): travel simply resumes; the Outdoorsman check happened
+			// before the prompt (SinglePlayerMode::worldMapTravelStep).
+			sp->campaignState().pending_encounter_force.clear();
 			if(!m_travel_target_map.empty()) {
 				m_hub_modal = HubModal::world_map;
 				m_travel_active = true;
 				m_encounter_map.clear();
-				m_modal_status =
-					stdFormat("Evaded encounter! (Outdoorsman %d, LCK %d) Resuming route...",
-							  outdoorsman, luck);
+				m_modal_status.clear();
 			} else {
 				closeHubModal();
 			}
@@ -5608,43 +5604,34 @@ void Controller::update(double time_diff) {
 		float2 p1(s_world_map_pages[page][to_i].nx, s_world_map_pages[page][to_i].ny);
 		float2 cur_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
 		revealWorldFogAround(m_world_map_page, cur_pos);
+		float prev_progress = m_travel_progress;
 		m_travel_progress += dt / 0.7f;
-		if(m_travel_progress >= 0.5f && !m_travel_encounter_checked) {
-			m_travel_encounter_checked = true;
-			string sp_title, sp_desc, enc_map;
-			if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
-				m_travel_active = false;
-				if(!enc_map.empty() && !mapFileExists(enc_map))
-					enc_map.clear();
-				m_dialogue_launch_map = enc_map;
-				showDialogue(std::move(sp_title), std::move(sp_desc));
-			} else {
-				auto enc_maps = discoverRandomEncounterMaps();
-				string regional = sp ? sp->pickRegionalRandomEncounter() : string();
-				if(!regional.empty() && !mapFileExists(regional))
-					regional.clear();
-				if(!regional.empty() || !enc_maps.empty()) {
-					int outdoorsman = 0;
-					if(sp) {
-						if(auto *rpg = asPtr(sp->activeSoldierRPG())) {
-							for(int i = 0; i < rpg->skill_count; i++) {
-								if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") !=
-								   string::npos) {
-									outdoorsman = rpg->skills[i];
-									break;
-								}
-							}
-						}
-					}
-					float enc_chance =
-						clamp(0.25f - float(outdoorsman) * 0.002f, 0.04f, 0.45f);
-					float roll = float(rand() % 1000) / 1000.0f;
-					if(roll < enc_chance) {
-						m_encounter_map =
-							!regional.empty() ? regional : enc_maps[rand() % enc_maps.size()];
-						m_travel_active = false;
+		if(sp && !m_travel_encounter_checked) {
+			// FreeFT special (Z) encounters: once per leg (retail per-cell weights not decoded)
+			if(m_travel_progress >= 0.5f && prev_progress < 0.5f) {
+				string sp_title, sp_desc, enc_map;
+				if(sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
+					m_travel_encounter_checked = true;
+					m_travel_active = false;
+					if(!enc_map.empty() && !mapFileExists(enc_map))
+						enc_map.clear();
+					m_dialogue_launch_map = enc_map;
+					showDialogue(std::move(sp_title), std::move(sp_desc));
+				}
+			}
+			// Retail clock and random-force roll per retail frame (SinglePlayerMode)
+			float step = (min(m_travel_progress, 1.0f) - min(prev_progress, 1.0f)) * m_travel_leg_px;
+			if(m_travel_active) {
+				auto enc = sp->worldMapTravelStep(step);
+				if(enc.fired) {
+					m_travel_active = false;
+					m_encounter_map = enc.map;
+					if(enc.ask) {
 						m_hub_modal = HubModal::encounter_prompt;
-						m_modal_status.clear();
+						m_encounter_label = enc.label;
+					} else {
+						closeHubModal();
+						m_requested_map = enc.map;
 					}
 				}
 			}
@@ -10304,11 +10291,9 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 					  float2(panel.ex() - 24.0f, panel.y() + 48.0f),
 					  FColor(0.80f, 0.58f, 0.24f, 0.80f));
 
-	string body = stdFormat(
-		"Your squad's scouts have spotted an unexpected contact in the Wasteland!\n\n"
-		"Encounter Map: %s\nDestination: %s",
-		m_encounter_map.c_str(),
-		!m_travel_target_map.empty() ? m_travel_target_map.c_str() : "Unknown");
+	// Retail (locale/game/encounters.txt): "Do you wish to encounter: <forces>?" YES / NO
+	string body = stdFormat("%s %s?", locale::get("encounter_confirm", "Do you wish to encounter:"),
+							m_encounter_label.c_str());
 	string wrapped = wrapText(font, body, panel.width() - 48.0f);
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 62.0f),
 			  {(IColor)FColor(0.92f, 0.95f, 0.88f, 1.0f), ColorId::black}, wrapped);
@@ -10328,23 +10313,8 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 				  {(IColor)FColor(0.95f, 0.98f, 0.90f, 1.0f), ColorId::black}, label);
 	};
 
-	int outdoorsman = 30;
-	if(const auto *sp = singlePlayerMode()) {
-		if(const auto *rpg = asPtr(sp->activeSoldierRPG())) {
-			for(int i = 0; i < rpg->skill_count; i++) {
-				if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") != string::npos) {
-					outdoorsman = rpg->skills[i];
-					break;
-				}
-			}
-		}
-	}
-	int evade_pct = (int)std::lround(clamp(25.0f + float(outdoorsman) * 0.7f, 25.0f, 95.0f));
-	string evade_lbl =
-		stdFormat("[2] Evade (Outdoorsman %d%%) - Continue to Destination", evade_pct);
-
-	drawBtn(btn1, "[1] Engage Encounter", FColor(0.95f, 0.45f, 0.30f, 0.90f));
-	drawBtn(btn2, evade_lbl.c_str(), FColor(0.40f, 0.88f, 0.48f, 0.90f));
+	drawBtn(btn1, "[1] YES", FColor(0.95f, 0.45f, 0.30f, 0.90f));
+	drawBtn(btn2, "[2] NO", FColor(0.40f, 0.88f, 0.48f, 0.90f));
 }
 
 void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {

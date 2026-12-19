@@ -240,6 +240,8 @@ class Controller {
 	bool m_travel_active = false;
 	bool m_travel_encounter_checked = false;
 	float m_travel_progress = 0.0f;
+	float m_travel_leg_px = 0.0f; // current world-map leg in retail map pixels
+	string m_encounter_label;	  // forces named in the retail encounter prompt
 	int m_travel_from_idx = 0;
 	int m_travel_to_idx = 0;
 	string m_travel_target_map;

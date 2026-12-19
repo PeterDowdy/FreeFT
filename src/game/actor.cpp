@@ -1118,6 +1118,7 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		aim_zone = 0; // retail per-mode `Can Call Shot`
 	p.aim_zone = aim_zone;
 	if(sp) {
+		p.light = sp->hitLightFactor(ref());
 		p.other_modifier += sp->hitChanceBonus(ref());
 		// Retail difficulty hit term (BOS.exe 0x6179e8), player squad <-> AI teams only
 		if(target->typeId() == EntityId::actor)

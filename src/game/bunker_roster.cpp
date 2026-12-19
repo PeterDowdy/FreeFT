@@ -75,6 +75,7 @@ const vector<RetailRecruit> &BunkerRoster::allRecruits() {
 			r.bio = src.desc;
 			r.pool_tag = src.pool_tag;
 			r.min_rank_idx = std::max(1, retail::rankIndex(src.rank));
+			r.rank_idx = std::max(0, retail::rankIndex(src.rank));
 			for(int s = 0; s < 7; s++)
 				r.special[s] = src.special[s];
 			for(int t = 0, n = 0; t < 4 && src.tags[t] >= 0 && n < 3; t++)
