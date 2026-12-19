@@ -734,6 +734,12 @@ bool Actor::setOrder(POrder &&order, bool force) {
 			return false;
 	}
 
+	// fin25: retail refuses an attack (0x546760) or a stance change (0x5464d0) given to a
+	// climbing unit (0x378); the player's command is dropped and the climb goes on. (FreeFT AI
+	// orders are not retail commands: they wait for the climb to end, as before.)
+	if(!force && !m_ai && isClimbing() && climbRefusesOrder(order->typeId()))
+		return false;
+
 	if(m_order && order->typeId() == m_order->typeId()) {
 		if(order->typeId() == OrderTypeId::change_stance) {
 			ChangeStanceOrder *current_order = static_cast<ChangeStanceOrder *>(m_order.get());

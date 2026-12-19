@@ -494,8 +494,10 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 		if(navi_map) {
 			vector<int3> path;
 			// fin24: a unit hanging on a ladder climbs up or down it first
+			const Actor *actor = dynamic_cast<const Actor *>(agent);
+			bool climbing = actor && actor->isClimbing();
 			if(m_ladders.columnCount() && m_ladders.hangingPath(*navi_map, path, start, end,
-																   agent_ref.index())) {
+																   agent_ref.index(), climbing)) {
 				out = Path(path);
 				return true;
 			}
@@ -529,7 +531,8 @@ bool World::isHangingOnLadder(EntityRef agent_ref) const {
 		return false;
 	int3 pos = (int3)agent->pos();
 	const NaviMap *navi_map = naviMapAt(agent->boundingBox(), pos, agent_ref.index());
-	return navi_map && m_ladders.hangingLink(*navi_map, pos);
+	const Actor *actor = dynamic_cast<const Actor *>(agent);
+	return navi_map && m_ladders.hangingLink(*navi_map, pos, actor && actor->isClimbing());
 }
 
 Maybe<GameModeId> World::gameModeId() const {

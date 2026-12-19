@@ -87,6 +87,12 @@ Maybe<OrderTypeId> ThinkingEntity::currentOrder() const {
 	return m_order ? m_order->typeId() : Maybe<OrderTypeId>();
 }
 
+Maybe<OrderTypeId> ThinkingEntity::pendingOrderType() const {
+	if(m_following_orders.empty())
+		return none;
+	return m_following_orders.front()->typeId();
+}
+
 void ThinkingEntity::think() {
 	double time_delta = timeDelta();
 	DASSERT(world());
