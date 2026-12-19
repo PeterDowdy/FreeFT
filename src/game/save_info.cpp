@@ -8,6 +8,8 @@
 #include "sys/locale.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <fstream>
 #include <fwk/io/gzip_stream.h>
 
@@ -177,6 +179,12 @@ string formatSaveHeader(const SaveHeader &header) {
 	out += format("    <save_date>%</save_date>\n", saveXmlEscape(header.date));
 	for(auto &face : header.faces)
 		out += format("    <save_face>%</save_face>\n", saveXmlEscape(face));
+	for(float hp : header.face_hp)
+		out += format("    <save_face_hp>%</save_face_hp>\n", hp);
+	for(auto &pic : header.face_pictures)
+		if(!pic.empty())
+			out += format("    <save_face_picture>% % %</save_face_picture>\n", pic.width(),
+						  pic.height(), encodeSaveImage(pic));
 	if(header.on_world_map)
 		out += "    <save_world_map>1</save_world_map>\n";
 	if(!header.preview.empty())
@@ -223,6 +231,18 @@ SaveHeader parseSaveHeader(Str text, bool load_images) {
 	while(auto face = saveTagValue(block, "save_face", pos))
 		if(out.faces.size() < max_save_faces)
 			out.faces.emplace_back(saveXmlUnescape(*face));
+	pos = 0;
+	while(auto hp = saveTagValue(block, "save_face_hp", pos))
+		if(out.face_hp.size() < max_save_faces)
+			out.face_hp.emplace_back(float(atof(string(*hp).c_str())));
+	if(load_images) {
+		pos = 0;
+		while(auto pic = saveTagValue(block, "save_face_picture", pos))
+			if(out.face_pictures.size() < max_save_faces) {
+				auto img = parseSavePicture(*pic);
+				out.face_pictures.emplace_back(img ? std::move(*img) : Image());
+			}
+	}
 	if(load_images) {
 		if(auto v = saveTagValue(block, "save_preview"))
 			if(auto img = parseSavePicture(*v))
@@ -252,39 +272,137 @@ Maybe<SaveHeader> loadSaveHeader(const fs::path &path, bool load_images) {
 	return parseSaveHeader(text, load_images);
 }
 
-Image makeSavePicture(const Image &frame, IRect view, int2 size) {
-	if(frame.empty() || size.x <= 0 || size.y <= 0)
-		return {};
-	view = view.intersectionOrEmpty(IRect(frame.size()));
-	if(view.empty())
-		return {};
-	// Same aspect ratio as the target, anchored at the top-left of the view
-	int crop_w = view.width(), crop_h = view.width() * size.y / size.x;
-	if(crop_h > view.height()) {
-		crop_h = view.height();
-		crop_w = view.height() * size.x / size.y;
-	}
-	Image rgba(frame, VColorFormat::rgba8_unorm);
-	// Box filter: average of the source pixels covered by each target pixel
-	PodVector<IColor> pixels(size.x * size.y);
-	for(int y = 0; y < size.y; y++) {
-		int sy0 = view.y() + y * crop_h / size.y;
-		int sy1 = max(sy0 + 1, view.y() + (y + 1) * crop_h / size.y);
-		for(int x = 0; x < size.x; x++) {
-			int sx0 = view.x() + x * crop_w / size.x;
-			int sx1 = max(sx0 + 1, view.x() + (x + 1) * crop_w / size.x);
-			int r = 0, g = 0, b = 0, n = 0;
-			for(int sy = sy0; sy < sy1; sy++) {
-				auto row = rgba.row<IColor>(sy);
-				for(int sx = sx0; sx < sx1; sx++) {
-					r += row[sx].r, g += row[sx].g, b += row[sx].b;
-					n++;
-				}
+namespace {
+
+	// One axis of the triangle filter: for each target pixel the source indices and weights
+	struct SaveFilterTap {
+		int index;
+		float weight;
+	};
+	vector<vector<SaveFilterTap>> saveFilterTaps(int src_len, int dst_len) {
+		vector<vector<SaveFilterTap>> out(dst_len);
+		double scale = double(dst_len) / double(src_len);
+		double width = scale < 1.0 ? 1.0 / scale : 1.0; // support 1.0, widened when shrinking
+		double fscale = scale < 1.0 ? scale : 1.0;
+		for(int i = 0; i < dst_len; i++) {
+			double center = (i + 0.5) / scale;
+			int left = int(std::floor(center - width)), right = int(std::ceil(center + width));
+			double sum = 0.0;
+			auto &taps = out[i];
+			for(int j = left; j <= right; j++) {
+				double w = 1.0 - std::abs((j + 0.5 - center) * fscale);
+				if(w <= 0.0)
+					continue;
+				taps.push_back({clamp(j, 0, src_len - 1), float(w)});
+				sum += w;
 			}
-			pixels[y * size.x + x] = IColor(u8(r / n), u8(g / n), u8(b / n), 255);
+			if(taps.empty()) {
+				taps.push_back({clamp(int(center), 0, src_len - 1), 1.0f});
+				sum = 1.0;
+			}
+			for(auto &tap : taps)
+				tap.weight = float(tap.weight / sum);
+		}
+		return out;
+	}
+
+}
+
+Image resampleSaveImage(const Image &src, IRect rect, int2 size) {
+	if(src.empty() || size.x <= 0 || size.y <= 0)
+		return {};
+	rect = rect.intersectionOrEmpty(IRect(src.size()));
+	if(rect.empty())
+		return {};
+	Image rgba(src, VColorFormat::rgba8_unorm);
+	auto xtaps = saveFilterTaps(rect.width(), size.x);
+	auto ytaps = saveFilterTaps(rect.height(), size.y);
+	// Horizontal pass into floats, then vertical
+	vector<float3> tmp(rect.height() * size.x);
+	for(int y = 0; y < rect.height(); y++) {
+		auto row = rgba.row<IColor>(rect.y() + y);
+		for(int x = 0; x < size.x; x++) {
+			float3 acc;
+			for(auto &tap : xtaps[x]) {
+				auto c = row[rect.x() + tap.index];
+				acc += float3(c.r, c.g, c.b) * tap.weight;
+			}
+			tmp[y * size.x + x] = acc;
 		}
 	}
+	PodVector<IColor> pixels(size.x * size.y);
+	for(int y = 0; y < size.y; y++)
+		for(int x = 0; x < size.x; x++) {
+			float3 acc;
+			for(auto &tap : ytaps[y])
+				acc += tmp[tap.index * size.x + x] * tap.weight;
+			auto to8 = [](float v) { return u8(clamp(int(v + 0.5f), 0, 255)); };
+			pixels[y * size.x + x] = IColor(to8(acc.x), to8(acc.y), to8(acc.z), 255);
+		}
 	return Image(std::move(pixels), size, VColorFormat::rgba8_unorm);
+}
+
+Image makeSavePicture(const Image &frame, IRect rect, int2 size, IRect content) {
+	if(frame.empty())
+		return {};
+	rect = rect.intersectionOrEmpty(IRect(frame.size()));
+	if(rect.empty())
+		return {};
+	if(content.empty())
+		return resampleSaveImage(frame, rect, size);
+	// Outside the map widget retail draws nothing (the off-screen surface starts black)
+	Image masked(frame, VColorFormat::rgba8_unorm);
+	for(int y = rect.y(); y < rect.ey(); y++) {
+		auto row = masked.row<IColor>(y);
+		for(int x = rect.x(); x < rect.ex(); x++)
+			if(!content.containsCell(int2(x, y)))
+				row[x] = IColor(0, 0, 0, 255);
+	}
+	return resampleSaveImage(masked, rect, size);
+}
+
+Image makeSaveThumbnail(const Image &preview) {
+	return resampleSaveImage(preview, IRect(preview.size()), save_thumbnail_size);
+}
+
+IRect retailSaveShotRect(int2 viewport, int hud_height, float zoom) {
+	int2 area(viewport.x, max(1, viewport.y - max(0, hud_height)));
+	zoom = zoom > 0.0f ? zoom : 1.0f;
+	float w = retail_save_shot_size.x * zoom, h = retail_save_shot_size.y * zoom;
+	float fit = min(1.0f, min(area.x / w, area.y / h));
+	int iw = max(1, int(w * fit + 0.5f)), ih = max(1, int(h * fit + 0.5f));
+	iw = min(iw, area.x), ih = min(ih, area.y);
+	int2 pos((area.x - iw) / 2, (area.y - ih) / 2);
+	return IRect(pos, pos + int2(iw, ih));
+}
+
+Image saveGreyscale(const Image &src) {
+	Image out(src, VColorFormat::rgba8_unorm);
+	for(int y = 0; y < out.height(); y++)
+		for(auto &col : out.row<IColor>(y)) {
+			float l = col.r * 0.212671f + col.g * 0.71516f + col.b * 0.072169f;
+			u8 v = u8(clamp(int(l + 0.5f), 0, 255));
+			col = IColor(v, v, v, col.a);
+		}
+	return out;
+}
+
+Image makeSaveFace(const Image &portrait) {
+	if(portrait.empty())
+		return {};
+	return saveGreyscale(resampleSaveImage(portrait, IRect(portrait.size()), save_face_size));
+}
+
+FColor saveFaceTint(const SaveHeader &header, int face_index) {
+	// 0.25 * white + 0.75 * colour (0x7fd598 / 0x7fd784); colour = the item's text colour, or
+	// 0.2 grey (0x3e4ccccd) when the stored HP is not above 0
+	FColor col(Color(60, 248, 0));
+	bool alive = !header.on_world_map;
+	if(alive && face_index >= 0 && face_index < (int)header.face_hp.size())
+		alive = header.face_hp[face_index] > 0.0f;
+	if(!alive)
+		col = FColor(0.2f, 0.2f, 0.2f, 1.0f);
+	return FColor(0.25f + 0.75f * col.r, 0.25f + 0.75f * col.g, 0.25f + 0.75f * col.b, 1.0f);
 }
 
 string retailSaveDate(int campaign_day, int hours, int minutes) {
@@ -389,12 +507,32 @@ vector<SaveFileEntry> listSaveFiles() {
 			if(!stem.empty() && stem != "quicksave")
 				add(stem, file.path());
 		}
-	std::stable_sort(out.begin(), out.end(), [](const SaveFileEntry &a, const SaveFileEntry &b) {
-		if(a.mtime != b.mtime)
-			return a.mtime > b.mtime;
-		return a.slot < b.slot;
-	});
+	sortSaveFiles(out);
 	return out;
+}
+
+string saveFileListName(const SaveFileEntry &entry) {
+	if(entry.slot == "quicksave")
+		return locale::get("mission_quickSaveFile", "QuickSave");
+	return entry.slot;
+}
+
+void sortSaveFiles(vector<SaveFileEntry> &files) {
+	auto seconds = [](const SaveFileEntry &e) {
+		return std::chrono::duration_cast<std::chrono::seconds>(e.mtime.time_since_epoch()).count();
+	};
+	auto lower = [](string s) {
+		for(auto &c : s)
+			c = char(tolower((unsigned char)c));
+		return s;
+	};
+	// Directory order first (NTFS lists names case-insensitively), then a stable sort by time
+	std::stable_sort(files.begin(), files.end(), [&](const SaveFileEntry &a, const SaveFileEntry &b) {
+		return lower(saveFileListName(a)) < lower(saveFileListName(b));
+	});
+	std::stable_sort(files.begin(), files.end(), [&](const SaveFileEntry &a, const SaveFileEntry &b) {
+		return seconds(a) > seconds(b);
+	});
 }
 
 }

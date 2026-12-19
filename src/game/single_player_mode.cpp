@@ -27,6 +27,7 @@
 #include "game/world.h"
 #include "game/world_map.h"
 #include "sys/locale.h"
+#include "res_manager.h"
 #include <fwk/math/rotation.h>
 #include <algorithm>
 #include <cctype>
@@ -621,6 +622,9 @@ SaveHeader SinglePlayerMode::makeSaveHeader(const string &slot_name, const strin
 				if(header.leader.empty())
 					header.leader = pc->character().name();
 				header.faces.push_back(pc->character().iconName());
+				// Retail stores each member's current HP after the face pictures (0x4bfea0)
+				const Actor *actor = sp->m_world.refEntity<Actor>(pc->entityRef());
+				header.face_hp.push_back(actor ? float(actor->hitPoints()) : 0.0f);
 			}
 	}
 	if(header.leader.empty() && !state.squad_roster.empty())
@@ -632,6 +636,17 @@ SaveHeader SinglePlayerMode::makeSaveHeader(const string &slot_name, const strin
 			auto it = state.soldiers.find(name);
 			header.faces.push_back(
 				squadPortraitIcon(name, it != state.soldiers.end() ? it->second : SoldierRPG()));
+		}
+	// The 25x33 face pictures stored in the save (retail 0x4c0090: the portrait filtered down)
+	if(ResManager::hasInstance())
+		for(auto &face : header.faces) {
+			Image picture;
+			auto path = ResManager::instance().fullPath("gui/char/" + face + ".zar", ResType::texture);
+			std::error_code ec;
+			if(std::filesystem::is_regular_file(path, ec))
+				if(auto img = Image::load(path))
+					picture = makeSaveFace(*img);
+			header.face_pictures.emplace_back(std::move(picture));
 		}
 	return header;
 }

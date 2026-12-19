@@ -63,6 +63,8 @@
 
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <chrono>
 #include <fwk/io/file_stream.h>
 #include <fwk/io/memory_stream.h>
 #include <fwk/sys/input.h>
@@ -2729,17 +2731,18 @@ static void testSave9SaveHeader() {
 		PodVector<IColor> pixels(800 * 600);
 		for(int y = 0; y < 600; y++)
 			for(int x = 0; x < 800; x++)
-				pixels[y * 800 + x] = y < 471 ? IColor(200, 40, 40, 255) : IColor(0, 0, 255, 255);
+				pixels[y * 800 + x] = y < 472 ? IColor(200, 40, 40, 255) : IColor(0, 0, 255, 255);
 		Image frame(std::move(pixels), int2(800, 600), VColorFormat::rgba8_unorm);
-		auto pic = makeSavePicture(frame, IRect(frame.size()), save_preview_size);
+		CHECK(retailSaveShotRect(int2(800, 600), 128, 1.0f) == IRect(0, 0, 800, 472));
+		auto pic = makeSavePicture(frame, retailSaveShotRect(int2(800, 600), 128, 1.0f),
+								   save_preview_size);
 		CHECK(pic.size() == save_preview_size);
 		bool all_red = true;
 		for(int y = 0; y < pic.height(); y++)
 			for(auto c : pic.row<IColor>(y))
 				all_red &= c.r == 200 && c.b == 40;
 		CHECK(all_red);
-		CHECK(makeSavePicture(frame, IRect(frame.size()), save_thumbnail_size).size() ==
-			  save_thumbnail_size);
+		CHECK(makeSaveThumbnail(pic).size() == save_thumbnail_size);
 	}
 
 	// Full save: the header goes to the top of the campaign save, the save still loads
@@ -4987,6 +4990,161 @@ static void testAi17SentryLeftovers() {
 	printf("  PASS\n");
 }
 
+static void testBlk3SaveListPictures() {
+	printf("testBlk3SaveListPictures\n");
+	namespace fs = std::filesystem;
+	using namespace std::chrono;
+	auto solid = [](int2 size, IColor col) {
+		PodVector<IColor> pixels(size.x * size.y);
+		for(auto &p : pixels)
+			p = col;
+		return Image(std::move(pixels), size, VColorFormat::rgba8_unorm);
+	};
+	auto at = [](const Image &img, int x, int y) { return img.row<IColor>(y)[x]; };
+
+	// List order (0x4bebb0 / 0x4c7800): time_write in whole seconds, newest first; saves of the
+	// same second in directory order (case-insensitive file name, QuickSave by its name)
+	{
+		auto t0 = fs::file_time_type(seconds(1000000));
+		auto entry = [&](string slot, fs::file_time_type t) {
+			SaveFileEntry e;
+			e.slot = slot;
+			e.mtime = t;
+			return e;
+		};
+		vector<SaveFileEntry> files = {
+			entry("R4x", t0 + seconds(5)),
+			entry("quicksave", t0 + seconds(10) + milliseconds(100)),
+			entry("R6 save test", t0 + seconds(10) + milliseconds(900)),
+			entry("lab", t0 + seconds(2)),
+			entry("Edit Test", t0 + seconds(2) + milliseconds(500)),
+			entry("New Save Game", t0 + seconds(20)),
+		};
+		sortSaveFiles(files);
+		vector<string> order;
+		for(auto &f : files)
+			order.push_back(f.slot);
+		// r6_save_list2: R6 save test before QuickSave (written in the same second here: the
+		// name decides), then R4x; equal seconds ignore the sub-second part
+		vector<string> expected = {"New Save Game", "quicksave", "R6 save test", "R4x", "Edit Test", "lab"};
+		CHECK(order == expected);
+		CHECK(saveFileListName(files[1]) == "QuickSave");
+	}
+
+	// Triangle filter: a flat image stays flat, a 2:1 shrink averages pixel pairs, sizes match
+	{
+		auto flat = resampleSaveImage(solid(int2(800, 472), IColor(10, 200, 30, 255)),
+									  IRect(0, 0, 800, 472), save_preview_size);
+		CHECK(flat.size() == save_preview_size);
+		bool same = true;
+		for(int y = 0; y < flat.height(); y++)
+			for(auto c : flat.row<IColor>(y))
+				same &= c.r == 10 && c.g == 200 && c.b == 30;
+		CHECK(same);
+		PodVector<IColor> stripes(8 * 2);
+		for(int i = 0; i < 16; i++)
+			stripes[i] = (i % 8) < 4 ? IColor(0, 0, 0, 255) : IColor(240, 240, 240, 255);
+		Image src(std::move(stripes), int2(8, 2), VColorFormat::rgba8_unorm);
+		auto half = resampleSaveImage(src, IRect(0, 0, 8, 2), int2(4, 1));
+		CHECK(at(half, 0, 0).r == 0 && at(half, 3, 0).r == 240);
+		CHECK(at(half, 1, 0).r > 0 && at(half, 1, 0).r < 120);   // tent reaches the edge
+		CHECK(at(half, 2, 0).r > 120 && at(half, 2, 0).r < 240);
+		// Thumbnail = the preview filtered to 128x76 (not a second capture)
+		CHECK(makeSaveThumbnail(flat).size() == save_thumbnail_size);
+		CHECK(at(makeSaveThumbnail(flat), 64, 38).g == 200);
+	}
+
+	// Shot rectangle: 800x472 above the HUD at 800x600; centred and zoomed on bigger views
+	CHECK(retailSaveShotRect(int2(800, 600), 128, 1.0f) == IRect(0, 0, 800, 472));
+	CHECK(retailSaveShotRect(int2(1024, 768), 128, 1.0f) == IRect(112, 84, 912, 556));
+	{ // zoom 2: 1600x944 shrunk to the 1024x640 view at the same aspect (1px rounding)
+		auto r = retailSaveShotRect(int2(1024, 768), 128, 2.0f);
+		CHECK(r.width() == 1024 && std::abs(r.height() - 604) <= 1 && r.y() >= 0 && r.ey() <= 640);
+	}
+	// World map: content outside the map widget is black
+	{
+		auto frame = solid(int2(100, 100), IColor(250, 250, 250, 255));
+		auto pic = makeSavePicture(frame, IRect(0, 0, 100, 60), int2(100, 60), IRect(0, 0, 50, 100));
+		CHECK(at(pic, 10, 30).r == 250 && at(pic, 90, 30).r == 0);
+	}
+
+	// Grey (Rec. 709) and face tint
+	{
+		auto grey = saveGreyscale(solid(int2(2, 2), IColor(255, 0, 0, 255)));
+		CHECK(at(grey, 0, 0).r == 54 && at(grey, 0, 0).g == 54); // 0.212671 * 255
+		auto face = makeSaveFace(solid(int2(75, 100), IColor(0, 255, 0, 255)));
+		CHECK(face.size() == save_face_size && at(face, 12, 16).r == 182); // 0.71516 * 255
+		SaveHeader h;
+		h.faces = {"a", "b"};
+		h.face_hp = {37.0f, 0.0f};
+		auto alive = saveFaceTint(h, 0), dead = saveFaceTint(h, 1);
+		CHECK(std::abs(alive.r - (0.25f + 0.75f * 60 / 255.0f)) < 0.01f);
+		CHECK(std::abs(alive.g - (0.25f + 0.75f * 248 / 255.0f)) < 0.01f);
+		CHECK(std::abs(alive.b - 0.25f) < 0.01f);
+		CHECK(std::abs(dead.r - 0.4f) < 0.01f && dead.r == dead.g && dead.g == dead.b);
+		// No stored HP (older saves): alive; world-map saves: grey (retail stores garbage HP)
+		SaveHeader old_h;
+		old_h.faces = {"a"};
+		CHECK(saveFaceTint(old_h, 0).g > 0.9f);
+		h.on_world_map = true;
+		CHECK(std::abs(saveFaceTint(h, 0).g - 0.4f) < 0.01f);
+	}
+
+	// Header round trip with the face pictures and HP; old headers without them still parse
+	{
+		SaveHeader header;
+		header.description = "blk3";
+		header.faces = {"CORE_prefab1", "mp_hf01"};
+		header.face_hp = {37.0f, -2.5f};
+		header.face_pictures = {solid(save_face_size, IColor(90, 90, 90, 255)),
+								solid(save_face_size, IColor(30, 30, 30, 255))};
+		header.preview = solid(save_preview_size, IColor(1, 2, 3, 255));
+		header.thumbnail = makeSaveThumbnail(header.preview);
+		string text = "<campaign>\n" + formatSaveHeader(header) + "</campaign>\n";
+		auto parsed = parseSaveHeader(text, true);
+		CHECK(parsed.faces == header.faces);
+		CHECK(parsed.face_hp.size() == 2 && parsed.face_hp[0] == 37.0f && parsed.face_hp[1] == -2.5f);
+		CHECK(parsed.face_pictures.size() == 2 && parsed.face_pictures[1].size() == save_face_size);
+		CHECK(parsed.face_pictures.size() == 2 && at(parsed.face_pictures[1], 3, 3).r == 30);
+		CHECK(at(parsed.preview, 5, 5).b == 3 && parsed.thumbnail.size() == save_thumbnail_size);
+		auto no_images = parseSaveHeader(text, false);
+		CHECK(no_images.face_pictures.empty() && no_images.face_hp.size() == 2);
+		// A v3 header written before blk3: faces by name, no HP / pictures
+		string old_text = "<campaign>\n  <save_version>3</save_version>\n  <save_header>\n"
+						  "    <save_description>old</save_description>\n"
+						  "    <save_face>CORE_rex</save_face>\n  </save_header>\n"
+						  "  <current_map>mission01.xml</current_map>\n</campaign>\n";
+		auto old = parseSaveHeader(old_text, true);
+		CHECK(old.version == 3 && old.faces.size() == 1 && old.face_pictures.empty() &&
+			  old.face_hp.empty());
+		CHECK(saveFaceTint(old, 0).g > 0.9f);
+	}
+
+	// Saves without the new fields (and v1 saves without any header) still load and list
+	{
+		fs::create_directories("data/saves");
+		string slot = "blk3 old save";
+		{
+			std::ofstream f(saveFilePath(slot));
+			f << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<campaign>\n"
+				 "  <save_version>3</save_version>\n  <save_header>\n"
+				 "    <save_description>blk3 old save</save_description>\n"
+				 "    <save_face>CORE_rex</save_face>\n  </save_header>\n"
+				 "  <current_map>mission01.xml</current_map>\n</campaign>\n";
+		}
+		auto hdr = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(hdr && hdr->faces.size() == 1 && hdr->face_pictures.empty());
+		string map;
+		CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+		bool listed = false;
+		for(auto &f : listSaveFiles())
+			listed |= f.slot == slot;
+		CHECK(listed);
+		std::error_code ec;
+		fs::remove(saveFilePath(slot), ec);
+	}
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5074,6 +5232,7 @@ int main() {
 	testMp15NetConfigSayRaces();
 	testCamp16SpecialMarkersConnectDots();
 	testAi17SentryLeftovers();
+	testBlk3SaveListPictures();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
