@@ -4,11 +4,13 @@
 #include "game/orders/attack.h"
 #include "game/actor.h"
 #include "game/combat_rules.h"
+#include "game/combat_text.h"
 #include "game/orders/move.h"
 #include "game/orders/track.h"
 #include "game/single_player_mode.h"
 #include "game/turret.h"
 #include "game/world.h"
+#include "sys/locale.h"
 
 namespace game {
 
@@ -42,6 +44,7 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 		sr >> cmd;
 		m_player_command = cmd & 1;
 		m_command_run = cmd & 2;
+		m_command_ap = cmd & 4;
 	}
 	if(flags & 16) {
 		// Rounds of a retail burst still in flight (combat10)
@@ -72,7 +75,7 @@ void AttackOrder::save(MemoryStream &sr) const {
 	if(m_aim_zone >= 0)
 		encodeInt(sr, m_aim_zone);
 	if(m_player_command)
-		sr << u8((m_player_command ? 1 : 0) | (m_command_run ? 2 : 0));
+		sr << u8((m_player_command ? 1 : 0) | (m_command_run ? 2 : 0) | (m_command_ap ? 4 : 0));
 	if(!m_retail_rounds.empty()) {
 		encodeInt(sr, int(m_retail_rounds.size()));
 		for(auto &round : m_retail_rounds) {
@@ -89,6 +92,29 @@ void Actor::retailAttackAlignment(EntityRef target) {
 		return;
 	if(auto *sp = SinglePlayerMode::activeInstance())
 		sp->retailAlignmentEvent(ref(), target, retail_alignment_attack, true);
+}
+
+// AP of an attack command as the click charged it (SinglePlayerMode::weaponAPCost)
+float Actor::commandAttackAPCost(const AttackOrder &order) const {
+	auto *sp = SinglePlayerMode::activeInstance();
+	if(!sp || !order.m_mode)
+		return 0.0f;
+	int aim = order.m_aim_zone >= 0 ? order.m_aim_zone : sp->aimZone(this);
+	return float(sp->weaponAPCost(this, *order.m_mode, aim, order.m_kick_special));
+}
+
+// fin21: a refused attack command (0x545a80 -> 0x54a410 -> 0x624cf0): the combat.txt key of the
+// check's lowest flag goes to the message window of the unit's player (0x5e6d60 -> world+0x2b9
+// vfunc 0x48 = 0x4778b0, level 1: shown from Message Flow "Few" up; no sound, no floating text).
+// AP charged by the click come back: retail never spent them.
+void Actor::commandAttackRefused(AttackOrder &order, const char *key, const char *text) {
+	auto *sp = SinglePlayerMode::activeInstance();
+	if(!sp || isClient())
+		return;
+	if(!order.m_command_ap)
+		sp->refundCommandAttackAP(ref(), commandAttackAPCost(order));
+	order.m_command_ap = false;
+	combat_text::post(locale::get(key, text), combat_text::MsgClass::status);
 }
 
 bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEventParams &params) {
@@ -188,18 +214,41 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			return failOrder();
 
 		if(dist > max_range * 0.9f && order.m_target) {
-			if(order.m_is_followup)
+			if(order.m_is_followup) {
+				if(order.m_player_command)
+					commandAttackRefused(order, "CombatFailBadRange", "Target out of range.");
 				return failOrder();
+			}
 
 			order.m_is_followup = true;
 			if(order.m_player_command) {
 				// Retail 0x546760: only a melee-range weapon approaches; the move goes to where
 				// the target stands now (no tracking), then the queued attack (0x54a610) runs
-				if(!retailCommandApproaches(weapon.proto().retailModeRangeTiles(mode)))
+				if(!retailCommandApproaches(weapon.proto().retailModeRangeTiles(mode))) {
+					commandAttackRefused(order, "CombatFailBadRange", "Target out of range.");
 					return failOrder();
+				}
 				int3 dest;
 				if(!world()->findClosestPos(dest, int3(pos()), encloseIntegral(target_box), ref()))
 					return failOrder();
+				// fin21: the attack pays its AP when it runs (0x54a980), after the move; the move
+				// pays its steps in TB / ITB and stops when the AP run out (0x55ba20)
+				if(auto *sp = SinglePlayerMode::activeInstance(); sp && !isClient()) {
+					if(!order.m_command_ap)
+						sp->refundCommandAttackAP(ref(), commandAttackAPCost(order));
+					order.m_command_ap = true;
+					Path path;
+					float walk = retailGridPathLength(float(dest.x) - pos().x, float(dest.z) - pos().z);
+					bool has_path = world()->findPath(path, int3(pos()), dest, ref()) && !path.empty();
+					if(has_path)
+						walk = max(walk, path.length());
+					float share = sp->chargeCommandApproachAP(ref(), walk);
+					if(share < 1.0f && has_path) {
+						PathPos path_pos;
+						path.follow(path_pos, path.length() * share);
+						dest = int3(path.pos(path_pos));
+					}
+				}
 				POrder move_order(new MoveOrder(dest, order.m_command_run));
 				move_order->setFollowup(POrder(order.clone()));
 				setOrder(std::move(move_order));
@@ -215,6 +264,16 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 										   m_stance, weapon.classId());
 		if(anim_id == -1)
 			return failOrder();
+		// fin21: the attack after an approach pays now; short of AP it is refused (0x610d20
+		// flag 0x80, combat.txt CombatFailBadAP)
+		if(order.m_command_ap) {
+			auto *sp = SinglePlayerMode::activeInstance();
+			if(sp && !isClient() && !sp->chargeCommandAttackAP(ref(), commandAttackAPCost(order))) {
+				commandAttackRefused(order, "CombatFailBadAP", "Need more action points.");
+				return failOrder();
+			}
+			order.m_command_ap = false;
+		}
 
 		playSequence(anim_id);
 		m_action = Action::attack;

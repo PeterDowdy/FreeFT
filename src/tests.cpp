@@ -5611,6 +5611,43 @@ static void testFin20AttackCommandOpenMission() {
 	state = saved;
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin21AttackCommandRunApMessage() {
+	printf("Testing fin21 attack command run bit (0x49ca56), approach AP (0x55ba20)...\n");
+	using namespace game;
+	// Run bit: Shift (click flag 1 -> 0x800), inverted by Always Run (2); Smart Run (1) runs a
+	// standing unit that is not sneaking, or sneaks with Silent Running, when Shift is up
+	CHECK(!retailCommandRun(0, false, true, false, false));
+	CHECK(retailCommandRun(0, true, true, false, false));
+	CHECK(retailCommandRun(2, false, false, true, false));
+	CHECK(!retailCommandRun(2, true, true, false, false));
+	CHECK(retailCommandRun(1, false, true, false, false));
+	CHECK(!retailCommandRun(1, false, false, false, false)); // crouched / prone
+	CHECK(!retailCommandRun(1, false, true, true, false));	// sneaking
+	CHECK(retailCommandRun(1, false, true, true, true));	// sneaking, Silent Running
+	CHECK(retailCommandRun(1, true, false, true, false));	// Shift always runs under Smart Run
+	CHECK(retailCommandRun(1, true, true, false, false));
+	// The approach walk stops when the AP run out
+	CHECK(retailApproachWalkFraction(10.0f, 4.0f) == 1.0f);
+	CHECK(retailApproachWalkFraction(4.0f, 4.0f) == 1.0f);
+	CHECK(fabsf(retailApproachWalkFraction(2.0f, 8.0f) - 0.25f) < 1e-6f);
+	CHECK(retailApproachWalkFraction(0.0f, 8.0f) == 0.0f);
+	CHECK(retailApproachWalkFraction(3.0f, 0.0f) == 1.0f);
+	// The deferred AP charge (bit 4 of the command byte) survives the order stream
+	{
+		AttackOrder order(AttackMode::punch, float3(1, 2, 3));
+		order.m_player_command = true;
+		order.m_command_ap = true;
+		auto saver = memorySaver();
+		order.save(saver);
+		auto loader = memoryLoader(saver.data());
+		AttackOrder loaded(loader);
+		CHECK(loaded.m_player_command && loaded.m_command_ap && !loaded.m_command_run);
+	}
+	// The refusal message is retail's combat.txt line
+	CHECK(string(retailAttackFlagKey(attack_bad_range | attack_bad_ap)) == "CombatFailBadRange");
+	CHECK(string(retailAttackFlagKey(attack_bad_ap)) == "CombatFailBadAP");
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5707,6 +5744,7 @@ int main() {
 	testFin19aListSpawnedArrival();
 	testFin19bSentrySave();
 	testFin20AttackCommandOpenMission();
+	testFin21AttackCommandRunApMessage();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

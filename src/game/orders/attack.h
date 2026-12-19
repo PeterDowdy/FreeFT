@@ -41,6 +41,9 @@ class AttackOrder : public OrderImpl<AttackOrder, OrderTypeId::attack> {
 	// CTB persistent attack) keep FreeFT's tracking approach.
 	bool m_player_command = false;
 	bool m_command_run = false;
+	// fin21: the click's AP charge was given back when the approach began; the attack after the
+	// move pays its AP itself (retail charges at 0x54a980)
+	bool m_command_ap = false;
 
 	int m_burst_mode;
 	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); saved with
