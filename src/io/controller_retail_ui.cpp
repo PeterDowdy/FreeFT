@@ -86,12 +86,11 @@ namespace {
 			canvas.addFilledRect(FRect(r.x(), r.y(), r.x() + led_w, r.y() + r.height() * 22.0f / 24.0f));
 		}
 		canvas.setMaterial({});
-		auto &font = res::getFont("liberation_16");
-		// def_style.cfg color_buttonYellow = (196,160,40)
-		font.draw(canvas, FRect(r.x() + led_w, r.y(), r.ex(), r.ey()),
-				  {hover ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
-				   HAlign::center, VAlign::center},
-				  label);
+		// Retail small-plate labels: fnt_medium, fill #E6C84B, no hover change, 32 px into the
+		// plate (retail4: r4_encounter_raiders, r4_mp2)
+		auto &font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+		font.draw(canvas, FRect(r.x() + 32.0f * r.height() / 24.0f, r.y(), r.ex(), r.ey()),
+				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center}, label);
 	}
 
 }

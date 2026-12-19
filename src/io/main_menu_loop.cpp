@@ -2326,8 +2326,8 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		} else if(id == 24) { // BACK -> single_player
 			m_menu_page = MenuPage::single_player;
 			rebuildMenuButtons();
-		} else if(id == 3) { // MULTIPLAYER
-			FRect rect = FRect(float2(790, 550));
+		} else if(id == 3) { // MULTIPLAYER (retail Network Configuration: 800x600 back/Multi)
+			FRect rect = FRect(float2(800, 600));
 			auto window_size = m_gfx_device.window_ref->size();
 			rect += float2(window_size) * 0.5f - rect.size() * 0.5f;
 			m_multi_menu = make_shared<hud::MultiPlayerMenu>(rect, window_size);

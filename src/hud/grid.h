@@ -29,6 +29,13 @@ class HudGrid : public HudWidget {
 	int scrollPos() const;
 	void scroll(int offset);
 
+	// Retail list look (Network Configuration, r4_mp1): green fnt_monitor header with a rule
+	// under it, left-aligned green rows, no column wash or frames
+	void setRetailStyle(bool retail) {
+		m_retail = retail;
+		needsLayout();
+	}
+
   protected:
 	bool onInput(const InputEvent &) override;
 	void onDraw(Canvas2D &) const override;
@@ -53,6 +60,7 @@ class HudGrid : public HudWidget {
 	std::map<int, Row> m_rows;
 	int m_scroll_pos = 0, m_max_visible_rows = 0;
 	int m_selected_row = -1, m_highlighted_row = -1;
+	bool m_retail = false;
 };
 
 }
