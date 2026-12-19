@@ -212,6 +212,8 @@ INNATE_WEAPONS = {
     'robot_mini_rocket': ('weapons/Kicks/robotMiniRocket.ent', 'rocket_launcher'),
     'robot_flamer': ('weapons/Kicks/robotFlamer.ent', 'flamer'),
     'robot_grenade_launcher': ('weapons/Kicks/robotGrenLauncher.ent', 'm79_grenade_launcher'),
+    # General Barnaky's cyborg gun (CORE_BarnakyGun, mission26): 50 cal, Weapon Perk "Night Scope"
+    'barnaky_gun': ('Special/Mission26/mis26_UberWeapon.ent', 'browning_m2'),
 }
 NEW_AMMO = {
     'hcl_acid': 'items/Ammo/ammoAcid.ent',

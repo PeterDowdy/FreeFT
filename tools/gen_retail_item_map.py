@@ -62,6 +62,7 @@ OVERRIDES = {
     'robotminigun': ('weapon', 'robot_minigun'), 'robotrocket': ('weapon', 'robot_rocket'),
     'robotminirocket': ('weapon', 'robot_mini_rocket'), 'robotflamer': ('weapon', 'robot_flamer'),
     'robotgrenlauncher': ('weapon', 'robot_grenade_launcher'),
+    'mis26_uberweapon': ('weapon', 'barnaky_gun'),
     # Same retail trap as the generic small anti-tank mine (mission04 variant)
     'smallmine_dissarm_hard': ('other', 'landmine'),
     # Mission05 fusion batteries (generic FreeFT proto on the multiplayer copy of the sprite)
