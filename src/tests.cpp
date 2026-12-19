@@ -42,6 +42,7 @@
 #include "game/retail_formulas.h"
 #include "game/single_player_mode.h"
 #include "game/death_match.h"
+#include "game/retail_list_scroll.h"
 #include "game/save_info.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
@@ -5611,6 +5612,38 @@ static void testFin20AttackCommandOpenMission() {
 	state = saved;
 	g_passed++; printf("  PASS\n"); }
 
+static void testBin5WheelAndMpHeal() {
+	printf("testBin5WheelAndMpHeal\n");
+	using namespace game;
+	// List wheel 0x6ce1d0 / 0x6c84a0: 30 px per notch, clamped by 0x6ce000 to
+	// [0, content - max(1, min(content, page))]
+	CHECK(retail_list::wheel_px == 30);
+	CHECK(retail_list::wheelScroll(0, -1, 468, 360) == 30);
+	CHECK(retail_list::wheelScroll(0, -2, 468, 360) == 60); // two notches in one event
+	CHECK(retail_list::wheelScroll(30, -3, 468, 360) == 108);
+	CHECK(retail_list::wheelScroll(108, 1, 468, 360) == 78);
+	CHECK(retail_list::wheelScroll(10, 1, 468, 360) == 0);
+	CHECK(retail_list::wheelScroll(0, -1, 72, 360) == 0); // fits: no scrolling
+	CHECK(retail_list::wheelScroll(0, -1, 0, 360) == 0);
+	CHECK(retail_list::clampScroll(500, 7 * 102, 481) == 7 * 102 - 481); // save list, 7 saves
+	// MP natural healing (0x57c770): radiation level EN and healRate deltas (table 0x8a9110)
+	SoldierRPG rpg;
+	rpg.str = 5, rpg.per = 5, rpg.end = 5, rpg.cha = 5, rpg.intel = 5, rpg.agi = 5, rpg.lck = 5;
+	int base = retailDerivedStats(rpg).heal_rate;
+	CHECK(base == 1);
+	CHECK(mpNaturalHealRate(rpg, 0) == base && mpNaturalHealRate(rpg, 150) == base);
+	CHECK(mpNaturalHealRate(rpg, 250) == base - 3);  // level 2
+	CHECK(mpNaturalHealRate(rpg, 700) == 1 - 10);    // level 4: EN 2 -> 1 + 0, -10
+	rpg.end = 9;
+	CHECK(retailDerivedStats(rpg).heal_rate == 3);
+	CHECK(mpNaturalHealRate(rpg, 450) == 2 - 5);     // level 3: EN 8 -> 1 + 1, -5
+	// A negative rate takes HP: 20 HP at -3 for one period -> trunc(17.5) = 17
+	CHECK(retail::naturalHealLoss(20, mpNaturalHealRate(rpg, 450), 1.0) == 3);
+	CHECK(retail::naturalHealBandages(3, 1.0) == 2 && retail::naturalHealBandages(0, 1.0) == 0);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5707,6 +5740,7 @@ int main() {
 	testFin19aListSpawnedArrival();
 	testFin19bSentrySave();
 	testFin20AttackCommandOpenMission();
+	testBin5WheelAndMpHeal();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
