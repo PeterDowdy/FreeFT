@@ -57,6 +57,7 @@ class Door : public EntityImpl<Door, DoorProto, EntityId::door> {
 	void setLocked(bool locked) { m_locked = locked; }
 	const string &keyTag() const { return m_key_tag; }
 	int lockDifficulty() const { return m_lock_difficulty; }
+	void setLockDifficulty(int diff) { m_lock_difficulty = diff; }
 	void setKey(const Item &);
 	void setDirAngle(float angle) override;
 
