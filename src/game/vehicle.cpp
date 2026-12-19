@@ -25,16 +25,17 @@ string toLowerAscii(const string &input) {
 
 } // namespace
 
-// Seats and turrets per retail entities/vehicles/*.ent (passengers; only the Tank has a gunner
-// and turret, vehicletankturret.ent) and max HP (Vehicle Attributes maxHitPoints). Other values
-// are FreeFT's. Retail vehicles have no fuel.
+// Seats and turrets per retail entities/vehicles/*.ent: the driver, a gunner with a Main Weapon
+// (only the Tank: vehicletankturret.ent) and "Num Passangers" seats seat0.. (0x585010); the
+// Buggy and Scout carry 2 (R5.1 / R6.4: driver + seat0, the third member walks), and max HP
+// (Vehicle Attributes maxHitPoints). Other values are FreeFT's. Retail vehicles have no fuel.
 const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 	static const vector<VehicleSpec> s_specs = {
 		{
 			"Buggy",
 			"Dune Buggy",
 			100,
-			1,
+			2,
 			58.0f,
 			2.60f,
 			150.0f,
@@ -50,7 +51,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Scouter",
 			"Scout Car",
 			150,
-			1,
+			2,
 			52.0f,
 			2.30f,
 			200.0f,
@@ -66,7 +67,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Hummer",
 			"Brotherhood Hummer",
 			200,
-			6,
+			7,
 			46.0f,
 			1.90f,
 			350.0f,
@@ -82,7 +83,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"APC",
 			"Armored Personnel Carrier",
 			350,
-			7,
+			8,
 			40.0f,
 			1.45f,
 			500.0f,
@@ -98,7 +99,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"Tank",
 			"Sherman Tank",
 			500,
-			3,
+			5,
 			32.0f,
 			1.05f,
 			300.0f,
@@ -114,7 +115,7 @@ const vector<VehicleSpec> &VehicleSpec::allSpecs() {
 			"NukeAPC",
 			"Nuclear APC",
 			350,
-			2,
+			3,
 			42.0f,
 			1.40f,
 			600.0f,

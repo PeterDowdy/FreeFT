@@ -305,8 +305,10 @@ void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z);
 
 // Spawn formation slots of BOS.exe 0x4f6720 (jump table 0x4f6d54): a hexagon of radius 1.5
 // (0x809580) at 60-degree steps (0x809588): 0 (1.5, 0), 1 (0.75, -1.299), 2 (-0.75, -1.299),
-// 3 (-1.5, 0), 4 (-0.75, 1.299), 5 (0.75, 1.299) retail (x, z); other slots (0, 0). The
-// arriving vehicle uses slot 3. Returned in FreeFT units (x, z) like retailBunkerArrivalOffset.
+// 3 (-1.5, 0), 4 (-0.75, 1.299), 5 (0.75, 1.299) retail (x, z); other slots (0, 0). The slot
+// is the entity's index in the arrival list (sorted by vfunc 0x644: squad members in order, the
+// vehicle last with 100), so a 3-man squad's vehicle uses slot 3 and a member on foot slot 2.
+// Returned in FreeFT units (x, z) like retailBunkerArrivalOffset.
 void retailSpawnSlotOffset(int slot, float &out_x, float &out_z);
 
 // Free-spot search of BOS.exe 0x506820 (used by the placement 0x4f6720 when the spot is taken):

@@ -631,8 +631,8 @@ void testPerksVehiclesAndWorldMap() {
 	// 2. VehicleInstance: hull DT/DR mitigation, seat boarding/firing ports, weighted trunk limits
 	VehicleInstance apc("APC", 1, float3(10.0f, 0.0f, 10.0f), 0.0f, 0);
 	CHECK(apc.type == "APC");
-	CHECK(!apc.spec().has_turret); // retail APC: 7 passengers, no gunner
-	CHECK(apc.spec().seat_capacity == 7);
+	CHECK(!apc.spec().has_turret); // retail APC: driver + 7 passengers, no gunner
+	CHECK(apc.spec().seat_capacity == 8);
 	CHECK(apc.spec().firing_ports == 4);
 	CHECK(apc.hp == apc.max_hp && apc.hp == 350);
 
@@ -665,11 +665,13 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK(apc.occupantCount() == 3);
 
 	// Retail seat counts; only the Tank has a gunner/turret
-	CHECK(VehicleSpec::forType("Buggy").seat_capacity == 1);
-	CHECK(VehicleSpec::forType("Hummer").seat_capacity == 6);
-	CHECK(VehicleSpec::forType("NukeAPC").seat_capacity == 2 && !VehicleSpec::forType("NukeAPC").has_turret);
+	// (driver + Num Passangers, + the gunner on the Tank; veh17: the Buggy / Scout carry 2)
+	CHECK(VehicleSpec::forType("Buggy").seat_capacity == 2);
+	CHECK(VehicleSpec::forType("Scouter").seat_capacity == 2);
+	CHECK(VehicleSpec::forType("Hummer").seat_capacity == 7);
+	CHECK(VehicleSpec::forType("NukeAPC").seat_capacity == 3 && !VehicleSpec::forType("NukeAPC").has_turret);
 	VehicleInstance tank("Tank", 2, float3(0.0f), 0.0f, 0);
-	CHECK(tank.spec().has_turret && tank.spec().seat_capacity == 3);
+	CHECK(tank.spec().has_turret && tank.spec().seat_capacity == 5);
 	CHECK(tank.board(driver, seat) && seat == 0 && tank.board(port1, seat) && seat == 1);
 	CHECK(tank.hasGunner());
 
@@ -4349,12 +4351,9 @@ static void testMisc13TraceRamPlacementScience() {
 		retailSpawnSlotOffset(3, x, z);
 		CHECK(std::abs(x - float(cells[0].second) - ax) < 1e-5f &&
 			  std::abs(z - float(cells[0].first) - az) < 1e-5f);
-		// vehicle footprints (.ent Width x Length x Height, x 4)
-		float3 buggy = retailVehicleFootprint("Buggy", 0.0f);
-		CHECK(std::abs(buggy.x - 6.4f) < 1e-4f && std::abs(buggy.z - 13.0f) < 1e-4f &&
-			  std::abs(buggy.y - 6.0f) < 1e-4f);
-		float3 apc = retailVehicleFootprint("APC", 1.5707964f);
-		CHECK(std::abs(apc.x - 18.0f) < 1e-3f && std::abs(apc.z - 12.0f) < 1e-3f);
+		// boxes 0x505c20 tests: the sprite bbox (veh17), not the .ent hull
+		CHECK(retailVehicleSpriteBox("Buggy") == int3(16, 6, 16));
+		CHECK(retailVehicleSpriteBox("APC") == int3(22, 11, 22));
 	}
 
 	// 0x505c20: empty box + something within 0.25 below; heights y, y-1, y-2, y+1, y+2, y+3
@@ -4865,6 +4864,76 @@ static void testMp15NetConfigSayRaces() {
 	printf("  PASS\n");
 }
 
+static void testVeh17RetailArrivalPlacement() {
+	printf("testVeh17RetailArrivalPlacement\n");
+	// Sprite boxes of the vehicles (.spr headers): what 0x505c20 tests, heading-independent
+	CHECK(retailVehicleSpriteBox("Buggy") == int3(16, 6, 16));
+	CHECK(retailVehicleSpriteBox("Scouter") == int3(18, 8, 18));
+	CHECK(retailVehicleSpriteBox("Scout") == int3(18, 8, 18));
+	CHECK(retailVehicleSpriteBox("Hummer") == int3(21, 8, 21));
+	CHECK(retailVehicleSpriteBox("Tank") == int3(22, 6, 22));
+	CHECK(retailVehicleSpriteBox("APC") == int3(22, 11, 22));
+	CHECK(retailVehicleSpriteBox("NukeAPC") == int3(22, 11, 22));
+
+	// Entity box: retail min = trunc(4 pos - size / 2); mirrored into FreeFT: max = ceil(p + s/2)
+	{
+		FBox b = retailCentredBox(float3(157.0f, 2.0f, 181.0f), float3(22, 11, 22));
+		CHECK(b.min() == float3(146, 2, 170) && b.max() == float3(168, 13, 192));
+		b = retailCentredBox(float3(157.0f, 2.0f, 181.0f), float3(21, 8, 21));
+		CHECK(b.min() == float3(147, 2, 171) && b.max() == float3(168, 10, 192));
+		// walker 3 x 9 x 3 at retail (356.25, 343.0): [1423, 1426) x [1370, 1373) quarter units
+		// = FreeFT [163, 166) x [184, 187) with the B01 offsets (-1536, -1610)
+		b = retailCentredBox(float3(164.0f, 2.0f, 185.0f), float3(3, 9, 3));
+		CHECK(b.min() == float3(163, 2, 184) && b.max() == float3(166, 11, 187));
+		b = retailCentredBox(float3(162.2f, 2.5f, 184.0f), float3(3, 9, 3));
+		CHECK(b.min() == float3(161, 2, 183) && b.max() == float3(164, 11, 186));
+	}
+
+	// Ring search on a flat floor (B01 spawn (157, 2, 181) FreeFT, floor top at y 2)
+	{
+		FBox floor_box(0.0f, 0.0f, 0.0f, 400.0f, 2.0f, 400.0f);
+		vector<FBox> boxes = {floor_box};
+		auto occupied = [&](const FBox &b) {
+			for(auto &o : boxes)
+				if(areOverlapping(b, o))
+					return true;
+			return false;
+		};
+		float3 spawn(157.0f, 2.0f, 181.0f);
+		auto slot = [&](int s) {
+			float x = 0, z = 0;
+			retailSpawnSlotOffset(s, x, z);
+			return spawn + float3(x, 0.0f, z);
+		};
+		auto rel = [&](const float3 &p) { return float2(-(p.z - spawn.z) / 4.0f, -(p.x - spawn.x) / 4.0f); };
+		float3 out;
+		// nobody on foot: slot 3 + first ring-1 cell = retail (-1.75, -0.25) for every vehicle
+		for(const char *t : {"APC", "Hummer", "Tank", "Buggy", "Scout"}) {
+			CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox(t)), 128, occupied, out));
+			CHECK(rel(out) == float2(-1.75f, -0.25f) && out.y == 2.0f);
+		}
+		// the member on foot: slot 2 + first ring-1 cell = retail (-1, -1.75) (R5.1 / R6.4)
+		CHECK(retailRingSearch(slot(2), float3(3, 9, 3), 128, occupied, out));
+		CHECK(rel(out) == float2(-1.0f, -1.75f));
+		boxes.push_back(retailCentredBox(out, float3(3, 9, 3)));
+		// ... pushes the Buggy to (-2, +0.5) and the Scout to (-2.25, +0.75)
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.0f, 0.5f));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Scout")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.25f, 0.75f));
+		// the APC parked 6.25 units east of the spawn: the Buggy keeps (-2, +0.5); 2.25 east:
+		// (-2.5, +0.5) (R6.4)
+		boxes.push_back(retailCentredBox(spawn + float3(1.0f, 0.0f, -25.0f), float3(22, 11, 22)));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.0f, 0.5f));
+		boxes.back() = retailCentredBox(spawn + float3(1.0f, 0.0f, -9.0f), float3(22, 11, 22));
+		CHECK(retailRingSearch(slot(3), float3(retailVehicleSpriteBox("Buggy")), 128, occupied, out));
+		CHECK(rel(out) == float2(-2.5f, 0.5f));
+		// no free cell within the rings: false (0x4f6720 then keeps the slot itself)
+		boxes = {floor_box, FBox(0.0f, 2.0f, 0.0f, 400.0f, 40.0f, 400.0f)};
+		CHECK(!retailRingSearch(slot(3), float3(16, 6, 16), 8, occupied, out));
+	}
+	g_passed++; printf("  PASS\n"); }
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -4950,6 +5019,7 @@ int main() {
 	testAi16SentryKickFlags();
 	testSp16RamHandsPlacement();
 	testMp15NetConfigSayRaces();
+	testVeh17RetailArrivalPlacement();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
