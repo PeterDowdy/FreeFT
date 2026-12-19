@@ -1341,6 +1341,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string lo_tag = toLower(tag_name);
 				string lo_combined = lo_path + " " + lo_sprite;
 
+				// A vehicle's main weapon (class VehicleWeapon, e.g. the mission19 Tank's
+				// entities/vehicles/vehicletankturret.ent, "Attached" to the vehicle) is part of
+				// the vehicle: drawn on it as Vehicles/Tank Turret, not a stand-alone turret
+				if(ent_class == "VehicleWeapon" || lo_path.find("vehicletankturret") != string::npos)
+					continue;
 				bool is_turret = (lo_path.find("turret") != string::npos ||
 								  lo_sprite.find("turret") != string::npos);
 				bool is_character = !is_turret && (lo_path.find("characters/") != string::npos ||
