@@ -1265,8 +1265,11 @@ void ActorBrain::think() {
 	}
 	bool enemy_turn_budgeted = false;
 	if(sp && factionId() != 0) {
-		if(sp->isTurnBasedPlayerTurn())
+		if(sp->isTurnBasedPlayerTurn()) {
+			if(actor && m_reaction_armed)
+				reactionFire(*actor); // 0x512b24 -> 0x518ec0
 			return;
+		}
 		if(sp->isEnemyTurn()) {
 			if(!sp->isActiveEnemyTurnEntity(m_entity_ref))
 				return;
@@ -1432,6 +1435,12 @@ void ActorBrain::think() {
 			// Turn-based (0x513024 -> 0x513490): top weight <= 0.5 and Move State priority < 7:
 			// the unit ends its turn without acting
 			if(enemy_turn_budgeted && aiPassesTurn(m_weights.topWeight(), m_move_priority)) {
+				// 0x513490: the turn end arms reaction fire with AP above the maximum (never
+				// with FreeFT's budgets, as in retail after the 0x570260 turn start). BaseAI
+				// +0x201 (vfunc 0x2c0) is not modelled: taken as met.
+				m_reaction_ap = sp->enemyTurnAP(m_entity_ref);
+				m_reaction_max_ap = sp->enemyTurnMaxAP(m_entity_ref);
+				m_reaction_armed = aiReactionFireArms(true, m_reaction_ap, m_reaction_max_ap);
 				sp->consumeEnemyTurnAP(m_entity_ref, sp->enemyTurnAP(m_entity_ref));
 				return;
 			}
@@ -1473,6 +1482,42 @@ void ActorBrain::think() {
 				m_target = EntityRef();
 			}
 		}
+	}
+}
+
+// BaseAI reaction fire 0x518ec0 (aiReactionFireStep)
+void ActorBrain::reactionFire(Actor &actor) {
+	if(actor.isDead() || actor.currentOrder() != OrderTypeId::idle)
+		return;
+	const ActorInventory &inv = actor.inventory();
+	const Item &held = inv.handItem(inv.activeHand());
+	bool is_weapon = !held.isDummy() && held.type() == ItemType::weapon;
+	bool has_ammo = false;
+	if(is_weapon) {
+		Weapon w(held);
+		const WeaponMode *wmode = w.proto().modes.empty() ? nullptr : &w.proto().modes.front();
+		has_ammo = !w.needAmmo() || retailWeaponHasAmmo(true, wmode ? wmode->ammo_usage : 1,
+														  inv.handAmmo(inv.activeHand()).count);
+	}
+	bool can_use = actor.retailCanAttackWith(false) == RetailUseReason::ok;
+	Actor *target = m_world->refEntity<Actor>(m_target);
+	bool target_ok = target && !target->isDead() && !target->isDying() &&
+					 isEnemy(target->factionId()) && actor.canSee(target->ref(), false);
+	int flags = target ? actor.retailAttackFlags(none, *target) : 0;
+	switch(aiReactionFireStep(m_reaction_ap, m_reaction_max_ap, is_weapon, has_ammo, can_use,
+							  target_ok, flags)) {
+	case AiReactionFire::disarm:
+		m_reaction_armed = false;
+		break;
+	case AiReactionFire::hold:
+		break;
+	case AiReactionFire::fire: {
+		auto *sp = SinglePlayerMode::activeInstance();
+		float cost = float(sp ? sp->weaponAPCost(&actor, AttackMode::single, 0) : 4);
+		m_world->sendOrder(new AttackOrder(Maybe<AttackMode>(), m_target), m_entity_ref);
+		m_reaction_ap = max(0.0f, m_reaction_ap - cost);
+		break;
+	}
 	}
 }
 
@@ -1528,9 +1573,11 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 			m_hold_fire_until = now() + ai_hold_fire_seconds;
 			return;
 		}
-		auto move = aiAttackMove(m_tactic, range / world_units_per_retail_tile,
-								 dist / world_units_per_retail_tile, dist <= range, can_see,
-								 int(chance * 100.0f), m_reposition, frand());
+		// 0x51a8b2: the attack check 0x6115f0 (0x610d20 flags; line of fire is `can_see`)
+		int check_flags = actor.retailAttackFlags(mode, *target);
+		auto move = aiAttackMoveFlags(m_tactic, range / world_units_per_retail_tile,
+									  dist / world_units_per_retail_tile, check_flags, can_see,
+									  int(chance * 100.0f), m_reposition, frand());
 		if(move != AIAttackMove::fire && attackMove(actor, *target, move, range, budgeted)) {
 			m_reposition = false;
 			return;

@@ -535,7 +535,15 @@ def map_modes(retail_modes, freeft_modes, report, wid):
                 if alts:
                     target = alts[0]
         if target is None or target in used:
-            report.append('%s: retail mode %r has no FreeFT attack mode' % (wid, m.get('Display Name')))
+            # Every FreeFT attack mode of its kind is taken (barnaky_gun: 6 retail modes, two
+            # of them "single"). The mode is still written, in retail order, as a second entry
+            # of the kind's attack mode, so the modes column holds all retail modes. It is
+            # never selected (WeaponProto::findMode returns the first entry of an attack mode).
+            dup = {'ranged': 'burst' if is_burst_mode(m) else 'single',
+                   'throw': 'throwing'}.get(kind) or next(iter(free_melee), 'thrust')
+            report.append('%s: retail mode %r has no free FreeFT attack mode, kept as an '
+                          'unselectable %s entry' % (wid, m.get('Display Name'), dup))
+            out.append((dup, m))
             continue
         used.add(target)
         out.append((target, m))
@@ -1000,9 +1008,8 @@ class Generator:
         kind = (e.get('Trap Type') or e.get('Item Type') or '').lower()
         kind = {'pressure mine': 'pressure', 'timer mine': 'timer', 'trigger mine': 'trigger',
                 'item trap': 'item',
-                # retail Beacon (mission 24 fire-support strike after Detonation TimeLo): no
-                # RetailTrapKind of its own, the timed charge is the closest
-                'beacon': 'timer'}.get(kind, 'pressure')
+                # retail Beacon (mission 24 fire-support strike, RetailTrapKind::beacon)
+                'beacon': 'beacon'}.get(kind, 'pressure')
         sh.set(rid, 'trap_kind', kind)
         mn, mx = e.get('Min Damage'), e.get('Max Damage')
         sh.set(rid, 'trap_damage', '%d:%d' % (mn or 0, mx if mx is not None else (mn or 0))

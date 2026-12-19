@@ -95,6 +95,13 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		// Retail "brokenItem": "That item is broken." (a broken weapon can't attack; kicks can)
 		if(weapon.isBroken() && !order.m_kick_special && order.m_mode != AttackMode::kick)
 			return failOrder();
+		// Retail 0x54a980 -> 0x610d20 flag 0x04 ("CombatBadWeapon"): a non-weapon item in the
+		// active hand is the attack's item (0x5581a0), and it is not a weapon
+		if(!order.m_kick_special && order.m_mode != AttackMode::kick) {
+			const Item &held = m_inventory.handItem(m_inventory.activeHand());
+			if(!held.isDummy() && held.type() != ItemType::weapon)
+				return failOrder();
+		}
 		if(!m_proto.canUseWeapon(weapon.classId(), m_stance)) {
 			printf("Can't use weapon: %s\n", weapon.proto().id.c_str());
 			return failOrder();
