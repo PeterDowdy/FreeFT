@@ -438,6 +438,11 @@ endfunction()
 
 include_directories(src/)
 
+if(WIN32)
+    # Keep windows.h (included by winsock2.h & convert) from defining min / max, small, etc.
+    add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
 add_library(freeft_base)
 freeft_add_module(freeft_base freeft_base)
 
