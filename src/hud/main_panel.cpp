@@ -633,7 +633,7 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 			out.addRect(badge, m_reload_mode ? FColor(0.32f, 0.94f, 0.38f, 0.92f * alpha()) :
 											   FColor(0.95f, 0.78f, 0.25f, 0.92f * alpha()));
 			const Font &sfont = res::getFont("liberation_16");
-			sfont.draw(out, badge,
+			res::drawText(sfont, out, badge,
 					   {m_reload_mode ? Color(145, 250, 145, (u8)(255 * alpha())) :
 										Color(255, 220, 110, (u8)(255 * alpha())),
 						Color(0, 0, 0, (u8)(255 * alpha())), HAlign::center, VAlign::center},

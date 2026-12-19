@@ -54,7 +54,7 @@ void drawPanelButton(Canvas2D &canvas, const Font &font, const IRect &r, const c
 	IRect ext = font.evalExtents(label);
 	float tx = (float)r.x() + max(4.0f, ((float)r.width() - (float)ext.width()) * 0.5f);
 	float ty = (float)r.y() + max(2.0f, ((float)r.height() - (float)ext.height()) * 0.5f);
-	font.draw(canvas, float2(tx, ty), {fg, ColorId::black}, label);
+	res::drawText(font, canvas, float2(tx, ty), {fg, ColorId::black}, label);
 }
 
 string formatOpSummary(CXmlNode op_node) {
@@ -520,7 +520,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 					   format("TriggerManager Editor [F4]  (%-%/%)", scroll + 1,
 							  scroll + visible_count, (int)m_rules.size()) :
 					   format("TriggerManager Editor [F4]  (% rules)", (int)m_rules.size());
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.y() + 6)),
 			  {ColorId::white, ColorId::black}, title);
 
 	IRect btn_close(pr.ex() - 28, pr.y() + 4, pr.ex() - 6, pr.y() + kHeaderHeight - 4);
@@ -553,7 +553,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 	canvas.addRect(FRect(list_box), Color(65, 80, 96, 200));
 
 	if(m_rules.empty()) {
-		font.draw(canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
+		res::drawText(font, canvas, float2((float)(pr.x() + 14), (float)(list_y0 + 6)),
 				  {Color(160, 170, 180), ColorId::black},
 				  "No trigger rules. Click [+ Rule] or press N.");
 	} else {
@@ -566,7 +566,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 				canvas.addFilledRect(FRect(row_r), Color(46, 86, 124, 220));
 			string line = format("%: %  [%] (%C / %A)", i + 1, r.name, r.repeatable ? "REP" : "1x",
 								 (int)r.conditions.size(), (int)r.actions.size());
-			font.draw(canvas, float2((float)(row_r.x() + 6), (float)(row_r.y() + 2)),
+			res::drawText(font, canvas, float2((float)(row_r.x() + 6), (float)(row_r.y() + 2)),
 					  {i == m_selected_rule ? ColorId::yellow : ColorId::white, ColorId::black},
 					  line);
 		}
@@ -576,7 +576,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 	int detail_y = list_y0 + max_rules_shown * kRowHeight + 10;
 	if(has_sel) {
 		const auto &rule = m_rules[m_selected_rule];
-		font.draw(canvas, float2((float)(pr.x() + 10), (float)detail_y),
+		res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)detail_y),
 				  {Color(130, 210, 255), ColorId::black},
 				  format("Conditions (%):", (int)rule.conditions.size()));
 		detail_y += 18;
@@ -585,7 +585,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 			IRect crow(pr.x() + 10, detail_y + c * kRowHeight, pr.ex() - 32,
 					   detail_y + (c + 1) * kRowHeight - 2);
 			canvas.addFilledRect(FRect(crow), Color(24, 34, 44, 195));
-			font.draw(canvas, float2((float)(crow.x() + 6), (float)(crow.y() + 2)),
+			res::drawText(font, canvas, float2((float)(crow.x() + 6), (float)(crow.y() + 2)),
 					  {Color(200, 235, 255), ColorId::black}, rule.conditions[c]);
 			IRect xbtn(pr.ex() - 28, detail_y + c * kRowHeight, pr.ex() - 10,
 					   detail_y + (c + 1) * kRowHeight - 2);
@@ -593,7 +593,7 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 		}
 		detail_y += max_conds * kRowHeight + 8;
 
-		font.draw(canvas, float2((float)(pr.x() + 10), (float)detail_y),
+		res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)detail_y),
 				  {Color(150, 255, 170), ColorId::black},
 				  format("Actions (%):", (int)rule.actions.size()));
 		detail_y += 18;
@@ -602,20 +602,20 @@ void TriggerEditor::draw(Canvas2D &canvas, const IRect &viewport) const {
 			IRect arow(pr.x() + 10, detail_y + a * kRowHeight, pr.ex() - 32,
 					   detail_y + (a + 1) * kRowHeight - 2);
 			canvas.addFilledRect(FRect(arow), Color(24, 42, 30, 195));
-			font.draw(canvas, float2((float)(arow.x() + 6), (float)(arow.y() + 2)),
+			res::drawText(font, canvas, float2((float)(arow.x() + 6), (float)(arow.y() + 2)),
 					  {Color(210, 255, 215), ColorId::black}, rule.actions[a]);
 			IRect xbtn(pr.ex() - 28, detail_y + a * kRowHeight, pr.ex() - 10,
 					   detail_y + (a + 1) * kRowHeight - 2);
 			drawPanelButton(canvas, font, xbtn, "x", true);
 		}
 	} else {
-		font.draw(canvas, float2((float)(pr.x() + 10), (float)detail_y),
+		res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)detail_y),
 				  {Color(150, 160, 170), ColorId::black},
 				  "Select a rule to edit conditions & actions.");
 	}
 
 	// Footer hint
-	font.draw(canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
+	res::drawText(font, canvas, float2((float)(pr.x() + 10), (float)(pr.ey() - 18)),
 			  {Color(150, 175, 195), ColorId::black},
 			  "Keys: [N] New [R] Rep [C] +Cond [A] +Act [PgUp/Dn] [Esc]");
 }

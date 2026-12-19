@@ -194,7 +194,7 @@ void HudErrorBox::onDraw(Canvas2D &out) const {
 	float line_h = font.lineHeight() + 1.0f;
 	float y0 = std::floor(crt.center().y - line_h * lines.size() * 0.5f);
 	for(int l = 0; l < (int)lines.size(); l++)
-		font.draw(out, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
+		res::drawText(font, out, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
 				  {ma(Color(252, 156, 72), a), ma(Color(ColorId::black), a), HAlign::center,
 				   VAlign::top},
 				  lines[l]);

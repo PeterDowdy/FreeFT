@@ -1434,16 +1434,21 @@ static void testMpStoreTeamsAndKits() {
 	// Retail MP creator per race (retail_lab FINDINGS §15): pools, limits, character value
 	CustomSoldierDef human;
 	CHECK(mpSpecialError(human).empty() && evaluatePointBuyCost(human) >= 100);
-	human.special[0] = 10; human.special[1] = 10; // 45 > 40 points
-	CHECK(!mpSpecialError(human).empty());
+	{ // ui27: the check works on the base SPECIAL (soldierSetBaseSpecial)
+		int b[7] = {10, 10, 5, 5, 5, 5, 5}; // 45 > 40 points
+		soldierSetBaseSpecial(human, b);
+		CHECK(!mpSpecialError(human).empty());
+	}
 	CustomSoldierDef claw;
 	claw.race = "deathclaw";
-	for(int i = 0; i < 7; i++)
-		claw.special[i] = mpRaceRules("deathclaw").start[i];
+	soldierSetBaseSpecial(claw, mpRaceRules("deathclaw").start);
 	CHECK(mpSpecialError(claw).empty() && mpRaceRules("deathclaw").pool == 40);
-	claw.special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	CHECK(creatorSpecialPool("deathclaw") == 40 && creatorSpecialPool("ghoul") == 42);
+	claw.base_special[5] = 14; // AG up to 16, but only 5 free points: 9 -> 14
+	soldierSetBaseSpecial(claw, claw.base_special);
 	CHECK(mpSpecialError(claw).empty());
-	claw.special[0] = 9;
+	claw.base_special[0] = 9;
+	soldierSetBaseSpecial(claw, claw.base_special);
 	CHECK(!mpSpecialError(claw).empty());
 	CHECK(mpRaceRules("robot").value == 2000 && mpRaceRules("dog").value == 25 &&
 		  mpRaceRules("ghoul").pool == 42 && mpRaceRules("robot").min[6] == 5 &&
@@ -4637,7 +4642,9 @@ static void testMp14ConnectingGate() {
 	CHECK(g.released && !g.started);
 	timed_out[0].spawned = true;
 	CHECK(mpStartGateStep(g, timed_out).started);
-	CHECK(locale::get("squad_outOfTime", "You have run out of time.") == "You have run out of time.");
+	// ui27: the fallback is retail's gui_text entry, so the text is the same with the retail
+	// locale loaded (locale::get returns a const char *: compare the text, not the pointer)
+	CHECK(string(locale::get("squad_outOfTime", "You have run out of time.")) == "You have run out of time.");
 
 	// mp_dc04 / mp_dg01: no retail kit, so they spawn with nothing (not FreeFT's class kit)
 	auto find = [](Str name) -> const CustomSoldierDef * {
@@ -5775,8 +5782,7 @@ static void testFin22MpReviewSheet() {
 	def.name = "Sheet";
 	def.race = "human";
 	int special[7] = {6, 6, 6, 5, 7, 5, 5};
-	for(int i = 0; i < 7; i++)
-		def.special[i] = special[i];
+	soldierSetBaseSpecial(def, special);
 	def.tag_skills = {0};
 	CHECK(mpSpecialError(def).empty());
 	MpCharSheet sheet(def);
@@ -5810,6 +5816,7 @@ static void testFin22MpReviewSheet() {
 	// A Gain perk raises the SPECIAL over the creator's pool; the server check takes it off
 	{
 		CustomSoldierDef gained = def;
+		gained.base_special[0]++; // ui27: Gain perks raise the base, the current follows
 		gained.special[0]++;
 		CHECK(!mpSpecialError(gained).empty());
 		gained.perks = {"Gain Strength"};
@@ -6649,6 +6656,176 @@ static void testFin27ArmourSentryCommands() {
 	g_passed++;
 	printf("  PASS\n");
 }
+static void testUi27CreatorTraitSpecial() {
+	printf("Testing ui27 creator trait SPECIAL (0x60ba20, 0x60a960, 0x6080c0 / 0x6088d0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	// Spins (0x60ba20): + while points are left and base + trait modifier < racial max
+	int base[7] = {5, 5, 5, 5, 5, 5, 5};
+	vector<string> bruiser = {"Bruiser"};
+	CHECK(creatorSpecialPool("human") == 40 && creatorSpecialPool("super_mutant") == 40);
+	base[0] = 7;
+	CHECK(creatorCanRaise(base, "human", bruiser, 0, 3)); // 7 + 2 < 10
+	base[0] = 8;
+	CHECK(!creatorCanRaise(base, "human", bruiser, 0, 2)); // 8 + 2 = 10: the max
+	CHECK(creatorCanRaise(base, "human", {}, 0, 2) && !creatorCanRaise(base, "human", {}, 0, 0));
+	CHECK(creatorCanLower(base, "human", 0));
+	int low[7] = {1, 1, 1, 1, 1, 1, 1};
+	CHECK(!creatorCanLower(low, "human", 3)); // - stops at the racial min
+	int mut[7] = {5, 5, 6, 5, 3, 3, 5};
+	CHECK(!creatorCanLower(mut, "super_mutant", 0) && creatorCanRaise(mut, "mutant", {}, 0, 1));
+	// Rating red / DONE (0x460360, 0x60a960): the current value within min .. max, the base sum
+	// within the pool. Bruiser taken after ST 10: current 12 (racial max + 2), red, refused
+	int hi[7] = {10, 5, 5, 5, 5, 5, 5};
+	CHECK(creatorStatInRange(hi, "human", {}, 0) && creatorSpecialInRange(hi, "human", {}));
+	CHECK(!creatorStatInRange(hi, "human", bruiser, 0) && !creatorSpecialInRange(hi, "human", bruiser));
+	int over[7] = {6, 5, 5, 5, 5, 5, 10}; // 41 > 40
+	CHECK(creatorStatInRange(over, "human", {}, 6) && !creatorSpecialInRange(over, "human", {}));
+	// EMP Shielding (AG -2) on a robot with base AG 1: current clamps to 1, within 1 .. 12
+	int robot[7] = {7, 7, 7, 1, 9, 1, 5};
+	CHECK(creatorStatInRange(robot, "robot", {"EMP Shielding"}, 5));
+
+	// The soldier keeps base and current: Small Frame AG +1, Gifted +1 each
+	CustomSoldierDef def;
+	def.name = "Ui27";
+	def.traits = {"small_frame", "gifted"};
+	int b[7] = {6, 5, 5, 4, 5, 9, 6};
+	soldierSetBaseSpecial(def, b);
+	CHECK(def.special[5] == 10 + 1 && def.special[0] == 7 && def.special[3] == 5);
+	CHECK(!mpSpecialError(def).empty()); // AG 11 > 10: red, DONE refuses
+	def.base_special[5] = 8;
+	def.base_special[0] = 7;
+	soldierSetBaseSpecial(def, def.base_special);
+	CHECK(def.special[5] == 10 && mpSpecialError(def).empty());
+	CustomSoldierDef tampered = def;
+	tampered.special[0]++;
+	CHECK(!mpSpecialError(tampered).empty()); // the current must follow from the base
+	tampered = def;
+	tampered.base_special[0]--;
+	tampered.base_special[1]++;
+	soldierSetBaseSpecial(tampered, tampered.base_special);
+	CHECK(mpSpecialError(tampered).empty());
+	tampered.base_special[2] = 0;
+	tampered.base_special[1] += 5;
+	soldierSetBaseSpecial(tampered, tampered.base_special);
+	CHECK(!mpSpecialError(tampered).empty()); // base under the min (the - spin stops there)
+
+	// .chr format 3 keeps the base (as retail's attributes 0..6); the wire form too
+	string dir = (fs::temp_directory_path() / "freeft_ui27_chr").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	CustomSoldierDef got;
+	CHECK(saveChrFile(dir + "/a.chr", def) && loadChrFile(dir + "/a.chr", got));
+	CHECK(std::equal(got.special, got.special + 7, def.special) &&
+		  std::equal(got.base_special, got.base_special + 7, def.base_special));
+	auto saver = memorySaver();
+	saveSoldier(saver, def);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef net;
+	loadSoldier(loader, net);
+	CHECK(std::equal(net.base_special, net.base_special + 7, def.base_special) &&
+		  std::equal(net.special, net.special + 7, def.special));
+	// Old files (format 2, no base="1") keep loading: their values are the current SPECIAL as
+	// before, the base is current - traits
+	{
+		std::ofstream f(dir + "/old.chr");
+		f << "<character format_version=\"2\" name=\"Old\" race=\"human\" actor_proto=\"male\">"
+			 "<special ST=\"8\" PE=\"6\" EN=\"5\" CH=\"5\" IN=\"5\" AG=\"6\" LK=\"5\"/>"
+			 "<traits><trait id=\"bruiser\"/></traits></character>";
+	}
+	CHECK(loadChrFile(dir + "/old.chr", got) && got.special[0] == 8 && got.base_special[0] == 6 &&
+		  got.base_special[1] == 6 && mpSpecialError(got).empty());
+	fs::remove_all(dir, ec);
+
+	// Gain perks raise the base; the current follows (clamped to racial max + 2)
+	{
+		CustomSoldierDef g = def;
+		int sp = 0, pp = 1;
+		int st0 = g.special[0], base0 = g.base_special[0];
+		CHECK(DeathMatchServer::applyMpLevelUp(g, sp, pp, 12, 1, -1, "Gain Strength"));
+		CHECK(g.base_special[0] == base0 + 1 && g.special[0] == st0 + 1 && pp == 0);
+		CHECK(mpSpecialError(g).empty()); // the creator's base is without the Gain perk
+	}
+	// Premades: base from the pool, current with their traits; Deathclaw AG may reach 18
+	for(const auto &p : mpPremadePool()) {
+		int cur[7];
+		soldierCurrentSpecial(p, cur);
+		CHECK(std::equal(cur, cur + 7, p.special));
+	}
+	CHECK(CustomSoldierDef::kMaxSpecial == 18);
+	g_passed++; printf("  PASS\n"); }
+
+static void testUi27ChrListAndTextCentring() {
+	printf("Testing ui27 .chr list rows (0x6cd7c0 / 0x6cd9d0 / 0x6cd4a0), NTFS order, retail text centring (0x731bc0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	namespace L = chr_dialog_layout;
+	// Rows: 0 x 20 entries (auto width) in the (64,72)-(372,552) box with its 12 px bar
+	CHECK(L::row_height == 20 && L::row_width == 294 && L::scroll_bar_width == 12);
+	CHECK(L::list == IRect(64, 72, 372, 552) && L::picture == IRect(457, 58, 737, 225));
+	CHECK(L::iconPos({16, 16}) == int2(2, 1) && L::iconPos({16, 17}) == int2(2, 0));
+	CHECK(L::iconPos({10, 25}) == int2(2, -3)); // C division truncates towards zero
+	CHECK(L::textX(16) == 22 && L::textY(10) == 5 && L::textY(11) == 5 && L::textY(12) == 4);
+	CHECK(L::text_color == IColor(60, 248, 0) && L::selected_text_color == IColor(252, 252, 124));
+	// The selected icon: halfway to (252, 252, 124), truncated, alpha kept
+	CHECK(L::selectedIconPixel(IColor(255, 255, 255, 200)) == IColor(253, 253, 189, 200));
+	IColor black = L::selectedIconPixel(IColor(0, 0, 0, 255));
+	CHECK(black.r >= 125 && black.r <= 126 && black.b == 62 && black.a == 255);
+
+	// _findfirst order on NTFS: upper-cased UTF-16 names
+	CHECK(ntfsNameLess("alpha.chr", "Beta.chr") && ntfsNameLess("Beta.chr", "charlie.chr"));
+	CHECK(ntfsNameLess("a b.chr", "a.chr"));		  // ' ' (0x20) before '.' (0x2e)
+	CHECK(ntfsNameLess("zed.chr", "_x.chr"));		  // 'Z' (0x5a) before '_' (0x5f)
+	CHECK(ntfsNameLess("a.chr", "a1.chr"));			  // '.' before '1'
+	CHECK(ntfsNameLess("f.chr", "\xc3\xa9t\xc3\xa9.chr")); // E9 -> C9, after 'F'
+	CHECK(ntfsNameLess("Bob.chr", "bob.chr") && !ntfsNameLess("bob.chr", "Bob.chr"));
+	string dir = (fs::temp_directory_path() / "freeft_ui27_order").generic_string();
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	fs::create_directories(dir, ec);
+	for(const char *n : {"zed", "Alpha", "_x", "beta", "a b", "a"})
+		std::ofstream(dir + "/" + n + ".chr") << "<character/>";
+	vector<string> names;
+	for(auto &path : listChrFiles(dir))
+		names.push_back(fs::path(path).stem().generic_string());
+	CHECK(names == vector<string>({"a b", "a", "Alpha", "beta", "zed", "_x"}));
+	fs::remove_all(dir, ec);
+
+	// Text placement: centred on the advance, truncated (fwk rounded half up)
+	IRect ext(0, 0, 10, 11);
+	CHECK(res::retailTextOrigin(FRect(10, 20, 31, 40), 10, ext, HAlign::center, VAlign::center) ==
+		  float2(15, 24));
+	CHECK(res::retailTextOrigin(FRect(10, 20, 31, 40), 10, ext, HAlign::right, VAlign::bottom) ==
+		  float2(21, 29));
+	CHECK(res::retailTextOrigin(FRect(10, 20, 20, 40), 15, ext, HAlign::center, VAlign::top) ==
+		  float2(8, 20)); // wider than the box: -2.5 -> -2
+	CHECK(res::retailCentre(100, 0, 7) == 97 && res::retailCentre(0, 21, 10) == 5);
+	// The advance: fnt_monitor_outline's last glyph is 1 px wider than its advance (2 px
+	// overlap); the advance is retail's width
+	Image img(int2(10, 4), IColor(255, 255, 255, 0));
+	for(int x : {0, 3, 7, 9})
+		img.pixels<IColor>()(int2(x, 0)) = IColor(255, 0, 255, 0);
+	if(auto outline = makeRetailBitmapFont(std::move(img), -2)) {
+		CHECK(res::textAdvance(outline->core, "!!") == retailBitmapTextWidth(outline->core, "!!"));
+		CHECK(res::textAdvance(outline->core, "!!") == 4 && outline->core.evalExtents(U"!!").width() == 5);
+		CHECK(res::textAdvance(outline->core, "") == 0);
+	}
+	int fonts = 0;
+	for(const char *file : {"fnt_monitor", "fnt_medium", "fnt_large", "fnt_lite", "fnt_tallthin",
+							"fnt_monitor_outline"}) {
+		string path = format("data/gui/font/%.png", file);
+		if(!access(path))
+			continue;
+		if(auto image = Image::load(path))
+			if(auto data = makeRetailBitmapFont(std::move(*image), retailFontSpacing(file))) {
+				for(const char *t : {"SAVE", "Name: Max Stone", "Hit Points 45/45"})
+					CHECK(res::textAdvance(data->core, t) == retailBitmapTextWidth(data->core, t));
+				fonts++;
+			}
+	}
+	printf("  retail font advances checked: %d of 6\n", fonts);
+	g_passed++; printf("  PASS\n"); }
 
 int main() {
 	printf("Running FreeFT unit tests...\n");
@@ -6765,6 +6942,8 @@ int main() {
 	testFin25ClimbCommandsCursor();
 	testFin26CommandQueueDelay();
 	testFin27ArmourSentryCommands();
+	testUi27CreatorTraitSpecial();
+	testUi27ChrListAndTextCentring();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

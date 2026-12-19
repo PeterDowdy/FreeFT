@@ -15,12 +15,15 @@ Every program exits with status 0 when all its checks pass and 1 otherwise.
 Rule, formula and format checks against retail values (combat, character rules, perks, items,
 campaign graph, triggers, saves, multiplayer messages, the MP review sheet and character creator
 layouts and their text alignment, the 18 MP skills, tag skills and portraits in `.chr` files
-and on the wire, the premades' tags, traits and SPECIAL, the SP sheet's character file dialog,
-effective skills past 300, retail font metrics, and more). Most need only the repository's
-own `data/`; the output ends with a "finished" line, and a failed check prints `FAIL`. Run from
-a folder whose `data/gui/font/` holds the converted retail fonts, the font test also checks
-sample string widths of all six `fnt_*` strips against values worked out from retail's rules
-("retail font strips checked: 6 of 6").
+and on the wire, the premades' tags, traits and SPECIAL, the creator's SPECIAL limits and trait
+modifiers on custom characters, the SP sheet's character file dialog and its list order,
+effective skills past 300, retail font metrics and text centring, and more). Most need only the
+repository's own `data/`; the output ends with a "finished" line, and a failed check prints
+`FAIL`. Every check must also pass when it is run next to converted retail data (a release
+package's folder, where `data/` holds the retail locale, fonts and so on). Run from a folder
+whose `data/gui/font/` holds the converted retail fonts, the font tests also check sample
+string widths and advances of all six `fnt_*` strips against values worked out from retail's
+rules ("retail font strips checked: 6 of 6", "retail font advances checked: 6 of 6").
 
 ## freeft_sp_test: single-player checks on the converted maps
 
@@ -68,7 +71,7 @@ different `--port` for runs that overlap.
 | Out-of-sync report | `./freeft_mp_stress --desync --clients 3 --ticks 1500 --churn 0 --verify` |
 | Hosted game (lobby, mission change, Start Game, late joiner) | `./freeft_mp_stress --hosted --clients 4 --squad-size 2 --map Skirmish/Junkyard.xml --ticks 2400 --churn 0 --verify` |
 | Chems, books and traps from a hand; armour put on and taken off mid-walk (the server's unit walks on, the client sees the armoured sprite; checked with `--verify`) | `./freeft_mp_stress --chems --clients 4 --respawn` |
-| MP review sheet (Edit Char.): Level +, skill and perk points reach the server, a skill stops at retail's cap of 300, and Barter (raised on the sheet), all 18 skills, the tag skills and a creator portrait survive a `.chr` file and reach the server, and a premade's name plate is its locale name (`name_<Display Name>`) | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
+| MP review sheet (Edit Char.): Level +, skill and perk points reach the server, a skill stops at retail's cap of 300, and Barter (raised on the sheet), all 18 skills, the tag skills and a creator portrait survive a `.chr` file and reach the server, and a premade's name plate is its locale name (`name_<Display Name>`). A second bot brings a creator-made Bruiser + Gifted human: the creator's limits hold, its current SPECIAL has the trait modifiers, base and current survive a `.chr` file, the server accepts it and refuses a tampered sheet | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
 
 `--hosted`, `--skills`, `--chems`, `--medic`, `--desync` and `--review-sheet` imply `--squads`;
 `--review-sheet` turns Custom Characters on. The `--hosted` checks run with `--verify`, and the
@@ -104,6 +107,9 @@ for m in mission06.xml mission11.xml mission23.xml; do ./freeft_sp_test --npcs $
 ```
 
 The longest runs (`--all --tb 2 --ticks 1500`, `--endings all`) take several minutes each.
+
+Run `./freeft_tests` twice: from the repository root (only its own `data/`) and from the folder
+with the converted retail data, where the other programs run. Both runs must pass every check.
 
 ## Continuous integration
 

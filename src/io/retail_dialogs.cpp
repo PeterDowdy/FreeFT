@@ -72,9 +72,9 @@ void InputSingleDialog::process(const InputState &state) {
 
 void InputSingleDialog::drawContents(Canvas2D &out) const {
 	auto &font = res::getFont("liberation_16");
-	font.draw(out, FRect(s_title_rect),
+	res::drawText(font, out, FRect(s_title_rect),
 			  {Color(196, 160, 40), ColorId::black, HAlign::center, VAlign::center}, m_title);
-	font.draw(out, FRect(s_prompt_rect),
+	res::drawText(font, out, FRect(s_prompt_rect),
 			  {Color(230, 230, 220), ColorId::black, HAlign::left, VAlign::center}, m_prompt);
 }
 
@@ -119,13 +119,13 @@ void WarningDialog::drawContents(Canvas2D &out) const {
 		out.setMaterial({});
 	}
 	auto &font = res::getFont("liberation_16");
-	font.draw(out, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(font, out, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
 			  locale::get("genericGui_error", "Error"));
 	// Word-wrapped message (def_style color_buttonText)
 	float max_w = box.width() - 32.0f, y = title.ey() + 10.0f;
 	string line;
 	auto flush = [&]() {
-		font.draw(out, FRect(16, y, box.ex() - 16, y + 18), {Color(60, 248, 0), ColorId::black,
+		res::drawText(font, out, FRect(16, y, box.ex() - 16, y + 18), {Color(60, 248, 0), ColorId::black,
 															 HAlign::center, VAlign::top}, line);
 		y += 18.0f;
 		line.clear();

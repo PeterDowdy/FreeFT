@@ -3156,11 +3156,16 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 		}
 		// Custom characters follow the retail creator's racial SPECIAL limits and point pool
 		// (a leveled premade keeps retail's SPECIAL, ui26)
-		if(!premade && !premadeSpecialOrigin(def)) {
-			if(string err = mpSpecialError(def); !err.empty()) {
-				sendSystemMessage(client_id, format("Invalid character %: %", def.name, err));
-				return;
-			}
+		// ui27: a premade's base SPECIAL is its pool entry's (+ the sheet's Gain perks); a
+		// custom one's is checked with the current values that follow from it
+		if(const CustomSoldierDef *origin = premade ? premade : premadeSpecialOrigin(def)) {
+			int creator[7];
+			mpCreatorSpecial(def, creator);
+			for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+				def.base_special[i] = origin->base_special[i] + def.special[i] - creator[i];
+		} else if(string err = mpSpecialError(def); !err.empty()) {
+			sendSystemMessage(client_id, format("Invalid character %: %", def.name, err));
+			return;
 		}
 		// retail5 R5.6: with Custom Characters off the "store" is the RECRUITS screen only;
 		// recruits come with their own kit and there is no equipment step

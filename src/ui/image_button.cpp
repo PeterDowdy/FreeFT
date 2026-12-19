@@ -67,7 +67,7 @@ void ImageButton::drawContents(Canvas2D &out) const {
 		if(m_mouse_press)
 			pos += int2(2, 2);
 		// Retail menu label fill #E6C84B, no hover change (retail4, r4_menu_hover_crop)
-		m_proto.font->draw(out, (float2)pos,
+		res::drawText(*m_proto.font, out, (float2)pos,
 						   {m_is_enabled ? Color(230, 200, 75) : ColorId::gray, ColorId::black},
 						   m_text);
 	}

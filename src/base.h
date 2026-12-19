@@ -244,6 +244,25 @@ bool retailFonts();
 // `ttf_scale` when FreeFT's TTF fallback fonts are in use, 1 with the retail bitmap fonts.
 float textScale(float ttf_scale);
 const game::Tile &getTile(Str);
+// ui27: Font::draw with retail's placement of one line of text in a box (the style's draw-text
+// 0x731bc0): centred x = box x + (box w - text w) / 2, right x = box ex - text w, centred y =
+// box y + (box h - text h) / 2, bottom y = box ey - text h, C division (truncates towards zero;
+// fwk rounds half up). The text width is the pen advance (retail 0x77fcb0: the glyph advances,
+// not the last glyph's ink: fnt_monitor_outline's glyphs overlap, so its ink is 1 px wider),
+// the height the font's glyph box. Left / top text and several lines go to Font::draw as they
+// are. FreeFT draws all its text through this.
+FRect drawText(const Font &, Canvas2D &, const FRect &, const FontStyle &, Str text_utf8);
+FRect drawText(const Font &, Canvas2D &, const float2 &, const FontStyle &, Str text_utf8);
+FRect drawText(const Font &, Canvas2D &, const FRect &, const FontStyle &, const string32 &);
+FRect drawText(const Font &, Canvas2D &, const float2 &, const FontStyle &, const string32 &);
+// The pen origin drawText uses (for tests): box, text advance width, glyph box (evalExtents)
+float2 retailTextOrigin(const FRect &box, int advance_w, const IRect &extents, HAlign, VAlign);
+// The pen advance of one line (glyph x_advance + kerning; missing glyphs as fwk: the space)
+int textAdvance(const Font &, Str text_utf8);
+int textAdvance(const FontCore &, Str text_utf8);
+// Retail centring of a text_w wide text in (box_x, box_w): box_x + (box_w - text_w) / 2,
+// truncated towards zero (box_w 0: centred on box_x)
+float retailCentre(float box_x, float box_w, float text_w);
 }
 
 struct TupleParser;

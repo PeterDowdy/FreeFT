@@ -104,6 +104,11 @@ class SaveLoadScreen {
 
 	FRect panelRect(float2 vp_size) const;
 	FRect px(float x0, float y0, float x1, float y1) const;
+	// The list box and its scroll bar (panel pixels): the save list's or the character list's
+	struct ListGeom {
+		float x0, x1, y0, y1, bar_x0, bar_x1;
+	};
+	const ListGeom &geom() const;
 	int entryHeight() const;
 	int contentHeight() const;
 	int maxScroll() const;

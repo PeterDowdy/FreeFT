@@ -565,10 +565,10 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
 		float sy = row_y + i * (bh + sp + 2.0f);
 		FRect name_rect(float2(r.x() + sp, sy), float2(r.x() + sp + 112, sy + bh));
-		m_font->draw(out, name_rect, label_style,
+		res::drawText(*m_font, out, name_rect, label_style,
 					 format("% (%)", game::specialStatName(i), game::specialStatShortName(i)));
 		FRect val_rect(float2(r.x() + sp + 140, sy), float2(r.x() + sp + 176, sy + bh));
-		m_font->draw(out, val_rect, val_style, format("%", s.special[i]));
+		res::drawText(*m_font, out, val_rect, val_style, format("%", s.special[i]));
 	}
 	{
 		// Points left in the race's SPECIAL pool (retail: start + 5 free)
@@ -576,7 +576,7 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 		for(int v : s.special)
 			used += v;
 		float sy = row_y + game::CustomSoldierDef::kNumSpecial * (bh + sp + 2.0f);
-		m_font->draw(out, FRect(float2(r.x() + sp, sy), float2(r.x() + sp + 210, sy + bh)),
+		res::drawText(*m_font, out, FRect(float2(r.x() + sp, sy), float2(r.x() + sp + 210, sy + bh)),
 					 label_style,
 					 format("Points left: %", max(0, game::mpRaceRules(s.race).pool - used)));
 	}
@@ -597,7 +597,7 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 			if(!seg.isIdentity())
 				out.addFilledRect(sw.inset(2.0f), mulAlpha(seg.swatch(), alpha()));
 			else
-				m_font->draw(out, sw, val_style, "-");
+				res::drawText(*m_font, out, sw, val_style, "-");
 		}
 	}
 
@@ -612,7 +612,7 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 			kit = kit.substr(0, 107) + "...";
 		FontStyle kit_style{(IColor)mulAlpha(ColorId::white, alpha()),
 							(IColor)mulAlpha(ColorId::black, alpha()), HAlign::left, VAlign::top};
-		m_font->draw(out,
+		res::drawText(*m_font, out,
 					 FRect(float2(r.x() + sp, summary_y - 18), float2(r.ex() - sp, summary_y)),
 					 kit_style, format("Kit: %", kit));
 	}
@@ -623,14 +623,14 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 		format("Slot %/%  |  Unit: % / % pts  |  Squad Total: % pts%  |  Team: %",
 			   m_active_slot + 1, (int)m_squad.size(), unit_cost, m_point_budget, total_cost,
 			   over_budget ? " (OVER BUDGET!)" : "", m_lobby->teamName(localTeam()));
-	m_font->draw(out, FRect(float2(r.x() + sp, summary_y), float2(r.ex() - sp, summary_y + 20)),
+	res::drawText(*m_font, out, FRect(float2(r.x() + sp, summary_y), float2(r.ex() - sp, summary_y + 20)),
 				 summary_style, summary);
 
 	if(!m_status_message.empty() && getTime() - m_status_time < 5.0) {
 		double a = min(1.0, 5.0 - (getTime() - m_status_time)) * alpha();
 		FontStyle msg_style{(IColor)mulAlpha(m_status_color, a),
 							(IColor)mulAlpha(ColorId::black, a), HAlign::left, VAlign::top};
-		m_font->draw(out,
+		res::drawText(*m_font, out,
 					 FRect(float2(r.x() + sp, summary_y + 18), float2(r.ex() - sp, summary_y + 38)),
 					 msg_style, m_status_message);
 	}

@@ -213,7 +213,7 @@ void drawTacticalCursor(Canvas2D &canvas, float2 pos, TacticalCursor mode, const
 		canvas.setMaterial({});
 		canvas.addFilledRect(badge_rect, FColor(0.06f, 0.06f, 0.05f, 0.84f));
 		canvas.addRect(badge_rect, FColor(0.36f, 0.31f, 0.22f, 0.85f));
-		font.draw(canvas, badge_pos, {(IColor)col, ColorId::black}, label);
+		res::drawText(font, canvas, badge_pos, {(IColor)col, ColorId::black}, label);
 	}
 }
 

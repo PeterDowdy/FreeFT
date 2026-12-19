@@ -90,7 +90,7 @@ namespace {
 		// Retail small-plate labels: fnt_medium, fill #E6C84B, no hover change, 32 px into the
 		// plate (retail4: r4_encounter_raiders, r4_mp2)
 		auto &font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-		font.draw(canvas, FRect(r.x() + 32.0f * r.height() / 24.0f, r.y(), r.ex(), r.ey()),
+		res::drawText(font, canvas, FRect(r.x() + 32.0f * r.height() / 24.0f, r.y(), r.ex(), r.ey()),
 				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center}, label);
 	}
 
@@ -171,7 +171,7 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 
 	auto &font = res::getFont("liberation_16");
-	font.draw(canvas, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
+	res::drawText(font, canvas, title, {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
 			  m_warning_box.ok_only ? locale::get("genericGui_error", "Error") :
 									  locale::get("genericGui_warning", "Warning"));
 
@@ -218,7 +218,7 @@ void Controller::drawWarningBox(Canvas2D &canvas) const {
 	float total_h = line_h * wrapped.size();
 	float y = text_rect.y() + max(0.0f, (text_rect.height() - total_h) * 0.5f);
 	for(auto &line : wrapped) {
-		font.draw(canvas, FRect(text_rect.x(), y, text_rect.ex(), y + line_h),
+		res::drawText(font, canvas, FRect(text_rect.x(), y, text_rect.ex(), y + line_h),
 				  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, line);
 		y += line_h;
 	}
@@ -348,9 +348,9 @@ void Controller::drawCombatPopups(Canvas2D &canvas) const {
 			for(int dy = -1; dy <= 1; dy++)
 				for(int dx = -1; dx <= 1; dx++)
 					if(dx || dy)
-						font.draw(canvas, rect + float2(dx, dy),
+						res::drawText(font, canvas, rect + float2(dx, dy),
 								  {Color(0, 0, 0), HAlign::center, VAlign::center}, p.text);
-		font.draw(canvas, rect, {col, HAlign::center, VAlign::center}, p.text);
+		res::drawText(font, canvas, rect, {col, HAlign::center, VAlign::center}, p.text);
 	}
 }
 
@@ -1015,7 +1015,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 		if(mpm->serverOptions().turn_time_limit > 0) {
 			int secs = (int)std::ceil(mpm->turnTimeRemaining());
 			FRect well = FRect(6.0f, 21.0f, 36.0f, 44.0f) + r.min();
-			font.draw(canvas, well,
+			res::drawText(font, canvas, well,
 					  {secs <= 5 ? Color(255, 80, 60) : Color(60, 248, 0), ColorId::black,
 					   HAlign::center, VAlign::center},
 					  format("%", secs));
@@ -1024,7 +1024,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 	// Retail prints "Your Turn:" (retail_lab/shots/tb1)
 	if(!enemy && !title.empty() && title.back() != ':')
 		title += ":";
-	font.draw(canvas, s_et_title + r.min(),
+	res::drawText(font, canvas, s_et_title + r.min(),
 			  {enemy ? Color(255, 80, 60) : Color(196, 160, 40), ColorId::black, HAlign::center,
 			   VAlign::center},
 			  title);
@@ -1057,7 +1057,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 			canvas.pushViewMatrix();
 			canvas.mulViewMatrix(translation(anchor.x, anchor.y, 0.0f));
 			canvas.mulViewMatrix(scaling(scale));
-			font.draw(canvas, float2(-size.x * 0.5f, -font.lineHeight() * 0.5f),
+			res::drawText(font, canvas, float2(-size.x * 0.5f, -font.lineHeight() * 0.5f),
 					  {col, ColorId::black}, lines[l]);
 			canvas.popViewMatrix();
 		}
@@ -1071,7 +1071,7 @@ void Controller::drawEndTurnPanel(Canvas2D &canvas) const {
 		FRect box(tl, tl + ts + float2(6.0f, 4.0f));
 		canvas.setMaterial({});
 		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 0.85f));
-		font.draw(canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
+		res::drawText(font, canvas, tl + float2(3.0f, 2.0f), {Color(60, 248, 0), ColorId::black}, tip);
 	}
 }
 
@@ -1249,7 +1249,7 @@ void Controller::drawTargetWindow(Canvas2D &canvas) const {
 		canvas.addFilledRect(FRect(tl, tl + float2(sil->size2D())));
 	}
 	auto &font = res::getFont("liberation_16");
-	font.draw(canvas, FRect(r.x() + 68.0f, r.y() + 4.0f, r.x() + 434.0f, r.y() + 28.0f),
+	res::drawText(font, canvas, FRect(r.x() + 68.0f, r.y() + 4.0f, r.x() + 434.0f, r.y() + 28.0f),
 			  {Color(196, 160, 40), ColorId::black, HAlign::center, VAlign::center},
 			  combat_text::actorName(target));
 	float2 mp = float2(m_last_mouse_pos);
@@ -1271,12 +1271,12 @@ void Controller::drawTargetWindow(Canvas2D &canvas) const {
 		FRect text_r = left ? FRect(r.x() + 72.0f, y, r.x() + 250.0f, y + 16.0f) :
 							  FRect(r.x() + 252.0f, y, r.x() + 430.0f, y + 16.0f);
 		Color col = hover ? Color(255, 255, 255) : Color(60, 248, 0);
-		font.draw(canvas, text_r, {col, ColorId::black, left ? HAlign::left : HAlign::right,
+		res::drawText(font, canvas, text_r, {col, ColorId::black, left ? HAlign::left : HAlign::right,
 								   VAlign::center},
 				  label);
 	}
 	string hint = locale::helpText("right_target", "Right Click - Set default target location");
-	font.draw(canvas, FRect(r.x() + 68.0f, r.ey() - 34.0f, r.x() + 434.0f, r.ey() - 4.0f),
+	res::drawText(font, canvas, FRect(r.x() + 68.0f, r.ey() - 34.0f, r.x() + 434.0f, r.ey() - 4.0f),
 			  {Color(60, 248, 0), ColorId::black, HAlign::center, VAlign::center}, hint);
 }
 
@@ -1344,7 +1344,7 @@ void Controller::drawTagPicker(Canvas2D &canvas) const {
 	canvas.addFilledRect(r, FColor(0.0f, 0.0f, 0.0f, 0.95f));
 	canvas.addRect(r, FColor(0.5f, 0.5f, 0.5f, 1.0f));
 	auto &font = res::getFont("liberation_16");
-	font.draw(canvas, FRect(r.x(), r.y() + 6.0f, r.ex(), r.y() + 30.0f),
+	res::drawText(font, canvas, FRect(r.x(), r.y() + 6.0f, r.ex(), r.y() + 30.0f),
 			  {Color(196, 160, 40), ColorId::black, HAlign::center, VAlign::center},
 			  retailText("char_pickTag", "PICK TAG SKILL"));
 	float2 mp = float2(m_last_mouse_pos);
@@ -1358,7 +1358,7 @@ void Controller::drawTagPicker(Canvas2D &canvas) const {
 			canvas.addRect(row, FColor(0.24f, 0.97f, 0.0f, 1.0f));
 		}
 		Color col = tagged ? Color(110, 110, 110) : hover ? Color(255, 255, 255) : Color(60, 248, 0);
-		font.draw(canvas, row + float2(6.0f, 0.0f),
+		res::drawText(font, canvas, row + float2(6.0f, 0.0f),
 				  {col, ColorId::black, HAlign::left, VAlign::center},
 				  stdFormat("%s  %d%%", string(SoldierRPG::skillName(idx)).c_str(),
 							rpg->skills[idx]));

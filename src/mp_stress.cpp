@@ -376,6 +376,10 @@ struct MatchChecks {
 	bool sheet_tags_ok = false;
 	string sheet_plate, sheet_display_name;
 	bool sheet_chr_ok = false;
+	// ui27: bot01's creator-made Bruiser + Gifted human (the trait SPECIAL modifiers, 0x6080c0)
+	bool custom_sent = false, custom_ok = false;
+	CustomSoldierDef custom_def;
+	int custom_seen = 0, custom_wrong = 0;
 	int chem_hp_failures = 0, chem_trap_tries = 0;
 	// fin18: a chem and a book used straight from the backpack (inventory screen)
 	bool pack_chem_used = false, pack_book_used = false;
@@ -767,6 +771,50 @@ void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, Wor
 	}
 }
 
+// ui27: a character as the retail creator makes it (0x60ba20 spins, 0x60a960 DONE): a human
+// with Bruiser + Gifted, ST raised while base + traits stays below the max (base 7 = 10), the
+// other points into PE; the current SPECIAL adds the traits. `kit`: the items it carries.
+// `ok`: the creator's rules held, the server check passes, a tampered sheet fails it and the
+// base / current SPECIAL survive a .chr file
+CustomSoldierDef creatorCustomSoldier(const CustomSoldierDef &kit, int port, bool &ok) {
+	CustomSoldierDef def;
+	def.name = "Custom01";
+	def.race = "human";
+	def.actor_proto = "male";
+	def.traits = {"Bruiser", "Gifted"};
+	def.tag_skills = {0, 3, 8};
+	int base[7] = {5, 5, 5, 5, 5, 5, 5};
+	auto left = [&] {
+		int sum = 0;
+		for(int v : base)
+			sum += v;
+		return creatorSpecialPool(def.race) - sum;
+	};
+	for(int stat : {0, 1})
+		while(creatorCanRaise(base, def.race, def.traits, stat, left()))
+			base[stat]++;
+	ok = base[0] == 7 && base[1] == 8 && left() == 0 &&
+		 creatorSpecialInRange(base, def.race, def.traits);
+	soldierSetBaseSpecial(def, base);
+	ok &= def.special[0] == 10 && def.special[1] == 9 && def.special[6] == 6;
+	for(int k = 0; k < CustomSoldierDef::kNumSkills; k++)
+		def.skills[k] = mpSkillBaseline(def, k);
+	def.items = kit.items;
+	def.item_counts = kit.item_counts;
+	def.item_values = kit.item_values;
+	ok &= mpSpecialError(def).empty();
+	CustomSoldierDef tampered = def;
+	tampered.special[0]++;
+	ok &= !mpSpecialError(tampered).empty();
+	string chr = format("/tmp/freeft_mp_stress_%_custom.chr", port);
+	CustomSoldierDef loaded;
+	ok &= saveChrFile(chr, def) && loadChrFile(chr, loaded);
+	std::remove(chr.c_str());
+	ok &= std::equal(loaded.special, loaded.special + 7, def.special) &&
+		  std::equal(loaded.base_special, loaded.base_special + 7, def.base_special);
+	return loaded;
+}
+
 // Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
 vector<CustomSoldierDef> premadeSquad(int slot, int size) {
 	const auto &pool = mpPremadePool();
@@ -838,6 +886,14 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 			   xp->level != checks.sheet_level || (xp->gained == 0 && (xp->skill_points != want.skill_points ||
 			   xp->perk_points != want.perk_points)))
 				checks.sheet_wrong++;
+		}
+		if(checks.custom_sent && def->name == checks.custom_def.name) {
+			checks.custom_seen++;
+			const auto &want = checks.custom_def;
+			if(!std::equal(def->special, def->special + 7, want.special) ||
+			   !std::equal(def->base_special, def->base_special + 7, want.base_special) ||
+			   actor->maxHitPoints() < soldierMaxHitPoints(want))
+				checks.custom_wrong++;
 		}
 		int level_hp = xp ? xp->level_hp : 0; // Allow XP level-ups of this game
 		if(actor->maxHitPoints() !=
@@ -1397,6 +1453,11 @@ int main(int argc, char **argv) {
 									checks.sheet_level = sheet.level();
 									checks.sheet_sent = true;
 								}
+								if(opts.review_sheet && i == 1 && !squad.empty()) {
+									squad[0] = creatorCustomSoldier(squad[0], opts.port, checks.custom_ok);
+									checks.custom_def = squad[0];
+									checks.custom_sent = true;
+								}
 								if(dmc->submitSquad(squad, team) > 0) {
 									slot.squad_sent = true;
 									slot.pc_added = true;
@@ -1638,6 +1699,8 @@ int main(int argc, char **argv) {
 			check_failures.push_back("the review sheet's skill cap is not retail's 300");
 		// ui24: the 18 skills (Barter raised) and the portrait survive the sheet, a .chr file
 		// and the server
+		if(opts.review_sheet && (!checks.custom_ok || checks.custom_seen == 0 || checks.custom_wrong > 0))
+			check_failures.push_back("the creator-made character's trait SPECIAL did not reach the server");
 		if(opts.review_sheet && (!checks.sheet_chr_ok || checks.sheet_def.portrait.empty() ||
 								 checks.sheet_def.skills[15] <= checks.sheet_barter0))
 			check_failures.push_back("the review sheet's Barter / portrait did not round trip");
@@ -1756,6 +1819,13 @@ int main(int argc, char **argv) {
 				   checks.sheet_display_name.c_str(), checks.sheet_tags_ok ? "kept" : "LOST",
 				   checks.sheet_chr_ok ? "ok" : "FAILED",
 				   checks.sheet_seen, checks.sheet_wrong);
+		if(opts.review_sheet)
+			printf("Creator custom:     %s base ST %d PE %d -> current ST %d PE %d LK %d, rules / .chr %s; "
+				   "%d server checks, %d wrong\n",
+				   checks.custom_def.name.c_str(), checks.custom_def.base_special[0],
+				   checks.custom_def.base_special[1], checks.custom_def.special[0],
+				   checks.custom_def.special[1], checks.custom_def.special[6],
+				   checks.custom_ok ? "ok" : "FAILED", checks.custom_seen, checks.custom_wrong);
 		if(opts.chems)
 			printf("Chems / book / trap: buffout used=%d replicated=%d crash=%d ended=%d; "
 				   "book used=%d replicated=%d; trap set=%d disarmed=%d\n",
