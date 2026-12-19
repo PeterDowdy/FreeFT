@@ -2827,15 +2827,10 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(!op.p1.empty()) {
 			m_vars["mission_open_" + op.p1] = 1;
 			sp.setGlobalVar("mission_open_" + op.p1, 1);
-			string map = retail::mapForKey(op.p1);
-			auto &unlocked = SinglePlayerMode::campaignState().unlocked_missions;
-			// Retail 0x6a7dd0 -> 0x6a8257: Visited, appended to the location list
-			noteLocationVisited(SinglePlayerMode::campaignState(), op.p1);
-			if(unlocked.insert(!map.empty() ? map : op.p1).second) {
-				const retail::Location *loc = retail::findLocationByKey(op.p1);
-				sp.pushToast("Mission unlocked: " +
-							 string(loc && loc->name[0] ? loc->name : op.p1.c_str()));
-			}
+			// Retail ActionOpenMission (vtable 0x82bbc8) -> 0x68a210 -> 0x6a7c30 only queues the
+			// mission (campaign +0x101); it opens (Visited, location list, briefing) when the
+			// squad next talks to the General (applyPendingOpenMissions, 0x477510 -> 0x6a7dd0)
+			SinglePlayerMode::campaignState().pending_open_missions.push_back(op.p1);
 		}
 		return;
 	}

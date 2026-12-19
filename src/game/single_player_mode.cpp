@@ -956,6 +956,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "  <uncovered_mission>" << xmlEscape(um) << "</uncovered_mission>\n";
 	for(const auto &vl : state.visited_locations)
 		file << "  <visited_location>" << xmlEscape(vl) << "</visited_location>\n";
+	for(const auto &pm : state.pending_open_missions)
+		file << "  <pending_open_mission>" << xmlEscape(pm) << "</pending_open_mission>\n";
 	file << "</campaign>\n";
 	return file.good();
 }
@@ -1460,6 +1462,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "uncovered_mission", val)) {
 			if(!val.empty())
 				loaded.uncovered_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "pending_open_mission", val)) {
+			if(!val.empty())
+				loaded.pending_open_missions.push_back(std::move(val));
 		} else if(extractXmlTag(line, "visited_location", val)) {
 			if(!val.empty())
 				noteLocationVisited(loaded, val);
@@ -7303,6 +7308,23 @@ void noteLocationVisited(CampaignState &cs, Str map_or_key) {
 	if(std::find(cs.visited_locations.begin(), cs.visited_locations.end(), map) ==
 	   cs.visited_locations.end())
 		cs.visited_locations.push_back(std::move(map));
+}
+
+vector<string> applyPendingOpenMissions(CampaignState &cs) {
+	vector<string> opened;
+	for(const auto &key : cs.pending_open_missions) {
+		const retail::Location *loc = retail::findLocationByKey(key);
+		string map = retail::mapForKey(key);
+		if(!loc && map.empty())
+			continue; // 0x6a61e0 finds no record: nothing happens
+		// 0x6a7dd0: State 2 (Visited) and 0x6a87d0 (the location list)
+		cs.uncovered_missions.erase(!map.empty() ? map : key);
+		if(cs.unlocked_missions.insert(!map.empty() ? map : key).second)
+			opened.push_back(key);
+		noteLocationVisited(cs, key);
+	}
+	cs.pending_open_missions.clear();
+	return opened;
 }
 
 bool mapKeepsState(Str map_name) {

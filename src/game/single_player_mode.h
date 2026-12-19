@@ -368,10 +368,19 @@ struct CampaignState {
 	// (0x689b9e), Goto Mission (0x6812c7) and Open Mission (0x6a8257). The world map's
 	// right-hand list (0x6b52be) shows exactly this list, in this order. Lower-case map files.
 	vector<string> visited_locations;
+	// Retail campaign +0x101: the missions an "Open Mission" action queued (0x68a210 ->
+	// 0x6a7c30, in action order, repeats kept). They open (State Visited, appended to the
+	// location list, briefing) only when the squad talks to the General: 0x5472d0 -> world
+	// handler slot 0x38 = WGameMain 0x477510 -> 0x6a7dd0 for each, then the queue is cleared.
+	vector<string> pending_open_missions;
 };
 
 // Appends a core location (mission or bunker) to CampaignState::visited_locations once
 void noteLocationVisited(CampaignState &, Str map_or_key);
+// Opens the queued missions (CampaignState::pending_open_missions; BOS.exe 0x477510 ->
+// 0x6a7dd0): each becomes Visited and is appended to the location list. Returns the keys
+// that were opened, in order.
+vector<string> applyPendingOpenMissions(CampaignState &);
 
 // Retail location maps keep their state when left (core missions, bunkers, specials); random
 // encounter landscapes (missionY*) and the tutorials do not

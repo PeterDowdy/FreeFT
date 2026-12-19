@@ -3388,6 +3388,30 @@ int testMapReentry(const string &map_name) {
 		op.p1 = "mission_name_02";
 		if(sp2)
 			sp2->triggerVM().runAction(op, *world2, *sp2);
+		// fin20: ActionOpenMission only queues (campaign +0x101, 0x6a7c30); nothing opens until
+		// the squad talks to the General (0x5472d0 -> 0x477510 -> 0x6a7dd0)
+		check(state.visited_locations == vector<string>{"mission01.xml", "bunker01.xml"} &&
+				  !state.unlocked_missions.count("mission03.xml") &&
+				  !state.unlocked_missions.count("mission02.xml") &&
+				  state.pending_open_missions ==
+					  vector<string>{"mission_name_03", "mission_name_02"},
+			  format("Open Mission queues: list %, pending %", joinStrings(state.visited_locations),
+					 joinStrings(state.pending_open_missions)));
+		{
+			bool ok = SinglePlayerMode::saveCampaignSlot(slot, "bunker01.xml");
+			auto before = state.pending_open_missions;
+			state.pending_open_missions.clear();
+			string lm;
+			ok = ok && SinglePlayerMode::loadCampaignSlot(slot, lm);
+			check(ok && state.pending_open_missions == before,
+				  "the queued missions are saved with the campaign");
+		}
+		auto opened = applyPendingOpenMissions(state);
+		check(opened == vector<string>{"mission_name_03", "mission_name_02"} &&
+				  state.pending_open_missions.empty() &&
+				  state.unlocked_missions.count("mission03.xml") &&
+				  state.unlocked_missions.count("mission02.xml"),
+			  "talking to the General opens them in action order and clears the queue");
 		auto world3 = enter("mission03.xml");
 		check(state.visited_locations == vector<string>{"mission01.xml", "bunker01.xml",
 														"mission03.xml", "mission02.xml"},

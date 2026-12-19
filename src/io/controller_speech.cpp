@@ -99,6 +99,9 @@ bool Controller::handleRetailNpcClick(Actor &npc) {
 		return true;
 	}
 	if(roles & Actor::npc_general) {
+		// 0x5472d0 -> world handler slot 0x38 (WGameMain 0x477510): the queued Open Mission
+		// actions take effect now, then the briefings show
+		applyPendingOpenMissions(SinglePlayerMode::campaignState());
 		openGeneralPipboy();
 		return true;
 	}
