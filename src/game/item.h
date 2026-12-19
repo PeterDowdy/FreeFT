@@ -65,8 +65,11 @@ struct ItemState {
 	i16 uses_left = -1;		// SkillConsumable "Remaining uses"; -1: unused (= Number of uses)
 	ProtoIndex ammo;		// Weapon "Ammo": the loaded ammo, travels with the weapon
 	int ammo_count = 0;
+	bool xp_flag = false;	// retail "xpflag" (item byte +0x189): repair XP already given (0x5c2730)
 
-	bool empty() const { return !tagged && !broken && uses_left < 0 && !ammo.isValid(); }
+	bool empty() const {
+		return !tagged && !broken && uses_left < 0 && !ammo.isValid() && !xp_flag;
+	}
 	bool operator==(const ItemState &) const = default;
 };
 
@@ -103,6 +106,8 @@ struct Item {
 	void setTagged(bool tagged) { m_state.tagged = tagged; }
 	bool isBroken() const { return m_state.broken; }
 	void setBroken(bool broken) { m_state.broken = broken; }
+	bool xpFlag() const { return m_state.xp_flag; }
+	void setXpFlag(bool flag) { m_state.xp_flag = flag; }
 	// SkillConsumable charges (retail "Number of uses" / "Remaining uses"); 0 for other items
 	int maxUses() const;
 	int usesLeft() const;
@@ -116,7 +121,7 @@ struct Item {
 	PVImageView guiImage(bool small, FRect &tex_rect) const;
 
 	void save(MemoryStream &) const;
-	// Instance data as XML attributes (tagged, broken, uses, ammo_id / ammo_count)
+	// Instance data as XML attributes (tagged, broken, uses, ammo_id / ammo_count, xpflag)
 	void loadState(CXmlNode);
 	void saveState(XmlNode) const;
 	// Instance data as a short text suffix ("" when none), e.g. "t,u3,a9mm_ball*30"

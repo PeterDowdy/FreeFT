@@ -1331,7 +1331,11 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 													static_cast<const Actor *>(target)->factionId());
 			p.other_modifier += hostile ? 15 : -15;
 		}
-	} else if(mp_sheet && (retailPerkRank(*mp_sheet, "Targeting Computer") > 0 ||
+	} else if(world()) {
+		// MP: the light at the target by the game's clock (retail_light.h)
+		p.light = SinglePlayerMode::mpHitLightFactor(*world(), mp_sheet, target, weapon);
+	}
+	if(!sp && mp_sheet && (retailPerkRank(*mp_sheet, "Targeting Computer") > 0 ||
 						 std::count(mp_sheet->traits.begin(), mp_sheet->traits.end(),
 									"Targeting Computer")))
 		p.other_modifier += 15;

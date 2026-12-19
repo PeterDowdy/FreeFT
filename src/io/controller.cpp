@@ -3679,6 +3679,14 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	}
 
 	if(skill_id == 13) { // REPAIR
+		// An item on the ground: its own Repair (0x5c2730), as for a carried one (the walk into
+		// range is done above)
+		if(auto *ground = dynamic_cast<ItemEntity *>(target)) {
+			string msg = sp->repairGroundItem(actor, ground->ref());
+			if(!msg.empty())
+				showHudNotification(msg);
+			return !msg.empty();
+		}
 		// Retail: the Repair skill is used on a targeted vehicle (Vehicle::Repair 0x58b4c0;
 		// Manual "Vehicle Combat": a Tool Kit and the Repair skill). FreeFT's vehicles are not
 		// entities, so the click position picks the squad's vehicle.

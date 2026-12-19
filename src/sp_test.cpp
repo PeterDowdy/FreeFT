@@ -443,6 +443,39 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 		rpg.ap = 100.0f;
 		string msg = sp.repairItem(actor, inv.handItem(0));
 		check(msg.find("does not need") != string::npos, "repairing a sound weapon: doesn't need");
+		// xpflag (item byte +0x189): 15 XP the first time only; <amount> is the XP given
+		check(inv.handItem(0).xpFlag(), "the repaired weapon has its xpflag set");
+		check(actor->breakEquippedWeapon() && inv.weapon().isBroken() && inv.weapon().xpFlag(),
+			  "breaking it again keeps the xpflag");
+		int xp_before = rpg.xp;
+		msg.clear();
+		for(int n = 0; n < 40 && inv.weapon().isBroken(); n++) {
+			rpg.ap = 100.0f;
+			msg = sp.repairItem(actor, inv.handItem(0));
+		}
+		check(!inv.weapon().isBroken() && rpg.xp == xp_before &&
+				  msg.find(" 0 ") != string::npos,
+			  (string("second repair of the item: no XP, \"repaired for 0 points\" (") + msg + ")")
+				  .c_str());
+		// An item on the ground (an ItemEntity): repaired where it lies, XP once
+		Item ground_item = inv.handItem(0);
+		ground_item.setBroken(true);
+		ground_item.setXpFlag(false);
+		EntityRef ground_ref =
+			world.addNewEntity<ItemEntity>(actor->pos(), ground_item, 1);
+		xp_before = rpg.xp;
+		msg.clear();
+		for(int n = 0; n < 40; n++) {
+			auto *ground = world.refEntity<ItemEntity>(ground_ref);
+			if(!ground || !ground->item().isBroken())
+				break;
+			rpg.ap = 100.0f;
+			msg = sp.repairGroundItem(actor, ground_ref);
+		}
+		auto *ground = world.refEntity<ItemEntity>(ground_ref);
+		check(ground && !ground->item().isBroken() && ground->item().xpFlag() &&
+				  rpg.xp > xp_before && msg.find("15") != string::npos,
+			  (string("Repair on a ground item: repaired in place, 15 XP (") + msg + ")").c_str());
 		rpg.skills[int(SkillId::repair)] = old_repair;
 	}
 	return failures;

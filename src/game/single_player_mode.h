@@ -10,6 +10,7 @@
 #include "game/trigger_vm.h"
 #include "game/vehicle.h"
 #include "game/world_map.h"
+#include <functional>
 #include <deque>
 #include <map>
 #include <set>
@@ -353,7 +354,7 @@ class SinglePlayerMode : public GameMode {
 	bool sneakHidden(const Entity *observer, EntityRef target) const;
 	// The detection test behind sneakHidden (BOS.exe 0x5a2120), shared with the MP server:
 	// true when `observer` spots `sneaker` (its sheet `srpg`; `orpg` the observer's sheet, null
-	// for NPCs). `light`: light level (retailClockLight / retail_night_light); `multiplayer`: the
+	// for NPCs). `light`: light level at the sneaker (retailLightAt); `multiplayer`: the
 	// x2 range (world+0x7c9). No LOS test.
 	static bool sneakSpotted(const Entity &observer, const Actor &sneaker, const SoldierRPG &srpg,
 							 const SoldierRPG *orpg, float light, bool multiplayer);
@@ -397,6 +398,10 @@ class SinglePlayerMode : public GameMode {
 	string repairVehicle(Actor *user, EntityRef zone = {});
 	// Repair skill used on an item the soldier carries (retail item vtable +0x3d0, 0x5c2730)
 	string repairItem(Actor *user, const Item &item);
+	// ... and on an item lying on the ground (an ItemEntity)
+	string repairGroundItem(Actor *user, EntityRef item);
+	string repairItemWith(Actor *user, const Item &item,
+						  const std::function<bool(const Item &)> &store);
 	static string canonicalVehicleType(const string &name);
 	static void vehicleStatsForType(const string &name, int &out_max_hp, int &out_seats);
 	bool storeInVehicleTrunk(int inv_idx);
@@ -591,13 +596,18 @@ class SinglePlayerMode : public GameMode {
 	void pushToast(string msg);
 	// Night by the campaign clock (Night Person, Ghost, Night Vision)
 	bool isNight() const;
-	// Retail light by the campaign clock (combat_rules retailClockLight)
-	float clockLight() const;
+	// Retail light level at an entity (retail_light.h, BOS.exe 0x4f2e40): the map's time of
+	// day by the campaign clock, shadow toward the sun and the map's Light entities
+	float lightAt(const Entity *) const;
+	i64 retailClock() const;
 	// The unit fires from the squad vehicle while it moves (0x617b90 / 0x616c4c)
 	bool firesFromMovingVehicle(EntityRef) const;
 	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor): 1 with
 	// a Night Scope weapon or when attacker or target is a Glowing One (BOS.exe 0x61641a).
 	float hitLightFactor(EntityRef attacker, const Entity *target, const Weapon &weapon) const;
+	// The same for a multiplayer attacker (its sheet `sheet`; the world's MP clock)
+	static float mpHitLightFactor(const World &, const SoldierRPG *sheet, const Entity *target,
+								  const Weapon &weapon);
 	void updateNightPerson(SoldierRPG &);
 	string consumeToast();
 	int remainingObjectives() const;
