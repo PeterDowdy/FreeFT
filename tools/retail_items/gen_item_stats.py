@@ -147,6 +147,12 @@ ARMOUR_MAP = {
 # non-stat columns are copied)
 NEW_ARMOUR = {
     'diablo_plate': ('items/Armor/diabloPlate.ent', 'mutant_armour_mk2'),
+    # Item Type "Brahmin": only a Brahmin can wear it (Actor_armours brahmin:brahmin_armour)
+    'brahmin_armour': ('Special/Random/Z19/z19_brahminArmor.ent', 'leather_armour'),
+}
+# Sprite of a new armour when it is not the donor's (the retail item's own Sprite)
+NEW_ARMOUR_SPRITE = {
+    'brahmin_armour': 'items/mission specific/Random Encounters/Brahman Armour',
 }
 
 # Retail weapons FreeFT lacks: new proto id -> retail entity (sprites exist in the converted data).
@@ -900,6 +906,8 @@ class Generator:
                 for col in sh.columns:
                     if col not in ('id', 'name', 'description'):
                         sh.set(rid, col, sh.get(donor, col))
+                if rid in NEW_ARMOUR_SPRITE:
+                    sh.set(rid, 'sprite_name', NEW_ARMOUR_SPRITE[rid])
             ARMOUR_MAP.setdefault(rid, path)
         for rid in list(sh.order):
             if rid.startswith('_'):

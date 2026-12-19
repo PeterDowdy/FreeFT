@@ -410,6 +410,13 @@ int retailRaceIndex(Str actor_proto) {
 		{"rat", 31},			   {"brahmin", 32},			{"brahmin_tippable", 32},
 		{"komodo", 33},			   {"pipboy", 40},			{"wolf", 41},
 		{"dummy", 42},			   {"sarge", 0},			{"treadmill_man", 44},
+		// unique mission / encounter actors: retail Race Type UniqueOther (45), the
+		// mission10 test subjects GunTurret01 (34)
+		{"wounded_merchant", 45},  {"mutant_test_subject", 34}, {"crushed_robot", 45},
+		{"terminal", 45},		   {"cryomed_terminal_sw", 45}, {"cryomed_terminal_se", 45},
+		{"brain_jar", 45},		   {"calculator_console", 45}, {"morte", 45},
+		{"brahminator", 45},	   {"brahmin_terminator", 45}, {"phil", 45},
+		{"brahmin_ghost", 45},
 	};
 	for(const auto &row : s_races)
 		if(proto == row.proto)

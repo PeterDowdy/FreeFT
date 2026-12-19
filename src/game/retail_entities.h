@@ -103,5 +103,7 @@ Maybe<ActorSpriteMapping> mapActorSprite(Str sprite);
 
 // True if FreeFT has an Actor_armours row "<actor>:<armour>".
 bool hasActorArmour(Str actor_proto, Str armour_proto);
+// Every Actor_armours row id ("<actor>:<armour>") the converter may emit.
+CSpan<const char *> actorArmourRows();
 
 }

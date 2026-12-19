@@ -33,8 +33,11 @@ bool Actor::handleOrder(DieOrder &order, EntityEvent event, const EntityEventPar
 				animate(Action::fall_forward);
 			else
 				order.m_is_dead = true;
-		} else if(!animateDeath(order.m_death_id))
-			animateDeath(DeathId::normal);
+		} else if(!animateDeath(order.m_death_id) && !animateDeath(DeathId::normal)) {
+			// Sprites without a death sequence (retail BrahminGhost, Calculator Console,
+			// terminals): dead at once, in the pose they were in
+			order.m_is_dead = true;
+		}
 	}
 
 	if(play_sound) {

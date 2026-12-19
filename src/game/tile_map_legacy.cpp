@@ -1279,6 +1279,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					actor_sprite = retail::mapActorSprite(sprite);
 					if(actor_sprite)
 						is_character = true;
+					else
+						print("Unmapped actor sprite: '%' (%)\n", sprite, ent_class);
 				}
 
 				if(lo_path.find("singleplayerspawn") != string::npos) {
@@ -1310,7 +1312,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 				// Items placed directly on the map (catalogue §2 Top Gap 2, §5f Ammo/Consumable/...).
 				if(isOneOf(ent_class, "Weapon", "Ammo", "Armour", "Consumable", "SkillConsumable",
-						   "Lockpick", "Book", "GenericItem", "Keys", "Holodisk")) {
+						   "Lockpick", "Book", "GenericItem", "Keys", "Holodisk", "TrapTrigger")) {
 					if(auto item = convertItem(ent, ent_table.integer(ent, "Count")))
 						floor_items.push_back(FloorItemSpec{float3(fx, fy, fz), *item});
 					continue;
@@ -1477,7 +1479,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					if(spec.armour && retail::hasActorArmour(proto_id, spec.armour)) {
 						spec.is_armoured = true;
 						spec.proto_id = proto_id + ":" + spec.armour;
-					}
+					} else if(spec.armour)
+						print("Armour combo missing: % + % (sprite '%')\n", proto_id, spec.armour,
+							  sprite);
 
 					bool has_retail_weapon = false;
 					auto equipHand = [&](const retail::Entity *hand, bool primary) {
