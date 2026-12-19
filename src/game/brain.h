@@ -98,6 +98,15 @@ class ActorBrain : public Brain {
 	bool m_has_last_target_pos = false;
 	void onAIEvent(AIEvent event);
 	bool executeDemeanour(Actor &actor, Actor *target, bool can_see, bool budgeted);
+	// Retail seeCorpse (BOS.exe 0x520065..0x520305, in the AI perception 0x51fa40): a dead
+	// unit inside the sight sphere (0x62f500: radius PE * 2.5 + 2 tiles, centred 0.4 radius
+	// ahead of the unit). Returns the nearest one that still carries items.
+	EntityRef findSeenCorpse(const Actor &actor) const;
+	// MiscEatCorpse (0x51cc20 / 0x51cf30): walk to the corpse, play Magiclow, then take all of
+	// its items (actor vfunc 0x550 = 0x574290)
+	bool executeEatCorpse(Actor &actor);
+	EntityRef m_corpse;
+	bool m_corpse_started = false;
 	mutable string m_last_message;
 	vector<EntityRef> m_priority_targets;
 	int m_aggression = -1;

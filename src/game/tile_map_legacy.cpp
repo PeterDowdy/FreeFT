@@ -395,6 +395,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			int retail_npc = 0; // Actor::npc_* role flags (barter, gamble, scrip, general, ...)
 			string click_speech; // retail "Click Speech" node (e.g. Octavius_A00_W)
 			string display_name; // retail "Display Name" (CORE_QMOctavius: portrait, name_ key)
+			string ai_nature;	 // retail AI controller "Nature" (aitable), empty: proto default
 			string trade_stats;	 // traders: "barter gambling lk" skill values from Attributes
 			string colors;		 // retail Base / Skin / Hair / Team ColorVectors (SpriteColors)
 		};
@@ -1060,6 +1061,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					key_proto_by_tag.emplace(toLower(key_tag), item->proto_id);
 			}
 
+			// Retail AI controllers carry the unit's aitable Nature ("Looter", "Coward", ...)
+			// and point at it through "Attached"
+			std::map<const retail::Entity *, string> nature_by_unit;
+			for(int slot = 0; slot < ent_table.size(); slot++) {
+				const retail::Entity &ent = ent_table[slot];
+				if(!ent.valid())
+					continue;
+				string nature = ent_table.str(ent, "Nature");
+				if(nature.empty())
+					continue;
+				if(const retail::Entity *unit = ent_table.ref(ent, "Attached"))
+					nature_by_unit[unit] = nature;
+			}
+
 			for(int slot = 0; slot < ent_table.size(); slot++) {
 				const retail::Entity &ent = ent_table[slot];
 				if(!ent.valid())
@@ -1590,6 +1605,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					// Retail "Display Name" (characters.txt name_<key>): the hover label, barter
 					// and speech windows show it (r3 / v_hl_*: "Raider")
 					spec.display_name = ent_table.str(ent, "Display Name");
+					if(auto it = nature_by_unit.find(&ent); it != nature_by_unit.end())
+						spec.ai_nature = it->second;
 					// Trader skills for the retail barter / gamble rules: Barter = 4 CH,
 					// Gambling = 3 LK + 2 IN, + bought points (attribs 59 / 60), +20 tagged
 					// (tag bytes from attrib 62, 4 skills per attrib)
@@ -2362,6 +2379,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("click_speech", ed_doc.own(a.click_speech));
 				if(!a.display_name.empty())
 					node.addAttrib("display_name", ed_doc.own(a.display_name));
+				if(!a.ai_nature.empty())
+					node.addAttrib("ai_nature", ed_doc.own(a.ai_nature));
 				if(!a.trade_stats.empty())
 					node.addAttrib("retail_trade_stats", ed_doc.own(a.trade_stats));
 				if(!a.colors.empty())

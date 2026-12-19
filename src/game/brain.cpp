@@ -30,7 +30,8 @@ Actor *Brain::actor() const { return m_world->refEntity<Actor>(m_entity_ref); }
 ActorBrain::ActorBrain(World *world, EntityRef ref)
 	: Brain(world, ref), m_delay(0.0f), m_move_delay(frand() * 3.0f), m_failed_orders(0) {
 	if(const Actor *a = actor())
-		m_nature = aiNatureFromName(a->proto().actor->ai_nature.c_str());
+		m_nature = aiNatureFromName(!a->retailAINature().empty() ? a->retailAINature().c_str() :
+									a->proto().actor->ai_nature.c_str());
 	else
 		m_nature = AINature::turret; // turrets: aitable "Turret" nature (attack 10)
 }
@@ -55,8 +56,9 @@ void ActorBrain::onAIEvent(AIEvent event) {
 		allowed[(int)AIDemeanour::misc_trigger_alarm] = true;
 		allowed[(int)AIDemeanour::misc_investigate] = event == AIEvent::hear_combat;
 		allowed[(int)AIDemeanour::misc_assist_heal] = true;
-		// Not modelled: MoveWander (handled by idle wandering), MiscEatCorpse, MiscLayTrap,
-		// MiscDisarmTrap (no AI trap/corpse support in FreeFT).
+		allowed[(int)AIDemeanour::misc_eat_corpse] = event == AIEvent::see_corpse && m_corpse;
+		// Not modelled: MoveWander (handled by idle wandering); MiscLayTrap / MiscDisarmTrap
+		// are retail stubs (0x51d390 / 0x51d410).
 	}
 	AIDemeanour d = aiChooseDemeanour(m_nature, event, frand(), allowed);
 	AIDemeanour prev = m_demeanour;
@@ -146,6 +148,80 @@ bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, boo
 	default:
 		return false;
 	}
+}
+
+EntityRef ActorBrain::findSeenCorpse(const Actor &actor) const {
+	int per = 5;
+	if(const auto *sp = SinglePlayerMode::activeInstance(); sp && sp->soldierRPGForEntity(actor.ref()))
+		per = sp->soldierRPGForEntity(actor.ref())->per;
+	else
+		actor.retailNpcPerception(per);
+	float radius = (float(per) * 2.5f + 2.0f) * world_units_per_retail_tile;
+	float2 dir = actor.dir();
+	float3 center = actor.pos() + float3(dir.x, 0.0f, dir.y) * (0.4f * radius);
+	vector<ObjectRef> ents;
+	m_world->findAll(ents, FBox(center - float3(radius, 30.0f, radius), center + float3(radius, 30.0f, radius)),
+					 {Flags::actor, m_entity_ref});
+	EntityRef best;
+	float best_dist = inf;
+	for(auto &ref : ents) {
+		const Actor *corpse = m_world->refEntity<Actor>(ref);
+		if(!corpse || !corpse->isDead() || corpse->inventory().empty())
+			continue;
+		if(distance(corpse->pos(), center) > radius)
+			continue;
+		float d = distance(corpse->pos(), actor.pos());
+		if(d < best_dist) {
+			best_dist = d;
+			best = corpse->ref();
+		}
+	}
+	return best;
+}
+
+bool ActorBrain::executeEatCorpse(Actor &actor) {
+	Actor *corpse = m_world->refEntity<Actor>(m_corpse);
+	auto done = [&] {
+		m_corpse = EntityRef();
+		m_corpse_started = false;
+		m_demeanour = AIDemeanour::attack;
+	};
+	if(!corpse || !corpse->isDead() || corpse->inventory().empty()) {
+		done();
+		return false;
+	}
+	if(!m_corpse_started) {
+		if(actor.currentOrder() != OrderTypeId::idle)
+			return true;
+		// InteractOrder walks up and plays Magiclow (magic_low on a corpse)
+		m_world->sendOrder(new InteractOrder(m_corpse), m_entity_ref);
+		m_corpse_started = true;
+		return true;
+	}
+	if(actor.currentOrder() != OrderTypeId::idle)
+		return true;
+	if(areAdjacent(actor, *corpse)) {
+		// 0x574290: every item of the corpse with a count > 0 goes into the looter's inventory
+		auto &inv = const_cast<ActorInventory &>(actor.inventory());
+		auto &cinv = const_cast<ActorInventory &>(corpse->inventory());
+		for(int pass = 0; pass < 2; pass++) {
+			cinv.unequip(ItemType::weapon);
+			cinv.unequip(ItemType::ammo);
+			if(pass == 0 && !cinv.secondaryWeapon().isDummy())
+				cinv.swapWeapons();
+		}
+		cinv.unequip(ItemType::armour);
+		for(int i = cinv.size() - 1; i >= 0; i--) {
+			auto entry = cinv[i];
+			if(entry.item.isDummy() || entry.count <= 0)
+				continue;
+			if(inv.add(entry.item, entry.count) == -1)
+				break;
+			cinv.remove(i, entry.count);
+		}
+	}
+	done();
+	return true;
 }
 
 const Weapon ActorBrain::findBestWeapon() const {
@@ -474,6 +550,15 @@ void ActorBrain::think() {
 			Actor *target = m_world->refEntity<Actor>(m_target);
 			if(m_nature == AINature::dummy)
 				return; // aitable "Dummy": no behaviour
+			// Retail raises seeCorpse from the perception pass (0x520065); only the Looter
+			// nature has weight for it (aitable: seeCorpse 8, MiscEatCorpse)
+			if(m_nature == AINature::looter && m_demeanour != AIDemeanour::misc_eat_corpse)
+				if(EntityRef corpse = findSeenCorpse(*actor)) {
+					m_corpse = corpse;
+					onAIEvent(AIEvent::see_corpse);
+				}
+			if(m_demeanour == AIDemeanour::misc_eat_corpse && executeEatCorpse(*actor))
+				return;
 			if(target && !target->isDying() &&
 			   executeDemeanour(*actor, target, can_see, enemy_turn_budgeted))
 				return;

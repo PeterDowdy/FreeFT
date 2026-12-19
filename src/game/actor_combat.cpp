@@ -144,6 +144,14 @@ bool Actor::retailNpcLuck(int &luck) const {
 	return true;
 }
 
+bool Actor::retailNpcPerception(int &per) const {
+	int v[2];
+	if(m_retail_skills.empty() || sscanf(m_retail_skills.c_str(), "%d %d", &v[0], &v[1]) != 2)
+		return false;
+	per = v[1];
+	return true;
+}
+
 int Actor::weaponSkillIndex(const Weapon &weapon, const string &mode_skill) {
 	if(mode_skill == "smallGuns")
 		return (int)SkillId::small_guns;

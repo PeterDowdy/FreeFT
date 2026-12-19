@@ -74,6 +74,7 @@ Actor::Actor(CXmlNode node)
 	m_retail_npc = node.attrib<int>("retail_npc", 0);
 	m_click_speech = string(node.tryAttrib("click_speech", ""));
 	m_display_name = string(node.tryAttrib("display_name", ""));
+	m_ai_nature = string(node.tryAttrib("ai_nature", ""));
 	m_trade_stats = string(node.tryAttrib("retail_trade_stats", ""));
 	if(auto colors = node.tryAttrib("colors"))
 		m_colors = SpriteColors::fromString(colors);
@@ -166,6 +167,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_retail_npc = rhs.m_retail_npc;
 	m_click_speech = rhs.m_click_speech;
 	m_display_name = rhs.m_display_name;
+	m_ai_nature = rhs.m_ai_nature;
 	m_trade_stats = rhs.m_trade_stats;
 	m_dormancy = rhs.m_dormancy;
 	m_retail_player = rhs.m_retail_player;
@@ -197,6 +199,8 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("click_speech", node.own(m_click_speech));
 	if(!m_display_name.empty())
 		node.addAttrib("display_name", node.own(m_display_name));
+	if(!m_ai_nature.empty())
+		node.addAttrib("ai_nature", node.own(m_ai_nature));
 	if(!m_trade_stats.empty())
 		node.addAttrib("retail_trade_stats", node.own(m_trade_stats));
 	if(!m_colors.isIdentity())
