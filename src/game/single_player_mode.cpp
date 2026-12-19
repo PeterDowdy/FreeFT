@@ -6045,15 +6045,6 @@ void SinglePlayerMode::placeBunkerVehicles() {
 		return FBox(float3(pos.x - 6.0f, pos.y, pos.z - 6.0f),
 					float3(pos.x + 6.0f, pos.y + 12.0f, pos.z + 6.0f));
 	};
-	auto overlapsVehicle = [&](const FBox &box) {
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			const Trigger *tr = m_world.refEntity<Trigger>(n);
-			if(tr && tr->classId() == TriggerClassId::vehicle_zone && tr->isActive() &&
-			   areOverlapping(box, tr->boundingBox()))
-				return true;
-		}
-		return false;
-	};
 
 	if(auto it = camp.bunker_vehicles.find(key); it != camp.bunker_vehicles.end()) {
 		for(const auto &bv : it->second) {
@@ -6079,8 +6070,16 @@ void SinglePlayerMode::placeBunkerVehicles() {
 		}
 	}
 
-	// Arrival in a vehicle: the squad stays inside; the vehicle stands at SinglePlayerSpawn +
-	// its offset and keeps the heading it had on the previous map
+	// Arrival in a vehicle (BOS.exe 0x4f6720, called by 0x4f5xxx for every arriving entity):
+	// the squad members and then the vehicle (its order key 0x644 is 100, the members' are
+	// slot + 1) each take the spawn formation slot of their list index (retailSpawnSlotOffset;
+	// the vehicle is last, so slot 3 for the measured 3-man squads). Riders keep their place
+	// inside; everybody else goes through the ring search 0x506660 -> 0x506820 -> 0x505c20 from
+	// the slot (the slot itself is never tested), members on foot before the vehicle. 0x505c20
+	// tests the entity's registered box: the sprite bbox around the cell (retailCentredBox),
+	// against tiles and the other entities' boxes. Afterwards the entity faces away from the
+	// spawn point (0x717860 on pos - spawn). veh17: reproduces all 11 retail6 B01 cases (APC
+	// parked / moved, Buggy / Scout / Hummer / Tank) and the empty-bunker spots.
 	const string &type = camp.vehicle;
 	if(m_vehicle.active || m_parked_vehicle_zone || type.empty() ||
 	   canonicalVehicleType(type) == "None (On Foot)" || m_pc_spawn_zones.empty())
@@ -6089,88 +6088,88 @@ void SinglePlayerMode::placeBunkerVehicles() {
 	if(!spawn)
 		return;
 	FBox sbox = spawn->boundingBox();
-	// BOS.exe 0x4f6720: the arriving vehicle takes formation slot 3 of the spawn (slots on a
-	// 1.5-unit hexagon, slot 3 = (-1.5, 0) retail) and goes through the ring search 0x506660 ->
-	// 0x506820, which starts at ring 1 (the slot itself is never tested). In an empty bunker the
-	// first ring-1 cell (-0.25, -0.25) wins: spawn + (-1.75, -0.25), the measured APC spot
-	// (R5.1). A member on foot stands at slot 2 before the vehicle is placed, so the Buggy
-	// (2 seats) of the measured squad was pushed to (-2.0, +0.5).
-	float sx = 0.0f, sz = 0.0f;
-	retailSpawnSlotOffset(3, sx, sz);
-	float3 center(sbox.center().x + sx, sbox.min().y, sbox.center().z + sz);
-	float3 pos = center;
-	// Retail free-cell test 0x505c20 with the vehicle's own footprint (.ent Width / Length /
-	// Height, turned by its heading): nothing in the box (tiles, colliding entities, parked
-	// vehicles; the members who ride inside don't count) and a floor under it
-	float3 size = retailVehicleFootprint(canonicalVehicleType(type), camp.vehicle_angle);
-	vector<FBox> parked;
-	if(auto it = camp.bunker_vehicles.find(key); it != camp.bunker_vehicles.end())
-		for(const auto &bv : it->second) {
-			float3 ps = retailVehicleFootprint(canonicalVehicleType(bv.type), bv.angle);
-			parked.emplace_back(float3(bv.pos.x - ps.x * 0.5f, bv.pos.y, bv.pos.z - ps.z * 0.5f),
-								float3(bv.pos.x + ps.x * 0.5f, bv.pos.y + ps.y,
-									   bv.pos.z + ps.z * 0.5f));
-		}
+	float3 spawn_pos(sbox.center().x, sbox.min().y, sbox.center().z);
+	auto slotPos = [&](int slot) {
+		float sx = 0.0f, sz = 0.0f;
+		retailSpawnSlotOffset(slot, sx, sz);
+		return float3(spawn_pos.x + sx, spawn_pos.y, spawn_pos.z + sz);
+	};
+	auto faceAway = [&](const float3 &pos, float fallback) {
+		float2 d(pos.x - spawn_pos.x, pos.z - spawn_pos.z);
+		return length(d) > 1e-4f ? vectorToAngle(d / length(d)) : fallback;
+	};
+
 	VehicleState probe;
 	configureVehicleStats(probe, type);
-	vector<EntityRef> riders;
-	for(int i = 0; i < pcCount() && (int)riders.size() < probe.seat_capacity; i++)
+	vector<int> rider_idx, walker_idx;
+	vector<EntityRef> squad;
+	for(int i = 0; i < pcCount(); i++)
 		if(PlayableCharacter *p = pcAt(i))
-			if(Actor *a = m_world.refEntity<Actor>(p->entityRef()); a && !a->isDead())
-				riders.push_back(a->ref());
+			if(Actor *a = m_world.refEntity<Actor>(p->entityRef()); a && !a->isDead()) {
+				squad.push_back(a->ref());
+				((int)rider_idx.size() < probe.seat_capacity ? rider_idx : walker_idx).push_back(i);
+			}
+
+	// Obstacles: the other entities' retail boxes (squad members don't count until placed;
+	// parked vehicles by their sprite box), tiles straight from the grid
+	vector<FBox> obstacles;
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		const Entity *e = m_world.refEntity(n);
+		if(!e)
+			continue;
+		if(const Trigger *tr = dynamic_cast<const Trigger *>(e)) {
+			if(tr->classId() == TriggerClassId::vehicle_zone && tr->isActive()) {
+				FBox tb = tr->boundingBox();
+				obstacles.push_back(
+					retailCentredBox(float3(tb.center().x, tb.min().y, tb.center().z),
+									 float3(retailVehicleSpriteBox(canonicalVehicleType(tr->tag())))));
+			}
+			continue;
+		}
+		if(!(e->flags() & Flags::colliding) || isOneOf(e->ref(), squad))
+			continue;
+		float3 size = e->bboxSize();
+		if(size.x > 0.0f && size.y > 0.0f && size.z > 0.0f)
+			obstacles.push_back(retailCentredBox(e->pos(), size));
+	}
 	auto occupied = [&](const FBox &box) {
-		if(overlapsVehicle(box) || !m_world.isInside(box))
+		if(!m_world.isInside(box))
 			return true;
-		for(const auto &pb : parked)
-			if(areOverlapping(box, pb))
+		for(const auto &ob : obstacles)
+			if(areOverlapping(box, ob))
 				return true;
 		vector<ObjectRef> found;
-		m_world.findAll(found, box, {Flags::all | Flags::colliding});
-		for(auto ref : found) {
-			if(ref.isEntity())
-				if(const Entity *e = m_world.refEntity(ref);
-				   e && isOneOf(e->ref(), riders))
-					continue;
-			return true;
-		}
-		return false;
+		m_world.findAll(found, box, Flags::tile);
+		return !found.empty();
 	};
-	std::vector<std::pair<int, int>> cells;
-	bool found = false;
-	for(int ring = 1; ring <= 128 && !found; ring++) {
-		retailPlacementRing(ring, cells);
-		for(auto [cx, cz] : cells) {
-			// retail (x, z) quarter units -> FreeFT (-z, -x) units
-			float3 cand(center.x - float(cz), center.y, center.z - float(cx)), accepted;
-			if(retailFreeCellTest(cand, size, occupied, accepted)) {
-				pos = accepted;
-				found = true;
-				break;
-			}
-		}
+
+	// Members on foot: slot = their index in the squad, then the vehicle (index pcCount())
+	for(int i : walker_idx) {
+		Actor *a = m_world.refEntity<Actor>(pcAt(i)->entityRef());
+		float3 size(a->sprite().bboxSize()), start = slotPos(i), pos = start;
+		if(!retailRingSearch(start, size, 128, occupied, pos))
+			pos = start; // 0x4f6ad7: no free cell, the slot itself
+		a->setPos(pos);
+		a->setDirAngle(faceAway(pos, a->dirAngle()));
+		obstacles.push_back(retailCentredBox(pos, size));
 	}
-	if(!found) { // retail: placement failed; FreeFT keeps the old measured spot
-		float ox = 0.0f, oz = 0.0f;
-		retailBunkerArrivalOffset(canonicalVehicleType(type) == "Buggy", ox, oz);
-		pos = float3(sbox.center().x + ox, sbox.min().y, sbox.center().z + oz);
-	}
+	float3 start = slotPos(pcCount()), pos = start;
+	if(!retailRingSearch(start, float3(retailVehicleSpriteBox(canonicalVehicleType(type))), 128,
+						 occupied, pos))
+		pos = start;
 
 	m_vehicle.active = true;
 	configureVehicleStats(m_vehicle, type);
 	m_vehicle_initialized = true;
 	m_vehicle.pos = pos;
-	m_vehicle.dir_angle = camp.vehicle_angle;
+	m_vehicle.dir_angle = faceAway(pos, camp.vehicle_angle);
 	if(camp.vehicle_hp > 0)
 		m_vehicle.hp = clamp(camp.vehicle_hp, 1, m_vehicle.max_hp);
 	m_vehicle.ram_cooldown = 0.0;
 	m_vehicle.passenger_pcs.clear();
-	for(int i = 0; i < pcCount(); i++) {
-		if((int)m_vehicle.passenger_pcs.size() >= m_vehicle.seat_capacity)
-			break;
+	for(int i : rider_idx) {
 		PlayableCharacter *p = pcAt(i);
-		Actor *pax = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
-		if(!pax || pax->isDead())
-			continue;
+		Actor *pax = m_world.refEntity<Actor>(p->entityRef());
 		soldierRPG(p->character().name()).in_vehicle = true;
 		m_vehicle.passenger_pcs.push_back(i);
 		pax->setPos(m_vehicle.pos);
