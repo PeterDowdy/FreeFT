@@ -1605,8 +1605,51 @@ int testArrivals(const string &map_name, bool verbose) {
 	auto &camp = SinglePlayerMode::campaignState();
 	auto saved = camp;
 	string lo = toLower(map_name);
-	if(lo.starts_with("tut")) // tutorials keep their pre-placed squad
-		return 0;
+	if(lo.starts_with("tut")) {
+		// fin20: a tutorial starts through the same mission start (0x637050 -> 0x4f4fb0) with
+		// an empty arrival list: nobody goes through 0x4f6720; the squad is the map's player-1
+		// units, each exactly where the map puts it (tut1: Rex; tut2a-c: two soldiers)
+		camp = CampaignState();
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		vector<const Trigger *> own;
+		for(int n = 0; n < world->entityCount(); n++)
+			if(const Trigger *tr = world->refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::spawn_zone && tr->tag().starts_with("player_char:"))
+				own.push_back(tr);
+		bool at_spots = sp && !own.empty() && sp->pcCount() == (int)own.size();
+		string where;
+		for(int i = 0; sp && i < sp->pcCount() && i < (int)own.size(); i++) {
+			const PlayableCharacter *pc = sp->pcAt(i);
+			const Actor *a = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+			FBox ob = own[i]->boundingBox();
+			float3 spot(ob.center().x, ob.min().y, ob.center().z);
+			at_spots &= a && distance(a->pos().xz(), spot.xz()) < 0.01f;
+			where += format(" %:(% %)", own[i]->tag().substr(12), a ? a->pos().x : -1, a ? a->pos().z : -1);
+		}
+		check(at_spots, format("tutorial squad = the map's % player-1 units at their spots;%",
+							   own.size(), where));
+		camp = saved;
+		return failures;
+	}
+	// fin20: mission21 / mission26 place their SpawnPoint without an EntPath; the arrival uses
+	// it like on every other map (retail position from the .mis frame, FreeFT (-4z, 4y, -4x) -
+	// map box minimum)
+	if(lo == "mission21.xml" || lo == "mission26.xml") {
+		camp = CampaignState();
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		const Trigger *spawn = sp ? world->refEntity<Trigger>(sp->arrivalSpawnZone()) : nullptr;
+		float3 want = lo == "mission21.xml" ? float3(735, 15, 353) : float3(437, 47, 648);
+		float3 got = spawn ? float3(spawn->boundingBox().center().x, spawn->boundingBox().min().y,
+									spawn->boundingBox().center().z) :
+							 float3(-1);
+		check(spawn && spawn->tag() == "SinglePlayerSpawn" && distance(got, want) < 0.01f,
+			  format("the retail SpawnPoint (no EntPath) is the arrival spawn: % (want %)", got, want));
+		camp = saved;
+	}
 	for(const char *vehicle : {"None (On Foot)", "Buggy", "APC"}) {
 		camp = CampaignState();
 		camp.squad_roster = {"Rex", "Farsight", "Stitch"};
@@ -1617,7 +1660,7 @@ int testArrivals(const string &map_name, bool verbose) {
 		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
 		const Trigger *spawn = sp ? world->refEntity<Trigger>(sp->arrivalSpawnZone()) : nullptr;
 		if(!spawn) {
-			check(sp && lo.starts_with("mission2"), "no spawn zone (synthesized)");
+			check(false, "no spawn zone");
 			break;
 		}
 		FBox sb = spawn->boundingBox();
@@ -3462,7 +3505,7 @@ int main(int argc, char **argv) {
 				for(auto &m : discoverMaps(fs::path(res_mgr.dataPath()) / "maps"))
 					if(m.ends_with(".xml") && m.find(".mod") == string::npos &&
 					   (m.rfind("mission", 0) == 0 || m.rfind("Mission", 0) == 0 ||
-						m.rfind("bunker", 0) == 0))
+						m.rfind("bunker", 0) == 0 || m.rfind("tut", 0) == 0))
 						maps.push_back(m);
 			} else
 				maps.push_back(argv[a + 1]);

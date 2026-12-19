@@ -1457,7 +1457,11 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 						print("Unmapped actor sprite: '%' (%)\n", sprite, ent_class);
 				}
 
-				if(lo_path.find("singleplayerspawn") != string::npos) {
+				// Retail SpawnPoints (0x4f7350 walks the SpawnPoint entities): mission21 / mission26
+				// place theirs without an EntPath (class SpawnPoint, Display Name SinglePlayerSpawn)
+				if(lo_path.find("singleplayerspawn") != string::npos ||
+				   (ent_path.empty() && ent_class == "SpawnPoint" &&
+					display_name == "SinglePlayerSpawn")) {
 					sp_spawn_positions.push_back(float3(fx, fy, fz));
 					continue;
 				}
@@ -1620,7 +1624,10 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					b.damage_type = ent_table.str(ent, "Damage Base Type");
 					b.damage_special = ent_table.str(ent, "Damage Special Type");
 					b.metal = ent_table.flag(ent, "Is Metal");
-					b.ethereal = ent_table.flag(ent, "Ethereal On Death");
+					// Retail Breakable init (vt+0x8, 0x590830) sets "Ethereal On Death" (+0x503) to 1
+					// and no retail .ent or .mis sets it: a destroyed breakable is flattened and
+					// skipped by movement / placement queries (0x590b90: entity +0x6 bit 0)
+					b.ethereal = ent.find("Ethereal On Death") ? ent_table.flag(ent, "Ethereal On Death") : true;
 					b.state = ent_class == "StateBreakable";
 					breakables.push_back(std::move(b));
 					continue;
