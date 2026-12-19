@@ -2484,14 +2484,14 @@ static void testUi8RetailBitmapFont() {
 	CHECK(font.hasValue());
 	if(font) {
 		const auto &glyphs = font->core.glyphs();
-		CHECK(glyphs.size() == 3);
 		auto space = glyphs.find(32), bang = glyphs.find(33), quote = glyphs.find(34);
 		CHECK(space && bang && quote);
 		if(space && bang && quote) {
 			// ui10: the space advances 1 px more than its cell (retail word gaps, r4_tutor_long_text)
 			CHECK(space->value.x_advance == 4 && bang->value.x_advance == 4 &&
 				  quote->value.x_advance == 2);
-			CHECK(bang->value.tex_pos == short2(3, 1) && bang->value.size == short2(4, 3));
+			// ui26: cells start after their marker and keep every row (0x77f0e0 / 0x77f2d0)
+			CHECK(bang->value.tex_pos == short2(4, 0) && bang->value.size == short2(4, 4));
 		}
 		CHECK(font->core.lineHeight() == 4);
 		// the marker row is cleared so it never shows
@@ -6420,6 +6420,89 @@ static void testUi26ChrDialogAndPremadeSpecial() {
 	CHECK(pgo04 && pgo04->special[3] == 1 && pgo04->special[4] == 13);
 	g_passed++; printf("  PASS\n"); }
 
+static void testUi26RetailFontMetrics() {
+	printf("Testing ui26 retail font metrics (0x77f0e0, 0x77f2d0, 0x77fcb0)...\n");
+	// Markers at 0, 3, 7, 9 (width 10): bounds 0, 4, 8, 10; row 0 ink kept, markers cleared
+	auto make = [](int spacing) {
+		Image img(int2(10, 4), IColor(255, 255, 255, 0));
+		auto px = img.pixels<IColor>();
+		for(int x : {0, 3, 7, 9})
+			px(int2(x, 0)) = IColor(255, 0, 255, 0);
+		px(int2(5, 0)) = IColor(255, 255, 255, 255); // ink in row 0 of '!'
+		return makeRetailBitmapFont(std::move(img), spacing);
+	};
+	auto font = make(0);
+	CHECK(font.hasValue());
+	if(font) {
+		const auto &core = font->core;
+		CHECK(font->image.pixels<IColor>()(int2(5, 0)).a == 255);
+		CHECK(font->image.pixels<IColor>()(int2(3, 0)).a == 0);
+		auto space = core.glyphs().find(32), bang = core.glyphs().find(33);
+		CHECK(space && space->value.tex_pos == short2(0, 0) && space->value.size == short2(4, 4));
+		CHECK(bang && bang->value.tex_pos == short2(4, 0) && bang->value.size == short2(4, 4));
+		CHECK(core.lineHeight() == 4);
+		// width = sum of glyph widths; no glyph ('#', a tab, 255): nothing (0x77fad0)
+		CHECK(retailBitmapTextWidth(core, " !\"") == 10);
+		CHECK(retailBitmapTextWidth(core, "!#\t!") == 8);
+		CHECK(core.evalExtents(U"!#\t!").width() == 8 && core.evalExtents(U" !\"").width() == 10);
+	}
+	// fnt_lite (-1): advance and quad width - 1; fnt_monitor_outline (-2): advance - 2, quad
+	// width - 1 (keeps the ink), so only its last character's extent is 1 px wider
+	CHECK(retailFontSpacing("fnt_lite") == -1 && retailFontSpacing("fnt_monitor_outline") == -2 &&
+		  retailFontSpacing("fnt_monitor") == 0 && retailFontSpacing("fnt_medium") == 0);
+	if(auto lite = make(-1)) {
+		auto bang = lite->core.glyphs().find(33);
+		CHECK(bang && bang->value.x_advance == 3 && bang->value.size == short2(3, 4));
+		CHECK(retailBitmapTextWidth(lite->core, " !\"") == 7);
+		CHECK(lite->core.evalExtents(U" !\"").width() == 7);
+	}
+	if(auto outline = make(-2)) {
+		auto bang = outline->core.glyphs().find(33);
+		CHECK(bang && bang->value.x_advance == 2 && bang->value.size == short2(3, 4));
+		CHECK(retailBitmapTextWidth(outline->core, "!!") == 4);
+		CHECK(outline->core.evalExtents(U"!!").width() == 5);
+	}
+	// The retail strips (when the converted data is in data/gui/font): sample widths computed
+	// from retail's rules (bounds 0 and marker + 1, + spacing per character) outside FreeFT
+	struct Sample {
+		const char *file;
+		int height, widths[6];
+	};
+	const Sample samples[] = {
+		{"fnt_monitor", 10, {33, 107, 133, 102, 110, 173}},
+		{"fnt_medium", 18, {43, 157, 193, 141, 147, 252}},
+		{"fnt_large", 28, {44, 179, 212, 175, 174, 296}},
+		{"fnt_lite", 11, {27, 99, 120, 91, 92, 158}},
+		{"fnt_tallthin", 31, {31, 128, 157, 119, 127, 210}},
+		{"fnt_monitor_outline", 12, {33, 105, 131, 100, 108, 169}},
+	};
+	const char *texts[6] = {"SAVE",			   "Name: Max Stone",  "Basic Ranged Combat",
+							"Small Guns 105%", "Hit Points 45/45", "The quick brown fox jumps"};
+	int checked = 0;
+	for(auto &sample : samples) {
+		string path = format("data/gui/font/%.png", sample.file);
+		if(!access(path))
+			continue;
+		auto img = Image::load(path);
+		CHECK(img.hasValue());
+		if(!img)
+			continue;
+		auto data = makeRetailBitmapFont(std::move(*img), retailFontSpacing(sample.file));
+		CHECK(data.hasValue());
+		if(!data)
+			continue;
+		CHECK(data->core.lineHeight() == sample.height);
+		bool outline = Str(sample.file) == "fnt_monitor_outline";
+		for(int i = 0; i < 6; i++) {
+			CHECK(retailBitmapTextWidth(data->core, texts[i]) == sample.widths[i]);
+			auto text32 = toUTF32(texts[i]);
+			CHECK(data->core.evalExtents(*text32).width() == sample.widths[i] + (outline ? 1 : 0));
+		}
+		checked++;
+	}
+	printf("  retail font strips checked: %d of 6 (data/gui/font)\n", checked);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6531,6 +6614,7 @@ int main() {
 	testUi25SheetTextAndChrTags();
 	testFin24AITurnAndClimb();
 	testUi26ChrDialogAndPremadeSpecial();
+	testUi26RetailFontMetrics();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
