@@ -325,6 +325,9 @@ struct MatchChecks {
 	// --skills: steal window moves, level-up spending (char screen DONE)
 	int steal_requests = 0, steals_caught = 0, levelup_requests = 0, levelups_applied = 0;
 	std::set<EntityRef> spent_sheets;
+	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
+	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
+	std::set<EntityRef> kits_verified;
 };
 
 // --skills: a steal window move on an enemy in reach (its first backpack stack) and the
@@ -412,7 +415,8 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 			checks.max_xp_gained = max(checks.max_xp_gained, xp->gained);
 			checks.max_level_hp = max(checks.max_level_hp, xp->level_hp);
 		}
-		if(!def->items.empty()) {
+		if(!def->items.empty() && !checks.kits_verified.count(actor->ref())) {
+			checks.kits_verified.insert(actor->ref());
 			checks.kit_checks++;
 			auto kit = mpSoldierInventory(*def, actor->proto().id);
 			const auto &inv = actor->inventory();
