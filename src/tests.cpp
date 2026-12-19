@@ -3624,6 +3624,8 @@ static void testAi12TargetWeaponsHealing() {
 	CHECK(std::abs(aiHealItemValue(true, 5, 20, 90, 100) - 0.98f) < 1e-5f);
 	CHECK(std::abs(aiHealItemValue(true, 150, 150, 50, 100) - 0.9f) < 1e-5f);
 	CHECK(ai_waypoint_door_radius_tiles == 3.0f);
+	g_passed++; printf("  PASS\n"); }
+
 // light11: retail light model (retail_light.h, BOS.exe 0x4f2e40 / 0x4f2770 / 0x59cc50)
 static void testLight11RetailLightModel() {
 	printf("testLight11RetailLightModel\n");
