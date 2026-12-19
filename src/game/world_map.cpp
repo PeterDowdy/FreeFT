@@ -25,34 +25,6 @@ float clamp01(float v) { return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v); }
 
 } // namespace
 
-const char *terrainName(WorldTerrain terrain) {
-	switch(terrain) {
-	case WorldTerrain::road:
-		return "Highway";
-	case WorldTerrain::wasteland:
-		return "Wasteland";
-	case WorldTerrain::desert:
-		return "Arid Plains";
-	case WorldTerrain::mountain:
-		return "Rocky Mountains";
-	case WorldTerrain::city:
-		return "Urban Ruins";
-	case WorldTerrain::river:
-		return "River Basin";
-	}
-	return "Wasteland";
-}
-
-// Retail Fallout Tactics' world map has no terrain types: travel speed and encounter chance do
-// not depend on where the squad is. FreeFT's invented terrain zones (cities, rivers, interstates,
-// mountains with their own speed / encounter multipliers) were removed; these stay as neutral
-// stubs because the world-map UI still calls them.
-WorldTerrain sampleTerrain(float2) { return WorldTerrain::wasteland; }
-
-float terrainSpeedMult(WorldTerrain) { return 1.0f; }
-
-float terrainEncounterRate(WorldTerrain) { return 1.0f; }
-
 float retailWorldMapVehicleSpeed(const string &vehicle) {
 	string lo = toLower(vehicle);
 	if(lo.empty() || lo.find("none") != string::npos || lo.find("foot") != string::npos)
@@ -89,14 +61,6 @@ bool retailEncounterAsks(int rand15, int best_outdoorsman, bool all_good) {
 	return (rand15 % m) < best_outdoorsman;
 }
 
-bool rollOutdoorsmanAvoid(int outdoorsman_skill, int luck) {
-	int skill_clamped = std::max(0, std::min(300, outdoorsman_skill));
-	int luck_clamped = std::max(1, std::min(10, luck));
-	// Retail-inspired formula: Outdoorsman drives primary evade chance, Luck gives a slight edge, capped at 95%
-	int avoid_chance = std::min(95, (skill_clamped / 2) + luck_clamped * 2);
-	int roll = std::rand() % 100;
-	return roll < avoid_chance;
-}
 
 WorldFogOfWar::WorldFogOfWar() { reset(); }
 

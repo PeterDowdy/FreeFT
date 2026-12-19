@@ -6041,7 +6041,7 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		float3 isect_pos = m_screen_ray.at(m_isect.distance());
 		if(sp && sp->vehicleState().active &&
 		   distance(isect_pos.xz(), sp->vehicleState().pos.xz()) < 14.0f) {
-			// The squad rides in this vehicle: retail vehicleOut cursor (E disembarks)
+			// The squad rides in this vehicle: retail vehicleOut cursor (Ctrl+LMB gets out)
 			out_label = "VEHICLE";
 			return hud::TacticalCursor::vehicle_out;
 		}
@@ -7169,33 +7169,6 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 			const char *lbl = friendly ? (m.armed ? "[MINE]" : "[ARM]") : "[!]";
 			mine_font.draw(canvas, pt + float2(-16.0f, -16.0f),
 						   {(IColor)ring_col, ColorId::black}, lbl);
-		}
-	}
-
-	// 1b2. Active smoke clouds (translucent layered billowing smoke ellipses)
-	if(!sp->activeSmokeClouds().empty()) {
-		canvas.setMaterial({});
-		float t = float(getTime());
-		FRect vp(canvas.viewport());
-		for(const auto &sc : sp->activeSmokeClouds()) {
-			float2 pt = worldToViewport(sc.pos);
-			float screen_r = max(18.0f, sc.radius * 3.8f) * z;
-			if(pt.x + screen_r * 1.4f < vp.x() || pt.x - screen_r * 1.4f > vp.ex() ||
-			   pt.y + screen_r * 1.4f < vp.y() || pt.y - screen_r * 1.4f > vp.ey())
-				continue;
-			float fade = clamp(sc.ttl / 2.0f, 0.15f, 1.0f);
-			float drift = std::sin(t * 1.4f + sc.pos.x * 0.3f) * 3.5f * z;
-			canvas.addFilledEllipse(pt, float2(screen_r * 1.15f, screen_r * 0.68f),
-									FColor(0.62f, 0.65f, 0.62f, 0.22f * fade), 24);
-			canvas.addFilledEllipse(pt + float2(-screen_r * 0.28f + drift, -screen_r * 0.10f),
-									float2(screen_r * 0.72f, screen_r * 0.48f),
-									FColor(0.72f, 0.75f, 0.72f, 0.28f * fade), 20);
-			canvas.addFilledEllipse(pt + float2(screen_r * 0.26f - drift * 0.8f, screen_r * 0.08f),
-									float2(screen_r * 0.68f, screen_r * 0.44f),
-									FColor(0.68f, 0.71f, 0.68f, 0.26f * fade), 20);
-			canvas.addFilledEllipse(pt + float2(drift * 0.4f, -screen_r * 0.06f),
-									float2(screen_r * 0.50f, screen_r * 0.34f),
-									FColor(0.82f, 0.85f, 0.82f, 0.34f * fade), 18);
 		}
 	}
 

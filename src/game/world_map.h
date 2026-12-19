@@ -7,15 +7,6 @@
 
 namespace game {
 
-enum class WorldTerrain {
-	road,
-	wasteland,
-	desert,
-	mountain,
-	city,
-	river,
-};
-
 struct WorldFogOfWar {
 	static constexpr int kCols = 48;
 	static constexpr int kRows = 32;
@@ -33,10 +24,6 @@ struct WorldFogOfWar {
 	bool deserialize(const string &data);
 };
 
-const char *terrainName(WorldTerrain terrain);
-WorldTerrain sampleTerrain(float2 norm_pos);
-float terrainSpeedMult(WorldTerrain terrain);
-float terrainEncounterRate(WorldTerrain terrain);
 // Retail world-map travel (BOS.exe; see world_map.cpp for addresses).
 // The clock gains 20 game minutes per rendered frame while the squad moves (0x6b5a00) and
 // 20 minutes when the world map is entered or loaded (0x6b56ac); the squad moves
@@ -63,8 +50,6 @@ float retailExtraForceChance(int weight_sum = 50);
 // The YES/NO prompt is shown only if rand15 % M < the squad's best Outdoorsman (0x6bcaa0),
 // M = 50 when every chosen force is "good", else 100; otherwise the squad is pulled in.
 bool retailEncounterAsks(int rand15, int best_outdoorsman, bool all_good);
-// FreeFT-only Outdoorsman/Luck evade roll; retail NO always resumes travel. Unused.
-bool rollOutdoorsmanAvoid(int outdoorsman_skill, int luck);
 
 
 vector<string> discoverSpecialEncounterMaps(const string &maps_dir = "data/maps");
