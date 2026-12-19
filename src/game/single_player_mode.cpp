@@ -2726,14 +2726,25 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 		return "";
 	// A parked vehicle other than the squad's keeps its HP in the motor pool
 	string pool_type;
-	if(const Trigger *vz = zone ? m_world.refEntity<Trigger>(zone) : nullptr; vz && !vz->tag().empty())
-		if(string t = canonicalVehicleType(vz->tag()); t != "None (On Foot)")
+	Trigger *pool_zone = zone ? m_world.refEntity<Trigger>(zone) : nullptr;
+	if(pool_zone && !pool_zone->tag().empty())
+		if(string t = canonicalVehicleType(pool_zone->tag()); t != "None (On Foot)")
 			pool_type = t;
 	int pool_hp = 0, pool_max = 0, seats = 0;
+	bool requires_repair = pool_type.empty() ? m_vehicle_requires_repair : false;
 	if(!pool_type.empty()) {
 		vehicleStatsForType(pool_type, pool_max, seats);
 		auto it = campaignState().vehicle_pool_hp.find(pool_type);
-		pool_hp = it != campaignState().vehicle_pool_hp.end() && it->second > 0 ? min(it->second, pool_max) : pool_max;
+		bool pooled = it != campaignState().vehicle_pool_hp.end();
+		pool_hp = pooled && it->second > 0 ? min(it->second, pool_max) : pool_max;
+		// A map vehicle not yet in the pool has its own .mis hit points (mission19 tank 60/500)
+		if(!pooled) {
+			if(pool_zone->vehicleMaxHP() > 0)
+				pool_max = pool_zone->vehicleMaxHP();
+			if(pool_zone->vehicleHP() >= 0)
+				pool_hp = min(pool_zone->vehicleHP(), pool_max);
+		}
+		requires_repair = pool_zone->requiresRepair();
 	}
 	string name = combat_text::actorName(user);
 	string thing = !pool_type.empty()	? pool_type :
@@ -2752,7 +2763,7 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	};
 	if(!chargeSkillAP(*rpg, int(SkillId::repair)))
 		return "";
-	if(pool_type.empty() ? !vehicleNeedsRepair() : pool_hp >= pool_max)
+	if((pool_type.empty() ? !vehicleNeedsRepair() : pool_hp >= pool_max) && !requires_repair)
 		return line("log_repairDoesntNeed", "<thing> does not need repairing.");
 	// Skill with the kit's effect (Super Tool Kit +30); FreeFT has no hand slot for skill
 	// items, so the best repair item anywhere in the inventory is used.
@@ -2766,7 +2777,9 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	retail::vehicleRepairRange(skill, lo, hi);
 	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
 	int amount = retail::healRoll(lo, hi, 1, rand01(), rand01()) + 1;
+	// 0x58b926: a successful repair clears "Requires Repair Object"
 	if(!pool_type.empty()) {
+		pool_zone->setRequiresRepair(false);
 		pool_hp = min(pool_max, pool_hp + amount);
 		campaignState().vehicle_pool_hp[pool_type] = pool_hp;
 		if(pool_hp >= pool_max)
@@ -2774,6 +2787,7 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 		awardXP(retailSkillXP(amount), "Repair", user->ref());
 		return line("log_repair", "<thing> was repaired for <amount> points of damage.", amount);
 	}
+	m_vehicle_requires_repair = false;
 	m_vehicle.hp = min(m_vehicle.max_hp, m_vehicle.hp + amount);
 	if(canonicalVehicleType(campaignState().vehicle) == canonicalVehicleType(m_vehicle.type))
 		campaignState().vehicle_hp = m_vehicle.hp;
@@ -2898,138 +2912,223 @@ void SinglePlayerMode::beginWorldMapTravel(const string &from_map, const string 
 	m_wm_leg_px = max(0.0f, leg_px);
 	m_wm_travelled_px = 0.0f;
 	m_wm_frame_accum = 0.0f;
-	auto radiusOf = [](const string &map) {
-		const retail::Location *loc = retail::findLocationByMap(map);
-		return loc ? float(loc->radius) : 0.0f;
-	};
-	m_wm_from_radius = radiusOf(from_map);
-	m_wm_to_radius = radiusOf(to_map);
+	m_wm_from_map = from_map;
+	m_wm_to_map = to_map;
+	const retail::Location *from = retail::findLocationByMap(from_map);
+	const retail::Location *to = retail::findLocationByMap(to_map);
+	m_wm_from_radius = from ? float(from->radius) : 0.0f;
+	m_wm_to_radius = to ? float(to->radius) : 0.0f;
+	m_wm_has_pos = from && to && from->loc_x >= 0 && to->loc_x >= 0;
+	if(m_wm_has_pos) {
+		m_wm_pos = float2(from->loc_x, from->loc_y);
+		m_wm_target = float2(to->loc_x, to->loc_y);
+		m_wm_leg_px = distance(m_wm_pos, m_wm_target);
+	}
 }
 
-SinglePlayerMode::WorldMapEncounter SinglePlayerMode::worldMapTravelStep(float px) {
-	WorldMapEncounter out;
+// Markers that block encounter rolls (0x6bad00): every location on the map whose position is
+// known. FreeFT has no runtime marker list; the visible core / bunker locations stand in.
+static bool nearWorldMapMarker(const CampaignState &state, float2 pos, const string &from,
+							   const string &to) {
+	for(int i = 0; i < retail::g_location_count; i++) {
+		const auto &loc = retail::g_locations[i];
+		if(loc.loc_x < 0)
+			continue;
+		string lo = toLower(string(loc.map_file));
+		bool shown = loc.start_visited || lo == toLower(from) || lo == toLower(to);
+		for(const auto &um : state.unlocked_missions)
+			shown |= toLower(um) == lo || toLower(um) + ".xml" == lo;
+		if(shown && int(distance(pos, float2(loc.loc_x, loc.loc_y))) < loc.radius + 5)
+			return true;
+	}
+	return false;
+}
+
+SinglePlayerMode::WorldMapTravel SinglePlayerMode::worldMapTravelAdvance(double real_seconds) {
+	WorldMapTravel out;
 	auto &state = campaignState();
-	bool pathfinder = false;
+	bool pathfinder = false, explorer = false;
 	int best_outdoorsman = 0;
 	for(const auto &name : state.squad_roster) {
 		auto it = state.soldiers.find(name);
 		if(it == state.soldiers.end() || it->second.kia)
 			continue;
-		pathfinder |= perkRank(it->second, "Pathfinder") > 0;
+		pathfinder |= perkRank(it->second, "Pathfinder") > 0; // [wm+0x21]
+		explorer |= perkRank(it->second, "Explorer") > 0;	  // [wm+0x22]
 		// [wm+0x1c]: the highest Outdoorsman in the squad (0x6a35c6)
 		best_outdoorsman = max(best_outdoorsman, it->second.skills[(int)SkillId::outdoorsman]);
 	}
 	float v = retailWorldMapVehicleSpeed(state.vehicle);
-	float frames_per_px = retailWorldMapFramesPerPixel(v, pathfinder);
-	float speed = retailWorldMapSpeedFactor(v, pathfinder);
-	auto rand01 = [] { return float(std::rand() & 0x7fff) * (1.0f / 32768.0f); };
+	const auto &wdata = RetailWorldData::instance();
 
-	m_wm_frame_accum += max(0.0f, px) * frames_per_px;
-	while(m_wm_frame_accum >= 1.0f) {
+	// FreeFT replays retail frames at a nominal rate: each frame moves dt * 30 * S px with
+	// dt = 1 / fps (0x6ba7f1: dt is capped at 0.1 s), adds 20 minutes (0x6b5a00) and rolls
+	// the encounters (0x6bad60)
+	const float frame_dt = 1.0f / retail_wm_nominal_fps;
+	m_wm_frame_accum += float(max(0.0, real_seconds)) * retail_wm_nominal_fps;
+	while(m_wm_frame_accum >= 1.0f && !out.arrived && !out.stopped) {
 		m_wm_frame_accum -= 1.0f;
-		m_wm_travelled_px += 1.0f / frames_per_px;
-		advanceCampaignMinutes(retail_wm_minutes_per_frame); // 0x6b5a00
-		// 0x6bad00: no rolls within a location's radius + 5 px
-		if(m_wm_travelled_px <= m_wm_from_radius + 5.0f ||
-		   m_wm_leg_px - m_wm_travelled_px <= m_wm_to_radius + 5.0f)
-			continue;
-		if(rand01() >= retailEncounterChancePerFrame(speed))
-			continue;
-		vector<const retail::Force *> forces;
-		if(const retail::Force *f = retail::pickForce(state.random_force_enabled, std::rand()))
-			forces.push_back(f);
-		if(forces.empty())
-			continue;
-		for(int extra = 0; extra < 4; extra++)
-			if(rand01() < retailExtraForceChance())
-				if(const retail::Force *f =
-					   retail::pickForce(state.random_force_enabled, std::rand()))
-					forces.push_back(f);
-		string map;
-		for(int attempt = 0; attempt < 8 && map.empty(); attempt++) {
-			string cand = retail::pickLandscape(std::rand());
-			if(!cand.empty() && std::filesystem::exists("data/maps/" + cand))
-				map = cand;
+		float s = retailWorldMapSpeedFactor(v, pathfinder, m_wm_terrain);
+		float step = frame_dt * 30.0f * s;
+		float2 dir = m_wm_has_pos ? m_wm_target - m_wm_pos : float2(1.0f, 0.0f);
+		float dist = m_wm_has_pos ? length(dir) : m_wm_leg_px - m_wm_travelled_px;
+		advanceCampaignMinutes(retail_wm_minutes_per_frame);
+		if(dist <= step) {
+			// 0x6baa7a: arrived when both axes are within one step
+			if(m_wm_has_pos)
+				m_wm_pos = m_wm_target;
+			m_wm_travelled_px = m_wm_leg_px;
+			out.arrived = true;
+			break;
 		}
-		if(map.empty())
-			continue;
-		bool all_good = true;
-		string names, label;
-		for(const auto *f : forces) {
-			all_good &= string(f->align) == "good";
-			names += (names.empty() ? "" : ";") + string(f->name);
-			string display = locale::get(f->name, f->name);
-			if(label.find(display) == string::npos)
-				label += (label.empty() ? "" : string(locale::get("encounter_forceSeperator", " and "))) +
-						 display;
+		float2 next_pos = m_wm_has_pos ? m_wm_pos + dir * (step / dist) : m_wm_pos;
+		if(m_wm_has_pos && wdata.hasCells() && !wdata.cell(next_pos)) {
+			out.stopped = true; // off the campaign grid (0x6ba931)
+			break;
 		}
-		state.pending_encounter_force = names;
-		out.fired = true;
-		out.map = map;
-		out.label = label;
-		out.ask = retailEncounterAsks(std::rand() & 0x7fff, best_outdoorsman, all_good);
-		m_wm_frame_accum = 0.0f;
-		break;
+
+		WorldMapEncounter enc = worldMapEncounterRoll(next_pos, s, explorer, best_outdoorsman);
+
+		// 0x6ba987: T comes from the terrain map at the new position; below 0.05 the move is
+		// refused, T resets to 1 and the squad stops (0x6ba9e7)
+		float t = m_wm_has_pos ? wdata.terrain(next_pos) : 1.0f;
+		if(t < retail_wm_impassable_terrain) {
+			m_wm_terrain = 1.0f;
+			out.stopped = true;
+		} else {
+			m_wm_terrain = t;
+			m_wm_pos = next_pos;
+			m_wm_travelled_px += step;
+		}
+		if(enc.fired) {
+			out.enc = std::move(enc);
+			m_wm_frame_accum = 0.0f;
+			break;
+		}
 	}
+	out.progress = m_wm_leg_px > 0.0f ? clamp(m_wm_travelled_px / m_wm_leg_px, 0.0f, 1.0f) : 1.0f;
 	return out;
 }
 
-string SinglePlayerMode::pickRegionalRandomEncounter() const {
-	// Retail: a random "landscapes" map (missionY01-42) populated with a random force from the
-	// enabled "forces" pool; bunker triggers toggle force families with
-	// "Set Random Encounter Enable". Special (Z) maps are never ordinary encounters.
+SinglePlayerMode::WorldMapEncounter
+SinglePlayerMode::worldMapEncounterRoll(float2 pos, float speed, bool explorer,
+										int best_outdoorsman) {
+	WorldMapEncounter out;
 	auto &state = campaignState();
-	const retail::Force *force = retail::pickForce(state.random_force_enabled, std::rand());
-	if(!force)
-		return "";
-	for(int attempt = 0; attempt < 8; attempt++) {
-		string map = retail::pickLandscape(std::rand());
-		if(!map.empty() && std::filesystem::exists("data/maps/" + map)) {
-			state.pending_encounter_force = force->name;
-			return map;
+	auto rand15 = [] { return std::rand() & 0x7fff; };
+	auto rand01 = [&] { return float(rand15()) * (1.0f / 32768.0f); };
+	string from_map = m_wm_from_map, to_map = m_wm_to_map;
+
+	// 0x6bad00: no rolls within a location's radius + 5 px
+	if(m_wm_has_pos) {
+		if(nearWorldMapMarker(state, pos, from_map, to_map))
+			return out;
+	} else if(m_wm_travelled_px <= m_wm_from_radius + 5.0f ||
+			  m_wm_leg_px - m_wm_travelled_px <= m_wm_to_radius + 5.0f)
+		return out;
+
+	const RetailWorldCell *cell = m_wm_has_pos ? RetailWorldData::instance().cell(pos) : nullptr;
+
+	// Special encounters first (0x6bae15): the cell's special weights, specials already used
+	// (onceOnly, removed from the list by 0x6a6380) skipped
+	vector<const retail::Location *> specials;
+	for(int i = 0; i < retail::g_location_count; i++)
+		if(retail::g_locations[i].kind != retail::LocationKind::core)
+			specials.push_back(&retail::g_locations[i]);
+	auto specialSeen = [&](const retail::Location &loc) {
+		for(const auto &s : state.seen_special_encounters)
+			if(toLower(s) == toLower(string(loc.map_file)) || s == loc.name)
+				return true;
+		return false;
+	};
+	if(cell && !cell->specials.empty()) {
+		vector<Pair<int>> weights;
+		for(auto &[idx, w] : cell->specials)
+			if(idx < (int)specials.size() && !specialSeen(*specials[idx]))
+				weights.emplace_back(idx, w);
+		int pick = retailSpecialRoll(weights, rand15(), speed, explorer);
+		if(pick >= 0) {
+			const retail::Location &loc = *specials[pick];
+			// 0x6bac80: a onceOnly special does not fire within (marker radius + its radius +
+			// 10) of a marker; then nothing else is rolled this frame
+			for(int i = 0; i < retail::g_location_count; i++) {
+				const auto &m = retail::g_locations[i];
+				if(m.loc_x >= 0 &&
+				   int(distance(pos, float2(m.loc_x, m.loc_y))) < m.radius + loc.radius + 10)
+					return out;
+			}
+			string map = toLower(string(loc.map_file));
+			if(!std::filesystem::exists("data/maps/" + map))
+				return out;
+			state.seen_special_encounters.push_back(loc.map_file);
+			out.fired = true;
+			out.special = true;
+			out.map = map;
+			out.label = loc.name[0] ? string(loc.name) : map;
+			out.ask = false; // specials are entered without the Outdoorsman prompt (0x6bcbe9)
+			return out;
 		}
 	}
-	return "";
-}
 
-bool SinglePlayerMode::tryTriggerSpecialEncounter(string &out_title, string &out_desc,
-												  string *out_map_file) {
-	if(out_map_file)
-		out_map_file->clear();
-	auto &state = campaignState();
-	string leader_name = !state.squad_roster.empty() ? state.squad_roster[0] : string("Rex");
-	const SoldierRPG &leader = soldierRPG(leader_name);
-
-	(void)leader;
-	// Retail: the 26 campaign.txt special (Z) maps, each offered once (onceOnly); no luck gate
-	// and no rewards beyond what the map's own triggers grant.
-	vector<string> discovered = game::discoverSpecialEncounterMaps("data/maps");
-	vector<pair<const retail::Location *, string>> candidates;
-	for(int i = 0; i < retail::g_location_count; i++) {
-		const auto &loc = retail::g_locations[i];
-		if(loc.kind != retail::LocationKind::special)
-			continue;
-		string id = loc.map_file;
-		bool seen = false;
-		for(const auto &s : state.seen_special_encounters)
-			if(toLower(s) == toLower(id) || s == loc.name)
-				seen = true;
-		if(seen)
-			continue;
-		for(const auto &d : discovered)
-			if(toLower(d) == toLower(id))
-				candidates.emplace_back(&loc, d);
+	// Random forces (0x6bb0b1): weights of the enabled forces of the cell (W = 50 everywhere
+	// when the converted cells are missing)
+	vector<Pair<int>> fweights;
+	if(cell) {
+		fweights = cell->forces;
+	} else if(!RetailWorldData::instance().hasCells()) {
+		for(int i = 0; i < retail::g_force_count; i++)
+			fweights.emplace_back(i, 50);
 	}
-	if(candidates.empty())
-		return false;
-	const auto &pick = candidates[std::rand() % candidates.size()];
-	state.seen_special_encounters.push_back(pick.first->map_file);
-	out_title = pick.first->name[0] ? string(pick.first->name) : pick.second;
-	out_desc = "Special encounter.";
-	if(out_map_file)
-		*out_map_file = pick.second;
-	pushToast("Special Encounter: " + out_title + "!");
-	return true;
+	auto enabled = [&](int idx) {
+		return idx >= 0 && idx < retail::g_force_count &&
+			   retail::forceEnabled(retail::g_forces[idx], state.random_force_enabled);
+	};
+	int sum_w = 0, max_w = 0;
+	for(auto &[idx, w] : fweights)
+		if(enabled(idx)) {
+			sum_w += w;
+			max_w = max(max_w, w);
+		}
+	vector<const retail::Force *> forces;
+	for(int k = 0; k < 5; k++) {
+		float chance =
+			forces.empty() ? retailEncounterChancePerFrame(speed, max_w) : retailExtraForceChance(sum_w);
+		if(rand01() < chance) {
+			int idx = retailForcePick(fweights, rand15(), enabled);
+			if(idx >= 0)
+				forces.push_back(&retail::g_forces[idx]);
+		}
+		if(forces.empty())
+			return out;
+	}
+
+	// Landscape map from the cell's landscape weights (0x6bab20)
+	string map;
+	if(cell) {
+		int li = retailLandscapePick(cell->landscapes, retail::g_landscape_count, rand15());
+		if(li >= 0 && li < retail::g_landscape_count)
+			map = retail::g_landscapes[li];
+	} else {
+		map = retail::pickLandscape(std::rand());
+	}
+	if(map.empty() || !std::filesystem::exists("data/maps/" + map))
+		return out;
+	bool all_good = true;
+	string names, label;
+	for(const auto *f : forces) {
+		all_good &= string(f->align) == "good";
+		names += (names.empty() ? "" : ";") + string(f->name);
+		string display = locale::get(f->name, f->name);
+		if(label.find(display) == string::npos)
+			label += (label.empty() ? "" : string(locale::get("encounter_forceSeperator", " and "))) +
+					 display;
+	}
+	state.pending_encounter_force = names;
+	out.fired = true;
+	out.map = map;
+	out.label = label;
+	out.ask = retailEncounterAsks(rand15(), best_outdoorsman, all_good);
+	return out;
 }
 
 bool SinglePlayerMode::tryStealNearby() {
@@ -4978,110 +5077,45 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 
 	FBox actor_box = actor->boundingBox();
 
-	// Science (skills[10]): hack switch_zone terminal or directly disable nearby force_barrier
+	// Switches (retail switch.cpp). A Switch, and the Alarm / other usable consoles that the
+	// converter also turns into switch zones, is a plain Use: the map's triggers read its state.
+	// A ScienceSwitch / PowerNode (0x5b9e30) rolls Science - "Science Difficulty" (0x60fd60):
+	// log_failedScience on failure; on success it toggles (0x5bbed0), log_usedScience, and
+	// gives clamp(max(difficulty, 25), 15, 150) XP (0x5ba520).
+	// FreeFT's invented hack roll (Science >= 45 or clamp(Science + PE + LK, 10, 90)), flat 25 XP
+	// and the direct force-barrier / door toggling are gone: barriers and doors change only
+	// through the map's triggers.
 	Trigger *best_switch = nullptr;
 	float best_dist = 24.0f;
-	Trigger *nearby_barrier = nullptr;
-	float best_nearby_barrier_dist = 24.0f;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Trigger *trigger = m_world.refEntity<Trigger>(n);
-		if(!trigger)
+		if(!trigger || trigger->classId() != TriggerClassId::switch_zone)
 			continue;
 		float d = distance(actor_box, trigger->boundingBox());
-		if(trigger->classId() == TriggerClassId::switch_zone && d <= best_dist) {
+		if(d <= best_dist) {
 			best_dist = d;
 			best_switch = trigger;
-		} else if(trigger->classId() == TriggerClassId::force_barrier && trigger->isActive() &&
-				  d <= best_nearby_barrier_dist) {
-			best_nearby_barrier_dist = d;
-			nearby_barrier = trigger;
 		}
-	}
-
-	// A retail Switch (not a ScienceSwitch / PowerNode) is a plain Use: no skill, no XP
-	if(best_switch && best_switch->targetMap() == "Switch" &&
-	   m_trigger_vm.useScriptObject(best_switch->tag())) {
-		pushToast("Used " + best_switch->tag());
-		return true;
 	}
 	if(best_switch) {
-		int science = rpg ? rpg->skills[(int)SkillId::science] : 30;
-		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		bool hacked = science >= 45 ||
-					  (m_world.random() * 100.0f < clamp(float(science + bonus), 10.0f, 90.0f));
-		if(!hacked) {
-			pushToast("Failed to hack terminal (Science " + std::to_string(science) + "%)");
-			return true;
-		}
-
-		// Retail switches act through the map's triggers (Object Script State)
-		// (the switch stays usable: the script reads every toggle)
-		if(m_trigger_vm.useScriptObject(best_switch->tag())) {
-			if(m_used_switch_xp.insert(best_switch->ref().index()).second)
-				awardXP(retailSkillXP(25), "Science hack", actor->ref());
-			pushToast("Used " + best_switch->tag() + " (Science " + std::to_string(science) + "%)");
-			return true;
-		}
-
-		float3 sw_pos = best_switch->boundingBox().center();
-		Trigger *best_barrier = nullptr;
-		float best_barrier_dist = 1e9f;
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			Trigger *trigger = m_world.refEntity<Trigger>(n);
-			if(!trigger || trigger->classId() != TriggerClassId::force_barrier)
-				continue;
-			float d = distance(sw_pos, trigger->boundingBox().center());
-			if(!best_switch->tag().empty() && trigger->tag() == best_switch->tag())
-				d *= 0.1f;
-			if(d < best_barrier_dist) {
-				best_barrier_dist = d;
-				best_barrier = trigger;
+		const string &kind = best_switch->targetMap();
+		if(kind == "ScienceSwitch" || kind == "PowerNode") {
+			int science = rpg ? rpg->skills[(int)SkillId::science] : 0;
+			int difficulty = best_switch->trapDifficulty();
+			auto roll = retailSkillRoll(science - difficulty, 0, std::rand() % 100 + 1,
+										std::rand() % 100 + 1);
+			if(!roll.success) {
+				pushToast(locale::get("log_failedScience",
+									  "Failed to execute any commands through the console."));
+				return true;
 			}
-		}
-
-		Door *best_door = nullptr;
-		float best_door_dist = 1e9f;
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			Door *door = m_world.refEntity<Door>(n);
-			if(!door)
-				continue;
-			float d = distance(sw_pos, door->boundingBox().center());
-			if(d < best_door_dist) {
-				best_door_dist = d;
-				best_door = door;
-			}
-		}
-
-		bool barrier_tag_match = best_barrier && !best_switch->tag().empty() &&
-								 best_barrier->tag() == best_switch->tag();
-		if(best_barrier && (barrier_tag_match || !best_door || best_barrier_dist <= best_door_dist)) {
-			best_barrier->setActive(!best_barrier->isActive());
-		} else if(best_door) {
-			best_door->interact(actor);
-		}
-
-		if(best_switch->isActive()) {
-			best_switch->setActive(false);
-			// Retail ScienceSwitch (0x5b9e37): clamp(max(difficulty, 25), 15, 150); FreeFT
-			// switches carry no difficulty
-			awardXP(retailSkillXP(25), "Science hack", actor->ref());
-		}
-		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
-		return true;
-	}
-
-	if(nearby_barrier) {
-		int science = rpg ? rpg->skills[(int)SkillId::science] : 30;
-		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		bool hacked = science >= 45 ||
-					  (m_world.random() * 100.0f < clamp(float(science + bonus), 10.0f, 90.0f));
-		if(!hacked) {
-			pushToast("Failed to disable barrier (Science " + std::to_string(science) + "%)");
+			m_trigger_vm.useScriptObject(best_switch->tag());
+			awardXP(retailSkillXP(max(difficulty, 25)), "Science", actor->ref());
+			pushToast(locale::get("log_usedScience", "Console activated."));
 			return true;
 		}
-		nearby_barrier->setActive(false);
-		awardXP(retailSkillXP(25), "Science hack", actor->ref());
-		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
+		m_trigger_vm.useScriptObject(best_switch->tag());
+		pushToast("Used " + best_switch->tag());
 		return true;
 	}
 
@@ -5618,7 +5652,14 @@ bool SinglePlayerMode::boardNearbyVehicle() {
 	m_vehicle.active = true;
 	configureVehicleStats(m_vehicle, vtype);
 	auto pool_it = campaignState().vehicle_pool_hp.find(canonicalVehicleType(vtype));
-	if(had_prev && best_vehicle->ref() != m_parked_vehicle_zone &&
+	m_vehicle_requires_repair = best_vehicle->requiresRepair();
+	if(best_vehicle->vehicleMaxHP() > 0)
+		m_vehicle.max_hp = best_vehicle->vehicleMaxHP();
+	if(best_vehicle->vehicleHP() >= 0 && best_vehicle->ref() != m_parked_vehicle_zone &&
+	   pool_it == campaignState().vehicle_pool_hp.end()) {
+		// A retail map vehicle boarded for the first time: its own .mis hit points
+		m_vehicle.hp = clamp(best_vehicle->vehicleHP(), 1, m_vehicle.max_hp);
+	} else if(had_prev && best_vehicle->ref() != m_parked_vehicle_zone &&
 	   pool_it != campaignState().vehicle_pool_hp.end() && pool_it->second > 0) {
 		m_vehicle.hp = clamp(pool_it->second, 1, m_vehicle.max_hp);
 	} else if(had_prev && prev_vehicle.type == m_vehicle.type && prev_vehicle.hp > 0) {
@@ -7392,6 +7433,13 @@ void SinglePlayerMode::tick(double time_diff) {
 				ram_dmg *= 1.25f;
 
 			float3 prev_pos = m_vehicle.pos;
+			// A broken vehicle (Requires Repair Object, or HP < 20% of max; 0x588d00) is not
+			// drivable (vfunc +0x38c): it stays where it is
+			if(retail::vehicleBroken(m_vehicle.hp, m_vehicle.max_hp, m_vehicle_requires_repair) &&
+			   driver->pos() != prev_pos) {
+				driver->setPos(prev_pos);
+				driver->fixPosition();
+			}
 			float3 move_delta = driver->pos() - prev_pos;
 			float move_dist = length(move_delta);
 			if(move_dist > 0.001f && move_dist < 25.0f && speed_mult != 1.0f) {
@@ -7600,8 +7648,10 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 		for(int n = 0; n < m_world.entityCount() && !triggered && !is_item_trap && !is_remote;
 			n++) {
+			// Trap::Think (0x5cdf80) has no side check: a placed mine goes off under any unit,
+			// the trapper's own squad included
 			Actor *actor = m_world.refEntity<Actor>(n);
-			if(!actor || actor->isDead() || actor->factionId() == mine.owner_faction)
+			if(!actor || actor->isDead())
 				continue;
 			float d = min(distance(actor->pos(), mine.pos),
 						  distance(actor->boundingBox().center(), mine.pos));
@@ -7744,7 +7794,21 @@ void SinglePlayerMode::tick(double time_diff) {
 					int range = retailTrapDetectRange(eff_per, pc_rpg.skills[(int)SkillId::traps],
 													  tr->trapDifficulty(), tr->trapSkillRoll());
 					float dist = distance(pc_actor->boundingBox(), tr->boundingBox());
-					if(dist < float(range) * retail_tile_units) {
+					// Trap::Think (0x5cdf80) also needs line of sight from the trap to the unit
+					// (0x553790 -> unit visibility 0x4ff340): no detection through walls
+					auto trapInSight = [&] {
+						const FBox &pb = pc_actor->boundingBox(), &tb = tr->boundingBox();
+						float3 eye(pb.center().x, pb.max().y - 1.0f, pb.center().z);
+						float3 spot(tb.center().x, tb.min().y + 1.0f, tb.center().z);
+						float len = distance(eye, spot);
+						if(len <= 1.0f)
+							return true;
+						Intersection hit = m_world.trace(
+							Segment3F(eye, spot),
+							{Flags::wall_tile | Flags::door | Flags::occluding, pc_actor->ref()});
+						return !hit || hit.distance() + 1.0f >= len;
+					};
+					if(dist < float(range) * retail_tile_units && trapInSight()) {
 						m_detected_traps.insert(trap_idx);
 						// log_trapFound: "<user> discovered an active <thing>."
 						string thing = "trap";
