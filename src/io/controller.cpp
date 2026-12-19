@@ -2865,10 +2865,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		}
 	} else if(m_hub_modal == HubModal::save_slots) {
-		if(event.keyDown(InputKey::f11)) {
-			closeHubModal();
-			return;
-		}
 		static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2",
 											"slot3",	 "slot4", "slot5"};
 		static const char *s_slot_labels[6] = {"QuickSave", "Slot 1", "Slot 2",
@@ -2952,37 +2948,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 		};
 
-		if(event.keyDown(InputKey::up)) {
-			m_save_slot_cursor = (m_save_slot_cursor + 5) % 6;
-			return;
-		}
-		if(event.keyDown(InputKey::down)) {
-			m_save_slot_cursor = (m_save_slot_cursor + 1) % 6;
-			return;
-		}
-		for(int i = 0; i < 6; i++) {
-			if(event.keyDown('0' + i)) {
-				m_save_slot_cursor = i;
-				m_modal_status.clear();
-				return;
-			}
-		}
-		if(event.keyDown('s')) {
-			if(confirmSaveSlotAction('s', m_save_slot_cursor))
-				doSaveSlot(m_save_slot_cursor);
-			return;
-		}
-		if(event.keyDown('l') || event.keyDown(InputKey::enter) ||
-		   event.keyDown(InputKey::kp_enter)) {
-			if(confirmSaveSlotAction('l', m_save_slot_cursor))
-				doLoadSlot(m_save_slot_cursor);
-			return;
-		}
-		if(event.keyDown('d')) {
-			if(confirmSaveSlotAction('d', m_save_slot_cursor))
-				doDeleteSlot(m_save_slot_cursor);
-			return;
-		}
+		// FreeFT's slot keys ([0-5], S, L / Enter, D, arrows, F11) removed: retail keys.cfg
+		// has none (F11 is recallGroup5); the screen is used with the mouse
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
 			FRect panel = centeredPanelRect(vp_size, 680.0f, 490.0f);
@@ -4070,13 +4037,7 @@ void Controller::onInput(const InputEvent &event) {
 			if(pointInRect(mpos, crt))
 				return;
 		}
-		if(!m_dialogue_launch_map.empty() &&
-		   (event.keyDown('l') || event.keyDown('L'))) {
-			m_requested_map = m_dialogue_launch_map;
-			m_dialogue_launch_map.clear();
-			m_hub_modal = HubModal::none;
-			dismissDialogue();
-		} else if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				  event.keyDown(InputKey::esc) || event.mouseButtonDown(InputButton::left)) {
 			dismissDialogue();
 			if(m_hub_modal == HubModal::world_map && !m_travel_target_map.empty() &&
@@ -5171,10 +5132,7 @@ void Controller::update(double time_diff) {
 				auto &enc = travel.enc;
 				m_travel_active = false;
 				m_encounter_map = enc.map;
-				if(enc.special) {
-					m_dialogue_launch_map = enc.map;
-					showDialogue(enc.label, "Special encounter.");
-				} else if(enc.ask) {
+				if(enc.ask && !enc.special) {
 					m_hub_modal = HubModal::encounter_prompt;
 					m_encounter_label = enc.label;
 				} else {
@@ -5212,10 +5170,14 @@ void Controller::update(double time_diff) {
 		else
 			openHubModal(HubModal::char_sheet);
 	}
-	if(m_hud->consumeSaveGameRequest() && singlePlayerMode())
+	if(m_hud->consumeSaveGameRequest() && singlePlayerMode()) {
+		m_save_slots_load = false;
 		openHubModal(HubModal::save_slots);
-	if(m_hud->consumeLoadGameRequest() && singlePlayerMode())
+	}
+	if(m_hud->consumeLoadGameRequest() && singlePlayerMode()) {
+		m_save_slots_load = true;
 		openHubModal(HubModal::save_slots);
+	}
 	if(m_hud->consumePipboyRequest() && singlePlayerMode()) {
 		if(m_dialogue_open) {
 			dismissDialogue();
@@ -6039,10 +6001,10 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
 			float ap_cost = sp->movementAPCost(walkDistance(pc_actor, wpos));
 			const SoldierRPG *rpg = sp->soldierRPGForEntity(m_actor_ref);
-			if(rpg && ap_cost > rpg->ap) {
-				out_label = stdFormat("%.0f AP", ap_cost);
+			// Retail (FINDINGS R1): the TB move cursor shows the AP cost as a small number
+			out_label = stdFormat("%.0f", ap_cost);
+			if(rpg && ap_cost > rpg->ap)
 				return hud::TacticalCursor::move_far;
-			}
 		}
 		return hud::TacticalCursor::move_ok;
 	}
@@ -6064,6 +6026,9 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 	float2 center = float2(m_last_mouse_pos);
 	string cursor_label;
 	hud::TacticalCursor tcur = refineRetailCursor(computeTacticalCursor(cursor_label));
+	// Retail cursors carry no text labels ("TALK", "LOOT", "DOOR", ...); only the TB move cost
+	if(tcur != hud::TacticalCursor::move_ok && tcur != hud::TacticalCursor::move_far)
+		cursor_label.clear();
 	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity()) {
 		hud::drawTacticalCursor(canvas, center, tcur, cursor_label);
 		m_tactical_cursor_drawn = true;
@@ -7034,57 +6999,8 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 				font.draw(canvas, float2(sx, sy),
 						  {(IColor)FColor(0.92f, 0.98f, 0.84f, 1.0f), ColorId::black}, strip);
 			}
-		} else {
-			// Centered Fallout-styled Match Over banner
-			auto &title_font = res::getFont("liberation_24");
-			string title = "MATCH OVER";
-			string winner = dm->winnerText().empty() ? string("Match Complete") : dm->winnerText();
-			int red_score = dm->teamScore(0);
-			int blu_score = dm->teamScore(1);
-			string score_line =
-				(red_score > 0 || blu_score > 0) ?
-					stdFormat("RED %d  -  BLU %d", red_score, blu_score) :
-					string();
-			string hint = "Press [ESC] for menu";
-
-			float2 tsz = float2(title_font.evalExtents(title).size());
-			float2 wsz = float2(font.evalExtents(winner).size());
-			float2 ssz = score_line.empty() ? float2(0.0f, 0.0f) :
-											  float2(font.evalExtents(score_line).size());
-			float2 hsz = float2(font.evalExtents(hint).size());
-
-			float panel_w = max(380.0f, max(max(tsz.x, wsz.x), max(ssz.x, hsz.x)) + 64.0f);
-			float panel_h = score_line.empty() ? 132.0f : 160.0f;
-			FRect panel = centeredPanelRect(vp_size, panel_w, panel_h);
-			FRect inner(panel.min() + float2(5.0f, 5.0f), panel.max() - float2(5.0f, 5.0f));
-
-			canvas.setMaterial({});
-			canvas.addFilledRect(panel, FColor(0.03f, 0.07f, 0.03f, 0.94f));
-			float prev_w = canvas.segmentWidth();
-			canvas.setSegmentWidth(2.5f);
-			canvas.addRect(panel, FColor(0.96f, 0.80f, 0.28f, 0.98f));
-			canvas.setSegmentWidth(1.5f);
-			canvas.addRect(inner, FColor(0.36f, 0.86f, 0.38f, 0.86f));
-			canvas.setSegmentWidth(prev_w);
-
-			float cy = panel.y() + 18.0f;
-			title_font.draw(canvas, float2(panel.center().x - tsz.x * 0.5f, cy),
-							{(IColor)FColor(1.0f, 0.86f, 0.32f, 1.0f), ColorId::black}, title);
-			cy += tsz.y + 12.0f;
-
-			font.draw(canvas, float2(panel.center().x - wsz.x * 0.5f, cy),
-					  {(IColor)FColor(0.76f, 1.0f, 0.72f, 1.0f), ColorId::black}, winner);
-			cy += wsz.y + 10.0f;
-
-			if(!score_line.empty()) {
-				font.draw(canvas, float2(panel.center().x - ssz.x * 0.5f, cy),
-						  {(IColor)FColor(0.94f, 0.94f, 0.86f, 0.96f), ColorId::black}, score_line);
-				cy += ssz.y + 10.0f;
-			}
-
-			font.draw(canvas, float2(panel.center().x - hsz.x * 0.5f, panel.ey() - hsz.y - 14.0f),
-					  {(IColor)FColor(0.58f, 0.78f, 0.58f, 0.85f), ColorId::black}, hint);
 		}
+		// The match end screen is drawn by drawMissionFailedModal
 		return;
 	}
 
@@ -7391,7 +7307,8 @@ static FRect endScreenCloseRect(float2 vp) {
 
 bool Controller::handleEndScreenInput(const InputEvent &event) {
 	const auto *sp = singlePlayerMode();
-	if(!sp || !sp->isMissionFailed())
+	const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
+	if(!(sp && sp->isMissionFailed()) && !(dm && dm->isMatchOver()))
 		return false;
 	bool close = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				 event.keyDown(InputKey::esc);
@@ -7403,35 +7320,75 @@ bool Controller::handleEndScreenInput(const InputEvent &event) {
 }
 
 void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
+	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode); dm && dm->isMatchOver()) {
+		// Retail MP game end (WGameMain 0x476c80): the local player's record won (+0x127)
+		// -> Win Screen, else Fail Screen while one of its units lives (0x4e0d20), else
+		// Death Screen; the end screen lists the scores (0x639bc0)
+		int own_id = m_game_mode->currentClientId();
+		string name;
+		if(dm->clientWon(own_id)) {
+			name = "winscreen";
+		} else {
+			bool alive = false;
+			if(const GameClient *gc = m_game_mode->currentClient())
+				for(const auto &pc : gc->pcs)
+					if(const Actor *a = m_world->refEntity<Actor>(pc.entityRef()); a && !a->isDead())
+						alive = true;
+			name = alive ? (m_end_screen_name == "failscreenfemale" ? m_end_screen_name :
+														  string("failscreenmale")) :
+						   (m_end_screen_name == "deathscreen2" ? m_end_screen_name :
+																 string("deathscreen"));
+		}
+		if(m_end_screen_name != name)
+			loadEndScreen(name);
+		vector<pair<string, int>> scores;
+		if(dm->isTeamMode())
+			for(int t = 0; t < dm->teamCount(); t++)
+				scores.emplace_back(locale::get(stdFormat("team_%d", t + 1).c_str(),
+												stdFormat("Team %d", t + 1).c_str()),
+									dm->teamScore(t));
+		drawEndScreen(canvas,
+					  dm->clientWon(own_id) ? locale::get("misc_victory", "Your team was Victorious!") :
+											  locale::get("misc_failure", "Your team has Failed!"),
+					  scores);
+		return;
+	}
 	const auto *sp = singlePlayerMode();
 	if(!sp || !sp->isMissionFailed())
 		return;
-
 	if(m_end_screen_name.empty()) {
 		if(sp->missionFailReason() == "fail") {
 			bool male = true;
 			if(const auto *pc = sp->pcAt(0))
 				if(const auto *rpg = sp->soldierRPGForEntity(pc->entityRef()))
 					male = rpg->actor_proto.find("female") == string::npos;
-			m_end_screen_name = male ? "failscreenmale" : "failscreenfemale";
+			loadEndScreen(male ? "failscreenmale" : "failscreenfemale");
 		} else {
-			m_end_screen_name = std::rand() % 2 ? "deathscreen2" : "deathscreen";
-		}
-		for(auto path : {fs::path(ResManager::instance().dataPath()) / "gui" / "back" /
-							 (m_end_screen_name + ".jpg"),
-						 fs::path("data/gui/back") / (m_end_screen_name + ".jpg")}) {
-			std::error_code ec;
-			if(!fs::is_regular_file(path, ec))
-				continue;
-			auto img = fwk::Image::load(path.generic_string());
-			if(img && m_gfx_device.device_ref)
-				if(auto vk_img = VulkanImage::createAndUpload(*m_gfx_device.device_ref, *img)) {
-					m_end_screen_tex = VulkanImageView::create(*vk_img);
-					break;
-				}
+			loadEndScreen(std::rand() % 2 ? "deathscreen2" : "deathscreen");
 		}
 	}
+	drawEndScreen(canvas, locale::get("misc_failure", "Your team has Failed!"));
+}
 
+void Controller::loadEndScreen(const string &name) const {
+	m_end_screen_name = name;
+	m_end_screen_tex = {};
+	for(auto path : {fs::path(ResManager::instance().dataPath()) / "gui" / "back" / (name + ".jpg"),
+					 fs::path("data/gui/back") / (name + ".jpg")}) {
+		std::error_code ec;
+		if(!fs::is_regular_file(path, ec))
+			continue;
+		auto img = fwk::Image::load(path.generic_string());
+		if(img && m_gfx_device.device_ref)
+			if(auto vk_img = VulkanImage::createAndUpload(*m_gfx_device.device_ref, *img)) {
+				m_end_screen_tex = VulkanImageView::create(*vk_img);
+				break;
+			}
+	}
+}
+
+void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
+							   CSpan<pair<string, int>> scores) const {
 	float2 vp = float2(canvas.viewport().size());
 	FRect frame = endScreenFrame(vp);
 	float k = frame.width() / 800.0f;
@@ -7444,8 +7401,27 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 	}
 	res::getFont("transformers_20")
 		.draw(canvas, FRect(frame.x(), frame.y() + 50.0f * k, frame.ex(), frame.y() + 75.0f * k),
-			  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center},
-			  locale::get("misc_failure", "Your team has Failed!"));
+			  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
+
+	if(!scores.empty()) {
+		// 0x63a960: the score list box (125, 200)-(675, 530), black at alpha 150
+		FRect box(frame.x() + 125.0f * k, frame.y() + 200.0f * k, frame.x() + 675.0f * k,
+				  frame.y() + 530.0f * k);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 150.0f / 255.0f));
+		canvas.setMaterial({});
+		const auto &font = res::getFont("liberation_16");
+		float y = box.y() + 10.0f * k, lh = float(font.lineHeight()) + 4.0f;
+		auto row = [&](const string &a, const string &b) {
+			font.draw(canvas, float2(box.x() + 16.0f * k, y), {Color(30, 240, 45), ColorId::black}, a);
+			font.draw(canvas, FRect(box.x(), y, box.ex() - 16.0f * k, y + lh),
+					  {Color(30, 240, 45), ColorId::black, HAlign::right, VAlign::top}, b);
+			y += lh;
+		};
+		row(locale::get("scoreList_teams", "Teams"), locale::get("scoreList_numGamesWon", "Score"));
+		for(auto &[name, score] : scores)
+			row(name, toString(score));
+	}
 
 	FRect close_btn = endScreenCloseRect(vp);
 	if(auto bar = res::getGuiTexture("btn/big/1")) {
@@ -7536,8 +7512,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		if(show_start_link) {
 			FRect link_rect = pipboyStartMissionRect(crt);
 			bool lhov = pointInRect(mpos, link_rect);
-			const char *link =
-				!m_dialogue_launch_map.empty() ? "START MISSION [L]" : "START MISSION";
+			const char *link = locale::get("pipboy_startMission", "START MISSION");
 			float2 lsz = float2(font.evalExtents(link).size());
 			float lx = link_rect.center().x - lsz.x * 0.5f;
 			float ly = link_rect.center().y - lsz.y * 0.5f;
@@ -7851,9 +7826,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	string wrapped = wrapText(font, m_dialogue_text, inner_w);
 	float2 title_size = float2(font.evalExtents(m_dialogue_title).size());
 	float2 body_size = float2(font.evalExtents(wrapped).size());
-	string footer = !m_dialogue_launch_map.empty() ?
-						"[L] Load Encounter Map  |  [ENTER / ESC / Click] Continue" :
-						"[Press ENTER / ESC or Click to continue]";
+	string footer = "[Press ENTER / ESC or Click to continue]";
 	float2 footer_size = float2(font.evalExtents(footer).size());
 
 	float panel_h =
@@ -8073,10 +8046,8 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[1-6/Click] Hire | [PgUp/PgDn] Page | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+	// FreeFT's "[1-6/Click] Hire | [PgUp/PgDn] Page | [ESC] Close" hint removed (retail
+	// screens carry no key hints)
 }
 
 // Draws the item's small inventory sprite fitted into the left square of a list row and
@@ -9435,11 +9406,8 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 
 	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
 			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black},
-			  "Campaign Save / Load Slots [F11]");
-	string sub = stdFormat("Current Sector: %s  |  [0-5] Select, [S] Save, [L] Load, [D] Delete",
-						   string(m_world->mapName()).c_str());
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 42.0f),
-			  {(IColor)FColor(0.60f, 0.90f, 0.62f, 0.95f), ColorId::black}, sub);
+			  locale::get(m_save_slots_load ? "saveLoad_loadTitle" : "saveLoad_saveTitle",
+						  m_save_slots_load ? "LOAD GAME" : "SAVE GAME"));
 
 	canvas.setMaterial({});
 	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 70.0f),
@@ -9451,8 +9419,8 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 	bool quicksave_exists = fs::exists("data/campaign_save.xml", ec);
 
 	static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2", "slot3", "slot4", "slot5"};
-	static const char *s_slot_labels[6] = {"[0] QuickSave", "[1] Slot 1", "[2] Slot 2",
-										   "[3] Slot 3",	"[4] Slot 4", "[5] Slot 5"};
+	static const char *s_slot_labels[6] = {"QuickSave", "Slot 1", "Slot 2",
+										   "Slot 3",	"Slot 4", "Slot 5"};
 
 	for(int i = 0; i < 6; i++) {
 		FRect row = saveSlotRowRect(panel, i);
@@ -9512,7 +9480,7 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 											FColor(0.38f, 0.75f, 0.42f, 0.88f));
 		font.draw(canvas, float2(save_btn.x() + 10.0f, save_btn.y() + 8.0f),
 				  {(IColor)FColor(0.85f, 1.0f, 0.82f, 1.0f), ColorId::black},
-				  stdFormat("[S] %s", locale::get("genericGui_save", "SAVE")));
+				  locale::get("saveLoad_save", "SAVE"));
 
 		// [LOAD] button
 		canvas.setMaterial({});
@@ -9524,7 +9492,7 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 				  {(IColor)(has_save ? FColor(1.0f, 0.94f, 0.58f, 1.0f) :
 									   FColor(0.60f, 0.62f, 0.58f, 0.80f)),
 				   ColorId::black},
-				  "[L] Load");
+				  locale::get("saveLoad_load", "LOAD"));
 
 		// [DEL] button
 		canvas.setMaterial({});
@@ -9537,17 +9505,13 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 				  {(IColor)(has_save ? FColor(1.0f, 0.68f, 0.62f, 1.0f) :
 									   FColor(0.55f, 0.50f, 0.50f, 0.70f)),
 				   ColorId::black},
-				  "[D] Del");
+				  locale::get("saveLoad_delete", "DELETE"));
 	}
 
 	if(!m_modal_status.empty()) {
 		font.draw(canvas, float2(panel.x() + 24.0f, panel.ey() - 34.0f),
 				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
 	}
-	string footer = "[S] Save | [L/Enter] Load | [D] Delete | [F11/ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 24.0f, panel.ey() - 34.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
 vector<Pair<Item, int>> Controller::vehicleTrunkStacks() const {

@@ -93,9 +93,12 @@ class Controller {
 		string title, text;
 	};
 	WorldTextWindow m_world_text;
+	bool m_save_slots_load = false; // save-slot screen opened by LOAD (title LOAD GAME)
 	// End screen (BOS.exe 0x63783d / WEndScreen 0x639bc0): image, "Your team has Failed!", CLOSE
 	mutable PVImageView m_end_screen_tex;
 	mutable string m_end_screen_name;
+	void loadEndScreen(const string &name) const;
+	void drawEndScreen(Canvas2D &, const string &label, CSpan<pair<string, int>> scores = {}) const;
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;

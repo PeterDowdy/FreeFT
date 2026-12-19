@@ -296,12 +296,15 @@ bool DeathMatchServer::checkLastSideStanding() {
 	m_match_over = true;
 	if(alive_count == 0) {
 		m_winner_text = "Draw!";
+		m_winner_team = m_winner_client = -1;
 	} else if(isTeamMode()) {
 		m_winner_text = teamWinText(winner);
+		m_winner_team = winner;
 	} else {
 		const GameClient *c = client(winner);
 		m_winner_text =
 			format("% Wins!", (c && !c->nick_name.empty()) ? c->nick_name : format("Player%", winner));
+		m_winner_client = winner;
 	}
 	return true;
 }
@@ -379,6 +382,7 @@ bool DeathMatchServer::updateRetailAssault(double time_diff) {
 	}
 	m_match_over = true;
 	m_winner_text = "Attackers Win!";
+	m_winner_team = m_assault_attacker_team;
 	m_rematch_timer = rematch_delay;
 	const string line = "The attackers threw the goal switch!";
 	pushChatLine(m_chat_log, line);
@@ -722,6 +726,7 @@ void DeathMatchServer::updateScavengerTags(double time_diff, bool &state_dirty) 
 																		 format("Player%", cid);
 							m_match_over = true;
 							m_winner_text = format("% collected all tags!", nick);
+							m_winner_client = cid;
 							m_rematch_timer = rematch_delay;
 							for(const auto &mc : m_clients) {
 								for(const auto &mpc : mc.second.pcs) {
@@ -852,15 +857,18 @@ void DeathMatchServer::checkVictoryConditions() {
 		if(m_team_scores[0] >= score_limit) {
 			m_match_over = true;
 			m_winner_text = teamWinText(0);
+			m_winner_team = 0;
 		} else if(m_team_scores[1] >= score_limit) {
 			m_match_over = true;
 			m_winner_text = teamWinText(1);
+			m_winner_team = 1;
 		}
 	} else if(isTeamMode()) {
 		for(int t = 0; t < teamCount(); t++)
 			if(m_team_scores[t] >= score_limit) {
 				m_match_over = true;
 				m_winner_text = teamWinText(t);
+				m_winner_team = t;
 				break;
 			}
 	} else {
@@ -871,6 +879,7 @@ void DeathMatchServer::checkVictoryConditions() {
 					(c && !c->nick_name.empty()) ? c->nick_name : format("Player%", it.first);
 				m_match_over = true;
 				m_winner_text = format("% Wins!", nick);
+				m_winner_client = it.first;
 				break;
 			}
 		}
@@ -884,6 +893,7 @@ void DeathMatchServer::checkVictoryConditions() {
 		m_match_over = true;
 		if(m_mode_name == "assault" && hasRetailAssaultGoals()) {
 			m_winner_text = "Defenders Win!"; // the goal held until time ran out
+			m_winner_team = 1 - m_assault_attacker_team;
 		} else if(isTeamMode()) {
 			int best = 0;
 			bool tied = false;
@@ -896,6 +906,7 @@ void DeathMatchServer::checkVictoryConditions() {
 				}
 			}
 			m_winner_text = tied ? string("Draw!") : teamWinText(best);
+			m_winner_team = tied ? -1 : best;
 		} else {
 			int best_kills = -1;
 			int best_client = -1;
@@ -911,11 +922,13 @@ void DeathMatchServer::checkVictoryConditions() {
 			}
 			if(best_client < 0 || tied) {
 				m_winner_text = "Draw!";
+				m_winner_client = -1;
 			} else {
 				const GameClient *c = client(best_client);
 				string nick =
 					(c && !c->nick_name.empty()) ? c->nick_name : format("Player%", best_client);
 				m_winner_text = format("% Wins!", nick);
+				m_winner_client = best_client;
 			}
 		}
 	}
@@ -957,6 +970,7 @@ void DeathMatchServer::resetMatch() {
 	m_turn_timer = turnTimeLimit();
 	m_client_turn_ap.clear();
 	m_winner_text.clear();
+	m_winner_team = m_winner_client = -1;
 
 	m_objective_cooldowns.clear();
 	s_scavenger_scored_clients.erase(this);
@@ -1105,6 +1119,7 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	temp.pack(team_mode, m_match_time_limit, m_match_elapsed, m_team_scores[0], m_team_scores[1],
 			  m_match_over, m_rematch_timer);
 	temp << m_winner_text;
+	temp.pack(m_winner_team, m_winner_client);
 	encodeInt(temp, (int)m_ctf_flags.size());
 	for(const auto &f : m_ctf_flags)
 		temp.pack(f.team, f.home_pos, f.pos, f.carrier_client, f.at_home, f.dropped_timer);
@@ -2845,6 +2860,7 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				sr.unpack(m_is_team_mode, m_match_time_limit, m_match_elapsed, m_team_scores[0],
 						  m_team_scores[1], m_match_over, m_rematch_timer);
 				sr >> m_winner_text;
+				sr.unpack(m_winner_team, m_winner_client);
 				int flag_count = decodeInt(sr);
 				m_ctf_flags.clear();
 				if(flag_count > 0 && flag_count <= 8) {
