@@ -2350,12 +2350,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			m_modal_status = stdFormat("Traveling to %s...", dest.name);
 		};
 
-		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			if(event.keyDown('1' + i)) {
-				startTravel(i);
-				return;
-			}
-		}
+		// Retail travels by clicking a known location (no number-key travel)
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
 			FRect panel = worldMapPanelRect(vp_size);
@@ -2370,8 +2365,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			FRect map_rect = worldMapAreaRect(panel);
 			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 				float2 npos = worldMapNodePos(map_rect, m_world_map_page, i);
+				if(!isWorldNodeUnlocked(state, m_world_map_page, i, m_world->mapName()))
+					continue; // not on the retail map yet
 				FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
-				FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
+				FRect label_box(npos + float2(-64.0f, 22.0f), npos + float2(64.0f, 40.0f));
 				if(pointInRect(mpos, hit_box) || pointInRect(mpos, label_box)) {
 					startTravel(i);
 					return;
@@ -8421,7 +8418,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		}
 		canvas.setMaterial({});
 		Color col = active ? Color(255, 235, 90) : hovered ? Color(255, 220, 80) : Color(196, 160, 40);
-		font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
+		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+		btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
 				  {col, ColorId::black, HAlign::center, VAlign::center}, label);
 	};
 	static const char *s_page_labels[s_world_map_pages_count] = {"Act I-II", "Act II-IV",
@@ -8476,14 +8474,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addSegment(float2(grid_rect.x(), y), float2(grid_rect.ex(), y), grid_col);
 	}
 
-	// Route lines connecting locations on current page
+	// Retail draws no route lines between locations (r3_bw_wm)
 	float prev_w = canvas.segmentWidth();
-	canvas.setSegmentWidth(1.5f);
-	for(const auto &edge : s_world_map_routes[page]) {
-		float2 p0 = worldMapNodePos(map_rect, page, edge[0]);
-		float2 p1 = worldMapNodePos(map_rect, page, edge[1]);
-		canvas.addSegment(p0, p1, FColor(0.22f, 0.62f, 0.28f, 0.65f));
-	}
 
 	// Active overland travel route + moving green squad dot
 	if(m_travel_active) {
@@ -8499,56 +8491,29 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	}
 	canvas.setSegmentWidth(prev_w);
 
-	// Location nodes
+	// Location nodes as in r3_bw_wm: only locations already on the map, a circle (green for
+	// the squad's location, white otherwise) with the name below in the same colour; no
+	// numbers, [LOCKED] / [DONE] tags or label boxes
 	Str cur_map = m_world->mapName();
+	Color loc_green(30, 225, 120), loc_white(215, 215, 205), loc_hover(255, 255, 255);
 	for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 		const auto &node = s_world_map_pages[page][i];
+		if(!isWorldNodeUnlocked(state, page, i, cur_map))
+			continue;
 		float2 npos = worldMapNodePos(map_rect, page, i);
 		bool is_current = mapNamesMatch(cur_map, node.map_file);
 		bool is_target = m_travel_active && m_travel_to_idx == i;
-		bool is_done = isMissionCompleted(state.completed_missions, node.map_file);
-		bool is_unlocked = isWorldNodeUnlocked(state, page, i, cur_map);
 		FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
-		FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
-		bool hovered = !m_travel_active && is_unlocked &&
-					   (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
-
-		FColor node_col = !is_unlocked ? FColor(0.68f, 0.72f, 0.68f, 0.88f) :
-						  is_current   ? FColor(1.0f, 0.88f, 0.30f, 1.0f) :
-						  is_target	   ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-						  is_done	   ? FColor(0.35f, 1.0f, 0.65f, 1.0f) :
-						  hovered	   ? FColor(0.75f, 1.0f, 0.70f, 1.0f) :
-										 FColor(0.32f, 0.85f, 0.40f, 0.95f);
+		FRect label_box(npos + float2(-64.0f, 22.0f), npos + float2(64.0f, 40.0f));
+		bool hovered = !m_travel_active && (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
+		Color col = is_current || is_target ? loc_green : hovered ? loc_hover : loc_white;
 
 		canvas.setMaterial({});
-		canvas.addFilledRect(FRect(npos - float2(6.0f, 6.0f), npos + float2(6.0f, 6.0f)), node_col);
-		if(is_unlocked && (is_current || hovered || is_target || is_done))
-			canvas.addEllipse(npos, float2(13.0f, 13.0f),
-							  node_col, 20);
-
-		string label = !is_unlocked ? stdFormat("[%d] %s [LOCKED]", i + 1, node.name) :
-					   is_done		? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
-									  stdFormat("[%d] %s", i + 1, node.name);
-		float2 label_sz = float2(font.evalExtents(label).size());
-		float crt_left = map_rect.x() + 4.0f;
-		float crt_right = map_rect.ex() - 4.0f;
-		float lx = clamp(npos.x - label_sz.x * 0.5f, crt_left,
-						 max(crt_left, crt_right - label_sz.x));
-		float ly = npos.y + 12.0f;
-		string sub = is_current ? stdFormat("%s (HERE)", node.subtitle) : string(node.subtitle);
-		float2 sub_sz = float2(font.evalExtents(sub).size());
-		float sx = clamp(npos.x - sub_sz.x * 0.5f, crt_left,
-						 max(crt_left, crt_right - sub_sz.x));
-		float pill_x0 = min(lx, sx) - 4.0f;
-		float pill_x1 = max(lx + label_sz.x, sx + sub_sz.x) + 4.0f;
-		canvas.addFilledRect(FRect(float2(pill_x0, ly - 1.0f), float2(pill_x1, ly + 33.0f)),
-							 FColor(0.02f, 0.05f, 0.03f, 0.72f));
-		font.draw(canvas, float2(lx, ly), {(IColor)node_col, ColorId::black}, label);
-		font.draw(canvas, float2(sx, ly + 16.0f),
-				  {(IColor)(is_unlocked ? FColor(0.65f, 0.88f, 0.68f, 0.95f) :
-										  FColor(0.58f, 0.64f, 0.58f, 0.82f)),
-				   ColorId::black},
-				  sub);
+		canvas.setSegmentWidth(2.0f);
+		canvas.addEllipse(npos, float2(22.0f, 22.0f), FColor(col), 32);
+		canvas.setSegmentWidth(prev_w);
+		font.draw(canvas, FRect(npos + float2(-90.0f, 26.0f), npos + float2(90.0f, 42.0f)),
+				  {col, ColorId::black, HAlign::center, VAlign::center}, node.name);
 	}
 
 	// Retail date / clock cluster of back/WorldMap.zar (top right, 800x600 frame pixels
@@ -8577,75 +8542,24 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 				  stdFormat("%02d%02d", hour, clamp(state.campaign_minutes, 0, 59)));
 	}
 
-	// Right-hand World Map CRT readout panel (inside the black CRT box below the compass dial)
+	// Right-hand CRT: the known locations, the squad's one in green (r3_bw_wm)
 	{
 		FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
 		canvas.setScissorRect(IRect(info_crt));
-		int focus_idx = -1;
+		float iy = info_crt.y() + 6.0f, ix = info_crt.x() + 6.0f;
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			float2 npos = worldMapNodePos(map_rect, page, i);
-			if(distance(float2(m_last_mouse_pos), npos) <= 24.0f) {
-				focus_idx = i;
-				break;
-			}
+			const auto &node = s_world_map_pages[page][i];
+			if(!isWorldNodeUnlocked(state, page, i, cur_map))
+				continue;
+			bool here = mapNamesMatch(cur_map, node.map_file);
+			font.draw(canvas, float2(ix, iy), {here ? loc_green : loc_white, ColorId::black},
+					  node.name);
+			iy += float(font.lineHeight()) + 4.0f;
 		}
-		if(focus_idx < 0 && m_travel_active && m_travel_to_idx >= 0)
-			focus_idx = m_travel_to_idx;
-		if(focus_idx < 0) {
-			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-				if(m_world && m_world->mapName() == s_world_map_pages[page][i].map_file) {
-					focus_idx = i;
-					break;
-				}
-			}
-		}
-		if(focus_idx < 0)
-			focus_idx = 0;
-		const auto &fnode = s_world_map_pages[page][focus_idx];
-		bool funlocked = isWorldNodeUnlocked(state, page, focus_idx, cur_map);
-		bool fdone = state.completed_missions.count(fnode.map_file) > 0;
-		float iy = info_crt.y() + 6.0f;
-		float ix = info_crt.x() + 8.0f;
-		Color c_gold(240, 215, 110);
-		Color c_green(135, 240, 145);
-		Color c_dim(170, 190, 170);
-		font.draw(canvas, float2(ix, iy), {c_gold, ColorId::black}, fnode.name);
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, fnode.subtitle);
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {funlocked ? c_green : Color(210, 110, 100), ColorId::black},
-				  fdone ? "Status: CLEARED" : (funlocked ? "Status: OPEN" : "Status: LOCKED"));
-		iy += 22.0f;
-		font.draw(canvas, float2(ix, iy), {c_green, ColorId::black},
-				  stdFormat("Squad: %d / 6", sp ? sp->pcCount() : 1));
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
-				  stdFormat("Region: Act %d", page + 1));
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
-				  m_travel_active ? "Transit: EN ROUTE" : "Mode: Waypoint");
-		iy += 26.0f;
-		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, state.vehicle);
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {c_gold, ColorId::black},
-				  stdFormat("Scrip: %d", state.scrip));
 		canvas.setScissorRect(none);
 	}
-
-	string status_line = m_modal_status;
-	string footer = "[1-9/Click] Travel | [TAB] Region | [ESC] Close";
-	// Status and key help along the bottom of the map viewport
-	auto drawMapLine = [&](float y, const string &text, Color col) {
-		float2 sz = float2(font.evalExtents(text).size());
-		float x = map_rect.x() + (map_rect.width() - sz.x) * 0.5f;
-		canvas.setMaterial({});
-		canvas.addFilledRect(FRect(x - 6.0f, y - 1.0f, x + sz.x + 6.0f, y + sz.y + 1.0f),
-							 FColor(0.0f, 0.0f, 0.0f, 0.65f));
-		font.draw(canvas, float2(x, y), {col, ColorId::black}, text);
-	};
-	if(!status_line.empty())
-		drawMapLine(map_rect.ey() - 62.0f, status_line, Color(242, 230, 115));
-	drawMapLine(map_rect.ey() - 40.0f, footer, Color(153, 217, 153));
+	// FreeFT's status line and "[1-9/Click] Travel | [TAB] Region | [ESC] Close" footer are
+	// gone: retail shows neither
 }
 
 void Controller::drawSkilldexModal(Canvas2D &canvas) const {
@@ -9575,7 +9489,8 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 				FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
 		}
 		canvas.setMaterial({});
-		font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
+		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+		btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
 				  {hovered ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
 				   HAlign::center, VAlign::center},
 				  b == 0 ? locale::get("genericGui_yes", "YES") : locale::get("genericGui_no", "NO"));

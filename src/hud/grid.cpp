@@ -4,6 +4,7 @@
 #include "hud/grid.h"
 
 #include "gfx/drawing.h"
+#include "res_manager.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -93,6 +94,12 @@ bool HudGrid::onInput(const InputEvent &event) {
 	return false;
 }
 
+// Cell text in the small retail CRT font (fnt_monitor) so the columns fit; the headers keep the
+// style font
+static const Font &cellFont(const Font *style_font) {
+	return res::retailFonts() ? res::getFont("liberation_16") : *style_font;
+}
+
 void HudGrid::onDraw(Canvas2D &out) const {
 	for(int col = 0; col < (int)m_columns.size(); col++) {
 		const Column &column = m_columns[col];
@@ -117,8 +124,9 @@ void HudGrid::onDraw(Canvas2D &out) const {
 			const string &cell_value = col > (int)row.cells.size() ? string() : row.cells[col];
 			auto fcolor =
 				lerp((FColor)Color(200, 200, 200), FColor(ColorId::white), row.highlighted_time);
-			m_font->draw(out, FRect(rect.x(), row.rect.y(), rect.ex(), row.rect.ey()),
-						 {Color(fcolor), ColorId::black, HAlign::center}, cell_value);
+			cellFont(m_font).draw(out, FRect(rect.x(), row.rect.y(), rect.ex(), row.rect.ey()),
+								  {Color(fcolor), ColorId::black, HAlign::center, VAlign::center},
+								  cell_value);
 		}
 	}
 
@@ -153,14 +161,15 @@ void HudGrid::onLayout() {
 		pos += isize + spacing;
 	}
 
-	float row_size = m_font->lineHeight();
-	m_max_visible_rows = (int)((rect.height() + spacing) / (row_size + spacing)) - 1;
+	float header_size = m_font->lineHeight();
+	float row_size = cellFont(m_font).lineHeight() + (res::retailFonts() ? 4 : 0);
+	m_max_visible_rows = (int)((rect.height() - header_size) / (row_size + spacing));
 
 	while(m_scroll_pos >= (int)m_rows.size())
 		m_scroll_pos -= m_max_visible_rows;
 	m_scroll_pos = max(0, m_scroll_pos);
 
-	pos = rect.y() + row_size + spacing;
+	pos = rect.y() + header_size + spacing;
 	int counter = 0;
 	for(auto &row : m_rows) {
 		int view_index = counter++ - m_scroll_pos;
