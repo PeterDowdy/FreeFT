@@ -536,13 +536,20 @@ bool Actor::dropEquippedWeapon(bool destroy) {
 	const Weapon &weapon = m_inventory.weapon();
 	if(weapon.isDummy() || weapon == m_inventory.dummyWeapon() || !weapon.proto().lootable)
 		return false;
-	Item item = weapon;
-	int id = m_inventory.unequip(ItemType::weapon);
-	if(id == -1)
-		return false;
-	m_inventory.remove(id, 1);
+	Item item = weapon; // a dropped gun keeps its loaded ammo
+	m_inventory.consumeHand(m_inventory.activeHand(), 1);
 	if(!destroy)
 		addNewEntity<ItemEntity>(pos(), item, 1);
+	return true;
+}
+
+bool Actor::breakEquippedWeapon() {
+	int hand = m_inventory.activeHand();
+	Item item = m_inventory.handItem(hand);
+	if(item.isDummy() || item.type() != ItemType::weapon || !item.proto().lootable)
+		return false;
+	item.setBroken(true);
+	m_inventory.replaceHandItem(hand, item);
 	return true;
 }
 

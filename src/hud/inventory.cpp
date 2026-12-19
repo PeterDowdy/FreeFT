@@ -271,6 +271,7 @@ void HudInventory::cancelDrag() {
 	m_dragging = false;
 	m_drag_source_btn = nullptr;
 	m_drag_from_armour = false;
+	m_drag_from_hand = -1;
 	m_drag_item = Item();
 }
 
@@ -314,6 +315,8 @@ bool HudInventory::matchesFilter(const Item &item) const {
 	}
 }
 
+// Retail swapHands (BOS.exe 0x477cd0, U / hand_swap): the active hand toggles; no AP (lab:
+// U changed nothing on the AP LEDs)
 bool HudInventory::performWeaponSwap() {
 	if(!canShow())
 		return false;
@@ -322,97 +325,66 @@ bool HudInventory::performWeaponSwap() {
 		playSound(HudSound::error);
 		return false;
 	}
-	SinglePlayerMode *sp = dynamic_cast<SinglePlayerMode *>(
-		const_cast<GameMode *>(m_pc_controller->world().gameMode()));
-	float swap_ap_cost = 0.0f;
-	if(sp) {
-		if(sp->isEnemyTurn()) {
-			playSound(HudSound::error);
-			return false;
-		}
-		const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
-		if(rpg && (rpg->unconscious || rpg->kia)) {
-			playSound(HudSound::error);
-			return false;
-		}
-		CombatMode cm = sp->combatMode();
-		if(cm == CombatMode::turn_based || cm == CombatMode::itb) {
-			swap_ap_cost = 2.0f;
-			if(rpg) {
-				for(const auto &perk : rpg->perks) {
-					if(perk == "Quick Pockets") {
-						swap_ap_cost = 1.0f;
-						break;
-					}
-				}
-			}
-			if(rpg && rpg->ap < swap_ap_cost) {
-				playSound(HudSound::error);
-				return false;
-			}
-		}
+	if(auto *sp = SinglePlayerMode::activeInstance(); sp && sp->isEnemyTurn()) {
+		playSound(HudSound::error);
+		return false;
 	}
-	auto &inv = const_cast<ActorInventory &>(actor->inventory());
-	if(inv.swapWeapons()) {
-		if(sp && swap_ap_cost > 0.0f)
-			sp->spendAP(swap_ap_cost, false);
-		playSound(HudSound::item_equip);
-		updateData();
-		return true;
-	}
-	playSound(HudSound::error);
-	return false;
+	m_pc_controller->selectHand(1 - actor->inventory().activeHand());
+	playSound(HudSound::item_equip);
+	return true;
 }
 
-bool HudInventory::equipToSecondarySlot(const Item &weapon_item) {
-	if(!canShow() || weapon_item.isDummy() || weapon_item.type() != ItemType::weapon)
+// Retail lab (FINDINGS §11): moving an item from the inventory into a hand costs 2 AP (weapon or
+// stimpak), in TB and CTB; Quick Pockets halves inventory actions (perk.txt).
+static bool chargeHandMoveAP(const Actor *actor) {
+	auto *sp = SinglePlayerMode::activeInstance();
+	if(!sp || !actor)
+		return true;
+	if(sp->isEnemyTurn())
 		return false;
+	const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
+	if(rpg && (rpg->unconscious || rpg->kia))
+		return false;
+	if(sp->combatMode() == CombatMode::real_time)
+		return true;
+	float cost = SinglePlayerMode::handMoveAPCost(rpg);
+	if(rpg && rpg->ap < cost)
+		return false;
+	return sp->spendAP(cost, false);
+}
+
+// Drop of a dragged item (backpack or the other hand) on a hand bay
+bool HudInventory::moveToHand(const Item &item, int count, int hand, int from_hand) {
 	const Actor *actor = m_pc_controller->actor();
-	if(!actor || actor->isDead() || actor->isDying())
+	if(!canShow() || item.isDummy() || !actor || actor->isDead() || actor->isDying())
 		return false;
-
-	auto &inv = const_cast<ActorInventory &>(actor->inventory());
-	if(!inv.secondaryWeapon().isDummy() && inv.secondaryWeapon() == weapon_item)
+	const auto &inv = actor->inventory();
+	if(from_hand == hand)
 		return true;
-	if(!inv.weapon().isDummy() && inv.weapon() == weapon_item)
-		return performWeaponSwap();
-
-	int id = inv.find(weapon_item);
-	if(id == -1)
+	if(item.type() == ItemType::armour)
 		return false;
-
-	Weapon old_pri = inv.weapon();
-	if(!inv.secondaryWeapon().isDummy()) {
-		// Move old primary into secondary temporarily, unequip old secondary, equip new, swap back
-		inv.swapWeapons();
-		inv.unequip(ItemType::weapon);
-		int new_id = inv.find(weapon_item);
-		if(new_id == -1 || !inv.equip(new_id, 1))
+	if(item.type() == ItemType::ammo) {
+		// Ammo dropped on a hand weapon loads it
+		Weapon weapon = inv.handWeapon(hand);
+		if(inv.handEmpty(hand) || !weapon.canUseAmmo(item))
 			return false;
-		inv.swapWeapons();
-		return true;
-	}
-
-	// Secondary slot is currently empty
-	if(old_pri.isDummy()) {
-		m_pc_controller->equipItem(weapon_item);
-		return true;
-	}
-
-	if(!inv.equip(id, 1))
+	} else if(item.type() == ItemType::weapon && !m_pc_controller->canEquipItem(item)) {
 		return false;
-	// Now weapon_item is in primary and old_pri is in backpack; swap to place weapon_item in secondary
-	inv.swapWeapons();
-	if(inv.weapon() != old_pri) {
-		int old_pri_id = inv.find(old_pri);
-		if(old_pri_id != -1)
-			inv.equip(old_pri_id, 1);
 	}
-	if(inv.weapon().needAmmo() && inv.weapon().maxAmmo() > 0 && inv.ammo().count == 0) {
-		int aid = inv.findAmmo(inv.weapon());
-		if(aid != -1)
-			inv.equip(aid, inv.weapon().maxAmmo());
+	if(from_hand < 0 && !chargeHandMoveAP(actor))
+		return false;
+	if(from_hand >= 0) {
+		// Hand to hand: the stack goes through the backpack (orders run in sequence); what
+		// the target hand held moves to the source hand
+		Item other = inv.handItem(hand);
+		int other_count = inv.handCount(hand);
+		m_pc_controller->unequipHand(from_hand);
+		m_pc_controller->equipToHand(item, hand, count);
+		if(!other.isDummy())
+			m_pc_controller->equipToHand(other, from_hand, other_count);
+		return true;
 	}
+	m_pc_controller->equipToHand(item, hand, count);
 	return true;
 }
 
@@ -439,7 +411,36 @@ bool HudInventory::onInput(const InputEvent &event) {
 		HudItemButton *src_btn = m_drag_source_btn;
 		Item dragged = m_drag_item;
 		bool from_armour = m_drag_from_armour;
+		int from_hand = m_drag_from_hand;
 		cancelDrag();
+
+		// A hand bay item: dropped on the other bay it changes hands, dropped elsewhere it goes
+		// back to the backpack; a click makes the hand active (retail hand_swap tooltip)
+		if(from_hand >= 0) {
+			const Actor *actor = m_pc_controller->actor();
+			if(!actor)
+				return true;
+			FRect bays[2] = {primarySlotRect(), secondarySlotRect()};
+			int to_hand = bays[0].contains(mpos) ? 0 : bays[1].contains(mpos) ? 1 : -1;
+			if(!was_dragging) {
+				if(from_hand != actor->inventory().activeHand())
+					performWeaponSwap();
+				else
+					m_desc_item = dragged;
+			} else if(to_hand == from_hand) {
+			} else if(to_hand >= 0) {
+				if(moveToHand(dragged, actor->inventory().handCount(from_hand), to_hand,
+							  from_hand))
+					playSound(HudSound::item_equip);
+				else
+					playSound(HudSound::error);
+			} else {
+				m_pc_controller->unequipHand(from_hand);
+				playSound(HudSound::item_equip);
+			}
+			updateData();
+			return true;
+		}
 
 		// The worn armour dragged out of the ARMOR slot goes back to the backpack (Manual p. 20:
 		// items are equipped and taken off by dragging); a click shows its description
@@ -458,20 +459,19 @@ bool HudInventory::onInput(const InputEvent &event) {
 		}
 
 		if(was_dragging && !dragged.isDummy()) {
-			if(primarySlotRect().contains(mpos)) {
-				if((dragged.type() == ItemType::weapon || dragged.type() == ItemType::ammo) &&
-				   m_pc_controller->canEquipItem(dragged)) {
+			int to_hand = primarySlotRect().contains(mpos)	 ? 0 :
+						  secondarySlotRect().contains(mpos) ? 1 :
+															   -1;
+			if(to_hand >= 0) {
+				// Retail: items are put in a hand by dropping them on its bay; a stack goes in
+				// whole (a gun alone)
+				int count = src_btn ? src_btn->entry().count : 1;
+				if(moveToHand(dragged, count, to_hand, -1)) {
 					if(dragged.type() != ItemType::ammo)
 						playSound(HudSound::item_equip);
-					m_pc_controller->equipItem(dragged);
 				} else {
 					playSound(HudSound::error);
 				}
-			} else if(secondarySlotRect().contains(mpos)) {
-				if(dragged.type() == ItemType::weapon && equipToSecondarySlot(dragged))
-					playSound(HudSound::item_equip);
-				else
-					playSound(HudSound::error);
 			} else if(armourSlotRect().contains(mpos)) {
 				if(dragged.type() == ItemType::armour && m_pc_controller->canEquipItem(dragged)) {
 					playSound(HudSound::item_equip);
@@ -528,6 +528,27 @@ bool HudInventory::onInput(const InputEvent &event) {
 			return true;
 		}
 
+		for(int hand = 0; hand < ActorInventory::num_hands; hand++) {
+			FRect bay = hand == 0 ? primarySlotRect() : secondarySlotRect();
+			const Actor *actor = m_pc_controller->actor();
+			if(bay.empty() || !bay.contains(mpos) || !actor)
+				continue;
+			const auto &inv = actor->inventory();
+			if(inv.handEmpty(hand)) {
+				if(hand != inv.activeHand())
+					performWeaponSwap();
+				return true;
+			}
+			m_drag_pending = true;
+			m_dragging = false;
+			m_drag_source_btn = nullptr;
+			m_drag_from_hand = hand;
+			m_drag_item = inv.handItem(hand);
+			m_drag_start_pos = mpos;
+			m_drag_cur_pos = mpos;
+			return true;
+		}
+
 		if(armourSlotRect().contains(mpos)) {
 			const Actor *actor = m_pc_controller->actor();
 			if(actor && !actor->inventory().armour().isDummy()) {
@@ -558,13 +579,7 @@ bool HudInventory::onInput(const InputEvent &event) {
 		}
 	}
 
-	if(event.mouseButtonDown(InputButton::right)) {
-		float2 mpos = float2(event.mousePos());
-		if(primarySlotRect().contains(mpos) || secondarySlotRect().contains(mpos)) {
-			performWeaponSwap();
-			return true;
-		}
-	}
+
 	return false;
 }
 
@@ -602,6 +617,12 @@ bool HudInventory::onEvent(const HudEvent &event) {
 				handleEvent(item_button, HudEvent::use_item);
 				return true;
 			} else if(m_pc_controller->canEquipItem(item)) {
+				// A weapon goes into the active hand (2 AP, like a drop on its bay)
+				if(item.type() == ItemType::weapon &&
+				   !chargeHandMoveAP(m_pc_controller->actor())) {
+					playSound(HudSound::error);
+					return true;
+				}
 				//TODO: play sounds only for items which doesn't generate any
 				if(item.type() != ItemType::ammo)
 					playSound(HudSound::item_equip);
@@ -629,28 +650,15 @@ void HudInventory::updateData() {
 	const Actor *actor = m_pc_controller->actor();
 	const ActorInventory inventory = actor ? actor->inventory() : ActorInventory();
 
-	// Retail (r3_inv, r3_loot): the list holds the backpack and the weapon in hand. The worn
-	// armour is only shown in the ARMOR slot and the loaded ammo stays in the weapon ("Ammo:
-	// 30/30" in the CRT; the loose box next to it keeps its own count).
-	game::ActorInventory temp = inventory;
-	const Weapon &hand = inventory.weapon();
-	if(!hand.isDummy() && hand != inventory.dummyWeapon())
-		temp.add(hand, 1);
-
-	new_entries.reserve(temp.size() + 1);
-	bool has_secondary = false;
-	const Weapon &sec = temp.secondaryWeapon();
-	for(int n = 0; n < temp.size(); n++) {
-		if(!matchesFilter(temp[n].item))
+	// Retail (r3_inv, r3_loot, r3_barter1): the list is the backpack. The hand items live in the
+	// game bar's bays (a stimpak or a spear stack in a hand is not listed), the worn armour in
+	// the ARMOR slot, the loaded ammo in its weapon.
+	new_entries.reserve(inventory.size());
+	for(int n = 0; n < inventory.size(); n++) {
+		if(!matchesFilter(inventory[n].item))
 			continue;
-		bool is_equipped = inventory.weapon() == temp[n].item ||
-						   (!sec.isDummy() && sec == temp[n].item);
-		if(!sec.isDummy() && sec == temp[n].item)
-			has_secondary = true;
-		new_entries.emplace_back(HudItemEntry{temp[n].item, temp[n].count, is_equipped});
+		new_entries.emplace_back(HudItemEntry{inventory[n].item, inventory[n].count, false});
 	}
-	if(!sec.isDummy() && !has_secondary && matchesFilter(sec))
-		new_entries.emplace_back(HudItemEntry{sec, 1, true});
 
 	std::sort(new_entries.begin(), new_entries.end());
 
@@ -820,11 +828,17 @@ void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const Actor *actor, fl
 	rule(152.0f);
 	text(218.0f, 156.0f, wname);
 	text(218.0f, 167.0f, stdFormat("%s   Rng: %d", dmg_str.c_str(), rng));
-	rule(181.0f);
-	text(236.0f, 186.0f, stdFormat("Armor Class: %d", ac));
+	// Retail "Ammo: 30/30 [Ball]": the rounds loaded in the active hand's weapon (r3_inv)
+	float shift = 0.0f;
+	if(!w.isDummy() && w.needAmmo() && w.maxAmmo() > 0) {
+		text(218.0f, 178.0f, stdFormat("Ammo: %d/%d", inv.ammo().count, w.maxAmmo()));
+		shift = 10.5f;
+	}
+	rule(181.0f + shift);
+	text(236.0f, 186.0f + shift, stdFormat("Armor Class: %d", ac));
 	for(int i = 0; i < 6; i++) {
-		text(246.0f, 197.0f + i * 10.5f, resists[i].label);
-		text(296.0f, 197.0f + i * 10.5f,
+		text(246.0f, 197.0f + shift + i * 10.5f, resists[i].label);
+		text(296.0f, 197.0f + shift + i * 10.5f,
 			 stdFormat("%d/%d%%", resists[i].dt, resists[i].dr));
 	}
 }
@@ -885,17 +899,20 @@ void HudInventory::onDraw(Canvas2D &out) const {
 				}
 			};
 
-			bool drag_weapon = m_dragging && m_drag_item.type() == ItemType::weapon;
 			bool drag_ammo = m_dragging && m_drag_item.type() == ItemType::ammo;
 			bool drag_armor = m_dragging && m_drag_item.type() == ItemType::armour;
+			bool drag_hand_item = m_dragging && !m_drag_item.isDummy() && !drag_armor;
 
-			// Drop targets on the game bar's hand bays while dragging a weapon / ammo
-			if(drag_weapon || drag_ammo) {
+			// Drop targets on the game bar's hand bays while dragging an item
+			if(drag_hand_item) {
 				out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-				for(const FRect &bay : {primarySlotRect(), secondarySlotRect()})
-					if(!bay.empty() && (drag_weapon || bay == primarySlotRect()))
+				for(int hand = 0; hand < ActorInventory::num_hands; hand++) {
+					FRect bay = hand == 0 ? primarySlotRect() : secondarySlotRect();
+					if(!bay.empty() && hand != m_drag_from_hand &&
+					   (!drag_ammo || !inv.handEmpty(hand)))
 						out.addRect(bay.inset(float2(1.0f, 1.0f)),
 									FColor(0.32f, 1.0f, 0.38f, 0.90f * a));
+				}
 				out.setMaterial({});
 			}
 			FRect arm_rect = armourSlotRect();

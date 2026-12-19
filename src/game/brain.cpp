@@ -496,7 +496,7 @@ static bool corpseHasLootItem(const Actor &corpse, const string &loot_proto) {
 		if(inv[i].count > 0 && inv[i].item.proto().index() == pid)
 			return true;
 	auto same = [&](const Item &item) { return !item.isDummy() && item.proto().index() == pid; };
-	return same(inv.weapon()) || same(inv.secondaryWeapon()) || same(inv.armour());
+	return same(inv.handItem(0)) || same(inv.handItem(1)) || same(inv.armour());
 }
 
 EntityRef ActorBrain::findSeenCorpse(const Actor &actor) const {
@@ -564,12 +564,9 @@ bool ActorBrain::executeEatCorpse(Actor &actor) {
 		// 0x574290: every item of the corpse with a count > 0 goes into the looter's inventory
 		auto &inv = const_cast<ActorInventory &>(actor.inventory());
 		auto &cinv = const_cast<ActorInventory &>(corpse->inventory());
-		for(int pass = 0; pass < 2; pass++) {
-			cinv.unequip(ItemType::weapon);
-			cinv.unequip(ItemType::ammo);
-			if(pass == 0 && !cinv.secondaryWeapon().isDummy())
-				cinv.swapWeapons();
-		}
+		for(int hand = 0; hand < ActorInventory::num_hands; hand++)
+			while(!cinv.handEmpty(hand) && cinv.unequipHand(hand) != -1)
+				;
 		cinv.unequip(ItemType::armour);
 		for(int i = cinv.size() - 1; i >= 0; i--) {
 			auto entry = cinv[i];

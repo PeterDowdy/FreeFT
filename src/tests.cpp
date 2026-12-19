@@ -2680,7 +2680,7 @@ static void testSave9SaveHeader() {
 	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
 				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
 	auto parsed = parseSaveHeader(text, true);
-	CHECK(parsed.version == current_save_version && current_save_version == 2);
+	CHECK(parsed.version == current_save_version && current_save_version == 3);
 	CHECK(parsed.description == header.description && parsed.leader == "Mick");
 	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
 	CHECK(parsed.faces == header.faces);
@@ -2736,7 +2736,7 @@ static void testSave9SaveHeader() {
 		setNextSaveContext(preview, thumb, false);
 		CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
 		auto loaded = loadSaveHeader(saveFilePath(slot), true);
-		CHECK(loaded && loaded->version == 2 && loaded->description == slot);
+		CHECK(loaded && loaded->version == current_save_version && loaded->description == slot);
 		CHECK(loaded && loaded->location == "Brahmin Wood");
 		CHECK(loaded && samePixels(loaded->preview, preview));
 		CHECK(loaded && samePixels(loaded->thumbnail, thumb));
@@ -3319,6 +3319,28 @@ static void testCombat10Rules() {
 	CHECK(syncRadiationEffects(rpg, host) == 0);
 	CHECK(rpg.str == 6 && rpg.agi == 7 && rpg.end == 6 && rpg.timed_effects.empty());
 	g_passed++; printf("  PASS\n"); }
+// items9: retail per-instance item state and the hand AP cost (data-backed checks: sp_test --items)
+static void testItems9ItemStateAndHands() {
+	printf("testItems9ItemStateAndHands\n");
+	ItemState plain, tagged;
+	tagged.tagged = true;
+	CHECK(plain.empty() && !tagged.empty() && !(plain == tagged));
+	ItemState kit;
+	kit.uses_left = 3;
+	CHECK(!kit.empty());
+	ItemState broken;
+	broken.broken = true;
+	CHECK(!broken.empty() && !(broken == plain));
+
+	// Moving an item into a hand: ActionTypes "equip" 2 AP, Quick Pockets halves it (perk.txt)
+	SoldierRPG rpg;
+	CHECK(SinglePlayerMode::handMoveAPCost(&rpg) == 2.0f);
+	rpg.perks.push_back("Quick Pockets");
+	CHECK(SinglePlayerMode::handMoveAPCost(&rpg) == 1.0f);
+	CHECK(ActorInventory::num_hands == 2);
+	g_passed++;
+	printf("  PASS\n");
+}
 
 int main() {
 	printf("Running FreeFT unit tests...\n");
@@ -3380,7 +3402,9 @@ int main() {
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
 	testCombat10Rules();
+	testItems9ItemStateAndHands();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
 }
+

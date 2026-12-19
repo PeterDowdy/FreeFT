@@ -64,6 +64,9 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 	if(event == EntityEvent::init_order) {
 		m_last_attack_target = order.m_target;
 		Weapon weapon = m_inventory.weapon();
+		// Retail "brokenItem": "That item is broken." (a broken weapon can't attack; kicks can)
+		if(weapon.isBroken() && !order.m_kick_special && order.m_mode != AttackMode::kick)
+			return failOrder();
 		if(!m_proto.canUseWeapon(weapon.classId(), m_stance)) {
 			printf("Can't use weapon: %s\n", weapon.proto().id.c_str());
 			return failOrder();
@@ -230,6 +233,11 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 				} else {
 					fire_shot(inaccuracy);
 				}
+				// A thrown weapon leaves the hand; the hand refills from an identical
+				// backpack stack (retail hand stacks, e.g. "x3 THRUST" spears)
+				if(mode == AttackMode::throwing && !order.m_is_kick_weapon &&
+				   m_inventory.handItem(m_inventory.activeHand()) == weapon)
+					m_inventory.consumeHand(m_inventory.activeHand(), 1);
 			}
 		}
 		if(event == EntityEvent::next_frame && order.m_burst_mode) {

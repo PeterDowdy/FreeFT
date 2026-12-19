@@ -33,6 +33,58 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		actor = panel->activeActor();
 
 	bool is_melee = m_weapon.isDummy();
+	// Retail bay labels (r3_inv, hud_fieldMedicKit): (230, 200, 75) on the active hand, exactly
+	// half of it on the other one
+	FColor label_color = m_active_hand ? FColor(Color(230, 200, 75)) : FColor(Color(115, 100, 37));
+	const auto &label_font = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
+	FRect label_area(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
+	auto drawStackCount = [&] {
+		if(m_stack_count > 1)
+			label_font.draw(out, label_area,
+							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::top},
+							format("x%", m_stack_count));
+	};
+
+	if(!m_item.isDummy()) {
+		// Non-weapon hand item: picture, "USE ON" and the skill's AP cost (hud_fieldMedicKit
+		// "USE ON 10AP"; lockpicks show no AP)
+		FRect uv_rect;
+		auto texture = m_item.guiImage(false, uv_rect);
+		float2 size(texture->size2D().x * uv_rect.width(), texture->size2D().y * uv_rect.height());
+		float max_w = max(16.0f, rect.width() - 8.0f);
+		float max_h = max(16.0f, rect.height() - 22.0f);
+		if(size.x > max_w || size.y > max_h)
+			size *= min(max_w / max(1.0f, size.x), max_h / max(1.0f, size.y));
+		float2 pos = (float2)(int2)(rect.center() - size / 2);
+		// weapon.txt item modes: books "Read", traps "Activate", the detonator "Trigger",
+		// everything else "Use On"
+		string use_label = locale::get("mode_useOn", "Use On");
+		if(m_item.type() == ItemType::other) {
+			auto &proto = static_cast<const OtherItemProto &>(m_item.proto());
+			if(!proto.book_skill.empty())
+				use_label = locale::get("mode_read", "Read");
+			else if(proto.category == "detonator")
+				use_label = locale::get("mode_trigger", "Trigger");
+			else if(proto.trap)
+				use_label = locale::get("mode_activate", "Activate");
+		}
+		if(res::retailFonts())
+			use_label = toUpper(use_label);
+		label_font.draw(out, label_area,
+						{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top},
+						use_label);
+		// The other hand's item shows no AP and is drawn over its label (r3_inv, r3_loot,
+		// r3_barter1: the hand2 stimpak / lockpicks)
+		if(m_use_ap >= 0 && m_active_hand)
+			label_font.draw(out, label_area,
+							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
+							format("%AP", m_use_ap));
+		drawStackCount();
+		out.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(FRect(pos, pos + size), uv_rect);
+		out.setMaterial({});
+		return;
+	}
 
 	if(!m_weapon.isDummy()) {
 		FRect uv_rect;
@@ -126,13 +178,15 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		FRect label_rect(rect.min() + float2(4.0f, 2.0f), rect.max() - float2(11.0f, 2.0f));
 		// Retail draws the mode and AP cost in fnt_large
 		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
-		FontStyle mode_style{(IColor)FColor(0.95f, 0.85f, 0.45f, 1.0f), ColorId::black,
-							 HAlign::right, VAlign::top};
+		FontStyle mode_style{(IColor)label_color, ColorId::black, HAlign::right, VAlign::top};
 		sfont.draw(out, label_rect, mode_style, mode_text);
 
-		FontStyle ap_style{(IColor)FColor(0.95f, 0.88f, 0.48f, 1.0f), ColorId::black, HAlign::left,
-						   VAlign::bottom};
-		sfont.draw(out, label_rect, ap_style, format("%AP", ap_cost));
+		// The other hand shows no AP cost (retail shots show none on the inactive bay; the
+		// cost would be the active hand's)
+		FontStyle ap_style{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom};
+		if(m_active_hand)
+			sfont.draw(out, label_rect, ap_style, format("%AP", ap_cost));
+		drawStackCount();
 
 		if(m_weapon.proto().max_ammo > 0) {
 			// Retail vertical ammo bar inside a recessed dark channel along the right edge
@@ -166,10 +220,11 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		const auto &sfont = res::getFont(res::retailFonts() ? "bos_large" : "liberation_16");
 		FRect label_rect(rect.min() + float2(6.0f, 4.0f), rect.max() - float2(6.0f, 4.0f));
 		sfont.draw(out, label_rect,
-				   {Color(200, 185, 115), ColorId::black, HAlign::left, VAlign::top},
+				   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::top},
 				   toUpper(locale::get("mode_punch", "Punch")));
-		sfont.draw(out, label_rect,
-				   {Color(215, 200, 110), ColorId::black, HAlign::left, VAlign::bottom}, "3AP");
+		if(m_active_hand)
+			sfont.draw(out, label_rect,
+					   {(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom}, "3AP");
 	}
 
 	if(actor && !actor->isDead() && actor->stance() == Stance::prone && is_melee) {
@@ -182,6 +237,8 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 }
 
 bool HudWeapon::onInput(const InputEvent &event) {
+	if(m_pass_mouse_input && event.isMouseEvent() && !event.isMouseOverEvent())
+		return false;
 	if(isVisible() && !isGreyed() && event.mouseButtonDown(InputButton::right) &&
 	   rect().contains((float2)event.mousePos())) {
 		playSound(m_click_sound);
