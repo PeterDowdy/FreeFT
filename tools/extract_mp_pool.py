@@ -18,11 +18,13 @@ Reads tables/mplayer.txt (39 premade .chr files) and tables/multiplayer items.tx
     <store><item path="entities/items/..."/>...</store>
   </mp_pool>
 
-Attribute layout (from tools/esh_dump.py): 0-6 SPECIAL, 7 XP, 16 sex, 17 race,
+Attribute layout (from the external .ent decoder): 0-6 SPECIAL, 7 XP, 16 sex, 17 race,
 18 maxHP bonus (added to 15 + ST + 2 x EN), 44-61 bought skill points, 76+ perk ranks in perk-table order. The perk-table
 order is taken from locale/game/perk.txt (perk.c message order).
 
 Usage: extract_mp_pool.py <extracted_root> <tools_dir> > data/mp_pool.xml
+<tools_dir> is the directory of the external .ent / .chr decoder (esh_dump.py), which is not
+part of this repository.
 """
 import os
 import re

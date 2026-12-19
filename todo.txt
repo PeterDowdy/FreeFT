@@ -1,3 +1,11 @@
+HISTORICAL - NOT MAINTAINED
+This is the to-do list of FreeFT's original author (Krzysztof Jakubowski), written for FreeFT's
+own game before this fork became a retail-exact port of Fallout Tactics 1.27. It is kept for
+reference only. Many entries describe FreeFT features that the port removed or replaced with
+the retail behaviour. Current state: readme.md; known differences from retail:
+docs/retail-parity.md.
+===================================================================================================
+
 - Bug when running in single player:
 src/base_vector.cpp:200: FATAL: Index 31 out of range: <0; 31)
 /home/nadult/freeft/game   Grid::add(int, Grid::TObjectDef<void> const&)

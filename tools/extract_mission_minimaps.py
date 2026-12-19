@@ -14,7 +14,8 @@ the <mph> header, ~510x260) and a list of <mnob> intel markers:
 
 Writes data/mission_minimaps.xml (marker data only) to stdout. With --images <dir> the
 embedded map images are also written as <dir>/<mission>.pmap.zar (retail art: write them to
-the converted data/maps directory, never to the repository).
+the converted data/maps directory, never to the repository). `convert ... maps` / `all` writes the
+same images itself, so --images is only needed for a converted tree made without them.
 
 Usage: extract_mission_minimaps.py [--images <data/maps>] <campaigns/missions dir>...
 """

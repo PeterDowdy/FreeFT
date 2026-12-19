@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fill data/tables.fods item sheets with retail Fallout Tactics 1.27 item data.
 
-Reads the decoded retail entities (entities.jsonl, produced by
-fallout-tactics-ai/tools/esh_dump.py) and the retail English locale
+Reads the decoded retail entities (entities.jsonl, produced by an external .ent decoder that is
+not part of this repository) and the retail English locale
 (locale/game/items.txt) and writes, for every FreeFT proto that represents a
 retail item:
 
@@ -20,6 +20,7 @@ were converted. The script is idempotent: run it again after changing the
 mapping tables below.
 
 Usage: gen_item_stats.py [--entities PATH] [--locale PATH] [--sprites DIR] [--fods PATH]
+The defaults of --entities / --locale / --sprites are a maintainer's local paths: pass your own.
 """
 
 import argparse
@@ -34,10 +35,11 @@ import fods  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
-FT_AI = '/home/peter/code/fallout-tactics-ai'
-DEF_ENTITIES = FT_AI + '/extracted/entities.jsonl'
-DEF_LOCALE = FT_AI + '/extracted/bos_unpacked/locale/game/items.txt'
-DEF_SPRITES = os.path.expanduser('~/.cache/hexen-ai/freeft-data-eef99e83c8337019/data/sprites')
+# Extracted retail game files (see docs/tools.md); override with --entities/--locale etc. or FT_RETAIL_EXTRACTED
+EXTRACTED = os.environ.get('FT_RETAIL_EXTRACTED', os.path.join(ROOT, 'extracted'))
+DEF_ENTITIES = EXTRACTED + '/entities.jsonl'
+DEF_LOCALE = EXTRACTED + '/bos_unpacked/locale/game/items.txt'
+DEF_SPRITES = os.environ.get('FREEFT_SPRITES', os.path.join(ROOT, 'data', 'sprites'))
 
 # --------------------------------------------------------------------------------------------
 # Hard-coded retail tables (BOS.exe)
@@ -333,7 +335,7 @@ STATUS_NAMES = ('hitPoints', 'radPoints', 'poisonPoints')
 # Natural attacks (tables/races.txt punch_table / kick_table). Humanoid races (BOS ... BOSElder,
 # incl. Ghoul and Mutant) use the punchVersion0-7 / kickVersion1-7 progression; other races have
 # one fixed punch and kick entity. FreeFT actor id -> retail RaceIndex for the fixed ones.
-DEF_RACES = FT_AI + '/extracted/bos_unpacked/tables/races.txt'
+DEF_RACES = EXTRACTED + '/bos_unpacked/tables/races.txt'
 PROGRESSION_RACE = 0   # BOS row of the (identical) humanoid progression tables
 ACTOR_RACE = {
     'deathclaw': 16, 'deathclaw_baby': 17, 'roach_small': 18, 'roach_big': 19, 'roach_king': 19,
