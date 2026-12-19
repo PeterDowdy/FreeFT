@@ -296,6 +296,7 @@ struct MatchChecks {
 	int kit_checks = 0, kit_failures = 0;
 	int los_checks = 0, los_failures = 0;
 	int deaths = 0, respawns = 0;
+	int forced_death_tick = -1; // --respawn --verify: a death forced when the bots made none
 	int server_blood = 0, client_blood = 0; // blood events (World::bloodEvent replication)
 	bool goal_thrown = false;
 	std::set<int> ready_status; // bots whose player_list status reached "Ready"
@@ -339,6 +340,27 @@ vector<CustomSoldierDef> premadeSquad(int slot, int size) {
 		}
 	}
 	return out;
+}
+
+// A lethal hit on one PC whose client has another living PC (so the match goes on)
+bool forceOneDeath(DeathMatchServer &dms, World &world) {
+	for(const auto &cid : dms.clientIds()) {
+		const GameClient *client = dms.client(cid);
+		if(!client)
+			continue;
+		vector<Actor *> alive;
+		for(const auto &pc : client->pcs)
+			if(Actor *actor = world.refEntity<Actor>(pc.entityRef()))
+				if(!actor->isDead() && !actor->isDying())
+					alive.push_back(actor);
+		if(alive.size() < 2)
+			continue;
+		Actor *victim = alive.back();
+		victim->onImpact(DamageType::bullet, float(victim->hitPoints() + 10000),
+						 float3(0.0f, 0.0f, 0.0f), EntityRef());
+		return victim->isDead() || victim->isDying() || victim->hitPoints() <= 0;
+	}
+	return false;
 }
 
 void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
@@ -700,6 +722,16 @@ int main(int argc, char **argv) {
 			if(opts.squads)
 				if(auto *dms = dynamic_cast<DeathMatchServer *>(server_world->gameMode())) {
 					checkServer(*dms, *server_world, checks);
+					// Whether the bots' random fire kills anyone is chaotic, so with --respawn
+					// --verify a death is forced half way when none happened yet: one PC of a
+					// squad that has another living member gets a lethal hit through the
+					// normal damage path (Actor::onImpact). The respawn itself (server death
+					// handling, delay, new actor) is still what the check requires.
+					if(opts.respawn && opts.verify && checks.deaths == 0 &&
+					   checks.forced_death_tick < 0 && tick >= opts.ticks / 2 &&
+					   tick < opts.ticks - 180)
+						if(forceOneDeath(*dms, *server_world))
+							checks.forced_death_tick = tick;
 					if(opts.hosted)
 						checkHosted(*dms, *server_world, *server, opts, checks);
 				}
@@ -1049,6 +1081,9 @@ int main(int argc, char **argv) {
 		printf("Line of sight:      %d checks, %d failures\n", checks.los_checks,
 			   checks.los_failures);
 		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
+		if(checks.forced_death_tick >= 0)
+			printf("Forced death:       tick %d (the bots killed nobody before it)\n",
+				   checks.forced_death_tick);
 		printf("Blood events:       server %d, best client %d\n", checks.server_blood,
 			   checks.client_blood);
 		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
