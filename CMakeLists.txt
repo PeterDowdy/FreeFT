@@ -94,6 +94,7 @@ set(HEADERS_freeft_game
     game/character.h
     game/chr_format.h
     game/container.h
+    game/burst_rules.h
     game/combat_rules.h
     game/combat_text.h
     game/crit_table.h
@@ -145,6 +146,7 @@ set(SOURCES_freeft_game
     game/character_rules.cpp
     game/container.cpp
     game/actor_combat.cpp
+    game/burst_rules.cpp
     game/combat_rules.cpp
     game/combat_text.cpp
     game/crit_table.cpp
