@@ -783,6 +783,10 @@ void HudMainPanel::onUpdate(double time_diff) {
 			bay.setActiveHand(hand == active);
 			bay.setStackCount(inv.handEmpty(hand) ? 1 : inv.handCount(hand));
 			const Item &item = inv.handItem(hand);
+			// Retail WIIHand 0x4924b0: CanUseItem on the hand's item (red), Broken (dark)
+			bool held = !inv.handEmpty(hand);
+			bay.setUsable(!held || actor->retailCanUse(item, hand) == RetailUseReason::ok,
+						  held && item.isBroken());
 			if(!inv.handEmpty(hand) && item.type() != ItemType::weapon) {
 				bay.setWeapon(Item::dummyWeapon());
 				bay.setHandItem(item, handItemUseAP(item));
@@ -881,6 +885,8 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_hud_weapon2->setWeapon(Item::dummyWeapon());
 		m_hud_weapon2->setAmmoCount(0);
 		m_hud_weapon2->setStackCount(1);
+		m_hud_weapon->setUsable(true, false);
+		m_hud_weapon2->setUsable(true, false);
 		m_hud_weapon->setTooltip("");
 		m_hud_weapon2->setTooltip("");
 		m_hud_char_icon->setTooltip("");

@@ -725,6 +725,9 @@ string DeathMatchServer::useMpHandItem(int client_id, EntityRef user_ref, int ha
 	if(inv.handEmpty(hand) || inv.handItem(hand).type() != ItemType::other)
 		return "";
 	Item item = inv.handItem(hand);
+	// Retail use-item command 0x548c40: CanUseItem (vfunc 0x570) first (hand's arm, broken)
+	if(auto why = actor->retailCanUse(item, hand); why != RetailUseReason::ok)
+		return locale::get(retailUseReasonKey(why), retailUseReasonText(why));
 	const auto &proto = static_cast<const OtherItemProto &>(item.proto());
 	string name = combat_text::actorName(actor);
 	if(const CustomSoldierDef *def = soldierDef(user_ref))

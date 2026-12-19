@@ -728,6 +728,18 @@ RetailUseReason Actor::retailCanUse(const Item &item, int slot, Maybe<AttackMode
 					p.strength = str;
 			}
 		}
+	} else if(item.type() == ItemType::armour && !item.isDummy()) {
+		// Armour Requirements (item vfunc 0x170 = 0x5c1750): the plain SPECIAL, no perk bonus
+		// (e.g. diablo_plate ST 75)
+		p.allowed = canEquipItem(item);
+		p.min_strength = Armour(item).proto().min_str;
+		if(const SoldierRPG *rpg = combatSheet()) {
+			p.strength = rpg->str;
+		} else {
+			int unarmed = 0, str = 0;
+			if(retailNpcUnarmed(unarmed, str))
+				p.strength = str;
+		}
 	}
 	return retailCanUseItem(p);
 }

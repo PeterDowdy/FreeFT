@@ -106,6 +106,11 @@ bool Actor::handleOrder(EquipItemOrder &order, EntityEvent event, const EntityEv
 	}
 
 	if(event == EntityEvent::init_order) {
+		// Retail put-in-slot (Actor vfunc 0x4f8 = 0x5546b0): only the armour slot (2) runs
+		// CanUseItem (0x570) first and refuses the item (body type, ST requirement, broken);
+		// hand slots take any item, which then shows red in its bay and cannot be used
+		if(retailCanUse(order.m_item, RetailUseParams::not_held) != RetailUseReason::ok)
+			return false;
 		//TODO: magic_hi animation when object to be picked up is high enough
 		animate(Action::magic_low);
 	}

@@ -51,6 +51,8 @@ class HudInventory : public HudLayer {
 	// Skilldex Repair is waiting for a target: a clicked item is offered as the skill's target
 	// (HudEvent::use_item) instead of being equipped
 	static inline bool s_item_skill_target = false;
+	// Retail reason text of a refused action (e.g. armour CanUseItem), shown by the controller
+	static inline string s_notice;
 	static constexpr int item_spacing = 17;
 
 	enum class InvFilter { all, weapons, ammo, armor, drugs, misc, count };
@@ -59,6 +61,7 @@ class HudInventory : public HudLayer {
 	~HudInventory();
 
 	void updateData();
+	bool canWearArmour(const Item &) const;
 
 	bool canShow() const override;
 	void setVisible(bool is_visible, bool animate = true) override;

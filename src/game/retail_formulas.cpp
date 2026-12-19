@@ -224,6 +224,20 @@ RetailUseReason retailCanUseItem(const RetailUseParams &p) {
 	return R::ok;
 }
 
+RetailBayTint retailHandBayTint(bool usable, bool broken) {
+	RetailBayTint t;
+	if(!usable) {
+		t.r *= 1.5f;
+		t.g = t.b = 0.0f;
+	}
+	if(broken) {
+		t.r *= 0.3f;
+		t.g *= 0.3f;
+		t.b *= 0.3f;
+	}
+	return t;
+}
+
 const char *retailUseReasonKey(RetailUseReason reason) {
 	switch(reason) {
 	case RetailUseReason::ok:

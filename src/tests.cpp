@@ -4405,6 +4405,38 @@ static void testMisc13TraceRamPlacementScience() {
 	printf("  PASS\n");
 }
 
+static void testItems14RetailUseChecks() {
+	printf("testItems14RetailUseChecks\n");
+	using game::RetailUseParams;
+	using game::RetailUseReason;
+	// Armour (0x5546b0 slot 2 -> CanUseItem): plain ST against Requirements, no weapon perks
+	{
+		RetailUseParams p; // weapon = false
+		p.strength = 10;
+		p.min_strength = 75; // diablo_plate
+		p.weapon_handling = 3;
+		p.bracing = p.standing = p.big_or_energy_skill = true;
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::bad_requirements);
+		p.min_strength = 0; // every other retail armour
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+		p.broken = true; // a broken armour is refused too
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::broken_item);
+		p.broken = false;
+		p.left_arm_crippled = p.right_arm_crippled = p.leg_crippled = true; // not held: no limbs
+		CHECK(game::retailCanUseItem(p) == RetailUseReason::ok);
+	}
+	// WIIHand bay colour (0x492ea5): unusable (1.5 r, 0, 0), broken x 0.3
+	{
+		auto t = game::retailHandBayTint(true, false);
+		CHECK(t.r == 1.0f && t.g == 1.0f && t.b == 1.0f);
+		t = game::retailHandBayTint(false, false);
+		CHECK(t.r == 1.5f && t.g == 0.0f && t.b == 0.0f);
+		t = game::retailHandBayTint(false, true);
+		CHECK(fabs(t.r - 0.45f) < 1e-6f && t.g == 0.0f && t.b == 0.0f);
+		t = game::retailHandBayTint(true, true);
+		CHECK(fabs(t.r - 0.3f) < 1e-6f && fabs(t.g - 0.3f) < 1e-6f && fabs(t.b - 0.3f) < 1e-6f);
+	}
+	g_passed++; printf("  PASS\n"); }
 static void testMp13RecruitPrices() {
 	printf("testMp13RecruitPrices\n");
 	// RECRUITS DONE check: any member over Game Points refuses the squad (0x4d8230)
@@ -4577,6 +4609,7 @@ int main() {
 	testAi13WeaponsZoneDrift();
 	testAi14AlignmentCanUse();
 	testMisc13TraceRamPlacementScience();
+	testItems14RetailUseChecks();
 	testMp13RecruitPrices();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

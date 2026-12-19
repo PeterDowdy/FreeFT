@@ -1866,6 +1866,12 @@ void Controller::useHandItem(Actor *actor, int hand) {
 	Item item = inv.handItem(hand);
 	if(item.type() == ItemType::weapon)
 		return;
+	// Retail use-item command (type 4, 0x548c40): CanUseItem (vfunc 0x570) on the item first;
+	// in a hand that needs the hand's arm (Hand1 left, Hand2 right) and an unbroken item
+	if(auto why = actor->retailCanUse(item, hand); why != RetailUseReason::ok) {
+		showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
+		return;
+	}
 	if(item.type() == ItemType::other) {
 		auto &proto = static_cast<const OtherItemProto &>(item.proto());
 		// Skilldex rows: 1 lockpick, 4 firstAid, 5 doctor, 7 repair
@@ -5504,6 +5510,10 @@ void Controller::update(double time_diff) {
 	if(m_hud->consumeToggleRadarRequest()) {
 		m_show_radar_in_crt = !m_show_radar_in_crt;
 	}
+	if(!hud::HudInventory::s_notice.empty()) { // e.g. armour refused by CanUseItem
+		showHudNotification(hud::HudInventory::s_notice);
+		hud::HudInventory::s_notice.clear();
+	}
 	{
 		game::Item used_item;
 		if(m_hud->consumeUseItemRequest(used_item) && singlePlayerMode()) {
@@ -5518,6 +5528,12 @@ void Controller::update(double time_diff) {
 				string msg = sp->repairItem(actor, used_item);
 				if(!msg.empty())
 					showHudNotification(msg);
+			} else if(auto why = actor && !used_item.isDummy() ?
+									 actor->retailCanUse(used_item, RetailUseParams::not_held) :
+									 RetailUseReason::ok;
+					  why != RetailUseReason::ok) {
+				// Retail use-item command 0x548c40: CanUseItem (vfunc 0x570) refuses it
+				showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
 			} else if(actor && !used_item.isDummy()) {
 				string iname = used_item.name();
 				string low = iname;

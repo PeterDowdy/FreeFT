@@ -31,11 +31,19 @@ class HudWeapon : public HudButton {
 	void setPassMouseInput(bool pass) { m_pass_mouse_input = pass; }
 	void setAmmoCount(int count) { m_ammo_count = count; }
 	void setAttackMode(AttackMode mode) { m_attack_mode = mode; }
+	// Retail WIIHand: the picture is red when the unit cannot use the item (CanUseItem), dark
+	// when the item is broken (retailHandBayTint)
+	void setUsable(bool usable, bool broken) {
+		m_usable = usable;
+		m_broken = broken;
+	}
 
 	void onDraw(Canvas2D &) const override;
 	bool onInput(const InputEvent &) override;
 
   private:
+	FColor pictureColor() const;
+
 	Weapon m_weapon;
 	Item m_item;
 	Maybe<AttackMode> m_attack_mode;
@@ -44,6 +52,7 @@ class HudWeapon : public HudButton {
 	int m_stack_count = 1;
 	bool m_active_hand = true;
 	bool m_pass_mouse_input = false;
+	bool m_usable = true, m_broken = false;
 };
 
 }
