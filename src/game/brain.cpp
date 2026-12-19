@@ -150,6 +150,28 @@ bool ActorBrain::executeDemeanour(Actor &actor, Actor *target, bool can_see, boo
 	}
 }
 
+// Retail Looter gate (0x5201a3: actor vfunc 0x564 = 0x50f050 -> 0x557710 / 0x5578a0): the corpse
+// must hold, in a hand / armour slot or its inventory, an item whose Tag equals the controller's
+// "Item Tag"; an empty Item Tag matches nothing. FreeFT items have no per-instance tags, so the
+// tagged item's proto stands in for it.
+static bool corpseHasLootItem(const Actor &corpse, const string &loot_proto) {
+	auto colon = loot_proto.find(':');
+	if(colon == string::npos)
+		return false;
+	auto type = maybeFromString<ProtoId>(loot_proto.substr(0, colon));
+	if(!type)
+		return false;
+	ProtoIndex pid = findProto(loot_proto.substr(colon + 1), *type);
+	if(!pid.isValid())
+		return false;
+	const auto &inv = corpse.inventory();
+	for(int i = 0; i < inv.size(); i++)
+		if(inv[i].count > 0 && inv[i].item.proto().index() == pid)
+			return true;
+	auto same = [&](const Item &item) { return !item.isDummy() && item.proto().index() == pid; };
+	return same(inv.weapon()) || same(inv.secondaryWeapon()) || same(inv.armour());
+}
+
 EntityRef ActorBrain::findSeenCorpse(const Actor &actor) const {
 	int per = 5;
 	if(const auto *sp = SinglePlayerMode::activeInstance(); sp && sp->soldierRPGForEntity(actor.ref()))
@@ -167,6 +189,8 @@ EntityRef ActorBrain::findSeenCorpse(const Actor &actor) const {
 	for(auto &ref : ents) {
 		const Actor *corpse = m_world->refEntity<Actor>(ref);
 		if(!corpse || !corpse->isDead() || corpse->inventory().empty())
+			continue;
+		if(!corpseHasLootItem(*corpse, actor.retailLootProto()))
 			continue;
 		if(distance(corpse->pos(), center) > radius)
 			continue;

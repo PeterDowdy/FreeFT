@@ -290,6 +290,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &retailDisplayName() const { return m_display_name; }
 	// Retail aitable Nature of this unit (.mis AI controller), empty: the proto's
 	const string &retailAINature() const { return m_ai_nature; }
+	// Looter "Item Tag" (controller +0x1dc) as the tagged item's "proto_type:proto_id"
+	const string &retailLootProto() const { return m_ai_loot_proto; }
 	// Trader skills from the retail Attributes: "barter gambling lk" (empty if not a trader)
 	const string &retailTradeStats() const { return m_trade_stats; }
 	// Who last damaged this unit (kill experience) and whether its death was counted
@@ -413,7 +415,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	string m_retail_skills;
 	int m_xp_reward = 0;
 	int m_retail_npc = 0;
-	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature;
+	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto;
 	EntityRef m_last_attacker;
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly

@@ -396,6 +396,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string click_speech; // retail "Click Speech" node (e.g. Octavius_A00_W)
 			string display_name; // retail "Display Name" (CORE_QMOctavius: portrait, name_ key)
 			string ai_nature;	 // retail AI controller "Nature" (aitable), empty: proto default
+			string ai_loot_proto; // Looter "Item Tag" as "proto_type:proto_id" of the tagged item
 			string trade_stats;	 // traders: "barter gambling lk" skill values from Attributes
 			string colors;		 // retail Base / Skin / Hair / Team ColorVectors (SpriteColors)
 		};
@@ -1063,7 +1064,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 
 			// Retail AI controllers carry the unit's aitable Nature ("Looter", "Coward", ...)
 			// and point at it through "Attached"
-			std::map<const retail::Entity *, string> nature_by_unit;
+			std::map<const retail::Entity *, string> nature_by_unit, loot_tag_by_unit;
 			for(int slot = 0; slot < ent_table.size(); slot++) {
 				const retail::Entity &ent = ent_table[slot];
 				if(!ent.valid())
@@ -1071,8 +1072,23 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				string nature = ent_table.str(ent, "Nature");
 				if(nature.empty())
 					continue;
-				if(const retail::Entity *unit = ent_table.ref(ent, "Attached"))
+				if(const retail::Entity *unit = ent_table.ref(ent, "Attached")) {
 					nature_by_unit[unit] = nature;
+					loot_tag_by_unit[unit] = toLower(ent_table.str(ent, "Item Tag"));
+				}
+			}
+			// Item protos by retail Tag Name (lower case): a Looter only loots corpses that
+			// carry an item tagged with its controller's "Item Tag"
+			std::map<string, string> item_proto_by_tag;
+			for(int slot = 0; slot < ent_table.size(); slot++) {
+				const retail::Entity &ent = ent_table[slot];
+				if(!ent.valid())
+					continue;
+				string tag = toLower(ent_table.str(ent, "Tag Name"));
+				if(tag.empty())
+					continue;
+				if(auto proto = retail::mapItem(ent_table.fileName(ent), ent_table.str(ent, "Sprite")))
+					item_proto_by_tag.emplace(tag, format("%:%", proto->proto_type, proto->proto_id));
 			}
 
 			for(int slot = 0; slot < ent_table.size(); slot++) {
@@ -1607,6 +1623,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					spec.display_name = ent_table.str(ent, "Display Name");
 					if(auto it = nature_by_unit.find(&ent); it != nature_by_unit.end())
 						spec.ai_nature = it->second;
+					if(auto it = loot_tag_by_unit.find(&ent); it != loot_tag_by_unit.end())
+						if(auto pit = item_proto_by_tag.find(it->second); pit != item_proto_by_tag.end())
+							spec.ai_loot_proto = pit->second;
 					// Trader skills for the retail barter / gamble rules: Barter = 4 CH,
 					// Gambling = 3 LK + 2 IN, + bought points (attribs 59 / 60), +20 tagged
 					// (tag bytes from attrib 62, 4 skills per attrib)
@@ -2381,6 +2400,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("display_name", ed_doc.own(a.display_name));
 				if(!a.ai_nature.empty())
 					node.addAttrib("ai_nature", ed_doc.own(a.ai_nature));
+				if(!a.ai_loot_proto.empty())
+					node.addAttrib("ai_loot_proto", ed_doc.own(a.ai_loot_proto));
 				if(!a.trade_stats.empty())
 					node.addAttrib("retail_trade_stats", ed_doc.own(a.trade_stats));
 				if(!a.colors.empty())

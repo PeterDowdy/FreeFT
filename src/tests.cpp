@@ -2577,6 +2577,16 @@ static void testLast10RetailTerms() {
 		  retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 40);
 	CHECK(retailRangeEndScaling(80, 10.0f * world_units_per_retail_tile, 20.0f) == 80);
 	CHECK(retailRangeEndScaling(80, 14.0f * world_units_per_retail_tile, 15.0f) == 80);
+	// Looter seeCorpse: only MiscEatCorpse (aitable Looter 8 + seeCorpse 8) and MiscInvestigate
+	// carry weight; with eat-corpse allowed and every other demeanour off it is always picked
+	{
+		bool allowed[ai_demeanour_count] = {};
+		allowed[(int)AIDemeanour::misc_eat_corpse] = true;
+		CHECK(aiDemeanourWeight(AINature::looter, AIEvent::see_corpse, AIDemeanour::misc_eat_corpse) > 0);
+		CHECK(aiChooseDemeanour(AINature::looter, AIEvent::see_corpse, 0.99f, allowed) ==
+			  AIDemeanour::misc_eat_corpse);
+		CHECK(aiNatureFromName("Looter") == AINature::looter);
+	}
 	// First Aid crit failure slot 6: second Winded slot, counts as Winded
 	CHECK(Actor::injury_winded_any == (Actor::injury_winded | Actor::injury_winded2));
 	CHECK(Actor::naturalHealInjuries(Actor::injury_winded2, 1.0, false, 0, 0, 1.0f) == 0);
