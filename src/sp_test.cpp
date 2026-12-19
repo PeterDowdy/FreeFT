@@ -296,6 +296,134 @@ MapResult testMap(const string &map_name, int total_ticks) {
 
 // --items <map>: retail item behaviour check (catalogue §2): timed chem stages, books, natural
 // attack progression, multi-mode melee weapons, data-driven traps. Returns failure count.
+// Retail per-instance item data and the two hands (items9)
+static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor *actor,
+									   SoldierRPG &rpg) {
+	int failures = 0;
+	auto check = [&](bool ok, const char *what) {
+		printf("  %-60s %s\n", what, ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto item = [](const char *id, ProtoId type) {
+		ProtoIndex idx = findProto(id, type);
+		return idx.isValid() ? Item(idx) : Item();
+	};
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+
+	// Instance data: tagged / uses / loaded ammo / broken make different items
+	Item cell = item("fusion_battery", ProtoId::other), tagged_cell = cell;
+	tagged_cell.setTagged(true);
+	check(!cell.isDummy() && !(cell == tagged_cell) && cell.sameProto(tagged_cell),
+		  "tagged item differs from an untagged one of its proto");
+	Inventory box;
+	box.add(cell, 2);
+	box.add(tagged_cell, 1);
+	check(box.size() == 2, "tagged and untagged items do not stack");
+	Item kit = item("first_aid_kit", ProtoId::other);
+	check(kit.maxUses() == 5 && kit.usesLeft() == 5, "First Aid Kit has 5 uses (retail)");
+	Item used_kit = kit;
+	used_kit.setUsesLeft(3);
+	Item mp5 = item("mp5", ProtoId::weapon), ball = item("9mm_ball", ProtoId::ammo);
+	Item loaded = mp5;
+	loaded.setLoaded(ball, 30);
+	loaded.setBroken(true);
+	Item parsed = mp5;
+	check(parsed.parseStateString(loaded.stateString()) && parsed == loaded &&
+			  loaded.stateString() == "b,a9mm_ball*30",
+		  "item state text round trip (broken, loaded ammo)");
+	Item parsed_kit = kit;
+	check(parsed_kit.parseStateString(used_kit.stateString()) && parsed_kit.usesLeft() == 3,
+		  "kit uses round trip");
+	check(fabs(loaded.weight() - (mp5.weight() + 30 * ball.weight())) < 0.01f,
+		  "a loaded weapon weighs its ammo");
+
+	// Hands: any item, stacks, the active hand
+	while(!inv.handEmpty(0))
+		inv.unequipHand(0);
+	while(!inv.handEmpty(1))
+		inv.unequipHand(1);
+	inv.setActiveHand(0);
+	int sid = inv.add(item("stimpak", ProtoId::other), 3);
+	int stims = sid == -1 ? 0 : inv[sid].count;
+	check(sid != -1 && inv.equipHand(sid, 1, stims) && inv.handCount(1) == stims &&
+			  inv.find(item("stimpak", ProtoId::other)) == -1,
+		  "stimpak stack in Hand2, not in the backpack list");
+	int wid = inv.add(mp5, 1);
+	check(inv.equipHand(wid, 0, 1) && inv.weapon() == mp5, "MP5 in Hand1 is the active weapon");
+	int aid = inv.add(ball, 50);
+	check(inv.equip(aid, 50) && inv.ammo().count == 30 && inv.ammo().item == ball,
+		  "ammo loads into the hand weapon (magazine 30)");
+	check(inv.swapWeapons() && inv.activeHand() == 1 && inv.weapon() == inv.dummyWeapon() &&
+			  inv.handCount(0) == 1,
+		  "U toggles the active hand, the items stay put");
+	inv.swapWeapons();
+	int back = inv.unequipHand(0);
+	check(back != -1 && inv[back].item.loadedCount() == 30,
+		  "a weapon put in the backpack keeps its loaded ammo");
+	inv.equipHand(inv.find(inv[back].item), 0, 1);
+	check(inv.handItem(0).loadedCount() == 30 && inv.ammo().count == 30,
+		  "the weapon comes back loaded");
+
+	// Binary save of the hands
+	{
+		auto saver = memorySaver();
+		inv.save(saver);
+		auto data = saver.data();
+		vector<char> bytes(data.begin(), data.end());
+		auto loader = memoryLoader(bytes);
+		ActorInventory copy;
+		copy.load(loader);
+		check(copy.handItem(0) == inv.handItem(0) && copy.handCount(1) == inv.handCount(1) &&
+				  copy.activeHand() == inv.activeHand(),
+			  "hands survive the binary save");
+	}
+
+	// Moving an item into a hand: retail 2 AP, Quick Pockets 1
+	SoldierRPG plain;
+	check(SinglePlayerMode::handMoveAPCost(&plain) == 2.0f, "hand move costs 2 AP");
+	plain.perks.push_back("Quick Pockets");
+	check(SinglePlayerMode::handMoveAPCost(&plain) == 1.0f, "Quick Pockets halves it");
+
+	// First Aid needs the kit in a hand; the uses live on the kit
+	actor->setHitPoints(max(1, actor->hitPoints() / 3));
+	rpg.ap = 100.0f;
+	rpg.bandages = 0;
+	inv.add(kit, 2);
+	string msg = sp.useMedicalSkill(actor, actor, int(SkillId::first_aid));
+	check(msg.find("requires a Firstaid item") != string::npos,
+		  "First Aid without a kit in hand: requires a Firstaid item");
+	inv.unequipHand(1); // stimpaks back
+	inv.equipHand(inv.find(kit), 1, 1);
+	int uses_before = inv.handItem(1).usesLeft();
+	for(int n = 0; n < 2; n++) {
+		rpg.bandages = 0;
+		rpg.ap = 100.0f;
+		actor->setHitPoints(1);
+		msg = sp.useMedicalSkill(actor, actor, int(SkillId::first_aid));
+	}
+	check(uses_before == 5 && inv.handItem(1).usesLeft() == 3 && inv.find(kit) != -1,
+		  "two First Aid uses take 2 of the 5 uses of the kit in hand");
+	for(int n = 0; n < 3; n++) {
+		rpg.bandages = 0;
+		rpg.ap = 100.0f;
+		actor->setHitPoints(1);
+		msg = sp.useMedicalSkill(actor, actor, int(SkillId::first_aid));
+	}
+	check(inv.handItem(1) == kit && inv.handItem(1).usesLeft() == 5 && inv.find(kit) == -1,
+		  "a used-up kit is replaced by the next one from the backpack");
+
+	// ItemsTagged: the tag is on the instance
+	inv.add(tagged_cell, 1);
+	inv.add(cell, 2);
+	check(sp.triggerVM().isTaggedItem(tagged_cell) && !sp.triggerVM().isTaggedItem(cell),
+		  "ItemsTagged: the tagged instance counts, its untagged twin does not");
+
+	// Critical miss "damaging his weapon": the weapon becomes Broken, not destroyed
+	check(actor->breakEquippedWeapon() && inv.weapon().isBroken() && !inv.handEmpty(0),
+		  "damaged weapon is Broken and stays in the hand");
+	return failures;
+}
+
 int testRetailItems(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const char *what) {
@@ -432,6 +560,8 @@ int testRetailItems(const string &map_name) {
 	size_t before = sp->placedMines().size();
 	sp->disarmNearbyTrap();
 	check(sp->placedMines().size() == before - 1, "own trap disarmed with the Traps skill");
+
+	failures += testRetailHandsAndInstances(world, *sp, actor, rpg);
 
 	// NPC humanoids: retail punch/kick progression from their converted Attributes
 	step(10);
@@ -1050,11 +1180,7 @@ struct EndingSolver {
 				auto pcs = livingPcs();
 				if(pcs.empty())
 					return false;
-				auto &tagged = vm.taggedItemProtos();
-				auto isTagged = [&](const Item &it) {
-					return std::find(tagged.begin(), tagged.end(), it.proto().index()) !=
-						   tagged.end();
-				};
+				auto isTagged = [&](const Item &it) { return vm.isTaggedItem(it); };
 				for(int n = 0; n < world.entityCount(); n++) {
 					if(auto *ie = world.refEntity<ItemEntity>(n); ie && isTagged(ie->item())) {
 						const_cast<ActorInventory &>(pcs[0]->inventory()).add(ie->item(), ie->count());

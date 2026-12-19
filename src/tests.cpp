@@ -2532,6 +2532,8 @@ static void testUi9LeaderDeathFailure() {
 	CHECK(!vm.hasUiRequests());
 	g_passed++; printf("  PASS\n"); }
 
+static void testItems9ItemStateAndHands();
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2581,7 +2583,31 @@ int main() {
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
+	testItems9ItemStateAndHands();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
+}
+
+// items9: retail per-instance item state and the hand AP cost (data-backed checks: sp_test --items)
+static void testItems9ItemStateAndHands() {
+	printf("testItems9ItemStateAndHands\n");
+	ItemState plain, tagged;
+	tagged.tagged = true;
+	CHECK(plain.empty() && !tagged.empty() && !(plain == tagged));
+	ItemState kit;
+	kit.uses_left = 3;
+	CHECK(!kit.empty());
+	ItemState broken;
+	broken.broken = true;
+	CHECK(!broken.empty() && !(broken == plain));
+
+	// Moving an item into a hand: ActionTypes "equip" 2 AP, Quick Pockets halves it (perk.txt)
+	SoldierRPG rpg;
+	CHECK(SinglePlayerMode::handMoveAPCost(&rpg) == 2.0f);
+	rpg.perks.push_back("Quick Pockets");
+	CHECK(SinglePlayerMode::handMoveAPCost(&rpg) == 1.0f);
+	CHECK(ActorInventory::num_hands == 2);
+	g_passed++;
+	printf("  PASS\n");
 }
