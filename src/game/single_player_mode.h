@@ -58,6 +58,7 @@ struct PendingGrenade {
 	float damage_mult = 1.0f;
 	EntityRef source_ref;
 	string grenade_type = "frag_grenade";
+	string proto_id; // the thrown item's weapon proto (per-entity hit roll at detonation)
 };
 
 struct PlacedMine {
@@ -78,14 +79,6 @@ struct PlacedMine {
 	EntityRef owner;
 	EntityRef target;
 	bool target_open = false;
-};
-
-struct PatrolRoute {
-	EntityRef actor_ref;
-	float3 home_pos = float3(0.0f, 0.0f, 0.0f);
-	float3 waypoint_pos = float3(0.0f, 0.0f, 0.0f);
-	bool going_to_waypoint = true;
-	double wait_timer = 0.0;
 };
 
 struct SoldierRPG {
@@ -352,9 +345,10 @@ class SinglePlayerMode : public GameMode {
 	bool sneakHidden(const Entity *observer, EntityRef target) const;
 	// The detection test behind sneakHidden (BOS.exe 0x5a2120), shared with the MP server:
 	// true when `observer` spots `sneaker` (its sheet `srpg`; `orpg` the observer's sheet, null
-	// for NPCs). `night`: light level; `multiplayer`: the x2 range (world+0x7c9). No LOS test.
+	// for NPCs). `light`: light level (retailClockLight / retail_night_light); `multiplayer`: the
+	// x2 range (world+0x7c9). No LOS test.
 	static bool sneakSpotted(const Entity &observer, const Actor &sneaker, const SoldierRPG &srpg,
-							 const SoldierRPG *orpg, bool night, bool multiplayer);
+							 const SoldierRPG *orpg, float light, bool multiplayer);
 	double worldTime() const;
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
@@ -393,6 +387,8 @@ class SinglePlayerMode : public GameMode {
 	// Retail Repair skill on the vehicle (BOS.exe 0x58b4c0): AP, repair item use, roll, HP;
 	// returns the reason.txt log line ("" if the AP were refused)
 	string repairVehicle(Actor *user, EntityRef zone = {});
+	// Repair skill used on an item the soldier carries (retail item vtable +0x3d0, 0x5c2730)
+	string repairItem(Actor *user, const Item &item);
 	static string canonicalVehicleType(const string &name);
 	static void vehicleStatsForType(const string &name, int &out_max_hp, int &out_seats);
 	bool storeInVehicleTrunk(int inv_idx);
@@ -587,6 +583,10 @@ class SinglePlayerMode : public GameMode {
 	void pushToast(string msg);
 	// Night by the campaign clock (Night Person, Ghost, Night Vision)
 	bool isNight() const;
+	// Retail light by the campaign clock (combat_rules retailClockLight)
+	float clockLight() const;
+	// The unit fires from the squad vehicle while it moves (0x617b90 / 0x616c4c)
+	bool firesFromMovingVehicle(EntityRef) const;
 	// Light factor of the retail hit roll for `attacker` (combat_rules retailLightFactor): 1 with
 	// a Night Scope weapon or when attacker or target is a Glowing One (BOS.exe 0x61641a).
 	float hitLightFactor(EntityRef attacker, const Entity *target, const Weapon &weapon) const;
@@ -641,7 +641,6 @@ class SinglePlayerMode : public GameMode {
 	void openDebrief(const string &title = "");
 	bool isInCombat() const;
 
-	void registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos);
 	const vector<PlacedMine> &placedMines() const { return m_placed_mines; }
 
 	int livingEnemies() const { return m_living_enemies; }
@@ -789,7 +788,6 @@ class SinglePlayerMode : public GameMode {
 	TriggerVM m_trigger_vm;
 	bool m_debrief_pending = false;
 	string m_debrief_title;
-	vector<PatrolRoute> m_patrol_routes;
 	vector<PlacedMine> m_placed_mines;
 	// Retail per-object "xpflag" (entity+0x189): 0 for every map-placed object (Entity ctor
 	// 0x5e0963, no .mis stores it); entity indices whose flag is set

@@ -228,6 +228,8 @@ class Controller {
 	};
 
 	CursorMode m_cursor_mode;
+	// Hand armed by useHand1 / useHand2 for the attack cursor (-1: the active hand)
+	int m_attack_hand = -1;
 	int m_active_skill_id = -1;
 	game::EntityRef m_pending_skill_target_ref;
 	int m_pending_skill_id = -1;

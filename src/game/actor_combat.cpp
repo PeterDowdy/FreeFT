@@ -51,7 +51,9 @@ bool Actor::tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &tar
 	const WeaponMode *wmode = weapon.proto().findMode(mode);
 	if(!wmode || wmode->range_class != RangeClass::only_long)
 		return false;
-	return retailTooClose(distance(pos().xz(), target_pos.xz()), RetailRangeClass::only_long);
+	FBox box = boundingBox();
+	return retailTooClose(distance(box.center().xz(), target_pos.xz()), RetailRangeClass::only_long,
+						  retailBBoxRadiusTiles(box.width(), box.depth()));
 }
 
 bool Actor::retailNpcUnarmed(int &unarmed, int &str) const {
@@ -130,6 +132,15 @@ bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value
 
 bool Actor::retailNpcTrait(int trait) const { return parseRetailTrait(m_retail_skills, trait); }
 
+bool Actor::isRabid() const {
+	if(const auto *sp = SinglePlayerMode::activeInstance())
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
+			return std::count(rpg->traits.begin(), rpg->traits.end(), "Rabid") > 0;
+	if(const SoldierRPG *sheet = combatSheet())
+		return std::count(sheet->traits.begin(), sheet->traits.end(), "Rabid") > 0;
+	return retailNpcTrait(retail_trait_rabid);
+}
+
 bool Actor::parseRetailTrait(const string &retail_skills, int trait) {
 	if(retail_skills.empty() || trait < 0 || trait >= 64)
 		return false;
@@ -176,6 +187,27 @@ void Actor::retailAIMoveType(int &mobility, string &type) const {
 		mobility = v[3];
 	if(n >= 5)
 		type = buf;
+}
+
+void Actor::retailAIMoveFields(bool &group_move, bool &rand_move, string &move_tag) const {
+	parseRetailAIMove(m_retail_ai, group_move, rand_move, move_tag);
+}
+
+void Actor::parseRetailAIMove(const string &retail_ai, bool &group_move, bool &rand_move,
+							  string &move_tag) {
+	group_move = rand_move = false;
+	move_tag.clear();
+	int v[6], tail = -1;
+	char buf[64] = {};
+	if(retail_ai.empty() || sscanf(retail_ai.c_str(), "%d %d %d %d %63s %d %d %n", &v[0], &v[1],
+								   &v[2], &v[3], buf, &v[4], &v[5], &tail) < 7)
+		return;
+	group_move = v[4] != 0;
+	rand_move = v[5] != 0;
+	if(tail >= 0 && tail <= (int)retail_ai.size())
+		move_tag = retail_ai.substr(tail);
+	while(!move_tag.empty() && move_tag.back() == ' ')
+		move_tag.pop_back();
 }
 
 bool Actor::retailBaseAI(int &tactic, bool &use_cover, bool &use_sneak, bool &sleeping) const {
@@ -383,8 +415,8 @@ int Actor::statusHitModifier(bool as_target) const {
 	// Attacker: -20 for a crippled LEFT arm (retail tests 0x438 twice, so the right arm does
 	// not count; quirk kept), -50 blind, -30 winded or concussed.
 	// Target: +40 immobile, else +20 for a crippled leg; +10 winded or concussed.
-	// Stunned is not a term.
-	int bits = injuries();
+	// Stunned is not a term. A Rabid unit's getters report no injury (combat10).
+	int bits = effectiveInjuries();
 	int mod = 0;
 	if(as_target) {
 		if(isImmobile())
@@ -585,6 +617,30 @@ void Actor::applyRetailCritical(Actor &target, const CritResult &cr, const float
 		float stun_time = cr.knockout ? 4.5f : 2.5f;
 		target.setOrder(POrder(new GetHitOrder(knock_force, stun_time)), true);
 	}
+}
+
+}
+
+namespace game {
+
+bool Actor::burrowedWakeNearby() const {
+	if(m_dormancy != Dormancy::burrowed || !world())
+		return false;
+	constexpr float radius = 11.180340f * world_units_per_retail_tile; // sqrt(125) tiles
+	float2 center = boundingBox().center().xz();
+	vector<ObjectRef> objs;
+	findAll(objs, FBox(float3(center.x - radius, -1000.0f, center.y - radius),
+					   float3(center.x + radius, 1000.0f, center.y + radius)),
+			{Flags::actor, ref()});
+	for(auto oref : objs) {
+		const Actor *other = const_cast<Actor *>(this)->refEntity<Actor>(oref);
+		if(!other || other->isDead() || other->isDying() ||
+		   !world()->factionsHostile(factionId(), other->factionId()))
+			continue;
+		if(distance(other->boundingBox().center().xz(), center) <= radius)
+			return true;
+	}
+	return false;
 }
 
 }

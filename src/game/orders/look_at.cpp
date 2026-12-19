@@ -9,15 +9,29 @@ namespace game {
 
 LookAtOrder::LookAtOrder(float3 target) : m_target(target) {}
 
-LookAtOrder::LookAtOrder(MemoryStream &sr) { sr >> m_target; }
+LookAtOrder::LookAtOrder(float3 target, int action) : m_target(target), m_action(action) {}
 
-void LookAtOrder::save(MemoryStream &sr) const { sr << m_target; }
+LookAtOrder::LookAtOrder(MemoryStream &sr) { sr >> m_target >> m_action; }
+
+void LookAtOrder::save(MemoryStream &sr) const { sr << m_target << m_action; }
 
 bool Actor::handleOrder(LookAtOrder &order, EntityEvent event, const EntityEventParams &params) {
 	float3 center = boundingBox().center();
-	if(length(order.m_target - center) >= 1.0f)
-		lookAt(order.m_target);
-	return false;
+	if(order.m_action < 0) {
+		if(length(order.m_target - center) >= 1.0f)
+			lookAt(order.m_target);
+		return false;
+	}
+	if(event == EntityEvent::init_order) {
+		if(length(order.m_target - center) >= 1.0f)
+			lookAt(order.m_target, true);
+		auto action = Action::Type(order.m_action);
+		// Magiclow falls back to Magic (actor_proto: magic_low needs the standing sequence)
+		if(!animate(action) && !(action == Action::magic_low && animate(Action::magic)))
+			return false;
+		return true;
+	}
+	return event != EntityEvent::anim_finished;
 }
 
 bool Turret::handleOrder(LookAtOrder &order, EntityEvent event, const EntityEventParams &params) {

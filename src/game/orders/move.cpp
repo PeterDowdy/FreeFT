@@ -55,8 +55,12 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 		if(order.m_please_run && m_proto.simpleAnimId(Action::run, m_stance) == -1)
 			order.m_please_run = 0;
 
-		if(!animate(order.m_please_run ? Action::run : Action::walk))
-			return false;
+		if(!animate(order.m_please_run ? Action::run : Action::walk)) {
+			// Sprites with StandRun but no walk sequence (Phil's bike, B-1000) run
+			if(order.m_please_run || !animate(Action::run))
+				return false;
+			order.m_please_run = 1;
+		}
 	}
 	if(event == EntityEvent::think) {
 		// A unit on a ladder finishes the climb before it takes a new order

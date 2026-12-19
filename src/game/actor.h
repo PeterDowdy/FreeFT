@@ -210,6 +210,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool canUseArms() const { return (injuries() & injury_arms) != injury_arms; }
 	// Winded: "cannot run" (stat.txt desc_winded)
 	bool isWinded() const { return injuries() & injury_winded_any; }
+	// Rabid (actor+0xd86, trait 22): the status getters 0x551a20..0x551b88 (legs, arms, blind,
+	// winded, concussed) report nothing unless called with the raw flag, so a Rabid unit
+	// fights and moves as if uninjured; healing still sees the injuries (injuries()).
+	bool isRabid() const;
+	int effectiveInjuries() const { return isRabid() ? 0 : injuries(); }
 	// Retail Stunned status (special damage `stun`): "effects Perception and Agility"
 	bool isStunned() const { return m_stun_timer > 0.0f; }
 	// 0: not moving, 1: walking, 2: running (current move order)
@@ -273,7 +278,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 								  const int *special_delta = nullptr);
 	// Retail trait bool of a converted NPC (BOS.exe trait order 0x8a42d0, stats+0x123+i)
 	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24,
-						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16;
+						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16,
+						 retail_trait_rabid = 22;
 	bool retailNpcTrait(int trait) const;
 	static bool parseRetailTrait(const string &retail_skills, int trait);
 	// SkillId index used by an attack with this weapon / mode skill name
@@ -314,6 +320,10 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// The same Controller's Mobility (+0x21f, default 10) and Controller Type (+0x1b1:
 	// Stationary (default), Waypoints, Follow, Deactivate, Flee, PerimeterZone, RandomWaypoints)
 	void retailAIMoveType(int &mobility, string &type) const;
+	// The same Controller's Group Move (+0x1c1), Rand Move (+0x1c2) and Move Target Tag (+0x1b5)
+	void retailAIMoveFields(bool &group_move, bool &rand_move, string &move_tag) const;
+	static void parseRetailAIMove(const string &retail_ai, bool &group_move, bool &rand_move,
+								  string &move_tag);
 	// Retail BaseAI of this unit (.mis BaseAI attached to it): Tactic (0 Hold, 1 Advance,
 	// 2 Retreat, 3 Flank), Use Cover, Use Sneak, Sleeping. False (and Hold / true / false /
 	// false) when the map has none.
@@ -333,6 +343,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &retailTradeStats() const { return m_trade_stats; }
 	// Who last damaged this unit (kill experience) and whether its death was counted
 	EntityRef lastAttacker() const { return m_last_attacker; }
+	// Vector from this unit to its last attacker, y = 0 (actor vfunc 0x63c, +0x1092, set by the
+	// damage handler 0x54c4f0); zero if never hit. Investigate walks along it (0x51dd23).
+	const float3 &attackerDir() const { return m_attacker_dir; }
 	bool killCounted() const { return m_kill_counted; }
 	void setKillCounted() { m_kill_counted = true; }
 
@@ -404,11 +417,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 						   const float3 &aim_point) const;
 	bool retailLineOfFire(const Entity &entity) const;
 	// Geometry inputs of the retail hit terms (cover rays, objects on the line, height, ...)
+	// Sum of the 0x61bbc0 bounding radii (retail tiles) of this actor and `target`
+	float retailRadiiTiles(const Entity *target) const;
 	void fillRetailHitGeometry(struct HitChanceParams &, const Entity *target,
 							   float max_range_tiles) const;
 
   private:
 	void think() override;
+	void onOrderStart() override;
 	void nextFrame() override;
 
 	void updateArmour();
@@ -430,6 +446,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool animateDeath(DeathId);
 	bool animate(Action::Type);
 	bool animateBurrowed();
+
+  public:
+	// MEASURED (FINDINGS R4.1, m22 scurries, n ~ 20): a burrowed unit wakes when a hostile unit
+	// is within sqrt(125) = 11.18 retail tiles (11.1 wakes, 11.25 does not; diagonal 11.0 / 11.5),
+	// straight-line, whatever its PE and line of sight, within 12 s (checked every 0.5 s).
+	bool burrowedWakeNearby() const;
+
+  private:
 
 	bool handleOrder(IdleOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(LookAtOrder &, EntityEvent, const EntityEventParams &) override;
@@ -481,9 +505,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 		m_retail_baseai;
 	int m_radiation = 0;
 	EntityRef m_last_attacker;
+	float3 m_attacker_dir = float3(0, 0, 0);
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly
 	float m_leg_cripple_timer = 0.0f;
+	// Active hand to give back after an attack with the other hand (AttackOrder::m_hand)
+	int m_attack_hand_restore = -1;
 	int m_bonus_ac = 0;
 	int m_injuries = 0;
 	float m_stun_timer = 0.0f;
