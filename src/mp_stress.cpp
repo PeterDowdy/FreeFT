@@ -50,6 +50,7 @@ struct StressOptions {
 	bool respawn = false;
 	bool verify = false;
 	bool expect_goal = false;
+	string password; // --password: the server's password (mp15)
 	// Retail game_setup flow: a hosted server (local admin) starts in the lobby; bot00 is the
 	// host, changes the mission to `setup_map` and starts the game once the others are Ready;
 	// the last bot joins during the game and must wait (game_setup_panel)
@@ -136,6 +137,8 @@ void printUsage(const char *prog) {
 		   "  --verify            Fail unless the in-match checks pass (sheets, kits, LOS,\n"
 		   "                      and with --respawn at least one respawn)\n"
 		   "  --expect-goal       With --verify: attackers must throw the Assault goal switch\n"
+		   "  --password <p>      Passworded server: the bots join with it, a probe client with a\n"
+		   "                      wrong one must be refused (Password was not correct)\n"
 		   "  --hosted            Hosted game: lobby, host mission change + Start Game, a late\n"
 		   "                      joiner waits (implies --squads; checks with --verify)\n"
 		   "  --setup-map <name>  Mission the host picks with --hosted\n"
@@ -240,6 +243,11 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.respawn = true;
 		} else if(std::strcmp(argv[i], "--verify") == 0) {
 			opts.verify = true;
+		} else if(std::strcmp(argv[i], "--password") == 0) {
+			const char *val = requireValue("--password");
+			if(!val)
+				return false;
+			opts.password = val;
 		} else if(std::strcmp(argv[i], "--expect-goal") == 0) {
 			opts.expect_goal = true;
 		} else {
@@ -318,6 +326,10 @@ struct MatchChecks {
 	int gate_holds = 0, gate_failures = 0;
 	std::set<int> connecting_seen, connect_closed;
 	int out_of_sync = 0; // "out of sync" chat lines seen by bots (same data: must stay 0)
+	// mp15 Say: (retail 0x12e) bot 0 speaks over its unit; every bot's world has the unit, so
+	// every bot gets the floating text (no range check, retail 0x63e860)
+	int says_sent = 0, say_wrong = 0;
+	std::set<int> say_receivers;
 	int level_checks = 0; // bots whose map checksum matched the server's
 	// --medic
 	int medic_requests = 0, max_bandages = 0;
@@ -720,6 +732,7 @@ int main(int argc, char **argv) {
 			cfg.m_options.respawn_delay = 1;
 		}
 		cfg.m_local_admin = opts.hosted;
+		cfg.m_password = opts.password;
 
 		printf("Starting self-hosted StressServer on %s (map: %s, max_players: %d)\n",
 			   target_addr.toString().c_str(), cfg.m_map_name.c_str(), cfg.m_max_players);
@@ -765,7 +778,30 @@ int main(int argc, char **argv) {
 
 	using Clock = std::chrono::steady_clock;
 
+	// --password: one extra client joins with a wrong password and must be refused
+	std::unique_ptr<net::Client> pw_probe;
+	string pw_probe_result = "not run";
+	if(!opts.password.empty()) {
+		pw_probe = std::make_unique<net::Client>(0);
+		pw_probe->connect(target_addr, "PwProbe", opts.password + "x");
+		pw_probe_result = "no answer";
+	}
+
 	for(int tick = 0; tick < opts.ticks; tick++) {
+		if(pw_probe && tick > 0) {
+			pw_probe->beginFrame();
+			pw_probe->finishFrame();
+			if(pw_probe->mode() == net::Client::Mode::refused) {
+				pw_probe_result = pw_probe->refuseReason() == net::RefuseReason::wrong_password ?
+									  "refused (wrong password)" :
+									  format("refused (%)", net::describe(pw_probe->refuseReason()));
+				pw_probe.reset();
+			} else if(pw_probe->mode() == net::Client::Mode::waiting_for_world_update ||
+					  pw_probe->mode() == net::Client::Mode::playing) {
+				pw_probe_result = "ACCEPTED";
+				pw_probe.reset();
+			}
+		}
 		if(self_hosted) {
 			auto t0 = Clock::now();
 			server->beginFrame();
@@ -813,7 +849,7 @@ int main(int argc, char **argv) {
 					continue; // the late joiner connects during the game
 				} else if(slot.pending_connect && handshaking < max_concurrent_handshakes) {
 					slot.client = std::make_unique<net::Client>(0);
-					slot.client->connect(target_addr, slot.nick, "");
+					slot.client->connect(target_addr, slot.nick, opts.password);
 					slot.pending_connect = false;
 					slot.pc_added = false;
 					slot.counted_failure = false;
@@ -913,6 +949,22 @@ int main(int argc, char **argv) {
 							else if(checks.connecting_seen.count(i) && dmc->startGate().started &&
 									dmc->connectStatus(dmc->currentClientId()) == "Ready")
 								checks.connect_closed.insert(i);
+							for(auto &say : dmc->drainSayEvents()) {
+								if(say.text != "mp15 say")
+									continue;
+								if(slot.world->refEntity<Actor>(say.speaker))
+									checks.say_receivers.insert(i);
+								else
+									checks.say_wrong++;
+							}
+							if(self_hosted && i == 0 && cur && tick % 150 == 75)
+								for(const auto &pc : cur->pcs)
+									if(const Actor *a = slot.world->refEntity<Actor>(pc.entityRef());
+									   a && !a->isDead()) {
+										dmc->sendSay(pc.entityRef(), "mp15 say");
+										checks.says_sent++;
+										break;
+									}
 							if(self_hosted && tick % 10 == 0) {
 								checkVision(*dmc, *slot.world, checks);
 								int seen = 0;
@@ -1073,6 +1125,8 @@ int main(int argc, char **argv) {
 	bool passed = (clients_ever_played == opts.clients) && (refused_count == 0) &&
 				  (timeout_count == 0) && (!self_hosted || shutdown_verified);
 	vector<string> check_failures;
+	if(!opts.password.empty() && pw_probe_result != "refused (wrong password)")
+		passed = false; // the wrong-password probe was let in (or got no answer)
 	if(opts.squads && opts.verify && self_hosted) {
 		if(squads_submitted == 0)
 			check_failures.push_back("no squad was submitted");
@@ -1114,6 +1168,8 @@ int main(int argc, char **argv) {
 			if(checks.levelup_requests > 0 && checks.levelups_applied == 0)
 				check_failures.push_back("level-up spending never reached the server sheet");
 		}
+		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
+			check_failures.push_back("a Say: did not reach the other players' views");
 		if(opts.hosted) {
 			if(checks.lobby_spawn_failures > 0)
 				check_failures.push_back("squads spawned in the lobby");
@@ -1149,6 +1205,8 @@ int main(int argc, char **argv) {
 	printf("Orders sent:        %d (move=%d, attack=%d, stance=%d, look=%d)\n", total_orders,
 		   orders_move, orders_attack, orders_stance, orders_look);
 	printf("Errors:             refused=%d, timeout=%d\n", refused_count, timeout_count);
+	if(!opts.password.empty())
+		printf("Wrong password:     %s\n", pw_probe_result.c_str());
 	if(opts.squads) {
 		printf("Squads submitted:   %d (fight orders=%d)\n", squads_submitted, orders_fight);
 		printf("Soldier sheets:     %d checks, %d failures; kits: %d checks, %d failures\n",
@@ -1162,6 +1220,8 @@ int main(int argc, char **argv) {
 		printf("Blood events:       server %d, best client %d\n", checks.server_blood,
 			   checks.client_blood);
 		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
+		printf("Say:                %d sent, %d bots showed it\n", checks.says_sent,
+			   (int)checks.say_receivers.size());
 		printf("CONNECTING:         %d bots saw it, %d saw it close\n",
 			   (int)checks.connecting_seen.size(), (int)checks.connect_closed.size());
 		if(opts.hosted)
