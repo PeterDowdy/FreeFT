@@ -253,6 +253,16 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 		for(const auto &item : s.items)
 			list += (list.empty() ? "" : ";") + item;
 		root.addAttrib("retail_items", doc.own(list));
+		auto ints = [&](const vector<int> &v) {
+			string out;
+			for(size_t n = 0; n < s.items.size(); n++)
+				out += (n ? ";" : "") + std::to_string(n < v.size() ? max(0, v[n]) : 0);
+			return out;
+		};
+		if(!s.item_counts.empty())
+			root.addAttrib("retail_counts", doc.own(ints(s.item_counts)));
+		if(!s.item_values.empty())
+			root.addAttrib("retail_values", doc.own(ints(s.item_values)));
 	}
 	if(s.xp > 0)
 		root.addAttrib("xp", s.xp);
@@ -292,6 +302,14 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	CustomSoldierDef loaded;
 	loaded.hp_bonus = clamp(root.tryAttrib<int>("hp_bonus", 0), 0, 999);
 	loaded.items = splitItemList(root.tryAttrib("retail_items", ""));
+	auto readInts = [&](const char *attrib, vector<int> &out) {
+		for(const auto &tok : splitItemList(root.tryAttrib(attrib, "")))
+			out.push_back(clamp(atoi(tok.c_str()), 0, 10000000));
+		if(out.size() > loaded.items.size())
+			out.resize(loaded.items.size());
+	};
+	readInts("retail_counts", loaded.item_counts);
+	readInts("retail_values", loaded.item_values);
 	loaded.xp = clamp(root.tryAttrib<int>("xp", 0), 0, 10000000);
 	if(auto hands = root.tryAttrib("hands")) {
 		int h[2] = {-1, -1};
@@ -393,6 +411,13 @@ void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
 	encodeInt(sr, (int)s.tag_skills.size());
 	for(int t : s.tag_skills)
 		encodeInt(sr, t);
+	// Kit stack counts and unit values (mp13)
+	for(const auto *v : {&s.item_counts, &s.item_values}) {
+		int n = min((int)v->size(), (int)s.items.size());
+		encodeInt(sr, n);
+		for(int i = 0; i < n; i++)
+			encodeInt(sr, (*v)[i]);
+	}
 }
 
 void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
@@ -441,6 +466,14 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 	for(int n = 0; n < num_tags; n++)
 		if(int t = decodeInt(sr); t >= 0 && t < 18 && !isOneOf(t, s.tag_skills))
 			s.tag_skills.push_back(t);
+	for(auto *v : {&s.item_counts, &s.item_values}) {
+		int n = decodeInt(sr);
+		if(n < 0 || n > (int)s.items.size())
+			n = 0;
+		v->resize(n);
+		for(int &x : *v)
+			x = clamp(decodeInt(sr), 0, 10000000);
+	}
 	clampStr(s.name, 32);
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);

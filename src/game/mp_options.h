@@ -57,6 +57,18 @@ int mpItemValue(Str item_path);
 // ValueBase x count of all its items) / 10). Store purchases cost trunc(ValueBase / 10) x count
 // (mpItemValue, 0x630a90).
 int mpSoldierCost(const CustomSoldierDef &);
+// Stack count / retail unit ValueBase of items[n]: the kit's (item_counts / item_values), else
+// 1 (an ammo box for ammo) / the store .ent value
+int mpItemCount(const CustomSoldierDef &, int n);
+int mpItemUnitValue(const CustomSoldierDef &, int n);
+// Sets item_counts / item_values from the premade kit for the items that match it (in order);
+// store purchases and non-pool soldiers get the defaults. The server applies it to every
+// received soldier so a client cannot change kit counts.
+void mpApplyKitStacks(CustomSoldierDef &);
+// Inserts `item` at items[idx] with its count / unit value (0: default); counts / values stay
+// aligned, hand indices are not changed
+void mpInsertSoldierItem(CustomSoldierDef &, int idx, const string &item, int count = 0,
+						 int value = 0);
 // A pool soldier whose kit differs from its premade kit (items bought or sold in the store)
 bool mpStoreChanged(const CustomSoldierDef &);
 // Empty if every item is a store item or part of the soldier's premade kit; else the offender

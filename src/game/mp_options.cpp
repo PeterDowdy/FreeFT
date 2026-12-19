@@ -119,6 +119,7 @@ namespace {
 	struct MpPool {
 		vector<CustomSoldierDef> soldiers;
 		vector<string> store;
+		std::map<string, int> store_values; // lower-case path -> .ent ValueBase
 	};
 
 	MpPool loadMpPool() {
@@ -143,7 +144,11 @@ namespace {
 			}
 			if(CXmlNode store = root ? root.child("store") : CXmlNode())
 				for(auto item = store.child("item"); item; item = item.sibling("item"))
+				{
 					out.store.emplace_back(item.tryAttrib("path", ""));
+					if(int value = item.tryAttrib<int>("value", 0); value > 0)
+						out.store_values[lowerAscii(out.store.back())] = value;
+				}
 			break;
 		}
 		return out;
@@ -231,8 +236,12 @@ string mpItemName(Str item_path) {
 	return itemFileName(item_path);
 }
 
-// Retail ValueBase of one unit of a store item
+// Retail ValueBase of one unit of a store item: its .ent value (data/mp_pool.xml), else the
+// FreeFT proto's value
 static int mpItemValueBase(Str item_path) {
+	const auto &values = mpPool().store_values;
+	if(auto it = values.find(lowerAscii(item_path)); it != values.end())
+		return it->second;
 	ProtoIndex idx = mpItemProto(item_path);
 	if(!idx.isValid())
 		return 0;
@@ -268,17 +277,58 @@ bool mpStoreChanged(const CustomSoldierDef &def) {
 	return premade && (!extraItems(def).empty() || def.items.size() != premade->items.size());
 }
 
-int mpSoldierCost(const CustomSoldierDef &def) {
-	// Unit cost (0x4d8230): trunc(actor value / 10), actor value = character value + ValueBase x
-	// count of everything carried (the premade kit too)
-	int value = mpCharacterValue(def);
-	for(const auto &item : def.items) {
-		int count = 1;
-		mpItemProto(item, &count);
-		value += mpItemValueBase(item) * max(1, count);
+int mpItemCount(const CustomSoldierDef &def, int n) {
+	if(n < 0 || n >= (int)def.items.size())
+		return 0;
+	if(n < (int)def.item_counts.size() && def.item_counts[n] > 0)
+		return def.item_counts[n];
+	int count = 1;
+	mpItemProto(def.items[n], &count);
+	return max(1, count);
+}
+
+int mpItemUnitValue(const CustomSoldierDef &def, int n) {
+	if(n < 0 || n >= (int)def.items.size())
+		return 0;
+	if(n < (int)def.item_values.size() && def.item_values[n] > 0)
+		return def.item_values[n];
+	return mpItemValueBase(def.items[n]);
+}
+
+void mpApplyKitStacks(CustomSoldierDef &def) {
+	// Items matched (in order) to the premade's kit get its counts / values; the rest (store
+	// purchases) the defaults
+	vector<int> counts(def.items.size(), 0), values(def.items.size(), 0);
+	if(const auto *premade = findPremade(def)) {
+		vector<bool> used(premade->items.size(), false);
+		for(int n = 0; n < (int)def.items.size(); n++)
+			for(int k = 0; k < (int)premade->items.size(); k++)
+				if(!used[k] && lowerAscii(premade->items[k]) == lowerAscii(def.items[n])) {
+					used[k] = true;
+					if(k < (int)premade->item_counts.size())
+						counts[n] = premade->item_counts[k];
+					if(k < (int)premade->item_values.size())
+						values[n] = premade->item_values[k];
+					break;
+				}
 	}
+	def.item_counts = std::move(counts);
+	def.item_values = std::move(values);
+}
+
+int mpSoldierCost(const CustomSoldierDef &def) {
+	// Unit cost (DONE check 0x4d8230): trunc(actor value / 10) (0x630a90), actor value (Actor
+	// vfunc 0x198 = 0x57d9d0) = character value (0x607e20) + ValueBase (item+0x1b6) of the Hand1,
+	// Hand2 and Armour items + ValueBase x Count of each Inventory stack (0x5b5a20). Slot items
+	// are single items in retail kits, so every item is unit value x count here. r5_mpA_s1:
+	// HR2999 15468, Malice 4065.
+	int value = mpCharacterValue(def);
+	for(int n = 0; n < (int)def.items.size(); n++)
+		value += mpItemUnitValue(def, n) * mpItemCount(def, n);
 	int total = value / 10;
-	if(def.items.empty())
+	// FreeFT gear ids of old .chr files without retail items; a pool soldier with an empty
+	// retail kit (Deathclaw mp_dc04, dog mp_dg01) costs its character value only
+	if(def.items.empty() && !findPremade(def))
 		total = evaluatePointBuyCost(def);
 	return total;
 }
@@ -316,10 +366,27 @@ std::array<int, 2> mpSoldierHands(const CustomSoldierDef &def) {
 	return out;
 }
 
+void mpInsertSoldierItem(CustomSoldierDef &def, int idx, const string &item, int count,
+						 int value) {
+	idx = clamp(idx, 0, (int)def.items.size());
+	int size = (int)def.items.size();
+	for(auto [v, x] : {std::pair{&def.item_counts, count}, std::pair{&def.item_values, value}}) {
+		if(x <= 0 && idx >= (int)v->size())
+			continue; // default entry past the end: nothing to keep aligned
+		if((int)v->size() < size)
+			v->resize(size, 0);
+		v->insert(v->begin() + idx, max(0, x));
+	}
+	def.items.insert(def.items.begin() + idx, item);
+}
+
 void mpEraseSoldierItem(CustomSoldierDef &def, int idx) {
 	if(idx < 0 || idx >= (int)def.items.size())
 		return;
 	def.items.erase(def.items.begin() + idx);
+	for(auto *v : {&def.item_counts, &def.item_values})
+		if(idx < (int)v->size())
+			v->erase(v->begin() + idx);
 	if(!def.explicit_hands)
 		return;
 	for(int &h : def.hands)
@@ -332,16 +399,15 @@ ActorInventory mpSoldierInventory(const CustomSoldierDef &def, const string &act
 		// HAND 1 / HAND 2 as set on the equip screen; weapons get ammo of the kit loaded
 		auto hands = mpSoldierHands(def);
 		for(int n = 0; n < (int)def.items.size(); n++) {
-			int count = 1;
-			ProtoIndex idx = mpItemProto(def.items[n], &count);
+			ProtoIndex idx = mpItemProto(def.items[n]);
 			if(idx.isValid())
-				out.add(Item(idx), count);
+				out.add(Item(idx), mpItemCount(def, n));
 		}
 		for(int h = 0; h < 2; h++) {
 			if(hands[h] == -1)
 				continue;
-			int count = 1;
-			ProtoIndex idx = mpItemProto(def.items[hands[h]], &count);
+			int count = mpItemCount(def, hands[h]);
+			ProtoIndex idx = mpItemProto(def.items[hands[h]]);
 			int id = idx.isValid() ? out.find(Item(idx)) : -1;
 			if(id == -1)
 				continue;
@@ -361,11 +427,10 @@ ActorInventory mpSoldierInventory(const CustomSoldierDef &def, const string &act
 			}
 		return out;
 	}
-	for(const auto &item : def.items) {
-		int count = 1;
-		ProtoIndex idx = mpItemProto(item, &count);
+	for(int n = 0; n < (int)def.items.size(); n++) {
+		ProtoIndex idx = mpItemProto(def.items[n]);
 		if(idx.isValid())
-			out.add(Item(idx), count);
+			out.add(Item(idx), mpItemCount(def, n));
 	}
 	// Primary weapon: the first weapon of the list with ammo for it if possible
 	for(int pass = 0; pass < 2 && !out.isEquipped(ItemType::weapon); pass++)

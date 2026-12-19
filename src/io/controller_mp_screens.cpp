@@ -267,8 +267,9 @@ bool Controller::handleMpRecruitsInput(const InputEvent &event) {
 		}
 	if(inRect(mp, lay.hire())) {
 		const auto *def = recruitDef(rs.sel);
-		if(def && rs.sel >= 0 && !isOneOf(rs.sel, rs.squad) && (int)rs.squad.size() < max_squad &&
-		   !mpRecruitOverCap(mpSoldierCost(*def), cap))
+		// Retail lets a recruit dearer than Game Points into the squad (-> is lit for HR2999 in
+		// r5_mpA_s1); DONE refuses it
+		if(def && rs.sel >= 0 && !isOneOf(rs.sel, rs.squad) && (int)rs.squad.size() < max_squad)
 			rs.squad.push_back(rs.sel);
 		return true;
 	}
@@ -303,6 +304,16 @@ bool Controller::handleMpRecruitsInput(const InputEvent &event) {
 		for(int idx : rs.squad)
 			if(const auto *def = recruitDef(idx))
 				squad.push_back(*def);
+		// DONE (0x4d8230): a member dearer than Game Points shows squad_pointsMessage (<num> =
+		// Game Points) in a message box and RECRUITS stays open; nothing is sent
+		if(mpSquadOverCap(squad, cap)) {
+			openWarningBox(mpSquadPointsMessage(text("squad_pointsMessage",
+													 "You must choose a squad with less than "
+													 "<num> points."),
+												cap),
+						   {}, true);
+			return true;
+		}
 		int own = dm->currentClientId();
 		dm->submitSquad(squad, dm->isTeamMode() ? dm->clientTeam(own) : 0);
 		rs.done = true;
@@ -419,8 +430,7 @@ void Controller::drawMpRecruits(Canvas2D &canvas) const {
 	int max_squad = clamp(dm->maxSquadSize(), 1, 6);
 	bool can_hire = false;
 	if(sel_idx >= 0 && sel_idx < count && rs.sel >= 0)
-		can_hire = !isOneOf(sel_idx, rs.squad) && (int)rs.squad.size() < max_squad &&
-				   !mpRecruitOverCap(mpSoldierCost(pool[order[sel_idx]]), cap);
+		can_hire = !isOneOf(sel_idx, rs.squad) && (int)rs.squad.size() < max_squad;
 	drawArrow(lay.hire(), "btn/ArrowR_Up", can_hire);
 	drawArrow(lay.dismiss(), "btn/ArrowL_Up", isOneOf(sel_idx, rs.squad));
 	auto drawPlate = [&](const FRect &btn, const string &label_text) {
