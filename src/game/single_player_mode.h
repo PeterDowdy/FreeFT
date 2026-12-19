@@ -700,7 +700,6 @@ class SinglePlayerMode : public GameMode {
 	VehicleInstance m_vehicle_inst;
 	bool m_vehicle_initialized = false;
 	EntityRef m_parked_vehicle_zone;
-	std::set<int> m_used_switch_xp; // switches that already gave their Science XP
 	int m_aim_zone = 0;
 	vector<int3> m_removed_actor_positions;
 	bool m_has_key_doors_rule = false;

@@ -5248,110 +5248,45 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 
 	FBox actor_box = actor->boundingBox();
 
-	// Science (skills[10]): hack switch_zone terminal or directly disable nearby force_barrier
+	// Switches (retail switch.cpp). A Switch, and the Alarm / other usable consoles that the
+	// converter also turns into switch zones, is a plain Use: the map's triggers read its state.
+	// A ScienceSwitch / PowerNode (0x5b9e30) rolls Science - "Science Difficulty" (0x60fd60):
+	// log_failedScience on failure; on success it toggles (0x5bbed0), log_usedScience, and
+	// gives clamp(max(difficulty, 25), 15, 150) XP (0x5ba520).
+	// FreeFT's invented hack roll (Science >= 45 or clamp(Science + PE + LK, 10, 90)), flat 25 XP
+	// and the direct force-barrier / door toggling are gone: barriers and doors change only
+	// through the map's triggers.
 	Trigger *best_switch = nullptr;
 	float best_dist = 24.0f;
-	Trigger *nearby_barrier = nullptr;
-	float best_nearby_barrier_dist = 24.0f;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Trigger *trigger = m_world.refEntity<Trigger>(n);
-		if(!trigger)
+		if(!trigger || trigger->classId() != TriggerClassId::switch_zone)
 			continue;
 		float d = distance(actor_box, trigger->boundingBox());
-		if(trigger->classId() == TriggerClassId::switch_zone && d <= best_dist) {
+		if(d <= best_dist) {
 			best_dist = d;
 			best_switch = trigger;
-		} else if(trigger->classId() == TriggerClassId::force_barrier && trigger->isActive() &&
-				  d <= best_nearby_barrier_dist) {
-			best_nearby_barrier_dist = d;
-			nearby_barrier = trigger;
 		}
-	}
-
-	// A retail Switch (not a ScienceSwitch / PowerNode) is a plain Use: no skill, no XP
-	if(best_switch && best_switch->targetMap() == "Switch" &&
-	   m_trigger_vm.useScriptObject(best_switch->tag())) {
-		pushToast("Used " + best_switch->tag());
-		return true;
 	}
 	if(best_switch) {
-		int science = rpg ? rpg->skills[(int)SkillId::science] : 30;
-		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		bool hacked = science >= 45 ||
-					  (m_world.random() * 100.0f < clamp(float(science + bonus), 10.0f, 90.0f));
-		if(!hacked) {
-			pushToast("Failed to hack terminal (Science " + std::to_string(science) + "%)");
-			return true;
-		}
-
-		// Retail switches act through the map's triggers (Object Script State)
-		// (the switch stays usable: the script reads every toggle)
-		if(m_trigger_vm.useScriptObject(best_switch->tag())) {
-			if(m_used_switch_xp.insert(best_switch->ref().index()).second)
-				awardXP(retailSkillXP(25), "Science hack", actor->ref());
-			pushToast("Used " + best_switch->tag() + " (Science " + std::to_string(science) + "%)");
-			return true;
-		}
-
-		float3 sw_pos = best_switch->boundingBox().center();
-		Trigger *best_barrier = nullptr;
-		float best_barrier_dist = 1e9f;
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			Trigger *trigger = m_world.refEntity<Trigger>(n);
-			if(!trigger || trigger->classId() != TriggerClassId::force_barrier)
-				continue;
-			float d = distance(sw_pos, trigger->boundingBox().center());
-			if(!best_switch->tag().empty() && trigger->tag() == best_switch->tag())
-				d *= 0.1f;
-			if(d < best_barrier_dist) {
-				best_barrier_dist = d;
-				best_barrier = trigger;
+		const string &kind = best_switch->targetMap();
+		if(kind == "ScienceSwitch" || kind == "PowerNode") {
+			int science = rpg ? rpg->skills[(int)SkillId::science] : 0;
+			int difficulty = best_switch->trapDifficulty();
+			auto roll = retailSkillRoll(science - difficulty, 0, std::rand() % 100 + 1,
+										std::rand() % 100 + 1);
+			if(!roll.success) {
+				pushToast(locale::get("log_failedScience",
+									  "Failed to execute any commands through the console."));
+				return true;
 			}
-		}
-
-		Door *best_door = nullptr;
-		float best_door_dist = 1e9f;
-		for(int n = 0; n < m_world.entityCount(); n++) {
-			Door *door = m_world.refEntity<Door>(n);
-			if(!door)
-				continue;
-			float d = distance(sw_pos, door->boundingBox().center());
-			if(d < best_door_dist) {
-				best_door_dist = d;
-				best_door = door;
-			}
-		}
-
-		bool barrier_tag_match = best_barrier && !best_switch->tag().empty() &&
-								 best_barrier->tag() == best_switch->tag();
-		if(best_barrier && (barrier_tag_match || !best_door || best_barrier_dist <= best_door_dist)) {
-			best_barrier->setActive(!best_barrier->isActive());
-		} else if(best_door) {
-			best_door->interact(actor);
-		}
-
-		if(best_switch->isActive()) {
-			best_switch->setActive(false);
-			// Retail ScienceSwitch (0x5b9e37): clamp(max(difficulty, 25), 15, 150); FreeFT
-			// switches carry no difficulty
-			awardXP(retailSkillXP(25), "Science hack", actor->ref());
-		}
-		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
-		return true;
-	}
-
-	if(nearby_barrier) {
-		int science = rpg ? rpg->skills[(int)SkillId::science] : 30;
-		int bonus = rpg ? (rpg->per + rpg->lck) : 10;
-		bool hacked = science >= 45 ||
-					  (m_world.random() * 100.0f < clamp(float(science + bonus), 10.0f, 90.0f));
-		if(!hacked) {
-			pushToast("Failed to disable barrier (Science " + std::to_string(science) + "%)");
+			m_trigger_vm.useScriptObject(best_switch->tag());
+			awardXP(retailSkillXP(max(difficulty, 25)), "Science", actor->ref());
+			pushToast(locale::get("log_usedScience", "Console activated."));
 			return true;
 		}
-		nearby_barrier->setActive(false);
-		awardXP(retailSkillXP(25), "Science hack", actor->ref());
-		pushToast("Hacked terminal / disabled barrier (Science " + std::to_string(science) + "%)!");
+		m_trigger_vm.useScriptObject(best_switch->tag());
+		pushToast("Used " + best_switch->tag());
 		return true;
 	}
 
