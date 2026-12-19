@@ -132,6 +132,15 @@ bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value
 
 bool Actor::retailNpcTrait(int trait) const { return parseRetailTrait(m_retail_skills, trait); }
 
+bool Actor::isRabid() const {
+	if(const auto *sp = SinglePlayerMode::activeInstance())
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref()))
+			return std::count(rpg->traits.begin(), rpg->traits.end(), "Rabid") > 0;
+	if(const SoldierRPG *sheet = combatSheet())
+		return std::count(sheet->traits.begin(), sheet->traits.end(), "Rabid") > 0;
+	return retailNpcTrait(retail_trait_rabid);
+}
+
 bool Actor::parseRetailTrait(const string &retail_skills, int trait) {
 	if(retail_skills.empty() || trait < 0 || trait >= 64)
 		return false;
@@ -385,8 +394,8 @@ int Actor::statusHitModifier(bool as_target) const {
 	// Attacker: -20 for a crippled LEFT arm (retail tests 0x438 twice, so the right arm does
 	// not count; quirk kept), -50 blind, -30 winded or concussed.
 	// Target: +40 immobile, else +20 for a crippled leg; +10 winded or concussed.
-	// Stunned is not a term.
-	int bits = injuries();
+	// Stunned is not a term. A Rabid unit's getters report no injury (combat10).
+	int bits = effectiveInjuries();
 	int mod = 0;
 	if(as_target) {
 		if(isImmobile())
@@ -587,6 +596,30 @@ void Actor::applyRetailCritical(Actor &target, const CritResult &cr, const float
 		float stun_time = cr.knockout ? 4.5f : 2.5f;
 		target.setOrder(POrder(new GetHitOrder(knock_force, stun_time)), true);
 	}
+}
+
+}
+
+namespace game {
+
+bool Actor::burrowedWakeNearby() const {
+	if(m_dormancy != Dormancy::burrowed || !world())
+		return false;
+	constexpr float radius = 11.180340f * world_units_per_retail_tile; // sqrt(125) tiles
+	float2 center = boundingBox().center().xz();
+	vector<ObjectRef> objs;
+	findAll(objs, FBox(float3(center.x - radius, -1000.0f, center.y - radius),
+					   float3(center.x + radius, 1000.0f, center.y + radius)),
+			{Flags::actor, ref()});
+	for(auto oref : objs) {
+		const Actor *other = const_cast<Actor *>(this)->refEntity<Actor>(oref);
+		if(!other || other->isDead() || other->isDying() ||
+		   !world()->factionsHostile(factionId(), other->factionId()))
+			continue;
+		if(distance(other->boundingBox().center().xz(), center) <= radius)
+			return true;
+	}
+	return false;
 }
 
 }

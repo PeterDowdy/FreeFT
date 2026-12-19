@@ -58,6 +58,7 @@ struct PendingGrenade {
 	float damage_mult = 1.0f;
 	EntityRef source_ref;
 	string grenade_type = "frag_grenade";
+	string proto_id; // the thrown item's weapon proto (per-entity hit roll at detonation)
 };
 
 struct PlacedMine {

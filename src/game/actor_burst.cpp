@@ -166,11 +166,11 @@ int Actor::retailBystanderChance(const Weapon &weapon, AttackMode mode, const Ac
 	}
 	// 0x618853..0x618894: the attacker's vehicle (+0x193) moving (vfunc 0x374)
 	p.vehicle_moving = sp && sp->firesFromMovingVehicle(ref());
-	int bits = injuries();
+	int bits = effectiveInjuries();
 	p.both_arms_crippled = (bits & injury_arms) == injury_arms;
 	p.left_arm_crippled = bits & injury_left_arm;
 	p.blind = bits & injury_blinded;
-	p.winded_or_concussed = isWinded() || (bits & injury_concussed);
+	p.winded_or_concussed = bits & (injury_winded_any | injury_concussed);
 	return retailBystanderHitChance(p);
 }
 

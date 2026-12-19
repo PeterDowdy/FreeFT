@@ -746,7 +746,11 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		if(sp->isEncumbered(this))
 			encumbered = true;
 	}
-	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered && !isWinded();
+	// Rabid: the cripple / winded getters report nothing (0x551a20..0x551b88)
+	bool rabid = isRabid();
+	leg_crippled = leg_crippled && !rabid;
+	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered &&
+				   (rabid || !isWinded());
 	float speed = m_actor.speeds[can_run ? 3 : (int)m_stance];
 	if(leg_crippled)
 		speed *= 0.55f;

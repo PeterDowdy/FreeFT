@@ -210,6 +210,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool canUseArms() const { return (injuries() & injury_arms) != injury_arms; }
 	// Winded: "cannot run" (stat.txt desc_winded)
 	bool isWinded() const { return injuries() & injury_winded_any; }
+	// Rabid (actor+0xd86, trait 22): the status getters 0x551a20..0x551b88 (legs, arms, blind,
+	// winded, concussed) report nothing unless called with the raw flag, so a Rabid unit
+	// fights and moves as if uninjured; healing still sees the injuries (injuries()).
+	bool isRabid() const;
+	int effectiveInjuries() const { return isRabid() ? 0 : injuries(); }
 	// Retail Stunned status (special damage `stun`): "effects Perception and Agility"
 	bool isStunned() const { return m_stun_timer > 0.0f; }
 	// 0: not moving, 1: walking, 2: running (current move order)
@@ -273,7 +278,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 								  const int *special_delta = nullptr);
 	// Retail trait bool of a converted NPC (BOS.exe trait order 0x8a42d0, stats+0x123+i)
 	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24,
-						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16;
+						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16,
+						 retail_trait_rabid = 22;
 	bool retailNpcTrait(int trait) const;
 	static bool parseRetailTrait(const string &retail_skills, int trait);
 	// SkillId index used by an attack with this weapon / mode skill name
@@ -427,6 +433,14 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool animateDeath(DeathId);
 	bool animate(Action::Type);
 	bool animateBurrowed();
+
+  public:
+	// MEASURED (FINDINGS R4.1, m22 scurries, n ~ 20): a burrowed unit wakes when a hostile unit
+	// is within sqrt(125) = 11.18 retail tiles (11.1 wakes, 11.25 does not; diagonal 11.0 / 11.5),
+	// straight-line, whatever its PE and line of sight, within 12 s (checked every 0.5 s).
+	bool burrowedWakeNearby() const;
+
+  private:
 
 	bool handleOrder(IdleOrder &, EntityEvent, const EntityEventParams &) override;
 	bool handleOrder(LookAtOrder &, EntityEvent, const EntityEventParams &) override;

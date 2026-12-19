@@ -4678,7 +4678,7 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	int grenade_entry_id = -1;
-	string grenade_type;
+	string grenade_type, grenade_proto;
 	static const char *s_known_grenades[] = {
 		"frag_grenade", "plasma_grenade", "pulse_grenade",
 		"flash_grenade", "molotov",
@@ -4701,6 +4701,7 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 		if(matched) {
 			grenade_entry_id = idx;
 			grenade_type = id_lo;
+			grenade_proto = entry.item.id();
 			break;
 		}
 	}
@@ -4755,6 +4756,7 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	grenade.damage_mult = 1.0f;
 	grenade.source_ref = actor->ref();
 	grenade.grenade_type = grenade_type;
+	grenade.proto_id = grenade_proto;
 	m_grenades.push_back(grenade);
 
 	string label = "Frag grenade";
@@ -7371,6 +7373,20 @@ void SinglePlayerMode::tick(double time_diff) {
 					{Flags::wall_tile | Flags::door | Flags::occluding, ignore_ref});
 				return !hit || hit.distance() + 1.5f >= seg_len;
 			};
+			// Per-entity hit roll of the retail area attack (0x6138ff..0x613969): margin = the
+			// thrower's hit chance (0x615e80) against the entity - rand(0..100); < -50 no
+			// damage, -50..0 x (margin + 75) / 100 (retailBlastHitMult)
+			const Actor *thrower = m_world.refEntity<Actor>(g.source_ref);
+			Maybe<Weapon> thrown;
+			if(thrower && !g.proto_id.empty())
+				if(auto idx = findProto(g.proto_id, ProtoId::weapon); idx.isValid())
+					thrown = Weapon(idx);
+			auto entityRoll = [&](const Entity *target) {
+				if(!thrower || !thrown || target == thrower)
+					return 1.0f;
+				int chance = int(thrower->retailHitChance(*thrown, target, false, 0) * 100.0f + 0.5f);
+				return retailBlastHitMult(chance - int(m_world.random() * 100.0f));
+			};
 			for(int n = 0; n < m_world.entityCount(); n++) {
 				if(Actor *other = m_world.refEntity<Actor>(n)) {
 					if(other->isDead())
@@ -7384,7 +7400,9 @@ void SinglePlayerMode::tick(double time_diff) {
 						// Retail area falloff (0x613836): clamp(1.2 - d / R, 0.75, 1.2)
 						float falloff = retailBlastFalloff(distance(other->pos(), g.target_pos),
 														   blast_radius);
-						float dmg = grenade_damage * falloff;
+						float dmg = grenade_damage * falloff * entityRoll(other);
+						if(dmg <= 0.0f)
+							continue;
 						if(is_pulse) {
 							const SoldierRPG *target_rpg = soldierRPGForEntity(other->ref());
 							if(isRobotActor(other, target_rpg)) {
@@ -7405,7 +7423,10 @@ void SinglePlayerMode::tick(double time_diff) {
 					if(d <= blast_radius && hasBlastLOS(turret->pos(), turret->ref())) {
 						float falloff = retailBlastFalloff(distance(turret->pos(), g.target_pos),
 														   blast_radius);
-						float dmg = (is_pulse ? grenade_damage * 2.0f : grenade_damage) * falloff;
+						float dmg = (is_pulse ? grenade_damage * 2.0f : grenade_damage) * falloff *
+									entityRoll(turret);
+						if(dmg <= 0.0f)
+							continue;
 						turret->onImpact(dmg_type, dmg, float3(0.0f, 10.0f, 0.0f), source_ref);
 					}
 				}
