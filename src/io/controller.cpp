@@ -6729,12 +6729,22 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 	if(m_isect.isTile() && pc_actor) {
 		float3 wpos = m_screen_ray.at(m_isect.distance());
 		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
-			float ap_cost = sp->movementAPCost(walkDistance(pc_actor, wpos));
-			const SoldierRPG *rpg = sp->soldierRPGForEntity(m_actor_ref);
-			// Retail (FINDINGS R1): the TB move cursor shows the AP cost as a small number
-			out_label = stdFormat("%.0f", ap_cost);
-			if(rpg && ap_cost > rpg->ap)
-				return hud::TacticalCursor::move_far;
+			// fin25: retail 0x55aff0 prices the whole path at the factor of the unit's state
+			// now (climbing 1.0 while it hangs on a ladder, else its stance's; no Alt reserve)
+			// and shows int(AP) - int(AP - cost - 0.01), or no number and an unreachable
+			// cursor when the AP do not cover it (retailMoveCursorAP)
+			float ap_cost = sp->movementAPCost(pc_actor->ref(), walkDistance(pc_actor, wpos),
+											   pc_actor->isClimbing());
+			const SoldierRPG *rpg = sp->soldierRPGForEntity(pc_actor->ref());
+			if(rpg) {
+				int shown = retailMoveCursorAP(rpg->ap, ap_cost);
+				if(shown < 0)
+					return hud::TacticalCursor::move_far;
+				if(shown > 0)
+					out_label = stdFormat("%d", shown);
+			} else {
+				out_label = stdFormat("%.0f", ap_cost);
+			}
 		}
 		return hud::TacticalCursor::move_ok;
 	}

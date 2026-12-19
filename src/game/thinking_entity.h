@@ -63,6 +63,8 @@ class ThinkingEntity : public Entity {
 
 	Maybe<OrderTypeId> currentOrder() const;
 	bool hasPendingOrders() const { return !m_following_orders.empty(); }
+	// fin25: type of the first order waiting to start, if any
+	Maybe<OrderTypeId> pendingOrderType() const;
 
 	virtual bool canSee(EntityRef ref, bool simple_test = false) = 0;
 

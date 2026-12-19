@@ -411,21 +411,32 @@ bool LadderMap::findPath(const NaviMap &navi, vector<int3> &out, const int3 &sta
 	return true;
 }
 
-const LadderMap::Link *LadderMap::hangingLink(const NaviMap &navi, const int3 &pos) const {
+static constexpr int l_min_hang_climbing = 0, l_min_hang_standing = 2;
+
+const LadderMap::Link *LadderMap::hangingLink(const NaviMap &navi, const int3 &pos,
+											  bool climbing) const {
 	if(m_columns.empty())
 		return nullptr;
+	// fin25: retail's test is the unit's animation (0x541cf0: Climbup / Climbdown / Climb), not
+	// its height: a climber stopped 1 or 2 above the foot hangs too. A unit not in a climb
+	// animation (a sprite without one) hangs only more than 2 above the foot
+	// (Actor::fixPosition lifts a unit at the foot by up to 2 out of the floor tiles: it stands
+	// there).
 	for(auto &l : links(navi))
-		// (Actor::fixPosition lifts a unit at the foot by up to 2 out of the floor tiles: it
-		// stands there)
-		if(pos.x == l.bottom.x && pos.z == l.bottom.z && pos.y > l.bottom.y + 2 &&
-		   (pos.y < l.top.y || (pos.y == l.top.y && pos != l.top)))
+		if(isHangingPos(l, pos, climbing))
 			return &l;
 	return nullptr;
 }
 
+bool LadderMap::isHangingPos(const Link &l, const int3 &pos, bool climbing) {
+	int min_y = climbing ? l_min_hang_climbing : l_min_hang_standing;
+	return pos.x == l.bottom.x && pos.z == l.bottom.z && pos.y > l.bottom.y + min_y &&
+		   (pos.y < l.top.y || (pos.y == l.top.y && pos != l.top));
+}
+
 bool LadderMap::hangingPath(const NaviMap &navi, vector<int3> &out, const int3 &start,
-							const int3 &end, int filter_collider) const {
-	const Link *l = hangingLink(navi, start);
+							const int3 &end, int filter_collider, bool climbing) const {
+	const Link *l = hangingLink(navi, start, climbing);
 	if(!l)
 		return false;
 	auto length = [](const vector<int3> &nodes) {
@@ -478,6 +489,15 @@ bool LadderMap::clickTarget(const NaviMap &navi, int column, const float3 &unit_
 	going_up = unit_pos.y < float(box.y() + box.ey()) * 0.5f;
 	out = going_up ? l->top : l->bottom;
 	return true;
+}
+
+bool climbCancelledBy(Maybe<OrderTypeId> next) {
+	return !next || isOneOf(*next, OrderTypeId::idle, OrderTypeId::move, OrderTypeId::track,
+							OrderTypeId::interact);
+}
+
+bool climbRefusesOrder(OrderTypeId type) {
+	return isOneOf(type, OrderTypeId::attack, OrderTypeId::change_stance);
 }
 
 }
