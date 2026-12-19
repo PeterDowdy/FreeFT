@@ -2259,6 +2259,48 @@ static void testFinalMpCharCreateRules() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// combat7: BOS.exe combat terms (hit function 0x615e80, skill roll 0x60fdf0, 0x5dbc30, 0x4f2e40)
+static void testCombat7RetailTerms() {
+	printf("testCombat7RetailTerms...\n");
+	using namespace game;
+	// Range classes: Only Long uses the Scoped PE coefficient (0x616713, K/4 = 5)
+	CHECK(retailRangePenalty(30.0f * 4.0f, 5, RetailRangeClass::only_long) ==
+		  retailRangePenalty(30.0f * 4.0f, 5, RetailRangeClass::scoped));
+	CHECK(retailRangePenalty(30.0f * 4.0f, 5, RetailRangeClass::long_range) == 180.0f - 84.0f);
+	// Minimum range: OnlyLong 15 tiles (0x5dbc30), strict comparison (0x611476)
+	CHECK(retailMinimumRange(RetailRangeClass::only_long) == 15.0f);
+	CHECK(retailMinimumRange(RetailRangeClass::scoped) == 0.0f);
+	CHECK(retailTooClose(14.9f * 4.0f, RetailRangeClass::only_long));
+	CHECK(!retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long));
+	CHECK(!retailTooClose(1.0f, RetailRangeClass::long_range));
+	// Light level (0x4f2e40): 0.5 x (r + g + b) of ambient / (ambient + 2 sun) / 3 + point lights
+	{
+		float amb[3] = {0.3f, 0.3f, 0.3f}, sun[3] = {0.6f, 0.6f, 0.6f}, none[3] = {0, 0, 0};
+		float lamp[3] = {0.2f, 0.2f, 0.2f};
+		CHECK(std::abs(retailLightLevel(amb, sun, true, none) - 0.45f) < 1e-5f);
+		CHECK(std::abs(retailLightLevel(amb, sun, false, none) - 0.75f) < 1e-5f);
+		CHECK(retailLightLevel(amb, sun, false, lamp) == 1.0f);
+	}
+	// Skill roll crit-fail traits (0x60fe82..0x60fffd)
+	CHECK(retailSkillRoll(20, 0, 50, 8, true).critical);
+	CHECK(!retailSkillRoll(20, 0, 50, 1, false, false).critical); // robot: never
+	CHECK(!retailSkillRoll(20, 0, 50, 1, false, false).success);
+	{
+		SoldierRPG rpg;
+		rpg.race = "human";
+		CHECK(!retailCritFailTraits(rpg).doubled && retailCritFailTraits(rpg).can_crit_fail);
+		rpg.traits = {"Fear the Reaper"};
+		CHECK(retailCritFailTraits(rpg).doubled);
+		rpg.traits = {"Jinxed"};
+		CHECK(retailCritFailTraits(rpg).doubled);
+		rpg.race = "robot";
+		rpg.traits = {};
+		CHECK(!retailCritFailTraits(rpg).can_crit_fail);
+		rpg.traits = {"Beta Software"};
+		CHECK(retailCritFailTraits(rpg).can_crit_fail);
+	}
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2298,6 +2340,7 @@ int main() {
 	testRules6RetailRound3();
 	testFinalVehicleRepair();
 	testFinalMpCharCreateRules();
+	testCombat7RetailTerms();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

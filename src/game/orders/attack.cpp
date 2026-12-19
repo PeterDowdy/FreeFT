@@ -108,6 +108,10 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		float dist = distance(boundingBox(), target_box);
 		lookAt(target_box.center());
 
+		// Retail minimum range (BOS.exe 0x611470): "Target is too close."
+		if(tooCloseFor(weapon, mode, target_box.center()))
+			return failOrder();
+
 		if(dist > max_range * 0.9f && order.m_target) {
 			if(order.m_is_followup)
 				return failOrder();
