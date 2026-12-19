@@ -5,6 +5,7 @@
 
 #include "game/faction.h"
 #include "game/retail_entities.h"
+#include "game/retail_light.h"
 #include "game/retail_campaign.h"
 #include "game/sprite_colors.h"
 #include "game/tile.h"
@@ -28,6 +29,27 @@
 #endif
 
 namespace game {
+
+// World start hour of a decompressed .mis <world> (loader 0x4e8900, version > 0x34): byte
+// +0x62f ("use start hour") and int +0x630 follow the trigger manager, then the ambient sound
+// count (> 0x3a) with its <ambientSound> records, then (> 0x3c) a float and the ambient music
+// name ("MX_..."). None if the map does not set the hour.
+static Maybe<int> retailMapStartHour(CSpan<char> bytes) {
+	std::string_view all(bytes.data(), bytes.size());
+	int pos = -1;
+	if(auto amb = all.find(std::string_view("<ambientSound>\0", 15)); amb != all.npos)
+		pos = int(amb) - 9;
+	else if(auto music = all.find("MX_", size_t(max(0, bytes.size() - 4000)));
+			music != all.npos)
+		pos = int(music) - 17; // the name's length, the float, a zero sound count
+	if(pos < 0 || pos + 5 > bytes.size() || bytes[pos] != 1)
+		return none;
+	i32 hour;
+	memcpy(&hour, bytes.data() + pos + 1, 4);
+	if(hour < -1 || hour > 23)
+		return none;
+	return hour;
+}
 
 Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	ASSERT(sr.isLoading());
@@ -78,9 +100,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 	// <mapManager> header lighting (world7): after "50\0", three float triples - colour A,
 	// colour B and a direction (unit vector). BOS.exe keeps 9 contiguous floats at the world's
 	// +0x61 (sun colour, 0x4f2e40), +0x6d (ambient) and +0x79 (sun direction); the file order
-	// presumably matches, but the loader is not traced and the measured hit-chance light
-	// (FINDINGS R3.5: 1.0 on mission01 at 06:29, 0.49 on a random map at 20:11) does not follow
-	// from these values alone, so they are exported raw and not used by the game yet.
+	// presumably matches. The colours are the editor's initial values: the time of day (0x4f2770)
+	// overwrites both at map start, so the rules use only the direction (<retail_lighting>).
 	float mis_light[9] = {};
 	bool has_mis_light = map_manager > 0 && map_manager + 16 + 36 <= (int)bytes.size() &&
 						 memcmp(bytes.data() + map_manager + 13, "50\0", 3) == 0;
@@ -1003,6 +1024,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 		vector<TriggerSpec> triggers;
 		vector<WaypointSpec> waypoints;
 		vector<LightSpec> lights;
+		vector<RetailPointLight> retail_lights;
 		vector<AmbientEmitterSpec> ambient_emitters;
 
 		int entity_file_pos = findTag("<entity_file>\0", 14, 0);
@@ -1351,6 +1373,44 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				float fz = -tx * 4.0f - float(box_min.z);
 				if(fx < 0.0f || fz < 0.0f || fx >= map_w || fz >= map_h)
 					continue;
+
+				// Retail Light entities for the rules' light model (retail_light.h; ESH fields,
+				// values equal to the 0x59c1c0 defaults are omitted)
+				if(ent_class == "Light") {
+					auto vec3 = [&](Str name) -> Maybe<float3> {
+						auto *field = ent.find(name);
+						if(!field || field->type != 5 || field->size != 12)
+							return none;
+						float v[3];
+						memcpy(v, bytes.data() + field->offset, sizeof(v));
+						return float3(v[0], v[1], v[2]);
+					};
+					auto flag = [&](Str name, bool def) {
+						return ent.find(name) ? ent_table.flag(ent, name) : def;
+					};
+					RetailPointLight rl;
+					rl.pos = float3(fx, fy, fz);
+					rl.radius = ent_table.real(ent, "Radius (meters)").orElse(2.0f) * 4.0f;
+					rl.color1 = vec3("Color1").orElse(float3());
+					rl.color2 = vec3("Color2").orElse(float3());
+					rl.use_color2 = flag("Use Color2", false);
+					rl.intensity = ent_table.str(ent, "Intensity string (a-z)");
+					rl.rate_ms = std::max(66, ent_table.integer(ent, "Rate of change (ms)").orElse(0));
+					rl.repeating = flag("Repeating light intenstity", true);
+					rl.on = flag("On/Off switch", true);
+					rl.night_only = flag("Night Only", false);
+					rl.use_arc = flag("Use Arc", false);
+					rl.arc = ent_table.integer(ent, "Arc (degrees)").orElse(360);
+					if(auto *frame = ent.find("frame"); frame && frame->size == 48) {
+						// facing = third row of the 3x3 frame (entity +0x8e..+0x96)
+						float v[3];
+						memcpy(v, bytes.data() + frame->offset + 6 * 4, sizeof(v));
+						rl.arc_dir = float3(-v[2], v[1], -v[0]);
+					}
+					rl.high_bound = std::max(0.0f, ent_table.real(ent, "High Bound").orElse(0.0f)) * 4.0f;
+					rl.low_bound = std::max(0.0f, ent_table.real(ent, "Low Bound").orElse(0.0f)) * 4.0f;
+					retail_lights.push_back(std::move(rl));
+				}
 
 				float angle = float(((anim_rot % 8) + 8) % 8) * kQuarterPi;
 
@@ -2630,6 +2690,21 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(!l.tag.empty())
 					node.addAttrib("tag", ed_doc.own(l.tag));
 			}
+		}
+
+		{
+			// Rules light data (retail_light.h): map start hour (world+0x62f / +0x630: the byte
+			// and int just before the ambient sound count, after the triggers), sun direction
+			// (<mapManager> floats 6..8, world+0x79) and the Light entities
+			RetailMapLighting rml;
+			if(auto hour = retailMapStartHour(bytes)) {
+				rml.has_start_hour = true;
+				rml.start_hour = *hour;
+			}
+			if(has_mis_light)
+				rml.sun_dir = float3(-mis_light[8], mis_light[7], -mis_light[6]);
+			rml.lights = retail_lights;
+			rml.save(ed_doc.addChild("retail_lighting"));
 		}
 
 		if(has_mis_light) {

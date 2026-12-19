@@ -107,6 +107,20 @@ Ex<void> Level::load(ZStr map_name) {
 	}
 
 	EXPECT(tile_map.loadFromXML(doc));
+	retail_lighting.load(doc.child("retail_lighting"));
+	// .mod bases and maps without entities keep the retail layer in <map>.sp.xml
+	if(!retail_lighting.valid) {
+		string base = file_name.ends_with(".mod") ? file_name.substr(0, file_name.size() - 4) :
+					  file_name.ends_with(".xml") ? file_name.substr(0, file_name.size() - 4) :
+													string();
+		string sp_rel = base + ".sp.xml";
+		std::error_code ec;
+		if(!base.empty() &&
+		   std::filesystem::exists(format("%%", res_mgr.dataPath(), sp_rel), ec))
+			if(auto sp_data = res_mgr.getOther(sp_rel); !sp_data.empty())
+				if(auto sp_doc = XmlDocument::make(sp_data))
+					retail_lighting.load(sp_doc->child("retail_lighting"));
+	}
 	climbable_tiles.clear();
 	has_climbable_tiles = false;
 	auto loadClimbable = [&](const XmlDocument &src) {

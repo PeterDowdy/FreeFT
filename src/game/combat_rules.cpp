@@ -177,39 +177,6 @@ bool retailTooClose(float distance, RetailRangeClass range_class, float radii_ti
 	return retailMinimumRange(range_class) > retailSurfaceDistanceTiles(distance, radii_tiles);
 }
 
-float retailLightLevel(const float ambient[3], const float sun[3], bool in_shadow,
-					   const float point_lights[3]) {
-	float sum = 0.0f;
-	for(int i = 0; i < 3; i++) {
-		float c = in_shadow ? ambient[i] : (ambient[i] + sun[i] * 2.0f) * (1.0f / 3.0f);
-		sum += c + point_lights[i];
-	}
-	return std::clamp(sum * 0.5f, 0.0f, 1.0f);
-}
-
-float retailLightFactor(bool night, int night_vision_ranks) {
-	return retailLightFactor(night ? retail_night_light : 1.0f, night_vision_ranks);
-}
-
-float retailClockLight(int hours, int minutes) {
-	// MEASURED (FINDINGS R4.3): piecewise linear through (6:00 night), (6:21 0.72), (7:00 1),
-	// (17:00 1), (17:21 0.62), (18:00 night)
-	float t = float(((hours % 24) + 24) % 24) + float(std::clamp(minutes, 0, 59)) / 60.0f;
-	const float n = retail_night_light, t_dawn = 6.0f + 21.0f / 60.0f, t_dusk = 17.0f + 21.0f / 60.0f;
-	auto lerp = [](float a, float b, float f) { return a + (b - a) * f; };
-	if(t < 6.0f || t >= 18.0f)
-		return n;
-	if(t < t_dawn)
-		return lerp(n, 0.72f, (t - 6.0f) / (t_dawn - 6.0f));
-	if(t < 7.0f)
-		return lerp(0.72f, 1.0f, (t - t_dawn) / (7.0f - t_dawn));
-	if(t < 17.0f)
-		return 1.0f;
-	if(t < t_dusk)
-		return lerp(1.0f, 0.62f, (t - 17.0f) / (t_dusk - 17.0f));
-	return lerp(0.62f, n, (t - t_dusk) / (18.0f - t_dusk));
-}
-
 float retailLightFactor(float ambient, int night_vision_ranks) {
 	return std::clamp(ambient + 0.2f * float(std::max(0, night_vision_ranks)), 0.0f, 1.0f);
 }

@@ -57,7 +57,6 @@ namespace {
 		return level;
 	}
 
-	bool nightHour(int hour) { return hour >= 20 || hour < 6; } // as SinglePlayerMode::isNight
 
 	int rollD100() { return std::rand() % 100 + 1; }
 }
@@ -269,13 +268,12 @@ string DeathMatchServer::toggleMpSneak(int client_id, Actor &actor) {
 			return reasonLine("cannotSneak", "You cannot sneak.", name);
 		// 0x544dcc..0x545462: refused while an enemy within 60 tiles with LOS would spot the
 		// sneaker; the range is doubled in MP (0x54544f)
-		bool night = nightHour(m_lighting_hour);
+		float light = retailLightAt(m_world, actor); // 0x5a2120 -> 0x5e0ce0, the sneaker
 		for(int n = 0; n < m_world.entityCount(); n++) {
 			const Actor *other = m_world.refEntity<Actor>(n);
 			if(!other || other->isDead() || !mpEnemies(m_world, *other, actor))
 				continue;
-			if(SinglePlayerMode::sneakSpotted(*other, actor, *rpg, other->combatSheet(),
-												 night ? retail_night_light : 1.0f,
+			if(SinglePlayerMode::sneakSpotted(*other, actor, *rpg, other->combatSheet(), light,
 											  true) &&
 			   losTo(m_world, *other, actor))
 				return reasonLine("failedSneak", "You cannot sneak while enemies can detect you.",
@@ -295,7 +293,6 @@ void DeathMatchServer::tickSneak() {
 	// Sneak::Update (0x5a1fe0): every 5 s the sneak check 0x5a2120 runs over the observers; the
 	// first enemy that spots the sneaker (R x 2 in MP > distance, LOS within 60 tiles) ends the
 	// sneak: log_sneakRevealed "<user> has been detected." and the Sneak state is removed.
-	bool night = nightHour(m_lighting_hour);
 	for(auto &cit : m_clients)
 		for(const PlayableCharacter &pc : cit.second.pcs) {
 			Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
@@ -312,13 +309,13 @@ void DeathMatchServer::tickSneak() {
 			st.sneak_check = m_server_clock + 5.0;
 			const SoldierRPG *rpg = actor->combatSheet();
 			bool spotted = !rpg || rpg->skills[(int)SkillId::sneak] <= 0;
+			float light = retailLightAt(m_world, *actor);
 			for(int n = 0; n < m_world.entityCount() && !spotted; n++) {
 				const Actor *other = m_world.refEntity<Actor>(n);
 				if(!other || other->isDead() || !mpEnemies(m_world, *other, *actor))
 					continue;
 				spotted = SinglePlayerMode::sneakSpotted(*other, *actor, *rpg,
-														 other->combatSheet(),
-												 night ? retail_night_light : 1.0f, true) &&
+														 other->combatSheet(), light, true) &&
 						  losTo(m_world, *other, *actor);
 			}
 			if(!spotted)
