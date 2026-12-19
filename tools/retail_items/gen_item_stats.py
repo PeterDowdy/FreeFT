@@ -797,6 +797,10 @@ class Generator:
         for rid in INNATE_WEAPONS:
             if rid in sh.rows:
                 sh.set(rid, 'ammo_class_id', '')
+                # retail hand-to-hand modes (Barnaky's hammer punch / shred) need a melee impact
+                modes = (sh.get(rid, 'attack_modes') or '').split()
+                if not sh.get(rid, 'impact_id') and ('thrust' in modes or 'slash' in modes):
+                    sh.set(rid, 'impact_id', 'punch_attack')
         self.report.append('weapons filled from retail: %d' % filled)
 
     # -- ammo

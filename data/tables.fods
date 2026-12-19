@@ -23118,7 +23118,9 @@
      <table:table-cell office:value-type="string">
       <text:p>bullet</text:p>
      </table:table-cell>
-     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>single burst thrust slash</text:p>
      </table:table-cell>
@@ -23142,7 +23144,7 @@
      </table:table-cell>
      <table:table-cell/>
      <table:table-cell office:value-type="string">
-      <text:p>single|single|long_range|50|1|ranged_single|1|1|0|straight|smallGuns|1|0;burst|burst|short_range|30|5|ranged_burst|0|0.66|0|burst|bigGuns|1|0;thrust|hammerPunch|hand2hand|2|1|punch|0|0.33|10|straight|unarmed|2|0;slash|shred|melee|2|1|h2h_jab|0|0.66|25|straight|unarmed|3|0</text:p>
+      <text:p>single|single|long_range|50|1|ranged_single|1|1|0|straight|smallGuns|1|0;burst|burst|short_range|30|5|ranged_burst|0|0.66|0|burst|bigGuns|1|0;slash|hammerPunch|hand2hand|2|1|punch|0|0.33|10|straight|unarmed|2|0;thrust|shred|melee|2|1|h2h_jab|0|0.66|25|straight|unarmed|3|0</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="50">
       <text:p>50</text:p>
