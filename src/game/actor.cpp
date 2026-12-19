@@ -1166,6 +1166,14 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		if(target->typeId() == EntityId::actor)
 			p.difficulty_modifier = retailDifficultyHitModifier(
 				sp->difficultyFactor(*this, *static_cast<const Actor *>(target)));
+		// Converted NPCs have no sheet: their retail trait bools drive Targeting Computer
+		// (+15 vs a hostile unit, -15 otherwise; BOS.exe 0x616bf5..0x616c49)
+		if(!sp->soldierRPGForEntity(ref()) && retailNpcTrait(retail_trait_targeting_computer)) {
+			bool hostile = target->typeId() == EntityId::actor &&
+						   world()->factionsHostile(factionId(),
+													static_cast<const Actor *>(target)->factionId());
+			p.other_modifier += hostile ? 15 : -15;
+		}
 	} else if(mp_sheet && (retailPerkRank(*mp_sheet, "Targeting Computer") > 0 ||
 						 std::count(mp_sheet->traits.begin(), mp_sheet->traits.end(),
 									"Targeting Computer")))

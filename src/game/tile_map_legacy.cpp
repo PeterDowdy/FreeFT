@@ -355,7 +355,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			const char *stance = nullptr;
 			int retail_player = -1, retail_team = -1; // catalogue §5f.2 / §5g.2
 			string retail_unarmed; // "xp unarmed str agi" from the retail Attributes
-			string retail_skills;  // "S P E C I A L tagmask bought0..17" from the retail Attributes
+			string retail_skills;  // "S P E C I A L tagmask bought0..17 traits0 traits1" (retail Attributes)
 			int xp_reward = -1;	   // retail "XP Reward" (kill experience), -1: not set
 			int retail_npc = 0; // Actor::npc_* role flags (barter, gamble, scrip, general, ...)
 			string click_speech; // retail "Click Speech" node (e.g. Octavius_A00_W)
@@ -1523,6 +1523,17 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							fmt("%", tags);
 							for(int k = 0; k < 18; k++)
 								fmt(" %", attr[44 + k]);
+							// Trait bools follow the 18 tag bytes (stats+0x123+i, BOS.exe trait
+							// order 0x8a42d0: 24 targetingComputer, 27 Human, ...); two masks
+							if(attr.size() > 76) {
+								u32 traits[2] = {0, 0};
+								for(int t = 0; t < 39; t++) {
+									int b = 18 + t;
+									if((u32(attr[62 + b / 4]) >> (8 * (b % 4))) & 0xff)
+										traits[t / 32] |= 1u << (t % 32);
+								}
+								fmt(" % %", traits[0], traits[1]);
+							}
 							spec.retail_skills = fmt.text();
 						}
 					}

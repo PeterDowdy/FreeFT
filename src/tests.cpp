@@ -2381,6 +2381,22 @@ static void testCombat7RetailTerms() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// ai7: converted NPC trait bools (Targeting Computer / Jinxed) from retail_skills.
+static void testAi7NpcRetailTraits() {
+	printf("testAi7NpcRetailTraits\n");
+	using namespace game;
+	string base = "5 6 5 5 5 6 5 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	CHECK(!Actor::parseRetailTrait(base, Actor::retail_trait_targeting_computer)); // old maps
+	string tc = base + " " + toString(1u << 24) + " 0";
+	CHECK(Actor::parseRetailTrait(tc, Actor::retail_trait_targeting_computer));
+	CHECK(!Actor::parseRetailTrait(tc, Actor::retail_trait_jinxed));
+	string jx = base + " 512 0";
+	CHECK(Actor::parseRetailTrait(jx, Actor::retail_trait_jinxed));
+	CHECK(Actor::parseRetailTrait(base + " 0 2", 33)); // second mask
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2424,6 +2440,7 @@ int main() {
 	testAi7NaturalHealingOverdose();
 	testAi7AggressionFleeGate();
 	testAi7BeaconTrapKind();
+	testAi7NpcRetailTraits();
 	testCombat7RetailTerms();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

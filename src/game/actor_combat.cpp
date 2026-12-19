@@ -115,6 +115,24 @@ bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value
 	return true;
 }
 
+bool Actor::retailNpcTrait(int trait) const { return parseRetailTrait(m_retail_skills, trait); }
+
+bool Actor::parseRetailTrait(const string &retail_skills, int trait) {
+	if(retail_skills.empty() || trait < 0 || trait >= 64)
+		return false;
+	// fields 26 / 27: trait masks (converter; absent in maps converted before them)
+	const char *p = retail_skills.c_str();
+	unsigned long v[28];
+	for(int i = 0; i < 28; i++) {
+		char *end = nullptr;
+		v[i] = strtoul(p, &end, 10);
+		if(end == p)
+			return false;
+		p = end;
+	}
+	return (v[26 + trait / 32] >> (trait % 32)) & 1;
+}
+
 bool Actor::retailNpcLuck(int &luck) const {
 	if(m_retail_skills.empty())
 		return false;
@@ -301,9 +319,14 @@ CritResult Actor::rollRetailCritical(const Actor &target, const Weapon &weapon, 
 			p.science = value;
 		if(retailNpcLuck(value))
 			p.crit_stat = value; // retail Critical Chance = LK (0x6088d0)
+		p.jinxed |= retailNpcTrait(retail_trait_jinxed);
 	}
 	if(trpg) {
 		p.jinxed |= hasEntry(trpg->traits, "Jinxed");
+	} else if(target.retailNpcTrait(retail_trait_jinxed)) {
+		p.jinxed = true;
+	}
+	if(trpg) {
 		p.target_unarmed = trpg->skills[(int)SkillId::unarmed];
 		p.target_melee = trpg->skills[(int)SkillId::melee];
 	} else {
