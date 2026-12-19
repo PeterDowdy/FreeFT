@@ -76,6 +76,9 @@ struct WeaponProto : public ProtoImpl<WeaponProto, ItemProto, ProtoId::weapon> {
 
 	float min_dmg = 0.0f;
 	float max_dmg = 0.0f;
+	// Retail 0-0 damage written in the table (uselessHeavy.ent, the Chauchat): the weapon hits
+	// for 0 before armour (BOS.exe 0x5d9930 scales the .ent Minimum / Maximum Damage). Quirk kept.
+	bool zero_damage = false;
 	int ap_single = 4;
 	int ap_burst = 5;
 	int ap_reload = 2;

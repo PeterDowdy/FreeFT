@@ -142,11 +142,13 @@ float retailRangePenalty(float distance, int perception, RetailRangeClass range_
 	// MEASURED (retail_lab/FINDINGS.md §4/8 and R2.4b), d = Euclidean distance in retail tiles:
 	//   rangePen = max(0, 6*d - K*PE - 4), K = 8 Short (MP5), 16 Long (hunting rifle),
 	//   20 Scoped (sniper rifle). Long PE5: 55 up to 14 tiles, 43 at 16, 7 at 22; PE8 d26 31.
-	//   Scoped PE5: 55 up to 16, 27 at 22, 3 at 26; PE8 d30 39. Only Long uses the Long value.
+	//   Scoped PE5: 55 up to 16, 27 at 22, 3 at 26; PE8 d30 39.
+	// BOS.exe 0x6165cc..0x616713 sets K/4 = 2 Short, 4 "Long", 5 "Scoped" or "OnlyLong", so
+	// Only Long uses the Scoped value (no retail weapon mode has it; not measurable).
 	int pe_coeff = 8;
-	if(range_class == RetailRangeClass::long_range || range_class == RetailRangeClass::only_long)
+	if(range_class == RetailRangeClass::long_range)
 		pe_coeff = 16;
-	else if(range_class == RetailRangeClass::scoped)
+	else if(range_class == RetailRangeClass::scoped || range_class == RetailRangeClass::only_long)
 		pe_coeff = 20;
 	// Light (FINDINGS R3.5; BOS.exe 0x61673e: the exe multiplies the whole free range,
 	// PE and weapon range terms together, by L) shrinks the free range.
@@ -159,6 +161,27 @@ float retailRangeModifier(float distance, int perception, RetailRangeClass range
 						  float light) {
 	return retailRangePenalty(distance, perception, range_class, light) -
 		   retailCloseBonus(distance, range_class);
+}
+
+float retailMinimumRange(RetailRangeClass range_class) {
+	// Weapon vfunc 0x6e4 = 0x5dbc30: 15.0 for an "OnlyLong" mode, else 0
+	return range_class == RetailRangeClass::only_long ? 15.0f : 0.0f;
+}
+
+bool retailTooClose(float distance, RetailRangeClass range_class) {
+	// 0x611470: flag 0x400 (CombatTooClose) when the minimum range > the distance (0x61bbc0,
+	// retail tiles)
+	return retailMinimumRange(range_class) > std::max(0.0f, distance) / world_units_per_retail_tile;
+}
+
+float retailLightLevel(const float ambient[3], const float sun[3], bool in_shadow,
+					   const float point_lights[3]) {
+	float sum = 0.0f;
+	for(int i = 0; i < 3; i++) {
+		float c = in_shadow ? ambient[i] : (ambient[i] + sun[i] * 2.0f) * (1.0f / 3.0f);
+		sum += c + point_lights[i];
+	}
+	return std::clamp(sum * 0.5f, 0.0f, 1.0f);
 }
 
 float retailLightFactor(bool night, int night_vision_ranks) {
