@@ -118,6 +118,11 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 	return true;
 }
 
+bool Actor::isAttackApproach() const {
+	return m_order && m_order->typeId() == OrderTypeId::move && m_order->followup() &&
+		   m_order->followup()->typeId() == OrderTypeId::attack;
+}
+
 bool Actor::isSentryWalkUp() const {
 	return m_order && m_order->typeId() == OrderTypeId::move &&
 		   static_cast<const MoveOrder *>(m_order.get())->m_sentry_walkup;

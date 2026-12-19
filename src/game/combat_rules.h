@@ -838,4 +838,10 @@ enum class AiReactionFire { disarm, hold, fire };
 AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,
 								  bool can_use, bool target_ok, int attack_flags);
 
+
+// fin20: a player's attack command out of reach (BOS.exe 0x546760): only a weapon whose mode
+// "Maximum Range" (mode +0x15, retail tiles; registered with default 1.0 at 0x5d875f, which
+// every melee / unarmed mode keeps) lies in (0.5, 3.0) first moves to the target
+bool retailCommandApproaches(float mode_range_tiles);
+
 }

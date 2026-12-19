@@ -1590,6 +1590,136 @@ int testBunkerVehicles(const string &map_name) {
 	return failures;
 }
 
+// fin20: a player's attack command on a target out of reach (BOS.exe 0x546760). A melee weapon
+// (mode range in (0.5, 3.0) retail tiles) first makes one move (0x546100 -> vfunc 0x464, run =
+// the command's run bit) to where the target stands at the click, then the queued attack
+// (0x54a610) runs; the move does not follow the target. Any other weapon is refused out of
+// range (0x54a980 -> 0x610d20 flag 0x10000000).
+int testFin20AttackCommand(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::ctb;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+	Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	Actor *target = nullptr;
+	for(int n = 0; actor && n < world->entityCount(); n++) {
+		Actor *a = world->refEntity<Actor>(n);
+		if(a && a != actor && !a->isDead() && !sp->isValidIndex(sp->findPC(a->ref())) &&
+		   (!target || distance(a->pos(), actor->pos()) < distance(target->pos(), actor->pos())))
+			target = a;
+	}
+	if(!actor || !target) {
+		check(false, "a squad member and a map unit");
+		state = saved_state;
+		return failures;
+	}
+	EntityRef ref = actor->ref(), tref = target->ref();
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++)
+			world->simulate(1.0 / 60.0);
+		actor = world->refEntity<Actor>(ref);
+		target = world->refEntity<Actor>(tref);
+	};
+	// keep the target still and out of the fight
+	target->setFactionId(0);
+	target->setOrder(POrder(new IdleOrder()), true);
+	auto placeTarget = [&](float tiles) {
+		for(int dir = 0; dir < 16; dir++) {
+			float ang = dir * 2.0f * 3.14159265f / 16.0f;
+			float3 want = actor->pos() + float3(std::cos(ang), 0.0f, std::sin(ang)) * tiles *
+											 world_units_per_retail_tile;
+			int3 spot;
+			if(!world->findClosestPos(spot, (int3)actor->pos(),
+									  IBox(int3(want), int3(want) + int3(1, 1, 1)), actor->ref()))
+				continue;
+			if(std::abs(distance(float3(spot), actor->pos()) - tiles * world_units_per_retail_tile) >
+			   world_units_per_retail_tile)
+				continue;
+			target->setPos(float3(spot));
+			target->fixPosition();
+			return true;
+		}
+		return false;
+	};
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	inv.unequipHand(0);
+	inv.unequipHand(1);
+	inv.setActiveHand(0);
+	if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref))
+		rpg->ap = rpg->max_ap = 100.0f;
+	float reach = actor->inventory().weapon().proto().retailModeRangeTiles(
+		*actor->validateAttackMode(none));
+	check(retailCommandApproaches(reach),
+		  format("punch Maximum Range % tiles: in the melee window (0.5, 3.0)", reach));
+	check(placeTarget(6.0f), "target put 6 tiles away");
+	float3 spot0 = target->pos();
+	auto command = [&](bool run) {
+		auto *order = new AttackOrder(none, tref);
+		order->m_player_command = true;
+		order->m_command_run = run;
+		world->sendOrder(order, ref);
+	};
+	command(false);
+	step(2);
+	check(actor->isAttackApproach() && !actor->retailRunFlag(),
+		  "punch, out of reach: one move (walking: run bit 0) with the attack queued");
+	// the target steps 6 tiles further: the move keeps going to where it stood at the click
+	float3 start = actor->pos();
+	check(placeTarget(12.0f), "target moves on to 12 tiles");
+	float3 spot1 = target->pos();
+	for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
+		step(1);
+	float d0 = distance(actor->pos(), spot0), d1 = distance(actor->pos(), spot1);
+	check(!actor->isAttackApproach() && d0 < d1 && d0 < 3.0f * world_units_per_retail_tile &&
+			  actor->currentOrder() != OrderTypeId::attack,
+		  format("the move ends by the click spot (% from it, % from the target), no tracking; "
+				 "the attack out of reach is refused (moved % units)",
+				 d0, d1, distance(start, actor->pos())));
+	// a running command sets the run flag (0x55d808 via the command's run bit)
+	command(true);
+	step(2);
+	bool can_run = actor->proto().simpleAnimId(Action::run, actor->stance()) != -1;
+	check(actor->isAttackApproach() && actor->retailRunFlag() == can_run,
+		  "run bit 1: the approach runs (when the unit can run)");
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+
+	// A ranged weapon out of range: no approach, the command is refused
+	ProtoIndex pidx = findProto("mp5", ProtoId::weapon);
+	if(pidx.isValid()) {
+		int wid = inv.add(Item(pidx), 1);
+		inv.equipHand(wid, 0, 1);
+		inv.setActiveHand(0);
+		float range = actor->inventory().weapon().proto().retailModeRangeTiles(
+			*actor->validateAttackMode(none));
+		check(!retailCommandApproaches(range),
+			  format("MP5 Maximum Range % tiles: outside the window", range));
+		float tiles = range + 6.0f;
+		if(placeTarget(tiles)) {
+			float3 before = actor->pos();
+			command(true);
+			step(3);
+			check(!actor->isAttackApproach() && actor->currentOrder() != OrderTypeId::track &&
+					  actor->currentOrder() != OrderTypeId::attack &&
+					  distance(before, actor->pos()) < 0.5f,
+				  format("MP5, target % tiles away: refused, no move", tiles));
+		} else
+			check(false, "a spot beyond MP5 range");
+	} else
+		check(false, "mp5 proto");
+	state = saved_state;
+	return failures;
+}
+
 // Retail arrival (BOS.exe 0x4f4fb0 -> 0x4f5a10 -> 0x4f6720) on any map: a 3-man squad arrives
 // on foot and in a Buggy / APC. Each arriving member takes the spawn slot of its list index
 // around the SpawnPoint and the ring search from there (never the slot cell itself), faces
@@ -1605,8 +1735,51 @@ int testArrivals(const string &map_name, bool verbose) {
 	auto &camp = SinglePlayerMode::campaignState();
 	auto saved = camp;
 	string lo = toLower(map_name);
-	if(lo.starts_with("tut")) // tutorials keep their pre-placed squad
-		return 0;
+	if(lo.starts_with("tut")) {
+		// fin20: a tutorial starts through the same mission start (0x637050 -> 0x4f4fb0) with
+		// an empty arrival list: nobody goes through 0x4f6720; the squad is the map's player-1
+		// units, each exactly where the map puts it (tut1: Rex; tut2a-c: two soldiers)
+		camp = CampaignState();
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		vector<const Trigger *> own;
+		for(int n = 0; n < world->entityCount(); n++)
+			if(const Trigger *tr = world->refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::spawn_zone && tr->tag().starts_with("player_char:"))
+				own.push_back(tr);
+		bool at_spots = sp && !own.empty() && sp->pcCount() == (int)own.size();
+		string where;
+		for(int i = 0; sp && i < sp->pcCount() && i < (int)own.size(); i++) {
+			const PlayableCharacter *pc = sp->pcAt(i);
+			const Actor *a = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+			FBox ob = own[i]->boundingBox();
+			float3 spot(ob.center().x, ob.min().y, ob.center().z);
+			at_spots &= a && distance(a->pos().xz(), spot.xz()) < 0.01f;
+			where += format(" %:(% %)", own[i]->tag().substr(12), a ? a->pos().x : -1, a ? a->pos().z : -1);
+		}
+		check(at_spots, format("tutorial squad = the map's % player-1 units at their spots;%",
+							   own.size(), where));
+		camp = saved;
+		return failures;
+	}
+	// fin20: mission21 / mission26 place their SpawnPoint without an EntPath; the arrival uses
+	// it like on every other map (retail position from the .mis frame, FreeFT (-4z, 4y, -4x) -
+	// map box minimum)
+	if(lo == "mission21.xml" || lo == "mission26.xml") {
+		camp = CampaignState();
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		const Trigger *spawn = sp ? world->refEntity<Trigger>(sp->arrivalSpawnZone()) : nullptr;
+		float3 want = lo == "mission21.xml" ? float3(735, 15, 353) : float3(437, 47, 648);
+		float3 got = spawn ? float3(spawn->boundingBox().center().x, spawn->boundingBox().min().y,
+									spawn->boundingBox().center().z) :
+							 float3(-1);
+		check(spawn && spawn->tag() == "SinglePlayerSpawn" && distance(got, want) < 0.01f,
+			  format("the retail SpawnPoint (no EntPath) is the arrival spawn: % (want %)", got, want));
+		camp = saved;
+	}
 	for(const char *vehicle : {"None (On Foot)", "Buggy", "APC"}) {
 		camp = CampaignState();
 		camp.squad_roster = {"Rex", "Farsight", "Stitch"};
@@ -1617,7 +1790,7 @@ int testArrivals(const string &map_name, bool verbose) {
 		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
 		const Trigger *spawn = sp ? world->refEntity<Trigger>(sp->arrivalSpawnZone()) : nullptr;
 		if(!spawn) {
-			check(sp && lo.starts_with("mission2"), "no spawn zone (synthesized)");
+			check(false, "no spawn zone");
 			break;
 		}
 		FBox sb = spawn->boundingBox();
@@ -3345,6 +3518,30 @@ int testMapReentry(const string &map_name) {
 		op.p1 = "mission_name_02";
 		if(sp2)
 			sp2->triggerVM().runAction(op, *world2, *sp2);
+		// fin20: ActionOpenMission only queues (campaign +0x101, 0x6a7c30); nothing opens until
+		// the squad talks to the General (0x5472d0 -> 0x477510 -> 0x6a7dd0)
+		check(state.visited_locations == vector<string>{"mission01.xml", "bunker01.xml"} &&
+				  !state.unlocked_missions.count("mission03.xml") &&
+				  !state.unlocked_missions.count("mission02.xml") &&
+				  state.pending_open_missions ==
+					  vector<string>{"mission_name_03", "mission_name_02"},
+			  format("Open Mission queues: list %, pending %", joinStrings(state.visited_locations),
+					 joinStrings(state.pending_open_missions)));
+		{
+			bool ok = SinglePlayerMode::saveCampaignSlot(slot, "bunker01.xml");
+			auto before = state.pending_open_missions;
+			state.pending_open_missions.clear();
+			string lm;
+			ok = ok && SinglePlayerMode::loadCampaignSlot(slot, lm);
+			check(ok && state.pending_open_missions == before,
+				  "the queued missions are saved with the campaign");
+		}
+		auto opened = applyPendingOpenMissions(state);
+		check(opened == vector<string>{"mission_name_03", "mission_name_02"} &&
+				  state.pending_open_missions.empty() &&
+				  state.unlocked_missions.count("mission03.xml") &&
+				  state.unlocked_missions.count("mission02.xml"),
+			  "talking to the General opens them in action order and clears the queue");
 		auto world3 = enter("mission03.xml");
 		check(state.visited_locations == vector<string>{"mission01.xml", "bunker01.xml",
 														"mission03.xml", "mission02.xml"},
@@ -3411,6 +3608,7 @@ int main(int argc, char **argv) {
 			printf("Retail item checks on %s:\n", argv[a + 1]);
 			int failures = testRetailItems(argv[a + 1]);
 			failures += testFin19bSentry(argv[a + 1]);
+			failures += testFin20AttackCommand(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--teams") == 0 && a + 1 < argc) {
@@ -3462,7 +3660,7 @@ int main(int argc, char **argv) {
 				for(auto &m : discoverMaps(fs::path(res_mgr.dataPath()) / "maps"))
 					if(m.ends_with(".xml") && m.find(".mod") == string::npos &&
 					   (m.rfind("mission", 0) == 0 || m.rfind("Mission", 0) == 0 ||
-						m.rfind("bunker", 0) == 0))
+						m.rfind("bunker", 0) == 0 || m.rfind("tut", 0) == 0))
 						maps.push_back(m);
 			} else
 				maps.push_back(argv[a + 1]);

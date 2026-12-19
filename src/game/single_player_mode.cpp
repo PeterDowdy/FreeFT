@@ -956,6 +956,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "  <uncovered_mission>" << xmlEscape(um) << "</uncovered_mission>\n";
 	for(const auto &vl : state.visited_locations)
 		file << "  <visited_location>" << xmlEscape(vl) << "</visited_location>\n";
+	for(const auto &pm : state.pending_open_missions)
+		file << "  <pending_open_mission>" << xmlEscape(pm) << "</pending_open_mission>\n";
 	file << "</campaign>\n";
 	return file.good();
 }
@@ -1460,6 +1462,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		} else if(extractXmlTag(line, "uncovered_mission", val)) {
 			if(!val.empty())
 				loaded.uncovered_missions.insert(std::move(val));
+		} else if(extractXmlTag(line, "pending_open_mission", val)) {
+			if(!val.empty())
+				loaded.pending_open_missions.push_back(std::move(val));
 		} else if(extractXmlTag(line, "visited_location", val)) {
 			if(!val.empty())
 				noteLocationVisited(loaded, val);
@@ -2014,6 +2019,8 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	// its vehicle on mission maps too.
 	if(!is_tut && !is_mid_mission_restore)
 		placeArrivingSquad(true);
+	else if(is_tut && !is_mid_mission_restore)
+		placeTutorialSquad();
 
 	if(!m_vehicle_initialized && !campaignState().vehicle.empty() &&
 	   campaignState().vehicle != "None (On Foot)") {
@@ -4478,7 +4485,8 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 		}
 		auto ord = actor->currentOrder();
 		if(aa.issued) {
-			if(ord && *ord == OrderTypeId::attack) {
+			// (or the commanded attack's approach move, 0x546100)
+			if(ord && (*ord == OrderTypeId::attack || actor->isAttackApproach())) {
 				aa.issued = false;
 			} else if((aa.wait += time_diff) > 1.0) {
 				it = m_auto_attacks.erase(it); // the order was refused
@@ -4489,7 +4497,7 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 		}
 		// (the sentry walking up to this commanded melee target, 0x53e58d)
 		if(ord && (*ord == OrderTypeId::attack || *ord == OrderTypeId::get_hit ||
-				   actor->isSentryWalkUp())) {
+				   actor->isSentryWalkUp() || actor->isAttackApproach())) {
 			++it;
 			continue;
 		}
@@ -6271,6 +6279,29 @@ void SinglePlayerMode::placeBunkerVehicles() {
 	}
 }
 
+void SinglePlayerMode::placeTutorialSquad() {
+	// Retail starts a tutorial through the mission start 0x637050 like any map, but the
+	// player's arrival list is empty: 0x4f4fb0 picks the SpawnPoint (tut2a-c) or, with none
+	// (tut1), only centres the view on the first player-1 unit, and 0x4f5a10 places nobody.
+	// The squad is the units the map holds for player 1, each at its map position.
+	vector<const Trigger *> own;
+	for(auto ref : m_pc_spawn_zones)
+		if(const Trigger *tr = m_world.refEntity<Trigger>(ref);
+		   tr && tr->tag().starts_with("player_char:"))
+			own.push_back(tr);
+	if(own.empty())
+		return;
+	for(int i = 0; i < pcCount(); i++) {
+		PlayableCharacter *p = pcAt(i);
+		Actor *a = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
+		if(!a || i >= (int)own.size())
+			continue;
+		FBox ob = own[i]->boundingBox();
+		a->setPos(float3(ob.center().x, ob.min().y, ob.center().z));
+		a->fixPosition();
+	}
+}
+
 void SinglePlayerMode::placeArrivingSquad(bool with_vehicle) {
 	// Arrival (BOS.exe 0x4f4fb0 -> 0x4f5a10 -> 0x4f6720), the one path for every map: the
 	// arriving entities (squad members, and the vehicle with its riders) are sorted by vfunc
@@ -7278,6 +7309,23 @@ void noteLocationVisited(CampaignState &cs, Str map_or_key) {
 	if(std::find(cs.visited_locations.begin(), cs.visited_locations.end(), map) ==
 	   cs.visited_locations.end())
 		cs.visited_locations.push_back(std::move(map));
+}
+
+vector<string> applyPendingOpenMissions(CampaignState &cs) {
+	vector<string> opened;
+	for(const auto &key : cs.pending_open_missions) {
+		const retail::Location *loc = retail::findLocationByKey(key);
+		string map = retail::mapForKey(key);
+		if(!loc && map.empty())
+			continue; // 0x6a61e0 finds no record: nothing happens
+		// 0x6a7dd0: State 2 (Visited) and 0x6a87d0 (the location list)
+		cs.uncovered_missions.erase(!map.empty() ? map : key);
+		if(cs.unlocked_missions.insert(!map.empty() ? map : key).second)
+			opened.push_back(key);
+		noteLocationVisited(cs, key);
+	}
+	cs.pending_open_missions.clear();
+	return opened;
 }
 
 bool mapKeepsState(Str map_name) {

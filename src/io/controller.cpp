@@ -4704,6 +4704,17 @@ void Controller::onInput(const InputEvent &event) {
 		auto makeAttack = [&](const Actor *a, Maybe<AttackMode> m, auto target) {
 			auto *order = new AttackOrder(m, target);
 			order->m_kick_special = kickSpecial(a, m);
+			// Retail attack command (0x546760): its run bit (+0x17 bit 0) drives the approach
+			// move. FreeFT takes it from the RUN MODE option (Shift picks the alternate attack).
+			order->m_player_command = true;
+			if(a) {
+				const SoldierRPG *rpg = singlePlayerMode() ?
+											singlePlayerMode()->soldierRPGForEntity(a->ref()) :
+											nullptr;
+				order->m_command_run =
+					m_config.run_mode >= 2 ||
+					(m_config.run_mode == 1 && a->stance() == Stance::stand && !(rpg && rpg->sneaking));
+			}
 			if(a == actor && use_hand >= 0)
 				order->m_hand = use_hand;
 			return order;

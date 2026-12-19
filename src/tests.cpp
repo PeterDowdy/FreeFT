@@ -5557,6 +5557,60 @@ static void testFin19bSentrySave() {
 	state = saved;
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin20AttackCommandOpenMission() {
+	printf("Testing fin20 attack command approach (0x546760) and Open Mission queue (0x6a7c30)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	// 0x546760: only a mode "Maximum Range" strictly inside (0.5, 3.0) tiles approaches
+	CHECK(retailCommandApproaches(1.0f) && retailCommandApproaches(2.9f));
+	CHECK(!retailCommandApproaches(0.5f) && !retailCommandApproaches(3.0f) &&
+		  !retailCommandApproaches(25.0f));
+	// The command and its run bit (+0x17 bit 0) survive the order stream (flags bit 128)
+	{
+		AttackOrder order(AttackMode::punch, float3(1, 2, 3));
+		order.m_player_command = true;
+		order.m_command_run = true;
+		order.m_hand = 1;
+		auto saver = memorySaver();
+		order.save(saver);
+		auto loader = memoryLoader(saver.data());
+		AttackOrder loaded(loader);
+		CHECK(loaded.m_player_command && loaded.m_command_run && loaded.m_hand == 1);
+		AttackOrder walk(none, float3(0, 0, 0));
+		walk.m_player_command = true;
+		auto saver2 = memorySaver();
+		walk.save(saver2);
+		auto loader2 = memoryLoader(saver2.data());
+		AttackOrder loaded2(loader2);
+		CHECK(loaded2.m_player_command && !loaded2.m_command_run);
+		AttackOrder ai(none, float3(0, 0, 0));
+		auto saver3 = memorySaver();
+		ai.save(saver3);
+		auto loader3 = memoryLoader(saver3.data());
+		AttackOrder loaded3(loader3);
+		CHECK(!loaded3.m_player_command && !loaded3.m_command_run);
+	}
+	// Open Mission only queues (campaign +0x101); the queue is saved with the campaign
+	fs::create_directories("data/saves");
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state = CampaignState();
+	state.pending_open_missions = {"mission_name_03", "mission_name_02"};
+	string slot = "fin20 open mission queue";
+	CHECK(SinglePlayerMode::saveCampaignSlot(slot, "bunker01.xml"));
+	state = CampaignState();
+	string map;
+	CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "bunker01.xml");
+	CHECK((state.pending_open_missions == vector<string>{"mission_name_03", "mission_name_02"}));
+	// An unknown name opens nothing, and the queue empties either way (0x477510 pops it all)
+	state.pending_open_missions = {"no_such_mission_name"};
+	auto opened = applyPendingOpenMissions(state);
+	CHECK(opened.empty() && state.pending_open_missions.empty() && state.unlocked_missions.empty());
+	std::error_code ec;
+	fs::remove(saveFilePath(slot), ec);
+	state = saved;
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5652,6 +5706,7 @@ int main() {
 	testFin18SayVisibility();
 	testFin19aListSpawnedArrival();
 	testFin19bSentrySave();
+	testFin20AttackCommandOpenMission();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

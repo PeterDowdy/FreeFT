@@ -457,6 +457,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void setRetailRunFlag(bool run) { m_retail_run = run; }
 	// The current order is the SentryAI walk-up to a commanded melee target (0x53e58d)
 	bool isSentryWalkUp() const;
+	// fin20: moving to a melee target before a commanded attack (retail 0x546760 -> 0x546100
+	// then the queued attack 0x54a610)
+	bool isAttackApproach() const;
 
 	const FBox shootingBox(const Weapon &weapon) const override;
 	float accuracy(const Weapon &weapon) const override;

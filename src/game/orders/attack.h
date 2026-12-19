@@ -34,6 +34,14 @@ class AttackOrder : public OrderImpl<AttackOrder, OrderTypeId::attack> {
 	// at its own location (+0x1b5, 0x53df00 -> 0x54a980 arg 3), e.g. the aimed Torso (zone 6).
 	int m_aim_zone = -1;
 
+	// A player's attack command (retail 0x546760). Out of reach, a melee weapon (retail range
+	// in (0.5, 3.0) tiles) first moves to where the target stands at the click (0x546100: one
+	// move, run = the command's run bit +0x17 bit 0), then attacks; any other weapon is refused
+	// (0x54a980 -> 0x610d20 0x10000000, "Target out of range."). Other attack orders (AI, the
+	// CTB persistent attack) keep FreeFT's tracking approach.
+	bool m_player_command = false;
+	bool m_command_run = false;
+
 	int m_burst_mode;
 	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); saved with
 	// the order, so a burst cut by a save/load resumes with the same planned outcome.
