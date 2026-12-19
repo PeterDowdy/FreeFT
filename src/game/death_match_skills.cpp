@@ -65,11 +65,13 @@ DeathMatchServer::MpXpState &DeathMatchServer::mpXp(const PCIndex &idx) {
 	auto key = std::make_pair(idx.client_id, idx.pc_id);
 	auto it = m_pc_xp.find(key);
 	if(it == m_pc_xp.end()) {
-		int sheet_xp = 0;
+		CustomSoldierDef sheet;
+		sheet.xp = 0;
+		sheet.levels_since_perk = SoldierRPG().levels_since_perk;
 		if(auto dit = m_soldier_defs.find(idx.client_id);
 		   dit != m_soldier_defs.end() && idx.pc_id >= 0 && idx.pc_id < (int)dit->second.size())
-			sheet_xp = dit->second[idx.pc_id].xp;
-		it = m_pc_xp.emplace(key, newMpXpState(sheet_xp)).first;
+			sheet = dit->second[idx.pc_id];
+		it = m_pc_xp.emplace(key, newMpXpState(sheet)).first;
 	}
 	return it->second;
 }
@@ -100,6 +102,14 @@ int DeathMatchServer::applyMpXP(MpXpState &st, const SoldierRPG &sheet, int amou
 		levels++;
 	}
 	return levels;
+}
+
+DeathMatchServer::MpXpState DeathMatchServer::newMpXpState(const CustomSoldierDef &sheet) {
+	MpXpState st = newMpXpState(sheet.xp);
+	st.skill_points = max(0, sheet.skill_points);
+	st.perk_points = max(0, sheet.perk_points);
+	st.levels_since_perk = max(0, sheet.levels_since_perk);
+	return st;
 }
 
 DeathMatchServer::MpXpState DeathMatchServer::newMpXpState(int sheet_xp) {

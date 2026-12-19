@@ -41,6 +41,9 @@ struct CustomSoldierDef {
 	vector<int> item_counts, item_values;
 	// Experience carried between MP maps (net.allowXP, 1.27)
 	int xp = 0;
+	// Unspent level-up points and the levSincePerk counter (the MP review sheet's Level +,
+	// game/mp_char_sheet.h); a new character's counter starts at 1 (exe 0x607bf9)
+	int skill_points = 0, perk_points = 0, levels_since_perk = 1;
 	// HAND 1 / HAND 2 of the MP equip screen (retail Actor Hand1 / Hand2 hold any item stack:
 	// weapon, kit, stimpaks, grenades ...): indices into `items`, -1 an empty hand. Without
 	// explicit_hands the first two weapons of `items` are the hands (premade kits).
