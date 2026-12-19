@@ -359,6 +359,9 @@ struct MatchChecks {
 	bool chem_used = false, chem_replicated = false, chem_crash = false, chem_ended = false;
 	bool book_used = false, book_replicated = false, trap_set = false, trap_disarmed = false;
 	int chem_hp_failures = 0, chem_trap_tries = 0;
+	// fin18: a chem and a book used straight from the backpack (inventory screen)
+	bool pack_chem_used = false, pack_book_used = false;
+	int pack_skill0 = 0, pack_count0 = 0;
 	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
 	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
 	std::set<EntityRef> kits_verified;
@@ -423,6 +426,14 @@ namespace {
 				return true;
 		return false;
 	}
+	int packCount(const Actor &actor, const char *id) {
+		int n = 0;
+		const auto &inv = actor.inventory();
+		for(int k = 0; k < inv.size(); k++)
+			if(inv[k].item.id() == id)
+				n += inv[k].count;
+		return n;
+	}
 	const TimedEffect *findDose(const SoldierRPG *rpg, const char *id) {
 		if(rpg)
 			for(auto &e : rpg->timed_effects)
@@ -432,8 +443,8 @@ namespace {
 	}
 }
 
-void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, const GameClient &cur,
-				MatchChecks &c) {
+void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, World &cworld,
+				const GameClient &cur, MatchChecks &c) {
 	Actor *actor = c.chem_ref ? sworld.refEntity<Actor>(c.chem_ref) : nullptr;
 	if(c.chem_phase > 0 && (!actor || actor->isDead() || actor->isDying())) {
 		c.chem_phase = 0; // the soldier died: start again with another one
@@ -449,6 +460,8 @@ void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, con
 			return;
 		c.chem_ref = actor->ref();
 		c.chem_phase = c.chem_used ? (c.book_used ? (c.trap_set ? 7 : 6) : 4) : 1;
+		if(c.trap_disarmed)
+			c.chem_phase = c.pack_chem_used ? (c.pack_book_used ? 13 : 11) : 9;
 		c.chem_wait = 0;
 		c.chem_sends = 0;
 	}
@@ -561,6 +574,44 @@ void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, con
 		else if(c.chem_sends >= 10)
 			c.chem_phase = 9;
 		break;
+	case 9: // fin18: Mentats into the backpack, used from there (kClientMsgUseBackpackItem)
+	case 11: { // then First Aid Book from the backpack
+		const char *id = c.chem_phase == 9 ? "mentats" : "first_aid_book";
+		ProtoIndex pidx = findProto(id, ProtoId::other);
+		auto &inv = const_cast<ActorInventory &>(actor->inventory());
+		if(!pidx.isValid() || inv.add(Item(pidx), 1) == -1) {
+			c.chem_phase = 13;
+			break;
+		}
+		actor->replicate();
+		c.pack_count0 = packCount(*actor, id);
+		c.pack_skill0 = def->skills[(int)SkillId::first_aid];
+		c.chem_phase++;
+		c.chem_wait = c.chem_sends = 0;
+		break;
+	}
+	case 10:
+	case 12: {
+		bool chem = c.chem_phase == 10;
+		const char *id = chem ? "mentats" : "first_aid_book";
+		bool done = chem ? findDose(live, "mentats") != nullptr :
+						   def->skills[(int)SkillId::first_aid] > c.pack_skill0 ||
+							   (c.pack_skill0 >= 100 && packCount(*actor, id) < c.pack_count0);
+		if(done) {
+			(chem ? c.pack_chem_used : c.pack_book_used) = true;
+			c.chem_phase = chem ? 11 : 13;
+		} else if(c.chem_wait++ % 40 == 0 && c.chem_sends < 8) {
+			// the client's copy of the unit: the stack index the inventory screen would use
+			const Actor *ca = cworld.refEntity<Actor>(c.chem_ref);
+			ProtoIndex pidx = findProto(id, ProtoId::other);
+			int idx = ca && pidx.isValid() ? ca->inventory().find(Item(pidx)) : -1;
+			if(idx != -1)
+				dmc.sendUseBackpackItem(c.chem_ref, idx, id);
+			c.chem_sends++;
+		} else if(c.chem_sends >= 8 && c.chem_wait % 40 == 0)
+			c.chem_phase = chem ? 11 : 13;
+		break;
+	}
 	default:
 		break;
 	}
@@ -1103,7 +1154,8 @@ int main(int argc, char **argv) {
 							if(opts.chems && i == 0 && cur && server_world && tick >= 240)
 								if(auto *dms = dynamic_cast<DeathMatchServer *>(
 									   server_world->gameMode()))
-									driveChems(*dms, *server_world, *dmc, *cur, checks);
+									driveChems(*dms, *server_world, *dmc, *slot.world, *cur,
+											   checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -1370,6 +1422,8 @@ int main(int argc, char **argv) {
 				check_failures.push_back("the book did not raise Pilot on the game sheet");
 			if(!checks.trap_set || !checks.trap_disarmed)
 				check_failures.push_back("the set trap was not disarmed with the Traps skill");
+			if(!checks.pack_chem_used || !checks.pack_book_used)
+				check_failures.push_back("a chem / book from the backpack was not used");
 		}
 		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
 			check_failures.push_back("a Say: did not reach the other players' views");
@@ -1450,6 +1504,9 @@ int main(int argc, char **argv) {
 				   (int)checks.chem_used, (int)checks.chem_replicated, (int)checks.chem_crash,
 				   (int)checks.chem_ended, (int)checks.book_used, (int)checks.book_replicated,
 				   (int)checks.trap_set, (int)checks.trap_disarmed);
+		if(opts.chems)
+			printf("Backpack use:       mentats used=%d; book used=%d\n",
+				   (int)checks.pack_chem_used, (int)checks.pack_book_used);
 		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
 			   checks.level_checks);
 		if(opts.hosted)

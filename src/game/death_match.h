@@ -237,6 +237,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// Use of the item in a hand ([ / ], useHand1 / useHand2 0x49efa0): traps are set (Traps roll
 	// 0x5cf330), the detonator sets off the user's trigger traps
 	string useMpHandItem(int client_id, EntityRef user, int hand);
+	// Use of a backpack item from the inventory screen (double-click / USE, as SP's
+	// useRetailItem): chems, drinks, food, books and stimpaks straight from the backpack stack
+	// `inv_idx` (its proto id must be `proto_id`), through useMpConsumable
+	string useMpBackpackItem(int client_id, EntityRef user, int inv_idx, const string &proto_id);
 	// Level-up spending of one soldier (skill raises, perks) sent by the character screen
 	string mpLevelUp(int client_id, EntityRef pc, MemoryStream &actions);
 	// The unit's live sheet (blk1): the soldier sheet plus its running retail timed effects
@@ -455,8 +459,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// The live sheet of a unit, created / rebuilt from its soldier sheet (level-up spending,
 	// books) with the running effects re-applied; null for a unit without a sheet
 	SoldierRPG *mpLiveSheetFor(EntityRef);
-	// Chems, drinks, food and books from a hand (useRetailConsumable / retailBookGain, as SP)
-	string useMpConsumable(int client_id, Actor &actor, int hand);
+	// Chems, drinks, food and books from a hand, or (inv_idx >= 0) from that backpack stack
+	// (useRetailConsumable / retailBookGain, as SP)
+	string useMpConsumable(int client_id, Actor &actor, int hand, int inv_idx = -1);
 	// Advances every unit's timed effects by the world clock's game time
 	void tickMpEffects();
 	i64 m_effects_clock = -1;
@@ -619,6 +624,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	void sendSteal(EntityRef thief, EntityRef victim, int inv_idx, int count, bool plant);
 	// Use of a hand item ([ / ]): DeathMatchServer::useMpHandItem
 	void sendUseHandItem(EntityRef user, int hand);
+	// Use of a backpack item (inventory screen): DeathMatchServer::useMpBackpackItem
+	void sendUseBackpackItem(EntityRef user, int inv_idx, const string &proto_id);
 	// Level-up spending: kind 0 raises skill `skill`, kind 1 takes perk `perk`
 	struct LevelUpAction {
 		int kind = 0, skill = -1;

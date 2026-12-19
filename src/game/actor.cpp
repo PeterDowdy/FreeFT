@@ -15,6 +15,7 @@
 #include "game/game_mode.h"
 #include "game/item.h"
 #include "game/projectile.h"
+#include "game/retail_visibility.h"
 #include "game/sprite.h"
 #include "game/tile.h"
 #include "game/weapon.h"
@@ -644,19 +645,8 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 	if(dist > max_distance)
 		return false;
 
-	if(const auto *sp = SinglePlayerMode::activeInstance()) {
-		if(target->typeId() == EntityId::actor &&
-		   static_cast<const Actor *>(target)->factionId() != m_faction_id) {
-			if(sp->sneakHidden(this, target_ref))
-				return false;
-		}
-	} else if(target->typeId() == EntityId::actor) {
-		// MP: a sneaking enemy stays unseen until the server's detection check (BOS.exe
-		// Sneak::Update 0x5a1fe0, every 5 s) reveals it and ends the sneak
-		const Actor *ta = static_cast<const Actor *>(target);
-		if(ta->mpSneaking() && world() && mpEnemies(*world(), *this, *ta))
-			return false;
-	}
+	if(sneakHiddenFrom(*target))
+		return false;
 
 	if(dist > feel_distance && !isInsideFrustum(eye_pos, asXZY(dir(), 0.0f), 0.1f, target_box))
 		return false;
@@ -666,6 +656,63 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 
 	return world()->isVisible(eye_pos, target_ref, ref(),
 							  target->typeId() == EntityId::actor ? 4 : 3);
+}
+
+bool Actor::sneakHiddenFrom(const Entity &target) const {
+	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+		if(target.typeId() == EntityId::actor &&
+		   static_cast<const Actor &>(target).factionId() != m_faction_id) {
+			if(sp->sneakHidden(this, target.ref()))
+				return true;
+		}
+	} else if(target.typeId() == EntityId::actor) {
+		// MP: a sneaking enemy stays unseen until the server's detection check (BOS.exe
+		// Sneak::Update 0x5a1fe0, every 5 s) reveals it and ends the sneak
+		const Actor &ta = static_cast<const Actor &>(target);
+		if(ta.mpSneaking() && world() && mpEnemies(*world(), *this, ta))
+			return true;
+	}
+	return false;
+}
+
+int Actor::currentPerception() const {
+	int per = 0;
+	string race;
+	if(const auto *sp = SinglePlayerMode::activeInstance()) {
+		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+			per = rpg->per;
+			race = rpg->race;
+		} else if(retailNpcPerception(per)) {
+			return per;
+		} else {
+			return 0;
+		}
+	} else if(const SoldierRPG *sheet = combatSheet()) { // MP server: the live sheet
+		per = sheet->per;
+		race = sheet->race;
+	} else {
+		const World *w = world();
+		const auto *dmc = w ? dynamic_cast<const DeathMatchClient *>(w->gameMode()) : nullptr;
+		const auto *pc = dmc ? dmc->pcSheet(ref()) : nullptr;
+		if(!pc)
+			return 0;
+		per = pc->def.special[1] + pc->special_delta[1];
+		race = pc->def.race;
+	}
+	per += m_inventory.armour().proto().effect("perception");
+	return clamp(per, 1, retail::raceRules(race).stat_max[1] + 2);
+}
+
+bool Actor::senses(EntityRef target_ref) {
+	const auto *target = dynamic_cast<const ThinkingEntity *>(refEntity(target_ref));
+	if(!target || isDead() || target->isDead() || target == this || sneakHiddenFrom(*target))
+		return false;
+	auto feet = [](const FBox &b) { return float3(b.center().x, b.y(), b.center().z); };
+	float3 from = feet(boundingBox()), to = feet(target->boundingBox());
+	// Cheap reject before the sheet lookup: Perception is at most 20 here
+	if(!retailSenses(from, to, 20))
+		return false;
+	return retailSenses(from, to, currentPerception());
 }
 
 //TODO: move to actorinventory (part at least)

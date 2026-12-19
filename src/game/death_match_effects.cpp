@@ -177,11 +177,14 @@ void DeathMatchServer::mpStatsChanged(Actor &actor) {
 	actor.replicate();
 }
 
-string DeathMatchServer::useMpConsumable(int client_id, Actor &actor, int hand) {
+string DeathMatchServer::useMpConsumable(int client_id, Actor &actor, int hand, int inv_idx) {
 	auto &inv = const_cast<ActorInventory &>(actor.inventory());
-	if(inv.handEmpty(hand) || inv.handItem(hand).type() != ItemType::other)
+	bool from_pack = inv_idx >= 0;
+	if(from_pack ? inv_idx >= inv.size() || inv[inv_idx].item.type() != ItemType::other :
+				   inv.handEmpty(hand) || inv.handItem(hand).type() != ItemType::other)
 		return "";
-	const auto &proto = static_cast<const OtherItemProto &>(inv.handItem(hand).proto());
+	const Item used = from_pack ? inv[inv_idx].item : inv.handItem(hand);
+	const auto &proto = static_cast<const OtherItemProto &>(used.proto());
 	bool is_book = !proto.book_skill.empty();
 	bool is_consumable = proto.isRetailConsumable() && isOneOf(proto.category, "drug", "drink", "food");
 	if(!is_book && !is_consumable)
@@ -199,7 +202,10 @@ string DeathMatchServer::useMpConsumable(int client_id, Actor &actor, int hand) 
 	// The use-item ActionTypes cost (as SP's chems and books)
 	if(!chargeMpAP(client_id, actor, float(ap_cost::useConsumable()), false))
 		return "";
-	inv.consumeHand(hand, 1);
+	if(from_pack)
+		inv.remove(inv_idx, 1);
+	else
+		inv.consumeHand(hand, 1);
 	actor.replicate();
 	PCIndex idx = findPC(actor.ref());
 

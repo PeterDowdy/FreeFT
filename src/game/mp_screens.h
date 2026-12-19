@@ -121,7 +121,10 @@ string mpConnectFailedText();
 // A client (0x632fe2) whose world has that unit calls ClientWindow 0x4776e0, which shows the
 // text as floating text over the unit (0x4a0420: only when the unit is on screen, 0x4a0180,
 // and drawn: entity flags +0xb2 0x10 set / 0x20 clear) in the speaker's colour; without the
-// unit the line goes to the chat log as plain chat (0x6330a0).
+// unit the line goes to the chat log as plain chat (0x6330a0). 0x10 is "drawn in this view"
+// and 0x20 "only sensed" (fin18, game/retail_visibility.h): a unit the squad senses within
+// 1.2 x PE tiles but has no line of sight to is drawn without the text.
+// `speaker_visible` = WorldViewer::isEntitySeen.
 enum class MpSayShow { label, chat_line, nothing };
 inline MpSayShow mpSayShow(bool speaker_exists, bool speaker_visible) {
 	return !speaker_exists ? MpSayShow::chat_line :

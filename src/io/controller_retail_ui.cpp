@@ -331,9 +331,10 @@ void Controller::drawCombatPopups(Canvas2D &canvas) const {
 		const Actor *a = m_world->refEntity<Actor>(p.target);
 		if(!a)
 			continue;
-		// A Say: shows only while this view draws the speaker (mpSayShow)
+		// A Say: shows only while this view draws the speaker as seen, not only sensed
+		// (mpSayShow; retail 0x4776e0: +0xb2 0x10 set and 0x20 clear)
 		if(p.is_say &&
-		   mpSayShow(true, m_viewer.isEntityShown(p.target)) != MpSayShow::label)
+		   mpSayShow(true, m_viewer.isEntitySeen(p.target)) != MpSayShow::label)
 			continue;
 		FBox bbox = a->boundingBox();
 		float3 top((bbox.x() + bbox.ex()) * 0.5f, bbox.ey(), (bbox.z() + bbox.ez()) * 0.5f);
