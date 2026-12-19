@@ -127,13 +127,15 @@ bool MpEquipScreen::placeInSlot(game::CustomSoldierDef &def, int idx, int slot) 
 		// ARMOR: the first armour of the list
 		auto hands = game::mpSoldierHands(def);
 		string item = items[idx];
+		int count = idx < (int)def.item_counts.size() ? def.item_counts[idx] : 0;
+		int value = idx < (int)def.item_values.size() ? def.item_values[idx] : 0;
 		game::mpEraseSoldierItem(def, idx);
 		if(!def.explicit_hands) { // keep the shown hands when the order changes
 			def.explicit_hands = true;
 			for(int h = 0; h < 2; h++)
 				def.hands[h] = hands[h] == -1 ? -1 : hands[h] > idx ? hands[h] - 1 : hands[h];
 		}
-		items.insert(items.begin(), item);
+		game::mpInsertSoldierItem(def, 0, item, count, value);
 		for(int &h : def.hands)
 			h = h == -1 ? -1 : h + 1;
 		return true;
@@ -330,6 +332,8 @@ bool MpEquipScreen::handleInput(const InputEvent &event) {
 					s.hands[m_press.index] = -1;
 				} else {
 					string item = s.items[from_index];
+					int count = from_index < (int)s.item_counts.size() ? s.item_counts[from_index] : 0;
+					int value = from_index < (int)s.item_values.size() ? s.item_values[from_index] : 0;
 					auto hands = game::mpSoldierHands(s);
 					game::mpEraseSoldierItem(s, from_index);
 					if(!s.explicit_hands) {
@@ -338,7 +342,7 @@ bool MpEquipScreen::handleInput(const InputEvent &event) {
 							s.hands[h] = hands[h] == -1 ? -1 :
 										 hands[h] > from_index ? hands[h] - 1 : hands[h];
 					}
-					s.items.push_back(item);
+					game::mpInsertSoldierItem(s, (int)s.items.size(), item, count, value);
 				}
 				m_changed = true;
 			}
