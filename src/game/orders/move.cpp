@@ -71,6 +71,9 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 		animate(m_action);
 	}
 	if(event == EntityEvent::step) {
+		// Retail 0x55bf81: a badly wounded unit drips blood on 11 % of its steps
+		if(!isClient() && world())
+			world()->bloodFx().onWoundedStep(*this, world()->currentTime());
 		SurfaceId standing_surface = surfaceUnder();
 		playSound(m_proto.step_sounds[m_stance][standing_surface], pos());
 	}

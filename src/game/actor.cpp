@@ -454,6 +454,9 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		m_hit_points -= int(damage);
 		if(!isClient())
 			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);
+		// Retail Actor::TakeDamage 0x54c910: hit spurt + blood drops (blood_fx.h)
+		if(!isClient() && world())
+			world()->bloodFx().onActorHit(*this, damage, force, world()->currentTime());
 	}
 
 	if(m_hit_points <= 0) {

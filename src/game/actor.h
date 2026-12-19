@@ -215,6 +215,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &target_pos) const;
 	// Living target (retail vtable+0x100): not a robot, turret or vehicle
 	bool isOrganic() const;
+	// Retail death blood pool (blood_fx.h)
+	void spawnDeathPool() const;
 	// Retail critical hits (crit_table.h): rolls the general table (and the HtH table for
 	// melee / unarmed attacks) against `target`. Result has any() == false when no crit.
 	CritResult rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,

@@ -10,6 +10,7 @@
 #include "game/tile_map.h"
 #include "game/trigger.h"
 #include "navi_map.h"
+#include "game/blood_fx.h"
 
 namespace game {
 
@@ -60,6 +61,9 @@ class World {
 	void simulate(double time_diff);
 
 	void updateNaviMap(bool full_recompute);
+
+	// Retail CombatFX blood (local visuals, see blood_fx.h)
+	BloodFx &bloodFx() const { return m_blood_fx; }
 
 	double timeDelta() const { return m_time_delta; }
 	double currentTime() const { return m_current_time; }
@@ -160,6 +164,7 @@ class World {
 	EntityMap &m_entity_map;
 
 	vector<NaviMap> m_navi_maps;
+	mutable BloodFx m_blood_fx;
 
 	vector<pair<Dynamic<Entity>, int>> m_replace_list;
 

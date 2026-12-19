@@ -1,6 +1,7 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/blood_fx.h"
 #include "game/actor.h"
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
@@ -2532,6 +2533,25 @@ static void testUi9LeaderDeathFailure() {
 	CHECK(!vm.hasUiRequests());
 	g_passed++; printf("  PASS\n"); }
 
+static void testWorld9BloodFx() {
+	printf("World9 retail blood fx...\n");
+	using namespace game;
+	// 0x54cb34: n = clamp(int(ln(damage * 0.5)), 1, 10), x2 at Maximum Blood
+	CHECK(BloodFx::dropCount(3, 2) == 1);
+	CHECK(BloodFx::dropCount(10, 2) == 1);  // ln 5 = 1.6
+	CHECK(BloodFx::dropCount(20, 2) == 2);  // ln 10 = 2.3
+	CHECK(BloodFx::dropCount(50, 2) == 3);  // ln 25 = 3.2
+	CHECK(BloodFx::dropCount(50, 3) == 6);
+	CHECK(BloodFx::dropCount(100000, 2) == 10);
+	CHECK(BloodFx::dropCount(100000, 3) == 20);
+	// 0x5954d3: > 30 gushing, > 14 spraying, else spurting; robots spark
+	CHECK(string(BloodFx::hitSprite(31, false)) == "impactfx/BloodGushing");
+	CHECK(string(BloodFx::hitSprite(30, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(15, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(14, false)) == "impactfx/BloodSpurting");
+	CHECK(string(BloodFx::hitSprite(50, true)) == "impactfx/RobotSparks");
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2581,6 +2601,7 @@ int main() {
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
+	testWorld9BloodFx();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

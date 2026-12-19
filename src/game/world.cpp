@@ -180,6 +180,8 @@ void World::simulate(double time_diff) {
 	}
 	m_replace_list.clear();
 
+	m_blood_fx.tick(current_time, float(time_diff));
+
 	m_last_time = current_time;
 	updateNaviMap(false);
 
