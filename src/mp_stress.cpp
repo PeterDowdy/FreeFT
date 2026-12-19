@@ -55,6 +55,7 @@ struct StressOptions {
 	bool hosted = false;
 	bool desync = false; // bot01 reports out of sync (retail 0xcf path)
 	bool medic = false;  // bots use First Aid on their wounded soldiers
+	bool skills = false; // Allow XP on; even bots sneak (MP sneak detection, kill XP)
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -139,6 +140,8 @@ void printUsage(const char *prog) {
 		   "  --setup-map <name>  Mission the host picks with --hosted\n"
 		   "  --medic             Odd bots use First Aid (bandage counter, natural healing);\n"
 		   "                      use with --respawn so the match runs past 30 s\n"
+		   "  --skills            Allow XP on, even bots use the Skilldex Sneak: sneakers stay\n"
+		   "                      hidden from enemy clients until detected; kills give XP\n"
 		   "  --desync            bot01 reports out of sync; the others must see it once\n"
 		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
@@ -202,6 +205,9 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--hosted") == 0) {
 			opts.hosted = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--skills") == 0) {
+			opts.skills = true;
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--medic") == 0) {
 			opts.medic = true;
@@ -309,6 +315,10 @@ struct MatchChecks {
 	int medic_requests = 0, max_bandages = 0;
 	bool bandages_decayed = false;
 	std::map<EntityRef, int> last_bandages;
+	// --skills
+	int sneak_requests = 0, max_sneaking = 0, sneak_reveals = 0, max_xp_gained = 0;
+	int max_level_hp = 0, sneak_vision_checks = 0, sneak_vision_failures = 0;
+	std::map<EntityRef, bool> was_sneaking;
 };
 
 // Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
@@ -351,8 +361,14 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 		if(!def)
 			continue;
 		checks.sheet_checks++;
-		if(actor->maxHitPoints() != soldierMaxHitPoints(*def))
+		const auto *xp = dms.mpXpState(actor->ref());
+		int level_hp = xp ? xp->level_hp : 0; // Allow XP level-ups of this game
+		if(actor->maxHitPoints() != soldierMaxHitPoints(*def) + level_hp)
 			checks.sheet_failures++;
+		if(xp) {
+			checks.max_xp_gained = max(checks.max_xp_gained, xp->gained);
+			checks.max_level_hp = max(checks.max_level_hp, xp->level_hp);
+		}
 		if(!def->items.empty()) {
 			checks.kit_checks++;
 			auto kit = mpSoldierInventory(*def, actor->proto().id);
@@ -384,6 +400,18 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 				checks.pc_was_dead[key] = dead;
 		}
 	}
+	int sneaking = 0;
+	for(int n = 0; n < world.entityCount(); n++) {
+		const Actor *actor = world.refEntity<Actor>(n);
+		if(!actor || actor->clientId() < 0)
+			continue;
+		bool &was = checks.was_sneaking[actor->ref()];
+		if(was && !actor->mpSneaking() && !actor->isDead())
+			checks.sneak_reveals++; // detected (or toggled off: bots only toggle on)
+		was = actor->mpSneaking();
+		sneaking += was ? 1 : 0;
+	}
+	checks.max_sneaking = max(checks.max_sneaking, sneaking);
 	if(dms.isMatchOver() && checks.winner.empty())
 		checks.winner = dms.winnerText();
 	if(dms.winnerText() == "Attackers Win!")
@@ -464,6 +492,26 @@ void driveHosted(int bot, DeathMatchClient &dmc, const StressOptions &opts, size
 	if(ready >= expected && others > 0) {
 		dmc.sendChatMessage("/start");
 		checks.start_sent.insert(round);
+	}
+}
+
+// --skills: a sneaking enemy is invisible to the client's soldiers (Actor::canSee)
+void checkSneakVision(const DeathMatchClient &dmc, World &world, MatchChecks &checks) {
+	const GameClient *cur = dmc.currentClient();
+	if(!cur)
+		return;
+	for(int n = 0; n < world.entityCount(); n++) {
+		Actor *enemy = world.refEntity<Actor>(n);
+		if(!enemy || !enemy->mpSneaking() || enemy->isDead())
+			continue;
+		for(const auto &pc : cur->pcs) {
+			Actor *own = world.refEntity<Actor>(pc.entityRef());
+			if(!own || own->isDead() || !mpEnemies(world, *own, *enemy))
+				continue;
+			checks.sneak_vision_checks++;
+			if(own->canSee(enemy->ref(), true))
+				checks.sneak_vision_failures++;
+		}
 	}
 }
 
@@ -585,6 +633,8 @@ int main(int argc, char **argv) {
 		}
 		if(opts.los >= 0)
 			cfg.m_options.line_of_sight = opts.los;
+		if(opts.skills)
+			cfg.m_options.allow_xp = true;
 		if(opts.respawn) {
 			cfg.m_options.respawning = true;
 			cfg.m_options.respawn_delay = 1;
@@ -721,6 +771,16 @@ int main(int argc, char **argv) {
 								driveHosted(i, *dmc, opts, slots.size(), checks);
 							if(opts.desync && i == 1 && dmc->hasJoined())
 								dmc->reportOutOfSync();
+							if(opts.skills && cur && i % 2 == 0 && tick % 60 == (i * 7) % 60)
+								for(const auto &pc : cur->pcs)
+									if(const Actor *a = slot.world->refEntity<Actor>(pc.entityRef());
+									   a && !a->isDead() && !a->mpSneaking()) {
+										dmc->sendSkill(a->ref(), a->ref(), 8); // Skilldex Sneak
+										checks.sneak_requests++;
+										break;
+									}
+							if(opts.skills && tick % 10 == 0)
+								checkSneakVision(*dmc, *slot.world, checks);
 							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
 								for(const auto &pc : cur->pcs)
 									// the server's HP: the client sees the proto's max HP
@@ -934,6 +994,14 @@ int main(int argc, char **argv) {
 			if(!checks.bandages_decayed)
 				check_failures.push_back("natural healing never took bandages off");
 		}
+		if(opts.skills) {
+			if(checks.sneak_requests == 0 || checks.max_sneaking == 0)
+				check_failures.push_back("nobody entered Sneak");
+			if(checks.sneak_vision_failures > 0)
+				check_failures.push_back("a sneaking enemy was visible before detection");
+			if(checks.deaths > 0 && checks.max_xp_gained == 0)
+				check_failures.push_back("kills gave no XP with Allow XP on");
+		}
 		if(opts.hosted) {
 			if(checks.lobby_spawn_failures > 0)
 				check_failures.push_back("squads spawned in the lobby");
@@ -974,6 +1042,12 @@ int main(int argc, char **argv) {
 		if(opts.medic)
 			printf("First Aid:          %d requests, max bandages %d, decayed %d\n",
 				   checks.medic_requests, checks.max_bandages, (int)checks.bandages_decayed);
+		if(opts.skills)
+			printf("Sneak / XP:         %d requests, max sneaking %d, reveals %d, vision %d "
+				   "checks %d failures; max XP gained %d, max level HP %d\n",
+				   checks.sneak_requests, checks.max_sneaking, checks.sneak_reveals,
+				   checks.sneak_vision_checks, checks.sneak_vision_failures, checks.max_xp_gained,
+				   checks.max_level_hp);
 		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
 			   checks.level_checks);
 		if(opts.hosted)
