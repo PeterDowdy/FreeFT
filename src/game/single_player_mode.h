@@ -604,7 +604,6 @@ class SinglePlayerMode : public GameMode {
 	bool isInCombat() const;
 
 	void registerPatrolWaypoint(EntityRef actor_ref, const float3 &waypoint_pos);
-	void applyExplosionBreach(const float3 &pos, float radius, float damage);
 	const vector<PlacedMine> &placedMines() const { return m_placed_mines; }
 
 	int livingEnemies() const { return m_living_enemies; }

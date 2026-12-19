@@ -3330,82 +3330,6 @@ void SinglePlayerMode::registerPatrolWaypoint(EntityRef actor_ref, const float3 
 	m_patrol_routes.push_back(route);
 }
 
-void SinglePlayerMode::applyExplosionBreach(const float3 &pos, float radius, float damage) {
-	if(radius <= 0.0f)
-		return;
-
-	Actor *leader = m_pc ? m_world.refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	EntityRef source_ref = leader ? leader->ref() : EntityRef();
-
-	int breached_doors = 0;
-	int breached_barriers = 0;
-	int breached_objects = 0;
-
-	for(int n = 0; n < m_world.entityCount(); n++) {
-		if(Door *door = m_world.refEntity<Door>(n)) {
-			if(door->isOpened())
-				continue;
-			float d = min(distance(door->pos(), pos), distance(door->boundingBox().center(), pos));
-			if(d <= radius) {
-				door->setKey(Item());
-				door->onImpact(DamageType::explosive, damage, float3(0.0f, 8.0f, 0.0f), source_ref);
-				if(!door->isOpened())
-					door->interact(leader);
-				breached_doors++;
-			}
-		} else if(Trigger *tr = m_world.refEntity<Trigger>(n)) {
-			if(!tr->isActive())
-				continue;
-			float d = distance(tr->boundingBox().center(), pos);
-			if(d > radius)
-				continue;
-			string lo_tag = toLower(tr->tag());
-			if(tr->classId() == TriggerClassId::force_barrier ||
-			   lo_tag.find("barrier") != string::npos) {
-				tr->setActive(false);
-				breached_barriers++;
-			} else if(tr->classId() == TriggerClassId::trap_zone) {
-				tr->setActive(false);
-				breached_objects++;
-			}
-		} else if(Container *cont = m_world.refEntity<Container>(n)) {
-			if(cont->isOpened())
-				continue;
-			float d = min(distance(cont->pos(), pos), distance(cont->boundingBox().center(), pos));
-			if(d <= radius) {
-				cont->setKey(Item());
-				cont->open();
-				breached_objects++;
-			}
-		}
-	}
-
-	int total = breached_doors + breached_barriers + breached_objects;
-	if(total > 0) {
-		string msg = "Explosion breached ";
-		bool need_comma = false;
-		if(breached_doors > 0) {
-			msg += std::to_string(breached_doors) + (breached_doors == 1 ? " door" : " doors");
-			need_comma = true;
-		}
-		if(breached_barriers > 0) {
-			if(need_comma)
-				msg += ", ";
-			msg += std::to_string(breached_barriers) +
-				   (breached_barriers == 1 ? " barrier" : " barriers");
-			need_comma = true;
-		}
-		if(breached_objects > 0) {
-			if(need_comma)
-				msg += ", ";
-			msg += std::to_string(breached_objects) +
-				   (breached_objects == 1 ? " target" : " targets");
-		}
-		msg += "!";
-		pushToast(std::move(msg));
-	}
-}
-
 void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 	if(m_mission_complete)
 		return;
@@ -4922,7 +4846,6 @@ bool SinglePlayerMode::fireVehicleCannon(const float3 &target_pos) {
 		}
 	}
 
-	applyExplosionBreach(target_pos, blast_radius, cannon_dmg);
 	audio::playSound("bigexplode", 1.0f);
 	pushToast(m_vehicle.type + " cannon fired! (" + std::to_string(m_vehicle.cannon_ammo) +
 			  " shells left)");
@@ -7485,7 +7408,6 @@ void SinglePlayerMode::tick(double time_diff) {
 			if(is_smoke) {
 				m_smoke_clouds.push_back(ActiveSmokeCloud{g.target_pos, 18.0f, 15.0f});
 			} else if(!is_flash) {
-				applyExplosionBreach(g.target_pos, blast_radius, grenade_damage);
 			}
 			audio::playSound("grenadeexplode", 1.0f);
 			pushToast(det_toast);
@@ -7833,9 +7755,6 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			}
 			audio::playSound("grenadeexplode", 1.0f);
-			if(trap_data)
-				mine_dmg *= float(trap_data->max_dmg);
-			applyExplosionBreach(mine.pos, mine.radius, mine_dmg);
 			pushToast(trap_name + " detonated!");
 			m_placed_mines.erase(m_placed_mines.begin() + i);
 		} else {
