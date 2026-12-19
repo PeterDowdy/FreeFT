@@ -40,6 +40,11 @@ class World {
 	~World();
 
 	const char *mapName() const { return m_map_name.c_str(); }
+	// Retail light data of the map (retail_light.h) and the clock that drives it: SP passes the
+	// campaign clock itself; MP servers / clients store theirs here (ms since 1 Jan 2197 06:29)
+	const RetailMapLighting &retailLighting() const { return m_level.retail_lighting; }
+	void setRetailClock(i64 clock_ms) { m_retail_clock = clock_ms; }
+	Maybe<i64> retailClock() const { return m_retail_clock; }
 
 	// Use safer versions (with EntityRef & ObjectRef)
 	Entity *refEntity(int index);
@@ -156,6 +161,7 @@ class World {
 	const Mode m_mode;
 	string m_map_name;
 	u32 m_level_checksum = 0;
+	Maybe<i64> m_retail_clock;
 
 	double m_time_delta;
 	double m_current_time;

@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/entity_map.h"
+#include "game/retail_light.h"
 #include "game/tile_map.h"
 #include "occluder_map.h"
 
@@ -20,6 +21,8 @@ class Level {
 
 	TileMap tile_map;
 	EntityMap entity_map;
+	// Retail light data of the converted map (<retail_lighting>, map or .sp.xml layer)
+	RetailMapLighting retail_lighting;
 };
 
 }

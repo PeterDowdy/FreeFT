@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/world.h"
+#include "game/retail_light.h"
 #include "game/actor.h"
 #include "game/brain.h"
 #include "game/turret.h"
@@ -587,6 +588,34 @@ void World::resignTeamEntity(ThinkingEntity &entity) {
 		else if(new_faction == 0 && actor->AI())
 			actor->detachAI();
 	}
+}
+
+// Rules light model (retail_light.h); here so that the converter, which links retail_light.cpp,
+// does not pull the world in
+float retailLightAt(const World *world, const RetailMapLighting &lighting, i64 clock_ms,
+					const float3 &pos, double time) {
+	RetailTimeOfDay tod = retailTimeOfDay(clock_ms, lighting.noDaylight());
+	bool shadow = false;
+	if(world && length(lighting.sun_dir) > 0.0f) {
+		// 0x4f2ec6..0x4f31ee: tile trace from pos - 60 x dir to pos - 0.25 x dir (retail
+		// units; x 4 here). Floor tiles are left out: the unit stands on them.
+		float3 from = pos - lighting.sun_dir * 240.0f, to = pos - lighting.sun_dir * 1.0f;
+		auto flags = Flags::wall_tile | Flags::object_tile | Flags::roof_tile;
+		shadow = !world->trace(Segment3F(from, to), FindFilter(flags)).empty();
+	}
+	float3 points;
+	bool lamps = tod.lampsOn();
+	for(const auto &light : lighting.lights)
+		if(light.on || (light.night_only && lamps)) // 0x4f238f..0x4f23ae
+			points += light.colorAt(pos, time);
+	return retailLightLevel(tod, shadow, points);
+}
+
+float retailLightAt(const World &world, const Entity &entity, Maybe<i64> clock_ms) {
+	FBox box = entity.boundingBox();
+	float3 pos(box.center().x, box.y(), box.center().z);
+	i64 clock = clock_ms ? *clock_ms : world.retailClock().orElse(0);
+	return retailLightAt(&world, world.retailLighting(), clock, pos, world.currentTime());
 }
 
 }
