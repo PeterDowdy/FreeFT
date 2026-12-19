@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fill data/tables.fods item sheets with retail Fallout Tactics 1.27 item data.
 
-Reads the decoded retail entities (entities.jsonl, produced by
-fallout-tactics-ai/tools/esh_dump.py) and the retail English locale
+Reads the decoded retail entities (entities.jsonl, produced by an external .ent decoder that is
+not part of this repository) and the retail English locale
 (locale/game/items.txt) and writes, for every FreeFT proto that represents a
 retail item:
 
@@ -20,6 +20,7 @@ were converted. The script is idempotent: run it again after changing the
 mapping tables below.
 
 Usage: gen_item_stats.py [--entities PATH] [--locale PATH] [--sprites DIR] [--fods PATH]
+The defaults of --entities / --locale / --sprites are a maintainer's local paths: pass your own.
 """
 
 import argparse

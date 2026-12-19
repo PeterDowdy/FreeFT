@@ -10,6 +10,8 @@ Sources (all read-only, extracted from the retail 1.27 archives):
   entities.jsonl                          decoded recruits/*.ent (Rank, Sprite, Armour, attribs)
 
 Usage: tools/gen_retail_campaign.py [extracted_dir] > src/game/retail_campaign_data.cpp
+extracted_dir holds bos_unpacked/ (the unpacked retail archives) and entities.jsonl (from an
+external .ent decoder, not part of this repository). The default is a maintainer's local path.
 """
 
 import json
