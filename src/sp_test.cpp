@@ -10,6 +10,7 @@
 #include "game/all_orders.h"
 #include "game/base.h"
 #include "game/character.h"
+#include "game/combat_rules.h"
 #include "game/retail_media.h"
 #include "game/retail_campaign.h"
 #include "game/trigger_vm.h"
@@ -808,6 +809,109 @@ int testRetailTeams(const string &map_name) {
 
 // Retail Breakable / StateBreakable scenery (catalogue §5a): converted entities, damage, death
 // explosion, trigger conditions (Quantity - Unit, Object Script State) and Kill Entity.
+// Retail bunker vehicles (FINDINGS R5.1): no shared motor pool; arriving in a vehicle puts it
+// at SinglePlayerSpawn + offset with the squad inside and the old heading, pushed aside when
+// a parked vehicle stands there. Hits on the vehicle never hurt the crew (0x588d90); when it
+// is destroyed the crew is ejected unhurt.
+int testBunkerVehicles(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &camp = SinglePlayerMode::campaignState();
+	camp.vehicle = "None (On Foot)";
+	camp.bunker_vehicles.clear();
+	auto vehicleZones = [](World &w) {
+		vector<const Trigger *> out;
+		for(int n = 0; n < w.entityCount(); n++)
+			if(const Trigger *tr = w.refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::vehicle_zone && tr->isActive())
+				out.push_back(tr);
+		return out;
+	};
+	float3 spawn;
+	string key;
+	{
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		key = toLower(string(world->mapName()));
+		const Trigger *sp_zone = nullptr;
+		for(int n = 0; n < world->entityCount() && !sp_zone; n++)
+			if(const Trigger *tr = world->refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::spawn_zone)
+				sp_zone = tr;
+		if(!sp_zone) {
+			check(false, "map has a spawn zone");
+			return failures;
+		}
+		FBox sb = sp_zone->boundingBox();
+		spawn = float3(sb.center().x, sb.min().y, sb.center().z);
+		check(vehicleZones(*world).empty(), "on foot: no vehicle in the bunker (no motor pool)");
+	}
+
+	// APC parked on the arrival spot; the squad arrives in the Buggy
+	float ax = 0, az = 0;
+	retailBunkerArrivalOffset(false, ax, az);
+	BunkerVehicle apc;
+	apc.type = "APC";
+	apc.pos = spawn + float3(ax, 0.0f, az);
+	apc.hp = 200;
+	camp.bunker_vehicles[key].push_back(apc);
+	camp.vehicle = "Buggy";
+	camp.vehicle_angle = 1.25f;
+	camp.vehicle_hp = 40;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	auto zones = vehicleZones(*world);
+	const Trigger *apc_zone = nullptr;
+	for(auto *z : zones)
+		if(SinglePlayerMode::canonicalVehicleType(z->tag()) == "APC")
+			apc_zone = z;
+	check(zones.size() == 1 && apc_zone && apc_zone->vehicleHP() == 200,
+		  "the APC parked in this bunker is back, with its own HP");
+	const auto &veh = sp->vehicleState();
+	check(veh.active && SinglePlayerMode::canonicalVehicleType(veh.type) == "Buggy" &&
+			  veh.hp == 40 && std::abs(veh.dir_angle - 1.25f) < 1e-4f,
+		  "arrives in the Buggy (HP, heading kept from the previous map)");
+	FBox buggy_box(veh.pos - float3(6, 0, 6), veh.pos + float3(6, 12, 6));
+	check(apc_zone && !areOverlapping(buggy_box, apc_zone->boundingBox()),
+		  format("Buggy pushed off the APC's spot (offset % % from the spawn)", veh.pos.x - spawn.x,
+				 veh.pos.z - spawn.z));
+	int inside = 0;
+	for(int i = 0; i < sp->pcCount(); i++)
+		if(const PlayableCharacter *pc = sp->pcAt(i))
+			if(const SoldierRPG *rpg = sp->soldierRPGForEntity(pc->entityRef()))
+				inside += rpg->in_vehicle;
+	check(inside > 0 && inside == int(veh.passenger_pcs.size()), "the squad is still inside");
+
+	// Leaving: both vehicles stay in this bunker only
+	camp.bunker_vehicles.clear();
+	sp->syncSquadToCampaignState();
+	auto it = camp.bunker_vehicles.find(key);
+	check(it != camp.bunker_vehicles.end() && it->second.size() == 1 &&
+			  SinglePlayerMode::canonicalVehicleType(camp.vehicle) == "Buggy",
+		  "leaving in the Buggy: the APC stays recorded in this bunker only");
+
+	// Hits on the vehicle: the crew takes nothing; destroyed: ejected unhurt
+	const PlayableCharacter *pc = sp->pcAt(veh.passenger_pcs.empty() ? 0 : veh.passenger_pcs[0]);
+	Actor *crew = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	if(crew) {
+		int hp = crew->hitPoints(), vhp = veh.hp;
+		crew->onImpact(DamageType::bullet, 15.0f, float3(), EntityRef());
+		check(crew->hitPoints() == hp && veh.hp < vhp,
+			  format("a hit on the Buggy: vehicle % -> % HP, crew unhurt", vhp, veh.hp));
+		crew->onImpact(DamageType::bullet, 5000.0f, float3(), EntityRef());
+		const SoldierRPG *rpg = sp->soldierRPGForEntity(crew->ref());
+		check(!veh.active && rpg && !rpg->in_vehicle && crew->hitPoints() == hp && !crew->isDead(),
+			  "destroyed: the crew is ejected unhurt");
+	}
+	camp.bunker_vehicles.clear();
+	camp.vehicle = "None (On Foot)";
+	return failures;
+}
+
 int testRetailBreakables(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const string &what) {
@@ -940,6 +1044,54 @@ int testRetailBreakables(const string &map_name) {
 			dead2 += b->isDead();
 	check(dead > 0 && dead2 == dead,
 		  format("reloaded state: % destroyed breakables stay destroyed (% restored)", dead, dead2));
+
+	// Comparator "Exactly N" (retail code 2, FINDINGS R5.4): fires when the count equals N.
+	// m06 generators (alive == 2): at once with both alive, not with one dead. m23 towers
+	// (Deaths == 4): on the 4th death only. Run on a fresh world (the checks above broke some).
+	{
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		vector<Breakable *> all;
+		for(int n = 0; n < world->entityCount(); n++)
+			if(auto *b = world->refEntity<Breakable>(n))
+				all.push_back(b);
+		std::map<string, vector<Breakable *>> by_tag;
+		for(auto *b : all)
+			if(!b->tag().empty() && !b->isDead() && !b->isStateBreakable())
+				by_tag[b->tag()].push_back(b);
+		for(auto &[tag, group] : by_tag) {
+			int count = 0;
+			for(auto *o : all)
+				count += o->tag() == tag;
+			if(count < 2 || int(group.size()) != count)
+				continue;
+			auto cond = [&](const char *p2, int v) {
+				TriggerOp op;
+				op.name = "Quantity - Unit";
+				op.p1 = tag;
+				op.p2 = p2;
+				op.cmp_op = "==";
+				op.v = v;
+				return sp->triggerVM().runCondition(op, *world, *sp);
+			};
+			int n = count;
+			bool all_alive = cond("==", n);
+			bool deaths_none = !cond("Deaths:==", n);
+			group[0]->onImpact(DamageType::bullet, 100000.0f, float3(), EntityRef());
+			bool one_dead = group[0]->isDead() && !cond("==", n) && !cond("Deaths:==", n);
+			bool last_fires = true;
+			for(int i = 1; i < n; i++) {
+				group[i]->onImpact(DamageType::bullet, 100000.0f, float3(), EntityRef());
+				bool fires = cond("Deaths:==", n);
+				last_fires &= group[i]->isDead() && fires == (i == n - 1);
+			}
+			check(all_alive && deaths_none && one_dead && last_fires,
+				  format("Exactly %: '%' alive == % fires with all alive, Deaths == % only on the last",
+						 n, tag, n, n));
+			break;
+		}
+	}
 	return failures;
 }
 
@@ -1659,6 +1811,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Retail team checks on %s:\n", argv[a + 1]);
 			int failures = testRetailTeams(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--bunker-vehicles") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Bunker vehicle checks on %s:\n", argv[a + 1]);
+			int failures = testBunkerVehicles(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--breakables") == 0 && a + 1 < argc) {

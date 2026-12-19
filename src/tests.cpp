@@ -3755,6 +3755,74 @@ static void testUi10RetailAmmoVariant() {
 	CHECK(game::retailAmmoVariant("fusion_cell") == nullptr);
 	g_passed++; printf("  PASS\n"); }
 
+static void testVeh12RetailDamageRamPlacement() {
+	printf("Test: veh12 retail per-round damage, critical failure, ram and bunker placement\n");
+	using namespace game;
+	// R5.3 9mm Ball (10-20, dmg mult 0.9f): r0 10..19, x 0.9f truncated -> 8..17 unarmoured
+	CHECK(retailDamageRoll(10, 20, 0.0f) == 10);
+	CHECK(retailDamageRoll(10, 20, 0.99999f) == 19);
+	CHECK(retailDamageScale(10, 0.9f) == 8); // 10 * 0.89999998 = 8.9999998
+	CHECK(retailDamageScale(19, 0.9f) == 17);
+	int lo = 1000, hi = -1;
+	for(int r0 = 10; r0 <= 19; r0++) {
+		lo = std::min(lo, retailDamageScale(r0, 0.9f));
+		hi = std::max(hi, retailDamageScale(r0, 0.9f));
+	}
+	CHECK(lo == 8 && hi == 17);
+	// bosLeather (T 2, R 25 %) with Ball's armour mult 1.2f: 3..9, r0 18 and 19 both give 9
+	int spike = 0;
+	lo = 1000, hi = -1;
+	for(int r0 = 10; r0 <= 19; r0++) {
+		int d = retailArmourRound(retailDamageScale(r0, 0.9f), 2.0f, 25, 1.2f);
+		lo = std::min(lo, d);
+		hi = std::max(hi, d);
+		spike += d == 9;
+	}
+	CHECK(lo == 3 && hi == 9 && spike == 2);
+	CHECK(retailArmourRound(8, 2.0f, 25, 1.2f) == 3);
+	CHECK(retailArmourRound(15, 2.0f, 25, 1.2f) == 8);
+	CHECK(retailArmourRound(1, 2.0f, 25, 1.2f) == 0); // below the threshold: nothing
+	// Critical failure 0x611730: clamp(trunc(6 - LK / 2), 1, 4) %; Jinxed / Fear the Reaper
+	// double it into 5..25; a robot without Beta Software never fails
+	CHECK(retailCriticalFailureChance(1, false, false, false) == 4);
+	CHECK(retailCriticalFailureChance(6, false, false, false) == 3);
+	CHECK(retailCriticalFailureChance(10, false, false, false) == 1);
+	CHECK(retailCriticalFailureChance(1, true, false, false) == 8);
+	CHECK(retailCriticalFailureChance(10, false, true, false) == 5);
+	CHECK(retailCriticalFailureChance(1, true, false, true) == 0);
+	// Ram 0x589460 / 0x589510: p = 0.5 + 0.005 Pilot (x87), k = 2 running
+	int from = 0, to = 0;
+	retailVehicleRamRange(0, false, true, from, to);
+	CHECK(from == 2 && to == 0);
+	retailVehicleRamRange(100, false, true, from, to);
+	CHECK(from == 4 && to == 0); // 0.99999999: trunc 0
+	retailVehicleRamRange(101, false, true, from, to);
+	CHECK(from == 5 && to == 10);
+	retailVehicleRamRange(0, true, true, from, to);
+	CHECK(from == 5 && to == 0);
+	retailVehicleRamRange(0, false, false, from, to);
+	CHECK(from == 5 && to == 10);
+	// Bunker arrival (R5.1): APC spawn + (-1.75, -0.25), Buggy (-2.0, +0.5) retail (x, z)
+	// -> FreeFT (-z * 4, -x * 4)
+	float ox = 0, oz = 0;
+	retailBunkerArrivalOffset(false, ox, oz);
+	CHECK_NEAR(ox, 1.0f, 1e-5f);
+	CHECK_NEAR(oz, 7.0f, 1e-5f);
+	retailBunkerArrivalOffset(true, ox, oz);
+	CHECK_NEAR(ox, -2.0f, 1e-5f);
+	CHECK_NEAR(oz, 8.0f, 1e-5f);
+	// Free-spot search 0x506820: ring r, step 2, sides z=-r, x=-r, z=+r, x=+r
+	std::vector<std::pair<int, int>> cells;
+	retailPlacementRing(1, cells);
+	CHECK(cells.size() == 8);
+	CHECK(cells[0] == std::make_pair(-1, -1) && cells[1] == std::make_pair(1, -1));
+	CHECK(cells[2] == std::make_pair(-1, -1) && cells[3] == std::make_pair(-1, 1));
+	CHECK(cells[7] == std::make_pair(1, 1));
+	retailPlacementRing(20, cells);
+	CHECK(cells.size() == 4 * 21);
+	CHECK(cells[20] == std::make_pair(20, -20)); // B01 Buggy push (+5, -5) = last of side 1
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3823,6 +3891,7 @@ int main() {
 	testLight11RetailLightModel();
 	testLight11RepairXpFlag();
 	testUi10RetailAmmoVariant();
+	testVeh12RetailDamageRamPlacement();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
