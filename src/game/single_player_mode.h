@@ -5,6 +5,7 @@
 
 #include "game/ai_tactics.h"
 #include "game/retail_effects.h"
+#include "game/save_info.h"
 #include "game/game_mode.h"
 #include "game/trigger_vm.h"
 #include "game/vehicle.h"
@@ -301,6 +302,9 @@ class SinglePlayerMode : public GameMode {
 	static bool saveCampaignSlot(const string &slot_name, const string &current_map);
 	static bool loadCampaignSlot(const string &slot_name, string &out_map);
 	static vector<string> listSaveSlots();
+	// Retail <saveh> fields of the current game (save_info.h); no pictures
+	static SaveHeader makeSaveHeader(const string &slot_name, const string &current_map,
+									 bool on_world_map);
 	string consumeNextMap();
 	string consumeSpeechTag();
 
