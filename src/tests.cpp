@@ -14,6 +14,7 @@
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
+#include "game/burst_rules.h"
 #include "game/character_rules.h"
 #include "game/chr_format.h"
 #include "game/crit_table.h"
@@ -2780,6 +2781,109 @@ void testAi9DemeanourWeights() {
 		  ai_default_communicate == 10);
 	g_passed++; printf("  PASS\n"); }
 
+static void testBurst9RetailBurstRules() {
+	printf("testBurst9RetailBurstRules\n");
+	// Fire cone angle in half turns (acos / pi), quirk: cos < -1 -> 0
+	CHECK_NEAR(retailFireConeAngle(1.0f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(0.0f), 0.5f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.0f), 1.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.5f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(std::cos(0.12f * 3.14159265f)), 0.12f, 1e-4f);
+	// Gates: Burst 0.12, Cone / Spray 0.17, Radial none, others 0.12
+	CHECK(retailInFireCone(RetailSpread::burst, 0.119f));
+	CHECK(!retailInFireCone(RetailSpread::burst, 0.121f));
+	CHECK(retailInFireCone(RetailSpread::cone, 0.169f));
+	CHECK(!retailInFireCone(RetailSpread::cone, 0.171f));
+	CHECK(retailInFireCone(RetailSpread::spray, 0.15f));
+	CHECK(!retailInFireCone(RetailSpread::none, 0.15f));
+	CHECK(retailInFireCone(RetailSpread::radial, 0.9f));
+	CHECK(parseRetailSpread("Burst") == RetailSpread::burst);
+	CHECK(parseRetailSpread("Cone") == RetailSpread::cone);
+	CHECK(parseRetailSpread("") == RetailSpread::none);
+	CHECK_NEAR(retailBurstSphereRadius(16.0f), 19.0f, 1e-6f);
+
+	// Cone term: 100 (1 - a) within 2 tiles, else 100 (1 - a^2) f
+	CHECK(retailBystanderConeTerm(0.0f, 1.0f, 8.0f) == 100);
+	CHECK(retailBystanderConeTerm(0.125f, 1.5f, 8.0f) == 87);
+	CHECK(retailBystanderConeTerm(0.0f, 4.0f, 8.0f) == 100);
+	CHECK(retailBystanderConeTerm(0.0f, 10.0f, 8.0f) == 25); // f = (10 - 8) / 8
+	// Exclusions: friendly not standing near the aim distance; anyone beyond twice the aim
+	CHECK(retailBystanderExcluded(9.0f, 8.0f, true, false));
+	CHECK(!retailBystanderExcluded(9.0f, 8.0f, true, true));
+	CHECK(!retailBystanderExcluded(9.0f, 8.0f, false, false));
+	CHECK(!retailBystanderExcluded(4.0f, 8.0f, true, false));
+	CHECK(retailBystanderExcluded(16.5f, 8.0f, false, true));
+	CHECK(!retailBystanderExcluded(15.0f, 8.0f, false, true));
+
+	// Bystander chance 0x617b90, clamped to [0, 40]
+	BystanderHitParams p;
+	p.skill = 50;
+	p.distance = 3.0f; // close bonus (1 - 3/6) * 30 = 15
+	p.aim_distance = 8.0f;
+	p.target_ac = 50;
+	// 15 - 50 (AC) - 50 (100 - skill) + 15 (darkness) + 100 (cone) = 30
+	CHECK(retailBystanderHitChance(p) == 30);
+	p.difficulty_modifier = 10; // subtracted (quirk)
+	CHECK(retailBystanderHitChance(p) == 20);
+	p.night_vision = 5; // darkness 0
+	CHECK(retailBystanderHitChance(p) == 5);
+	p.blind = true; // +50 (quirk: added)
+	CHECK(retailBystanderHitChance(p) == 40);
+	p.blind = false;
+	p.cover_rays_blocked = 4; // -30 at 3 tiles or more
+	CHECK(retailBystanderHitChance(p) == 0);
+	p.cover_rays_blocked = 0;
+	p.distance = 2.5f; // cover rays ignored inside 3 tiles; close bonus 17; cone 100 (1 - 0) * 1
+	p.cover_rays_blocked = 4;
+	CHECK(retailBystanderHitChance(p) == 7);
+	p.prone = true; // within 2 tiles only
+	CHECK(retailBystanderHitChance(p) == 7);
+	p.distance = 1.5f; // close 22, prone -20, cone 100 (1 - a)
+	CHECK(retailBystanderHitChance(p) == 0);
+	p = BystanderHitParams();
+	p.skill = 100;
+	p.distance = 3.0f;
+	p.aim_distance = 8.0f;
+	p.target_ac = 200;
+	p.both_arms_crippled = true;
+	p.left_arm_crippled = true; // both arms 80, not 100
+	p.targeting_computer = true;
+	// 15 - 200 + 80 + 15 + 15 + 100 = 25
+	CHECK(retailBystanderHitChance(p) == 25);
+	p.height_above = 50.0f; // +30 max
+	p.large = true;			// +15
+	CHECK(retailBystanderHitChance(p) == 40);
+
+	// Round distribution 0x614ac0
+	auto always = []() { return 0.0f; };
+	auto never = []() { return 0.999f; };
+	vector<int> chances = {60, 30, -1, 20};
+	CHECK(retailBurstTotal(chances, 80) == 130);
+	CHECK(retailBurstTotal({10}, 95) == 100); // at least 100
+	vector<int> hits = retailBurstHits(chances, 10, 80, always);
+	CHECK(hits == (vector<int>{5, 2, 0, 2}));
+	hits = retailBurstHits(chances, 10, 80, never);
+	CHECK(hits == (vector<int>{0, 0, 0, 0}));
+	// 70 cap per round, also for the primary target
+	hits = retailBurstHits({95, 95}, 10, 100, always);
+	CHECK(hits == (vector<int>{4, 4}));
+	// At least one round, at most the rounds left
+	CHECK(retailBurstShare(1, 5, 101, 5) == 1);
+	hits = retailBurstHits({70, 70}, 3, 100, always);
+	CHECK(hits == (vector<int>{2, 1}));
+	// Rolls: trunc(rand * 100) < c
+	int calls = 0;
+	auto alternate = [&]() { return (calls++ % 2) ? 0.5f : 0.1f; };
+	hits = retailBurstHits({40}, 4, 100, alternate); // k = trunc(40 * 4 / 100 + 0.5) = 2
+	CHECK(hits == (vector<int>{1}));
+
+	// Shotgun cone damage: 2.5 - 2 d / range, clamped [0.2, 2.5]
+	CHECK_NEAR(retailConeDamageMultiplier(0.0f, 14.0f), 2.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(7.0f, 14.0f), 1.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(14.0f, 14.0f), 0.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2832,6 +2936,7 @@ int main() {
 	testSave9SaveHeader();
 	testLast10RetailTerms();
 	testAi9DemeanourWeights();
+	testBurst9RetailBurstRules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -33,11 +33,19 @@ class Projectile : public EntityImpl<Projectile, ProjectileProto, EntityId::proj
 	Flags::Type flags() const override { return Flags::projectile | Flags::dynamic_entity; }
 	const float3 &dir() const { return m_dir; }
 
+	// Retail roll resolution (burst_rules.h): the outcome was decided when the round was fired.
+	// Forced hit: the round passes everything and hits `target`; forced miss: the round passes
+	// units (it can still hit walls and objects, without damaging them). no_crit: the critical
+	// was rolled once for the round's bundle and is already in the damage mod.
+	void setForcedHit(EntityRef target, bool no_crit, float armor_bypass = 0.0f);
+	void setForcedMiss();
+
   protected:
 	void think() override;
 	void nextFrame() override;
 	void onAnimFinished() override;
 	void makeImpact(float3 new_pos, ObjectRef hit = ObjectRef());
+	void makeImpact(float3 new_pos, EntityRef hit);
 
   private:
 	EntityRef m_spawner;
@@ -50,6 +58,9 @@ class Projectile : public EntityImpl<Projectile, ProjectileProto, EntityId::proj
 	int m_frame_count;
 	bool m_impact_created;
 	bool m_is_crit = false;
+	EntityRef m_forced_target;
+	u8 m_resolve = 0; // 0: physical, 1: forced hit, 2: forced miss
+	bool m_no_crit = false;
 };
 
 }

@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "game/burst_rules.h"
 #include "game/item.h"
 #include "game/orders.h"
 
@@ -26,6 +27,9 @@ class AttackOrder : public OrderImpl<AttackOrder, OrderTypeId::attack> {
 	bool m_kick_special = false;
 
 	int m_burst_mode;
+	// Rounds of a retail multi-round attack still to fire (Actor::planRetailRounds); not saved:
+	// a burst interrupted by a save/load fires its remaining rounds as misses.
+	vector<RetailRound> m_retail_rounds;
 };
 
 }

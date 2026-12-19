@@ -812,7 +812,8 @@ void Actor::fixPosition() {
 }
 
 void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness,
-						   float extra_damage_mod, bool allow_aimed, bool forced_miss) {
+						   float extra_damage_mod, bool allow_aimed, bool forced_miss,
+						   EntityRef forced_target, bool no_crit, float armor_bypass) {
 	if(isClient())
 		return;
 
@@ -820,7 +821,10 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 	DASSERT(!seg.empty());
 	Ray3F best_ray = *seg.asRay();
 
-	if(forced_miss) {
+	if(forced_target) {
+		// The retail roll decided this round hits forced_target: aim at it
+		best_ray = Ray3F(best_ray.origin(), normalize(target_box.center() - best_ray.origin()));
+	} else if(forced_miss) {
 		// The retail roll decided this is a miss: aim beside the target so the projectile is
 		// still visible but passes it (it can still hit whoever stands in its way).
 		float3 dir = best_ray.dir();
@@ -883,8 +887,15 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 			dmg_mod *= sheetDamageMultiplier(*sheet, weapon);
 		}
 		combat_text::reportAttack(this);
-		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
-								 ref(), dmg_mod, ammo_dr_mod, aim_zone, is_crit);
+		auto *projectile = new Projectile(*proj_proto, actualDirAngle(), best_ray.dir(), ref(),
+										  dmg_mod, ammo_dr_mod, aim_zone, is_crit);
+		if(forced_target)
+			projectile->setForcedHit(forced_target, no_crit, armor_bypass);
+		else if(forced_miss)
+			projectile->setForcedMiss();
+		PEntity entity(projectile);
+		entity->setPos(best_ray.origin());
+		addEntity(std::move(entity));
 	}
 }
 
@@ -1219,24 +1230,9 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	const WeaponMode *wmode = (mode && !weapon.isDummy()) ? weapon.proto().findMode(*mode) : nullptr;
 
 	HitChanceParams p;
-	int skill = sp ? sp->weaponSkill(ref(), weapon, wmode ? wmode->skill : string()) : -1;
 	// Multiplayer: the soldier sheet the server stores (catalogue §6.5)
 	const SoldierRPG *mp_sheet = sp ? nullptr : combatSheet();
-	if(skill < 0 && mp_sheet)
-		skill = sheetWeaponSkill(*mp_sheet, weapon, wmode ? wmode->skill : string());
-	if(int npc_unarmed = 0, npc_str = 0;
-	   skill < 0 && (weapon.isDummy() || weapon.classId() == WeaponClass::unarmed) &&
-	   retailNpcUnarmed(npc_unarmed, npc_str))
-		skill = npc_unarmed; // converted NPC: retail Unarmed (Attributes)
-	if(int npc_skill = 0; skill < 0 &&
-	   retailNpcSkill(weaponSkillIndex(weapon, wmode ? wmode->skill : string()), npc_skill))
-		skill = npc_skill; // converted NPC: retail skill (Attributes)
-	if(skill < 0) {
-		// Actors without retail Attributes (FreeFT maps, spawned units): fallback derived
-		// from the weapon proto accuracy (0..85).
-		skill = 50 + int(clamp(weapon.proto().accuracy, 0.0f, 100.0f) * 0.4f);
-	}
-	p.skill = skill;
+	p.skill = retailAttackSkill(weapon, wmode);
 	int per = sp ? sp->hitChancePerception(ref()) : -1;
 	if(per < 0 && mp_sheet)
 		per = mp_sheet->per + (retailPerkRank(*mp_sheet, "Sharpshooter") > 0 ? 2 : 0);
