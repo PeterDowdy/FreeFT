@@ -442,6 +442,12 @@ string actorName(const Actor *actor) {
 		if(const PlayableCharacter *pc = sp->pc(sp->findPC(actor->ref())))
 			return pc->character().name();
 	}
+	// Retail: the unit's .ent / .mis "Display Name" through characters.txt (name_CORE_raider =
+	// "Raider"), the same name as the hover label (controller.cpp formatActorDisplayName)
+	if(!actor->retailDisplayName().empty())
+		if(const char *name = locale::get(("name_" + actor->retailDisplayName()).c_str(), nullptr);
+		   name && *name)
+			return name;
 	string raw = actor->proto().id;
 	string low = lower(raw);
 	if(low.find("dummy") != string::npos || lower(actor->tag()).find("dummy") != string::npos)
@@ -565,6 +571,13 @@ namespace {
 		s_pending_crits.back().target = target;
 		return s_pending_crits.back();
 	}
+}
+
+int pendingAimZone(EntityRef attacker, EntityRef target) {
+	for(const auto &p : s_pending_crits)
+		if(p.attacker == attacker && p.target == target)
+			return p.aim_zone;
+	return 0;
 }
 
 void noteHitLocation(EntityRef attacker, EntityRef target, int aim_zone) {

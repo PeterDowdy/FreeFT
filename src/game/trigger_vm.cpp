@@ -1108,6 +1108,10 @@ string TriggerVM::serializeState() const {
 		emitSep();
 		oss << "LS:" << escapeVmField(tag) << '=' << on;
 	}
+	for(const auto &tag : m_broken_switches) {
+		emitSep();
+		oss << "BS:" << escapeVmField(tag);
+	}
 	for(const auto &[pos, st] : m_breakable_states) {
 		emitSep();
 		oss << "BK:" << pos[0] << ',' << pos[1] << ',' << pos[2] << ',' << st.first << ','
@@ -1131,6 +1135,7 @@ void TriggerVM::deserializeState(const string &data) {
 	m_team_ops.clear();
 	m_breakable_states.clear();
 	m_light_states.clear();
+	m_broken_switches.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1248,6 +1253,9 @@ void TriggerVM::deserializeState(const string &data) {
 				if(!k.empty())
 					m_light_states[std::move(k)] = std::atoi(payload.substr(eq + 1).c_str());
 			}
+		} else if(kind == "BS") {
+			if(!payload.empty())
+				m_broken_switches.insert(unescapeVmField(payload));
 		} else if(kind == "BK") {
 			auto parts = splitChar(payload, ',');
 			if(parts.size() >= 5) {
@@ -1423,6 +1431,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_team_ops.clear();
 	m_breakable_states.clear();
 	m_light_states.clear();
+	m_broken_switches.clear();
 	m_pending_movie.clear();
 	m_ui_requests.clear();
 	m_leader_failure_started = false;
@@ -2639,6 +2648,14 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				a->onImpact(DamageType::laser, 9999.0f, float3(0.0f, 0.0f, 0.0f), a->ref());
 		}
 		forEachBreakable(world, op.p1, [&](Breakable &b) { b.kill(EntityRef()); });
+		// A ScienceSwitch / PowerNode killed by its tag leaves its "default" / "off"
+		// sequence: broken (0x5bb040)
+		for(int n = 0; n < world.entityCount(); n++)
+			if(const Trigger *tr = world.refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::switch_zone &&
+			   (tr->targetMap() == "ScienceSwitch" || tr->targetMap() == "PowerNode") &&
+			   ciEquals(tr->tag(), op.p1))
+				m_broken_switches.insert(tr->tag());
 		return;
 	}
 

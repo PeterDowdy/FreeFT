@@ -338,8 +338,35 @@ void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_fr
 	out_to = int(p) * 10 * k;
 }
 
+int retailRamDamage(int pilot, bool running, float u, float dt, int resist_pct, bool target_low,
+					float surface_distance) {
+	int from = 0, to = 0;
+	retailVehicleRamRange(pilot, running, true, from, to);
+	int r1 = retailDamageScale(retailDamageRoll(from, to, u), 1.0f); // FMJ x1.0, crit x1
+	if(target_low && surface_distance < 2.0f)
+		return r1; // flag bit 0: Threshold and Resist 0
+	return retailArmourRound(r1, dt, resist_pct, 0.85f);
+}
+
 void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z) {
 	float rx = is_buggy ? -2.0f : -1.75f, rz = is_buggy ? 0.5f : -0.25f;
+	out_x = -rz * world_units_per_retail_tile;
+	out_z = -rx * world_units_per_retail_tile;
+}
+
+void retailSpawnSlotOffset(int slot, float &out_x, float &out_z) {
+	// x87: cos / sin of the double 1.0471975 (pi / 3) times the double 1.5, stored as floats
+	float c = float(std::cos(1.0471975430846214) * 1.5), s = float(std::sin(1.0471975430846214) * 1.5);
+	float rx = 0.0f, rz = 0.0f;
+	switch(slot) {
+	case 0: rx = 1.5f; break;
+	case 1: rx = c, rz = -s; break;
+	case 2: rx = -c, rz = -s; break;
+	case 3: rx = -1.5f; break;
+	case 4: rx = -c, rz = s; break;
+	case 5: rx = c, rz = s; break;
+	default: break;
+	}
 	out_x = -rz * world_units_per_retail_tile;
 	out_z = -rx * world_units_per_retail_tile;
 }

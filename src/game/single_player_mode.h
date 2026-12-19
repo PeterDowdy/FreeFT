@@ -583,6 +583,10 @@ class SinglePlayerMode : public GameMode {
 	void setAimZone(int zone, const Actor *actor = nullptr);
 	void setAimZone(AimZone z, const Actor *actor = nullptr) { setAimZone(int(z), actor); }
 	bool applyVehicleHullDamage(EntityRef pc_ref, float raw_damage);
+	// The squad vehicle's driver (the active PC if it rides, else the first living rider)
+	Actor *vehicleDriver();
+	// Damage a hit on the hull does after the hull armour (VehicleInstance::takeHullDamage)
+	int vehicleHullArmourDamage(float raw_damage) const;
 	// Retail radiation of units outside the squad (Glowing One aura, radiation zones)
 	void updateNpcRadiation(double time_diff);
 	void doseNpcsAround(const Actor &source, float radius);

@@ -13,6 +13,7 @@
 #include "game/faction.h"
 #include "game/combat_text.h"
 #include "game/combat_rules.h"
+#include "game/retail_placement.h"
 #include "game/retail_formulas.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
@@ -5036,6 +5037,29 @@ void SinglePlayerMode::setAimZone(int zone, const Actor *actor) {
 		m_aim_zone = clamped;
 }
 
+Actor *SinglePlayerMode::vehicleDriver() {
+	if(!m_vehicle.active)
+		return nullptr;
+	auto riding = [&](int idx) -> Actor * {
+		PlayableCharacter *p = idx >= 0 && idx < pcCount() ? pcAt(idx) : nullptr;
+		Actor *a = p ? m_world.refEntity<Actor>(p->entityRef()) : nullptr;
+		return a && !a->isDead() && isOneOf(idx, m_vehicle.passenger_pcs) ? a : nullptr;
+	};
+	if(Actor *a = riding(m_active_pc))
+		return a;
+	for(int idx : m_vehicle.passenger_pcs)
+		if(Actor *a = riding(idx))
+			return a;
+	return nullptr;
+}
+
+int SinglePlayerMode::vehicleHullArmourDamage(float raw_damage) const {
+	const auto &spec = VehicleSpec::forType(VehicleSpec::canonicalType(m_vehicle.type));
+	int after_dt = max(0, int(std::round(raw_damage)) - spec.armor_dt);
+	int dmg = int(std::round(float(after_dt) * (1.0f - spec.armor_dr)));
+	return after_dt > 0 && dmg == 0 ? 1 : dmg;
+}
+
 bool SinglePlayerMode::applyVehicleHullDamage(EntityRef pc_ref, float raw_damage) {
 	if(!m_vehicle.active || raw_damage <= 0.0f)
 		return false;
@@ -5415,6 +5439,12 @@ bool SinglePlayerMode::toggleNearbySwitch(bool science_skill) {
 	if(best_switch) {
 		const string &kind = best_switch->targetMap();
 		if(kind == "ScienceSwitch" || kind == "PowerNode") {
+			// 0x5ba0d9: a broken console (vfunc 0x480 false) only prints log_brokenScience,
+			// for a plain Use and the Science skill alike
+			if(m_trigger_vm.isSwitchBroken(best_switch->tag())) {
+				pushToast(locale::get("log_brokenScience", "Console is destroyed."));
+				return true;
+			}
 			// 0x5ba18c: a plain Use (switch+0x1b0 clear) only prints log_needsScience; the
 			// Science skill use 0x5baac0 sets +0x1b0 and calls Use, which then rolls.
 			if(!science_skill) {
@@ -5928,27 +5958,70 @@ void SinglePlayerMode::placeBunkerVehicles() {
 	if(!spawn)
 		return;
 	FBox sbox = spawn->boundingBox();
-	float ox = 0.0f, oz = 0.0f;
-	retailBunkerArrivalOffset(canonicalVehicleType(type) == "Buggy", ox, oz);
-	float3 target(sbox.center().x + ox, sbox.min().y, sbox.center().z + oz);
-	float3 pos = target;
-	// Taken (a vehicle parked there): the nearest free spot by the retail ring search
-	if(overlapsVehicle(vehicleBox(pos)) || !m_world.isInside(vehicleBox(pos))) {
-		std::vector<std::pair<int, int>> cells;
-		bool found = false;
-		for(int ring = 1; ring <= 128 && !found; ring++) {
-			retailPlacementRing(ring, cells);
-			for(auto [cx, cz] : cells) {
-				// retail (x, z) quarter units -> FreeFT (-z, -x) units
-				float3 cand(target.x - float(cz), target.y, target.z - float(cx));
-				FBox box = vehicleBox(cand);
-				if(m_world.isInside(box) && !overlapsVehicle(box)) {
-					pos = cand;
-					found = true;
-					break;
-				}
+	// BOS.exe 0x4f6720: the arriving vehicle takes formation slot 3 of the spawn (slots on a
+	// 1.5-unit hexagon, slot 3 = (-1.5, 0) retail) and goes through the ring search 0x506660 ->
+	// 0x506820, which starts at ring 1 (the slot itself is never tested). In an empty bunker the
+	// first ring-1 cell (-0.25, -0.25) wins: spawn + (-1.75, -0.25), the measured APC spot
+	// (R5.1). A member on foot stands at slot 2 before the vehicle is placed, so the Buggy
+	// (2 seats) of the measured squad was pushed to (-2.0, +0.5).
+	float sx = 0.0f, sz = 0.0f;
+	retailSpawnSlotOffset(3, sx, sz);
+	float3 center(sbox.center().x + sx, sbox.min().y, sbox.center().z + sz);
+	float3 pos = center;
+	// Retail free-cell test 0x505c20 with the vehicle's own footprint (.ent Width / Length /
+	// Height, turned by its heading): nothing in the box (tiles, colliding entities, parked
+	// vehicles; the members who ride inside don't count) and a floor under it
+	float3 size = retailVehicleFootprint(canonicalVehicleType(type), camp.vehicle_angle);
+	vector<FBox> parked;
+	if(auto it = camp.bunker_vehicles.find(key); it != camp.bunker_vehicles.end())
+		for(const auto &bv : it->second) {
+			float3 ps = retailVehicleFootprint(canonicalVehicleType(bv.type), bv.angle);
+			parked.emplace_back(float3(bv.pos.x - ps.x * 0.5f, bv.pos.y, bv.pos.z - ps.z * 0.5f),
+								float3(bv.pos.x + ps.x * 0.5f, bv.pos.y + ps.y,
+									   bv.pos.z + ps.z * 0.5f));
+		}
+	VehicleState probe;
+	configureVehicleStats(probe, type);
+	vector<EntityRef> riders;
+	for(int i = 0; i < pcCount() && (int)riders.size() < probe.seat_capacity; i++)
+		if(PlayableCharacter *p = pcAt(i))
+			if(Actor *a = m_world.refEntity<Actor>(p->entityRef()); a && !a->isDead())
+				riders.push_back(a->ref());
+	auto occupied = [&](const FBox &box) {
+		if(overlapsVehicle(box) || !m_world.isInside(box))
+			return true;
+		for(const auto &pb : parked)
+			if(areOverlapping(box, pb))
+				return true;
+		vector<ObjectRef> found;
+		m_world.findAll(found, box, {Flags::all | Flags::colliding});
+		for(auto ref : found) {
+			if(ref.isEntity())
+				if(const Entity *e = m_world.refEntity(ref);
+				   e && isOneOf(e->ref(), riders))
+					continue;
+			return true;
+		}
+		return false;
+	};
+	std::vector<std::pair<int, int>> cells;
+	bool found = false;
+	for(int ring = 1; ring <= 128 && !found; ring++) {
+		retailPlacementRing(ring, cells);
+		for(auto [cx, cz] : cells) {
+			// retail (x, z) quarter units -> FreeFT (-z, -x) units
+			float3 cand(center.x - float(cz), center.y, center.z - float(cx)), accepted;
+			if(retailFreeCellTest(cand, size, occupied, accepted)) {
+				pos = accepted;
+				found = true;
+				break;
 			}
 		}
+	}
+	if(!found) { // retail: placement failed; FreeFT keeps the old measured spot
+		float ox = 0.0f, oz = 0.0f;
+		retailBunkerArrivalOffset(canonicalVehicleType(type) == "Buggy", ox, oz);
+		pos = float3(sbox.center().x + ox, sbox.min().y, sbox.center().z + oz);
 	}
 
 	m_vehicle.active = true;
@@ -7883,16 +7956,17 @@ void SinglePlayerMode::tick(double time_diff) {
 					m_vehicle_inst.aimTurretAt(nearest_hostile->pos(), float(time_diff));
 			}
 
-			// Ram (retail VehicleController 0x580830): every unit the moving vehicle runs into,
-			// friend or foe, takes an attack by the driver: one round, always a critical with
-			// KnockOver, damage from the driver's Pilot (combat_rules.h retailVehicleRamRange),
-			// Full Metal Jacket armour multiplier 0.85. The vehicle itself takes nothing.
-			// FINDINGS R5.1: 14/14 passes "critically hit ... smashing him to the ground", 0-2 vs
-			// leather. FreeFT keeps its own speed test (retail: speed >= Max Speed / 2).
+			// Ram (retail VehicleController 0x580830, combat_rules.h retailRamDamage): every
+			// unit the moving vehicle runs into, friend or foe, takes an attack by the driver:
+			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket (armour
+			// x0.85); armour is ignored for a crouching / prone target closer than 2 (0x612cd4).
+			// A "large" unit is rammed only at >= Max Speed / 2; others at any speed. The
+			// vehicle itself takes nothing. FINDINGS R5.1: "critically hit ... smashing him to
+			// the ground". FreeFT keeps a 1 s cooldown per vehicle.
 			if(m_vehicle.ram_cooldown > 0.0)
 				m_vehicle.ram_cooldown = max(0.0, m_vehicle.ram_cooldown - time_diff);
 			float ram_speed = distance(driver->pos(), prev_pos) / max(float(time_diff), 1e-4f);
-			if(m_vehicle.ram_cooldown <= 0.0 && ram_speed > 8.0f) {
+			if(m_vehicle.ram_cooldown <= 0.0 && ram_speed > 0.5f) {
 				bool running = driver->movePace() == 2; // Vehicle +0x571 (double click)
 				bool rammed = false;
 				for(int n = 0; n < m_world.entityCount(); n++) {
@@ -7904,9 +7978,16 @@ void SinglePlayerMode::tick(double time_diff) {
 						continue;
 					if(distance(m_vehicle.pos, other->pos()) > 10.0f)
 						continue;
-					int from = 0, to = 0;
-					retailVehicleRamRange(pilot, running, true, from, to);
-					int dmg = retailDamageRoll(from, to, random());
+					float3 osz = other->bboxSize();
+					bool large = osz.x * osz.y * osz.z > 81.0f; // last10's "large" (volume > 81)
+					if(large && ram_speed < 0.5f * m_vehicle_inst.spec().max_speed)
+						continue;
+					bool low = other->stance() == Stance::crouch || other->stance() == Stance::prone;
+					float surf = retailSurfaceDistanceTiles(distance(driver->pos(), other->pos()),
+															driver->retailRadiiTiles(other));
+					int dmg_from = 0, dmg_to = 0;
+					retailVehicleRamRange(pilot, running, true, dmg_from, dmg_to);
+					int dmg = retailDamageRoll(dmg_from, dmg_to, random());
 					CritResult cr;
 					cr.knock_over = true;
 					cr.finalize();
@@ -7914,7 +7995,7 @@ void SinglePlayerMode::tick(double time_diff) {
 					combat_text::noteCritical(driver->ref(), other->ref(), cr, 0);
 					driver->applyRetailCritical(*other, cr, push_dir);
 					other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
-									0.0f, 1.0f - 0.85f);
+									0.0f, low && surf < 2.0f ? 1.0f : 1.0f - 0.85f);
 					rammed = true;
 				}
 				if(rammed)

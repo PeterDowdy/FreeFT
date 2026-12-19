@@ -101,6 +101,10 @@ class TriggerVM {
 	void deserializeState(const string &data);
 
 	const vector<string> &debriefLines() const { return m_debrief_lines; }
+	// ScienceSwitch vfunc 0x480 (0x5bb040): alive while its sequence is "default" or "off";
+	// any other (Kill Entity's death sequence) makes Use print log_brokenScience (0x5ba0f5)
+	bool isSwitchBroken(const string &tag) const { return m_broken_switches.count(tag) > 0; }
+	void breakSwitch(const string &tag) { m_broken_switches.insert(tag); }
 	void addDebriefLine(const string &line);
 	// A unit's speech node was shown (click speech); feeds the "Speech Occured" condition.
 	void noteSpeechOccurred(const string &node) {
@@ -205,6 +209,7 @@ class TriggerVM {
 	// Light entities switched by Set Object Script State (tag -> on), saved: the world's
 	// lights are rebuilt from the map on load
 	std::map<string, int> m_light_states;
+	std::set<string> m_broken_switches; // saved ("BS:tag")
 	void recordBreakables(World &world);
 	void restoreBreakables(World &world);
 	string m_pending_movie;

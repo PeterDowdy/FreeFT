@@ -108,7 +108,11 @@ pair<int, float> Grid::trace(const Ray3F &ray, float tmin, float tmax, int ignor
 			int count = extractObjects(node_id, objects, ignored_id, flags);
 
 			for(int n = 0; n < count; n++) {
-				float dist = isectDist(ray, objects[n]->bbox);
+				// Ray::isectParam intersects the whole line: a box lying entirely behind the
+				// origin gives a negative parameter and used to count as the nearest hit
+				// (e.g. the floor tile under a trace that starts just above it)
+				auto param = ray.isectParam(objects[n]->bbox);
+				float dist = param.farthest() < 0.0f ? float(inf) : param.closest();
 				if(dist < out_dist) {
 					out_dist = dist;
 					out = objects[n] - &m_objects[0];
