@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/visibility.h"
+#include "game/retail_visibility.h"
 #include "game/tile.h"
 #include "game/trigger.h"
 #include "game/world.h"
@@ -115,6 +116,7 @@ void WorldViewer::update(double time_diff) {
 			VisEntity &vis_entity = m_entities[n];
 			vis_entity.ref = entity ? entity->ref() : EntityRef();
 			vis_entity.mode = entity ? VisEntity::visible : VisEntity::invisible;
+			vis_entity.sensed = false;
 			vis_entity.occluder_id = -1;
 		}
 		if(m_occluders_dirty)
@@ -168,12 +170,27 @@ void WorldViewer::update(double time_diff) {
 				}
 			}
 		}
+		// Retail 0x508ff0: no member sees it, but one senses it (1.2 x PE tiles): drawn too
+		bool is_sensed = false;
+		if(!is_visible) {
+			for(Actor *spec : active_spectators)
+				if(spec->senses(entity->ref())) {
+					is_visible = is_sensed = true;
+					break;
+				}
+		}
 
 		if(vis_entity.ref != entity->ref()) {
 			vis_entity = VisEntity();
 			vis_entity.ref = entity->ref();
 			vis_entity.mode = is_visible ? VisEntity::visible : VisEntity::invisible;
 		}
+		// 0x6e5910 bit 0x20: set by a sense, cleared by a sight; with neither it stays while
+		// the entity fades out (and only matters while it is drawn)
+		vis_entity.sensed = retailSensedOnly(
+			vis_entity.sensed,
+			is_sensed ? RetailSight::sensed : is_visible ? RetailSight::seen : RetailSight::none,
+			true);
 
 		if(is_visible) {
 			vis_entity.occluder_id = desc->occluder_id;
@@ -283,6 +300,10 @@ bool WorldViewer::isEntityShown(EntityRef ref) const {
 		return false;
 	auto mode = m_entities[index].mode;
 	return mode != VisEntity::invisible && mode != VisEntity::shadowed;
+}
+
+bool WorldViewer::isEntitySeen(EntityRef ref) const {
+	return isEntityShown(ref) && !m_entities[ref.index()].sensed;
 }
 
 void WorldViewer::addToRender(SceneRenderer &renderer) const {

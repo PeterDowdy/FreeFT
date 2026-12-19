@@ -279,6 +279,15 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool breakEquippedWeapon();
 
 	bool canSee(EntityRef ref, bool simple_test = false) override;
+	// Retail sense term of 0x5e3210 (game/retail_visibility.h): this living unit senses the
+	// living unit / turret `target` within 1.2 x its Perception tiles without a line of sight
+	// (a sneaking enemy it cannot see is not sensed either)
+	bool senses(EntityRef target);
+	// The unit's current Perception (retail stats +0xd: SPECIAL with chems and armour, clamped
+	// to [1, racial max + 2]); 0 when nothing says (MP client without the sheet)
+	int currentPerception() const;
+	// A sneaking enemy this unit cannot see yet (SP sneakHidden, MP mpSneaking)
+	bool sneakHiddenFrom(const Entity &target) const;
 	bool canEquipItem(const Item &item) const;
 	bool canChangeStance() const;
 	bool isDying() const override;

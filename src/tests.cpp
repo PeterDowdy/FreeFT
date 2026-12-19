@@ -33,6 +33,7 @@
 #include "game/impact.h"
 #include "game/mp_options.h"
 #include "game/mp_screens.h"
+#include "game/retail_visibility.h"
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/bunker_roster.h"
@@ -5370,6 +5371,29 @@ static void testCamp17KeptMapsUnknownLocations() {
 	state = saved;
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin18SayVisibility() {
+	printf("[TEST] fin18: retail sense term 0x5e3210 and +0xb2 0x20 for Say:...\n");
+	// 1.2 x PE retail tiles (4 FreeFT units each), 3-D, height difference in (-1, 2.5) tiles
+	float3 me(100, 0, 100);
+	CHECK(retailSenses(me, float3(100 + 4 * 5.9f, 0, 100), 5));	// 5.9 < 6
+	CHECK(!retailSenses(me, float3(100 + 4 * 6.0f, 0, 100), 5));	// strict
+	CHECK(retailSenses(me, float3(100 + 4 * 4, 0, 100 + 4 * 4), 5)); // 5.66 tiles
+	CHECK(!retailSenses(me, float3(100, 4 * 2.5f, 100), 8));		 // 2.5 up: no
+	CHECK(retailSenses(me, float3(100, 4 * 2.4f, 100), 8));
+	CHECK(!retailSenses(me, float3(100, -4.0f, 100), 8)); // 1 tile down: no
+	CHECK(retailSenses(me, float3(100, -3.9f, 100), 8));
+	CHECK(!retailSenses(me, float3(101, 0, 100), 0));	// no Perception
+	CHECK(retailSenses(me, float3(100 + 4 * 11.9f, 0, 100), 10));
+	// bit 0x20: sense sets it, sight clears it, neither keeps it while still drawn
+	CHECK(retailSensedOnly(false, RetailSight::sensed, true));
+	CHECK(!retailSensedOnly(true, RetailSight::seen, true));
+	CHECK(retailSensedOnly(true, RetailSight::none, true));
+	CHECK(!retailSensedOnly(true, RetailSight::none, false));
+	CHECK(!retailSensedOnly(false, RetailSight::none, true));
+	// Say: label needs 0x10 (shown) and not 0x20 (isEntitySeen)
+	CHECK(mpSayShow(true, false) == MpSayShow::nothing);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5462,6 +5486,7 @@ int main() {
 	testBlk2LadderLandings();
 	testBlk3SaveListPictures();
 	testBlk1MpEffectsTraps();
+	testFin18SayVisibility();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

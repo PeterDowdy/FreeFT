@@ -5951,7 +5951,10 @@ void Controller::update(double time_diff) {
 
 		bool show_target_info = false;
 		bool is_sp_target = singlePlayerMode() != nullptr;
-		if(pc && target_actor) {
+		// Retail 0x4a2787 / 0x4a1580: a unit drawn only because the squad senses it (+0xb2
+		// 0x20, game/retail_visibility.h) gets no hover name and no hit %
+		bool hover_sensed = target_actor && m_viewer.isEntitySensedOnly(target_actor->ref());
+		if(pc && target_actor && !hover_sensed) {
 			auto pc_char = make_shared<Character>(pc->character());
 			float max_hp = target_actor->maxHitPoints() > 0 ?
 							   float(target_actor->maxHitPoints()) :
@@ -5976,7 +5979,7 @@ void Controller::update(double time_diff) {
 			m_target_tip.is_sp = is_sp_target;
 			m_target_tip.character = pc_char;
 			show_target_info = true;
-		} else if(target_actor && !target_actor->isDead()) {
+		} else if(target_actor && !target_actor->isDead() && !hover_sensed) {
 			string display_name = formatActorDisplayName(target_actor);
 			float max_hp = target_actor->maxHitPoints() > 0 ?
 							   float(target_actor->maxHitPoints()) :
@@ -6047,7 +6050,8 @@ void Controller::update(double time_diff) {
 			actor && has_ranged_weapon &&
 			(is_hostile_turret || (m_cursor_mode == CursorMode::attack && is_destructible));
 
-		m_show_cursor_hit_chance = !hovering_dead_actor && (show_actor_pct || show_other_pct);
+		m_show_cursor_hit_chance =
+			!hovering_dead_actor && !hover_sensed && (show_actor_pct || show_other_pct);
 		m_cursor_hit_chance = m_show_cursor_hit_chance ? clamp(hit_chance, 0.0f, 0.95f) : 0.0f;
 	}
 }
