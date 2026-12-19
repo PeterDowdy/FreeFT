@@ -46,16 +46,29 @@ class Inventory {
 	vector<Entry> m_entries;
 };
 
+// Retail actor slots (BOS Actor "Hand1" / "Hand2" / "Armour"): two hands, each holding an item
+// stack of any kind (weapon, grenades, kit, stimpaks, book, ...), and one of them active (the one
+// that attacks; U / swapHands toggles it). Hand items are not part of the backpack list.
 class ActorInventory : public Inventory {
   public:
+	static constexpr int num_hands = 2;
+
 	ActorInventory();
 	ActorInventory(CXmlNode);
 
 	void save(XmlNode) const;
 
+	// Weapon / other item -> active hand, armour -> ARMOR slot, ammo -> loaded into the active
+	// hand's weapon
 	bool equip(int id, int count = 1);
+	// Moves `count` items of a backpack entry into a hand; what the hand held goes back to the
+	// backpack (the same item is added to the hand's stack)
+	bool equipHand(int id, int hand, int count = 1);
 	bool isEquipped(ItemType);
+	// Weapon: active hand to the backpack (its ammo stays loaded); ammo: unloads the active
+	// hand's weapon; returns the backpack entry
 	int unequip(ItemType);
+	int unequipHand(int hand);
 	bool empty() const;
 	float weight() const;
 
@@ -64,12 +77,32 @@ class ActorInventory : public Inventory {
 	const Weapon &dummyWeapon() const { return m_dummy_weapon; }
 	void setDummyWeapon(Weapon);
 
-	const Weapon &weapon() const { return m_weapon; }
-	const Weapon &secondaryWeapon() const { return m_secondary_weapon; }
-	bool swapWeapons();
+	int activeHand() const { return m_active_hand; }
+	void setActiveHand(int hand);
+	const Item &handItem(int hand) const { return m_hands[hand].item; }
+	int handCount(int hand) const { return m_hands[hand].count; }
+	bool handEmpty(int hand) const { return m_hands[hand].item.isDummy(); }
+	// Weapon in the hand (the actor's punch when it holds no weapon)
+	Weapon handWeapon(int hand) const;
+	// Takes items from a hand stack (thrown weapon, used kit); an emptied hand is refilled from
+	// an identical backpack stack (retail: "auto-refills the hand from the inventory stack")
+	void consumeHand(int hand, int count = 1);
+	// Replaces the item in a hand stack (e.g. a kit with fewer uses left); the rest of the stack
+	// goes back to the backpack
+	void replaceHandItem(int hand, const Item &item);
+	// Hand holding an item of this proto with a SkillConsumable skill (firstAid, doctor, repair),
+	// the active hand first; -1 if none
+	int findSkillToolHand(Str skill) const;
+
+	// Active hand
+	Weapon weapon() const { return handWeapon(m_active_hand); }
+	Weapon secondaryWeapon() const;
 	const Armour &armour() const { return m_armour; }
-	const Entry &ammo() const { return m_ammo; }
-	const Entry &secondaryAmmo() const { return m_secondary_ammo; }
+	Entry ammo() const { return handAmmo(m_active_hand); }
+	Entry secondaryAmmo() const { return handAmmo(1 - m_active_hand); }
+	Entry handAmmo(int hand) const;
+	// Toggles the active hand (retail swapHands); false if the other hand is empty
+	bool swapWeapons();
 	bool useAmmo(int count);
 	// Removes retail non-lootable (innate) items, e.g. when their owner dies.
 	void removeUnlootable();
@@ -78,10 +111,10 @@ class ActorInventory : public Inventory {
 	void load(MemoryStream &);
 
   protected:
-	Weapon m_weapon, m_secondary_weapon, m_dummy_weapon;
+	Entry m_hands[num_hands];
+	int m_active_hand = 0;
+	Weapon m_dummy_weapon;
 	Armour m_armour;
-	Entry m_ammo;
-	Entry m_secondary_ammo{Item::dummyAmmo(), 0};
 };
 
 }

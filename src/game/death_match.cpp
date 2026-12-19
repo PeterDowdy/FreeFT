@@ -3375,7 +3375,6 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	int max_hp = target->maxHitPoints();
 	int missing = max(0, max_hp - int(target->hitPoints()));
 	MpPcState &tstate = m_pc_state[patient_ref];
-	MpPcState &mstate = m_pc_state[medic_ref];
 	int injuries = target->injuries();
 	bool crippled = (injuries & ~int(Actor::injury_winded)) != 0;
 	bool needs = missing > 0 || (doctor && (tstate.bandages > 0 || crippled));
@@ -3404,43 +3403,24 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	}
 
 	// Kit: First Aid Kit 5 uses, Doctor's Bag 4 (the kit in a hand in retail, 0x548474)
-	if(repair) {
-		// The repair item with the best Repair bonus (skill_use "repair"); a use per attempt
-		auto &inv = const_cast<ActorInventory &>(medic->inventory());
-		int best = -1, best_bonus = -1;
-		for(int idx = 0; idx < inv.size(); idx++) {
-			if(inv[idx].item.type() != ItemType::other || inv[idx].count <= 0)
-				continue;
-			auto &proto = static_cast<const OtherItemProto &>(inv[idx].item.proto());
-			if(proto.skill_use == "repair" && proto.uses > 0 &&
-			   proto.skillBonus("repair") > best_bonus) {
-				best_bonus = proto.skillBonus("repair");
-				best = idx;
-			}
-		}
-		if(best == -1)
-			return reason("repairRequiresItem", "<user> requires a repair item.");
-		auto &proto = static_cast<const OtherItemProto &>(inv[best].item.proto());
-		if(++mstate.repair_tool_uses >= proto.uses) {
-			mstate.repair_tool_uses = 0;
-			inv.remove(best, 1);
-			medic->replicate();
-		}
-	} else {
-		int &uses = doctor ? mstate.doctors_bag_uses : mstate.first_aid_kit_uses;
-		if(uses > 0) {
-			uses--;
+	// The skill's item must be in a hand (0x548474: the action item, the same unit code in MP);
+	// it keeps its own uses (per-instance item state). No backpack kit.
+	auto &minv = const_cast<ActorInventory &>(medic->inventory());
+	if(int hand = minv.findSkillToolHand(repair ? "repair" : doctor ? "doctor" : "firstAid");
+	   hand != -1) {
+		Item kit = minv.handItem(hand);
+		int left = kit.usesLeft() - 1;
+		if(left <= 0) {
+			minv.consumeHand(hand, 1);
 		} else {
-			ProtoIndex pidx = findProto(doctor ? "doctors_bag" : "first_aid_kit", ProtoId::other);
-			int entry = pidx.isValid() ? medic->inventory().find(Item(pidx)) : -1;
-			if(entry == -1)
-				return doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
-								reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
-			auto &inv = const_cast<ActorInventory &>(medic->inventory());
-			inv.remove(entry, 1);
-			uses = (doctor ? 4 : 5) - 1;
-			medic->replicate();
+			kit.setUsesLeft(left);
+			minv.replaceHandItem(hand, kit);
 		}
+		medic->replicate();
+	} else {
+		return repair ? reason("repairRequiresItem", "<user> requires a repair item.") :
+			   doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
+						reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
 	}
 
 	int skill = rpg->skills[skill_id];

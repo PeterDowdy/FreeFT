@@ -151,9 +151,6 @@ struct SoldierRPG {
 	double addiction_timer = 0.0;
 	double first_aid_cooldown = 0.0;
 	double doctor_cooldown = 0.0;
-	// Retail skill items: First Aid Kit (5 uses), Doctor's Bag (4 uses). Remaining uses of the
-	// kit currently opened by this soldier.
-	int first_aid_kit_uses = 0, doctors_bag_uses = 0;
 	// Retail bandage counter (actor+0x285): +1 per First Aid success, -1 per Doctor success;
 	// at 3 the soldier is "fully Bandaged" and First Aid is refused (0x57ded0). Natural healing
 	// lowers it by one per heal (0x57c7ed, tickNaturalHealing).
@@ -184,15 +181,19 @@ struct SoldierRPG {
 	// Retail CharCreate HAIR / SKIN / OTHER (prefabs: their .ent Hair / Skin / Team)
 	SpriteColors colors;
 	int saved_hp = -1;
-	string equipped_weapon, equipped_armour, equipped_ammo;
+	string equipped_armour;
+	// Hand1 / Hand2 stacks (saved item keys, see savedItemKey) and the active hand
+	string saved_hands[2];
+	int saved_hand_counts[2] = {0, 0};
+	int active_hand = 0;
+	// Save version 1 only: the one weapon slot and its ammo (loaded into Hand1)
+	string equipped_weapon, equipped_ammo;
 	int equipped_ammo_count = 0;
 	vector<Pair<string, int>> saved_items;
 
 	// Retail timed item effects (chem stages, addiction, equipment; retail_effects.h)
 	vector<TimedEffect> timed_effects;
 	double overdose_accum = 0.0;
-	// Charges used of the partly used SkillConsumable per proto id (Tool Kit: 5 uses)
-	std::map<string, int> tool_uses;
 };
 
 // The squad's vehicle; empty (no vehicle) until one is boarded or restored. Max HP comes from
@@ -454,6 +455,9 @@ class SinglePlayerMode : public GameMode {
 	// Retail measured stance-change AP: 2 per step (FINDINGS §11).
 	static float stanceChangeAPCost(Stance from, Stance to);
 	bool spendAP(float cost, bool is_weapon_attack = false);
+	// Retail: moving an item from the inventory into a hand, 2 AP (lab FINDINGS §11), halved by
+	// Quick Pockets (perk.txt "Costs for actions in your inventory are halfed")
+	static float handMoveAPCost(const SoldierRPG *);
 	// Retail AP for using an object (ActionTypes `activate` 2: doors, also a failed try on a
 	// locked door) or picking an item up (`pickup` 1), MEASURED in TB (FINDINGS R2.11).
 	// Charged to the squad member `actor` outside real time; false if the AP are missing.

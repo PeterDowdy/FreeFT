@@ -348,8 +348,6 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// Mutable per-soldier state retail keeps on the unit (the sheets are read-only here)
 	struct MpPcState {
 		int bandages = 0; // actor+0x285: First Aid +1 (max 3), Doctor -1, natural healing
-		int first_aid_kit_uses = 0, doctors_bag_uses = 0; // uses left in the open kit
-		int repair_tool_uses = 0; // uses of the repair tool in use (robot Repair)
 		double sneak_check = 0.0; // server clock of the next Sneak::Update test (0x5a1fe0)
 	};
 	std::map<pair<int, int>, MpXpState> m_pc_xp; // (client, pc) of this game

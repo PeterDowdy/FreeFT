@@ -111,6 +111,9 @@ bool Hud::onEvent(const HudEvent &event) {
 	} else if(event.type == HudEvent::swap_hands) {
 		m_swap_hands_requested = true;
 		return true;
+	} else if(event.type == HudEvent::use_hand) {
+		m_use_hand_request = event.value;
+		return true;
 	} else if(event.type == HudEvent::ai_stance_changed) {
 		m_ai_stance_request = event.value;
 		return true;
@@ -173,6 +176,12 @@ bool Hud::consumeSwapHandsRequest() {
 	bool requested = m_swap_hands_requested;
 	m_swap_hands_requested = false;
 	return requested;
+}
+
+int Hud::consumeUseHandRequest() {
+	int out = m_use_hand_request;
+	m_use_hand_request = -1;
+	return out;
 }
 
 bool Hud::consumeAiStanceRequest(int &out_stance) {
