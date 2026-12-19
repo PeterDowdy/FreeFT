@@ -299,8 +299,9 @@ void VideoPlayer::draw(Canvas2D &canvas, const FRect &dest_rect) const {
 	if(!m_tex_view)
 		return;
 
+	// Retail plays movies on black with no frame or skip hint
 	canvas.setMaterial(SimpleMaterial(ColorId::white, SimpleBlendingMode::normal));
-	canvas.addFilledRect(FRect(canvas.viewport()), FColor(0.0f, 0.0f, 0.0f, 0.88f));
+	canvas.addFilledRect(FRect(canvas.viewport()), FColor(0.0f, 0.0f, 0.0f, 1.0f));
 
 	FRect fit_rect = dest_rect;
 	if(m_width > 0 && m_height > 0 && dest_rect.width() > 0.0f && dest_rect.height() > 0.0f) {
@@ -317,21 +318,9 @@ void VideoPlayer::draw(Canvas2D &canvas, const FRect &dest_rect) const {
 		fit_rect = FRect(float2(ox, oy), float2(ox + draw_w, oy + draw_h));
 	}
 
-	FRect frame_rect(fit_rect.min() - float2(4.0f, 4.0f), fit_rect.max() + float2(4.0f, 4.0f));
-	canvas.addFilledRect(frame_rect, FColor(0.04f, 0.06f, 0.04f, 0.96f));
-
 	canvas.setMaterial(m_tex_view);
 	canvas.addFilledRect(fit_rect, ColorId::white);
 	canvas.setMaterial({});
-
-	canvas.addRect(frame_rect, FColor(0.25f, 0.45f, 0.25f, 0.90f));
-
-	const auto &font = res::getFont("liberation_16");
-	FRect footer_rect(float2(fit_rect.x(), fit_rect.ey() + 8.0f),
-					  float2(fit_rect.ex(), fit_rect.ey() + 32.0f));
-	font.draw(canvas, footer_rect,
-			  {IColor(210, 225, 210), IColor(0, 0, 0, 220), HAlign::center, VAlign::center},
-			  "[ESC / Space / Click to skip]");
 }
 
 }

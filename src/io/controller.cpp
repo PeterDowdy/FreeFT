@@ -800,8 +800,8 @@ static void drawRetailItemCell(Canvas2D &canvas, const Item &item, int count, co
 	if(count > 1) {
 		const auto &font = res::getFont("liberation_16");
 		string text = stdFormat("x %d", count);
-		const float k = 0.62f;
-		float2 tp(cell.ex() - float(font.evalExtents(text).width()) * k, cell.ey() - 16.0f * k - 1.0f);
+		const float k = res::textScale(0.62f);
+		float2 tp(cell.ex() - float(font.evalExtents(text).width()) * k, cell.ey() - float(font.lineHeight()) * k - 1.0f);
 		canvas.pushViewMatrix();
 		canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
 		font.draw(canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
@@ -812,7 +812,7 @@ static void drawRetailItemCell(Canvas2D &canvas, const Item &item, int count, co
 // Small green CRT type (~10 px): liberation_16 at 2/3 scale
 static void drawCrtLine(Canvas2D &canvas, float2 pos, const string &text, Color col = Color(110, 235, 110)) {
 	const auto &font = res::getFont("liberation_16");
-	const float k = 0.66f;
+	const float k = res::textScale(0.66f);
 	canvas.pushViewMatrix();
 	canvas.mulViewMatrix(translation(float3(pos.x, pos.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
 	font.draw(canvas, float2(0.0f, 0.0f), {col, Color(0, 0, 0, 160)}, text);
@@ -844,18 +844,10 @@ static void drawRetailMedButton(Canvas2D &canvas, const FRect &r, const string &
 
 // The green CRT picture of an entity (container / trader / corpse): its own sprite tinted
 // like the soldier figure (retail r3_loot shows the chest, r3_barter3 the trader)
-static void drawGreenEntityFigure(Canvas2D &canvas, const FRect &box, const Entity *ent) {
-	if(!ent)
-		return;
-	const Sprite &spr = ent->sprite();
+static void drawGreenSpriteFigure(Canvas2D &canvas, const FRect &box, const Sprite &spr, int seq,
+								  const SpriteColors *colors) {
 	if(spr.isPartial() || spr.size() == 0)
 		return;
-	int seq = 0;
-	if(const auto *actor = dynamic_cast<const Actor *>(ent)) {
-		seq = actor->proto().animId(Action::idle, Stance::stand, actor->inventory().weapon().classId());
-		if(seq < 0)
-			seq = actor->proto().simpleAnimId(Action::idle, Stance::stand);
-	}
 	if(seq < 0 || seq >= spr.size() || spr.frameCount(seq) <= 0)
 		return;
 	// First real image of the sequence (frame entries with id < 0 are events)
@@ -866,7 +858,7 @@ static void drawGreenEntityFigure(Canvas2D &canvas, const FRect &box, const Enti
 		return;
 	int dir = spr.dirCount(seq) > 1 ? spr.dirCount(seq) * 3 / 8 : 0;
 	FRect uv;
-	if(auto tex = spr.getFrame(seq, frame, dir, uv, ent->spriteColors())) {
+	if(auto tex = spr.getFrame(seq, frame, dir, uv, colors)) {
 		IRect srect = spr.getRect(seq, frame, dir);
 		float2 sz(srect.width(), srect.height());
 		float scale = min(1.5f, min(box.width() / max(1.0f, sz.x), box.height() / max(1.0f, sz.y)));
@@ -876,6 +868,18 @@ static void drawGreenEntityFigure(Canvas2D &canvas, const FRect &box, const Enti
 		canvas.addFilledRect(FRect(pos, pos + sz), uv);
 		canvas.setMaterial({});
 	}
+}
+
+static void drawGreenEntityFigure(Canvas2D &canvas, const FRect &box, const Entity *ent) {
+	if(!ent)
+		return;
+	int seq = 0;
+	if(const auto *actor = dynamic_cast<const Actor *>(ent)) {
+		seq = actor->proto().animId(Action::idle, Stance::stand, actor->inventory().weapon().classId());
+		if(seq < 0)
+			seq = actor->proto().simpleAnimId(Action::idle, Stance::stand);
+	}
+	drawGreenSpriteFigure(canvas, box, ent->sprite(), seq, ent->spriteColors());
 }
 
 static LootLayout lootLayout(float2 vp_size) {
@@ -986,6 +990,51 @@ static FRect tutorialDoneBtnRect(const FRect &panel) {
 	float w = panel.width(), h = panel.height();
 	return FRect(panel.x() + w * (212.0f / 400.0f), panel.y() + h * (414.0f / 472.0f),
 				 panel.x() + w * (368.0f / 400.0f), panel.y() + h * (446.0f / 472.0f));
+}
+
+// Retail mission message window (r3_m1p "Failure", r3_m1s "Success", r3_m1u "Debrief"):
+// back/Tutor with the title and text in green CRT type and the DONE bar. Returns false when
+// the art is missing.
+static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const string &body) {
+	auto tex = res::getGuiTexture("back/Tutor");
+	if(!tex)
+		return false;
+	float2 vp_size = float2(canvas.viewport().size());
+	float aspect = float(tex->size2D().x) / max(1.0f, float(tex->size2D().y));
+	FRect panel = tutorialPanelRect(vp_size, aspect);
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.35f));
+	canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(panel);
+	canvas.setMaterial({});
+
+	const auto &font = res::getFont("liberation_16");
+	FRect crt = tutorialCrtRect(panel);
+	string text = title.empty() ? body : title + "\n\n" + body;
+	string wrapped = wrapText(font, text, max(120.0f, crt.width() - 24.0f));
+	canvas.setScissorRect(IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
+	font.draw(canvas, float2(crt.x() + 10.0f, crt.y() + 8.0f), {Color(30, 240, 45), ColorId::black},
+			  wrapped);
+	canvas.setScissorRect(none);
+
+	FRect done_btn = tutorialDoneBtnRect(panel);
+	if(auto bar = res::getGuiTexture("btn/big/1")) {
+		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(done_btn);
+	}
+	float led_w = done_btn.width() * (43.0f / 240.0f);
+	if(auto led = res::getGuiTexture("btn/big/Up")) {
+		float led_h = done_btn.height() * (float(led->size2D().y) / 40.0f);
+		canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(
+			FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.y() + led_h));
+	}
+	canvas.setMaterial({});
+	res::getFont("transformers_20")
+		.draw(canvas, FRect(done_btn.x() + led_w + 6.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
+			  {Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center},
+			  locale::get("genericGui_done", "DONE"));
+	return true;
 }
 
 
@@ -1826,9 +1875,7 @@ void Controller::closeHubModal() {
 	m_encounter_map.clear();
 	m_loot_target_ref = EntityRef();
 	m_loot_left_focus = false;
-	m_trunk_left_focus = false;
-	m_trunk_left_scroll = 0;
-	m_trunk_right_scroll = 0;
+	m_loot_vehicle = false;
 }
 
 void Controller::snapshotCharSheetSkills() {
@@ -2962,24 +3009,28 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 	} else if(m_hub_modal == HubModal::loot_transfer) {
 		Actor *pc_actor = getActor();
-		Container *container = m_world->refEntity<Container>(m_loot_target_ref);
-		Actor *corpse = container ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
+		bool vehicle = m_loot_vehicle && sp && sp->vehicleState().active;
+		Container *container = vehicle ? nullptr : m_world->refEntity<Container>(m_loot_target_ref);
+		Actor *corpse = container || vehicle ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
 		if(corpse && !corpse->isDead())
 			corpse = nullptr;
-		if(!pc_actor || pc_actor->isDead() || (!container && !corpse)) {
+		if(!pc_actor || pc_actor->isDead() || (!container && !corpse && !vehicle)) {
 			closeHubModal();
 			return;
 		}
 
 		struct LootEntryRef {
-			int kind; // 0=backpack idx, 1=corpse weapon, 2=corpse armour, 3=corpse ammo
+			int kind; // 0=backpack idx, 1=corpse weapon, 2=corpse armour, 3=corpse ammo, 4=vehicle
 			int idx;
 			Item item;
 			int count;
 		};
 		auto gatherTargetEntries = [&]() {
 			vector<LootEntryRef> out;
-			if(container) {
+			if(vehicle) {
+				for(auto &st : vehicleTrunkStacks())
+					out.push_back({4, -1, st.first, st.second});
+			} else if(container) {
 				const Inventory &cinv = container->inventory();
 				for(int i = 0; i < cinv.size(); i++) {
 					if(!cinv[i].item.isDummy() && cinv[i].count > 0)
@@ -3014,6 +3065,15 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(amount > 0)
 				e.count = min(e.count, amount);
 			string item_name = e.item.name().empty() ? e.item.id() : e.item.name();
+			if(e.kind == 4) { // the vehicle trunk holds one id per item
+				for(int n = 0; n < e.count; n++) {
+					auto &trunk = SinglePlayerMode::campaignState().vehicle_trunk;
+					auto it = std::find(trunk.begin(), trunk.end(), e.item.id());
+					if(it == trunk.end() || !sp->takeFromVehicleTrunk(int(it - trunk.begin())))
+						return n > 0;
+				}
+				return true;
+			}
 			auto &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 			if(pc_inv.add(e.item, e.count) == -1) {
 				m_modal_status = "Inventory full.";
@@ -3058,6 +3118,14 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(amount > 0)
 				cnt = min(cnt, amount);
 			string item_name = item.name().empty() ? item.id() : item.name();
+			if(vehicle) {
+				for(int n = 0; n < cnt; n++) {
+					int id = pc_inv.find(item);
+					if(id == -1 || !sp->storeInVehicleTrunk(id))
+						break;
+				}
+				return;
+			}
 			int added = -1;
 			if(container)
 				added = container->inventory().add(item, cnt);
@@ -3078,6 +3146,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				looted_any = sp->lootNearbyContainer();
 			else if(corpse)
 				looted_any = sp->lootNearbyCorpse();
+			// (the vehicle trunk is drained by the loop below)
 			// Ensure the specific open target is also drained if another was closer
 			auto remaining = gatherTargetEntries();
 			for(int i = (int)remaining.size() - 1; i >= 0; i--) {
@@ -3169,110 +3238,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			}
 			if(pointInRect(mpos, lay.done())) {
-				closeHubModal();
-				return;
-			}
-		}
-	} else if(m_hub_modal == HubModal::vehicle_trunk) {
-		Actor *pc_actor = getActor();
-		if(!pc_actor || pc_actor->isDead()) {
-			closeHubModal();
-			return;
-		}
-		constexpr int rows_per_page = 9;
-		int left_count = pc_actor->inventory().size();
-		int right_count = (int)state.vehicle_trunk.size();
-		int max_left_scroll = max(0, left_count - rows_per_page);
-		int max_right_scroll = max(0, right_count - rows_per_page);
-		m_trunk_left_scroll = clamp(m_trunk_left_scroll, 0, max_left_scroll);
-		m_trunk_right_scroll = clamp(m_trunk_right_scroll, 0, max_right_scroll);
-
-		auto storeEntry = [&](int inv_idx) {
-			if(inv_idx < 0 || inv_idx >= pc_actor->inventory().size())
-				return;
-			const auto &entry = pc_actor->inventory()[inv_idx];
-			string nm = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			if(sp->storeInVehicleTrunk(inv_idx))
-				m_modal_status = stdFormat("Stored %s in vehicle trunk.", nm.c_str());
-			else
-				m_modal_status = "Could not store item in vehicle trunk.";
-		};
-		auto takeEntry = [&](int trunk_idx) {
-			if(trunk_idx < 0 || trunk_idx >= (int)state.vehicle_trunk.size())
-				return;
-			string nm = state.vehicle_trunk[trunk_idx];
-			if(sp->takeFromVehicleTrunk(trunk_idx))
-				m_modal_status = stdFormat("Took %s from vehicle trunk.", nm.c_str());
-			else
-				m_modal_status = "Inventory full — could not take item.";
-		};
-
-		if(event.keyDown(InputKey::tab)) {
-			m_trunk_left_focus = !m_trunk_left_focus;
-			return;
-		}
-		if(event.keyDown(InputKey::pageup)) {
-			if(m_trunk_left_focus)
-				m_trunk_left_scroll = max(0, m_trunk_left_scroll - rows_per_page);
-			else
-				m_trunk_right_scroll = max(0, m_trunk_right_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown)) {
-			if(m_trunk_left_focus)
-				m_trunk_left_scroll = min(max_left_scroll, m_trunk_left_scroll + rows_per_page);
-			else
-				m_trunk_right_scroll = min(max_right_scroll, m_trunk_right_scroll + rows_per_page);
-			return;
-		}
-		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			if(mpos.x < panel.center().x)
-				m_trunk_left_scroll = clamp(m_trunk_left_scroll + delta, 0, max_left_scroll);
-			else
-				m_trunk_right_scroll = clamp(m_trunk_right_scroll + delta, 0, max_right_scroll);
-			return;
-		}
-		for(int i = 0; i < 9; i++) {
-			if(event.keyDown('1' + i)) {
-				if(m_trunk_left_focus)
-					storeEntry(m_trunk_left_scroll + i);
-				else
-					takeEntry(m_trunk_right_scroll + i);
-				return;
-			}
-		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			float pane_w = (panel.width() - 60.0f) * 0.5f;
-			float left_x = panel.x() + 20.0f;
-			float right_x = left_x + pane_w + 20.0f;
-			float list_y = panel.y() + 82.0f;
-			float row_h = 34.0f;
-
-			for(int i = 0; i < 9; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * row_h),
-						   float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, lrow)) {
-					m_trunk_left_focus = true;
-					storeEntry(m_trunk_left_scroll + i);
-					return;
-				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * row_h),
-						   float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, rrow)) {
-					m_trunk_left_focus = false;
-					takeEntry(m_trunk_right_scroll + i);
-					return;
-				}
-			}
-
-			FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-							float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-			if(pointInRect(mpos, close_btn)) {
 				closeHubModal();
 				return;
 			}
@@ -3908,20 +3873,11 @@ void Controller::handleSpeechTag(const string &tag) {
 		openHubModal(HubModal::world_map);
 		return;
 	}
-	if(tag == "MISSION_COMPLETE" && SinglePlayerMode::isTutorialMap(m_world->mapName())) {
-		showDialogue(tacticalMapTitle(m_world->mapName()), "Tutorial complete.");
+	// Retail: the end of a mission shows only the Debrief window (r3_m1u; the mission's own
+	// "Display Debrief" text). FreeFT's "Mission Complete" box with "+500 Brotherhood Scrip ...
+	// press [M]" and the "Tutorial complete." box were removed.
+	if(tag == "MISSION_COMPLETE")
 		return;
-	}
-	if(tag == "MISSION_COMPLETE") {
-		string title = missionDisplayTitle(m_world->mapName()) + " - Mission Complete";
-		string debrief = lookupLocaleContaining(
-			"DEBRIEF",
-			"All hostile forces in the sector have been neutralized! Outstanding work, Warrior.");
-		debrief += "\n\nReward: +500 Brotherhood Scrip awarded!\nStep into the Exit Grid or press "
-				   "[M] to open the World Map and return to your Bunker.";
-		showDialogue(std::move(title), std::move(debrief));
-		return;
-	}
 	if(tag == "CAMPAIGN_VICTORY") {
 		// Retail: mission26 triggers pick the ending (end_A..end_D movie) and go to the Win
 		// Screen; there is no ending choice.
@@ -5464,10 +5420,12 @@ void Controller::update(double time_diff) {
 	if(auto *sp = singlePlayerMode(); sp && m_hud->selectedLayer() == hud::layer_inventory &&
 	   m_hub_modal == HubModal::none && sp->vehicleState().active)
 		if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->in_vehicle) {
+			// BOS.exe 0x476870: INV of an actor whose vehicle handle (+0x193) is set opens the
+			// Loot window (mode 4) with the vehicle as the container
 			m_hud->showLayer(hud::layer_inventory);
-			m_trunk_left_focus = false;
-			m_trunk_left_scroll = m_trunk_right_scroll = 0;
-			openHubModal(HubModal::vehicle_trunk);
+			m_loot_target_ref = EntityRef();
+			openHubModal(HubModal::loot_transfer);
+			m_loot_vehicle = true;
 		}
 	// Complete walk-then-board (Ctrl+LMB on a vehicle out of reach)
 	if(m_pending_vehicle_board) {
@@ -6502,7 +6460,7 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 	if(!hudBarStaysLive())
 		return;
 	const auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
+	auto &font = res::getFont(res::retailFonts() ? "bos_lite" : "liberation_16"); // retail: fnt_lite
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
 
@@ -6960,7 +6918,7 @@ void Controller::drawTacticalPauseBadge(Canvas2D &canvas) const {
 		return;
 
 	auto &font = res::getFont("liberation_16");
-	string label = "[TACTICAL PAUSE - Press P to resume]";
+	string label = locale::get("paused", "PAUSED"); // gui_text.txt paused
 	float2 text_size = float2(font.evalExtents(label).size());
 	float2 vp_size = float2(canvas.viewport().size());
 	float pad_x = 14.0f, pad_y = 6.0f;
@@ -7254,7 +7212,6 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 
 	// 1b. Placed proximity landmines (tactical ground marker + armed indicator)
 	if(!sp->placedMines().empty()) {
-		auto &mine_font = res::getFont("liberation_16");
 		for(const auto &m : sp->placedMines()) {
 			float2 pt = worldToViewport(m.pos);
 			bool friendly = (m.owner_faction == 0);
@@ -7267,17 +7224,11 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 									FColor(0.08f, 0.10f, 0.08f, 0.85f), 14);
 			canvas.addEllipse(pt, float2(7.5f * z, 5.0f * z), ring_col, 14);
 			canvas.addFilledEllipse(pt, float2(2.5f * z, 2.0f * z), ring_col, 10);
-			const char *lbl = friendly ? (m.armed ? "[MINE]" : "[ARM]") : "[!]";
-			mine_font.draw(canvas, pt + float2(-16.0f, -16.0f),
-						   {(IColor)ring_col, ColorId::black}, lbl);
 		}
 	}
 
 	// 1c. World-space isometric markers for active interactive triggers
 	{
-		const Actor *active_pc = m_world->refEntity<Actor>(m_actor_ref);
-
-		auto &lbl_font = res::getFont("liberation_16");
 		float pulse = 0.5f + 0.5f * std::sin(float(getTime()) * 5.0f);
 		for(int n = 0; n < m_world->entityCount(); n++) {
 			const Trigger *trig = m_world->refEntity<Trigger>(n);
@@ -7288,20 +7239,11 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 			float2 pt = worldToViewport(float3(center.x, bb.min().y, center.z));
 			auto cid = trig->classId();
 
-			if(cid == TriggerClassId::switch_zone) {
-				float rx = 14.0f * z, ry = 8.0f * z;
-				FColor cyan(0.22f, 0.92f, 1.0f, 0.78f + 0.20f * pulse);
-				canvas.setMaterial({});
-				canvas.addSegment(float2(pt.x, pt.y - ry), float2(pt.x + rx, pt.y), cyan);
-				canvas.addSegment(float2(pt.x + rx, pt.y), float2(pt.x, pt.y + ry), cyan);
-				canvas.addSegment(float2(pt.x, pt.y + ry), float2(pt.x - rx, pt.y), cyan);
-				canvas.addSegment(float2(pt.x - rx, pt.y), float2(pt.x, pt.y - ry), cyan);
-				canvas.addFilledEllipse(pt, float2(3.5f * z, 2.2f * z), cyan, 10);
-				if(active_pc && !active_pc->isDead() &&
-				   distance(active_pc->pos(), center) <= 28.0f) {
-					lbl_font.draw(canvas, pt + float2(-10.0f, -22.0f),
-								  {(IColor)FColor(0.55f, 0.98f, 1.0f, 1.0f), ColorId::black}, "[E]");
-				}
+			// Retail draws no markers or labels on switches, radiation zones or exits (FreeFT's
+			// [E] / [RAD] / [TRAP] / [EXIT] labels were removed); an active exit grid is a
+			// translucent green floor area (r3_m1s, r3_m1t)
+			if(cid == TriggerClassId::switch_zone || cid == TriggerClassId::radiation_zone) {
+				continue;
 			} else if(cid == TriggerClassId::force_barrier) {
 				float2 c0 = worldToViewport(float3(bb.min().x, bb.min().y, bb.min().z));
 				float2 c1 = worldToViewport(float3(bb.max().x, bb.min().y, bb.max().z));
@@ -7332,33 +7274,17 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 				canvas.addSegment(br, bl, orange);
 				canvas.addSegment(bl, top, orange);
 				canvas.setSegmentWidth(prev_w);
-				lbl_font.draw(canvas, pt + float2(-18.0f, -24.0f),
-							  {(IColor)orange, ColorId::black}, "[TRAP]");
-			} else if(cid == TriggerClassId::radiation_zone) {
-				float rx = (20.0f + pulse * 3.0f) * z;
-				float ry = (11.0f + pulse * 1.5f) * z;
-				FColor rad(0.32f, 1.0f, 0.25f, 0.55f + 0.30f * pulse);
-				canvas.setMaterial({});
-				canvas.addSegment(float2(pt.x, pt.y - ry), float2(pt.x + rx, pt.y), rad);
-				canvas.addSegment(float2(pt.x + rx, pt.y), float2(pt.x, pt.y + ry), rad);
-				canvas.addSegment(float2(pt.x, pt.y + ry), float2(pt.x - rx, pt.y), rad);
-				canvas.addSegment(float2(pt.x - rx, pt.y), float2(pt.x, pt.y - ry), rad);
-				canvas.addEllipse(pt, float2(rx * 0.55f, ry * 0.55f), rad, 14);
-				lbl_font.draw(canvas, pt + float2(-16.0f, -20.0f),
-							  {(IColor)FColor(0.45f, 1.0f, 0.35f, 0.92f), ColorId::black}, "[RAD]");
 			} else if(cid == TriggerClassId::exit_zone) {
-				float rx = (22.0f + pulse * 2.5f) * z;
-				float ry = (12.0f + pulse * 1.5f) * z;
-				FColor exit_col(0.28f, 0.98f, 0.42f, 0.72f + 0.22f * pulse);
+				float y = bb.min().y;
+				float2 quad[4] = {worldToViewport(float3(bb.min().x, y, bb.min().z)),
+								  worldToViewport(float3(bb.max().x, y, bb.min().z)),
+								  worldToViewport(float3(bb.max().x, y, bb.max().z)),
+								  worldToViewport(float3(bb.min().x, y, bb.max().z))};
+				IColor green = IColor(FColor(0.20f, 0.85f, 0.20f, 0.38f));
+				IColor cols[4] = {green, green, green, green};
+				canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+				canvas.addQuads(quad, {}, cols);
 				canvas.setMaterial({});
-				canvas.addEllipse(pt, float2(rx, ry), exit_col, 18);
-				// Exit chevron inside ring
-				canvas.addSegment(pt + float2(-8.0f * z, -3.0f * z), pt + float2(0.0f, 4.0f * z),
-								  exit_col);
-				canvas.addSegment(pt + float2(0.0f, 4.0f * z), pt + float2(8.0f * z, -3.0f * z),
-								  exit_col);
-				lbl_font.draw(canvas, pt + float2(-18.0f, -24.0f),
-							  {(IColor)FColor(0.55f, 1.0f, 0.60f, 0.96f), ColorId::black}, "[EXIT]");
 			}
 		}
 	}
@@ -7457,6 +7383,23 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	if(!sp || !sp->isDebriefPending())
 		return;
+
+	{
+		// Retail r3_m1u: "Debrief" (generic_mission.txt title_debrief) and the mission's
+		// debrief text in the message window
+		string body;
+		for(const string &raw : sp->debriefLines()) {
+			string resolved = raw;
+			if(!raw.empty() && !m_locale_strings.empty()) {
+				auto it = m_locale_strings.find(toLower(raw));
+				if(it != m_locale_strings.end() && !it->second.empty())
+					resolved = it->second;
+			}
+			body += (body.empty() ? "" : "\n\n") + resolved;
+		}
+		if(drawRetailMessageWindow(canvas, lookupLocale("title_debrief", "Debrief"), body))
+			return;
+	}
 
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
@@ -7978,6 +7921,9 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		}
 	}
 
+	if(m_dialogue_launch_map.empty() && drawRetailMessageWindow(canvas, m_dialogue_title, m_dialogue_text))
+		return;
+
 	float pad = 18.0f;
 	float panel_w = clamp(vp_size.x - 100.0f, 340.0f, 680.0f);
 	float inner_w = panel_w - pad * 2.0f;
@@ -8043,9 +7989,6 @@ void Controller::drawHubModal(Canvas2D &canvas) const {
 		break;
 	case HubModal::loot_transfer:
 		drawLootTransferModal(canvas);
-		break;
-	case HubModal::vehicle_trunk:
-		drawVehicleTrunkModal(canvas);
 		break;
 	case HubModal::skilldex:
 		drawSkilldexModal(canvas);
@@ -8967,7 +8910,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 							   panel.x() + w * (36.0f / 800.0f), sy + sh),
 						 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
 						 s_special_abbr[i]);
-		font.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
+		res::getFont("bos_spin_large")
+			.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d", specials[i].second));
 		font.draw(canvas, lbl,
 				  {hov ? Color(255, 245, 130) : phosphor, ColorId::black, HAlign::center,
@@ -9161,7 +9105,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	// Skill Points drum above upper-right CRT
 	FRect sp_drum(panel.x() + w * (484.0f / 800.0f), panel.y() + h * (38.0f / 472.0f),
 				  panel.x() + w * (522.0f / 800.0f), panel.y() + h * (56.0f / 472.0f));
-	font.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
+	res::getFont("bos_spin_large")
+		.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("%02d", rpg->skill_points));
 	stencil_big.draw(canvas,
 					 FRect(panel.x() + w * (322.0f / 800.0f), sp_drum.y() - 4.0f,
@@ -9767,16 +9712,40 @@ void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
 			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
 }
 
+vector<Pair<Item, int>> Controller::vehicleTrunkStacks() const {
+	vector<Pair<Item, int>> out;
+	for(const string &id : SinglePlayerMode::campaignState().vehicle_trunk) {
+		bool found = false;
+		for(auto &st : out)
+			if(st.first.id() == id) {
+				st.second++;
+				found = true;
+				break;
+			}
+		if(found)
+			continue;
+		ProtoIndex proto;
+		for(auto type : {ProtoId::other, ProtoId::weapon, ProtoId::armour, ProtoId::ammo})
+			if(!proto.isValid())
+				proto = findProto(id, type);
+		if(proto.isValid())
+			out.emplace_back(Item(proto), 1);
+	}
+	return out;
+}
+
 void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	if(!sp)
 		return;
 	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	const Container *container = m_world->refEntity<Container>(m_loot_target_ref);
-	const Actor *corpse = container ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
+	bool vehicle = m_loot_vehicle && sp->vehicleState().active;
+	const Container *container =
+		vehicle ? nullptr : m_world->refEntity<Container>(m_loot_target_ref);
+	const Actor *corpse = container || vehicle ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
 	if(corpse && !corpse->isDead())
 		corpse = nullptr;
-	if(!pc_actor || (!container && !corpse))
+	if(!pc_actor || (!container && !corpse && !vehicle))
 		return;
 
 	auto &font = res::getFont("liberation_16");
@@ -9801,7 +9770,10 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	const ActorInventory &pc_inv = pc_actor->inventory();
 	for(int i = 0; i < pc_inv.size(); i++)
 		left_items.push_back({pc_inv[i].item, pc_inv[i].count});
-	if(container) {
+	if(vehicle) {
+		for(auto &st : vehicleTrunkStacks())
+			right_items.push_back({st.first, st.second});
+	} else if(container) {
 		const Inventory &cinv = container->inventory();
 		for(int i = 0; i < cinv.size(); i++)
 			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
@@ -9850,8 +9822,17 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	// Left CRT: the soldier's character panel; right CRT: the container's green picture
 	hud::drawRetailCharacterCrt(canvas, lay.origin, pc_actor);
 	FRect rcrt = lay.rightCrt();
-	drawGreenEntityFigure(canvas, rcrt.inset(float2(20.0f, 18.0f)),
-						  container ? (const Entity *)container : (const Entity *)corpse);
+	if(vehicle) {
+		int idx = Sprite::find(vehicleSpriteNameForType(sp->vehicleState().type));
+		if(Sprite::isValidIndex(idx)) {
+			const Sprite &spr = Sprite::get(idx);
+			int seq = spr.isPartial() ? -1 : spr.findSequence("Stand");
+			drawGreenSpriteFigure(canvas, rcrt.inset(float2(20.0f, 18.0f)), spr, max(seq, 0), nullptr);
+		}
+	} else {
+		drawGreenEntityFigure(canvas, rcrt.inset(float2(20.0f, 18.0f)),
+							  container ? (const Entity *)container : (const Entity *)corpse);
+	}
 
 	// Armour slot of lequip (display only, as on the inventory screen)
 	FRect arm = lay.armour();
@@ -9892,154 +9873,5 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 		}
 	}
 	drawMoveItemsBox(canvas);
-}
-
-void Controller::drawVehicleTrunkModal(Canvas2D &canvas) const {
-	const auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	if(!pc_actor)
-		return;
-
-	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.setMaterial({});
-	drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.78f, 0.95f), 0.54f);
-
-	string veh_title = state.vehicle.empty() || state.vehicle == "None (On Foot)" ?
-						   string("VEHICLE") :
-						   state.vehicle;
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.90f, 0.42f, 1.0f), ColorId::black},
-			  stdFormat("VEHICLE TRUNK — %s (%d items)", veh_title.c_str(),
-						(int)state.vehicle_trunk.size()));
-
-	float pane_w = (panel.width() - 60.0f) * 0.5f;
-	float left_x = panel.x() + 20.0f;
-	float right_x = left_x + pane_w + 20.0f;
-	float pane_top = panel.y() + 48.0f;
-	float pane_bot = panel.ey() - 60.0f;
-	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, pane_bot));
-	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, pane_bot));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(left_pane, m_trunk_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-												   FColor(0.32f, 0.58f, 0.36f, 0.85f));
-	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(right_pane, !m_trunk_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-													 FColor(0.32f, 0.58f, 0.36f, 0.85f));
-
-	float cur_w = sp->carryWeight(pc_actor);
-	float max_w = 150.0f;
-	if(const auto *rpg = sp->activeSoldierRPG())
-		max_w = sp->maxCarryWeight(*rpg);
-
-	string left_hdr = stdFormat("PC INVENTORY (%.0f / %.0f lb)%s", cur_w, max_w,
-								m_trunk_left_focus ? " [1-9 STORE]" : "");
-	string right_hdr = stdFormat("VEHICLE TRUNK%s", !m_trunk_left_focus ? " [1-9 TAKE]" : "");
-	font.draw(canvas, float2(left_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(m_trunk_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											 FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  left_hdr);
-	font.draw(canvas, float2(right_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(!m_trunk_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											  FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  right_hdr);
-
-	float list_y = panel.y() + 82.0f;
-	float row_h = 34.0f;
-
-	// Left pane: Active PC inventory
-	const ActorInventory &pc_inv = pc_actor->inventory();
-	int left_scroll = clamp(m_trunk_left_scroll, 0, max(0, pc_inv.size() - 9));
-	int left_shown = min(9, pc_inv.size() - left_scroll);
-	if(left_shown <= 0) {
-		font.draw(canvas, float2(left_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Backpack empty)");
-	} else {
-		for(int i = 0; i < left_shown; i++) {
-			const auto &e = pc_inv[left_scroll + i];
-			FRect row(float2(left_x + 6.0f, list_y + i * row_h),
-					  float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.12f, 0.22f, 0.13f, 0.94f) :
-											FColor(0.05f, 0.09f, 0.06f, 0.88f));
-			canvas.addRect(row, hov ? FColor(0.95f, 0.86f, 0.35f, 0.95f) :
-									  FColor(0.28f, 0.48f, 0.32f, 0.75f));
-			string nm = e.item.name().empty() ? e.item.id() : e.item.name();
-			string lbl = stdFormat("[%d] %s x%d (%.1flb)", i + 1, nm.c_str(), e.count, e.weight());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(0.92f, 0.96f, 0.90f, 1.0f), ColorId::black}, lbl);
-		}
-	}
-
-	// Right pane: Vehicle Trunk items
-	int trunk_count = (int)state.vehicle_trunk.size();
-	int right_scroll = clamp(m_trunk_right_scroll, 0, max(0, trunk_count - 9));
-	int right_shown = min(9, trunk_count - right_scroll);
-	if(right_shown <= 0) {
-		font.draw(canvas, float2(right_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Trunk empty)");
-	} else {
-		for(int i = 0; i < right_shown; i++) {
-			FRect row(float2(right_x + 6.0f, list_y + i * row_h),
-					  float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.14f, 0.24f, 0.18f, 0.94f) :
-											FColor(0.05f, 0.10f, 0.08f, 0.88f));
-			canvas.addRect(row, hov ? FColor(1.0f, 0.90f, 0.38f, 0.96f) :
-									  FColor(0.32f, 0.58f, 0.52f, 0.80f));
-			const string &item_str = state.vehicle_trunk[right_scroll + i];
-			ProtoIndex proto = findProto(item_str, ProtoId::other);
-			if(!proto.isValid())
-				proto = findProto(item_str, ProtoId::weapon);
-			if(!proto.isValid())
-				proto = findProto(item_str, ProtoId::armour);
-			if(!proto.isValid())
-				proto = findProto(item_str, ProtoId::ammo);
-			string display_name = item_str;
-			if(proto.isValid()) {
-				Item tmp_item(proto);
-				if(!tmp_item.name().empty())
-					display_name = tmp_item.name();
-			}
-			string lbl = stdFormat("[%d] %s", i + 1, display_name.c_str());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(0.95f, 0.98f, 0.88f, 1.0f), ColorId::black}, lbl);
-		}
-	}
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	} else {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.92f), ColorId::black},
-				  "[Click/1-9] Transfer | [TAB] Pane | [PgUp/PgDn] Scroll");
-	}
-
-	FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-					float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-	bool cl_hov = pointInRect(mpos, close_btn);
-	canvas.setMaterial({});
-	canvas.addFilledRect(close_btn, cl_hov ? FColor(0.24f, 0.14f, 0.10f, 0.98f) :
-											 FColor(0.10f, 0.08f, 0.07f, 0.92f));
-	canvas.addRect(close_btn, cl_hov ? FColor(1.0f, 0.82f, 0.35f, 1.0f) :
-									   FColor(0.65f, 0.55f, 0.35f, 0.88f));
-	font.draw(canvas, float2(close_btn.x() + 16.0f, close_btn.y() + 7.0f),
-			  {(IColor)FColor(0.96f, 0.94f, 0.86f, 1.0f), ColorId::black}, "[ESC] Close");
 }
 }
