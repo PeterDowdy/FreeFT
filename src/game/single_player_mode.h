@@ -389,6 +389,8 @@ class SinglePlayerMode : public GameMode {
 	// Retail Repair skill on the vehicle (BOS.exe 0x58b4c0): AP, repair item use, roll, HP;
 	// returns the reason.txt log line ("" if the AP were refused)
 	string repairVehicle(Actor *user, EntityRef zone = {});
+	// Repair skill used on an item the soldier carries (retail item vtable +0x3d0, 0x5c2730)
+	string repairItem(Actor *user, const Item &item);
 	static string canonicalVehicleType(const string &name);
 	static void vehicleStatsForType(const string &name, int &out_max_hp, int &out_seats);
 	bool storeInVehicleTrunk(int inv_idx);

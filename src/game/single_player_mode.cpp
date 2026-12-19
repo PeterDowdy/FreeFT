@@ -2945,6 +2945,54 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 	return line("log_repair", "<thing> was repaired for <amount> points of damage.", amount);
 }
 
+// Retail item Repair (BOS.exe 0x5c2730, the +0x3d0 skill-use slot of every item class):
+// - not Broken (vfunc 0x1b0 = byte +0x18a) -> log_repairDoesntNeed;
+// - Repair skill roll (0x60fd60 with the raw skill, no difficulty, no tool kit needed or used);
+// - failure -> log_repairFail;
+// - success: vfunc 0x1b4 clears Broken, log_repair, and clamp(15, 15, 150) = 15 XP the first
+//   time the item is repaired (item byte +0x189; FreeFT's ItemState has no such flag, so
+//   every successful repair gives the 15 XP).
+string SinglePlayerMode::repairItem(Actor *user, const Item &item) {
+	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
+	if(!rpg || user->isDead() || item.isDummy())
+		return "";
+	auto line = [&](const char *key, const char *fallback) {
+		string text = locale::get(key, fallback);
+		auto sub = [&](const string &tag, const string &val) {
+			for(size_t pos; (pos = text.find(tag)) != string::npos;)
+				text.replace(pos, tag.size(), val);
+		};
+		sub("<user>", combat_text::actorName(user));
+		sub("<thing>", item.name());
+		sub("<amount>", "0");
+		return text;
+	};
+	if(!chargeSkillAP(*rpg, int(SkillId::repair)))
+		return "";
+	if(!item.isBroken())
+		return line("log_repairDoesntNeed", "<thing> does not need repairing.");
+	if(!retail::skillRollSucceeds(rpg->skills[int(SkillId::repair)], std::rand() % 100 + 1))
+		return line("log_repairFail", "<user> failed to repair that.");
+	Item fixed = item;
+	fixed.setBroken(false);
+	auto &inv = const_cast<ActorInventory &>(user->inventory());
+	bool done = false;
+	for(int hand = 0; hand < ActorInventory::num_hands && !done; hand++)
+		if(!inv.handEmpty(hand) && inv.handItem(hand) == item) {
+			inv.replaceHandItem(hand, fixed);
+			done = true;
+		}
+	if(!done) {
+		int id = inv.find(item);
+		if(id == -1)
+			return "";
+		inv.remove(id, 1);
+		inv.add(fixed, 1);
+	}
+	awardXP(retailSkillXP(15), "Repair", user->ref());
+	return line("log_repair", "<thing> was repaired for <amount> points of damage.");
+}
+
 string SinglePlayerMode::canonicalVehicleType(const string &name) {
 	string lo = toLower(name);
 	if(lo.empty() || lo.find("none") != string::npos || lo.find("foot") != string::npos)

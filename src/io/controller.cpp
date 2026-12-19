@@ -4708,6 +4708,8 @@ bool Controller::handleVehicleCtrlClick(Actor *actor) {
 void Controller::update(double time_diff) {
 	if(m_cursor_mode != CursorMode::attack)
 		m_attack_hand = -1; // useHand1 / useHand2 arm only the attack cursor they open
+	hud::HudInventory::s_item_skill_target = m_cursor_mode == CursorMode::skill_target &&
+										m_active_skill_id == 13;
 	updateSaveShot(time_diff);
 	updatePC();
 	updateRetailCombatText(time_diff);
@@ -5138,7 +5140,15 @@ void Controller::update(double time_diff) {
 			auto *sp = singlePlayerMode();
 			EntityRef pc_ref = m_pc_controller ? m_pc_controller->pc().entityRef() : EntityRef();
 			Actor *actor = pc_ref ? m_world->refEntity<Actor>(pc_ref) : nullptr;
-			if(actor && !used_item.isDummy()) {
+			if(actor && !used_item.isDummy() && m_cursor_mode == CursorMode::skill_target &&
+			   m_active_skill_id == 13) {
+				// Skilldex Repair, then a click on a carried item (retail item Repair 0x5c2730)
+				m_cursor_mode = CursorMode::move;
+				m_active_skill_id = -1;
+				string msg = sp->repairItem(actor, used_item);
+				if(!msg.empty())
+					showHudNotification(msg);
+			} else if(actor && !used_item.isDummy()) {
 				string iname = used_item.name();
 				string low = iname;
 				for(char &c : low)
