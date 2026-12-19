@@ -168,9 +168,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_dormancy = rhs.m_dormancy;
 	m_retail_player = rhs.m_retail_player;
 	m_retail_team = rhs.m_retail_team;
-	m_arm_cripple_timer = rhs.m_arm_cripple_timer;
 	m_leg_cripple_timer = rhs.m_leg_cripple_timer;
-	m_eye_cripple_timer = rhs.m_eye_cripple_timer;
 	m_bonus_ac = rhs.m_bonus_ac;
 	m_injuries = rhs.m_injuries;
 	m_stun_timer = rhs.m_stun_timer;
@@ -604,12 +602,8 @@ bool Actor::useStimpakOn(Actor &patient) {
 
 void Actor::think() {
 	float dt = timeDelta();
-	if(m_arm_cripple_timer > 0.0f)
-		m_arm_cripple_timer = max(0.0f, m_arm_cripple_timer - dt);
 	if(m_leg_cripple_timer > 0.0f)
 		m_leg_cripple_timer = max(0.0f, m_leg_cripple_timer - dt);
-	if(m_eye_cripple_timer > 0.0f)
-		m_eye_cripple_timer = max(0.0f, m_eye_cripple_timer - dt);
 	if(m_stun_timer > 0.0f)
 		m_stun_timer = max(0.0f, m_stun_timer - dt);
 	ThinkingEntity::think();

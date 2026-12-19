@@ -59,12 +59,6 @@ struct PendingGrenade {
 	string grenade_type = "frag_grenade";
 };
 
-struct ActiveSmokeCloud {
-	float3 pos;
-	float radius = 18.0f;
-	float ttl = 15.0f;
-};
-
 struct PlacedMine {
 	float3 pos = float3(0.0f, 0.0f, 0.0f);
 	int owner_faction = 0;
@@ -200,12 +194,14 @@ struct SoldierRPG {
 	std::map<string, int> tool_uses;
 };
 
+// The squad's vehicle; empty (no vehicle) until one is boarded or restored. Max HP comes from
+// the retail vehicle .ent (VehicleSpec) when it is set.
 struct VehicleState {
 	bool active = false;
-	string type = "Hummer";
+	string type;
 	float3 pos = float3(0, 0, 0);
 	float dir_angle = 0.0f;
-	int hp = 250, max_hp = 250;
+	int hp = 0, max_hp = 0;
 	float speed_mult = 1.0f;
 	bool has_cannon = false;
 	int seat_capacity = 4;
@@ -322,8 +318,6 @@ class SinglePlayerMode : public GameMode {
 	bool adoptMissionPC(EntityRef ref);
 	bool releaseMissionPC(EntityRef ref);
 	bool isMissionPC(EntityRef ref) const;
-	void healSquad();
-	string restSquadOnWorldMap();
 	bool useStimpak(Actor *actor, int *out_healed = nullptr, string *out_item_name = nullptr);
 
 	SoldierRPG &soldierRPG(const string &name);
@@ -411,9 +405,6 @@ class SinglePlayerMode : public GameMode {
 	const VehicleInstance &activeVehicleInstance() const { return m_vehicle_inst; }
 	bool tryStealNearby();
 	bool isTrapDetected(EntityRef ref) const;
-	bool canChooseBarnakyEnding() const;
-	vector<string> buildEndingSlides(int ending_idx) const;
-	string endingMovieForChoice(int ending_idx) const;
 	// Experience for every living squad member, or only for `only`
 	void awardXP(int amount, const char *reason = nullptr, EntityRef only = EntityRef());
 	void awardKillXP(int amount);
@@ -510,7 +501,6 @@ class SinglePlayerMode : public GameMode {
 	bool toggleOverwatch();
 	bool throwGrenade(const float3 &target_pos);
 	const vector<PendingGrenade> &activeGrenades() const { return m_grenades; }
-	const vector<ActiveSmokeCloud> &activeSmokeClouds() const { return m_smoke_clouds; }
 	int aimZone(const Actor *actor = nullptr) const;
 	void setAimZone(int zone, const Actor *actor = nullptr);
 	void setAimZone(AimZone z, const Actor *actor = nullptr) { setAimZone(int(z), actor); }
@@ -523,9 +513,6 @@ class SinglePlayerMode : public GameMode {
 	bool disarmOrInteract();
 	bool lootNearbyContainer();
 	bool lootNearbyCorpse();
-	// FreeFT-only objective sabotage, removed (retail objectives are trigger-driven); kept as a
-	// no-op for the io/controller.cpp Science key until that call is removed.
-	bool sabotageNearbyObjective() { return false; }
 	bool boardNearbyVehicle();
 	// Bunker maps: park every salvaged vehicle in the motor pool (near the squad's entry)
 	void spawnMotorPoolVehicles();
@@ -693,7 +680,6 @@ class SinglePlayerMode : public GameMode {
 	std::deque<string> m_toasts;
 
 	vector<PendingGrenade> m_grenades;
-	vector<ActiveSmokeCloud> m_smoke_clouds;
 	VehicleState m_vehicle;
 	VehicleInstance m_vehicle_inst;
 	bool m_vehicle_initialized = false;

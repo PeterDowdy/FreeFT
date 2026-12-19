@@ -3223,11 +3223,6 @@ bool SinglePlayerMode::isTrapDetected(EntityRef ref) const {
 // mission26 triggers; there is no ending menu, no "Sacrifice General Barnaky" choice and no
 // epilogue slides. FreeFT's invented ending prose (epilogue.cpp) was removed. These stubs stay
 // only because the (unreachable) ending-choice modal in the UI still references them.
-bool SinglePlayerMode::canChooseBarnakyEnding() const { return false; }
-
-vector<string> SinglePlayerMode::buildEndingSlides(int) const { return {}; }
-
-string SinglePlayerMode::endingMovieForChoice(int) const { return ""; }
 
 void SinglePlayerMode::pushToast(string msg) {
 	if(msg.empty())
@@ -4651,8 +4646,6 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 		label = "Flash grenade";
 	else if(grenade_type.find("molotov") != string::npos)
 		label = "Molotov";
-	else if(grenade_type.find("smoke") != string::npos)
-		label = "Smoke grenade";
 	pushToast(label + (scattered ? " thrown (scattered)!" : " thrown!"));
 	return true;
 }
@@ -6714,119 +6707,6 @@ bool SinglePlayerMode::dismissMember(const string &name) {
 	return true;
 }
 
-void SinglePlayerMode::healSquad() {
-	auto client_it = m_clients.find(0);
-	if(client_it == m_clients.end())
-		return;
-
-	for(const auto &pc_entry : client_it->second.pcs) {
-		Actor *actor = m_world.refEntity<Actor>(pc_entry.entityRef());
-		if(!actor || actor->isDead())
-			continue;
-		SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-		rpg.radiation = 0;
-		rpg.poison = 0;
-		rpg.poison_accum = 0.0;
-		rpg.addiction_timer = 0.0;
-		rpg.super_stim_timer = 0.0;
-		rpg.super_stim_pending_dmg = 0;
-		rpg.crippled_leg = false;
-		rpg.injuries = 0;
-		rpg.crippled_arm = false;
-		rpg.unconscious = false;
-		rpg.bleedout_accum = 0.0;
-
-		int max_hp = soldierMaxHP(actor, &rpg);
-		int missing = max_hp - actor->hitPoints();
-		if(missing > 0)
-			adjustActorHP(actor, missing);
-	}
-}
-
-string SinglePlayerMode::restSquadOnWorldMap() {
-	auto &state = campaignState();
-	state.campaign_hours += 8;
-	advanceSquadGameTime(8 * 3600.0);
-	while(state.campaign_hours >= 24) {
-		state.campaign_hours -= 24;
-		state.campaign_days++;
-	}
-	int best_fa = 0;
-	int best_doc = 0;
-	for(const auto &name : state.squad_roster) {
-		const SoldierRPG &rpg = soldierRPG(name);
-		best_fa = max(best_fa, rpg.skills[(int)SkillId::first_aid]);
-		best_doc = max(best_doc, rpg.skills[(int)SkillId::doctor]);
-	}
-	int medic_bonus = best_fa / 5 + best_doc / 8;
-
-	int healed_count = 0;
-	int total_healed = 0;
-	int limbs_cured = 0;
-
-	for(int i = 0; i < pcCount(); i++) {
-		PlayableCharacter *p = pcAt(i);
-		if(!p)
-			continue;
-		Actor *actor = m_world.refEntity<Actor>(p->entityRef());
-		if(!actor || actor->isDead())
-			continue;
-		SoldierRPG &rpg = soldierRPG(p->character().name());
-		// Retail healRate: 1 + (EN-3)/3, Fast Metabolism +2, Faster Healing +2/rank,
-		// Cancerous Growth +2 (FreeFT rest tick = 5 x heal rate)
-		int base_rate = retailDerivedStats(rpg).heal_rate * 5;
-		int heal_cap = base_rate + medic_bonus;
-
-		int max_hp = soldierMaxHP(actor, &rpg);
-		int missing = max(0, max_hp - actor->hitPoints());
-		int heal = min(missing, heal_cap);
-		if(heal > 0) {
-			adjustActorHP(actor, heal);
-			healed_count++;
-			total_healed += heal;
-		}
-		if((rpg.crippled_leg || rpg.crippled_arm || rpg.injuries) && best_doc >= 40) {
-			rpg.crippled_leg = false;
-			rpg.injuries = 0;
-			rpg.crippled_arm = false;
-			limbs_cured++;
-		}
-		rpg.first_aid_cooldown = 0.0;
-		rpg.bandages = 0;
-		rpg.doctor_cooldown = 0.0;
-		if(rpg.addiction_timer > 0.0)
-			rpg.addiction_timer = max(0.0, rpg.addiction_timer - 30.0);
-		if(rpg.radiation > 0 && best_doc >= 50)
-			rpg.radiation = max(0, rpg.radiation - 15);
-		if(rpg.poison > 0 && best_doc >= 40) {
-			rpg.poison = 0;
-			rpg.poison_accum = 0.0;
-		}
-		rpg.saved_hp = max(1, actor->hitPoints());
-	}
-
-	if(healed_count == 0 && limbs_cured == 0) {
-		string msg = "Squad rested at camp: everyone is already at full health.";
-		pushToast(msg);
-		return msg;
-	}
-
-	string msg = "Squad rested at camp: ";
-	if(healed_count > 0) {
-		int avg = total_healed / healed_count;
-		msg += "healed " + std::to_string(healed_count) + " soldier(s) (+" +
-			   std::to_string(avg) + " HP avg)";
-	}
-	if(limbs_cured > 0) {
-		if(healed_count > 0)
-			msg += ", ";
-		msg += "treated " + std::to_string(limbs_cured) + " crippled soldier(s)";
-	}
-	msg += ".";
-	pushToast(msg);
-	return msg;
-}
-
 bool SinglePlayerMode::useStimpak(Actor *actor, int *out_healed, string *out_item_name) {
 	if(!actor || actor->isDead())
 		return false;
@@ -7271,7 +7151,6 @@ void SinglePlayerMode::tick(double time_diff) {
 			DamageType dmg_type = DamageType::explosive;
 			bool is_pulse = false;
 			bool is_flash = false;
-			bool is_smoke = false;
 			string det_toast = "Frag grenade detonated!";
 
 			if(gtype.find("plasma") != string::npos) {
@@ -7292,11 +7171,6 @@ void SinglePlayerMode::tick(double time_diff) {
 				base_damage = 65.0f;
 				dmg_type = DamageType::fire;
 				det_toast = "Molotov exploded in flames!";
-			} else if(gtype.find("smoke") != string::npos) {
-				base_damage = 5.0f;
-				dmg_type = DamageType::explosive;
-				is_smoke = true;
-				det_toast = "Smoke cloud deployed!";
 			}
 
 			float grenade_damage = base_damage * g.damage_mult;
@@ -7348,25 +7222,12 @@ void SinglePlayerMode::tick(double time_diff) {
 					}
 				}
 			}
-			if(is_smoke) {
-				m_smoke_clouds.push_back(ActiveSmokeCloud{g.target_pos, 18.0f, 15.0f});
-			} else if(!is_flash) {
-			}
 			audio::playSound("grenadeexplode", 1.0f);
 			pushToast(det_toast);
 			m_grenades.erase(m_grenades.begin() + i);
 		} else {
 			i++;
 		}
-	}
-
-	// Tick down & expire active smoke clouds
-	for(size_t i = 0; i < m_smoke_clouds.size();) {
-		m_smoke_clouds[i].ttl -= float(time_diff);
-		if(m_smoke_clouds[i].ttl <= 0.0f)
-			m_smoke_clouds.erase(m_smoke_clouds.begin() + i);
-		else
-			i++;
 	}
 
 	if(m_barrier_toast_cooldown > 0.0)

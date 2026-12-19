@@ -8,6 +8,7 @@
 // for gambling traders (0x455e70).
 
 #include "io/controller.h"
+#include "audio/device.h"
 
 #include "game/actor.h"
 #include "game/bunker_roster.h"
@@ -365,6 +366,55 @@ int Controller::moveItemsButtonAt(float2 pos) const {
 	return -1;
 }
 
+void Controller::openMoveItems(bool trader, bool from_table, int index, int count,
+							   const Item &item) {
+	m_move_items = {};
+	m_move_items.active = true;
+	m_move_items.trader = trader;
+	m_move_items.from_table = from_table;
+	m_move_items.index = index;
+	m_move_items.max = m_move_items.value = count;
+	m_move_items.fresh = true;
+	m_move_items.item = item;
+	m_move_items.stack = count;
+}
+
+int Controller::moveItemsInput(const InputEvent &event) {
+	auto &mi = m_move_items;
+	if(!mi.active)
+		return 0;
+	if(event.keyDown(InputKey::esc)) {
+		mi.active = false;
+		return 0;
+	}
+	int digit = -1;
+	for(int d = 0; d <= 9; d++)
+		if(event.keyDown('0' + d))
+			digit = d;
+	int btn = event.mouseButtonDown(InputButton::left) ? moveItemsButtonAt(float2(event.mousePos())) :
+			  event.keyDown(InputKey::enter)		   ? 12 :
+														 digit;
+	if(btn >= 0 && btn <= 9) { // 0x4a5730: (value * 10 + digit) % 100000
+		if(mi.fresh)
+			mi.value = 0;
+		mi.fresh = false;
+		mi.value = (mi.value * 10 + btn) % 100000;
+		audio::playSound("BUTN_Number", 1.0f);
+	} else if(btn == 10) {
+		mi.value = 0;
+		mi.fresh = false;
+	} else if(btn == 11) {
+		mi.value = mi.max;
+		mi.fresh = true;
+	} else if(btn == 12) {
+		mi.active = false;
+		return max(0, min(mi.value, mi.max));
+	} else if(btn == 13) {
+		mi.active = false;
+	}
+	return 0;
+}
+
 void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 	if(!m_move_items.active)
 		return;
@@ -383,13 +433,37 @@ void Controller::drawMoveItemsBox(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	auto &digits = res::getFont("liberation_24");
 	Color gold(225, 190, 75);
-	stencil.draw(canvas, FRect(panel.min() + float2(76, 9), panel.min() + float2(246, 36)),
+	res::getFont("transformers_30").draw(canvas, FRect(panel.min() + float2(76, 7), panel.min() + float2(246, 38)),
 				 {gold, ColorId::black, HAlign::center, VAlign::center},
 				 locale::get("misc_moveItems", "MOVE ITEMS"));
 	// spinner (gui/font/spin_large, 5 digits) in the counter slot
 	digits.draw(canvas, FRect(panel.min() + float2(182, 44), panel.min() + float2(294, 68)),
 				{Color(235, 225, 200), ColorId::black, HAlign::right, VAlign::center},
 				stdFormat("%05d", clamp(m_move_items.value, 0, 99999)));
+	// Left CRT: the moved item's slot (0x48fd20 at (19,44)-(158,117)), picture centred and
+	// "x N" for a stack (0x490554: count > 1)
+	if(!m_move_items.item.isDummy()) {
+		FRect crt(panel.min() + float2(19, 44), panel.min() + float2(158, 117));
+		FRect uv;
+		if(auto tex = m_move_items.item.guiImage(false, uv)) {
+			float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+			float scale = min(1.0f, min(crt.width() / max(1.0f, sz.x), crt.height() / max(1.0f, sz.y)));
+			sz *= scale;
+			float2 pos = (float2)(int2)(crt.center() - sz * 0.5f);
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(pos, pos + sz), uv);
+			canvas.setMaterial({});
+		}
+		if(m_move_items.stack > 1) { // retail r3_barter2: small white "x N" at the lower right
+			string text = stdFormat("x %d", m_move_items.stack);
+			const float k = 0.66f;
+			float2 tp(crt.ex() - 6.0f - float(font.evalExtents(text).width()) * k, crt.ey() - 14.0f);
+			canvas.pushViewMatrix();
+			canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
+			font.draw(canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
+			canvas.popViewMatrix();
+		}
+	}
 	int hover = moveItemsButtonAt(mpos);
 	for(int id = 0; id <= 11; id++) {
 		FRect r = moveItemsButtonRect(panel, id);

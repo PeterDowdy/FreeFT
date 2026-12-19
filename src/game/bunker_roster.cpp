@@ -52,7 +52,6 @@ ProtoId inferProtoType(const string &proto_id) {
 	   low.find("lockpick") != string::npos || low.find("grenade") != string::npos ||
 	   low.find("mine") != string::npos || low.find("buffout") != string::npos ||
 	   low.find("mentats") != string::npos || low.find("psycho") != string::npos ||
-	   low.find("jet") != string::npos || low.find("stealth_boy") != string::npos ||
 	   low.find("battery") != string::npos || low.find("book") != string::npos ||
 	   low.find("handbook") != string::npos || low.find("bullets") != string::npos ||
 	   low.find("electronics") != string::npos || low.find("molotov") != string::npos)

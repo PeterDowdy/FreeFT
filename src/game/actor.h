@@ -159,9 +159,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool useStimpakFromInventory();
 	// Uses a stimpak from this actor's inventory on `patient` (retail values).
 	bool useStimpakOn(Actor &patient);
-	void applyArmCripple(float duration) { m_arm_cripple_timer = max(m_arm_cripple_timer, duration); }
 	void applyLegCripple(float duration) { m_leg_cripple_timer = max(m_leg_cripple_timer, duration); }
-	void applyEyeCripple(float duration) { m_eye_cripple_timer = max(m_eye_cripple_timer, duration); }
 
 	// Character sheet used by the retail combat rules: the PC's SoldierRPG in single player,
 	// the soldier sheet the MP server stores for the owning client (DeathMatchServer::
@@ -384,9 +382,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	EntityRef m_last_attacker;
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly
-	float m_arm_cripple_timer = 0.0f;
 	float m_leg_cripple_timer = 0.0f;
-	float m_eye_cripple_timer = 0.0f;
 	int m_bonus_ac = 0;
 	int m_injuries = 0;
 	float m_stun_timer = 0.0f;

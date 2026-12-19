@@ -153,7 +153,7 @@ void clearPendingMpSquad() {
 
 DeathMatchServer::ClientInfo::ClientInfo()
 	: next_respawn_time(respawn_delay), kills(0), self_kills(0), deaths(0), team_id(0),
-	  max_pcs(1), is_respawning(false), in_vehicle(false), vehicle_angle(0.0f), vehicle_hp(250),
+	  max_pcs(1), is_respawning(false), in_vehicle(false), vehicle_angle(0.0f), vehicle_hp(0),
 	  vehicle_seat(0), vehicle_id(0), vehicle_cannon_cooldown(0.0f), is_spectator(false),
 	  is_ready(false) {}
 
@@ -193,7 +193,7 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 		in_vehicle = false;
 		vehicle_type.clear();
 		vehicle_angle = 0.0f;
-		vehicle_hp = 250;
+		vehicle_hp = 0;
 		vehicle_seat = 0;
 		vehicle_id = 0;
 		vehicle_cannon_cooldown = 0.0f;
@@ -976,7 +976,7 @@ void DeathMatchServer::resetMatch() {
 		it.second.in_vehicle = false;
 		it.second.vehicle_type.clear();
 		it.second.vehicle_angle = 0.0f;
-		it.second.vehicle_hp = 250;
+		it.second.vehicle_hp = 0;
 		it.second.vehicle_seat = 0;
 		it.second.vehicle_id = 0;
 		it.second.vehicle_cannon_cooldown = 0.0f;
@@ -1055,7 +1055,7 @@ void DeathMatchServer::resetSkirmishRound() {
 		it.second.in_vehicle = false;
 		it.second.vehicle_type.clear();
 		it.second.vehicle_angle = 0.0f;
-		it.second.vehicle_hp = 250;
+		it.second.vehicle_hp = 0;
 		it.second.vehicle_seat = 0;
 		it.second.vehicle_id = 0;
 		it.second.vehicle_cannon_cooldown = 0.0f;
@@ -1740,7 +1740,7 @@ void DeathMatchServer::tick(double time_diff) {
 					info.vehicle_seat = 0;
 					info.vehicle_id = m_next_vehicle_id++;
 					info.vehicle_type = trigger->tag().empty() ? string("Hummer") : trigger->tag();
-					info.vehicle_hp = 250;
+					info.vehicle_hp = VehicleSpec::forType(info.vehicle_type).max_hp; // retail .ent
 					info.vehicle_angle = actor->dirAngle();
 					info.vehicle_cannon_cooldown = 0.0f;
 					m_vehicle_drivers[client_id] = pcs[i].entityRef();
