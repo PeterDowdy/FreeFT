@@ -14,14 +14,14 @@ generated tables go into the repository.
 
 | Script | Reads | Writes |
 |---|---|---|
-| `gen_retail_campaign.py [extracted_dir]` | unpacked `tables/campaign.txt`, `campaigns/bos.cam`, `campaigns/mission_to_cd.txt`, `locale/game/*`, `entities.jsonl` | `src/game/retail_campaign_data.cpp` (stdout) |
+| `gen_retail_campaign.py <extracted_dir>` (or `FT_RETAIL_EXTRACTED`) | unpacked `tables/campaign.txt`, `campaigns/bos.cam`, `campaigns/mission_to_cd.txt`, `locale/game/*`, `entities.jsonl` | `src/game/retail_campaign_data.cpp` (stdout) |
 | `gen_retail_item_map.py ENTITIES_JSONL TABLES_FODS OUT_H` | `entities.jsonl`, `data/tables.fods` | `src/game/retail_item_map.h` |
 | `gen_retail_perks.py <BOS.exe> <locale/game dir> <out>` | the perk table in BOS.exe, perk / trait locale | `data/perks.xml` |
 | `extract_mp_maps.py <core/missions dir>` | retail MP `.mis` headers | `data/mp_maps.xml` (stdout) |
 | `extract_mp_pool.py <extracted_root> <tools_dir>` | `tables/mplayer.txt`, `tables/multiplayer items.txt`, the premade `.chr` files (decoded with the external decoder in `<tools_dir>`) | `data/mp_pool.xml` (stdout) |
 | `extract_mission_media.py <unpacked dir> [<core dir>]` | `.mis` music and speech-node tables | `data/mission_media.xml` (stdout) |
 | `extract_mission_minimaps.py <missions dir>...` | `.mis` Pip-Boy map markers | `data/mission_minimaps.xml` (stdout); `--images` also writes the map images, which `convert` now writes itself |
-| `retail_items/gen_item_stats.py` | `entities.jsonl`, `locale/game/items.txt`, converted sprites | item sheets of `data/tables.fods` (in place, idempotent) |
+| `retail_items/gen_item_stats.py` (reads `FT_RETAIL_EXTRACTED`, default `<repo>/extracted`; sprites from `FREEFT_SPRITES`, default `data/sprites`) | `entities.jsonl`, `locale/game/items.txt`, converted sprites | item sheets of `data/tables.fods` (in place, idempotent) |
 | `retail_items/gen_actor_protos.py` | (tables in the script, from BOS.exe) | actor protos and actor / armour combos in `data/tables.fods` (in place, idempotent) |
 | `retail_items/verify_items.py` | `entities.jsonl`, locale, `data/tables.fods` | report; exit status 1 on an unexplained mismatch |
 
