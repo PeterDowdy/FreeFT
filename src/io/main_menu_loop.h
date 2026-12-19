@@ -49,6 +49,10 @@ class MainMenuLoop : public ui::Window, public Loop {
 	ui::PWindow m_options_dialog;
 	ui::PWindow m_select_char_dialog;
 	ui::PWindow m_char_create_dialog;
+	// MP squad builder Create Char. / Edit Char. (CharCreate in MP mode) and its target slot
+	ui::PWindow m_mp_char_create;
+	int m_mp_char_slot = -1;
+	void openMpCharCreate(int slot, const game::CustomSoldierDef &def);
 	ui::PWindow m_credits_dialog;
 	ui::PWindow m_load_dialog;
 	vector<string> m_load_slots;

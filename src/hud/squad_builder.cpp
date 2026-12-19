@@ -101,7 +101,11 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	float y = top;
 	m_btn_prev_slot = makeBtn(FRect(float2(sp, y), float2(sp + 56, y + bh)), "< Prev");
 	m_btn_next_slot = makeBtn(FRect(float2(sp + 62, y), float2(sp + 118, y + bh)), "Next >");
-	m_btn_add_soldier = makeBtn(FRect(float2(sp + 128, y), float2(sp + 230, y + bh)), "+ Add (1-6)");
+	// Retail MP "Create Char." / "Edit Char." open the CharCreate screen (retail_lab v_hu_init),
+	// run by the menu loop (consumeCharCreateRequest); SPECIAL, race, traits, tags and colours
+	// are set there, not on this panel.
+	m_btn_add_soldier = makeBtn(FRect(float2(sp + 128, y), float2(sp + 230, y + bh)),
+								locale::get("multiplayer_createChar", "Create Char."));
 	m_btn_remove_soldier =
 		makeBtn(FRect(float2(sp + 236, y), float2(sp + 332, y + bh)), "- Remove");
 
@@ -116,17 +120,15 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	float row_y = top + bh + sp * 3.0f;
 	for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++) {
 		float sy = row_y + i * (bh + sp + 2.0f);
-		m_special_dec[i] =
-			makeBtn(FRect(float2(left_x + 115, sy), float2(left_x + 138, sy + bh)), "-");
-		m_special_inc[i] =
-			makeBtn(FRect(float2(left_x + 178, sy), float2(left_x + 201, sy + bh)), "+");
+		(void)sy; // SPECIAL is edited on CharCreate (Edit Char.)
 	}
 
 	// Right column: Race, Save/Load .chr
 	float rx = left_x + 225.0f;
 	float rw = max(240.0f, w - rx - sp);
 	float ry = row_y;
-	m_btn_race = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)), "");
+	m_btn_race = makeBtn(FRect(float2(rx, ry), float2(rx + rw, ry + bh)),
+						 locale::get("multiplayer_editChar", "Edit Char."));
 	ry += bh + sp + 2.0f;
 	// The FreeFT gear cycle (builder ids pistol_9mm / leather / ammo_9mm, which only pick a stock
 	// class kit) is not retail: retail squads get items from the MP store (equip.zar, EQUIP
@@ -144,19 +146,7 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	// Retail MP characters start without perks (the MP CharCreate has traits and tags only):
 	// the FreeFT perk cycle is kept unattached as well.
 	m_btn_perk = makeDetached("");
-	// Retail MP Create Char. is the CharCreate screen, whose HAIR / SKIN / OTHER pickers set the
-	// soldier's sprite colours; here each button steps through the same retail colour table.
-	{
-		float cw = (rw - sp * 2.0f) / 3.0f;
-		const char *keys[3] = {"charCreate_colorHair", "charCreate_colorSkin",
-							   "charCreate_colorOther"};
-		const char *defs[3] = {"HAIR", "SKIN", "OTHER"};
-		for(int i = 0; i < 3; i++) {
-			float cx = rx + i * (cw + sp);
-			m_btn_color[i] = makeBtn(FRect(float2(cx, ry), float2(cx + cw - bh - 4.0f, ry + bh)),
-									 locale::get(keys[i], defs[i]));
-		}
-	}
+	// HAIR / SKIN / OTHER are picked on CharCreate (Create Char. / Edit Char.)
 	ry += bh + sp + 6.0f;
 
 	float third_w = (rw - sp * 2.0f) / 3.0f;
@@ -256,7 +246,6 @@ void SquadBuilderDialog::syncToLobby() {
 
 void SquadBuilderDialog::refreshButtonLabels() {
 	const auto &s = m_squad[m_active_slot];
-	m_btn_race->setLabel(format("Race: %", s.race));
 	// A retail kit (premade or store items) replaces the builder's weapon / armour / ammo
 	bool kit = !s.items.empty();
 	m_btn_weapon->setLabel(kit ? string("Weapon: (retail kit)") : format("Weapon: %", s.weapon_id));
@@ -341,14 +330,8 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 		return true;
 	}
 	if(event.source == m_btn_add_soldier.get()) {
-		if((int)m_squad.size() < kMaxSquadSize) {
-			game::CustomSoldierDef def;
-			def.name = format("Soldier_%", (int)m_squad.size() + 1);
-			m_squad.push_back(std::move(def));
-			m_active_slot = (int)m_squad.size() - 1;
-			syncFromActiveSoldier();
-			syncToLobby();
-		}
+		if((int)m_squad.size() < kMaxSquadSize)
+			m_char_request = -1; // Create Char.: a new soldier on CharCreate
 		return true;
 	}
 	if(event.source == m_btn_remove_soldier.get()) {
@@ -361,15 +344,7 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 		return true;
 	}
 	if(event.source == m_btn_race.get()) {
-		int idx = (findIndex(s_races, arraySize(s_races), s.race) + 1) % arraySize(s_races);
-		s.race = s_races[idx];
-		s.actor_proto = s_race_protos[idx];
-		// Retail creator: a new race starts from its SPECIAL (pool = start + 5 free points)
-		const auto &rules = game::mpRaceRules(s.race);
-		for(int i = 0; i < game::CustomSoldierDef::kNumSpecial; i++)
-			s.special[i] = rules.start[i];
-		syncToLobby();
-		refreshButtonLabels();
+		m_char_request = m_active_slot; // Edit Char.
 		return true;
 	}
 	for(int i = 0; i < 3; i++)
@@ -652,6 +627,40 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 					 FRect(float2(r.x() + sp, summary_y + 18), float2(r.ex() - sp, summary_y + 38)),
 					 msg_style, m_status_message);
 	}
+}
+
+bool SquadBuilderDialog::consumeCharCreateRequest(int &out_slot, game::CustomSoldierDef &out_def) {
+	if(m_char_request == -2)
+		return false;
+	out_slot = m_char_request;
+	m_char_request = -2;
+	if(out_slot >= 0 && out_slot < (int)m_squad.size()) {
+		out_def = m_squad[out_slot];
+	} else {
+		out_slot = -1;
+		out_def = game::CustomSoldierDef();
+		out_def.name.clear();
+		out_def.color_picks[0] = out_def.color_picks[1] = out_def.color_picks[2] = -1;
+	}
+	return true;
+}
+
+void SquadBuilderDialog::applyCreatedChar(int slot, const game::CustomSoldierDef &def) {
+	if(slot >= 0 && slot < (int)m_squad.size()) {
+		m_squad[slot] = def;
+		m_active_slot = slot;
+	} else if((int)m_squad.size() < kMaxSquadSize) {
+		// The first Create Char. replaces the lobby's default placeholder soldier
+		if(m_squad.size() == 1 && m_squad[0].name == "Soldier_1" && !m_placeholder_replaced)
+			m_squad[0] = def;
+		else
+			m_squad.push_back(def);
+		m_active_slot = (int)m_squad.size() - 1;
+	}
+	m_placeholder_replaced = true;
+	syncFromActiveSoldier();
+	syncToLobby();
+	refreshButtonLabels();
 }
 
 }

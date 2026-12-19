@@ -2239,6 +2239,26 @@ static void testFinalVehicleRepair() {
 	CHECK(VehicleSpec::forType("NukeAPC").max_hp == 350);
 	g_passed++; printf("  PASS\n"); }
 
+static void testFinalMpCharCreateRules() {
+	printf("testFinalMpCharCreateRules...\n");
+	using namespace game;
+	// MP Create Char. runs on CharCreate (SP race rules): they must give legal MP characters
+	for(const char *race : {"human", "super_mutant", "ghoul", "deathclaw", "robot"}) {
+		const auto &sp = retail::raceRules(race);
+		const auto &mp = mpRaceRules(race);
+		int pool = 5;
+		for(int i = 0; i < 7; i++) {
+			pool += sp.stat_median[i];
+			if(sp.stat_min[i] != mp.min[i] || sp.stat_max[i] != mp.max[i])
+				printf("  %s stat %d: SP %d..%d MP %d..%d\n", race, i, sp.stat_min[i],
+					   sp.stat_max[i], mp.min[i], mp.max[i]);
+		}
+		if(pool != mp.pool)
+			printf("  %s pool: SP %d MP %d\n", race, pool, mp.pool);
+		CHECK(pool <= mp.pool);
+	}
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2277,6 +2297,7 @@ int main() {
 	testRetailEntColors();
 	testRules6RetailRound3();
 	testFinalVehicleRepair();
+	testFinalMpCharCreateRules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

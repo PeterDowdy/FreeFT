@@ -35,6 +35,10 @@ class SquadBuilderDialog : public HudLayer {
 		return out;
 	}
 	vector<game::CustomSoldierDef> *squadForEdit() { return &m_squad; }
+	// Create Char. (slot -1, blank soldier) / Edit Char. (slot, its soldier) asked for the
+	// CharCreate screen; applyCreatedChar takes the result back
+	bool consumeCharCreateRequest(int &out_slot, game::CustomSoldierDef &out_def);
+	void applyCreatedChar(int slot, const game::CustomSoldierDef &def);
 	int activeSlot() const { return m_active_slot; }
 	void onSquadEdited(int active_slot);
 
@@ -86,6 +90,8 @@ class SquadBuilderDialog : public HudLayer {
 	PHudButton m_btn_sell;
 	PHudButton m_btn_equip;
 	bool m_equip_requested = false;
+	int m_char_request = -2; // -2 none, -1 create, >= 0 edit slot
+	bool m_placeholder_replaced = false;
 	vector<string> m_store_cats;
 	int m_store_cat = 0;
 	int m_store_item = 0;
