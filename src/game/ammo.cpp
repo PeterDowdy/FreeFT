@@ -52,6 +52,12 @@ AmmoProto::AmmoProto(const TupleParser &parser) : ProtoImpl(parser) {
 			dmg_mult = damage_mod > 0.0f ? damage_mod : 1.0f;
 	}
 
+	tryParseOptional(parser, "armour_mult", armour_mult);
+	if(parser.has("damage_type"))
+		damage_type = fromString<DamageType>(parser("damage_type"));
+	if(parser.has("special_damage"))
+		special_damage = fromString<SpecialDamage>(parser("special_damage"));
+
 	if(!tryParseOptional(parser, "dmg_div", dmg_div)) {
 		dmg_div = 1.0f;
 	}
@@ -80,9 +86,40 @@ const string Ammo::paramDesc() const {
 	if(proto().dr_mod != 0.0f)
 		out.stdFormat("DR mod: %c%.0f%%\n", proto().dr_mod >= 0.0f ? '+' : '-',
 					  fabs(proto().dr_mod * 100.0f));
+	if(proto().armour_mult != 1.0f)
+		out.stdFormat("Armour mod: x%.2f\n", proto().armour_mult);
 	if(proto().ac_mod != 0)
 		out.stdFormat("AC mod: %+d\n", proto().ac_mod);
 	return string(out.text());
+}
+
+// Retail "Ammo: 30/30 [Ball]" (r3_inv): the loaded ammo's "Ammo Variant" (items/Ammo/*.ent)
+// shown by its locale/game/ammo.txt name_<variant> text. Ammo with no variant shows nothing.
+// ammo50CalDU's variant is misspelt "Depleted Uranuim" in the .ent, so it misses the
+// name_Depleted Uranium entry; shown as spelt (retail's fallback for a missing key not seen).
+const char *retailAmmoVariant(const string &ammo_id) {
+	static const std::pair<const char *, const char *> table[] = {
+		{"9mm_ball", "Ball"},
+		{"9mm_ap", "Armour Piercing"},
+		{"9mm_jhp", "Jacketed Hollow Point"},
+		{"44_mag", "Ball"},
+		{"44_mag_ap", "Armour Piercing"},
+		{"44_mag_jhp", "Jacketed Hollow Point"},
+		{"12ga_flechette", "Jacketed Hollow Point"},
+		{"12ga_rubber", "Non-Lethal"},
+		{"12ga_slug", "Composite"},
+		{"50_du", "Depleted Uranuim"},
+		{"40mm_grenade", "Explosive"},
+		{"rocket_ap", "Armour Piercing"},
+		{"rocket_he", "Explosive"},
+		{"rocket_sabot", "Composite"},
+		{"75mm_shell", "Large Explosive"},
+		{"hcl_acid", "Composite"},
+	};
+	for(auto &[id, name] : table)
+		if(ammo_id == id)
+			return name;
+	return nullptr;
 }
 
 }

@@ -41,6 +41,9 @@ class WorldViewer {
 
 		float blend_value;
 		int occluder_id;
+		// Retail entity flag +0xb2 0x20 (game/retail_visibility.h): drawn only because a
+		// spectator senses it (no line of sight); no hover name, hit % or Say: over it
+		bool sensed = false;
 	};
 
 	// WorldViewer has to be updated after each world simulation
@@ -50,6 +53,14 @@ class WorldViewer {
 	const FBox refBBox(ObjectRef) const;
 	const Tile *refTile(ObjectRef) const;
 	const Entity *refEntity(EntityRef) const;
+	// The entity is drawn as itself (not hidden, not a last-seen shadow)
+	bool isEntityShown(EntityRef) const;
+	// Shown and seen, not only sensed (retail +0xb2: 0x10 set, 0x20 clear; ClientWindow
+	// 0x4776e0's test for a Say: text, 0x4a2787 / 0x4a1580 for the hover name and hit %)
+	bool isEntitySeen(EntityRef) const;
+	bool isEntitySensedOnly(EntityRef ref) const {
+		return isEntityShown(ref) && !isEntitySeen(ref);
+	}
 	const Entity *refEntity(int index) const; //TODO: meh
 
 	//TODO: make it impossible to reference shadows? (only getting their type & bbox)

@@ -11,7 +11,6 @@ struct VehicleSpec {
 	string id;
 	string display_name;
 	int max_hp = 280;
-	float max_fuel = 120.0f;
 	int seat_capacity = 4;
 	float max_speed = 46.0f;
 	float turn_rate = 1.9f;
@@ -45,8 +44,6 @@ class VehicleInstance {
 	float speed = 0.0f;
 	int hp = 0;
 	int max_hp = 0;
-	float fuel = 0.0f;
-	float max_fuel = 0.0f;
 	int cannon_ammo = 0;
 	int max_cannon_ammo = 0;
 	int faction_id = 0;
@@ -66,7 +63,7 @@ class VehicleInstance {
 	void initFromType(const string &vehicle_type);
 	const VehicleSpec &spec() const;
 
-	// Physics & driving: smooth turning, acceleration, fuel consumption, Pilot-scaled handling & speed.
+	// Physics & driving: smooth turning, acceleration, Pilot-scaled handling & speed.
 	void steerAndDrive(float dt, float3 target_pos, int pilot_skill);
 
 	// Collision hull (oriented XZ footprint projected to world AABB).

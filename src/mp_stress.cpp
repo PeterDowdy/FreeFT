@@ -6,8 +6,15 @@
 #include "game/all_orders.h"
 #include "game/base.h"
 #include "game/character.h"
+#include "game/character_rules.h"
 #include "game/death_match.h"
+#include "game/mp_char_sheet.h"
 #include "game/game_mode.h"
+#include "game/mp_options.h"
+#include "game/item.h"
+#include "game/retail_effects.h"
+#include "game/single_player_mode.h"
+#include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
 #include "net/client.h"
@@ -21,8 +28,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 #include <random>
+#include <set>
 
 using namespace game;
 
@@ -37,6 +46,25 @@ struct StressOptions {
 	double churn = 0.01;
 	double orders = 0.25;
 	int seed = 42;
+	// In-match rules coverage: clients join with premade squads and fight
+	bool squads = false;
+	int squad_size = 2;
+	string mode = "auto";
+	int los = -1; // net.lineOfSightType override (-1: server default)
+	bool respawn = false;
+	bool verify = false;
+	bool expect_goal = false;
+	string password; // --password: the server's password (mp15)
+	// Retail game_setup flow: a hosted server (local admin) starts in the lobby; bot00 is the
+	// host, changes the mission to `setup_map` and starts the game once the others are Ready;
+	// the last bot joins during the game and must wait (game_setup_panel)
+	bool hosted = false;
+	bool desync = false; // bot01 reports out of sync (retail 0xcf path)
+	bool medic = false;  // bots use First Aid on their wounded soldiers
+	bool skills = false; // Allow XP on; even bots sneak (MP sneak detection, kill XP)
+	bool chems = false;  // bot00 uses a chem, a book and a trap from a hand, then disarms it
+	bool review_sheet = false; // bot00's first soldier is leveled on the MP review sheet (fin22)
+	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
 struct TickStats {
@@ -107,6 +135,31 @@ void printUsage(const char *prog) {
 		   "  --churn <prob>      Per-tick disconnect/reconnect probability (default: 0.01)\n"
 		   "  --orders <prob>     Per-tick random order probability per live PC (default: 0.25)\n"
 		   "  --seed <int>        PRNG seed (default: 42)\n"
+		   "  --squads            Clients submit a premade squad (retail pool + kit) and fight\n"
+		   "  --squad-size <N>    Server squad size with --squads (default: 2)\n"
+		   "  --mode <name>       Server game mode (default: auto = map's retail type)\n"
+		   "  --los <0|1|2>       Line of sight: Squad / Team / Off\n"
+		   "  --respawn           Enable net.respawning (1 s delay)\n"
+		   "  --verify            Fail unless the in-match checks pass (sheets, kits, LOS,\n"
+		   "                      and with --respawn at least one respawn)\n"
+		   "  --expect-goal       With --verify: attackers must throw the Assault goal switch\n"
+		   "  --password <p>      Passworded server: the bots join with it, a probe client with a\n"
+		   "                      wrong one must be refused (Password was not correct)\n"
+		   "  --hosted            Hosted game: lobby, host mission change + Start Game, a late\n"
+		   "                      joiner waits (implies --squads; checks with --verify)\n"
+		   "  --setup-map <name>  Mission the host picks with --hosted\n"
+		   "  --medic             Odd bots use First Aid (bandage counter, natural healing);\n"
+		   "                      use with --respawn so the match runs past 30 s\n"
+		   "  --skills            Allow XP on, even bots use the Skilldex Sneak: sneakers stay\n"
+		   "                      hidden from enemy clients until detected; kills give XP\n"
+		   "  --chems             bot00's soldier uses Buffout, a book and a Remote Det. Trap\n"
+		   "                      from a hand; the server's timed stages, the replicated sheet\n"
+		   "                      and the Traps skill on the set trap are checked (self-hosted)\n"
+		   "  --review-sheet      bot00's first soldier gets 3 x Level +, skill points and a perk\n"
+		   "                      on the MP review sheet (Edit Char.); the server must keep its\n"
+		   "                      XP, level HP and unspent points (Custom Characters on)\n"
+		   "  --desync            bot01 reports out of sync; the others must see it once\n"
+		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
 		   prog);
 }
@@ -164,6 +217,57 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			if(!val)
 				return false;
 			opts.seed = std::atoi(val);
+		} else if(std::strcmp(argv[i], "--squads") == 0) {
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--hosted") == 0) {
+			opts.hosted = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--skills") == 0) {
+			opts.skills = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--chems") == 0) {
+			opts.chems = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--review-sheet") == 0) {
+			opts.review_sheet = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--medic") == 0) {
+			opts.medic = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--desync") == 0) {
+			opts.desync = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--setup-map") == 0) {
+			const char *val = requireValue("--setup-map");
+			if(!val)
+				return false;
+			opts.setup_map = val;
+		} else if(std::strcmp(argv[i], "--squad-size") == 0) {
+			const char *val = requireValue("--squad-size");
+			if(!val)
+				return false;
+			opts.squad_size = clamp(std::atoi(val), 1, 6);
+		} else if(std::strcmp(argv[i], "--mode") == 0) {
+			const char *val = requireValue("--mode");
+			if(!val)
+				return false;
+			opts.mode = val;
+		} else if(std::strcmp(argv[i], "--los") == 0) {
+			const char *val = requireValue("--los");
+			if(!val)
+				return false;
+			opts.los = clamp(std::atoi(val), 0, 2);
+		} else if(std::strcmp(argv[i], "--respawn") == 0) {
+			opts.respawn = true;
+		} else if(std::strcmp(argv[i], "--verify") == 0) {
+			opts.verify = true;
+		} else if(std::strcmp(argv[i], "--password") == 0) {
+			const char *val = requireValue("--password");
+			if(!val)
+				return false;
+			opts.password = val;
+		} else if(std::strcmp(argv[i], "--expect-goal") == 0) {
+			opts.expect_goal = true;
 		} else {
 			fprintf(stderr, "Unknown argument: %s\n", argv[i]);
 			return false;
@@ -210,7 +314,613 @@ struct ClientSlot {
 	bool pending_connect = true;
 	bool counted_failure = false;
 	int reconnect_cooldown = 0;
+	bool squad_sent = false;
+	int steal_caught = 0; // the server caught counter seen (--skills)
 };
+
+// In-match rule checks (self-hosted, --squads)
+struct MatchChecks {
+	int sheet_checks = 0, sheet_failures = 0;
+	int kit_checks = 0, kit_failures = 0;
+	int los_checks = 0, los_failures = 0;
+	int deaths = 0, respawns = 0;
+	int forced_death_tick = -1; // --respawn --verify: a death forced when the bots made none
+	int server_blood = 0, client_blood = 0; // blood events (World::bloodEvent replication)
+	bool goal_thrown = false;
+	std::set<int> ready_status; // bots whose player_list status reached "Ready"
+	string winner;
+	std::map<std::pair<int, int>, EntityRef> pc_refs;	 // (client, pc) -> last actor
+	std::map<std::pair<int, int>, bool> pc_was_dead;
+	// --hosted
+	int lobby_spawn_failures = 0; // living PCs while the server was in the lobby
+	bool setup_sent = false, started = false, wrong_map = false, lobby_returned = false;
+	std::set<int> start_sent;
+	int reloads_seen = 0;
+	bool late_waiting = false, late_spawn_failure = false, late_played = false;
+	std::set<int> carried_squads; // bots whose squad spawned after the reload
+	std::set<pair<int, int>> ready_sent; // (round, bot)
+	// mp14 all-squads gate: held games seen, held squads alive before the release, bots whose
+	// CONNECTING list was up and then closed in game
+	int gate_holds = 0, gate_failures = 0;
+	std::set<int> connecting_seen, connect_closed;
+	int out_of_sync = 0; // "out of sync" chat lines seen by bots (same data: must stay 0)
+	// mp15 Say: (retail 0x12e) bot 0 speaks over its unit; every bot's world has the unit, so
+	// every bot gets the floating text (no range check, retail 0x63e860)
+	int says_sent = 0, say_wrong = 0;
+	std::set<int> say_receivers;
+	int level_checks = 0; // bots whose map checksum matched the server's
+	// --medic
+	int medic_requests = 0, max_bandages = 0;
+	bool bandages_decayed = false;
+	std::map<EntityRef, int> last_bandages;
+	// --skills
+	int sneak_requests = 0, max_sneaking = 0, sneak_reveals = 0, max_xp_gained = 0;
+	int max_level_hp = 0, sneak_vision_checks = 0, sneak_vision_failures = 0;
+	std::map<EntityRef, bool> was_sneaking;
+	// --skills: steal window moves, level-up spending (char screen DONE)
+	int steal_requests = 0, steals_caught = 0, levelup_requests = 0, levelups_applied = 0;
+	std::set<EntityRef> spent_sheets;
+	// --chems (blk1): MP chems / books / player-set traps
+	int chem_phase = 0, chem_wait = 0, chem_sends = 0;
+	EntityRef chem_ref;
+	int chem_str0 = 0, chem_str1 = 0, chem_skill0 = 0, chem_traps0 = 0;
+	bool chem_used = false, chem_replicated = false, chem_crash = false, chem_ended = false;
+	bool book_used = false, book_replicated = false, trap_set = false, trap_disarmed = false;
+	// --review-sheet (fin22): the leveled soldier as sent and as the server keeps it
+	bool sheet_sent = false;
+	CustomSoldierDef sheet_def;
+	int sheet_level = 0, sheet_seen = 0, sheet_wrong = 0, sheet_top_skill = 0, sheet_cap_skill = 0;
+	int chem_hp_failures = 0, chem_trap_tries = 0;
+	// fin18: a chem and a book used straight from the backpack (inventory screen)
+	bool pack_chem_used = false, pack_book_used = false;
+	int pack_skill0 = 0, pack_count0 = 0;
+	// Soldiers whose spawn kit was verified: retail combat can later drop or destroy the weapon
+	// (fumble "drops his weapon", CriticalHitDropWeapon / CriticalHitWeaponDamage)
+	std::set<EntityRef> kits_verified;
+};
+
+// --skills: a steal window move on an enemy in reach (its first backpack stack) and the
+// char screen's DONE with one skill point spent when the server sheet has points
+void driveStealAndLevelUp(DeathMatchClient &dmc, World &world, const GameClient &cur,
+						  int &caught_seen, MatchChecks &checks) {
+	if(dmc.stealCaughtCount() != caught_seen) {
+		checks.steals_caught += dmc.stealCaughtCount() - caught_seen;
+		caught_seen = dmc.stealCaughtCount();
+	}
+	for(const auto &pc : cur.pcs) {
+		const Actor *a = world.refEntity<Actor>(pc.entityRef());
+		if(!a || a->isDead())
+			continue;
+		if(const auto *sheet = dmc.pcSheet(a->ref());
+		   sheet && sheet->skill_points >= retail::skillPointCost(sheet->def.skills[10])) {
+			dmc.sendLevelUp(a->ref(), {{0, 10, {}}}); // Steal +1
+			checks.levelup_requests++;
+		}
+		for(int n = 0; n < world.entityCount(); n++) {
+			const Actor *v = world.refEntity<Actor>(n);
+			if(!v || v == a || v->isDead() || v->clientId() == a->clientId() ||
+			   distance(a->boundingBox(), v->boundingBox()) > 24.0f)
+				continue;
+			const auto &vinv = v->inventory();
+			for(int k = 0; k < vinv.size(); k++)
+				// misc items only: the bots keep their weapons and ammo to fight on
+				if(!vinv[k].item.isDummy() && vinv[k].count > 0 &&
+				   vinv[k].item.type() == ItemType::other) {
+					dmc.sendSteal(a->ref(), v->ref(), k, 1, false);
+					checks.steal_requests++;
+					return;
+				}
+		}
+	}
+}
+
+// --chems (blk1): bot00's first living soldier gets items in HAND 2 on the server and uses them
+// through the client ([ / ] -> kClientMsgUseHandItem), then the Traps skill on its trap
+namespace {
+	bool giveHand2(Actor &actor, const char *id) {
+		ProtoIndex pidx = findProto(id, ProtoId::other);
+		if(!pidx.isValid())
+			return false;
+		auto &inv = const_cast<ActorInventory &>(actor.inventory());
+		int entry = inv.add(Item(pidx), 1);
+		if(entry == -1 || !inv.equipHand(entry, 1, 1))
+			return false;
+		actor.replicate();
+		return true;
+	}
+	bool hasItem(const Actor &actor, const char *id) {
+		const auto &inv = actor.inventory();
+		for(int k = 0; k < inv.size(); k++)
+			if(inv[k].item.id() == id)
+				return true;
+		for(int h = 0; h < ActorInventory::num_hands; h++)
+			if(!inv.handEmpty(h) && inv.handItem(h).id() == id)
+				return true;
+		return false;
+	}
+	int packCount(const Actor &actor, const char *id) {
+		int n = 0;
+		const auto &inv = actor.inventory();
+		for(int k = 0; k < inv.size(); k++)
+			if(inv[k].item.id() == id)
+				n += inv[k].count;
+		return n;
+	}
+	const TimedEffect *findDose(const SoldierRPG *rpg, const char *id) {
+		if(rpg)
+			for(auto &e : rpg->timed_effects)
+				if(e.isDose() && e.item == id)
+					return &e;
+		return nullptr;
+	}
+}
+
+void driveChems(DeathMatchServer &dms, World &sworld, DeathMatchClient &dmc, World &cworld,
+				const GameClient &cur, MatchChecks &c) {
+	Actor *actor = c.chem_ref ? sworld.refEntity<Actor>(c.chem_ref) : nullptr;
+	if(c.chem_phase > 0 && (!actor || actor->isDead() || actor->isDying())) {
+		c.chem_phase = 0; // the soldier died: start again with another one
+		c.chem_ref = EntityRef();
+	}
+	if(c.chem_phase == 0) {
+		for(const auto &pc : cur.pcs)
+			if(Actor *a = sworld.refEntity<Actor>(pc.entityRef()); a && !a->isDead() && !a->isDying()) {
+				actor = a;
+				break;
+			}
+		if(!actor)
+			return;
+		c.chem_ref = actor->ref();
+		c.chem_phase = c.chem_used ? (c.book_used ? (c.trap_set ? 7 : 6) : 4) : 1;
+		if(c.trap_disarmed)
+			c.chem_phase = c.pack_chem_used ? (c.pack_book_used ? 13 : 11) : 9;
+		c.chem_wait = 0;
+		c.chem_sends = 0;
+	}
+	auto resend = [&](int hand) {
+		// every 40 ticks (the use-item AP may be short in real time), 8 tries
+		if(c.chem_wait++ % 40 == 0 && c.chem_sends < 8) {
+			dmc.sendUseHandItem(c.chem_ref, hand);
+			c.chem_sends++;
+		}
+		return c.chem_sends < 8 || c.chem_wait % 40 != 0;
+	};
+	const SoldierRPG *live = dms.mpLiveSheet(c.chem_ref);
+	const CustomSoldierDef *def = dms.soldierDef(c.chem_ref);
+	if(!def)
+		return;
+	switch(c.chem_phase) {
+	case 1: // Buffout into HAND 2
+		c.chem_str0 = def->special[0];
+		if(giveHand2(*actor, "buffout")) {
+			c.chem_phase = 2;
+			c.chem_wait = c.chem_sends = 0;
+		}
+		break;
+	case 2: // used on the server: stage 1, ST up; the owner's sheet shows it
+		if(const TimedEffect *dose = findDose(live, "buffout")) {
+			c.chem_used = true;
+			c.chem_str1 = live->str;
+			// Stage 1 ST +2 EN +3 AG +2, clamped to the racial maxima: the live sheet is the
+			// soldier sheet plus what the dose applied, and the dose raised something
+			int applied = 0;
+			for(auto &[name, v] : dose->mods)
+				if(name == "strength" || name == "endurance" || name == "agility")
+					applied += v;
+			int live_sum = live->str + live->end + live->agi;
+			int def_sum = def->special[0] + def->special[2] + def->special[5];
+			if(!dose->applied || live_sum != def_sum + applied ||
+			   (applied <= 0 && def_sum < 3 * 10))
+				c.chem_hp_failures++;
+			if(const auto *sheet = dmc.pcSheet(c.chem_ref);
+			   sheet && sheet->effects.find("buffout") != string::npos &&
+			   sheet->special_delta[0] == live->str - def->special[0])
+				c.chem_replicated = true;
+			if(c.chem_replicated)
+				c.chem_phase = 3;
+		} else if(!resend(1))
+			c.chem_phase = 4; // never used: reported by the checks
+		break;
+	case 3: // 7 game hours: the secondary (crash) stage; 20 more: over
+		dms.advanceMpEffects(7 * 3600.0);
+		if(const TimedEffect *dose = findDose(dms.mpLiveSheet(c.chem_ref), "buffout");
+		   dose && dose->stage == 1 && dms.mpLiveSheet(c.chem_ref)->str < c.chem_str1)
+			c.chem_crash = true;
+		dms.advanceMpEffects(20 * 3600.0);
+		live = dms.mpLiveSheet(c.chem_ref);
+		if(!findDose(live, "buffout")) {
+			bool addicted = false;
+			if(live)
+				for(auto &e : live->timed_effects)
+					addicted |= e.stage == TimedEffect::addiction_stage;
+			c.chem_ended = addicted || (!live && actor->combatSheet() &&
+										actor->combatSheet()->str == c.chem_str0);
+		}
+		c.chem_phase = 4;
+		break;
+	case 4: // a book: Zen and the Art of Piloting
+		c.chem_skill0 = def->skills[(int)SkillId::pilot];
+		if(giveHand2(*actor, "zen_and_piloting")) {
+			c.chem_phase = 5;
+			c.chem_wait = c.chem_sends = 0;
+		}
+		break;
+	case 5:
+		if(def->skills[(int)SkillId::pilot] > c.chem_skill0 ||
+		   (c.chem_skill0 >= 100 && !hasItem(*actor, "zen_and_piloting"))) {
+			c.book_used = true;
+			if(const auto *sheet = dmc.pcSheet(c.chem_ref);
+			   sheet && sheet->def.skills[(int)SkillId::pilot] == def->skills[(int)SkillId::pilot])
+				c.book_replicated = true;
+			if(c.book_replicated)
+				c.chem_phase = 6;
+		} else if(!resend(1))
+			c.chem_phase = 6;
+		break;
+	case 6: // a Remote Det. Trap (no contact trigger: the setter stands on it)
+		c.chem_traps0 = dms.mpTrapCount();
+		if(giveHand2(*actor, "sensor_mine")) {
+			c.chem_phase = 7;
+			c.chem_wait = c.chem_sends = 0;
+		}
+		break;
+	case 7:
+		if(dms.mpTrapCount() > c.chem_traps0) {
+			c.trap_set = true;
+			c.chem_phase = 8;
+			c.chem_wait = c.chem_sends = 0;
+		} else if(!resend(1))
+			c.chem_phase = 9;
+		break;
+	case 8: // the Traps skill on it (own trap: never boggled, a plain failure still disarms)
+		if(dms.mpTrapCount() <= c.chem_traps0) {
+			if(hasItem(*actor, "sensor_mine")) {
+				c.trap_disarmed = true; // the item came back
+				c.chem_phase = 9;
+			} else if(++c.chem_trap_tries < 4) {
+				c.chem_phase = 6; // a critical failure set it off: another trap
+			} else
+				c.chem_phase = 9;
+		} else if(c.chem_wait++ % 40 == 0 && c.chem_sends++ < 10)
+			dmc.sendSkill(c.chem_ref, c.chem_ref, (int)SkillId::traps);
+		else if(c.chem_sends >= 10)
+			c.chem_phase = 9;
+		break;
+	case 9: // fin18: Mentats into the backpack, used from there (kClientMsgUseBackpackItem)
+	case 11: { // then First Aid Book from the backpack
+		const char *id = c.chem_phase == 9 ? "mentats" : "first_aid_book";
+		ProtoIndex pidx = findProto(id, ProtoId::other);
+		auto &inv = const_cast<ActorInventory &>(actor->inventory());
+		if(!pidx.isValid() || inv.add(Item(pidx), 1) == -1) {
+			c.chem_phase = 13;
+			break;
+		}
+		actor->replicate();
+		c.pack_count0 = packCount(*actor, id);
+		c.pack_skill0 = def->skills[(int)SkillId::first_aid];
+		c.chem_phase++;
+		c.chem_wait = c.chem_sends = 0;
+		break;
+	}
+	case 10:
+	case 12: {
+		bool chem = c.chem_phase == 10;
+		const char *id = chem ? "mentats" : "first_aid_book";
+		bool done = chem ? findDose(live, "mentats") != nullptr :
+						   def->skills[(int)SkillId::first_aid] > c.pack_skill0 ||
+							   (c.pack_skill0 >= 100 && packCount(*actor, id) < c.pack_count0);
+		if(done) {
+			(chem ? c.pack_chem_used : c.pack_book_used) = true;
+			c.chem_phase = chem ? 11 : 13;
+		} else if(c.chem_wait++ % 40 == 0 && c.chem_sends < 8) {
+			// the client's copy of the unit: the stack index the inventory screen would use
+			const Actor *ca = cworld.refEntity<Actor>(c.chem_ref);
+			ProtoIndex pidx = findProto(id, ProtoId::other);
+			int idx = ca && pidx.isValid() ? ca->inventory().find(Item(pidx)) : -1;
+			if(idx != -1)
+				dmc.sendUseBackpackItem(c.chem_ref, idx, id);
+			c.chem_sends++;
+		} else if(c.chem_sends >= 8 && c.chem_wait % 40 == 0)
+			c.chem_phase = chem ? 11 : 13;
+		break;
+	}
+	default:
+		break;
+	}
+}
+
+// Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
+vector<CustomSoldierDef> premadeSquad(int slot, int size) {
+	const auto &pool = mpPremadePool();
+	vector<CustomSoldierDef> out;
+	if(pool.empty())
+		return out;
+	for(int i = 0; i < size; i++) {
+		// Skip animals: their kits are empty and FreeFT has no dog / brahmin MP classes
+		for(int tries = 0; tries < (int)pool.size(); tries++) {
+			const auto &def = pool[(slot * size + i + tries) % pool.size()];
+			if(def.race == "human" || def.race == "ghoul" || def.race == "mutant") {
+				out.push_back(def);
+				break;
+			}
+		}
+	}
+	return out;
+}
+
+// A lethal hit on one PC whose client has another living PC (so the match goes on)
+bool forceOneDeath(DeathMatchServer &dms, World &world) {
+	for(const auto &cid : dms.clientIds()) {
+		const GameClient *client = dms.client(cid);
+		if(!client)
+			continue;
+		vector<Actor *> alive;
+		for(const auto &pc : client->pcs)
+			if(Actor *actor = world.refEntity<Actor>(pc.entityRef()))
+				if(!actor->isDead() && !actor->isDying())
+					alive.push_back(actor);
+		if(alive.size() < 2)
+			continue;
+		Actor *victim = alive.back();
+		victim->onImpact(DamageType::bullet, float(victim->hitPoints() + 10000),
+						 float3(0.0f, 0.0f, 0.0f), EntityRef());
+		return victim->isDead() || victim->isDying() || victim->hitPoints() <= 0;
+	}
+	return false;
+}
+
+void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
+	for(const auto &cid : dms.clientIds())
+		if(const GameClient *client = dms.client(cid))
+			for(const auto &pc : client->pcs) {
+				int b = dms.bandages(pc.entityRef());
+				checks.max_bandages = max(checks.max_bandages, b);
+				int &last = checks.last_bandages[pc.entityRef()];
+				if(b < last && b >= 0)
+					checks.bandages_decayed = true; // natural healing (or Doctor)
+				last = b;
+				if(b > 3)
+					checks.max_bandages = 99; // First Aid refuses at 3
+			}
+	for(int n = 0; n < world.entityCount(); n++) {
+		const Actor *actor = world.refEntity<Actor>(n);
+		if(!actor || actor->clientId() < 0 || actor->isDead() || actor->isDying())
+			continue;
+		const CustomSoldierDef *def = dms.soldierDef(actor->ref());
+		if(!def)
+			continue;
+		checks.sheet_checks++;
+		const auto *xp = dms.mpXpState(actor->ref());
+		if(checks.sheet_sent && def->name == checks.sheet_def.name) {
+			checks.sheet_seen++;
+			const auto &want = checks.sheet_def;
+			if(def->xp != want.xp || def->hp_bonus != want.hp_bonus || !xp ||
+			   def->skills[0] != want.skills[0] ||
+			   xp->level != checks.sheet_level || (xp->gained == 0 && (xp->skill_points != want.skill_points ||
+			   xp->perk_points != want.perk_points)))
+				checks.sheet_wrong++;
+		}
+		int level_hp = xp ? xp->level_hp : 0; // Allow XP level-ups of this game
+		if(actor->maxHitPoints() !=
+		   soldierMaxHitPoints(*def) + level_hp + dms.mpEffectMaxHPDelta(actor->ref()))
+			checks.sheet_failures++;
+		if(xp && xp->has_game_def && checks.spent_sheets.insert(actor->ref()).second)
+			checks.levelups_applied++;
+		if(xp) {
+			checks.max_xp_gained = max(checks.max_xp_gained, xp->gained);
+			checks.max_level_hp = max(checks.max_level_hp, xp->level_hp);
+		}
+		if(!def->items.empty() && !checks.kits_verified.count(actor->ref())) {
+			checks.kits_verified.insert(actor->ref());
+			checks.kit_checks++;
+			auto kit = mpSoldierInventory(*def, actor->proto().id);
+			const auto &inv = actor->inventory();
+			const string &want = kit.weapon().proto().id;
+			if(!kit.weapon().isDummy() && inv.weapon().proto().id != want &&
+			   inv.secondaryWeapon().proto().id != want)
+				checks.kit_failures++;
+		}
+	}
+	for(const auto &cid : dms.clientIds()) {
+		const GameClient *client = dms.client(cid);
+		if(!client)
+			continue;
+		for(int i = 0; i < (int)client->pcs.size(); i++) {
+			auto key = std::make_pair(cid, i);
+			EntityRef ref = client->pcs[i].entityRef();
+			const Actor *actor = world.refEntity<Actor>(ref);
+			bool dead = !actor || actor->isDead() || actor->isDying();
+			auto prev = checks.pc_refs.find(key);
+			if(prev != checks.pc_refs.end() && checks.pc_was_dead[key] && actor && !dead &&
+			   prev->second != ref)
+				checks.respawns++;
+			if(actor && dead && !checks.pc_was_dead[key])
+				checks.deaths++;
+			if(ref)
+				checks.pc_refs[key] = ref;
+			if(actor)
+				checks.pc_was_dead[key] = dead;
+		}
+	}
+	int sneaking = 0;
+	for(int n = 0; n < world.entityCount(); n++) {
+		const Actor *actor = world.refEntity<Actor>(n);
+		if(!actor || actor->clientId() < 0)
+			continue;
+		bool &was = checks.was_sneaking[actor->ref()];
+		if(was && !actor->mpSneaking() && !actor->isDead())
+			checks.sneak_reveals++; // detected (or toggled off: bots only toggle on)
+		was = actor->mpSneaking();
+		sneaking += was ? 1 : 0;
+	}
+	checks.max_sneaking = max(checks.max_sneaking, sneaking);
+	if(dms.isMatchOver() && checks.winner.empty())
+		checks.winner = dms.winnerText();
+	if(dms.winnerText() == "Attackers Win!")
+		checks.goal_thrown = true;
+}
+
+// --hosted, server side: nobody spawns in the lobby; after Start Game the mission is the
+// host's pick and the carried squads spawn; the late joiner waits during game 1 and plays in
+// game 2 (the host sets a 10 s game time limit, so game 1 ends and the lobby returns)
+void checkHosted(DeathMatchServer &dms, World &world, net::Server &server,
+				 const StressOptions &opts, MatchChecks &checks) {
+	checks.reloads_seen = server.levelReloads();
+	if(server.levelReloads() > 0 && !checks.started) {
+		checks.started = true;
+		if(world.mapName() != opts.setup_map)
+			checks.wrong_map = true;
+	}
+	if(dms.isLobby() && checks.started)
+		checks.lobby_returned = true;
+	MpStartGate gate = dms.startGate();
+	if(!gate.started && !dms.isLobby())
+		checks.gate_holds++;
+	for(const auto &cid : dms.clientIds()) {
+		const GameClient *client = dms.client(cid);
+		if(!client)
+			continue;
+		bool living = false;
+		for(const auto &pc : client->pcs)
+			if(const Actor *a = world.refEntity<Actor>(pc.entityRef()); a && !a->isDead())
+				living = true;
+		if(dms.isLobby() && living && !dms.isMatchOver())
+			checks.lobby_spawn_failures++;
+		if(!gate.released && dms.isClientHeld(cid) && living)
+			checks.gate_failures++;
+		bool late = client->nick_name == stdFormat("bot%02d", opts.clients - 1);
+		if(late) {
+			if(dms.isClientWaiting(cid))
+				checks.late_waiting = true;
+			if(living && !dms.isLobby() && server.levelReloads() == 1)
+				checks.late_spawn_failure = true;
+			if(living && server.levelReloads() >= 2)
+				checks.late_played = true;
+		} else if(living && checks.started) {
+			checks.carried_squads.insert(cid);
+		}
+	}
+}
+
+// --hosted, client side: bot00 sets the mission and starts each game once the others are
+// Ready; the others toggle Ready once per lobby
+void driveHosted(int bot, DeathMatchClient &dmc, const StressOptions &opts, size_t num_bots,
+				 MatchChecks &checks) {
+	if(!dmc.hasJoined() || !dmc.isLobby())
+		return;
+	int own = dmc.currentClientId();
+	int round = checks.reloads_seen;
+	if(bot != 0) {
+		if(!dmc.isClientReady(own) && !dmc.isClientWaiting(own) &&
+		   !checks.ready_sent.count({round, bot})) {
+			dmc.sendChatMessage("/ready");
+			checks.ready_sent.insert({round, bot});
+		}
+		return;
+	}
+	if(!checks.setup_sent) {
+		MpGameSetup setup = dmc.gameSetup();
+		setup.map_name = opts.setup_map;
+		setup.time_limit = 10.0f;
+		dmc.sendGameSetup(setup);
+		checks.setup_sent = true;
+		return;
+	}
+	if(checks.start_sent.count(round) || dmc.gameSetup().map_name != opts.setup_map)
+		return;
+	int ready = 0, others = 0;
+	for(const auto &st : dmc.stats())
+		if(st.client_id != own) {
+			others++;
+			ready += dmc.isClientReady(st.client_id) ? 1 : 0;
+		}
+	// Game 1: all but the host and the late joiner; game 2: everyone
+	int expected = round == 0 ? (int)num_bots - (num_bots > 2 ? 2 : 1) : others;
+	if(ready >= expected && others > 0) {
+		dmc.sendChatMessage("/start");
+		checks.start_sent.insert(round);
+	}
+}
+
+// --skills: a sneaking enemy is invisible to the client's soldiers (Actor::canSee)
+void checkSneakVision(const DeathMatchClient &dmc, World &world, MatchChecks &checks) {
+	const GameClient *cur = dmc.currentClient();
+	if(!cur)
+		return;
+	for(int n = 0; n < world.entityCount(); n++) {
+		Actor *enemy = world.refEntity<Actor>(n);
+		if(!enemy || !enemy->mpSneaking() || enemy->isDead())
+			continue;
+		for(const auto &pc : cur->pcs) {
+			Actor *own = world.refEntity<Actor>(pc.entityRef());
+			if(!own || own->isDead() || !mpEnemies(world, *own, *enemy))
+				continue;
+			checks.sneak_vision_checks++;
+			if(own->canSee(enemy->ref(), true))
+				checks.sneak_vision_failures++;
+		}
+	}
+}
+
+// Line of sight: the client may only share the sight of its own squad (Squad) or team (Team)
+void checkVision(const DeathMatchClient &dmc, World &world, MatchChecks &checks) {
+	vector<EntityRef> refs;
+	int los = dmc.serverOptions().line_of_sight;
+	bool limited = dmc.visionRefs(refs);
+	const GameClient *cur = dmc.currentClient();
+	if(!cur || cur->pcs.empty())
+		return;
+	checks.los_checks++;
+	if(los == 2) {
+		if(limited)
+			checks.los_failures++;
+		return;
+	}
+	if(!limited)
+		return; // observer with a free camera
+	int my_id = dmc.currentClientId();
+	int my_team = dmc.clientTeam(my_id);
+	for(auto ref : refs) {
+		const Actor *actor = world.refEntity<Actor>(ref);
+		if(!actor)
+			continue;
+		bool own = actor->clientId() == my_id;
+		bool ally = dmc.isTeamMode() && dmc.clientTeam(actor->clientId()) == my_team;
+		if(!(own || (los == 1 && ally)))
+			checks.los_failures++;
+	}
+}
+
+// Bot order for one PC: attackers head for the Assault goal, everyone else for the nearest enemy
+Order *fightOrder(World &world, const DeathMatchClient &dmc, const Actor &actor,
+				  vector<float3> &goals) {
+	int my_id = dmc.currentClientId();
+	bool team_mode = dmc.isTeamMode();
+	int my_team = dmc.clientTeam(my_id);
+	if(!goals.empty() && team_mode && my_team == 1)
+		return new MoveOrder(int3(goals.front()), true);
+
+	const Actor *best = nullptr;
+	float best_dist = 0.0f;
+	for(int n = 0; n < world.entityCount(); n++) {
+		const Actor *other = world.refEntity<Actor>(n);
+		if(!other || other == &actor || other->clientId() < 0 || other->isDead() ||
+		   other->isDying() || other->clientId() == my_id)
+			continue;
+		if(team_mode && dmc.clientTeam(other->clientId()) == my_team)
+			continue;
+		float dist = distance(other->pos(), actor.pos());
+		if(!best || dist < best_dist) {
+			best = other;
+			best_dist = dist;
+		}
+	}
+	if(!best)
+		return nullptr;
+	if(best_dist > 25.0f)
+		return new MoveOrder(int3(best->pos()), true);
+	return new AttackOrder(actor.validateAttackMode(none), best->ref());
+}
 
 bool isHandshaking(const ClientSlot &slot) {
 	if(!slot.client)
@@ -262,6 +972,24 @@ int main(int argc, char **argv) {
 		cfg.m_max_players = min(32, max(16, opts.clients));
 		cfg.m_map_name = opts.map;
 		cfg.m_server_name = "StressServer";
+		cfg.m_game_mode_name = opts.mode;
+		if(opts.squads) {
+			cfg.m_squad_size = opts.squad_size;
+			// premade pool only (retail default); --medic buys a First Aid Kit, which needs the
+			// store and so Custom Characters on (retail5 R5.6: no equipment step otherwise)
+			cfg.m_options.custom_chars = opts.medic || opts.review_sheet;
+			cfg.m_options.squad_select_time = 0;
+		}
+		if(opts.los >= 0)
+			cfg.m_options.line_of_sight = opts.los;
+		if(opts.skills)
+			cfg.m_options.allow_xp = true;
+		if(opts.respawn) {
+			cfg.m_options.respawning = true;
+			cfg.m_options.respawn_delay = 1;
+		}
+		cfg.m_local_admin = opts.hosted;
+		cfg.m_password = opts.password;
 
 		printf("Starting self-hosted StressServer on %s (map: %s, max_players: %d)\n",
 			   target_addr.toString().c_str(), cfg.m_map_name.c_str(), cfg.m_max_players);
@@ -298,18 +1026,65 @@ int main(int argc, char **argv) {
 	int orders_look = 0;
 	int refused_count = 0;
 	int timeout_count = 0;
+	int orders_fight = 0;
+	int squads_submitted = 0;
+	// Bots that submitted a squad (a churned bot resubmits after reconnecting, so this is the
+	// count the player_list Ready check compares with, not squads_submitted)
+	std::set<int> submitted_bots;
+	MatchChecks checks;
 
 	using Clock = std::chrono::steady_clock;
 
+	// --password: one extra client joins with a wrong password and must be refused
+	std::unique_ptr<net::Client> pw_probe;
+	string pw_probe_result = "not run";
+	if(!opts.password.empty()) {
+		pw_probe = std::make_unique<net::Client>(0);
+		pw_probe->connect(target_addr, "PwProbe", opts.password + "x");
+		pw_probe_result = "no answer";
+	}
+
 	for(int tick = 0; tick < opts.ticks; tick++) {
+		if(pw_probe && tick > 0) {
+			pw_probe->beginFrame();
+			pw_probe->finishFrame();
+			if(pw_probe->mode() == net::Client::Mode::refused) {
+				pw_probe_result = pw_probe->refuseReason() == net::RefuseReason::wrong_password ?
+									  "refused (wrong password)" :
+									  format("refused (%)", net::describe(pw_probe->refuseReason()));
+				pw_probe.reset();
+			} else if(pw_probe->mode() == net::Client::Mode::waiting_for_world_update ||
+					  pw_probe->mode() == net::Client::Mode::playing) {
+				pw_probe_result = "ACCEPTED";
+				pw_probe.reset();
+			}
+		}
 		if(self_hosted) {
 			auto t0 = Clock::now();
 			server->beginFrame();
+			server_world = server->world(); // replaced by a mission reload (--hosted)
 			server_world->simulate(dt);
+			checks.server_blood = max(checks.server_blood, server_world->bloodFx().eventCount());
 			server->finishFrame();
 			auto t1 = Clock::now();
 			server_tick_ms.push_back(
 				std::chrono::duration<double, std::milli>(t1 - t0).count());
+			if(opts.squads)
+				if(auto *dms = dynamic_cast<DeathMatchServer *>(server_world->gameMode())) {
+					checkServer(*dms, *server_world, checks);
+					// Whether the bots' random fire kills anyone is chaotic, so with --respawn
+					// --verify a death is forced half way when none happened yet: one PC of a
+					// squad that has another living member gets a lethal hit through the
+					// normal damage path (Actor::onImpact). The respawn itself (server death
+					// handling, delay, new actor) is still what the check requires.
+					if(opts.respawn && opts.verify && checks.deaths == 0 &&
+					   checks.forced_death_tick < 0 && tick >= opts.ticks / 2 &&
+					   tick < opts.ticks - 180)
+						if(forceOneDeath(*dms, *server_world))
+							checks.forced_death_tick = tick;
+					if(opts.hosted)
+						checkHosted(*dms, *server_world, *server, opts, checks);
+				}
 		}
 
 		int handshaking = 0;
@@ -326,9 +1101,12 @@ int main(int argc, char **argv) {
 			if(!slot.client) {
 				if(slot.reconnect_cooldown > 0) {
 					slot.reconnect_cooldown--;
+				} else if(opts.hosted && i == opts.clients - 1 && opts.clients > 2 &&
+						  !checks.started) {
+					continue; // the late joiner connects during the game
 				} else if(slot.pending_connect && handshaking < max_concurrent_handshakes) {
 					slot.client = std::make_unique<net::Client>(0);
-					slot.client->connect(target_addr, slot.nick, "");
+					slot.client->connect(target_addr, slot.nick, opts.password);
 					slot.pending_connect = false;
 					slot.pc_added = false;
 					slot.counted_failure = false;
@@ -368,16 +1146,160 @@ int main(int argc, char **argv) {
 
 				if(slot.world) {
 					slot.world->simulate(dt);
+					checks.client_blood =
+						max(checks.client_blood, slot.world->bloodFx().eventCount());
 
 					if(auto *gm = dynamic_cast<GameModeClient *>(slot.world->gameMode())) {
 						const GameClient *cur = gm->currentClient();
-						if(!slot.pc_added && cur && cur->pcs.empty()) {
+						auto *dmc = dynamic_cast<DeathMatchClient *>(gm);
+						if(opts.squads && dmc) {
+							if(opts.hosted)
+								driveHosted(i, *dmc, opts, slots.size(), checks);
+							if(opts.desync && i == 1 && dmc->hasJoined())
+								dmc->reportOutOfSync();
+							if(opts.skills && cur && i % 2 == 0 && tick % 60 == (i * 7) % 60)
+								for(const auto &pc : cur->pcs)
+									if(const Actor *a = slot.world->refEntity<Actor>(pc.entityRef());
+									   a && !a->isDead() && !a->mpSneaking()) {
+										dmc->sendSkill(a->ref(), a->ref(), 8); // Skilldex Sneak
+										checks.sneak_requests++;
+										break;
+									}
+							if(opts.skills && tick % 10 == 0)
+								checkSneakVision(*dmc, *slot.world, checks);
+							// rare and late: steal AP must not starve the fight (respawn checks)
+							if(opts.skills && cur && tick >= opts.ticks * 4 / 5 &&
+							   tick % 150 == (i * 37) % 150)
+								driveStealAndLevelUp(*dmc, *slot.world, *cur, slot.steal_caught,
+													 checks);
+							if(opts.chems && i == 0 && cur && server_world && tick >= 240)
+								if(auto *dms = dynamic_cast<DeathMatchServer *>(
+									   server_world->gameMode()))
+									driveChems(*dms, *server_world, *dmc, *slot.world, *cur,
+											   checks);
+							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
+								for(const auto &pc : cur->pcs)
+									// the server's HP: the client sees the proto's max HP
+									if(auto *a = server_world ?
+													 server_world->refEntity<Actor>(pc.entityRef()) :
+													 nullptr;
+									   a && !a->isDead() && a->hitPoints() < a->maxHitPoints()) {
+										dmc->sendMedicalSkill(a->ref(), a->ref(), 6);
+										checks.medic_requests++;
+										break;
+									}
+							if(!slot.squad_sent && dmc->hasJoined() && cur && cur->pcs.empty()) {
+								int team = dmc->isTeamMode() ? i % max(2, dmc->teamCount()) : 0;
+								auto squad = premadeSquad(i, opts.squad_size);
+								if(opts.medic && i % 2 == 1) // medics hold a First Aid Kit in HAND 2
+									for(auto &def : squad) {
+										auto hands = mpSoldierHands(def);
+										def.items.push_back("entities/items/Enhancers/firstAidKit.ent");
+										def.explicit_hands = true;
+										def.hands[0] = hands[0];
+										def.hands[1] = (int)def.items.size() - 1;
+									}
+								if(opts.review_sheet && i == 0 && !squad.empty()) {
+									// Edit Char.: Level + three times, the points into the
+									// first skill but one step, a perk if one is due. fin23: a
+									// .chr skill of 199 % goes past FreeFT's old 200 cap
+									squad[0].skills[0] = max(squad[0].skills[0], 199);
+									MpCharSheet sheet(squad[0]);
+									for(int l = 0; l < 3; l++)
+										sheet.levelUp();
+									while(sheet.raiseSkill(0))
+										;
+									checks.sheet_top_skill = sheet.def().skills[0];
+									sheet.lowerSkill(0);
+									{ // and stops at retail's 300 (0x60a490)
+										CustomSoldierDef top = squad[0];
+										top.skills[0] = 296;
+										MpCharSheet top_sheet(top);
+										for(int l = 0; l < 3; l++)
+											top_sheet.levelUp();
+										while(top_sheet.raiseSkill(0))
+											;
+										checks.sheet_cap_skill = top_sheet.def().skills[0];
+									}
+									if(auto perks = sheet.eligiblePerks(); !perks.empty())
+										sheet.choosePerk(perks[0]);
+									squad[0] = sheet.def();
+									squad[0].name = "Sheet00";
+									checks.sheet_def = squad[0];
+									checks.sheet_level = sheet.level();
+									checks.sheet_sent = true;
+								}
+								if(dmc->submitSquad(squad, team) > 0) {
+									slot.squad_sent = true;
+									slot.pc_added = true;
+									squads_submitted++;
+									submitted_bots.insert(i);
+								}
+							}
+							if(dmc->isConnecting())
+								checks.connecting_seen.insert(i);
+							else if(checks.connecting_seen.count(i) && dmc->startGate().started &&
+									dmc->connectStatus(dmc->currentClientId()) == "Ready")
+								checks.connect_closed.insert(i);
+							for(auto &say : dmc->drainSayEvents()) {
+								if(say.text != "mp15 say")
+									continue;
+								if(slot.world->refEntity<Actor>(say.speaker))
+									checks.say_receivers.insert(i);
+								else
+									checks.say_wrong++;
+							}
+							if(self_hosted && i == 0 && cur && tick % 150 == 75)
+								for(const auto &pc : cur->pcs)
+									if(const Actor *a = slot.world->refEntity<Actor>(pc.entityRef());
+									   a && !a->isDead()) {
+										dmc->sendSay(pc.entityRef(), "mp15 say");
+										checks.says_sent++;
+										break;
+									}
+							if(self_hosted && tick % 10 == 0) {
+								checkVision(*dmc, *slot.world, checks);
+								int seen = 0;
+								for(const auto &line : dmc->chatLog())
+									seen += line.find("out of sync") != string::npos && line.rfind("You", 0) != 0;
+								checks.out_of_sync = max(checks.out_of_sync, seen);
+								if(server_world &&
+								   string(slot.world->mapName()) == server_world->mapName() &&
+								   slot.world->levelChecksum() == server_world->levelChecksum())
+									checks.level_checks++;
+								if(dmc->connectStatus(dmc->currentClientId()) == "Ready")
+									checks.ready_status.insert(i);
+							}
+							if(cur && tick % 30 == i % 30) {
+								vector<float3> goals;
+								for(int n = 0; n < slot.world->entityCount(); n++)
+									if(auto *trig = slot.world->refEntity<Trigger>(n);
+									   trig && trig->classId() == TriggerClassId::switch_zone &&
+									   trig->tag() == "GoalSwitch")
+										goals.push_back(trig->boundingBox().center());
+								for(const auto &pc : cur->pcs) {
+									const Actor *actor =
+										slot.world->refEntity<Actor>(pc.entityRef());
+									if(!actor || actor->isDead())
+										continue;
+									if(opts.medic && i % 2 == 1)
+										break; // --medic: odd bots keep their AP for First Aid
+									if(opts.chems && i == 0)
+										break; // --chems: bot00 keeps its AP for the items
+									if(Order *order = fightOrder(*slot.world, *dmc, *actor, goals))
+										if(slot.world->sendOrder(order, pc.entityRef())) {
+											total_orders++;
+											orders_fight++;
+										}
+								}
+							}
+						} else if(!slot.pc_added && cur && cur->pcs.empty()) {
 							Character ch(slot.nick, "mp_hm01", "male");
 							if(gm->addPC(PlayableCharacter(ch, male_class_id)))
 								slot.pc_added = true;
 						}
 
-						if(cur && !cur->pcs.empty()) {
+						if(!opts.squads && cur && !cur->pcs.empty()) {
 							EntityRef actor_ref = cur->pcs.front().entityRef();
 							const Actor *actor = slot.world->refEntity<Actor>(actor_ref);
 							if(actor && !actor->isDead() && uni01(rng) < opts.orders) {
@@ -433,6 +1355,7 @@ int main(int argc, char **argv) {
 				slot.world.reset();
 				slot.client.reset();
 				slot.pc_added = false;
+				slot.squad_sent = false;
 				slot.pending_connect = true;
 				slot.reconnect_cooldown = 5 + (int)(rng() % 11);
 				churn_cycles++;
@@ -495,6 +1418,94 @@ int main(int argc, char **argv) {
 
 	bool passed = (clients_ever_played == opts.clients) && (refused_count == 0) &&
 				  (timeout_count == 0) && (!self_hosted || shutdown_verified);
+	vector<string> check_failures;
+	if(!opts.password.empty() && pw_probe_result != "refused (wrong password)")
+		passed = false; // the wrong-password probe was let in (or got no answer)
+	if(opts.squads && opts.verify && self_hosted) {
+		if(squads_submitted == 0)
+			check_failures.push_back("no squad was submitted");
+		if(checks.sheet_checks == 0 || checks.sheet_failures > 0)
+			check_failures.push_back("soldier sheets (max HP) not applied");
+		if(checks.kit_checks == 0 || checks.kit_failures > 0)
+			check_failures.push_back("retail kits not in inventories");
+		if(checks.los_checks == 0 || checks.los_failures > 0)
+			check_failures.push_back("line of sight shares enemy vision");
+		int waiting_bots = opts.hosted && opts.clients > 2 ? 1 : 0; // the late joiner
+		if((int)checks.ready_status.size() < (int)submitted_bots.size() - waiting_bots)
+			check_failures.push_back("player_list status never reached Ready");
+		if(checks.server_blood > 0 && checks.client_blood == 0)
+			check_failures.push_back("blood events were not sent to the clients");
+		if(opts.respawn && checks.respawns == 0)
+			check_failures.push_back("nobody respawned");
+		if(opts.expect_goal && !checks.goal_thrown)
+			check_failures.push_back("attackers did not throw the goal switch");
+		// With --desync bot01 is reported exactly once (0x632c90 flag), else never
+		if(checks.out_of_sync != (opts.desync ? 1 : 0))
+			check_failures.push_back(format("out of sync reported % times", checks.out_of_sync));
+		if(self_hosted && checks.level_checks == 0)
+			check_failures.push_back("map checksums never matched");
+		if(opts.medic) {
+			if(checks.max_bandages == 0)
+				check_failures.push_back("First Aid never bandaged anyone");
+			if(checks.max_bandages > 3)
+				check_failures.push_back("bandage counter went above 3");
+			if(!checks.bandages_decayed)
+				check_failures.push_back("natural healing never took bandages off");
+		}
+		if(opts.skills) {
+			if(checks.sneak_requests == 0 || checks.max_sneaking == 0)
+				check_failures.push_back("nobody entered Sneak");
+			if(checks.sneak_vision_failures > 0)
+				check_failures.push_back("a sneaking enemy was visible before detection");
+			if(checks.deaths > 0 && checks.max_xp_gained == 0)
+				check_failures.push_back("kills gave no XP with Allow XP on");
+			if(checks.levelup_requests > 0 && checks.levelups_applied == 0)
+				check_failures.push_back("level-up spending never reached the server sheet");
+		}
+		if(opts.review_sheet && (checks.sheet_seen == 0 || checks.sheet_wrong > 0))
+			check_failures.push_back("the review sheet's level-ups did not reach the server");
+		// fin23: the sheet raises a skill past 200 and stops at retail's 300 (0x60a490, 0x4639e0)
+		if(opts.review_sheet && (checks.sheet_def.skills[0] <= 200 || checks.sheet_cap_skill < 299 ||
+								 checks.sheet_cap_skill > 300))
+			check_failures.push_back("the review sheet's skill cap is not retail's 300");
+		if(opts.chems) {
+			if(!checks.chem_used || checks.chem_hp_failures > 0)
+				check_failures.push_back("Buffout from a hand did not raise ST on the server");
+			if(!checks.chem_replicated)
+				check_failures.push_back("the owner's sheet did not show the running chem");
+			if(!checks.chem_crash || !checks.chem_ended)
+				check_failures.push_back("Buffout stages did not run / end over game time");
+			if(!checks.book_used || !checks.book_replicated)
+				check_failures.push_back("the book did not raise Pilot on the game sheet");
+			if(!checks.trap_set || !checks.trap_disarmed)
+				check_failures.push_back("the set trap was not disarmed with the Traps skill");
+			if(!checks.pack_chem_used || !checks.pack_book_used)
+				check_failures.push_back("a chem / book from the backpack was not used");
+		}
+		if(checks.says_sent > 0 && (checks.say_receivers.size() < 2 || checks.say_wrong > 0))
+			check_failures.push_back("a Say: did not reach the other players' views");
+		if(opts.hosted) {
+			if(checks.lobby_spawn_failures > 0)
+				check_failures.push_back("squads spawned in the lobby");
+			if(!checks.started || checks.wrong_map)
+				check_failures.push_back("Start Game did not load the host's mission");
+			if((int)checks.carried_squads.size() < opts.clients - 2)
+				check_failures.push_back("squads were not carried over the reload");
+			if(opts.clients > 2 && (!checks.late_waiting || checks.late_spawn_failure))
+				check_failures.push_back("late joiner did not wait in game_setup");
+			if(checks.connect_closed.empty())
+				check_failures.push_back("no CONNECTING list closed on the start message");
+			if(!checks.lobby_returned || checks.reloads_seen < 2)
+				check_failures.push_back("no second game after the lobby");
+			if(opts.clients > 2 && !checks.late_played)
+				check_failures.push_back("late joiner did not play the second game");
+			if(checks.gate_holds == 0)
+				check_failures.push_back("the all-squads gate never held a game");
+			if(checks.gate_failures > 0)
+				check_failures.push_back("a held squad spawned before every squad was in");
+		}
+		passed = passed && check_failures.empty();
+	}
 
 	printf("\n=== FreeFT Multiplayer Stress Test Report ===\n");
 	printf("Mode:               %s\n", self_hosted ? "self-hosted loopback" : "external server");
@@ -508,6 +1519,72 @@ int main(int argc, char **argv) {
 	printf("Orders sent:        %d (move=%d, attack=%d, stance=%d, look=%d)\n", total_orders,
 		   orders_move, orders_attack, orders_stance, orders_look);
 	printf("Errors:             refused=%d, timeout=%d\n", refused_count, timeout_count);
+	if(!opts.password.empty())
+		printf("Wrong password:     %s\n", pw_probe_result.c_str());
+	if(opts.squads) {
+		printf("Squads submitted:   %d (fight orders=%d)\n", squads_submitted, orders_fight);
+		printf("Soldier sheets:     %d checks, %d failures; kits: %d checks, %d failures\n",
+			   checks.sheet_checks, checks.sheet_failures, checks.kit_checks, checks.kit_failures);
+		printf("Line of sight:      %d checks, %d failures\n", checks.los_checks,
+			   checks.los_failures);
+		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
+		if(checks.forced_death_tick >= 0)
+			printf("Forced death:       tick %d (the bots killed nobody before it)\n",
+				   checks.forced_death_tick);
+		printf("Blood events:       server %d, best client %d\n", checks.server_blood,
+			   checks.client_blood);
+		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
+		printf("Say:                %d sent, %d bots showed it\n", checks.says_sent,
+			   (int)checks.say_receivers.size());
+		printf("CONNECTING:         %d bots saw it, %d saw it close\n",
+			   (int)checks.connecting_seen.size(), (int)checks.connect_closed.size());
+		if(opts.hosted)
+			printf("Squads gate:        %d held ticks, %d early spawns\n", checks.gate_holds,
+				   checks.gate_failures);
+		if(opts.medic)
+			printf("First Aid:          %d requests, max bandages %d, decayed %d\n",
+				   checks.medic_requests, checks.max_bandages, (int)checks.bandages_decayed);
+		if(opts.skills)
+			printf("Sneak / XP:         %d requests, max sneaking %d, reveals %d, vision %d "
+				   "checks %d failures; max XP gained %d, max level HP %d\n",
+				   checks.sneak_requests, checks.max_sneaking, checks.sneak_reveals,
+				   checks.sneak_vision_checks, checks.sneak_vision_failures, checks.max_xp_gained,
+				   checks.max_level_hp);
+		if(opts.skills)
+			printf("Steal / level-up:   %d steal moves, %d caught; %d level-up requests, %d "
+				   "sheets spent\n",
+				   checks.steal_requests, checks.steals_caught, checks.levelup_requests,
+				   checks.levelups_applied);
+		if(opts.review_sheet)
+			printf("Review sheet:       level %d, XP %d, level HP %d, %d skill / %d perk points, "
+				   "top skill %d%% (sent %d%%), from 296%%: %d%%; %d server checks, %d wrong\n",
+				   checks.sheet_level, checks.sheet_def.xp, checks.sheet_def.hp_bonus,
+				   checks.sheet_def.skill_points, checks.sheet_def.perk_points,
+				   checks.sheet_top_skill, checks.sheet_def.skills[0], checks.sheet_cap_skill,
+				   checks.sheet_seen,
+				   checks.sheet_wrong);
+		if(opts.chems)
+			printf("Chems / book / trap: buffout used=%d replicated=%d crash=%d ended=%d; "
+				   "book used=%d replicated=%d; trap set=%d disarmed=%d\n",
+				   (int)checks.chem_used, (int)checks.chem_replicated, (int)checks.chem_crash,
+				   (int)checks.chem_ended, (int)checks.book_used, (int)checks.book_replicated,
+				   (int)checks.trap_set, (int)checks.trap_disarmed);
+		if(opts.chems)
+			printf("Backpack use:       mentats used=%d; book used=%d\n",
+				   (int)checks.pack_chem_used, (int)checks.pack_book_used);
+		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
+			   checks.level_checks);
+		if(opts.hosted)
+			printf("Hosted game:        reloads=%d carried=%d late_waiting=%d late_played=%d "
+				   "lobby_returned=%d lobby_spawns=%d\n",
+				   checks.reloads_seen, (int)checks.carried_squads.size(),
+				   (int)checks.late_waiting, (int)checks.late_played,
+				   (int)checks.lobby_returned, checks.lobby_spawn_failures);
+		printf("Match result:       %s%s\n", checks.winner.empty() ? "(running)" : checks.winner.c_str(),
+			   checks.goal_thrown ? " [goal switch thrown]" : "");
+		for(const auto &fail : check_failures)
+			printf("CHECK FAILED:       %s\n", fail.c_str());
+	}
 	if(self_hosted) {
 		printf("Server tick (ms):   avg=%.3f  p95=%.3f  max=%.3f\n", srv_stats.avg, srv_stats.p95,
 			   srv_stats.max_val);

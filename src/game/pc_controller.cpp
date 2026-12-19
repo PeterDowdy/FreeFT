@@ -8,6 +8,7 @@
 #include "game/character.h"
 #include "game/game_mode.h"
 #include "game/inventory.h"
+#include "game/world.h"
 
 namespace game {
 
@@ -50,6 +51,52 @@ void PCController::equipItem(const Item &item) {
 }
 
 void PCController::unequipItem(const Item &item) { sendOrder(new UnequipItemOrder(item.type())); }
+
+// Single player: the inventory screen pauses the world (orders would wait until it closes),
+// so hand changes made there apply at once, as on the retail inventory screen
+Actor *PCController::directActor() {
+	if(m_world.mode() != World::Mode::single_player)
+		return nullptr;
+	Actor *actor = m_world.refEntity<Actor>(m_pc.entityRef());
+	return actor && !actor->isDead() && !actor->isDying() ? actor : nullptr;
+}
+
+void PCController::equipToHand(const Item &item, int hand, int count) {
+	if(Actor *actor = directActor(); actor && hand >= 0 && hand < ActorInventory::num_hands) {
+		auto &inv = const_cast<ActorInventory &>(actor->inventory());
+		int id = inv.find(item);
+		if(id == -1)
+			return;
+		if(item.type() == ItemType::ammo) {
+			Weapon weapon = inv.handWeapon(hand);
+			count = min(weapon.maxAmmo(), inv[id].count);
+			if(count <= 0)
+				return;
+		}
+		inv.equipHand(id, hand, max(1, count));
+		actor->replicate();
+		return;
+	}
+	sendOrder(new EquipItemOrder(item, hand, count));
+}
+
+void PCController::unequipHand(int hand) {
+	if(Actor *actor = directActor(); actor && hand >= 0 && hand < ActorInventory::num_hands) {
+		const_cast<ActorInventory &>(actor->inventory()).unequipHand(hand);
+		actor->replicate();
+		return;
+	}
+	sendOrder(new UnequipItemOrder(ItemType::weapon, hand));
+}
+
+void PCController::selectHand(int hand) {
+	if(Actor *actor = directActor(); actor && hand >= 0 && hand < ActorInventory::num_hands) {
+		const_cast<ActorInventory &>(actor->inventory()).setActiveHand(hand);
+		actor->replicate();
+		return;
+	}
+	sendOrder(EquipItemOrder::selectHand(hand));
+}
 
 void PCController::dropItem(const Item &item, int count) {
 	sendOrder(new DropItemOrder(item, count));

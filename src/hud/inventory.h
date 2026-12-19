@@ -23,20 +23,6 @@ struct HudItemEntry {
 	bool operator==(const HudItemEntry &) const;
 };
 
-class HudItemDesc : public HudLayer {
-  public:
-	HudItemDesc(const FRect &rect);
-	void setItem(const Item &item);
-
-	const FRect rect() const override;
-	float alpha() const override;
-
-  protected:
-	void onDraw(Canvas2D &) const override;
-
-	Item m_item;
-};
-
 class HudItemButton : public HudButton {
   public:
 	HudItemButton(const FRect &rect);
@@ -62,6 +48,11 @@ class HudItemButton : public HudButton {
 
 class HudInventory : public HudLayer {
   public:
+	// Skilldex Repair is waiting for a target: a clicked item is offered as the skill's target
+	// (HudEvent::use_item) instead of being equipped
+	static inline bool s_item_skill_target = false;
+	// Retail reason text of a refused action (e.g. armour CanUseItem), shown by the controller
+	static inline string s_notice;
 	static constexpr int item_spacing = 17;
 
 	enum class InvFilter { all, weapons, ammo, armor, drugs, misc, count };
@@ -70,9 +61,16 @@ class HudInventory : public HudLayer {
 	~HudInventory();
 
 	void updateData();
+	bool canWearArmour(const Item &) const;
 
 	bool canShow() const override;
 	void setVisible(bool is_visible, bool animate = true) override;
+	bool isDraggingItem() const { return m_dragging; }
+	// Retail equips weapons by dropping them on the game bar's hand bays (screen rects)
+	void setHandBays(const FRect &hand1, const FRect &hand2) {
+		m_hand1_bay = hand1;
+		m_hand2_bay = hand2;
+	}
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -86,9 +84,10 @@ class HudInventory : public HudLayer {
 	FRect primarySlotRect() const;
 	FRect secondarySlotRect() const;
 	FRect armourSlotRect() const;
+	FRect crtRect() const;
 	bool matchesFilter(const Item &item) const;
 	bool performWeaponSwap();
-	bool equipToSecondarySlot(const Item &weapon_item);
+	bool moveToHand(const Item &item, int count, int hand, int from_hand);
 	void cancelDrag();
 
 	int m_row_offset, m_max_row_offset;
@@ -98,6 +97,8 @@ class HudInventory : public HudLayer {
 	bool m_drag_pending = false;
 	bool m_dragging = false;
 	HudItemButton *m_drag_source_btn = nullptr;
+	bool m_drag_from_armour = false;
+	int m_drag_from_hand = -1;
 	Item m_drag_item;
 	float2 m_drag_start_pos;
 	float2 m_drag_cur_pos;
@@ -105,10 +106,14 @@ class HudInventory : public HudLayer {
 	vector<HudItemEntry> m_entries;
 	vector<PHudItemButton> m_buttons;
 	PHudButton m_button_up, m_button_down;
-	PHudButton m_button_swap;
 	PHudButton m_button_done;
-	PHudItemDesc m_item_desc;
-	float m_out_of_item_time;
+	FRect m_hand1_bay, m_hand2_bay;
+	// Retail: a clicked item's description replaces the stats in the right CRT
+	Item m_desc_item, m_last_click_item;
+	double m_last_click_time = -1.0;
 };
+
+// Retail lequip CRT character panel (name, SPECIAL, HP, weapon, AC table); origin = lequip top-left
+void drawRetailCharacterCrt(Canvas2D &out, float2 origin, const game::Actor *actor, float alpha = 1.0f);
 
 }

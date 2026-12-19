@@ -92,9 +92,139 @@ Ex<PVImageView> ResManager::getTexture(Str name, bool font_tex) {
 	return it->value;
 }
 
+// Retail gui/font/fnt_*.png strips (def_style.cfg font_* entries). Row 0 marks glyph cells with
+// magenta pixels; the cells hold characters 32, 33, ... in order. BOS.exe's font builder
+// (0x76fc60) copies each cell starting at its marker column (a transparent column) up to the next
+// marker and skips row 0, so a glyph is (next - marker) wide and its advance is that width.
+Maybe<FontData> makeRetailBitmapFont(Image img) {
+	int2 size = img.size();
+	if(size.x < 2 || size.y < 2)
+		return none;
+	auto px = img.pixels<IColor>();
+	vector<int> marks;
+	for(int x = 0; x < size.x; x++) {
+		IColor c = px(int2(x, 0));
+		if(c.r == 255 && c.g == 0 && c.b == 255)
+			marks.push_back(x);
+	}
+	if(marks.size() < 2)
+		return none;
+	// Glyphs are white with coverage in alpha (fnt_medium / fnt_large carry grey shading);
+	// clear the marker row and the colour of transparent texels so filtering can't bleed.
+	for(int y = 0; y < size.y; y++)
+		for(int x = 0; x < size.x; x++) {
+			IColor &c = px(int2(x, y));
+			if(y == 0 || c.a == 0)
+				c = IColor(255, 255, 255, 0);
+		}
+	vector<FontCore::Glyph> glyphs;
+	for(int n = 0; n + 1 < (int)marks.size(); n++) {
+		FontCore::Glyph g;
+		g.character = 32 + n;
+		int w = marks[n + 1] - marks[n];
+		g.tex_pos = short2(marks[n], 1);
+		g.size = short2(w, size.y - 1);
+		g.offset = short2(0, 0);
+		g.x_advance = w;
+		// Retail word gaps are 1 px wider than the space cell (fnt_monitor, r4_tutor_long_text:
+		// "Basic Ranged Combat" letters match, each gap is +1)
+		if(g.character == ' ')
+			g.x_advance++;
+		glyphs.push_back(g);
+	}
+	FontCore core(glyphs, {}, size, size.y);
+	return FontData{std::move(core), std::move(img)};
+}
+
+// Retail odometer digits (gui/font/spin_large.png 182x22, spin_small.png 112x16): 14 equal
+// cells, "0".."9", three roll frames and "-"; drawn untinted (the digits carry their own shading).
+static Maybe<FontData> loadRetailSpinnerFont(const string &path) {
+	if(!access(path))
+		return none;
+	auto image = Image::load(path);
+	if(!image)
+		return none;
+	int2 size = image->size();
+	int cell = size.x / 14;
+	if(cell < 2)
+		return none;
+	vector<FontCore::Glyph> glyphs;
+	auto add = [&](int chr, int idx) {
+		FontCore::Glyph g;
+		g.character = chr;
+		g.tex_pos = short2(idx * cell, 0);
+		g.size = short2(cell, size.y);
+		g.offset = short2(0, 0);
+		g.x_advance = cell;
+		glyphs.push_back(g);
+	};
+	for(int d = 0; d < 10; d++)
+		add('0' + d, d);
+	add('-', 13);
+	FontCore::Glyph space = glyphs[0];
+	space.character = ' ';
+	space.size = short2(0, 0);
+	glyphs.push_back(space);
+	FontCore core(glyphs, {}, size, size.y);
+	return FontData{std::move(core), std::move(*image)};
+}
+
+static Maybe<FontData> loadRetailBitmapFont(const string &path) {
+	if(!access(path))
+		return none;
+	auto image = Image::load(path);
+	if(!image)
+		return none;
+	return makeRetailBitmapFont(std::move(*image));
+}
+
+// FreeFT's TTF font names -> the retail bitmap font with the same role (def_style.cfg:
+// font_normal / font_console = fnt_monitor, plate labels = fnt_medium, titles = fnt_large).
+static const char *retailFontFile(Str name) {
+	static const Pair<const char *> map[] = {
+		{"liberation_16", "fnt_monitor"},	{"liberation_24", "fnt_medium"},
+		{"transformers_20", "fnt_medium"},	{"transformers_30", "fnt_large"},
+		{"transformers_48", "fnt_large"},	{"bos_monitor", "fnt_monitor"},
+		{"bos_monitor_outline", "fnt_monitor_outline"},
+		{"bos_lite", "fnt_lite"},			{"bos_medium", "fnt_medium"},
+		{"bos_large", "fnt_large"},			{"bos_tallthin", "fnt_tallthin"},
+		{"bos_spin_large", "spin_large"},	{"bos_spin_small", "spin_small"},
+	};
+	for(auto &[from, to] : map)
+		if(name == from)
+			return to;
+	return nullptr;
+}
+
+bool ResManager::retailFontsActive() {
+	if(!m_retail_fonts_checked) {
+		m_retail_fonts_checked = true;
+		m_retail_fonts = m_device && access(m_data_path + "gui/font/fnt_monitor.png");
+	}
+	return m_retail_fonts;
+}
+
 const Font &ResManager::getFont(Str name) {
 	auto &fonts = m_impl->fonts;
 	auto it = fonts.find(name);
+	if(it == fonts.end() && retailFontsActive()) {
+		if(const char *file = retailFontFile(name)) {
+			string path = format("%gui/font/%.png", m_data_path, file);
+			bool spinner = Str(file).startsWith("spin_");
+			if(auto data = spinner ? loadRetailSpinnerFont(path) : loadRetailBitmapFont(path)) {
+				auto vk_image = VulkanImage::createAndUpload(**m_device, data->image);
+				if(vk_image) {
+					auto view = VulkanImageView::create(*vk_image);
+					it = fonts.emplace(name, Font(std::move(data->core), view)).first;
+				}
+			}
+		}
+	}
+	if(it == fonts.end() && name.startsWith("bos_"))
+		return getFont(name == "bos_large" || name == "bos_tallthin" ? "transformers_30" :
+					   name == "bos_medium"							 ? "transformers_20" :
+					   name.startsWith("bos_spin")					 ? "liberation_24" :
+																	   "liberation_16");
 	if(it == fonts.end()) {
 		auto vcore = FontCore::load(fullPath(name, ResType::font));
 		vcore.check();
@@ -168,6 +298,13 @@ Ex<void> ResManager::loadResource(Str name, Stream &sr, ResType type) {
 	}
 
 	return {};
+}
+
+Ex<PVImageView> ResManager::createTexture(const Image &image) {
+	if(!m_device)
+		return ERROR("No device");
+	auto vk_image = EX_PASS(VulkanImage::createAndUpload(**m_device, image));
+	return VulkanImageView::create(vk_image);
 }
 
 Ex<void> ResManager::loadResource(Str name, CSpan<char> data, ResType type) {
@@ -253,5 +390,7 @@ PVImageView getGuiTexture(Str name, bool fix_trans) {
 }
 
 const Font &getFont(Str name) { return ResManager::instance().getFont(name); }
+bool retailFonts() { return ResManager::instance().retailFontsActive(); }
+float textScale(float ttf_scale) { return retailFonts() ? 1.0f : ttf_scale; }
 const game::Tile &getTile(Str name) { return ResManager::instance().getTile(name); }
 }

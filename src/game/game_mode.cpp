@@ -46,15 +46,19 @@ bool GameMode::sendOrder(POrder &&order, EntityRef entity_ref) {
 void GameMode::attachAIs() {
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		Actor *actor = m_world.refEntity<Actor>(n);
-		if(actor && actor->factionId() != 0)
+		// Hostile and neutral team actors get an AI; neutrals attack only the teams their retail
+		// alignment makes them hostile to, and defend themselves (catalogue §5f.2).
+		if(actor && isAiFaction(actor->factionId()))
 			actor->attachAI<ActorBrain>(&m_world);
 		Turret *turret = m_world.refEntity<Turret>(n);
 		if(turret) {
 			turret->attachAI<ActorBrain>(&m_world);
 			ActorBrain *brain = static_cast<ActorBrain *>(turret->AI());
-			if(turret->factionId() == 0)
-				brain->setEnemyFactions({1, 2});
-			else
+			// Converted retail maps: team relations decide (friendly turrets attack every team
+			// hostile to the squad, hostile turrets the squad's side).
+			// Maps without relations: a friendly turret uses the legacy rule (every faction
+			// id > 0 is hostile, so hostile teams 2+t of any index), others shoot the squad.
+			if(!m_world.factions().isValid() && turret->factionId() != 0)
 				brain->setEnemyFactions({0});
 		}
 	}
@@ -293,6 +297,7 @@ bool GameMode::respawnPC(const PCIndex &index, EntityRef spawn_zone, const Actor
 	Actor *actor = m_world.refEntity<Actor>(actor_ref);
 	DASSERT(actor);
 	actor->setClientId(index.client_id);
+	actor->setColors(pc->character().colors());
 	return true;
 }
 

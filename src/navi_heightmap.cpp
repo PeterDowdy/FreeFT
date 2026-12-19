@@ -112,7 +112,7 @@ void NaviHeightmap::addLevel() {
 }
 
 bool NaviHeightmap::test(int x, int y, int level, int extents) const {
-	int max_extents = 8;
+	constexpr int max_extents = max_agent_size;
 
 	DASSERT(level >= 0 && level < m_level_count);
 	DASSERT(extents <= max_extents);

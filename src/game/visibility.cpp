@@ -2,7 +2,10 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/visibility.h"
+#include "game/retail_visibility.h"
 #include "game/tile.h"
+#include "game/trigger.h"
+#include "game/world.h"
 #include "gfx/scene_renderer.h"
 #include <algorithm>
 
@@ -113,6 +116,7 @@ void WorldViewer::update(double time_diff) {
 			VisEntity &vis_entity = m_entities[n];
 			vis_entity.ref = entity ? entity->ref() : EntityRef();
 			vis_entity.mode = entity ? VisEntity::visible : VisEntity::invisible;
+			vis_entity.sensed = false;
 			vis_entity.occluder_id = -1;
 		}
 		if(m_occluders_dirty)
@@ -166,12 +170,27 @@ void WorldViewer::update(double time_diff) {
 				}
 			}
 		}
+		// Retail 0x508ff0: no member sees it, but one senses it (1.2 x PE tiles): drawn too
+		bool is_sensed = false;
+		if(!is_visible) {
+			for(Actor *spec : active_spectators)
+				if(spec->senses(entity->ref())) {
+					is_visible = is_sensed = true;
+					break;
+				}
+		}
 
 		if(vis_entity.ref != entity->ref()) {
 			vis_entity = VisEntity();
 			vis_entity.ref = entity->ref();
 			vis_entity.mode = is_visible ? VisEntity::visible : VisEntity::invisible;
 		}
+		// 0x6e5910 bit 0x20: set by a sense, cleared by a sight; with neither it stays while
+		// the entity fades out (and only matters while it is drawn)
+		vis_entity.sensed = retailSensedOnly(
+			vis_entity.sensed,
+			is_sensed ? RetailSight::sensed : is_visible ? RetailSight::seen : RetailSight::none,
+			true);
 
 		if(is_visible) {
 			vis_entity.occluder_id = desc->occluder_id;
@@ -275,6 +294,18 @@ const Entity *WorldViewer::refEntity(EntityRef ref) const {
 	return nullptr;
 }
 
+bool WorldViewer::isEntityShown(EntityRef ref) const {
+	int index = ref.index();
+	if(index < 0 || index >= (int)m_entities.size() || !m_world->refEntity(ref))
+		return false;
+	auto mode = m_entities[index].mode;
+	return mode != VisEntity::invisible && mode != VisEntity::shadowed;
+}
+
+bool WorldViewer::isEntitySeen(EntityRef ref) const {
+	return isEntityShown(ref) && !m_entities[ref.index()].sensed;
+}
+
 void WorldViewer::addToRender(SceneRenderer &renderer) const {
 	vector<int> inds;
 	inds.reserve(8192);
@@ -285,12 +316,34 @@ void WorldViewer::addToRender(SceneRenderer &renderer) const {
 	bool apply_cutaway = isRoofCutawayActive();
 	float cutaway_y = m_cur_pos.y + 14.0f + m_roof_slice_offset;
 
+	// Retail exit grid (r3_m1q -> r3_m1s): the floor tiles under an active exit zone are drawn
+	// with their red and blue scaled to ~0.57 (green kept), not covered by an overlay
+	vector<FBox> exit_boxes;
+	for(int n = 0; n < m_world->entityCount(); n++)
+		if(const Trigger *trig = m_world->refEntity<Trigger>(n))
+			if(trig->isActive() && trig->classId() == TriggerClassId::exit_zone)
+				exit_boxes.emplace_back(trig->boundingBox());
+	const Color exit_tint(146, 255, 146);
+	auto inExitZone = [&](const FBox &tb) {
+		float3 c = tb.center();
+		for(const auto &eb : exit_boxes)
+			if(c.x >= eb.x() && c.x <= eb.ex() && c.z >= eb.z() && c.z <= eb.ez() &&
+			   tb.y() >= eb.y() - 2.0f && tb.y() <= eb.y() + 2.0f && tb.height() <= 2.0f)
+				return true;
+		return false;
+	};
+
 	for(int n = 0; n < inds.size(); n++) {
 		const auto &desc = tile_map[inds[n]];
 		if(apply_cutaway && desc.bbox.y() > cutaway_y)
 			continue;
-		desc.ptr->addToRender(renderer, (int3)desc.bbox.min());
+		bool exit_tile = !exit_boxes.empty() && inExitZone(FBox(desc.bbox));
+		desc.ptr->addToRender(renderer, (int3)desc.bbox.min(),
+							  exit_tile ? exit_tint : Color(ColorId::white));
 	}
+
+	// Retail CombatFX blood (blood_fx.h); hidden above the roof cut-away like the tiles
+	m_world->bloodFx().addToRender(renderer, apply_cutaway ? cutaway_y : 1e9f);
 
 	for(int n = 0; n < (int)m_entities.size(); n++) {
 		const VisEntity &vis_entity = m_entities[n];

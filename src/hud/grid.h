@@ -22,12 +22,22 @@ class HudGrid : public HudWidget {
 	void selectRow(int idx);
 
 	void setCell(int row_id, int col_id, const string &value);
+	// Retail Network Configuration row extras (R6.3): the indented second line (game type)
+	// and the green padlock of a passworded server
+	void setRowExtra(int row_id, const string &sub_line, bool locked);
 
 	int numVisibleRows() const;
 	int numRows() const;
 
 	int scrollPos() const;
 	void scroll(int offset);
+
+	// Retail list look (Network Configuration, r4_mp1): green fnt_monitor header with a rule
+	// under it, left-aligned green rows, no column wash or frames
+	void setRetailStyle(bool retail) {
+		m_retail = retail;
+		needsLayout();
+	}
 
   protected:
 	bool onInput(const InputEvent &) override;
@@ -43,6 +53,8 @@ class HudGrid : public HudWidget {
 
 	struct Row {
 		vector<string> cells;
+		string sub_line;
+		bool locked = false;
 		FRect rect;
 
 		float highlighted_time = 0.0f;
@@ -53,6 +65,7 @@ class HudGrid : public HudWidget {
 	std::map<int, Row> m_rows;
 	int m_scroll_pos = 0, m_max_visible_rows = 0;
 	int m_selected_row = -1, m_highlighted_row = -1;
+	bool m_retail = false;
 };
 
 }

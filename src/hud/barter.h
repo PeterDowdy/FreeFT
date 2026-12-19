@@ -15,6 +15,8 @@ struct BarterOfferEntry {
 	int count = 1;
 	int unit_value = 0;
 	int source_index = -1; // inventory index (player) or stock index (trader)
+	bool is_money = false;	 // pull tabs / BOS scrip (face value)
+	bool auto_scrip = false; // quartermaster's change: scrip made for the trade (BOS.exe 0x457540)
 
 	int totalValue() const { return unit_value; }
 };

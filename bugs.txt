@@ -1,3 +1,10 @@
+HISTORICAL - NOT MAINTAINED
+This is the bug list of FreeFT's original author (Krzysztof Jakubowski), written for FreeFT's own
+game before this fork became a retail-exact port of Fallout Tactics 1.27. It is kept for
+reference only: entries have not been re-checked against the port and may no longer apply.
+Known differences from retail: docs/retail-parity.md. Regression tests: docs/testing.md.
+===================================================================================================
+
 Mustfix: ------------------------------------------------------------------------------------------
 - Input focus in console's edito box is broken
 - Firing rocket under feet doesn't hurt

@@ -5,6 +5,7 @@
 #include "game/actor.h"
 #include "game/item.h"
 #include "game/orders/move.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 
 namespace game {
@@ -42,6 +43,10 @@ bool Actor::handleOrder(InteractOrder &order, EntityEvent event, const EntityEve
 		IBox other_box = encloseIntegral(target->boundingBox());
 
 		if(areAdjacent(*this, *target)) {
+			// Retail AP: pick-up 1, using a door / object 2 (FINDINGS R2.11)
+			if(auto *sp = SinglePlayerMode::activeInstance();
+			   sp && !sp->chargeInteractionAP(ref(), order.m_mode == InteractionMode::pickup))
+				return failOrder();
 			Action::Type action = order.m_mode == InteractionMode::pickup ? Action::pickup :
 								  other_box.ey() < my_box.ey() * 2 / 3	  ? Action::magic_low :
 																			Action::magic;

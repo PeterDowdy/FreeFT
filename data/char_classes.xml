@@ -20,7 +20,7 @@
 
 <char_class tier="1" name="Heavy Sniper" actors="mutant">
 	<inventory>
-		<weapon proto_id="heavy_laser_rifle" />
+		<weapon proto_id="laser_rifle" />
 		<armour proto_id="mutant_armour" />
 		<ammo proto_id="fusion_cell" count="100" />
 

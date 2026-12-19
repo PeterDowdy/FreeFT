@@ -8,9 +8,14 @@
 
 namespace hud {
 
+// AP shown under "USE ON" for a non-weapon hand item, -1 for none
+int handItemUseAP(const Item &);
+
 class HudMainPanel : public HudLayer {
   public:
 	HudMainPanel(const FRect &rect);
+	// Screen rect of the hand 1 / hand 2 weapon bay
+	FRect weaponBayRect(int hand) const;
 	~HudMainPanel();
 
 	void setCurrentLayer(int layer_id);
@@ -26,12 +31,13 @@ class HudMainPanel : public HudLayer {
 	void onUpdate(double time_diff) override;
 	void onDraw(Canvas2D &out) const override;
 
-	PVImageView m_bar_tex;
+	PVImageView m_bar_tex, m_panel_tex;
 	PHudWeapon m_hud_weapon;
 	PHudWeapon m_hud_weapon2;
 	PHudCharIcon m_hud_char_icon;
 	PHudButton m_btn_radar;
 	PHudButton m_btn_log;
+	PHudButton m_ap_zone;
 	vector<PHudButton> m_hud_stances;
 	vector<PHudButton> m_hud_ai_stances;
 	vector<PHudButton> m_hud_buttons;

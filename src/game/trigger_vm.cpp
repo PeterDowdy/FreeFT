@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/trigger_vm.h"
+#include "game/breakable.h"
 
 #include "audio/device.h"
 #include "game/actor.h"
@@ -10,6 +11,10 @@
 #include "game/door.h"
 #include "game/impact.h"
 #include "game/proto.h"
+#include "game/retail_campaign.h"
+#include "game/retail_entities.h"
+#include "game/retail_media.h"
+#include "sys/locale.h"
 #include "game/single_player_mode.h"
 #include "game/trigger.h"
 #include "game/world.h"
@@ -42,6 +47,17 @@ bool ciEquals(const string &a, const string &b) {
 			return false;
 	}
 	return true;
+}
+
+// Retail campaign-scope variables (Set Variable with "Campaign" set) are all CVAR_* plus
+// SPRINGFIELD_EXISTS; maps converted before the flag was emitted rely on the name.
+bool isCampaignVariable(const string &name) {
+	string up = name;
+	while(!up.empty() && std::isspace((unsigned char)up.front()))
+		up.erase(up.begin());
+	for(char &c : up)
+		c = (char)std::toupper((unsigned char)c);
+	return up.starts_with("CVAR_") || up == "SPRINGFIELD_EXISTS";
 }
 
 bool ciContains(const string &haystack, const string &needle) {
@@ -101,6 +117,20 @@ bool compareValue(int cur, const TriggerOp &op, const string &fallback_cmp = "")
 ProtoIndex resolveRetailItemProto(const string &raw_name) {
 	if(raw_name.empty())
 		return ProtoIndex();
+
+	// 0. The generated retail entity -> FreeFT proto map (retail_item_map.h) before any guess
+	{
+		string stem = toLower(raw_name);
+		std::replace(stem.begin(), stem.end(), '\\', '/');
+		if(auto slash = stem.rfind('/'); slash != string::npos)
+			stem = stem.substr(slash + 1);
+		if(stem.size() > 4 && stem.compare(stem.size() - 4, 4, ".ent") == 0)
+			stem.resize(stem.size() - 4);
+		if(auto mapped = retail::mapItem(stem, ""))
+			if(auto type = maybeFromString<ProtoId>(mapped->proto_type))
+				if(ProtoIndex mpid = findProto(mapped->proto_id, *type); mpid.isValid())
+					return mpid;
+	}
 
 	// 1. Direct lookup across all item proto categories
 	ProtoIndex pid = findProto(raw_name.c_str(), ProtoId::weapon);
@@ -167,12 +197,8 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("buffout", ProtoId::other);
 	if(has("mentats"))
 		return tryId("mentats", ProtoId::other);
-	if(has("psyker"))
-		return tryId("psyker", ProtoId::other);
 	if(has("psycho"))
 		return tryId("psycho", ProtoId::other);
-	if(has("jet"))
-		return tryId("jet", ProtoId::other);
 	if(has("voodoo"))
 		return tryId("voodoo", ProtoId::other);
 	if(has("healing_powder") || has("healing powder"))
@@ -215,24 +241,12 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("pulse_grenade", ProtoId::other);
 	if(has("flash") && (has("grenade") || has("bang")))
 		return tryId("flash_grenade", ProtoId::other);
-	if(has("smoke") && has("grenade"))
-		return tryId("smoke_grenade", ProtoId::other);
 	if(has("frag") && has("grenade"))
 		return tryId("frag_grenade", ProtoId::other);
 	if(has("grenade") && !has("launcher") && !has("pistol") && !has("40mm"))
 		return tryId("frag_grenade", ProtoId::other);
 	if(has("molotov"))
 		return tryId("molotov", ProtoId::other);
-	if(has("c4") || has("c-4") || has("plastic_explosive") || has("plastic explosive"))
-		return tryId("c4_explosive", ProtoId::weapon);
-	if(has("dynamite"))
-		return tryId("dynamite", ProtoId::weapon);
-	if(has("bear") && has("trap"))
-		return tryId("bear_trap", ProtoId::other);
-	if((has("spiked") && has("pit")) || (has("spike") && has("trap")))
-		return tryId("spiked_pit", ProtoId::other);
-	if(has("tripwire") || has("trip_wire") || has("trip wire"))
-		return tryId("tripwire", ProtoId::other);
 	if(has("plasma") && has("mine"))
 		return tryId("plasma_mine", ProtoId::other);
 	if((has("emp") || has("pulse")) && has("mine"))
@@ -262,18 +276,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("tool_kit", ProtoId::other);
 	if(has("repair") || has("wrench"))
 		return tryId("repair_kit", ProtoId::other);
-	if(has("motion") && has("sensor"))
-		return tryId("motion_sensor", ProtoId::other);
-	if((has("night") && has("vision")) || has("nvg") || has("goggles"))
-		return tryId("night_vision_goggles", ProtoId::other);
-	if(has("flare"))
-		return tryId("flare", ProtoId::other);
-	if(has("rope"))
-		return tryId("rope", ProtoId::other);
-	if(has("stealth"))
-		return tryId("stealth_boy", ProtoId::other);
-	if(has("geiger"))
-		return tryId("geiger_counter", ProtoId::other);
 	if(has("holodisk") || has("holotape"))
 		return tryId("quest_holodisk", ProtoId::other);
 	if(has("access") || has("keycard") || has("passkey"))
@@ -302,8 +304,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 						 ProtoId::armour);
 		if(has("tesla"))
 			return tryId("tesla_armour", ProtoId::armour);
-		if(has("combat"))
-			return tryId("combat_armour", ProtoId::armour);
 		if(has("environmental") || has("env"))
 			return tryId(has("mk2") ? "environmental_armour_mk2" : "environmental_armour",
 						 ProtoId::armour);
@@ -334,23 +334,11 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 							 has("scorcher") || has("yk32") || has("yk42");
 	if(!looks_like_weapon || has("ammo")) {
 		if(has("7.62") || has("762")) {
-			if(has("ap"))
-				return tryId("762mm_ap", ProtoId::ammo);
-			if(has("jhp"))
-				return tryId("762mm_jhp", ProtoId::ammo);
 			return tryId("762mm", ProtoId::ammo);
 		}
 		if(has("5.56") || has("556")) {
-			if(has("ap"))
-				return tryId("556mm_ap", ProtoId::ammo);
-			if(has("jhp"))
-				return tryId("556mm_jhp", ProtoId::ammo);
 			return tryId("556mm", ProtoId::ammo);
 		}
-		if(has("10mm") && has("ap"))
-			return tryId("10mm_ap", ProtoId::ammo);
-		if(has("10mm"))
-			return tryId("10mm_jhp", ProtoId::ammo);
 		if(has("9mm") && has("ap"))
 			return tryId("9mm_ap", ProtoId::ammo);
 		if(has("9mm") && has("jhp"))
@@ -366,8 +354,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 				return tryId("44_mag_jhp", ProtoId::ammo);
 			return tryId("44_mag", ProtoId::ammo);
 		}
-		if(has(".223") || has("223"))
-			return tryId("223_fmj", ProtoId::ammo);
 		if(has(".303") || has("303"))
 			return tryId("303_cal", ProtoId::ammo);
 		if(has("30-06") || has("30_06") || has("30.06") || has("3006"))
@@ -376,8 +362,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 			return tryId("50_du", ProtoId::ammo);
 		if(has(".50") || has("50_bmg") || has("50 bmg") || has("50cal"))
 			return tryId("50_bmg", ProtoId::ammo);
-		if(has("4.7mm") || has("47mm") || has("caseless"))
-			return tryId("47mm_caseless", ProtoId::ammo);
 		if(has("40mm"))
 			return tryId("40mm_grenade", ProtoId::ammo);
 		if(has("needle") && !has("needler"))
@@ -400,8 +384,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("2mm_ec", ProtoId::ammo);
 	if(has("sec_cell") || has("small energy") || has("small_energy"))
 		return tryId("sec_cell", ProtoId::ammo);
-	if(has("mfc_cell") || has("mfc"))
-		return tryId("mfc_cell", ProtoId::ammo);
 	if(has("energy cell") || has("fusion") || has("microfusion") ||
 	   (has("cell") && !has("key") && !has("prison")))
 		return tryId("fusion_cell", ProtoId::ammo);
@@ -431,8 +413,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 			return tryId("45_cal", ProtoId::ammo);
 		if(has("44"))
 			return tryId("44_mag", ProtoId::ammo);
-		if(has("10mm"))
-			return tryId("10mm_jhp", ProtoId::ammo);
 		return tryId("9mm_ball", ProtoId::ammo);
 	}
 
@@ -443,34 +423,24 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("gauss_pistol", ProtoId::weapon);
 	if(has("gauss"))
 		return tryId("gauss_rifle", ProtoId::weapon);
-	if(has("yk32"))
-		return tryId("yk32_pulse_pistol", ProtoId::weapon);
 	if(has("yk42"))
 		return tryId("yk42b_pulse_rifle", ProtoId::weapon);
 	if(has("pulse") && has("pistol"))
 		return tryId("pulse_pistol", ProtoId::weapon);
 	if(has("pulse"))
 		return tryId("pulse_rifle", ProtoId::weapon);
-	if(has("turbo") && has("plasma"))
-		return tryId("turbo_plasma_rifle", ProtoId::weapon);
 	if(has("plasma") && has("pistol"))
 		return tryId("plasma_pistol", ProtoId::weapon);
 	if(has("plasma"))
 		return tryId("plasma_rifle", ProtoId::weapon);
-	if(has("solar") || has("scorcher"))
-		return tryId("solar_scorcher", ProtoId::weapon);
 	if(has("gatling"))
 		return tryId("gatling_laser", ProtoId::weapon);
-	if(has("heavy") && has("laser"))
-		return tryId("heavy_laser_rifle", ProtoId::weapon);
 	if(has("laser") && has("pistol"))
 		return tryId("laser_pistol", ProtoId::weapon);
 	if(has("laser"))
 		return tryId("laser_rifle", ProtoId::weapon);
 	if(has("m79"))
 		return tryId("m79_grenade_launcher", ProtoId::weapon);
-	if(has("grenade") && has("launcher"))
-		return tryId("heavy_grenade_launcher", ProtoId::weapon);
 	if(has("grenade") && has("pistol"))
 		return tryId("grenade_pistol", ProtoId::weapon);
 	if((has("rocket") && has("launcher")) || has("bazooka"))
@@ -504,8 +474,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("m60", ProtoId::weapon);
 	if(has("caws"))
 		return tryId("hk_caws", ProtoId::weapon);
-	if(has("neostead"))
-		return tryId("neostead_shotgun", ProtoId::weapon);
 	if(has("ithaca"))
 		return tryId("ithaca_shotgun", ProtoId::weapon);
 	if(has("pancor") || has("jackhammer"))
@@ -526,8 +494,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("enfield_xl70e", ProtoId::weapon);
 	if(has("m14_rifle"))
 		return tryId("m14_rifle", ProtoId::weapon);
-	if(has("m14"))
-		return tryId("m14", ProtoId::weapon);
 	if(has("m16"))
 		return tryId("m16", ProtoId::weapon);
 	if(has("fn_fal") || has("fn fal"))
@@ -548,8 +514,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("grease_gun", ProtoId::weapon);
 	if(has("uzi"))
 		return tryId("uzi", ProtoId::weapon);
-	if(has("10mm") && has("pistol"))
-		return tryId("10mm_pistol", ProtoId::weapon);
 	if(has("mauser"))
 		return tryId("9mm_mauser", ProtoId::weapon);
 	if(has("casull"))
@@ -570,8 +534,6 @@ ProtoIndex resolveRetailItemProto(const string &raw_name) {
 		return tryId("beretta", ProtoId::weapon);
 	if(has("speargun") || has("spear_gun") || has("harpoon_gun"))
 		return tryId("speargun", ProtoId::weapon);
-	if(has("super") && has("cattle"))
-		return tryId("super_cattle_prod", ProtoId::weapon);
 	if(has("cattle") && has("prod"))
 		return tryId("cattle_prod", ProtoId::weapon);
 	if(has("mega") && has("fist"))
@@ -628,30 +590,82 @@ int parseFactionSpec(const string &spec, int fallback) {
 	return fallback;
 }
 
+// Faction spec from parseFactionSpec vs an actor's faction id. "Hostile" (2) means any faction
+// hostile to the squad (retail team factions are 2 + team, see FactionRelations); other
+// numbers match exactly.
+bool factionMatches(const World &world, int spec_faction, int faction_id) {
+	if(spec_faction == 0)
+		return faction_id == 0;
+	if(spec_faction == 2)
+		return world.factionsHostile(0, faction_id);
+	return faction_id == spec_faction;
+}
+bool hostileToSquad(const World &world, int faction_id) { return world.factionsHostile(0, faction_id); }
+
+// "player_<N>" / "team_<N>" references of retail trigger Player arguments
+Maybe<int> parseIndexedRef(const string &spec, const char *prefix) {
+	int len = strlen(prefix);
+	if((int)spec.size() <= len || !ciEquals(spec.substr(0, len), prefix))
+		return none;
+	char *end = nullptr;
+	long val = std::strtol(spec.c_str() + len, &end, 10);
+	if(!end || *end != '\0' || val < 0)
+		return none;
+	return (int)val;
+}
+
 bool actorMatchesTag(const Actor *actor, const string &tag) {
 	if(!actor)
 		return false;
 	if(tag.empty())
 		return true;
-	if(!actor->tag().empty() && (ciEquals(actor->tag(), tag) || ciContains(actor->tag(), tag)))
-		return true;
-	return false;
+	// Converted retail actors keep their Player index and Team (catalogue §5g.2)
+	if(actor->retailPlayer() >= 0)
+		if(auto player = parseIndexedRef(tag, "player_"))
+			return actor->retailPlayer() == *player;
+	if(actor->retailTeam() >= 0)
+		if(auto team = parseIndexedRef(tag, "team_"))
+			return actor->retailTeam() == *team;
+	// Retail unit tags match whole (mission06 "Hillary" is not "Hillary Front Guard")
+	return !actor->tag().empty() && ciEquals(actor->tag(), tag);
+}
+
+// Retail Breakable / StateBreakable scenery referenced by trigger unit tags (Quantity - Unit,
+// Kill Entity, Object Script State): mission06 Generator, mission10 Gen1..4, mission22 Turbine1...
+// Tags match whole, like unit tags.
+bool breakableMatchesTag(const Breakable *b, const string &tag) {
+	return b && !tag.empty() && !b->tag().empty() && ciEquals(b->tag(), tag);
+}
+
+template <class Func> int forEachBreakable(World &world, const string &tag, Func func) {
+	int count = 0;
+	for(int n = 0; n < world.entityCount(); n++)
+		if(Breakable *b = world.refEntity<Breakable>(n); breakableMatchesTag(b, tag)) {
+			func(*b);
+			count++;
+		}
+	return count;
 }
 
 const Trigger *findZoneTrigger(World &world, const string &zone_name) {
 	if(zone_name.empty())
 		return nullptr;
-	const Trigger *partial = nullptr;
+	// Retail zone names match whole, like unit tags
 	for(int n = 0; n < world.entityCount(); n++) {
 		const Trigger *tr = world.refEntity<Trigger>(n);
-		if(!tr || tr->tag().empty())
-			continue;
-		if(ciEquals(tr->tag(), zone_name))
+		if(tr && !tr->tag().empty() && ciEquals(tr->tag(), zone_name))
 			return tr;
-		if(!partial && ciContains(tr->tag(), zone_name))
-			partial = tr;
 	}
-	return partial;
+	return nullptr;
+}
+
+// Retail "at <Location>" argument of Quantity conditions: only units inside the zone count.
+// Unknown zones (and older converted maps without the argument) do not filter.
+bool actorInLocation(World &world, const Entity *actor, const string &loc) {
+	if(loc.empty())
+		return true;
+	const Trigger *zone = findZoneTrigger(world, loc);
+	return !zone || overlaps(actor->boundingBox(), zone->boundingBox());
 }
 
 bool findSpawnPositionNear(World &world, const float3 &anchor, const float3 &bbox_size,
@@ -818,7 +832,8 @@ vector<Actor *> collectActorsForSpec(World &world, SinglePlayerMode &sp, const s
 	if(spec.empty()) {
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(a && !a->isDead() && (default_hostile ? (a->factionId() > 0) : (a->factionId() == 0)))
+			if(a && !a->isDead() &&
+			   (default_hostile ? hostileToSquad(world, a->factionId()) : (a->factionId() == 0)))
 				out.push_back(a);
 		}
 		return out;
@@ -847,9 +862,7 @@ vector<Actor *> collectActorsForSpec(World &world, SinglePlayerMode &sp, const s
 			Actor *a = world.refEntity<Actor>(n);
 			if(!a || a->isDead())
 				continue;
-			bool match = (fac == 0) ? (a->factionId() == 0) :
-									  (a->factionId() == fac || (fac == 2 && a->factionId() > 0));
-			if(match)
+			if(factionMatches(world, fac, a->factionId()))
 				out.push_back(a);
 		}
 	}
@@ -950,6 +963,15 @@ bool isPcEntity(SinglePlayerMode &sp, EntityRef ref) {
 
 } // namespace
 
+ProtoIndex TriggerVM::retailItemProto(const string &retail_name) {
+	return resolveRetailItemProto(retail_name);
+}
+
+bool TriggerVM::spawnPositionNear(World &world, const float3 &anchor, const float3 &bbox_size,
+								  float3 &out_pos) {
+	return findSpawnPositionNear(world, anchor, bbox_size, out_pos);
+}
+
 void TriggerVM::addDebriefLine(const string &line) {
 	if(line.empty())
 		return;
@@ -985,6 +1007,41 @@ string TriggerVM::consumePendingMovie() {
 	return out;
 }
 
+vector<TriggerVM::UiRequest> TriggerVM::consumeUiRequests() {
+	vector<UiRequest> out = std::move(m_ui_requests);
+	m_ui_requests.clear();
+	return out;
+}
+
+void TriggerVM::startLeaderDeathFailure() {
+	if(m_leader_failure_started)
+		return;
+	m_leader_failure_started = true;
+	TriggerRule rule;
+	rule.name = "leader_death_failure";
+	rule.executing = true;
+	TriggerOp op;
+	op.name = "Wait";
+	op.v = 3;
+	op.blocking = true;
+	rule.actions.push_back(op);
+	op = {};
+	op.name = "Display World Text";
+	op.p1 = m_failure_key;
+	op.blocking = true;
+	rule.actions.push_back(op);
+	op = {};
+	op.name = "Wait";
+	op.v = 1;
+	op.blocking = true;
+	rule.actions.push_back(op);
+	op = {};
+	op.name = "End Mission";
+	op.p1 = "Death Screen";
+	rule.actions.push_back(op);
+	m_triggers.push_back(std::move(rule));
+}
+
 string TriggerVM::serializeState() const {
 	std::ostringstream oss;
 	bool first = true;
@@ -1013,7 +1070,8 @@ string TriggerVM::serializeState() const {
 		if(r.executing || r.fired || !r.enabled) {
 			emitSep();
 			oss << "R:" << i << '=' << (r.fired ? 1 : 0) << ',' << (r.enabled ? 1 : 0) << ','
-				<< (r.executing ? 1 : 0) << ',' << r.action_pc << ',' << r.wait_remaining;
+				<< (r.executing ? 1 : 0) << ',' << r.action_pc << ','
+				<< (r.wait_remaining > 0.0 ? max(1e-3, r.wait_remaining - m_clock) : 0.0);
 		}
 	}
 	for(const auto &kv : m_object_states) {
@@ -1024,23 +1082,10 @@ string TriggerVM::serializeState() const {
 		emitSep();
 		oss << "SB:" << escapeVmField(kv.first) << '=' << escapeVmField(kv.second);
 	}
-	for(const auto &p : m_multi_patrols) {
-		if(!p.actor_ref.isValid() || p.nodes.size() < 2)
-			continue;
-		auto ms = memorySaver();
-		p.actor_ref.save(ms);
-		CSpan<char> ref_bytes = ms.data();
-		string ref_hex;
-		ref_hex.reserve((size_t)ref_bytes.size() * 2);
-		for(char b : ref_bytes) {
-			char buf[3];
-			std::snprintf(buf, sizeof(buf), "%02X", (unsigned char)b);
-			ref_hex += buf;
-		}
+	for(const auto &[spec, ms] : m_ai_move_states) {
 		emitSep();
-		oss << "MP:" << ref_hex << ',' << p.current_idx << ',' << p.wait_timer;
-		for(const float3 &n : p.nodes)
-			oss << ',' << n.x << ',' << n.y << ',' << n.z;
+		oss << "AM:" << escapeVmField(spec) << ',' << escapeVmField(ms.type) << ','
+			<< escapeVmField(ms.tag) << ',' << escapeVmField(ms.zone);
 	}
 	for(const auto &s : m_speeches_fired) {
 		emitSep();
@@ -1054,6 +1099,24 @@ string TriggerVM::serializeState() const {
 		emitSep();
 		oss << "D:" << escapeVmField(d);
 	}
+	for(const auto &op : m_team_ops) {
+		emitSep();
+		oss << "TO:" << escapeVmField(op.name) << ',' << escapeVmField(op.p1) << ','
+			<< escapeVmField(op.p2) << ',' << op.v;
+	}
+	for(const auto &[tag, on] : m_light_states) {
+		emitSep();
+		oss << "LS:" << escapeVmField(tag) << '=' << on;
+	}
+	for(const auto &tag : m_broken_switches) {
+		emitSep();
+		oss << "BS:" << escapeVmField(tag);
+	}
+	for(const auto &[pos, st] : m_breakable_states) {
+		emitSep();
+		oss << "BK:" << pos[0] << ',' << pos[1] << ',' << pos[2] << ',' << st.first << ','
+			<< st.second;
+	}
 	return oss.str();
 }
 
@@ -1065,10 +1128,14 @@ void TriggerVM::deserializeState(const string &data) {
 	m_timers.clear();
 	m_object_states.clear();
 	m_speech_bindings.clear();
-	m_multi_patrols.clear();
+	m_ai_move_states.clear();
 	m_speeches_fired.clear();
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
+	m_team_ops.clear();
+	m_breakable_states.clear();
+	m_light_states.clear();
+	m_broken_switches.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1130,8 +1197,9 @@ void TriggerVM::deserializeState(const string &data) {
 						int pc = std::atoi(parts[3].c_str());
 						m_triggers[idx].action_pc =
 							std::clamp(pc, 0, (int)m_triggers[idx].actions.size());
-						m_triggers[idx].wait_remaining =
-							std::max(0.0, std::strtod(parts[4].c_str(), nullptr));
+						// saved as the time left of a blocking Wait; kept as its end time
+						double left = std::max(0.0, std::strtod(parts[4].c_str(), nullptr));
+						m_triggers[idx].wait_remaining = left > 0.0 ? m_clock + left : 0.0;
 					}
 				}
 			}
@@ -1151,49 +1219,13 @@ void TriggerVM::deserializeState(const string &data) {
 				if(!k.empty())
 					m_speech_bindings[std::move(k)] = std::move(v);
 			}
-		} else if(kind == "MP") {
+		} else if(kind == "AM") {
 			auto parts = splitChar(payload, ',');
-			if(parts.size() >= 9 && (parts.size() - 3) % 3 == 0) {
-				const string &ref_hex = parts[0];
-				if(!ref_hex.empty() && ref_hex.size() % 2 == 0) {
-					vector<char> ref_bytes;
-					ref_bytes.reserve(ref_hex.size() / 2);
-					bool hex_ok = true;
-					for(size_t i = 0; i < ref_hex.size(); i += 2) {
-						char hex[3] = {ref_hex[i], ref_hex[i + 1], '\0'};
-						char *end = nullptr;
-						long v = std::strtol(hex, &end, 16);
-						if(!end || *end != '\0' || v < 0 || v > 255) {
-							hex_ok = false;
-							break;
-						}
-						ref_bytes.push_back((char)(unsigned char)v);
-					}
-					if(hex_ok) {
-						MultiWaypointPatrol patrol;
-						auto ml =
-							memoryLoader(CSpan<char>(ref_bytes.data(), (int)ref_bytes.size()));
-						patrol.actor_ref.load(ml);
-						if(ml.isValid() && patrol.actor_ref.isValid()) {
-							patrol.current_idx = std::atoi(parts[1].c_str());
-							patrol.wait_timer =
-								std::max(0.0, std::strtod(parts[2].c_str(), nullptr));
-							for(size_t i = 3; i + 2 < parts.size(); i += 3) {
-								float x = (float)std::strtod(parts[i].c_str(), nullptr);
-								float y = (float)std::strtod(parts[i + 1].c_str(), nullptr);
-								float z = (float)std::strtod(parts[i + 2].c_str(), nullptr);
-								patrol.nodes.push_back(float3(x, y, z));
-							}
-							if(patrol.nodes.size() >= 2) {
-								if(patrol.current_idx < 0 ||
-								   patrol.current_idx >= (int)patrol.nodes.size())
-									patrol.current_idx = 0;
-								m_multi_patrols.push_back(std::move(patrol));
-							}
-						}
-					}
-				}
-			}
+			if(parts.size() >= 3)
+				m_ai_move_states.emplace_back(
+					unescapeVmField(parts[0]),
+					AIMoveState{unescapeVmField(parts[1]), unescapeVmField(parts[2]),
+								parts.size() >= 4 ? unescapeVmField(parts[3]) : string()});
 		} else if(kind == "S") {
 			string s = unescapeVmField(payload);
 			if(!s.empty())
@@ -1204,8 +1236,185 @@ void TriggerVM::deserializeState(const string &data) {
 				m_completed_objectives.insert(std::move(c));
 		} else if(kind == "D") {
 			addDebriefLine(unescapeVmField(payload));
+		} else if(kind == "TO") {
+			auto parts = splitChar(payload, ',');
+			if(parts.size() >= 4) {
+				TriggerOp op;
+				op.name = unescapeVmField(parts[0]);
+				op.p1 = unescapeVmField(parts[1]);
+				op.p2 = unescapeVmField(parts[2]);
+				op.v = std::atoi(parts[3].c_str());
+				m_team_ops.push_back(std::move(op));
+			}
+		} else if(kind == "LS") {
+			size_t eq = payload.find('=');
+			if(eq != string::npos) {
+				string k = unescapeVmField(payload.substr(0, eq));
+				if(!k.empty())
+					m_light_states[std::move(k)] = std::atoi(payload.substr(eq + 1).c_str());
+			}
+		} else if(kind == "BS") {
+			if(!payload.empty())
+				m_broken_switches.insert(unescapeVmField(payload));
+		} else if(kind == "BK") {
+			auto parts = splitChar(payload, ',');
+			if(parts.size() >= 5) {
+				std::array<int, 3> key = {std::atoi(parts[0].c_str()), std::atoi(parts[1].c_str()),
+										  std::atoi(parts[2].c_str())};
+				m_breakable_states[key] = {std::atoi(parts[3].c_str()), std::atoi(parts[4].c_str())};
+			}
 		}
 	}
+}
+
+void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePlayerMode &sp) {
+	string lo = toLower(op.name);
+	// Player argument ("player_<N>"); Kill Unit lists the unit first, the player second.
+	bool p1_is_player = bool(parseIndexedRef(op.p1, "player_"));
+	const string &player_spec = (lo == "player priority - kill unit" && !p1_is_player) ? op.p2 : op.p1;
+	const string &other = &player_spec == &op.p1 ? op.p2 : op.p1;
+	m_vars["ai_priority_" + player_spec] = op.v;
+
+	vector<ActorBrain *> brains;
+	for(int n = 0; n < world.entityCount(); n++) {
+		Actor *a = world.refEntity<Actor>(n);
+		if(!a || a->isDead() || isHumanPlayerRef(player_spec) || !actorMatchesTag(a, player_spec))
+			continue;
+		if(auto *brain = dynamic_cast<ActorBrain *>(a->AI()))
+			brains.push_back(brain);
+	}
+
+	if(lo == "player priority - aggression" || lo == "player priority - kill player") {
+		// Kill Player (0x67e600) calls controller vfunc 0x1d8 = 0x528330, the Aggression
+		// setter: it only changes the Aggression (retail quirk)
+		for(auto *brain : brains)
+			brain->setAggression(op.v);
+	} else if(lo == "player priority - move state") {
+		// Controller +0x1bd: demeanour decay scale (0x51f360), Attack floor timer (0x52d6b0) and
+		// the turn-based pass rule (0x513024)
+		for(auto *brain : brains)
+			brain->setMovePriority(op.v);
+	} else if(lo == "player priority - communication") {
+		// Controller +0x21b: who gets the player's AI events (0x531e20)
+		for(auto *brain : brains)
+			brain->setCommunicate(op.v);
+	} else if(lo == "player priority - kill unit") {
+		// Kill Unit (0x67e990): the tagged unit scores + 10 as a target (0x5206f0)
+		vector<EntityRef> targets;
+		for(int n = 0; !other.empty() && n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(a && !a->isDead() && !a->tag().empty() && actorMatchesTag(a, other))
+				targets.push_back(a->ref());
+		}
+		for(auto *brain : brains)
+			brain->setPriorityTargets(op.v > 0 ? targets : vector<EntityRef>());
+	}
+	// Mobility (retail Controller +0x21f) is read by the wander destination 0x52bc40 and the
+	// wander wait 0x52b5b0 (ActorBrain::startWander / executeWander); "Player Priority -
+	// Mobility" has no handler in BOS.exe, so the .mis value stays.
+}
+
+const AIMoveState *TriggerVM::aiMoveStateOf(const Actor &actor) const {
+	const AIMoveState *out = nullptr;
+	for(const auto &[spec, state] : m_ai_move_states)
+		if(actorMatchesTag(&actor, spec))
+			out = &state;
+	return out;
+}
+
+static std::array<int, 3> breakableKey(const Breakable &b) {
+	return {int(std::lround(b.pos().x)), int(std::lround(b.pos().y)), int(std::lround(b.pos().z))};
+}
+
+void TriggerVM::recordBreakables(World &world) {
+	for(int n = 0; n < world.entityCount(); n++)
+		if(const Breakable *b = world.refEntity<Breakable>(n))
+			if(b->hitPoints() != b->maxHitPoints() || b->scriptState() != 1)
+				m_breakable_states[breakableKey(*b)] = {b->hitPoints(), b->scriptState()};
+}
+
+void TriggerVM::restoreBreakables(World &world) {
+	if(m_breakable_states.empty())
+		return;
+	for(int n = 0; n < world.entityCount(); n++)
+		if(Breakable *b = world.refEntity<Breakable>(n)) {
+			auto it = m_breakable_states.find(breakableKey(*b));
+			if(it != m_breakable_states.end())
+				b->restoreState(it->second.first, it->second.second);
+		}
+}
+
+void TriggerVM::reapplyTeamChanges(World &world, SinglePlayerMode *sp) {
+	restoreBreakables(world);
+	for(const auto &[tag, on] : m_light_states)
+		world.setRetailLightsOn(tag, on != 0);
+	auto ops = std::move(m_team_ops);
+	m_team_ops.clear();
+	for(const auto &op : ops)
+		applyTeamOp(op, world, sp);
+}
+
+bool TriggerVM::applyTeamOp(const TriggerOp &op, World &world, SinglePlayerMode *sp) {
+	const auto &factions = world.factions();
+	if(!factions.isValid())
+		return false;
+	string lo = toLower(op.name);
+	bool changed = false;
+
+	if(lo == "set team alignment matrix") {
+		// One-way alignment of team p1 towards team p2 (retail n x n matrix, -10..10)
+		auto team = factions.findTeam(op.p1), towards = factions.findTeam(op.p2);
+		if(!team || !towards)
+			return false;
+		world.setTeamAlignment(*team, *towards, op.v);
+		changed = true;
+	} else if(lo == "change team") {
+		// Player p1 ("player_<N>") joins team p2: all its units (actors and turrets)
+		auto player = parseIndexedRef(op.p1, "player_");
+		auto team = factions.findTeam(op.p2);
+		if(!team)
+			return false;
+		for(int n = 0; n < world.entityCount(); n++) {
+			auto *entity = world.refEntity<ThinkingEntity>(n);
+			if(!entity || entity->isDead())
+				continue;
+			bool match = player ? entity->retailPlayer() == *player :
+								  actorMatchesTag(dynamic_cast<Actor *>(entity), op.p1);
+			if(!match || (!player && op.p1.empty()))
+				continue;
+			world.setRetailTeam(entity->ref(), *team);
+			changed = true;
+		}
+	} else if(lo == "change player") {
+		// Unit p1 (tag) is given to player p2 ("player_<N>") and so to that player's team.
+		// Player 1 is the human player: the unit becomes a controllable squad member for the
+		// mission (mission19 Elders, MissionZ01/Z03 Pipboy); given back to another player it
+		// leaves the squad again.
+		auto player = parseIndexedRef(op.p2, "player_");
+		if(!player || op.p1.empty())
+			return false;
+		auto team = factions.teamOfPlayer(*player);
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead() || a->tag().empty() || !actorMatchesTag(a, op.p1))
+				continue;
+			a->setRetailPlayer(*player);
+			if(team)
+				world.setRetailTeam(a->ref(), *team);
+			if(sp) {
+				if(*player == 1)
+					sp->adoptMissionPC(a->ref());
+				else
+					sp->releaseMissionPC(a->ref());
+			}
+			changed = true;
+		}
+	} else {
+		return false;
+	}
+	if(changed)
+		m_team_ops.push_back(op);
+	return changed;
 }
 
 void TriggerVM::loadForMap(ZStr map_name) {
@@ -1218,9 +1427,18 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_completed_objectives.clear();
 	m_debrief_lines.clear();
 	m_waypoints.clear();
-	m_multi_patrols.clear();
+	m_ai_move_states.clear();
+	m_team_ops.clear();
+	m_breakable_states.clear();
+	m_light_states.clear();
+	m_broken_switches.clear();
 	m_pending_movie.clear();
+	m_ui_requests.clear();
+	m_leader_failure_started = false;
+	// before_first_tick (0x67a500): failure%02d with rand() % 4 + 1
+	m_failure_key = stdFormat("failure%02d", std::rand() % 4 + 1);
 	m_fired_count = 0;
+	m_clock = 0.0;
 	m_minimap_jammed = false;
 
 	if(!map_name || map_name[0] == '\0')
@@ -1242,13 +1460,37 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	if(!ex_doc)
 		return;
 
+	m_tagged_item_protos.clear();
+	m_tagged_instances = false;
 	auto loadWaypointsFromDoc = [&](const XmlDocument &doc) {
+		if(auto states = doc.child("object_states"))
+			for(auto node = states.child("object"); node; node = node.sibling("object"))
+				if(string tag(node.tryAttrib("tag", "")); !tag.empty() && !m_object_states.count(tag))
+					m_object_states[tag] = node.tryAttrib<int>("state", 1);
+		if(auto tagged = doc.child("tagged_items"); tagged && tagged.tryAttrib<int>("instances", 0))
+			m_tagged_instances = true;
+		if(auto tagged = doc.child("tagged_items"))
+			for(auto node = tagged.child("item"); node; node = node.sibling("item"))
+				if(auto type = maybeFromString<ProtoId>(node.tryAttrib("proto_type", "")))
+					if(ProtoIndex pid = findProto(node.tryAttrib("proto_id", ""), *type);
+					   pid.isValid())
+						m_tagged_item_protos.push_back(pid);
 		if(auto wp_root = doc.child("waypoints")) {
 			for(auto wp_node = wp_root.child("waypoint"); wp_node;
 				wp_node = wp_node.sibling("waypoint")) {
 				MapWaypoint wp;
 				wp.tag = string(wp_node.tryAttrib("tag", ""));
 				wp.pos = wp_node.tryAttrib<float3>("pos", float3(0.0f, 0.0f, 0.0f));
+				wp.index = wp_node.tryAttrib<int>("index", 0);
+				// "-1" or empty: no successor
+				for(auto &part : splitChar(string(wp_node.tryAttrib("next", "")), ','))
+					if(!part.empty() && std::atoi(part.c_str()) >= 0)
+						wp.next.push_back(std::atoi(part.c_str()));
+				wp.pause = wp_node.tryAttrib<float>("pause", 0.0f);
+				wp.action = string(wp_node.tryAttrib("action", ""));
+				wp.repeat = wp_node.tryAttrib<int>("repeat", 0) != 0;
+				wp.use_dir = wp_node.tryAttrib<int>("use_dir", 0) != 0;
+				wp.angle = wp_node.tryAttrib<float>("angle", 0.0f);
 				m_waypoints.push_back(std::move(wp));
 			}
 		}
@@ -1286,6 +1528,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 		TriggerRule rule;
 		rule.name = string(tr_node.tryAttrib("name", ""));
 		rule.repeatable = (tr_node.tryAttrib<int>("rep", 0) != 0);
+		rule.interval = tr_node.tryAttrib<float>("iv", 1.0f);
 
 		for(auto op_node = tr_node.child("op"); op_node; op_node = op_node.sibling("op")) {
 			TriggerOp op;
@@ -1303,17 +1546,31 @@ void TriggerVM::loadForMap(ZStr map_name) {
 				 op_lo == "actor has item" || op_lo == "unit health percent" ||
 				 op_lo == "check health percent");
 			op.is_condition = ciEquals(kind, "cond") || (!explicit_action && is_known_cond);
+			if(op_lo == "gui open") // retail condition; older converted maps list it as an action
+				op.is_condition = true;
 			op.p1 = string(op_node.tryAttrib("p1", ""));
 			op.p2 = string(op_node.tryAttrib("p2", ""));
 			op.p3 = string(op_node.tryAttrib("p3", ""));
 			op.p4 = string(op_node.tryAttrib("p4", ""));
-			op.v = op_node.tryAttrib<int>("v", 0);
+			// "Object State" (0x683211) defaults to 1: the ESH omits it when on
+			bool state_op = op_lo == "object script state" || op_lo == "set object script state" ||
+							op_lo == "check object script state";
+			op.v = op_node.tryAttrib<int>("v", state_op ? 1 : 0);
 			op.v2 = op_node.tryAttrib<int>("v2", 0);
 			op.cmp_op = string(op_node.tryAttrib("op", ""));
 			op.negate = (op_node.tryAttrib<int>("negate", 0) != 0);
 			op.is_or = ciEquals(string(op_node.tryAttrib("logic", "")), "or");
+			op.campaign = (op_node.tryAttrib<int>("campaign", 0) != 0);
+			op.loc = string(op_node.tryAttrib("loc", ""));
+			op.outside = op_node.tryAttrib<int>("outside", 0) != 0;
+			op.blocking = op_node.tryAttrib<int>("blk", 0) != 0;
 			if(op.name.empty())
 				continue;
+			// 0x679520: these conditions clear the poll bit (+0x26 & 1)
+			if(op.is_condition && (op_lo == "speech occured" || op_lo == "speech occurred" ||
+								   op_lo == "skill use occured" || op_lo == "skill use occurred" ||
+								   op_lo == "right click on tab"))
+				rule.event_driven = true;
 			if(op.is_condition)
 				rule.conditions.push_back(std::move(op));
 			else
@@ -1328,30 +1585,9 @@ void TriggerVM::loadForMap(ZStr map_name) {
 void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 	if(dt <= 0.0)
 		return;
+	recordBreakables(world);
 	if(dt > 1.0)
 		dt = 1.0;
-
-	// Advance multi-node waypoint patrol routes
-	for(size_t i = 0; i < m_multi_patrols.size();) {
-		auto &p = m_multi_patrols[i];
-		const Actor *a = world.refEntity<Actor>(p.actor_ref);
-		if(!a || a->isDead() || p.nodes.size() < 2) {
-			m_multi_patrols.erase(m_multi_patrols.begin() + (ptrdiff_t)i);
-			continue;
-		}
-		float dist_to_cur = distance(a->pos().xz(), p.nodes[p.current_idx].xz());
-		if(dist_to_cur <= 5.0f) {
-			p.wait_timer += dt;
-			if(p.wait_timer >= 1.5) {
-				p.wait_timer = 0.0;
-				p.current_idx = (p.current_idx + 1) % (int)p.nodes.size();
-				sp.registerPatrolWaypoint(p.actor_ref, p.nodes[p.current_idx]);
-			}
-		} else {
-			p.wait_timer = 0.0;
-		}
-		i++;
-	}
 
 	if(m_triggers.empty())
 		return;
@@ -1373,92 +1609,92 @@ void TriggerVM::tick(double dt, World &world, SinglePlayerMode &sp) {
 		}
 	}
 
-	constexpr int kMaxTriggersPerTick = 20;
-	int fired_this_tick = 0;
-
+	// Retail TriggerManager::Think (0x67a180) runs Trigger::Think (0x679050) on each trigger in
+	// list order (the .mis order, push_back 0x67a800). A trigger's conditions are checked when
+	// next_check < now (then next_check = now + interval); all are ANDed and an empty list is
+	// false (0x679c50). Once they hold, its actions start in the same pass, before the next
+	// trigger is checked, so a later trigger already sees their effects. A blocking action that
+	// is not done (Wait) stops the run; it resumes on a later tick. The fire count goes up when
+	// every action is done; a non-repeatable trigger is then removed, a repeatable one reset
+	// (0x6791d0) and checked again at its next_check.
+	m_clock += dt;
 	for(auto &rule : m_triggers) {
-		if(fired_this_tick >= kMaxTriggersPerTick)
-			break;
 		if(!rule.enabled)
 			continue;
-
-		// Resume delayed action list after a Wait op
-		if(rule.executing) {
-			rule.wait_remaining -= dt;
-			if(rule.wait_remaining > 0.0)
-				continue;
-
-			bool paused_again = false;
-			while(rule.action_pc < (int)rule.actions.size()) {
-				const TriggerOp &op = rule.actions[rule.action_pc++];
-				if(ciEquals(op.name, "Wait")) {
-					double wait_secs = op.v > 0 ? double(op.v) : 1.0;
-					rule.wait_remaining = wait_secs;
-					paused_again = true;
-					break;
-				}
-				execAction(op, world, sp);
-			}
-			if(!paused_again) {
-				rule.executing = false;
-				rule.action_pc = 0;
-				rule.fired = true;
-				if(rule.repeatable)
-					rule.cooldown = 1.0;
-			}
-			fired_this_tick++;
-			continue;
-		}
-
 		if(rule.fired && !rule.repeatable)
 			continue;
-		if(rule.repeatable && rule.cooldown > 0.0) {
-			rule.cooldown = max(0.0, rule.cooldown - dt);
-			if(rule.cooldown > 0.0)
+		if(!rule.executing) {
+			// Event triggers are checked on every tick here: FreeFT keeps their events as
+			// flags instead of dispatching them (retail 0x67a760)
+			if(!rule.event_driven) {
+				if(!(rule.next_check < m_clock))
+					continue;
+				rule.next_check = m_clock + rule.interval;
+			}
+			if(rule.conditions.empty())
 				continue;
-		}
-
-		// Evaluate conditions with AND / OR combinators
-		bool all_ok = true;
-		if(!rule.conditions.empty()) {
-			all_ok = evalCondition(rule.conditions[0], world, sp);
-			for(size_t ci = 1; ci < rule.conditions.size(); ci++) {
-				const auto &cond = rule.conditions[ci];
+			bool all_ok = true;
+			for(const auto &cond : rule.conditions) {
 				if(cond.is_or) {
 					if(!all_ok)
 						all_ok = evalCondition(cond, world, sp);
-				} else {
-					if(all_ok)
-						all_ok = evalCondition(cond, world, sp);
-				}
+				} else if(all_ok)
+					all_ok = evalCondition(cond, world, sp);
 			}
+			if(!all_ok)
+				continue;
+			rule.executing = true;
+			rule.action_pc = 0;
+			rule.wait_remaining = 0.0;
+			rule.pending_wait_end = 0.0;
+			m_fired_count++;
+			static const bool trace = getenv("FREEFT_TRIGGER_TRACE") != nullptr;
+			if(trace)
+				printf("[trigger] %s\n", rule.name.c_str());
 		}
-		if(!all_ok)
+		if(!runRuleActions(rule, world, sp))
 			continue;
-
-		fired_this_tick++;
-		m_fired_count++;
-
-		bool paused = false;
-		for(int i = 0; i < (int)rule.actions.size(); i++) {
-			const TriggerOp &op = rule.actions[i];
-			if(ciEquals(op.name, "Wait")) {
-				double wait_secs = op.v > 0 ? double(op.v) : 1.0;
-				rule.wait_remaining = wait_secs;
-				rule.action_pc = i + 1;
-				rule.executing = true;
-				paused = true;
-				break;
-			}
-			execAction(op, world, sp);
-		}
-
-		if(!paused) {
-			rule.fired = true;
-			if(rule.repeatable)
-				rule.cooldown = 1.0;
-		}
+		rule.executing = false;
+		rule.action_pc = 0;
+		// A repeatable trigger is reset (0x6791d0) and checked again at its next_check
+		rule.fired = true;
 	}
+}
+
+bool TriggerVM::actionsHeld() const {
+	// Trigger::Think checks after each action: game paused (world+0x319), the speech window
+	// (WGameMain 0x8bc384 +0x136) or the message window (0x8bc494) holds the remaining actions.
+	// FreeFT: a movie, message window or speech window requested by an action that the front
+	// end has not taken yet (once open, the front end pauses the world, as retail's 0x4fc800).
+	return !m_pending_movie.empty() || !m_ui_requests.empty();
+}
+
+bool TriggerVM::runRuleActions(TriggerRule &rule, World &world, SinglePlayerMode &sp) {
+	// A blocking Wait in progress: Wait's Update (0x67fc10) is done once now > its end time
+	if(rule.wait_remaining > 0.0) {
+		if(rule.wait_remaining > m_clock)
+			return false;
+		rule.wait_remaining = 0.0;
+	}
+	while(rule.action_pc < (int)rule.actions.size()) {
+		if(actionsHeld() || sp.isDebriefPending())
+			return false;
+		const TriggerOp &op = rule.actions[rule.action_pc++];
+		if(ciEquals(op.name, "Wait")) {
+			// Wait Start (0x67fbe0): end = now + seconds
+			double end = m_clock + (op.v > 0 ? double(op.v) : 1.0);
+			if(op.blocking) {
+				rule.wait_remaining = end;
+				return false;
+			}
+			rule.pending_wait_end = max(rule.pending_wait_end, end);
+			continue;
+		}
+		execAction(op, world, sp);
+	}
+	if(actionsHeld() || sp.isDebriefPending())
+		return false;
+	return rule.pending_wait_end <= m_clock;
 }
 
 bool TriggerVM::evalCondition(const TriggerOp &op, World &world, SinglePlayerMode &sp) const {
@@ -1473,6 +1709,17 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		return true;
 	if(lo == "never" || lo == "false")
 		return false;
+
+	if(lo == "gui open") {
+		// Gui: Loot / Char / Inv (empty: no interface open); Other Unit: loot target
+		const string &open = sp.openGui();
+		if(op.p1.empty())
+			return open.empty();
+		if(!ciEquals(open, op.p1))
+			return false;
+		const string &other = sp.openGuiOther();
+		return op.p2.empty() || (!other.empty() && (ciContains(other, op.p2) || ciContains(op.p2, other)));
+	}
 
 	if(lo == "variable" || lo == "mission variable" || lo == "campaign variable" ||
 	   lo == "global variable") {
@@ -1510,6 +1757,21 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 	if(lo == "quantity - player") {
 		string metric, cmp;
 		splitMetricCmp(op.p2, metric, cmp);
+		if(metric == "reputation") {
+			// mission26 "Good Player" tests Reputation > 0; its "Bad Player" twin has no
+			// comparator and is taken as the complement (<= 0).
+			// Retail 0x4e1d19: the player quantity is the sum of the unit quantity (0x577900,
+			// Reputation = unit+0xfed, no location test) over the player's units. Rep is per
+			// actor, so this is the main character's Rep plus the recruits' (0).
+			int rep = 0;
+			for(int i = 0; i < sp.pcCount(); i++)
+				if(const PlayableCharacter *p = sp.pcAt(i))
+					if(const SoldierRPG *rpg = sp.soldierRPGForEntity(p->entityRef()))
+						rep += sp.soldierReputation(*rpg);
+			if(op.cmp_op.empty())
+				return rep <= op.v;
+			return compareValue(rep, op, cmp);
+		}
 		if(isHumanPlayerRef(op.p1)) {
 			int alive_pcs = 0;
 			int dead_pcs = 0;
@@ -1520,15 +1782,24 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 				const Actor *a = world.refEntity<Actor>(p->entityRef());
 				if(!a || a->isDead())
 					dead_pcs++;
-				else
+				else if(actorInLocation(world, a, op.loc))
 					alive_pcs++;
 			}
 			int val = (metric == "deaths") ? dead_pcs : alive_pcs;
+			if(metric == "itemstagged") {
+				val = 0;
+				for(int i = 0; i < sp.pcCount(); i++)
+					if(const PlayableCharacter *p = sp.pcAt(i))
+						if(const Actor *a = world.refEntity<Actor>(p->entityRef());
+						   a && !a->isDead())
+							val += countTaggedItems(a);
+			}
 			return compareValue(val, op, cmp);
 		}
 		int alive_matched = 0;
 		int dead_matched = 0;
 		int total_matched = 0;
+		int tagged = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
 			if(!a || !actorMatchesTag(a, op.p1))
@@ -1536,12 +1807,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			total_matched++;
 			if(a->isDead())
 				dead_matched++;
-			else
+			else if(actorInLocation(world, a, op.loc)) {
 				alive_matched++;
+				tagged += countTaggedItems(a);
+			}
 		}
 		if(total_matched == 0)
 			return false;
-		int val = (metric == "deaths") ? dead_matched : alive_matched;
+		int val = (metric == "deaths") ? dead_matched : metric == "itemstagged" ? tagged : alive_matched;
 		return compareValue(val, op, cmp);
 	}
 
@@ -1551,7 +1824,7 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		int dead_hostiles = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
-			if(a && a->isDead() && a->factionId() > 0)
+			if(a && a->isDead() && hostileToSquad(world, a->factionId()))
 				dead_hostiles++;
 		}
 		int sp_kills = std::max(0, sp.initialEnemies() - sp.livingEnemies());
@@ -1565,22 +1838,46 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		int target_faction = parseFactionSpec(op.p1, 2);
 		int alive_count = 0;
 		int dead_count = 0;
+		int tagged_count = 0;
+		// Converted retail maps: count the units of the named retail team (the squad's PCs
+		// belong to the squad's team).
+		Maybe<int> retail_team =
+			world.factions().isValid() ? world.factions().findTeam(op.p1) : Maybe<int>();
+		if(!retail_team)
+			if(auto idx = parseIndexedRef(op.p1, "team_"); idx && world.factions().isValid())
+				retail_team = idx;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
 			if(!a)
 				continue;
-			bool match = (target_faction == 0) ?
-							 (a->factionId() == 0) :
-							 (a->factionId() == target_faction ||
-							  (target_faction == 2 && a->factionId() > 0));
-			if(!match)
+			if(retail_team) {
+				bool is_pc = a->retailTeam() < 0 && sp.isValidIndex(sp.findPC(a->ref()));
+				int team = a->retailTeam() >= 0 ? a->retailTeam() :
+						   is_pc				 ? world.factions().squadTeam() :
+						   a->factionId() != 0	 ? world.factions().teamOf(a->factionId()).orElse(-1) :
+												   -1;
+				if(team != *retail_team)
+					continue;
+				if(a->isDead())
+					dead_count++;
+				else if(actorInLocation(world, a, op.loc)) {
+					alive_count++;
+					tagged_count += countTaggedItems(a);
+				}
+				continue;
+			}
+			if(!factionMatches(world, target_faction, a->factionId()))
 				continue;
 			if(a->isDead())
 				dead_count++;
-			else
+			else {
 				alive_count++;
+				tagged_count += countTaggedItems(a);
+			}
 		}
-		int val = (metric == "deaths") ? dead_count : alive_count;
+		int val = (metric == "deaths")		? dead_count :
+				  (metric == "itemstagged") ? tagged_count :
+											  alive_count;
 		return compareValue(val, op, cmp);
 	}
 
@@ -1591,28 +1888,64 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		splitMetricCmp(op.p2, metric, cmp);
 		int alive_count = 0;
 		int dead_count = 0;
+		int tagged_count = 0;
 		int total_matched = 0;
 		for(int n = 0; n < world.entityCount(); n++) {
 			const Actor *a = world.refEntity<Actor>(n);
 			if(!a)
 				continue;
-			bool match = op.p1.empty() ? (a->factionId() > 0) : actorMatchesTag(a, op.p1);
+			bool match =
+				op.p1.empty() ? hostileToSquad(world, a->factionId()) : actorMatchesTag(a, op.p1);
 			if(!match)
 				continue;
 			total_matched++;
 			if(a->isDead()) {
 				dead_count++;
-			} else {
+			} else if(actorInLocation(world, a, op.loc)) {
 				alive_count++;
+				tagged_count += countTaggedItems(a);
 				if(metric == "hitpoints" && compareValue(a->hitPoints(), op, cmp))
 					return true;
 			}
 		}
+		// The squad's vehicle, named by its retail unit tag (kept in its vehicle_zone's
+		// target_map by the converter): mission04 "Vehicle", mission09 "v_APC", mission24 "Nuke"
+		if(!op.p1.empty() && total_matched == 0)
+			for(int n = 0; n < world.entityCount(); n++) {
+				const Trigger *vz = world.refEntity<Trigger>(n);
+				if(!vz || vz->classId() != TriggerClassId::vehicle_zone || vz->targetMap().empty() ||
+				   !ciEquals(vz->targetMap(), op.p1))
+					continue;
+				total_matched++;
+				const auto &veh = sp.vehicleState();
+				bool ours = vz->ref() == sp.parkedVehicleZone();
+				if(ours && veh.hp <= 0) {
+					dead_count++;
+					continue;
+				}
+				FBox box = vz->boundingBox();
+				if(ours && veh.active)
+					box = FBox(veh.pos - float3(3, 0, 3), veh.pos + float3(3, 4, 3));
+				const Trigger *zone = op.loc.empty() ? nullptr : findZoneTrigger(world, op.loc);
+				if(!zone || overlaps(box, zone->boundingBox()))
+					alive_count++;
+			}
+		bool hp_match = false;
+		total_matched += forEachBreakable(world, op.p1, [&](const Breakable &b) {
+			if(b.isDead())
+				dead_count++;
+			else if(actorInLocation(world, &b, op.loc)) {
+				alive_count++;
+				hp_match |= metric == "hitpoints" && compareValue(b.hitPoints(), op, cmp);
+			}
+		});
 		if(metric == "hitpoints")
-			return false;
+			return hp_match;
 		if(!op.p1.empty() && total_matched == 0)
 			return false;
-		int val = (metric == "deaths") ? dead_count : alive_count;
+		int val = (metric == "deaths")		? dead_count :
+				  (metric == "itemstagged") ? tagged_count :
+											  alive_count;
 		return compareValue(val, op, cmp);
 	}
 
@@ -1740,6 +2073,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 	   lo == "check switch") {
 		if(op.p1.empty())
 			return false;
+		// StateBreakable (mission22 PowerPlant / Turbine1..2): its own on / off state
+		Maybe<int> state;
+		forEachBreakable(world, op.p1, [&](Breakable &b) {
+			if(b.isStateBreakable() && !b.isDead() && !state)
+				state = b.scriptState();
+		});
+		if(state)
+			return compareValue(*state, op, op.p2);
 		auto it = m_object_states.find(op.p1);
 		if(it == m_object_states.end())
 			return false;
@@ -2020,7 +2361,8 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 			if(!op.p1.empty() && !actorMatchesTag(a, op.p1))
 				continue;
 			found_any = true;
-			bool aligned = (expected_faction == 0) ? (a->factionId() == 0) : (a->factionId() > 0);
+			bool aligned = (expected_faction == 0) ? (a->factionId() == 0) :
+													  hostileToSquad(world, a->factionId());
 			if(aligned)
 				return true;
 		}
@@ -2060,7 +2402,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			else if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
 				val = 0;
 			m_vars[op.p1] = val;
-			if(sp.hasGlobalVar(op.p1))
+			if(op.campaign || isCampaignVariable(op.p1) || sp.hasGlobalVar(op.p1))
 				sp.setGlobalVar(op.p1, val);
 			else
 				sp.setScriptVar(op.p1, val);
@@ -2084,29 +2426,40 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "display world text") {
-		string msg = !op.p1.empty() ? op.p1 : op.p2;
-		if(!msg.empty())
-			sp.pushToast(std::move(msg));
+		// 0x683920: the text is the locale key's string; the title is title_<key> if the
+		// locale has it, else title_success / title_failure when the key holds "success" /
+		// "fail" (lower case), else none. The key's mp3 plays as the voice.
+		string key = !op.p1.empty() ? op.p1 : op.p2;
+		if(!key.empty()) {
+			UiRequest req;
+			req.kind = UiRequest::world_text;
+			req.text = key;
+			string lo_key = toLower(key);
+			if(const char *t = locale::get(("title_" + key).c_str(), ""); t && t[0])
+				req.title = t;
+			else if(lo_key.find("success") != string::npos)
+				req.title = locale::get("title_success", "Success");
+			else if(lo_key.find("fail") != string::npos)
+				req.title = locale::get("title_failure", "Failure");
+			m_ui_requests.push_back(std::move(req));
+		}
 		return;
 	}
 
 	if(lo == "force speech") {
+		// 0x684e40 (single player only): the named speech node is said by the unit(s); a
+		// talking-head node opens the speech window (0x4fb2b0), others float over the unit
+		// (0x4fb020). The action itself is done at once (vfunc 0x44 = 0x684fd0 returns 1).
 		string key = !op.p1.empty() ? op.p1 : op.p2;
 		if(!key.empty()) {
 			m_speeches_fired.insert(key);
 			if(!op.p2.empty())
 				m_speeches_fired.insert(op.p2);
-			string speech_id = !op.p2.empty() ? op.p2 : op.p1;
-			string resolved = locale::get(speech_id.c_str(), "");
-			bool is_raw_token =
-				(speech_id.find('_') != string::npos && speech_id.find(' ') == string::npos);
-			if(!resolved.empty()) {
-				string label = !op.p1.empty() ? (op.p1 + ": " + resolved) : resolved;
-				sp.pushToast("[Radio] " + label);
-			} else if(!is_raw_token) {
-				string label = (!op.p1.empty() && !op.p2.empty()) ? (op.p1 + ": " + op.p2) : key;
-				sp.pushToast("[Radio] " + label);
-			}
+			UiRequest req;
+			req.kind = UiRequest::speech;
+			req.unit = op.p2.empty() ? string() : op.p1;
+			req.node = !op.p2.empty() ? op.p2 : op.p1;
+			m_ui_requests.push_back(std::move(req));
 		}
 		return;
 	}
@@ -2181,12 +2534,33 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set object script state") {
+		// Light entities with the tag: vfunc 0x7d4 = Light::setOn (0x59d430, +0x1d5)
+		if(!op.p1.empty() && world.setRetailLightsOn(op.p1, op.v != 0) > 0)
+			m_light_states[op.p1] = op.v != 0 ? 1 : 0;
+		// The action calls the entity's script-state setter (vfunc 0x7d4, 0x6830d6). A plain
+		// Switch (vtable 0x81ac64) inherits the empty base setter (0x50fd90), so its on flag
+		// (+0x1a6, read by Object Script State through 0x5bb620) only changes when a unit uses
+		// it. Retail quirk kept: mission25 "PRESERVE - Reset Terminals" (repeatable, Always)
+		// never resets terminal_elevator / head_terminal.
+		bool plain_switch = false;
+		for(int n = 0; n < world.entityCount() && !op.p1.empty(); n++)
+			if(const Trigger *tr = world.refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::switch_zone && ciEquals(tr->tag(), op.p1) &&
+			   tr->targetMap() == "Switch")
+				plain_switch = true;
+		if(plain_switch)
+			return;
 		if(!op.p1.empty()) {
 			m_object_states[op.p1] = op.v;
+			forEachBreakable(world, op.p1, [&](Breakable &b) {
+				if(b.isStateBreakable())
+					b.setScriptState(op.v != 0 ? 1 : 0);
+			});
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
-				if(tr && !tr->tag().empty() &&
-				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1)))
+				// A switch's state is its script state; the switch itself stays usable
+				if(tr && !tr->tag().empty() && tr->classId() != TriggerClassId::switch_zone &&
+				   ciEquals(tr->tag(), op.p1))
 					tr->setActive(op.v != 0);
 			}
 		}
@@ -2273,6 +2647,15 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(actorMatchesTag(a, op.p1))
 				a->onImpact(DamageType::laser, 9999.0f, float3(0.0f, 0.0f, 0.0f), a->ref());
 		}
+		forEachBreakable(world, op.p1, [&](Breakable &b) { b.kill(EntityRef()); });
+		// A ScienceSwitch / PowerNode killed by its tag leaves its "default" / "off"
+		// sequence: broken (0x5bb040)
+		for(int n = 0; n < world.entityCount(); n++)
+			if(const Trigger *tr = world.refEntity<Trigger>(n);
+			   tr && tr->classId() == TriggerClassId::switch_zone &&
+			   (tr->targetMap() == "ScienceSwitch" || tr->targetMap() == "PowerNode") &&
+			   ciEquals(tr->tag(), op.p1))
+				m_broken_switches.insert(tr->tag());
 		return;
 	}
 
@@ -2287,10 +2670,19 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(actorMatchesTag(a, op.p1))
 				a->onImpact(DamageType::laser, dmg, float3(0.0f, 0.0f, 0.0f), a->ref());
 		}
+		forEachBreakable(world, op.p1, [&](Breakable &b) {
+			b.onImpact(DamageType::laser, dmg, float3(), EntityRef());
+		});
 		return;
 	}
 
 	if(lo == "set team alignment matrix" || lo == "change team") {
+		// Converted retail maps: real matrix / team semantics (catalogue §5g.2)
+		if(world.factions().isValid()) {
+			applyTeamOp(op, world);
+			return;
+		}
+		// Legacy maps without a team table: faction flip
 		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 2);
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
@@ -2308,7 +2700,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			Trigger *tr = world.refEntity<Trigger>(n);
 			if(!tr || tr->classId() != TriggerClassId::exit_zone)
 				continue;
-			if(op.p1.empty() || ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1))
+			if(op.p1.empty() || ciEquals(tr->tag(), op.p1))
 				tr->setActive(enable);
 		}
 		sp.pushToast(enable ? "Exit grid enabled!" : "Exit grid disabled!");
@@ -2323,7 +2715,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
 				if(tr && !tr->isActive() && !tr->tag().empty() &&
-				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1))) {
+				   ciEquals(tr->tag(), op.p1)) {
 					tr->setActive(true);
 					reenabled = true;
 				}
@@ -2370,7 +2762,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			spawned->setFactionId(faction);
 			if(!op.p1.empty())
 				spawned->setTag(op.p1);
-			if(faction > 0)
+			if(isAiFaction(faction))
 				spawned->attachAI<ActorBrain>(&world);
 		}
 		return;
@@ -2381,7 +2773,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
 				if(tr && !tr->tag().empty() &&
-				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1)))
+				   ciEquals(tr->tag(), op.p1))
 					tr->setActive(false);
 			}
 			for(auto &rule : m_triggers) {
@@ -2402,12 +2794,32 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		return;
 	}
 
-	if(lo == "end mission" || lo == "mission complete") {
-		if(toLower(op.p1).find("fail") != string::npos ||
-		   toLower(op.p2).find("fail") != string::npos)
-			sp.triggerMissionFailed(op.p1);
-		else
-			sp.triggerMissionComplete(op.p1);
+	if(lo == "end mission") {
+		// Exit to: World Map / Fail Screen / Death Screen / Win Screen (0x680b50: the screen
+		// flags 0x8bddbd / 0x8bddbc / 0x8bddbe, shown by 0x63783d, then the main menu)
+		string dest = toLower(op.p1 + " " + op.p2);
+		if(dest.find("fail") != string::npos || dest.find("death") != string::npos) {
+			sp.triggerMissionFailed(dest.find("death") != string::npos ? "death" : "fail");
+		} else if(dest.find("win") != string::npos) {
+			// mission26's VICTORY triggers play end_movie + end_A..D first, then this
+			sp.triggerWinScreen();
+		} else {
+			string cur = world.mapName();
+			const retail::Location *loc = retail::findLocationByMap(cur);
+			bool encounter = toLower(cur).starts_with("missiony") ||
+							 (loc && loc->kind == retail::LocationKind::special);
+			if((loc && loc->is_bunker) || encounter)
+				sp.requestWorldMap();
+			else
+				sp.triggerMissionComplete(SinglePlayerMode::nextCampaignMap(cur));
+		}
+		return;
+	}
+
+	if(lo == "mission complete") {
+		// Marks MISSION_NAME_xx (or the bunker) complete; the map is left through the exit grid
+		// or a following "End Mission".
+		sp.markMissionComplete(op.p1);
 		return;
 	}
 
@@ -2415,87 +2827,70 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(!op.p1.empty()) {
 			m_vars["mission_open_" + op.p1] = 1;
 			sp.setGlobalVar("mission_open_" + op.p1, 1);
-			SinglePlayerMode::campaignState().unlocked_missions.insert(op.p1);
-			sp.pushToast("Mission unlocked: " + op.p1);
+			// Retail ActionOpenMission (vtable 0x82bbc8) -> 0x68a210 -> 0x6a7c30 only queues the
+			// mission (campaign +0x101); it opens (Visited, location list, briefing) when the
+			// squad next talks to the General (applyPendingOpenMissions, 0x477510 -> 0x6a7dd0)
+			SinglePlayerMode::campaignState().pending_open_missions.push_back(op.p1);
 		}
 		return;
 	}
 
 	if(lo == "brain extraction") {
-		sp.pushToast("Brain Extraction complete — Vault 0 Calculator neutralized!");
-		sp.triggerMissionComplete("VICTORY");
+		// Retail: the extractor effect only; the trigger then sets Player_Gives_Brain /
+		// General_Gives_Brain and the VICTORY triggers play end_A..end_D.
+		sp.pushToast("Brain extraction in progress...");
 		return;
 	}
 
 	if(lo == "zone of death") {
-		const Trigger *zone = findZoneTrigger(world, op.p1);
-		float dmg = float(op.v > 0 ? op.v : 50);
-		if(zone) {
-			FBox zbox = zone->boundingBox();
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(a && !a->isDead() && overlaps(a->boundingBox(), zbox))
-					a->onImpact(DamageType::electric, dmg, float3(0.0f, 6.0f, 0.0f), zone->ref());
-			}
+		// Retail: every unit inside the Location (or, with "Outside location", outside it; with no
+		// Location, on the whole map: mission11 "Nuke is fired and everyone dies") dies with the
+		// given Death Type (Melt: gas vent, nuke).
+		const Trigger *zone = findZoneTrigger(world, op.loc);
+		if(!op.loc.empty() && !zone)
+			return;
+		string death = toLower(op.p1);
+		DamageType type = death == "melt"		 ? DamageType::plasma :
+						  death == "electrify"	 ? DamageType::electric :
+						  death == "fire"		 ? DamageType::fire :
+						  death == "explode"	 ? DamageType::explosive :
+						  death == "cut in half" ? DamageType::slashing :
+												   DamageType::bludgeoning;
+		vector<EntityRef> victims;
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a || a->isDead())
+				continue;
+			bool inside = !zone || overlaps(a->boundingBox(), zone->boundingBox());
+			if(zone && op.outside ? !inside : inside)
+				victims.push_back(a->ref());
 		}
-		sp.pushToast("Warning: Zone of death activated!");
+		for(auto ref : victims)
+			if(Actor *a = world.refEntity<Actor>(ref))
+				a->onImpact(type, 9999.0f, float3(0.0f, 0.0f, 0.0f), EntityRef());
 		return;
 	}
 
 	if(lo == "modify recruitpool" || lo == "modify recruitpool list") {
-		int delta = (op.v != 0 ? op.v : 1);
-		m_vars["recruit_pool"] += delta;
+		// Adds a recruitsPool tag (bos.cam): its recruits become available at the recruit master
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.recruit_pool_tier += delta;
-		sp.setGlobalVar("recruit_pool", cs.recruit_pool_tier);
-
-		string unlocked_name;
-		for(const string &cand : {op.p1, op.p2}) {
-			if(!cand.empty() && !isComparisonToken(cand)) {
-				string key = "recruit_unlock_" + cand;
-				m_vars[key] = 1;
-				sp.setGlobalVar(key, 1);
-				if(unlocked_name.empty())
-					unlocked_name = cand;
-			}
+		if(!op.p1.empty() && !isComparisonToken(op.p1) && cs.recruit_pool_tags.insert(op.p1).second) {
+			m_vars["recruit_unlock_" + op.p1] = 1;
+			sp.setGlobalVar("recruit_unlock_" + op.p1, 1);
+			if(!retail::recruitsForTags({op.p1}).empty())
+				sp.pushToast("Brotherhood Recruit Pool updated.");
 		}
-		if(!unlocked_name.empty())
-			sp.pushToast("Brotherhood Recruit Pool updated: " + unlocked_name + " available!");
-		else
-			sp.pushToast("Brotherhood Recruit Pool updated.");
 		return;
 	}
 
 	if(lo == "modify quartermaster" || lo == "add items to quartermaster list") {
-		int bonus = op.v > 0 ? op.v : 250;
+		// Adds a quarterMaster tag (campaign.txt): its items join (or with -1000 leave) the stock
 		auto &cs = SinglePlayerMode::campaignState();
-		cs.quartermaster_tier += 1;
-		cs.scrip += bonus;
-		sp.setGlobalVar("quartermaster_tier", cs.quartermaster_tier);
-
-		string unlocked_item;
-		for(const string &cand : {op.p1, op.p2}) {
-			if(!cand.empty() && !isComparisonToken(cand)) {
-				string key = "qm_unlock_" + cand;
-				m_vars[key] = 1;
-				sp.setGlobalVar(key, 1);
-				if(ProtoIndex pid = resolveRetailItemProto(cand); pid.isValid()) {
-					string pkey = "qm_unlock_" + string(getProto(pid).id);
-					m_vars[pkey] = 1;
-					sp.setGlobalVar(pkey, 1);
-				}
-				if(unlocked_item.empty())
-					unlocked_item = cand;
-			}
+		if(!op.p1.empty() && !isComparisonToken(op.p1) && cs.quartermaster_tags.insert(op.p1).second) {
+			m_vars["qm_unlock_" + op.p1] = 1;
+			sp.setGlobalVar("qm_unlock_" + op.p1, 1);
+			sp.pushToast("Quartermaster requisition list updated.");
 		}
-		if(!unlocked_item.empty())
-			sp.pushToast("Quartermaster unlocked " + unlocked_item + " (Tier " +
-						 std::to_string(cs.quartermaster_tier) + ", +" + std::to_string(bonus) +
-						 " Scrip)");
-		else
-			sp.pushToast("Quartermaster requisition updated (Tier " +
-						 std::to_string(cs.quartermaster_tier) + ", +" + std::to_string(bonus) +
-						 " Scrip)");
 		return;
 	}
 
@@ -2519,9 +2914,12 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "modify karma" || lo == "modify reputation" || lo == "add reputation") {
-		int delta = (op.v != 0) ? op.v : 5;
+		// Retail "Reputation Amount" (+-100 per use; titles on a +-1000 scale)
+		int delta = op.v;
+		if(delta == 0)
+			return;
 		SinglePlayerMode::campaignState().karma += delta;
-		sp.pushToast("Karma " + string(delta > 0 ? "+" : "") + std::to_string(delta));
+		sp.pushToast("Reputation " + string(delta > 0 ? "+" : "") + std::to_string(delta));
 		return;
 	}
 
@@ -2546,6 +2944,13 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(!mv.empty()) {
 			m_vars["last_bink_movie"] = 1;
 			m_pending_movie = mv;
+			// mission26 ending movies end_A..end_D decide the campaign ending
+			string lo_mv = toLower(mv);
+			if(auto pos = lo_mv.find("end_"); pos != string::npos && pos + 4 < lo_mv.size()) {
+				char c = lo_mv[pos + 4];
+				if(c >= 'a' && c <= 'd')
+					sp.setRetailEnding(char(c - 'a' + 'A'));
+			}
 		}
 		return;
 	}
@@ -2570,34 +2975,109 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "goto mission") {
-		sp.triggerMissionComplete(!op.p1.empty() ? op.p1 : "NEXT");
+		// mission24 -> MISSION_NAME_20 (mission25), mission25 -> MISSION_NAME_21 (mission26)
+		string map = retail::mapForKey(op.p1);
+		// 0x681290: the target is Visited and appended to the location list
+		if(!map.empty())
+			noteLocationVisited(SinglePlayerMode::campaignState(), map);
+		if(map.empty())
+			map = SinglePlayerMode::nextCampaignMap(world.mapName());
+		if(!map.empty())
+			sp.triggerMissionComplete(map);
 		return;
 	}
 
 	if(lo == "set mission state") {
+		// Set Mission <key>, State covered / visited / uncovered (world-map visibility)
+		string state = toLower(op.p2);
 		m_vars["mission_state"] = op.v;
 		if(!op.p1.empty())
-			m_vars["mission_state_" + op.p1] = op.v;
-		if(ciContains(op.p1, "complete") || ciContains(op.p1, "win"))
-			sp.triggerMissionComplete(op.p1);
+			m_vars["mission_state_" + op.p1] = state == "covered" ? 0 : 1;
+		// Retail 0x689b70: the location's State (0 Covered, 1 UnCovered, 2 Visited)
+		string map = retail::mapForKey(op.p1);
+		if(!map.empty()) {
+			auto &cs = SinglePlayerMode::campaignState();
+			cs.unlocked_missions.erase(map);
+			cs.uncovered_missions.erase(map);
+			if(state == "uncovered")
+				cs.uncovered_missions.insert(map);
+			else if(state != "covered")
+				cs.unlocked_missions.insert(map);
+			if(state == "visited") // 0x689b70: State 2 appends it to the location list
+				noteLocationVisited(cs, map);
+		}
 		return;
 	}
 
 	if(lo == "set random encounter enable") {
-		m_vars["random_encounters_enabled"] = (op.v != 0) ? 1 : 0;
+		// Per-force switch (campaign.txt "forces" enabled flag)
+		if(!op.p1.empty())
+			SinglePlayerMode::campaignState().random_force_enabled[op.p1] = op.v != 0 ? 1 : 0;
 		return;
 	}
 
-	if(lo == "player move state - stationary" || lo == "player move state - deactivate") {
+	if(lo == "player move state - stationary" || lo == "player move state - deactivate" ||
+	   lo == "player move state - wander" || lo == "player move state - perimeter" ||
+	   lo == "player move state - follow" || lo == "player move state - flee" ||
+	   lo == "player move state - waypoint") {
+		// Retail move states set the player's Controller Type (controller vfuncs 0x210..0x228
+		// -> 0x20c, which re-runs the type's setup and resets every unit, 0x531850): WayPoint
+		// also sets Move Target Tag = p2 (the route's waypoint tag); the units then walk the
+		// route in MoveWander (ActorBrain::startWander). Deactivate switches the player's units
+		// off (like the entity "deactivated" flag); any other move state switches them on
+		// again: mission22 "Trench4_Troops_Activate" / "Corridor_Rob_Activate" are Move State -
+		// Stationary on deactivated players (catalogue §5f.2).
+		// Decoded action executes (vtables 0x82aca4..0x82ae6c, entry 15): Deactivate -> controller
+		// 0x210 ("Deactivate"), WayPoint -> 0x214 (tag p2, "Waypoints"), Stationary / Perimeter /
+		// Flee -> 0x1cc (Working Zone from the action's zone; FreeFT keeps "Anywhere") then 0x218
+		// / 0x21c / 0x224; Follow (0x67cba0) -> 0x220 "Follow" keeping the controller's own Move
+		// Target Tag, aborted when the action names no unit; Wander (0x67c810) only logs "Wander
+		// Zone disabled" and changes nothing (retail quirk).
+		if(lo == "player move state - wander")
+			return;
 		bool deactivate = (lo == "player move state - deactivate");
+		AIMoveState state;
+		state.type = deactivate						   ? "Deactivate" :
+					 lo == "player move state - waypoint" ? "Waypoints" :
+					 lo == "player move state - perimeter" ? "PerimeterZone" :
+					 lo == "player move state - follow"	   ? "Follow" :
+					 lo == "player move state - flee"	   ? "Flee" :
+															 "Stationary";
+		if(lo == "player move state - waypoint")
+			state.tag = op.p2;
+		if(lo == "player move state - follow" && op.p2.empty())
+			return; // "script did not specify a unit - aborting"
+		// Stationary / Perimeter / Flee: 0x500230 looks the action's "At" zone up by name (an
+		// unknown name, or no "At", gives "Anywhere": the whole map) and 0x528210 copies it
+		if(isOneOf(lo, "player move state - stationary", "player move state - perimeter",
+				   "player move state - flee"))
+			state.zone = op.loc.empty() ? string("Anywhere") : op.loc;
+		if(!op.p1.empty() && !isHumanPlayerRef(op.p1)) {
+			for(int n = (int)m_ai_move_states.size() - 1; n >= 0; n--)
+				if(ciEquals(m_ai_move_states[n].first, op.p1)) {
+					if(state.zone.empty())
+						state.zone = m_ai_move_states[n].second.zone;
+					m_ai_move_states.erase(m_ai_move_states.begin() + n);
+				}
+			m_ai_move_states.emplace_back(op.p1, state);
+		}
+		bool by_player = bool(parseIndexedRef(op.p1, "player_"));
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(!a || a->isDead() || a->factionId() == 0)
+			if(!a || a->isDead() || (!by_player && a->factionId() == 0))
+				continue;
+			if(isHumanPlayerRef(op.p1) && !op.p1.empty())
 				continue;
 			if(op.p1.empty() || actorMatchesTag(a, op.p1)) {
-				a->setOrder(POrder(new IdleOrder()));
-				if(deactivate)
+				if(deactivate) {
+					a->deactivate();
 					m_object_states["deactivated_" + a->tag()] = 1;
+				} else {
+					a->wakeUp();
+				}
+				a->setOrder(POrder(new IdleOrder()));
+				if(auto *brain = dynamic_cast<ActorBrain *>(a->AI()))
+					brain->setMoveState(state.type, state.tag, state.zone);
 			}
 		}
 		return;
@@ -2606,28 +3086,26 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	if(lo == "player priority - move state" || lo == "player priority - aggression" ||
 	   lo == "player priority - mobility" || lo == "player priority - kill player" ||
 	   lo == "player priority - kill unit") {
-		bool hostile_prio = (lo == "player priority - aggression" ||
-							 lo == "player priority - kill player" ||
-							 lo == "player priority - kill unit");
-		if(hostile_prio && !op.p1.empty()) {
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(a && !a->isDead() && actorMatchesTag(a, op.p1) && a->factionId() == 0)
-					continue;
-				if(a && !a->isDead() && actorMatchesTag(a, op.p1))
-					a->setFactionId(2);
-			}
-		}
-		m_vars["ai_priority_" + op.p1] = op.v;
+		applyPlayerPriority(op, world, sp);
 		return;
 	}
 
 	if(lo == "change player") {
+		if(world.factions().isValid()) {
+			applyTeamOp(op, world, &sp);
+			return;
+		}
 		int new_faction = parseFactionSpec(op.p2.empty() ? op.p1 : op.p2, op.v >= 0 ? op.v : 0);
+		auto player = parseIndexedRef(op.p2, "player_");
 		for(int n = 0; n < world.entityCount(); n++) {
 			Actor *a = world.refEntity<Actor>(n);
-			if(a && !a->isDead() && !op.p1.empty() && actorMatchesTag(a, op.p1))
+			if(a && !a->isDead() && !op.p1.empty() && actorMatchesTag(a, op.p1)) {
 				a->setFactionId(new_faction);
+				if(player && *player == 1)
+					sp.adoptMissionPC(a->ref());
+				else if(player)
+					sp.releaseMissionPC(a->ref());
+			}
 		}
 		return;
 	}
@@ -2665,11 +3143,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set death text") {
+		// 0x680870: replaces the text the leader-death failure shows (global 0x8bdc58)
 		if(!op.p1.empty())
-			m_speech_bindings["death_" + op.p1] = op.p2;
-		string death_msg = !op.p2.empty() ? op.p2 : op.p1;
-		if(!death_msg.empty())
-			sp.setCustomDeathText(std::move(death_msg));
+			m_failure_key = op.p1;
 		return;
 	}
 
@@ -2733,9 +3209,6 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				PEntity imp(new Impact(imp_proto, EntityRef(), EntityRef(), dmg_mod));
 				imp->setPos(center);
 				world.addEntity(std::move(imp));
-				float breach_radius = imp_proto.range > 0.0f ? imp_proto.range : 20.0f;
-				float breach_dmg = op.v > 0 ? float(op.v) : imp_proto.damage;
-				sp.applyExplosionBreach(center, breach_radius, breach_dmg);
 			}
 			pushCombatLogAndToast(sp, "Explosion detonated!");
 		}
@@ -2779,7 +3252,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			if(isPcEntity(sp, a->ref()))
 				continue;
 			a->setFactionId(new_faction);
-			if(new_faction > 0 && !a->AI())
+			if(isAiFaction(new_faction) && !a->AI())
 				a->attachAI<ActorBrain>(&world);
 			updated++;
 		}
@@ -2810,122 +3283,149 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			sp.openDebrief();
 		return;
 	}
+}
 
-	if(lo == "player move state - waypoint" || lo == "player move state - patrol") {
-		const Trigger *zone = findZoneTrigger(world, op.p2.empty() ? op.p1 : op.p2);
-		if(!zone && !op.p1.empty() && !op.p2.empty())
-			zone = findZoneTrigger(world, op.p1);
+bool TriggerVM::scriptEndsMission() const {
+	for(const auto &rule : m_triggers)
+		for(const auto &op : rule.actions)
+			if(ciEquals(op.name, "End Mission") || ciEquals(op.name, "Goto Mission"))
+				return true;
+	return false;
+}
 
-		auto resolveWaypointsForActor = [&](const Actor *a) -> vector<float3> {
-			vector<float3> route;
-			// 1. Prefer real map <waypoint> markers matching op.p2 or op.p1 tag
-			auto collectMatchingWaypoints = [&](const string &key) {
-				if(key.empty())
-					return;
-				for(const auto &wp : m_waypoints) {
-					if(!wp.tag.empty() && (ciEquals(wp.tag, key) || ciContains(wp.tag, key)))
-						route.push_back(wp.pos);
-				}
-			};
-			if(!op.p2.empty())
-				collectMatchingWaypoints(op.p2);
-			if(route.empty() && !op.p1.empty())
-				collectMatchingWaypoints(op.p1);
-			if(route.empty() && !a->tag().empty())
-				collectMatchingWaypoints(a->tag());
+bool TriggerVM::isTaggedItem(const Item &item) const {
+	if(item.isDummy())
+		return false;
+	if(m_tagged_instances || item.isTagged())
+		return item.isTagged();
+	return std::find(m_tagged_item_protos.begin(), m_tagged_item_protos.end(), item.index()) !=
+		   m_tagged_item_protos.end();
+}
 
-			// 2. If map has waypoints but none matched by tag, pick up to 4 nearest waypoints
-			if(route.empty() && !m_waypoints.empty()) {
-				vector<Pair<float, float3>> scored;
-				scored.reserve(m_waypoints.size());
-				for(const auto &wp : m_waypoints) {
-					float d = distance(a->pos().xz(), wp.pos.xz());
-					if(d >= 4.0f && d <= 96.0f)
-						scored.push_back({d, wp.pos});
-				}
-				std::sort(scored.begin(), scored.end(),
-						  [](const auto &lhs, const auto &rhs) { return lhs.first < rhs.first; });
-				for(size_t i = 0; i < scored.size() && i < 4; i++)
-					route.push_back(scored[i].second);
-			}
+// Retail "ItemsTagged" metric: items carrying a Tag Name in the unit's inventory (backpack,
+// hands and the worn armour); the tag is per item instance.
+int TriggerVM::countTaggedItems(const Actor *a) const {
+	int count = 0;
+	if(!a || m_tagged_item_protos.empty())
+		return 0;
+	const auto &inv = a->inventory();
+	for(int i = 0; i < inv.size(); i++)
+		if(isTaggedItem(inv[i].item))
+			count += inv[i].count;
+	for(int h = 0; h < ActorInventory::num_hands; h++)
+		if(!inv.handEmpty(h) && isTaggedItem(inv.handItem(h)))
+			count += inv.handCount(h);
+	if(!inv.armour().isDummy() && isTaggedItem(inv.armour()))
+		count++;
+	return count;
+}
 
-			// 3. Fall back to named trigger zone center
-			if(route.empty() && zone)
-				route.push_back(zone->boundingBox().center());
-
-			// 4. Final fallback: ±12 unit synthetic offsets
-			if(route.empty()) {
-				static const float3 kFallbackOffsets[] = {
-					float3(12.0f, 0.0f, 0.0f),  float3(-12.0f, 0.0f, 0.0f),
-					float3(0.0f, 0.0f, 12.0f),  float3(0.0f, 0.0f, -12.0f),
-					float3(8.0f, 0.0f, 8.0f),   float3(-8.0f, 0.0f, -8.0f),
-				};
-				for(const float3 &off : kFallbackOffsets) {
-					float3 cand = a->pos() + off;
-					FBox test_box(cand + float3(0.0f, 1.0f, 0.0f),
-								  cand + float3(0.0f, 1.0f, 0.0f) + a->bboxSize());
-					if(world.isInside(test_box)) {
-						route.push_back(cand);
-						break;
-					}
-				}
-				if(route.empty())
-					route.push_back(a->pos() + float3(8.0f, 0.0f, 0.0f));
-			}
-			return route;
-		};
-
-		auto assignPatrol = [&](Actor *a) {
-			vector<float3> nodes = resolveWaypointsForActor(a);
-			if(nodes.empty())
-				return;
-			sp.registerPatrolWaypoint(a->ref(), nodes[0]);
-			if(nodes.size() >= 2) {
-				bool updated = false;
-				for(auto &mp : m_multi_patrols) {
-					if(mp.actor_ref == a->ref()) {
-						mp.nodes = std::move(nodes);
-						mp.current_idx = 0;
-						mp.wait_timer = 0.0;
-						updated = true;
-						break;
-					}
-				}
-				if(!updated) {
-					MultiWaypointPatrol mp;
-					mp.actor_ref = a->ref();
-					mp.nodes = std::move(nodes);
-					mp.current_idx = 0;
-					mp.wait_timer = 0.0;
-					m_multi_patrols.push_back(std::move(mp));
-				}
-			}
-		};
-
-		int registered = 0;
-		if(!op.p1.empty()) {
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(!a || a->isDead())
-					continue;
-				if(actorMatchesTag(a, op.p1)) {
-					assignPatrol(a);
-					registered++;
-				}
-			}
-		}
-		if(registered == 0) {
-			for(int n = 0; n < world.entityCount(); n++) {
-				Actor *a = world.refEntity<Actor>(n);
-				if(!a || a->isDead())
-					continue;
-				if(a->factionId() > 0 || !a->tag().empty()) {
-					assignPatrol(a);
-				}
-			}
-		}
-		return;
+bool TriggerVM::useScriptObject(const string &tag) {
+	if(tag.empty())
+		return false;
+	bool named = false;
+	for(const auto &rule : m_triggers) {
+		for(const auto &op : rule.conditions)
+			named |= ciEquals(op.p1, tag);
+		for(const auto &op : rule.actions)
+			named |= ciEquals(op.p1, tag);
 	}
+	if(!named)
+		return false;
+	auto it = m_object_states.find(tag);
+	int cur = it == m_object_states.end() ? 1 : it->second;
+	m_object_states[tag] = cur ? 0 : 1;
+	return true;
+}
+
+bool TriggerVM::scriptTogglesExitGridsOn() const {
+	for(const auto &rule : m_triggers)
+		for(const auto &op : rule.actions)
+			if(ciEquals(op.name, "Toggle Exit Grids") && op.v != 0)
+				return true;
+	return false;
+}
+
+vector<Entity *> TriggerVM::conditionSubjects(const TriggerOp &op, World &world,
+											  SinglePlayerMode &sp, bool second) const {
+	vector<Entity *> out;
+	string lo = toLower(op.name);
+	const string &spec = second ? op.p2 : op.p1;
+	auto addPcs = [&]() {
+		for(int i = 0; i < sp.pcCount(); i++)
+			if(const PlayableCharacter *p = sp.pcAt(i))
+				if(Actor *a = world.refEntity<Actor>(p->entityRef()))
+					out.push_back(a);
+	};
+	if(lo == "quantity - team") {
+		Maybe<int> team =
+			world.factions().isValid() ? world.factions().findTeam(spec) : Maybe<int>();
+		if(!team)
+			if(auto idx = parseIndexedRef(spec, "team_"); idx && world.factions().isValid())
+				team = idx;
+		int fac = parseFactionSpec(spec, 2);
+		for(int n = 0; n < world.entityCount(); n++) {
+			Actor *a = world.refEntity<Actor>(n);
+			if(!a)
+				continue;
+			if(team) {
+				bool is_pc = a->retailTeam() < 0 && sp.isValidIndex(sp.findPC(a->ref()));
+				int t = a->retailTeam() >= 0 ? a->retailTeam() :
+						is_pc				 ? world.factions().squadTeam() :
+						a->factionId() != 0	 ? world.factions().teamOf(a->factionId()).orElse(-1) :
+											   -1;
+				if(t == *team)
+					out.push_back(a);
+			} else if(factionMatches(world, fac, a->factionId()))
+				out.push_back(a);
+		}
+		return out;
+	}
+	if(lo == "quantity - player kills") {
+		for(int n = 0; n < world.entityCount(); n++)
+			if(Actor *a = world.refEntity<Actor>(n); a && hostileToSquad(world, a->factionId()))
+				out.push_back(a);
+		return out;
+	}
+	if(lo == "can see") {
+		if(spec.empty() && !second)
+			return out;
+		if(isHumanPlayerRef(spec) && !spec.empty()) {
+			addPcs();
+			return out;
+		}
+		for(Actor *a : collectActorsForSpec(world, sp, spec, true))
+			out.push_back(a);
+		return out;
+	}
+	if((lo == "quantity - player" || lo == "all alive at exit grid") && isHumanPlayerRef(spec)) {
+		addPcs();
+		return out;
+	}
+	for(int n = 0; n < world.entityCount(); n++) {
+		Actor *a = world.refEntity<Actor>(n);
+		if(!a)
+			continue;
+		if(spec.empty() ? hostileToSquad(world, a->factionId()) : actorMatchesTag(a, spec))
+			out.push_back(a);
+	}
+	forEachBreakable(world, spec, [&](Breakable &b) { out.push_back(&b); });
+	return out;
+}
+
+bool TriggerVM::setterSatisfies(const TriggerOp &setter, const TriggerOp &cond, World &world,
+								SinglePlayerMode &sp) const {
+	// Same value rule as the Set Variable action
+	int val = setter.v;
+	string p2_lo = toLower(setter.p2);
+	if(p2_lo == "t" || p2_lo == "true" || p2_lo == "yes" || p2_lo == "on")
+		val = 1;
+	else if(p2_lo == "f" || p2_lo == "false" || p2_lo == "no" || p2_lo == "off")
+		val = 0;
+	TriggerVM copy;
+	copy.m_vars = m_vars;
+	copy.m_vars[setter.p1] = val;
+	return copy.evalCondition(cond, world, sp);
 }
 
 } // namespace game

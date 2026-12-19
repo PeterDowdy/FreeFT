@@ -1,3 +1,11 @@
+HISTORICAL - RETIRED PLAN
+This is the development plan of FreeFT's own game by its original author (Krzysztof Jakubowski),
+partly in Polish, with the issue files in plan/issues/ (finished ones in plan/issues/finished/).
+This fork no longer follows it: it is a retail-exact port of Fallout Tactics 1.27, and its goal
+is to match retail, not to add FreeFT features. Kept for reference only. Current state:
+readme.md; known differences from retail: docs/retail-parity.md.
+===================================================================================================
+
 0. Random stuff
  - Alpha release
    issues/15-alpha_release.txt

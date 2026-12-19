@@ -791,7 +791,9 @@ vector<NaviMap::PathNode> NaviMap::findPath(const int2 &start, const int2 &end, 
 			vector<PathNode> other = findPath(out[n].point, out[n + 3].point, out[n].quad_id,
 											  out[n + 3].quad_id, false, filter_collider);
 
-			if(!other.empty()) {
+			// A single-node path (out[n] and out[n + 3] at the same point) would make the
+			// insert range below negative (heap corruption seen in sp_test --endings mission03)
+			if(other.size() >= 2) {
 				ASSERT(other.front().point == out[n].point &&
 					   other.back().point == out[n + 3].point);
 
@@ -821,13 +823,14 @@ bool NaviMap::findPath(vector<int3> &out, const int3 &start_in, const int3 &end_
 	int3 start = start_in;
 	int3 end = end_in;
 	int start_id = findQuad(start, filter_collider);
-	if(start_id == -1) {
-		for(int r = 1; r <= 4 && start_id == -1; r++) {
+	// Units placed slightly below the floor (retail spawn heights) start one step up
+	for(int dy = 0; dy <= 1 && start_id == -1; dy++) {
+		for(int r = dy ? 0 : 1; r <= 4 && start_id == -1; r++) {
 			for(int dz = -r; dz <= r && start_id == -1; dz++) {
 				for(int dx = -r; dx <= r && start_id == -1; dx++) {
 					if(std::abs(dx) != r && std::abs(dz) != r)
 						continue;
-					int3 cand(start.x + dx, start.y, start.z + dz);
+					int3 cand(start.x + dx, start.y + dy, start.z + dz);
 					int q = findQuad(cand, filter_collider);
 					if(q != -1) {
 						start_id = q;

@@ -164,6 +164,8 @@ class Entity : public EntityWorldProxy {
 	virtual FlagsType flags() const = 0;
 	virtual EntityId typeId() const = 0;
 	virtual bool renderAsOverlay() const { return false; }
+	// Retail per-entity segment colours (sprite_colors.h); null = sprite palettes as stored
+	virtual const SpriteColors *spriteColors() const { return nullptr; }
 
 	virtual void addToRender(SceneRenderer &, Color color = ColorId::white) const;
 	virtual void interact(const Entity *interactor) {}
@@ -204,6 +206,8 @@ class Entity : public EntityWorldProxy {
 	virtual void onPickupEvent() {}
 
 	void playSequence(int seq_id, bool handle_events = true);
+	// Jumps to the last frame of the current sequence (no frame events are triggered).
+	void finishSequence();
 
 	// you shouldn't call playAnimation from this method
 	virtual void onAnimFinished() {}

@@ -46,6 +46,8 @@ class ThinkingEntity : public Entity {
 
 	template <class TAI, class... Args> void attachAI(World *world, const Args &...args);
 	void detachAI();
+	// Called before a new current order gets its init_order event
+	virtual void onOrderStart() {}
 	Brain *AI() const;
 
 	bool setOrder(Order *order, bool force = false);
@@ -66,6 +68,15 @@ class ThinkingEntity : public Entity {
 	virtual bool isDying() const = 0;
 	virtual bool isDead() const = 0;
 	virtual int factionId() const { return -1; }
+	virtual void setFactionId(int) {}
+
+	// Retail Player index and Team of converted maps (catalogue §5f.2 / §5g.2); -1 if none.
+	// Kept for friendly (faction 0) actors too, so that "Set Team Alignment Matrix" and
+	// "Change Team" can re-sign them later (World::setTeamAlignment / World::setRetailTeam).
+	int retailPlayer() const { return m_retail_player; }
+	int retailTeam() const { return m_retail_team; }
+	void setRetailPlayer(int player) { m_retail_player = player; }
+	void setRetailTeam(int team) { m_retail_team = team; }
 
   protected:
 	void think() override;
@@ -86,6 +97,8 @@ class ThinkingEntity : public Entity {
 	POrder m_order;
 	vector<POrder> m_following_orders;
 	PBrain m_ai;
+
+	int m_retail_player = -1, m_retail_team = -1;
 
 	vector<float3> m_aiming_points;
 	vector<float3> m_aiming_lines;

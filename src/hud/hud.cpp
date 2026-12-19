@@ -79,7 +79,9 @@ bool Hud::onInput(const InputEvent &event) { return false; }
 bool Hud::onEvent(const HudEvent &event) {
 	if(event.type == HudEvent::layer_changed) {
 		DASSERT(event.value >= layer_none && event.value < layer_count);
-		if(event.value == layer_character && m_is_single_player) {
+		// CHR opens the retail char screen in a net game too (panel 3, no MP gate: 0x471aa0(3));
+		// FreeFT's class panel (HudCharacter) is not shown there any more (mp12)
+		if(event.value == layer_character && (m_is_single_player || m_is_net_client)) {
 			m_selected_layer = layer_none;
 			m_char_sheet_requested = true;
 			return true;
@@ -111,8 +113,14 @@ bool Hud::onEvent(const HudEvent &event) {
 	} else if(event.type == HudEvent::swap_hands) {
 		m_swap_hands_requested = true;
 		return true;
+	} else if(event.type == HudEvent::use_hand) {
+		m_use_hand_request = event.value;
+		return true;
 	} else if(event.type == HudEvent::ai_stance_changed) {
 		m_ai_stance_request = event.value;
+		return true;
+	} else if(event.type == HudEvent::sentry_threshold) {
+		m_sentry_threshold_request = true;
 		return true;
 	} else if(event.type == HudEvent::toggle_radar) {
 		m_toggle_radar_requested = true;
@@ -172,12 +180,24 @@ bool Hud::consumeSwapHandsRequest() {
 	return requested;
 }
 
+int Hud::consumeUseHandRequest() {
+	int out = m_use_hand_request;
+	m_use_hand_request = -1;
+	return out;
+}
+
 bool Hud::consumeAiStanceRequest(int &out_stance) {
 	if(m_ai_stance_request < 0)
 		return false;
 	out_stance = m_ai_stance_request;
 	m_ai_stance_request = -1;
 	return true;
+}
+
+bool Hud::consumeSentryThresholdRequest() {
+	bool requested = m_sentry_threshold_request;
+	m_sentry_threshold_request = false;
+	return requested;
 }
 
 bool Hud::consumeToggleRadarRequest() {
@@ -194,7 +214,20 @@ bool Hud::consumeUseItemRequest(game::Item &out_item) {
 	return true;
 }
 
+bool Hud::isDraggingItem() const {
+	auto *inv = dynamic_cast<const HudInventory *>(m_layers[layer_inventory].get());
+	return inv && inv->isVisible() && inv->isDraggingItem();
+}
+
 void Hud::showLayer(int layer_id) { handleEvent(HudEvent::layer_changed, layer_id); }
+
+// Retail H = {help}: shows the Quick Keys page (help.txt)
+void Hud::showQuickKeys() {
+	if(m_selected_layer != layer_options)
+		showLayer(layer_options);
+	if(auto *opts = dynamic_cast<HudOptions *>(m_layers[layer_options].get()))
+		opts->setPage(HudOptions::Page::quick_keys);
+}
 
 void Hud::onResize(const int2 &window_size) {
 	if(window_size.x <= 0 || window_size.y <= 0)
@@ -269,6 +302,8 @@ void Hud::onUpdate(double time_diff) {
 	}
 
 	m_main_panel->setCurrentLayer(m_selected_layer);
+	if(auto *inv = dynamic_cast<HudInventory *>(m_layers[layer_inventory].get()))
+		inv->setHandBays(m_main_panel->weaponBayRect(0), m_main_panel->weaponBayRect(1));
 }
 
 void Hud::setVisible(bool is_visible, bool animate) {
@@ -284,6 +319,7 @@ bool Hud::isVisible() const { return m_main_panel->isVisible(); }
 
 void Hud::setWorld(game::PWorld world) {
 	m_is_single_player = world && world->mode() == World::Mode::single_player;
+	m_is_net_client = world && world->mode() == World::Mode::client;
 	m_main_panel->setWorld(world);
 	for(auto &layer : m_layers)
 		layer->setWorld(world);

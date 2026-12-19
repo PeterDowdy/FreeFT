@@ -137,13 +137,14 @@ void Entity::addToRender(SceneRenderer &out, Color color) const {
 	bool as_overlay = renderAsOverlay();
 
 	FRect tex_rect;
-	auto tex = m_sprite.getFrame(m_seq_idx, m_frame_idx, m_dir_idx, tex_rect);
+	const SpriteColors *colors = spriteColors();
+	auto tex = m_sprite.getFrame(m_seq_idx, m_frame_idx, m_dir_idx, tex_rect, colors);
 	bool added = out.add(tex, rect, m_pos, bbox, color, tex_rect, as_overlay);
 
 	if(added && m_oseq_idx != -1 && m_oframe_idx != -1) {
 		//TODO: overlay may be visible, while normal sprite is not!
 		rect = m_sprite.getRect(m_oseq_idx, m_oframe_idx, m_dir_idx);
-		auto ov_tex = m_sprite.getFrame(m_oseq_idx, m_oframe_idx, m_dir_idx, tex_rect);
+		auto ov_tex = m_sprite.getFrame(m_oseq_idx, m_oframe_idx, m_dir_idx, tex_rect, colors);
 		out.add(ov_tex, rect, m_pos, bbox, color, tex_rect, true);
 	}
 
@@ -206,6 +207,15 @@ void Entity::playSequence(int seq_idx, bool handle_events) {
 		m_dir_idx = m_sprite.findDir(m_seq_idx, m_dir_angle);
 		m_is_seq_looped = m_sprite.isSequenceLooped(seq_idx);
 	}
+}
+
+void Entity::finishSequence() {
+	int frame_count = m_sprite.frameCount(m_seq_idx);
+	for(int idx = m_frame_idx + 1; idx < frame_count; idx++)
+		if(m_sprite.frame(m_seq_idx, idx).id >= 0)
+			m_frame_idx = idx;
+	m_oframe_idx = -1;
+	m_is_seq_finished = true;
 }
 
 void Entity::nextFrame() {

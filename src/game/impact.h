@@ -8,6 +8,8 @@
 
 namespace game {
 
+class Actor;
+
 DEFINE_ENUM(ImpactType, ranged, melee, area,
 			area_safe // Safe for spawner
 );
@@ -33,6 +35,11 @@ class Impact : public EntityImpl<Impact, ImpactProto, EntityId::impact> {
 	void addToRender(SceneRenderer &out, Color color) const override;
 
 	FlagsType flags() const override { return Flags::impact | Flags::dynamic_entity; }
+
+	// Retail special damage (knockover / stun / poison / radiation); also used by placed traps
+	// knockover_mult: the attack mode's retail "KnockOver Multiplier" (1 for traps / breakables)
+	static void applySpecialDamage(Actor *, SpecialDamage, float damage, const float3 &force,
+								   float knockover_mult = 1.0f);
 
   protected:
 	void onAnimFinished() override;

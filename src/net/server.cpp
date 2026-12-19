@@ -34,8 +34,8 @@ using namespace net;
 namespace net {
 
 static bool isValidGameModeName(const string &mode) {
-	return mode == "deathmatch" || mode == "team_deathmatch" || mode == "skirmish" ||
-		   mode == "ctf" || mode == "assault" || mode == "scavenger";
+	return mode == "auto" || mode == "deathmatch" || mode == "team_deathmatch" ||
+		   mode == "skirmish" || mode == "ctf" || mode == "assault" || mode == "scavenger";
 }
 
 static u64 hashEntityBytes(CSpan<char> data) {
@@ -65,10 +65,15 @@ static string ipToString(u32 ip) {
 	return string(buf);
 }
 
-ServerConfig::ServerConfig()
-	: m_console_mode(false), m_game_mode_name("deathmatch"), m_port(0), m_max_players(16),
-	  m_squad_size(1), m_time_limit(600.0f), m_score_limit(0), m_friendly_fire(false),
-	  m_turn_based(false), m_point_budget(5000) {}
+ServerConfig::ServerConfig() : m_console_mode(false), m_port(0), m_max_players(16) {}
+
+string ServerConfig::resolvedGameMode() const {
+	if(m_game_mode_name != "auto")
+		return m_game_mode_name;
+	if(const auto *info = game::findMpMap(m_map_name))
+		return game::mpModeForGameType(info->type);
+	return "deathmatch";
+}
 
 ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 	if(auto attrib = node.tryAttrib("max_players"))
@@ -81,20 +86,21 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 		m_password = attrib;
 	if(auto attrib = node.tryAttrib("mode")) {
 		string mode(attrib);
-		m_game_mode_name = isValidGameModeName(mode) ? mode : "deathmatch";
+		m_game_mode_name = isValidGameModeName(mode) ? mode : "auto";
 	}
 	if(auto attrib = node.tryAttrib("squad_size"))
 		m_squad_size = clamp(fromString<int>(attrib), 1, 6);
-	if(auto attrib = node.tryAttrib("time_limit"))
-		m_time_limit = clamp(fromString<float>(attrib), 60.0f, 7200.0f);
+	if(auto attrib = node.tryAttrib("time_limit")) // 0 = until all enemy squads are defeated
+		m_time_limit = clamp(fromString<float>(attrib), 0.0f, 7200.0f);
 	if(auto attrib = node.tryAttrib("score_limit"))
 		m_score_limit = clamp(fromString<int>(attrib), 0, 1000);
-	if(auto attrib = node.tryAttrib("friendly_fire"))
-		m_friendly_fire = fromString<bool>(attrib);
 	if(auto attrib = node.tryAttrib("turn_based"))
 		m_turn_based = fromString<bool>(attrib);
 	if(auto attrib = node.tryAttrib("point_budget"))
 		m_point_budget = clamp(fromString<int>(attrib), 500, 100000);
+	if(auto attrib = node.tryAttrib("local_admin"))
+		m_local_admin = fromString<bool>(attrib);
+	m_options.load(node);
 	if(auto attrib = node.tryAttrib("map_name"))
 		m_map_name = attrib;
 	if(auto attrib = node.tryAttrib("name"))
@@ -105,6 +111,37 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 		m_server_name.append(4 - m_server_name.size(), '_');
 	else if(m_server_name.size() > 20)
 		m_server_name.resize(20);
+}
+
+game::MpGameSetup ServerConfig::gameSetup() const {
+	game::MpGameSetup out;
+	out.map_name = m_map_name;
+	out.game_mode = m_game_mode_name;
+	out.server_name = m_server_name;
+	out.password = m_password;
+	out.max_players = m_max_players;
+	out.squad_size = m_squad_size;
+	out.time_limit = m_time_limit;
+	out.score_limit = m_score_limit;
+	out.turn_based = m_turn_based;
+	out.point_budget = m_point_budget;
+	out.options = m_options;
+	return out;
+}
+
+void ServerConfig::applyGameSetup(const game::MpGameSetup &setup) {
+	if(!setup.map_name.empty())
+		m_map_name = setup.map_name;
+	m_game_mode_name = isValidGameModeName(setup.game_mode) ? setup.game_mode : "auto";
+	m_server_name = setup.server_name;
+	m_password = setup.password;
+	m_max_players = clamp(setup.max_players, 2, 32);
+	m_squad_size = setup.squad_size;
+	m_time_limit = setup.time_limit;
+	m_score_limit = setup.score_limit;
+	m_turn_based = setup.turn_based;
+	m_point_budget = setup.point_budget;
+	m_options = setup.options;
 }
 
 bool ServerConfig::isValid() const { return !m_server_name.empty() && !m_map_name.empty(); }
@@ -120,15 +157,16 @@ void ServerConfig::save(XmlNode &node) {
 	node.addAttrib("squad_size", m_squad_size);
 	node.addAttrib("time_limit", m_time_limit);
 	node.addAttrib("score_limit", m_score_limit);
-	node.addAttrib("friendly_fire", m_friendly_fire);
 	node.addAttrib("turn_based", m_turn_based);
 	node.addAttrib("point_budget", m_point_budget);
+	node.addAttrib("local_admin", m_local_admin);
+	m_options.save(node);
 }
 
 Server::Server(const ServerConfig &config)
 	: LocalHost(Address(config.m_port)), m_config(config), m_game_mode(nullptr) {
 	if(!isValidGameModeName(m_config.m_game_mode_name))
-		m_config.m_game_mode_name = "deathmatch";
+		m_config.m_game_mode_name = "auto";
 	m_config.m_squad_size = clamp(m_config.m_squad_size, 1, 6);
 	m_config.m_max_players = clamp(m_config.m_max_players, 1, (int)max_remote_hosts);
 	m_config.m_point_budget = clamp(m_config.m_point_budget, 500, 100000);
@@ -137,7 +175,7 @@ Server::Server(const ServerConfig &config)
 	initLanDiscovery();
 	printf("Creating server: %s (map: %s, mode: %s, squad: %d, turn_based: %s, budget: %d)\n",
 		   m_config.m_server_name.c_str(), m_config.m_map_name.c_str(),
-		   m_config.m_game_mode_name.c_str(), m_config.m_squad_size,
+		   m_config.resolvedGameMode().c_str(), m_config.m_squad_size,
 		   m_config.m_turn_based ? "on" : "off", m_config.m_point_budget);
 }
 
@@ -201,6 +239,16 @@ bool Server::kickClient(int client_id, const string &reason) {
 		   reason.empty() ? "Kicked by admin" : reason.c_str());
 	disconnectClient(client_id);
 	return true;
+}
+
+bool Server::isLocalAdmin(int client_id) const {
+	if(!m_config.m_local_admin || client_id < 0 || client_id >= (int)m_clients.size())
+		return false;
+	const ClientInfo &client = m_clients[client_id];
+	if(!client.isValid() || client.host_id < 0 || client.host_id >= numRemoteHosts())
+		return false;
+	const RemoteHost *host = getRemoteHost(client.host_id);
+	return host && host->address().ip == ((127u << 24) | 1u);
 }
 
 bool Server::banClient(int client_id, const string &reason) {
@@ -359,6 +407,7 @@ void Server::pollLanDiscovery() {
 		status.num_players = numActiveClients();
 		status.max_players = maxPlayers();
 		status.is_passworded = !m_config.m_password.empty();
+		status.custom_chars = m_config.m_options.custom_chars;
 		status.game_mode = m_game_mode->typeId();
 		status.save(payload);
 
@@ -422,7 +471,7 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 
 			auto temp = memorySaver();
 			encodeInt(temp, client_id);
-			LevelInfoChunk{m_world->mapName(), m_world->gameModeId()}.save(temp);
+			LevelInfoChunk{m_world->mapName(), m_world->gameModeId(), m_world->levelChecksum()}.save(temp);
 			host.enqueChunk(temp.data(), ChunkType::join_accept, 0);
 
 			printf("Client connected (%d / %d): %s (%s)\n", numActiveClients(), maxPlayers(),
@@ -580,6 +629,8 @@ void Server::beginFrame() {
 
 	double time = getTime();
 	m_current_time = time;
+	if(m_reload_pending)
+		reloadLevel();
 
 	LocalHost::receive();
 	pollLanDiscovery();
@@ -674,6 +725,7 @@ void Server::finishFrame() {
 		chunk.num_players = numActiveClients();
 		chunk.max_players = maxPlayers();
 		chunk.is_passworded = !m_config.m_password.empty();
+		chunk.custom_chars = m_config.m_options.custom_chars;
 		chunk.game_mode = m_game_mode->typeId();
 		out << LobbyChunkId::server_status;
 		chunk.save(out);
@@ -687,10 +739,14 @@ void Server::setWorld(PWorld world) {
 	if(!world)
 		return;
 
-	world->assignGameMode<DeathMatchServer>(m_config.m_game_mode_name, m_config.m_squad_size,
-											(double)m_config.m_time_limit, m_config.m_score_limit,
-											m_config.m_friendly_fire, m_config.m_turn_based,
-											m_config.m_point_budget);
+	m_config.m_map_name = world->mapName();
+	world->assignGameMode<DeathMatchServer>(
+		m_config.resolvedGameMode(), m_config.m_squad_size, (double)m_config.m_time_limit,
+		m_config.m_score_limit, m_config.m_options.friendly_fire > 0, m_config.m_turn_based,
+		m_config.m_point_budget);
+	if(auto *dms = dynamic_cast<DeathMatchServer *>(world->gameMode()))
+		dms->setOptions(m_config.m_options);
+	setPacketsPerFrame(m_config.m_options.bandwidth);
 
 	//TODO send level_info to clients
 	m_world = world;
@@ -701,9 +757,74 @@ void Server::setWorld(PWorld world) {
 			return ban ? banClient(client_id, reason) : kickClient(client_id, reason);
 		});
 		dm->setUnbanCallback([this](const string &ip) { return unbanIp(ip); });
+		dm->setIsAdminCallback([this](int client_id) { return isLocalAdmin(client_id); });
+		dm->setPasswordCallback([this](const string &pass) {
+			m_config.m_password = pass;
+			printf("Server password %s\n", pass.empty() ? "removed" : "changed");
+		});
+		// Retail game_setup (hosted games): the host's Mission / Options / Host settings and
+		// Start Game, which reloads the mission
+		dm->setGameSetup(m_config.gameSetup(), m_config.m_local_admin);
+		dm->setSetupCallback([this](const game::MpGameSetup &setup) {
+			m_config.applyGameSetup(setup);
+			setPacketsPerFrame(m_config.m_options.bandwidth);
+			printf("Game setup changed: %s (%s)\n", m_config.m_map_name.c_str(),
+				   m_config.resolvedGameMode().c_str());
+		});
+		dm->setStartCallback([this]() { requestLevelReload(); });
 	}
 
 	m_config.m_map_name = m_world ? m_world->mapName() : "";
+}
+
+void Server::reloadLevel() {
+	m_reload_pending = false;
+	if(!m_world)
+		return;
+	// Only the retail MP missions (data/mp_maps.xml) or the current map can be chosen
+	if(m_config.m_map_name != m_world->mapName() && !game::findMpMap(m_config.m_map_name)) {
+		printf("Error: Map '%s' is not a multiplayer mission\n", m_config.m_map_name.c_str());
+		m_config.m_map_name = m_world->mapName();
+	}
+	DeathMatchServer::Carry carry;
+	if(auto *old_dm = dynamic_cast<DeathMatchServer *>(m_game_mode))
+		carry = old_dm->exportCarry();
+	PWorld old_world = m_world;
+	old_world->setReplicator(nullptr);
+	m_game_mode = nullptr;
+	PWorld world(new World(m_config.m_map_name, World::Mode::server));
+	setWorld(world);
+	if(auto *dm = dynamic_cast<DeathMatchServer *>(m_game_mode))
+		dm->importCarry(std::move(carry));
+	m_replication_list.clear();
+	m_level_reloads++;
+
+	auto temp = memorySaver();
+	LevelInfoChunk{m_world->mapName(), m_world->gameModeId(), m_world->levelChecksum()}.save(temp);
+	for(int n = 0; n < (int)m_clients.size(); n++) {
+		ClientInfo &client = m_clients[n];
+		bool joined = client.mode == ClientMode::connected ||
+					  (client.mode == ClientMode::connecting && client.is_loading_level);
+		if(!client.isValid() || !joined || client.host_id >= numRemoteHosts())
+			continue;
+		RemoteHost *host = getRemoteHost(client.host_id);
+		if(!host)
+			continue;
+		// The client reloads the map and answers level_loaded, as after join_accept
+		client.mode = ClientMode::connecting;
+		client.is_loading_level = true;
+		client.update_map.resize(m_world->entityCount() * 2);
+		client.update_map.fill(false);
+		client.entity_hashes.assign(m_world->entityCount() * 2, 0);
+		client.entity_hash_valid.assign(m_world->entityCount() * 2, 0);
+		for(int e = 0; e < m_world->entityCount(); e++)
+			if(m_world->refEntity(e))
+				client.update_map[e] = true;
+		// Channel 1: after the old world's messages
+		host->enqueChunk(temp.data(), ChunkType::level_info, 1);
+	}
+	printf("Level reloaded: %s (%s)\n", m_config.m_map_name.c_str(),
+		   m_config.resolvedGameMode().c_str());
 }
 
 void Server::replicateEntity(int entity_id) { m_replication_list.emplace_back(entity_id); }

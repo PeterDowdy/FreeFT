@@ -38,30 +38,48 @@ bool Actor::handleOrder(DropItemOrder &order, EntityEvent event, const EntityEve
 	return true;
 }
 
-EquipItemOrder::EquipItemOrder(Item item) : m_item(item) {}
+EquipItemOrder::EquipItemOrder(Item item, int hand, int count)
+	: m_item(item), m_hand(hand), m_count(count) {}
 
-EquipItemOrder::EquipItemOrder(MemoryStream &sr) : OrderImpl(sr), m_item(sr) {}
+EquipItemOrder::EquipItemOrder(MemoryStream &sr) : OrderImpl(sr), m_item(sr) {
+	m_hand = decodeInt(sr);
+	m_count = decodeInt(sr);
+}
 
 void EquipItemOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
 	m_item.save(sr);
+	encodeInt(sr, m_hand);
+	encodeInt(sr, m_count);
 }
 
 bool Actor::handleOrder(EquipItemOrder &order, EntityEvent event, const EntityEventParams &params) {
+	if(order.m_item.isDummy()) {
+		// Hand selection (retail swapHands / useHand: no animation, no AP)
+		if(event == EntityEvent::init_order && order.m_hand >= 0 &&
+		   order.m_hand < ActorInventory::num_hands)
+			m_inventory.setActiveHand(order.m_hand);
+		return false;
+	}
+
 	ItemType item_type = order.m_item.type();
+	int hand = order.m_hand >= 0 && order.m_hand < ActorInventory::num_hands ?
+				   order.m_hand :
+				   m_inventory.activeHand();
 
 	if(item_type == ItemType::ammo) {
 		if(event == EntityEvent::init_order) {
 			int item_id = m_inventory.find(order.m_item);
 			if(item_id == -1)
 				return false;
-			if(m_inventory.ammo().item == order.m_item &&
-			   m_inventory.ammo().count >= m_inventory.weapon().maxAmmo())
+			Weapon weapon = m_inventory.handWeapon(hand);
+			auto loaded = m_inventory.handAmmo(hand);
+			if(loaded.item == order.m_item && loaded.count >= weapon.maxAmmo())
 				return false;
-			int count = min(m_inventory.weapon().maxAmmo(), m_inventory[item_id].count);
-			if(count)
-				m_inventory.equip(item_id, count);
-			replicateSound(m_inventory.weapon().soundId(WeaponSoundType::reload), pos());
+			int count = min(weapon.maxAmmo(), m_inventory[item_id].count);
+			if(count && !m_inventory.equipHand(item_id, hand, count))
+				return false;
+			replicateSound(weapon.soundId(WeaponSoundType::reload), pos());
 			animate(Action::magic);
 		}
 		if(event == EntityEvent::anim_finished)
@@ -75,46 +93,58 @@ bool Actor::handleOrder(EquipItemOrder &order, EntityEvent event, const EntityEv
 
 	if(item_type == ItemType::armour && m_inventory.armour() == order.m_item)
 		return false;
-	if(item_type == ItemType::weapon && m_inventory.weapon() == order.m_item)
+	if(item_type == ItemType::weapon && m_inventory.handItem(hand) == order.m_item &&
+	   Weapon(order.m_item).maxAmmo() > 0)
 		return false;
 
-	if(event == EntityEvent::init_order) {
-		if(item_type == ItemType::weapon) {
-			m_inventory.equip(item_id);
-			//TODO: maybe we should make sure that animation will be properly updated for a new weapon
-			return false;
-		}
+	if(item_type != ItemType::armour) {
+		// Weapons and other items go into a hand at once
+		if(event == EntityEvent::init_order)
+			m_inventory.equipHand(item_id, hand, max(1, order.m_count));
+		//TODO: maybe we should make sure that animation will be properly updated for a new weapon
+		return false;
+	}
 
+	if(event == EntityEvent::init_order) {
+		// Retail put-in-slot (Actor vfunc 0x4f8 = 0x5546b0): only the armour slot (2) runs
+		// CanUseItem (0x570) first and refuses the item (body type, ST requirement, broken);
+		// hand slots take any item, which then shows red in its bay and cannot be used
+		if(retailCanUse(order.m_item, RetailUseParams::not_held) != RetailUseReason::ok)
+			return false;
 		//TODO: magic_hi animation when object to be picked up is high enough
-		animate(item_type == ItemType::armour ? Action::magic_low : Action::magic);
+		animate(Action::magic_low);
 	}
 	if(event == EntityEvent::anim_finished) {
-		int count = 1;
-		if(count) {
-			m_inventory.equip(item_id, count);
-		}
-		if(item_type == ItemType::armour)
-			updateArmour();
+		m_inventory.equip(item_id, 1);
+		updateArmour();
 		return false;
 	}
 
 	return true;
 }
 
-UnequipItemOrder::UnequipItemOrder(ItemType item_type) : m_item_type(item_type) {}
+UnequipItemOrder::UnequipItemOrder(ItemType item_type, int hand)
+	: m_item_type(item_type), m_hand(hand) {}
 
-UnequipItemOrder::UnequipItemOrder(MemoryStream &sr) : OrderImpl(sr) { sr >> m_item_type; }
+UnequipItemOrder::UnequipItemOrder(MemoryStream &sr) : OrderImpl(sr) {
+	sr >> m_item_type;
+	m_hand = decodeInt(sr);
+}
 
 void UnequipItemOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
 	sr << m_item_type;
+	encodeInt(sr, m_hand);
 }
 
 bool Actor::handleOrder(UnequipItemOrder &order, EntityEvent event,
 						const EntityEventParams &params) {
 	if(event == EntityEvent::init_order) {
-		if(order.m_item_type == ItemType::weapon) {
-			m_inventory.unequip(order.m_item_type);
+		if(order.m_item_type == ItemType::weapon || order.m_item_type == ItemType::other) {
+			int hand = order.m_hand >= 0 && order.m_hand < ActorInventory::num_hands ?
+						   order.m_hand :
+						   m_inventory.activeHand();
+			m_inventory.unequipHand(hand);
 			return false;
 		}
 		// TODO: play only half of the sound and then blend out?

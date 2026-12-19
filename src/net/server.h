@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/entity.h"
+#include "game/mp_options.h"
 #include "game/world.h"
 #include "net/base.h"
 #include "net/host.h"
@@ -23,14 +24,25 @@ class ServerConfig {
 	string m_map_name;
 	string m_server_name;
 	string m_password;
-	string m_game_mode_name = "deathmatch";
+	// "auto": the game type declared by the map's retail <mph> header
+	string m_game_mode_name = "auto";
 	int m_port, m_max_players;
-	int m_squad_size = 1;
-	float m_time_limit = 600.0f;
-	int m_score_limit = 0;
-	bool m_friendly_fire = false;
+	// Retail defaults (core/bos.cfg): net.maxSquadMembers 6, net.gameTimeLimit 900 (0 = none),
+	// net.pointsLimit 3, net.gamePoints 10000 per character (1.27)
+	int m_squad_size = 6;
+	float m_time_limit = 900.0f;
+	int m_score_limit = 3;
 	bool m_turn_based = false;
-	int m_point_budget = 5000;
+	// Clients connecting from 127.0.0.1 may use host commands (set by the GUI HOST dialog)
+	bool m_local_admin = false;
+	int m_point_budget = game::mp_default_game_points;
+	game::MpServerOptions m_options;
+
+	// Resolves "auto" against the map header (FreeFT "deathmatch" for maps without one)
+	string resolvedGameMode() const;
+	// The game_setup view of the config and its inverse (the port is kept)
+	game::MpGameSetup gameSetup() const;
+	void applyGameSetup(const game::MpGameSetup &);
 };
 
 class Server : public net::LocalHost, game::Replicator {
@@ -73,6 +85,7 @@ class Server : public net::LocalHost, game::Replicator {
 	void disconnectClient(int client_id);
 	bool kickClient(int client_id, const string &reason = "");
 	bool banClient(int client_id, const string &reason = "");
+	bool isLocalAdmin(int client_id) const;
 	bool unbanIp(const string &ip);
 	bool isIpBanned(u32 ip) const;
 	const vector<string> &bannedIps() const { return m_banned_ips; }
@@ -86,6 +99,11 @@ class Server : public net::LocalHost, game::Replicator {
 
 	void setWorld(game::PWorld);
 	game::PWorld world() { return m_world; }
+	// Hosted game (retail): Start Game in game_setup reloads the mission with the host's
+	// settings. The world is replaced at the start of the next beginFrame(); every connected
+	// client gets a level_info chunk and reloads the map (the squads are carried over).
+	void requestLevelReload() { m_reload_pending = true; }
+	int levelReloads() const { return m_level_reloads; }
 
 	const ServerConfig &config() const { return m_config; }
 
@@ -95,6 +113,7 @@ class Server : public net::LocalHost, game::Replicator {
 	bool isEntityRelevant(int client_id, const game::Entity &entity) const;
 	void loadBans();
 	void saveBans() const;
+	void reloadLevel();
 	void initLanDiscovery();
 	void pollLanDiscovery();
 	void closeLanDiscovery();
@@ -113,6 +132,8 @@ class Server : public net::LocalHost, game::Replicator {
 	double m_lobby_timeout;
 	int m_lan_fd = -1;
 	size_t m_delta_skipped_updates = 0;
+	bool m_reload_pending = false;
+	int m_level_reloads = 0;
 };
 
 }

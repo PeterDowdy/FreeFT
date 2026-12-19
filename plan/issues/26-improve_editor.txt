@@ -1,3 +1,7 @@
+HISTORICAL - RETIRED: an issue of the plan for FreeFT's own game (see plan/main.txt). This fork is a
+retail-exact Fallout Tactics 1.27 port and does not follow this plan; kept for reference only.
+---------------------------------------------------------------------------------------------------
+
 - Moving entities around  3h  DONE
 - Placing triggers  2h  DONE
 - Showing / hiding triggers  1h

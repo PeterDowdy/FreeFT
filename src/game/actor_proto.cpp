@@ -148,6 +148,12 @@ ActorProto::ActorProto(const TupleParser &parser) : ProtoImpl(parser, true) {
 	speeds[3] = speed_vec.w;
 
 	hit_points = parser.get<float>("hit_points");
+	// Optional retail BaseAI `Nature` (tables/aitable.txt natures); empty = Default.
+	if constexpr(requires(const TupleParser &p) { p.has("ai_nature"); }) {
+		if(parser.has("ai_nature"))
+			if(const char *raw = parser.get("ai_nature"); raw && raw[0])
+				ai_nature = raw;
+	}
 }
 
 static const EnumMap<DeathId, const char *> s_death_names = {
@@ -260,6 +266,9 @@ void ActorArmourProto::initAnims() {
 
 	for(int c = 0; c < arraySize(m_climb_idx); c++) {
 		auto it = name_map.find(s_climb_names[c]);
+		// Retail sprites name them StandClimb / StandClimbup / StandClimbdown
+		if(it == name_map.end())
+			it = name_map.find(string("stand") + s_climb_names[c]);
 		m_climb_idx[c] = it == name_map.end() ? invalid_id : it->second;
 	}
 
@@ -269,10 +278,19 @@ void ActorArmourProto::initAnims() {
 				m_normal_idx[Action::walk][s][w] =
 					m_normal_idx[Action::walk][s][WeaponClass::unarmed];
 
+	// Minimal actors (retail TreadmillMan) have no stand animations, only the sprite's "default"
+	// sequence: idle in it (they can't walk or attack, but can be hit and die).
+	if(m_normal_idx[Action::idle][Stance::stand][WeaponClass::unarmed] == invalid_id)
+		if(auto it = name_map.find("default"); it != name_map.end())
+			for(auto s : all<Stance>)
+				for(auto w : all<WeaponClass>)
+					if(m_normal_idx[Action::idle][s][w] == invalid_id)
+						m_normal_idx[Action::idle][s][w] = it->second;
+
 	ASSERT(animId(Action::idle, Stance::stand, WeaponClass::unarmed) != -1);
 }
 
-int ActorArmourProto::climbAnimId(Action::Type action) {
+int ActorArmourProto::climbAnimId(Action::Type action) const {
 	DASSERT(action >= Action::climb && action <= Action::climb_down);
 
 	int anim_id = m_climb_idx[action - Action::climb];
@@ -281,6 +299,12 @@ int ActorArmourProto::climbAnimId(Action::Type action) {
 
 int ActorArmourProto::attackAnimId(AttackMode mode, Stance stance, WeaponClass weapon) const {
 	int anim_id = m_attack_idx[weapon][mode][stance];
+	// Retail weapons have several melee modes (swing + thrust, overload, jab ...) but sprites
+	// have one melee animation per weapon class: play that one for the other melee modes.
+	if(anim_id == invalid_id && isOneOf(mode, AttackMode::thrust, AttackMode::slash, AttackMode::swing))
+		for(auto alt : {AttackMode::slash, AttackMode::thrust, AttackMode::swing, AttackMode::punch})
+			if(m_attack_idx[weapon][alt][stance] != invalid_id)
+				return m_attack_idx[weapon][alt][stance];
 	return anim_id == invalid_id ? -1 : anim_id;
 }
 

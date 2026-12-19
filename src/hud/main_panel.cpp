@@ -4,16 +4,16 @@
 #include "hud/main_panel.h"
 #include "hud/button.h"
 #include "hud/char_icon.h"
-#include "hud/options.h"
 #include "hud/weapon.h"
 
 #include "game/actor.h"
+#include "game/combat_rules.h"
 #include "game/game_mode.h"
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "res_manager.h"
-#include "sys/config.h"
+#include "sys/locale.h"
 
 #include <cmath>
 #include <fwk/gfx/canvas_2d.h>
@@ -45,6 +45,7 @@ namespace {
 
 	struct RightButtonDef {
 		int id;
+		const char *help_key; // locale/gui/help_text.txt
 		const char *sp_label;
 		const char *mp_label;
 		const char *sp_tooltip;
@@ -53,39 +54,73 @@ namespace {
 	};
 
 	static const RightButtonDef s_right_buttons[] = {
-		{rbtn_skilldex, "SKL", "CLS", "Skilldex", "Class", layer_class},
-		{rbtn_inventory, "INV", "INV", "Inventory", "Inventory", layer_inventory},
-		{rbtn_character, "CHR", "CHR", "Character Screen", "Character Screen", layer_character},
-		{rbtn_pipboy, "PIP", "STS", "Pip-Boy", "Stats", layer_stats},
-		{rbtn_menu, "MNU", "MNU", "Menu (Esc)", "Menu (Esc)", layer_options},
+		{rbtn_skilldex, "skilldex", "SKL", "CLS", "Skilldex", "Class", layer_class},
+		{rbtn_inventory, "inventory", "INV", "INV", "Inventory", "Inventory", layer_inventory},
+		{rbtn_character, "character", "CHR", "CHR", "Character Screen", "Character Screen", layer_character},
+		{rbtn_pipboy, "pipboy", "PIP", "STS", "Pipboy 2000BE", "Stats", layer_stats},
+		{rbtn_menu, "menu", "MNU", "MNU", "Menu (Esc)", "Menu (Esc)", layer_options},
 	};
 
 	struct StanceButton {
 		Stance stance_id;
 		HudIcon icon_id;
+		const char *help_key;
 		const char *tooltip;
 	};
 
 	static const StanceButton s_stance_buttons[] = {
-		{Stance::stand, HudIcon::stance_stand, "Stand"},
-		{Stance::crouch, HudIcon::stance_crouch, "Crouch"},
-		{Stance::prone, HudIcon::stance_prone, "Prone"},
+		{Stance::stand, HudIcon::stance_stand, "stand", "Stand (Q)"},
+		{Stance::crouch, HudIcon::stance_crouch, "crouch", "Crouch (A)"},
+		{Stance::prone, HudIcon::stance_prone, "prone", "Prone (Z)"},
 	};
 
+	// Retail order top to bottom: Sentry Off (Sentry1), Defensive (Sentry2), Aggressive (Sentry3)
 	static const HudIcon s_ai_stance_icons[3] = {
-		HudIcon::sentry_aggressive,
-		HudIcon::sentry_defensive,
 		HudIcon::sentry_passive,
+		HudIcon::sentry_defensive,
+		HudIcon::sentry_aggressive,
 	};
 
+	static const char *s_ai_stance_help_keys[3] = {"sentry1", "sentry2", "sentry3"};
 	static const char *s_ai_stance_tooltips[3] = {
-		"Aggressive",
-		"Defensive",
-		"Passive",
+		"Sentry Mode Off (,)",
+		"Sentry Mode Defensive (.)",
+		"Sentry Mode Aggressive (/)",
+	};
+
+	// Sentry buttons: LMB selects the mode, RMB cycles the accuracy threshold
+	// (help_text right_accuracy "Right Click - Set accuracy threshold").
+	class HudSentryButton : public HudRadioButton {
+	  public:
+		using HudRadioButton::HudRadioButton;
+
+	  protected:
+		bool onInput(const InputEvent &event) override {
+			if(!isGreyed() && event.mouseButtonDown(InputButton::right) && isMouseOver(event)) {
+				playSound(m_click_sound);
+				handleEvent(this, HudEvent::sentry_threshold, m_id);
+				return true;
+			}
+			return HudRadioButton::onInput(event);
+		}
+	};
+
+	// Invisible hover zone that only carries a tooltip (e.g. the AP pip strip).
+	class HudTooltipZone : public HudButton {
+	  public:
+		using HudButton::HudButton;
+
+	  protected:
+		void onDraw(Canvas2D &) const override {}
+		bool onInput(const InputEvent &event) override {
+			if(event.isMouseOverEvent())
+				m_is_highlighted = isMouseOver(event);
+			return false;
+		}
 	};
 
 	static bool s_mp_aimed = false;
-	static int s_mp_ai_stance = 2;
+	static int s_mp_ai_stance = 0;
 
 	class HudBayIconButton : public HudClickButton {
 	  public:
@@ -166,18 +201,12 @@ namespace {
 
 	class HudTooltipOverlay : public HudWidget {
 	  public:
-		HudTooltipOverlay() : HudWidget(FRect(0.0f, 0.0f, 0.0f, 0.0f)) { refreshCache(); }
+		HudTooltipOverlay() : HudWidget(FRect(0.0f, 0.0f, 0.0f, 0.0f)) {}
 
 		void setSuppressed(bool suppressed) { m_suppressed = suppressed; }
 
-		void onUpdate(double) override {
-			uint32_t rev = HudOptions::keybindRevision();
-			if(rev != m_cached_revision)
-				refreshCache();
-		}
-
 		void onDraw(Canvas2D &out) const override {
-			if(m_suppressed || !m_show_tooltips || !parent())
+			if(m_suppressed || !parent())
 				return;
 			float panel_w = parent()->rect().width();
 			for(const auto &child : parent()->children()) {
@@ -191,20 +220,38 @@ namespace {
 		}
 
 	  private:
-		void refreshCache() {
-			m_cached_revision = HudOptions::keybindRevision();
-			m_show_tooltips = Config("game").show_tooltips;
-		}
-
-		uint32_t m_cached_revision = 0;
-		bool m_show_tooltips = true;
 		bool m_suppressed = false;
 	};
 
 }
 
+// AP shown under "USE ON" for a hand item: the skill's cost for SkillConsumables (retail lab:
+// firstAidKit / fieldMedicKit 10, doctorsBag / paramedicsBag / toolKit / superToolKit 15),
+// none for lockpicks. A stimpak bay shows "USE ON" and no AP, active or not (retail R6.1,
+// r6_bays_q2 / r6_u_bays); the other Consumables (chems) and books are drawn the same way.
+int handItemUseAP(const Item &item) {
+	if(item.isDummy() || item.type() != ItemType::other)
+		return -1;
+	auto &proto = static_cast<const OtherItemProto &>(item.proto());
+	if(proto.skill_use == "firstAid")
+		return ap_cost::firstAid();
+	if(proto.skill_use == "doctor")
+		return ap_cost::doctor();
+	if(proto.skill_use == "repair")
+		return ap_cost::repair();
+	if(proto.category == "lockpick" || proto.trap || proto.category == "detonator" ||
+	   proto.category == "key" || proto.category == "holodisk")
+		return -1;
+	return -1;
+}
+
+FRect HudMainPanel::weaponBayRect(int hand) const {
+	return (hand == 0 ? s_weapon1_bay : s_weapon2_bay) + rect().min();
+}
+
 HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	m_bar_tex = res::getGuiTexture("back/game_bar_long");
+	m_panel_tex = res::getGuiTexture("back/game_bar_panel");
 
 	m_hud_char_icon = make_shared<HudCharIcon>(s_portrait_bay);
 	m_hud_weapon = make_shared<HudWeapon>(s_weapon1_bay);
@@ -213,19 +260,19 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 	// Stacked retail Radar / Log icon buttons left of the portrait bay (x=351..377, y=42..92)
 	m_btn_radar = make_shared<HudBayIconButton>(FRect(351.0f, 42.0f, 377.0f, 66.0f),
 												HudBayIconButton::IconKind::radar);
-	m_btn_radar->setTooltip("Toggle Radar");
+	m_btn_radar->setTooltip(locale::helpText("mmmap", "Minimap (Numpad Enter)").c_str());
 	m_btn_log = make_shared<HudBayIconButton>(FRect(351.0f, 68.0f, 377.0f, 92.0f),
 											  HudBayIconButton::IconKind::log);
-	m_btn_log->setTooltip("Toggle Log");
+	m_btn_log->setTooltip(locale::helpText("mmtext", "Text Log (Numpad Enter)").c_str());
 
 	// 3 Vault-Boy AI Aggression buttons (Aggressive / Defensive / Passive) on LEFT at x=767
 	{
 		float y = 45.0f;
 		for(int n = 0; n < 3; n++) {
 			FRect sr(float2(767.0f, y), float2(767.0f, y) + s_hud_stance_size);
-			PHudButton btn(new HudRadioButton(sr, n, 2));
+			PHudButton btn(new HudSentryButton(sr, n, 2));
 			btn->setIcon(s_ai_stance_icons[n]);
-			btn->setTooltip(s_ai_stance_tooltips[n]);
+			btn->setTooltip(locale::helpText(s_ai_stance_help_keys[n], s_ai_stance_tooltips[n]).c_str());
 			m_hud_ai_stances.push_back(std::move(btn));
 			y += s_hud_stance_size.y + 3.0f;
 		}
@@ -238,7 +285,8 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 			FRect sr(float2(799.0f, y), float2(799.0f, y) + s_hud_stance_size);
 			PHudButton stance(new HudRadioButton(sr, (int)s_stance_buttons[n].stance_id, 1));
 			stance->setIcon(s_stance_buttons[n].icon_id);
-			stance->setTooltip(s_stance_buttons[n].tooltip);
+			stance->setTooltip(
+				locale::helpText(s_stance_buttons[n].help_key, s_stance_buttons[n].tooltip).c_str());
 			m_hud_stances.push_back(std::move(stance));
 			y += s_hud_stance_size.y + 3.0f;
 		}
@@ -252,7 +300,8 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 					 float2(s_right_btn_origin.x, y) + s_right_btn_size);
 			PHudButton button(new HudToggleButton(br, s_right_buttons[n].id));
 			button->setLabel(s_right_buttons[n].sp_label);
-			button->setTooltip(s_right_buttons[n].sp_tooltip);
+			button->setTooltip(
+				locale::helpText(s_right_buttons[n].help_key, s_right_buttons[n].sp_tooltip).c_str());
 			button->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
 			m_hud_buttons.emplace_back(std::move(button));
 			y += s_right_btn_size.y + s_right_btn_gap;
@@ -263,6 +312,9 @@ HudMainPanel::HudMainPanel(const FRect &rect) : HudLayer(rect) {
 
 	attach(m_hud_weapon);
 	attach(m_hud_weapon2);
+	// AP pip strip (drawn in onDraw at x = 468.., y = 36.5) gets an actionPoints tooltip
+	m_ap_zone = make_shared<HudTooltipZone>(FRect(464.0f, 30.0f, 610.0f, 43.0f));
+	attach(m_ap_zone);
 	attach(m_hud_char_icon);
 	attach(m_btn_radar);
 	attach(m_btn_log);
@@ -333,8 +385,12 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 						sp->pushToast("Active soldier is unconscious!");
 						return true;
 					}
-					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(2.0f)) {
-						sp->pushToast("Not enough AP to change stance (2 AP)");
+					const Actor *st_actor = m_pc_controller->actor();
+					float stance_ap = st_actor ? SinglePlayerMode::stanceChangeAPCost(
+													 st_actor->stance(), (Stance)event.value) :
+												 2.0f;
+					if(sp->combatMode() != CombatMode::real_time && !sp->spendAP(stance_ap)) {
+						sp->pushToast(stdFormat("Not enough AP to change stance (%.0f AP)", stance_ap));
 						return true;
 					}
 				}
@@ -351,11 +407,22 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 			const Actor *actor = m_pc_controller->actor();
 			if(!actor || actor->isDead())
 				return true;
+			{
+				// A kit / stimpak / book in the active hand: "USE ON" (retail hud_fieldMedicKit)
+				const auto &hinv = actor->inventory();
+				int hand = hinv.activeHand();
+				if(!hinv.handEmpty(hand) && hinv.handItem(hand).type() != ItemType::weapon) {
+					if(event.value == 0)
+						handleEvent(HudEvent::use_hand, hand);
+					return true;
+				}
+			}
 			const auto &w = actor->inventory().weapon();
 			auto *sp = m_world ? dynamic_cast<SinglePlayerMode *>(m_world->gameMode()) : nullptr;
 			auto modes = w.attackModes();
 			bool has_single = bool(modes & AttackMode::single);
-			bool has_burst = bool(modes & AttackMode::burst);
+			auto alt_melee = w.proto().alternateMeleeMode();
+			bool has_burst = bool(modes & AttackMode::burst) || bool(alt_melee);
 			bool has_aimed = !w.isDummy() && has_single;
 			bool has_reload = w.proto().max_ammo > 0;
 
@@ -429,7 +496,7 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 				} else if(cur == st_burst) {
 					if(has_reload)
 						next = st_reload;
-					else if(has_single)
+					else if(has_single || alt_melee)
 						next = st_single;
 				} else if(cur == st_reload) {
 					if(has_single)
@@ -454,6 +521,8 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 						sp->pushToast("Fire Mode: Single");
 					else if(next == st_aimed)
 						sp->pushToast("Fire Mode: Aimed (Head)");
+					else if(next == st_burst && alt_melee && !(modes & AttackMode::burst))
+						sp->pushToast("Attack Mode: " + w.proto().findMode(*alt_melee)->name);
 					else if(next == st_burst)
 						sp->pushToast("Fire Mode: Burst");
 					else if(next == st_reload)
@@ -471,12 +540,17 @@ bool HudMainPanel::onEvent(const HudEvent &event) {
 				return true;
 			}
 
-			if(has_single && has_burst) {
+			if((has_single || alt_melee) && has_burst) {
 				m_prefer_burst = !m_prefer_burst;
 				if(sp) {
 					if(m_prefer_burst)
 						sp->setAimZone(0, actor);
-					sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
+					if(alt_melee && !(modes & AttackMode::burst)) {
+						auto mode = m_prefer_burst ? *alt_melee : *actor->validateAttackMode(none);
+						const auto *wmode = w.proto().findMode(mode);
+						sp->pushToast("Attack Mode: " + (wmode ? wmode->name : string("melee")));
+					} else
+						sp->pushToast(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
 				} else {
 					if(m_prefer_burst)
 						s_mp_aimed = false;
@@ -500,6 +574,10 @@ void HudMainPanel::setCanShowLayer(int layer_id, bool can_show) {
 void HudMainPanel::setCurrentLayer(int layer_id) {
 	for(auto &button : m_hud_buttons)
 		button->setEnabled(button->id() == layer_id);
+	// With the inventory open the hand bays are its drag-and-drop slots
+	bool inv = layer_id == layer_inventory;
+	m_hud_weapon->setPassMouseInput(inv);
+	m_hud_weapon2->setPassMouseInput(inv);
 }
 
 void HudMainPanel::applyCompactButtonStyle() {
@@ -541,13 +619,11 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		out.setMaterial({});
 	}
 
-	// Subtle lit-steel active-hand highlight around primary (active) weapon bay
+	// Reload / aimed badge on the active hand's bay (retail marks the active hand only by its
+	// label brightness, see HudWeapon)
 	if(m_has_living_actor) {
-		FRect pri_bay = s_weapon1_bay + r.min();
+		FRect pri_bay = m_hud_weapon->rect() + r.min();
 		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(pri_bay.inset(float2(1.0f, 1.0f)),
-						  FColor(0.35f, 0.38f, 0.30f, 0.14f * alpha()));
-		out.addRect(pri_bay, FColor(0.62f, 0.56f, 0.38f, 0.45f * alpha()));
 		const bool mp_aimed_badge =
 			!m_reload_mode && s_mp_aimed && (!m_world || m_world->mode() != World::Mode::single_player);
 		if(m_reload_mode || mp_aimed_badge) {
@@ -598,6 +674,17 @@ void HudMainPanel::onDraw(Canvas2D &out) const {
 		}
 		out.setMaterial({});
 	}
+
+	// Retail WGameBar (0x47ef33 / 0x47f420 / 0x4803a0): with no living unit selected the
+	// game_bar_panel picture (389x97) covers the unit-info area at (bar_x + 261, 29)
+	if(!m_has_living_actor && m_panel_tex) {
+		FRect panel = FRect(float2(373.0f, 29.0f), float2(373.0f, 29.0f) +
+													   float2(m_panel_tex->size2D())) +
+					  r.min();
+		out.setMaterial({m_panel_tex, ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(panel, FColor(1.0f, 1.0f, 1.0f, alpha()));
+		out.setMaterial({});
+	}
 }
 
 void HudMainPanel::onUpdate(double time_diff) {
@@ -607,7 +694,9 @@ void HudMainPanel::onUpdate(double time_diff) {
 	for(int n = 0; n < (int)m_hud_buttons.size() && n < arraySize(s_right_buttons); n++) {
 		m_hud_buttons[n]->setLabel(is_sp ? s_right_buttons[n].sp_label :
 										   s_right_buttons[n].mp_label);
-		m_hud_buttons[n]->setTooltip(is_sp ? s_right_buttons[n].sp_tooltip :
+		m_hud_buttons[n]->setTooltip(is_sp ? locale::helpText(s_right_buttons[n].help_key,
+															   s_right_buttons[n].sp_tooltip)
+												 .c_str() :
 											 s_right_buttons[n].mp_tooltip);
 		m_hud_buttons[n]->setVisible(true, false);
 	}
@@ -619,15 +708,8 @@ void HudMainPanel::onUpdate(double time_diff) {
 	const auto *sp = is_sp ? game::SinglePlayerMode::activeInstance() : nullptr;
 	m_is_tb_mode = sp && sp->combatMode() != CombatMode::real_time;
 	int ai_idx = s_mp_ai_stance;
-	if(sp) {
-		if(sp->squadStance() == SquadStance::aggressive)
-			ai_idx = 0;
-		else if(sp->squadStance() == SquadStance::defensive ||
-				sp->squadStance() == SquadStance::guard)
-			ai_idx = 1;
-		else
-			ai_idx = 2;
-	}
+	if(sp) // per-character sentry of the selected (active) soldier (catalogue §3.14)
+		ai_idx = clamp((int)sp->sentryMode(sp->activePCIndex()), 0, 2);
 	for(int n = 0; n < (int)m_hud_ai_stances.size(); n++) {
 		m_hud_ai_stances[n]->setVisible(true, false);
 		m_hud_ai_stances[n]->setEnabled(n == ai_idx);
@@ -636,6 +718,10 @@ void HudMainPanel::onUpdate(double time_diff) {
 	const Character *character = m_pc_controller ? &m_pc_controller->pc().character() : nullptr;
 	const Actor *actor = m_pc_controller ? m_pc_controller->actor() : nullptr;
 	m_has_living_actor = actor && !actor->isDead();
+	// The unit-info widgets give way to game_bar_panel (see onDraw)
+	m_hud_char_icon->setVisible(m_has_living_actor, false);
+	m_hud_weapon->setVisible(m_has_living_actor, false);
+	m_hud_weapon2->setVisible(m_has_living_actor, false);
 
 	int stance = m_pc_controller ? m_pc_controller->targetStance() : -1;
 	if(actor && actor->isDead())
@@ -689,23 +775,67 @@ void HudMainPanel::onUpdate(double time_diff) {
 			ac += 4;
 		m_hud_char_icon->setHP(actor->hitPoints(), max_hp);
 		m_hud_char_icon->setAC(ac);
-		m_hud_weapon->setWeapon(weapon);
-		m_hud_weapon->setAmmoCount(actor->inventory().ammo().count);
-		if(m_prefer_burst && (weapon.attackModes() & AttackMode::burst))
-			m_hud_weapon->setAttackMode(AttackMode::burst);
-		else if(auto mode = actor->validateAttackMode(none))
-			m_hud_weapon->setAttackMode(*mode);
-		else if(weapon.attackModes() & AttackMode::single)
-			m_hud_weapon->setAttackMode(AttackMode::single);
-		else if(weapon.attackModes() & AttackMode::burst)
-			m_hud_weapon->setAttackMode(AttackMode::burst);
-
-		// Bind secondary hand bay directly to actor->inventory().secondaryWeapon() and secondaryAmmo()
+		// Retail hands: bay 1 = Hand1, bay 2 = Hand2. m_hud_weapon is the active hand (weapon
+		// modes, reload, USE ON), m_hud_weapon2 the other one (a click makes it active).
 		const auto &inv = actor->inventory();
-		const Weapon &sec_weapon = inv.secondaryWeapon();
-		m_hud_weapon2->setWeapon(sec_weapon);
-		m_hud_weapon2->setAmmoCount(inv.secondaryAmmo().count);
-		if(!sec_weapon.isDummy()) {
+		int active = inv.activeHand();
+		auto setupBay = [&](HudWeapon &bay, int hand) {
+			bay.setRect(hand == 0 ? s_weapon1_bay : s_weapon2_bay);
+			bay.setActiveHand(hand == active);
+			bay.setStackCount(inv.handEmpty(hand) ? 1 : inv.handCount(hand));
+			const Item &item = inv.handItem(hand);
+			// Retail WIIHand 0x4924b0: CanUseItem on the hand's item (red), Broken (dark)
+			bool held = !inv.handEmpty(hand);
+			bay.setUsable(!held || actor->retailCanUse(item, hand) == RetailUseReason::ok,
+						  held && item.isBroken());
+			if(!inv.handEmpty(hand) && item.type() != ItemType::weapon) {
+				bay.setWeapon(Item::dummyWeapon());
+				bay.setHandItem(item, handItemUseAP(item));
+				return false;
+			}
+			Weapon hw = inv.handWeapon(hand);
+			const auto *sp = SinglePlayerMode::activeInstance();
+			if(inv.handEmpty(hand)) {
+				// Retail 0x5581a0: an empty Hand1 holds the unit's punch weapon (+0xf9e), an
+				// empty Hand2 its kick weapon (+0xfa6); the bay shows that weapon's first mode
+				// and its AP, no picture (R6.1 r6_bays_after: empty Hand2 "STRONG KICK" "4AP")
+				const WeaponProto *natural = hand == 1 && actor->kickWeapon() ?
+												 actor->kickWeapon() :
+												 actor->punchWeapon();
+				bool kick = hand == 1 && actor->kickWeapon();
+				AttackMode nmode = kick ? AttackMode::kick : AttackMode::punch;
+				string label;
+				if(natural && !natural->modes.empty())
+					label = locale::get(("mode_" + natural->modes[0].name).c_str(), "");
+				if(label.empty())
+					label = kick ? locale::get("mode_kick", "Kick") : locale::get("mode_punch", "Punch");
+				Weapon nweapon = natural ? Weapon(*natural) : Weapon();
+				int ap = sp ? sp->weaponAPCost(actor, nmode, 0, false, &nweapon) : (kick ? 4 : 3);
+				bay.setWeapon(Item::dummyWeapon());
+				bay.setUnarmed(label, ap);
+				bay.setAmmoCount(0);
+				return true;
+			}
+			bay.setUnarmed({}, -1);
+			bay.setWeapon(hw);
+			bay.setAmmoCount(inv.handAmmo(hand).count);
+			return true;
+		};
+		if(setupBay(*m_hud_weapon, active)) {
+			if(m_prefer_burst && (weapon.attackModes() & AttackMode::burst))
+				m_hud_weapon->setAttackMode(AttackMode::burst);
+			else if(auto alt = weapon.proto().alternateMeleeMode(); m_prefer_burst && alt)
+				m_hud_weapon->setAttackMode(*alt);
+			else if(auto mode = actor->validateAttackMode(none))
+				m_hud_weapon->setAttackMode(*mode);
+			else if(weapon.attackModes() & AttackMode::single)
+				m_hud_weapon->setAttackMode(AttackMode::single);
+			else if(weapon.attackModes() & AttackMode::burst)
+				m_hud_weapon->setAttackMode(AttackMode::burst);
+		}
+
+		if(setupBay(*m_hud_weapon2, 1 - active)) {
+			Weapon sec_weapon = inv.handWeapon(1 - active);
 			auto m2 = sec_weapon.attackModes();
 			if(m2 & AttackMode::single)
 				m_hud_weapon2->setAttackMode(AttackMode::single);
@@ -722,6 +852,44 @@ void HudMainPanel::onUpdate(double time_diff) {
 			else
 				m_hud_weapon2->setAttackMode(AttackMode::punch);
 		}
+
+		// Retail help_text tooltips: weapon bay (status + hand_* actions), swap bay,
+		// portrait (HP / AC) and AP pips.
+		{
+			string tip;
+			auto addLine = [&](const string &line) {
+				if(line.empty())
+					return;
+				if(!tip.empty())
+					tip += "\n";
+				tip += line;
+			};
+			string wname = weapon.isDummy() ? string() : weapon.name();
+			addLine(wname);
+			if(weapon.isBroken())
+				addLine(locale::helpText("hand_broken", "Broken"));
+			bool uses_ammo = weapon.proto().max_ammo > 0;
+			if(uses_ammo && actor->inventory().ammo().count <= 0)
+				addLine(locale::helpText("hand_outammo", "Out of Ammo"));
+			if(!weapon.isDummy() && (weapon.attackModes() & AttackMode::single))
+				addLine(locale::helpText("hand_target", "Toggle Targetted Shot (T)"));
+			if(uses_ammo)
+				addLine(locale::helpText("hand_reload", "Left Click - Reload (R)"));
+			if(countBits(weapon.attackModes()) > 1 || weapon.proto().alternateMeleeMode())
+				addLine(locale::helpText("hand_cyclem", "Right Click - Cycle Mode (Y)"));
+			m_hud_weapon->setTooltip(tip.c_str());
+			m_hud_weapon2->setTooltip(locale::helpText("hand_swap", "Swap Weapons (U)").c_str());
+			m_hud_char_icon->setTooltip(
+				stdFormat("%s: %d/%d\n%s: %d",
+						  locale::helpText("hitPoints", "Hit Points").c_str(), actor->hitPoints(),
+						  max_hp, locale::helpText("armorClass", "Armor Class").c_str(), ac)
+					.c_str());
+			if(m_ap_zone)
+				m_ap_zone->setTooltip(
+					stdFormat("%s: %d/%d", locale::helpText("actionPoints", "Action Points").c_str(),
+							  m_cur_ap, m_max_ap)
+						.c_str());
+		}
 	} else {
 		m_last_actor_ref = EntityRef();
 		m_last_weapon_id.clear();
@@ -731,11 +899,22 @@ void HudMainPanel::onUpdate(double time_diff) {
 		m_max_ap = 0;
 		m_hud_char_icon->setHP(0, 0);
 		m_hud_char_icon->setAC(0);
+		m_hud_weapon->setRect(s_weapon1_bay);
+		m_hud_weapon2->setRect(s_weapon2_bay);
 		m_hud_weapon->setWeapon(Item::dummyWeapon());
 		m_hud_weapon->setAmmoCount(0);
 		m_hud_weapon->setAttackMode(AttackMode::single);
+		m_hud_weapon->setStackCount(1);
 		m_hud_weapon2->setWeapon(Item::dummyWeapon());
 		m_hud_weapon2->setAmmoCount(0);
+		m_hud_weapon2->setStackCount(1);
+		m_hud_weapon->setUsable(true, false);
+		m_hud_weapon2->setUsable(true, false);
+		m_hud_weapon->setTooltip("");
+		m_hud_weapon2->setTooltip("");
+		m_hud_char_icon->setTooltip("");
+		if(m_ap_zone)
+			m_ap_zone->setTooltip("");
 	}
 }
 

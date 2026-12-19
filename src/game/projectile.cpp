@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/projectile.h"
+#include "game/combat_text.h"
 
 #include "game/actor.h"
 #include "game/all_orders.h"
@@ -51,15 +52,31 @@ Projectile::Projectile(const ProjectileProto &proto, float initial_angle, const 
 
 Projectile::Projectile(MemoryStream &sr) : EntityImpl(sr) {
 	sr.unpack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_ammo_dr_mod,
-			  m_armor_bypass, m_aim_zone, m_distance, m_impact_created, m_is_crit);
+			  m_armor_bypass, m_aim_zone, m_distance, m_impact_created, m_is_crit, m_resolve,
+			  m_no_crit);
 	m_spawner.load(sr);
+	m_forced_target.load(sr);
 }
 
 void Projectile::save(MemoryStream &sr) const {
 	EntityImpl::save(sr);
 	sr.pack(m_dir, m_speed, m_frame_count, m_target_angle, m_damage_mod, m_ammo_dr_mod,
-			m_armor_bypass, m_aim_zone, m_distance, m_impact_created, m_is_crit);
+			m_armor_bypass, m_aim_zone, m_distance, m_impact_created, m_is_crit, m_resolve,
+			m_no_crit);
 	m_spawner.save(sr);
+	m_forced_target.save(sr);
+}
+
+void Projectile::setForcedHit(EntityRef target, bool no_crit, float armor_bypass) {
+	m_forced_target = target;
+	m_armor_bypass = max(m_armor_bypass, armor_bypass);
+	m_resolve = 1;
+	m_no_crit = no_crit;
+}
+
+void Projectile::setForcedMiss() {
+	m_forced_target = EntityRef();
+	m_resolve = 2;
 }
 
 XmlNode Projectile::save(XmlNode parent) const { return Entity::save(parent); }
@@ -90,21 +107,49 @@ void Projectile::think() {
 	float time_delta = timeDelta();
 	//TODO: position in the middle of bbox?
 
+	if(m_resolve == 1)
+		if(const Entity *target = refEntity(m_forced_target)) {
+			// Decided hit: follow the target if it moved
+			float3 to = target->boundingBox().center() - pos();
+			if(length(to) > 0.001f)
+				m_dir = normalize(to);
+		}
 	Ray3F ray(pos(), m_dir);
 	float ray_pos = m_speed * time_delta;
 
 	if(m_speed == 0.0f) {
-		makeImpact(pos());
+		if(m_resolve == 1 && refEntity(m_forced_target))
+			makeImpact(pos(), m_forced_target);
+		else
+			makeImpact(pos());
 		return;
 	}
 
-	Intersection isect =
-		trace(Segment3F(ray.origin(), ray.at(ray_pos)), {Flags::all | Flags::colliding, m_spawner});
-	float3 new_pos = ray.at(min(isect.distance(), ray_pos));
+	Segment3F seg(ray.origin(), ray.at(ray_pos));
+	Intersection isect;
+	float isect_dist = inf;
+	EntityRef forced_hit;
+	if(m_resolve == 1 && !refEntity(m_forced_target))
+		m_resolve = 0; // the target is gone: fly on as a normal round
+	if(m_resolve == 1) {
+		// Decided hit: nothing on the way stops it
+		if(const Entity *target = refEntity(m_forced_target)) {
+			isect_dist = isectDist(seg, target->boundingBox());
+			if(isect_dist <= ray_pos)
+				forced_hit = m_forced_target;
+		}
+	} else {
+		// Decided misses pass every unit (retail: a missed round hits nobody else)
+		auto filter = m_resolve == 2 ? ((Flags::all & ~(Flags::actor | Flags::turret)) | Flags::colliding)
+									 : (Flags::all | Flags::colliding);
+		isect = trace(seg, {filter, m_spawner});
+		isect_dist = isect.distance();
+	}
+	float3 new_pos = ray.at(min(isect_dist, ray_pos));
 	m_distance += length(new_pos - pos());
 	setPos(new_pos);
 
-	if(m_distance > m_proto.max_range || !world()->tileMap().isInside(new_pos)) {
+	if((m_distance > m_proto.max_range && m_resolve != 1) || !world()->tileMap().isInside(new_pos)) {
 		if(!isClient()) {
 			if(Actor *shooter = refEntity<Actor>(m_spawner))
 				shooter->onAttackMiss(m_damage_mod < 0.5f);
@@ -113,16 +158,13 @@ void Projectile::think() {
 		return;
 	}
 
-	if(isect.distance() < ray_pos) {
+	if(isect_dist < ray_pos) {
 		if(!isClient()) {
-			EntityRef hit_ref = world()->toEntityRef(isect);
+			EntityRef hit_ref = forced_hit ? forced_hit : world()->toEntityRef(isect);
 			if(Actor *hit_actor = refEntity<Actor>(hit_ref)) {
-				if(m_aim_zone == 1)
-					m_damage_mod *= 1.50f; // head +50%
-				else if(m_aim_zone == 2)
-					m_damage_mod *= 1.80f; // eyes +80%
-				else if(m_aim_zone == 5)
-					m_damage_mod *= 1.30f; // groin +30%
+				combat_text::noteHitLocation(m_spawner, hit_ref, m_aim_zone);
+				// Retail: an aimed location changes the to-hit and crit chance only; damage
+				// multipliers and effects come from critical hits (catalogue rows 151-153).
 
 				bool ff_blocked = false;
 				if(m_spawner && m_spawner != hit_ref && hit_actor->clientId() >= 0) {
@@ -138,127 +180,32 @@ void Projectile::think() {
 					}
 				}
 
-				if(!hit_actor->isDead() && !ff_blocked) {
-					if(m_aim_zone == 2) {
-						hit_actor->applyEyeCripple(8.0f);
-					} else if(m_aim_zone == 3) {
-						hit_actor->applyArmCripple(8.0f);
-						if(!hit_actor->isDying())
-							hit_actor->setOrder(POrder(new IdleOrder()), true);
-					} else if(m_aim_zone == 4) {
-						hit_actor->applyLegCripple(8.0f);
-					} else if(m_aim_zone == 5) {
-						if(!hit_actor->isDying()) {
-							float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
-							float len = length(knock_dir);
-							float3 knock_force = len > 0.01f ? (knock_dir / len) * 6.0f :
-															   float3(6.0f, 0.0f, 0.0f);
-							hit_actor->setOrder(POrder(new GetHitOrder(knock_force, 2.5f)), true);
-						}
-					}
-
-					// Fallout 1.27 6-zone x 6-tier critical hit table
-					if(m_is_crit || ((m_aim_zone == 1 || m_aim_zone == 2) && random() < 0.15f)) {
-						auto *sp_crit = SinglePlayerMode::activeInstance();
-						int better_crits_rank = 0;
-						bool heavy_handed = false;
-						if(sp_crit) {
-							if(const SoldierRPG *shooter_rpg =
-								   sp_crit->soldierRPGForEntity(m_spawner)) {
-								for(const string &perk : shooter_rpg->perks)
-									if(perk == "Better Criticals")
-										better_crits_rank++;
-								for(const string &trait : shooter_rpg->traits)
-									if(trait == "Heavy Handed")
-										heavy_handed = true;
-							}
-						}
-						int crit_roll = clamp(int(random() * 100.0f), 0, 100);
-						CritResult cr = rollCritTable(m_aim_zone, crit_roll, better_crits_rank,
-													  heavy_handed);
-
-						// rpgDamageMultiplier already applies a ~2.0x base crit multiplier when
-						// m_is_crit is true, so scale relative to 2.0f; aimed-shot bonus crits
-						// apply the full table multiplier.
-						if(m_is_crit)
-							m_damage_mod *= cr.dmg_mult * 0.5f;
-						else
+				if(!hit_actor->isDead() && !ff_blocked && !m_no_crit) {
+					// Retail critical hit tables (crit_table.h), rolled when the shot hits.
+					if(Actor *shooter = refEntity<Actor>(m_spawner)) {
+						CritResult cr = shooter->rollRetailCritical(
+							*hit_actor, shooter->attackWeapon(), m_aim_zone, false);
+						if(cr.any()) {
 							m_damage_mod *= cr.dmg_mult;
-
-						m_armor_bypass = max(m_armor_bypass, cr.armor_bypass);
-
-						if(cr.blind)
-							hit_actor->applyEyeCripple(10.0f);
-						if(cr.cripple_arm)
-							hit_actor->applyArmCripple(10.0f);
-						if(cr.cripple_leg)
-							hit_actor->applyLegCripple(10.0f);
-
-						if(cr.instant_kill && !hit_actor->isDying()) {
-							m_damage_mod *= 4.0f;
-							m_armor_bypass = 1.0f;
-						}
-
-						if((cr.knockdown || cr.knockout) && !hit_actor->isDying()) {
-							float3 knock_dir(m_dir.x, 0.0f, m_dir.z);
-							float len = length(knock_dir);
-							float force_mag = cr.knockout ? 9.0f : 7.0f;
-							float3 knock_force = len > 0.01f ? (knock_dir / len) * force_mag :
-															   float3(force_mag, 0.0f, 0.0f);
-							float stun_time = cr.knockout ? 4.5f : 2.5f;
-							hit_actor->setOrder(POrder(new GetHitOrder(knock_force, stun_time)),
-												true);
-						}
-
-						pushCombatLogHelper(sp_crit, string(cr.desc));
-					}
-
-					if(auto *sp = SinglePlayerMode::activeInstance()) {
-						float est_dmg = 0.0f;
-						if(m_proto.impact.isValid()) {
-							float raw_dmg = m_proto.impact->damage * m_damage_mod;
-							DamageType dmg_type = m_proto.impact->damage_type;
-							const ArmourProto &armour_proto = hit_actor->inventory().armour().proto();
-							float dt = armour_proto.damageThreshold(dmg_type);
-							float dr = armour_proto.damageResistance(dmg_type);
-							est_dmg = max(0.0f, (raw_dmg - dt) *
-													(1.0f - clamp(dr + m_ammo_dr_mod, 0.0f, 0.90f)));
-							if(est_dmg > 0.0f)
-								est_dmg *= sp->rpgDefenseMultiplier(hit_ref, dmg_type);
-						}
-						if(est_dmg > 35.0f) {
-							PCIndex pc_idx = sp->findPC(hit_ref);
-							if(PlayableCharacter *pc = sp->pc(pc_idx)) {
-								SoldierRPG &rpg = sp->soldierRPG(pc->character().name());
-								if(random() < 0.35f) {
-									if(m_aim_zone == 3 || (m_aim_zone != 4 && random() < 0.5f)) {
-										if(!rpg.crippled_arm) {
-											rpg.crippled_arm = true;
-											sp->pushToast(pc->character().name() +
-														  ": Arm crippled!");
-										}
-									} else {
-										if(!rpg.crippled_leg) {
-											rpg.crippled_leg = true;
-											sp->pushToast(pc->character().name() +
-														  ": Leg crippled!");
-										}
-									}
-								}
-							}
+							m_armor_bypass = max(m_armor_bypass, cr.armor_bypass);
+							shooter->applyRetailCritical(*hit_actor, cr, m_dir);
+							combat_text::noteCritical(m_spawner, hit_ref, cr, m_aim_zone);
 						}
 					}
 				}
 			} else {
 				Entity *hit_ent = refEntity(hit_ref);
 				if(!hit_ent ||
-				   (hit_ent->typeId() != EntityId::turret && hit_ent->typeId() != EntityId::door)) {
+				   !isOneOf(hit_ent->typeId(), EntityId::turret, EntityId::door, EntityId::breakable)) {
 					if(Actor *shooter = refEntity<Actor>(m_spawner))
 						shooter->onAttackMiss(m_damage_mod < 0.5f);
 				}
 			}
 		}
-		makeImpact(new_pos, isect);
+		if(forced_hit)
+			makeImpact(new_pos, forced_hit);
+		else
+			makeImpact(new_pos, m_resolve == 2 ? ObjectRef() : ObjectRef(isect));
 		remove();
 	}
 }
@@ -266,8 +213,11 @@ void Projectile::think() {
 void Projectile::onAnimFinished() { remove(); }
 
 void Projectile::makeImpact(float3 new_pos, ObjectRef hit) {
+	makeImpact(new_pos, world()->toEntityRef(hit));
+}
+
+void Projectile::makeImpact(float3 new_pos, EntityRef ref) {
 	if(!m_impact_created && m_proto.impact.isValid()) {
-		EntityRef ref = world()->toEntityRef(hit);
 		addNewEntity<Impact>(new_pos, *m_proto.impact, m_spawner, ref, m_damage_mod, m_ammo_dr_mod,
 							 m_armor_bypass);
 		m_impact_created = true;

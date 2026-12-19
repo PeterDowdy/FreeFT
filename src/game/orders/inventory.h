@@ -19,24 +19,32 @@ class DropItemOrder : public OrderImpl<DropItemOrder, OrderTypeId::drop_item> {
 	int m_count;
 };
 
+// Moves a backpack item into a hand (hand -1: the active one; ammo loads the hand's weapon,
+// armour goes to the ARMOR slot). A dummy item with hand >= 0 makes that hand the active one
+// (retail useHand / swapHands).
 class EquipItemOrder : public OrderImpl<EquipItemOrder, OrderTypeId::equip_item> {
   public:
-	EquipItemOrder(Item item);
+	EquipItemOrder(Item item, int hand = -1, int count = 1);
 	EquipItemOrder(MemoryStream &);
+
+	static EquipItemOrder *selectHand(int hand) { return new EquipItemOrder(Item(), hand, 0); }
 
 	void save(MemoryStream &) const;
 
 	Item m_item;
+	int m_hand, m_count;
 };
 
+// Weapon: a hand's item goes back to the backpack (hand -1: the active one)
 class UnequipItemOrder : public OrderImpl<UnequipItemOrder, OrderTypeId::unequip_item> {
   public:
-	UnequipItemOrder(ItemType);
+	UnequipItemOrder(ItemType, int hand = -1);
 	UnequipItemOrder(MemoryStream &);
 
 	void save(MemoryStream &) const;
 
 	ItemType m_item_type;
+	int m_hand;
 };
 
 enum TransferMode : char {

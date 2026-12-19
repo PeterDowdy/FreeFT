@@ -20,6 +20,7 @@ class Order {
 	void setFollowup(POrder &&followup) { m_followup = std::move(followup); }
 	POrder &&getFollowup() { return std::move(m_followup); }
 	bool hasFollowup() const { return (bool)m_followup; }
+	const Order *followup() const { return m_followup.get(); }
 
 	virtual OrderTypeId typeId() const = 0;
 	virtual Order *clone() const = 0;

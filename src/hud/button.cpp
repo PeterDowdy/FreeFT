@@ -29,9 +29,10 @@ namespace {
 		{FRect(0.75f, 0.25f, 1.00f, 0.50f), "btn/ArrowR_Up", "btn/ArrowR_Dn"},
 
 		{FRect(0.00f, 0.50f, 0.25f, 0.75f), "btn/roundsm_up", "btn/roundsm_dn"},
-		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry1_Up", "btn/Sentry1_Dn"},
-		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry2_Up", "btn/Sentry2_Dn"},
-		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry3_Up", "btn/Sentry3_Dn"},
+		// help_text.txt: sentry1 = Off, sentry2 = Defensive, sentry3 = Aggressive
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry3_Up", "btn/Sentry3_Dn"}, // aggressive
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry2_Up", "btn/Sentry2_Dn"}, // defensive
+		{FRect(0.00f, 0.00f, 1.00f, 1.00f), "btn/Sentry1_Up", "btn/Sentry1_Dn"}, // passive/off
 	}};
 }
 
@@ -56,11 +57,23 @@ void HudButton::drawTooltipBox(Canvas2D &out, const FRect &anchor_rect, const st
 	if(text.empty() || alpha <= 0.01f)
 		return;
 	const Font &font = res::getFont("liberation_16");
-	IRect ext = font.evalExtents(text);
+	// Multi-line tooltips (retail help_text entries such as squadmember use '\n')
+	vector<string> lines;
+	for(size_t start = 0;;) {
+		size_t end = text.find('\n', start);
+		lines.emplace_back(text.substr(start, end == string::npos ? string::npos : end - start));
+		if(end == string::npos)
+			break;
+		start = end + 1;
+	}
+	float text_w = 0.0f;
+	for(auto &line : lines)
+		text_w = max(text_w, float(font.evalExtents(line).width()));
+	float line_h = float(font.lineHeight());
 	float pad_x = 7.0f;
 	float pad_y = 4.0f;
-	float box_w = float(ext.width()) + pad_x * 2.0f;
-	float box_h = max(20.0f, float(font.lineHeight()) + pad_y * 2.0f);
+	float box_w = text_w + pad_x * 2.0f;
+	float box_h = max(20.0f, line_h * lines.size() + pad_y * 2.0f);
 
 	float x = floor(anchor_rect.center().x - box_w * 0.5f);
 	if(clamp_max_x > clamp_min_x + box_w)
@@ -71,10 +84,15 @@ void HudButton::drawTooltipBox(Canvas2D &out, const FRect &anchor_rect, const st
 	out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	out.addFilledRect(box, FColor(0.02f, 0.07f, 0.02f, 0.94f * alpha));
 	out.addRect(box, FColor(0.24f, 0.78f, 0.28f, 0.96f * alpha));
-	font.draw(out, box,
-			  {Color(145, 245, 145, (u8)(255 * alpha)), Color(0, 0, 0, (u8)(255 * alpha)),
-			   HAlign::center, VAlign::center},
-			  text);
+	float ty = box.y() + (box_h - line_h * lines.size()) * 0.5f;
+	for(auto &line : lines) {
+		FRect line_rect(box.x(), ty, box.ex(), ty + line_h);
+		font.draw(out, line_rect,
+				  {Color(145, 245, 145, (u8)(255 * alpha)), Color(0, 0, 0, (u8)(255 * alpha)),
+				   HAlign::center, VAlign::center},
+				  line);
+		ty += line_h;
+	}
 	out.setMaterial({});
 }
 
@@ -92,10 +110,12 @@ void HudButton::onDraw(Canvas2D &out) const {
 		bool pressed = m_is_enabled || m_highlighted_time > 0.5f;
 		FColor tint = m_is_greyed ? FColor(0.55f, 0.55f, 0.55f, alpha()) :
 									FColor(1.0f, 1.0f, 1.0f, alpha());
+		float2 bar_size(240.0f, 40.0f);
 		if(!m_retail_back_tex.empty()) {
 			if(auto back_tex = res::getGuiTexture(m_retail_back_tex.c_str())) {
 				out.setMaterial({back_tex, IColor(tint), SimpleBlendingMode::normal});
 				out.addFilledRect(rect);
+				bar_size = float2(back_tex->size2D());
 			}
 		}
 		const char *state_tex = (pressed && !m_retail_dn_tex.empty()) ? m_retail_dn_tex.c_str() :
@@ -103,9 +123,10 @@ void HudButton::onDraw(Canvas2D &out) const {
 		if(auto tex = res::getGuiTexture(state_tex)) {
 			out.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
 			if(m_retail_big_bar) {
-				// Retail btn/big/1..10 is 240x40; btn/big/Up is 43x35 and Dn is 43x36 anchored at (0,0)
-				float led_w = rect.width() * (float(tex->size2D().x) / 240.0f);
-				float led_h = rect.height() * (float(tex->size2D().y) / 40.0f);
+				// Retail btn/big/1..10 is 240x40 (btn/big/Up 43x35, Dn 43x36), btn/med/N with its
+				// med/up, med/dn LED likewise: the LED is anchored at (0,0) in bar pixels
+				float led_w = rect.width() * (float(tex->size2D().x) / bar_size.x);
+				float led_h = rect.height() * (float(tex->size2D().y) / bar_size.y);
 				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.y() + led_h));
 			} else {
 				out.addFilledRect(rect);
@@ -174,10 +195,12 @@ void HudButton::onDraw(Canvas2D &out) const {
 		bool pressed = m_is_enabled || m_highlighted_time > 0.5f;
 		FColor tint = m_is_greyed ? FColor(0.55f, 0.55f, 0.55f, alpha()) :
 									FColor(1.0f, 1.0f, 1.0f, alpha());
+		float2 bar_size(240.0f, 40.0f);
 		if(!m_retail_back_tex.empty()) {
 			if(auto back_tex = res::getGuiTexture(m_retail_back_tex.c_str())) {
 				out.setMaterial({back_tex, IColor(tint), SimpleBlendingMode::normal});
 				out.addFilledRect(rect);
+				bar_size = float2(back_tex->size2D());
 			}
 		}
 		const char *state_tex = (pressed && !m_retail_dn_tex.empty()) ? m_retail_dn_tex.c_str() :
@@ -185,9 +208,10 @@ void HudButton::onDraw(Canvas2D &out) const {
 		if(auto tex = res::getGuiTexture(state_tex)) {
 			out.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
 			if(m_retail_big_bar) {
-				// Retail btn/big/1..10 is 240x40; btn/big/Up is 43x35 and Dn is 43x36 anchored at (0,0)
-				float led_w = rect.width() * (float(tex->size2D().x) / 240.0f);
-				float led_h = rect.height() * (float(tex->size2D().y) / 40.0f);
+				// Retail btn/big/1..10 is 240x40 (btn/big/Up 43x35, Dn 43x36), btn/med/N with its
+				// med/up, med/dn LED likewise: the LED is anchored at (0,0) in bar pixels
+				float led_w = rect.width() * (float(tex->size2D().x) / bar_size.x);
+				float led_h = rect.height() * (float(tex->size2D().y) / bar_size.y);
 				out.addFilledRect(FRect(rect.x(), rect.y(), rect.x() + led_w, rect.y() + led_h));
 			} else {
 				out.addFilledRect(rect);

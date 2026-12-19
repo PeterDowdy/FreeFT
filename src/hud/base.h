@@ -49,10 +49,12 @@ struct HudEvent {
 		pipboy_requested,
 		skilldex_requested,
 		swap_hands,
+		use_hand, // value: hand whose item is used ("USE ON")
 		ai_stance_changed,
 		toggle_radar,
 		use_item,
-		exit
+		exit,
+		sentry_threshold // right-click on a sentry button (help_text right_accuracy)
 	};
 
 	HudEvent(HudWidget *source, Type type, int value = 0)
@@ -105,7 +107,6 @@ class HudWeapon;
 class HudStance;
 class HudCharIcon;
 class HudItemButton;
-class HudItemDesc;
 class HudEditBox;
 class HudGrid;
 class HudTargetInfo;
@@ -129,7 +130,6 @@ using PHudWeapon = shared_ptr<HudWeapon>;
 using PHudStance = shared_ptr<HudStance>;
 using PHudCharIcon = shared_ptr<HudCharIcon>;
 using PHudItemButton = shared_ptr<HudItemButton>;
-using PHudItemDesc = shared_ptr<HudItemDesc>;
 using PHudGrid = shared_ptr<HudGrid>;
 using PHud = shared_ptr<Hud>;
 using PHudMainPanel = shared_ptr<HudMainPanel>;

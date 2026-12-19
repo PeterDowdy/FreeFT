@@ -1,3 +1,7 @@
+HISTORICAL - RETIRED: an issue of the plan for FreeFT's own game (see plan/main.txt). This fork is a
+retail-exact Fallout Tactics 1.27 port and does not follow this plan; kept for reference only.
+---------------------------------------------------------------------------------------------------
+
 - basic turrets with animation
 - make Actor's orders work with turrets
 - make AI work with turrets

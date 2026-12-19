@@ -2,13 +2,20 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "io/controller.h"
+#include "sys/retail_markup.h"
 
 #include "audio/device.h"
 #include "game/actor.h"
+#include "game/retail_formulas.h"
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
+#include "game/retail_effects.h"
 #include "game/container.h"
+#include "game/combat_rules.h"
+#include "game/path.h"
+#include "game/retail_campaign.h"
 #include "game/death_match.h"
+#include "game/mp_screens.h"
 #include "game/door.h"
 #include "game/game_mode.h"
 #include "game/impact.h"
@@ -16,6 +23,8 @@
 #include "game/pc_controller.h"
 #include "game/perks.h"
 #include "game/projectile.h"
+#include "game/character_rules.h"
+#include "game/save_info.h"
 #include "game/single_player_mode.h"
 #include "game/sprite.h"
 #include "game/trigger.h"
@@ -24,12 +33,20 @@
 #include "game/visibility.h"
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
+#include "game/combat_text.h"
+#include "game/retail_list_scroll.h"
+#include "hud/button.h"
 #include "hud/hud.h"
+#include "hud/inventory.h"
 #include "hud/options.h"
 #include "hud/target_info.h"
+#include "io/save_load_screen.h"
 #include "res_manager.h"
 #include "sys/gfx_device.h"
 #include "sys/locale.h"
+#include "sys/retail_messages.h"
+#include "sys/frame_capture.h"
+#include "sys/retail_keys.h"
 
 #include <algorithm>
 #include <cctype>
@@ -56,6 +73,22 @@ static int s_loot_left_scroll = 0;
 static int s_loot_right_scroll = 0;
 
 namespace fs = std::filesystem;
+
+// Hover / click hostility towards the squad (converter2 faction encoding: 0 squad, 2+t hostile
+// team, -2-t neutral team, -1 set dressing). SP uses the retail team alignment; MP keeps the
+// team-faction rule (every faction but 0 is an enemy of the local side).
+static bool hostileToSquad(const World &world, int faction_id) {
+	if(game::SinglePlayerMode::activeInstance())
+		return world.factionsHostile(0, faction_id);
+	return faction_id != 0;
+}
+
+// Target info faction badge: 0 friendly (squad side), 1 hostile, 2 neutral.
+static int squadRelation(const World &world, int faction_id) {
+	if(faction_id == 0)
+		return 0;
+	return hostileToSquad(world, faction_id) ? 1 : 2;
+}
 
 static fs::path mapsRootDir() {
 	std::error_code ec;
@@ -215,6 +248,14 @@ static void parseLocaleText(const string &text, std::map<string, string> &out) {
 				i++;
 				continue;
 			}
+			// Retail breaks lines only at \n escapes: a raw line break in the file is white
+			// space (r4_tutor_long_text: "recruit! \n\n<CRLF>During" has one blank line)
+			if(text[i] == '\n') {
+				if(!value.empty() && value.back() != '\n' && value.back() != ' ')
+					value.push_back(' ');
+				i++;
+				continue;
+			}
 			if(text[i] == '\\' && i + 1 < n) {
 				char next = text[i + 1];
 				if(next == 'n') {
@@ -276,14 +317,6 @@ static string wrapText(const Font &font, const string &text, float max_width) {
 	return result;
 }
 
-struct RecruitDef {
-	const char *name;
-	const char *role;
-	const char *actor_proto;
-	const char *species;
-	int cost;
-};
-
 static int currentBunkerTier(Str map_name) {
 	if(map_name.startsWith("bunker05"))
 		return 5;
@@ -311,198 +344,6 @@ static const char *bunkerNameForTier(int tier) {
 	}
 }
 
-static const char *quartermasterNameForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return "Quartermaster Kerr";
-	case 3:
-		return "Quartermaster Arugula";
-	case 4:
-		return "Quartermaster Hassan";
-	case 5:
-		return "Quartermaster Foletto";
-	default:
-		return "Quartermaster Octavius";
-	}
-}
-
-static const char *mechanicNameForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return "Mechanic Peck";
-	case 3:
-		return "Mechanic Murdock";
-	case 4:
-		return "Mechanic Midas";
-	case 5:
-		return "Mechanic Allen";
-	default:
-		return "Mechanic Smith";
-	}
-}
-
-static vector<RecruitDef> recruitsForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return {
-			{"Stitch", "Combat Medic", "male", "Human", 0},
-			{"Farsight", "Recon Sniper", "female", "Human", 0},
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Buster", "Attack Hound", "dog", "Dog", 250},
-			{"Rebecca", "Energy Tech", "female", "Human", 450},
-		};
-	case 3:
-		return {
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
-			{"Buster", "Attack Hound", "dog", "Dog", 250},
-			{"Mandy", "Ghoul Marksman", "ghoul", "Ghoul", 400},
-			{"Goliath", "Big Guns Brute", "mutant", "Super Mutant", 650},
-		};
-	case 4:
-		return {
-			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"BOS-Bot", "Security Drone", "robot", "Robot", 850},
-			{"Kerrigan", "Plasma Specialist", "female", "Human", 650},
-			{"Buster", "Attack Hound", "dog", "Dog", 250},
-		};
-	case 5:
-		return {
-			{"BOS-Bot", "Security Drone", "robot", "Robot", 850},
-			{"Riddick", "Shock Brawler", "deathclaw", "Deathclaw", 700},
-			{"Dillon", "Heavy Gunner", "mutant", "Super Mutant", 500},
-			{"Brian", "Ghoul Field Medic", "ghoul", "Ghoul", 300},
-			{"Omega-7", "Assault Automaton", "robot", "Robot", 1000},
-			{"Valkyrie", "Elite Paladin", "female", "Human", 900},
-		};
-	default:
-		return {
-			{"Stitch", "Combat Medic", "male", "Human", 0},
-			{"Farsight", "Recon Sniper", "female", "Human", 0},
-			{"Jax", "Heavy Weapons", "male", "Human", 300},
-			{"Ice", "Assault Trooper", "male", "Human", 400},
-			{"Fargo", "Stealth Scout", "male", "Human", 350},
-			{"Rebecca", "Energy Tech", "female", "Human", 500},
-		};
-	}
-}
-
-struct MerchantItemDef {
-	const char *display_name;
-	const char *proto_id;
-	ProtoId proto_type;
-	int count;
-	int cost;
-};
-
-static constexpr int s_merchant_item_count = 11;
-
-static vector<MerchantItemDef> quartermasterStockForTier(int tier) {
-	switch(clamp(tier, 1, 5)) {
-	case 2:
-		return {
-			{"AK-47", "ak47", ProtoId::weapon, 1, 400},
-			{"M16 Assault Rifle", "m16", ProtoId::weapon, 1, 550},
-			{"Sniper Rifle", "sniper_rifle", ProtoId::weapon, 1, 750},
-			{"Pancor Jackhammer", "pancor_jackhammer", ProtoId::weapon, 1, 650},
-			{"Metal Armour", "metal_armour", ProtoId::armour, 1, 600},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
-			{"Stimpak", "stimpak", ProtoId::other, 1, 100},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Doctor's Bag", "doctors_bag", ProtoId::other, 1, 250},
-			{"Buffout", "buffout", ProtoId::other, 1, 180},
-			{"Healing Powder", "healing_powder", ProtoId::other, 1, 60},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	case 3:
-		return {
-			{"M16 Assault Rifle", "m16", ProtoId::weapon, 1, 550},
-			{"M249 SAW", "m249_saw", ProtoId::weapon, 1, 950},
-			{"Laser Rifle", "laser_rifle", ProtoId::weapon, 1, 900},
-			{"Rocket Launcher", "rocket_launcher", ProtoId::weapon, 1, 1200},
-			{"Environmental Armour", "environmental_armour", ProtoId::armour, 1, 1100},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
-			{"AP Rockets (x10)", "rocket_ap", ProtoId::ammo, 10, 320},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Mentats", "mentats", ProtoId::other, 1, 180},
-			{"Rad-X", "rad_x", ProtoId::other, 1, 150},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	case 4:
-		return {
-			{"Heavy Laser Rifle", "heavy_laser_rifle", ProtoId::weapon, 1, 1250},
-			{"Plasma Rifle", "plasma_rifle", ProtoId::weapon, 1, 1400},
-			{"Browning M2", "browning_m2", ProtoId::weapon, 1, 1500},
-			{"Bozar", "bozar", ProtoId::weapon, 1, 1650},
-			{"Power Armour", "power_armour", ProtoId::armour, 1, 1800},
-			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"Plasma Grenade", "plasma_grenade", ProtoId::other, 1, 220},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Trauma Kit", "trauma_kit", ProtoId::other, 1, 300},
-			{"Stealth Boy", "stealth_boy", ProtoId::other, 1, 350},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	case 5:
-		return {
-			{"Gauss Rifle", "gauss_rifle", ProtoId::weapon, 1, 1900},
-			{"Pulse Rifle", "pulse_rifle", ProtoId::weapon, 1, 2100},
-			{"Gatling Laser", "gatling_laser", ProtoId::weapon, 1, 2200},
-			{"Gauss Minigun", "gauss_minigun", ProtoId::weapon, 1, 2500},
-			{"Vindicator Minigun", "vindicator", ProtoId::weapon, 1, 2400},
-			{"Power Armour", "power_armour", ProtoId::armour, 1, 1800},
-			{"Fusion Cell (x100)", "fusion_cell", ProtoId::ammo, 100, 250},
-			{"Plasma Grenade", "plasma_grenade", ProtoId::other, 1, 220},
-			{"Super Stimpak", "super_stimpak", ProtoId::other, 1, 200},
-			{"Trauma Kit", "trauma_kit", ProtoId::other, 1, 300},
-			{"Stealth Boy", "stealth_boy", ProtoId::other, 1, 350},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	default:
-		return {
-			{"Hunting Rifle", "hunting_rifle", ProtoId::weapon, 1, 220},
-			{"MP5 SMG", "mp5", ProtoId::weapon, 1, 300},
-			{"AK-47", "ak47", ProtoId::weapon, 1, 400},
-			{"Leather Armour", "leather_armour", ProtoId::armour, 1, 250},
-			{"Metal Armour", "metal_armour", ProtoId::armour, 1, 600},
-			{"9mm AP Ammo (x100)", "9mm_ap", ProtoId::ammo, 100, 120},
-			{"7.62mm Ammo (x100)", "762mm", ProtoId::ammo, 100, 150},
-			{"Stimpak", "stimpak", ProtoId::other, 1, 100},
-			{"RadAway", "rad_away", ProtoId::other, 1, 140},
-			{"Frag Grenade", "frag_grenade", ProtoId::other, 1, 120},
-			{"Frag Mine", "mine_frag", ProtoId::other, 1, 150},
-			{"Healing Powder", "healing_powder", ProtoId::other, 1, 60},
-			{"Mutie", "mutie", ProtoId::other, 1, 220},
-			{"Afterburner Gum", "afterburner_gum", ProtoId::other, 1, 160},
-		};
-	}
-}
-
-struct VehicleDef {
-	const char *label;
-	const char *vehicle_name;
-	int cost;
-	int min_tier;
-};
-
-static constexpr int s_vehicle_count = 5;
-
-static constexpr VehicleDef s_vehicles[s_vehicle_count] = {
-	{"On Foot", "None (On Foot)", 0, 1},
-	{"Hummer (Free Requisition)", "Hummer", 0, 1},
-	{"Dune Buggy / Scouter", "Dune Buggy", 350, 2},
-	{"Armored Personnel Carrier", "Armored Personnel Carrier", 600, 3},
-	{"Brotherhood Tank", "Brotherhood Tank", 1200, 4},
-};
 
 struct WorldMapNode {
 	const char *name;
@@ -514,7 +355,7 @@ struct WorldMapNode {
 static constexpr int s_world_map_pages_count = 3;
 static constexpr int s_world_map_nodes_per_page = 9;
 
-static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
+static WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world_map_nodes_per_page] = {
 	{
 		{"Bunker Alpha", "Act I Base", "bunker01.xml", 0.09f, 0.27f},
 		{"Brahmin Wood", "Mission 01", "mission01.xml", 0.19f, 0.50f},
@@ -522,33 +363,97 @@ static constexpr WorldMapNode s_world_map_pages[s_world_map_pages_count][s_world
 		{"Rock Falls", "Mission 03", "mission03.xml", 0.36f, 0.42f},
 		{"Macomb", "Mission 04", "mission04.xml", 0.27f, 0.76f},
 		{"Bunker Beta", "Act II Base", "bunker02.xml", 0.45f, 0.28f},
-		{"Peoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
+		{"Preoria", "Mission 05", "mission05.xml", 0.49f, 0.72f},
 		{"Quincy", "Mission 06", "mission06.xml", 0.60f, 0.48f},
 		{"Mardin", "Mission 07", "mission07.xml", 0.71f, 0.16f},
 	},
 	{
-		{"St. Louis", "Mission 08", "mission08.xml", 0.09f, 0.22f},
+		{"Springfield", "Mission 08", "mission08.xml", 0.09f, 0.22f},
 		{"Bunker Gamma", "Act III Base", "bunker03.xml", 0.19f, 0.52f},
-		{"Jefferson", "Mission 09", "mission09.xml", 0.27f, 0.20f},
-		{"Kansas City", "Mission 10", "mission10.xml", 0.36f, 0.48f},
-		{"Osceola", "Mission 11", "mission11.xml", 0.29f, 0.78f},
-		{"Junction City", "Mission 12", "mission12.xml", 0.45f, 0.74f},
+		{"St.Louis", "Mission 09", "mission09.xml", 0.27f, 0.20f},
+		{"Jefferson", "Mission 10", "mission10.xml", 0.36f, 0.48f},
+		{"Kansas City", "Mission 11", "mission11.xml", 0.29f, 0.78f},
+		{"Osceolla", "Mission 12", "mission12.xml", 0.45f, 0.74f},
 		{"Bunker Delta", "Act IV Base", "bunker04.xml", 0.48f, 0.24f},
-		{"Springfield", "Mission 15", "mission15.xml", 0.60f, 0.52f},
-		{"Coldwater", "Mission 16", "mission16.xml", 0.69f, 0.24f},
+		{"Junction City", "Mission 15", "mission15.xml", 0.60f, 0.52f},
+		{"Great Bend", "Mission 16", "mission16.xml", 0.69f, 0.24f},
 	},
 	{
-		{"Newton", "Mission 17", "mission17.xml", 0.09f, 0.24f},
-		{"Canyon City", "Mission 19", "mission19.xml", 0.19f, 0.56f},
+		{"Coldwater", "Mission 17", "mission17.xml", 0.09f, 0.24f},
+		{"Newton", "Mission 19", "mission19.xml", 0.19f, 0.56f},
 		{"Bunker Epsilon", "Act V Base", "bunker05.xml", 0.29f, 0.22f},
-		{"Buena Vista", "Mission 21", "mission21.xml", 0.34f, 0.76f},
-		{"Scott City", "Mission 22", "mission22.xml", 0.45f, 0.48f},
-		{"Great Bend", "Mission 23", "mission23.xml", 0.52f, 0.20f},
-		{"Gunnison", "Mission 24", "mission24.xml", 0.57f, 0.76f},
-		{"Cheyenne Mtn", "Mission 25", "mission25.xml", 0.66f, 0.50f},
+		{"Canyon City", "Mission 21", "mission21.xml", 0.34f, 0.76f},
+		{"Beuna Vista", "Mission 22", "mission22.xml", 0.45f, 0.48f},
+		{"Scott City", "Mission 23", "mission23.xml", 0.52f, 0.20f},
+		{"Cheyenne Mtn", "Mission 24", "mission24.xml", 0.57f, 0.76f},
+		{"Vault 0", "Mission 25", "mission25.xml", 0.66f, 0.50f},
 		{"Vault 0", "Mission 26", "mission26.xml", 0.70f, 0.18f},
 	},
 };
+
+// Retail world map (catalogue 5b.7): the locations sit at their bos.cam pixel positions on the
+// continuous Midwest map (gui/back/bos.png = the bos.cam tile map). Each act page is a view
+// (window, in normalized map coordinates) of that one map framing the page's locations;
+// node positions are relative to the page's window.
+static FRect s_world_map_views[s_world_map_pages_count];
+
+static const bool s_world_map_retail_positions = [] {
+	constexpr float view_aspect = 605.0f / 565.0f; // map viewport of back/WorldMap.zar
+	const float map_w = float(game::retail::world_map_width);
+	const float map_h = float(game::retail::world_map_height);
+	for(int p = 0; p < s_world_map_pages_count; p++) {
+		vector<pair<WorldMapNode *, float2>> placed;
+		for(auto &node : s_world_map_pages[p])
+			for(int i = 0; i < game::retail::g_location_count; i++) {
+				const auto &loc = game::retail::g_locations[i];
+				if(loc.loc_x >= 0 && strcmp(loc.map_file, node.map_file) == 0)
+					placed.emplace_back(&node, float2(float(loc.loc_x), float(loc.loc_y)));
+			}
+		if(placed.empty()) {
+			s_world_map_views[p] = FRect(0, 0, 1, 1);
+			continue;
+		}
+		float2 lo = placed[0].second, hi = placed[0].second;
+		for(auto &[node, pos] : placed)
+			lo = vmin(lo, pos), hi = vmax(hi, pos);
+		float2 size = hi - lo + float2(300.0f, 300.0f); // margin for the labels
+		size = float2(max(size.x, size.y * view_aspect), max(size.y, size.x / view_aspect));
+		size = vmin(size, float2(map_w, map_h));
+		float2 center = (lo + hi) * 0.5f;
+		float2 origin = vmin(vmax(center - size * 0.5f, float2(0.0f, 0.0f)),
+							 float2(map_w, map_h) - size);
+		s_world_map_views[p] = FRect(origin / float2(map_w, map_h),
+									 (origin + size) / float2(map_w, map_h));
+		for(auto &[node, pos] : placed) {
+			node->nx = (pos.x - origin.x) / size.x;
+			node->ny = (pos.y - origin.y) / size.y;
+		}
+	}
+	return true;
+}();
+
+// Free scrolling of the continuous retail map (catalogue 5b.7): offset of the visible window
+// from the act page's window, in fractions of the page window (0 = the page's own framing).
+// Clamped so the window stays on the map; reset when the map opens or the page changes.
+static float2 s_world_map_scroll;
+
+static void scrollWorldMap(int page, float2 delta) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	float2 lo = -view.min() / view.size(), hi = (float2(1.0f) - view.max()) / view.size();
+	s_world_map_scroll = vclamp(s_world_map_scroll + delta, vmin(lo, float2(0.0f)), vmax(hi, float2(0.0f)));
+}
+
+// The page window shifted by the scroll offset (normalized map coordinates)
+static FRect worldMapVisibleView(int page) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	return view + s_world_map_scroll * view.size();
+}
+
+// Normalized position on the continuous retail map of a point in a page's view
+static float2 worldMapGlobalPos(int page, float2 norm_pos) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	return view.min() + view.size() * vclamp(norm_pos, float2(0.0f), float2(1.0f));
+}
 
 static constexpr int s_world_map_routes[s_world_map_pages_count][10][2] = {
 	{{0, 1}, {1, 2}, {2, 3}, {1, 3}, {3, 4}, {3, 5}, {4, 6}, {5, 7}, {6, 7}, {7, 8}},
@@ -567,50 +472,49 @@ static FRect centeredPanelRect(float2 vp_size, float desired_w, float desired_h)
 	return FRect(tl, tl + float2(w, h));
 }
 
+// World map screen = back/WorldMap.zar (800x600) at native size (scaled down only on smaller
+// screens). Frame pixels: map viewport (25,15)-(630,580), counter strip + hour dial top right,
+// black info pane (652,123)-(787,370), plain brass below it for FreeFT's page / mode buttons.
+static FRect worldMapPanelRect(float2 vp_size) {
+	float s = min(1.0f, min(vp_size.x / 800.0f, vp_size.y / 600.0f));
+	float2 size(800.0f * s, 600.0f * s);
+	float2 tl = vfloor((vp_size - size) * 0.5f);
+	return FRect(tl, tl + size);
+}
+
+static FRect worldMapFramePx(const FRect &panel, float x0, float y0, float x1, float y1) {
+	float s = panel.width() / 800.0f;
+	return FRect(panel.x() + x0 * s, panel.y() + y0 * s, panel.x() + x1 * s, panel.y() + y1 * s);
+}
+
 static FRect worldMapAreaRect(const FRect &panel) {
-	return FRect(float2(panel.x() + 20.0f, panel.y() + 94.0f),
-				 float2(panel.ex() - 20.0f, panel.ey() - 60.0f));
+	return worldMapFramePx(panel, 25.0f, 15.0f, 630.0f, 580.0f);
+}
+
+// Encounter prompt (retail v_r3_enc1): back/Error.zar at frame (199,214), YES / NO btn/small
+// plates (125x24) at (70,167) / (235,167) inside it
+static FRect encounterPromptBoxRect(const FRect &panel) {
+	return worldMapFramePx(panel, 199.0f, 214.0f, 601.0f, 413.0f);
+}
+
+static FRect encounterPromptButtonRect(const FRect &box, int idx) {
+	float s = box.width() / 402.0f;
+	float x = (idx == 0 ? 70.0f : 235.0f) * s, y = 167.0f * s;
+	return FRect(box.x() + x, box.y() + y, box.x() + x + 125.0f * s, box.y() + y + 24.0f * s);
+}
+
+static FRect worldMapSideButtonRect(const FRect &panel, int idx) {
+	float y = 384.0f + float(idx) * 27.0f;
+	return worldMapFramePx(panel, 657.0f, y, 782.0f, y + 24.0f);
 }
 
 static FRect worldMapPageButtonRect(const FRect &panel, int page) {
-	float btn_w = 136.0f;
-	float x = panel.x() + 20.0f + float(page) * (btn_w + 6.0f);
-	return FRect(float2(x, panel.y() + 60.0f), float2(x + btn_w, panel.y() + 86.0f));
-}
-
-static FRect worldMapFreeRoamButtonRect(const FRect &panel) {
-	float x = panel.x() + 20.0f + 3.0f * (136.0f + 6.0f) + 4.0f;
-	return FRect(float2(x, panel.y() + 60.0f), float2(x + 152.0f, panel.y() + 86.0f));
-}
-
-static FRect worldMapRestButtonRect(const FRect &panel) {
-	float x = panel.x() + 20.0f + 3.0f * (136.0f + 6.0f) + 162.0f;
-	return FRect(float2(x, panel.y() + 60.0f), float2(panel.ex() - 20.0f, panel.y() + 86.0f));
+	return worldMapSideButtonRect(panel, page);
 }
 
 static FRect charCreateNameBoxRect(const FRect &panel) {
 	return FRect(float2(panel.x() + 368.0f, panel.y() + 12.0f),
 				 float2(panel.ex() - 24.0f, panel.y() + 40.0f));
-}
-
-static FRect saveSlotRowRect(const FRect &panel, int idx) {
-	float y = panel.y() + 86.0f + float(idx) * 58.0f;
-	return FRect(float2(panel.x() + 24.0f, y), float2(panel.ex() - 24.0f, y + 50.0f));
-}
-
-static FRect saveSlotSaveBtnRect(const FRect &row) {
-	return FRect(float2(row.ex() - 266.0f, row.y() + 9.0f),
-				 float2(row.ex() - 184.0f, row.ey() - 9.0f));
-}
-
-static FRect saveSlotLoadBtnRect(const FRect &row) {
-	return FRect(float2(row.ex() - 178.0f, row.y() + 9.0f),
-				 float2(row.ex() - 96.0f, row.ey() - 9.0f));
-}
-
-static FRect saveSlotDelBtnRect(const FRect &row) {
-	return FRect(float2(row.ex() - 90.0f, row.y() + 9.0f),
-				 float2(row.ex() - 8.0f, row.ey() - 9.0f));
 }
 
 static FRect charCreateStatMinusRect(const FRect &panel, int idx) {
@@ -655,9 +559,10 @@ static FRect charCreateApplyButtonRect(const FRect &panel) {
 }
 
 static FRect charSheetPanelRect(const float2 &vp_size) {
-	float avail_h = max(320.0f, vp_size.y - 136.0f);
-	float w = min(vp_size.x - 24.0f, 800.0f);
-	float h = min(avail_h - 12.0f, w * (472.0f / 800.0f));
+	// Retail (16_mission1_charsheet): CharReview (800x472) unscaled right above the game bar
+	float avail_h = max(320.0f, vp_size.y - 128.0f);
+	float w = min(vp_size.x, 800.0f);
+	float h = min(avail_h, w * (472.0f / 800.0f));
 	w = h * (800.0f / 472.0f);
 	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
 	return FRect(tl, tl + float2(w, h));
@@ -774,6 +679,13 @@ static string titleCaseIdentifier(const string &raw) {
 static string formatActorDisplayName(const Actor *actor) {
 	if(!actor)
 		return "Unknown";
+	// Retail: the unit's .ent / .mis "Display Name" through characters.txt (name_CORE_raider
+	// = "Raider"; r3, v_hl_*), not the FreeFT proto
+	if(!actor->retailDisplayName().empty())
+		if(const char *name =
+			   locale::get(("name_" + actor->retailDisplayName()).c_str(), nullptr);
+		   name && *name)
+			return name;
 	string tag_low = actor->tag();
 	for(char &c : tag_low)
 		c = (char)std::tolower((unsigned char)c);
@@ -787,21 +699,7 @@ static string formatActorDisplayName(const Actor *actor) {
 }
 
 static const char *formatHealthStatusLabel(HealthStatus status) {
-	switch(status) {
-	case HealthStatus::unhurt:
-		return "Unhurt";
-	case HealthStatus::barely_wounded:
-		return "Barely Wounded";
-	case HealthStatus::wounded:
-		return "Wounded";
-	case HealthStatus::seriously_wounded:
-		return "Badly Wounded";
-	case HealthStatus::near_death:
-		return "Near Death";
-	case HealthStatus::dead:
-		return "Dead";
-	}
-	return "Unhurt";
+	return describe(status); // retail misc.txt healthStatus0..4
 }
 
 static FRect charSheetSquadSlotRect(const FRect &panel, int idx) {
@@ -849,32 +747,204 @@ static FRect hudRadarZoomOutRect(const FRect &crt) {
 	return FRect(crt.ex() - 20.0f, crt.y() + 22.0f, crt.ex() - 4.0f, crt.y() + 38.0f);
 }
 
+// Retail squad tabs (btn/squad_Up / squad_Dn, 80x30) sit in the recessed slot along the top of
+// the game bar: six tabs fill bar x 347..839 (retail shot 12_mission1_live at 800x600).
 static FRect squadTabRect(float2 vp_size, int idx) {
 	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
 	float bar_y = vp_size.y - 128.0f;
-	constexpr float tab_w = 74.0f;
-	constexpr float tab_h = 26.0f;
-	constexpr float gap = 3.0f;
-	float x = bar_x + 381.0f + float(idx) * (tab_w + gap);
-	float y = bar_y - tab_h;
+	constexpr float tab_w = 80.0f;
+	constexpr float tab_h = 30.0f;
+	constexpr float step = 82.0f;
+	float x = bar_x + 347.0f + float(idx) * step;
+	float y = bar_y - 2.0f;
 	return FRect(x, y, x + tab_w, y + tab_h);
 }
 
-static FRect squadAllTabRect(float2 vp_size, int pc_count) {
-	float bar_x = floor((vp_size.x - 1024.0f) * 0.5f);
-	float bar_y = vp_size.y - 128.0f;
-	constexpr float tab_w = 74.0f;
-	constexpr float tab_h = 26.0f;
-	constexpr float gap = 3.0f;
-	float x = bar_x + 381.0f + float(pc_count) * (tab_w + gap);
-	float y = bar_y - tab_h;
-	return FRect(x, y, x + 54.0f, y + tab_h);
+// Retail loot screen (retail_lab r3_loot): back/lequip (the soldier, left) beside back/rloot
+// (the container, right), unscaled above the game bar. Both item columns are the inventory's bare
+// 2-column list (rows ~36 px); DONE (lequip) and TAKE ALL (rloot) are btn/med lamp plates at the
+// bottom; the left CRT is the soldier's character panel, the right one the container.
+struct LootLayout {
+	float2 origin;
+	static constexpr int cols = 2, rows = 10, per_page = cols * rows;
+
+	FRect lequip() const { return FRect(origin, origin + float2(401.0f, 472.0f)); }
+	FRect rloot() const { return FRect(origin + float2(400.0f, 0.0f), origin + float2(801.0f, 473.0f)); }
+	FRect cell(bool right, int i) const {
+		float x = (right ? 626.0f : 22.0f) + float(i % cols) * 70.0f;
+		float y = 46.0f + float(i / cols) * 36.0f;
+		return FRect(origin + float2(x, y), origin + float2(x + 68.0f, y + 36.0f));
+	}
+	FRect leftCrt() const { return FRect(origin + float2(212.0f, 32.0f), origin + float2(370.0f, 276.0f)); }
+	FRect rightCrt() const { return FRect(origin + float2(430.0f, 34.0f), origin + float2(584.0f, 160.0f)); }
+	FRect armour() const { return FRect(origin + float2(222.0f, 330.0f), origin + float2(356.0f, 386.0f)); }
+	FRect done() const { return FRect(origin + float2(220.0f, 432.0f), origin + float2(345.0f, 457.0f)); }
+	FRect takeAll() const { return FRect(origin + float2(442.0f, 432.0f), origin + float2(567.0f, 457.0f)); }
+	FRect scroll(bool right, bool down) const {
+		float x = (right ? 742.0f : 142.0f) + (down ? 18.0f : 0.0f);
+		return FRect(origin + float2(x, 434.0f), origin + float2(x + 15.0f, 449.0f));
+	}
+	// The item lists scroll by pixels like retail's WInventoryListBox (0x6ce000 / 0x6ce1d0,
+	// game/retail_list_scroll.h): `scroll` is the pixel offset of the first row
+	static constexpr int row_px = 36, page_px = rows * row_px;
+	static int contentPx(int count) { return (count + cols - 1) / cols * row_px; }
+	FRect list(bool right) const {
+		FRect first = cell(right, 0), last = cell(right, cols - 1);
+		return FRect(first.min(), float2(last.ex(), first.y() + float(page_px)));
+	}
+	FRect cellAt(bool right, int i, int scroll_px) const {
+		FRect c = cell(right, i);
+		float2 off(0.0f, float(scroll_px));
+		return FRect(c.min() - off, c.max() - off);
+	}
+	// Index of the item cell under `p` (visible rows only), or -1
+	int cellIndexAt(bool right, float2 p, int scroll_px, int count) const {
+		if(!pointInRect(p, list(right)))
+			return -1;
+		int first_row = scroll_px / row_px;
+		for(int i = first_row * cols; i < count && i < (first_row + rows + 1) * cols; i++)
+			if(pointInRect(p, cellAt(right, i, scroll_px)))
+				return i;
+		return -1;
+	}
+};
+
+// One entry of the retail item list: the bare picture centred in its cell (shrunk to fit), a
+// stack's small white "x N" at the lower right (r3_inv, r3_loot, r3_barter3)
+static void drawRetailItemCell(Canvas2D &canvas, const Item &item, int count, const FRect &cell) {
+	FRect uv;
+	if(auto tex = item.isDummy() ? PVImageView() : item.guiImage(false, uv)) {
+		float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+		float scale = min(1.0f, min(cell.width() / max(1.0f, sz.x), cell.height() / max(1.0f, sz.y)));
+		sz *= scale;
+		float2 pos = (float2)(int2)(cell.center() - sz * 0.5f);
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(pos, pos + sz), uv);
+	}
+	canvas.setMaterial({});
+	if(count > 1) {
+		const auto &font = res::getFont("liberation_16");
+		string text = stdFormat("x %d", count);
+		const float k = res::textScale(0.62f);
+		float2 tp(cell.ex() - float(font.evalExtents(text).width()) * k, cell.ey() - float(font.lineHeight()) * k - 1.0f);
+		canvas.pushViewMatrix();
+		canvas.mulViewMatrix(translation(float3(tp.x, tp.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
+		font.draw(canvas, float2(0.0f, 0.0f), {Color(235, 235, 235), ColorId::black}, text);
+		canvas.popViewMatrix();
+	}
+}
+
+// Small green CRT type (~10 px): liberation_16 at 2/3 scale
+static void drawCrtLine(Canvas2D &canvas, float2 pos, const string &text, Color col = Color(110, 235, 110)) {
+	const auto &font = res::getFont("liberation_16");
+	const float k = res::textScale(0.66f);
+	canvas.pushViewMatrix();
+	canvas.mulViewMatrix(translation(float3(pos.x, pos.y, 0.0f)) * scaling(float3(k, k, 1.0f)));
+	font.draw(canvas, float2(0.0f, 0.0f), {col, Color(0, 0, 0, 160)}, text);
+	canvas.popViewMatrix();
+}
+
+// Retail btn/med plate (125x25) with its red lamp and the gold stencil label
+static void drawRetailMedButton(Canvas2D &canvas, const FRect &r, const string &label, bool hover,
+								bool enabled = true) {
+	FColor tint = enabled ? FColor(1.0f, 1.0f, 1.0f, 1.0f) : FColor(0.6f, 0.6f, 0.6f, 1.0f);
+	float2 bar_size(125.0f, 25.0f);
+	if(auto back = res::getGuiTexture("btn/med/7")) {
+		canvas.setMaterial({back, IColor(tint), SimpleBlendingMode::normal});
+		canvas.addFilledRect(r);
+		bar_size = float2(back->size2D());
+	}
+	if(auto led = res::getGuiTexture(hover && enabled ? "btn/med/dn" : "btn/med/up")) {
+		float2 lsz = float2(led->size2D()) * float2(r.width() / bar_size.x, r.height() / bar_size.y);
+		canvas.setMaterial({led, IColor(tint), SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(r.min(), r.min() + lsz));
+	}
+	canvas.setMaterial({});
+	res::getFont("transformers_20")
+		.draw(canvas, FRect(r.x() + r.width() * 0.22f, r.y() + 1.0f, r.ex() - 4.0f, r.ey()),
+			  {enabled ? Color(232, 196, 104) : Color(120, 110, 95), ColorId::black, HAlign::center,
+			   VAlign::center},
+			  label);
+}
+
+// The green CRT picture of an entity (container / trader / corpse): its own sprite tinted
+// like the soldier figure (retail r3_loot shows the chest, r3_barter3 the trader)
+static void drawGreenSpriteFigure(Canvas2D &canvas, const FRect &box, const Sprite &spr, int seq,
+								  const SpriteColors *colors) {
+	if(spr.isPartial() || spr.size() == 0)
+		return;
+	if(seq < 0 || seq >= spr.size() || spr.frameCount(seq) <= 0)
+		return;
+	// First real image of the sequence (frame entries with id < 0 are events)
+	int frame = 0;
+	while(frame < spr.frameCount(seq) && spr.frame(seq, frame).id < 0)
+		frame++;
+	if(frame >= spr.frameCount(seq))
+		return;
+	int dir = spr.dirCount(seq) > 1 ? spr.dirCount(seq) * 3 / 8 : 0;
+	FRect uv;
+	if(auto tex = spr.getFrame(seq, frame, dir, uv, colors)) {
+		IRect srect = spr.getRect(seq, frame, dir);
+		float2 sz(srect.width(), srect.height());
+		float scale = min(1.5f, min(box.width() / max(1.0f, sz.x), box.height() / max(1.0f, sz.y)));
+		sz *= scale;
+		float2 pos = (float2)(int2)(box.center() - sz * 0.5f);
+		canvas.setMaterial({tex, IColor(FColor(0.35f, 1.0f, 0.40f, 1.0f)), SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(pos, pos + sz), uv);
+		canvas.setMaterial({});
+	}
+}
+
+static void drawGreenEntityFigure(Canvas2D &canvas, const FRect &box, const Entity *ent) {
+	if(!ent)
+		return;
+	int seq = 0;
+	if(const auto *actor = dynamic_cast<const Actor *>(ent)) {
+		seq = actor->proto().animId(Action::idle, Stance::stand, actor->inventory().weapon().classId());
+		if(seq < 0)
+			seq = actor->proto().simpleAnimId(Action::idle, Stance::stand);
+	}
+	drawGreenSpriteFigure(canvas, box, ent->sprite(), seq, ent->spriteColors());
+}
+
+static LootLayout lootLayout(float2 vp_size) {
+	LootLayout out;
+	out.origin = float2(floor(max(0.0f, (vp_size.x - 801.0f) * 0.5f)),
+						floor(max(0.0f, vp_size.y - 128.0f - 472.0f)));
+	return out;
+}
+
+// Retail barter (retail_lab ROUND 3 shot r3_barter3): the loot screen's two item columns (lequip
+// x 0-190 = soldier, rloot x 612-800 = trader) and CRTs (soldier stats / trader), with
+// back/Barter (422x292) over the lower centre: the soldier's offer box, the vault emblem, the
+// trader's offer box with their $ totals, and OFFER / DONE.
+struct BarterLayout : LootLayout {
+	static constexpr int offer_cols = 2, offer_rows = 3, offer_page = offer_cols * offer_rows;
+	FRect barter() const { return FRect(origin + float2(190.0f, 180.0f), origin + float2(612.0f, 472.0f)); }
+	FRect offerCell(bool trader, int i) const {
+		float x = (trader ? 486.0f : 200.0f) + float(i % offer_cols) * 60.0f;
+		float y = 200.0f + float(i / offer_cols) * 58.0f;
+		return FRect(origin + float2(x, y), origin + float2(x + 56.0f, y + 54.0f));
+	}
+	FRect offerValue(bool trader) const {
+		float x = trader ? 498.0f : 212.0f;
+		return FRect(origin + float2(x, 382.0f), origin + float2(x + 100.0f, 402.0f));
+	}
+	FRect offer() const { return FRect(origin + float2(223.0f, 436.0f), origin + float2(346.0f, 458.0f)); }
+	FRect close() const { return FRect(origin + float2(441.0f, 436.0f), origin + float2(564.0f, 458.0f)); }
+};
+
+static BarterLayout barterLayout(float2 vp_size) {
+	BarterLayout out;
+	out.origin = lootLayout(vp_size).origin;
+	return out;
 }
 
 static FRect pipboyPanelRect(float2 vp_size) {
-	float avail_h = max(320.0f, vp_size.y - 132.0f);
-	float w = min(vp_size.x - 24.0f, 800.0f);
-	float h = min(avail_h - 12.0f, w * (472.0f / 800.0f));
+	// Retail: back/Pipboy (800x472) sits right above the 128-px game bar, unscaled at 800x600
+	float avail_h = max(320.0f, vp_size.y - 128.0f);
+	float w = min(vp_size.x, 800.0f);
+	float h = min(avail_h, w * (472.0f / 800.0f));
 	w = h * (800.0f / 472.0f);
 	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
 	return FRect(tl, tl + float2(w, h));
@@ -882,10 +952,11 @@ static FRect pipboyPanelRect(float2 vp_size) {
 
 static FRect pipboyButtonRect(const FRect &panel, int idx) {
 	float w = panel.width(), h = panel.height();
-	float by = panel.y() + h * ((264.0f + idx * 39.0f) / 472.0f);
-	float bx = panel.x() + w * (20.0f / 800.0f);
-	float bw = w * (162.0f / 800.0f);
-	float bh = h * (32.0f / 472.0f);
+	// Retail shot 11_mission1_briefing: btn/small plates (125x24) at x 21, y 322 + 30 * idx
+	float by = panel.y() + h * ((322.0f + idx * 30.0f) / 472.0f);
+	float bx = panel.x() + w * (21.0f / 800.0f);
+	float bw = w * (125.0f / 800.0f);
+	float bh = h * (24.0f / 472.0f);
 	return FRect(bx, by, bx + bw, by + bh);
 }
 
@@ -895,9 +966,27 @@ static FRect pipboyCrtRect(const FRect &panel) {
 				 panel.x() + w * 0.955f, panel.y() + h * 0.905f);
 }
 
+// BRIEFINGS text column inside the Pip-Boy CRT (retail: x 280..680, from y 70 at 800x600)
+static FRect pipboyBriefingTextRect(const FRect &crt) {
+	float sx = crt.width() / 536.0f, sy = crt.height() / 392.0f;
+	return FRect(crt.x() + 44.0f * sx, crt.y() + 27.0f * sy, crt.ex() - 64.0f * sx,
+				 crt.ey() - 6.0f * sy);
+}
+
 static FRect pipboyStartMissionRect(const FRect &crt) {
 	float cx = crt.x() + (crt.width() - 18.0f) * 0.5f;
 	return FRect(cx - 96.0f, crt.ey() - 32.0f, cx + 96.0f, crt.ey() - 4.0f);
+}
+
+// Pip-Boy ARCHIVES: replayable movie rows at the bottom of the CRT (retail Archive Title Key)
+static constexpr float s_archive_row_h = 18.0f;
+static float pipboyArchiveListHeight(int count) {
+	return count > 0 ? 24.0f + count * s_archive_row_h : 0.0f;
+}
+static FRect pipboyArchiveRowRect(const FRect &crt, int idx, int count) {
+	float top = crt.ey() - pipboyArchiveListHeight(count) + 20.0f;
+	return FRect(crt.x() + 14.0f, top + idx * s_archive_row_h, crt.ex() - 24.0f,
+				 top + (idx + 1) * s_archive_row_h);
 }
 
 static FRect crtScrollUpBtnRect(const FRect &crt) {
@@ -908,44 +997,293 @@ static FRect crtScrollDownBtnRect(const FRect &crt) {
 	return FRect(crt.ex() - 16.0f, crt.ey() - 20.0f, crt.ex() - 3.0f, crt.ey() - 6.0f);
 }
 
-static FRect tutorialPanelRect(float2 vp_size, float aspect = 400.0f / 472.0f) {
-	float avail_h = max(320.0f, vp_size.y - 132.0f);
-	float h = min(avail_h - 16.0f, 456.0f);
-	float w = h * aspect;
-	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
-	return FRect(tl, tl + float2(w, h));
+// Retail message window (WTutor, back/Tutor): r3_m1p "Failure", r3_m1s "Success", r3_m1u
+// "Debrief", r4_tutor_long_text / r4_tut4..8 (scrolling), r4_end_failure_window. The art is
+// drawn at its native size at the top centre of the 800x600 game view (panel (200,0)); no dim.
+// Offsets below are relative to the panel and were read off the retail shots.
+static FRect tutorialPanelRect(float2 vp_size, float = 0.0f) {
+	float2 size(400.0f, 470.0f);
+	if(auto tex = res::getGuiTexture("back/Tutor"))
+		size = float2(tex->size2D());
+	float2 tl(std::floor((vp_size.x - size.x) * 0.5f),
+			  max(0.0f, std::floor((vp_size.y - 132.0f - size.y) * 0.5f)));
+	return FRect(tl, tl + size);
 }
 
+// Text clip area: lines are cut pixel-wise at y 38 and 306 (r4_tut5)
 static FRect tutorialCrtRect(const FRect &panel) {
-	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * 0.08f, panel.y() + h * 0.055f,
-				 panel.x() + w * 0.91f, panel.y() + h * 0.635f);
+	return FRect(panel.min() + float2(40.0f, 38.0f), panel.min() + float2(350.0f, 306.0f));
 }
 
+// DONE: btn/small plate (125x24) at (220,430)
 static FRect tutorialDoneBtnRect(const FRect &panel) {
-	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (212.0f / 400.0f), panel.y() + h * (414.0f / 472.0f),
-				 panel.x() + w * (368.0f / 400.0f), panel.y() + h * (446.0f / 472.0f));
+	return FRect(panel.min() + float2(220.0f, 430.0f), panel.min() + float2(345.0f, 454.0f));
 }
 
-static int defaultStockFallbackCost(ProtoId proto_type) {
-	switch(proto_type) {
-	case ProtoId::weapon:
-		return 400;
-	case ProtoId::armour:
-		return 500;
-	case ProtoId::ammo:
-		return 120;
-	default:
-		return 120;
+namespace {
+	// Green scrollbar (r4_tutor_long_text): up arrow rows y 40..44, frame (352,49)-(363,295)
+	// in (15,62,0), thumb x 354..360 travelling y 52..292 in (36,148,0) with (18,74,0) edges,
+	// down arrow rows y 297..301; arrows 9 px wide centred on x 357
+	constexpr float msg_text_x = 44.0f, msg_wrap_w = 305.0f;
+	constexpr float msg_track_y0 = 52.0f, msg_track_y1 = 292.0f;
+	struct RetailMessageScroll {
+		string text;			 // text the state belongs to (reset when it changes)
+		float scroll = 0.0f;	 // pixels
+		float max_scroll = 0.0f; // set by the last draw
+		float thumb_h = 0.0f;
+		bool dragging = false;
+		float drag_y = 0.0f, drag_scroll = 0.0f;
+	};
+	RetailMessageScroll s_msg_scroll;
+
+	FRect msgUpArrowRect(const FRect &p) { return FRect(p.min() + float2(352, 38), p.min() + float2(363, 47)); }
+	FRect msgDownArrowRect(const FRect &p) { return FRect(p.min() + float2(352, 295), p.min() + float2(363, 304)); }
+	FRect msgTrackRect(const FRect &p) { return FRect(p.min() + float2(352, 49), p.min() + float2(363, 295)); }
+	FRect msgThumbRect(const FRect &p) {
+		const auto &st = s_msg_scroll;
+		float travel = msg_track_y1 - msg_track_y0 - st.thumb_h;
+		float y = msg_track_y0 + (st.max_scroll > 0.0f ? travel * st.scroll / st.max_scroll : 0.0f);
+		return FRect(p.min() + float2(354.0f, y), p.min() + float2(361.0f, y + st.thumb_h));
 	}
+}
+
+// Message-window text: retail keeps the spaces as written (two after a full stop) and the
+// text-box tags (r4_tut5: "Now click DONE" in yellow #FFFF00 on #3CF800). The colour table is
+// the parser's (BOS.exe 0x720360, sys/retail_markup.h); <C-> goes back to the box's green.
+static const Color s_msg_green(60, 248, 0);
+
+static string msgStripCodes(const string &text) {
+	string out;
+	for(int i = 0; i < (int)text.size(); i++) {
+		if(int len = retail_markup::tagLength(text, i)) {
+			i += len - 1;
+			continue;
+		}
+		out.push_back(text[i]);
+	}
+	return out;
+}
+
+vector<string> msgWrapLines(const Font &font, const string &text, float max_width) {
+	vector<string> lines;
+	for(size_t start = 0; start <= text.size();) {
+		size_t nl = text.find('\n', start);
+		string para = text.substr(start, nl == string::npos ? string::npos : nl - start);
+		string line;
+		bool has_word = false;
+		for(size_t ws = 0; ws <= para.size();) {
+			size_t sp = para.find(' ', ws);
+			string word = para.substr(ws, sp == string::npos ? string::npos : sp - ws);
+			string candidate = has_word ? line + " " + word : word;
+			if(has_word && !word.empty() &&
+			   float(font.evalExtents(msgStripCodes(candidate)).width()) > max_width) {
+				while(!line.empty() && line.back() == ' ')
+					line.pop_back();
+				lines.push_back(line);
+				line = word;
+			} else {
+				line = std::move(candidate);
+			}
+			has_word = true;
+			if(sp == string::npos)
+				break;
+			ws = sp + 1;
+		}
+		lines.push_back(line);
+		if(nl == string::npos)
+			break;
+		start = nl + 1;
+	}
+	return lines;
+}
+
+// Draws one line, switching colour at the codes; returns the colour at the end of the line
+Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const string &line, Color col,
+				  Color box) {
+	auto width = [&](const string &t) {
+		return t.empty() ? 0.0f : float(font.evalExtents(t + "|").width() - font.evalExtents("|").width());
+	};
+	string shown, run;
+	auto flush = [&]() {
+		if(!run.empty())
+			font.draw(canvas, pos + float2(width(shown), 0.0f), {col, ColorId::black}, run);
+		shown += run;
+		run.clear();
+	};
+	for(int i = 0; i < (int)line.size(); i++) {
+		if(int len = retail_markup::tagLength(line, i)) {
+			flush();
+			if(auto tc = retail_markup::tagColor(Str(line).substr(i + 1, len - 2), box))
+				col = *tc;
+			i += len - 1;
+			continue;
+		}
+		run.push_back(line[i]);
+	}
+	flush();
+	return col;
+}
+
+// Draws the message window. Returns false when the art is missing.
+static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const string &body,
+									bool centre_short = true) {
+	auto tex = res::getGuiTexture("back/Tutor");
+	if(!tex)
+		return false;
+	float2 vp_size = float2(canvas.viewport().size());
+	FRect panel = tutorialPanelRect(vp_size);
+	canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(panel);
+	canvas.setMaterial({});
+
+	const auto &font = res::getFont("liberation_16");
+	FRect crt = tutorialCrtRect(panel);
+	string text = title.empty() ? body : title + "\n\n" + body;
+	auto &st = s_msg_scroll;
+	if(st.text != text)
+		st = {text};
+	vector<string> lines = msgWrapLines(font, text, msg_wrap_w);
+	// 11 px a line as in retail (fnt_monitor glyph height + 1)
+	float line_h = float(font.lineHeight()) + 1.0f;
+	float content_h = 2.0f + line_h * float(lines.size()) + 6.0f;
+	float area_h = crt.height();
+	st.max_scroll = max(0.0f, content_h - area_h);
+	st.scroll = clamp(st.scroll, 0.0f, st.max_scroll);
+	// Display World Text centres a short text vertically (r4_end_failure_window, r3_m1s); the
+	// Debrief starts at the top (r4_end_debrief_window, r3_m1u); long texts start at the top
+	float y = crt.y() + 2.0f - st.scroll;
+	if(st.max_scroll <= 0.0f && centre_short)
+		y = crt.y() + std::floor((area_h - line_h * float(lines.size())) * 0.5f) + 2.0f;
+	canvas.setScissorRect(IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
+	Color col = s_msg_green;
+	for(auto &line : lines) {
+		if(y + line_h > crt.y() && y < crt.ey())
+			col = msgDrawLine(canvas, font, float2(panel.x() + msg_text_x, y), line, col, s_msg_green);
+		else if(line.find('<') != string::npos)
+			col = msgDrawLine(canvas, font, float2(-10000.0f, y), line, col, s_msg_green);
+		y += line_h;
+	}
+	canvas.setScissorRect(none);
+
+	if(st.max_scroll > 0.0f) {
+		float track = msg_track_y1 - msg_track_y0;
+		st.thumb_h = std::floor(track * area_h / content_h);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		float2 o = panel.min();
+		const FColor arrow_col(Color(33, 137, 0)), frame_col(Color(15, 62, 0)),
+			thumb_col(Color(36, 148, 0)), edge_col(Color(18, 74, 0));
+		for(int r = 0; r < 5; r++) { // 1, 3, 5, 7, 9 px rows
+			canvas.addFilledRect(FRect(o + float2(357 - r, 40 + r), o + float2(358 + r, 41 + r)), arrow_col);
+			canvas.addFilledRect(FRect(o + float2(357 - r, 301 - r), o + float2(358 + r, 302 - r)), arrow_col);
+		}
+		FRect frame = msgTrackRect(panel);
+		canvas.addFilledRect(FRect(frame.x(), frame.y(), frame.ex(), frame.y() + 1), frame_col);
+		canvas.addFilledRect(FRect(frame.x(), frame.ey() - 1, frame.ex(), frame.ey()), frame_col);
+		canvas.addFilledRect(FRect(frame.x(), frame.y(), frame.x() + 1, frame.ey()), frame_col);
+		canvas.addFilledRect(FRect(frame.ex() - 1, frame.y(), frame.ex(), frame.ey()), frame_col);
+		FRect thumb = msgThumbRect(panel);
+		canvas.addFilledRect(thumb, edge_col);
+		canvas.addFilledRect(FRect(thumb.x() + 1, thumb.y(), thumb.ex() - 1, thumb.ey()), thumb_col);
+		canvas.setMaterial({});
+	}
+
+	FRect done_btn = tutorialDoneBtnRect(panel);
+	if(auto bar = res::getGuiTexture("btn/small/1")) {
+		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(done_btn);
+	}
+	float led_w = done_btn.width() * (27.0f / 125.0f);
+	if(auto led = res::getGuiTexture("btn/small/up")) {
+		canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w,
+								   done_btn.y() + done_btn.height() * 22.0f / 24.0f));
+	}
+	canvas.setMaterial({});
+	res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+		.draw(canvas, FRect(done_btn.x() + 32.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
+			  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
+			  locale::get("genericGui_done", "DONE"));
+	return true;
+}
+
+// DONE bar of the message window (drawRetailMessageWindow)
+FRect retailMessageDoneRect(float2 vp_size) { return tutorialDoneBtnRect(tutorialPanelRect(vp_size)); }
+
+// Message-window scrolling (r4_tut4..8): mouse wheel, the arrows, dragging the thumb, clicks on
+// the track. Returns true when the event was used.
+bool retailMessageScrollInput(const InputEvent &event, float2 vp_size) {
+	auto &st = s_msg_scroll;
+	if(st.max_scroll <= 0.0f)
+		return false;
+	FRect panel = tutorialPanelRect(vp_size);
+	float2 mpos = float2(event.mousePos());
+	float line_h = float(res::getFont("liberation_16").lineHeight()) + 1.0f;
+	auto scrollBy = [&](float d) { st.scroll = clamp(st.scroll + d, 0.0f, st.max_scroll); };
+	if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+		scrollBy(event.mouseWheel() > 0 ? -3.0f * line_h : 3.0f * line_h);
+		return true;
+	}
+	if(st.dragging) {
+		if(event.mouseButtonUp(InputButton::left)) {
+			st.dragging = false;
+			return true;
+		}
+		if(event.isMouseEvent() || event.isMouseOverEvent()) {
+			float travel = max(1.0f, msg_track_y1 - msg_track_y0 - st.thumb_h);
+			st.scroll = clamp(st.drag_scroll + (mpos.y - st.drag_y) * st.max_scroll / travel, 0.0f,
+							  st.max_scroll);
+			return true;
+		}
+	}
+	if(!event.mouseButtonDown(InputButton::left))
+		return false;
+	if(pointInRect(mpos, msgUpArrowRect(panel))) {
+		scrollBy(-line_h);
+		return true;
+	}
+	if(pointInRect(mpos, msgDownArrowRect(panel))) {
+		scrollBy(line_h);
+		return true;
+	}
+	if(pointInRect(mpos, msgThumbRect(panel))) {
+		st.dragging = true;
+		st.drag_y = mpos.y;
+		st.drag_scroll = st.scroll;
+		return true;
+	}
+	if(pointInRect(mpos, msgTrackRect(panel))) {
+		float page = tutorialCrtRect(panel).height() - line_h;
+		scrollBy(mpos.y < msgThumbRect(panel).y() ? -page : page);
+		return true;
+	}
+	return false;
 }
 
 static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
 	int p = clamp(page, 0, s_world_map_pages_count - 1);
 	int i = clamp(idx, 0, s_world_map_nodes_per_page - 1);
 	const auto &n = s_world_map_pages[p][i];
-	return float2(map_rect.x() + n.nx * map_rect.width(), map_rect.y() + n.ny * map_rect.height());
+	return float2(map_rect.x() + (n.nx - s_world_map_scroll.x) * map_rect.width(),
+				  map_rect.y() + (n.ny - s_world_map_scroll.y) * map_rect.height());
+}
+
+// Screen position of a retail world-map pixel position (bos.cam Loc space) on a page
+static float2 worldMapPxToPageNorm(int page, float2 px) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	float2 map_size(float(game::retail::world_map_width), float(game::retail::world_map_height));
+	return (px / map_size - view.min()) / view.size();
+}
+
+static float2 worldMapPxPos(const FRect &map_rect, int page, float2 px) {
+	float2 n = worldMapPxToPageNorm(page, px);
+	return float2(map_rect.x() + (n.x - s_world_map_scroll.x) * map_rect.width(),
+				  map_rect.y() + (n.y - s_world_map_scroll.y) * map_rect.height());
+}
+
+// Screen radius of a location circle: FreeFT draws the 37-px core locations at 22 px, so the
+// fired specials (Z 20, T 25 map px; FINDINGS R7.1) are scaled alike
+static float worldMapSpecialRadius(const game::retail::Location &loc) {
+	return 22.0f * float(loc.radius) / 37.0f;
 }
 
 static string mapStem(Str map_name) {
@@ -988,107 +1326,79 @@ static bool isWorldNodeUnlocked(const CampaignState &state, int page, int idx, S
 	   isMissionCompleted(state.completed_missions, node.map_file) ||
 	   isMissionCompleted(state.unlocked_missions, node.map_file))
 		return true;
-	int flat = p * s_world_map_nodes_per_page + i;
-	if(flat <= 1) // bunker01 & mission01 start unlocked
+	// Retail: locations are uncovered by the bunker "Open Mission" / "Set Mission State"
+	// triggers (keys such as mission_name_04, stored as map files); only Brahmin Wood starts
+	// visited. Bunker Alpha is kept reachable as the FreeFT campaign hub.
+	if(game::retail::startsUnlocked(node.map_file) || mapNamesMatch(node.map_file, "bunker01.xml"))
 		return true;
-	for(int k = flat - 1; k >= 0; k--) {
-		const auto &prev =
-			s_world_map_pages[k / s_world_map_nodes_per_page][k % s_world_map_nodes_per_page];
-		if(Str(prev.map_file).startsWith("mission"))
-			return isMissionCompleted(state.completed_missions, prev.map_file);
+	for(const auto &key : state.unlocked_missions) {
+		string map = game::retail::mapForKey(key);
+		if(!map.empty() && mapNamesMatch(map, node.map_file))
+			return true;
 	}
-	return true;
+	return false;
 }
 
-static void nextUncompletedMissionBriefing(const CampaignState &state, int bunker_tier,
-										   string &out_officer, string &out_text) {
-	out_officer = bunker_tier >= 4 ? "General Dekker" : "General Barnaky";
-	for(int p = 0; p < s_world_map_pages_count; p++) {
-		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			const auto &node = s_world_map_pages[p][i];
-			if(!Str(node.map_file).startsWith("mission"))
-				continue;
-			if(!isMissionCompleted(state.completed_missions, node.map_file)) {
-				string stem = mapStem(node.map_file);
-				const char *summary =
-					"Hostile forces control the sector. Eliminate all enemy resistance, protect "
-					"allied personnel, and complete mission objectives.";
-				if(stem == "mission01")
-					summary = "Raiders have overrun the tribal settlement at Brahmin Wood. "
-							  "Recruit your squad, gear up, and eliminate the raider leaders.";
-				else if(stem == "mission02")
-					summary = "Freeport has fallen to Raider forces. Rescue the village elders "
-							  "and clear the town.";
-				else if(stem == "mission03")
-					summary = "The Raider stronghold at Rock Falls holds our missing scouts. "
-							  "Assault the compound and recover all prisoners.";
-				else if(stem == "mission04")
-					summary = "Intercept and destroy the Raider supply convoy passing through "
-							  "Macomb before they reinforce the region.";
-				else if(stem == "mission05")
-					summary = "Investigate the ancient Peoria vault complex and neutralize the "
-							  "automated defenses.";
-				else if(stem == "mission06")
-					summary = "Beastlords have laid siege to Quincy. Defend the Ghoul Mayor "
-							  "and drive the Beastlords back.";
-				else if(stem == "mission07")
-					summary = "Track the Beastlord elders to their lair at Mardin and eliminate "
-							  "their leadership.";
-				else if(stem == "mission08")
-					summary = "Super Mutants have ambushed a Brotherhood patrol in St. Louis. "
-							  "Rescue General Barnaky's unit and hold the ruins.";
-				else if(stem == "mission09")
-					summary = "Disable the Super Mutant power generators in Jefferson before "
-							  "their armored assault launches.";
-				else if(stem == "mission10")
-					summary = "Protect the nuclear warhead in Kansas City from Super Mutant "
-							  "raiders led by Gammorin's lieutenants.";
-				else if(stem == "mission11")
-					summary = "Assault the Super Mutant fortress at Osceola and confront "
-							  "Gammorin's inner guard.";
-				else if(stem == "mission12")
-					summary = "Investigate the Reaver stronghold at Junction City and recover "
-							  "their energy technology.";
-				else if(stem == "mission15")
-					summary = "Reavers in Springfield are under attack by the Calculator's "
-							  "robot legions. Secure the town and salvage intelligence.";
-				else if(stem == "mission16")
-					summary = "Clear the robotic patrols occupying Coldwater and secure the "
-							  "western approach.";
-				else if(stem == "mission17")
-					summary = "Free the Reaver elders trapped in Newton and sabotage the "
-							  "Calculator's relay installations.";
-				else if(stem == "mission19")
-					summary = "Destroy the Calculator's robot repair facility in Canyon City "
-							  "to cut off enemy reinforcements.";
-				else if(stem == "mission21")
-					summary = "Infiltrate the Buena Vista power plant and shut down the "
-							  "Calculator's regional power grid.";
-				else if(stem == "mission22")
-					summary = "Eliminate the Behemoth robot divisions staging at Scott City.";
-				else if(stem == "mission23")
-					summary = "Recover the EMP schematics from Great Bend while fending off "
-							  "heavy robotic resistance.";
-				else if(stem == "mission24")
-					summary = "Push through the Gunnison industrial sector to clear the path "
-							  "to Cheyenne Mountain.";
-				else if(stem == "mission25")
-					summary = "Breach the outer bunker defenses of Cheyenne Mountain and open "
-							  "the blast doors to Vault 0.";
-				else if(stem == "mission26")
-					summary = "Enter Vault 0, defeat the Calculator's final guardians, and "
-							  "decide the fate of the Midwest Wasteland.";
-
-				out_text = stdFormat(
-					"%s: %s\n\n%s\n\nGear up with %s, check your squad at the Recruitmaster, "
-					"and deploy via [M] World Map.",
-					node.subtitle, node.name, summary, quartermasterNameForTier(bunker_tier));
-				return;
-			}
-		}
+// Retail State 1 (UnCovered, "Set Mission State"): drawn as a circle labelled "Unknown"
+// (mission_unknown, 0x6bc114), not in the location list; entering it makes it Visited
+static bool isWorldNodeUncovered(const CampaignState &state, int page, int idx, Str cur_map) {
+	if(isWorldNodeUnlocked(state, page, idx, cur_map))
+		return false;
+	int p = clamp(page, 0, s_world_map_pages_count - 1);
+	int i = clamp(idx, 0, s_world_map_nodes_per_page - 1);
+	const auto &node = s_world_map_pages[p][i];
+	for(const auto &um : state.uncovered_missions) {
+		string map = game::retail::mapForKey(um);
+		if(mapNamesMatch(um, node.map_file) || (!map.empty() && mapNamesMatch(map, node.map_file)))
+			return true;
 	}
-	out_text = "Outstanding work, Soldier. All 22 Midwest Brotherhood operations are complete! "
-			   "You may revisit any sector via [M] World Map.";
+	return false;
+}
+
+// Retail CampaignMission Color (+0x10) as drawn on the world map: bos.cam gives the bunkers
+// (0, 1, 0.6), every other record has the default green 0x8bde28; "Mission Complete"
+// (0x6a84e0) turns a location grey (0.8, 0.8, 0.8). Screen colours measured on r4_m05_wm /
+// r3_wm_t3 (green 5,220,3; bunker 4,220,132; complete 177,176,175).
+static Color worldMapLocationColor(const CampaignState &state, const char *map_file) {
+	if(isMissionCompleted(state.completed_missions, map_file))
+		return Color(177, 176, 175);
+	const auto *rloc = game::retail::findLocationByMap(map_file);
+	return rloc && rloc->is_bunker ? Color(4, 220, 132) : Color(5, 220, 3);
+}
+
+// Rows of the world map's right-hand location list (BOS.exe 0x6b52be): campaign +0xcd in order
+// (CampaignState::visited_locations); the "unlock all" cheat (0x6b5d60) lists every record
+struct WorldMapListRow {
+	string map_file, label;
+	FRect rect;
+};
+static vector<string> worldMapListMaps(const CampaignState &state) {
+	if(!state.unlock_all_missions)
+		return state.visited_locations;
+	vector<string> out;
+	for(int i = 0; i < game::retail::g_location_count; i++)
+		if(game::retail::g_locations[i].kind == game::retail::LocationKind::core)
+			out.push_back(toLower(string(game::retail::g_locations[i].map_file)));
+	return out;
+}
+static string worldMapListLabel(const string &map_file) {
+	for(int p = 0; p < s_world_map_pages_count; p++)
+		for(int i = 0; i < s_world_map_nodes_per_page; i++)
+			if(mapNamesMatch(map_file, s_world_map_pages[p][i].map_file))
+				return s_world_map_pages[p][i].name;
+	const auto *loc = game::retail::findLocationByMap(map_file);
+	return loc && loc->name[0] ? string(loc->name) : map_file;
+}
+template <class Font>
+static vector<WorldMapListRow> worldMapListRows(const CampaignState &state, const FRect &crt,
+												const Font &font) {
+	vector<WorldMapListRow> rows;
+	float iy = crt.y() + 6.0f, ix = crt.x() + 6.0f, h = float(font.lineHeight()) + 4.0f;
+	for(const auto &map : worldMapListMaps(state)) {
+		rows.push_back({map, worldMapListLabel(map), FRect(ix, iy, crt.ex() - 2.0f, iy + h)});
+		iy += h;
+	}
+	return rows;
 }
 
 template <class VM> static string trySpeechForActor(const VM &vm, const string &tag) {
@@ -1141,194 +1451,6 @@ template <class SP> static int tryCampaignHour(const SP *sp) {
 		return st.hour;
 	else
 		return 8;
-}
-
-static string extractXmlTagValue(const string &xml, const char *tag) {
-	string open = stdFormat("<%s>", tag);
-	string close = stdFormat("</%s>", tag);
-	size_t p0 = xml.find(open);
-	if(p0 == string::npos)
-		return {};
-	p0 += open.size();
-	size_t p1 = xml.find(close, p0);
-	if(p1 == string::npos || p1 < p0)
-		return {};
-	return xml.substr(p0, p1 - p0);
-}
-
-static string parseSaveSlotMetadata(const fs::path &path) {
-	std::ifstream f(path, std::ios::binary);
-	if(!f)
-		return {};
-	string xml((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-	if(xml.empty())
-		return {};
-	string map = extractXmlTagValue(xml, "map");
-	if(map.empty())
-		map = extractXmlTagValue(xml, "current_map");
-	string day = extractXmlTagValue(xml, "day");
-	if(day.empty())
-		day = extractXmlTagValue(xml, "campaign_days");
-	if(day.empty())
-		day = extractXmlTagValue(xml, "campaign_day");
-	string karma = extractXmlTagValue(xml, "karma");
-	string scrip = extractXmlTagValue(xml, "scrip");
-
-	string out;
-	if(!map.empty())
-		out += map;
-	if(!day.empty())
-		out += (out.empty() ? "" : " | ") + stdFormat("Day %s", day.c_str());
-	if(!scrip.empty())
-		out += (out.empty() ? "" : " | ") + stdFormat("Scrip %s", scrip.c_str());
-	if(!karma.empty())
-		out += (out.empty() ? "" : " | ") + stdFormat("Karma %s", karma.c_str());
-	return out.empty() ? string("Saved") : out;
-}
-
-static string secondaryWeaponShortName(const Actor *actor) {
-	if(!actor)
-		return "None";
-	const auto &inv = actor->inventory();
-	string wname;
-	if(!inv.secondaryWeapon().isDummy()) {
-		const Weapon &sec = inv.secondaryWeapon();
-		wname = sec.name().empty() ? sec.id() : sec.name();
-	} else {
-		for(int i = 0; i < inv.size(); i++) {
-			if(inv[i].item.type() == ItemType::weapon && !inv[i].item.isDummy()) {
-				wname = inv[i].item.name().empty() ? inv[i].item.id() : inv[i].item.name();
-				break;
-			}
-		}
-	}
-	if(wname.empty())
-		return "None";
-	if(wname.size() > 14)
-		wname = wname.substr(0, 12) + "..";
-	return wname;
-}
-
-static const char *combatModeShortName(CombatMode m) {
-	switch(m) {
-	case CombatMode::real_time:
-		return "RT";
-	case CombatMode::ctb:
-		return "CTB";
-	case CombatMode::turn_based:
-		return "STB";
-	case CombatMode::itb:
-		return "ITB";
-	}
-	return "RT";
-}
-
-struct TacticalToolbarBtn {
-	FRect rect;
-	string label;
-	int action_id; // 0=Swap, 1=Mode, 2=Aim, 3=Sneak, 4=Overwatch, 5=Grenade, 6=Form, 7=AI, 8=Steal
-	bool active;
-};
-
-static const char *aimZoneName(int zone);
-
-static string formatToolbarKeyName(int key) {
-	if(key >= 'a' && key <= 'z')
-		return string(1, (char)std::toupper((unsigned char)key));
-	if(key >= 'A' && key <= 'Z')
-		return string(1, (char)key);
-	if(key >= '0' && key <= '9')
-		return string(1, (char)key);
-	if(key >= InputKey::f1 && key <= InputKey::f12)
-		return stdFormat("F%d", (key - InputKey::f1) + 1);
-	if(key == InputKey::space)
-		return "SPACE";
-	if(key == InputKey::tab)
-		return "TAB";
-	if(key == InputKey::enter)
-		return "ENTER";
-	if(key > 32 && key < 127)
-		return string(1, (char)key);
-	return stdFormat("#%d", key);
-}
-
-static vector<TacticalToolbarBtn> layoutTacticalToolbar(float2 vp_size, const Font &font,
-														const SinglePlayerMode *sp,
-														const Actor *actor, const Config &cfg,
-														bool has_combat_log,
-														bool show_steal = true) {
-	vector<TacticalToolbarBtn> out;
-	if(!sp)
-		return out;
-	const auto *rpg = sp->activeSoldierRPG();
-	string sec_name = secondaryWeaponShortName(actor);
-	int cur_aim = sp->aimZone(actor);
-
-	auto keyName = [&](const char *action, int def_key) {
-		return formatToolbarKeyName(cfg.keyForAction(action, def_key));
-	};
-
-	struct Spec {
-		string label;
-		int id;
-		bool active;
-	};
-	vector<Spec> specs = {
-		{stdFormat("[%s] Swap (%s)", keyName("swap_weapon", InputKey::f5).c_str(),
-				   sec_name.c_str()),
-		 0, sec_name != "None"},
-		{stdFormat("[%s] Mode (%s)", keyName("combat_mode", InputKey::f2).c_str(),
-				   combatModeShortName(sp->combatMode())),
-		 1, sp->combatMode() != CombatMode::real_time},
-		{stdFormat("[%s] Aim (%s)", keyName("aim", 'y').c_str(), aimZoneName(cur_aim)), 2,
-		 cur_aim != 0},
-		{stdFormat("[%s] Sneak", keyName("sneak", 'x').c_str()), 3, rpg && rpg->sneaking},
-		{stdFormat("[%s] Overwatch", keyName("overwatch", 'w').c_str()), 4, rpg && rpg->overwatch},
-		{stdFormat("[%s] Grenade", keyName("grenade", 'g').c_str()), 5, false},
-		{stdFormat("[%s] Form (%s)", keyName("formation", 'h').c_str(),
-				   SinglePlayerMode::formationName(sp->squadFormation())),
-		 6, false},
-		{stdFormat("[%s] AI (%s)", keyName("stance", 't').c_str(),
-				   SinglePlayerMode::stanceName(sp->squadStance())),
-		 7, false},
-	};
-	if(show_steal)
-		specs.push_back({stdFormat("[%s] Steal", keyName("steal", 'k').c_str()), 8, false});
-
-	float combat_log_w = has_combat_log ? min(340.0f, max(220.0f, vp_size.x * 0.28f)) + 20.0f : 12.0f;
-	float start_x = 384.0f;
-	float max_x = max(start_x + 260.0f, vp_size.x - combat_log_w);
-	float pad_x = 7.0f, pad_y = 4.0f, gap_x = 5.0f, gap_y = 5.0f;
-	float row_h = float(font.evalExtents("Ag").height()) + pad_y * 2.0f;
-
-	// Arrange buttons into rows wrapping at max_x, then anchor rows near bottom of screen
-	vector<vector<pair<Spec, float>>> rows;
-	rows.emplace_back();
-	float cur_x = start_x;
-	for(const auto &s : specs) {
-		float w = float(font.evalExtents(s.label).width()) + pad_x * 2.0f;
-		if(!rows.back().empty() && cur_x + w > max_x) {
-			rows.emplace_back();
-			cur_x = start_x;
-		}
-		rows.back().push_back({s, w});
-		cur_x += w + gap_x;
-	}
-
-	float total_h = float(rows.size()) * row_h + float(max(0, (int)rows.size() - 1)) * gap_y;
-	float base_y = vp_size.y - total_h - 12.0f;
-
-	for(size_t r = 0; r < rows.size(); r++) {
-		float rx = start_x;
-		float ry = base_y + float(r) * (row_h + gap_y);
-		for(const auto &entry : rows[r]) {
-			float w = entry.second;
-			out.push_back({FRect(float2(rx, ry), float2(rx + w, ry + row_h)), entry.first.label,
-						   entry.first.id, entry.first.active});
-			rx += w + gap_x;
-		}
-	}
-	return out;
 }
 
 template <class SP> static bool tryCanChoosePerk(const SP *sp, const string &perk_name) {
@@ -1447,68 +1569,6 @@ static void loadMapLightsAndAmbients(Str map_name, LightingSystem &lighting,
 	}
 }
 
-template <class SP> static string tryRestSquadOnWorldMap(SP *sp) {
-	if(!sp)
-		return {};
-	if constexpr(requires { sp->restSquadOnWorldMap(); })
-		return sp->restSquadOnWorldMap();
-	else {
-		sp->healSquad();
-		return "Squad camped and rested. Health restored.";
-	}
-}
-
-template <class SP>
-static bool trySaveCampaignSlot(SP *sp, const string &slot, const string &map_name) {
-	if(!sp)
-		return false;
-	if constexpr(requires { sp->saveCampaignSlot(slot, map_name); })
-		return sp->saveCampaignSlot(slot, map_name);
-	else
-		return SP::saveCampaign(map_name);
-}
-
-template <class SP>
-static bool tryLoadCampaignSlot(SP *sp, const string &slot, string &out_map) {
-	if(!sp)
-		return false;
-	if constexpr(requires { sp->loadCampaignSlot(slot, out_map); })
-		return sp->loadCampaignSlot(slot, out_map);
-	else
-		return SP::loadCampaign(out_map);
-}
-
-template <class SP> static std::map<string, string> tryListSaveSlotsInfo(const SP *sp) {
-	std::map<string, string> out;
-	if(!sp)
-		return out;
-	if constexpr(requires { sp->listSaveSlots(); }) {
-		auto slots = sp->listSaveSlots();
-		for(const auto &entry : slots) {
-			using T = std::decay_t<decltype(entry)>;
-			if constexpr(std::is_same_v<T, string>) {
-				out[entry] = "Saved";
-			} else if constexpr(requires {
-									entry.first;
-									entry.second;
-								}) {
-				out[string(entry.first)] = string(entry.second);
-			} else if constexpr(requires {
-									entry.name;
-									entry.map;
-								}) {
-				out[string(entry.name)] = string(entry.map);
-			} else if constexpr(requires {
-									entry.slot;
-									entry.map;
-								}) {
-				out[string(entry.slot)] = string(entry.map);
-			}
-		}
-	}
-	return out;
-}
-
 static int findWorldMapPageForMap(Str map_name) {
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
@@ -1564,18 +1624,6 @@ static string tacticalMapTitle(Str map_name) {
 	return toUpperStr(titleCaseIdentifier(stem));
 }
 
-static int itemSellPrice(ItemType type) {
-	switch(type) {
-	case ItemType::weapon:
-		return 200;
-	case ItemType::armour:
-		return 250;
-	case ItemType::ammo:
-		return 50;
-	default:
-		return 50;
-	}
-}
 
 template <class T> static T *asPtr(T *p) { return p; }
 template <class T> static T *asPtr(T &r) { return &r; }
@@ -1583,37 +1631,64 @@ template <class T> static const T *asPtr(const T *p) { return p; }
 template <class T> static const T *asPtr(const T &r) { return &r; }
 
 static string formatRank(const string &rank) { return rank.empty() ? "Initiate" : rank; }
-static string formatRank(int rank) {
-	static const char *s_ranks[] = {"Initiate", "Apprentice", "Junior Knight", "Knight",
-									"Senior Knight", "Paladin", "Senior Paladin", "General"};
-	return s_ranks[clamp(rank, 0, 7)];
-}
-
-static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) {
-	static constexpr int kTierToRankIdx[6] = {0, 1, 2, 4, 7, 10};
-	return kTierToRankIdx[clamp(min_rank_idx, 0, 5)];
-}
+// Retail recruits carry their real rank index (recruit .ent Rank field)
+static int recruitMinRankToBrotherhoodIdx(int min_rank_idx) { return min_rank_idx; }
 
 static const char *recruitMinRankName(int min_rank_idx) {
-	static const char *kTierRankNames[6] = {"Initiate", "Apprentice", "Squire",
-											"Knight",   "Paladin",    "Elder"};
-	return kTierRankNames[clamp(min_rank_idx, 0, 5)];
+	return game::retail::rankName(min_rank_idx);
 }
 
-static const char *aimZoneName(int zone) {
-	switch(zone) {
-	case 1:
-		return "Head";
-	case 2:
-		return "Eyes";
-	case 3:
-		return "Arms";
-	case 4:
-		return "Legs";
-	case 5:
-		return "Groin";
-	default:
-		return "Torso";
+// Recruiter list: recruits whose pool tag was added by "Modify RecruitPool list" (plus anyone
+// already hired), in bos.cam order.
+static vector<RetailRecruit> recruiterList(const CampaignState &state) {
+	vector<RetailRecruit> out;
+	for(const auto &r : BunkerRoster::allRecruits())
+		if(state.unlock_all_missions || state.hired_recruits.count(r.name) ||
+		   BunkerRoster::isRecruitAvailable(r, state.recruit_pool_tags))
+			out.push_back(r);
+	return out;
+}
+
+// The recruit screen's pool: available recruits not in the squad and allowed by the
+// player's rank (retail hides the others)
+static vector<RetailRecruit> recruitPool(const CampaignState &state) {
+	vector<RetailRecruit> out;
+	auto *sp = SinglePlayerMode::activeInstance();
+	int rank = sp ? sp->brotherhoodRankIndex() : 99;
+	for(auto &rec : recruiterList(state)) {
+		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
+						state.squad_roster.end();
+		bool rank_ok = state.unlock_all_missions || recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) <= rank;
+		if(!in_squad && rank_ok)
+			out.push_back(rec);
+	}
+	return out;
+}
+
+// Retail recruit screen (back/RecruitSingle, r4_recruit1..3), offsets in the 800x600 frame:
+// the pool grid 4 portraits (75x100) a row from (40,100); the selected portrait at (464,93)
+// with the hire / dismiss arrows at (417,103) / (417,146) and VIEW (btn/small) at (437,64);
+// the name, a rule and the description from (427,201) in green; the squad 2 x 3 from
+// (625,92) stepping 80 / 130; DONE (btn/small) at (652,557). The selected portrait is
+// green, the others dim; hovering a pool portrait shows its name and rank.
+namespace {
+	struct RecruitLayout {
+		float2 o;
+		static constexpr int grid_cols = 4, grid_rows = 3;
+		FRect at(float x, float y, float w, float h) const {
+			return FRect(o + float2(x, y), o + float2(x + w, y + h));
+		}
+		FRect grid(int i) const { return at(40 + 75 * (i % grid_cols), 100 + 100 * (i / grid_cols), 75, 100); }
+		FRect squad(int j) const { return at(625 + 80 * (j % 2), 92 + 130 * (j / 2), 75, 100); }
+		FRect preview() const { return at(464, 93, 75, 100); }
+		FRect hire() const { return at(417, 103, 24, 20); }
+		FRect dismiss() const { return at(417, 146, 24, 20); }
+		FRect view() const { return at(437, 64, 125, 24); }
+		FRect done() const { return at(652, 557, 125, 24); }
+		FRect gridArea() const { return at(30, 82, 350, 368); }
+	};
+	RecruitLayout recruitLayout(float2 vp) {
+		return {float2(std::floor((vp.x - 800.0f) * 0.5f), std::floor((vp.y - 600.0f) * 0.5f))};
 	}
 }
 
@@ -1631,23 +1706,6 @@ static const char *aimZoneShort(int zone) {
 		return "GROIN";
 	default:
 		return "";
-	}
-}
-
-static const char *aimZoneDetail(int zone) {
-	switch(zone) {
-	case 1:
-		return "Head (+50% dmg, -20% hit)";
-	case 2:
-		return "Eyes (+80% dmg, -35% hit)";
-	case 3:
-		return "Arms (-15% hit)";
-	case 4:
-		return "Legs (-15% hit)";
-	case 5:
-		return "Groin (+30% dmg, -20% hit)";
-	default:
-		return "Torso (Standard)";
 	}
 }
 
@@ -1732,47 +1790,6 @@ static string findBriefingVoiceoverPath(Str map_name) {
 	return "";
 }
 
-struct TopBarItem {
-	FRect rect;
-	string label;
-	int action_id; // 0=map, 1=recruit, 2=merchant, 3=medic, 4=briefing, -1=scrip badge
-};
-
-static vector<TopBarItem> layoutBunkerTopBar(float2 vp_size, const Font &font, int scrip,
-											 bool has_squad_bar) {
-	vector<pair<string, int>> specs = {
-		{"[M] World Map", 0},
-		{"[B] Recruit", 1},
-		{"[K] Merchant", 2},
-		{"[N] Medic", 3},
-		{"[J] Briefing", 4},
-		{stdFormat("Scrip: %d", scrip), -1},
-	};
-	float pad_x = 10.0f, pad_y = 5.0f, gap = 6.0f;
-	float total_w = 0.0f;
-	vector<float2> sizes;
-	sizes.reserve(specs.size());
-	for(const auto &s : specs) {
-		float2 sz = float2(font.evalExtents(s.first).size());
-		sizes.push_back(sz);
-		total_w += sz.x + pad_x * 2.0f;
-	}
-	total_w += gap * float((int)specs.size() - 1);
-
-	float x = max(12.0f, (vp_size.x - total_w) * 0.5f);
-	float y = has_squad_bar ? 46.0f : 12.0f;
-
-	vector<TopBarItem> out;
-	out.reserve(specs.size());
-	for(size_t i = 0; i < specs.size(); i++) {
-		float w = sizes[i].x + pad_x * 2.0f;
-		float h = sizes[i].y + pad_y * 2.0f;
-		out.push_back({FRect(float2(x, y), float2(x + w, y + h)), specs[i].first, specs[i].second});
-		x += w + gap;
-	}
-	return out;
-}
-
 Controller::Controller(GfxDevice &gfx_device, PWorld world)
 	: m_gfx_device(gfx_device), m_world(world), m_viewer(world), m_view_pos(0, 0),
 	  m_last_mouse_pos(-1, -1), m_cursor_mode(CursorMode::move),
@@ -1837,8 +1854,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 	centerCameraOnPC();
 	m_last_look_at = float3(0, 0, 0);
 
-	if(m_world->isClient())
-		m_hud->showLayer(hud::layer_character);
+	// (FreeFT opened its class panel here on a net client; retail starts with RECRUITS, mp12)
 
 	if(singlePlayerMode()) {
 		m_fow_enabled = true;
@@ -1846,7 +1862,13 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 		updateFogOfWar();
 		loadLocaleStrings();
 		Str map_name = m_world->mapName();
-		if(map_name == "tut1.xml") {
+		// A loaded save continues the mission: no briefing
+		auto restored = takeSaveJustLoaded();
+		if(restored != SaveRestore::none) {
+			// Saved on the world map (location Wastelands): back on it
+			if(restored == SaveRestore::world_map)
+				m_hub_modal = HubModal::world_map;
+		} else if(map_name == "tut1.xml") {
 			m_pipboy_is_premission = true;
 			showDialogue(
 				"Tutorial 1 - Basic Training",
@@ -1860,8 +1882,8 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 			showDialogue(
 				"Tutorial 2A - Squad Combat",
 				lookupLocale("MISSION_TUT2A_BRIEF",
-							 "Eliminate all hostile targets using your squad. Press 1-6 to select "
-							 "squad members, 0 to command all, and P for Tactical Pause."));
+							 "Eliminate all hostile targets using your squad. Press F1-F6 to select "
+							 "squad members and F12 to select them all."));
 			tryPlayBriefingVoiceover(map_name);
 		} else if(map_name == "tut2b.xml") {
 			m_pipboy_is_premission = true;
@@ -1879,14 +1901,17 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 							 "Eliminate all enemy forces to complete tactical training and report "
 							 "to Bunker Alpha."));
 			tryPlayBriefingVoiceover(map_name);
+		} else if(singlePlayerMode()->mapStateRestored() &&
+				  isMissionCompleted(SinglePlayerMode::campaignState().completed_missions,
+									 string(map_name).c_str())) {
+			// Retail re-entry of a completed location (0x6a85d0 -> load type 3): the saved
+			// map, no new briefing
 		} else if(mapStem(map_name).starts_with("mission")) {
 			m_pipboy_is_premission = true;
 			string title = missionDisplayTitle(map_name);
 			string fallback = stdFormat(
 				"%s\n\nObjective: Neutralize all hostile forces in the sector and reach the Exit "
-				"Grid to return to your Brotherhood Bunker.\n\nControls: [U] Use Stimpak | [P] "
-				"Tactical Pause | [F2] Combat Mode | [Y] Aim Zone | [X] Sneak | [W] Overwatch | "
-				"[G] Grenade | [E] Interact | [L] Char Sheet | [M] Radar | [F9/F10] Save/Load",
+				"Grid to return to your Brotherhood Bunker.",
 				title.c_str());
 			showDialogue(title, lookupLocaleContaining("BRIEF", fallback));
 			tryPlayBriefingVoiceover(map_name);
@@ -1895,6 +1920,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 }
 
 Controller::~Controller() {
+	m_gfx_device.window_ref->showCursor(true); // hidden while drawRetailPointer is active
 	m_video_player.close();
 	stopVoiceover();
 	stopBackgroundMusic(0.4f);
@@ -1902,7 +1928,7 @@ Controller::~Controller() {
 
 bool Controller::isSimulationPaused() const {
 	const auto *sp = singlePlayerMode();
-	return m_tactical_pause || m_dialogue_open || m_hub_modal != HubModal::none ||
+	return m_tactical_pause || m_dialogue_open || m_speech.open || m_world_text.open || m_hub_modal != HubModal::none ||
 		   m_video_player.isPlaying() || (sp && (sp->isDebriefPending() || sp->isMissionFailed())) ||
 		   (m_hud && (m_hud->selectedLayer() == hud::layer_options ||
 					  (sp && m_hud->selectedLayer() == hud::layer_inventory)));
@@ -1920,40 +1946,76 @@ bool Controller::consumeSkipSyncOnMapSwitch() {
 	return out;
 }
 
+// Retail swapHands (U, BOS.exe 0x477cd0): the active hand index toggles; the items stay in
+// their hands. No AP (retail lab: U left the AP LEDs unchanged).
 void Controller::trySwapActiveWeapon(Actor *actor) {
-	if(!actor)
+	if(!actor || actor->isDead())
 		return;
+	if(auto *sp = singlePlayerMode(); sp && sp->isEnemyTurn())
+		return;
+	int hand = 1 - actor->inventory().activeHand();
+	if(singlePlayerMode()) { // applies at once, also on the (paused) inventory screen
+		const_cast<ActorInventory &>(actor->inventory()).setActiveHand(hand);
+		actor->replicate();
+		return;
+	}
+	m_world->sendOrder(EquipItemOrder::selectHand(hand), actor->ref());
+}
+
+// The item in a hand is used: skill kits and lockpicks start their skill's targeting (retail
+// "USE ON"), books / chems / stimpaks / traps are used by the soldier (from the hand stack, which
+// refills from the backpack when it runs out).
+void Controller::useHandItem(Actor *actor, int hand) {
 	auto *sp = singlePlayerMode();
-	float swap_ap_cost = 0.0f;
-	if(sp) {
-		const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
-		CombatMode cm = sp->combatMode();
-		if(cm == CombatMode::turn_based || cm == CombatMode::itb) {
-			swap_ap_cost = 2.0f;
-			if(rpg) {
-				for(const auto &perk : rpg->perks) {
-					if(perk == "Quick Pockets") {
-						swap_ap_cost = 1.0f;
-						break;
-					}
-				}
-			}
-			if(rpg && rpg->ap < swap_ap_cost) {
-				showHudNotification(
-					stdFormat("Not enough AP to swap weapon (%.0f AP)", swap_ap_cost));
-				return;
-			}
+	auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+	if((!sp && !dmc) || !actor || actor->isDead() || hand < 0 || hand >= ActorInventory::num_hands)
+		return;
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(inv.handEmpty(hand))
+		return;
+	Item item = inv.handItem(hand);
+	if(item.type() == ItemType::weapon)
+		return;
+	// Retail use-item command (type 4, 0x548c40): CanUseItem (vfunc 0x570) on the item first;
+	// in a hand that needs the hand's arm (Hand1 left, Hand2 right) and an unbroken item
+	if(auto why = actor->retailCanUse(item, hand); why != RetailUseReason::ok) {
+		showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
+		return;
+	}
+	if(item.type() == ItemType::other) {
+		auto &proto = static_cast<const OtherItemProto &>(item.proto());
+		// Skilldex rows: 1 lockpick, 4 firstAid, 5 doctor, 7 repair
+		int row = proto.skill_use == "firstAid" ? 4 :
+				  proto.skill_use == "doctor"	? 5 :
+				  proto.skill_use == "repair"	? 7 :
+				  proto.category == "lockpick"	? 1 :
+												  -1;
+		if(row != -1) {
+			beginSkilldexSkill(row);
+			return;
 		}
 	}
-	auto &inv = const_cast<ActorInventory &>(actor->inventory());
-	if(inv.swapWeapons()) {
-		if(sp && swap_ap_cost > 0.0f)
-			sp->spendAP(swap_ap_cost, false);
-		const Weapon &w = inv.weapon();
-		string wname = w.name().empty() ? w.id() : w.name();
-		showHudNotification(stdFormat("Swapped weapon: %s", wname.c_str()));
-	} else {
-		showHudNotification("No secondary weapon available in inventory");
+	if(dmc) {
+		// MP: the server uses the item (traps, detonator, stimpak; DeathMatchServer::useMpHandItem)
+		dmc->sendUseHandItem(actor->ref(), hand);
+		return;
+	}
+	int count = inv.handCount(hand);
+	inv.unequipHand(hand);
+	bool handled = false, ok = sp->useRetailItem(actor, item, handled);
+	if(!handled) {
+		string low = toLower(item.id() + " " + item.name());
+		ok = low.find("stimpak") != string::npos || low.find("stimpack") != string::npos ?
+				 sp->useStimpak(actor) :
+				 sp->useUtilityItem(actor);
+	}
+	if(!ok)
+		showHudNotification(stdFormat("Cannot use %s right now.", item.name().c_str()), 2.0f,
+							true);
+	// Back into the hand: what is left of the stack, or a refill from the backpack
+	if(int id = inv.find(item); id != -1 && inv.handEmpty(hand)) {
+		int left = ok ? count - 1 : count;
+		inv.equipHand(id, hand, left > 0 ? left : inv[id].count);
 	}
 }
 
@@ -1973,26 +2035,40 @@ bool Controller::isBunkerMap() const {
 }
 
 void Controller::openHubModal(HubModal modal) {
-	if(!singlePlayerMode())
+	// MP: only the Skilldex (the server runs the skills), the steal window and the character
+	// sheet
+	if(!singlePlayerMode() &&
+	   !((modal == HubModal::skilldex || modal == HubModal::char_sheet ||
+		  (modal == HubModal::loot_transfer && m_loot_steal)) &&
+		 dynamic_cast<DeathMatchClient *>(m_game_mode)))
 		return;
 	m_dialogue_open = false;
 	m_pipboy_is_premission = false;
 	m_drag_selecting = false;
 	m_cc_editing_name = false;
+	if(modal == HubModal::world_map && m_hub_modal != HubModal::world_map)
+		singlePlayerMode()->worldMapEntered(); // retail: +20 min on entering the world map
 	m_hub_modal = modal;
 	m_modal_status.clear();
 	if(modal != HubModal::encounter_prompt) {
 		m_travel_active = false;
+		m_wm_flash = false;
 		m_travel_encounter_checked = false;
 		m_travel_progress = 0.0f;
 	}
 	if(modal == HubModal::recruit) {
 		m_recruit_scroll = 0;
+		m_recruit_sel = recruit_sel_squad; // the leader (r4_recruit1)
 	}
-	if(modal == HubModal::char_sheet) {
+	if(modal == HubModal::char_sheet && !singlePlayerMode()) {
+		m_mp_levelup.clear();
+		m_perk_scroll = 0;
+	} else if(modal == HubModal::char_sheet) {
 		m_perk_scroll = 0;
 		m_charsheet_tab = 0;
 		snapshotCharSheetSkills();
+		if(mutatePending())
+			openMutateWindow(); // unfinished Mutate! swap (char_loseTrait / char_pickTrait)
 	}
 	if(modal == HubModal::char_create) {
 		m_trait_scroll = 0;
@@ -2008,14 +2084,23 @@ void Controller::openHubModal(HubModal modal) {
 		s_loot_right_scroll = 0;
 	}
 	if(modal == HubModal::world_map) {
+		s_world_map_scroll = float2();
 		m_world_map_page = findWorldMapPageForMap(m_world->mapName());
 		int cur_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
 		const auto &node = s_world_map_pages[m_world_map_page][cur_idx];
-		m_free_roam_pos = float2(clamp(node.nx, 0.05f, 0.75f), clamp(node.ny, 0.08f, 0.92f));
-		m_free_roam_target = m_free_roam_pos;
-		m_free_roam_enc_dist = 0.0f;
-		m_free_roam_near_node = cur_idx;
-		revealWorldFogAround(m_world_map_page, m_free_roam_pos);
+		auto squad_px = SinglePlayerMode::worldMapSquadPx(m_world->mapName());
+		if(squad_px && !mapNamesMatch(m_world->mapName(), node.map_file)) {
+			// At an encounter spot or a special's marker: the page whose view holds it
+			for(int p = 0; p < s_world_map_pages_count; p++) {
+				float2 n = worldMapPxToPageNorm(p, *squad_px);
+				if(n.x >= 0.0f && n.x <= 1.0f && n.y >= 0.0f && n.y <= 1.0f) {
+					m_world_map_page = p;
+					break;
+				}
+			}
+			revealWorldFogAround(m_world_map_page, worldMapPxToPageNorm(m_world_map_page, *squad_px));
+		} else
+			revealWorldFogAround(m_world_map_page, float2(node.nx, node.ny));
 		const auto &state = SinglePlayerMode::campaignState();
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			if(isMissionCompleted(state.completed_missions,
@@ -2092,22 +2177,37 @@ void Controller::openHubModal(HubModal modal) {
 	}
 }
 
+void Controller::openStealWindow(EntityRef victim) {
+	m_loot_target_ref = victim;
+	m_loot_vehicle = false;
+	m_loot_steal = true;
+	if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode))
+		m_steal_caught_seen = dmc->stealCaughtCount();
+	openHubModal(HubModal::loot_transfer);
+	if(m_hub_modal != HubModal::loot_transfer)
+		m_loot_steal = false;
+}
+
 void Controller::closeHubModal() {
 	m_hub_modal = HubModal::none;
+	m_recruit_view.clear();
+	m_barter_drag = {};
+	m_loot_drag = {};
+	m_move_items = {};
 	m_cc_editing_name = false;
 	m_modal_status.clear();
 	m_charsheet_has_snapshot = false;
 	m_charsheet_alloc_history.clear();
 	m_travel_active = false;
+	m_wm_flash = false;
 	m_travel_encounter_checked = false;
 	m_travel_progress = 0.0f;
 	m_travel_target_map.clear();
 	m_encounter_map.clear();
 	m_loot_target_ref = EntityRef();
 	m_loot_left_focus = false;
-	m_trunk_left_focus = false;
-	m_trunk_left_scroll = 0;
-	m_trunk_right_scroll = 0;
+	m_loot_vehicle = false;
+	m_loot_steal = false;
 }
 
 void Controller::snapshotCharSheetSkills() {
@@ -2143,53 +2243,95 @@ void Controller::revertCharSheetSkills() {
 	m_charsheet_alloc_history.clear();
 }
 
-void Controller::triggerBunkerMedic() {
-	if(auto *sp = singlePlayerMode())
-		sp->healSquad();
-	showDialogue("Bunker Medic", "Squad patched up and cleared for duty, Initiate.");
-}
-
-void Controller::triggerBunkerBriefing() {
-	int tier = currentBunkerTier(m_world->mapName());
-	string officer, text;
-	nextUncompletedMissionBriefing(SinglePlayerMode::campaignState(), tier, officer, text);
-	showDialogue(std::move(officer), std::move(text));
-}
-
-bool Controller::handleBunkerTopBarClick(float2 pos) {
-	if(!isBunkerMap())
-		return false;
-	auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(m_gfx_device.window_ref->size());
-	auto items = layoutBunkerTopBar(vp_size, font, SinglePlayerMode::campaignState().scrip,
-									sp && sp->pcCount() > 1);
-	for(const auto &item : items) {
-		if(item.action_id >= 0 && pointInRect(pos, item.rect)) {
-			switch(item.action_id) {
-			case 0:
-				openHubModal(HubModal::world_map);
-				break;
-			case 1:
-				openHubModal(HubModal::recruit);
-				break;
-			case 2:
-				openHubModal(HubModal::merchant);
-				break;
-			case 3:
-				triggerBunkerMedic();
-				break;
-			case 4:
-				triggerBunkerBriefing();
+// Retail: a General (Is General) opens the Pip-Boy with the briefings of the missions he has
+// opened (BOS.exe 0x4cf4b0 -> WPipboy gui mode 0xb); the bunker Pip-Boy shows the same list.
+void Controller::openGeneralPipboy() {
+	const auto &state = SinglePlayerMode::campaignState();
+	string body;
+	std::set<string> seen;
+	for(int p = 0; p < s_world_map_pages_count; p++)
+		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+			const auto &node = s_world_map_pages[p][i];
+			string stem = mapStem(node.map_file);
+			if(!Str(stem).startsWith("mission") || !seen.insert(stem).second)
+				continue;
+			if(isMissionCompleted(state.completed_missions, node.map_file) ||
+			   !isWorldNodeUnlocked(state, p, i, m_world->mapName()))
+				continue;
+			std::map<string, string> strings;
+			std::error_code ec;
+			for(fs::path dir : {fs::path(ResManager::instance().dataPath()) / "locale" / "missions" / stem,
+								fs::path("data") / "locale" / "missions" / stem}) {
+				if(!fs::is_directory(dir, ec))
+					continue;
+				for(const auto &entry : fs::directory_iterator(dir, ec))
+					if(entry.is_regular_file(ec) &&
+					   toLowerCopy(entry.path().extension().string()) == ".txt")
+						parseLocaleText(readLocaleFileBytes(entry.path()), strings);
 				break;
 			}
-			return true;
+			auto it = strings.find("MISSION_BRIEF");
+			if(it == strings.end() || it->second.empty())
+				continue;
+			if(!body.empty())
+				body += "\n\n";
+			body += it->second;
 		}
-	}
-	return false;
+	m_pipboy_is_premission = false;
+	showDialogue("PIP-BOY 2000 B.E. - BRIEFINGS", body.empty() ? string(" ") : body);
 }
 
 void Controller::handleHubModalInput(const InputEvent &event) {
+	if(!m_recruit_view.empty() && m_hub_modal != HubModal::char_sheet)
+		m_recruit_view.clear();
+	if(!m_recruit_view.empty()) {
+		// Recruit preview sheet: read only; DONE (or Esc) goes back to the recruit screen with
+		// the same selection
+		FRect panel = charSheetPanelRect(float2(m_gfx_device.window_ref->size()));
+		bool done = event.keyDown(InputKey::esc) ||
+					(event.mouseButtonDown(InputButton::left) &&
+					 pointInRect(float2(event.mousePos()), charSheetDoneBtnRect(panel)));
+		if(done) {
+			m_recruit_view.clear();
+			int sel = m_recruit_sel, scroll = m_recruit_scroll;
+			openHubModal(HubModal::recruit);
+			m_recruit_sel = sel;
+			m_recruit_scroll = scroll;
+		}
+		return;
+	}
+	if(m_hub_modal == HubModal::save_slots) {
+		handleSaveScreenInput(event);
+		return;
+	}
+	// keys.cfg save / load / quickSave / quickLoad also work on the world map (retail saves
+	// there: "R3 WorldMap after M1", location Wastelands)
+	if(m_hub_modal == HubModal::world_map && !m_travel_active &&
+	   event.type() == InputEventType::key_down) {
+		bool alt = event.pressed(InputModifier::lalt) || event.pressed(InputModifier::ralt);
+		bool ctrl = event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl);
+		bool shift = event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+		if(const char *fn = retail_keys::match(event.key(), alt, ctrl, shift)) {
+			string f = fn;
+			if(f == "save" || f == "load") {
+				openSaveScreen(f == "load");
+				return;
+			}
+			if(f == "quickSave") {
+				quickSaveCampaign();
+				return;
+			}
+			if(f == "quickLoad") {
+				quickLoadCampaign();
+				return;
+			}
+		}
+	}
+	// Esc cancels an open MOVE ITEMS box only, not the screen under it
+	if(m_move_items.active && event.keyDown(InputKey::esc)) {
+		m_move_items.active = false;
+		return;
+	}
 	if(event.keyDown(InputKey::esc)) {
 		if(m_hub_modal == HubModal::char_create && m_cc_editing_name) {
 			m_cc_editing_name = false;
@@ -2207,7 +2349,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	}
 
 	auto *sp = singlePlayerMode();
-	if(!sp) {
+	// MP: the steal window and the character sheet (level-up spending) also run on a client
+	bool mp_modal = !sp && ((m_hub_modal == HubModal::loot_transfer && m_loot_steal) ||
+							m_hub_modal == HubModal::char_sheet);
+	if(!sp && !mp_modal) {
 		closeHubModal();
 		return;
 	}
@@ -2215,551 +2360,288 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
 
 	if(m_hub_modal == HubModal::recruit) {
-		constexpr int rows_per_page = 6;
-		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-		const auto &recruits = BunkerRoster::allRecruits();
-		int max_scroll = max(0, (int)recruits.size() - rows_per_page);
+		// Retail recruit screen (see RecruitLayout): click a pool or squad portrait to select
+		// it, the right arrow hires the selected recruit, the left arrow dismisses the selected
+		// squad member (not the leader), DONE / Esc closes. Recruits are free (bos.cam).
+		const auto pool = recruitPool(state);
+		RecruitLayout lay = recruitLayout(vp_size);
+		int page = RecruitLayout::grid_cols * RecruitLayout::grid_rows;
+		int max_scroll = max(0, ((int)pool.size() - page + RecruitLayout::grid_cols - 1) /
+									RecruitLayout::grid_cols * RecruitLayout::grid_cols);
 		m_recruit_scroll = clamp(m_recruit_scroll, 0, max_scroll);
-
-		if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::left)) {
-			m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown) || event.keyDown(InputKey::right)) {
-			m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
-			return;
-		}
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
+			int delta = event.mouseWheel() > 0 ? -RecruitLayout::grid_cols : RecruitLayout::grid_cols;
 			m_recruit_scroll = clamp(m_recruit_scroll + delta, 0, max_scroll);
 			return;
 		}
-
-		auto toggleRecruit = [&](int idx) {
-			if(idx < 0 || idx >= (int)recruits.size())
-				return;
-			const auto &rec = recruits[idx];
-			bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(),
-									  rec.name) != state.squad_roster.end();
-			if(in_squad) {
-				if(sp->dismissMember(rec.name)) {
-					updatePC();
-					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name.c_str());
-				}
-			} else {
-				if(rec.min_bunker > bunker_tier && !state.unlock_all_missions) {
-					m_modal_status = stdFormat("%s requires %s or higher.", rec.name.c_str(),
-											   bunkerNameForTier(rec.min_bunker));
-					return;
-				}
-				int req_rank_idx = recruitMinRankToBrotherhoodIdx(rec.min_rank_idx);
-				if(req_rank_idx > sp->brotherhoodRankIndex() && !state.unlock_all_missions) {
-					m_modal_status = stdFormat("%s requires rank %s or higher.", rec.name.c_str(),
-											   recruitMinRankName(rec.min_rank_idx));
-					return;
-				}
-				bool rehired = state.hired_recruits.count(rec.name) > 0;
-				int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
-				if(sp->pcCount() >= 6) {
-					m_modal_status = "Squad is full (6/6).";
-				} else if(state.scrip < final_cost) {
-					m_modal_status = "Insufficient scrip.";
-				} else if(sp->recruitMember(rec.name, final_cost, rec.actor_proto)) {
-					updatePC();
-					m_modal_status =
-						final_cost > 0 ?
-							stdFormat("Recruited %s (%s) for %d scrip!", rec.name.c_str(),
-									  rec.race.c_str(), final_cost) :
-						rehired ?
-							stdFormat("Re-hired %s (%s) for free!", rec.name.c_str(),
-									  rec.race.c_str()) :
-							stdFormat("Recruited %s (%s)!", rec.name.c_str(), rec.race.c_str());
-				}
-			}
-		};
-
-		for(int i = 0; i < rows_per_page; i++) {
-			if(event.keyDown('1' + i)) {
-				toggleRecruit(m_recruit_scroll + i);
+		if(!event.mouseButtonDown(InputButton::left))
+			return;
+		float2 mpos = float2(event.mousePos());
+		for(int i = 0; i < page && m_recruit_scroll + i < (int)pool.size(); i++)
+			if(pointInRect(mpos, lay.grid(i))) {
+				m_recruit_sel = m_recruit_scroll + i;
 				return;
 			}
+		for(int j = 0; j < sp->pcCount() && j < 6; j++)
+			if(pointInRect(mpos, lay.squad(j))) {
+				m_recruit_sel = recruit_sel_squad + j;
+				return;
+			}
+		if(pointInRect(mpos, lay.hire()) && m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size()) {
+			const auto &rec = pool[m_recruit_sel];
+			if(sp->pcCount() < 6 && sp->recruitMember(rec.name, 0, rec.actor_proto)) {
+				updatePC();
+				m_recruit_sel = recruit_sel_squad + sp->pcCount() - 1;
+			}
+			return;
 		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
-			float nav_y = panel.ey() - 72.0f;
-			FRect btn_prev(float2(panel.x() + 20.0f, nav_y),
-						   float2(panel.x() + 110.0f, nav_y + 26.0f));
-			FRect btn_next(float2(panel.ex() - 110.0f, nav_y),
-						   float2(panel.ex() - 20.0f, nav_y + 26.0f));
-			if(pointInRect(mpos, btn_prev)) {
-				m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
-				return;
+		if(pointInRect(mpos, lay.dismiss()) && m_recruit_sel > recruit_sel_squad) {
+			int j = m_recruit_sel - recruit_sel_squad; // the leader (0) stays
+			if(j < (int)state.squad_roster.size() && sp->dismissMember(state.squad_roster[j])) {
+				updatePC();
+				m_recruit_sel = -1;
 			}
-			if(pointInRect(mpos, btn_next)) {
-				m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
-				return;
-			}
-
-			float row_y = panel.y() + 74.0f;
-			float row_h = 48.0f;
-			for(int i = 0; i < rows_per_page; i++) {
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
-				if(pointInRect(mpos, row)) {
-					toggleRecruit(m_recruit_scroll + i);
-					return;
-				}
-			}
+			return;
 		}
-	} else if(m_hub_modal == HubModal::merchant) {
-		constexpr int rows_per_page = 5;
-		int base_bunker_tier = currentBunkerTier(m_world->mapName());
-		auto stock = BunkerRoster::buildQuartermasterStock(
-			base_bunker_tier, state.quartermaster_tier, sp->unlockedQuartermasterItems());
-		Actor *actor = getActor();
-		int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
-		int max_buy_scroll = max(0, (int)stock.size() - rows_per_page);
-		int max_sell_scroll = max(0, inv_size - rows_per_page);
-		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, max_buy_scroll);
-		m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, max_sell_scroll);
-
-		auto computeStockPrice = [&](const auto &item_def) -> int {
-			int buy_price = 0;
-			ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
-			if(pidx.isValid()) {
-				buy_price = sp->itemBuyPrice(Item(pidx));
-				if(buy_price > 0 && item_def.proto_type == ProtoId::ammo && item_def.count > 1)
-					buy_price *= max(1, item_def.count / 10);
-			}
-			if(buy_price <= 0)
-				buy_price = sp->barterBuyPrice(defaultStockFallbackCost(item_def.proto_type));
-			return buy_price;
-		};
-
-		auto computeInvSellPrice = [&](const ActorInventory::Entry &entry) -> int {
-			int price = sp->itemSellPrice(entry.item);
-			if(price <= 0)
-				price = sp->barterSellPrice(itemSellPrice(entry.item.type()));
-			if(entry.item.type() == ItemType::ammo && entry.count > 1)
-				price *= max(1, entry.count / 10);
-			return price;
-		};
-
-		auto stageTraderItem = [&](int stock_idx) {
-			if(stock_idx < 0 || stock_idx >= (int)stock.size())
-				return;
-			const auto &item_def = stock[stock_idx];
-			hud::BarterOfferEntry oe;
-			oe.label = item_def.label;
-			oe.proto_id = item_def.proto_id;
-			oe.proto_type = item_def.proto_type;
-			oe.count = item_def.count;
-			oe.unit_value = computeStockPrice(item_def);
-			oe.source_index = stock_idx;
-			m_barter.addTraderOffer(oe);
-			m_modal_status = stdFormat("Staged trader item: %s (%d Sc)", item_def.label.c_str(),
-									   oe.unit_value);
-		};
-
-		auto stagePlayerItem = [&](int inv_idx) {
-			if(!actor || actor->isDead())
-				return;
-			const auto &inv = actor->inventory();
-			if(inv_idx < 0 || inv_idx >= inv.size())
-				return;
-			const auto &entry = inv[inv_idx];
-			hud::BarterOfferEntry oe;
-			oe.label = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			oe.proto_id = entry.item.id();
-			oe.proto_type = entry.item.proto().protoId();
-			oe.count = entry.item.type() == ItemType::ammo ? entry.count : 1;
-			oe.unit_value = computeInvSellPrice(entry);
-			oe.source_index = inv_idx;
-			m_barter.addPlayerOffer(oe);
-			m_modal_status =
-				stdFormat("Staged player offer: %s (+%d Sc)", oe.label.c_str(), oe.unit_value);
-		};
-
-		auto confirmBarterTrade = [&]() {
-			if(!m_barter.hasOffers()) {
-				m_modal_status = "No items staged on the barter table.";
-				return;
-			}
-			if(!actor || actor->isDead()) {
-				m_modal_status = "No living active squad member.";
-				return;
-			}
-			int net = m_barter.netBalance();
-			if(net < 0 && state.scrip < -net) {
-				m_modal_status =
-					stdFormat("Need %d more Scrip to balance trade.", -net - state.scrip);
-				return;
-			}
-			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(inv.size() + (int)m_barter.trader_offer.size() >= Inventory::max_entries) {
-				m_modal_status = "Inventory full: cannot fit all traded items.";
-				return;
-			}
-			// Remove player offered items from highest index down to keep indices valid.
-			vector<hud::BarterOfferEntry> sorted_player = m_barter.player_offer;
-			std::sort(sorted_player.begin(), sorted_player.end(),
-					  [](const hud::BarterOfferEntry &a, const hud::BarterOfferEntry &b) {
-						  return a.source_index > b.source_index;
-					  });
-			for(const auto &po : sorted_player) {
-				if(po.source_index >= 0 && po.source_index < inv.size())
-					inv.remove(po.source_index, po.count);
-			}
-			int added = 0;
-			for(const auto &to : m_barter.trader_offer) {
-				ProtoIndex pidx = findProto(to.proto_id, to.proto_type);
-				if(pidx.isValid() && inv.add(Item(pidx), to.count) != -1)
-					added++;
-			}
-			state.scrip += net;
-			m_barter.clearOffers();
-			m_merchant_sell_scroll =
-				clamp(m_merchant_sell_scroll, 0, max(0, inv.size() - rows_per_page));
-			m_modal_status = stdFormat("Balanced trade complete! (%d received, Net: %+d Scrip)",
-									   added, net);
-		};
-
-		if(event.keyDown(InputKey::tab)) {
-			m_merchant_sell_mode = !m_merchant_sell_mode;
+		if(pointInRect(mpos, lay.view()) && m_recruit_sel >= recruit_sel_squad) {
+			retailSelectMember(m_recruit_sel - recruit_sel_squad, false);
+			openHubModal(HubModal::char_sheet);
+			return;
+		}
+		// VIEW on a recruit not hired yet: the full sheet of the recruit (r4_recruit3)
+		if(pointInRect(mpos, lay.view()) && m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size() &&
+		   sp->recruitPreviewRPG(pool[m_recruit_sel].name)) {
+			m_recruit_view = pool[m_recruit_sel].name;
+			m_hub_modal = HubModal::char_sheet;
+			m_perk_scroll = 0;
+			m_charsheet_tab = 0;
 			m_modal_status.clear();
 			return;
 		}
-		if(event.keyDown(InputKey::enter)) {
-			confirmBarterTrade();
-			return;
-		}
-		if(event.keyDown('c')) {
-			m_barter.clearOffers();
-			m_modal_status = "Cleared barter offer tables.";
-			return;
-		}
-		if(event.keyDown(InputKey::space)) {
-			if(!m_merchant_sell_mode)
-				stageTraderItem(m_merchant_buy_scroll);
+		if(pointInRect(mpos, lay.done()))
+			closeHubModal();
+	} else if(m_hub_modal == HubModal::merchant) {
+		// Retail barter (WBarterTable): click an item to put its stack on (or take it off) the
+		// tables; OFFER swaps the tables when the soldier's side is worth at least the trader's,
+		// GAMBLE (gambling traders) bets them. Items on the tables leave their columns.
+		auto stock = barterTraderStock();
+		Actor *actor = getActor();
+		auto player_items = barterPlayerItems();
+		int inv_size = (int)player_items.size();
+		const Actor *npc = m_world->refEntity<Actor>(m_barter_trader);
+		bool in_scrip = !npc || (npc->retailNpc() & (Actor::npc_barter_scrip | Actor::npc_quarter_master));
+		bool qm = barterTraderIsQM();
+
+		auto offeredCount = [&](bool trader, int idx) {
+			int n = 0;
+			for(const auto &e : trader ? m_barter.trader_offer : m_barter.player_offer)
+				if(e.source_index == idx && !e.auto_scrip)
+					n += e.count;
+			return n;
+		};
+		auto stackCount = [&](bool trader, int idx) {
+			if(trader)
+				return idx >= 0 && idx < (int)stock.size() ? stock[idx].count : 0;
+			return idx >= 0 && idx < inv_size ? player_items[idx].second : 0;
+		};
+		auto offeredFrom = [&](bool trader, int idx) {
+			return offeredCount(trader, idx) >= stackCount(trader, idx);
+		};
+		// amount < 0: ask with the retail MOVE ITEMS box when more than one would move
+		auto stage = [&](bool trader, int idx, int amount = -1) {
+			const Item *item = nullptr;
+			int count = 0;
+			if(trader) {
+				if(idx < 0 || idx >= (int)stock.size())
+					return;
+				item = &stock[idx].item;
+				count = stock[idx].count;
+			} else {
+				if(!actor || idx < 0 || idx >= inv_size)
+					return;
+				item = &player_items[idx].first;
+				count = player_items[idx].second;
+			}
+			// Only the trader's currency is taken: pull tabs, or BOS scrip for Brotherhood
+			// traders (quartermasters make their scrip change themselves)
+			bool scrip = item->id() == "brotherhood_scrip", tabs = item->id() == "ringpulls";
+			if((tabs && in_scrip) || (scrip && !in_scrip) || (scrip && qm)) {
+				m_modal_status = locale::get("barter_badItem", "I'm not interested in that");
+				return;
+			}
+			int remaining = count - offeredCount(trader, idx);
+			if(remaining <= 0)
+				return;
+			if(amount < 0 && remaining > 1) {
+				openMoveItems(trader, false, idx, remaining, *item);
+				return;
+			}
+			int n = amount < 0 ? remaining : min(amount, remaining);
+			if(n <= 0)
+				return;
+			m_modal_status.clear();
+			for(auto &e : trader ? m_barter.trader_offer : m_barter.player_offer)
+				if(e.source_index == idx && !e.auto_scrip) {
+					e.count += n;
+					refreshBarterTable();
+					return;
+				}
+			hud::BarterOfferEntry oe;
+			oe.label = item->name().empty() ? item->id() : item->name();
+			oe.proto_id = item->id();
+			oe.proto_type = item->proto().protoId();
+			oe.count = n;
+			oe.source_index = idx;
+			if(trader)
+				m_barter.addTraderOffer(oe);
 			else
-				stagePlayerItem(m_merchant_sell_scroll);
-			return;
-		}
-		if(event.keyDown(InputKey::pageup)) {
-			if(!m_merchant_sell_mode)
-				m_merchant_buy_scroll = max(0, m_merchant_buy_scroll - rows_per_page);
-			else
-				m_merchant_sell_scroll = max(0, m_merchant_sell_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown)) {
-			if(!m_merchant_sell_mode)
-				m_merchant_buy_scroll = min(max_buy_scroll, m_merchant_buy_scroll + rows_per_page);
-			else
-				m_merchant_sell_scroll =
-					min(max_sell_scroll, m_merchant_sell_scroll + rows_per_page);
-			return;
-		}
+				m_barter.addPlayerOffer(oe);
+			refreshBarterTable();
+		};
+
+		BarterLayout lay = barterLayout(vp_size);
+		constexpr int page = BarterLayout::per_page;
+		// Scroll positions are pixels (LootLayout::cellAt, retail WInventoryListBox)
+		constexpr int page_px = BarterLayout::page_px, step = BarterLayout::row_px;
+		auto visible = [&](bool trader) {
+			vector<int> out;
+			int n = trader ? (int)stock.size() : inv_size;
+			for(int i = 0; i < n; i++)
+				if(!offeredFrom(trader, i))
+					out.push_back(i);
+			return out;
+		};
+		auto shown = visible(false), shown_t = visible(true);
+		auto content = [&](bool trader) {
+			return BarterLayout::contentPx(trader ? (int)shown_t.size() : (int)shown.size());
+		};
+		m_merchant_sell_scroll = retail_list::clampScroll(m_merchant_sell_scroll, content(false), page_px);
+		m_merchant_buy_scroll = retail_list::clampScroll(m_merchant_buy_scroll, content(true), page_px);
+		auto scrollPane = [&](bool trader, int delta) {
+			int &scroll = trader ? m_merchant_buy_scroll : m_merchant_sell_scroll;
+			scroll = retail_list::clampScroll(scroll + delta, content(trader), page_px);
+		};
+
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -2 : 2;
+			// Only over an item list (0x6ce1d0); an item icon swallows it during a drag (0x490b40)
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
-			if(mpos.x < panel.center().x)
-				m_merchant_buy_scroll = clamp(m_merchant_buy_scroll + delta, 0, max_buy_scroll);
-			else
-				m_merchant_sell_scroll = clamp(m_merchant_sell_scroll + delta, 0, max_sell_scroll);
+			for(bool trader : {false, true}) {
+				if(!pointInRect(mpos, lay.list(trader)))
+					continue;
+				int &scroll = trader ? m_merchant_buy_scroll : m_merchant_sell_scroll;
+				if(m_barter_drag.active &&
+				   lay.cellIndexAt(trader, mpos, scroll,
+								   trader ? (int)shown_t.size() : (int)shown.size()) >= 0)
+					break;
+				scroll = retail_list::wheelScroll(scroll, event.mouseWheel(), content(trader), page_px);
+			}
 			return;
 		}
-
-		auto buyStockItem = [&](int stock_idx) {
-			if(!actor || actor->isDead()) {
-				m_modal_status = "No living active squad member.";
+		auto unstage = [&](bool trader, int i, int amount = -1) {
+			auto &offer = trader ? m_barter.trader_offer : m_barter.player_offer;
+			if(i < 0 || i >= (int)offer.size())
+				return;
+			if((!trader && qm && offer[i].is_money) || (trader && offer[i].auto_scrip))
+				return;
+			if(amount < 0 && offer[i].count > 1) {
+				ProtoIndex pidx = findProto(offer[i].proto_id, offer[i].proto_type);
+				openMoveItems(trader, true, i, offer[i].count, pidx.isValid() ? Item(pidx) : Item());
 				return;
 			}
-			if(stock_idx < 0 || stock_idx >= (int)stock.size())
+			int n = amount < 0 ? offer[i].count : min(amount, offer[i].count);
+			if(n <= 0)
 				return;
-			const auto &item_def = stock[stock_idx];
-			ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
-			if(!pidx.isValid()) {
-				m_modal_status = stdFormat("Item unavailable: %s", item_def.label.c_str());
-				return;
-			}
-			Item item(pidx);
-			int buy_price = computeStockPrice(item_def);
-			if(state.scrip < buy_price) {
-				m_modal_status = "Insufficient scrip.";
-				return;
-			}
-			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(inv.add(item, item_def.count) == -1) {
-				m_modal_status = "Inventory full.";
-				return;
-			}
-			state.scrip -= buy_price;
-			m_modal_status =
-				stdFormat("Purchased %s for %d scrip!", item_def.label.c_str(), buy_price);
+			if(n < offer[i].count)
+				offer[i].count -= n;
+			else if(trader)
+				m_barter.removeTraderOffer(i);
+			else
+				m_barter.removePlayerOffer(i);
+			refreshBarterTable();
 		};
-
-		auto sellInvItem = [&](int inv_idx) {
-			if(!actor || actor->isDead()) {
-				m_modal_status = "No living active squad member.";
-				return;
-			}
-			auto &inv = const_cast<ActorInventory &>(actor->inventory());
-			if(inv_idx < 0 || inv_idx >= inv.size())
-				return;
-			const auto &entry = inv[inv_idx];
-			int price = computeInvSellPrice(entry);
-			string item_name = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			int remove_count = entry.item.type() == ItemType::ammo ? entry.count : 1;
-			inv.remove(inv_idx, remove_count);
-			state.scrip += price;
-			m_barter.clearOffers();
-			m_modal_status = stdFormat("Sold %s for %d scrip!", item_name.c_str(), price);
-			int new_max = max(0, inv.size() - rows_per_page);
-			m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, new_max);
-		};
-
-		for(int i = 0; i < rows_per_page; i++) {
-			if(event.keyDown('1' + i)) {
-				if(!m_merchant_sell_mode)
-					buyStockItem(m_merchant_buy_scroll + i);
+		// Retail MOVE ITEMS box: modal while open
+		if(m_move_items.active) {
+			MoveItemsBox done = m_move_items;
+			if(int n = moveItemsInput(event); n > 0) {
+				if(done.from_table)
+					unstage(done.trader, done.index, n);
 				else
-					sellInvItem(m_merchant_sell_scroll + i);
-				return;
+					stage(done.trader, done.index, n);
 			}
+			return;
 		}
-
-		FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
-		float pane_w = (panel.width() - 56.0f) * 0.5f;
-		float left_x = panel.x() + 20.0f;
-		float right_x = left_x + pane_w + 16.0f;
-		float list_y = panel.y() + 80.0f;
-		float row_h = 30.0f;
-		float nav_y = list_y + rows_per_page * (row_h + 4.0f) + 4.0f;
-		float offer_top = nav_y + 34.0f;
-		float offer_list_y = offer_top + 28.0f;
-		float action_y = panel.ey() - 72.0f;
-
-		if(event.mouseButtonDown(InputButton::right)) {
+		// Drag & drop (retail, Manual p. 24): items go from an inventory to its owner's side of
+		// the table and back, "only ... into the inventory of their current owner". A press
+		// without a drag keeps the click-to-move.
+		if(event.mouseButtonUp(InputButton::left) && m_barter_drag.active) {
+			auto drag = m_barter_drag;
+			m_barter_drag = {};
 			float2 mpos = float2(event.mousePos());
-			for(int i = 0; i < rows_per_page; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, lrow)) {
-					m_merchant_sell_mode = false;
-					stageTraderItem(m_merchant_buy_scroll + i);
-					return;
-				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, rrow)) {
-					m_merchant_sell_mode = true;
-					stagePlayerItem(m_merchant_sell_scroll + i);
-					return;
-				}
-			}
-		}
-
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-
-			// Pagination buttons
-			FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 24.0f));
-			FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
-						 float2(left_x + pane_w - 8.0f, nav_y + 24.0f));
-			FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 24.0f));
-			FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
-						 float2(right_x + pane_w - 8.0f, nav_y + 24.0f));
-			if(pointInRect(mpos, l_prev)) {
-				m_merchant_sell_mode = false;
-				m_merchant_buy_scroll = max(0, m_merchant_buy_scroll - rows_per_page);
-				return;
-			}
-			if(pointInRect(mpos, l_next)) {
-				m_merchant_sell_mode = false;
-				m_merchant_buy_scroll = min(max_buy_scroll, m_merchant_buy_scroll + rows_per_page);
-				return;
-			}
-			if(pointInRect(mpos, r_prev)) {
-				m_merchant_sell_mode = true;
-				m_merchant_sell_scroll = max(0, m_merchant_sell_scroll - rows_per_page);
-				return;
-			}
-			if(pointInRect(mpos, r_next)) {
-				m_merchant_sell_mode = true;
-				m_merchant_sell_scroll =
-					min(max_sell_scroll, m_merchant_sell_scroll + rows_per_page);
-				return;
-			}
-
-			// Barter action buttons: [Offer] [Confirm Trade] [Clear]
-			FRect btn_offer(float2(panel.ex() - 360.0f, action_y),
-							float2(panel.ex() - 256.0f, action_y + 28.0f));
-			FRect btn_confirm(float2(panel.ex() - 248.0f, action_y),
-							  float2(panel.ex() - 108.0f, action_y + 28.0f));
-			FRect btn_clear(float2(panel.ex() - 100.0f, action_y),
-							float2(panel.ex() - 20.0f, action_y + 28.0f));
-			if(pointInRect(mpos, btn_offer)) {
-				if(!m_merchant_sell_mode)
-					stageTraderItem(m_merchant_buy_scroll);
+			bool trader = drag.pane == 1 || drag.pane == 3;
+			bool from_table = drag.pane >= 2;
+			FRect table(lay.offerCell(trader, 0).min() - float2(6.0f),
+						lay.offerCell(trader, BarterLayout::offer_page - 1).max() + float2(6.0f, 30.0f));
+			FRect column(lay.cell(trader, 0).min() - float2(10.0f, 30.0f),
+						 lay.cell(trader, page - 1).max() + float2(10.0f, 30.0f));
+			if(distance(mpos, drag.start) < 4.0f) {
+				if(from_table)
+					unstage(trader, drag.index);
 				else
-					stagePlayerItem(m_merchant_sell_scroll);
-				return;
+					stage(trader, drag.index);
+			} else if(!from_table && pointInRect(mpos, table)) {
+				stage(trader, drag.index);
+			} else if(from_table && pointInRect(mpos, column)) {
+				unstage(trader, drag.index);
 			}
-			if(pointInRect(mpos, btn_confirm)) {
-				confirmBarterTrade();
-				return;
-			}
-			if(pointInRect(mpos, btn_clear)) {
-				m_barter.clearOffers();
-				m_modal_status = "Cleared barter offer tables.";
-				return;
-			}
-
-			// Click offer table rows to unstage (up to 8 visible rows)
-			for(int i = 0; i < min(8, (int)m_barter.trader_offer.size()); i++) {
-				FRect orow(float2(left_x + 6.0f, offer_list_y + i * 22.0f),
-						   float2(left_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-				if(pointInRect(mpos, orow)) {
-					m_barter.removeTraderOffer(i);
-					return;
-				}
-			}
-			for(int i = 0; i < min(8, (int)m_barter.player_offer.size()); i++) {
-				FRect orow(float2(right_x + 6.0f, offer_list_y + i * 22.0f),
-						   float2(right_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-				if(pointInRect(mpos, orow)) {
-					m_barter.removePlayerOffer(i);
-					return;
-				}
-			}
-
-			for(int i = 0; i < rows_per_page; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, lrow)) {
-					m_merchant_sell_mode = false;
-					buyStockItem(m_merchant_buy_scroll + i);
-					return;
-				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
-						   float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-				if(pointInRect(mpos, rrow)) {
-					m_merchant_sell_mode = true;
-					sellInvItem(m_merchant_sell_scroll + i);
-					return;
-				}
-			}
-		}
-	} else if(m_hub_modal == HubModal::mechanic) {
-		int bunker_tier = currentBunkerTier(m_world->mapName());
-		auto selectVehicle = [&](int idx) {
-			if(idx < 0 || idx >= s_vehicle_count)
-				return;
-			const auto &v = s_vehicles[idx];
-			if(bunker_tier < v.min_tier && !state.unlock_all_missions) {
-				m_modal_status = stdFormat("%s requires %s or higher.", v.vehicle_name,
-										   bunkerNameForTier(v.min_tier));
-				return;
-			}
-			bool owned = v.cost == 0 || state.owned_vehicles.count(v.vehicle_name) > 0 ||
-						 (string(v.vehicle_name) == "Armored Personnel Carrier" && state.owns_apc);
-			int cost = owned ? 0 : sp->barterBuyPrice(v.cost);
-			if(state.scrip < cost) {
-				m_modal_status =
-					stdFormat("Insufficient scrip for %s (%d scrip).", v.vehicle_name, cost);
-				return;
-			}
-			state.scrip -= cost;
-			if(v.cost > 0)
-				state.owned_vehicles.insert(v.vehicle_name);
-			if(string(v.vehicle_name) == "Armored Personnel Carrier")
-				state.owns_apc = true;
-			string cur_canon = SinglePlayerMode::canonicalVehicleType(state.vehicle);
-			string new_canon = SinglePlayerMode::canonicalVehicleType(v.vehicle_name);
-			if(cur_canon != new_canon) {
-				state.vehicle_hp = -1;
-				state.vehicle_fuel = -1.0f;
-			}
-			state.vehicle = v.vehicle_name;
-			m_modal_status = stdFormat("Assigned transport: %s", state.vehicle.c_str());
-		};
-
-		auto doRepairVehicle = [&]() {
-			if(sp->repairCampaignVehicle())
-				m_modal_status = "Vehicle hull repaired to full integrity!";
-			else
-				m_modal_status = "No repair needed, no vehicle assigned, or insufficient scrip.";
-		};
-		auto doRefuelVehicle = [&]() {
-			if(sp->refuelCampaignVehicle())
-				m_modal_status = "Vehicle fuel tank topped off!";
-			else
-				m_modal_status = "Fuel already full, no vehicle assigned, or insufficient scrip.";
-		};
-		auto doOpenTrunk = [&]() {
-			bool has_veh = !state.vehicle.empty() && state.vehicle != "None (On Foot)";
-			if(!has_veh) {
-				m_modal_status = "Assign a vehicle first to access its trunk.";
-				return;
-			}
-			m_trunk_left_focus = false;
-			m_trunk_left_scroll = 0;
-			m_trunk_right_scroll = 0;
-			openHubModal(HubModal::vehicle_trunk);
-		};
-
-		if(event.keyDown('r')) {
-			doRepairVehicle();
 			return;
-		}
-		if(event.keyDown('f')) {
-			doRefuelVehicle();
-			return;
-		}
-		if(event.keyDown('t')) {
-			doOpenTrunk();
-			return;
-		}
-		for(int i = 0; i < s_vehicle_count; i++) {
-			if(event.keyDown('1' + i)) {
-				selectVehicle(i);
-				return;
-			}
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 620.0f, 480.0f);
-			float row_y = panel.y() + 102.0f;
-			float row_h = 44.0f;
-			for(int i = 0; i < s_vehicle_count; i++) {
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 7.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 7.0f) + row_h));
-				if(pointInRect(mpos, row)) {
-					selectVehicle(i);
+			auto startDrag = [&](int pane, int index) {
+				m_barter_drag.active = true;
+				m_barter_drag.pane = pane;
+				m_barter_drag.index = index;
+				m_barter_drag.start = mpos;
+			};
+			for(bool trader : {false, true}) {
+				if(!pointInRect(mpos, lay.list(trader)))
+					continue;
+				const auto &list = trader ? shown_t : shown;
+				int idx = lay.cellIndexAt(trader, mpos,
+										  trader ? m_merchant_buy_scroll : m_merchant_sell_scroll,
+										  (int)list.size());
+				if(idx >= 0)
+					startDrag(trader ? 1 : 0, list[idx]);
+				return;
+			}
+			for(int i = 0; i < BarterLayout::offer_page; i++) {
+				if(pointInRect(mpos, lay.offerCell(false, i))) {
+					if(i < (int)m_barter.player_offer.size())
+						startDrag(2, i);
+					return;
+				}
+				if(pointInRect(mpos, lay.offerCell(true, i))) {
+					if(i < (int)m_barter.trader_offer.size())
+						startDrag(3, i);
 					return;
 				}
 			}
-			float btn_y = panel.ey() - 88.0f;
-			float third_w = (panel.width() - 60.0f) / 3.0f;
-			FRect repair_btn(float2(panel.x() + 20.0f, btn_y),
-							 float2(panel.x() + 20.0f + third_w, btn_y + 38.0f));
-			FRect refuel_btn(float2(panel.x() + 30.0f + third_w, btn_y),
-							 float2(panel.x() + 30.0f + 2.0f * third_w, btn_y + 38.0f));
-			FRect trunk_btn(float2(panel.x() + 40.0f + 2.0f * third_w, btn_y),
-							float2(panel.ex() - 20.0f, btn_y + 38.0f));
-			if(pointInRect(mpos, repair_btn)) {
-				doRepairVehicle();
+			for(bool trader : {false, true})
+				for(bool down : {false, true})
+					if(pointInRect(mpos, lay.scroll(trader, down))) {
+						scrollPane(trader, down ? step : -step);
+						return;
+					}
+			if(pointInRect(mpos, lay.offer())) {
+				if(m_barter_gamble)
+					executeGamble();
+				else
+					executeBarterOffer();
+				m_merchant_sell_scroll = m_merchant_buy_scroll = 0;
 				return;
 			}
-			if(pointInRect(mpos, refuel_btn)) {
-				doRefuelVehicle();
-				return;
-			}
-			if(pointInRect(mpos, trunk_btn)) {
-				doOpenTrunk();
+			if(pointInRect(mpos, lay.close())) {
+				closeHubModal();
 				return;
 			}
 		}
@@ -2771,94 +2653,46 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		if(m_travel_active)
 			return;
 
-		auto toggleFreeRoam = [&]() {
-			m_world_free_roam = !m_world_free_roam;
-			m_free_roam_target = m_free_roam_pos;
-			m_free_roam_enc_dist = 0.0f;
-			if(m_world_free_roam) {
-				revealWorldFogAround(m_world_map_page, m_free_roam_pos);
-				m_modal_status = "Free-Roam ON: Click anywhere on the grid to drive.";
-			} else {
-				m_modal_status = "Free-Roam OFF: Click a location node to travel.";
-			}
-		};
-
-		auto enterNodeImmediately = [&](int target_idx) {
-			if(target_idx < 0 || target_idx >= s_world_map_nodes_per_page)
-				return;
-			const auto &dest = s_world_map_pages[m_world_map_page][target_idx];
-			if(!isWorldNodeUnlocked(state, m_world_map_page, target_idx, m_world->mapName())) {
-				m_modal_status = stdFormat("%s is LOCKED. Complete previous mission first.",
-										   dest.name);
-				return;
-			}
-			if(mapNamesMatch(m_world->mapName(), dest.map_file)) {
-				m_modal_status = stdFormat("Already at %s.", dest.name);
-				return;
-			}
-			string resolved_map = dest.map_file;
-			if(!mapFileExists(resolved_map)) {
-				string alt = mapStem(resolved_map) +
-							 (resolved_map.ends_with(".mod") ? ".xml" : ".mod");
-				if(mapFileExists(alt)) {
-					resolved_map = alt;
-				} else {
-					m_modal_status =
-						stdFormat("Map '%s' not found under data/maps/.", dest.map_file);
-					return;
-				}
-			}
-			closeHubModal();
-			m_requested_map = resolved_map;
-		};
-
-		auto restOnWorldMap = [&]() {
-			string res = tryRestSquadOnWorldMap(sp);
-			if(res.empty())
-				res = "Squad camped and rested.";
-			m_modal_status = res;
-			showHudNotification(res);
-		};
-
-		if(event.keyDown('f')) {
-			toggleFreeRoam();
-			return;
-		}
-
-		if(event.keyDown('r')) {
-			restOnWorldMap();
-			return;
-		}
-
 		if(event.keyDown(InputKey::tab)) {
 			m_world_map_page = (m_world_map_page + 1) % s_world_map_pages_count;
-			m_free_roam_near_node = -1;
-			revealWorldFogAround(m_world_map_page, m_free_roam_pos);
+			s_world_map_scroll = float2();
 			m_modal_status.clear();
 			return;
 		}
 
-		if(m_world_free_roam &&
-		   (event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter))) {
-			if(m_free_roam_near_node >= 0) {
-				enterNodeImmediately(m_free_roam_near_node);
-				return;
+		// A leg in retail map pixels from where the squad stands (a location, an encounter
+		// spot or a fired special's marker) to `to_px`
+		auto beginTravelLeg = [&](const string &to_map, float2 to_px) {
+			int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
+			m_travel_from_idx = findCurrentWorldMapNode(m_world->mapName(), page);
+			string from_map = m_world->mapName();
+			auto from_px = SinglePlayerMode::worldMapSquadPx(from_map);
+			if(!from_px) {
+				from_map = s_world_map_pages[page][m_travel_from_idx].map_file;
+				from_px = SinglePlayerMode::worldMapLocationPx(from_map);
 			}
-		}
+			m_travel_from_px = from_px ? *from_px : to_px;
+			m_travel_to_px = to_px;
+			m_travel_progress = 0.0f;
+			m_travel_encounter_checked = false;
+			m_encounter_map.clear();
+			m_wm_flash = false;
+			m_travel_active = true;
+			m_travel_leg_px = distance(m_travel_from_px, m_travel_to_px);
+			sp->beginWorldMapTravelPx(m_travel_from_px, m_travel_to_px, from_map, to_map);
+		};
 
 		auto startTravel = [&](int target_idx) {
 			if(target_idx < 0 || target_idx >= s_world_map_nodes_per_page)
 				return;
 			const auto &dest = s_world_map_pages[m_world_map_page][target_idx];
-			if(!isWorldNodeUnlocked(state, m_world_map_page, target_idx, m_world->mapName())) {
+			if(!isWorldNodeUnlocked(state, m_world_map_page, target_idx, m_world->mapName()) &&
+			   !isWorldNodeUncovered(state, m_world_map_page, target_idx, m_world->mapName())) {
 				m_modal_status = stdFormat("%s is LOCKED. Complete previous mission first.",
 										   dest.name);
 				return;
 			}
-			if(mapNamesMatch(m_world->mapName(), dest.map_file)) {
-				m_modal_status = stdFormat("Already at %s.", dest.name);
-				return;
-			}
+			bool here = mapNamesMatch(m_world->mapName(), dest.map_file);
 			string resolved_map = dest.map_file;
 			if(!mapFileExists(resolved_map)) {
 				string alt = mapStem(resolved_map) +
@@ -2871,71 +2705,96 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					return;
 				}
 			}
-			m_travel_from_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
+			if(here) {
+				// Retail 0x6ba580: the squad is on the location, so it is entered again (the
+				// map as it was left, CampaignState::map_states)
+				closeHubModal();
+				m_requested_map = resolved_map;
+				return;
+			}
 			m_travel_to_idx = target_idx;
 			m_travel_target_map = resolved_map;
-			m_travel_progress = 0.0f;
-			m_travel_encounter_checked = false;
-			m_encounter_map.clear();
-			m_travel_active = true;
+			// The page nodes are bos.cam positions
+			float2 map_size(game::retail::world_map_width, game::retail::world_map_height);
+			const FRect &view = s_world_map_views[m_world_map_page];
+			auto to_px = SinglePlayerMode::worldMapLocationPx(dest.map_file);
+			beginTravelLeg(dest.map_file, to_px ? *to_px :
+												  (view.min() + float2(dest.nx, dest.ny) * view.size()) *
+													  map_size);
 			m_modal_status = stdFormat("Traveling to %s...", dest.name);
 		};
 
-		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			if(event.keyDown('1' + i)) {
-				startTravel(i);
+		// A fired special's marker (FINDINGS R7.1): clicking it with the squad on it re-enters
+		// the special's map; elsewhere the squad travels there and the map loads on arrival
+		auto clickSpecialMarker = [&](const string &key, float2 marker_px) {
+			string map = SinglePlayerMode::resolveMapFile(key);
+			if(map.empty()) {
+				m_modal_status = stdFormat("Map '%s' not found under data/maps/.", key.c_str());
 				return;
 			}
-		}
+			if(mapNamesMatch(m_world->mapName(), key)) {
+				closeHubModal();
+				m_requested_map = map;
+				return;
+			}
+			m_travel_to_idx = -1;
+			m_travel_target_map = map;
+			beginTravelLeg(key, marker_px);
+		};
+
+		// Retail travels by clicking a known location (no number-key travel)
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
+			FRect panel = worldMapPanelRect(vp_size);
 			for(int p = 0; p < s_world_map_pages_count; p++) {
 				if(pointInRect(mpos, worldMapPageButtonRect(panel, p))) {
 					m_world_map_page = p;
-					m_free_roam_near_node = -1;
-					revealWorldFogAround(m_world_map_page, m_free_roam_pos);
+					s_world_map_scroll = float2();
 					m_modal_status.clear();
 					return;
 				}
 			}
-			if(pointInRect(mpos, worldMapFreeRoamButtonRect(panel))) {
-				toggleFreeRoam();
-				return;
-			}
-			if(pointInRect(mpos, worldMapRestButtonRect(panel))) {
-				restOnWorldMap();
-				return;
-			}
 			FRect map_rect = worldMapAreaRect(panel);
-			if(m_world_free_roam) {
-				if(m_free_roam_near_node >= 0) {
-					float2 npos = worldMapNodePos(map_rect, m_world_map_page, m_free_roam_near_node);
-					FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
-					FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
-					if(pointInRect(mpos, hit_box) || pointInRect(mpos, label_box)) {
-						enterNodeImmediately(m_free_roam_near_node);
-						return;
-					}
-				}
-				if(pointInRect(mpos, map_rect)) {
-					float nx = clamp((mpos.x - map_rect.x()) / max(1.0f, map_rect.width()), 0.05f,
-									 0.75f);
-					float ny = clamp((mpos.y - map_rect.y()) / max(1.0f, map_rect.height()), 0.08f,
-									 0.92f);
-					m_free_roam_target = float2(nx, ny);
-					m_modal_status = "Driving across the Midwest Wasteland...";
+			for(const auto &[key, marker] : state.special_markers) {
+				const auto *loc = game::retail::findLocationByMap(key);
+				if(!loc)
+					continue;
+				float2 p = worldMapPxPos(map_rect, m_world_map_page, float2(marker));
+				float r = worldMapSpecialRadius(*loc) + 2.0f;
+				FRect label_box(p + float2(-64.0f, r), p + float2(64.0f, r + 18.0f));
+				if(pointInRect(mpos, map_rect) &&
+				   (lengthSq(mpos - p) <= r * r || pointInRect(mpos, label_box))) {
+					clickSpecialMarker(key, float2(marker));
 					return;
 				}
-			} else {
-				for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-					float2 npos = worldMapNodePos(map_rect, m_world_map_page, i);
-					FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
-					FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
-					if(pointInRect(mpos, hit_box) || pointInRect(mpos, label_box)) {
-						startTravel(i);
+			}
+			// A row of the location list: the squad travels there (0x6b5ba0 -> 0x6ba410 with
+			// the record's Loc); its act page is shown
+			{
+				FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
+				const auto &lfont = res::getFont("liberation_16");
+				for(const auto &row : worldMapListRows(state, info_crt, lfont))
+					if(pointInRect(mpos, row.rect) && pointInRect(mpos, info_crt)) {
+						for(int p = 0; p < s_world_map_pages_count; p++)
+							for(int i = 0; i < s_world_map_nodes_per_page; i++)
+								if(mapNamesMatch(row.map_file, s_world_map_pages[p][i].map_file)) {
+									m_world_map_page = p;
+									startTravel(i);
+									return;
+								}
 						return;
 					}
+			}
+			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+				float2 npos = worldMapNodePos(map_rect, m_world_map_page, i);
+				if(!isWorldNodeUnlocked(state, m_world_map_page, i, m_world->mapName()) &&
+				   !isWorldNodeUncovered(state, m_world_map_page, i, m_world->mapName()))
+					continue; // Covered: not on the retail map yet
+				FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
+				FRect label_box(npos + float2(-64.0f, 22.0f), npos + float2(64.0f, 40.0f));
+				if(pointInRect(mpos, hit_box) || pointInRect(mpos, label_box)) {
+					startTravel(i);
+					return;
 				}
 			}
 		}
@@ -2945,25 +2804,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return;
 		}
 		// 8 retail Skilldex active skills matching back/Skilldex.zar (200x472) & 18-skill SoldierRPG
-		static constexpr int s_skilldex_ids[8] = {8, 9, 10, 11, 6, 7, 12, 13};
-		static const char *s_skilldex_names[8] = {
-			"Sneak", "Lockpick", "Steal", "Traps", "First Aid", "Doctor", "Science", "Repair",
-		};
-		auto triggerSkilldex = [&](int row_idx) {
-			if(row_idx < 0 || row_idx >= 8)
-				return;
-			closeHubModal();
-			if(row_idx == 0) { // Sneak toggles immediately (retail)
-				sp->toggleSneak();
-			} else {
-				m_cursor_mode = CursorMode::skill_target;
-				m_active_skill_id = s_skilldex_ids[row_idx];
-				m_pending_skill_target_ref = EntityRef();
-				m_pending_skill_id = -1;
-				showHudNotification(
-					stdFormat("Select target for %s.", s_skilldex_names[row_idx]));
-			}
-		};
+		auto triggerSkilldex = [&](int row_idx) { beginSkilldexSkill(row_idx); };
 		for(int i = 0; i < 8; i++) {
 			if(event.keyDown('1' + i)) {
 				triggerSkilldex(i);
@@ -2988,6 +2829,18 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				}
 			}
 		}
+	} else if(m_hub_modal == HubModal::char_sheet && !sp) {
+		if(event.keyDown('l') || event.keyDown('c')) {
+			closeHubModal();
+			return;
+		}
+		if(event.keyDown(InputKey::up) || (event.isMouseOverEvent() && event.mouseWheel() > 0))
+			m_perk_scroll = max(0, m_perk_scroll - 1);
+		if(event.keyDown(InputKey::down) || (event.isMouseOverEvent() && event.mouseWheel() < 0))
+			m_perk_scroll++;
+		if(event.mouseButtonDown(InputButton::left))
+			handleMpCharSheetClick(float2(m_last_mouse_pos));
+		return;
 	} else if(m_hub_modal == HubModal::char_sheet) {
 		if(event.keyDown('l') || event.keyDown('c')) {
 			closeHubModal();
@@ -3059,13 +2912,11 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(idx < 0 || idx >= (int)sorted_perks.size())
 				return;
 			const string &pname = sorted_perks[idx];
-			if(sp->choosePerk(pname)) {
-				m_modal_status = stdFormat("Acquired Perk: %s! (%d perk pt left)", pname.c_str(),
-										   rpg->pending_perk_points);
-			} else {
-				m_modal_status = stdFormat("Cannot acquire perk: %s (already owned or reqs unmet)",
-										   pname.c_str());
+			if(pname == "Tag!") {
+				m_tag_picker_open = true; // char_pickTag picker (controller_retail_ui.cpp)
+				return;
 			}
+			openPerkWindow(pname); // retail Perks.zar screen (controller_retail_screens.cpp)
 		};
 
 		if(rpg && rpg->pending_perk_points > 0) {
@@ -3407,37 +3258,14 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_requested_map = enc_map;
 		};
 		auto evadeEncounter = [&]() {
-			int outdoorsman = 30;
-			int luck = 5;
-			if(const auto *rpg = asPtr(sp->activeSoldierRPG())) {
-				luck = rpg->lck;
-				for(int i = 0; i < rpg->skill_count; i++) {
-					if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") != string::npos) {
-						outdoorsman = rpg->skills[i];
-						break;
-					}
-				}
-			}
-			if(!game::rollOutdoorsmanAvoid(outdoorsman, luck)) {
-				showHudNotification(
-					stdFormat("Evade FAILED! (Outdoorsman %d, LCK %d) Ambushed!", outdoorsman,
-							  luck));
-				engageEncounter();
-				return;
-			}
+			// Retail NO (0x6bcde3): travel simply resumes; the Outdoorsman check happened
+			// before the prompt (SinglePlayerMode::worldMapTravelStep).
+			sp->campaignState().pending_encounter_force.clear();
 			if(!m_travel_target_map.empty()) {
 				m_hub_modal = HubModal::world_map;
 				m_travel_active = true;
 				m_encounter_map.clear();
-				m_modal_status =
-					stdFormat("Evaded encounter! (Outdoorsman %d, LCK %d) Resuming route...",
-							  outdoorsman, luck);
-			} else if(m_world_free_roam) {
-				m_hub_modal = HubModal::world_map;
-				m_encounter_map.clear();
-				m_modal_status =
-					stdFormat("Evaded encounter! (Outdoorsman %d, LCK %d) Resuming patrol.",
-							  outdoorsman, luck);
+				m_modal_status.clear();
 			} else {
 				closeHubModal();
 			}
@@ -3453,11 +3281,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 580.0f, 290.0f);
-			FRect btn1(float2(panel.x() + 24.0f, panel.ey() - 104.0f),
-					   float2(panel.ex() - 24.0f, panel.ey() - 62.0f));
-			FRect btn2(float2(panel.x() + 24.0f, panel.ey() - 54.0f),
-					   float2(panel.ex() - 24.0f, panel.ey() - 12.0f));
+			FRect box = encounterPromptBoxRect(worldMapPanelRect(vp_size));
+			FRect btn1 = encounterPromptButtonRect(box, 0);
+			FRect btn2 = encounterPromptButtonRect(box, 1);
 			if(pointInRect(mpos, btn1)) {
 				engageEncounter();
 				return;
@@ -3467,236 +3293,67 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			}
 		}
-	} else if(m_hub_modal == HubModal::ending_choice) {
-		auto chooseEnding = [&](int choice) {
-			if(choice == 2 && !sp->canChooseBarnakyEnding()) {
-				m_modal_status =
-					"Requires General Barnaky's Brain / Locket to unlock this ending.";
-				return;
-			}
-			closeHubModal();
-			if(choice >= 0 && choice <= 2) {
-				static const char *s_titles[3] = {
-					"ENDING I: DESTROY THE CALCULATOR",
-					"ENDING II: MERGE WITH THE CALCULATOR",
-					"ENDING III: SACRIFICE GENERAL BARNAKY",
-				};
-				auto slides = sp->buildEndingSlides(choice);
-				if(!slides.empty()) {
-					m_ending_title = s_titles[choice];
-					m_ending_slides = std::move(slides);
-					m_ending_slide_idx = 0;
-					string slide_title = stdFormat("%s  (Slide 1/%d)", m_ending_title.c_str(),
-												   (int)m_ending_slides.size());
-					showDialogue(std::move(slide_title), m_ending_slides[0]);
-				} else {
-					showDialogue(s_titles[choice],
-								 "The fate of the Midwest Brotherhood of Steel has been decided.");
-				}
-				string ending_movie = sp->endingMovieForChoice(choice);
-				if(!ending_movie.empty())
-					playMovie(ending_movie);
-			} else if(choice == 3) {
-				if(mapFileExists("bunker01.xml"))
-					m_requested_map = "bunker01.xml";
-				else
-					openHubModal(HubModal::world_map);
-			}
-		};
-
-		for(int i = 0; i < 4; i++) {
-			if(event.keyDown('1' + i)) {
-				chooseEnding(i);
-				return;
-			}
-		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 700.0f, 430.0f);
-			float row_y = panel.y() + 128.0f;
-			float row_h = 56.0f;
-			for(int i = 0; i < 4; i++) {
-				FRect row(float2(panel.x() + 24.0f, row_y + i * (row_h + 10.0f)),
-						  float2(panel.ex() - 24.0f, row_y + i * (row_h + 10.0f) + row_h));
-				if(pointInRect(mpos, row)) {
-					chooseEnding(i);
-					return;
-				}
-			}
-		}
-	} else if(m_hub_modal == HubModal::save_slots) {
-		if(event.keyDown(InputKey::f11)) {
-			closeHubModal();
-			return;
-		}
-		static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2",
-											"slot3",	 "slot4", "slot5"};
-		static const char *s_slot_labels[6] = {"QuickSave", "Slot 1", "Slot 2",
-											   "Slot 3",	"Slot 4", "Slot 5"};
-
-		auto doSaveSlot = [&](int idx) {
-			idx = clamp(idx, 0, 5);
-			m_save_slot_cursor = idx;
-			if(idx == 0) {
-				if(quickSaveCampaign()) {
-					m_modal_status = "Saved to QuickSave.";
-				} else {
-					const auto &cs = SinglePlayerMode::campaignState();
-					m_modal_status = (cs.tough_guy && !isBunkerMap()) ?
-										 "Tough Guy mode: saving only allowed in Bunkers!" :
-										 "Failed to save to QuickSave.";
-				}
-				return;
-			}
-			if(const auto &cs = SinglePlayerMode::campaignState();
-			   cs.tough_guy && !isBunkerMap()) {
-				m_modal_status = "Tough Guy mode: saving only allowed in Bunkers!";
-				return;
-			}
-			sp->syncSquadToCampaignState();
-			sp->saveWorldDelta();
-			if(trySaveCampaignSlot(sp, s_slot_ids[idx], string(m_world->mapName()))) {
-				string msg = stdFormat("Saved campaign to %s (%s)", s_slot_labels[idx],
-									   string(m_world->mapName()).c_str());
-				m_modal_status = msg;
-				showHudNotification(std::move(msg));
-			} else {
-				const auto &cs = SinglePlayerMode::campaignState();
-				m_modal_status = (cs.tough_guy && !isBunkerMap()) ?
-									 "Tough Guy mode: saving only allowed in Bunkers!" :
-									 stdFormat("Failed to save to %s.", s_slot_labels[idx]);
-			}
-		};
-
-		auto doLoadSlot = [&](int idx) {
-			idx = clamp(idx, 0, 5);
-			m_save_slot_cursor = idx;
-			if(idx == 0) {
-				closeHubModal();
-				quickLoadCampaign();
-				return;
-			}
-			string target_map;
-			if(!tryLoadCampaignSlot(sp, s_slot_ids[idx], target_map)) {
-				m_modal_status = stdFormat("%s is empty or failed to load.", s_slot_labels[idx]);
-				return;
-			}
-			if(!mapFileExists(target_map)) {
-				m_modal_status =
-					stdFormat("Saved map '%s' not found under data/maps/.", target_map.c_str());
-				return;
-			}
-			closeHubModal();
-			m_skip_sync_on_map_switch = true;
-	m_requested_map = target_map;
-			showHudNotification(
-				stdFormat("Loaded %s: %s", s_slot_labels[idx], target_map.c_str()));
-		};
-
-		auto doDeleteSlot = [&](int idx) {
-			idx = clamp(idx, 0, 5);
-			m_save_slot_cursor = idx;
-			fs::path p = (idx == 0) ? fs::path("data/campaign_save.xml") :
-									  fs::path("data/saves") / (string(s_slot_ids[idx]) + ".xml");
-			std::error_code ec;
-			if(!fs::exists(p, ec)) {
-				m_modal_status = stdFormat("%s is already empty.", s_slot_labels[idx]);
-				return;
-			}
-			if(fs::remove(p, ec) && !ec) {
-				string msg = stdFormat("Deleted %s.", s_slot_labels[idx]);
-				m_modal_status = msg;
-				showHudNotification(std::move(msg));
-			} else {
-				m_modal_status = stdFormat("Failed to delete %s.", s_slot_labels[idx]);
-			}
-		};
-
-		if(event.keyDown(InputKey::up)) {
-			m_save_slot_cursor = (m_save_slot_cursor + 5) % 6;
-			return;
-		}
-		if(event.keyDown(InputKey::down)) {
-			m_save_slot_cursor = (m_save_slot_cursor + 1) % 6;
-			return;
-		}
-		for(int i = 0; i < 6; i++) {
-			if(event.keyDown('0' + i)) {
-				m_save_slot_cursor = i;
-				m_modal_status.clear();
-				return;
-			}
-		}
-		if(event.keyDown('s')) {
-			doSaveSlot(m_save_slot_cursor);
-			return;
-		}
-		if(event.keyDown('l') || event.keyDown(InputKey::enter) ||
-		   event.keyDown(InputKey::kp_enter)) {
-			doLoadSlot(m_save_slot_cursor);
-			return;
-		}
-		if(event.keyDown('d')) {
-			doDeleteSlot(m_save_slot_cursor);
-			return;
-		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 680.0f, 490.0f);
-			for(int i = 0; i < 6; i++) {
-				FRect row = saveSlotRowRect(panel, i);
-				if(pointInRect(mpos, saveSlotSaveBtnRect(row))) {
-					doSaveSlot(i);
-					return;
-				}
-				if(pointInRect(mpos, saveSlotLoadBtnRect(row))) {
-					doLoadSlot(i);
-					return;
-				}
-				if(pointInRect(mpos, saveSlotDelBtnRect(row))) {
-					doDeleteSlot(i);
-					return;
-				}
-				if(pointInRect(mpos, row)) {
-					m_save_slot_cursor = i;
-					m_modal_status.clear();
-					return;
-				}
-			}
-		}
 	} else if(m_hub_modal == HubModal::loot_transfer) {
 		Actor *pc_actor = getActor();
-		Container *container = m_world->refEntity<Container>(m_loot_target_ref);
-		Actor *corpse = container ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
-		if(corpse && !corpse->isDead())
+		bool vehicle = m_loot_vehicle && sp && sp->vehicleState().active;
+		Container *container = vehicle ? nullptr : m_world->refEntity<Container>(m_loot_target_ref);
+		Actor *corpse = container || vehicle ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
+		// Steal window (WSteal, 0x4d9a60): the target is a living unit
+		if(corpse && (m_loot_steal ? corpse->isDead() || corpse->isDying() : !corpse->isDead()))
 			corpse = nullptr;
-		if(!pc_actor || pc_actor->isDead() || (!container && !corpse)) {
+		if(m_loot_steal)
+			container = nullptr, vehicle = false;
+		if(!pc_actor || pc_actor->isDead() || (!container && !corpse && !vehicle)) {
 			closeHubModal();
 			return;
 		}
+		// One stack move of the steal window (BOS.exe 0x559920); caught closes the window
+		auto stealMove = [&](int inv_idx, int count, bool plant) {
+			if(sp) {
+				bool caught = false;
+				string msg = sp->stealItem(pc_actor, corpse, inv_idx, count, plant, caught);
+				if(caught) {
+					closeHubModal();
+					showHudNotification(msg, 3.0f, true);
+				} else if(!msg.empty()) {
+					m_modal_status = msg;
+				}
+			} else if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode)) {
+				dmc->sendSteal(pc_actor->ref(), corpse->ref(), inv_idx, count, plant);
+			}
+		};
 
 		struct LootEntryRef {
-			int kind; // 0=backpack idx, 1=corpse weapon, 2=corpse armour, 3=corpse ammo
+			int kind; // 0=backpack idx, 1=corpse hand (idx), 2=corpse armour, 4=vehicle
 			int idx;
 			Item item;
 			int count;
 		};
 		auto gatherTargetEntries = [&]() {
 			vector<LootEntryRef> out;
-			if(container) {
+			if(vehicle) {
+				for(auto &st : vehicleTrunkStacks())
+					out.push_back({4, -1, st.first, st.second});
+			} else if(container) {
 				const Inventory &cinv = container->inventory();
 				for(int i = 0; i < cinv.size(); i++) {
 					if(!cinv[i].item.isDummy() && cinv[i].count > 0)
 						out.push_back({0, i, cinv[i].item, cinv[i].count});
 				}
-			} else if(corpse) {
+			} else if(corpse && m_loot_steal) {
+				// The victim's backpack (its hands and armour are not offered)
 				const ActorInventory &cinv = corpse->inventory();
-				if(!cinv.weapon().isDummy())
-					out.push_back({1, -1, cinv.weapon(), 1});
+				for(int i = 0; i < cinv.size(); i++)
+					if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+						out.push_back({0, i, cinv[i].item, cinv[i].count});
+			} else if(corpse) {
+				// The hand items (a weapon keeps its loaded ammo) and the worn armour
+				const ActorInventory &cinv = corpse->inventory();
+				for(int h = 0; h < ActorInventory::num_hands; h++)
+					if(!cinv.handEmpty(h))
+						out.push_back({1, h, cinv.handItem(h), cinv.handCount(h)});
 				if(!cinv.armour().isDummy())
 					out.push_back({2, -1, cinv.armour(), 1});
-				if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0)
-					out.push_back({3, -1, cinv.ammo().item, cinv.ammo().count});
 				for(int i = 0; i < cinv.size(); i++) {
 					if(!cinv[i].item.isDummy() && cinv[i].count > 0)
 						out.push_back({0, i, cinv[i].item, cinv[i].count});
@@ -3705,12 +3362,32 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return out;
 		};
 
-		auto takeTargetEntry = [&](int slot) -> bool {
+		auto takeTargetEntry = [&](int slot, int amount = -1) -> bool {
 			auto entries = gatherTargetEntries();
 			if(slot < 0 || slot >= (int)entries.size())
 				return false;
-			const auto &e = entries[slot];
+			auto e = entries[slot];
+			// Retail MOVE ITEMS box for a stack (Manual p. 21)
+			if(amount < 0 && e.count > 1) {
+				openMoveItems(true, false, slot, e.count, e.item);
+				return false;
+			}
+			if(amount > 0)
+				e.count = min(e.count, amount);
+			if(m_loot_steal) {
+				stealMove(e.idx, e.count, false);
+				return true;
+			}
 			string item_name = e.item.name().empty() ? e.item.id() : e.item.name();
+			if(e.kind == 4) { // the vehicle trunk holds one id per item
+				for(int n = 0; n < e.count; n++) {
+					auto &trunk = SinglePlayerMode::campaignState().vehicle_trunk;
+					auto it = std::find(trunk.begin(), trunk.end(), e.item.id());
+					if(it == trunk.end() || !sp->takeFromVehicleTrunk(int(it - trunk.begin())))
+						return n > 0;
+				}
+				return true;
+			}
 			auto &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 			if(pc_inv.add(e.item, e.count) == -1) {
 				m_modal_status = "Inventory full.";
@@ -3721,17 +3398,13 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			} else if(corpse) {
 				auto &cinv = const_cast<ActorInventory &>(corpse->inventory());
 				if(e.kind == 1) {
-					int id = cinv.unequip(ItemType::weapon);
+					int id = cinv.unequipHand(e.idx);
 					if(cinv.isValidId(id))
-						cinv.remove(id, 1);
+						cinv.remove(id, e.count);
 				} else if(e.kind == 2) {
 					int id = cinv.unequip(ItemType::armour);
 					if(cinv.isValidId(id))
 						cinv.remove(id, 1);
-				} else if(e.kind == 3) {
-					int id = cinv.unequip(ItemType::ammo);
-					if(cinv.isValidId(id))
-						cinv.remove(id, e.count);
 				} else if(cinv.isValidId(e.idx)) {
 					cinv.remove(e.idx, e.count);
 				}
@@ -3740,7 +3413,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return true;
 		};
 
-		auto storePcEntry = [&](int slot) {
+		auto storePcEntry = [&](int slot, int amount = -1) {
 			auto &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 			if(slot < 0 || slot >= pc_inv.size())
 				return;
@@ -3748,7 +3421,25 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			int cnt = pc_inv[slot].count;
 			if(item.isDummy() || cnt <= 0)
 				return;
+			if(amount < 0 && cnt > 1) {
+				openMoveItems(false, false, slot, cnt, item);
+				return;
+			}
+			if(amount > 0)
+				cnt = min(cnt, amount);
+			if(m_loot_steal) {
+				stealMove(slot, cnt, true);
+				return;
+			}
 			string item_name = item.name().empty() ? item.id() : item.name();
+			if(vehicle) {
+				for(int n = 0; n < cnt; n++) {
+					int id = pc_inv.find(item);
+					if(id == -1 || !sp->storeInVehicleTrunk(id))
+						break;
+				}
+				return;
+			}
 			int added = -1;
 			if(container)
 				added = container->inventory().add(item, cnt);
@@ -3763,16 +3454,19 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		};
 
 		auto takeAll = [&]() {
+			if(m_loot_steal)
+				return; // the steal window moves one stack at a time
 			bool looted_any = false;
 			bool any_failed = false;
 			if(container)
 				looted_any = sp->lootNearbyContainer();
 			else if(corpse)
 				looted_any = sp->lootNearbyCorpse();
+			// (the vehicle trunk is drained by the loop below)
 			// Ensure the specific open target is also drained if another was closer
 			auto remaining = gatherTargetEntries();
 			for(int i = (int)remaining.size() - 1; i >= 0; i--) {
-				if(takeTargetEntry(i))
+				if(takeTargetEntry(i, remaining[i].count))
 					looted_any = true;
 				else
 					any_failed = true;
@@ -3785,198 +3479,87 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_modal_status = "Nothing left to take.";
 		};
 
-		constexpr int rows_per_page = 9;
+		LootLayout lay = lootLayout(vp_size);
+		// Scroll positions are pixels (LootLayout::cellAt, retail WInventoryListBox)
+		constexpr int page_px = LootLayout::page_px, step = LootLayout::row_px;
 		int left_count = pc_actor->inventory().size();
 		int right_count = (int)gatherTargetEntries().size();
-		int max_left_scroll = max(0, left_count - rows_per_page);
-		int max_right_scroll = max(0, right_count - rows_per_page);
-		s_loot_left_scroll = clamp(s_loot_left_scroll, 0, max_left_scroll);
-		s_loot_right_scroll = clamp(s_loot_right_scroll, 0, max_right_scroll);
+		auto content = [&](bool right) {
+			return LootLayout::contentPx(right ? right_count : left_count);
+		};
+		s_loot_left_scroll = retail_list::clampScroll(s_loot_left_scroll, content(false), page_px);
+		s_loot_right_scroll = retail_list::clampScroll(s_loot_right_scroll, content(true), page_px);
+		auto scrollPane = [&](bool right, int delta) {
+			int &scroll = right ? s_loot_right_scroll : s_loot_left_scroll;
+			scroll = retail_list::clampScroll(scroll + delta, content(right), page_px);
+		};
 
-		if(event.keyDown(InputKey::tab)) {
-			m_loot_left_focus = !m_loot_left_focus;
-			return;
-		}
-		if(event.keyDown(InputKey::pageup)) {
-			if(m_loot_left_focus)
-				s_loot_left_scroll = max(0, s_loot_left_scroll - rows_per_page);
-			else
-				s_loot_right_scroll = max(0, s_loot_right_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown)) {
-			if(m_loot_left_focus)
-				s_loot_left_scroll = min(max_left_scroll, s_loot_left_scroll + rows_per_page);
-			else
-				s_loot_right_scroll = min(max_right_scroll, s_loot_right_scroll + rows_per_page);
+		if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::pagedown)) {
+			scrollPane(!m_loot_left_focus, event.keyDown(InputKey::pageup) ? -page_px : page_px);
 			return;
 		}
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
+			// Only over an item list (0x6ce1d0); an item icon swallows it during a drag (0x490b40)
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			if(mpos.x < panel.center().x)
-				s_loot_left_scroll = clamp(s_loot_left_scroll + delta, 0, max_left_scroll);
-			else
-				s_loot_right_scroll = clamp(s_loot_right_scroll + delta, 0, max_right_scroll);
-			return;
-		}
-		if(event.keyDown('a')) {
-			takeAll();
-			return;
-		}
-		for(int i = 0; i < 9; i++) {
-			if(event.keyDown('1' + i)) {
-				if(m_loot_left_focus)
-					storePcEntry(s_loot_left_scroll + i);
-				else
-					takeTargetEntry(s_loot_right_scroll + i);
-				return;
+			for(bool right : {false, true}) {
+				if(!pointInRect(mpos, lay.list(right)))
+					continue;
+				int &scroll = right ? s_loot_right_scroll : s_loot_left_scroll;
+				if(m_loot_drag.active &&
+				   lay.cellIndexAt(right, mpos, scroll, right ? right_count : left_count) >= 0)
+					break;
+				scroll = retail_list::wheelScroll(scroll, event.mouseWheel(), content(right), page_px);
 			}
+			return;
+		}
+		// Retail MOVE ITEMS box: modal while open
+		if(m_move_items.active) {
+			MoveItemsBox done = m_move_items;
+			if(int n = moveItemsInput(event); n > 0) {
+				if(done.trader)
+					takeTargetEntry(done.index, n);
+				else
+					storePcEntry(done.index, n);
+			}
+			return;
+		}
+		// Drag & drop as on the barter screen (Manual p. 24): an item dragged from one column
+		// and dropped on the other screen moves there; a press without a drag keeps the
+		// click-to-move.
+		if(event.mouseButtonUp(InputButton::left) && m_loot_drag.active) {
+			auto drag = m_loot_drag;
+			m_loot_drag = {};
+			float2 mpos = float2(event.mousePos());
+			bool click = distance(mpos, drag.start) < 4.0f;
+			if(drag.right && (click || pointInRect(mpos, lay.lequip())))
+				takeTargetEntry(drag.slot);
+			else if(!drag.right && (click || pointInRect(mpos, lay.rloot())))
+				storePcEntry(drag.slot);
+			return;
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			float pane_w = (panel.width() - 60.0f) * 0.5f;
-			float left_x = panel.x() + 20.0f;
-			float right_x = left_x + pane_w + 20.0f;
-			float list_y = panel.y() + 82.0f;
-			float row_h = 34.0f;
-
-			for(int i = 0; i < 9; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * row_h),
-						   float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, lrow)) {
-					m_loot_left_focus = true;
-					storePcEntry(s_loot_left_scroll + i);
-					return;
-				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * row_h),
-						   float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, rrow)) {
-					m_loot_left_focus = false;
-					takeTargetEntry(s_loot_right_scroll + i);
-					return;
-				}
+			for(bool right : {false, true}) {
+				if(!pointInRect(mpos, lay.list(right)))
+					continue;
+				int slot = lay.cellIndexAt(right, mpos, right ? s_loot_right_scroll : s_loot_left_scroll,
+										   right ? right_count : left_count);
+				m_loot_left_focus = !right;
+				if(slot >= 0)
+					m_loot_drag = {true, right, slot, mpos};
+				return;
 			}
-
-			FRect take_all_btn(float2(panel.ex() - 280.0f, panel.ey() - 48.0f),
-							   float2(panel.ex() - 150.0f, panel.ey() - 16.0f));
-			FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-							float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-			if(pointInRect(mpos, take_all_btn)) {
+			for(bool right : {false, true})
+				for(bool down : {false, true})
+					if(pointInRect(mpos, lay.scroll(right, down))) {
+						scrollPane(right, down ? step : -step);
+						return;
+					}
+			if(pointInRect(mpos, lay.takeAll())) {
 				takeAll();
 				return;
 			}
-			if(pointInRect(mpos, close_btn)) {
-				closeHubModal();
-				return;
-			}
-		}
-	} else if(m_hub_modal == HubModal::vehicle_trunk) {
-		Actor *pc_actor = getActor();
-		if(!pc_actor || pc_actor->isDead()) {
-			closeHubModal();
-			return;
-		}
-		if(event.keyDown('v')) {
-			closeHubModal();
-			return;
-		}
-		constexpr int rows_per_page = 9;
-		int left_count = pc_actor->inventory().size();
-		int right_count = (int)state.vehicle_trunk.size();
-		int max_left_scroll = max(0, left_count - rows_per_page);
-		int max_right_scroll = max(0, right_count - rows_per_page);
-		m_trunk_left_scroll = clamp(m_trunk_left_scroll, 0, max_left_scroll);
-		m_trunk_right_scroll = clamp(m_trunk_right_scroll, 0, max_right_scroll);
-
-		auto storeEntry = [&](int inv_idx) {
-			if(inv_idx < 0 || inv_idx >= pc_actor->inventory().size())
-				return;
-			const auto &entry = pc_actor->inventory()[inv_idx];
-			string nm = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			if(sp->storeInVehicleTrunk(inv_idx))
-				m_modal_status = stdFormat("Stored %s in vehicle trunk.", nm.c_str());
-			else
-				m_modal_status = "Could not store item in vehicle trunk.";
-		};
-		auto takeEntry = [&](int trunk_idx) {
-			if(trunk_idx < 0 || trunk_idx >= (int)state.vehicle_trunk.size())
-				return;
-			string nm = state.vehicle_trunk[trunk_idx];
-			if(sp->takeFromVehicleTrunk(trunk_idx))
-				m_modal_status = stdFormat("Took %s from vehicle trunk.", nm.c_str());
-			else
-				m_modal_status = "Inventory full — could not take item.";
-		};
-
-		if(event.keyDown(InputKey::tab)) {
-			m_trunk_left_focus = !m_trunk_left_focus;
-			return;
-		}
-		if(event.keyDown(InputKey::pageup)) {
-			if(m_trunk_left_focus)
-				m_trunk_left_scroll = max(0, m_trunk_left_scroll - rows_per_page);
-			else
-				m_trunk_right_scroll = max(0, m_trunk_right_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown)) {
-			if(m_trunk_left_focus)
-				m_trunk_left_scroll = min(max_left_scroll, m_trunk_left_scroll + rows_per_page);
-			else
-				m_trunk_right_scroll = min(max_right_scroll, m_trunk_right_scroll + rows_per_page);
-			return;
-		}
-		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			if(mpos.x < panel.center().x)
-				m_trunk_left_scroll = clamp(m_trunk_left_scroll + delta, 0, max_left_scroll);
-			else
-				m_trunk_right_scroll = clamp(m_trunk_right_scroll + delta, 0, max_right_scroll);
-			return;
-		}
-		for(int i = 0; i < 9; i++) {
-			if(event.keyDown('1' + i)) {
-				if(m_trunk_left_focus)
-					storeEntry(m_trunk_left_scroll + i);
-				else
-					takeEntry(m_trunk_right_scroll + i);
-				return;
-			}
-		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-			float pane_w = (panel.width() - 60.0f) * 0.5f;
-			float left_x = panel.x() + 20.0f;
-			float right_x = left_x + pane_w + 20.0f;
-			float list_y = panel.y() + 82.0f;
-			float row_h = 34.0f;
-
-			for(int i = 0; i < 9; i++) {
-				FRect lrow(float2(left_x + 6.0f, list_y + i * row_h),
-						   float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, lrow)) {
-					m_trunk_left_focus = true;
-					storeEntry(m_trunk_left_scroll + i);
-					return;
-				}
-				FRect rrow(float2(right_x + 6.0f, list_y + i * row_h),
-						   float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-				if(pointInRect(mpos, rrow)) {
-					m_trunk_left_focus = false;
-					takeEntry(m_trunk_right_scroll + i);
-					return;
-				}
-			}
-
-			FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-							float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-			if(pointInRect(mpos, close_btn)) {
+			if(pointInRect(mpos, lay.done())) {
 				closeHubModal();
 				return;
 			}
@@ -4114,11 +3697,70 @@ static string stripRetailColorTags(const string &in) {
 	return out;
 }
 
+float Controller::walkDistance(const Actor *actor, const float3 &target) const {
+	if(!actor)
+		return 0.0f;
+	// Retail grid length (straight + 45-degree segments, as SinglePlayerMode::movementAPCost(from,
+	// to)); a detour around obstacles is charged for the tiles actually walked.
+	float straight = retailGridPathLength(target.x - actor->pos().x, target.z - actor->pos().z);
+	int3 from = (int3)actor->pos(), to = (int3)target;
+	if(from == m_walk_cache_from && to == m_walk_cache_to)
+		return m_walk_cache_len;
+	Path path;
+	float len = straight;
+	if(m_world->findPath(path, from, to, actor->ref()) && !path.empty())
+		len = max(straight, path.length());
+	m_walk_cache_from = from;
+	m_walk_cache_to = to;
+	m_walk_cache_len = len;
+	return len;
+}
+
+float Controller::moveReserveAP(const Actor *actor) const {
+	auto *sp = singlePlayerMode();
+	if(!actor || !sp)
+		return 0.0f;
+	// The mode the attack click would use (pickAttackMode / resolveAttackMode there)
+	const Weapon &weapon = actor->inventory().weapon();
+	Maybe<AttackMode> mode;
+	if(m_prefer_burst) {
+		if(weapon.proto().attack_modes & AttackMode::burst)
+			mode = AttackMode::burst;
+		else if(auto alt = weapon.proto().alternateMeleeMode())
+			mode = *alt;
+	}
+	if(!mode) {
+		if(auto valid = actor->validateAttackMode(none))
+			mode = *valid;
+		else if(auto modes = weapon.attackModes(); modes & AttackMode::single)
+			mode = AttackMode::single;
+		else if(modes & AttackMode::burst)
+			mode = AttackMode::burst;
+		else if(modes & AttackMode::throwing)
+			mode = AttackMode::throwing;
+		else
+			mode = AttackMode::punch;
+	}
+	bool kick_special = *mode == AttackMode::kick && m_prefer_burst && actor->kickWeapon() &&
+						actor->kickWeapon()->alternateMeleeMode();
+	return float(sp->weaponAPCost(actor, *mode, sp->aimZone(actor), kick_special));
+}
+
 void Controller::showHudNotification(string text, float duration, bool log_to_combat) {
 	if(text.starts_with("Interface: "))
 		return;
 	text = stripRetailColorTags(text);
-	if(!text.empty() && log_to_combat && !isTransientUiToast(text)) {
+	if(const auto *sp = singlePlayerMode()) {
+		const PlayableCharacter *pc = sp->pcAt(sp->activePCIndex());
+		text = retail_messages::toRetail(text, m_locale_strings,
+										 pc ? pc->character().name() : string());
+		if(text.empty())
+			return;
+	}
+	// Message Flow option: FreeFT's own status messages are classified like retail messages
+	if(!text.empty() && log_to_combat && !isTransientUiToast(text) &&
+	   combat_text::passesMessageFlow(combat_text::classifyStatusMessage(text),
+									  m_config.message_flow)) {
 		if(m_combat_log.empty() || m_combat_log.back() != text) {
 			m_combat_log.push_back(text);
 			while(m_combat_log.size() > 40)
@@ -4142,96 +3784,14 @@ void Controller::stopBackgroundMusic(float blend_out) {
 		m_bgm->stop(blend_out);
 		m_bgm.reset();
 	}
+	stopMusicOverlay(blend_out);
 	m_bgm_track.clear();
 }
 
-static string resolveMusicPath(const string &rel_path) {
-	if(rel_path.empty())
-		return {};
-	std::error_code ec;
-	if(fs::exists(rel_path, ec) && fs::is_regular_file(rel_path, ec))
-		return rel_path;
-	if(rel_path.starts_with("data/")) {
-		fs::path alt = fs::path(ResManager::instance().dataPath()) / rel_path.substr(5);
-		if(fs::exists(alt, ec) && fs::is_regular_file(alt, ec))
-			return alt.generic_string();
-	}
-	return {};
-}
-
-string Controller::selectDesiredMusicTrack() const {
-	if(m_hub_modal == HubModal::world_map)
-		return "data/music/gui/MX_MENU_WORLDMAP1.mp3";
-
-	if(isBunkerMap())
-		return "data/music/mission/MX_ENV_BOS1.mp3";
-
-	string low = toLowerCopy(string(m_world->mapName()));
-	auto hasAny = [&](std::initializer_list<const char *> needles) {
-		for(const char *n : needles)
-			if(low.find(n) != string::npos)
-				return true;
-		return false;
-	};
-
-	if(const auto *sp = singlePlayerMode(); sp && sp->isInCombat()) {
-		if(hasAny({"mut", "mission10", "mission11", "mission12", "mission13", "mission14",
-				   "osceola", "stlouis", "jefferson", "kansas"}))
-			return "data/music/battle/MX_BA_MUT.mp3";
-		if(hasAny({"rob", "calc", "mission18", "mission19", "mission20", "mission21", "mission22",
-				   "cheyenne", "vault0"}))
-			return "data/music/battle/MX_BA_ROB.mp3";
-		if(hasAny({"reav", "mission15", "mission16", "mission17", "newton", "coldwater", "canyon"}))
-			return "data/music/battle/MX_BA_REA.mp3";
-		if(hasAny({"raid", "mission01", "mission02", "mission03", "mission04", "brahmin",
-				   "freeport", "rockfalls", "macomb"}))
-			return "data/music/battle/MX_BA_RAI.mp3";
-		if(hasAny({"gho", "mission05", "mission06", "mission07", "quincy", "gravestone"}))
-			return "data/music/battle/MX_BA_GHO.mp3";
-		return "data/music/battle/MX_BA_GEN.mp3";
-	}
-
-	if(hasAny({"calc", "vault", "mission20", "mission21", "mission22"}))
-		return "data/music/mission/MX_ENV_CAL1.mp3";
-	if(hasAny({"mnt", "cheyenne", "canyon", "mission17", "mission18", "mission19"}))
-		return "data/music/mission/MX_ENV_MNT1.mp3";
-	if(hasAny({"fac", "coldwater", "newton", "peoria", "mission08", "mission09", "mission14",
-			   "mission15", "mission16"}))
-		return "data/music/mission/MX_ENV_FAC1.mp3";
-	if(hasAny({"urb", "quincy", "stlouis", "kansas", "jefferson", "macomb", "mission05",
-			   "mission06", "mission07", "mission10", "mission11", "mission12", "mission13"}))
-		return "data/music/mission/MX_ENV_URB1.mp3";
-	return "data/music/mission/MX_ENV_DES1.mp3";
-}
-
-void Controller::updateBackgroundMusic(double /*time_diff*/) {
-	if(!audio::isInitialized())
-		return;
-	if(m_video_player.isPlaying()) {
-		if(m_bgm)
-			stopBackgroundMusic(0.4f);
-		return;
-	}
-
-	string desired = selectDesiredMusicTrack();
-	auto playTrack = [](const string &track, const string &path) {
-		if(track.find("MX_ENV_") != string::npos)
-			return audio::playAmbient(path, 0.55f);
-		return audio::playMusic(path, 0.55f);
-	};
-	if(desired != m_bgm_track) {
-		if(m_bgm) {
-			m_bgm->stop(0.8f);
-			m_bgm.reset();
-		}
-		m_bgm_track = desired;
-		string path = resolveMusicPath(desired);
-		if(!path.empty())
-			m_bgm = playTrack(desired, path);
-	} else if(!m_bgm || !m_bgm->isPlaying()) {
-		string path = resolveMusicPath(m_bgm_track);
-		if(!path.empty())
-			m_bgm = playTrack(m_bgm_track, path);
+void Controller::stopMusicOverlay(float blend_out) {
+	if(m_bgm_overlay) {
+		m_bgm_overlay->stop(blend_out);
+		m_bgm_overlay.reset();
 	}
 }
 
@@ -4384,60 +3944,6 @@ void Controller::tryPlayBriefingVoiceover(Str map_name) {
 		m_voiceover = audio::playVoice(path, 1.0f);
 }
 
-bool Controller::playMovie(const string &movie_name) {
-	if(movie_name.empty())
-		return false;
-
-	std::error_code ec;
-	vector<fs::path> movie_dirs = {
-		fs::path(ResManager::instance().dataPath()) / "movies",
-		fs::path("data/movies"),
-	};
-
-	string found_path;
-	const vector<string> direct_names = {
-		movie_name,
-		movie_name + ".bik",
-		movie_name + ".BIK",
-	};
-
-	for(const auto &dir : movie_dirs) {
-		if(!fs::exists(dir, ec) || !fs::is_directory(dir, ec))
-			continue;
-		for(const auto &cand : direct_names) {
-			fs::path p = dir / cand;
-			if(fs::exists(p, ec) && fs::is_regular_file(p, ec)) {
-				found_path = p.generic_string();
-				break;
-			}
-		}
-		if(!found_path.empty())
-			break;
-
-		// Case-insensitive search in data/movies/
-		string low_target = toLowerCopy(movie_name);
-		string low_target_bik =
-			low_target.ends_with(".bik") ? low_target : (low_target + ".bik");
-		for(fs::directory_iterator it(dir, ec), end; it != end && !ec; it.increment(ec)) {
-			if(!it->is_regular_file(ec))
-				continue;
-			string low_fname = toLowerCopy(it->path().filename().string());
-			if(low_fname == low_target || low_fname == low_target_bik) {
-				found_path = it->path().generic_string();
-				break;
-			}
-		}
-		if(!found_path.empty())
-			break;
-	}
-
-	if(found_path.empty())
-		return false;
-
-	stopVoiceover();
-	return m_video_player.open(found_path);
-}
-
 void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 	int p = clamp(page, 0, s_world_map_pages_count - 1);
 	float cx = norm_pos.x * 10.0f;
@@ -4464,31 +3970,24 @@ void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 				}
 			}
 		}
-		float x_global =
-			(float(p) + clamp(norm_pos.x, 0.0f, 1.0f)) / float(s_world_map_pages_count);
-		float y_global = clamp(norm_pos.y, 0.0f, 1.0f);
-		sp->worldFogOfWar().revealAround(float2(x_global, y_global), 0.055f, has_scout);
+		sp->worldFogOfWar().revealAround(worldMapGlobalPos(p, norm_pos), has_scout);
 	}
 }
 
+// Alt+S: the save waits one frame for the picture of the game view (updateSaveShot)
 bool Controller::quickSaveCampaign() {
 	const auto &cs = SinglePlayerMode::campaignState();
 	if(cs.tough_guy && !isBunkerMap()) {
 		showHudNotification("Tough Guy mode: saving only allowed in Bunkers!");
 		return false;
 	}
-	if(auto *sp = singlePlayerMode()) {
-		sp->syncSquadToCampaignState();
-		sp->saveWorldDelta();
-	}
-	if(SinglePlayerMode::saveCampaign(m_world->mapName())) {
-		printf("Campaign saved to data/campaign_save.xml\n");
-		showHudNotification("Campaign saved to data/campaign_save.xml");
+	if(frame_capture::supported()) {
+		m_save_from_world_map = m_hub_modal == HubModal::world_map;
+		requestSaveShot();
+		m_quicksave_pending = true;
 		return true;
 	}
-	printf("Error: failed to save campaign to data/campaign_save.xml\n");
-	showHudNotification("Failed to save campaign to data/campaign_save.xml");
-	return false;
+	return performQuickSave();
 }
 
 void Controller::quickLoadCampaign() {
@@ -4504,6 +4003,7 @@ void Controller::quickLoadCampaign() {
 		showHudNotification(std::move(msg));
 		return;
 	}
+	SaveLoadScreen::setLastUsedSlot("quicksave");
 	m_skip_sync_on_map_switch = true;
 	m_requested_map = target_map;
 	string msg = stdFormat("Loaded campaign: %s", target_map.c_str());
@@ -4587,6 +4087,55 @@ void Controller::dismissDialogue() {
 bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	auto *sp = singlePlayerMode();
 	Actor *actor = getActor();
+	if(!sp && actor && !actor->isDead() && skill_id >= 6 && skill_id <= 13 && skill_id != 8) {
+		auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+		const Actor *patient = target && target->typeId() == EntityId::actor ?
+								   static_cast<const Actor *>(target) : nullptr;
+		if(!dmc)
+			return false;
+		if(skill_id != 6 && skill_id != 7) {
+			// Lockpick / Steal / Traps / Science / Repair: the server checks the target
+			if(skill_id == int(SkillId::traps) && !dynamic_cast<Trigger *>(target)) {
+				// Traps on a trap a player set: the server takes the nearest one this player
+				// knows in reach (as the campaign's disarmNearbyTrap)
+				dmc->sendSkill(actor->ref(), actor->ref(), skill_id);
+				return true;
+			}
+			if(!target)
+				return false;
+			if(target->ref() != actor->ref() &&
+			   distance(actor->boundingBox(), target->boundingBox()) > 24.0f) {
+				m_pending_skill_target_ref = target->ref();
+				m_pending_skill_id = skill_id;
+				m_world->sendOrder(new MoveOrder(int3(target->pos()), true), m_actor_ref);
+				showHudNotification("Moving into range to use skill...");
+				return true;
+			}
+			// Steal on a living unit opens the steal window; the server rolls every move
+			if(skill_id == int(SkillId::steal)) {
+				if(!patient || patient->isDead() || patient == actor)
+					return false;
+				openStealWindow(patient->ref());
+				return true;
+			}
+			dmc->sendSkill(actor->ref(), target->ref(), skill_id);
+			return true;
+		}
+		if(!patient) {
+			showHudNotification("Select a soldier.");
+			return false;
+		}
+		if(patient->ref() != actor->ref() &&
+		   distance(actor->pos().xz(), patient->pos().xz()) > 30.0f) {
+			m_pending_skill_target_ref = patient->ref();
+			m_pending_skill_id = skill_id;
+			m_world->sendOrder(new MoveOrder(int3(patient->pos()), true), m_actor_ref);
+			showHudNotification("Moving into range to use skill...");
+			return true;
+		}
+		dmc->sendMedicalSkill(actor->ref(), patient->ref(), skill_id);
+		return true;
+	}
 	if(!sp || !actor || actor->isDead())
 		return false;
 	if(sp->isEnemyTurn()) {
@@ -4618,140 +4167,53 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	int chance = clamp(skill_val, 5, 95);
 
 	auto spendSkillAP = [&]() -> bool {
-		if(uses_ap && !sp->spendAP(2.0f, false)) {
+		// Retail ActionTypes table (catalogue §3.2 rows 51-58).
+		float cost = float(sp->skillAPCost(skill_id));
+		if(uses_ap && !sp->spendAP(cost, false)) {
+			string msg = stdFormat("Not enough AP to use skill (%d AP)", int(cost));
 			showHudNotification(sp->combatMode() == CombatMode::turn_based ?
-									"Not enough AP to use skill (2 AP) - Press ENTER to End Turn" :
-									"Not enough AP to use skill (2 AP)");
+									msg + " - Press ENTER to End Turn" :
+									msg);
 			return false;
 		}
 		return true;
 	};
 
-	if(skill_id == 6) { // FIRST AID
+	// First Aid / Doctor / Lockpick: retail rules in SinglePlayerMode (AP, kit, roll, heal)
+	if(skill_id == int(SkillId::first_aid) || skill_id == int(SkillId::doctor)) {
 		Actor *tgt_actor = dynamic_cast<Actor *>(target);
 		if(!tgt_actor || tgt_actor->isDead()) {
-			showHudNotification("First Aid must be used on a living character.");
+			showHudNotification("Must be used on a living character.");
 			return false;
 		}
-		if(rpg->first_aid_cooldown > 0.0) {
-			showHudNotification(
-				stdFormat("First Aid on cooldown (%.0fs remaining).", rpg->first_aid_cooldown));
-			return false;
-		}
-		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
-		if(max_hp <= 0)
-			max_hp = int(tgt_actor->proto().actor->hit_points);
-		if(tgt_actor->hitPoints() >= max_hp) {
-			showHudNotification("Target is already at full health.");
-			return false;
-		}
-		if(!spendSkillAP())
-			return false;
-		rpg->first_aid_cooldown = 15.0;
-		if((rand() % 100) < chance) {
-			int raw_heal = 8 + skill_val / 4 + (rand() % 7);
-			int delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
-			tgt_actor->adjustHitPoints(delta);
-			sp->awardXP(15, "First Aid");
-			showHudNotification(stdFormat("First Aid succeeded: healed +%d HP.", delta));
-		} else {
-			showHudNotification("First Aid failed to heal the target.");
-		}
-		return true;
+		string msg = sp->useMedicalSkill(actor, tgt_actor, skill_id);
+		if(!msg.empty())
+			showHudNotification(msg);
+		return !msg.empty();
 	}
 
-	if(skill_id == 7) { // DOCTOR
-		Actor *tgt_actor = dynamic_cast<Actor *>(target);
-		if(!tgt_actor || tgt_actor->isDead()) {
-			showHudNotification("Doctor must be used on a living character.");
-			return false;
-		}
-		if(rpg->doctor_cooldown > 0.0) {
-			showHudNotification(
-				stdFormat("Doctor on cooldown (%.0fs remaining).", rpg->doctor_cooldown));
-			return false;
-		}
-		int max_hp = sp->soldierMaxHPForEntity(tgt_actor->ref());
-		if(max_hp <= 0)
-			max_hp = int(tgt_actor->proto().actor->hit_points);
-		SoldierRPG *trpg = sp->soldierRPGForEntity(tgt_actor->ref());
-		bool needs_hp = tgt_actor->hitPoints() < max_hp;
-		bool needs_limb = trpg && (trpg->crippled_arm || trpg->crippled_leg);
-		bool needs_poison = trpg && trpg->poison > 0;
-		if(!needs_hp && !needs_limb && !needs_poison) {
-			showHudNotification("Target does not require medical treatment.");
-			return false;
-		}
-		if(!spendSkillAP())
-			return false;
-		rpg->doctor_cooldown = 25.0;
-		if((rand() % 100) < chance) {
-			int delta = 0;
-			if(needs_hp) {
-				int raw_heal = 16 + skill_val / 3 + (rand() % 11);
-				delta = min(raw_heal, max_hp - int(tgt_actor->hitPoints()));
-				tgt_actor->adjustHitPoints(delta);
-			}
-			bool cured_limb = false;
-			if(trpg && (trpg->crippled_arm || trpg->crippled_leg)) {
-				trpg->crippled_arm = false;
-				trpg->crippled_leg = false;
-				cured_limb = true;
-			}
-			if(trpg && trpg->poison > 0)
-				trpg->poison = max(0, trpg->poison - 15);
-			sp->awardXP(25, "Doctor");
-			if(cured_limb && delta > 0)
-				showHudNotification(
-					stdFormat("Doctor succeeded: +%d HP and cured crippled limbs.", delta));
-			else if(cured_limb)
-				showHudNotification("Doctor succeeded: crippled limbs treated.");
-			else
-				showHudNotification(stdFormat("Doctor succeeded: healed +%d HP.", delta));
-		} else {
-			showHudNotification("Doctor treatment failed.");
-		}
-		return true;
-	}
-
-	if(skill_id == 9) { // LOCKPICK
-		if(!spendSkillAP())
-			return false;
-		if(Door *door = dynamic_cast<Door *>(target)) {
-			if(!door->isLocked()) {
-				showHudNotification("Door is not locked.");
-			} else if((rand() % 100) < clamp(skill_val - door->lockDifficulty(), 5, 95)) {
-				door->setLocked(false);
-				door->interact(actor);
-				sp->awardXP(25, "Lockpick");
-				showHudNotification("Lockpick succeeded: door unlocked!");
-			} else {
-				showHudNotification("Failed to pick the door lock.");
-			}
+	if(skill_id == int(SkillId::lockpick)) {
+		if(dynamic_cast<Door *>(target) || dynamic_cast<Container *>(target)) {
+			string msg = sp->useLockpick(actor, target);
+			if(!msg.empty())
+				showHudNotification(msg);
 			return true;
 		}
-		if(Container *cont = dynamic_cast<Container *>(target)) {
-			if(!cont->isLocked()) {
-				showHudNotification("Container is not locked.");
-			} else if((rand() % 100) < clamp(skill_val - cont->lockDifficulty(), 5, 95)) {
-				cont->setLocked(false);
-				cont->open();
-				sp->awardXP(25, "Lockpick");
-				showHudNotification("Lockpick succeeded: container unlocked!");
-			} else {
-				showHudNotification("Failed to pick the container lock.");
-			}
-			return true;
-		}
+		// (a nearby lock is picked through useLockpick, which charges the 2 AP)
 		if(!sp->disarmOrInteract())
 			showHudNotification("Lockpick requires a locked door or container.");
 		return true;
 	}
 
 	if(skill_id == 10) { // STEAL
-		if(!spendSkillAP())
+		// Retail: Steal on a unit opens the steal window (WSteal 0x4d9a60); every item moved
+		// there pays the steal AP and rolls the caught test (SinglePlayerMode::stealItem)
+		Actor *victim = dynamic_cast<Actor *>(target);
+		if(!victim || victim->isDead() || victim->isDying() || victim == actor) {
+			showHudNotification("Nothing nearby to steal from.");
 			return false;
-		sp->tryStealNearby();
+		}
+		openStealWindow(victim->ref());
 		return true;
 	}
 
@@ -4766,7 +4228,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	if(skill_id == 12) { // SCIENCE
 		if(!spendSkillAP())
 			return false;
-		if(sp->sabotageNearbyObjective() || sp->toggleNearbySwitch())
+		if(sp->toggleNearbySwitch(true))
 			return true;
 		if((rand() % 100) < chance)
 			showHudNotification("Science scan complete: no active terminal nearby.");
@@ -4776,17 +4238,56 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	}
 
 	if(skill_id == 13) { // REPAIR
+		// An item on the ground: its own Repair (0x5c2730), as for a carried one (the walk into
+		// range is done above)
+		if(auto *ground = dynamic_cast<ItemEntity *>(target)) {
+			string msg = sp->repairGroundItem(actor, ground->ref());
+			if(!msg.empty())
+				showHudNotification(msg);
+			return !msg.empty();
+		}
+		// Retail: the Repair skill is used on a targeted vehicle (Vehicle::Repair 0x58b4c0;
+		// Manual "Vehicle Combat": a Tool Kit and the Repair skill). FreeFT's vehicles are not
+		// entities, so the click position picks the squad's vehicle.
+		float3 vpos;
+		EntityRef zone;
+		bool on_vehicle = false;
+		if(target && dynamic_cast<const Trigger *>(target) &&
+		   static_cast<const Trigger *>(target)->classId() == TriggerClassId::vehicle_zone) {
+			zone = target->ref() == sp->parkedVehicleZone() ? EntityRef() : target->ref();
+			on_vehicle = sp->vehicleZonePos(zone, vpos);
+		} else if(!target && m_has_skill_click_pos) {
+			on_vehicle = sp->vehicleAt(m_skill_click_pos, 14.0f, zone, vpos);
+		}
+		m_has_skill_click_pos = false;
+		// Repair on a unit (0x579a0b): a non-living one (robot) takes the First Aid path with
+		// the Repair skill (halved by the target's Tight Nuts)
+		if(Actor *unit = dynamic_cast<Actor *>(target); unit && !unit->isDead() && !unit->isOrganic()) {
+			string msg = sp->useMedicalSkill(actor, unit, int(SkillId::repair));
+			if(!msg.empty())
+				showHudNotification(msg);
+			return !msg.empty();
+		}
+		if(on_vehicle) {
+			if(distance(actor->pos().xz(), vpos.xz()) > 24.0f) {
+				m_pending_vehicle_repair = true;
+				m_pending_repair_zone = zone;
+				m_world->sendOrder(new MoveOrder(int3(vpos), true), m_actor_ref);
+				showHudNotification("Moving into range to use skill...");
+				return true;
+			}
+			string msg = sp->repairVehicle(actor, zone);
+			if(!msg.empty())
+				showHudNotification(msg);
+			return !msg.empty();
+		}
 		if(!spendSkillAP())
 			return false;
-		if(sp->repairCampaignVehicle()) {
-			showHudNotification("Repair succeeded: vehicle hull restored.");
-			return true;
-		}
 		if(!sp->disarmOrInteract()) {
-			if((rand() % 100) < chance)
-				showHudNotification("Repair check: target requires no mechanical repair.");
-			else
-				showHudNotification("Repair failed.");
+			string msg = locale::get("log_repairDoesntNeed", "<thing> does not need repairing.");
+			if(auto pos = msg.find("<thing>"); pos != string::npos)
+				msg.replace(pos, 7, "That");
+			showHudNotification(msg);
 		}
 		return true;
 	}
@@ -4799,67 +4300,22 @@ void Controller::handleSpeechTag(const string &tag) {
 		openHubModal(HubModal::world_map);
 		return;
 	}
-	if(tag == "MISSION_COMPLETE") {
-		string title = missionDisplayTitle(m_world->mapName()) + " - Mission Complete";
-		string debrief = lookupLocaleContaining(
-			"DEBRIEF",
-			"All hostile forces in the sector have been neutralized! Outstanding work, Warrior.");
-		debrief += "\n\nReward: +500 Brotherhood Scrip awarded!\nStep into the Exit Grid or press "
-				   "[M] to open the World Map and return to your Bunker.";
-		showDialogue(std::move(title), std::move(debrief));
+	// Retail: the end of a mission shows only the Debrief window (r3_m1u; the mission's own
+	// "Display Debrief" text). FreeFT's "Mission Complete" box with "+500 Brotherhood Scrip ...
+	// press [M]" and the "Tutorial complete." box were removed.
+	if(tag == "MISSION_COMPLETE")
 		return;
-	}
 	if(tag == "CAMPAIGN_VICTORY") {
-		openHubModal(HubModal::ending_choice);
+		// Retail: mission26 triggers pick the ending (end_A..end_D movie) and go to the Win
+		// Screen; there is no ending choice.
+		auto *sp = singlePlayerMode();
+		char ending = sp ? sp->retailEnding() : 0;
+		showDialogue(ending ? stdFormat("VICTORY (Ending %c)", ending) : string("VICTORY"),
+					 "The Brotherhood of Steel campaign is complete.");
 		return;
 	}
-	Str map_name = m_world->mapName();
-	if(map_name == "tut1.xml") {
-		if(tag == "Room1Dummy2") {
-			showDialogue("Basic Training - Combat",
-						 lookupLocale("TUTO1_TUTOR_1_C",
-									  "Right-click on the target dummy to attack. Hold Shift + "
-									  "right-click for burst or special attacks."));
-		} else if(tag == "Room2") {
-			showDialogue("Basic Training - Stances",
-						 lookupLocale("TUTO1_TUTOR_1_E",
-									  "Press Q to stand, A to crouch, and Z to go prone. Crouching "
-									  "and prone improve accuracy and reduce your profile."));
-		} else if(tag == "Room3") {
-			showDialogue("Basic Training - Interaction",
-						 lookupLocale("TUTO1_TUTOR_1_G",
-									  "Left-click doors and containers to interact with them. "
-									  "Press I to open your inventory."));
-		} else if(tag == "Room4") {
-			showDialogue("Basic Training - Weapons & Reload",
-						 lookupLocale("TUTO1_TUTOR_1_I",
-									  "Watch your line of sight and ammunition. Press R to reload "
-									  "your equipped weapon."));
-		} else if(tag == "SneakZone") {
-			showDialogue("Basic Training - Stealth",
-						 lookupLocale("TUTO1_TUTOR_1_M",
-									  "Use crouch (A) or prone (Z) to stay concealed when "
-									  "approaching hostile targets."));
-		} else if(tag == "BOSElder") {
-			showDialogue("Paladin Ziskele",
-						 lookupLocale("TUTO1_TUTOR_1_Q",
-									  "Well done, Initiate. Speak with Paladin Ziskele or step "
-									  "into the Exit Grid to advance to Tactical Training."));
-		} else if(m_locale_strings.count(tag)) {
-			showDialogue("Training Instructor", m_locale_strings[tag]);
-		}
-	} else if(tag == "SUCCESS") {
-		string key = map_name == "tut2a.xml" ? "TUT2A_SUCCESS" :
-					 map_name == "tut2b.xml" ? "TUT2B_SUCCESS" :
-					 map_name == "tut2c.xml" ? "TUT2C_SUCCESS" :
-											   "";
-		string text = key.empty() ?
-						  "Mission Complete! All hostiles neutralized. Advancing..." :
-						  lookupLocale(key, "Mission Complete! All hostiles neutralized. Advancing...");
-		showDialogue("Mission Complete", text);
-	} else if(m_locale_strings.count(tag)) {
-		showDialogue("Briefing", m_locale_strings[tag]);
-	}
+	// The tut1 room texts and the tutorial "SUCCESS" box are the maps' own Display World
+	// Text actions (TriggerVM::UiRequest); FreeFT's speech-zone dialogs were removed.
 }
 
 // TODO: better name
@@ -4925,67 +4381,46 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if(auto *sp = singlePlayerMode(); sp && sp->isMissionFailed()) {
-		bool tough_guy = SinglePlayerMode::campaignState().tough_guy;
-		auto retryMission = [&]() {
-			sp->dismissMissionFail();
-			m_requested_map = string(m_world->mapName());
-		};
-		auto returnToBunker = [&]() {
-			sp->dismissMissionFail();
-			string bunker = SinglePlayerMode::nextCampaignMap(m_world->mapName());
-			if(!bunker.starts_with("bunker") || !mapFileExists(bunker))
-				bunker = "bunker01.xml";
-			m_requested_map = std::move(bunker);
-		};
-		auto exitToMainMenuToughGuy = [&]() {
-			sp->deleteCampaignSaves();
-			sp->dismissMissionFail();
-			m_is_exiting = 1;
-		};
-		if(tough_guy) {
-			if(event.keyDown(InputKey::esc)) {
-				exitToMainMenuToughGuy();
-			} else if(event.mouseButtonDown(InputButton::left)) {
-				float2 vp_size = float2(m_gfx_device.window_ref->size());
-				float2 mpos = float2(event.mousePos());
-				FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
-				FRect menu_btn(float2(panel.x() + 24.0f, panel.ey() - 56.0f),
-							   float2(panel.ex() - 24.0f, panel.ey() - 14.0f));
-				if(pointInRect(mpos, menu_btn))
-					exitToMainMenuToughGuy();
-			}
-		} else if(event.keyDown('r') || event.keyDown(InputKey::enter) ||
-				  event.keyDown(InputKey::kp_enter)) {
-			retryMission();
-		} else if(event.keyDown('b') || event.keyDown(InputKey::esc)) {
-			returnToBunker();
-		} else if(event.mouseButtonDown(InputButton::left)) {
-			float2 vp_size = float2(m_gfx_device.window_ref->size());
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
-			FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
-							float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
-			FRect bunker_btn(float2(panel.x() + 24.0f, panel.ey() - 52.0f),
-							 float2(panel.ex() - 24.0f, panel.ey() - 10.0f));
-			if(pointInRect(mpos, retry_btn))
-				retryMission();
-			else if(pointInRect(mpos, bunker_btn))
-				returnToBunker();
-		}
+	if(handleEndScreenInput(event))
 		return;
-	}
+	if(handleWarningBoxInput(event) || handleWorldTextInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleMpRecruitsInput(event) || handleMpConnectingInput(event) || handleTargetWindowInput(event) ||
+	   handleTagPickerInput(event) || handlePerkWindowInput(event))
+		return;
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isDebriefPending()) {
+		float2 vp_size = float2(m_gfx_device.window_ref->size());
+		bool msg_window = (bool)res::getGuiTexture("back/Tutor");
+		if(msg_window && retailMessageScrollInput(event, vp_size))
+			return;
+		// Retail message window: only DONE (or Enter / Esc) closes it
+		bool click = event.mouseButtonDown(InputButton::left) &&
+					 (!msg_window ||
+					  pointInRect(float2(event.mousePos()), tutorialDoneBtnRect(tutorialPanelRect(vp_size))));
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
-		   event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) ||
-		   event.mouseButtonDown(InputButton::left)) {
+		   event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) || click) {
 			sp->dismissDebrief();
 		}
 		return;
 	}
 
 	if(m_dialogue_open) {
+		// Message window (tutorials, and the plain dialogue window): scrollbar / wheel, DONE;
+		// other clicks do nothing
+		bool msg_window = !isPipBoyDialogue() && (isTutorialDialogue() ||
+						  (m_dialogue_launch_map.empty() && res::getGuiTexture("back/Tutor")));
+		if(msg_window) {
+			float2 vp_size = float2(m_gfx_device.window_ref->size());
+			if(retailMessageScrollInput(event, vp_size))
+				return;
+			float2 mpos = float2(event.mousePos());
+			if(event.mouseButtonDown(InputButton::left)) {
+				if(pointInRect(mpos, tutorialDoneBtnRect(tutorialPanelRect(vp_size)))) {
+					dismissDialogue();
+					return;
+				}
+				return; // modal: only DONE closes it (Enter / Esc too)
+			}
+		}
 		if(event.keyDown(InputKey::up) || event.mouseWheel() > 0) {
 			m_dialogue_scroll = max(0, m_dialogue_scroll - 2);
 			return;
@@ -5026,16 +4461,28 @@ void Controller::onInput(const InputEvent &event) {
 					}
 				}
 				FRect crt = pipboyCrtRect(panel);
-				if(pointInRect(mpos, crtScrollUpBtnRect(crt))) {
+				FRect scroll_crt = m_pipboy_tab == 0 ? pipboyBriefingTextRect(crt) : crt;
+				if(pointInRect(mpos, crtScrollUpBtnRect(scroll_crt))) {
 					m_dialogue_scroll = max(0, m_dialogue_scroll - 3);
 					return;
 				}
-				if(pointInRect(mpos, crtScrollDownBtnRect(crt))) {
+				if(pointInRect(mpos, crtScrollDownBtnRect(scroll_crt))) {
 					m_dialogue_scroll += 3;
 					return;
 				}
+				if(m_pipboy_tab == 2 && handlePipboyBriefingMapClick(crt, mpos))
+					return;
+				if(m_pipboy_tab == 3 && singlePlayerMode()) {
+					auto movies = archiveMovies();
+					for(int i = 0; i < (int)movies.size(); i++)
+						if(pointInRect(mpos, pipboyArchiveRowRect(crt, i, (int)movies.size()))) {
+							playMovie(movies[i]);
+							return;
+						}
+				}
 				if((m_pipboy_is_premission || !m_dialogue_launch_map.empty()) &&
-				   m_pipboy_tab == 0 && pointInRect(mpos, pipboyStartMissionRect(crt))) {
+				   m_pipboy_tab == 0 &&
+				   pointInRect(mpos, pipboyStartMissionRect(pipboyBriefingTextRect(crt)))) {
 					if(!m_dialogue_launch_map.empty()) {
 						m_requested_map = m_dialogue_launch_map;
 						m_dialogue_launch_map.clear();
@@ -5047,37 +4494,7 @@ void Controller::onInput(const InputEvent &event) {
 			}
 			return;
 		}
-		if(isTutorialDialogue() && event.mouseButtonDown(InputButton::left)) {
-			float2 vp_size = float2(m_gfx_device.window_ref->size());
-			float2 mpos = float2(event.mousePos());
-			float aspect = 400.0f / 472.0f;
-			if(auto tut_tex = res::getGuiTexture("back/Tutor"))
-				aspect = float(tut_tex->size2D().x) / max(1.0f, float(tut_tex->size2D().y));
-			FRect panel = tutorialPanelRect(vp_size, aspect);
-			FRect crt = tutorialCrtRect(panel);
-			if(pointInRect(mpos, crtScrollUpBtnRect(crt))) {
-				m_dialogue_scroll = max(0, m_dialogue_scroll - 3);
-				return;
-			}
-			if(pointInRect(mpos, crtScrollDownBtnRect(crt))) {
-				m_dialogue_scroll += 3;
-				return;
-			}
-			if(pointInRect(mpos, tutorialDoneBtnRect(panel))) {
-				dismissDialogue();
-				return;
-			}
-			// Keep tutorial open if clicking inside CRT text area; dismiss otherwise
-			if(pointInRect(mpos, crt))
-				return;
-		}
-		if(!m_dialogue_launch_map.empty() &&
-		   (event.keyDown('l') || event.keyDown('L'))) {
-			m_requested_map = m_dialogue_launch_map;
-			m_dialogue_launch_map.clear();
-			m_hub_modal = HubModal::none;
-			dismissDialogue();
-		} else if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				  event.keyDown(InputKey::esc) || event.mouseButtonDown(InputButton::left)) {
 			dismissDialogue();
 			if(m_hub_modal == HubModal::world_map && !m_travel_target_map.empty() &&
@@ -5099,9 +4516,23 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
+			// Retail Say: (whisper, '): the text is spoken over the player's current unit
+			// (0x46a0b0 sends 0x12e with its handle), seen by whoever's view shows that unit
+			// (retail6 R6.6; mpSayShow). It is not a chat line.
+			if(m_mp_chat_mode == 2) {
+				const Actor *speaker = getActor();
+				if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode); dm && !m_mp_chat_buf.empty())
+					dm->sendSay(speaker ? speaker->ref() : EntityRef(), m_mp_chat_buf);
+				m_mp_chat_buf.clear();
+			}
 			if(!m_mp_chat_buf.empty()) {
+				// The Team: channel goes through the server's /t command
+				static const char *const s_prefix[3] = {"", "/t ", ""};
+				bool command = m_mp_chat_buf[0] == '/';
 				if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode))
-					dm->sendChatMessage(m_mp_chat_buf);
+					dm->sendChatMessage(
+						(command ? string() : string(s_prefix[clamp(m_mp_chat_mode, 0, 2)])) +
+						m_mp_chat_buf);
 			}
 			m_mp_chat_open = false;
 			m_mp_chat_buf.clear();
@@ -5116,7 +4547,7 @@ void Controller::onInput(const InputEvent &event) {
 		if(event.type() == InputEventType::key_char) {
 			s_chat_seen_key_char = true;
 			int ch = (int)event.keyChar();
-			if(m_mp_chat_ignore_backtick && ch == '`') {
+			if(m_mp_chat_ignore_backtick && (ch == '`' || ch == '\'')) {
 				m_mp_chat_ignore_backtick = false;
 				return;
 			}
@@ -5128,7 +4559,7 @@ void Controller::onInput(const InputEvent &event) {
 		if(!s_chat_seen_key_char && event.type() == InputEventType::key_down &&
 		   event.key() >= 32 && event.key() < 127) {
 			int ch = event.key();
-			if(m_mp_chat_ignore_backtick && ch == '`') {
+			if(m_mp_chat_ignore_backtick && (ch == '`' || ch == '\'')) {
 				m_mp_chat_ignore_backtick = false;
 				return;
 			}
@@ -5151,10 +4582,6 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 	}
 
-	if(isBunkerMap() && event.mouseButtonDown(InputButton::left) &&
-	   handleBunkerTopBarClick(float2(event.mousePos())))
-		return;
-
 	if(event.mouseButtonDown(InputButton::left)) {
 		bool shift_held =
 			event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
@@ -5174,8 +4601,7 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 	}
 
-	if((event.mouseButtonPressed(InputButton::left) && event.pressed(InputModifier::lctrl)) ||
-	   event.mouseButtonPressed(InputButton::middle)) {
+	if(event.mouseButtonPressed(InputButton::middle)) {
 		float2 pan_delta = float2(event.mouseMove()) / m_camera_zoom;
 		m_view_pos -= int2((int)std::lround(pan_delta.x), (int)std::lround(pan_delta.y));
 	}
@@ -5194,6 +4620,12 @@ void Controller::onInput(const InputEvent &event) {
 		enemy_turn = sp->isEnemyTurn();
 	}
 
+	if(event.type() == InputEventType::key_up &&
+	   (event.key() == 'f' || event.key() == 'F'))
+		m_formation_key_held = false;
+	if(handleRetailHotkey(event))
+		return;
+
 	if(event.keyDown(InputKey::esc)) {
 		if(m_cursor_mode == CursorMode::skill_target) {
 			m_cursor_mode = CursorMode::move;
@@ -5205,35 +4637,7 @@ void Controller::onInput(const InputEvent &event) {
 		else
 			m_hud->showLayer(hud::layer_options);
 	}
-	else if(event.keyDown(InputKey::pageup)) {
-		int max_scroll = max(0, (int)m_combat_log.size() - 4);
-		m_combat_log_scroll = clamp(m_combat_log_scroll + 1, 0, max_scroll);
-	} else if(event.keyDown(InputKey::pagedown)) {
-		int max_scroll = max(0, (int)m_combat_log.size() - 4);
-		m_combat_log_scroll = clamp(m_combat_log_scroll - 1, 0, max_scroll);
-	} else if(int steal_key = m_config.keyForAction("steal", 'k');
-			  event.keyDown(steal_key) && singlePlayerMode() &&
-			  (!isBunkerMap() || steal_key != 'k')) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(auto *sp = singlePlayerMode())
-			sp->tryStealNearby();
-	} else if(event.keyDown(m_config.keyForAction("formation", 'h')) && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
-			sp->cycleSquadFormation();
-			showHudNotification(
-				stdFormat("Squad Formation: %s",
-						  SinglePlayerMode::formationName(sp->squadFormation())));
-		}
-	} else if(event.keyDown(m_config.keyForAction("stance", 't')) && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
-			sp->cycleSquadStance();
-			showHudNotification(
-				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
-		}
-	} else if(event.keyDown(m_config.keyForAction("reload", 'r'))) {
+	else if(event.keyDown('r')) {
 		if(enemy_turn) {
 			showHudNotification("Enemy turn in progress!");
 		} else if(pc_unconscious) {
@@ -5259,204 +4663,7 @@ void Controller::onInput(const InputEvent &event) {
 			}
 			m_pc_controller->reload();
 		}
-	} else if(event.keyDown(m_config.keyForAction("stimpak", 'u')) && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			int healed = 0;
-			string item_name;
-			if(sp->useStimpak(actor, &healed, &item_name)) {
-				string msg = stdFormat("Used %s (+%d HP)", item_name.c_str(), healed);
-				printf("%s\n", msg.c_str());
-				showHudNotification(std::move(msg));
-			} else {
-				string msg = "No Stimpaks in inventory / already at full HP";
-				printf("%s\n", msg.c_str());
-				showHudNotification(std::move(msg));
-			}
-		}
-	} else if(event.keyDown(m_config.keyForAction("aim", 'y')) && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			int requested_zone = (sp->aimZone(actor) + 1) % 6;
-			sp->setAimZone(requested_zone, actor);
-			m_aim_zone = sp->aimZone(actor);
-			if(requested_zone != 0 && m_aim_zone == 0)
-				showHudNotification("Aim Zone: Torso (Fast Shot)");
-			else
-				showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
-		}
-	} else if(event.keyDown(m_config.keyForAction("sneak", 'x')) && singlePlayerMode()) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(auto *sp = singlePlayerMode())
-			sp->toggleSneak();
-	} else if(event.keyDown(m_config.keyForAction("overwatch", 'w')) && singlePlayerMode()) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(auto *sp = singlePlayerMode())
-			sp->toggleOverwatch();
-	} else if(event.keyDown(m_config.keyForAction("grenade", 'g')) && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
-			float3 target_pos = actor ? actor->pos() + float3(6.0f, 0.0f, 0.0f) : float3(0, 0, 0);
-			if(!isect.empty() && isect.distance() < (float)inf && isect.distance() > (float)-inf)
-				target_pos = m_screen_ray.at(isect.distance());
-			sp->throwGrenade(target_pos);
-		}
-	} else if(event.keyDown(m_config.keyForAction("combat_mode", InputKey::f2)) &&
-			  singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode()) {
-			CombatMode next = sp->cycleCombatMode();
-			if(next == CombatMode::itb) {
-				m_command_all_squad = false;
-				m_selected_pcs = {sp->activePCIndex()};
-			}
-		}
-	} else if(event.keyDown(m_config.keyForAction("swap_weapon", InputKey::f5)) &&
-			  m_world->mode() == World::Mode::single_player) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(actor) {
-			trySwapActiveWeapon(actor);
-		}
-	} else if(event.keyDown('p') && m_world->mode() == World::Mode::single_player)
-		m_tactical_pause = !m_tactical_pause;
-	else if(event.keyDown('m')) {
-		if(isBunkerMap())
-			openHubModal(HubModal::world_map);
-		else
-			m_show_radar_in_crt = !m_show_radar_in_crt;
-	}
-	else if(event.keyDown('b') && isBunkerMap())
-		openHubModal(HubModal::recruit);
-	else if(event.keyDown('b') && singlePlayerMode()) {
-		m_prefer_burst = !m_prefer_burst;
-		if(m_hud)
-			m_hud->setPreferBurst(m_prefer_burst);
-		showHudNotification(m_prefer_burst ? "Fire Mode: Burst" : "Fire Mode: Single");
-	} else if(event.keyDown('k') && isBunkerMap())
-		openHubModal(HubModal::merchant);
-	else if(event.keyDown('n') && isBunkerMap())
-		triggerBunkerMedic();
-	else if(event.keyDown('j') && isBunkerMap())
-		triggerBunkerBriefing();
-	else if(event.keyDown('0')) {
-		if(auto *sp = singlePlayerMode(); sp && sp->pcCount() > 1) {
-			if(sp->combatMode() == CombatMode::itb) {
-				showHudNotification("ITB: finish active soldier's turn first");
-			} else {
-				m_command_all_squad = !m_command_all_squad;
-				m_selected_pcs.clear();
-				if(m_command_all_squad) {
-					for(int i = 0; i < sp->pcCount(); i++) {
-						const PlayableCharacter *member = sp->pcAt(i);
-						const Actor *act =
-							member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-						if(act && !act->isDead())
-							m_selected_pcs.push_back(i);
-					}
-				} else {
-					m_selected_pcs.push_back(sp->activePCIndex());
-				}
-			}
-		}
-	} else if(event.keyDown('1') || event.keyDown('2') || event.keyDown('3') ||
-			  event.keyDown('4') || event.keyDown('5') || event.keyDown('6')) {
-		if(auto *sp = singlePlayerMode(); sp && sp->pcCount() > 1) {
-			int idx = event.key() - '1';
-			if(idx >= 0 && idx < sp->pcCount()) {
-				if(sp->combatMode() == CombatMode::itb && idx != sp->activePCIndex()) {
-					showHudNotification("ITB: finish active soldier's turn first");
-				} else {
-					sp->selectPC(idx);
-					updatePC();
-					m_command_all_squad = false;
-					m_selected_pcs = {idx};
-					centerCameraOnPC();
-				}
-			}
-		}
-	} else if(event.keyDown('h') && !singlePlayerMode()) {
-		m_hud->setVisible(m_hud->isVisible() ^ 1);
-	} else if(event.keyDown('i'))
-		m_hud->showLayer(hud::layer_inventory);
-	else if(event.keyDown('c')) {
-		if(singlePlayerMode())
-			openHubModal(HubModal::char_sheet);
-		else
-			m_hud->showLayer(hud::layer_character);
-	}
-	else if(event.keyDown('o'))
-		m_hud->showLayer(hud::layer_options);
-	else if(event.keyDown('v')) {
-		bool opened_trunk = false;
-		if(auto *sp = singlePlayerMode(); sp && actor) {
-			const auto &vs = sp->vehicleState();
-			const auto &cstate = SinglePlayerMode::campaignState();
-			bool has_campaign_veh =
-				!cstate.vehicle.empty() && cstate.vehicle != "None (On Foot)";
-			bool near_vehicle = vs.active;
-			if(!near_vehicle && vs.hp > 0 && length(vs.pos) > 0.1f &&
-			   distance(actor->pos(), vs.pos) <= 18.0f) {
-				near_vehicle = true;
-			}
-			if(!near_vehicle && has_campaign_veh) {
-				for(int n = 0; n < m_world->entityCount(); n++) {
-					const Trigger *trig = m_world->refEntity<Trigger>(n);
-					if(trig && trig->isActive() &&
-					   trig->classId() == TriggerClassId::vehicle_zone &&
-					   distance(actor->pos(), trig->boundingBox().center()) <= 18.0f) {
-						near_vehicle = true;
-						break;
-					}
-				}
-			}
-			if(near_vehicle) {
-				if(enemy_turn) {
-					showHudNotification("Enemy turn in progress!");
-					return;
-				}
-				if(pc_unconscious) {
-					showHudNotification("Active soldier is unconscious!");
-					return;
-				}
-				m_trunk_left_focus = false;
-				m_trunk_left_scroll = 0;
-				m_trunk_right_scroll = 0;
-				openHubModal(HubModal::vehicle_trunk);
-				opened_trunk = true;
-			}
-		}
-		if(!opened_trunk)
-			m_hud->showLayer(hud::layer_class);
-	}
-	else if(event.keyDown('s')) {
-		if(singlePlayerMode()) {
-			if(m_hub_modal == HubModal::skilldex)
-				closeHubModal();
-			else
-				openHubModal(HubModal::skilldex);
-		} else {
-			m_hud->showLayer(hud::layer_stats);
-		}
-	}
-	else if(event.keyDown('q') || event.keyDown('a') || event.keyDown('z')) {
+	} else if(event.keyDown('q') || event.keyDown('a') || event.keyDown('z')) {
 		Stance target_stance = event.keyDown('q') ? Stance::stand :
 							   event.keyDown('a') ? Stance::crouch :
 													Stance::prone;
@@ -5469,169 +4676,33 @@ void Controller::onInput(const InputEvent &event) {
 				return;
 			if(auto *sp = singlePlayerMode()) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
-				if(sp->combatMode() != CM::real_time && !sp->spendAP(2.0f)) {
+				float stance_ap =
+					actor ? SinglePlayerMode::stanceChangeAPCost(actor->stance(), target_stance) : 2.0f;
+				if(sp->combatMode() != CM::real_time && !sp->spendAP(stance_ap)) {
 					showHudNotification(
 						sp->combatMode() == CM::turn_based ?
-							"Not enough AP to change stance (2 AP) - Press ENTER to End Turn" :
-							"Not enough AP to change stance (2 AP)");
+							stdFormat("Not enough AP to change stance (%.0f AP) - Press ENTER to "
+									  "End Turn", stance_ap) :
+							stdFormat("Not enough AP to change stance (%.0f AP)", stance_ap));
 					return;
 				}
 			}
 			m_pc_controller->setStance(target_stance);
 		}
-	} else if(event.keyDown('l') && singlePlayerMode()) {
-		openHubModal(HubModal::char_sheet);
-	} else if(event.keyDown('e') && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			bool handled = sp->disarmNearbyTrap() || sp->toggleNearbySwitch();
-			if(!handled && actor) {
-				EntityRef best_loot_ref;
-				Container *best_container = nullptr;
-				float best_dist = 12.0f;
-				for(int n = 0; n < m_world->entityCount(); n++) {
-					if(Container *c = m_world->refEntity<Container>(n)) {
-						if(!c->inventory().empty()) {
-							float d = min(distance(actor->pos(), c->pos()),
-										  distance(actor->pos(), c->boundingBox().center()));
-							if(d <= best_dist) {
-								best_dist = d;
-								best_loot_ref = c->ref();
-								best_container = c;
-							}
-						}
-					} else if(Actor *a = m_world->refEntity<Actor>(n)) {
-						if(a->isDead() && a->factionId() > 0 && !a->inventory().empty()) {
-							float d = distance(actor->pos(), a->pos());
-							if(d <= best_dist) {
-								best_dist = d;
-								best_loot_ref = a->ref();
-								best_container = nullptr;
-							}
-						}
-					}
-				}
-				if(best_loot_ref) {
-					if(best_container && best_container->isLocked()) {
-						showHudNotification("Container is locked!");
-						handled = true;
-					} else {
-						if(best_container && !best_container->isOpened())
-							best_container->open();
-						m_loot_target_ref = best_loot_ref;
-						m_loot_left_focus = false;
-						openHubModal(HubModal::loot_transfer);
-						handled = true;
-					}
-				}
-			}
-			if(!handled && !sp->boardNearbyVehicle())
-				showHudNotification("No trap, switch, vehicle, container, or corpse nearby");
-		}
-	} else if(event.keyDown(InputKey::f3) && singlePlayerMode()) {
-		if(enemy_turn)
-			showHudNotification("Enemy turn in progress!");
-		else if(pc_unconscious)
-			showHudNotification("Active soldier is unconscious!");
-		else if(auto *sp = singlePlayerMode())
-			sp->useRadAway(actor);
-	} else if((event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) &&
-			  singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(auto *sp = singlePlayerMode()) {
-			using CM = std::decay_t<decltype(sp->combatMode())>;
-			if(sp->combatMode() == CM::turn_based || sp->combatMode() == CM::itb) {
-				sp->endTurn();
-				m_selected_pcs = {sp->activePCIndex()};
-			}
-		}
 	} else if((event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
-			   event.keyDown('`')) &&
+			   event.keyDown('\'')) &&
 			  !singlePlayerMode()) {
 		if(dynamic_cast<DeathMatch *>(m_game_mode)) {
+			// Retail keys.cfg: return = shout, <shift>return = teamChat, apostrophe = whisper
+			bool shifted =
+				event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+			m_mp_chat_mode = event.keyDown('\'') ? 2 : shifted ? 1 : 0;
 			m_mp_chat_open = true;
-			m_mp_chat_ignore_backtick = event.keyDown('`');
+			m_mp_chat_ignore_backtick = event.keyDown('\'');
 			m_mp_chat_buf.clear();
 		}
-	} else if(event.keyDown(InputKey::space) || event.keyDown(InputKey::home)) {
+	} else if(event.keyDown(InputKey::space)) {
 		centerCameraOnPC();
-	} else if(event.keyDown('e') && !singlePlayerMode()) {
-		if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
-			int local_client_id = -1;
-			if(actor)
-				local_client_id = actor->clientId();
-			else if(m_actor_ref)
-				local_client_id = m_game_mode->findPC(m_actor_ref).client_id;
-			if(local_client_id >= 0) {
-				if(dm->dismountClientVehicle(local_client_id))
-					showHudNotification("Dismounted vehicle");
-				else
-					showHudNotification("Not currently inside a vehicle");
-			}
-		}
-	} else if(event.keyDown('f') && !singlePlayerMode()) {
-		if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
-			int local_client_id = -1;
-			if(actor)
-				local_client_id = actor->clientId();
-			else if(m_actor_ref)
-				local_client_id = m_game_mode->findPC(m_actor_ref).client_id;
-			if(local_client_id >= 0) {
-				bool in_armed_vehicle = false;
-				for(const auto &rv : dm->activeVehicles()) {
-					if(rv.client_id == local_client_id && rv.has_cannon) {
-						in_armed_vehicle = true;
-						break;
-					}
-				}
-				if(in_armed_vehicle) {
-					const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
-					float3 target_pos =
-						actor ? actor->pos() + float3(8.0f, 0.0f, 0.0f) : float3(0, 0, 0);
-					if(!isect.empty() && isect.distance() < (float)inf &&
-					   isect.distance() > (float)-inf)
-						target_pos = m_screen_ray.at(isect.distance());
-					if(dm->fireClientVehicleCannon(local_client_id, target_pos))
-						showHudNotification("Vehicle cannon fired!");
-					else
-						showHudNotification("Vehicle cannon recharging");
-				}
-			}
-		}
-	} else if(event.keyDown(InputKey::f8) && singlePlayerMode()) {
-		if(enemy_turn) {
-			showHudNotification("Enemy turn in progress!");
-		} else if(pc_unconscious) {
-			showHudNotification("Active soldier is unconscious!");
-		} else if(auto *sp = singlePlayerMode()) {
-			if(!sp->useUtilityItem(getActor()))
-				showHudNotification("No utility item (book/mine/chem/stealth boy) in inventory");
-		}
-	} else if(event.keyDown(InputKey::f9) && singlePlayerMode()) {
-		quickSaveCampaign();
-	} else if(event.keyDown(InputKey::f10) && singlePlayerMode()) {
-		quickLoadCampaign();
-	} else if(event.keyDown(InputKey::f11) && singlePlayerMode()) {
-		openHubModal(HubModal::save_slots);
-	} else if(event.keyDown('=') || event.keyDown('+')) {
-		m_camera_zoom = clamp(m_camera_zoom + 0.125f, 0.5f, 2.0f);
-		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f), 2.0f, false);
-	} else if(event.keyDown('-')) {
-		m_camera_zoom = clamp(m_camera_zoom - 0.125f, 0.5f, 2.0f);
-		showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f), 2.0f, false);
-	}
-
-	if(!mouse_over_hud && event.isMouseOverEvent() && event.mouseWheel() != 0) {
-		float delta = event.mouseWheel() > 0 ? 0.125f : -0.125f;
-		float prev = m_camera_zoom;
-		m_camera_zoom = clamp(m_camera_zoom + delta, 0.5f, 2.0f);
-		if(m_camera_zoom != prev)
-			showHudNotification(stdFormat("Camera Zoom: %.0f%%", m_camera_zoom * 100.0f), 2.0f,
-								false);
 	}
 
 	if(m_drag_selecting && (event.isMouseEvent() || event.isMouseOverEvent()))
@@ -5640,17 +4711,41 @@ void Controller::onInput(const InputEvent &event) {
 	auto fireWeaponAtWorldTarget = [&](Entity *explicit_entity) {
 		if(!actor)
 			return;
+		// useHand1 / useHand2 armed the other hand: the checks below (weapon, ammo, mode, AP)
+		// look at that hand while the click is handled; the active hand is put back after
+		int use_hand = m_cursor_mode == CursorMode::attack && m_attack_hand >= 0 &&
+							   m_attack_hand != actor->inventory().activeHand() ?
+						   m_attack_hand :
+						   -1;
+		auto &click_inv = const_cast<ActorInventory &>(actor->inventory());
+		int click_active = click_inv.activeHand();
+		if(use_hand >= 0)
+			click_inv.setActiveHand(use_hand);
+		struct HandGuard {
+			ActorInventory &inv;
+			int hand;
+			bool on;
+			~HandGuard() {
+				if(on)
+					inv.setActiveHand(hand);
+			}
+		} hand_guard{click_inv, click_active, use_hand >= 0};
+		// Retail: Shift on an attack click is the command's run bit (0x49ca56); the fire mode
+		// comes from the weapon's mode button only (FreeFT's Shift-burst removed, fin21)
 		bool shift_held =
 			event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
-		bool want_burst = m_prefer_burst || shift_held;
+		bool want_burst = m_prefer_burst;
 		auto pickAttackMode = [&](const Actor *a) -> Maybe<AttackMode> {
 			if(!a || !want_burst)
 				return none;
 			const Weapon &weapon = a->inventory().weapon();
 			if(weapon.proto().attack_modes & AttackMode::burst)
 				return AttackMode::burst;
-			if(shift_held && weapon.canKick())
-				return AttackMode::kick;
+			// No shift-kick with a weapon: retail kicks only with an empty Hand2 (0x5581a0),
+			// whose attack item is the kick (its second mode below is the special kick)
+			// retail second melee mode (thrust, overload, jab ...) in place of burst
+			if(auto alt = weapon.proto().alternateMeleeMode(); alt && m_prefer_burst)
+				return *alt;
 			return none;
 		};
 		auto resolveAttackMode = [&](const Actor *a, Maybe<AttackMode> req_mode) -> AttackMode {
@@ -5670,11 +4765,48 @@ void Controller::onInput(const InputEvent &event) {
 			return AttackMode::punch;
 		};
 		Maybe<AttackMode> mode = pickAttackMode(actor);
+		// Shift + alternate-mode toggle: retail special kick (hip / hook / piercing kick)
+		auto kickSpecial = [&](const Actor *a, Maybe<AttackMode> m) {
+			return a && m && *m == AttackMode::kick && m_prefer_burst && a->kickWeapon() &&
+				   a->kickWeapon()->alternateMeleeMode();
+		};
+		auto makeAttack = [&](const Actor *a, Maybe<AttackMode> m, auto target) {
+			auto *order = new AttackOrder(m, target);
+			order->m_kick_special = kickSpecial(a, m);
+			// Retail attack command (0x546760): its run bit (+0x17 bit 0) drives the approach
+			// move; the click sets it from Shift and the RUN MODE option (0x49ca56 / 0x499de3)
+			order->m_player_command = true;
+			if(a) {
+				const SoldierRPG *rpg = singlePlayerMode() ?
+											singlePlayerMode()->soldierRPGForEntity(a->ref()) :
+											nullptr;
+				order->m_command_run = retailCommandRun(
+					m_config.run_mode, shift_held, a->stance() == Stance::stand,
+					rpg && rpg->sneaking, rpg && retailPerkRank(*rpg, "Silent Running") > 0);
+			}
+			if(a == actor && use_hand >= 0)
+				order->m_hand = use_hand;
+			return order;
+		};
+
+		// fin21: an attack command that will first move to its target (retail 0x546760 ->
+		// 0x546100; AttackOrder's approach) pays its AP when the attack runs, after the move
+		// (0x54a980), so the click charges nothing for it
+		auto commandApproaches = [&](const Actor *a, AttackMode m, const Entity *target) {
+			if(!a || !target)
+				return false;
+			Weapon w = m == AttackMode::kick && a->kickWeapon() ? Weapon(*a->kickWeapon()) :
+																  a->inventory().weapon();
+			return retailCommandApproaches(w.proto().retailModeRangeTiles(m)) &&
+				   distance(a->boundingBox(), target->boundingBox()) > w.range(m) * 0.9f;
+		};
 
 		const Intersection &target_isect = !m_isect.empty() ? m_isect : m_full_isect;
 		Entity *entity = explicit_entity ? explicit_entity :
 										   (!target_isect.empty() ? m_world->refEntity(target_isect) : nullptr);
 		if(!entity && target_isect.empty())
+			return;
+		if(entity && maybeOpenTargetWindow(entity, event))
 			return;
 
 		float3 target_pos;
@@ -5716,6 +4848,13 @@ void Controller::onInput(const InputEvent &event) {
 					return;
 				}
 			}
+		} else if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
+			// Manual p. 27: the gunner fires the vehicle's main gun by targeting as usual
+			for(const auto &rv : dm->activeVehicles())
+				if(rv.client_id == actor->clientId() && rv.has_cannon) {
+					dm->fireClientVehicleCannon(rv.client_id, target_pos);
+					return;
+				}
 		}
 
 		auto *sp = singlePlayerMode();
@@ -5745,7 +4884,9 @@ void Controller::onInput(const InputEvent &event) {
 				if(!member_actor || member_actor->isDead())
 					continue;
 				const auto &mw = member_actor->inventory().weapon();
-				if(mw.needAmmo() && member_actor->inventory().ammo().count == 0) {
+				// An empty cattle prod still swings (0 damage, FINDINGS R4.11)
+				if(mw.needAmmo() && !mw.hasMeleeAttack() &&
+				   member_actor->inventory().ammo().count == 0) {
 					out_of_ammo_count++;
 					continue;
 				}
@@ -5755,22 +4896,30 @@ void Controller::onInput(const InputEvent &event) {
 					continue;
 				}
 				Maybe<AttackMode> member_mode = pickAttackMode(member_actor);
-				if(uses_ap) {
+				float member_ap_cost = float(sp->weaponAPCost(
+					member_actor, resolveAttackMode(member_actor, member_mode),
+					sp->aimZone(member_actor), kickSpecial(member_actor, member_mode)));
+				bool member_approach = commandApproaches(
+					member_actor, resolveAttackMode(member_actor, member_mode), entity);
+				if(uses_ap && !member_approach) {
 					SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
-					AttackMode eff_mode = resolveAttackMode(member_actor, member_mode);
-					float ap_cost =
-						float(sp->weaponAPCost(member_actor, eff_mode, sp->aimZone(member_actor)));
-					if(!mrpg || mrpg->unconscious || mrpg->ap < ap_cost) {
+					if(!mrpg || mrpg->unconscious || mrpg->ap < member_ap_cost) {
 						low_ap = true;
 						continue;
 					}
-					mrpg->ap = max(0.0f, mrpg->ap - ap_cost);
+					mrpg->ap = max(0.0f, mrpg->ap - member_ap_cost);
 				}
-				if(entity)
-					m_world->sendOrder(new AttackOrder(member_mode, entity->ref()),
-									   member->entityRef());
-				else
-					m_world->sendOrder(new AttackOrder(member_mode, target_pos),
+				if(entity) {
+					auto *member_order = makeAttack(member_actor, member_mode, entity->ref());
+					member_order->m_command_ap = member_approach;
+					m_world->sendOrder(member_order, member->entityRef());
+					// Retail CTB persistent attack, as for the single-soldier click (FINDINGS §1)
+					// (retail turrets are actors too)
+					if(isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
+						sp->setAutoAttack(member->entityRef(), entity->ref(), member_mode,
+										  kickSpecial(member_actor, member_mode), member_ap_cost);
+				} else
+					m_world->sendOrder(makeAttack(member_actor, member_mode, target_pos),
 									   member->entityRef());
 				fired_count++;
 			}
@@ -5788,7 +4937,28 @@ void Controller::onInput(const InputEvent &event) {
 			}
 		} else {
 			const auto &w = actor->inventory().weapon();
-			if(w.needAmmo() && actor->inventory().ammo().count == 0) {
+			if(w.isBroken()) {
+				showHudNotification(locale::get("log_brokenItem", "That item is broken."));
+				return;
+			}
+			// Retail CanUseItem reasons (ST requirement, crippled arm of the hand / legs)
+			if(use_hand < 0 || use_hand == actor->inventory().activeHand())
+				if(auto why = actor->retailCanAttackWith(mode && *mode == AttackMode::kick, mode);
+				   why != RetailUseReason::ok) {
+					showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
+					return;
+				}
+			// Retail 0x610d20 flag 0x04: a non-weapon item in the active hand (the exe asks for
+			// "CombatBadWeapon", combat.txt only has CombatFailBadWeapon)
+			if(!(mode && *mode == AttackMode::kick)) {
+				const Item &held = actor->inventory().handItem(actor->inventory().activeHand());
+				if(!held.isDummy() && held.type() != ItemType::weapon) {
+					showHudNotification(locale::get("CombatFailBadWeapon",
+													"Not a weapon, or valid weapon mode."));
+					return;
+				}
+			}
+			if(w.needAmmo() && !w.hasMeleeAttack() && actor->inventory().ammo().count == 0) {
 				showHudNotification("Out of ammo! Press R to reload.");
 				return;
 			}
@@ -5796,13 +4966,21 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification("Cannot use weapon in current stance.");
 				return;
 			}
+			if(actor->tooCloseFor(w, resolveAttackMode(actor, mode),
+								  entity ? entity->pos() : target_pos)) {
+				showHudNotification("Target is too close.");
+				return;
+			}
+			int click_ap_cost = 0;
+			bool approach = sp && commandApproaches(actor, resolveAttackMode(actor, mode), entity);
 			if(sp) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
 				int cur_aim = sp->aimZone(actor);
 				m_aim_zone = cur_aim;
 				AttackMode eff_mode = resolveAttackMode(actor, mode);
-				int ap_cost = sp->weaponAPCost(actor, eff_mode, cur_aim);
-				if(sp->combatMode() != CM::real_time && !sp->spendAP(float(ap_cost))) {
+				int ap_cost = sp->weaponAPCost(actor, eff_mode, cur_aim, kickSpecial(actor, mode));
+				click_ap_cost = ap_cost;
+				if(sp->combatMode() != CM::real_time && !approach && !sp->spendAP(float(ap_cost))) {
 					showHudNotification(
 						sp->combatMode() == CM::turn_based ?
 							stdFormat("Not enough AP to attack (%d AP) - Press ENTER to End Turn",
@@ -5811,10 +4989,16 @@ void Controller::onInput(const InputEvent &event) {
 					return;
 				}
 			}
-			if(entity)
-				m_world->sendOrder(new AttackOrder(mode, entity->ref()), m_actor_ref);
-			else
-				m_world->sendOrder(new AttackOrder(mode, target_pos), m_actor_ref);
+			if(entity) {
+				auto *order = makeAttack(actor, mode, entity->ref());
+				order->m_command_ap = approach;
+				m_world->sendOrder(order, m_actor_ref);
+			} else
+				m_world->sendOrder(makeAttack(actor, mode, target_pos), m_actor_ref);
+			// Retail CTB: the soldier keeps attacking as AP refill (FINDINGS §1)
+			if(sp && entity && isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
+				sp->setAutoAttack(m_actor_ref, entity->ref(), mode, kickSpecial(actor, mode),
+								  float(click_ap_cost));
 		}
 	};
 
@@ -5835,6 +5019,9 @@ void Controller::onInput(const InputEvent &event) {
 			int sid = m_active_skill_id;
 			m_cursor_mode = CursorMode::move;
 			m_active_skill_id = -1;
+			m_has_skill_click_pos = !m_isect.empty();
+			if(m_has_skill_click_pos)
+				m_skill_click_pos = m_screen_ray.at(m_isect.distance());
 			executeTargetedSkill(sid, entity);
 			return;
 		}
@@ -5846,15 +5033,36 @@ void Controller::onInput(const InputEvent &event) {
 		}
 
 		// 3. Move / Default cursor mode
+		// Vehicles (Manual p. 26): Ctrl+LMB on a vehicle gets in; Ctrl+LMB on the ground near
+		// the vehicle gets out
+		if(actor && (event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl)) &&
+		   handleVehicleCtrlClick(actor))
+			return;
+		// Ctrl+LMB = force move (help.txt / manual p.15): walk to the spot without using the
+		// object there (e.g. stop behind a closed door).
+		if(entity && (event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl))) {
+			auto *ca = dynamic_cast<Actor *>(entity);
+			bool hostile = ca && !ca->isDead() && hostileToSquad(*m_world, ca->factionId());
+			if(!hostile) {
+				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
+				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
+				if(!ground.empty() && ground.isTile()) {
+					m_isect = ground;
+					entity = nullptr;
+				}
+			}
+		}
 		if(entity) {
 			auto *clicked_actor = dynamic_cast<Actor *>(entity);
 			auto *clicked_turret = dynamic_cast<Turret *>(entity);
 			auto *clicked_container = dynamic_cast<Container *>(entity);
 
-			// Retail behavior: left-clicking a living hostile attacks!
+			// Retail behavior: left-clicking a living hostile attacks! (neutrals: TALK)
 			if(actor &&
-			   ((clicked_actor && !clicked_actor->isDead() && clicked_actor->factionId() != 0) ||
-				(clicked_turret && !clicked_turret->isDead() && clicked_turret->factionId() != 0))) {
+			   ((clicked_actor && !clicked_actor->isDead() &&
+				 m_world->factionsHostile(0, clicked_actor->factionId())) ||
+				(clicked_turret && !clicked_turret->isDead() &&
+				 hostileToSquad(*m_world, clicked_turret->factionId())))) {
 				fireWeaponAtWorldTarget(entity);
 				return;
 			}
@@ -5873,69 +5081,57 @@ void Controller::onInput(const InputEvent &event) {
 				return;
 			}
 
-			if(clicked_actor && clicked_actor->factionId() == 0 && !clicked_actor->isDead() &&
+			if(clicked_actor && !m_world->factionsHostile(0, clicked_actor->factionId()) &&
+			   !clicked_actor->isDead() &&
 			   !m_game_mode->isValidIndex(m_game_mode->findPC(clicked_actor->ref()))) {
-				const string &npc_tag = clicked_actor->tag();
-				if(npc_tag == "Recruits") {
-					openHubModal(HubModal::recruit);
-				} else if(npc_tag == "Octavius" || npc_tag == "Kerr" ||
-						  npc_tag == "IncMerchant" || npc_tag.starts_with("QM")) {
-					openHubModal(HubModal::merchant);
-				} else if(npc_tag == "Celsius" || npc_tag == "Timothy" ||
-						  npc_tag == "Patches" || npc_tag.starts_with("Med")) {
-					triggerBunkerMedic();
-				} else if(npc_tag == "Barnaky" || npc_tag == "GenDekker") {
-					triggerBunkerBriefing();
-				} else if(npc_tag == "Smith" || npc_tag.starts_with("Mech")) {
-					openHubModal(HubModal::mechanic);
-				} else if(m_world->mapName() == "tut1.xml") {
-					string text = lookupLocale("TUTO1_TUTOR_1_Q", "");
-					if(text.empty())
-						text = lookupLocale(
-							"TUTO1_TUTOR_1_R",
-							"Good work, Initiate! Step into the Exit Grid nearby to advance to "
-							"Tactical Training.");
-					showDialogue("Paladin Ziskele", text);
-				} else {
-					string title = npc_tag.empty() ? string(clicked_actor->proto().id) : npc_tag;
-					if(title.empty())
-						title = "Wasteland Ally";
-					string speech_text;
-					if(auto *sp = singlePlayerMode(); sp && !npc_tag.empty()) {
-						string vm_speech = trySpeechForActor(sp->triggerVM(), npc_tag);
-						if(!vm_speech.empty())
-							speech_text = lookupLocale(vm_speech, vm_speech);
-					}
-					if(speech_text.empty() && !npc_tag.empty())
-						speech_text = lookupLocale(npc_tag, "");
-					if(speech_text.empty()) {
-						speech_text =
-							isBunkerMap() ?
-								stdFormat("%s salutes. \"Stay sharp, Soldier. The Brotherhood "
-										  "counts on your squad out there.\"",
-										  title.c_str()) :
-								stdFormat("%s nods grimly. \"Watch your flanks and clear the "
-										  "hostiles in this sector.\"",
-										  title.c_str());
-					}
-					showDialogue(title, speech_text);
-				}
+				// Retail (BOS.exe 0x4cf4b0): Click Speech, else the General's Pip-Boy, the
+				// recruit screen, barter or gamble; other units ignore the click
+				handleRetailNpcClick(*clicked_actor);
 			} else {
 				m_world->sendOrder(new InteractOrder(entity->ref()), m_actor_ref);
 			}
-		} else if(m_isect.isTile()) {
+		} else if(m_isect.isTile() || (actor && hoveredLadderColumn() != -1)) {
 			// TODO: pixel intersect always returns distance == 0
-			int3 wpos = int3(m_screen_ray.at(m_isect.distance()) + float3(0, 0.5f, 0));
-			bool run =
-				actor &&
-				!event.pressed(
-					InputModifier::lshift); // && distance(float3(wpos), actor->pos()) > 10.0f;
+			int3 wpos = m_isect.isTile() ?
+							int3(m_screen_ray.at(m_isect.distance()) + float3(0, 0.5f, 0)) :
+							int3(actor->pos());
+			// Retail 0x49e840: a click on a ladder moves to its far end (the path climbs it)
+			if(actor) {
+				int column = hoveredLadderColumn();
+				const NaviMap *navi =
+					column != -1 ? m_world->naviMap(actor->boundingBox()) : nullptr;
+				int3 target;
+				bool going_up = false;
+				if(navi &&
+				   m_world->ladders().clickTarget(*navi, column, actor->pos(), target, going_up))
+					wpos = target;
+			}
+			// Game option RUN MODE (Always Walk / Smart Run / Always Run) and Shift: the move
+			// command's run bit as retail sets it (0x49ca56, 0x49a7a0; retailCommandRun)
+			bool run = false;
+			if(actor) {
+				bool shift_held =
+					event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+				const SoldierRPG *rpg =
+					singlePlayerMode() ? singlePlayerMode()->activeSoldierRPG() : nullptr;
+				run = retailCommandRun(m_config.run_mode, shift_held, actor->stance() == Stance::stand,
+									   rpg && rpg->sneaking,
+									   rpg && retailPerkRank(*rpg, "Silent Running") > 0);
+			}
+			// Alt (click flag 0x40) is the move command's reserve bit (0x631610 +0x17 bit 2)
+			bool alt_held =
+				event.pressed(InputModifier::lalt) || event.pressed(InputModifier::ralt);
 			auto *sp = singlePlayerMode();
 			bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;
 			bool multi_sel = sp && !multi_all && m_selected_pcs.size() > 1;
-			bool uses_ap = sp && sp->combatMode() != CombatMode::real_time;
+			// Manual p.13: in CTB "Walking and Running do not cost Action Points"; movement is
+			// charged only in the turn-based modes (catalogue row 9).
+			bool uses_ap = sp && (sp->combatMode() == CombatMode::turn_based ||
+								  sp->combatMode() == CombatMode::itb);
 
-			if(multi_all && !uses_ap) {
+			// Game option FORMATIONS, inverted while F is held
+			bool use_formation = m_config.formations_on != m_formation_key_held;
+			if(multi_all && !uses_ap && use_formation) {
 				sp->moveSquadInFormation(float3(wpos), run);
 			} else if(multi_all || multi_sel) {
 				vector<int> move_indices;
@@ -5960,18 +5156,24 @@ void Controller::onInput(const InputEvent &event) {
 						int side = (slot % 2 == 1) ? 1 : -1;
 						offset = int3(side * ring * 3, 0, -ring * 2);
 					}
+					int3 member_target = wpos + offset;
+					float reserve = 0.0f;
 					if(uses_ap) {
 						SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
 						if(!mrpg || mrpg->unconscious ||
 						   (mrpg->in_vehicle && pc_idx != sp->activePCIndex()))
 							continue;
-						float member_ap = sp->movementAPCost(
-							distance(member_actor->pos().xz(), float3(wpos + offset).xz()));
-						if(mrpg->ap < member_ap)
+						// fin22 / fin23: each member pays his steps as he walks and stops where
+						// his AP (or the Alt reserve) run out (0x55ba20)
+						reserve = alt_held ? moveReserveAP(member_actor) : 0.0f;
+						if(!sp->canStartMove(member->entityRef(),
+											 walkDistance(member_actor, float3(member_target)),
+											 reserve))
 							continue;
-						mrpg->ap = max(0.0f, mrpg->ap - member_ap);
 					}
-					m_world->sendOrder(new MoveOrder(wpos + offset, run), member->entityRef());
+					auto *move = new MoveOrder(member_target, run);
+					move->m_ap_reserve = reserve;
+					m_world->sendOrder(move, member->entityRef());
 					slot++;
 					moved_count++;
 				}
@@ -5983,14 +5185,15 @@ void Controller::onInput(const InputEvent &event) {
 					return;
 				}
 			} else {
-				if(sp) {
-					float move_ap = 2.0f;
-					if(actor) {
-						float3 target_pos = float3(wpos);
-						move_ap =
-							sp->movementAPCost(distance(actor->pos().xz(), target_pos.xz()));
-					}
-					if(uses_ap && !sp->spendAP(move_ap)) {
+				float reserve = 0.0f;
+				if(sp && uses_ap && actor) {
+					// fin22 / fin23: the move pays each step as it is taken (0x55ba20: it stops
+					// at 0 AP, or before the AP drop below the Alt-click reserve of the active
+					// weapon mode), so an interrupted move keeps the AP of the steps not taken
+					float walk = walkDistance(actor, float3(wpos));
+					float move_ap = sp->movementAPCost(walk);
+					reserve = alt_held ? moveReserveAP(actor) : 0.0f;
+					if(!sp->canStartMove(m_actor_ref, walk, reserve)) {
 						showHudNotification(
 							sp->combatMode() == CombatMode::turn_based ?
 								stdFormat(
@@ -6000,7 +5203,9 @@ void Controller::onInput(const InputEvent &event) {
 						return;
 					}
 				}
-				m_world->sendOrder(new MoveOrder(wpos, run), m_actor_ref);
+				auto *move = new MoveOrder(wpos, run);
+				move->m_ap_reserve = reserve;
+				m_world->sendOrder(move, m_actor_ref);
 			}
 		}
 	};
@@ -6087,146 +5292,103 @@ void Controller::onInput(const InputEvent &event) {
 			handleLeftClickWorld();
 		}
 	} else if(event.mouseButtonDown(InputButton::right) && !mouse_over_hud) {
-		// Retail mouse interaction model: RMB NEVER fires a weapon!
-		// RMB cycles Move <-> Attack cursor mode (or cancels Skill Target back to Move).
+		// Retail mouse model (help.txt "Right Click: Fire", "Ctrl-Right Click: Force Fire";
+		// manual p.15; retail_lab FINDINGS §1): RMB fires at an enemy, Ctrl+RMB force-fires at
+		// a neutral or allied character or at the ground. Plain RMB on empty ground does
+		// nothing (it does not fire or cycle the cursor). RMB cancels a pending Skilldex skill.
 		if(m_cursor_mode == CursorMode::skill_target) {
 			m_cursor_mode = CursorMode::move;
 			m_active_skill_id = -1;
-		} else if(m_cursor_mode == CursorMode::move) {
-			m_cursor_mode = CursorMode::attack;
-		} else {
-			m_cursor_mode = CursorMode::move;
+		} else if(actor && !enemy_turn && !pc_unconscious) {
+			bool ctrl_held =
+				event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl);
+			Entity *entity = !m_isect.empty() ? m_world->refEntity(m_isect) : nullptr;
+			auto *ent_actor = dynamic_cast<Actor *>(entity);
+			auto *ent_turret = dynamic_cast<Turret *>(entity);
+			bool hostile = (ent_actor && !ent_actor->isDead() &&
+							hostileToSquad(*m_world, ent_actor->factionId())) ||
+						   (ent_turret && !ent_turret->isDead() &&
+							hostileToSquad(*m_world, ent_turret->factionId()));
+			if(hostile || (ctrl_held && entity && (ent_actor || ent_turret))) {
+				fireWeaponAtWorldTarget(entity);
+			} else if(ctrl_held) {
+				Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
+				Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
+				if(!ground.empty()) {
+					Intersection saved_isect = m_isect, saved_full = m_full_isect;
+					m_isect = m_full_isect = ground;
+					fireWeaponAtWorldTarget(nullptr);
+					m_isect = saved_isect;
+					m_full_isect = saved_full;
+				}
+			}
 		}
 	}
 }
 
-static float computeRetailAttackHitChance(const Actor *attacker, const Actor *target,
-										  const SinglePlayerMode *sp, World &world,
-										  const LightingSystem &lighting, int aim_zone,
-										  bool prefer_burst) {
-	if(!attacker || !target)
-		return 0.05f;
-
-	const Weapon &weapon = attacker->inventory().weapon();
-	bool is_ranged = !weapon.isDummy() && weapon.hasRangedAttack();
-
-	int skill_idx = (int)SkillId::small_guns;
-	if(!is_ranged) {
-		WeaponClass wc = weapon.isDummy() ? WeaponClass::unarmed : weapon.classId();
-		skill_idx = (wc == WeaponClass::unarmed) ? (int)SkillId::unarmed : (int)SkillId::melee;
-	} else {
-		auto modes = weapon.attackModes();
-		if((modes & AttackMode::throwing) && !(modes & (AttackMode::single | AttackMode::burst))) {
-			skill_idx = (int)SkillId::throwing;
+bool Controller::handleVehicleCtrlClick(Actor *actor) {
+	Segment3F ray(m_screen_ray.origin(), m_screen_ray.at(2048.0f));
+	Intersection ground = m_viewer.trace(ray, {Flags::walkable_tile, m_actor_ref});
+	if(ground.empty() || !(ground.distance() < (float)inf))
+		return false;
+	float3 gpos = m_screen_ray.at(ground.distance());
+	if(auto *sp = singlePlayerMode()) {
+		const auto &vs = sp->vehicleState();
+		const auto *rpg = sp->activeSoldierRPG();
+		if(vs.active && !(rpg && rpg->in_vehicle))
+			return false;
+		if(rpg && rpg->in_vehicle) {
+			float3 vpos;
+			if(vs.active && sp->vehicleWorldPos(vpos) && distance(gpos.xz(), vpos.xz()) <= 40.0f) {
+				sp->boardNearbyVehicle(); // the squad gets out
+				return true;
+			}
+			return false;
+		}
+		EntityRef zone;
+		float3 center;
+		if(!sp->vehicleAt(gpos, 14.0f, zone, center))
+			return false;
+		if(distance(actor->pos().xz(), center.xz()) <= 24.0f) {
+			sp->boardNearbyVehicle();
 		} else {
-			string wid = toLowerCopy(weapon.id());
-			string aid = toLowerCopy(weapon.proto().ammo_class_id);
-			WeaponClass wc = weapon.classId();
-			if(wid.find("laser") != string::npos || wid.find("plasma") != string::npos ||
-			   wid.find("pulse") != string::npos || aid.find("fusion") != string::npos ||
-			   aid.find("micro") != string::npos) {
-				skill_idx = (int)SkillId::energy_weapons;
-			} else if(wc == WeaponClass::heavy || wc == WeaponClass::minigun ||
-					  wc == WeaponClass::rocket) {
-				skill_idx = (int)SkillId::big_guns;
-			} else {
-				skill_idx = (int)SkillId::small_guns;
+			m_pending_vehicle_board = true;
+			m_world->sendOrder(new MoveOrder(int3(center), true), m_actor_ref);
+		}
+		return true;
+	}
+	if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
+		for(const auto &rv : dm->activeVehicles())
+			if(rv.client_id == actor->clientId() && distance(gpos.xz(), rv.pos.xz()) <= 40.0f) {
+				dm->dismountClientVehicle(rv.client_id);
+				return true;
 			}
-		}
 	}
-
-	float base_skill = 65.0f;
-	float per_val = 6.0f;
-	if(sp) {
-		if(const SoldierRPG *rpg = sp->soldierRPGForEntity(attacker->ref())) {
-			base_skill = float(rpg->skills[clamp(skill_idx, 0, SoldierRPG::skill_count - 1)]);
-			per_val = float(rpg->per);
-		}
-	} else {
-		base_skill = 65.0f + clamp(weapon.proto().accuracy, 0.0f, 1.0f) * 20.0f;
-	}
-
-	// Base chance from weapon skill + weapon inherent accuracy bonus
-	float chance = base_skill + (clamp(weapon.proto().accuracy, 0.0f, 1.0f) - 0.5f) * 16.0f;
-
-	// Distance penalty (Perception offsets range falloff)
-	float dist = distance(attacker->pos().xz(), target->pos().xz());
-	if(is_ranged) {
-		float max_range = max(12.0f, weapon.proto().ranged_range);
-		float eff_dist = max(0.0f, dist - max(0.0f, per_val - 2.0f) * 2.5f);
-		float dist_pen = eff_dist * 1.15f;
-		if(dist > max_range)
-			dist_pen += (dist - max_range) * 2.5f;
-		chance -= dist_pen;
-	} else {
-		float mrange = max(3.5f, weapon.proto().melee_range);
-		if(dist > mrange)
-			chance -= (dist - mrange) * 1.2f;
-	}
-
-	// Attacker & target stance modifiers
-	if(attacker->stance() == Stance::prone)
-		chance += 12.0f;
-	else if(attacker->stance() == Stance::crouch)
-		chance += 6.0f;
-	if(target->stance() == Stance::prone)
-		chance -= 12.0f;
-	else if(target->stance() == Stance::crouch)
-		chance -= 6.0f;
-
-	// Target Armor Class
-	chance -= float(max(0, target->armorClass())) * 0.5f;
-
-	// Cover / Line-of-sight obstruction penalty
-	if(is_ranged) {
-		FBox abox = attacker->boundingBox();
-		FBox tbox = target->boundingBox();
-		float3 eye = abox.center() + float3(0.0f, max(0.5f, abox.height() * 0.25f), 0.0f);
-		float3 aim_pt = tbox.center();
-		float seg_len = distance(eye, aim_pt);
-		if(seg_len > 1.5f) {
-			Intersection hit = world.trace(Segment3F(eye, aim_pt),
-										   {Flags::wall_tile | Flags::door, attacker->ref()});
-			if(!hit.empty() && hit.distance() < seg_len - 1.0f) {
-				const Door *door = world.refEntity<Door>(hit);
-				if(!door || !door->isOpened())
-					chance -= 25.0f;
-			}
-		}
-	}
-
-	// Darkness penalty from ambient lighting
-	FColor amb = lighting.sampleAmbient();
-	float luma = 0.299f * amb.r + 0.587f * amb.g + 0.114f * amb.b;
-	if(luma < 0.85f)
-		chance -= (0.85f - luma) * 25.0f;
-
-	// Aimed shot & burst modifiers
-	switch(aim_zone) {
-	case 1: // Head
-		chance -= 20.0f;
-		break;
-	case 2: // Eyes
-		chance -= 35.0f;
-		break;
-	case 3: // Arms
-	case 4: // Legs
-		chance -= 15.0f;
-		break;
-	case 5: // Groin
-		chance -= 20.0f;
-		break;
-	default:
-		break;
-	}
-	if(is_ranged && prefer_burst && (weapon.attackModes() & AttackMode::burst))
-		chance -= 10.0f;
-
-	return clamp(chance, 5.0f, 95.0f) / 100.0f;
+	return false;
 }
 
 void Controller::update(double time_diff) {
+	if(m_cursor_mode != CursorMode::attack)
+		m_attack_hand = -1; // useHand1 / useHand2 arm only the attack cursor they open
+	hud::HudInventory::s_item_skill_target = m_cursor_mode == CursorMode::skill_target &&
+										m_active_skill_id == 13;
+	updateSaveShot(time_diff);
 	updatePC();
+	// MP game end: the in-world won / failed line, then the end screen picture
+	if(auto *dmode = dynamic_cast<const DeathMatch *>(m_game_mode); dmode && dmode->isMatchOver())
+		m_mp_end_elapsed += time_diff;
+	else
+		m_mp_end_elapsed = 0.0;
+	// MP steal window: the server caught the thief (its caught counter moved on)
+	if(m_hub_modal == HubModal::loot_transfer && m_loot_steal)
+		if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+		   dmc && dmc->stealCaughtCount() != m_steal_caught_seen)
+			closeHubModal();
+	updateRetailCombatText(time_diff);
+	updateGameSetup(time_diff);
+	updateMpScreens(time_diff);
+	if(m_hub_modal == HubModal::world_map && !m_travel_active)
+		updateWorldMapScroll(time_diff);
 
 	auto resolution = m_gfx_device.window_ref->size();
 	if(resolution != m_last_viewport_size && resolution.x > 0 && resolution.y > 0) {
@@ -6244,6 +5406,24 @@ void Controller::update(double time_diff) {
 			float3 listener_pos = mid_ray.at(isect.distance());
 			audio::setListener(listener_pos, float3(0, 0, 0), normalize(float3(-1, 0, -1)));
 		}
+	}
+
+	if(auto *sp_gui = singlePlayerMode()) {
+		// Feeds the retail "Gui Open" trigger condition (tut1 Loot / Char / Inv screens)
+		string gui, other;
+		if(m_hub_modal == HubModal::loot_transfer) {
+			gui = "Loot";
+			if(auto *cont = m_world->refEntity<Container>(m_loot_target_ref))
+				other = cont->tag();
+			else if(auto *dead = m_world->refEntity<Actor>(m_loot_target_ref))
+				other = dead->tag();
+		} else if(m_hub_modal == HubModal::char_sheet ||
+				  (m_hud && m_hud->selectedLayer() == hud::layer_character)) {
+			gui = "Char";
+		} else if(m_hud && m_hud->selectedLayer() == hud::layer_inventory) {
+			gui = "Inv";
+		}
+		sp_gui->setOpenGui(std::move(gui), std::move(other));
 	}
 
 	if(actor && actor->isDead())
@@ -6266,11 +5446,22 @@ void Controller::update(double time_diff) {
 	if(m_hud)
 		m_hud->setPreferBurst(m_prefer_burst);
 
+	// Standalone retail tutorials: once finished (and the dialogues are closed), back to the menu
+	if(auto *sp = singlePlayerMode(); sp && !m_is_exiting && sp->returnToMenuRequested() &&
+	   !m_dialogue_open && !sp->isDebriefPending() && m_hub_modal == HubModal::none &&
+	   !m_video_player.isPlaying())
+		m_is_exiting = 1;
+
 	if(!m_is_exiting) {
 		for(auto event : m_gfx_device.window_ref->inputEvents())
 			onInput(event);
-		if(!m_is_exiting)
-			m_is_exiting = m_hud->exitRequested();
+		if(!m_is_exiting && m_hud->exitRequested()) {
+			// Manual p.23: EXIT TO MAIN must be confirmed (WarningBox, menu_quit text)
+			int req = m_hud->exitRequested();
+			m_hud->clearExitRequest();
+			openWarningBox(locale::get("menu_quit", "Are you sure you want to quit?"),
+						   [this, req]() { m_is_exiting = req; });
+		}
 	}
 
 	if(auto *sp = singlePlayerMode(); sp && sp->hasPendingCameraTarget()) {
@@ -6281,7 +5472,7 @@ void Controller::update(double time_diff) {
 	// Smooth camera panning with Arrow keys or screen-edge cursor when no modal/dialogue is active
 	{
 		bool can_pan = !m_video_player.isPlaying() && m_hub_modal == HubModal::none &&
-					   !m_dialogue_open && !m_mp_chat_open;
+					   !m_dialogue_open && !m_mp_chat_open && !m_game_setup.open;
 		if(const auto *sp = singlePlayerMode();
 		   sp && (sp->isDebriefPending() || sp->isMissionFailed()))
 			can_pan = false;
@@ -6317,7 +5508,7 @@ void Controller::update(double time_diff) {
 
 			if(pan.x != 0.0f || pan.y != 0.0f) {
 				pan = float2(clamp(pan.x, -1.0f, 1.0f), clamp(pan.y, -1.0f, 1.0f));
-				constexpr float pan_speed = 650.0f;
+				float pan_speed = 650.0f;
 				float step = pan_speed * float(min(time_diff, 0.1));
 				m_view_pos += int2(int(std::round(pan.x * step)), int(std::round(pan.y * step)));
 			}
@@ -6348,10 +5539,18 @@ void Controller::update(double time_diff) {
 		}
 		if(!alive_refs.empty())
 			trySetSpectators(m_viewer, alive_refs);
+	} else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode)) {
+		// MP line of sight: squad / team shared vision or off (catalogue §6.3)
+		vector<EntityRef> vision;
+		bool limited = dm->visionRefs(vision);
+		m_viewer.setSeeAll(!limited);
+		if(limited && !vision.empty())
+			trySetSpectators(m_viewer, vision);
 	}
 
 	if(m_video_player.isPlaying())
 		m_video_player.update(time_diff);
+	updateMediaQueues();
 
 	updateBackgroundMusic(time_diff);
 
@@ -6367,6 +5566,14 @@ void Controller::update(double time_diff) {
 	if(uint32_t rev = hud::HudOptions::keybindRevision(); rev != m_keybind_revision) {
 		m_keybind_revision = rev;
 		m_config = Config("game");
+		applyDisplayMode(m_gfx_device); // Display tab DISPLAY MODE (options DONE)
+	}
+	// Retail Turn Based (Off/Individual/Squad) and Fast Turn Based game options.
+	if(auto *sp_opts = singlePlayerMode(); sp_opts && m_config.turn_based_mode != m_applied_tb_mode) {
+		m_applied_tb_mode = m_config.turn_based_mode;
+		sp_opts->setTurnBasedOptions(m_config.turn_based_mode, m_config.fast_turn_based);
+	} else if(sp_opts && sp_opts->fastTurnBased() != m_config.fast_turn_based) {
+		sp_opts->setTurnBasedOptions(sp_opts->turnBasedPreference(), m_config.fast_turn_based);
 	}
 
 	// Dynamic lighting & spatial ambient emitter update
@@ -6374,6 +5581,8 @@ void Controller::update(double time_diff) {
 		float dt = float(min(time_diff, 0.1));
 		if(singlePlayerMode())
 			m_lighting.setTimeOfDay(SinglePlayerMode::campaignState().campaign_hours);
+		else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode))
+			m_lighting.setTimeOfDay(dm->lightingHour()); // net.timeOfDay (§6.3)
 		m_lighting.tick(dt);
 
 		float3 listener_pos(0.0f, 0.0f, 0.0f);
@@ -6480,59 +5689,53 @@ void Controller::update(double time_diff) {
 	if(m_travel_active) {
 		auto *sp = singlePlayerMode();
 		float dt = float(time_diff);
-		if(sp)
-			sp->consumeWorldMapFuel(dt * 4.0f);
 		int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
-		int from_i = clamp(m_travel_from_idx, 0, s_world_map_nodes_per_page - 1);
-		int to_i = clamp(m_travel_to_idx, 0, s_world_map_nodes_per_page - 1);
-		float2 p0(s_world_map_pages[page][from_i].nx, s_world_map_pages[page][from_i].ny);
-		float2 p1(s_world_map_pages[page][to_i].nx, s_world_map_pages[page][to_i].ny);
-		float2 cur_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
-		revealWorldFogAround(m_world_map_page, cur_pos);
-		game::WorldTerrain terrain = game::sampleTerrain(cur_pos);
-		m_travel_progress += (dt / 0.7f) * game::terrainSpeedMult(terrain);
-		if(m_travel_progress >= 0.5f && !m_travel_encounter_checked) {
-			m_travel_encounter_checked = true;
-			string sp_title, sp_desc, enc_map;
-			if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
+		float2 cur_px = lerp(m_travel_from_px, m_travel_to_px, clamp(m_travel_progress, 0.0f, 1.0f));
+		revealWorldFogAround(m_world_map_page, worldMapPxToPageNorm(page, cur_px));
+		// Retail per-frame travel (SinglePlayerMode::worldMapTravelAdvance, BOS.exe 0x6ba780):
+		// the squad moves 52.5 * V * T px per second and rolls encounters every frame
+		bool arrived = !sp;
+		if(m_wm_flash) {
+			// 0x6bcaa0: the squad icon flashes for 7 ticks of 180 ms, then the encounter runs
+			m_wm_flash_time += dt;
+			if(retailEncounterFlashDone(m_wm_flash_time)) {
+				m_wm_flash = false;
 				m_travel_active = false;
-				if(!enc_map.empty() && !mapFileExists(enc_map))
-					enc_map.clear();
-				m_dialogue_launch_map = enc_map;
-				showDialogue(std::move(sp_title), std::move(sp_desc));
-			} else {
-				auto enc_maps = discoverRandomEncounterMaps();
-				string regional = sp ? sp->pickRegionalRandomEncounter() : string();
-				if(!regional.empty() && !mapFileExists(regional))
-					regional.clear();
-				if(!regional.empty() || !enc_maps.empty()) {
-					int outdoorsman = 0;
-					if(sp) {
-						if(auto *rpg = asPtr(sp->activeSoldierRPG())) {
-							for(int i = 0; i < rpg->skill_count; i++) {
-								if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") !=
-								   string::npos) {
-									outdoorsman = rpg->skills[i];
-									break;
-								}
-							}
-						}
-					}
-					float terrain_rate = game::terrainEncounterRate(terrain);
-					float enc_chance =
-						clamp(0.25f * terrain_rate - float(outdoorsman) * 0.002f, 0.04f, 0.45f);
-					float roll = float(rand() % 1000) / 1000.0f;
-					if(roll < enc_chance) {
-						m_encounter_map =
-							!regional.empty() ? regional : enc_maps[rand() % enc_maps.size()];
-						m_travel_active = false;
-						m_hub_modal = HubModal::encounter_prompt;
-						m_modal_status.clear();
-					}
+				m_encounter_map = m_wm_flash_map;
+				if(m_wm_flash_ask && !m_wm_flash_special) {
+					m_hub_modal = HubModal::encounter_prompt;
+					m_encounter_label = m_wm_flash_label;
+				} else {
+					closeHubModal();
+					m_requested_map = m_wm_flash_map;
 				}
 			}
+		} else if(sp) {
+			auto travel = sp->worldMapTravelAdvance(dt);
+			m_travel_progress = travel.progress;
+			arrived = travel.arrived;
+			if(travel.stopped) {
+				// Impassable terrain: retail stops the squad there; FreeFT keeps it at the origin
+				m_travel_active = false;
+				m_travel_progress = 0.0f;
+				m_travel_target_map.clear();
+				m_modal_status = "The way is blocked.";
+			} else if(travel.enc.fired) {
+				// The squad stops and its icon flashes (0x6bb06f), specials and forces alike
+				auto &enc = travel.enc;
+				m_wm_flash = true;
+				m_wm_flash_time = 0.0f;
+				m_wm_flash_special = enc.special;
+				m_wm_flash_ask = enc.ask;
+				m_wm_flash_map = enc.map;
+				m_wm_flash_label = enc.label;
+			}
 		}
-		if(m_travel_active && m_travel_progress >= 1.0f) {
+		if(m_wm_flash)
+			arrived = false;
+		else if(m_travel_active && arrived)
+			m_travel_progress = 1.0f;
+		if(m_travel_active && !m_wm_flash && m_travel_progress >= 1.0f) {
 			m_travel_progress = 1.0f;
 			m_travel_active = false;
 			m_travel_encounter_checked = false;
@@ -6540,97 +5743,6 @@ void Controller::update(double time_diff) {
 			m_requested_map = m_travel_target_map;
 			m_travel_target_map.clear();
 		}
-	} else if(m_hub_modal == HubModal::world_map && m_world_free_roam) {
-		float2 delta = m_free_roam_target - m_free_roam_pos;
-		float dist = distance(m_free_roam_target, m_free_roam_pos);
-		auto *sp = singlePlayerMode();
-		const auto &state = SinglePlayerMode::campaignState();
-		string veh_low = toLowerCopy(state.vehicle);
-		bool has_vehicle = veh_low.find("hummer") != string::npos ||
-						   veh_low.find("armored") != string::npos ||
-						   veh_low.find("apc") != string::npos ||
-						   veh_low.find("buggy") != string::npos ||
-						   veh_low.find("scouter") != string::npos ||
-						   veh_low.find("tank") != string::npos ||
-						   veh_low.find("nuke") != string::npos;
-		game::WorldTerrain terrain = game::sampleTerrain(m_free_roam_pos);
-		float terrain_mult = game::terrainSpeedMult(terrain);
-		float speed = (has_vehicle ? 0.28f : 0.14f) * terrain_mult;
-
-		if(dist > 0.002f) {
-			float step = min(dist, speed * float(time_diff));
-			if(sp) {
-				bool had_fuel = sp->consumeWorldMapFuel(step * 40.0f);
-				if(has_vehicle && !had_fuel) {
-					speed = 0.14f * terrain_mult;
-					step = min(dist, speed * float(time_diff));
-					m_modal_status = "Out of fuel! Moving on foot (refuel at Bunker Mechanic).";
-				}
-			}
-			m_free_roam_pos += (delta / dist) * step;
-			m_free_roam_pos.x = clamp(m_free_roam_pos.x, 0.05f, 0.75f);
-			m_free_roam_pos.y = clamp(m_free_roam_pos.y, 0.08f, 0.92f);
-			revealWorldFogAround(m_world_map_page, m_free_roam_pos);
-			m_free_roam_enc_dist += step;
-
-			if(m_free_roam_enc_dist >= 0.16f) {
-				m_free_roam_enc_dist = 0.0f;
-				string sp_title, sp_desc, enc_map;
-				if(sp && sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
-					m_free_roam_target = m_free_roam_pos;
-					if(!enc_map.empty() && !mapFileExists(enc_map))
-						enc_map.clear();
-					m_dialogue_launch_map = enc_map;
-					showDialogue(std::move(sp_title), std::move(sp_desc));
-				} else {
-					auto enc_maps = discoverRandomEncounterMaps();
-					string regional = sp ? sp->pickRegionalRandomEncounter() : string();
-					if(!regional.empty() && !mapFileExists(regional))
-						regional.clear();
-					if(!regional.empty() || !enc_maps.empty()) {
-						int outdoorsman = 0;
-						if(sp) {
-							if(auto *rpg = asPtr(sp->activeSoldierRPG())) {
-								for(int i = 0; i < rpg->skill_count; i++) {
-									if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") !=
-									   string::npos) {
-										outdoorsman = rpg->skills[i];
-										break;
-									}
-								}
-							}
-						}
-						float terrain_rate = game::terrainEncounterRate(terrain);
-						float enc_chance =
-							clamp(0.25f * terrain_rate - float(outdoorsman) * 0.002f, 0.04f, 0.45f);
-						float roll = float(rand() % 1000) / 1000.0f;
-						if(roll < enc_chance) {
-							m_free_roam_target = m_free_roam_pos;
-							m_travel_target_map.clear();
-							m_encounter_map = !regional.empty() ?
-												  regional :
-												  enc_maps[rand() % enc_maps.size()];
-							m_hub_modal = HubModal::encounter_prompt;
-							m_modal_status.clear();
-						}
-					}
-				}
-			}
-		}
-
-		// Snap/highlight nearest node if within proximity
-		int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
-		int best_node = -1;
-		float best_dist = 0.065f;
-		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			float2 npos(s_world_map_pages[page][i].nx, s_world_map_pages[page][i].ny);
-			float d = distance(npos, m_free_roam_pos);
-			if(d < best_dist) {
-				best_dist = d;
-				best_node = i;
-			}
-		}
-		m_free_roam_near_node = best_node;
 	}
 
 	if(m_hud_toast_timer > 0.0f) {
@@ -6644,23 +5756,24 @@ void Controller::update(double time_diff) {
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
 		centerCameraOnPC();
-	if(m_hud->consumeCharSheetRequest() && singlePlayerMode()) {
+	if(m_hud->consumeCharSheetRequest() &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		if(m_hub_modal == HubModal::char_sheet)
 			closeHubModal();
 		else
 			openHubModal(HubModal::char_sheet);
 	}
 	if(m_hud->consumeSaveGameRequest() && singlePlayerMode())
-		openHubModal(HubModal::save_slots);
+		openSaveScreen(false);
 	if(m_hud->consumeLoadGameRequest() && singlePlayerMode())
-		openHubModal(HubModal::save_slots);
+		openSaveScreen(true);
 	if(m_hud->consumePipboyRequest() && singlePlayerMode()) {
 		if(m_dialogue_open) {
 			dismissDialogue();
 		} else {
 			m_pipboy_is_premission = false;
 			if(isBunkerMap())
-				triggerBunkerBriefing();
+				openGeneralPipboy();
 			else {
 				// Open current mission Pip-Boy briefing / objectives overview
 				string title = "PIP-BOY 2000 B.E. - MISSION BRIEFING";
@@ -6692,8 +5805,13 @@ void Controller::update(double time_diff) {
 				showDialogue(title, body);
 			}
 		}
+		// keys.cfg M = {pipboyMap}: open straight on the MAP tab
+		if(m_pending_pipboy_tab >= 0 && m_dialogue_open)
+			m_pipboy_tab = m_pending_pipboy_tab;
+		m_pending_pipboy_tab = -1;
 	}
-	if(m_hud->consumeSkilldexRequest() && singlePlayerMode()) {
+	if(m_hud->consumeSkilldexRequest() &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		if(m_hub_modal == HubModal::skilldex)
 			closeHubModal();
 		else
@@ -6702,19 +5820,56 @@ void Controller::update(double time_diff) {
 	if(m_hud->consumeToggleRadarRequest()) {
 		m_show_radar_in_crt = !m_show_radar_in_crt;
 	}
+	if(!hud::HudInventory::s_notice.empty()) { // e.g. armour refused by CanUseItem
+		showHudNotification(hud::HudInventory::s_notice);
+		hud::HudInventory::s_notice.clear();
+	}
 	{
 		game::Item used_item;
-		if(m_hud->consumeUseItemRequest(used_item) && singlePlayerMode()) {
+		auto *use_dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+		if(use_dmc && m_hud->consumeUseItemRequest(used_item)) {
+			// MP: a chem / drink / food / book / stimpak used straight from the backpack, as SP;
+			// the server runs it (DeathMatchServer::useMpBackpackItem -> useMpConsumable)
+			const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+			int idx = actor && !used_item.isDummy() && used_item.type() == ItemType::other ?
+						  actor->inventory().find(used_item) :
+						  -1;
+			if(idx != -1) {
+				if(auto why = actor->retailCanUse(used_item, RetailUseParams::not_held);
+				   why != RetailUseReason::ok)
+					showHudNotification(
+						locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
+				else
+					use_dmc->sendUseBackpackItem(actor->ref(), idx, used_item.proto().id);
+			}
+		} else if(m_hud->consumeUseItemRequest(used_item) && singlePlayerMode()) {
 			auto *sp = singlePlayerMode();
 			EntityRef pc_ref = m_pc_controller ? m_pc_controller->pc().entityRef() : EntityRef();
 			Actor *actor = pc_ref ? m_world->refEntity<Actor>(pc_ref) : nullptr;
-			if(actor && !used_item.isDummy()) {
+			if(actor && !used_item.isDummy() && m_cursor_mode == CursorMode::skill_target &&
+			   m_active_skill_id == 13) {
+				// Skilldex Repair, then a click on a carried item (retail item Repair 0x5c2730)
+				m_cursor_mode = CursorMode::move;
+				m_active_skill_id = -1;
+				string msg = sp->repairItem(actor, used_item);
+				if(!msg.empty())
+					showHudNotification(msg);
+			} else if(auto why = actor && !used_item.isDummy() ?
+									 actor->retailCanUse(used_item, RetailUseParams::not_held) :
+									 RetailUseReason::ok;
+					  why != RetailUseReason::ok) {
+				// Retail use-item command 0x548c40: CanUseItem (vfunc 0x570) refuses it
+				showHudNotification(locale::get(retailUseReasonKey(why), retailUseReasonText(why)));
+			} else if(actor && !used_item.isDummy()) {
 				string iname = used_item.name();
 				string low = iname;
 				for(char &c : low)
 					c = (char)std::tolower((unsigned char)c);
-				bool ok = false;
-				if(low.find("stimpak") != string::npos || low.find("stimpack") != string::npos)
+				bool ok = false, handled = false;
+				// Retail data-driven items first (timed chems, books, traps)
+				ok = sp->useRetailItem(actor, used_item, handled);
+				if(handled) {
+				} else if(low.find("stimpak") != string::npos || low.find("stimpack") != string::npos)
 					ok = sp->useStimpak(actor);
 				else
 					ok = sp->useUtilityItem(actor);
@@ -6724,7 +5879,8 @@ void Controller::update(double time_diff) {
 		}
 	}
 	// Complete walk-then-skill once actor arrives near target entity
-	if(m_pending_skill_target_ref && m_hub_modal == HubModal::none && singlePlayerMode()) {
+	if(m_pending_skill_target_ref && m_hub_modal == HubModal::none &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		const Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
 		Entity *tgt = m_world->refEntity(m_pending_skill_target_ref);
 		if(!pc_act || pc_act->isDead() || !tgt) {
@@ -6735,6 +5891,49 @@ void Controller::update(double time_diff) {
 			m_pending_skill_target_ref = EntityRef();
 			m_pending_skill_id = -1;
 			executeTargetedSkill(sid, tgt);
+		}
+	}
+	// Complete walk-then-repair once the actor reaches the squad's vehicle
+	if(m_pending_vehicle_repair && m_hub_modal == HubModal::none) {
+		auto *sp = singlePlayerMode();
+		Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
+		float3 vpos;
+		if(!sp || !pc_act || pc_act->isDead() || !sp->vehicleZonePos(m_pending_repair_zone, vpos)) {
+			m_pending_vehicle_repair = false;
+		} else if(distance(pc_act->pos().xz(), vpos.xz()) <= 24.0f) {
+			m_pending_vehicle_repair = false;
+			string msg = sp->repairVehicle(pc_act, m_pending_repair_zone);
+			if(!msg.empty())
+				showHudNotification(msg);
+		} else if(pc_act->currentOrder() == OrderTypeId::idle) {
+			m_pending_vehicle_repair = false; // could not get there
+		}
+	}
+	// Manual p. 26: "Access the inventory of a vehicle by clicking INV of a character in the
+	// vehicle"
+	if(auto *sp = singlePlayerMode(); sp && m_hud->selectedLayer() == hud::layer_inventory &&
+	   m_hub_modal == HubModal::none && sp->vehicleState().active)
+		if(const auto *rpg = sp->activeSoldierRPG(); rpg && rpg->in_vehicle) {
+			// BOS.exe 0x476870: INV of an actor whose vehicle handle (+0x193) is set opens the
+			// Loot window (mode 4) with the vehicle as the container
+			m_hud->showLayer(hud::layer_inventory);
+			m_loot_target_ref = EntityRef();
+			openHubModal(HubModal::loot_transfer);
+			m_loot_vehicle = true;
+		}
+	// Complete walk-then-board (Ctrl+LMB on a vehicle out of reach)
+	if(m_pending_vehicle_board) {
+		auto *sp = singlePlayerMode();
+		Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
+		EntityRef zone;
+		float3 vpos;
+		if(!sp || !pc_act || pc_act->isDead() || m_hub_modal != HubModal::none) {
+			m_pending_vehicle_board = false;
+		} else if(sp->vehicleAt(pc_act->pos(), 24.0f, zone, vpos)) {
+			m_pending_vehicle_board = false;
+			sp->boardNearbyVehicle();
+		} else if(pc_act->currentOrder() == OrderTypeId::idle) {
+			m_pending_vehicle_board = false;
 		}
 	}
 	// Complete walk-then-loot once actor arrives near corpse or container
@@ -6749,6 +5948,16 @@ void Controller::update(double time_diff) {
 			openHubModal(HubModal::loot_transfer);
 		}
 	}
+	if(int hand = m_hud->consumeUseHandRequest(); hand >= 0) {
+		if(auto *sp = singlePlayerMode()) {
+			if(const auto *pc = sp->pcAt(sp->activePCIndex()))
+				if(Actor *actor = m_world->refEntity<Actor>(pc->entityRef()))
+					useHandItem(actor, hand);
+		} else if(dynamic_cast<DeathMatchClient *>(m_game_mode)) {
+			if(Actor *actor = m_world->refEntity<Actor>(m_actor_ref))
+				useHandItem(actor, hand);
+		}
+	}
 	if(m_hud->consumeSwapHandsRequest() && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
 			if(const auto *pc = sp->pcAt(sp->activePCIndex())) {
@@ -6759,15 +5968,12 @@ void Controller::update(double time_diff) {
 	}
 	int req_ai_stance = -1;
 	if(m_hud->consumeAiStanceRequest(req_ai_stance)) {
-		if(auto *sp = singlePlayerMode()) {
-			SquadStance st = req_ai_stance == 0 ? SquadStance::aggressive :
-							 req_ai_stance == 1 ? SquadStance::defensive :
-												  SquadStance::follow;
-			sp->setSquadStance(st);
-			showHudNotification(
-				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
-		}
+		// HUD sentry buttons: 0 = Off, 1 = Defensive, 2 = Aggressive (retail order)
+		if(singlePlayerMode())
+			retailSetSentry(clamp(req_ai_stance, 0, 2));
 	}
+	if(m_hud->consumeSentryThresholdRequest() && singlePlayerMode())
+		retailCycleSentryThreshold();
 	m_target_info->update(time_diff);
 
 	if(GameMode *game_mode = m_world->gameMode()) {
@@ -6791,20 +5997,17 @@ void Controller::update(double time_diff) {
 			} else if(toast.starts_with("Objective Complete: ")) {
 				string key = toast.substr(20);
 				toast = "Objective Complete: " + lookupLocale(key, key);
-			} else if(toast.starts_with("[Radio] ")) {
-				size_t colon = toast.rfind(": ");
-				if(colon != string::npos && colon + 2 < toast.size()) {
-					string key = toast.substr(colon + 2);
-					toast = toast.substr(0, colon + 2) + lookupLocale(key, key);
-				}
 			} else if(toast.find(' ') == string::npos && toast.find('_') != string::npos) {
-				toast = lookupLocale(toast, toast);
+				string key = resolveSpeechNodeKey(toast);
+				playKeyVoiceover(key); // Mxx_SUCCESSx, TUT2x_BEGIN/SUCCESS/FAILURE...
+				toast = lookupLocale(key, key);
 			}
 			showHudNotification(std::move(toast));
 		}
+		takeTriggerUiRequests();
 		string pending_movie = tryConsumePendingMovie(sp->triggerVM());
 		if(!pending_movie.empty())
-			playMovie(pending_movie);
+			playMovie(pending_movie, true);
 		string pending_gui = sp->consumePendingGuiOpen();
 		if(!pending_gui.empty()) {
 			string low_gui = toLowerCopy(pending_gui);
@@ -6813,11 +6016,9 @@ void Controller::update(double time_diff) {
 			else if(low_gui.find("merchant") != string::npos ||
 					low_gui.find("barter") != string::npos ||
 					low_gui.find("quartermaster") != string::npos)
-				openHubModal(HubModal::merchant);
+				openBarter(EntityRef(), false);
 			else if(low_gui.find("recruit") != string::npos)
 				openHubModal(HubModal::recruit);
-			else if(low_gui.find("mechanic") != string::npos)
-				openHubModal(HubModal::mechanic);
 		}
 	} else if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
 		static const DeathMatch *s_chat_dm = nullptr;
@@ -6893,9 +6094,13 @@ void Controller::update(double time_diff) {
 				int cur_aim = m_aim_zone;
 				if(const auto *sp = singlePlayerMode())
 					cur_aim = sp->aimZone(actor);
-				hit_chance = computeRetailAttackHitChance(actor, hover_actor, singlePlayerMode(),
-														  *m_world, m_lighting, cur_aim,
-														  m_prefer_burst);
+				// Same retail roll the attack uses (Actor::retailHitChance, catalogue §3.3).
+				bool burst = m_prefer_burst && weapon.hasRangedAttack() &&
+							 (weapon.attackModes() & AttackMode::burst);
+				hit_chance = actor->retailHitChance(weapon, hover_actor, burst, burst ? 0 : cur_aim);
+				if(hit_chance > 0.0f && singlePlayerMode() &&
+				   actor->estimateHitChance(weapon, hover_actor) <= 0.0f)
+					hit_chance = 0.0f; // line of fire fully blocked
 			} else if(!m_isect.empty() && has_ranged_weapon) {
 				if(target_entity) {
 					hit_chance = actor->estimateHitChance(weapon, target_entity);
@@ -6903,7 +6108,7 @@ void Controller::update(double time_diff) {
 					FBox bbox = m_viewer.refBBox(m_isect);
 					hit_chance = actor->estimateHitChance(weapon, bbox);
 				}
-				hit_chance = clamp(hit_chance, 0.05f, 0.95f);
+				hit_chance = clamp(hit_chance, 0.0f, 0.95f);
 			}
 		}
 
@@ -6924,7 +6129,10 @@ void Controller::update(double time_diff) {
 
 		bool show_target_info = false;
 		bool is_sp_target = singlePlayerMode() != nullptr;
-		if(pc && target_actor) {
+		// Retail 0x4a2787 / 0x4a1580: a unit drawn only because the squad senses it (+0xb2
+		// 0x20, game/retail_visibility.h) gets no hover name and no hit %
+		bool hover_sensed = target_actor && m_viewer.isEntitySensedOnly(target_actor->ref());
+		if(pc && target_actor && !hover_sensed) {
 			auto pc_char = make_shared<Character>(pc->character());
 			float max_hp = target_actor->maxHitPoints() > 0 ?
 							   float(target_actor->maxHitPoints()) :
@@ -6949,14 +6157,14 @@ void Controller::update(double time_diff) {
 			m_target_tip.is_sp = is_sp_target;
 			m_target_tip.character = pc_char;
 			show_target_info = true;
-		} else if(target_actor && !target_actor->isDead()) {
+		} else if(target_actor && !target_actor->isDead() && !hover_sensed) {
 			string display_name = formatActorDisplayName(target_actor);
 			float max_hp = target_actor->maxHitPoints() > 0 ?
 							   float(target_actor->maxHitPoints()) :
 							   target_actor->proto().actor->hit_points;
 			float hp_frac = max_hp > 0.0f ? float(target_actor->hitPoints()) / max_hp : 0.0f;
 			int ac = is_sp_target ? target_actor->armorClass() : mp_kills;
-			int faction = is_sp_target ? (target_actor->factionId() == 0 ? 0 : 1) : mp_deaths;
+			int faction = is_sp_target ? squadRelation(*m_world, target_actor->factionId()) : mp_deaths;
 			m_target_info->setCharacter(nullptr);
 			m_target_info->setStats({target_actor->proto().id, -1, ac, faction});
 			m_target_info->setHealth(hp_frac);
@@ -6976,7 +6184,7 @@ void Controller::update(double time_diff) {
 			float max_hp = target_turret->proto().hit_points;
 			float hp_frac = max_hp > 0.0f ? float(target_turret->hitPoints()) / max_hp : 0.0f;
 			int ac = is_sp_target ? 10 : 0;
-			int faction = is_sp_target ? (target_turret->factionId() == 0 ? 0 : 1) : 0;
+			int faction = is_sp_target ? squadRelation(*m_world, target_turret->factionId()) : 0;
 			m_target_info->setCharacter(nullptr);
 			m_target_info->setStats({target_turret->proto().id, -1, ac, faction});
 			m_target_info->setHealth(hp_frac);
@@ -6998,7 +6206,7 @@ void Controller::update(double time_diff) {
 		bool is_hostile_hover = false;
 		if(hover_actor) {
 			if(singlePlayerMode()) {
-				is_hostile_hover = (hover_actor->factionId() != 0);
+				is_hostile_hover = m_world->factionsHostile(0, hover_actor->factionId());
 			} else {
 				const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
 				bool same_team = dm && dm->isTeamMode() && actor &&
@@ -7008,7 +6216,8 @@ void Controller::update(double time_diff) {
 			}
 		}
 		bool is_hostile_turret =
-			target_turret && !target_turret->isDead() && target_turret->factionId() != 0;
+			target_turret && !target_turret->isDead() &&
+			hostileToSquad(*m_world, target_turret->factionId());
 		bool is_destructible = target_entity && (target_entity->flags() & Flags::door);
 
 		bool show_actor_pct =
@@ -7019,8 +6228,9 @@ void Controller::update(double time_diff) {
 			actor && has_ranged_weapon &&
 			(is_hostile_turret || (m_cursor_mode == CursorMode::attack && is_destructible));
 
-		m_show_cursor_hit_chance = !hovering_dead_actor && (show_actor_pct || show_other_pct);
-		m_cursor_hit_chance = m_show_cursor_hit_chance ? clamp(hit_chance, 0.05f, 0.95f) : 0.0f;
+		m_show_cursor_hit_chance =
+			!hovering_dead_actor && !hover_sensed && (show_actor_pct || show_other_pct);
+		m_cursor_hit_chance = m_show_cursor_hit_chance ? clamp(hit_chance, 0.0f, 0.95f) : 0.0f;
 	}
 }
 
@@ -7043,12 +6253,28 @@ static string vehicleSpriteNameForType(const string &type) {
 	return type.empty() ? "" : ("Vehicles/" + type);
 }
 
+static bool addVehicleSprite(SceneRenderer &scene_renderer, const string &sprite_name,
+							 const float3 &pos, float dir_angle, float box_bottom);
+
+// Retail Tank: the hull (Vehicles/Tank) and its main weapon, entities/vehicles/
+// vehicletankturret.ent (class VehicleWeapon, "Attached" to the vehicle), drawn with
+// Vehicles/Tank Turret.spr at the vehicle's position (both sprites share the anchor: offsets
+// 149,257 / 149,255). The turret sorts above the 6-high hull.
 static bool tryAddVehicleSpriteToScene(SceneRenderer &scene_renderer, const string &vehicle_type,
-									   const float3 &pos, float dir_angle) {
+									   const float3 &pos, float dir_angle,
+									   float turret_angle = -1000.0f) {
 	string sprite_name = vehicleSpriteNameForType(vehicle_type);
 	if(sprite_name.empty())
 		return false;
+	bool ok = addVehicleSprite(scene_renderer, sprite_name, pos, dir_angle, 0.0f);
+	if(ok && sprite_name == "Vehicles/Tank")
+		addVehicleSprite(scene_renderer, "Vehicles/Tank Turret", pos,
+						 turret_angle > -999.0f ? turret_angle : dir_angle, 6.0f);
+	return ok;
+}
 
+static bool addVehicleSprite(SceneRenderer &scene_renderer, const string &sprite_name,
+							 const float3 &pos, float dir_angle, float box_bottom) {
 	std::error_code ec;
 	fs::path sp_path = fs::path("data/sprites") / (sprite_name + ".sprite");
 	fs::path res_sp_path =
@@ -7116,20 +6342,75 @@ static bool tryAddVehicleSpriteToScene(SceneRenderer &scene_renderer, const stri
 		return false;
 
 	int3 bsz = spr.bboxSize();
-	FBox bbox(float3(0.0f, 0.0f, 0.0f),
-			  float3(float(max(1, bsz.x)), float(max(1, bsz.y)), float(max(1, bsz.z))));
+	FBox bbox(float3(0.0f, box_bottom, 0.0f),
+			  float3(float(max(1, bsz.x)), max(box_bottom + 1.0f, float(max(1, bsz.y))),
+					 float(max(1, bsz.z))));
 	return scene_renderer.add(tex, rect, pos, bbox, ColorId::white, tex_rect, false);
 }
 
 void Controller::draw(Canvas2D &canvas) const {
 	auto viewport = canvas.viewport();
+	// Save pictures: the game view without the HUD, drawn off-screen (controller_save_load.cpp)
+	if(m_save_shot_requested)
+		submitSaveShot(canvas);
+	drawScene(canvas);
+	drawWorldOverlays(canvas);
+	drawDragSelectionBox(canvas);
+	drawCombatPopups(canvas);
+	drawHudLayers(canvas, viewport);
+}
+
+// Retail stores a picture of the game view with each save (<saveh> zar 280x165 + 128x76): the
+// map without the HUD (cropped to the view above the HUD bar), or the world map's terrain
+void Controller::submitSaveShot(Canvas2D &frame) const {
+	m_save_shot_requested = false;
+	Canvas2D shot(frame.viewport(), Orient2D::y_down);
+	float2 vp_size = float2(frame.viewport().size());
+	if(m_save_from_world_map || m_hub_modal == HubModal::world_map) {
+		drawWorldMapModal(shot);
+		// Retail renders the map widget at 600x375 shifted by (30, 100) (0x6bd1b0): panel
+		// (57, 124) - (657, 499), matched against r3_wm_first / the "R3 WorldMap after M1" save
+		FRect panel = worldMapPanelRect(vp_size);
+		m_save_shot_view = IRect(worldMapFramePx(panel, 57.0f, 124.0f, 657.0f, 499.0f));
+		m_save_shot_content = IRect(worldMapAreaRect(panel));
+	} else {
+		drawScene(shot);
+		// Retail renders 800x472 of the view off-screen (0x4c0090 / 0x6eabc0)
+		m_save_shot_view = retailSaveShotRect(frame.viewport().size(), 128, m_camera_zoom);
+		m_save_shot_content = {};
+	}
+	frame_capture::submit(std::move(shot));
+	m_save_shot_waiting = true;
+}
+
+void Controller::drawScene(Canvas2D &canvas) const {
+	auto viewport = canvas.viewport();
 	SceneRenderer scene_renderer(viewport, m_view_pos);
 	scene_renderer.setZoom(m_camera_zoom);
 	m_viewer.addToRender(scene_renderer);
 
-	if(const auto *sp = singlePlayerMode(); sp && sp->vehicleState().active) {
+	if(const auto *sp = singlePlayerMode()) {
+		// Retail draws every vehicle as its sprite: the squad's (moving) vehicle and the parked
+		// ones (map vehicles, the motor pool, the squad's vehicle once it is left)
 		const auto &vs = sp->vehicleState();
-		tryAddVehicleSpriteToScene(scene_renderer, vs.type, vs.pos, vs.dir_angle);
+		if(vs.active)
+			tryAddVehicleSpriteToScene(scene_renderer, vs.type, vs.pos, vs.dir_angle,
+									   sp->activeVehicleInstance().turret_angle);
+		const auto &camp = SinglePlayerMode::campaignState();
+		for(int n = 0; n < m_world->entityCount(); n++) {
+			const Trigger *trig = m_world->refEntity<Trigger>(n);
+			if(!trig || !trig->isActive() || trig->classId() != TriggerClassId::vehicle_zone)
+				continue;
+			bool squad_vehicle = trig->ref() == sp->parkedVehicleZone();
+			if(vs.active && squad_vehicle)
+				continue;
+			string vtype = !trig->tag().empty() ? SinglePlayerMode::canonicalVehicleType(trig->tag()) :
+												  camp.vehicle;
+			FBox bb = trig->boundingBox();
+			float angle = squad_vehicle ? vs.dir_angle : 0.0f;
+			tryAddVehicleSpriteToScene(scene_renderer, vtype,
+									   float3(bb.center().x, bb.min().y, bb.center().z), angle);
+		}
 	} else if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode)) {
 		for(const auto &rv : dm->activeVehicles())
 			tryAddVehicleSpriteToScene(scene_renderer, rv.type, rv.pos, rv.dir_angle);
@@ -7138,28 +6419,34 @@ void Controller::draw(Canvas2D &canvas) const {
 	scene_renderer.render(canvas);
 	drawLightingOverlay(canvas);
 	drawFogOfWar(canvas);
-	drawWorldOverlays(canvas);
-	drawDragSelectionBox(canvas);
+}
 
+void Controller::drawHudLayers(Canvas2D &canvas, IRect viewport) const {
+	// Squad tabs sit in the slot at the top of the HUD bar, so they go over it
 	m_hud->draw(canvas);
-	drawTargetTooltip(canvas);
 	drawSquadBar(canvas);
+	drawTargetTooltip(canvas);
 	drawCombatLog(canvas);
 	drawMpChatBar(canvas);
-	drawBunkerTopBar(canvas);
 	drawHudNotification(canvas);
 	drawTacticalPauseBadge(canvas);
 	drawEnemyTurnBanner(canvas);
+	drawSpeechWindow(canvas);
 	drawHubModal(canvas);
 	drawDialogueOverlay(canvas);
 	drawDebriefModal(canvas);
+	drawWorldTextWindow(canvas);
 	drawMissionFailedModal(canvas);
+	drawRetailUiOverlays(canvas);
+	m_tactical_cursor_drawn = false;
 	drawCursorIndicator(canvas);
 
 	if(m_video_player.isPlaying()) {
 		float2 vp_size = float2(viewport.size());
-		canvas.setMaterial({});
+		// Blended: the default material draws alpha colours opaque
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.94f));
+		canvas.setMaterial({});
 
 		float avail_w = max(160.0f, vp_size.x - 48.0f);
 		float avail_h = max(120.0f, vp_size.y - 72.0f);
@@ -7183,6 +6470,7 @@ void Controller::draw(Canvas2D &canvas) const {
 		auto shadow_color = (IColor)mulAlpha(ColorId::black, m_main_message.anim_time);
 		font.draw(canvas, rect, {text_color, shadow_color, HAlign::center}, m_main_message.text());
 	}
+	drawRetailPointer(canvas);
 }
 
 int2 Controller::mouseToWorldScreen(int2 mouse_pos) const {
@@ -7211,8 +6499,10 @@ void Controller::drawLightingOverlay(Canvas2D &canvas) const {
 		float darkness = clamp((1.0f - luma) * 0.42f, 0.0f, 0.34f);
 		FColor tint(clamp(amb.r * 0.25f, 0.0f, 0.2f), clamp(amb.g * 0.25f, 0.0f, 0.2f),
 					clamp(amb.b * 0.35f, 0.0f, 0.28f), darkness);
-		canvas.setMaterial({});
+		// Blended: the default material draws alpha colours opaque
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), tint);
+		canvas.setMaterial({});
 	}
 }
 
@@ -7308,7 +6598,7 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 			out_label = "STEAL";
 			return hud::TacticalCursor::steal;
 		}
-		if(target_actor->factionId() == 0 && !is_pc) {
+		if(!m_world->factionsHostile(0, target_actor->factionId()) && !is_pc) {
 			out_label = "TALK";
 			return hud::TacticalCursor::talk;
 		}
@@ -7361,13 +6651,9 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		float3 isect_pos = m_screen_ray.at(m_isect.distance());
 		if(sp && sp->vehicleState().active &&
 		   distance(isect_pos.xz(), sp->vehicleState().pos.xz()) < 14.0f) {
-			if(sp->vehicleState().passenger_pcs.empty() &&
-			   sp->vehicleState().hp < sp->vehicleState().max_hp) {
-				out_label = "REPAIR";
-				return hud::TacticalCursor::repair;
-			}
+			// The squad rides in this vehicle: retail vehicleOut cursor (Ctrl+LMB gets out)
 			out_label = "VEHICLE";
-			return hud::TacticalCursor::vehicle;
+			return hud::TacticalCursor::vehicle_out;
 		}
 
 		for(int n = 0; n < m_world->entityCount(); n++) {
@@ -7389,18 +6675,10 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 			}
 			if(cid == TriggerClassId::vehicle_zone && sp && !sp->vehicleState().active &&
 			   dist_xz <= max(12.0f, half_r + 4.0f)) {
-				const auto &cs = SinglePlayerMode::campaignState();
-				int max_hp = 250, seats = 4;
-				float max_fuel = 100.0f;
-				SinglePlayerMode::vehicleStatsForType(cs.vehicle, max_hp, max_fuel, seats);
-				if(cs.vehicle_hp > 0 && cs.vehicle_hp < max_hp) {
-					out_label = "REPAIR";
-					return hud::TacticalCursor::repair;
-				}
-				if(cs.vehicle != "None (On Foot)") {
-					out_label = "VEHICLE";
-					return hud::TacticalCursor::vehicle;
-				}
+				// retail cursor_vehicleIn over any vehicle (the repair cursor only comes with the
+				// Repair skill selected)
+				out_label = "VEHICLE";
+				return hud::TacticalCursor::vehicle;
 			}
 			if(cid == TriggerClassId::exit_zone && dist_xz <= max(10.0f, half_r + 2.0f)) {
 				out_label = "EXIT";
@@ -7409,20 +6687,41 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		}
 	}
 
+	// Retail cursor_climbUp / cursor_climbDown over a climbable tile (ladders.h); ladders are
+	// not walkable, so they are found by the full (all tiles) pick
+	if(pc_actor && (m_isect.empty() || m_isect.isTile())) {
+		int column = hoveredLadderColumn();
+		const NaviMap *navi = column != -1 ? m_world->naviMap(pc_actor->boundingBox()) : nullptr;
+		int3 target;
+		bool going_up = false;
+		if(navi && m_world->ladders().clickTarget(*navi, column, pc_actor->pos(), target, going_up))
+			return going_up ? hud::TacticalCursor::climb_up : hud::TacticalCursor::climb_down;
+	}
+
 	if(m_isect.isTile() && pc_actor) {
 		float3 wpos = m_screen_ray.at(m_isect.distance());
-		if(sp && sp->combatMode() != CombatMode::real_time) {
-			float ap_cost = sp->movementAPCost(distance(pc_actor->pos().xz(), wpos.xz()));
+		if(sp && (sp->combatMode() == CombatMode::turn_based || sp->combatMode() == CombatMode::itb)) {
+			float ap_cost = sp->movementAPCost(walkDistance(pc_actor, wpos));
 			const SoldierRPG *rpg = sp->soldierRPGForEntity(m_actor_ref);
-			if(rpg && ap_cost > rpg->ap) {
-				out_label = stdFormat("%.0f AP", ap_cost);
+			// Retail (FINDINGS R1): the TB move cursor shows the AP cost as a small number
+			out_label = stdFormat("%.0f", ap_cost);
+			if(rpg && ap_cost > rpg->ap)
 				return hud::TacticalCursor::move_far;
-			}
 		}
 		return hud::TacticalCursor::move_ok;
 	}
 
 	return hud::TacticalCursor::blocked;
+}
+
+int Controller::hoveredLadderColumn() const {
+	if(m_full_isect.isTile())
+		if(int column = m_world->ladders().columnOfTile(ObjectRef(m_full_isect).index());
+		   column != -1)
+			return column;
+	if(m_isect.isTile())
+		return m_world->ladders().columnOfTile(ObjectRef(m_isect).index());
+	return -1;
 }
 
 void Controller::drawCursorIndicator(Canvas2D &canvas) const {
@@ -7432,49 +6731,43 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 		return;
 	const auto *sp_cur = singlePlayerMode();
 	bool enemy_turn = sp_cur && sp_cur->isEnemyTurn();
+	bool over_ladder = hoveredLadderColumn() != -1;
 	if(!enemy_turn && m_cursor_mode == CursorMode::move && !m_show_cursor_hit_chance &&
-	   m_isect.empty())
+	   m_isect.empty() && !over_ladder)
 		return;
 
 	float2 center = float2(m_last_mouse_pos);
 	string cursor_label;
-	hud::TacticalCursor tcur = computeTacticalCursor(cursor_label);
-	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity())
+	hud::TacticalCursor tcur = refineRetailCursor(computeTacticalCursor(cursor_label));
+	// Retail cursors carry no text labels ("TALK", "LOOT", "DOOR", ...); only the TB move cost
+	if(tcur != hud::TacticalCursor::move_ok && tcur != hud::TacticalCursor::move_far)
+		cursor_label.clear();
+	if(enemy_turn || m_cursor_mode != CursorMode::move || m_isect.isTile() || m_isect.isEntity() ||
+	   over_ladder) {
 		hud::drawTacticalCursor(canvas, center, tcur, cursor_label);
+		m_tactical_cursor_drawn = true;
+	}
 
 	const Actor *hover_dead_check = m_isect.empty() ? nullptr : m_world->refEntity<Actor>(m_isect);
 	if(m_show_cursor_hit_chance && !(hover_dead_check && hover_dead_check->isDead())) {
 		auto &font = res::getFont("liberation_16");
-		float clamped = clamp(m_cursor_hit_chance, 0.05f, 0.95f);
+		float clamped = clamp(m_cursor_hit_chance, 0.0f, 0.95f);
 		int pct_int = clamp((int)std::lround(clamped * 100.0f), 5, 95);
-		int cur_aim = m_aim_zone;
-		if(const auto *sp = singlePlayerMode())
-			cur_aim = sp->aimZone(m_world->refEntity<Actor>(m_actor_ref));
-		string pct_text = cur_aim != 0 ?
-							  stdFormat("%d%% [%s]", pct_int, aimZoneShort(cur_aim)) :
-							  stdFormat("%d%%", pct_int);
+		// Retail (r3, v_hl_*): the bare percentage centred under the crosshair, white on an
+		// enemy and yellow on a friendly (Ctrl-hover); no box and no aim-zone tag
+		string pct_text = stdFormat("%d%%", pct_int);
 		float2 text_size = float2(font.evalExtents(pct_text).size());
-		float2 vp_size = float2(canvas.viewport().size());
-
-		float2 badge_pos = center + float2(18.0f, -text_size.y * 0.5f - 2.0f);
-		badge_pos.x = clamp(badge_pos.x, 4.0f, max(4.0f, vp_size.x - text_size.x - 10.0f));
-		badge_pos.y = clamp(badge_pos.y, 4.0f, max(4.0f, vp_size.y - text_size.y - 6.0f));
-
-		FRect badge_rect(badge_pos - float2(4.0f, 2.0f), badge_pos + text_size + float2(4.0f, 2.0f));
-		// Retail red/yellow hit percentage beside attack crosshair
-		FColor badge_accent = pct_int >= 50 ? FColor(1.0f, 0.88f, 0.18f, 0.98f) :
-											  FColor(1.0f, 0.28f, 0.18f, 0.98f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(badge_rect, FColor(0.04f, 0.04f, 0.04f, 0.78f));
-		canvas.addRect(badge_rect, mulAlpha(badge_accent, 0.82f));
-		font.draw(canvas, badge_pos, {(IColor)badge_accent, ColorId::black}, pct_text);
+		float2 pos = vfloor(center + float2(-text_size.x * 0.5f, 12.0f));
+		bool friendly = hover_dead_check && !hostileToSquad(*m_world, hover_dead_check->factionId());
+		font.draw(canvas, pos, {friendly ? Color(236, 220, 40) : Color(255, 255, 255), ColorId::black},
+				  pct_text);
 	}
 
 	// Awareness perk: show exact HP and equipped weapon when hovering a hostile Actor
 	if(const auto *sp = singlePlayerMode(); sp && sp->hasAwareness() && !m_isect.empty()) {
 		const Actor *target_actor = m_world->refEntity<Actor>(m_isect);
-		if(target_actor && !target_actor->isDead() && target_actor->factionId() != 0 &&
+		if(target_actor && !target_actor->isDead() &&
+		   hostileToSquad(*m_world, target_actor->factionId()) &&
 		   !m_game_mode->isValidIndex(m_game_mode->findPC(target_actor->ref()))) {
 			auto &font = res::getFont("liberation_16");
 			int cur_hp = int(target_actor->hitPoints());
@@ -7503,7 +6796,7 @@ void Controller::drawCursorIndicator(Canvas2D &canvas) const {
 void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 	if(!m_target_info || m_target_info->alpha() <= 0.01f)
 		return;
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+	if(m_hub_modal != HubModal::none || m_dialogue_open || m_speech.open || m_video_player.isPlaying())
 		return;
 
 	float a = clamp(m_target_info->alpha(), 0.0f, 1.0f);
@@ -7515,72 +6808,15 @@ void Controller::drawTargetTooltip(Canvas2D &canvas) const {
 		{ColorId::white, ColorId::green, ColorId::yellow, Color(255, 150, 0), ColorId::red,
 		 Color(220, 120, 110)}};
 
-	string line1 = m_target_tip.name;
-	string line2, line3;
-	Color line3_col;
-	if(m_target_tip.is_sp) {
-		int hp_pct = (int)std::lround(clamp(m_target_tip.health, 0.0f, 1.0f) * 100.0f);
-		line2 = stdFormat("%s (%d%% HP)", health_label, hp_pct);
-		bool friendly = (m_target_tip.faction_or_deaths == 0);
-		line3 = stdFormat("AC: %d | %s", m_target_tip.ac_or_kills,
-						  friendly ? "Friendly" : "Hostile");
-		line3_col = (Color)mulAlpha(friendly ? Color(100, 240, 130) : Color(255, 110, 95), a);
-	} else {
-		line2 = health_label;
-		line3 = stdFormat("k/d: %d/%d", m_target_tip.ac_or_kills, m_target_tip.faction_or_deaths);
-		line3_col = (Color)mulAlpha(ColorId::white, a);
-	}
-	string line4 = (m_target_tip.is_sp && health == HealthStatus::dead) ?
-					   string("Click to Loot") :
-					   stdFormat("Hit chance: %.0f%%", clamp(m_target_tip.hit_chance, 0.0f, 1.0f) * 100.0f);
-
-	PVImageView icon_tex = m_target_tip.character ? m_target_tip.character->icon() : PVImageView();
-	float icon_w = icon_tex ? 52.0f : 0.0f;
-	float icon_h = 70.0f;
-	float pad = 8.0f;
-	float max_w = max(max(float(font.evalExtents(line1).width()),
-						  float(font.evalExtents(line2).width())),
-					  max(float(font.evalExtents(line3).width()),
-						  float(font.evalExtents(line4).width())));
-	float box_w = max(196.0f, max_w + pad * 2.0f + (icon_tex ? (icon_w + pad) : 0.0f));
-	float box_h = 84.0f;
-
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 pos = float2(m_last_mouse_pos) - float2(box_w * 0.5f, box_h + 30.0f);
-	pos.x = clamp(pos.x, 4.0f, max(4.0f, vp_size.x - box_w - 4.0f));
-	if(pos.y < 4.0f)
-		pos.y = min(vp_size.y - box_h - 4.0f, float(m_last_mouse_pos.y) + 40.0f);
-	FRect box(pos, pos + float2(box_w, box_h));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(box, FColor(0.03f, 0.06f, 0.04f, 0.88f * a));
-	canvas.addRect(box, FColor(0.38f, 0.72f, 0.42f, 0.92f * a));
-
-	if(icon_tex) {
-		FRect icon_rect(float2(box.ex() - icon_w - pad, box.center().y - icon_h * 0.5f),
-						float2(box.ex() - pad, box.center().y + icon_h * 0.5f));
-		canvas.setMaterial({icon_tex, (Color)mulAlpha(ColorId::white, a), SimpleBlendingMode::normal});
-		canvas.addFilledRect(icon_rect);
-		canvas.setMaterial({});
-	}
-
-	Color text_col = (Color)mulAlpha(ColorId::white, a);
-	Color shadow_col = (Color)mulAlpha(ColorId::black, a);
-	Color health_col = (Color)mulAlpha(s_health_colors[health], a);
-
-	float text_x = box.x() + pad;
-	float text_ex = box.ex() - pad - (icon_tex ? (icon_w + pad) : 0.0f);
-	float row_h = (box_h - 8.0f) * 0.25f;
-	FRect row(float2(text_x, box.y() + 4.0f), float2(text_ex, box.y() + 4.0f + row_h));
-	float2 step(0.0f, row_h);
-
-	font.draw(canvas, row, {text_col, shadow_col, HAlign::left, VAlign::center}, line1);
-	row += step;
-	font.draw(canvas, row, {health_col, shadow_col, HAlign::left, VAlign::center}, line2);
-	row += step;
-	font.draw(canvas, row, {line3_col, shadow_col, HAlign::left, VAlign::center}, line3);
-	row += step;
-	font.draw(canvas, row, {text_col, shadow_col, HAlign::left, VAlign::center}, line4);
+	// Retail hover label (r3, v_hl_*): the name and the health level in green below the
+	// target, no box, AC, faction, HP percentage, portrait or hit chance (the hit chance is the
+	// cursor's percentage). FreeFT's MP k/d line is gone too.
+	(void)s_health_colors;
+	Color col = (Color)mulAlpha(Color(130, 190, 70), a);
+	float lh = float(font.lineHeight());
+	float2 pos = vfloor(float2(m_last_mouse_pos) + float2(0.0f, 52.0f));
+	font.draw(canvas, pos, {col, Color(0, 0, 0, 0)}, m_target_tip.name);
+	font.draw(canvas, pos + float2(0.0f, lh + 1.0f), {col, Color(0, 0, 0, 0)}, health_label);
 }
 
 bool Controller::handleSquadBarClick(float2 pos, bool right_click, bool shift_held) {
@@ -7657,226 +6893,7 @@ bool Controller::handleSquadBarClick(float2 pos, bool right_click, bool shift_he
 		return true;
 	}
 
-	if(!right_click && count > 1) {
-		FRect all_rect = squadAllTabRect(vp_size, count);
-		if(pointInRect(pos, all_rect)) {
-			if(sp->combatMode() == CombatMode::itb) {
-				showHudNotification("ITB: finish active soldier's turn first");
-				return true;
-			}
-			m_command_all_squad = !m_command_all_squad;
-			m_selected_pcs.clear();
-			if(m_command_all_squad) {
-				for(int i = 0; i < sp->pcCount(); i++) {
-					const PlayableCharacter *member = sp->pcAt(i);
-					const Actor *act =
-						member ? m_world->refEntity<Actor>(member->entityRef()) : nullptr;
-					if(act && !act->isDead())
-						m_selected_pcs.push_back(i);
-				}
-			} else {
-				m_selected_pcs.push_back(sp->activePCIndex());
-			}
-			return true;
-		}
-	}
-
 	return false;
-}
-
-bool Controller::handleTacticalToolbarClick(float2 pos) {
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
-		return false;
-	auto *sp = singlePlayerMode();
-	if(!sp || sp->isDebriefPending() || sp->isMissionFailed())
-		return false;
-
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(m_gfx_device.window_ref->size());
-	Actor *actor = getActor();
-	if(actor && actor->isDead())
-		actor = nullptr;
-	bool has_log = m_show_combat_log && !m_combat_log.empty();
-	bool show_steal = !isBunkerMap() || m_config.keyForAction("steal", 'k') != 'k';
-	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, m_config, has_log, show_steal);
-
-	bool pc_unconscious = false;
-	if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->unconscious)
-		pc_unconscious = true;
-
-	for(const auto &btn : btns) {
-		if(!pointInRect(pos, btn.rect))
-			continue;
-		if(sp->isEnemyTurn() && btn.action_id != 1) {
-			showHudNotification("Enemy turn in progress!");
-			return true;
-		}
-		switch(btn.action_id) {
-		case 0: // [F5] Swap
-			if(pc_unconscious) {
-				showHudNotification("Active soldier is unconscious!");
-			} else if(actor) {
-				trySwapActiveWeapon(actor);
-			}
-			break;
-		case 1: { // [F2] Mode
-			CombatMode next = sp->cycleCombatMode();
-			if(next == CombatMode::itb) {
-				m_command_all_squad = false;
-				m_selected_pcs = {sp->activePCIndex()};
-			}
-			break;
-		}
-		case 2: // [Y] Aim
-			if(pc_unconscious) {
-				showHudNotification("Active soldier is unconscious!");
-			} else {
-				int requested_zone = (sp->aimZone(actor) + 1) % 6;
-				sp->setAimZone(requested_zone, actor);
-				m_aim_zone = sp->aimZone(actor);
-				if(requested_zone != 0 && m_aim_zone == 0)
-					showHudNotification("Aim Zone: Torso (Fast Shot)");
-				else
-					showHudNotification(stdFormat("Aim Zone: %s", aimZoneDetail(m_aim_zone)));
-			}
-			break;
-		case 3: // [X] Sneak
-			if(pc_unconscious)
-				showHudNotification("Active soldier is unconscious!");
-			else
-				sp->toggleSneak();
-			break;
-		case 4: // [W] Overwatch
-			if(pc_unconscious)
-				showHudNotification("Active soldier is unconscious!");
-			else
-				sp->toggleOverwatch();
-			break;
-		case 5: // [G] Grenade
-			if(pc_unconscious) {
-				showHudNotification("Active soldier is unconscious!");
-			} else {
-				const Intersection &isect = !m_isect.empty() ? m_isect : m_full_isect;
-				float3 target_pos =
-					actor ? actor->pos() + float3(6.0f, 0.0f, 0.0f) : float3(0, 0, 0);
-				if(!isect.empty() && isect.distance() < (float)inf &&
-				   isect.distance() > (float)-inf)
-					target_pos = m_screen_ray.at(isect.distance());
-				sp->throwGrenade(target_pos);
-			}
-			break;
-		case 6: // [H] Form
-			sp->cycleSquadFormation();
-			showHudNotification(
-				stdFormat("Squad Formation: %s",
-						  SinglePlayerMode::formationName(sp->squadFormation())));
-			break;
-		case 7: // [T] AI
-			sp->cycleSquadStance();
-			showHudNotification(
-				stdFormat("Squad Stance: %s", SinglePlayerMode::stanceName(sp->squadStance())));
-			break;
-		case 8: // [K] Steal
-			if(pc_unconscious)
-				showHudNotification("Active soldier is unconscious!");
-			else
-				sp->tryStealNearby();
-			break;
-		}
-		return true;
-	}
-	return false;
-}
-
-void Controller::drawTacticalToolbar(Canvas2D &canvas) const {
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
-		return;
-	const auto *sp = singlePlayerMode();
-	if(!sp || sp->isDebriefPending() || sp->isMissionFailed())
-		return;
-
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
-	if(actor && actor->isDead())
-		actor = nullptr;
-	bool has_log = m_show_combat_log && !m_combat_log.empty();
-	bool show_steal = !isBunkerMap() || m_config.keyForAction("steal", 'k') != 'k';
-	auto btns = layoutTacticalToolbar(vp_size, font, sp, actor, m_config, has_log, show_steal);
-
-	const TacticalToolbarBtn *hovered_btn = nullptr;
-	for(const auto &btn : btns) {
-		bool hovered = pointInRect(mpos, btn.rect);
-		if(hovered)
-			hovered_btn = &btn;
-		FColor bg = btn.active ? FColor(0.11f, 0.22f, 0.11f, 0.90f) :
-					hovered	   ? FColor(0.10f, 0.16f, 0.10f, 0.90f) :
-								 FColor(0.03f, 0.06f, 0.04f, 0.84f);
-		FColor border = hovered	   ? FColor(1.0f, 0.90f, 0.38f, 0.98f) :
-						btn.active ? FColor(0.45f, 1.0f, 0.52f, 0.95f) :
-						btn.action_id == 0 ? FColor(0.85f, 0.72f, 0.30f, 0.88f) :
-											 FColor(0.36f, 0.65f, 0.40f, 0.82f);
-		FColor text_col = btn.active ? FColor(1.0f, 0.96f, 0.55f, 1.0f) :
-						  hovered	 ? FColor(1.0f, 0.98f, 0.85f, 1.0f) :
-									   FColor(0.86f, 0.94f, 0.86f, 0.96f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(btn.rect, bg);
-		canvas.addRect(btn.rect, border);
-		font.draw(canvas, float2(btn.rect.x() + 7.0f, btn.rect.y() + 4.0f),
-				  {(IColor)text_col, ColorId::black}, btn.label);
-	}
-
-	if(hovered_btn) {
-		const char *tip = "";
-		switch(hovered_btn->action_id) {
-		case 0:
-			tip = "Swap active and secondary weapon";
-			break;
-		case 1:
-			tip = "Cycle combat mode: RT / CTB / Squad TB / Individual TB";
-			break;
-		case 2:
-			tip = "Cycle aimed shot body zone (Torso / Head / Eyes / Arms / Legs / Groin)";
-			break;
-		case 3:
-			tip = "Toggle Sneak mode to reduce enemy detection range";
-			break;
-		case 4:
-			tip = "Toggle Overwatch to auto-fire on enemies entering sight";
-			break;
-		case 5:
-			tip = "Throw equipped grenade toward cursor location";
-			break;
-		case 6:
-			tip = "Cycle squad formation (Line / Wedge / Column / Box)";
-			break;
-		case 7:
-			tip = "Cycle squad AI stance (Aggressive / Defensive / Guard / Follow)";
-			break;
-		case 8:
-			tip = "Attempt to pickpocket a nearby character";
-			break;
-		default:
-			break;
-		}
-		if(tip[0] != '\0') {
-			float2 tsz = float2(font.evalExtents(tip).size());
-			float pad_x = 8.0f, pad_y = 4.0f;
-			float tw = tsz.x + pad_x * 2.0f;
-			float th = tsz.y + pad_y * 2.0f;
-			float tx = clamp(hovered_btn->rect.center().x - tw * 0.5f, 8.0f,
-							 max(8.0f, vp_size.x - tw - 8.0f));
-			float ty = max(8.0f, hovered_btn->rect.y() - th - 6.0f);
-			FRect tip_rect(float2(tx, ty), float2(tx + tw, ty + th));
-			canvas.setMaterial({});
-			canvas.addFilledRect(tip_rect, FColor(0.02f, 0.05f, 0.03f, 0.94f));
-			canvas.addRect(tip_rect, FColor(0.95f, 0.86f, 0.35f, 0.95f));
-			font.draw(canvas, float2(tx + pad_x, ty + pad_y),
-					  {(IColor)FColor(0.98f, 0.96f, 0.80f, 1.0f), ColorId::black}, tip);
-		}
-	}
 }
 
 bool Controller::handleMinimapClick(float2 pos) {
@@ -7930,17 +6947,54 @@ bool Controller::handleMinimapClick(float2 pos) {
 	return true;
 }
 
+// Retail keeps the game bar live (squad tabs, minimap) under the Pip-Boy briefing and the
+// character sheet, which both sit above the bar.
+bool Controller::hudBarStaysLive() const {
+	if(m_video_player.isPlaying())
+		return false;
+	bool modal_ok = m_hub_modal == HubModal::none || m_hub_modal == HubModal::char_sheet;
+	bool dialogue_ok = !m_dialogue_open || isPipBoyDialogue();
+	return modal_ok && dialogue_ok;
+}
+
 void Controller::drawSquadBar(Canvas2D &canvas) const {
 	if(!m_hud || !m_hud->isVisible())
 		return;
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+	if(!hudBarStaysLive())
 		return;
 	const auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
+	auto &font = res::getFont(res::retailFonts() ? "bos_lite" : "liberation_16"); // retail: fnt_lite
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
 
-	// Multiplayer: render docked squad tab for active MP character above HUD bar
+	// One retail tab: squad_Dn (raised) for the active soldier, squad_Up otherwise; yellow name
+	// above the green HP bar in the tab's groove.
+	auto drawTab = [&](const FRect &card, bool active, Color name_col, const string &name,
+					   bool alive, float hp_frac, FColor tint) {
+		if(auto tex = res::getGuiTexture(active ? "btn/squad_Dn" : "btn/squad_Up")) {
+			canvas.setMaterial({tex, IColor(tint), SimpleBlendingMode::normal});
+			canvas.addFilledRect(card);
+		} else {
+			canvas.setMaterial({});
+			canvas.addFilledRect(card, FColor(0.25f, 0.24f, 0.20f, 0.95f));
+		}
+		canvas.setMaterial({});
+		float k = card.height() / 30.0f;
+		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f * k, card.ex() - 3.0f, card.y() + 19.0f * k);
+		font.draw(canvas, name_rect, {name_col, ColorId::black, HAlign::center, VAlign::center},
+				  name);
+		if(alive && hp_frac > 0.0f) {
+			FRect hp_bg(card.x() + 8.0f, card.y() + 20.0f * k, card.ex() - 8.0f, card.y() + 24.0f * k);
+			FColor hp_col = hp_frac > 0.5f	? FColor(0.05f, 0.70f, 0.08f, 1.0f) :
+							hp_frac > 0.25f ? FColor(0.90f, 0.75f, 0.15f, 1.0f) :
+											  FColor(0.90f, 0.20f, 0.12f, 1.0f);
+			canvas.addFilledRect(
+				FRect(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey()), hp_col);
+		}
+	};
+	const Color tab_yellow(215, 205, 100), tab_dead(200, 80, 70);
+
+	// Multiplayer: the active MP character's tab
 	if(!sp) {
 		if(!m_actor_ref)
 			return;
@@ -7956,17 +7010,6 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		float hp_frac = alive ? clamp(float(hp) / float(max_hp), 0.0f, 1.0f) : 0.0f;
 
 		FRect card = squadTabRect(vp_size, 0);
-		bool hovered = pointInRect(mpos, card);
-		FColor bg = hovered ? FColor(0.16f, 0.22f, 0.14f, 0.95f) :
-							  FColor(0.14f, 0.19f, 0.12f, 0.94f);
-		FColor border = !alive ? FColor(0.68f, 0.24f, 0.22f, 0.92f) :
-								 FColor(0.38f, 1.0f, 0.45f, 0.98f);
-		FColor text_col = !alive ? FColor(0.85f, 0.38f, 0.35f, 0.95f) :
-								   FColor(1.0f, 0.95f, 0.55f, 1.0f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(card, bg);
-		canvas.addRect(card, border);
 
 		string name;
 		if(m_pc && !m_pc->character().name().empty())
@@ -7978,20 +7021,8 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 			name = formatActorDisplayName(mp_actor);
 		if(name.size() > 8)
 			name = name.substr(0, 8);
-		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f, card.ex() - 3.0f, card.ey() - 7.0f);
-		font.draw(canvas, name_rect,
-				  {(IColor)text_col, ColorId::black, HAlign::center, VAlign::center}, name);
-
-		FRect hp_bg(card.x() + 4.0f, card.ey() - 6.0f, card.ex() - 4.0f, card.ey() - 2.0f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(hp_bg, FColor(0.05f, 0.07f, 0.05f, 0.95f));
-		if(alive && hp_frac > 0.0f) {
-			FColor hp_col = hp_frac > 0.5f	? FColor(0.24f, 0.94f, 0.32f, 0.98f) :
-							hp_frac > 0.25f ? FColor(0.96f, 0.78f, 0.22f, 0.98f) :
-											  FColor(0.96f, 0.26f, 0.20f, 0.98f);
-			FRect hp_fill(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey());
-			canvas.addFilledRect(hp_fill, hp_col);
-		}
+		drawTab(card, true, alive ? tab_yellow : tab_dead, name, alive, hp_frac,
+				FColor(1.0f, 1.0f, 1.0f, 1.0f));
 		return;
 	}
 
@@ -8020,115 +7051,33 @@ void Controller::drawSquadBar(Canvas2D &canvas) const {
 		bool is_active = (i == sp->activePCIndex());
 		bool selected = is_active || (m_command_all_squad && alive) || in_subset;
 
-		FColor bg = is_active  ? FColor(0.14f, 0.19f, 0.12f, 0.94f) :
-					selected   ? FColor(0.10f, 0.15f, 0.10f, 0.90f) :
-					hovered    ? FColor(0.12f, 0.14f, 0.11f, 0.92f) :
-								 FColor(0.08f, 0.09f, 0.07f, 0.88f);
-		FColor border = !alive				? FColor(0.68f, 0.24f, 0.22f, 0.92f) :
-						m_command_all_squad ? FColor(1.0f, 0.85f, 0.25f, 0.96f) :
-						is_active			? FColor(0.38f, 1.0f, 0.45f, 0.98f) :
-						in_subset			? FColor(0.32f, 0.92f, 0.80f, 0.96f) :
-						hovered				? FColor(0.86f, 0.78f, 0.36f, 0.94f) :
-											  FColor(0.42f, 0.38f, 0.28f, 0.88f);
-		FColor text_col = !alive	? FColor(0.85f, 0.38f, 0.35f, 0.95f) :
-						  is_active ? FColor(1.0f, 0.95f, 0.55f, 1.0f) :
-									  FColor(0.86f, 0.92f, 0.84f, 0.96f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(card, bg);
-		canvas.addRect(card, border);
-
+		// FreeFT extras on top of the retail tab: outline for squad subsets / ALL / hover,
+		// red tint while a sentry has spotted a target
+		FColor tint(1.0f, 1.0f, 1.0f, 1.0f);
+		if(alive && squadTabAlertFlash(i))
+			tint = FColor(1.0f, 0.45f, 0.40f, 1.0f);
 		string name = member->character().name();
 		if(name.size() > 8)
 			name = name.substr(0, 8);
-		FRect name_rect(card.x() + 3.0f, card.y() + 1.0f, card.ex() - 3.0f, card.ey() - 7.0f);
-		font.draw(canvas, name_rect, {(IColor)text_col, ColorId::black, HAlign::center, VAlign::center},
-				  name);
-
-		// Green HP bar docked along the bottom edge of the tab
-		FRect hp_bg(card.x() + 4.0f, card.ey() - 6.0f, card.ex() - 4.0f, card.ey() - 2.0f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(hp_bg, FColor(0.05f, 0.07f, 0.05f, 0.95f));
-		if(alive && hp_frac > 0.0f) {
-			FColor hp_col = hp_frac > 0.5f	? FColor(0.24f, 0.94f, 0.32f, 0.98f) :
-							hp_frac > 0.25f ? FColor(0.96f, 0.78f, 0.22f, 0.98f) :
-											  FColor(0.96f, 0.26f, 0.20f, 0.98f);
-			FRect hp_fill(hp_bg.x(), hp_bg.y(), hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey());
-			canvas.addFilledRect(hp_fill, hp_col);
+		Color name_col = !alive ? tab_dead : is_active ? Color(255, 240, 130) : tab_yellow;
+		drawTab(card, is_active, name_col, name, alive, hp_frac, tint);
+		FColor outline = m_command_all_squad && alive ? FColor(1.0f, 0.85f, 0.25f, 0.9f) :
+						 in_subset && !is_active	   ? FColor(0.32f, 0.92f, 0.80f, 0.9f) :
+						 hovered					   ? FColor(0.86f, 0.78f, 0.36f, 0.7f) :
+														 FColor();
+		if(outline.a > 0.0f) {
+			canvas.setMaterial({});
+			canvas.addRect(card.inset(1.0f), outline);
 		}
+		(void)selected;
 	}
 
-	if(count > 1) {
-		FRect all_rect = squadAllTabRect(vp_size, count);
-		bool hov = pointInRect(mpos, all_rect);
-		FColor all_border = m_command_all_squad ? FColor(1.0f, 0.85f, 0.25f, 0.96f) :
-							hov					? FColor(0.86f, 0.78f, 0.36f, 0.94f) :
-												  FColor(0.42f, 0.38f, 0.28f, 0.88f);
-		FColor all_text = m_command_all_squad ? FColor(1.0f, 0.90f, 0.35f, 1.0f) :
-												FColor(0.80f, 0.84f, 0.78f, 0.94f);
-		canvas.setMaterial({});
-		canvas.addFilledRect(all_rect, FColor(0.08f, 0.09f, 0.07f, 0.90f));
-		canvas.addRect(all_rect, all_border);
-		font.draw(canvas, all_rect,
-				  {(IColor)all_text, ColorId::black, HAlign::center, VAlign::center},
-				  m_command_all_squad ? "ALL*" : "ALL");
-	}
-}
-
-void Controller::drawObjectiveHud(Canvas2D &canvas) const {
-	const auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-
-	string map_name = m_world->mapName();
-	bool is_tut = map_name.starts_with("tut");
-	bool is_mission = map_name.starts_with("mission");
-	if(!is_tut && !is_mission)
-		return;
-
-	string obj_text;
-	if(map_name == "tut1.xml") {
-		if(sp->initialEnemies() > 0)
-			obj_text = stdFormat("Targets: %d/%d remaining | Reach Exit Grid", sp->livingEnemies(),
-								 sp->initialEnemies());
-		else
-			obj_text = "Objective: Reach Exit Grid";
-	} else if(is_mission) {
-		if(sp->isMissionComplete()) {
-			obj_text = "Mission Complete! (+500 Scrip) - [M] World Map";
-		} else if(sp->initialEnemies() > 0) {
-			obj_text = stdFormat("Enemies: %d/%d remaining | Reach Exit Grid", sp->livingEnemies(),
-								 sp->initialEnemies());
-		} else {
-			obj_text = "Objective: Reach Exit Grid";
-		}
-	} else if(sp->isMissionComplete()) {
-		obj_text = "Mission Complete! Advancing...";
-	} else {
-		obj_text = stdFormat("Enemies: %d/%d remaining", sp->livingEnemies(), sp->initialEnemies());
-	}
-
-	auto &font = res::getFont("liberation_16");
-	float2 text_size = float2(font.evalExtents(obj_text).size());
-	float2 vp_size = float2(canvas.viewport().size());
-	float pad_x = 10.0f, pad_y = 5.0f;
-	float w = text_size.x + pad_x * 2.0f;
-	float h = text_size.y + pad_y * 2.0f;
-	FRect box(float2(vp_size.x - w - 12.0f, 12.0f), float2(vp_size.x - 12.0f, 12.0f + h));
-
-	FColor border = sp->isMissionComplete() ? FColor(0.35f, 1.0f, 0.45f, 0.95f) :
-											  FColor(0.75f, 0.68f, 0.30f, 0.9f);
-	canvas.setMaterial({});
-	canvas.addFilledRect(box, FColor(0.04f, 0.06f, 0.05f, 0.84f));
-	canvas.addRect(box, border);
-	font.draw(canvas, float2(box.x() + pad_x, box.y() + pad_y),
-			  {(IColor)FColor(0.95f, 0.95f, 0.85f, 1.0f), ColorId::black}, obj_text);
-}
-
-void Controller::drawMinimap(Canvas2D &canvas) const {
-	// Top-right 2D minimap removed; retail isometric wireframe radar renders inside the
-	// bottom-left HUD CRT bay via drawIsometricRadarInCrt().
-	(void)canvas;
+	for(int i = 0; i < count; i++)
+		if(FRect card = squadTabRect(vp_size, i); pointInRect(mpos, card)) {
+				hud::HudButton::drawTooltipBox(canvas, card, squadTabTooltip(i), 1.0f, 2.0f,
+											   vp_size.x - 2.0f);
+				break;
+			}
 }
 
 void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) const {
@@ -8155,9 +7104,7 @@ void Controller::drawIsometricRadarInCrt(Canvas2D &canvas, const FRect &crt) con
 			canvas.addFilledRect(FRect(crt.x(), y0 + 1.0f, crt.ex(), y0 + 7.0f),
 								 FColor(0.35f, 0.85f, 0.42f, alpha));
 		}
-		small_font.draw(canvas, crt,
-						{Color(255, 110, 80), ColorId::black, HAlign::center, VAlign::center},
-						"[SIGNAL JAMMED]");
+		// No "[SIGNAL JAMMED]" caption: retail has no such text (gui_text has none)
 		canvas.setScissorRect(none);
 		return;
 	}
@@ -8323,7 +7270,7 @@ void Controller::drawDragSelectionBox(Canvas2D &canvas) const {
 void Controller::drawCombatLog(Canvas2D &canvas) const {
 	if(!m_hud || !m_hud->isVisible())
 		return;
-	if(m_hub_modal != HubModal::none || m_dialogue_open || m_video_player.isPlaying())
+	if(!hudBarStaysLive())
 		return;
 	const auto *sp = singlePlayerMode();
 	if(sp && (sp->isDebriefPending() || sp->isMissionFailed()))
@@ -8424,14 +7371,17 @@ void Controller::drawMpChatBar(Canvas2D &canvas) const {
 	canvas.addFilledRect(bar, FColor(0.03f, 0.07f, 0.04f, 0.92f));
 	canvas.addRect(bar, FColor(0.45f, 0.98f, 0.50f, 0.96f));
 
-	string text = "Say: " + m_mp_chat_buf + "_";
+	// gui_text chatWindow_chat / chatWindow_team / chatWindow_whisper
+	static const char *const s_labels[3] = {"Shout: ", "Team: ", "Say: "};
+	const string label = s_labels[clamp(m_mp_chat_mode, 0, 2)];
+	string text = label + m_mp_chat_buf + "_";
 	float max_w = bar_w - 16.0f;
 	if(float(font.evalExtents(text).width()) > max_w) {
 		string visible = m_mp_chat_buf;
 		while(visible.size() > 1 &&
-			  float(font.evalExtents("Say: ..." + visible + "_").width()) > max_w)
+			  float(font.evalExtents(label + "..." + visible + "_").width()) > max_w)
 			visible.erase(visible.begin());
-		text = "Say: ..." + visible + "_";
+		text = label + "..." + visible + "_";
 	}
 	font.draw(canvas, float2(bx + 8.0f, by + 5.0f),
 			  {(IColor)FColor(0.88f, 1.0f, 0.86f, 1.0f), ColorId::black}, text);
@@ -8469,7 +7419,7 @@ void Controller::drawTacticalPauseBadge(Canvas2D &canvas) const {
 		return;
 
 	auto &font = res::getFont("liberation_16");
-	string label = "[TACTICAL PAUSE - Press P to resume]";
+	string label = locale::get("paused", "PAUSED"); // gui_text.txt paused
 	float2 text_size = float2(font.evalExtents(label).size());
 	float2 vp_size = float2(canvas.viewport().size());
 	float pad_x = 14.0f, pad_y = 6.0f;
@@ -8573,7 +7523,7 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 				ring_col = FColor(0.22f, 0.98f, 0.30f, 0.92f);
 			else if(is_pc)
 				ring_col = FColor(0.18f, 0.72f, 0.24f, 0.75f);
-			else if(act->factionId() != 0)
+			else if(m_world->factionsHostile(0, act->factionId()))
 				ring_col = FColor(0.92f, 0.14f, 0.14f, 0.88f);
 			else
 				ring_col = FColor(0.85f, 0.78f, 0.25f, 0.65f);
@@ -8585,62 +7535,8 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 		const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
 		if(!dm)
 			return;
+		// Vehicles are drawn as their sprites (draw())
 		auto &font = res::getFont("liberation_16");
-		for(const auto &rv : dm->activeVehicles()) {
-			float2 veh_center = worldToViewport(rv.pos);
-			FRect hull(veh_center - float2(44.0f * z, 24.0f * z),
-					   veh_center + float2(44.0f * z, 24.0f * z));
-			FRect inner_hull(hull.min() + float2(4.0f * z, 4.0f * z),
-							 hull.max() - float2(4.0f * z, 4.0f * z));
-
-			canvas.setMaterial({});
-			canvas.addFilledRect(hull, FColor(0.14f, 0.22f, 0.12f, 0.34f));
-			float prev_w = canvas.segmentWidth();
-			canvas.setSegmentWidth(2.0f * z);
-			canvas.addRect(hull, FColor(0.55f, 0.92f, 0.42f, 0.95f));
-			canvas.addRect(inner_hull, FColor(0.85f, 0.78f, 0.30f, 0.82f));
-			float2 dir_vec(std::cos(rv.dir_angle), std::sin(rv.dir_angle) * 0.5f);
-			canvas.addSegment(veh_center, veh_center + dir_vec * (28.0f * z),
-							  FColor(0.98f, 0.86f, 0.35f, 0.95f));
-			canvas.setSegmentWidth(prev_w);
-
-			float2 wh(8.0f * z, 6.0f * z);
-			float2 wpad(2.0f * z, 2.0f * z);
-			FColor wheel_col(0.20f, 0.24f, 0.18f, 0.92f);
-			canvas.addFilledRect(FRect(hull.min() - wpad, hull.min() + wh), wheel_col);
-			canvas.addFilledRect(
-				FRect(float2(hull.ex() - wh.x, hull.y() - wpad.y),
-					  float2(hull.ex() + wpad.x, hull.y() + wh.y)),
-				wheel_col);
-			canvas.addFilledRect(
-				FRect(float2(hull.x() - wpad.x, hull.ey() - wh.y),
-					  float2(hull.x() + wh.x, hull.ey() + wpad.y)),
-				wheel_col);
-			canvas.addFilledRect(FRect(hull.max() - wh, hull.max() + wpad), wheel_col);
-
-			string type_upper = rv.type.empty() ? string("VEHICLE") : rv.type;
-			for(char &c : type_upper)
-				c = (char)std::toupper((unsigned char)c);
-			const char *seat_role = (rv.seat == 0) ? "DRIVER" : "PASSENGER";
-			string cannon_suffix;
-			if(rv.has_cannon) {
-				if(rv.cannon_cooldown > 0.05f)
-					cannon_suffix = stdFormat(" | CANNON %.1fs", rv.cannon_cooldown);
-				else
-					cannon_suffix = " | [F] CANNON";
-			}
-			string badge = stdFormat("[%s | %s | HP %d/250%s]", type_upper.c_str(), seat_role,
-									 rv.hp, cannon_suffix.c_str());
-			float2 bsz = float2(font.evalExtents(badge).size());
-			float bx = hull.center().x - bsz.x * 0.5f;
-			float by = hull.y() - bsz.y - 12.0f;
-			FRect brect(float2(bx - 6.0f, by - 3.0f), float2(bx + bsz.x + 6.0f, by + bsz.y + 3.0f));
-			canvas.addFilledRect(brect, FColor(0.05f, 0.09f, 0.05f, 0.92f));
-			canvas.addRect(brect, FColor(0.95f, 0.84f, 0.32f, 0.95f));
-			font.draw(canvas, float2(bx, by),
-					  {(IColor)FColor(1.0f, 0.92f, 0.45f, 1.0f), ColorId::black}, badge);
-		}
-
 		// CTF flag poles + world-space badges
 		float flag_pulse = 0.5f + 0.5f * std::sin(float(getTime()) * 5.0f);
 		for(const auto &flag : dm->ctfFlags()) {
@@ -8720,80 +7616,21 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 					  {(IColor)FColor(1.0f, 0.92f, 0.42f, 1.0f), ColorId::black}, tlbl);
 		}
 
-		// Compact MP match timer / team score strip when match is active
+		// Retail match timer: "m:ss" in white at the top centre, nothing else (r5_mpA_g1; the
+		// FreeFT "RED n | time | BLU n" strip is gone, the scores are on held Tab, mp12)
 		float2 vp_size = float2(canvas.viewport().size());
 		if(!dm->isMatchOver()) {
 			double rem = dm->matchTimeRemaining();
-			int red_score = dm->teamScore(0);
-			int blu_score = dm->teamScore(1);
-			if(rem > 0.0 || !dm->ctfFlags().empty() || red_score > 0 || blu_score > 0) {
+			if(rem > 0.0) {
 				int total_sec = max(0, (int)std::ceil(rem));
-				int mins = total_sec / 60;
-				int secs = total_sec % 60;
-				string strip = stdFormat("RED %d  |  %02d:%02d  |  BLU %d", red_score, mins, secs,
-										 blu_score);
-				float2 ssz = float2(font.evalExtents(strip).size());
-				float sx = (vp_size.x - ssz.x) * 0.5f;
-				float sy = 12.0f;
-				FRect srect(float2(sx - 12.0f, sy - 5.0f),
-							float2(sx + ssz.x + 12.0f, sy + ssz.y + 5.0f));
-				canvas.setMaterial({});
-				canvas.addFilledRect(srect, FColor(0.04f, 0.08f, 0.04f, 0.88f));
-				canvas.addRect(srect, FColor(0.45f, 0.88f, 0.42f, 0.92f));
-				font.draw(canvas, float2(sx, sy),
-						  {(IColor)FColor(0.92f, 0.98f, 0.84f, 1.0f), ColorId::black}, strip);
+				string timer = stdFormat("%d:%02d", total_sec / 60, total_sec % 60);
+				res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+					.draw(canvas, FRect(0.0f, 30.0f, vp_size.x, 50.0f),
+						  {Color(240, 240, 240), ColorId::black, HAlign::center, VAlign::center},
+						  timer);
 			}
-		} else {
-			// Centered Fallout-styled Match Over banner
-			auto &title_font = res::getFont("liberation_24");
-			string title = "MATCH OVER";
-			string winner = dm->winnerText().empty() ? string("Match Complete") : dm->winnerText();
-			int red_score = dm->teamScore(0);
-			int blu_score = dm->teamScore(1);
-			string score_line =
-				(red_score > 0 || blu_score > 0) ?
-					stdFormat("RED %d  -  BLU %d", red_score, blu_score) :
-					string();
-			string hint = "Press [ESC] for menu";
-
-			float2 tsz = float2(title_font.evalExtents(title).size());
-			float2 wsz = float2(font.evalExtents(winner).size());
-			float2 ssz = score_line.empty() ? float2(0.0f, 0.0f) :
-											  float2(font.evalExtents(score_line).size());
-			float2 hsz = float2(font.evalExtents(hint).size());
-
-			float panel_w = max(380.0f, max(max(tsz.x, wsz.x), max(ssz.x, hsz.x)) + 64.0f);
-			float panel_h = score_line.empty() ? 132.0f : 160.0f;
-			FRect panel = centeredPanelRect(vp_size, panel_w, panel_h);
-			FRect inner(panel.min() + float2(5.0f, 5.0f), panel.max() - float2(5.0f, 5.0f));
-
-			canvas.setMaterial({});
-			canvas.addFilledRect(panel, FColor(0.03f, 0.07f, 0.03f, 0.94f));
-			float prev_w = canvas.segmentWidth();
-			canvas.setSegmentWidth(2.5f);
-			canvas.addRect(panel, FColor(0.96f, 0.80f, 0.28f, 0.98f));
-			canvas.setSegmentWidth(1.5f);
-			canvas.addRect(inner, FColor(0.36f, 0.86f, 0.38f, 0.86f));
-			canvas.setSegmentWidth(prev_w);
-
-			float cy = panel.y() + 18.0f;
-			title_font.draw(canvas, float2(panel.center().x - tsz.x * 0.5f, cy),
-							{(IColor)FColor(1.0f, 0.86f, 0.32f, 1.0f), ColorId::black}, title);
-			cy += tsz.y + 12.0f;
-
-			font.draw(canvas, float2(panel.center().x - wsz.x * 0.5f, cy),
-					  {(IColor)FColor(0.76f, 1.0f, 0.72f, 1.0f), ColorId::black}, winner);
-			cy += wsz.y + 10.0f;
-
-			if(!score_line.empty()) {
-				font.draw(canvas, float2(panel.center().x - ssz.x * 0.5f, cy),
-						  {(IColor)FColor(0.94f, 0.94f, 0.86f, 0.96f), ColorId::black}, score_line);
-				cy += ssz.y + 10.0f;
-			}
-
-			font.draw(canvas, float2(panel.center().x - hsz.x * 0.5f, panel.ey() - hsz.y - 14.0f),
-					  {(IColor)FColor(0.58f, 0.78f, 0.58f, 0.85f), ColorId::black}, hint);
 		}
+		// The match end screen is drawn by drawMissionFailedModal
 		return;
 	}
 
@@ -8817,7 +7654,6 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 
 	// 1b. Placed proximity landmines (tactical ground marker + armed indicator)
 	if(!sp->placedMines().empty()) {
-		auto &mine_font = res::getFont("liberation_16");
 		for(const auto &m : sp->placedMines()) {
 			float2 pt = worldToViewport(m.pos);
 			bool friendly = (m.owner_faction == 0);
@@ -8830,103 +7666,12 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 									FColor(0.08f, 0.10f, 0.08f, 0.85f), 14);
 			canvas.addEllipse(pt, float2(7.5f * z, 5.0f * z), ring_col, 14);
 			canvas.addFilledEllipse(pt, float2(2.5f * z, 2.0f * z), ring_col, 10);
-			const char *lbl = friendly ? (m.armed ? "[MINE]" : "[ARM]") : "[!]";
-			mine_font.draw(canvas, pt + float2(-16.0f, -16.0f),
-						   {(IColor)ring_col, ColorId::black}, lbl);
-		}
-	}
-
-	// 1b2. Active smoke clouds (translucent layered billowing smoke ellipses)
-	if(!sp->activeSmokeClouds().empty()) {
-		canvas.setMaterial({});
-		float t = float(getTime());
-		FRect vp(canvas.viewport());
-		for(const auto &sc : sp->activeSmokeClouds()) {
-			float2 pt = worldToViewport(sc.pos);
-			float screen_r = max(18.0f, sc.radius * 3.8f) * z;
-			if(pt.x + screen_r * 1.4f < vp.x() || pt.x - screen_r * 1.4f > vp.ex() ||
-			   pt.y + screen_r * 1.4f < vp.y() || pt.y - screen_r * 1.4f > vp.ey())
-				continue;
-			float fade = clamp(sc.ttl / 2.0f, 0.15f, 1.0f);
-			float drift = std::sin(t * 1.4f + sc.pos.x * 0.3f) * 3.5f * z;
-			canvas.addFilledEllipse(pt, float2(screen_r * 1.15f, screen_r * 0.68f),
-									FColor(0.62f, 0.65f, 0.62f, 0.22f * fade), 24);
-			canvas.addFilledEllipse(pt + float2(-screen_r * 0.28f + drift, -screen_r * 0.10f),
-									float2(screen_r * 0.72f, screen_r * 0.48f),
-									FColor(0.72f, 0.75f, 0.72f, 0.28f * fade), 20);
-			canvas.addFilledEllipse(pt + float2(screen_r * 0.26f - drift * 0.8f, screen_r * 0.08f),
-									float2(screen_r * 0.68f, screen_r * 0.44f),
-									FColor(0.68f, 0.71f, 0.68f, 0.26f * fade), 20);
-			canvas.addFilledEllipse(pt + float2(drift * 0.4f, -screen_r * 0.06f),
-									float2(screen_r * 0.50f, screen_r * 0.34f),
-									FColor(0.82f, 0.85f, 0.82f, 0.34f * fade), 18);
 		}
 	}
 
 	// 1c. World-space isometric markers for active interactive triggers
 	{
-		const Actor *active_pc = m_world->refEntity<Actor>(m_actor_ref);
-
-		auto &lbl_font = res::getFont("liberation_16");
 		float pulse = 0.5f + 0.5f * std::sin(float(getTime()) * 5.0f);
-		const auto &vs_tr = sp->vehicleState();
-		bool drew_parked_vehicle = false;
-
-		auto drawParkedVehicleMarker = [&](const float3 &vpos, const string &vtype, int vhp,
-										   int vmax_hp, float vangle) {
-			float2 vc = worldToViewport(vpos);
-			FRect hull(vc - float2(38.0f * z, 20.0f * z), vc + float2(38.0f * z, 20.0f * z));
-			FRect inner_hull(hull.min() + float2(4.0f * z, 4.0f * z),
-							 hull.max() - float2(4.0f * z, 4.0f * z));
-			canvas.setMaterial({});
-			canvas.addFilledRect(hull, FColor(0.12f, 0.16f, 0.12f, 0.45f));
-			float prev_w = canvas.segmentWidth();
-			canvas.setSegmentWidth(2.0f * z);
-			canvas.addRect(hull, FColor(0.86f, 0.78f, 0.30f, 0.92f));
-			canvas.addRect(inner_hull, FColor(0.48f, 0.78f, 0.45f, 0.82f));
-			float2 dir_vec(std::cos(vangle), std::sin(vangle) * 0.5f);
-			canvas.addSegment(vc, vc + dir_vec * (22.0f * z), FColor(0.95f, 0.85f, 0.35f, 0.92f));
-			canvas.setSegmentWidth(prev_w);
-
-			// Corner wheels
-			float2 wh(7.0f * z, 5.0f * z);
-			float2 wpad(2.0f * z, 2.0f * z);
-			FColor wcol(0.18f, 0.22f, 0.16f, 0.92f);
-			canvas.addFilledRect(FRect(hull.min() - wpad, hull.min() + wh), wcol);
-			canvas.addFilledRect(
-				FRect(float2(hull.ex() - wh.x, hull.y() - wpad.y),
-					  float2(hull.ex() + wpad.x, hull.y() + wh.y)),
-				wcol);
-			canvas.addFilledRect(
-				FRect(float2(hull.x() - wpad.x, hull.ey() - wh.y),
-					  float2(hull.x() + wh.x, hull.ey() + wpad.y)),
-				wcol);
-			canvas.addFilledRect(FRect(hull.max() - wh, hull.max() + wpad), wcol);
-
-			// HP bar above parked vehicle
-			float hp_frac = vmax_hp > 0 ? clamp(float(vhp) / float(vmax_hp), 0.0f, 1.0f) : 1.0f;
-			FRect hp_bg(float2(hull.x(), hull.y() - 10.0f), float2(hull.ex(), hull.y() - 4.0f));
-			FRect hp_fill(hp_bg.min(),
-						  float2(hp_bg.x() + hp_bg.width() * hp_frac, hp_bg.ey()));
-			canvas.addFilledRect(hp_bg, FColor(0.08f, 0.08f, 0.08f, 0.88f));
-			canvas.addFilledRect(hp_fill, hp_frac > 0.35f ? FColor(0.32f, 0.92f, 0.38f, 0.95f) :
-															FColor(0.96f, 0.30f, 0.22f, 0.95f));
-			canvas.addRect(hp_bg, FColor(0.75f, 0.80f, 0.72f, 0.85f));
-
-			string vname = vtype.empty() || vtype == "None (On Foot)" ? string("VEHICLE") : vtype;
-			string vlbl =
-				stdFormat("[%s %d/%d HP] [E] Board [V] Trunk", vname.c_str(), vhp, vmax_hp);
-			float2 lsz = float2(lbl_font.evalExtents(vlbl).size());
-			lbl_font.draw(canvas, float2(vc.x - lsz.x * 0.5f, hull.y() - 24.0f),
-						  {(IColor)FColor(0.98f, 0.90f, 0.45f, 1.0f), ColorId::black}, vlbl);
-		};
-
-		if(!vs_tr.active && vs_tr.hp > 0 && length(vs_tr.pos) > 0.1f) {
-			drawParkedVehicleMarker(vs_tr.pos, vs_tr.type, vs_tr.hp, max(1, vs_tr.max_hp),
-									vs_tr.dir_angle);
-			drew_parked_vehicle = true;
-		}
-
 		for(int n = 0; n < m_world->entityCount(); n++) {
 			const Trigger *trig = m_world->refEntity<Trigger>(n);
 			if(!trig || !trig->isActive())
@@ -8936,20 +7681,11 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 			float2 pt = worldToViewport(float3(center.x, bb.min().y, center.z));
 			auto cid = trig->classId();
 
-			if(cid == TriggerClassId::switch_zone) {
-				float rx = 14.0f * z, ry = 8.0f * z;
-				FColor cyan(0.22f, 0.92f, 1.0f, 0.78f + 0.20f * pulse);
-				canvas.setMaterial({});
-				canvas.addSegment(float2(pt.x, pt.y - ry), float2(pt.x + rx, pt.y), cyan);
-				canvas.addSegment(float2(pt.x + rx, pt.y), float2(pt.x, pt.y + ry), cyan);
-				canvas.addSegment(float2(pt.x, pt.y + ry), float2(pt.x - rx, pt.y), cyan);
-				canvas.addSegment(float2(pt.x - rx, pt.y), float2(pt.x, pt.y - ry), cyan);
-				canvas.addFilledEllipse(pt, float2(3.5f * z, 2.2f * z), cyan, 10);
-				if(active_pc && !active_pc->isDead() &&
-				   distance(active_pc->pos(), center) <= 28.0f) {
-					lbl_font.draw(canvas, pt + float2(-10.0f, -22.0f),
-								  {(IColor)FColor(0.55f, 0.98f, 1.0f, 1.0f), ColorId::black}, "[E]");
-				}
+			// Retail draws no markers or labels on switches, radiation zones or exits (FreeFT's
+			// [E] / [RAD] / [TRAP] / [EXIT] labels were removed); an active exit grid tints its
+			// floor tiles green (WorldViewer::addToRender, r3_m1s, r3_m1t)
+			if(cid == TriggerClassId::switch_zone || cid == TriggerClassId::radiation_zone) {
+				continue;
 			} else if(cid == TriggerClassId::force_barrier) {
 				float2 c0 = worldToViewport(float3(bb.min().x, bb.min().y, bb.min().z));
 				float2 c1 = worldToViewport(float3(bb.max().x, bb.min().y, bb.max().z));
@@ -8980,164 +7716,7 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 				canvas.addSegment(br, bl, orange);
 				canvas.addSegment(bl, top, orange);
 				canvas.setSegmentWidth(prev_w);
-				lbl_font.draw(canvas, pt + float2(-18.0f, -24.0f),
-							  {(IColor)orange, ColorId::black}, "[TRAP]");
-			} else if(cid == TriggerClassId::radiation_zone) {
-				float rx = (20.0f + pulse * 3.0f) * z;
-				float ry = (11.0f + pulse * 1.5f) * z;
-				FColor rad(0.32f, 1.0f, 0.25f, 0.55f + 0.30f * pulse);
-				canvas.setMaterial({});
-				canvas.addSegment(float2(pt.x, pt.y - ry), float2(pt.x + rx, pt.y), rad);
-				canvas.addSegment(float2(pt.x + rx, pt.y), float2(pt.x, pt.y + ry), rad);
-				canvas.addSegment(float2(pt.x, pt.y + ry), float2(pt.x - rx, pt.y), rad);
-				canvas.addSegment(float2(pt.x - rx, pt.y), float2(pt.x, pt.y - ry), rad);
-				canvas.addEllipse(pt, float2(rx * 0.55f, ry * 0.55f), rad, 14);
-				lbl_font.draw(canvas, pt + float2(-16.0f, -20.0f),
-							  {(IColor)FColor(0.45f, 1.0f, 0.35f, 0.92f), ColorId::black}, "[RAD]");
-			} else if(cid == TriggerClassId::exit_zone) {
-				float rx = (22.0f + pulse * 2.5f) * z;
-				float ry = (12.0f + pulse * 1.5f) * z;
-				FColor exit_col(0.28f, 0.98f, 0.42f, 0.72f + 0.22f * pulse);
-				canvas.setMaterial({});
-				canvas.addEllipse(pt, float2(rx, ry), exit_col, 18);
-				// Exit chevron inside ring
-				canvas.addSegment(pt + float2(-8.0f * z, -3.0f * z), pt + float2(0.0f, 4.0f * z),
-								  exit_col);
-				canvas.addSegment(pt + float2(0.0f, 4.0f * z), pt + float2(8.0f * z, -3.0f * z),
-								  exit_col);
-				lbl_font.draw(canvas, pt + float2(-18.0f, -24.0f),
-							  {(IColor)FColor(0.55f, 1.0f, 0.60f, 0.96f), ColorId::black}, "[EXIT]");
-			} else if(cid == TriggerClassId::vehicle_zone && !vs_tr.active && !drew_parked_vehicle) {
-				int vhp = vs_tr.hp > 0 ? vs_tr.hp : 250;
-				int vmax_hp = vs_tr.max_hp > 0 ? vs_tr.max_hp : 250;
-				drawParkedVehicleMarker(center, SinglePlayerMode::campaignState().vehicle, vhp,
-										vmax_hp, vs_tr.dir_angle);
-				drew_parked_vehicle = true;
 			}
-		}
-	}
-
-	// 2. Active vehicle entity armored silhouette/hull + rich tactical HUD badge
-	const auto &vs = sp->vehicleState();
-	if(vs.active) {
-		float2 veh_center = worldToViewport(vs.pos);
-		FRect hull(veh_center - float2(44.0f * z, 24.0f * z),
-				   veh_center + float2(44.0f * z, 24.0f * z));
-		FRect inner_hull(hull.min() + float2(4.0f * z, 4.0f * z),
-						 hull.max() - float2(4.0f * z, 4.0f * z));
-
-		bool occupied = !vs.passenger_pcs.empty();
-		canvas.setMaterial({});
-		canvas.addFilledRect(hull, occupied ? FColor(0.14f, 0.22f, 0.12f, 0.34f) :
-											  FColor(0.12f, 0.16f, 0.14f, 0.28f));
-		float prev_w = canvas.segmentWidth();
-		canvas.setSegmentWidth(2.0f * z);
-		canvas.addRect(hull, occupied ? FColor(0.55f, 0.92f, 0.42f, 0.95f) :
-										FColor(0.55f, 0.78f, 0.65f, 0.85f));
-		canvas.addRect(inner_hull, FColor(0.85f, 0.78f, 0.30f, 0.82f));
-		float2 dir_vec(std::cos(vs.dir_angle), std::sin(vs.dir_angle) * 0.5f);
-		canvas.addSegment(veh_center, veh_center + dir_vec * (28.0f * z),
-						  FColor(0.98f, 0.86f, 0.35f, 0.95f));
-
-		const auto &vinst = sp->activeVehicleInstance();
-		string canon_veh = SinglePlayerMode::canonicalVehicleType(vs.type);
-		bool has_turret = vinst.spec().has_turret || canon_veh == "Tank" ||
-						  canon_veh == "APC" || canon_veh == "NukeAPC";
-		if(has_turret) {
-			float turret_ang = vinst.turret_angle;
-			float2 turret_dir(std::cos(turret_ang), std::sin(turret_ang) * 0.5f);
-			canvas.addFilledEllipse(veh_center, float2(11.0f * z, 7.5f * z),
-									FColor(0.18f, 0.28f, 0.16f, 0.94f), 16);
-			canvas.addEllipse(veh_center, float2(11.0f * z, 7.5f * z),
-							  FColor(0.95f, 0.86f, 0.38f, 0.96f), 16);
-			canvas.setSegmentWidth(4.0f * z);
-			canvas.addSegment(veh_center, veh_center + turret_dir * (36.0f * z),
-							  FColor(0.92f, 0.94f, 0.78f, 0.98f));
-			canvas.setSegmentWidth(2.0f * z);
-			canvas.addSegment(veh_center, veh_center + turret_dir * (38.0f * z),
-							  FColor(0.35f, 0.42f, 0.30f, 0.95f));
-		}
-		canvas.setSegmentWidth(prev_w);
-
-		// Corner wheel / armor plate blocks
-		float2 wh(8.0f * z, 6.0f * z);
-		float2 wpad(2.0f * z, 2.0f * z);
-		FColor wheel_col(0.20f, 0.24f, 0.18f, 0.92f);
-		canvas.addFilledRect(FRect(hull.min() - wpad, hull.min() + wh), wheel_col);
-		canvas.addFilledRect(
-			FRect(float2(hull.ex() - wh.x, hull.y() - wpad.y),
-				  float2(hull.ex() + wpad.x, hull.y() + wh.y)),
-			wheel_col);
-		canvas.addFilledRect(
-			FRect(float2(hull.x() - wpad.x, hull.ey() - wh.y),
-				  float2(hull.x() + wh.x, hull.ey() + wpad.y)),
-			wheel_col);
-		canvas.addFilledRect(FRect(hull.max() - wh, hull.max() + wpad), wheel_col);
-
-		string type_upper = vs.type.empty() ? string("VEHICLE") : vs.type;
-		for(char &c : type_upper)
-			c = (char)std::toupper((unsigned char)c);
-		string badge = stdFormat("[%s: %d/%d seats | HP %d/%d | RMB Cannon]", type_upper.c_str(),
-								 (int)vs.passenger_pcs.size(), vs.seat_capacity, vs.hp, vs.max_hp);
-		auto &font = res::getFont("liberation_16");
-		float2 bsz = float2(font.evalExtents(badge).size());
-		float bx = hull.center().x - bsz.x * 0.5f;
-		float by = hull.y() - bsz.y - 12.0f;
-		FRect brect(float2(bx - 6.0f, by - 3.0f), float2(bx + bsz.x + 6.0f, by + bsz.y + 3.0f));
-		canvas.addFilledRect(brect, FColor(0.05f, 0.09f, 0.05f, 0.92f));
-		canvas.addRect(brect, FColor(0.95f, 0.84f, 0.32f, 0.95f));
-		font.draw(canvas, float2(bx, by),
-				  {(IColor)FColor(1.0f, 0.92f, 0.45f, 1.0f), ColorId::black}, badge);
-	} else if(const auto *rpg = asPtr(sp->activeSoldierRPG()); rpg && rpg->in_vehicle && m_pc) {
-		const Actor *pc_actor = m_world->refEntity<Actor>(m_pc->entityRef());
-		if(pc_actor && !pc_actor->isDead()) {
-			FBox pc_bb = pc_actor->boundingBox();
-			float2 v_center = worldToViewport(pc_bb.center());
-			float2 half_sz = worldToScreen(pc_bb).size() * 0.5f * z;
-			FRect bbox_screen(v_center - half_sz, v_center + half_sz);
-			FRect hull(bbox_screen.min() - float2(26.0f * z, 12.0f * z),
-					   bbox_screen.max() + float2(26.0f * z, 12.0f * z));
-			FRect inner_hull(hull.min() + float2(4.0f * z, 4.0f * z),
-							 hull.max() - float2(4.0f * z, 4.0f * z));
-
-			canvas.setMaterial({});
-			canvas.addFilledRect(hull, FColor(0.14f, 0.20f, 0.12f, 0.38f));
-			float prev_w = canvas.segmentWidth();
-			canvas.setSegmentWidth(2.0f * z);
-			canvas.addRect(hull, FColor(0.55f, 0.90f, 0.42f, 0.95f));
-			canvas.addRect(inner_hull, FColor(0.85f, 0.78f, 0.30f, 0.85f));
-			canvas.setSegmentWidth(prev_w);
-
-			// Corner wheel / armor plate blocks
-			float2 wh(7.0f * z, 5.0f * z);
-			float2 wpad(2.0f * z, 2.0f * z);
-			FColor wheel_col(0.20f, 0.24f, 0.18f, 0.92f);
-			canvas.addFilledRect(FRect(hull.min() - wpad, hull.min() + wh), wheel_col);
-			canvas.addFilledRect(
-				FRect(float2(hull.ex() - wh.x, hull.y() - wpad.y),
-					  float2(hull.ex() + wpad.x, hull.y() + wh.y)),
-				wheel_col);
-			canvas.addFilledRect(
-				FRect(float2(hull.x() - wpad.x, hull.ey() - wh.y),
-					  float2(hull.x() + wh.x, hull.ey() + wpad.y)),
-				wheel_col);
-			canvas.addFilledRect(FRect(hull.max() - wh, hull.max() + wpad), wheel_col);
-
-			string veh_low = toLowerCopy(SinglePlayerMode::campaignState().vehicle);
-			string badge = (veh_low.find("apc") != string::npos ||
-							veh_low.find("armored") != string::npos) ?
-							   "[APC MOUNTED]" :
-							   (veh_low.find("hummer") != string::npos ? "[HUMMER MOUNTED]" :
-																		 "[HUMMER / APC MOUNTED]");
-			auto &font = res::getFont("liberation_16");
-			float2 bsz = float2(font.evalExtents(badge).size());
-			float bx = hull.center().x - bsz.x * 0.5f;
-			float by = hull.y() - bsz.y - 10.0f;
-			FRect brect(float2(bx - 6.0f, by - 3.0f), float2(bx + bsz.x + 6.0f, by + bsz.y + 3.0f));
-			canvas.addFilledRect(brect, FColor(0.05f, 0.09f, 0.05f, 0.90f));
-			canvas.addRect(brect, FColor(0.95f, 0.84f, 0.32f, 0.95f));
-			font.draw(canvas, float2(bx, by),
-					  {(IColor)FColor(1.0f, 0.92f, 0.45f, 1.0f), ColorId::black}, badge);
 		}
 	}
 }
@@ -9236,6 +7815,23 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 	if(!sp || !sp->isDebriefPending())
 		return;
 
+	{
+		// Retail r3_m1u: "Debrief" (generic_mission.txt title_debrief) and the mission's
+		// debrief text in the message window
+		string body;
+		for(const string &raw : sp->debriefLines()) {
+			string resolved = raw;
+			if(!raw.empty() && !m_locale_strings.empty()) {
+				auto it = m_locale_strings.find(toLower(raw));
+				if(it != m_locale_strings.end() && !it->second.empty())
+					resolved = it->second;
+			}
+			body += (body.empty() ? "" : "\n\n") + resolved;
+		}
+		if(drawRetailMessageWindow(canvas, lookupLocale("title_debrief", "Debrief"), body, false))
+			return;
+	}
+
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float pad = 22.0f;
@@ -9273,8 +7869,10 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 	FRect panel(top_left, top_left + float2(panel_w, panel_h));
 	FRect inner_panel(panel.min() + float2(4.0f, 4.0f), panel.max() - float2(4.0f, 4.0f));
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.72f, 0.62f, 0.30f, 0.96f), 0.54f);
 	canvas.addRect(inner_panel, FColor(0.38f, 0.55f, 0.36f, 0.50f));
 
@@ -9308,101 +7906,210 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 			  {(IColor)FColor(0.55f, 0.95f, 0.55f, 0.98f), ColorId::black}, footer);
 }
 
-void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
+// End screen (BOS.exe 0x63783d, WEndScreen 0x639bc0): Fail Screen shows
+// gui/back/failscreenmale.jpg or failscreenfemale.jpg by the leader's sex (0x8af0a8), Death
+// Screen deathscreen.jpg or deathscreen2.jpg (rand() * 2^-15 < 0.5), with gui_text misc_failure
+// in a label at (0, 50)-(800, 75) and a CLOSE button at (280, 540) in the 800x600 frame. CLOSE
+// returns to the main menu.
+static FRect endScreenFrame(float2 vp) {
+	float scale = min(vp.x / 800.0f, vp.y / 600.0f);
+	float2 size(800.0f * scale, 600.0f * scale);
+	float2 tl = (vp - size) * 0.5f;
+	return FRect(tl, tl + size);
+}
+
+// retail5 R5.6: on time-out the in-world line "Your team has Failed!" / "Your team was
+// Victorious!" shows first; the full-screen picture follows about 10 s later
+static constexpr double mp_end_line_seconds = 10.0;
+
+static FRect endScreenCloseRect(float2 vp) {
+	FRect f = endScreenFrame(vp);
+	float k = f.width() / 800.0f;
+	return FRect(f.x() + 280.0f * k, f.y() + 540.0f * k, f.x() + 520.0f * k, f.y() + 580.0f * k);
+}
+
+bool Controller::handleEndScreenInput(const InputEvent &event) {
 	const auto *sp = singlePlayerMode();
+	const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
+	if(!(sp && (sp->isMissionFailed() || sp->isWinScreen())) && !(dm && dm->isMatchOver()))
+		return false;
+	bool close = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
+				 event.keyDown(InputKey::esc);
+	if(event.mouseButtonDown(InputButton::left))
+		close |= sp || pointInRect(float2(event.mousePos()),
+								   endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
+	if(dm && dm->isMatchOver()) {
+		// Retail MP: after the end screen the players are back in game_setup (0x638000)
+		if(m_mp_end_closed || m_mp_end_elapsed < mp_end_line_seconds)
+			return false;
+		if(close)
+			m_mp_end_closed = true;
+		return true;
+	}
+	if(close && !m_is_exiting)
+		m_is_exiting = 1;
+	return true;
+}
+
+void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
+	if(const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode); dm && dm->isMatchOver()) {
+		if(m_mp_end_closed)
+			return; // game_setup is shown
+		string label = dm->clientWon(m_game_mode->currentClientId()) ?
+						   locale::get("misc_victory", "Your team was Victorious!") :
+						   locale::get("misc_failure", "Your team has Failed!");
+		if(m_mp_end_elapsed < mp_end_line_seconds) {
+			// The in-world line over the running map (r5_mpA_end1 / r5_mpB_end1)
+			float2 vp = float2(canvas.viewport().size());
+			res::getFont("transformers_30")
+				.draw(canvas, FRect(0.0f, vp.y * 0.25f, vp.x, vp.y * 0.25f + 40.0f),
+					  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
+			return;
+		}
+		// Retail MP game end (WGameMain 0x476c80): the local player's record won (+0x127)
+		// -> Win Screen, else Fail Screen while one of its units lives (0x4e0d20), else
+		// Death Screen; the end screen lists the scores (0x639bc0)
+		int own_id = m_game_mode->currentClientId();
+		string name;
+		if(dm->clientWon(own_id)) {
+			name = "winscreen";
+		} else {
+			bool alive = false;
+			if(const GameClient *gc = m_game_mode->currentClient())
+				for(const auto &pc : gc->pcs)
+					if(const Actor *a = m_world->refEntity<Actor>(pc.entityRef()); a && !a->isDead())
+						alive = true;
+			name = alive ? (m_end_screen_name == "failscreenfemale" ? m_end_screen_name :
+														  string("failscreenmale")) :
+						   (m_end_screen_name == "deathscreen2" ? m_end_screen_name :
+																 string("deathscreen"));
+		}
+		if(m_end_screen_name != name)
+			loadEndScreen(name);
+		// Teams / Score / Frags (r5_mpA_end2, r5_mpB_end2): the winner's bar green, others red
+		vector<EndScoreRow> scores;
+		if(dm->isTeamMode())
+			for(int t = 0; t < dm->teamCount(); t++)
+				scores.push_back({dm->teamName(t), dm->teamScore(t), dm->teamFrags(t),
+								  dm->winnerTeam() == t});
+		drawEndScreen(canvas, label, scores);
+		return;
+	}
+	const auto *sp = singlePlayerMode();
+	if(sp && sp->isWinScreen() && !sp->isMissionFailed()) {
+		// Retail Win Screen (0x63783d): gui/back/winscreen.jpg with misc_victory
+		if(m_end_screen_name != "winscreen")
+			loadEndScreen("winscreen");
+		drawEndScreen(canvas, {}, {}, false);
+		return;
+	}
 	if(!sp || !sp->isMissionFailed())
 		return;
-
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 560.0f, 270.0f);
-	FRect inner_panel(panel.min() + float2(4.0f, 4.0f), panel.max() - float2(4.0f, 4.0f));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
-	drawRetailPanel(canvas, panel, "back/Error", FColor(0.88f, 0.30f, 0.24f, 0.98f), 0.50f);
-	canvas.addRect(inner_panel, FColor(0.75f, 0.52f, 0.24f, 0.50f));
-
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
-			  {(IColor)FColor(1.0f, 0.35f, 0.28f, 1.0f), ColorId::black},
-			  "MISSION FAILED - BROTHERHOOD OF STEEL");
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 48.0f),
-					  float2(panel.ex() - 24.0f, panel.y() + 48.0f),
-					  FColor(0.88f, 0.32f, 0.24f, 0.85f));
-
-	string reason = sp->missionFailReason().empty() ?
-						string("Your squad failed to complete the mission.") :
-						sp->missionFailReason();
-	{
-		bool is_raw_token = reason.find(' ') == string::npos && reason.find('_') != string::npos;
-		if(is_raw_token) {
-			for(char c : reason) {
-				if(!(std::isupper((unsigned char)c) || std::isdigit((unsigned char)c) || c == '_')) {
-					is_raw_token = false;
-					break;
-				}
-			}
-		}
-		if(is_raw_token) {
-			string loc = lookupLocale(reason, "");
-			if(!loc.empty() && loc != reason) {
-				reason = std::move(loc);
-			} else if(reason == "M01_FAILUREA") {
-				reason = "You have failed to protect the tribal elders of Brahmin Wood. The "
-						 "Brotherhood of Steel cannot tolerate such failure. Return to Bunker "
-						 "Alpha or retry the mission.";
-			} else {
-				reason = "Your squad failed to complete a critical mission objective. Return to "
-						 "your Brotherhood Bunker or retry the operation.";
-			}
+	if(m_end_screen_name.empty()) {
+		if(sp->missionFailReason() == "fail") {
+			bool male = true;
+			if(const auto *pc = sp->pcAt(0))
+				if(const auto *rpg = sp->soldierRPGForEntity(pc->entityRef()))
+					male = rpg->actor_proto.find("female") == string::npos;
+			loadEndScreen(male ? "failscreenmale" : "failscreenfemale");
+		} else {
+			loadEndScreen(std::rand() % 2 ? "deathscreen2" : "deathscreen");
 		}
 	}
-	string wrapped = wrapText(font, reason, panel.width() - 48.0f);
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 64.0f),
-			  {(IColor)FColor(0.96f, 0.92f, 0.88f, 1.0f), ColorId::black}, wrapped);
+	// MEASURED (retail4 R4.9, r4_end_death_screen): in SP the picture is shown alone, with no
+	// label and no CLOSE button, until a click; then the Single Player menu
+	drawEndScreen(canvas, {}, {}, false);
+}
 
-	bool tough_guy = SinglePlayerMode::campaignState().tough_guy;
-	if(tough_guy) {
-		string permadeath_msg =
-			"TOUGH GUY PERMADEATH — Campaign Save Deleted. Press [ESC] for Main Menu.";
-		string wrapped_pd = wrapText(font, permadeath_msg, panel.width() - 48.0f);
-		font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 124.0f),
-				  {(IColor)FColor(1.0f, 0.42f, 0.30f, 1.0f), ColorId::black}, wrapped_pd);
+void Controller::loadEndScreen(const string &name) const {
+	m_end_screen_name = name;
+	m_end_screen_tex = {};
+	for(auto path : {fs::path(ResManager::instance().dataPath()) / "gui" / "back" / (name + ".jpg"),
+					 fs::path("data/gui/back") / (name + ".jpg")}) {
+		std::error_code ec;
+		if(!fs::is_regular_file(path, ec))
+			continue;
+		auto img = fwk::Image::load(path.generic_string());
+		if(img && m_gfx_device.device_ref)
+			if(auto vk_img = VulkanImage::createAndUpload(*m_gfx_device.device_ref, *img)) {
+				m_end_screen_tex = VulkanImageView::create(*vk_img);
+				break;
+			}
+	}
+}
 
-		FRect menu_btn(float2(panel.x() + 24.0f, panel.ey() - 56.0f),
-					   float2(panel.ex() - 24.0f, panel.ey() - 14.0f));
-		bool hovered = pointInRect(mpos, menu_btn);
+void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
+							   CSpan<EndScoreRow> scores, bool close_button) const {
+	float2 vp = float2(canvas.viewport().size());
+	FRect frame = endScreenFrame(vp);
+	float k = frame.width() / 800.0f;
+	canvas.setMaterial({});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+	if(m_end_screen_tex) {
+		canvas.setMaterial({m_end_screen_tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(frame);
 		canvas.setMaterial({});
-		canvas.addFilledRect(menu_btn, hovered ? FColor(0.24f, 0.08f, 0.08f, 0.96f) :
-												 FColor(0.11f, 0.05f, 0.05f, 0.92f));
-		canvas.addRect(menu_btn, hovered ? FColor(1.0f, 0.45f, 0.35f, 0.98f) :
-										   FColor(0.90f, 0.30f, 0.24f, 0.92f));
-		font.draw(canvas, float2(menu_btn.x() + 14.0f, menu_btn.y() + 12.0f),
-				  {(IColor)FColor(1.0f, 0.92f, 0.88f, 1.0f), ColorId::black},
-				  "[ESC] Return to Main Menu");
+	}
+	if(!label.empty())
+		res::getFont("transformers_20")
+			.draw(canvas, FRect(frame.x(), frame.y() + 50.0f * k, frame.ex(), frame.y() + 75.0f * k),
+				  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
+
+	if(!scores.empty()) {
+		// 0x63a960: the score list box (125, 200)-(675, 530), black at alpha 150
+		FRect box(frame.x() + 125.0f * k, frame.y() + 200.0f * k, frame.x() + 675.0f * k,
+				  frame.y() + 530.0f * k);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 150.0f / 255.0f));
+		canvas.setMaterial({});
+		const auto &font = res::getFont("liberation_16");
+		float y = box.y() + 10.0f * k, lh = float(font.lineHeight()) + 4.0f;
+		float score_x = box.x() + box.width() * 0.62f, frags_x = box.ex() - 16.0f * k;
+		auto row = [&](const string &a, const string &b, const string &c, Color col) {
+			font.draw(canvas, float2(box.x() + 16.0f * k, y), {col, ColorId::black}, a);
+			font.draw(canvas, FRect(box.x(), y, score_x, y + lh),
+					  {col, ColorId::black, HAlign::right, VAlign::top}, b);
+			font.draw(canvas, FRect(box.x(), y, frags_x, y + lh),
+					  {col, ColorId::black, HAlign::right, VAlign::top}, c);
+			y += lh;
+		};
+		row(locale::get("scoreList_teams", "Teams"), locale::get("scoreList_numGamesWon", "Score"),
+			locale::get("scoreList_frags", "Frags"), Color(30, 240, 45));
+		for(const auto &r : scores) {
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(box.x() + 8.0f * k, y, box.ex() - 8.0f * k, y + lh - 2.0f),
+								 r.winner ? FColor(0.10f, 0.55f, 0.12f, 0.85f) :
+											FColor(0.60f, 0.08f, 0.06f, 0.85f));
+			canvas.setMaterial({});
+			row(r.team, toString(r.score), toString(r.frags), Color(240, 240, 225));
+		}
+	}
+
+	if(!close_button)
 		return;
+	FRect close_btn = endScreenCloseRect(vp);
+	if(auto bar = res::getGuiTexture("btn/big/1")) {
+		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(close_btn);
 	}
+	float led_w = close_btn.width() * (43.0f / 240.0f);
+	if(auto led = res::getGuiTexture("btn/big/Up")) {
+		float led_h = close_btn.height() * (float(led->size2D().y) / 40.0f);
+		canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(
+			FRect(close_btn.x(), close_btn.y(), close_btn.x() + led_w, close_btn.y() + led_h));
+	}
+	canvas.setMaterial({});
+	res::getFont("transformers_20")
+		.draw(canvas,
+			  FRect(close_btn.x() + led_w + 6.0f, close_btn.y(), close_btn.ex(), close_btn.ey()),
+			  {Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center},
+			  locale::get("genericGui_close", "CLOSE"));
+}
 
-	FRect retry_btn(float2(panel.x() + 24.0f, panel.ey() - 102.0f),
-					float2(panel.ex() - 24.0f, panel.ey() - 60.0f));
-	FRect bunker_btn(float2(panel.x() + 24.0f, panel.ey() - 52.0f),
-					 float2(panel.ex() - 24.0f, panel.ey() - 10.0f));
-
-	auto drawBtn = [&](const FRect &r, const char *label, FColor accent) {
-		bool hovered = pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hovered ? FColor(0.20f, 0.12f, 0.08f, 0.96f) :
-										  FColor(0.09f, 0.06f, 0.05f, 0.90f));
-		canvas.addRect(r, hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) : accent);
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 12.0f),
-				  {(IColor)FColor(0.96f, 0.96f, 0.90f, 1.0f), ColorId::black}, label);
-	};
-
-	drawBtn(retry_btn, "[R / ENTER] Retry Mission", FColor(0.95f, 0.72f, 0.28f, 0.92f));
-	drawBtn(bunker_btn, "[B / ESC] Return to Bunker", FColor(0.45f, 0.85f, 0.50f, 0.92f));
+void Controller::drawWorldTextWindow(Canvas2D &canvas) const {
+	if(m_world_text.open)
+		drawRetailMessageWindow(canvas, m_world_text.title, m_world_text.text);
 }
 
 void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
@@ -9451,7 +8158,8 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			pos = nl + 1;
 		}
 
-		float line_h = float(font.lineHeight()) + 2.0f;
+		// Retail CRT text (fnt_monitor) advances 11 px a line: the glyph height + 1 (r3_m1)
+		float line_h = float(font.lineHeight()) + 1.0f;
 		float text_area_h = crt.height() - (show_start_link ? 40.0f : 14.0f);
 		int vis_lines = max(1, (int)std::floor(text_area_h / line_h));
 		int max_scroll = max(0, (int)lines.size() - vis_lines);
@@ -9469,8 +8177,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		if(show_start_link) {
 			FRect link_rect = pipboyStartMissionRect(crt);
 			bool lhov = pointInRect(mpos, link_rect);
-			const char *link =
-				!m_dialogue_launch_map.empty() ? "START MISSION [L]" : "START MISSION";
+			const char *link = locale::get("pipboy_startMission", "START MISSION");
 			float2 lsz = float2(font.evalExtents(link).size());
 			float lx = link_rect.center().x - lsz.x * 0.5f;
 			float ly = link_rect.center().y - lsz.y * 0.5f;
@@ -9521,13 +8228,13 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				FRect br = pipboyButtonRect(panel, i);
 				bool is_active = (i < 4 && i == m_pipboy_tab);
 				bool is_hov = pointInRect(mpos, br);
-				if(auto bar = res::getGuiTexture("btn/big/1")) {
+				if(auto bar = res::getGuiTexture("btn/small/1")) {
 					canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 					canvas.addFilledRect(br);
 				}
-				float led_w = br.width() * (43.0f / 240.0f);
-				if(auto led = res::getGuiTexture(is_active ? "btn/big/Dn" : "btn/big/Up")) {
-					float led_h = br.height() * (float(led->size2D().y) / 40.0f);
+				float led_w = br.width() * (27.0f / 125.0f);
+				if(auto led = res::getGuiTexture(is_active ? "btn/small/dn" : "btn/small/up")) {
+					float led_h = br.height() * (float(led->size2D().y) / 24.0f);
 					canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
 					canvas.addFilledRect(FRect(br.x(), br.y(), br.x() + led_w, br.y() + led_h));
 				}
@@ -9544,9 +8251,17 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			const auto *sp = singlePlayerMode();
 
 			if(m_pipboy_tab == 0) { // BRIEFINGS
-				string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
+				// Retail shot 11_mission1_briefing: no title line, one blank line between
+				// paragraphs, text column x 280..680 / y 70.. with the scroll bar right of it
+				string full_text;
+				for(char c : m_dialogue_text)
+					if(!(c == '\n' && full_text.size() >= 2 && full_text.back() == '\n' &&
+						 full_text[full_text.size() - 2] == '\n'))
+						full_text += c;
+				while(!full_text.empty() && full_text[0] == '\n')
+					full_text.erase(0, 1);
 				bool show_start = m_pipboy_is_premission || !m_dialogue_launch_map.empty();
-				drawScrollableCrtLines(crt, full_text, show_start, false);
+				drawScrollableCrtLines(pipboyBriefingTextRect(crt), full_text, show_start, false);
 			} else if(m_pipboy_tab == 1) { // DIALOGUE
 				string body = "PIP-BOY 2000 B.E. - DIALOGUE & RADIO LOG\n\n";
 				bool any = false;
@@ -9563,7 +8278,10 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 				if(!any)
 					body += "No dialogue or radio transmissions recorded yet.";
 				drawScrollableCrtLines(crt, body, false, false);
-			} else if(m_pipboy_tab == 2) { // MAP
+			} else if(m_pipboy_tab == 2 &&
+					  drawPipboyBriefingMap(canvas, crt, tacticalMapTitle(m_world->mapName()))) {
+				// MAP: retail pre-rendered briefing map with intel markers
+			} else if(m_pipboy_tab == 2) { // MAP (no retail briefing map: live FoW map)
 				canvas.setScissorRect(
 					IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
 				canvas.setMaterial({});
@@ -9696,47 +8414,42 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 							body += stdFormat("  [DONE] %s\n", missionDisplayTitle(cm).c_str());
 					}
 				}
-				drawScrollableCrtLines(crt, body, false, false);
+				vector<string> movies = sp ? archiveMovies() : vector<string>();
+				FRect text_crt = crt;
+				if(!movies.empty()) {
+					int count = (int)movies.size();
+					text_crt = FRect(crt.x(), crt.y(), crt.ex(), crt.ey() - pipboyArchiveListHeight(count));
+					float hdr_y = crt.ey() - pipboyArchiveListHeight(count);
+					canvas.setMaterial({});
+					canvas.addSegment(float2(crt.x() + 10.0f, hdr_y + 2.0f),
+									  float2(crt.ex() - 22.0f, hdr_y + 2.0f),
+									  FColor(0.18f, 0.92f, 0.24f, 0.6f));
+					font.draw(canvas, float2(crt.x() + 14.0f, hdr_y + 4.0f),
+							  {Color(90, 255, 110), ColorId::black}, "MOVIES (click to replay):");
+					for(int i = 0; i < count; i++) {
+						FRect row = pipboyArchiveRowRect(crt, i, count);
+						bool hov = pointInRect(mpos, row);
+						if(hov) {
+							canvas.setMaterial({});
+							canvas.addFilledRect(row, FColor(0.10f, 0.45f, 0.14f, 0.55f));
+						}
+						font.draw(canvas, row,
+								  {hov ? Color(220, 255, 140) : Color(110, 235, 120), ColorId::black,
+								   HAlign::left, VAlign::center},
+								  "  > " + movieArchiveTitle(movies[i]));
+					}
+				}
+				drawScrollableCrtLines(text_crt, body, false, false);
 			}
 			return;
 		}
 	}
 
-	if(is_tutorial) {
-		if(auto tut_tex = res::getGuiTexture("back/Tutor")) {
-			float aspect = float(tut_tex->size2D().x) / max(1.0f, float(tut_tex->size2D().y));
-			FRect panel = tutorialPanelRect(vp_size, aspect);
+	if(is_tutorial && drawRetailMessageWindow(canvas, m_dialogue_title, m_dialogue_text))
+		return;
 
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.35f));
-			canvas.setMaterial({tut_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(panel);
-
-			FRect crt = tutorialCrtRect(panel);
-			string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
-			drawScrollableCrtLines(crt, full_text, false, true);
-
-			// Riveted DONE bar at bottom-right matching retail back/Tutor.zar (400x472)
-			FRect done_btn = tutorialDoneBtnRect(panel);
-			if(auto bar = res::getGuiTexture("btn/big/1")) {
-				canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(done_btn);
-			}
-			float led_w = done_btn.width() * (43.0f / 240.0f);
-			if(auto led = res::getGuiTexture("btn/big/Up")) {
-				float led_h = done_btn.height() * (float(led->size2D().y) / 40.0f);
-				canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(
-					FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.y() + led_h));
-			}
-			canvas.setMaterial({});
-			const auto &bf = res::getFont("transformers_20");
-			bf.draw(canvas,
-					FRect(done_btn.x() + led_w + 6.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
-					{Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center}, "DONE");
-			return;
-		}
-	}
+	if(m_dialogue_launch_map.empty() && drawRetailMessageWindow(canvas, m_dialogue_title, m_dialogue_text))
+		return;
 
 	float pad = 18.0f;
 	float panel_w = clamp(vp_size.x - 100.0f, 340.0f, 680.0f);
@@ -9745,9 +8458,7 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 	string wrapped = wrapText(font, m_dialogue_text, inner_w);
 	float2 title_size = float2(font.evalExtents(m_dialogue_title).size());
 	float2 body_size = float2(font.evalExtents(wrapped).size());
-	string footer = !m_dialogue_launch_map.empty() ?
-						"[L] Load Encounter Map  |  [ENTER / ESC / Click] Continue" :
-						"[Press ENTER / ESC or Click to continue]";
+	string footer = "[Press ENTER / ESC or Click to continue]";
 	float2 footer_size = float2(font.evalExtents(footer).size());
 
 	float panel_h =
@@ -9778,38 +8489,6 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 			  {(IColor)FColor(0.55f, 0.85f, 0.55f, 0.95f), ColorId::black}, footer);
 }
 
-void Controller::drawBunkerTopBar(Canvas2D &canvas) const {
-	if(!isBunkerMap())
-		return;
-	const auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	auto items = layoutBunkerTopBar(vp_size, font, SinglePlayerMode::campaignState().scrip,
-									sp && sp->pcCount() > 1);
-
-	for(const auto &item : items) {
-		bool is_badge = item.action_id < 0;
-		bool hovered = !is_badge && m_hub_modal == HubModal::none && !m_dialogue_open &&
-					   pointInRect(mpos, item.rect);
-		FColor bg = is_badge ? FColor(0.08f, 0.07f, 0.03f, 0.88f) :
-					hovered	 ? FColor(0.14f, 0.20f, 0.12f, 0.92f) :
-							   FColor(0.04f, 0.06f, 0.05f, 0.85f);
-		FColor border = is_badge ? FColor(0.90f, 0.76f, 0.28f, 0.95f) :
-						hovered	 ? FColor(0.45f, 1.0f, 0.55f, 0.98f) :
-								   FColor(0.65f, 0.60f, 0.28f, 0.85f);
-		FColor text_col = is_badge ? FColor(1.0f, 0.88f, 0.35f, 1.0f) :
-						  hovered  ? FColor(1.0f, 1.0f, 0.80f, 1.0f) :
-									 FColor(0.88f, 0.92f, 0.86f, 0.98f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(item.rect, bg);
-		canvas.addRect(item.rect, border);
-		font.draw(canvas, float2(item.rect.x() + 10.0f, item.rect.y() + 5.0f),
-				  {(IColor)text_col, ColorId::black}, item.label);
-	}
-}
-
 void Controller::drawHubModal(Canvas2D &canvas) const {
 	switch(m_hub_modal) {
 	case HubModal::recruit:
@@ -9818,14 +8497,14 @@ void Controller::drawHubModal(Canvas2D &canvas) const {
 	case HubModal::merchant:
 		drawMerchantModal(canvas);
 		break;
-	case HubModal::mechanic:
-		drawMechanicModal(canvas);
-		break;
 	case HubModal::world_map:
 		drawWorldMapModal(canvas);
 		break;
 	case HubModal::char_sheet:
-		drawCharSheetModal(canvas);
+		if(singlePlayerMode())
+			drawCharSheetModal(canvas);
+		else
+			drawMpCharSheet(canvas);
 		break;
 	case HubModal::char_create:
 		drawCharCreateModal(canvas);
@@ -9833,17 +8512,11 @@ void Controller::drawHubModal(Canvas2D &canvas) const {
 	case HubModal::encounter_prompt:
 		drawEncounterPromptModal(canvas);
 		break;
-	case HubModal::ending_choice:
-		drawEndingChoiceModal(canvas);
-		break;
 	case HubModal::save_slots:
 		drawSaveSlotsModal(canvas);
 		break;
 	case HubModal::loot_transfer:
 		drawLootTransferModal(canvas);
-		break;
-	case HubModal::vehicle_trunk:
-		drawVehicleTrunkModal(canvas);
 		break;
 	case HubModal::skilldex:
 		drawSkilldexModal(canvas);
@@ -9858,557 +8531,397 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	if(!sp)
 		return;
 	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
+	RecruitLayout lay = recruitLayout(vp_size);
+	auto &crt_font = res::getFont("liberation_16");
+	const Color green(60, 248, 0), label(230, 200, 75);
 
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	drawRetailPanel(canvas, panel, "back/RecruitSingle", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
-
-	constexpr int rows_per_page = 6;
-	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-	int player_rank = sp->brotherhoodRankIndex();
-	const auto &recruits = BunkerRoster::allRecruits();
-	int total = (int)recruits.size();
-	int scroll = clamp(m_recruit_scroll, 0, max(0, total - rows_per_page));
-	int cur_page = (scroll / rows_per_page) + 1;
-	int total_pages = max(1, (total + rows_per_page - 1) / rows_per_page);
-
-	string title = stdFormat("%s (%s) - Squad (%d/6) | Scrip: %d | Roster: %d",
-							 locale::get("charSelectMenu_title", "CHARACTER SELECTION"),
-							 bunkerNameForTier(bunker_tier), sp->pcCount(), state.scrip, total);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 44.0f),
-					  float2(panel.ex() - 20.0f, panel.y() + 44.0f),
-					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
-
-	string leader_note = stdFormat("Squad Leader: Rex (Permanent)  |  Page %d / %d", cur_page,
-								   total_pages);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 50.0f),
-			  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.95f), ColorId::black}, leader_note);
-
-	float row_y = panel.y() + 74.0f;
-	float row_h = 48.0f;
-	for(int i = 0; i < rows_per_page; i++) {
-		int idx = scroll + i;
-		if(idx >= total)
-			break;
-		const auto &rec = recruits[idx];
-		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
-						state.squad_roster.end();
-		bool bunker_locked = rec.min_bunker > bunker_tier && !state.unlock_all_missions;
-		bool rank_locked =
-			recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) > player_rank &&
-			!state.unlock_all_missions;
-		bool locked = bunker_locked || rank_locked;
-		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
-				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
-		bool hovered = pointInRect(mpos, row);
-
-		FColor row_bg = in_squad ? FColor(0.08f, 0.16f, 0.09f, 0.90f) :
-						locked	 ? FColor(0.05f, 0.05f, 0.06f, 0.82f) :
-						hovered	 ? FColor(0.11f, 0.14f, 0.12f, 0.92f) :
-								   FColor(0.06f, 0.08f, 0.07f, 0.85f);
-		FColor row_border = hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
-							in_squad ? FColor(0.35f, 0.90f, 0.45f, 0.85f) :
-							locked	 ? FColor(0.35f, 0.28f, 0.28f, 0.65f) :
-									   FColor(0.35f, 0.42f, 0.38f, 0.75f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, row_bg);
-		canvas.addRect(row, row_border);
-
-		bool rehired = state.hired_recruits.count(rec.name) > 0;
-		int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
-		string cost_str = rehired			  ? "Free (Re-hire)" :
-						  final_cost == 0	  ? "Free" :
-						  final_cost < rec.cost ?
-							  stdFormat("%d Sc (CHA -%d)", final_cost, rec.cost - final_cost) :
-							  stdFormat("%d Sc", final_cost);
-		string tag0 = rec.tag_skills[0].empty() ? string("General") : rec.tag_skills[0];
-		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name.c_str(),
-									 rec.race.c_str(), tag0.c_str(), cost_str.c_str());
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 6.0f),
-				  {(IColor)(locked ? FColor(0.60f, 0.62f, 0.60f, 0.90f) :
-									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
-				   ColorId::black},
-				  left_text);
-
-		string sub_text =
-			stdFormat("S:%d P:%d E:%d C:%d I:%d A:%d L:%d | %s", rec.special[0], rec.special[1],
-					  rec.special[2], rec.special[3], rec.special[4], rec.special[5],
-					  rec.special[6], bunkerNameForTier(rec.min_bunker));
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 26.0f),
-				  {(IColor)FColor(0.68f, 0.80f, 0.70f, 0.90f), ColorId::black}, sub_text);
-
-		string action_text = in_squad	   ? "[IN SQUAD: Dismiss]" :
-							 bunker_locked ? stdFormat("[%s]", bunkerNameForTier(rec.min_bunker)) :
-							 rank_locked   ? stdFormat("[Req: %s]",
-													   recruitMinRankName(rec.min_rank_idx)) :
-											 "[RECRUIT]";
-		float2 action_sz = float2(font.evalExtents(action_text).size());
-		FColor action_col = in_squad ? FColor(1.0f, 0.55f, 0.40f, 1.0f) :
-							locked	 ? FColor(0.75f, 0.52f, 0.42f, 0.88f) :
-									   FColor(0.45f, 1.0f, 0.55f, 1.0f);
-		font.draw(canvas, float2(row.ex() - action_sz.x - 12.0f, row.y() + 14.0f),
-				  {(IColor)action_col, ColorId::black}, action_text);
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+	if(auto back = res::getGuiTexture("back/RecruitSingle")) {
+		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(lay.o, lay.o + float2(back->size2D())));
 	}
+	canvas.setMaterial({});
+	res::getFont(res::retailFonts() ? "bos_large" : "transformers_30")
+		.draw(canvas, lay.at(0, 16, 800, 24), {label, ColorId::black, HAlign::center, VAlign::center},
+			  locale::get("singleMenu_recruit", "RECRUITS"));
 
-	float nav_y = panel.ey() - 72.0f;
-	auto drawRecruitNav = [&](const FRect &r, const char *lbl, bool enabled) {
-		bool hov = enabled && pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
-		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-						  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
-									FColor(0.24f, 0.30f, 0.26f, 0.55f));
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 5.0f),
-				  {(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
-									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
-				   ColorId::black},
-				  lbl);
+	// Selected portraits are green, the others a dim grey-green, both with CRT scan lines:
+	// odd screen rows at ~45 % (r4_recruit1 / r4_recruit2: (80,187,47) / (44,83,26) selected,
+	// (104,149,90) / (47,64,40) not)
+	// The soldier's rank insignia (gui/rank/<rank>.zar, Initiate = the "-" of r4_recruit2) at
+	// the portrait's bottom-right corner: WPortrait draw 0x4bccaa (overlay +0x143, set by
+	// 0x4bc376 from the actor's rank, vfunc 0x340 = 0x56cae0; rank ids 0x8a8f30 without
+	// spaces). Hidden when the portrait shows points instead (+0x15b).
+	auto drawPortrait = [&](const string &name, const FRect &r, bool selected, int rank_idx = -1) {
+		if(name.empty())
+			return;
+		if(auto tex = res::getGuiTexture("char/" + name)) {
+			IColor tint = selected ? IColor(FColor(0.40f, 1.0f, 0.25f, 1.0f)) :
+									 IColor(FColor(0.52f, 0.70f, 0.44f, 1.0f));
+			canvas.setMaterial({tex, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r);
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			for(float y = r.y() + float(int(r.y() - lay.o.y + 1) % 2); y < r.ey(); y += 2.0f)
+				canvas.addFilledRect(FRect(r.x(), y, r.ex(), y + 1.0f), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+			canvas.setMaterial({});
+		}
+		if(rank_idx > 0) {
+			string file = game::retail::rankName(rank_idx);
+			file.erase(std::remove(file.begin(), file.end(), ' '), file.end());
+			if(auto ins = res::getGuiTexture("rank/" + file)) {
+				float2 sz = float2(ins->size2D());
+				canvas.setMaterial({ins, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(r.max() - sz, r.max()));
+				canvas.setMaterial({});
+			}
+		}
 	};
-	FRect btn_prev(float2(panel.x() + 20.0f, nav_y), float2(panel.x() + 110.0f, nav_y + 26.0f));
-	FRect btn_next(float2(panel.ex() - 110.0f, nav_y), float2(panel.ex() - 20.0f, nav_y + 26.0f));
-	drawRecruitNav(btn_prev, "< Prev", scroll > 0);
-	drawRecruitNav(btn_next, "Next >", scroll + rows_per_page < total);
+	auto soldierRank = [&](const string &soldier) {
+		const auto &soldiers = state.soldiers;
+		auto it = soldiers.find(soldier);
+		return it == soldiers.end() ? -1 : sp->soldierRankIndex(it->second);
+	};
+	auto drawPlate = [&](const FRect &btn, const string &text) {
+		if(auto bar = res::getGuiTexture("btn/small/1")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		if(auto led = res::getGuiTexture("btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(btn.x(), btn.y(), btn.x() + 27.0f, btn.y() + 22.0f));
+		}
+		canvas.setMaterial({});
+		res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+			.draw(canvas, FRect(btn.x() + 32.0f, btn.y(), btn.ex(), btn.ey()),
+				  {label, ColorId::black, HAlign::left, VAlign::center}, text);
+	};
+	// Arrows are greyed while they can't act (r4_recruit2: dismiss grey with a pool pick)
+	auto drawArrow = [&](const FRect &r, const char *tex_name, bool enabled) {
+		if(auto tex = res::getGuiTexture(tex_name)) {
+			IColor tint = enabled ? IColor(ColorId::white) : IColor(FColor(0.45f, 0.45f, 0.45f, 1.0f));
+			canvas.setMaterial({tex, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(r.min(), r.min() + float2(tex->size2D())));
+			canvas.setMaterial({});
+		}
+	};
 
-	string pg_info = stdFormat("Showing %d-%d of %d Recruits", total == 0 ? 0 : scroll + 1,
-							   min(total, scroll + rows_per_page), total);
-	float2 pg_sz = float2(font.evalExtents(pg_info).size());
-	FRect pg_pill(float2(panel.center().x - pg_sz.x * 0.5f - 10.0f, nav_y + 1.0f),
-				  float2(panel.center().x + pg_sz.x * 0.5f + 10.0f, nav_y + 25.0f));
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(pg_pill, FColor(0.02f, 0.05f, 0.03f, 0.85f));
-	canvas.addRect(pg_pill, FColor(0.28f, 0.45f, 0.30f, 0.75f));
-	font.draw(canvas, float2(panel.center().x - pg_sz.x * 0.5f, nav_y + 5.0f),
-			  {(IColor)FColor(0.82f, 0.94f, 0.82f, 0.98f), ColorId::black}, pg_info);
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
+	const auto pool = recruitPool(state);
+	int page = RecruitLayout::grid_cols * RecruitLayout::grid_rows;
+	int scroll = clamp(m_recruit_scroll, 0, max(0, (int)pool.size() - 1));
+	canvas.setScissorRect(IRect(lay.gridArea()));
+	int hovered = -1;
+	for(int i = 0; i < page && scroll + i < (int)pool.size(); i++) {
+		FRect r = lay.grid(i);
+		const auto &rec = pool[scroll + i];
+		int rank = soldierRank(rec.name);
+		if(rank < 0)
+			rank = game::retail::recruitRankIndex(rec.rank_idx, 0, 0);
+		drawPortrait(rec.portrait, r, m_recruit_sel == scroll + i, rank);
+		if(pointInRect(mpos, r))
+			hovered = scroll + i;
 	}
-	string footer = "[1-6/Click] Hire | [PgUp/PgDn] Page | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+	canvas.setScissorRect(none);
+
+	int squad_n = min(6, sp->pcCount());
+	for(int j = 0; j < squad_n; j++)
+		if(const auto *pc = sp->pcAt(j))
+			drawPortrait(pc->character().iconName(), lay.squad(j), m_recruit_sel == recruit_sel_squad + j,
+						 soldierRank(pc->character().name()));
+
+	// Selection: portrait, name and description
+	string sel_name, sel_portrait, sel_desc;
+	int sel_rank = -1;
+	if(m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size()) {
+		const auto &rec = pool[m_recruit_sel];
+		sel_name = rec.name, sel_portrait = rec.portrait, sel_desc = rec.bio;
+		sel_rank = soldierRank(rec.name);
+		if(sel_rank < 0)
+			sel_rank = game::retail::recruitRankIndex(rec.rank_idx, 0, 0);
+	} else if(m_recruit_sel >= recruit_sel_squad && m_recruit_sel - recruit_sel_squad < squad_n) {
+		int j = m_recruit_sel - recruit_sel_squad;
+		if(const auto *pc = sp->pcAt(j)) {
+			sel_name = pc->character().name();
+			sel_portrait = pc->character().iconName();
+			sel_rank = soldierRank(sel_name);
+			for(const auto &rec : BunkerRoster::allRecruits())
+				if(rec.name == sel_name)
+					sel_desc = rec.bio;
+			if(sel_desc.empty())
+				sel_desc = lookupLocale("desc_" + sel_portrait, "");
+		}
+	}
+	drawArrow(lay.hire(), "btn/ArrowR_Up", squad_n < 6);
+	drawArrow(lay.dismiss(), "btn/ArrowL_Up", m_recruit_sel > recruit_sel_squad);
+	drawPlate(lay.view(), locale::get("char_view", "VIEW"));
+	drawPlate(lay.done(), locale::get("genericGui_done", "DONE"));
+	if(!sel_name.empty()) {
+		drawPortrait(sel_portrait, lay.preview(), true, sel_rank);
+		FRect t = lay.at(427, 201, 150, 240);
+		crt_font.draw(canvas, t.min(), {green, ColorId::black}, sel_name);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(t.x(), t.y() + 11, t.ex(), t.y() + 12), FColor(green));
+		canvas.setMaterial({});
+		float y = t.y() + 14.0f, lh = float(crt_font.lineHeight()) + 1.0f;
+		for(auto &line : msgWrapLines(crt_font, msgStripCodes(sel_desc), t.width()))
+			if(y + lh <= t.ey()) {
+				crt_font.draw(canvas, float2(t.x(), y), {green, ColorId::black}, line);
+				y += lh;
+			}
+	}
+
+	// Hover label: name and rank in a green-framed black box under the cursor (r4_recruit2)
+	if(hovered >= 0) {
+		const auto &rec = pool[hovered];
+		string l1 = rec.name, l2 = recruitMinRankName(rec.rank_idx);
+		float w = float(max(crt_font.evalExtents(l1).width(), crt_font.evalExtents(l2).width())) + 6.0f;
+		FRect box(mpos.x - 8.0f, mpos.y + 25.0f, mpos.x - 8.0f + w, mpos.y + 25.0f + 24.0f);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(0, 0, 0, 1));
+		canvas.addRect(box, FColor(green));
+		canvas.setMaterial({});
+		crt_font.draw(canvas, FRect(box.x(), box.y() + 1, box.ex(), box.y() + 12),
+					  {green, ColorId::black, HAlign::center, VAlign::top}, l1);
+		crt_font.draw(canvas, FRect(box.x(), box.y() + 12, box.ex(), box.y() + 23),
+					  {green, ColorId::black, HAlign::center, VAlign::top}, l2);
+	}
+}
+
+// Draws the item's small inventory sprite fitted into the left square of a list row and
+// returns the x where row text should start.
+static float drawBarterItemIcon(Canvas2D &canvas, const Item &item, const FRect &row) {
+	float x = row.x() + 8.0f;
+	if(item.isDummy())
+		return x;
+	FRect uv_rect;
+	auto texture = item.guiImage(true, uv_rect);
+	if(!texture)
+		return x;
+	auto tex_size = texture->size2D();
+	float2 size(tex_size.x * uv_rect.width(), tex_size.y * uv_rect.height());
+	float box = row.height() - 2.0f;
+	float scale = min(1.0f, min(box * 1.6f / max(size.x, 1.0f), box / max(size.y, 1.0f)));
+	size *= scale;
+	float2 center(row.x() + 4.0f + box * 0.8f, row.center().y);
+	FRect r(center - size * 0.5f, center + size * 0.5f);
+	canvas.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(r, uv_rect);
+	canvas.setMaterial({});
+	return row.x() + 8.0f + box * 1.6f + 4.0f;
 }
 
 void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
 	const auto &state = SinglePlayerMode::campaignState();
 	auto &font = res::getFont("liberation_16");
+	auto &stencil = res::getFont("transformers_20");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 860.0f, 580.0f);
+	BarterLayout lay = barterLayout(vp_size);
 
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.56f));
-	drawRetailPanel(canvas, panel, "back/BarterNew", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.58f);
-
-	int base_bunker_tier = currentBunkerTier(m_world->mapName());
-	int bunker_tier = clamp(base_bunker_tier + state.quartermaster_tier, 1, 5);
-	auto stock = BunkerRoster::buildQuartermasterStock(
-		base_bunker_tier, state.quartermaster_tier,
-		sp ? sp->unlockedQuartermasterItems() : vector<string>{});
-	int barter_skill = sp ? sp->activeBarterSkill() : 0;
-	string title = stdFormat("%s (Tier %d) — %s  |  Scrip: %d  |  Barter: %d%%",
-							 quartermasterNameForTier(bunker_tier), bunker_tier,
-							 locale::get("equipMenu_barter", "BARTER"), state.scrip, barter_skill);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
-
-	constexpr int rows_per_page = 5;
-	float pane_w = (panel.width() - 56.0f) * 0.5f;
-	float left_x = panel.x() + 20.0f;
-	float right_x = left_x + pane_w + 16.0f;
-	float pane_top = panel.y() + 46.0f;
-	float list_y = panel.y() + 80.0f;
-	float row_h = 30.0f;
-	float nav_y = list_y + rows_per_page * (row_h + 4.0f) + 4.0f;
-	float top_pane_bot = nav_y + 28.0f;
-	float offer_top = nav_y + 34.0f;
-	float offer_bot = panel.ey() - 80.0f;
-	float action_y = panel.ey() - 72.0f;
-
-	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, top_pane_bot));
-	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, top_pane_bot));
-	FRect offer_left_pane(float2(left_x, offer_top), float2(left_x + pane_w, offer_bot));
-	FRect offer_right_pane(float2(right_x, offer_top), float2(right_x + pane_w, offer_bot));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(left_pane, !m_merchant_sell_mode ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-													  FColor(0.32f, 0.52f, 0.36f, 0.82f));
-	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(right_pane, m_merchant_sell_mode ? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-													  FColor(0.32f, 0.52f, 0.36f, 0.82f));
-	canvas.addFilledRect(offer_left_pane, FColor(0.03f, 0.05f, 0.04f, 0.90f));
-	canvas.addRect(offer_left_pane, FColor(0.45f, 0.65f, 0.42f, 0.85f));
-	canvas.addFilledRect(offer_right_pane, FColor(0.03f, 0.05f, 0.04f, 0.90f));
-	canvas.addRect(offer_right_pane, FColor(0.45f, 0.65f, 0.42f, 0.85f));
-
+	auto stock = barterTraderStock();
 	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	int inv_size = (actor && !actor->isDead()) ? actor->inventory().size() : 0;
-	int buy_scroll = clamp(m_merchant_buy_scroll, 0, max(0, (int)stock.size() - rows_per_page));
-	int sell_scroll = clamp(m_merchant_sell_scroll, 0, max(0, inv_size - rows_per_page));
+	if(actor && actor->isDead())
+		actor = nullptr;
 
-	string left_hdr = stdFormat("QUARTERMASTER STOCK (%d)%s", (int)stock.size(),
-								!m_merchant_sell_mode ? " [1-5 BUY / R-CLK OFFER]" : "");
-	string right_hdr = stdFormat("SQUAD INVENTORY (%d)%s", inv_size,
-								 m_merchant_sell_mode ? " [1-5 SELL / R-CLK OFFER]" : "");
-	font.draw(canvas, float2(left_x + 10.0f, pane_top + 7.0f),
-			  {(IColor)(!m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-												FColor(0.75f, 0.90f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  left_hdr);
-	font.draw(canvas, float2(right_x + 10.0f, pane_top + 7.0f),
-			  {(IColor)(m_merchant_sell_mode ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											   FColor(0.75f, 0.90f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  right_hdr);
-
-	// Pane 1 (Top-Left): Quartermaster Stock
-	for(int i = 0; i < rows_per_page; i++) {
-		int idx = buy_scroll + i;
-		if(idx >= (int)stock.size())
-			break;
-		const auto &item_def = stock[idx];
-		int buy_price = 0;
-		ProtoIndex pidx = findProto(item_def.proto_id, item_def.proto_type);
-		if(sp && pidx.isValid()) {
-			buy_price = sp->itemBuyPrice(Item(pidx));
-			if(buy_price > 0 && item_def.proto_type == ProtoId::ammo && item_def.count > 1)
-				buy_price *= max(1, item_def.count / 10);
+	// Retail r3_barter3: lequip / rloot, the soldier's character CRT and the trader's green
+	// figure, then back/Barter over the lower centre (it hides the lower half of the CRT)
+	for(auto [tex_name, rect] : {std::pair{"back/lequip", lay.lequip()}, std::pair{"back/rloot", lay.rloot()}})
+		if(auto tex = res::getGuiTexture(tex_name)) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(rect);
 		}
-		if(buy_price <= 0)
-			buy_price = sp ? sp->barterBuyPrice(defaultStockFallbackCost(item_def.proto_type)) :
-							 defaultStockFallbackCost(item_def.proto_type);
-
-		FRect row(float2(left_x + 6.0f, list_y + i * (row_h + 4.0f)),
-				  float2(left_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-		bool hovered = pointInRect(mpos, row);
-		bool can_afford = state.scrip >= buy_price;
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, hovered ? FColor(0.12f, 0.19f, 0.12f, 0.94f) :
-											FColor(0.05f, 0.08f, 0.06f, 0.88f));
-		canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.96f) :
-									  FColor(0.32f, 0.44f, 0.36f, 0.75f));
-
-		string left = stdFormat("[%d] %s", i + 1, item_def.label.c_str());
-		string right = stdFormat("%d Sc", buy_price);
-		float2 right_sz = float2(font.evalExtents(right).size());
-		font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-				  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-		font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
-				  {(IColor)(can_afford ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-										 FColor(0.95f, 0.40f, 0.35f, 1.0f)),
-				   ColorId::black},
-				  right);
+	canvas.setMaterial({});
+	if(actor)
+		hud::drawRetailCharacterCrt(canvas, lay.origin, actor);
+	drawGreenEntityFigure(canvas, lay.rightCrt().inset(float2(20.0f, 18.0f)),
+						  m_world->refEntity<Actor>(m_barter_trader));
+	if(auto tex = res::getGuiTexture("back/Barter")) {
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(lay.barter());
 	}
+	canvas.setMaterial({});
 
-	// Pane 2 (Top-Right): Active PC Inventory
-	if(!actor || actor->isDead() || inv_size == 0) {
-		font.draw(canvas, float2(right_x + 12.0f, list_y + 10.0f),
-				  {(IColor)FColor(0.68f, 0.75f, 0.68f, 0.90f), ColorId::black},
-				  "No unequipped items in active pack.");
-	} else {
-		const auto &inv = actor->inventory();
-		for(int i = 0; i < rows_per_page; i++) {
-			int idx = sell_scroll + i;
-			if(idx >= inv.size())
-				break;
-			const auto &entry = inv[idx];
-			FRect row(float2(right_x + 6.0f, list_y + i * (row_h + 4.0f)),
-					  float2(right_x + pane_w - 6.0f, list_y + i * (row_h + 4.0f) + row_h));
-			bool hovered = pointInRect(mpos, row);
-
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hovered ? FColor(0.16f, 0.15f, 0.09f, 0.94f) :
-												FColor(0.05f, 0.08f, 0.06f, 0.88f));
-			canvas.addRect(row, hovered ? FColor(0.95f, 0.84f, 0.38f, 0.96f) :
-										  FColor(0.32f, 0.44f, 0.36f, 0.75f));
-
-			string iname = entry.item.name().empty() ? entry.item.id() : entry.item.name();
-			if(iname.size() > 22)
-				iname = iname.substr(0, 20) + "..";
-			string left = entry.count > 1 ?
-							  stdFormat("[%d] %s x%d", i + 1, iname.c_str(), entry.count) :
-							  stdFormat("[%d] %s", i + 1, iname.c_str());
-			int sell_price = sp ? sp->itemSellPrice(entry.item) : 0;
-			if(sell_price <= 0)
-				sell_price = sp ? sp->barterSellPrice(itemSellPrice(entry.item.type())) :
-								  itemSellPrice(entry.item.type());
-			if(entry.item.type() == ItemType::ammo && entry.count > 1)
-				sell_price *= max(1, entry.count / 10);
-			string right = stdFormat("+%d Sc", sell_price);
-			float2 right_sz = float2(font.evalExtents(right).size());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(0.92f, 0.95f, 0.90f, 1.0f), ColorId::black}, left);
-			font.draw(canvas, float2(row.ex() - right_sz.x - 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, right);
-		}
-	}
-
-	// Pagination controls on both top panes
-	auto drawBtn = [&](const FRect &r, const char *lbl, bool enabled, FColor accent) {
-		bool hov = enabled && pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
-		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-						  enabled ? accent :
-									FColor(0.24f, 0.30f, 0.26f, 0.55f));
-		float2 tsz = float2(font.evalExtents(lbl).size());
-		font.draw(canvas, float2(r.center().x - tsz.x * 0.5f, r.y() + 4.0f),
-				  {(IColor)(enabled ? FColor(0.90f, 0.96f, 0.88f, 1.0f) :
-									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
-				   ColorId::black},
-				  lbl);
+	struct Cell {
+		Item item;
+		int count;
+		int value = -1;
 	};
-	FRect l_prev(float2(left_x + 8.0f, nav_y), float2(left_x + 92.0f, nav_y + 24.0f));
-	FRect l_next(float2(left_x + pane_w - 92.0f, nav_y),
-				 float2(left_x + pane_w - 8.0f, nav_y + 24.0f));
-	FRect r_prev(float2(right_x + 8.0f, nav_y), float2(right_x + 92.0f, nav_y + 24.0f));
-	FRect r_next(float2(right_x + pane_w - 92.0f, nav_y),
-				 float2(right_x + pane_w - 8.0f, nav_y + 24.0f));
-	drawBtn(l_prev, "< Prev", buy_scroll > 0, FColor(0.40f, 0.65f, 0.42f, 0.88f));
-	drawBtn(l_next, "Next >", buy_scroll + rows_per_page < (int)stock.size(),
-			FColor(0.40f, 0.65f, 0.42f, 0.88f));
-	drawBtn(r_prev, "< Prev", sell_scroll > 0, FColor(0.40f, 0.65f, 0.42f, 0.88f));
-	drawBtn(r_next, "Next >", sell_scroll + rows_per_page < inv_size,
-			FColor(0.40f, 0.65f, 0.42f, 0.88f));
+	auto protoItem = [](const string &id, ProtoId type) -> Maybe<Item> {
+		ProtoIndex pidx = findProto(id, type);
+		if(!pidx.isValid())
+			return none;
+		return Item(pidx);
+	};
+	vector<Cell> left_items, right_items, left_offer, right_offer;
+	auto player_items = barterPlayerItems();
+	for(int i = 0; i < (int)player_items.size(); i++) {
+		int left = player_items[i].second; // what MOVE ITEMS left in the column
+		for(const auto &po : m_barter.player_offer)
+			if(po.source_index == i && !po.auto_scrip)
+				left -= po.count;
+		if(left > 0)
+			left_items.push_back({player_items[i].first, left});
+	}
+	for(int i = 0; i < (int)stock.size(); i++) {
+		int left = stock[i].count;
+		for(const auto &to : m_barter.trader_offer)
+			if(to.source_index == i && !to.auto_scrip)
+				left -= to.count;
+		if(left > 0)
+			right_items.push_back({stock[i].item, left});
+	}
+	for(const auto &po : m_barter.player_offer)
+		if(auto item = protoItem(po.proto_id, po.proto_type))
+			left_offer.push_back({*item, po.count, po.unit_value});
+	for(const auto &to : m_barter.trader_offer)
+		if(auto item = protoItem(to.proto_id, to.proto_type))
+			right_offer.push_back({*item, to.count, to.unit_value});
 
-	string l_pg = stdFormat("%d-%d / %d", stock.empty() ? 0 : buy_scroll + 1,
-							min((int)stock.size(), buy_scroll + rows_per_page), (int)stock.size());
-	string r_pg = stdFormat("%d-%d / %d", inv_size == 0 ? 0 : sell_scroll + 1,
-							min(inv_size, sell_scroll + rows_per_page), inv_size);
-	float2 l_pg_sz = float2(font.evalExtents(l_pg).size());
-	float2 r_pg_sz = float2(font.evalExtents(r_pg).size());
-	font.draw(canvas, float2(left_pane.center().x - l_pg_sz.x * 0.5f, nav_y + 4.0f),
-			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, l_pg);
-	font.draw(canvas, float2(right_pane.center().x - r_pg_sz.x * 0.5f, nav_y + 4.0f),
-			  {(IColor)FColor(0.70f, 0.84f, 0.72f, 0.92f), ColorId::black}, r_pg);
-
-	// Pane 3 (Bottom-Left): Trader Offer Table (up to 8 visible rows)
-	string to_hdr = stdFormat("TRADER OFFER (%d) — %d Sc", (int)m_barter.trader_offer.size(),
-							  m_barter.traderOfferValue());
-	font.draw(canvas, float2(left_x + 10.0f, offer_top + 6.0f),
-			  {(IColor)FColor(0.95f, 0.78f, 0.35f, 1.0f), ColorId::black}, to_hdr);
-	float offer_list_y = offer_top + 28.0f;
-	for(int i = 0; i < min(8, (int)m_barter.trader_offer.size()); i++) {
-		const auto &oe = m_barter.trader_offer[i];
-		FRect orow(float2(left_x + 6.0f, offer_list_y + i * 22.0f),
-				   float2(left_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-		bool hov = pointInRect(mpos, orow);
-		canvas.setMaterial({});
-		canvas.addFilledRect(orow, hov ? FColor(0.18f, 0.12f, 0.08f, 0.92f) :
-										 FColor(0.05f, 0.08f, 0.06f, 0.86f));
-		string txt = stdFormat("- %s (%d Sc)", oe.label.c_str(), oe.totalValue());
-		font.draw(canvas, float2(orow.x() + 6.0f, orow.y() + 2.0f),
-				  {(IColor)FColor(0.90f, 0.94f, 0.88f, 1.0f), ColorId::black}, txt);
+	Color crt_col(110, 235, 110);
+	Color count_col(230, 230, 210);
+	const Cell *hovered = nullptr;
+	auto drawItem = [&](const Cell &c, const FRect &cell) {
+		if(pointInRect(mpos, cell))
+			hovered = &c;
+		drawRetailItemCell(canvas, c.item, c.count, cell);
+	};
+	// Pixel-scrolled lists clipped to their box (retail WInventoryListBox 0x6ce200)
+	auto drawColumn = [&](bool trader, const vector<Cell> &items, int scroll) {
+		scroll = retail_list::clampScroll(scroll, BarterLayout::contentPx((int)items.size()),
+										  BarterLayout::page_px);
+		FRect area = lay.list(trader);
+		canvas.setScissorRect(IRect((int)area.x(), (int)area.y(), (int)area.ex(), (int)area.ey()));
+		for(int i = 0; i < (int)items.size(); i++) {
+			FRect cell = lay.cellAt(trader, i, scroll);
+			if(cell.ey() <= area.y() || cell.y() >= area.ey())
+				continue;
+			if(pointInRect(mpos, area))
+				drawItem(items[i], cell);
+			else
+				drawRetailItemCell(canvas, items[i].item, items[i].count, cell);
+		}
+		canvas.setScissorRect(none);
+	};
+	drawColumn(false, left_items, m_merchant_sell_scroll);
+	drawColumn(true, right_items, m_merchant_buy_scroll);
+	for(int i = 0; i < BarterLayout::offer_page; i++) {
+		if(i < (int)left_offer.size())
+			drawItem(left_offer[i], lay.offerCell(false, i));
+		if(i < (int)right_offer.size())
+			drawItem(right_offer[i], lay.offerCell(true, i));
 	}
 
-	// Pane 4 (Bottom-Right): Player Offer Table (up to 8 visible rows)
-	string po_hdr = stdFormat("PLAYER OFFER (%d) — +%d Sc", (int)m_barter.player_offer.size(),
-							  m_barter.playerOfferValue());
-	font.draw(canvas, float2(right_x + 10.0f, offer_top + 6.0f),
-			  {(IColor)FColor(0.48f, 1.0f, 0.56f, 1.0f), ColorId::black}, po_hdr);
-	for(int i = 0; i < min(8, (int)m_barter.player_offer.size()); i++) {
-		const auto &oe = m_barter.player_offer[i];
-		FRect orow(float2(right_x + 6.0f, offer_list_y + i * 22.0f),
-				   float2(right_x + pane_w - 6.0f, offer_list_y + i * 22.0f + 20.0f));
-		bool hov = pointInRect(mpos, orow);
-		canvas.setMaterial({});
-		canvas.addFilledRect(orow, hov ? FColor(0.18f, 0.12f, 0.08f, 0.92f) :
-										 FColor(0.05f, 0.08f, 0.06f, 0.86f));
-		string txt = stdFormat("+ %s (+%d Sc)", oe.label.c_str(), oe.totalValue());
-		font.draw(canvas, float2(orow.x() + 6.0f, orow.y() + 2.0f),
-				  {(IColor)FColor(0.90f, 0.94f, 0.88f, 1.0f), ColorId::black}, txt);
+	for(bool trader : {false, true})
+		for(bool down : {false, true})
+			if(auto tex = res::getGuiTexture(down ? "btn/scrolld_up" : "btn/scrollu_up")) {
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(lay.scroll(trader, down));
+			}
+	canvas.setMaterial({});
+
+	// Values under the offer tables (retail manual: "the values are shown under the tables")
+	font.draw(canvas, lay.offerValue(false), {crt_col, ColorId::black, HAlign::center, VAlign::center},
+			  stdFormat("$%d", m_barter.playerOfferValue()));
+	font.draw(canvas, lay.offerValue(true), {crt_col, ColorId::black, HAlign::center, VAlign::center},
+			  stdFormat("$%d", m_barter.traderOfferValue()));
+
+	// "All" over both columns, Total Wt under the soldier's (the trader's CRT shows only his figure)
+	drawCrtLine(canvas, lay.origin + float2(30.0f, 15.0f), "All");
+	drawCrtLine(canvas, lay.origin + float2(636.0f, 15.0f), "All");
+	FRect rcrt = lay.rightCrt();
+	if(actor && sp)
+		if(const auto *rpg = sp->soldierRPGForEntity(actor->ref()))
+			drawCrtLine(canvas, lay.origin + float2(24.0f, 424.0f),
+						stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"),
+								  sp->carryWeight(actor), sp->maxCarryWeight(*rpg)));
+	string info_text = m_modal_status;
+	if(hovered) {
+		info_text = hovered->item.name().empty() ? hovered->item.id() : hovered->item.name();
+		if(hovered->value >= 0)
+			info_text += stdFormat("\n$%d", hovered->value);
 	}
+	if(!info_text.empty())
+		font.draw(canvas, FRect(rcrt.x() + 4.0f, rcrt.ey() - 44.0f, rcrt.ex() - 4.0f, rcrt.ey() - 2.0f),
+				  {crt_col, ColorId::black, HAlign::left, VAlign::top},
+				  wrapText(font, info_text, rcrt.width() - 8.0f));
 
-	// Balanced Trade Summary & Action Buttons
-	int net = m_barter.netBalance();
-	bool can_confirm = m_barter.canConfirm(state.scrip);
-	string bal_str = net >= 0 ? stdFormat("Net Balance: +%d Scrip (You Receive)", net) :
-								stdFormat("Net Balance: %d Scrip (You Pay)", net);
-	FColor bal_col = net >= 0			 ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-					 state.scrip >= -net ? FColor(1.0f, 0.86f, 0.35f, 1.0f) :
-										   FColor(1.0f, 0.35f, 0.30f, 1.0f);
-	font.draw(canvas, float2(panel.x() + 20.0f, action_y + 5.0f),
-			  {(IColor)bal_col, ColorId::black}, bal_str);
+	auto drawButton = [&](const FRect &r, const string &label, bool enabled) {
+		drawRetailMedButton(canvas, r, label, pointInRect(mpos, r), enabled);
+	};
+	// OFFER lights up only when the soldier's table covers the trader's (BOS.exe 0x4554e7)
+	bool can_offer = m_barter.hasOffers() &&
+					 (m_barter_gamble || m_barter.playerOfferValue() >= m_barter.traderOfferValue());
+	drawButton(lay.offer(), m_barter_gamble ? locale::get("barterGUI_gamble", "GAMBLE") :
+											  locale::get("barterGUI_offer", "OFFER"), can_offer);
+	drawButton(lay.close(), locale::get("genericGui_done", "DONE"), true);
 
-	FRect btn_offer(float2(panel.ex() - 360.0f, action_y),
-					float2(panel.ex() - 256.0f, action_y + 28.0f));
-	FRect btn_confirm(float2(panel.ex() - 248.0f, action_y),
-					  float2(panel.ex() - 108.0f, action_y + 28.0f));
-	FRect btn_clear(float2(panel.ex() - 100.0f, action_y),
-					float2(panel.ex() - 20.0f, action_y + 28.0f));
-	drawBtn(btn_offer, "[SPACE] Offer", true, FColor(0.55f, 0.78f, 0.45f, 0.92f));
-	drawBtn(btn_confirm, "[ENTER] Trade", can_confirm, FColor(0.45f, 1.0f, 0.55f, 0.96f));
-	drawBtn(btn_clear, "[C] Clear", m_barter.hasOffers(), FColor(0.90f, 0.55f, 0.35f, 0.92f));
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 52.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
+	// The item being dragged follows the cursor
+	if(m_barter_drag.active && distance(mpos, m_barter_drag.start) >= 4.0f) {
+		Maybe<Item> dragged;
+		int idx = m_barter_drag.index;
+		switch(m_barter_drag.pane) {
+		case 0:
+			if(idx >= 0 && idx < (int)player_items.size())
+				dragged = player_items[idx].first;
+			break;
+		case 1:
+			if(idx >= 0 && idx < (int)stock.size())
+				dragged = stock[idx].item;
+			break;
+		case 2:
+			if(idx >= 0 && idx < (int)left_offer.size())
+				dragged = left_offer[idx].item;
+			break;
+		case 3:
+			if(idx >= 0 && idx < (int)right_offer.size())
+				dragged = right_offer[idx].item;
+			break;
+		}
+		FRect uv;
+		if(dragged && !dragged->isDummy())
+			if(auto tex = dragged->guiImage(false, uv)) {
+				float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+				float2 pos = (float2)(int2)(mpos - sz * 0.5f);
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(pos, pos + sz), uv);
+				canvas.setMaterial({});
+			}
 	}
-	string footer = "[1-5/L-Clk] Instant | [R-Clk/SPACE] Offer | [ENTER] Confirm | [C] Clear | [ESC]";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 30.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+	drawMoveItemsBox(canvas);
 }
 
-void Controller::drawMechanicModal(Canvas2D &canvas) const {
-	const auto *sp = singlePlayerMode();
-	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 620.0f, 480.0f);
-	int bunker_tier = currentBunkerTier(m_world->mapName());
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	drawRetailPanel(canvas, panel, "back/game_setup", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
-
-	string title = stdFormat("%s (%s) - Motor Pool | Scrip: %d",
-							 mechanicNameForTier(bunker_tier), bunkerNameForTier(bunker_tier),
-							 state.scrip);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 42.0f),
-					  float2(panel.ex() - 20.0f, panel.y() + 42.0f),
-					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
-
-	bool has_veh = !state.vehicle.empty() && state.vehicle != "None (On Foot)";
-	int max_hp = 250;
-	float max_fuel = 100.0f;
-	int seats = 4;
-	if(has_veh)
-		SinglePlayerMode::vehicleStatsForType(state.vehicle, max_hp, max_fuel, seats);
-	bool active_matches =
-		sp && SinglePlayerMode::canonicalVehicleType(sp->vehicleState().type) ==
-				  SinglePlayerMode::canonicalVehicleType(state.vehicle);
-	int cur_hp = state.vehicle_hp >= 0 ? state.vehicle_hp :
-				 (active_matches && sp->vehicleState().hp > 0 ? sp->vehicleState().hp : max_hp);
-	float cur_fuel = state.vehicle_fuel >= 0.0f ? state.vehicle_fuel :
-					 (active_matches ? sp->vehicleState().fuel : max_fuel);
-
-	string cur_str = stdFormat("Current Transport: %s", state.vehicle.c_str());
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 50.0f),
-			  {(IColor)FColor(0.55f, 0.95f, 0.60f, 1.0f), ColorId::black}, cur_str);
-	string stat_str = has_veh ? stdFormat("Hull Integrity: %d / %d HP   |   Fuel: %.0f / %.0f",
-										  cur_hp, max_hp, cur_fuel, max_fuel) :
-								string("Assign a vehicle below to enable Repair & Refuel.");
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 72.0f),
-			  {(IColor)(has_veh ? FColor(0.92f, 0.90f, 0.55f, 1.0f) :
-								  FColor(0.65f, 0.72f, 0.66f, 0.90f)),
-			   ColorId::black},
-			  stat_str);
-
-	float row_y = panel.y() + 102.0f;
-	float row_h = 44.0f;
-	for(int i = 0; i < s_vehicle_count; i++) {
-		const auto &v = s_vehicles[i];
-		bool locked = bunker_tier < v.min_tier && !state.unlock_all_missions;
-		bool equipped = SinglePlayerMode::canonicalVehicleType(state.vehicle) ==
-						SinglePlayerMode::canonicalVehicleType(v.vehicle_name);
-		bool owned = v.cost == 0 || state.owned_vehicles.count(v.vehicle_name) > 0 ||
-					 (string(v.vehicle_name) == "Armored Personnel Carrier" && state.owns_apc);
-		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 7.0f)),
-				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 7.0f) + row_h));
-		bool hovered = !locked && pointInRect(mpos, row);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, locked   ? FColor(0.04f, 0.05f, 0.04f, 0.72f) :
-								  equipped ? FColor(0.08f, 0.16f, 0.09f, 0.92f) :
-								  hovered  ? FColor(0.12f, 0.16f, 0.12f, 0.92f) :
-											 FColor(0.06f, 0.08f, 0.07f, 0.85f));
-		canvas.addRect(row, locked	 ? FColor(0.28f, 0.30f, 0.28f, 0.60f) :
-							hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
-							equipped ? FColor(0.35f, 0.90f, 0.45f, 0.90f) :
-									   FColor(0.35f, 0.42f, 0.38f, 0.75f));
-
-		string label;
-		if(locked) {
-			label = stdFormat("[%d] %s (%s+)", i + 1, v.vehicle_name,
-							  bunkerNameForTier(v.min_tier));
-		} else if(v.cost > 0 && owned) {
-			label = stdFormat("[%d] %s (Owned)", i + 1, v.vehicle_name);
-		} else if(v.cost > 0) {
-			int v_cost = sp ? sp->barterBuyPrice(v.cost) : v.cost;
-			label = stdFormat("[%d] %s (%d Scrip)", i + 1, v.vehicle_name, v_cost);
-		} else {
-			label = stdFormat("[%d] %s", i + 1, v.label);
-		}
-		font.draw(canvas, float2(row.x() + 12.0f, row.y() + 13.0f),
-				  {(IColor)(locked ? FColor(0.50f, 0.54f, 0.50f, 0.85f) :
-									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
-				   ColorId::black},
-				  label);
-
-		string tag = locked	  ? "[LOCKED]" :
-					 equipped ? "[ASSIGNED]" :
-								"[SELECT]";
-		float2 tag_sz = float2(font.evalExtents(tag).size());
-		font.draw(canvas, float2(row.ex() - tag_sz.x - 12.0f, row.y() + 13.0f),
-				  {(IColor)(locked	 ? FColor(0.65f, 0.45f, 0.40f, 0.85f) :
-							equipped ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-									   FColor(1.0f, 0.86f, 0.35f, 1.0f)),
-				   ColorId::black},
-				  tag);
+// Free scrolling of the continuous world map: arrow keys, or the mouse at the map's edge
+// (retail scroll cursors), at 60% of the window per second.
+void Controller::updateWorldMapScroll(double time_diff) {
+	const auto &input = m_gfx_device.window_ref->inputState();
+	float2 vp_size = float2(m_gfx_device.window_ref->size());
+	FRect map_rect = worldMapAreaRect(worldMapPanelRect(vp_size));
+	float2 dir;
+	if(input.isKeyPressed(InputKey::left))
+		dir.x -= 1.0f;
+	if(input.isKeyPressed(InputKey::right))
+		dir.x += 1.0f;
+	if(input.isKeyPressed(InputKey::up))
+		dir.y -= 1.0f;
+	if(input.isKeyPressed(InputKey::down))
+		dir.y += 1.0f;
+	float2 mp = float2(m_last_mouse_pos);
+	const float edge = 14.0f;
+	if(pointInRect(mp, map_rect)) {
+		if(mp.x < map_rect.x() + edge)
+			dir.x -= 1.0f;
+		if(mp.x > map_rect.ex() - edge)
+			dir.x += 1.0f;
+		if(mp.y < map_rect.y() + edge)
+			dir.y -= 1.0f;
+		if(mp.y > map_rect.ey() - edge)
+			dir.y += 1.0f;
 	}
-
-	// [R] Repair Vehicle, [F] Refuel Vehicle & [T] Vehicle Trunk action buttons
-	float btn_y = panel.ey() - 88.0f;
-	float third_w = (panel.width() - 60.0f) / 3.0f;
-	FRect repair_btn(float2(panel.x() + 20.0f, btn_y),
-					 float2(panel.x() + 20.0f + third_w, btn_y + 38.0f));
-	FRect refuel_btn(float2(panel.x() + 30.0f + third_w, btn_y),
-					 float2(panel.x() + 30.0f + 2.0f * third_w, btn_y + 38.0f));
-	FRect trunk_btn(float2(panel.x() + 40.0f + 2.0f * third_w, btn_y),
-					float2(panel.ex() - 20.0f, btn_y + 38.0f));
-
-	auto drawActionBtn = [&](const FRect &r, const string &lbl, FColor accent) {
-		bool hov = has_veh && pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, !has_veh ? FColor(0.04f, 0.05f, 0.04f, 0.72f) :
-								hov		 ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-										   FColor(0.07f, 0.12f, 0.08f, 0.92f));
-		canvas.addRect(r, !has_veh ? FColor(0.28f, 0.30f, 0.28f, 0.60f) :
-						  hov	   ? FColor(1.0f, 0.90f, 0.38f, 0.98f) :
-									 accent);
-		float2 lsz = float2(font.evalExtents(lbl).size());
-		font.draw(canvas, float2(r.center().x - lsz.x * 0.5f, r.y() + 10.0f),
-				  {(IColor)(has_veh ? FColor(0.94f, 0.98f, 0.88f, 1.0f) :
-									  FColor(0.50f, 0.54f, 0.50f, 0.78f)),
-				   ColorId::black},
-				  lbl);
-	};
-	drawActionBtn(repair_btn, stdFormat("[R] Repair (%d/%d)", cur_hp, max_hp),
-				  FColor(0.45f, 0.90f, 0.50f, 0.92f));
-	drawActionBtn(refuel_btn, stdFormat("[F] Refuel (%.0f/%.0f)", cur_fuel, max_fuel),
-				  FColor(0.95f, 0.78f, 0.30f, 0.92f));
-	drawActionBtn(trunk_btn, stdFormat("[T] Trunk (%d)", (int)state.vehicle_trunk.size()),
-				  FColor(0.45f, 0.80f, 0.95f, 0.92f));
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	}
-	string footer = "[1-5] Assign | [R] Repair | [F] Refuel | [T] Trunk | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 34.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+	if(dir != float2())
+		scrollWorldMap(m_world_map_page, vclamp(dir, float2(-1.0f), float2(1.0f)) * float(0.6 * time_diff));
 }
 
 void Controller::drawWorldMapModal(Canvas2D &canvas) const {
@@ -10417,443 +8930,282 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 780.0f, 540.0f);
+	FRect panel = worldMapPanelRect(vp_size);
 	FRect map_rect = worldMapAreaRect(panel);
 	int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
 
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.85f));
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.96f));
-	canvas.addRect(panel, FColor(0.85f, 0.72f, 0.30f, 0.98f));
-
-	string title = "Midwest Tactical World Map - Brotherhood of Steel";
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
-
-	float2 header_pos = m_free_roam_pos;
-	if(m_travel_active) {
-		int from_i = clamp(m_travel_from_idx, 0, s_world_map_nodes_per_page - 1);
-		int to_i = clamp(m_travel_to_idx, 0, s_world_map_nodes_per_page - 1);
-		float2 p0(s_world_map_pages[page][from_i].nx, s_world_map_pages[page][from_i].ny);
-		float2 p1(s_world_map_pages[page][to_i].nx, s_world_map_pages[page][to_i].ny);
-		header_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
+	if(m_world_map_tex) {
+		canvas.setMaterial({m_world_map_tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(panel);
+		canvas.setMaterial({});
+	} else {
+		canvas.addFilledRect(panel, FColor(0.03f, 0.06f, 0.04f, 0.96f));
 	}
-	const char *terrain_str = game::terrainName(game::sampleTerrain(header_pos));
-	string info = stdFormat("Transport: %s  |  Terrain: %s  |  Squad: %d/6  |  Scrip: %d",
-							state.vehicle.c_str(), terrain_str, sp ? sp->pcCount() : 1, state.scrip);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 36.0f),
-			  {(IColor)FColor(0.55f, 0.92f, 0.55f, 1.0f), ColorId::black}, info);
 
-	// Page / Region toggle buttons
-	static const char *s_page_labels[s_world_map_pages_count] = {
-		"[P1: Act I-II]",
-		"[P2: Act II-IV]",
-		"[P3: Vault 0]",
+
+	// FreeFT page / mode buttons: retail btn/small plates on the brass below the info pane
+	auto drawSideButton = [&](const FRect &btn, const char *label, bool active, bool hovered) {
+		if(auto bar = res::getGuiTexture("btn/small/1")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		float led_w = btn.width() * (27.0f / 125.0f);
+		if(auto led = res::getGuiTexture(active ? "btn/small/dn" : "btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
+		}
+		canvas.setMaterial({});
+		Color col = active ? Color(255, 235, 90) : hovered ? Color(255, 220, 80) : Color(196, 160, 40);
+		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+		btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
+				  {col, ColorId::black, HAlign::center, VAlign::center}, label);
 	};
+	static const char *s_page_labels[s_world_map_pages_count] = {"Act I-II", "Act II-IV",
+																 "Vault 0"};
 	for(int p = 0; p < s_world_map_pages_count; p++) {
 		FRect btn = worldMapPageButtonRect(panel, p);
-		bool active = (p == page);
-		bool hovered = !m_travel_active && pointInRect(mpos, btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(btn, active  ? FColor(0.14f, 0.24f, 0.13f, 0.96f) :
-								  hovered ? FColor(0.10f, 0.16f, 0.10f, 0.92f) :
-											FColor(0.05f, 0.08f, 0.06f, 0.85f));
-		canvas.addRect(btn, active	? FColor(1.0f, 0.86f, 0.35f, 0.98f) :
-							hovered ? FColor(0.55f, 0.92f, 0.55f, 0.90f) :
-									  FColor(0.35f, 0.45f, 0.38f, 0.80f));
-		font.draw(canvas, float2(btn.x() + 10.0f, btn.y() + 5.0f),
-				  {(IColor)(active ? FColor(1.0f, 0.94f, 0.55f, 1.0f) :
-									 FColor(0.75f, 0.82f, 0.75f, 0.92f)),
-				   ColorId::black},
-				  s_page_labels[p]);
-	}
-	// Free-Roam mode toggle button
-	{
-		FRect fr_btn = worldMapFreeRoamButtonRect(panel);
-		bool hovered = !m_travel_active && pointInRect(mpos, fr_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(fr_btn, m_world_free_roam ? FColor(0.24f, 0.20f, 0.05f, 0.96f) :
-									 hovered		   ? FColor(0.10f, 0.16f, 0.10f, 0.92f) :
-														 FColor(0.05f, 0.08f, 0.06f, 0.85f));
-		canvas.addRect(fr_btn, m_world_free_roam ? FColor(1.0f, 0.88f, 0.25f, 0.98f) :
-							   hovered			 ? FColor(0.55f, 0.92f, 0.55f, 0.90f) :
-												   FColor(0.35f, 0.45f, 0.38f, 0.80f));
-		string fr_label = m_world_free_roam ? "[F] Free-Roam: ON" : "[F] Free-Roam";
-		font.draw(canvas, float2(fr_btn.x() + 10.0f, fr_btn.y() + 5.0f),
-				  {(IColor)(m_world_free_roam ? FColor(1.0f, 0.94f, 0.40f, 1.0f) :
-												FColor(0.75f, 0.82f, 0.75f, 0.92f)),
-				   ColorId::black},
-				  fr_label);
-	}
-	// Camp / Rest button
-	{
-		FRect rest_btn = worldMapRestButtonRect(panel);
-		bool hovered = !m_travel_active && pointInRect(mpos, rest_btn);
-		canvas.setMaterial({});
-		canvas.addFilledRect(rest_btn, hovered ? FColor(0.14f, 0.26f, 0.14f, 0.95f) :
-												 FColor(0.06f, 0.12f, 0.07f, 0.90f));
-		canvas.addRect(rest_btn, hovered ? FColor(0.55f, 1.0f, 0.60f, 0.98f) :
-										   FColor(0.38f, 0.72f, 0.42f, 0.88f));
-		font.draw(canvas, float2(rest_btn.x() + 10.0f, rest_btn.y() + 5.0f),
-				  {(IColor)(hovered ? FColor(0.75f, 1.0f, 0.72f, 1.0f) :
-									  FColor(0.60f, 0.92f, 0.62f, 0.96f)),
-				   ColorId::black},
-				  "[R] Camp / Rest");
+		drawSideButton(btn, s_page_labels[p], p == page, !m_travel_active && pointInRect(mpos, btn));
 	}
 
-	// Dark green Pip-Boy grid background + retail WorldMap artwork + decoded bos.cam terrain
-	canvas.setMaterial({});
-	canvas.addFilledRect(map_rect, FColor(0.02f, 0.09f, 0.04f, 0.95f));
-	if(m_world_map_tex) {
-		canvas.setMaterial(m_world_map_tex);
-		canvas.addFilledRect(map_rect, FColor(0.85f, 0.92f, 0.85f, 0.95f));
-		canvas.setMaterial({});
-	}
+	// Decoded bos.cam terrain in the frame's map viewport
+	canvas.setScissorRect(IRect(map_rect));
 	if(m_world_terrain_tex) {
-		FRect terrain_rect(
-			float2(map_rect.x() + map_rect.width() * 0.04f,
-				   map_rect.y() + map_rect.height() * 0.06f),
-			float2(map_rect.x() + map_rect.width() * 0.77f,
-				   map_rect.y() + map_rect.height() * 0.94f));
+		// This page's window of the continuous retail map (bos.cam tiles)
+		FColor tint(0.92f, 0.98f, 0.92f, 0.96f);
+		FColor tints[4] = {tint, tint, tint, tint};
 		canvas.setMaterial(m_world_terrain_tex);
-		canvas.addFilledRect(terrain_rect, FColor(0.92f, 0.98f, 0.92f, 0.96f));
-		canvas.setMaterial({});
-		canvas.addRect(terrain_rect, FColor(0.24f, 0.62f, 0.30f, 0.75f));
-	}
-	canvas.addRect(map_rect, FColor(0.28f, 0.75f, 0.35f, 0.85f));
-
-	FRect grid_rect =
-		m_world_terrain_tex ?
-			FRect(float2(map_rect.x() + map_rect.width() * 0.04f,
-						 map_rect.y() + map_rect.height() * 0.06f),
-				  float2(map_rect.x() + map_rect.width() * 0.77f,
-						 map_rect.y() + map_rect.height() * 0.94f)) :
-			map_rect;
-
-	FColor grid_col(0.10f, 0.32f, 0.14f, 0.45f);
-	for(int gx = 1; gx < 10; gx++) {
-		float x = grid_rect.x() + grid_rect.width() * (float(gx) / 10.0f);
-		canvas.addSegment(float2(x, grid_rect.y()), float2(x, grid_rect.ey()), grid_col);
-	}
-	for(int gy = 1; gy < 6; gy++) {
-		float y = grid_rect.y() + grid_rect.height() * (float(gy) / 6.0f);
-		canvas.addSegment(float2(grid_rect.x(), y), float2(grid_rect.ex(), y), grid_col);
-	}
-
-	// Free-Roam continuous WorldFogOfWar smooth shading overlay (clipped inside CRT grid_rect)
-	if(m_world_free_roam) {
-		canvas.setMaterial({{}, ColorId::white, SimpleBlendingMode::normal});
-		if(sp) {
-			const auto &wfow = const_cast<SinglePlayerMode *>(sp)->worldFogOfWar();
-			constexpr int cols_per_page = game::WorldFogOfWar::kCols / s_world_map_pages_count;
-			constexpr int rows = game::WorldFogOfWar::kRows;
-			float cell_w = grid_rect.width() / float(cols_per_page);
-			float cell_h = grid_rect.height() / float(rows);
-			for(int gy = 0; gy < rows; gy++) {
-				for(int gx = 0; gx < cols_per_page; gx++) {
-					float nx = (float(gx) + 0.5f) / float(cols_per_page);
-					float ny = (float(gy) + 0.5f) / float(rows);
-					float2 sample_pt((float(page) + nx) / float(s_world_map_pages_count), ny);
-					float vis = clamp(wfow.sampleVisibility(sample_pt), 0.0f, 1.0f);
-					float fog_alpha = (1.0f - vis) * 0.62f;
-					if(fog_alpha > 0.02f) {
-						FRect cell(float2(grid_rect.x() + gx * cell_w, grid_rect.y() + gy * cell_h),
-								   float2(grid_rect.x() + (gx + 1) * cell_w,
-										  grid_rect.y() + (gy + 1) * cell_h));
-						canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, fog_alpha));
-					}
-				}
-			}
-		} else {
-			float cell_w = grid_rect.width() / 10.0f;
-			float cell_h = grid_rect.height() / 6.0f;
-			for(int gx = 0; gx < 10; gx++) {
-				for(int gy = 0; gy < 6; gy++) {
-					if(!m_world_fog_revealed[page][gx][gy]) {
-						FRect cell(float2(grid_rect.x() + gx * cell_w, grid_rect.y() + gy * cell_h),
-								   float2(grid_rect.x() + (gx + 1) * cell_w,
-										  grid_rect.y() + (gy + 1) * cell_h));
-						canvas.addFilledRect(cell, FColor(0.01f, 0.03f, 0.02f, 0.60f));
-					}
-				}
-			}
-		}
+		canvas.addFilledRect(map_rect, worldMapVisibleView(page), tints);
 		canvas.setMaterial({});
 	}
-
-	// Route lines connecting locations on current page
-	float prev_w = canvas.segmentWidth();
-	canvas.setSegmentWidth(1.5f);
-	for(const auto &edge : s_world_map_routes[page]) {
-		float2 p0 = worldMapNodePos(map_rect, page, edge[0]);
-		float2 p1 = worldMapNodePos(map_rect, page, edge[1]);
-		canvas.addSegment(p0, p1, FColor(0.22f, 0.62f, 0.28f, 0.65f));
-	}
-
-	// Active overland travel route + moving green squad dot
-	if(m_travel_active) {
-		float2 p_from = worldMapNodePos(map_rect, page, m_travel_from_idx);
-		float2 p_to = worldMapNodePos(map_rect, page, m_travel_to_idx);
-		float t = clamp(m_travel_progress, 0.0f, 1.0f);
-		float2 cur_pos = p_from + (p_to - p_from) * t;
-		canvas.setSegmentWidth(2.5f);
-		canvas.addSegment(p_from, cur_pos, FColor(0.45f, 1.0f, 0.50f, 0.95f));
-		canvas.addFilledRect(FRect(cur_pos - float2(5.0f, 5.0f), cur_pos + float2(5.0f, 5.0f)),
-							 FColor(0.45f, 1.0f, 0.50f, 1.0f));
-		canvas.addEllipse(cur_pos, float2(10.0f, 10.0f), FColor(0.55f, 1.0f, 0.60f, 0.95f), 20);
-	}
-	// Free-Roam yellow squad marker + target path
-	if(m_world_free_roam && !m_travel_active) {
-		float2 cur_px(map_rect.x() + m_free_roam_pos.x * map_rect.width(),
-					  map_rect.y() + m_free_roam_pos.y * map_rect.height());
-		float2 tgt_px(map_rect.x() + m_free_roam_target.x * map_rect.width(),
-					  map_rect.y() + m_free_roam_target.y * map_rect.height());
-		if(distance(tgt_px, cur_px) > 4.0f) {
-			canvas.setSegmentWidth(2.0f);
-			canvas.addSegment(cur_px, tgt_px, FColor(1.0f, 0.88f, 0.25f, 0.75f));
-			canvas.addEllipse(tgt_px, float2(6.0f, 6.0f), FColor(1.0f, 0.90f, 0.30f, 0.90f), 16);
-		}
-		canvas.addFilledRect(FRect(cur_px - float2(5.5f, 5.5f), cur_px + float2(5.5f, 5.5f)),
-							 FColor(1.0f, 0.92f, 0.20f, 1.0f));
-		canvas.addEllipse(cur_px, float2(11.0f, 11.0f), FColor(1.0f, 0.85f, 0.20f, 0.95f), 20);
-	}
-	canvas.setSegmentWidth(prev_w);
-
-	// Location nodes
-	Str cur_map = m_world->mapName();
-	for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-		const auto &node = s_world_map_pages[page][i];
-		float2 npos = worldMapNodePos(map_rect, page, i);
-		bool is_current = mapNamesMatch(cur_map, node.map_file);
-		bool is_target = m_travel_active && m_travel_to_idx == i;
-		bool is_near = m_world_free_roam && m_free_roam_near_node == i;
-		bool is_done = isMissionCompleted(state.completed_missions, node.map_file);
-		bool is_unlocked = isWorldNodeUnlocked(state, page, i, cur_map);
-		FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
-		FRect label_box(npos + float2(-64.0f, 12.0f), npos + float2(64.0f, 44.0f));
-		bool hovered = !m_travel_active && is_unlocked &&
-					   (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
-
-		FColor node_col = !is_unlocked ? FColor(0.68f, 0.72f, 0.68f, 0.88f) :
-						  is_near	   ? FColor(1.0f, 0.95f, 0.30f, 1.0f) :
-						  is_current   ? FColor(1.0f, 0.88f, 0.30f, 1.0f) :
-						  is_target	   ? FColor(0.45f, 1.0f, 0.55f, 1.0f) :
-						  is_done	   ? FColor(0.35f, 1.0f, 0.65f, 1.0f) :
-						  hovered	   ? FColor(0.75f, 1.0f, 0.70f, 1.0f) :
-										 FColor(0.32f, 0.85f, 0.40f, 0.95f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(FRect(npos - float2(6.0f, 6.0f), npos + float2(6.0f, 6.0f)), node_col);
-		if(is_unlocked && (is_current || hovered || is_target || is_done || is_near))
-			canvas.addEllipse(npos, float2(is_near ? 17.0f : 13.0f, is_near ? 17.0f : 13.0f),
-							  node_col, 20);
-
-		string label = !is_unlocked ? stdFormat("[%d] %s [LOCKED]", i + 1, node.name) :
-					   is_done		? stdFormat("[%d] %s [DONE]", i + 1, node.name) :
-									  stdFormat("[%d] %s", i + 1, node.name);
-		float2 label_sz = float2(font.evalExtents(label).size());
-		float crt_left = map_rect.x() + map_rect.width() * 0.045f;
-		float crt_right = map_rect.x() + map_rect.width() * 0.765f;
-		float lx = clamp(npos.x - label_sz.x * 0.5f, crt_left,
-						 max(crt_left, crt_right - label_sz.x));
-		float ly = npos.y + 12.0f;
-		string sub = is_current ? stdFormat("%s (HERE)", node.subtitle) : string(node.subtitle);
-		float2 sub_sz = float2(font.evalExtents(sub).size());
-		float sx = clamp(npos.x - sub_sz.x * 0.5f, crt_left,
-						 max(crt_left, crt_right - sub_sz.x));
-		float pill_x0 = min(lx, sx) - 4.0f;
-		float pill_x1 = max(lx + label_sz.x, sx + sub_sz.x) + 4.0f;
-		canvas.addFilledRect(FRect(float2(pill_x0, ly - 1.0f), float2(pill_x1, ly + 33.0f)),
-							 FColor(0.02f, 0.05f, 0.03f, 0.72f));
-		font.draw(canvas, float2(lx, ly), {(IColor)node_col, ColorId::black}, label);
-		font.draw(canvas, float2(sx, ly + 16.0f),
-				  {(IColor)(is_unlocked ? FColor(0.65f, 0.88f, 0.68f, 0.95f) :
-										  FColor(0.58f, 0.64f, 0.58f, 0.82f)),
-				   ColorId::black},
-				  sub);
-	}
-
-	// Right-hand World Map CRT readout panel (inside the black CRT box below the compass dial)
+	// Retail exploration (r3_bw_wm, 0x6bbd1d): unexplored bos.cam cells are black, seen ones
+	// half colour, explored ones full; both carry the olive cell grid
 	{
-		FRect info_crt(float2(map_rect.x() + map_rect.width() * 0.815f,
-							  map_rect.y() + map_rect.height() * 0.215f),
-					   float2(map_rect.x() + map_rect.width() * 0.975f,
-							  map_rect.y() + map_rect.height() * 0.615f));
-		int focus_idx = -1;
-		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-			float2 npos = worldMapNodePos(map_rect, page, i);
-			if(distance(float2(m_last_mouse_pos), npos) <= 24.0f) {
-				focus_idx = i;
-				break;
+		FRect view = worldMapVisibleView(page);
+		const auto &fow = SinglePlayerMode::campaignState().world_fow;
+		constexpr int cols = WorldFogOfWar::kCols, rows = WorldFogOfWar::kRows;
+		auto cellRect = [&](int c, int r) {
+			float2 g0(float(c) / cols, float(r) / rows), g1(float(c + 1) / cols, float(r + 1) / rows);
+			float2 s0 = map_rect.min() + (g0 - view.min()) / view.size() * map_rect.size();
+			float2 s1 = map_rect.min() + (g1 - view.min()) / view.size() * map_rect.size();
+			return FRect(s0, s1);
+		};
+		int c_lo = clamp((int)std::floor(view.x() * cols), 0, cols - 1);
+		int c_hi = clamp((int)std::ceil(view.ex() * cols), 0, cols - 1);
+		int r_lo = clamp((int)std::floor(view.y() * rows), 0, rows - 1);
+		int r_hi = clamp((int)std::ceil(view.ey() * rows), 0, rows - 1);
+		FColor grid_col(126.0f / 255.0f, 114.0f / 255.0f, 20.0f / 255.0f, 0.55f);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		for(int r = r_lo; r <= r_hi; r++)
+			for(int c = c_lo; c <= c_hi; c++) {
+				FRect cell = cellRect(c, r);
+				if(!fow.isExplored(c, r)) {
+					canvas.addFilledRect(cell, FColor(0.0f, 0.0f, 0.0f, 1.0f));
+					continue;
+				}
+				// Seen only: drawn at half colour (0x709820 with 0.5, 0.5, 0.5)
+				if(!fow.isFullyExplored(c, r))
+					canvas.addFilledRect(cell, FColor(0.0f, 0.0f, 0.0f, 0.5f));
+				canvas.addSegment(cell.min(), float2(cell.ex(), cell.y()), grid_col);
+				canvas.addSegment(cell.min(), float2(cell.x(), cell.ey()), grid_col);
+				canvas.addSegment(float2(cell.ex(), cell.y()), cell.max(), grid_col);
+				canvas.addSegment(float2(cell.x(), cell.ey()), cell.max(), grid_col);
 			}
-		}
-		if(focus_idx < 0 && m_travel_active && m_travel_to_idx >= 0)
-			focus_idx = m_travel_to_idx;
-		if(focus_idx < 0) {
-			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
-				if(m_world && m_world->mapName() == s_world_map_pages[page][i].map_file) {
-					focus_idx = i;
+		canvas.setMaterial({});
+	}
+
+	// Retail world map frame corners (gui/back/wm_TL/TR 44x50, wm_BL/BR 44x44) round off
+	// the scrolling terrain viewport inside the WorldMap frame.
+	if(m_world_terrain_tex) {
+		FRect vp_rect = map_rect;
+		struct Corner {
+			const char *tex;
+			float2 size;
+			bool right, bottom;
+		};
+		static const Corner s_corners[4] = {{"back/wm_TL", {44, 50}, false, false},
+											{"back/wm_TR", {44, 50}, true, false},
+											{"back/wm_BL", {44, 44}, false, true},
+											{"back/wm_BR", {44, 44}, true, true}};
+		for(const auto &c : s_corners)
+			if(auto tex = res::getGuiTexture(c.tex)) {
+				float2 tl(c.right ? vp_rect.ex() - c.size.x : vp_rect.x(),
+						  c.bottom ? vp_rect.ey() - c.size.y : vp_rect.y());
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(tl, tl + c.size));
+			}
+		canvas.setMaterial({});
+	}
+
+	// The squad: a green outlined triangle pointing down (r3_bw_wm, 23 x 14 px, rgb 0,204,0)
+	float prev_w = canvas.segmentWidth();
+	{
+		Maybe<float2> squad_pos;
+		if(m_travel_active) {
+			squad_pos = worldMapPxPos(
+				map_rect, page,
+				lerp(m_travel_from_px, m_travel_to_px, clamp(m_travel_progress, 0.0f, 1.0f)));
+		} else {
+			for(int i = 0; i < s_world_map_nodes_per_page; i++)
+				if(mapNamesMatch(m_world->mapName(), s_world_map_pages[page][i].map_file)) {
+					squad_pos = worldMapNodePos(map_rect, page, i);
 					break;
 				}
-			}
+			// At an encounter spot or a fired special's marker
+			if(!squad_pos)
+				if(auto px = SinglePlayerMode::worldMapSquadPx(m_world->mapName()))
+					squad_pos = worldMapPxPos(map_rect, page, *px);
 		}
-		if(focus_idx < 0)
-			focus_idx = 0;
-		const auto &fnode = s_world_map_pages[page][focus_idx];
-		bool funlocked = isWorldNodeUnlocked(state, page, focus_idx, cur_map);
-		bool fdone = state.completed_missions.count(fnode.map_file) > 0;
-		float iy = info_crt.y() + 6.0f;
-		float ix = info_crt.x() + 8.0f;
-		Color c_gold(240, 215, 110);
-		Color c_green(135, 240, 145);
-		Color c_dim(170, 190, 170);
-		font.draw(canvas, float2(ix, iy), {c_gold, ColorId::black}, fnode.name);
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black}, fnode.subtitle);
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {funlocked ? c_green : Color(210, 110, 100), ColorId::black},
-				  fdone ? "Status: CLEARED" : (funlocked ? "Status: OPEN" : "Status: LOCKED"));
-		iy += 22.0f;
-		font.draw(canvas, float2(ix, iy), {c_green, ColorId::black},
-				  stdFormat("Squad: %d / 6", sp ? sp->pcCount() : 1));
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
-				  stdFormat("Region: Act %d", page + 1));
-		iy += 18.0f;
-		font.draw(canvas, float2(ix, iy), {c_dim, ColorId::black},
-				  m_travel_active ? "Transit: EN ROUTE" :
-									(m_world_free_roam ? "Mode: Free-Roam" : "Mode: Waypoint"));
+		PVImageView flash_tex;
+		if(m_wm_flash)
+			flash_tex = res::getGuiTexture(retailEncounterFlashCount(m_wm_flash_time) % 2 ?
+											   "misc/worldm/encounter" :
+											   "misc/worldm/encounterALT");
+		if(squad_pos && flash_tex) {
+			// 0x6bc20b: the flash image replaces the squad icon at the squad's position
+			auto tex_size = flash_tex->size();
+			float2 sz(tex_size.x, tex_size.y);
+			canvas.setMaterial({flash_tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(*squad_pos - sz * 0.5f, *squad_pos + sz * 0.5f));
+			canvas.setMaterial({});
+		} else if(squad_pos && m_wm_flash) {
+			// No converted art: an orange bolt in the squad icon's place
+			float2 p = *squad_pos;
+			FColor bolt(1.0f, 0.55f, 0.0f, 1.0f);
+			canvas.setSegmentWidth(3.0f);
+			canvas.addSegment(p + float2(3.0f, -10.0f), p + float2(-4.0f, 1.0f), bolt);
+			canvas.addSegment(p + float2(-4.0f, 1.0f), p + float2(4.0f, -1.0f), bolt);
+			canvas.addSegment(p + float2(4.0f, -1.0f), p + float2(-3.0f, 10.0f), bolt);
+			canvas.setSegmentWidth(prev_w);
+		} else if(squad_pos) {
+			float2 p = *squad_pos;
+			FColor tri_col(0.0f, 0.8f, 0.0f, 1.0f);
+			float2 a = p + float2(-11.0f, -7.0f), b = p + float2(11.0f, -7.0f), c = p + float2(0.0f, 7.0f);
+			canvas.setSegmentWidth(3.0f);
+			canvas.addSegment(a, b, tri_col);
+			canvas.addSegment(b, c, tri_col);
+			canvas.addSegment(c, a, tri_col);
+			canvas.setSegmentWidth(prev_w);
+		}
 	}
 
-	string status_line = m_modal_status;
-	if(m_world_free_roam && m_free_roam_near_node >= 0 && !m_travel_active) {
-		status_line = stdFormat("Near %s - [ENTER] or Click to Enter",
-								s_world_map_pages[page][m_free_roam_near_node].name);
-	}
-	if(!status_line.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 36.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, status_line);
-	}
-	string footer = m_world_free_roam ?
-						"[Click] Drive | [ENTER] Enter | [R] Rest | [F] Mode | [TAB] Region" :
-						"[1-9/Click] Travel | [R] Rest | [F] Free-Roam | [TAB] Region | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 20.0f, panel.ey() - 36.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
-}
+	// Location records (0x6bc083): State 0 (Covered) is not drawn; others get a circle of the
+	// record's radius in its Color with, below it, the name (Visited) or "Unknown" (UnCovered,
+	// r7_z3x1 / r4_m05_wm), in the same colour; no hover highlight, numbers or tags
+	Str cur_map = m_world->mapName();
+	Color loc_green(5, 220, 3);
+	string unknown_label = locale::get("mission_unknown", "Unknown");
+	for(int i = 0; i < s_world_map_nodes_per_page; i++) {
+		const auto &node = s_world_map_pages[page][i];
+		bool uncovered = isWorldNodeUncovered(state, page, i, cur_map);
+		if(!uncovered && !isWorldNodeUnlocked(state, page, i, cur_map))
+			continue;
+		float2 npos = worldMapNodePos(map_rect, page, i);
+		Color col = worldMapLocationColor(state, node.map_file);
 
-void Controller::drawTacticalStatusStrip(Canvas2D &canvas) const {
-	auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-	const auto *rpg = asPtr(sp->activeSoldierRPG());
-	if(!rpg)
-		return;
-
-	CombatMode mode = sp->combatMode();
-	const char *mode_str = combatModeShortName(mode);
-
-	int cur_aim = sp->aimZone(m_world->refEntity<Actor>(m_actor_ref));
-	string line = stdFormat("Mode: %s | AP: %d/%d | Aim: %s | Lv.%d (%d XP)", mode_str,
-							int(rpg->ap), int(rpg->max_ap), aimZoneName(cur_aim), rpg->level,
-							rpg->xp);
-	if(rpg->sneaking)
-		line += " | [SNEAK]";
-	if(rpg->overwatch)
-		line += " | [OW]";
-	if(rpg->in_vehicle)
-		line += " | [VEH]";
-	if(int(rpg->radiation) > 0)
-		line += stdFormat(" | [RAD:%d]", int(rpg->radiation));
-	if(rpg->crippled_arm)
-		line += " | [CRIP-ARM]";
-	if(rpg->crippled_leg)
-		line += " | [CRIP-LEG]";
-	if(rpg->skill_points > 0)
-		line += stdFormat(" | [+%d SP!]", rpg->skill_points);
-	if(rpg->pending_perk_points > 0)
-		line += stdFormat(" | [+%d PERK!]", rpg->pending_perk_points);
-	if(mode == CombatMode::turn_based || mode == CombatMode::itb)
-		line += " | [ENTER] End Turn";
-	line += " | [L] Char Sheet";
-
-	auto &font = res::getFont("liberation_16");
-	float2 text_sz = float2(font.evalExtents(line).size());
-	float pad_x = 10.0f, pad_y = 4.0f;
-	bool has_squad_bar = sp->pcCount() > 1;
-	float x = 12.0f;
-	float y = isBunkerMap() ? (has_squad_bar ? 80.0f : 46.0f) : (has_squad_bar ? 46.0f : 12.0f);
-	FRect box(float2(x, y), float2(x + text_sz.x + pad_x * 2.0f, y + text_sz.y + pad_y * 2.0f));
-
-	FColor border = int(rpg->radiation) > 0		? FColor(0.95f, 0.35f, 0.25f, 0.92f) :
-					rpg->pending_perk_points > 0 ? FColor(1.0f, 0.86f, 0.32f, 0.98f) :
-					rpg->skill_points > 0		? FColor(1.0f, 0.86f, 0.32f, 0.95f) :
-					(mode == CombatMode::turn_based || mode == CombatMode::itb) ?
-												  FColor(0.45f, 0.85f, 1.0f, 0.90f) :
-												  FColor(0.38f, 0.72f, 0.45f, 0.85f);
-	canvas.setMaterial({});
-	canvas.addFilledRect(box, FColor(0.03f, 0.06f, 0.04f, 0.84f));
-	canvas.addRect(box, border);
-	font.draw(canvas, float2(x + pad_x, y + pad_y),
-			  {(IColor)FColor(0.88f, 0.95f, 0.86f, 1.0f), ColorId::black}, line);
-
-	// Compact tactical badges row: Formation [H], AI Stance [T], Carry Weight (CW)
-	const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
-	float cw = actor ? sp->carryWeight(actor) : 0.0f;
-	float max_cw = sp->maxCarryWeight(*rpg);
-	bool encumbered = actor && sp->isEncumbered(actor);
-
-	string form_key = formatToolbarKeyName(m_config.keyForAction("formation", 'h'));
-	string stance_key = formatToolbarKeyName(m_config.keyForAction("stance", 't'));
-	string swap_key = formatToolbarKeyName(m_config.keyForAction("swap_weapon", InputKey::f5));
-
-	string form_txt = stdFormat("[%s] %s", form_key.c_str(),
-								SinglePlayerMode::formationName(sp->squadFormation()));
-	string stance_txt =
-		stdFormat("[%s] %s", stance_key.c_str(), SinglePlayerMode::stanceName(sp->squadStance()));
-	string cw_txt = encumbered ? stdFormat("CW %.0f/%.0f [ENC]", cw, max_cw) :
-								 stdFormat("CW %.0f/%.0f", cw, max_cw);
-	string swap_txt = stdFormat("[%s] Swap", swap_key.c_str());
-
-	struct BadgeSpec {
-		string label;
-		FColor bg, border, text;
-	};
-	BadgeSpec badges[4] = {
-		{form_txt, FColor(0.03f, 0.06f, 0.04f, 0.84f), FColor(0.45f, 0.82f, 0.50f, 0.88f),
-		 FColor(0.86f, 0.96f, 0.84f, 1.0f)},
-		{stance_txt, FColor(0.03f, 0.06f, 0.06f, 0.84f), FColor(0.40f, 0.78f, 0.92f, 0.88f),
-		 FColor(0.82f, 0.95f, 1.0f, 1.0f)},
-		{cw_txt,
-		 encumbered ? FColor(0.22f, 0.04f, 0.04f, 0.90f) : FColor(0.03f, 0.06f, 0.04f, 0.84f),
-		 encumbered ? FColor(1.0f, 0.28f, 0.22f, 0.98f) : FColor(0.42f, 0.72f, 0.45f, 0.85f),
-		 encumbered ? FColor(1.0f, 0.45f, 0.40f, 1.0f) : FColor(0.86f, 0.95f, 0.85f, 1.0f)},
-		{swap_txt, FColor(0.05f, 0.06f, 0.03f, 0.84f), FColor(0.88f, 0.76f, 0.32f, 0.88f),
-		 FColor(1.0f, 0.92f, 0.58f, 1.0f)},
-	};
-
-	float bx = x;
-	float by = box.ey() + 4.0f;
-	float bpad_x = 8.0f, bpad_y = 3.0f;
-	for(const auto &b : badges) {
-		float2 bsz = float2(font.evalExtents(b.label).size());
-		FRect brect(float2(bx, by), float2(bx + bsz.x + bpad_x * 2.0f, by + bsz.y + bpad_y * 2.0f));
 		canvas.setMaterial({});
-		canvas.addFilledRect(brect, b.bg);
-		canvas.addRect(brect, b.border);
-		font.draw(canvas, float2(bx + bpad_x, by + bpad_y), {(IColor)b.text, ColorId::black},
-				  b.label);
-		bx = brect.ex() + 6.0f;
+		canvas.setSegmentWidth(2.0f);
+		canvas.addEllipse(npos, float2(22.0f, 22.0f), FColor(col), 32);
+		canvas.setSegmentWidth(prev_w);
+		font.draw(canvas, FRect(npos + float2(-90.0f, 26.0f), npos + float2(90.0f, 42.0f)),
+				  {col, ColorId::black, HAlign::center, VAlign::center},
+				  uncovered ? Str(unknown_label) : Str(node.name));
 	}
+	// Fired specials / traders (FINDINGS R7.1, r7_z3x1 / r7_t1e): a green circle of the
+	// special's radius with its name in green below; not in the location list on the right
+	for(const auto &[key, marker] : state.special_markers) {
+		const auto *loc = game::retail::findLocationByMap(key);
+		if(!loc)
+			continue;
+		float2 p = worldMapPxPos(map_rect, page, float2(marker));
+		float r = worldMapSpecialRadius(*loc);
+		canvas.setMaterial({});
+		canvas.setSegmentWidth(2.0f);
+		canvas.addEllipse(p, float2(r, r), FColor(loc_green), 32);
+		canvas.setSegmentWidth(prev_w);
+		string name = loc->name[0] ? string(loc->name) : locale::get(loc->name_key, loc->name_key);
+		font.draw(canvas, FRect(p + float2(-90.0f, r + 4.0f), p + float2(90.0f, r + 20.0f)),
+				  {loc_green, ColorId::black, HAlign::center, VAlign::center}, name);
+	}
+
+	// Retail date / clock cluster of back/WorldMap.zar (top right, 800x600 frame pixels
+	// (640,8)-(800,116)) at native size: hour dial gui/misc/hourdial/<HH> in the dial glass
+	// (696,52)-(744,76) and the counter strip windows (648-670 day, 673-706 month, 707-750
+	// year, 752-794 time HHMM; y 16-38). Retail spinners (0x6b58d0..0x6b59f2): day of month,
+	// month image gui/misc/months/%02d with index clamp(month, 0, 11) (the archive has 01..12,
+	// so December shows NOV: quirk kept), year, clock hh*100+mm. Date from retailDate.
+	canvas.setScissorRect(none);
+	{
+		auto frame_px = [&](float x0, float y0, float x1, float y1) {
+			return worldMapFramePx(panel, x0, y0, x1, y1);
+		};
+		int hour = clamp(state.campaign_hours, 0, 23);
+		if(auto dial = res::getGuiTexture(stdFormat("misc/hourdial/%02d", hour))) {
+			canvas.setMaterial({dial, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(frame_px(696.0f, 52.0f, 744.0f, 76.0f));
+			canvas.setMaterial({});
+		}
+		Color digit_col(230, 200, 120);
+		RetailDate date = retailDate(state.campaign_days - 1);
+		font.draw(canvas, frame_px(648.0f, 16.0f, 670.0f, 38.0f),
+				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%02d", date.day));
+		if(auto month = res::getGuiTexture(
+			   stdFormat("misc/months/%02d", retailMonthImageIndex(date.month)))) {
+			canvas.setMaterial({month, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(frame_px(673.0f, 16.0f, 706.0f, 38.0f));
+			canvas.setMaterial({});
+		}
+		font.draw(canvas, frame_px(707.0f, 16.0f, 750.0f, 38.0f),
+				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%d", date.year));
+		font.draw(canvas, frame_px(752.0f, 16.0f, 794.0f, 38.0f),
+				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%02d%02d", hour, clamp(state.campaign_minutes, 0, 59)));
+	}
+
+	// Right-hand CRT: retail's location list (0x6b52be), one row per name of campaign +0xcd in
+	// order (the locations as they became Visited, every act), labelled with the record's name
+	// and drawn grey once completed (0x8bdd18), else in the record colour (r3_bw_wm)
+	{
+		FRect info_crt = worldMapFramePx(panel, 652.0f, 123.0f, 787.0f, 370.0f);
+		canvas.setScissorRect(IRect(info_crt));
+		for(const auto &row : worldMapListRows(state, info_crt, font))
+			font.draw(canvas, row.rect.min(),
+					  {worldMapLocationColor(state, row.map_file.c_str()), ColorId::black},
+					  row.label);
+		canvas.setScissorRect(none);
+	}
+	// FreeFT's status line and "[1-9/Click] Travel | [TAB] Region | [ESC] Close" footer are
+	// gone: retail shows neither
 }
 
 void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-	const auto *rpg = asPtr(sp->activeSoldierRPG());
-	if(!rpg)
-		return;
+	// Skill values and sneak state: the active SoldierRPG, or in MP the sheet this client sent
+	// for the selected soldier and its replicated sneak flag
+	int skill_values[SoldierRPG::skill_count] = {};
+	bool sneaking = false;
+	if(sp) {
+		const auto *rpg = asPtr(sp->activeSoldierRPG());
+		if(!rpg)
+			return;
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			skill_values[i] = rpg->skills[i];
+		sneaking = rpg->sneaking;
+	} else {
+		const auto *dmc = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+		const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+		const CustomSoldierDef *def = dmc && actor ? dmc->ownSoldierDef(actor->ref()) : nullptr;
+		if(!def)
+			return;
+		for(int i = 0; i < CustomSoldierDef::kNumSkills && i < SoldierRPG::skill_count; i++)
+			skill_values[i] = def->skills[i];
+		sneaking = actor->mpSneaking();
+	}
 
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
@@ -10893,7 +9245,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 					  ry + rh);
 		FRect hit_box(name_box.x(), ry, val_box.ex(), ry + rh);
 		bool hovered = pointInRect(mpos, hit_box);
-		bool active = (i == 0 && rpg->sneaking) ||
+		bool active = (i == 0 && sneaking) ||
 					  (m_cursor_mode == CursorMode::skill_target &&
 					   m_active_skill_id == s_rows[i].skill_idx);
 		if(hovered || active) {
@@ -10906,11 +9258,31 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		font.draw(canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
 				  s_rows[i].label);
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
-					  rpg->skills[s_rows[i].skill_idx] :
+					  skill_values[s_rows[i].skill_idx] :
 					  0;
 		font.draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));
 	}
+	// Retail help_text useskill = "Use %s Skill (%d)" (skill name, Skilldex hotkey 1..8)
+	for(int i = 0; i < 8; i++) {
+			float ry = panel.y() + h * ((86.0f + i * 38.0f) / 472.0f);
+			FRect hit_box(panel.x() + w * (20.0f / 200.0f), ry, panel.x() + w * (158.0f / 200.0f),
+						  ry + h * (28.0f / 472.0f));
+			if(!pointInRect(mpos, hit_box))
+				continue;
+			string templ = locale::helpText("useskill", "Use %s Skill (%d)");
+			string tip;
+			for(size_t c = 0; c < templ.size(); c++) {
+				if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 's')
+					tip += s_rows[i].label, c++;
+				else if(templ[c] == '%' && c + 1 < templ.size() && templ[c + 1] == 'd')
+					tip += toString(i + 1), c++;
+				else
+					tip += templ[c];
+			}
+			hud::HudButton::drawTooltipBox(canvas, hit_box, tip, 1.0f, 2.0f, vp_size.x - 2.0f);
+			break;
+		}
 
 	// Clickable retail CLOSE button at bottom of Skilldex
 	{
@@ -10942,11 +9314,197 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	}
 }
 
+namespace {
+	// The client's preview: the server sheet with the pending steps applied
+	struct MpSheetPreview {
+		const DeathMatchClient::PcSheet *sheet = nullptr;
+		CustomSoldierDef def;
+		int skill_points = 0, perk_points = 0;
+	};
+
+	template <class Steps>
+	MpSheetPreview mpSheetPreview(const DeathMatchClient *dmc, EntityRef ref, const Steps &steps) {
+		MpSheetPreview out;
+		out.sheet = dmc ? dmc->pcSheet(ref) : nullptr;
+		if(!out.sheet)
+			return out;
+		out.def = out.sheet->def;
+		out.skill_points = out.sheet->skill_points;
+		out.perk_points = out.sheet->perk_points;
+		for(const auto &step : steps)
+			DeathMatchServer::applyMpLevelUp(out.def, out.skill_points, out.perk_points,
+											 out.sheet->level, step.kind, step.skill, step.perk);
+		return out;
+	}
+
+	// The retail sheet's view of an MP soldier (mp12): the game sheet's SPECIAL, 15 skills,
+	// traits, perks and tags; Barter / Gambling / Outdoorsman (not in MP sheets) at their
+	// SPECIAL baselines (r5_mpA2_view: Malice CH 1 -> Barter 4 %, LK 4 -> Gambling 20 %)
+	SoldierRPG mpSheetRPG(const CustomSoldierDef &def, int level, int xp, int skill_points,
+						  int perk_points) {
+		SoldierRPG rpg;
+		int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+		for(int i = 0; i < 7; i++)
+			*stats[i] = def.special[i];
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = i < CustomSoldierDef::kNumSkills ? def.skills[i] : 0;
+		for(int i = CustomSoldierDef::kNumSkills; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = retailSkillBaseline(rpg, i);
+		// Shown by name (the MP sheets keep perk / trait ids: "awareness" -> "Awareness")
+		for(const auto &id : def.perks) {
+			const auto *perk = PerkDatabase::instance().findPerk(id);
+			rpg.perks.push_back(perk ? perk->name : id);
+		}
+		for(const auto &id : def.traits) {
+			const auto *trait = PerkDatabase::instance().findTrait(id);
+			rpg.traits.push_back(trait ? trait->name : id);
+		}
+		rpg.race = def.race;
+		rpg.actor_proto = def.actor_proto;
+		rpg.tag_skills = def.tag_skills;
+		rpg.level = max(1, level);
+		rpg.xp = xp;
+		rpg.skill_points = skill_points;
+		rpg.pending_perk_points = perk_points;
+		rpg.max_ap = rpg.ap = float(retailDerivedStats(rpg).max_ap);
+		rpg.portrait_icon = def.name; // set by the caller when known
+		return rpg;
+	}
+
+	// Perks the soldier could take now (eligible first, as the SP picker)
+	vector<string> mpEligiblePerks(const MpSheetPreview &pv) {
+		vector<string> out;
+		if(!pv.sheet)
+			return out;
+		for(const auto &name : SinglePlayerMode::availablePerks()) {
+			CustomSoldierDef def = pv.def;
+			int skp = pv.skill_points, pp = max(1, pv.perk_points);
+			if(DeathMatchServer::applyMpLevelUp(def, skp, pp, pv.sheet->level, 1, -1, name))
+				out.push_back(name);
+		}
+		return out;
+	}
+}
+
+void Controller::drawMpCharSheet(Canvas2D &canvas) const {
+	// mp12: the retail char screen (CharReview, as SP) for MP soldiers too
+	drawCharSheetModal(canvas);
+}
+
+bool Controller::handleMpCharSheetClick(float2 mpos) {
+	// The retail sheet's widgets (drawCharSheetModal): DONE / CANCEL, the skill [+] (MP skills,
+	// skillPointCost), the PERKS / STATUS / KILLS tabs and the perk picker rows
+	auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+	float2 vp_size = float2(m_gfx_device.window_ref->size());
+	FRect panel = charSheetPanelRect(vp_size);
+	if(m_mp_recruit_view >= 0) { // RECRUITS VIEW: DONE only
+		if(pointInRect(mpos, charSheetDoneBtnRect(panel)))
+			m_mp_recruit_view = -1;
+		for(int t = 0; t < 3; t++)
+			if(pointInRect(mpos, charSheetTabRect(panel, t)))
+				m_charsheet_tab = t;
+		return true;
+	}
+	if(pointInRect(mpos, charSheetDoneBtnRect(panel))) {
+		// 0x467900: in a net game DONE sends the changes
+		if(dmc && !m_mp_levelup.empty()) {
+			vector<DeathMatchClient::LevelUpAction> actions;
+			for(const auto &step : m_mp_levelup)
+				actions.push_back({step.kind, step.skill, step.perk});
+			dmc->sendLevelUp(m_actor_ref, actions);
+		}
+		m_mp_levelup.clear();
+		closeHubModal();
+		return true;
+	}
+	if(pointInRect(mpos, charSheetCancelBtnRect(panel))) {
+		m_mp_levelup.clear();
+		closeHubModal();
+		return true;
+	}
+	for(int t = 0; t < 3; t++)
+		if(pointInRect(mpos, charSheetTabRect(panel, t))) {
+			m_charsheet_tab = t;
+			return true;
+		}
+	auto pv = mpSheetPreview(dmc, m_actor_ref, m_mp_levelup);
+	if(!pv.sheet)
+		return false;
+	auto tryStep = [&](MpLevelUpStep step) {
+		CustomSoldierDef def = pv.def;
+		int skp = pv.skill_points, pp = pv.perk_points;
+		if(!DeathMatchServer::applyMpLevelUp(def, skp, pp, pv.sheet->level, step.kind, step.skill,
+											 step.perk))
+			return false;
+		m_mp_levelup.push_back(std::move(step));
+		return true;
+	};
+	int count = min(18, SoldierRPG::skill_count);
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+		if(pointInRect(mpos, charSheetSkillPlusRect(charSheetSkillRowRect(panel, i, count))))
+			return tryStep({0, i, {}});
+	if(pv.perk_points > 0 && m_charsheet_tab == 0) {
+		auto perks = mpEligiblePerks(pv);
+		constexpr int perks_per_page = 4;
+		int first = clamp(m_perk_scroll, 0, max(0, (int)perks.size() - perks_per_page));
+		for(int i = 0; i < perks_per_page && first + i < (int)perks.size(); i++)
+			if(pointInRect(mpos, charSheetPerkRowRect(panel, i)))
+				return tryStep({1, -1, perks[first + i]});
+	}
+	return false;
+}
+
 void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	auto *sp = singlePlayerMode();
-	if(!sp)
+	// MP (mp12): the same retail sheet for the client's soldier (the char key opens panel 3 with
+	// no MP gate, 0x471aa0(3) -> 0x458b40): the server's game sheet with the pending level-up
+	// steps; RECRUITS VIEW shows a pool recruit read-only (r5_mpA2_view)
+	const auto *dmc = sp ? nullptr : dynamic_cast<const DeathMatchClient *>(m_game_mode);
+	if(!sp && !dmc)
 		return;
-	const auto *rpg = asPtr(sp->activeSoldierRPG());
+	Maybe<SoldierRPG> mp_rpg;
+	vector<string> mp_perks;
+	string mp_name, mp_bio;
+	int mp_preview_points = 0, mp_hp_bonus = 0;
+	if(dmc) {
+		const auto &pool = mpPremadePool();
+		auto order = mpRecruitOrder();
+		if(m_mp_recruit_view >= 0 && m_mp_recruit_view < (int)order.size()) {
+			const auto &def = pool[order[m_mp_recruit_view]];
+			mp_rpg = mpSheetRPG(def, retail::levelForXP(def.xp), def.xp, 0, 0);
+			mp_rpg->portrait_icon = mpRecruitFile(def);
+			mp_name = mpRecruitName(def);
+			mp_preview_points = mpSoldierCost(def);
+			mp_hp_bonus = def.hp_bonus;
+			mp_bio = locale::get(("desc_" + mpRecruitFile(def)).c_str(), "");
+		} else {
+			auto pv = mpSheetPreview(dmc, m_actor_ref, m_mp_levelup);
+			if(!pv.sheet)
+				return;
+			mp_rpg = mpSheetRPG(pv.def, pv.sheet->level, pv.sheet->xp, pv.skill_points,
+								pv.perk_points);
+			{ // the unit's running chems (blk1): retail shows the effective values, as SP
+				int *stats[7] = {&mp_rpg->str, &mp_rpg->per, &mp_rpg->end, &mp_rpg->cha,
+								 &mp_rpg->intel, &mp_rpg->agi, &mp_rpg->lck};
+				for(int i = 0; i < 7; i++)
+					*stats[i] += pv.sheet->special_delta[i];
+				for(int i = 0; i < min(SoldierRPG::skill_count, 18); i++)
+					mp_rpg->skills[i] += pv.sheet->skill_delta[i];
+				mp_rpg->timed_effects = deserializeTimedEffects(pv.sheet->effects);
+			}
+			mp_name = pv.def.name;
+			mp_perks = mpEligiblePerks(pv);
+			if(const auto *premade = findPremade(pv.def))
+				mp_bio = locale::get(("desc_" + mpRecruitFile(*premade)).c_str(), "");
+		}
+	}
+	const auto *rpg = sp ? asPtr(sp->activeSoldierRPG()) : &*mp_rpg;
+	// Recruit preview (VIEW on a pool recruit, r4_recruit3)
+	Maybe<SoldierRPG> preview_rpg =
+		!sp || m_recruit_view.empty() ? Maybe<SoldierRPG>() : sp->recruitPreviewRPG(m_recruit_view);
+	const bool preview = !!preview_rpg || (dmc && m_mp_recruit_view >= 0);
+	if(preview_rpg)
+		rpg = &*preview_rpg;
 	if(!rpg)
 		return;
 
@@ -10957,11 +9515,32 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	FRect panel = charSheetPanelRect(vp_size);
 	float w = panel.width(), h = panel.height();
 
+	// Dim the map around the sheet, not the game bar below it (blended: the default material
+	// draws alpha colours opaque)
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(0.0f, 0.0f, vp_size.x, max(panel.ey(), vp_size.y - 128.0f)),
+						 FColor(0.0f, 0.0f, 0.0f, 0.55f));
 	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.55f));
 	if(auto tex = res::getGuiTexture("back/CharReview")) {
 		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel);
+		// The game bar stays visible below the sheet in retail (16_mission1_charsheet), so
+		// back/char_filler is not drawn over it. The MP lobby's VIEW (retail WCharacter
+		// 0x458b40 with mode bit 7, from 'char_view' 0x4d4e70; bit 6: MP Edit Char.) is an
+		// 800x600 window: Char_filler (800x128) at (0, 472) and CharRightFill (200x470) at
+		// (600, 0) over CharReview's right column.
+		if(dmc && m_mp_recruit_view >= 0) {
+			if(auto filler = res::getGuiTexture("back/char_filler")) {
+				canvas.setMaterial({filler, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(panel.x(), panel.ey(), panel.ex(),
+										   panel.ey() + h * (128.0f / 472.0f)));
+			}
+			if(auto fill = res::getGuiTexture("back/CharRightFill")) {
+				canvas.setMaterial({fill, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(panel.x() + w * (600.0f / 800.0f), panel.y(), panel.ex(),
+										   panel.y() + h * (470.0f / 472.0f)));
+			}
+		}
 	} else {
 		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(panel, FColor(0.06f, 0.08f, 0.06f, 0.95f));
@@ -10985,24 +9564,71 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		return s;
 	};
 
-	// Top header tabs: Name | Race | Rank
-	string name = m_pc ? m_pc->character().name() : string("Rex");
+	// Retail sheet labels (16_mission1_charsheet) are yellow stencil type on the plates
+	auto &stencil = res::getFont("transformers_20");
+	auto &stencil_big = res::getFont("transformers_30");
+	Color plate_yellow(225, 190, 70);
+
+	// Top header plates as retail prints them (16_mission1_charsheet): NAME | AGE nn SEX | RACE
+	string name = dmc ? mp_name : preview ? m_recruit_view : m_pc ? m_pc->character().name() : string("Rex");
 	string race_str = rpg->race.empty() ? string("Human") : capitalizeWords(rpg->race);
-	string rank_str = sp->brotherhoodRank();
+	// Each soldier's own rank (retail: from the soldier's CH / esh Rank, missions and reputation)
+	string rank_str = sp ? game::retail::rankName(sp->soldierRankIndex(*rpg)) : string();
 	if(rank_str.empty())
 		rank_str = formatRank(state.rank);
-	font.draw(canvas,
-			  FRect(panel.x() + w * (12.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
-					panel.x() + w * (130.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {gold, ColorId::black, HAlign::center, VAlign::center}, name);
-	font.draw(canvas,
-			  FRect(panel.x() + w * (136.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
-					panel.x() + w * (212.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {gold, ColorId::black, HAlign::center, VAlign::center}, race_str);
-	font.draw(canvas,
-			  FRect(panel.x() + w * (218.0f / 800.0f), panel.y() + h * (4.0f / 472.0f),
-					panel.x() + w * (495.0f / 800.0f), panel.y() + h * (28.0f / 472.0f)),
-			  {gold, ColorId::black, HAlign::center, VAlign::center}, rank_str);
+	auto upper = [](string s) {
+		for(char &c : s)
+			c = (char)std::toupper((unsigned char)c);
+		return s;
+	};
+	// Retail attribs age / sex (index 14 / 16) of the recruit entities; every other retail
+	// actor (the pregens included: Mick shows AGE 19) keeps the default age 19.
+	struct RecruitAgeSex {
+		const char *ent;
+		int age, female;
+	};
+	static const RecruitAgeSex s_recruit_age_sex[] = {
+		{"dc01.ent", 19, 0}, {"dc02.ent", 19, 0}, {"dc03.ent", 19, 0}, {"dc04.ent", 19, 1},
+		{"go01.ent", 19, 1}, {"go02.ent", 19, 1}, {"go03.ent", 19, 0}, {"go04.ent", 19, 0},
+		{"go05.ent", 19, 0}, {"go06.ent", 19, 0}, {"hf01.ent", 18, 1}, {"hf02.ent", 19, 1},
+		{"hf03.ent", 20, 1}, {"hf04.ent", 21, 1}, {"hf05.ent", 22, 1}, {"hf06.ent", 23, 1},
+		{"hf07.ent", 25, 1}, {"hf08.ent", 19, 1}, {"hf09.ent", 18, 1}, {"hf10.ent", 21, 1},
+		{"hf11.ent", 24, 1}, {"hf12.ent", 25, 1}, {"hf13.ent", 26, 1}, {"hf14.ent", 19, 1},
+		{"hf15.ent", 18, 1}, {"hf16.ent", 24, 1}, {"hm01.ent", 18, 0}, {"hm02.ent", 19, 0},
+		{"hm03.ent", 20, 0}, {"hm04.ent", 19, 0}, {"hm05.ent", 22, 0}, {"hm06.ent", 23, 0},
+		{"hm07.ent", 25, 0}, {"hm08.ent", 19, 0}, {"hm09.ent", 18, 0}, {"hm10.ent", 21, 0},
+		{"hm11.ent", 24, 0}, {"hm12.ent", 25, 0}, {"hm13.ent", 26, 0}, {"hm14.ent", 19, 0},
+		{"hm15.ent", 18, 0}, {"hm16.ent", 24, 0}, {"ra01.ent", 19, 0}, {"ra02.ent", 23, 0},
+		{"ra03.ent", 21, 1}, {"ra04.ent", 25, 0}, {"ra05.ent", 24, 1}, {"rv01.ent", 18, 1},
+		{"rv02.ent", 20, 0}, {"rv03.ent", 25, 1}, {"rv04.ent", 26, 1}, {"sm01.ent", 19, 0},
+		{"sm02.ent", 19, 0}, {"sm03.ent", 19, 1}, {"sm04.ent", 19, 0}, {"sm05.ent", 19, 1},
+		{"tr01.ent", 19, 0}, {"tr02.ent", 23, 1}, {"tr03.ent", 21, 0}, {"tr04.ent", 25, 1},
+		{"tr05.ent", 24, 0},
+	};
+	int age = 19;
+	bool female = rpg->actor_proto.find("female") != string::npos;
+	if(const auto *rec = game::retail::findRecruit(name))
+		for(const auto &ras : s_recruit_age_sex)
+			if(string(ras.ent) == rec->ent) {
+				age = ras.age;
+				female = ras.female != 0;
+				break;
+			}
+	auto plate = [&](float x0, float x1) {
+		return FRect(panel.x() + w * (x0 / 800.0f), panel.y() + h * (4.0f / 472.0f),
+					 panel.x() + w * (x1 / 800.0f), panel.y() + h * (28.0f / 472.0f));
+	};
+	stencil_big.draw(canvas, plate(12.0f, 130.0f),
+					 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(name));
+	stencil.draw(canvas, plate(140.0f, 186.0f),
+				 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "AGE");
+	stencil.draw(canvas, plate(190.0f, 232.0f),
+				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, stdFormat("%d", age));
+	stencil.draw(canvas, plate(232.0f, 294.0f),
+				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
+				 female ? "FEMALE" : "MALE");
+	stencil.draw(canvas, plate(300.0f, 495.0f),
+				 {plate_yellow, ColorId::black, HAlign::center, VAlign::center}, upper(race_str));
 
 	string hover_desc;
 
@@ -11020,17 +9646,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		{"STR", rpg->str},   {"PER", rpg->per}, {"END", rpg->end}, {"CHR", rpg->cha},
 		{"INT", rpg->intel}, {"AGL", rpg->agi}, {"LCK", rpg->lck},
 	};
-	auto specialRatingWord = [](int val) -> const char * {
-		if(val <= 3)
-			return "Poor";
-		if(val <= 5)
-			return "Average";
-		if(val <= 7)
-			return "Good";
-		if(val <= 9)
-			return "Great";
-		return "Heroic";
-	};
+	auto specialRatingWord = [](int val) { return game::retailStatRatingWord(val); };
 	for(int i = 0; i < 7; i++) {
 		float sy = panel.y() + h * ((40.0f + i * 31.0f) / 472.0f);
 		float sh = h * (22.0f / 472.0f);
@@ -11040,7 +9656,14 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		bool hov = pointInRect(mpos, hit);
 		if(hov)
 			hover_desc = s_special_descs[i];
-		font.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
+		static const char *s_special_abbr[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
+		stencil_big.draw(canvas,
+						 FRect(panel.x() + w * (6.0f / 800.0f), sy - 3.0f,
+							   panel.x() + w * (36.0f / 800.0f), sy + sh),
+						 {plate_yellow, ColorId::black, HAlign::center, VAlign::center},
+						 s_special_abbr[i]);
+		res::getFont("bos_spin_large")
+			.draw(canvas, drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d", specials[i].second));
 		font.draw(canvas, lbl,
 				  {hov ? Color(255, 245, 130) : phosphor, ColorId::black, HAlign::center,
@@ -11051,7 +9674,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	// Level / XP box below SPECIAL
 	FRect lvl_box(panel.x() + w * (14.0f / 800.0f), panel.y() + h * (268.0f / 472.0f),
 				  panel.x() + w * (148.0f / 800.0f), panel.y() + h * (324.0f / 472.0f));
-	int next_lv_xp = rpg->level * (rpg->level + 1) * 500;
+	int next_lv_xp = game::retail::xpForLevel(min(rpg->level + 1, game::retail::max_level));
 	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 0.0f), {phosphor, ColorId::black},
 			  stdFormat("Level: %d", rpg->level));
 	font.draw(canvas, float2(lvl_box.x() + 4.0f, lvl_box.y() + 14.0f), {phosphor, ColorId::black},
@@ -11060,24 +9683,36 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			  stdFormat("Next Lv: %d", next_lv_xp));
 
 	// Center column: HP/Status (top) + Complete Derived Stats (middle)
-	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
+	const Actor *pc_actor =
+		dmc ? (preview ? nullptr : m_world->refEntity<Actor>(m_actor_ref)) :
+		m_pc && !preview ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
 	int cur_hp = pc_actor ? pc_actor->hitPoints() : 0;
-	int max_hp = pc_actor ? sp->soldierMaxHPForEntity(pc_actor->ref()) : 100;
+	int max_hp = !pc_actor ? 100 : sp ? sp->soldierMaxHPForEntity(pc_actor->ref()) : pc_actor->maxHitPoints();
+	if(dmc && preview) {
+		max_hp = cur_hp = game::retailDerivedStats(*rpg).max_hp + mp_hp_bonus;
+	} else if(preview) {
+		if(const auto *rr = BunkerRoster::findRecruit(m_recruit_view); rr && rr->hit_points > 0)
+			max_hp = rr->hit_points;
+		else
+			max_hp = game::retailDerivedStats(*rpg).max_hp;
+		cur_hp = max_hp;
+	}
 	bool has_armour = pc_actor && !pc_actor->inventory().armour().isDummy();
-	int ac = rpg->agi + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0) +
-			 (pc_actor && pc_actor->stance() == Stance::prone ? 4 : 0);
+	auto rd = game::retailDerivedStats(*rpg);
+	// No prone bonus: retail applies prone as a -4 hit-chance term on the attacker (combat4)
+	int ac = rd.armor_class + (has_armour ? pc_actor->inventory().armour().proto().armor_class : 0);
 	int dmg_res = has_armour ?
 					  int(std::lround(
 						  pc_actor->inventory().armour().proto().damageResistance(DamageType::bullet) *
 						  100.0f)) :
 					  0;
-	int melee_dmg = max(1, rpg->str - 5);
-	int heal_rate = max(1, rpg->end / 3);
-	int poison_res = clamp(rpg->end * 5, 0, 95);
-	int rad_res = clamp(rpg->end * 2, 0, 95);
-	int seq = rpg->sequence();
-	float cw = pc_actor ? sp->carryWeight(pc_actor) : 0.0f;
-	float max_cw = sp->maxCarryWeight(*rpg);
+	int melee_dmg = rd.melee_damage;
+	int heal_rate = rd.heal_rate;
+	int poison_res = rd.poison_resist;
+	int rad_res = rd.rad_resist;
+	// (Sequence is not shown, see below)
+	float cw = pc_actor && sp ? sp->carryWeight(pc_actor) : pc_actor ? pc_actor->inventory().weight() : 0.0f;
+	float max_cw = sp ? sp->maxCarryWeight(*rpg) : float(rd.carry_weight);
 
 	float cx = panel.x() + w * (162.0f / 800.0f);
 	float cex = panel.x() + w * (304.0f / 800.0f);
@@ -11087,7 +9722,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(cx, cy + 17.0f), {phosphor, ColorId::black},
 			  stdFormat("Poison: %d  Rad: %d", int(rpg->poison), int(rpg->radiation)));
 	font.draw(canvas, float2(cx, cy + 34.0f), {phosphor, ColorId::black},
-			  stdFormat("Karma: %d", state.karma));
+			  stdFormat("Karma: %d", sp ? sp->soldierReputation(*rpg) : 0));
 
 	struct DerivedRow {
 		string text;
@@ -11105,14 +9740,14 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		{stdFormat("Damage Res: %d%%", dmg_res),
 		 "DAMAGE RESISTANCE: Percentage of incoming physical damage absorbed by armor."},
 		{stdFormat("Poison Res: %d%%", poison_res),
-		 "POISON RESISTANCE: Reduces incoming poison accumulation (5% per END)."},
+		 "POISON RESISTANCE: Reduces incoming poison accumulation (5% per END + race)."},
 		{stdFormat("Rad Res: %d%%", rad_res),
-		 "RADIATION RESISTANCE: Reduces radiation exposure (2% per END)."},
-		{stdFormat("Sequence: %d", seq),
-		 "SEQUENCE: Determines turn order initiative in Turn-Based combat."},
+		 "RADIATION RESISTANCE: Reduces radiation exposure (2% per END + race)."},
+		// No Sequence row: retail does not show Sequence, Fallover or Camouflage on the
+		// character sheet (retail_lab FINDINGS §17)
 		{stdFormat("Heal Rate: %d", heal_rate),
 		 "HEAL RATE: Passive HP recovered while resting or traveling overland."},
-		{stdFormat("Crit Chance: %d%%", rpg->lck),
+		{stdFormat("Crit Chance: %d%%", rd.crit_chance),
 		 "CRITICAL CHANCE: Base percentage chance to score a critical hit."},
 	};
 
@@ -11134,17 +9769,12 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		FRect tr = charSheetTabRect(panel, t);
 		bool active = (t == m_charsheet_tab);
 		bool hov = pointInRect(mpos, tr);
-		canvas.setMaterial({});
-		canvas.addFilledRect(tr, active ? FColor(0.18f, 0.22f, 0.14f, 0.96f) :
-								 hov	? FColor(0.14f, 0.16f, 0.12f, 0.92f) :
-										  FColor(0.08f, 0.09f, 0.07f, 0.90f));
-		canvas.addRect(tr, active ? FColor(1.0f, 0.85f, 0.30f, 0.98f) :
-						   hov	  ? FColor(0.75f, 0.72f, 0.35f, 0.92f) :
-									FColor(0.40f, 0.36f, 0.26f, 0.85f));
-		font.draw(canvas, tr,
-				  {active ? gold : (hov ? Color(240, 220, 120) : Color(180, 195, 165)),
-				   ColorId::black, HAlign::center, VAlign::center},
-				  s_tab_labels[t]);
+		// The tab plates are part of CharReview; retail only prints the stencil label
+		stencil_big.draw(canvas, tr,
+						 {active ? Color(255, 215, 70) :
+								   (hov ? Color(240, 210, 110) : Color(170, 140, 60)),
+						  ColorId::black, HAlign::center, VAlign::center},
+						 s_tab_labels[t]);
 	}
 
 	// Bottom-left black bay: Perks / Status / Kills tab content
@@ -11152,7 +9782,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	if(m_charsheet_tab == 0) {
 		bool picking_perk = rpg->pending_perk_points > 0;
 		if(picking_perk) {
-			auto sorted_perks = sortedPerksForPicker(sp, rpg);
+			auto sorted_perks = sp ? sortedPerksForPicker(sp, rpg) : mp_perks;
 			constexpr int perks_per_page = 4;
 			int total_perks = (int)sorted_perks.size();
 			int pscroll = clamp(m_perk_scroll, 0, max(0, total_perks - perks_per_page));
@@ -11197,13 +9827,10 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py),
 				  {has_crip ? warn_col : phosphor, ColorId::black}, limb_str);
 		py += 17.0f;
-		const char *rep_title = state.karma >= 500	? "Champion" :
-								state.karma >= 200	? "Defender" :
-								state.karma >= 0	? "Initiate" :
-								state.karma >= -200 ? "Enforcer" :
-													  "Scourge";
+		int soldier_rep = sp ? sp->soldierReputation(*rpg) : 0; // per soldier (retail sheet 0x466888)
+		const char *rep_title = game::retail::reputationTitle(soldier_rep);
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
-				  stdFormat("Karma: %d (%s)", state.karma, rep_title));
+				  stdFormat("Karma: %d (%s)", soldier_rep, rep_title));
 		py += 18.0f;
 		if(rpg->traits.empty()) {
 			font.draw(canvas, float2(perks_box.x() + 6.0f, py), {phosphor, ColorId::black},
@@ -11220,11 +9847,16 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		}
 	} else {
 		// KILLS tab: Enemies eliminated, Operations completed, Rank & XP progress
-		int sector_kills = max(0, sp->initialEnemies() - sp->livingEnemies());
+		int initial = sp ? sp->initialEnemies() : 0;
+		int sector_kills = sp ? max(0, initial - sp->livingEnemies()) : 0;
+		if(dmc)
+			for(const auto &st : dmc->stats())
+				if(st.client_id == dmc->currentClientId())
+					sector_kills = st.kills; // the player's frags
 		float py = perks_box.y() + 4.0f;
-		string kills_str = sp->initialEnemies() > 0 ?
+		string kills_str = initial > 0 ?
 							   stdFormat("Hostiles Eliminated: %d / %d", sector_kills,
-										 sp->initialEnemies()) :
+										 initial) :
 							   stdFormat("Hostiles Eliminated: %d", sector_kills);
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black}, kills_str);
 		py += 19.0f;
@@ -11241,8 +9873,17 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	// Skill Points drum above upper-right CRT
 	FRect sp_drum(panel.x() + w * (484.0f / 800.0f), panel.y() + h * (38.0f / 472.0f),
 				  panel.x() + w * (522.0f / 800.0f), panel.y() + h * (56.0f / 472.0f));
-	font.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
+	res::getFont("bos_spin_large")
+		.draw(canvas, sp_drum, {Color(240, 240, 225), ColorId::black, HAlign::center, VAlign::center},
 			  stdFormat("%02d", rpg->skill_points));
+	stencil_big.draw(canvas,
+					 FRect(panel.x() + w * (322.0f / 800.0f), sp_drum.y() - 4.0f,
+						   panel.x() + w * (400.0f / 800.0f), sp_drum.ey() + 2.0f),
+					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "SKILLS");
+	stencil_big.draw(canvas,
+					 FRect(panel.x() + w * (528.0f / 800.0f), sp_drum.y() - 4.0f,
+						   panel.x() + w * (580.0f / 800.0f), sp_drum.ey() + 2.0f),
+					 {plate_yellow, ColorId::black, HAlign::left, VAlign::center}, "PTS.");
 
 	// Upper-right CRT: All 18 Skills in 2 clean columns (9 per column)
 	static const char *s_skill_descs[18] = {
@@ -11269,8 +9910,11 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	for(int i = 0; i < count; i++) {
 		FRect row = charSheetSkillRowRect(panel, i, count);
 		bool hovered = pointInRect(mpos, row);
-		bool can_spend = rpg->skill_points > 0;
-		bool can_undo = m_charsheet_has_snapshot && name == m_charsheet_saved_soldier &&
+		// MP sheets raise the 15 MP skills only, at skillPointCost (0x60fbc3)
+		bool can_spend = dmc ? !preview && i < CustomSoldierDef::kNumSkills &&
+								   rpg->skill_points >= retail::skillPointCost(rpg->skills[i])
+							 : rpg->skill_points > 0;
+		bool can_undo = !dmc && m_charsheet_has_snapshot && name == m_charsheet_saved_soldier &&
 						rpg->skills[i] > m_charsheet_saved_skills[i];
 		Color col = hovered ? gold : phosphor;
 		string full_name = string(rpg->skillName(i));
@@ -11339,6 +9983,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	} else if(rpg->skill_points > 0) {
 		note_txt = stdFormat("%s has %d unspent Skill Points.\nClick [+] beside any skill to invest.",
 							 name.c_str(), rpg->skill_points);
+	} else if(dmc) {
+		note_txt = retail_markup::strip(mp_bio); // the recruit's characters.txt bio (r5_mpA2_view)
 	} else if(toLowerCopy(name) == "rex") {
 		note_txt =
 			"Rex - Brotherhood of Steel Initiate. Seasoned wasteland recruit trained in small "
@@ -11378,16 +10024,38 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 				 VAlign::center},
 				label);
 	};
-	drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL");
+	if(!preview)
+		drawCharSheetBtn(charSheetCancelBtnRect(panel), "CANCEL");
 	drawCharSheetBtn(charSheetDoneBtnRect(panel), "DONE");
 
+	// Recruit preview: the recruit's portrait with its points under it ("245 Pts.",
+	// r4_recruit3) in place of the squad column
+	if(preview) {
+		FRect sbox = charSheetSquadSlotRect(panel, 0);
+		FRect img_area(sbox.x() + 3.0f, sbox.y() + 3.0f, sbox.ex() - 3.0f, sbox.ey() - 18.0f);
+		if(auto tex = res::getGuiTexture("char/" + rpg->portrait_icon)) {
+			float2 isz = float2(tex->size2D());
+			float scale = min(img_area.width() / max(1.0f, isz.x), img_area.height() / max(1.0f, isz.y));
+			float2 draw_sz = isz * scale, draw_pos = img_area.center() - draw_sz * 0.5f;
+			canvas.setMaterial({tex, IColor(FColor(0.40f, 1.0f, 0.25f, 1.0f)), SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(draw_pos, draw_pos + draw_sz));
+			canvas.setMaterial({});
+		}
+		font.draw(canvas, sbox, {phosphor, ColorId::black, HAlign::center, VAlign::bottom},
+				  stdFormat("%d %s", sp ? sp->recruitPreviewPoints(m_recruit_view) : mp_preview_points,
+							locale::get("name_points", "Pts.")));
+		return;
+	}
+
 	// Far-right squad column (6 slots) with actual character portrait textures
-	for(int i = 0; i < sp->pcCount() && i < 6; i++) {
-		const auto *pc = sp->pcAt(i);
+	const GameClient *own = dmc ? dmc->client(dmc->currentClientId()) : nullptr;
+	int squad_count = sp ? sp->pcCount() : own ? (int)own->pcs.size() : 0;
+	for(int i = 0; i < squad_count && i < 6; i++) {
+		const auto *pc = sp ? sp->pcAt(i) : &own->pcs[i];
 		if(!pc)
 			continue;
 		FRect sbox = charSheetSquadSlotRect(panel, i);
-		bool active = (i == sp->activePCIndex());
+		bool active = sp ? (i == sp->activePCIndex()) : pc->entityRef() == m_actor_ref;
 		bool hov = pointInRect(mpos, sbox);
 
 		FRect img_area(sbox.x() + 3.0f, sbox.y() + 3.0f, sbox.ex() - 3.0f, sbox.ey() - 18.0f);
@@ -11427,8 +10095,10 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 		sum += v;
 	int remaining = 40 - sum;
 
-	canvas.setMaterial({});
+	// Blended: the default material draws alpha colours opaque
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
+	canvas.setMaterial({});
 	drawRetailPanel(canvas, panel, "back/CharCreate", FColor(0.76f, 0.64f, 0.28f, 0.96f), 0.58f);
 
 	string title = "Character Creation - Squad Leader";
@@ -11649,627 +10319,244 @@ void Controller::drawCharCreateModal(Canvas2D &canvas) const {
 }
 
 void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
+	// Retail (shot retail_lab v_r3_enc1): the world map stays up, with back/Error.zar (402x199)
+	// over it holding "Do you wish to encounter:\n<forces>?" centred in orange in the CRT and
+	// YES / NO btn/small lamp plates below it.
+	drawWorldMapModal(canvas);
+	canvas.setScissorRect(none);
 	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 580.0f, 290.0f);
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
-	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.86f, 0.60f, 0.24f, 0.98f), 0.52f);
-
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
-			  {(IColor)FColor(1.0f, 0.78f, 0.28f, 1.0f), ColorId::black},
-			  "WASTELAND ENCOUNTER DETECTED!");
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 48.0f),
-					  float2(panel.ex() - 24.0f, panel.y() + 48.0f),
-					  FColor(0.80f, 0.58f, 0.24f, 0.80f));
-
-	string body = stdFormat(
-		"Your squad's scouts have spotted an unexpected contact in the Wasteland!\n\n"
-		"Encounter Map: %s\nDestination: %s",
-		m_encounter_map.c_str(),
-		!m_travel_target_map.empty() ? m_travel_target_map.c_str() :
-		m_world_free_roam			 ? "Free-Roam Patrol" :
-									   "Unknown");
-	string wrapped = wrapText(font, body, panel.width() - 48.0f);
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 62.0f),
-			  {(IColor)FColor(0.92f, 0.95f, 0.88f, 1.0f), ColorId::black}, wrapped);
-
-	FRect btn1(float2(panel.x() + 24.0f, panel.ey() - 104.0f),
-			   float2(panel.ex() - 24.0f, panel.ey() - 62.0f));
-	FRect btn2(float2(panel.x() + 24.0f, panel.ey() - 54.0f),
-			   float2(panel.ex() - 24.0f, panel.ey() - 12.0f));
-
-	auto drawBtn = [&](const FRect &r, const char *label, FColor accent) {
-		bool hovered = pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hovered ? FColor(0.14f, 0.20f, 0.12f, 0.95f) :
-										  FColor(0.06f, 0.09f, 0.06f, 0.88f));
-		canvas.addRect(r, hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) : accent);
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 12.0f),
-				  {(IColor)FColor(0.95f, 0.98f, 0.90f, 1.0f), ColorId::black}, label);
-	};
-
-	int outdoorsman = 30;
-	if(const auto *sp = singlePlayerMode()) {
-		if(const auto *rpg = asPtr(sp->activeSoldierRPG())) {
-			for(int i = 0; i < rpg->skill_count; i++) {
-				if(toLowerCopy(string(rpg->skillName(i))).find("outdoors") != string::npos) {
-					outdoorsman = rpg->skills[i];
-					break;
-				}
-			}
-		}
+	FRect panel = worldMapPanelRect(vp_size);
+	FRect box = encounterPromptBoxRect(panel);
+	if(auto back = res::getGuiTexture("back/Error")) {
+		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box);
+	} else {
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(Color(64, 64, 64)));
 	}
-	int evade_pct = (int)std::lround(clamp(25.0f + float(outdoorsman) * 0.7f, 25.0f, 95.0f));
-	string evade_lbl =
-		stdFormat("[2] Evade (Outdoorsman %d%%) - Continue to Destination", evade_pct);
+	canvas.setMaterial({});
 
-	drawBtn(btn1, "[1] Engage Encounter", FColor(0.95f, 0.45f, 0.30f, 0.90f));
-	drawBtn(btn2, evade_lbl.c_str(), FColor(0.40f, 0.88f, 0.48f, 0.90f));
+	float s = box.width() / 402.0f;
+	// r4_encounter_raiders: the two lines start at box y 63 and 74 (11 px apart), centred on
+	// x 200, in (252,156,72)
+	FRect crt(box.x() + 20.0f * s, box.y() + 30.0f * s, box.ex() - 20.0f * s, box.y() + 118.0f * s);
+	string body = stdFormat("%s\n%s?", locale::get("encounter_confirm", "Do you wish to encounter:"),
+							m_encounter_label.c_str());
+	// Each line centred, as retail prints it
+	vector<string> lines(1);
+	for(char c : wrapText(font, body, crt.width() - 8.0f)) {
+		if(c == '\n')
+			lines.emplace_back();
+		else
+			lines.back().push_back(c);
+	}
+	float line_h = font.lineHeight() + 1.0f;
+	float y0 = std::floor(crt.center().y - line_h * lines.size() * 0.5f);
+	for(int l = 0; l < (int)lines.size(); l++)
+		font.draw(canvas, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
+				  {Color(252, 156, 72), ColorId::black, HAlign::center, VAlign::top}, lines[l]);
+
+	for(int b = 0; b < 2; b++) {
+		FRect btn = encounterPromptButtonRect(box, b);
+		bool hovered = pointInRect(mpos, btn);
+		if(auto bar = res::getGuiTexture("btn/small/0")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		float led_w = btn.width() * (27.0f / 125.0f);
+		if(auto led = res::getGuiTexture(hovered ? "btn/small/dn" : "btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(
+				FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
+		}
+		canvas.setMaterial({});
+		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
+		// r4_encounter_raiders: the label starts 32 px into the plate, #E6C84B
+		btn_font.draw(canvas, FRect(btn.x() + 32.0f * s, btn.y(), btn.ex() - 2.0f, btn.ey()),
+				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
+				  b == 0 ? locale::get("genericGui_yes", "YES") : locale::get("genericGui_no", "NO"));
+	}
 }
 
-void Controller::drawEndingChoiceModal(Canvas2D &canvas) const {
-	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 700.0f, 430.0f);
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.68f));
-	drawRetailPanel(canvas, panel, "back/Pipboy", FColor(0.86f, 0.72f, 0.30f, 0.98f), 0.56f);
-
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 18.0f),
-			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black},
-			  "VAULT 0 - THE CALCULATOR'S CHAMBER (CHOOSE YOUR ENDING)");
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 46.0f),
-					  float2(panel.ex() - 24.0f, panel.y() + 46.0f),
-					  FColor(0.75f, 0.64f, 0.28f, 0.85f));
-
-	string intro = stdFormat(
-		"You stand before the Calculator's neural core inside Cheyenne Mountain (Karma: %d). "
-		"Decide the fate of the Midwest Brotherhood of Steel:",
-		state.karma);
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 58.0f),
-			  {(IColor)FColor(0.90f, 0.94f, 0.88f, 1.0f), ColorId::black},
-			  wrapText(font, intro, panel.width() - 48.0f));
-
-	struct EndingOpt {
-		const char *title;
-		const char *desc;
-	};
-	static constexpr EndingOpt s_endings[4] = {
-		{"[1] Destroy the Calculator", "Classic Brotherhood Victory - End the machine threat"},
-		{"[2] Merge with the Calculator", "Benevolent Machine Mind - High Karma Ascension"},
-		{"[3] Sacrifice General Barnaky", "Human-Machine Dominion - Iron Brotherhood Rule"},
-		{"[4] Return to Bunker Alpha (Free Play)", "Continue exploring the Midwest Wasteland"},
-	};
-
-	const auto *sp = singlePlayerMode();
-	bool can_barnaky = sp && sp->canChooseBarnakyEnding();
-
-	float row_y = panel.y() + 128.0f;
-	float row_h = 56.0f;
-	for(int i = 0; i < 4; i++) {
-		FRect row(float2(panel.x() + 24.0f, row_y + i * (row_h + 10.0f)),
-				  float2(panel.ex() - 24.0f, row_y + i * (row_h + 10.0f) + row_h));
-		bool locked = (i == 2 && !can_barnaky);
-		bool hovered = !locked && pointInRect(mpos, row);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, locked  ? FColor(0.04f, 0.05f, 0.04f, 0.78f) :
-								  hovered ? FColor(0.14f, 0.22f, 0.13f, 0.96f) :
-											FColor(0.06f, 0.09f, 0.07f, 0.90f));
-		canvas.addRect(row, locked	? FColor(0.35f, 0.32f, 0.30f, 0.65f) :
-							hovered ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-									  FColor(0.45f, 0.62f, 0.42f, 0.85f));
-
-		string row_title = locked ? stdFormat("%s [LOCKED]", s_endings[i].title) :
-									string(s_endings[i].title);
-		string row_desc = locked ? "Requires General Barnaky's Brain / Locket" :
-								   string(s_endings[i].desc);
-		font.draw(canvas, float2(row.x() + 14.0f, row.y() + 8.0f),
-				  {(IColor)(locked ? FColor(0.52f, 0.54f, 0.50f, 0.85f) :
-									 FColor(1.0f, 0.92f, 0.48f, 1.0f)),
-				   ColorId::black},
-				  row_title);
-		font.draw(canvas, float2(row.x() + 14.0f, row.y() + 30.0f),
-				  {(IColor)(locked ? FColor(0.55f, 0.45f, 0.42f, 0.85f) :
-									 FColor(0.76f, 0.86f, 0.78f, 0.95f)),
-				   ColorId::black},
-				  row_desc);
-	}
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 24.0f, panel.ey() - 30.0f),
-				  {(IColor)FColor(1.0f, 0.65f, 0.35f, 1.0f), ColorId::black}, m_modal_status);
-	}
-
-	string footer = "[1-4 or Click] Choose Ending | [ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 24.0f, panel.ey() - 30.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
-}
-
-void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
-	const auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 680.0f, 490.0f);
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.62f));
-	drawRetailPanel(canvas, panel, "back/saveload", FColor(0.76f, 0.64f, 0.28f, 0.96f), 0.56f);
-
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 16.0f),
-			  {(IColor)FColor(1.0f, 0.88f, 0.35f, 1.0f), ColorId::black},
-			  "Campaign Save / Load Slots [F11]");
-	string sub = stdFormat("Current Sector: %s  |  [0-5] Select, [S] Save, [L] Load, [D] Delete",
-						   string(m_world->mapName()).c_str());
-	font.draw(canvas, float2(panel.x() + 24.0f, panel.y() + 42.0f),
-			  {(IColor)FColor(0.60f, 0.90f, 0.62f, 0.95f), ColorId::black}, sub);
-
-	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 24.0f, panel.y() + 70.0f),
-					  float2(panel.ex() - 24.0f, panel.y() + 70.0f),
-					  FColor(0.65f, 0.58f, 0.28f, 0.80f));
-
-	auto slot_info = tryListSaveSlotsInfo(sp);
-	std::error_code ec;
-	bool quicksave_exists = fs::exists("data/campaign_save.xml", ec);
-
-	static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2", "slot3", "slot4", "slot5"};
-	static const char *s_slot_labels[6] = {"[0] QuickSave", "[1] Slot 1", "[2] Slot 2",
-										   "[3] Slot 3",	"[4] Slot 4", "[5] Slot 5"};
-
-	for(int i = 0; i < 6; i++) {
-		FRect row = saveSlotRowRect(panel, i);
-		FRect save_btn = saveSlotSaveBtnRect(row);
-		FRect load_btn = saveSlotLoadBtnRect(row);
-		FRect del_btn = saveSlotDelBtnRect(row);
-		bool selected = (i == m_save_slot_cursor);
-		bool row_hov = pointInRect(mpos, row);
-		bool save_hov = pointInRect(mpos, save_btn);
-		bool load_hov = pointInRect(mpos, load_btn);
-		bool del_hov = pointInRect(mpos, del_btn);
-
-		string status_txt = "Empty";
-		bool has_save = false;
-		if(i == 0) {
-			if(quicksave_exists) {
-				has_save = true;
-				string meta = parseSaveSlotMetadata("data/campaign_save.xml");
-				status_txt = meta.empty() ? string("data/campaign_save.xml") : meta;
+vector<Pair<Item, int>> Controller::vehicleTrunkStacks() const {
+	vector<Pair<Item, int>> out;
+	for(const string &id : SinglePlayerMode::campaignState().vehicle_trunk) {
+		bool found = false;
+		for(auto &st : out)
+			if(st.first.id() == id) {
+				st.second++;
+				found = true;
+				break;
 			}
-		} else {
-			fs::path slot_path = fs::path("data/saves") / (string(s_slot_ids[i]) + ".xml");
-			if(fs::exists(slot_path, ec)) {
-				has_save = true;
-				string meta = parseSaveSlotMetadata(slot_path);
-				status_txt = meta.empty() ? string("Saved") : meta;
-			} else if(auto it = slot_info.find(s_slot_ids[i]); it != slot_info.end()) {
-				has_save = true;
-				status_txt = it->second.empty() ? "Saved" : it->second;
-			}
-		}
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, selected ? FColor(0.09f, 0.17f, 0.10f, 0.95f) :
-								  row_hov  ? FColor(0.07f, 0.13f, 0.08f, 0.92f) :
-											 FColor(0.04f, 0.08f, 0.05f, 0.88f));
-		canvas.addRect(row, selected ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-							row_hov	 ? FColor(0.45f, 0.88f, 0.50f, 0.90f) :
-									   FColor(0.30f, 0.45f, 0.34f, 0.78f));
-
-		font.draw(canvas, float2(row.x() + 14.0f, row.y() + 8.0f),
-				  {(IColor)(selected ? FColor(1.0f, 0.94f, 0.55f, 1.0f) :
-									   FColor(0.90f, 0.95f, 0.88f, 1.0f)),
-				   ColorId::black},
-				  s_slot_labels[i]);
-		font.draw(canvas, float2(row.x() + 14.0f, row.y() + 28.0f),
-				  {(IColor)(has_save ? FColor(0.50f, 0.95f, 0.55f, 0.95f) :
-									   FColor(0.55f, 0.62f, 0.55f, 0.80f)),
-				   ColorId::black},
-				  status_txt);
-
-		// [SAVE] button
-		canvas.setMaterial({});
-		canvas.addFilledRect(save_btn, save_hov ? FColor(0.16f, 0.32f, 0.16f, 0.98f) :
-												  FColor(0.08f, 0.18f, 0.09f, 0.92f));
-		canvas.addRect(save_btn, save_hov ? FColor(0.55f, 1.0f, 0.60f, 1.0f) :
-											FColor(0.38f, 0.75f, 0.42f, 0.88f));
-		font.draw(canvas, float2(save_btn.x() + 10.0f, save_btn.y() + 8.0f),
-				  {(IColor)FColor(0.85f, 1.0f, 0.82f, 1.0f), ColorId::black},
-				  stdFormat("[S] %s", locale::get("genericGui_save", "SAVE")));
-
-		// [LOAD] button
-		canvas.setMaterial({});
-		canvas.addFilledRect(load_btn, load_hov ? FColor(0.24f, 0.22f, 0.08f, 0.98f) :
-												  FColor(0.10f, 0.12f, 0.08f, 0.92f));
-		canvas.addRect(load_btn, load_hov ? FColor(1.0f, 0.90f, 0.35f, 1.0f) :
-											FColor(0.65f, 0.60f, 0.32f, 0.85f));
-		font.draw(canvas, float2(load_btn.x() + 10.0f, load_btn.y() + 8.0f),
-				  {(IColor)(has_save ? FColor(1.0f, 0.94f, 0.58f, 1.0f) :
-									   FColor(0.60f, 0.62f, 0.58f, 0.80f)),
-				   ColorId::black},
-				  "[L] Load");
-
-		// [DEL] button
-		canvas.setMaterial({});
-		canvas.addFilledRect(del_btn, del_hov && has_save ? FColor(0.34f, 0.10f, 0.10f, 0.98f) :
-															FColor(0.12f, 0.06f, 0.06f, 0.90f));
-		canvas.addRect(del_btn, del_hov && has_save ? FColor(1.0f, 0.40f, 0.32f, 1.0f) :
-								has_save			? FColor(0.75f, 0.30f, 0.26f, 0.85f) :
-													  FColor(0.35f, 0.26f, 0.26f, 0.55f));
-		font.draw(canvas, float2(del_btn.x() + 12.0f, del_btn.y() + 8.0f),
-				  {(IColor)(has_save ? FColor(1.0f, 0.68f, 0.62f, 1.0f) :
-									   FColor(0.55f, 0.50f, 0.50f, 0.70f)),
-				   ColorId::black},
-				  "[D] Del");
+		if(found)
+			continue;
+		ProtoIndex proto;
+		for(auto type : {ProtoId::other, ProtoId::weapon, ProtoId::armour, ProtoId::ammo})
+			if(!proto.isValid())
+				proto = findProto(id, type);
+		if(proto.isValid())
+			out.emplace_back(Item(proto), 1);
 	}
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 24.0f, panel.ey() - 34.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	}
-	string footer = "[S] Save | [L/Enter] Load | [D] Delete | [F11/ESC] Close";
-	float2 footer_sz = float2(font.evalExtents(footer).size());
-	font.draw(canvas, float2(panel.ex() - footer_sz.x - 24.0f, panel.ey() - 34.0f),
-			  {(IColor)FColor(0.60f, 0.85f, 0.60f, 0.95f), ColorId::black}, footer);
+	return out;
 }
 
 void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
-	if(!sp)
+	if(!sp && !m_loot_steal)
 		return;
 	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	const Container *container = m_world->refEntity<Container>(m_loot_target_ref);
-	const Actor *corpse = container ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
-	if(corpse && !corpse->isDead())
+	bool vehicle = !m_loot_steal && m_loot_vehicle && sp->vehicleState().active;
+	const Container *container =
+		vehicle || m_loot_steal ? nullptr : m_world->refEntity<Container>(m_loot_target_ref);
+	const Actor *corpse = container || vehicle ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
+	// Steal window (WSteal 0x4d9a60, the same rloot panel): a living unit's backpack
+	if(corpse && (m_loot_steal ? corpse->isDead() || corpse->isDying() : !corpse->isDead()))
 		corpse = nullptr;
-	if(!pc_actor || (!container && !corpse))
+	if(!pc_actor || (!container && !corpse && !vehicle))
 		return;
 
 	auto &font = res::getFont("liberation_16");
+	auto &stencil = res::getFont("transformers_20");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
+	LootLayout lay = lootLayout(vp_size);
 
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	{
-		float mid_x = panel.x() + panel.width() * 0.5f;
-		FRect left_half(panel.min(), float2(mid_x, panel.ey()));
-		FRect right_half(float2(mid_x, panel.y()), panel.max());
-		auto left_tex = res::getGuiTexture("back/lequip");
-		auto right_tex = res::getGuiTexture("back/rloot");
-		if(left_tex && right_tex) {
-			canvas.setMaterial({left_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(left_half);
-			canvas.setMaterial({right_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(right_half);
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(panel, FColor(0.03f, 0.04f, 0.03f, 0.24f));
-			canvas.addRect(panel, FColor(0.45f, 0.72f, 0.42f, 0.95f));
-		} else {
-			drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.42f, 0.95f), 0.24f);
+	for(auto [tex_name, rect] : {std::pair{"back/lequip", lay.lequip()}, std::pair{"back/rloot", lay.rloot()}})
+		if(auto tex = res::getGuiTexture(tex_name)) {
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(rect);
 		}
-	}
-
-	string target_title = container ? string("CONTAINER") : string("CORPSE");
-	if(container && !container->proto().name.empty())
-		target_title = container->proto().name;
-	else if(corpse && !corpse->proto().id.empty())
-		target_title = stdFormat("CORPSE (%s)", corpse->proto().id.c_str());
-
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.90f, 0.42f, 1.0f), ColorId::black},
-			  stdFormat("LOOT TRANSFER — %s", target_title.c_str()));
-
-	float pane_w = (panel.width() - 60.0f) * 0.5f;
-	float left_x = panel.x() + 20.0f;
-	float right_x = left_x + pane_w + 20.0f;
-	float pane_top = panel.y() + 48.0f;
-	float pane_bot = panel.ey() - 60.0f;
-	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, pane_bot));
-	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, pane_bot));
-
 	canvas.setMaterial({});
-	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(left_pane, m_loot_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-												  FColor(0.32f, 0.58f, 0.36f, 0.85f));
-	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(right_pane, !m_loot_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-													FColor(0.32f, 0.58f, 0.36f, 0.85f));
 
-	float cur_w = sp->carryWeight(pc_actor);
-	float max_w = 150.0f;
-	if(const auto *rpg = sp->activeSoldierRPG())
-		max_w = sp->maxCarryWeight(*rpg);
-
-	string left_hdr = stdFormat("PC INVENTORY (%.0f / %.0f lb)%s", cur_w, max_w,
-								m_loot_left_focus ? " [1-9 STORE]" : "");
-	string right_hdr = stdFormat("%s%s", target_title.c_str(),
-								 !m_loot_left_focus ? " [1-9 TAKE]" : "");
-	font.draw(canvas, float2(left_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(m_loot_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  left_hdr);
-	font.draw(canvas, float2(right_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(!m_loot_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											 FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  right_hdr);
-
-	float list_y = panel.y() + 82.0f;
-	float row_h = 34.0f;
-
-	// Left pane: Active PC inventory
+	struct Cell {
+		Item item;
+		int count;
+	};
+	vector<Cell> left_items, right_items;
 	const ActorInventory &pc_inv = pc_actor->inventory();
-	int left_scroll = clamp(s_loot_left_scroll, 0, max(0, pc_inv.size() - 9));
-	int left_shown = min(9, pc_inv.size() - left_scroll);
-	if(left_shown <= 0) {
-		font.draw(canvas, float2(left_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Backpack empty)");
-	} else {
-		for(int i = 0; i < left_shown; i++) {
-			const auto &e = pc_inv[left_scroll + i];
-			FRect row(float2(left_x + 6.0f, list_y + i * row_h),
-					  float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.12f, 0.22f, 0.13f, 0.94f) :
-											FColor(0.05f, 0.09f, 0.06f, 0.88f));
-			canvas.addRect(row, hov ? FColor(0.95f, 0.86f, 0.35f, 0.95f) :
-									  FColor(0.28f, 0.48f, 0.32f, 0.75f));
-			string nm = e.item.name().empty() ? e.item.id() : e.item.name();
-			string lbl = stdFormat("[%d] %s x%d (%.1flb)", i + 1, nm.c_str(), e.count, e.weight());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(0.92f, 0.96f, 0.90f, 1.0f), ColorId::black}, lbl);
-		}
-	}
-
-	// Right pane: Container or Corpse items
-	vector<Pair<string, int>> right_items;
-	if(container) {
+	for(int i = 0; i < pc_inv.size(); i++)
+		left_items.push_back({pc_inv[i].item, pc_inv[i].count});
+	if(vehicle) {
+		for(auto &st : vehicleTrunkStacks())
+			right_items.push_back({st.first, st.second});
+	} else if(container) {
 		const Inventory &cinv = container->inventory();
-		for(int i = 0; i < cinv.size(); i++) {
-			if(!cinv[i].item.isDummy() && cinv[i].count > 0) {
-				string nm = cinv[i].item.name().empty() ? cinv[i].item.id() : cinv[i].item.name();
-				right_items.emplace_back(std::move(nm), cinv[i].count);
-			}
-		}
+		for(int i = 0; i < cinv.size(); i++)
+			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+				right_items.push_back({cinv[i].item, cinv[i].count});
+	} else if(corpse && m_loot_steal) {
+		const ActorInventory &cinv = corpse->inventory();
+		for(int i = 0; i < cinv.size(); i++)
+			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+				right_items.push_back({cinv[i].item, cinv[i].count});
 	} else if(corpse) {
 		const ActorInventory &cinv = corpse->inventory();
-		if(!cinv.weapon().isDummy()) {
-			string nm = cinv.weapon().name().empty() ? cinv.weapon().id() : cinv.weapon().name();
-			right_items.emplace_back(std::move(nm), 1);
+		for(int h = 0; h < ActorInventory::num_hands; h++)
+			if(!cinv.handEmpty(h))
+				right_items.push_back({cinv.handItem(h), cinv.handCount(h)});
+		if(!cinv.armour().isDummy())
+			right_items.push_back({cinv.armour(), 1});
+		for(int i = 0; i < cinv.size(); i++)
+			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+				right_items.push_back({cinv[i].item, cinv[i].count});
+	}
+
+	// Pixel-scrolled lists clipped to their box (retail WInventoryListBox 0x6ce200)
+	auto drawCells = [&](bool right, const vector<Cell> &items, int scroll) {
+		scroll = retail_list::clampScroll(scroll, LootLayout::contentPx((int)items.size()),
+										  LootLayout::page_px);
+		FRect area = lay.list(right);
+		canvas.setScissorRect(IRect((int)area.x(), (int)area.y(), (int)area.ex(), (int)area.ey()));
+		for(int i = 0; i < (int)items.size(); i++) {
+			FRect cell = lay.cellAt(right, i, scroll);
+			if(cell.ey() <= area.y() || cell.y() >= area.ey())
+				continue;
+			drawRetailItemCell(canvas, items[i].item, items[i].count, cell);
 		}
-		if(!cinv.armour().isDummy()) {
-			string nm = cinv.armour().name().empty() ? cinv.armour().id() : cinv.armour().name();
-			right_items.emplace_back(std::move(nm), 1);
-		}
-		if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0) {
-			string nm =
-				cinv.ammo().item.name().empty() ? cinv.ammo().item.id() : cinv.ammo().item.name();
-			right_items.emplace_back(std::move(nm), cinv.ammo().count);
-		}
-		for(int i = 0; i < cinv.size(); i++) {
-			if(!cinv[i].item.isDummy() && cinv[i].count > 0) {
-				string nm = cinv[i].item.name().empty() ? cinv[i].item.id() : cinv[i].item.name();
-				right_items.emplace_back(std::move(nm), cinv[i].count);
+		canvas.setScissorRect(none);
+	};
+	drawCells(false, left_items, s_loot_left_scroll);
+	drawCells(true, right_items, s_loot_right_scroll);
+
+	// Scroll arrows under both item columns
+	for(bool right : {false, true})
+		for(bool down : {false, true})
+			if(auto tex = res::getGuiTexture(down ? "btn/scrolld_up" : "btn/scrollu_up")) {
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(lay.scroll(right, down));
 			}
-		}
-	}
-
-	int right_scroll = clamp(s_loot_right_scroll, 0, max(0, (int)right_items.size() - 9));
-	int right_shown = min(9, (int)right_items.size() - right_scroll);
-	if(right_shown <= 0) {
-		font.draw(canvas, float2(right_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Empty)");
-	} else {
-		for(int i = 0; i < right_shown; i++) {
-			FRect row(float2(right_x + 6.0f, list_y + i * row_h),
-					  float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.14f, 0.24f, 0.14f, 0.94f) :
-											FColor(0.05f, 0.10f, 0.06f, 0.88f));
-			canvas.addRect(row, hov ? FColor(1.0f, 0.90f, 0.38f, 0.96f) :
-									  FColor(0.32f, 0.58f, 0.36f, 0.80f));
-			const auto &ri = right_items[right_scroll + i];
-			string lbl = stdFormat("[%d] %s x%d", i + 1, ri.first.c_str(), ri.second);
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(0.95f, 0.98f, 0.88f, 1.0f), ColorId::black}, lbl);
-		}
-	}
-
-	// Footer buttons + status
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	} else {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.92f), ColorId::black},
-				  "[Click/1-9] Transfer | [TAB] Pane | [PgUp/PgDn] Scroll");
-	}
-
-	FRect take_all_btn(float2(panel.ex() - 280.0f, panel.ey() - 48.0f),
-					   float2(panel.ex() - 150.0f, panel.ey() - 16.0f));
-	FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-					float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-
-	bool ta_hov = pointInRect(mpos, take_all_btn);
 	canvas.setMaterial({});
-	canvas.addFilledRect(take_all_btn, ta_hov ? FColor(0.16f, 0.32f, 0.16f, 0.98f) :
-												FColor(0.08f, 0.18f, 0.09f, 0.92f));
-	canvas.addRect(take_all_btn, ta_hov ? FColor(0.55f, 1.0f, 0.60f, 1.0f) :
-										  FColor(0.38f, 0.78f, 0.42f, 0.90f));
-	font.draw(canvas, float2(take_all_btn.x() + 14.0f, take_all_btn.y() + 7.0f),
-			  {(IColor)FColor(0.90f, 1.0f, 0.86f, 1.0f), ColorId::black}, "[A] Take All");
 
-	bool cl_hov = pointInRect(mpos, close_btn);
-	canvas.setMaterial({});
-	canvas.addFilledRect(close_btn, cl_hov ? FColor(0.24f, 0.14f, 0.10f, 0.98f) :
-											 FColor(0.10f, 0.08f, 0.07f, 0.92f));
-	canvas.addRect(close_btn, cl_hov ? FColor(1.0f, 0.82f, 0.35f, 1.0f) :
-									   FColor(0.65f, 0.55f, 0.35f, 0.88f));
-	font.draw(canvas, float2(close_btn.x() + 16.0f, close_btn.y() + 7.0f),
-			  {(IColor)FColor(0.96f, 0.94f, 0.86f, 1.0f), ColorId::black}, "[ESC] Close");
-}
-
-void Controller::drawVehicleTrunkModal(Canvas2D &canvas) const {
-	const auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	if(!pc_actor)
-		return;
-
-	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 760.0f, 500.0f);
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.58f));
-	drawRetailPanel(canvas, panel, "back/rloot", FColor(0.45f, 0.72f, 0.78f, 0.95f), 0.54f);
-
-	string veh_title = state.vehicle.empty() || state.vehicle == "None (On Foot)" ?
-						   string("VEHICLE") :
-						   state.vehicle;
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 14.0f),
-			  {(IColor)FColor(1.0f, 0.90f, 0.42f, 1.0f), ColorId::black},
-			  stdFormat("VEHICLE TRUNK — %s (%d items)", veh_title.c_str(),
-						(int)state.vehicle_trunk.size()));
-
-	float pane_w = (panel.width() - 60.0f) * 0.5f;
-	float left_x = panel.x() + 20.0f;
-	float right_x = left_x + pane_w + 20.0f;
-	float pane_top = panel.y() + 48.0f;
-	float pane_bot = panel.ey() - 60.0f;
-	FRect left_pane(float2(left_x, pane_top), float2(left_x + pane_w, pane_bot));
-	FRect right_pane(float2(right_x, pane_top), float2(right_x + pane_w, pane_bot));
-
-	canvas.setMaterial({});
-	canvas.addFilledRect(left_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(left_pane, m_trunk_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-												   FColor(0.32f, 0.58f, 0.36f, 0.85f));
-	canvas.addFilledRect(right_pane, FColor(0.02f, 0.05f, 0.03f, 0.90f));
-	canvas.addRect(right_pane, !m_trunk_left_focus ? FColor(1.0f, 0.88f, 0.35f, 0.96f) :
-													 FColor(0.32f, 0.58f, 0.36f, 0.85f));
-
-	float cur_w = sp->carryWeight(pc_actor);
+	// "All" over both columns, Total Wt under the soldier's (small green CRT type)
+	drawCrtLine(canvas, lay.origin + float2(30.0f, 15.0f), "All");
+	drawCrtLine(canvas, lay.origin + float2(636.0f, 15.0f), "All");
+	float cur_w = sp ? sp->carryWeight(pc_actor) : pc_actor->inventory().weight();
 	float max_w = 150.0f;
-	if(const auto *rpg = sp->activeSoldierRPG())
+	if(const auto *rpg = sp ? sp->soldierRPGForEntity(pc_actor->ref()) : nullptr)
 		max_w = sp->maxCarryWeight(*rpg);
+	else if(const auto *dmc = dynamic_cast<const DeathMatchClient *>(m_game_mode))
+		if(const auto *def = dmc->ownSoldierDef(pc_actor->ref()))
+			max_w = float(25 + 25 * def->special[0]);
+	drawCrtLine(canvas, lay.origin + float2(24.0f, 424.0f),
+				stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"), cur_w, max_w));
 
-	string left_hdr = stdFormat("PC INVENTORY (%.0f / %.0f lb)%s", cur_w, max_w,
-								m_trunk_left_focus ? " [1-9 STORE]" : "");
-	string right_hdr = stdFormat("VEHICLE TRUNK%s", !m_trunk_left_focus ? " [1-9 TAKE]" : "");
-	font.draw(canvas, float2(left_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(m_trunk_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											 FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  left_hdr);
-	font.draw(canvas, float2(right_x + 10.0f, pane_top + 8.0f),
-			  {(IColor)(!m_trunk_left_focus ? FColor(1.0f, 0.92f, 0.45f, 1.0f) :
-											  FColor(0.75f, 0.92f, 0.78f, 0.95f)),
-			   ColorId::black},
-			  right_hdr);
-
-	float list_y = panel.y() + 82.0f;
-	float row_h = 34.0f;
-
-	// Left pane: Active PC inventory
-	const ActorInventory &pc_inv = pc_actor->inventory();
-	int left_scroll = clamp(m_trunk_left_scroll, 0, max(0, pc_inv.size() - 9));
-	int left_shown = min(9, pc_inv.size() - left_scroll);
-	if(left_shown <= 0) {
-		font.draw(canvas, float2(left_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Backpack empty)");
+	// Left CRT: the soldier's character panel; right CRT: the container's green picture
+	hud::drawRetailCharacterCrt(canvas, lay.origin, pc_actor);
+	FRect rcrt = lay.rightCrt();
+	if(vehicle) {
+		int idx = Sprite::find(vehicleSpriteNameForType(sp->vehicleState().type));
+		if(Sprite::isValidIndex(idx)) {
+			const Sprite &spr = Sprite::get(idx);
+			int seq = spr.isPartial() ? -1 : spr.findSequence("Stand");
+			drawGreenSpriteFigure(canvas, rcrt.inset(float2(20.0f, 18.0f)), spr, max(seq, 0), nullptr);
+		}
 	} else {
-		for(int i = 0; i < left_shown; i++) {
-			const auto &e = pc_inv[left_scroll + i];
-			FRect row(float2(left_x + 6.0f, list_y + i * row_h),
-					  float2(left_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
+		drawGreenEntityFigure(canvas, rcrt.inset(float2(20.0f, 18.0f)),
+							  container ? (const Entity *)container : (const Entity *)corpse);
+	}
+
+	// Armour slot of lequip (display only, as on the inventory screen)
+	FRect arm = lay.armour();
+	stencil.draw(canvas, FRect(arm.x(), lay.origin.y + 297.0f, arm.ex(), lay.origin.y + 321.0f),
+				 {Color(225, 190, 75), ColorId::black, HAlign::center, VAlign::center},
+				 locale::get("equipMenu_armor", "ARMOR"));
+	if(!pc_inv.armour().isDummy()) {
+		FRect uv;
+		if(auto tex = pc_inv.armour().guiImage(false, uv)) {
+			float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+			float scale = min(1.0f, min(arm.width() / max(1.0f, sz.x), arm.height() / max(1.0f, sz.y)));
+			sz *= scale;
+			float2 pos = (float2)(int2)(arm.center() - sz * 0.5f);
+			canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(pos, pos + sz), uv);
 			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.12f, 0.22f, 0.13f, 0.94f) :
-											FColor(0.05f, 0.09f, 0.06f, 0.88f));
-			canvas.addRect(row, hov ? FColor(0.95f, 0.86f, 0.35f, 0.95f) :
-									  FColor(0.28f, 0.48f, 0.32f, 0.75f));
-			string nm = e.item.name().empty() ? e.item.id() : e.item.name();
-			string lbl = stdFormat("[%d] %s x%d (%.1flb)", i + 1, nm.c_str(), e.count, e.weight());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(0.92f, 0.96f, 0.90f, 1.0f), ColorId::black}, lbl);
 		}
 	}
 
-	// Right pane: Vehicle Trunk items
-	int trunk_count = (int)state.vehicle_trunk.size();
-	int right_scroll = clamp(m_trunk_right_scroll, 0, max(0, trunk_count - 9));
-	int right_shown = min(9, trunk_count - right_scroll);
-	if(right_shown <= 0) {
-		font.draw(canvas, float2(right_x + 12.0f, list_y + 6.0f),
-				  {(IColor)FColor(0.55f, 0.65f, 0.55f, 0.85f), ColorId::black}, "(Trunk empty)");
-	} else {
-		for(int i = 0; i < right_shown; i++) {
-			FRect row(float2(right_x + 6.0f, list_y + i * row_h),
-					  float2(right_x + pane_w - 6.0f, list_y + i * row_h + row_h - 4.0f));
-			bool hov = pointInRect(mpos, row);
-			canvas.setMaterial({});
-			canvas.addFilledRect(row, hov ? FColor(0.14f, 0.24f, 0.18f, 0.94f) :
-											FColor(0.05f, 0.10f, 0.08f, 0.88f));
-			canvas.addRect(row, hov ? FColor(1.0f, 0.90f, 0.38f, 0.96f) :
-									  FColor(0.32f, 0.58f, 0.52f, 0.80f));
-			const string &item_str = state.vehicle_trunk[right_scroll + i];
-			ProtoIndex proto = findProto(item_str, ProtoId::other);
-			if(!proto.isValid())
-				proto = findProto(item_str, ProtoId::weapon);
-			if(!proto.isValid())
-				proto = findProto(item_str, ProtoId::armour);
-			if(!proto.isValid())
-				proto = findProto(item_str, ProtoId::ammo);
-			string display_name = item_str;
-			if(proto.isValid()) {
-				Item tmp_item(proto);
-				if(!tmp_item.name().empty())
-					display_name = tmp_item.name();
+	// TAKE ALL (rloot) and DONE (lequip) on the retail btn/med lamp plates; the steal window
+	// moves one stack at a time
+	if(!m_loot_steal)
+		drawRetailMedButton(canvas, lay.takeAll(), locale::get("equipMenu_takeAll", "TAKE ALL"),
+							pointInRect(mpos, lay.takeAll()));
+	drawRetailMedButton(canvas, lay.done(), locale::get("genericGui_done", "DONE"),
+						pointInRect(mpos, lay.done()));
+
+	// The item being dragged follows the cursor
+	if(m_loot_drag.active && distance(mpos, m_loot_drag.start) >= 4.0f) {
+		const auto &src = m_loot_drag.right ? right_items : left_items;
+		if(m_loot_drag.slot >= 0 && m_loot_drag.slot < (int)src.size()) {
+			FRect uv;
+			if(auto tex = src[m_loot_drag.slot].item.guiImage(false, uv)) {
+				float2 sz(tex->size2D().x * uv.width(), tex->size2D().y * uv.height());
+				float2 pos = (float2)(int2)(mpos - sz * 0.5f);
+				canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+				canvas.addFilledRect(FRect(pos, pos + sz), uv);
+				canvas.setMaterial({});
 			}
-			string lbl = stdFormat("[%d] %s", i + 1, display_name.c_str());
-			font.draw(canvas, float2(row.x() + 8.0f, row.y() + 6.0f),
-					  {(IColor)FColor(0.95f, 0.98f, 0.88f, 1.0f), ColorId::black}, lbl);
 		}
 	}
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
-	} else {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 40.0f),
-				  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.92f), ColorId::black},
-				  "[Click/1-9] Transfer | [TAB] Pane | [PgUp/PgDn] Scroll");
-	}
-
-	FRect close_btn(float2(panel.ex() - 140.0f, panel.ey() - 48.0f),
-					float2(panel.ex() - 20.0f, panel.ey() - 16.0f));
-	bool cl_hov = pointInRect(mpos, close_btn);
-	canvas.setMaterial({});
-	canvas.addFilledRect(close_btn, cl_hov ? FColor(0.24f, 0.14f, 0.10f, 0.98f) :
-											 FColor(0.10f, 0.08f, 0.07f, 0.92f));
-	canvas.addRect(close_btn, cl_hov ? FColor(1.0f, 0.82f, 0.35f, 1.0f) :
-									   FColor(0.65f, 0.55f, 0.35f, 0.88f));
-	font.draw(canvas, float2(close_btn.x() + 16.0f, close_btn.y() + 7.0f),
-			  {(IColor)FColor(0.96f, 0.94f, 0.86f, 1.0f), ColorId::black}, "[ESC] Close");
+	drawMoveItemsBox(canvas);
 }
 }

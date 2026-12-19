@@ -4,8 +4,16 @@
 #include "game/orders/die.h"
 #include "game/actor.h"
 #include "game/turret.h"
+#include "game/world.h"
 
 namespace game {
+
+// Retail 0x542b97: a unit that dies with the plain "Death" animation leaves a blood pool
+// (CombatFX vfunc 0x760), Violence Level >= 1; see blood_fx.h
+void Actor::spawnDeathPool() const {
+	if(const World *w = world(); w && !w->isClient())
+		w->bloodEvent(BloodFx::Event::death, *this);
+}
 
 DieOrder::DieOrder(DeathId death_id) : m_death_id(death_id), m_is_dead(false) {}
 
@@ -20,6 +28,7 @@ bool Actor::handleOrder(DieOrder &order, EntityEvent event, const EntityEventPar
 	bool play_sound = event == EntityEvent::sound;
 
 	if(event == EntityEvent::init_order) {
+		m_inventory.removeUnlootable();
 		bool is_fallen = isOneOf(m_action, Action::fall_forward, Action::fall_back,
 								 Action::fallen_back, Action::fallen_forward);
 		bool special_death = isOneOf(order.m_death_id, DeathId::explode, DeathId::fire,
@@ -30,10 +39,15 @@ bool Actor::handleOrder(DieOrder &order, EntityEvent event, const EntityEventPar
 			play_sound = true;
 			if(m_stance == Stance::prone && !is_fallen)
 				animate(Action::fall_forward);
-			else
+			else {
 				order.m_is_dead = true;
-		} else if(!animateDeath(order.m_death_id))
-			animateDeath(DeathId::normal);
+				spawnDeathPool();
+			}
+		} else if(!animateDeath(order.m_death_id) && !animateDeath(DeathId::normal)) {
+			// Sprites without a death sequence (retail BrahminGhost, Calculator Console,
+			// terminals): dead at once, in the pose they were in
+			order.m_is_dead = true;
+		}
 	}
 
 	if(play_sound) {
@@ -45,8 +59,11 @@ bool Actor::handleOrder(DieOrder &order, EntityEvent event, const EntityEventPar
 		if(m_actor.is_alive)
 			playSound(m_actor.human_death_sounds[order.m_death_id], pos());
 	}
-	if(event == EntityEvent::anim_finished)
+	if(event == EntityEvent::anim_finished) {
+		if(!order.m_is_dead && order.m_death_id == DeathId::normal)
+			spawnDeathPool();
 		order.m_is_dead = true;
+	}
 
 	return true;
 }

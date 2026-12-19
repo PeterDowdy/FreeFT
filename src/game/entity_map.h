@@ -4,6 +4,7 @@
 #pragma once
 
 #include "game/entity.h"
+#include "game/faction.h"
 #include "game/tile_map.h"
 #include "grid.h"
 #include "occluder_map.h"
@@ -37,10 +38,15 @@ class EntityMap : public Grid {
 	void saveToXML(XmlDocument &) const;
 	void updateVisibility(const OccluderConfig &);
 
+	// Retail team alignment of converted maps (attributes of <entity_map>)
+	const FactionRelations &factions() const { return m_factions; }
+	FactionRelations &factions() { return m_factions; }
+
   protected:
 	void updateOccluderId(int object_id);
 
 	const TileMap &m_tile_map;
+	FactionRelations m_factions;
 };
 
 }

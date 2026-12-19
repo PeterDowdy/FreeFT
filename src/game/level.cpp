@@ -107,6 +107,30 @@ Ex<void> Level::load(ZStr map_name) {
 	}
 
 	EXPECT(tile_map.loadFromXML(doc));
+	retail_lighting.load(doc.child("retail_lighting"));
+	// .mod bases and maps without entities keep the retail layer in <map>.sp.xml
+	if(!retail_lighting.valid) {
+		string base = file_name.ends_with(".mod") ? file_name.substr(0, file_name.size() - 4) :
+					  file_name.ends_with(".xml") ? file_name.substr(0, file_name.size() - 4) :
+													string();
+		string sp_rel = base + ".sp.xml";
+		std::error_code ec;
+		if(!base.empty() &&
+		   std::filesystem::exists(format("%%", res_mgr.dataPath(), sp_rel), ec))
+			if(auto sp_data = res_mgr.getOther(sp_rel); !sp_data.empty())
+				if(auto sp_doc = XmlDocument::make(sp_data))
+					retail_lighting.load(sp_doc->child("retail_lighting"));
+	}
+	climbable_tiles.clear();
+	has_climbable_tiles = false;
+	auto loadClimbable = [&](const XmlDocument &src) {
+		if(auto cnode = src.child("climbable_tiles")) {
+			has_climbable_tiles = true;
+			for(auto inode = cnode.child("i"); inode; inode = inode.sibling("i"))
+				climbable_tiles.emplace_back(inode.attrib<int3>("pos"));
+		}
+	};
+	loadClimbable(doc);
 	if(!file_name.ends_with(".mod") && !doc.child("entity_map") && file_name.ends_with(".xml")) {
 		string sp_rel = file_name.substr(0, file_name.size() - 4) + ".sp.xml";
 		string sp_full = format("%%", res_mgr.dataPath(), sp_rel);
@@ -115,11 +139,30 @@ Ex<void> Level::load(ZStr map_name) {
 			auto sp_data = res_mgr.getOther(sp_rel);
 			if(!sp_data.empty()) {
 				auto sp_doc = EX_PASS(XmlDocument::make(sp_data));
+				loadClimbable(sp_doc);
 				return entity_map.loadFromXML(sp_doc);
 			}
 		}
 	}
-	return entity_map.loadFromXML(doc);
+	EXPECT(entity_map.loadFromXML(doc));
+	if(file_name.ends_with(".mod")) {
+		// .mod campaign maps keep their own entities; the converted retail layer (.sp.xml) adds
+		// the retail Breakable scenery (mission02 still, mission06 generators)
+		string sp_rel = file_name.substr(0, file_name.size() - 4) + ".sp.xml";
+		string sp_full = format("%%", res_mgr.dataPath(), sp_rel);
+		std::error_code ec;
+		if(std::filesystem::exists(sp_full, ec)) {
+			auto sp_data = res_mgr.getOther(sp_rel);
+			if(!sp_data.empty()) {
+				auto sp_doc = EX_PASS(XmlDocument::make(sp_data));
+				loadClimbable(sp_doc);
+				for(auto node = sp_doc.child("entity_map").child(); node; node = node.sibling())
+					if(Str(node.name()) == "breakable")
+						entity_map.add(Dynamic<Entity>(Entity::construct(node)));
+			}
+		}
+	}
+	return {};
 }
 
 Ex<void> Level::save(ZStr file_name) const {

@@ -90,6 +90,7 @@ Ex<int> exMain(int argc, char **argv) {
 	string connect_addr;
 	string nick_name = "Player";
 	bool init_audio = true;
+	bool no_music = false;
 
 	for(int a = 1; a < argc; a++) {
 		if(strcmp(argv[a], "-res") == 0) {
@@ -105,6 +106,8 @@ Ex<int> exMain(int argc, char **argv) {
 			a += 2;
 		} else if(strcmp(argv[a], "-nosound") == 0)
 			init_audio = false;
+		else if(strcmp(argv[a], "-nomusic") == 0)
+			no_music = true;
 		else if(strcmp(argv[a], "-fullscreen") == 0)
 			config.fullscreen_on = true;
 		else if(strcmp(argv[a], "-server") == 0) {
@@ -134,7 +137,9 @@ Ex<int> exMain(int argc, char **argv) {
 		audio::setSfxVolume(config.sfx_volume);
 		audio::setMusicVolume(config.music_volume);
 		audio::setVoiceVolume(config.voice_volume);
-		audio::setAmbientVolume(config.ambient_volume);
+		audio::setAmbientVolume(config.sfx_volume);
+		audio::setMoviesVolume(1.0f);
+		audio::disableMusic(no_music);
 	}
 
 	Dynamic<GfxDevice> gfx_device;

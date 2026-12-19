@@ -3,7 +3,10 @@
 
 #include "game/sprite.h"
 
+#include "game/sprite_colors.h"
 #include <fwk/gfx/image.h>
+#include <map>
+#include <memory>
 #include <fwk/io/file_stream.h>
 #include <fwk/math/rotation.h>
 
@@ -222,6 +225,76 @@ PVImageView Sprite::getFrame(int seq_id, int frame_id, int dir_id, FRect &tex_re
 	const MultiPalette &palette = m_palettes[m_sequences[seq_id].palette_id];
 	return m_images[imageIndex(seq_id, frame_id, dir_id)].toTexture(palette, tex_rect,
 																	put_in_atlas);
+}
+
+Sprite::MultiPalette Sprite::recolor(const MultiPalette &palette, const SpriteColors &colors) {
+	MultiPalette out = palette;
+	for(int l = 0; l < layer_count; l++) {
+		const SegmentColor &col = colors.segs[l];
+		if(col.isIdentity())
+			continue;
+		int begin = out.offset[l], end = begin + palette.size(l);
+		for(int i = begin; i < end; i++)
+			out.colors[i] = col.apply(out.colors[i]);
+	}
+	return out;
+}
+
+namespace {
+	// A MultiImage composed with a recoloured palette: its own texture-cache entry, so actors
+	// with different segment colours don't share the frame texture.
+	class RecoloredImage : public CachedTexture {
+	  public:
+		RecoloredImage(const Sprite::MultiImage &image, const Sprite::MultiPalette &palette)
+			: m_image(image), m_palette(palette) {}
+
+		void cacheUpload(Image &image) const override {
+			image.resize(m_image.rect.size());
+			if(!image.empty()) {
+				image.fill(IColor(0, 0, 0, 0));
+				for(int l = 0; l < Sprite::layer_count; l++)
+					m_image.images[l].blit(image, m_image.points[l], m_palette.access(l),
+										   m_palette.size(l));
+			}
+		}
+		int2 textureSize() const override { return m_image.rect.size(); }
+
+	  private:
+		const Sprite::MultiImage &m_image;
+		const Sprite::MultiPalette &m_palette;
+	};
+
+	template <class T> struct ColorKey {
+		const T *ptr;
+		SpriteColors colors;
+		bool operator<(const ColorKey &rhs) const {
+			return ptr != rhs.ptr ? ptr < rhs.ptr : colors < rhs.colors;
+		}
+	};
+
+	// Sprites stay loaded for the whole run, so the image / palette addresses are stable.
+	std::map<ColorKey<Sprite::MultiPalette>, std::unique_ptr<Sprite::MultiPalette>> s_recolored_palettes;
+	std::map<ColorKey<Sprite::MultiImage>, std::unique_ptr<RecoloredImage>> s_recolored_images;
+}
+
+PVImageView Sprite::getFrame(int seq_id, int frame_id, int dir_id, FRect &tex_rect,
+							 const SpriteColors *colors, bool put_in_atlas) const {
+	if(!colors || colors->isIdentity())
+		return getFrame(seq_id, frame_id, dir_id, tex_rect, put_in_atlas);
+	DASSERT(!isPartial());
+
+	const MultiPalette &palette = m_palettes[m_sequences[seq_id].palette_id];
+	auto &pal_ref = s_recolored_palettes[{&palette, *colors}];
+	if(!pal_ref)
+		pal_ref = std::make_unique<MultiPalette>(recolor(palette, *colors));
+
+	const MultiImage &image = m_images[imageIndex(seq_id, frame_id, dir_id)];
+	auto &img_ref = s_recolored_images[{&image, *colors}];
+	if(!img_ref)
+		img_ref = std::make_unique<RecoloredImage>(image, *pal_ref);
+	if(!img_ref->isBind())
+		img_ref->bindToCache();
+	return img_ref->accessTexture(tex_rect, put_in_atlas);
 }
 
 IRect Sprite::getRect(int seq_id, int frame_id, int dir_id) const {

@@ -7,13 +7,19 @@
 
 namespace game {
 
+struct SpriteColors;
+
 struct CustomSoldierDef {
 	static constexpr int kNumSpecial = 7;
 	static constexpr int kNumSkills = 15;
 	static constexpr int kMinSpecial = 1;
-	static constexpr int kMaxSpecial = 10;
+	static constexpr int kMaxSpecial = 16; // highest racial maximum (Deathclaw AG)
 	static constexpr int kMinSkill = 0;
-	static constexpr int kMaxSkill = 200;
+	// fin23: retail's skill cap (retail::skill_cap): a bought point is refused when the skill
+	// would pass 300 (attribute 0xe in 0x60a490: 300 < skill + 1 (2 tagged)), and the sheet's
+	// spin takes values below 301 (0x4639e0), in SP and on the MP sheets alike. FreeFT had 200.
+	static constexpr int kMaxSkill = 300;
+	static constexpr int kMaxItems = 40;
 
 	string name = "Recruit";
 	string race = "human";
@@ -26,14 +32,78 @@ struct CustomSoldierDef {
 	string armour_id = "leather";
 	string ammo_id = "ammo_9mm";
 	int ammo_count = 30;
+	// Extra max HP from levels (retail attribute 18); only premade pool soldiers have it
+	int hp_bonus = 0;
+	// Retail item entity paths carried into the match (premade kit + MP store purchases,
+	// e.g. "entities/weapons/Rifles/ak47Rifle.ent"). When set they replace weapon/armour/ammo.
+	vector<string> items;
+	// Per item of `items` (parallel, may be shorter; 0 or missing: the default): the stack count
+	// (default 1, an ammo box for ammo) and the retail ValueBase of one unit (default the store
+	// .ent value). Premade kits carry their .chr Count and instance ValueBase: a premade's
+	// laserMiniGun is worth 30000, the store's 60000 (unit cost 0x4d8230, mp13).
+	vector<int> item_counts, item_values;
+	// Experience carried between MP maps (net.allowXP, 1.27)
+	int xp = 0;
+	// Unspent level-up points and the levSincePerk counter (the MP review sheet's Level +,
+	// game/mp_char_sheet.h); a new character's counter starts at 1 (exe 0x607bf9)
+	int skill_points = 0, perk_points = 0, levels_since_perk = 1;
+	// HAND 1 / HAND 2 of the MP equip screen (retail Actor Hand1 / Hand2 hold any item stack:
+	// weapon, kit, stimpaks, grenades ...): indices into `items`, -1 an empty hand. Without
+	// explicit_hands the first two weapons of `items` are the hands (premade kits).
+	bool explicit_hands = false;
+	int hands[2] = {-1, -1};
+	// Sprite colours: the premade's retail .ent Base / Skin / Hair / Team (SpriteColors string)
+	// and the CharCreate HAIR / SKIN / OTHER picks (-1: not picked, the segment keeps `colors`)
+	string colors;
+	int color_picks[3] = {-1, -1, -1};
+	// CharCreate tag skills (SkillId values): "Edit Char." and the level-up +2 per point (sent
+	// with the sheet, not saved in .chr files)
+	vector<int> tag_skills;
 };
+
+// Retail MP character creator per race (measured in retail 1.27, retail_lab FINDINGS §15):
+// start SPECIAL, per-stat min / max, a pool of start + 5 free points (1 point per stat step)
+// and the character value in Pts.
+struct MpRaceRules {
+	const char *race;
+	int start[CustomSoldierDef::kNumSpecial];
+	int min[CustomSoldierDef::kNumSpecial];
+	int max[CustomSoldierDef::kNumSpecial];
+	int pool;  // total SPECIAL points (sum of start + 5 free)
+	int value; // character value (Pts.)
+};
+// Rules for a race name (human, mutant, deathclaw, ghoul, robot, dog); human if unknown
+const MpRaceRules &mpRaceRules(const string &race);
+// Empty if the SPECIAL fits the race's min / max and point pool, else the problem
+string mpSpecialError(const CustomSoldierDef &);
 
 const char *specialStatName(int index);
 const char *specialStatShortName(int index);
 const char *skillName(int index);
+// Retail character value (BOS.exe 0x607e20, x10 the points): race base + level (XP) term
+int mpCharacterValue(const CustomSoldierDef &s);
+// Points of an actor (the "NNN Pts." under a portrait): trunc((character value 0x607e20 of the
+// race and XP + ValueBase of what it carries) / 10) (0x630a90 / 0x4d8230). r4_recruit3:
+// Trevor, human, 1000 XP, bosLeather (450) -> 245 Pts.
+int retailActorPoints(const string &race, int xp, int items_value_base);
 int evaluatePointBuyCost(const CustomSoldierDef &s);
 bool saveChrFile(const string &path, const CustomSoldierDef &s);
 bool loadChrFile(const string &path, CustomSoldierDef &out);
+// Parses a <character> node (the .chr XML format, also used by data/mp_pool.xml)
+bool loadChrNode(CXmlNode, CustomSoldierDef &out);
 vector<string> listChrFiles(const string &dir = "data/characters");
+
+// Network form of a soldier (MP squads keep SPECIAL / skills / perks on the server).
+// load() clamps every value into its legal range.
+void saveSoldier(MemoryStream &, const CustomSoldierDef &);
+void loadSoldier(MemoryStream &, CustomSoldierDef &);
+// Retail hit points: 15 + STR + 2 x END + level bonus
+int soldierMaxHitPoints(const CustomSoldierDef &);
+// Same SPECIAL, skills, perks, traits and race (name and equipment may differ)
+bool sameSoldierSheet(const CustomSoldierDef &, const CustomSoldierDef &);
+// The soldier's sprite colours: `colors` with the HAIR / SKIN / OTHER picks applied
+SpriteColors soldierColors(const CustomSoldierDef &);
+// Splits "a;b;c" retail item lists
+vector<string> splitItemList(Str list);
 
 }

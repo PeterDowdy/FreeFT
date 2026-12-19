@@ -32,14 +32,16 @@ class MainMenuLoop : public ui::Window, public Loop {
 	void openCharCreate(int premade_idx);
 	void launchFirstMission();
 	void launchSavedSlot(const string &slot_name);
-	void playIntroMovie(bool start_campaign_after);
+	void playIntroMovie(bool start_campaign_after, const char *movie = "intro.bik");
 	void rebuildMenuButtons();
 	void setMenuButtonsVisible(bool visible);
 
 	enum class MenuPage { root, single_player, tutorials };
 	MenuPage m_menu_page = MenuPage::root;
 	bool m_intro_starts_campaign = false;
+	vector<string> m_intro_queue; // movies after the current one (intro.bik -> ss00.bik)
 
+	void drawMenuCursor(Canvas2D &) const;
 	GfxDevice &m_gfx_device;
 	vector<ui::PImageButton> m_menu_buttons;
 
@@ -48,6 +50,10 @@ class MainMenuLoop : public ui::Window, public Loop {
 	ui::PWindow m_options_dialog;
 	ui::PWindow m_select_char_dialog;
 	ui::PWindow m_char_create_dialog;
+	// MP squad builder Create Char. / Edit Char. (CharCreate in MP mode) and its target slot
+	ui::PWindow m_mp_char_create;
+	int m_mp_char_slot = -1;
+	void openMpCharCreate(int slot, const game::CustomSoldierDef &def);
 	ui::PWindow m_credits_dialog;
 	ui::PWindow m_load_dialog;
 	vector<string> m_load_slots;
@@ -84,6 +90,7 @@ class MainMenuLoop : public ui::Window, public Loop {
 	double m_blend_time;
 	double m_start_music_time;
 	bool m_loaded_from_save = false;
+	bool m_esc_blocked = false; // Esc consumed by a dialog popup, until released
 };
 
 }

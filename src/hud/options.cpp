@@ -3,11 +3,16 @@
 
 #include "hud/options.h"
 #include "audio/device.h"
+#include "game/single_player_mode.h"
 #include "game/world.h"
 #include "hud/button.h"
+#include "hud/retail_dial.h"
 #include "res_manager.h"
 #include "sys/config.h"
 #include "sys/locale.h"
+#include "sys/retail_keys.h"
+#include <fstream>
+#include <sstream>
 #include <cctype>
 #include <cmath>
 #include <fwk/gfx/canvas_2d.h>
@@ -16,6 +21,31 @@
 namespace hud {
 
 namespace {
+
+	// Retail Game Options plate with a btn/radio1..4 rotary dial; clicking cycles the option.
+	class HudDialPlate : public HudClickButton {
+	  public:
+		HudDialPlate(const FRect &rect) : HudClickButton(rect) {}
+		void setDial(string title, vector<string> options, int value) {
+			m_title = std::move(title);
+			m_options = std::move(options);
+			m_value = value;
+		}
+
+	  protected:
+		void onDraw(Canvas2D &out) const override {
+			drawRetailDialPlate(out, rect(), m_title, m_options, m_value, alpha());
+		}
+
+		string m_title;
+		vector<string> m_options;
+		int m_value = 0;
+	};
+
+	void setDial(const PHudButton &btn, const char *title, vector<string> options, int value) {
+		if(auto *plate = dynamic_cast<HudDialPlate *>(btn.get()))
+			plate->setDial(title, std::move(options), value);
+	}
 
 	const float2 s_menu_bar_size(240.0f, 40.0f);
 	const float s_menu_bar_gap = 10.0f;
@@ -28,18 +58,12 @@ namespace {
 		int default_key;
 	};
 
+	// Rebindable FreeFT-only actions. Everything with a retail binding follows keys.cfg
+	// (data/keys.cfg, edit it to rebind retail functions).
 	const TacticalActionDef s_tactical_actions[] = {
-		{"steal", "Steal", 'k'},
-		{"formation", "Formation", 'h'},
-		{"stance", "Stance", 't'},
-		{"reload", "Reload", 'r'},
-		{"stimpak", "Stimpak", 'u'},
-		{"aim", "Aim Zone", 'y'},
+		{"steal", "Steal (nearby)", 'k'},
 		{"sneak", "Sneak", 'x'},
-		{"overwatch", "Overwatch", 'w'},
 		{"grenade", "Grenade", 'g'},
-		{"combat_mode", "Combat Mode", InputKey::f2},
-		{"swap_weapon", "Swap Weapon", InputKey::f5},
 	};
 	constexpr int s_tactical_action_count =
 		(int)(sizeof(s_tactical_actions) / sizeof(s_tactical_actions[0]));
@@ -64,14 +88,6 @@ namespace {
 		if(key > 32 && key < 127)
 			return string(1, (char)key);
 		return stdFormat("#%d", key);
-	}
-
-	string padKeyCol(const string &key_col) {
-		string out = key_col;
-		while(out.size() < 11)
-			out.push_back(' ');
-		out.push_back(' ');
-		return out;
 	}
 
 	class HudVolumeSlider : public HudButton {
@@ -191,27 +207,23 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	attach(m_tab_display);
 	attach(m_tab_sound);
 
-	// Game tab: 8 retail switches across the 8 riveted plates (2 cols x 4 rows)
-	auto makeGamePlate = [&](float x0, float y0) -> PHudButton {
-		auto btn = make_shared<HudClickButton>(FRect(x0, y0, x0 + 236.0f, y0 + 40.0f));
-		btn->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
+	// Game tab: 8 retail rotary dials on the 8 riveted plates of back/options_game
+	const FRect opt_body(0.0f, s_opt_header_h, opt_w, opt_h - s_opt_footer_h);
+	auto makeGamePlate = [&](int idx) -> PHudButton {
+		auto btn = make_shared<HudDialPlate>(retailOptionPlateRect(idx, opt_body));
 		attach(btn);
 		return btn;
 	};
-	const float col_l = 52.0f;
-	const float col_r = 328.0f;
-	const float plate_y0 = 72.0f + s_opt_header_h;
-	const float plate_stride = 64.0f;
 
-	m_btn_difficulty = makeGamePlate(col_l, plate_y0 + plate_stride * 0.0f);
-	m_btn_message_flow = makeGamePlate(col_l, plate_y0 + plate_stride * 1.0f);
-	m_btn_language_filter = makeGamePlate(col_l, plate_y0 + plate_stride * 2.0f);
-	m_btn_violence_level = makeGamePlate(col_l, plate_y0 + plate_stride * 3.0f);
+	m_btn_difficulty = makeGamePlate(0);
+	m_btn_message_flow = makeGamePlate(1);
+	m_btn_language_filter = makeGamePlate(2);
+	m_btn_violence_level = makeGamePlate(3);
 
-	m_btn_run_mode = makeGamePlate(col_r, plate_y0 + plate_stride * 0.0f);
-	m_btn_formations = makeGamePlate(col_r, plate_y0 + plate_stride * 1.0f);
-	m_btn_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 2.0f);
-	m_btn_fast_turn_based = makeGamePlate(col_r, plate_y0 + plate_stride * 3.0f);
+	m_btn_run_mode = makeGamePlate(4);
+	m_btn_formations = makeGamePlate(5);
+	m_btn_turn_based = makeGamePlate(6);
+	m_btn_fast_turn_based = makeGamePlate(7);
 
 	// Retail footer: DEFAULT | DONE | CANCEL inside 40px bottom strip
 	m_btn_opt_default = make_shared<HudClickButton>(FRect(18.0f, opt_h - 34.0f, 134.0f, opt_h - 6.0f));
@@ -229,7 +241,7 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	attach(m_btn_opt_done);
 	attach(m_btn_opt_cancel);
 
-	// Sound tab: all 6 retail volume slider rows inside left slider rack (x=22..340)
+	// Sound tab: the 4 retail volume sliders (master, sound fx, speech, music)
 	const float sx0 = 22.0f, sx1 = 340.0f;
 	float sy = 68.0f + s_opt_header_h;
 	auto makeStepperRow = [&](float y, PHudButton &dec, PHudButton &label, PHudButton &inc) {
@@ -269,43 +281,8 @@ HudOptions::HudOptions(const FRect &target_rect) : HudLayer(target_rect), m_menu
 	sy += 40.0f;
 	makeVolumeRow(sy, "Music", &m_pending_config.music_volume, m_music_dec, m_music_label,
 				  m_music_inc);
-	sy += 40.0f;
-	makeVolumeRow(sy, "Movies", &m_pending_config.movies_volume, m_movies_dec, m_movies_label,
-				  m_movies_inc);
-	sy += 40.0f;
-	makeVolumeRow(sy, "Ambient", &m_pending_config.ambient_volume, m_ambient_dec, m_ambient_label,
-				  m_ambient_inc);
-
-	// Display tab: Gamma, Scroll Speed, Tooltips + compact Keybind selector (x=22..340)
-	makeStepperRow(68.0f + s_opt_header_h, m_gamma_dec, m_gamma_label, m_gamma_inc);
-	makeStepperRow(106.0f + s_opt_header_h, m_scroll_dec, m_scroll_label, m_scroll_inc);
-
-	m_btn_tooltips =
-		make_shared<HudClickButton>(FRect(sx0, 144.0f + s_opt_header_h, sx1, 174.0f + s_opt_header_h));
-	m_btn_tooltips->setRetailTextures(nullptr, "btn/gbar_std_up", "btn/gbar_std_dn", false);
-	attach(m_btn_tooltips);
-
-	m_kb_prev =
-		make_shared<HudClickButton>(FRect(sx0, 194.0f + s_opt_header_h, sx0 + 36.0f, 222.0f + s_opt_header_h));
-	m_kb_prev->setLabel("<");
-	m_kb_label = make_shared<HudClickButton>(
-		FRect(sx0 + 42.0f, 194.0f + s_opt_header_h, sx1 - 42.0f, 222.0f + s_opt_header_h));
-	m_kb_next =
-		make_shared<HudClickButton>(FRect(sx1 - 36.0f, 194.0f + s_opt_header_h, sx1, 222.0f + s_opt_header_h));
-	m_kb_next->setLabel(">");
-	attach(m_kb_prev);
-	attach(m_kb_label);
-	attach(m_kb_next);
-
-	const float half_w = (sx1 - sx0 - 6.0f) * 0.5f;
-	m_kb_rebind =
-		make_shared<HudClickButton>(FRect(sx0, 230.0f + s_opt_header_h, sx0 + half_w, 258.0f + s_opt_header_h));
-	m_kb_rebind->setLabel("Rebind Key");
-	m_kb_reset = make_shared<HudClickButton>(
-		FRect(sx0 + half_w + 6.0f, 230.0f + s_opt_header_h, sx1, 258.0f + s_opt_header_h));
-	m_kb_reset->setLabel("Reset Keybinds");
-	attach(m_kb_rebind);
-	attach(m_kb_reset);
+	// Retail has no Gamma / Scroll Speed / Tooltips / keybind options (Display: display mode,
+	// anti-aliasing check boxes and cursor mode only); keys are rebound in data/keys.cfg.
 
 	// Shared BACK button at bottom of quick_keys sub-page
 	float back_y = rect().height() - 52.0f;
@@ -416,34 +393,62 @@ void HudOptions::applyAudioPreview(const Config &cfg) {
 	audio::setSfxVolume(clamp(cfg.sfx_volume * master, 0.0f, 1.0f));
 	audio::setMusicVolume(clamp(cfg.music_volume * master, 0.0f, 1.0f));
 	audio::setVoiceVolume(clamp(cfg.voice_volume * master, 0.0f, 1.0f));
-	audio::setAmbientVolume(clamp(cfg.ambient_volume * master, 0.0f, 1.0f));
+	// Retail channels only: ambience at the sound fx volume, movies at the master volume
+	audio::setAmbientVolume(clamp(cfg.sfx_volume * master, 0.0f, 1.0f));
+	audio::setMoviesVolume(master);
 }
 
+// Retail QUICK KEYS page = locale/gui/help.txt (catalogue 4d.4); falls back to the keys.cfg table
 void HudOptions::rebuildQuickKeys() {
-	Config cfg("game");
-	auto keyOf = [&](const char *action, int def_key) {
-		return formatKeyName(cfg.keyForAction(action, def_key));
+	m_quick_keys_lines.clear();
+	m_quick_keys_scroll = 0;
+
+	auto addEntry = [&](string key, string desc) {
+		// wrap long descriptions to fit the CRT description column
+		const int wrap = 22;
+		bool first = true;
+		while(!desc.empty()) {
+			string part = desc;
+			if((int)desc.size() > wrap) {
+				int cut = wrap;
+				while(cut > 0 && desc[cut] != ' ')
+					cut--;
+				if(cut <= 0)
+					cut = wrap;
+				part = desc.substr(0, cut);
+				desc = desc.substr(min((int)desc.size(), cut + 1));
+			} else {
+				desc.clear();
+			}
+			m_quick_keys_lines.push_back((first ? key : string()) + "\t" + part);
+			first = false;
+		}
 	};
 
-	m_quick_keys_lines.clear();
-	m_quick_keys_lines.push_back(padKeyCol("ESC") + "In-Game Menu");
-	m_quick_keys_lines.push_back(padKeyCol("I") + "Inventory");
-	m_quick_keys_lines.push_back(padKeyCol("C") + "Character Sheet");
-	m_quick_keys_lines.push_back(padKeyCol("B / P") + "Pip-Boy Briefing");
-	m_quick_keys_lines.push_back(padKeyCol("S") + "Skilldex");
-	m_quick_keys_lines.push_back(padKeyCol("1 - 6") + "Select Squad Member");
-	m_quick_keys_lines.push_back(padKeyCol("RMB") + "Cycle Cursor Mode (Move / Attack)");
-	m_quick_keys_lines.push_back(padKeyCol(keyOf("swap_weapon", InputKey::f5)) + "Swap Weapon");
-	m_quick_keys_lines.push_back(padKeyCol(keyOf("reload", 'r')) + "Reload Weapon");
-	m_quick_keys_lines.push_back(
-		padKeyCol(keyOf("stance", 't') + " / " + keyOf("sneak", 'x')) + "Stance / Sneak");
-	m_quick_keys_lines.push_back(
-		padKeyCol(keyOf("overwatch", 'w') + " / " + keyOf("stimpak", 'u')) + "Overwatch / Stimpak");
-	m_quick_keys_lines.push_back(
-		padKeyCol(keyOf("aim", 'y') + " / " + keyOf("grenade", 'g')) + "Aim Zone / Grenade");
-	m_quick_keys_lines.push_back(padKeyCol(keyOf("combat_mode", InputKey::f2)) + "Combat Mode");
-	m_quick_keys_lines.push_back(padKeyCol("F9 / F10") + "QuickSave / QuickLoad");
-	m_quick_keys_lines.push_back(padKeyCol("SPACE") + "Pause / End Turn");
+	std::ifstream file("data/locale/gui/help.txt", std::ios::binary);
+	if(file) {
+		string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		std::istringstream lines(text);
+		string line;
+		while(std::getline(lines, line)) {
+			while(!line.empty() && (line.back() == '\r' || line.back() == ' '))
+				line.pop_back();
+			if(line.empty())
+				continue;
+			auto colon = line.find(": ");
+			if(colon == string::npos) {
+				if(!m_quick_keys_lines.empty())
+					m_quick_keys_lines.push_back("");
+				m_quick_keys_lines.push_back("#" + line);
+			} else {
+				addEntry(line.substr(0, colon), line.substr(colon + 2));
+			}
+		}
+	}
+	if(m_quick_keys_lines.empty()) {
+		for(auto &b : retail_keys::bindings())
+			addEntry(retail_keys::keyLabel(b.function), b.function);
+	}
 }
 
 void HudOptions::onDraw(Canvas2D &out) const {
@@ -521,76 +526,20 @@ void HudOptions::onDraw(Canvas2D &out) const {
 				   {Color(255, 200, 0, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),
 					HAlign::right, VAlign::center},
 				   opt_title);
+	}
 
-		// Display tab: crisp green CRT preview readouts inside the two right-hand monitor bays (x=376..608)
-		if(m_opt_tab == 1) {
-			const Font &cfont = res::getFont("liberation_16");
-			Color crt_hi(160, 255, 165, (u8)(255 * a));
-			Color crt_fg(125, 240, 135, (u8)(255 * a));
-			Color crt_sh(0, 0, 0, (u8)(255 * a));
-
-			// Upper CRT: Gamma brightness gradient + "GAMMA: XX%"
-			FRect crt_top(r.x() + 376.0f, body.y() + 38.0f, r.x() + 608.0f, body.y() + 178.0f);
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(crt_top, FColor(0.02f, 0.06f, 0.02f, 0.92f * a));
-			out.addRect(crt_top, FColor(0.24f, 0.72f, 0.28f, 0.90f * a));
-			out.addRect(crt_top.inset(float2(2.0f, 2.0f)), FColor(0.12f, 0.36f, 0.14f, 0.65f * a));
-
-			float gamma_val = clamp(m_pending_config.gamma, 0.5f, 2.0f);
-			FRect grad_box(crt_top.x() + 12.0f, crt_top.y() + 34.0f, crt_top.ex() - 12.0f,
-						   crt_top.y() + 92.0f);
-			out.addFilledRect(grad_box, FColor(0.01f, 0.02f, 0.01f, 0.96f * a));
-			const int steps = 12;
-			float sw_w = (grad_box.width() - 4.0f) / float(steps);
-			for(int i = 0; i < steps; i++) {
-				float t = float(i + 1) / float(steps);
-				float lum = clamp(std::pow(t, 1.0f / gamma_val), 0.04f, 1.0f);
-				FRect sw(grad_box.x() + 2.0f + sw_w * float(i), grad_box.y() + 2.0f,
-						 grad_box.x() + 2.0f + sw_w * float(i + 1) - 1.0f, grad_box.ey() - 2.0f);
-				out.addFilledRect(sw, FColor(0.18f * lum, 0.95f * lum, 0.24f * lum, 0.96f * a));
-			}
-			out.addRect(grad_box, FColor(0.26f, 0.76f, 0.30f, 0.85f * a));
-			out.setMaterial({});
-
-			cfont.draw(out, FRect(crt_top.x() + 10.0f, crt_top.y() + 8.0f, crt_top.ex() - 10.0f,
-								  crt_top.y() + 28.0f),
-					   {crt_hi, crt_sh, HAlign::center, VAlign::center}, "GAMMA CALIBRATION");
-			cfont.draw(out, FRect(crt_top.x() + 10.0f, grad_box.ey() + 10.0f, crt_top.ex() - 10.0f,
-								  crt_top.ey() - 8.0f),
-					   {crt_fg, crt_sh, HAlign::center, VAlign::center},
-					   stdFormat("GAMMA: %d%%", (int)std::lround(gamma_val * 100.0f)));
-
-			// Lower CRT: Scroll Speed, Tooltips & Keybinds status
-			FRect crt_bot(r.x() + 376.0f, body.y() + 206.0f, r.x() + 608.0f, body.y() + 346.0f);
-			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(crt_bot, FColor(0.02f, 0.06f, 0.02f, 0.92f * a));
-			out.addRect(crt_bot, FColor(0.24f, 0.72f, 0.28f, 0.90f * a));
-			out.addRect(crt_bot.inset(float2(2.0f, 2.0f)), FColor(0.12f, 0.36f, 0.14f, 0.65f * a));
-
-			// Mini scroll-speed indicator bar
-			float scroll_norm = clamp((m_pending_config.scroll_speed - 0.3f) / 2.2f, 0.0f, 1.0f);
-			FRect sbar(crt_bot.x() + 14.0f, crt_bot.y() + 56.0f, crt_bot.ex() - 14.0f,
-					   crt_bot.y() + 66.0f);
-			out.addFilledRect(sbar, FColor(0.01f, 0.03f, 0.01f, 0.96f * a));
-			out.addRect(sbar, FColor(0.20f, 0.58f, 0.24f, 0.85f * a));
-			float sfill = floor((sbar.width() - 2.0f) * scroll_norm);
-			if(sfill >= 1.0f)
-				out.addFilledRect(FRect(sbar.x() + 1.0f, sbar.y() + 1.0f, sbar.x() + 1.0f + sfill,
-										sbar.ey() - 1.0f),
-								  FColor(0.22f, 0.86f, 0.28f, 0.95f * a));
-			out.setMaterial({});
-
-			cfont.draw(out, FRect(crt_bot.x() + 10.0f, crt_bot.y() + 8.0f, crt_bot.ex() - 10.0f,
-								  crt_bot.y() + 28.0f),
-					   {crt_hi, crt_sh, HAlign::center, VAlign::center}, "DISPLAY STATUS");
-			cfont.draw(out, float2(crt_bot.x() + 14.0f, crt_bot.y() + 34.0f), {crt_fg, crt_sh},
-					   stdFormat("SCROLL: %d%%",
-								 (int)std::lround(m_pending_config.scroll_speed * 100.0f)));
-			cfont.draw(out, float2(crt_bot.x() + 14.0f, crt_bot.y() + 78.0f), {crt_fg, crt_sh},
-					   stdFormat("TOOLTIPS: %s", m_pending_config.show_tooltips ? "ON" : "OFF"));
-			cfont.draw(out, float2(crt_bot.x() + 14.0f, crt_bot.y() + 104.0f), {crt_hi, crt_sh},
-					   "KEYBINDS ACTIVE");
-		}
+	if(m_page == Page::options && m_opt_tab == 1) {
+		// Retail Display tab: "DISPLAY MODE" plate and the mode list in the wide CRT
+		FRect body(r.x(), r.y() + s_opt_header_h, r.ex(), r.ey() - s_opt_footer_h);
+		float sx = body.width() / 800.0f, sy = body.height() / 483.0f;
+		res::getFont("transformers_20")
+			.draw(out, FRect(body.x() + 45.0f * sx, body.y() + 6.0f * sy, body.x() + 205.0f * sx,
+							 body.y() + 36.0f * sy),
+				  {Color(232, 196, 104, (int)(255 * a)), Color(0, 0, 0, (int)(255 * a)),
+				   HAlign::center, VAlign::center},
+				  locale::get("optionsDisplay_mode", "DISPLAY MODE"));
+		auto modes = retailDisplayModes(m_pending_config.resolution);
+		drawRetailDisplayModeList(out, body, modes, m_pending_config.resolution, a);
 	}
 
 	if(m_page == Page::quick_keys) {
@@ -602,11 +551,18 @@ void HudOptions::onDraw(Canvas2D &out) const {
 
 		float y = crt.y() + 6.0f;
 		Color green(140, 245, 140, (u8)(255 * alpha()));
+		Color yellow(255, 200, 0, (u8)(255 * alpha()));
 		Color shadow(0, 0, 0, (u8)(255 * alpha()));
-		for(const string &line : m_quick_keys_lines) {
+		for(int i = max(0, m_quick_keys_scroll); i < (int)m_quick_keys_lines.size(); i++) {
+			const string &line = m_quick_keys_lines[i];
 			if(y + 16.0f > crt.ey() - 4.0f)
 				break;
-			font.draw(out, float2(crt.x() + 8.0f, y), {green, shadow}, line);
+			if(!line.empty() && line[0] == '#') {
+				font.draw(out, float2(crt.x() + 8.0f, y), {yellow, shadow}, line.substr(1));
+			} else if(auto tab = line.find('\t'); tab != string::npos) {
+				font.draw(out, float2(crt.x() + 8.0f, y), {green, shadow}, line.substr(0, tab));
+				font.draw(out, float2(crt.x() + 104.0f, y), {green, shadow}, line.substr(tab + 1));
+			}
 			y += 18.0f;
 		}
 		out.setMaterial({});
@@ -622,6 +578,18 @@ void HudOptions::refreshOptionLabels() {
 	static const char *s_viol_names[4] = {"None", "Minimal", "Normal", "Max Blood"};
 	static const char *s_run_names[3] = {"Always Walk", "Smart Run", "Always Run"};
 	static const char *s_tb_names[3] = {"Off (CTB)", "Individual", "Squad"};
+
+	// Retail rotary dials (option i of plate idx sits at W / N / E / SE of the knob)
+	const PHudButton *plates[8] = {&m_btn_difficulty, &m_btn_message_flow, &m_btn_language_filter,
+								   &m_btn_violence_level, &m_btn_run_mode, &m_btn_formations,
+								   &m_btn_turn_based, &m_btn_fast_turn_based};
+	const int values[8] = {cfg.difficulty,		 cfg.message_flow,		 cfg.language_filter ? 1 : 0,
+						   cfg.violence_level, cfg.run_mode,			 cfg.formations_on ? 1 : 0,
+						   cfg.turn_based_mode, cfg.fast_turn_based ? 1 : 0};
+	for(int i = 0; i < 8; i++) {
+		auto def = retailGameOptionDial(i);
+		setDial(*plates[i], def.title.c_str(), std::move(def.options), values[i]);
+	}
 
 	if(m_btn_difficulty)
 		m_btn_difficulty->setLabel(
@@ -696,6 +664,32 @@ void HudOptions::refreshKeybindLabel() {
 }
 
 bool HudOptions::onInput(const InputEvent &event) {
+	if(m_page == Page::options && m_opt_tab == 1 && isVisible() &&
+	   event.mouseButtonDown(InputButton::left)) {
+		FRect r = rect();
+		FRect body(r.x(), r.y() + s_opt_header_h, r.ex(), r.ey() - s_opt_footer_h);
+		auto modes = retailDisplayModes(m_pending_config.resolution);
+		int idx = retailDisplayModeAt(float2(event.mousePos()), body, modes.size());
+		if(idx >= 0) {
+			m_pending_config.resolution = modes[idx];
+			playSound(HudSound::button);
+			return true;
+		}
+	}
+	if(m_page == Page::quick_keys && isVisible()) {
+		int page = 14, max_scroll = max(0, (int)m_quick_keys_lines.size() - page);
+		int delta = 0;
+		if(event.isMouseOverEvent() && event.mouseWheel() != 0)
+			delta = event.mouseWheel() > 0 ? -3 : 3;
+		else if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::up))
+			delta = event.keyDown(InputKey::up) ? -1 : -page;
+		else if(event.keyDown(InputKey::pagedown) || event.keyDown(InputKey::down))
+			delta = event.keyDown(InputKey::down) ? 1 : page;
+		if(delta) {
+			m_quick_keys_scroll = clamp(m_quick_keys_scroll + delta, 0, max_scroll);
+			return true;
+		}
+	}
 	if(m_awaiting_keybind && isVisible() && event.type() == InputEventType::key_down) {
 		int key = event.key();
 		if(key == InputKey::esc) {
@@ -764,6 +758,9 @@ bool HudOptions::onEvent(const HudEvent &event) {
 			return true;
 		} else if(event.source == m_btn_opt_done) {
 			m_pending_config.save();
+			// Retail game.difficulty is a live game option, not fixed at campaign start
+			game::SinglePlayerMode::campaignState().difficulty =
+				static_cast<game::Difficulty>(clamp(m_pending_config.difficulty, 0, 3));
 			applyAudioPreview(m_pending_config);
 			s_keybind_revision++;
 			m_options_session_active = false;

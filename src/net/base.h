@@ -73,6 +73,9 @@ struct ServerStatusChunk {
 	game::GameModeId game_mode;
 	int num_players, max_players;
 	bool is_passworded;
+	// net.customChars of the server (mp12): off = premade recruits only, no store in the
+	// squad builder
+	bool custom_chars = false;
 };
 
 struct LevelInfoChunk {
@@ -83,6 +86,8 @@ struct LevelInfoChunk {
 
 	string map_name;
 	Maybe<game::GameModeId> game_mode;
+	// Server's World::levelChecksum(); a client whose own map differs reports out of sync
+	u32 level_checksum = 0;
 };
 
 }

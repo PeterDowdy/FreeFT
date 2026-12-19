@@ -4,6 +4,7 @@
 #include "hud/grid.h"
 
 #include "gfx/drawing.h"
+#include "res_manager.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -56,6 +57,13 @@ void HudGrid::setCell(int row_id, int col_id, const string &value) {
 	needsLayout();
 }
 
+void HudGrid::setRowExtra(int row_id, const string &sub_line, bool locked) {
+	auto it = m_rows.find(row_id);
+	DASSERT(it != m_rows.end());
+	it->second.sub_line = sub_line;
+	it->second.locked = locked;
+}
+
 int HudGrid::numVisibleRows() const { return m_max_visible_rows; }
 
 int HudGrid::numRows() const { return (int)m_rows.size(); }
@@ -93,15 +101,72 @@ bool HudGrid::onInput(const InputEvent &event) {
 	return false;
 }
 
+// Cell text in the small retail CRT font (fnt_monitor) so the columns fit; the headers keep the
+// style font
+static const Font &cellFont(const Font *style_font) {
+	return res::retailFonts() ? res::getFont("liberation_16") : *style_font;
+}
+
 void HudGrid::onDraw(Canvas2D &out) const {
+	if(m_retail) {
+		// r4_mp1 / r6_mpB1: (60,248,0) header text at the top, a 1-px rule 9 px below. Each
+		// server is a 22-px row (r6_mpB_sel, 800x600 frame): the name at +23 / +2, the game
+		// type indented at +33 / +10, the players at the Players column on the second line,
+		// a green padlock (gui/misc/lock, 13x14) at +3 / +1 for a passworded server and a
+		// dark green (15,62,0) rule at the row's foot. The selected row gets a #092500 band
+		// (x -7 .. +348, 21 px) and #FCFC7C text.
+		const Color green(60, 248, 0), sel_text(252, 252, 124);
+		auto &font = res::getFont("liberation_16");
+		FRect r = rect();
+		for(const auto &column : m_columns)
+			font.draw(out, float2(column.rect.x() + 2.0f, r.y() + 1.0f), {green, ColorId::black},
+					  column.title);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		out.addFilledRect(FRect(r.x(), r.y() + 10.0f, r.ex(), r.y() + 11.0f), FColor(green));
+		out.setMaterial({});
+		auto lock = res::getGuiTexture("misc/lock");
+		for(auto &row_it : m_rows) {
+			const Row &row = row_it.second;
+			if(row.rect.empty())
+				continue;
+			bool selected = row_it.first == m_selected_row;
+			FRect rr = row.rect;
+			out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			if(selected)
+				out.addFilledRect(FRect(rr.x(), rr.y(), rr.ex(), rr.ey() - 1.0f),
+								  FColor(Color(9, 37, 0)));
+			out.addFilledRect(FRect(rr.x(), rr.ey() - 1.0f, rr.ex(), rr.ey()),
+							  FColor(Color(15, 62, 0)));
+			out.setMaterial({});
+			if(row.locked && lock) {
+				out.setMaterial({lock, ColorId::white, SimpleBlendingMode::normal});
+				float2 lp(r.x() + 3.0f, rr.y() + 1.0f);
+				out.addFilledRect(FRect(lp, lp + float2(lock->size2D())));
+				out.setMaterial({});
+			}
+			Color col = selected ? sel_text : green;
+			for(int c = 0; c < (int)m_columns.size() && c < (int)row.cells.size(); c++) {
+				float2 pos = c == 0 ? float2(r.x() + 23.0f, rr.y() + 2.0f) :
+									  float2(m_columns[c].rect.x() + 2.0f, rr.y() + 10.0f);
+				font.draw(out, pos, {col, ColorId::black}, row.cells[c]);
+			}
+			if(!row.sub_line.empty())
+				font.draw(out, float2(r.x() + 33.0f, rr.y() + 10.0f), {col, ColorId::black},
+						  row.sub_line);
+		}
+		return;
+	}
 	for(int col = 0; col < (int)m_columns.size(); col++) {
 		const Column &column = m_columns[col];
 		FRect rect = column.rect;
 
-		auto fcolor = mulAlpha(
-			lerp(FColor(ColorId::white), FColor(ColorId::green), col & 1 ? 0.3f : 0.6f), 0.5f);
+		// Translucent CRT-green column wash. The parent leaves blending disabled, which drew
+		// the old 50% white/green wash as solid bright green over the Multi.zar CRT.
+		FColor fcolor = col & 1 ? FColor(0.0f, 0.22f, 0.04f, 0.35f) : FColor(0.0f, 0.15f, 0.03f, 0.35f);
+		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
 		out.addFilledRect(rect, fcolor);
-		m_font->draw(out, rect, {ColorId::white, ColorId::black, HAlign::center, VAlign::top},
+		out.setMaterial({});
+		m_font->draw(out, rect, {Color(140, 235, 145), ColorId::black, HAlign::center, VAlign::top},
 					 column.title);
 
 		int counter = 0;
@@ -114,8 +179,9 @@ void HudGrid::onDraw(Canvas2D &out) const {
 			const string &cell_value = col > (int)row.cells.size() ? string() : row.cells[col];
 			auto fcolor =
 				lerp((FColor)Color(200, 200, 200), FColor(ColorId::white), row.highlighted_time);
-			m_font->draw(out, FRect(rect.x(), row.rect.y(), rect.ex(), row.rect.ey()),
-						 {Color(fcolor), ColorId::black, HAlign::center}, cell_value);
+			cellFont(m_font).draw(out, FRect(rect.x(), row.rect.y(), rect.ex(), row.rect.ey()),
+								  {Color(fcolor), ColorId::black, HAlign::center, VAlign::center},
+								  cell_value);
 		}
 	}
 
@@ -150,14 +216,20 @@ void HudGrid::onLayout() {
 		pos += isize + spacing;
 	}
 
-	float row_size = m_font->lineHeight();
-	m_max_visible_rows = (int)((rect.height() + spacing) / (row_size + spacing)) - 1;
+	float header_size = m_font->lineHeight();
+	float row_size = cellFont(m_font).lineHeight() + (res::retailFonts() ? 4 : 0);
+	if(m_retail) {
+		header_size = 14.0f - spacing;
+		row_size = 22.0f;
+		spacing = 0;
+	}
+	m_max_visible_rows = (int)((rect.height() - header_size) / (row_size + spacing));
 
 	while(m_scroll_pos >= (int)m_rows.size())
 		m_scroll_pos -= m_max_visible_rows;
 	m_scroll_pos = max(0, m_scroll_pos);
 
-	pos = rect.y() + row_size + spacing;
+	pos = rect.y() + header_size + spacing;
 	int counter = 0;
 	for(auto &row : m_rows) {
 		int view_index = counter++ - m_scroll_pos;
@@ -166,7 +238,8 @@ void HudGrid::onLayout() {
 			continue;
 		}
 
-		row.second.rect = FRect(rect.x(), pos, rect.ex(), pos + row_size);
+		row.second.rect = m_retail ? FRect(rect.x() - 7.0f, pos, rect.x() + 349.0f, pos + row_size) :
+									 FRect(rect.x(), pos, rect.ex(), pos + row_size);
 		pos += row_size + spacing;
 	}
 }

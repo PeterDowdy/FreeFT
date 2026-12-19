@@ -121,12 +121,12 @@ HudStats::HudStats(const FRect &target_rect) : HudLayer(target_rect) {
 	sub_rect = FRect(float2(10.0f, header_h), float2(rect().width() - 10.0f, grid_bottom));
 
 	m_grid = make_shared<CrtScoreGrid>(sub_rect);
-	m_grid->addColumn("NICK NAME", 92.0f);
+	m_grid->addColumn("NICK NAME", 80.0f);
 	m_grid->addColumn("TEAM", 38.0f);
 	m_grid->addColumn("KILLS", 36.0f);
 	m_grid->addColumn("DEATHS", 44.0f);
 	m_grid->addColumn("SCORE", 44.0f);
-	m_grid->addColumn("PING", 36.0f);
+	m_grid->addColumn("STATUS", 96.0f); // retail player_list connectList_status
 
 	attach(m_grid);
 
@@ -212,11 +212,20 @@ void HudStats::updateData() {
 		const GameModeClient *game_mode = dynamic_cast<const GameModeClient *>(base_mode);
 		const DeathMatch *dm = dynamic_cast<const DeathMatch *>(base_mode);
 
+		// Scores of every team (net.numTeams up to 8)
+		// Retail per-map team names (<mph> header)
+		const string map_name = m_pc_controller->world().mapName();
+		auto teamScores = [dm, &map_name]() {
+			string out;
+			for(int t = 0; t < dm->teamCount(); t++)
+				out += (t ? string("  ") : string()) +
+					   format("% %", game::mpTeamName(map_name, t), dm->teamScore(t));
+			return out;
+		};
 		if(dm) {
 			if(dm->isMatchOver() && !dm->winnerText().empty()) {
 				if(dm->isTeamMode())
-					header_text = format("% (RED % - % BLU)", dm->winnerText(), dm->teamScore(0),
-										 dm->teamScore(1));
+					header_text = format("% (%)", dm->winnerText(), teamScores());
 				else
 					header_text = dm->winnerText();
 			} else {
@@ -224,8 +233,7 @@ void HudStats::updateData() {
 				char time_buf[16];
 				std::snprintf(time_buf, sizeof(time_buf), "%02d:%02d", rem / 60, rem % 60);
 				if(dm->isTeamMode())
-					header_text = format("RED % - % BLU  [%]", dm->teamScore(0), dm->teamScore(1),
-										 time_buf);
+					header_text = format("%  [%]", teamScores(), time_buf);
 				else
 					header_text = format("SCOREBOARD  [%]", time_buf);
 			}
@@ -238,10 +246,13 @@ void HudStats::updateData() {
 			for(const auto &stat : stats) {
 				string team_str = "FFA";
 				if(team_mode)
-					team_str = dm->clientTeam(stat.client_id) == 0 ? "RED" : "BLU";
+				{
+					int team = dm->clientTeam(stat.client_id);
+					team_str = game::mpTeamName(map_name, team);
+				}
 				int score = stat.kills * 100;
 				rows.push_back({stat.nick_name, std::move(team_str), stat.kills, stat.deaths, score,
-								"0ms"});
+								stat.status});
 			}
 			std::sort(rows.begin(), rows.end(), [](const RowEntry &a, const RowEntry &b) {
 				if(a.score != b.score)

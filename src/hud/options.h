@@ -40,7 +40,8 @@ class HudOptions : public HudLayer {
 	Config m_initial_config{"game"};
 	Config m_pending_config{"game"};
 	bool m_options_session_active = false;
-	vector<string> m_quick_keys_lines;
+	vector<string> m_quick_keys_lines; // "KEY\tDESC" rows or "#HEADER" (help.txt)
+	int m_quick_keys_scroll = 0;
 
 	// Retail 6-bar in-game MENU buttons
 	PHudButton m_btn_quick_keys;

@@ -1,0 +1,106 @@
+# Testing
+
+Three test programs are built with the game (see the readme for building). Run them from the
+repository root, where the build puts the executables. `freeft_sp_test` and `freeft_mp_stress`
+need the converted retail data in `data/` (`./convert -p <Fallout Tactics folder> all`).
+
+Every program exits with status 0 when all its checks pass and 1 otherwise.
+
+## freeft_tests: unit tests
+
+```
+./freeft_tests
+```
+
+Rule, formula and format checks against retail values (combat, character rules, perks, items,
+campaign graph, triggers, saves, multiplayer messages, the MP review sheet layout and more). Most need only the repository's
+own `data/`; the output ends with a "finished" line, and a failed check prints `FAIL`.
+
+## freeft_sp_test: single-player checks on the converted maps
+
+With no mode option it loads every map under `data/maps/` (`.xml` and `.mod`), simulates it and
+prints a PASS / FAIL table:
+
+| Option | Meaning |
+|---|---|
+| `--all` | Test every map (the default when `--map` is not given) |
+| `--map <name>` | Test one map (path relative to `data/maps/`) |
+| `--list` | Print the maps found and exit |
+| `--ticks <N>` | Simulation ticks per map, 1/60 s each (default 60) |
+| `--max-maps <N>` | Test at most N maps |
+| `--tb <0\|1\|2>` | Turn-based option during the run: 0 off (continuous), 1 individual, 2 squad turns; reports combat / turn changes |
+| `--force <name>` | Put a retail random-encounter force (`campaign.txt` name; several separated by `;`) into missionY maps |
+
+The other options run one group of checks and exit. `<map>` is a map file name such as
+`mission01.xml`; `all` runs every map the check applies to.
+
+| Option | What it checks |
+|---|---|
+| `--items <map>` | Retail item rules (chems and books, natural punches / kicks and melee modes, traps and their disarming), the SentryAI state across a save, the attack command (out-of-reach targets, refusal message, run bit, turn-based approach AP), and the turn-based move AP paid step by step: the walk stops where the AP, or the Alt-click reserve of the weapon mode's AP, run out, and a move stopped by the player, a hit, a blocker or a save and load keeps the AP of the steps not taken |
+| `--encounters <map>` | A random encounter with four forces on a missionY map (e.g. `missionY01.xml`): each force's own player and team by its alignment (good on the squad's side, bad, critter), the all-hostile team matrix, two forces fighting each other, and a mid-mission save / load keeping it all |
+| `--specials <map>` | World-map specials and traders: each fires only in its own world-map cell, the marker and its save |
+| `--reentry <map>` | Leave a location map and come back: it is as it was left (units, bodies, doors, containers, triggers) |
+| `--teams <map>` | Trigger team actions: alignment, Change Team, saved state |
+| `--breakables <map>` | Breakable scenery: damage, explosions, triggers |
+| `--bunker-vehicles <map>` | Bunker vehicles: no shared motor pool, arrival in a vehicle (slot, riders inside, facing away from the spawn), hits never hurt the crew, crew ejected unhurt |
+| `--endings <map\|all>` | Plays each campaign mission's triggers to its success ending |
+| `--navi <map\|all>` | Every actor stands on its navigation map and can reach its route |
+| `--ladders <map\|all>` | Climbs every ladder of the map up and down |
+| `--arrivals <map\|all>` | Squad arrival placement: spawn slots, ring search, the vehicle |
+| `--npcs <map>` | Every actor has its retail sprite (unique actors, armour combos), a Looter takes its tagged item from a corpse, a Glowing One squad member doses NPCs |
+| `--help` | Usage, with every option above |
+
+## freeft_mp_stress: multiplayer checks
+
+Runs a server and bot clients in one process (or connects to a server with `--connect`) and
+prints `RESULT: PASS` or `RESULT: FAIL`. Run `./freeft_mp_stress --help` for every option. Use a
+different `--port` for runs that overlap.
+
+| Run | Command |
+|---|---|
+| Basic | `./freeft_mp_stress --clients 8 --ticks 120` |
+| Out-of-sync report | `./freeft_mp_stress --desync --clients 3 --ticks 1500 --churn 0 --verify` |
+| Hosted game (lobby, mission change, Start Game, late joiner) | `./freeft_mp_stress --hosted --clients 4 --squad-size 2 --map Skirmish/Junkyard.xml --ticks 2400 --churn 0 --verify` |
+| Chems, books and traps from a hand | `./freeft_mp_stress --chems --clients 4 --respawn` |
+| MP review sheet (Edit Char.): Level +, skill and perk points reach the server, and a skill stops at retail's cap of 300 | `./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify` |
+
+`--hosted`, `--skills`, `--chems`, `--medic`, `--desync` and `--review-sheet` imply `--squads`;
+`--review-sheet` turns Custom Characters on. The `--hosted` checks run with `--verify`, and the
+late-joiner check needs more than 2 clients. `--desync` needs `--churn 0`, because a reconnect is
+a new player. The default map is `mission02.mod`.
+
+## Full regression set
+
+This is the set that each change to the retail-parity line is run against. All of it should
+pass (0 failures, `RESULT: PASS`):
+
+```
+./freeft_tests
+./freeft_sp_test --all
+./freeft_sp_test --items mission01.xml
+./freeft_sp_test --specials mission01.xml
+for m in mission01.xml MissionZ03.xml bunker02.xml; do ./freeft_sp_test --reentry $m; done
+./freeft_sp_test --teams mission01.xml
+./freeft_sp_test --encounters missionY01.xml
+for m in mission10.xml mission06.xml mission23.xml; do ./freeft_sp_test --breakables $m; done
+for b in bunker01.xml bunker03.xml; do ./freeft_sp_test --bunker-vehicles $b; done
+./freeft_sp_test --endings all
+./freeft_sp_test --all --tb 2 --ticks 1500
+./freeft_sp_test --navi all
+./freeft_sp_test --ladders all
+./freeft_sp_test --arrivals all
+for m in mission06.xml mission11.xml mission23.xml; do ./freeft_sp_test --npcs $m; done
+./freeft_mp_stress --clients 8 --ticks 120 --port 29411
+./freeft_mp_stress --desync --clients 3 --ticks 1500 --churn 0 --verify --port 29412
+./freeft_mp_stress --hosted --clients 4 --squad-size 2 --map Skirmish/Junkyard.xml --ticks 2400 --churn 0 --verify --port 29413
+./freeft_mp_stress --chems --clients 4 --respawn --port 29414
+./freeft_mp_stress --review-sheet --clients 3 --ticks 600 --churn 0 --verify --port 29415
+```
+
+The longest runs (`--all --tb 2 --ticks 1500`, `--endings all`) take several minutes each.
+
+## Continuous integration
+
+`.github/workflows/test.yml` builds the game on Windows and Linux and checks the formatting
+(`python tools/format.py -c` for C++, black for `tools/`). CI has no retail data, so it does not
+run the tests above.

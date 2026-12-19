@@ -42,15 +42,19 @@ void setSfxVolume(float v);
 float sfxVolume();
 void setMusicVolume(float v);
 float musicVolume();
+void disableMusic(bool disabled);
 void setVoiceVolume(float v);
 float voiceVolume();
 void setAmbientVolume(float v);
 float ambientVolume();
+void setMoviesVolume(float v);
+float moviesVolume();
 
 enum class StreamChannel {
 	music,
 	voice,
 	ambient,
+	movies,
 };
 
 void tick();
@@ -126,5 +130,6 @@ using PPlayback = shared_ptr<Playback>;
 const PPlayback playMusic(const string &file_name, float volume);
 const PPlayback playVoice(const string &file_name, float volume = 1.0f);
 const PPlayback playAmbient(const string &file_name, float volume = 1.0f);
+const PPlayback playMovieAudio(const string &file_name, float volume = 1.0f);
 
 }

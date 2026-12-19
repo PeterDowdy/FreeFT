@@ -1,3 +1,4 @@
 [submodule "libfwk"]
 	path = libfwk
-	url = http://github.com/nadult/libfwk
+	url = https://github.com/PeterDowdy/libfwk.git
+	branch = freeft

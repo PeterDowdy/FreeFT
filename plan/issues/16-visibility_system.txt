@@ -1,3 +1,7 @@
+HISTORICAL - RETIRED: an issue of the plan for FreeFT's own game (see plan/main.txt). This fork is a
+retail-exact Fallout Tactics 1.27 port and does not follow this plan; kept for reference only.
+---------------------------------------------------------------------------------------------------
+
 - Visibility tests (what our character can see)
   - done on the client side, throws 8-16 rays toward the target  (2h)  DONE
   - vis tests done only for dynamic targets (characters, projectiles, etc.)  (1h)  DONE

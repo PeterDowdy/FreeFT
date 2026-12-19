@@ -1,3 +1,7 @@
+HISTORICAL - RETIRED: an issue of the plan for FreeFT's own game (see plan/main.txt). This fork is a
+retail-exact Fallout Tactics 1.27 port and does not follow this plan; kept for reference only.
+---------------------------------------------------------------------------------------------------
+
    - LUA; skrypty mają być małe, nie wymagające debugowania; każdy bardziej skomplikowany kawałek
      kodu przenieść do C++; nie robić AI na skrypitach! tzn. co najwyżej umożliwić sterowanie, ale
      cały rdzeń jest w C++; domyślnie AI powinno działać wogóle bez użycia jakichkolwiek skryptów,

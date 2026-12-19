@@ -1,0 +1,158 @@
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+#include "game/chr_format.h"
+#include "game/single_player_mode.h"
+
+namespace game {
+
+// The retail multiplayer review sheet: WCharacter with flags 0x60 (bit 5 + bit 6, MP, not create
+// mode). "Edit Char." (0x4a9fd0) opens it on a loaded character; "Create Char." (0x4a9da0) shows
+// it after CharCreate's DONE. Name, sex, race, portrait, colours, SPECIAL, traits and tags are
+// read-only there. What the sheet changes:
+// - Level + (0x460970): the XP to reach the next level (0x60bce0 -> 0x60bd30 attribute 0xb), with
+//   the level-ups it brings (HP, skill points, perk counter); the character value (Pts.) grows
+//   with the XP (0x607e20);
+// - the selected skill's +/- spin (0x463b00 / 0x463ba0 -> 0x4639e0): one skill point step up, or
+//   one step back (the points come back), never under the value of the last snapshot (+0x1209)
+//   and never at 301 or more;
+// - the perk chooser (0x45aa90 / 0x4b5d60) while perk points are left.
+// The snapshot the skills cannot go under is taken when the sheet opens, by Level + and after a
+// chosen perk (0x468200 at 0x4609d4 / 0x45ad3f).
+class MpCharSheet {
+  public:
+	explicit MpCharSheet(const CustomSoldierDef &def);
+
+	// The character with the changes (xp, skills, perks, Gain perk SPECIAL, hp_bonus = HP from
+	// level-ups, unspent skill / perk points, perk counter)
+	const CustomSoldierDef &def() const { return m_def; }
+	int level() const { return m_level; }
+	int skillPoints() const { return m_def.skill_points; }
+	int perkPoints() const { return m_def.perk_points; }
+	int skillFloor(int skill) const;
+
+	bool canLevelUp() const;
+	bool levelUp();
+	bool raiseSkill(int skill);
+	bool lowerSkill(int skill);
+	// Perks the chooser lists now (none without perk points)
+	vector<string> eligiblePerks() const;
+	// `tag_skill`: the skill Tag! tags
+	bool choosePerk(const string &perk, int tag_skill = -1);
+
+	// The chooser opens by itself on open and after Level + while perk points and eligible
+	// perks are left, until it is once closed without a perk (+0x1585, 0x460b80)
+	bool perkChooserDue() const;
+	void perkChooserClosed(bool chosen);
+	// The PERKS button (0x45d9d0): shown while perk points are left once the chooser was
+	// closed without a perk (+0x1585)
+	bool perksButtonShown() const { return m_chooser_off && m_def.perk_points > 0; }
+
+  private:
+	void snapshot();
+
+	CustomSoldierDef m_def;
+	int m_level = 1;
+	int m_floor[CustomSoldierDef::kNumSkills] = {};
+	bool m_chooser_off = false;
+};
+
+// The sheet as a SoldierRPG for the derived statistics (perk / trait ids as names)
+SoldierRPG mpSheetSoldier(const CustomSoldierDef &def, int level);
+// The level of `xp` (retail xpForLevel table)
+int mpLevelForXP(int xp);
+// The most HP level-ups to `level` can give the sheet (END, Lifegiver and Brutish Hulk as they
+// are now; they only grow), the bound a server puts on a custom character's hp_bonus
+int mpMaxLevelHP(const CustomSoldierDef &def, int level);
+
+// Widget positions of the review sheet (window pixels; the sheet is 800 x 600), from the
+// WCharacter builders with flags 0x60 (bit 6: MP, not create, not view). Skill column base
+// +0x1592 = 300, derived column base +0x1596 = 0.
+namespace mp_sheet_layout {
+	static constexpr int width = 800, height = 600;
+	// 0x458b40: CharReview (800 x 472) at (0, 0), char_filler at (0, 472), CharRightFill at
+	// (600, 0) (bit 6)
+	inline int2 fillerPos() { return {0, 472}; }
+	inline int2 rightFillPos() { return {600, 0}; }
+	// 0x458b40: DONE at (0x140, 0x1ba), CANCEL 0x82 to its right (not view), no SAVE (bit 6),
+	// PERKS at (base + 0x154, 0x1a3); all btn/small text buttons (0x65bcb0 style 2)
+	inline int2 donePos() { return {320, 442}; }
+	inline int2 cancelPos() { return {450, 442}; }
+	inline int2 perksPos() { return {640, 419}; }
+	// 0x4ba380 at (0x131, 0x105), 0x120 x 0xb4: the info panel (title label (12, 9, 287, 39),
+	// text (10, 47, 158, 172), picture (146, 47, 284, 172))
+	inline IRect infoPanel() { return {305, 261, 593, 441}; }
+	inline IRect infoTitle() { return {317, 270, 592, 300}; }
+	inline IRect infoText() { return {315, 308, 463, 433}; }
+
+	// 0x45ba70: header plates btn/CName (0, 0), CAge (135, 0), CSex (215, 0), CRace (296, 0)
+	inline int2 platePos(int i) {
+		const int x[4] = {0, 135, 215, 296};
+		return {x[i], 0};
+	}
+	// 0x45ba70: portrait widget 0x4bbb30 at (0x296, 0x23), 75 x 100, with the "%d Pts."
+	// line (0x4bcd10(1), drawn by 0x4bc7d0 in its bottom 14 px); sprite viewer 0x46bae0
+	// (0x296, 0xa5, 0x2e1, 0x109); ArrowL / ArrowR at (0x26c, 0xe1) / (0x2f0, 0xe1)
+	inline IRect portrait() { return {662, 35, 737, 135}; }
+	inline IRect pointsLine() { return {662, 121, 737, 135}; }
+	inline IRect sprite() { return {662, 165, 737, 265}; }
+	inline int2 arrowLPos() { return {620, 225}; }
+	inline int2 arrowRPos() { return {752, 225}; }
+
+	// 0x45f1e0: SPECIAL rows d = 0x3b + 0x20 i: short_ label (7, d - 22, 36, d), 2 digit
+	// spin_large drum at (39, d - 19), rating (78, d - 18, 132, d + 4)
+	inline IRect specialLabel(int i) { return {7, 37 + 32 * i, 36, 59 + 32 * i}; }
+	inline int2 specialDrumPos(int i) { return {39, 40 + 32 * i}; }
+	inline IRect specialRating(int i) { return {78, 41 + 32 * i, 132, 63 + 32 * i}; }
+	// 0x45f1e0 (not create): Level / Experience / Next level lines, Level + (splus) at
+	// (0x7f, 0x113) (+0x120: bit 5)
+	inline IRect levelLine(int n) { return {22, 275 + 11 * n, 142, 285 + 11 * n}; }
+	inline int2 levelPlusPos() { return {127, 275}; }
+
+	// 0x460e90: 9 status lines (Hit Points first) at (0xaa, 0x2f + 11 i, 0x120, ...), then the
+	// derived statistics (armorClass .. levelsPerPerk) at (0xaa, 0xae + 11 i, 0xaa + 0x76, ...)
+	// with the value at x + 0x57
+	static constexpr int num_status_lines = 9, num_derived = 12, derived_value_dx = 87;
+	inline IRect statusLine(int i) { return {170, 47 + 11 * i, 288, 58 + 11 * i}; }
+	inline IRect derivedRow(int i) { return {170, 174 + 11 * i, 288, 185 + 11 * i}; }
+
+	// 0x4624c0: SKILLS title (base + 0x19, 0x24, base + 0x99, 0x3f); skill points drum (2
+	// digits) at (base + 0xbf, 0x28) with short_skillPoints (base + 0xe6, 0x24, base + 0x119,
+	// 0x3f); rows y = 0x44 + 10 i: tag lamp at (base + 8, y), name (base + 0x28, y, base +
+	// 0x113, y + 10) with the value at x + 200
+	static constexpr int skill_value_dx = 200;
+	inline IRect skillsTitle() { return {325, 36, 453, 63}; }
+	inline int2 skillPointsDrumPos() { return {491, 40}; }
+	inline IRect skillPointsLabel() { return {530, 36, 581, 63}; }
+	inline int2 skillTagPos(int i) { return {308, 68 + 10 * i}; }
+	inline IRect skillRow(int i) { return {340, 68 + 10 * i, 575, 78 + 10 * i}; }
+	// btn/sk_slider at (base + 0xfe, 0x3a + 10 selected) (0x463d90), its splus at (0x18, 4) and
+	// sminus at (0x18, 0xf) inside it (not create, not view)
+	inline int2 sliderPos(int selected) { return {554, 58 + 10 * selected}; }
+	inline int2 sliderPlusPos(int selected) { return sliderPos(selected) + int2(24, 4); }
+	inline int2 sliderMinusPos(int selected) { return sliderPos(selected) + int2(24, 15); }
+
+	// 0x464b30: tab strip (2, 0x13e, 0x126, 0x162) with PERKS / STATUS / KILLS (images
+	// btn/statustab1..3, 292 x 36, at the strip's corner) and the list (0xe, 0x168, 0x120, 0x1cd)
+	inline IRect tabStrip() { return {2, 318, 294, 354}; }
+	inline IRect tab(int i) {
+		const int x0[3] = {6, 100, 194}, x1[3] = {102, 194, 287};
+		return {2 + x0[i], 318, 2 + x1[i], 354};
+	}
+	inline IRect tabList() { return {14, 360, 288, 461}; }
+
+	// Perk chooser 0x4b5d60 -> 0x4b5fd0: back/Perks (613 x 227) centred on the sheet; title
+	// (0x28, 0x10, 0xf0, 0x26), DONE at (0x1e, 0xbe), CANCEL 0x82 to its right, info panel
+	// 0x4ba380 at (0x136, 0x14), list (0x24, 0x2f, 0x114, 0xb5)
+	static constexpr int perk_back_w = 613, perk_back_h = 227;
+	inline int2 perkChooserPos() { return {(width - perk_back_w) / 2, (height - perk_back_h) / 2}; }
+	inline IRect perkChooser() { return IRect(perkChooserPos(), perkChooserPos() + int2(perk_back_w, perk_back_h)); }
+	inline IRect perkTitle() { return IRect(40, 16, 240, 38) + perkChooserPos(); }
+	inline IRect perkList() { return IRect(36, 47, 276, 181) + perkChooserPos(); }
+	inline int2 perkDonePos() { return perkChooserPos() + int2(30, 190); }
+	inline int2 perkCancelPos() { return perkChooserPos() + int2(160, 190); }
+	inline IRect perkInfo() { return IRect(310, 20, 598, 200) + perkChooserPos(); }
+}
+
+}

@@ -10,6 +10,10 @@
 #include "game/tile_map.h"
 #include "game/trigger.h"
 #include "navi_map.h"
+#include "game/blood_fx.h"
+#include "game/ladders.h"
+
+class NaviHeightmap;
 
 namespace game {
 
@@ -24,6 +28,7 @@ class Replicator {
 };
 
 class GameMode;
+class ThinkingEntity;
 
 class World {
   public:
@@ -37,11 +42,26 @@ class World {
 	~World();
 
 	const char *mapName() const { return m_map_name.c_str(); }
+	// Retail light data of the map (retail_light.h) and the clock that drives it: SP passes the
+	// campaign clock itself; MP servers / clients store theirs here (ms since 1 Jan 2197 06:29)
+	const RetailMapLighting &retailLighting() const { return m_level.retail_lighting; }
+	void setRetailClock(i64 clock_ms) { m_retail_clock = clock_ms; }
+	Maybe<i64> retailClock() const { return m_retail_clock; }
+	// Faded colours (RetailLightState): the first call sets them at once (map start 0x4f2dc0),
+	// then a fade step every 120 frames (8.4 s) of the time passed in
+	void updateRetailLight(i64 clock_ms, double time_diff);
+	const RetailLightState &retailLightState() const { return m_retail_light; }
+	// A new map start (MP rematch): the next updateRetailLight sets the colours at once
+	void resetRetailLight() { m_retail_light.valid = false; }
+	// "Set Object Script State" on Light entities (0x682fc0 -> 0x59d430): returns how many
+	int setRetailLightsOn(Str tag, bool on);
 
 	// Use safer versions (with EntityRef & ObjectRef)
 	Entity *refEntity(int index);
 
 	int tileCount() const { return m_tile_map.size(); }
+	// Hash of the loaded tiles (names and boxes): server and clients must load the same map
+	u32 levelChecksum() const { return m_level_checksum; }
 	int entityCount() const { return m_entity_map.size(); }
 
 	template <class TEntity, class... Args>
@@ -60,6 +80,14 @@ class World {
 
 	void updateNaviMap(bool full_recompute);
 
+	// Retail CombatFX blood (local visuals, see blood_fx.h)
+	BloodFx &bloodFx() const { return m_blood_fx; }
+	// Server / single player: spawns the blood fx and sends the event to MP clients
+	void bloodEvent(BloodFx::Event, const Actor &, float damage = 0.0f,
+					const float3 &force = float3()) const;
+	// Retail climbable tiles (ladders.h)
+	const LadderMap &ladders() const { return m_ladders; }
+
 	double timeDelta() const { return m_time_delta; }
 	double currentTime() const { return m_current_time; }
 	float random();
@@ -75,6 +103,8 @@ class World {
 	const NaviMap *naviMap(int agent_size) const;
 	const NaviMap *naviMap(EntityRef agent) const;
 	const NaviMap *naviMap(const FBox &agent_box) const;
+	// The agent's map, or the biggest smaller one if the agent does not fit at `pos`
+	const NaviMap *naviMapAt(const FBox &agent_box, const int3 &pos, int filter_collider) const;
 
 	const Grid::ObjectDef *refDesc(ObjectRef) const;
 	const EntityMap::ObjectDef *refEntityDesc(int index) const;
@@ -129,9 +159,36 @@ class World {
 
 	int filterIgnoreIndex(const FindFilter &filter) const;
 
+	// Pairwise faction relations (retail team alignment, catalogue §5f.2): true if actors of
+	// faction `self` should attack actors of faction `other`.
+	const FactionRelations &factions() const { return m_level.entity_map.factions(); }
+	bool factionsHostile(int self, int other) const { return factions().hostile(self, other); }
+	// Hook for retail "Set Team Alignment Matrix": sets the one-way alignment and re-signs the
+	// faction ids of team actors whose relation to the squad changed.
+	// current_only: an in-game change (0x502200) that leaves the base matrix alone, so it
+	// drifts back over time (driftTeamAlignment)
+	void setTeamAlignment(int team, int towards, int value, bool current_only = false);
+	// 0x502320 driven from the game tick: steps the current alignment matrix towards the base
+	// one every FactionRelations::retail_alignment_drift_interval seconds of game time
+	void driftTeamAlignment(double time_diff);
+	// Hook for retail "Change Team": moves an actor / turret to retail team `team` and re-signs it.
+	void setRetailTeam(EntityRef ref, int team);
+	// Retail random encounter teams (0x4f7690): the all-hostile 9 x 9 matrix
+	// (FactionRelations::setRetailEncounterAlignment), every team actor re-signed
+	void applyRetailEncounterAlignment();
+	// Retail player `player` belongs to team `team` (the "Change Player" table)
+	void setRetailPlayerTeam(int player, int team);
+	// Recomputes the faction of a team actor / turret from its retail team (attaches an AI brain
+	// to actors that became hostile / neutral, detaches it from actors that joined the squad's side).
+	void resignTeamEntity(ThinkingEntity &entity);
+
   private:
 	const Mode m_mode;
 	string m_map_name;
+	u32 m_level_checksum = 0;
+	Maybe<i64> m_retail_clock;
+	RetailLightState m_retail_light;
+	double m_retail_light_time = 0.0; // world time since the last fade step
 
 	double m_time_delta;
 	double m_current_time;
@@ -145,7 +202,14 @@ class World {
 	TileMap &m_tile_map;
 	EntityMap &m_entity_map;
 
-	vector<NaviMap> m_navi_maps;
+	// One navigation map per agent size (2, 3, 4, 7 and the sizes of the units on the map,
+	// created on demand: big units such as brahmin, Phil's bike or B-1000)
+	mutable vector<std::unique_ptr<NaviMap>> m_navi_maps;
+	std::unique_ptr<NaviHeightmap> m_navi_heightmap;
+	void addNaviColliders(NaviMap &) const;
+	const NaviMap *addNaviMap(int agent_size) const;
+	mutable BloodFx m_blood_fx;
+	LadderMap m_ladders;
 
 	vector<pair<Dynamic<Entity>, int>> m_replace_list;
 

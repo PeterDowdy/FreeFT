@@ -192,8 +192,9 @@ void Door::interact(const Entity *interactor) {
 							continue;
 						string iname = toLower(entry.item.name());
 						string iid = toLower(entry.item.id());
-						if(iname == key_lo || iid == key_lo ||
-						   iname.find(key_lo) != string::npos || iid.find(key_lo) != string::npos) {
+						// Retail opens a door with the key whose Tag Name is the door's, matched
+						// whole (house_key does not open a house_key_rusty lock)
+						if(iname == key_lo || iid == key_lo) {
 							has_key = true;
 							break;
 						}

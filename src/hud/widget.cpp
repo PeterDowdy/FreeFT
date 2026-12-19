@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "hud/widget.h"
+#include "hud/edit_box.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -65,6 +66,17 @@ bool HudWidget::handleInput(const InputEvent &event) {
 		if(child.get() != handled)
 			if(child->handleInput(cevent))
 				return true;
+	return false;
+}
+
+bool HudWidget::textFieldAt(float2 pos) const {
+	if(!m_is_visible)
+		return false;
+	if(dynamic_cast<const HudEditBox *>(this) && rect().contains(pos))
+		return true;
+	for(const auto &child : m_children)
+		if(child->textFieldAt(pos - rect().min()))
+			return true;
 	return false;
 }
 

@@ -58,11 +58,11 @@ GameLoop::GameLoop(GfxDevice &gfx_device, game::PWorld world, bool from_main, bo
 	DASSERT(world && world->mode() == World::Mode::single_player);
 	m_gfx_device = &gfx_device;
 	m_world = world;
-	if(!loaded_from_save) {
-		auto &cs = SinglePlayerMode::campaignState();
-		cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 3));
+	auto &cs = SinglePlayerMode::campaignState();
+	// Retail game.difficulty is a global option: it also applies to loaded campaigns
+	cs.difficulty = static_cast<game::Difficulty>(clamp(m_config.difficulty, 0, 3));
+	if(!loaded_from_save)
 		cs.tough_guy = m_config.tough_guy;
-	}
 	m_world->assignGameMode<SinglePlayerMode>(Character("Player", "CORE_prefab2", "male"));
 	m_controller.reset(new Controller(gfx_device, m_world));
 }
@@ -88,8 +88,10 @@ bool GameLoop::onTick(double time_diff) {
 			} else {
 				printf("Hot-switching singleplayer map to '%s'\n", requested_map.c_str());
 				if(!skip_sync) {
-					if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode()))
+					if(auto *sp = dynamic_cast<SinglePlayerMode *>(m_world->gameMode())) {
 						sp->syncSquadToCampaignState();
+						sp->rememberLeftMap(); // retail 0x6a0020: the map as it was left
+					}
 				}
 				m_controller.reset();
 				m_world.reset(new World(requested_map, World::Mode::single_player));
@@ -104,10 +106,26 @@ bool GameLoop::onTick(double time_diff) {
 	bool paused = m_world && !m_world->isClient() && !m_world->isServer() && m_controller &&
 				  m_controller->isSimulationPaused();
 
-	if(m_server)
+	if(m_server) {
 		m_server->beginFrame();
-	if(m_client)
+		// Start Game in a hosted game reloads the mission (net::Server::reloadLevel)
+		if(m_server->world() != m_world) {
+			m_world = m_server->world();
+			if(m_controller)
+				m_controller.reset(new Controller(*m_gfx_device, m_world));
+		}
+	}
+	if(m_client) {
 		m_client->beginFrame();
+		if(m_client->needWorldUpdate() && m_gfx_device) {
+			// The server reloaded the mission: load it and answer level_loaded
+			m_controller.reset();
+			m_world.reset();
+			m_world.reset(new World(m_client->levelInfo().map_name, World::Mode::client));
+			m_client->setWorld(m_world);
+			m_controller.reset(new Controller(*m_gfx_device, m_world));
+		}
+	}
 
 	if(m_world && !paused && time_diff > 0.0)
 		m_world->simulate(time_diff);

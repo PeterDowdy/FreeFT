@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/breakable.h"
 #include "game/container.h"
 #include "game/door.h"
 #include "game/entity.h"
@@ -28,6 +29,8 @@ Entity *Entity::construct(CXmlNode node) {
 		out = new ItemEntity(node);
 	else if(entity_type == EntityId::trigger)
 		out = new Trigger(node);
+	else if(entity_type == EntityId::breakable)
+		out = new Breakable(node);
 
 	if(!out)
 		FATAL("Unknown entity id: %d\n", (int)entity_type);
@@ -59,6 +62,8 @@ Entity *Entity::construct(MemoryStream &sr) {
 		out = new Impact(sr);
 	else if(entity_type == EntityId::trigger)
 		out = new Trigger(sr);
+	else if(entity_type == EntityId::breakable)
+		out = new Breakable(sr);
 
 	if(!out)
 		FATAL("Unknown entity id: %d\n", (int)entity_type);

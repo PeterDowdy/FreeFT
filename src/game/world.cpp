@@ -2,12 +2,17 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/world.h"
+#include "game/retail_light.h"
+#include "game/actor.h"
+#include "game/brain.h"
+#include "game/turret.h"
 #include "game/door.h"
 #include "audio/device.h"
 #include "game/game_mode.h"
 #include "game/thinking_entity.h"
 #include "game/tile.h"
 #include "navi_heightmap.h"
+#include <cmath>
 #include "net/socket.h"
 #include "tile_map.h"
 #include <algorithm>
@@ -36,11 +41,30 @@ World::World(string map_name, Mode mode)
 
 	int agent_sizes[] = {2, 3, 4, 7};
 	for(int n = 0; n < arraySize(agent_sizes); n++)
-		m_navi_maps.emplace_back(agent_sizes[n]);
+		m_navi_maps.emplace_back(std::make_unique<NaviMap>(agent_sizes[n]));
 
 	//		m_tile_map.printInfo();
 	m_map_name = map_name;
+	// Ladders first: the navi map takes the surfaces their ends land on (LadderMap::isLanding)
+	m_ladders.build(m_tile_map, m_level.has_climbable_tiles ? &m_level.climbable_tiles : nullptr);
 	updateNaviMap(true);
+
+	u64 hash = 14695981039346656037ull;
+	auto mix = [&](const void *data, size_t size) {
+		for(size_t i = 0; i < size; i++)
+			hash = (hash ^ ((const unsigned char *)data)[i]) * 1099511628211ull;
+	};
+	for(int n = 0; n < m_tile_map.size(); n++) {
+		const auto &obj = m_tile_map[n];
+		if(!obj.ptr)
+			continue;
+		const string &name = obj.ptr->resourceName();
+		mix(name.data(), name.size());
+		int coords[6] = {int(obj.bbox.x()),  int(obj.bbox.y()),  int(obj.bbox.z()),
+						 int(obj.bbox.ex()), int(obj.bbox.ey()), int(obj.bbox.ez())};
+		mix(coords, sizeof(coords));
+	}
+	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
 }
 
 World::~World() {}
@@ -60,6 +84,11 @@ void World::updateNaviMap(bool full_recompute) {
 				continue;
 
 			bool is_walkable = Flags::test(tile->flags(), Flags::walkable_tile | Flags::wall_tile);
+			// Object tops that a climbable ladder ends on are floors (mission06 Nuka truck,
+			// mission12 pump house): retail sends the climber to that end (0x49e840)
+			if(!is_walkable && m_ladders.isLanding(encloseIntegral(m_tile_map[n].bbox)) &&
+			   m_ladders.columnOfTile(n) == -1)
+				is_walkable = true;
 			(is_walkable ? bboxes : blockers).push_back((IBox)m_tile_map[n].bbox);
 		}
 
@@ -68,37 +97,51 @@ void World::updateNaviMap(bool full_recompute) {
 			   Flags::test(m_entity_map[n].flags, Flags::static_entity | Flags::colliding))
 				blockers.push_back(encloseIntegral(m_entity_map[n].ptr->boundingBox()));
 
-		NaviHeightmap heightmap(m_tile_map.dimensions());
-		heightmap.update(bboxes, blockers);
-		//heightmap.saveLevels();
-		//heightmap.printInfo();
+		m_navi_heightmap = std::make_unique<NaviHeightmap>(m_tile_map.dimensions());
+		m_navi_heightmap->update(bboxes, blockers);
 
-		for(int m = 0; m < (int)m_navi_maps.size(); m++) {
-			m_navi_maps[m].update(heightmap);
-			//m_navi_maps[m].printInfo();
-		}
+		for(int m = 0; m < (int)m_navi_maps.size(); m++)
+			m_navi_maps[m]->update(*m_navi_heightmap);
+
+		// Units of other sizes (brahmin, Phil's bike, B-1000, deathclaws...) get a map of their
+		// own size; units added later get theirs on their first path query (naviMap(FBox))
+		for(int n = 0; n < m_entity_map.size(); n++)
+			if(auto *actor = dynamic_cast<const Actor *>(m_entity_map[n].ptr))
+				naviMap(actor->boundingBox());
 	}
 
-	for(int m = 0; m < (int)m_navi_maps.size(); m++) {
-		NaviMap &navi_map = m_navi_maps[m];
-		navi_map.removeColliders();
+	for(int m = 0; m < (int)m_navi_maps.size(); m++)
+		addNaviColliders(*m_navi_maps[m]);
+}
 
-		for(int n = 0; n < m_entity_map.size(); n++) {
-			auto &object = m_entity_map[n];
-			if(!object.ptr)
-				continue;
+void World::addNaviColliders(NaviMap &navi_map) const {
+	navi_map.removeColliders();
 
-			if(Flags::test(object.flags, Flags::dynamic_entity | Flags::colliding)) {
-				if(const Door *door = dynamic_cast<const Door *>(object.ptr)) {
-					if(!door->isLocked() || door->isOpened() || door->isOpening())
-						continue;
-				}
-				const IBox &box = encloseIntegral(object.ptr->boundingBox());
-				navi_map.addCollider(box, n);
+	for(int n = 0; n < m_entity_map.size(); n++) {
+		auto &object = m_entity_map[n];
+		if(!object.ptr)
+			continue;
+
+		if(Flags::test(object.flags, Flags::dynamic_entity | Flags::colliding)) {
+			if(const Door *door = dynamic_cast<const Door *>(object.ptr)) {
+				if(!door->isLocked() || door->isOpened() || door->isOpening())
+					continue;
 			}
+			const IBox &box = encloseIntegral(object.ptr->boundingBox());
+			navi_map.addCollider(box, n);
 		}
-		navi_map.updateReachability();
 	}
+	navi_map.updateReachability();
+}
+
+const NaviMap *World::addNaviMap(int agent_size) const {
+	if(agent_size < 1 || agent_size > NaviHeightmap::max_agent_size || !m_navi_heightmap)
+		return nullptr;
+	m_navi_maps.emplace_back(std::make_unique<NaviMap>(agent_size));
+	NaviMap &navi_map = *m_navi_maps.back();
+	navi_map.update(*m_navi_heightmap);
+	addNaviColliders(navi_map);
+	return &navi_map;
 }
 
 EntityRef World::addEntity(PEntity &&ptr, int index) {
@@ -176,6 +219,8 @@ void World::simulate(double time_diff) {
 		replicate(index);
 	}
 	m_replace_list.clear();
+
+	m_blood_fx.tick(current_time, float(time_diff));
 
 	m_last_time = current_time;
 	updateNaviMap(false);
@@ -348,12 +393,25 @@ bool World::isVisible(const float3 &eye_pos, EntityRef target_ref, EntityRef ign
 	if(!target)
 		return false;
 	const FBox &box = target->boundingBox();
+	// An eye at the target's centre or on one of its sample points has nothing to trace (and a
+	// zero-length segment has no ray: Grid::traceCoherent would dereference an empty Maybe)
+	if(distanceSq(eye_pos, box.center()) < 1e-6f)
+		return true;
 
-	vector<float3> points =
-		genPointsOnPlane(box, normalize(eye_pos - box.center()), density, false);
-	vector<Segment3F> segments(points.size());
-	for(int n = 0; n < (int)points.size(); n++)
-		segments[n] = Segment3F(eye_pos, points[n]);
+	// An eye at (or inside) the target, or a non-finite position, gives degenerate segments that
+	// Grid::traceCoherent cannot turn into rays (fatal "Dereferencing empty Maybe")
+	float3 to_eye = eye_pos - box.center();
+	float eye_dist = length(to_eye);
+	if(!(eye_dist > big_epsilon) || !std::isfinite(eye_dist))
+		return std::isfinite(eye_dist);
+	vector<float3> points = genPointsOnPlane(box, to_eye / eye_dist, density, false);
+	vector<Segment3F> segments;
+	segments.reserve(points.size());
+	for(int n = 0; n < (int)points.size(); n++) {
+		if(!(distance(eye_pos, points[n]) > big_epsilon))
+			return true; // a sample point at the eye: visible
+		segments.emplace_back(eye_pos, points[n]);
+	}
 
 	vector<Intersection> isects;
 	traceCoherent(segments, isects, {Flags::all | Flags::occluding, ignore});
@@ -371,8 +429,8 @@ bool World::isInside(const FBox &box) const { return m_tile_map.isInside(box); }
 
 const NaviMap *World::naviMap(int agent_size) const {
 	for(int n = 0; n < (int)m_navi_maps.size(); n++)
-		if(m_navi_maps[n].agentSize() == agent_size)
-			return &m_navi_maps[n];
+		if(m_navi_maps[n]->agentSize() == agent_size)
+			return m_navi_maps[n].get();
 
 	return nullptr;
 }
@@ -384,7 +442,36 @@ const NaviMap *World::naviMap(EntityRef agent) const {
 
 const NaviMap *World::naviMap(const FBox &bbox) const {
 	int agent_size = round(max(bbox.width(), bbox.depth()));
-	return naviMap(agent_size);
+	if(const NaviMap *navi_map = naviMap(agent_size))
+		return navi_map;
+	return addNaviMap(agent_size);
+}
+
+// The navigation map of the agent's size; a unit placed where an agent of its size does not fit
+// (big robots and roaches squeezed between walls in retail maps) uses the biggest smaller map
+// it stands on, so it is never stuck at its spawn spot
+const NaviMap *World::naviMapAt(const FBox &bbox, const int3 &pos, int filter_collider) const {
+	auto stands_on = [&](const NaviMap &navi) {
+		// NaviMap::findPath starts from a free quad within 4 cells
+		// (or one step up: units placed slightly below the floor)
+		for(int dy = 0; dy <= 1; dy++)
+			for(int r = 0; r <= 4; r++)
+				for(int dz = -r; dz <= r; dz++)
+					for(int dx = -r; dx <= r; dx++)
+						if((std::abs(dx) == r || std::abs(dz) == r) &&
+						   navi.findQuad(pos + int3(dx, dy, dz), filter_collider) != -1)
+							return true;
+		return false;
+	};
+	const NaviMap *own = naviMap(bbox);
+	if(!own || stands_on(*own))
+		return own;
+	const NaviMap *best = nullptr;
+	for(auto &navi : m_navi_maps)
+		if(navi->agentSize() < own->agentSize() &&
+		   (!best || navi->agentSize() > best->agentSize()) && stands_on(*navi))
+			best = navi.get();
+	return best ? best : own;
 }
 
 bool World::findClosestPos(int3 &out, const int3 &source, const IBox &target_box,
@@ -392,7 +479,7 @@ bool World::findClosestPos(int3 &out, const int3 &source, const IBox &target_box
 	const Entity *agent = const_cast<World *>(this)->refEntity(agent_ref);
 	if(agent) {
 		FBox bbox = agent->boundingBox();
-		const NaviMap *navi_map = naviMap(bbox);
+		const NaviMap *navi_map = naviMapAt(bbox, source, agent_ref.index());
 		if(navi_map)
 			return navi_map->findClosestPos(out, source, bbox.height(), target_box);
 	}
@@ -403,10 +490,24 @@ bool World::findClosestPos(int3 &out, const int3 &source, const IBox &target_box
 bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef agent_ref) const {
 	const Entity *agent = const_cast<World *>(this)->refEntity(agent_ref);
 	if(agent) {
-		const NaviMap *navi_map = naviMap(agent->boundingBox());
+		const NaviMap *navi_map = naviMapAt(agent->boundingBox(), start, agent_ref.index());
 		if(navi_map) {
 			vector<int3> path;
+			// Retail: paths cross ladders (climbable tiles), for every unit; a ladder is
+			// taken when there is no other way or the way round is much longer
 			if(navi_map->findPath(path, start, end, agent_ref.index())) {
+				out = Path(path);
+				float direct = distance(float3(start), float3(end));
+				vector<int3> via_ladder;
+				if(m_ladders.columnCount() && out.length() > direct * 1.5f + 10.0f &&
+				   m_ladders.findPath(*navi_map, via_ladder, start, end, agent_ref.index())) {
+					Path ladder_path(via_ladder);
+					if(ladder_path.length() < out.length() * 0.75f)
+						out = ladder_path;
+				}
+				return true;
+			}
+			if(m_ladders.findPath(*navi_map, path, start, end, agent_ref.index())) {
 				out = Path(path);
 				return true;
 			}
@@ -438,9 +539,62 @@ void World::sendMessage(CSpan<char> data, int target_id) {
 		m_replicator->sendMessage(data, target_id);
 }
 
+void World::bloodEvent(BloodFx::Event event, const Actor &actor, float damage,
+					   const float3 &force) const {
+	if(isClient())
+		return;
+	double now = currentTime();
+	switch(event) {
+	case BloodFx::Event::hit:
+		m_blood_fx.onActorHit(actor, damage, force, now);
+		break;
+	case BloodFx::Event::death:
+		m_blood_fx.onActorDeath(actor, now);
+		break;
+	case BloodFx::Event::wounded_step:
+		// the server rolls the 11 % drip; the clients spawn what it rolled
+		if(!BloodFx::woundedDrips(actor))
+			return;
+		m_blood_fx.onWoundedStep(actor, now, true);
+		break;
+	}
+	m_blood_fx.countEvent();
+	if(isServer()) {
+		auto temp = memorySaver();
+		temp << MessageId::blood_fx << event;
+		actor.ref().save(temp);
+		temp << damage << force;
+		if(m_replicator)
+			m_replicator->sendMessage(temp.data(), -1);
+	}
+}
+
 void World::onMessage(MemoryStream &sr, int source_id) {
 	MessageId message_id;
 	sr >> message_id;
+
+	if(message_id == MessageId::blood_fx) {
+		if(isClient()) {
+			BloodFx::Event event;
+			EntityRef ref;
+			float damage;
+			float3 force;
+			sr >> event;
+			ref.load(sr);
+			sr >> damage >> force;
+			if(const Actor *actor = refEntity<Actor>(ref)) {
+				m_blood_fx.countEvent();
+				double now = currentTime();
+				if(event == BloodFx::Event::hit)
+					m_blood_fx.onActorHit(*actor, damage, force, now);
+				else if(event == BloodFx::Event::death)
+					m_blood_fx.onActorDeath(*actor, now);
+				else
+					m_blood_fx.onWoundedStep(*actor, now, true);
+			}
+		}
+		return;
+	}
 
 	if(message_id == MessageId::sound) {
 		if(isClient()) {
@@ -492,6 +646,153 @@ bool World::sendOrder(POrder &&order_ptr, EntityRef entity_ref) {
 	if(ThinkingEntity *entity = refEntity<ThinkingEntity>(entity_ref))
 		return entity->setOrder(std::move(order_ptr));
 	return false;
+}
+
+void World::setTeamAlignment(int team, int towards, int value, bool current_only) {
+	auto &relations = m_level.entity_map.factions();
+	if(!relations.isValid())
+		return;
+	if(current_only)
+		relations.setCurrentAlignment(team, towards, value);
+	else
+		relations.setAlignment(team, towards, value);
+	for(int n = 0; n < m_entity_map.size(); n++)
+		if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))
+			resignTeamEntity(*entity);
+}
+
+void World::driftTeamAlignment(double time_diff) {
+	auto &relations = m_level.entity_map.factions();
+	if(!relations.isValid() || time_diff <= 0.0)
+		return;
+	double time = relations.driftTime() + time_diff;
+	relations.setDriftTime(time < FactionRelations::retail_alignment_drift_interval ? time : 0.0);
+	if(time < FactionRelations::retail_alignment_drift_interval)
+		return;
+	// one step per call, like retail (the next due time is now + interval)
+	if(relations.driftTowardsBase())
+		for(int n = 0; n < m_entity_map.size(); n++)
+			if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))
+				resignTeamEntity(*entity);
+}
+
+void World::applyRetailEncounterAlignment() {
+	m_level.entity_map.factions().setRetailEncounterAlignment();
+	for(int n = 0; n < m_entity_map.size(); n++)
+		if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))
+			resignTeamEntity(*entity);
+}
+
+void World::setRetailPlayerTeam(int player, int team) {
+	m_level.entity_map.factions().setPlayerTeam(player, team);
+}
+
+void World::setRetailTeam(EntityRef ref, int team) {
+	auto *entity = refEntity<ThinkingEntity>(ref);
+	if(!entity || !factions().isValid() || team < 0 || team >= factions().teamCount())
+		return;
+	entity->setRetailTeam(team);
+	resignTeamEntity(*entity);
+}
+
+void World::resignTeamEntity(ThinkingEntity &entity) {
+	const auto &relations = factions();
+	if(!relations.isValid() || entity.isDead())
+		return;
+	int faction = entity.factionId();
+	if(faction == neutral_faction_id)
+		return; // set dressing
+	// Converted maps store the team on every team actor (friendly ones included); older saves /
+	// spawned actors only have it encoded in a non-zero faction id. Squad PCs have neither.
+	Maybe<int> team = entity.retailTeam() >= 0 ? Maybe<int>(entity.retailTeam()) :
+					  faction != 0			   ? relations.teamOf(faction) :
+												 Maybe<int>();
+	if(!team || *team >= relations.teamCount())
+		return;
+	int new_faction = relations.factionOf(*team);
+	if(new_faction == faction)
+		return;
+	entity.setFactionId(new_faction);
+	if(auto *actor = dynamic_cast<Actor *>(&entity)) {
+		if(isAiFaction(new_faction) && !actor->AI())
+			actor->attachAI<ActorBrain>(this);
+		else if(new_faction == 0 && actor->AI())
+			actor->detachAI();
+	}
+}
+
+// Rules light model (retail_light.h); here so that the converter, which links retail_light.cpp,
+// does not pull the world in
+float retailLightAt(const World *world, const RetailMapLighting &lighting, i64 clock_ms,
+					const float3 &pos, double time) {
+	RetailTimeOfDay tod = retailTimeOfDay(clock_ms, lighting.noDaylight());
+	bool shadow = false;
+	if(world && length(lighting.sun_dir) > 0.0f) {
+		// 0x4f2ec6..0x4f31ee: tile trace from pos - 60 x dir to pos - 0.25 x dir (retail
+		// units; x 4 here). Floor tiles are left out: the unit stands on them.
+		float3 from = pos - lighting.sun_dir * 240.0f, to = pos - lighting.sun_dir * 1.0f;
+		auto flags = Flags::wall_tile | Flags::object_tile | Flags::roof_tile;
+		shadow = !world->trace(Segment3F(from, to), FindFilter(flags)).empty();
+	}
+	float3 points;
+	bool lamps = tod.lampsOn();
+	for(const auto &light : lighting.lights)
+		if(light.on || (light.night_only && lamps)) // 0x4f238f..0x4f23ae
+			points += light.colorAt(pos, time);
+	return retailLightLevel(tod, shadow, points);
+}
+
+float retailLightAt(const World *world, const RetailMapLighting &lighting,
+					const RetailLightState &state, const float3 &pos, double time) {
+	bool shadow = false;
+	if(world && length(lighting.sun_dir) > 0.0f) {
+		float3 from = pos - lighting.sun_dir * 240.0f, to = pos - lighting.sun_dir * 1.0f;
+		auto flags = Flags::wall_tile | Flags::object_tile | Flags::roof_tile;
+		shadow = !world->trace(Segment3F(from, to), FindFilter(flags)).empty();
+	}
+	float3 points;
+	bool lamps = state.lampsOn();
+	for(const auto &light : lighting.lights)
+		if(light.on || (light.night_only && lamps))
+			points += light.colorAt(pos, time);
+	return retailLightLevel(state, shadow, points);
+}
+
+float retailLightAt(const World &world, const Entity &entity, Maybe<i64> clock_ms) {
+	FBox box = entity.boundingBox();
+	float3 pos(box.center().x, box.y(), box.center().z);
+	// The world's faded colours once a game mode drives them (updateRetailLight)
+	if(world.retailLightState().valid)
+		return retailLightAt(&world, world.retailLighting(), world.retailLightState(), pos,
+							 world.currentTime());
+	i64 clock = clock_ms ? *clock_ms : world.retailClock().orElse(0);
+	return retailLightAt(&world, world.retailLighting(), clock, pos, world.currentTime());
+}
+
+void World::updateRetailLight(i64 clock_ms, double time_diff) {
+	const auto &lighting = m_level.retail_lighting;
+	if(!m_retail_light.valid) {
+		retailLightSet(m_retail_light, retailTimeOfDay(clock_ms, lighting.noDaylight()));
+		m_retail_light_time = 0.0;
+		return;
+	}
+	m_retail_light_time += max(0.0, time_diff);
+	while(m_retail_light_time >= retail_light_update_seconds) {
+		m_retail_light_time -= retail_light_update_seconds;
+		retailLightFadeStep(m_retail_light, retailTimeOfDay(clock_ms, lighting.noDaylight()));
+	}
+}
+
+int World::setRetailLightsOn(Str tag, bool on) {
+	int count = 0;
+	if(tag.empty())
+		return 0;
+	for(auto &light : m_level.retail_lighting.lights)
+		if(!light.tag.empty() && toLower(light.tag) == toLower(string(tag))) {
+			light.on = on;
+			count++;
+		}
+	return count;
 }
 
 }

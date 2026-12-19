@@ -182,9 +182,47 @@ const char *get(const char *key, const char *fallback) {
 	return it != s_entries.end() ? it->second.c_str() : fb;
 }
 
+std::string stripMarkup(const std::string &text) {
+	std::string out;
+	out.reserve(text.size());
+	for(size_t i = 0; i < text.size(); i++) {
+		char c = text[i];
+		if(c == '~')
+			continue;
+		if(c == '\\' && i + 1 < text.size() && text[i + 1] == 'n') {
+			out.push_back('\n');
+			i++;
+			continue;
+		}
+		if(c == '<') {
+			size_t close = text.find('>', i);
+			// only strip short formatting tags such as <b+>, <b->, <Cr>, <C->
+			if(close != std::string::npos && close - i <= 4) {
+				std::string tag = text.substr(i + 1, close - i - 1);
+				if(tag == "b+" || tag == "b-" || tag == "C-" ||
+				   (tag.size() == 2 && tag[0] == 'C')) {
+					i = close;
+					continue;
+				}
+			}
+		}
+		out.push_back(c);
+	}
+	return out;
+}
+
+std::string helpText(const char *key, const char *fallback) {
+	return stripMarkup(get(key, fallback));
+}
+
 int loadedCount() {
 	ensureLoaded();
 	return static_cast<int>(s_entries.size());
+}
+
+const std::unordered_map<std::string, std::string> &allEntries() {
+	ensureLoaded();
+	return s_entries;
 }
 
 }

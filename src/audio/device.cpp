@@ -360,7 +360,10 @@ float sfxVolume() { return s_sfx_volume; }
 
 void setMusicVolume(float v) { s_music_volume = clamp(v, 0.0f, 1.0f); }
 
-float musicVolume() { return s_music_volume; }
+static bool s_music_disabled = false;
+// Retail "-nomusic": music stays silent regardless of the Music slider
+void disableMusic(bool disabled) { s_music_disabled = disabled; }
+float musicVolume() { return s_music_disabled ? 0.0f : s_music_volume; }
 
 void setVoiceVolume(float v) { s_voice_volume = clamp(v, 0.0f, 1.0f); }
 
@@ -369,6 +372,10 @@ float voiceVolume() { return s_voice_volume; }
 void setAmbientVolume(float v) { s_ambient_volume = clamp(v, 0.0f, 1.0f); }
 
 float ambientVolume() { return s_ambient_volume; }
+
+static float s_movies_volume = 0.8f;
+void setMoviesVolume(float v) { s_movies_volume = clamp(v, 0.0f, 1.0f); }
+float moviesVolume() { return s_movies_volume; }
 
 static DSound *accessSound(int sound_id) {
 	if(s_disabled || !s_is_initialized || sound_id == -1)

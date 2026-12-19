@@ -192,6 +192,109 @@ static Ex<void> savePNG(const Image &img, FileStream &svr) {
 	return {};
 }
 
+// Retail world-map data from bos.cam (BOS.exe loader 0x69d841, tile reader 0x69bcd0):
+//   <campaign>\0 "19\0" + pad, i32 cols, i32 rows, i32 cell px (65 x 34 cells of 75 px);
+//   then cols * rows <campaign_tile>\0 "2\0" records, column-major (x outer, y inner), each
+//   with three i32 vectors (count + values): random-force weights (campaign.txt "forces"
+//   order), special weights ("specials" order), landscape weights ("landscapes" order),
+//   then a bool and the tile's <zar> art; then a bool and an 8-bit BMP terrain map at half
+//   the world-map resolution (the travel speed factor T = pixel / 255, 0x6ba987).
+// Writes data/campaign/world_cells.txt (non-zero weights per cell) and
+// data/campaign/world_terrain.png (the BMP's red channel as grey).
+static Ex<void> convertCampaignData(CSpan<char> raw, Str out_dir = "data/campaign") {
+	auto rd32 = [&](int pos) -> i32 {
+		i32 v = 0;
+		if(pos >= 0 && pos + 4 <= raw.size())
+			memcpy(&v, raw.data() + pos, 4);
+		return v;
+	};
+	EXPECT(raw.size() >= 27 && memcmp(raw.data(), "<campaign>\0", 11) == 0);
+	int cols = rd32(15), rows = rd32(19), cell = rd32(23);
+	EXPECT(cols > 0 && cols <= 256 && rows > 0 && rows <= 256 && cell > 0);
+	int pos = 27;
+
+	auto skipZar = [&](int p) -> int {
+		if(p + 17 > raw.size() || memcmp(raw.data() + p, "<zar>\0", 6) != 0)
+			return -1;
+		p += 6;
+		int w = rd32(p + 2), h = rd32(p + 6);
+		bool has_pal = raw[p + 10] != 0;
+		p += 11;
+		if(has_pal)
+			p += 4 + rd32(p) * 4;
+		p += 4;
+		long long count = 0;
+		while(count < (long long)w * h && p < raw.size()) {
+			u8 c = u8(raw[p++]);
+			int n = c >> 2, cmd = c & 3;
+			p += cmd == 0 ? 0 : cmd == 2 ? 2 * n : n;
+			count += n;
+		}
+		return p;
+	};
+
+	string cells_txt = format("# Retail bos.cam world-map cells: x y, then F|S|L index:weight ...\n"
+							  "grid % % %\n",
+							  cols, rows, cell);
+	for(int i = 0; i < cols * rows; i++) {
+		EXPECT(pos + 18 <= raw.size() && memcmp(raw.data() + pos, "<campaign_tile>\0", 16) == 0);
+		pos += 18; // tag + "2\0"
+		string line;
+		const char *kinds[3] = {"F", "S", "L"};
+		for(int k = 0; k < 3; k++) {
+			int n = rd32(pos);
+			pos += 4;
+			EXPECT(n >= 0 && pos + n * 4 <= raw.size());
+			string part;
+			for(int j = 0; j < n; j++)
+				if(int w = rd32(pos + j * 4))
+					part += format(" %:%", j, w);
+			pos += n * 4;
+			if(!part.empty())
+				line += format(" %%", kinds[k], part);
+		}
+		if(raw[pos++]) {
+			pos = skipZar(pos);
+			EXPECT(pos > 0);
+		}
+		if(!line.empty())
+			cells_txt += format("% %%\n", i / rows, i % rows, line);
+	}
+
+	mkdirRecursive(out_dir).check();
+	EXPECT(saveFile(format("%/world_cells.txt", out_dir), cspan(cells_txt.data(), (int)cells_txt.size())));
+
+	// Terrain BMP (BITMAPINFOHEADER, 8 bpp, bottom-up when the height is positive)
+	if(pos < raw.size() && raw[pos++]) {
+		int bmp = pos;
+		EXPECT(bmp + 54 <= raw.size() && raw[bmp] == 'B' && raw[bmp + 1] == 'M');
+		int data_off = rd32(bmp + 10), hdr_size = rd32(bmp + 14);
+		int w = rd32(bmp + 18), h = rd32(bmp + 22);
+		int bpp = rd32(bmp + 28) & 0xffff;
+		EXPECT(bpp == 8 && w > 0 && h != 0);
+		int ncolors = rd32(bmp + 46) ? rd32(bmp + 46) : 256;
+		const u8 *pal = (const u8 *)raw.data() + bmp + 14 + hdr_size;
+		int stride = (w + 3) & ~3;
+		bool bottom_up = h > 0;
+		h = std::abs(h);
+		EXPECT(bmp + data_off + (long long)stride * h <= raw.size());
+		Image img(int2(w, h), IColor(0, 0, 0, 255));
+		auto pix = img.pixels<IColor>();
+		for(int y = 0; y < h; y++) {
+			const u8 *src = (const u8 *)raw.data() + bmp + data_off +
+							size_t(bottom_up ? h - 1 - y : y) * stride;
+			for(int x = 0; x < w; x++) {
+				int idx = src[x] < ncolors ? src[x] : 0;
+				u8 r = pal[idx * 4 + 2]; // RGBQUAD byte 2 (the byte 0x6ba9bc reads)
+				pix(x, y) = IColor(r, r, r, 255);
+			}
+		}
+		auto svr = EX_PASS(fileSaver(format("%/world_terrain.png", out_dir)));
+		EXPECT(savePNG(img, svr));
+	}
+	return {};
+}
+
 DEFINE_ENUM(ResTypeId, sprite, tile, map, sound, image, music, vo, locale, movie, campaign, archive);
 
 static const EnumMap<ResTypeId, const char *> s_old_suffix = {
@@ -222,6 +325,8 @@ Ex<void> convertResource(ResTypeId type, InputStream &ldr, FileStream &svr, Str 
 	} else if(type == ResTypeId::campaign) {
 		vector<char> raw(ldr.size());
 		ldr.loadData(raw);
+		if(auto ret = convertCampaignData(raw); !ret)
+			ret.error().print();
 
 		i32 cols = 65, rows = 34;
 		if(raw.size() >= 23 && memcmp(raw.data(), "<campaign>\0", 11) == 0) {
@@ -406,6 +511,8 @@ static ResPath s_paths[] = {{"tiles/", ResTypeId::tile},
 							{"music/", ResTypeId::music},
 							{"locale/", ResTypeId::vo},
 							{"locale/", ResTypeId::locale},
+							// Tutorial movies (tut2a-c.bik) ship under locale/missions/tutorial2/
+							{"locale/", ResTypeId::movie},
 							{"movie/", ResTypeId::movie},
 							{"", ResTypeId::archive}};
 
@@ -453,6 +560,68 @@ class Archive {
 	int m_file_count;
 };
 
+// gui/font/fnt_*.png, spin_*.png -> data/gui/font/ (lower case), copied as they are
+static bool isRetailFontFile(Str path) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	return (lo.find("gui/font/fnt_") != string::npos || lo.find("gui/font/spin_") != string::npos) &&
+		   lo.ends_with(".png");
+}
+
+static void saveRetailFontFile(Str path, CSpan<char> data) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	string dst = "data/gui/font/" + lo.substr(lo.rfind('/') + 1);
+	mkdirRecursive("data/gui/font").check();
+	saveFile(dst, data).check();
+	printf("%s\n", dst.c_str());
+}
+
+// gui/back/{win,fail,death}screen*.jpg -> data/gui/back/ (lower case): the end screens of
+// End Mission (Win / Fail / Death Screen), loaded at runtime with fwk::Image
+static bool isRetailEndScreenFile(Str path) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	auto slash = lo.rfind('/');
+	string file = slash == string::npos ? lo : lo.substr(slash + 1);
+	return lo.find("gui/back/") != string::npos && lo.ends_with(".jpg") &&
+		   (file.starts_with("winscreen") || file.starts_with("failscreen") ||
+			file.starts_with("deathscreen"));
+}
+
+static void saveRetailEndScreenFile(Str path, CSpan<char> data) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	string dst = "data/gui/back/" + lo.substr(lo.rfind('/') + 1);
+	mkdirRecursive("data/gui/back").check();
+	saveFile(dst, data).check();
+	printf("%s\n", dst.c_str());
+}
+
+// gui/misc/wallpaper.jpg -> data/gui/misc/wallpaper.jpg: def_style.cfg misc_wallpaper, shown
+// darkened through the list area of the save / load screen
+static bool isRetailWallpaperFile(Str path) {
+	string lo = toLower(path);
+	for(auto &c : lo)
+		if(c == '\\')
+			c = '/';
+	return lo.ends_with("gui/misc/wallpaper.jpg");
+}
+
+static void saveRetailWallpaperFile(CSpan<char> data) {
+	mkdirRecursive("data/gui/misc").check();
+	saveFile("data/gui/misc/wallpaper.jpg", data).check();
+	printf("data/gui/misc/wallpaper.jpg\n");
+}
+
 void convertAll(const char *fot_path, const string &filter) {
 	FilePath core_path = (FilePath(fot_path) / "core").absolute().get();
 
@@ -462,6 +631,13 @@ void convertAll(const char *fot_path, const string &filter) {
 	auto all_files = findFiles(core_path, FindFileOpt::regular_file | FindFileOpt::recursive);
 	std::sort(begin(all_files), end(all_files));
 	printf("Found: %d files\n", (int)all_files.size());
+
+	// Retail hotkey table (read at runtime by sys/retail_keys.cpp)
+	if(auto keys_cfg = loadFile(core_path / "keys.cfg")) {
+		mkdirRecursive("data").check();
+		saveFile("data/keys.cfg", *keys_cfg).check();
+		printf("keys.cfg\n");
+	}
 
 	std::map<string, string> files[arraySize(s_paths)];
 	bool only_archives = 0;
@@ -542,6 +718,25 @@ void convertAll(const char *fot_path, const string &filter) {
 
 			vector<string> names = archive.getNames();
 			for(int n = 0; n < (int)names.size(); n++) {
+				// Retail bitmap fonts (def_style.cfg font_*), read at runtime by ResManager::getFont
+				if(isRetailFontFile(names[n])) {
+					vector<char> data;
+					archive.readFile(n, data);
+					saveRetailFontFile(names[n], data);
+					continue;
+				}
+				if(isRetailWallpaperFile(names[n])) {
+					vector<char> data;
+					archive.readFile(n, data);
+					saveRetailWallpaperFile(data);
+					continue;
+				}
+				if(isRetailEndScreenFile(names[n])) {
+					vector<char> data;
+					archive.readFile(n, data);
+					saveRetailEndScreenFile(names[n], data);
+					continue;
+				}
 				string name;
 				int tindex = -1;
 
@@ -595,6 +790,14 @@ void convertAll(const char *fot_path, const string &filter) {
 		}
 	}
 
+	// Loose retail font files (core/gui/font/fnt_Lite.PNG is patched in 1.27) override the archives
+	for(auto &file : all_files) {
+		string rel = file.path.relative(core_path);
+		if(isRetailFontFile(rel))
+			if(auto data = loadFile(file.path))
+				saveRetailFontFile(rel, *data);
+	}
+
 	printf("\nDone.\n");
 }
 
@@ -638,6 +841,20 @@ int main(int argc, char **argv) {
 		if(path.empty())
 			path = "refs/maps/";
 		convertDir<ResTypeId::map>(path.c_str(), "data/maps/", ".mis", ".xml", 1, filter);
+	} else if(command == "campaign") {
+		// World-map cells and terrain only (data/campaign/), from an unpacked bos.cam
+		if(path.empty())
+			path = "refs/campaigns/bos.cam";
+		auto raw = loadFile(path);
+		if(!raw) {
+			raw.error().print();
+			return 1;
+		}
+		if(auto ret = convertCampaignData(*raw); !ret) {
+			ret.error().print();
+			return 1;
+		}
+		printf("data/campaign/world_cells.txt, data/campaign/world_terrain.png\n");
 	} else if(command == "sprites") {
 		if(path.empty())
 			path = "refs/sprites/";
@@ -677,6 +894,7 @@ int main(int argc, char **argv) {
 			"sprites:     converting sprites in .spr format from refs/sprites/ directory\n"
 			"maps:        converting maps in .mis format from refs/maps directory\n"
 			"sounds:      copying    sounds in .wav format from refs/sound/game directory\n"
+			"campaign:    world-map cells and terrain (data/campaign/) from an unpacked bos.cam (-p)\n"
 			"all:         converting everyting (also from .bos files), path has to be specified\n\n"
 			"Options:\n"
 			"-f filter    Converting only those files that match given filter\n"

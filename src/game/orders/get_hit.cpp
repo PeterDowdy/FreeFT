@@ -17,8 +17,10 @@ GetHitOrder::GetHitOrder(bool has_dodged) : fall_time(0.0f), force_angle(0.0f), 
 GetHitOrder::GetHitOrder(const float3 &force_vec, float fall_time) : fall_time(fall_time) {
 	mode = Mode::fall;
 	force = length(force_vec);
-	float3 vec = force_vec / force;
-	force_angle = vectorToAngle(normalize(vec.xz()));
+	// A straight-up push (a unit standing on the blast centre: player-set traps) has no
+	// direction on the ground
+	float2 dir = force_vec.xz();
+	force_angle = length(dir) > 1e-4f ? vectorToAngle(normalize(dir)) : 0.0f;
 }
 
 GetHitOrder::GetHitOrder(MemoryStream &sr) : OrderImpl(sr) {

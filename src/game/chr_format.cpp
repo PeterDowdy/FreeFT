@@ -2,9 +2,12 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/chr_format.h"
+#include "game/perks.h"
+#include "game/sprite_colors.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fwk/io/xml.h>
@@ -30,51 +33,6 @@ namespace {
 		for(char c : src)
 			out.push_back((char)std::tolower((unsigned char)c));
 		return out;
-	}
-
-	int evaluateRaceCost(const string &race) {
-		string r = toLowerStr(race);
-		if(r == "ghoul")
-			return 450;
-		if(r == "dog")
-			return 350;
-		if(r == "mutant" || r == "super_mutant" || r == "supermutant")
-			return 900;
-		if(r == "deathclaw")
-			return 1200;
-		if(r == "robot" || r == "humanoid_robot")
-			return 1100;
-		return 500; // human default
-	}
-
-	int evaluateSpecialCost(int value) {
-		int v = clamp(value, CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
-		// Baseline is 5 per SPECIAL stat (0 surcharge).
-		// Points below 5 refund modestly; points above 5 escalate in retail point-buy style.
-		static constexpr int kTable[11] = {0, -160, -120, -80, -40, 0, 75, 175, 300, 475, 700};
-		return kTable[v];
-	}
-
-	int evaluateSkillCost(int value) {
-		int v = clamp(value, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
-		if(v <= 25)
-			return 0;
-		int cost = 0;
-		int tier1 = min(v, 75) - 25;
-		cost += tier1 * 2;
-		if(v > 75) {
-			int tier2 = min(v, 125) - 75;
-			cost += tier2 * 4;
-		}
-		if(v > 125) {
-			int tier3 = min(v, 175) - 125;
-			cost += tier3 * 6;
-		}
-		if(v > 175) {
-			int tier4 = v - 175;
-			cost += tier4 * 10;
-		}
-		return cost;
 	}
 
 	int evaluateWeaponCost(const string &weapon_id) {
@@ -166,24 +124,88 @@ const char *skillName(int index) {
 	return s_skill_names[index];
 }
 
-int evaluatePointBuyCost(const CustomSoldierDef &s) {
-	int total = evaluateRaceCost(s.race);
+const MpRaceRules &mpRaceRules(const string &race) {
+	static const MpRaceRules s_rules[] = {
+		{"human", {5, 5, 5, 5, 5, 5, 5}, {1, 1, 1, 1, 1, 1, 1}, {10, 10, 10, 10, 10, 10, 10}, 40, 100},
+		{"mutant", {8, 5, 6, 5, 3, 3, 5}, {5, 1, 4, 1, 1, 1, 1}, {13, 10, 12, 8, 8, 8, 10}, 40, 500},
+		{"deathclaw", {8, 7, 5, 1, 1, 9, 4}, {6, 5, 1, 1, 1, 6, 1}, {14, 12, 13, 3, 4, 16, 10}, 40, 400},
+		{"ghoul", {3, 8, 5, 4, 6, 4, 7}, {1, 4, 1, 1, 2, 1, 5}, {6, 14, 10, 9, 13, 8, 13}, 42, 100},
+		{"robot", {7, 7, 7, 1, 5, 5, 5}, {7, 7, 7, 1, 1, 1, 5}, {12, 12, 12, 1, 12, 12, 5}, 42, 2000},
+		{"dog", {3, 7, 3, 3, 2, 7, 5}, {1, 4, 1, 1, 1, 1, 1}, {7, 14, 6, 5, 3, 15, 10}, 35, 25},
+	};
+	string r = toLowerStr(race);
+	if(r == "super_mutant" || r == "supermutant")
+		r = "mutant";
+	if(r == "humanoid_robot")
+		r = "robot";
+	for(const auto &rules : s_rules)
+		if(r == rules.race)
+			return rules;
+	return s_rules[0];
+}
 
+string mpSpecialError(const CustomSoldierDef &s) {
+	const auto &rules = mpRaceRules(s.race);
+	// The creator's SPECIAL: without the Gain perks taken on the review sheet (fin22; Gain X
+	// +1, Death Sense PE +2, as DeathMatchServer::applyMpLevelUp)
+	int special[CustomSoldierDef::kNumSpecial];
 	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
-		total += evaluateSpecialCost(s.special[i]);
+		special[i] = s.special[i];
+	static const char *gains[7] = {"Gain Strength", "Gain Perception",	"Gain Endurance",
+								   "Gain Charisma", "Gain Intelligence", "Gain Agility",
+								   "Gain Luck"};
+	for(const auto &id : s.perks) {
+		const PerkDef *perk = PerkDatabase::instance().findPerk(id);
+		string name = perk ? perk->name : id;
+		for(int i = 0; i < 7; i++)
+			if(name == gains[i])
+				special[i]--;
+		if(name == "Death Sense")
+			special[1] -= 2;
+	}
+	int total = 0;
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
+		if(special[i] < rules.min[i] || special[i] > rules.max[i])
+			return format("% must be %..% for this race", s_special_short[i], rules.min[i],
+						  rules.max[i]);
+		total += special[i];
+	}
+	if(total > rules.pool)
+		return format("SPECIAL uses % of % points", total, rules.pool);
+	return {};
+}
 
-	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
-		total += evaluateSkillCost(s.skills[i]);
+int mpCharacterValue(const CustomSoldierDef &s) {
+	// BOS.exe 0x607e20: race base (Mutant 5000, Robot 20000, Deathclaw 4000, Dog 250, else
+	// 1000) + trunc(sqrt(XP * 0.001) * 1000), the XP term halved for dogs. Skills, perks and
+	// SPECIAL cost nothing (the SPECIAL pool is fixed per race).
+	string race = toLowerStr(s.race);
+	int value = mpRaceRules(s.race).value * 10;
+	int xp_term = int(std::sqrt(double(max(0, s.xp)) * 0.001) * 1000.0);
+	if(race == "dog")
+		xp_term /= 2;
+	return value + xp_term;
+}
 
-	// Perks cost 250 points each; traits are balanced pros/cons (no surcharge).
-	total += (int)s.perks.size() * 250;
+int retailActorPoints(const string &race, int xp, int items_value_base) {
+	CustomSoldierDef def;
+	def.race = race;
+	def.xp = xp;
+	return (mpCharacterValue(def) + max(0, items_value_base)) / 10;
+}
 
-	total += evaluateWeaponCost(s.weapon_id);
-	total += evaluateArmourCost(s.armour_id);
-	int clamped_ammo = clamp(s.ammo_count, 0, 999);
-	total += clamped_ammo * evaluateAmmoUnitCost(s.ammo_id);
-
-	return max(100, total);
+int evaluatePointBuyCost(const CustomSoldierDef &s) {
+	// Retail character points = character value / 10 (Human 100 ... Robot 2000, plus the
+	// level term); the retail items (s.items) are priced by mpSoldierCost()
+	int total = mpCharacterValue(s) / 10;
+	// FreeFT gear ids of old .chr files without retail items
+	if(s.items.empty()) {
+		total += evaluateWeaponCost(s.weapon_id);
+		total += evaluateArmourCost(s.armour_id);
+		int clamped_ammo = clamp(s.ammo_count, 0, 999);
+		total += clamped_ammo * evaluateAmmoUnitCost(s.ammo_id);
+	}
+	return total;
 }
 
 bool saveChrFile(const string &path, const CustomSoldierDef &s) {
@@ -244,6 +266,39 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 	gear_node.addAttrib("armour_id", doc.own(s.armour_id));
 	gear_node.addAttrib("ammo_id", doc.own(s.ammo_id));
 	gear_node.addAttrib("ammo_count", clamp(s.ammo_count, 0, 999));
+	if(!s.items.empty()) {
+		string list;
+		for(const auto &item : s.items)
+			list += (list.empty() ? "" : ";") + item;
+		root.addAttrib("retail_items", doc.own(list));
+		auto ints = [&](const vector<int> &v) {
+			string out;
+			for(size_t n = 0; n < s.items.size(); n++)
+				out += (n ? ";" : "") + std::to_string(n < v.size() ? max(0, v[n]) : 0);
+			return out;
+		};
+		if(!s.item_counts.empty())
+			root.addAttrib("retail_counts", doc.own(ints(s.item_counts)));
+		if(!s.item_values.empty())
+			root.addAttrib("retail_values", doc.own(ints(s.item_values)));
+	}
+	if(s.xp > 0)
+		root.addAttrib("xp", s.xp);
+	if(s.hp_bonus > 0)
+		root.addAttrib("hp_bonus", s.hp_bonus);
+	if(s.skill_points > 0)
+		root.addAttrib("skill_points", s.skill_points);
+	if(s.perk_points > 0)
+		root.addAttrib("perk_points", s.perk_points);
+	if(s.levels_since_perk != 1)
+		root.addAttrib("levels_since_perk", s.levels_since_perk);
+	if(s.explicit_hands)
+		root.addAttrib("hands", doc.own(format("% %", s.hands[0], s.hands[1])));
+	if(!s.colors.empty())
+		root.addAttrib("colors", doc.own(s.colors));
+	if(s.color_picks[0] >= 0 || s.color_picks[1] >= 0 || s.color_picks[2] >= 0)
+		root.addAttrib("color_picks", doc.own(format("% % %", s.color_picks[0], s.color_picks[1],
+													 s.color_picks[2])));
 
 	auto res = doc.save(path);
 	if(!res) {
@@ -264,8 +319,42 @@ bool loadChrFile(const string &path, CustomSoldierDef &out) {
 	CXmlNode root = doc->child("character");
 	if(!root)
 		return false;
+	return loadChrNode(root, out);
+}
 
+bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
+	if(!root)
+		return false;
 	CustomSoldierDef loaded;
+	loaded.hp_bonus = clamp(root.tryAttrib<int>("hp_bonus", 0), 0, 999);
+	loaded.items = splitItemList(root.tryAttrib("retail_items", ""));
+	auto readInts = [&](const char *attrib, vector<int> &out) {
+		for(const auto &tok : splitItemList(root.tryAttrib(attrib, "")))
+			out.push_back(clamp(atoi(tok.c_str()), 0, 10000000));
+		if(out.size() > loaded.items.size())
+			out.resize(loaded.items.size());
+	};
+	readInts("retail_counts", loaded.item_counts);
+	readInts("retail_values", loaded.item_values);
+	loaded.xp = clamp(root.tryAttrib<int>("xp", 0), 0, 10000000);
+	loaded.skill_points = clamp(root.tryAttrib<int>("skill_points", 0), 0, 100000);
+	loaded.perk_points = clamp(root.tryAttrib<int>("perk_points", 0), 0, 50);
+	loaded.levels_since_perk = clamp(root.tryAttrib<int>("levels_since_perk", 1), 0, 50);
+	if(auto hands = root.tryAttrib("hands")) {
+		int h[2] = {-1, -1};
+		if(sscanf(string(hands).c_str(), "%d %d", &h[0], &h[1]) == 2) {
+			loaded.explicit_hands = true;
+			for(int i = 0; i < 2; i++)
+				loaded.hands[i] = h[i] >= 0 && h[i] < (int)loaded.items.size() ? h[i] : -1;
+		}
+	}
+	loaded.colors = root.tryAttrib("colors", "");
+	if(auto picks = root.tryAttrib("color_picks")) {
+		int p[3] = {-1, -1, -1};
+		if(sscanf(string(picks).c_str(), "%d %d %d", &p[0], &p[1], &p[2]) == 3)
+			for(int i = 0; i < 3; i++)
+				loaded.color_picks[i] = max(-1, p[i]);
+	}
 	if(auto a = root.tryAttrib("name"))
 		loaded.name = string(a);
 	if(auto a = root.tryAttrib("race"))
@@ -324,6 +413,155 @@ bool loadChrFile(const string &path, CustomSoldierDef &out) {
 
 	out = std::move(loaded);
 	return true;
+}
+
+void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
+	sr << s.name << s.race << s.actor_proto;
+	for(int v : s.special)
+		encodeInt(sr, v);
+	for(int v : s.skills)
+		encodeInt(sr, v);
+	encodeInt(sr, (int)s.traits.size());
+	for(const auto &t : s.traits)
+		sr << t;
+	encodeInt(sr, (int)s.perks.size());
+	for(const auto &p : s.perks)
+		sr << p;
+	sr << s.weapon_id << s.armour_id << s.ammo_id;
+	encodeInt(sr, s.ammo_count);
+	encodeInt(sr, (int)s.items.size());
+	for(const auto &item : s.items)
+		sr << item;
+	encodeInt(sr, s.xp);
+	encodeInt(sr, s.explicit_hands ? 1 : 0);
+	encodeInt(sr, s.hands[0]);
+	encodeInt(sr, s.hands[1]);
+	// Tag skills: level-up points raise a tagged skill by 2 (0x60fbc3)
+	encodeInt(sr, (int)s.tag_skills.size());
+	for(int t : s.tag_skills)
+		encodeInt(sr, t);
+	// Kit stack counts and unit values (mp13)
+	for(const auto *v : {&s.item_counts, &s.item_values}) {
+		int n = min((int)v->size(), (int)s.items.size());
+		encodeInt(sr, n);
+		for(int i = 0; i < n; i++)
+			encodeInt(sr, (*v)[i]);
+	}
+	// The review sheet's level-ups (fin22): HP from levels, unspent points, perk counter
+	encodeInt(sr, s.hp_bonus);
+	encodeInt(sr, s.skill_points);
+	encodeInt(sr, s.perk_points);
+	encodeInt(sr, s.levels_since_perk);
+}
+
+void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
+	auto clampStr = [](string &str, int max_len) {
+		if((int)str.size() > max_len)
+			str.resize(max_len);
+	};
+	CustomSoldierDef s;
+	sr >> s.name >> s.race >> s.actor_proto;
+	for(int &v : s.special)
+		v = clamp(decodeInt(sr), CustomSoldierDef::kMinSpecial, CustomSoldierDef::kMaxSpecial);
+	for(int &v : s.skills)
+		v = clamp(decodeInt(sr), CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
+	int num_traits = clamp(decodeInt(sr), 0, 2);
+	s.traits.resize(num_traits);
+	for(auto &t : s.traits) {
+		sr >> t;
+		clampStr(t, 64);
+	}
+	int num_perks = clamp(decodeInt(sr), 0, 32);
+	s.perks.resize(num_perks);
+	for(auto &p : s.perks) {
+		sr >> p;
+		clampStr(p, 64);
+	}
+	sr >> s.weapon_id >> s.armour_id >> s.ammo_id;
+	s.ammo_count = clamp(decodeInt(sr), 0, 999);
+	int num_items = decodeInt(sr);
+	if(num_items < 0 || num_items > CustomSoldierDef::kMaxItems)
+		num_items = 0;
+	s.items.resize(num_items);
+	for(auto &item : s.items) {
+		sr >> item;
+		clampStr(item, 128);
+	}
+	s.xp = clamp(decodeInt(sr), 0, 10000000);
+	s.explicit_hands = decodeInt(sr) != 0;
+	for(int &h : s.hands) {
+		h = decodeInt(sr);
+		if(h < 0 || h >= (int)s.items.size())
+			h = -1;
+	}
+	if(s.explicit_hands && s.hands[0] != -1 && s.hands[0] == s.hands[1])
+		s.hands[1] = -1;
+	int num_tags = clamp(decodeInt(sr), 0, 4);
+	for(int n = 0; n < num_tags; n++)
+		if(int t = decodeInt(sr); t >= 0 && t < 18 && !isOneOf(t, s.tag_skills))
+			s.tag_skills.push_back(t);
+	for(auto *v : {&s.item_counts, &s.item_values}) {
+		int n = decodeInt(sr);
+		if(n < 0 || n > (int)s.items.size())
+			n = 0;
+		v->resize(n);
+		for(int &x : *v)
+			x = clamp(decodeInt(sr), 0, 10000000);
+	}
+	s.hp_bonus = clamp(decodeInt(sr), 0, 999);
+	s.skill_points = clamp(decodeInt(sr), 0, 100000);
+	s.perk_points = clamp(decodeInt(sr), 0, 50);
+	s.levels_since_perk = clamp(decodeInt(sr), 0, 50);
+	clampStr(s.name, 32);
+	clampStr(s.race, 32);
+	clampStr(s.actor_proto, 64);
+	out = std::move(s);
+}
+
+SpriteColors soldierColors(const CustomSoldierDef &s) {
+	SpriteColors out = SpriteColors::fromString(s.colors);
+	const SpriteSegment segs[3] = {SpriteSegment::hair, SpriteSegment::skin, SpriteSegment::team};
+	const CSpan<SegmentColor> tables[3] = {retailHairColors(), retailSkinColors(),
+										   retailOtherColors()};
+	for(int i = 0; i < 3; i++)
+		if(s.color_picks[i] >= 0 && s.color_picks[i] < tables[i].size())
+			out[segs[i]] = tables[i][s.color_picks[i]];
+	return out;
+}
+
+int soldierMaxHitPoints(const CustomSoldierDef &s) {
+	return 15 + s.special[0] + 2 * s.special[2] + s.hp_bonus;
+}
+
+bool sameSoldierSheet(const CustomSoldierDef &a, const CustomSoldierDef &b) {
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		if(a.special[i] != b.special[i])
+			return false;
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+		if(a.skills[i] != b.skills[i])
+			return false;
+	auto sorted = [](vector<string> v) {
+		std::sort(v.begin(), v.end());
+		return v;
+	};
+	return a.race == b.race && sorted(a.perks) == sorted(b.perks) &&
+		   sorted(a.traits) == sorted(b.traits);
+}
+
+vector<string> splitItemList(Str list) {
+	vector<string> out;
+	string cur;
+	for(char c : list) {
+		if(c == ';') {
+			if(!cur.empty())
+				out.emplace_back(std::move(cur));
+			cur.clear();
+		} else
+			cur.push_back(c);
+	}
+	if(!cur.empty())
+		out.emplace_back(std::move(cur));
+	return out;
 }
 
 vector<string> listChrFiles(const string &dir) {
