@@ -2115,7 +2115,7 @@ void SinglePlayerMode::applyRetailRecruitStats(SoldierRPG &rpg, const RetailRecr
 	clampRacialStats(rpg);
 	retailInitSkills(rpg);
 	for(int k = 0; k < SoldierRPG::skill_count && k < retail::num_skills; k++)
-		rpg.skills[k] = clamp(rpg.skills[k] + rr.skill_bonus[k], 0, retail::skill_cap);
+		rpg.skills[k] += rr.skill_bonus[k]; // formula + bought (0x60f320, no clamp)
 	if(rr.xp > rpg.xp) {
 		rpg.xp = rr.xp;
 		rpg.level = max(rpg.level, retail::levelForXP(rr.xp));
@@ -2670,7 +2670,7 @@ bool SinglePlayerMode::choosePerk(const string &perk_name, int tag_skill) {
 		retailPerkSkillBonus(perk_name, kd);
 		for(int k = 0; k < retail::num_skills; k++)
 			if(kd[k])
-				rpg->skills[k] = clamp(rpg->skills[k] + kd[k], 0, retail::skill_cap);
+				rpg->skills[k] += kd[k]; // ui24: 0x60f320 does not clamp
 	}
 
 	auto refreshActorHP = [&]() {
@@ -2740,7 +2740,7 @@ bool SinglePlayerMode::choosePerk(const string &perk_name, int tag_skill) {
 			lowest_idx = (int)SkillId::small_guns;
 		if(tag_skill >= 0 && tag_skill < SoldierRPG::skill_count && !isTagSkill(*rpg, tag_skill))
 			lowest_idx = tag_skill;
-		rpg->skills[lowest_idx] = min(300, rpg->skills[lowest_idx] + 20);
+		rpg->skills[lowest_idx] += retail::tag_bonus; // ui24: a tag is +20 in 0x60f320, no clamp
 		if(!isTagSkill(*rpg, lowest_idx))
 			rpg->tag_skills.push_back(lowest_idx);
 		pushToast(string("Tag! boosted ") + SoldierRPG::skillName(lowest_idx) + " (+20)!");
@@ -2799,7 +2799,7 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		for(int i = 0; i < 7; i++)
 			*stats[i] += sign * sd[i];
 		for(int k = 0; k < retail::num_skills; k++)
-			rpg->skills[k] = clamp(rpg->skills[k] + sign * kd[k], 0, retail::skill_cap);
+			rpg->skills[k] += sign * kd[k]; // ui24: 0x60f320 does not clamp
 		clampRacialStats(*rpg);
 		retailRebaseSkills(*rpg, old_special);
 		recalcMaxAP(*rpg);
@@ -2836,7 +2836,7 @@ bool SinglePlayerMode::toggleTrait(const string &trait_name) {
 		rpg->aim_zone = 0;
 		m_aim_zone = 0;
 	} else if(trait_name == "Ham Fisted") {
-		rpg->skills[(int)SkillId::unarmed] = min(300, rpg->skills[(int)SkillId::unarmed] + 20);
+		rpg->skills[(int)SkillId::unarmed] += retail::tag_bonus; // ui24: no clamp (0x60f320)
 		if(!isTagSkill(*rpg, (int)SkillId::unarmed))
 			rpg->tag_skills.push_back((int)SkillId::unarmed);
 	}
@@ -7146,7 +7146,7 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 				inv.remove(entry_id, 1);
 				int gain = retailBookGain(retailBoughtSkillPoints(rpg, book.skill_idx),
 										  hasPerkName(rpg, "Comprehension"));
-				rpg.skills[book.skill_idx] = min(300, rpg.skills[book.skill_idx] + gain);
+				rpg.skills[book.skill_idx] += gain; // ui24: 0x5c06c0 has no 300 cap
 				pushToast(string("Read ") + book.display_name + ": +" + std::to_string(gain) + " " +
 						  SoldierRPG::skillName(book.skill_idx) + "!");
 				return true;
@@ -10312,7 +10312,7 @@ bool SinglePlayerMode::useRetailItem(Actor *actor, const Item &item, bool &handl
 		// the skill's bought points, x1.5 Comprehension; the book is used up even at +0.
 		int gain =
 			retailBookGain(retailBoughtSkillPoints(*rpg, skill), hasPerkName(*rpg, "Comprehension"));
-		rpg->skills[skill] = min(retail::skill_cap, rpg->skills[skill] + gain);
+		rpg->skills[skill] += gain; // ui24: 0x5c06c0 has no 300 cap
 		pushToast("Read " + proto.name + ": +" + std::to_string(gain) + " " +
 				  SoldierRPG::skillName(skill) + "!");
 		return true;

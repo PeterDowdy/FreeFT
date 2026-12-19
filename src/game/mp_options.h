@@ -41,6 +41,10 @@ const vector<CustomSoldierDef> &mpPremadePool();
 const vector<string> &mpStoreItems();
 // Pool soldier with the same sheet, or nullptr (net.customChars off allows only these)
 const CustomSoldierDef *findPremade(const CustomSoldierDef &);
+// ui24: a portrait a sheet may carry: one of the retail creator's choices for its race and sex
+// (0x45b650) or a premade's own (its .chr Display Name); anything else (or none) becomes the
+// creator's default (mpDefaultPortrait). The server applies it to every received sheet.
+string mpValidPortrait(const CustomSoldierDef &);
 
 // MP store category of a retail item path: the folder under entities/items/ or
 // entities/weapons/ (Ammo, Armor, Drinks, Drugs, Enhancers, Food, Pistols, Rifles, ...)

@@ -987,6 +987,21 @@ static void drawScaledText(Canvas2D &out, const Font &font, float2 pos, float sc
 // with tag lamps and the TAGS counter; the info paper (name + description of the last clicked
 // stat / skill / trait); portrait and sprite wells with ArrowL / ArrowR; HAIR / SKIN / OTHER
 // swatches; the Tough Guy check box; DONE / CANCEL with the char_* validation messages.
+// The portrait widget 0x4bbb30 (75 x 100): gui/char/<portrait> centred in it at its own size
+// (0x4bc7d0: ((w - image w) / 2, (h - image h) / 2)); retail shows it as a green hologram
+static void drawRetailPortrait(Canvas2D &out, IRect rect, const string &portrait) {
+	auto tex = portrait.empty() ? PVImageView() : res::getGuiTexture(("char/" + portrait).c_str());
+	if(!tex)
+		tex = res::getGuiTexture("char/no_char"); // 0x4d3fa7
+	if(!tex)
+		return;
+	int2 size = tex->size().xy();
+	int2 pos = rect.min() + (rect.size() - size) / 2;
+	out.setMaterial({tex, IColor(FColor(0.55f, 1.0f, 0.45f, 1.0f)), SimpleBlendingMode::normal});
+	out.addFilledRect(FRect(float2(pos), float2(pos + size)));
+	out.setMaterial({});
+}
+
 class CharCreateDialog : public ui::Window {
   public:
 	enum {
@@ -1021,15 +1036,12 @@ class CharCreateDialog : public ui::Window {
 		(int)SkillId::barter,		  (int)SkillId::gambling,	(int)SkillId::outdoorsman,
 	};
 
-	// Layout (back/CharCreate.zar pixels)
-	static int statRowY(int i) { return 40 + i * 32; }
-	static int traitRowY(int i) { return 349 + (i % 8) * 12; }
-	static int skillRowY(int i) { return 69 + i * 10; }
-	static IRect portraitRect() { return IRect(660, 32, 740, 137); }
-	static IRect spriteRect() { return IRect(660, 163, 740, 268); }
+	// Layout: game::char_create_layout (ui24, decoded from the WCharacter create-mode builders)
+	static IRect portraitRect() { return game::char_create_layout::portrait(); }
+	static IRect spriteRect() { return game::char_create_layout::sprite(); }
 	// Retail WPullDownColorList rects (0x45cd07 / 0x45cfbd / 0x45d23b): 650..672 x 285 + 31 i;
 	// labels at 681..781
-	static IRect colorPickerRect(int i) { return IRect(650, 285 + 31 * i, 672, 311 + 31 * i); }
+	static IRect colorPickerRect(int i) { return game::char_create_layout::colorPicker(i); }
 	static constexpr game::SpriteSegment s_color_segs[3] = {
 		game::SpriteSegment::hair, game::SpriteSegment::skin, game::SpriteSegment::team};
 	static CSpan<game::SegmentColor> colorTable(int i) {
@@ -1081,44 +1093,42 @@ class CharCreateDialog : public ui::Window {
 		for(auto &b : {m_name_btn, m_age_btn, m_sex_btn, m_race_btn})
 			attach(b);
 
+		namespace L = game::char_create_layout;
 		for(int i = 0; i < 7; i++) {
-			int y = statRowY(i);
-			attach(make_shared<HotArea>(IRect(4, y, 132, y + 22), id_stat_info + i));
-			attach(makeArtButton(int2(136, y + 1), "btn/splus_up", "btn/splus_dn", id_stat + 1 + i * 2));
-			attach(makeArtButton(int2(136, y + 12), "btn/sminus_up", "btn/sminus_dn", id_stat + i * 2));
+			// the label and rating text widgets select the stat (0x45b5f0)
+			attach(make_shared<HotArea>(IRect(L::specialLabel(i).x(), L::specialLabel(i).y(),
+											  L::specialRating(i).ex(), L::specialRating(i).ey()),
+										id_stat_info + i));
+			attach(makeArtButton(L::specialPlusPos(i), "btn/splus_up", "btn/splus_dn", id_stat + 1 + i * 2));
+			attach(makeArtButton(L::specialMinusPos(i), "btn/sminus_up", "btn/sminus_dn", id_stat + i * 2));
 		}
 
 		for(int i = 0; i < 16; i++) {
-			int y = traitRowY(i);
-			int2 lamp = i < 8 ? int2(10, y) : int2(279, y);
-			m_trait_btns[i] = makeArtButton(lamp, "btn/tag_up", "btn/tag_dn", id_trait + i,
+			m_trait_btns[i] = makeArtButton(L::traitLampPos(i), "btn/tag_up", "btn/tag_dn", id_trait + i,
 											ImageButton::mode_toggle);
 			attach(m_trait_btns[i]);
-			int x0 = i < 8 ? 30 : 152;
-			m_trait_info[i] = make_shared<HotArea>(IRect(x0, y - 1, x0 + 120, y + 12), id_trait_info + i);
+			m_trait_info[i] = make_shared<HotArea>(L::traitRow(i), id_trait_info + i);
 			attach(m_trait_info[i]);
 		}
 
 		for(int i = 0; i < 18; i++) {
-			int y = skillRowY(i);
-			m_tag_btns[i] = makeArtButton(int2(309, y), "btn/tag_up", "btn/tag_dn", id_tag + i,
+			m_tag_btns[i] = makeArtButton(L::skillTagPos(i), "btn/tag_up", "btn/tag_dn", id_tag + i,
 										  ImageButton::mode_toggle);
 			attach(m_tag_btns[i]);
-			attach(make_shared<HotArea>(IRect(334, y, 576, y + 10), id_skill_info + i));
+			attach(make_shared<HotArea>(L::skillRow(i), id_skill_info + i));
 		}
 
-		IRect pr = portraitRect(), sr = spriteRect();
-		attach(makeArtButton(int2(622, pr.y() + 69), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_port_prev));
-		attach(makeArtButton(int2(752, pr.y() + 69), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_port_next));
-		attach(makeArtButton(int2(622, sr.y() + 63), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_rot_prev));
-		attach(makeArtButton(int2(752, sr.y() + 63), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_rot_next));
+		attach(makeArtButton(L::portraitArrowLPos(), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_port_prev));
+		attach(makeArtButton(L::portraitArrowRPos(), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_port_next));
+		attach(makeArtButton(L::spriteArrowLPos(), "btn/ArrowL_Up", "btn/ArrowL_Dn", id_rot_prev));
+		attach(makeArtButton(L::spriteArrowRPos(), "btn/ArrowR_Up", "btn/ArrowR_Dn", id_rot_next));
 
-		m_tough_btn = makeArtButton(int2(639, 400), "btn/check_up", "btn/check_dn", id_tough,
+		m_tough_btn = makeArtButton(L::toughGuyPos(), "btn/check_up", "btn/check_dn", id_tough,
 									ImageButton::mode_toggle);
 		attach(m_tough_btn);
 
-		attach(makeSmallButton(int2(320, 441), locale::get("genericGui_done", "DONE"), id_done));
-		attach(makeSmallButton(int2(451, 441), locale::get("genericGui_cancel", "CANCEL"), id_cancel));
+		attach(makeSmallButton(L::donePos(), locale::get("genericGui_done", "DONE"), id_done));
+		attach(makeSmallButton(L::cancelPos(), locale::get("genericGui_cancel", "CANCEL"), id_cancel));
 
 		for(int i = 0; i < 3; i++)
 			attach(make_shared<HotArea>(colorPickerRect(i), id_color + i));
@@ -1158,6 +1168,12 @@ class CharCreateDialog : public ui::Window {
 			if(hasTraitSlot(t) && m_selected_traits.size() < 2)
 				m_selected_traits.push_back(t);
 		m_tag_skills = def.tag_skills;
+		// 0x45d690: the character's own portrait if the list has it, else the first entry
+		m_portrait_idx = 0;
+		auto ports = portraitList();
+		for(int n = 0; n < (int)ports.size(); n++)
+			if(ports[n] == def.portrait)
+				m_portrait_idx = n;
 		m_colors = game::soldierColors(def);
 		for(int i = 0; i < 3; i++) {
 			m_color_pick[i] = def.color_picks[i];
@@ -1369,25 +1385,29 @@ class CharCreateDialog : public ui::Window {
 		};
 
 		// SPECIAL rows: stencil label, odometer, rating word (red outside the racial range)
+		namespace L = game::char_create_layout;
+		auto drumRect = [](int2 pos) { return IRect(pos, pos + int2(32, 22)); };
 		static const char *short_names[7] = {"ST", "PE", "EN", "CH", "IN", "AG", "LK"};
 		for(int i = 0; i < 7; i++) {
-			int y = statRowY(i);
-			stencil30.draw(out, FRect(4, y - 2, 36, y + 24),
+			stencil30.draw(out, FRect(L::specialLabel(i)),
 						   {gold, ColorId::black, HAlign::center, VAlign::center}, short_names[i]);
-			drawCounter(IRect(40, y, 72, y + 22), special[i]);
+			drawCounter(drumRect(L::specialDrumPos(i)), special[i]);
 			bool bad = m_stats[i] < race.stat_min[i] || m_stats[i] > race.stat_max[i];
-			drawScaledText(out, font, float2(77, y + 6), small,
+			IRect rr = L::specialRating(i);
+			drawScaledText(out, font, float2(rr.x(), rr.y() + 5), small,
 						   {bad ? red : green, ColorId::black}, specialRatingWord(special[i]));
 		}
 		(res::retailFonts() ? stencil30 : stencil) // retail: fnt_large like the SPECIAL labels
-			.draw(out, FRect(8, 278, 104, 302), {gold, ColorId::black, HAlign::left, VAlign::center},
+			.draw(out, FRect(L::charPointsLabel()), {gold, ColorId::black, HAlign::left, VAlign::center},
 				  toUpper(locale::get("name_charPoints", "Char Pts:")));
-		drawCounter(IRect(108, 279, 143, 301), pointsLeft());
+		drawCounter(drumRect(L::charPointsDrumPos()), pointsLeft());
 
-		// Hit Points CRT and the derived statistics CRT
-		drawScaledText(out, font, float2(170, 46), small, green_left,
-					   format("% %/%", locale::get("name_maxHitPoints", "Hit Points"), derived.max_hp,
-							  derived.max_hp));
+		// Hit Points CRT and the derived statistics CRT (0x460e90, as the review sheet)
+		auto lineAt = [&](IRect r, const string &text, int dx = 0) {
+			drawScaledText(out, font, float2(r.x() + dx, r.y() - 1), small, green_left, text);
+		};
+		lineAt(L::statusLine(0), format("% %/%", locale::get("name_maxHitPoints", "Hit Points"),
+										derived.max_hp, derived.max_hp));
 		int dmg_res = derived.resist[0];
 		struct DerivedRow {
 			const char *label;
@@ -1407,35 +1427,35 @@ class CharCreateDialog : public ui::Window {
 			{"Perk rate", toString(derived.perk_rate)},
 		};
 		for(int n = 0; n < arraySize(rows); n++) {
-			float y = 172.0f + n * 11.0f;
-			drawScaledText(out, font, float2(170, y), small, green_left, rows[n].label);
-			drawScaledText(out, font, float2(250, y), small, green_left, rows[n].value);
+			lineAt(L::derivedRow(n), rows[n].label);
+			lineAt(L::derivedRow(n), rows[n].value, L::derived_value_dx);
 		}
 
-		// OPTIONAL TRAITS
-		stencil30.draw(out, FRect(30, 318, 270, 344), {gold, ColorId::black, HAlign::center, VAlign::center},
+		// OPTIONAL TRAITS (0x463e40)
+		stencil30.draw(out, FRect(L::traitsTitle()), {gold, ColorId::black, HAlign::center, VAlign::center},
 					   toUpper(locale::get("name_otraits", "Optional Traits")));
 		auto traits = raceTraits();
 		for(int i = 0; i < (int)traits.size() && i < 16; i++) {
 			string label = locale::get(("short_" + retailLocaleStem(traits[i])).c_str(), traits[i].c_str());
-			int x = i < 8 ? 32 : 154;
-			drawScaledText(out, font, float2(x, traitRowY(i)), small,
+			IRect tr = L::traitRow(i);
+			drawScaledText(out, font, float2(tr.x(), tr.y()), small,
 						   {hasTrait(traits[i]) ? Color(255, 255, 255) : green, ColorId::black}, label);
 		}
 
-		// SKILLS with the TAGS counter
-		stencil30.draw(out, FRect(322, 38, 420, 62), {gold, ColorId::black, HAlign::left, VAlign::center},
+		// SKILLS with the TAGS counter (0x4624c0)
+		stencil30.draw(out, FRect(L::skillsTitle()), {gold, ColorId::black, HAlign::left, VAlign::center},
 					   toUpper(locale::get("name_skills", "Skills")));
-		drawCounter(IRect(488, 40, 516, 62), max(0, maxTagSkills() - (int)m_tag_skills.size()));
-		stencil30.draw(out, FRect(528, 38, 590, 62), {gold, ColorId::black, HAlign::left, VAlign::center},
-					   "TAGS");
+		drawCounter(drumRect(L::tagsDrumPos()), max(0, maxTagSkills() - (int)m_tag_skills.size()));
+		stencil30.draw(out, FRect(L::tagsLabel()), {gold, ColorId::black, HAlign::left, VAlign::center},
+					   toUpper(locale::get("short_tagSkills", "Tags")));
 		for(int i = 0; i < 18; i++) {
 			int sk = s_tag_skill_ids[i];
 			Color c = isSkillTagged(sk) ? Color(255, 255, 255) : green;
-			drawScaledText(out, font, float2(338, skillRowY(i) - 1), small, {c, ColorId::black},
+			IRect row = L::skillRow(i);
+			drawScaledText(out, font, float2(row.x(), row.y() - 1), small, {c, ColorId::black},
 						   skillLabel(sk));
-			drawScaledText(out, font, float2(536, skillRowY(i) - 1), small, {c, ColorId::black},
-						   stdFormat("%d%%", rpg.skills[sk]));
+			drawScaledText(out, font, float2(row.x() + L::skill_value_dx, row.y() - 1), small,
+						   {c, ColorId::black}, stdFormat("%d%%", rpg.skills[sk]));
 		}
 
 		drawInfoPaper(out);
@@ -1449,22 +1469,24 @@ class CharCreateDialog : public ui::Window {
 			drawColorSwatch(out, pr.min(), colorTable(i)[m_color_idx[i]]);
 			// retail 03_char_create: fnt_medium in a pale gold
 			res::getFont(res::retailFonts() ? "bos_medium" : "transformers_30")
-				.draw(out, FRect(681, pr.y() - 2, 790, pr.y() + 24),
+				.draw(out, FRect(L::colorLabel(i)),
 					  {res::retailFonts() ? Color(225, 200, 120) : gold, ColorId::black, HAlign::left,
 					   VAlign::center},
 					  locale::get(swatch_keys[i], swatch_defs[i]));
 		}
-		if(!m_mp)
-			drawCrtText(out, res::getFont(res::retailFonts() ? "bos_lite" : "liberation_16"), 668, 401,
+		if(!m_mp) {
+			IRect tl = L::toughGuyLabel(m_tough_btn->size());
+			drawCrtText(out, res::getFont(res::retailFonts() ? "bos_lite" : "liberation_16"), tl.x(),
+						tl.y() + 1,
 						Color(165, 160, 150), // retail: small grey label (fnt_lite)
 						locale::get("option_toughGuy", "Tough Guy"));
+		}
 
 		drawPortraitAndPreview(out);
-		if(m_mp) { // retail MP: the character value under the portrait ("100 Pts.")
+		if(m_mp) { // retail MP: the character value in the portrait's bottom 14 px (0x4bcd10(1))
 			const game::CustomSoldierDef def = buildMpSoldier();
-			string pts = format("% Pts.", game::mpRaceRules(def.race).value);
-			IRect pr = portraitRect();
-			font.draw(out, FRect(pr.x() - 10, pr.ey() - 16, pr.ex() + 10, pr.ey()),
+			string pts = format("% %", game::mpRaceRules(def.race).value, locale::get("name_points", "Pts."));
+			font.draw(out, FRect(L::pointsLine()),
 					  {Color(170, 255, 140), ColorId::black, HAlign::center, VAlign::center}, pts);
 		}
 		drawColorList(out);
@@ -1518,14 +1540,15 @@ class CharCreateDialog : public ui::Window {
 		} else {
 			return;
 		}
+		// Info panel 0x4ba380 at (0x131, 0x105): title (12, 9, 287, 39), text (10, 47, 158, 172)
+		namespace L = game::char_create_layout;
 		const Color ink(40, 30, 16);
-		res::getFont("transformers_30").draw(out, FRect(316, 266, 580, 294),
+		res::getFont("transformers_30").draw(out, FRect(L::infoTitle()),
 											 {ink, ColorId::transparent, HAlign::left, VAlign::center},
 											 toUpper(title));
-		out.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		out.addFilledRect(FRect(316, 296, 586, 297), FColor(0.16f, 0.12f, 0.06f, 0.8f));
-		out.setMaterial({});
-		drawWrappedText(out, res::getFont("liberation_16"), 318.0f, 302.0f, 262.0f, 17.0f, ink, desc);
+		IRect t = L::infoText();
+		drawWrappedText(out, res::getFont("liberation_16"), float(t.x()), float(t.y()), float(t.width()),
+						17.0f, ink, desc);
 	}
 
 	void showError(const string &msg) {
@@ -1616,44 +1639,20 @@ class CharCreateDialog : public ui::Window {
 										  name) != m_selected_traits.end();
 	}
 
-	// Portrait choices: the retail MP portrait sets per race/sex (gui/char/mp_*), humans also
-	// get the CORE_prefab initiates. Retail's own SP list is not documented.
+	// Portrait choices (ui24): the retail creator's tables for the race and sex (0x45b650:
+	// tables/male.txt, female.txt, supermutants.txt, ghouls.txt, deathclaws.txt, robots.txt,
+	// dog.txt), in SP (flags 0x11) and MP (0x51) alike
 	vector<string> portraitList() const {
-		string race = s_race_ids[m_race_idx];
-		vector<string> out;
-		auto add = [&](const char *prefix, int first, int last, bool two_digits = true) {
-			for(int n = first; n <= last; n++)
-				out.push_back(two_digits ? stdFormat("%s%02d", prefix, n) : stdFormat("%s%d", prefix, n));
-		};
-		if(race == "human") {
-			if(m_female) {
-				out = {"CORE_prefab4", "CORE_prefab5"};
-				add("mp_hf", 1, 16);
-			} else {
-				out = {"CORE_prefab1", "CORE_prefab2", "CORE_prefab3"};
-				add("mp_hm", 1, 16);
-			}
-		} else if(race == "super_mutant") {
-			add("mp_sm", 1, 5);
-		} else if(race == "ghoul") {
-			add("mp_go", 1, 6);
-		} else if(race == "deathclaw") {
-			out = {"mp_dc02", "mp_dc04"};
-		} else if(race == "robot") {
-			add("mp_robby", 1, 2, false);
-		} else if(race == "dog") {
-			add("mp_dg", 1, 1);
-		}
 		vector<string> valid;
-		for(auto &name : out)
-			if(res::getGuiTexture(("char/" + name).c_str()))
+		for(const char *name : game::retailPortraitList(s_race_ids[m_race_idx], m_female))
+			if(res::getGuiTexture(format("char/%", name).c_str()))
 				valid.push_back(name);
 		return valid;
 	}
 	string portraitName() const {
 		auto list = portraitList();
 		if(list.empty())
-			return m_female ? "mp_hf01" : "CORE_prefab1";
+			return game::mpDefaultPortrait(s_race_ids[m_race_idx], m_female);
 		return list[clamp(m_portrait_idx, 0, (int)list.size() - 1)];
 	}
 	string actorProtoName() const {
@@ -1698,13 +1697,8 @@ class CharCreateDialog : public ui::Window {
 	}
 
 	void drawPortraitAndPreview(Canvas2D &out) const {
-		IRect pr = portraitRect(), sr = spriteRect();
-		// Retail shows the portrait as a green hologram
-		if(auto tex = res::getGuiTexture(("char/" + portraitName()).c_str())) {
-			out.setMaterial({tex, IColor(FColor(0.55f, 1.0f, 0.45f, 1.0f)), SimpleBlendingMode::normal});
-			out.addFilledRect(FRect(pr));
-			out.setMaterial({});
-		}
+		IRect sr = spriteRect();
+		drawRetailPortrait(out, portraitRect(), portraitName());
 
 		// Rotating sprite preview: idle (stand, unarmed) frame of the race's actor sprite
 		const auto &proto = getProto(actorProtoName(), ProtoId::actor);
@@ -1796,6 +1790,7 @@ class CharCreateDialog : public ui::Window {
 			def.skills[i] = rpg.skills[i];
 		for(int i = 0; i < 3; i++)
 			def.color_picks[i] = m_color_pick[i];
+		def.portrait = portraitName(); // the actor's portrait (0x45ecb0 / 0x45ed80 -> attribute 4)
 		return def;
 	}
 
@@ -2111,7 +2106,9 @@ class MpCharSheetDialog : public ui::Window {
 							locale::get(("desc_" + stem).c_str(), ""));
 		}
 
-		// Right column: the sprite and the character value under the portrait
+		// Right column: the portrait (0x4bbb30, ui24), the sprite and the character value in the
+		// portrait's bottom 14 px
+		drawRetailPortrait(out, L::portrait(), game::soldierPortrait(def));
 		drawSprite(out, L::sprite());
 		font.draw(out, FRect(L::pointsLine()), {Color(170, 255, 140), ColorId::black, HAlign::center,
 												VAlign::center},
