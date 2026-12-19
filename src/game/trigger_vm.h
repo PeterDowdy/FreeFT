@@ -199,6 +199,9 @@ class TriggerVM {
 	// Damaged / destroyed / switched-off breakables by rounded position (saved with the state:
 	// the world is rebuilt from the map on load): hit points, script state
 	std::map<std::array<int, 3>, std::pair<int, int>> m_breakable_states;
+	// Light entities switched by Set Object Script State (tag -> on), saved: the world's
+	// lights are rebuilt from the map on load
+	std::map<string, int> m_light_states;
 	void recordBreakables(World &world);
 	void restoreBreakables(World &world);
 	string m_pending_movie;

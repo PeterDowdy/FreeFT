@@ -718,6 +718,8 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 	file << "  <campaign_days>" << state.campaign_days << "</campaign_days>\n";
 	file << "  <campaign_hours>" << state.campaign_hours << "</campaign_hours>\n";
 	file << "  <campaign_minutes>" << state.campaign_minutes << "</campaign_minutes>\n";
+	if(state.campaign_ms > 0)
+		file << "  <campaign_ms>" << state.campaign_ms << "</campaign_ms>\n";
 	file << "  <world_map_return_x>" << state.world_map_return_x << "</world_map_return_x>\n";
 	file << "  <world_map_return_y>" << state.world_map_return_y << "</world_map_return_y>\n";
 	if(!state.seen_special_encounters.empty()) {
@@ -879,6 +881,12 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "    <vehicle_cannon_ammo>" << state.world_delta.vehicle_cannon_ammo
 				 << "</vehicle_cannon_ammo>\n";
 		}
+		if(state.world_delta.ground_items_saved) {
+			file << "    <ground_items_saved>1</ground_items_saved>\n";
+			for(const auto &g : state.world_delta.ground_items)
+				file << "    <ground_item>" << g.pos.x << " " << g.pos.y << " " << g.pos.z << "|"
+					 << g.count << "|" << xmlEscape(g.key) << "</ground_item>\n";
+		}
 		for(const auto &m : state.world_delta.placed_mines) {
 			file << "    <placed_mine>" << m.pos.x << " " << m.pos.y << " " << m.pos.z << " "
 				 << m.owner_faction << " " << m.radius << " " << m.damage << " "
@@ -1028,6 +1036,20 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				parseIntStrict(val, loaded.world_delta.vehicle_hp);
 			} else if(extractXmlTag(line, "vehicle_cannon_ammo", val)) {
 				parseIntStrict(val, loaded.world_delta.vehicle_cannon_ammo);
+			} else if(extractXmlTag(line, "ground_items_saved", val)) {
+				loaded.world_delta.ground_items_saved = val == "1";
+			} else if(extractXmlTag(line, "ground_item", val)) {
+				size_t s1 = val.find('|');
+				size_t s2 = s1 == string::npos ? s1 : val.find('|', s1 + 1);
+				if(s2 != string::npos && s2 + 1 < val.size()) {
+					WorldDeltaState::GroundItem g;
+					std::istringstream iss(val.substr(0, s1));
+					if(iss >> g.pos.x >> g.pos.y >> g.pos.z &&
+					   parseIntStrict(val.substr(s1 + 1, s2 - s1 - 1), g.count) && g.count > 0) {
+						g.key = val.substr(s2 + 1);
+						loaded.world_delta.ground_items.push_back(std::move(g));
+					}
+				}
 			} else if(extractXmlTag(line, "placed_mine", val)) {
 				std::istringstream iss(val);
 				PlacedMine mine;
@@ -1250,6 +1272,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			parseIntStrict(val, loaded.campaign_hours);
 		} else if(extractXmlTag(line, "campaign_minutes", val)) {
 			parseIntStrict(val, loaded.campaign_minutes);
+		} else if(extractXmlTag(line, "campaign_ms", val)) {
+			parseIntStrict(val, loaded.campaign_ms);
+			loaded.campaign_ms = clamp(loaded.campaign_ms, 0, 59999);
 		} else if(extractXmlTag(line, "world_map_return_x", val)) {
 			parseFloatStrict(val, loaded.world_map_return_x);
 		} else if(extractXmlTag(line, "world_map_return_y", val)) {
@@ -2213,7 +2238,8 @@ float SinglePlayerMode::mpHitLightFactor(const World &world, const SoldierRPG *s
 
 i64 SinglePlayerMode::retailClock() const {
 	const auto &cs = campaignState();
-	return retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes);
+	return retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes) +
+		   clamp(cs.campaign_ms, 0, 59999);
 }
 
 float SinglePlayerMode::lightAt(const Entity *entity) const {
@@ -3150,6 +3176,27 @@ bool SinglePlayerMode::takeFromVehicleTrunk(int trunk_idx) {
 	trunk.erase(trunk.begin() + trunk_idx);
 	pushToast("Took " + label + " from vehicle trunk.");
 	return true;
+}
+
+void addCampaignClockMs(CampaignState &state, i64 calendar_ms) {
+	if(calendar_ms <= 0)
+		return;
+	i64 ms = i64(state.campaign_ms) + calendar_ms;
+	state.campaign_ms = int(ms % 60000);
+	i64 minutes = i64(state.campaign_minutes) + ms / 60000;
+	state.campaign_minutes = int(minutes % 60);
+	i64 hours = i64(state.campaign_hours) + minutes / 60;
+	state.campaign_hours = int(hours % 24);
+	state.campaign_days += int(hours / 24);
+}
+
+void SinglePlayerMode::advanceMissionClockRaw(i64 raw) {
+	addCampaignClockMs(campaignState(), raw * retail_clock_calendar_scale);
+}
+
+void SinglePlayerMode::advanceMissionClockTurnPass(int groups) {
+	// BOS.exe 0x5074ee / 0x507820: one add per turn pass, whatever groups were skipped
+	advanceMissionClockRaw(retailTurnPassClockRaw(groups));
 }
 
 void SinglePlayerMode::advanceCampaignMinutes(int minutes) {
@@ -4390,6 +4437,7 @@ void SinglePlayerMode::endTurn() {
 		for(const auto &cand : candidates)
 			m_enemy_turn_queue.push_back(cand.ref);
 
+		advanceMissionClockTurnPass(squadTurnGroups());
 		if(m_enemy_turn_queue.empty()) {
 			refillSquadAP();
 			pushToast("No nearby enemies - AP Refilled!");
@@ -4431,6 +4479,7 @@ void SinglePlayerMode::endTurn() {
 
 		m_itb_unified_idx++;
 		advanceITBUnifiedTurn();
+		advanceMissionClockTurnPass((int)m_itb_unified_queue.size());
 		return;
 	}
 
@@ -4465,6 +4514,13 @@ bool SinglePlayerMode::isActiveEnemyTurnEntity(EntityRef ref) const {
 		if(m_enemy_turn_queue[i] == ref)
 			return true;
 	return false;
+}
+
+int SinglePlayerMode::squadTurnGroups() const {
+	int groups = 1;
+	for(int i = 0; i < (int)m_enemy_turn_queue.size(); groups++)
+		i = max(i + 1, enemyGroupEnd(i));
+	return groups;
 }
 
 int SinglePlayerMode::enemyGroupEnd(int start) const {
@@ -6556,6 +6612,8 @@ void SinglePlayerMode::saveWorldDelta() {
 	delta.container_deltas.clear();
 	delta.inactive_trigger_positions.clear();
 	delta.xpflag_entities.assign(m_xpflag_entities.begin(), m_xpflag_entities.end());
+	delta.ground_items.clear();
+	delta.ground_items_saved = true;
 
 	auto client_it = m_clients.find(0);
 	if(client_it != m_clients.end()) {
@@ -6592,6 +6650,10 @@ void SinglePlayerMode::saveWorldDelta() {
 		} else if(const Trigger *trigger = m_world.refEntity<Trigger>(n)) {
 			if(!trigger->isActive())
 				delta.inactive_trigger_positions.push_back(roundPos(trigger->pos()));
+		} else if(const ItemEntity *ground = m_world.refEntity<ItemEntity>(n)) {
+			if(!ground->item().isDummy() && ground->count() > 0 && !ground->item().id().empty())
+				delta.ground_items.push_back(
+					{savedItemKey(ground->item()), ground->count(), ground->pos()});
 		}
 	}
 	delta.trigger_vm_state = m_trigger_vm.serializeState();
@@ -6680,6 +6742,20 @@ int SinglePlayerMode::applyWorldDelta() {
 		for(const auto &kv : cd.items)
 			if(auto item = parseSavedItem(kv.first); item && kv.second > 0)
 				cinv.add(*item, kv.second);
+	}
+
+	// Ground items: the map's are replaced by the saved ones (after the container deltas, which
+	// refer to entity indices of the map)
+	if(delta.ground_items_saved) {
+		vector<EntityRef> old_items;
+		for(int n = 0; n < m_world.entityCount(); n++)
+			if(const ItemEntity *ground = m_world.refEntity<ItemEntity>(n))
+				old_items.push_back(ground->ref());
+		for(const EntityRef &ref : old_items)
+			m_world.removeEntity(ref);
+		for(const auto &g : delta.ground_items)
+			if(auto item = parseSavedItem(g.key); item && g.count > 0)
+				m_world.addNewEntity<ItemEntity>(g.pos, *item, g.count);
 	}
 
 	for(int n = 0; n < m_world.entityCount(); n++) {
@@ -6773,6 +6849,8 @@ int SinglePlayerMode::applyWorldDelta() {
 	delta.vehicle_hp = 0;
 	delta.vehicle_cannon_ammo = -1;
 	delta.placed_mines.clear();
+	delta.ground_items.clear();
+	delta.ground_items_saved = false;
 	return restored_dead_enemies;
 }
 
@@ -7333,6 +7411,16 @@ void SinglePlayerMode::tick(double time_diff) {
 	updateCombatState(time_diff);
 	updateAutoAttacks(time_diff);
 
+	// Mission clock (BOS.exe 0x4fc10b): real time adds the world time; turn-based modes add
+	// only on turn passes (advanceMissionClockTurnPass)
+	if(!isTurnBasedMode(combatMode()) && time_diff > 0.0) {
+		m_mission_clock_frac += time_diff * 1000.0;
+		i64 whole = i64(m_mission_clock_frac);
+		m_mission_clock_frac -= double(whole);
+		advanceMissionClockRaw(whole);
+	}
+	m_world.updateRetailLight(retailClock(), time_diff);
+
 	if(isTurnBasedMode(combatMode())) {
 		if(!m_enemy_turn) {
 			freezeHostiles();
@@ -7366,9 +7454,11 @@ void SinglePlayerMode::tick(double time_diff) {
 				if(combatMode() == CombatMode::itb) {
 					m_itb_unified_idx++;
 					advanceITBUnifiedTurn();
+					advanceMissionClockTurnPass((int)m_itb_unified_queue.size());
 					if(!m_enemy_turn)
 						freezeHostiles();
 				} else {
+					advanceMissionClockTurnPass(squadTurnGroups());
 					m_enemy_turn_idx = max(group_end, m_enemy_turn_idx + 1);
 					while(m_enemy_turn_idx < (int)m_enemy_turn_queue.size()) {
 						const ThinkingEntity *next_ent =

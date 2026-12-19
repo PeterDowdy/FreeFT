@@ -3755,6 +3755,86 @@ static void testUi10RetailAmmoVariant() {
 	CHECK(game::retailAmmoVariant("fusion_cell") == nullptr);
 	g_passed++; printf("  PASS\n"); }
 
+// polish12: mission clock (0x4fc10b / 0x5074ee / 0x6adb60), light fade (0x4f24e0), Light
+// entity end of a one-shot intensity string (0x59cb40 -> 0x59c7c0), IntensityPos, tags
+static void testPolish12ClockAndLights() {
+	printf("Test: polish12 mission clock, light fade, one-shot intensity, light tags\n");
+	using namespace game;
+	// Turn-based: trunc(7 / groups x 1000) raw per turn pass, x3 on the calendar
+	CHECK(retailTurnPassClockRaw(1) == 7000);
+	CHECK(retailTurnPassClockRaw(2) == 3500);
+	CHECK(retailTurnPassClockRaw(3) == 2333);
+	CHECK(retailTurnPassClockRaw(0) == 0);
+	CHECK(retail_clock_calendar_scale * retailTurnPassClockRaw(1) == 21000); // 21 game s a round
+	// Campaign clock carry: ms -> minutes -> hours -> days
+	CampaignState cs;
+	cs.campaign_days = 1;
+	cs.campaign_hours = 23;
+	cs.campaign_minutes = 59;
+	cs.campaign_ms = 59000;
+	i64 before = retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes) +
+				 cs.campaign_ms;
+	addCampaignClockMs(cs, 3 * 1000); // one world second of real time
+	CHECK(cs.campaign_days == 2 && cs.campaign_hours == 0 && cs.campaign_minutes == 0 &&
+		  cs.campaign_ms == 2000);
+	CHECK(retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes) +
+			  cs.campaign_ms - before ==
+		  3000);
+	addCampaignClockMs(cs, i64(25) * 3600000);
+	CHECK(cs.campaign_days == 3 && cs.campaign_hours == 1 && cs.campaign_minutes == 0);
+
+	// Fade (0x4f24e0): day -> dusk, steps of max(0.8, 1.5 x sum) x 0.01 along the difference
+	RetailTimeOfDay day = retailTimeOfDay(retailClockMs(3, 12, 0));
+	RetailTimeOfDay dusk;
+	dusk.flags = retail_tod_dusk;
+	dusk.ambient = float3(134, 115, 70) * (1.0f / 255.0f);
+	dusk.sun_factor = 0.45f;
+	RetailLightState st;
+	retailLightFadeStep(st, day); // first call: set at once
+	CHECK(st.valid && st.ambient == day.ambient && st.flags == day.flags);
+	float3 a0 = st.ambient;
+	retailLightFadeStep(st, dusk);
+	float step0 = max(0.8f, (a0.x + a0.y + a0.z) * 1.5f) * 0.01f;
+	CHECK(std::abs(distance(st.ambient, a0) - step0) < 1e-5f);
+	CHECK(st.flags == retail_tod_dusk); // the flags follow at once
+	CHECK(dot(st.ambient - a0, dusk.ambient - a0) > 0.0f);
+	int steps = 1;
+	while(st.ambient != dusk.ambient && steps < 1000) {
+		retailLightFadeStep(st, dusk);
+		steps++;
+	}
+	CHECK(steps > 10 && steps < 60 && st.ambient == dusk.ambient); // snaps when close
+	CHECK(distance(st.sun, dusk.ambient * 0.45f) < 1e-5f);
+	CHECK(std::abs(retail_light_update_seconds - 8.4) < 1e-9);
+
+	// One-shot intensity string: each letter for rate ms, then the light is removed
+	RetailPointLight l;
+	l.pos = float3(0, 0, 0);
+	l.radius = 40.0f;
+	l.color1 = float3(1, 1, 1);
+	l.intensity = "abc";
+	l.rate_ms = 100;
+	l.repeating = false;
+	CHECK(l.intensityIndex(0.05) == 0 && l.intensityIndex(0.25) == 2);
+	CHECK(!l.intensityIndex(0.35) && l.colorAt(float3(0, 0, 0), 0.35) == float3());
+	l.repeating = true;
+	CHECK(l.intensityIndex(0.35) == 0);
+	l.intensity_pos = 2; // "IntensityPos": first letter
+	CHECK(l.intensityIndex(0.05) == 2 && l.intensityIndex(0.15) == 0);
+	l.repeating = false;
+	CHECK(l.intensityIndex(0.05) == 2 && !l.intensityIndex(0.15));
+	// Tag and IntensityPos survive <retail_lighting>
+	l.tag = "light_generator_1";
+	RetailMapLighting map;
+	map.lights.push_back(l);
+	XmlDocument doc;
+	map.save(doc.addChild("retail_lighting"));
+	RetailMapLighting loaded;
+	loaded.load(doc.child("retail_lighting"));
+	CHECK(loaded.lights.size() == 1 && loaded.lights[0].tag == "light_generator_1" &&
+		  loaded.lights[0].intensity_pos == 2 && !loaded.lights[0].repeating);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3823,6 +3903,7 @@ int main() {
 	testLight11RetailLightModel();
 	testLight11RepairXpFlag();
 	testUi10RetailAmmoVariant();
+	testPolish12ClockAndLights();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

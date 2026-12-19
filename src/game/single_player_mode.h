@@ -230,7 +230,21 @@ struct WorldDeltaState {
 	int vehicle_hp = 0;
 	int vehicle_cannon_ammo = -1;
 	vector<PlacedMine> placed_mines;
+	// Items lying on the ground (ItemEntity): saved key, count, position. When
+	// ground_items_saved, a restore replaces the map's ground items with these (repaired,
+	// dropped, picked-up items survive a mid-mission save / load).
+	struct GroundItem {
+		string key;
+		int count = 1;
+		float3 pos;
+	};
+	vector<GroundItem> ground_items;
+	bool ground_items_saved = false;
 };
+
+struct CampaignState;
+// Adds calendar ms to the campaign clock (days / hours / minutes / ms carried); no squad timers
+void addCampaignClockMs(CampaignState &, i64 calendar_ms);
 
 struct CampaignState {
 	int scrip = 2500;
@@ -260,6 +274,9 @@ struct CampaignState {
 	int campaign_days = 1;
 	int campaign_hours = 6;
 	int campaign_minutes = 29; // retail clock runs in 20-minute world-map steps
+	// Calendar ms within the minute: the clock also runs in missions (retail_light.h,
+	// retailTurnPassClockRaw), 3 game ms per world ms
+	int campaign_ms = 0;
 	float world_map_return_x = -1.0f;
 	float world_map_return_y = -1.0f;
 	vector<string> seen_special_encounters;
@@ -426,6 +443,9 @@ class SinglePlayerMode : public GameMode {
 	WorldMapEncounter worldMapEncounterRoll(float2 pos, float speed, bool explorer,
 											int best_outdoorsman);
 	void advanceCampaignMinutes(int minutes);
+	// Mission clock (retail_light.h): raw retail clock units, x3 on the calendar
+	void advanceMissionClockRaw(i64 raw);
+	void advanceMissionClockTurnPass(int groups);
 	WorldFogOfWar &worldFogOfWar() { return campaignState().world_fow; }
 	const VehicleInstance &activeVehicleInstance() const { return m_vehicle_inst; }
 	bool tryStealNearby();
@@ -776,6 +796,7 @@ class SinglePlayerMode : public GameMode {
 	int m_tb_preference = 0;
 	bool m_fast_tb = false;
 	bool m_in_combat = false;
+	double m_mission_clock_frac = 0.0; // world seconds not yet added to the clock (< 1 ms)
 	double m_combat_quiet_time = 0.0;
 	// Hostiles that took part in the current combat: retail combat does not end while one of
 	// them lives, even out of sight (FINDINGS R3.6).
@@ -793,6 +814,7 @@ class SinglePlayerMode : public GameMode {
 	CombatMode preferredCombatMode() const;
 	// STB: index one past the last queue entry of the current enemy squad.
 	int enemyGroupEnd(int start) const;
+	int squadTurnGroups() const; // player squad + enemy groups of the Squad TB round
 	void beginEnemyGroup(int start);
 	bool m_has_pending_camera_target = false;
 	float3 m_pending_camera_target = float3(0.0f, 0.0f, 0.0f);

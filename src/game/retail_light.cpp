@@ -34,6 +34,8 @@ void RetailPointLight::load(CXmlNode node) {
 	color2 = node.tryAttrib<float3>("color2", color2);
 	use_color2 = node.tryAttrib<int>("use_color2", 0) != 0;
 	intensity = string(node.tryAttrib("intensity", ""));
+	intensity_pos = std::max(0, node.tryAttrib<int>("intensity_pos", 0));
+	tag = string(node.tryAttrib("tag", ""));
 	rate_ms = std::max(66, node.tryAttrib<int>("rate", rate_ms));
 	repeating = node.tryAttrib<int>("repeating", 1) != 0;
 	on = node.tryAttrib<int>("on", 1) != 0;
@@ -58,7 +60,11 @@ void RetailPointLight::save(XmlNode node) const {
 		node.addAttrib("rate", rate_ms);
 		if(!repeating)
 			node.addAttrib("repeating", 0);
+		if(intensity_pos > 0)
+			node.addAttrib("intensity_pos", intensity_pos);
 	}
+	if(!tag.empty())
+		node.addAttrib("tag", node.own(tag));
 	if(!on)
 		node.addAttrib("on", 0);
 	if(night_only)
@@ -96,14 +102,30 @@ float3 RetailPointLight::colorAt(const float3 &p, double time) const {
 	float f = 1.0f - d2 / (radius * radius);
 	float3 color = use_color2 ? color2 + (color1 - color2) * f : color1;
 	if(!intensity.empty()) {
-		// The light's Think (0x59cb40) steps the index every `rate` ms; at the end it wraps
-		// ("Repeating", default) or stays. Factor 1 - (c - 'a') * 0.04 (0x80c194).
-		i64 step = i64(std::max(0.0, time) * 1000.0) / std::max(66, rate_ms);
-		int len = int(intensity.size());
-		int idx = repeating ? int(step % len) : int(std::min<i64>(step, len - 1));
-		color *= 1.0f - float(int((unsigned char)intensity[idx]) - 'a') * 0.04f;
+		// Factor 1 - (c - 'a') * 0.04 (0x80c194)
+		auto idx = intensityIndex(time);
+		if(!idx)
+			return float3();
+		color *= 1.0f - float(int((unsigned char)intensity[*idx]) - 'a') * 0.04f;
 	}
 	return color * f;
+}
+
+Maybe<int> RetailPointLight::intensityIndex(double time) const {
+	int len = int(intensity.size());
+	if(len == 0)
+		return 0;
+	i64 step = i64(std::max(0.0, time) * 1000.0) / std::max(66, rate_ms);
+	i64 idx = i64(intensity_pos) + step;
+	if(repeating) {
+		// 0x59cb6e: past the end -> 0 (a start index past the end wraps on the first think)
+		if(intensity_pos >= len)
+			idx = step == 0 ? 0 : (step - 1) % len;
+		return int(idx % len);
+	}
+	if(idx >= len)
+		return none;
+	return int(idx);
 }
 
 void RetailMapLighting::load(CXmlNode node) {
@@ -224,6 +246,39 @@ i64 retailClockAtHour(i64 clock_ms, int hour) {
 	int cur = retailClockDate(clock_ms).hour;
 	int delta = cur > target ? target - cur + 24 : target - cur;
 	return clock_ms + i64(delta) * 3600000;
+}
+
+void retailLightSet(RetailLightState &state, const RetailTimeOfDay &tod) {
+	state.valid = true;
+	state.flags = tod.flags;
+	state.ambient = tod.ambient;
+	state.sun = tod.ambient * tod.sun_factor;
+}
+
+void retailLightFadeStep(RetailLightState &state, const RetailTimeOfDay &target) {
+	if(!state.valid) {
+		retailLightSet(state, target);
+		return;
+	}
+	// 0x4f24e0: flags from 0x4f2770 at once; each colour a step of its own length
+	state.flags = target.flags;
+	auto step = [](float3 &cur, const float3 &to) {
+		float3 d = to - cur;
+		float len = std::max(0.8f, (cur.x + cur.y + cur.z) * 1.5f) * 0.01f;
+		float d2 = dot(d, d);
+		if(!(len * len <= d2))
+			cur = to;
+		else
+			cur += d * (len / std::sqrt(d2));
+	};
+	step(state.ambient, target.ambient);
+	step(state.sun, target.ambient * target.sun_factor);
+}
+
+float retailLightLevel(const RetailLightState &state, bool in_shadow, const float3 &point_lights) {
+	float3 c = in_shadow ? (state.sun * 2.0f + state.ambient) * (1.0f / 3.0f) : state.ambient;
+	c += point_lights;
+	return std::clamp((c.x + c.y + c.z) * 0.5f, 0.0f, 1.0f);
 }
 
 float retailLightLevel(const RetailTimeOfDay &tod, bool in_shadow, const float3 &point_lights) {

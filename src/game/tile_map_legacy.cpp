@@ -1391,12 +1391,15 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					RetailPointLight rl;
 					rl.pos = float3(fx, fy, fz);
 					rl.radius = ent_table.real(ent, "Radius (meters)").orElse(2.0f) * 4.0f;
-					rl.color1 = vec3("Color1").orElse(float3());
-					rl.color2 = vec3("Color2").orElse(float3());
+					// absent: white, the global 0x8bde98 (0x59c258 / 0x59c2e1)
+					rl.color1 = vec3("Color1").orElse(float3(1.0f, 1.0f, 1.0f));
+					rl.color2 = vec3("Color2").orElse(float3(1.0f, 1.0f, 1.0f));
 					rl.use_color2 = flag("Use Color2", false);
 					rl.intensity = ent_table.str(ent, "Intensity string (a-z)");
 					rl.rate_ms = std::max(66, ent_table.integer(ent, "Rate of change (ms)").orElse(0));
 					rl.repeating = flag("Repeating light intenstity", true);
+					rl.intensity_pos = std::max(0, ent_table.integer(ent, "IntensityPos").orElse(0));
+					rl.tag = tag_name;
 					rl.on = flag("On/Off switch", true);
 					rl.night_only = flag("Night Only", false);
 					rl.use_arc = flag("Use Arc", false);
