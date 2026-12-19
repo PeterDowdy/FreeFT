@@ -3485,7 +3485,7 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 				if(team && *team != rel.squadTeam())
 					m_world.setTeamAlignment(
 						*team, rel.squadTeam(),
-						retailStealCaughtAlignment(rel.oneWayAlignment(*team, rel.squadTeam())));
+						retailStealCaughtAlignment(rel.alignmentTowards(*team, rel.squadTeam())));
 			} else if(victim->factionId() < 0 && victim->factionId() != neutral_faction_id) {
 				victim->setFactionId(1); // legacy maps: the victim turns hostile
 				victim->attachAI<ActorBrain>(&m_world);

@@ -21,11 +21,11 @@ int FactionRelations::alignment(int team1, int team2) const {
 	return min(m_alignment[team1][team2], m_alignment[team2][team1]);
 }
 
-int FactionRelations::oneWayAlignment(int team, int towards) const {
-	if(team == towards)
-		return 10;
-	if(team < 0 || team >= teamCount() || towards < 0 || towards >= teamCount())
+int FactionRelations::alignmentTowards(int team, int towards) const {
+	if(team < 0 || towards < 0 || team >= teamCount() || towards >= teamCount())
 		return 0;
+	if(team == 0 || towards == 0)
+		return -10;
 	return m_alignment[team][towards];
 }
 

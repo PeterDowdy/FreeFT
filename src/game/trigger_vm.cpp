@@ -2986,18 +2986,26 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		// off (like the entity "deactivated" flag); any other move state switches them on
 		// again: mission22 "Trench4_Troops_Activate" / "Corridor_Rob_Activate" are Move State -
 		// Stationary on deactivated players (catalogue §5f.2).
+		// Decoded action executes (vtables 0x82aca4..0x82ae6c, entry 15): Deactivate -> controller
+		// 0x210 ("Deactivate"), WayPoint -> 0x214 (tag p2, "Waypoints"), Stationary / Perimeter /
+		// Flee -> 0x1cc (Working Zone from the action's zone; FreeFT keeps "Anywhere") then 0x218
+		// / 0x21c / 0x224; Follow (0x67cba0) -> 0x220 "Follow" keeping the controller's own Move
+		// Target Tag, aborted when the action names no unit; Wander (0x67c810) only logs "Wander
+		// Zone disabled" and changes nothing (retail quirk).
+		if(lo == "player move state - wander")
+			return;
 		bool deactivate = (lo == "player move state - deactivate");
 		AIMoveState state;
 		state.type = deactivate						   ? "Deactivate" :
 					 lo == "player move state - waypoint" ? "Waypoints" :
-					 lo == "player move state - wander"	   ? "RandomWaypoints" :
 					 lo == "player move state - perimeter" ? "PerimeterZone" :
 					 lo == "player move state - follow"	   ? "Follow" :
 					 lo == "player move state - flee"	   ? "Flee" :
 															 "Stationary";
-		if(lo == "player move state - waypoint" || lo == "player move state - wander" ||
-		   lo == "player move state - follow")
+		if(lo == "player move state - waypoint")
 			state.tag = op.p2;
+		if(lo == "player move state - follow" && op.p2.empty())
+			return; // "script did not specify a unit - aborting"
 		if(!op.p1.empty() && !isHumanPlayerRef(op.p1)) {
 			for(int n = (int)m_ai_move_states.size() - 1; n >= 0; n--)
 				if(ciEquals(m_ai_move_states[n].first, op.p1))
