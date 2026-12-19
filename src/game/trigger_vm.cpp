@@ -1749,7 +1749,14 @@ bool TriggerVM::evalConditionRaw(const TriggerOp &op, World &world, SinglePlayer
 		if(metric == "reputation") {
 			// mission26 "Good Player" tests Reputation > 0; its "Bad Player" twin has no
 			// comparator and is taken as the complement (<= 0).
-			int rep = SinglePlayerMode::campaignState().karma;
+			// Retail 0x4e1d19: the player quantity is the sum of the unit quantity (0x577900,
+			// Reputation = unit+0xfed, no location test) over the player's units. Rep is per
+			// actor, so this is the main character's Rep plus the recruits' (0).
+			int rep = 0;
+			for(int i = 0; i < sp.pcCount(); i++)
+				if(const PlayableCharacter *p = sp.pcAt(i))
+					if(const SoldierRPG *rpg = sp.soldierRPGForEntity(p->entityRef()))
+						rep += sp.soldierReputation(*rpg);
 			if(op.cmp_op.empty())
 				return rep <= op.v;
 			return compareValue(rep, op, cmp);
