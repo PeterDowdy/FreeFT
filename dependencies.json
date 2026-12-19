@@ -24,6 +24,15 @@
         "libzip:1.11.4:05674aa528305cb2",
         "mpg123:1.31.2:307c9759c7cd1176"
       ]
+    },
+    {
+      "type": "github_release",
+      "platform": "macos",
+      "url": "https://github.com/PeterDowdy/FreeFT/releases/download/macos-deps-1/",
+      "packages": [
+        "libzip:1.11.4:34f98bae1f44faed",
+        "mpg123:1.31.2:1bdd26b8fc350109"
+      ]
     }
   ],
   "conan-recipes": [

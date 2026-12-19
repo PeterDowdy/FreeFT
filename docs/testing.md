@@ -101,6 +101,10 @@ The longest runs (`--all --tb 2 --ticks 1500`, `--endings all`) take several min
 
 ## Continuous integration
 
-`.github/workflows/test.yml` builds the game on Windows and Linux and checks the formatting
-(`python tools/format.py -c` for C++, black for `tools/`). CI has no retail data, so it does not
-run the tests above.
+`.github/workflows/test.yml` runs on every push and pull request. It builds Release packages on
+Windows (x64), Linux (x64) and macOS (arm64), runs `./freeft_tests` on each (it needs only the
+repository's `data/`), and uploads the packages as artifacts of the run; see
+[release.md](release.md). It also checks the formatting (`python tools/format.py -c` with
+clang-format 20 for C++, black for `tools/`); that check does not fail the run, because most of
+the older sources are not formatted. CI has no retail data, so it does not run the other tests
+above.

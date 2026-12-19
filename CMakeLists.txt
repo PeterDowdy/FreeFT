@@ -13,6 +13,13 @@ endif()
 
 project(FreeFT VERSION 0.1 LANGUAGES CXX)
 
+# No fused multiply-add contraction: clang on arm64 (macOS) contracts a * b + c into one
+# instruction by default, which rounds differently than x86-64 builds do (game rules and
+# multiplayer state must come out the same on every platform)
+if(NOT MSVC)
+	add_compile_options(-ffp-contract=off)
+endif()
+
 set(FWK_BUILD_TESTS OFF CACHE BOOL "")
 set(FWK_BUILD_TOOLS OFF CACHE BOOL "")
 set(FWK_UNITY_BUILD ON CACHE BOOL "")

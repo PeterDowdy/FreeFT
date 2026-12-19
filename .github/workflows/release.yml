@@ -76,7 +76,7 @@ jobs:
           |---|---|
           | \`FreeFT-${VERSION}-windows-x64.zip\` | Windows 10 / 11, x64 |
           | \`FreeFT-${VERSION}-linux-x64.tar.gz\` | Linux x64, glibc 2.35+ (Ubuntu 22.04 or newer) |
-          | \`FreeFT-${VERSION}-macos-arm64.tar.gz\` | macOS 11+ on Apple Silicon (Vulkan through MoltenVK) |
+          | \`FreeFT-${VERSION}-macos-arm64.tar.gz\` | macOS 13+ on Apple Silicon (Vulkan through MoltenVK) |
 
           \`SHA256SUMS\` has the checksums. Known differences from retail:
           [docs/retail-parity.md](https://github.com/${GH_REPO}/blob/${TAG}/docs/retail-parity.md).

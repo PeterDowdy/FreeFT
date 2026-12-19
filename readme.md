@@ -30,17 +30,47 @@ Brotherhood of Steel, version 1.27**:
 
 Both lines are published. Tags from before this split were removed.
 
-## Requirements
+## Getting a build
+
+Each release on the [releases page](https://github.com/PeterDowdy/FreeFT/releases) has
+packages for three systems, built by GitHub Actions (see [docs/release.md](docs/release.md)):
+
+| Package | System |
+|---|---|
+| `FreeFT-<version>-windows-x64.zip` | Windows 10 / 11, x64 |
+| `FreeFT-<version>-linux-x64.tar.gz` | Linux x64 with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or newer) |
+| `FreeFT-<version>-macos-arm64.tar.gz` | macOS 13 or newer on Apple Silicon |
+
+`SHA256SUMS` next to them has the checksums. A package holds the programs below, FreeFT's own
+`data/` files, the docs and `README.txt` (requirements and first steps); it holds no Fallout
+Tactics data. Unpack it, convert your retail data in the unpacked folder (see
+[Converting the retail data](#converting-the-retail-data)) and run `freeft` there.
+
+To run a package you need:
 
 * **Fallout Tactics: Brotherhood of Steel, patched to 1.27** (the GOG and Steam versions are 1.27).
-  Point `convert` at the install folder, the one that contains `core/`.
-* Linux (CI builds on Ubuntu 22.04) or Windows (Visual Studio 2022 with its LLVM / clang-cl
-  toolset; MSVC itself is not supported, see the libfwk readme).
-* CMake 3.10 or newer, Ninja, Python 3 and a C++20 compiler.
-* Linux: OpenSSL development files (`convert` links them).
-* A GPU and driver with Vulkan support (libfwk renders through Vulkan and SDL3).
+* A GPU and driver with **Vulkan 1.2** support. On Linux, the Vulkan loader (`libvulkan.so.1`)
+  too. On macOS, Vulkan runs on Metal through MoltenVK, which is in the package.
+* Linux: OpenSSL 3 (`libcrypto.so.3`, used by `convert`), X11 or Wayland.
+* macOS: the programs are not signed by Apple; run `xattr -dr com.apple.quarantine .` in the
+  unpacked folder once.
 * Optional, at run time: `ffmpeg` on the `PATH`, to play the retail Bink (.bik) movies. Without it
   the movies are skipped.
+
+Every push to the repository also builds the three packages; they are in the artifacts of the
+push's `test` workflow run.
+
+## Requirements for building
+
+* Fallout Tactics 1.27, as above, to convert and run.
+* Windows: Visual Studio 2022 with its LLVM / clang-cl toolset (MSVC itself is not supported,
+  see the libfwk readme). Linux: gcc 12 or clang with C++20 support (CI uses Ubuntu 22.04 and
+  gcc 12). macOS: Xcode (Apple clang), Apple Silicon.
+* CMake 3.10 or newer, Ninja, Python 3 and a C++20 compiler.
+* Linux: OpenSSL development files (`convert` links them).
+* A Vulkan 1.2 GPU driver, as above. On macOS, `libMoltenVK.dylib` next to the executables (from
+  a [MoltenVK release](https://github.com/KhronosGroup/MoltenVK/releases) or a package), or the
+  Vulkan SDK.
 
 ## Getting the source
 
@@ -58,9 +88,9 @@ Everything comes from this fork's own repositories:
   pinned copy of Krzysztof Jakubowski's [libfwk](https://github.com/nadult/libfwk).
 * `libfwk/extern/imgui` is [PeterDowdy/extern_imgui](https://github.com/PeterDowdy/extern_imgui).
 * Prebuilt dependency packages are downloaded from the releases of this repository
-  (`windows-deps-1`, `linux-deps-1`: mpg123, libzip) and of the libfwk fork (`deps-windows-1`,
-  `deps-linux-1`: SDL3, freetype, OpenAL Soft, ogg / vorbis, shaderc, Vulkan headers, zlib). See
-  `dependencies.json` and `libfwk/dependencies.json`.
+  (`windows-deps-1`, `linux-deps-1`, `macos-deps-1`: mpg123, libzip) and of the libfwk fork
+  (`deps-windows-1`, `deps-linux-1`, `deps-macos-1`: SDL3, freetype, OpenAL Soft, ogg / vorbis,
+  shaderc, Vulkan headers, zlib). See `dependencies.json` and `libfwk/dependencies.json`.
 
 ## Building
 
@@ -80,8 +110,19 @@ python libfwk/tools/configure.py configure -T Release -G ninja-clang-cl
 cmake --build build
 ```
 
-`configure.py configure` works on Linux too (`-G ninja`). Its default build type is Debug.
-`configure.py build-deps` builds the packages locally with conan instead of downloading them.
+On macOS (Apple Silicon) it is the same as on Linux. When the macOS packages cannot be
+downloaded, build them (needs `pip install conan`; takes about half an hour):
+
+```
+conan profile detect
+python3 libfwk/tools/configure.py build-deps
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+ninja -C build
+```
+
+`configure.py configure` works on Linux and macOS too (`-G ninja`). Its default build type is
+Debug. `configure.py build-deps` builds the packages locally with conan instead of downloading
+them.
 
 The executables are written to the **repository root**, not to `build/`. Debug builds get a `_dbg`
 suffix and Develop builds a `_dev` suffix. The targets are:
@@ -133,8 +174,10 @@ with `-p` pointing at unpacked retail files and `-f <text>` to convert only matc
 
 ## Running
 
-Run `./freeft` from the repository root after converting. It reads `data/` next to the
-executable and keeps its settings (`data/config.xml`) and saves (`data/saves/`) there.
+Run `./freeft` from the repository root (or from an unpacked package) after converting. It
+reads `data/` next to the executable and keeps its settings (`data/config.xml`) and saves
+(`data/saves/`) there. It starts in its own folder, so it can be started from a file manager too;
+the other programs must be run from their folder.
 
 The game opens on the retail main menu. Controls, screens and rules are those of retail
 Fallout Tactics, so the retail manual applies.
@@ -162,8 +205,11 @@ See [docs/testing.md](docs/testing.md) for the full regression set. In short:
 
 * `src/`: the engine, game, converter and test programs;
 * `data/`: FreeFT's own data (see above); the converted retail data goes here too;
-* `tools/`: scripts that generated the checked-in tables from retail data, code formatting, and
-  older test harnesses (see [docs/tools.md](docs/tools.md));
+* `tools/`: scripts that generated the checked-in tables from retail data, code formatting,
+  release packaging (`tools/release/`) and older test harnesses (see
+  [docs/tools.md](docs/tools.md));
+* `.github/workflows/`: CI builds, release packages and dependency packages (see
+  [docs/release.md](docs/release.md));
 * `docs/`: this fork's documentation;
 * `plan/`, `todo.txt`, `bugs.txt`: the original FreeFT author's plans and notes, kept as history.
 

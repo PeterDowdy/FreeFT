@@ -16,7 +16,7 @@ What you need
 * A GPU and driver with Vulkan 1.2 support.
     - Windows, Linux: the GPU vendor's driver (Linux: Mesa or the NVIDIA driver, with the
       Vulkan loader, libvulkan.so.1, installed).
-    - macOS (Apple Silicon, macOS 11 or newer): Vulkan runs on Metal through MoltenVK, which is
+    - macOS (Apple Silicon, macOS 13 or newer): Vulkan runs on Metal through MoltenVK, which is
       included (libMoltenVK.dylib).
 * Linux: a 64-bit distribution with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or
   newer), X11 or Wayland, and OpenSSL 3 (libssl.so.3, used by convert).

@@ -31,7 +31,7 @@ on:
 
 jobs:
   build-packages:
-    uses: PeterDowdy/libfwk/.github/workflows/build-packages.yml@7f6c9a79a56e03fccfba548c69dd552438484d34
+    uses: PeterDowdy/libfwk/.github/workflows/build-packages.yml@069d20d08db50e8e5ba5e2e78242e02c8dd93929
     with:
       libfwk_path: libfwk
       deps_windows: ${{ inputs.deps_windows || '["mpg123", "libzip"]' }}
