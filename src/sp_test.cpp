@@ -1590,6 +1590,136 @@ int testBunkerVehicles(const string &map_name) {
 	return failures;
 }
 
+// fin20: a player's attack command on a target out of reach (BOS.exe 0x546760). A melee weapon
+// (mode range in (0.5, 3.0) retail tiles) first makes one move (0x546100 -> vfunc 0x464, run =
+// the command's run bit) to where the target stands at the click, then the queued attack
+// (0x54a610) runs; the move does not follow the target. Any other weapon is refused out of
+// range (0x54a980 -> 0x610d20 flag 0x10000000).
+int testFin20AttackCommand(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::ctb;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+	Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	Actor *target = nullptr;
+	for(int n = 0; actor && n < world->entityCount(); n++) {
+		Actor *a = world->refEntity<Actor>(n);
+		if(a && a != actor && !a->isDead() && !sp->isValidIndex(sp->findPC(a->ref())) &&
+		   (!target || distance(a->pos(), actor->pos()) < distance(target->pos(), actor->pos())))
+			target = a;
+	}
+	if(!actor || !target) {
+		check(false, "a squad member and a map unit");
+		state = saved_state;
+		return failures;
+	}
+	EntityRef ref = actor->ref(), tref = target->ref();
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++)
+			world->simulate(1.0 / 60.0);
+		actor = world->refEntity<Actor>(ref);
+		target = world->refEntity<Actor>(tref);
+	};
+	// keep the target still and out of the fight
+	target->setFactionId(0);
+	target->setOrder(POrder(new IdleOrder()), true);
+	auto placeTarget = [&](float tiles) {
+		for(int dir = 0; dir < 16; dir++) {
+			float ang = dir * 2.0f * 3.14159265f / 16.0f;
+			float3 want = actor->pos() + float3(std::cos(ang), 0.0f, std::sin(ang)) * tiles *
+											 world_units_per_retail_tile;
+			int3 spot;
+			if(!world->findClosestPos(spot, (int3)actor->pos(),
+									  IBox(int3(want), int3(want) + int3(1, 1, 1)), actor->ref()))
+				continue;
+			if(std::abs(distance(float3(spot), actor->pos()) - tiles * world_units_per_retail_tile) >
+			   world_units_per_retail_tile)
+				continue;
+			target->setPos(float3(spot));
+			target->fixPosition();
+			return true;
+		}
+		return false;
+	};
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	inv.unequipHand(0);
+	inv.unequipHand(1);
+	inv.setActiveHand(0);
+	if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref))
+		rpg->ap = rpg->max_ap = 100.0f;
+	float reach = actor->inventory().weapon().proto().retailModeRangeTiles(
+		*actor->validateAttackMode(none));
+	check(retailCommandApproaches(reach),
+		  format("punch Maximum Range % tiles: in the melee window (0.5, 3.0)", reach));
+	check(placeTarget(6.0f), "target put 6 tiles away");
+	float3 spot0 = target->pos();
+	auto command = [&](bool run) {
+		auto *order = new AttackOrder(none, tref);
+		order->m_player_command = true;
+		order->m_command_run = run;
+		world->sendOrder(order, ref);
+	};
+	command(false);
+	step(2);
+	check(actor->isAttackApproach() && !actor->retailRunFlag(),
+		  "punch, out of reach: one move (walking: run bit 0) with the attack queued");
+	// the target steps 6 tiles further: the move keeps going to where it stood at the click
+	float3 start = actor->pos();
+	check(placeTarget(12.0f), "target moves on to 12 tiles");
+	float3 spot1 = target->pos();
+	for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
+		step(1);
+	float d0 = distance(actor->pos(), spot0), d1 = distance(actor->pos(), spot1);
+	check(!actor->isAttackApproach() && d0 < d1 && d0 < 3.0f * world_units_per_retail_tile &&
+			  actor->currentOrder() != OrderTypeId::attack,
+		  format("the move ends by the click spot (% from it, % from the target), no tracking; "
+				 "the attack out of reach is refused (moved % units)",
+				 d0, d1, distance(start, actor->pos())));
+	// a running command sets the run flag (0x55d808 via the command's run bit)
+	command(true);
+	step(2);
+	bool can_run = actor->proto().simpleAnimId(Action::run, actor->stance()) != -1;
+	check(actor->isAttackApproach() && actor->retailRunFlag() == can_run,
+		  "run bit 1: the approach runs (when the unit can run)");
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+
+	// A ranged weapon out of range: no approach, the command is refused
+	ProtoIndex pidx = findProto("mp5", ProtoId::weapon);
+	if(pidx.isValid()) {
+		int wid = inv.add(Item(pidx), 1);
+		inv.equipHand(wid, 0, 1);
+		inv.setActiveHand(0);
+		float range = actor->inventory().weapon().proto().retailModeRangeTiles(
+			*actor->validateAttackMode(none));
+		check(!retailCommandApproaches(range),
+			  format("MP5 Maximum Range % tiles: outside the window", range));
+		float tiles = range + 6.0f;
+		if(placeTarget(tiles)) {
+			float3 before = actor->pos();
+			command(true);
+			step(3);
+			check(!actor->isAttackApproach() && actor->currentOrder() != OrderTypeId::track &&
+					  actor->currentOrder() != OrderTypeId::attack &&
+					  distance(before, actor->pos()) < 0.5f,
+				  format("MP5, target % tiles away: refused, no move", tiles));
+		} else
+			check(false, "a spot beyond MP5 range");
+	} else
+		check(false, "mp5 proto");
+	state = saved_state;
+	return failures;
+}
+
 // Retail arrival (BOS.exe 0x4f4fb0 -> 0x4f5a10 -> 0x4f6720) on any map: a 3-man squad arrives
 // on foot and in a Buggy / APC. Each arriving member takes the spawn slot of its list index
 // around the SpawnPoint and the ring search from there (never the slot cell itself), faces
@@ -3478,6 +3608,7 @@ int main(int argc, char **argv) {
 			printf("Retail item checks on %s:\n", argv[a + 1]);
 			int failures = testRetailItems(argv[a + 1]);
 			failures += testFin19bSentry(argv[a + 1]);
+			failures += testFin20AttackCommand(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--teams") == 0 && a + 1 < argc) {

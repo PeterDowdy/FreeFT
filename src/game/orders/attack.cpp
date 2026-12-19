@@ -3,9 +3,12 @@
 
 #include "game/orders/attack.h"
 #include "game/actor.h"
+#include "game/combat_rules.h"
+#include "game/orders/move.h"
 #include "game/orders/track.h"
 #include "game/single_player_mode.h"
 #include "game/turret.h"
+#include "game/world.h"
 
 namespace game {
 
@@ -34,6 +37,12 @@ AttackOrder::AttackOrder(MemoryStream &sr) : OrderImpl(sr) {
 	}
 	if(flags & 64)
 		m_aim_zone = decodeInt(sr);
+	if(flags & 128) {
+		u8 cmd;
+		sr >> cmd;
+		m_player_command = cmd & 1;
+		m_command_run = cmd & 2;
+	}
 	if(flags & 16) {
 		// Rounds of a retail burst still in flight (combat10)
 		int count = decodeInt(sr);
@@ -49,7 +58,7 @@ void AttackOrder::save(MemoryStream &sr) const {
 	OrderImpl::save(sr);
 	u8 flags = (m_is_kick_weapon ? 1 : 0) | (m_is_followup ? 2 : 0) | (m_target ? 4 : 0) |
 			   (m_kick_special ? 8 : 0) | (m_retail_rounds.empty() ? 0 : 16) |
-			   (m_hand >= 0 ? 32 : 0) | (m_aim_zone >= 0 ? 64 : 0);
+			   (m_hand >= 0 ? 32 : 0) | (m_aim_zone >= 0 ? 64 : 0) | (m_player_command ? 128 : 0);
 	sr << flags << m_mode;
 	encodeInt(sr, m_burst_mode);
 	if(m_target)
@@ -62,6 +71,8 @@ void AttackOrder::save(MemoryStream &sr) const {
 	}
 	if(m_aim_zone >= 0)
 		encodeInt(sr, m_aim_zone);
+	if(m_player_command)
+		sr << u8((m_player_command ? 1 : 0) | (m_command_run ? 2 : 0));
 	if(!m_retail_rounds.empty()) {
 		encodeInt(sr, int(m_retail_rounds.size()));
 		for(auto &round : m_retail_rounds) {
@@ -181,6 +192,19 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 				return failOrder();
 
 			order.m_is_followup = true;
+			if(order.m_player_command) {
+				// Retail 0x546760: only a melee-range weapon approaches; the move goes to where
+				// the target stands now (no tracking), then the queued attack (0x54a610) runs
+				if(!retailCommandApproaches(weapon.proto().retailModeRangeTiles(mode)))
+					return failOrder();
+				int3 dest;
+				if(!world()->findClosestPos(dest, int3(pos()), encloseIntegral(target_box), ref()))
+					return failOrder();
+				POrder move_order(new MoveOrder(dest, order.m_command_run));
+				move_order->setFollowup(POrder(order.clone()));
+				setOrder(std::move(move_order));
+				return false;
+			}
 			POrder track_order(new TrackOrder(order.m_target, max_range * 0.9f, true));
 			track_order->setFollowup(POrder(order.clone()));
 			setOrder(std::move(track_order));

@@ -350,6 +350,12 @@ float WeaponProto::maxRange(AttackMode mode) const {
 	return melee_range;
 }
 
+float WeaponProto::retailModeRangeTiles(AttackMode mode) const {
+	if(auto *wmode = findMode(mode); wmode && wmode->max_range > 0.0f)
+		return wmode->max_range;
+	return isRanged(mode) ? maxRange(mode) / retail_tile_units : 1.0f;
+}
+
 int WeaponProto::retailDisplayRange() const {
 	float tiles = 0.0f;
 	for(auto &mode : modes)

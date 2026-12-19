@@ -4485,7 +4485,8 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 		}
 		auto ord = actor->currentOrder();
 		if(aa.issued) {
-			if(ord && *ord == OrderTypeId::attack) {
+			// (or the commanded attack's approach move, 0x546100)
+			if(ord && (*ord == OrderTypeId::attack || actor->isAttackApproach())) {
 				aa.issued = false;
 			} else if((aa.wait += time_diff) > 1.0) {
 				it = m_auto_attacks.erase(it); // the order was refused
@@ -4496,7 +4497,7 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 		}
 		// (the sentry walking up to this commanded melee target, 0x53e58d)
 		if(ord && (*ord == OrderTypeId::attack || *ord == OrderTypeId::get_hit ||
-				   actor->isSentryWalkUp())) {
+				   actor->isSentryWalkUp() || actor->isAttackApproach())) {
 			++it;
 			continue;
 		}

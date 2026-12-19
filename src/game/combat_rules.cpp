@@ -887,4 +887,7 @@ AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool h
 	return AiReactionFire::fire;
 }
 
+
+bool retailCommandApproaches(float tiles) { return tiles < 3.0f && tiles > 0.5f; }
+
 }
