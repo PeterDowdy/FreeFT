@@ -2,8 +2,10 @@
 // This file is part of FreeFT. See license.txt for details.
 
 // MP game setup screen (catalogue §4d.12): retail gui/back/game_setup.zar (800x600) with the
-// gui_text gameSetup* strings: Player: / Team: fields of the selected player, the
-// Name / Player / Team / Ready grid, Chat:, the game info box, Kick (confirm_kick WarningBox),
+// gui_text gameSetup* strings: the local player's Team: (with a lamp in the player's colour) and
+// Player: drop-downs, the Name / Player / Team list (a check mark in the player's colour when
+// ready, the host always; the Player pick and a colour bar + Team pick under each name; r5_mpB2,
+// r5_mp_team), Chat: (dot + name + text lines), the game info box, Kick (confirm_kick WarningBox),
 // Ready, Start Game and Leave Game, and for the host Mission ... / Options ... / Host ....
 //
 // Retail flow (BOS.exe 0x637cf0 / 0x638000): game_setup is the lobby before every game and the
@@ -17,7 +19,9 @@
 // Widget positions are the WGameSetup ones from BOS.exe (wgame_setup.cpp): Kick (280,390),
 // Mission ... (480,340), Options ... (480,370), Host ... (620,370), Start Game (508,443) for the
 // host; for other players the ready_txt plate (466,443) and the Ready_Up / Ready_Dn switch
-// (606,402); Leave Game (508,538). Clicking the Team: field picks the next team (/team N).
+// (606,402); Leave Game (508,538); START GAME / LEAVE GAME are btn/big plates, and other
+// players see none of the host's buttons. The Team: drop-down lists Auto-Select and the map's
+// teams (/team auto, /team N); Player: lists Auto-Select only.
 // Mission ... opens the mission chooser (retail WLoadMission 0x4c1340 on back/saveload:
 // loadMission_loadTitle, folders, mission_folderPrevious, "<Cg>%s:<Cy> %s" info lines);
 // Options ... the server_options page and Host ... the CreateServer box (WCreateServerBox,
@@ -29,11 +33,13 @@
 
 #include "game/death_match.h"
 #include "game/mp_options.h"
+#include "game/mp_screens.h"
 #include "game/world.h"
 #include "hud/host_setup.h"
 #include "hud/multi_player_menu.h"
 #include "net/server.h"
 #include "sys/gfx_device.h"
+#include "sys/retail_markup.h"
 #include "game/actor.h"
 #include <fwk/vulkan/vulkan_window.h>
 
@@ -44,13 +50,18 @@ namespace io {
 namespace {
 	using namespace retail_ui;
 
-	// Regions of back/game_setup.zar (800x600 pixels)
+	// Regions of back/game_setup.zar (800x600 pixels). Team: is the top field with the lamp in
+	// the local player's colour, Player: the second one (r5_mpB2, r5_mp_team)
 	const FRect s_gs_title(222.0f, 6.0f, 578.0f, 46.0f);
-	const FRect s_gs_player_label(18.0f, 62.0f, 144.0f, 90.0f);
-	const FRect s_gs_player_field(160.0f, 61.0f, 399.0f, 89.0f);
-	const FRect s_gs_ready_lamp(407.0f, 61.0f, 430.0f, 89.0f);
-	const FRect s_gs_team_label(18.0f, 102.0f, 144.0f, 130.0f);
-	const FRect s_gs_team_field(160.0f, 104.0f, 432.0f, 128.0f);
+	const FRect s_gs_team_label(18.0f, 62.0f, 144.0f, 90.0f);
+	const FRect s_gs_team_field(156.0f, 61.0f, 399.0f, 89.0f);
+	const FRect s_gs_team_lamp(407.0f, 61.0f, 430.0f, 89.0f);
+	const FRect s_gs_player_label(18.0f, 102.0f, 144.0f, 130.0f);
+	const FRect s_gs_player_field(156.0f, 104.0f, 432.0f, 128.0f);
+	// Drop-down list under the Team: / Player: field (r5_mp_team: 160..298 x 94..392, 16 px rows
+	// from y 104)
+	const FRect s_gs_dropdown(160.0f, 94.0f, 298.0f, 392.0f);
+	const float s_gs_dropdown_row = 16.0f;
 	const FRect s_gs_grid(26.0f, 164.0f, 404.0f, 402.0f);
 	const FRect s_gs_chat_label(36.0f, 433.0f, 134.0f, 466.0f);
 	const FRect s_gs_chat_field(142.0f, 438.0f, 412.0f, 466.0f);
@@ -58,10 +69,13 @@ namespace {
 	const FRect s_gs_info(510.0f, 98.0f, 756.0f, 292.0f);
 	const FRect s_gs_ready_plate(466.0f, 443.0f, 615.0f, 495.0f); // btn/ready_txt 149x52
 	const FRect s_gs_ready_switch(606.0f, 402.0f, 800.0f, 535.0f); // btn/Ready_Up / Ready_Dn
-	const float s_gs_row_h = 19.0f;
-	const int s_gs_rows = 10; // the last row stays clear of Kick (280,390)
-	// Grid columns: Name, Player, Team, Ready (fractions of the grid width)
-	const float s_gs_cols[5] = {0.0f, 0.40f, 0.56f, 0.84f, 1.0f};
+	// Player list (r5_mpB2): header Name (41) / Player (156) / Team (286) centred on y 172 with a
+	// green rule at 183 (33..405); each player is a 22 px entry from y 188: "check Name" and
+	// below it the Player pick and the colour bar (263..281) + team pick, a rule under it
+	const float s_gs_hdr_y = 172.0f, s_gs_rule_y = 183.0f, s_gs_list_top = 188.0f;
+	const float s_gs_row_h = 22.0f;
+	const int s_gs_rows = 9; // the last entry stays clear of Kick (280,390)
+	const float s_gs_col_x[3] = {41.0f, 156.0f, 286.0f};
 
 	enum GsButton { gs_kick, gs_mission, gs_options, gs_host, gs_start, gs_leave, gs_count };
 
@@ -78,23 +92,47 @@ namespace {
 		return out;
 	}
 
-	// btn/small (125x24) at the retail positions
+	// btn/small (125x24) at the retail positions; START GAME / LEAVE GAME are btn/big plates
+	// (240x40, r5_mp_team)
 	FRect gsButtonRect(const GsLayout &l, int idx) {
 		static const float2 pos[gs_count] = {{280, 390}, {480, 340}, {480, 370},
 											 {620, 370}, {508, 443}, {508, 538}};
-		return l.map(FRect(pos[idx], pos[idx] + float2(125, 24)));
+		bool big = idx == gs_start || idx == gs_leave;
+		return l.map(FRect(pos[idx], pos[idx] + (big ? float2(240, 40) : float2(125, 24))));
+	}
+
+	void drawBigButton(Canvas2D &canvas, const FRect &r, const string &label, bool hover,
+					   float scale) {
+		if(!drawGui(canvas, "btn/big/1", r))
+			drawSmallButton(canvas, r, label, hover);
+		float led_w = r.width() * (43.0f / 240.0f);
+		if(PVImageView led = res::getGuiTexture(hover ? "btn/big/Dn" : "btn/big/Up")) {
+			float led_h = float(led->size2D().y) * scale;
+			drawGui(canvas, hover ? "btn/big/Dn" : "btn/big/Up",
+					FRect(r.x(), r.y(), r.x() + led_w, r.y() + led_h));
+		}
+		string up = label;
+		for(char &c : up)
+			c = (char)std::toupper((unsigned char)c);
+		res::getFont(res::retailFonts() ? "bos_large" : "transformers_20")
+			.draw(canvas, FRect(r.x() + led_w + 4.0f, r.y(), r.ex(), r.ey()),
+				  {Color(230, 200, 75), ColorId::black, HAlign::center, VAlign::center}, up);
 	}
 
 	FRect gsRowRect(const GsLayout &l, int row) {
-		FRect g = l.map(s_gs_grid);
-		float rh = s_gs_row_h * l.scale;
-		float top = g.y() + rh + 4.0f * l.scale; // below the header
-		return FRect(g.x(), top + row * rh, g.ex(), top + (row + 1) * rh);
+		float top = s_gs_list_top + row * s_gs_row_h;
+		return l.map(FRect(35.0f, top, 392.0f, top + s_gs_row_h));
+	}
+
+	FRect gsDropdownRow(const GsLayout &l, int row) {
+		float top = 104.0f + row * s_gs_dropdown_row;
+		return l.map(FRect(s_gs_dropdown.x() + 4.0f, top, s_gs_dropdown.ex() - 4.0f,
+						   top + s_gs_dropdown_row));
 	}
 
 	// game_setup_panel.zar (447x94) over the Player: / Team: rows
 	const FRect s_gs_panel(3.0f, 52.0f, 450.0f, 146.0f);
-	const float s_gs_info_lh = 17.0f;
+	const float s_gs_info_lh = 11.0f; // r5_mpB2 info lines
 
 	// Mission chooser on back/saveload.zar (800x600): title plate (53,31)-(303,64), list
 	// (63,73)-(358,554), the paper (458,52)-(738,226) for the mission info, LOAD (463,411),
@@ -150,14 +188,23 @@ vector<Controller::GameSetupRow> Controller::gameSetupRows() const {
 		GameSetupRow row;
 		row.client_id = stat.client_id;
 		row.name = stat.nick_name.empty() ? format("Player%", stat.client_id) : stat.nick_name;
-		row.team = teamLabel(*dm, string(m_world->mapName()), stat.client_id);
+		row.team_auto = dm->isClientTeamAuto(stat.client_id);
+		row.team = row.team_auto ? text("gameSetupAutoSelect", "Auto-Select") :
+								   teamLabel(*dm, string(m_world->mapName()), stat.client_id);
 		row.ready = dm->isClientReady(stat.client_id);
+		row.host = dm->isClientHost(stat.client_id);
+		row.slot = (int)out.size();
 		out.push_back(row);
 	}
 	return out;
 }
 
-bool Controller::gameSetupIsHost() const { return hud::MultiPlayerMenu::isLocalHost(); }
+bool Controller::gameSetupIsHost() const {
+	// The menu's Host game, or the server's admin (local_admin) as the list shows it
+	const auto *dm = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+	return hud::MultiPlayerMenu::isLocalHost() ||
+		   (dm && dm->isClientHost(dm->currentClientId()));
+}
 
 void Controller::openGameSetup() {
 	if(!dynamic_cast<const DeathMatchClient *>(m_game_mode))
@@ -165,6 +212,7 @@ void Controller::openGameSetup() {
 	m_game_setup.open = true;
 	m_game_setup.text_mode = 0;
 	m_game_setup.buf.clear();
+	m_game_setup.dropdown = 0;
 	m_game_setup.selected = m_game_mode->currentClientId();
 	m_mp_chat_open = false;
 }
@@ -364,6 +412,27 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 		gs.text_mode = 0;
 	}
 
+	bool waiting = dm->isClientWaiting(own_id);
+	// Team: / Player: drop-downs (r5_mp_team): Team lists Auto-Select and the map's teams
+	// (/team auto, /team N; honours net.allowTeamChanges), Player only Auto-Select
+	if(gs.dropdown != 0) {
+		if(event.keyDown(InputKey::esc)) {
+			gs.dropdown = 0;
+			return true;
+		}
+		if(!event.mouseButtonDown(InputButton::left))
+			return event.isMouseEvent() || event.isKeyEvent();
+		float2 mp = float2(event.mousePos());
+		int count = gs.dropdown == 1 ? 1 + max(0, dm->teamCount()) : 1;
+		for(int i = 0; i < count; i++)
+			if(inRect(mp, gsDropdownRow(l, i))) {
+				if(gs.dropdown == 1)
+					sendGameSetupCommand(i == 0 ? string("/team auto") : format("/team %", i - 1));
+				break;
+			}
+		gs.dropdown = 0;
+		return true;
+	}
 	if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
 		gs.text_mode = 1;
 		return true;
@@ -388,13 +457,13 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 		gs.text_mode = 1;
 		return true;
 	}
-	bool waiting = dm->isClientWaiting(own_id);
-	// Team: pick the next team of the map (server /team; honours net.allowTeamChanges)
-	if(!waiting && inRect(mp, l.map(s_gs_team_field)) && (!sel || sel->client_id == own_id)) {
-		if(dm->isTeamMode() && dm->teamCount() > 0 && own_id >= 0) {
-			int team = dm->clientTeam(own_id);
-			sendGameSetupCommand(format("/team %", (team + 1 + dm->teamCount()) % dm->teamCount()));
-		}
+	if(!waiting && inRect(mp, l.map(s_gs_team_field))) {
+		if(dm->isTeamMode() && dm->teamCount() > 0 && own_id >= 0)
+			gs.dropdown = 1;
+		return true;
+	}
+	if(!waiting && inRect(mp, l.map(s_gs_player_field))) {
+		gs.dropdown = 2;
 		return true;
 	}
 	if(!host && inRect(mp, l.map(s_gs_ready_switch))) {
@@ -412,7 +481,7 @@ bool Controller::handleGameSetupInput(const InputEvent &event) {
 			continue;
 		switch(b) {
 		case gs_kick:
-			if(host && sel && sel->client_id != own_id) {
+			if(host && sel && sel->client_id != own_id) { // shown only then
 				string msg = text("confirm_kick", "Are you sure you wish to kick player <name>?");
 				if(auto pos = msg.find("<name>"); pos != string::npos)
 					msg.replace(pos, 6, sel->name);
@@ -513,13 +582,15 @@ void Controller::drawMissionChooser(Canvas2D &canvas) const {
 	FRect info = l.map(s_mc_info);
 	canvas.setScissorRect(IRect(info));
 	float y = info.y() + 2.0f, lh = float(font.lineHeight()) + 1.0f;
+	// "<Cg>%s:<Cy> %s": the retail text-box colour table (sys/retail_markup.h)
+	const Color cg(*retail_markup::tagColor("Cg", IColor())), cy(*retail_markup::tagColor("Cy", IColor()));
 	auto line = [&](const string &label, const string &value) {
 		string lab = label + ": ";
-		font.draw(canvas, float2(info.x() + 4.0f, y), {green, ColorId::black}, lab);
+		font.draw(canvas, float2(info.x() + 4.0f, y), {cg, ColorId::black}, lab);
 		float lw = float(font.evalExtents(lab).width());
 		string wrapped = wrap(font, value, max(40.0f, info.width() - 8.0f - lw));
 		for(const string &part : tokenize(wrapped, '\n')) {
-			font.draw(canvas, float2(info.x() + 4.0f + lw, y), {yellow, ColorId::black}, part);
+			font.draw(canvas, float2(info.x() + 4.0f + lw, y), {cy, ColorId::black}, part);
 			y += lh;
 		}
 		if(wrapped.empty())
@@ -583,15 +654,39 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	}
 
 	auto &font = res::getFont("liberation_16");
-	const Color yellow(196, 160, 40), green(60, 248, 0), white(255, 255, 255);
+	// Plate labels: def_style color_buttonYellow; CRT text: the retail markup table (Fg green,
+	// Fy pale yellow labels, sys/retail_markup.h)
+	const Color yellow(196, 160, 40), white(255, 255, 255);
+	const Color green(*retail_markup::tagColor("Fg", IColor())), label_col(retail_markup::labelColor());
 	auto left = [&](const FRect &r, Color c, const string &s) {
 		font.draw(canvas, r + float2(4.0f, 0.0f), {c, ColorId::black, HAlign::left, VAlign::center}, s);
 	};
 	auto center = [&](const FRect &r, Color c, const string &s) {
 		font.draw(canvas, r, {c, ColorId::black, HAlign::center, VAlign::center}, s);
 	};
+	auto fill = [&](const FRect &r, FColor c) {
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(r, c);
+		canvas.setMaterial({});
+	};
+	const GameSetupRow *own_row = nullptr;
+	for(auto &row : rows)
+		if(row.client_id == own_id)
+			own_row = &row;
+	const string auto_select = text("gameSetupAutoSelect", "Auto-Select");
 
-	center(l.map(s_gs_title), yellow, text("gameSetupTitle", "Game Configuration"));
+	// Plate titles in the stencil fonts (r5_mpB2: GAME CONFIGURATION, Team:, Player:, Chat:)
+	auto &plate_big = res::getFont(res::retailFonts() ? "bos_large" : "transformers_30");
+	auto &plate_med = res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20");
+	auto plate = [&](const Font &f, const FRect &r, const string &s) {
+		f.draw(canvas, r, {yellow, ColorId::black, HAlign::center, VAlign::center}, s);
+	};
+	{
+		string title = text("gameSetupTitle", "Game Configuration");
+		for(char &c : title)
+			c = (char)std::toupper((unsigned char)c);
+		plate(plate_big, l.map(s_gs_title), title);
+	}
 	if(waiting) {
 		// game_setup_panel: "Game already in progress. Please wait until it finishes."
 		FRect panel = l.map(s_gs_panel);
@@ -602,37 +697,28 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		center(FRect(panel.x(), panel.y() + half, panel.ex(), panel.ey() - 8.0f * l.scale), yellow,
 			   text("gameSetupWait2", "Please wait until it finishes."));
 	} else {
-		center(l.map(s_gs_player_label), yellow, text("gameSetupSetPlayerTitle", "Player:"));
-		center(l.map(s_gs_team_label), yellow, text("gameSetupSetTeamTitle", "Team:"));
-		if(sel) {
-			left(l.map(s_gs_player_field), green, sel->name);
-			left(l.map(s_gs_team_field), green, sel->team);
-			FRect lamp = l.map(s_gs_ready_lamp).inset(float2(5.0f * l.scale));
-			canvas.setMaterial({});
-			canvas.addFilledRect(lamp, sel->ready ? FColor(0.2f, 0.95f, 0.1f, 1.0f) :
-													FColor(0.35f, 0.05f, 0.02f, 1.0f));
-		}
+		// The local player's own picks (r5_mpB2: the client's lamp is its orange)
+		plate(plate_med, l.map(s_gs_team_label), text("gameSetupSetTeamTitle", "Team:"));
+		plate(plate_med, l.map(s_gs_player_label), text("gameSetupSetPlayerTitle", "Player:"));
+		left(l.map(s_gs_team_field), green, own_row ? own_row->team : auto_select);
+		left(l.map(s_gs_player_field), green, auto_select);
+		if(own_row)
+			fill(l.map(s_gs_team_lamp).inset(float2(4.0f * l.scale)),
+				 FColor(mpPlayerColor(own_row->slot)));
 	}
 
-	// Name / Player / Team / Ready grid
-	FRect grid = l.map(s_gs_grid);
-	auto col = [&](int c, float top, float bottom) {
-		return FRect(grid.x() + grid.width() * s_gs_cols[c], top,
-					 grid.x() + grid.width() * s_gs_cols[c + 1], bottom);
-	};
-	float hdr_bottom = grid.y() + s_gs_row_h * l.scale;
-	const char *hdr_keys[4] = {"gameSetupNameTitle", "gameSetupPlayerTitle", "gameSetupTeamTitle",
-							   "gameSetupReady"};
-	const char *hdr_def[4] = {"Name", "Player", "Team", "Ready:"};
-	for(int c = 0; c < 4; c++) {
+	// Name / Player / Team list
+	auto at = [&](float x, float y0, float y1) { return l.map(FRect(x, y0, 405.0f, y1)); };
+	const char *hdr_keys[3] = {"gameSetupNameTitle", "gameSetupPlayerTitle", "gameSetupTeamTitle"};
+	const char *hdr_def[3] = {"Name", "Player", "Team"};
+	for(int c = 0; c < 3; c++) {
 		string h = text(hdr_keys[c], hdr_def[c]);
 		if(!h.empty() && h.back() == ':')
 			h.pop_back();
-		left(col(c, grid.y(), hdr_bottom), green, h);
+		left(at(s_gs_col_x[c] - 4.0f, s_gs_hdr_y - 8.0f, s_gs_hdr_y + 8.0f), green, h);
 	}
-	canvas.setMaterial({});
-	canvas.addFilledRect(FRect(grid.x(), hdr_bottom + 1.0f, grid.ex(), hdr_bottom + 2.0f),
-						 FColor(0.24f, 0.97f, 0.0f, 1.0f));
+	FColor rule_col(0.24f, 0.97f, 0.0f, 1.0f);
+	fill(l.map(FRect(33.0f, s_gs_rule_y, 405.0f, s_gs_rule_y + 1.0f)), rule_col);
 	int scroll = clamp(gs.scroll, 0, max(0, (int)rows.size() - s_gs_rows));
 	for(int r = 0; r < s_gs_rows; r++) {
 		int idx = scroll + r;
@@ -640,17 +726,22 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 			break;
 		const auto &row = rows[idx];
 		FRect rr = gsRowRect(l, r);
+		float top = s_gs_list_top + r * s_gs_row_h;
 		bool is_sel = row.client_id == gs.selected;
-		if(is_sel) {
-			canvas.setMaterial({});
-			canvas.addFilledRect(rr, FColor(0.1f, 0.35f, 0.0f, 0.6f));
+		if(is_sel)
+			fill(rr, FColor(0.05f, 0.20f, 0.02f, 1.0f));
+		fill(l.map(FRect(35.0f, top + 21.0f, 392.0f, top + 22.0f)), FColor(0.12f, 0.45f, 0.0f, 1.0f));
+		Color c = is_sel ? white : green;
+		IColor pcol = mpPlayerColor(row.slot);
+		// Ready: a check mark in the player's colour before the name (the host always has one)
+		if(row.ready || row.host)
+			drawMpCheckMark(canvas, l.map(FRect(35.0f, top + 2.0f, 41.0f, top + 9.0f)), pcol);
+		left(at(41.0f, top, top + 11.0f), c, row.name);
+		left(at(s_gs_col_x[1] - 4.0f, top + 10.0f, top + 21.0f), green, auto_select);
+		if(dm->isTeamMode()) {
+			fill(l.map(FRect(263.0f, top + 13.0f, 281.0f, top + 19.0f)), FColor(pcol));
+			left(at(280.0f, top + 10.0f, top + 21.0f), green, row.team);
 		}
-		Color c = is_sel || inRect(mp, rr) ? white : green;
-		left(col(0, rr.y(), rr.ey()), c, row.name + (row.client_id == own_id ? " *" : ""));
-		left(col(1, rr.y(), rr.ey()), c, toString(row.client_id + 1));
-		left(col(2, rr.y(), rr.ey()), c, row.team);
-		left(col(3, rr.y(), rr.ey()), c,
-			 row.ready ? text("genericGui_yes", "YES") : text("genericGui_no", "NO"));
 	}
 
 	// Game info CRT: the next game's mission and options ("<Fy>%s:<C-> %s", 0x485f20)
@@ -659,50 +750,35 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 	float y = info.y() + 4.0f;
 	float lh = s_gs_info_lh * l.scale;
 	float info_w = info.width() - 12.0f;
+	// A long value wraps back to the left margin (r5_mpB2: "Description: An uphill battle to /
+	// destroy the fuel supplies.")
 	for(auto &[label, value] : hud::HostSetupDialog::infoLines(setupConfig(dm->gameSetup()))) {
-		string lab = label + ": ";
-		float lw = float(font.evalExtents(lab).width());
-		font.draw(canvas, float2(info.x() + 6.0f, y), {yellow, ColorId::black}, lab);
-		string wrapped = wrap(font, value, max(40.0f, info_w - lw));
+		string lab = label + ":";
+		float lw = float(font.evalExtents(lab + " ").width());
+		string wrapped = wrap(font, lab + " " + value, max(40.0f, info_w));
+		bool first = true;
 		for(const string &part : tokenize(wrapped, '\n')) {
-			font.draw(canvas, float2(info.x() + 6.0f + lw, y), {green, ColorId::black}, part);
+			if(first && part.size() >= lab.size()) {
+				font.draw(canvas, float2(info.x() + 6.0f, y), {label_col, ColorId::black}, lab);
+				string rest = part.substr(min(part.size(), lab.size() + 1));
+				font.draw(canvas, float2(info.x() + 6.0f + lw, y), {green, ColorId::black}, rest);
+			} else {
+				font.draw(canvas, float2(info.x() + 6.0f, y), {green, ColorId::black}, string(part));
+			}
+			first = false;
 			y += lh;
 		}
-		if(wrapped.empty())
-			y += lh;
 	}
 	canvas.setScissorRect(none);
 
-	// Chat input and log
-	center(l.map(s_gs_chat_label), yellow, text("gameSetupChatTitle", "Chat:"));
+	// Chat input and log: "Name: text" lines of a player get a dot in the player's colour and
+	// the name in pale yellow (r5_mp_team)
+	plate(plate_med, l.map(s_gs_chat_label), text("gameSetupChatTitle", "Chat:"));
 	FRect chat_field = l.map(s_gs_chat_field);
 	string chat_line =
 		gs.text_mode == 1 ? gs.buf + ((int(getTime() * 2.0) & 1) ? "_" : " ") : string();
 	left(chat_field, green, chat_line);
-	FRect log = l.map(s_gs_chat_log);
-	float clh = float(font.lineHeight());
-	const auto &chat = dm->chatLog();
-	int max_lines = max(1, int(log.height() / (clh + 1.0f)));
-	// Word-wrap to the CRT width: long server messages ran off the bay
-	vector<string> wrapped;
-	float max_w = log.width() - 8.0f;
-	for(int n = max(0, (int)chat.size() - max_lines); n < (int)chat.size(); n++) {
-		string line;
-		for(const string &word : tokenize(chat[n], ' ')) {
-			string cand = line.empty() ? word : line + " " + word;
-			if(!line.empty() && float(font.evalExtents(cand).width()) > max_w) {
-				wrapped.push_back(line);
-				line = word;
-			} else {
-				line = std::move(cand);
-			}
-		}
-		wrapped.push_back(line);
-	}
-	int first = max(0, (int)wrapped.size() - max_lines);
-	float ly = log.y();
-	for(int n = first; n < (int)wrapped.size(); n++, ly += clh + 1.0f)
-		font.draw(canvas, float2(log.x() + 4.0f, ly), {green, ColorId::black}, wrapped[n]);
+	drawMpChatLog(canvas, l.map(s_gs_chat_log), dm->chatLog());
 
 	// Buttons (the host's ones greyed for other players and during a game)
 	struct ButtonDef {
@@ -718,11 +794,18 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		{text("gameSetupLeaveGame", "Leave Game"), false},
 	};
 	for(int b = 0; b < gs_count; b++) {
-		if(b == gs_start && !host)
-			continue; // other players get the Ready plate and switch instead
+		// Other players get the Ready plate and switch, and none of the host's buttons
+		// (r5_mpB2); Kick shows for another player picked in the list
+		if(b != gs_leave && !host)
+			continue;
+		if(b == gs_kick && defs[b].disabled)
+			continue;
 		FRect br = gsButtonRect(l, b);
-		drawSmallButton(canvas, br, defs[b].label, inRect(mp, br) && !defs[b].disabled,
-						defs[b].disabled);
+		if(b == gs_start || b == gs_leave)
+			drawBigButton(canvas, br, defs[b].label, inRect(mp, br) && !defs[b].disabled, l.scale);
+		else
+			drawSmallButton(canvas, br, defs[b].label, inRect(mp, br) && !defs[b].disabled,
+							defs[b].disabled);
 	}
 
 	if(!host) {
@@ -736,6 +819,24 @@ void Controller::drawGameSetup(Canvas2D &canvas) const {
 		plate_font.draw(canvas, plate, {yellow, ColorId::black, HAlign::center, VAlign::center},
 						text("gameSetupReady", "Ready:"));
 		drawGui(canvas, own_ready ? "btn/Ready_Dn" : "btn/Ready_Up", l.map(s_gs_ready_switch));
+	}
+
+	// Open Team: / Player: drop-down (r5_mp_team)
+	if(gs.dropdown != 0) {
+		FRect box = l.map(s_gs_dropdown);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(0.0f, 0.0f, 0.0f, 1.0f));
+		canvas.addRect(box, FColor(0.45f, 0.42f, 0.36f, 1.0f));
+		canvas.addRect(box.inset(float2(3.0f * l.scale)), FColor(0.30f, 0.28f, 0.24f, 1.0f));
+		canvas.setMaterial({});
+		vector<string> items = {text("gameSetupAutoSelect", "Auto-Select")};
+		if(gs.dropdown == 1)
+			for(int t = 0; t < dm->teamCount(); t++)
+				items.push_back(mpTeamName(string(m_world->mapName()), t));
+		for(int i = 0; i < (int)items.size(); i++) {
+			FRect r = gsDropdownRow(l, i);
+			left(r + float2(4.0f * l.scale, 0.0f), inRect(mp, r) ? white : green, items[i]);
+		}
 	}
 
 	// Host ... / Options ... page

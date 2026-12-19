@@ -239,6 +239,8 @@ void Controller::drawRetailUiOverlays(Canvas2D &canvas) const {
 	drawTargetWindow(canvas);
 	drawPerkWindow(canvas);
 	drawTagPicker(canvas);
+	drawMpScores(canvas);
+	drawMpRecruits(canvas);
 	drawGameSetup(canvas);
 	drawWarningBox(canvas);
 }

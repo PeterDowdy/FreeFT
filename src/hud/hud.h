@@ -72,6 +72,7 @@ class Hud : public HudWidget {
 	bool m_toggle_radar_requested = false;
 	game::Item m_requested_use_item;
 	bool m_is_single_player = false;
+	bool m_is_net_client = false;
 	PHudMainPanel m_main_panel;
 	PHudLayer m_layers[layer_count];
 };

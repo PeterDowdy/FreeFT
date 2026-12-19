@@ -8,6 +8,7 @@
 #include "io/retail_widgets.h"
 #include "net/base.h"
 #include "sys/locale.h"
+#include "sys/retail_markup.h"
 
 #include <fwk/gfx/canvas_2d.h>
 #include <fwk/gfx/font.h>
@@ -27,7 +28,9 @@ namespace {
 
 	string onOff(bool v) { return v ? text("optionsNet_on", "On") : text("optionsNet_off", "Off"); }
 
-	const Color s_yellow(255, 200, 0);	 // <Fy>
+	const Color s_yellow(255, 200, 0);	 // title
+	// "<Fy>%s<C-> %s" labels: the retail text-box colour table (sys/retail_markup.h)
+	const Color s_label(retail_markup::labelColor());
 	const Color s_green(64, 255, 64);	 // retail entry / value text
 	const Color s_hover(255, 240, 150);
 
@@ -110,7 +113,7 @@ namespace {
 			FRect r = rect();
 			bool hover = isHighlighted() && !isGreyed();
 			Color shadow = ma(Color(ColorId::black), alpha());
-			font.draw(out, r, {ma(hover ? s_hover : s_yellow, alpha()), shadow, HAlign::left,
+			font.draw(out, r, {ma(hover ? s_hover : s_label, alpha()), shadow, HAlign::left,
 							   VAlign::center},
 					  label());
 			font.draw(out, r, {ma(isGreyed() ? Color(120, 140, 120) : s_green, alpha()),
@@ -620,7 +623,7 @@ void HostSetupDialog::onDraw(Canvas2D &out) const {
 		float x = art.x() + 47.0f, w = 203.0f, y = art.y() + 122.0f;
 		auto field = [&](const string &label, const string &value) {
 			string l = label + ": ";
-			font.draw(out, float2(x, y), {ma(s_yellow, a), shadow}, l);
+			font.draw(out, float2(x, y), {ma(s_label, a), shadow}, l);
 			float lw = font.evalExtents(l).width();
 			font.draw(out, float2(x + lw, y), {ma(s_green, a), shadow}, value);
 			y += 20.0f;
@@ -629,7 +632,7 @@ void HostSetupDialog::onDraw(Canvas2D &out) const {
 		field(text("optionsNet_gameType", "Game Type"), gameTypeName(info.type));
 		field(text("mission_maxPlayers", "Max Players"), toString(info.max_players));
 		field(text("mission_author", "Author"), info.author);
-		font.draw(out, float2(x, y), {ma(s_yellow, a), shadow},
+		font.draw(out, float2(x, y), {ma(s_label, a), shadow},
 				  text("mission_description", "Description") + ":");
 		y += 20.0f;
 		string desc = info.desc_key.empty() ? string() : text(info.desc_key.c_str(), "");

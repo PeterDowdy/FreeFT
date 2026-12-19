@@ -17,6 +17,7 @@
 #include "game/trigger_vm.h"
 #include "res_manager.h"
 #include "sys/gfx_device.h"
+#include "sys/retail_markup.h"
 #include <fwk/vulkan/vulkan_window.h>
 
 #include <filesystem>
@@ -28,6 +29,8 @@ namespace io {
 
 FRect retailMessageDoneRect(float2 vp_size); // controller.cpp
 bool retailMessageScrollInput(const InputEvent &, float2 vp_size); // controller.cpp
+vector<string> msgWrapLines(const Font &, const string &text, float max_width); // controller.cpp
+Color msgDrawLine(Canvas2D &, const Font &, float2 pos, const string &line, Color col, Color box);
 
 namespace {
 	using namespace retail_ui;
@@ -75,20 +78,8 @@ namespace {
 		return it == s_files.end() ? string() : it->second;
 	}
 
-	string stripColorCodes(const string &text) {
-		string out;
-		for(size_t i = 0; i < text.size(); i++) {
-			if(text[i] == '<' && i + 2 < text.size() && (text[i + 1] == 'C' || text[i + 1] == 'c')) {
-				size_t close = text.find('>', i + 2);
-				if(close != string::npos && close - i <= 8) {
-					i = close;
-					continue;
-				}
-			}
-			out.push_back(text[i]);
-		}
-		return out;
-	}
+	// Text-box tags (BOS.exe 0x720360, sys/retail_markup.h) where no text box draws them
+	string stripColorCodes(const string &text) { return retail_markup::strip(text); }
 }
 
 bool Controller::handleRetailNpcClick(Actor &npc) {
@@ -144,7 +135,7 @@ void Controller::sayRetailSpeech(Actor &npc, const string &speech) {
 	bool window = (node && node->talk) || Str(speech).endsWith("_W") || Str(key).endsWith("_W");
 	playKeyVoiceover(key);
 	if(window)
-		openSpeechWindow(npc, stripColorCodes(text));
+		openSpeechWindow(npc, text); // the window's text box draws the colour tags
 	else if(!text.empty())
 		combat_text::popup(npc.ref(), stripColorCodes(text), true);
 }
@@ -237,21 +228,17 @@ void Controller::drawSpeechWindow(Canvas2D &canvas) const {
 	FRect text_rect(s_speech_text.min() + o, s_speech_text.max() + o);
 	// Retail's speech font is ~10 px: liberation_16 scaled down to fit 5-6 lines
 	const float scale = res::textScale(0.78f);
-	string wrapped = wrap(font, m_speech.text, text_rect.width() / scale);
 	canvas.pushViewMatrix();
 	canvas.mulViewMatrix(translation(text_rect.x(), text_rect.y(), 0.0f));
 	canvas.mulViewMatrix(scaling(scale));
-	// 11 px a line as in retail (r3_m1): the glyph height + 1
+	// 11 px a line as in retail (r3_m1): the glyph height + 1. Colour tags as the retail text box
+	// (0x720360): <C-> goes back to the window's own green.
+	const Color box(110, 235, 110);
+	Color col = box;
 	float line_y = 0.0f;
-	for(size_t pos = 0; pos <= wrapped.size();) {
-		size_t nl = wrapped.find('\n', pos);
-		string line = wrapped.substr(pos, nl == string::npos ? string::npos : nl - pos);
-		if(!line.empty())
-			font.draw(canvas, float2(0.0f, line_y), {Color(110, 235, 110), ColorId::black}, line);
+	for(const string &line : msgWrapLines(font, m_speech.text, text_rect.width() / scale)) {
+		col = msgDrawLine(canvas, font, float2(0.0f, line_y), line, col, box);
 		line_y += float(font.lineHeight()) + 1.0f;
-		if(nl == string::npos)
-			break;
-		pos = nl + 1;
 	}
 	canvas.popViewMatrix();
 
