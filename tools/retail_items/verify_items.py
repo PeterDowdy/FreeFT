@@ -171,6 +171,14 @@ class Verifier:
         if e.get('Weight') is not None:
             self.cmp(res, rid, 'weight', sh.get(rid, 'weight'), float(e['Weight']))
 
+    @staticmethod
+    def check_requirements(res, rid, e):
+        # CanUseItem's requirement test (0x5c1750 -> 0x6103b0 / 0x610420) compares only the 7
+        # SPECIAL; FreeFT loads ST (min_str). Flag any other SPECIAL requirement in the .ent
+        for i, v in G.attribs(e, 'Requirements').items():
+            if 1 <= i <= 6 and v > 0:
+                res.add(rid, 'requirement[%d]' % i, 'not loaded', v)
+
     # -- weapons
     def effective_damage_type(self, sh, rid):
         dt = sh.get(rid, 'damage_type')
@@ -214,9 +222,15 @@ class Verifier:
                 self.cmp(res, rid, 'max_ammo', sh.get(rid, 'max_ammo'), int(e['Magazine capacity']))
 
         req = G.attribs(e, 'Requirements').get(0)
+        self.check_requirements(res, rid, e)
+        # A blank min_str makes weapon.cpp fall back to a per-class value (rifle 5, pistol 3..),
+        # which is not the .ent's: every mapped weapon needs its retail value in the sheet
+        have = num(sh.get(rid, 'min_str'))
         if req:
             self.cmp(res, rid, 'min_str', sh.get(rid, 'min_str'), req)
-        elif num(sh.get(rid, 'min_str')) not in (None, 0.0, 1.0):
+        elif have is None and sh.get(rid, 'class_id') != 'unarmed':
+            res.add(rid, 'min_str', '', 'none (blank: weapon.cpp class fallback)')
+        elif have not in (None, 0.0, 1.0):  # ST is never below 1: 0 and 1 mean no requirement
             res.add(rid, 'min_str', sh.get(rid, 'min_str'), 'none')
         if not rid.startswith('_'):
             self.value_weight(res, sh, rid, e, cost=True)
@@ -327,6 +341,7 @@ class Verifier:
         if have != want:
             res.add(rid, 'effects', sh.get(rid, 'effects'), want)
         req = G.attribs(e, 'Requirements').get(0, 0)
+        self.check_requirements(res, rid, e)
         self.cmp(res, rid, 'min_str', sh.get(rid, 'min_str') or 0, req)
         self.value_weight(res, sh, rid, e, cost=True)
 

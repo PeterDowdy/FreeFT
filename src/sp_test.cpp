@@ -504,6 +504,88 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 	return failures;
 }
 
+// Retail CanUseItem (Actor vfunc 0x570) outside attacks (items14): armour slot refusal
+// (0x5546b0), hand items allowed but unusable (red WIIHand bay 0x4924b0), item use 0x548c40
+static int testRetailUseChecks(World &world, Actor *actor, SoldierRPG &rpg) {
+	int failures = 0;
+	auto check = [&](bool ok, const char *what) {
+		printf("  %-60s %s\n", what, ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto item = [](const char *id, ProtoId type) {
+		ProtoIndex idx = findProto(id, type);
+		return idx.isValid() ? Item(idx) : Item();
+	};
+	EntityRef ref = actor->ref();
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++)
+			world.simulate(1.0 / 60.0);
+		actor = world.refEntity<Actor>(ref);
+	};
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	using R = RetailUseReason;
+
+	// Armour: diablo_plate's .ent Requirements ST 75 refuse it; leather armour goes on
+	Item plate = item("diablo_plate", ProtoId::armour), leather = item("leather_armour", ProtoId::armour);
+	check(!plate.isDummy() && Armour(plate).proto().min_str == 75, "diablo_plate: retail ST 75 loaded");
+	if(!plate.isDummy() && !leather.isDummy()) {
+		actor->giveItem(plate, 1);
+		actor->giveItem(leather, 1);
+		check(actor->retailCanUse(plate, RetailUseParams::not_held) == R::bad_requirements,
+			  "diablo_plate: CanUseItem badRequirements (ST < 75)");
+		world.sendOrder(new EquipItemOrder(plate), ref);
+		step(120);
+		check(!(inv.armour() == plate) && inv.find(plate) != -1,
+			  "diablo_plate is refused by the armour slot");
+		if(actor->canEquipItem(leather)) {
+			world.sendOrder(new EquipItemOrder(leather), ref);
+			step(120);
+			check(inv.armour() == leather, "leather armour (no requirement) goes on");
+		}
+	}
+
+	// Hand: a weapon above the unit's ST goes into the hand but is unusable (red bay)
+	Item gun = item("minigun", ProtoId::weapon);
+	if(!gun.isDummy()) {
+		int old_str = rpg.str;
+		rpg.str = 3;
+		actor->giveItem(gun, 1);
+		inv.equipHand(inv.find(gun), 1, 1);
+		check(inv.handItem(1) == gun, "a weapon above the unit's ST still goes into a hand");
+		check(actor->retailCanUse(inv.handItem(1), 1) == R::bad_requirements &&
+				  retailHandBayTint(false, false).r == 1.5f &&
+				  retailHandBayTint(false, false).g == 0.0f,
+			  "its bay is red (CanUseItem badRequirements)");
+		rpg.str = 10;
+		check(actor->retailCanUse(inv.handItem(1), 1) == R::ok, "with ST 10 the minigun is usable");
+		rpg.str = old_str;
+		inv.unequipHand(1);
+	}
+
+	// Item use from a hand: Hand1 needs the left arm, Hand2 the right one
+	Item stim = item("stimpak", ProtoId::other);
+	if(!stim.isDummy()) {
+		actor->giveItem(stim, 2);
+		Item hand0 = inv.handItem(0);
+		int hand0_count = inv.handEmpty(0) ? 0 : inv.handCount(0);
+		inv.unequipHand(0);
+		inv.equipHand(inv.find(stim), 0, 1);
+		inv.equipHand(inv.find(stim), 1, 1);
+		actor->addInjuries(Actor::injury_left_arm);
+		check(actor->retailCanUse(inv.handItem(0), 0) == R::left_arm_broken &&
+				  actor->retailCanUse(inv.handItem(1), 1) == R::ok,
+			  "crippled left arm: Hand1 stimpak refused, Hand2 one usable");
+		check(actor->retailCanUse(stim, RetailUseParams::not_held) == R::ok,
+			  "a backpack item is not checked against the arms");
+		actor->healInjuries(Actor::injury_left_arm);
+		inv.unequipHand(0);
+		inv.unequipHand(1);
+		if(hand0_count > 0 && inv.find(hand0) != -1)
+			inv.equipHand(inv.find(hand0), 0, hand0_count);
+	}
+	return failures;
+}
+
 int testRetailItems(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const char *what) {
@@ -667,6 +749,8 @@ int testRetailItems(const string &map_name) {
 	check(sp->placedMines().size() == before - 1, "own trap disarmed with the Traps skill");
 
 	failures += testRetailHandsAndInstances(world, *sp, actor, rpg);
+	failures += testRetailUseChecks(world, actor, rpg);
+	actor = world.refEntity<Actor>(ref);
 
 	// NPC humanoids: retail punch/kick progression from their converted Attributes
 	step(10);

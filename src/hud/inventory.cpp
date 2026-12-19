@@ -475,7 +475,8 @@ bool HudInventory::onInput(const InputEvent &event) {
 					playSound(HudSound::error);
 				}
 			} else if(armourSlotRect().contains(mpos)) {
-				if(dragged.type() == ItemType::armour && m_pc_controller->canEquipItem(dragged)) {
+				if(dragged.type() == ItemType::armour && m_pc_controller->canEquipItem(dragged) &&
+				   canWearArmour(dragged)) {
 					playSound(HudSound::item_equip);
 					m_pc_controller->equipItem(dragged);
 				} else {
@@ -623,7 +624,8 @@ bool HudInventory::onEvent(const HudEvent &event) {
 				playSound(HudSound::button);
 				handleEvent(item_button, HudEvent::use_item);
 				return true;
-			} else if(m_pc_controller->canEquipItem(item)) {
+			} else if(m_pc_controller->canEquipItem(item) &&
+					  (item.type() != ItemType::armour || canWearArmour(item))) {
 				// A weapon goes into the active hand (2 AP, like a drop on its bay)
 				if(item.type() == ItemType::weapon &&
 				   !chargeHandMoveAP(m_pc_controller->actor())) {
@@ -645,6 +647,19 @@ bool HudInventory::onEvent(const HudEvent &event) {
 		//TODO: using containers
 	}
 
+	return false;
+}
+
+// Retail put-in-slot 0x5546b0: the armour slot runs CanUseItem (vfunc 0x570) and refuses the
+// item with its reason (log_badRequirements "Cannot use that item." for diablo_plate's ST 75)
+bool HudInventory::canWearArmour(const Item &item) const {
+	const Actor *actor = m_pc_controller ? m_pc_controller->actor() : nullptr;
+	if(!actor)
+		return false;
+	auto why = actor->retailCanUse(item, RetailUseParams::not_held);
+	if(why == RetailUseReason::ok)
+		return true;
+	s_notice = locale::get(retailUseReasonKey(why), retailUseReasonText(why));
 	return false;
 }
 

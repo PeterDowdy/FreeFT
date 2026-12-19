@@ -21,6 +21,11 @@ HudWeapon::HudWeapon(const FRect &target_rect) : HudButton(target_rect) {
 	setClickSound(HudSound::none);
 }
 
+FColor HudWeapon::pictureColor() const {
+	auto tint = retailHandBayTint(m_usable, m_broken);
+	return FColor(min(tint.r, 1.0f), min(tint.g, 1.0f), min(tint.b, 1.0f), 1.0f);
+}
+
 void HudWeapon::onDraw(Canvas2D &out) const {
 	FRect rect = this->rect();
 	if(m_highlighted_time > 0.02f) {
@@ -80,7 +85,7 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 							{(IColor)label_color, ColorId::black, HAlign::left, VAlign::bottom},
 							format("%AP", m_use_ap));
 		drawStackCount();
-		out.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});
+		out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
 		out.addFilledRect(FRect(pos, pos + size), uv_rect);
 		out.setMaterial({});
 		return;
@@ -98,7 +103,7 @@ void HudWeapon::onDraw(Canvas2D &out) const {
 		}
 
 		float2 pos = (float2)(int2)(rect.center() - size / 2);
-		out.setMaterial({texture, ColorId::white, SimpleBlendingMode::normal});
+		out.setMaterial({texture, (IColor)pictureColor(), SimpleBlendingMode::normal});
 		out.addFilledRect(FRect(pos, pos + size), uv_rect);
 
 		// Render current attack mode (+ aimed zone if active) and AP cost

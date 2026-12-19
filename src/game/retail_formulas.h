@@ -192,6 +192,14 @@ struct RetailUseParams {
 	bool left_arm_crippled = false, right_arm_crippled = false, leg_crippled = false;
 };
 RetailUseReason retailCanUseItem(const RetailUseParams &);
+// Retail hand bay picture colour (WIIHand, vtable 0x80387c; update 0x4924b0, draw 0x492ea5 /
+// 0x493533): an item the unit cannot use (CanUseItem != ok) is drawn (1.5 r, 0, 0), a broken
+// one (item vfunc 0x1b0 = +0x18a) has every channel x 0.3. Not clamped here.
+struct RetailBayTint {
+	float r = 1.0f, g = 1.0f, b = 1.0f;
+};
+RetailBayTint retailHandBayTint(bool usable, bool broken);
+
 // locale/game/reason.txt key ("log_badRequirements") and its English text
 const char *retailUseReasonKey(RetailUseReason);
 const char *retailUseReasonText(RetailUseReason);
