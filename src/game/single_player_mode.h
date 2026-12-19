@@ -826,7 +826,7 @@ class SinglePlayerMode : public GameMode {
 	char retailEnding() const { return m_retail_ending; }
 	const string &openGuiOther() const { return m_open_gui_other; }
 	// Random encounters: spawn the retail force on a missionY landscape. Returns units spawned.
-	int spawnRandomForce(const string &force_name, int seed);
+	int spawnRandomForce(const string &force_name, int seed, int force_index = 0);
 	void triggerMissionFailed(const string &reason);
 	bool isMissionFailed() const { return m_mission_failed; }
 	const string &missionFailReason() const { return m_mission_fail_reason; }

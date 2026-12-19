@@ -149,6 +149,29 @@ def ent_ref(d, key):
     return m.group(1) if m else ""
 
 
+# Race table 0x8a6db0 (race -> taunt column), BOS.exe GameData::getRacialTaunt 0x61f550
+RACIAL_TAUNT = {
+    "BOS": "Generic", "Ghoul": "Ghoul", "Tribal": "Tribal", "TribalLarge": "Tribal",
+    "Raider": "Generic", "RaiderLarge": "Generic", "RaiderHuge": "Generic", "Reaver": "Reaver",
+    "ReaverHuge": "Reaver", "Mutant": "Mutant", "BOSScribe": "Generic", "BOSElder": "Generic",
+    "CitizenAlpha": "Wimpy", "CitizenThin": "Wimpy", "CitizenMedium": "Wimpy", "VaultZero": "Wimpy",
+    "Deathclaw": "Deathclaw", "RobotHumanoid": "Robot", "UniqueHumanoid": "Generic",
+}
+
+
+def baseai_taunts(attached):
+    """BaseAI "Taunts" string from a raw attached-entity ESH blob (type 9, length-prefixed)."""
+    if not isinstance(attached, str):
+        return ""
+    raw = attached.encode("latin-1", "ignore")
+    m = re.search(rb"Taunts\x09\x00\x00\x00.{4}(.{4})", raw, re.S)
+    if not m:
+        return ""
+    n = struct.unpack("<i", m.group(1))[0]
+    start = m.end()
+    return raw[start:start + n].decode("latin-1").rstrip("\0")
+
+
 # ---- Forces ----
 forces = []
 fb = block(camp, "forces")
@@ -188,9 +211,16 @@ for f in forces:
         attrs = d.get("Attributes") if isinstance(d.get("Attributes"), dict) else {}
         stats = attrs.get("Stats") if isinstance(attrs.get("Stats"), dict) else {}
         en = stats.get("endurance", 5) if d.get("_type") == "Actor" else 0
-        w("\t{%s, %d, %d, %s, %s, %s, %s, %s, %d, %d, %d}," % (
+        # Taunt prefix: the attached BaseAI "Taunts" (default "Racial" = the race table's
+        # taunt, BOS.exe 0x61f550 / 0x8a6db0; Race Type default "BOS")
+        taunt = ""
+        if d.get("_type") == "Actor":
+            taunt = baseai_taunts(d.get("Attached")) or "Racial"
+            if taunt == "Racial":
+                taunt = RACIAL_TAUNT.get(d.get("Race Type", "BOS"), "None")
+        w("\t{%s, %d, %d, %s, %s, %s, %s, %s, %d, %d, %d, %s}," % (
             cstr(stem), lvl, ch, kind, cstr(sprite), cstr(ent_ref(d, "Hand1")),
-            cstr(ent_ref(d, "Hand2")), cstr(ent_ref(d, "Armour")), hp or 0, xp, en))
+            cstr(ent_ref(d, "Hand2")), cstr(ent_ref(d, "Armour")), hp or 0, xp, en, cstr(taunt)))
         cnt += 1
 w("};")
 w("")

@@ -45,6 +45,7 @@ struct ForceMember {
 	int hit_points;
 	int xp_reward; // retail "XP Reward" (kill experience)
 	int endurance; // .ent Endurance (hit points per level-up 3 + EN / 2)
+	const char *taunt; // taunts.txt prefix (BaseAI "Taunts" / race table 0x8a6db0), "None": none
 };
 
 struct Force {

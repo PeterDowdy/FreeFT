@@ -508,6 +508,11 @@ Sex actorSex(const Actor *actor) {
 string tauntRace(const Actor *actor) {
 	if(!actor)
 		return "";
+	// Retail: the unit's BaseAI "Taunts", "Racial" = the race table's taunt (0x52ac10 ->
+	// 0x61f550), passed by the converter / the random encounter spawn
+	if(const string &taunt = actor->retailTaunt(); !taunt.empty())
+		return taunt == "None" ? string() : taunt;
+	// FreeFT actors without retail data: guess the race from the proto id
 	string id = lower(actor->proto().id);
 	auto has = [&](const char *s) { return id.find(s) != string::npos; };
 	string race = combatRace(actor);

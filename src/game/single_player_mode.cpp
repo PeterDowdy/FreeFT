@@ -1977,9 +1977,10 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		if(!camp.pending_encounter_force.empty()) {
 			// One or more forces ("Raiders and Wolves and Cockroaches"), ';'-separated
 			std::istringstream forces(camp.pending_encounter_force);
+			int force_index = 0;
 			for(string name; std::getline(forces, name, ';');)
 				if(!name.empty())
-					spawnRandomForce(name, std::rand());
+					spawnRandomForce(name, std::rand(), force_index++);
 			camp.pending_encounter_force.clear();
 		}
 	}
@@ -4120,7 +4121,7 @@ static ActorInventory retailForceInventory(const retail::ForceMember &fm, ProtoI
 	return inv;
 }
 
-int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
+int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed, int force_index) {
 	const retail::Force *force = retail::findForce(force_name);
 	if(!force)
 		return 0;
@@ -4190,6 +4191,12 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
 			continue;
 		}
 		actor->setFactionId(hostile ? 1 : 0);
+		// Retail 0x4f7690: force i of the encounter is AI player i + 2 (a new player with a
+		// default AI controller when the map has fewer, 0x527670: Communicate 10, so an event
+		// reaches every member of the force and no other force)
+		actor->setRetailPlayer(retailEncounterPlayer(force_index));
+		if(fm.taunt && *fm.taunt)
+			actor->setRetailTaunt(fm.taunt);
 		actor->setXpReward(fm.xp_reward);
 		// Retail spawn (0x4f7fbc -> 0x5ea6d0, Actor init 0x577830): the member gets the XP of its
 		// level, levels up from 1 (3 + EN / 2 HP per level, 0x607be9) and starts at full HP

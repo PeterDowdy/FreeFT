@@ -86,6 +86,7 @@ Actor::Actor(CXmlNode node)
 	m_ai_loot_proto = string(node.tryAttrib("ai_loot_proto", ""));
 	m_retail_ai = string(node.tryAttrib("retail_ai", ""));
 	m_retail_baseai = string(node.tryAttrib("retail_baseai", ""));
+	m_retail_taunt = string(node.tryAttrib("retail_taunt", ""));
 	m_radiation = node.attrib<int>("radiation", 0);
 	m_trade_stats = string(node.tryAttrib("retail_trade_stats", ""));
 	if(auto colors = node.tryAttrib("colors"))
@@ -184,6 +185,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_ai_loot_proto = rhs.m_ai_loot_proto;
 	m_retail_ai = rhs.m_retail_ai;
 	m_retail_baseai = rhs.m_retail_baseai;
+	m_retail_taunt = rhs.m_retail_taunt;
 	m_radiation = rhs.m_radiation;
 	m_rad_accum = rhs.m_rad_accum;
 	m_glow_accum = rhs.m_glow_accum;
@@ -226,6 +228,8 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("retail_ai", node.own(m_retail_ai));
 	if(!m_retail_baseai.empty())
 		node.addAttrib("retail_baseai", node.own(m_retail_baseai));
+	if(!m_retail_taunt.empty())
+		node.addAttrib("retail_taunt", node.own(m_retail_taunt));
 	if(m_radiation > 0)
 		node.addAttrib("radiation", m_radiation);
 	if(!m_trade_stats.empty())
