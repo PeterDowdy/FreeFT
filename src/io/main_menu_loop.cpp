@@ -2355,6 +2355,11 @@ void MainMenuLoop::launchFirstMission() {
 void MainMenuLoop::playIntroMovie(bool start_campaign_after, const char *movie) {
 	stopMusic();
 	m_intro_starts_campaign = start_campaign_after;
+	// Retail intro sequence (startup 0x6c1890 / INTRO button 0x6c1630): movie/intro.bik, then
+	// movie/ss00.bik (the Intro Slide Show); BOS.exe plays ss00 nowhere else
+	m_intro_queue.clear();
+	if(string(movie) == "intro.bik")
+		m_intro_queue.push_back("ss00.bik");
 	string intro_path =
 		retail_media::findMovieFile(string(ResManager::instance().dataPath()), movie);
 	if(!intro_path.empty() && m_intro_video.open(intro_path))
@@ -2539,10 +2544,10 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_select_char_dialog.get() == ev.source) {
 		m_select_char_dialog.reset();
-		if(ev.value == 1) { // TAKE -> Intro Slide Show (ss00) then launch Mission 1
+		if(ev.value == 1) { // TAKE -> Mission 1 (retail plays ss00 only after intro.bik)
 			setMenuButtonsVisible(true);
 			m_mode = mode_normal;
-			playIntroMovie(true, "ss00.bik");
+			launchFirstMission();
 		} else if(ev.value >= 100) { // MODIFY chosen initiate
 			openCharCreate(ev.value - 100);
 		} else if(ev.value == 2) { // CREATE blank custom initiate
@@ -2561,10 +2566,10 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 		return true;
 	} else if(ev.type == Event::window_closed && m_char_create_dialog.get() == ev.source) {
 		m_char_create_dialog.reset();
-		if(ev.value == 1) { // START CAMPAIGN -> Intro Slide Show (ss00) then launch Mission 1
+		if(ev.value == 1) { // START CAMPAIGN -> Mission 1 (retail plays ss00 only after intro.bik)
 			setMenuButtonsVisible(true);
 			m_mode = mode_normal;
-			playIntroMovie(true, "ss00.bik");
+			launchFirstMission();
 		} else { // CANCEL -> return to SelectCharDialog
 			launchNewCampaign();
 		}
@@ -2611,6 +2616,17 @@ bool MainMenuLoop::onTick(double time_diff) {
 		else
 			m_intro_video.update(time_diff);
 
+		// Esc / click skips the current movie only (each movie of the sequence plays in turn)
+		if(!m_intro_video.isPlaying()) {
+			while(!m_intro_queue.empty() && !m_intro_video.isPlaying()) {
+				string next = m_intro_queue.front();
+				m_intro_queue.erase(m_intro_queue.begin());
+				string path = retail_media::findMovieFile(
+					string(ResManager::instance().dataPath()), next.c_str());
+				if(!path.empty())
+					m_intro_video.open(path);
+			}
+		}
 		if(!m_intro_video.isPlaying()) {
 			if(m_intro_starts_campaign) {
 				launchFirstMission();
