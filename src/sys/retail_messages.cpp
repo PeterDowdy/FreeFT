@@ -152,6 +152,7 @@ namespace {
 		{"^Repair check: target requires no mechanical repair\\.$", "ent_repairDoesntNeed", 0, 0, 0},
 		{"^Repair failed\\.$", "log_repairFail", -1, 0, 0},
 		{"^Cannot use weapon in current stance\\.$", "CombatFailBadSequence", 0, 0, 0},
+		{"^Target is too close\\.$", "CombatFailTooClose", 0, 0, 0},
 		{"^Disarmed the (.+?)[.!].*$", "log_trapDisarm", -1, 1, 0},
 		{"^Failed to disarm the (.+)\\.$", "log_trapFailDisarm", -1, 1, 0},
 		{"^Boggled by the complexity of the (.+)\\.$", "log_trapFailWarning", -1, 1, 0},

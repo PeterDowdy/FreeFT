@@ -4593,6 +4593,11 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification("Cannot use weapon in current stance.");
 				return;
 			}
+			if(actor->tooCloseFor(w, resolveAttackMode(actor, mode),
+								  entity ? entity->pos() : target_pos)) {
+				showHudNotification("Target is too close.");
+				return;
+			}
 			int click_ap_cost = 0;
 			if(sp) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
