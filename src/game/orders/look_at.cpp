@@ -26,6 +26,15 @@ bool Actor::handleOrder(LookAtOrder &order, EntityEvent event, const EntityEvent
 		if(length(order.m_target - center) >= 1.0f)
 			lookAt(order.m_target, true);
 		auto action = Action::Type(order.m_action);
+		if(action == Action::attack) {
+			// Waypoint Action "Punch" (0x5243c0 -> actor vfunc 0xc): the named sequence, no target
+			int seq_id = m_sprite.findSequence("StandAttackUnarmedOne");
+			if(seq_id == -1)
+				return false;
+			playSequence(seq_id);
+			m_action = Action::idle;
+			return true;
+		}
 		// Magiclow falls back to Magic (actor_proto: magic_low needs the standing sequence)
 		if(!animate(action) && !(action == Action::magic_low && animate(Action::magic)))
 			return false;
