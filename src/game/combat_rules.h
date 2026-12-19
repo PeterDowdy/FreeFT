@@ -277,6 +277,20 @@ int retailCriticalFailureChance(int luck, bool jinxed, bool fear_the_reaper, boo
 // least half the vehicle's Max Speed; the final damage is x damageMulti (1.0 on every retail .ent).
 void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_from, int &out_to);
 
+// The rest of a ram (VehicleController 0x580830 -> 0x611730 -> 0x613bb0 -> 0x612170):
+// - who is rammed: every unit the moving vehicle's box touches; a unit of size class "large"
+//   only at speed >= Max Speed / 2, another vehicle (vfunc 0xe8) only at >= Max Speed. Nothing
+//   hurts the ramming vehicle itself (the only other effect is the VehHit sound, vfunc 0x70(7)).
+// - 0x613bb0: one round, flags |= KnockOver (4), damage multiplier 1.0 (clamped 0.2..2.5).
+//   The critical multiplier 0x61d2a0 is 1, x2 only with flag bit 1, which a ram never sets.
+// - ammo Full Metal Jacket (vehicle vfunc 0x6c4): damage x1.0, armour x0.85.
+// - 0x612cd4: a crouching (vfunc 0x3a8, stance "Crouch") or prone (0x3ac, "Prone") target
+//   closer than 2.0 (0x7fded8, distance 0x61bbc0) gets flag bit 0: Threshold and Resist 0.
+// - final damage x the vehicle's damageMulti (+0x5a9, 1.0 on every retail .ent).
+// Returns the per-round damage before difficulty (combat_rules retailDamageRoll / Armour).
+int retailRamDamage(int pilot, bool running, float u, float dt, int resist_pct, bool target_low,
+					float surface_distance);
+
 // Vehicle arriving in a bunker (FINDINGS R5.1, measured in B01-B05): placed at the bunker's
 // SinglePlayerSpawn + a fixed per-vehicle offset in retail (x, z) units: APC (-1.75, -0.25),
 // Buggy (-2.0, +0.5). Other vehicles were not measured; they use the APC offset.

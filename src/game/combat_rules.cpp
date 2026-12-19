@@ -338,6 +338,16 @@ void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_fr
 	out_to = int(p) * 10 * k;
 }
 
+int retailRamDamage(int pilot, bool running, float u, float dt, int resist_pct, bool target_low,
+					float surface_distance) {
+	int from = 0, to = 0;
+	retailVehicleRamRange(pilot, running, true, from, to);
+	int r1 = retailDamageScale(retailDamageRoll(from, to, u), 1.0f); // FMJ x1.0, crit x1
+	if(target_low && surface_distance < 2.0f)
+		return r1; // flag bit 0: Threshold and Resist 0
+	return retailArmourRound(r1, dt, resist_pct, 0.85f);
+}
+
 void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z) {
 	float rx = is_buggy ? -2.0f : -1.75f, rz = is_buggy ? 0.5f : -0.25f;
 	out_x = -rz * world_units_per_retail_tile;
