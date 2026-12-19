@@ -9,6 +9,7 @@
 
 #include "game/base.h"
 #include "game/chr_format.h"
+#include "net/base.h"
 
 namespace game {
 
@@ -87,5 +88,38 @@ struct MpStartGate {
 };
 // One check of the gate over the held players still connected; returns the new state
 MpStartGate mpStartGateStep(MpStartGate, CSpan<MpGatePlayer>);
+
+// ---- Network Configuration (mp15, retail_lab R6.3) ----
+// Active Servers row: two lines, the server name, then the game type indented under it
+// ("Assault" for Assault/Uphill Battle.xml): the mission folder, else the <mph> type name
+string mpServerTypeLine(Str map_name);
+// The list refreshes by itself (no refresh button, R6.3): FreeFT asks the lobby and the LAN
+// again every mp_server_probe_time seconds and drops a server not heard from for
+// mp_server_expire_time (the retail DirectPlay enumeration period is not decoded)
+constexpr double mp_server_probe_time = 2.0, mp_server_expire_time = 6.5;
+inline bool mpServerExpired(double last_seen, double now) {
+	return now - last_seen > mp_server_expire_time;
+}
+
+// The Network Configuration error box text for a refused join (locale errors/network.txt):
+// a wrong password is net_incorrectPassword "Password was not correct" (r6_mpB_wrongpw); a
+// full server net_noNewPlayers, other refusals net_initPlayer
+string mpRefusedText(net::RefuseReason);
+// No answer from the server: net_connectFail "A connection to the game failed"
+string mpConnectFailedText();
+
+// ---- Say: (whisper, ', mp15) ----
+// BOS.exe 1.27: the Say: bar (chat window 0x469c60 with +0x109 set) sends message 0x12e with
+// the handle of the player's current unit (0x46a0b0 -> 0x6347f0). The server (0x63e1a0 ->
+// 0x63e860, no team filter) relays it to every player in the game, with no range check.
+// A client (0x632fe2) whose world has that unit calls ClientWindow 0x4776e0, which shows the
+// text as floating text over the unit (0x4a0420: only when the unit is on screen, 0x4a0180,
+// and drawn: entity flags +0xb2 0x10 set / 0x20 clear) in the speaker's colour; without the
+// unit the line goes to the chat log as plain chat (0x6330a0).
+enum class MpSayShow { label, chat_line, nothing };
+inline MpSayShow mpSayShow(bool speaker_exists, bool speaker_visible) {
+	return !speaker_exists ? MpSayShow::chat_line :
+							 speaker_visible ? MpSayShow::label : MpSayShow::nothing;
+}
 
 }

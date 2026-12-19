@@ -22,6 +22,9 @@ class HudGrid : public HudWidget {
 	void selectRow(int idx);
 
 	void setCell(int row_id, int col_id, const string &value);
+	// Retail Network Configuration row extras (R6.3): the indented second line (game type)
+	// and the green padlock of a passworded server
+	void setRowExtra(int row_id, const string &sub_line, bool locked);
 
 	int numVisibleRows() const;
 	int numRows() const;
@@ -50,6 +53,8 @@ class HudGrid : public HudWidget {
 
 	struct Row {
 		vector<string> cells;
+		string sub_line;
+		bool locked = false;
 		FRect rect;
 
 		float highlighted_time = 0.0f;

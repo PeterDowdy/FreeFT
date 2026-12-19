@@ -142,4 +142,38 @@ vector<MpScoreLine> mpScoreLines(CSpan<MpScoreEntry> entries, int team_count) {
 	return out;
 }
 
+string mpServerTypeLine(Str map_name_str) {
+	string map_name(map_name_str);
+	if(auto slash = map_name.find('/'); slash != string::npos && slash > 0)
+		return map_name.substr(0, slash);
+	const auto *info = findMpMap(map_name);
+	switch(info ? info->type : 0) {
+	case int(MpGameType::assault):
+		return "Assault";
+	case int(MpGameType::ctf):
+		return "CTF";
+	case int(MpGameType::scavenger):
+		return "Scavenger";
+	case int(MpGameType::skirmish):
+		return "Skirmish";
+	default:
+		return string();
+	}
+}
+
+string mpRefusedText(net::RefuseReason reason) {
+	switch(reason) {
+	case net::RefuseReason::wrong_password:
+		return locale::get("net_incorrectPassword", "Password was not correct");
+	case net::RefuseReason::server_full:
+		return locale::get("net_noNewPlayers", "The game is not accepting any new players");
+	default:
+		return locale::get("net_initPlayer", "Could not be added to the game");
+	}
+}
+
+string mpConnectFailedText() {
+	return locale::get("net_connectFail", "A connection to the game failed");
+}
+
 }
