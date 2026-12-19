@@ -27,6 +27,7 @@ using namespace game;
 namespace io {
 
 FRect retailMessageDoneRect(float2 vp_size); // controller.cpp
+bool retailMessageScrollInput(const InputEvent &, float2 vp_size); // controller.cpp
 
 namespace {
 	using namespace retail_ui;
@@ -290,7 +291,11 @@ void Controller::takeTriggerUiRequests() {
 			string key = resolveSpeechNodeKey(req.text);
 			m_world_text.open = true;
 			m_world_text.title = req.title;
-			m_world_text.text = stripColorCodes(lookupLocale(key, ""));
+			// title_<key> usually lives in the mission's own locale file (tutorial1.txt:
+			// title_TUTO1_TUTOR_1_B = Basic Ranged Combat, r4_tutor_long_text)
+			if(string t = lookupLocale("title_" + key, ""); !t.empty())
+				m_world_text.title = stripColorCodes(t);
+			m_world_text.text = lookupLocale(key, ""); // colour codes drawn by the window
 			// Locale text starts and ends with line breaks
 			auto &t = m_world_text.text;
 			size_t b = t.find_first_not_of(" \t\r\n"), e = t.find_last_not_of(" \t\r\n");
@@ -313,6 +318,8 @@ void Controller::takeTriggerUiRequests() {
 bool Controller::handleWorldTextInput(const InputEvent &event) {
 	if(!m_world_text.open)
 		return false;
+	if(retailMessageScrollInput(event, float2(m_gfx_device.window_ref->size())))
+		return true;
 	bool done = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				event.keyDown(InputKey::esc);
 	if(event.mouseButtonDown(InputButton::left)) {

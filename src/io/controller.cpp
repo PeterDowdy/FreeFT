@@ -245,6 +245,14 @@ static void parseLocaleText(const string &text, std::map<string, string> &out) {
 				i++;
 				continue;
 			}
+			// Retail breaks lines only at \n escapes: a raw line break in the file is white
+			// space (r4_tutor_long_text: "recruit! \n\n<CRLF>During" has one blank line)
+			if(text[i] == '\n') {
+				if(!value.empty() && value.back() != '\n' && value.back() != ' ')
+					value.push_back(' ');
+				i++;
+				continue;
+			}
 			if(text[i] == '\\' && i + 1 < n) {
 				char next = text[i + 1];
 				if(next == 'n') {
@@ -963,38 +971,146 @@ static FRect crtScrollDownBtnRect(const FRect &crt) {
 	return FRect(crt.ex() - 16.0f, crt.ey() - 20.0f, crt.ex() - 3.0f, crt.ey() - 6.0f);
 }
 
-static FRect tutorialPanelRect(float2 vp_size, float aspect = 400.0f / 472.0f) {
-	float avail_h = max(320.0f, vp_size.y - 132.0f);
-	float h = min(avail_h - 16.0f, 456.0f);
-	float w = h * aspect;
-	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
-	return FRect(tl, tl + float2(w, h));
+// Retail message window (WTutor, back/Tutor): r3_m1p "Failure", r3_m1s "Success", r3_m1u
+// "Debrief", r4_tutor_long_text / r4_tut4..8 (scrolling), r4_end_failure_window. The art is
+// drawn at its native size at the top centre of the 800x600 game view (panel (200,0)); no dim.
+// Offsets below are relative to the panel and were read off the retail shots.
+static FRect tutorialPanelRect(float2 vp_size, float = 0.0f) {
+	float2 size(400.0f, 470.0f);
+	if(auto tex = res::getGuiTexture("back/Tutor"))
+		size = float2(tex->size2D());
+	float2 tl(std::floor((vp_size.x - size.x) * 0.5f),
+			  max(0.0f, std::floor((vp_size.y - 132.0f - size.y) * 0.5f)));
+	return FRect(tl, tl + size);
 }
 
+// Text clip area: lines are cut pixel-wise at y 38 and 306 (r4_tut5)
 static FRect tutorialCrtRect(const FRect &panel) {
-	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * 0.08f, panel.y() + h * 0.055f,
-				 panel.x() + w * 0.91f, panel.y() + h * 0.635f);
+	return FRect(panel.min() + float2(40.0f, 38.0f), panel.min() + float2(350.0f, 306.0f));
 }
 
+// DONE: btn/small plate (125x24) at (220,430)
 static FRect tutorialDoneBtnRect(const FRect &panel) {
-	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (212.0f / 400.0f), panel.y() + h * (414.0f / 472.0f),
-				 panel.x() + w * (368.0f / 400.0f), panel.y() + h * (446.0f / 472.0f));
+	return FRect(panel.min() + float2(220.0f, 430.0f), panel.min() + float2(345.0f, 454.0f));
 }
 
-// Retail mission message window (r3_m1p "Failure", r3_m1s "Success", r3_m1u "Debrief"):
-// back/Tutor with the title and text in green CRT type and the DONE bar. Returns false when
-// the art is missing.
-static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const string &body) {
+namespace {
+	// Green scrollbar (r4_tutor_long_text): up arrow rows y 40..44, frame (352,49)-(363,295)
+	// in (15,62,0), thumb x 354..360 travelling y 52..292 in (36,148,0) with (18,74,0) edges,
+	// down arrow rows y 297..301; arrows 9 px wide centred on x 357
+	constexpr float msg_text_x = 44.0f, msg_wrap_w = 305.0f;
+	constexpr float msg_track_y0 = 52.0f, msg_track_y1 = 292.0f;
+	struct RetailMessageScroll {
+		string text;			 // text the state belongs to (reset when it changes)
+		float scroll = 0.0f;	 // pixels
+		float max_scroll = 0.0f; // set by the last draw
+		float thumb_h = 0.0f;
+		bool dragging = false;
+		float drag_y = 0.0f, drag_scroll = 0.0f;
+	};
+	RetailMessageScroll s_msg_scroll;
+
+	FRect msgUpArrowRect(const FRect &p) { return FRect(p.min() + float2(352, 38), p.min() + float2(363, 47)); }
+	FRect msgDownArrowRect(const FRect &p) { return FRect(p.min() + float2(352, 295), p.min() + float2(363, 304)); }
+	FRect msgTrackRect(const FRect &p) { return FRect(p.min() + float2(352, 49), p.min() + float2(363, 295)); }
+	FRect msgThumbRect(const FRect &p) {
+		const auto &st = s_msg_scroll;
+		float travel = msg_track_y1 - msg_track_y0 - st.thumb_h;
+		float y = msg_track_y0 + (st.max_scroll > 0.0f ? travel * st.scroll / st.max_scroll : 0.0f);
+		return FRect(p.min() + float2(354.0f, y), p.min() + float2(361.0f, y + st.thumb_h));
+	}
+}
+
+// Message-window text: retail keeps the spaces as written (two after a full stop) and the
+// <Cy> ... <C-> colour codes (r4_tut5: "Now click DONE" in yellow #FFFF00 on #3CF800). Only
+// the yellow code has been measured; the other codes keep the text colour.
+static const Color s_msg_green(60, 248, 0), s_msg_yellow(255, 255, 0);
+
+static string msgStripCodes(const string &text) {
+	string out;
+	for(size_t i = 0; i < text.size(); i++) {
+		if(text[i] == '<' && i + 2 < text.size() && (text[i + 1] == 'C' || text[i + 1] == 'c')) {
+			size_t close = text.find('>', i + 2);
+			if(close != string::npos && close - i <= 4) {
+				i = close;
+				continue;
+			}
+		}
+		out.push_back(text[i]);
+	}
+	return out;
+}
+
+static vector<string> msgWrapLines(const Font &font, const string &text, float max_width) {
+	vector<string> lines;
+	for(size_t start = 0; start <= text.size();) {
+		size_t nl = text.find('\n', start);
+		string para = text.substr(start, nl == string::npos ? string::npos : nl - start);
+		string line;
+		bool has_word = false;
+		for(size_t ws = 0; ws <= para.size();) {
+			size_t sp = para.find(' ', ws);
+			string word = para.substr(ws, sp == string::npos ? string::npos : sp - ws);
+			string candidate = has_word ? line + " " + word : word;
+			if(has_word && !word.empty() &&
+			   float(font.evalExtents(msgStripCodes(candidate)).width()) > max_width) {
+				while(!line.empty() && line.back() == ' ')
+					line.pop_back();
+				lines.push_back(line);
+				line = word;
+			} else {
+				line = std::move(candidate);
+			}
+			has_word = true;
+			if(sp == string::npos)
+				break;
+			ws = sp + 1;
+		}
+		lines.push_back(line);
+		if(nl == string::npos)
+			break;
+		start = nl + 1;
+	}
+	return lines;
+}
+
+// Draws one line, switching colour at the codes; returns the colour at the end of the line
+static Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const string &line, Color col) {
+	auto width = [&](const string &t) {
+		return t.empty() ? 0.0f : float(font.evalExtents(t + "|").width() - font.evalExtents("|").width());
+	};
+	string shown, run;
+	auto flush = [&]() {
+		if(!run.empty())
+			font.draw(canvas, pos + float2(width(shown), 0.0f), {col, ColorId::black}, run);
+		shown += run;
+		run.clear();
+	};
+	for(size_t i = 0; i < line.size(); i++) {
+		if(line[i] == '<' && i + 2 < line.size() && (line[i + 1] == 'C' || line[i + 1] == 'c')) {
+			size_t close = line.find('>', i + 2);
+			if(close != string::npos && close - i <= 4) {
+				flush();
+				char code = line[i + 2];
+				col = code == 'y' || code == 'Y' ? s_msg_yellow : s_msg_green;
+				i = close;
+				continue;
+			}
+		}
+		run.push_back(line[i]);
+	}
+	flush();
+	return col;
+}
+
+// Draws the message window. Returns false when the art is missing.
+static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const string &body,
+									bool centre_short = true) {
 	auto tex = res::getGuiTexture("back/Tutor");
 	if(!tex)
 		return false;
 	float2 vp_size = float2(canvas.viewport().size());
-	float aspect = float(tex->size2D().x) / max(1.0f, float(tex->size2D().y));
-	FRect panel = tutorialPanelRect(vp_size, aspect);
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.35f));
+	FRect panel = tutorialPanelRect(vp_size);
 	canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(panel);
 	canvas.setMaterial({});
@@ -1002,47 +1118,124 @@ static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const
 	const auto &font = res::getFont("liberation_16");
 	FRect crt = tutorialCrtRect(panel);
 	string text = title.empty() ? body : title + "\n\n" + body;
-	string wrapped = wrapText(font, text, max(120.0f, crt.width() - 24.0f));
+	auto &st = s_msg_scroll;
+	if(st.text != text)
+		st = {text};
+	vector<string> lines = msgWrapLines(font, text, msg_wrap_w);
+	// 11 px a line as in retail (fnt_monitor glyph height + 1)
+	float line_h = float(font.lineHeight()) + 1.0f;
+	float content_h = 2.0f + line_h * float(lines.size()) + 6.0f;
+	float area_h = crt.height();
+	st.max_scroll = max(0.0f, content_h - area_h);
+	st.scroll = clamp(st.scroll, 0.0f, st.max_scroll);
+	// Display World Text centres a short text vertically (r4_end_failure_window, r3_m1s); the
+	// Debrief starts at the top (r4_end_debrief_window, r3_m1u); long texts start at the top
+	float y = crt.y() + 2.0f - st.scroll;
+	if(st.max_scroll <= 0.0f && centre_short)
+		y = crt.y() + std::floor((area_h - line_h * float(lines.size())) * 0.5f) + 2.0f;
 	canvas.setScissorRect(IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
-	// 11 px a line as in retail (r3_m1s / r3_m1p): the glyph height + 1
-	float y = crt.y() + 8.0f;
-	for(size_t pos = 0; pos <= wrapped.size();) {
-		size_t nl = wrapped.find('\n', pos);
-		string line = wrapped.substr(pos, nl == string::npos ? string::npos : nl - pos);
-		if(!line.empty())
-			font.draw(canvas, float2(crt.x() + 10.0f, y), {Color(30, 240, 45), ColorId::black}, line);
-		y += float(font.lineHeight()) + 1.0f;
-		if(nl == string::npos)
-			break;
-		pos = nl + 1;
+	Color col = s_msg_green;
+	for(auto &line : lines) {
+		if(y + line_h > crt.y() && y < crt.ey())
+			col = msgDrawLine(canvas, font, float2(panel.x() + msg_text_x, y), line, col);
+		else if(line.find('<') != string::npos)
+			col = msgDrawLine(canvas, font, float2(-10000.0f, y), line, col);
+		y += line_h;
 	}
 	canvas.setScissorRect(none);
 
+	if(st.max_scroll > 0.0f) {
+		float track = msg_track_y1 - msg_track_y0;
+		st.thumb_h = std::floor(track * area_h / content_h);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		float2 o = panel.min();
+		const FColor arrow_col(Color(33, 137, 0)), frame_col(Color(15, 62, 0)),
+			thumb_col(Color(36, 148, 0)), edge_col(Color(18, 74, 0));
+		for(int r = 0; r < 5; r++) { // 1, 3, 5, 7, 9 px rows
+			canvas.addFilledRect(FRect(o + float2(357 - r, 40 + r), o + float2(358 + r, 41 + r)), arrow_col);
+			canvas.addFilledRect(FRect(o + float2(357 - r, 301 - r), o + float2(358 + r, 302 - r)), arrow_col);
+		}
+		FRect frame = msgTrackRect(panel);
+		canvas.addFilledRect(FRect(frame.x(), frame.y(), frame.ex(), frame.y() + 1), frame_col);
+		canvas.addFilledRect(FRect(frame.x(), frame.ey() - 1, frame.ex(), frame.ey()), frame_col);
+		canvas.addFilledRect(FRect(frame.x(), frame.y(), frame.x() + 1, frame.ey()), frame_col);
+		canvas.addFilledRect(FRect(frame.ex() - 1, frame.y(), frame.ex(), frame.ey()), frame_col);
+		FRect thumb = msgThumbRect(panel);
+		canvas.addFilledRect(thumb, edge_col);
+		canvas.addFilledRect(FRect(thumb.x() + 1, thumb.y(), thumb.ex() - 1, thumb.ey()), thumb_col);
+		canvas.setMaterial({});
+	}
+
 	FRect done_btn = tutorialDoneBtnRect(panel);
-	if(auto bar = res::getGuiTexture("btn/big/1")) {
+	if(auto bar = res::getGuiTexture("btn/small/1")) {
 		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(done_btn);
 	}
-	float led_w = done_btn.width() * (43.0f / 240.0f);
-	if(auto led = res::getGuiTexture("btn/big/Up")) {
-		float led_h = done_btn.height() * (float(led->size2D().y) / 40.0f);
+	float led_w = done_btn.width() * (27.0f / 125.0f);
+	if(auto led = res::getGuiTexture("btn/small/up")) {
 		canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(
-			FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.y() + led_h));
+		canvas.addFilledRect(FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w,
+								   done_btn.y() + done_btn.height() * 22.0f / 24.0f));
 	}
 	canvas.setMaterial({});
-	res::getFont("transformers_20")
-		.draw(canvas, FRect(done_btn.x() + led_w + 6.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
-			  {Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center},
+	res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+		.draw(canvas, FRect(done_btn.x() + 32.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
+			  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
 			  locale::get("genericGui_done", "DONE"));
 	return true;
 }
 
 // DONE bar of the message window (drawRetailMessageWindow)
-FRect retailMessageDoneRect(float2 vp_size) {
-	auto tex = res::getGuiTexture("back/Tutor");
-	float aspect = tex ? float(tex->size2D().x) / max(1.0f, float(tex->size2D().y)) : 400.0f / 472.0f;
-	return tutorialDoneBtnRect(tutorialPanelRect(vp_size, aspect));
+FRect retailMessageDoneRect(float2 vp_size) { return tutorialDoneBtnRect(tutorialPanelRect(vp_size)); }
+
+// Message-window scrolling (r4_tut4..8): mouse wheel, the arrows, dragging the thumb, clicks on
+// the track. Returns true when the event was used.
+bool retailMessageScrollInput(const InputEvent &event, float2 vp_size) {
+	auto &st = s_msg_scroll;
+	if(st.max_scroll <= 0.0f)
+		return false;
+	FRect panel = tutorialPanelRect(vp_size);
+	float2 mpos = float2(event.mousePos());
+	float line_h = float(res::getFont("liberation_16").lineHeight()) + 1.0f;
+	auto scrollBy = [&](float d) { st.scroll = clamp(st.scroll + d, 0.0f, st.max_scroll); };
+	if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+		scrollBy(event.mouseWheel() > 0 ? -3.0f * line_h : 3.0f * line_h);
+		return true;
+	}
+	if(st.dragging) {
+		if(event.mouseButtonUp(InputButton::left)) {
+			st.dragging = false;
+			return true;
+		}
+		if(event.isMouseEvent() || event.isMouseOverEvent()) {
+			float travel = max(1.0f, msg_track_y1 - msg_track_y0 - st.thumb_h);
+			st.scroll = clamp(st.drag_scroll + (mpos.y - st.drag_y) * st.max_scroll / travel, 0.0f,
+							  st.max_scroll);
+			return true;
+		}
+	}
+	if(!event.mouseButtonDown(InputButton::left))
+		return false;
+	if(pointInRect(mpos, msgUpArrowRect(panel))) {
+		scrollBy(-line_h);
+		return true;
+	}
+	if(pointInRect(mpos, msgDownArrowRect(panel))) {
+		scrollBy(line_h);
+		return true;
+	}
+	if(pointInRect(mpos, msgThumbRect(panel))) {
+		st.dragging = true;
+		st.drag_y = mpos.y;
+		st.drag_scroll = st.scroll;
+		return true;
+	}
+	if(pointInRect(mpos, msgTrackRect(panel))) {
+		float page = tutorialCrtRect(panel).height() - line_h;
+		scrollBy(mpos.y < msgThumbRect(panel).y() ? -page : page);
+		return true;
+	}
+	return false;
 }
 
 static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
@@ -1352,6 +1545,49 @@ static vector<RetailRecruit> recruiterList(const CampaignState &state) {
 		   BunkerRoster::isRecruitAvailable(r, state.recruit_pool_tags))
 			out.push_back(r);
 	return out;
+}
+
+// The recruit screen's pool: available recruits not in the squad and allowed by the
+// player's rank (retail hides the others)
+static vector<RetailRecruit> recruitPool(const CampaignState &state) {
+	vector<RetailRecruit> out;
+	auto *sp = SinglePlayerMode::activeInstance();
+	int rank = sp ? sp->brotherhoodRankIndex() : 99;
+	for(auto &rec : recruiterList(state)) {
+		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
+						state.squad_roster.end();
+		bool rank_ok = state.unlock_all_missions || recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) <= rank;
+		if(!in_squad && rank_ok)
+			out.push_back(rec);
+	}
+	return out;
+}
+
+// Retail recruit screen (back/RecruitSingle, r4_recruit1..3), offsets in the 800x600 frame:
+// the pool grid 4 portraits (75x100) a row from (40,100); the selected portrait at (464,93)
+// with the hire / dismiss arrows at (417,103) / (417,146) and VIEW (btn/small) at (437,64);
+// the name, a rule and the description from (427,201) in green; the squad 2 x 3 from
+// (625,92) stepping 80 / 130; DONE (btn/small) at (652,557). The selected portrait is
+// green, the others dim; hovering a pool portrait shows its name and rank.
+namespace {
+	struct RecruitLayout {
+		float2 o;
+		static constexpr int grid_cols = 4, grid_rows = 3;
+		FRect at(float x, float y, float w, float h) const {
+			return FRect(o + float2(x, y), o + float2(x + w, y + h));
+		}
+		FRect grid(int i) const { return at(40 + 75 * (i % grid_cols), 100 + 100 * (i / grid_cols), 75, 100); }
+		FRect squad(int j) const { return at(625 + 80 * (j % 2), 92 + 130 * (j / 2), 75, 100); }
+		FRect preview() const { return at(464, 93, 75, 100); }
+		FRect hire() const { return at(417, 103, 24, 20); }
+		FRect dismiss() const { return at(417, 146, 24, 20); }
+		FRect view() const { return at(437, 64, 125, 24); }
+		FRect done() const { return at(652, 557, 125, 24); }
+		FRect gridArea() const { return at(30, 82, 350, 368); }
+	};
+	RecruitLayout recruitLayout(float2 vp) {
+		return {float2(std::floor((vp.x - 800.0f) * 0.5f), std::floor((vp.y - 600.0f) * 0.5f))};
+	}
 }
 
 static const char *aimZoneShort(int zone) {
@@ -1700,6 +1936,7 @@ void Controller::openHubModal(HubModal modal) {
 	}
 	if(modal == HubModal::recruit) {
 		m_recruit_scroll = 0;
+		m_recruit_sel = recruit_sel_squad; // the leader (r4_recruit1)
 	}
 	if(modal == HubModal::char_sheet) {
 		m_perk_scroll = 0;
@@ -1951,98 +2188,56 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
 
 	if(m_hub_modal == HubModal::recruit) {
-		constexpr int rows_per_page = 6;
-		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-		const auto recruits = recruiterList(state);
-		int max_scroll = max(0, (int)recruits.size() - rows_per_page);
+		// Retail recruit screen (see RecruitLayout): click a pool or squad portrait to select
+		// it, the right arrow hires the selected recruit, the left arrow dismisses the selected
+		// squad member (not the leader), DONE / Esc closes. Recruits are free (bos.cam).
+		const auto pool = recruitPool(state);
+		RecruitLayout lay = recruitLayout(vp_size);
+		int page = RecruitLayout::grid_cols * RecruitLayout::grid_rows;
+		int max_scroll = max(0, ((int)pool.size() - page + RecruitLayout::grid_cols - 1) /
+									RecruitLayout::grid_cols * RecruitLayout::grid_cols);
 		m_recruit_scroll = clamp(m_recruit_scroll, 0, max_scroll);
-
-		if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::left)) {
-			m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown) || event.keyDown(InputKey::right)) {
-			m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
-			return;
-		}
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
+			int delta = event.mouseWheel() > 0 ? -RecruitLayout::grid_cols : RecruitLayout::grid_cols;
 			m_recruit_scroll = clamp(m_recruit_scroll + delta, 0, max_scroll);
 			return;
 		}
-
-		auto toggleRecruit = [&](int idx) {
-			if(idx < 0 || idx >= (int)recruits.size())
-				return;
-			const auto &rec = recruits[idx];
-			bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(),
-									  rec.name) != state.squad_roster.end();
-			if(in_squad) {
-				if(sp->dismissMember(rec.name)) {
-					updatePC();
-					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name.c_str());
-				}
-			} else {
-				int req_rank_idx = recruitMinRankToBrotherhoodIdx(rec.min_rank_idx);
-				if(req_rank_idx > sp->brotherhoodRankIndex() && !state.unlock_all_missions) {
-					m_modal_status = stdFormat("%s requires rank %s or higher.", rec.name.c_str(),
-											   recruitMinRankName(rec.min_rank_idx));
-					return;
-				}
-				bool rehired = state.hired_recruits.count(rec.name) > 0;
-				int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
-				if(sp->pcCount() >= 6) {
-					m_modal_status = "Squad is full (6/6).";
-				} else if(state.scrip < final_cost) {
-					m_modal_status = "Insufficient scrip.";
-				} else if(sp->recruitMember(rec.name, final_cost, rec.actor_proto)) {
-					updatePC();
-					m_modal_status =
-						final_cost > 0 ?
-							stdFormat("Recruited %s (%s) for %d scrip!", rec.name.c_str(),
-									  rec.race.c_str(), final_cost) :
-						rehired ?
-							stdFormat("Re-hired %s (%s) for free!", rec.name.c_str(),
-									  rec.race.c_str()) :
-							stdFormat("Recruited %s (%s)!", rec.name.c_str(), rec.race.c_str());
-				}
-			}
-		};
-
-		for(int i = 0; i < rows_per_page; i++) {
-			if(event.keyDown('1' + i)) {
-				toggleRecruit(m_recruit_scroll + i);
+		if(!event.mouseButtonDown(InputButton::left))
+			return;
+		float2 mpos = float2(event.mousePos());
+		for(int i = 0; i < page && m_recruit_scroll + i < (int)pool.size(); i++)
+			if(pointInRect(mpos, lay.grid(i))) {
+				m_recruit_sel = m_recruit_scroll + i;
 				return;
 			}
+		for(int j = 0; j < sp->pcCount() && j < 6; j++)
+			if(pointInRect(mpos, lay.squad(j))) {
+				m_recruit_sel = recruit_sel_squad + j;
+				return;
+			}
+		if(pointInRect(mpos, lay.hire()) && m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size()) {
+			const auto &rec = pool[m_recruit_sel];
+			if(sp->pcCount() < 6 && sp->recruitMember(rec.name, 0, rec.actor_proto)) {
+				updatePC();
+				m_recruit_sel = recruit_sel_squad + sp->pcCount() - 1;
+			}
+			return;
 		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
-			float nav_y = panel.ey() - 72.0f;
-			FRect btn_prev(float2(panel.x() + 20.0f, nav_y),
-						   float2(panel.x() + 110.0f, nav_y + 26.0f));
-			FRect btn_next(float2(panel.ex() - 110.0f, nav_y),
-						   float2(panel.ex() - 20.0f, nav_y + 26.0f));
-			if(pointInRect(mpos, btn_prev)) {
-				m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
-				return;
+		if(pointInRect(mpos, lay.dismiss()) && m_recruit_sel > recruit_sel_squad) {
+			int j = m_recruit_sel - recruit_sel_squad; // the leader (0) stays
+			if(j < (int)state.squad_roster.size() && sp->dismissMember(state.squad_roster[j])) {
+				updatePC();
+				m_recruit_sel = -1;
 			}
-			if(pointInRect(mpos, btn_next)) {
-				m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
-				return;
-			}
-
-			float row_y = panel.y() + 74.0f;
-			float row_h = 48.0f;
-			for(int i = 0; i < rows_per_page; i++) {
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
-				if(pointInRect(mpos, row)) {
-					toggleRecruit(m_recruit_scroll + i);
-					return;
-				}
-			}
+			return;
 		}
+		if(pointInRect(mpos, lay.view()) && m_recruit_sel >= recruit_sel_squad) {
+			retailSelectMember(m_recruit_sel - recruit_sel_squad, false);
+			openHubModal(HubModal::char_sheet);
+			return;
+		}
+		if(pointInRect(mpos, lay.done()))
+			closeHubModal();
 	} else if(m_hub_modal == HubModal::merchant) {
 		// Retail barter (WBarterTable): click an item to put its stack on (or take it off) the
 		// tables; OFFER swaps the tables when the soldier's side is worth at least the trader's,
@@ -3821,15 +4016,39 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isDebriefPending()) {
+		float2 vp_size = float2(m_gfx_device.window_ref->size());
+		bool msg_window = (bool)res::getGuiTexture("back/Tutor");
+		if(msg_window && retailMessageScrollInput(event, vp_size))
+			return;
+		// Retail message window: only DONE (or Enter / Esc) closes it
+		bool click = event.mouseButtonDown(InputButton::left) &&
+					 (!msg_window ||
+					  pointInRect(float2(event.mousePos()), tutorialDoneBtnRect(tutorialPanelRect(vp_size))));
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
-		   event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) ||
-		   event.mouseButtonDown(InputButton::left)) {
+		   event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) || click) {
 			sp->dismissDebrief();
 		}
 		return;
 	}
 
 	if(m_dialogue_open) {
+		// Message window (tutorials, and the plain dialogue window): scrollbar / wheel, DONE;
+		// other clicks do nothing
+		bool msg_window = !isPipBoyDialogue() && (isTutorialDialogue() ||
+						  (m_dialogue_launch_map.empty() && res::getGuiTexture("back/Tutor")));
+		if(msg_window) {
+			float2 vp_size = float2(m_gfx_device.window_ref->size());
+			if(retailMessageScrollInput(event, vp_size))
+				return;
+			float2 mpos = float2(event.mousePos());
+			if(event.mouseButtonDown(InputButton::left)) {
+				if(pointInRect(mpos, tutorialDoneBtnRect(tutorialPanelRect(vp_size)))) {
+					dismissDialogue();
+					return;
+				}
+				return; // modal: only DONE closes it (Enter / Esc too)
+			}
+		}
 		if(event.keyDown(InputKey::up) || event.mouseWheel() > 0) {
 			m_dialogue_scroll = max(0, m_dialogue_scroll - 2);
 			return;
@@ -3902,30 +4121,6 @@ void Controller::onInput(const InputEvent &event) {
 				}
 			}
 			return;
-		}
-		if(isTutorialDialogue() && event.mouseButtonDown(InputButton::left)) {
-			float2 vp_size = float2(m_gfx_device.window_ref->size());
-			float2 mpos = float2(event.mousePos());
-			float aspect = 400.0f / 472.0f;
-			if(auto tut_tex = res::getGuiTexture("back/Tutor"))
-				aspect = float(tut_tex->size2D().x) / max(1.0f, float(tut_tex->size2D().y));
-			FRect panel = tutorialPanelRect(vp_size, aspect);
-			FRect crt = tutorialCrtRect(panel);
-			if(pointInRect(mpos, crtScrollUpBtnRect(crt))) {
-				m_dialogue_scroll = max(0, m_dialogue_scroll - 3);
-				return;
-			}
-			if(pointInRect(mpos, crtScrollDownBtnRect(crt))) {
-				m_dialogue_scroll += 3;
-				return;
-			}
-			if(pointInRect(mpos, tutorialDoneBtnRect(panel))) {
-				dismissDialogue();
-				return;
-			}
-			// Keep tutorial open if clicking inside CRT text area; dismiss otherwise
-			if(pointInRect(mpos, crt))
-				return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				  event.keyDown(InputKey::esc) || event.mouseButtonDown(InputButton::left)) {
@@ -7138,7 +7333,7 @@ void Controller::drawDebriefModal(Canvas2D &canvas) const {
 			}
 			body += (body.empty() ? "" : "\n\n") + resolved;
 		}
-		if(drawRetailMessageWindow(canvas, lookupLocale("title_debrief", "Debrief"), body))
+		if(drawRetailMessageWindow(canvas, lookupLocale("title_debrief", "Debrief"), body, false))
 			return;
 	}
 
@@ -7242,7 +7437,8 @@ bool Controller::handleEndScreenInput(const InputEvent &event) {
 	bool close = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				 event.keyDown(InputKey::esc);
 	if(event.mouseButtonDown(InputButton::left))
-		close |= pointInRect(float2(event.mousePos()), endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
+		close |= sp || pointInRect(float2(event.mousePos()),
+								   endScreenCloseRect(float2(m_gfx_device.window_ref->size())));
 	if(dm && dm->isMatchOver()) {
 		// Retail MP: after the end screen the players are back in game_setup (0x638000)
 		if(m_mp_end_closed)
@@ -7297,7 +7493,7 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 		// Retail Win Screen (0x63783d): gui/back/winscreen.jpg with misc_victory
 		if(m_end_screen_name != "winscreen")
 			loadEndScreen("winscreen");
-		drawEndScreen(canvas, locale::get("misc_victory", "Your team was Victorious!"));
+		drawEndScreen(canvas, {}, {}, false);
 		return;
 	}
 	if(!sp || !sp->isMissionFailed())
@@ -7313,7 +7509,9 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 			loadEndScreen(std::rand() % 2 ? "deathscreen2" : "deathscreen");
 		}
 	}
-	drawEndScreen(canvas, locale::get("misc_failure", "Your team has Failed!"));
+	// MEASURED (retail4 R4.9, r4_end_death_screen): in SP the picture is shown alone, with no
+	// label and no CLOSE button, until a click; then the Single Player menu
+	drawEndScreen(canvas, {}, {}, false);
 }
 
 void Controller::loadEndScreen(const string &name) const {
@@ -7334,7 +7532,7 @@ void Controller::loadEndScreen(const string &name) const {
 }
 
 void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
-							   CSpan<pair<string, int>> scores) const {
+							   CSpan<pair<string, int>> scores, bool close_button) const {
 	float2 vp = float2(canvas.viewport().size());
 	FRect frame = endScreenFrame(vp);
 	float k = frame.width() / 800.0f;
@@ -7345,9 +7543,10 @@ void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
 		canvas.addFilledRect(frame);
 		canvas.setMaterial({});
 	}
-	res::getFont("transformers_20")
-		.draw(canvas, FRect(frame.x(), frame.y() + 50.0f * k, frame.ex(), frame.y() + 75.0f * k),
-			  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
+	if(!label.empty())
+		res::getFont("transformers_20")
+			.draw(canvas, FRect(frame.x(), frame.y() + 50.0f * k, frame.ex(), frame.y() + 75.0f * k),
+				  {Color(255, 200, 0), ColorId::black, HAlign::center, VAlign::center}, label);
 
 	if(!scores.empty()) {
 		// 0x63a960: the score list box (125, 200)-(675, 530), black at alpha 150
@@ -7369,6 +7568,8 @@ void Controller::drawEndScreen(Canvas2D &canvas, const string &label,
 			row(name, toString(score));
 	}
 
+	if(!close_button)
+		return;
 	FRect close_btn = endScreenCloseRect(vp);
 	if(auto bar = res::getGuiTexture("btn/big/1")) {
 		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
@@ -7727,41 +7928,8 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		}
 	}
 
-	if(is_tutorial) {
-		if(auto tut_tex = res::getGuiTexture("back/Tutor")) {
-			float aspect = float(tut_tex->size2D().x) / max(1.0f, float(tut_tex->size2D().y));
-			FRect panel = tutorialPanelRect(vp_size, aspect);
-
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.35f));
-			canvas.setMaterial({tut_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(panel);
-
-			FRect crt = tutorialCrtRect(panel);
-			string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
-			drawScrollableCrtLines(crt, full_text, false, true);
-
-			// Riveted DONE bar at bottom-right matching retail back/Tutor.zar (400x472)
-			FRect done_btn = tutorialDoneBtnRect(panel);
-			if(auto bar = res::getGuiTexture("btn/big/1")) {
-				canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(done_btn);
-			}
-			float led_w = done_btn.width() * (43.0f / 240.0f);
-			if(auto led = res::getGuiTexture("btn/big/Up")) {
-				float led_h = done_btn.height() * (float(led->size2D().y) / 40.0f);
-				canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(
-					FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.y() + led_h));
-			}
-			canvas.setMaterial({});
-			const auto &bf = res::getFont("transformers_20");
-			bf.draw(canvas,
-					FRect(done_btn.x() + led_w + 6.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
-					{Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center}, "DONE");
-			return;
-		}
-	}
+	if(is_tutorial && drawRetailMessageWindow(canvas, m_dialogue_title, m_dialogue_text))
+		return;
 
 	if(m_dialogue_launch_map.empty() && drawRetailMessageWindow(canvas, m_dialogue_title, m_dialogue_text))
 		return;
@@ -7843,158 +8011,133 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	if(!sp)
 		return;
 	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
-
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	canvas.setMaterial({});
-	drawRetailPanel(canvas, panel, "back/RecruitSingle", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
-
-	constexpr int rows_per_page = 6;
-	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-	int player_rank = sp->brotherhoodRankIndex();
-	const auto recruits = recruiterList(state);
-	int total = (int)recruits.size();
-	int scroll = clamp(m_recruit_scroll, 0, max(0, total - rows_per_page));
-	int cur_page = (scroll / rows_per_page) + 1;
-	int total_pages = max(1, (total + rows_per_page - 1) / rows_per_page);
-
-	string title = stdFormat("%s (%s) - Squad (%d/6) | Scrip: %d | Roster: %d",
-							 locale::get("charSelectMenu_title", "CHARACTER SELECTION"),
-							 bunkerNameForTier(bunker_tier), sp->pcCount(), state.scrip, total);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
+	RecruitLayout lay = recruitLayout(vp_size);
+	auto &crt_font = res::getFont("liberation_16");
+	const Color green(60, 248, 0), label(230, 200, 75);
 
 	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 44.0f),
-					  float2(panel.ex() - 20.0f, panel.y() + 44.0f),
-					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
-
-	string leader_note = stdFormat("Squad Leader: Rex (Permanent)  |  Page %d / %d", cur_page,
-								   total_pages);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 50.0f),
-			  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.95f), ColorId::black}, leader_note);
-
-	float row_y = panel.y() + 74.0f;
-	float row_h = 48.0f;
-	for(int i = 0; i < rows_per_page; i++) {
-		int idx = scroll + i;
-		if(idx >= total)
-			break;
-		const auto &rec = recruits[idx];
-		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
-						state.squad_roster.end();
-		bool bunker_locked = false;
-		bool rank_locked =
-			recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) > player_rank &&
-			!state.unlock_all_missions;
-		bool locked = bunker_locked || rank_locked;
-		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
-				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
-		bool hovered = pointInRect(mpos, row);
-
-		FColor row_bg = in_squad ? FColor(0.08f, 0.16f, 0.09f, 0.90f) :
-						locked	 ? FColor(0.05f, 0.05f, 0.06f, 0.82f) :
-						hovered	 ? FColor(0.11f, 0.14f, 0.12f, 0.92f) :
-								   FColor(0.06f, 0.08f, 0.07f, 0.85f);
-		FColor row_border = hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
-							in_squad ? FColor(0.35f, 0.90f, 0.45f, 0.85f) :
-							locked	 ? FColor(0.35f, 0.28f, 0.28f, 0.65f) :
-									   FColor(0.35f, 0.42f, 0.38f, 0.75f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, row_bg);
-		canvas.addRect(row, row_border);
-
-		bool rehired = state.hired_recruits.count(rec.name) > 0;
-		int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
-		string cost_str = rehired			  ? "Free (Re-hire)" :
-						  final_cost == 0	  ? "Free" :
-						  final_cost < rec.cost ?
-							  stdFormat("%d Sc (CHA -%d)", final_cost, rec.cost - final_cost) :
-							  stdFormat("%d Sc", final_cost);
-		string tag0 = rec.tag_skills[0] < 0 ? string("General") :
-												 string(SoldierRPG::skillName(rec.tag_skills[0]));
-		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name.c_str(),
-									 rec.race.c_str(), tag0.c_str(), cost_str.c_str());
-		// Retail recruit portrait (gui/char/CORE_rec_<ent>, 75x100) at the left of the row
-		float text_x = row.x() + 12.0f;
-		if(!rec.portrait.empty())
-			if(auto ptex = res::getGuiTexture("char/" + rec.portrait)) {
-				float ph = row.height() - 4.0f, pw = ph * 0.75f;
-				FRect pr(row.x() + 3.0f, row.y() + 2.0f, row.x() + 3.0f + pw, row.y() + 2.0f + ph);
-				canvas.setMaterial({ptex, locked ? IColor(140, 140, 140) : IColor(ColorId::white),
-									SimpleBlendingMode::normal});
-				canvas.addFilledRect(pr);
-				canvas.setMaterial({});
-				text_x = pr.ex() + 8.0f;
-			}
-		font.draw(canvas, float2(text_x, row.y() + 6.0f),
-				  {(IColor)(locked ? FColor(0.60f, 0.62f, 0.60f, 0.90f) :
-									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
-				   ColorId::black},
-				  left_text);
-
-		string sub_text =
-			stdFormat("S:%d P:%d E:%d C:%d I:%d A:%d L:%d | %s", rec.special[0], rec.special[1],
-					  rec.special[2], rec.special[3], rec.special[4], rec.special[5],
-					  rec.special[6], recruitMinRankName(rec.min_rank_idx));
-		font.draw(canvas, float2(text_x, row.y() + 26.0f),
-				  {(IColor)FColor(0.68f, 0.80f, 0.70f, 0.90f), ColorId::black}, sub_text);
-
-		string action_text = in_squad	   ? "[IN SQUAD: Dismiss]" :
-							 rank_locked   ? stdFormat("[Req: %s]",
-													   recruitMinRankName(rec.min_rank_idx)) :
-											 "[RECRUIT]";
-		float2 action_sz = float2(font.evalExtents(action_text).size());
-		FColor action_col = in_squad ? FColor(1.0f, 0.55f, 0.40f, 1.0f) :
-							locked	 ? FColor(0.75f, 0.52f, 0.42f, 0.88f) :
-									   FColor(0.45f, 1.0f, 0.55f, 1.0f);
-		font.draw(canvas, float2(row.ex() - action_sz.x - 12.0f, row.y() + 14.0f),
-				  {(IColor)action_col, ColorId::black}, action_text);
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+	if(auto back = res::getGuiTexture("back/RecruitSingle")) {
+		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(lay.o, lay.o + float2(back->size2D())));
 	}
+	canvas.setMaterial({});
+	res::getFont(res::retailFonts() ? "bos_large" : "transformers_30")
+		.draw(canvas, lay.at(0, 16, 800, 24), {label, ColorId::black, HAlign::center, VAlign::center},
+			  locale::get("singleMenu_recruit", "RECRUITS"));
 
-	float nav_y = panel.ey() - 72.0f;
-	auto drawRecruitNav = [&](const FRect &r, const char *lbl, bool enabled) {
-		bool hov = enabled && pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
-		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-						  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
-									FColor(0.24f, 0.30f, 0.26f, 0.55f));
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 5.0f),
-				  {(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
-									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
-				   ColorId::black},
-				  lbl);
+	// Selected portraits are green, the others a dim grey-green, both with CRT scan lines:
+	// odd screen rows at ~45 % (r4_recruit1 / r4_recruit2: (80,187,47) / (44,83,26) selected,
+	// (104,149,90) / (47,64,40) not)
+	auto drawPortrait = [&](const string &name, const FRect &r, bool selected) {
+		if(name.empty())
+			return;
+		if(auto tex = res::getGuiTexture("char/" + name)) {
+			IColor tint = selected ? IColor(FColor(0.40f, 1.0f, 0.25f, 1.0f)) :
+									 IColor(FColor(0.52f, 0.70f, 0.44f, 1.0f));
+			canvas.setMaterial({tex, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r);
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			for(float y = r.y() + float(int(r.y() - lay.o.y + 1) % 2); y < r.ey(); y += 2.0f)
+				canvas.addFilledRect(FRect(r.x(), y, r.ex(), y + 1.0f), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+			canvas.setMaterial({});
+		}
 	};
-	FRect btn_prev(float2(panel.x() + 20.0f, nav_y), float2(panel.x() + 110.0f, nav_y + 26.0f));
-	FRect btn_next(float2(panel.ex() - 110.0f, nav_y), float2(panel.ex() - 20.0f, nav_y + 26.0f));
-	drawRecruitNav(btn_prev, "< Prev", scroll > 0);
-	drawRecruitNav(btn_next, "Next >", scroll + rows_per_page < total);
+	auto drawPlate = [&](const FRect &btn, const string &text) {
+		if(auto bar = res::getGuiTexture("btn/small/1")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		if(auto led = res::getGuiTexture("btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(btn.x(), btn.y(), btn.x() + 27.0f, btn.y() + 22.0f));
+		}
+		canvas.setMaterial({});
+		res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+			.draw(canvas, FRect(btn.x() + 32.0f, btn.y(), btn.ex(), btn.ey()),
+				  {label, ColorId::black, HAlign::left, VAlign::center}, text);
+	};
+	// Arrows are greyed while they can't act (r4_recruit2: dismiss grey with a pool pick)
+	auto drawArrow = [&](const FRect &r, const char *tex_name, bool enabled) {
+		if(auto tex = res::getGuiTexture(tex_name)) {
+			IColor tint = enabled ? IColor(ColorId::white) : IColor(FColor(0.45f, 0.45f, 0.45f, 1.0f));
+			canvas.setMaterial({tex, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(r.min(), r.min() + float2(tex->size2D())));
+			canvas.setMaterial({});
+		}
+	};
 
-	string pg_info = stdFormat("Showing %d-%d of %d Recruits", total == 0 ? 0 : scroll + 1,
-							   min(total, scroll + rows_per_page), total);
-	float2 pg_sz = float2(font.evalExtents(pg_info).size());
-	FRect pg_pill(float2(panel.center().x - pg_sz.x * 0.5f - 10.0f, nav_y + 1.0f),
-				  float2(panel.center().x + pg_sz.x * 0.5f + 10.0f, nav_y + 25.0f));
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(pg_pill, FColor(0.02f, 0.05f, 0.03f, 0.85f));
-	canvas.addRect(pg_pill, FColor(0.28f, 0.45f, 0.30f, 0.75f));
-	font.draw(canvas, float2(panel.center().x - pg_sz.x * 0.5f, nav_y + 5.0f),
-			  {(IColor)FColor(0.82f, 0.94f, 0.82f, 0.98f), ColorId::black}, pg_info);
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
+	const auto pool = recruitPool(state);
+	int page = RecruitLayout::grid_cols * RecruitLayout::grid_rows;
+	int scroll = clamp(m_recruit_scroll, 0, max(0, (int)pool.size() - 1));
+	canvas.setScissorRect(IRect(lay.gridArea()));
+	int hovered = -1;
+	for(int i = 0; i < page && scroll + i < (int)pool.size(); i++) {
+		FRect r = lay.grid(i);
+		drawPortrait(pool[scroll + i].portrait, r, m_recruit_sel == scroll + i);
+		if(pointInRect(mpos, r))
+			hovered = scroll + i;
 	}
-	// FreeFT's "[1-6/Click] Hire | [PgUp/PgDn] Page | [ESC] Close" hint removed (retail
-	// screens carry no key hints)
+	canvas.setScissorRect(none);
+
+	int squad_n = min(6, sp->pcCount());
+	for(int j = 0; j < squad_n; j++)
+		if(const auto *pc = sp->pcAt(j))
+			drawPortrait(pc->character().iconName(), lay.squad(j), m_recruit_sel == recruit_sel_squad + j);
+
+	// Selection: portrait, name and description
+	string sel_name, sel_portrait, sel_desc;
+	if(m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size()) {
+		const auto &rec = pool[m_recruit_sel];
+		sel_name = rec.name, sel_portrait = rec.portrait, sel_desc = rec.bio;
+	} else if(m_recruit_sel >= recruit_sel_squad && m_recruit_sel - recruit_sel_squad < squad_n) {
+		int j = m_recruit_sel - recruit_sel_squad;
+		if(const auto *pc = sp->pcAt(j)) {
+			sel_name = pc->character().name();
+			sel_portrait = pc->character().iconName();
+			for(const auto &rec : BunkerRoster::allRecruits())
+				if(rec.name == sel_name)
+					sel_desc = rec.bio;
+			if(sel_desc.empty())
+				sel_desc = lookupLocale("desc_" + sel_portrait, "");
+		}
+	}
+	drawArrow(lay.hire(), "btn/ArrowR_Up", squad_n < 6);
+	drawArrow(lay.dismiss(), "btn/ArrowL_Up", m_recruit_sel > recruit_sel_squad);
+	drawPlate(lay.view(), locale::get("char_view", "VIEW"));
+	drawPlate(lay.done(), locale::get("genericGui_done", "DONE"));
+	if(!sel_name.empty()) {
+		drawPortrait(sel_portrait, lay.preview(), true);
+		FRect t = lay.at(427, 201, 150, 240);
+		crt_font.draw(canvas, t.min(), {green, ColorId::black}, sel_name);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(t.x(), t.y() + 11, t.ex(), t.y() + 12), FColor(green));
+		canvas.setMaterial({});
+		float y = t.y() + 14.0f, lh = float(crt_font.lineHeight()) + 1.0f;
+		for(auto &line : msgWrapLines(crt_font, msgStripCodes(sel_desc), t.width()))
+			if(y + lh <= t.ey()) {
+				crt_font.draw(canvas, float2(t.x(), y), {green, ColorId::black}, line);
+				y += lh;
+			}
+	}
+
+	// Hover label: name and rank in a green-framed black box under the cursor (r4_recruit2)
+	if(hovered >= 0) {
+		const auto &rec = pool[hovered];
+		string l1 = rec.name, l2 = recruitMinRankName(rec.rank_idx);
+		float w = float(max(crt_font.evalExtents(l1).width(), crt_font.evalExtents(l2).width())) + 6.0f;
+		FRect box(mpos.x - 8.0f, mpos.y + 25.0f, mpos.x - 8.0f + w, mpos.y + 25.0f + 24.0f);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(0, 0, 0, 1));
+		canvas.addRect(box, FColor(green));
+		canvas.setMaterial({});
+		crt_font.draw(canvas, FRect(box.x(), box.y() + 1, box.ex(), box.y() + 12),
+					  {green, ColorId::black, HAlign::center, VAlign::top}, l1);
+		crt_font.draw(canvas, FRect(box.x(), box.y() + 12, box.ex(), box.y() + 23),
+					  {green, ColorId::black, HAlign::center, VAlign::top}, l2);
+	}
 }
 
 // Draws the item's small inventory sprite fitted into the left square of a list row and
@@ -9358,7 +9501,9 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 	canvas.setMaterial({});
 
 	float s = box.width() / 402.0f;
-	FRect crt(box.x() + 20.0f * s, box.y() + 30.0f * s, box.ex() - 20.0f * s, box.y() + 126.0f * s);
+	// r4_encounter_raiders: the two lines start at box y 63 and 74 (11 px apart), centred on
+	// x 200, in (252,156,72)
+	FRect crt(box.x() + 20.0f * s, box.y() + 30.0f * s, box.ex() - 20.0f * s, box.y() + 118.0f * s);
 	string body = stdFormat("%s\n%s?", locale::get("encounter_confirm", "Do you wish to encounter:"),
 							m_encounter_label.c_str());
 	// Each line centred, as retail prints it
@@ -9369,11 +9514,11 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 		else
 			lines.back().push_back(c);
 	}
-	float line_h = font.lineHeight();
-	float y0 = crt.center().y - line_h * lines.size() * 0.5f;
+	float line_h = font.lineHeight() + 1.0f;
+	float y0 = std::floor(crt.center().y - line_h * lines.size() * 0.5f);
 	for(int l = 0; l < (int)lines.size(); l++)
 		font.draw(canvas, FRect(crt.x(), y0 + l * line_h, crt.ex(), y0 + (l + 1) * line_h),
-				  {Color(232, 160, 96), ColorId::black, HAlign::center, VAlign::center}, lines[l]);
+				  {Color(252, 156, 72), ColorId::black, HAlign::center, VAlign::top}, lines[l]);
 
 	for(int b = 0; b < 2; b++) {
 		FRect btn = encounterPromptButtonRect(box, b);
@@ -9390,9 +9535,9 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 		}
 		canvas.setMaterial({});
 		auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-		btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
-				  {hovered ? Color(255, 220, 80) : Color(196, 160, 40), ColorId::black,
-				   HAlign::center, VAlign::center},
+		// r4_encounter_raiders: the label starts 32 px into the plate, #E6C84B
+		btn_font.draw(canvas, FRect(btn.x() + 32.0f * s, btn.y(), btn.ex() - 2.0f, btn.ey()),
+				  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
 				  b == 0 ? locale::get("genericGui_yes", "YES") : locale::get("genericGui_no", "NO"));
 	}
 }

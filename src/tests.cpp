@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/blood_fx.h"
+#include "game/ammo.h"
 #include "game/ladders.h"
 #include "game/path.h"
 #include "game/actor.h"
@@ -2470,7 +2471,8 @@ static void testUi8RetailBitmapFont() {
 		auto space = glyphs.find(32), bang = glyphs.find(33), quote = glyphs.find(34);
 		CHECK(space && bang && quote);
 		if(space && bang && quote) {
-			CHECK(space->value.x_advance == 3 && bang->value.x_advance == 4 &&
+			// ui10: the space advances 1 px more than its cell (retail word gaps, r4_tutor_long_text)
+			CHECK(space->value.x_advance == 4 && bang->value.x_advance == 4 &&
 				  quote->value.x_advance == 2);
 			CHECK(bang->value.tex_pos == short2(3, 1) && bang->value.size == short2(4, 3));
 		}
@@ -3581,6 +3583,18 @@ static void testCombat10HandAttackOrder() {
 	delete loaded2;
 	g_passed++; printf("  PASS\n"); }
 
+static void testUi10RetailAmmoVariant() {
+	printf("Test: ui10 retail ammo variant suffix (r3_inv \"Ammo: 30/30 [Ball]\")\n");
+	CHECK(game::retailAmmoVariant("9mm_ball") && string(game::retailAmmoVariant("9mm_ball")) == "Ball");
+	CHECK(string(game::retailAmmoVariant("44_mag_ap")) == "Armour Piercing");
+	CHECK(string(game::retailAmmoVariant("12ga_rubber")) == "Non-Lethal");
+	CHECK(string(game::retailAmmoVariant("12ga_flechette")) == "Jacketed Hollow Point");
+	// ammo with no "Ammo Variant" in its .ent: no suffix
+	CHECK(game::retailAmmoVariant("762mm") == nullptr);
+	CHECK(game::retailAmmoVariant("12ga_shells") == nullptr);
+	CHECK(game::retailAmmoVariant("fusion_cell") == nullptr);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3646,6 +3660,7 @@ int main() {
 	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
 	testCombat10HandAttackOrder();
+	testUi10RetailAmmoVariant();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
