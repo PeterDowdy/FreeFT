@@ -126,6 +126,10 @@ Maybe<FontData> makeRetailBitmapFont(Image img) {
 		g.size = short2(w, size.y - 1);
 		g.offset = short2(0, 0);
 		g.x_advance = w;
+		// Retail word gaps are 1 px wider than the space cell (fnt_monitor, r4_tutor_long_text:
+		// "Basic Ranged Combat" letters match, each gap is +1)
+		if(g.character == ' ')
+			g.x_advance++;
 		glyphs.push_back(g);
 	}
 	FontCore core(glyphs, {}, size, size.y);

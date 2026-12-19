@@ -245,6 +245,14 @@ static void parseLocaleText(const string &text, std::map<string, string> &out) {
 				i++;
 				continue;
 			}
+			// Retail breaks lines only at \n escapes: a raw line break in the file is white
+			// space (r4_tutor_long_text: "recruit! \n\n<CRLF>During" has one blank line)
+			if(text[i] == '\n') {
+				if(!value.empty() && value.back() != '\n' && value.back() != ' ')
+					value.push_back(' ');
+				i++;
+				continue;
+			}
 			if(text[i] == '\\' && i + 1 < n) {
 				char next = text[i + 1];
 				if(next == 'n') {
@@ -963,38 +971,145 @@ static FRect crtScrollDownBtnRect(const FRect &crt) {
 	return FRect(crt.ex() - 16.0f, crt.ey() - 20.0f, crt.ex() - 3.0f, crt.ey() - 6.0f);
 }
 
-static FRect tutorialPanelRect(float2 vp_size, float aspect = 400.0f / 472.0f) {
-	float avail_h = max(320.0f, vp_size.y - 132.0f);
-	float h = min(avail_h - 16.0f, 456.0f);
-	float w = h * aspect;
-	float2 tl((vp_size.x - w) * 0.5f, (avail_h - h) * 0.5f);
-	return FRect(tl, tl + float2(w, h));
+// Retail message window (WTutor, back/Tutor): r3_m1p "Failure", r3_m1s "Success", r3_m1u
+// "Debrief", r4_tutor_long_text / r4_tut4..8 (scrolling), r4_end_failure_window. The art is
+// drawn at its native size at the top centre of the 800x600 game view (panel (200,0)); no dim.
+// Offsets below are relative to the panel and were read off the retail shots.
+static FRect tutorialPanelRect(float2 vp_size, float = 0.0f) {
+	float2 size(400.0f, 470.0f);
+	if(auto tex = res::getGuiTexture("back/Tutor"))
+		size = float2(tex->size2D());
+	float2 tl(std::floor((vp_size.x - size.x) * 0.5f),
+			  max(0.0f, std::floor((vp_size.y - 132.0f - size.y) * 0.5f)));
+	return FRect(tl, tl + size);
 }
 
+// Text clip area: lines are cut pixel-wise at y 38 and 306 (r4_tut5)
 static FRect tutorialCrtRect(const FRect &panel) {
-	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * 0.08f, panel.y() + h * 0.055f,
-				 panel.x() + w * 0.91f, panel.y() + h * 0.635f);
+	return FRect(panel.min() + float2(40.0f, 38.0f), panel.min() + float2(350.0f, 306.0f));
 }
 
+// DONE: btn/small plate (125x24) at (220,430)
 static FRect tutorialDoneBtnRect(const FRect &panel) {
-	float w = panel.width(), h = panel.height();
-	return FRect(panel.x() + w * (212.0f / 400.0f), panel.y() + h * (414.0f / 472.0f),
-				 panel.x() + w * (368.0f / 400.0f), panel.y() + h * (446.0f / 472.0f));
+	return FRect(panel.min() + float2(220.0f, 430.0f), panel.min() + float2(345.0f, 454.0f));
 }
 
-// Retail mission message window (r3_m1p "Failure", r3_m1s "Success", r3_m1u "Debrief"):
-// back/Tutor with the title and text in green CRT type and the DONE bar. Returns false when
-// the art is missing.
+namespace {
+	// Green scrollbar (r4_tutor_long_text): up arrow rows y 40..44, frame (352,49)-(363,295)
+	// in (15,62,0), thumb x 354..360 travelling y 52..292 in (36,148,0) with (18,74,0) edges,
+	// down arrow rows y 297..301; arrows 9 px wide centred on x 357
+	constexpr float msg_text_x = 44.0f, msg_wrap_w = 305.0f;
+	constexpr float msg_track_y0 = 52.0f, msg_track_y1 = 292.0f;
+	struct RetailMessageScroll {
+		string text;			 // text the state belongs to (reset when it changes)
+		float scroll = 0.0f;	 // pixels
+		float max_scroll = 0.0f; // set by the last draw
+		float thumb_h = 0.0f;
+		bool dragging = false;
+		float drag_y = 0.0f, drag_scroll = 0.0f;
+	};
+	RetailMessageScroll s_msg_scroll;
+
+	FRect msgUpArrowRect(const FRect &p) { return FRect(p.min() + float2(352, 38), p.min() + float2(363, 47)); }
+	FRect msgDownArrowRect(const FRect &p) { return FRect(p.min() + float2(352, 295), p.min() + float2(363, 304)); }
+	FRect msgTrackRect(const FRect &p) { return FRect(p.min() + float2(352, 49), p.min() + float2(363, 295)); }
+	FRect msgThumbRect(const FRect &p) {
+		const auto &st = s_msg_scroll;
+		float travel = msg_track_y1 - msg_track_y0 - st.thumb_h;
+		float y = msg_track_y0 + (st.max_scroll > 0.0f ? travel * st.scroll / st.max_scroll : 0.0f);
+		return FRect(p.min() + float2(354.0f, y), p.min() + float2(361.0f, y + st.thumb_h));
+	}
+}
+
+// Message-window text: retail keeps the spaces as written (two after a full stop) and the
+// <Cy> ... <C-> colour codes (r4_tut5: "Now click DONE" in yellow #FFFF00 on #3CF800). Only
+// the yellow code has been measured; the other codes keep the text colour.
+static const Color s_msg_green(60, 248, 0), s_msg_yellow(255, 255, 0);
+
+static string msgStripCodes(const string &text) {
+	string out;
+	for(size_t i = 0; i < text.size(); i++) {
+		if(text[i] == '<' && i + 2 < text.size() && (text[i + 1] == 'C' || text[i + 1] == 'c')) {
+			size_t close = text.find('>', i + 2);
+			if(close != string::npos && close - i <= 4) {
+				i = close;
+				continue;
+			}
+		}
+		out.push_back(text[i]);
+	}
+	return out;
+}
+
+static vector<string> msgWrapLines(const Font &font, const string &text, float max_width) {
+	vector<string> lines;
+	for(size_t start = 0; start <= text.size();) {
+		size_t nl = text.find('\n', start);
+		string para = text.substr(start, nl == string::npos ? string::npos : nl - start);
+		string line;
+		bool has_word = false;
+		for(size_t ws = 0; ws <= para.size();) {
+			size_t sp = para.find(' ', ws);
+			string word = para.substr(ws, sp == string::npos ? string::npos : sp - ws);
+			string candidate = has_word ? line + " " + word : word;
+			if(has_word && !word.empty() &&
+			   float(font.evalExtents(msgStripCodes(candidate)).width()) > max_width) {
+				while(!line.empty() && line.back() == ' ')
+					line.pop_back();
+				lines.push_back(line);
+				line = word;
+			} else {
+				line = std::move(candidate);
+			}
+			has_word = true;
+			if(sp == string::npos)
+				break;
+			ws = sp + 1;
+		}
+		lines.push_back(line);
+		if(nl == string::npos)
+			break;
+		start = nl + 1;
+	}
+	return lines;
+}
+
+// Draws one line, switching colour at the codes; returns the colour at the end of the line
+static Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const string &line, Color col) {
+	auto width = [&](const string &t) {
+		return t.empty() ? 0.0f : float(font.evalExtents(t + "|").width() - font.evalExtents("|").width());
+	};
+	string shown, run;
+	auto flush = [&]() {
+		if(!run.empty())
+			font.draw(canvas, pos + float2(width(shown), 0.0f), {col, ColorId::black}, run);
+		shown += run;
+		run.clear();
+	};
+	for(size_t i = 0; i < line.size(); i++) {
+		if(line[i] == '<' && i + 2 < line.size() && (line[i + 1] == 'C' || line[i + 1] == 'c')) {
+			size_t close = line.find('>', i + 2);
+			if(close != string::npos && close - i <= 4) {
+				flush();
+				char code = line[i + 2];
+				col = code == 'y' || code == 'Y' ? s_msg_yellow : s_msg_green;
+				i = close;
+				continue;
+			}
+		}
+		run.push_back(line[i]);
+	}
+	flush();
+	return col;
+}
+
+// Draws the message window. Returns false when the art is missing.
 static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const string &body) {
 	auto tex = res::getGuiTexture("back/Tutor");
 	if(!tex)
 		return false;
 	float2 vp_size = float2(canvas.viewport().size());
-	float aspect = float(tex->size2D().x) / max(1.0f, float(tex->size2D().y));
-	FRect panel = tutorialPanelRect(vp_size, aspect);
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.35f));
+	FRect panel = tutorialPanelRect(vp_size);
 	canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
 	canvas.addFilledRect(panel);
 	canvas.setMaterial({});
@@ -1002,47 +1117,123 @@ static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const
 	const auto &font = res::getFont("liberation_16");
 	FRect crt = tutorialCrtRect(panel);
 	string text = title.empty() ? body : title + "\n\n" + body;
-	string wrapped = wrapText(font, text, max(120.0f, crt.width() - 24.0f));
+	auto &st = s_msg_scroll;
+	if(st.text != text)
+		st = {text};
+	vector<string> lines = msgWrapLines(font, text, msg_wrap_w);
+	// 11 px a line as in retail (fnt_monitor glyph height + 1)
+	float line_h = float(font.lineHeight()) + 1.0f;
+	float content_h = 2.0f + line_h * float(lines.size()) + 6.0f;
+	float area_h = crt.height();
+	st.max_scroll = max(0.0f, content_h - area_h);
+	st.scroll = clamp(st.scroll, 0.0f, st.max_scroll);
+	// Short texts are centred vertically (r4_end_failure_window); long ones start at the top
+	float y = crt.y() + 2.0f - st.scroll;
+	if(st.max_scroll <= 0.0f)
+		y = crt.y() + std::floor((area_h - line_h * float(lines.size())) * 0.5f) + 2.0f;
 	canvas.setScissorRect(IRect((int)crt.x(), (int)crt.y(), (int)crt.ex(), (int)crt.ey()));
-	// 11 px a line as in retail (r3_m1s / r3_m1p): the glyph height + 1
-	float y = crt.y() + 8.0f;
-	for(size_t pos = 0; pos <= wrapped.size();) {
-		size_t nl = wrapped.find('\n', pos);
-		string line = wrapped.substr(pos, nl == string::npos ? string::npos : nl - pos);
-		if(!line.empty())
-			font.draw(canvas, float2(crt.x() + 10.0f, y), {Color(30, 240, 45), ColorId::black}, line);
-		y += float(font.lineHeight()) + 1.0f;
-		if(nl == string::npos)
-			break;
-		pos = nl + 1;
+	Color col = s_msg_green;
+	for(auto &line : lines) {
+		if(y + line_h > crt.y() && y < crt.ey())
+			col = msgDrawLine(canvas, font, float2(panel.x() + msg_text_x, y), line, col);
+		else if(line.find('<') != string::npos)
+			col = msgDrawLine(canvas, font, float2(-10000.0f, y), line, col);
+		y += line_h;
 	}
 	canvas.setScissorRect(none);
 
+	if(st.max_scroll > 0.0f) {
+		float track = msg_track_y1 - msg_track_y0;
+		st.thumb_h = std::floor(track * area_h / content_h);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		float2 o = panel.min();
+		const FColor arrow_col(Color(33, 137, 0)), frame_col(Color(15, 62, 0)),
+			thumb_col(Color(36, 148, 0)), edge_col(Color(18, 74, 0));
+		for(int r = 0; r < 5; r++) { // 1, 3, 5, 7, 9 px rows
+			canvas.addFilledRect(FRect(o + float2(357 - r, 40 + r), o + float2(358 + r, 41 + r)), arrow_col);
+			canvas.addFilledRect(FRect(o + float2(357 - r, 301 - r), o + float2(358 + r, 302 - r)), arrow_col);
+		}
+		FRect frame = msgTrackRect(panel);
+		canvas.addFilledRect(FRect(frame.x(), frame.y(), frame.ex(), frame.y() + 1), frame_col);
+		canvas.addFilledRect(FRect(frame.x(), frame.ey() - 1, frame.ex(), frame.ey()), frame_col);
+		canvas.addFilledRect(FRect(frame.x(), frame.y(), frame.x() + 1, frame.ey()), frame_col);
+		canvas.addFilledRect(FRect(frame.ex() - 1, frame.y(), frame.ex(), frame.ey()), frame_col);
+		FRect thumb = msgThumbRect(panel);
+		canvas.addFilledRect(thumb, edge_col);
+		canvas.addFilledRect(FRect(thumb.x() + 1, thumb.y(), thumb.ex() - 1, thumb.ey()), thumb_col);
+		canvas.setMaterial({});
+	}
+
 	FRect done_btn = tutorialDoneBtnRect(panel);
-	if(auto bar = res::getGuiTexture("btn/big/1")) {
+	if(auto bar = res::getGuiTexture("btn/small/1")) {
 		canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
 		canvas.addFilledRect(done_btn);
 	}
-	float led_w = done_btn.width() * (43.0f / 240.0f);
-	if(auto led = res::getGuiTexture("btn/big/Up")) {
-		float led_h = done_btn.height() * (float(led->size2D().y) / 40.0f);
+	float led_w = done_btn.width() * (27.0f / 125.0f);
+	if(auto led = res::getGuiTexture("btn/small/up")) {
 		canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(
-			FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.y() + led_h));
+		canvas.addFilledRect(FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w,
+								   done_btn.y() + done_btn.height() * 22.0f / 24.0f));
 	}
 	canvas.setMaterial({});
-	res::getFont("transformers_20")
-		.draw(canvas, FRect(done_btn.x() + led_w + 6.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
-			  {Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center},
+	res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+		.draw(canvas, FRect(done_btn.x() + led_w + 2.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
+			  {Color(230, 200, 75), ColorId::black, HAlign::left, VAlign::center},
 			  locale::get("genericGui_done", "DONE"));
 	return true;
 }
 
 // DONE bar of the message window (drawRetailMessageWindow)
-FRect retailMessageDoneRect(float2 vp_size) {
-	auto tex = res::getGuiTexture("back/Tutor");
-	float aspect = tex ? float(tex->size2D().x) / max(1.0f, float(tex->size2D().y)) : 400.0f / 472.0f;
-	return tutorialDoneBtnRect(tutorialPanelRect(vp_size, aspect));
+FRect retailMessageDoneRect(float2 vp_size) { return tutorialDoneBtnRect(tutorialPanelRect(vp_size)); }
+
+// Message-window scrolling (r4_tut4..8): mouse wheel, the arrows, dragging the thumb, clicks on
+// the track. Returns true when the event was used.
+bool retailMessageScrollInput(const InputEvent &event, float2 vp_size) {
+	auto &st = s_msg_scroll;
+	if(st.max_scroll <= 0.0f)
+		return false;
+	FRect panel = tutorialPanelRect(vp_size);
+	float2 mpos = float2(event.mousePos());
+	float line_h = float(res::getFont("liberation_16").lineHeight()) + 1.0f;
+	auto scrollBy = [&](float d) { st.scroll = clamp(st.scroll + d, 0.0f, st.max_scroll); };
+	if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+		scrollBy(event.mouseWheel() > 0 ? -3.0f * line_h : 3.0f * line_h);
+		return true;
+	}
+	if(st.dragging) {
+		if(event.mouseButtonUp(InputButton::left)) {
+			st.dragging = false;
+			return true;
+		}
+		if(event.isMouseEvent() || event.isMouseOverEvent()) {
+			float travel = max(1.0f, msg_track_y1 - msg_track_y0 - st.thumb_h);
+			st.scroll = clamp(st.drag_scroll + (mpos.y - st.drag_y) * st.max_scroll / travel, 0.0f,
+							  st.max_scroll);
+			return true;
+		}
+	}
+	if(!event.mouseButtonDown(InputButton::left))
+		return false;
+	if(pointInRect(mpos, msgUpArrowRect(panel))) {
+		scrollBy(-line_h);
+		return true;
+	}
+	if(pointInRect(mpos, msgDownArrowRect(panel))) {
+		scrollBy(line_h);
+		return true;
+	}
+	if(pointInRect(mpos, msgThumbRect(panel))) {
+		st.dragging = true;
+		st.drag_y = mpos.y;
+		st.drag_scroll = st.scroll;
+		return true;
+	}
+	if(pointInRect(mpos, msgTrackRect(panel))) {
+		float page = tutorialCrtRect(panel).height() - line_h;
+		scrollBy(mpos.y < msgThumbRect(panel).y() ? -page : page);
+		return true;
+	}
+	return false;
 }
 
 static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
@@ -3796,15 +3987,39 @@ void Controller::onInput(const InputEvent &event) {
 		return;
 
 	if(auto *sp = singlePlayerMode(); sp && sp->isDebriefPending()) {
+		float2 vp_size = float2(m_gfx_device.window_ref->size());
+		bool msg_window = (bool)res::getGuiTexture("back/Tutor");
+		if(msg_window && retailMessageScrollInput(event, vp_size))
+			return;
+		// Retail message window: only DONE (or Enter / Esc) closes it
+		bool click = event.mouseButtonDown(InputButton::left) &&
+					 (!msg_window ||
+					  pointInRect(float2(event.mousePos()), tutorialDoneBtnRect(tutorialPanelRect(vp_size))));
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
-		   event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) ||
-		   event.mouseButtonDown(InputButton::left)) {
+		   event.keyDown(InputKey::space) || event.keyDown(InputKey::esc) || click) {
 			sp->dismissDebrief();
 		}
 		return;
 	}
 
 	if(m_dialogue_open) {
+		// Message window (tutorials, and the plain dialogue window): scrollbar / wheel, DONE;
+		// other clicks do nothing
+		bool msg_window = !isPipBoyDialogue() && (isTutorialDialogue() ||
+						  (m_dialogue_launch_map.empty() && res::getGuiTexture("back/Tutor")));
+		if(msg_window) {
+			float2 vp_size = float2(m_gfx_device.window_ref->size());
+			if(retailMessageScrollInput(event, vp_size))
+				return;
+			float2 mpos = float2(event.mousePos());
+			if(event.mouseButtonDown(InputButton::left)) {
+				if(pointInRect(mpos, tutorialDoneBtnRect(tutorialPanelRect(vp_size)))) {
+					dismissDialogue();
+					return;
+				}
+				return; // modal: only DONE closes it (Enter / Esc too)
+			}
+		}
 		if(event.keyDown(InputKey::up) || event.mouseWheel() > 0) {
 			m_dialogue_scroll = max(0, m_dialogue_scroll - 2);
 			return;
@@ -3877,30 +4092,6 @@ void Controller::onInput(const InputEvent &event) {
 				}
 			}
 			return;
-		}
-		if(isTutorialDialogue() && event.mouseButtonDown(InputButton::left)) {
-			float2 vp_size = float2(m_gfx_device.window_ref->size());
-			float2 mpos = float2(event.mousePos());
-			float aspect = 400.0f / 472.0f;
-			if(auto tut_tex = res::getGuiTexture("back/Tutor"))
-				aspect = float(tut_tex->size2D().x) / max(1.0f, float(tut_tex->size2D().y));
-			FRect panel = tutorialPanelRect(vp_size, aspect);
-			FRect crt = tutorialCrtRect(panel);
-			if(pointInRect(mpos, crtScrollUpBtnRect(crt))) {
-				m_dialogue_scroll = max(0, m_dialogue_scroll - 3);
-				return;
-			}
-			if(pointInRect(mpos, crtScrollDownBtnRect(crt))) {
-				m_dialogue_scroll += 3;
-				return;
-			}
-			if(pointInRect(mpos, tutorialDoneBtnRect(panel))) {
-				dismissDialogue();
-				return;
-			}
-			// Keep tutorial open if clicking inside CRT text area; dismiss otherwise
-			if(pointInRect(mpos, crt))
-				return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				  event.keyDown(InputKey::esc) || event.mouseButtonDown(InputButton::left)) {
@@ -7648,41 +7839,8 @@ void Controller::drawDialogueOverlay(Canvas2D &canvas) const {
 		}
 	}
 
-	if(is_tutorial) {
-		if(auto tut_tex = res::getGuiTexture("back/Tutor")) {
-			float aspect = float(tut_tex->size2D().x) / max(1.0f, float(tut_tex->size2D().y));
-			FRect panel = tutorialPanelRect(vp_size, aspect);
-
-			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.35f));
-			canvas.setMaterial({tut_tex, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(panel);
-
-			FRect crt = tutorialCrtRect(panel);
-			string full_text = m_dialogue_title + "\n\n" + m_dialogue_text;
-			drawScrollableCrtLines(crt, full_text, false, true);
-
-			// Riveted DONE bar at bottom-right matching retail back/Tutor.zar (400x472)
-			FRect done_btn = tutorialDoneBtnRect(panel);
-			if(auto bar = res::getGuiTexture("btn/big/1")) {
-				canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(done_btn);
-			}
-			float led_w = done_btn.width() * (43.0f / 240.0f);
-			if(auto led = res::getGuiTexture("btn/big/Up")) {
-				float led_h = done_btn.height() * (float(led->size2D().y) / 40.0f);
-				canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-				canvas.addFilledRect(
-					FRect(done_btn.x(), done_btn.y(), done_btn.x() + led_w, done_btn.y() + led_h));
-			}
-			canvas.setMaterial({});
-			const auto &bf = res::getFont("transformers_20");
-			bf.draw(canvas,
-					FRect(done_btn.x() + led_w + 6.0f, done_btn.y(), done_btn.ex(), done_btn.ey()),
-					{Color(255, 200, 0), ColorId::black, HAlign::left, VAlign::center}, "DONE");
-			return;
-		}
-	}
+	if(is_tutorial && drawRetailMessageWindow(canvas, m_dialogue_title, m_dialogue_text))
+		return;
 
 	if(m_dialogue_launch_map.empty() && drawRetailMessageWindow(canvas, m_dialogue_title, m_dialogue_text))
 		return;
