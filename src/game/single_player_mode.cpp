@@ -4073,7 +4073,9 @@ int SinglePlayerMode::weaponAPCost(const Actor *actor, AttackMode mode, int aim_
 				auto special = kick_special ? kick->alternateMeleeMode() : Maybe<AttackMode>();
 				cost = kick->apCost(special ? *special : mode);
 			}
-		} else if(!weapon.isDummy()) {
+		} else if(!weapon.isDummy() || weapon.proto().findMode(mode)) {
+			// natural weapons too: the punch / kick protos' modes carry their retail AP type
+			// (e.g. an empty Hand2 kicks at "H2H (Kick)", 0x5581a0)
 			cost = weapon.proto().apCost(mode);
 		}
 	} else if(mode == AttackMode::burst) {
@@ -5806,9 +5808,9 @@ void SinglePlayerMode::setSentryMode(int pc_index, SentryMode mode) {
 int SinglePlayerMode::sentryThreshold(int pc_index) const {
 	const PlayableCharacter *p = pcAt(pc_index);
 	if(!p)
-		return sentryThresholdPercent(1);
+		return sentryThresholdPercent(2);
 	auto it = campaignState().soldiers.find(p->character().name());
-	return sentryThresholdPercent(it == campaignState().soldiers.end() ? 1 :
+	return sentryThresholdPercent(it == campaignState().soldiers.end() ? 2 :
 																		  it->second.sentry_threshold);
 }
 
@@ -8876,84 +8878,65 @@ void SinglePlayerMode::tick(double time_diff) {
 					actor->setOrder(POrder(new MoveOrder(dest_i, true)), true);
 				}
 			} else if(sentry != SentryMode::passive) {
-				// Retail sentry (CTB): range is the weapon's; the per-character accuracy threshold
-				// (95/66/33/1%) gates each shot instead of FreeFT's invented range caps.
-				const Weapon &w = actor->inventory().weapon();
-				float range = w.isDummy() ? 6.0f :
-											max(6.0f, max(w.range(AttackMode::single),
-														  max(w.proto().ranged_range,
-															  w.proto().melee_range)));
-				float threshold = float(sentryThreshold(i)) / 100.0f;
-
+				// Retail SentryAI (0x53df00 think, 0x53f480 target search; combat_rules.h)
+				const ActorInventory &sinv = actor->inventory();
+				int retail_mode = sentry == SentryMode::defensive ? 1 : 2;
 				FBox abox = actor->boundingBox();
-				float3 eye_pos = asXZY(abox.center().xz(), abox.y() + abox.height() * 0.72f);
-				float2 a2 = abox.center().xz();
-
-				auto hasClearLineOfFire = [&](const Actor *tgt) -> bool {
-					FBox tbox = tgt->boundingBox();
-					float3 tgt_pos = asXZY(tbox.center().xz(), tbox.y() + tbox.height() * 0.55f);
-					// Direct ray must hit the hostile first (not a wall, door, teammate, or neutral)
-					auto isect = m_world.trace(
-						Segment3F(eye_pos, tgt_pos),
-						{Flags::actor | Flags::wall_tile | Flags::door, actor->ref()});
-					if(isect.empty() || !isect.isEntity() || ObjectRef(isect).index() != tgt->ref().index())
-						return false;
-
-					// 2D corridor check: never fire if any friendly/neutral actor is within 3.5 units of the firing line
-					float2 b2 = tbox.center().xz();
-					float2 ab = b2 - a2;
-					float ab_len_sq = dot(ab, ab);
-					if(ab_len_sq > 1.0f) {
-						for(int k = 0; k < m_world.entityCount(); k++) {
-							const Actor *ally = m_world.refEntity<Actor>(k);
-							if(!ally || ally->isDead() || ally->isDying() ||
-							   ally->ref() == actor->ref() || ally->ref() == tgt->ref())
-								continue;
-							if(ally->factionId() != 0)
-								continue;
-							float2 p2 = ally->boundingBox().center().xz();
-							float t = dot(p2 - a2, ab) / ab_len_sq;
-							if(t > 0.02f && t < 1.05f) {
-								float2 proj = a2 + ab * t;
-								if(distance(p2, proj) < 3.5f)
-									return false;
-							}
-						}
-					}
-					return true;
+				float a_radius = retailBBoxRadiusTiles(abox.width(), abox.depth());
+				auto gapTo = [&](const Actor *u) {
+					FBox ubox = u->boundingBox();
+					return retailSurfaceDistanceTiles(
+						distance(abox.center(), ubox.center()),
+						a_radius + retailBBoxRadiusTiles(ubox.width(), ubox.depth()));
 				};
+				// Commanded target (+0x1bd): FreeFT's persistent CTB attack
+				EntityRef commanded;
+				if(auto it = m_auto_attacks.find(actor->ref()); it != m_auto_attacks.end())
+					commanded = it->second.target;
+				const Actor *cmd_actor = m_world.refEntity<Actor>(commanded);
+				bool cmd_alive = cmd_actor && !cmd_actor->isDead() && !cmd_actor->isDying();
+				bool cmd_ok = cmd_alive && actor->canSee(commanded, false);
 
-				Actor *best_hostile = nullptr;
-				float best_dist = range;
+				std::vector<RetailSentryUnit> attackers, enemies;
+				for(auto aref : rpg.sentry_attackers)
+					if(const Actor *u = m_world.refEntity<Actor>(aref)) {
+						RetailSentryUnit unit;
+						unit.id = aref.index();
+						unit.alive = !u->isDead() && !u->isDying();
+						unit.visible = unit.alive && actor->canSee(aref, false);
+						unit.gap = gapTo(u);
+						attackers.push_back(unit);
+					}
+				// 0x4e3fd0: living units of teams hostile to the unit's within 100 units
+				float search_radius = retail_sentry_search_radius * world_units_per_retail_tile;
 				for(int n = 0; n < m_world.entityCount(); n++) {
 					Actor *other = m_world.refEntity<Actor>(n);
-					if(!other || other->factionId() <= 0 || other->isDead() || other->isDying())
+					if(!other || other == actor || other->isDead() || other->isDying() ||
+					   !m_world.factionsHostile(actor->factionId(), other->factionId()))
 						continue;
-					if(toLower(other->proto().id) == "brahmin")
+					float d = distance(abox.center(), other->boundingBox().center());
+					if(d > search_radius)
 						continue;
-					float d = distance(actor->pos(), other->pos());
-					if(sentry == SentryMode::defensive) {
-						// Manual p.17: Defensive flashes the tab when an enemy is spotted and
-						// returns fire only if this character is fired on.
-						if(d <= 100.0f && actor->canSee(other->ref(), false))
-							rpg.sentry_alert = true;
-						if(other->ref() != rpg.last_attacker ||
-						   m_world.currentTime() - rpg.last_hit_time > 10.0)
-							continue;
-					}
-					if(d <= best_dist && actor->canSee(other->ref(), false) &&
-					   hasClearLineOfFire(other) &&
-					   actor->estimateHitChance(w, other) >= threshold) {
-						best_dist = d;
-						best_hostile = other;
-					}
+					RetailSentryUnit unit;
+					unit.id = n;
+					unit.visible = actor->canSee(other->ref(), false);
+					float dt = d / world_units_per_retail_tile;
+					unit.dist_sq = dt * dt;
+					enemies.push_back(unit);
 				}
+				auto search = retailSentrySearch(retail_mode, false, commanded.index(), cmd_ok,
+												 attackers, enemies);
+				// Defensive: an enemy in sight but no attacker flashes the tab (Manual p.17)
+				rpg.sentry_alert = search.alert;
+				Actor *best_hostile = search.target >= 0 ? m_world.refEntity<Actor>(search.target)
+														 : nullptr;
+				if(best_hostile && best_hostile->isDead())
+					best_hostile = nullptr;
 				if(best_hostile) {
 					// SentryAI 0x53fc80: Hand1's weapon not ready (0x53fed0) -> swap to Hand2;
 					// Hand2's not ready either -> swap back, no shot this think. FreeFT swaps
 					// with an order (no AP) and shoots on the next think.
 					{
-						const ActorInventory &sinv = actor->inventory();
 						int active = sinv.activeHand();
 						const Item &held = sinv.handItem(active);
 						bool held_weapon = !held.isDummy() && held.type() == ItemType::weapon;
@@ -8968,12 +8951,20 @@ void SinglePlayerMode::tick(double time_diff) {
 							continue;
 						}
 					}
+					// 0x53e2c7: the active item must be a weapon (natural punch / kick included)
+					{
+						const Item &held = sinv.handItem(sinv.activeHand());
+						if(!held.isDummy() && held.type() != ItemType::weapon)
+							continue;
+					}
+					const Weapon w = sinv.weapon();
 					// Auto-reload if magazine is empty and compatible ammo is in backpack
-					if(w.needAmmo() && actor->inventory().ammo().count == 0) {
-						int ammo_id = actor->inventory().find(actor->inventory().ammo().item);
+					// (0x53fed0: flag 0x08 with compatible ammo orders the reload)
+					if(w.needAmmo() && sinv.ammo().count == 0) {
+						int ammo_id = sinv.find(sinv.ammo().item);
 						if(ammo_id == -1) {
-							for(int k = 0; k < actor->inventory().size(); k++) {
-								if(w.canUseAmmo(actor->inventory()[k].item)) {
+							for(int k = 0; k < sinv.size(); k++) {
+								if(w.canUseAmmo(sinv[k].item)) {
 									ammo_id = k;
 									break;
 								}
@@ -8984,41 +8975,43 @@ void SinglePlayerMode::tick(double time_diff) {
 							if(combatMode() != CombatMode::ctb || rpg.ap >= reload_ap) {
 								if(combatMode() == CombatMode::ctb)
 									rpg.ap = max(0.0f, rpg.ap - reload_ap);
-								actor->setOrder(
-									POrder(new EquipItemOrder(actor->inventory()[ammo_id].item)),
-									true);
+								actor->setOrder(POrder(new EquipItemOrder(sinv[ammo_id].item)),
+												true);
 							}
 						}
 						continue;
 					}
-
-					auto modes = w.attackModes();
-					AttackMode mode = AttackMode::single;
-					if(modes & AttackMode::single)
-						mode = AttackMode::single;
-					else if(modes & AttackMode::burst)
-						mode = AttackMode::burst;
-					else if(modes & AttackMode::throwing)
-						mode = AttackMode::throwing;
-					else if(modes & AttackMode::slash)
-						mode = AttackMode::slash;
-					else if(modes & AttackMode::thrust)
-						mode = AttackMode::thrust;
-					else if(modes & AttackMode::swing)
-						mode = AttackMode::swing;
-					else if(modes & AttackMode::punch)
-						mode = AttackMode::punch;
-					else if(modes & AttackMode::kick)
-						mode = AttackMode::kick;
-
-					if(w.isDummy() || actor->proto().canUseWeapon(w.classId(), actor->stance())) {
-						float ap_cost = float(weaponAPCost(actor, mode, 0));
-						if(combatMode() != CombatMode::ctb || rpg.ap >= ap_cost) {
-							if(combatMode() == CombatMode::ctb)
-								rpg.ap = max(0.0f, rpg.ap - ap_cost);
-							actor->setOrder(POrder(new AttackOrder(mode, best_hostile->ref())),
-											true);
-						}
+					// The weapon's current mode (FreeFT: Mode[0], as validateAttackMode)
+					auto vmode = actor->validateAttackMode(none);
+					if(!vmode)
+						continue;
+					AttackMode mode = *vmode;
+					// 0x6115f0 (0x610d20 with param_7 = 1): every flag; AP only in CTB
+					RetailAttackCheck check;
+					if(combatMode() == CombatMode::ctb)
+						check.ap = rpg.ap;
+					int flags = actor->retailAttackFlags(mode, *best_hostile, -1, check);
+					int chance = int(actor->estimateHitChance(w, best_hostile) * 100.0f);
+					float range_tiles = w.range(mode) / world_units_per_retail_tile;
+					auto shot = retailSentryShot(flags, chance, sentryThreshold(i),
+												 best_hostile->ref() == commanded, cmd_alive,
+												 range_tiles, gapTo(best_hostile));
+					// pursue (commanded melee target) and face are left to FreeFT's persistent
+					// attack / the idle unit
+					if(shot != RetailSentryShot::fire)
+						continue;
+					// FreeFT stance limit (no animation for the weapon in this stance)
+					if(!w.isDummy() && !actor->proto().canUseWeapon(w.classId(), actor->stance()))
+						continue;
+					// Item vfunc 0x684: aimed with the aim location (+0x1b5; FreeFT: the
+					// character's aim zone) unless Fast Shot / no call shot / not aimed
+					bool aimed = retailWeaponAimedShot(hasTrait(rpg, "Fast Shot"), rpg.aim_zone != 0,
+													   w.proto().canCallShot(mode));
+					float ap_cost = float(weaponAPCost(actor, mode, aimed ? aimZone(actor) : 0));
+					if(combatMode() != CombatMode::ctb || rpg.ap >= ap_cost) {
+						if(combatMode() == CombatMode::ctb)
+							rpg.ap = max(0.0f, rpg.ap - ap_cost);
+						actor->setOrder(POrder(new AttackOrder(mode, best_hostile->ref())), true);
 					}
 				}
 			}

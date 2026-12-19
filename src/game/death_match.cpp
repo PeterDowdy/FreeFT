@@ -4040,10 +4040,9 @@ bool DeathMatchServer::payCtbAP(int client_id, EntityRef actor_ref, const Order 
 	if(!actor)
 		return false;
 	const auto &attack = static_cast<const AttackOrder &>(order);
+	// The active hand's attack item (retail 0x5581a0: an empty Hand2 is the natural kick)
 	Weapon weapon = actor->inventory().weapon();
 	AttackMode mode = attack.m_mode ? *attack.m_mode : AttackMode::single;
-	if(mode == AttackMode::kick && actor->kickWeapon())
-		weapon = Weapon(*actor->kickWeapon());
 	float cost = float(weapon.proto().apCost(mode));
 	auto it = m_ctb_ap.find(actor_ref);
 	if(it == m_ctb_ap.end())

@@ -76,13 +76,18 @@ class ActorInventory : public Inventory {
 
 	const Weapon &dummyWeapon() const { return m_dummy_weapon; }
 	void setDummyWeapon(Weapon);
+	// Retail 0x5581a0: an empty Hand1 attacks with the natural punch (actor+0xf9e), an empty
+	// Hand2 with the natural kick (+0xfa6). none: no kick proto (Hand2 punches too).
+	void setKickWeapon(Maybe<Weapon>);
+	// The hand's attack is the natural kick (Hand2 empty and a kick proto is set)
+	bool handIsKick(int hand) const;
 
 	int activeHand() const { return m_active_hand; }
 	void setActiveHand(int hand);
 	const Item &handItem(int hand) const { return m_hands[hand].item; }
 	int handCount(int hand) const { return m_hands[hand].count; }
 	bool handEmpty(int hand) const { return m_hands[hand].item.isDummy(); }
-	// Weapon in the hand (the actor's punch when it holds no weapon)
+	// Weapon in the hand (no weapon: the natural punch; empty Hand2: the natural kick)
 	Weapon handWeapon(int hand) const;
 	// Takes items from a hand stack (thrown weapon, used kit); an emptied hand is refilled from
 	// an identical backpack stack (retail: "auto-refills the hand from the inventory stack")
@@ -114,6 +119,7 @@ class ActorInventory : public Inventory {
 	Entry m_hands[num_hands];
 	int m_active_hand = 0;
 	Weapon m_dummy_weapon;
+	Maybe<Weapon> m_kick_weapon;
 	Armour m_armour;
 };
 

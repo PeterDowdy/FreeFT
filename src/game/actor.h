@@ -128,6 +128,13 @@ struct ActorProto : public ProtoImpl<ActorProto, ActorArmourProto, ProtoId::acto
 	SoundId run_sound, walk_sound;
 };
 
+// Options of Actor::retailAttackFlags (retail attack check 0x610d20)
+struct RetailAttackCheck {
+	Maybe<float> ap;		  // the unit's AP (0x5a0); none: no AP check (flag 0x80 never set)
+	bool skip_ready = true;	  // 0x610d20 param_7 (1 in the 0x6115f0 / hit-chance path)
+	bool line_of_fire = true; // trace for flag 0x01
+};
+
 class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, ThinkingEntity> {
   public:
 	Actor(MemoryStream &);
@@ -234,10 +241,13 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// The check for an attack with the active hand item (natural weapons: punch) or a kick
 	RetailUseReason retailCanAttackWith(bool kick, Maybe<AttackMode> mode = none) const;
 	// Retail attack check 0x610d20 (RetailAttackFlag, combat_rules.h) for the item in `hand`
-	// (-1: the active hand; an empty hand: the natural punch) against `target`. Modelled:
-	// target dead 0x02, bad weapon 0x04, empty ranged weapon 0x08, out of range 0x10, too close
-	// 0x400 (line of fire, sequence and AP are checked by the callers).
-	int retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int hand = -1) const;
+	// (-1: the active hand; empty Hand1: the natural punch, empty Hand2: the kick) against
+	// `target`. Every flag is computed here, as retail does (retailAttackCheckFlags): line of
+	// fire 0x01 (a world trace), target dead 0x02, bad weapon 0x04, no ammo 0x08, range 0x10,
+	// bad target 0x20 (itself), sequence 0x40 (climbing; not in a ready animation unless
+	// `skip_ready`), AP 0x80 (only when `ap` is given), arms 0x200, too close 0x400.
+	int retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int hand = -1,
+						  const RetailAttackCheck &check = RetailAttackCheck()) const;
 	// SentryAI weapon check 0x53fed0 (retailSentryWeaponReady) for the item in `hand` against
 	// `target`; flag 0x40 is FreeFT's "Cannot use weapon in current stance"
 	bool retailSentryReady(const Entity &target, int hand) const;
@@ -408,6 +418,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// Natural (unarmed) attacks: per-actor override of the proto's punch / kick weapon
 	// (retail punchVersion / kickVersion progression, chosen by the game mode; not saved).
 	void setNaturalWeapons(const WeaponProto *punch, const WeaponProto *kick);
+	// Gives the inventory the punch (empty hands) and kick (empty Hand2) of punchWeapon() /
+	// kickWeapon()
+	void initNaturalWeapons();
 	const WeaponProto *punchWeapon() const;
 	const WeaponProto *kickWeapon() const;
 	// Weapon used by the current attack (kick weapon for kicks, else the equipped one)
