@@ -42,6 +42,8 @@ class Hud : public HudWidget {
 	bool consumePipboyRequest();
 	bool consumeSkilldexRequest();
 	bool consumeSwapHandsRequest();
+	// Hand whose item the soldier uses (active bay clicked holding a non-weapon), -1 if none
+	int consumeUseHandRequest();
 	bool consumeAiStanceRequest(int &out_stance);
 	bool consumeSentryThresholdRequest();
 	bool consumeToggleRadarRequest();
@@ -64,6 +66,7 @@ class Hud : public HudWidget {
 	bool m_pipboy_requested = false;
 	bool m_skilldex_requested = false;
 	bool m_swap_hands_requested = false;
+	int m_use_hand_request = -1;
 	int m_ai_stance_request = -1;
 	bool m_sentry_threshold_request = false;
 	bool m_toggle_radar_requested = false;
