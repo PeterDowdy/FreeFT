@@ -40,7 +40,7 @@ World::World(string map_name, Mode mode)
 
 	int agent_sizes[] = {2, 3, 4, 7};
 	for(int n = 0; n < arraySize(agent_sizes); n++)
-		m_navi_maps.emplace_back(agent_sizes[n]);
+		m_navi_maps.emplace_back(std::make_unique<NaviMap>(agent_sizes[n]));
 
 	//		m_tile_map.printInfo();
 	m_map_name = map_name;
@@ -90,37 +90,51 @@ void World::updateNaviMap(bool full_recompute) {
 			   Flags::test(m_entity_map[n].flags, Flags::static_entity | Flags::colliding))
 				blockers.push_back(encloseIntegral(m_entity_map[n].ptr->boundingBox()));
 
-		NaviHeightmap heightmap(m_tile_map.dimensions());
-		heightmap.update(bboxes, blockers);
-		//heightmap.saveLevels();
-		//heightmap.printInfo();
+		m_navi_heightmap = std::make_unique<NaviHeightmap>(m_tile_map.dimensions());
+		m_navi_heightmap->update(bboxes, blockers);
 
-		for(int m = 0; m < (int)m_navi_maps.size(); m++) {
-			m_navi_maps[m].update(heightmap);
-			//m_navi_maps[m].printInfo();
-		}
+		for(int m = 0; m < (int)m_navi_maps.size(); m++)
+			m_navi_maps[m]->update(*m_navi_heightmap);
+
+		// Units of other sizes (brahmin, Phil's bike, B-1000, deathclaws...) get a map of their
+		// own size; units added later get theirs on their first path query (naviMap(FBox))
+		for(int n = 0; n < m_entity_map.size(); n++)
+			if(auto *actor = dynamic_cast<const Actor *>(m_entity_map[n].ptr))
+				naviMap(actor->boundingBox());
 	}
 
-	for(int m = 0; m < (int)m_navi_maps.size(); m++) {
-		NaviMap &navi_map = m_navi_maps[m];
-		navi_map.removeColliders();
+	for(int m = 0; m < (int)m_navi_maps.size(); m++)
+		addNaviColliders(*m_navi_maps[m]);
+}
 
-		for(int n = 0; n < m_entity_map.size(); n++) {
-			auto &object = m_entity_map[n];
-			if(!object.ptr)
-				continue;
+void World::addNaviColliders(NaviMap &navi_map) const {
+	navi_map.removeColliders();
 
-			if(Flags::test(object.flags, Flags::dynamic_entity | Flags::colliding)) {
-				if(const Door *door = dynamic_cast<const Door *>(object.ptr)) {
-					if(!door->isLocked() || door->isOpened() || door->isOpening())
-						continue;
-				}
-				const IBox &box = encloseIntegral(object.ptr->boundingBox());
-				navi_map.addCollider(box, n);
+	for(int n = 0; n < m_entity_map.size(); n++) {
+		auto &object = m_entity_map[n];
+		if(!object.ptr)
+			continue;
+
+		if(Flags::test(object.flags, Flags::dynamic_entity | Flags::colliding)) {
+			if(const Door *door = dynamic_cast<const Door *>(object.ptr)) {
+				if(!door->isLocked() || door->isOpened() || door->isOpening())
+					continue;
 			}
+			const IBox &box = encloseIntegral(object.ptr->boundingBox());
+			navi_map.addCollider(box, n);
 		}
-		navi_map.updateReachability();
 	}
+	navi_map.updateReachability();
+}
+
+const NaviMap *World::addNaviMap(int agent_size) const {
+	if(agent_size < 1 || agent_size > NaviHeightmap::max_agent_size || !m_navi_heightmap)
+		return nullptr;
+	m_navi_maps.emplace_back(std::make_unique<NaviMap>(agent_size));
+	NaviMap &navi_map = *m_navi_maps.back();
+	navi_map.update(*m_navi_heightmap);
+	addNaviColliders(navi_map);
+	return &navi_map;
 }
 
 EntityRef World::addEntity(PEntity &&ptr, int index) {
@@ -408,8 +422,8 @@ bool World::isInside(const FBox &box) const { return m_tile_map.isInside(box); }
 
 const NaviMap *World::naviMap(int agent_size) const {
 	for(int n = 0; n < (int)m_navi_maps.size(); n++)
-		if(m_navi_maps[n].agentSize() == agent_size)
-			return &m_navi_maps[n];
+		if(m_navi_maps[n]->agentSize() == agent_size)
+			return m_navi_maps[n].get();
 
 	return nullptr;
 }
@@ -421,7 +435,36 @@ const NaviMap *World::naviMap(EntityRef agent) const {
 
 const NaviMap *World::naviMap(const FBox &bbox) const {
 	int agent_size = round(max(bbox.width(), bbox.depth()));
-	return naviMap(agent_size);
+	if(const NaviMap *navi_map = naviMap(agent_size))
+		return navi_map;
+	return addNaviMap(agent_size);
+}
+
+// The navigation map of the agent's size; a unit placed where an agent of its size does not fit
+// (big robots and roaches squeezed between walls in retail maps) uses the biggest smaller map
+// it stands on, so it is never stuck at its spawn spot
+const NaviMap *World::naviMapAt(const FBox &bbox, const int3 &pos, int filter_collider) const {
+	auto stands_on = [&](const NaviMap &navi) {
+		// NaviMap::findPath starts from a free quad within 4 cells
+		// (or one step up: units placed slightly below the floor)
+		for(int dy = 0; dy <= 1; dy++)
+			for(int r = 0; r <= 4; r++)
+				for(int dz = -r; dz <= r; dz++)
+					for(int dx = -r; dx <= r; dx++)
+						if((std::abs(dx) == r || std::abs(dz) == r) &&
+						   navi.findQuad(pos + int3(dx, dy, dz), filter_collider) != -1)
+							return true;
+		return false;
+	};
+	const NaviMap *own = naviMap(bbox);
+	if(!own || stands_on(*own))
+		return own;
+	const NaviMap *best = nullptr;
+	for(auto &navi : m_navi_maps)
+		if(navi->agentSize() < own->agentSize() &&
+		   (!best || navi->agentSize() > best->agentSize()) && stands_on(*navi))
+			best = navi.get();
+	return best ? best : own;
 }
 
 bool World::findClosestPos(int3 &out, const int3 &source, const IBox &target_box,
@@ -429,7 +472,7 @@ bool World::findClosestPos(int3 &out, const int3 &source, const IBox &target_box
 	const Entity *agent = const_cast<World *>(this)->refEntity(agent_ref);
 	if(agent) {
 		FBox bbox = agent->boundingBox();
-		const NaviMap *navi_map = naviMap(bbox);
+		const NaviMap *navi_map = naviMapAt(bbox, source, agent_ref.index());
 		if(navi_map)
 			return navi_map->findClosestPos(out, source, bbox.height(), target_box);
 	}
@@ -440,7 +483,7 @@ bool World::findClosestPos(int3 &out, const int3 &source, const IBox &target_box
 bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef agent_ref) const {
 	const Entity *agent = const_cast<World *>(this)->refEntity(agent_ref);
 	if(agent) {
-		const NaviMap *navi_map = naviMap(agent->boundingBox());
+		const NaviMap *navi_map = naviMapAt(agent->boundingBox(), start, agent_ref.index());
 		if(navi_map) {
 			vector<int3> path;
 			// Retail: paths cross ladders (climbable tiles), for every unit; a ladder is

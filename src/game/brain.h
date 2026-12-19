@@ -94,6 +94,14 @@ class ActorBrain : public Brain {
 	// current waypoint; Group Move followers line up behind their leader's one
 	const float3 &wanderDest() const { return m_home_pos; }
 	int waypointIndex() const { return m_wp_index; }
+	// The positions of the Controller's waypoint records (Waypoints / RandomWaypoints)
+	vector<float3> routePositions() {
+		buildRoute();
+		vector<float3> out;
+		for(auto &node : m_route)
+			out.push_back(node.pos);
+		return out;
+	}
 	// BaseAI threat value (+0x205): score of the current target (0x5203c0)
 	float threatValue() const { return m_threat; }
 
