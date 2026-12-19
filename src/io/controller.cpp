@@ -21,6 +21,7 @@
 #include "game/perks.h"
 #include "game/projectile.h"
 #include "game/character_rules.h"
+#include "game/save_info.h"
 #include "game/single_player_mode.h"
 #include "game/sprite.h"
 #include "game/trigger.h"
@@ -35,10 +36,12 @@
 #include "hud/inventory.h"
 #include "hud/options.h"
 #include "hud/target_info.h"
+#include "io/save_load_screen.h"
 #include "res_manager.h"
 #include "sys/gfx_device.h"
 #include "sys/locale.h"
 #include "sys/retail_messages.h"
+#include "sys/frame_capture.h"
 #include "sys/retail_keys.h"
 
 #include <algorithm>
@@ -500,27 +503,6 @@ static FRect worldMapPageButtonRect(const FRect &panel, int page) {
 static FRect charCreateNameBoxRect(const FRect &panel) {
 	return FRect(float2(panel.x() + 368.0f, panel.y() + 12.0f),
 				 float2(panel.ex() - 24.0f, panel.y() + 40.0f));
-}
-
-// Save / load screen = back/saveload.zar (800x600, r3_ld) at native size: title plate
-// (53,31)-(303,64), save list (63,73)-(358,554), info CRT (486,298)-(718,366), btn/small plates
-// LOAD or SAVE (463,411), CANCEL (603,411), DELETE (463,451). FreeFT keeps its six fixed slots
-// (QuickSave, Slot 1-5) as the list entries; it has no save thumbnails or map previews.
-static FRect saveLoadPanelRect(float2 vp_size) { return worldMapPanelRect(vp_size); }
-
-static FRect saveSlotRowRect(const FRect &panel, int idx) {
-	return worldMapFramePx(panel, 63.0f, 73.0f + float(idx) * 80.0f, 358.0f,
-						   73.0f + float(idx + 1) * 80.0f);
-}
-
-static FRect saveLoadActionBtnRect(const FRect &panel) {
-	return worldMapFramePx(panel, 463.0f, 411.0f, 588.0f, 435.0f);
-}
-static FRect saveLoadCancelBtnRect(const FRect &panel) {
-	return worldMapFramePx(panel, 603.0f, 411.0f, 728.0f, 435.0f);
-}
-static FRect saveLoadDeleteBtnRect(const FRect &panel) {
-	return worldMapFramePx(panel, 463.0f, 451.0f, 588.0f, 475.0f);
 }
 
 static FRect charCreateStatMinusRect(const FRect &panel, int idx) {
@@ -1168,49 +1150,6 @@ template <class SP> static int tryCampaignHour(const SP *sp) {
 		return 8;
 }
 
-static string extractXmlTagValue(const string &xml, const char *tag) {
-	string open = stdFormat("<%s>", tag);
-	string close = stdFormat("</%s>", tag);
-	size_t p0 = xml.find(open);
-	if(p0 == string::npos)
-		return {};
-	p0 += open.size();
-	size_t p1 = xml.find(close, p0);
-	if(p1 == string::npos || p1 < p0)
-		return {};
-	return xml.substr(p0, p1 - p0);
-}
-
-static string parseSaveSlotMetadata(const fs::path &path) {
-	std::ifstream f(path, std::ios::binary);
-	if(!f)
-		return {};
-	string xml((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-	if(xml.empty())
-		return {};
-	string map = extractXmlTagValue(xml, "map");
-	if(map.empty())
-		map = extractXmlTagValue(xml, "current_map");
-	string day = extractXmlTagValue(xml, "day");
-	if(day.empty())
-		day = extractXmlTagValue(xml, "campaign_days");
-	if(day.empty())
-		day = extractXmlTagValue(xml, "campaign_day");
-	string karma = extractXmlTagValue(xml, "karma");
-	string scrip = extractXmlTagValue(xml, "scrip");
-
-	string out;
-	if(!map.empty())
-		out += map;
-	if(!day.empty())
-		out += (out.empty() ? "" : " | ") + stdFormat("Day %s", day.c_str());
-	if(!scrip.empty())
-		out += (out.empty() ? "" : " | ") + stdFormat("Scrip %s", scrip.c_str());
-	if(!karma.empty())
-		out += (out.empty() ? "" : " | ") + stdFormat("Karma %s", karma.c_str());
-	return out.empty() ? string("Saved") : out;
-}
-
 template <class SP> static bool tryCanChoosePerk(const SP *sp, const string &perk_name) {
 	if(!sp)
 		return false;
@@ -1325,57 +1264,6 @@ static void loadMapLightsAndAmbients(Str map_name, LightingSystem &lighting,
 			}
 		}
 	}
-}
-
-template <class SP>
-static bool trySaveCampaignSlot(SP *sp, const string &slot, const string &map_name) {
-	if(!sp)
-		return false;
-	if constexpr(requires { sp->saveCampaignSlot(slot, map_name); })
-		return sp->saveCampaignSlot(slot, map_name);
-	else
-		return SP::saveCampaign(map_name);
-}
-
-template <class SP>
-static bool tryLoadCampaignSlot(SP *sp, const string &slot, string &out_map) {
-	if(!sp)
-		return false;
-	if constexpr(requires { sp->loadCampaignSlot(slot, out_map); })
-		return sp->loadCampaignSlot(slot, out_map);
-	else
-		return SP::loadCampaign(out_map);
-}
-
-template <class SP> static std::map<string, string> tryListSaveSlotsInfo(const SP *sp) {
-	std::map<string, string> out;
-	if(!sp)
-		return out;
-	if constexpr(requires { sp->listSaveSlots(); }) {
-		auto slots = sp->listSaveSlots();
-		for(const auto &entry : slots) {
-			using T = std::decay_t<decltype(entry)>;
-			if constexpr(std::is_same_v<T, string>) {
-				out[entry] = "Saved";
-			} else if constexpr(requires {
-									entry.first;
-									entry.second;
-								}) {
-				out[string(entry.first)] = string(entry.second);
-			} else if constexpr(requires {
-									entry.name;
-									entry.map;
-								}) {
-				out[string(entry.name)] = string(entry.map);
-			} else if constexpr(requires {
-									entry.slot;
-									entry.map;
-								}) {
-				out[string(entry.slot)] = string(entry.map);
-			}
-		}
-	}
-	return out;
 }
 
 static int findWorldMapPageForMap(Str map_name) {
@@ -1629,7 +1517,13 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 		updateFogOfWar();
 		loadLocaleStrings();
 		Str map_name = m_world->mapName();
-		if(map_name == "tut1.xml") {
+		// A loaded save continues the mission: no briefing
+		auto restored = takeSaveJustLoaded();
+		if(restored != SaveRestore::none) {
+			// Saved on the world map (location Wastelands): back on it
+			if(restored == SaveRestore::world_map)
+				m_hub_modal = HubModal::world_map;
+		} else if(map_name == "tut1.xml") {
 			m_pipboy_is_premission = true;
 			showDialogue(
 				"Tutorial 1 - Basic Training",
@@ -1967,6 +1861,33 @@ void Controller::openGeneralPipboy() {
 }
 
 void Controller::handleHubModalInput(const InputEvent &event) {
+	if(m_hub_modal == HubModal::save_slots) {
+		handleSaveScreenInput(event);
+		return;
+	}
+	// keys.cfg save / load / quickSave / quickLoad also work on the world map (retail saves
+	// there: "R3 WorldMap after M1", location Wastelands)
+	if(m_hub_modal == HubModal::world_map && !m_travel_active &&
+	   event.type() == InputEventType::key_down) {
+		bool alt = event.pressed(InputModifier::lalt) || event.pressed(InputModifier::ralt);
+		bool ctrl = event.pressed(InputModifier::lctrl) || event.pressed(InputModifier::rctrl);
+		bool shift = event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
+		if(const char *fn = retail_keys::match(event.key(), alt, ctrl, shift)) {
+			string f = fn;
+			if(f == "save" || f == "load") {
+				openSaveScreen(f == "load");
+				return;
+			}
+			if(f == "quickSave") {
+				quickSaveCampaign();
+				return;
+			}
+			if(f == "quickLoad") {
+				quickLoadCampaign();
+				return;
+			}
+		}
+	}
 	// Esc cancels an open MOVE ITEMS box only, not the screen under it
 	if(m_move_items.active && event.keyDown(InputKey::esc)) {
 		m_move_items.active = false;
@@ -2876,135 +2797,6 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				return;
 			}
 		}
-	} else if(m_hub_modal == HubModal::save_slots) {
-		static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2",
-											"slot3",	 "slot4", "slot5"};
-		static const char *s_slot_labels[6] = {"QuickSave", "Slot 1", "Slot 2",
-											   "Slot 3",	"Slot 4", "Slot 5"};
-
-		auto doSaveSlot = [&](int idx) {
-			idx = clamp(idx, 0, 5);
-			m_save_slot_cursor = idx;
-			if(idx == 0) {
-				if(quickSaveCampaign()) {
-					m_modal_status = "Saved to QuickSave.";
-				} else {
-					const auto &cs = SinglePlayerMode::campaignState();
-					m_modal_status = (cs.tough_guy && !isBunkerMap()) ?
-										 "Tough Guy mode: saving only allowed in Bunkers!" :
-										 "Failed to save to QuickSave.";
-				}
-				return;
-			}
-			if(const auto &cs = SinglePlayerMode::campaignState();
-			   cs.tough_guy && !isBunkerMap()) {
-				m_modal_status = "Tough Guy mode: saving only allowed in Bunkers!";
-				return;
-			}
-			sp->syncSquadToCampaignState();
-			sp->saveWorldDelta();
-			if(trySaveCampaignSlot(sp, s_slot_ids[idx], string(m_world->mapName()))) {
-				string msg = stdFormat("Saved campaign to %s (%s)", s_slot_labels[idx],
-									   string(m_world->mapName()).c_str());
-				m_modal_status = msg;
-				showHudNotification(std::move(msg));
-			} else {
-				const auto &cs = SinglePlayerMode::campaignState();
-				m_modal_status = (cs.tough_guy && !isBunkerMap()) ?
-									 "Tough Guy mode: saving only allowed in Bunkers!" :
-									 stdFormat("Failed to save to %s.", s_slot_labels[idx]);
-			}
-		};
-
-		auto doLoadSlot = [&](int idx) {
-			idx = clamp(idx, 0, 5);
-			m_save_slot_cursor = idx;
-			if(idx == 0) {
-				closeHubModal();
-				quickLoadCampaign();
-				return;
-			}
-			string target_map;
-			if(!tryLoadCampaignSlot(sp, s_slot_ids[idx], target_map)) {
-				m_modal_status = stdFormat("%s is empty or failed to load.", s_slot_labels[idx]);
-				return;
-			}
-			if(!mapFileExists(target_map)) {
-				m_modal_status =
-					stdFormat("Saved map '%s' not found under data/maps/.", target_map.c_str());
-				return;
-			}
-			closeHubModal();
-			m_skip_sync_on_map_switch = true;
-	m_requested_map = target_map;
-			showHudNotification(
-				stdFormat("Loaded %s: %s", s_slot_labels[idx], target_map.c_str()));
-		};
-
-		auto doDeleteSlot = [&](int idx) {
-			idx = clamp(idx, 0, 5);
-			m_save_slot_cursor = idx;
-			fs::path p = (idx == 0) ? fs::path("data/campaign_save.xml") :
-									  fs::path("data/saves") / (string(s_slot_ids[idx]) + ".xml");
-			std::error_code ec;
-			if(!fs::exists(p, ec)) {
-				m_modal_status = stdFormat("%s is already empty.", s_slot_labels[idx]);
-				return;
-			}
-			if(fs::remove(p, ec) && !ec) {
-				string msg = stdFormat("Deleted %s.", s_slot_labels[idx]);
-				m_modal_status = msg;
-				showHudNotification(std::move(msg));
-			} else {
-				m_modal_status = stdFormat("Failed to delete %s.", s_slot_labels[idx]);
-			}
-		};
-
-		// FreeFT's slot keys ([0-5], S, L / Enter, D, arrows, F11) removed: retail keys.cfg
-		// has none (F11 is recallGroup5); the screen is used with the mouse
-		// Re-dispatched by confirmSaveSlotAction once the Warning box is answered YES
-		if(m_save_confirm_granted && event.keyDown(m_save_confirm_granted)) {
-			int cur = clamp(m_save_slot_cursor, 0, 5);
-			char action = m_save_confirm_granted;
-			if(confirmSaveSlotAction(action, cur)) {
-				if(action == 's')
-					doSaveSlot(cur);
-				else if(action == 'l')
-					doLoadSlot(cur);
-				else if(action == 'd')
-					doDeleteSlot(cur);
-			}
-			return;
-		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = saveLoadPanelRect(vp_size);
-			int cur = clamp(m_save_slot_cursor, 0, 5);
-			if(pointInRect(mpos, saveLoadActionBtnRect(panel))) {
-				if(m_save_slots_load) {
-					if(confirmSaveSlotAction('l', cur))
-						doLoadSlot(cur);
-				} else if(confirmSaveSlotAction('s', cur)) {
-					doSaveSlot(cur);
-				}
-				return;
-			}
-			if(pointInRect(mpos, saveLoadDeleteBtnRect(panel))) {
-				if(confirmSaveSlotAction('d', cur))
-					doDeleteSlot(cur);
-				return;
-			}
-			if(pointInRect(mpos, saveLoadCancelBtnRect(panel))) {
-				closeHubModal();
-				return;
-			}
-			for(int i = 0; i < 6; i++)
-				if(pointInRect(mpos, saveSlotRowRect(panel, i))) {
-					m_save_slot_cursor = i;
-					m_modal_status.clear();
-					return;
-				}
-		}
 	} else if(m_hub_modal == HubModal::loot_transfer) {
 		Actor *pc_actor = getActor();
 		bool vehicle = m_loot_vehicle && sp && sp->vehicleState().active;
@@ -3612,24 +3404,20 @@ void Controller::revealWorldFogAround(int page, float2 norm_pos) {
 	}
 }
 
+// Alt+S: the save waits one frame for the picture of the game view (updateSaveShot)
 bool Controller::quickSaveCampaign() {
 	const auto &cs = SinglePlayerMode::campaignState();
 	if(cs.tough_guy && !isBunkerMap()) {
 		showHudNotification("Tough Guy mode: saving only allowed in Bunkers!");
 		return false;
 	}
-	if(auto *sp = singlePlayerMode()) {
-		sp->syncSquadToCampaignState();
-		sp->saveWorldDelta();
-	}
-	if(SinglePlayerMode::saveCampaign(m_world->mapName())) {
-		printf("Campaign saved to data/campaign_save.xml\n");
-		showHudNotification("Campaign saved to data/campaign_save.xml");
+	if(frame_capture::supported()) {
+		m_save_from_world_map = m_hub_modal == HubModal::world_map;
+		requestSaveShot();
+		m_quicksave_pending = true;
 		return true;
 	}
-	printf("Error: failed to save campaign to data/campaign_save.xml\n");
-	showHudNotification("Failed to save campaign to data/campaign_save.xml");
-	return false;
+	return performQuickSave();
 }
 
 void Controller::quickLoadCampaign() {
@@ -3645,6 +3433,7 @@ void Controller::quickLoadCampaign() {
 		showHudNotification(std::move(msg));
 		return;
 	}
+	SaveLoadScreen::setLastUsedSlot("quicksave");
 	m_skip_sync_on_map_switch = true;
 	m_requested_map = target_map;
 	string msg = stdFormat("Loaded campaign: %s", target_map.c_str());
@@ -4831,6 +4620,7 @@ bool Controller::handleVehicleCtrlClick(Actor *actor) {
 }
 
 void Controller::update(double time_diff) {
+	updateSaveShot(time_diff);
 	updatePC();
 	updateRetailCombatText(time_diff);
 	updateGameSetup();
@@ -5198,14 +4988,10 @@ void Controller::update(double time_diff) {
 		else
 			openHubModal(HubModal::char_sheet);
 	}
-	if(m_hud->consumeSaveGameRequest() && singlePlayerMode()) {
-		m_save_slots_load = false;
-		openHubModal(HubModal::save_slots);
-	}
-	if(m_hud->consumeLoadGameRequest() && singlePlayerMode()) {
-		m_save_slots_load = true;
-		openHubModal(HubModal::save_slots);
-	}
+	if(m_hud->consumeSaveGameRequest() && singlePlayerMode())
+		openSaveScreen(false);
+	if(m_hud->consumeLoadGameRequest() && singlePlayerMode())
+		openSaveScreen(true);
 	if(m_hud->consumePipboyRequest() && singlePlayerMode()) {
 		if(m_dialogue_open) {
 			dismissDialogue();
@@ -5722,6 +5508,35 @@ static bool tryAddVehicleSpriteToScene(SceneRenderer &scene_renderer, const stri
 
 void Controller::draw(Canvas2D &canvas) const {
 	auto viewport = canvas.viewport();
+	// Save pictures: the game view without the HUD, drawn off-screen (controller_save_load.cpp)
+	if(m_save_shot_requested)
+		submitSaveShot(canvas);
+	drawScene(canvas);
+	drawWorldOverlays(canvas);
+	drawDragSelectionBox(canvas);
+	drawCombatPopups(canvas);
+	drawHudLayers(canvas, viewport);
+}
+
+// Retail stores a picture of the game view with each save (<saveh> zar 280x165 + 128x76): the
+// map without the HUD (cropped to the view above the HUD bar), or the world map's terrain
+void Controller::submitSaveShot(Canvas2D &frame) const {
+	m_save_shot_requested = false;
+	Canvas2D shot(frame.viewport(), Orient2D::y_down);
+	float2 vp_size = float2(frame.viewport().size());
+	if(m_save_from_world_map || m_hub_modal == HubModal::world_map) {
+		drawWorldMapModal(shot);
+		m_save_shot_view = IRect(worldMapAreaRect(worldMapPanelRect(vp_size)));
+	} else {
+		drawScene(shot);
+		m_save_shot_view = IRect(frame.viewport().size());
+	}
+	frame_capture::submit(std::move(shot));
+	m_save_shot_waiting = true;
+}
+
+void Controller::drawScene(Canvas2D &canvas) const {
+	auto viewport = canvas.viewport();
 	SceneRenderer scene_renderer(viewport, m_view_pos);
 	scene_renderer.setZoom(m_camera_zoom);
 	m_viewer.addToRender(scene_renderer);
@@ -5755,10 +5570,9 @@ void Controller::draw(Canvas2D &canvas) const {
 	scene_renderer.render(canvas);
 	drawLightingOverlay(canvas);
 	drawFogOfWar(canvas);
-	drawWorldOverlays(canvas);
-	drawDragSelectionBox(canvas);
-	drawCombatPopups(canvas);
+}
 
+void Controller::drawHudLayers(Canvas2D &canvas, IRect viewport) const {
 	// Squad tabs sit in the slot at the top of the HUD bar, so they go over it
 	m_hud->draw(canvas);
 	drawSquadBar(canvas);
@@ -9363,129 +9177,6 @@ void Controller::drawEncounterPromptModal(Canvas2D &canvas) const {
 				   HAlign::center, VAlign::center},
 				  b == 0 ? locale::get("genericGui_yes", "YES") : locale::get("genericGui_no", "NO"));
 	}
-}
-
-void Controller::drawSaveSlotsModal(Canvas2D &canvas) const {
-	const auto *sp = singlePlayerMode();
-	auto &font = res::getFont("liberation_16");
-	auto &btn_font = res::getFont(res::retailFonts() ? "bos_medium" : "liberation_16");
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = saveLoadPanelRect(vp_size);
-	auto px = [&](float x0, float y0, float x1, float y1) {
-		return worldMapFramePx(panel, x0, y0, x1, y1);
-	};
-
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 1.0f));
-	if(auto back = res::getGuiTexture("back/saveload")) {
-		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(panel);
-	}
-	canvas.setMaterial({});
-
-	btn_font.draw(canvas, px(53.0f, 31.0f, 303.0f, 64.0f),
-				  {Color(214, 180, 60), ColorId::black, HAlign::center, VAlign::center},
-				  locale::get(m_save_slots_load ? "saveLoad_loadTitle" : "saveLoad_saveTitle",
-							  m_save_slots_load ? "LOAD GAME" : "SAVE GAME"));
-
-	auto slot_info = tryListSaveSlotsInfo(sp);
-	std::error_code ec;
-	static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2", "slot3", "slot4", "slot5"};
-	static const char *s_slot_labels[6] = {"QuickSave", "Slot 1", "Slot 2",
-										   "Slot 3",	"Slot 4", "Slot 5"};
-
-	auto slotLines = [&](int i, bool &has_save) {
-		has_save = false;
-		string meta;
-		fs::path path = i == 0 ? fs::path("data/campaign_save.xml") :
-								 fs::path("data/saves") / (string(s_slot_ids[i]) + ".xml");
-		if(fs::exists(path, ec)) {
-			has_save = true;
-			meta = parseSaveSlotMetadata(path);
-		} else if(auto it = slot_info.find(s_slot_ids[i]); i > 0 && it != slot_info.end()) {
-			has_save = true;
-			meta = it->second;
-		}
-		vector<string> lines;
-		size_t pos = 0;
-		while(has_save && pos < meta.size()) {
-			size_t sep = meta.find(" | ", pos);
-			lines.emplace_back(meta.substr(pos, sep == string::npos ? string::npos : sep - pos));
-			if(sep == string::npos)
-				break;
-			pos = sep + 3;
-		}
-		return lines;
-	};
-
-	// The list: name in white-yellow, details in green, entries split by green lines (r3_ld)
-	Color name_col(236, 230, 150), info_col(30, 240, 45);
-	FColor sep_col(0.05f, 0.55f, 0.10f, 1.0f);
-	float lh = float(font.lineHeight());
-	int cur = clamp(m_save_slot_cursor, 0, 5);
-	canvas.setScissorRect(IRect(px(63.0f, 73.0f, 358.0f, 554.0f)));
-	for(int i = 0; i < 6; i++) {
-		FRect row = saveSlotRowRect(panel, i);
-		bool has_save = false;
-		auto lines = slotLines(i, has_save);
-		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-		if(i == cur)
-			canvas.addFilledRect(row, FColor(0.0f, 0.22f, 0.02f, 0.85f));
-		canvas.addFilledRect(FRect(row.x(), row.ey() - 2.0f, row.ex(), row.ey()), sep_col);
-		canvas.setMaterial({});
-		font.draw(canvas, float2(row.x() + 2.0f, row.y() + 2.0f), {name_col, ColorId::black},
-				  s_slot_labels[i]);
-		float y = row.y() + 2.0f + lh;
-		for(auto &line : lines) {
-			font.draw(canvas, float2(row.x() + 12.0f, y), {info_col, ColorId::black}, line);
-			y += lh;
-		}
-		(void)mpos;
-	}
-	canvas.setScissorRect(none);
-
-	// Info CRT: the selected entry
-	{
-		FRect crt = px(486.0f, 298.0f, 718.0f, 366.0f);
-		canvas.setScissorRect(IRect(crt));
-		bool has_save = false;
-		auto lines = slotLines(cur, has_save);
-		float y = crt.y() + 2.0f;
-		font.draw(canvas, float2(crt.x(), y), {info_col, ColorId::black}, s_slot_labels[cur]);
-		y += lh;
-		for(auto &line : lines) {
-			font.draw(canvas, float2(crt.x(), y), {info_col, ColorId::black}, line);
-			y += lh;
-		}
-		if(!m_modal_status.empty())
-			font.draw(canvas, float2(crt.x(), max(y, crt.ey() - lh)), {info_col, ColorId::black},
-					  m_modal_status);
-		canvas.setScissorRect(none);
-	}
-
-	// btn/small plates with the LED as on the other retail screens
-	auto drawButton = [&](const FRect &btn, const char *label) {
-		bool hovered = pointInRect(mpos, btn);
-		if(auto bar = res::getGuiTexture("btn/small/1")) {
-			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(btn);
-		}
-		float led_w = btn.width() * (27.0f / 125.0f);
-		if(auto led = res::getGuiTexture("btn/small/up")) {
-			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
-			canvas.addFilledRect(FRect(btn.x(), btn.y(), btn.x() + led_w, btn.y() + btn.height() * 22.0f / 24.0f));
-		}
-		canvas.setMaterial({});
-		Color col = hovered ? Color(255, 220, 80) : Color(196, 160, 40);
-		btn_font.draw(canvas, FRect(btn.x() + led_w, btn.y(), btn.ex() - 2.0f, btn.ey()),
-					  {col, ColorId::black, HAlign::center, VAlign::center}, label);
-	};
-	drawButton(saveLoadActionBtnRect(panel), m_save_slots_load ?
-												 locale::get("saveLoad_load", "LOAD") :
-												 locale::get("saveLoad_save", "SAVE"));
-	drawButton(saveLoadCancelBtnRect(panel), locale::get("genericGui_cancel", "CANCEL"));
-	drawButton(saveLoadDeleteBtnRect(panel), locale::get("saveLoad_delete", "DELETE"));
 }
 
 vector<Pair<Item, int>> Controller::vehicleTrunkStacks() const {
