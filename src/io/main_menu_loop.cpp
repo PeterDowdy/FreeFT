@@ -698,6 +698,44 @@ void drawWrappedText(Canvas2D &out, const Font &font, float x, float y, float ma
 		font.draw(out, float2(x, y), {col, ColorId::black}, cur);
 }
 
+// Retail CRT type (shot 02_select_char) is a wide ~8 px pixel font: liberation_16 at its own
+// width and 0.7 of its height. `x` is the left edge (or the right edge with HAlign::right).
+static constexpr float crt_text_scale = 0.95f, crt_text_scale_y = 0.7f;
+static void drawCrtText(Canvas2D &out, const Font &font, float x, float y, Color col,
+						const string &text, HAlign align = HAlign::left) {
+	const float k = crt_text_scale;
+	if(align == HAlign::right)
+		x -= float(font.evalExtents(text).width()) * k;
+	else if(align == HAlign::center)
+		x -= float(font.evalExtents(text).width()) * k * 0.5f;
+	out.pushViewMatrix();
+	out.mulViewMatrix(translation(float3(x, y, 0.0f)) * scaling(float3(k, crt_text_scale_y, 1.0f)));
+	font.draw(out, float2(0.0f, 0.0f), {col, ColorId::black}, text);
+	out.popViewMatrix();
+}
+
+static void drawCrtWrapped(Canvas2D &out, const Font &font, float x, float y, float max_w,
+						   float line_h, Color col, const string &text) {
+	float limit = max_w / crt_text_scale;
+	size_t pos = 0;
+	string cur;
+	while(pos < text.size()) {
+		size_t sp = text.find(' ', pos);
+		string word = (sp == string::npos) ? text.substr(pos) : text.substr(pos, sp - pos);
+		pos = (sp == string::npos) ? text.size() : sp + 1;
+		string cand = cur.empty() ? word : (cur + " " + word);
+		if(!cur.empty() && float(font.evalExtents(cand).width()) > limit) {
+			drawCrtText(out, font, x, y, col, cur);
+			y += line_h;
+			cur = word;
+		} else {
+			cur = cand;
+		}
+	}
+	if(!cur.empty())
+		drawCrtText(out, font, x, y, col, cur);
+}
+
 // Retail character selection (WCharacterSelection, back/sel_char.zar 800x600): the green
 // hologram of char/big/<prefab> on the CRT, name / SPECIAL with ratings / Hit Points, Armor Class,
 // Action Points, Melee Damage / the three tag skills in the middle and "<NAME>'S STORY:" on the
@@ -795,8 +833,12 @@ class SelectCharDialog : public ui::Window {
 			out.setMaterial({});
 		}
 
+		// Retail 02_select_char: ~10 px CRT type, name centred at x 390, SPECIAL rows 12 px apart
+		// from y 87 (labels right-aligned at 428, values at 435, ratings at 465), the derived
+		// rows from 191, the tag skills from 251; the story column at x 550 from y 72
+		const Color crt(120, 240, 120);
 		string name = game::retailPrefabName(p);
-		font.draw(out, FRect(330, 48, 450, 66), {green, ColorId::black, HAlign::center, VAlign::top}, name);
+		drawCrtText(out, font, 390, 50, crt, name, HAlign::center);
 
 		// SPECIAL (current values) with stat.txt names and rating words
 		static const char *stat_keys[7] = {"name_strength", "name_perception", "name_endurance",
@@ -806,17 +848,17 @@ class SelectCharDialog : public ui::Window {
 											"Intelligence", "Agility", "Luck"};
 		int special[7];
 		retailSpecial(rpg, special);
-		float y = 82.0f, lh = 15.0f;
+		float y = 87.0f, lh = 12.0f;
 		for(int i = 0; i < 7; i++, y += lh) {
-			font.draw(out, FRect(300, y, 428, y + lh), right, locale::get(stat_keys[i], stat_names[i]));
-			font.draw(out, float2(434, y), left, stdFormat("%02d", special[i]));
-			font.draw(out, float2(462, y), left, specialRatingWord(special[i]));
+			drawCrtText(out, font, 428, y, crt, locale::get(stat_keys[i], stat_names[i]), HAlign::right);
+			drawCrtText(out, font, 435, y, crt, stdFormat("%02d", special[i]));
+			drawCrtText(out, font, 465, y, crt, specialRatingWord(special[i]));
 		}
 
-		y += 10.0f;
+		y = 191.0f;
 		auto row = [&](const char *label, const string &value) {
-			font.draw(out, FRect(300, y, 428, y + lh), right, label);
-			font.draw(out, float2(434, y), left, value);
+			drawCrtText(out, font, 428, y, crt, label, HAlign::right);
+			drawCrtText(out, font, 435, y, crt, value);
 			y += lh;
 		};
 		row(locale::get("name_maxHitPoints", "Hit Points"), format("%/%", derived.max_hp, derived.max_hp));
@@ -824,14 +866,14 @@ class SelectCharDialog : public ui::Window {
 		row(locale::get("name_maxActionPoints", "Action Points"), toString(derived.max_ap));
 		row(locale::get("name_meleeDamage", "Melee Damage"), toString(derived.melee_damage));
 
-		y += 10.0f;
+		y = 251.0f;
 		for(int t : rpg.tag_skills)
 			row(SoldierRPG::skillName(t), stdFormat("%d%%", rpg.skills[t]));
 
 		// "<NAME>'S STORY:"
 		string head = toUpper(name) + locale::get("charSelect_story", "'S STORY:");
-		font.draw(out, float2(546, 48), left, head);
-		drawWrappedText(out, font, 546.0f, 70.0f, 206.0f, 16.0f, green, game::retailPrefabStory(p));
+		drawCrtText(out, font, 550, 50, crt, head);
+		drawCrtWrapped(out, font, 550.0f, 72.0f, 172.0f, 11.0f, crt, game::retailPrefabStory(p));
 
 		// CHARACTER SELECTION title plate
 		const auto &stencil = res::getFont("transformers_30");
@@ -1400,8 +1442,8 @@ class CharCreateDialog : public ui::Window {
 						   locale::get(swatch_keys[i], swatch_defs[i]));
 		}
 		if(!m_mp)
-			font.draw(out, float2(667, 398), {Color(220, 210, 180), ColorId::black},
-					  locale::get("option_toughGuy", "Tough Guy"));
+			drawCrtText(out, font, 668, 401, Color(165, 160, 150), // retail: small grey label
+						locale::get("option_toughGuy", "Tough Guy"));
 
 		drawPortraitAndPreview(out);
 		if(m_mp) { // retail MP: the character value under the portrait ("100 Pts.")

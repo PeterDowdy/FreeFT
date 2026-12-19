@@ -211,31 +211,29 @@ void Controller::updateMediaQueues() {
 
 // ---- Music -----------------------------------------------------------------------------------
 
-// Retail battle music: foes near the squad (the combatants) vote by race (BOS.exe 0x476dc0)
+// Retail battle music (WGameMain vfunc +0x60 = BOS.exe 0x476dc0, picked by 0x4f4ab0): the
+// weights are cleared (0x4f4a70), then every unit whose current target (+0x181) is alive and on
+// the player's team adds its race's track weight (0x8a82a0). Units attacking no squad member
+// do not count. Empty = nobody is attacking the squad yet.
 string Controller::battleTrackForFoes() const {
-	vector<float3> pc_positions;
-	vector<string> near_foes, all_foes;
+	vector<game::EntityRef> squad;
+	for(int n = 0; n < m_world->entityCount(); n++)
+		if(const game::Actor *a = m_world->refEntity<game::Actor>(n); a && !a->isDead() && a->factionId() == 0)
+			squad.push_back(a->ref());
+	vector<string> foes;
 	for(int n = 0; n < m_world->entityCount(); n++) {
 		const game::Actor *actor = m_world->refEntity<game::Actor>(n);
-		if(!actor || actor->isDead())
+		if(!actor || actor->isDead() || actor->factionId() == 0)
 			continue;
-		if(actor->factionId() == 0)
-			pc_positions.push_back(actor->pos());
-	}
-	for(int n = 0; n < m_world->entityCount(); n++) {
-		const game::Actor *actor = m_world->refEntity<game::Actor>(n);
-		if(!actor || actor->isDead() || actor->factionId() <= 0)
-			continue;
-		string proto = actor->proto().id;
-		all_foes.push_back(proto);
-		for(const float3 &pos : pc_positions)
-			if(distance(actor->pos(), pos) <= 24.0f) {
-				near_foes.push_back(proto);
+		for(auto ref : squad)
+			if(actor->isAttacking(ref)) {
+				foes.push_back(actor->proto().id);
 				break;
 			}
 	}
-	return retail_media::retailBattleTrack(m_world->mapName(),
-										   near_foes.empty() ? all_foes : near_foes);
+	if(foes.empty() && retail_media::mapStemLower(m_world->mapName()) != "mission26")
+		return {};
+	return retail_media::retailBattleTrack(m_world->mapName(), foes);
 }
 
 string Controller::selectDesiredMusicTrack() const {
@@ -250,13 +248,16 @@ string Controller::selectDesiredMusicTrack() const {
 		return "once:battle/MX_END_VCT.mp3";
 
 	string low = lowerCopy(string(m_world->mapName()));
-	// Retail picks the battle track once, when combat starts
+	// Battle music starts (0x4f430d picks the track once) when a unit attacks the squad; until
+	// then the mission music keeps playing
 	if(sp && sp->isInCombat()) {
 		if(m_battle_track.empty())
 			m_battle_track = battleTrackForFoes();
-		return "loop:battle/" + m_battle_track + ".mp3";
+		if(!m_battle_track.empty())
+			return "loop:battle/" + m_battle_track + ".mp3";
+	} else {
+		m_battle_track.clear();
 	}
-	m_battle_track.clear();
 
 	retail_media::MusicSet set;
 	if(auto declared = retail_media::missionMusicSet(dataRoot(), m_world->mapName()))

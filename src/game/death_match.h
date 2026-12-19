@@ -37,7 +37,7 @@ struct ReplicatedVehicle {
 	string type;
 	float3 pos = float3(0.0f, 0.0f, 0.0f);
 	float dir_angle = 0.0f;
-	int hp = 250;
+	int hp = 0;
 	int seat = 0;
 	int vehicle_id = 0;
 	bool has_cannon = false;
@@ -183,7 +183,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		bool in_vehicle = false;
 		string vehicle_type;
 		float vehicle_angle = 0.0f;
-		int vehicle_hp = 250;
+		int vehicle_hp = 0;
 		int vehicle_seat = 0;
 		int vehicle_id = 0;
 		float vehicle_cannon_cooldown = 0.0f;

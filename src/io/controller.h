@@ -139,6 +139,8 @@ class Controller {
 	bool handleSquadBarClick(float2 pos, bool right_click = false, bool shift_held = false);
 	bool handleMinimapClick(float2 pos);
 	void handleHubModalInput(const InputEvent &);
+	bool handleVehicleCtrlClick(game::Actor *);
+	bool m_pending_vehicle_board = false;
 	bool executeTargetedSkill(int skill_id, game::Entity *target);
 	void drawIsometricRadarInCrt(Canvas2D &, const FRect &crt_rect) const;
 	bool isPipBoyDialogue() const;
@@ -250,15 +252,23 @@ class Controller {
 	// Retail "MOVE ITEMS" (BOS.exe WMoveStackInput, back/multi-take, ctor 0x4a4840): moving a
 	// stack asks how many; keypad 0-9, CLEAR, ALL, DONE, CANCEL; 5-digit spinner that opens
 	// on the whole stack, the first digit typed replacing it (0x4a5730)
+	// The left CRT is a non-draggable item slot (0x48fd20, rect (19,44)-(158,117), set by
+	// 0x490210 with the moved entity; 0x4a5288 sets its no-drag flag): the item picture and,
+	// for a stack, "x N" (0x4903a0). Also used by the loot screen (Manual p. 21).
 	struct MoveItemsBox {
 		bool active = false;
 		bool trader = false, from_table = false;
 		int index = -1, max = 0, value = 0;
 		bool fresh = true;
+		game::Item item;
+		int stack = 0;
 	} m_move_items;
+	void openMoveItems(bool trader, bool from_table, int index, int count, const game::Item &item);
 	void drawMoveItemsBox(Canvas2D &) const;
 	// -1: none, 0..9 digits, 10 CLEAR, 11 ALL, 12 DONE, 13 CANCEL
 	int moveItemsButtonAt(float2 pos) const;
+	// Input while the box is open: returns the amount to move on DONE (0 otherwise)
+	int moveItemsInput(const InputEvent &);
 	struct BarterStockItem {
 		game::Item item;
 		int count = 0;
@@ -343,6 +353,13 @@ class Controller {
 	game::EntityRef m_loot_target_ref;
 	game::EntityRef m_pending_loot_ref;
 	bool m_loot_left_focus = false;
+	// Retail loot drag & drop (Manual p. 24, as barter): side 0 soldier, 1 container / corpse
+	struct LootDrag {
+		bool active = false;
+		bool right = false;
+		int slot = -1;
+		float2 start;
+	} m_loot_drag;
 	bool m_trunk_left_focus = false;
 	int m_trunk_left_scroll = 0;
 	int m_trunk_right_scroll = 0;
