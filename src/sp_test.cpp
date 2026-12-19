@@ -550,10 +550,14 @@ int testRetailItems(const string &map_name) {
 			  rpg.agi <= agi,
 		  "Buffout secondary (crash) stage after 7 game hours");
 	sp->advanceSquadGameTime(20 * 3600.0);
-	bool dose_left = false;
-	for(auto &e : rpg.timed_effects)
+	bool dose_left = false, addicted = false;
+	for(auto &e : rpg.timed_effects) {
 		dose_left |= e.isDose();
-	check(!dose_left && rpg.str == str && rpg.end == end && rpg.agi == agi,
+		addicted |= e.stage == TimedEffect::addiction_stage;
+	}
+	// The addiction roll (retail chance) depends on the shared RNG: an addicted soldier keeps
+	// the addiction's penalties
+	check(!dose_left && (addicted || (rpg.str == str && rpg.end == end && rpg.agi == agi)),
 		  "Buffout ends after 24 game hours, stats restored");
 
 	// Book: Zen and the Art of Piloting raises Pilot
