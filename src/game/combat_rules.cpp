@@ -224,9 +224,39 @@ int retailHitChance(const HitChanceParams &p) {
 	chance -= float(p.target_stance_penalty);
 	chance += float(p.other_modifier);
 	chance += float(p.difficulty_modifier);
+	chance += float(retailHitGeometryModifier(p));
 	// The measured points fit to within +-1 with round-to-nearest.
 	int rounded = int(std::floor(chance + 0.5f));
-	return std::clamp(rounded, 0, max_hit_chance);
+	return retailRangeEndScaling(std::clamp(rounded, 0, max_hit_chance), p.distance,
+								 p.max_range_tiles);
+}
+
+int retailHitGeometryModifier(const HitChanceParams &p) {
+	float d = 1.5f * p.distance / world_units_per_retail_tile;
+	int mod = 0;
+	int rays = std::clamp(p.cover_rays_blocked, 0, 4);
+	mod -= rays * 30 / 4;
+	mod -= std::min(20, 5 * std::max(0, p.line_objects));
+	if(p.is_ranged && d < 3.0f) {
+		float f = 1.0f - d * (1.0f / 3.0f);
+		mod -= int(float(p.target_defence_skill) * f * 0.33f);
+	}
+	if(d < 2.0f && p.target_prone)
+		mod += 20;
+	if(p.target_large)
+		mod += 15;
+	// Retail y is in tiles and multiplied by 4, so FreeFT units (4 per tile) are used as is
+	mod += std::clamp(int(p.height_above), 0, 30);
+	return mod;
+}
+
+int retailRangeEndScaling(int chance, float distance, float max_range_tiles) {
+	if(max_range_tiles <= 15.0f)
+		return chance;
+	float r = distance / world_units_per_retail_tile / max_range_tiles;
+	if(r > 0.8f && double(r) < 1.001)
+		return int((1.0f - r) * float(chance) * 5.0f);
+	return chance;
 }
 
 float retailMoveAPPerTile(int stance) {
