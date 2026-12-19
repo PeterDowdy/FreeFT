@@ -807,6 +807,19 @@ void Actor::wakeUp() {
 	animate(Action::idle);
 }
 
+void Actor::makeCorpse() {
+	m_hit_points = min(m_hit_points, 0);
+	m_inventory.removeUnlootable();
+	auto *order = new DieOrder(DeathId::normal);
+	order->m_is_dead = true;
+	m_order.reset(order);
+	if(int anim_id = m_proto.deathAnimId(DeathId::normal); anim_id != -1) {
+		playSequence(anim_id, false);
+		m_action = Action::death;
+		finishSequence();
+	}
+}
+
 bool Actor::isDead() const {
 	return m_order && m_order->typeId() == OrderTypeId::die &&
 		   static_cast<DieOrder *>(m_order.get())->m_is_dead;
