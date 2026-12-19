@@ -7,6 +7,7 @@
 #include "game/path.h"
 #include "game/thinking_entity.h"
 #include "game/crit_table.h"
+#include "game/burst_rules.h"
 #include "game/sprite_colors.h"
 
 namespace game {
@@ -337,6 +338,22 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// aim_zone < 0: use the attacker's current aim zone (non-burst modes only).
 	float retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 						  int aim_zone = -1) const;
+	// Weapon skill % of the attack (sheet, converted NPC Attributes, or a proto fallback).
+	int retailAttackSkill(const Weapon &weapon, const WeaponMode *) const;
+
+	// Resolves a Burst (0x614ac0), a shotgun Cone (0x615100) or a shot without a living target
+	// (0x613a40 -> 0x614ac0) at once, as retail does. Criticals are rolled (and their effects
+	// applied) once per hit entity here. `target` may be null (shot at aim_point).
+	vector<RetailRound> planRetailRounds(const Weapon &, AttackMode, const Entity *target,
+										 const float3 &aim_point, int rounds);
+	// Bystander hit chance 0x617b90 (0..40, or -1 when the entity is skipped).
+	int retailBystanderChance(const Weapon &, AttackMode, const Actor &bystander,
+							  const float3 &aim_point) const;
+	// Full hit chance 0x615e80 for an entity of a multi-round attack, with the result flags of
+	// its validator (no line of fire, out of range, outside the fire cone): -1 when skipped.
+	int retailSpreadChance(const Weapon &, AttackMode, const Actor &entity,
+						   const float3 &aim_point) const;
+	bool retailLineOfFire(const Entity &entity) const;
 
   private:
 	void think() override;
@@ -350,9 +367,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	// miss_offset: 0 = legacy perturbation by `randomness`; otherwise the shot is a rolled miss
 	// and is deflected sideways so the projectile passes beside the target (visual only).
+	// forced_target: the retail roll decided this round hits that entity (see Projectile::
+	// setForcedHit); forced_miss: it hits no unit. no_crit: critical already rolled.
 	void fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness = 0.0f,
 						float extra_damage_mod = 1.0f, bool allow_aimed = true,
-						bool forced_miss = false);
+						bool forced_miss = false, EntityRef forced_target = EntityRef(),
+						bool no_crit = false, float armor_bypass = 0.0f);
 	void makeImpact(EntityRef target, const Weapon &weapon);
 
 	bool animateDeath(DeathId);

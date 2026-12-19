@@ -145,6 +145,7 @@ set(SOURCES_freeft_game
     game/chr_format.cpp
     game/character_rules.cpp
     game/container.cpp
+    game/actor_burst.cpp
     game/actor_combat.cpp
     game/burst_rules.cpp
     game/combat_rules.cpp
