@@ -359,7 +359,7 @@ void Controller::updateBackgroundMusic(double time_diff) {
 				stopMusicOverlay(0.0f);
 				string path = resolveMusicFile(tracks[1 + overlay]);
 				if(!path.empty())
-					m_bgm_overlay = audio::playAmbient(path, 0.55f);
+					m_bgm_overlay = audio::playAmbient(path); // retail: sample player at sfx volume (0x71ccc0)
 			}
 		}
 		return;
