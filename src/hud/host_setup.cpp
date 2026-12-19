@@ -444,9 +444,16 @@ void HostSetupDialog::cycle(int row, int dir) {
 	case row_los:
 		opt.line_of_sight = wrap(opt.line_of_sight + dir, 0, 2);
 		break;
-	case row_time_of_day:
-		opt.time_of_day = wrap(opt.time_of_day + dir, 0, 5);
+	case row_time_of_day: {
+		// Retail list order (r5_mp_tod_list): Random, Default, Pre-Dawn, Day, Evening, Night
+		static const int s_order[] = {5, 0, 1, 2, 3, 4};
+		int pos = 0;
+		for(int i = 0; i < 6; i++)
+			if(s_order[i] == clamp(opt.time_of_day, 0, 5))
+				pos = i;
+		opt.time_of_day = s_order[wrap(pos + dir, 0, 5)];
 		break;
+	}
 	case row_friendly_fire: {
 		static const int values[] = {0, 25, 50, 75, 100};
 		opt.friendly_fire = stepValue(values, opt.friendly_fire, dir);

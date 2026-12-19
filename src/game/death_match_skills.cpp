@@ -5,6 +5,9 @@
 // (BOS.exe 1.27; retail runs the same unit code in MP, gated by world+0x7c9 / +0x7b9).
 
 #include "game/actor.h"
+#include "game/brain.h"
+#include "game/impact.h"
+#include "game/perks.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
@@ -129,6 +132,7 @@ bool DeathMatchServer::addMpXP(EntityRef ref, int amount) {
 		string name = def ? def->name : combat_text::actorName(actor);
 		sendSystemMessage(idx.client_id, format("% reached level %.", name, st.level));
 	}
+	sendPcState(idx.client_id);
 	return true;
 }
 
@@ -150,16 +154,73 @@ void DeathMatchServer::mpKillXP(EntityRef target_ref, EntityRef killer_ref) {
 	else
 		sscanf(victim->retailUnarmed().c_str(), "%d", &victim_xp);
 	int amount = SinglePlayerMode::retailKillXP(victim->xpReward(), victim_xp);
-	auto cit = m_clients.find(kidx.client_id);
+	if(amount <= 0)
+		return;
+	// 0x4e0605..0x4e0626: the XP goes into the squad's pool (+0x3f); only outside TB
+	// (world+0x427 == 0) is it handed out at once. There is no MP check here, so MP holds kill
+	// XP in TB as the campaign does; the pool is paid when the squad's turn starts (0x50a10d).
+	if(m_turn_based) {
+		m_kill_xp_pool[kidx.client_id] += amount;
+		return;
+	}
+	awardSquadKillXP(kidx.client_id, amount);
+}
+
+void DeathMatchServer::awardSquadKillXP(int client_id, int amount) {
+	// 0x4e0640: every living member of the squad gets the pool; one "Gained N" line
+	auto cit = m_clients.find(client_id);
 	if(cit == m_clients.end() || amount <= 0)
 		return;
 	bool any = false;
 	for(const auto &pc : cit->second.pcs)
 		any |= addMpXP(pc.entityRef(), amount);
 	if(any)
-		sendSystemMessage(kidx.client_id,
-						  reasonLine("gainExperience", "Gained <amount> experience points.", "",
-									 "", amount));
+		sendSystemMessage(client_id, reasonLine("gainExperience",
+												"Gained <amount> experience points.", "", "",
+												amount));
+}
+
+void DeathMatchServer::flushKillXPPool(int client_id) {
+	auto it = m_kill_xp_pool.find(client_id);
+	if(it == m_kill_xp_pool.end())
+		return;
+	int amount = it->second;
+	m_kill_xp_pool.erase(it);
+	awardSquadKillXP(client_id, amount);
+}
+
+int DeathMatchServer::killXPPool(int client_id) const {
+	auto it = m_kill_xp_pool.find(client_id);
+	return it == m_kill_xp_pool.end() ? 0 : it->second;
+}
+
+bool DeathMatchServer::chargeMpAP(int client_id, Actor &actor, float cost, bool long_action) {
+	float *left = nullptr;
+	if(m_turn_based) {
+		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
+			return false;
+		auto it = m_client_turn_ap.find(client_id);
+		left = it != m_client_turn_ap.end() ? &it->second :
+											  &(m_client_turn_ap[client_id] = max_turn_ap);
+	} else {
+		auto it = m_ctb_ap.find(actor.ref());
+		if(it == m_ctb_ap.end()) {
+			const SoldierRPG *sheet = actor.combatSheet();
+			float max_ap = sheet ? float(max(1, retailDerivedStats(*sheet).max_ap)) : 10.0f;
+			it = m_ctb_ap.emplace(actor.ref(), max_ap).first;
+		}
+		left = &it->second;
+	}
+	if(long_action) {
+		*left = retailLongSkillAPAfter(*left, cost);
+		return true;
+	}
+	if(*left + 0.001f < cost) {
+		sendSystemMessage(client_id, "Not enough AP!");
+		return false;
+	}
+	*left -= cost;
+	return true;
 }
 
 bool DeathMatchServer::chargeMpSkillAP(int client_id, Actor &actor, int skill_id) {
@@ -185,32 +246,7 @@ bool DeathMatchServer::chargeMpSkillAP(int client_id, Actor &actor, int skill_id
 	default:
 		break;
 	}
-	float *left = nullptr;
-	if(m_turn_based) {
-		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
-			return false;
-		auto it = m_client_turn_ap.find(client_id);
-		left = it != m_client_turn_ap.end() ? &it->second :
-											  &(m_client_turn_ap[client_id] = max_turn_ap);
-	} else {
-		auto it = m_ctb_ap.find(actor.ref());
-		if(it == m_ctb_ap.end()) {
-			const SoldierRPG *sheet = actor.combatSheet();
-			float max_ap = sheet ? float(max(1, retailDerivedStats(*sheet).max_ap)) : 10.0f;
-			it = m_ctb_ap.emplace(actor.ref(), max_ap).first;
-		}
-		left = &it->second;
-	}
-	if(long_skill) {
-		*left = retailLongSkillAPAfter(*left, float(cost));
-		return true;
-	}
-	if(*left + 0.001f < float(cost)) {
-		sendSystemMessage(client_id, "Not enough AP!");
-		return false;
-	}
-	*left -= float(cost);
-	return true;
+	return chargeMpAP(client_id, actor, float(cost), long_skill);
 }
 
 static bool losTo(const World &world, const Actor &observer, const Actor &target) {
@@ -415,8 +451,441 @@ string DeathMatchServer::useMpSkill(int client_id, EntityRef user_ref, EntityRef
 		return reasonLine("usedScience", "Console activated.", name);
 	}
 
-	// Steal (WSteal, 0x55991f): the retail steal window and its caught test are not decoded
+	// Steal runs through the steal window (kClientMsgSteal -> mpSteal), one roll per move
 	return "";
+}
+
+namespace {
+	SoldierRPG sheetFromDef(const CustomSoldierDef &def, int level) {
+		SoldierRPG rpg;
+		int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+		for(int i = 0; i < 7; i++)
+			*stats[i] = def.special[i];
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = i < CustomSoldierDef::kNumSkills ? def.skills[i] : 0;
+		rpg.perks = def.perks;
+		rpg.traits = def.traits;
+		rpg.race = def.race;
+		rpg.tag_skills = def.tag_skills;
+		rpg.level = level;
+		return rpg;
+	}
+
+	void defFromSheet(const SoldierRPG &rpg, CustomSoldierDef &def) {
+		const int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+		for(int i = 0; i < 7; i++)
+			def.special[i] = *stats[i];
+		for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+			def.skills[i] = rpg.skills[i];
+		def.perks = rpg.perks;
+		def.tag_skills = rpg.tag_skills;
+	}
+
+	bool isTrapTargetOpen(const Entity *ent) {
+		if(!ent)
+			return false;
+		if(const Door *door = dynamic_cast<const Door *>(ent))
+			return door->isOpened() || door->isOpening();
+		if(const Container *cont = dynamic_cast<const Container *>(ent))
+			return cont->isOpened();
+		return false;
+	}
+
+	EntityRef findMpTrapTarget(World &world, const float3 &pos, float max_dist) {
+		EntityRef best;
+		float best_dist = max_dist;
+		for(int n = 0; n < world.entityCount(); n++) {
+			const Entity *ent = world.refEntity<Entity>(n);
+			if(!ent || !isOneOf(ent->typeId(), EntityId::door, EntityId::container))
+				continue;
+			if(ent->typeId() == EntityId::container &&
+			   static_cast<const Container *>(ent)->isAlwaysOpened())
+				continue;
+			float d = distance(ent->boundingBox(), FBox(pos, pos));
+			if(d <= best_dist) {
+				best_dist = d;
+				best = ent->ref();
+			}
+		}
+		return best;
+	}
+
+	const OtherItemProto *trapProto(const string &id) {
+		ProtoIndex pidx = findProto(id, ProtoId::other);
+		if(!pidx.isValid())
+			return nullptr;
+		return &static_cast<const OtherItemProto &>(getProto(pidx));
+	}
+}
+
+bool DeathMatchServer::applyMpLevelUp(CustomSoldierDef &def, int &skill_points, int &perk_points,
+									  int level, int kind, int skill, const string &perk) {
+	SoldierRPG rpg = sheetFromDef(def, level);
+	if(kind == 0) {
+		// Skill raise (char screen +, 0x60fbc3): skillPointCost points, +1 (+2 tagged)
+		if(skill < 0 || skill >= CustomSoldierDef::kNumSkills)
+			return false;
+		int cur = rpg.skills[skill];
+		if(cur >= min(retail::skill_cap, CustomSoldierDef::kMaxSkill))
+			return false;
+		int cost = retail::skillPointCost(cur);
+		if(skill_points < cost)
+			return false;
+		skill_points -= cost;
+		bool tagged = isOneOf(skill, rpg.tag_skills);
+		def.skills[skill] = min(CustomSoldierDef::kMaxSkill, cur + retail::skillGainPerPoint(tagged));
+		return true;
+	}
+	if(kind != 1 || perk_points <= 0)
+		return false;
+	// Perk (0x60ec70 eligibility, as SinglePlayerMode::canChoosePerk / choosePerk)
+	const auto &db = PerkDatabase::instance();
+	const PerkDef *pdef = db.findPerk(perk);
+	if(!pdef || pdef->disabled || perk == "Here and Now")
+		return false;
+	int special[7], base_special[7], racial_max[7];
+	retailSpecial(rpg, special);
+	retailBaseSpecial(rpg, base_special);
+	const auto &race = retail::raceRules(rpg.race);
+	for(int i = 0; i < 7; i++) {
+		racial_max[i] = race.stat_max[i];
+		if(pdef->special_req[i] == PerkDef::below_racial_max)
+			special[i] = base_special[i];
+	}
+	if(!db.meetsRequirements(*pdef, level, special, racial_max, rpg.skills, rpg.race,
+							 retailPerkRank(rpg, perk.c_str())))
+		return false;
+	perk_points--;
+	int old_special[7];
+	retailSpecial(rpg, old_special);
+	rpg.perks.push_back(perk);
+	int kd[retail::num_skills] = {};
+	retailPerkSkillBonus(perk, kd);
+	for(int k = 0; k < retail::num_skills; k++)
+		if(kd[k])
+			rpg.skills[k] = clamp(rpg.skills[k] + kd[k], 0, retail::skill_cap);
+	int *gain = perk == "Gain Strength"		 ? &rpg.str :
+				perk == "Gain Perception"	 ? &rpg.per :
+				perk == "Gain Endurance"	 ? &rpg.end :
+				perk == "Gain Charisma"		 ? &rpg.cha :
+				perk == "Gain Intelligence" ? &rpg.intel :
+				perk == "Gain Agility"		 ? &rpg.agi :
+				perk == "Gain Luck"			 ? &rpg.lck :
+				perk == "Death Sense"		 ? &rpg.per :
+											   nullptr;
+	if(gain) {
+		*gain = min(*gain + (perk == "Death Sense" ? 2 : 1), CustomSoldierDef::kMaxSpecial);
+		retailRebaseSkills(rpg, old_special);
+	}
+	if(perk == "Tag!") {
+		int best = -1;
+		if(skill >= 0 && skill < CustomSoldierDef::kNumSkills && !isOneOf(skill, rpg.tag_skills))
+			best = skill;
+		for(int k = 0; best == -1 && k < CustomSoldierDef::kNumSkills; k++)
+			if(!isOneOf(k, rpg.tag_skills))
+				best = k;
+		if(best != -1) {
+			rpg.skills[best] = min(retail::skill_cap, rpg.skills[best] + 20);
+			rpg.tag_skills.push_back(best);
+		}
+	}
+	defFromSheet(rpg, def);
+	for(int &v : def.skills)
+		v = clamp(v, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
+	return true;
+}
+
+string DeathMatchServer::mpLevelUp(int client_id, EntityRef pc_ref, MemoryStream &sr) {
+	// Retail char screen DONE in MP (0x467900, world+0x7c9): the stats delta (0x60c630) goes
+	// to the server (0x634aa0); there is no MP gate on spending level-up points mid-game
+	PCIndex idx = findPC(pc_ref);
+	int count = clamp(decodeInt(sr), 0, 256);
+	if(idx.client_id != client_id || m_lobby)
+		return "";
+	const CustomSoldierDef *cur = soldierDef(pc_ref);
+	if(!cur)
+		return "";
+	MpXpState &st = mpXp(idx);
+	CustomSoldierDef def = *cur;
+	int skill_points = st.skill_points, perk_points = st.perk_points;
+	bool changed = false;
+	for(int n = 0; n < count && !sr.atEnd(); n++) {
+		int kind = decodeInt(sr), skill = decodeInt(sr);
+		string perk;
+		sr >> perk;
+		if(perk.size() > 64)
+			perk.resize(64);
+		changed |= applyMpLevelUp(def, skill_points, perk_points, st.level, kind, skill, perk);
+	}
+	if(changed) {
+		st.game_def = std::move(def);
+		st.has_game_def = true;
+		st.skill_points = skill_points;
+		st.perk_points = perk_points;
+		applySoldierDef(idx, true); // Gain Strength / Endurance: max HP
+		if(Actor *actor = m_world.refEntity<Actor>(pc_ref))
+			actor->replicate();
+	}
+	sendPcState(client_id);
+	return "";
+}
+
+string DeathMatchServer::mpSteal(int client_id, EntityRef thief_ref, EntityRef victim_ref,
+								 int inv_idx, int count, bool plant) {
+	if(m_match_over || m_lobby)
+		return "";
+	if(auto ci = m_client_infos.find(client_id);
+	   ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_waiting))
+		return "";
+	PCIndex tidx = findPC(thief_ref);
+	Actor *thief = m_world.refEntity<Actor>(thief_ref);
+	Actor *victim = m_world.refEntity<Actor>(victim_ref);
+	// 0x55998c / 0x55999f: the thief alive (and not climbing); a living victim
+	if(tidx.client_id != client_id || !thief || !victim || thief == victim || thief->isDead() ||
+	   thief->isDying() || victim->isDead() || victim->isDying())
+		return "";
+	const SoldierRPG *trpg = thief->combatSheet();
+	if(!trpg)
+		return "";
+	string name = combat_text::actorName(thief);
+	if(const CustomSoldierDef *def = soldierDef(thief_ref))
+		name = def->name;
+	// 0x5747e0 -> vfunc 0x574: the command is refused out of reach
+	if(distance(thief->boundingBox(), victim->boundingBox()) > 24.0f)
+		return reasonLine("skillOutOfReach", "<thing> moved away", name,
+						  combat_text::actorName(victim));
+	auto &src = const_cast<ActorInventory &>((plant ? thief : victim)->inventory());
+	auto &dst = const_cast<ActorInventory &>((plant ? victim : thief)->inventory());
+	if(!src.isValidId(inv_idx) || src[inv_idx].item.isDummy() || src[inv_idx].count <= 0)
+		return "";
+	// 0x5753c5: the "steal" AP, paid for every move
+	if(!chargeMpSkillAP(client_id, *thief, int(SkillId::steal)))
+		return "";
+	Item item = src[inv_idx].item;
+	count = clamp(count, 1, src[inv_idx].count);
+	int difficulty = SinglePlayerMode::stealDifficulty(*thief, *trpg, thief->mpSneaking(), *victim,
+													   victim->combatSheet(), false, item,
+													   src[inv_idx].count);
+	// 0x559e18: only a unit of another player (+0x163) can catch the thief
+	bool same_player = victim->clientId() == thief->clientId();
+	int roll = (std::rand() & 0x7fff) % 100;
+	if(!same_player && !retailStealSucceeds(trpg->skills[(int)SkillId::steal], difficulty, roll)) {
+		m_steal_caught[client_id]++;
+		// 0x559e90: a sneaking thief is revealed
+		if(thief->mpSneaking()) {
+			thief->setMpSneaking(false);
+			thief->replicate();
+			sendSystemMessage(client_id,
+							  reasonLine("sneakRevealed", "<user> has been detected.", name));
+		}
+		// 0x559f1f: Bluff Master's charisma roll skips the caughtThief event
+		bool bluffed = retailPerkRank(*trpg, "Bluff Master") > 0 &&
+					   retailBluffMasterRoll(trpg->cha, std::rand() & 0x7fff);
+		if(!bluffed)
+			if(auto *brain = dynamic_cast<ActorBrain *>(victim->AI()))
+				brain->raiseEvent(AIEvent::caught_thief, thief_ref);
+		string line = reasonLine("stealCaught", "<user> was caught stealing.", name);
+		if(victim->clientId() >= 0 && victim->clientId() != client_id)
+			sendSystemMessage(victim->clientId(), line);
+		sendPcState(client_id); // the caught counter closes the steal window
+		return line;
+	}
+	// 0x55a442..0x55a5eb: move the stack; back to the source if the target cannot take it
+	src.remove(inv_idx, count);
+	if(dst.add(item, count) == -1) {
+		src.add(item, count);
+		return "Inventory full.";
+	}
+	thief->replicate();
+	victim->replicate();
+	return "";
+}
+
+string DeathMatchServer::useMpHandItem(int client_id, EntityRef user_ref, int hand) {
+	if(m_match_over || m_lobby || hand < 0 || hand >= ActorInventory::num_hands)
+		return "";
+	if(auto ci = m_client_infos.find(client_id);
+	   ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_waiting))
+		return "";
+	PCIndex idx = findPC(user_ref);
+	Actor *actor = m_world.refEntity<Actor>(user_ref);
+	if(idx.client_id != client_id || !actor || actor->isDead() || actor->isDying())
+		return "";
+	const SoldierRPG *rpg = actor->combatSheet();
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(inv.handEmpty(hand) || inv.handItem(hand).type() != ItemType::other)
+		return "";
+	Item item = inv.handItem(hand);
+	const auto &proto = static_cast<const OtherItemProto &>(item.proto());
+	string name = combat_text::actorName(actor);
+	if(const CustomSoldierDef *def = soldierDef(user_ref))
+		name = def->name;
+
+	if(proto.category == "detonator") {
+		// Retail TrapTrigger: sets off the user's side's Trigger traps
+		int count = 0;
+		for(auto &trap : m_mp_traps) {
+			const OtherItemProto *tp = trapProto(trap.proto_id);
+			if(trap.owner_client != client_id || !tp || !tp->trap ||
+			   tp->trap->kind != RetailTrapKind::trigger)
+				continue;
+			trap.timed = trap.armed = true;
+			trap.arm_timer = 0.0f;
+			count++;
+		}
+		return count ? "" : "No traps to set off.";
+	}
+
+	if(proto.trap && rpg) {
+		// Set a trap (useHand -> Trap placement, the campaign's placeRetailTrap rules)
+		const auto &td = *proto.trap;
+		EntityRef target;
+		if(td.kind == RetailTrapKind::item) {
+			target = findMpTrapTarget(m_world, actor->boundingBox().center(), 12.0f);
+			const Entity *tent = m_world.refEntity<Entity>(target);
+			if(!tent || isTrapTargetOpen(tent))
+				return locale::get("log_trapCannot", "Cannot trap that.");
+		}
+		// "Set Trap" ActionTypes cost
+		if(!chargeMpAP(client_id, *actor, float(retailApCost(ApCostType::set_trap)), false))
+			return "";
+		inv.consumeHand(hand, 1);
+		actor->replicate();
+		auto cf = retailCritFailTraits(*rpg);
+		auto set = retailSetTrap(rpg->skills[(int)SkillId::traps], td.difficulty,
+								 retailPerkRank(*rpg, "Demolition Expert") > 0,
+								 retailPerkRank(*rpg, "Crazy Bomber") > 0, rollD100(), rollD100(),
+								 cf.doubled, cf.can_crit_fail);
+		MpTrap trap;
+		trap.pos = actor->pos();
+		trap.proto_id = proto.id;
+		trap.owner_client = client_id;
+		trap.owner = user_ref;
+		trap.skill_roll = set.skill_roll;
+		trap.radius = max(1.0f, td.radius) * retail_tile_units;
+		bool beacon = td.kind == RetailTrapKind::beacon;
+		trap.timed = td.kind == RetailTrapKind::timer || beacon;
+		if(const Entity *tent = m_world.refEntity<Entity>(target)) {
+			trap.target = target;
+			trap.pos = tent->boundingBox().center();
+		}
+		trap.arm_timer = trap.timed ? float(td.timer_ms > 0 ? td.timer_ms : 5000) * 0.001f : 1.5f;
+		if(beacon)
+			trap.arm_timer = 30.0f; // 0x5d2f75: beacon time = now + 30000 ms
+		if(set.set_off && !beacon) {
+			trap.timed = trap.armed = true;
+			trap.arm_timer = 0.0f;
+			m_mp_traps.push_back(trap);
+			return reasonLine("trapCriticalFail",
+							  "<user> fumbles carelessly and sets off the <thing>.", name,
+							  proto.name);
+		}
+		m_mp_traps.push_back(trap);
+		return reasonLine("trapSet", "<user> set the <thing>.", name, proto.name);
+	}
+
+	if(proto.id == "stimpak") {
+		// stimPack.ent: 5..20 HP on the user, the use-item AP
+		if(!chargeMpAP(client_id, *actor, float(ap_cost::useConsumable()), false))
+			return "";
+		int missing = max(0, actor->maxHitPoints() - actor->hitPoints());
+		if(missing <= 0)
+			return "";
+		inv.consumeHand(hand, 1);
+		actor->adjustHitPoints(min(missing, retailStimpakHeal(m_world.random())));
+		actor->replicate();
+		return "";
+	}
+	return format("Cannot use % right now.", proto.name);
+}
+
+void DeathMatchServer::tickMpTraps(double time_diff) {
+	// The campaign's placed-trap update (Trap::Think 0x5cdf80): pressure traps go off under
+	// any unit (no side check), timers on expiry, item traps when another side opens the
+	// trapped object, trigger traps by the detonator; beacons only vanish
+	for(size_t i = 0; i < m_mp_traps.size();) {
+		MpTrap &trap = m_mp_traps[i];
+		if(!trap.armed) {
+			trap.arm_timer -= float(time_diff);
+			if(trap.arm_timer <= 0.0f) {
+				trap.arm_timer = 0.0f;
+				trap.armed = true;
+			}
+			if(!(trap.timed && trap.armed)) {
+				i++;
+				continue;
+			}
+		}
+		const OtherItemProto *tp = trapProto(trap.proto_id);
+		if(!tp || !tp->trap) {
+			m_mp_traps.erase(m_mp_traps.begin() + i);
+			continue;
+		}
+		const auto &td = *tp->trap;
+		bool triggered = trap.timed;
+		bool is_item = td.kind == RetailTrapKind::item, is_remote = td.kind == RetailTrapKind::trigger;
+		if(!triggered && is_item) {
+			const Entity *tent = m_world.refEntity<Entity>(trap.target);
+			if(!tent) {
+				i++;
+				continue;
+			}
+			bool open = isTrapTargetOpen(tent);
+			if(open && !trap.target_open) {
+				const Actor *opener = nullptr;
+				float best = 24.0f;
+				for(int n = 0; n < m_world.entityCount(); n++) {
+					const Actor *a = m_world.refEntity<Actor>(n);
+					if(!a || a->isDead())
+						continue;
+					if(float d = distance(a->boundingBox(), tent->boundingBox()); d < best) {
+						best = d;
+						opener = a;
+					}
+				}
+				triggered = opener && opener->clientId() != trap.owner_client;
+			}
+			trap.target_open = open;
+		}
+		for(int n = 0; n < m_world.entityCount() && !triggered && !is_item && !is_remote; n++) {
+			const Actor *a = m_world.refEntity<Actor>(n);
+			if(!a || a->isDead())
+				continue;
+			float d = min(distance(a->pos(), trap.pos), distance(a->boundingBox().center(), trap.pos));
+			if(d <= 2.5f) {
+				const SoldierRPG *arpg = a->combatSheet();
+				if(arpg && retailPerkRank(*arpg, "Light Step") > 0 && m_world.random() < 0.5f)
+					continue;
+				triggered = true;
+			}
+		}
+		if(!triggered) {
+			i++;
+			continue;
+		}
+		MpTrap fired = trap;
+		m_mp_traps.erase(m_mp_traps.begin() + i);
+		if(td.kind == RetailTrapKind::beacon || td.max_dmg <= 0)
+			continue;
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Actor *other = m_world.refEntity<Actor>(n);
+			if(!other || other->isDead())
+				continue;
+			float d = min(distance(other->pos(), fired.pos),
+						  distance(other->boundingBox().center(), fired.pos));
+			if(d > fired.radius)
+				continue;
+			float falloff = clamp(1.0f - d / (fired.radius * 1.25f), 0.35f, 1.0f);
+			float3 dir = other->pos() - fired.pos;
+			float len = length(dir);
+			float3 force = len > 0.001f ? dir / len * 22.0f : float3(0.0f, 10.0f, 0.0f);
+			float dmg = (float(td.min_dmg) + float(td.max_dmg - td.min_dmg) * m_world.random()) *
+						td.dmg_mult * falloff;
+			other->onImpact(td.damage_type, dmg, force, fired.owner, 0.0f, 1.0f - td.armour_mult);
+			if(td.special != SpecialDamage::none)
+				Impact::applySpecialDamage(other, td.special, dmg, force);
+		}
+	}
 }
 
 }
