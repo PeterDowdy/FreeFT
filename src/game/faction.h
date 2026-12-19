@@ -48,6 +48,18 @@ class FactionRelations {
 	// one-way alignment of `team` towards `towards`. The caller re-signs the faction ids of
 	// actors whose team relation to the squad changed (see World::setTeamAlignment).
 	void setAlignment(int team, int towards, int value);
+	// Retail keeps two matrices: the base one (world+0x520) and the current one (+0x571).
+	// "Set Team Alignment Matrix" (0x6833b0) writes both; in-game events (0x502200: caught
+	// stealing, attacks) write only the current one through this call.
+	void setCurrentAlignment(int team, int towards, int value);
+	int baseAlignment(int team, int towards) const;
+	// 0x502320, called from the world tick (0x4fc266): every retail_alignment_drift_interval
+	// of game time each current entry steps by 1 towards its base entry (base entries of 0 are
+	// left alone). Returns true if anything changed.
+	bool driftTowardsBase();
+	// world+0x2c9 = 0x7530 ms (set in the world ctor 0x504715); the first step is one interval
+	// after the map starts (0x5054b3)
+	static constexpr double retail_alignment_drift_interval = 30.0;
 	// Team by retail name: exact (case-insensitive), "<index> <name>" ("3 Tribals (T)"),
 	// "Team <index>", or the name without its index / "(X)" suffix ("BOS" for "1 BOS (B)").
 	Maybe<int> findTeam(Str name) const;
@@ -65,6 +77,7 @@ class FactionRelations {
   private:
 	vector<string> m_team_names;
 	vector<vector<int>> m_alignment;
+	vector<vector<int>> m_base_alignment;
 	vector<int> m_player_team;
 	int m_squad_team = 1;
 };

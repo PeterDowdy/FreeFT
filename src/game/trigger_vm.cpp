@@ -1085,7 +1085,7 @@ string TriggerVM::serializeState() const {
 	for(const auto &[spec, ms] : m_ai_move_states) {
 		emitSep();
 		oss << "AM:" << escapeVmField(spec) << ',' << escapeVmField(ms.type) << ','
-			<< escapeVmField(ms.tag);
+			<< escapeVmField(ms.tag) << ',' << escapeVmField(ms.zone);
 	}
 	for(const auto &s : m_speeches_fired) {
 		emitSep();
@@ -1219,7 +1219,8 @@ void TriggerVM::deserializeState(const string &data) {
 			if(parts.size() >= 3)
 				m_ai_move_states.emplace_back(
 					unescapeVmField(parts[0]),
-					AIMoveState{unescapeVmField(parts[1]), unescapeVmField(parts[2])});
+					AIMoveState{unescapeVmField(parts[1]), unescapeVmField(parts[2]),
+								parts.size() >= 4 ? unescapeVmField(parts[3]) : string()});
 		} else if(kind == "S") {
 			string s = unescapeVmField(payload);
 			if(!s.empty())
@@ -3024,10 +3025,18 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			state.tag = op.p2;
 		if(lo == "player move state - follow" && op.p2.empty())
 			return; // "script did not specify a unit - aborting"
+		// Stationary / Perimeter / Flee: 0x500230 looks the action's "At" zone up by name (an
+		// unknown name, or no "At", gives "Anywhere": the whole map) and 0x528210 copies it
+		if(isOneOf(lo, "player move state - stationary", "player move state - perimeter",
+				   "player move state - flee"))
+			state.zone = op.loc.empty() ? string("Anywhere") : op.loc;
 		if(!op.p1.empty() && !isHumanPlayerRef(op.p1)) {
 			for(int n = (int)m_ai_move_states.size() - 1; n >= 0; n--)
-				if(ciEquals(m_ai_move_states[n].first, op.p1))
+				if(ciEquals(m_ai_move_states[n].first, op.p1)) {
+					if(state.zone.empty())
+						state.zone = m_ai_move_states[n].second.zone;
 					m_ai_move_states.erase(m_ai_move_states.begin() + n);
+				}
 			m_ai_move_states.emplace_back(op.p1, state);
 		}
 		bool by_player = bool(parseIndexedRef(op.p1, "player_"));
@@ -3046,7 +3055,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				}
 				a->setOrder(POrder(new IdleOrder()));
 				if(auto *brain = dynamic_cast<ActorBrain *>(a->AI()))
-					brain->setMoveState(state.type, state.tag);
+					brain->setMoveState(state.type, state.tag, state.zone);
 			}
 		}
 		return;

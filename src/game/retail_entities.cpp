@@ -132,7 +132,7 @@ const Entity *EntityTable::ref(const Entity &ent, Str name) const {
 
 string EntityTable::str(const Entity &ent, Str name) const {
 	auto *field = ent.find(name);
-	if(!field || !isOneOf(field->type, 4, 8, 9, 19) || field->size < 4)
+	if(!field || !isOneOf(field->type, 4, 8, 9, 19, 21) || field->size < 4)
 		return {};
 	int len = readI32(field->offset);
 	if(len < 0 || 4 + len > field->size)
