@@ -52,7 +52,7 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 | Area | Difference | Retail source |
 |---|---|---|
-| Combat | A turn-based move is charged when it starts, for the part of the walk the AP pay for (the walk is cut where the AP, or the Alt-click reserve, run out). Retail charges each step, so an interrupted retail move keeps the AP of the steps not taken. (The approach move of an attack command already pays per step.) | 0x55ba20 |
+| Combat | A turn-based move is charged when it starts, for the part of the walk the AP pay for (the walk is cut where the AP, or the Alt-click reserve, run out). Retail charges each step, so an interrupted retail move keeps the AP of the steps not taken. The approach move of an attack command is charged the same way. | 0x55ba20 |
 
 ### FreeFT's own formats and tools
 
