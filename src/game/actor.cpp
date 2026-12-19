@@ -42,7 +42,7 @@ template <class T> static int queryAimZone(const T *sp, const Actor *actor) {
 }
 
 Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
-	m_inventory.setDummyWeapon(Weapon(*m_actor.punch_weapon));
+	initNaturalWeapons();
 
 	u8 flags;
 	sr.unpack(flags, m_stance, m_action);
@@ -68,7 +68,7 @@ Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 Actor::Actor(CXmlNode node)
 	: EntityImpl(node), m_actor(*m_proto.actor), m_stance(Stance::stand),
 	  m_inventory(node.child("inventory")), m_target_angle(dirAngle()), m_client_id(-1) {
-	m_inventory.setDummyWeapon(Weapon(*m_actor.punch_weapon));
+	initNaturalWeapons();
 	m_sound_variation = node.attrib<int>("sound_variation") % m_actor.sounds.size();
 	m_faction_id = node.attrib<int>("faction_id");
 	m_tag = string(node.tryAttrib("tag", ""));
@@ -117,7 +117,7 @@ Actor::Actor(CXmlNode node)
 Actor::Actor(const Proto &proto, Stance stance)
 	: EntityImpl(proto), m_actor(*m_proto.actor), m_stance(stance), m_target_angle(dirAngle()),
 	  m_client_id(-1) {
-	m_inventory.setDummyWeapon(Weapon(*m_actor.punch_weapon));
+	initNaturalWeapons();
 	m_sound_variation = rand() % m_actor.sounds.size();
 	m_faction_id = 0;
 	m_hit_points = m_actor.hit_points;
@@ -152,7 +152,7 @@ static const Proto &getActorArmour(const Proto &actor, ActorInventory &inventory
 Actor::Actor(const Proto &proto, ActorInventory &inv)
 	: EntityImpl(getActorArmour(proto, inv)), m_actor(*m_proto.actor), m_stance(Stance::stand),
 	  m_inventory(inv), m_target_angle(dirAngle()), m_client_id(-1) {
-	m_inventory.setDummyWeapon(Weapon(*m_actor.punch_weapon));
+	initNaturalWeapons();
 	m_sound_variation = rand() % m_actor.sounds.size();
 	m_faction_id = 0;
 	m_hit_points = m_actor.hit_points;
@@ -502,6 +502,40 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 	if(rpg && source && source != ref()) {
 		rpg->last_attacker = source;
 		rpg->last_hit_time = world() ? world()->currentTime() : 0.0;
+		// SentryAI attackers list (0x54c5b3 -> vfunc 0x2e4 = 0x53ef80), hostile sources only
+		// (0x5e6a90): dead entries and those beyond min(weapon range, 40) are dropped first
+		const Actor *src = refEntity<Actor>(source);
+		if(src && world() && world()->factionsHostile(factionId(), src->factionId())) {
+			Weapon w = m_inventory.weapon();
+			float keep = 0.0f;
+			for(auto amode : all<AttackMode>)
+				if(w.attackModes() & amode)
+					keep = max(keep, w.range(amode));
+			keep = retailSentryAttackerKeepRange(keep / world_units_per_retail_tile);
+			FBox box = boundingBox();
+			float radius = retailBBoxRadiusTiles(box.width(), box.depth());
+			auto &list = rpg->sentry_attackers;
+			bool listed = false;
+			for(int n = 0; n < (int)list.size();) {
+				const Actor *u = refEntity<Actor>(list[n]);
+				bool drop = !u || u->isDead() || u->isDying();
+				if(!drop) {
+					FBox ubox = u->boundingBox();
+					float gap = retailSurfaceDistanceTiles(
+						distance(box.center(), ubox.center()),
+						radius + retailBBoxRadiusTiles(ubox.width(), ubox.depth()));
+					drop = gap > keep;
+				}
+				if(drop) {
+					list.erase(list.begin() + n);
+					continue;
+				}
+				listed |= list[n] == source;
+				n++;
+			}
+			if(!listed)
+				list.push_back(source);
+		}
 	}
 	if(damage > 0.0f && sp) {
 		damage *= sp->rpgDefenseMultiplier(ref(), damage_type);
@@ -1457,18 +1491,21 @@ Maybe<AttackMode> Actor::validateAttackMode(Maybe<AttackMode> in_mode) const {
 				break;
 			}
 
-	if(!mode)
-		if(weapon.canKick() && in_mode == AttackMode::kick && kickWeapon())
-			return AttackMode::kick;
+	// No kick with a weapon or an empty Hand1: retail's attack item is the hand item (0x5581a0),
+	// the kick is only the item of an empty Hand2 (whose modes are the kick proto's)
 	return mode;
 }
 
 void Actor::setNaturalWeapons(const WeaponProto *punch, const WeaponProto *kick) {
 	m_kick_override = kick;
-	if(punch != m_punch_override) {
-		m_punch_override = punch;
-		m_inventory.setDummyWeapon(Weapon(*punchWeapon()));
-	}
+	m_punch_override = punch;
+	initNaturalWeapons();
+}
+
+void Actor::initNaturalWeapons() {
+	m_inventory.setDummyWeapon(Weapon(*punchWeapon()));
+	const WeaponProto *kick = kickWeapon();
+	m_inventory.setKickWeapon(kick ? Maybe<Weapon>(Weapon(*kick)) : Maybe<Weapon>());
 }
 
 const WeaponProto *Actor::punchWeapon() const {

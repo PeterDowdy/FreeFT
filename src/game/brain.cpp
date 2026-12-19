@@ -1437,10 +1437,14 @@ void ActorBrain::think() {
 			if(enemy_turn_budgeted && aiPassesTurn(m_weights.topWeight(), m_move_priority)) {
 				// 0x513490: the turn end arms reaction fire with AP above the maximum (never
 				// with FreeFT's budgets, as in retail after the 0x570260 turn start). BaseAI
-				// +0x201 (vfunc 0x2c0) is not modelled: taken as met.
+				// +0x201 (vfunc 0x2c0 = 0x514b00: > 0.5) is the running demeanour's weight,
+				// stored when 0x51e520 picks it (aiReactionFireReady)
 				m_reaction_ap = sp->enemyTurnAP(m_entity_ref);
 				m_reaction_max_ap = sp->enemyTurnMaxAP(m_entity_ref);
-				m_reaction_armed = aiReactionFireArms(true, m_reaction_ap, m_reaction_max_ap);
+				m_reaction_armed =
+					aiReactionFireArms(aiReactionFireReady(m_demeanour == AIDemeanour::count ? 0.0f :
+																	   m_weights.weight(m_demeanour)),
+									   m_reaction_ap, m_reaction_max_ap);
 				sp->consumeEnemyTurnAP(m_entity_ref, sp->enemyTurnAP(m_entity_ref));
 				return;
 			}
@@ -1608,8 +1612,12 @@ void ActorBrain::executeAttack(Actor &actor, Actor *target, bool can_see, bool b
 	// Short-range weapons (range < 5 tiles): mode 1, walk to the target and hit it
 	FBox target_box = target->boundingBox();
 	if(distance(actor.boundingBox(), target_box) <= 3.0f) {
-		auto mode = rand() % 4 == 0 ? AttackMode::kick : Maybe<AttackMode>();
-		float melee_cost = float(sp ? sp->weaponAPCost(&actor, mode ? *mode : AttackMode::punch, 0) : 3);
+		// Mode[0] of the active hand's attack item (0x5581a0: an empty Hand2 kicks, an empty
+		// Hand1 punches); FreeFT's random 25 % kick with any hand is not retail
+		Maybe<AttackMode> mode;
+		auto cost_mode = actor.validateAttackMode(none);
+		float melee_cost =
+			float(sp ? sp->weaponAPCost(&actor, cost_mode ? *cost_mode : AttackMode::punch, 0) : 3);
 		if(!budgeted || sp->consumeEnemyTurnAP(m_entity_ref, melee_cost))
 			m_world->sendOrder(new AttackOrder(mode, m_target), m_entity_ref);
 	} else {

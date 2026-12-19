@@ -4657,6 +4657,103 @@ static void testMp14ConnectingGate() {
 	CHECK(kitless == 2 || mpPremadePool().empty());
 	g_passed++; printf("  PASS\n"); }
 
+static void testAi16SentryKickFlags() {
+	printf("testAi16SentryKickFlags\n");
+	// 0x610d20: every flag from the state, in one place
+	RetailAttackState st;
+	CHECK(retailAttackCheckFlags(st) == 0);
+	st.line_blocked = true;
+	CHECK(retailAttackCheckFlags(st) == attack_blocked);
+	st = RetailAttackState();
+	st.target_is_self = true;
+	CHECK(retailAttackCheckFlags(st) == attack_bad_target);
+	st = RetailAttackState();
+	st.ap_short = true;
+	CHECK(retailAttackCheckFlags(st) == attack_bad_ap);
+	st.mode_enabled = false; // AP / ammo / range / too close need an enabled mode
+	st.has_ammo = false;
+	CHECK(retailAttackCheckFlags(st) == attack_bad_weapon);
+	// 0x40: climbing always; not ready only when param_7 is 0 (0x6115f0 passes 1)
+	st = RetailAttackState();
+	st.ready = false;
+	CHECK(retailAttackCheckFlags(st) == 0);
+	st.skip_ready = false;
+	CHECK(retailAttackCheckFlags(st) == attack_bad_sequence);
+	st = RetailAttackState();
+	st.climbing = true;
+	CHECK(retailAttackCheckFlags(st) == attack_bad_sequence);
+	// 0x200: both arms (Rabid hides them) or knocked out
+	st = RetailAttackState();
+	st.arms_crippled = true;
+	CHECK(retailAttackCheckFlags(st) == attack_too_injured);
+	st = RetailAttackState();
+	st.knocked_out = true;
+	st.target_alive = false;
+	st.out_of_range = true;
+	CHECK(retailAttackCheckFlags(st) == (attack_too_injured | attack_target_dead | attack_bad_range));
+
+	// SentryAI target search 0x53f480
+	auto unit = [](int id, float dist_sq, float gap, bool visible = true, bool alive = true) {
+		RetailSentryUnit u;
+		u.id = id;
+		u.dist_sq = dist_sq;
+		u.gap = gap;
+		u.visible = visible;
+		u.alive = alive;
+		return u;
+	};
+	std::vector<RetailSentryUnit> attackers = {unit(7, 0, 9.0f), unit(8, 0, 4.0f, false),
+											   unit(9, 0, 6.0f)};
+	std::vector<RetailSentryUnit> enemies = {unit(1, 400.0f, 0), unit(2, 100.0f, 0, false),
+											 unit(3, 225.0f, 0)};
+	// the commanded target first, in every mode
+	auto r = retailSentrySearch(0, false, 5, true, attackers, enemies);
+	CHECK(r.found && r.target == 5);
+	// Off: nothing (unless reaction-armed)
+	r = retailSentrySearch(0, false, 5, false, attackers, enemies);
+	CHECK(!r.found && r.target == -1);
+	r = retailSentrySearch(0, true, -1, false, attackers, enemies);
+	CHECK(r.found && r.target == 3);
+	// Aggressive: nearest seen enemy (2 is unseen)
+	r = retailSentrySearch(2, false, -1, false, attackers, enemies);
+	CHECK(r.found && r.target == 3 && !r.alert);
+	enemies[2].hidden_turret = true;
+	CHECK(retailSentrySearch(2, false, -1, false, attackers, enemies).target == 1);
+	// Defensive: nearest (gap) seen living attacker; none -> alert only, no target
+	r = retailSentrySearch(1, false, -1, false, attackers, enemies);
+	CHECK(r.found && r.target == 9 && !r.alert);
+	r = retailSentrySearch(1, false, -1, false, {}, enemies);
+	CHECK(r.found && r.target == -1 && r.alert);
+	r = retailSentrySearch(1, false, -1, false, {}, {});
+	CHECK(!r.found && !r.alert);
+	// attackers kept within min(range, 40)
+	CHECK(fabs(retailSentryAttackerKeepRange(25.0f) - 25.0f) < 1e-4f);
+	CHECK(fabs(retailSentryAttackerKeepRange(80.0f) - 40.0f) < 1e-4f);
+
+	// think 0x53df00
+	using SS = RetailSentryShot;
+	CHECK(retailSentryShot(0, 40, 33, false, false, 20, 10) == SS::fire);
+	CHECK(retailSentryShot(0, 20, 33, false, false, 20, 10) == SS::none);
+	CHECK(retailSentryShot(attack_bad_range, 90, 33, false, false, 20, 30) == SS::none);
+	// a living commanded target lifts the threshold check (the shot still needs it)
+	CHECK(retailSentryShot(0, 20, 33, false, true, 20, 10) == SS::face);
+	CHECK(retailSentryShot(0, 20, 33, true, true, 20, 10) == SS::fire);
+	CHECK(retailSentryShot(attack_bad_range, 20, 33, true, true, 20, 30) == SS::face);
+	CHECK(retailSentryShot(attack_bad_range, 20, 33, true, true, 1.5f, 3) == SS::pursue);
+	CHECK(retailSentryShot(attack_bad_range, 50, 33, false, false, 1.5f, 3) == SS::none);
+	CHECK(retailSentryShot(attack_blocked, 90, 33, false, false, 20, 10) == SS::face);
+
+	// item vfunc 0x684 and the sentry aim location +0x1b5
+	CHECK(retailWeaponAimedShot(false, true, true));
+	CHECK(!retailWeaponAimedShot(true, true, true) && !retailWeaponAimedShot(false, false, true) &&
+		  !retailWeaponAimedShot(false, true, false));
+	CHECK(retailSentryAimLocation(true, 0) == 1 && retailSentryAimLocation(true, 3) == 3 &&
+		  retailSentryAimLocation(false, 3) == 0);
+	CHECK(retail_sentry_default_threshold == sentryThresholdPercent(2));
+	// BaseAI +0x201: the picked demeanour's weight, > 0.5 for reaction fire (0x514b00)
+	CHECK(!aiReactionFireReady(0.5f) && aiReactionFireReady(0.51f));
+	CHECK(!aiReactionFireArms(aiReactionFireReady(0.4f), 11.0f, 10.0f));
+	g_passed++; printf("  PASS\n"); }
 static void testMp15NetConfigSayRaces() {
 	printf("testMp15NetConfigSayRaces\n");
 	// Network Configuration rows (R6.3): the game type line is the mission folder
@@ -4880,6 +4977,7 @@ int main() {
 	testMp13RecruitPrices();
 	testAi15AttackCheckHandSwap();
 	testMp14ConnectingGate();
+	testAi16SentryKickFlags();
 	testMp15NetConfigSayRaces();
 	testCamp16SpecialMarkersConnectDots();
 
