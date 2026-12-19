@@ -3377,7 +3377,20 @@ string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, Ent
 	}
 
 	// Kit: First Aid Kit 5 uses, Doctor's Bag 4 (the kit in a hand in retail, 0x548474)
-	{
+	auto &minv = const_cast<ActorInventory &>(medic->inventory());
+	if(int hand = minv.findSkillToolHand(doctor ? "doctor" : "firstAid"); hand != -1) {
+		// The kit in a hand: its own uses (per-instance item state)
+		Item kit = minv.handItem(hand);
+		int left = kit.usesLeft() - 1;
+		if(left <= 0) {
+			minv.consumeHand(hand, 1);
+		} else {
+			kit.setUsesLeft(left);
+			minv.replaceHandItem(hand, kit);
+		}
+		medic->replicate();
+	} else {
+		// MP equip screen hands hold weapons only: a backpack kit still works here
 		int &uses = doctor ? mstate.doctors_bag_uses : mstate.first_aid_kit_uses;
 		if(uses > 0) {
 			uses--;
