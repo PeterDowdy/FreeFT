@@ -576,6 +576,11 @@ class SinglePlayerMode : public GameMode {
 	void addScriptObjective(const string &obj);
 	void completeScriptObjective(const string &obj);
 	void triggerMissionComplete(const string &next_map = "");
+	// Retail End Mission "Win Screen" (0x680b50 flag 0x8bddbe, shown by 0x63783d): the
+	// mission is complete and the end screen (gui/back/winscreen.jpg, misc_victory, CLOSE ->
+	// main menu) follows; no debrief or campaign-complete box.
+	void triggerWinScreen();
+	bool isWinScreen() const { return m_win_screen; }
 	// Retail "Mission Complete <key>": marks the location complete without leaving the map.
 	void markMissionComplete(const string &mission_key);
 	// Retail "End Mission: World Map" from a bunker.
@@ -666,6 +671,7 @@ class SinglePlayerMode : public GameMode {
 	string m_mission_fail_reason;
 	bool m_had_living_pc = false;
 	bool m_victory_triggered = false;
+	bool m_win_screen = false;
 	double m_complete_timer = 0.0;
 	int m_initial_enemies = 0;
 	int m_living_enemies = 0;

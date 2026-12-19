@@ -1587,8 +1587,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 									  (ent_table.flag(ent, "Is RecruitMaster") ? 16 : 0) |
 									  (ent_table.flag(ent, "Is QuarterMaster") ? 32 : 0);
 					spec.click_speech = ent_table.str(ent, "Click Speech");
-					if(spec.retail_npc || !spec.click_speech.empty())
-						spec.display_name = ent_table.str(ent, "Display Name");
+					// Retail "Display Name" (characters.txt name_<key>): the hover label, barter
+					// and speech windows show it (r3 / v_hl_*: "Raider")
+					spec.display_name = ent_table.str(ent, "Display Name");
 					// Trader skills for the retail barter / gamble rules: Barter = 4 CH,
 					// Gambling = 3 LK + 2 IN, + bought points (attribs 59 / 60), +20 tagged
 					// (tag bytes from attrib 62, 4 skills per attrib)

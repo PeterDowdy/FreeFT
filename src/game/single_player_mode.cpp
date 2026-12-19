@@ -3370,6 +3370,17 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 	finalizeMissionDebrief(cur_map, is_victory);
 }
 
+void SinglePlayerMode::triggerWinScreen() {
+	if(m_win_screen)
+		return;
+	string cur_map = m_world.mapName();
+	if(!isRandomEncounterMap(cur_map) && cur_map.starts_with("mission"))
+		campaignState().completed_missions.insert(cur_map);
+	m_mission_complete = true;
+	m_victory_triggered = true;
+	m_win_screen = true;
+}
+
 void SinglePlayerMode::markMissionComplete(const string &mission_key) {
 	string map = retail::mapForKey(mission_key);
 	if(map.empty())
