@@ -147,7 +147,9 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			if(use_roll) {
 				float chance = retailHitChance(weapon, target, mode == AttackMode::burst);
 				bool hit = random() < chance;
-				fireProjectile(target_box, weapon, 0.0f, dmg_mod, allow_aimed, !hit);
+				// 0x613a40: a hit is a hit on the target, a miss hits nobody else
+				fireProjectile(target_box, weapon, 0.0f, dmg_mod, allow_aimed, !hit,
+							   hit ? order.m_target : EntityRef());
 			} else {
 				fireProjectile(target_box, weapon, spread, dmg_mod, allow_aimed);
 			}
@@ -164,6 +166,29 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 			}
 		};
 
+		// Retail resolves a Burst, a shotgun Cone and a shot without a living target at once
+		// (burst_rules.h); the projectiles then only show the decided outcome.
+		const Actor *target_actor = refEntity<Actor>(order.m_target);
+		const bool target_alive =
+			target_actor && !target_actor->isDead() && !target_actor->isDying();
+		const WeaponMode *wmode = weapon.proto().findMode(mode);
+		const bool use_plan = !isClient() &&
+							  (SinglePlayerMode::activeInstance() || combatSheet()) &&
+							  mode != AttackMode::throwing && (!target || target_actor) &&
+							  (mode == AttackMode::burst || !target_alive ||
+							   (wmode && wmode->spread == SpreadType::cone));
+		auto fire_planned = [&](float spread) {
+			if(order.m_retail_rounds.empty())
+				return;
+			RetailRound round = order.m_retail_rounds.back();
+			order.m_retail_rounds.pop_back();
+			if(const Entity *hit = refEntity(round.target))
+				fireProjectile(hit->boundingBox(), weapon, 0.0f, round.damage_mod, false, false,
+							   round.target, true, round.armor_bypass);
+			else
+				fireProjectile(target_box, weapon, spread, 1.0f, false, true);
+		};
+
 		if(event == EntityEvent::fire) {
 			if(mode != AttackMode::single && mode != AttackMode::burst &&
 			   mode != AttackMode::throwing)
@@ -171,10 +196,26 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 			if(mode == AttackMode::burst) {
 				order.m_burst_mode = 1;
+				order.m_retail_rounds.clear();
+				if(use_plan) {
+					int rounds = weapon.proto().burst_ammo;
+					if(weapon.needAmmo())
+						rounds = min(rounds, m_inventory.ammo().count);
+					order.m_retail_rounds = planRetailRounds(weapon, mode, target,
+															 target_box.center(), max(1, rounds));
+				}
 			} else {
 				if(weapon.needAmmo() && !m_inventory.useAmmo(1))
 					return false;
-				fire_shot(inaccuracy);
+				if(use_plan) {
+					int rounds = wmode ? max(1, wmode->ammo_usage) : 1;
+					order.m_retail_rounds =
+						planRetailRounds(weapon, mode, target, target_box.center(), rounds);
+					while(!order.m_retail_rounds.empty())
+						fire_planned(inaccuracy);
+				} else {
+					fire_shot(inaccuracy);
+				}
 				// A thrown weapon leaves the hand; the hand refills from an identical
 				// backpack stack (retail hand stacks, e.g. "x3 THRUST" spears)
 				if(mode == AttackMode::throwing && !order.m_is_kick_weapon &&
@@ -184,10 +225,19 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		}
 		if(event == EntityEvent::next_frame && order.m_burst_mode) {
 			order.m_burst_mode++;
-			if(!weapon.needAmmo() || m_inventory.useAmmo(1))
-				fire_shot(inaccuracy * (1.0f + 0.1f * order.m_burst_mode));
-			if(order.m_burst_mode > weapon.proto().burst_ammo)
+			float spread = inaccuracy * (1.0f + 0.1f * order.m_burst_mode);
+			if(!weapon.needAmmo() || m_inventory.useAmmo(1)) {
+				if(use_plan)
+					fire_planned(spread);
+				else
+					fire_shot(spread);
+			}
+			if(order.m_burst_mode > weapon.proto().burst_ammo) {
 				order.m_burst_mode = 0;
+				// A shotgun cone can hit with more rounds than it fires (each unit rolls them all)
+				while(use_plan && !order.m_retail_rounds.empty())
+					fire_planned(spread);
+			}
 		}
 
 	} else {

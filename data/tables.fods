@@ -2080,8 +2080,8 @@
      <table:table-cell office:value-type="string">
       <text:p>_kick_light</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="100">
-      <text:p>100</text:p>
+     <table:table-cell office:value-type="float" office:value="38">
+      <text:p>38</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>normalm</text:p>
@@ -2120,6 +2120,422 @@
      </table:table-cell>
      <table:table-cell office:value-type="string">
       <text:p>General Barnaky (cyborg)</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>wounded_merchant</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission23/Wounded Merchant</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="22">
+      <text:p>22</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Wounded merchant</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>mutant_test_subject</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission10/Super Mutant Test Subject</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_heavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_heavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="45">
+      <text:p>45</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>mutantm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Super mutant test subject</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>crushed_robot</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission16/CrushedRobot</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="35">
+      <text:p>35</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>rbtpac</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Crushed robot</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>cryomed_terminal_sw</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Tileset Sprites/Robotic/CryoMed Monitor 02 SW</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1200">
+      <text:p>1200</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Computer terminal</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>cryomed_terminal_se</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Tileset Sprites/Robotic/CryoMed Monitor 02 SE</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1000">
+      <text:p>1000</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Computer terminal</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>terminal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission24/Terminal</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1200">
+      <text:p>1200</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Computer terminal</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>brain_jar</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission25/BrainJarSW</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="35">
+      <text:p>35</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brain</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Brain in a jar</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>calculator_console</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Mission25/Calculator Console</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1000">
+      <text:p>1000</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Calculator console</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>morte</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/Morte</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="33">
+      <text:p>33</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Morte</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>brahminator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/Brahminator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>8 8 10 16</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_nat_punch_brahmintrample</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_nat_kick_brahmingore</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="205">
+      <text:p>205</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>B-1000</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_terminator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/BrahminTerminator</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>8 8 10 16</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_nat_punch_brahmintrample</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_nat_kick_brahmingore</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="999">
+      <text:p>999</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>B-1000</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>phil</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/Phil</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>3.5 6 10 25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_punch_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_kick_light</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="30">
+      <text:p>30</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>normalm</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Phil</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_ghost</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/BrahminGhost</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>8 8 10 16</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_nat_punch_brahmintrample</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>_nat_kick_brahmingore</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="40">
+      <text:p>40</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Brahmin ghost</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048529">
@@ -2742,23 +3158,18 @@
      <table:table-cell table:number-columns-repeated="1016"/>
     </table:table-row>
 <table:table-row table:style-name="ro1">
-     <table:table-cell office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>mutant:diablo_plate</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="string" calcext:value-type="string">
-      <text:p>characters/MutantArmour</text:p>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Mutant</text:p>
      </table:table-cell>
-     <table:table-cell table:content-validation-name="val4" office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>diablo_plate</text:p>
      </table:table-cell>
-     <table:table-cell table:content-validation-name="val5" office:value-type="string" calcext:value-type="string">
+     <table:table-cell office:value-type="string">
       <text:p>mutant</text:p>
      </table:table-cell>
-     <table:table-cell/>
-     <table:table-cell table:content-validation-name="val4"/>
-     <table:table-cell/>
-     <table:table-cell table:content-validation-name="val4"/>
-     <table:table-cell table:number-columns-repeated="1016"/>
     </table:table-row>
     <table:table-row table:style-name="ro1">
      <table:table-cell office:value-type="string" calcext:value-type="string">
@@ -3006,6 +3417,846 @@
      <table:table-cell/>
      <table:table-cell table:content-validation-name="val4"/>
      <table:table-cell table:number-columns-repeated="1016"/>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>male:diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>male:brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>critters/TwoHeadedBrahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>female:diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>female:brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>critters/TwoHeadedBrahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/ReaverMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/ReaverMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male:brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>critters/TwoHeadedBrahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/ReaverFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/ReaverFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female:brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>critters/TwoHeadedBrahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/RaiderMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/RaiderMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalMale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male:brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>critters/TwoHeadedBrahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_male</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/LeatherFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>metal_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>tesla_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/RaiderFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/RaiderFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>raider_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/MetalFemale</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>diablo_plate</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female:brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>critters/TwoHeadedBrahmin</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>reaver_female</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul:environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul:environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Environmental</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>environmental_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul:power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul:power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>characters/Power</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>power_armour_mk2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>ghoul</text:p>
+     </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048551">
      <table:table-cell table:number-columns-repeated="2"/>
@@ -8579,6 +9830,92 @@
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="25117">
       <text:p>25117</text:p>
+     </table:table-cell>
+    </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>brahmin_armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>Brahman Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>items/mission specific/Random Encounters/Brahman Armour</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leather</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.25">
+      <text:p>0.25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="10">
+      <text:p>10</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>leath</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="20">
+      <text:p>20</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.25">
+      <text:p>0.25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.3">
+      <text:p>0.3</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.17">
+      <text:p>0.17</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.17">
+      <text:p>0.17</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0.25">
+      <text:p>0.25</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="float" office:value="1000">
+      <text:p>1000</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1000">
+      <text:p>1000</text:p>
      </table:table-cell>
     </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048567">

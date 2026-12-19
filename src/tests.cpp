@@ -1,7 +1,12 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/blood_fx.h"
+#include "game/ladders.h"
+#include "game/path.h"
 #include "game/actor.h"
+#include <fwk/io/file_system.h>
+#include <set>
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
 #include "game/breakable.h"
@@ -14,6 +19,7 @@
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
+#include "game/burst_rules.h"
 #include "game/character_rules.h"
 #include "game/chr_format.h"
 #include "game/crit_table.h"
@@ -26,7 +32,9 @@
 #include "game/bunker_roster.h"
 #include "game/character_rules.h"
 #include "game/retail_campaign.h"
+#include "game/retail_formulas.h"
 #include "game/single_player_mode.h"
+#include "game/save_info.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/retail_media.h"
@@ -1224,7 +1232,7 @@ void testMpServerOptions() {
 	CHECK(loaded.allow_xp && loaded.respawning && loaded.respawn_delay == 15);
 	CHECK(loaded.turn_time_limit == 30 && loaded.friendly_fire == 75 && loaded.num_teams == 8);
 	CHECK(loaded.team_observer);
-	CHECK(loaded.lightingHour() == 23);
+	CHECK(loaded.lightingHour() == 0); // Night: midnight (BOS.exe 0x48edf0)
 
 	XmlDocument legacy;
 	XmlNode lnode = legacy.addChild("server");
@@ -2517,6 +2525,236 @@ static void testUi9LeaderDeathFailure() {
 	CHECK(!vm.hasUiRequests());
 	g_passed++; printf("  PASS\n"); }
 
+static void testMp9RetailMpRules() {
+	printf("Testing mp9 retail MP rules (time of day, prices, game setup)...\n");
+	// Time of day (BOS.exe 0x48edf0): Default/Day noon, Pre-Dawn 6, Evening 17, Night 0
+	MpServerOptions opt;
+	int want[5] = {12, 6, 12, 17, 0};
+	for(int t = 0; t < 5; t++) {
+		opt.time_of_day = t;
+		CHECK(opt.lightingHour() == want[t]);
+	}
+	opt.time_of_day = 5;
+	for(int seed = 0; seed < 200; seed++) {
+		int h = opt.lightingHour(seed * 7919);
+		CHECK(h >= 0 && h <= 22);
+	}
+
+	// Character value (0x607e20): race base + XP term; skills and perks cost nothing
+	CustomSoldierDef human;
+	human.weapon_id = human.armour_id = "none"; // no legacy FreeFT gear
+	human.ammo_count = 0;
+	CHECK(mpCharacterValue(human) == 1000 && evaluatePointBuyCost(human) == 100);
+	CustomSoldierDef skilled = human;
+	for(auto &skill : skilled.skills)
+		skill = 150;
+	skilled.perks.push_back("bonusMove");
+	CHECK(evaluatePointBuyCost(skilled) == 100);
+	skilled.xp = 1000; // sqrt(1) * 1000
+	CHECK(mpCharacterValue(skilled) == 2000);
+	CustomSoldierDef dog;
+	dog.race = "dog";
+	dog.xp = 4000; // sqrt(4) * 1000 / 2
+	CHECK(mpCharacterValue(dog) == 250 + 1000);
+	CustomSoldierDef robot;
+	robot.race = "robot";
+	CHECK(mpCharacterValue(robot) == 20000);
+
+	// Store price (0x630a90): trunc(ValueBase / 10) per unit x count
+	int priced = 0;
+	for(const auto &item : mpStoreItems()) {
+		int count = 1;
+		ProtoIndex idx = mpItemProto(item, &count);
+		if(!idx.isValid())
+			continue;
+		int base = static_cast<const ItemProto &>(getProto(idx)).value;
+		CHECK(mpItemValue(item) == max(0, base) / 10 * max(1, count));
+		priced++;
+	}
+	printf("  %d store items priced\n", priced); // 0 when the protos are not loaded
+
+	// Game setup message round trip and clamps
+	MpGameSetup setup;
+	setup.map_name = "Skirmish/Junkyard.xml";
+	setup.server_name = "ab";
+	setup.password = "secret";
+	setup.max_players = 99;
+	setup.squad_size = 0;
+	setup.options.time_of_day = 4;
+	auto saver = memorySaver();
+	setup.save(saver);
+	auto loader = memoryLoader(saver.data());
+	MpGameSetup got;
+	got.load(loader);
+	CHECK(got.map_name == setup.map_name && got.password == "secret");
+	CHECK(got.server_name.size() == 4 && got.max_players == 32 && got.squad_size == 1);
+	CHECK(got.options.time_of_day == 4);
+	g_passed++; printf("  PASS\n"); }
+
+static void testWorld9BloodFx() {
+	printf("World9 retail blood fx...\n");
+	using namespace game;
+	// 0x54cb34: n = clamp(int(ln(damage * 0.5)), 1, 10), x2 at Maximum Blood
+	CHECK(BloodFx::dropCount(3, 2) == 1);
+	CHECK(BloodFx::dropCount(10, 2) == 1);  // ln 5 = 1.6
+	CHECK(BloodFx::dropCount(20, 2) == 2);  // ln 10 = 2.3
+	CHECK(BloodFx::dropCount(50, 2) == 3);  // ln 25 = 3.2
+	CHECK(BloodFx::dropCount(50, 3) == 6);
+	CHECK(BloodFx::dropCount(100000, 2) == 10);
+	CHECK(BloodFx::dropCount(100000, 3) == 20);
+	// 0x5954d3: > 30 gushing, > 14 spraying, else spurting; robots spark
+	CHECK(string(BloodFx::hitSprite(31, false)) == "impactfx/BloodGushing");
+	CHECK(string(BloodFx::hitSprite(30, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(15, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(14, false)) == "impactfx/BloodSpurting");
+	CHECK(string(BloodFx::hitSprite(50, true)) == "impactfx/RobotSparks");
+	g_passed++; printf("  PASS\n"); }
+
+static void testWorld9Ladders() {
+	printf("World9 retail ladders...\n");
+	using namespace game;
+	// Instance flag 0x10 "Climbable" is set on exactly these tiles in the retail maps
+	CHECK(LadderMap::isLadderTileName(
+		"Generic tiles/Ladders/Generic_Object_Metal_Ladder Small Rusty_O1_1_NW"));
+	CHECK(LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_Ladder_O1_1_SE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_LadderFoldedUp_O3_1_NE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Wasteland/Wasteland OBJECTS/Pumping Station/Waste_Object_Metal_PumpLadder_O2_1_NE"));
+	// A climb is a vertical path segment
+	vector<int3> nodes = {{10, 5, 10}, {10, 5, 12}, {10, 20, 12}, {12, 20, 12}, {20, 20, 12}};
+	CHECK(!isClimbSegment(nodes[0], nodes[1]) && isClimbSegment(nodes[1], nodes[2]));
+	Path path(nodes);
+	PathPos pos;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos));
+	pos.node_id = 1;
+	CHECK(path.isClimb(pos) && path.climbDir(pos) == 1);
+	pos.node_id = 3;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos) && path.climbDir(pos) == 0);
+	CHECK(std::abs(path.length() - 2.0f - 15.0f - 10.0f) < 0.01f);
+	g_passed++; printf("  PASS\n"); }
+
+// save9: retail save header (<saveh>): description, leader, location, date, faces and the
+// 280x165 / 128x76 pictures stored in the save; date / size labels; save list file names
+static void testSave9SaveHeader() {
+	printf("testSave9SaveHeader...\n");
+	namespace fs = std::filesystem;
+	auto gradient = [](int2 size, int seed) {
+		PodVector<IColor> pixels(size.x * size.y);
+		for(int y = 0; y < size.y; y++)
+			for(int x = 0; x < size.x; x++)
+				pixels[y * size.x + x] = IColor(u8(x * 7 + seed), u8(y * 3), u8((x ^ y) + seed), 255);
+		return Image(std::move(pixels), size, VColorFormat::rgba8_unorm);
+	};
+	auto samePixels = [](const Image &a, const Image &b) {
+		if(a.size() != b.size())
+			return false;
+		for(int y = 0; y < a.height(); y++)
+			for(int x = 0; x < a.width(); x++) {
+				auto ca = a.row<IColor>(y)[x], cb = b.row<IColor>(y)[x];
+				if(ca.r != cb.r || ca.g != cb.g || ca.b != cb.b)
+					return false;
+			}
+		return true;
+	};
+
+	// Pictures: gzip + base64 RGB round trip
+	Image preview = gradient(save_preview_size, 5), thumb = gradient(save_thumbnail_size, 9);
+	auto encoded = encodeSaveImage(preview);
+	CHECK(!encoded.empty());
+	auto decoded = decodeSaveImage(encoded, save_preview_size);
+	CHECK(decoded && samePixels(*decoded, preview));
+	CHECK(!decodeSaveImage(encoded, int2(10, 10))); // wrong size is refused
+
+	// Header round trip (escaping, faces, pictures, version)
+	SaveHeader header;
+	header.description = "R3 <Bunker> & Alpha";
+	header.leader = "Mick";
+	header.location = "Bunker Alpha";
+	header.date = "Jan 3 2197.  11:32";
+	header.faces = {"CORE_prefab1", "mp_hf01", "CORE_rex"};
+	header.preview = preview;
+	header.thumbnail = thumb;
+	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
+				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
+	auto parsed = parseSaveHeader(text, true);
+	CHECK(parsed.version == current_save_version && current_save_version == 3);
+	CHECK(parsed.description == header.description && parsed.leader == "Mick");
+	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
+	CHECK(parsed.faces == header.faces);
+	CHECK(samePixels(parsed.preview, preview) && samePixels(parsed.thumbnail, thumb));
+	auto no_images = parseSaveHeader(text, false);
+	CHECK(no_images.preview.empty() && no_images.leader == "Mick");
+	// Version-1 saves (no header) still parse, without fields
+	auto old = parseSaveHeader("<campaign>\n  <current_map>mission01.xml</current_map>\n", true);
+	CHECK(old.version == 1 && old.description.empty() && old.preview.empty());
+
+	// Retail labels: "%s %d %d.  %02d:%02d" (r3_ld: "Jan 1 2197.  06:29"), "%dK"
+	CHECK(retailSaveDate(1, 6, 29) == "Jan 1 2197.  06:29");
+	CHECK(retailSaveDate(3, 11, 32) == "Jan 3 2197.  11:32");
+	CHECK(retailSaveDate(32, 0, 5) == "Feb 1 2197.  00:05");
+	CHECK(retailSaveDate(366, 23, 59) == "Jan 1 2198.  23:59");
+	CHECK(retailSaveSize(437573) == "427K" && retailSaveSize(274222) == "267K");
+	CHECK(retailSaveSize(543741) == "530K"); // floor: 274222 bytes is 267K, not 268K
+
+	// Descriptions: retail refuses \/:*?<>|; saves are named by their description
+	CHECK(!hasInvalidSaveChars("R3 WorldMap after M1"));
+	CHECK(hasInvalidSaveChars("a/b") && hasInvalidSaveChars("why?") && hasInvalidSaveChars("x|y"));
+	CHECK(saveFilePath("R3 WorldMap after M1") == fs::path("data/saves/R3 WorldMap after M1.xml"));
+	CHECK(saveFilePath("quicksave") == fs::path("data/campaign_save.xml"));
+	CHECK(saveFilePath("slot1") == fs::path("data/saves/slot1.xml"));
+
+	// Locations: core names, Wastelands on the world map / outside core locations
+	CHECK(saveLocationName("mission01.xml", false) == "Brahmin Wood");
+	CHECK(string(saveLocationName("bunker01.xml", false)).ends_with("Bunker Alpha"));
+	CHECK(saveLocationName("bunker01.xml", true) == "Wastelands");
+	CHECK(saveLocationName("tut1.xml", false) == "Wastelands");
+
+	// Picture of the game view: the top of the frame at 280:165 (the HUD bar is cut off)
+	{
+		PodVector<IColor> pixels(800 * 600);
+		for(int y = 0; y < 600; y++)
+			for(int x = 0; x < 800; x++)
+				pixels[y * 800 + x] = y < 471 ? IColor(200, 40, 40, 255) : IColor(0, 0, 255, 255);
+		Image frame(std::move(pixels), int2(800, 600), VColorFormat::rgba8_unorm);
+		auto pic = makeSavePicture(frame, IRect(frame.size()), save_preview_size);
+		CHECK(pic.size() == save_preview_size);
+		bool all_red = true;
+		for(int y = 0; y < pic.height(); y++)
+			for(auto c : pic.row<IColor>(y))
+				all_red &= c.r == 200 && c.b == 40;
+		CHECK(all_red);
+		CHECK(makeSavePicture(frame, IRect(frame.size()), save_thumbnail_size).size() ==
+			  save_thumbnail_size);
+	}
+
+	// Full save: the header goes to the top of the campaign save, the save still loads
+	{
+		string slot = "save9 unit test";
+		setNextSaveContext(preview, thumb, false);
+		CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+		auto loaded = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(loaded && loaded->version == current_save_version && loaded->description == slot);
+		CHECK(loaded && loaded->location == "Brahmin Wood");
+		CHECK(loaded && samePixels(loaded->preview, preview));
+		CHECK(loaded && samePixels(loaded->thumbnail, thumb));
+		auto files = listSaveFiles();
+		bool listed = false;
+		for(auto &f : files)
+			listed |= f.slot == slot && f.size > 0;
+		CHECK(listed);
+		string map;
+		CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+		// The next save has no pictures unless the controller provides them again
+		CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+		auto again = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(again && again->preview.empty());
+		std::error_code ec;
+		fs::remove(saveFilePath(slot), ec);
+	}
+	g_passed++; printf("  PASS\n"); }
+
 static void testLast10RetailTerms() {
 	printf("testLast10RetailTerms\n");
 	// Glowing One aura dose 0x57b4c0: 2 - 2 * trunc(radResist / 100)
@@ -2575,6 +2813,174 @@ static void testLast10RetailTerms() {
 	// First Aid crit failure slot 6: second Winded slot, counts as Winded
 	CHECK(Actor::injury_winded_any == (Actor::injury_winded | Actor::injury_winded2));
 	CHECK(Actor::naturalHealInjuries(Actor::injury_winded2, 1.0, false, 0, 0, 1.0f) == 0);
+	g_passed++; printf("  PASS\n"); }
+
+static void testRules9BinaryAnswers() {
+	printf("testRules9BinaryAnswers\n");
+	// Knockover 0x61a0b3: 100 x mode multiplier x Knock Down Chance (default 0.1)
+	CHECK_NEAR(retailKnockoverChance(1.0f, retail_default_knock_down_chance), 10.0f, 1e-4f);
+	CHECK_NEAR(retailKnockoverChance(10.0f, retail_default_knock_down_chance), 100.0f, 1e-3f);
+	CHECK(retailKnockoverChance(10.0f, 0.0f) == 0.0f);
+	// Stun 0x551960: 1 s per damage point, stacking
+	CHECK_NEAR(retailStunAfterHit(0.0f, 7.0f), 7.0f, 1e-5f);
+	CHECK_NEAR(retailStunAfterHit(3.0f, 7.0f), 10.0f, 1e-5f);
+	CHECK_NEAR(retailStunAfterHit(-1.0f, 2.0f), 2.0f, 1e-5f);
+	// Area falloff 0x613836: clamp(1.2 - d / R, 0.75, 1.2), d >= 0.2
+	CHECK_NEAR(retailBlastFalloff(0.0f, 10.0f), 1.18f, 1e-4f);
+	CHECK_NEAR(retailBlastFalloff(2.0f, 10.0f), 1.0f, 1e-4f);
+	CHECK_NEAR(retailBlastFalloff(10.0f, 10.0f), 0.75f, 1e-4f);
+	CHECK_NEAR(retailBlastFalloff(0.0f, 1000.0f), 1.2f, 1e-3f);
+	// Per-entity hit roll
+	CHECK(retailBlastHitMult(-51) == 0.0f);
+	CHECK_NEAR(retailBlastHitMult(-50), 0.25f, 1e-5f);
+	CHECK_NEAR(retailBlastHitMult(0), 0.75f, 1e-5f);
+	CHECK(retailBlastHitMult(1) == 1.0f);
+	// Sneak 0x5a2120: bin4 example, PE 5 guard in daylight (light 0.75 -> 0.8333), walking
+	SneakDetectParams sp;
+	sp.sneak = 60;
+	sp.light = 0.75f;
+	sp.walking = true;
+	float r = retailSneakDetectRange(sp);
+	CHECK_NEAR(r, 27.0f * 80.0f / 160.0f * (1.25f * 2.0f / 3.0f) * 1.5f, 1e-3f);
+	CHECK(retailSneakDetected(sp, r - 0.1f) && !retailSneakDetected(sp, r + 0.1f));
+	sp.walking = false;
+	sp.posture = 1;
+	CHECK_NEAR(retailSneakDetectRange(sp), r / 1.5f * 0.8f, 1e-3f);
+	sp.facing_angle = 180.0f; // behind the observer: facing factor 0
+	CHECK(retailSneakDetectRange(sp) == 0.0f && !retailSneakDetected(sp, 0.0f));
+	sp.facing_angle = 120.0f;
+	CHECK_NEAR(retailSneakDetectRange(sp), r / 1.5f * 0.8f * 0.5f, 1e-3f);
+	sp.facing_angle = 0.0f;
+	sp.running = true; // running without Silent Running: detected at once
+	CHECK(retailSneakDetected(sp, 50.0f) && !retailSneakDetected(sp, 61.0f));
+	sp.silent_running = true;
+	CHECK(!retailSneakDetected(sp, 50.0f));
+	sp = SneakDetectParams();
+	sp.sneak = 0;
+	CHECK(retailSneakDetected(sp, 30.0f)); // Sneak <= 0 always fails
+	sp.sneak = 100;
+	sp.burrowed = true;
+	CHECK(!retailSneakDetected(sp, 10.5f));
+	sp.light = 0.49f;
+	sp.ghost = true; // x1.2 skill in the dark
+	SneakDetectParams no_ghost = sp;
+	no_ghost.ghost = false;
+	CHECK(retailSneakDetectRange(sp) < retailSneakDetectRange(no_ghost));
+	// Taunts 0x52ac10
+	CHECK(retailTauntBaseChance(RetailTaunt::advance) == 0.4f);
+	CHECK(retailTauntBaseChance(RetailTaunt::flee) == 0.8f);
+	CHECK(retailTauntChance(0.4f, 2.0, false) == 0.0f);
+	CHECK_NEAR(retailTauntChance(0.4f, 4.0, false), 0.4f, 1e-5f);
+	CHECK_NEAR(retailTauntChance(0.4f, 4.0, true), 0.1f, 1e-5f);
+	CHECK(retailTauntChance(0.2f, 100.0, false) == 1.0f);
+	// Radiation 0x57b4c0 / Rad Child 0x57b630 / Rabid 0x54daec
+	CHECK(retailRadImpactPoints(30, 99) == 30 && retailRadImpactPoints(30, 100) == 0);
+	CHECK(retailRadChildHeal(50) == 10 && retailRadChildHeal(4) == 0 && retailRadChildHeal(-5) == 0);
+	CHECK_NEAR(retailRabidKillAP(12), 6.0f, 1e-5f);
+	CHECK_NEAR(retailRabidKillAP(1), 2.0f + 1.0f / 3.0f, 1e-5f);
+	CHECK(retailRabidKillAP(30) == 10.0f);
+	// Force members 0x6ade4d (bin4: Radscorp01_Easy L = 3)
+	CHECK(retailForceMemberLevel(3, 1) == 5);
+	CHECK(retailForceMemberLevel(3, 3) == 3);
+	CHECK(retailForceMemberLevel(3, 12) == 9);
+	CHECK(retailForceMemberLevel(10, 1) == 16); // never below L (abs before the clamp)
+	CHECK(retailForceMemberCount(2, 4, 0) == 2);
+	CHECK(retailForceMemberCount(2, 4, 32767) == 3); // max only when min == max
+	CHECK(retailForceMemberCount(4, 4, 32767) == 4);
+	{
+		using namespace game::retail;
+		const Force *scorps = findForce("Radscorp01_Easy");
+		CHECK(scorps != nullptr);
+		if(scorps)
+			for(int seed = 0; seed < 40; seed++)
+				for(auto &u : rollForceUnits(*scorps, seed, 1)) {
+					CHECK(u.level == max(1, u.member->level + min(std::abs(u.member->level - 1), 6)));
+					CHECK(u.member->endurance > 0);
+				}
+	}
+	// Type-2 skills charge twice (0x5705f4 + 0x55ec61)
+	CHECK(retailLongSkillAPAfter(10.0f, 4.0f) == 2.0f);
+	CHECK(retailLongSkillAPAfter(10.0f, 6.0f) == 0.0f);
+	CHECK(retailLongSkillAPAfter(9.0f, 10.0f) == 0.0f);
+	// Floating text 0x4a04a3: clamp(400 ms x length, 1 s, 6 s)
+	CHECK(retailFloatingTextSeconds(1) == 1.0f);
+	CHECK_NEAR(retailFloatingTextSeconds(5), 2.0f, 1e-5f);
+	CHECK(retailFloatingTextSeconds(40) == 6.0f);
+	// Calendar 0x6ad6a0: day 0 = 1 Jan 2197, 365-day years
+	RetailDate d0 = retailDate(0);
+	CHECK(d0.day == 1 && d0.month == 1 && d0.year == 2197);
+	RetailDate d1 = retailDate(31 + 28);
+	CHECK(d1.day == 1 && d1.month == 3 && d1.year == 2197);
+	RetailDate d2 = retailDate(364);
+	CHECK(d2.day == 31 && d2.month == 12 && d2.year == 2197);
+	RetailDate d3 = retailDate(365 * 4);
+	CHECK(d3.day == 1 && d3.month == 1 && d3.year == 2201);
+	CHECK(retailMonthImageIndex(1) == 1 && retailMonthImageIndex(12) == 11); // December: NOV
+	CHECK(retailDateText(0) == "Jan 1 2197");
+	CampaignState fresh;
+	CHECK(fresh.campaign_days == 1 && fresh.campaign_hours == retail_start_hour &&
+		  fresh.campaign_minutes == retail_start_minute);
+	CHECK(retail_stunt_man_mult == 0.75f);
+	g_passed++; printf("  PASS\n"); }
+
+void testArt9RetailActorSprites() {
+	printf("[TEST] art9: unique retail actor sprites, BOS.exe armour sprite combos, item maps...\n");
+	using namespace game::retail;
+
+	// Unique mission / encounter sprites get their own protos (Kerr is no citizen_male)
+	auto kerr = mapActorSprite("sprites/items/Mission Specific/Mission23/Wounded Merchant.spr");
+	CHECK(kerr && Str(kerr->proto_id) == "wounded_merchant");
+	auto ghost = mapActorSprite("sprites/items/Mission Specific/Random Encounters/BrahminGhost.spr");
+	CHECK(ghost && Str(ghost->proto_id) == "brahmin_ghost");
+	auto b1000 = mapActorSprite("sprites/items/Mission Specific/Random Encounters/BrahminTerminator.spr");
+	CHECK(b1000 && Str(b1000->proto_id) == "brahmin_terminator");
+	auto jar = mapActorSprite("sprites/items/Mission Specific/Mission25/BrainJarSW.spr");
+	CHECK(jar && Str(jar->proto_id) == "brain_jar");
+	CHECK(mapActorSprite("sprites/Tileset Sprites/Robotic/CryoMed Monitor 02 SW.spr"));
+	CHECK(retail_media::retailRaceIndex("wounded_merchant") == 45);
+	CHECK(retail_media::retailRaceIndex("mutant_test_subject") == 34);
+
+	// BOS.exe 0x628980: armour sprite per race; humans in Brahmin armour, ghouls in Power
+	CHECK(hasActorArmour("male", "brahmin_armour"));
+	CHECK(hasActorArmour("raider_male", "metal_armour"));
+	CHECK(hasActorArmour("reaver_female", "leather_armour_mk2"));
+	CHECK(hasActorArmour("ghoul", "power_armour_mk2"));
+	CHECK(hasActorArmour("ghoul", "environmental_armour"));
+	CHECK(!hasActorArmour("ghoul", "leather_armour"));
+	CHECK(!hasActorArmour("mutant", "metal_armour"));
+	CHECK(hasActorArmour("mutant", "diablo_plate"));
+
+	// The converter's Actor_armours list matches data/tables.fods
+	auto fods = fwk::loadFile("data/tables.fods");
+	CHECK(fods);
+	if(fods) {
+		string text(fods->begin(), fods->end());
+		auto begin = text.find("table:name=\"Actor_armours\"");
+		auto end = text.find("<table:table ", begin + 1);
+		CHECK(begin != string::npos);
+		std::set<string> sheet_ids;
+		for(auto pos = text.find("<text:p>", begin); pos < end; pos = text.find("<text:p>", pos + 1)) {
+			auto close = text.find("</text:p>", pos);
+			string value = text.substr(pos + 8, close - pos - 8);
+			if(value.find(':') != string::npos && value.find(' ') == string::npos)
+				sheet_ids.insert(value);
+		}
+		std::set<string> code_ids;
+		for(auto *row : actorArmourRows())
+			code_ids.insert(row);
+		CHECK(sheet_ids == code_ids);
+		CHECK(sheet_ids.size() >= 100);
+	}
+
+	// Brahmin armour and the Detonator (TrapTrigger: mission06 Gen_Det, mission11 Defcon_Detonator)
+	auto brahmin = mapItem("z19_brahminarmor", "");
+	CHECK(brahmin && Str(brahmin->proto_id) == "brahmin_armour");
+	auto det = mapItem("mis06_detonator", "");
+	CHECK(det && Str(det->proto_type) == "other" && Str(det->proto_id) == "detonator");
+	auto det11 = mapItem("mis11_defcon_detonator", "");
+	CHECK(det11 && Str(det11->proto_id) == "detonator");
+	auto uber = mapItem("mis26_uberweapon", "");
+	CHECK(uber && Str(uber->proto_id) == "barnaky_gun");
 	g_passed++; printf("  PASS\n"); }
 
 void testAi9DemeanourWeights() {
@@ -2659,6 +3065,109 @@ void testAi9DemeanourWeights() {
 		  ai_default_communicate == 10);
 	g_passed++; printf("  PASS\n"); }
 
+static void testBurst9RetailBurstRules() {
+	printf("testBurst9RetailBurstRules\n");
+	// Fire cone angle in half turns (acos / pi), quirk: cos < -1 -> 0
+	CHECK_NEAR(retailFireConeAngle(1.0f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(0.0f), 0.5f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.0f), 1.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(-1.5f), 0.0f, 1e-6f);
+	CHECK_NEAR(retailFireConeAngle(std::cos(0.12f * 3.14159265f)), 0.12f, 1e-4f);
+	// Gates: Burst 0.12, Cone / Spray 0.17, Radial none, others 0.12
+	CHECK(retailInFireCone(RetailSpread::burst, 0.119f));
+	CHECK(!retailInFireCone(RetailSpread::burst, 0.121f));
+	CHECK(retailInFireCone(RetailSpread::cone, 0.169f));
+	CHECK(!retailInFireCone(RetailSpread::cone, 0.171f));
+	CHECK(retailInFireCone(RetailSpread::spray, 0.15f));
+	CHECK(!retailInFireCone(RetailSpread::none, 0.15f));
+	CHECK(retailInFireCone(RetailSpread::radial, 0.9f));
+	CHECK(parseRetailSpread("Burst") == RetailSpread::burst);
+	CHECK(parseRetailSpread("Cone") == RetailSpread::cone);
+	CHECK(parseRetailSpread("") == RetailSpread::none);
+	CHECK_NEAR(retailBurstSphereRadius(16.0f), 19.0f, 1e-6f);
+
+	// Cone term: 100 (1 - a) within 2 tiles, else 100 (1 - a^2) f
+	CHECK(retailBystanderConeTerm(0.0f, 1.0f, 8.0f) == 100);
+	CHECK(retailBystanderConeTerm(0.125f, 1.5f, 8.0f) == 87);
+	CHECK(retailBystanderConeTerm(0.0f, 4.0f, 8.0f) == 100);
+	CHECK(retailBystanderConeTerm(0.0f, 10.0f, 8.0f) == 25); // f = (10 - 8) / 8
+	// Exclusions: friendly not standing near the aim distance; anyone beyond twice the aim
+	CHECK(retailBystanderExcluded(9.0f, 8.0f, true, false));
+	CHECK(!retailBystanderExcluded(9.0f, 8.0f, true, true));
+	CHECK(!retailBystanderExcluded(9.0f, 8.0f, false, false));
+	CHECK(!retailBystanderExcluded(4.0f, 8.0f, true, false));
+	CHECK(retailBystanderExcluded(16.5f, 8.0f, false, true));
+	CHECK(!retailBystanderExcluded(15.0f, 8.0f, false, true));
+
+	// Bystander chance 0x617b90, clamped to [0, 40]
+	BystanderHitParams p;
+	p.skill = 50;
+	p.distance = 3.0f; // close bonus (1 - 3/6) * 30 = 15
+	p.aim_distance = 8.0f;
+	p.target_ac = 50;
+	// 15 - 50 (AC) - 50 (100 - skill) + 15 (darkness) + 100 (cone) = 30
+	CHECK(retailBystanderHitChance(p) == 30);
+	p.difficulty_modifier = 10; // subtracted (quirk)
+	CHECK(retailBystanderHitChance(p) == 20);
+	p.night_vision = 5; // darkness 0
+	CHECK(retailBystanderHitChance(p) == 5);
+	p.blind = true; // +50 (quirk: added)
+	CHECK(retailBystanderHitChance(p) == 40);
+	p.blind = false;
+	p.cover_rays_blocked = 4; // -30 at 3 tiles or more
+	CHECK(retailBystanderHitChance(p) == 0);
+	p.cover_rays_blocked = 0;
+	p.distance = 2.5f; // cover rays ignored inside 3 tiles; close bonus 17; cone 100 (1 - 0) * 1
+	p.cover_rays_blocked = 4;
+	CHECK(retailBystanderHitChance(p) == 7);
+	p.prone = true; // within 2 tiles only
+	CHECK(retailBystanderHitChance(p) == 7);
+	p.distance = 1.5f; // close 22, prone -20, cone 100 (1 - a)
+	CHECK(retailBystanderHitChance(p) == 0);
+	p = BystanderHitParams();
+	p.skill = 100;
+	p.distance = 3.0f;
+	p.aim_distance = 8.0f;
+	p.target_ac = 200;
+	p.both_arms_crippled = true;
+	p.left_arm_crippled = true; // both arms 80, not 100
+	p.targeting_computer = true;
+	// 15 - 200 + 80 + 15 + 15 + 100 = 25
+	CHECK(retailBystanderHitChance(p) == 25);
+	p.height_above = 50.0f; // +30 max
+	p.large = true;			// +15
+	CHECK(retailBystanderHitChance(p) == 40);
+
+	// Round distribution 0x614ac0
+	auto always = []() { return 0.0f; };
+	auto never = []() { return 0.999f; };
+	vector<int> chances = {60, 30, -1, 20};
+	CHECK(retailBurstTotal(chances, 80) == 130);
+	CHECK(retailBurstTotal({10}, 95) == 100); // at least 100
+	vector<int> hits = retailBurstHits(chances, 10, 80, always);
+	CHECK(hits == (vector<int>{5, 2, 0, 2}));
+	hits = retailBurstHits(chances, 10, 80, never);
+	CHECK(hits == (vector<int>{0, 0, 0, 0}));
+	// 70 cap per round, also for the primary target
+	hits = retailBurstHits({95, 95}, 10, 100, always);
+	CHECK(hits == (vector<int>{4, 4}));
+	// At least one round, at most the rounds left
+	CHECK(retailBurstShare(1, 5, 101, 5) == 1);
+	hits = retailBurstHits({70, 70}, 3, 100, always);
+	CHECK(hits == (vector<int>{2, 1}));
+	// Rolls: trunc(rand * 100) < c
+	int calls = 0;
+	auto alternate = [&]() { return (calls++ % 2) ? 0.5f : 0.1f; };
+	hits = retailBurstHits({40}, 4, 100, alternate); // k = trunc(40 * 4 / 100 + 0.5) = 2
+	CHECK(hits == (vector<int>{1}));
+
+	// Shotgun cone damage: 2.5 - 2 d / range, clamped [0.2, 2.5]
+	CHECK_NEAR(retailConeDamageMultiplier(0.0f, 14.0f), 2.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(7.0f, 14.0f), 1.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(14.0f, 14.0f), 0.5f, 1e-6f);
+	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
+	g_passed++; printf("  PASS\n"); }
+
 // items9: retail per-instance item state and the hand AP cost (data-backed checks: sp_test --items)
 static void testItems9ItemStateAndHands() {
 	printf("testItems9ItemStateAndHands\n");
@@ -2731,8 +3240,15 @@ int main() {
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
+	testMp9RetailMpRules();
+	testSave9SaveHeader();
 	testLast10RetailTerms();
+	testArt9RetailActorSprites();
 	testAi9DemeanourWeights();
+	testBurst9RetailBurstRules();
+	testWorld9BloodFx();
+	testWorld9Ladders();
+	testRules9BinaryAnswers();
 	testItems9ItemStateAndHands();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

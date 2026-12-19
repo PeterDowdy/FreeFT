@@ -32,6 +32,11 @@ class Path {
 	bool follow(PathPos &pos, float step) const;
 	float3 pos(const PathPos &pos) const;
 
+	// Ladder climbs (ladders.h): vertical segments; nearClimb also covers the steps on / off
+	bool isClimb(const PathPos &) const;
+	bool nearClimb(const PathPos &) const;
+	int climbDir(const PathPos &) const; // 1 up, -1 down, 0 not climbing
+
 	bool isValid(const PathPos &) const;
 	bool empty() const { return m_nodes.size() <= 1; }
 	void visualize(int agent_size, SceneRenderer &) const;

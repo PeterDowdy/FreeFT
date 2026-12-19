@@ -113,6 +113,37 @@ ServerConfig::ServerConfig(const CXmlNode &node) : ServerConfig() {
 		m_server_name.resize(20);
 }
 
+game::MpGameSetup ServerConfig::gameSetup() const {
+	game::MpGameSetup out;
+	out.map_name = m_map_name;
+	out.game_mode = m_game_mode_name;
+	out.server_name = m_server_name;
+	out.password = m_password;
+	out.max_players = m_max_players;
+	out.squad_size = m_squad_size;
+	out.time_limit = m_time_limit;
+	out.score_limit = m_score_limit;
+	out.turn_based = m_turn_based;
+	out.point_budget = m_point_budget;
+	out.options = m_options;
+	return out;
+}
+
+void ServerConfig::applyGameSetup(const game::MpGameSetup &setup) {
+	if(!setup.map_name.empty())
+		m_map_name = setup.map_name;
+	m_game_mode_name = isValidGameModeName(setup.game_mode) ? setup.game_mode : "auto";
+	m_server_name = setup.server_name;
+	m_password = setup.password;
+	m_max_players = clamp(setup.max_players, 2, 32);
+	m_squad_size = setup.squad_size;
+	m_time_limit = setup.time_limit;
+	m_score_limit = setup.score_limit;
+	m_turn_based = setup.turn_based;
+	m_point_budget = setup.point_budget;
+	m_options = setup.options;
+}
+
 bool ServerConfig::isValid() const { return !m_server_name.empty() && !m_map_name.empty(); }
 
 void ServerConfig::save(XmlNode &node) {
@@ -439,7 +470,7 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 
 			auto temp = memorySaver();
 			encodeInt(temp, client_id);
-			LevelInfoChunk{m_world->mapName(), m_world->gameModeId()}.save(temp);
+			LevelInfoChunk{m_world->mapName(), m_world->gameModeId(), m_world->levelChecksum()}.save(temp);
 			host.enqueChunk(temp.data(), ChunkType::join_accept, 0);
 
 			printf("Client connected (%d / %d): %s (%s)\n", numActiveClients(), maxPlayers(),
@@ -597,6 +628,8 @@ void Server::beginFrame() {
 
 	double time = getTime();
 	m_current_time = time;
+	if(m_reload_pending)
+		reloadLevel();
 
 	LocalHost::receive();
 	pollLanDiscovery();
@@ -727,9 +760,69 @@ void Server::setWorld(PWorld world) {
 			m_config.m_password = pass;
 			printf("Server password %s\n", pass.empty() ? "removed" : "changed");
 		});
+		// Retail game_setup (hosted games): the host's Mission / Options / Host settings and
+		// Start Game, which reloads the mission
+		dm->setGameSetup(m_config.gameSetup(), m_config.m_local_admin);
+		dm->setSetupCallback([this](const game::MpGameSetup &setup) {
+			m_config.applyGameSetup(setup);
+			setPacketsPerFrame(m_config.m_options.bandwidth);
+			printf("Game setup changed: %s (%s)\n", m_config.m_map_name.c_str(),
+				   m_config.resolvedGameMode().c_str());
+		});
+		dm->setStartCallback([this]() { requestLevelReload(); });
 	}
 
 	m_config.m_map_name = m_world ? m_world->mapName() : "";
+}
+
+void Server::reloadLevel() {
+	m_reload_pending = false;
+	if(!m_world)
+		return;
+	// Only the retail MP missions (data/mp_maps.xml) or the current map can be chosen
+	if(m_config.m_map_name != m_world->mapName() && !game::findMpMap(m_config.m_map_name)) {
+		printf("Error: Map '%s' is not a multiplayer mission\n", m_config.m_map_name.c_str());
+		m_config.m_map_name = m_world->mapName();
+	}
+	DeathMatchServer::Carry carry;
+	if(auto *old_dm = dynamic_cast<DeathMatchServer *>(m_game_mode))
+		carry = old_dm->exportCarry();
+	PWorld old_world = m_world;
+	old_world->setReplicator(nullptr);
+	m_game_mode = nullptr;
+	PWorld world(new World(m_config.m_map_name, World::Mode::server));
+	setWorld(world);
+	if(auto *dm = dynamic_cast<DeathMatchServer *>(m_game_mode))
+		dm->importCarry(std::move(carry));
+	m_replication_list.clear();
+	m_level_reloads++;
+
+	auto temp = memorySaver();
+	LevelInfoChunk{m_world->mapName(), m_world->gameModeId(), m_world->levelChecksum()}.save(temp);
+	for(int n = 0; n < (int)m_clients.size(); n++) {
+		ClientInfo &client = m_clients[n];
+		bool joined = client.mode == ClientMode::connected ||
+					  (client.mode == ClientMode::connecting && client.is_loading_level);
+		if(!client.isValid() || !joined || client.host_id >= numRemoteHosts())
+			continue;
+		RemoteHost *host = getRemoteHost(client.host_id);
+		if(!host)
+			continue;
+		// The client reloads the map and answers level_loaded, as after join_accept
+		client.mode = ClientMode::connecting;
+		client.is_loading_level = true;
+		client.update_map.resize(m_world->entityCount() * 2);
+		client.update_map.fill(false);
+		client.entity_hashes.assign(m_world->entityCount() * 2, 0);
+		client.entity_hash_valid.assign(m_world->entityCount() * 2, 0);
+		for(int e = 0; e < m_world->entityCount(); e++)
+			if(m_world->refEntity(e))
+				client.update_map[e] = true;
+		// Channel 1: after the old world's messages
+		host->enqueChunk(temp.data(), ChunkType::level_info, 1);
+	}
+	printf("Level reloaded: %s (%s)\n", m_config.m_map_name.c_str(),
+		   m_config.resolvedGameMode().c_str());
 }
 
 void Server::replicateEntity(int entity_id) { m_replication_list.emplace_back(entity_id); }

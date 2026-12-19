@@ -313,6 +313,9 @@ void WorldViewer::addToRender(SceneRenderer &renderer) const {
 							  exit_tile ? exit_tint : Color(ColorId::white));
 	}
 
+	// Retail CombatFX blood (blood_fx.h); hidden above the roof cut-away like the tiles
+	m_world->bloodFx().addToRender(renderer, apply_cutaway ? cutaway_y : 1e9f);
+
 	for(int n = 0; n < (int)m_entities.size(); n++) {
 		const VisEntity &vis_entity = m_entities[n];
 		if(vis_entity.mode == VisEntity::invisible)

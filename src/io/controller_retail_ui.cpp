@@ -8,6 +8,7 @@
 #include "io/controller.h"
 
 #include "game/actor.h"
+#include "game/retail_formulas.h"
 #include "game/all_orders.h"
 #include "game/pc_controller.h"
 #include "game/single_player_mode.h"
@@ -256,7 +257,8 @@ template <class Vec, class Pred> static void eraseIf(Vec &vec, Pred pred) {
 	vec.erase(std::remove_if(vec.begin(), vec.end(), pred), vec.end());
 }
 
-static constexpr float s_popup_time = 2.5f, s_bark_time = 3.5f;
+// Retail floating text (BOS.exe 0x4a04a3..0x4a050e): lifetime clamp(400 ms x length, 1 s, 6 s)
+static float popupLife(const string &text) { return retailFloatingTextSeconds(int(text.size())); }
 
 void Controller::updateRetailCombatText(double time_diff) {
 	combat_text::setOptions(m_config.message_flow, m_config.language_filter,
@@ -282,7 +284,7 @@ void Controller::updateRetailCombatText(double time_diff) {
 		p.age += float(time_diff);
 	eraseIf(m_combat_popups, [&](const CombatPopup &p) {
 		const Actor *a = m_world->refEntity<Actor>(p.target);
-		return !a || p.age > (p.is_bark ? s_bark_time : s_popup_time) ||
+		return !a || p.age > popupLife(p.text) ||
 			   (p.is_bark && (a->isDead() || a->isDying()));
 	});
 	if(m_combat_popups.size() > 24)
@@ -304,59 +306,18 @@ void Controller::drawCombatPopups(Canvas2D &canvas) const {
 		float3 top((bbox.x() + bbox.ex()) * 0.5f, bbox.ey(), (bbox.z() + bbox.ez()) * 0.5f);
 		float2 pos = worldToViewport(top);
 		int line = stack[p.target.index()]++;
-		float life = p.is_bark ? s_bark_time : s_popup_time;
+		float life = popupLife(p.text);
 		// status popups drift upwards; barks stay put
 		float rise = p.is_bark ? 0.0f : p.age * 10.0f;
 		pos.y -= 14.0f + rise + float(line) * 16.0f;
 		float alpha = clamp((life - p.age) / 0.5f, 0.0f, 1.0f);
-		Color col = p.is_bark ? Color(230, 230, 230) : Color(255, 200, 0);
+		// Retail colours (0x8be1c8 / 0x8be1cc): taunts and speech white, combat popups red
+		Color col = p.is_bark ? Color(255, 255, 255) : Color(255, 0, 0);
 		col.a = u8(alpha * 255.0f);
 		Color shadow(0, 0, 0, u8(alpha * 255.0f));
 		font.draw(canvas, FRect(pos.x - 200.0f, pos.y - 10.0f, pos.x + 200.0f, pos.y + 10.0f),
 				  {col, shadow, HAlign::center, VAlign::center}, p.text);
 	}
-}
-
-// Save-slot modal confirmations: overwrite (saveLoad_confirmOverwrite), load (menu_load),
-// delete (saveLoad_confirmDelete). Returns true if the action may proceed now.
-bool Controller::confirmSaveSlotAction(char action, int slot) {
-	if(m_save_confirm_granted == action) {
-		m_save_confirm_granted = 0;
-		return true;
-	}
-	static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2", "slot3", "slot4", "slot5"};
-	static const char *s_slot_names[6] = {"QuickSave", "Slot 1", "Slot 2", "Slot 3", "Slot 4",
-										  "Slot 5"};
-	slot = clamp(slot, 0, 5);
-	std::error_code ec;
-	string path = slot == 0 ? string("data/campaign_save.xml") :
-							  string("data/saves/") + s_slot_ids[slot] + ".xml";
-	bool exists = std::filesystem::exists(path, ec);
-	string text;
-	if(action == 's') {
-		if(!exists)
-			return true;
-		text = retailText("saveLoad_confirmOverwrite", "'<name>' exists, overwrite?");
-	} else if(action == 'l') {
-		if(!exists)
-			return true; // the modal reports the empty slot itself
-		text = retailText("menu_load", "Warning!\n\nIf you load, your current game will be lost.");
-	} else if(action == 'd') {
-		if(!exists)
-			return true;
-		text = retailText("saveLoad_confirmDelete", "Are you sure you want to delete '<name>'?");
-	} else {
-		return true;
-	}
-	if(auto pos = text.find("<name>"); pos != string::npos)
-		text.replace(pos, 6, s_slot_names[slot]);
-	openWarningBox(text, [this, action, slot]() {
-		m_save_confirm_granted = action;
-		m_save_slot_cursor = slot;
-		handleHubModalInput(InputEvent(InputEventType::key_down, action, 0));
-		m_save_confirm_granted = 0;
-	});
-	return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -370,7 +331,10 @@ void Controller::beginSkilldexSkill(int row_idx) {
 		"Sneak", "Lockpick", "Steal", "Traps", "First Aid", "Doctor", "Science", "Repair",
 	};
 	auto *sp = singlePlayerMode();
-	if(!sp || row_idx < 0 || row_idx >= 8)
+	// MP: the server runs First Aid and Doctor (DeathMatchServer::useMedicalSkill)
+	bool mp_medical = !sp && dynamic_cast<DeathMatchClient *>(m_game_mode) &&
+					  (row_idx == 4 || row_idx == 5);
+	if((!sp && !mp_medical) || row_idx < 0 || row_idx >= 8)
 		return;
 	if(m_hub_modal == HubModal::skilldex)
 		closeHubModal();
@@ -553,8 +517,8 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 										 "firstAid", "doctor",	 "science", "repair"};
 	for(int i = 0; i < 8; i++) {
 		if(fn == s_skill_fns[i]) {
-			if(sp && !blocked())
-				beginSkilldexSkill(i);
+			if((sp || (i == 4 || i == 5)) && !blocked())
+				beginSkilldexSkill(i); // MP: First Aid / Doctor only (server-side)
 			return true;
 		}
 	}
@@ -668,7 +632,7 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 	}
 	if(fn == "save" || fn == "load") {
 		if(sp)
-			openHubModal(HubModal::save_slots);
+			openSaveScreen(fn == "load");
 		return true;
 	}
 	if(fn == "quickSave") {
@@ -759,9 +723,9 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 	if(fn == "printDate") {
 		if(sp) {
 			const auto &cs = SinglePlayerMode::campaignState();
-			// BOS.exe printDate format "%s - %d:%02d"; FreeFT has no calendar date (day count)
-			string msg = stdFormat("Day %d - %d:%02d", cs.campaign_days, cs.campaign_hours,
-								   clamp(cs.campaign_minutes, 0, 59));
+			// BOS.exe printDate format "%s - %d:%02d" with the campaign date ("Jan 1 2197")
+			string msg = stdFormat("%s - %d:%02d", retailDateText(cs.campaign_days - 1).c_str(),
+								   cs.campaign_hours, clamp(cs.campaign_minutes, 0, 59));
 			m_combat_log.push_back(msg);
 			while(m_combat_log.size() > 40)
 				m_combat_log.pop_front();

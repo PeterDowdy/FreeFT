@@ -104,10 +104,26 @@ bool GameLoop::onTick(double time_diff) {
 	bool paused = m_world && !m_world->isClient() && !m_world->isServer() && m_controller &&
 				  m_controller->isSimulationPaused();
 
-	if(m_server)
+	if(m_server) {
 		m_server->beginFrame();
-	if(m_client)
+		// Start Game in a hosted game reloads the mission (net::Server::reloadLevel)
+		if(m_server->world() != m_world) {
+			m_world = m_server->world();
+			if(m_controller)
+				m_controller.reset(new Controller(*m_gfx_device, m_world));
+		}
+	}
+	if(m_client) {
 		m_client->beginFrame();
+		if(m_client->needWorldUpdate() && m_gfx_device) {
+			// The server reloaded the mission: load it and answer level_loaded
+			m_controller.reset();
+			m_world.reset();
+			m_world.reset(new World(m_client->levelInfo().map_name, World::Mode::client));
+			m_client->setWorld(m_world);
+			m_controller.reset(new Controller(*m_gfx_device, m_world));
+		}
+	}
 
 	if(m_world && !paused && time_diff > 0.0)
 		m_world->simulate(time_diff);

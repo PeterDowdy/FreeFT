@@ -11,6 +11,7 @@
 #include "game/thinking_entity.h"
 #include "game/tile.h"
 #include "navi_heightmap.h"
+#include <cmath>
 #include "net/socket.h"
 #include "tile_map.h"
 #include <algorithm>
@@ -44,6 +45,24 @@ World::World(string map_name, Mode mode)
 	//		m_tile_map.printInfo();
 	m_map_name = map_name;
 	updateNaviMap(true);
+
+	u64 hash = 14695981039346656037ull;
+	auto mix = [&](const void *data, size_t size) {
+		for(size_t i = 0; i < size; i++)
+			hash = (hash ^ ((const unsigned char *)data)[i]) * 1099511628211ull;
+	};
+	for(int n = 0; n < m_tile_map.size(); n++) {
+		const auto &obj = m_tile_map[n];
+		if(!obj.ptr)
+			continue;
+		const string &name = obj.ptr->resourceName();
+		mix(name.data(), name.size());
+		int coords[6] = {int(obj.bbox.x()),  int(obj.bbox.y()),  int(obj.bbox.z()),
+						 int(obj.bbox.ex()), int(obj.bbox.ey()), int(obj.bbox.ez())};
+		mix(coords, sizeof(coords));
+	}
+	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
+	m_ladders.build(m_tile_map);
 }
 
 World::~World() {}
@@ -179,6 +198,8 @@ void World::simulate(double time_diff) {
 		replicate(index);
 	}
 	m_replace_list.clear();
+
+	m_blood_fx.tick(current_time, float(time_diff));
 
 	m_last_time = current_time;
 	updateNaviMap(false);
@@ -351,12 +372,25 @@ bool World::isVisible(const float3 &eye_pos, EntityRef target_ref, EntityRef ign
 	if(!target)
 		return false;
 	const FBox &box = target->boundingBox();
+	// An eye at the target's centre or on one of its sample points has nothing to trace (and a
+	// zero-length segment has no ray: Grid::traceCoherent would dereference an empty Maybe)
+	if(distanceSq(eye_pos, box.center()) < 1e-6f)
+		return true;
 
-	vector<float3> points =
-		genPointsOnPlane(box, normalize(eye_pos - box.center()), density, false);
-	vector<Segment3F> segments(points.size());
-	for(int n = 0; n < (int)points.size(); n++)
-		segments[n] = Segment3F(eye_pos, points[n]);
+	// An eye at (or inside) the target, or a non-finite position, gives degenerate segments that
+	// Grid::traceCoherent cannot turn into rays (fatal "Dereferencing empty Maybe")
+	float3 to_eye = eye_pos - box.center();
+	float eye_dist = length(to_eye);
+	if(!(eye_dist > big_epsilon) || !std::isfinite(eye_dist))
+		return std::isfinite(eye_dist);
+	vector<float3> points = genPointsOnPlane(box, to_eye / eye_dist, density, false);
+	vector<Segment3F> segments;
+	segments.reserve(points.size());
+	for(int n = 0; n < (int)points.size(); n++) {
+		if(!(distance(eye_pos, points[n]) > big_epsilon))
+			return true; // a sample point at the eye: visible
+		segments.emplace_back(eye_pos, points[n]);
+	}
 
 	vector<Intersection> isects;
 	traceCoherent(segments, isects, {Flags::all | Flags::occluding, ignore});
@@ -409,7 +443,21 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 		const NaviMap *navi_map = naviMap(agent->boundingBox());
 		if(navi_map) {
 			vector<int3> path;
+			// Retail: paths cross ladders (climbable tiles), for every unit; a ladder is
+			// taken when there is no other way or the way round is much longer
 			if(navi_map->findPath(path, start, end, agent_ref.index())) {
+				out = Path(path);
+				float direct = distance(float3(start), float3(end));
+				vector<int3> via_ladder;
+				if(m_ladders.columnCount() && out.length() > direct * 1.5f + 10.0f &&
+				   m_ladders.findPath(*navi_map, via_ladder, start, end, agent_ref.index())) {
+					Path ladder_path(via_ladder);
+					if(ladder_path.length() < out.length() * 0.75f)
+						out = ladder_path;
+				}
+				return true;
+			}
+			if(m_ladders.findPath(*navi_map, path, start, end, agent_ref.index())) {
 				out = Path(path);
 				return true;
 			}

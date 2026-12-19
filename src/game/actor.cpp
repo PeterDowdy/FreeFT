@@ -350,8 +350,11 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
-	if(damage > 0.0f)
-		wakeUp(); // dormant (deactivated / burrowed) actors wake up when hit
+	// Burrowed actors come out when hit. Deactivated ones (retail move state "Deactivate",
+	// actor+0x1a5) are woken only by a new Player Move State (BOS.exe 0x531850 is the only
+	// caller of the wake vfunc 0x7b0): damage does not wake them.
+	if(damage > 0.0f && m_dormancy == Dormancy::burrowed)
+		wakeUp();
 	if(damage > 0.0f && source && source != ref() && !isDead())
 		m_last_attacker = source;
 	if(!isClient() && source && source != ref() && clientId() >= 0) {
@@ -474,6 +477,9 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		m_hit_points -= int(damage);
 		if(!isClient())
 			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);
+		// Retail Actor::TakeDamage 0x54c910: hit spurt + blood drops (blood_fx.h)
+		if(!isClient() && world())
+			world()->bloodFx().onActorHit(*this, damage, force, world()->currentTime());
 	}
 
 	if(m_hit_points <= 0) {
@@ -541,8 +547,7 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 	if(const auto *sp = SinglePlayerMode::activeInstance()) {
 		if(target->typeId() == EntityId::actor &&
 		   static_cast<const Actor *>(target)->factionId() != m_faction_id) {
-			float sneak_factor = sp->rpgSneakDetectionFactor(target_ref);
-			if(sneak_factor < 1.0f && dist > 36.0f * sneak_factor)
+			if(sp->sneakHidden(this, target_ref))
 				return false;
 		}
 	}
@@ -755,8 +760,10 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 
 		float3 new_pos = path.pos(path_pos);
 		FBox bbox = (FBox)encloseIntegral(boundingBox() + new_pos - pos());
+		// On a ladder and stepping on / off it the unit passes the wall and roof edge
+		bool on_ladder = path.nearClimb(path_pos);
 
-		ObjectRef tile_ref = findAny(bbox, Flags::tile | Flags::colliding);
+		ObjectRef tile_ref = on_ladder ? ObjectRef() : findAny(bbox, Flags::tile | Flags::colliding);
 		if(tile_ref) {
 			const FBox tile_bbox = refBBox(tile_ref);
 			float diff = bbox.y() - tile_bbox.ey();
@@ -794,7 +801,8 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		}
 
 		m_move_vec = (new_pos - pos()) * speed / step;
-		lookAt(new_pos + bboxSize() * 0.5f);
+		if(std::abs(new_pos.x - pos().x) + std::abs(new_pos.z - pos().z) > 0.001f)
+			lookAt(new_pos + bboxSize() * 0.5f);
 		setPos(new_pos);
 	}
 
@@ -813,7 +821,8 @@ void Actor::fixPosition() {
 }
 
 void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness,
-						   float extra_damage_mod, bool allow_aimed, bool forced_miss) {
+						   float extra_damage_mod, bool allow_aimed, bool forced_miss,
+						   EntityRef forced_target, bool no_crit, float armor_bypass) {
 	if(isClient())
 		return;
 
@@ -821,7 +830,10 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 	DASSERT(!seg.empty());
 	Ray3F best_ray = *seg.asRay();
 
-	if(forced_miss) {
+	if(forced_target) {
+		// The retail roll decided this round hits forced_target: aim at it
+		best_ray = Ray3F(best_ray.origin(), normalize(target_box.center() - best_ray.origin()));
+	} else if(forced_miss) {
 		// The retail roll decided this is a miss: aim beside the target so the projectile is
 		// still visible but passes it (it can still hit whoever stands in its way).
 		float3 dir = best_ray.dir();
@@ -883,9 +895,15 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 		} else if(const SoldierRPG *sheet = combatSheet()) {
 			dmg_mod *= sheetDamageMultiplier(*sheet, weapon);
 		}
-		combat_text::reportAttack(this);
-		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
-								 ref(), dmg_mod, ammo_dr_mod, aim_zone, is_crit);
+		auto *projectile = new Projectile(*proj_proto, actualDirAngle(), best_ray.dir(), ref(),
+										  dmg_mod, ammo_dr_mod, aim_zone, is_crit);
+		if(forced_target)
+			projectile->setForcedHit(forced_target, no_crit, armor_bypass);
+		else if(forced_miss)
+			projectile->setForcedMiss();
+		PEntity entity(projectile);
+		entity->setPos(best_ray.origin());
+		addEntity(std::move(entity));
 	}
 }
 
@@ -1091,6 +1109,12 @@ float Actor::estimateHitChance(const Weapon &weapon, const Entity *target) {
 	return chance;
 }
 
+int Actor::movePace() const {
+	if(!m_order || m_order->typeId() != OrderTypeId::move)
+		return 0;
+	return static_cast<const MoveOrder *>(m_order.get())->m_please_run ? 2 : 1;
+}
+
 const AttackMode *Actor::currentAttackMode() const {
 	if(m_order && m_order->typeId() == OrderTypeId::attack) {
 		const auto &mode = static_cast<const AttackOrder *>(m_order.get())->m_mode;
@@ -1220,24 +1244,9 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	const WeaponMode *wmode = (mode && !weapon.isDummy()) ? weapon.proto().findMode(*mode) : nullptr;
 
 	HitChanceParams p;
-	int skill = sp ? sp->weaponSkill(ref(), weapon, wmode ? wmode->skill : string()) : -1;
 	// Multiplayer: the soldier sheet the server stores (catalogue §6.5)
 	const SoldierRPG *mp_sheet = sp ? nullptr : combatSheet();
-	if(skill < 0 && mp_sheet)
-		skill = sheetWeaponSkill(*mp_sheet, weapon, wmode ? wmode->skill : string());
-	if(int npc_unarmed = 0, npc_str = 0;
-	   skill < 0 && (weapon.isDummy() || weapon.classId() == WeaponClass::unarmed) &&
-	   retailNpcUnarmed(npc_unarmed, npc_str))
-		skill = npc_unarmed; // converted NPC: retail Unarmed (Attributes)
-	if(int npc_skill = 0; skill < 0 &&
-	   retailNpcSkill(weaponSkillIndex(weapon, wmode ? wmode->skill : string()), npc_skill))
-		skill = npc_skill; // converted NPC: retail skill (Attributes)
-	if(skill < 0) {
-		// Actors without retail Attributes (FreeFT maps, spawned units): fallback derived
-		// from the weapon proto accuracy (0..85).
-		skill = 50 + int(clamp(weapon.proto().accuracy, 0.0f, 100.0f) * 0.4f);
-	}
-	p.skill = skill;
+	p.skill = retailAttackSkill(weapon, wmode);
 	int per = sp ? sp->hitChancePerception(ref()) : -1;
 	if(per < 0 && mp_sheet)
 		per = mp_sheet->per + (retailPerkRank(*mp_sheet, "Sharpshooter") > 0 ? 2 : 0);

@@ -7,12 +7,14 @@
 #include "game/all_orders.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
+#include "game/combat_text.h"
 #include "game/orders/idle.h"
 #include "game/single_player_mode.h"
 #include "game/weapon.h"
 #include "game/trigger.h"
 #include "game/world.h"
 #include "net/base.h"
+#include "sys/locale.h"
 #include <cctype>
 #include <cmath>
 #include <set>
@@ -24,9 +26,13 @@ namespace {
 	constexpr int kClientMsgDismountVehicle = 2;
 	constexpr int kClientMsgChat = 3;
 	constexpr int kClientMsgSoldierDefs = 4;
+	constexpr int kClientMsgGameSetup = 5;
+	constexpr int kClientMsgOutOfSync = 6; // retail message 0xcf {player}
+	constexpr int kClientMsgMedicalSkill = 7; // First Aid / Doctor {medic, patient, skill}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
+	constexpr int kServerMsgGameSetup = -102;
 	constexpr size_t kMaxChatLog = 50;
 
 	void pushChatLine(std::deque<string> &log, const string &line) {
@@ -162,7 +168,7 @@ void DeathMatchServer::ClientInfo::save(MemoryStream &sr) const {
 	sr.pack(in_vehicle, vehicle_angle, vehicle_hp);
 	sr << vehicle_type;
 	sr.pack(vehicle_seat, vehicle_id, vehicle_cannon_cooldown);
-	sr.pack(is_spectator, is_ready);
+	sr.pack(is_spectator, is_ready, is_waiting);
 }
 
 void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
@@ -178,6 +184,9 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 					sr.unpack(is_ready);
 				else
 					is_ready = false;
+				is_waiting = false;
+				if(!sr.atEnd())
+					sr.unpack(is_waiting);
 			} else {
 				is_spectator = false;
 				is_ready = false;
@@ -1134,6 +1143,7 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	encodeInt(temp, teamCount());
 	for(int t = 2; t < mp_max_teams; t++)
 		encodeInt(temp, m_team_scores[t]);
+	temp.pack(m_hosted, m_lobby);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -1253,8 +1263,128 @@ string DeathMatchServer::changePassword(const string &command) {
 	if(!m_password_callback)
 		return "[Server]: Password can't be changed on this server.";
 	m_password_callback(pass);
+	m_setup.password = pass;
+	replicateGameSetup(-1);
 	return pass.empty() ? string("[Server]: Password removed.") :
 						  format("[Server]: New password: %", pass);
+}
+
+void DeathMatchServer::setGameSetup(const MpGameSetup &setup, bool hosted) {
+	m_setup = setup;
+	m_setup.map_name = m_world.mapName();
+	m_hosted = hosted;
+	m_lobby = hosted; // a hosted server starts in game_setup
+}
+
+bool DeathMatchServer::isClientWaiting(int client_id) const {
+	auto it = m_client_infos.find(client_id);
+	return it != m_client_infos.end() && it->second.is_waiting;
+}
+
+void DeathMatchServer::replicateGameSetup(int target_id) {
+	auto send = [&](int target, bool with_password) {
+		MpGameSetup copy = m_setup;
+		if(!with_password)
+			copy.password.clear();
+		auto temp = memorySaver();
+		temp << MessageId::update_client_info;
+		encodeInt(temp, kServerMsgGameSetup);
+		copy.save(temp);
+		m_world.sendMessage(temp.data(), target);
+	};
+	// The password goes only to the host (CreateServer box), not to the other players
+	for(const auto &it : m_clients)
+		if(target_id == -1 || it.first == target_id)
+			send(it.first, m_is_admin_callback && m_is_admin_callback(it.first));
+}
+
+void DeathMatchServer::receiveGameSetup(int client_id, MemoryStream &sr) {
+	MpGameSetup setup;
+	setup.load(sr);
+	if(!m_hosted || !m_is_admin_callback || !m_is_admin_callback(client_id)) {
+		sendSystemMessage(client_id, "Only the server host can change the game setup.");
+		return;
+	}
+	// Retail: Mission ... and Options ... are game_setup buttons, i.e. between games
+	if(!m_lobby) {
+		sendSystemMessage(client_id, "The game setup can only be changed between games.");
+		replicateGameSetup(client_id);
+		return;
+	}
+	if(setup.map_name.empty() ||
+	   (setup.map_name != m_world.mapName() && !findMpMap(setup.map_name)))
+		setup.map_name = m_setup.map_name;
+	m_setup = setup;
+	if(m_password_callback)
+		m_password_callback(m_setup.password);
+	if(m_setup_callback)
+		m_setup_callback(m_setup);
+	replicateGameSetup(-1);
+}
+
+void DeathMatchServer::startGame(int requester) {
+	if(!m_hosted || !m_start_callback) {
+		resetMatch();
+		replicateMatchState(-1);
+		return;
+	}
+	if(!m_lobby) {
+		if(requester >= 0)
+			sendSystemMessage(requester, "The game is already in progress.");
+		return;
+	}
+	// Retail Start Game (0x484925): every other player must be Ready (net_playersReady)
+	for(const auto &it : m_clients) {
+		if(it.first == requester ||
+		   (requester < 0 && m_is_admin_callback && m_is_admin_callback(it.first)))
+			continue;
+		auto ci = m_client_infos.find(it.first);
+		if(ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_ready))
+			continue;
+		string msg = locale::get("net_playersReady", "Not all players were ready");
+		if(requester >= 0)
+			sendSystemMessage(requester, msg);
+		else
+			pushChatLine(m_chat_log, msg);
+		return;
+	}
+	m_start_callback();
+}
+
+void DeathMatchServer::enterLobby() {
+	m_lobby = true;
+	for(auto &it : m_client_infos) {
+		it.second.is_waiting = false;
+		it.second.is_ready = false;
+	}
+	for(const auto &it : m_client_infos)
+		replicateClientInfo(it.first, -1);
+	replicateMatchState(-1);
+}
+
+DeathMatchServer::Carry DeathMatchServer::exportCarry() const {
+	Carry out;
+	for(const auto &it : m_clients) {
+		GameClient gc = it.second;
+		for(auto &pc : gc.pcs)
+			pc.setEntityRef(EntityRef());
+		out.clients[it.first] = std::move(gc);
+	}
+	out.soldier_defs = m_soldier_defs;
+	out.team_overrides = m_team_overrides;
+	for(const auto &it : m_client_infos)
+		if(it.second.is_spectator)
+			out.spectators.insert(it.first);
+	out.chat_log = m_chat_log;
+	out.games_played = m_games_played;
+	return out;
+}
+
+void DeathMatchServer::importCarry(Carry carry) {
+	m_carry = std::move(carry);
+	m_chat_log = m_carry.chat_log;
+	m_games_played = m_carry.games_played;
+	m_lobby = false; // Start Game: this mission load is the next game
 }
 
 string DeathMatchServer::teamWinText(int team) const {
@@ -1268,27 +1398,12 @@ string DeathMatchServer::teamWinText(int team) const {
 }
 
 vector<int> DeathMatchServer::whisperListeners(int speaker) const {
+	// Retail Say: (whisper) has no range check: the server relays it to every player
+	// (BOS.exe 0x63e1a0 / 0x63e860, bin4); the packet carries the whisperer's unit
 	vector<int> out = {speaker};
-	auto livingActors = [&](int client_id) {
-		vector<const Actor *> actors;
-		if(auto it = m_clients.find(client_id); it != m_clients.end())
-			for(const auto &pc : it->second.pcs)
-				if(const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
-				   actor && !actor->isDead())
-					actors.push_back(actor);
-		return actors;
-	};
-	auto speakers = livingActors(speaker);
-	for(const auto &it : m_clients) {
-		if(it.first == speaker)
-			continue;
-		bool heard = false;
-		for(const Actor *listener : livingActors(it.first))
-			for(const Actor *talker : speakers)
-				heard |= distance(listener->pos(), talker->pos()) <= whisper_range;
-		if(heard)
+	for(const auto &it : m_clients)
+		if(it.first != speaker)
 			out.push_back(it.first);
-	}
 	return out;
 }
 
@@ -1349,8 +1464,7 @@ void DeathMatchServer::sendChatMessage(const string &msg) {
 		return;
 	}
 	if(trimmed == "/start") {
-		resetMatch();
-		replicateMatchState(-1);
+		startGame(-1);
 		return;
 	}
 	if(trimmed == "/ready") {
@@ -1507,6 +1621,17 @@ void DeathMatchServer::tick(double time_diff) {
 	if(!m_turn_based)
 		tickCtbAP(time_diff);
 	tickNaturalHealing(time_diff);
+	// Hosted game over: back to game_setup until the host starts the next game
+	if(m_hosted && m_match_over && !m_lobby)
+		enterLobby();
+	if(m_lobby) {
+		m_match_sync_timer += time_diff;
+		if(m_match_sync_timer >= 0.5) {
+			m_match_sync_timer = 0.0;
+			replicateMatchState(-1);
+		}
+		return;
+	}
 	if(m_all_games_played) {
 		// net.numGames reached: the server stops rematching on this map
 		m_match_sync_timer += time_diff;
@@ -1568,6 +1693,8 @@ void DeathMatchServer::tick(double time_diff) {
 		info.team_id = clientTeamFaction(client_id);
 		info.max_pcs = m_squad_size;
 		vector<PlayableCharacter> &pcs = it.second.pcs;
+		if(info.is_waiting)
+			continue; // game_setup_panel: the squad spawns in the next game
 
 		// net.squadSelectTime: a player without a squad when it runs out becomes an observer
 		if(!info.is_spectator && pcs.empty() && m_options.squad_select_time > 0) {
@@ -2475,6 +2602,19 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				dismountClientVehicle(source_id);
 			} else if(cmd == kClientMsgSoldierDefs && !sr.atEnd()) {
 				receiveSoldierDefs(source_id, sr);
+			} else if(cmd == kClientMsgGameSetup && !sr.atEnd()) {
+				receiveGameSetup(source_id, sr);
+			} else if(cmd == kClientMsgOutOfSync) {
+				reportOutOfSync(source_id);
+			} else if(cmd == kClientMsgMedicalSkill && !sr.atEnd()) {
+				EntityRef medic, patient;
+				int skill_id = 0;
+				medic.load(sr);
+				patient.load(sr);
+				sr.unpack(skill_id);
+				string msg = useMedicalSkill(source_id, medic, patient, skill_id);
+				if(!msg.empty())
+					sendSystemMessage(source_id, msg);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
 				string msg;
 				sr >> msg;
@@ -2492,6 +2632,8 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 						// The GUI host's own client (see ServerConfig::m_local_admin)
 						if(msg.compare(0, 9, "/password") == 0)
 							sendSystemMessage(source_id, changePassword(msg));
+						else if(msg == "/start")
+							startGame(source_id);
 						else
 							sendChatMessage(msg);
 					} else if(msg.compare(0, 9, "/password") == 0) {
@@ -2665,8 +2807,7 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 							  msg.compare(0, 7, "/unban ") == 0) {
 						sendSystemMessage(source_id, "Only the server host can use admin commands.");
 					} else if(msg.compare(0, 3, "/w ") == 0) {
-						// Retail whisper ("Say:"): heard by players whose squad is near the
-						// speaker's (range not in retail data; FreeFT uses whisper_range)
+						// Retail whisper ("Say:"): relayed to every player, no range check
 						string payload = msg.substr(3);
 						if(!payload.empty()) {
 							string line = format("[SAY][%]: %", nick, payload);
@@ -2710,6 +2851,23 @@ void DeathMatchServer::replicateClientInfo(int client_id, int target_id) {
 void DeathMatchServer::onClientConnected(int client_id, const string &nick_name) {
 	GameModeServer::onClientConnected(client_id, nick_name);
 	ClientInfo info;
+	bool carried = false;
+	if(auto it = m_carry.clients.find(client_id); it != m_carry.clients.end()) {
+		// Back from a mission reload: the squad, sheets and team of the last game
+		GameClient gc = std::move(it->second);
+		gc.nick_name = nick_name;
+		m_clients[client_id] = std::move(gc);
+		m_carry.clients.erase(it);
+		if(auto dit = m_carry.soldier_defs.find(client_id); dit != m_carry.soldier_defs.end())
+			m_soldier_defs[client_id] = dit->second;
+		if(auto tit = m_carry.team_overrides.find(client_id); tit != m_carry.team_overrides.end())
+			m_team_overrides[client_id] = tit->second;
+		info.is_spectator = m_carry.spectators.count(client_id) > 0;
+		replicateClient(client_id, -1);
+		carried = true;
+	}
+	// Retail game_setup_panel: a player who joins a hosted game in progress waits for its end
+	info.is_waiting = m_hosted && !carried && !m_lobby && !m_match_over;
 	info.team_id = clientTeamFaction(client_id);
 	info.max_pcs = m_squad_size;
 	m_client_infos[client_id] = info;
@@ -2718,6 +2876,7 @@ void DeathMatchServer::onClientConnected(int client_id, const string &nick_name)
 	for(const auto &it : m_client_infos)
 		replicateClientInfo(it.first, client_id);
 	replicateMatchState(client_id);
+	replicateGameSetup(client_id);
 }
 
 void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
@@ -2898,8 +3057,13 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 					for(int t = 2; t < mp_max_teams && !sr.atEnd(); t++)
 						m_team_scores[t] = decodeInt(sr);
 				}
+				if(!sr.atEnd())
+					sr.unpack(m_hosted, m_lobby);
 				s_dm_client_join_state[this].has_match_state = true;
 			}
+		} else if(client_id == kServerMsgGameSetup) {
+			if(!sr.atEnd())
+				m_setup.load(sr);
 		} else if(client_id == kServerMsgChat) {
 			if(!sr.atEnd()) {
 				string line;
@@ -3129,12 +3293,248 @@ bool DeathMatchClient::isClientReady(int client_id) const {
 	return it != m_client_infos.end() && it->second.is_ready;
 }
 
+bool DeathMatchClient::isClientWaiting(int client_id) const {
+	auto it = m_client_infos.find(client_id);
+	return it != m_client_infos.end() && it->second.is_waiting;
+}
+
+static float ctbMaxAP(const Actor &actor);
+
+string DeathMatchServer::useMedicalSkill(int client_id, EntityRef medic_ref, EntityRef patient_ref,
+										 int skill_id) {
+	// Retail First Aid (0x57a0aa) / Doctor (0x57ab00) on the MP server, the same rules as the
+	// campaign (SinglePlayerMode::useMedicalSkill). The patient's bandage counter (actor+0x285)
+	// lives in m_pc_state; the server's natural healing takes it down again.
+	bool doctor = skill_id == int(SkillId::doctor);
+	if((!doctor && skill_id != int(SkillId::first_aid)) || m_match_over || m_lobby)
+		return "";
+	if(auto ci = m_client_infos.find(client_id);
+	   ci != m_client_infos.end() && (ci->second.is_spectator || ci->second.is_waiting))
+		return "";
+	auto cit = m_clients.find(client_id);
+	if(cit == m_clients.end())
+		return "";
+	bool owns = false;
+	for(const auto &pc : cit->second.pcs)
+		owns |= pc.entityRef() == medic_ref;
+	Actor *medic = m_world.refEntity<Actor>(medic_ref);
+	Actor *target = m_world.refEntity<Actor>(patient_ref);
+	if(!owns || !medic || !target || medic->isDead() || target->isDead() || target->isDying())
+		return "";
+	if(distance(medic->pos().xz(), target->pos().xz()) > 30.0f)
+		return "Too far away.";
+	const SoldierRPG *rpg = medic->combatSheet();
+	if(!rpg)
+		return "";
+
+	string user = combat_text::actorName(medic), thing = combat_text::actorName(target);
+	if(const CustomSoldierDef *def = soldierDef(medic_ref))
+		user = def->name;
+	if(const CustomSoldierDef *def = soldierDef(patient_ref))
+		thing = def->name;
+	auto reason = [&](const char *key, const char *fallback, int amount = 0,
+					  const string &location = {}) {
+		string text = locale::get(("log_" + string(key)).c_str(), fallback);
+		auto put = [&](const string &tag, const string &val) {
+			for(size_t pos; (pos = text.find(tag)) != string::npos;)
+				text.replace(pos, tag.size(), val);
+		};
+		put("<user>", user);
+		put("<thing>", thing);
+		put("<amount>", std::to_string(amount));
+		put("<location_string>", location);
+		return text;
+	};
+
+	int max_hp = target->maxHitPoints();
+	int missing = max(0, max_hp - int(target->hitPoints()));
+	MpPcState &tstate = m_pc_state[patient_ref];
+	MpPcState &mstate = m_pc_state[medic_ref];
+	int injuries = target->injuries();
+	bool crippled = (injuries & ~int(Actor::injury_winded)) != 0;
+	bool needs = missing > 0 || (doctor && (tstate.bandages > 0 || crippled));
+	if(!needs)
+		return reason("healDoesntNeed", "<thing> does not need healing.");
+	if(!doctor && tstate.bandages >= 3)
+		return reason("healBandaged", "<thing> is fully Bandaged.");
+
+	// AP: the retail ActionTypes cost, less 2 per Stat! rank. First Aid / Doctor are "long
+	// skills": with fewer AP they still run and take all AP (0x5705f4, FINDINGS R3.7)
+	float ap = float(max(1, (doctor ? ap_cost::doctor() : ap_cost::firstAid()) -
+								2 * retailPerkRank(*rpg, "Stat!")));
+	if(m_turn_based) {
+		if(m_active_turn_client >= 0 && client_id != m_active_turn_client)
+			return "";
+		auto ap_it = m_client_turn_ap.find(client_id);
+		float &left = ap_it != m_client_turn_ap.end() ? ap_it->second :
+														(m_client_turn_ap[client_id] = max_turn_ap);
+		left = max(0.0f, left - ap);
+	} else {
+		auto it = m_ctb_ap.find(medic_ref);
+		if(it == m_ctb_ap.end())
+			it = m_ctb_ap.emplace(medic_ref, ctbMaxAP(*medic)).first;
+		it->second = max(0.0f, it->second - ap);
+	}
+
+	// Kit: First Aid Kit 5 uses, Doctor's Bag 4 (the kit in a hand in retail, 0x548474)
+	auto &minv = const_cast<ActorInventory &>(medic->inventory());
+	if(int hand = minv.findSkillToolHand(doctor ? "doctor" : "firstAid"); hand != -1) {
+		// The kit in a hand: its own uses (per-instance item state)
+		Item kit = minv.handItem(hand);
+		int left = kit.usesLeft() - 1;
+		if(left <= 0) {
+			minv.consumeHand(hand, 1);
+		} else {
+			kit.setUsesLeft(left);
+			minv.replaceHandItem(hand, kit);
+		}
+		medic->replicate();
+	} else {
+		// MP equip screen hands hold weapons only: a backpack kit still works here
+		int &uses = doctor ? mstate.doctors_bag_uses : mstate.first_aid_kit_uses;
+		if(uses > 0) {
+			uses--;
+		} else {
+			ProtoIndex pidx = findProto(doctor ? "doctors_bag" : "first_aid_kit", ProtoId::other);
+			int entry = pidx.isValid() ? medic->inventory().find(Item(pidx)) : -1;
+			if(entry == -1)
+				return doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
+								reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
+			auto &inv = const_cast<ActorInventory &>(medic->inventory());
+			inv.remove(entry, 1);
+			uses = (doctor ? 4 : 5) - 1;
+			medic->replicate();
+		}
+	}
+
+	int skill = rpg->skills[skill_id];
+	int healer = retailPerkRank(*rpg, "Healer");
+	const SoldierRPG *trpg = target->combatSheet();
+	int heal_rate = trpg ? retailDerivedStats(*trpg).heal_rate : 1;
+	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };
+	bool success = retail::skillRollSucceeds(skill, std::rand() % 100 + 1);
+	string msg;
+	if(!doctor) {
+		if(success) {
+			int lo, hi;
+			retail::firstAidHealRange(skill, healer, true, lo, hi);
+			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
+			target->adjustHitPoints(min(v, missing));
+			tstate.bandages++;
+			msg = int(target->hitPoints()) >= max_hp ?
+					  reason("healFull", "<thing> was fully healed.") :
+					  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+		} else {
+			// Critical failure (0x57a2b9): a random location 1..7 is injured unless it is
+			int loc = 1 + std::rand() % 7;
+			static const int loc_bits[8] = {0,
+											Actor::injury_winded,
+											Actor::injury_concussed,
+											Actor::injury_blinded,
+											Actor::injury_right_arm,
+											Actor::injury_left_arm,
+											0,
+											Actor::injury_left_leg};
+			int bit = loc_bits[loc];
+			bool injured = loc == 6 || (bit && !(injuries & bit));
+			if(bit && injured)
+				target->addInjuries(bit);
+			msg = injured ? reason("healCriticalFail", "<location_string> was injured.", 0,
+								   combat_text::locationName("Humanoid", loc)) :
+							reason("healFail", "<user> failed to heal <thing>.");
+		}
+	} else if(success) {
+		bool had_bandages = tstate.bandages > 0;
+		if(crippled) {
+			target->clearInjuries();
+			msg = reason("healAllCripples", "Healed all cripples on <thing>.");
+		}
+		if(!had_bandages && !crippled) {
+			target->adjustHitPoints(missing); // 0x57abc3: full heal
+			tstate.bandages--; // 0x57ac0c: unconditionally, so the counter goes to -1 (quirk)
+			msg = reason("healFull", "<thing> was fully healed.");
+		} else {
+			tstate.bandages--;
+			int lo, hi;
+			retail::doctorHealRange(skill, healer, lo, hi);
+			int v = retail::healRoll(lo, hi, heal_rate, rand01(), rand01());
+			if(min(v, missing) > 0)
+				target->adjustHitPoints(min(v, missing));
+			if(msg.empty())
+				msg = int(target->hitPoints()) >= max_hp ?
+						  reason("healFull", "<thing> was fully healed.") :
+						  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
+		}
+	} else {
+		msg = reason("healFail", "<user> failed to heal <thing>.");
+	}
+	target->replicate();
+	replicateMatchState(-1);
+	return msg;
+}
+
+int DeathMatchServer::bandages(EntityRef ref) const {
+	auto it = m_pc_state.find(ref);
+	return it == m_pc_state.end() ? 0 : it->second.bandages;
+}
+
+void DeathMatchServer::reportOutOfSync(int client_id) {
+	// BOS.exe 0x632c90: each player is reported once; the player itself gets my_out_of_sync,
+	// the others out_of_sync with <player> replaced by the name
+	if(!m_clients.count(client_id) || !m_out_of_sync.insert(client_id).second)
+		return;
+	const GameClient *c = client(client_id);
+	string nick = c && !c->nick_name.empty() ? c->nick_name : format("Player%", client_id);
+	string other = locale::get("out_of_sync", "<player> has gone out of sync.");
+	if(auto pos = other.find("<player>"); pos != string::npos)
+		other.replace(pos, 8, nick);
+	for(const auto &it : m_clients)
+		if(it.first != client_id)
+			sendSystemMessage(it.first, other);
+	pushChatLine(m_chat_log, other);
+	sendSystemMessage(client_id,
+					  locale::get("my_out_of_sync",
+								  "You're game has gone out of sync.  This means that your "
+								  "version of events will probably be different to that of the "
+								  "host's.  This can be caused for a variety of reasons, including "
+								  "hacking or using incompatible mods, either on your machine, or "
+								  "the host machine."));
+}
+
+void DeathMatchClient::sendMedicalSkill(EntityRef medic, EntityRef patient, int skill_id) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgMedicalSkill);
+	medic.save(temp);
+	patient.save(temp);
+	temp.pack(skill_id);
+	m_world.sendMessage(temp.data());
+}
+
+void DeathMatchClient::reportOutOfSync() {
+	if(m_out_of_sync_sent)
+		return;
+	m_out_of_sync_sent = true;
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgOutOfSync);
+	m_world.sendMessage(temp.data());
+}
+
+void DeathMatchClient::sendGameSetup(const MpGameSetup &setup) {
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgGameSetup);
+	setup.save(temp);
+	m_world.sendMessage(temp.data());
+}
+
 string DeathMatchClient::connectStatus(int client_id) const {
 	// gui_text connectList_* / misc_observer / scoreList_lobbyTeam
 	auto info = m_client_infos.find(client_id);
 	if(info != m_client_infos.end() && info->second.is_spectator)
 		return "Observer Mode";
-	if(m_match_over)
+	if(m_match_over || m_lobby || (info != m_client_infos.end() && info->second.is_waiting))
 		return "Waiting in Lobby";
 	auto cit = m_clients.find(client_id);
 	if(cit == m_clients.end() || cit->second.pcs.empty())
@@ -3251,6 +3651,9 @@ void DeathMatchServer::tickNaturalHealing(double time_diff) {
 			int gain = min(retail::naturalHealHP(heal_rate, t),
 						   max(0, actor->maxHitPoints() - actor->hitPoints()));
 			int old_injuries = actor->injuries();
+			// Bandage counter (actor+0x285) -= trunc(t + 0.5), not below 0 (0x57c770)
+			if(auto st = m_pc_state.find(pc.entityRef()); st != m_pc_state.end())
+				st->second.bandages = retail::naturalHealBandages(st->second.bandages, t);
 			if(sheet)
 				actor->naturalHealInjuries(sheet->intel, heal_rate,
 										   retailPerkRank(*sheet, "Cancerous Growth") > 0, t);

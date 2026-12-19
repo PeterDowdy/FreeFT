@@ -52,9 +52,9 @@ ProtoIndex mpItemProto(Str item_path, int *count = nullptr);
 // Display name (FreeFT proto name, else the entity file name) and retail ValueBase
 string mpItemName(Str item_path);
 int mpItemValue(Str item_path);
-// Points for a soldier: sheet (evaluatePointBuyCost) + retail value of items that are not part
-// of its premade kit. The retail per-unit rule is not in data (catalogue §6.6 ❓); items are
-// priced at their retail ValueBase.
+// Points for a soldier (retail unit cost, BOS.exe 0x4d8230): trunc((character value +
+// ValueBase x count of all its items) / 10). Store purchases cost trunc(ValueBase / 10) x count
+// (mpItemValue, 0x630a90).
 int mpSoldierCost(const CustomSoldierDef &);
 // Empty if every item is a store item or part of the soldier's premade kit; else the offender
 string mpInvalidItem(const CustomSoldierDef &);
@@ -95,6 +95,28 @@ struct MpServerOptions {
 
 	// Lighting hour for the time-of-day option; `random_seed` picks the Random hour
 	int lightingHour(int random_seed = 0) const;
+};
+
+// The host's game_setup settings (retail WGameSetup Mission ... / Options ... / Host ...):
+// the mission and options of the next game and the CreateServer box values. The server
+// replicates them to the clients (the password only to the host); the host sends changed
+// settings between games and Start Game reloads the mission with them.
+struct MpGameSetup {
+	string map_name;			// mission of the next game, relative to data/maps/
+	string game_mode = "auto"; // "auto": the map's retail <mph> game type
+	string server_name, password;
+	int max_players = 16;
+	int squad_size = 6;
+	float time_limit = 900.0f;
+	int score_limit = 3;
+	bool turn_based = false;
+	int point_budget = 10000;
+	MpServerOptions options;
+
+	void save(MemoryStream &) const;
+	void load(MemoryStream &);
+	// Clamps the values to the ranges the HOST / OPTIONS screens offer
+	void sanitize();
 };
 
 static constexpr int mp_max_teams = 8;
