@@ -181,6 +181,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 		injury_left_arm = 16,
 		injury_right_leg = 32,
 		injury_left_leg = 64,
+		// Slot 6 is a second Winded slot (read by the same vfunc 0x440 as slot 1)
+		injury_winded2 = 128,
+		injury_winded_any = injury_winded | injury_winded2,
 		injury_arms = injury_right_arm | injury_left_arm,
 		injury_legs = injury_right_leg | injury_left_leg,
 	};
@@ -205,7 +208,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// "If both arms have been crippled, you cannot attack with weapons" (stat.txt desc_cripRArm)
 	bool canUseArms() const { return (injuries() & injury_arms) != injury_arms; }
 	// Winded: "cannot run" (stat.txt desc_winded)
-	bool isWinded() const { return injuries() & injury_winded; }
+	bool isWinded() const { return injuries() & injury_winded_any; }
 	// Retail Stunned status (special damage `stun`): "effects Perception and Agility"
 	bool isStunned() const { return m_stun_timer > 0.0f; }
 	void applyStun(float seconds);
@@ -258,11 +261,13 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// Converted NPC's retail skill (SkillId order) / Luck from its Attributes ("retail_skills")
 	bool retailNpcSkill(int skill, int &value) const;
 	bool retailNpcLuck(int &luck) const;
+	bool retailNpcPerception(int &per) const;
 	// retail_skills = "S P E C I A L tagmask bought0..17 traits0 traits1": skill = 0x60f320 formula + 20 if
 	// tagged + bought points, clamped to 0..300
 	static bool parseRetailSkills(const string &retail_skills, int skill, int &value);
 	// Retail trait bool of a converted NPC (BOS.exe trait order 0x8a42d0, stats+0x123+i)
-	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24;
+	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24,
+						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16;
 	bool retailNpcTrait(int trait) const;
 	static bool parseRetailTrait(const string &retail_skills, int trait);
 	// SkillId index used by an attack with this weapon / mode skill name
@@ -286,6 +291,25 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &clickSpeech() const { return m_click_speech; }
 	// Retail "Display Name" of converted NPCs with a role or click speech (CORE_QMOctavius)
 	const string &retailDisplayName() const { return m_display_name; }
+	// Retail aitable Nature of this unit (.mis AI controller), empty: the proto's
+	const string &retailAINature() const { return m_ai_nature; }
+	// Looter "Item Tag" (controller +0x1dc) as the tagged item's "proto_type:proto_id"
+	const string &retailLootProto() const { return m_ai_loot_proto; }
+	// Retail AI Controller of this unit's player (.mis "Controller" with the same Player
+	// Index): Aggression, Move Type Priority (Move State priority) and Communicate. False (and
+	// the Controller defaults 10 / 0 / 10) when the map has none.
+	bool retailAIController(int &aggression, int &move_priority, int &communicate) const;
+
+	// Retail radiation level of the unit (stats radiation, every actor has one; squad members
+	// keep theirs in SoldierRPG::radiation). 0..1000.
+	int npcRadiation() const { return m_radiation; }
+	void addNpcRadiation(int rads) { m_radiation = clamp(m_radiation + rads, 0, 1000); }
+	// Retail radiationResist of a converted NPC (0x6088d0 from its Attributes: race value, or
+	// 2 EN + race + Glowing One 35 unless Fast Metabolism)
+	int npcRadResist() const;
+	// Glows (BOS.exe vfunc 0x360 = 0x56cec0): Glowing One trait or radiation >= 400
+	bool npcGlows() const;
+	double m_rad_accum = 0.0, m_glow_accum = 0.0; // radiation zone ticks / Glowing One aura timer
 	// Trader skills from the retail Attributes: "barter gambling lk" (empty if not a trader)
 	const string &retailTradeStats() const { return m_trade_stats; }
 	// Who last damaged this unit (kill experience) and whether its death was counted
@@ -339,6 +363,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// aim_zone < 0: use the attacker's current aim zone (non-burst modes only).
 	float retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 						  int aim_zone = -1) const;
+	// Geometry inputs of the retail hit terms (cover rays, objects on the line, height, ...)
+	void fillRetailHitGeometry(struct HitChanceParams &, const Entity *target,
+							   float max_range_tiles) const;
 
   private:
 	void think() override;
@@ -406,7 +433,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	string m_retail_skills;
 	int m_xp_reward = 0;
 	int m_retail_npc = 0;
-	string m_click_speech, m_display_name, m_trade_stats;
+	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto, m_retail_ai;
+	int m_radiation = 0;
 	EntityRef m_last_attacker;
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly

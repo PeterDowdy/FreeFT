@@ -685,6 +685,13 @@ static string titleCaseIdentifier(const string &raw) {
 static string formatActorDisplayName(const Actor *actor) {
 	if(!actor)
 		return "Unknown";
+	// Retail: the unit's .ent / .mis "Display Name" through characters.txt (name_CORE_raider
+	// = "Raider"; r3, v_hl_*), not the FreeFT proto
+	if(!actor->retailDisplayName().empty())
+		if(const char *name =
+			   locale::get(("name_" + actor->retailDisplayName()).c_str(), nullptr);
+		   name && *name)
+			return name;
 	string tag_low = actor->tag();
 	for(char &c : tag_low)
 		c = (char)std::tolower((unsigned char)c);
@@ -3834,7 +3841,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	if(skill_id == 12) { // SCIENCE
 		if(!spendSkillAP())
 			return false;
-		if(sp->toggleNearbySwitch())
+		if(sp->toggleNearbySwitch(true))
 			return true;
 		if((rand() % 100) < chance)
 			showHudNotification("Science scan complete: no active terminal nearby.");
@@ -7280,7 +7287,7 @@ static FRect endScreenCloseRect(float2 vp) {
 bool Controller::handleEndScreenInput(const InputEvent &event) {
 	const auto *sp = singlePlayerMode();
 	const auto *dm = dynamic_cast<const DeathMatch *>(m_game_mode);
-	if(!(sp && sp->isMissionFailed()) && !(dm && dm->isMatchOver()))
+	if(!(sp && (sp->isMissionFailed() || sp->isWinScreen())) && !(dm && dm->isMatchOver()))
 		return false;
 	bool close = event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter) ||
 				 event.keyDown(InputKey::esc);
@@ -7326,6 +7333,13 @@ void Controller::drawMissionFailedModal(Canvas2D &canvas) const {
 		return;
 	}
 	const auto *sp = singlePlayerMode();
+	if(sp && sp->isWinScreen() && !sp->isMissionFailed()) {
+		// Retail Win Screen (0x63783d): gui/back/winscreen.jpg with misc_victory
+		if(m_end_screen_name != "winscreen")
+			loadEndScreen("winscreen");
+		drawEndScreen(canvas, locale::get("misc_victory", "Your team was Victorious!"));
+		return;
+	}
 	if(!sp || !sp->isMissionFailed())
 		return;
 	if(m_end_screen_name.empty()) {
@@ -8304,8 +8318,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.addFilledRect(map_rect, worldMapVisibleView(page), tints);
 		canvas.setMaterial({});
 	}
-	// Retail exploration (r3_bw_wm): unexplored bos.cam cells are black; explored ones carry
-	// the olive cell grid
+	// Retail exploration (r3_bw_wm, 0x6bbd1d): unexplored bos.cam cells are black, seen ones
+	// half colour, explored ones full; both carry the olive cell grid
 	{
 		FRect view = worldMapVisibleView(page);
 		const auto &fow = SinglePlayerMode::campaignState().world_fow;
@@ -8329,6 +8343,9 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 					canvas.addFilledRect(cell, FColor(0.0f, 0.0f, 0.0f, 1.0f));
 					continue;
 				}
+				// Seen only: drawn at half colour (0x709820 with 0.5, 0.5, 0.5)
+				if(!fow.isFullyExplored(c, r))
+					canvas.addFilledRect(cell, FColor(0.0f, 0.0f, 0.0f, 0.5f));
 				canvas.addSegment(cell.min(), float2(cell.ex(), cell.y()), grid_col);
 				canvas.addSegment(cell.min(), float2(cell.x(), cell.ey()), grid_col);
 				canvas.addSegment(float2(cell.ex(), cell.y()), cell.max(), grid_col);

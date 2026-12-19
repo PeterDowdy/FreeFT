@@ -144,6 +144,55 @@ bool Actor::retailNpcLuck(int &luck) const {
 	return true;
 }
 
+bool Actor::retailNpcPerception(int &per) const {
+	int v[2];
+	if(m_retail_skills.empty() || sscanf(m_retail_skills.c_str(), "%d %d", &v[0], &v[1]) != 2)
+		return false;
+	per = v[1];
+	return true;
+}
+
+bool Actor::retailAIController(int &aggression, int &move_priority, int &communicate) const {
+	aggression = ai_default_aggression;
+	move_priority = ai_default_move_priority;
+	communicate = ai_default_communicate;
+	int v[3];
+	if(m_retail_ai.empty() || sscanf(m_retail_ai.c_str(), "%d %d %d", &v[0], &v[1], &v[2]) != 3)
+		return false;
+	aggression = v[0];
+	move_priority = v[1];
+	communicate = v[2];
+	return true;
+}
+
+int Actor::npcRadResist() const {
+	// Race bools follow the traits in the retail trait order (0x8a42d0): 27 Human, 28 Ghoul,
+	// 29 Mutant, 30 RobotHumanoid, 31 Deathclaw, 32 Dog
+	RetailRace race = retail::raceFromString(m_actor.id);
+	static const RetailRace races[6] = {RetailRace::human,	   RetailRace::ghoul, RetailRace::mutant,
+										RetailRace::robot,	   RetailRace::deathclaw,
+										RetailRace::dog};
+	for(int r = 0; r < 6; r++)
+		if(retailNpcTrait(27 + r)) {
+			race = races[r];
+			break;
+		}
+	const auto &rules = retail::raceRules(race);
+	if(rules.fixed_resists)
+		return rules.rad_resist;
+	int v[3];
+	int en = 5;
+	if(!m_retail_skills.empty() && sscanf(m_retail_skills.c_str(), "%d %d %d", &v[0], &v[1], &v[2]) == 3)
+		en = v[2];
+	bool fast_metab = retailNpcTrait(retail_trait_fast_metabolism);
+	return (fast_metab ? 0 : 2 * en) + rules.rad_resist +
+		   (retailNpcTrait(retail_trait_glowing_one) ? 35 : 0);
+}
+
+bool Actor::npcGlows() const {
+	return retailNpcTrait(retail_trait_glowing_one) || m_radiation >= 400;
+}
+
 int Actor::weaponSkillIndex(const Weapon &weapon, const string &mode_skill) {
 	if(mode_skill == "smallGuns")
 		return (int)SkillId::small_guns;
@@ -240,7 +289,7 @@ int Actor::naturalHealInjuries(int bits, double t, bool cancerous_growth, int he
 							   int intelligence, float u) {
 	if(t <= 0.5)
 		return bits;
-	bits &= ~(injury_winded | injury_concussed);
+	bits &= ~(injury_winded_any | injury_concussed);
 	bool heal = cancerous_growth || double(heal_rate) * t > 1000.0 ||
 				double(intelligence) * 0.01 > double(u);
 	if(!heal)
@@ -300,7 +349,7 @@ int Actor::statusHitModifier(bool as_target) const {
 			mod += 40;
 		else if(bits & injury_legs)
 			mod += 20;
-		if(bits & (injury_winded | injury_concussed))
+		if(bits & (injury_winded_any | injury_concussed))
 			mod += 10;
 		return mod;
 	}
@@ -308,7 +357,7 @@ int Actor::statusHitModifier(bool as_target) const {
 		mod += 20;
 	if(bits & injury_blinded)
 		mod += 50;
-	if(bits & (injury_winded | injury_concussed))
+	if(bits & (injury_winded_any | injury_concussed))
 		mod += 30;
 	return -mod;
 }

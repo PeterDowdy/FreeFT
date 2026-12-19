@@ -2148,9 +2148,15 @@ float SinglePlayerMode::hitLightFactor(EntityRef attacker, const Entity *target,
 	// glows (vfunc 0x360) ("Darkness is no obstacle to you or your enemies", trait.txt).
 	// 0x360 = 0x56cec0: a glow flag (actor+0xd80, taken as Glowing One) or radiation >= 400.
 	bool full_light = isNightScope(weapon) || (rpg && hasTrait(*rpg, "Glowing One"));
-	if(!full_light && target && target->typeId() == EntityId::actor)
+	if(!full_light && !rpg)
+		if(const Actor *a = m_world.refEntity<Actor>(attacker))
+			full_light = a->retailNpcTrait(Actor::retail_trait_glowing_one);
+	if(!full_light && target && target->typeId() == EntityId::actor) {
 		if(const SoldierRPG *trpg = soldierRPGForEntity(target->ref()))
 			full_light = hasTrait(*trpg, "Glowing One") || trpg->radiation >= 400;
+		else
+			full_light = static_cast<const Actor *>(target)->npcGlows();
+	}
 	return retailLightFactor(isNight() && !full_light, rpg ? perkRank(*rpg, "Night Vision") : 0);
 }
 
@@ -3424,6 +3430,17 @@ void SinglePlayerMode::triggerMissionComplete(const string &next_map) {
 			m_pending_next_map = next_map;
 	}
 	finalizeMissionDebrief(cur_map, is_victory);
+}
+
+void SinglePlayerMode::triggerWinScreen() {
+	if(m_win_screen)
+		return;
+	string cur_map = m_world.mapName();
+	if(!isRandomEncounterMap(cur_map) && cur_map.starts_with("mission"))
+		campaignState().completed_missions.insert(cur_map);
+	m_mission_complete = true;
+	m_victory_triggered = true;
+	m_win_screen = true;
 }
 
 void SinglePlayerMode::markMissionComplete(const string &mission_key) {
@@ -5073,7 +5090,7 @@ bool SinglePlayerMode::disarmPlacedMine(Actor *actor, SoldierRPG &rpg, float max
 	return true;
 }
 
-bool SinglePlayerMode::toggleNearbySwitch() {
+bool SinglePlayerMode::toggleNearbySwitch(bool science_skill) {
 	if(!m_pc)
 		return false;
 	Actor *actor = m_world.refEntity<Actor>(m_pc->entityRef());
@@ -5106,6 +5123,13 @@ bool SinglePlayerMode::toggleNearbySwitch() {
 	if(best_switch) {
 		const string &kind = best_switch->targetMap();
 		if(kind == "ScienceSwitch" || kind == "PowerNode") {
+			// 0x5ba18c: a plain Use (switch+0x1b0 clear) only prints log_needsScience; the
+			// Science skill use 0x5baac0 sets +0x1b0 and calls Use, which then rolls.
+			if(!science_skill) {
+				pushToast(locale::get("log_needsScience",
+									  "A console full of dials and buttons."));
+				return true;
+			}
 			int science = rpg ? rpg->skills[(int)SkillId::science] : 0;
 			int difficulty = best_switch->trapDifficulty();
 			auto roll = retailSkillRoll(science - difficulty, 0, std::rand() % 100 + 1,
@@ -7009,7 +7033,72 @@ void SinglePlayerMode::updateNightPerson(SoldierRPG &rpg) {
 	retailRebaseSkills(rpg, old_special);
 }
 
+void SinglePlayerMode::doseNpcsAround(const Actor &source, float radius) {
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *a = m_world.refEntity<Actor>(n);
+		if(!a || a == &source || a->isDead() || soldierRPGForEntity(a->ref()))
+			continue;
+		if(distance(source.pos(), a->pos()) > radius || a->npcGlows())
+			continue;
+		a->addNpcRadiation(retailGlowingAuraRads(a->npcRadResist()));
+	}
+}
+
+// Radiation of the units outside the squad (retail tracks it on every actor, stats radiation):
+// a Glowing One NPC's aura (0x57cb90, every 10 s from the actor think, first at once, 2 rads to
+// every non-glowing unit within 10 tiles) and the map's radiation zones (the squad's model:
+// every 0.5 s, one rad with chance 1 - radiationResist / 100). Robots are immune to zones.
+void SinglePlayerMode::updateNpcRadiation(double time_diff) {
+	vector<const Trigger *> zones;
+	for(int n = 0; n < m_world.entityCount(); n++)
+		if(const Trigger *t = m_world.refEntity<Trigger>(n))
+			if(t->classId() == TriggerClassId::radiation_zone && t->isActive())
+				zones.push_back(t);
+	for(int n = 0; n < m_world.entityCount(); n++) {
+		Actor *actor = m_world.refEntity<Actor>(n);
+		if(!actor || actor->isDead() || soldierRPGForEntity(actor->ref()))
+			continue;
+		if(actor->retailNpcTrait(Actor::retail_trait_glowing_one)) {
+			actor->m_glow_accum -= time_diff;
+			while(actor->m_glow_accum <= 0.0) {
+				actor->m_glow_accum += 10.0;
+				float radius = 10.0f * world_units_per_retail_tile;
+				for(int i = 0; i < pcCount(); i++) {
+					const PlayableCharacter *pc = pcAt(i);
+					Actor *pa = pc ? m_world.refEntity<Actor>(pc->entityRef()) : nullptr;
+					SoldierRPG *prpg = pc ? soldierRPGForEntity(pc->entityRef()) : nullptr;
+					if(!pa || !prpg || pa->isDead() || distance(actor->pos(), pa->pos()) > radius)
+						continue;
+					if(hasTrait(*prpg, "Glowing One") || prpg->radiation >= 400)
+						continue;
+					int gain = retailGlowingAuraRads(retailDerivedStats(*prpg).rad_resist);
+					prpg->radiation = clamp(prpg->radiation + gain, 0, 1000);
+				}
+				doseNpcsAround(*actor, radius);
+			}
+		}
+		bool in_zone = false;
+		for(auto *z : zones)
+			if(overlaps(actor->boundingBox(), z->boundingBox()))
+				in_zone = true;
+		if(!in_zone) {
+			actor->m_rad_accum = 0.0;
+			continue;
+		}
+		actor->m_rad_accum += time_diff;
+		int ticks = int(actor->m_rad_accum / 0.5);
+		actor->m_rad_accum -= double(ticks) * 0.5;
+		float rad_scale = clamp(1.0f - float(actor->npcRadResist()) / 100.0f, 0.0f, 1.0f);
+		int gain = 0;
+		for(int t = 0; t < ticks; t++)
+			if(m_world.random() < rad_scale)
+				gain++;
+		actor->addNpcRadiation(gain);
+	}
+}
+
 void SinglePlayerMode::tick(double time_diff) {
+	updateNpcRadiation(time_diff);
 	for(int i = 0; i < pcCount(); i++)
 		if(const PlayableCharacter *p = pcAt(i))
 			if(SoldierRPG *rpg = soldierRPGForEntity(p->entityRef()))
@@ -7911,26 +8000,34 @@ void SinglePlayerMode::tick(double time_diff) {
 				continue;
 			}
 
-			// Glowing One radioactive aura (+1 rad every 2s to nearby organic non-ghoul allies)
-			if(!rpg.unconscious && hasTrait(rpg, "Glowing One")) {
-				rpg.glowing_aura_accum += time_diff;
-				if(rpg.glowing_aura_accum >= 2.0) {
-					int aticks = int(rpg.glowing_aura_accum / 2.0);
-					rpg.glowing_aura_accum -= double(aticks) * 2.0;
+			// Glowing One radioactive aura, BOS.exe 0x57cb90 (from the actor think 0x56c7aa, every
+			// 10000 ms of game time, first at once): a unit with the Glowing One trait
+			// (actor+0xd80 = stats+0x133) gives every unit within 10 tiles (0x421360, radius
+			// 10.0) that does not glow itself (vfunc 0x360 0x56cec0: Glowing One or radiation
+			// >= 400) 2.0 rads via vfunc 0x5e0 (0x57b4c0). 0x57b4c0 scales the amount by
+			// 1 - trunc(radResist / 100), so resistance below 100 % does not help (quirk kept).
+			// No side, race or robot test.
+			if(hasTrait(rpg, "Glowing One")) {
+				rpg.glowing_aura_accum -= time_diff;
+				while(rpg.glowing_aura_accum <= 0.0) {
+					rpg.glowing_aura_accum += 10.0;
 					for(const auto &ally_entry : client_it->second.pcs) {
 						if(ally_entry.entityRef() == actor->ref())
 							continue;
 						Actor *ally_actor = m_world.refEntity<Actor>(ally_entry.entityRef());
 						if(!ally_actor || ally_actor->isDead())
 							continue;
-						if(distance(actor->pos(), ally_actor->pos()) > 12.0f)
+						if(distance(actor->pos(), ally_actor->pos()) >
+						   10.0f * world_units_per_retail_tile)
 							continue;
 						SoldierRPG &ally_rpg = soldierRPG(ally_entry.character().name());
-						if(isRobotSoldier(ally_rpg, ally_actor) ||
-						   toLower(ally_rpg.race) == "ghoul" || ally_rpg.rad_resist_timer > 0.0)
+						if(hasTrait(ally_rpg, "Glowing One") || ally_rpg.radiation >= 400)
 							continue;
-						ally_rpg.radiation = min(1000, ally_rpg.radiation + aticks);
+						int gain = retailGlowingAuraRads(retailDerivedStats(ally_rpg).rad_resist);
+						ally_rpg.radiation = clamp(ally_rpg.radiation + gain, 0, 1000);
 					}
+					// Retail doses every unit, NPCs included (they keep their own radiation)
+					doseNpcsAround(*actor, 10.0f * world_units_per_retail_tile);
 				}
 			}
 
@@ -8355,6 +8452,46 @@ void SinglePlayerMode::tick(double time_diff) {
 						}
 					}
 				}
+			}
+		}
+	}
+
+	// Converted map trap zones under units outside the squad (the squad is handled in the PC
+	// loop above, with Light Step). Retail Trap::Think (BOS.exe 0x5cdf80) has no side check:
+	// a map mine goes off under any moving unit (Walk / Run / Climb), NPCs included.
+	{
+		std::set<int> squad_refs;
+		if(auto sq_it = m_clients.find(0); sq_it != m_clients.end())
+			for(const auto &pc_entry : sq_it->second.pcs)
+				squad_refs.insert(pc_entry.entityRef().index());
+		for(int n = 0; n < m_world.entityCount(); n++) {
+			Trigger *trigger = m_world.refEntity<Trigger>(n);
+			if(!trigger || trigger->classId() != TriggerClassId::trap_zone ||
+			   !trigger->isActive() || trigger->tag() == "PlayerMine")
+				continue;
+			FBox trap_box = trigger->boundingBox();
+			for(int k = 0; k < m_world.entityCount(); k++) {
+				Actor *unit = m_world.refEntity<Actor>(k);
+				if(!unit || unit->isDead() || squad_refs.count(unit->ref().index()))
+					continue;
+				auto act = unit->action();
+				bool moving = act == Action::walk || act == Action::run ||
+							  act == Action::climb_up || act == Action::climb_down;
+				if(!moving || !overlaps(unit->boundingBox(), trap_box))
+					continue;
+				int dmg = trigger->damage() > 0 ? trigger->damage() : 35;
+				if(!detonateRetailMapTrap(*trigger)) {
+					// knock-back away from the trap centre (a purely vertical force has no
+					// fall direction: GetHitOrder normalises its xz part)
+					float3 away = unit->pos() - trap_box.center();
+					away.y = 0.0f;
+					away = length(away) > 0.01f ? normalize(away) : float3(1.0f, 0.0f, 0.0f);
+					unit->onImpact(DamageType::explosive, float(dmg), away * 8.0f + float3(0, 4, 0),
+								   trigger->ref());
+				}
+				trigger->setActive(false);
+				m_detected_traps.erase(trigger->ref().index());
+				break;
 			}
 		}
 	}
@@ -8930,7 +9067,7 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 	int missing = max(0, max_hp - int(target->hitPoints()));
 	SoldierRPG *trpg = soldierRPGForEntity(target->ref());
 	int injuries = target->injuries();
-	bool crippled = (injuries & ~int(Actor::injury_winded)) != 0;
+	bool crippled = (injuries & ~int(Actor::injury_winded_any)) != 0;
 	bool needs = missing > 0 ||
 				 (doctor && ((trpg && (trpg->bandages > 0 || trpg->unconscious)) || crippled));
 	if(!needs)
@@ -8966,8 +9103,9 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 					  reason("healFull", "<thing> was fully healed.") :
 					  reason("heal", "<thing> was healed for <amount> hitpoints.", v);
 		} else {
-			// Critical failure (0x57a2b9): a random location 1..7 is injured, unless it
-			// already is (FreeFT has no injury for the torso/groin beyond Winded).
+			// Critical failure (0x57a2b9): a random slot 1..7 is injured by the injure vfunc
+			// 0x410 (0x54fa30), which fails if the slot is already set. Slot 6 is a second
+			// Winded slot (rules8: 1 and 6 both Winded), so it is injured like slot 1.
 			int loc = 1 + std::rand() % 7;
 			static const int loc_bits[8] = {0,
 											Actor::injury_winded,
@@ -8975,11 +9113,11 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 											Actor::injury_blinded,
 											Actor::injury_right_arm,
 											Actor::injury_left_arm,
-											0,
+											Actor::injury_winded2,
 											Actor::injury_left_leg};
 			int bit = loc_bits[loc];
-			bool injured = loc == 6 || (bit && !(injuries & bit));
-			if(bit && injured)
+			bool injured = !(injuries & bit);
+			if(injured)
 				target->addInjuries(bit);
 			msg = injured ? reason("healCriticalFail", "<location_string> was injured.", 0,
 								   combat_text::locationName("Humanoid", loc)) :
