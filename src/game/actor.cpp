@@ -1056,7 +1056,8 @@ int Actor::armorClass() const {
 		base_agi_ac = retailDerivedStats(*sheet).armor_class;
 	else if(!m_retail_unarmed.empty() &&
 			sscanf(m_retail_unarmed.c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) == 4)
-		base_agi_ac = max(0, agi); // converted NPC: AG from its retail Attributes (0x6088d0)
+		base_agi_ac = max(0, agi + retailRadiationPenalty(retailRadiationLevel(m_radiation)).special[5]);
+	// converted NPC: AG from its retail Attributes (0x6088d0), radiation AG penalty (0x57bb50)
 	return max(0, m_inventory.armour().proto().armor_class + m_bonus_ac + base_agi_ac);
 }
 

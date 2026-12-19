@@ -55,8 +55,15 @@ bool Actor::tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &tar
 
 bool Actor::retailNpcUnarmed(int &unarmed, int &str) const {
 	int xp = 0, agi = 0;
-	return !m_retail_unarmed.empty() &&
-		   sscanf(m_retail_unarmed.c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) == 4;
+	if(m_retail_unarmed.empty() ||
+	   sscanf(m_retail_unarmed.c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) != 4)
+		return false;
+	// Radiation ST / AG penalties (0x57bb50); Unarmed = 30 + 2 (ST + AG) + ...
+	auto pen = retailRadiationPenalty(retailRadiationLevel(m_radiation));
+	int new_str = max(1, str + pen.special[0]), new_agi = max(1, agi + pen.special[5]);
+	unarmed = clamp(unarmed + 2 * (new_str - str) + 2 * (new_agi - agi), 0, retail::skill_cap);
+	str = new_str;
+	return true;
 }
 
 const SoldierRPG *Actor::combatSheet() const {
@@ -93,10 +100,12 @@ const SoldierRPG *Actor::combatSheet() const {
 }
 
 bool Actor::retailNpcSkill(int skill, int &value) const {
-	return parseRetailSkills(m_retail_skills, skill, value);
+	auto pen = retailRadiationPenalty(retailRadiationLevel(m_radiation));
+	return parseRetailSkills(m_retail_skills, skill, value, pen.special);
 }
 
-bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value) {
+bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value,
+							  const int *special_delta) {
 	if(retail_skills.empty() || skill < 0 || skill >= (int)SkillId::count)
 		return false;
 	// "S P E C I A L tagmask bought0..17" (converter: retail Attributes)
@@ -109,6 +118,9 @@ bool Actor::parseRetailSkills(const string &retail_skills, int skill, int &value
 			return false;
 		p = end;
 	}
+	if(special_delta) // radiation level penalties (0x57bb50); SPECIAL stays >= 1
+		for(int i = 0; i < 7; i++)
+			v[i] = max(1, v[i] + special_delta[i]);
 	bool tagged = (u32(v[7]) >> skill) & 1;
 	value = clamp(retail::skillBase(skill, v) + (tagged ? retail::tag_bonus : 0) + v[8 + skill], 0,
 				  retail::skill_cap);
@@ -148,7 +160,7 @@ bool Actor::retailNpcPerception(int &per) const {
 	int v[2];
 	if(m_retail_skills.empty() || sscanf(m_retail_skills.c_str(), "%d %d", &v[0], &v[1]) != 2)
 		return false;
-	per = v[1];
+	per = max(1, v[1] + retailRadiationPenalty(retailRadiationLevel(m_radiation)).special[1]);
 	return true;
 }
 

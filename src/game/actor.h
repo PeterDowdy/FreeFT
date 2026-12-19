@@ -262,7 +262,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool retailNpcPerception(int &per) const;
 	// retail_skills = "S P E C I A L tagmask bought0..17 traits0 traits1": skill = 0x60f320 formula + 20 if
 	// tagged + bought points, clamped to 0..300
-	static bool parseRetailSkills(const string &retail_skills, int skill, int &value);
+	static bool parseRetailSkills(const string &retail_skills, int skill, int &value,
+								  const int *special_delta = nullptr);
 	// Retail trait bool of a converted NPC (BOS.exe trait order 0x8a42d0, stats+0x123+i)
 	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24,
 						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16;
