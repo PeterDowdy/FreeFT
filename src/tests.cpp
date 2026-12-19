@@ -6570,6 +6570,92 @@ static void testFin25ClimbCommandsCursor() {
 	printf("  PASS\n");
 }
 
+static void testFin26CommandQueueDelay() {
+	printf("Testing fin26 command queue, use / inventory commands while climbing, reaction delay "
+		   "(0x57669f), no-path move cursor...\n");
+	using namespace game;
+	// Retail LCG (0x7084b0), MSVC rand() from seed 1: 41, 18467, 6334
+	unsigned state = 1;
+	CHECK(retailRand15(state) == 41);
+	CHECK(retailRand15(state) == 18467);
+	CHECK(retailRand15(state) == 6334);
+	// draw(0, (15 - maxAP) * 0.04 + 0.1); run at once unless r > 0.07 (world+0x2c1)
+	CHECK(fabsf(retailCommandDelayMax(10) - 0.3f) < 1e-6f);
+	CHECK(fabsf(retailCommandDelayMax(5) - 0.5f) < 1e-6f);
+	CHECK(fabsf(retailCommandDelayMax(15) - 0.1f) < 1e-6f);
+	CHECK(retailCommandDelay(10, 0) == 0.0f);
+	CHECK(retailCommandDelay(10, 7000) == 0.0f);					 // 0.064: at once
+	CHECK(fabsf(retailCommandDelay(10, 8000) - 0.07324f) < 1e-4f); // delayed
+	CHECK(fabsf(retailCommandDelay(10, 32767) - 0.29999f) < 1e-4f);
+	CHECK(fabsf(retailCommandDelay(5, 32767) - 0.49998f) < 1e-4f);
+	CHECK(retailCommandDelay(13, 32767) > 0.0f);  // max 0.18
+	CHECK(retailCommandDelay(14, 32767) > 0.13f);  // max 0.14
+	CHECK(retailCommandDelay(14, 16000) == 0.0f);  // 0.068: at once
+	CHECK(retailCommandDelay(17, 32767) == 0.0f); // max 0.02: never
+	CHECK(retailCommandDelay(20, 32767) == 0.0f); // negative range
+	// queued commands with the delay: move 0, attack 2, pick up 3 / use 4, stances 8 / 9 / 10
+	CHECK(retailCommandDelayed(OrderTypeId::move));
+	CHECK(retailCommandDelayed(OrderTypeId::track));
+	CHECK(retailCommandDelayed(OrderTypeId::attack));
+	CHECK(retailCommandDelayed(OrderTypeId::interact));
+	CHECK(retailCommandDelayed(OrderTypeId::change_stance));
+	CHECK(!retailCommandDelayed(OrderTypeId::idle)); // Stop runs at once
+	CHECK(!retailCommandDelayed(OrderTypeId::drop_item));
+	CHECK(!retailCommandDelayed(OrderTypeId::equip_item));
+	CHECK(!retailCommandDelayed(OrderTypeId::unequip_item));
+	// command 4 (use, 0x548c40) is refused while climbing; command 3 (pick up) is not
+	CHECK(climbRefusesInteract(false));
+	CHECK(!climbRefusesInteract(true));
+	// commands 5 / 6 / 7 (drop / equip / unequip) run at once, the climb goes on
+	CHECK(climbRunsAtOnce(OrderTypeId::drop_item));
+	CHECK(climbRunsAtOnce(OrderTypeId::equip_item));
+	CHECK(climbRunsAtOnce(OrderTypeId::unequip_item));
+	CHECK(!climbRunsAtOnce(OrderTypeId::transfer_item));
+	CHECK(!climbRunsAtOnce(OrderTypeId::move));
+	// no path to the cursor point: no number, unreachable (0x55aff0 returns -1)
+	CHECK(retailMoveCursorAP(10.0f, 3.0f, false) == -1);
+	CHECK(retailMoveCursorAP(10.0f, 0.0f, false) == -1);
+	CHECK(retailMoveCursorAP(10.0f, 3.0f, true) == 4);
+	g_passed++;
+	printf("  PASS\n");
+}
+
+static void testFin27ArmourSentryCommands() {
+	printf("Testing fin27 armour swap / inventory commands at once, SentryAI target clearing "
+		   "(0x576c8a), re-attack outside the queue...\n");
+	using namespace game;
+	// The dispatcher's [esp+0x13] flag: commands 0 (move), 3 (pick up), 4 (use), 0x16, 0x17
+	// clear the SentryAI's current and commanded targets (0x2c4 = 0x53edb0); attack (2) sets a
+	// new commanded target (0x2e0); Stop (1), stances, inventory commands keep them
+	CHECK(commandClearsSentryTargets(OrderTypeId::move));
+	CHECK(commandClearsSentryTargets(OrderTypeId::track));
+	CHECK(commandClearsSentryTargets(OrderTypeId::interact));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::idle));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::attack));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::change_stance));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::drop_item));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::equip_item));
+	CHECK(!commandClearsSentryTargets(OrderTypeId::unequip_item));
+	// drop / equip / unequip (armour included) run at once, never queued nor delayed
+	CHECK(climbRunsAtOnce(OrderTypeId::equip_item) && climbRunsAtOnce(OrderTypeId::unequip_item));
+	CHECK(!retailCommandDelayed(OrderTypeId::equip_item));
+	// the unit's own orders (the SentryAI re-attack 0x53df00 -> 0x54a980) are marked, runtime
+	// only: a clone keeps the mark, the network / save stream does not carry it
+	MoveOrder move(int3(1, 2, 3), false);
+	CHECK(!move.m_unit_order);
+	move.m_unit_order = true;
+	move.m_ap_reserve = 2.5f;
+	POrder copy(move.clone());
+	CHECK(copy->m_unit_order);
+	auto saver = memorySaver();
+	move.save(saver);
+	vector<char> bytes(saver.data().begin(), saver.data().end());
+	auto loader = memoryLoader(bytes);
+	MoveOrder loaded(loader);
+	CHECK(!loaded.m_unit_order && loaded.m_ap_reserve == 2.5f && loaded.m_target_pos == int3(1, 2, 3));
+	g_passed++;
+	printf("  PASS\n");
+}
 static void testUi27CreatorTraitSpecial() {
 	printf("Testing ui27 creator trait SPECIAL (0x60ba20, 0x60a960, 0x6080c0 / 0x6088d0)...\n");
 	using namespace game;
@@ -6854,6 +6940,8 @@ int main() {
 	testUi26ChrDialogAndPremadeSpecial();
 	testUi26RetailFontMetrics();
 	testFin25ClimbCommandsCursor();
+	testFin26CommandQueueDelay();
+	testFin27ArmourSentryCommands();
 	testUi27CreatorTraitSpecial();
 	testUi27ChrListAndTextCentring();
 

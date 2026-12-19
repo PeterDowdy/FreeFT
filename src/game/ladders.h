@@ -113,5 +113,23 @@ bool climbCancelledBy(Maybe<OrderTypeId> next);
 // fin25: an attack (command 2, 0x546760) and a stance change (commands 8 / 9 / 10 and 0x546100's
 // stance prefix via 0x5464d0) are refused while the unit climbs (0x378); the climb goes on.
 bool climbRefusesOrder(OrderTypeId);
+// fin26: retail command 4 (0x548c40) is "use / activate" (0x549120: open a door or a
+// container, loot a body ("friendLoot"), use an item on the target; "activate" AP via 0x570400):
+// FreeFT's InteractOrder in mode normal / use_item (no mode: a target that is not an item). It is
+// refused while the unit climbs (0x378, result 0x20), like an attack. Command 3 (0x546560 ->
+// vfunc 0x48c = 0x55df60, "pickup") is the pick-up: it approaches (0x546100) and is not refused.
+bool climbRefusesInteract(bool pickup);
+// fin26: the inventory commands 5 (drop, 0x557350), 6 (equip, 0x555b50 via 0x514 / 0x4d4) and 7
+// (unequip, 0x555ac0) are run at once by the dispatcher (no queue, no reaction delay) and never
+// test 0x378 nor touch the path: a climbing unit drops / equips / unequips at once and the climb
+// goes on. FreeFT: DropItemOrder / EquipItemOrder / UnequipItemOrder.
+bool climbRunsAtOnce(OrderTypeId);
+// fin26: orders that are retail queued commands with the reaction delay (move 0, attack 2, pick up
+// 3, use 4, stances 8 / 9 / 10; combat_rules.h retailCommandDelay)
+bool retailCommandDelayed(OrderTypeId);
+// fin27: commands after which the dispatcher clears the SentryAI's current and commanded targets
+// (flag [esp+0x13] set by commands 0 move, 3 pick up, 4 use, 0x16 use item on, 0x17 use skill on;
+// 0x576c8a -> brain 0x108 (SentryAI) -> 0x2c4 = 0x53edb0). FreeFT: move, track, interact.
+bool commandClearsSentryTargets(OrderTypeId);
 
 }

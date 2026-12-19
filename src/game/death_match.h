@@ -247,6 +247,9 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// (chem / drink stages, withdrawal, overdose counter; retail keeps them on the unit's stats,
 	// the same unit code in MP). Null when the unit has none; Actor::combatSheet returns it.
 	const SoldierRPG *mpLiveSheet(EntityRef) const;
+	// fin26: a player's attack command dropped from the unit's queue before it ran (retail
+	// 0x545a10; retail only charges an attack when it runs): CTB AP paid by payCtbAP come back
+	void refundCtbAttackAP(EntityRef actor_ref, const Order &order);
 	// Max HP change of the live sheet's effects against the plain sheet (0 without effects)
 	int mpEffectMaxHPDelta(EntityRef) const;
 	// Player-set traps a client knows about: its own side's and those its units detected

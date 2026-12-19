@@ -148,6 +148,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	using ThinkingEntity::setOrder;
 	bool setOrder(POrder &&, bool force = false) override;
+	// fin26: an order the unit gives itself (an approach move before its attack / use, the CTB
+	// persistent attack): not a player command, so no queue emptying and no reaction delay
+	bool setInternalOrder(POrder &&);
+	// fin26: seconds left of the retail command reaction delay (+0x104b), 0 when none is pending
+	float commandDelay() const { return m_command_delay; }
+	bool holdsFollowingOrders() const override;
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source) override;
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source, float dr_mod,
 				  float armor_bypass = 0.0f);
@@ -524,6 +530,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void nextFrame() override;
 
 	void updateArmour();
+	void copyUnitState(const Actor &);
+	void takeOverFrom(Entity &old) override;
 
 	void lookAt(const float3 &pos, bool at_once = false);
 
@@ -617,6 +625,13 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const WeaponProto *m_kick_override = nullptr;
 	SpriteColors m_colors;
 	bool m_retail_run = true;
+	// fin26: retail command reaction delay left (+0x104b, kept as time left; replicated)
+	float m_command_delay = 0.0f;
+	bool m_internal_order = false;
+	void emptyCommandQueue();
+	void refundAttackCommand(const AttackOrder &);
+	void rollCommandDelay();
+	bool runInventoryCommandNow(const Order &);
 };
 
 }

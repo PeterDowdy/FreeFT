@@ -3876,7 +3876,7 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 								   bool plant, bool &caught) {
 	caught = false;
 	SoldierRPG *rpg = thief ? soldierRPGForEntity(thief->ref()) : nullptr;
-	// 0x55998c / 0x55999f: the thief must be alive and not climbing
+	// 0x55998c: the thief must be alive (0x55999f, not climbing: after the AP, below)
 	if(!rpg || !victim || thief->isDead() || rpg->unconscious || victim->isDead() ||
 	   victim->isDying())
 		return "";
@@ -3889,6 +3889,10 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 		return "";
 	// 0x5753c5: the "steal" ActionTypes AP, paid before every move
 	if(!chargeSkillAP(*rpg, int(SkillId::steal)))
+		return "";
+	// fin27: 0x559920 refuses a climbing thief (0x378, result 0x20) after the dispatcher has
+	// paid the AP (commands 0x18 / 0x19: 0x570400 first): nothing moves, the AP stay spent
+	if(thief->isClimbing())
 		return "";
 	Item item = stale ? Item() : src[inv_idx].item;
 	count = stale ? 0 : clamp(count, 1, src[inv_idx].count);
@@ -4576,6 +4580,12 @@ void SinglePlayerMode::setAutoAttack(EntityRef attacker, EntityRef target,
 	}
 }
 
+void SinglePlayerMode::clearSentryTargets(EntityRef unit) {
+	m_auto_attacks.erase(unit);
+	if(SoldierRPG *rpg = soldierRPGForEntity(unit))
+		rpg->sentry_target = EntityRef();
+}
+
 void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 	if(combatMode() != CombatMode::ctb) {
 		m_auto_attacks.clear();
@@ -4612,8 +4622,12 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			++it;
 			continue;
 		}
-		if(ord && *ord != OrderTypeId::idle) {
-			it = m_auto_attacks.erase(it); // the player gave another order
+		// (fin26: or one waiting out its reaction delay). fin27: the commanded target stays: only
+		// a move / pick-up / use command or a new attack replaces it (Actor::setOrder ->
+		// clearSentryTargets); the re-attack waits while the unit does something else (a stance
+		// change, an order after Stop, ...)
+		if((ord && *ord != OrderTypeId::idle) || actor->hasPendingOrders()) {
+			++it;
 			continue;
 		}
 		const auto &inv = actor->inventory();
@@ -4630,7 +4644,9 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			rpg->ap = max(0.0f, rpg->ap - aa.ap_cost);
 			auto *order = new AttackOrder(aa.mode, aa.target);
 			order->m_kick_special = aa.kick_special;
-			m_world.sendOrder(order, it->first);
+			// fin26: the persistent attack is the unit's own re-attack, not a new command (no
+			// queue emptying, no reaction delay)
+			actor->setInternalOrder(POrder(order));
 			aa.issued = true;
 			aa.wait = 0.0;
 		}
@@ -9648,7 +9664,8 @@ void SinglePlayerMode::tick(double time_diff) {
 			int my_slot = is_active ? 0 : follow_slot++;
 			SoldierRPG &rpg = soldierRPG(p->character().name());
 			// (the SentryAI think also runs during its own walk-up, 0x53e58d)
-			if(rpg.in_vehicle || rpg.unconscious ||
+			// (fin26: a command waiting out its reaction delay keeps the unit busy too)
+			if(rpg.in_vehicle || rpg.unconscious || actor->hasPendingOrders() ||
 			   (actor->currentOrder() != OrderTypeId::idle && !actor->isSentryWalkUp()))
 				continue;
 

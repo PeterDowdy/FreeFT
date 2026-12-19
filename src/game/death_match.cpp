@@ -4214,6 +4214,19 @@ int mpNaturalHealRate(const SoldierRPG &sheet, int rads) {
 	return retailDerivedStats(rated).heal_rate + pen.heal_rate;
 }
 
+void DeathMatchServer::refundCtbAttackAP(EntityRef actor_ref, const Order &order) {
+	if(m_turn_based || order.typeId() != OrderTypeId::attack)
+		return;
+	const Actor *actor = m_world.refEntity<Actor>(actor_ref);
+	auto it = m_ctb_ap.find(actor_ref);
+	if(!actor || it == m_ctb_ap.end())
+		return;
+	const auto &attack = static_cast<const AttackOrder &>(order);
+	Weapon weapon = actor->inventory().weapon();
+	AttackMode mode = attack.m_mode ? *attack.m_mode : AttackMode::single;
+	it->second = min(ctbMaxAP(*actor), it->second + float(weapon.proto().apCost(mode)));
+}
+
 bool DeathMatchServer::payCtbAP(int client_id, EntityRef actor_ref, const Order &order) {
 	if(order.typeId() != OrderTypeId::attack)
 		return true; // CTB movement is free (Manual p.29)

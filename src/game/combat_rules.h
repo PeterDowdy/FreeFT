@@ -917,7 +917,26 @@ RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float res
 // counted. It returns -1 when cost > AP (no number; the cursor's +0x1d9 "reachable" flag is
 // cleared) or there is no path, else int(AP) - int(AP - cost): the whole AP the move uses up
 // (the number is drawn when > 0). `move_cost` is the path's AP at that factor
-// (SinglePlayerMode::movementAPCost with climb = the unit's isClimbing()).
-int retailMoveCursorAP(float ap, float move_cost);
+// (SinglePlayerMode::movementAPCost with climb = the unit's isClimbing()). fin26: `has_path`
+// false (no path to the point) gives -1 whatever the cost, where FreeFT showed the straight line's.
+int retailMoveCursorAP(float ap, float move_cost, bool has_path = true);
+
+// fin26: the reaction delay before a new command runs (actor dispatcher 0x5747e0, label
+// 0x57669f, after commands 0 move, 2 attack, 3 pick up, 4 use, 8 / 9 / 10 stances (8 / 9 only
+// when the stance is allowed), 0x16, 0x17). When no delay is pending (+0x104b <= 0):
+//   r = draw(0, (15 - maxAP) * 0.04 + 0.1)   (0x80a724, 0x7ff0c8; maxAP = int stat +0xcae)
+// with the world's RNG (0x505b00 -> 0x7084b0: x = x * 0x343fd + 0x269ec3, rand15 = x >> 16 &
+// 0x7fff, draw = min + (max - min) * rand15 * 3.0518e-5 (0x808bb0)). r > 0.07 (world+0x2c1, the
+// constant world frame) sets +0x104b = world time + r; otherwise the queue's first command runs
+// at once (0x545a80). A pending delay is not rolled again: the new command waits for it. The
+// actor's frame update (0x56c63a) runs the queue's first command when the time is past +0x104b;
+// a finished command never starts the next one while a delay is pending (0x542feb). Stop
+// (command 1) and the inventory commands (5 drop, 6 equip, 7 unequip) run at once and leave a
+// pending delay as it is. Returns the delay in seconds, 0 = at once.
+constexpr float retail_world_frame_seconds = 0.07f; // world+0x2c1 (set to 0x3d8f5c29 at 0x504701)
+float retailCommandDelayMax(int max_ap);
+float retailCommandDelay(int max_ap, int rand15);
+// One step of the retail LCG (0x7084b0): returns rand15 (0 .. 32767)
+int retailRand15(unsigned &state);
 
 }

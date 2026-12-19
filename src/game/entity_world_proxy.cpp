@@ -113,6 +113,8 @@ double EntityWorldProxy::currentTime() const { return m_world ? m_world->current
 
 float EntityWorldProxy::random() const { return m_world ? m_world->random() : 0.0f; }
 
+int EntityWorldProxy::retailRand15() const { return m_world ? m_world->retailRand15() : 0; }
+
 bool EntityWorldProxy::isClient() const { return m_world && m_world->isClient(); }
 
 bool EntityWorldProxy::isServer() const { return m_world && m_world->isServer(); }

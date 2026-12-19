@@ -3,6 +3,7 @@
 
 #include "game/world.h"
 #include "game/retail_light.h"
+#include "game/combat_rules.h"
 #include "game/actor.h"
 #include "game/brain.h"
 #include "game/turret.h"
@@ -70,6 +71,8 @@ World::World(string map_name, Mode mode)
 World::~World() {}
 
 float World::random() { return frand(); }
+
+int World::retailRand15() { return game::retailRand15(m_retail_rng); }
 
 void World::updateNaviMap(bool full_recompute) {
 	//TODO: what about static entities that are added during the game?
@@ -205,9 +208,14 @@ void World::simulate(double time_diff) {
 		int old_uid = -1;
 
 		if(index != -1) {
-			const Entity *entity = m_entity_map[index].ptr;
-			if(entity)
+			Entity *entity = m_entity_map[index].ptr;
+			if(entity) {
 				old_uid = entity->m_unique_id;
+				// fin27: the replacement takes over what the old entity did meanwhile (an armour
+				// swap keeps the running move, Actor::takeOverFrom)
+				if(pair.first.get())
+					pair.first.get()->takeOverFrom(*entity);
+			}
 			m_entity_map.remove(index);
 		}
 

@@ -943,12 +943,31 @@ RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float res
 	return out;
 }
 
-int retailMoveCursorAP(float ap, float move_cost) {
+int retailMoveCursorAP(float ap, float move_cost, bool has_path) {
+	if(!has_path)
+		return -1;
 	float cost = move_cost + 0.01f; // 0x809548
 	if(!(cost <= ap))
 		return -1;
 	// __ftol truncates; both values are >= 0 here
 	return int(ap) - int(ap - cost);
+}
+
+float retailCommandDelayMax(int max_ap) { return float(15 - max_ap) * 0.04f + 0.1f; }
+
+float retailCommandDelay(int max_ap, int rand15) {
+	// 0x7084b0 on the x87 stack: min + (max - min) * (rand15 * 3.0518e-5f), compared (x87) with
+	// the float 0.07 and stored as a float
+	double hi = retailCommandDelayMax(max_ap);
+	double r = hi * (double(rand15) * double(3.0518000130541623e-05f));
+	if(!(r > double(retail_world_frame_seconds)))
+		return 0.0f;
+	return float(r);
+}
+
+int retailRand15(unsigned &state) {
+	state = state * 0x343fdu + 0x269ec3u;
+	return int((state >> 16) & 0x7fff);
 }
 
 }
