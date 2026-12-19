@@ -95,6 +95,7 @@ const SoldierRPG *Actor::combatSheet() const {
 		c.rpg.perks = def->perks;
 		c.rpg.traits = def->traits;
 		c.rpg.race = def->race;
+		c.rpg.tag_skills = def->tag_skills;
 		it = cache.insert_or_assign(def, std::move(c)).first;
 	}
 	return &it->second.rpg;

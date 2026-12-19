@@ -108,6 +108,16 @@ class Controller {
 	void drawMerchantModal(Canvas2D &) const;
 	void drawWorldMapModal(Canvas2D &) const;
 	void drawCharSheetModal(Canvas2D &) const;
+	// MP character screen (retail panel 3 in a net game): level-up spending on the server's
+	// sheet; DONE sends the steps (0x467900 -> 0x634aa0), CANCEL drops them
+	void drawMpCharSheet(Canvas2D &) const;
+	bool handleMpCharSheetClick(float2 mpos);
+	struct MpLevelUpStep {
+		int kind = 0, skill = -1;
+		string perk;
+	};
+	vector<MpLevelUpStep> m_mp_levelup;
+	int m_mp_perk_scroll = 0;
 	void drawCharCreateModal(Canvas2D &) const;
 	void drawEncounterPromptModal(Canvas2D &) const;
 	void drawSaveSlotsModal(Canvas2D &) const;
@@ -412,6 +422,12 @@ class Controller {
 	} m_loot_drag;
 	// The loot screen shows the squad vehicle's trunk (INV of a soldier in the vehicle)
 	bool m_loot_vehicle = false;
+	// The loot screen is the steal window (WSteal): a living unit's backpack, one stack per move
+	bool m_loot_steal = false;
+	// MP: the server's caught counter when the steal window opened (caught closes it)
+	int m_steal_caught_seen = 0;
+	// Opens the steal window on `victim` (SP and MP)
+	void openStealWindow(game::EntityRef victim);
 
 	// Scrollable combat / event log ticker & bottom-left CRT isometric radar toggle
 	std::deque<string> m_combat_log;

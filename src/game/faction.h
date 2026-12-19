@@ -37,6 +37,8 @@ class FactionRelations {
 	int factionOf(int team) const;
 	// Lower of the two alignment directions (retail: hostile if either side is negative).
 	int alignment(int team1, int team2) const;
+	// One-way alignment of `team` towards `towards` (10 for the same team).
+	int oneWayAlignment(int team, int towards) const;
 
 	// True if actors of faction `self` should attack actors of faction `other`.
 	bool hostile(int self, int other) const;

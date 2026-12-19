@@ -3285,88 +3285,110 @@ SinglePlayerMode::worldMapEncounterRoll(float2 pos, float speed, bool explorer,
 	return out;
 }
 
-bool SinglePlayerMode::tryStealNearby() {
-	if(!m_pc)
-		return false;
-	Actor *pc_actor = m_world.refEntity<Actor>(m_pc->entityRef());
-	SoldierRPG *rpg = activeSoldierRPG();
-	if(!pc_actor || pc_actor->isDead() || !rpg || rpg->unconscious)
-		return false;
-
-	int steal_score = rpg->agi * 3 + max(rpg->skills[(int)SkillId::steal], rpg->skills[(int)SkillId::sneak]);
-	if(hasPerkName(*rpg, "Master Thief"))
-		steal_score += 15;
-	if(hasPerkName(*rpg, "Pickpocket"))
-		steal_score += 25;
-	if(hasPerkName(*rpg, "Harmless"))
-		steal_score += 15;
-	if(hasPerkName(*rpg, "Divine Favor"))
-		steal_score += 10;
-
-	Actor *best_npc = nullptr;
-	float best_npc_dist = 16.0f;
-	for(int n = 0; n < m_world.entityCount(); n++) {
-		Actor *a = m_world.refEntity<Actor>(n);
-		if(!a || a->isDead() || a->isDying() || isValidIndex(findPC(a->ref())))
-			continue;
-		float d = distance(pc_actor->pos(), a->pos());
-		if(d <= best_npc_dist) {
-			best_npc_dist = d;
-			best_npc = a;
-		}
+int SinglePlayerMode::stealDifficulty(const Actor &thief, const SoldierRPG &trpg,
+									 bool thief_sneaking, const Actor &victim,
+									 const SoldierRPG *vrpg, bool victim_out, const Item &item,
+									 int stack_count) {
+	RetailStealParams p;
+	if(vrpg) {
+		p.victim_per = vrpg->per;
+		p.victim_steal = vrpg->skills[(int)SkillId::steal];
+	} else {
+		int per = 5, steal = 0;
+		if(victim.retailNpcPerception(per))
+			p.victim_per = per;
+		if(victim.retailNpcSkill((int)SkillId::steal, steal))
+			p.victim_steal = steal;
 	}
-
-	if(best_npc) {
-		if(m_stolen_npcs.count(best_npc->ref().index()) > 0) {
-			pushToast("Target's pockets are already empty.");
-			return false;
-		}
-		float chance = clamp(float(steal_score + (rpg->sneaking ? 15 : 0)), 10.0f, 95.0f);
-		if(m_world.random() * 100.0f < chance) {
-			ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
-			const ActorInventory &tinv = best_npc->inventory();
-			string stolen_label;
-			bool backpack_full = false;
-			for(int i = 0; i < tinv.size(); i++) {
-				const auto &entry = tinv[i];
-				if(!entry.item.isDummy() && entry.count > 0) {
-					Item stolen_item = entry.item;
-					if(pc_inv.add(stolen_item, 1) == -1) {
-						backpack_full = true;
-						break;
-					}
-					stolen_label = stolen_item.name().empty() ? stolen_item.id() : stolen_item.name();
-					const_cast<ActorInventory &>(tinv).remove(i, 1);
-					break;
-				}
-			}
-			if(backpack_full) {
-				pushToast("Inventory full! Cannot steal item.");
-				return false;
-			}
-			m_stolen_npcs.insert(best_npc->ref().index());
-			if(stolen_label.empty()) {
-				pushToast("Target's pockets are already empty.");
-				return false;
-			}
-			// Retail awards Steal XP (15) only on the branch where taking the item fails
-			// (BOS.exe 0x55a60b); a successful steal gives none.
-			pushToast("Stole " + stolen_label + "!");
-			return true;
-		}
-
-		if(best_npc->factionId() == 0) {
-			best_npc->setFactionId(1);
-			best_npc->attachAI<ActorBrain>(&m_world);
-		}
-		best_npc->setOrder(POrder(new AttackOrder(none, pc_actor->ref())), true);
-		pushToast("Caught stealing! Target alerted!");
-		return false;
+	p.pickpocket = hasPerkName(trpg, "Pickpocket");
+	p.stack_count = stack_count;
+	p.stack_weight = item.weight() * float(stack_count);
+	// thief -> victim against the victim's facing (+0x8e); >= 90 degrees: it faces the thief
+	float3 to_victim = victim.boundingBox().center() - thief.boundingBox().center();
+	float2 to_xz(to_victim.x, to_victim.z);
+	if(length(to_xz) > 0.001f) {
+		float2 fwd = victim.dir();
+		float c = clamp(dot(fwd, to_xz / length(to_xz)) / max(length(fwd), 0.001f), -1.0f, 1.0f);
+		p.facing_angle = std::acos(c) * 180.0f / 3.14159265f;
 	}
+	p.thief_sneaking = thief_sneaking;
+	p.victim_out = victim_out;
+	// vfunc 0x380: the Fall / Fallen / Getup animations (FreeFT: the get-hit fall order)
+	p.victim_knocked_down = victim.currentOrder() == OrderTypeId::get_hit;
+	return retailStealDifficulty(p);
+}
 
-	// Retail Steal works on characters only; FreeFT's container "pilfering" was removed.
-	pushToast("Nothing nearby to steal from.");
-	return false;
+string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int count,
+								   bool plant, bool &caught) {
+	caught = false;
+	SoldierRPG *rpg = thief ? soldierRPGForEntity(thief->ref()) : nullptr;
+	// 0x55998c / 0x55999f: the thief must be alive and not climbing
+	if(!rpg || !victim || thief->isDead() || rpg->unconscious || victim->isDead() ||
+	   victim->isDying())
+		return "";
+	auto &src = const_cast<ActorInventory &>((plant ? thief : victim)->inventory());
+	auto &dst = const_cast<ActorInventory &>((plant ? victim : thief)->inventory());
+	if(!src.isValidId(inv_idx) || src[inv_idx].item.isDummy() || src[inv_idx].count <= 0)
+		return "";
+	// 0x5753c5: the "steal" ActionTypes AP, paid before every move
+	if(!chargeSkillAP(*rpg, int(SkillId::steal)))
+		return "";
+	Item item = src[inv_idx].item;
+	count = clamp(count, 1, src[inv_idx].count);
+	SoldierRPG *vrpg = soldierRPGForEntity(victim->ref());
+	int difficulty = stealDifficulty(*thief, *rpg, rpg->sneaking, *victim, vrpg,
+									 vrpg && vrpg->unconscious, item, src[inv_idx].count);
+	string thief_name = combat_text::actorName(thief);
+	auto line = [&](const char *key, const char *fallback) {
+		string text = locale::get(key, fallback);
+		for(size_t pos; (pos = text.find("<user>")) != string::npos;)
+			text.replace(pos, 6, thief_name);
+		return text;
+	};
+	// 0x559e18: a unit of the thief's own player (a squad member) is never caught
+	bool same_player = isValidIndex(findPC(victim->ref()));
+	int roll = (std::rand() & 0x7fff) % 100;
+	if(!same_player && !retailStealSucceeds(rpg->skills[(int)SkillId::steal], difficulty, roll)) {
+		caught = true;
+		// 0x559e90: a sneaking thief is revealed
+		if(rpg->sneaking) {
+			rpg->sneaking = false;
+			pushToast(line("log_sneakRevealed", "<user> has been detected."));
+		}
+		// 0x559f1f: Bluff Master talks the thief out of it with a charisma roll
+		bool bluffed = hasPerkName(*rpg, "Bluff Master") &&
+					   retailBluffMasterRoll(rpg->cha, std::rand() & 0x7fff);
+		if(!bluffed) {
+			// 0x559fe6: the caughtThief AI event at the victim
+			if(auto *brain = dynamic_cast<ActorBrain *>(victim->AI()))
+				brain->raiseEvent(AIEvent::caught_thief, thief->ref());
+			// 0x55a29e -> 0x502200(thief, victim, 5): the victim team's alignment towards the
+			// squad's team drops (human thief, AI victim)
+			const auto &rel = m_world.factions();
+			if(rel.isValid()) {
+				Maybe<int> team = victim->retailTeam() >= 0 ? Maybe<int>(victim->retailTeam()) :
+															  rel.teamOf(victim->factionId());
+				if(team && *team != rel.squadTeam())
+					m_world.setTeamAlignment(
+						*team, rel.squadTeam(),
+						retailStealCaughtAlignment(rel.oneWayAlignment(*team, rel.squadTeam())));
+			} else if(victim->factionId() < 0 && victim->factionId() != neutral_faction_id) {
+				victim->setFactionId(1); // legacy maps: the victim turns hostile
+				victim->attachAI<ActorBrain>(&m_world);
+			}
+		}
+		return line("log_stealCaught", "<user> was caught stealing.");
+	}
+	// 0x55a442..0x55a5eb: take the stack from the source, give it to the target; if the target
+	// cannot take it, it goes back to the source
+	src.remove(inv_idx, count);
+	if(dst.add(item, count) == -1) {
+		src.add(item, count);
+		return "Inventory full.";
+	}
+	thief->replicate();
+	victim->replicate();
+	return "";
 }
 
 bool SinglePlayerMode::isTrapDetected(EntityRef ref) const {
@@ -9147,7 +9169,12 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 	if(!rpg || !target || target->isDead())
 		return "";
 	bool doctor = skill_id == int(SkillId::doctor);
-	if(!doctor && skill_id != int(SkillId::first_aid))
+	// Repair on a unit (0x579a0b): only a non-living one (robots); it then takes the First Aid
+	// path with the Repair skill and a repair item (log_repairRequiresItem, 0x57b12f)
+	bool repair = skill_id == int(SkillId::repair);
+	if(!doctor && !repair && skill_id != int(SkillId::first_aid))
+		return "";
+	if(repair && target->isOrganic())
 		return "";
 	string user = combat_text::actorName(medic), thing = combat_text::actorName(target);
 	auto reason = [&](const char *key, const char *fallback, int amount = 0,
@@ -9180,11 +9207,15 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 	if(!doctor && trpg && trpg->bandages >= 3)
 		return reason("healBandaged", "<thing> is fully Bandaged.");
 	// Retail: the kit must be in a hand (0x548474); else "requires a Firstaid item."
-	if(!consumeSkillKitUse(medic, *rpg, skill_id))
-		return doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
+	if(repair ? !useToolCharge(medic, *rpg, "repair") : !consumeSkillKitUse(medic, *rpg, skill_id))
+		return repair ? reason("repairRequiresItem", "<user> requires a repair item.") :
+			   doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
 						reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
 
 	int skill = rpg->skills[skill_id];
+	// 0x579adc: the target's Tight Nuts trait (actor+0xd87) halves the Repair skill
+	if(repair)
+		skill = retailRepairSkill(skill, trpg && retailHasTrait(*trpg, "Tight Nuts"));
 	int healer = retailPerkRank(*rpg, "Healer");
 	int heal_rate = trpg ? retailDerivedStats(*trpg).heal_rate : 1;
 	auto rand01 = [] { return float((std::rand() & 0x7fff) + 1) * (1.0f / 32768.0f); };

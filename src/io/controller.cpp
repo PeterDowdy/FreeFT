@@ -1625,7 +1625,8 @@ void Controller::trySwapActiveWeapon(Actor *actor) {
 // refills from the backpack when it runs out).
 void Controller::useHandItem(Actor *actor, int hand) {
 	auto *sp = singlePlayerMode();
-	if(!sp || !actor || actor->isDead() || hand < 0 || hand >= ActorInventory::num_hands)
+	auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+	if((!sp && !dmc) || !actor || actor->isDead() || hand < 0 || hand >= ActorInventory::num_hands)
 		return;
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	if(inv.handEmpty(hand))
@@ -1645,6 +1646,11 @@ void Controller::useHandItem(Actor *actor, int hand) {
 			beginSkilldexSkill(row);
 			return;
 		}
+	}
+	if(dmc) {
+		// MP: the server uses the item (traps, detonator, stimpak; DeathMatchServer::useMpHandItem)
+		dmc->sendUseHandItem(actor->ref(), hand);
+		return;
 	}
 	int count = inv.handCount(hand);
 	inv.unequipHand(hand);
@@ -1681,9 +1687,12 @@ bool Controller::isBunkerMap() const {
 }
 
 void Controller::openHubModal(HubModal modal) {
-	// MP: only the Skilldex (the server runs the skills)
+	// MP: only the Skilldex (the server runs the skills), the steal window and the character
+	// sheet
 	if(!singlePlayerMode() &&
-	   !(modal == HubModal::skilldex && dynamic_cast<DeathMatchClient *>(m_game_mode)))
+	   !((modal == HubModal::skilldex || modal == HubModal::char_sheet ||
+		  (modal == HubModal::loot_transfer && m_loot_steal)) &&
+		 dynamic_cast<DeathMatchClient *>(m_game_mode)))
 		return;
 	m_dialogue_open = false;
 	m_pipboy_is_premission = false;
@@ -1701,7 +1710,10 @@ void Controller::openHubModal(HubModal modal) {
 	if(modal == HubModal::recruit) {
 		m_recruit_scroll = 0;
 	}
-	if(modal == HubModal::char_sheet) {
+	if(modal == HubModal::char_sheet && !singlePlayerMode()) {
+		m_mp_levelup.clear();
+		m_mp_perk_scroll = 0;
+	} else if(modal == HubModal::char_sheet) {
 		m_perk_scroll = 0;
 		m_charsheet_tab = 0;
 		snapshotCharSheetSkills();
@@ -1803,6 +1815,17 @@ void Controller::openHubModal(HubModal modal) {
 	}
 }
 
+void Controller::openStealWindow(EntityRef victim) {
+	m_loot_target_ref = victim;
+	m_loot_vehicle = false;
+	m_loot_steal = true;
+	if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode))
+		m_steal_caught_seen = dmc->stealCaughtCount();
+	openHubModal(HubModal::loot_transfer);
+	if(m_hub_modal != HubModal::loot_transfer)
+		m_loot_steal = false;
+}
+
 void Controller::closeHubModal() {
 	m_hub_modal = HubModal::none;
 	m_barter_drag = {};
@@ -1820,6 +1843,7 @@ void Controller::closeHubModal() {
 	m_loot_target_ref = EntityRef();
 	m_loot_left_focus = false;
 	m_loot_vehicle = false;
+	m_loot_steal = false;
 }
 
 void Controller::snapshotCharSheetSkills() {
@@ -1943,7 +1967,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	}
 
 	auto *sp = singlePlayerMode();
-	if(!sp) {
+	// MP: the steal window and the character sheet (level-up spending) also run on a client
+	bool mp_modal = !sp && ((m_hub_modal == HubModal::loot_transfer && m_loot_steal) ||
+							m_hub_modal == HubModal::char_sheet);
+	if(!sp && !mp_modal) {
 		closeHubModal();
 		return;
 	}
@@ -2378,6 +2405,18 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				}
 			}
 		}
+	} else if(m_hub_modal == HubModal::char_sheet && !sp) {
+		if(event.keyDown('l') || event.keyDown('c')) {
+			closeHubModal();
+			return;
+		}
+		if(event.keyDown(InputKey::up) || (event.isMouseOverEvent() && event.mouseWheel() > 0))
+			m_mp_perk_scroll = max(0, m_mp_perk_scroll - 1);
+		if(event.keyDown(InputKey::down) || (event.isMouseOverEvent() && event.mouseWheel() < 0))
+			m_mp_perk_scroll++;
+		if(event.mouseButtonDown(InputButton::left))
+			handleMpCharSheetClick(float2(m_last_mouse_pos));
+		return;
 	} else if(m_hub_modal == HubModal::char_sheet) {
 		if(event.keyDown('l') || event.keyDown('c')) {
 			closeHubModal();
@@ -2835,12 +2874,30 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		bool vehicle = m_loot_vehicle && sp && sp->vehicleState().active;
 		Container *container = vehicle ? nullptr : m_world->refEntity<Container>(m_loot_target_ref);
 		Actor *corpse = container || vehicle ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
-		if(corpse && !corpse->isDead())
+		// Steal window (WSteal, 0x4d9a60): the target is a living unit
+		if(corpse && (m_loot_steal ? corpse->isDead() || corpse->isDying() : !corpse->isDead()))
 			corpse = nullptr;
+		if(m_loot_steal)
+			container = nullptr, vehicle = false;
 		if(!pc_actor || pc_actor->isDead() || (!container && !corpse && !vehicle)) {
 			closeHubModal();
 			return;
 		}
+		// One stack move of the steal window (BOS.exe 0x559920); caught closes the window
+		auto stealMove = [&](int inv_idx, int count, bool plant) {
+			if(sp) {
+				bool caught = false;
+				string msg = sp->stealItem(pc_actor, corpse, inv_idx, count, plant, caught);
+				if(caught) {
+					closeHubModal();
+					showHudNotification(msg, 3.0f, true);
+				} else if(!msg.empty()) {
+					m_modal_status = msg;
+				}
+			} else if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode)) {
+				dmc->sendSteal(pc_actor->ref(), corpse->ref(), inv_idx, count, plant);
+			}
+		};
 
 		struct LootEntryRef {
 			int kind; // 0=backpack idx, 1=corpse hand (idx), 2=corpse armour, 4=vehicle
@@ -2859,6 +2916,12 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					if(!cinv[i].item.isDummy() && cinv[i].count > 0)
 						out.push_back({0, i, cinv[i].item, cinv[i].count});
 				}
+			} else if(corpse && m_loot_steal) {
+				// The victim's backpack (its hands and armour are not offered)
+				const ActorInventory &cinv = corpse->inventory();
+				for(int i = 0; i < cinv.size(); i++)
+					if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+						out.push_back({0, i, cinv[i].item, cinv[i].count});
 			} else if(corpse) {
 				// The hand items (a weapon keeps its loaded ammo) and the worn armour
 				const ActorInventory &cinv = corpse->inventory();
@@ -2887,6 +2950,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			if(amount > 0)
 				e.count = min(e.count, amount);
+			if(m_loot_steal) {
+				stealMove(e.idx, e.count, false);
+				return true;
+			}
 			string item_name = e.item.name().empty() ? e.item.id() : e.item.name();
 			if(e.kind == 4) { // the vehicle trunk holds one id per item
 				for(int n = 0; n < e.count; n++) {
@@ -2936,6 +3003,10 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			if(amount > 0)
 				cnt = min(cnt, amount);
+			if(m_loot_steal) {
+				stealMove(slot, cnt, true);
+				return;
+			}
 			string item_name = item.name().empty() ? item.id() : item.name();
 			if(vehicle) {
 				for(int n = 0; n < cnt; n++) {
@@ -2959,6 +3030,8 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		};
 
 		auto takeAll = [&]() {
+			if(m_loot_steal)
+				return; // the steal window moves one stack at a time
 			bool looted_any = false;
 			bool any_failed = false;
 			if(container)
@@ -3564,6 +3637,13 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 				showHudNotification("Moving into range to use skill...");
 				return true;
 			}
+			// Steal on a living unit opens the steal window; the server rolls every move
+			if(skill_id == int(SkillId::steal)) {
+				if(!patient || patient->isDead() || patient == actor)
+					return false;
+				openStealWindow(patient->ref());
+				return true;
+			}
 			dmc->sendSkill(actor->ref(), target->ref(), skill_id);
 			return true;
 		}
@@ -3652,9 +3732,14 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	}
 
 	if(skill_id == 10) { // STEAL
-		if(!spendSkillAP())
+		// Retail: Steal on a unit opens the steal window (WSteal 0x4d9a60); every item moved
+		// there pays the steal AP and rolls the caught test (SinglePlayerMode::stealItem)
+		Actor *victim = dynamic_cast<Actor *>(target);
+		if(!victim || victim->isDead() || victim->isDying() || victim == actor) {
+			showHudNotification("Nothing nearby to steal from.");
 			return false;
-		sp->tryStealNearby();
+		}
+		openStealWindow(victim->ref());
 		return true;
 	}
 
@@ -3693,6 +3778,14 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 			on_vehicle = sp->vehicleAt(m_skill_click_pos, 14.0f, zone, vpos);
 		}
 		m_has_skill_click_pos = false;
+		// Repair on a unit (0x579a0b): a non-living one (robot) takes the First Aid path with
+		// the Repair skill (halved by the target's Tight Nuts)
+		if(Actor *unit = dynamic_cast<Actor *>(target); unit && !unit->isDead() && !unit->isOrganic()) {
+			string msg = sp->useMedicalSkill(actor, unit, int(SkillId::repair));
+			if(!msg.empty())
+				showHudNotification(msg);
+			return !msg.empty();
+		}
 		if(on_vehicle) {
 			if(distance(actor->pos().xz(), vpos.xz()) > 24.0f) {
 				m_pending_vehicle_repair = true;
@@ -4702,6 +4795,11 @@ bool Controller::handleVehicleCtrlClick(Actor *actor) {
 void Controller::update(double time_diff) {
 	updateSaveShot(time_diff);
 	updatePC();
+	// MP steal window: the server caught the thief (its caught counter moved on)
+	if(m_hub_modal == HubModal::loot_transfer && m_loot_steal)
+		if(auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+		   dmc && dmc->stealCaughtCount() != m_steal_caught_seen)
+			closeHubModal();
 	updateRetailCombatText(time_diff);
 	updateGameSetup(time_diff);
 	if(m_hub_modal == HubModal::world_map && !m_travel_active)
@@ -5062,7 +5160,8 @@ void Controller::update(double time_diff) {
 	m_hud->update(time_diff);
 	if(m_hud->consumeCenterCameraRequest())
 		centerCameraOnPC();
-	if(m_hud->consumeCharSheetRequest() && singlePlayerMode()) {
+	if(m_hud->consumeCharSheetRequest() &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		if(m_hub_modal == HubModal::char_sheet)
 			closeHubModal();
 		else
@@ -5219,11 +5318,15 @@ void Controller::update(double time_diff) {
 			openHubModal(HubModal::loot_transfer);
 		}
 	}
-	if(int hand = m_hud->consumeUseHandRequest(); hand >= 0 && singlePlayerMode()) {
-		if(auto *sp = singlePlayerMode())
+	if(int hand = m_hud->consumeUseHandRequest(); hand >= 0) {
+		if(auto *sp = singlePlayerMode()) {
 			if(const auto *pc = sp->pcAt(sp->activePCIndex()))
 				if(Actor *actor = m_world->refEntity<Actor>(pc->entityRef()))
 					useHandItem(actor, hand);
+		} else if(dynamic_cast<DeathMatchClient *>(m_game_mode)) {
+			if(Actor *actor = m_world->refEntity<Actor>(m_actor_ref))
+				useHandItem(actor, hand);
+		}
 	}
 	if(m_hud->consumeSwapHandsRequest() && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
@@ -7755,7 +7858,10 @@ void Controller::drawHubModal(Canvas2D &canvas) const {
 		drawWorldMapModal(canvas);
 		break;
 	case HubModal::char_sheet:
-		drawCharSheetModal(canvas);
+		if(singlePlayerMode())
+			drawCharSheetModal(canvas);
+		else
+			drawMpCharSheet(canvas);
 		break;
 	case HubModal::char_create:
 		drawCharCreateModal(canvas);
@@ -8514,6 +8620,175 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 					VAlign::center},
 				   "CLOSE");
 	}
+}
+
+namespace {
+	// The MP char screen's layout (on the CharReview panel)
+	struct MpSheetLayout {
+		FRect panel;
+		FRect skillRow(int i) const {
+			float y = panel.y() + panel.height() * 0.20f + i * panel.height() * 0.045f;
+			return FRect(panel.x() + panel.width() * 0.06f, y, panel.x() + panel.width() * 0.46f,
+						 y + panel.height() * 0.042f);
+		}
+		FRect plus(int i) const {
+			FRect r = skillRow(i);
+			return FRect(r.ex() - r.height(), r.y(), r.ex(), r.ey());
+		}
+		static constexpr int perk_rows = 14;
+		FRect perkRow(int i) const {
+			float y = panel.y() + panel.height() * 0.20f + i * panel.height() * 0.045f;
+			return FRect(panel.x() + panel.width() * 0.52f, y, panel.ex() - panel.width() * 0.06f,
+						 y + panel.height() * 0.042f);
+		}
+		FRect done() const {
+			return FRect(panel.ex() - 290.0f, panel.ey() - 40.0f, panel.ex() - 165.0f,
+						 panel.ey() - 15.0f);
+		}
+		FRect cancel() const {
+			return FRect(panel.ex() - 150.0f, panel.ey() - 40.0f, panel.ex() - 25.0f,
+						 panel.ey() - 15.0f);
+		}
+	};
+
+	// The client's preview: the server sheet with the pending steps applied
+	struct MpSheetPreview {
+		const DeathMatchClient::PcSheet *sheet = nullptr;
+		CustomSoldierDef def;
+		int skill_points = 0, perk_points = 0;
+	};
+
+	template <class Steps>
+	MpSheetPreview mpSheetPreview(const DeathMatchClient *dmc, EntityRef ref, const Steps &steps) {
+		MpSheetPreview out;
+		out.sheet = dmc ? dmc->pcSheet(ref) : nullptr;
+		if(!out.sheet)
+			return out;
+		out.def = out.sheet->def;
+		out.skill_points = out.sheet->skill_points;
+		out.perk_points = out.sheet->perk_points;
+		for(const auto &step : steps)
+			DeathMatchServer::applyMpLevelUp(out.def, out.skill_points, out.perk_points,
+											 out.sheet->level, step.kind, step.skill, step.perk);
+		return out;
+	}
+
+	// Perks the soldier could take now (eligible first, as the SP picker)
+	vector<string> mpEligiblePerks(const MpSheetPreview &pv) {
+		vector<string> out;
+		if(!pv.sheet)
+			return out;
+		for(const auto &name : SinglePlayerMode::availablePerks()) {
+			CustomSoldierDef def = pv.def;
+			int skp = pv.skill_points, pp = max(1, pv.perk_points);
+			if(DeathMatchServer::applyMpLevelUp(def, skp, pp, pv.sheet->level, 1, -1, name))
+				out.push_back(name);
+		}
+		return out;
+	}
+}
+
+void Controller::drawMpCharSheet(Canvas2D &canvas) const {
+	const auto *dmc = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+	float2 vp_size = float2(canvas.viewport().size());
+	float2 mpos = float2(m_last_mouse_pos);
+	MpSheetLayout lay{charSheetPanelRect(vp_size)};
+	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+	canvas.addFilledRect(FRect(0.0f, 0.0f, vp_size.x, vp_size.y), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+	if(auto tex = res::getGuiTexture("back/CharReview")) {
+		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(lay.panel);
+	} else {
+		canvas.addFilledRect(lay.panel, FColor(0.06f, 0.08f, 0.06f, 0.95f));
+	}
+	canvas.setMaterial({});
+	auto &font = res::getFont("liberation_16");
+	Color phosphor(40, 240, 55), gold(255, 210, 60);
+	auto pv = mpSheetPreview(dmc, m_actor_ref, m_mp_levelup);
+	FRect head(lay.panel.x() + lay.panel.width() * 0.06f, lay.panel.y() + lay.panel.height() * 0.05f,
+			   lay.panel.ex() - lay.panel.width() * 0.06f, lay.panel.y() + lay.panel.height() * 0.17f);
+	if(!pv.sheet) {
+		font.draw(canvas, head, {phosphor, ColorId::black, HAlign::left, VAlign::top},
+				  "Waiting for the server...");
+	} else {
+		font.draw(canvas, head, {phosphor, ColorId::black, HAlign::left, VAlign::top},
+				  stdFormat("%s   Level %d   Experience %d (next %d)\nSkill points: %d   Perks: %d",
+							pv.def.name.c_str(), pv.sheet->level, pv.sheet->xp,
+							retail::xpForLevel(pv.sheet->level + 1), pv.skill_points,
+							pv.perk_points));
+		for(int i = 0; i < CustomSoldierDef::kNumSkills; i++) {
+			FRect row = lay.skillRow(i);
+			bool tagged = isOneOf(i, pv.def.tag_skills);
+			font.draw(canvas, row, {tagged ? gold : phosphor, ColorId::black, HAlign::left, VAlign::center},
+					  stdFormat("%s %d%%", SoldierRPG::skillName(i), pv.def.skills[i]));
+			if(pv.skill_points >= retail::skillPointCost(pv.def.skills[i]))
+				font.draw(canvas, lay.plus(i),
+						  {pointInRect(mpos, lay.plus(i)) ? gold : phosphor, ColorId::black,
+						   HAlign::center, VAlign::center},
+						  "+");
+		}
+		if(pv.perk_points > 0) {
+			auto perks = mpEligiblePerks(pv);
+			int first = clamp(m_mp_perk_scroll, 0, max(0, (int)perks.size() - MpSheetLayout::perk_rows));
+			for(int i = 0; i < MpSheetLayout::perk_rows && first + i < (int)perks.size(); i++) {
+				FRect row = lay.perkRow(i);
+				font.draw(canvas, row,
+						  {pointInRect(mpos, row) ? gold : phosphor, ColorId::black, HAlign::left,
+						   VAlign::center},
+						  perks[first + i]);
+			}
+		}
+	}
+	drawRetailMedButton(canvas, lay.done(), locale::get("char_done", "DONE"),
+						pointInRect(mpos, lay.done()));
+	drawRetailMedButton(canvas, lay.cancel(), locale::get("char_cancel", "CANCEL"),
+						pointInRect(mpos, lay.cancel()));
+}
+
+bool Controller::handleMpCharSheetClick(float2 mpos) {
+	auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
+	float2 vp_size = float2(m_gfx_device.window_ref->size());
+	MpSheetLayout lay{charSheetPanelRect(vp_size)};
+	if(pointInRect(mpos, lay.done())) {
+		// 0x467900: in a net game DONE sends the changes
+		if(dmc && !m_mp_levelup.empty()) {
+			vector<DeathMatchClient::LevelUpAction> actions;
+			for(const auto &step : m_mp_levelup)
+				actions.push_back({step.kind, step.skill, step.perk});
+			dmc->sendLevelUp(m_actor_ref, actions);
+		}
+		m_mp_levelup.clear();
+		closeHubModal();
+		return true;
+	}
+	if(pointInRect(mpos, lay.cancel())) {
+		m_mp_levelup.clear();
+		closeHubModal();
+		return true;
+	}
+	auto pv = mpSheetPreview(dmc, m_actor_ref, m_mp_levelup);
+	if(!pv.sheet)
+		return false;
+	auto tryStep = [&](MpLevelUpStep step) {
+		CustomSoldierDef def = pv.def;
+		int skp = pv.skill_points, pp = pv.perk_points;
+		if(!DeathMatchServer::applyMpLevelUp(def, skp, pp, pv.sheet->level, step.kind, step.skill,
+											 step.perk))
+			return false;
+		m_mp_levelup.push_back(std::move(step));
+		return true;
+	};
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+		if(pointInRect(mpos, lay.plus(i)))
+			return tryStep({0, i, {}});
+	if(pv.perk_points > 0) {
+		auto perks = mpEligiblePerks(pv);
+		int first = clamp(m_mp_perk_scroll, 0, max(0, (int)perks.size() - MpSheetLayout::perk_rows));
+		for(int i = 0; i < MpSheetLayout::perk_rows && first + i < (int)perks.size(); i++)
+			if(pointInRect(mpos, lay.perkRow(i)))
+				return tryStep({1, -1, perks[first + i]});
+	}
+	return false;
 }
 
 void Controller::drawCharSheetModal(Canvas2D &canvas) const {
@@ -9360,14 +9635,15 @@ vector<Pair<Item, int>> Controller::vehicleTrunkStacks() const {
 
 void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
-	if(!sp)
+	if(!sp && !m_loot_steal)
 		return;
 	const Actor *pc_actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
-	bool vehicle = m_loot_vehicle && sp->vehicleState().active;
+	bool vehicle = !m_loot_steal && m_loot_vehicle && sp->vehicleState().active;
 	const Container *container =
-		vehicle ? nullptr : m_world->refEntity<Container>(m_loot_target_ref);
+		vehicle || m_loot_steal ? nullptr : m_world->refEntity<Container>(m_loot_target_ref);
 	const Actor *corpse = container || vehicle ? nullptr : m_world->refEntity<Actor>(m_loot_target_ref);
-	if(corpse && !corpse->isDead())
+	// Steal window (WSteal 0x4d9a60, the same rloot panel): a living unit's backpack
+	if(corpse && (m_loot_steal ? corpse->isDead() || corpse->isDying() : !corpse->isDead()))
 		corpse = nullptr;
 	if(!pc_actor || (!container && !corpse && !vehicle))
 		return;
@@ -9399,6 +9675,11 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 			right_items.push_back({st.first, st.second});
 	} else if(container) {
 		const Inventory &cinv = container->inventory();
+		for(int i = 0; i < cinv.size(); i++)
+			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
+				right_items.push_back({cinv[i].item, cinv[i].count});
+	} else if(corpse && m_loot_steal) {
+		const ActorInventory &cinv = corpse->inventory();
 		for(int i = 0; i < cinv.size(); i++)
 			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
 				right_items.push_back({cinv[i].item, cinv[i].count});
@@ -9435,10 +9716,13 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	// "All" over both columns, Total Wt under the soldier's (small green CRT type)
 	drawCrtLine(canvas, lay.origin + float2(30.0f, 15.0f), "All");
 	drawCrtLine(canvas, lay.origin + float2(636.0f, 15.0f), "All");
-	float cur_w = sp->carryWeight(pc_actor);
+	float cur_w = sp ? sp->carryWeight(pc_actor) : pc_actor->inventory().weight();
 	float max_w = 150.0f;
-	if(const auto *rpg = sp->soldierRPGForEntity(pc_actor->ref()))
+	if(const auto *rpg = sp ? sp->soldierRPGForEntity(pc_actor->ref()) : nullptr)
 		max_w = sp->maxCarryWeight(*rpg);
+	else if(const auto *dmc = dynamic_cast<const DeathMatchClient *>(m_game_mode))
+		if(const auto *def = dmc->ownSoldierDef(pc_actor->ref()))
+			max_w = float(25 + 25 * def->special[0]);
 	drawCrtLine(canvas, lay.origin + float2(24.0f, 424.0f),
 				stdFormat("%s %.0f/%.0f", locale::get("equipMenu_weight", "Total Wt:"), cur_w, max_w));
 
@@ -9475,9 +9759,11 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 		}
 	}
 
-	// TAKE ALL (rloot) and DONE (lequip) on the retail btn/med lamp plates
-	drawRetailMedButton(canvas, lay.takeAll(), locale::get("equipMenu_takeAll", "TAKE ALL"),
-						pointInRect(mpos, lay.takeAll()));
+	// TAKE ALL (rloot) and DONE (lequip) on the retail btn/med lamp plates; the steal window
+	// moves one stack at a time
+	if(!m_loot_steal)
+		drawRetailMedButton(canvas, lay.takeAll(), locale::get("equipMenu_takeAll", "TAKE ALL"),
+							pointInRect(mpos, lay.takeAll()));
 	drawRetailMedButton(canvas, lay.done(), locale::get("genericGui_done", "DONE"),
 						pointInRect(mpos, lay.done()));
 

@@ -21,6 +21,14 @@ int FactionRelations::alignment(int team1, int team2) const {
 	return min(m_alignment[team1][team2], m_alignment[team2][team1]);
 }
 
+int FactionRelations::oneWayAlignment(int team, int towards) const {
+	if(team == towards)
+		return 10;
+	if(team < 0 || team >= teamCount() || towards < 0 || towards >= teamCount())
+		return 0;
+	return m_alignment[team][towards];
+}
+
 int FactionRelations::factionOf(int team) const {
 	int align = alignment(team, m_squad_team);
 	return align > 0 ? 0 : align < 0 ? hostileFactionId(team) : neutralFactionId(team);

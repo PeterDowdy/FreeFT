@@ -188,6 +188,19 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// Skilldex skills on the MP server (sneak toggle, lockpick, steal, traps, science, repair;
 	// First Aid / Doctor go through useMedicalSkill). Returns the retail log line for the user.
 	string useMpSkill(int client_id, EntityRef user, EntityRef target, int skill_id);
+	// One move of the steal window (BOS.exe 0x559920, SinglePlayerMode::stealItem rules): the
+	// victim's backpack stack `inv_idx` to the thief, or (plant) the thief's onto the victim.
+	string mpSteal(int client_id, EntityRef thief, EntityRef victim, int inv_idx, int count,
+				   bool plant);
+	// Use of the item in a hand ([ / ], useHand1 / useHand2 0x49efa0): traps are set (Traps roll
+	// 0x5cf330), the detonator sets off the user's trigger traps
+	string useMpHandItem(int client_id, EntityRef user, int hand);
+	// Level-up spending of one soldier (skill raises, perks) sent by the character screen
+	string mpLevelUp(int client_id, EntityRef pc, MemoryStream &actions);
+	// The kill XP a squad holds in turn-based play (Squad +0x3f, 0x4e061c)
+	int killXPPool(int client_id) const;
+	// Traps set by players in this game
+	int mpTrapCount() const { return (int)m_mp_traps.size(); }
 	// Retail MP experience (net.allowXP, world+0x7b9): XP and level of a soldier in this game.
 	// Gained XP lives only as long as the game (no carry-over: retail quirk kept).
 	struct MpXpState {
@@ -196,6 +209,10 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		int level = 1;		 // level from xp
 		int level_hp = 0;	 // max HP gained from level-ups in this game
 		int skill_points = 0, perk_points = 0, levels_since_perk = 0;
+		// The soldier's sheet after level-up spending in this game (character screen DONE,
+		// 0x467900 -> 0x634aa0); like the XP it does not carry over
+		bool has_game_def = false;
+		CustomSoldierDef game_def;
 	};
 	const MpXpState *mpXpState(EntityRef) const;
 	// The XP state of a soldier at the start of a game (the sheet's XP and its level)
@@ -203,6 +220,11 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// Adds XP to `st` and applies the level-ups (retailApplyLevelUp with `sheet`); returns the
 	// number of levels gained
 	static int applyMpXP(MpXpState &st, const SoldierRPG &sheet, int amount);
+	// One level-up spending step on a soldier's game sheet (retail char screen, 0x60fbc3 skill
+	// raise / 0x60ec70 perk eligibility): kind 0 raises skill `skill` for skillPointCost points
+	// (+1, +2 tagged); kind 1 takes perk `perk` for a perk point. False if not allowed.
+	static bool applyMpLevelUp(CustomSoldierDef &def, int &skill_points, int &perk_points,
+							   int level, int kind, int skill, const string &perk);
 	// Gives `amount` XP (retail AddExperience 0x576fb0: nothing in MP unless Allow XP is on) to
 	// the soldier `ref`; level-ups add their HP. Returns false if XP is off.
 	bool addMpXP(EntityRef ref, int amount);
@@ -360,6 +382,28 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// run with fewer AP and take all. False if refused (not this client's turn, too few AP).
 	bool chargeMpSkillAP(int client_id, Actor &actor, int skill_id);
 	std::map<EntityRef, MpPcState> m_pc_state;
+	// Retail Squad kill-XP pool (+0x3f): in TB (world+0x427) a kill adds to it (0x4e061c) and
+	// the squad gets it when its turn starts (0x50a10d, MP only) or combat ends (0x5071fc)
+	std::map<int, int> m_kill_xp_pool;
+	void awardSquadKillXP(int client_id, int amount);
+	void flushKillXPPool(int client_id);
+	std::map<int, int> m_steal_caught; // per client: how often a thief was caught
+	// The private state of a client's soldiers (XP, level-up points, the game sheet, caught
+	// counter); sent after every change
+	void sendPcState(int client_id);
+	struct MpTrap {
+		float3 pos;
+		string proto_id;
+		int owner_client = -1;
+		EntityRef owner, target;
+		int skill_roll = 0;
+		float radius = 16.0f;
+		bool timed = false, armed = false, target_open = false;
+		float arm_timer = 1.5f;
+	};
+	vector<MpTrap> m_mp_traps;
+	void tickMpTraps(double time_diff);
+	bool chargeMpAP(int client_id, Actor &actor, float cost, bool long_action);
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
@@ -464,6 +508,25 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	void sendMedicalSkill(EntityRef medic, EntityRef patient, int skill_id);
 	// Other Skilldex skills: Sneak (target ignored), Lockpick, Steal, Traps, Science, Repair
 	void sendSkill(EntityRef user, EntityRef target, int skill_id);
+	// Steal window move (DeathMatchServer::mpSteal)
+	void sendSteal(EntityRef thief, EntityRef victim, int inv_idx, int count, bool plant);
+	// Use of a hand item ([ / ]): DeathMatchServer::useMpHandItem
+	void sendUseHandItem(EntityRef user, int hand);
+	// Level-up spending: kind 0 raises skill `skill`, kind 1 takes perk `perk`
+	struct LevelUpAction {
+		int kind = 0, skill = -1;
+		string perk;
+	};
+	void sendLevelUp(EntityRef pc, const vector<LevelUpAction> &);
+	// The server's caught counter of this client (the steal window closes when it moves)
+	int stealCaughtCount() const { return m_steal_caught; }
+	// The server's state of one of this client's soldiers (DeathMatchServer::sendPcState)
+	struct PcSheet {
+		EntityRef ref;
+		int xp = 0, level = 1, skill_points = 0, perk_points = 0;
+		CustomSoldierDef def;
+	};
+	const PcSheet *pcSheet(EntityRef) const;
 	// The sheet this client sent for one of its own soldiers (the Skilldex values), else null
 	const CustomSoldierDef *ownSoldierDef(EntityRef) const;
 
@@ -504,6 +567,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	bool m_hosted = false, m_lobby = false;
 	bool m_out_of_sync_sent = false;
 	vector<CustomSoldierDef> m_own_defs; // sheets sent with submitSquad, in PC order
+	vector<PcSheet> m_pc_sheets;
+	int m_steal_caught = 0;
 };
 
 }
