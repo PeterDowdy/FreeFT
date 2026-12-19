@@ -625,6 +625,10 @@ class SinglePlayerMode : public GameMode {
 	// The approach move pays its walk in TB / ITB (0x55ba20: AP per step, the move stops at 0 AP;
 	// CTB moves are free). Charges the AP and returns the share of the walk they pay for.
 	float chargeCommandApproachAP(EntityRef actor, float walk_dist);
+	// fin22: a ground move click in TB / ITB (0x55ba20): the share of the walk the AP pay for,
+	// keeping `reserve` AP (Alt-click: the active weapon mode's AP, 0x546100); the AP go down
+	// by that share of the cost. 1 (no charge) in CTB / real time; 0: no step can be paid.
+	float chargeMoveAP(EntityRef actor, float walk_dist, float reserve);
 	// The attack queued after the approach: false (nothing charged) when the AP are short.
 	bool chargeCommandAttackAP(EntityRef actor, float cost);
 	// AP cost of using skill `skill_id` (SkillId index) from the retail ActionTypes table.

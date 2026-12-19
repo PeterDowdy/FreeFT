@@ -5755,6 +5755,19 @@ static void testFin22EncounterTeams() {
 	CHECK(rel.teamOfPlayer(5) == 4 && rel.teamOfPlayer(1) == 1);
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin22AltMoveReserve() {
+	printf("Testing fin22 Alt-click move reserve (0x546100, 0x55ba20)...\n");
+	using namespace game;
+	// The move stops before AP - step < reserve; without a reserve at 0 AP
+	CHECK(retailMoveWalkFraction(10.0f, 4.0f, 4.0f) == 1.0f);
+	CHECK(fabsf(retailMoveWalkFraction(6.0f, 4.0f, 4.0f) - 0.5f) < 1e-6f);
+	CHECK(retailMoveWalkFraction(4.0f, 4.0f, 4.0f) == 0.0f);
+	CHECK(retailMoveWalkFraction(3.0f, 4.0f, 4.0f) == 0.0f);
+	CHECK(fabsf(retailMoveWalkFraction(2.0f, 8.0f, 0.0f) - 0.25f) < 1e-6f);
+	CHECK(retailMoveWalkFraction(2.0f, 8.0f, 0.0f) == retailApproachWalkFraction(2.0f, 8.0f));
+	CHECK(retailMoveWalkFraction(1.0f, 0.0f, 5.0f) == 1.0f);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -5855,6 +5868,7 @@ int main() {
 	testWf22TauntsEncounterPlayers();
 	testFin21AttackCommandRunApMessage();
 	testFin22EncounterTeams();
+	testFin22AltMoveReserve();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

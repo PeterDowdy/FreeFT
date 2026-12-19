@@ -864,5 +864,10 @@ bool retailCommandRun(int run_mode, bool shift, bool standing, bool sneaking, bo
 // move (0x55ba20: each step costs AP, the move stops once the AP reach 0). The share of the
 // walk that `ap` pays for: 1 when it covers `move_cost`.
 float retailApproachWalkFraction(float ap, float move_cost);
+// fin22: the share of a TB / ITB move walked with `ap` (0x55ba20): every step stops the move
+// when AP minus the step would drop below the reserve +0x102f (if > 0), else pays it and stops
+// at 0 AP. The reserve is set by an Alt-click move (0x49c730 flag 0x40 -> 0x631610 +0x17 bit 2
+// -> 0x546100: the active weapon mode's AP, item vfunc 0x698). 1 = the whole move.
+float retailMoveWalkFraction(float ap, float move_cost, float reserve);
 
 }

@@ -916,6 +916,13 @@ bool retailCommandRun(int run_mode, bool shift, bool standing, bool sneaking, bo
 	return run;
 }
 
+float retailMoveWalkFraction(float ap, float move_cost, float reserve) {
+	float budget = ap - std::max(reserve, 0.0f);
+	if(move_cost <= 0.0f || budget >= move_cost)
+		return 1.0f;
+	return budget > 0.0f ? budget / move_cost : 0.0f;
+}
+
 float retailApproachWalkFraction(float ap, float move_cost) {
 	if(move_cost <= 0.0f || ap >= move_cost)
 		return 1.0f;

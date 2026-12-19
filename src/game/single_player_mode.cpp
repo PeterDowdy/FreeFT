@@ -4511,6 +4511,23 @@ float SinglePlayerMode::chargeCommandApproachAP(EntityRef actor_ref, float walk_
 	return share;
 }
 
+float SinglePlayerMode::chargeMoveAP(EntityRef actor_ref, float walk_dist, float reserve) {
+	CombatMode mode = campaignState().combat_mode;
+	if(mode != CombatMode::turn_based && mode != CombatMode::itb)
+		return 1.0f;
+	SoldierRPG *rpg = soldierRPGForEntity(actor_ref);
+	if(!rpg)
+		return 1.0f;
+	float cost = movementAPCost(actor_ref, walk_dist);
+	// the Flexible exemption of spendAP (costs <= 1 AP are free)
+	if(cost <= 1.0f && hasPerkName(*rpg, "Flexible") && rpg->ap >= reserve)
+		return 1.0f;
+	float share = retailMoveWalkFraction(rpg->ap, cost, reserve);
+	if(share > 0.0f)
+		rpg->ap = max(0.0f, rpg->ap - cost * share);
+	return share;
+}
+
 bool SinglePlayerMode::chargeCommandAttackAP(EntityRef actor_ref, float cost) {
 	if(campaignState().combat_mode == CombatMode::real_time)
 		return true;
