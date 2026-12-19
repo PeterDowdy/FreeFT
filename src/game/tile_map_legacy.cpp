@@ -1090,6 +1090,9 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 				if(auto proto = retail::mapItem(ent_table.fileName(ent), ent_table.str(ent, "Sprite")))
 					item_proto_by_tag.emplace(tag, format("%:%", proto->proto_type, proto->proto_id));
 			}
+			for(auto &[unit, tag] : loot_tag_by_unit)
+				if(!tag.empty() && !item_proto_by_tag.count(tag))
+					print("Unresolved looter Item Tag: '%'\n", tag);
 
 			for(int slot = 0; slot < ent_table.size(); slot++) {
 				const retail::Entity &ent = ent_table[slot];
