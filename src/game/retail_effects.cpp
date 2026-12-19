@@ -5,6 +5,7 @@
 
 #include "game/armour.h"
 #include "game/character_rules.h"
+#include "game/combat_rules.h"
 #include "game/item.h"
 #include "game/single_player_mode.h"
 
@@ -538,6 +539,44 @@ void syncEquipmentEffects(SoldierRPG &rpg, const ArmourProto *armour, RetailEffe
 	effect.stage = TimedEffect::equipment_stage;
 	applyEffect(rpg, effect, attribs, host);
 	effects.emplace_back(std::move(effect));
+}
+
+int radiationEffectLevel(const SoldierRPG &rpg) {
+	for(auto &effect : rpg.timed_effects)
+		if(effect.stage == TimedEffect::radiation_stage)
+			return atoi(effect.item.c_str() + 10);
+	return 0;
+}
+
+int syncRadiationEffects(SoldierRPG &rpg, RetailEffectHost &host) {
+	int level = retailRadiationLevel(rpg.radiation);
+	int old_level = radiationEffectLevel(rpg);
+	if(level == old_level)
+		return -1;
+	auto &effects = rpg.timed_effects;
+	for(size_t n = 0; n < effects.size(); n++)
+		if(effects[n].stage == TimedEffect::radiation_stage) {
+			revertEffect(rpg, effects[n], host);
+			effects.erase(effects.begin() + n);
+			break;
+		}
+	if(level > 0) {
+		static const char *names[6] = {"strength",	   "perception", "endurance",
+									   "charisma",	   "intelligence", "agility"};
+		auto pen = retailRadiationPenalty(level);
+		vector<Pair<string, int>> attribs;
+		for(int i = 0; i < 6; i++)
+			if(pen.special[i])
+				attribs.emplace_back(names[i], pen.special[i]);
+		if(pen.heal_rate)
+			attribs.emplace_back("healRate", pen.heal_rate);
+		TimedEffect effect;
+		effect.item = "radDamage_" + std::to_string(level);
+		effect.stage = TimedEffect::radiation_stage;
+		applyEffect(rpg, effect, attribs, host);
+		effects.emplace_back(std::move(effect));
+	}
+	return level;
 }
 
 int timedEffectMod(const SoldierRPG &rpg, Str attrib) {

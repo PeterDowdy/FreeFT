@@ -309,20 +309,10 @@ static bool hasPerkName(const SoldierRPG &rpg, const char *name) {
 }
 
 
-static int radiationTier(int rad) {
-	if(rad >= 800)
-		return 4;
-	if(rad >= 600)
-		return 3;
-	if(rad >= 400)
-		return 2;
-	if(rad >= 200)
-		return 1;
-	return 0;
-}
-
 static float effectiveMaxAP(const SoldierRPG &rpg) {
-	float rad_penalty = float(radiationTier(rpg.radiation));
+	// Retail radiation has no AP penalty of its own (combat10: FreeFT's 200/400/600/800 tiers
+	// removed); its SPECIAL / healRate modifiers are a timed effect (syncRadiationEffects).
+	float rad_penalty = 0.0f;
 	float chem_bonus = 0.0f;
 	if(rpg.jet_timer > 0.0)
 		chem_bonus += 2.0f;
@@ -8068,13 +8058,8 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			}
 
-			// Lethal radiation sickness at >= 1000 rads (robots are immune)
-			if(rpg.radiation >= 1000 && !isRobotSoldier(rpg, actor) && !actor->isDead()) {
-				rpg.kia = true;
-				actor->setOrder(POrder(new DieOrder(DeathId::melt)), true);
-				pushToast(pc_entry.character().name() + " died from lethal radiation poisoning!");
-				continue;
-			}
+			// Retail has no instant radiation death: radiation kills only through the negative
+			// healRate of natural healing (0x57c770, tickNaturalHealing)
 
 			// Glowing One radioactive aura, BOS.exe 0x57cb90 (from the actor think 0x56c7aa, every
 			// 10000 ms of game time, first at once): a unit with the Glowing One trait
@@ -9040,10 +9025,26 @@ void SinglePlayerMode::tickNaturalHealing(double mission_seconds) {
 		if(!actor || actor->isDead() || actor->isDying() || actor->hitPoints() <= 0)
 			continue;
 		SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-		int gain = retail::naturalHealHP(retailDerivedStats(rpg).heal_rate, t);
+		int heal_rate = retailDerivedStats(rpg).heal_rate;
+		int gain = retail::naturalHealHP(heal_rate, t);
 		int missing = max(0, soldierMaxHP(actor, &rpg) - actor->hitPoints());
 		if(min(gain, missing) > 0)
 			adjustActorHP(actor, min(gain, missing)); // 0x56f040 clamps to max HP
+		// A negative healRate (radiation levels 2+, table 0x8a9110) takes HP:
+		// HP = trunc(HP + (healRate + 0.5) t); at 0 HP the unit dies, "radiationDeath" when
+		// irradiated (vfunc 0x608 = 0x57d470: radiation level > 0), else "genericHealDeath".
+		if(int loss = retail::naturalHealLoss(actor->hitPoints(), heal_rate, t); loss > 0) {
+			if(loss >= actor->hitPoints()) {
+				rpg.kia = true;
+				bool rad = retailRadiationLevel(rpg.radiation) > 0;
+				actor->setOrder(POrder(new DieOrder(rad ? DeathId::melt : DeathId::normal)), true);
+				// sys/retail_messages maps these to log_radiationDeath / log_genericHealDeath
+				pushToast(pc_entry.character().name() +
+						  (rad ? " died from lethal radiation poisoning!" : " has died."));
+				continue;
+			}
+			adjustActorHP(actor, -loss);
+		}
 		rpg.bandages = retail::naturalHealBandages(rpg.bandages, t);
 		actor->naturalHealInjuries(rpg.intel, retailDerivedStats(rpg).heal_rate,
 							retailPerkRank(rpg, "Cancerous Growth") > 0, t);
@@ -9056,6 +9057,22 @@ void SinglePlayerMode::tickRetailItems(Actor *actor, SoldierRPG &rpg, const stri
 	if(actor && !actor->isDead()) {
 		const auto &armour = actor->inventory().armour();
 		syncEquipmentEffects(rpg, armour.isDummy() ? nullptr : &armour.proto(), host);
+	}
+	// Radiation sickness level 0x57ba60: "radDamage_%d" combat message, modifiers 0x57bb50
+	if(int level = syncRadiationEffects(rpg, host); level > 0) {
+		static const char *fallback[6] = {
+			"", "<user> looks very nauseous.",
+			"<user> looks very nauseous, and after some mild vomiting, slightly fatigued.",
+			"<user> is very fatigued, the vomiting does not stop, and recovery time is impaired.",
+			"<user> is hemorrhaging violently, is very sick, and hair is falling out.",
+			"<user> is hemorrhaging violently and continuously. The vomitus is stained red from "
+			"their blood. Skin is falling off of bones."};
+		string text =
+			locale::get(("log_radDamage" + std::to_string(level)).c_str(), fallback[level]);
+		for(size_t p = text.find("<user>"); p != string::npos; p = text.find("<user>"))
+			text.replace(p, 6, name);
+		if(!text.empty())
+			pushToast(text);
 	}
 	advanceTimedEffects(rpg, game_seconds, host);
 

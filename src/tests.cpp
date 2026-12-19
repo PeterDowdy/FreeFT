@@ -3252,6 +3252,74 @@ static void testBurst9RetailBurstRules() {
 	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
 	g_passed++; printf("  PASS\n"); }
 
+// combat10: 0x61bbc0 surface distance, clock light, Spray / Radial, squad radiation levels
+static void testCombat10Rules() {
+	printf("testCombat10Rules\n");
+	using namespace game;
+	// 0x61bbc0: centre distance - (bbox x + z) / 16 per entity, at least 0.001
+	CHECK(retailBBoxRadiusTiles(3, 3) == 0.375f && retailBBoxRadiusTiles(2, 2) == 0.25f);
+	CHECK(std::abs(retailSurfaceDistanceTiles(4.0f * 4.0f, 0.625f) - 3.375f) < 1e-5f);
+	CHECK(retailSurfaceDistanceTiles(0.0f, 0.625f) == 0.001f);
+	CHECK(std::abs(retailHitDistance(8.0f, 0.5f) - 2.25f) < 1e-5f);
+	// Close bonus trunc(30 (1 - d/6)): Mick + Farsight at 1, 2, 3, 4 tiles -> 27, 19, 12, 4
+	const int close[4] = {27, 19, 12, 4};
+	for(int t = 1; t <= 4; t++)
+		CHECK(retailCloseBonus(t * 4.0f) == float(close[t - 1]));
+	// Bigger units (two 4x4 mutants, r 1.0) get more bonus at the same centre distance
+	CHECK(retailCloseBonus(8.0f, 1.0f) == 22.0f);
+	// Range penalty trunc(4 d - L K PE): PE5 Short at 10 tiles = trunc(56.25 - 40) = 16
+	CHECK(retailRangePenalty(40.0f, 5, RetailRangeClass::short_range) == 16.0f);
+	CHECK(retailRangePenalty(40.0f, 5, RetailRangeClass::short_range, retail_night_light) == 35.0f);
+	// R4.3 clock light: night 0.52 -> hit 20, dawn 06:21 -> 28, dusk 17:21 -> 24, day 39
+	auto hit_at = [](int h, int m) {
+		HitChanceParams p;
+		p.skill = 77;
+		p.target_ac = 22;
+		p.distance = 40.0f;
+		p.light = retailClockLight(h, m);
+		return retailHitChance(p);
+	};
+	CHECK(hit_at(0, 21) == 20 && hit_at(5, 21) == 20 && hit_at(18, 21) == 20);
+	CHECK(hit_at(6, 21) == 28 && hit_at(17, 21) == 24);
+	CHECK(hit_at(7, 21) == 39 && hit_at(11, 52) == 39 && hit_at(16, 21) == 39);
+	CHECK(retailClockLight(6, 40) > 0.72f && retailClockLight(6, 40) < 1.0f);
+	// Spray chance cap 70, close-friend skip within sqrt(6) surface tiles
+	CHECK(retailSprayChance(95) == 70 && retailSprayChance(40) == 40);
+	CHECK(retailCloseFriendSkipped(true, false, 2.4f) && !retailCloseFriendSkipped(true, false, 2.5f));
+	CHECK(!retailCloseFriendSkipped(true, true, 1.0f) && !retailCloseFriendSkipped(false, false, 1.0f));
+	CHECK(parseRetailSpread("Spray") == RetailSpread::spray && retailInFireCone(RetailSpread::spray, 0.16f));
+	CHECK(retailInFireCone(RetailSpread::radial, 0.9f));
+	// Natural healing with a negative healRate: HP = trunc(HP + (hr + 0.5) t)
+	CHECK(retail::naturalHealLoss(20, -1, 1.0) == 1);  // trunc(19.5)
+	CHECK(retail::naturalHealLoss(20, -10, 1.0) == 10); // trunc(10.5)
+	CHECK(retail::naturalHealLoss(20, 2, 1.0) == 0);
+	// Squad radiation levels: modifiers of table 0x8a9110 as one effect, swapped on a change
+	struct Host : RetailEffectHost {
+		int hp = 50;
+		int hitPoints() const override { return hp; }
+		void adjustHP(int d) override { hp += d; }
+		float random() override { return 0.5f; }
+	} host;
+	SoldierRPG rpg;
+	rpg.str = 6;
+	rpg.agi = 7;
+	rpg.end = 6;
+	rpg.radiation = 50;
+	CHECK(syncRadiationEffects(rpg, host) == -1 && rpg.timed_effects.empty());
+	rpg.radiation = 250; // level 2: ST -1, AG -1, healRate -3
+	CHECK(syncRadiationEffects(rpg, host) == 2);
+	CHECK(rpg.str == 5 && rpg.agi == 6 && timedEffectMod(rpg, "healRate") == -3);
+	CHECK(radiationEffectLevel(rpg) == 2 && syncRadiationEffects(rpg, host) == -1);
+	rpg.radiation = 1000; // level 5
+	CHECK(syncRadiationEffects(rpg, host) == 5);
+	CHECK(rpg.str == 0 || rpg.str == 1); // 6 - 6, clamped by the racial minimum
+	CHECK(rpg.end == 1 && timedEffectMod(rpg, "healRate") == -10);
+	CHECK(deserializeTimedEffects(serializeTimedEffects(rpg.timed_effects)).size() == 1);
+	rpg.radiation = 0;
+	CHECK(syncRadiationEffects(rpg, host) == 0);
+	CHECK(rpg.str == 6 && rpg.agi == 7 && rpg.end == 6 && rpg.timed_effects.empty());
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -3311,6 +3379,7 @@ int main() {
 	testWorld9BloodFx();
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
+	testCombat10Rules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
