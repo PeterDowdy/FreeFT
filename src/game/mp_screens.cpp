@@ -60,6 +60,21 @@ string mpRecruitName(const CustomSoldierDef &def) {
 	return locale::get(("name_" + file).c_str(), file.c_str());
 }
 
+bool mpSquadOverCap(CSpan<CustomSoldierDef> squad, int game_points) {
+	// 0x4d8230: skipped when Game Points <= 0; each member's trunc(value / 10) > Game Points
+	for(const auto &def : squad)
+		if(mpRecruitOverCap(mpSoldierCost(def), game_points))
+			return true;
+	return false;
+}
+
+string mpSquadPointsMessage(Str message, int game_points) {
+	string out(message);
+	if(auto pos = out.find("<num>"); pos != string::npos)
+		out.replace(pos, 5, toString(game_points));
+	return out;
+}
+
 string mpRecruitsTimer(int squad_select_time, double elapsed) {
 	if(squad_select_time <= 0)
 		return {};

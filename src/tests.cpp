@@ -4405,6 +4405,100 @@ static void testMisc13TraceRamPlacementScience() {
 	printf("  PASS\n");
 }
 
+static void testMp13RecruitPrices() {
+	printf("testMp13RecruitPrices\n");
+	// RECRUITS DONE check: any member over Game Points refuses the squad (0x4d8230)
+	CustomSoldierDef cheap;
+	cheap.name = "NotInThePool";
+	CHECK(!mpSquadOverCap({cheap}, 10000) && !mpSquadOverCap({}, 10000));
+	CHECK(mpSquadPointsMessage("You must choose a squad with less than <num> points.", 10000) ==
+		  "You must choose a squad with less than 10000 points.");
+
+	// Kit stack counts / values stay aligned with items
+	CustomSoldierDef kit;
+	kit.items = {"a.ent", "b.ent", "c.ent"};
+	kit.item_counts = {1, 50, 7};
+	kit.item_values = {100, 15, 0};
+	mpEraseSoldierItem(kit, 1);
+	CHECK(kit.items.size() == 2 && kit.item_counts == vector<int>({1, 7}) &&
+		  kit.item_values == vector<int>({100, 0}));
+	mpInsertSoldierItem(kit, 0, "d.ent", 3, 900);
+	CHECK(kit.items[0] == "d.ent" && kit.item_counts == vector<int>({3, 1, 7}) &&
+		  kit.item_values == vector<int>({900, 100, 0}));
+	mpInsertSoldierItem(kit, 3, "e.ent"); // default entry at the end: nothing stored
+	CHECK(kit.items.size() == 4 && kit.item_counts.size() == 3 && mpItemCount(kit, 3) == 1);
+	{ // network round trip keeps them
+		auto saver = memorySaver();
+		saveSoldier(saver, kit);
+		auto loader = memoryLoader(saver.data());
+		CustomSoldierDef back;
+		loadSoldier(loader, back);
+		CHECK(back.items == kit.items && back.item_counts == kit.item_counts &&
+			  back.item_values == kit.item_values);
+	}
+
+	if(mpPremadePool().empty()) {
+		printf("  pool checks skipped: pool not loaded\n");
+		g_passed++; printf("  PASS\n"); return;
+	}
+	auto find = [](Str name) -> const CustomSoldierDef * {
+		for(const auto &def : mpPremadePool())
+			if(def.name == name)
+				return &def;
+		return nullptr;
+	};
+	// r5_mpA_s1 / r5_mpA2_three / r5_mpA2_view: every price visible in the retail grid, in grid
+	// order. trunc((character value 0x607e20 + slot items ValueBase + inventory ValueBase x Count)
+	// / 10); e.g. HR2999 (mp_robby2): robot 20000 + trunc(sqrt(810) * 1000) = 28460, Gauss
+	// minigun 60000 (kit instance value; the store .ent says 150000), heavy flamer 2600, 4 tool
+	// kits x 750, 800 2mm EC x 50, 25 flamer fuel x 25 -> 154685 / 10 = 15468
+	const pair<const char *, int> retail[] = {
+		{"mp_robby2", 15468}, {"mp_robby1", 11214}, {"mp_hm13", 10946}, {"mp_hf09", 10846},
+		{"mp_hm16", 9049},	  {"mp_hf14", 7008},	{"mp_hf08", 6376},	{"mp_hm07", 5404},
+		{"mp_hm05", 5244},	  {"CORE_rec_tr01", 4613}, {"mp_sm03", 4174}, {"mp_ra04", 4065}};
+	auto order = mpRecruitOrder();
+	CHECK(order.size() >= arraySize(retail));
+	for(int i = 0; i < arraySize(retail) && i < (int)order.size(); i++) {
+		const auto &def = mpPremadePool()[order[i]];
+		if(def.name != retail[i].first || mpSoldierCost(def) != retail[i].second)
+			printf("  grid %d: %s %d, retail %s %d\n", i, def.name.c_str(), mpSoldierCost(def),
+				   retail[i].first, retail[i].second);
+		CHECK(def.name == retail[i].first && mpSoldierCost(def) == retail[i].second);
+	}
+	// Malice (mp_ra04): L11, 60000 XP, 4065 Pts. on the VIEW sheet (r5_mpA2_view)
+	if(const auto *malice = find("mp_ra04"))
+		CHECK(malice->xp == 60000 && mpSoldierCost(*malice) == 4065);
+	// The three hired in r5_mpA2_three: 4065 + 4174 + 5244 = 13483, each under 10000
+	if(const auto *a = find("mp_ra04"), *b = find("mp_sm03"), *c = find("mp_hm05"); a && b && c) {
+		CHECK(mpSoldierCost(*a) + mpSoldierCost(*b) + mpSoldierCost(*c) == 13483);
+		CHECK(!mpSquadOverCap({*a, *b, *c}, 10000));
+	}
+	if(const auto *robot = find("mp_robby2")) {
+		CHECK(mpSquadOverCap({cheap, *robot}, 10000) && !mpSquadOverCap({*robot}, 0));
+		// Kit stacks: 800 2mm EC rounds, not one box; a tampered count is reset from the pool
+		CustomSoldierDef sent = *robot;
+		for(int n = 0; n < (int)sent.items.size(); n++)
+			if(sent.items[n].find("ammo2mmEC") != string::npos)
+				CHECK(mpItemCount(sent, n) == 800 && mpItemUnitValue(sent, n) == 50);
+		sent.item_counts.assign(sent.items.size(), 1);
+		sent.item_values.clear();
+		sent.items.push_back("entities/items/Enhancers/firstAidKit.ent");
+		mpApplyKitStacks(sent);
+		CustomSoldierDef plain = sent;
+		plain.items.pop_back();
+		plain.item_counts.pop_back();
+		plain.item_values.pop_back();
+		CHECK(mpSoldierCost(plain) == 15468);
+		CHECK(sent.item_counts.back() == 0 && sent.item_values.back() == 0);
+	}
+	// Pool soldiers with no retail kit cost their character value only (Deathclaw 4000 +
+	// trunc(sqrt(80) * 1000) = 12944; dog 250 + trunc(sqrt(7) * 1000) / 2 = 1572)
+	if(const auto *dc = find("mp_dc04"))
+		CHECK(mpSoldierCost(*dc) == 1294);
+	if(const auto *dog = find("mp_dg01"))
+		CHECK(mpSoldierCost(*dog) == 157);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -4483,6 +4577,7 @@ int main() {
 	testAi13WeaponsZoneDrift();
 	testAi14AlignmentCanUse();
 	testMisc13TraceRamPlacementScience();
+	testMp13RecruitPrices();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

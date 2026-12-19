@@ -6,7 +6,10 @@ Reads tables/mplayer.txt (39 premade .chr files) and tables/multiplayer items.tx
 
   <mp_pool>
     <character file="mp_hm04" name="mp_hm04" race="human" actor_proto="male" sex="0" xp="7000"
-               hp_bonus="24" sprite="MetalMale" retail_items="entities/...;...">
+               hp_bonus="24" sprite="MetalMale" retail_items="entities/...;..."
+               retail_counts="1;50;..." retail_values="1600;15;...">
+      (kit: Hand1, Hand2, Armour, then the Inventory stacks, with each stack's Count and
+       ValueBase; store items carry their .ent ValueBase)
       <special ST=".." PE=".." .../>
       <skills>  absolute values: retail formula(SPECIAL) + bought points  </skills>
       <perks><perk id="..." ranks=".."/></perks>
@@ -81,6 +84,97 @@ def parse_entity_blob(E, blob, p=0):
         return et, {}
     d, _end = E.parse_esh(blob, p + 6, len(blob))
     return et, d
+
+
+def raw_esh(b, p):
+    """ESH fields as {name: (type, raw bytes)}: nested entity blobs keep their trailing zeros."""
+    import struct
+    _v, p = E_cstr(b, p)
+    n = struct.unpack_from("<i", b, p)[0]
+    p += 4
+    out = {}
+    for _ in range(n):
+        nl = struct.unpack_from("<i", b, p)[0]
+        p += 4
+        name = b[p:p + nl].decode("latin-1").rstrip("\0")
+        p += nl
+        vt, vs = struct.unpack_from("<ii", b, p)
+        p += 8
+        out[name] = (vt, b[p:p + vs])
+        p += vs
+    return out
+
+
+def E_cstr(b, p):
+    e = b.index(b"\0", p)
+    return b[p:e].decode("latin-1"), e + 1
+
+
+def raw_entity(blob):
+    """(type, raw fields) of an '<entity>\\0' blob."""
+    import struct
+    p = blob.index(b"<entity>\0") + 9
+    _v, p = E_cstr(blob, p)
+    tl = struct.unpack_from("<i", blob, p)[0]
+    p += 4
+    et = blob[p:p + tl].decode("latin-1").rstrip("\0")
+    p += tl
+    if blob[p:p + 6] != b"<esh>\0":
+        return et, {}
+    return et, raw_esh(blob, p + 6)
+
+
+def raw_str(field):
+    """String / nested-entity bytes of a raw ESH field (None if not a string)."""
+    import struct
+    vt, v = field
+    if vt in (4, 8, 9, 19) and len(v) >= 4:
+        sl = struct.unpack_from("<i", v, 0)[0]
+        if 0 <= sl <= len(v) - 4:
+            return v[4:4 + sl]
+    return None
+
+
+def raw_int(field, default=0):
+    import struct
+    vt, v = field
+    return struct.unpack_from("<i", v, 0)[0] if vt == 3 and len(v) == 4 else default
+
+
+def kit_items(blob):
+    """Carried items of an actor .chr: (EntPath, count, ValueBase) for Hand1, Hand2, Armour, then
+    each Inventory stack. Slot items have no Count (1); stacks carry their Count."""
+    _et, fields = raw_entity(blob)
+    out = []
+
+    def item(ent):
+        _t, f = raw_entity(ent)
+        path = raw_str(f["EntPath"]).decode("latin-1").rstrip("\0") if "EntPath" in f else ""
+        count = raw_int(f["Count"], 1) if "Count" in f else 1
+        value = raw_int(f["ValueBase"], 0) if "ValueBase" in f else 0
+        return path, max(1, count), value
+
+    for key in ("Hand1", "Hand2", "Armour"):
+        ent = raw_str(fields[key]) if key in fields else None
+        if ent and ent.startswith(b"<entity>"):
+            out.append(item(ent))
+    inv = raw_str(fields["Inventory"]) if "Inventory" in fields else None
+    if inv and inv.startswith(b"<entity>"):
+        _t, f = raw_entity(inv)
+        for n in range(raw_int(f.get("IListSz", (3, b"")), 0)):
+            ent = raw_str(f["ILink%d" % n]) if "ILink%d" % n in f else None
+            if ent and ent.startswith(b"<entity>"):
+                out.append(item(ent))
+    return [x for x in out if x[0]]
+
+
+def ent_value_base(root, path):
+    """ValueBase of a retail item .ent (0 if missing)."""
+    full = os.path.join(root, "bos_unpacked", path)
+    if not os.path.exists(full):
+        return 0
+    _t, f = raw_entity(open(full, "rb").read())
+    return raw_int(f["ValueBase"], 0) if "ValueBase" in f else 0
 
 
 def nested_paths(E, blob):
@@ -218,19 +312,20 @@ def main():
         if race == "human" and (sex == 1 or prefix.startswith("hf")):
             proto = "female"
 
-        items = []
-        for key in ("Hand1", "Hand2", "Armour", "Inventory"):
-            if key in d and isinstance(d[key], str):
-                items += nested_paths(E, d[key])
+        # Kit with stack counts and the instance ValueBase (unit cost 0x4d8230 / 0x57d9d0)
+        kit = kit_items(b)
+        items = [k[0] for k in kit]
         weapon, ammo = map_weapon(items)
         armour = map_armour(items)
         sprite = os.path.splitext(os.path.basename(str(d.get("Sprite", ""))))[0]
         name = str(d.get("Display Name", stem))
 
         print("\t<character file=%s name=%s race=%s actor_proto=%s sex=\"%d\" xp=\"%d\""
-              " hp_bonus=\"%d\" sprite=%s retail_items=%s%s>" % (
+              " hp_bonus=\"%d\" sprite=%s retail_items=%s retail_counts=%s retail_values=%s%s>" % (
                   quoteattr(stem), quoteattr(name), quoteattr(race), quoteattr(proto), sex,
                   a(7), a(18), quoteattr(sprite), quoteattr(";".join(items)),
+                  quoteattr(";".join(str(k[1]) for k in kit)),
+                  quoteattr(";".join(str(k[2]) for k in kit)),
                   " colors=" + quoteattr(colors_str(d)) if colors_str(d) else ""))
         print("\t\t<special %s/>" % " ".join('%s="%d"' % (SPECIAL[i], special[i])
                                              for i in range(7)))
@@ -252,7 +347,8 @@ def main():
     for line in open(store, encoding="latin-1"):
         m = re.match(r'\s*"([^"]+\.ent)"', line)
         if m:
-            print("\t\t<item path=%s/>" % quoteattr(m.group(1)))
+            print("\t\t<item path=%s value=\"%d\"/>" % (quoteattr(m.group(1)),
+                                                     ent_value_base(root, m.group(1))))
     print("\t</store>")
     print("</mp_pool>")
 

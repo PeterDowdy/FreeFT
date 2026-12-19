@@ -485,7 +485,7 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 			if(it == s.items.end())
 				it = s.items.end() - 1;
 			setStatus(format("Sold %", game::mpItemName(*it)), s_ok_color);
-			s.items.erase(it);
+			game::mpEraseSoldierItem(s, int(it - s.items.begin()));
 			syncToLobby();
 		}
 		refreshButtonLabels();

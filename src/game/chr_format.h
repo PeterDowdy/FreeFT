@@ -34,6 +34,11 @@ struct CustomSoldierDef {
 	// Retail item entity paths carried into the match (premade kit + MP store purchases,
 	// e.g. "entities/weapons/Rifles/ak47Rifle.ent"). When set they replace weapon/armour/ammo.
 	vector<string> items;
+	// Per item of `items` (parallel, may be shorter; 0 or missing: the default): the stack count
+	// (default 1, an ammo box for ammo) and the retail ValueBase of one unit (default the store
+	// .ent value). Premade kits carry their .chr Count and instance ValueBase: a premade's
+	// laserMiniGun is worth 30000, the store's 60000 (unit cost 0x4d8230, mp13).
+	vector<int> item_counts, item_values;
 	// Experience carried between MP maps (net.allowXP, 1.27)
 	int xp = 0;
 	// HAND 1 / HAND 2 of the MP equip screen (retail Actor Hand1 / Hand2 hold any item stack:

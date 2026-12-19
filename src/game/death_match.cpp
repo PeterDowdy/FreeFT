@@ -2997,6 +2997,8 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 		// Level HP bonus comes from the pool, never from the client
 		const CustomSoldierDef *premade = findPremade(def);
 		def.hp_bonus = premade ? premade->hp_bonus : 0;
+		// Kit stack counts and values come from the pool too (unit cost 0x4d8230)
+		mpApplyKitStacks(def);
 		if(!m_options.custom_chars && !premade && !mpPremadePool().empty()) {
 			sendSystemMessage(client_id,
 							  "Custom characters are not allowed on this server; pick premade "

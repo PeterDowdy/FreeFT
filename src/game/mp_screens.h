@@ -20,7 +20,7 @@ IColor mpPlayerColor(int slot);
 bool mpSplitChatLine(Str line, CSpan<string> nicks, string &out_name, string &out_text);
 
 // RECRUITS grid order: pool indices by price (mpSoldierCost), highest first (r5_mpA_s1:
-// 15468, 11214, 10946, 10046, 9049 ...); equal prices keep the pool order
+// 15468, 11214, 10946, 10846, 9049 ...); equal prices keep the pool order
 vector<int> mpRecruitOrder(CSpan<CustomSoldierDef> pool);
 vector<int> mpRecruitOrder(); // of mpPremadePool()
 // Display name: characters.txt name_<file> (name_mp_robby2 = HR2999), else the file name
@@ -31,6 +31,10 @@ inline const string &mpRecruitFile(const CustomSoldierDef &def) { return def.nam
 inline bool mpRecruitOverCap(int cost, int game_points) {
 	return game_points > 0 && cost > game_points;
 }
+// RECRUITS DONE (0x4d8230): true if a member costs more than Game Points (the squad is not
+// sent), and the squad_pointsMessage text with <num> = Game Points
+bool mpSquadOverCap(CSpan<CustomSoldierDef> squad, int game_points);
+string mpSquadPointsMessage(Str message, int game_points);
 // RECRUITS countdown text "m:ss" (net.squadSelectTime, r5_mpA_s1 "1:50"); empty without a limit
 string mpRecruitsTimer(int squad_select_time, double elapsed);
 
