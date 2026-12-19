@@ -7981,8 +7981,10 @@ void SinglePlayerMode::tick(double time_diff) {
 
 			// Ram (retail VehicleController 0x580830, combat_rules.h retailRamDamage): every
 			// unit the moving vehicle runs into, friend or foe, takes an attack by the driver:
-			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket (armour
-			// x0.85); armour is ignored for a crouching / prone target closer than 2 (0x612cd4).
+			// one round, KnockOver, damage from the driver's Pilot, Full Metal Jacket. No armour:
+			// the vehicle's damage type is empty, so DT / DR read as 0 (retailRamDamage, sp16;
+			// FINDINGS R6.5: Pilot 150 does 6-9 to Stitch in leather, the raw roll). Squadmates
+			// take the full roll too (no friendly-fire scale: R6.5's target was a squadmate).
 			// A "large" unit is rammed only at >= Max Speed / 2; others at any speed. The
 			// vehicle itself takes nothing. FINDINGS R5.1: "critically hit ... smashing him to
 			// the ground". FreeFT keeps a 1 s cooldown per vehicle.
@@ -8005,20 +8007,18 @@ void SinglePlayerMode::tick(double time_diff) {
 					bool large = osz.x * osz.y * osz.z > 81.0f; // last10's "large" (volume > 81)
 					if(large && ram_speed < 0.5f * m_vehicle_inst.spec().max_speed)
 						continue;
-					bool low = other->stance() == Stance::crouch || other->stance() == Stance::prone;
-					float surf = retailSurfaceDistanceTiles(distance(driver->pos(), other->pos()),
-															driver->retailRadiiTiles(other));
-					int dmg_from = 0, dmg_to = 0;
-					retailVehicleRamRange(pilot, running, true, dmg_from, dmg_to);
-					int dmg = retailDamageRoll(dmg_from, dmg_to, random());
+					int dmg = retailRamDamage(pilot, running, random());
 					CritResult cr;
 					cr.knock_over = true;
 					cr.finalize();
 					float3 push_dir = other->pos() - m_vehicle.pos;
 					combat_text::noteCritical(driver->ref(), other->ref(), cr, 0);
 					driver->applyRetailCritical(*other, cr, push_dir);
-					other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
-									0.0f, low && surf < 2.0f ? 1.0f : 1.0f - 0.85f);
+					{
+						Actor::DeliberateHitScope deliberate;
+						other->onImpact(DamageType::bludgeoning, float(dmg), float3(), driver->ref(),
+										0.0f, 1.0f);
+					}
 					rammed = true;
 				}
 				if(rammed)

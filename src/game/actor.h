@@ -144,6 +144,13 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source) override;
 	void onImpact(DamageType, float damage, const float3 &force, EntityRef source, float dr_mod,
 				  float armor_bypass = 0.0f);
+	// While one is alive, onImpact treats a same-faction hit as deliberate (no friendly-fire
+	// scale): vehicle rams hit squadmates for the full roll (retail FINDINGS R6.5).
+	struct DeliberateHitScope {
+		DeliberateHitScope() { s_depth++; }
+		~DeliberateHitScope() { s_depth--; }
+		static int s_depth;
+	};
 
 	XmlNode save(XmlNode) const override;
 	void save(MemoryStream &) const override;
