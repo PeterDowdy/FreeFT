@@ -2659,6 +2659,86 @@ void testAi9DemeanourWeights() {
 		  ai_default_communicate == 10);
 	g_passed++; printf("  PASS\n"); }
 
+
+// ai10: retail demeanour bodies (attack moves, cover picker, wander wait, attack floor) and NPC
+// radiation levels
+static void testAi10DemeanourBodies() {
+	printf("[TEST] ai10: retail attack moves, cover spots, wander wait, floor, NPC radiation...\n");
+	using namespace game;
+	using M = AIAttackMove;
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+	// Attack execute 0x519d50: Hold with a good shot fires
+	CHECK(aiAttackMove(AITactic::hold, 20, 12, true, true, 60, false, 0.5f) == M::fire);
+	// no line of fire: Hold / Advance approach, out of range without line: advance to cover
+	CHECK(aiAttackMove(AITactic::hold, 20, 12, true, false, 60, false, 0.5f) == M::approach);
+	CHECK(aiAttackMove(AITactic::hold, 20, 30, false, false, 60, false, 0.5f) == M::advance_cover);
+	// Hold back-off: reposition, range > 5, closer than 5 tiles
+	CHECK(aiAttackMove(AITactic::hold, 20, 4, true, true, 60, true, 0.9f) == M::back_off);
+	CHECK(aiAttackMove(AITactic::hold, 20, 6, true, true, 60, true, 0.9f) == M::fire);
+	// Retreat: backs off within 10 tiles, retreats out of the line of fire
+	CHECK(aiAttackMove(AITactic::retreat, 20, 8, true, true, 60, true, 0.9f) == M::back_off);
+	CHECK(aiAttackMove(AITactic::retreat, 20, 8, true, false, 60, false, 0.9f) == M::retreat);
+	// Advance: with reposition and roll < 0.8 moves to cover, else fires
+	CHECK(aiAttackMove(AITactic::advance, 20, 12, true, true, 60, true, 0.5f) == M::advance_cover);
+	CHECK(aiAttackMove(AITactic::advance, 20, 12, true, true, 60, true, 0.9f) == M::fire);
+	CHECK(aiAttackMove(AITactic::advance, 20, 30, false, true, 60, false, 0.9f) == M::advance_cover);
+	// Flank always moves while it has a line of fire
+	CHECK(aiAttackMove(AITactic::flank, 20, 12, true, true, 60, false, 0.5f) == M::flank);
+	CHECK(aiAttackMove(AITactic::flank, 20, 12, true, true, 60, true, 0.5f) == M::flank_cover);
+	CHECK(aiAttackMove(AITactic::flank, 20, 12, true, false, 60, true, 0.5f) == M::approach);
+	// short range weapon: approach
+	CHECK(aiAttackMove(AITactic::retreat, 2, 3, false, true, 60, false, 0.5f) == M::approach);
+	// low chance (< 30): no fire, mode stays 0 for Hold (0x515130 then decides)
+	CHECK(aiAttackMove(AITactic::hold, 20, 12, true, true, 20, false, 0.5f) == M::fire);
+	// step: back-off 10 tiles, else min(10, dist - 5)
+	CHECK(near(aiAttackStepTiles(M::back_off, 3), 10.0f));
+	CHECK(near(aiAttackStepTiles(M::approach, 30), 10.0f));
+	CHECK(near(aiAttackStepTiles(M::approach, 8), 3.0f));
+	CHECK(aiAttackStepTiles(M::flank, 4) < 0.0f);
+	// Cover picker 0x515990: unit at x=0, target at x=30
+	float unit[3] = {0, 0, 0}, target[3] = {30, 0, 0}, out[3];
+	AICoverBox boxes[3] = {
+		{{9, 0, -1}, {11, 2, 1}},	 // between, 20 from the target: qualifies
+		{{4, 0, -1}, {6, 0.2f, 1}}, // too low
+		{{24, 0, -1}, {26, 2, 1}},	 // 5 from the target: too near it
+	};
+	CHECK(aiPickCoverSpot(unit, 1.0f, target, M::approach, boxes, 3, out));
+	// the side away from the target (min x), z centred (|dx| > 2 |dz|), pushed back by size / 4
+	CHECK(near(out[0], 9.0f - 0.25f) && near(out[2], 0.0f));
+	CHECK(!aiPickCoverSpot(unit, 1.0f, target, M::approach, boxes + 1, 2, out));
+	// retreat modes need cover not nearer to the unit than the target is
+	CHECK(!aiPickCoverSpot(unit, 1.0f, target, M::back_off, boxes, 1, out));
+	AICoverBox behind = {{-36, 0, -1}, {-34, 2, 1}}; // not nearer to the unit than the target
+	CHECK(aiPickCoverSpot(unit, 1.0f, target, M::back_off, &behind, 1, out) && near(out[0], -36.25f));
+	// Wander wait (0x52b5b0): Stationary 10..30 s (x 0.1 with Rand Move), else 20 - 2 Mobility
+	CHECK(near(aiWanderWaitSeconds(true, 10, false, 0.0f), 10.0f));
+	CHECK(near(aiWanderWaitSeconds(true, 10, false, 1.0f), 30.0f));
+	CHECK(near(aiWanderWaitSeconds(true, 10, true, 0.5f), 2.0f));
+	CHECK(near(aiWanderWaitSeconds(false, 3, false, 0.5f), 14.0f));
+	// Attack floor (0x52d6b0): no record keeps it; else (A - P + 10) * 1.5 s
+	CHECK(aiAttackFloorActive(false, 0.0, 10, 0));
+	CHECK(aiAttackFloorActive(true, 30.0, 10, 0));
+	CHECK(!aiAttackFloorActive(true, 30.5, 10, 0));
+	CHECK(!aiAttackFloorActive(true, 16.0, 0, 0));
+	// Radiation levels (0x57ba60) and penalties (0x8a9110)
+	CHECK(retailRadiationLevel(99) == 0 && retailRadiationLevel(100) == 1);
+	CHECK(retailRadiationLevel(199) == 1 && retailRadiationLevel(200) == 2);
+	CHECK(retailRadiationLevel(399) == 2 && retailRadiationLevel(400) == 3);
+	CHECK(retailRadiationLevel(599) == 3 && retailRadiationLevel(600) == 4);
+	CHECK(retailRadiationLevel(999) == 4 && retailRadiationLevel(1000) == 5);
+	auto p2 = retailRadiationPenalty(2), p4 = retailRadiationPenalty(4);
+	CHECK(p2.special[0] == -1 && p2.special[5] == -1 && p2.heal_rate == -3 && p2.special[2] == 0);
+	CHECK(p4.special[1] == -3 && p4.special[4] == -1 && p4.special[5] == -5 && p4.heal_rate == -10);
+	CHECK(retailRadiationPenalty(5).special[6] == 0 && retailRadiationPenalty(0).heal_rate == 0);
+	// NPC skills with radiation penalties: level 2 (AG -1), level 3 (ST -2, AG -2)
+	string npc = "6 7 6 4 6 6 5 25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	int v = -1;
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::small_guns, v, p2.special) &&
+		  v == 5 + 4 * 5 + 20);
+	auto p3 = retailRadiationPenalty(3);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::unarmed, v, p3.special) &&
+		  v == 30 + 2 * 8 + 20);
+	g_passed++; printf("  PASS\n"); }
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2710,6 +2790,7 @@ int main() {
 	testUi9LeaderDeathFailure();
 	testLast10RetailTerms();
 	testAi9DemeanourWeights();
+	testAi10DemeanourBodies();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
