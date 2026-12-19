@@ -470,7 +470,7 @@ void Server::handleHostReceiving(RemoteHost &host, int client_id) {
 
 			auto temp = memorySaver();
 			encodeInt(temp, client_id);
-			LevelInfoChunk{m_world->mapName(), m_world->gameModeId()}.save(temp);
+			LevelInfoChunk{m_world->mapName(), m_world->gameModeId(), m_world->levelChecksum()}.save(temp);
 			host.enqueChunk(temp.data(), ChunkType::join_accept, 0);
 
 			printf("Client connected (%d / %d): %s (%s)\n", numActiveClients(), maxPlayers(),
@@ -798,7 +798,7 @@ void Server::reloadLevel() {
 	m_level_reloads++;
 
 	auto temp = memorySaver();
-	LevelInfoChunk{m_world->mapName(), m_world->gameModeId()}.save(temp);
+	LevelInfoChunk{m_world->mapName(), m_world->gameModeId(), m_world->levelChecksum()}.save(temp);
 	for(int n = 0; n < (int)m_clients.size(); n++) {
 		ClientInfo &client = m_clients[n];
 		bool joined = client.mode == ClientMode::connected ||

@@ -53,6 +53,7 @@ struct StressOptions {
 	// host, changes the mission to `setup_map` and starts the game once the others are Ready;
 	// the last bot joins during the game and must wait (game_setup_panel)
 	bool hosted = false;
+	bool desync = false; // bot01 reports out of sync (retail 0xcf path)
 	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
@@ -135,6 +136,8 @@ void printUsage(const char *prog) {
 		   "  --hosted            Hosted game: lobby, host mission change + Start Game, a late\n"
 		   "                      joiner waits (implies --squads; checks with --verify)\n"
 		   "  --setup-map <name>  Mission the host picks with --hosted\n"
+		   "  --desync            bot01 reports out of sync; the others must see it once\n"
+		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
 		   prog);
 }
@@ -196,6 +199,9 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--hosted") == 0) {
 			opts.hosted = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--desync") == 0) {
+			opts.desync = true;
 			opts.squads = true;
 		} else if(std::strcmp(argv[i], "--setup-map") == 0) {
 			const char *val = requireValue("--setup-map");
@@ -291,6 +297,8 @@ struct MatchChecks {
 	bool late_waiting = false, late_spawn_failure = false, late_played = false;
 	std::set<int> carried_squads; // bots whose squad spawned after the reload
 	std::set<pair<int, int>> ready_sent; // (round, bot)
+	int out_of_sync = 0; // "out of sync" chat lines seen by bots (same data: must stay 0)
+	int level_checks = 0; // bots whose map checksum matched the server's
 };
 
 // Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
@@ -686,6 +694,8 @@ int main(int argc, char **argv) {
 						if(opts.squads && dmc) {
 							if(opts.hosted)
 								driveHosted(i, *dmc, opts, slots.size(), checks);
+							if(opts.desync && i == 1 && dmc->hasJoined())
+								dmc->reportOutOfSync();
 							if(!slot.squad_sent && dmc->hasJoined() && cur && cur->pcs.empty()) {
 								int team = dmc->isTeamMode() ? i % max(2, dmc->teamCount()) : 0;
 								if(dmc->submitSquad(premadeSquad(i, opts.squad_size), team) > 0) {
@@ -696,6 +706,14 @@ int main(int argc, char **argv) {
 							}
 							if(self_hosted && tick % 10 == 0) {
 								checkVision(*dmc, *slot.world, checks);
+								int seen = 0;
+								for(const auto &line : dmc->chatLog())
+									seen += line.find("out of sync") != string::npos && line.rfind("You", 0) != 0;
+								checks.out_of_sync = max(checks.out_of_sync, seen);
+								if(server_world &&
+								   string(slot.world->mapName()) == server_world->mapName() &&
+								   slot.world->levelChecksum() == server_world->levelChecksum())
+									checks.level_checks++;
 								if(dmc->connectStatus(dmc->currentClientId()) == "Ready")
 									checks.ready_status.insert(i);
 							}
@@ -860,6 +878,11 @@ int main(int argc, char **argv) {
 			check_failures.push_back("nobody respawned");
 		if(opts.expect_goal && !checks.goal_thrown)
 			check_failures.push_back("attackers did not throw the goal switch");
+		// With --desync bot01 is reported exactly once (0x632c90 flag), else never
+		if(checks.out_of_sync != (opts.desync ? 1 : 0))
+			check_failures.push_back(format("out of sync reported % times", checks.out_of_sync));
+		if(self_hosted && checks.level_checks == 0)
+			check_failures.push_back("map checksums never matched");
 		if(opts.hosted) {
 			if(checks.lobby_spawn_failures > 0)
 				check_failures.push_back("squads spawned in the lobby");
@@ -897,6 +920,8 @@ int main(int argc, char **argv) {
 			   checks.los_failures);
 		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
 		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
+		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
+			   checks.level_checks);
 		if(opts.hosted)
 			printf("Hosted game:        reloads=%d carried=%d late_waiting=%d late_played=%d "
 				   "lobby_returned=%d lobby_spawns=%d\n",

@@ -229,9 +229,14 @@ void Client::setWorld(game::PWorld world) {
 	}
 
 	if(world->mapName() == m_level_info.map_name) {
-		if(m_level_info.game_mode == GameModeId::death_match)
+		if(m_level_info.game_mode == GameModeId::death_match) {
 			world->assignGameMode<DeathMatchClient>(m_client_id, m_nick_name);
+		}
 		world->setReplicator(this);
+		// Retail out of sync (message 0xcf): this client's map differs from the server's
+		if(m_level_info.level_checksum && m_level_info.level_checksum != world->levelChecksum())
+			if(auto *dm = dynamic_cast<DeathMatchClient *>(world->gameMode()))
+				dm->reportOutOfSync();
 		m_world = world;
 		m_mode = Mode::world_updated;
 	}

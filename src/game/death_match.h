@@ -268,6 +268,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	string changePassword(const string &command);
 	void startGame(int requester);
 	void receiveGameSetup(int client_id, MemoryStream &);
+	void reportOutOfSync(int client_id);
 	void replicateGameSetup(int target_id);
 	void enterLobby();
 	vector<int> whisperListeners(int speaker) const;
@@ -314,6 +315,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	bool m_hosted = false;
 	bool m_lobby = false;
 	Carry m_carry;
+	std::set<int> m_out_of_sync; // players reported out of sync (once each, 0x632c90)
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
@@ -412,6 +414,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	const MpGameSetup &gameSetup() const override { return m_setup; }
 	// Host only: sends changed game_setup settings (Mission ... / Options ... / Host ...)
 	void sendGameSetup(const MpGameSetup &);
+	// Tells the server this client's game differs (retail message 0xcf), once
+	void reportOutOfSync();
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
@@ -448,6 +452,7 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	std::deque<string> m_chat_log;
 	MpGameSetup m_setup;
 	bool m_hosted = false, m_lobby = false;
+	bool m_out_of_sync_sent = false;
 };
 
 }

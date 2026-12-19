@@ -43,6 +43,8 @@ class World {
 	Entity *refEntity(int index);
 
 	int tileCount() const { return m_tile_map.size(); }
+	// Hash of the loaded tiles (names and boxes): server and clients must load the same map
+	u32 levelChecksum() const { return m_level_checksum; }
 	int entityCount() const { return m_entity_map.size(); }
 
 	template <class TEntity, class... Args>
@@ -146,6 +148,7 @@ class World {
   private:
 	const Mode m_mode;
 	string m_map_name;
+	u32 m_level_checksum = 0;
 
 	double m_time_delta;
 	double m_current_time;

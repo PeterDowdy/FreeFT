@@ -83,6 +83,8 @@ struct LevelInfoChunk {
 
 	string map_name;
 	Maybe<game::GameModeId> game_mode;
+	// Server's World::levelChecksum(); a client whose own map differs reports out of sync
+	u32 level_checksum = 0;
 };
 
 }

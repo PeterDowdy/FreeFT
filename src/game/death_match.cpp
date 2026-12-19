@@ -26,6 +26,7 @@ namespace {
 	constexpr int kClientMsgChat = 3;
 	constexpr int kClientMsgSoldierDefs = 4;
 	constexpr int kClientMsgGameSetup = 5;
+	constexpr int kClientMsgOutOfSync = 6; // retail message 0xcf {player}
 
 	constexpr int kServerMsgMatchState = -100;
 	constexpr int kServerMsgChat = -101;
@@ -2601,6 +2602,8 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				receiveSoldierDefs(source_id, sr);
 			} else if(cmd == kClientMsgGameSetup && !sr.atEnd()) {
 				receiveGameSetup(source_id, sr);
+			} else if(cmd == kClientMsgOutOfSync) {
+				reportOutOfSync(source_id);
 			} else if(cmd == kClientMsgChat && !sr.atEnd()) {
 				string msg;
 				sr >> msg;
@@ -3282,6 +3285,39 @@ bool DeathMatchClient::isClientReady(int client_id) const {
 bool DeathMatchClient::isClientWaiting(int client_id) const {
 	auto it = m_client_infos.find(client_id);
 	return it != m_client_infos.end() && it->second.is_waiting;
+}
+
+void DeathMatchServer::reportOutOfSync(int client_id) {
+	// BOS.exe 0x632c90: each player is reported once; the player itself gets my_out_of_sync,
+	// the others out_of_sync with <player> replaced by the name
+	if(!m_clients.count(client_id) || !m_out_of_sync.insert(client_id).second)
+		return;
+	const GameClient *c = client(client_id);
+	string nick = c && !c->nick_name.empty() ? c->nick_name : format("Player%", client_id);
+	string other = locale::get("out_of_sync", "<player> has gone out of sync.");
+	if(auto pos = other.find("<player>"); pos != string::npos)
+		other.replace(pos, 8, nick);
+	for(const auto &it : m_clients)
+		if(it.first != client_id)
+			sendSystemMessage(it.first, other);
+	pushChatLine(m_chat_log, other);
+	sendSystemMessage(client_id,
+					  locale::get("my_out_of_sync",
+								  "You're game has gone out of sync.  This means that your "
+								  "version of events will probably be different to that of the "
+								  "host's.  This can be caused for a variety of reasons, including "
+								  "hacking or using incompatible mods, either on your machine, or "
+								  "the host machine."));
+}
+
+void DeathMatchClient::reportOutOfSync() {
+	if(m_out_of_sync_sent)
+		return;
+	m_out_of_sync_sent = true;
+	auto temp = memorySaver();
+	temp << MessageId::update_client_info;
+	temp.pack(kClientMsgOutOfSync);
+	m_world.sendMessage(temp.data());
 }
 
 void DeathMatchClient::sendGameSetup(const MpGameSetup &setup) {
