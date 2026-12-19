@@ -73,7 +73,8 @@ class ActorBrain : public Brain {
 	bool isEnemy(int faction_id) const;
 
 	// Retail trigger AI priorities (catalogue §5g "Player Priority - *"):
-	// Kill Unit / Kill Player: these units are attacked first (whatever their team);
+	// Kill Unit (Controller +0x1b9): + 10 to the target score of these units (0x5206f0; only
+	// hostile units score at all). Kill Player sets the Aggression (0x528330, retail quirk).
 	// Aggression (retail 0..10, Controller +0x217): MoveFlee only once damage >= aggression/10
 	// (retail gate) and the Attack floor timer (0x52d6b0). Starts at the unit's .mis Controller
 	// value (default 10).
@@ -85,6 +86,16 @@ class ActorBrain : public Brain {
 	int movePriority() const { return m_move_priority; }
 	// "Player Priority - Communication" (Controller +0x21b, .mis "Communicate")
 	void setCommunicate(int level) { m_communicate = level; }
+	// "Player Move State - *": the player's Controller Type (and Move Target Tag) changed; the
+	// unit is reset as by 0x531850 (stored destination = its position, waypoint index -1)
+	void setMoveState(const string &type, const string &tag);
+	const string &moveType() const { return m_move_type; }
+	// Destination stored on the unit (actor vfunc 0x634, +0x107a): Stationary home spot or the
+	// current waypoint; Group Move followers line up behind their leader's one
+	const float3 &wanderDest() const { return m_home_pos; }
+	int waypointIndex() const { return m_wp_index; }
+	// BaseAI threat value (+0x205): score of the current target (0x5203c0)
+	float threatValue() const { return m_threat; }
 
 	// Retail AI event (BaseAI vfunc 0x27c, 0x51e1d0) delivered to this unit: decays and bumps the
 	// demeanour weights; the source joins the unit's enemies (0x51e368: 80 %)
@@ -143,6 +154,42 @@ class ActorBrain : public Brain {
 	bool m_investigate_arrived = false;	  // BaseAI +0x228
 	EntityRef m_alarm;					  // the alarm used by MiscTriggerAlarm
 	bool m_alarm_used = false;
+	// Controller move fields: Move Target Tag (+0x1b5), Group Move (+0x1c1), Rand Move (+0x1c2)
+	string m_move_tag;
+	bool m_group_move = false, m_rand_move = false;
+	bool m_move_state_synced = false; // trigger-set move state looked up (after a load)
+	float m_home_angle = 0.0f;		   // Stationary record direction (controller vfunc 0x268)
+	int m_wp_index = -1;			   // actor vfunc 0x618 / 0x630 (+0x1076)
+	// The Controller's waypoint records (+0x22f, 0x2c bytes each): the WayPoints tagged with
+	// Move Target Tag, by Waypoint Index (setup 0x52ebf0); Follow: one record (0x5324b0)
+	struct RouteNode {
+		float3 pos;
+		vector<int> next; // record indices
+		float pause = 0.0f;
+		string action;
+		bool repeat = false, use_dir = false;
+		float angle = 0.0f;
+	};
+	vector<RouteNode> m_route;
+	string m_route_tag;
+	bool m_route_built = false;
+	void buildRoute();
+	// 0x531850: stored destination = own position, waypoint index -1
+	void resetWander(const Actor &actor);
+	// Controller vfunc 0x248 (0x52bc40): wander destination and weight (0: stay)
+	float controllerDest(const Actor &actor, float3 &dest);
+	// 0x5243c0: the waypoint's facing (first) and Action
+	void waypointAction(Actor &actor, bool first);
+	bool wanderMove(const Actor &actor, const float3 &dest, bool run, bool budgeted);
+	// Retail target choice (0x5203c0): candidates are the current target, the controller's
+	// nearest threat and the unit's known enemies (+0x253)
+	vector<EntityRef> m_known_enemies;
+	float m_threat = 0.0f; // BaseAI +0x205
+	void evaluateTarget(const Actor &actor);
+	float targetScore(const Actor &actor, const Actor &cand) const;
+	// BaseAI +0x21b: set by a dodge (0x518a03), cleared when Attack starts (0x519c45)
+	bool m_dodged = false;
+	double m_hold_fire_until = -1.0; // BaseAI +0x1f5 (Attack hold-fire wait)
 
 	// Demeanour start (> 0: runs) and execute (false: finished, weight reset) bodies
 	float startDemeanour(AIDemeanour d, Actor &actor, Actor *target, bool can_see, bool budgeted);
@@ -185,7 +232,6 @@ class ActorBrain : public Brain {
 	mutable string m_last_message;
 	vector<EntityRef> m_priority_targets;
 	int m_aggression = ai_default_aggression;
-	EntityRef findPriorityTarget();
 };
 
 }
