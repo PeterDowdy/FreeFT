@@ -7820,8 +7820,10 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 		for(int n = 0; n < m_world.entityCount() && !triggered && !is_item_trap && !is_remote;
 			n++) {
+			// Trap::Think (0x5cdf80) has no side check: a placed mine goes off under any unit,
+			// the trapper's own squad included
 			Actor *actor = m_world.refEntity<Actor>(n);
-			if(!actor || actor->isDead() || actor->factionId() == mine.owner_faction)
+			if(!actor || actor->isDead())
 				continue;
 			float d = min(distance(actor->pos(), mine.pos),
 						  distance(actor->boundingBox().center(), mine.pos));
