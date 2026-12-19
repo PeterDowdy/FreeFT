@@ -5921,6 +5921,79 @@ static void testFin23SkillCap() {
 	CHECK(got.skills[2] == 250 && got.skills[1] == 300 && got.skills[0] == 299);
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin23ReviewSheetLayout() {
+	printf("Testing fin23 MP review sheet layout (WCharacter 0x458b40 flags 0x60 builders)...\n");
+	using namespace game;
+	namespace L = mp_sheet_layout;
+	// 0x458b40: DONE (0x140, 0x1ba), CANCEL + 0x82, PERKS (300 + 0x154, 0x1a3), info panel
+	// 0x4ba380 (0x131, 0x105) 0x120 x 0xb4; backgrounds
+	CHECK(L::donePos() == int2(0x140, 0x1ba) && L::cancelPos() == int2(0x140 + 0x82, 0x1ba));
+	CHECK(L::perksPos() == int2(300 + 0x154, 0x1a3));
+	CHECK(L::infoPanel() == IRect(0x131, 0x105, 0x131 + 0x120, 0x105 + 0xb4));
+	CHECK(L::fillerPos() == int2(0, 0x1d8) && L::rightFillPos() == int2(600, 0));
+	// 0x45ba70: plates, portrait 0x4bbb30 (75 x 100), Pts. in its bottom 14 px, sprite, arrows
+	CHECK(L::platePos(0) == int2(0, 0) && L::platePos(1) == int2(135, 0) && L::platePos(2) == int2(215, 0) &&
+		  L::platePos(3) == int2(296, 0));
+	CHECK(L::portrait() == IRect(0x296, 0x23, 0x296 + 0x4b, 0x23 + 100));
+	CHECK(L::pointsLine().ey() == L::portrait().ey() && L::pointsLine().height() == 14);
+	CHECK(L::sprite() == IRect(0x296, 0xa5, 0x2e1, 0x109));
+	CHECK(L::arrowLPos() == int2(0x26c, 0xe1) && L::arrowRPos() == int2(0x2f0, 0xe1));
+	// 0x45f1e0: SPECIAL rows d = 0x3b + 0x20 i
+	for(int i = 0; i < 7; i++) {
+		int d = 0x3b + 0x20 * i;
+		CHECK(L::specialLabel(i) == IRect(7, d - 22, 36, d));
+		CHECK(L::specialDrumPos(i) == int2(39, d - 19));
+		CHECK(L::specialRating(i) == IRect(78, d - 18, 132, d + 4));
+	}
+	CHECK(L::specialLabel(6).ey() < L::levelLine(0).y()); // the rows end above the level box
+	CHECK(L::levelLine(0) == IRect(22, 275, 142, 285) && L::levelLine(2) == IRect(22, 297, 142, 307));
+	CHECK(L::levelPlusPos() == int2(0x7f, 0x113));
+	// 0x460e90: 9 status lines then 12 derived rows, value at x + 0x57
+	CHECK(L::statusLine(0) == IRect(0xaa, 0x2f, 0x120, 0x3a));
+	CHECK(L::statusLine(L::num_status_lines - 1).ey() <= L::derivedRow(0).y());
+	CHECK(L::derivedRow(0) == IRect(0xaa, 0xae, 0xaa + 0x76, 0xb9) && L::derived_value_dx == 0x57);
+	CHECK(L::derivedRow(L::num_derived - 1).ey() <= L::tabStrip().y());
+	// 0x4624c0: skills column at base 300, rows y = 0x44 + 10 i; the slider follows the row
+	CHECK(L::skillsTitle() == IRect(300 + 0x19, 0x24, 300 + 0x99, 0x3f));
+	CHECK(L::skillPointsDrumPos() == int2(300 + 0xbf, 0x28));
+	CHECK(L::skillPointsLabel() == IRect(300 + 0xe6, 0x24, 300 + 0x119, 0x3f));
+	for(int i = 0; i < 18; i++) {
+		CHECK(L::skillTagPos(i) == int2(308, 0x44 + 10 * i));
+		CHECK(L::skillRow(i) == IRect(300 + 0x28, 0x44 + 10 * i, 300 + 0x113, 0x4e + 10 * i));
+		// 0x463d90: slider y = row * 10 + 0x3a, the row in its middle
+		CHECK(L::sliderPos(i) == int2(300 + 0xfe, 10 * i + 0x3a));
+		CHECK(L::sliderPos(i).y < L::skillRow(i).y() && L::sliderPos(i).y + 29 > L::skillRow(i).ey());
+		CHECK(L::sliderPlusPos(i) == L::sliderPos(i) + int2(0x18, 4));
+		CHECK(L::sliderMinusPos(i) == L::sliderPos(i) + int2(0x18, 0xf));
+	}
+	CHECK(L::skillRow(17).ey() <= L::infoPanel().y()); // 18 rows above the info panel
+	CHECK(L::skill_value_dx == 200);
+	// 0x464b30: tabs and the list under them
+	CHECK(L::tabStrip() == IRect(2, 0x13e, 0x126, 0x162));
+	CHECK(L::tab(0) == IRect(2 + 6, 0x13e, 2 + 0x66, 0x162) && L::tab(2).ex() == 2 + 0x11f);
+	CHECK(L::tabList() == IRect(0xe, 0x168, 0x120, 0x1cd));
+	// Perk chooser: back/Perks (613 x 227) centred on the 800 x 600 sheet
+	CHECK(L::perkChooser() == IRect(93, 186, 93 + 613, 186 + 227));
+	CHECK(L::perkDonePos() == int2(93 + 0x1e, 186 + 0xbe) && L::perkCancelPos() == L::perkDonePos() + int2(0x82, 0));
+	CHECK(L::perkList() == IRect(93 + 0x24, 186 + 0x2f, 93 + 0x114, 186 + 0xb5));
+	// Everything on the sheet
+	IRect sheet(0, 0, L::width, L::height);
+	for(IRect r : {L::infoPanel(), L::portrait(), L::sprite(), L::tabList(), L::perkChooser(), L::skillRow(17)})
+		CHECK(sheet.contains(r));
+	// The PERKS button (0x45d9d0): perk points left and the chooser closed without a perk
+	CustomSoldierDef def;
+	def.name = "Layout";
+	MpCharSheet ms(def);
+	CHECK(!ms.perksButtonShown());
+	while(ms.perkPoints() == 0 && ms.level() < 10)
+		ms.levelUp();
+	CHECK(ms.perkPoints() > 0 && ms.perkChooserDue() && !ms.perksButtonShown());
+	ms.perkChooserClosed(false);
+	CHECK(!ms.perkChooserDue() && ms.perksButtonShown());
+	auto perks = ms.eligiblePerks();
+	CHECK(!perks.empty() && ms.choosePerk(perks[0]) && !ms.perksButtonShown());
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6025,6 +6098,7 @@ int main() {
 	testFin22MpReviewSheet();
 	testFin23MoveStepAP();
 	testFin23SkillCap();
+	testFin23ReviewSheetLayout();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
