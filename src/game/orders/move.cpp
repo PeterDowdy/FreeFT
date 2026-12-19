@@ -30,6 +30,10 @@ void MoveOrder::save(MemoryStream &sr) const {
 
 bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventParams &params) {
 	if(event == EntityEvent::init_order) {
+		// Retail 0x55d808, first thing of every move: the unit's run flag (+0x102e) = the move
+		// runs and the unit can run (0x38c); a run in a stance without one is a walk (0x541430)
+		m_retail_run = order.m_please_run && !isImmobile() &&
+					   m_proto.simpleAnimId(Action::run, m_stance) != -1;
 		int3 cur_pos = (int3)pos();
 		if(cur_pos == order.m_target_pos)
 			return false;
@@ -112,6 +116,11 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 	}
 
 	return true;
+}
+
+bool Actor::isSentryWalkUp() const {
+	return m_order && m_order->typeId() == OrderTypeId::move &&
+		   static_cast<const MoveOrder *>(m_order.get())->m_sentry_walkup;
 }
 
 }

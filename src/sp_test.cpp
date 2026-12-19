@@ -854,6 +854,177 @@ static int testAi17Sentry(World &world, Actor *actor, SinglePlayerMode &sp, Sold
 	return failures;
 }
 
+// fin19b: the SentryAI save (0x5402e0: mode, accuracy, location, repathTime, currentTarget,
+// userTarget) survives a mid-mission save / load; the walk-up to a commanded melee target
+// re-paths every 1 s (0x53e58d) with the unit's run flag (+0x102e, set by every move 0x55d808)
+int testFin19bSentry(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const char *what) {
+		printf("  %-70s %s\n", what, ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	namespace fs = std::filesystem;
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::ctb;
+	auto enter = [&]() {
+		auto world = make_shared<World>(map_name, World::Mode::single_player);
+		world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		return world;
+	};
+	const string slot = "fin19b_sentry_check";
+	int target_idx = -1;
+	double pursue_left = 0.75;
+	{
+		auto world = enter();
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+		Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+		if(!actor) {
+			check(false, "a squad member");
+			state = saved_state;
+			return failures;
+		}
+		EntityRef ref = actor->ref();
+		SoldierRPG &rpg = *sp->soldierRPGForEntity(ref);
+		auto step = [&](int n) {
+			for(int i = 0; i < n; i++)
+				world->simulate(1.0 / 60.0);
+			actor = world->refEntity<Actor>(ref);
+		};
+		step(2);
+		check(actor->retailRunFlag(), "+0x102e is 1 after the actor reset (0x56ab49)");
+		actor->setOrder(POrder(new MoveOrder((int3)actor->pos(), false)), true);
+		step(2);
+		check(!actor->retailRunFlag(), "a walking move clears +0x102e (0x55d808)");
+		actor->setOrder(POrder(new MoveOrder((int3)actor->pos(), true)), true);
+		step(2);
+		bool can_run = actor->proto().simpleAnimId(Action::run, actor->stance()) != -1;
+		check(actor->retailRunFlag() == can_run, "a running move sets it (when the unit can run)");
+
+		// A unit the squad member sees, out of melee reach
+		for(int n = 0; n < world->entityCount() && target_idx < 0; n++) {
+			Actor *a = world->refEntity<Actor>(n);
+			if(!a || a == actor || a->isDead() || sp->isValidIndex(sp->findPC(a->ref())))
+				continue;
+			float d = distance(a->boundingBox(), actor->boundingBox());
+			if(d > 4.0f * world_units_per_retail_tile && d < 30.0f * world_units_per_retail_tile &&
+			   actor->canSee(a->ref(), false))
+				target_idx = n;
+		}
+		// none in sight: the nearest map unit is put 6 tiles away, in sight
+		for(int n = 0, best = -1; target_idx < 0 && n <= world->entityCount(); n++) {
+			if(n < world->entityCount()) {
+				Actor *a = world->refEntity<Actor>(n);
+				if(a && a != actor && !a->isDead() && !sp->isValidIndex(sp->findPC(a->ref())) &&
+				   (best < 0 || distance(a->pos(), actor->pos()) <
+									distance(world->refEntity<Actor>(best)->pos(), actor->pos())))
+					best = n;
+				continue;
+			}
+			if(best < 0)
+				break;
+			Actor *a = world->refEntity<Actor>(best);
+			for(int dir = 0; dir < 16 && target_idx < 0; dir++) {
+				float ang = dir * 2.0f * 3.14159265f / 16.0f;
+				float3 want = actor->pos() + float3(std::cos(ang), 0.0f, std::sin(ang)) * 6.0f *
+												 world_units_per_retail_tile;
+				int3 spot;
+				if(!world->findClosestPos(spot, (int3)actor->pos(),
+										  IBox(int3(want), int3(want) + int3(1, 1, 1)), actor->ref()))
+					continue;
+				a->setPos(float3(spot));
+				float d = distance(a->boundingBox(), actor->boundingBox());
+				if(d > 4.0f * world_units_per_retail_tile && actor->canSee(a->ref(), false))
+					target_idx = best;
+			}
+		}
+		if(target_idx < 0) {
+			check(false, "a seen unit out of reach");
+			state = saved_state;
+			return failures;
+		}
+		EntityRef tref = world->refEntity<Actor>(target_idx)->ref();
+		sp->setAutoAttack(ref, tref, none, false, 3.0f);
+		sp->setSentryMode(0, SentryMode::aggresive);
+		rpg.sentry_threshold = 0;
+		rpg.sentry_aim_zone = 3;
+		rpg.sentry_target = tref;
+		rpg.sentry_next_pursue = world->currentTime() + pursue_left;
+		rpg.sentry_next_think = 1e9; // keep the state as set until the save
+		check(sp->autoAttackTarget(ref) == tref, "commanded target (userTarget +0x1bd) set");
+		check(SinglePlayerMode::saveCampaignSlot(slot, map_name), "mid-mission save");
+	}
+	string loaded_map;
+	check(SinglePlayerMode::loadCampaignSlot(slot, loaded_map) && loaded_map == map_name,
+		  "the save loads");
+	{
+		auto world = enter();
+		auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+		const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+		Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+		if(!actor) {
+			check(false, "the squad member after the load");
+			state = saved_state;
+			return failures;
+		}
+		EntityRef ref = actor->ref();
+		SoldierRPG &rpg = *sp->soldierRPGForEntity(ref);
+		double now = world->currentTime();
+		check(rpg.sentry_aim_zone == 3, "load: aim location kept (location +0x1b5)");
+		check(rpg.sentry_target && rpg.sentry_target.index() == target_idx,
+			  "load: sentry target kept (currentTarget +0x1b9)");
+		EntityRef cmd = sp->autoAttackTarget(ref);
+		check(cmd && cmd.index() == target_idx, "load: commanded target kept (userTarget +0x1bd)");
+		check(sp->sentryMode(0) == SentryMode::aggresive && rpg.sentry_threshold == 0,
+			  "load: mode (+0x1ad) and accuracy (+0x1b1) kept");
+		check(std::abs(rpg.sentry_next_pursue - (now + pursue_left)) < 0.05,
+			  "load: repathTime (+0x1a5) kept");
+		check(rpg.sentry_next_think == 0.0 && rpg.sentry_next_search == 0.0 &&
+				  rpg.sentry_attackers.empty(),
+			  "load: think / search times and attackers not saved (due at once)");
+
+		// The walk-up: empty hands (the punch), run flag 0 -> the unit walks to the target
+		auto &inv = const_cast<ActorInventory &>(actor->inventory());
+		inv.unequipHand(0);
+		inv.unequipHand(1);
+		inv.setActiveHand(0);
+		rpg.ap = rpg.max_ap = 100.0f;
+		actor->setRetailRunFlag(false);
+		rpg.sentry_next_pursue = 0.0;
+		const Entity *target = world->refEntity<Entity>(cmd);
+		check(target && sp->sentryWalksUpTo(*actor, *target, none),
+			  "punch: the commanded target is out of reach");
+		bool walking_up = false;
+		for(int f = 0; f < 90 && !walking_up; f++) {
+			world->simulate(1.0 / 60.0);
+			actor = world->refEntity<Actor>(ref);
+			walking_up = actor && actor->isSentryWalkUp();
+		}
+		check(walking_up, "sentry walks up to the commanded melee target (0x53e58d)");
+		check(walking_up && actor->action() == Action::walk,
+			  "the walk-up walks: the unit's run flag +0x102e is 0");
+		check(sp->hasAutoAttack(ref), "the persistent attack waits during the walk-up");
+		double first = rpg.sentry_next_pursue;
+		int repaths = 0;
+		for(int f = 0; f < 140; f++) {
+			double before = rpg.sentry_next_pursue;
+			world->simulate(1.0 / 60.0);
+			actor = world->refEntity<Actor>(ref);
+			repaths += rpg.sentry_next_pursue > before ? 1 : 0;
+		}
+		printf("  (walk-up: first step due %.2f, %d re-paths in 2.3 s, next at %.2f)\n", first,
+			   repaths, rpg.sentry_next_pursue);
+		check(repaths >= 1 && rpg.sentry_next_pursue - first >= 0.99,
+			  "the walk-up re-paths to the target every 1 s (+0x1a5)");
+	}
+	std::error_code ec;
+	fs::remove(saveFilePath(slot), ec);
+	state = saved_state;
+	return failures;
+}
+
 int testRetailItems(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const char *what) {
@@ -2947,6 +3118,7 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Retail item checks on %s:\n", argv[a + 1]);
 			int failures = testRetailItems(argv[a + 1]);
+			failures += testFin19bSentry(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--teams") == 0 && a + 1 < argc) {
