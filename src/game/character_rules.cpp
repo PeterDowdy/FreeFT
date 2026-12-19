@@ -198,6 +198,12 @@ namespace retail {
 		out_max = a * 166 / 100 + 4 * healer_ranks;
 	}
 
+	void vehicleRepairRange(int skill, int &out_min, int &out_max) {
+		int a = skill * 35 / 100;
+		out_min = a * 200 / 100;
+		out_max = a * 350 / 100;
+	}
+
 	int healRoll(int min_hp, int max_hp, int heal_rate, float u1, float u2) {
 		int p = max(0, 10 * heal_rate - 10);
 		min_hp += min_hp * p / 100;

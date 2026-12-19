@@ -3680,33 +3680,37 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	}
 
 	if(skill_id == 13) { // REPAIR
-		// Retail has no mechanic screen: vehicle damage is fixed with the Repair skill and a
-		// repair item (Manual "Vehicle Combat"; reason.txt log_repairRequiresItem / repairFail)
-		bool vehicle_damaged = sp->campaignVehicleNeedsRepair();
-		if(vehicle_damaged) {
-			bool has_item = false;
-			for(const char *id : {"tool_kit", "super_tool_kit", "repair_kit"})
-				if(auto pidx = findProto(id, ProtoId::other); pidx.isValid())
-					has_item |= actor->inventory().find(Item(pidx)) != -1;
-			if(!has_item) {
-				showHudNotification("Requires a repair item.");
-				return false;
+		// Retail: the Repair skill is used on a targeted vehicle (Vehicle::Repair 0x58b4c0;
+		// Manual "Vehicle Combat": a Tool Kit and the Repair skill). FreeFT's vehicles are not
+		// entities, so the click position picks the squad's vehicle.
+		float3 vpos;
+		bool on_vehicle = false;
+		if(sp->vehicleWorldPos(vpos)) {
+			if(!target && m_has_skill_click_pos)
+				on_vehicle = distance(m_skill_click_pos.xz(), vpos.xz()) < 14.0f;
+			else if(target && target->ref() == sp->parkedVehicleZone())
+				on_vehicle = true;
+		}
+		m_has_skill_click_pos = false;
+		if(on_vehicle) {
+			if(distance(actor->pos().xz(), vpos.xz()) > 24.0f) {
+				m_pending_vehicle_repair = true;
+				m_world->sendOrder(new MoveOrder(int3(vpos), true), m_actor_ref);
+				showHudNotification("Moving into range to use skill...");
+				return true;
 			}
+			string msg = sp->repairVehicle(actor);
+			if(!msg.empty())
+				showHudNotification(msg);
+			return !msg.empty();
 		}
 		if(!spendSkillAP())
 			return false;
-		if(vehicle_damaged) {
-			if((rand() % 100) < chance && sp->repairCampaignVehicle())
-				showHudNotification("Repair succeeded: vehicle hull restored.");
-			else
-				showHudNotification("Repair failed.");
-			return true;
-		}
 		if(!sp->disarmOrInteract()) {
-			if((rand() % 100) < chance)
-				showHudNotification("Repair check: target requires no mechanical repair.");
-			else
-				showHudNotification("Repair failed.");
+			string msg = locale::get("log_repairDoesntNeed", "<thing> does not need repairing.");
+			if(auto pos = msg.find("<thing>"); pos != string::npos)
+				msg.replace(pos, 7, "That");
+			showHudNotification(msg);
 		}
 		return true;
 	}
@@ -4553,6 +4557,9 @@ void Controller::onInput(const InputEvent &event) {
 			int sid = m_active_skill_id;
 			m_cursor_mode = CursorMode::move;
 			m_active_skill_id = -1;
+			m_has_skill_click_pos = !m_isect.empty();
+			if(m_has_skill_click_pos)
+				m_skill_click_pos = m_screen_ray.at(m_isect.distance());
 			executeTargetedSkill(sid, entity);
 			return;
 		}
@@ -5293,6 +5300,22 @@ void Controller::update(double time_diff) {
 			executeTargetedSkill(sid, tgt);
 		}
 	}
+	// Complete walk-then-repair once the actor reaches the squad's vehicle
+	if(m_pending_vehicle_repair && m_hub_modal == HubModal::none) {
+		auto *sp = singlePlayerMode();
+		Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
+		float3 vpos;
+		if(!sp || !pc_act || pc_act->isDead() || !sp->vehicleWorldPos(vpos)) {
+			m_pending_vehicle_repair = false;
+		} else if(distance(pc_act->pos().xz(), vpos.xz()) <= 24.0f) {
+			m_pending_vehicle_repair = false;
+			string msg = sp->repairVehicle(pc_act);
+			if(!msg.empty())
+				showHudNotification(msg);
+		} else if(pc_act->currentOrder() == OrderTypeId::idle) {
+			m_pending_vehicle_repair = false; // could not get there
+		}
+	}
 	// Complete walk-then-loot once actor arrives near corpse or container
 	if(m_pending_loot_ref && m_hub_modal == HubModal::none && singlePlayerMode()) {
 		const Actor *pc_act = m_world->refEntity<Actor>(m_actor_ref);
@@ -5933,11 +5956,6 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 		float3 isect_pos = m_screen_ray.at(m_isect.distance());
 		if(sp && sp->vehicleState().active &&
 		   distance(isect_pos.xz(), sp->vehicleState().pos.xz()) < 14.0f) {
-			if(sp->vehicleState().passenger_pcs.empty() &&
-			   sp->vehicleState().hp < sp->vehicleState().max_hp) {
-				out_label = "REPAIR";
-				return hud::TacticalCursor::repair;
-			}
 			// The squad rides in this vehicle: retail vehicleOut cursor (E disembarks)
 			out_label = "VEHICLE";
 			return hud::TacticalCursor::vehicle_out;
@@ -5962,18 +5980,10 @@ hud::TacticalCursor Controller::computeTacticalCursor(string &out_label) const {
 			}
 			if(cid == TriggerClassId::vehicle_zone && sp && !sp->vehicleState().active &&
 			   dist_xz <= max(12.0f, half_r + 4.0f)) {
-				const auto &cs = SinglePlayerMode::campaignState();
-				int max_hp = 250, seats = 4;
-				float max_fuel = 100.0f;
-				SinglePlayerMode::vehicleStatsForType(cs.vehicle, max_hp, max_fuel, seats);
-				if(cs.vehicle_hp > 0 && cs.vehicle_hp < max_hp) {
-					out_label = "REPAIR";
-					return hud::TacticalCursor::repair;
-				}
-				if(cs.vehicle != "None (On Foot)") {
-					out_label = "VEHICLE";
-					return hud::TacticalCursor::vehicle;
-				}
+				// retail cursor_vehicleIn over any vehicle (the repair cursor only comes with the
+				// Repair skill selected)
+				out_label = "VEHICLE";
+				return hud::TacticalCursor::vehicle;
 			}
 			if(cid == TriggerClassId::exit_zone && dist_xz <= max(10.0f, half_r + 2.0f)) {
 				out_label = "EXIT";

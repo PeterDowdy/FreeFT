@@ -615,7 +615,7 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK(!apc.spec().has_turret); // retail APC: 7 passengers, no gunner
 	CHECK(apc.spec().seat_capacity == 7);
 	CHECK(apc.spec().firing_ports == 4);
-	CHECK(apc.hp == apc.max_hp && apc.hp == 450);
+	CHECK(apc.hp == apc.max_hp && apc.hp == 350);
 
 	// Hull DT (14) & DR (0.55) mitigation
 	int hp_before = apc.hp;
@@ -2214,6 +2214,31 @@ static void testRules6RetailRound3() {
 	CHECK(ap_cost::firstAid() == 10 && ap_cost::doctor() == 15 && ap_cost::lockpick() == 2);
 	g_passed++; printf("  PASS\n"); }
 
+static void testFinalVehicleRepair() {
+	printf("testFinalVehicleRepair...\n");
+	using namespace game;
+	// Vehicle::Repair (BOS.exe 0x58bdda): a = skill*35/100, [2a, 3.5a]
+	int lo, hi;
+	retail::vehicleRepairRange(50, lo, hi); // a = 17
+	CHECK(lo == 34 && hi == 59);
+	retail::vehicleRepairRange(100, lo, hi); // a = 35
+	CHECK(lo == 70 && hi == 122);
+	retail::vehicleRepairRange(2, lo, hi); // a = 0
+	CHECK(lo == 0 && hi == 0);
+	// the draw stays inside the range (+1 is added by the caller, 0x58e80a)
+	for(float u : {0.001f, 0.3f, 0.5f, 0.9f, 1.0f}) {
+		int v = retail::healRoll(34, 59, 1, u, 1.0f - u * 0.5f);
+		CHECK(v >= 34 && v <= 59);
+	}
+	// retail vehicle max HP (entities/vehicles/*.ent maxHitPoints)
+	CHECK(VehicleSpec::forType("Buggy").max_hp == 100);
+	CHECK(VehicleSpec::forType("Scouter").max_hp == 150);
+	CHECK(VehicleSpec::forType("Hummer").max_hp == 200);
+	CHECK(VehicleSpec::forType("APC").max_hp == 350);
+	CHECK(VehicleSpec::forType("Tank").max_hp == 500);
+	CHECK(VehicleSpec::forType("NukeAPC").max_hp == 350);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2251,6 +2276,7 @@ int main() {
 	testRetailSpriteColors();
 	testRetailEntColors();
 	testRules6RetailRound3();
+	testFinalVehicleRepair();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

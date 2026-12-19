@@ -185,6 +185,10 @@ class Controller {
 	int m_active_skill_id = -1;
 	game::EntityRef m_pending_skill_target_ref;
 	int m_pending_skill_id = -1;
+	// Repair skill aimed at the squad's vehicle (not an entity): click position / walk-then-repair
+	float3 m_skill_click_pos;
+	bool m_has_skill_click_pos = false;
+	bool m_pending_vehicle_repair = false;
 	bool m_show_cursor_hit_chance;
 	float m_cursor_hit_chance;
 
