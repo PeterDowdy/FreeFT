@@ -8373,9 +8373,15 @@ void SinglePlayerMode::tick(double time_diff) {
 				if(!moving || !overlaps(unit->boundingBox(), trap_box))
 					continue;
 				int dmg = trigger->damage() > 0 ? trigger->damage() : 35;
-				if(!detonateRetailMapTrap(*trigger))
-					unit->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 8.0f, 0.0f),
+				if(!detonateRetailMapTrap(*trigger)) {
+					// knock-back away from the trap centre (a purely vertical force has no
+					// fall direction: GetHitOrder normalises its xz part)
+					float3 away = unit->pos() - trap_box.center();
+					away.y = 0.0f;
+					away = length(away) > 0.01f ? normalize(away) : float3(1.0f, 0.0f, 0.0f);
+					unit->onImpact(DamageType::explosive, float(dmg), away * 8.0f + float3(0, 4, 0),
 								   trigger->ref());
+				}
 				trigger->setActive(false);
 				m_detected_traps.erase(trigger->ref().index());
 				break;
