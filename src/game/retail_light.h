@@ -138,6 +138,30 @@ i64 retailClockAtHour(i64 clock_ms, int hour);
 // (time-of-day option, world+0x7a9 -> 0x4f4ed2, or the map's start hour)
 inline i64 retailMpClock(int hour) { return retailClockAtHour(0, hour); }
 
+// The MP world clock while a game runs (mp12): the same world tick as SP (0x4fc10b), with no
+// MP check. Real time adds trunc(1000 x world seconds) raw (3 game s per second); a TB turn
+// pass adds trunc(7 / groups x 1000) raw (0x5074ee / 0x507820). clock_ms is calendar ms.
+struct RetailMpClock {
+	i64 clock_ms = 0;
+	double frac = 0.0;
+	void start(int hour) {
+		clock_ms = retailMpClock(hour);
+		frac = 0.0;
+	}
+	void realTime(double time_diff) {
+		if(time_diff <= 0.0)
+			return;
+		frac += time_diff * 1000.0;
+		i64 whole = i64(frac);
+		frac -= double(whole);
+		clock_ms += whole * retail_clock_calendar_scale;
+	}
+	void turnPass(int groups) {
+		clock_ms += retailTurnPassClockRaw(groups) * retail_clock_calendar_scale;
+	}
+	int hour() const { return retailClockDate(clock_ms).hour; }
+};
+
 // L = clamp(0.5 * (r + g + b)) of the ambient (shadowed or not) plus the point lights
 float retailLightLevel(const RetailTimeOfDay &, bool in_shadow, const float3 &point_lights);
 

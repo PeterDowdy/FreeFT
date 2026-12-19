@@ -116,6 +116,8 @@ class ActorBrain : public Brain {
 	void onShotAt(EntityRef shooter) { raiseEvent(AIEvent::hear_combat, shooter); }
 	const AIDemeanourWeights &demeanourWeights() const { return m_weights; }
 	AIDemeanour demeanour() const { return m_demeanour; }
+	// BaseAI +0x1db (vfunc 0x29c): the unit is asleep / unaware until it wakes
+	bool isSleeping() const { return m_sleeping; }
 
   protected:
 	Mode m_mode;

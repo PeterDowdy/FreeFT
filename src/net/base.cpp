@@ -29,6 +29,7 @@ void ServerStatusChunk::save(MemoryStream &sr) const {
 	sr << server_name << map_name;
 	encodeInt(sr, num_players);
 	encodeInt(sr, max_players);
+	sr.pack(custom_chars);
 }
 
 void ServerStatusChunk::load(MemoryStream &sr) {
@@ -36,6 +37,7 @@ void ServerStatusChunk::load(MemoryStream &sr) {
 	sr >> server_name >> map_name;
 	num_players = decodeInt(sr);
 	max_players = decodeInt(sr);
+	sr.unpack(custom_chars);
 }
 
 void LevelInfoChunk::save(MemoryStream &sr) const { sr << game_mode << map_name << level_checksum; }

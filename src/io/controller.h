@@ -128,7 +128,28 @@ class Controller {
 		string perk;
 	};
 	vector<MpLevelUpStep> m_mp_levelup;
-	int m_mp_perk_scroll = 0;
+	// MP RECRUITS screen (controller_mp_screens.cpp, r5_mpA_s1): the premade pool by price when
+	// the server's Custom Characters is off; DONE hires the squad (submitSquad)
+	struct MpRecruitsState {
+		bool open = false;
+		bool done = false;		 // squad sent: wait for it to spawn
+		int sel = 0;			 // >= 0: grid index (mpRecruitOrder), < 0: squad slot -1 - sel
+		int scroll = 0;			 // first grid row
+		vector<int> squad;		 // grid indices of the hired recruits
+		double elapsed = 0.0;	 // countdown (net.squadSelectTime)
+		bool chat_focus = false; // Chat: field
+		string buf;
+		bool swallow_up = false; // DONE's button-up must not reach the HUD under it
+	} m_mp_recruits;
+	int m_mp_recruit_view = -1; // VIEW: grid index shown on the char sheet
+	bool m_mp_scores_held = false; // Tab held in a net game: SCORES (r5_mpA_scores)
+	void updateMpScreens(double time_diff);
+	bool handleMpRecruitsInput(const InputEvent &);
+	void drawMpRecruits(Canvas2D &) const;
+	void drawMpScores(Canvas2D &) const;
+	// Lobby / RECRUITS chat log: "Name: text" lines with the player's colour dot
+	void drawMpChatLog(Canvas2D &, const FRect &, const std::deque<string> &) const;
+	static void drawMpCheckMark(Canvas2D &, const FRect &, IColor);
 	void drawCharCreateModal(Canvas2D &) const;
 	void drawEncounterPromptModal(Canvas2D &) const;
 	void drawSaveSlotsModal(Canvas2D &) const;
@@ -594,6 +615,8 @@ class Controller {
 		int client_id = -1;
 		string name, team;
 		bool ready = false;
+		bool team_auto = true, host = false;
+		int slot = 0; // player colour (mpPlayerColor)
 	};
 	struct GameSetupState {
 		bool open = false;
@@ -601,6 +624,7 @@ class Controller {
 		int scroll = 0;
 		int text_mode = 0; // 1 chat field
 		string buf;
+		int dropdown = 0; // open drop-down: 1 Team, 2 Player
 		// Mission ... chooser (retail WLoadMission on back/saveload)
 		bool mission_open = false;
 		string mission_folder; // "" = the missions/ root

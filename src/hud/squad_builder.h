@@ -23,6 +23,9 @@ class SquadBuilderDialog : public HudLayer {
 	int totalSquadCost() const;
 	int pointBudget() const { return m_point_budget; }
 	void setPointBudget(int budget);
+	// The server's net.customChars: off hides the MP store (Buy / Sell / EQUIP); retail
+	// recruits then come with their own kit (R5.6)
+	void setCustomChars(bool on);
 
 	bool isLocalReady() const;
 	int localTeam() const;

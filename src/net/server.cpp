@@ -407,6 +407,7 @@ void Server::pollLanDiscovery() {
 		status.num_players = numActiveClients();
 		status.max_players = maxPlayers();
 		status.is_passworded = !m_config.m_password.empty();
+		status.custom_chars = m_config.m_options.custom_chars;
 		status.game_mode = m_game_mode->typeId();
 		status.save(payload);
 
@@ -724,6 +725,7 @@ void Server::finishFrame() {
 		chunk.num_players = numActiveClients();
 		chunk.max_players = maxPlayers();
 		chunk.is_passworded = !m_config.m_password.empty();
+		chunk.custom_chars = m_config.m_options.custom_chars;
 		chunk.game_mode = m_game_mode->typeId();
 		out << LobbyChunkId::server_status;
 		chunk.save(out);

@@ -79,7 +79,9 @@ bool Hud::onInput(const InputEvent &event) { return false; }
 bool Hud::onEvent(const HudEvent &event) {
 	if(event.type == HudEvent::layer_changed) {
 		DASSERT(event.value >= layer_none && event.value < layer_count);
-		if(event.value == layer_character && m_is_single_player) {
+		// CHR opens the retail char screen in a net game too (panel 3, no MP gate: 0x471aa0(3));
+		// FreeFT's class panel (HudCharacter) is not shown there any more (mp12)
+		if(event.value == layer_character && (m_is_single_player || m_is_net_client)) {
 			m_selected_layer = layer_none;
 			m_char_sheet_requested = true;
 			return true;
@@ -317,6 +319,7 @@ bool Hud::isVisible() const { return m_main_panel->isVisible(); }
 
 void Hud::setWorld(game::PWorld world) {
 	m_is_single_player = world && world->mode() == World::Mode::single_player;
+	m_is_net_client = world && world->mode() == World::Mode::client;
 	m_main_panel->setWorld(world);
 	for(auto &layer : m_layers)
 		layer->setWorld(world);

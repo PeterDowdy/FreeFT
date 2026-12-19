@@ -210,6 +210,12 @@ int SquadBuilderDialog::totalSquadCost() const {
 	return total;
 }
 
+void SquadBuilderDialog::setCustomChars(bool on) {
+	for(auto *btn : {&m_btn_store_cat, &m_btn_store_item, &m_btn_buy, &m_btn_sell, &m_btn_equip})
+		if(*btn)
+			(*btn)->setVisible(on, false);
+}
+
 void SquadBuilderDialog::setPointBudget(int budget) {
 	m_point_budget = clamp(budget, 500, 100000);
 	m_lobby->setPointBudget(m_point_budget);

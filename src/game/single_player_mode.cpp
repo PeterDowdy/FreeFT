@@ -3519,6 +3519,16 @@ int SinglePlayerMode::stealDifficulty(const Actor &thief, const SoldierRPG &trpg
 	return retailStealDifficulty(p);
 }
 
+bool SinglePlayerMode::stealVictimOut(const Actor &victim, const SoldierRPG *vrpg) {
+	// 0x559cf3 / 0x559d47: the victim's BaseAI is asleep / unaware (vfunc 0x29c -> BaseAI
+	// +0x1db, set in the map data and cleared when the unit wakes) or it is knocked out (0x450)
+	if(vrpg && vrpg->unconscious)
+		return true;
+	if(const auto *brain = dynamic_cast<const ActorBrain *>(victim.AI()))
+		return brain->isSleeping();
+	return false;
+}
+
 string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int count,
 								   bool plant, bool &caught) {
 	caught = false;
@@ -3529,16 +3539,20 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 		return "";
 	auto &src = const_cast<ActorInventory &>((plant ? thief : victim)->inventory());
 	auto &dst = const_cast<ActorInventory &>((plant ? victim : thief)->inventory());
-	if(!src.isValidId(inv_idx) || src[inv_idx].item.isDummy() || src[inv_idx].count <= 0)
+	// A stack no longer there: retail pays the AP and rolls anyway; the failed remove gives the
+	// thief 15 XP (0x55a4f4 -> 0x55a60b, quirk)
+	bool stale = !src.isValidId(inv_idx) || src[inv_idx].item.isDummy() || src[inv_idx].count <= 0;
+	if(stale && inv_idx < 0)
 		return "";
 	// 0x5753c5: the "steal" ActionTypes AP, paid before every move
 	if(!chargeSkillAP(*rpg, int(SkillId::steal)))
 		return "";
-	Item item = src[inv_idx].item;
-	count = clamp(count, 1, src[inv_idx].count);
+	Item item = stale ? Item() : src[inv_idx].item;
+	count = stale ? 0 : clamp(count, 1, src[inv_idx].count);
 	SoldierRPG *vrpg = soldierRPGForEntity(victim->ref());
 	int difficulty = stealDifficulty(*thief, *rpg, rpg->sneaking, *victim, vrpg,
-									 vrpg && vrpg->unconscious, item, src[inv_idx].count);
+									 stealVictimOut(*victim, vrpg), item,
+									 stale ? 0 : src[inv_idx].count);
 	string thief_name = combat_text::actorName(thief);
 	auto line = [&](const char *key, const char *fallback) {
 		string text = locale::get(key, fallback);
@@ -3580,6 +3594,10 @@ string SinglePlayerMode::stealItem(Actor *thief, Actor *victim, int inv_idx, int
 			}
 		}
 		return line("log_stealCaught", "<user> was caught stealing.");
+	}
+	if(stale) {
+		awardXP(retail_steal_fail_xp, nullptr, thief->ref());
+		return "";
 	}
 	// 0x55a442..0x55a5eb: take the stack from the source, give it to the target; if the target
 	// cannot take it, it goes back to the source

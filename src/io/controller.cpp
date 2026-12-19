@@ -15,6 +15,7 @@
 #include "game/path.h"
 #include "game/retail_campaign.h"
 #include "game/death_match.h"
+#include "game/mp_screens.h"
 #include "game/door.h"
 #include "game/game_mode.h"
 #include "game/impact.h"
@@ -1039,7 +1040,7 @@ static string msgStripCodes(const string &text) {
 	return out;
 }
 
-static vector<string> msgWrapLines(const Font &font, const string &text, float max_width) {
+vector<string> msgWrapLines(const Font &font, const string &text, float max_width) {
 	vector<string> lines;
 	for(size_t start = 0; start <= text.size();) {
 		size_t nl = text.find('\n', start);
@@ -1073,7 +1074,8 @@ static vector<string> msgWrapLines(const Font &font, const string &text, float m
 }
 
 // Draws one line, switching colour at the codes; returns the colour at the end of the line
-static Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const string &line, Color col) {
+Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const string &line, Color col,
+				  Color box) {
 	auto width = [&](const string &t) {
 		return t.empty() ? 0.0f : float(font.evalExtents(t + "|").width() - font.evalExtents("|").width());
 	};
@@ -1087,7 +1089,7 @@ static Color msgDrawLine(Canvas2D &canvas, const Font &font, float2 pos, const s
 	for(int i = 0; i < (int)line.size(); i++) {
 		if(int len = retail_markup::tagLength(line, i)) {
 			flush();
-			if(auto tc = retail_markup::tagColor(Str(line).substr(i + 1, len - 2), s_msg_green))
+			if(auto tc = retail_markup::tagColor(Str(line).substr(i + 1, len - 2), box))
 				col = *tc;
 			i += len - 1;
 			continue;
@@ -1132,9 +1134,9 @@ static bool drawRetailMessageWindow(Canvas2D &canvas, const string &title, const
 	Color col = s_msg_green;
 	for(auto &line : lines) {
 		if(y + line_h > crt.y() && y < crt.ey())
-			col = msgDrawLine(canvas, font, float2(panel.x() + msg_text_x, y), line, col);
+			col = msgDrawLine(canvas, font, float2(panel.x() + msg_text_x, y), line, col, s_msg_green);
 		else if(line.find('<') != string::npos)
-			col = msgDrawLine(canvas, font, float2(-10000.0f, y), line, col);
+			col = msgDrawLine(canvas, font, float2(-10000.0f, y), line, col, s_msg_green);
 		y += line_h;
 	}
 	canvas.setScissorRect(none);
@@ -1747,8 +1749,7 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 	centerCameraOnPC();
 	m_last_look_at = float3(0, 0, 0);
 
-	if(m_world->isClient())
-		m_hud->showLayer(hud::layer_character);
+	// (FreeFT opened its class panel here on a net client; retail starts with RECRUITS, mp12)
 
 	if(singlePlayerMode()) {
 		m_fow_enabled = true;
@@ -1944,7 +1945,7 @@ void Controller::openHubModal(HubModal modal) {
 	}
 	if(modal == HubModal::char_sheet && !singlePlayerMode()) {
 		m_mp_levelup.clear();
-		m_mp_perk_scroll = 0;
+		m_perk_scroll = 0;
 	} else if(modal == HubModal::char_sheet) {
 		m_perk_scroll = 0;
 		m_charsheet_tab = 0;
@@ -2630,9 +2631,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return;
 		}
 		if(event.keyDown(InputKey::up) || (event.isMouseOverEvent() && event.mouseWheel() > 0))
-			m_mp_perk_scroll = max(0, m_mp_perk_scroll - 1);
+			m_perk_scroll = max(0, m_perk_scroll - 1);
 		if(event.keyDown(InputKey::down) || (event.isMouseOverEvent() && event.mouseWheel() < 0))
-			m_mp_perk_scroll++;
+			m_perk_scroll++;
 		if(event.mouseButtonDown(InputButton::left))
 			handleMpCharSheetClick(float2(m_last_mouse_pos));
 		return;
@@ -4136,7 +4137,7 @@ void Controller::onInput(const InputEvent &event) {
 
 	if(handleEndScreenInput(event))
 		return;
-	if(handleWarningBoxInput(event) || handleWorldTextInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleTargetWindowInput(event) ||
+	if(handleWarningBoxInput(event) || handleWorldTextInput(event) || handleSpeechWindowInput(event) || handleGameSetupInput(event) || handleMpRecruitsInput(event) || handleTargetWindowInput(event) ||
 	   handleTagPickerInput(event) || handlePerkWindowInput(event))
 		return;
 
@@ -5073,6 +5074,7 @@ void Controller::update(double time_diff) {
 			closeHubModal();
 	updateRetailCombatText(time_diff);
 	updateGameSetup(time_diff);
+	updateMpScreens(time_diff);
 	if(m_hub_modal == HubModal::world_map && !m_travel_active)
 		updateWorldMapScroll(time_diff);
 
@@ -7255,28 +7257,18 @@ void Controller::drawWorldOverlays(Canvas2D &canvas) const {
 					  {(IColor)FColor(1.0f, 0.92f, 0.42f, 1.0f), ColorId::black}, tlbl);
 		}
 
-		// Compact MP match timer / team score strip when match is active
+		// Retail match timer: "m:ss" in white at the top centre, nothing else (r5_mpA_g1; the
+		// FreeFT "RED n | time | BLU n" strip is gone, the scores are on held Tab, mp12)
 		float2 vp_size = float2(canvas.viewport().size());
 		if(!dm->isMatchOver()) {
 			double rem = dm->matchTimeRemaining();
-			int red_score = dm->teamScore(0);
-			int blu_score = dm->teamScore(1);
-			if(rem > 0.0 || !dm->ctfFlags().empty() || red_score > 0 || blu_score > 0) {
+			if(rem > 0.0) {
 				int total_sec = max(0, (int)std::ceil(rem));
-				int mins = total_sec / 60;
-				int secs = total_sec % 60;
-				string strip = stdFormat("RED %d  |  %02d:%02d  |  BLU %d", red_score, mins, secs,
-										 blu_score);
-				float2 ssz = float2(font.evalExtents(strip).size());
-				float sx = (vp_size.x - ssz.x) * 0.5f;
-				float sy = 12.0f;
-				FRect srect(float2(sx - 12.0f, sy - 5.0f),
-							float2(sx + ssz.x + 12.0f, sy + ssz.y + 5.0f));
-				canvas.setMaterial({});
-				canvas.addFilledRect(srect, FColor(0.04f, 0.08f, 0.04f, 0.88f));
-				canvas.addRect(srect, FColor(0.45f, 0.88f, 0.42f, 0.92f));
-				font.draw(canvas, float2(sx, sy),
-						  {(IColor)FColor(0.92f, 0.98f, 0.84f, 1.0f), ColorId::black}, strip);
+				string timer = stdFormat("%d:%02d", total_sec / 60, total_sec % 60);
+				res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+					.draw(canvas, FRect(0.0f, 30.0f, vp_size.x, 50.0f),
+						  {Color(240, 240, 240), ColorId::black, HAlign::center, VAlign::center},
+						  timer);
 			}
 		}
 		// The match end screen is drawn by drawMissionFailedModal
@@ -8919,34 +8911,6 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 }
 
 namespace {
-	// The MP char screen's layout (on the CharReview panel)
-	struct MpSheetLayout {
-		FRect panel;
-		FRect skillRow(int i) const {
-			float y = panel.y() + panel.height() * 0.20f + i * panel.height() * 0.045f;
-			return FRect(panel.x() + panel.width() * 0.06f, y, panel.x() + panel.width() * 0.46f,
-						 y + panel.height() * 0.042f);
-		}
-		FRect plus(int i) const {
-			FRect r = skillRow(i);
-			return FRect(r.ex() - r.height(), r.y(), r.ex(), r.ey());
-		}
-		static constexpr int perk_rows = 14;
-		FRect perkRow(int i) const {
-			float y = panel.y() + panel.height() * 0.20f + i * panel.height() * 0.045f;
-			return FRect(panel.x() + panel.width() * 0.52f, y, panel.ex() - panel.width() * 0.06f,
-						 y + panel.height() * 0.042f);
-		}
-		FRect done() const {
-			return FRect(panel.ex() - 290.0f, panel.ey() - 40.0f, panel.ex() - 165.0f,
-						 panel.ey() - 15.0f);
-		}
-		FRect cancel() const {
-			return FRect(panel.ex() - 150.0f, panel.ey() - 40.0f, panel.ex() - 25.0f,
-						 panel.ey() - 15.0f);
-		}
-	};
-
 	// The client's preview: the server sheet with the pending steps applied
 	struct MpSheetPreview {
 		const DeathMatchClient::PcSheet *sheet = nullptr;
@@ -8969,6 +8933,40 @@ namespace {
 		return out;
 	}
 
+	// The retail sheet's view of an MP soldier (mp12): the game sheet's SPECIAL, 15 skills,
+	// traits, perks and tags; Barter / Gambling / Outdoorsman (not in MP sheets) at their
+	// SPECIAL baselines (r5_mpA2_view: Malice CH 1 -> Barter 4 %, LK 4 -> Gambling 20 %)
+	SoldierRPG mpSheetRPG(const CustomSoldierDef &def, int level, int xp, int skill_points,
+						  int perk_points) {
+		SoldierRPG rpg;
+		int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+		for(int i = 0; i < 7; i++)
+			*stats[i] = def.special[i];
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = i < CustomSoldierDef::kNumSkills ? def.skills[i] : 0;
+		for(int i = CustomSoldierDef::kNumSkills; i < SoldierRPG::skill_count; i++)
+			rpg.skills[i] = retailSkillBaseline(rpg, i);
+		// Shown by name (the MP sheets keep perk / trait ids: "awareness" -> "Awareness")
+		for(const auto &id : def.perks) {
+			const auto *perk = PerkDatabase::instance().findPerk(id);
+			rpg.perks.push_back(perk ? perk->name : id);
+		}
+		for(const auto &id : def.traits) {
+			const auto *trait = PerkDatabase::instance().findTrait(id);
+			rpg.traits.push_back(trait ? trait->name : id);
+		}
+		rpg.race = def.race;
+		rpg.actor_proto = def.actor_proto;
+		rpg.tag_skills = def.tag_skills;
+		rpg.level = max(1, level);
+		rpg.xp = xp;
+		rpg.skill_points = skill_points;
+		rpg.pending_perk_points = perk_points;
+		rpg.max_ap = rpg.ap = float(retailDerivedStats(rpg).max_ap);
+		rpg.portrait_icon = def.name; // set by the caller when known
+		return rpg;
+	}
+
 	// Perks the soldier could take now (eligible first, as the SP picker)
 	vector<string> mpEligiblePerks(const MpSheetPreview &pv) {
 		vector<string> out;
@@ -8985,67 +8983,25 @@ namespace {
 }
 
 void Controller::drawMpCharSheet(Canvas2D &canvas) const {
-	const auto *dmc = dynamic_cast<const DeathMatchClient *>(m_game_mode);
-	float2 vp_size = float2(canvas.viewport().size());
-	float2 mpos = float2(m_last_mouse_pos);
-	MpSheetLayout lay{charSheetPanelRect(vp_size)};
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(0.0f, 0.0f, vp_size.x, vp_size.y), FColor(0.0f, 0.0f, 0.0f, 0.55f));
-	if(auto tex = res::getGuiTexture("back/CharReview")) {
-		canvas.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-		canvas.addFilledRect(lay.panel);
-	} else {
-		canvas.addFilledRect(lay.panel, FColor(0.06f, 0.08f, 0.06f, 0.95f));
-	}
-	canvas.setMaterial({});
-	auto &font = res::getFont("liberation_16");
-	Color phosphor(40, 240, 55), gold(255, 210, 60);
-	auto pv = mpSheetPreview(dmc, m_actor_ref, m_mp_levelup);
-	FRect head(lay.panel.x() + lay.panel.width() * 0.06f, lay.panel.y() + lay.panel.height() * 0.05f,
-			   lay.panel.ex() - lay.panel.width() * 0.06f, lay.panel.y() + lay.panel.height() * 0.17f);
-	if(!pv.sheet) {
-		font.draw(canvas, head, {phosphor, ColorId::black, HAlign::left, VAlign::top},
-				  "Waiting for the server...");
-	} else {
-		font.draw(canvas, head, {phosphor, ColorId::black, HAlign::left, VAlign::top},
-				  stdFormat("%s   Level %d   Experience %d (next %d)\nSkill points: %d   Perks: %d",
-							pv.def.name.c_str(), pv.sheet->level, pv.sheet->xp,
-							retail::xpForLevel(pv.sheet->level + 1), pv.skill_points,
-							pv.perk_points));
-		for(int i = 0; i < CustomSoldierDef::kNumSkills; i++) {
-			FRect row = lay.skillRow(i);
-			bool tagged = isOneOf(i, pv.def.tag_skills);
-			font.draw(canvas, row, {tagged ? gold : phosphor, ColorId::black, HAlign::left, VAlign::center},
-					  stdFormat("%s %d%%", SoldierRPG::skillName(i), pv.def.skills[i]));
-			if(pv.skill_points >= retail::skillPointCost(pv.def.skills[i]))
-				font.draw(canvas, lay.plus(i),
-						  {pointInRect(mpos, lay.plus(i)) ? gold : phosphor, ColorId::black,
-						   HAlign::center, VAlign::center},
-						  "+");
-		}
-		if(pv.perk_points > 0) {
-			auto perks = mpEligiblePerks(pv);
-			int first = clamp(m_mp_perk_scroll, 0, max(0, (int)perks.size() - MpSheetLayout::perk_rows));
-			for(int i = 0; i < MpSheetLayout::perk_rows && first + i < (int)perks.size(); i++) {
-				FRect row = lay.perkRow(i);
-				font.draw(canvas, row,
-						  {pointInRect(mpos, row) ? gold : phosphor, ColorId::black, HAlign::left,
-						   VAlign::center},
-						  perks[first + i]);
-			}
-		}
-	}
-	drawRetailMedButton(canvas, lay.done(), locale::get("char_done", "DONE"),
-						pointInRect(mpos, lay.done()));
-	drawRetailMedButton(canvas, lay.cancel(), locale::get("char_cancel", "CANCEL"),
-						pointInRect(mpos, lay.cancel()));
+	// mp12: the retail char screen (CharReview, as SP) for MP soldiers too
+	drawCharSheetModal(canvas);
 }
 
 bool Controller::handleMpCharSheetClick(float2 mpos) {
+	// The retail sheet's widgets (drawCharSheetModal): DONE / CANCEL, the skill [+] (MP skills,
+	// skillPointCost), the PERKS / STATUS / KILLS tabs and the perk picker rows
 	auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
-	MpSheetLayout lay{charSheetPanelRect(vp_size)};
-	if(pointInRect(mpos, lay.done())) {
+	FRect panel = charSheetPanelRect(vp_size);
+	if(m_mp_recruit_view >= 0) { // RECRUITS VIEW: DONE only
+		if(pointInRect(mpos, charSheetDoneBtnRect(panel)))
+			m_mp_recruit_view = -1;
+		for(int t = 0; t < 3; t++)
+			if(pointInRect(mpos, charSheetTabRect(panel, t)))
+				m_charsheet_tab = t;
+		return true;
+	}
+	if(pointInRect(mpos, charSheetDoneBtnRect(panel))) {
 		// 0x467900: in a net game DONE sends the changes
 		if(dmc && !m_mp_levelup.empty()) {
 			vector<DeathMatchClient::LevelUpAction> actions;
@@ -9057,11 +9013,16 @@ bool Controller::handleMpCharSheetClick(float2 mpos) {
 		closeHubModal();
 		return true;
 	}
-	if(pointInRect(mpos, lay.cancel())) {
+	if(pointInRect(mpos, charSheetCancelBtnRect(panel))) {
 		m_mp_levelup.clear();
 		closeHubModal();
 		return true;
 	}
+	for(int t = 0; t < 3; t++)
+		if(pointInRect(mpos, charSheetTabRect(panel, t))) {
+			m_charsheet_tab = t;
+			return true;
+		}
 	auto pv = mpSheetPreview(dmc, m_actor_ref, m_mp_levelup);
 	if(!pv.sheet)
 		return false;
@@ -9074,14 +9035,16 @@ bool Controller::handleMpCharSheetClick(float2 mpos) {
 		m_mp_levelup.push_back(std::move(step));
 		return true;
 	};
+	int count = min(18, SoldierRPG::skill_count);
 	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
-		if(pointInRect(mpos, lay.plus(i)))
+		if(pointInRect(mpos, charSheetSkillPlusRect(charSheetSkillRowRect(panel, i, count))))
 			return tryStep({0, i, {}});
-	if(pv.perk_points > 0) {
+	if(pv.perk_points > 0 && m_charsheet_tab == 0) {
 		auto perks = mpEligiblePerks(pv);
-		int first = clamp(m_mp_perk_scroll, 0, max(0, (int)perks.size() - MpSheetLayout::perk_rows));
-		for(int i = 0; i < MpSheetLayout::perk_rows && first + i < (int)perks.size(); i++)
-			if(pointInRect(mpos, lay.perkRow(i)))
+		constexpr int perks_per_page = 4;
+		int first = clamp(m_perk_scroll, 0, max(0, (int)perks.size() - perks_per_page));
+		for(int i = 0; i < perks_per_page && first + i < (int)perks.size(); i++)
+			if(pointInRect(mpos, charSheetPerkRowRect(panel, i)))
 				return tryStep({1, -1, perks[first + i]});
 	}
 	return false;
@@ -9089,14 +9052,45 @@ bool Controller::handleMpCharSheetClick(float2 mpos) {
 
 void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	auto *sp = singlePlayerMode();
-	if(!sp)
+	// MP (mp12): the same retail sheet for the client's soldier (the char key opens panel 3 with
+	// no MP gate, 0x471aa0(3) -> 0x458b40): the server's game sheet with the pending level-up
+	// steps; RECRUITS VIEW shows a pool recruit read-only (r5_mpA2_view)
+	const auto *dmc = sp ? nullptr : dynamic_cast<const DeathMatchClient *>(m_game_mode);
+	if(!sp && !dmc)
 		return;
-	const auto *rpg = asPtr(sp->activeSoldierRPG());
+	Maybe<SoldierRPG> mp_rpg;
+	vector<string> mp_perks;
+	string mp_name, mp_bio;
+	int mp_preview_points = 0, mp_hp_bonus = 0;
+	if(dmc) {
+		const auto &pool = mpPremadePool();
+		auto order = mpRecruitOrder();
+		if(m_mp_recruit_view >= 0 && m_mp_recruit_view < (int)order.size()) {
+			const auto &def = pool[order[m_mp_recruit_view]];
+			mp_rpg = mpSheetRPG(def, retail::levelForXP(def.xp), def.xp, 0, 0);
+			mp_rpg->portrait_icon = mpRecruitFile(def);
+			mp_name = mpRecruitName(def);
+			mp_preview_points = mpSoldierCost(def);
+			mp_hp_bonus = def.hp_bonus;
+			mp_bio = locale::get(("desc_" + mpRecruitFile(def)).c_str(), "");
+		} else {
+			auto pv = mpSheetPreview(dmc, m_actor_ref, m_mp_levelup);
+			if(!pv.sheet)
+				return;
+			mp_rpg = mpSheetRPG(pv.def, pv.sheet->level, pv.sheet->xp, pv.skill_points,
+								pv.perk_points);
+			mp_name = pv.def.name;
+			mp_perks = mpEligiblePerks(pv);
+			if(const auto *premade = findPremade(pv.def))
+				mp_bio = locale::get(("desc_" + mpRecruitFile(*premade)).c_str(), "");
+		}
+	}
+	const auto *rpg = sp ? asPtr(sp->activeSoldierRPG()) : &*mp_rpg;
 	// Recruit preview (VIEW on a pool recruit, r4_recruit3)
 	Maybe<SoldierRPG> preview_rpg =
-		m_recruit_view.empty() ? Maybe<SoldierRPG>() : sp->recruitPreviewRPG(m_recruit_view);
-	const bool preview = !!preview_rpg;
-	if(preview)
+		!sp || m_recruit_view.empty() ? Maybe<SoldierRPG>() : sp->recruitPreviewRPG(m_recruit_view);
+	const bool preview = !!preview_rpg || (dmc && m_mp_recruit_view >= 0);
+	if(preview_rpg)
 		rpg = &*preview_rpg;
 	if(!rpg)
 		return;
@@ -9148,10 +9142,10 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	Color plate_yellow(225, 190, 70);
 
 	// Top header plates as retail prints them (16_mission1_charsheet): NAME | AGE nn SEX | RACE
-	string name = preview ? m_recruit_view : m_pc ? m_pc->character().name() : string("Rex");
+	string name = dmc ? mp_name : preview ? m_recruit_view : m_pc ? m_pc->character().name() : string("Rex");
 	string race_str = rpg->race.empty() ? string("Human") : capitalizeWords(rpg->race);
 	// Each soldier's own rank (retail: from the soldier's CH / esh Rank, missions and reputation)
-	string rank_str = game::retail::rankName(sp->soldierRankIndex(*rpg));
+	string rank_str = sp ? game::retail::rankName(sp->soldierRankIndex(*rpg)) : string();
 	if(rank_str.empty())
 		rank_str = formatRank(state.rank);
 	auto upper = [](string s) {
@@ -9262,10 +9256,13 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 
 	// Center column: HP/Status (top) + Complete Derived Stats (middle)
 	const Actor *pc_actor =
+		dmc ? (preview ? nullptr : m_world->refEntity<Actor>(m_actor_ref)) :
 		m_pc && !preview ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
 	int cur_hp = pc_actor ? pc_actor->hitPoints() : 0;
-	int max_hp = pc_actor ? sp->soldierMaxHPForEntity(pc_actor->ref()) : 100;
-	if(preview) {
+	int max_hp = !pc_actor ? 100 : sp ? sp->soldierMaxHPForEntity(pc_actor->ref()) : pc_actor->maxHitPoints();
+	if(dmc && preview) {
+		max_hp = cur_hp = game::retailDerivedStats(*rpg).max_hp + mp_hp_bonus;
+	} else if(preview) {
 		if(const auto *rr = BunkerRoster::findRecruit(m_recruit_view); rr && rr->hit_points > 0)
 			max_hp = rr->hit_points;
 		else
@@ -9286,8 +9283,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	int poison_res = rd.poison_resist;
 	int rad_res = rd.rad_resist;
 	// (Sequence is not shown, see below)
-	float cw = pc_actor ? sp->carryWeight(pc_actor) : 0.0f;
-	float max_cw = sp->maxCarryWeight(*rpg);
+	float cw = pc_actor && sp ? sp->carryWeight(pc_actor) : pc_actor ? pc_actor->inventory().weight() : 0.0f;
+	float max_cw = sp ? sp->maxCarryWeight(*rpg) : float(rd.carry_weight);
 
 	float cx = panel.x() + w * (162.0f / 800.0f);
 	float cex = panel.x() + w * (304.0f / 800.0f);
@@ -9297,7 +9294,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	font.draw(canvas, float2(cx, cy + 17.0f), {phosphor, ColorId::black},
 			  stdFormat("Poison: %d  Rad: %d", int(rpg->poison), int(rpg->radiation)));
 	font.draw(canvas, float2(cx, cy + 34.0f), {phosphor, ColorId::black},
-			  stdFormat("Karma: %d", sp->soldierReputation(*rpg)));
+			  stdFormat("Karma: %d", sp ? sp->soldierReputation(*rpg) : 0));
 
 	struct DerivedRow {
 		string text;
@@ -9357,7 +9354,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	if(m_charsheet_tab == 0) {
 		bool picking_perk = rpg->pending_perk_points > 0;
 		if(picking_perk) {
-			auto sorted_perks = sortedPerksForPicker(sp, rpg);
+			auto sorted_perks = sp ? sortedPerksForPicker(sp, rpg) : mp_perks;
 			constexpr int perks_per_page = 4;
 			int total_perks = (int)sorted_perks.size();
 			int pscroll = clamp(m_perk_scroll, 0, max(0, total_perks - perks_per_page));
@@ -9402,7 +9399,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py),
 				  {has_crip ? warn_col : phosphor, ColorId::black}, limb_str);
 		py += 17.0f;
-		int soldier_rep = sp->soldierReputation(*rpg); // per soldier (retail sheet 0x466888)
+		int soldier_rep = sp ? sp->soldierReputation(*rpg) : 0; // per soldier (retail sheet 0x466888)
 		const char *rep_title = game::retail::reputationTitle(soldier_rep);
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black},
 				  stdFormat("Karma: %d (%s)", soldier_rep, rep_title));
@@ -9422,11 +9419,16 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 		}
 	} else {
 		// KILLS tab: Enemies eliminated, Operations completed, Rank & XP progress
-		int sector_kills = max(0, sp->initialEnemies() - sp->livingEnemies());
+		int initial = sp ? sp->initialEnemies() : 0;
+		int sector_kills = sp ? max(0, initial - sp->livingEnemies()) : 0;
+		if(dmc)
+			for(const auto &st : dmc->stats())
+				if(st.client_id == dmc->currentClientId())
+					sector_kills = st.kills; // the player's frags
 		float py = perks_box.y() + 4.0f;
-		string kills_str = sp->initialEnemies() > 0 ?
+		string kills_str = initial > 0 ?
 							   stdFormat("Hostiles Eliminated: %d / %d", sector_kills,
-										 sp->initialEnemies()) :
+										 initial) :
 							   stdFormat("Hostiles Eliminated: %d", sector_kills);
 		font.draw(canvas, float2(perks_box.x() + 6.0f, py), {gold, ColorId::black}, kills_str);
 		py += 19.0f;
@@ -9480,8 +9482,11 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	for(int i = 0; i < count; i++) {
 		FRect row = charSheetSkillRowRect(panel, i, count);
 		bool hovered = pointInRect(mpos, row);
-		bool can_spend = rpg->skill_points > 0;
-		bool can_undo = m_charsheet_has_snapshot && name == m_charsheet_saved_soldier &&
+		// MP sheets raise the 15 MP skills only, at skillPointCost (0x60fbc3)
+		bool can_spend = dmc ? !preview && i < CustomSoldierDef::kNumSkills &&
+								   rpg->skill_points >= retail::skillPointCost(rpg->skills[i])
+							 : rpg->skill_points > 0;
+		bool can_undo = !dmc && m_charsheet_has_snapshot && name == m_charsheet_saved_soldier &&
 						rpg->skills[i] > m_charsheet_saved_skills[i];
 		Color col = hovered ? gold : phosphor;
 		string full_name = string(rpg->skillName(i));
@@ -9550,6 +9555,8 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	} else if(rpg->skill_points > 0) {
 		note_txt = stdFormat("%s has %d unspent Skill Points.\nClick [+] beside any skill to invest.",
 							 name.c_str(), rpg->skill_points);
+	} else if(dmc) {
+		note_txt = retail_markup::strip(mp_bio); // the recruit's characters.txt bio (r5_mpA2_view)
 	} else if(toLowerCopy(name) == "rex") {
 		note_txt =
 			"Rex - Brotherhood of Steel Initiate. Seasoned wasteland recruit trained in small "
@@ -9607,18 +9614,20 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 			canvas.setMaterial({});
 		}
 		font.draw(canvas, sbox, {phosphor, ColorId::black, HAlign::center, VAlign::bottom},
-				  stdFormat("%d %s", sp->recruitPreviewPoints(m_recruit_view),
+				  stdFormat("%d %s", sp ? sp->recruitPreviewPoints(m_recruit_view) : mp_preview_points,
 							locale::get("name_points", "Pts.")));
 		return;
 	}
 
 	// Far-right squad column (6 slots) with actual character portrait textures
-	for(int i = 0; i < sp->pcCount() && i < 6; i++) {
-		const auto *pc = sp->pcAt(i);
+	const GameClient *own = dmc ? dmc->client(dmc->currentClientId()) : nullptr;
+	int squad_count = sp ? sp->pcCount() : own ? (int)own->pcs.size() : 0;
+	for(int i = 0; i < squad_count && i < 6; i++) {
+		const auto *pc = sp ? sp->pcAt(i) : &own->pcs[i];
 		if(!pc)
 			continue;
 		FRect sbox = charSheetSquadSlotRect(panel, i);
-		bool active = (i == sp->activePCIndex());
+		bool active = sp ? (i == sp->activePCIndex()) : pc->entityRef() == m_actor_ref;
 		bool hov = pointInRect(mpos, sbox);
 
 		FRect img_area(sbox.x() + 3.0f, sbox.y() + 3.0f, sbox.ex() - 3.0f, sbox.ey() - 18.0f);

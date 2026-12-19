@@ -76,4 +76,50 @@ inline int tagLength(Str text, int pos) {
 	return 0;
 }
 
+
+// The text with every known tag removed (unknown tags stay: retail draws them as text)
+inline string strip(Str text) {
+	string out;
+	for(int i = 0; i < text.size(); i++) {
+		if(int len = tagLength(text, i)) {
+			i += len - 1;
+			continue;
+		}
+		out.push_back(text[i]);
+	}
+	return out;
+}
+
+// The text as runs of one colour each, starting in `box_color` (colour tags switch it, layout
+// tags are dropped)
+struct Run {
+	IColor color;
+	string text;
+};
+inline vector<Run> runs(Str text, IColor box_color) {
+	vector<Run> out;
+	IColor col = box_color;
+	string cur;
+	for(int i = 0; i < text.size(); i++) {
+		if(int len = tagLength(text, i)) {
+			if(auto tc = tagColor(text.substr(i + 1, len - 2), box_color)) {
+				if(!cur.empty())
+					out.push_back({col, std::move(cur)});
+				cur.clear();
+				col = *tc;
+			}
+			i += len - 1;
+			continue;
+		}
+		cur.push_back(text[i]);
+	}
+	if(!cur.empty())
+		out.push_back({col, std::move(cur)});
+	return out;
+}
+
+// Label colour of the retail "<Fy>%s:<C-> %s" lines (WGameSetup 0x485f20, server options,
+// mission info); the value is in the box's own colour (<C->)
+inline IColor labelColor() { return *tagColor("Fy", IColor()); }
+
 }

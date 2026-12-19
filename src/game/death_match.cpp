@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/death_match.h"
+#include "game/mp_screens.h"
 #include "game/retail_formulas.h"
 #include "game/actor.h"
 #include "game/chr_format.h"
@@ -175,6 +176,7 @@ void DeathMatchServer::ClientInfo::save(MemoryStream &sr) const {
 	sr << vehicle_type;
 	sr.pack(vehicle_seat, vehicle_id, vehicle_cannon_cooldown);
 	sr.pack(is_spectator, is_ready, is_waiting);
+	sr.pack(team_auto, is_host);
 }
 
 void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
@@ -193,6 +195,10 @@ void DeathMatchServer::ClientInfo::load(MemoryStream &sr) {
 				is_waiting = false;
 				if(!sr.atEnd())
 					sr.unpack(is_waiting);
+				team_auto = true;
+				is_host = false;
+				if(!sr.atEnd())
+					sr.unpack(team_auto, is_host);
 			} else {
 				is_spectator = false;
 				is_ready = false;
@@ -288,7 +294,7 @@ void DeathMatchServer::setOptions(const MpServerOptions &options) {
 	if(const auto &lighting = m_world.retailLighting();
 	   m_options.time_of_day == 0 && lighting.has_start_hour && lighting.start_hour >= 0)
 		m_lighting_hour = lighting.start_hour;
-	m_world.setRetailClock(retailMpClock(m_lighting_hour));
+	startClock();
 	m_turn_timer = turnTimeLimit();
 }
 
@@ -992,7 +998,24 @@ void DeathMatchServer::checkVictoryConditions() {
 	}
 }
 
+void DeathMatchServer::startClock() {
+	// Each game starts its map at the game's hour (0x4f2c10); the colours are set at once
+	m_clock.start(m_lighting_hour);
+	m_world.setRetailClock(m_clock.clock_ms);
+	m_world.resetRetailLight();
+}
+
+void DeathMatchServer::tickClock(double time_diff) {
+	// World tick (0x4fc10b): real time only; TB adds per turn pass (advanceTurn). The 120-frame
+	// light fade (0x4f24e0) runs as in SP.
+	if(!m_turn_based)
+		m_clock.realTime(time_diff);
+	m_world.setRetailClock(m_clock.clock_ms);
+	m_world.updateRetailLight(m_clock.clock_ms, time_diff);
+}
+
 void DeathMatchServer::resetMatch() {
+	startClock();
 	m_dead_pcs.clear();
 	m_pc_xp.clear(); // a new game: MP XP does not carry over (retail quirk)
 	m_kill_xp_pool.clear();
@@ -1178,6 +1201,7 @@ void DeathMatchServer::replicateMatchState(int target_id) {
 	for(int t = 2; t < mp_max_teams; t++)
 		encodeInt(temp, m_team_scores[t]);
 	temp.pack(m_hosted, m_lobby);
+	temp.pack(m_clock.clock_ms);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -1252,6 +1276,9 @@ void DeathMatchServer::advanceTurn() {
 	}
 	m_active_turn_client = next_client;
 	m_turn_timer = turnTimeLimit();
+	// 0x5074ee / 0x507820: the clock gets 7 s / groups on every turn pass
+	m_clock.turnPass((int)candidates.size());
+	m_world.setRetailClock(m_clock.clock_ms);
 	m_client_turn_ap[m_active_turn_client] = max_turn_ap;
 	// 0x509bd0 -> 0x50a10d: in MP the squad gets its held kill XP when its turn starts
 	flushKillXPPool(m_active_turn_client);
@@ -1392,6 +1419,12 @@ void DeathMatchServer::enterLobby() {
 	for(auto &it : m_client_infos) {
 		it.second.is_waiting = false;
 		it.second.is_ready = false;
+		// r5_mpA_after: back in the lobby the host's Team is Auto-Select again (the other
+		// players keep their pick)
+		if(m_is_admin_callback && m_is_admin_callback(it.first)) {
+			m_team_overrides.erase(it.first);
+			it.second.team_id = clientTeamFaction(it.first);
+		}
 	}
 	for(const auto &it : m_client_infos)
 		replicateClientInfo(it.first, -1);
@@ -1708,6 +1741,7 @@ void DeathMatchServer::tick(double time_diff) {
 		}
 	}
 
+	tickClock(time_diff);
 	GameModeServer::tick(time_diff);
 
 	bool skirmish_mid_round = false;
@@ -2746,7 +2780,12 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 						} else {
 							string arg = msg.substr(6);
 							int new_team = -1;
-							if(arg == "red" || arg == "Red")
+							// "/team auto": the lobby's Auto-Select entry (drops the pick)
+							bool auto_team = toLower(arg) == "auto";
+							if(auto_team) {
+								m_team_overrides.erase(source_id);
+								new_team = clientTeamFaction(source_id);
+							} else if(arg == "red" || arg == "Red")
 								new_team = 0;
 							else if(arg == "blue" || arg == "Blue")
 								new_team = 1;
@@ -2765,7 +2804,8 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 												  format("Usage: /team 0..% (%)", teamCount() - 1,
 														 names));
 							} else {
-								m_team_overrides[source_id] = new_team;
+								if(!auto_team)
+									m_team_overrides[source_id] = new_team;
 								ClientInfo &info = m_client_infos[source_id];
 								info.team_id = new_team;
 								if(info.in_vehicle)
@@ -2905,7 +2945,10 @@ void DeathMatchServer::replicateClientInfo(int client_id, int target_id) {
 	auto temp = memorySaver();
 	temp << MessageId::update_client_info;
 	encodeInt(temp, client_id);
-	m_client_infos[client_id].save(temp);
+	ClientInfo &info = m_client_infos[client_id];
+	info.team_auto = m_team_overrides.find(client_id) == m_team_overrides.end();
+	info.is_host = m_is_admin_callback && m_is_admin_callback(client_id);
+	info.save(temp);
 	m_world.sendMessage(temp.data(), target_id);
 }
 
@@ -3091,6 +3134,13 @@ void DeathMatchClient::tick(double time_diff) {
 		m_rematch_timer = max(0.0, m_rematch_timer - time_diff);
 	if(m_turn_based && !m_match_over && m_turn_timer > 0.0 && m_options.turn_time_limit > 0)
 		m_turn_timer = max(0.0, m_turn_timer - time_diff);
+	// The world clock runs between the server's match states as on the server (tickClock)
+	if(!m_lobby && !m_all_games_played && !m_match_over) {
+		if(!m_turn_based)
+			m_clock.realTime(time_diff);
+		m_world.setRetailClock(m_clock.clock_ms);
+		m_world.updateRetailLight(m_clock.clock_ms, time_diff);
+	}
 }
 
 void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int source_id) {
@@ -3133,7 +3183,10 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				if(!sr.atEnd()) {
 					m_options.load(sr);
 					sr.unpack(m_lighting_hour, m_all_games_played);
-					m_world.setRetailClock(retailMpClock(m_lighting_hour));
+					if(!m_clock_synced) {
+						m_clock.start(m_lighting_hour);
+						m_world.setRetailClock(m_clock.clock_ms);
+					}
 				}
 				if(!sr.atEnd()) {
 					m_team_count = clamp(decodeInt(sr), 2, mp_max_teams);
@@ -3142,6 +3195,15 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 				}
 				if(!sr.atEnd())
 					sr.unpack(m_hosted, m_lobby);
+				if(!sr.atEnd()) {
+					i64 clock = 0;
+					sr.unpack(clock);
+					if(clock < m_clock.clock_ms - 60000 || !m_clock_synced)
+						m_world.resetRetailLight(); // a new game's map start
+					m_clock.clock_ms = clock;
+					m_clock_synced = true;
+					m_world.setRetailClock(clock);
+				}
 				s_dm_client_join_state[this].has_match_state = true;
 			}
 		} else if(client_id == kServerMsgGameSetup) {
@@ -3186,7 +3248,10 @@ void DeathMatchClient::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			s_pending_mp_squad.active = false;
 			s_pending_mp_squad.squad.clear();
 
-			submitSquad(pending.squad, pending.preferred_team);
+			// Custom Characters off (mp12, R5.6): the squad is hired on the in-game RECRUITS
+			// screen and the team picked in the lobby (Auto-Select by default)
+			if(m_options.custom_chars)
+				submitSquad(pending.squad, pending.preferred_team);
 		}
 	} else
 		GameModeClient::onMessage(sr, msg_type, source_id);
@@ -3209,7 +3274,12 @@ int DeathMatchClient::submitSquad(const vector<CustomSoldierDef> &squad, int pre
 		if(class_id < 0)
 			break;
 
-		string name = s.name.empty() ? format("Soldier_%", i + 1) : s.name;
+		// A premade recruit plays under its characters.txt name with its own portrait (retail
+		// HUD: "Jax", r5_mpA_scores)
+		const CustomSoldierDef *premade = findPremade(s);
+		string name = premade && s.name == premade->name ? mpRecruitName(*premade) :
+					  s.name.empty()						   ? format("Soldier_%", i + 1) :
+																 s.name;
 		if((int)name.size() > Character::max_name_size)
 			name.resize(Character::max_name_size);
 		if(used_names.count(name)) {
@@ -3222,6 +3292,8 @@ int DeathMatchClient::submitSquad(const vector<CustomSoldierDef> &squad, int pre
 
 		auto icons = Character::findIcons(proto);
 		string icon = icons.empty() ? string("CORE_prefab2") : icons[i % icons.size()];
+		if(premade) // every pool soldier has gui/char/<file> (data/mp_pool.xml)
+			icon = mpRecruitFile(*premade);
 		Character chr(name, icon, proto);
 		chr.setColors(soldierColors(s)); // premade .ent colours / CharCreate HAIR, SKIN, OTHER
 		new_pcs.emplace_back(chr, class_id);
@@ -3383,6 +3455,16 @@ void DeathMatchClient::sendChatMessage(const string &msg) {
 	temp.pack(kClientMsgChat);
 	temp << trimmed;
 	m_world.sendMessage(temp.data());
+}
+
+bool DeathMatchClient::isClientTeamAuto(int client_id) const {
+	auto it = m_client_infos.find(client_id);
+	return it == m_client_infos.end() || it->second.team_auto;
+}
+
+bool DeathMatchClient::isClientHost(int client_id) const {
+	auto it = m_client_infos.find(client_id);
+	return it != m_client_infos.end() && it->second.is_host;
 }
 
 bool DeathMatchClient::isClientReady(int client_id) const {
