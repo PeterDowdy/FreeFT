@@ -27,6 +27,7 @@
 #include "game/character_rules.h"
 #include "game/retail_campaign.h"
 #include "game/single_player_mode.h"
+#include "game/save_info.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/retail_media.h"
@@ -2517,6 +2518,126 @@ static void testUi9LeaderDeathFailure() {
 	CHECK(!vm.hasUiRequests());
 	g_passed++; printf("  PASS\n"); }
 
+// save9: retail save header (<saveh>): description, leader, location, date, faces and the
+// 280x165 / 128x76 pictures stored in the save; date / size labels; save list file names
+static void testSave9SaveHeader() {
+	printf("testSave9SaveHeader...\n");
+	namespace fs = std::filesystem;
+	auto gradient = [](int2 size, int seed) {
+		PodVector<IColor> pixels(size.x * size.y);
+		for(int y = 0; y < size.y; y++)
+			for(int x = 0; x < size.x; x++)
+				pixels[y * size.x + x] = IColor(u8(x * 7 + seed), u8(y * 3), u8((x ^ y) + seed), 255);
+		return Image(std::move(pixels), size, VColorFormat::rgba8_unorm);
+	};
+	auto samePixels = [](const Image &a, const Image &b) {
+		if(a.size() != b.size())
+			return false;
+		for(int y = 0; y < a.height(); y++)
+			for(int x = 0; x < a.width(); x++) {
+				auto ca = a.row<IColor>(y)[x], cb = b.row<IColor>(y)[x];
+				if(ca.r != cb.r || ca.g != cb.g || ca.b != cb.b)
+					return false;
+			}
+		return true;
+	};
+
+	// Pictures: gzip + base64 RGB round trip
+	Image preview = gradient(save_preview_size, 5), thumb = gradient(save_thumbnail_size, 9);
+	auto encoded = encodeSaveImage(preview);
+	CHECK(!encoded.empty());
+	auto decoded = decodeSaveImage(encoded, save_preview_size);
+	CHECK(decoded && samePixels(*decoded, preview));
+	CHECK(!decodeSaveImage(encoded, int2(10, 10))); // wrong size is refused
+
+	// Header round trip (escaping, faces, pictures, version)
+	SaveHeader header;
+	header.description = "R3 <Bunker> & Alpha";
+	header.leader = "Mick";
+	header.location = "Bunker Alpha";
+	header.date = "Jan 3 2197.  11:32";
+	header.faces = {"CORE_prefab1", "mp_hf01", "CORE_rex"};
+	header.preview = preview;
+	header.thumbnail = thumb;
+	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
+				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
+	auto parsed = parseSaveHeader(text, true);
+	CHECK(parsed.version == current_save_version && current_save_version == 2);
+	CHECK(parsed.description == header.description && parsed.leader == "Mick");
+	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
+	CHECK(parsed.faces == header.faces);
+	CHECK(samePixels(parsed.preview, preview) && samePixels(parsed.thumbnail, thumb));
+	auto no_images = parseSaveHeader(text, false);
+	CHECK(no_images.preview.empty() && no_images.leader == "Mick");
+	// Version-1 saves (no header) still parse, without fields
+	auto old = parseSaveHeader("<campaign>\n  <current_map>mission01.xml</current_map>\n", true);
+	CHECK(old.version == 1 && old.description.empty() && old.preview.empty());
+
+	// Retail labels: "%s %d %d.  %02d:%02d" (r3_ld: "Jan 1 2197.  06:29"), "%dK"
+	CHECK(retailSaveDate(1, 6, 29) == "Jan 1 2197.  06:29");
+	CHECK(retailSaveDate(3, 11, 32) == "Jan 3 2197.  11:32");
+	CHECK(retailSaveDate(32, 0, 5) == "Feb 1 2197.  00:05");
+	CHECK(retailSaveDate(366, 23, 59) == "Jan 1 2198.  23:59");
+	CHECK(retailSaveSize(437573) == "427K" && retailSaveSize(274222) == "267K");
+	CHECK(retailSaveSize(543741) == "530K"); // floor: 274222 bytes is 267K, not 268K
+
+	// Descriptions: retail refuses \/:*?<>|; saves are named by their description
+	CHECK(!hasInvalidSaveChars("R3 WorldMap after M1"));
+	CHECK(hasInvalidSaveChars("a/b") && hasInvalidSaveChars("why?") && hasInvalidSaveChars("x|y"));
+	CHECK(saveFilePath("R3 WorldMap after M1") == fs::path("data/saves/R3 WorldMap after M1.xml"));
+	CHECK(saveFilePath("quicksave") == fs::path("data/campaign_save.xml"));
+	CHECK(saveFilePath("slot1") == fs::path("data/saves/slot1.xml"));
+
+	// Locations: core names, Wastelands on the world map / outside core locations
+	CHECK(saveLocationName("mission01.xml", false) == "Brahmin Wood");
+	CHECK(string(saveLocationName("bunker01.xml", false)).ends_with("Bunker Alpha"));
+	CHECK(saveLocationName("bunker01.xml", true) == "Wastelands");
+	CHECK(saveLocationName("tut1.xml", false) == "Wastelands");
+
+	// Picture of the game view: the top of the frame at 280:165 (the HUD bar is cut off)
+	{
+		PodVector<IColor> pixels(800 * 600);
+		for(int y = 0; y < 600; y++)
+			for(int x = 0; x < 800; x++)
+				pixels[y * 800 + x] = y < 471 ? IColor(200, 40, 40, 255) : IColor(0, 0, 255, 255);
+		Image frame(std::move(pixels), int2(800, 600), VColorFormat::rgba8_unorm);
+		auto pic = makeSavePicture(frame, IRect(frame.size()), save_preview_size);
+		CHECK(pic.size() == save_preview_size);
+		bool all_red = true;
+		for(int y = 0; y < pic.height(); y++)
+			for(auto c : pic.row<IColor>(y))
+				all_red &= c.r == 200 && c.b == 40;
+		CHECK(all_red);
+		CHECK(makeSavePicture(frame, IRect(frame.size()), save_thumbnail_size).size() ==
+			  save_thumbnail_size);
+	}
+
+	// Full save: the header goes to the top of the campaign save, the save still loads
+	{
+		string slot = "save9 unit test";
+		setNextSaveContext(preview, thumb, false);
+		CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+		auto loaded = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(loaded && loaded->version == 2 && loaded->description == slot);
+		CHECK(loaded && loaded->location == "Brahmin Wood");
+		CHECK(loaded && samePixels(loaded->preview, preview));
+		CHECK(loaded && samePixels(loaded->thumbnail, thumb));
+		auto files = listSaveFiles();
+		bool listed = false;
+		for(auto &f : files)
+			listed |= f.slot == slot && f.size > 0;
+		CHECK(listed);
+		string map;
+		CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+		// The next save has no pictures unless the controller provides them again
+		CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+		auto again = loadSaveHeader(saveFilePath(slot), true);
+		CHECK(again && again->preview.empty());
+		std::error_code ec;
+		fs::remove(saveFilePath(slot), ec);
+	}
+	g_passed++; printf("  PASS\n"); }
+
 static void testLast10RetailTerms() {
 	printf("testLast10RetailTerms\n");
 	// Glowing One aura dose 0x57b4c0: 2 - 2 * trunc(radResist / 100)
@@ -2708,6 +2829,7 @@ int main() {
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
+	testSave9SaveHeader();
 	testLast10RetailTerms();
 	testAi9DemeanourWeights();
 

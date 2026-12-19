@@ -16,6 +16,7 @@
 #include "game/door.h"
 #include "game/perks.h"
 #include "game/retail_campaign.h"
+#include "game/save_info.h"
 #include "game/trigger.h"
 #include "game/turret.h"
 #include "game/vehicle.h"
@@ -538,16 +539,10 @@ static bool parseFloatStrict(const string &val, float &out) {
 	return false;
 }
 
+// Saves are named by their description (retail user/save/<description>.sav); the quick save
+// stays in data/campaign_save.xml
 static std::filesystem::path saveSlotPath(const string &slot_name) {
-	string clean;
-	clean.reserve(slot_name.size());
-	for(char c : slot_name) {
-		if(std::isalnum((unsigned char)c) || c == '_' || c == '-')
-			clean.push_back(c);
-	}
-	if(clean.empty() || clean == "quicksave")
-		return std::filesystem::path("data/campaign_save.xml");
-	return std::filesystem::path("data/saves") / (clean + ".xml");
+	return saveFilePath(slot_name);
 }
 
 bool SinglePlayerMode::saveCampaign(const string &current_map) {
@@ -559,30 +554,63 @@ bool SinglePlayerMode::loadCampaign(string &out_map) {
 }
 
 vector<string> SinglePlayerMode::listSaveSlots() {
-	namespace fs = std::filesystem;
 	vector<string> slots;
-	std::error_code ec;
-	if(fs::exists("data/campaign_save.xml", ec))
-		slots.push_back("quicksave");
-
-	vector<string> named;
-	fs::path saves_dir("data/saves");
-	if(fs::exists(saves_dir, ec) && fs::is_directory(saves_dir, ec)) {
-		for(const auto &entry : fs::directory_iterator(saves_dir, ec)) {
-			if(!entry.is_regular_file(ec))
-				continue;
-			fs::path p = entry.path();
-			if(p.extension() == ".xml") {
-				string stem = p.stem().string();
-				if(!stem.empty() && stem != "quicksave")
-					named.push_back(std::move(stem));
-			}
-		}
-	}
-	std::sort(named.begin(), named.end());
-	for(auto &s : named)
-		slots.push_back(std::move(s));
+	for(auto &entry : listSaveFiles())
+		slots.push_back(entry.slot);
 	return slots;
+}
+
+// Portrait of a squad member (gui/char/<icon>); same fallbacks as the squad spawn
+static string squadPortraitIcon(const string &name, const SoldierRPG &rpg) {
+	if(!rpg.portrait_icon.empty())
+		return rpg.portrait_icon;
+	if(name == "Mick")
+		return "CORE_prefab1";
+	if(name == "Rex")
+		return "CORE_rex";
+	if(name == "Farsight")
+		return "mp_hf01";
+	if(name == "Jax")
+		return "CORE_prefab4";
+	if(name == "Stitch")
+		return "mp_hm04";
+	if(name == "Ice")
+		return "mp_hf02";
+	return rpg.actor_proto == "female" ? "mp_hf01" : "CORE_prefab1";
+}
+
+// Retail <saveh>: description, leader, location, date, squad faces and the game-view pictures
+SaveHeader SinglePlayerMode::makeSaveHeader(const string &slot_name, const string &current_map,
+											bool on_world_map) {
+	const auto &state = campaignState();
+	const SinglePlayerMode *sp = s_active_instance;
+	SaveHeader header;
+	header.version = current_save_version;
+	header.description = slot_name == "quicksave" ?
+							 string(locale::get("mission_quickSaveFile", "QuickSave")) :
+							 slot_name;
+	header.location = saveLocationName(current_map, on_world_map);
+	header.on_world_map = on_world_map;
+	header.date = retailSaveDate(state.campaign_days, state.campaign_hours, state.campaign_minutes);
+	if(sp && sp->pcCount() > 0) {
+		for(int i = 0; i < sp->pcCount() && (int)header.faces.size() < max_save_faces; i++)
+			if(auto *pc = sp->pcAt(i)) {
+				if(header.leader.empty())
+					header.leader = pc->character().name();
+				header.faces.push_back(pc->character().iconName());
+			}
+	}
+	if(header.leader.empty() && !state.squad_roster.empty())
+		header.leader = state.squad_roster[0];
+	if(header.faces.empty())
+		for(auto &name : state.squad_roster) {
+			if((int)header.faces.size() >= max_save_faces)
+				break;
+			auto it = state.soldiers.find(name);
+			header.faces.push_back(
+				squadPortraitIcon(name, it != state.soldiers.end() ? it->second : SoldierRPG()));
+		}
+	return header;
 }
 
 bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &current_map) {
@@ -612,6 +640,13 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 	const auto &state = campaignState();
 	file << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
 	file << "<campaign>\n";
+	{
+		auto ctx = takeNextSaveContext();
+		auto header = makeSaveHeader(slot_name, current_map, ctx.on_world_map);
+		header.preview = std::move(ctx.preview);
+		header.thumbnail = std::move(ctx.thumbnail);
+		file << formatSaveHeader(header);
+	}
 	file << "  <current_map>" << xmlEscape(current_map) << "</current_map>\n";
 	file << "  <scrip>" << state.scrip << "</scrip>\n";
 	file << "  <karma>" << state.karma << "</karma>\n";
@@ -841,6 +876,10 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 }
 
 bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map) {
+	// Saves from a newer FreeFT are refused; version 1 (no header) still loads
+	if(auto header = loadSaveHeader(saveSlotPath(slot_name), false);
+	   header && header->version > current_save_version)
+		return false;
 	std::ifstream file(saveSlotPath(slot_name));
 	if(!file)
 		return false;
@@ -1226,6 +1265,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 
 	campaignState() = std::move(loaded);
 	out_map = std::move(parsed_map);
+	auto header = loadSaveHeader(saveSlotPath(slot_name), false);
+	setSaveJustLoaded(header && header->on_world_map ? SaveRestore::world_map : SaveRestore::map);
 	return true;
 }
 
@@ -1540,23 +1581,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 		string proto_id = rpg.actor_proto.empty() ? string("male") : rpg.actor_proto;
 		if(!findProto(proto_id, ProtoId::actor).isValid())
 			proto_id = "male";
-		string icon_id = rpg.portrait_icon;
-		if(icon_id.empty()) {
-			if(name == "Mick")
-				icon_id = "CORE_prefab1";
-			else if(name == "Rex")
-				icon_id = "CORE_rex";
-			else if(name == "Farsight")
-				icon_id = "mp_hf01";
-			else if(name == "Jax")
-				icon_id = "CORE_prefab4";
-			else if(name == "Stitch")
-				icon_id = "mp_hm04";
-			else if(name == "Ice")
-				icon_id = "mp_hf02";
-			else
-				icon_id = (proto_id == "female") ? "mp_hf01" : "CORE_prefab1";
-		}
+		string icon_id = squadPortraitIcon(name, rpg);
 		Character member(name, icon_id, proto_id);
 		member.setColors(rpg.colors);
 		client.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));

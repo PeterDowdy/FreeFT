@@ -22,6 +22,7 @@ class Character : public std::enable_shared_from_this<Character> {
 	void load(MemoryStream &);
 
 	const string &name() const { return m_name; }
+	const string &iconName() const { return m_icon_name; }
 	const Proto &proto() const { return getProto(m_proto_idx); }
 
 	// Retail CharCreate HAIR / SKIN / OTHER colours (applied to the spawned actor)
