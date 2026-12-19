@@ -943,4 +943,12 @@ RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float res
 	return out;
 }
 
+int retailMoveCursorAP(float ap, float move_cost) {
+	float cost = move_cost + 0.01f; // 0x809548
+	if(!(cost <= ap))
+		return -1;
+	// __ftol truncates; both values are >= 0 here
+	return int(ap) - int(ap - cost);
+}
+
 }

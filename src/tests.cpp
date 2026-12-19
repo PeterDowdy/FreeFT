@@ -6038,6 +6038,55 @@ static void testFin24AITurnAndClimb() {
 	printf("  PASS\n");
 }
 
+static void testFin25ClimbCommandsCursor() {
+	printf("Testing fin25 climb commands (0x5747e0), hanging test (0x541cf0), move cursor AP "
+		   "(0x55aff0)...\n");
+	using namespace game;
+	// Stop (IdleOrder), a move and the moves that start orders end a climb at once; a plain
+	// cancel too
+	CHECK(climbCancelledBy(none));
+	CHECK(climbCancelledBy(OrderTypeId::idle));
+	CHECK(climbCancelledBy(OrderTypeId::move));
+	CHECK(climbCancelledBy(OrderTypeId::track));
+	CHECK(climbCancelledBy(OrderTypeId::interact));
+	CHECK(!climbCancelledBy(OrderTypeId::attack));
+	CHECK(!climbCancelledBy(OrderTypeId::change_stance));
+	// 0x546760 / 0x5464d0: attack and stance commands are refused while climbing
+	CHECK(climbRefusesOrder(OrderTypeId::attack));
+	CHECK(climbRefusesOrder(OrderTypeId::change_stance));
+	CHECK(!climbRefusesOrder(OrderTypeId::move));
+	CHECK(!climbRefusesOrder(OrderTypeId::idle));
+	CHECK(!climbRefusesOrder(OrderTypeId::interact));
+
+	// Hanging: retail tests the animation, so a climber 1 or 2 above the foot hangs; a unit not
+	// in a climb animation only more than 2 above it (fixPosition's lift at the foot)
+	LadderMap::Link l{0, int3(10, 0, 20), int3(12, 15, 20)};
+	CHECK(LadderMap::isHangingPos(l, int3(10, 1, 20), true));
+	CHECK(LadderMap::isHangingPos(l, int3(10, 2, 20), true));
+	CHECK(!LadderMap::isHangingPos(l, int3(10, 1, 20), false));
+	CHECK(!LadderMap::isHangingPos(l, int3(10, 2, 20), false));
+	CHECK(LadderMap::isHangingPos(l, int3(10, 3, 20), false));
+	CHECK(!LadderMap::isHangingPos(l, int3(10, 0, 20), true)); // at the foot: standing
+	CHECK(LadderMap::isHangingPos(l, int3(10, 15, 20), true)); // top of the climb line
+	CHECK(!LadderMap::isHangingPos(l, int3(12, 15, 20), true)); // stepped off at the top
+	CHECK(!LadderMap::isHangingPos(l, int3(11, 5, 20), true));	// off the line
+
+	// Move cursor number: int(AP) - int(AP - cost - 0.01); -1 past the AP
+	CHECK(retailMoveCursorAP(10.0f, 3.0f) == 4);  // 10 - int(6.99)
+	CHECK(retailMoveCursorAP(10.5f, 3.0f) == 3);  // 10 - int(7.49)
+	CHECK(retailMoveCursorAP(10.0f, 0.2f) == 1);  // 10 - int(9.79)
+	CHECK(retailMoveCursorAP(10.5f, 0.2f) == 0);  // no number, still reachable
+	CHECK(retailMoveCursorAP(10.0f, 9.99f) == 10);
+	CHECK(retailMoveCursorAP(10.0f, 10.0f) == -1); // 10.01 > 10
+	CHECK(retailMoveCursorAP(4.0f, 5.0f) == -1);
+	// one factor for the whole path, from the unit's state: a hanging unit prices it at the climb
+	// rate (1 AP per tile), a standing one at the walking rate (2/3)
+	CHECK(retailMoveCursorAP(10.0f, 6.0f * retailMoveAPPerTile(retail_move_climb)) == 7);
+	CHECK(retailMoveCursorAP(10.0f, 6.0f * retailMoveAPPerTile(0)) == 5);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6144,6 +6193,7 @@ int main() {
 	testFin23SkillCap();
 	testFin23ReviewSheetLayout();
 	testFin24AITurnAndClimb();
+	testFin25ClimbCommandsCursor();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

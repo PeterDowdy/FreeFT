@@ -64,14 +64,16 @@ class LadderMap {
 	bool findPath(const NaviMap &, vector<int3> &out, const int3 &start, const int3 &end,
 				  int filter_collider) const;
 
-	// fin24: the link whose climb line (the foot's x, z, more than 2 above the foot, up to the
-	// top's height)
-	// `pos` is on: a unit that stopped on the ladder (out of AP, 0x55cf90) hangs there
-	const Link *hangingLink(const NaviMap &, const int3 &pos) const;
+	// fin24: the link whose climb line (the foot's x, z, above the foot, up to the top's height)
+	// `pos` is on: a unit that stopped on the ladder (out of AP or Stop, 0x55cf90) hangs there.
+	// fin25: `climbing` (the unit's animation is a climb one, Actor::isClimbing, as retail's
+	// 0x541cf0): any height above the foot; else more than 2 above it (fixPosition's lift)
+	const Link *hangingLink(const NaviMap &, const int3 &pos, bool climbing = false) const;
+	static bool isHangingPos(const Link &, const int3 &pos, bool climbing);
 	// fin24: path of a hanging unit: up or down the ladder (whichever gives the shorter way),
 	// then on to `end` (navi path or another ladder)
 	bool hangingPath(const NaviMap &, vector<int3> &out, const int3 &start, const int3 &end,
-					 int filter_collider) const;
+					 int filter_collider, bool climbing = false) const;
 
 	// Retail 0x49e840: the target of a click on a ladder for a unit at unit_pos
 	bool clickTarget(const NaviMap &, int column, const float3 &unit_pos, int3 &out,
@@ -99,5 +101,17 @@ bool isClimbSegment(const int3 &a, const int3 &b);
 // Mutant down 0.381; RaiderMaleHuge 0.057, a retail data quirk kept as is); 0.571 for sprites
 // not in the table. FreeFT's climb speed is the stand walk speed times this ratio.
 float climbSpeedFactor(Str sprite_name, bool up);
+
+// fin25: commands to a climbing unit (anim Climbup / Climbdown / Climb, 0x541cf0). Every command
+// first empties the unit's queue (0x5747e0 calls 0x660 = 0x545a10). Stop (command 1) frees the
+// path at once (0x290(1) = 0x55cf90) and the unit hangs there (idle anim Climb, 0x542ac0); a
+// move (command 0, 0x546100 -> 0x545a80 -> 0x55d660) drops the old path (0x290(0)) and paths
+// from the unit's position; so does a use / pick-up approach (command 3, 0x546560 -> 0x546100).
+// True when the order `next` (none: a plain cancel) ends a climb at once (FreeFT: IdleOrder is
+// Stop; move, track and interact start with a move).
+bool climbCancelledBy(Maybe<OrderTypeId> next);
+// fin25: an attack (command 2, 0x546760) and a stance change (commands 8 / 9 / 10 and 0x546100's
+// stance prefix via 0x5464d0) are refused while the unit climbs (0x378); the climb goes on.
+bool climbRefusesOrder(OrderTypeId);
 
 }

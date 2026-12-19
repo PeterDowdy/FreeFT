@@ -4,6 +4,7 @@
 #include "game/orders/move.h"
 #include "game/actor.h"
 #include "game/character_rules.h"
+#include "game/ladders.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
 #include "net/socket.h"
@@ -69,15 +70,31 @@ bool Actor::handleOrder(MoveOrder &order, EntityEvent event, const EntityEventPa
 		}
 	}
 	if(event == EntityEvent::think) {
-		// A unit on a ladder finishes the climb before it takes a new order
 		bool on_ladder = order.m_path.nearClimb(order.m_path_pos);
-		if(order.needCancel() && !on_ladder) {
-			fixPosition();
+		// fin25: every command first empties the unit's queue (0x5747e0 -> 0x545a10). Stop
+		// (command 1) calls 0x290(1) = 0x55cf90 at once, climbing or not: the path is freed and a
+		// climber's idle animation is Climb (0x542ac0), so it hangs where it is. A move
+		// (command 0 -> 0x546100 -> 0x545a80 -> 0x55d660) drops the old path (0x290(0)) and paths
+		// from where the unit is. An attack (0x546760) or a stance change (0x5464d0) is refused
+		// while climbing (Actor::setOrder) and the climb goes on; other FreeFT orders still wait
+		// for the climb to end as before.
+		if(order.needCancel() && (!isClimbing() || climbCancelledBy(pendingOrderType()))) {
+			if(on_ladder) // on / next to a ladder: not lifted out of the wall by fixPosition
+				setPos(float3(int3(pos() + float3(0.5f, 0.5f, 0.5f))));
+			else
+				fixPosition();
 			return false;
 		}
-		if(followPath(order.m_path, order.m_path_pos, order.m_please_run && !on_ladder,
-					  order.m_ap_reserve) != FollowPathResult::moved)
+		auto result = followPath(order.m_path, order.m_path_pos,
+								 order.m_please_run && !on_ladder, order.m_ap_reserve);
+		if(result != FollowPathResult::moved) {
+			// fin25: only a stop on the ladder (out of AP) leaves the unit hanging there in its
+			// climb animation (0x55cf90 -> 0x542ac0); a move that ended (at the foot,
+			// fixPosition may lift the unit by up to 2) or was blocked stands
+			if(result != FollowPathResult::out_of_ap && isClimbing())
+				m_action = Action::idle;
 			return false;
+		}
 
 		// Retail 0x55b5e0: on a ladder the sprite plays StandClimbup while moving up and
 		// StandClimbdown while moving down (18-entry loops), StandClimb (one still frame)

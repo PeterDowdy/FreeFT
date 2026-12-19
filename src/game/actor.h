@@ -167,6 +167,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 
 	Stance stance() const { return m_stance; }
 	Action::Type action() const { return m_action; }
+	// fin25: retail vfunc 0x378 = 0x541cf0: the unit's animation is Climbup, Climbdown or Climb
+	// (on a ladder: climbing or hanging there)
+	bool isClimbing() const {
+		return m_action == Action::climb || m_action == Action::climb_up ||
+			   m_action == Action::climb_down;
+	}
 
 	const ActorInventory &inventory() const { return m_inventory; }
 	void giveItem(const Item &item, int count = 1) { m_inventory.add(item, count); }

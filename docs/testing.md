@@ -45,7 +45,7 @@ The other options run one group of checks and exit. `<map>` is a map file name s
 | `--bunker-vehicles <map>` | Bunker vehicles: no shared motor pool, arrival in a vehicle (slot, riders inside, facing away from the spawn), hits never hurt the crew, crew ejected unhurt |
 | `--endings <map\|all>` | Plays each campaign mission's triggers to its success ending |
 | `--navi <map\|all>` | Every actor stands on its navigation map and can reach its route |
-| `--ladders <map\|all>` | Climbs every ladder of the map up and down. On the first ladder of each map, a turn-based climb pays 1 AP per tile, stops on the ladder where the AP run out (the unit hangs there), and goes on up or down with the next move |
+| `--ladders <map\|all>` | Climbs every ladder of the map up and down. On the first ladder of each map, a turn-based climb pays 1 AP per tile, stops on the ladder where the AP run out (the unit hangs there), and goes on up or down with the next move. Also on that ladder: Stop mid-climb leaves the unit hanging at once, a new move mid-climb paths from where the unit is, an attack or a stance change given while climbing is refused and the climb goes on, and a unit stopped 1 or 2 above the foot still hangs |
 | `--arrivals <map\|all>` | Squad arrival placement: spawn slots, ring search, the vehicle |
 | `--npcs <map>` | Every actor has its retail sprite (unique actors, armour combos), a Looter takes its tagged item from a corpse, a Glowing One squad member doses NPCs |
 | `--help` | Usage, with every option above |

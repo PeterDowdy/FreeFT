@@ -3304,6 +3304,143 @@ int testFin24LadderAP(World &world, SinglePlayerMode &sp, EntityRef ref, EntityR
 	return failures;
 }
 
+// fin25: commands to a climbing unit (0x5747e0): Stop hangs it on the ladder at once
+// (0x55cf90 -> 0x542ac0: Climb), a new move paths from where it is (0x55d660), an attack or a
+// stance change is refused and the climb goes on (0x546760 / 0x5464d0). Hanging is the climb
+// animation (0x541cf0), so a climber stopped 1 or 2 above the foot hangs too. A unit that
+// hangs prices a move at the climb rate (move cursor 0x55aff0).
+int testFin25LadderCommands(World &world, SinglePlayerMode &sp, EntityRef ref,
+							const LadderMap::Link &link) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("    %-68s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	Actor *actor = world.refEntity<Actor>(ref);
+	if(!actor) {
+		check(false, "a squad member");
+		return failures;
+	}
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++) {
+			world.simulate(1.0 / 60.0);
+			actor = world.refEntity<Actor>(ref);
+			actor->setHitPoints(max(actor->hitPoints(), 5000));
+		}
+	};
+	auto settle = [&]() {
+		for(int i = 0; i < 60 * 40 && (actor->currentOrder() == OrderTypeId::move ||
+										actor->hasPendingOrders());
+			i++)
+			step(1);
+		step(3);
+	};
+	bool has_climb_anim = actor->proto().climbAnimId(Action::climb) != -1;
+	// From the foot, up, until the unit is `rise` above the foot in the climb animation
+	auto startClimb = [&](float rise) {
+		actor->setPos(float3(link.bottom));
+		actor->setOrder(POrder(new IdleOrder()), true);
+		step(2);
+		world.sendOrder(new MoveOrder(link.top, false), ref);
+		for(int i = 0; i < 60 * 30; i++) {
+			if(actor->action() == Action::climb_up &&
+			   actor->pos().y >= float(link.bottom.y) + rise)
+				return true;
+			step(1);
+		}
+		return false;
+	};
+	float mid = float(link.top.y - link.bottom.y) * 0.5f;
+	if(link.top.y - link.bottom.y < 6) {
+		printf("    (ladder too short for the fin25 checks)\n");
+		return 0;
+	}
+
+	// Stop mid-climb: idle at once, hanging, and it stays there
+	if(startClimb(mid)) {
+		float y0 = actor->pos().y;
+		world.sendOrder(new IdleOrder(), ref);
+		step(3);
+		float y1 = actor->pos().y;
+		step(60);
+		check(actor->currentOrder() == OrderTypeId::idle && world.isHangingOnLadder(ref) &&
+				  fabsf(y1 - y0) < 1.5f && fabsf(actor->pos().y - y1) < 0.01f &&
+				  (!has_climb_anim || actor->action() == Action::climb),
+			  format("Stop mid-climb: hangs at once at y % (stopped at %)", actor->pos().y, y0));
+		check(actor->isClimbing() == has_climb_anim,
+			  "hanging: isClimbing (move cursor at the climb rate)");
+		// a hanging unit's move climbs on from there
+		world.sendOrder(new MoveOrder(link.bottom, false), ref);
+		settle();
+		check(distance(actor->pos(), float3(link.bottom)) < 2.5f && !world.isHangingOnLadder(ref) &&
+				  !actor->isClimbing(),
+			  format("then down from there, standing at the foot (at % % %)", actor->pos().x,
+					 actor->pos().y, actor->pos().z));
+	} else
+		check(false, "the climb starts (Stop)");
+
+	// A new move mid-climb: it turns back at once (no climb to the top first)
+	if(startClimb(mid)) {
+		float y0 = actor->pos().y, max_y = y0;
+		world.sendOrder(new MoveOrder(link.bottom, false), ref);
+		for(int i = 0; i < 60 * 40 && (actor->currentOrder() == OrderTypeId::move ||
+										actor->hasPendingOrders());
+			i++) {
+			step(1);
+			max_y = max(max_y, actor->pos().y);
+		}
+		step(3);
+		check(max_y < y0 + 1.5f && distance(actor->pos(), float3(link.bottom)) < 2.5f,
+			  format("a new move mid-climb paths from there: highest y % (ordered at %), at the "
+					 "foot",
+					 max_y, y0));
+	} else
+		check(false, "the climb starts (new move)");
+
+	// An attack or a stance change while climbing is refused; the climb goes on to the top
+	if(startClimb(mid)) {
+		bool attack_taken = world.sendOrder(new AttackOrder(none, float3(link.bottom)), ref);
+		bool stance_taken = world.sendOrder(new ChangeStanceOrder(Stance::crouch), ref);
+		bool still_climbing =
+			actor->currentOrder() == OrderTypeId::move && !actor->hasPendingOrders();
+		settle();
+		check(!attack_taken && !stance_taken && still_climbing &&
+				  distance(actor->pos(), float3(link.top)) < 2.5f &&
+				  actor->stance() == Stance::stand,
+			  format("attack / stance change refused while climbing; the climb ends at the top "
+					 "(at % % %)",
+					 actor->pos().x, actor->pos().y, actor->pos().z));
+	} else
+		check(false, "the climb starts (attack)");
+
+	// Stopped 1 - 2 above the foot: still hanging (retail tests the animation)
+	if(has_climb_anim && startClimb(0.6f)) {
+		float y0 = actor->pos().y;
+		if(y0 < float(link.bottom.y) + 2.4f) {
+			world.sendOrder(new IdleOrder(), ref);
+			step(30);
+			check(world.isHangingOnLadder(ref) && actor->action() == Action::climb &&
+					  actor->pos().y > float(link.bottom.y) &&
+					  actor->pos().y <= float(link.bottom.y) + 2.0f,
+				  format("Stop just above the foot: hangs at y % (foot %)", actor->pos().y,
+						 link.bottom.y));
+			Path path;
+			bool found = world.findPath(path, int3(actor->pos()), link.bottom, ref);
+			check(found && !path.empty() && path.isClimb(PathPos()),
+				  "its path to the foot climbs down the ladder");
+			world.sendOrder(new MoveOrder(link.bottom, false), ref);
+			settle();
+			check(distance(actor->pos(), float3(link.bottom)) < 2.5f &&
+					  !world.isHangingOnLadder(ref),
+				  "then stands at the foot");
+		} else
+			printf("    (first climb step above 2.4: near-foot check skipped)\n");
+	}
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+	return failures;
+}
+
 int testLadders(const string &map_name, bool verbose) {
 	auto world = make_shared<World>(map_name, World::Mode::single_player);
 	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
@@ -3431,6 +3568,11 @@ int testLadders(const string &map_name, bool verbose) {
 	// fin24: the AP of a TB climb, on the first ladder climbed
 	for(auto &link : links) {
 		failures += testFin24LadderAP(*world, *sp, actor->ref(), keeper, link);
+		break;
+	}
+	// fin25: Stop / a new order while climbing, the hanging test
+	for(auto &link : links) {
+		failures += testFin25LadderCommands(*world, *sp, actor->ref(), link);
 		break;
 	}
 	// Every ladder must be usable, except mission19's two whose foot hangs in the air in the

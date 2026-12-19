@@ -909,4 +909,15 @@ struct RetailMoveStep {
 };
 RetailMoveStep retailMoveStep(float ap, float max_ap, float step_cost, float reserve);
 
+// fin25: the TB / ITB move cursor's AP number (WGameWorld 0x4a2840 -> 0x4a2b70 -> actor vfunc
+// 0x458 = 0x55aff0). 0x55aff0 builds a path to the cursor point and prices its whole length
+// with ONE factor picked from the unit's state now: climbing (0x378, Climbup / Climbdown /
+// Climb) 1.0, Crouch 0.85, Prone 0.65, else 1.5 (no run factor; doubled while prone when
+// +0xebe is set): cost = length / ((stat +0xda6 * 0.2 + 1) * f) + 0.01. No Alt reserve is
+// counted. It returns -1 when cost > AP (no number; the cursor's +0x1d9 "reachable" flag is
+// cleared) or there is no path, else int(AP) - int(AP - cost): the whole AP the move uses up
+// (the number is drawn when > 0). `move_cost` is the path's AP at that factor
+// (SinglePlayerMode::movementAPCost with climb = the unit's isClimbing()).
+int retailMoveCursorAP(float ap, float move_cost);
+
 }
