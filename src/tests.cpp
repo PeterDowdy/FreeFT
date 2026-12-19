@@ -22,6 +22,7 @@
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
+#include "game/retail_placement.h"
 #include "game/retail_light.h"
 #include "game/burst_rules.h"
 #include "game/character_rules.h"
@@ -4112,6 +4113,110 @@ static void testAi13WeaponsZoneDrift() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+static void testMisc13TraceRamPlacementScience() {
+	printf("Test: misc13 trace behind the origin, ram damage, free-cell test, broken switch\n");
+	using namespace game;
+	// Grid::trace: a box entirely behind the ray origin is no hit (the mission23 breakable
+	// explosion trace started just above the floor tile under the breakable)
+	{
+		TestGrid grid(int2(96, 96));
+		int floor_obj = 1, wall_obj = 2;
+		int id1 = grid.findFreeObject();
+		grid.add(id1, Grid::ObjectDef(&floor_obj, FBox(0.0f, 0.0f, 0.0f, 12.0f, 1.0f, 12.0f),
+									  IRect(0, 0, 10, 10), 1));
+		Segment3F up(float3(6.0f, 3.0f, 6.0f), float3(10.0f, 5.5f, 8.0f));
+		CHECK(grid.trace(up, -1, 1).first == -1);
+		Segment3F down(float3(6.0f, 3.0f, 6.0f), float3(6.0f, -1.0f, 6.0f));
+		auto hit = grid.trace(down, -1, 1);
+		CHECK(hit.first == id1 && std::abs(hit.second - 2.0f) < 1e-4f);
+		int id2 = grid.findFreeObject();
+		grid.add(id2, Grid::ObjectDef(&wall_obj, FBox(8.0f, 0.0f, 0.0f, 9.0f, 10.0f, 12.0f),
+									  IRect(0, 0, 10, 10), 1));
+		auto wall = grid.trace(up, -1, 1); // the wall in front is still found
+		CHECK(wall.first == id2 && wall.second > 0.0f);
+		// origin inside a box: still a (negative) hit
+		Segment3F inside(float3(8.5f, 3.0f, 6.0f), float3(20.0f, 3.0f, 6.0f));
+		CHECK(grid.trace(inside, -1, 1).first == id2);
+	}
+
+	// Ram 0x613bb0 / 0x612170: one round, crit x1, FMJ (x1.0, armour x0.85); crouching or
+	// prone within 2 ignores armour (0x612cd4)
+	{
+		// Pilot 40 walking: p = 0.7, roll from trunc(3.5) = 3 down to 0
+		CHECK(retailRamDamage(40, false, 0.0f, 0.0f, 0, false, 5.0f) == 3);
+		CHECK(retailRamDamage(40, false, 0.5f, 0.0f, 0, false, 5.0f) == 1);
+		// leather (Thresh 2, Resist 25) standing: trunc(r - 1.7) then x (1 - 0.2125)
+		for(int i = 0; i < 100; i++)
+			CHECK(retailRamDamage(40, false, i / 100.0f, 2.0f, 25, false, 1.0f) == 0);
+		CHECK(retailRamDamage(101, false, 0.0f, 2.0f, 25, false, 1.0f) == 2); // r0 5 -> 3 -> 2
+		// crouching / prone and closer than 2: no armour
+		CHECK(retailRamDamage(40, false, 0.0f, 2.0f, 25, true, 1.5f) == 3);
+		CHECK(retailRamDamage(40, false, 0.0f, 2.0f, 25, true, 2.0f) == 0);
+	}
+
+	// 0x4f6720 slots: hexagon of 1.5; slot 3 = (-1.5, 0) retail = FreeFT (0, 6); the first
+	// ring-1 cell (-1, -1) of the ring search gives the measured APC spot (-1.75, -0.25)
+	{
+		float x = 0, z = 0;
+		retailSpawnSlotOffset(3, x, z);
+		CHECK(std::abs(x) < 1e-5f && std::abs(z - 6.0f) < 1e-5f);
+		retailSpawnSlotOffset(2, x, z); // (-0.75, -1.299) retail
+		CHECK(std::abs(x - 5.19615f) < 1e-3f && std::abs(z - 3.0f) < 1e-4f);
+		std::vector<std::pair<int, int>> cells;
+		retailPlacementRing(1, cells);
+		float ax = 0, az = 0;
+		retailBunkerArrivalOffset(false, ax, az);
+		retailSpawnSlotOffset(3, x, z);
+		CHECK(std::abs(x - float(cells[0].second) - ax) < 1e-5f &&
+			  std::abs(z - float(cells[0].first) - az) < 1e-5f);
+		// vehicle footprints (.ent Width x Length x Height, x 4)
+		float3 buggy = retailVehicleFootprint("Buggy", 0.0f);
+		CHECK(std::abs(buggy.x - 6.4f) < 1e-4f && std::abs(buggy.z - 13.0f) < 1e-4f &&
+			  std::abs(buggy.y - 6.0f) < 1e-4f);
+		float3 apc = retailVehicleFootprint("APC", 1.5707964f);
+		CHECK(std::abs(apc.x - 18.0f) < 1e-3f && std::abs(apc.z - 12.0f) < 1e-3f);
+	}
+
+	// 0x505c20: empty box + something within 0.25 below; heights y, y-1, y-2, y+1, y+2, y+3
+	{
+		FBox floor_box(0.0f, 0.0f, 0.0f, 100.0f, 2.0f, 100.0f);
+		FBox wall(40.0f, 0.0f, 0.0f, 41.0f, 20.0f, 100.0f);
+		auto occupied = [&](const FBox &b) {
+			return areOverlapping(b, floor_box) || areOverlapping(b, wall);
+		};
+		float3 out;
+		CHECK(retailFreeCellTest(float3(20.0f, 2.0f, 20.0f), float3(6.0f, 6.0f, 13.0f), occupied,
+								 out) &&
+			  out == float3(20.0f, 2.0f, 20.0f));
+		// standing 1 unit too low (inside the floor): lifted onto it
+		CHECK(retailFreeCellTest(float3(20.0f, 1.0f, 20.0f), float3(6.0f, 6.0f, 13.0f), occupied,
+								 out) &&
+			  out.y == 2.0f);
+		// floating: dropped by up to 2
+		CHECK(retailFreeCellTest(float3(20.0f, 4.0f, 20.0f), float3(6.0f, 6.0f, 13.0f), occupied,
+								 out) &&
+			  out.y == 2.0f);
+		CHECK(!retailFreeCellTest(float3(20.0f, 6.0f, 20.0f), float3(6.0f, 6.0f, 13.0f), occupied,
+								  out));
+		// box crossing the wall: never free
+		CHECK(!retailFreeCellTest(float3(40.0f, 2.0f, 20.0f), float3(6.0f, 6.0f, 13.0f), occupied,
+								  out));
+	}
+
+	// ScienceSwitch 0x5bb040: broken state saved with the trigger VM
+	{
+		TriggerVM vm;
+		CHECK(!vm.isSwitchBroken("Node1"));
+		vm.breakSwitch("Node1");
+		string state = vm.serializeState();
+		TriggerVM vm2;
+		vm2.deserializeState(state);
+		CHECK(vm2.isSwitchBroken("Node1") && !vm2.isSwitchBroken("Node2"));
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -4187,6 +4292,7 @@ int main() {
 	testPolish12MarkupColors();
 	testMp11RecruitKit();
 	testAi13WeaponsZoneDrift();
+	testMisc13TraceRamPlacementScience();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

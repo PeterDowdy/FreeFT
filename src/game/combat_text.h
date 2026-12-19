@@ -66,6 +66,8 @@ namespace combat_text {
 	// ---- event reporting (called from game code) ----
 	// Hit location of the shot about to damage target (consumed by reportDamage)
 	void noteHitLocation(EntityRef attacker, EntityRef target, int aim_zone);
+	// Aim zone noted for the attack in flight (0 = none / not noted)
+	int pendingAimZone(EntityRef attacker, EntityRef target);
 	void noteCritical(EntityRef attacker, EntityRef target, const CritResult &, int aim_zone);
 	void reportDamage(const class Actor *attacker, const class Actor *target, int damage,
 					  int aim_zone);
