@@ -890,4 +890,17 @@ AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool h
 
 bool retailCommandApproaches(float tiles) { return tiles < 3.0f && tiles > 0.5f; }
 
+bool retailCommandRun(int run_mode, bool shift, bool standing, bool sneaking, bool silent_running) {
+	bool run = shift != (run_mode == 2);
+	if(!run && run_mode == 1 && standing && (!sneaking || silent_running))
+		run = true;
+	return run;
+}
+
+float retailApproachWalkFraction(float ap, float move_cost) {
+	if(move_cost <= 0.0f || ap >= move_cost)
+		return 1.0f;
+	return (ap > 0.0f ? ap : 0.0f) / move_cost;
+}
+
 }

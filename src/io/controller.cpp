@@ -4700,9 +4700,11 @@ void Controller::onInput(const InputEvent &event) {
 					inv.setActiveHand(hand);
 			}
 		} hand_guard{click_inv, click_active, use_hand >= 0};
+		// Retail: Shift on an attack click is the command's run bit (0x49ca56); the fire mode
+		// comes from the weapon's mode button only (FreeFT's Shift-burst removed, fin21)
 		bool shift_held =
 			event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
-		bool want_burst = m_prefer_burst || shift_held;
+		bool want_burst = m_prefer_burst;
 		auto pickAttackMode = [&](const Actor *a) -> Maybe<AttackMode> {
 			if(!a || !want_burst)
 				return none;
@@ -4742,19 +4744,31 @@ void Controller::onInput(const InputEvent &event) {
 			auto *order = new AttackOrder(m, target);
 			order->m_kick_special = kickSpecial(a, m);
 			// Retail attack command (0x546760): its run bit (+0x17 bit 0) drives the approach
-			// move. FreeFT takes it from the RUN MODE option (Shift picks the alternate attack).
+			// move; the click sets it from Shift and the RUN MODE option (0x49ca56 / 0x499de3)
 			order->m_player_command = true;
 			if(a) {
 				const SoldierRPG *rpg = singlePlayerMode() ?
 											singlePlayerMode()->soldierRPGForEntity(a->ref()) :
 											nullptr;
-				order->m_command_run =
-					m_config.run_mode >= 2 ||
-					(m_config.run_mode == 1 && a->stance() == Stance::stand && !(rpg && rpg->sneaking));
+				order->m_command_run = retailCommandRun(
+					m_config.run_mode, shift_held, a->stance() == Stance::stand,
+					rpg && rpg->sneaking, rpg && retailPerkRank(*rpg, "Silent Running") > 0);
 			}
 			if(a == actor && use_hand >= 0)
 				order->m_hand = use_hand;
 			return order;
+		};
+
+		// fin21: an attack command that will first move to its target (retail 0x546760 ->
+		// 0x546100; AttackOrder's approach) pays its AP when the attack runs, after the move
+		// (0x54a980), so the click charges nothing for it
+		auto commandApproaches = [&](const Actor *a, AttackMode m, const Entity *target) {
+			if(!a || !target)
+				return false;
+			Weapon w = m == AttackMode::kick && a->kickWeapon() ? Weapon(*a->kickWeapon()) :
+																  a->inventory().weapon();
+			return retailCommandApproaches(w.proto().retailModeRangeTiles(m)) &&
+				   distance(a->boundingBox(), target->boundingBox()) > w.range(m) * 0.9f;
 		};
 
 		const Intersection &target_isect = !m_isect.empty() ? m_isect : m_full_isect;
@@ -4855,7 +4869,9 @@ void Controller::onInput(const InputEvent &event) {
 				float member_ap_cost = float(sp->weaponAPCost(
 					member_actor, resolveAttackMode(member_actor, member_mode),
 					sp->aimZone(member_actor), kickSpecial(member_actor, member_mode)));
-				if(uses_ap) {
+				bool member_approach = commandApproaches(
+					member_actor, resolveAttackMode(member_actor, member_mode), entity);
+				if(uses_ap && !member_approach) {
 					SoldierRPG *mrpg = sp->soldierRPGForEntity(member->entityRef());
 					if(!mrpg || mrpg->unconscious || mrpg->ap < member_ap_cost) {
 						low_ap = true;
@@ -4864,8 +4880,9 @@ void Controller::onInput(const InputEvent &event) {
 					mrpg->ap = max(0.0f, mrpg->ap - member_ap_cost);
 				}
 				if(entity) {
-					m_world->sendOrder(makeAttack(member_actor, member_mode, entity->ref()),
-									   member->entityRef());
+					auto *member_order = makeAttack(member_actor, member_mode, entity->ref());
+					member_order->m_command_ap = member_approach;
+					m_world->sendOrder(member_order, member->entityRef());
 					// Retail CTB persistent attack, as for the single-soldier click (FINDINGS §1)
 					// (retail turrets are actors too)
 					if(isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
@@ -4925,6 +4942,7 @@ void Controller::onInput(const InputEvent &event) {
 				return;
 			}
 			int click_ap_cost = 0;
+			bool approach = sp && commandApproaches(actor, resolveAttackMode(actor, mode), entity);
 			if(sp) {
 				using CM = std::decay_t<decltype(sp->combatMode())>;
 				int cur_aim = sp->aimZone(actor);
@@ -4932,7 +4950,7 @@ void Controller::onInput(const InputEvent &event) {
 				AttackMode eff_mode = resolveAttackMode(actor, mode);
 				int ap_cost = sp->weaponAPCost(actor, eff_mode, cur_aim, kickSpecial(actor, mode));
 				click_ap_cost = ap_cost;
-				if(sp->combatMode() != CM::real_time && !sp->spendAP(float(ap_cost))) {
+				if(sp->combatMode() != CM::real_time && !approach && !sp->spendAP(float(ap_cost))) {
 					showHudNotification(
 						sp->combatMode() == CM::turn_based ?
 							stdFormat("Not enough AP to attack (%d AP) - Press ENTER to End Turn",
@@ -4941,9 +4959,11 @@ void Controller::onInput(const InputEvent &event) {
 					return;
 				}
 			}
-			if(entity)
-				m_world->sendOrder(makeAttack(actor, mode, entity->ref()), m_actor_ref);
-			else
+			if(entity) {
+				auto *order = makeAttack(actor, mode, entity->ref());
+				order->m_command_ap = approach;
+				m_world->sendOrder(order, m_actor_ref);
+			} else
 				m_world->sendOrder(makeAttack(actor, mode, target_pos), m_actor_ref);
 			// Retail CTB: the soldier keeps attacking as AP refill (FINDINGS §1)
 			if(sp && entity && isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
@@ -5056,18 +5076,17 @@ void Controller::onInput(const InputEvent &event) {
 				   m_world->ladders().clickTarget(*navi, column, actor->pos(), target, going_up))
 					wpos = target;
 			}
-			// Game option RUN MODE (Always Walk / Smart Run / Always Run); Shift inverts it
+			// Game option RUN MODE (Always Walk / Smart Run / Always Run) and Shift: the move
+			// command's run bit as retail sets it (0x49ca56, 0x49a7a0; retailCommandRun)
 			bool run = false;
 			if(actor) {
 				bool shift_held =
 					event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
-				bool base_run = m_config.run_mode >= 2;
-				if(m_config.run_mode == 1) { // "Run only when standing and not sneaking."
-					const SoldierRPG *rpg =
-						singlePlayerMode() ? singlePlayerMode()->activeSoldierRPG() : nullptr;
-					base_run = actor->stance() == Stance::stand && !(rpg && rpg->sneaking);
-				}
-				run = base_run != shift_held;
+				const SoldierRPG *rpg =
+					singlePlayerMode() ? singlePlayerMode()->activeSoldierRPG() : nullptr;
+				run = retailCommandRun(m_config.run_mode, shift_held, actor->stance() == Stance::stand,
+									   rpg && rpg->sneaking,
+									   rpg && retailPerkRank(*rpg, "Silent Running") > 0);
 			}
 			auto *sp = singlePlayerMode();
 			bool multi_all = sp && m_command_all_squad && sp->pcCount() > 1;

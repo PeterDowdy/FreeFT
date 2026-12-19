@@ -13,6 +13,7 @@
 #include "game/base.h"
 #include "game/character.h"
 #include "game/combat_rules.h"
+#include "game/combat_text.h"
 #include "game/retail_media.h"
 #include "game/retail_placement.h"
 #include "game/retail_campaign.h"
@@ -1716,6 +1717,217 @@ int testFin20AttackCommand(const string &map_name) {
 			check(false, "a spot beyond MP5 range");
 	} else
 		check(false, "mp5 proto");
+	state = saved_state;
+	return failures;
+}
+
+// fin21: the attack command's refusal message, AP refund and the TB approach AP (BOS.exe
+// 0x545a80 -> 0x54a410 -> 0x624cf0 message, 0x55ba20 step AP, 0x54a980 AP check at the attack)
+int testFin21AttackCommand(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::turn_based;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	state.combat_mode = CombatMode::turn_based;
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+	Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	Actor *target = nullptr;
+	for(int n = 0; actor && n < world->entityCount(); n++) {
+		Actor *a = world->refEntity<Actor>(n);
+		if(a && a != actor && !a->isDead() && !sp->isValidIndex(sp->findPC(a->ref())) &&
+		   (!target || distance(a->pos(), actor->pos()) < distance(target->pos(), actor->pos())))
+			target = a;
+	}
+	SoldierRPG *rpg = actor ? sp->soldierRPGForEntity(actor->ref()) : nullptr;
+	if(!actor || !target || !rpg) {
+		check(false, "a squad member and a map unit");
+		state = saved_state;
+		return failures;
+	}
+	EntityRef ref = actor->ref(), tref = target->ref();
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++)
+			world->simulate(1.0 / 60.0);
+		actor = world->refEntity<Actor>(ref);
+		target = world->refEntity<Actor>(tref);
+	};
+	target->setFactionId(0);
+	target->setOrder(POrder(new IdleOrder()), true);
+	// TB applies in combat only: engage a far hostile so the player turn lasts
+	Actor *far_hostile = nullptr;
+	for(int n = 0; n < world->entityCount(); n++) {
+		Actor *a = world->refEntity<Actor>(n);
+		if(a && a != target && !a->isDead() && a->factionId() > 0 &&
+		   (!far_hostile || distance(a->pos(), actor->pos()) > distance(far_hostile->pos(), actor->pos())))
+			far_hostile = a;
+	}
+	if(far_hostile)
+		sp->engageForTest(far_hostile->ref());
+	step(2);
+	check(far_hostile && sp->combatMode() == CombatMode::turn_based && sp->isTurnBasedPlayerTurn(),
+		  "TB combat, the player's turn");
+	auto placeTarget = [&](float tiles) {
+		for(int dir = 0; dir < 16; dir++) {
+			float ang = dir * 2.0f * 3.14159265f / 16.0f;
+			float3 want = actor->pos() + float3(std::cos(ang), 0.0f, std::sin(ang)) * tiles *
+											 world_units_per_retail_tile;
+			int3 spot;
+			if(!world->findClosestPos(spot, (int3)actor->pos(),
+									  IBox(int3(want), int3(want) + int3(1, 1, 1)), actor->ref()))
+				continue;
+			if(std::abs(distance(float3(spot), actor->pos()) - tiles * world_units_per_retail_tile) >
+			   world_units_per_retail_tile)
+				continue;
+			target->setPos(float3(spot));
+			target->fixPosition();
+			target->setOrder(POrder(new IdleOrder()), true);
+			return true;
+		}
+		return false;
+	};
+	auto command = [&](bool deferred_ap) {
+		auto *order = new AttackOrder(none, tref);
+		order->m_player_command = true;
+		order->m_command_ap = deferred_ap;
+		world->sendOrder(order, ref);
+	};
+	auto saw = [&](const char *text) {
+		bool found = false;
+		for(auto &msg : combat_text::drainMessages())
+			found |= msg.text == text && msg.cls == combat_text::MsgClass::status;
+		return found;
+	};
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	rpg->max_ap = 100.0f;
+	float max_ap = 0.0f;
+	{
+		float keep = rpg->ap;
+		rpg->ap = 1000.0f;
+		sp->refundCommandAttackAP(ref, 0.5f); // capped at the effective maximum
+		max_ap = rpg->ap;
+		rpg->ap = keep;
+	}
+
+	// 1. MP5 out of range: refused with combat.txt CombatFailBadRange, the click's AP come back
+	ProtoIndex pidx = findProto("mp5", ProtoId::weapon);
+	if(pidx.isValid()) {
+		int wid = inv.add(Item(pidx), 1);
+		inv.equipHand(wid, 0, 1);
+		inv.setActiveHand(0);
+		ProtoIndex ball = findProto("9mm_ball", ProtoId::ammo);
+		if(ball.isValid())
+			inv.equip(inv.add(Item(ball), 30), 30);
+		check(inv.ammo().count > 0, "MP5 loaded (no refusal for ammo)");
+		AttackMode mode = *actor->validateAttackMode(none);
+		float range = actor->inventory().weapon().proto().retailModeRangeTiles(mode);
+		float cost = float(sp->weaponAPCost(actor, mode, sp->aimZone(actor)));
+		if(placeTarget(range + 6.0f)) {
+			combat_text::drainMessages();
+			rpg->ap = 20.0f; // the click charged `cost` already
+			command(false);
+			step(3);
+			check(saw("Target out of range."),
+				  "MP5 out of range: \"Target out of range.\" in the message window (Few+)");
+			check(std::abs(rpg->ap - min(max_ap, 20.0f + cost)) < 0.01f,
+				  format("MP5 refused: the click's % AP given back (AP %)", cost, rpg->ap));
+		} else
+			check(false, "a spot beyond MP5 range");
+		inv.unequipHand(0);
+	} else
+		check(false, "mp5 proto");
+	inv.unequipHand(1);
+	inv.setActiveHand(0);
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+
+	AttackMode punch = *actor->validateAttackMode(none);
+	float punch_ap = float(sp->weaponAPCost(actor, punch, sp->aimZone(actor)));
+	// The approach move's cost as AttackOrder computes it
+	auto approachCost = [&]() {
+		int3 dest;
+		if(!world->findClosestPos(dest, int3(actor->pos()), encloseIntegral(target->boundingBox()),
+								  ref))
+			return -1.0f;
+		float walk = retailGridPathLength(float(dest.x) - actor->pos().x,
+										  float(dest.z) - actor->pos().z);
+		Path path;
+		if(world->findPath(path, int3(actor->pos()), dest, ref) && !path.empty())
+			walk = max(walk, path.length());
+		return sp->movementAPCost(ref, walk);
+	};
+
+	// 2. TB, AP for move and attack: the walk is paid, then the punch (0x54a980)
+	if(placeTarget(6.0f)) {
+		float move_ap = approachCost();
+		rpg->ap = 60.0f;
+		combat_text::drainMessages();
+		command(true);
+		step(2);
+		float after_move = rpg->ap;
+		check(actor->isAttackApproach() && std::abs(after_move - (60.0f - move_ap)) < 0.01f,
+			  format("TB approach: the walk is charged at once (% AP of 60, AP now %)", move_ap,
+					 after_move));
+		for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
+			step(1);
+		step(2);
+		check(std::abs(rpg->ap - (after_move - punch_ap)) < 0.01f,
+			  format("then the queued punch pays its % AP (AP %)", punch_ap, rpg->ap));
+	} else
+		check(false, "target 6 tiles away (2)");
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+
+	// 3. TB, AP for the move only: it arrives, the punch is refused (CombatFailBadAP)
+	if(placeTarget(6.0f)) {
+		float move_ap = approachCost();
+		float left = max(0.0f, punch_ap - 1.0f);
+		rpg->ap = move_ap + left;
+		combat_text::drainMessages();
+		command(true);
+		step(2);
+		for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
+			step(1);
+		step(2);
+		check(saw("Need more action points.") && rpg->ap < punch_ap &&
+				  std::abs(rpg->ap - left) < 0.5f &&
+				  actor->currentOrder() != OrderTypeId::attack,
+			  format("AP for the walk only: punch refused, \"Need more action points.\" (AP %)",
+					 rpg->ap));
+	} else
+		check(false, "target 6 tiles away (3)");
+	actor->setOrder(POrder(new IdleOrder()), true);
+	step(2);
+
+	// 4. TB, AP short of the walk: the unit walks until the AP run out, then the punch is
+	// refused out of range
+	if(placeTarget(8.0f)) {
+		float move_ap = approachCost();
+		float3 start = actor->pos();
+		float dist0 = distance(actor->boundingBox(), target->boundingBox());
+		rpg->ap = move_ap * 0.4f;
+		combat_text::drainMessages();
+		command(true);
+		step(2);
+		check(actor->isAttackApproach() && rpg->ap == 0.0f,
+			  format("AP for 0.4 of the walk (% of %): all spent on the move", move_ap * 0.4f,
+					 move_ap));
+		for(int i = 0; i < 1200 && actor->isAttackApproach(); i++)
+			step(1);
+		step(2);
+		float dist1 = distance(actor->boundingBox(), target->boundingBox());
+		check(dist1 < dist0 && dist1 > world_units_per_retail_tile && saw("Target out of range."),
+			  format("stops short (moved %, % left to the target), \"Target out of range.\"",
+					 distance(start, actor->pos()), dist1));
+	} else
+		check(false, "target 8 tiles away (4)");
 	state = saved_state;
 	return failures;
 }
@@ -3609,6 +3821,7 @@ int main(int argc, char **argv) {
 			int failures = testRetailItems(argv[a + 1]);
 			failures += testFin19bSentry(argv[a + 1]);
 			failures += testFin20AttackCommand(argv[a + 1]);
+			failures += testFin21AttackCommand(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--teams") == 0 && a + 1 < argc) {
