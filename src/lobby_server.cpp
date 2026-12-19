@@ -5,10 +5,6 @@
 #include "net/socket.h"
 #include "sys/config.h"
 
-#ifdef _WIN32
-#include <fwk/libs_msvc.h>
-#endif
-
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>

@@ -1270,7 +1270,7 @@ static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
 // Screen position of a retail world-map pixel position (bos.cam Loc space) on a page
 static float2 worldMapPxToPageNorm(int page, float2 px) {
 	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
-	float2 map_size(float(game::retail::world_map_width), float(game::retail::world_map_height));
+	float2 map_size{float(game::retail::world_map_width), float(game::retail::world_map_height)};
 	return (px / map_size - view.min()) / view.size();
 }
 

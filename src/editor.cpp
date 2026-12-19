@@ -43,7 +43,6 @@
 #include <fwk/vulkan/vulkan_window.h>
 
 #ifdef FWK_PLATFORM_WINDOWS
-#include <fwk/libs_msvc.h>
 #pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "mpg123.lib")
 #pragma comment(lib, "OpenAL32.lib")

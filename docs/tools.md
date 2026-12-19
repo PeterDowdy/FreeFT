@@ -31,6 +31,8 @@ Run each script with `--help` or read its header for the details.
 
 * `format.py`: formats the C++ sources with libfwk's formatter (`-c` only checks; CI runs it).
   Python scripts are formatted with `black -l 100`.
+* `release/package.py`: makes a release package (zip / tar.gz) from a Release build, with
+  `release/README.txt` as the package's readme. CI runs it; see [release.md](release.md).
 * `mp_stress.py`: FreeFT's older end-to-end multiplayer harness. It starts `./freeft -server`
   with a temporary config and runs `freeft_mp_stress --connect` against it.
 * `test_interfaces.py`: FreeFT's older headless UI harness (gamescope + xdotool screenshots).
