@@ -2316,6 +2316,19 @@ static void testAi7NaturalHealingOverdose() {
 	CHECK(retailDisarmXP(true, 60, 25, false) == 0); // retail map traps: xpflag never set
 	g_passed++; printf("  PASS\n"); }
 
+// ai7: retail Aggression flee gate (0x51b3ea): no MoveFlee while damage < aggression/10.
+static void testAi7AggressionFleeGate() {
+	printf("testAi7AggressionFleeGate\n");
+	using namespace game;
+	CHECK(!aiFleeAllowedByAggression(10, 1.0f, 100.0f));   // aggression 10: never flees
+	CHECK(!aiFleeAllowedByAggression(10, 50.0f, 100.0f));
+	CHECK(aiFleeAllowedByAggression(5, 50.0f, 100.0f));    // damage 0.5 >= 0.5
+	CHECK(!aiFleeAllowedByAggression(5, 51.0f, 100.0f));
+	CHECK(aiFleeAllowedByAggression(0, 100.0f, 100.0f));   // aggression 0: always may flee
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2357,6 +2370,7 @@ int main() {
 	testFinalMpCharCreateRules();
 	testAi7NpcRetailSkills();
 	testAi7NaturalHealingOverdose();
+	testAi7AggressionFleeGate();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

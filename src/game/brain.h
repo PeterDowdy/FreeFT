@@ -74,7 +74,8 @@ class ActorBrain : public Brain {
 
 	// Retail trigger AI priorities (catalogue §5g "Player Priority - *"):
 	// Kill Unit / Kill Player: these units are attacked first (whatever their team);
-	// Aggression 0: no unprovoked attacks (the actor fights back when hit). -1: default.
+	// Aggression (retail 0..10): MoveFlee only once damage >= aggression/10 (retail gate);
+	// FreeFT interpretation: 0 also means no unprovoked attacks (mission10 SMRun units). -1: unset.
 	void setPriorityTargets(vector<EntityRef> targets) { m_priority_targets = std::move(targets); }
 	void setAggression(int level) { m_aggression = level; }
 	int aggression() const { return m_aggression; }

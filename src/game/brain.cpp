@@ -45,6 +45,12 @@ void ActorBrain::onAIEvent(AIEvent event) {
 		float max_hp = max(1.0f, float(actor->proto().actor->hit_points));
 		bool hurt = float(actor->hitPoints()) < max_hp * 0.5f;
 		allowed[(int)AIDemeanour::move_flee] = hurt || m_nature == AINature::coward;
+		// Retail MoveFlee gate (0x51b1e0 / 0x518c10): no fleeing while the damage fraction
+		// (1 - HP/maxHP, vfunc 0x300) is below Aggression/10 ("Player Priority - Aggression",
+		// Controller +0x217, default 10, i.e. scripted aggression 10 never flees).
+		if(m_aggression >= 0)
+			allowed[(int)AIDemeanour::move_flee] &= aiFleeAllowedByAggression(
+				m_aggression, float(actor->hitPoints()), max_hp);
 		allowed[(int)AIDemeanour::move_cover] = true;
 		allowed[(int)AIDemeanour::misc_trigger_alarm] = true;
 		allowed[(int)AIDemeanour::misc_investigate] = event == AIEvent::hear_combat;

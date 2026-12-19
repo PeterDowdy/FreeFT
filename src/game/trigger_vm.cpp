@@ -1301,8 +1301,10 @@ void TriggerVM::applyPlayerPriority(const TriggerOp &op, World &world, SinglePla
 		for(auto *brain : brains)
 			brain->setPriorityTargets(op.v > 0 ? targets : vector<EntityRef>());
 	}
-	// Move State / Mobility: retail priority of the scripted move state over combat; the AI's use
-	// of it is engine-side (unknown), the level is kept as ai_priority_<player>.
+	// Move State / Mobility (retail Controller +0x1bd / +0x21f): Mobility has no reader in BOS.exe
+	// (store-only). Move State priority scales the demeanour weight decay in 0x51f360 as
+	// clamp((P-5)*0.2+1, 0.2, 1.4); FreeFT has no decaying demeanour weights, so the level is
+	// only kept as ai_priority_<player>.
 }
 
 static std::array<int, 3> breakableKey(const Breakable &b) {
