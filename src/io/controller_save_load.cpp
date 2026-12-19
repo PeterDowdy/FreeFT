@@ -155,7 +155,7 @@ void Controller::handleSaveScreenInput(const InputEvent &event) {
 	if(event.isMouseEvent())
 		screen.mouseMove(float2(event.mousePos()), vp_size);
 	if(event.isMouseOverEvent() && event.mouseWheel() != 0)
-		screen.wheel(event.mouseWheel());
+		screen.wheel(event.mouseWheel(), float2(event.mousePos()));
 	if(event.type() == InputEventType::key_char)
 		screen.textChar((int)event.keyChar());
 	else if(event.type() == InputEventType::key_down)

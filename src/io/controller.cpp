@@ -34,6 +34,7 @@
 #include "game/world_map.h"
 #include "gfx/scene_renderer.h"
 #include "game/combat_text.h"
+#include "game/retail_list_scroll.h"
 #include "hud/button.h"
 #include "hud/hud.h"
 #include "hud/inventory.h"
@@ -782,6 +783,29 @@ struct LootLayout {
 	FRect scroll(bool right, bool down) const {
 		float x = (right ? 742.0f : 142.0f) + (down ? 18.0f : 0.0f);
 		return FRect(origin + float2(x, 434.0f), origin + float2(x + 15.0f, 449.0f));
+	}
+	// The item lists scroll by pixels like retail's WInventoryListBox (0x6ce000 / 0x6ce1d0,
+	// game/retail_list_scroll.h): `scroll` is the pixel offset of the first row
+	static constexpr int row_px = 36, page_px = rows * row_px;
+	static int contentPx(int count) { return (count + cols - 1) / cols * row_px; }
+	FRect list(bool right) const {
+		FRect first = cell(right, 0), last = cell(right, cols - 1);
+		return FRect(first.min(), float2(last.ex(), first.y() + float(page_px)));
+	}
+	FRect cellAt(bool right, int i, int scroll_px) const {
+		FRect c = cell(right, i);
+		float2 off(0.0f, float(scroll_px));
+		return FRect(c.min() - off, c.max() - off);
+	}
+	// Index of the item cell under `p` (visible rows only), or -1
+	int cellIndexAt(bool right, float2 p, int scroll_px, int count) const {
+		if(!pointInRect(p, list(right)))
+			return -1;
+		int first_row = scroll_px / row_px;
+		for(int i = first_row * cols; i < count && i < (first_row + rows + 1) * cols; i++)
+			if(pointInRect(p, cellAt(right, i, scroll_px)))
+				return i;
+		return -1;
 	}
 };
 
@@ -2476,7 +2500,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		};
 
 		BarterLayout lay = barterLayout(vp_size);
-		constexpr int page = BarterLayout::per_page, step = BarterLayout::cols;
+		constexpr int page = BarterLayout::per_page;
+		// Scroll positions are pixels (LootLayout::cellAt, retail WInventoryListBox)
+		constexpr int page_px = BarterLayout::page_px, step = BarterLayout::row_px;
 		auto visible = [&](bool trader) {
 			vector<int> out;
 			int n = trader ? (int)stock.size() : inv_size;
@@ -2486,21 +2512,29 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return out;
 		};
 		auto shown = visible(false), shown_t = visible(true);
-		auto maxScroll = [&](int count) { return max(0, (count - page + step - 1) / step * step); };
-		m_merchant_sell_scroll = clamp(m_merchant_sell_scroll, 0, maxScroll((int)shown.size()));
-		m_merchant_buy_scroll = clamp(m_merchant_buy_scroll, 0, maxScroll((int)shown_t.size()));
+		auto content = [&](bool trader) {
+			return BarterLayout::contentPx(trader ? (int)shown_t.size() : (int)shown.size());
+		};
+		m_merchant_sell_scroll = retail_list::clampScroll(m_merchant_sell_scroll, content(false), page_px);
+		m_merchant_buy_scroll = retail_list::clampScroll(m_merchant_buy_scroll, content(true), page_px);
 		auto scrollPane = [&](bool trader, int delta) {
-			if(trader)
-				m_merchant_buy_scroll =
-					clamp(m_merchant_buy_scroll + delta, 0, maxScroll((int)shown_t.size()));
-			else
-				m_merchant_sell_scroll =
-					clamp(m_merchant_sell_scroll + delta, 0, maxScroll((int)shown.size()));
+			int &scroll = trader ? m_merchant_buy_scroll : m_merchant_sell_scroll;
+			scroll = retail_list::clampScroll(scroll + delta, content(trader), page_px);
 		};
 
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+			// Only over an item list (0x6ce1d0); an item icon swallows it during a drag (0x490b40)
 			float2 mpos = float2(event.mousePos());
-			scrollPane(mpos.x >= lay.barter().ex(), event.mouseWheel() > 0 ? -step : step);
+			for(bool trader : {false, true}) {
+				if(!pointInRect(mpos, lay.list(trader)))
+					continue;
+				int &scroll = trader ? m_merchant_buy_scroll : m_merchant_sell_scroll;
+				if(m_barter_drag.active &&
+				   lay.cellIndexAt(trader, mpos, scroll,
+								   trader ? (int)shown_t.size() : (int)shown.size()) >= 0)
+					break;
+				scroll = retail_list::wheelScroll(scroll, event.mouseWheel(), content(trader), page_px);
+			}
 			return;
 		}
 		auto unstage = [&](bool trader, int i, int amount = -1) {
@@ -2569,19 +2603,16 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				m_barter_drag.index = index;
 				m_barter_drag.start = mpos;
 			};
-			for(int i = 0; i < page; i++) {
-				if(pointInRect(mpos, lay.cell(false, i))) {
-					int idx = m_merchant_sell_scroll + i;
-					if(idx < (int)shown.size())
-						startDrag(0, shown[idx]);
-					return;
-				}
-				if(pointInRect(mpos, lay.cell(true, i))) {
-					int idx = m_merchant_buy_scroll + i;
-					if(idx < (int)shown_t.size())
-						startDrag(1, shown_t[idx]);
-					return;
-				}
+			for(bool trader : {false, true}) {
+				if(!pointInRect(mpos, lay.list(trader)))
+					continue;
+				const auto &list = trader ? shown_t : shown;
+				int idx = lay.cellIndexAt(trader, mpos,
+										  trader ? m_merchant_buy_scroll : m_merchant_sell_scroll,
+										  (int)list.size());
+				if(idx >= 0)
+					startDrag(trader ? 1 : 0, list[idx]);
+				return;
 			}
 			for(int i = 0; i < BarterLayout::offer_page; i++) {
 				if(pointInRect(mpos, lay.offerCell(false, i))) {
@@ -3449,30 +3480,36 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		};
 
 		LootLayout lay = lootLayout(vp_size);
-		constexpr int page = LootLayout::per_page, step = LootLayout::cols;
+		// Scroll positions are pixels (LootLayout::cellAt, retail WInventoryListBox)
+		constexpr int page_px = LootLayout::page_px, step = LootLayout::row_px;
 		int left_count = pc_actor->inventory().size();
 		int right_count = (int)gatherTargetEntries().size();
-		auto maxScroll = [&](int count) {
-			return max(0, (count - page + step - 1) / step * step);
+		auto content = [&](bool right) {
+			return LootLayout::contentPx(right ? right_count : left_count);
 		};
-		int max_left_scroll = maxScroll(left_count);
-		int max_right_scroll = maxScroll(right_count);
-		s_loot_left_scroll = clamp(s_loot_left_scroll, 0, max_left_scroll);
-		s_loot_right_scroll = clamp(s_loot_right_scroll, 0, max_right_scroll);
+		s_loot_left_scroll = retail_list::clampScroll(s_loot_left_scroll, content(false), page_px);
+		s_loot_right_scroll = retail_list::clampScroll(s_loot_right_scroll, content(true), page_px);
 		auto scrollPane = [&](bool right, int delta) {
-			if(right)
-				s_loot_right_scroll = clamp(s_loot_right_scroll + delta, 0, max_right_scroll);
-			else
-				s_loot_left_scroll = clamp(s_loot_left_scroll + delta, 0, max_left_scroll);
+			int &scroll = right ? s_loot_right_scroll : s_loot_left_scroll;
+			scroll = retail_list::clampScroll(scroll + delta, content(right), page_px);
 		};
 
 		if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::pagedown)) {
-			scrollPane(!m_loot_left_focus, event.keyDown(InputKey::pageup) ? -page : page);
+			scrollPane(!m_loot_left_focus, event.keyDown(InputKey::pageup) ? -page_px : page_px);
 			return;
 		}
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
+			// Only over an item list (0x6ce1d0); an item icon swallows it during a drag (0x490b40)
 			float2 mpos = float2(event.mousePos());
-			scrollPane(mpos.x >= lay.rloot().x(), event.mouseWheel() > 0 ? -step : step);
+			for(bool right : {false, true}) {
+				if(!pointInRect(mpos, lay.list(right)))
+					continue;
+				int &scroll = right ? s_loot_right_scroll : s_loot_left_scroll;
+				if(m_loot_drag.active &&
+				   lay.cellIndexAt(right, mpos, scroll, right ? right_count : left_count) >= 0)
+					break;
+				scroll = retail_list::wheelScroll(scroll, event.mouseWheel(), content(right), page_px);
+			}
 			return;
 		}
 		// Retail MOVE ITEMS box: modal while open
@@ -3502,16 +3539,16 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 		if(event.mouseButtonDown(InputButton::left)) {
 			float2 mpos = float2(event.mousePos());
-			for(int i = 0; i < page; i++)
-				for(bool right : {false, true}) {
-					if(!pointInRect(mpos, lay.cell(right, i)))
-						continue;
-					int slot = (right ? s_loot_right_scroll : s_loot_left_scroll) + i;
-					m_loot_left_focus = !right;
-					if(slot < (right ? right_count : left_count))
-						m_loot_drag = {true, right, slot, mpos};
-					return;
-				}
+			for(bool right : {false, true}) {
+				if(!pointInRect(mpos, lay.list(right)))
+					continue;
+				int slot = lay.cellIndexAt(right, mpos, right ? s_loot_right_scroll : s_loot_left_scroll,
+										   right ? right_count : left_count);
+				m_loot_left_focus = !right;
+				if(slot >= 0)
+					m_loot_drag = {true, right, slot, mpos};
+				return;
+			}
 			for(bool right : {false, true})
 				for(bool down : {false, true})
 					if(pointInRect(mpos, lay.scroll(right, down))) {
@@ -8640,7 +8677,6 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
 	BarterLayout lay = barterLayout(vp_size);
-	constexpr int page = BarterLayout::per_page;
 
 	auto stock = barterTraderStock();
 	const Actor *actor = m_pc ? m_world->refEntity<Actor>(m_pc->entityRef()) : nullptr;
@@ -8709,10 +8745,22 @@ void Controller::drawMerchantModal(Canvas2D &canvas) const {
 			hovered = &c;
 		drawRetailItemCell(canvas, c.item, c.count, cell);
 	};
+	// Pixel-scrolled lists clipped to their box (retail WInventoryListBox 0x6ce200)
 	auto drawColumn = [&](bool trader, const vector<Cell> &items, int scroll) {
-		scroll = clamp(scroll, 0, max(0, (int)items.size() - 1));
-		for(int i = 0; i < page && scroll + i < (int)items.size(); i++)
-			drawItem(items[scroll + i], lay.cell(trader, i));
+		scroll = retail_list::clampScroll(scroll, BarterLayout::contentPx((int)items.size()),
+										  BarterLayout::page_px);
+		FRect area = lay.list(trader);
+		canvas.setScissorRect(IRect((int)area.x(), (int)area.y(), (int)area.ex(), (int)area.ey()));
+		for(int i = 0; i < (int)items.size(); i++) {
+			FRect cell = lay.cellAt(trader, i, scroll);
+			if(cell.ey() <= area.y() || cell.y() >= area.ey())
+				continue;
+			if(pointInRect(mpos, area))
+				drawItem(items[i], cell);
+			else
+				drawRetailItemCell(canvas, items[i].item, items[i].count, cell);
+		}
+		canvas.setScissorRect(none);
 	};
 	drawColumn(false, left_items, m_merchant_sell_scroll);
 	drawColumn(true, right_items, m_merchant_buy_scroll);
@@ -10316,7 +10364,6 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
 	LootLayout lay = lootLayout(vp_size);
-	constexpr int page = LootLayout::per_page;
 
 	for(auto [tex_name, rect] : {std::pair{"back/lequip", lay.lequip()}, std::pair{"back/rloot", lay.rloot()}})
 		if(auto tex = res::getGuiTexture(tex_name)) {
@@ -10358,14 +10405,22 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 				right_items.push_back({cinv[i].item, cinv[i].count});
 	}
 
+	// Pixel-scrolled lists clipped to their box (retail WInventoryListBox 0x6ce200)
 	auto drawCells = [&](bool right, const vector<Cell> &items, int scroll) {
-		for(int i = 0; i < page && scroll + i < (int)items.size(); i++) {
-			const Cell &c = items[scroll + i];
-			drawRetailItemCell(canvas, c.item, c.count, lay.cell(right, i));
+		scroll = retail_list::clampScroll(scroll, LootLayout::contentPx((int)items.size()),
+										  LootLayout::page_px);
+		FRect area = lay.list(right);
+		canvas.setScissorRect(IRect((int)area.x(), (int)area.y(), (int)area.ex(), (int)area.ey()));
+		for(int i = 0; i < (int)items.size(); i++) {
+			FRect cell = lay.cellAt(right, i, scroll);
+			if(cell.ey() <= area.y() || cell.y() >= area.ey())
+				continue;
+			drawRetailItemCell(canvas, items[i].item, items[i].count, cell);
 		}
+		canvas.setScissorRect(none);
 	};
-	drawCells(false, left_items, clamp(s_loot_left_scroll, 0, max(0, (int)left_items.size() - 1)));
-	drawCells(true, right_items, clamp(s_loot_right_scroll, 0, max(0, (int)right_items.size() - 1)));
+	drawCells(false, left_items, s_loot_left_scroll);
+	drawCells(true, right_items, s_loot_right_scroll);
 
 	// Scroll arrows under both item columns
 	for(bool right : {false, true})

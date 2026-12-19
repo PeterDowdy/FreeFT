@@ -695,4 +695,8 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	int m_steal_caught = 0;
 };
 
+// MP natural-heal rate (0x57c770): the sheet's healRate with the unit's radiation level (rads)
+// applied, as the SP squad's radiation effect does
+int mpNaturalHealRate(const SoldierRPG &sheet, int rads);
+
 }

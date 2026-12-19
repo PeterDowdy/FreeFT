@@ -4151,9 +4151,28 @@ void DeathMatchServer::tickNaturalHealing(double time_diff) {
 			if(!actor || actor->isDead() || actor->isDying() || actor->hitPoints() <= 0)
 				continue;
 			const SoldierRPG *sheet = actor->combatSheet();
-			int heal_rate = sheet ? retailDerivedStats(*sheet).heal_rate : 0;
+			// The live sheet (running chems / withdrawal: healRate deltas) when the unit has one
+			if(auto st = m_pc_state.find(pc.entityRef()); st != m_pc_state.end() && st->second.live)
+				sheet = st->second.live.get();
+			int heal_rate = sheet ? mpNaturalHealRate(*sheet, actor->npcRadiation()) : 0;
 			int gain = min(retail::naturalHealHP(heal_rate, t),
 						   max(0, actor->maxHitPoints() - actor->hitPoints()));
+			// A negative healRate (radiation levels 2+) takes HP; at 0 HP the unit dies,
+			// "radiationDeath" when irradiated, else "genericHealDeath" (0x57c770, as SP)
+			if(int loss = retail::naturalHealLoss(actor->hitPoints(), heal_rate, t); loss > 0) {
+				if(loss >= actor->hitPoints()) {
+					DeathId death =
+						retailRadiationLevel(actor->npcRadiation()) > 0 ? DeathId::melt : DeathId::normal;
+					actor->adjustHitPoints(-actor->hitPoints());
+					actor->setOrder(POrder(new DieOrder(death)), true);
+					combat_text::reportDeath(actor, death);
+					onKill(actor->ref(), EntityRef());
+					actor->replicate();
+					continue;
+				}
+				actor->adjustHitPoints(-loss);
+				actor->replicate();
+			}
 			int old_injuries = actor->injuries();
 			// Bandage counter (actor+0x285) -= trunc(t + 0.5), not below 0 (0x57c770)
 			if(auto st = m_pc_state.find(pc.entityRef()); st != m_pc_state.end())
@@ -4166,6 +4185,18 @@ void DeathMatchServer::tickNaturalHealing(double time_diff) {
 			if(gain > 0 || actor->injuries() != old_injuries)
 				actor->replicate();
 		}
+}
+
+int mpNaturalHealRate(const SoldierRPG &sheet, int rads) {
+	// Radiation sickness (0x57ba60, table 0x8a9110) is not on MP sheets (the actor applies the
+	// level's SPECIAL deltas in combat), so its EN and healRate deltas are added here, as the
+	// SP squad's radiation effect does (syncRadiationEffects)
+	auto pen = retailRadiationPenalty(retailRadiationLevel(rads));
+	if(pen.special[2] == 0 && pen.heal_rate == 0)
+		return retailDerivedStats(sheet).heal_rate;
+	SoldierRPG rated = sheet;
+	rated.end += pen.special[2];
+	return retailDerivedStats(rated).heal_rate + pen.heal_rate;
 }
 
 bool DeathMatchServer::payCtbAP(int client_id, EntityRef actor_ref, const Order &order) {
