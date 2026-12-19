@@ -284,12 +284,19 @@ void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_fr
 // (-z * 4, -x * 4) (tile_map_legacy.cpp).
 void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z);
 
+// Spawn formation slots of BOS.exe 0x4f6720 (jump table 0x4f6d54): a hexagon of radius 1.5
+// (0x809580) at 60-degree steps (0x809588): 0 (1.5, 0), 1 (0.75, -1.299), 2 (-0.75, -1.299),
+// 3 (-1.5, 0), 4 (-0.75, 1.299), 5 (0.75, 1.299) retail (x, z); other slots (0, 0). The
+// arriving vehicle uses slot 3. Returned in FreeFT units (x, z) like retailBunkerArrivalOffset.
+void retailSpawnSlotOffset(int slot, float &out_x, float &out_z);
+
 // Free-spot search of BOS.exe 0x506820 (used by the placement 0x4f6720 when the spot is taken):
 // the retail grid is 1/4 unit (ROUND(pos * 4), constant 0x8095d0) = 1 FreeFT unit. Ring r
 // (r = 1, 2, ...) visits, in this order, with step 2 cells: x = -r..r at z = -r; z = -r..r at
 // x = -r; x = -r..r at z = +r; z = -r..r at x = +r. The first cell where 0x505c20 accepts the
 // entity wins; 8 rings, or 128 for vehicles. Cells are retail (x, z) quarter units.
 void retailPlacementRing(int ring, std::vector<std::pair<int, int>> &out_cells);
+
 
 // ---------------------------------------------------------------------------
 // Sentry (catalogue §3.14, row 100/250). Modes: base.h SentryMode (passive = retail Off).

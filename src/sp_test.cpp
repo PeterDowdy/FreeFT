@@ -897,6 +897,26 @@ int testBunkerVehicles(const string &map_name) {
 		check(vehicleZones(*world).empty(), "on foot: no vehicle in the bunker (no motor pool)");
 	}
 
+	// Arrival in the APC in an empty bunker: formation slot 3 + the first ring-1 cell of the
+	// ring search (0x4f6720 -> 0x506820 -> 0x505c20) = the measured APC spot (R5.1)
+	{
+		camp.vehicle = "APC";
+		camp.vehicle_angle = 0.0f;
+		camp.vehicle_hp = 300;
+		auto w = make_shared<World>(map_name, World::Mode::single_player);
+		w->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+		auto *spm = dynamic_cast<SinglePlayerMode *>(w->gameMode());
+		float ax = 0, az = 0;
+		retailBunkerArrivalOffset(false, ax, az);
+		const auto &v = spm->vehicleState();
+		check(v.active && std::abs(v.pos.x - spawn.x - ax) < 0.01f &&
+				  std::abs(v.pos.z - spawn.z - az) < 0.01f,
+			  format("APC arrives at spawn + slot 3 + first ring-1 cell (% %, retail -1.75 -0.25)",
+					 v.pos.x - spawn.x, v.pos.z - spawn.z));
+		camp.vehicle = "None (On Foot)";
+		camp.bunker_vehicles.clear();
+	}
+
 	// APC parked on the arrival spot; the squad arrives in the Buggy
 	float ax = 0, az = 0;
 	retailBunkerArrivalOffset(false, ax, az);

@@ -13,6 +13,7 @@
 #include "game/faction.h"
 #include "game/combat_text.h"
 #include "game/combat_rules.h"
+#include "game/retail_placement.h"
 #include "game/retail_formulas.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
@@ -5899,27 +5900,70 @@ void SinglePlayerMode::placeBunkerVehicles() {
 	if(!spawn)
 		return;
 	FBox sbox = spawn->boundingBox();
-	float ox = 0.0f, oz = 0.0f;
-	retailBunkerArrivalOffset(canonicalVehicleType(type) == "Buggy", ox, oz);
-	float3 target(sbox.center().x + ox, sbox.min().y, sbox.center().z + oz);
-	float3 pos = target;
-	// Taken (a vehicle parked there): the nearest free spot by the retail ring search
-	if(overlapsVehicle(vehicleBox(pos)) || !m_world.isInside(vehicleBox(pos))) {
-		std::vector<std::pair<int, int>> cells;
-		bool found = false;
-		for(int ring = 1; ring <= 128 && !found; ring++) {
-			retailPlacementRing(ring, cells);
-			for(auto [cx, cz] : cells) {
-				// retail (x, z) quarter units -> FreeFT (-z, -x) units
-				float3 cand(target.x - float(cz), target.y, target.z - float(cx));
-				FBox box = vehicleBox(cand);
-				if(m_world.isInside(box) && !overlapsVehicle(box)) {
-					pos = cand;
-					found = true;
-					break;
-				}
+	// BOS.exe 0x4f6720: the arriving vehicle takes formation slot 3 of the spawn (slots on a
+	// 1.5-unit hexagon, slot 3 = (-1.5, 0) retail) and goes through the ring search 0x506660 ->
+	// 0x506820, which starts at ring 1 (the slot itself is never tested). In an empty bunker the
+	// first ring-1 cell (-0.25, -0.25) wins: spawn + (-1.75, -0.25), the measured APC spot
+	// (R5.1). A member on foot stands at slot 2 before the vehicle is placed, so the Buggy
+	// (2 seats) of the measured squad was pushed to (-2.0, +0.5).
+	float sx = 0.0f, sz = 0.0f;
+	retailSpawnSlotOffset(3, sx, sz);
+	float3 center(sbox.center().x + sx, sbox.min().y, sbox.center().z + sz);
+	float3 pos = center;
+	// Retail free-cell test 0x505c20 with the vehicle's own footprint (.ent Width / Length /
+	// Height, turned by its heading): nothing in the box (tiles, colliding entities, parked
+	// vehicles; the members who ride inside don't count) and a floor under it
+	float3 size = retailVehicleFootprint(canonicalVehicleType(type), camp.vehicle_angle);
+	vector<FBox> parked;
+	if(auto it = camp.bunker_vehicles.find(key); it != camp.bunker_vehicles.end())
+		for(const auto &bv : it->second) {
+			float3 ps = retailVehicleFootprint(canonicalVehicleType(bv.type), bv.angle);
+			parked.emplace_back(float3(bv.pos.x - ps.x * 0.5f, bv.pos.y, bv.pos.z - ps.z * 0.5f),
+								float3(bv.pos.x + ps.x * 0.5f, bv.pos.y + ps.y,
+									   bv.pos.z + ps.z * 0.5f));
+		}
+	VehicleState probe;
+	configureVehicleStats(probe, type);
+	vector<EntityRef> riders;
+	for(int i = 0; i < pcCount() && (int)riders.size() < probe.seat_capacity; i++)
+		if(PlayableCharacter *p = pcAt(i))
+			if(Actor *a = m_world.refEntity<Actor>(p->entityRef()); a && !a->isDead())
+				riders.push_back(a->ref());
+	auto occupied = [&](const FBox &box) {
+		if(overlapsVehicle(box) || !m_world.isInside(box))
+			return true;
+		for(const auto &pb : parked)
+			if(areOverlapping(box, pb))
+				return true;
+		vector<ObjectRef> found;
+		m_world.findAll(found, box, {Flags::all | Flags::colliding});
+		for(auto ref : found) {
+			if(ref.isEntity())
+				if(const Entity *e = m_world.refEntity(ref);
+				   e && isOneOf(e->ref(), riders))
+					continue;
+			return true;
+		}
+		return false;
+	};
+	std::vector<std::pair<int, int>> cells;
+	bool found = false;
+	for(int ring = 1; ring <= 128 && !found; ring++) {
+		retailPlacementRing(ring, cells);
+		for(auto [cx, cz] : cells) {
+			// retail (x, z) quarter units -> FreeFT (-z, -x) units
+			float3 cand(center.x - float(cz), center.y, center.z - float(cx)), accepted;
+			if(retailFreeCellTest(cand, size, occupied, accepted)) {
+				pos = accepted;
+				found = true;
+				break;
 			}
 		}
+	}
+	if(!found) { // retail: placement failed; FreeFT keeps the old measured spot
+		float ox = 0.0f, oz = 0.0f;
+		retailBunkerArrivalOffset(canonicalVehicleType(type) == "Buggy", ox, oz);
+		pos = float3(sbox.center().x + ox, sbox.min().y, sbox.center().z + oz);
 	}
 
 	m_vehicle.active = true;

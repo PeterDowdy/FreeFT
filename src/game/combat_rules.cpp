@@ -344,6 +344,23 @@ void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z) {
 	out_z = -rx * world_units_per_retail_tile;
 }
 
+void retailSpawnSlotOffset(int slot, float &out_x, float &out_z) {
+	// x87: cos / sin of the double 1.0471975 (pi / 3) times the double 1.5, stored as floats
+	float c = float(std::cos(1.0471975430846214) * 1.5), s = float(std::sin(1.0471975430846214) * 1.5);
+	float rx = 0.0f, rz = 0.0f;
+	switch(slot) {
+	case 0: rx = 1.5f; break;
+	case 1: rx = c, rz = -s; break;
+	case 2: rx = -c, rz = -s; break;
+	case 3: rx = -1.5f; break;
+	case 4: rx = -c, rz = s; break;
+	case 5: rx = c, rz = s; break;
+	default: break;
+	}
+	out_x = -rz * world_units_per_retail_tile;
+	out_z = -rx * world_units_per_retail_tile;
+}
+
 void retailPlacementRing(int r, std::vector<std::pair<int, int>> &out) {
 	out.clear();
 	for(int x = -r; x <= r; x += 2)
