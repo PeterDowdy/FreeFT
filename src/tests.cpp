@@ -5272,6 +5272,8 @@ static void testBlk3SaveListPictures() {
 		std::error_code ec;
 		fs::remove(saveFilePath(slot), ec);
 	}
+	g_passed++; printf("  PASS\n"); }
+
 static void testCamp17KeptMapsUnknownLocations() {
 	printf("Testing camp17 kept location maps and Unknown locations...\n");
 	using namespace game;
