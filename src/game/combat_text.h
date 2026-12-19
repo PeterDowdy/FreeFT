@@ -73,6 +73,7 @@ namespace combat_text {
 	void reportCriticalMiss(const class Actor *attacker, const class Actor *target,
 							const FumbleResult &, bool dropped_weapon);
 	void reportDeath(const class Actor *person, DeathId);
+	// Attack taunt (raised by reportDamage after an attack that did damage, BOS.exe 0x54e101)
 	void reportAttack(const class Actor *attacker);
 	// taunts.txt <race>_Advance / <race>_Flee barks from AI demeanour changes
 	void reportAdvance(const class Actor *);

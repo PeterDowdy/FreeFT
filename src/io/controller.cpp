@@ -5,6 +5,7 @@
 
 #include "audio/device.h"
 #include "game/actor.h"
+#include "game/retail_formulas.h"
 #include "game/all_orders.h"
 #include "game/bunker_roster.h"
 #include "game/retail_effects.h"
@@ -8284,9 +8285,9 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	// Retail date / clock cluster of back/WorldMap.zar (top right, 800x600 frame pixels
 	// (640,8)-(800,116)) at native size: hour dial gui/misc/hourdial/<HH> in the dial glass
 	// (696,52)-(744,76) and the counter strip windows (648-670 day, 673-706 month, 707-750
-	// year, 752-794 time HHMM; y 16-38). FreeFT's campaign clock has a day count, hours and
-	// minutes, so the day window shows the campaign day and the month / year windows stay empty (the
-	// retail start date is not in the data).
+	// year, 752-794 time HHMM; y 16-38). Retail spinners (0x6b58d0..0x6b59f2): day of month,
+	// month image gui/misc/months/%02d with index clamp(month, 0, 11) (the archive has 01..12,
+	// so December shows NOV: quirk kept), year, clock hh*100+mm. Date from retailDate.
 	canvas.setScissorRect(none);
 	{
 		auto frame_px = [&](float x0, float y0, float x1, float y1) {
@@ -8299,9 +8300,19 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 			canvas.setMaterial({});
 		}
 		Color digit_col(230, 200, 120);
+		RetailDate date = retailDate(state.campaign_days - 1);
 		font.draw(canvas, frame_px(648.0f, 16.0f, 670.0f, 38.0f),
 				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
-				  stdFormat("%02d", clamp(state.campaign_days, 0, 99)));
+				  stdFormat("%02d", date.day));
+		if(auto month = res::getGuiTexture(
+			   stdFormat("misc/months/%02d", retailMonthImageIndex(date.month)))) {
+			canvas.setMaterial({month, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(frame_px(673.0f, 16.0f, 706.0f, 38.0f));
+			canvas.setMaterial({});
+		}
+		font.draw(canvas, frame_px(707.0f, 16.0f, 750.0f, 38.0f),
+				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
+				  stdFormat("%d", date.year));
 		font.draw(canvas, frame_px(752.0f, 16.0f, 794.0f, 38.0f),
 				  {digit_col, ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%02d%02d", hour, clamp(state.campaign_minutes, 0, 59)));

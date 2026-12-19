@@ -30,6 +30,7 @@
 #include "game/bunker_roster.h"
 #include "game/character_rules.h"
 #include "game/retail_campaign.h"
+#include "game/retail_formulas.h"
 #include "game/single_player_mode.h"
 #include "game/save_info.h"
 #include "game/faction.h"
@@ -2812,6 +2813,114 @@ static void testLast10RetailTerms() {
 	CHECK(Actor::naturalHealInjuries(Actor::injury_winded2, 1.0, false, 0, 0, 1.0f) == 0);
 	g_passed++; printf("  PASS\n"); }
 
+static void testRules9BinaryAnswers() {
+	printf("testRules9BinaryAnswers\n");
+	// Knockover 0x61a0b3: 100 x mode multiplier x Knock Down Chance (default 0.1)
+	CHECK_NEAR(retailKnockoverChance(1.0f, retail_default_knock_down_chance), 10.0f, 1e-4f);
+	CHECK_NEAR(retailKnockoverChance(10.0f, retail_default_knock_down_chance), 100.0f, 1e-3f);
+	CHECK(retailKnockoverChance(10.0f, 0.0f) == 0.0f);
+	// Stun 0x551960: 1 s per damage point, stacking
+	CHECK_NEAR(retailStunAfterHit(0.0f, 7.0f), 7.0f, 1e-5f);
+	CHECK_NEAR(retailStunAfterHit(3.0f, 7.0f), 10.0f, 1e-5f);
+	CHECK_NEAR(retailStunAfterHit(-1.0f, 2.0f), 2.0f, 1e-5f);
+	// Area falloff 0x613836: clamp(1.2 - d / R, 0.75, 1.2), d >= 0.2
+	CHECK_NEAR(retailBlastFalloff(0.0f, 10.0f), 1.18f, 1e-4f);
+	CHECK_NEAR(retailBlastFalloff(2.0f, 10.0f), 1.0f, 1e-4f);
+	CHECK_NEAR(retailBlastFalloff(10.0f, 10.0f), 0.75f, 1e-4f);
+	CHECK_NEAR(retailBlastFalloff(0.0f, 1000.0f), 1.2f, 1e-3f);
+	// Per-entity hit roll
+	CHECK(retailBlastHitMult(-51) == 0.0f);
+	CHECK_NEAR(retailBlastHitMult(-50), 0.25f, 1e-5f);
+	CHECK_NEAR(retailBlastHitMult(0), 0.75f, 1e-5f);
+	CHECK(retailBlastHitMult(1) == 1.0f);
+	// Sneak 0x5a2120: bin4 example, PE 5 guard in daylight (light 0.75 -> 0.8333), walking
+	SneakDetectParams sp;
+	sp.sneak = 60;
+	sp.light = 0.75f;
+	sp.walking = true;
+	float r = retailSneakDetectRange(sp);
+	CHECK_NEAR(r, 27.0f * 80.0f / 160.0f * (1.25f * 2.0f / 3.0f) * 1.5f, 1e-3f);
+	CHECK(retailSneakDetected(sp, r - 0.1f) && !retailSneakDetected(sp, r + 0.1f));
+	sp.walking = false;
+	sp.posture = 1;
+	CHECK_NEAR(retailSneakDetectRange(sp), r / 1.5f * 0.8f, 1e-3f);
+	sp.facing_angle = 180.0f; // behind the observer: facing factor 0
+	CHECK(retailSneakDetectRange(sp) == 0.0f && !retailSneakDetected(sp, 0.0f));
+	sp.facing_angle = 120.0f;
+	CHECK_NEAR(retailSneakDetectRange(sp), r / 1.5f * 0.8f * 0.5f, 1e-3f);
+	sp.facing_angle = 0.0f;
+	sp.running = true; // running without Silent Running: detected at once
+	CHECK(retailSneakDetected(sp, 50.0f) && !retailSneakDetected(sp, 61.0f));
+	sp.silent_running = true;
+	CHECK(!retailSneakDetected(sp, 50.0f));
+	sp = SneakDetectParams();
+	sp.sneak = 0;
+	CHECK(retailSneakDetected(sp, 30.0f)); // Sneak <= 0 always fails
+	sp.sneak = 100;
+	sp.burrowed = true;
+	CHECK(!retailSneakDetected(sp, 10.5f));
+	sp.light = 0.49f;
+	sp.ghost = true; // x1.2 skill in the dark
+	SneakDetectParams no_ghost = sp;
+	no_ghost.ghost = false;
+	CHECK(retailSneakDetectRange(sp) < retailSneakDetectRange(no_ghost));
+	// Taunts 0x52ac10
+	CHECK(retailTauntBaseChance(RetailTaunt::advance) == 0.4f);
+	CHECK(retailTauntBaseChance(RetailTaunt::flee) == 0.8f);
+	CHECK(retailTauntChance(0.4f, 2.0, false) == 0.0f);
+	CHECK_NEAR(retailTauntChance(0.4f, 4.0, false), 0.4f, 1e-5f);
+	CHECK_NEAR(retailTauntChance(0.4f, 4.0, true), 0.1f, 1e-5f);
+	CHECK(retailTauntChance(0.2f, 100.0, false) == 1.0f);
+	// Radiation 0x57b4c0 / Rad Child 0x57b630 / Rabid 0x54daec
+	CHECK(retailRadImpactPoints(30, 99) == 30 && retailRadImpactPoints(30, 100) == 0);
+	CHECK(retailRadChildHeal(50) == 10 && retailRadChildHeal(4) == 0 && retailRadChildHeal(-5) == 0);
+	CHECK_NEAR(retailRabidKillAP(12), 6.0f, 1e-5f);
+	CHECK_NEAR(retailRabidKillAP(1), 2.0f + 1.0f / 3.0f, 1e-5f);
+	CHECK(retailRabidKillAP(30) == 10.0f);
+	// Force members 0x6ade4d (bin4: Radscorp01_Easy L = 3)
+	CHECK(retailForceMemberLevel(3, 1) == 5);
+	CHECK(retailForceMemberLevel(3, 3) == 3);
+	CHECK(retailForceMemberLevel(3, 12) == 9);
+	CHECK(retailForceMemberLevel(10, 1) == 16); // never below L (abs before the clamp)
+	CHECK(retailForceMemberCount(2, 4, 0) == 2);
+	CHECK(retailForceMemberCount(2, 4, 32767) == 3); // max only when min == max
+	CHECK(retailForceMemberCount(4, 4, 32767) == 4);
+	{
+		using namespace game::retail;
+		const Force *scorps = findForce("Radscorp01_Easy");
+		CHECK(scorps != nullptr);
+		if(scorps)
+			for(int seed = 0; seed < 40; seed++)
+				for(auto &u : rollForceUnits(*scorps, seed, 1)) {
+					CHECK(u.level == max(1, u.member->level + min(std::abs(u.member->level - 1), 6)));
+					CHECK(u.member->endurance > 0);
+				}
+	}
+	// Type-2 skills charge twice (0x5705f4 + 0x55ec61)
+	CHECK(retailLongSkillAPAfter(10.0f, 4.0f) == 2.0f);
+	CHECK(retailLongSkillAPAfter(10.0f, 6.0f) == 0.0f);
+	CHECK(retailLongSkillAPAfter(9.0f, 10.0f) == 0.0f);
+	// Floating text 0x4a04a3: clamp(400 ms x length, 1 s, 6 s)
+	CHECK(retailFloatingTextSeconds(1) == 1.0f);
+	CHECK_NEAR(retailFloatingTextSeconds(5), 2.0f, 1e-5f);
+	CHECK(retailFloatingTextSeconds(40) == 6.0f);
+	// Calendar 0x6ad6a0: day 0 = 1 Jan 2197, 365-day years
+	RetailDate d0 = retailDate(0);
+	CHECK(d0.day == 1 && d0.month == 1 && d0.year == 2197);
+	RetailDate d1 = retailDate(31 + 28);
+	CHECK(d1.day == 1 && d1.month == 3 && d1.year == 2197);
+	RetailDate d2 = retailDate(364);
+	CHECK(d2.day == 31 && d2.month == 12 && d2.year == 2197);
+	RetailDate d3 = retailDate(365 * 4);
+	CHECK(d3.day == 1 && d3.month == 1 && d3.year == 2201);
+	CHECK(retailMonthImageIndex(1) == 1 && retailMonthImageIndex(12) == 11); // December: NOV
+	CHECK(retailDateText(0) == "Jan 1 2197");
+	CampaignState fresh;
+	CHECK(fresh.campaign_days == 1 && fresh.campaign_hours == retail_start_hour &&
+		  fresh.campaign_minutes == retail_start_minute);
+	CHECK(retail_stunt_man_mult == 0.75f);
+	g_passed++; printf("  PASS\n"); }
+
 void testAi9DemeanourWeights() {
 	printf("[TEST] ai9: retail demeanour weights, Move State priority, Communicate, Recoil...\n");
 	using namespace game;
@@ -3053,6 +3162,7 @@ int main() {
 	testBurst9RetailBurstRules();
 	testWorld9BloodFx();
 	testWorld9Ladders();
+	testRules9BinaryAnswers();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

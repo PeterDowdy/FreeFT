@@ -11,6 +11,7 @@
 #include "game/faction.h"
 #include "game/combat_text.h"
 #include "game/combat_rules.h"
+#include "game/retail_formulas.h"
 #include "game/bunker_roster.h"
 #include "game/container.h"
 #include "game/door.h"
@@ -696,8 +697,7 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		file << "  <seen_movie>" << xmlEscape(movie) << "</seen_movie>\n";
 	file << "  <campaign_days>" << state.campaign_days << "</campaign_days>\n";
 	file << "  <campaign_hours>" << state.campaign_hours << "</campaign_hours>\n";
-	if(state.campaign_minutes != 0)
-		file << "  <campaign_minutes>" << state.campaign_minutes << "</campaign_minutes>\n";
+	file << "  <campaign_minutes>" << state.campaign_minutes << "</campaign_minutes>\n";
 	file << "  <world_map_return_x>" << state.world_map_return_x << "</world_map_return_x>\n";
 	file << "  <world_map_return_y>" << state.world_map_return_y << "</world_map_return_y>\n";
 	if(!state.seen_special_encounters.empty()) {
@@ -885,6 +885,7 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		return false;
 
 	CampaignState loaded;
+	loaded.campaign_minutes = 0; // saves before 2026-12 wrote no minutes when they were 0
 	loaded.squad_roster.clear();
 	loaded.completed_missions.clear();
 	loaded.seen_movies.clear();
@@ -1884,6 +1885,17 @@ const SoldierRPG *SinglePlayerMode::soldierRPGForEntity(EntityRef ref) const {
 	return it != soldiers.end() ? &it->second : nullptr;
 }
 
+void SinglePlayerMode::addRadiation(Actor *actor, SoldierRPG &rpg, int amount) {
+	if(amount <= 0)
+		return;
+	rpg.radiation = min(1000, rpg.radiation + amount);
+	if(actor && !actor->isDead() && hasPerkName(rpg, "Rad Child"))
+		if(int heal = min(retailRadChildHeal(amount),
+						  max(0, soldierMaxHP(actor, &rpg) - actor->hitPoints()));
+		   heal > 0)
+			adjustActorHP(actor, heal);
+}
+
 int SinglePlayerMode::soldierMaxHPForEntity(EntityRef ref) const {
 	const Actor *actor = m_world.refEntity<Actor>(ref);
 	return soldierMaxHP(actor, soldierRPGForEntity(ref));
@@ -2104,9 +2116,13 @@ float SinglePlayerMode::rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type)
 	// DT/DR (character_rules.h, applied in Actor::onImpact); chems, radiation and withdrawal act
 	// through retail_effects stat changes. The only retail damage-taken multiplier:
 	// Hit The Deck halves area damage (BOS.exe 0x61398d, x 0.5 in the area-attack loop).
+	// Stunt Man (perk 68): Actor::ApplyImpact (0x54bb78..0x54bc7b) scales the whole impact
+	// damage by 0.75 when the damage type is "explode" (truncated with the HP loss).
 	float mult = 1.0f;
 	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Hit the Deck!"))
 		mult *= 0.5f;
+	if(dmg_type == DamageType::explosive && hasPerkName(*rpg, "Stunt Man"))
+		mult *= retail_stunt_man_mult;
 	return mult;
 }
 
@@ -2147,17 +2163,51 @@ bool SinglePlayerMode::isNight() const {
 	return hr >= 20 || hr < 6;
 }
 
-float SinglePlayerMode::rpgSneakDetectionFactor(EntityRef ref) const {
-	const SoldierRPG *rpg = soldierRPGForEntity(ref);
-	if(!rpg || !rpg->sneaking)
-		return 1.0f;
-	// Detection-radius model (UNDOCUMENTED; the retail detection roll is not decoded).
-	int sneak = rpg->skills[(int)SkillId::sneak];
-	// perk.txt Ghost: "Your Sneak skill is enhanced +20% in dark conditions" (night hours, see
-	// isNight). Silent Running / Harmless have no detection effect in retail.
-	if(isNight() && hasPerkName(*rpg, "Ghost"))
-		sneak += 20;
-	return clamp(1.0f - float(sneak) * 0.0045f, 0.15f, 0.85f);
+double SinglePlayerMode::worldTime() const { return m_world.currentTime(); }
+
+bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) const {
+	// Retail sneak detection (BOS.exe 0x5a2120): deterministic, no roll. The sneaker is spotted
+	// when R > d, d the distance to the bounding box edge (retail tiles), R the detection range
+	// (retailSneakDetectRange). Observers beyond 60 tiles or without LOS never spot (canSee does
+	// the LOS test).
+	const SoldierRPG *rpg = soldierRPGForEntity(target);
+	if(!observer || !rpg || !rpg->sneaking)
+		return false;
+	const Actor *sneaker = m_world.refEntity<Actor>(target);
+	if(!sneaker)
+		return false;
+	SneakDetectParams p;
+	p.sneak = rpg->skills[(int)SkillId::sneak];
+	// Retail lighting is per mission; FreeFT uses the campaign clock (see hitLightFactor)
+	p.light = isNight() ? retail_night_light : 1.0f;
+	p.ghost = hasPerkName(*rpg, "Ghost");
+	p.silent_running = hasPerkName(*rpg, "Silent Running");
+	p.posture = sneaker->stance() == Stance::crouch ? 1 : sneaker->stance() == Stance::prone ? 2 : 0;
+	int pace = sneaker->movePace();
+	p.walking = pace == 1;
+	p.running = pace == 2;
+	if(const SoldierRPG *orpg = soldierRPGForEntity(observer->ref())) {
+		p.observer_per = orpg->per;
+		p.observer_sneak = orpg->skills[(int)SkillId::sneak];
+		p.death_sense = hasPerkName(*orpg, "Death Sense");
+	} else if(observer->typeId() == EntityId::actor) {
+		const Actor *oa = static_cast<const Actor *>(observer);
+		int per = 5, sneak = 0;
+		if(oa->retailNpcPerception(per))
+			p.observer_per = per;
+		if(oa->retailNpcSkill((int)SkillId::sneak, sneak))
+			p.observer_sneak = sneak;
+		p.burrowed = oa->dormancy() == Actor::Dormancy::burrowed;
+	}
+	float3 to_target = sneaker->boundingBox().center() - observer->boundingBox().center();
+	float2 to_xz(to_target.x, to_target.z);
+	if(length(to_xz) > 0.001f) {
+		float2 fwd = observer->dir();
+		float c = clamp(dot(fwd, to_xz / length(to_xz)) / max(length(fwd), 0.001f), -1.0f, 1.0f);
+		p.facing_angle = std::acos(c) * 180.0f / 3.14159265f;
+	}
+	float d = distance(observer->boundingBox(), sneaker->boundingBox()) / retail_tile_units;
+	return !retailSneakDetected(p, d);
 }
 
 const vector<string> &SinglePlayerMode::availablePerks() {
@@ -3518,7 +3568,14 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
 
 	bool hostile = toLower(force->align) != "good";
 	int spawned = 0;
-	for(auto &unit : retail::rollForceUnits(*force, seed)) {
+	// P = the main character's level (campaign+0x18, written from squad member 0; default 10)
+	int main_level = 10;
+	if(!campaignState().squad_roster.empty()) {
+		auto it = campaignState().soldiers.find(campaignState().squad_roster.front());
+		if(it != campaignState().soldiers.end())
+			main_level = it->second.level;
+	}
+	for(auto &unit : retail::rollForceUnits(*force, seed, main_level)) {
 		const retail::ForceMember &fm = *unit.member;
 		if(fm.kind == retail::ForceKind::item) {
 			// Loose items (TribalUnlucky / CitizenUnlucky) are left out: FreeFT has no
@@ -3548,6 +3605,14 @@ int SinglePlayerMode::spawnRandomForce(const string &force_name, int seed) {
 		}
 		actor->setFactionId(hostile ? 1 : 0);
 		actor->setXpReward(fm.xp_reward);
+		// Retail spawn (0x4f7fbc -> 0x5ea6d0, Actor init 0x577830): the member gets the XP of its
+		// level, levels up from 1 (3 + EN / 2 HP per level, 0x607be9) and starts at full HP
+		actor->setRetailXp(retail::xpForLevel(unit.level));
+		if(fm.hit_points > 0) {
+			int hp = fm.hit_points + max(0, unit.level - 1) * retail::hpPerLevel(fm.endurance, false, 0);
+			actor->setMaxHitPoints(hp);
+			actor->setHitPoints(hp);
+		}
 		if(hostile)
 			actor->attachAI<ActorBrain>(&m_world);
 		spawned++;
@@ -4419,9 +4484,9 @@ bool SinglePlayerMode::requestEndCombat() {
 	if(m_enemy_turn)
 		return false;
 	// MEASURED (FINDINGS R3.6): END CMBT ends combat at once, even with a hostile in plain view,
-	// which then stays passive in real time. Not measured: a hostile that is actively attacking;
-	// for that case FreeFT keeps the manual's "if other critters wish to continue, your turn
-	// ends" (Manual p.18).
+	// which then stays passive in real time. It never refuses: the locale has no "wish to
+	// continue" string and the WEndCombat widget only draws end_turn / other_turn (bin4); a
+	// hostile that is attacking restarts combat with its next attack.
 	vector<EntityRef> in_view;
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		const ThinkingEntity *ent = m_world.refEntity<ThinkingEntity>(n);
@@ -4432,12 +4497,6 @@ bool SinglePlayerMode::requestEndCombat() {
 			brain && brain->target() ? m_world.refEntity<ThinkingEntity>(brain->target()) : nullptr;
 		if(!tgt || tgt->isDead() || tgt->factionId() != 0)
 			continue;
-		if(ent->currentOrder() == OrderTypeId::attack) {
-			pushToast("Enemies wish to continue the fight");
-			if(isTurnBasedMode(combatMode()))
-				endTurn();
-			return false;
-		}
 		in_view.push_back(ent->ref());
 	}
 	for(const EntityRef &ref : in_view)
@@ -7291,7 +7350,9 @@ void SinglePlayerMode::tick(double time_diff) {
 						float3 dir = other->pos() - g.target_pos;
 						float len = length(dir);
 						float3 force = len > 0.001f ? (dir / len) * 20.0f : float3(0.0f, 10.0f, 0.0f);
-						float falloff = 1.0f - 0.55f * clamp(d / blast_radius, 0.0f, 1.0f);
+						// Retail area falloff (0x613836): clamp(1.2 - d / R, 0.75, 1.2)
+						float falloff = retailBlastFalloff(distance(other->pos(), g.target_pos),
+														   blast_radius);
 						float dmg = grenade_damage * falloff;
 						if(is_pulse) {
 							const SoldierRPG *target_rpg = soldierRPGForEntity(other->ref());
@@ -7303,7 +7364,7 @@ void SinglePlayerMode::tick(double time_diff) {
 						}
 						other->onImpact(dmg_type, dmg, force, source_ref);
 						if(is_flash)
-							other->applyStun(10.0f); // flash grenade: retail special damage `stun`
+							other->applyStun(dmg); // retail special damage `stun`: 1 s per point
 					}
 				} else if(Turret *turret = m_world.refEntity<Turret>(n)) {
 					if(turret->isDead())
@@ -7311,7 +7372,8 @@ void SinglePlayerMode::tick(double time_diff) {
 					float d = min(distance(turret->pos(), g.target_pos),
 								  distance(turret->boundingBox().center(), g.target_pos));
 					if(d <= blast_radius && hasBlastLOS(turret->pos(), turret->ref())) {
-						float falloff = 1.0f - 0.55f * clamp(d / blast_radius, 0.0f, 1.0f);
+						float falloff = retailBlastFalloff(distance(turret->pos(), g.target_pos),
+														   blast_radius);
 						float dmg = (is_pulse ? grenade_damage * 2.0f : grenade_damage) * falloff;
 						turret->onImpact(dmg_type, dmg, float3(0.0f, 10.0f, 0.0f), source_ref);
 					}
@@ -7714,10 +7776,22 @@ void SinglePlayerMode::tick(double time_diff) {
 		}
 		// Squadmates count too (retail: "Gained 1 experience points." for killing one): a PC's
 		// XP Reward is the default 1 floor, scaled by its own level
+		int victim_xp = 0;
 		if(SoldierRPG *victim_rpg = soldierRPGForEntity(actor->ref())) {
+			victim_xp = victim_rpg->xp;
 			kill_xp += retailKillXP(actor->xpReward(), victim_rpg->xp);
 		} else {
+			sscanf(actor->retailUnarmed().c_str(), "%d", &victim_xp);
 			kill_xp += retailKillXP(*actor);
+		}
+		// Rabid (trait 22, BOS.exe 0x54daec): the killer gains min(2 + victim level / 3, 10) AP
+		// (unrounded; victim level from its XP, 0x57e260)
+		if(SoldierRPG *krpg = soldierRPGForEntity(killer); krpg && hasPerkName(*krpg, "Rabid")) {
+			int victim_level = 1;
+			while(victim_level < retail::max_level &&
+				  victim_xp >= retail::xpForLevel(victim_level + 1))
+				victim_level++;
+			krpg->ap += retailRabidKillAP(victim_level);
 		}
 	}
 	// Retail pools TB kill XP until combat ends ("Gained N experience points" on the way back
@@ -8015,7 +8089,10 @@ void SinglePlayerMode::tick(double time_diff) {
 						if(hasTrait(ally_rpg, "Glowing One") || ally_rpg.radiation >= 400)
 							continue;
 						int gain = retailGlowingAuraRads(retailDerivedStats(ally_rpg).rad_resist);
-						ally_rpg.radiation = clamp(ally_rpg.radiation + gain, 0, 1000);
+						if(gain > 0)
+							addRadiation(ally_actor, ally_rpg, gain); // + Rad Child (0x57b630)
+						else
+							ally_rpg.radiation = clamp(ally_rpg.radiation + gain, 0, 1000);
 					}
 					// Retail doses every unit, NPCs included (they keep their own radiation)
 					doseNpcsAround(*actor, 10.0f * world_units_per_retail_tile);
@@ -8230,12 +8307,7 @@ void SinglePlayerMode::tick(double time_diff) {
 									for(int t = 0; t < ticks; t++)
 										if(m_world.random() < rad_scale)
 											rad_gain++;
-									rpg.radiation = min(1000, rpg.radiation + rad_gain);
-									// Rad Child: "you gain extra healing while being exposed"
-									// (rate undocumented: 1 HP per rad absorbed).
-									if(rad_gain > 0 && hasPerkName(rpg, "Rad Child"))
-										adjustActorHP(actor, min(rad_gain, max(0,
-											soldierMaxHP(actor, &rpg) - actor->hitPoints())));
+									addRadiation(actor, rpg, rad_gain); // + Rad Child
 								}
 							}
 						}
@@ -9026,8 +9098,7 @@ bool SinglePlayerMode::chargeSkillAP(SoldierRPG &rpg, int skill_id) {
 	bool long_skill = skill_id == int(SkillId::first_aid) || skill_id == int(SkillId::doctor) ||
 					  skill_id == int(SkillId::repair);
 	if(long_skill) {
-		// MEASURED (R3.7): "USE ON 10AP" with 9 AP still runs and takes all AP
-		rpg.ap = max(0.0f, rpg.ap - cost);
+		rpg.ap = retailLongSkillAPAfter(rpg.ap, cost);
 		return true;
 	}
 	if(rpg.ap < cost) {

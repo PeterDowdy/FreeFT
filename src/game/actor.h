@@ -212,6 +212,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool isWinded() const { return injuries() & injury_winded_any; }
 	// Retail Stunned status (special damage `stun`): "effects Perception and Agility"
 	bool isStunned() const { return m_stun_timer > 0.0f; }
+	// 0: not moving, 1: walking, 2: running (current move order)
+	int movePace() const;
 	void applyStun(float seconds);
 	// Hit chance modifier from the shooter's / target's status (catalogue rows 82-83).
 	int statusHitModifier(bool as_target) const;
@@ -277,6 +279,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// Retail "XP Reward": experience for killing this unit (converted maps; 0 if none)
 	int xpReward() const { return m_xp_reward; }
 	void setXpReward(int xp) { m_xp_reward = xp; }
+	// Experience of a unit without retail unarmed inputs (random-encounter members): read back
+	// by the kill-XP level (stored as a one-field retailUnarmed())
+	void setRetailXp(int xp) {
+		if(m_retail_unarmed.empty())
+			m_retail_unarmed = std::to_string(xp);
+	}
 	// Retail NPC role flags of converted actors ("Can Barter", "Can Gamble", "Barter in
 	// BOSScrip", "Is General", "Is RecruitMaster", "Is QuarterMaster"); BOS.exe 0x5716b0
 	enum {
@@ -319,8 +327,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void setKillCounted() { m_kill_counted = true; }
 
 	// Retail "deactivated" / "Start Burrowed" actors (catalogue §5f.2) are dormant: their AI
-	// does nothing until they are woken: by damage, by seeing an enemy (ActorBrain) or by a
-	// trigger action (wakeUp() is the hook for the retail trigger system).
+	// does nothing until they are woken. Deactivated: only by a trigger's new Player Move State
+	// (BOS.exe 0x531850). Burrowed: also by damage or by seeing an enemy (ActorBrain).
 	enum class Dormancy : u8 { none, deactivated, burrowed };
 	Dormancy dormancy() const { return m_dormancy; }
 	bool isDormant() const { return m_dormancy != Dormancy::none; }

@@ -11,6 +11,7 @@
 #include "game/thinking_entity.h"
 #include "game/tile.h"
 #include "navi_heightmap.h"
+#include <cmath>
 #include "net/socket.h"
 #include "tile_map.h"
 #include <algorithm>
@@ -372,11 +373,20 @@ bool World::isVisible(const float3 &eye_pos, EntityRef target_ref, EntityRef ign
 		return false;
 	const FBox &box = target->boundingBox();
 
-	vector<float3> points =
-		genPointsOnPlane(box, normalize(eye_pos - box.center()), density, false);
-	vector<Segment3F> segments(points.size());
-	for(int n = 0; n < (int)points.size(); n++)
-		segments[n] = Segment3F(eye_pos, points[n]);
+	// An eye at (or inside) the target, or a non-finite position, gives degenerate segments that
+	// Grid::traceCoherent cannot turn into rays (fatal "Dereferencing empty Maybe")
+	float3 to_eye = eye_pos - box.center();
+	float eye_dist = length(to_eye);
+	if(!(eye_dist > big_epsilon) || !std::isfinite(eye_dist))
+		return std::isfinite(eye_dist);
+	vector<float3> points = genPointsOnPlane(box, to_eye / eye_dist, density, false);
+	vector<Segment3F> segments;
+	segments.reserve(points.size());
+	for(int n = 0; n < (int)points.size(); n++) {
+		if(!(distance(eye_pos, points[n]) > big_epsilon))
+			return true; // a sample point at the eye: visible
+		segments.emplace_back(eye_pos, points[n]);
+	}
 
 	vector<Intersection> isects;
 	traceCoherent(segments, isects, {Flags::all | Flags::occluding, ignore});

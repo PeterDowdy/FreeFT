@@ -350,8 +350,11 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 
 void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, EntityRef source,
 					 float dr_mod, float armor_bypass) {
-	if(damage > 0.0f)
-		wakeUp(); // dormant (deactivated / burrowed) actors wake up when hit
+	// Burrowed actors come out when hit. Deactivated ones (retail move state "Deactivate",
+	// actor+0x1a5) are woken only by a new Player Move State (BOS.exe 0x531850 is the only
+	// caller of the wake vfunc 0x7b0): damage does not wake them.
+	if(damage > 0.0f && m_dormancy == Dormancy::burrowed)
+		wakeUp();
 	if(damage > 0.0f && source && source != ref() && !isDead())
 		m_last_attacker = source;
 	if(!isClient() && source && source != ref() && clientId() >= 0) {
@@ -544,8 +547,7 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 	if(const auto *sp = SinglePlayerMode::activeInstance()) {
 		if(target->typeId() == EntityId::actor &&
 		   static_cast<const Actor *>(target)->factionId() != m_faction_id) {
-			float sneak_factor = sp->rpgSneakDetectionFactor(target_ref);
-			if(sneak_factor < 1.0f && dist > 36.0f * sneak_factor)
+			if(sp->sneakHidden(this, target_ref))
 				return false;
 		}
 	}
@@ -892,7 +894,6 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 		} else if(const SoldierRPG *sheet = combatSheet()) {
 			dmg_mod *= sheetDamageMultiplier(*sheet, weapon);
 		}
-		combat_text::reportAttack(this);
 		auto *projectile = new Projectile(*proj_proto, actualDirAngle(), best_ray.dir(), ref(),
 										  dmg_mod, ammo_dr_mod, aim_zone, is_crit);
 		if(forced_target)
@@ -1105,6 +1106,12 @@ float Actor::estimateHitChance(const Weapon &weapon, const Entity *target) {
 		}
 	}
 	return chance;
+}
+
+int Actor::movePace() const {
+	if(!m_order || m_order->typeId() != OrderTypeId::move)
+		return 0;
+	return static_cast<const MoveOrder *>(m_order.get())->m_please_run ? 2 : 1;
 }
 
 const AttackMode *Actor::currentAttackMode() const {
