@@ -9,6 +9,8 @@
 
 namespace game {
 
+struct SpriteColors;
+
 //TODO: naming: toTexture, getFrame etc
 class Sprite {
   public:
@@ -104,6 +106,12 @@ class Sprite {
 
 	PVImageView getFrame(int seq_id, int frame_id, int dir_id, FRect &tex_rect,
 						 bool put_in_atlas = true) const;
+	// Per-actor recoloured frame (retail segment ColorVectors, see sprite_colors.h);
+	// identity / null colours give the shared frame above.
+	PVImageView getFrame(int seq_id, int frame_id, int dir_id, FRect &tex_rect,
+						 const SpriteColors *colors, bool put_in_atlas = true) const;
+	// Palette of the sequence's collection with the segment colours applied
+	static MultiPalette recolor(const MultiPalette &, const SpriteColors &);
 
 	// Search is case-insensitive
 	int findSequence(Str name) const;

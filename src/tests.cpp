@@ -27,6 +27,7 @@
 #include "game/retail_entities.h"
 #include "game/retail_media.h"
 #include "game/sprite.h"
+#include "game/sprite_colors.h"
 #include "game/tile_map.h"
 #include "game/vehicle.h"
 #include "game/weapon.h"
@@ -1995,6 +1996,72 @@ static void testRetailBarterRules() {
 	CHECK(!g.won && g.new_gamble_hate == -2);
 	g_passed++; printf("  PASS\n"); }
 
+// Retail segment recolouring (BOS.exe 0x708e70 palette transform, CharCreate colour tables)
+static void testRetailSpriteColors() {
+	printf("Retail sprite colours...\n");
+	using namespace game;
+	auto near = [](Color c, int r, int g, int b) {
+		return std::abs(c.r - r) <= 1 && std::abs(c.g - g) <= 1 && std::abs(c.b - b) <= 1;
+	};
+	CHECK(retailHairColors().size() == 9);
+	CHECK(retailSkinColors().size() == 8);
+	CHECK(retailOtherColors().size() == 16);
+	const SegmentColor &hair0 = retailHairColors()[0]; // (255, 240, 20), desat 50 %, amount 75 %
+	CHECK(std::abs(hair0.amount - 0.75f) < 1e-6f && std::abs(hair0.desat - 0.5f) < 1e-6f);
+	CHECK(std::abs(hair0.rgb.y - 240.0f / 255.0f) < 1e-6f);
+	CHECK(retailOtherColors()[1].amount == 1.0f); // orange (255, 135, 0, 50, 100)
+
+	// Identity (amount 0) keeps the palette byte-exact
+	CHECK(SegmentColor().apply(Color(200, 100, 50, 7)) == Color(200, 100, 50, 7));
+	Color grey = hair0.apply(Color(128, 128, 128, 255));
+	CHECK(near(grey, 128, 122, 39) && grey.a == 255);
+	CHECK(near(hair0.apply(Color(200, 100, 50)), 169, 101, 17));
+	// White at 100 / 100 fully desaturates (luma .212671 / .71516 / .072169)
+	CHECK(near(SegmentColor(float3(1, 1, 1), 1.0f, 1.0f).apply(Color(200, 100, 50)), 117, 117, 117));
+	CHECK(near(SegmentColor(float3(0, 0, 0), 1.0f, 1.0f).apply(Color(10, 20, 30)), 0, 0, 0));
+
+	// CharCreate: HAIR -> hair segment, SKIN -> skin, OTHER -> team; base untouched
+	SpriteColors cc = retailCreationColors(0, 0, 0);
+	CHECK(cc[SpriteSegment::base].isIdentity() && !cc.isIdentity());
+	CHECK(cc[SpriteSegment::hair] == retailHairColors()[0]);
+	CHECK(cc[SpriteSegment::skin] == retailSkinColors()[0]);
+	CHECK(cc[SpriteSegment::team] == retailOtherColors()[0]);
+	CHECK(retailCreationColors(99, -1, 3)[SpriteSegment::team] == retailOtherColors()[3]);
+	CHECK(retailCreationColors(99, -1, 3)[SpriteSegment::hair] == retailHairColors()[0]);
+
+	// Save / load and text round trips
+	{
+		auto saver = memorySaver();
+		cc.save(saver);
+		auto data = saver.data();
+		auto loader = memoryLoader(data);
+		SpriteColors back;
+		back.load(loader);
+		CHECK(back == cc);
+		CHECK(SpriteColors::fromString(cc.toString()) == cc);
+		CHECK(SpriteColors().toString().empty() && SpriteColors::fromString("").isIdentity());
+	}
+
+	// Sprite::recolor transforms each layer's palette with its own segment colour
+	Sprite::MultiPalette pal;
+	for(int l = 0; l < Sprite::layer_count; l++) {
+		pal.offset[l] = l * 2;
+		pal.colors.push_back(Color(200, 100, 50));
+		pal.colors.push_back(Color(128, 128, 128));
+	}
+	SpriteColors only_hair;
+	only_hair[SpriteSegment::hair] = hair0;
+	auto out = Sprite::recolor(pal, only_hair);
+	CHECK(out.colors[0] == pal.colors[0] && out.colors[2] == pal.colors[2] && out.colors[6] == pal.colors[6]);
+	CHECK(near(out.colors[4], 169, 101, 17) && near(out.colors[5], 128, 122, 39));
+
+	// Prefabs keep their .ent colours (prefab1 Mick: Team green 0.0588 / 0.588 / 0)
+	auto mick = retailPrefabColors(retailPrefabs()[0]);
+	CHECK(std::abs(mick[SpriteSegment::team].rgb.y - 0.588235319f) < 1e-6f);
+	CHECK(mick[SpriteSegment::base].isIdentity());
+	CHECK(retailPrefabSoldier(retailPrefabs()[2]).colors == retailPrefabColors(retailPrefabs()[2]));
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2029,6 +2096,7 @@ int main() {
 	testRetailPrefabs();
 	testRetailMessageGate();
 	testRetailBarterRules();
+	testRetailSpriteColors();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

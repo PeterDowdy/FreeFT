@@ -297,6 +297,7 @@ bool GameMode::respawnPC(const PCIndex &index, EntityRef spawn_zone, const Actor
 	Actor *actor = m_world.refEntity<Actor>(actor_ref);
 	DASSERT(actor);
 	actor->setClientId(index.client_id);
+	actor->setColors(pc->character().colors());
 	return true;
 }
 

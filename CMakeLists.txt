@@ -117,6 +117,7 @@ set(HEADERS_freeft_game
     game/single_player_mode.h
     game/breakable.h
     game/sprite.h
+    game/sprite_colors.h
     game/thinking_entity.h
     game/tile.h
     game/tile_map.h
@@ -179,6 +180,7 @@ set(SOURCES_freeft_game
     game/sp_mission_pcs.cpp
     game/breakable.cpp
     game/sprite.cpp
+    game/sprite_colors.cpp
     game/sprite_legacy.cpp
     game/sprites.cpp
     game/thinking_entity.cpp

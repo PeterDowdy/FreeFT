@@ -6,6 +6,7 @@
 #include "game/base.h"
 #include "game/entity.h"
 #include "game/inventory.h"
+#include "game/sprite_colors.h"
 
 namespace game {
 
@@ -23,6 +24,10 @@ class Character : public std::enable_shared_from_this<Character> {
 	const string &name() const { return m_name; }
 	const Proto &proto() const { return getProto(m_proto_idx); }
 
+	// Retail CharCreate HAIR / SKIN / OTHER colours (applied to the spawned actor)
+	const SpriteColors &colors() const { return m_colors; }
+	void setColors(const SpriteColors &colors) { m_colors = colors; }
+
 	PVImageView icon() const;
 	static PVImageView emptyIcon();
 
@@ -37,6 +42,7 @@ class Character : public std::enable_shared_from_this<Character> {
 	string m_name;
 	string m_icon_name;
 	ProtoIndex m_proto_idx;
+	SpriteColors m_colors;
 };
 
 class CharacterClass : public std::enable_shared_from_this<CharacterClass> {

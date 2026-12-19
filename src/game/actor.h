@@ -7,6 +7,7 @@
 #include "game/path.h"
 #include "game/thinking_entity.h"
 #include "game/crit_table.h"
+#include "game/sprite_colors.h"
 
 namespace game {
 struct SoldierRPG;
@@ -226,6 +227,12 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	int clientId() const { return m_client_id; }
 	void setFactionId(int faction_id) override { m_faction_id = faction_id; }
 	void setClientId(int client_id) { m_client_id = client_id; }
+	// Retail segment colours (Base / Skin / Hair / Team ColorVectors; saved and replicated)
+	const SpriteColors &colors() const { return m_colors; }
+	void setColors(const SpriteColors &colors) { m_colors = colors; }
+	const SpriteColors *spriteColors() const override {
+		return m_colors.isIdentity() ? nullptr : &m_colors;
+	}
 	const string &tag() const { return m_tag; }
 	// Retail unarmed progression inputs of converted NPCs: "xp unarmed str agi" (or empty)
 	const string &retailUnarmed() const { return m_retail_unarmed; }
@@ -381,6 +388,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	float m_stun_timer = 0.0f;
 	const WeaponProto *m_punch_override = nullptr;
 	const WeaponProto *m_kick_override = nullptr;
+	SpriteColors m_colors;
 };
 
 }
