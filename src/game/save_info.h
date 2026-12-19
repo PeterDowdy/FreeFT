@@ -19,7 +19,7 @@ namespace game {
 // Save format version: 1 = FreeFT saves without a header, 2 = <save_header> with pictures,
 // 3 = retail Hand1 / Hand2 slots and per-instance item state (older saves load: weapon and
 // ammo go into Hand1)
-constexpr int current_save_version = 3;
+constexpr int current_save_version = 4; // 4: kept location maps (camp17)
 
 // Retail <saveh> pictures: zar 280x165 (map preview) and 128x76 (list thumbnail); faces 25x33
 inline const int2 save_preview_size(280, 165), save_thumbnail_size(128, 76), save_face_size(25, 33);

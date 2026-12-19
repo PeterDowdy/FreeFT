@@ -283,6 +283,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool canChangeStance() const;
 	bool isDying() const override;
 	bool isDead() const override;
+	// Dead at once, lying in the death pose, with no death sounds or events: a unit restored
+	// as a corpse from a saved map (like the "dead" units placed by the map)
+	void makeCorpse();
 
 	int hitPoints() const { return m_hit_points; }
 	int maxHitPoints() const { return m_max_hit_points; }

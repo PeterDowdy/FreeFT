@@ -651,6 +651,76 @@ SaveHeader SinglePlayerMode::makeSaveHeader(const string &slot_name, const strin
 	return header;
 }
 
+// The SP world delta lines (mid-mission <world_delta> and the per-map <map_state> blocks)
+static void writeWorldDelta(std::ostream &file, const WorldDeltaState &d, const char *tag) {
+	file << "  <" << tag << ">\n";
+	file << "    <map_name>" << xmlEscape(d.map_name) << "</map_name>\n";
+	for(const auto &kv : d.pc_positions) {
+		file << "    <pc_pos>" << xmlEscape(kv.first) << "|" << kv.second.x << " "
+			 << kv.second.y << " " << kv.second.z << "</pc_pos>\n";
+	}
+	for(const auto &p : d.dead_actor_positions)
+		file << "    <dead_actor>" << p.x << " " << p.y << " " << p.z << "</dead_actor>\n";
+	for(const auto &p : d.open_door_positions)
+		file << "    <open_door>" << p.x << " " << p.y << " " << p.z << "</open_door>\n";
+	for(int cid : d.unlocked_containers)
+		file << "    <unlocked_container>" << cid << "</unlocked_container>\n";
+	for(int eid : d.xpflag_entities)
+		file << "    <xpflag>" << eid << "</xpflag>\n";
+	for(const auto &cd : d.container_deltas) {
+		file << "    <container_delta>\n";
+		file << "      <entity_idx>" << cd.entity_idx << "</entity_idx>\n";
+		for(const auto &kv : cd.items)
+			file << "      <citem>" << xmlEscape(kv.first) << "|" << kv.second << "</citem>\n";
+		file << "    </container_delta>\n";
+	}
+	for(const auto &p : d.inactive_trigger_positions)
+		file << "    <inactive_trigger>" << p.x << " " << p.y << " " << p.z
+			 << "</inactive_trigger>\n";
+	if(!d.trigger_vm_state.empty())
+		file << "    <trigger_vm_state>" << xmlEscape(d.trigger_vm_state)
+			 << "</trigger_vm_state>\n";
+	if(d.vehicle_active || d.vehicle_parked) {
+		if(d.vehicle_active)
+			file << "    <vehicle_active>1</vehicle_active>\n";
+		if(d.vehicle_parked)
+			file << "    <vehicle_parked>1</vehicle_parked>\n";
+		file << "    <vehicle_type>" << xmlEscape(d.vehicle_type)
+			 << "</vehicle_type>\n";
+		file << "    <vehicle_pos>" << d.vehicle_pos.x << " "
+			 << d.vehicle_pos.y << " " << d.vehicle_pos.z
+			 << "</vehicle_pos>\n";
+		file << "    <vehicle_angle>" << d.vehicle_angle << "</vehicle_angle>\n";
+		file << "    <vehicle_hp>" << d.vehicle_hp << "</vehicle_hp>\n";
+		file << "    <vehicle_cannon_ammo>" << d.vehicle_cannon_ammo
+			 << "</vehicle_cannon_ammo>\n";
+	}
+	if(d.ground_items_saved) {
+		file << "    <ground_items_saved>1</ground_items_saved>\n";
+		for(const auto &g : d.ground_items)
+			file << "    <ground_item>" << g.pos.x << " " << g.pos.y << " " << g.pos.z << "|"
+				 << g.count << "|" << xmlEscape(g.key) << "</ground_item>\n";
+	}
+	for(const auto &m : d.placed_mines) {
+		file << "    <placed_mine>" << m.pos.x << " " << m.pos.y << " " << m.pos.z << " "
+			 << m.owner_faction << " " << m.radius << " " << m.damage << " "
+			 << (m.armed ? 1 : 0) << " " << m.arm_timer << " "
+			 << (m.proto_id.empty() ? string("-") : m.proto_id) << " " << (m.timed ? 1 : 0)
+			 << " " << m.skill_roll << "</placed_mine>\n";
+	}
+	for(const auto &a : d.actor_states) {
+		file << "    <actor_state>" << a.idx << "|" << xmlEscape(a.proto) << "|" << a.pos.x << " "
+			 << a.pos.y << " " << a.pos.z << "|" << a.angle << "|" << a.hp << "|" << (a.dead ? 1 : 0)
+			 << "|" << a.active_hand << "|" << xmlEscape(a.armour);
+		for(int h = 0; h < 2; h++)
+			file << "|" << xmlEscape(a.hands[h]) << ";" << a.hand_counts[h];
+		for(const auto &it : a.items)
+			file << "|" << xmlEscape(it.first) << ";" << it.second;
+		file << "</actor_state>\n";
+	}
+	file << "  </" << tag << ">\n";
+}
+
 bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &current_map) {
 	const auto &state_check = campaignState();
 	if(state_check.tough_guy && !current_map.starts_with("bunker")) {
@@ -858,66 +928,56 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		if(!fow_str.empty())
 			file << "  <world_fow>" << xmlEscape(fow_str) << "</world_fow>\n";
 	}
-	if(!state.world_delta.map_name.empty() && state.world_delta.map_name == current_map) {
-		file << "  <world_delta>\n";
-		file << "    <map_name>" << xmlEscape(state.world_delta.map_name) << "</map_name>\n";
-		for(const auto &kv : state.world_delta.pc_positions) {
-			file << "    <pc_pos>" << xmlEscape(kv.first) << "|" << kv.second.x << " "
-				 << kv.second.y << " " << kv.second.z << "</pc_pos>\n";
-		}
-		for(const auto &p : state.world_delta.dead_actor_positions)
-			file << "    <dead_actor>" << p.x << " " << p.y << " " << p.z << "</dead_actor>\n";
-		for(const auto &p : state.world_delta.open_door_positions)
-			file << "    <open_door>" << p.x << " " << p.y << " " << p.z << "</open_door>\n";
-		for(int cid : state.world_delta.unlocked_containers)
-			file << "    <unlocked_container>" << cid << "</unlocked_container>\n";
-		for(int eid : state.world_delta.xpflag_entities)
-			file << "    <xpflag>" << eid << "</xpflag>\n";
-		for(const auto &cd : state.world_delta.container_deltas) {
-			file << "    <container_delta>\n";
-			file << "      <entity_idx>" << cd.entity_idx << "</entity_idx>\n";
-			for(const auto &kv : cd.items)
-				file << "      <citem>" << xmlEscape(kv.first) << "|" << kv.second << "</citem>\n";
-			file << "    </container_delta>\n";
-		}
-		for(const auto &p : state.world_delta.inactive_trigger_positions)
-			file << "    <inactive_trigger>" << p.x << " " << p.y << " " << p.z
-				 << "</inactive_trigger>\n";
-		if(!state.world_delta.trigger_vm_state.empty())
-			file << "    <trigger_vm_state>" << xmlEscape(state.world_delta.trigger_vm_state)
-				 << "</trigger_vm_state>\n";
-		if(state.world_delta.vehicle_active || state.world_delta.vehicle_parked) {
-			if(state.world_delta.vehicle_active)
-				file << "    <vehicle_active>1</vehicle_active>\n";
-			if(state.world_delta.vehicle_parked)
-				file << "    <vehicle_parked>1</vehicle_parked>\n";
-			file << "    <vehicle_type>" << xmlEscape(state.world_delta.vehicle_type)
-				 << "</vehicle_type>\n";
-			file << "    <vehicle_pos>" << state.world_delta.vehicle_pos.x << " "
-				 << state.world_delta.vehicle_pos.y << " " << state.world_delta.vehicle_pos.z
-				 << "</vehicle_pos>\n";
-			file << "    <vehicle_angle>" << state.world_delta.vehicle_angle << "</vehicle_angle>\n";
-			file << "    <vehicle_hp>" << state.world_delta.vehicle_hp << "</vehicle_hp>\n";
-			file << "    <vehicle_cannon_ammo>" << state.world_delta.vehicle_cannon_ammo
-				 << "</vehicle_cannon_ammo>\n";
-		}
-		if(state.world_delta.ground_items_saved) {
-			file << "    <ground_items_saved>1</ground_items_saved>\n";
-			for(const auto &g : state.world_delta.ground_items)
-				file << "    <ground_item>" << g.pos.x << " " << g.pos.y << " " << g.pos.z << "|"
-					 << g.count << "|" << xmlEscape(g.key) << "</ground_item>\n";
-		}
-		for(const auto &m : state.world_delta.placed_mines) {
-			file << "    <placed_mine>" << m.pos.x << " " << m.pos.y << " " << m.pos.z << " "
-				 << m.owner_faction << " " << m.radius << " " << m.damage << " "
-				 << (m.armed ? 1 : 0) << " " << m.arm_timer << " "
-				 << (m.proto_id.empty() ? string("-") : m.proto_id) << " " << (m.timed ? 1 : 0)
-				 << " " << m.skill_roll << "</placed_mine>\n";
-		}
-		file << "  </world_delta>\n";
-	}
+	if(!state.world_delta.map_name.empty() && state.world_delta.map_name == current_map)
+		writeWorldDelta(file, state.world_delta, "world_delta");
+	for(const auto &[key, map_state] : state.map_states)
+		if(key != mapStateKey(current_map) || state.world_delta.map_name != current_map)
+			writeWorldDelta(file, map_state, "map_state");
+	for(const auto &um : state.uncovered_missions)
+		file << "  <uncovered_mission>" << xmlEscape(um) << "</uncovered_mission>\n";
 	file << "</campaign>\n";
 	return file.good();
+}
+
+// <actor_state> line of the SP world delta (writeWorldDelta)
+static Maybe<WorldDeltaState::ActorState> parseActorStateLine(const string &val) {
+	vector<string> f;
+	for(size_t pos = 0;;) {
+		size_t sep = val.find('|', pos);
+		f.push_back(val.substr(pos, sep == string::npos ? string::npos : sep - pos));
+		if(sep == string::npos)
+			break;
+		pos = sep + 1;
+	}
+	if(f.size() < 10)
+		return none;
+	WorldDeltaState::ActorState a;
+	int dead = 0;
+	std::istringstream pos_ss(f[2]);
+	if(!parseIntStrict(f[0], a.idx) || a.idx < 0 || !(pos_ss >> a.pos.x >> a.pos.y >> a.pos.z) ||
+	   !parseFloatStrict(f[3], a.angle) || !parseIntStrict(f[4], a.hp) ||
+	   !parseIntStrict(f[5], dead) || !parseIntStrict(f[6], a.active_hand))
+		return none;
+	a.proto = f[1];
+	a.dead = dead != 0;
+	a.armour = f[7];
+	auto splitCount = [](const string &field, string &key, int &count) {
+		size_t sep = field.rfind(';');
+		if(sep == string::npos)
+			return false;
+		key = field.substr(0, sep);
+		return parseIntStrict(field.substr(sep + 1), count);
+	};
+	for(int h = 0; h < 2; h++)
+		if(!splitCount(f[8 + h], a.hands[h], a.hand_counts[h]))
+			return none;
+	for(size_t i = 10; i < f.size(); i++) {
+		string key;
+		int count = 0;
+		if(splitCount(f[i], key, count) && !key.empty() && count > 0)
+			a.items.emplace_back(std::move(key), count);
+	}
+	return a;
 }
 
 bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map) {
@@ -943,6 +1003,8 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 	string cur_soldier_name;
 	SoldierRPG cur_soldier;
 	ContainerDelta cur_container_delta;
+	WorldDeltaState cur_map_state;
+	WorldDeltaState *wd = &loaded.world_delta;
 
 	string line;
 	while(std::getline(file, line)) {
@@ -950,11 +1012,23 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			in_world_delta = true;
 			in_container_delta = false;
 			loaded.world_delta = WorldDeltaState();
+			wd = &loaded.world_delta;
 			continue;
 		}
-		if(line.find("</world_delta>") != string::npos) {
+		if(line.find("<map_state>") != string::npos) {
+			in_world_delta = true;
+			in_container_delta = false;
+			cur_map_state = WorldDeltaState();
+			wd = &cur_map_state;
+			continue;
+		}
+		if(line.find("</world_delta>") != string::npos ||
+		   line.find("</map_state>") != string::npos) {
+			if(wd == &cur_map_state && !cur_map_state.map_name.empty())
+				loaded.map_states[mapStateKey(cur_map_state.map_name)] = std::move(cur_map_state);
 			in_world_delta = false;
 			in_container_delta = false;
+			wd = &loaded.world_delta;
 			continue;
 		}
 		if(in_world_delta && line.find("<container_delta>") != string::npos) {
@@ -964,7 +1038,7 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 		}
 		if(in_world_delta && line.find("</container_delta>") != string::npos) {
 			if(in_container_delta && cur_container_delta.entity_idx >= 0)
-				loaded.world_delta.container_deltas.push_back(std::move(cur_container_delta));
+				wd->container_deltas.push_back(std::move(cur_container_delta));
 			in_container_delta = false;
 			continue;
 		}
@@ -1004,7 +1078,7 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				continue;
 			}
 			if(extractXmlTag(line, "map_name", val)) {
-				loaded.world_delta.map_name = std::move(val);
+				wd->map_name = std::move(val);
 			} else if(extractXmlTag(line, "pc_pos", val)) {
 				size_t sep = val.rfind('|');
 				if(sep != string::npos && sep > 0 && sep + 1 < val.size()) {
@@ -1012,52 +1086,52 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 					std::istringstream iss(val.substr(sep + 1));
 					float x = 0.0f, y = 0.0f, z = 0.0f;
 					if(iss >> x >> y >> z)
-						loaded.world_delta.pc_positions[std::move(pc_name)] = float3(x, y, z);
+						wd->pc_positions[std::move(pc_name)] = float3(x, y, z);
 				}
 			} else if(extractXmlTag(line, "dead_actor", val)) {
 				std::istringstream iss(val);
 				int x = 0, y = 0, z = 0;
 				if(iss >> x >> y >> z)
-					loaded.world_delta.dead_actor_positions.emplace_back(x, y, z);
+					wd->dead_actor_positions.emplace_back(x, y, z);
 			} else if(extractXmlTag(line, "open_door", val)) {
 				std::istringstream iss(val);
 				int x = 0, y = 0, z = 0;
 				if(iss >> x >> y >> z)
-					loaded.world_delta.open_door_positions.emplace_back(x, y, z);
+					wd->open_door_positions.emplace_back(x, y, z);
 			} else if(extractXmlTag(line, "unlocked_container", val)) {
 				int cid = -1;
 				if(parseIntStrict(val, cid) && cid >= 0)
-					loaded.world_delta.unlocked_containers.push_back(cid);
+					wd->unlocked_containers.push_back(cid);
 			} else if(extractXmlTag(line, "xpflag", val)) {
 				int eid = -1;
 				if(parseIntStrict(val, eid) && eid >= 0)
-					loaded.world_delta.xpflag_entities.push_back(eid);
+					wd->xpflag_entities.push_back(eid);
 			} else if(extractXmlTag(line, "inactive_trigger", val)) {
 				std::istringstream iss(val);
 				int x = 0, y = 0, z = 0;
 				if(iss >> x >> y >> z)
-					loaded.world_delta.inactive_trigger_positions.emplace_back(x, y, z);
+					wd->inactive_trigger_positions.emplace_back(x, y, z);
 			} else if(extractXmlTag(line, "trigger_vm_state", val)) {
-				loaded.world_delta.trigger_vm_state = std::move(val);
+				wd->trigger_vm_state = std::move(val);
 			} else if(extractXmlTag(line, "vehicle_active", val)) {
-				loaded.world_delta.vehicle_active = (val == "1" || val == "true");
+				wd->vehicle_active = (val == "1" || val == "true");
 			} else if(extractXmlTag(line, "vehicle_parked", val)) {
-				loaded.world_delta.vehicle_parked = (val == "1" || val == "true");
+				wd->vehicle_parked = (val == "1" || val == "true");
 			} else if(extractXmlTag(line, "vehicle_type", val)) {
-				loaded.world_delta.vehicle_type = std::move(val);
+				wd->vehicle_type = std::move(val);
 			} else if(extractXmlTag(line, "vehicle_pos", val)) {
 				std::istringstream iss(val);
 				float x = 0.0f, y = 0.0f, z = 0.0f;
 				if(iss >> x >> y >> z)
-					loaded.world_delta.vehicle_pos = float3(x, y, z);
+					wd->vehicle_pos = float3(x, y, z);
 			} else if(extractXmlTag(line, "vehicle_angle", val)) {
-				parseFloatStrict(val, loaded.world_delta.vehicle_angle);
+				parseFloatStrict(val, wd->vehicle_angle);
 			} else if(extractXmlTag(line, "vehicle_hp", val)) {
-				parseIntStrict(val, loaded.world_delta.vehicle_hp);
+				parseIntStrict(val, wd->vehicle_hp);
 			} else if(extractXmlTag(line, "vehicle_cannon_ammo", val)) {
-				parseIntStrict(val, loaded.world_delta.vehicle_cannon_ammo);
+				parseIntStrict(val, wd->vehicle_cannon_ammo);
 			} else if(extractXmlTag(line, "ground_items_saved", val)) {
-				loaded.world_delta.ground_items_saved = val == "1";
+				wd->ground_items_saved = val == "1";
 			} else if(extractXmlTag(line, "ground_item", val)) {
 				size_t s1 = val.find('|');
 				size_t s2 = s1 == string::npos ? s1 : val.find('|', s1 + 1);
@@ -1067,7 +1141,7 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 					if(iss >> g.pos.x >> g.pos.y >> g.pos.z &&
 					   parseIntStrict(val.substr(s1 + 1, s2 - s1 - 1), g.count) && g.count > 0) {
 						g.key = val.substr(s2 + 1);
-						loaded.world_delta.ground_items.push_back(std::move(g));
+						wd->ground_items.push_back(std::move(g));
 					}
 				}
 			} else if(extractXmlTag(line, "placed_mine", val)) {
@@ -1086,8 +1160,11 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 					int skill_roll = 0;
 					if(iss >> skill_roll)
 						mine.skill_roll = skill_roll;
-					loaded.world_delta.placed_mines.push_back(mine);
+					wd->placed_mines.push_back(mine);
 				}
+			} else if(extractXmlTag(line, "actor_state", val)) {
+				if(auto st = parseActorStateLine(val))
+					wd->actor_states.push_back(std::move(*st));
 			}
 			continue;
 		}
@@ -1312,6 +1389,9 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			int x = 0, y = 0;
 			if(sscanf(val.c_str(), "%127s %d %d", name, &x, &y) == 3)
 				loaded.special_markers[toLower(string(name))] = int2(x, y);
+		} else if(extractXmlTag(line, "uncovered_mission", val)) {
+			if(!val.empty())
+				loaded.uncovered_missions.insert(std::move(val));
 		} else if(extractXmlTag(line, "special_encounter", val)) {
 			if(!val.empty())
 				loaded.seen_special_encounters.push_back(std::move(val));
@@ -1687,6 +1767,31 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	bool is_mid_mission_restore =
 		(!campaignState().world_delta.map_name.empty() &&
 		 campaignState().world_delta.map_name == map_name);
+	// Retail re-entry (0x6ba704 loads the location's MissionFile, user/$$current$$/<map>.sav
+	// once the map was left): the map as the squad left it. A mid-mission save of this map
+	// supersedes it.
+	if(auto &cs = campaignState(); mapKeepsState(map_name)) {
+		auto it = cs.map_states.find(mapStateKey(map_name));
+		if(it != cs.map_states.end()) {
+			if(!is_mid_mission_restore) {
+				cs.world_delta = std::move(it->second);
+				cs.world_delta.map_name = map_name;
+				cs.world_delta.pc_positions.clear();
+				m_map_state_restored = true;
+			}
+			cs.map_states.erase(it);
+		}
+		// Entering an UnCovered location makes it Visited (0x6ba72d)
+		if(const auto *loc = retail::findLocationByMap(map_name)) {
+			string loc_map = toLower(string(loc->map_file));
+			for(auto um = cs.uncovered_missions.begin(); um != cs.uncovered_missions.end();)
+				if(retail::findLocationByMap(*um) == loc) {
+					cs.unlocked_missions.insert(loc_map);
+					um = cs.uncovered_missions.erase(um);
+				} else
+					++um;
+		}
+	}
 
 	// Retail map start hour (BOS.exe 0x4f2c10 -> 0x4f2c80, world+0x62f / +0x630): loading the
 	// map moves the clock forward to that hour, minutes kept (bunker04 / 05: 23:xx on every
@@ -1749,6 +1854,9 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 
 	m_trigger_vm.loadForMap(m_world.mapName());
 
+	// A saved state (mid-mission save or re-entry) already holds which triggers are off
+	bool state_restored = !campaignState().world_delta.map_name.empty() &&
+						  campaignState().world_delta.map_name == map_name;
 	int restored_dead_enemies = applyWorldDelta();
 
 	// Retail random encounters: the force chosen on the world map is injected into the empty
@@ -1785,7 +1893,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 
 	// Retail exit grids start switched off on maps whose script switches them on (Toggle Exit
 	// Grids, Exit Grids On); FreeFT adds no exit grid of its own.
-	if(m_trigger_vm.scriptTogglesExitGridsOn()) {
+	if(m_trigger_vm.scriptTogglesExitGridsOn() && !state_restored) {
 		for(int n = 0; n < m_world.entityCount(); n++)
 			if(Trigger *tr = m_world.refEntity<Trigger>(n);
 			   tr && tr->classId() == TriggerClassId::exit_zone)
@@ -3379,19 +3487,16 @@ template <class Func> static void forEachSpecialMarker(const CampaignState &stat
 			func(*loc, float2(pos));
 }
 
-// Markers that block encounter rolls (0x6bad00): every location on the map whose position is
-// known. FreeFT has no runtime marker list; the visible core / bunker locations stand in.
+// Markers that block encounter rolls (0x6bad00): every record of the campaign's mission list
+// (+0x1c9), whatever its State: the 27 core / bunker locations (Covered ones too; the loop has
+// no State test, and save.cam's first block lists all 27) and the fired specials
 static bool nearWorldMapMarker(const CampaignState &state, float2 pos, const string &from,
 							   const string &to) {
 	for(int i = 0; i < retail::g_location_count; i++) {
 		const auto &loc = retail::g_locations[i];
-		if(loc.loc_x < 0)
+		if(loc.loc_x < 0 || loc.kind != retail::LocationKind::core)
 			continue;
-		string lo = toLower(string(loc.map_file));
-		bool shown = loc.start_visited || lo == toLower(from) || lo == toLower(to);
-		for(const auto &um : state.unlocked_missions)
-			shown |= toLower(um) == lo || toLower(um) + ".xml" == lo;
-		if(shown && int(distance(pos, float2(loc.loc_x, loc.loc_y))) < loc.radius + 5)
+		if(int(distance(pos, float2(loc.loc_x, loc.loc_y))) < loc.radius + 5)
 			return true;
 	}
 	// A fired special's marker is in the same marker list (0x6bcc72 -> +0x1c9)
@@ -6957,6 +7062,66 @@ void SinglePlayerMode::syncSquadToCampaignState() {
 		recordBunkerVehicles();
 }
 
+bool mapKeepsState(Str map_name) {
+	string map(map_name);
+	if(map.empty() || SinglePlayerMode::isTutorialMap(map) || startsWithIgnoreCase(map, "missiony"))
+		return false;
+	return retail::findLocationByMap(map) != nullptr;
+}
+
+string mapStateKey(Str map_name) { return toLower(string(map_name)); }
+
+void SinglePlayerMode::rememberLeftMap() {
+	auto &cs = campaignState();
+	string map = m_world.mapName();
+	if(mapKeepsState(map)) {
+		saveWorldDelta();
+		WorldDeltaState left = std::move(cs.world_delta);
+		// The squad and its vehicle leave with it (bunker vehicles: CampaignState::bunker_vehicles)
+		left.pc_positions.clear();
+		left.vehicle_active = left.vehicle_parked = false;
+		left.vehicle_type.clear();
+		cs.map_states[mapStateKey(map)] = std::move(left);
+	}
+	cs.world_delta = WorldDeltaState();
+}
+
+// Saved inventory of a map unit (WorldDeltaState::ActorState)
+static void saveActorInventory(const ActorInventory &inv, WorldDeltaState::ActorState &st) {
+	st.armour = inv.armour().isDummy() ? string() : savedItemKey(inv.armour());
+	for(int h = 0; h < ActorInventory::num_hands; h++) {
+		st.hands[h] = inv.handEmpty(h) ? string() : savedItemKey(inv.handItem(h));
+		st.hand_counts[h] = inv.handEmpty(h) ? 0 : inv.handCount(h);
+	}
+	st.active_hand = inv.activeHand();
+	st.items.clear();
+	for(int i = 0; i < inv.size(); i++)
+		if(!inv[i].item.isDummy() && inv[i].count > 0)
+			st.items.emplace_back(savedItemKey(inv[i].item), inv[i].count);
+}
+
+static ActorInventory buildActorInventory(const WorldDeltaState::ActorState &st) {
+	ActorInventory inv;
+	for(const auto &[key, count] : st.items)
+		if(auto item = parseSavedItem(key); item && count > 0)
+			inv.add(*item, count);
+	if(auto armour = st.armour.empty() ? Maybe<Item>() : parseSavedItem(st.armour)) {
+		int id = inv.add(*armour, 1);
+		if(id != -1)
+			inv.equip(id);
+	}
+	for(int h = 0; h < ActorInventory::num_hands; h++) {
+		auto item = st.hands[h].empty() ? Maybe<Item>() : parseSavedItem(st.hands[h]);
+		if(!item || st.hand_counts[h] <= 0)
+			continue;
+		int id = inv.add(*item, st.hand_counts[h]);
+		if(id != -1)
+			inv.equipHand(id, h, st.hand_counts[h]);
+	}
+	inv.setActiveHand(st.active_hand);
+	return inv;
+}
+
 void SinglePlayerMode::saveWorldDelta() {
 	WorldDeltaState &delta = campaignState().world_delta;
 	delta.map_name = m_world.mapName();
@@ -6969,6 +7134,7 @@ void SinglePlayerMode::saveWorldDelta() {
 	delta.xpflag_entities.assign(m_xpflag_entities.begin(), m_xpflag_entities.end());
 	delta.ground_items.clear();
 	delta.ground_items_saved = true;
+	delta.actor_states.clear();
 
 	auto client_it = m_clients.find(0);
 	if(client_it != m_clients.end()) {
@@ -6985,10 +7151,20 @@ void SinglePlayerMode::saveWorldDelta() {
 
 	for(int n = 0; n < m_world.entityCount(); n++) {
 		if(const Actor *actor = m_world.refEntity<Actor>(n)) {
-			if(actor->factionId() > 0 && actor->isDead())
-				delta.dead_actor_positions.push_back(roundPos(actor->pos()));
+			if(isValidIndex(findPC(actor->ref())))
+				continue;
+			// Units of the map, alive or dead, with what they carry (corpses keep their loot)
+			WorldDeltaState::ActorState st;
+			st.idx = n;
+			st.proto = actor->proto().id;
+			st.pos = actor->pos();
+			st.angle = actor->dirAngle();
+			st.hp = actor->hitPoints();
+			st.dead = actor->isDead() || actor->isDying();
+			saveActorInventory(actor->inventory(), st);
+			delta.actor_states.push_back(std::move(st));
 		} else if(const Door *door = m_world.refEntity<Door>(n)) {
-			if(door->isOpened())
+			if(door->isOpened() || door->isOpening())
 				delta.open_door_positions.push_back(roundPos(door->pos()));
 		} else if(const Container *cont = m_world.refEntity<Container>(n)) {
 			if(!cont->isLocked())
@@ -7045,8 +7221,32 @@ int SinglePlayerMode::applyWorldDelta() {
 		}
 	}
 
+	// Units of the map by entity index and proto (saves with <actor_state>); older saves only
+	// have the positions of the dead, whose units are removed
+	for(const auto &st : delta.actor_states) {
+		Actor *actor = m_world.refEntity<Actor>(st.idx);
+		if(!actor || actor->proto().id != st.proto || isValidIndex(findPC(actor->ref())) ||
+		   actor->isDead())
+			continue;
+		actor->setPos(st.pos);
+		actor->setDirAngle(st.angle);
+		WorldDeltaState::ActorState cur;
+		saveActorInventory(actor->inventory(), cur);
+		if(cur.items != st.items || cur.armour != st.armour || cur.hands[0] != st.hands[0] ||
+		   cur.hands[1] != st.hands[1] || cur.hand_counts[0] != st.hand_counts[0] ||
+		   cur.hand_counts[1] != st.hand_counts[1] || cur.active_hand != st.active_hand)
+			const_cast<ActorInventory &>(actor->inventory()) = buildActorInventory(st);
+		actor->setHitPoints(st.hp);
+		// Where it stood when saved (no fixPosition: that nudges it a little on each restore)
+		if(st.dead) {
+			actor->makeCorpse();
+			if(actor->factionId() > 0)
+				restored_dead_enemies++;
+		}
+	}
+
 	vector<EntityRef> to_remove;
-	for(int n = 0; n < m_world.entityCount(); n++) {
+	for(int n = 0; n < m_world.entityCount() && delta.actor_states.empty(); n++) {
 		Actor *actor = m_world.refEntity<Actor>(n);
 		if(!actor || actor->factionId() <= 0 || actor->isDead())
 			continue;
@@ -7206,6 +7406,7 @@ int SinglePlayerMode::applyWorldDelta() {
 	delta.placed_mines.clear();
 	delta.ground_items.clear();
 	delta.ground_items_saved = false;
+	delta.actor_states.clear();
 	return restored_dead_enemies;
 }
 

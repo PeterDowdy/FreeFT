@@ -1315,6 +1315,33 @@ static bool isWorldNodeUnlocked(const CampaignState &state, int page, int idx, S
 	return false;
 }
 
+// Retail State 1 (UnCovered, "Set Mission State"): drawn as a circle labelled "Unknown"
+// (mission_unknown, 0x6bc114), not in the location list; entering it makes it Visited
+static bool isWorldNodeUncovered(const CampaignState &state, int page, int idx, Str cur_map) {
+	if(isWorldNodeUnlocked(state, page, idx, cur_map))
+		return false;
+	int p = clamp(page, 0, s_world_map_pages_count - 1);
+	int i = clamp(idx, 0, s_world_map_nodes_per_page - 1);
+	const auto &node = s_world_map_pages[p][i];
+	for(const auto &um : state.uncovered_missions) {
+		string map = game::retail::mapForKey(um);
+		if(mapNamesMatch(um, node.map_file) || (!map.empty() && mapNamesMatch(map, node.map_file)))
+			return true;
+	}
+	return false;
+}
+
+// Retail CampaignMission Color (+0x10) as drawn on the world map: bos.cam gives the bunkers
+// (0, 1, 0.6), every other record has the default green 0x8bde28; "Mission Complete"
+// (0x6a84e0) turns a location grey (0.8, 0.8, 0.8). Screen colours measured on r4_m05_wm /
+// r3_wm_t3 (green 5,220,3; bunker 4,220,132; complete 177,176,175).
+static Color worldMapLocationColor(const CampaignState &state, const char *map_file) {
+	if(isMissionCompleted(state.completed_missions, map_file))
+		return Color(177, 176, 175);
+	const auto *rloc = game::retail::findLocationByMap(map_file);
+	return rloc && rloc->is_bunker ? Color(4, 220, 132) : Color(5, 220, 3);
+}
+
 template <class VM> static string trySpeechForActor(const VM &vm, const string &tag) {
 	if constexpr(requires { vm.speechForActor(tag); })
 		return vm.speechForActor(tag);
@@ -1815,6 +1842,11 @@ Controller::Controller(GfxDevice &gfx_device, PWorld world)
 							 "Eliminate all enemy forces to complete tactical training and report "
 							 "to Bunker Alpha."));
 			tryPlayBriefingVoiceover(map_name);
+		} else if(singlePlayerMode()->mapStateRestored() &&
+				  isMissionCompleted(SinglePlayerMode::campaignState().completed_missions,
+									 string(map_name).c_str())) {
+			// Retail re-entry of a completed location (0x6a85d0 -> load type 3): the saved
+			// map, no new briefing
 		} else if(mapStem(map_name).starts_with("mission")) {
 			m_pipboy_is_premission = true;
 			string title = missionDisplayTitle(map_name);
@@ -2588,15 +2620,13 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			if(target_idx < 0 || target_idx >= s_world_map_nodes_per_page)
 				return;
 			const auto &dest = s_world_map_pages[m_world_map_page][target_idx];
-			if(!isWorldNodeUnlocked(state, m_world_map_page, target_idx, m_world->mapName())) {
+			if(!isWorldNodeUnlocked(state, m_world_map_page, target_idx, m_world->mapName()) &&
+			   !isWorldNodeUncovered(state, m_world_map_page, target_idx, m_world->mapName())) {
 				m_modal_status = stdFormat("%s is LOCKED. Complete previous mission first.",
 										   dest.name);
 				return;
 			}
-			if(mapNamesMatch(m_world->mapName(), dest.map_file)) {
-				m_modal_status = stdFormat("Already at %s.", dest.name);
-				return;
-			}
+			bool here = mapNamesMatch(m_world->mapName(), dest.map_file);
 			string resolved_map = dest.map_file;
 			if(!mapFileExists(resolved_map)) {
 				string alt = mapStem(resolved_map) +
@@ -2608,6 +2638,13 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 						stdFormat("Map '%s' not found under data/maps/.", dest.map_file);
 					return;
 				}
+			}
+			if(here) {
+				// Retail 0x6ba580: the squad is on the location, so it is entered again (the
+				// map as it was left, CampaignState::map_states)
+				closeHubModal();
+				m_requested_map = resolved_map;
+				return;
 			}
 			m_travel_to_idx = target_idx;
 			m_travel_target_map = resolved_map;
@@ -2667,8 +2704,9 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			}
 			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 				float2 npos = worldMapNodePos(map_rect, m_world_map_page, i);
-				if(!isWorldNodeUnlocked(state, m_world_map_page, i, m_world->mapName()))
-					continue; // not on the retail map yet
+				if(!isWorldNodeUnlocked(state, m_world_map_page, i, m_world->mapName()) &&
+				   !isWorldNodeUncovered(state, m_world_map_page, i, m_world->mapName()))
+					continue; // Covered: not on the retail map yet
 				FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
 				FRect label_box(npos + float2(-64.0f, 22.0f), npos + float2(64.0f, 40.0f));
 				if(pointInRect(mpos, hit_box) || pointInRect(mpos, label_box)) {
@@ -8855,30 +8893,27 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		}
 	}
 
-	// Location nodes as in r3_bw_wm: only locations already on the map, a circle (green for
-	// the squad's location, white otherwise) with the name below in the same colour; no
-	// numbers, [LOCKED] / [DONE] tags or label boxes
+	// Location records (0x6bc083): State 0 (Covered) is not drawn; others get a circle of the
+	// record's radius in its Color with, below it, the name (Visited) or "Unknown" (UnCovered,
+	// r7_z3x1 / r4_m05_wm), in the same colour; no hover highlight, numbers or tags
 	Str cur_map = m_world->mapName();
-	Color loc_green(30, 225, 120), loc_white(215, 215, 205), loc_hover(255, 255, 255);
+	Color loc_green(5, 220, 3);
+	string unknown_label = locale::get("mission_unknown", "Unknown");
 	for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 		const auto &node = s_world_map_pages[page][i];
-		if(!isWorldNodeUnlocked(state, page, i, cur_map))
+		bool uncovered = isWorldNodeUncovered(state, page, i, cur_map);
+		if(!uncovered && !isWorldNodeUnlocked(state, page, i, cur_map))
 			continue;
 		float2 npos = worldMapNodePos(map_rect, page, i);
-		// FINDINGS R3.3: green = bunker, white = mission
-		const auto *rloc = game::retail::findLocationByMap(node.map_file);
-		bool is_bunker = rloc && rloc->is_bunker;
-		FRect hit_box(npos - float2(24.0f, 24.0f), npos + float2(24.0f, 24.0f));
-		FRect label_box(npos + float2(-64.0f, 22.0f), npos + float2(64.0f, 40.0f));
-		bool hovered = !m_travel_active && (pointInRect(mpos, hit_box) || pointInRect(mpos, label_box));
-		Color col = is_bunker ? loc_green : hovered ? loc_hover : loc_white;
+		Color col = worldMapLocationColor(state, node.map_file);
 
 		canvas.setMaterial({});
 		canvas.setSegmentWidth(2.0f);
 		canvas.addEllipse(npos, float2(22.0f, 22.0f), FColor(col), 32);
 		canvas.setSegmentWidth(prev_w);
 		font.draw(canvas, FRect(npos + float2(-90.0f, 26.0f), npos + float2(90.0f, 42.0f)),
-				  {col, ColorId::black, HAlign::center, VAlign::center}, node.name);
+				  {col, ColorId::black, HAlign::center, VAlign::center},
+				  uncovered ? Str(unknown_label) : Str(node.name));
 	}
 	// Fired specials / traders (FINDINGS R7.1, r7_z3x1 / r7_t1e): a green circle of the
 	// special's radius with its name in green below; not in the location list on the right
@@ -8942,9 +8977,8 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 			const auto &node = s_world_map_pages[page][i];
 			if(!isWorldNodeUnlocked(state, page, i, cur_map))
 				continue;
-			const auto *rloc = game::retail::findLocationByMap(node.map_file);
 			font.draw(canvas, float2(ix, iy),
-					  {rloc && rloc->is_bunker ? loc_green : loc_white, ColorId::black}, node.name);
+					  {worldMapLocationColor(state, node.map_file), ColorId::black}, node.name);
 			iy += float(font.lineHeight()) + 4.0f;
 		}
 		canvas.setScissorRect(none);

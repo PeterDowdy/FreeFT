@@ -2993,13 +2993,16 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		m_vars["mission_state"] = op.v;
 		if(!op.p1.empty())
 			m_vars["mission_state_" + op.p1] = state == "covered" ? 0 : 1;
+		// Retail 0x689b70: the location's State (0 Covered, 1 UnCovered, 2 Visited)
 		string map = retail::mapForKey(op.p1);
 		if(!map.empty()) {
-			auto &unlocked = SinglePlayerMode::campaignState().unlocked_missions;
-			if(state == "covered")
-				unlocked.erase(map);
-			else
-				unlocked.insert(map);
+			auto &cs = SinglePlayerMode::campaignState();
+			cs.unlocked_missions.erase(map);
+			cs.uncovered_missions.erase(map);
+			if(state == "uncovered")
+				cs.uncovered_missions.insert(map);
+			else if(state != "covered")
+				cs.unlocked_missions.insert(map);
 		}
 		return;
 	}
