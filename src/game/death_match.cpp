@@ -2945,7 +2945,9 @@ int DeathMatchClient::submitSquad(const vector<CustomSoldierDef> &squad, int pre
 
 		auto icons = Character::findIcons(proto);
 		string icon = icons.empty() ? string("CORE_prefab2") : icons[i % icons.size()];
-		new_pcs.emplace_back(Character(name, icon, proto), class_id);
+		Character chr(name, icon, proto);
+		chr.setColors(soldierColors(s)); // premade .ent colours / CharCreate HAIR, SKIN, OTHER
+		new_pcs.emplace_back(chr, class_id);
 		sent_defs.push_back(s);
 		sent_defs.back().name = name;
 	}

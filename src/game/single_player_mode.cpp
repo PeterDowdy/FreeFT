@@ -1751,6 +1751,7 @@ void SinglePlayerMode::applyRetailRecruitStats(SoldierRPG &rpg, const RetailRecr
 	rpg.intel = rr.special[4];
 	rpg.agi = rr.special[5];
 	rpg.lck = rr.special[6];
+	rpg.colors = SpriteColors::fromString(rr.colors); // retail .ent Hair / Skin / Team / Base
 	rpg.esh_rank = rr.rank_idx;
 	if(!rr.race.empty())
 		rpg.race = rr.race;
@@ -2779,28 +2780,37 @@ bool SinglePlayerMode::repairCampaignVehicle() {
 		return false;
 	}
 
-	int base_cost = max(10, missing_hp * 2 + (needs_ammo ? 50 : 0));
-	int cost = barterBuyPrice(base_cost);
-	if(state.scrip < cost) {
-		pushToast("Need " + std::to_string(cost) + " Scrip to repair " + vtype + ".");
-		return false;
-	}
-
-	state.scrip -= cost;
+	// Retail repairs cost no scrip (Repair skill + a repair item; the mechanic screen and its
+	// paid repair were FreeFT-only)
 	state.vehicle_hp = max_hp;
 	if(matches_active) {
 		m_vehicle.hp = m_vehicle.max_hp;
 		m_vehicle.cannon_ammo = m_vehicle.max_cannon_ammo;
 		syncVehicleInstanceFromState();
 	}
-	pushToast(vtype + " repaired to " + std::to_string(max_hp) + " HP for " +
-			  std::to_string(cost) + " Scrip.");
+	pushToast(vtype + " repaired to " + std::to_string(max_hp) + " HP.");
 	return true;
 }
 
+bool SinglePlayerMode::campaignVehicleNeedsRepair() const {
+	const auto &state = campaignState();
+	string canon_state = canonicalVehicleType(state.vehicle);
+	bool matches_active = m_vehicle_initialized && !m_vehicle.type.empty() &&
+						  canonicalVehicleType(m_vehicle.type) == canon_state;
+	string vtype = matches_active ? m_vehicle.type : canon_state;
+	if(vtype.empty() || vtype == "None (On Foot)")
+		return false;
+	if(matches_active)
+		return m_vehicle.hp < m_vehicle.max_hp ||
+			   (m_vehicle.has_cannon && m_vehicle.cannon_ammo < m_vehicle.max_cannon_ammo);
+	int max_hp = 0, seats = 0;
+	float max_fuel = 0.0f;
+	vehicleStatsForType(state.vehicle, max_hp, max_fuel, seats);
+	return state.vehicle_hp >= 0 && state.vehicle_hp < max_hp;
+}
+
 // Retail vehicles use no fuel (no fuel field in any vehicle .ent), so there is nothing to buy:
-// the FreeFT paid refuel (which also topped up the cannon) was removed. Kept as a stub for the
-// bunker mechanic's Refuel button in src/io.
+// the FreeFT paid refuel (which also topped up the cannon) was removed.
 bool SinglePlayerMode::refuelCampaignVehicle() { return false; }
 
 bool SinglePlayerMode::consumeWorldMapFuel(float amount) {
@@ -3620,7 +3630,11 @@ int SinglePlayerMode::retailKillXP(const Actor &victim) {
 void SinglePlayerMode::awardKillXP(int amount) {
 	if(campaignState().tough_guy)
 		amount *= 2;
-	awardXP(amount, "Enemy eliminated");
+	if(amount <= 0)
+		return;
+	// Retail kill payout line (e.g. "Gained 1 experience points." - plural kept, as retail)
+	pushToast("Gained " + std::to_string(amount) + " experience points.");
+	awardXP(amount, nullptr);
 }
 
 void SinglePlayerMode::awardXP(int amount, const char *reason, EntityRef only) {
@@ -6705,6 +6719,7 @@ bool SinglePlayerMode::recruitMember(const string &name, int /*cost*/, const str
 
 	int new_idx = (int)client_it->second.pcs.size();
 	Character member(name, icon_id, proto_id);
+	member.setColors(soldierRPG(name).colors); // the recruit's retail .ent colours
 	client_it->second.pcs.emplace_back(PlayableCharacter(member, CharacterClass::defaultId()));
 
 	SoldierRPG &rpg = soldierRPG(name);

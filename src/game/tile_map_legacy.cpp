@@ -6,6 +6,7 @@
 #include "game/faction.h"
 #include "game/retail_entities.h"
 #include "game/retail_campaign.h"
+#include "game/sprite_colors.h"
 #include "game/tile.h"
 
 #include <algorithm>
@@ -359,6 +360,7 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 			string click_speech; // retail "Click Speech" node (e.g. Octavius_A00_W)
 			string display_name; // retail "Display Name" (CORE_QMOctavius: portrait, name_ key)
 			string trade_stats;	 // traders: "barter gambling lk" skill values from Attributes
+			string colors;		 // retail Base / Skin / Hair / Team ColorVectors (SpriteColors)
 		};
 		struct FloorItemSpec {
 			float3 pos;
@@ -1532,6 +1534,20 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 							int gambling = 3 * attr[6] + 2 * attr[4] + attr[60] + (tagged(16) ? 20 : 0);
 							spec.trade_stats = format("% % %", barter, gambling, attr[6]);
 						}
+					// Retail per-actor sprite colours: the entity's Base / Skin / Hair / Team
+					// ColorVectors (r, g, b, amount, desat), applied per palette segment
+					{
+						SpriteColors cols;
+						const pair<const char *, SpriteSegment> vecs[] = {
+							{"Base", SpriteSegment::base},
+							{"Skin", SpriteSegment::skin},
+							{"Hair", SpriteSegment::hair},
+							{"Team", SpriteSegment::team}};
+						for(auto &[field, seg] : vecs)
+							if(auto v = ent_table.reals(ent, field); v.size() >= 5)
+								cols[seg] = SegmentColor(float3(v[0], v[1], v[2]), v[3], v[4]);
+						spec.colors = cols.toString();
+					}
 					string posture = toLower(ent_table.str(ent, "Start Posture"));
 					if(posture == "crouch")
 						spec.stance = "crouch";
@@ -2270,6 +2286,8 @@ Ex<void> TileMap::legacyConvert(Stream &sr, FileStream &sr_out, Str map_name) {
 					node.addAttrib("display_name", ed_doc.own(a.display_name));
 				if(!a.trade_stats.empty())
 					node.addAttrib("retail_trade_stats", ed_doc.own(a.trade_stats));
+				if(!a.colors.empty())
+					node.addAttrib("colors", ed_doc.own(a.colors));
 
 				if(!a.items.empty() || a.armour || a.weapon || a.secondary_weapon) {
 					auto inv = node.addChild("inventory");

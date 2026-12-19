@@ -57,7 +57,6 @@ class Controller {
 		world_map,
 		recruit,
 		merchant,
-		mechanic,
 		char_sheet,
 		char_create,
 		encounter_prompt,
@@ -88,7 +87,6 @@ class Controller {
 	void drawHubModal(Canvas2D &) const;
 	void drawRecruitModal(Canvas2D &) const;
 	void drawMerchantModal(Canvas2D &) const;
-	void drawMechanicModal(Canvas2D &) const;
 	void drawWorldMapModal(Canvas2D &) const;
 	void drawCharSheetModal(Canvas2D &) const;
 	void drawCharCreateModal(Canvas2D &) const;
@@ -237,6 +235,13 @@ class Controller {
 	// speech window; none = the bunker quartermaster's campaign stock (script Gui Open)
 	game::EntityRef m_barter_trader;
 	bool m_barter_gamble = false;
+	// Retail barter drag & drop (Manual p. 24): pane 0 soldier items, 1 trader items,
+	// 2 soldier table, 3 trader table; `index` is the source item / table row
+	struct BarterDrag {
+		bool active = false;
+		int pane = -1, index = -1;
+		float2 start;
+	} m_barter_drag;
 	struct BarterStockItem {
 		game::Item item;
 		int count = 0;

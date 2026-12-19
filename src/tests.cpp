@@ -2062,6 +2062,38 @@ static void testRetailSpriteColors() {
 	CHECK(retailPrefabSoldier(retailPrefabs()[2]).colors == retailPrefabColors(retailPrefabs()[2]));
 	g_passed++; printf("  PASS\n"); }
 
+// Retail .ent sprite colours for recruits and MP soldiers (polish)
+static void testRetailEntColors() {
+	printf("Retail .ent sprite colours (recruits, MP soldiers)...\n");
+	using namespace game;
+	// recruits/hm01.ent (Robin): Skin (1, .784, .471, amount .743, desat .5), Hair, no Team
+	const RetailRecruit *robin = BunkerRoster::findRecruit("Robin");
+	CHECK(robin != nullptr);
+	if(robin) {
+		auto cols = SpriteColors::fromString(robin->colors);
+		CHECK(cols[SpriteSegment::base].isIdentity() && cols[SpriteSegment::team].isIdentity());
+		CHECK(std::abs(cols[SpriteSegment::skin].amount - 0.742857158f) < 1e-6f);
+		CHECK(std::abs(cols[SpriteSegment::skin].rgb.y - 0.784313798f) < 1e-6f);
+		CHECK(std::abs(cols[SpriteSegment::hair].rgb.x - 0.323076904f) < 1e-6f);
+	}
+	int with_colors = 0;
+	for(auto &r : BunkerRoster::allRecruits())
+		with_colors += r.colors.empty() ? 0 : 1;
+	CHECK(with_colors > 50);
+
+	// MP soldier: picks override the premade's .ent colours per segment, -1 keeps them
+	CustomSoldierDef def;
+	CHECK(soldierColors(def).isIdentity());
+	def.colors = "skin 1 0.5 0.25 0.75 0.5; team 0 0 1 1 0";
+	def.color_picks[0] = 2;
+	auto c = soldierColors(def);
+	CHECK(c[SpriteSegment::hair] == retailHairColors()[2]);
+	CHECK(c[SpriteSegment::skin] == SegmentColor(float3(1, 0.5f, 0.25f), 0.75f, 0.5f));
+	CHECK(c[SpriteSegment::team] == SegmentColor(float3(0, 0, 1), 1.0f, 0.0f));
+	def.color_picks[2] = 15;
+	CHECK(soldierColors(def)[SpriteSegment::team] == retailOtherColors()[15]);
+	g_passed++; printf("  PASS\n"); }
+
 // retail_lab/FINDINGS.md ROUND 3: rank (R3.2), night hit chance (R3.5).
 static void testRules6RetailRound3() {
 	printf("testRules6RetailRound3...\n");
@@ -2217,6 +2249,7 @@ int main() {
 	testRetailMessageGate();
 	testRetailBarterRules();
 	testRetailSpriteColors();
+	testRetailEntColors();
 	testRules6RetailRound3();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

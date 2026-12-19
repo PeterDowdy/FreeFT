@@ -73,6 +73,8 @@ class SquadBuilderDialog : public HudLayer {
 	PHudButton m_btn_ammo_dec;
 	PHudButton m_btn_ammo_inc;
 	PHudButton m_btn_perk;
+	// Retail CharCreate HAIR / SKIN / OTHER colour pickers (MP Create Char.)
+	PHudButton m_btn_color[3];
 	PHudButton m_btn_save_chr;
 	PHudButton m_btn_load_chr;
 	PHudButton m_btn_premade;

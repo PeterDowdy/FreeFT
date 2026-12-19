@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/chr_format.h"
+#include "game/sprite_colors.h"
 
 #include <algorithm>
 #include <cctype>
@@ -265,6 +266,11 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 	}
 	if(s.xp > 0)
 		root.addAttrib("xp", s.xp);
+	if(!s.colors.empty())
+		root.addAttrib("colors", doc.own(s.colors));
+	if(s.color_picks[0] >= 0 || s.color_picks[1] >= 0 || s.color_picks[2] >= 0)
+		root.addAttrib("color_picks", doc.own(format("% % %", s.color_picks[0], s.color_picks[1],
+													 s.color_picks[2])));
 
 	auto res = doc.save(path);
 	if(!res) {
@@ -295,6 +301,13 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	loaded.hp_bonus = clamp(root.tryAttrib<int>("hp_bonus", 0), 0, 999);
 	loaded.items = splitItemList(root.tryAttrib("retail_items", ""));
 	loaded.xp = clamp(root.tryAttrib<int>("xp", 0), 0, 10000000);
+	loaded.colors = root.tryAttrib("colors", "");
+	if(auto picks = root.tryAttrib("color_picks")) {
+		int p[3] = {-1, -1, -1};
+		if(sscanf(string(picks).c_str(), "%d %d %d", &p[0], &p[1], &p[2]) == 3)
+			for(int i = 0; i < 3; i++)
+				loaded.color_picks[i] = max(-1, p[i]);
+	}
 	if(auto a = root.tryAttrib("name"))
 		loaded.name = string(a);
 	if(auto a = root.tryAttrib("race"))
@@ -413,6 +426,17 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);
 	out = std::move(s);
+}
+
+SpriteColors soldierColors(const CustomSoldierDef &s) {
+	SpriteColors out = SpriteColors::fromString(s.colors);
+	const SpriteSegment segs[3] = {SpriteSegment::hair, SpriteSegment::skin, SpriteSegment::team};
+	const CSpan<SegmentColor> tables[3] = {retailHairColors(), retailSkinColors(),
+										   retailOtherColors()};
+	for(int i = 0; i < 3; i++)
+		if(s.color_picks[i] >= 0 && s.color_picks[i] < tables[i].size())
+			out[segs[i]] = tables[i][s.color_picks[i]];
+	return out;
 }
 
 int soldierMaxHitPoints(const CustomSoldierDef &s) {

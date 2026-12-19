@@ -11,6 +11,7 @@
 #include "game/base.h"
 #include "game/character.h"
 #include "game/retail_media.h"
+#include "game/retail_campaign.h"
 #include "game/trigger_vm.h"
 #include "game/single_player_mode.h"
 #include "game/world.h"
@@ -1151,10 +1152,17 @@ int testMissionEnding(const string &map_name) {
 	// script, not the fights)
 	std::set<int> reported_deaths;
 	double elapsed = 0.0;
+	// Retail bunkers have no "mission complete": their success ending is End Mission World Map
+	// (EXIT THE BUNKER), which opens the world map (the game consumes the OPEN_WORLD_MAP tag)
+	const retail::Location *loc = retail::findLocationByMap(map_name);
+	bool is_bunker = loc && loc->is_bunker;
+	bool world_map_exit = false;
 	auto tick = [&](double secs) {
 		for(int i = 0; i < int(secs * 60.0); i++) {
 			world->simulate(1.0 / 60.0);
 			sp->tick(1.0 / 60.0);
+			if(sp->consumeSpeechTag() == "OPEN_WORLD_MAP" && is_bunker)
+				world_map_exit = true;
 			auto keep = [](Entity *e) {
 				if(auto *a = dynamic_cast<Actor *>(e); a && !a->isDead() && !a->isDying())
 					a->setHitPoints(max(a->hitPoints(), 5000));
@@ -1201,7 +1209,7 @@ int testMissionEnding(const string &map_name) {
 	}
 	// Nothing ends on its own: 30 s with no player action must leave the mission running
 	tick(30.0);
-	if(sp->isMissionComplete() || sp->isMissionFailed()) {
+	if(sp->isMissionComplete() || sp->isMissionFailed() || world_map_exit) {
 		printf("  %-70s FAILED\n", (map_name + ": still running after 30 s idle").c_str());
 		if(sp->isMissionFailed())
 			printf("    mission failed: %s\n", sp->missionFailReason().c_str());
@@ -1213,7 +1221,7 @@ int testMissionEnding(const string &map_name) {
 	printf("  %-70s ok\n", (map_name + ": still running after 30 s idle").c_str());
 	int idle = 0;
 	for(int round = 0; round < 400 && idle < 40; round++) {
-		if(sp->isMissionFailed() || sp->isMissionComplete())
+		if(sp->isMissionFailed() || sp->isMissionComplete() || world_map_exit)
 			break;
 		bool did = false;
 		for(int g : goals)
@@ -1230,10 +1238,12 @@ int testMissionEnding(const string &map_name) {
 						return true;
 		return false;
 	};
-	bool ok = sp->isMissionComplete() && !sp->isMissionFailed();
+	bool ok = (sp->isMissionComplete() || world_map_exit) && !sp->isMissionFailed();
 	bool marked = fired("Mission Complete");
 	printf("  %-70s %s\n",
-		   (map_name + ": success ending" + (marked ? " (Mission Complete fired)" : "")).c_str(),
+		   (map_name + ": success ending" + (world_map_exit ? " (bunker exit to world map)" : "") +
+			(marked ? " (Mission Complete fired)" : ""))
+			   .c_str(),
 		   ok ? "ok" : "FAILED");
 	if(!ok) {
 		if(sp->isMissionFailed())
@@ -1345,7 +1355,8 @@ int main(int argc, char **argv) {
 				for(auto &m : discoverMaps(fs::path(res_mgr.dataPath()) / "maps"))
 					if((m.rfind("mission", 0) == 0 && m.find("missionY") == string::npos &&
 						m.find("missionZ") == string::npos && m.ends_with(".xml")) ||
-					   m.rfind("tut2", 0) == 0)
+					   m.rfind("tut2", 0) == 0 ||
+					   (m.rfind("bunker", 0) == 0 && m.ends_with(".xml")))
 						maps.push_back(m);
 			} else
 				maps.push_back(argv[a + 1]);

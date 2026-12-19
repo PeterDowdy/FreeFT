@@ -5,6 +5,7 @@
 #include "sys/locale.h"
 
 #include "game/mp_options.h"
+#include "game/sprite_colors.h"
 
 #include "gfx/drawing.h"
 #include "hud/button.h"
@@ -143,6 +144,19 @@ SquadBuilderDialog::SquadBuilderDialog(const FRect &rect, int2 window_size,
 	// Retail MP characters start without perks (the MP CharCreate has traits and tags only):
 	// the FreeFT perk cycle is kept unattached as well.
 	m_btn_perk = makeDetached("");
+	// Retail MP Create Char. is the CharCreate screen, whose HAIR / SKIN / OTHER pickers set the
+	// soldier's sprite colours; here each button steps through the same retail colour table.
+	{
+		float cw = (rw - sp * 2.0f) / 3.0f;
+		const char *keys[3] = {"charCreate_colorHair", "charCreate_colorSkin",
+							   "charCreate_colorOther"};
+		const char *defs[3] = {"HAIR", "SKIN", "OTHER"};
+		for(int i = 0; i < 3; i++) {
+			float cx = rx + i * (cw + sp);
+			m_btn_color[i] = makeBtn(FRect(float2(cx, ry), float2(cx + cw - bh - 4.0f, ry + bh)),
+									 locale::get(keys[i], defs[i]));
+		}
+	}
 	ry += bh + sp + 6.0f;
 
 	float third_w = (rw - sp * 2.0f) / 3.0f;
@@ -358,6 +372,15 @@ bool SquadBuilderDialog::onEvent(const HudEvent &event) {
 		refreshButtonLabels();
 		return true;
 	}
+	for(int i = 0; i < 3; i++)
+		if(event.source == m_btn_color[i].get()) {
+			int count = i == 0 ? game::retailHairColors().size() :
+						i == 1 ? game::retailSkinColors().size() :
+								 game::retailOtherColors().size();
+			s.color_picks[i] = (s.color_picks[i] + 1) % count;
+			syncToLobby();
+			return true;
+		}
 	if(event.source == m_btn_weapon.get()) {
 		int idx =
 			(findIndex(s_weapons, arraySize(s_weapons), s.weapon_id) + 1) % arraySize(s_weapons);
@@ -574,6 +597,26 @@ void SquadBuilderDialog::onDraw(Canvas2D &out) const {
 		m_font->draw(out, FRect(float2(r.x() + sp, sy), float2(r.x() + sp + 210, sy + bh)),
 					 label_style,
 					 format("Points left: %", max(0, game::mpRaceRules(s.race).pool - used)));
+	}
+
+	// Colour swatches next to HAIR / SKIN / OTHER (retail picker: gui/misc/multiplayer_color
+	// tinted by the colour; the swatch shows the soldier's current colour of that segment)
+	{
+		auto cols = game::soldierColors(s);
+		const game::SpriteSegment segs[3] = {game::SpriteSegment::hair, game::SpriteSegment::skin,
+											 game::SpriteSegment::team};
+		for(int i = 0; i < 3; i++) {
+			if(!m_btn_color[i])
+				continue;
+			FRect br = m_btn_color[i]->rect() + r.min();
+			FRect sw(float2(br.ex() + 4.0f, br.y()), float2(br.ex() + 4.0f + bh, br.ey()));
+			out.addFilledRect(sw, mulAlpha(ColorId::black, alpha()));
+			const auto &seg = cols[segs[i]];
+			if(!seg.isIdentity())
+				out.addFilledRect(sw.inset(2.0f), mulAlpha(seg.swatch(), alpha()));
+			else
+				m_font->draw(out, sw, val_style, "-");
+		}
 	}
 
 	// Summary line above bottom buttons

@@ -168,6 +168,22 @@ def race_for(prefix, race_idx):
                   "deathclaw": "deathclaw"}[race]
 
 
+def colors_str(d):
+    """Base / Skin / Hair / Team ColorVectors (r, g, b, amount, desat) in the SpriteColors
+    string form; absent or amount <= 0 vectors are identity and left out."""
+    import struct
+    parts = []
+    for field, seg in (("Base", "base"), ("Skin", "skin"), ("Hair", "hair"), ("Team", "team")):
+        v = d.get(field)
+        if not isinstance(v, dict) or len(v.get("i32", [])) < 5:
+            continue
+        f = [struct.unpack("<f", struct.pack("<i", x))[0] for x in v["i32"][:5]]
+        if f[3] <= 0:
+            continue
+        parts.append(seg + " " + " ".join("%.9g" % x for x in f))
+    return "; ".join(parts)
+
+
 def main():
     root, tools = sys.argv[1], sys.argv[2]
     sys.path.insert(0, tools)
@@ -212,9 +228,10 @@ def main():
         name = str(d.get("Display Name", stem))
 
         print("\t<character file=%s name=%s race=%s actor_proto=%s sex=\"%d\" xp=\"%d\""
-              " hp_bonus=\"%d\" sprite=%s retail_items=%s>" % (
+              " hp_bonus=\"%d\" sprite=%s retail_items=%s%s>" % (
                   quoteattr(stem), quoteattr(name), quoteattr(race), quoteattr(proto), sex,
-                  a(7), a(18), quoteattr(sprite), quoteattr(";".join(items))))
+                  a(7), a(18), quoteattr(sprite), quoteattr(";".join(items)),
+                  " colors=" + quoteattr(colors_str(d)) if colors_str(d) else ""))
         print("\t\t<special %s/>" % " ".join('%s="%d"' % (SPECIAL[i], special[i])
                                              for i in range(7)))
         print("\t\t<skills>")
