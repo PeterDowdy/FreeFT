@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/actor.h"
+#include "game/brain.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
@@ -74,6 +75,10 @@ Actor::Actor(CXmlNode node)
 	m_retail_npc = node.attrib<int>("retail_npc", 0);
 	m_click_speech = string(node.tryAttrib("click_speech", ""));
 	m_display_name = string(node.tryAttrib("display_name", ""));
+	m_ai_nature = string(node.tryAttrib("ai_nature", ""));
+	m_ai_loot_proto = string(node.tryAttrib("ai_loot_proto", ""));
+	m_retail_ai = string(node.tryAttrib("retail_ai", ""));
+	m_radiation = node.attrib<int>("radiation", 0);
 	m_trade_stats = string(node.tryAttrib("retail_trade_stats", ""));
 	if(auto colors = node.tryAttrib("colors"))
 		m_colors = SpriteColors::fromString(colors);
@@ -166,6 +171,12 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_retail_npc = rhs.m_retail_npc;
 	m_click_speech = rhs.m_click_speech;
 	m_display_name = rhs.m_display_name;
+	m_ai_nature = rhs.m_ai_nature;
+	m_ai_loot_proto = rhs.m_ai_loot_proto;
+	m_retail_ai = rhs.m_retail_ai;
+	m_radiation = rhs.m_radiation;
+	m_rad_accum = rhs.m_rad_accum;
+	m_glow_accum = rhs.m_glow_accum;
 	m_trade_stats = rhs.m_trade_stats;
 	m_dormancy = rhs.m_dormancy;
 	m_retail_player = rhs.m_retail_player;
@@ -197,6 +208,14 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("click_speech", node.own(m_click_speech));
 	if(!m_display_name.empty())
 		node.addAttrib("display_name", node.own(m_display_name));
+	if(!m_ai_nature.empty())
+		node.addAttrib("ai_nature", node.own(m_ai_nature));
+	if(!m_ai_loot_proto.empty())
+		node.addAttrib("ai_loot_proto", node.own(m_ai_loot_proto));
+	if(!m_retail_ai.empty())
+		node.addAttrib("retail_ai", node.own(m_retail_ai));
+	if(m_radiation > 0)
+		node.addAttrib("radiation", m_radiation);
 	if(!m_trade_stats.empty())
 		node.addAttrib("retail_trade_stats", node.own(m_trade_stats));
 	if(!m_colors.isIdentity())
@@ -288,15 +307,16 @@ float Actor::fallChance(DamageType type, float damage, const float3 &force_vec) 
 	return pow(force / (force + 1.0f), 2.0f);
 }
 
-float Actor::interruptChance(DamageType type, float damage, const float3 &force_vec) const {
+// Retail Recoil (BOS.exe 0x54bea5..0x54bf61, after the knock-over check): a hit makes the unit
+// recoil (interrupting its action) when the damage exceeds max HP / 10 (integer division, actor
+// +0xca6) or the unit has no current action (vfunc 0x370 = 0x541ad0); never while fallen
+// (vfunc 0x380) or for gun turrets (vfunc 0x128). No random roll.
+float Actor::interruptChance(DamageType, float damage, const float3 &) const {
 	if(damage <= 0.0f)
 		return 0.0f;
-	//TODO: work on it
-	if(damage < m_actor.hit_points * 0.05f && length(force_vec) < 1.0f)
-		return 0.25f;
-	if(damage < m_actor.hit_points * 0.1f && length(force_vec) < 2.0f)
-		return 0.4f;
-	return 0.5f;
+	return retailRecoils(int(damage), m_actor.hit_points, currentOrder() == OrderTypeId::idle) ?
+			   1.0f :
+			   0.0f;
 }
 
 DeathId Actor::deathType(DamageType damage_type, float damage, const float3 &force_vec) const {
@@ -792,7 +812,8 @@ void Actor::fixPosition() {
 }
 
 void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float randomness,
-						   float extra_damage_mod, bool allow_aimed, bool forced_miss) {
+						   float extra_damage_mod, bool allow_aimed, bool forced_miss,
+						   EntityRef forced_target, bool no_crit, float armor_bypass) {
 	if(isClient())
 		return;
 
@@ -800,7 +821,10 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 	DASSERT(!seg.empty());
 	Ray3F best_ray = *seg.asRay();
 
-	if(forced_miss) {
+	if(forced_target) {
+		// The retail roll decided this round hits forced_target: aim at it
+		best_ray = Ray3F(best_ray.origin(), normalize(target_box.center() - best_ray.origin()));
+	} else if(forced_miss) {
 		// The retail roll decided this is a miss: aim beside the target so the projectile is
 		// still visible but passes it (it can still hit whoever stands in its way).
 		float3 dir = best_ray.dir();
@@ -863,8 +887,15 @@ void Actor::fireProjectile(const FBox &target_box, const Weapon &weapon, float r
 			dmg_mod *= sheetDamageMultiplier(*sheet, weapon);
 		}
 		combat_text::reportAttack(this);
-		addNewEntity<Projectile>(best_ray.origin(), *proj_proto, actualDirAngle(), best_ray.dir(),
-								 ref(), dmg_mod, ammo_dr_mod, aim_zone, is_crit);
+		auto *projectile = new Projectile(*proj_proto, actualDirAngle(), best_ray.dir(), ref(),
+										  dmg_mod, ammo_dr_mod, aim_zone, is_crit);
+		if(forced_target)
+			projectile->setForcedHit(forced_target, no_crit, armor_bypass);
+		else if(forced_miss)
+			projectile->setForcedMiss();
+		PEntity entity(projectile);
+		entity->setPos(best_ray.origin());
+		addEntity(std::move(entity));
 	}
 }
 
@@ -1088,6 +1119,96 @@ bool Actor::isAttacking(EntityRef target) const {
 	return m_last_attack_target == target;
 }
 
+// Geometry inputs of the retail hit terms (combat_rules.h retailHitGeometryModifier), measured
+// with FreeFT's world: the attacker's eye is its feet + 0.9 x bbox height (0x6167af), the aim
+// point is the target's centre.
+void Actor::fillRetailHitGeometry(HitChanceParams &p, const Entity *target,
+								  float max_range_tiles) const {
+	const Actor &self = *this;
+	const FBox tbox = target->boundingBox(), sbox = self.boundingBox();
+	const Actor *tactor =
+		target->typeId() == EntityId::actor ? static_cast<const Actor *>(target) : nullptr;
+	bool target_unit = tactor && !tactor->isDead() && !tactor->isDying();
+	float3 eye(sbox.center().x, sbox.min().y + 0.9f * sbox.height(), sbox.center().z);
+	float3 aim = tbox.center();
+	p.max_range_tiles = max_range_tiles;
+	p.height_above = self.pos().y - aim.y;
+
+	auto blocked = [&](const float3 &to) {
+		if(distance(eye, to) < 1.0f)
+			return false;
+		Segment3F seg(eye, to);
+		Intersection isect =
+			trace(seg, {(Flags::all & ~Flags::walkable_tile) | Flags::colliding, self.ref()});
+		if(isect.empty())
+			return false;
+		if(isect.isEntity() && refEntity(ObjectRef(isect)) == target)
+			return false;
+		return isect.distance() + 1.0f < seg.length();
+	};
+
+	// Objects on the line of fire to the target's eye (a living unit) or the aim point
+	{
+		float3 to = target_unit ? float3(tbox.center().x, tbox.min().y + 0.9f * tbox.height(),
+										 tbox.center().z) :
+								  aim + float3(0.0f, 1.0f, 0.0f);
+		Segment3F seg(eye, to);
+		FBox seg_box(vmin(eye, to), vmax(eye, to));
+		vector<ObjectRef> objs;
+		findAll(objs, seg_box, {Flags::all | Flags::colliding, self.ref()});
+		int count = 0;
+		for(auto oref : objs) {
+			if(oref.isEntity() && refEntity(oref) == target)
+				continue;
+			if(const Tile *tile = refTile(oref);
+			   tile && isOneOf(tile->type(), TileId::floor, TileId::roof, TileId::stairs))
+				continue;
+			if(seg.isectParam(refBBox(oref)))
+				count++;
+		}
+		p.line_objects = count;
+	}
+
+	if(target_unit && std::abs(self.pos().x - target->pos().x) >= 3.0f * world_units_per_retail_tile) {
+		// 4 rays to the target's sides at 1/3 and 2/3 of its height
+		float3 dir = target->pos() - self.pos();
+		float3 side = normalize(float3(-dir.z, 0.0f, dir.x));
+		float half = 0.5f * max(tbox.width(), tbox.depth()) + 1.0f;
+		int count = 0;
+		for(float h : {1.0f / 3.0f, 2.0f / 3.0f})
+			for(float s : {-1.0f, 1.0f}) {
+				float3 pt(tbox.center().x, tbox.min().y + h * tbox.height(), tbox.center().z);
+				count += blocked(pt + side * (s * half)) ? 1 : 0;
+			}
+		p.cover_rays_blocked = count;
+	}
+
+	if(tactor) {
+		p.target_prone = tactor->stance() == Stance::prone;
+		float3 size = tbox.size();
+		p.target_large = int(size.x) * int(size.y) * int(size.z) > 81;
+		// Melee defence: the target's Unarmed / Melee Weapons skill for its hand weapon
+		const Weapon &tw = tactor->inventory().weapon();
+		bool unarmed = tw.isDummy() || tw.classId() == WeaponClass::unarmed;
+		bool melee = !unarmed && tw.hasMeleeAttack() && !tw.hasRangedAttack();
+		if(unarmed || melee) {
+			int skill_id = unarmed ? int(SkillId::unarmed) : int(SkillId::melee);
+			int skill = -1;
+			if(const auto *sp = SinglePlayerMode::activeInstance())
+				if(const SoldierRPG *rpg = sp->soldierRPGForEntity(tactor->ref()))
+					skill = rpg->skills[skill_id];
+			if(skill < 0) {
+				int npc = 0, npc_str = 0;
+				if(unarmed && tactor->retailNpcUnarmed(npc, npc_str))
+					skill = npc;
+				else if(tactor->retailNpcSkill(skill_id, npc))
+					skill = npc;
+			}
+			p.target_defence_skill = max(0, skill);
+		}
+	}
+}
+
 float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 							 int aim_zone) const {
 	if(!target)
@@ -1109,24 +1230,9 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 	const WeaponMode *wmode = (mode && !weapon.isDummy()) ? weapon.proto().findMode(*mode) : nullptr;
 
 	HitChanceParams p;
-	int skill = sp ? sp->weaponSkill(ref(), weapon, wmode ? wmode->skill : string()) : -1;
 	// Multiplayer: the soldier sheet the server stores (catalogue §6.5)
 	const SoldierRPG *mp_sheet = sp ? nullptr : combatSheet();
-	if(skill < 0 && mp_sheet)
-		skill = sheetWeaponSkill(*mp_sheet, weapon, wmode ? wmode->skill : string());
-	if(int npc_unarmed = 0, npc_str = 0;
-	   skill < 0 && (weapon.isDummy() || weapon.classId() == WeaponClass::unarmed) &&
-	   retailNpcUnarmed(npc_unarmed, npc_str))
-		skill = npc_unarmed; // converted NPC: retail Unarmed (Attributes)
-	if(int npc_skill = 0; skill < 0 &&
-	   retailNpcSkill(weaponSkillIndex(weapon, wmode ? wmode->skill : string()), npc_skill))
-		skill = npc_skill; // converted NPC: retail skill (Attributes)
-	if(skill < 0) {
-		// Actors without retail Attributes (FreeFT maps, spawned units): fallback derived
-		// from the weapon proto accuracy (0..85).
-		skill = 50 + int(clamp(weapon.proto().accuracy, 0.0f, 100.0f) * 0.4f);
-	}
-	p.skill = skill;
+	p.skill = retailAttackSkill(weapon, wmode);
 	int per = sp ? sp->hitChancePerception(ref()) : -1;
 	if(per < 0 && mp_sheet)
 		per = mp_sheet->per + (retailPerkRank(*mp_sheet, "Sharpshooter") > 0 ? 2 : 0);
@@ -1185,6 +1291,7 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		p.target_stance_penalty =
 			retailTargetStancePenalty(ts == Stance::crouch ? 1 : ts == Stance::prone ? 2 : 0);
 	}
+	fillRetailHitGeometry(p, target, wmode ? wmode->max_range : 0.0f);
 	// Retail sums additive terms only (BOS.exe 0x615e80): the FreeFT perk / chem / radiation /
 	// smoke / cripple multipliers are gone; perks and chems act through skills and stats.
 	float chance = float(game::retailHitChance(p));
@@ -1201,6 +1308,9 @@ void Actor::onAttackMiss(bool is_pellet) {
 	const Actor *target_actor = refEntity<Actor>(attack->m_target);
 	if(!target_actor || target_actor->isDead() || target_actor->isDying())
 		return;
+	// A missed unit hears the fight (0x613b6b: target vfunc 0x4ac raises hearCombat)
+	if(auto *ai = dynamic_cast<ActorBrain *>(const_cast<Actor *>(target_actor)->AI()))
+		ai->onShotAt(ref());
 
 	SinglePlayerMode *sp = SinglePlayerMode::activeInstance();
 	// Jinxed: "everyone around you has more critical failures, and so do you"

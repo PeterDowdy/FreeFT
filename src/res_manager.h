@@ -33,6 +33,8 @@ class ResManager {
 	static bool hasInstance() { return g_instance != nullptr; }
 
 	Ex<PVImageView> getTexture(Str, bool font_tex);
+	// Uploads an image which is not a resource (save-game pictures)
+	Ex<PVImageView> createTexture(const Image &);
 	const Font &getFont(Str);
 	// True when the converted retail bitmap fonts (data/gui/font/fnt_*.png) are present; getFont
 	// then returns them for FreeFT's liberation / transformers names.

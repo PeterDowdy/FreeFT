@@ -317,48 +317,6 @@ void Controller::drawCombatPopups(Canvas2D &canvas) const {
 	}
 }
 
-// Save-slot modal confirmations: overwrite (saveLoad_confirmOverwrite), load (menu_load),
-// delete (saveLoad_confirmDelete). Returns true if the action may proceed now.
-bool Controller::confirmSaveSlotAction(char action, int slot) {
-	if(m_save_confirm_granted == action) {
-		m_save_confirm_granted = 0;
-		return true;
-	}
-	static const char *s_slot_ids[6] = {"quicksave", "slot1", "slot2", "slot3", "slot4", "slot5"};
-	static const char *s_slot_names[6] = {"QuickSave", "Slot 1", "Slot 2", "Slot 3", "Slot 4",
-										  "Slot 5"};
-	slot = clamp(slot, 0, 5);
-	std::error_code ec;
-	string path = slot == 0 ? string("data/campaign_save.xml") :
-							  string("data/saves/") + s_slot_ids[slot] + ".xml";
-	bool exists = std::filesystem::exists(path, ec);
-	string text;
-	if(action == 's') {
-		if(!exists)
-			return true;
-		text = retailText("saveLoad_confirmOverwrite", "'<name>' exists, overwrite?");
-	} else if(action == 'l') {
-		if(!exists)
-			return true; // the modal reports the empty slot itself
-		text = retailText("menu_load", "Warning!\n\nIf you load, your current game will be lost.");
-	} else if(action == 'd') {
-		if(!exists)
-			return true;
-		text = retailText("saveLoad_confirmDelete", "Are you sure you want to delete '<name>'?");
-	} else {
-		return true;
-	}
-	if(auto pos = text.find("<name>"); pos != string::npos)
-		text.replace(pos, 6, s_slot_names[slot]);
-	openWarningBox(text, [this, action, slot]() {
-		m_save_confirm_granted = action;
-		m_save_slot_cursor = slot;
-		handleHubModalInput(InputEvent(InputEventType::key_down, action, 0));
-		m_save_confirm_granted = 0;
-	});
-	return false;
-}
-
 // ---------------------------------------------------------------------------------------------
 // keys.cfg hotkeys
 
@@ -671,7 +629,7 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 	}
 	if(fn == "save" || fn == "load") {
 		if(sp)
-			openHubModal(HubModal::save_slots);
+			openSaveScreen(fn == "load");
 		return true;
 	}
 	if(fn == "quickSave") {

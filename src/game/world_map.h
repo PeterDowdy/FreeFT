@@ -7,9 +7,12 @@
 
 namespace game {
 
-// Retail world-map exploration (FINDINGS R3.3, r3_bw_wm): the map is uncovered in the bos.cam
-// cells (65 x 34 of 75 px); the squad uncovers its cell and the 8 around it, one more ring with
-// the Scout perk ("+1 square", perk.txt). Unexplored cells are black.
+// Retail world-map exploration (BOS.exe 0x6a3e60, called from the travel step 0x6ba780 with
+// the squad's bos.cam cell; 65 x 34 cells of 75 px): cells have 3 states. The squad's cell
+// becomes explored (2) and the cells within 1 seen (1); with the Scout perk (any squad member,
+// stats+0x1dd -> campaign+0x20) explored within 1 and seen within 2. The world map
+// (0x6bbd1d..0x6bbe67) leaves state 0 black, draws seen cells at half colour (0x8bde38 =
+// 0.5, 0.5, 0.5) and explored ones in full.
 struct WorldFogOfWar {
 	static constexpr int kCols = 65;
 	static constexpr int kRows = 34;
@@ -20,7 +23,10 @@ struct WorldFogOfWar {
 
 	void reset();
 	void revealAround(float2 norm_pos, bool has_scout);
+	// Seen or explored (drawn at all)
 	bool isExplored(int col, int row) const;
+	// Fully explored (state 2); a seen-only cell is drawn at half colour
+	bool isFullyExplored(int col, int row) const;
 	float sampleVisibility(float2 norm_pos) const;
 	float exploredFraction() const;
 
