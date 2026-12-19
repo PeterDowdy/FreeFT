@@ -2,7 +2,9 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/chr_format.h"
+#include "game/character_rules.h"
 #include "game/perks.h"
+#include "game/single_player_mode.h"
 #include "game/sprite_colors.h"
 
 #include <algorithm>
@@ -25,7 +27,8 @@ namespace {
 	const char *const s_skill_names[CustomSoldierDef::kNumSkills] = {
 		"Small Guns", "Big Guns", "Energy Weapons", "Unarmed",	 "Melee Weapons",
 		"Throwing",	  "First Aid", "Doctor",		"Sneak",	 "Lockpick",
-		"Steal",	  "Traps",	  "Science",		"Repair",	 "Pilot"};
+		"Steal",	  "Traps",	  "Science",		"Repair",	 "Pilot",
+		"Barter",	  "Gambling",  "Outdoorsman"};
 
 	string toLowerStr(const string &src) {
 		string out;
@@ -122,6 +125,61 @@ const char *skillName(int index) {
 	if(index < 0 || index >= CustomSoldierDef::kNumSkills)
 		return "Unknown";
 	return s_skill_names[index];
+}
+
+CSpan<const char *> retailPortraitList(const string &race, bool female) {
+	// Retail tables/*.txt, loaded by WCharacter 0x45ba70 in create mode
+	static const char *const male[] = {
+		"CORE_prefab1",	 "CORE_prefab2",  "CORE_prefab3",  "CORE_rec_hm01", "CORE_rec_hm02",
+		"CORE_rec_hm03", "CORE_rec_hm04", "CORE_rec_hm05", "CORE_rec_hm06", "CORE_rec_hm07",
+		"CORE_rec_hm08", "CORE_rec_hm09", "CORE_rec_hm10", "CORE_rec_hm11", "CORE_rec_hm12",
+		"CORE_rec_hm13", "CORE_rec_hm14", "CORE_rec_hm15", "CORE_rec_hm16", "CORE_rec_ra01",
+		"CORE_rec_ra02", "CORE_rec_ra04", "CORE_rec_tr01", "CORE_rec_tr03", "CORE_rec_tr05"};
+	static const char *const female_list[] = {
+		"CORE_prefab4",	 "CORE_prefab5",  "CORE_rec_hf01", "CORE_rec_hf02", "CORE_rec_hf03",
+		"CORE_rec_hf04", "CORE_rec_hf05", "CORE_rec_hf06", "CORE_rec_hf07", "CORE_rec_hf10",
+		"CORE_rec_hf11", "CORE_rec_hf12", "CORE_rec_hf13", "CORE_rec_hf15", "CORE_rec_ra03",
+		"CORE_rec_ra05", "CORE_rec_rv04", "CORE_rec_tr02", "CORE_rec_tr04"};
+	static const char *const ghouls[] = {"CORE_rec_go01", "CORE_rec_go02", "CORE_rec_go03",
+										 "CORE_rec_go04", "CORE_rec_go05", "CORE_rec_go06"};
+	static const char *const mutants[] = {"CORE_rec_sm01", "CORE_rec_sm02", "CORE_rec_sm03",
+										  "CORE_rec_sm04", "CORE_rec_sm05"};
+	static const char *const deathclaws[] = {"CORE_rec_dc01", "CORE_rec_dc02", "CORE_rec_dc03",
+											 "CORE_rec_dc04"};
+	static const char *const robots[] = {"CORE_rec_robby"};
+	static const char *const dogs[] = {"mp_dg01"};
+	// 0x45b650: the actor's race name (+0x14a2): Deathclaw, Mutant, Dog, Ghoul, RobotHumanoid,
+	// then BOS (sex +0x174: 0 male, else female); anything else an empty list
+	string r = toLowerStr(race);
+	if(r == "deathclaw")
+		return deathclaws;
+	if(r == "mutant" || r == "super_mutant" || r == "supermutant")
+		return mutants;
+	if(r == "dog")
+		return dogs;
+	if(r == "ghoul")
+		return ghouls;
+	if(r == "robot" || r == "humanoid_robot")
+		return robots;
+	if(r == "human" || r == "bos")
+		return female ? CSpan<const char *>(female_list) : CSpan<const char *>(male);
+	return {};
+}
+
+string mpDefaultPortrait(const string &race, bool female) {
+	auto list = retailPortraitList(race, female);
+	return list.empty() ? string() : string(list[0]);
+}
+
+string soldierPortrait(const CustomSoldierDef &s) {
+	return s.portrait.empty() ? mpDefaultPortrait(s.race, s.actor_proto == "female") : s.portrait;
+}
+
+bool isRetailPortraitChoice(const CustomSoldierDef &s, const string &portrait) {
+	for(const char *p : retailPortraitList(s.race, s.actor_proto == "female"))
+		if(portrait == p)
+			return true;
+	return false;
 }
 
 const MpRaceRules &mpRaceRules(const string &race) {
@@ -237,8 +295,8 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 		XmlNode sk = skills_node.addChild("skill");
 		sk.addAttrib("index", i);
 		sk.addAttrib("name", s_skill_names[i]);
-		sk.addAttrib("value",
-					 clamp(s.skills[i], CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill));
+		sk.addAttrib("value", clamp(s.skills[i], CustomSoldierDef::kMinSkill,
+									CustomSoldierDef::kMaxSkill));
 	}
 
 	if(!s.traits.empty()) {
@@ -292,6 +350,8 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 		root.addAttrib("perk_points", s.perk_points);
 	if(s.levels_since_perk != 1)
 		root.addAttrib("levels_since_perk", s.levels_since_perk);
+	if(!s.portrait.empty())
+		root.addAttrib("portrait", doc.own(s.portrait));
 	if(s.explicit_hands)
 		root.addAttrib("hands", doc.own(format("% %", s.hands[0], s.hands[1])));
 	if(!s.colors.empty())
@@ -361,6 +421,7 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 		loaded.race = string(a);
 	if(auto a = root.tryAttrib("actor_proto"))
 		loaded.actor_proto = string(a);
+	loaded.portrait = root.tryAttrib("portrait", "");
 
 	if(CXmlNode special_node = root.child("special")) {
 		for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
@@ -370,6 +431,7 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 		}
 	}
 
+	bool skill_read[CustomSoldierDef::kNumSkills] = {};
 	if(CXmlNode skills_node = root.child("skills")) {
 		for(CXmlNode sk = skills_node.child("skill"); sk; sk = sk.sibling("skill")) {
 			int idx = sk.attrib<int>("index", -1);
@@ -377,6 +439,7 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 				int val = sk.attrib<int>("value", loaded.skills[idx]);
 				loaded.skills[idx] =
 					clamp(val, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
+				skill_read[idx] = true;
 			}
 		}
 	}
@@ -411,8 +474,33 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 		loaded.ammo_count = clamp(gear_node.attrib<int>("ammo_count", loaded.ammo_count), 0, 999);
 	}
 
+	// ui24: files from before the 18 MP skills (or without a skill entry) get the skill's
+	// SPECIAL formula value with the traits and perks (0x60f320)
+	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
+		if(!skill_read[i])
+			loaded.skills[i] = mpSkillBaseline(loaded, i);
+
 	out = std::move(loaded);
 	return true;
+}
+
+int mpSkillBaseline(const CustomSoldierDef &s, int skill) {
+	SoldierRPG rpg;
+	int *stats[7] = {&rpg.str, &rpg.per, &rpg.end, &rpg.cha, &rpg.intel, &rpg.agi, &rpg.lck};
+	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
+		*stats[i] = s.special[i];
+	rpg.race = s.race;
+	const auto &db = PerkDatabase::instance();
+	for(const auto &id : s.perks) {
+		const PerkDef *perk = db.findPerk(id);
+		rpg.perks.push_back(perk ? perk->name : id);
+	}
+	for(const auto &id : s.traits) {
+		const auto *trait = db.findTrait(id);
+		rpg.traits.push_back(trait ? trait->name : id);
+	}
+	rpg.tag_skills = s.tag_skills;
+	return max(0, retailSkillBaseline(rpg, skill));
 }
 
 void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
@@ -452,6 +540,7 @@ void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
 	encodeInt(sr, s.skill_points);
 	encodeInt(sr, s.perk_points);
 	encodeInt(sr, s.levels_since_perk);
+	sr << s.portrait; // ui24
 }
 
 void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
@@ -512,6 +601,8 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 	s.skill_points = clamp(decodeInt(sr), 0, 100000);
 	s.perk_points = clamp(decodeInt(sr), 0, 50);
 	s.levels_since_perk = clamp(decodeInt(sr), 0, 50);
+	sr >> s.portrait;
+	clampStr(s.portrait, 64);
 	clampStr(s.name, 32);
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);

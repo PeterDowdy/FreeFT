@@ -11,7 +11,11 @@ struct SpriteColors;
 
 struct CustomSoldierDef {
 	static constexpr int kNumSpecial = 7;
-	static constexpr int kNumSkills = 15;
+	// ui24: retail's 18 skills (Actor attributes 44..61, smallGuns .. outdoorsman); the MP
+	// review sheet lists all 18 rows (0x4624c0). FreeFT MP sheets had 15 (no Barter /
+	// Gambling / Outdoorsman); .chr files without them get the SPECIAL formula values.
+	static constexpr int kNumSkills = 18;
+	static constexpr int kNumOldSkills = 15;
 	static constexpr int kMinSpecial = 1;
 	static constexpr int kMaxSpecial = 16; // highest racial maximum (Deathclaw AG)
 	static constexpr int kMinSkill = 0;
@@ -26,7 +30,10 @@ struct CustomSoldierDef {
 	string actor_proto = "male";
 	int special[kNumSpecial] = {5, 5, 5, 5, 5, 5, 5};
 	vector<string> traits;
-	int skills[kNumSkills] = {35, 25, 25, 30, 30, 25, 20, 20, 20, 15, 15, 15, 15, 15, 15};
+	int skills[kNumSkills] = {35, 25, 25, 30, 30, 25, 20, 20, 20, 15, 15, 15, 15, 15, 15, 20, 25, 20};
+	// gui/char portrait (retail Display Name / actor portrait, e.g. CORE_rec_hm01, mp_hm04);
+	// empty: the retail creator's default for the race and sex (mpDefaultPortrait)
+	string portrait;
 	vector<string> perks;
 	string weapon_id = "pistol_9mm";
 	string armour_id = "leather";
@@ -80,6 +87,18 @@ string mpSpecialError(const CustomSoldierDef &);
 const char *specialStatName(int index);
 const char *specialStatShortName(int index);
 const char *skillName(int index);
+// ui24: the retail creator's portrait choices for a race and sex (WCharacter 0x45b650, create
+// mode): tables/male.txt or female.txt for BOS humans, deathclaws.txt, supermutants.txt,
+// dog.txt, ghouls.txt, robots.txt; any other race has none. SP (flags 0x11) and MP (0x51)
+// creators use the same lists. `race`: CustomSoldierDef / retail::raceRules names.
+CSpan<const char *> retailPortraitList(const string &race, bool female);
+// The portrait the creator shows for a character whose portrait is not in the list: the
+// list's first entry (0x45d690: index -1 -> the actor's own if listed, else 0)
+string mpDefaultPortrait(const string &race, bool female);
+// The soldier's portrait: def.portrait, else mpDefaultPortrait
+string soldierPortrait(const CustomSoldierDef &);
+// True if `portrait` is one of the creator's choices for the soldier's race and sex
+bool isRetailPortraitChoice(const CustomSoldierDef &, const string &portrait);
 // Retail character value (BOS.exe 0x607e20, x10 the points): race base + level (XP) term
 int mpCharacterValue(const CustomSoldierDef &s);
 // Points of an actor (the "NNN Pts." under a portrait): trunc((character value 0x607e20 of the
@@ -91,6 +110,9 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s);
 bool loadChrFile(const string &path, CustomSoldierDef &out);
 // Parses a <character> node (the .chr XML format, also used by data/mp_pool.xml)
 bool loadChrNode(CXmlNode, CustomSoldierDef &out);
+// A skill's SPECIAL formula value with the soldier's traits, perks and tags (the value a .chr
+// file without the skill gets)
+int mpSkillBaseline(const CustomSoldierDef &, int skill);
 vector<string> listChrFiles(const string &dir = "data/characters");
 
 // Network form of a soldier (MP squads keep SPECIAL / skills / perks on the server).

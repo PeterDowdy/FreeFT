@@ -220,7 +220,8 @@ string DeathMatchServer::useMpConsumable(int client_id, Actor &actor, int hand, 
 			xs.game_def = *def;
 			xs.has_game_def = true;
 		}
-		xs.game_def.skills[skill] = min(retail::skill_cap, xs.game_def.skills[skill] + gain);
+		// ui24: no 300 cap on a book (0x5c06c0); the stored sheet keeps its 0..300 bound
+		xs.game_def.skills[skill] = min(CustomSoldierDef::kMaxSkill, xs.game_def.skills[skill] + gain);
 		mpLiveSheetFor(actor.ref()); // rebuilt on the new sheet, effects kept
 		sendPcState(client_id);
 		return format("Read %: +% %!", proto.name, gain, SoldierRPG::skillName(skill));

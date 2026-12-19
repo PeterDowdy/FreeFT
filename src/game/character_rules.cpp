@@ -446,9 +446,8 @@ void retailInitSkills(SoldierRPG &rpg) {
 	for(int k = 0; k < retail::num_skills; k++) {
 		bool tagged =
 			std::find(rpg.tag_skills.begin(), rpg.tag_skills.end(), k) != rpg.tag_skills.end();
-		rpg.skills[k] =
-			clamp(retail::skillBase(k, sp) + (tagged ? retail::tag_bonus : 0) + kd[k], 0,
-				  retail::skill_cap);
+		// ui24: no clamp (0x60f320)
+		rpg.skills[k] = retail::skillBase(k, sp) + (tagged ? retail::tag_bonus : 0) + kd[k];
 	}
 }
 
@@ -465,8 +464,7 @@ int retailSkillBaseline(const SoldierRPG &rpg, int skill) {
 	bool tagged =
 		std::find(rpg.tag_skills.begin(), rpg.tag_skills.end(), skill) != rpg.tag_skills.end() ||
 		(skill == (int)unarmed && retailHasTrait(rpg, "Ham Fisted"));
-	return clamp(retail::skillBase(skill, sp) + (tagged ? retail::tag_bonus : 0) + kd[skill], 0,
-				 retail::skill_cap);
+	return retail::skillBase(skill, sp) + (tagged ? retail::tag_bonus : 0) + kd[skill];
 }
 
 void retailRebaseSkills(SoldierRPG &rpg, const int old_special[7]) {
@@ -475,7 +473,7 @@ void retailRebaseSkills(SoldierRPG &rpg, const int old_special[7]) {
 	for(int k = 0; k < retail::num_skills; k++) {
 		int delta = retail::skillBase(k, sp) - retail::skillBase(k, old_special);
 		if(delta != 0)
-			rpg.skills[k] = clamp(rpg.skills[k] + delta, 0, retail::skill_cap);
+			rpg.skills[k] += delta; // ui24: 0x60f320 does not clamp
 	}
 }
 

@@ -581,7 +581,7 @@ bool DeathMatchServer::applyMpLevelUp(CustomSoldierDef &def, int &skill_points, 
 	retailPerkSkillBonus(perk, kd);
 	for(int k = 0; k < retail::num_skills; k++)
 		if(kd[k])
-			rpg.skills[k] = clamp(rpg.skills[k] + kd[k], 0, retail::skill_cap);
+			rpg.skills[k] += kd[k]; // ui24: 0x60f320 does not clamp
 	int *gain = perk == "Gain Strength"		 ? &rpg.str :
 				perk == "Gain Perception"	 ? &rpg.per :
 				perk == "Gain Endurance"	 ? &rpg.end :
@@ -603,7 +603,7 @@ bool DeathMatchServer::applyMpLevelUp(CustomSoldierDef &def, int &skill_points, 
 			if(!isOneOf(k, rpg.tag_skills))
 				best = k;
 		if(best != -1) {
-			rpg.skills[best] = min(retail::skill_cap, rpg.skills[best] + 20);
+			rpg.skills[best] += retail::tag_bonus;
 			rpg.tag_skills.push_back(best);
 		}
 	}

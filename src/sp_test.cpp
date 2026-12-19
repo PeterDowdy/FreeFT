@@ -15,6 +15,8 @@
 #include "game/combat_rules.h"
 #include "game/combat_text.h"
 #include "game/retail_media.h"
+#include "game/retail_effects.h"
+#include "game/armour.h"
 #include "game/retail_placement.h"
 #include "game/retail_campaign.h"
 #include "game/trigger_vm.h"
@@ -1134,6 +1136,40 @@ int testRetailItems(const string &map_name) {
 	Item book = give("zen_and_piloting", ProtoId::other);
 	sp->useRetailItem(actor, book, handled);
 	check(handled && rpg.skills[(int)SkillId::pilot] > pilot, "Pilot book raises Pilot skill");
+
+	// ui24: effective skills are not clamped (0x6088d0 adds the Modifiers, the skill formula
+	// 0x60f320 clamps nothing; only a bought point stops at 300, 0x60a490)
+	{
+		SoldierRPG saved = rpg;
+		struct Host : RetailEffectHost {
+			void adjustHP(int) override {}
+			float random() override { return 0.5f; }
+		} host;
+		ProtoIndex metal = findProto("metal_armour", ProtoId::armour);
+		if(metal.isValid()) {
+			auto &proto = static_cast<const ArmourProto &>(getProto(metal));
+			syncEquipmentEffects(rpg, nullptr, host);
+			int sneak = (int)SkillId::sneak;
+			rpg.skills[sneak] = 10;
+			syncEquipmentEffects(rpg, &proto, host);
+			int worn = rpg.skills[sneak];
+			syncEquipmentEffects(rpg, nullptr, host);
+			check(worn == 10 + proto.effect("sneak") && worn < 0 && rpg.skills[sneak] == 10,
+				  stdFormat("Metal Armour's Sneak %d: 10 %% -> %d %% worn, 10 %% off (no clamp)",
+							proto.effect("sneak"), worn)
+					  .c_str());
+		}
+		// A perk's flat bonus goes past 300 (Gambler +20 on 295 %)
+		rpg.level = max(rpg.level, 30);
+		rpg.pending_perk_points = max(rpg.pending_perk_points, 1);
+		rpg.skills[(int)SkillId::gambling] = 295;
+		if(sp->canChoosePerk("Gambler")) {
+			sp->choosePerk("Gambler");
+			check(rpg.skills[(int)SkillId::gambling] == 315, "Gambler +20 takes Gambling 295 % to 315 %");
+		} else
+			printf("  (Gambler not eligible here; skipped)\n");
+		rpg = saved;
+	}
 
 	// Natural attacks: unarmed progression proto chosen for the soldier
 	check(actor->punchWeapon() && Str(actor->punchWeapon()->id).startsWith("_punch_v"),

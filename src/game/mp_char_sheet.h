@@ -155,4 +155,74 @@ namespace mp_sheet_layout {
 	inline IRect perkInfo() { return IRect(310, 20, 598, 200) + perkChooserPos(); }
 }
 
+// ui24: widget positions of the creator (CharCreate: WCharacter 0x458b40 create mode, SP flags
+// 0x11 = bit 0 + bit 4, MP flags 0x51 = + bit 6), window pixels (800 x 600, back/CharCreate
+// 800 x 472 at (0, 0)). Skill column base +0x1592 = 300, derived base +0x1596 = 0 as on the
+// review sheet; the builders share the review sheet's positions where they do not branch on
+// create mode (plates, SPECIAL labels / drums / ratings, status and derived lines, skill rows,
+// info panel, portrait, sprite, DONE / CANCEL).
+namespace char_create_layout {
+	namespace R = mp_sheet_layout;
+	using R::cancelPos;
+	using R::derived_value_dx;
+	using R::derivedRow;
+	using R::donePos;
+	using R::infoPanel;
+	using R::infoText;
+	using R::infoTitle;
+	using R::platePos;
+	using R::pointsLine;
+	using R::portrait;
+	using R::skill_value_dx;
+	using R::skillRow;
+	using R::skillsTitle;
+	using R::skillTagPos;
+	using R::specialDrumPos;
+	using R::specialLabel;
+	using R::specialRating;
+	using R::sprite;
+	using R::statusLine;
+
+	// 0x45f1e0 (create, +0x11d): splus at (0x87, d - 0x14), sminus at (0x87, d - 8), d = 0x3b +
+	// 0x20 i
+	inline int2 specialPlusPos(int i) { return {135, 39 + 32 * i}; }
+	inline int2 specialMinusPos(int i) { return {135, 51 + 32 * i}; }
+	// name_charPoints (5, 0x114, 0x6b, 0x12d) and its 2 digit spin_large drum at (0x70, 0x116)
+	inline IRect charPointsLabel() { return {5, 276, 107, 301}; }
+	inline int2 charPointsDrumPos() { return {112, 278}; }
+
+	// 0x4624c0 (create): short_tagSkills (base + 0xe6, 0x24, base + 0x119, 0x3f) and the tag
+	// counter drum at (base + 0xbf, 0x28), where the review sheet has the skill points
+	inline IRect tagsLabel() { return R::skillPointsLabel(); }
+	inline int2 tagsDrumPos() { return R::skillPointsDrumPos(); }
+
+	// 0x463e40 (create mode instead of the 0x464b30 tabs): name_otraits (0x2d, 0x13d, 0x109,
+	// 0x158); 16 trait rows, 8 per column, y = 0x15a + 13 r: text (x0, y, x0 + 0x6e, y + 12) with
+	// x0 0x23 / 0xa0, tag lamp at (6 / 0x117, y + 1)
+	inline IRect traitsTitle() { return {45, 317, 265, 344}; }
+	inline IRect traitRow(int i) {
+		int x0 = i < 8 ? 35 : 160, y = 346 + 13 * (i % 8);
+		return {x0, y, x0 + 110, y + 12};
+	}
+	inline int2 traitLampPos(int i) { return {i < 8 ? 6 : 279, 347 + 13 * (i % 8)}; }
+
+	// 0x45ba70 (create): portrait ArrowL / ArrowR at (0x26c, 100) / (0x2f0, 100) (0x45ecb0 /
+	// 0x45ed80), the sprite's at (0x26c, 0xe1) / (0x2f0, 0xe1)
+	inline int2 portraitArrowLPos() { return {620, 100}; }
+	inline int2 portraitArrowRPos() { return {752, 100}; }
+	inline int2 spriteArrowLPos() { return R::arrowLPos(); }
+	inline int2 spriteArrowRPos() { return R::arrowRPos(); }
+	// HAIR / SKIN / OTHER: WPullDownColorList (0x28a, 0x11d + 0x1f i, 0x2a0, 0x137 + 0x1f i)
+	// and its charCreate_color* label (0x2a9, 0x11d + 0x1f i, 0x30d, 0x133 + 0x1f i)
+	inline IRect colorPicker(int i) { return {650, 285 + 31 * i, 672, 311 + 31 * i}; }
+	inline IRect colorLabel(int i) { return {681, 285 + 31 * i, 781, 307 + 31 * i}; }
+	// Tough Guy check box (bit 4, not MP): btn/check at (0x280, 400) (0x65c780); its
+	// option_toughGuy label 10 px right of the box, as high as the box
+	inline int2 toughGuyPos() { return {640, 400}; }
+	inline IRect toughGuyLabel(int2 box_size) {
+		int x = toughGuyPos().x + box_size.x + 10;
+		return {x, toughGuyPos().y, x + 140, toughGuyPos().y + box_size.y};
+	}
+}
+
 }

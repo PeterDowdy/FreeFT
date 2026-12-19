@@ -3146,6 +3146,8 @@ void DeathMatchServer::receiveSoldierDefs(int client_id, MemoryStream &sr) {
 		}
 		// Kit stack counts and values come from the pool too (unit cost 0x4d8230)
 		mpApplyKitStacks(def);
+		// ui24: the portrait is a retail creator choice or a premade's own
+		def.portrait = premade && def.portrait.empty() ? premade->portrait : mpValidPortrait(def);
 		if(!m_options.custom_chars && !premade && !mpPremadePool().empty()) {
 			sendSystemMessage(client_id,
 							  "Custom characters are not allowed on this server; pick premade "

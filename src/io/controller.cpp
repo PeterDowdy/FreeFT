@@ -9347,9 +9347,9 @@ namespace {
 		return out;
 	}
 
-	// The retail sheet's view of an MP soldier (mp12): the game sheet's SPECIAL, 15 skills,
-	// traits, perks and tags; Barter / Gambling / Outdoorsman (not in MP sheets) at their
-	// SPECIAL baselines (r5_mpA2_view: Malice CH 1 -> Barter 4 %, LK 4 -> Gambling 20 %)
+	// The retail sheet's view of an MP soldier (mp12): the game sheet's SPECIAL, 18 skills (ui24:
+	// Barter / Gambling / Outdoorsman are in MP sheets; r5_mpA2_view: Malice CH 1 -> Barter 4 %,
+	// LK 4 -> Gambling 20 %), traits, perks and tags
 	SoldierRPG mpSheetRPG(const CustomSoldierDef &def, int level, int xp, int skill_points,
 						  int perk_points) {
 		SoldierRPG rpg;
@@ -9920,7 +9920,7 @@ void Controller::drawCharSheetModal(Canvas2D &canvas) const {
 	for(int i = 0; i < count; i++) {
 		FRect row = charSheetSkillRowRect(panel, i, count);
 		bool hovered = pointInRect(mpos, row);
-		// MP sheets raise the 15 MP skills only, at skillPointCost (0x60fbc3)
+		// MP sheets raise all 18 skills, at skillPointCost (0x60fbc3)
 		bool can_spend = dmc ? !preview && i < CustomSoldierDef::kNumSkills &&
 								   rpg->skill_points >= retail::skillPointCost(rpg->skills[i])
 							 : rpg->skill_points > 0;

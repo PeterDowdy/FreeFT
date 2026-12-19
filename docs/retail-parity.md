@@ -50,9 +50,7 @@ The full catalogue of retail systems and the per-pass notes are kept outside thi
 
 ### Open at the time of writing
 
-| Area | Difference | Retail source |
-|---|---|---|
-| Multiplayer | The MP review sheet lists 15 skills: FreeFT's multiplayer character has no Barter, Gambling or Outdoorsman (retail lists 18 rows), and no portrait, so the portrait well shows only the Pts. line. | 0x4624c0, 0x45ba70 |
+None.
 
 ### FreeFT's own formats and tools
 
