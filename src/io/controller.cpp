@@ -4276,10 +4276,15 @@ void Controller::onInput(const InputEvent &event) {
 			return;
 		}
 		if(event.keyDown(InputKey::enter) || event.keyDown(InputKey::kp_enter)) {
-			// Retail Say: (whisper, ') has an empty name box and its lines reached nobody,
-			// not even the sender (retail5 R5.6): the whisper bar sends nothing
-			if(m_mp_chat_mode == 2)
+			// Retail Say: (whisper, '): the text is spoken over the player's current unit
+			// (0x46a0b0 sends 0x12e with its handle), seen by whoever's view shows that unit
+			// (retail6 R6.6; mpSayShow). It is not a chat line.
+			if(m_mp_chat_mode == 2) {
+				const Actor *speaker = getActor();
+				if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode); dm && !m_mp_chat_buf.empty())
+					dm->sendSay(speaker ? speaker->ref() : EntityRef(), m_mp_chat_buf);
 				m_mp_chat_buf.clear();
+			}
 			if(!m_mp_chat_buf.empty()) {
 				// The Team: channel goes through the server's /t command
 				static const char *const s_prefix[3] = {"", "/t ", ""};

@@ -4754,6 +4754,78 @@ static void testAi16SentryKickFlags() {
 	CHECK(!aiReactionFireReady(0.5f) && aiReactionFireReady(0.51f));
 	CHECK(!aiReactionFireArms(aiReactionFireReady(0.4f), 11.0f, 10.0f));
 	g_passed++; printf("  PASS\n"); }
+static void testMp15NetConfigSayRaces() {
+	printf("testMp15NetConfigSayRaces\n");
+	// Network Configuration rows (R6.3): the game type line is the mission folder
+	CHECK(mpServerTypeLine("Assault/Uphill Battle.xml") == "Assault");
+	CHECK(mpServerTypeLine("CTF/All your flag are belong to us.xml") == "CTF");
+	CHECK(mpServerTypeLine("Skirmish/Junkyard.xml") == "Skirmish");
+	CHECK(mpServerTypeLine("").empty());
+	// The list refreshes by itself and drops servers that stop answering
+	CHECK(!mpServerExpired(10.0, 10.0 + mp_server_probe_time * 2));
+	CHECK(mpServerExpired(10.0, 10.0 + mp_server_expire_time + 0.1));
+	CHECK(mp_server_expire_time > mp_server_probe_time * 3);
+	// Join refusals: the retail errors/network.txt lines
+	CHECK(mpRefusedText(net::RefuseReason::wrong_password) == "Password was not correct");
+	CHECK(mpRefusedText(net::RefuseReason::server_full) ==
+		  "The game is not accepting any new players");
+	CHECK(mpRefusedText(net::RefuseReason::banned) == "Could not be added to the game");
+	CHECK(mpConnectFailedText() == "A connection to the game failed");
+	// Server passwords end to end: the config keeps it, a status chunk flags it
+	{
+		net::ServerStatusChunk chunk;
+		chunk.game_mode = GameModeId::death_match;
+		chunk.server_name = "aAlpha";
+		chunk.map_name = "Assault/Uphill Battle.xml";
+		chunk.is_passworded = true;
+		chunk.num_players = 1;
+		chunk.max_players = 16;
+		auto saver = memorySaver();
+		chunk.save(saver);
+		auto loader = memoryLoader(saver.data());
+		net::ServerStatusChunk got;
+		got.load(loader);
+		CHECK(got.is_passworded && got.server_name == "aAlpha" && got.max_players == 16 &&
+			  mpServerTypeLine(got.map_name) == "Assault");
+	}
+	// Say: (0x12e): a unit the view shows gets the label, a hidden unit nothing, an unknown
+	// unit a chat line
+	CHECK(mpSayShow(true, true) == MpSayShow::label);
+	CHECK(mpSayShow(true, false) == MpSayShow::nothing);
+	CHECK(mpSayShow(false, false) == MpSayShow::chat_line);
+	// MP CharCreate per race = FINDINGS round 1 item 15 (start, min, max, pool = start + 5,
+	// value, perk rate)
+	struct Row {
+		const char *race;
+		int start[7], min[7], max[7], pool, value, perk_rate;
+	};
+	const Row rows[] = {
+		{"human", {5, 5, 5, 5, 5, 5, 5}, {1, 1, 1, 1, 1, 1, 1}, {10, 10, 10, 10, 10, 10, 10}, 40, 100, 3},
+		{"mutant", {8, 5, 6, 5, 3, 3, 5}, {5, 1, 4, 1, 1, 1, 1}, {13, 10, 12, 8, 8, 8, 10}, 40, 500, 4},
+		{"deathclaw", {8, 7, 5, 1, 1, 9, 4}, {6, 5, 1, 1, 1, 6, 1}, {14, 12, 13, 3, 4, 16, 10}, 40, 400, 4},
+		{"ghoul", {3, 8, 5, 4, 6, 4, 7}, {1, 4, 1, 1, 2, 1, 5}, {6, 14, 10, 9, 13, 8, 13}, 42, 100, 4},
+		{"robot", {7, 7, 7, 1, 5, 5, 5}, {7, 7, 7, 1, 1, 1, 5}, {12, 12, 12, 1, 12, 12, 5}, 42, 2000, 99},
+		{"dog", {3, 7, 3, 3, 2, 7, 5}, {1, 4, 1, 1, 1, 1, 1}, {7, 14, 6, 5, 3, 15, 10}, 35, 25, 2},
+	};
+	for(const auto &row : rows) {
+		const auto &mp = mpRaceRules(row.race);
+		const auto &rr = retail::raceRules(row.race);
+		int start_sum = 0;
+		for(int i = 0; i < 7; i++) {
+			CHECK(mp.start[i] == row.start[i] && mp.min[i] == row.min[i] && mp.max[i] == row.max[i]);
+			CHECK(rr.stat_median[i] == row.start[i] && rr.stat_min[i] == row.min[i] &&
+				  rr.stat_max[i] == row.max[i]);
+			start_sum += row.start[i];
+		}
+		CHECK(mp.pool == row.pool && start_sum + 5 == row.pool);
+		CHECK(mp.value == row.value && rr.perk_rate == row.perk_rate);
+		CustomSoldierDef def;
+		def.race = row.race;
+		CHECK(mpCharacterValue(def) / 10 == row.value); // the portrait's "N Pts."
+	}
+	g_passed++;
+	printf("  PASS\n");
+}
 
 int main() {
 	printf("Running FreeFT unit tests...\n");
@@ -4838,6 +4910,7 @@ int main() {
 	testAi15AttackCheckHandSwap();
 	testMp14ConnectingGate();
 	testAi16SentryKickFlags();
+	testMp15NetConfigSayRaces();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

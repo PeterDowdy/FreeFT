@@ -50,6 +50,8 @@ class WorldViewer {
 	const FBox refBBox(ObjectRef) const;
 	const Tile *refTile(ObjectRef) const;
 	const Entity *refEntity(EntityRef) const;
+	// The entity is drawn as itself (not hidden, not a last-seen shadow)
+	bool isEntityShown(EntityRef) const;
 	const Entity *refEntity(int index) const; //TODO: meh
 
 	//TODO: make it impossible to reference shadows? (only getting their type & bbox)

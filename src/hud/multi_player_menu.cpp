@@ -4,6 +4,7 @@
 #include "hud/multi_player_menu.h"
 
 #include "game/mp_options.h"
+#include "game/mp_screens.h"
 #include "gfx/drawing.h"
 #include "hud/edit_box.h"
 #include "hud/grid.h"
@@ -129,6 +130,25 @@ namespace {
 	};
 }
 
+// Draws the menu's popups after its children (the list and the plates stay visible behind the
+// JOIN password box and the error box, r6_mpB_pwprompt / r6_mpB_wrongpw)
+class MultiPlayerMenu::PopupOverlay : public HudWidget {
+  public:
+	PopupOverlay(const MultiPlayerMenu *menu) : HudWidget(FRect(0, 0, 1, 1)), m_menu(menu) {}
+
+  protected:
+	void onDraw(Canvas2D &out) const override {
+		// The parent's children are drawn translated by its rect; the popups use window
+		// coordinates
+		float2 o = m_menu->rect().min();
+		out.pushViewMatrix();
+		out.mulViewMatrix(translation(-o.x, -o.y, 0.0f));
+		m_menu->drawPopups(out);
+		out.popViewMatrix();
+	}
+	const MultiPlayerMenu *m_menu;
+};
+
 enum ButtonType {
 	button_close,
 	button_up,
@@ -221,6 +241,7 @@ MultiPlayerMenu::MultiPlayerMenu(const FRect &rect, int2 window_size)
 
 	for(auto &button : m_buttons)
 		attach(button);
+	attach(make_shared<PopupOverlay>(this));
 
 	m_client.reset(new net::Client());
 }
@@ -230,6 +251,10 @@ MultiPlayerMenu::~MultiPlayerMenu() = default;
 float MultiPlayerMenu::backAlpha() const { return alpha() * 0.6f; }
 
 bool MultiPlayerMenu::onInput(const InputEvent &event) {
+	if(m_error_box) {
+		m_error_box->handleInput(event);
+		return true;
+	}
 	if(m_join_prompt) {
 		m_join_prompt->handleInput(event);
 		return true;
@@ -257,7 +282,8 @@ bool MultiPlayerMenu::onInput(const InputEvent &event) {
 bool MultiPlayerMenu::textFieldAt(float2 pos) const {
 	if(m_mp_equip)
 		return false;
-	for(const HudWidget *dialog : {(const HudWidget *)m_join_prompt.get(),
+	for(const HudWidget *dialog : {(const HudWidget *)m_error_box.get(),
+								   (const HudWidget *)m_join_prompt.get(),
 								   (const HudWidget *)m_host_setup.get(),
 								   (const HudWidget *)m_squad_builder.get()})
 		if(dialog)
@@ -317,9 +343,9 @@ void MultiPlayerMenu::hostLocalServer() {
 void MultiPlayerMenu::openHostSetup() {
 	setMenuControlsVisible(false);
 	// Full-window layer: CreateServer.zar then server_options.zar, centred
+	// R6.3: the HOST box does not keep the password of the previous HOST
 	m_host_setup = make_shared<HostSetupDialog>(FRect(float2(m_window_size)), m_window_size,
-												m_nick_name->text(),
-												m_password ? m_password->text() : string());
+												m_nick_name->text(), string());
 	m_host_setup->layout();
 }
 
@@ -402,26 +428,27 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 		   !m_direct_address->text().empty()) {
 			// Retail Optional Server IP: JOIN goes there when no listed server is picked
 			Address address = parseDirectAddress(m_direct_address->text());
+			bool passworded = false;
+			for(const auto &server : m_servers)
+				if(address.isValid() && server.address == address && server.is_passworded)
+					passworded = true;
 			if(!address.isValid())
 				setMessage("Invalid server address (use host[:port])", s_error_color);
+			else if(passworded) // a listed padlocked server asks for its password here too
+				openJoinPrompt(address);
 			else
 				connectToAddress(address);
 		}
 		if(event.source == m_buttons[button_connect] && m_client) {
 			if(m_grid->selectedRow() != -1) {
 				const auto &server = m_servers[m_grid->selectedRow()];
-				if(server.is_passworded && m_password->text().empty()) {
-					// Retail JOIN dialog: "Requires Password:"
-					m_join_address = server.address;
-					setMenuControlsVisible(false);
-					FRect dlg_rect(float2(420, 90));
-					dlg_rect += float2(m_window_size) * 0.5f - dlg_rect.size() * 0.5f;
-					m_join_prompt = make_shared<HudPromptDialog>(
-						dlg_rect, m_window_size, "JOIN", "Requires Password:",
-						net::limits::max_password_size);
-					m_join_prompt->layout();
-				} else
+				// R6.3: JOIN on a padlocked server always asks "Requires Password:"
+				if(server.is_passworded)
+					openJoinPrompt(server.address);
+				else {
+					m_password->setText(string());
 					connectToAddress(server.address);
+				}
 			}
 		}
 		if(event.source == m_buttons[button_host] && m_client) {
@@ -446,6 +473,24 @@ bool MultiPlayerMenu::onEvent(const HudEvent &event) {
 	}
 
 	return false;
+}
+
+void MultiPlayerMenu::openJoinPrompt(const Address &address) {
+	m_join_address = address;
+	// r6_mpB_pwprompt: input_single.zar at (250,251) of the 800x600 frame
+	m_join_prompt = make_shared<HudPromptDialog>(
+		FRect(float2(m_window_size)), targetRect().min() + float2(250, 251),
+		locale::get("multiplayerJoinTitle", "JOIN"),
+		locale::get("multiplayerJoinPassword", "Requires Password:"),
+		net::limits::max_password_size);
+	m_join_prompt->layout();
+}
+
+void MultiPlayerMenu::openErrorBox(const string &message) {
+	// r6_mpB_wrongpw: Error.zar at (199,214) of the 800x600 frame
+	m_error_box = make_shared<HudErrorBox>(FRect(float2(m_window_size)),
+										   targetRect().min() + float2(199, 214), message);
+	m_error_box->layout();
 }
 
 void MultiPlayerMenu::connectToAddress(const Address &address, bool as_host) {
@@ -473,11 +518,15 @@ void MultiPlayerMenu::connectToAddress(const Address &address, bool as_host) {
 
 void MultiPlayerMenu::onUpdate(double time_diff) {
 	HudLayer::onUpdate(time_diff);
+	if(m_error_box) {
+		m_error_box->update(time_diff);
+		if(!m_error_box->isVisible() && !m_error_box->isShowing())
+			m_error_box.reset();
+	}
 	if(m_join_prompt) {
 		m_join_prompt->update(time_diff);
 		if(!m_join_prompt->isVisible() && !m_join_prompt->isShowing()) {
 			PHudPromptDialog dlg = std::move(m_join_prompt);
-			setMenuControlsVisible(true);
 			if(dlg->accepted()) {
 				m_password->setText(dlg->text());
 				connectToAddress(m_join_address);
@@ -538,11 +587,11 @@ void MultiPlayerMenu::onUpdate(double time_diff) {
 		if(m_client->mode() == Client::Mode::waiting_for_world_update) {
 			m_waiting_to_connect = false;
 		} else if(m_client->mode() == Client::Mode::refused) {
-			setMessage(format("Connection refused: %", describe(m_client->refuseReason())),
-					   s_error_color);
+			// R6.3: a wrong password gives "Password was not correct" with OK
+			openErrorBox(game::mpRefusedText(m_client->refuseReason()));
 			m_waiting_to_connect = false;
 		} else if(getTime() - m_last_connect_time > 5.0) {
-			setMessage("Error while connecting to server...", s_error_color);
+			openErrorBox(game::mpConnectFailedText());
 			m_waiting_to_connect = false;
 		}
 	}
@@ -585,9 +634,28 @@ void MultiPlayerMenu::updateLobbyData() {
 	return;
 #endif
 
+	// R6.3: no refresh button; a server appears (and goes) by itself. FreeFT asks the lobby and
+	// the LAN again every mp_server_probe_time and drops servers that stopped answering.
+	if(m_last_refresh_time >= 0.0 && getTime() - m_last_refresh_time > game::mp_server_probe_time)
+		m_please_refresh = true;
+	if(!m_servers.empty()) {
+		double now = getTime();
+		int sel = m_grid->selectedRow();
+		Address sel_address = m_servers.inRange(sel) ? m_servers[sel].address : Address();
+		int count = (int)m_servers.size();
+		m_servers.erase(std::remove_if(m_servers.begin(), m_servers.end(),
+									   [&](const ServerInfo &info) {
+										   return game::mpServerExpired(info.last_seen, now);
+									   }),
+						m_servers.end());
+		if((int)m_servers.size() != count) {
+			updateGrid();
+			for(int n = 0; n < (int)m_servers.size(); n++)
+				if(sel_address.isValid() && m_servers[n].address == sel_address)
+					m_grid->selectRow(n);
+		}
+	}
 	if(m_please_refresh && getTime() - m_last_refresh_time > 1.0) {
-		m_servers.clear();
-		updateGrid();
 		m_client->requestLobbyData();
 		m_client->sendLanProbe();
 		m_last_refresh_time = getTime();
@@ -661,6 +729,11 @@ void MultiPlayerMenu::updateLobbyData() {
 			}
 		}
 
+		double now = getTime();
+		for(auto &existing : m_servers)
+			for(const auto &entry : incoming)
+				if(isSameServer(existing, entry.first))
+					existing.last_seen = now;
 		updateGrid();
 		if(sel_address.isValid()) {
 			for(int n = 0; n < (int)m_servers.size(); n++)
@@ -673,7 +746,6 @@ void MultiPlayerMenu::updateLobbyData() {
 	if(m_client->pollLanResponses(lan_data) && !lan_data.empty()) {
 		m_waiting_for_refresh = false;
 		mergeServers(lan_data, false);
-		setMessage(format("Found % LAN server(s)", (int)m_servers.size()), ColorId::white);
 	}
 
 	vector<ServerStatusChunk> new_data;
@@ -707,6 +779,8 @@ void MultiPlayerMenu::updateGrid() {
 		m_grid->addRow(n);
 		for(int c = 0; c < m_grid->numColumns(); c++)
 			m_grid->setCell(n, c, cellText(n, c));
+		m_grid->setRowExtra(n, game::mpServerTypeLine(m_servers[n].map_name),
+							m_servers[n].is_passworded);
 	}
 }
 
@@ -733,7 +807,7 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 	label(389, 381, "multiplayerOptionalIP", "Optional Server IP:");
 
 	// Only errors are shown (in the list CRT); retail has no status line for scans / progress
-	if(!m_squad_builder && !m_host_setup && !m_join_prompt && !m_message.empty() &&
+	if(!m_squad_builder && !m_host_setup && !m_join_prompt && !m_error_box && !m_message.empty() &&
 	   m_message_color == s_error_color) {
 		double msg_time = getTime() - m_message_time;
 		if(msg_time < 5.0) {
@@ -752,8 +826,13 @@ void MultiPlayerMenu::onDraw(Canvas2D &out) const {
 		m_mp_equip->draw(out);
 	if(m_host_setup)
 		m_host_setup->draw(out);
+}
+
+void MultiPlayerMenu::drawPopups(Canvas2D &out) const {
 	if(m_join_prompt)
 		m_join_prompt->draw(out);
+	if(m_error_box)
+		m_error_box->draw(out);
 }
 
 const string MultiPlayerMenu::cellText(int server_id, int col_id) const {

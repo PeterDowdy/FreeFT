@@ -23,6 +23,7 @@
 #include <fwk/gfx/canvas_2d.h>
 #include "game/combat_text.h"
 #include "game/death_match.h"
+#include "game/mp_screens.h"
 #include "hud/main_panel.h"
 #include <fwk/gfx/font.h>
 #include <map>
@@ -281,6 +282,29 @@ void Controller::updateRetailCombatText(double time_diff) {
 		popup.is_bark = p.is_bark;
 		m_combat_popups.push_back(std::move(popup));
 	}
+	if(auto *dm = dynamic_cast<DeathMatch *>(m_game_mode)) {
+		// MP Say: floating text over the speaker's unit in the speaker's colour (retail
+		// 0x4776e0 -> 0x4a0420: the lifetime of all floating text, one text per unit)
+		// Slot = the speaker's place in the player list, as the lobby colours it
+		vector<GameClientStats> stats;
+		if(auto *gmc = dynamic_cast<GameModeClient *>(m_game_mode))
+			stats = gmc->stats();
+		for(auto &say : dm->drainSayEvents()) {
+			int slot = 0;
+			for(int i = 0; i < (int)stats.size(); i++)
+				if(stats[i].client_id == say.client_id)
+					slot = i;
+			eraseIf(m_combat_popups,
+					[&](const CombatPopup &old) { return old.target == say.speaker; });
+			CombatPopup popup;
+			popup.target = say.speaker;
+			popup.text = m_config.language_filter ? combat_text::filterLanguage(say.text) :
+													std::move(say.text);
+			popup.is_say = true;
+			popup.color = mpPlayerColor(slot);
+			m_combat_popups.push_back(std::move(popup));
+		}
+	}
 	for(auto &p : m_combat_popups)
 		p.age += float(time_diff);
 	eraseIf(m_combat_popups, [&](const CombatPopup &p) {
@@ -307,13 +331,17 @@ void Controller::drawCombatPopups(Canvas2D &canvas) const {
 		const Actor *a = m_world->refEntity<Actor>(p.target);
 		if(!a)
 			continue;
+		// A Say: shows only while this view draws the speaker (mpSayShow)
+		if(p.is_say &&
+		   mpSayShow(true, m_viewer.isEntityShown(p.target)) != MpSayShow::label)
+			continue;
 		FBox bbox = a->boundingBox();
 		float3 top((bbox.x() + bbox.ex()) * 0.5f, bbox.ey(), (bbox.z() + bbox.ez()) * 0.5f);
 		float2 pos = worldToViewport(top);
 		int line = stack[p.target.index()]++;
 		pos.y -= 14.0f + float(line) * line_h;
 		// Retail colours (0x8be1c8 / 0x8be1cc): taunts and speech white, combat popups red
-		Color col = p.is_bark ? Color(255, 255, 255) : Color(255, 0, 0);
+		Color col = p.is_say ? Color(p.color) : p.is_bark ? Color(255, 255, 255) : Color(255, 0, 0);
 		FRect rect(pos.x - 200.0f, pos.y - 10.0f, pos.x + 200.0f, pos.y + 10.0f);
 		if(!retail_font) // the TTF fallback has no outline glyphs: draw one
 			for(int dy = -1; dy <= 1; dy++)
