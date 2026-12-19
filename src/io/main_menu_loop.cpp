@@ -1036,19 +1036,18 @@ class CharCreateDialog : public ui::Window {
 			   i == 1 ? game::retailSkinColors() :
 						game::retailOtherColors();
 	}
-	static constexpr int color_row_height = 14;
-	// Open list: gui/misc/drop_down panel (140 wide) under the picker; the retail panel is
-	// 140x300, here it is cut to the entries and kept on the 800x600 screen
+	static constexpr int color_row_height = 10;
+	// Open list (r4_cc_hair / r4_cc_skin): the whole gui/misc/drop_down panel (140x300) 5 px
+	// under the picker at x 650, cut by the screen bottom; the black list holds a 112x6 bar per
+	// colour (x 664, first at panel top + 12, one every 10 px), no text, no highlight
 	IRect colorListRect() const {
-		int count = colorTable(m_open_picker).size();
-		int h = count * color_row_height + 24;
-		int y = min(colorPickerRect(m_open_picker).ey() + 4, 600 - h - 2);
-		return IRect(650, y, 790, y + h);
+		int y = colorPickerRect(m_open_picker).ey() + 5;
+		return IRect(650, y, 790, y + 300);
 	}
 	IRect colorRowRect(int r) const {
 		IRect list = colorListRect();
-		int y = list.y() + 12 + r * color_row_height;
-		return IRect(list.x() + 12, y, list.ex() - 12, y + color_row_height);
+		int y = list.y() + 10 + r * color_row_height;
+		return IRect(list.x() + 9, y, list.ex() - 9, y + color_row_height);
 	}
 	void layoutColorRows() {
 		int count = m_open_picker < 0 ? 0 : colorTable(m_open_picker).size();
@@ -1680,25 +1679,16 @@ class CharCreateDialog : public ui::Window {
 			return;
 		IRect list = colorListRect();
 		if(auto tex = res::getGuiTexture("misc/drop_down")) {
-			// top and bottom halves of the 140x300 panel (keeps the corner bolts)
-			float2 ts(tex->size2D());
-			float half = float(list.height()) * 0.5f;
 			out.setMaterial({tex, ColorId::white, SimpleBlendingMode::normal});
-			out.addFilledRect(FRect(float2(list.x(), list.y()), float2(list.ex(), list.y() + half)),
-							  FRect(0, 0, 1, half / ts.y));
-			out.addFilledRect(FRect(float2(list.x(), list.y() + half), float2(list.ex(), list.ey())),
-							  FRect(0, 1 - half / ts.y, 1, 1));
+			out.addFilledRect(FRect(float2(list.min()), float2(list.min() + tex->size2D())));
 			out.setMaterial({});
 		} else {
 			drawWindow(out, list, WindowStyle::gui_dark, 3);
 		}
 		auto table = colorTable(m_open_picker);
-		int current = m_color_idx[m_open_picker];
 		for(int r = 0; r < table.size(); r++) {
-			FRect row(colorRowRect(r));
-			if(r == current || m_color_rows[r]->isMouseOver())
-				out.addFilledRect(row, FColor(0.91f, 0.77f, 0.41f));
-			out.addFilledRect(FRect(row.min() + float2(2, 2), row.max() - float2(2, 2)), table[r].swatch());
+			float2 bar(list.x() + 14, list.y() + 12 + r * color_row_height);
+			out.addFilledRect(FRect(bar, bar + float2(112, 6)), table[r].swatch());
 		}
 	}
 
