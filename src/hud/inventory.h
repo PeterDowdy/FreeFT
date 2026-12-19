@@ -81,7 +81,7 @@ class HudInventory : public HudLayer {
 	FRect crtRect() const;
 	bool matchesFilter(const Item &item) const;
 	bool performWeaponSwap();
-	bool equipToSecondarySlot(const Item &weapon_item);
+	bool moveToHand(const Item &item, int count, int hand, int from_hand);
 	void cancelDrag();
 
 	int m_row_offset, m_max_row_offset;
@@ -92,6 +92,7 @@ class HudInventory : public HudLayer {
 	bool m_dragging = false;
 	HudItemButton *m_drag_source_btn = nullptr;
 	bool m_drag_from_armour = false;
+	int m_drag_from_hand = -1;
 	Item m_drag_item;
 	float2 m_drag_start_pos;
 	float2 m_drag_cur_pos;

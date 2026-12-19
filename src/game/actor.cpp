@@ -546,7 +546,8 @@ bool Actor::canEquipItem(const Item &item) const {
 	else if(item.type() == ItemType::ammo)
 		return m_inventory.weapon().proto().ammo_class_id == Ammo(item).classId();
 
-	return false;
+	// Any other item can be held in a hand (kits, stimpaks, books, ...)
+	return item.type() == ItemType::other && !item.isDummy();
 }
 
 bool Actor::canChangeStance() const { return m_proto.canChangeStance(); }
@@ -1240,7 +1241,7 @@ void Actor::onAttackMiss(bool is_pellet) {
 	if(fr.drop_weapon)
 		dropped = dropEquippedWeapon(false);
 	if(fr.weapon_jam)
-		dropEquippedWeapon(true); // FreeFT has no item condition: the weapon is ruined
+		breakEquippedWeapon(); // "damaging his weapon": the weapon becomes Broken
 	combat_text::reportCriticalMiss(this, target_actor, fr, dropped);
 
 	if(fr.lose_ammo && uses_ammo && m_inventory.ammo().count > 0)

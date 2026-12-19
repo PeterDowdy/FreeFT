@@ -1702,41 +1702,64 @@ bool Controller::consumeSkipSyncOnMapSwitch() {
 	return out;
 }
 
+// Retail swapHands (U, BOS.exe 0x477cd0): the active hand index toggles; the items stay in
+// their hands. No AP (retail lab: U left the AP LEDs unchanged).
 void Controller::trySwapActiveWeapon(Actor *actor) {
-	if(!actor)
+	if(!actor || actor->isDead())
 		return;
+	if(auto *sp = singlePlayerMode(); sp && sp->isEnemyTurn())
+		return;
+	int hand = 1 - actor->inventory().activeHand();
+	if(singlePlayerMode()) { // applies at once, also on the (paused) inventory screen
+		const_cast<ActorInventory &>(actor->inventory()).setActiveHand(hand);
+		actor->replicate();
+		return;
+	}
+	m_world->sendOrder(EquipItemOrder::selectHand(hand), actor->ref());
+}
+
+// The item in a hand is used: skill kits and lockpicks start their skill's targeting (retail
+// "USE ON"), books / chems / stimpaks / traps are used by the soldier (from the hand stack, which
+// refills from the backpack when it runs out).
+void Controller::useHandItem(Actor *actor, int hand) {
 	auto *sp = singlePlayerMode();
-	float swap_ap_cost = 0.0f;
-	if(sp) {
-		const SoldierRPG *rpg = sp->soldierRPGForEntity(actor->ref());
-		CombatMode cm = sp->combatMode();
-		// Retail `equip` 2 AP is charged in CTB as well as TB (catalogue row 41).
-		if(cm != CombatMode::real_time) {
-			swap_ap_cost = 2.0f;
-			if(rpg) {
-				for(const auto &perk : rpg->perks) {
-					if(perk == "Quick Pockets") {
-						swap_ap_cost = 1.0f;
-						break;
-					}
-				}
-			}
-			if(rpg && rpg->ap < swap_ap_cost) {
-				showHudNotification(
-					stdFormat("Not enough AP to swap weapon (%.0f AP)", swap_ap_cost));
-				return;
-			}
+	if(!sp || !actor || actor->isDead() || hand < 0 || hand >= ActorInventory::num_hands)
+		return;
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	if(inv.handEmpty(hand))
+		return;
+	Item item = inv.handItem(hand);
+	if(item.type() == ItemType::weapon)
+		return;
+	if(item.type() == ItemType::other) {
+		auto &proto = static_cast<const OtherItemProto &>(item.proto());
+		// Skilldex rows: 1 lockpick, 4 firstAid, 5 doctor, 7 repair
+		int row = proto.skill_use == "firstAid" ? 4 :
+				  proto.skill_use == "doctor"	? 5 :
+				  proto.skill_use == "repair"	? 7 :
+				  proto.category == "lockpick"	? 1 :
+												  -1;
+		if(row != -1) {
+			beginSkilldexSkill(row);
+			return;
 		}
 	}
-	auto &inv = const_cast<ActorInventory &>(actor->inventory());
-	if(inv.swapWeapons()) {
-		if(sp && swap_ap_cost > 0.0f)
-			sp->spendAP(swap_ap_cost, false);
-		const Weapon &w = inv.weapon();
-		string wname = w.name().empty() ? w.id() : w.name();
-		showHudNotification(stdFormat("Swapped weapon: %s", wname.c_str()));
-	} else {
-		showHudNotification("No secondary weapon available in inventory");
+	int count = inv.handCount(hand);
+	inv.unequipHand(hand);
+	bool handled = false, ok = sp->useRetailItem(actor, item, handled);
+	if(!handled) {
+		string low = toLower(item.id() + " " + item.name());
+		ok = low.find("stimpak") != string::npos || low.find("stimpack") != string::npos ?
+				 sp->useStimpak(actor) :
+				 sp->useUtilityItem(actor);
+	}
+	if(!ok)
+		showHudNotification(stdFormat("Cannot use %s right now.", item.name().c_str()), 2.0f,
+							true);
+	// Back into the hand: what is left of the stack, or a refill from the backpack
+	if(int id = inv.find(item); id != -1 && inv.handEmpty(hand)) {
+		int left = ok ? count - 1 : count;
+		inv.equipHand(id, hand, left > 0 ? left : inv[id].count);
 	}
 }
 
@@ -3018,7 +3041,7 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 		}
 
 		struct LootEntryRef {
-			int kind; // 0=backpack idx, 1=corpse weapon, 2=corpse armour, 3=corpse ammo, 4=vehicle
+			int kind; // 0=backpack idx, 1=corpse hand (idx), 2=corpse armour, 4=vehicle
 			int idx;
 			Item item;
 			int count;
@@ -3035,13 +3058,13 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 						out.push_back({0, i, cinv[i].item, cinv[i].count});
 				}
 			} else if(corpse) {
+				// The hand items (a weapon keeps its loaded ammo) and the worn armour
 				const ActorInventory &cinv = corpse->inventory();
-				if(!cinv.weapon().isDummy())
-					out.push_back({1, -1, cinv.weapon(), 1});
+				for(int h = 0; h < ActorInventory::num_hands; h++)
+					if(!cinv.handEmpty(h))
+						out.push_back({1, h, cinv.handItem(h), cinv.handCount(h)});
 				if(!cinv.armour().isDummy())
 					out.push_back({2, -1, cinv.armour(), 1});
-				if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0)
-					out.push_back({3, -1, cinv.ammo().item, cinv.ammo().count});
 				for(int i = 0; i < cinv.size(); i++) {
 					if(!cinv[i].item.isDummy() && cinv[i].count > 0)
 						out.push_back({0, i, cinv[i].item, cinv[i].count});
@@ -3082,17 +3105,13 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			} else if(corpse) {
 				auto &cinv = const_cast<ActorInventory &>(corpse->inventory());
 				if(e.kind == 1) {
-					int id = cinv.unequip(ItemType::weapon);
+					int id = cinv.unequipHand(e.idx);
 					if(cinv.isValidId(id))
-						cinv.remove(id, 1);
+						cinv.remove(id, e.count);
 				} else if(e.kind == 2) {
 					int id = cinv.unequip(ItemType::armour);
 					if(cinv.isValidId(id))
 						cinv.remove(id, 1);
-				} else if(e.kind == 3) {
-					int id = cinv.unequip(ItemType::ammo);
-					if(cinv.isValidId(id))
-						cinv.remove(id, e.count);
 				} else if(cinv.isValidId(e.idx)) {
 					cinv.remove(e.idx, e.count);
 				}
@@ -4449,6 +4468,10 @@ void Controller::onInput(const InputEvent &event) {
 			}
 		} else {
 			const auto &w = actor->inventory().weapon();
+			if(w.isBroken()) {
+				showHudNotification(locale::get("log_brokenItem", "That item is broken."));
+				return;
+			}
 			if(w.needAmmo() && actor->inventory().ammo().count == 0) {
 				showHudNotification("Out of ammo! Press R to reload.");
 				return;
@@ -5350,6 +5373,12 @@ void Controller::update(double time_diff) {
 			m_pending_loot_ref = EntityRef();
 			openHubModal(HubModal::loot_transfer);
 		}
+	}
+	if(int hand = m_hud->consumeUseHandRequest(); hand >= 0 && singlePlayerMode()) {
+		if(auto *sp = singlePlayerMode())
+			if(const auto *pc = sp->pcAt(sp->activePCIndex()))
+				if(Actor *actor = m_world->refEntity<Actor>(pc->entityRef()))
+					useHandItem(actor, hand);
 	}
 	if(m_hud->consumeSwapHandsRequest() && singlePlayerMode()) {
 		if(auto *sp = singlePlayerMode()) {
@@ -9556,12 +9585,11 @@ void Controller::drawLootTransferModal(Canvas2D &canvas) const {
 				right_items.push_back({cinv[i].item, cinv[i].count});
 	} else if(corpse) {
 		const ActorInventory &cinv = corpse->inventory();
-		if(!cinv.weapon().isDummy())
-			right_items.push_back({cinv.weapon(), 1});
+		for(int h = 0; h < ActorInventory::num_hands; h++)
+			if(!cinv.handEmpty(h))
+				right_items.push_back({cinv.handItem(h), cinv.handCount(h)});
 		if(!cinv.armour().isDummy())
 			right_items.push_back({cinv.armour(), 1});
-		if(!cinv.ammo().item.isDummy() && cinv.ammo().count > 0)
-			right_items.push_back({cinv.ammo().item, cinv.ammo().count});
 		for(int i = 0; i < cinv.size(); i++)
 			if(!cinv[i].item.isDummy() && cinv[i].count > 0)
 				right_items.push_back({cinv[i].item, cinv[i].count});

@@ -826,10 +826,17 @@ bool Controller::handleRetailHotkey(const InputEvent &event) {
 	if(fn == "useHand1" || fn == "useHand2") {
 		if(!actor || blocked())
 			return true;
-		// FreeFT keeps the active weapon in one slot: hand 2 is the secondary slot, which can
-		// only be used by swapping it in.
-		if(fn == "useHand2")
-			trySwapActiveWeapon(actor);
+		// Retail useHand1 / useHand2 (BOS.exe 0x49efa0 with hand 0 / 1): use that hand's item.
+		// A weapon arms the attack cursor; FreeFT's attack order fires the active hand, so the
+		// hand is made active first. Other items: "USE ON" (skill targeting / use).
+		int hand = fn == "useHand2" ? 1 : 0;
+		const auto &inv = actor->inventory();
+		if(!inv.handEmpty(hand) && inv.handItem(hand).type() != ItemType::weapon) {
+			useHandItem(actor, hand);
+			return true;
+		}
+		if(inv.activeHand() != hand)
+			m_world->sendOrder(EquipItemOrder::selectHand(hand), actor->ref());
 		m_cursor_mode = CursorMode::attack;
 		return true;
 	}

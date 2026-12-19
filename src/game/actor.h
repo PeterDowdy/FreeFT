@@ -223,6 +223,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	void applyRetailCritical(Actor &target, const CritResult &, const float3 &dir);
 	// Drops the equipped weapon to the ground (or destroys it); false if nothing to drop.
 	bool dropEquippedWeapon(bool destroy = false);
+	// Critical miss "damaging his weapon": the active hand's weapon gets the retail Broken flag
+	bool breakEquippedWeapon();
 
 	bool canSee(EntityRef ref, bool simple_test = false) override;
 	bool canEquipItem(const Item &item) const;

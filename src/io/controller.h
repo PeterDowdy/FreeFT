@@ -118,6 +118,7 @@ class Controller {
 	bool isBunkerMap() const;
 	game::Actor *getActor();
 	void trySwapActiveWeapon(game::Actor *);
+	void useHandItem(game::Actor *, int hand);
 	void loadLocaleStrings();
 	string lookupLocale(const string &key, const string &fallback) const;
 	string lookupLocaleContaining(const string &needle, const string &fallback) const;

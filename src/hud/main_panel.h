@@ -8,6 +8,9 @@
 
 namespace hud {
 
+// AP shown under "USE ON" for a non-weapon hand item, -1 for none
+int handItemUseAP(const Item &);
+
 class HudMainPanel : public HudLayer {
   public:
 	HudMainPanel(const FRect &rect);
