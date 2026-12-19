@@ -104,6 +104,11 @@ namespace retail {
 	// Vehicle repair range (Vehicle::Repair 0x58bdda): a = skill*35/100, [a*200/100, a*350/100];
 	// the amount is healRoll(min, max, 1, ..) + 1 (0x58e7b0).
 	void vehicleRepairRange(int skill, int &out_min, int &out_max);
+	// Vehicle vfunc +0x488 (0x588d00): broken, i.e. not drivable (vfunc +0x38c), while the
+	// "Requires Repair Object" flag is set or HP < 20% of max (0x80c188 = 0.2).
+	inline bool vehicleBroken(int hp, int max_hp, bool requires_repair) {
+		return requires_repair || double(max_hp) * 0.2 > double(hp);
+	}
 	// Heal amount (0x56f720): both bounds raised by max(0, 10*HealingRate - 10)% of the target,
 	// then v = min + (max-min)*(0.5 + n/8), n = sqrt(-2 ln u1) * cos(pi*u2) (0x708580),
 	// clamped to [min, max] and truncated. u1, u2 in (0, 1].

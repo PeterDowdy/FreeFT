@@ -100,6 +100,7 @@ static const RetailItemMapping s_retail_item_by_file[] = {
 	{"dart", "weapon", "dart", 0},
 	{"deserteaglepistol", "weapon", "deagle", 0},
 	{"diabloplate", "armour", "diablo_plate", 0}, // DevilThorn Coat
+	{"mis26_uberweapon", "weapon", "barnaky_gun", 0},
 	{"diamondspear", "weapon", "diamond_spear", 0},
 	{"dm1_guard'skey", "other", "house_key_really_rusty", 0},
 	{"dm1_prisonkey", "other", "prison_key", 0},

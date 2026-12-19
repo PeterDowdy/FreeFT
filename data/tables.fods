@@ -23103,6 +23103,82 @@
       <text:p>_scorpion_tail</text:p>
      </table:table-cell>
     </table:table-row>
+    <table:table-row>
+     <table:table-cell office:value-type="string">
+      <text:p>barnaky_gun</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>weapons/Miniguns/50cal Heavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>heavy</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>bullet</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>punch_attack</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>single burst thrust slash</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1.2">
+      <text:p>1.2</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1000">
+      <text:p>1000</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="45">
+      <text:p>45</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="string">
+      <text:p>heavy</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="45">
+      <text:p>45</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>single|single|long_range|50|1|ranged_single|1|1|0|straight|smallGuns|1|0;burst|burst|short_range|30|5|ranged_burst|0|0.66|0|burst|bigGuns|1|0;slash|hammerPunch|hand2hand|2|1|punch|0|0.33|10|straight|unarmed|2|0;thrust|shred|melee|2|1|h2h_jab|0|0.66|25|straight|unarmed|3|0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="50">
+      <text:p>50</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="75">
+      <text:p>75</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="5">
+      <text:p>5</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="14000">
+      <text:p>14000</text:p>
+     </table:table-cell>
+     <table:table-cell/>
+     <table:table-cell/>
+     <table:table-cell office:value-type="string">
+      <text:p>Night Scope</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="1">
+      <text:p>1</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="4">
+      <text:p>4</text:p>
+     </table:table-cell>
+     <table:table-cell office:value-type="float" office:value="0">
+      <text:p>0</text:p>
+     </table:table-cell>
+    </table:table-row>
     <table:table-row table:style-name="ro1" table:number-rows-repeated="1048467">
      <table:table-cell table:number-columns-repeated="3"/>
      <table:table-cell table:content-validation-name="val7"/>

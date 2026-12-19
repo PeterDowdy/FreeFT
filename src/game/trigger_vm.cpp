@@ -631,9 +631,9 @@ bool actorMatchesTag(const Actor *actor, const string &tag) {
 
 // Retail Breakable / StateBreakable scenery referenced by trigger unit tags (Quantity - Unit,
 // Kill Entity, Object Script State): mission06 Generator, mission10 Gen1..4, mission22 Turbine1...
+// Tags match whole, like unit tags.
 bool breakableMatchesTag(const Breakable *b, const string &tag) {
-	return b && !tag.empty() && !b->tag().empty() &&
-		   (ciEquals(b->tag(), tag) || ciContains(b->tag(), tag));
+	return b && !tag.empty() && !b->tag().empty() && ciEquals(b->tag(), tag);
 }
 
 template <class Func> int forEachBreakable(World &world, const string &tag, Func func) {
@@ -649,17 +649,13 @@ template <class Func> int forEachBreakable(World &world, const string &tag, Func
 const Trigger *findZoneTrigger(World &world, const string &zone_name) {
 	if(zone_name.empty())
 		return nullptr;
-	const Trigger *partial = nullptr;
+	// Retail zone names match whole, like unit tags
 	for(int n = 0; n < world.entityCount(); n++) {
 		const Trigger *tr = world.refEntity<Trigger>(n);
-		if(!tr || tr->tag().empty())
-			continue;
-		if(ciEquals(tr->tag(), zone_name))
+		if(tr && !tr->tag().empty() && ciEquals(tr->tag(), zone_name))
 			return tr;
-		if(!partial && ciContains(tr->tag(), zone_name))
-			partial = tr;
 	}
-	return partial;
+	return nullptr;
 }
 
 // Retail "at <Location>" argument of Quantity conditions: only units inside the zone count.
@@ -2525,7 +2521,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 				// A switch's state is its script state; the switch itself stays usable
 				// (mission25 resets terminal_elevator to 0 every tick)
 				if(tr && !tr->tag().empty() && tr->classId() != TriggerClassId::switch_zone &&
-				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1)))
+				   ciEquals(tr->tag(), op.p1))
 					tr->setActive(op.v != 0);
 			}
 		}
@@ -2657,7 +2653,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			Trigger *tr = world.refEntity<Trigger>(n);
 			if(!tr || tr->classId() != TriggerClassId::exit_zone)
 				continue;
-			if(op.p1.empty() || ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1))
+			if(op.p1.empty() || ciEquals(tr->tag(), op.p1))
 				tr->setActive(enable);
 		}
 		sp.pushToast(enable ? "Exit grid enabled!" : "Exit grid disabled!");
@@ -2672,7 +2668,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
 				if(tr && !tr->isActive() && !tr->tag().empty() &&
-				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1))) {
+				   ciEquals(tr->tag(), op.p1)) {
 					tr->setActive(true);
 					reenabled = true;
 				}
@@ -2730,7 +2726,7 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 			for(int n = 0; n < world.entityCount(); n++) {
 				Trigger *tr = world.refEntity<Trigger>(n);
 				if(tr && !tr->tag().empty() &&
-				   (ciEquals(tr->tag(), op.p1) || ciContains(tr->tag(), op.p1)))
+				   ciEquals(tr->tag(), op.p1))
 					tr->setActive(false);
 			}
 			for(auto &rule : m_triggers) {

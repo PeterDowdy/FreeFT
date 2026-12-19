@@ -5291,38 +5291,37 @@ void Controller::update(double time_diff) {
 		float2 p1(s_world_map_pages[page][to_i].nx, s_world_map_pages[page][to_i].ny);
 		float2 cur_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
 		revealWorldFogAround(m_world_map_page, cur_pos);
-		float prev_progress = m_travel_progress;
-		m_travel_progress += dt / 0.7f;
-		if(sp && !m_travel_encounter_checked) {
-			// FreeFT special (Z) encounters: once per leg (retail per-cell weights not decoded)
-			if(m_travel_progress >= 0.5f && prev_progress < 0.5f) {
-				string sp_title, sp_desc, enc_map;
-				if(sp->tryTriggerSpecialEncounter(sp_title, sp_desc, &enc_map)) {
-					m_travel_encounter_checked = true;
-					m_travel_active = false;
-					if(!enc_map.empty() && !mapFileExists(enc_map))
-						enc_map.clear();
-					m_dialogue_launch_map = enc_map;
-					showDialogue(std::move(sp_title), std::move(sp_desc));
-				}
-			}
-			// Retail clock and random-force roll per retail frame (SinglePlayerMode)
-			float step = (min(m_travel_progress, 1.0f) - min(prev_progress, 1.0f)) * m_travel_leg_px;
-			if(m_travel_active) {
-				auto enc = sp->worldMapTravelStep(step);
-				if(enc.fired) {
-					m_travel_active = false;
-					m_encounter_map = enc.map;
-					if(enc.ask) {
-						m_hub_modal = HubModal::encounter_prompt;
-						m_encounter_label = enc.label;
-					} else {
-						closeHubModal();
-						m_requested_map = enc.map;
-					}
+		// Retail per-frame travel (SinglePlayerMode::worldMapTravelAdvance, BOS.exe 0x6ba780):
+		// the squad moves 52.5 * V * T px per second and rolls encounters every frame
+		bool arrived = !sp;
+		if(sp) {
+			auto travel = sp->worldMapTravelAdvance(dt);
+			m_travel_progress = travel.progress;
+			arrived = travel.arrived;
+			if(travel.stopped) {
+				// Impassable terrain: retail stops the squad there; FreeFT keeps it at the origin
+				m_travel_active = false;
+				m_travel_progress = 0.0f;
+				m_travel_target_map.clear();
+				m_modal_status = "The way is blocked.";
+			} else if(travel.enc.fired) {
+				auto &enc = travel.enc;
+				m_travel_active = false;
+				m_encounter_map = enc.map;
+				if(enc.special) {
+					m_dialogue_launch_map = enc.map;
+					showDialogue(enc.label, "Special encounter.");
+				} else if(enc.ask) {
+					m_hub_modal = HubModal::encounter_prompt;
+					m_encounter_label = enc.label;
+				} else {
+					closeHubModal();
+					m_requested_map = enc.map;
 				}
 			}
 		}
+		if(m_travel_active && arrived)
+			m_travel_progress = 1.0f;
 		if(m_travel_active && m_travel_progress >= 1.0f) {
 			m_travel_progress = 1.0f;
 			m_travel_active = false;

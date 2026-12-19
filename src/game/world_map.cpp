@@ -10,6 +10,9 @@
 #include <filesystem>
 #include <sstream>
 
+#include <fwk/gfx/image.h>
+#include <fwk/io/file_system.h>
+
 namespace game {
 
 namespace {
@@ -35,9 +38,9 @@ float retailWorldMapVehicleSpeed(const string &vehicle) {
 	return 3.0f;
 }
 
-float retailWorldMapSpeedFactor(float vehicle_speed, bool pathfinder) {
+float retailWorldMapSpeedFactor(float vehicle_speed, bool pathfinder, float terrain) {
 	// 0x6ba8ad..0x6ba8d1: [wm+0x23] * T * 1.75 (0x82daec), * 1.25 (0x809574) with Pathfinder
-	return vehicle_speed * 1.75f * (pathfinder ? 1.25f : 1.0f);
+	return vehicle_speed * terrain * 1.75f * (pathfinder ? 1.25f : 1.0f);
 }
 
 float retailWorldMapFramesPerPixel(float vehicle_speed, bool pathfinder) {
@@ -61,6 +64,118 @@ bool retailEncounterAsks(int rand15, int best_outdoorsman, bool all_good) {
 	return (rand15 % m) < best_outdoorsman;
 }
 
+int retailSpecialRoll(const vector<Pair<int>> &weights, int rand15, float speed_factor,
+					  bool explorer) {
+	int sum = 0;
+	for(auto &[idx, w] : weights)
+		sum += w;
+	int cap = std::min(sum, 100) & 0xffff;
+	int r = cap ? rand15 % cap : 0;
+	// F = 0.004 (0x82dae8) * S * 100 (0x7ff410); Explorer ([wm+0x22]): 1.5 (0x7ff268)
+	float f = explorer ? 1.5f : 0.004f * speed_factor * 100.0f;
+	float acc = 0.0f;
+	for(auto &[idx, w] : weights) {
+		acc += float(w) / 10.0f * f;
+		if(acc > float(r))
+			return idx;
+	}
+	return -1;
+}
+
+int retailLandscapePick(const vector<Pair<int>> &weights, int count, int rand15) {
+	if(count <= 0)
+		return -1;
+	int sum = 0;
+	for(auto &[idx, w] : weights)
+		sum += w;
+	int r = (sum & 0xffff) ? rand15 % (sum & 0xffff) : 0;
+	if(r == 0)
+		return 0;
+	int acc = 0;
+	for(auto &[idx, w] : weights)
+		if((acc += w) >= r)
+			return idx;
+	return 0;
+}
+
+const RetailWorldData &RetailWorldData::instance() {
+	static RetailWorldData data = [] {
+		RetailWorldData out;
+		if(auto text = loadFileString("data/campaign/world_cells.txt"))
+			out.loadCells(*text);
+		if(auto img = Image::load("data/campaign/world_terrain.png")) {
+			int2 size = img->size();
+			vector<u8> values(size.x * size.y);
+			auto pix = img->pixels<IColor>();
+			for(int y = 0; y < size.y; y++)
+				for(int x = 0; x < size.x; x++)
+					values[y * size.x + x] = pix(x, y).r;
+			out.setTerrain(size, std::move(values));
+		}
+		return out;
+	}();
+	return data;
+}
+
+bool RetailWorldData::loadCells(const string &text) {
+	std::istringstream in(text);
+	string line;
+	m_cols = m_rows = 0;
+	m_cells.clear();
+	while(std::getline(in, line)) {
+		if(line.empty() || line[0] == '#')
+			continue;
+		std::istringstream ls(line);
+		if(line.rfind("grid", 0) == 0) {
+			string tag;
+			ls >> tag >> m_cols >> m_rows >> m_cell_px;
+			if(m_cols <= 0 || m_rows <= 0 || m_cell_px <= 0 || m_cols * m_rows > 1 << 16) {
+				m_cols = m_rows = 0;
+				return false;
+			}
+			m_cells.assign(m_cols * m_rows, {});
+			continue;
+		}
+		int x = -1, y = -1;
+		ls >> x >> y;
+		if(x < 0 || y < 0 || x >= m_cols || y >= m_rows)
+			continue;
+		auto &cell = m_cells[x * m_rows + y];
+		vector<Pair<int>> *dst = nullptr;
+		string tok;
+		while(ls >> tok) {
+			if(tok == "F")
+				dst = &cell.forces;
+			else if(tok == "S")
+				dst = &cell.specials;
+			else if(tok == "L")
+				dst = &cell.landscapes;
+			else if(dst) {
+				auto colon = tok.find(':');
+				if(colon != string::npos)
+					dst->emplace_back(atoi(tok.c_str()), atoi(tok.c_str() + colon + 1));
+			}
+		}
+	}
+	return m_cols > 0;
+}
+
+const RetailWorldCell *RetailWorldData::cell(float2 p) const {
+	if(m_cols <= 0)
+		return nullptr;
+	int cx = int(p.x / float(m_cell_px)), cy = int(p.y / float(m_cell_px)); // _ftol
+	if(p.x < 0.0f || p.y < 0.0f || cx >= m_cols || cy >= m_rows)
+		return nullptr;
+	return &m_cells[cx * m_rows + cy];
+}
+
+float RetailWorldData::terrain(float2 p) const {
+	int x = int(p.x * 0.5f), y = int(p.y * 0.5f);
+	if(m_terrain.empty() || p.x < 0.0f || p.y < 0.0f || x >= m_terrain_size.x ||
+	   y >= m_terrain_size.y)
+		return 1.0f;
+	return float(m_terrain[y * m_terrain_size.x + x]) * (1.0f / 255.0f); // 0x7fd78c
+}
 
 WorldFogOfWar::WorldFogOfWar() { reset(); }
 
