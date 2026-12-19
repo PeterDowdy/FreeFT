@@ -227,7 +227,8 @@ namespace {
 
 // AP shown under "USE ON" for a hand item: the skill's cost for SkillConsumables (retail lab:
 // firstAidKit / fieldMedicKit 10, doctorsBag / paramedicsBag / toolKit / superToolKit 15),
-// none for lockpicks, the measured 2 AP for consumables (stimpak)
+// none for lockpicks. A stimpak bay shows "USE ON" and no AP, active or not (retail R6.1,
+// r6_bays_q2 / r6_u_bays); the other Consumables (chems) and books are drawn the same way.
 int handItemUseAP(const Item &item) {
 	if(item.isDummy() || item.type() != ItemType::other)
 		return -1;
@@ -241,7 +242,7 @@ int handItemUseAP(const Item &item) {
 	if(proto.category == "lockpick" || proto.trap || proto.category == "detonator" ||
 	   proto.category == "key" || proto.category == "holodisk")
 		return -1;
-	return ap_cost::useConsumable();
+	return -1;
 }
 
 FRect HudMainPanel::weaponBayRect(int hand) const {
@@ -793,8 +794,30 @@ void HudMainPanel::onUpdate(double time_diff) {
 				return false;
 			}
 			Weapon hw = inv.handWeapon(hand);
-			bay.setWeapon(hand == active || !(hw == inv.dummyWeapon()) ? hw :
-																		  Weapon(Item::dummyWeapon()));
+			const auto *sp = SinglePlayerMode::activeInstance();
+			if(inv.handEmpty(hand)) {
+				// Retail 0x5581a0: an empty Hand1 holds the unit's punch weapon (+0xf9e), an
+				// empty Hand2 its kick weapon (+0xfa6); the bay shows that weapon's first mode
+				// and its AP, no picture (R6.1 r6_bays_after: empty Hand2 "STRONG KICK" "4AP")
+				const WeaponProto *natural = hand == 1 && actor->kickWeapon() ?
+												 actor->kickWeapon() :
+												 actor->punchWeapon();
+				bool kick = hand == 1 && actor->kickWeapon();
+				AttackMode nmode = kick ? AttackMode::kick : AttackMode::punch;
+				string label;
+				if(natural && !natural->modes.empty())
+					label = locale::get(("mode_" + natural->modes[0].name).c_str(), "");
+				if(label.empty())
+					label = kick ? locale::get("mode_kick", "Kick") : locale::get("mode_punch", "Punch");
+				Weapon nweapon = natural ? Weapon(*natural) : Weapon();
+				int ap = sp ? sp->weaponAPCost(actor, nmode, 0, false, &nweapon) : (kick ? 4 : 3);
+				bay.setWeapon(Item::dummyWeapon());
+				bay.setUnarmed(label, ap);
+				bay.setAmmoCount(0);
+				return true;
+			}
+			bay.setUnarmed({}, -1);
+			bay.setWeapon(hw);
 			bay.setAmmoCount(inv.handAmmo(hand).count);
 			return true;
 		};

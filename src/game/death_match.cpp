@@ -2153,8 +2153,16 @@ void DeathMatchServer::tick(double time_diff) {
 								float plen = length(push);
 								float3 force = plen > 0.01f ? (push / plen) * 12.0f :
 															  float3(0.0f, 0.0f, 0.0f);
-								target->onImpact(DamageType::bludgeoning, 20.0f, force,
-												 driver->ref());
+								// Retail ram (combat_rules.h retailRamDamage): the driver's
+								// Pilot roll, no armour (empty damage type), full damage to
+								// teammates when friendly fire is on (FINDINGS R6.5)
+								const SoldierRPG *dsheet = driver->combatSheet();
+								int pilot = dsheet ? dsheet->skills[(int)SkillId::pilot] : 0;
+								int dmg = retailRamDamage(pilot, driver->action() == Action::run,
+														  m_world.random());
+								Actor::DeliberateHitScope deliberate;
+								target->onImpact(DamageType::bludgeoning, float(dmg), force,
+												 driver->ref(), 0.0f, 1.0f);
 								ram_cd = 1.0;
 								rammed = true;
 								break;

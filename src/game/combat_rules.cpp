@@ -338,14 +338,12 @@ void retailVehicleRamRange(int pilot, bool running, bool has_driver, int &out_fr
 	out_to = int(p) * 10 * k;
 }
 
-int retailRamDamage(int pilot, bool running, float u, float dt, int resist_pct, bool target_low,
-					float surface_distance) {
+int retailRamDamage(int pilot, bool running, float u) {
 	int from = 0, to = 0;
 	retailVehicleRamRange(pilot, running, true, from, to);
-	int r1 = retailDamageScale(retailDamageRoll(from, to, u), 1.0f); // FMJ x1.0, crit x1
-	if(target_low && surface_distance < 2.0f)
-		return r1; // flag bit 0: Threshold and Resist 0
-	return retailArmourRound(r1, dt, resist_pct, 0.85f);
+	// FMJ x1.0, crit x1; DT / DR are read under the keys "Thresh" / "Resist" (empty damage
+	// type), which 0x60dd70 does not know: 0, so the roll is the damage
+	return retailDamageScale(retailDamageRoll(from, to, u), 1.0f);
 }
 
 void retailBunkerArrivalOffset(bool is_buggy, float &out_x, float &out_z) {

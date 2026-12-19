@@ -7,7 +7,8 @@
 // r3_ld2..6, r3_load): a scrolling list of named saves, each with its description, a thumbnail
 // of the game view, the leader, location, date, file size and squad faces; the selected save's
 // map preview on the paper at the top right and its details in the info CRT; LOAD or SAVE,
-// CANCEL and DELETE. SAVE asks for the description in a popup (saveLoad_description).
+// CANCEL and DELETE (greyed on New Save Game). SAVE asks for the description in the retail
+// input_single box (saveLoad_description); messages and YES / NO prompts use back/Error.
 // Used by the in-game Controller (save and load) and the main menu (load).
 
 #include "base.h"
@@ -53,6 +54,13 @@ class SaveLoadScreen {
 	// Shows a message box over the screen (e.g. saveFile_fail)
 	void showError(string text, string title = {});
 
+	// For tests: the open popup (0 none, 1 message, 2 confirm, 3 edit), its text / edit text,
+	// whether DELETE is greyed, and the selected entry's slot ("" = New Save Game)
+	int popupKind() const { return (int)m_popup.kind; }
+	const string &popupText() const { return m_popup.kind == Popup::edit ? m_popup.edit_text : m_popup.text; }
+	bool deleteGreyed() const;
+	string selectedSlot() const;
+
 	// Most recently saved or loaded slot: selected first when the load screen opens (r3_ld4)
 	static void setLastUsedSlot(string);
 
@@ -69,6 +77,9 @@ class SaveLoadScreen {
 	struct Popup {
 		enum Kind { none, message, confirm, edit } kind = none;
 		string title, text, edit_text;
+		// Retail Description field (R6.2): typing goes nowhere until the field is clicked; the
+		// click selects the whole text and the first key replaces it
+		bool edit_focused = false, edit_select_all = false;
 		std::function<void()> on_ok;
 	};
 
@@ -90,7 +101,11 @@ class SaveLoadScreen {
 	void popupMouseDown(float2 pos);
 	void drawEntry(Canvas2D &, const Entry &, FRect row, bool is_selected) const;
 	void drawPopup(Canvas2D &, float2 mouse_pos) const;
-	void drawButton(Canvas2D &, const FRect &, const char *label, float2 mouse_pos) const;
+	void drawButton(Canvas2D &, const FRect &, const char *label, float2 mouse_pos,
+					bool greyed = false) const;
+	FRect popupBoxRect() const;
+	FRect popupButtonRect(int idx) const;
+	FRect popupEditRect() const;
 
 	vector<Entry> m_entries;
 	game::SaveHeader m_current;

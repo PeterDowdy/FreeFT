@@ -336,8 +336,9 @@ bool HudInventory::performWeaponSwap() {
 	return true;
 }
 
-// Retail lab (FINDINGS §11): moving an item from the inventory into a hand costs 2 AP (weapon or
-// stimpak), in TB and CTB; Quick Pockets halves inventory actions (perk.txt).
+// Retail lab (FINDINGS §11, R6.1): moving an item between the backpack and a hand costs 2 AP in
+// either direction (weapon or stimpak; Hand1 or Hand2 -> backpack 9.0 -> 7.0), in TB and CTB;
+// hand <-> hand and U are free. Quick Pockets halves inventory actions (perk.txt).
 static bool chargeHandMoveAP(const Actor *actor) {
 	auto *sp = SinglePlayerMode::activeInstance();
 	if(!sp || !actor)
@@ -436,9 +437,12 @@ bool HudInventory::onInput(const InputEvent &event) {
 					playSound(HudSound::item_equip);
 				else
 					playSound(HudSound::error);
-			} else {
+			} else if(chargeHandMoveAP(actor)) {
+				// Hand -> backpack: 2 AP like backpack -> hand (R6.1)
 				m_pc_controller->unequipHand(from_hand);
 				playSound(HudSound::item_equip);
+			} else {
+				playSound(HudSound::error);
 			}
 			updateData();
 			return true;
