@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fwk/io/xml.h>
@@ -31,28 +32,6 @@ namespace {
 		for(char c : src)
 			out.push_back((char)std::tolower((unsigned char)c));
 		return out;
-	}
-
-	int evaluateSkillCost(int value) {
-		int v = clamp(value, CustomSoldierDef::kMinSkill, CustomSoldierDef::kMaxSkill);
-		if(v <= 25)
-			return 0;
-		int cost = 0;
-		int tier1 = min(v, 75) - 25;
-		cost += tier1 * 2;
-		if(v > 75) {
-			int tier2 = min(v, 125) - 75;
-			cost += tier2 * 4;
-		}
-		if(v > 125) {
-			int tier3 = min(v, 175) - 125;
-			cost += tier3 * 6;
-		}
-		if(v > 175) {
-			int tier4 = v - 175;
-			cost += tier4 * 10;
-		}
-		return cost;
 	}
 
 	int evaluateWeaponCost(const string &weapon_id) {
@@ -178,19 +157,23 @@ string mpSpecialError(const CustomSoldierDef &s) {
 	return {};
 }
 
+int mpCharacterValue(const CustomSoldierDef &s) {
+	// BOS.exe 0x607e20: race base (Mutant 5000, Robot 20000, Deathclaw 4000, Dog 250, else
+	// 1000) + trunc(sqrt(XP * 0.001) * 1000), the XP term halved for dogs. Skills, perks and
+	// SPECIAL cost nothing (the SPECIAL pool is fixed per race).
+	string race = toLowerStr(s.race);
+	int value = mpRaceRules(s.race).value * 10;
+	int xp_term = int(std::sqrt(double(max(0, s.xp)) * 0.001) * 1000.0);
+	if(race == "dog")
+		xp_term /= 2;
+	return value + xp_term;
+}
+
 int evaluatePointBuyCost(const CustomSoldierDef &s) {
-	// Retail character value by race (Human 100 ... Robot 2000); SPECIAL comes from a fixed
-	// point pool (1 point per step), so it adds nothing. Skills, perks and gear below are FreeFT
-	// surcharges (no retail rule for them).
-	int total = mpRaceRules(s.race).value;
-
-	for(int i = 0; i < CustomSoldierDef::kNumSkills; i++)
-		total += evaluateSkillCost(s.skills[i]);
-
-	// Perks cost 250 points each; traits are balanced pros/cons (no surcharge).
-	total += (int)s.perks.size() * 250;
-
-	// Retail items (s.items) are priced separately by mpSoldierCost()
+	// Retail character points = character value / 10 (Human 100 ... Robot 2000, plus the
+	// level term); the retail items (s.items) are priced by mpSoldierCost()
+	int total = mpCharacterValue(s) / 10;
+	// FreeFT gear ids of old .chr files without retail items
 	if(s.items.empty()) {
 		total += evaluateWeaponCost(s.weapon_id);
 		total += evaluateArmourCost(s.armour_id);

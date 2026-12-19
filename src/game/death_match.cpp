@@ -1395,27 +1395,12 @@ string DeathMatchServer::teamWinText(int team) const {
 }
 
 vector<int> DeathMatchServer::whisperListeners(int speaker) const {
+	// Retail Say: (whisper) has no range check: the server relays it to every player
+	// (BOS.exe 0x63e1a0 / 0x63e860, bin4); the packet carries the whisperer's unit
 	vector<int> out = {speaker};
-	auto livingActors = [&](int client_id) {
-		vector<const Actor *> actors;
-		if(auto it = m_clients.find(client_id); it != m_clients.end())
-			for(const auto &pc : it->second.pcs)
-				if(const Actor *actor = m_world.refEntity<Actor>(pc.entityRef());
-				   actor && !actor->isDead())
-					actors.push_back(actor);
-		return actors;
-	};
-	auto speakers = livingActors(speaker);
-	for(const auto &it : m_clients) {
-		if(it.first == speaker)
-			continue;
-		bool heard = false;
-		for(const Actor *listener : livingActors(it.first))
-			for(const Actor *talker : speakers)
-				heard |= distance(listener->pos(), talker->pos()) <= whisper_range;
-		if(heard)
+	for(const auto &it : m_clients)
+		if(it.first != speaker)
 			out.push_back(it.first);
-	}
 	return out;
 }
 
@@ -2808,8 +2793,7 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 							  msg.compare(0, 7, "/unban ") == 0) {
 						sendSystemMessage(source_id, "Only the server host can use admin commands.");
 					} else if(msg.compare(0, 3, "/w ") == 0) {
-						// Retail whisper ("Say:"): heard by players whose squad is near the
-						// speaker's (range not in retail data; FreeFT uses whisper_range)
+						// Retail whisper ("Say:"): relayed to every player, no range check
 						string payload = msg.substr(3);
 						if(!payload.empty()) {
 							string line = format("[SAY][%]: %", nick, payload);

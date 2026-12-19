@@ -63,6 +63,8 @@ string mpSpecialError(const CustomSoldierDef &);
 const char *specialStatName(int index);
 const char *specialStatShortName(int index);
 const char *skillName(int index);
+// Retail character value (BOS.exe 0x607e20, x10 the points): race base + level (XP) term
+int mpCharacterValue(const CustomSoldierDef &s);
 int evaluatePointBuyCost(const CustomSoldierDef &s);
 bool saveChrFile(const string &path, const CustomSoldierDef &s);
 bool loadChrFile(const string &path, CustomSoldierDef &out);

@@ -119,7 +119,6 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr int dm_score_limit = 25;
 	static constexpr double ctf_flag_return_delay = 30.0;
 	static constexpr double rematch_delay = 10.0;
-	static constexpr float whisper_range = 20.0f; // FreeFT choice (retail range unknown)
 	static constexpr double turn_duration = 20.0;
 	static constexpr float max_turn_ap = 10.0f;
 	static constexpr float move_ap_cost = 2.0f;

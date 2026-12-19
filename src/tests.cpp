@@ -1239,7 +1239,7 @@ void testMpServerOptions() {
 	CHECK(loaded.allow_xp && loaded.respawning && loaded.respawn_delay == 15);
 	CHECK(loaded.turn_time_limit == 30 && loaded.friendly_fire == 75 && loaded.num_teams == 8);
 	CHECK(loaded.team_observer);
-	CHECK(loaded.lightingHour() == 23);
+	CHECK(loaded.lightingHour() == 0); // Night: midnight (BOS.exe 0x48edf0)
 
 	XmlDocument legacy;
 	XmlNode lnode = legacy.addChild("server");
@@ -2532,6 +2532,72 @@ static void testUi9LeaderDeathFailure() {
 	CHECK(!vm.hasUiRequests());
 	g_passed++; printf("  PASS\n"); }
 
+static void testMp9RetailMpRules() {
+	printf("Testing mp9 retail MP rules (time of day, prices, game setup)...\n");
+	// Time of day (BOS.exe 0x48edf0): Default/Day noon, Pre-Dawn 6, Evening 17, Night 0
+	MpServerOptions opt;
+	int want[5] = {12, 6, 12, 17, 0};
+	for(int t = 0; t < 5; t++) {
+		opt.time_of_day = t;
+		CHECK(opt.lightingHour() == want[t]);
+	}
+	opt.time_of_day = 5;
+	for(int seed = 0; seed < 200; seed++) {
+		int h = opt.lightingHour(seed * 7919);
+		CHECK(h >= 0 && h <= 22);
+	}
+
+	// Character value (0x607e20): race base + XP term; skills and perks cost nothing
+	CustomSoldierDef human;
+	human.weapon_id = human.armour_id = "none"; // no legacy FreeFT gear
+	human.ammo_count = 0;
+	CHECK(mpCharacterValue(human) == 1000 && evaluatePointBuyCost(human) == 100);
+	CustomSoldierDef skilled = human;
+	for(auto &skill : skilled.skills)
+		skill = 150;
+	skilled.perks.push_back("bonusMove");
+	CHECK(evaluatePointBuyCost(skilled) == 100);
+	skilled.xp = 1000; // sqrt(1) * 1000
+	CHECK(mpCharacterValue(skilled) == 2000);
+	CustomSoldierDef dog;
+	dog.race = "dog";
+	dog.xp = 4000; // sqrt(4) * 1000 / 2
+	CHECK(mpCharacterValue(dog) == 250 + 1000);
+	CustomSoldierDef robot;
+	robot.race = "robot";
+	CHECK(mpCharacterValue(robot) == 20000);
+
+	// Store price (0x630a90): trunc(ValueBase / 10) per unit x count
+	int priced = 0;
+	for(const auto &item : mpStoreItems()) {
+		int count = 1;
+		ProtoIndex idx = mpItemProto(item, &count);
+		if(!idx.isValid())
+			continue;
+		int base = static_cast<const ItemProto &>(getProto(idx)).value;
+		CHECK(mpItemValue(item) == max(0, base) / 10 * max(1, count));
+		priced++;
+	}
+	printf("  %d store items priced\n", priced); // 0 when the protos are not loaded
+
+	// Game setup message round trip and clamps
+	MpGameSetup setup;
+	setup.map_name = "Skirmish/Junkyard.xml";
+	setup.server_name = "ab";
+	setup.password = "secret";
+	setup.max_players = 99;
+	setup.squad_size = 0;
+	setup.options.time_of_day = 4;
+	auto saver = memorySaver();
+	setup.save(saver);
+	auto loader = memoryLoader(saver.data());
+	MpGameSetup got;
+	got.load(loader);
+	CHECK(got.map_name == setup.map_name && got.password == "secret");
+	CHECK(got.server_name.size() == 4 && got.max_players == 32 && got.squad_size == 1);
+	CHECK(got.options.time_of_day == 4);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2581,6 +2647,7 @@ int main() {
 	testUi8RetailBitmapFont();
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
+	testMp9RetailMpRules();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

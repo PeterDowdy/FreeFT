@@ -52,9 +52,9 @@ ProtoIndex mpItemProto(Str item_path, int *count = nullptr);
 // Display name (FreeFT proto name, else the entity file name) and retail ValueBase
 string mpItemName(Str item_path);
 int mpItemValue(Str item_path);
-// Points for a soldier: sheet (evaluatePointBuyCost) + retail value of items that are not part
-// of its premade kit. The retail per-unit rule is not in data (catalogue §6.6 ❓); items are
-// priced at their retail ValueBase.
+// Points for a soldier (retail unit cost, BOS.exe 0x4d8230): trunc((character value +
+// ValueBase x count of all its items) / 10). Store purchases cost trunc(ValueBase / 10) x count
+// (mpItemValue, 0x630a90).
 int mpSoldierCost(const CustomSoldierDef &);
 // Empty if every item is a store item or part of the soldier's premade kit; else the offender
 string mpInvalidItem(const CustomSoldierDef &);
