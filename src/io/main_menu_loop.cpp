@@ -2362,11 +2362,9 @@ bool MainMenuLoop::onEvent(const Event &ev) {
 			setMenuButtonsVisible(false);
 			attach(m_credits_dialog, true);
 			m_mode = mode_dialog;
-		} else if(id == 6) { // EXIT
+		} else if(id == 6) { // EXIT: retail quits at once, no confirmation, no fade (retail4)
 			stopMusic();
-			m_mode = mode_transitioning;
-			m_next_mode = mode_quitting;
-			startTransition(Color(255, 255, 255, 0), Color(255, 255, 255, 255), trans_normal, 1.0f);
+			m_mode = mode_quitting;
 		}
 
 		return true;
