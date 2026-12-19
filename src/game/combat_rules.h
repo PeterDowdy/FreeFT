@@ -96,7 +96,33 @@ struct HitChanceParams {
 	int other_modifier = 0;		// additive situational modifiers (status etc.)
 	int difficulty_modifier = 0; // retailDifficultyHitModifier (player squad <-> AI only)
 	float light = 1.0f;			// light factor L on the free range (see retailLightFactor)
+
+	// Geometry terms of BOS.exe 0x615e80 (see retailHitGeometryModifier). d below is the
+	// retail hit distance 1.5 x tiles (0x61bbc0 x 1.5, the same d as the close bonus).
+	int cover_rays_blocked = 0;	 // of 4 rays from the attacker's eye to the target unit
+	int line_objects = 0;		 // objects on the line of fire (attacker and target excluded)
+	int target_defence_skill = 0; // target's Unarmed / Melee Weapons skill for its weapon
+	bool target_prone = false;
+	bool target_large = false;	 // target bbox volume > 81
+	float height_above = 0.0f;	 // attacker feet y - aim point y, FreeFT units
+	float max_range_tiles = 0.0f; // weapon mode range (tiles), for the range-end scaling
 };
+
+// Additive geometry terms of the retail hit function 0x615e80, in points:
+// - cover (0x616dfe..0x6176d3): -trunc(30 * N / 4) for N of 4 blocked rays; only against a
+//   living unit and when |attacker x - target x| >= 3 tiles (retail reads the other two
+//   components as int bit patterns, so only x counts: quirk kept; the caller checks it);
+// - objects on the line of fire (0x616b9a..0x616bde): -min(20, 5 * objects);
+// - melee defence (0x617730..0x617877): a ranged attack with d < 3 loses
+//   trunc((1 - d / 3) * skill * 0.33), skill = the target's Unarmed (unarmed weapon) or Melee
+//   Weapons (melee weapon) skill, else 0;
+// - prone target close by (0x61787c): +20 when d < 2 (retail tests Prone twice, 10 then 20);
+// - large target (0x6178c2): +15 when the bbox volume is > 81;
+// - height (0x616d9b): +clamp(trunc((attacker y - aim y) * 4), 0, 30), retail y in tiles.
+int retailHitGeometryModifier(const HitChanceParams &params);
+// Range end (0x617ac2..0x617b23): with a weapon range R > 15 tiles and r = tiles / R in
+// (0.8, 1.001), the clamped chance becomes trunc((1 - r) * chance * 5).
+int retailRangeEndScaling(int chance, float distance /*FreeFT units*/, float max_range_tiles);
 
 // Retail cap: "No attack can have more than a 95% chance of success" (Manual p.30).
 constexpr int max_hit_chance = 95;

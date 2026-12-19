@@ -680,18 +680,22 @@ void testPerksVehiclesAndWorldMap() {
 	CHECK_NEAR(fow.sampleVisibility(float2(0.50f, 0.50f)), 0.0f, 1e-5f);
 	CHECK_NEAR(fow.exploredFraction(), 0.0f, 1e-5f);
 
-	// Retail: the squad's bos.cam cell and the 8 around it (Scout: 5 x 5)
+	// Retail 0x6a3e60: the squad's bos.cam cell explored, the 8 around it seen (Scout:
+	// 3 x 3 explored, 5 x 5 seen)
 	fow.revealAround(float2(0.50f, 0.50f), false);
 	float vis_center = fow.sampleVisibility(float2(0.50f, 0.50f));
 	float vis_far = fow.sampleVisibility(float2(0.05f, 0.05f));
 	CHECK(vis_center > 0.90f);
 	CHECK_NEAR(vis_far, 0.0f, 1e-5f);
-	CHECK_NEAR(fow.exploredFraction(), 9.0f / (65 * 34), 1e-5f);
+	CHECK_NEAR(fow.exploredFraction(), (1.0f + 8 * 0.5f) / (65 * 34), 1e-5f);
 	CHECK(fow.isExplored(32 + 1, 17 + 1) && !fow.isExplored(32 + 2, 17));
+	CHECK(fow.isFullyExplored(32, 17) && !fow.isFullyExplored(32 + 1, 17));
 	{
 		WorldFogOfWar scout;
 		scout.revealAround(float2(0.50f, 0.50f), true);
-		CHECK_NEAR(scout.exploredFraction(), 25.0f / (65 * 34), 1e-5f);
+		CHECK_NEAR(scout.exploredFraction(), (9.0f + 16 * 0.5f) / (65 * 34), 1e-5f);
+		CHECK(scout.isFullyExplored(33, 18) && !scout.isFullyExplored(34, 17) &&
+			  scout.isExplored(34, 19));
 	}
 
 	string encoded = fow.serialize();
@@ -2653,6 +2657,62 @@ static void testSave9SaveHeader() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+static void testLast10RetailTerms() {
+	printf("testLast10RetailTerms\n");
+	// Glowing One aura dose 0x57b4c0: 2 - 2 * trunc(radResist / 100)
+	CHECK(retailGlowingAuraRads(0) == 2 && retailGlowingAuraRads(99) == 2);
+	CHECK(retailGlowingAuraRads(100) == 0 && retailGlowingAuraRads(250) == -2);
+	// Hit geometry terms of 0x615e80
+	HitChanceParams p;
+	p.distance = 20.0f * world_units_per_retail_tile; // d = 30: no close-range terms
+	CHECK(retailHitGeometryModifier(p) == 0);
+	p.cover_rays_blocked = 1;
+	CHECK(retailHitGeometryModifier(p) == -7); // trunc(30 / 4)
+	p.cover_rays_blocked = 4;
+	CHECK(retailHitGeometryModifier(p) == -30);
+	p.cover_rays_blocked = 0;
+	p.line_objects = 3;
+	CHECK(retailHitGeometryModifier(p) == -15);
+	p.line_objects = 9;
+	CHECK(retailHitGeometryModifier(p) == -20);
+	p.line_objects = 0;
+	p.target_large = true;
+	p.height_above = 12.7f;
+	CHECK(retailHitGeometryModifier(p) == 15 + 12);
+	p.height_above = 80.0f;
+	CHECK(retailHitGeometryModifier(p) == 15 + 30);
+	p.target_large = false;
+	p.height_above = -5.0f;
+	CHECK(retailHitGeometryModifier(p) == 0);
+	// Melee defence: 1 tile (d = 1.5) vs a ranged attacker, target Unarmed 100
+	p.distance = world_units_per_retail_tile;
+	p.target_defence_skill = 100;
+	p.is_ranged = true;
+	CHECK(retailHitGeometryModifier(p) == -16); // trunc(0.5 * 100 * 0.33)
+	p.is_ranged = false;
+	CHECK(retailHitGeometryModifier(p) == 0);
+	p.target_prone = true; // d = 1.5 < 2
+	CHECK(retailHitGeometryModifier(p) == 20);
+	// Range end: R = 20 tiles, r = 0.9 -> trunc(0.1 * 80 * 5) = 40
+	CHECK(retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 39 ||
+		  retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 40);
+	CHECK(retailRangeEndScaling(80, 10.0f * world_units_per_retail_tile, 20.0f) == 80);
+	CHECK(retailRangeEndScaling(80, 14.0f * world_units_per_retail_tile, 15.0f) == 80);
+	// Looter seeCorpse: only MiscEatCorpse (aitable Looter 8 + seeCorpse 8) and MiscInvestigate
+	// carry weight; with eat-corpse allowed and every other demeanour off it is always picked
+	{
+		bool allowed[ai_demeanour_count] = {};
+		allowed[(int)AIDemeanour::misc_eat_corpse] = true;
+		CHECK(aiDemeanourWeight(AINature::looter, AIEvent::see_corpse, AIDemeanour::misc_eat_corpse) > 0);
+		CHECK(aiChooseDemeanour(AINature::looter, AIEvent::see_corpse, 0.99f, allowed) ==
+			  AIDemeanour::misc_eat_corpse);
+		CHECK(aiNatureFromName("Looter") == AINature::looter);
+	}
+	// First Aid crit failure slot 6: second Winded slot, counts as Winded
+	CHECK(Actor::injury_winded_any == (Actor::injury_winded | Actor::injury_winded2));
+	CHECK(Actor::naturalHealInjuries(Actor::injury_winded2, 1.0, false, 0, 0, 1.0f) == 0);
+	g_passed++; printf("  PASS\n"); }
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2703,6 +2763,7 @@ int main() {
 	testRules8NaturalHealInjuries();
 	testUi9LeaderDeathFailure();
 	testSave9SaveHeader();
+	testLast10RetailTerms();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

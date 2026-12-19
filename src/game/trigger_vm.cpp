@@ -2814,7 +2814,8 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 		if(dest.find("fail") != string::npos || dest.find("death") != string::npos) {
 			sp.triggerMissionFailed(dest.find("death") != string::npos ? "death" : "fail");
 		} else if(dest.find("win") != string::npos) {
-			sp.triggerMissionComplete("VICTORY");
+			// mission26's VICTORY triggers play end_movie + end_A..D first, then this
+			sp.triggerWinScreen();
 		} else {
 			string cur = world.mapName();
 			const retail::Location *loc = retail::findLocationByMap(cur);
