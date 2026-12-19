@@ -1243,6 +1243,25 @@ static float2 worldMapNodePos(const FRect &map_rect, int page, int idx) {
 				  map_rect.y() + (n.ny - s_world_map_scroll.y) * map_rect.height());
 }
 
+// Screen position of a retail world-map pixel position (bos.cam Loc space) on a page
+static float2 worldMapPxToPageNorm(int page, float2 px) {
+	const FRect &view = s_world_map_views[clamp(page, 0, s_world_map_pages_count - 1)];
+	float2 map_size(float(game::retail::world_map_width), float(game::retail::world_map_height));
+	return (px / map_size - view.min()) / view.size();
+}
+
+static float2 worldMapPxPos(const FRect &map_rect, int page, float2 px) {
+	float2 n = worldMapPxToPageNorm(page, px);
+	return float2(map_rect.x() + (n.x - s_world_map_scroll.x) * map_rect.width(),
+				  map_rect.y() + (n.y - s_world_map_scroll.y) * map_rect.height());
+}
+
+// Screen radius of a location circle: FreeFT draws the 37-px core locations at 22 px, so the
+// fired specials (Z 20, T 25 map px; FINDINGS R7.1) are scaled alike
+static float worldMapSpecialRadius(const game::retail::Location &loc) {
+	return 22.0f * float(loc.radius) / 37.0f;
+}
+
 static string mapStem(Str map_name) {
 	string s(map_name);
 	size_t slash = s.find_last_of("/\\");
@@ -1942,6 +1961,7 @@ void Controller::openHubModal(HubModal modal) {
 	m_modal_status.clear();
 	if(modal != HubModal::encounter_prompt) {
 		m_travel_active = false;
+		m_wm_flash = false;
 		m_travel_encounter_checked = false;
 		m_travel_progress = 0.0f;
 	}
@@ -1977,7 +1997,19 @@ void Controller::openHubModal(HubModal modal) {
 		m_world_map_page = findWorldMapPageForMap(m_world->mapName());
 		int cur_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
 		const auto &node = s_world_map_pages[m_world_map_page][cur_idx];
-		revealWorldFogAround(m_world_map_page, float2(node.nx, node.ny));
+		auto squad_px = SinglePlayerMode::worldMapSquadPx(m_world->mapName());
+		if(squad_px && !mapNamesMatch(m_world->mapName(), node.map_file)) {
+			// At an encounter spot or a special's marker: the page whose view holds it
+			for(int p = 0; p < s_world_map_pages_count; p++) {
+				float2 n = worldMapPxToPageNorm(p, *squad_px);
+				if(n.x >= 0.0f && n.x <= 1.0f && n.y >= 0.0f && n.y <= 1.0f) {
+					m_world_map_page = p;
+					break;
+				}
+			}
+			revealWorldFogAround(m_world_map_page, worldMapPxToPageNorm(m_world_map_page, *squad_px));
+		} else
+			revealWorldFogAround(m_world_map_page, float2(node.nx, node.ny));
 		const auto &state = SinglePlayerMode::campaignState();
 		for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 			if(isMissionCompleted(state.completed_missions,
@@ -2076,6 +2108,7 @@ void Controller::closeHubModal() {
 	m_charsheet_has_snapshot = false;
 	m_charsheet_alloc_history.clear();
 	m_travel_active = false;
+	m_wm_flash = false;
 	m_travel_encounter_checked = false;
 	m_travel_progress = 0.0f;
 	m_travel_target_map.clear();
@@ -2529,6 +2562,28 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 			return;
 		}
 
+		// A leg in retail map pixels from where the squad stands (a location, an encounter
+		// spot or a fired special's marker) to `to_px`
+		auto beginTravelLeg = [&](const string &to_map, float2 to_px) {
+			int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
+			m_travel_from_idx = findCurrentWorldMapNode(m_world->mapName(), page);
+			string from_map = m_world->mapName();
+			auto from_px = SinglePlayerMode::worldMapSquadPx(from_map);
+			if(!from_px) {
+				from_map = s_world_map_pages[page][m_travel_from_idx].map_file;
+				from_px = SinglePlayerMode::worldMapLocationPx(from_map);
+			}
+			m_travel_from_px = from_px ? *from_px : to_px;
+			m_travel_to_px = to_px;
+			m_travel_progress = 0.0f;
+			m_travel_encounter_checked = false;
+			m_encounter_map.clear();
+			m_wm_flash = false;
+			m_travel_active = true;
+			m_travel_leg_px = distance(m_travel_from_px, m_travel_to_px);
+			sp->beginWorldMapTravelPx(m_travel_from_px, m_travel_to_px, from_map, to_map);
+		};
+
 		auto startTravel = [&](int target_idx) {
 			if(target_idx < 0 || target_idx >= s_world_map_nodes_per_page)
 				return;
@@ -2554,25 +2609,34 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 					return;
 				}
 			}
-			m_travel_from_idx = findCurrentWorldMapNode(m_world->mapName(), m_world_map_page);
 			m_travel_to_idx = target_idx;
 			m_travel_target_map = resolved_map;
-			m_travel_progress = 0.0f;
-			m_travel_encounter_checked = false;
-			m_encounter_map.clear();
-			m_travel_active = true;
-			{
-				// Leg length in retail map pixels (the page nodes are bos.cam positions)
-				int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
-				int from_i = clamp(m_travel_from_idx, 0, s_world_map_nodes_per_page - 1);
-				const auto &src = s_world_map_pages[page][from_i];
-				float2 delta = (float2(dest.nx, dest.ny) - float2(src.nx, src.ny)) *
-							   s_world_map_views[page].size() *
-							   float2(game::retail::world_map_width, game::retail::world_map_height);
-				m_travel_leg_px = length(delta);
-				sp->beginWorldMapTravel(src.map_file, dest.map_file, m_travel_leg_px);
-			}
+			// The page nodes are bos.cam positions
+			float2 map_size(game::retail::world_map_width, game::retail::world_map_height);
+			const FRect &view = s_world_map_views[m_world_map_page];
+			auto to_px = SinglePlayerMode::worldMapLocationPx(dest.map_file);
+			beginTravelLeg(dest.map_file, to_px ? *to_px :
+												  (view.min() + float2(dest.nx, dest.ny) * view.size()) *
+													  map_size);
 			m_modal_status = stdFormat("Traveling to %s...", dest.name);
+		};
+
+		// A fired special's marker (FINDINGS R7.1): clicking it with the squad on it re-enters
+		// the special's map; elsewhere the squad travels there and the map loads on arrival
+		auto clickSpecialMarker = [&](const string &key, float2 marker_px) {
+			string map = SinglePlayerMode::resolveMapFile(key);
+			if(map.empty()) {
+				m_modal_status = stdFormat("Map '%s' not found under data/maps/.", key.c_str());
+				return;
+			}
+			if(mapNamesMatch(m_world->mapName(), key)) {
+				closeHubModal();
+				m_requested_map = map;
+				return;
+			}
+			m_travel_to_idx = -1;
+			m_travel_target_map = map;
+			beginTravelLeg(key, marker_px);
 		};
 
 		// Retail travels by clicking a known location (no number-key travel)
@@ -2588,6 +2652,19 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 				}
 			}
 			FRect map_rect = worldMapAreaRect(panel);
+			for(const auto &[key, marker] : state.special_markers) {
+				const auto *loc = game::retail::findLocationByMap(key);
+				if(!loc)
+					continue;
+				float2 p = worldMapPxPos(map_rect, m_world_map_page, float2(marker));
+				float r = worldMapSpecialRadius(*loc) + 2.0f;
+				FRect label_box(p + float2(-64.0f, r), p + float2(64.0f, r + 18.0f));
+				if(pointInRect(mpos, map_rect) &&
+				   (lengthSq(mpos - p) <= r * r || pointInRect(mpos, label_box))) {
+					clickSpecialMarker(key, float2(marker));
+					return;
+				}
+			}
 			for(int i = 0; i < s_world_map_nodes_per_page; i++) {
 				float2 npos = worldMapNodePos(map_rect, m_world_map_page, i);
 				if(!isWorldNodeUnlocked(state, m_world_map_page, i, m_world->mapName()))
@@ -4646,7 +4723,8 @@ void Controller::onInput(const InputEvent &event) {
 					m_world->sendOrder(makeAttack(member_actor, member_mode, entity->ref()),
 									   member->entityRef());
 					// Retail CTB persistent attack, as for the single-soldier click (FINDINGS §1)
-					if(entity->typeId() == EntityId::actor)
+					// (retail turrets are actors too)
+					if(isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
 						sp->setAutoAttack(member->entityRef(), entity->ref(), member_mode,
 										  kickSpecial(member_actor, member_mode), member_ap_cost);
 				} else
@@ -4724,7 +4802,7 @@ void Controller::onInput(const InputEvent &event) {
 			else
 				m_world->sendOrder(makeAttack(actor, mode, target_pos), m_actor_ref);
 			// Retail CTB: the soldier keeps attacking as AP refill (FINDINGS §1)
-			if(sp && entity && entity->typeId() == EntityId::actor)
+			if(sp && entity && isOneOf(entity->typeId(), EntityId::actor, EntityId::turret))
 				sp->setAutoAttack(m_actor_ref, entity->ref(), mode, kickSpecial(actor, mode),
 								  float(click_ap_cost));
 		}
@@ -5406,16 +5484,27 @@ void Controller::update(double time_diff) {
 		auto *sp = singlePlayerMode();
 		float dt = float(time_diff);
 		int page = clamp(m_world_map_page, 0, s_world_map_pages_count - 1);
-		int from_i = clamp(m_travel_from_idx, 0, s_world_map_nodes_per_page - 1);
-		int to_i = clamp(m_travel_to_idx, 0, s_world_map_nodes_per_page - 1);
-		float2 p0(s_world_map_pages[page][from_i].nx, s_world_map_pages[page][from_i].ny);
-		float2 p1(s_world_map_pages[page][to_i].nx, s_world_map_pages[page][to_i].ny);
-		float2 cur_pos = lerp(p0, p1, clamp(m_travel_progress, 0.0f, 1.0f));
-		revealWorldFogAround(m_world_map_page, cur_pos);
+		float2 cur_px = lerp(m_travel_from_px, m_travel_to_px, clamp(m_travel_progress, 0.0f, 1.0f));
+		revealWorldFogAround(m_world_map_page, worldMapPxToPageNorm(page, cur_px));
 		// Retail per-frame travel (SinglePlayerMode::worldMapTravelAdvance, BOS.exe 0x6ba780):
 		// the squad moves 52.5 * V * T px per second and rolls encounters every frame
 		bool arrived = !sp;
-		if(sp) {
+		if(m_wm_flash) {
+			// 0x6bcaa0: the squad icon flashes for 7 ticks of 180 ms, then the encounter runs
+			m_wm_flash_time += dt;
+			if(retailEncounterFlashDone(m_wm_flash_time)) {
+				m_wm_flash = false;
+				m_travel_active = false;
+				m_encounter_map = m_wm_flash_map;
+				if(m_wm_flash_ask && !m_wm_flash_special) {
+					m_hub_modal = HubModal::encounter_prompt;
+					m_encounter_label = m_wm_flash_label;
+				} else {
+					closeHubModal();
+					m_requested_map = m_wm_flash_map;
+				}
+			}
+		} else if(sp) {
 			auto travel = sp->worldMapTravelAdvance(dt);
 			m_travel_progress = travel.progress;
 			arrived = travel.arrived;
@@ -5426,21 +5515,21 @@ void Controller::update(double time_diff) {
 				m_travel_target_map.clear();
 				m_modal_status = "The way is blocked.";
 			} else if(travel.enc.fired) {
+				// The squad stops and its icon flashes (0x6bb06f), specials and forces alike
 				auto &enc = travel.enc;
-				m_travel_active = false;
-				m_encounter_map = enc.map;
-				if(enc.ask && !enc.special) {
-					m_hub_modal = HubModal::encounter_prompt;
-					m_encounter_label = enc.label;
-				} else {
-					closeHubModal();
-					m_requested_map = enc.map;
-				}
+				m_wm_flash = true;
+				m_wm_flash_time = 0.0f;
+				m_wm_flash_special = enc.special;
+				m_wm_flash_ask = enc.ask;
+				m_wm_flash_map = enc.map;
+				m_wm_flash_label = enc.label;
 			}
 		}
-		if(m_travel_active && arrived)
+		if(m_wm_flash)
+			arrived = false;
+		else if(m_travel_active && arrived)
 			m_travel_progress = 1.0f;
-		if(m_travel_active && m_travel_progress >= 1.0f) {
+		if(m_travel_active && !m_wm_flash && m_travel_progress >= 1.0f) {
 			m_travel_progress = 1.0f;
 			m_travel_active = false;
 			m_travel_encounter_checked = false;
@@ -8713,17 +8802,42 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 	{
 		Maybe<float2> squad_pos;
 		if(m_travel_active) {
-			float2 p_from = worldMapNodePos(map_rect, page, m_travel_from_idx);
-			float2 p_to = worldMapNodePos(map_rect, page, m_travel_to_idx);
-			squad_pos = p_from + (p_to - p_from) * clamp(m_travel_progress, 0.0f, 1.0f);
+			squad_pos = worldMapPxPos(
+				map_rect, page,
+				lerp(m_travel_from_px, m_travel_to_px, clamp(m_travel_progress, 0.0f, 1.0f)));
 		} else {
 			for(int i = 0; i < s_world_map_nodes_per_page; i++)
 				if(mapNamesMatch(m_world->mapName(), s_world_map_pages[page][i].map_file)) {
 					squad_pos = worldMapNodePos(map_rect, page, i);
 					break;
 				}
+			// At an encounter spot or a fired special's marker
+			if(!squad_pos)
+				if(auto px = SinglePlayerMode::worldMapSquadPx(m_world->mapName()))
+					squad_pos = worldMapPxPos(map_rect, page, *px);
 		}
-		if(squad_pos) {
+		PVImageView flash_tex;
+		if(m_wm_flash)
+			flash_tex = res::getGuiTexture(retailEncounterFlashCount(m_wm_flash_time) % 2 ?
+											   "misc/worldm/encounter" :
+											   "misc/worldm/encounterALT");
+		if(squad_pos && flash_tex) {
+			// 0x6bc20b: the flash image replaces the squad icon at the squad's position
+			auto tex_size = flash_tex->size();
+			float2 sz(tex_size.x, tex_size.y);
+			canvas.setMaterial({flash_tex, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(*squad_pos - sz * 0.5f, *squad_pos + sz * 0.5f));
+			canvas.setMaterial({});
+		} else if(squad_pos && m_wm_flash) {
+			// No converted art: an orange bolt in the squad icon's place
+			float2 p = *squad_pos;
+			FColor bolt(1.0f, 0.55f, 0.0f, 1.0f);
+			canvas.setSegmentWidth(3.0f);
+			canvas.addSegment(p + float2(3.0f, -10.0f), p + float2(-4.0f, 1.0f), bolt);
+			canvas.addSegment(p + float2(-4.0f, 1.0f), p + float2(4.0f, -1.0f), bolt);
+			canvas.addSegment(p + float2(4.0f, -1.0f), p + float2(-3.0f, 10.0f), bolt);
+			canvas.setSegmentWidth(prev_w);
+		} else if(squad_pos) {
 			float2 p = *squad_pos;
 			FColor tri_col(0.0f, 0.8f, 0.0f, 1.0f);
 			float2 a = p + float2(-11.0f, -7.0f), b = p + float2(11.0f, -7.0f), c = p + float2(0.0f, 7.0f);
@@ -8759,6 +8873,22 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 		canvas.setSegmentWidth(prev_w);
 		font.draw(canvas, FRect(npos + float2(-90.0f, 26.0f), npos + float2(90.0f, 42.0f)),
 				  {col, ColorId::black, HAlign::center, VAlign::center}, node.name);
+	}
+	// Fired specials / traders (FINDINGS R7.1, r7_z3x1 / r7_t1e): a green circle of the
+	// special's radius with its name in green below; not in the location list on the right
+	for(const auto &[key, marker] : state.special_markers) {
+		const auto *loc = game::retail::findLocationByMap(key);
+		if(!loc)
+			continue;
+		float2 p = worldMapPxPos(map_rect, page, float2(marker));
+		float r = worldMapSpecialRadius(*loc);
+		canvas.setMaterial({});
+		canvas.setSegmentWidth(2.0f);
+		canvas.addEllipse(p, float2(r, r), FColor(loc_green), 32);
+		canvas.setSegmentWidth(prev_w);
+		string name = loc->name[0] ? string(loc->name) : locale::get(loc->name_key, loc->name_key);
+		font.draw(canvas, FRect(p + float2(-90.0f, r + 4.0f), p + float2(90.0f, r + 20.0f)),
+				  {loc_green, ColorId::black, HAlign::center, VAlign::center}, name);
 	}
 
 	// Retail date / clock cluster of back/WorldMap.zar (top right, 800x600 frame pixels

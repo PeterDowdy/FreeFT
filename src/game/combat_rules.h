@@ -68,7 +68,8 @@ namespace ap_cost {
 // Hit chance (catalogue §3.3)
 // ---------------------------------------------------------------------------
 
-// FreeFT aim zones: 0 Torso, 1 Head, 2 Eyes, 3 Arms, 4 Legs, 5 Groin.
+// FreeFT aim zones: 0 Torso, 1 Head, 2 Eyes, 3 Arms, 4 Legs, 5 Groin, 6 aimed Torso (0 is
+// the unaimed shot; crit_table.h aim_zone_aimed_torso).
 // Retail body table BOS.exe VA 0x8A8DAC: {name, to-hit penalty, 2nd column}:
 // Torso 0/3, Head 20/10, Eyes 30/30, Right Arm 15/7, Left Arm 15/7, Groin 15/8,
 // Left Leg 10/5, Right Leg 10/5. FreeFT merges left/right limbs (same values).
@@ -573,6 +574,13 @@ constexpr double ai_weapon_eval_seconds = 2.0;
 // Hand swap (actor vfunc 0x53c): the active weapon cannot attack and the other one can; or the
 // active one reaches less than 5 tiles and the other can attack: swap if it reaches farther
 // than 5 tiles, else with 30 %
+// ai17: 0x520ac0 step B evaluates the other hand's attack item (actor vfunc 0x54c(0x548()) =
+// 0x5581a0): an empty Hand1 is the natural punch (+0xf9e), an empty Hand2 the natural kick
+// (+0xfa6, e.g. the deathclaw gore); the step is skipped only when that handle is empty (no
+// natural weapon: FreeFT's units without a kick proto).
+inline bool aiOtherHandHasAttackItem(bool other_holds_item, int other_hand, bool has_kick) {
+	return other_holds_item || other_hand == 0 || has_kick;
+}
 bool aiSwapsHands(bool active_usable, bool other_usable, float active_range_tiles,
 				  float other_range_tiles, float rand01);
 // Cyborg General (actor vfunc 0x13c): the fire mode cycles once the ammo total moved by at least
@@ -696,6 +704,9 @@ struct RetailAttackState {
 	bool is_weapon = true, mode_enabled = true, can_use = true;
 	bool has_ammo = true, out_of_range = false, too_close = false;
 	bool target_is_self = false;
+	// ai17: the target is the vehicle the attacker rides (attacker+0x193, set for each
+	// passenger by 0x4f5a10; FreeFT: SinglePlayerMode::vehicleTargetOf)
+	bool target_is_own_vehicle = false;
 	bool climbing = false, ready = true, skip_ready = true;
 	bool ap_short = false;
 	bool arms_crippled = false, knocked_out = false;
@@ -766,6 +777,26 @@ enum class RetailSentryShot { none, pursue, fire, face };
 RetailSentryShot retailSentryShot(int flags, int chance, int threshold, bool is_commanded,
 								  bool commanded_alive, float range, float gap);
 constexpr int retail_sentry_default_threshold = 33;
+// ai17: SentryAI timers (seconds of game time). The think 0x53df00 runs when +0x171 is due:
+// it sets the next one 0.15 s ahead (0x8031c8), and 0.075 s (0x80c0a8) once a target passed
+// the range / threshold gate; the search 0x53f480 runs only when +0x1a9 is due (then 0.5 s
+// ahead, 0x7fd93c), otherwise the last target (+0x1b9) is kept while it is alive (0x480); the
+// walk-up to a commanded melee target (0x53e58d: actor vfunc 0x464 = 0x55d660 to the target's
+// position, running with the unit's run flag +0x102e = vfunc 0x818) repeats every 1 s (+0x1a5).
+// Being hit by a hostile (vfunc 0x2e4 = 0x53ef80) and a new commanded target (0x2e0 =
+// 0x53ef20) clear the targets (0x2c4 = 0x53edb0: +0x1b9 and the commanded +0x1bd) and make the
+// next think due at once.
+constexpr double retail_sentry_think_seconds = 0.15;
+constexpr double retail_sentry_engaged_think_seconds = 0.075;
+constexpr double retail_sentry_search_seconds = 0.5;
+constexpr double retail_sentry_pursue_seconds = 1.0;
+// ai17: a turret is a candidate of the general search unless it is a popup turret (actor
+// vfunc 0x140 = 0x56ca50) that is not up: +0x1e1 (vfunc 0x7d8 = 0x57e370) is set when the
+// pop-up starts and cleared when the pop-down starts (0x57d5a0 / 0x57d792 -> 0x57d820), so a
+// turret rising counts as up and one going down as hidden.
+inline bool retailSentryTurretHidden(bool popup_turret, bool up_or_rising) {
+	return popup_turret && !up_or_rising;
+}
 // Item vfunc 0x684 (Weapon 0x5da170) "aimed shot": the owner lacks Fast Shot (attribs +0x12a =
 // actor+0xd77, trait 7), the weapon's aimed toggle (+0xd31, set by vfunc 0x67c = 0x5da110 only
 // when the current mode Can Call Shot) is on and the current mode (0x674) Can Call Shot

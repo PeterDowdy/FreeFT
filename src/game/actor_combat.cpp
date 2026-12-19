@@ -770,6 +770,13 @@ int Actor::retailAttackFlags(Maybe<AttackMode> mode, const Entity &target, int h
 	if(const Actor *atarget = dynamic_cast<const Actor *>(&target))
 		st.target_alive = !atarget->isDead() && !atarget->isDying();
 	st.target_is_self = &target == this;
+	// attacker+0x193: the vehicle the unit rides counts as the unit itself. FreeFT's squad
+	// vehicle has no entity; its passengers stand in for it (vehicleTargetOf)
+	if(auto *sp = SinglePlayerMode::activeInstance(); sp && !st.target_is_self) {
+		EntityRef own = sp->vehicleTargetOf(ref());
+		st.target_is_own_vehicle =
+			own && (target.ref() == own || sp->vehicleTargetOf(target.ref()) == own);
+	}
 	// 0x378: climbing; 0x37c: a "ready" sequence (none, Fidget, Armed, Breathe, Walk, Run,
 	// Burrowed)
 	st.climbing = isOneOf(m_action, Action::climb, Action::climb_up, Action::climb_down);

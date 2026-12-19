@@ -27,6 +27,11 @@ int retailLocationCritBonus(RetailLoc);
 // location. FreeFT has no left/right limbs: `side01` < 0.5 picks the right one (UNDOCUMENTED).
 // Zone 0 is FreeFT's untargeted shot (the aim window's torso socket switches aiming off), so it
 // maps to retail location None.
+// Zone 6 (aim_zone_aimed_torso) is an aimed shot at the Torso: retail location 1, which the
+// SentryAI fires by default (+0x1b5 = 1 at 0x53de60): no to-hit penalty, but the targeted AP
+// surcharge (weapon AP 0x5da3d0 adds "targeted" whenever item vfunc 0x684 holds) and the Torso
+// crit bonus / effect row (0x62F8B0), unlike the unaimed shot (location 0).
+constexpr int aim_zone_aimed_torso = 6;
 RetailLoc retailLocationFromAimZone(int aim_zone, float side01);
 
 // Which effect table: the general one is rolled for every attack (0x61A420); HtH attacks also

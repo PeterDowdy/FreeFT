@@ -161,6 +161,14 @@ struct SoldierRPG {
 	vector<EntityRef> sentry_attackers;
 	// Defensive: "alert you when an enemy is spotted by flashing their character tab".
 	bool sentry_alert = false;
+	// SentryAI runtime state (not saved): the target of the last search (+0x1b9), the next
+	// think (+0x171: 0.15 s, 0.075 s with a target in reach), the next search (+0x1a9: 0.5 s),
+	// the next walk-up step to a commanded melee target (+0x1a5: 1 s) and the aim location of
+	// aimed sentry shots (+0x1b5, FreeFT aim zone; Torso = aim_zone_aimed_torso by default, the
+	// commanded attack's location otherwise; 0x53de60 / 0x53ef20).
+	EntityRef sentry_target;
+	double sentry_next_think = 0.0, sentry_next_search = 0.0, sentry_next_pursue = 0.0;
+	int sentry_aim_zone = 6;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int psycho_int_penalty = 0;
@@ -290,6 +298,10 @@ struct CampaignState {
 	float world_map_return_x = -1.0f;
 	float world_map_return_y = -1.0f;
 	vector<string> seen_special_encounters;
+	// Fired specials / traders (FINDINGS R7.1): retail adds a marker (0x6bcc72) at the squad's
+	// position when the special loads, truncated to int, keyed by lower-case map file. The
+	// marker stays on the world map (green circle + name) and re-enters the map when clicked.
+	std::map<string, int2> special_markers;
 	vector<string> vehicle_trunk;
 	std::set<string> hired_recruits;
 	// Retail campaign tables (bos.cam): tags added by "Modify RecruitPool list" and
@@ -453,6 +465,20 @@ class SinglePlayerMode : public GameMode {
 	};
 	void worldMapEntered();
 	void beginWorldMapTravel(const string &from_map, const string &to_map, float leg_px);
+	// Leg between two world-map pixel positions (a fired special's marker or the spot where the
+	// squad met an encounter); the map names are for the marker checks only
+	void beginWorldMapTravelPx(float2 from_px, float2 to_px, const string &from_map,
+							   const string &to_map);
+	// World-map pixel position of a location: a core location's bos.cam Loc, or a fired
+	// special's marker; none for unplaced specials and unknown maps
+	static Maybe<float2> worldMapLocationPx(const string &map);
+	// The squad's position on the world map while it is not travelling: the location of
+	// `cur_map`, else the spot where it met the last encounter (world_map_return)
+	static Maybe<float2> worldMapSquadPx(const string &cur_map);
+	// Map file under data/maps matching `map` case-insensitively (retail names such as
+	// missionz03.xml are converted as MissionZ03.xml); empty if none
+	static string resolveMapFile(const string &map);
+	float2 worldMapPos() const { return m_wm_pos; }
 	WorldMapTravel worldMapTravelAdvance(double real_seconds);
 	WorldMapEncounter worldMapEncounterRoll(float2 pos, float speed, bool explorer,
 											int best_outdoorsman);
@@ -502,6 +528,7 @@ class SinglePlayerMode : public GameMode {
 	void setAutoAttack(EntityRef attacker, EntityRef target, Maybe<AttackMode> mode,
 					   bool kick_special, float ap_cost);
 	void clearAutoAttack(EntityRef attacker) { m_auto_attacks.erase(attacker); }
+	bool hasAutoAttack(EntityRef attacker) const { return m_auto_attacks.count(attacker) > 0; }
 	// Retail measured stance-change AP: 2 per step (FINDINGS §11).
 	static float stanceChangeAPCost(Stance from, Stance to);
 	bool spendAP(float cost, bool is_weapon_attack = false);

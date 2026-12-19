@@ -16,6 +16,8 @@
 #include "game/retail_campaign.h"
 #include "game/trigger_vm.h"
 #include "game/single_player_mode.h"
+#include "game/save_info.h"
+#include "game/world_map.h"
 #include "game/turret.h"
 #include "game/world.h"
 #include "navi_map.h"
@@ -726,6 +728,131 @@ static int testAi15AttackCheck(World &world, Actor *actor, SoldierRPG &rpg) {
 	return failures;
 }
 
+// ai17: SentryAI leftovers: a hostile hit clears the commanded target, the 0.15 s think, the
+// aimed-Torso sentry shot (aim zone 6), turrets as candidates, flag 0x20 for the own vehicle
+static int testAi17Sentry(World &world, Actor *actor, SinglePlayerMode &sp, SoldierRPG &rpg) {
+	int failures = 0;
+	auto check = [&](bool ok, const char *what) {
+		printf("  %-60s %s\n", what, ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	EntityRef ref = actor->ref();
+	Actor *target = nullptr;
+	for(int n = 0; n < world.entityCount() && !target; n++)
+		if(Actor *a = world.refEntity<Actor>(n); a && a != actor && !a->isDead() &&
+		   !sp.isValidIndex(sp.findPC(a->ref())))
+			target = a;
+	if(!target) {
+		check(false, "a second unit for the sentry checks");
+		return failures;
+	}
+	// a hostile faction for the target
+	int old_faction = target->factionId(), hostile = -1;
+	for(int f = 0; f < 64 && hostile == -1; f++)
+		if(world.factionsHostile(actor->factionId(), f) && world.factionsHostile(f, actor->factionId()))
+			hostile = f;
+	if(hostile == -1) {
+		check(false, "a faction hostile to the squad");
+		return failures;
+	}
+	target->setFactionId(hostile);
+	// CTB (the persistent attack exists only there); the mode is put back at the end
+	CombatMode old_cm = SinglePlayerMode::campaignState().combat_mode;
+	float old_ap = rpg.ap;
+	SinglePlayerMode::campaignState().combat_mode = CombatMode::ctb;
+
+	// The commanded target (CTB persistent attack) and its aim location (0x53ef20)
+	int old_zone = rpg.aim_zone;
+	rpg.aim_zone = 1; // head
+	sp.setAutoAttack(ref, target->ref(), none, false, 4.0f);
+	check(sp.hasAutoAttack(ref), "CTB attack command: commanded target set");
+	const Weapon w = actor->inventory().weapon();
+	bool call_shot = w.isDummy() || w.proto().canCallShot(*getFirst(w.attackModes()));
+	check(!call_shot || rpg.sentry_aim_zone == 1, "the command's aim location becomes +0x1b5");
+	rpg.sentry_aim_zone = aim_zone_aimed_torso;
+	rpg.aim_zone = old_zone;
+	// 0x53ef80 -> 0x2c4: a hostile hit drops the commanded target
+	rpg.sentry_target = target->ref();
+	rpg.sentry_next_think = 1e9;
+	actor->onImpact(DamageType::bludgeoning, 0.0f, float3(), target->ref());
+	for(int f = 0; f < 120 && actor->currentOrder() != OrderTypeId::idle; f++) {
+		world.simulate(1.0 / 60.0);
+		actor = world.refEntity<Actor>(ref);
+	}
+	check(!sp.hasAutoAttack(ref), "hit by a hostile: commanded target cleared");
+	check(!rpg.sentry_target && rpg.sentry_next_think == 0.0,
+		  "hit by a hostile: sentry target cleared, think due at once");
+	bool listed = false;
+	for(auto a : rpg.sentry_attackers)
+		listed |= a == target->ref();
+	check(listed, "hit by a hostile: attacker listed (0x2e4)");
+
+	// Aimed Torso (aim zone 6): no to-hit penalty, the targeted AP, the Torso crit location
+	check(retailAimPenalty(aim_zone_aimed_torso) == 0, "aimed Torso: no to-hit penalty");
+	check(retailLocationFromAimZone(aim_zone_aimed_torso, 0.3f) == RetailLoc::torso &&
+			  retailLocationFromAimZone(0, 0.3f) == RetailLoc::none,
+		  "aimed Torso: location Torso (unaimed: none)");
+	check(retailLocationCritBonus(retailLocationFromAimZone(aim_zone_aimed_torso, 0.3f)) == 3,
+		  "aimed Torso: crit bonus 3");
+	if(auto m = actor->validateAttackMode(none)) {
+		int c0 = sp.weaponAPCost(actor, *m, 0), c6 = sp.weaponAPCost(actor, *m, aim_zone_aimed_torso);
+		check(c6 == c0 + ap_cost::targeted() || (c0 == 2 && c6 <= 2 + ap_cost::targeted()),
+			  "aimed Torso: + targeted AP (0x5da3d0)");
+		check(std::abs(actor->retailHitChance(w, target, false, 0) -
+					   actor->retailHitChance(w, target, false, aim_zone_aimed_torso)) < 1e-5f,
+			  "aimed Torso: same hit chance as unaimed");
+		AttackOrder order(*m, target->ref());
+		order.m_aim_zone = aim_zone_aimed_torso;
+		auto saver = memorySaver();
+		order.save(saver);
+		vector<char> bytes(saver.data().begin(), saver.data().end());
+		auto loader = memoryLoader(bytes);
+		AttackOrder loaded(loader);
+		check(loaded.m_aim_zone == aim_zone_aimed_torso, "AttackOrder keeps its aim zone (save)");
+	}
+
+	// Flag 0x20: only the unit itself here (not riding)
+	check((actor->retailAttackFlags(none, *actor) & attack_bad_target) &&
+			  !(actor->retailAttackFlags(none, *target) & attack_bad_target),
+		  "flag 0x20: self yes, another unit no");
+
+	// The think timer: an Aggressive sentry thinks, then waits 0.15 s (+0x171) (the target is
+	// no longer hostile, so the sentry has nothing to do)
+	sp.clearAutoAttack(ref);
+	rpg.sentry_attackers.clear();
+	target->setFactionId(old_faction);
+	int old_active = actor->inventory().activeHand();
+	int pc = -1;
+	for(int i = 0; i < sp.pcCount(); i++)
+		if(const PlayableCharacter *p = sp.pcAt(i); p && p->entityRef() == ref)
+			pc = i;
+	if(pc != -1) {
+		SentryMode old_mode = sp.sentryMode(pc);
+		sp.setSentryMode(pc, SentryMode::aggresive);
+		rpg.sentry_next_think = 0.0;
+		rpg.sentry_next_search = 0.0;
+		actor->setOrder(POrder(new IdleOrder()), true);
+		for(int f = 0; f < 120 && rpg.sentry_next_think == 0.0; f++)
+			world.simulate(1.0 / 60.0);
+		actor = world.refEntity<Actor>(ref);
+		double now = world.currentTime();
+		printf("  (sentry think at %.3f: next think %.3f, next search %.3f)\n", now,
+			   rpg.sentry_next_think, rpg.sentry_next_search);
+		check(rpg.sentry_next_think > now - 0.05 && rpg.sentry_next_think <= now + 0.15 + 1e-6,
+			  "sentry think: next one within 0.15 s");
+		check(rpg.sentry_next_search > now - 0.05 && rpg.sentry_next_search <= now + 0.5 + 1e-6 &&
+				  rpg.sentry_next_search - rpg.sentry_next_think > 0.3,
+			  "sentry search: next one 0.5 s ahead");
+		sp.setSentryMode(pc, old_mode);
+		actor->setOrder(POrder(new IdleOrder()), true);
+		world.simulate(1.0 / 60.0);
+		const_cast<ActorInventory &>(actor->inventory()).setActiveHand(old_active);
+	}
+	SinglePlayerMode::campaignState().combat_mode = old_cm;
+	rpg.ap = old_ap;
+	return failures;
+}
+
 int testRetailItems(const string &map_name) {
 	int failures = 0;
 	auto check = [&](bool ok, const char *what) {
@@ -755,6 +882,9 @@ int testRetailItems(const string &map_name) {
 		actor = world.refEntity<Actor>(ref);
 	};
 	step(2);
+	// (ai17: first, while the unit is alive and idle)
+	failures += testAi17Sentry(world, actor, *sp, rpg);
+	actor = world.refEntity<Actor>(ref);
 
 	// Mission clock (BOS.exe 0x4fc10b, 0x6adb60): real time runs the campaign clock at 3 game
 	// seconds per world second; the light colours follow it
@@ -2241,6 +2371,7 @@ void printUsage(const char *prog) {
 		   "  --force <name>   Inject a retail random force (campaign.txt) into missionY maps\n"
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
+		   "  --specials <map> World-map special / trader firing and marker checks (retail7 R7.1)\n"
 		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
 		   "  --ladders <map|all> Climb every ladder of the map up and down\n"
 		   "  --navi <map|all> Every actor stands on its navi map and reaches its route\n"
@@ -2248,6 +2379,134 @@ void printUsage(const char *prog) {
 		   prog);
 }
 
+}
+
+// camp16 (retail7 FINDINGS R7.1): every special / trader has exactly one bos.cam cell; walking
+// through it fires the special within a few px, with no prompt; the marker is the squad's
+// position truncated to int, it is saved, and the special never fires again. Z27 has no cell.
+int testSpecialEncounters(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-78s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	struct Measured {
+		const char *map;
+		int cx, cy;
+	};
+	// FINDINGS R7.1 table (campaign.txt `specials` order); Z27 has no cell
+	static const Measured s_cells[] = {
+		{"missionz01.xml", 32, 11}, {"missionz02.xml", 57, 28}, {"missionz03.xml", 43, 21},
+		{"missionz04.xml", 29, 21}, {"missionz05.xml", 17, 19}, {"missionz06.xml", 53, 17},
+		{"missionz07.xml", 56, 14}, {"missionz08.xml", 47, 18}, {"missionz09.xml", 37, 25},
+		{"missionz10.xml", 33, 18}, {"missionz11.xml", 23, 26}, {"missionz12.xml", 36, 31},
+		{"missionz14.xml", 44, 29}, {"missionz15.xml", 47, 13}, {"missionz16.xml", 27, 24},
+		{"missionz17.xml", 40, 19}, {"missionz18.xml", 43, 25}, {"missionz19.xml", 60, 21},
+		{"missionz20.xml", 26, 18}, {"missionz21.xml", 22, 8},	{"missionz22.xml", 49, 10},
+		{"missionz23.xml", 61, 7},	{"missionz24.xml", 51, 20}, {"missionz25.xml", 32, 26},
+		{"missionz26.xml", 16, 23}, {"missionz27.xml", -1, -1}, {"missiont01.xml", 50, 12},
+		{"missiont02.xml", 58, 18}, {"missiont03.xml", 40, 28}, {"missiont04.xml", 32, 30},
+	};
+	const auto &wdata = RetailWorldData::instance();
+	if(!wdata.hasCells()) {
+		check(false, "data/campaign/world_cells.txt loaded");
+		return failures;
+	}
+	// The cells' special weights: one cell per special, Z 40 / T 80
+	vector<vector<int3>> found(30);
+	for(int cx = 0; cx < 65; cx++)
+		for(int cy = 0; cy < 34; cy++)
+			if(const auto *cell = wdata.cell(float2(cx * 75 + 1, cy * 75 + 1)))
+				for(auto &[idx, w] : cell->specials)
+					if(idx >= 0 && idx < 30)
+						found[idx].push_back(int3(cx, cy, w));
+	for(int i = 0; i < 30; i++) {
+		const auto &m = s_cells[i];
+		bool trader = m.map[7] == 't';
+		bool ok = m.cx < 0 ? found[i].empty() :
+							 found[i].size() == 1 && found[i][0] == int3(m.cx, m.cy, trader ? 80 : 40);
+		check(ok, format("% cell %", m.map, m.cx < 0 ? string("none") : format("% % (w %)", m.cx, m.cy, trader ? 80 : 40)));
+	}
+
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	if(!sp) {
+		check(false, "single player mode");
+		return failures;
+	}
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state.seen_special_encounters.clear();
+	state.special_markers.clear();
+	// Random forces off, so only the specials can fire
+	for(int f = 0; f < retail::g_force_count; f++)
+		state.random_force_enabled[retail::g_forces[f].name] = 0;
+	std::srand(1234);
+
+	// Walk 50 px east from 5 px inside the cell's west edge, middle row (the lab's route)
+	auto walk = [&](float2 start, float dir) {
+		sp->beginWorldMapTravelPx(start, start + float2(50.0f * dir, 0.0f), "", "");
+		SinglePlayerMode::WorldMapTravel tr;
+		for(int n = 0; n < 4000; n++) {
+			tr = sp->worldMapTravelAdvance(0.01);
+			if(tr.enc.fired || tr.arrived || tr.stopped)
+				break;
+		}
+		return tr;
+	};
+	int fired = 0;
+	float max_px = 0.0f;
+	for(int i = 0; i < 30; i++) {
+		const auto &m = s_cells[i];
+		if(m.cx < 0)
+			continue;
+		// Z23's west edge is impassable: the lab entered it from the east (4620 562)
+		float dir = string(m.map) == "missionz23.xml" ? -1.0f : 1.0f;
+		float2 start(dir > 0.0f ? m.cx * 75 + 5.0f : m.cx * 75 + 70.0f, m.cy * 75 + 37.5f);
+		auto tr = walk(start, dir);
+		float2 pos = sp->worldMapPos();
+		string key = m.map;
+		auto it = state.special_markers.find(key);
+		bool ok = tr.enc.fired && tr.enc.special && !tr.enc.ask &&
+				  toLower(tr.enc.map) == key && it != state.special_markers.end() &&
+				  it->second == int2(int(pos.x), int(pos.y)) && it->second.x / 75 == m.cx &&
+				  it->second.y / 75 == m.cy &&
+				  std::find(state.seen_special_encounters.begin(), state.seen_special_encounters.end(),
+							key) != state.seen_special_encounters.end() &&
+				  state.world_map_return_x == pos.x && state.world_map_return_y == pos.y;
+		float px = (pos.x - start.x) * dir;
+		max_px = max(max_px, px);
+		fired += ok ? 1 : 0;
+		check(ok, format("% fires (% px in), marker % %", m.map, px,
+						 it != state.special_markers.end() ? it->second.x : -1,
+						 it != state.special_markers.end() ? it->second.y : -1));
+		// The map loads by its converted (case-preserving) file name
+		check(!tr.enc.map.empty() && fs::exists(fs::path("data/maps") / tr.enc.map),
+			  format("% resolves to data/maps/%", m.map, tr.enc.map));
+		// Once fired it is out of the list: the same walk again only arrives
+		auto again = walk(start + float2(30.0f * dir, 0.0f), dir);
+		check(!again.enc.fired && (again.arrived || again.stopped), format("% does not fire again", m.map));
+	}
+	check(fired == 29, format("29 specials fired (%), furthest % px into the cell", fired, max_px));
+	check(max_px < 30.0f, "each fired within a few px of travel");
+	// The world map's position of a fired special and of the squad standing on it
+	auto z03 = SinglePlayerMode::worldMapLocationPx("MissionZ03.xml");
+	check(z03 && *z03 == float2(state.special_markers["missionz03.xml"]),
+		  "Z03's location is its marker");
+	// Saved and loaded with the campaign
+	auto markers = state.special_markers;
+	string slot = "camp16_specials_check";
+	bool saved_ok = SinglePlayerMode::saveCampaignSlot(slot, map_name);
+	state.special_markers.clear();
+	string loaded_map;
+	bool loaded_ok = saved_ok && SinglePlayerMode::loadCampaignSlot(slot, loaded_map);
+	check(loaded_ok && state.special_markers == markers,
+		  format("% markers saved and loaded", (int)markers.size()));
+	std::error_code ec;
+	fs::remove(saveFilePath(slot), ec);
+	state = saved;
+	return failures;
 }
 
 int main(int argc, char **argv) {
@@ -2302,6 +2561,14 @@ int main(int argc, char **argv) {
 			game::loadData(true);
 			printf("Retail team checks on %s:\n", argv[a + 1]);
 			int failures = testRetailTeams(argv[a + 1]);
+			printf("%d failures\n", failures);
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--specials") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			printf("Special encounter checks on %s:\n", argv[a + 1]);
+			int failures = testSpecialEncounters(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--bunker-vehicles") == 0 && a + 1 < argc) {
