@@ -199,6 +199,8 @@ void Impact::applySpecialDamage(Actor *target, SpecialDamage special, float dama
 					rpg->poison += max(1, int(damage));
 				else
 					rpg->radiation += max(1, int(damage));
+			} else if(special == SpecialDamage::radiation) {
+				target->addNpcRadiation(max(1, int(damage)));
 			}
 		break;
 	default:

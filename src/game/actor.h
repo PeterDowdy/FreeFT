@@ -264,7 +264,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// tagged + bought points, clamped to 0..300
 	static bool parseRetailSkills(const string &retail_skills, int skill, int &value);
 	// Retail trait bool of a converted NPC (BOS.exe trait order 0x8a42d0, stats+0x123+i)
-	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24;
+	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24,
+						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16;
 	bool retailNpcTrait(int trait) const;
 	static bool parseRetailTrait(const string &retail_skills, int trait);
 	// SkillId index used by an attack with this weapon / mode skill name
@@ -292,6 +293,21 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	const string &retailAINature() const { return m_ai_nature; }
 	// Looter "Item Tag" (controller +0x1dc) as the tagged item's "proto_type:proto_id"
 	const string &retailLootProto() const { return m_ai_loot_proto; }
+	// Retail AI Controller of this unit's player (.mis "Controller" with the same Player
+	// Index): Aggression, Move Type Priority (Move State priority) and Communicate. False (and
+	// the Controller defaults 10 / 0 / 10) when the map has none.
+	bool retailAIController(int &aggression, int &move_priority, int &communicate) const;
+
+	// Retail radiation level of the unit (stats radiation, every actor has one; squad members
+	// keep theirs in SoldierRPG::radiation). 0..1000.
+	int npcRadiation() const { return m_radiation; }
+	void addNpcRadiation(int rads) { m_radiation = clamp(m_radiation + rads, 0, 1000); }
+	// Retail radiationResist of a converted NPC (0x6088d0 from its Attributes: race value, or
+	// 2 EN + race + Glowing One 35 unless Fast Metabolism)
+	int npcRadResist() const;
+	// Glows (BOS.exe vfunc 0x360 = 0x56cec0): Glowing One trait or radiation >= 400
+	bool npcGlows() const;
+	double m_rad_accum = 0.0, m_glow_accum = 0.0; // radiation zone ticks / Glowing One aura timer
 	// Trader skills from the retail Attributes: "barter gambling lk" (empty if not a trader)
 	const string &retailTradeStats() const { return m_trade_stats; }
 	// Who last damaged this unit (kill experience) and whether its death was counted
@@ -415,7 +431,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	string m_retail_skills;
 	int m_xp_reward = 0;
 	int m_retail_npc = 0;
-	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto;
+	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto, m_retail_ai;
+	int m_radiation = 0;
 	EntityRef m_last_attacker;
 	bool m_kill_counted = false;
 	EntityRef m_last_attack_target; // not saved: only consulted while projectiles fly
