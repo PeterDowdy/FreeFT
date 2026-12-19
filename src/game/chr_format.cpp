@@ -205,11 +205,9 @@ const MpRaceRules &mpRaceRules(const string &race) {
 	return s_rules[0];
 }
 
-string mpSpecialError(const CustomSoldierDef &s) {
-	const auto &rules = mpRaceRules(s.race);
+void mpCreatorSpecial(const CustomSoldierDef &s, int special[7]) {
 	// The creator's SPECIAL: without the Gain perks taken on the review sheet (fin22; Gain X
 	// +1, Death Sense PE +2, as DeathMatchServer::applyMpLevelUp)
-	int special[CustomSoldierDef::kNumSpecial];
 	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++)
 		special[i] = s.special[i];
 	static const char *gains[7] = {"Gain Strength", "Gain Perception",	"Gain Endurance",
@@ -224,6 +222,12 @@ string mpSpecialError(const CustomSoldierDef &s) {
 		if(name == "Death Sense")
 			special[1] -= 2;
 	}
+}
+
+string mpSpecialError(const CustomSoldierDef &s) {
+	const auto &rules = mpRaceRules(s.race);
+	int special[CustomSoldierDef::kNumSpecial];
+	mpCreatorSpecial(s, special);
 	int total = 0;
 	for(int i = 0; i < CustomSoldierDef::kNumSpecial; i++) {
 		if(special[i] < rules.min[i] || special[i] > rules.max[i])

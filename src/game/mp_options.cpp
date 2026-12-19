@@ -172,6 +172,15 @@ const CustomSoldierDef *findPremade(const CustomSoldierDef &def) {
 	return nullptr;
 }
 
+const CustomSoldierDef *premadeSpecialOrigin(const CustomSoldierDef &def) {
+	int special[7];
+	mpCreatorSpecial(def, special);
+	for(const auto &premade : mpPremadePool())
+		if(premade.race == def.race && std::equal(special, special + 7, premade.special))
+			return &premade;
+	return nullptr;
+}
+
 string mpValidPortrait(const CustomSoldierDef &def) {
 	if(!def.portrait.empty()) {
 		if(isRetailPortraitChoice(def, def.portrait))

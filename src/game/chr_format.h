@@ -89,6 +89,8 @@ struct MpRaceRules {
 const MpRaceRules &mpRaceRules(const string &race);
 // Empty if the SPECIAL fits the race's min / max and point pool, else the problem
 string mpSpecialError(const CustomSoldierDef &);
+// The SPECIAL without the Gain perks taken on the review sheet (Gain X +1, Death Sense PE +2)
+void mpCreatorSpecial(const CustomSoldierDef &, int special[7]);
 
 const char *specialStatName(int index);
 const char *specialStatShortName(int index);

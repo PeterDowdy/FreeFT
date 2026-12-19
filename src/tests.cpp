@@ -6418,6 +6418,17 @@ static void testUi26ChrDialogAndPremadeSpecial() {
 	}
 	CHECK(pd04 && pd04->special[0] == 13 && pd04->special[5] == 10);
 	CHECK(pgo04 && pgo04->special[3] == 1 && pgo04->special[4] == 13);
+	// A leveled premade keeps retail's SPECIAL (outside the creator's limits): the server
+	// accepts it by its premade origin (premadeSpecialOrigin), a custom one is checked
+	if(pd04) {
+		CustomSoldierDef leveled = *pd04;
+		leveled.name = "Claw";
+		leveled.perks.push_back("gain_strength");
+		leveled.special[0]++;
+		CHECK(!mpSpecialError(leveled).empty() && premadeSpecialOrigin(leveled) == pd04);
+		leveled.special[1]++;
+		CHECK(premadeSpecialOrigin(leveled) == nullptr);
+	}
 	g_passed++; printf("  PASS\n"); }
 
 static void testUi26RetailFontMetrics() {
