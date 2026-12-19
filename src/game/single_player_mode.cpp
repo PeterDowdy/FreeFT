@@ -271,12 +271,23 @@ static string itemTypePrefix(ItemType type) {
 	return "other";
 }
 
+// Saved item: "<type>:<proto id>" plus "#<instance data>" when the item carries any (tagged,
+// kit uses left, loaded ammo; Item::stateString)
+static string savedItemKey(const Item &item) {
+	string key = itemTypePrefix(item.type()) + ":" + item.id();
+	if(string state = item.stateString(); !state.empty())
+		key += "#" + state;
+	return key;
+}
+
 static bool parseSavedItemKey(const string &key, ProtoId &out_proto, string &out_id) {
 	size_t colon = key.find(':');
 	if(colon == string::npos || colon + 1 >= key.size())
 		return false;
 	string prefix = key.substr(0, colon);
 	out_id = key.substr(colon + 1);
+	if(auto hash = out_id.find('#'); hash != string::npos)
+		out_id.resize(hash);
 	if(prefix == "weapon")
 		out_proto = ProtoId::weapon;
 	else if(prefix == "armour")
@@ -289,6 +300,24 @@ static bool parseSavedItemKey(const string &key, ProtoId &out_proto, string &out
 		return false;
 	return true;
 }
+
+static Maybe<Item> parseSavedItem(const string &key) {
+	ProtoId proto_id = ProtoId::other;
+	string item_id;
+	if(!parseSavedItemKey(key, proto_id, item_id))
+		return none;
+	ProtoIndex pidx = findProto(item_id, proto_id);
+	if(!pidx.isValid())
+		return none;
+	Item item(pidx);
+	if(auto hash = key.find('#'); hash != string::npos)
+		if(!item.parseStateString(key.substr(hash + 1)))
+			return none;
+	return item;
+}
+
+// Save version 3 (save_info.h): retail hands (<hand1> / <hand2> / <active_hand>) and per-item
+// instance data in the item keys. Older saves still load: their weapon / ammo go into Hand1.
 
 static void adjustActorHP(Actor *actor, int delta_hp) {
 	if(!actor || actor->isDead() || delta_hp == 0)
@@ -793,19 +822,16 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 			file << "      <portrait_icon>" << xmlEscape(s.portrait_icon) << "</portrait_icon>\n";
 		if(!s.colors.isIdentity())
 			file << "      <colors>" << xmlEscape(s.colors.toString()) << "</colors>\n";
-		file << "      <equipped_weapon>" << xmlEscape(s.equipped_weapon) << "</equipped_weapon>\n";
 		file << "      <equipped_armour>" << xmlEscape(s.equipped_armour) << "</equipped_armour>\n";
-		file << "      <equipped_ammo>" << xmlEscape(s.equipped_ammo) << "</equipped_ammo>\n";
-		file << "      <equipped_ammo_count>" << s.equipped_ammo_count << "</equipped_ammo_count>\n";
+		for(int h = 0; h < 2; h++)
+			if(!s.saved_hands[h].empty() && s.saved_hand_counts[h] > 0)
+				file << "      <hand" << h + 1 << ">" << xmlEscape(s.saved_hands[h]) << "|"
+					 << s.saved_hand_counts[h] << "</hand" << h + 1 << ">\n";
+		if(s.active_hand != 0)
+			file << "      <active_hand>" << s.active_hand << "</active_hand>\n";
 		if(!s.timed_effects.empty())
 			file << "      <timed_effects>" << xmlEscape(serializeTimedEffects(s.timed_effects))
 				 << "</timed_effects>\n";
-		if(!s.tool_uses.empty()) {
-			file << "      <tool_uses>";
-			for(auto &[id, used] : s.tool_uses)
-				file << xmlEscape(id) << "=" << used << " ";
-			file << "</tool_uses>\n";
-		}
 		file << "      <saved_items>\n";
 		for(const auto &item : s.saved_items)
 			file << "        <saved_item>" << xmlEscape(item.first) << "|" << item.second
@@ -1081,12 +1107,6 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 					cur_soldier.race = std::move(val);
 			} else if(extractXmlTag(line, "timed_effects", val)) {
 				cur_soldier.timed_effects = deserializeTimedEffects(val);
-			} else if(extractXmlTag(line, "tool_uses", val)) {
-				std::istringstream iss(val);
-				string tok;
-				while(iss >> tok)
-					if(auto eq = tok.find('='); eq != string::npos)
-						cur_soldier.tool_uses[tok.substr(0, eq)] = atoi(tok.c_str() + eq + 1);
 			} else if(extractXmlTag(line, "addiction_timer", val)) {
 				float at = 0.0f;
 				if(parseFloatStrict(val, at))
@@ -1137,6 +1157,18 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 				cur_soldier.equipped_ammo = std::move(val);
 			} else if(extractXmlTag(line, "equipped_ammo_count", val)) {
 				parseIntStrict(val, cur_soldier.equipped_ammo_count);
+			} else if(extractXmlTag(line, "hand1", val) || extractXmlTag(line, "hand2", val)) {
+				int h = line.find("<hand2>") != string::npos ? 1 : 0;
+				size_t sep = val.rfind('|');
+				int count = 0;
+				if(sep != string::npos && sep > 0 &&
+				   parseIntStrict(val.substr(sep + 1), count) && count > 0) {
+					cur_soldier.saved_hands[h] = val.substr(0, sep);
+					cur_soldier.saved_hand_counts[h] = count;
+				}
+			} else if(extractXmlTag(line, "active_hand", val)) {
+				parseIntStrict(val, cur_soldier.active_hand);
+				cur_soldier.active_hand = clamp(cur_soldier.active_hand, 0, 1);
 			} else if(extractXmlTag(line, "saved_item", val)) {
 				size_t sep = val.rfind('|');
 				if(sep != string::npos && sep > 0 && sep + 1 < val.size()) {
@@ -1396,21 +1428,20 @@ static ActorInventory defaultMemberInventory(const string &name) {
 	return ActorInventory();
 }
 
+static bool hasGearSnapshot(const SoldierRPG &rpg) {
+	return !rpg.saved_items.empty() || !rpg.equipped_weapon.empty() ||
+		   !rpg.equipped_armour.empty() || !rpg.equipped_ammo.empty() ||
+		   !rpg.saved_hands[0].empty() || !rpg.saved_hands[1].empty();
+}
+
 ActorInventory SinglePlayerMode::buildInventoryFromSnapshot(const SoldierRPG &rpg) {
-	if(rpg.saved_items.empty() && rpg.equipped_weapon.empty() && rpg.equipped_armour.empty() &&
-	   rpg.equipped_ammo.empty())
+	if(!hasGearSnapshot(rpg))
 		return defaultSquadInventory();
 
 	ActorInventory inventory;
-	for(const auto &entry : rpg.saved_items) {
-		ProtoId proto_id = ProtoId::other;
-		string item_id;
-		if(!parseSavedItemKey(entry.first, proto_id, item_id) || entry.second <= 0)
-			continue;
-		ProtoIndex pidx = findProto(item_id, proto_id);
-		if(pidx.isValid())
-			inventory.add(Item(pidx), entry.second);
-	}
+	for(const auto &entry : rpg.saved_items)
+		if(auto item = parseSavedItem(entry.first); item && entry.second > 0)
+			inventory.add(*item, entry.second);
 
 	if(!rpg.equipped_armour.empty()) {
 		ProtoIndex pidx = findProto(rpg.equipped_armour, ProtoId::armour);
@@ -1420,12 +1451,23 @@ ActorInventory SinglePlayerMode::buildInventoryFromSnapshot(const SoldierRPG &rp
 				inventory.equip(id);
 		}
 	}
+	for(int h = 0; h < ActorInventory::num_hands; h++) {
+		auto item = rpg.saved_hands[h].empty() ? Maybe<Item>() : parseSavedItem(rpg.saved_hands[h]);
+		if(!item || rpg.saved_hand_counts[h] <= 0)
+			continue;
+		int id = inventory.add(*item, rpg.saved_hand_counts[h]);
+		if(id != -1)
+			inventory.equipHand(id, h, rpg.saved_hand_counts[h]);
+	}
+	inventory.setActiveHand(rpg.active_hand);
+
+	// Save version 1: the weapon slot -> Hand1 with its ammo loaded
 	if(!rpg.equipped_weapon.empty()) {
 		ProtoIndex pidx = findProto(rpg.equipped_weapon, ProtoId::weapon);
 		if(pidx.isValid()) {
 			int id = inventory.add(Item(pidx), 1);
 			if(id != -1)
-				inventory.equip(id);
+				inventory.equipHand(id, 0, 1);
 		}
 	}
 	if(!rpg.equipped_ammo.empty() && rpg.equipped_ammo_count > 0) {
@@ -1433,7 +1475,7 @@ ActorInventory SinglePlayerMode::buildInventoryFromSnapshot(const SoldierRPG &rp
 		if(pidx.isValid()) {
 			int id = inventory.add(Item(pidx), rpg.equipped_ammo_count);
 			if(id != -1)
-				inventory.equip(id, rpg.equipped_ammo_count);
+				inventory.equipHand(id, 0, rpg.equipped_ammo_count);
 		}
 	}
 	return inventory;
@@ -1608,8 +1650,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 				rpg.saved_hp = 1;
 			}
 		}
-		bool has_snapshot = !rpg.saved_items.empty() || !rpg.equipped_weapon.empty() ||
-							!rpg.equipped_armour.empty() || !rpg.equipped_ammo.empty();
+		bool has_snapshot = hasGearSnapshot(rpg);
 		ActorInventory inv;
 		if(rpg.saved_hp > 0 || rpg.unconscious || has_snapshot) {
 			inv = buildInventoryFromSnapshot(rpg);
@@ -2176,22 +2217,30 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 	const Actor *sneaker = m_world.refEntity<Actor>(target);
 	if(!sneaker)
 		return false;
-	SneakDetectParams p;
-	p.sneak = rpg->skills[(int)SkillId::sneak];
 	// Retail lighting is per mission; FreeFT uses the campaign clock (see hitLightFactor)
-	p.light = isNight() ? retail_night_light : 1.0f;
-	p.ghost = hasPerkName(*rpg, "Ghost");
-	p.silent_running = hasPerkName(*rpg, "Silent Running");
-	p.posture = sneaker->stance() == Stance::crouch ? 1 : sneaker->stance() == Stance::prone ? 2 : 0;
-	int pace = sneaker->movePace();
+	return !sneakSpotted(*observer, *sneaker, *rpg, soldierRPGForEntity(observer->ref()), isNight(),
+						 false);
+}
+
+bool SinglePlayerMode::sneakSpotted(const Entity &observer, const Actor &sneaker,
+									const SoldierRPG &srpg, const SoldierRPG *orpg, bool night,
+									bool multiplayer) {
+	SneakDetectParams p;
+	p.sneak = srpg.skills[(int)SkillId::sneak];
+	p.light = night ? retail_night_light : 1.0f;
+	p.ghost = hasPerkName(srpg, "Ghost");
+	p.silent_running = hasPerkName(srpg, "Silent Running");
+	p.posture = sneaker.stance() == Stance::crouch ? 1 : sneaker.stance() == Stance::prone ? 2 : 0;
+	int pace = sneaker.movePace();
 	p.walking = pace == 1;
 	p.running = pace == 2;
-	if(const SoldierRPG *orpg = soldierRPGForEntity(observer->ref())) {
+	p.multiplayer = multiplayer;
+	if(orpg) {
 		p.observer_per = orpg->per;
 		p.observer_sneak = orpg->skills[(int)SkillId::sneak];
 		p.death_sense = hasPerkName(*orpg, "Death Sense");
-	} else if(observer->typeId() == EntityId::actor) {
-		const Actor *oa = static_cast<const Actor *>(observer);
+	} else if(observer.typeId() == EntityId::actor) {
+		const Actor *oa = static_cast<const Actor *>(&observer);
 		int per = 5, sneak = 0;
 		if(oa->retailNpcPerception(per))
 			p.observer_per = per;
@@ -2199,15 +2248,15 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 			p.observer_sneak = sneak;
 		p.burrowed = oa->dormancy() == Actor::Dormancy::burrowed;
 	}
-	float3 to_target = sneaker->boundingBox().center() - observer->boundingBox().center();
+	float3 to_target = sneaker.boundingBox().center() - observer.boundingBox().center();
 	float2 to_xz(to_target.x, to_target.z);
 	if(length(to_xz) > 0.001f) {
-		float2 fwd = observer->dir();
+		float2 fwd = observer.dir();
 		float c = clamp(dot(fwd, to_xz / length(to_xz)) / max(length(fwd), 0.001f), -1.0f, 1.0f);
 		p.facing_angle = std::acos(c) * 180.0f / 3.14159265f;
 	}
-	float d = distance(observer->boundingBox(), sneaker->boundingBox()) / retail_tile_units;
-	return !retailSneakDetected(p, d);
+	float d = distance(observer.boundingBox(), sneaker.boundingBox()) / retail_tile_units;
+	return retailSneakDetected(p, d);
 }
 
 const vector<string> &SinglePlayerMode::availablePerks() {
@@ -2558,17 +2607,29 @@ int SinglePlayerMode::barterSellPrice(int base_price) const {
 	return max(1, int(std::round(float(base_price) * mult)));
 }
 
-// Retail tool items carried in the inventory (Lockpicks +20, Expanded / Electronic MkII +40,
-// Super Tool Kit repair +30) and the equipped armour's skill effects (e.g. Power armour -10).
+// Retail tool items carried in the inventory or the hands (Lockpicks +20, Expanded / Electronic
+// MkII +40) and the equipped armour's skill effects (e.g. Power armour -10). Repair: the kit in
+// the hand that is used (Super Tool Kit +30).
 static int itemSkillBonus(const Actor *actor, const char *skill) {
 	if(!actor)
 		return 0;
 	const auto &inv = actor->inventory();
+	auto bonusOf = [&](const Item &item) {
+		return item.type() == ItemType::other ?
+				   static_cast<const OtherItemProto &>(item.proto()).skillBonus(skill) :
+				   0;
+	};
+	if(string(skill) == "repair") {
+		int hand = inv.findSkillToolHand("repair");
+		return hand == -1 ? 0 : bonusOf(inv.handItem(hand));
+	}
 	int best = 0;
 	for(int idx = 0; idx < inv.size(); idx++)
-		if(inv[idx].item.type() == ItemType::other && inv[idx].count > 0)
-			best = max(best,
-					   static_cast<const OtherItemProto &>(inv[idx].item.proto()).skillBonus(skill));
+		if(inv[idx].count > 0)
+			best = max(best, bonusOf(inv[idx].item));
+	for(int hand = 0; hand < ActorInventory::num_hands; hand++)
+		if(!inv.handEmpty(hand))
+			best = max(best, bonusOf(inv.handItem(hand)));
 	// (armour skill effects are applied to the skills by syncEquipmentEffects)
 	return best;
 }
@@ -2859,8 +2920,7 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 		return "";
 	if((pool_type.empty() ? !vehicleNeedsRepair() : pool_hp >= pool_max) && !requires_repair)
 		return line("log_repairDoesntNeed", "<thing> does not need repairing.");
-	// Skill with the kit's effect (Super Tool Kit +30); FreeFT has no hand slot for skill
-	// items, so the best repair item anywhere in the inventory is used.
+	// Skill with the hand kit's effect (Super Tool Kit +30)
 	int skill = rpg->skills[int(SkillId::repair)] + itemSkillBonus(user, "repair");
 	if(!useToolCharge(user, *rpg, "repair"))
 		return line("log_repairRequiresItem", "<user> requires a repair item.");
@@ -3941,34 +4001,16 @@ int SinglePlayerMode::skillAPCost(int skill_id) const {
 bool SinglePlayerMode::consumeSkillKitUse(Actor *medic, SoldierRPG &rpg, int skill_id) {
 	if(!medic)
 		return false;
-	const char *kit_id = nullptr;
-	int uses_per_kit = 1;
-	int *uses_left = nullptr;
-	if(skill_id == int(SkillId::first_aid)) {
-		kit_id = "first_aid_kit"; // firstAidKit.ent: Number of uses 5
-		uses_per_kit = 5;
-		uses_left = &rpg.first_aid_kit_uses;
-	} else if(skill_id == int(SkillId::doctor)) {
-		kit_id = "doctors_bag"; // doctorsBag.ent: Number of uses 4
-		uses_per_kit = 4;
-		uses_left = &rpg.doctors_bag_uses;
-	} else {
-		return true;
-	}
-	if(*uses_left > 0) {
-		(*uses_left)--;
-		return true;
-	}
-	ProtoIndex pidx = findProto(kit_id, ProtoId::other);
-	if(!pidx.isValid())
-		return false;
-	auto &inv = const_cast<ActorInventory &>(medic->inventory());
-	int entry_id = inv.find(Item(pidx));
-	if(entry_id == -1)
-		return false;
-	inv.remove(entry_id, 1);
-	*uses_left = uses_per_kit - 1;
+	if(skill_id == int(SkillId::first_aid))
+		return useToolCharge(medic, rpg, "firstAid"); // firstAidKit / fieldMedicKit: 5 uses
+	if(skill_id == int(SkillId::doctor))
+		return useToolCharge(medic, rpg, "doctor"); // doctorsBag / paramedicsBag: 4 uses
 	return true;
+}
+
+float SinglePlayerMode::handMoveAPCost(const SoldierRPG *rpg) {
+	float cost = float(ap_cost::equip()); // ActionTypes "equip" = 2, measured 2
+	return rpg && hasPerkName(*rpg, "Quick Pockets") ? cost * 0.5f : cost;
 }
 
 bool SinglePlayerMode::spendAP(float cost, bool is_weapon_attack) {
@@ -5326,9 +5368,9 @@ bool SinglePlayerMode::lootNearbyCorpse() {
 
 	ActorInventory &pc_inv = const_cast<ActorInventory &>(pc_actor->inventory());
 	ActorInventory &cinv = const_cast<ActorInventory &>(best_corpse->inventory());
-	cinv.unequip(ItemType::weapon);
+	for(int h = 0; h < ActorInventory::num_hands; h++)
+		cinv.unequipHand(h); // a weapon keeps its loaded ammo
 	cinv.unequip(ItemType::armour);
-	cinv.unequip(ItemType::ammo);
 	int looted = 0;
 	bool full = false;
 	for(int i = cinv.size() - 1; i >= 0; i--) {
@@ -6348,18 +6390,22 @@ void SinglePlayerMode::syncSquadToCampaignState() {
 		rpg.saved_hp = rpg.unconscious ? actor->hitPoints() : max(1, actor->hitPoints());
 
 		const ActorInventory &inv = actor->inventory();
-		rpg.equipped_weapon = inv.weapon().isDummy() ? string() : inv.weapon().id();
 		rpg.equipped_armour = inv.armour().isDummy() ? string() : inv.armour().id();
-		rpg.equipped_ammo = inv.ammo().item.isDummy() ? string() : inv.ammo().item.id();
-		rpg.equipped_ammo_count = inv.ammo().item.isDummy() ? 0 : inv.ammo().count;
+		rpg.equipped_weapon.clear();
+		rpg.equipped_ammo.clear();
+		rpg.equipped_ammo_count = 0;
+		for(int h = 0; h < ActorInventory::num_hands; h++) {
+			rpg.saved_hands[h] = inv.handEmpty(h) ? string() : savedItemKey(inv.handItem(h));
+			rpg.saved_hand_counts[h] = inv.handEmpty(h) ? 0 : inv.handCount(h);
+		}
+		rpg.active_hand = inv.activeHand();
 
 		rpg.saved_items.clear();
 		for(int i = 0; i < inv.size(); i++) {
 			const auto &entry = inv[i];
 			if(entry.item.isDummy() || entry.count <= 0)
 				continue;
-			string key = itemTypePrefix(entry.item.type()) + ":" + entry.item.id();
-			rpg.saved_items.emplace_back(std::move(key), entry.count);
+			rpg.saved_items.emplace_back(savedItemKey(entry.item), entry.count);
 		}
 	}
 
@@ -6413,10 +6459,8 @@ void SinglePlayerMode::saveWorldDelta() {
 			const Inventory &cinv = cont->inventory();
 			for(int k = 0; k < cinv.size(); k++) {
 				const auto &entry = cinv[k];
-				if(!entry.item.isDummy() && entry.count > 0 && !entry.item.id().empty()) {
-					string key = itemTypePrefix(entry.item.type()) + ":" + entry.item.id();
-					cd.items.emplace_back(std::move(key), entry.count);
-				}
+				if(!entry.item.isDummy() && entry.count > 0 && !entry.item.id().empty())
+					cd.items.emplace_back(savedItemKey(entry.item), entry.count);
 			}
 			delta.container_deltas.push_back(std::move(cd));
 		} else if(const Trigger *trigger = m_world.refEntity<Trigger>(n)) {
@@ -6507,15 +6551,9 @@ int SinglePlayerMode::applyWorldDelta() {
 		Inventory &cinv = cont->inventory();
 		while(!cinv.empty())
 			cinv.remove(0, cinv[0].count);
-		for(const auto &kv : cd.items) {
-			ProtoId pid = ProtoId::other;
-			string item_id;
-			if(parseSavedItemKey(kv.first, pid, item_id) && kv.second > 0) {
-				ProtoIndex proto = findProto(item_id, pid);
-				if(proto.isValid())
-					cinv.add(Item(proto), kv.second);
-			}
-		}
+		for(const auto &kv : cd.items)
+			if(auto item = parseSavedItem(kv.first); item && kv.second > 0)
+				cinv.add(*item, kv.second);
 	}
 
 	for(int n = 0; n < m_world.entityCount(); n++) {
@@ -8884,30 +8922,25 @@ bool SinglePlayerMode::useRetailDetonator(Actor *actor) {
 	return count > 0;
 }
 
+// Retail SkillConsumable in a hand (First Aid / Doctor / Repair need the kit in a hand,
+// BOS.exe 0x548474: the action's item, else the actor's hand item): one use is taken from the kit
+// itself ("Remaining uses", vfunc 0x6c8); at 0 the kit is destroyed and the hand refills from an
+// identical backpack stack.
 bool SinglePlayerMode::useToolCharge(Actor *actor, SoldierRPG &rpg, const char *skill) {
 	if(!actor)
 		return false;
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
-	int best = -1, best_bonus = -1;
-	for(int idx = 0; idx < inv.size(); idx++) {
-		if(inv[idx].item.type() != ItemType::other || inv[idx].count <= 0)
-			continue;
-		auto &proto = static_cast<const OtherItemProto &>(inv[idx].item.proto());
-		if(proto.skill_use != skill || proto.uses <= 0)
-			continue;
-		if(proto.skillBonus(skill) > best_bonus) {
-			best_bonus = proto.skillBonus(skill);
-			best = idx;
-		}
-	}
-	if(best == -1)
+	int hand = inv.findSkillToolHand(skill);
+	if(hand == -1)
 		return false;
-	auto &proto = static_cast<const OtherItemProto &>(inv[best].item.proto());
-	int &used = rpg.tool_uses[proto.id];
-	if(++used >= proto.uses) {
-		used = 0;
-		inv.remove(best, 1);
-		pushToast(proto.name + " used up.");
+	Item kit = inv.handItem(hand);
+	int left = kit.usesLeft() - 1;
+	if(left <= 0) {
+		inv.consumeHand(hand, 1);
+		pushToast(kit.name() + " used up.");
+	} else {
+		kit.setUsesLeft(left);
+		inv.replaceHandItem(hand, kit);
 	}
 	return true;
 }
@@ -9094,8 +9127,7 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 		return reason("healDoesntNeed", "<thing> does not need healing.");
 	if(!doctor && trpg && trpg->bandages >= 3)
 		return reason("healBandaged", "<thing> is fully Bandaged.");
-	// FreeFT has no hand slot for skill items, so a kit anywhere in the inventory counts
-	// (retail: the kit must be in a hand, 0x548474).
+	// Retail: the kit must be in a hand (0x548474); else "requires a Firstaid item."
 	if(!consumeSkillKitUse(medic, *rpg, skill_id))
 		return doctor ? reason("healRequiresDoctor", "<user> requires a Doctor item.") :
 						reason("healRequiresFirstAid", "<user> requires a Firstaid item.");
@@ -9198,15 +9230,29 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 
 string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
-	Door *door = dynamic_cast<Door *>(target);
-	Container *cont = dynamic_cast<Container *>(target);
-	if(!user || (!door && !cont))
+	if(!user || (!dynamic_cast<Door *>(target) && !dynamic_cast<Container *>(target)))
 		return "";
 	if(rpg && !chargeSkillAP(*rpg, int(SkillId::lockpick)))
 		return "";
-	string name = combat_text::actorName(user);
-	string thing = door ? "door" : "container";
 	int skill = (rpg ? rpg->skills[int(SkillId::lockpick)] : 30) + itemSkillBonus(user, "lockpick");
+	int xp_value = 0;
+	string msg = applyLockpick(target, skill, combat_text::actorName(user), xp_value);
+	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
+	// when the object's xpflag is already set, and the flag is set either way. Map objects start
+	// with 0, so the first successful pick of an object gives no XP and later ones do.
+	if(xp_value > 0 && takeObjectXPFlag(target->ref()))
+		awardXP(retailSkillXP(xp_value), "Lockpick", user->ref());
+	return msg;
+}
+
+string SinglePlayerMode::applyLockpick(Entity *target, int skill, const string &name,
+									   int &out_xp_value) {
+	out_xp_value = 0;
+	Door *door = dynamic_cast<Door *>(target);
+	Container *cont = dynamic_cast<Container *>(target);
+	if(!door && !cont)
+		return "";
+	string thing = door ? "door" : "container";
 	int diff = door ? door->lockDifficulty() : cont->lockDifficulty();
 	int eff = skill - diff; // "Chance to Unlock" is subtracted
 	bool locked = door ? door->isLocked() : cont->isLocked();
@@ -9224,10 +9270,6 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 		return eff < 10 ? line("log_lockpickImpossible",
 							   "<user> failed to pick the lock on the <thing>. It seems very difficult.") :
 						  line("log_lockpickFail", "<user> failed to pick the lock on the <thing>.");
-	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
-	// when the object's xpflag is already set, and the flag is set either way. Map objects start
-	// with 0, so the first successful pick of an object gives no XP and later ones do.
-	bool xpflag = takeObjectXPFlag(target->ref());
 	if(!locked) {
 		// Locking: Difficulty = max(D, 10), XP clamp(15, 15, 150) when xpflag
 		int new_diff = max(roll.margin, 10);
@@ -9238,16 +9280,14 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 			cont->setLocked(true);
 			cont->setLockDifficulty(new_diff);
 		}
-		if(xpflag)
-			awardXP(retailSkillXP(15), "Lockpick", user->ref());
+		out_xp_value = 15;
 		return line("log_lockpickLocked", "<user> locked the <thing>.");
 	}
 	if(door)
 		door->setLocked(false);
 	else
 		cont->setLocked(false);
-	if(xpflag)
-		awardXP(retailSkillXP(diff), "Lockpick", user->ref()); // 0x5ad3f0
+	out_xp_value = max(diff, 1); // 0x5ad3f0: XP = lock difficulty (clamped by retailSkillXP)
 	return line("log_lockpickUnlocked", "<user> unlocked the <thing>.");
 }
 

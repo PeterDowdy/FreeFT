@@ -49,6 +49,7 @@ struct HudEvent {
 		pipboy_requested,
 		skilldex_requested,
 		swap_hands,
+		use_hand, // value: hand whose item is used ("USE ON")
 		ai_stance_changed,
 		toggle_radar,
 		use_item,

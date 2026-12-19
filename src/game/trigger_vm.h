@@ -116,6 +116,9 @@ class TriggerVM {
 	// between 1 (initial) and 0. True if the map's script refers to the object.
 	bool useScriptObject(const string &tag);
 	const vector<ProtoIndex> &taggedItemProtos() const { return m_tagged_item_protos; }
+	// A retail tagged item (its instance carries the Tag Name; maps converted before the
+	// per-instance flag: any item of a tagged item's proto)
+	bool isTaggedItem(const Item &) const;
 	const std::map<string, int> &variables() const { return m_vars; }
 	const std::map<string, int> &objectStates() const { return m_object_states; }
 
@@ -189,6 +192,7 @@ class TriggerVM {
 	vector<string> m_debrief_lines;
 	vector<MapWaypoint> m_waypoints;
 	vector<ProtoIndex> m_tagged_item_protos; // protos of the map's retail tagged items
+	bool m_tagged_instances = false;		  // the map's items carry tagged="1"
 	int countTaggedItems(const Actor *a) const;
 	vector<std::pair<string, AIMoveState>> m_ai_move_states; // by player spec, in order
 	vector<TriggerOp> m_team_ops; // applied team actions, saved with the state
