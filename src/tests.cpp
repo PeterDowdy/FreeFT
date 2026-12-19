@@ -2697,7 +2697,7 @@ static void testSave9SaveHeader() {
 	string text = "<?xml version=\"1.0\"?>\n<campaign>\n" + formatSaveHeader(header) +
 				  "  <current_map>bunker01.xml</current_map>\n</campaign>\n";
 	auto parsed = parseSaveHeader(text, true);
-	CHECK(parsed.version == current_save_version && current_save_version == 4);
+	CHECK(parsed.version == current_save_version && current_save_version == 6);
 	CHECK(parsed.description == header.description && parsed.leader == "Mick");
 	CHECK(parsed.location == "Bunker Alpha" && parsed.date == header.date);
 	CHECK(parsed.faces == header.faces);
@@ -5453,6 +5453,28 @@ static void testFin19aListSpawnedArrival() {
 	std::filesystem::remove(saveFilePath(slot), ec);
 	state = saved;
 
+	// A version 5 save has no list: the known locations in bos.cam record order
+	{
+		string old_slot = "fin19a old save";
+		{
+			std::ofstream f(saveFilePath(old_slot));
+			f << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<campaign>\n"
+				 "  <save_version>5</save_version>\n"
+				 "  <current_map>bunker01.xml</current_map>\n"
+				 "  <unlocked_mission>mission03.xml</unlocked_mission>\n"
+				 "  <completed_mission>mission01.xml</completed_mission>\n"
+				 "  <unlocked_mission>bunker01.xml</unlocked_mission>\n"
+				 "</campaign>\n";
+		}
+		state = CampaignState();
+		string lm;
+		CHECK(SinglePlayerMode::loadCampaignSlot(old_slot, lm) && lm == "bunker01.xml");
+		CHECK((state.visited_locations ==
+			   vector<string>{"mission01.xml", "mission03.xml", "bunker01.xml"}));
+		std::filesystem::remove(saveFilePath(old_slot), ec);
+		state = saved;
+	}
+
 	// 0x4f6720 slots by list index (FreeFT = (-4 rz, -4 rx) of the retail offset): a 3-man
 	// squad on foot takes slots 0, 1, 2; with a vehicle it takes slot 3 (veh17)
 	float sx = 0, sz = 0;
@@ -5462,6 +5484,77 @@ static void testFin19aListSpawnedArrival() {
 	CHECK(std::abs(sx) < 1e-4f && std::abs(sz - 6.0f) < 1e-4f);
 	retailSpawnSlotOffset(1, sx, sz);
 	CHECK(std::abs(sx - 1.299038f * 4.0f) < 1e-3f && std::abs(sz + 3.0f) < 1e-3f);
+	g_passed++; printf("  PASS\n"); }
+
+static void testFin19bSentrySave() {
+	printf("Testing fin19b SentryAI save (0x5402e0)...\n");
+	using namespace game;
+	namespace fs = std::filesystem;
+	fs::create_directories("data/saves");
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved = state;
+	state = CampaignState();
+	state.squad_roster = {"Tester"};
+	SoldierRPG &rpg = state.soldiers["Tester"];
+	// mode +0x1ad, accuracy +0x1b1, location +0x1b5, repathTime +0x1a5, currentTarget +0x1b9,
+	// userTarget +0x1bd (the commanded CTB attack: its mode, kick and AP too)
+	rpg.sentry_mode = 1;
+	rpg.sentry_threshold = 3;
+	rpg.sentry_aim_zone = 2;
+	rpg.sentry_next_think = 5.0; // not saved (+0x171)
+	rpg.sentry_saved.valid = true;
+	rpg.sentry_saved.repath = 0.5;
+	rpg.sentry_saved.target = 42;
+	rpg.sentry_saved.user_target = 17;
+	rpg.sentry_saved.user_mode = (int)AttackMode::punch;
+	rpg.sentry_saved.user_kick = true;
+	rpg.sentry_saved.user_ap = 4.5f;
+	string slot = "fin19b sentry save";
+	CHECK(SinglePlayerMode::saveCampaignSlot(slot, "mission01.xml"));
+	state = CampaignState();
+	string map;
+	CHECK(SinglePlayerMode::loadCampaignSlot(slot, map) && map == "mission01.xml");
+	{
+		auto it = state.soldiers.find("Tester");
+		CHECK(it != state.soldiers.end());
+		const auto &r = it->second;
+		CHECK(r.sentry_mode == 1 && r.sentry_threshold == 3 && r.sentry_aim_zone == 2);
+		CHECK(r.sentry_next_think == 0.0 && r.sentry_next_search == 0.0);
+		const auto &sv = r.sentry_saved;
+		CHECK(sv.valid && sv.target == 42 && sv.user_target == 17);
+		CHECK(sv.user_mode == (int)AttackMode::punch && sv.user_kick && sv.user_ap == 4.5f);
+		CHECK(std::abs(sv.repath - 0.5) < 1e-6);
+	}
+	auto loaded = loadSaveHeader(saveFilePath(slot), false);
+	CHECK(loaded && loaded->version == current_save_version);
+	std::error_code ec;
+	fs::remove(saveFilePath(slot), ec);
+
+	// A version 4 save (no <sentry>) keeps the 0x53de60 defaults: 33 %, Torso
+	{
+		string old_slot = "fin19b old save";
+		{
+			std::ofstream f(saveFilePath(old_slot));
+			f << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<campaign>\n"
+				 "  <save_version>4</save_version>\n"
+				 "  <current_map>mission01.xml</current_map>\n"
+				 "  <soldiers>\n    <soldier>\n      <name>Old</name>\n"
+				 "    </soldier>\n  </soldiers>\n</campaign>\n";
+		}
+		state = CampaignState();
+		CHECK(SinglePlayerMode::loadCampaignSlot(old_slot, map) && map == "mission01.xml");
+		auto it = state.soldiers.find("Old");
+		CHECK(it != state.soldiers.end());
+		if(it != state.soldiers.end()) {
+			CHECK(it->second.sentry_mode == -1 && it->second.sentry_threshold == 2);
+			CHECK(it->second.sentry_aim_zone == aim_zone_aimed_torso);
+			CHECK(!it->second.sentry_saved.valid);
+			CHECK(sentryThresholdPercent(it->second.sentry_threshold) ==
+				  retail_sentry_default_threshold);
+		}
+		fs::remove(saveFilePath(old_slot), ec);
+	}
+	state = saved;
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
@@ -5558,6 +5651,7 @@ int main() {
 	testBlk1MpEffectsTraps();
 	testFin18SayVisibility();
 	testFin19aListSpawnedArrival();
+	testFin19bSentrySave();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

@@ -161,14 +161,27 @@ struct SoldierRPG {
 	vector<EntityRef> sentry_attackers;
 	// Defensive: "alert you when an enemy is spotted by flashing their character tab".
 	bool sentry_alert = false;
-	// SentryAI runtime state (not saved): the target of the last search (+0x1b9), the next
+	// SentryAI state: the target of the last search (+0x1b9), the next
 	// think (+0x171: 0.15 s, 0.075 s with a target in reach), the next search (+0x1a9: 0.5 s),
 	// the next walk-up step to a commanded melee target (+0x1a5: 1 s) and the aim location of
 	// aimed sentry shots (+0x1b5, FreeFT aim zone; Torso = aim_zone_aimed_torso by default, the
 	// commanded attack's location otherwise; 0x53de60 / 0x53ef20).
+	// fin19b: the SentryAI save (0x5402e0) writes mode (+0x1ad), repathTime (+0x1a5), accuracy
+	// (+0x1b1), location (+0x1b5), currentTarget (+0x1b9) and userTarget (+0x1bd); the think /
+	// search times (+0x171 / +0x1a9) and the attackers list (+0x1c5) are not saved. FreeFT keeps
+	// the same: sentry_mode, sentry_threshold, sentry_aim_zone, sentry_next_pursue (saved as the
+	// time left), sentry_target and the commanded target (the CTB persistent attack).
 	EntityRef sentry_target;
 	double sentry_next_think = 0.0, sentry_next_search = 0.0, sentry_next_pursue = 0.0;
 	int sentry_aim_zone = 6;
+	// The sentry state of a mid-mission save, applied once the map is loaded (entity indices)
+	struct SentrySaved {
+		bool valid = false;
+		int target = -1, user_target = -1, user_mode = -1;
+		bool user_kick = false;
+		float user_ap = 0.0f;
+		double repath = 0.0; // seconds left of +0x1a5
+	} sentry_saved;
 	int buffout_str_bonus = 0, buffout_end_bonus = 0;
 	int mentats_per_bonus = 0, mentats_int_bonus = 0, mentats_cha_bonus = 0;
 	int psycho_int_penalty = 0;
@@ -575,6 +588,10 @@ class SinglePlayerMode : public GameMode {
 					   bool kick_special, float ap_cost);
 	void clearAutoAttack(EntityRef attacker) { m_auto_attacks.erase(attacker); }
 	bool hasAutoAttack(EntityRef attacker) const { return m_auto_attacks.count(attacker) > 0; }
+	EntityRef autoAttackTarget(EntityRef attacker) const {
+		auto it = m_auto_attacks.find(attacker);
+		return it == m_auto_attacks.end() ? EntityRef() : it->second.target;
+	}
 	// Retail measured stance-change AP: 2 per step (FINDINGS §11).
 	static float stanceChangeAPCost(Stance from, Stance to);
 	bool spendAP(float cost, bool is_weapon_attack = false);
@@ -721,6 +738,13 @@ class SinglePlayerMode : public GameMode {
 	// Advances retail timed effects of the squad outside missions (world map travel / rest)
 	void advanceSquadGameTime(double game_seconds);
 	void syncSquadToCampaignState();
+	// fin19b: SentryAI save (0x5402e0): the squad's sentry state into SoldierRPG::sentry_saved
+	// before a mid-mission save, and back once the saved map is loaded
+	void captureSentryState();
+	void restoreSentryState(bool state_restored);
+	// fin19b: the SentryAI walks up to this commanded target (0x53e58d: a weapon reaching under
+	// 5 retail units and a gap above its reach); the CTB persistent attack leaves it to the walk-up
+	bool sentryWalksUpTo(const Actor &, const Entity &target, Maybe<AttackMode>) const;
 	void saveWorldDelta();
 	void loadWorldDelta();
 	// The squad leaves this map for the world map or another map: a location map's state goes
@@ -858,6 +882,8 @@ class SinglePlayerMode : public GameMode {
 	// later). A unit in another slot was spawned after the map load (a script, a random force):
 	// it is saved with its proto and state and re-created (retail 0x6a0020 saves the whole map).
 	vector<bool> m_map_actor_slots;
+	// applyWorldDelta: saved index of a re-created spawned unit -> its new entity index
+	std::map<int, int> m_delta_index_remap;
 
 	string m_pending_next_map;
 	bool m_mission_complete = false;

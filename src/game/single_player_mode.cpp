@@ -738,8 +738,10 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 
 	if(s_active_instance) {
 		s_active_instance->syncSquadToCampaignState();
-		if(string(s_active_instance->m_world.mapName()) == current_map)
+		if(string(s_active_instance->m_world.mapName()) == current_map) {
 			s_active_instance->saveWorldDelta();
+			s_active_instance->captureSentryState();
+		}
 	}
 
 	namespace fs = std::filesystem;
@@ -922,6 +924,16 @@ bool SinglePlayerMode::saveCampaignSlot(const string &slot_name, const string &c
 		if(!s.timed_effects.empty())
 			file << "      <timed_effects>" << xmlEscape(serializeTimedEffects(s.timed_effects))
 				 << "</timed_effects>\n";
+		{
+			// SentryAI 0x5402e0: mode, accuracy, location, repathTime, currentTarget, userTarget
+			// (save version 5; targets as entity indices of the saved map, -1 = none)
+			const auto &ss = s.sentry_saved;
+			file << "      <sentry>" << s.sentry_mode << " " << s.sentry_threshold << " "
+				 << s.sentry_aim_zone << " " << (ss.valid ? float(ss.repath) : 0.0f) << " "
+				 << (ss.valid ? ss.target : -1) << " " << (ss.valid ? ss.user_target : -1) << " "
+				 << ss.user_mode << " " << (ss.user_kick ? 1 : 0) << " " << ss.user_ap
+				 << "</sentry>\n";
+		}
 		file << "      <saved_items>\n";
 		for(const auto &item : s.saved_items)
 			file << "        <saved_item>" << xmlEscape(item.first) << "|" << item.second
@@ -1315,6 +1327,26 @@ bool SinglePlayerMode::loadCampaignSlot(const string &slot_name, string &out_map
 			} else if(extractXmlTag(line, "active_hand", val)) {
 				parseIntStrict(val, cur_soldier.active_hand);
 				cur_soldier.active_hand = clamp(cur_soldier.active_hand, 0, 1);
+			} else if(extractXmlTag(line, "sentry", val)) {
+				// SentryAI 0x5402e0 (save version 5); older saves keep the defaults
+				std::istringstream ss(val);
+				int mode = -1, threshold = 2, zone = 6, target = -1, user = -1, user_mode = -1,
+					kick = 0;
+				float repath = 0.0f, user_ap = 0.0f;
+				if(ss >> mode >> threshold >> zone >> repath >> target >> user >> user_mode >>
+				   kick >> user_ap) {
+					cur_soldier.sentry_mode = clamp(mode, -1, 2);
+					cur_soldier.sentry_threshold = clamp(threshold, 0, sentry_threshold_count - 1);
+					cur_soldier.sentry_aim_zone = clamp(zone, 0, 6);
+					auto &sv = cur_soldier.sentry_saved;
+					sv.valid = true;
+					sv.repath = max(0.0f, repath);
+					sv.target = target;
+					sv.user_target = user;
+					sv.user_mode = user_mode;
+					sv.user_kick = kick != 0;
+					sv.user_ap = max(0.0f, user_ap);
+				}
 			} else if(extractXmlTag(line, "saved_item", val)) {
 				size_t sep = val.rfind('|');
 				if(sep != string::npos && sep > 0 && sep + 1 < val.size()) {
@@ -1931,6 +1963,7 @@ SinglePlayerMode::SinglePlayerMode(World &world, Character character) : GameMode
 	bool state_restored = !campaignState().world_delta.map_name.empty() &&
 						  campaignState().world_delta.map_name == map_name;
 	int restored_dead_enemies = applyWorldDelta();
+	restoreSentryState(state_restored);
 
 	// Retail random encounters: the force chosen on the world map is injected into the empty
 	// missionY landscape (campaign.txt "forces" / "landscapes").
@@ -4454,9 +4487,9 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			++it;
 			continue;
 		}
-		// (track: the sentry walking up to this commanded melee target, 0x53e58d)
+		// (the sentry walking up to this commanded melee target, 0x53e58d)
 		if(ord && (*ord == OrderTypeId::attack || *ord == OrderTypeId::get_hit ||
-				   *ord == OrderTypeId::track)) {
+				   actor->isSentryWalkUp())) {
 			++it;
 			continue;
 		}
@@ -4467,6 +4500,11 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 		const auto &inv = actor->inventory();
 		if(inv.weapon().needAmmo() && !inv.weapon().hasMeleeAttack() && inv.ammo().count == 0) {
 			it = m_auto_attacks.erase(it);
+			continue;
+		}
+		// a melee target out of reach: the sentry walks up (0x53e58d), then attacks
+		if(sentryWalksUpTo(*actor, *target, aa.mode)) {
+			++it;
 			continue;
 		}
 		if(rpg->ap >= aa.ap_cost) {
@@ -7093,6 +7131,92 @@ bool SinglePlayerMode::useUtilityItem(Actor *actor) {
 	return false;
 }
 
+bool SinglePlayerMode::sentryWalksUpTo(const Actor &actor, const Entity &target,
+										Maybe<AttackMode> mode) const {
+	auto m = actor.validateAttackMode(mode);
+	if(!m)
+		return false;
+	FBox abox = actor.boundingBox(), tbox = target.boundingBox();
+	float gap = retailSurfaceDistanceTiles(distance(abox.center(), tbox.center()),
+										   retailBBoxRadiusTiles(abox.width(), abox.depth()) +
+											   retailBBoxRadiusTiles(tbox.width(), tbox.depth()));
+	float range = actor.inventory().weapon().range(*m) / world_units_per_retail_tile;
+	return range < 5.0f && range < gap;
+}
+
+void SinglePlayerMode::captureSentryState() {
+	double now = m_world.currentTime();
+	for(int i = 0; i < pcCount(); i++) {
+		const PlayableCharacter *p = pcAt(i);
+		if(!p)
+			continue;
+		SoldierRPG &rpg = soldierRPG(p->character().name());
+		// +0x1ad is per unit in retail (the squad button sets every unit's): a squad-wide
+		// stance other than FreeFT's default is written as the unit's own mode
+		if(rpg.sentry_mode < 0 && m_squad_stance != SquadStance::follow)
+			rpg.sentry_mode = (int)sentryMode(i);
+		auto &sv = rpg.sentry_saved;
+		sv = SoldierRPG::SentrySaved();
+		sv.valid = true;
+		sv.repath = max(0.0, rpg.sentry_next_pursue - now);
+		auto alive = [&](EntityRef ref) {
+			const ThinkingEntity *u = ref ? m_world.refEntity<ThinkingEntity>(ref) : nullptr;
+			return u && !u->isDead() && !u->isDying();
+		};
+		if(alive(rpg.sentry_target))
+			sv.target = rpg.sentry_target.index();
+		if(auto it = m_auto_attacks.find(p->entityRef());
+		   it != m_auto_attacks.end() && alive(it->second.target)) {
+			sv.user_target = it->second.target.index();
+			sv.user_mode = it->second.mode ? (int)*it->second.mode : -1;
+			sv.user_kick = it->second.kick_special;
+			sv.user_ap = it->second.ap_cost;
+		}
+	}
+}
+
+void SinglePlayerMode::restoreSentryState(bool state_restored) {
+	double now = m_world.currentTime();
+	for(int i = 0; i < pcCount(); i++) {
+		const PlayableCharacter *p = pcAt(i);
+		if(!p)
+			continue;
+		SoldierRPG &rpg = soldierRPG(p->character().name());
+		auto sv = rpg.sentry_saved;
+		rpg.sentry_saved = SoldierRPG::SentrySaved();
+		const Actor *actor = m_world.refEntity<Actor>(p->entityRef());
+		if(!sv.valid || !state_restored || !actor)
+			continue;
+		auto living = [&](int idx) -> const ThinkingEntity * {
+			// A script-spawned unit re-created by applyWorldDelta has a new index
+			if(auto it = m_delta_index_remap.find(idx); it != m_delta_index_remap.end())
+				idx = it->second;
+			else if(state_restored && idx >= 0 &&
+					(idx >= (int)m_map_actor_slots.size() || !m_map_actor_slots[idx]) &&
+					m_world.refEntity<Actor>(idx) &&
+					!isValidIndex(findPC(m_world.refEntity<Actor>(idx)->ref())))
+				return nullptr; // not a map unit and not re-created: some other entity now
+			if(idx < 0 || idx >= m_world.entityCount())
+				return nullptr;
+			const ThinkingEntity *u = m_world.refEntity<ThinkingEntity>(idx);
+			return u && u != actor && !u->isDead() && !u->isDying() ? u : nullptr;
+		};
+		rpg.sentry_next_pursue = now + sv.repath;
+		if(const ThinkingEntity *t = living(sv.target))
+			rpg.sentry_target = t->ref();
+		if(const ThinkingEntity *t = living(sv.user_target); t && combatMode() == CombatMode::ctb) {
+			AutoAttack aa;
+			aa.target = t->ref();
+			if(sv.user_mode >= 0 && sv.user_mode < count<AttackMode>)
+				aa.mode = AttackMode(sv.user_mode);
+			aa.kick_special = sv.user_kick;
+			aa.ap_cost = sv.user_ap;
+			aa.issued = false; // orders are not saved: the attack is sent again
+			m_auto_attacks[actor->ref()] = aa;
+		}
+	}
+}
+
 void SinglePlayerMode::syncSquadToCampaignState() {
 	auto client_it = m_clients.find(0);
 	if(client_it == m_clients.end())
@@ -7307,6 +7431,7 @@ void SinglePlayerMode::saveWorldDelta() {
 
 int SinglePlayerMode::applyWorldDelta() {
 	int restored_dead_enemies = 0;
+	m_delta_index_remap.clear();
 	auto &delta = campaignState().world_delta;
 	string map_name = m_world.mapName();
 	if(delta.map_name.empty() || delta.map_name != map_name)
@@ -7337,6 +7462,7 @@ int SinglePlayerMode::applyWorldDelta() {
 				in_place = true;
 			}
 		if(in_place) {
+			m_delta_index_remap[st.idx] = st.idx;
 			if(actor->isDead())
 				continue;
 		} else if(st.spawned) {
@@ -7357,6 +7483,8 @@ int SinglePlayerMode::applyWorldDelta() {
 			actor = m_world.refEntity<Actor>(m_world.addEntity(std::move(ent)));
 			if(!actor)
 				continue;
+			// Saved references (sentry targets) name the unit by its old index
+			m_delta_index_remap[st.idx] = actor->ref().index();
 			actor->setFactionId(st.faction);
 			actor->setTag(st.tag);
 			actor->setXpReward(st.xp_reward);
@@ -9319,7 +9447,9 @@ void SinglePlayerMode::tick(double time_diff) {
 			bool is_active = (i == m_active_pc);
 			int my_slot = is_active ? 0 : follow_slot++;
 			SoldierRPG &rpg = soldierRPG(p->character().name());
-			if(rpg.in_vehicle || rpg.unconscious || actor->currentOrder() != OrderTypeId::idle)
+			// (the SentryAI think also runs during its own walk-up, 0x53e58d)
+			if(rpg.in_vehicle || rpg.unconscious ||
+			   (actor->currentOrder() != OrderTypeId::idle && !actor->isSentryWalkUp()))
 				continue;
 
 			SentryMode sentry = sentryMode(i);
@@ -9495,14 +9625,19 @@ void SinglePlayerMode::tick(double time_diff) {
 					// past the range / threshold gate: the next think in 0.075 s
 					rpg.sentry_next_think = now + retail_sentry_engaged_think_seconds;
 					if(shot == RetailSentryShot::pursue) {
-						// 0x53e58d: walk to the commanded melee target every 1 s (+0x1a5),
-						// running with the unit's run flag (+0x102e; FreeFT: Smart Run)
+						// 0x53e58d: every 1 s (+0x1a5) a new move (vfunc 0x464) to the target's
+						// position, running with the unit's run flag (+0x102e, vfunc 0x818);
+						// FreeFT paths to the nearest free spot by the target
 						if(now >= rpg.sentry_next_pursue) {
 							rpg.sentry_next_pursue = now + retail_sentry_pursue_seconds;
-							bool run = actor->stance() == Stance::stand && !rpg.sneaking;
-							actor->setOrder(POrder(new TrackOrder(best_hostile->ref(),
-																  w.range(mode) * 0.9f, run)),
-											true);
+							int3 dest;
+							if(m_world.findClosestPos(dest, (int3)actor->pos(),
+													  encloseIntegral(best_hostile->boundingBox()),
+													  actor->ref())) {
+								auto *move = new MoveOrder(dest, actor->retailRunFlag());
+								move->m_sentry_walkup = true;
+								actor->setOrder(POrder(move), true);
+							}
 						}
 						continue;
 					}
