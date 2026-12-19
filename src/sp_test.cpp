@@ -14,6 +14,7 @@
 #include "game/retail_campaign.h"
 #include "game/trigger_vm.h"
 #include "game/single_player_mode.h"
+#include "game/turret.h"
 #include "game/world.h"
 #include "navi_map.h"
 #include "res_manager.h"
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -1282,6 +1284,125 @@ int testMissionEnding(const string &map_name) {
 	return ok ? 0 : 1;
 }
 
+// Retail ladders (ladders.h): a squad member climbs every ladder of the map up and back down
+int testLadders(const string &map_name, bool verbose) {
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+	Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	if(!actor) {
+		printf("  %-16s FAILED (no squad member)\n", map_name.c_str());
+		return 1;
+	}
+	const NaviMap *navi = world->naviMap(actor->boundingBox());
+	const LadderMap &ladders = world->ladders();
+	const auto &links = ladders.links(*navi);
+	int failures = 0, climbed = 0;
+	std::function<void()> clear_ladder;
+	auto moveTo = [&](const int3 &target, bool &saw_climb) {
+		world->sendOrder(new MoveOrder(target, false), actor->ref());
+		for(int i = 0; i < 60 * 40; i++) {
+			clear_ladder();
+			world->simulate(1.0 / 60.0);
+			sp->tick(1.0 / 60.0);
+			actor->setHitPoints(max(actor->hitPoints(), 5000));
+			if(actor->currentOrder() == OrderTypeId::move &&
+			   actor->currentPath().empty() == false && actor->action() == Action::climb)
+				saw_climb = true;
+			if(actor->currentOrder() != OrderTypeId::move && i > 2) {
+				if(verbose && distance(actor->pos(), float3(target)) >= 2.5f)
+				{
+					printf("      move ended after %d ticks (order %d) at %.1f %.1f %.1f\n", i, actor->currentOrder() ? (int)*actor->currentOrder() : -1,
+						   actor->pos().x, actor->pos().y, actor->pos().z);
+					for(int n = 0; n < world->entityCount(); n++)
+						if(Entity *e = world->refEntity(n); e && e != actor &&
+						   distance(e->pos().xz(), actor->pos().xz()) < 12.0f)
+							printf("        near: %s idx %d at %.1f %.1f %.1f pc %d\n",
+								   typeid(*e).name(), n, e->pos().x, e->pos().y, e->pos().z,
+								   sp->findPC(e->ref()));
+				}
+				break;
+			}
+		}
+		return distance(actor->pos(), float3(target)) < 2.5f;
+	};
+	// The other units (guards, raiders shooting the tester) are taken off the map: this checks
+	// the climb, not the fights
+	for(int n = 0; n < world->entityCount(); n++)
+		if(Entity *other = world->refEntity(n);
+		   other && other != actor && (dynamic_cast<Actor *>(other) || dynamic_cast<Turret *>(other)))
+			world->removeEntity(other->ref());
+	world->simulate(1.0 / 60.0);
+	for(auto &link : links) {
+		// a free spot far from this ladder for the units standing near it
+		float3 spawn = actor->pos();
+		for(int q = 0; q < navi->quadCount(); q++) {
+			const auto &quad = (*navi)[q];
+			int3 p = asXZY(quad.rect.min(), (int)quad.max_height);
+			if(!quad.is_disabled && quad.rect.width() >= 8 && quad.rect.height() >= 8 &&
+			   distance(float2(p.xz()), float2(link.bottom.xz())) > 40.0f) {
+				spawn = float3(p);
+				break;
+			}
+		}
+		// Units at the foot or the top (guards, wanderers) are kept away: this checks the climb
+		clear_ladder = [&, spawn, link]() {
+			for(int n = 0; n < world->entityCount(); n++)
+				if(Actor *other = world->refEntity<Actor>(n); other && other != actor)
+					if(distance(other->pos().xz(), float2(link.bottom.xz())) < 8.0f ||
+					   distance(other->pos().xz(), float2(link.top.xz())) < 8.0f)
+						other->setPos(spawn);
+		};
+		clear_ladder();
+		actor->setPos(float3(link.bottom));
+		if(verbose) {
+			for(int n = 0; n < world->entityCount(); n++)
+				if(Entity *e = world->refEntity(n); e && e != actor) {
+					FBox b = e->boundingBox();
+					if(distance(b.center().xz(), float2(link.bottom.xz())) < 6.0f)
+						printf("      near foot: %s type %d at %.1f %.1f %.1f size %.1f %.1f %.1f\n",
+							   typeid(*e).name(), (int)e->typeId(), b.x(), b.y(), b.z(),
+							   b.width(), b.height(), b.depth());
+				}
+			Path path;
+			bool found = world->findPath(path, link.bottom, link.top, actor->ref());
+			printf("    ladder %d: bottom %d %d %d top %d %d %d path %s len %.1f, climb anim %d\n",
+				   link.column, link.bottom.x, link.bottom.y, link.bottom.z, link.top.x,
+				   link.top.y, link.top.z, found ? "found" : "none", found ? path.length() : 0.0f,
+				   actor->proto().climbAnimId(Action::climb));
+			Path back;
+			bool bfound = world->findPath(back, link.top, link.bottom, actor->ref());
+			printf("      down path %s len %.1f\n", bfound ? "found" : "none", bfound ? back.length() : 0.0f);
+		}
+		bool climb_up = false, climb_down = false;
+		bool up = moveTo(link.top, climb_up);
+		float3 top_pos = actor->pos();
+		if(verbose) {
+			Path back;
+			bool bfound = world->findPath(back, int3(actor->pos()), link.bottom, actor->ref());
+			printf("      from top: down path %s len %.1f immobile %d\n", bfound ? "found" : "none",
+				   bfound ? back.length() : 0.0f, (int)actor->isImmobile());
+		}
+		bool down = up && moveTo(link.bottom, climb_down);
+		const IBox &col = ladders.column(link.column).box;
+		bool ok = up && down && climb_up && climb_down;
+		if(verbose || !ok)
+			printf("    ladder %d (%d %d %d - %d %d %d): up %s%s, down %s%s (top at %.0f %.0f %.0f)\n",
+				   link.column, col.x(), col.y(), col.z(), col.ex(), col.ey(), col.ez(),
+				   up ? "ok" : "FAILED", climb_up ? "" : " (no climb anim)",
+				   down ? "ok" : "FAILED", climb_down ? "" : " (no climb anim)", top_pos.x,
+				   top_pos.y, top_pos.z);
+		if(ok)
+			climbed++;
+		else
+			failures++;
+	}
+	printf("  %-24s %d ladders, %d with stand positions, %d climbed, %d failed\n",
+		   map_name.c_str(), ladders.columnCount(), (int)links.size(), climbed, failures);
+	return failures;
+}
+
 void printUsage(const char *prog) {
 	printf("Usage: %s [options]\n"
 		   "Options:\n"
@@ -1294,6 +1415,7 @@ void printUsage(const char *prog) {
 		   "  --teams <map>    Retail team action checks (alignment / Change Team / save)\n"
 		   "  --breakables <map> Retail breakable scenery checks (damage / explosion / triggers)\n"
 		   "  --endings <map|all> Play each campaign mission's triggers to a success ending\n"
+		   "  --ladders <map|all> Climb every ladder of the map up and down\n"
 		   "  --help, -h       Show this help message\n",
 		   prog);
 }
@@ -1380,6 +1502,25 @@ int main(int argc, char **argv) {
 			for(auto &m : maps)
 				failures += testMissionEnding(m);
 			printf("%d of %d maps without a success ending\n", failures, (int)maps.size());
+			return failures ? 1 : 0;
+		} else if(strcmp(argv[a], "--ladders") == 0 && a + 1 < argc) {
+			audio::initSoundMap();
+			ResManager res_mgr(none, true);
+			game::loadData(true);
+			vector<string> maps;
+			if(strcmp(argv[a + 1], "all") == 0) {
+				for(auto &m : discoverMaps(fs::path(res_mgr.dataPath()) / "maps"))
+					if(m.ends_with(".xml") && m.find(".mod") == string::npos)
+						maps.push_back(m);
+			} else
+				maps.push_back(argv[a + 1]);
+			int failures = 0, with_ladders = 0;
+			for(auto &m : maps) {
+				int f = testLadders(m, maps.size() == 1);
+				failures += f;
+			}
+			(void)with_ladders;
+			printf("%d ladder climbs failed\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--tb") == 0 && a + 1 < argc) {
 			g_tb_option = atoi(argv[++a]);

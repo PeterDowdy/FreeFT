@@ -92,6 +92,17 @@ class DeathMatch {
 	// Returns false when everything is visible (line of sight Off, or a free observer).
 	virtual bool visionRefs(vector<EntityRef> &out) const { return false; }
 
+	// Retail game_setup (hosted games): between games the server waits in the lobby for the
+	// host's Start Game; a client that joined during a game waits there too
+	// (game_setup_panel, gameSetupWait1 / 2)
+	virtual bool isLobby() const { return false; }
+	virtual bool isHostedGame() const { return false; }
+	virtual bool isClientWaiting(int client_id) const { return false; }
+	virtual const MpGameSetup &gameSetup() const {
+		static const MpGameSetup defaults;
+		return defaults;
+	}
+
 	virtual void sendChatMessage(const string &msg) {}
 	virtual const std::deque<string> &chatLog() const {
 		static const std::deque<string> empty;
@@ -108,7 +119,6 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	static constexpr int dm_score_limit = 25;
 	static constexpr double ctf_flag_return_delay = 30.0;
 	static constexpr double rematch_delay = 10.0;
-	static constexpr float whisper_range = 20.0f; // FreeFT choice (retail range unknown)
 	static constexpr double turn_duration = 20.0;
 	static constexpr float max_turn_ap = 10.0f;
 	static constexpr float move_ap_cost = 2.0f;
@@ -131,6 +141,32 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void setPasswordCallback(std::function<void(const string &)> cb) {
 		m_password_callback = std::move(cb);
 	}
+	// Retail game_setup. `hosted`: a player hosts the game (ServerConfig::m_local_admin): the
+	// server starts in the lobby, returns to it after each game and Start Game (the host's
+	// /start) reloads the mission through the start callback. Dedicated servers rematch on
+	// their own (FreeFT).
+	void setGameSetup(const MpGameSetup &, bool hosted);
+	void setSetupCallback(std::function<void(const MpGameSetup &)> cb) {
+		m_setup_callback = std::move(cb);
+	}
+	void setStartCallback(std::function<void()> cb) { m_start_callback = std::move(cb); }
+	bool isLobby() const override { return m_lobby; }
+	bool isHostedGame() const override { return m_hosted; }
+	bool isClientWaiting(int client_id) const override;
+	const MpGameSetup &gameSetup() const override { return m_setup; }
+	// Squads, teams and chat kept over a mission reload (retail keeps the squads between
+	// games: "Experience and level-ups now propagated through multiple maps", 1.27)
+	struct Carry {
+		std::map<int, GameClient> clients;
+		std::map<int, vector<CustomSoldierDef>> soldier_defs;
+		std::map<int, int> team_overrides;
+		std::set<int> spectators;
+		std::deque<string> chat_log;
+		int games_played = 0;
+	};
+	Carry exportCarry() const;
+	// Starts the game on the reloaded mission with the carried squads
+	void importCarry(Carry);
 
 	GameModeId typeId() const override { return GameModeId::death_match; }
 	const string &modeName() const { return m_mode_name; }
@@ -142,6 +178,8 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	void setOptions(const MpServerOptions &);
 	// The soldier sheet (SPECIAL / skills / perks / traits) a client sent for this PC
 	const CustomSoldierDef *soldierDef(EntityRef) const;
+	// Retail bandage counter of a soldier (First Aid / Doctor / natural healing)
+	int bandages(EntityRef) const;
 	const MpServerOptions &serverOptions() const override { return m_options; }
 	int lightingHour() const override { return m_lighting_hour; }
 	bool isTeamMode() const override;
@@ -195,6 +233,7 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 		float vehicle_cannon_cooldown = 0.0f;
 		bool is_spectator = false;
 		bool is_ready = false;
+		bool is_waiting = false; // joined during a game in progress (game_setup_panel)
 	};
 
   private:
@@ -229,6 +268,12 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	string teamDisplayName(int team) const;
 	string teamWinText(int team) const;
 	string changePassword(const string &command);
+	void startGame(int requester);
+	void receiveGameSetup(int client_id, MemoryStream &);
+	void reportOutOfSync(int client_id);
+	string useMedicalSkill(int client_id, EntityRef medic, EntityRef patient, int skill_id);
+	void replicateGameSetup(int target_id);
+	void enterLobby();
 	vector<int> whisperListeners(int speaker) const;
 	ActorInventory pcInventory(const PCIndex &, const PlayableCharacter &) const;
 	double turnTimeLimit() const;
@@ -267,6 +312,19 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	UnbanCallback m_unban_callback;
 	std::function<bool(int)> m_is_admin_callback;
 	std::function<void(const string &)> m_password_callback;
+	std::function<void(const MpGameSetup &)> m_setup_callback;
+	std::function<void()> m_start_callback;
+	MpGameSetup m_setup;
+	bool m_hosted = false;
+	bool m_lobby = false;
+	Carry m_carry;
+	std::set<int> m_out_of_sync; // players reported out of sync (once each, 0x632c90)
+	// Mutable per-soldier state retail keeps on the unit (the sheets are read-only here)
+	struct MpPcState {
+		int bandages = 0; // actor+0x285: First Aid +1 (max 3), Doctor -1, natural healing
+		int first_aid_kit_uses = 0, doctors_bag_uses = 0; // uses left in the open kit
+	};
+	std::map<EntityRef, MpPcState> m_pc_state;
 	bool m_skirmish_round_started = false;
 	bool m_skirmish_round_awarded = false;
 	bool m_skirmish_round_reset_pending = false;
@@ -359,6 +417,16 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	string connectStatus(int client_id) const;
 	// Ready flag of a client (server's /ready toggle, replicated in ClientInfo)
 	bool isClientReady(int client_id) const;
+	bool isLobby() const override { return m_lobby; }
+	bool isHostedGame() const override { return m_hosted; }
+	bool isClientWaiting(int client_id) const override;
+	const MpGameSetup &gameSetup() const override { return m_setup; }
+	// Host only: sends changed game_setup settings (Mission ... / Options ... / Host ...)
+	void sendGameSetup(const MpGameSetup &);
+	// Tells the server this client's game differs (retail message 0xcf), once
+	void reportOutOfSync();
+	// Skilldex First Aid / Doctor on `patient` (the server checks range, AP, kit and rolls)
+	void sendMedicalSkill(EntityRef medic, EntityRef patient, int skill_id);
 
 	void sendChatMessage(const string &msg) override;
 	const std::deque<string> &chatLog() const override { return m_chat_log; }
@@ -393,6 +461,9 @@ class DeathMatchClient : public GameModeClient, public DeathMatch {
 	vector<CtfFlag> m_ctf_flags;
 	vector<ScavengerTag> m_scavenger_tags;
 	std::deque<string> m_chat_log;
+	MpGameSetup m_setup;
+	bool m_hosted = false, m_lobby = false;
+	bool m_out_of_sync_sent = false;
 };
 
 }

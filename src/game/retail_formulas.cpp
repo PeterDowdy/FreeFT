@@ -1,0 +1,151 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#include "game/retail_formulas.h"
+
+#include "sys/locale.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+namespace game {
+
+float retailKnockoverChance(float mode_mult, float target_chance) {
+	return 100.0f * mode_mult * target_chance;
+}
+
+float retailStunAfterHit(float remaining_seconds, float damage) {
+	return std::max(remaining_seconds, 0.0f) + std::max(damage, 0.0f);
+}
+
+float retailBlastFalloff(float distance, float radius) {
+	float d = std::max(distance, 0.2f);
+	if(radius <= 0.0f)
+		return 1.2f;
+	return std::clamp(1.2f - d / radius, 0.75f, 1.2f);
+}
+
+float retailBlastHitMult(int margin) {
+	if(margin < -50)
+		return 0.0f;
+	if(margin <= 0)
+		return float(margin + 75) / 100.0f;
+	return 1.0f;
+}
+
+float retailSneakDetectRange(const SneakDetectParams &p) {
+	if(p.sneak <= 0)
+		return -1.0f;
+	if(p.running && !p.silent_running)
+		return -1.0f;
+	float sneak = float(p.sneak);
+	if(p.ghost && p.light < 0.6f)
+		sneak *= 1.2f;
+	float posture = p.posture == 1 ? 0.8f : p.posture == 2 ? 0.6f : 1.0f;
+	float move = p.walking ? 1.5f : 1.0f;
+	float light = (p.light + 0.5f) * 2.0f / 3.0f;
+	float angle = std::fabs(p.facing_angle);
+	if(angle > 180.0f)
+		angle = 360.0f - std::fmod(angle, 360.0f);
+	float facing = angle <= 60.0f ? 1.0f : 1.0f - (angle - 60.0f) / 120.0f;
+	float per = float(p.observer_per) * (p.death_sense ? 1.25f : 1.0f);
+	float denom = sneak - 0.5f * float(p.observer_sneak) + 100.0f;
+	float skill = denom > 0.0f ? 80.0f / denom : 1000.0f;
+	float range = (per + 4.0f) * 3.0f * facing * skill * light * move * posture;
+	if(p.multiplayer)
+		range *= 2.0f;
+	return std::max(range, 0.0f);
+}
+
+bool retailSneakDetected(const SneakDetectParams &p, float distance) {
+	if(p.burrowed && distance > retail_sneak_burrowed_range)
+		return false;
+	if(distance > retail_sneak_observer_range)
+		return false;
+	float range = retailSneakDetectRange(p);
+	return range < 0.0f || range > distance;
+}
+
+float retailTauntBaseChance(RetailTaunt taunt) {
+	switch(taunt) {
+	case RetailTaunt::advance:
+		return 0.4f;
+	case RetailTaunt::attack:
+		return 0.2f;
+	case RetailTaunt::missed:
+		return 0.3f;
+	case RetailTaunt::flee:
+		return 0.8f;
+	}
+	return 0.0f;
+}
+
+float retailTauntChance(float base, double seconds_since_last, bool same_unit) {
+	if(base >= 1.0f)
+		return 1.0f;
+	float chance = std::clamp(base * 0.5f * float(seconds_since_last - 2.0), 0.0f, 1.0f);
+	return same_unit ? chance * 0.25f : chance;
+}
+
+int retailRadImpactPoints(int damage, int rad_resist) {
+	int amount = std::max(damage, 0);
+	return amount - amount * (rad_resist / 100);
+}
+
+int retailRadChildHeal(int rads_added) { return rads_added > 0 ? int(0.2 * rads_added) : 0; }
+
+float retailRabidKillAP(int victim_level) {
+	return std::min(2.0f + float(victim_level) / 3.0f, 10.0f);
+}
+
+int retailForceMemberLevel(int line_level, int main_level) {
+	int diff = std::clamp(std::abs(line_level - main_level), -3, 6);
+	return std::max(1, line_level + diff);
+}
+
+int retailForceMemberCount(int min_units, int max_units, int rand15) {
+	return int(float(min_units) + float(max_units - min_units) * float(rand15 & 0x7fff) / 32768.0f);
+}
+
+float retailLongSkillAPAfter(float ap, float cost) {
+	if(ap < cost)
+		return 0.0f;
+	return std::max(0.0f, ap - 2.0f * cost);
+}
+
+float retailFloatingTextSeconds(int text_length) {
+	return float(std::clamp(400 * text_length, 1000, 6000)) / 1000.0f;
+}
+
+RetailDate retailDate(int day_index) {
+	static const int days_in_month[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+	day_index = std::max(day_index, 0);
+	RetailDate out{1, 1, 2197 + day_index / 365};
+	int day = day_index % 365;
+	int month = 0;
+	while(month < 11 && day >= days_in_month[month])
+		day -= days_in_month[month++];
+	out.month = month + 1;
+	out.day = day + 1;
+	return out;
+}
+
+int retailMonthImageIndex(int month) { return std::clamp(month, 0, 11); }
+
+const char *retailMonthAbbrev(int month) {
+	static const char *names[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+									"JUL", "AUG", "SEP", "OCT", "NOV", "DEC"};
+	return names[std::clamp(month, 1, 12) - 1];
+}
+
+std::string retailDateText(int day_index) {
+	static const char *fallback[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+									   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+	RetailDate date = retailDate(day_index);
+	std::string key = "month_abbrev_" + std::to_string(date.month);
+	std::string out = locale::get(key.c_str(), fallback[date.month - 1]);
+	return out + " " + std::to_string(date.day) + " " + std::to_string(date.year);
+}
+
+}

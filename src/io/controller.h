@@ -19,6 +19,7 @@
 #include <deque>
 #include <functional>
 #include <set>
+#include <fwk/gfx/image.h>
 #include <fwk/sys/input.h>
 
 namespace game {
@@ -28,9 +29,12 @@ class SinglePlayerMode;
 namespace hud {
 class Hud;
 class HudTargetInfo;
+class HostSetupDialog;
 }
 
 namespace io {
+
+class SaveLoadScreen;
 
 vector<string> discoverMaps();
 bool mapFileExists(const string &map_name);
@@ -147,6 +151,25 @@ class Controller {
 	void revealWorldFogAround(int page, float2 norm_pos);
 	bool quickSaveCampaign();
 	void quickLoadCampaign();
+	// Retail save / load screen and the save pictures (controller_save_load.cpp)
+	void openSaveScreen(bool load);
+	void closeSaveScreen();
+	void handleSaveScreenInput(const InputEvent &);
+	void requestSaveShot();
+	void updateSaveShot(double time_diff);
+	void submitSaveShot(Canvas2D &frame) const;
+	void drawScene(Canvas2D &) const; // map, lighting and fog of war
+	void drawHudLayers(Canvas2D &, IRect viewport) const;
+	bool performSave(const string &slot, string *error = nullptr);
+	bool performQuickSave();
+	bool loadSaveSlot(const string &slot);
+	Dynamic<SaveLoadScreen> m_save_screen;
+	mutable bool m_save_shot_requested = false, m_save_shot_waiting = false;
+	mutable IRect m_save_shot_view;
+	double m_save_shot_wait = 0.0;
+	Image m_save_shot_preview, m_save_shot_thumb;
+	bool m_quicksave_pending = false;
+	bool m_save_from_world_map = false;
 
 	void openHubModal(HubModal modal);
 	void closeHubModal();
@@ -164,6 +187,8 @@ class Controller {
 	int2 mouseToWorldScreen(int2 mouse_pos) const;
 	float2 worldToViewport(const float3 &world_pos) const;
 	hud::TacticalCursor computeTacticalCursor(string &out_label) const;
+	// Ladder column (ladders.h) under the mouse, -1 if none
+	int hoveredLadderColumn() const;
 
 	struct ShownMessage {
 		ShownMessage() : anim_time(0.0f) {}
@@ -339,6 +364,10 @@ class Controller {
 	int m_bgm_rotation = 0;
 	bool m_bgm_done = false;
 	bool m_bgm_pending_start = false;
+	// retail environment music state (controller_media.cpp)
+	double m_bgm_clock = 0.0, m_bgm_env_next = 0.0, m_bgm_env_overlay_due = 0.0;
+	bool m_bgm_env_silent = false, m_bgm_env_overlay_queued = false;
+	int m_bgm_env_last_overlay = -1;
 	vector<string> m_movie_queue;
 	vector<string> m_vo_queue;
 	bool m_vo_debrief_seen = false;
@@ -390,8 +419,6 @@ class Controller {
 	bool m_show_radar_in_crt = true;
 	float m_radar_zoom = 1.0f;
 
-	// Save / Load slots modal cursor (0 = QuickSave, 1..5 = Slot 1..5)
-	int m_save_slot_cursor = 1;
 
 	// Free-roam Midwest world map state
 	bool m_world_fog_revealed[3][10][6] = {};
@@ -504,7 +531,6 @@ class Controller {
 	bool m_tag_picker_open = false;
 	bool handleTagPickerInput(const InputEvent &);
 	void drawTagPicker(Canvas2D &) const;
-	bool confirmSaveSlotAction(char action, int slot);
 	// Perk selection screen (gui/back/Perks.zar, gui_text char_pickPerk), controller_retail_screens.cpp
 	struct PerkWindowState {
 		bool open = false;
@@ -534,16 +560,26 @@ class Controller {
 	};
 	struct GameSetupState {
 		bool open = false;
-		bool seen_match_over = false;
 		int selected = -1; // client id
 		int scroll = 0;
-		int text_mode = 0; // 1 chat field, 2 CHANGE PASSWORD prompt
+		int text_mode = 0; // 1 chat field
 		string buf;
+		// Mission ... chooser (retail WLoadMission on back/saveload)
+		bool mission_open = false;
+		string mission_folder; // "" = the missions/ root
+		int mission_cursor = 0, mission_scroll = 0;
+		// Host ... / Options ... (hud::HostSetupDialog, one page)
+		shared_ptr<hud::HostSetupDialog> dialog;
 	} m_game_setup;
+	// MP end screen closed with CLOSE: game_setup follows (retail 0x638000)
+	bool m_mp_end_closed = false;
 	vector<GameSetupRow> gameSetupRows() const;
 	bool gameSetupIsHost() const;
 	void openGameSetup();
-	void updateGameSetup();
+	void updateGameSetup(double time_diff);
+	bool handleMissionChooserInput(const InputEvent &);
+	void drawMissionChooser(Canvas2D &) const;
+	vector<pair<string, int>> missionChooserEntries() const; // label, mp map index / -1 folder / -2 up
 	void sendGameSetupCommand(const string &);
 	bool handleGameSetupInput(const InputEvent &);
 	void drawGameSetup(Canvas2D &) const;
@@ -557,7 +593,6 @@ class Controller {
 		std::function<void()> on_yes;
 	};
 	WarningBoxState m_warning_box;
-	char m_save_confirm_granted = 0; // 's' / 'l' / 'd' when the WarningBox was accepted
 	std::array<vector<int>, 5> m_select_groups;
 	int m_default_aim_zone = 1; // retail "default target location" (Head)
 	bool m_formation_key_held = false; // F inverts the Formations option while held

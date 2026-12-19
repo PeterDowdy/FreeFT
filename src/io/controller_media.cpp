@@ -6,6 +6,7 @@
 
 #include "audio/device.h"
 #include "game/actor.h"
+#include "game/death_match.h"
 #include "game/retail_media.h"
 #include "game/single_player_mode.h"
 #include "game/trigger_vm.h"
@@ -239,11 +240,26 @@ string Controller::selectDesiredMusicTrack() const {
 		return "loop:gui/MX_MENU_WORLDMAP1.mp3|gui/MX_MENU_WORLDMAP2.mp3";
 
 	const auto *sp = singlePlayerMode();
-	// End screen (WEndScreen): victory / death
+	// End screen music (WEndScreen 0x6bf6a0): the End Mission action's "Death Screen" ->
+	// MX_END_DTH, "Fail Screen" -> MX_END_INC, "Win Screen" -> MX_END_VCT (0x680b50)
 	if(sp && sp->isMissionFailed())
-		return "once:battle/MX_END_DTH.mp3";
+		return sp->missionFailReason() == "fail" ? "once:battle/MX_END_INC.mp3" :
+												   "once:battle/MX_END_DTH.mp3";
 	if(sp && sp->isDebriefPending())
 		return "once:battle/MX_END_VCT.mp3";
+	// MP game end (WGameMain 0x476c80): won -> VCT, else a unit still alive -> INC, else DTH
+	if(const auto *dm = dynamic_cast<const game::DeathMatch *>(m_game_mode);
+	   dm && dm->isMatchOver()) {
+		int own_id = m_game_mode->currentClientId();
+		if(dm->clientWon(own_id))
+			return "once:battle/MX_END_VCT.mp3";
+		bool alive = false;
+		if(const auto *gc = m_game_mode->currentClient())
+			for(const auto &pc : gc->pcs)
+				if(const auto *a = m_world->refEntity<game::Actor>(pc.entityRef()); a && !a->isDead())
+					alive = true;
+		return alive ? "once:battle/MX_END_INC.mp3" : "once:battle/MX_END_DTH.mp3";
+	}
 
 	string low = lowerCopy(string(m_world->mapName()));
 	// Battle music starts (0x4f430d picks the track once) when a unit attacks the squad; until
@@ -263,16 +279,19 @@ string Controller::selectDesiredMusicTrack() const {
 	else
 		set.base = isBunkerMap() ? "MX_ENV_BOS" : fallbackEnvFamily(low);
 
-	string key = "loop:";
-	for(const auto &track : retail_media::musicSetTracks(set)) {
-		if(key.size() > 5)
-			key += '|';
-		key += "mission/" + track;
-	}
+	// Environment music (0x4f4626..0x4f4a55): see updateBackgroundMusic
+	string base = set.base;
+	if(!base.empty() && std::isdigit((unsigned char)base.back()))
+		base.pop_back();
+	string key = "env:mission/" + base;
+	for(const auto &extra : set.extra)
+		if(!extra.empty())
+			key += "|mission/" + extra + ".mp3";
 	return key;
 }
 
-void Controller::updateBackgroundMusic(double /*time_diff*/) {
+void Controller::updateBackgroundMusic(double time_diff) {
+	m_bgm_clock += time_diff;
 	if(!audio::isInitialized())
 		return;
 	if(m_video_player.isPlaying()) {
@@ -305,6 +324,53 @@ void Controller::updateBackgroundMusic(double /*time_diff*/) {
 
 	bool one_shot = false;
 	vector<string> tracks = musicKeyTracks(desired, one_shot);
+
+	// Retail environment music (0x4f4626..0x4f4a55): no rotation. <family>1 or <family>2 at
+	// random (rand % 2 + 1, repeats allowed); while it plays, the mission's ambientOverlay_N
+	// tracks (one at random, never the same index twice running) are queued behind it every
+	// 10-20 s; once the music stops, silence for uniform(240, 540) s, then a new random pick.
+	if(desired.starts_with("env:") && !tracks.empty() &&
+	   !(desired != m_bgm_track && musicKeyIsBattle(m_bgm_track))) { // battle end: stinger first
+		auto uniform = [](double lo, double hi) { return lo + (hi - lo) * (rand() % 32768) / 32768.0; };
+		auto startEnv = [&]() {
+			if(startTrack(tracks[0] + (rand() % 2 == 0 ? "1.mp3" : "2.mp3"))) {
+				m_bgm_env_silent = false;
+				m_bgm_env_overlay_due = m_bgm_clock + uniform(10.0, 20.0);
+				m_bgm_env_overlay_queued = false;
+			}
+		};
+		if(desired != m_bgm_track) {
+			if(m_bgm) {
+				m_bgm->stop(0.8f);
+				m_bgm.reset();
+			}
+			m_bgm_track = desired;
+			startEnv();
+		} else if(!bgm_playing && m_bgm_pending_start) { // after the battle-end stinger
+			m_bgm_pending_start = false;
+			startEnv();
+		} else if(!bgm_playing) {
+			int overlays = (int)tracks.size() - 1;
+			if(!m_bgm_env_silent && m_bgm_env_overlay_queued && overlays > 0) {
+				int idx = rand() % overlays;
+				if(idx == m_bgm_env_last_overlay)
+					idx = rand() % overlays;
+				m_bgm_env_last_overlay = idx;
+				m_bgm_env_overlay_queued = false;
+				startTrack(tracks[1 + idx]);
+				m_bgm_env_overlay_due = m_bgm_clock + uniform(10.0, 20.0);
+			} else if(!m_bgm_env_silent) {
+				m_bgm_env_silent = true;
+				m_bgm_env_next = m_bgm_clock + uniform(240.0, 540.0);
+			} else if(m_bgm_clock >= m_bgm_env_next) {
+				startEnv();
+			}
+		} else if(!m_bgm_env_silent && m_bgm_clock >= m_bgm_env_overlay_due) {
+			m_bgm_env_overlay_queued = true;
+			m_bgm_env_overlay_due = m_bgm_clock + uniform(10.0, 20.0);
+		}
+		return;
+	}
 
 	if(desired != m_bgm_track) {
 		bool was_battle = musicKeyIsBattle(m_bgm_track);

@@ -266,6 +266,9 @@ void ActorArmourProto::initAnims() {
 
 	for(int c = 0; c < arraySize(m_climb_idx); c++) {
 		auto it = name_map.find(s_climb_names[c]);
+		// Retail sprites name them StandClimb / StandClimbup / StandClimbdown
+		if(it == name_map.end())
+			it = name_map.find(string("stand") + s_climb_names[c]);
 		m_climb_idx[c] = it == name_map.end() ? invalid_id : it->second;
 	}
 
@@ -287,7 +290,7 @@ void ActorArmourProto::initAnims() {
 	ASSERT(animId(Action::idle, Stance::stand, WeaponClass::unarmed) != -1);
 }
 
-int ActorArmourProto::climbAnimId(Action::Type action) {
+int ActorArmourProto::climbAnimId(Action::Type action) const {
 	DASSERT(action >= Action::climb && action <= Action::climb_down);
 
 	int anim_id = m_climb_idx[action - Action::climb];

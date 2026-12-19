@@ -184,9 +184,13 @@ for f in forces:
         hp = d.get("Current Attributes", {}).get("hitPoints", 0) if isinstance(d.get("Current Attributes"), dict) else 0
         # "XP Reward": the ESH writer omits the default, 10 (BOS.exe serialiser 0x570de1)
         xp = d.get("XP Reward", 10) if d.get("_type") == "Actor" else 0
-        w("\t{%s, %d, %d, %s, %s, %s, %s, %s, %d, %d}," % (
+        # Endurance: hit points per level-up (BOS.exe 0x607be9: 3 + EN / 2)
+        attrs = d.get("Attributes") if isinstance(d.get("Attributes"), dict) else {}
+        stats = attrs.get("Stats") if isinstance(attrs.get("Stats"), dict) else {}
+        en = stats.get("endurance", 5) if d.get("_type") == "Actor" else 0
+        w("\t{%s, %d, %d, %s, %s, %s, %s, %s, %d, %d, %d}," % (
             cstr(stem), lvl, ch, kind, cstr(sprite), cstr(ent_ref(d, "Hand1")),
-            cstr(ent_ref(d, "Hand2")), cstr(ent_ref(d, "Armour")), hp or 0, xp))
+            cstr(ent_ref(d, "Hand2")), cstr(ent_ref(d, "Armour")), hp or 0, xp, en))
         cnt += 1
 w("};")
 w("")

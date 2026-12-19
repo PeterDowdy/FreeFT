@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/retail_campaign.h"
+#include "game/retail_formulas.h"
 
 #include <algorithm>
 #include <cctype>
@@ -104,7 +105,7 @@ bool forceEnabled(const Force &force, const std::map<string, int> &overrides) {
 	return force.enabled;
 }
 
-vector<SpawnedUnit> rollForceUnits(const Force &force, int rand_seed) {
+vector<SpawnedUnit> rollForceUnits(const Force &force, int rand_seed, int main_level) {
 	// Small deterministic LCG so the roll is reproducible from one seed.
 	unsigned state = (unsigned)rand_seed * 2654435761u + 12345u;
 	auto next = [&]() {
@@ -114,8 +115,7 @@ vector<SpawnedUnit> rollForceUnits(const Force &force, int rand_seed) {
 	vector<SpawnedUnit> out;
 	if(force.member_count <= 0)
 		return out;
-	int span = std::max(0, force.max_units - force.min_units);
-	int count = force.min_units + (int)(next() % (unsigned)(span + 1));
+	int count = retailForceMemberCount(force.min_units, force.max_units, int(next() & 0x7fff));
 	int total_chance = 0;
 	for(int m = 0; m < force.member_count; m++)
 		total_chance += std::max(0, g_force_members[force.first_member + m].chance);
@@ -132,7 +132,7 @@ vector<SpawnedUnit> rollForceUnits(const Force &force, int rand_seed) {
 				}
 			}
 		}
-		out.push_back({pick, pick->level});
+		out.push_back({pick, retailForceMemberLevel(pick->level, main_level)});
 	}
 	return out;
 }

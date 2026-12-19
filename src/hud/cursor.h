@@ -31,7 +31,9 @@ enum class TacticalCursor {
 	move_formation,	 // move with formation on and several soldiers selected
 	run,			 // move that will be executed running (Run Mode / Shift)
 	use_cancel,		 // skill/use cursor over an invalid target
-	vehicle_out		 // hovering the vehicle the squad is riding in (E disembarks)
+	vehicle_out,	 // hovering the vehicle the squad is riding in (E disembarks)
+	climb_up,		 // over a ladder the unit is below (WGameWorld cursor table +0x34)
+	climb_down		 // over a ladder the unit is above (+0x38)
 };
 
 // Every cursor defined in retail gui/cursors.cfg + def_style.cfg, with its hotspot

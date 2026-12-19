@@ -721,10 +721,12 @@ void ActorBrain::think() {
 			return;
 	}
 
-	// Dormant (retail deactivated / burrowed) actors do nothing until they see an enemy; damage
-	// wakes them too (Actor::onImpact). Checked outside the turn order: dormant actors take no
-	// turns (catalogue §5f.2).
+	// Dormant actors take no turns (catalogue §5f.2). Deactivated ones (retail move state
+	// "Deactivate") have no wake radius: only a trigger setting a new Player Move State wakes
+	// them (BOS.exe 0x531850, TriggerVM). Burrowed actors wake when they see an enemy or are hit.
 	if(actor && actor->isDormant()) {
+		if(actor->dormancy() == Actor::Dormancy::deactivated)
+			return;
 		m_delay -= m_world->timeDelta();
 		if(m_delay > 0.0f)
 			return;
@@ -764,12 +766,8 @@ void ActorBrain::think() {
 		if(sp && m_target) {
 			const Actor *target_actor = m_world->refEntity<Actor>(m_target);
 			if(target_actor && target_actor->factionId() != factionId()) {
-				float sneak_factor = sp->rpgSneakDetectionFactor(m_target);
-				if(sneak_factor < 1.0f &&
-				   distance(entity->boundingBox(), target_actor->boundingBox()) >
-					   36.0f * sneak_factor) {
+				if(sp->sneakHidden(entity, m_target))
 					m_target = EntityRef();
-				}
 			}
 		}
 
@@ -811,8 +809,7 @@ void ActorBrain::think() {
 				}
 				float dist = distance(entity->boundingBox(), m_world->refBBox(enemies[n]));
 				if(sp) {
-					float sneak_factor = sp->rpgSneakDetectionFactor(enemies[n]);
-					if(sneak_factor < 1.0f && dist > 36.0f * sneak_factor)
+					if(sp->sneakHidden(entity, enemies[n]))
 						continue;
 				}
 				if(dist < best_dist) {
@@ -838,12 +835,8 @@ void ActorBrain::think() {
 		if(can_see && sp && m_target) {
 			const Actor *target_actor = m_world->refEntity<Actor>(m_target);
 			if(target_actor && target_actor->factionId() != factionId()) {
-				float sneak_factor = sp->rpgSneakDetectionFactor(m_target);
-				if(sneak_factor < 1.0f &&
-				   distance(entity->boundingBox(), target_actor->boundingBox()) >
-					   36.0f * sneak_factor) {
+				if(sp->sneakHidden(entity, m_target))
 					can_see = false;
-				}
 			}
 		}
 		if(!can_see && m_target) {
@@ -852,9 +845,7 @@ void ActorBrain::think() {
 			if(sp) {
 				vector<EntityRef> detectable;
 				for(const EntityRef &cand : alt_candidates) {
-					float dist = distance(entity->boundingBox(), m_world->refBBox(cand));
-					float sneak_factor = sp->rpgSneakDetectionFactor(cand);
-					if(sneak_factor < 1.0f && dist > 36.0f * sneak_factor)
+					if(sp->sneakHidden(entity, cand))
 						continue;
 					detectable.push_back(cand);
 				}

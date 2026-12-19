@@ -4,6 +4,7 @@
 // Retail critical hits, injuries and status effects of actors (catalogue §3.6-3.9).
 
 #include "game/actor.h"
+#include "game/retail_formulas.h"
 #include "game/all_orders.h"
 #include "game/character_rules.h"
 #include "game/combat_rules.h"
@@ -368,8 +369,9 @@ void Actor::clearInjuries() {
 }
 
 void Actor::applyStun(float seconds) {
+	// Retail 0x551960: stun end = max(stun end, now) + seconds; stuns stack
 	bool was_stunned = isStunned();
-	m_stun_timer = max(m_stun_timer, seconds);
+	m_stun_timer = retailStunAfterHit(m_stun_timer, seconds);
 	if(!was_stunned)
 		combat_text::popup(ref(), locale::get("POPUP_stunned", "Stunned"));
 }

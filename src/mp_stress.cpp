@@ -49,6 +49,13 @@ struct StressOptions {
 	bool respawn = false;
 	bool verify = false;
 	bool expect_goal = false;
+	// Retail game_setup flow: a hosted server (local admin) starts in the lobby; bot00 is the
+	// host, changes the mission to `setup_map` and starts the game once the others are Ready;
+	// the last bot joins during the game and must wait (game_setup_panel)
+	bool hosted = false;
+	bool desync = false; // bot01 reports out of sync (retail 0xcf path)
+	bool medic = false;  // bots use First Aid on their wounded soldiers
+	string setup_map = "Skirmish/Industrial Disease.xml";
 };
 
 struct TickStats {
@@ -127,6 +134,13 @@ void printUsage(const char *prog) {
 		   "  --verify            Fail unless the in-match checks pass (sheets, kits, LOS,\n"
 		   "                      and with --respawn at least one respawn)\n"
 		   "  --expect-goal       With --verify: attackers must throw the Assault goal switch\n"
+		   "  --hosted            Hosted game: lobby, host mission change + Start Game, a late\n"
+		   "                      joiner waits (implies --squads; checks with --verify)\n"
+		   "  --setup-map <name>  Mission the host picks with --hosted\n"
+		   "  --medic             Odd bots use First Aid (bandage counter, natural healing);\n"
+		   "                      use with --respawn so the match runs past 30 s\n"
+		   "  --desync            bot01 reports out of sync; the others must see it once\n"
+		   "                      (use --churn 0: a reconnect is a new player)\n"
 		   "  --help              Show this help\n",
 		   prog);
 }
@@ -186,6 +200,20 @@ bool parseArgs(int argc, char **argv, StressOptions &opts) {
 			opts.seed = std::atoi(val);
 		} else if(std::strcmp(argv[i], "--squads") == 0) {
 			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--hosted") == 0) {
+			opts.hosted = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--medic") == 0) {
+			opts.medic = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--desync") == 0) {
+			opts.desync = true;
+			opts.squads = true;
+		} else if(std::strcmp(argv[i], "--setup-map") == 0) {
+			const char *val = requireValue("--setup-map");
+			if(!val)
+				return false;
+			opts.setup_map = val;
 		} else if(std::strcmp(argv[i], "--squad-size") == 0) {
 			const char *val = requireValue("--squad-size");
 			if(!val)
@@ -267,6 +295,20 @@ struct MatchChecks {
 	string winner;
 	std::map<std::pair<int, int>, EntityRef> pc_refs;	 // (client, pc) -> last actor
 	std::map<std::pair<int, int>, bool> pc_was_dead;
+	// --hosted
+	int lobby_spawn_failures = 0; // living PCs while the server was in the lobby
+	bool setup_sent = false, started = false, wrong_map = false, lobby_returned = false;
+	std::set<int> start_sent;
+	int reloads_seen = 0;
+	bool late_waiting = false, late_spawn_failure = false, late_played = false;
+	std::set<int> carried_squads; // bots whose squad spawned after the reload
+	std::set<pair<int, int>> ready_sent; // (round, bot)
+	int out_of_sync = 0; // "out of sync" chat lines seen by bots (same data: must stay 0)
+	int level_checks = 0; // bots whose map checksum matched the server's
+	// --medic
+	int medic_requests = 0, max_bandages = 0;
+	bool bandages_decayed = false;
+	std::map<EntityRef, int> last_bandages;
 };
 
 // Premade squad for bot `slot`: consecutive pool soldiers (retail sheets and kits)
@@ -289,6 +331,18 @@ vector<CustomSoldierDef> premadeSquad(int slot, int size) {
 }
 
 void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
+	for(const auto &cid : dms.clientIds())
+		if(const GameClient *client = dms.client(cid))
+			for(const auto &pc : client->pcs) {
+				int b = dms.bandages(pc.entityRef());
+				checks.max_bandages = max(checks.max_bandages, b);
+				int &last = checks.last_bandages[pc.entityRef()];
+				if(b < last && b >= 0)
+					checks.bandages_decayed = true; // natural healing (or Doctor)
+				last = b;
+				if(b > 3)
+					checks.max_bandages = 99; // First Aid refuses at 3
+			}
 	for(int n = 0; n < world.entityCount(); n++) {
 		const Actor *actor = world.refEntity<Actor>(n);
 		if(!actor || actor->clientId() < 0 || actor->isDead() || actor->isDying())
@@ -334,6 +388,83 @@ void checkServer(DeathMatchServer &dms, World &world, MatchChecks &checks) {
 		checks.winner = dms.winnerText();
 	if(dms.winnerText() == "Attackers Win!")
 		checks.goal_thrown = true;
+}
+
+// --hosted, server side: nobody spawns in the lobby; after Start Game the mission is the
+// host's pick and the carried squads spawn; the late joiner waits during game 1 and plays in
+// game 2 (the host sets a 10 s game time limit, so game 1 ends and the lobby returns)
+void checkHosted(DeathMatchServer &dms, World &world, net::Server &server,
+				 const StressOptions &opts, MatchChecks &checks) {
+	checks.reloads_seen = server.levelReloads();
+	if(server.levelReloads() > 0 && !checks.started) {
+		checks.started = true;
+		if(world.mapName() != opts.setup_map)
+			checks.wrong_map = true;
+	}
+	if(dms.isLobby() && checks.started)
+		checks.lobby_returned = true;
+	for(const auto &cid : dms.clientIds()) {
+		const GameClient *client = dms.client(cid);
+		if(!client)
+			continue;
+		bool living = false;
+		for(const auto &pc : client->pcs)
+			if(const Actor *a = world.refEntity<Actor>(pc.entityRef()); a && !a->isDead())
+				living = true;
+		if(dms.isLobby() && living && !dms.isMatchOver())
+			checks.lobby_spawn_failures++;
+		bool late = client->nick_name == stdFormat("bot%02d", opts.clients - 1);
+		if(late) {
+			if(dms.isClientWaiting(cid))
+				checks.late_waiting = true;
+			if(living && !dms.isLobby() && server.levelReloads() == 1)
+				checks.late_spawn_failure = true;
+			if(living && server.levelReloads() >= 2)
+				checks.late_played = true;
+		} else if(living && checks.started) {
+			checks.carried_squads.insert(cid);
+		}
+	}
+}
+
+// --hosted, client side: bot00 sets the mission and starts each game once the others are
+// Ready; the others toggle Ready once per lobby
+void driveHosted(int bot, DeathMatchClient &dmc, const StressOptions &opts, size_t num_bots,
+				 MatchChecks &checks) {
+	if(!dmc.hasJoined() || !dmc.isLobby())
+		return;
+	int own = dmc.currentClientId();
+	int round = checks.reloads_seen;
+	if(bot != 0) {
+		if(!dmc.isClientReady(own) && !dmc.isClientWaiting(own) &&
+		   !checks.ready_sent.count({round, bot})) {
+			dmc.sendChatMessage("/ready");
+			checks.ready_sent.insert({round, bot});
+		}
+		return;
+	}
+	if(!checks.setup_sent) {
+		MpGameSetup setup = dmc.gameSetup();
+		setup.map_name = opts.setup_map;
+		setup.time_limit = 10.0f;
+		dmc.sendGameSetup(setup);
+		checks.setup_sent = true;
+		return;
+	}
+	if(checks.start_sent.count(round) || dmc.gameSetup().map_name != opts.setup_map)
+		return;
+	int ready = 0, others = 0;
+	for(const auto &st : dmc.stats())
+		if(st.client_id != own) {
+			others++;
+			ready += dmc.isClientReady(st.client_id) ? 1 : 0;
+		}
+	// Game 1: all but the host and the late joiner; game 2: everyone
+	int expected = round == 0 ? (int)num_bots - (num_bots > 2 ? 2 : 1) : others;
+	if(ready >= expected && others > 0) {
+		dmc.sendChatMessage("/start");
+		checks.start_sent.insert(round);
+	}
 }
 
 // Line of sight: the client may only share the sight of its own squad (Squad) or team (Team)
@@ -458,6 +589,7 @@ int main(int argc, char **argv) {
 			cfg.m_options.respawning = true;
 			cfg.m_options.respawn_delay = 1;
 		}
+		cfg.m_local_admin = opts.hosted;
 
 		printf("Starting self-hosted StressServer on %s (map: %s, max_players: %d)\n",
 			   target_addr.toString().c_str(), cfg.m_map_name.c_str(), cfg.m_max_players);
@@ -504,14 +636,18 @@ int main(int argc, char **argv) {
 		if(self_hosted) {
 			auto t0 = Clock::now();
 			server->beginFrame();
+			server_world = server->world(); // replaced by a mission reload (--hosted)
 			server_world->simulate(dt);
 			server->finishFrame();
 			auto t1 = Clock::now();
 			server_tick_ms.push_back(
 				std::chrono::duration<double, std::milli>(t1 - t0).count());
 			if(opts.squads)
-				if(auto *dms = dynamic_cast<DeathMatchServer *>(server_world->gameMode()))
+				if(auto *dms = dynamic_cast<DeathMatchServer *>(server_world->gameMode())) {
 					checkServer(*dms, *server_world, checks);
+					if(opts.hosted)
+						checkHosted(*dms, *server_world, *server, opts, checks);
+				}
 		}
 
 		int handshaking = 0;
@@ -528,6 +664,9 @@ int main(int argc, char **argv) {
 			if(!slot.client) {
 				if(slot.reconnect_cooldown > 0) {
 					slot.reconnect_cooldown--;
+				} else if(opts.hosted && i == opts.clients - 1 && opts.clients > 2 &&
+						  !checks.started) {
+					continue; // the late joiner connects during the game
 				} else if(slot.pending_connect && handshaking < max_concurrent_handshakes) {
 					slot.client = std::make_unique<net::Client>(0);
 					slot.client->connect(target_addr, slot.nick, "");
@@ -575,9 +714,28 @@ int main(int argc, char **argv) {
 						const GameClient *cur = gm->currentClient();
 						auto *dmc = dynamic_cast<DeathMatchClient *>(gm);
 						if(opts.squads && dmc) {
+							if(opts.hosted)
+								driveHosted(i, *dmc, opts, slots.size(), checks);
+							if(opts.desync && i == 1 && dmc->hasJoined())
+								dmc->reportOutOfSync();
+							if(opts.medic && cur && i % 2 == 1 && tick % 40 == i % 40)
+								for(const auto &pc : cur->pcs)
+									// the server's HP: the client sees the proto's max HP
+									if(auto *a = server_world ?
+													 server_world->refEntity<Actor>(pc.entityRef()) :
+													 nullptr;
+									   a && !a->isDead() && a->hitPoints() < a->maxHitPoints()) {
+										dmc->sendMedicalSkill(a->ref(), a->ref(), 6);
+										checks.medic_requests++;
+										break;
+									}
 							if(!slot.squad_sent && dmc->hasJoined() && cur && cur->pcs.empty()) {
 								int team = dmc->isTeamMode() ? i % max(2, dmc->teamCount()) : 0;
-								if(dmc->submitSquad(premadeSquad(i, opts.squad_size), team) > 0) {
+								auto squad = premadeSquad(i, opts.squad_size);
+								if(opts.medic && i % 2 == 1) // medics carry a First Aid Kit
+									for(auto &def : squad)
+										def.items.push_back("entities/items/Enhancers/firstAidKit.ent");
+								if(dmc->submitSquad(squad, team) > 0) {
 									slot.squad_sent = true;
 									slot.pc_added = true;
 									squads_submitted++;
@@ -585,6 +743,14 @@ int main(int argc, char **argv) {
 							}
 							if(self_hosted && tick % 10 == 0) {
 								checkVision(*dmc, *slot.world, checks);
+								int seen = 0;
+								for(const auto &line : dmc->chatLog())
+									seen += line.find("out of sync") != string::npos && line.rfind("You", 0) != 0;
+								checks.out_of_sync = max(checks.out_of_sync, seen);
+								if(server_world &&
+								   string(slot.world->mapName()) == server_world->mapName() &&
+								   slot.world->levelChecksum() == server_world->levelChecksum())
+									checks.level_checks++;
 								if(dmc->connectStatus(dmc->currentClientId()) == "Ready")
 									checks.ready_status.insert(i);
 							}
@@ -600,6 +766,8 @@ int main(int argc, char **argv) {
 										slot.world->refEntity<Actor>(pc.entityRef());
 									if(!actor || actor->isDead())
 										continue;
+									if(opts.medic && i % 2 == 1)
+										break; // --medic: odd bots keep their AP for First Aid
 									if(Order *order = fightOrder(*slot.world, *dmc, *actor, goals))
 										if(slot.world->sendOrder(order, pc.entityRef())) {
 											total_orders++;
@@ -742,12 +910,40 @@ int main(int argc, char **argv) {
 			check_failures.push_back("retail kits not in inventories");
 		if(checks.los_checks == 0 || checks.los_failures > 0)
 			check_failures.push_back("line of sight shares enemy vision");
-		if((int)checks.ready_status.size() < squads_submitted)
+		int waiting_bots = opts.hosted && opts.clients > 2 ? 1 : 0; // the late joiner
+		if((int)checks.ready_status.size() < squads_submitted - waiting_bots)
 			check_failures.push_back("player_list status never reached Ready");
 		if(opts.respawn && checks.respawns == 0)
 			check_failures.push_back("nobody respawned");
 		if(opts.expect_goal && !checks.goal_thrown)
 			check_failures.push_back("attackers did not throw the goal switch");
+		// With --desync bot01 is reported exactly once (0x632c90 flag), else never
+		if(checks.out_of_sync != (opts.desync ? 1 : 0))
+			check_failures.push_back(format("out of sync reported % times", checks.out_of_sync));
+		if(self_hosted && checks.level_checks == 0)
+			check_failures.push_back("map checksums never matched");
+		if(opts.medic) {
+			if(checks.max_bandages == 0)
+				check_failures.push_back("First Aid never bandaged anyone");
+			if(checks.max_bandages > 3)
+				check_failures.push_back("bandage counter went above 3");
+			if(!checks.bandages_decayed)
+				check_failures.push_back("natural healing never took bandages off");
+		}
+		if(opts.hosted) {
+			if(checks.lobby_spawn_failures > 0)
+				check_failures.push_back("squads spawned in the lobby");
+			if(!checks.started || checks.wrong_map)
+				check_failures.push_back("Start Game did not load the host's mission");
+			if((int)checks.carried_squads.size() < opts.clients - 2)
+				check_failures.push_back("squads were not carried over the reload");
+			if(opts.clients > 2 && (!checks.late_waiting || checks.late_spawn_failure))
+				check_failures.push_back("late joiner did not wait in game_setup");
+			if(!checks.lobby_returned || checks.reloads_seen < 2)
+				check_failures.push_back("no second game after the lobby");
+			if(opts.clients > 2 && !checks.late_played)
+				check_failures.push_back("late joiner did not play the second game");
+		}
 		passed = passed && check_failures.empty();
 	}
 
@@ -771,6 +967,17 @@ int main(int argc, char **argv) {
 			   checks.los_failures);
 		printf("Deaths / respawns:  %d / %d\n", checks.deaths, checks.respawns);
 		printf("Status 'Ready':     %d bots\n", (int)checks.ready_status.size());
+		if(opts.medic)
+			printf("First Aid:          %d requests, max bandages %d, decayed %d\n",
+				   checks.medic_requests, checks.max_bandages, (int)checks.bandages_decayed);
+		printf("Out of sync:        %d reports, %d map checksum matches\n", checks.out_of_sync,
+			   checks.level_checks);
+		if(opts.hosted)
+			printf("Hosted game:        reloads=%d carried=%d late_waiting=%d late_played=%d "
+				   "lobby_returned=%d lobby_spawns=%d\n",
+				   checks.reloads_seen, (int)checks.carried_squads.size(),
+				   (int)checks.late_waiting, (int)checks.late_played,
+				   (int)checks.lobby_returned, checks.lobby_spawn_failures);
 		printf("Match result:       %s%s\n", checks.winner.empty() ? "(running)" : checks.winner.c_str(),
 			   checks.goal_thrown ? " [goal switch thrown]" : "");
 		for(const auto &fail : check_failures)
