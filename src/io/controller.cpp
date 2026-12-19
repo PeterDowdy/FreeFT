@@ -1917,7 +1917,9 @@ bool Controller::isBunkerMap() const {
 }
 
 void Controller::openHubModal(HubModal modal) {
-	if(!singlePlayerMode())
+	// MP: only the Skilldex (the server runs the skills)
+	if(!singlePlayerMode() &&
+	   !(modal == HubModal::skilldex && dynamic_cast<DeathMatchClient *>(m_game_mode)))
 		return;
 	m_dialogue_open = false;
 	m_pipboy_is_premission = false;
@@ -3739,12 +3741,27 @@ void Controller::dismissDialogue() {
 bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	auto *sp = singlePlayerMode();
 	Actor *actor = getActor();
-	if(!sp && actor && !actor->isDead() && (skill_id == 6 || skill_id == 7)) {
+	if(!sp && actor && !actor->isDead() && skill_id >= 6 && skill_id <= 13 && skill_id != 8) {
 		auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
 		const Actor *patient = target && target->typeId() == EntityId::actor ?
 								   static_cast<const Actor *>(target) : nullptr;
 		if(!dmc)
 			return false;
+		if(skill_id != 6 && skill_id != 7) {
+			// Lockpick / Steal / Traps / Science / Repair: the server checks the target
+			if(!target)
+				return false;
+			if(target->ref() != actor->ref() &&
+			   distance(actor->boundingBox(), target->boundingBox()) > 24.0f) {
+				m_pending_skill_target_ref = target->ref();
+				m_pending_skill_id = skill_id;
+				m_world->sendOrder(new MoveOrder(int3(target->pos()), true), m_actor_ref);
+				showHudNotification("Moving into range to use skill...");
+				return true;
+			}
+			dmc->sendSkill(actor->ref(), target->ref(), skill_id);
+			return true;
+		}
 		if(!patient) {
 			showHudNotification("Select a soldier.");
 			return false;
@@ -4305,6 +4322,25 @@ void Controller::onInput(const InputEvent &event) {
 	auto fireWeaponAtWorldTarget = [&](Entity *explicit_entity) {
 		if(!actor)
 			return;
+		// useHand1 / useHand2 armed the other hand: the checks below (weapon, ammo, mode, AP)
+		// look at that hand while the click is handled; the active hand is put back after
+		int use_hand = m_cursor_mode == CursorMode::attack && m_attack_hand >= 0 &&
+							   m_attack_hand != actor->inventory().activeHand() ?
+						   m_attack_hand :
+						   -1;
+		auto &click_inv = const_cast<ActorInventory &>(actor->inventory());
+		int click_active = click_inv.activeHand();
+		if(use_hand >= 0)
+			click_inv.setActiveHand(use_hand);
+		struct HandGuard {
+			ActorInventory &inv;
+			int hand;
+			bool on;
+			~HandGuard() {
+				if(on)
+					inv.setActiveHand(hand);
+			}
+		} hand_guard{click_inv, click_active, use_hand >= 0};
 		bool shift_held =
 			event.pressed(InputModifier::lshift) || event.pressed(InputModifier::rshift);
 		bool want_burst = m_prefer_burst || shift_held;
@@ -4346,6 +4382,8 @@ void Controller::onInput(const InputEvent &event) {
 		auto makeAttack = [&](const Actor *a, Maybe<AttackMode> m, auto target) {
 			auto *order = new AttackOrder(m, target);
 			order->m_kick_special = kickSpecial(a, m);
+			if(a == actor && use_hand >= 0)
+				order->m_hand = use_hand;
 			return order;
 		};
 
@@ -4432,7 +4470,9 @@ void Controller::onInput(const InputEvent &event) {
 				if(!member_actor || member_actor->isDead())
 					continue;
 				const auto &mw = member_actor->inventory().weapon();
-				if(mw.needAmmo() && member_actor->inventory().ammo().count == 0) {
+				// An empty cattle prod still swings (0 damage, FINDINGS R4.11)
+				if(mw.needAmmo() && !mw.hasMeleeAttack() &&
+				   member_actor->inventory().ammo().count == 0) {
 					out_of_ammo_count++;
 					continue;
 				}
@@ -4483,7 +4523,7 @@ void Controller::onInput(const InputEvent &event) {
 				showHudNotification(locale::get("log_brokenItem", "That item is broken."));
 				return;
 			}
-			if(w.needAmmo() && actor->inventory().ammo().count == 0) {
+			if(w.needAmmo() && !w.hasMeleeAttack() && actor->inventory().ammo().count == 0) {
 				showHudNotification("Out of ammo! Press R to reload.");
 				return;
 			}
@@ -4878,6 +4918,10 @@ bool Controller::handleVehicleCtrlClick(Actor *actor) {
 }
 
 void Controller::update(double time_diff) {
+	if(m_cursor_mode != CursorMode::attack)
+		m_attack_hand = -1; // useHand1 / useHand2 arm only the attack cursor they open
+	hud::HudInventory::s_item_skill_target = m_cursor_mode == CursorMode::skill_target &&
+										m_active_skill_id == 13;
 	updateSaveShot(time_diff);
 	updatePC();
 	updateRetailCombatText(time_diff);
@@ -5293,7 +5337,8 @@ void Controller::update(double time_diff) {
 			m_pipboy_tab = m_pending_pipboy_tab;
 		m_pending_pipboy_tab = -1;
 	}
-	if(m_hud->consumeSkilldexRequest() && singlePlayerMode()) {
+	if(m_hud->consumeSkilldexRequest() &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		if(m_hub_modal == HubModal::skilldex)
 			closeHubModal();
 		else
@@ -5308,7 +5353,15 @@ void Controller::update(double time_diff) {
 			auto *sp = singlePlayerMode();
 			EntityRef pc_ref = m_pc_controller ? m_pc_controller->pc().entityRef() : EntityRef();
 			Actor *actor = pc_ref ? m_world->refEntity<Actor>(pc_ref) : nullptr;
-			if(actor && !used_item.isDummy()) {
+			if(actor && !used_item.isDummy() && m_cursor_mode == CursorMode::skill_target &&
+			   m_active_skill_id == 13) {
+				// Skilldex Repair, then a click on a carried item (retail item Repair 0x5c2730)
+				m_cursor_mode = CursorMode::move;
+				m_active_skill_id = -1;
+				string msg = sp->repairItem(actor, used_item);
+				if(!msg.empty())
+					showHudNotification(msg);
+			} else if(actor && !used_item.isDummy()) {
 				string iname = used_item.name();
 				string low = iname;
 				for(char &c : low)
@@ -8512,11 +8565,27 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 
 void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-	const auto *rpg = asPtr(sp->activeSoldierRPG());
-	if(!rpg)
-		return;
+	// Skill values and sneak state: the active SoldierRPG, or in MP the sheet this client sent
+	// for the selected soldier and its replicated sneak flag
+	int skill_values[SoldierRPG::skill_count] = {};
+	bool sneaking = false;
+	if(sp) {
+		const auto *rpg = asPtr(sp->activeSoldierRPG());
+		if(!rpg)
+			return;
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			skill_values[i] = rpg->skills[i];
+		sneaking = rpg->sneaking;
+	} else {
+		const auto *dmc = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+		const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+		const CustomSoldierDef *def = dmc && actor ? dmc->ownSoldierDef(actor->ref()) : nullptr;
+		if(!def)
+			return;
+		for(int i = 0; i < CustomSoldierDef::kNumSkills && i < SoldierRPG::skill_count; i++)
+			skill_values[i] = def->skills[i];
+		sneaking = actor->mpSneaking();
+	}
 
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
@@ -8556,7 +8625,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 					  ry + rh);
 		FRect hit_box(name_box.x(), ry, val_box.ex(), ry + rh);
 		bool hovered = pointInRect(mpos, hit_box);
-		bool active = (i == 0 && rpg->sneaking) ||
+		bool active = (i == 0 && sneaking) ||
 					  (m_cursor_mode == CursorMode::skill_target &&
 					   m_active_skill_id == s_rows[i].skill_idx);
 		if(hovered || active) {
@@ -8569,7 +8638,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		font.draw(canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
 				  s_rows[i].label);
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
-					  rpg->skills[s_rows[i].skill_idx] :
+					  skill_values[s_rows[i].skill_idx] :
 					  0;
 		font.draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));

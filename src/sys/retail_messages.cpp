@@ -159,6 +159,7 @@ namespace {
 		{"^Fumbled carelessly and set off the (.+)!$", "log_trapCriticalFail", -1, 1, 0},
 		{"^(.+) succumbed to poison!$", "log_poisonDeath", 1, 0, 0},
 		{"^(.+) died from lethal radiation poisoning!$", "log_radiationDeath", 1, 0, 0},
+		{"^(.+) has died\\.$", "log_genericHealDeath", 1, 0, 0},
 		{"^(.+) is addicted to (.+)!$", "log_addicted", 1, 2, 0},
 		{"^(.+) used up\\.$", "log_itemUsedUp", 0, 1, 0},
 		{"^\\+(\\d+) XP \\(.*\\)$", "log_gainExperience", 0, 0, 1},

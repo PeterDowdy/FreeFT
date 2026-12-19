@@ -59,6 +59,7 @@ Actor::Actor(MemoryStream &sr) : EntityImpl(sr), m_actor(*m_proto.actor) {
 		m_target_angle = dirAngle();
 	if(flags & 8)
 		m_colors.load(sr);
+	m_mp_sneaking = flags & 16;
 	m_inventory.load(sr);
 }
 
@@ -169,6 +170,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_retail_unarmed = rhs.m_retail_unarmed;
 	m_retail_skills = rhs.m_retail_skills;
 	m_xp_reward = rhs.m_xp_reward;
+	m_mp_sneaking = rhs.m_mp_sneaking;
 	m_retail_npc = rhs.m_retail_npc;
 	m_click_speech = rhs.m_click_speech;
 	m_display_name = rhs.m_display_name;
@@ -243,6 +245,8 @@ void Actor::save(MemoryStream &sr) const {
 
 	if(!m_colors.isIdentity())
 		flags |= 8;
+	if(m_mp_sneaking)
+		flags |= 16;
 
 	sr.pack(flags, m_stance, m_action);
 	encodeInt(sr, m_hit_points);
@@ -554,6 +558,12 @@ bool Actor::canSee(EntityRef target_ref, bool simple_test) {
 			if(sp->sneakHidden(this, target_ref))
 				return false;
 		}
+	} else if(target->typeId() == EntityId::actor) {
+		// MP: a sneaking enemy stays unseen until the server's detection check (BOS.exe
+		// Sneak::Update 0x5a1fe0, every 5 s) reveals it and ends the sneak
+		const Actor *ta = static_cast<const Actor *>(target);
+		if(ta->mpSneaking() && world() && mpEnemies(*world(), *this, *ta))
+			return false;
 	}
 
 	if(dist > feel_distance && !isInsideFrustum(eye_pos, asXZY(dir(), 0.0f), 0.1f, target_box))
@@ -644,6 +654,13 @@ void Actor::think() {
 		m_stun_timer = max(0.0f, m_stun_timer - dt);
 	ThinkingEntity::think();
 	m_move_vec = float3(0, 0, 0);
+}
+
+void Actor::onOrderStart() {
+	if(m_attack_hand_restore >= 0) {
+		m_inventory.setActiveHand(m_attack_hand_restore);
+		m_attack_hand_restore = -1;
+	}
 }
 
 // sets direction
@@ -746,7 +763,11 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		if(sp->isEncumbered(this))
 			encumbered = true;
 	}
-	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered && !isWinded();
+	// Rabid: the cripple / winded getters report nothing (0x551a20..0x551b88)
+	bool rabid = isRabid();
+	leg_crippled = leg_crippled && !rabid;
+	bool can_run = run && m_stance == Stance::stand && !leg_crippled && !encumbered &&
+				   (rabid || !isWinded());
 	float speed = m_actor.speeds[can_run ? 3 : (int)m_stance];
 	if(leg_crippled)
 		speed *= 0.55f;
@@ -1228,6 +1249,20 @@ void Actor::fillRetailHitGeometry(HitChanceParams &p, const Entity *target,
 	}
 }
 
+float Actor::retailRadiiTiles(const Entity *target) const {
+	// 0x61bbc0: both bounding radii against a living unit, only the attacker's otherwise
+	FBox box = boundingBox();
+	float radii = retailBBoxRadiusTiles(box.width(), box.depth());
+	const Actor *tactor = target && target->typeId() == EntityId::actor ?
+							  static_cast<const Actor *>(target) :
+							  nullptr;
+	if(tactor && !tactor->isDead() && !tactor->isDying()) {
+		FBox tbox = tactor->boundingBox();
+		radii += retailBBoxRadiusTiles(tbox.width(), tbox.depth());
+	}
+	return radii;
+}
+
 float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 							 int aim_zone) const {
 	if(!target)
@@ -1267,7 +1302,8 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		else if(wmode->range_class == RangeClass::only_long)
 			p.range_class = RetailRangeClass::only_long;
 	}
-	p.distance = distance(pos().xz(), target->pos().xz());
+	p.distance = distance(boundingBox().center().xz(), target->boundingBox().center().xz());
+	p.radii_tiles = retailRadiiTiles(target);
 	if(target->typeId() == EntityId::actor) {
 		const auto *target_actor = static_cast<const Actor *>(target);
 		int ac = target_actor->armorClass();

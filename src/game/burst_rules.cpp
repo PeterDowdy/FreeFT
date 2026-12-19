@@ -40,6 +40,10 @@ bool retailInFireCone(RetailSpread spread, float angle) {
 	return angle <= 0.12f;
 }
 
+bool retailCloseFriendSkipped(bool friendly, bool standing, float surface_tiles) {
+	return friendly && !standing && surface_tiles * surface_tiles < 6.0f;
+}
+
 float retailBurstSphereRadius(float weapon_range_tiles) { return weapon_range_tiles + 3.0f; }
 
 int retailBystanderConeTerm(float angle, float distance, float aim_distance) {

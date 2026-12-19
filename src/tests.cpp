@@ -6,6 +6,7 @@
 #include "game/ladders.h"
 #include "game/path.h"
 #include "game/actor.h"
+#include "game/orders/attack.h"
 #include <fwk/io/file_system.h>
 #include <set>
 #include "game/retail_barter.h"
@@ -35,6 +36,7 @@
 #include "game/retail_campaign.h"
 #include "game/retail_formulas.h"
 #include "game/single_player_mode.h"
+#include "game/death_match.h"
 #include "game/save_info.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
@@ -2141,8 +2143,8 @@ static void testRules6RetailRound3() {
 	// R3.5 night: MP5 (Short), skill 77 + bought 20 -> same rig as §4, target AC 22.
 	// Day PE5 (round 1) and night PE5 / PE8 (round 3), d in tiles.
 	CHECK(retailLightFactor(false, 0) == 1.0f);
-	CHECK(std::abs(retailLightFactor(true, 0) - 0.49f) < 1e-6f);
-	CHECK(std::abs(retailLightFactor(true, 1) - 0.69f) < 1e-6f);
+	CHECK(std::abs(retailLightFactor(true, 0) - retail_night_light) < 1e-6f);
+	CHECK(std::abs(retailLightFactor(retail_r35_night_light, 1) - 0.65f) < 1e-6f);
 	CHECK(retailLightFactor(true, 3) == 1.0f);
 	HitChanceParams p;
 	p.skill = 77;
@@ -2157,7 +2159,7 @@ static void testRules6RetailRound3() {
 	}
 	for(auto &d : night) {
 		p.distance = float(d[0]) * world_units_per_retail_tile;
-		p.light = retail_night_light;
+		p.light = retail_r35_night_light; // R3.5's random map (combat10: surface distance)
 		CHECK(retailHitChance(p) == d[1]);
 	}
 	p.perception = 8;
@@ -2404,7 +2406,8 @@ static void testCombat7RetailTerms() {
 	CHECK(retailMinimumRange(RetailRangeClass::only_long) == 15.0f);
 	CHECK(retailMinimumRange(RetailRangeClass::scoped) == 0.0f);
 	CHECK(retailTooClose(14.9f * 4.0f, RetailRangeClass::only_long));
-	CHECK(!retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long));
+	CHECK(!retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long, 0.0f));
+	CHECK(retailTooClose(15.0f * 4.0f, RetailRangeClass::only_long, 0.5f)); // surface 14.5
 	CHECK(!retailTooClose(1.0f, RetailRangeClass::long_range));
 	// Light level (0x4f2e40): 0.5 x (r + g + b) of ambient / (ambient + 2 sun) / 3 + point lights
 	{
@@ -2783,18 +2786,21 @@ static void testLast10RetailTerms() {
 	p.target_large = false;
 	p.height_above = -5.0f;
 	CHECK(retailHitGeometryModifier(p) == 0);
-	// Melee defence: 1 tile (d = 1.5) vs a ranged attacker, target Unarmed 100
+	// Melee defence: 1 tile centre, surface 0.375 (d = 0.5625) vs a ranged attacker, target
+	// Unarmed 100 (combat10: 0x61bbc0 surface distance)
 	p.distance = world_units_per_retail_tile;
 	p.target_defence_skill = 100;
 	p.is_ranged = true;
-	CHECK(retailHitGeometryModifier(p) == -16); // trunc(0.5 * 100 * 0.33)
+	CHECK(retailHitGeometryModifier(p) == -26); // trunc(0.8125 * 100 * 0.33)
 	p.is_ranged = false;
 	CHECK(retailHitGeometryModifier(p) == 0);
 	p.target_prone = true; // d = 1.5 < 2
 	CHECK(retailHitGeometryModifier(p) == 20);
 	// Range end: R = 20 tiles, r = 0.9 -> trunc(0.1 * 80 * 5) = 40
-	CHECK(retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 39 ||
-		  retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 40);
+	CHECK(retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f, 0.0f) == 39 ||
+		  retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f, 0.0f) == 40);
+	// combat10: surface distance 18 - 0.625 -> r 0.869 -> trunc(0.131 * 80 * 5) = 52
+	CHECK(retailRangeEndScaling(80, 18.0f * world_units_per_retail_tile, 20.0f) == 52);
 	CHECK(retailRangeEndScaling(80, 10.0f * world_units_per_retail_tile, 20.0f) == 80);
 	CHECK(retailRangeEndScaling(80, 14.0f * world_units_per_retail_tile, 15.0f) == 80);
 	// Looter seeCorpse: only MiscEatCorpse (aitable Looter 8 + seeCorpse 8) and MiscInvestigate
@@ -3249,6 +3255,140 @@ static void testBurst9RetailBurstRules() {
 	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
 	g_passed++; printf("  PASS\n"); }
 
+// combat10: 0x61bbc0 surface distance, clock light, Spray / Radial, squad radiation levels
+static void testCombat10Rules() {
+	printf("testCombat10Rules\n");
+	using namespace game;
+	// 0x61bbc0: centre distance - (bbox x + z) / 16 per entity, at least 0.001
+	CHECK(retailBBoxRadiusTiles(3, 3) == 0.375f && retailBBoxRadiusTiles(2, 2) == 0.25f);
+	CHECK(std::abs(retailSurfaceDistanceTiles(4.0f * 4.0f, 0.625f) - 3.375f) < 1e-5f);
+	CHECK(retailSurfaceDistanceTiles(0.0f, 0.625f) == 0.001f);
+	CHECK(std::abs(retailHitDistance(8.0f, 0.5f) - 2.25f) < 1e-5f);
+	// Close bonus trunc(30 (1 - d/6)): Mick + Farsight at 1, 2, 3, 4 tiles -> 27, 19, 12, 4
+	const int close[4] = {27, 19, 12, 4};
+	for(int t = 1; t <= 4; t++)
+		CHECK(retailCloseBonus(t * 4.0f) == float(close[t - 1]));
+	// Bigger units (two 4x4 mutants, r 1.0) get more bonus at the same centre distance
+	CHECK(retailCloseBonus(8.0f, 1.0f) == 22.0f);
+	// Range penalty trunc(4 d - L K PE): PE5 Short at 10 tiles = trunc(56.25 - 40) = 16
+	CHECK(retailRangePenalty(40.0f, 5, RetailRangeClass::short_range) == 16.0f);
+	CHECK(retailRangePenalty(40.0f, 5, RetailRangeClass::short_range, retail_night_light) == 35.0f);
+	// R4.3 clock light: night 0.52 -> hit 20, dawn 06:21 -> 28, dusk 17:21 -> 24, day 39
+	auto hit_at = [](int h, int m) {
+		HitChanceParams p;
+		p.skill = 77;
+		p.target_ac = 22;
+		p.distance = 40.0f;
+		p.light = retailClockLight(h, m);
+		return retailHitChance(p);
+	};
+	CHECK(hit_at(0, 21) == 20 && hit_at(5, 21) == 20 && hit_at(18, 21) == 20);
+	CHECK(hit_at(6, 21) == 28 && hit_at(17, 21) == 24);
+	CHECK(hit_at(7, 21) == 39 && hit_at(11, 52) == 39 && hit_at(16, 21) == 39);
+	CHECK(retailClockLight(6, 40) > 0.72f && retailClockLight(6, 40) < 1.0f);
+	// Spray chance cap 70, close-friend skip within sqrt(6) surface tiles
+	CHECK(retailSprayChance(95) == 70 && retailSprayChance(40) == 40);
+	CHECK(retailCloseFriendSkipped(true, false, 2.4f) && !retailCloseFriendSkipped(true, false, 2.5f));
+	CHECK(!retailCloseFriendSkipped(true, true, 1.0f) && !retailCloseFriendSkipped(false, false, 1.0f));
+	CHECK(parseRetailSpread("Spray") == RetailSpread::spray && retailInFireCone(RetailSpread::spray, 0.16f));
+	CHECK(retailInFireCone(RetailSpread::radial, 0.9f));
+	// Natural healing with a negative healRate: HP = trunc(HP + (hr + 0.5) t)
+	CHECK(retail::naturalHealLoss(20, -1, 1.0) == 1);  // trunc(19.5)
+	CHECK(retail::naturalHealLoss(20, -10, 1.0) == 10); // trunc(10.5)
+	CHECK(retail::naturalHealLoss(20, 2, 1.0) == 0);
+	// Squad radiation levels: modifiers of table 0x8a9110 as one effect, swapped on a change
+	struct Host : RetailEffectHost {
+		int hp = 50;
+		int hitPoints() const override { return hp; }
+		void adjustHP(int d) override { hp += d; }
+		float random() override { return 0.5f; }
+	} host;
+	SoldierRPG rpg;
+	rpg.str = 6;
+	rpg.agi = 7;
+	rpg.end = 6;
+	rpg.radiation = 50;
+	CHECK(syncRadiationEffects(rpg, host) == -1 && rpg.timed_effects.empty());
+	rpg.radiation = 250; // level 2: ST -1, AG -1, healRate -3
+	CHECK(syncRadiationEffects(rpg, host) == 2);
+	CHECK(rpg.str == 5 && rpg.agi == 6 && timedEffectMod(rpg, "healRate") == -3);
+	CHECK(radiationEffectLevel(rpg) == 2 && syncRadiationEffects(rpg, host) == -1);
+	rpg.radiation = 1000; // level 5
+	CHECK(syncRadiationEffects(rpg, host) == 5);
+	CHECK(rpg.str == 0 || rpg.str == 1); // 6 - 6, clamped by the racial minimum
+	CHECK(rpg.end == 1 && timedEffectMod(rpg, "healRate") == -10);
+	CHECK(deserializeTimedEffects(serializeTimedEffects(rpg.timed_effects)).size() == 1);
+	rpg.radiation = 0;
+	CHECK(syncRadiationEffects(rpg, host) == 0);
+	CHECK(rpg.str == 6 && rpg.agi == 7 && rpg.end == 6 && rpg.timed_effects.empty());
+	g_passed++; printf("  PASS\n"); }
+static void testMp10SneakSkillsXp() {
+	printf("testMp10SneakSkillsXp\n");
+	// MP sneak (0x5a2120 / 0x54544f): the same deterministic range, doubled in MP
+	SneakDetectParams sp;
+	sp.sneak = 60;
+	sp.observer_per = 6;
+	float r = retailSneakDetectRange(sp);
+	sp.multiplayer = true;
+	CHECK_NEAR(retailSneakDetectRange(sp), 2.0f * r, 1e-3f);
+	CHECK(retailSneakDetected(sp, 1.5f * r) && !retailSneakDetected(sp, 2.0f * r + 0.1f));
+	sp.multiplayer = false;
+	CHECK(!retailSneakDetected(sp, 1.5f * r));
+	// Still the 60-tile observer cut-off, and running without Silent Running fails at once
+	sp.multiplayer = true;
+	sp.running = true;
+	CHECK(retailSneakDetected(sp, 59.0f) && !retailSneakDetected(sp, 61.0f));
+
+	// MP XP (net.allowXP): a soldier starts the game at the sheet's level
+	auto st = DeathMatchServer::newMpXpState(retail::xpForLevel(3));
+	CHECK(st.level == 3 && st.gained == 0 && st.level_hp == 0);
+	auto st1 = DeathMatchServer::newMpXpState(0);
+	CHECK(st1.level == 1);
+	SoldierRPG sheet;
+	sheet.end = 6;
+	// Not enough for a level: XP only
+	CHECK(DeathMatchServer::applyMpXP(st1, sheet, retail::xpForLevel(2) - 1) == 0);
+	CHECK(st1.level == 1 && st1.level_hp == 0);
+	// Crossing level 2 and 3 at once: two level-ups, retail HP per level each
+	int to_l3 = retail::xpForLevel(3) - st1.xp;
+	CHECK(DeathMatchServer::applyMpXP(st1, sheet, to_l3) == 2);
+	CHECK(st1.level == 3);
+	CHECK(st1.level_hp == 2 * retail::hpPerLevel(6, false, 0));
+	CHECK(st1.skill_points > 0);
+	CHECK(st1.gained == retail::xpForLevel(3));
+	// Kill XP: an MP soldier's XP Reward is 0, so max(0, 1) x 2^((level - 1) / 4)
+	CHECK(SinglePlayerMode::retailKillXP(0, 0) == 1);
+	CHECK(SinglePlayerMode::retailKillXP(0, retail::xpForLevel(5)) == 2);
+
+	// MP equip HAND 1 / HAND 2 hold any item (a kit in a hand: 0x548474 uses the hand item)
+	CustomSoldierDef kit;
+	kit.items = {"entities/weapons/Rifles/ak47Rifle.ent", "entities/items/Enhancers/firstAidKit.ent"};
+	kit.explicit_hands = true;
+	kit.hands[0] = 0;
+	kit.hands[1] = 1;
+	if(mpItemProto(kit.items[0]).isValid() && mpItemProto(kit.items[1]).isValid()) {
+		// Only with the protos loaded (data converted)
+		CustomSoldierDef premade = kit;
+		premade.explicit_hands = false;
+		auto hands = mpSoldierHands(premade);
+		CHECK(hands[0] == 0 && hands[1] == -1); // default: the weapons
+		hands = mpSoldierHands(kit);
+		CHECK(hands[0] == 0 && hands[1] == 1);
+		ActorInventory inv = mpSoldierInventory(kit, "male");
+		CHECK(!inv.handEmpty(1) && inv.handItem(1).type() == ItemType::other);
+		CHECK(inv.findSkillToolHand("firstAid") == 1);
+	} else {
+		printf("  hand inventory checks skipped: protos not loaded\n");
+	}
+	auto saver = memorySaver();
+	saveSoldier(saver, kit);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef got;
+	loadSoldier(loader, got);
+	CHECK(got.explicit_hands && got.hands[0] == 0 && got.hands[1] == 1);
+	mpEraseSoldierItem(got, 0); // the rifle goes: HAND 1 empty, the kit index shifts
+	CHECK(got.hands[0] == -1 && got.hands[1] == 0 && got.items.size() == 1);
+	g_passed++; printf("  PASS\n"); }
 // items9: retail per-instance item state and the hand AP cost (data-backed checks: sp_test --items)
 static void testItems9ItemStateAndHands() {
 	printf("testItems9ItemStateAndHands\n");
@@ -3272,16 +3412,46 @@ static void testItems9ItemStateAndHands() {
 	printf("  PASS\n");
 }
 
+// combat10: attack with the other hand (useHand1 / useHand2) and in-flight burst rounds survive
+// the attack order's save / load
+static void testCombat10HandAttackOrder() {
+	printf("testCombat10HandAttackOrder\n");
+	AttackOrder order(AttackMode::burst, float3(1, 2, 3));
+	order.m_hand = 1;
+	order.m_restore_hand = 0;
+	order.m_retail_rounds.resize(2);
+	order.m_retail_rounds[1].damage_mod = 0.5f;
+	auto saver = memorySaver();
+	order.save(saver);
+	auto loader = memoryLoader(saver.data());
+	Order *loaded = new AttackOrder(loader);
+	CHECK(loaded->typeId() == OrderTypeId::attack);
+	if(loaded) {
+		auto *att = static_cast<AttackOrder *>(loaded);
+		CHECK(att->m_hand == 1 && att->m_restore_hand == 0);
+		CHECK(att->m_retail_rounds.size() == 2);
+		CHECK(att->m_retail_rounds.size() == 2 && att->m_retail_rounds[1].damage_mod == 0.5f);
+		delete loaded;
+	}
+	AttackOrder plain(none, float3(0, 0, 0));
+	auto saver2 = memorySaver();
+	plain.save(saver2);
+	auto loader2 = memoryLoader(saver2.data());
+	Order *loaded2 = new AttackOrder(loader2);
+	CHECK(static_cast<AttackOrder *>(loaded2)->m_hand == -1);
+	delete loaded2;
+	g_passed++; printf("  PASS\n"); }
+
 static void testUi10RetailAmmoVariant() {
 	printf("Test: ui10 retail ammo variant suffix (r3_inv \"Ammo: 30/30 [Ball]\")\n");
-	ASSERT(game::retailAmmoVariant("9mm_ball") && string(game::retailAmmoVariant("9mm_ball")) == "Ball");
-	ASSERT(string(game::retailAmmoVariant("44_mag_ap")) == "Armour Piercing");
-	ASSERT(string(game::retailAmmoVariant("12ga_rubber")) == "Non-Lethal");
-	ASSERT(string(game::retailAmmoVariant("12ga_flechette")) == "Jacketed Hollow Point");
+	CHECK(game::retailAmmoVariant("9mm_ball") && string(game::retailAmmoVariant("9mm_ball")) == "Ball");
+	CHECK(string(game::retailAmmoVariant("44_mag_ap")) == "Armour Piercing");
+	CHECK(string(game::retailAmmoVariant("12ga_rubber")) == "Non-Lethal");
+	CHECK(string(game::retailAmmoVariant("12ga_flechette")) == "Jacketed Hollow Point");
 	// ammo with no "Ammo Variant" in its .ent: no suffix
-	ASSERT(game::retailAmmoVariant("762mm") == nullptr);
-	ASSERT(game::retailAmmoVariant("12ga_shells") == nullptr);
-	ASSERT(game::retailAmmoVariant("fusion_cell") == nullptr);
+	CHECK(game::retailAmmoVariant("762mm") == nullptr);
+	CHECK(game::retailAmmoVariant("12ga_shells") == nullptr);
+	CHECK(game::retailAmmoVariant("fusion_cell") == nullptr);
 	g_passed++; printf("  PASS\n"); }
 
 int main() {
@@ -3343,7 +3513,10 @@ int main() {
 	testWorld9BloodFx();
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
+	testCombat10Rules();
+	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
+	testCombat10HandAttackOrder();
 	testUi10RetailAmmoVariant();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

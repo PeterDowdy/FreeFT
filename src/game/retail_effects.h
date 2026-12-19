@@ -66,6 +66,7 @@ struct RetailTrapData {
 struct TimedEffect {
 	static constexpr int addiction_stage = -1;
 	static constexpr int equipment_stage = -2;
+	static constexpr int radiation_stage = -4; // item "radDamage_<level>" (combat10)
 	static constexpr int overdose_stage = -3; // the overdose counter: overdose = points,
 											  // remaining = game seconds to the next tick
 
@@ -227,6 +228,13 @@ bool isWithdrawing(const SoldierRPG &);
 // Equipped armour Effect attribs as a persistent effect (skills, PE..., resistances; STR is
 // applied by the combat code through ArmourProto::effect).
 void syncEquipmentEffects(SoldierRPG &, const ArmourProto *armour, RetailEffectHost &);
+// Radiation sickness (BOS.exe 0x57ba60): when the level of the rads (retailRadiationLevel) changes,
+// the old level's modifiers are removed (vfunc 0x84c = 0x57bc10) and the new level's applied
+// (vfunc 0x848 = 0x57bb50, table 0x8a9110: SPECIAL deltas and healRate, retailRadiationPenalty,
+// the same table as NPCs). Returns the new level when it changed (message log_radDamage<N>),
+// else -1. Replaces FreeFT's invented AP penalty tiers 200/400/600/800.
+int syncRadiationEffects(SoldierRPG &, RetailEffectHost &);
+int radiationEffectLevel(const SoldierRPG &);
 
 // Sum of the active effects' deltas of a derived attrib (maxHitPoints, radiationResist,
 // normalResist, criticalChance, ...)

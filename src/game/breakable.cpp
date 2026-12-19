@@ -332,18 +332,28 @@ void Breakable::think() {
 void Breakable::explode() {
 	if(!world())
 		return;
-	// Death explosion: Min..Max Damage of the Damage Base Type to everything within Damage
-	// Radius (retail tiles); each target rolls its own damage. Falloff: none (UNDOCUMENTED).
+	// Death explosion, BOS.exe 0x590b90 (0x591264..0x591a3c, decoded by combat10): when Damage
+	// Radius > 0, the entities in the box position +- radius (0x6e73e0, a box, not a sphere)
+	// that are living units (vfunc 0x480) and have a clear trace from the breakable (second
+	// 0x6e73e0) each get an impact (0x591a70): rand(Min..Max Damage) of the Damage Base Type,
+	// the target's Threshold / Resist of that type applied; no distance falloff, no hit roll.
+	// Objects and other breakables are not damaged (chains go through "Explode" activation).
 	float3 center = boundingBox().center();
 	float radius = m_params.damage_radius * retail_tile_units;
 	FBox box(center - float3(radius, radius, radius), center + float3(radius, radius, radius));
 	vector<ObjectRef> found;
-	findAll(found, box, Flags::entity);
+	findAll(found, box, Flags::actor);
 	vector<EntityRef> victims;
-	for(auto &obj : found)
-		if(Entity *ent = refEntity(obj); ent && ent != this)
-			if(distance(ent->boundingBox(), FBox(center, center)) <= radius)
-				victims.push_back(ent->ref());
+	for(auto &obj : found) {
+		Actor *actor = refEntity<Actor>(obj);
+		if(!actor || actor->isDead() || actor->isDying())
+			continue;
+		Segment3F seg(center, actor->boundingBox().center());
+		Intersection isect = trace(seg, {Flags::tile | Flags::colliding, ref()});
+		if(!isect.empty() && isect.distance() + 1.0f < seg.length())
+			continue;
+		victims.push_back(actor->ref());
+	}
 
 	for(auto ref : victims) {
 		Entity *ent = refEntity(ref);

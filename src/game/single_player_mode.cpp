@@ -338,20 +338,10 @@ static bool hasPerkName(const SoldierRPG &rpg, const char *name) {
 }
 
 
-static int radiationTier(int rad) {
-	if(rad >= 800)
-		return 4;
-	if(rad >= 600)
-		return 3;
-	if(rad >= 400)
-		return 2;
-	if(rad >= 200)
-		return 1;
-	return 0;
-}
-
 static float effectiveMaxAP(const SoldierRPG &rpg) {
-	float rad_penalty = float(radiationTier(rpg.radiation));
+	// Retail radiation has no AP penalty of its own (combat10: FreeFT's 200/400/600/800 tiers
+	// removed); its SPECIAL / healRate modifiers are a timed effect (syncRadiationEffects).
+	float rad_penalty = 0.0f;
 	float chem_bonus = 0.0f;
 	if(rpg.jet_timer > 0.0)
 		chem_bonus += 2.0f;
@@ -2194,7 +2184,18 @@ float SinglePlayerMode::hitLightFactor(EntityRef attacker, const Entity *target,
 		else
 			full_light = static_cast<const Actor *>(target)->npcGlows();
 	}
-	return retailLightFactor(isNight() && !full_light, rpg ? perkRank(*rpg, "Night Vision") : 0);
+	return retailLightFactor(full_light ? 1.0f : clockLight(),
+							 rpg ? perkRank(*rpg, "Night Vision") : 0);
+}
+
+float SinglePlayerMode::clockLight() const {
+	const auto &cs = campaignState();
+	return retailClockLight(cs.campaign_hours, cs.campaign_minutes);
+}
+
+bool SinglePlayerMode::firesFromMovingVehicle(EntityRef ref) const {
+	const SoldierRPG *rpg = soldierRPGForEntity(ref);
+	return rpg && rpg->in_vehicle && m_vehicle_inst.speed != 0.0f;
 }
 
 bool SinglePlayerMode::isNight() const {
@@ -2217,22 +2218,30 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 	const Actor *sneaker = m_world.refEntity<Actor>(target);
 	if(!sneaker)
 		return false;
-	SneakDetectParams p;
-	p.sneak = rpg->skills[(int)SkillId::sneak];
 	// Retail lighting is per mission; FreeFT uses the campaign clock (see hitLightFactor)
-	p.light = isNight() ? retail_night_light : 1.0f;
-	p.ghost = hasPerkName(*rpg, "Ghost");
-	p.silent_running = hasPerkName(*rpg, "Silent Running");
-	p.posture = sneaker->stance() == Stance::crouch ? 1 : sneaker->stance() == Stance::prone ? 2 : 0;
-	int pace = sneaker->movePace();
+	return !sneakSpotted(*observer, *sneaker, *rpg, soldierRPGForEntity(observer->ref()),
+						 clockLight(), false);
+}
+
+bool SinglePlayerMode::sneakSpotted(const Entity &observer, const Actor &sneaker,
+									const SoldierRPG &srpg, const SoldierRPG *orpg, float light,
+									bool multiplayer) {
+	SneakDetectParams p;
+	p.sneak = srpg.skills[(int)SkillId::sneak];
+	p.light = light;
+	p.ghost = hasPerkName(srpg, "Ghost");
+	p.silent_running = hasPerkName(srpg, "Silent Running");
+	p.posture = sneaker.stance() == Stance::crouch ? 1 : sneaker.stance() == Stance::prone ? 2 : 0;
+	int pace = sneaker.movePace();
 	p.walking = pace == 1;
 	p.running = pace == 2;
-	if(const SoldierRPG *orpg = soldierRPGForEntity(observer->ref())) {
+	p.multiplayer = multiplayer;
+	if(orpg) {
 		p.observer_per = orpg->per;
 		p.observer_sneak = orpg->skills[(int)SkillId::sneak];
 		p.death_sense = hasPerkName(*orpg, "Death Sense");
-	} else if(observer->typeId() == EntityId::actor) {
-		const Actor *oa = static_cast<const Actor *>(observer);
+	} else if(observer.typeId() == EntityId::actor) {
+		const Actor *oa = static_cast<const Actor *>(&observer);
 		int per = 5, sneak = 0;
 		if(oa->retailNpcPerception(per))
 			p.observer_per = per;
@@ -2240,15 +2249,15 @@ bool SinglePlayerMode::sneakHidden(const Entity *observer, EntityRef target) con
 			p.observer_sneak = sneak;
 		p.burrowed = oa->dormancy() == Actor::Dormancy::burrowed;
 	}
-	float3 to_target = sneaker->boundingBox().center() - observer->boundingBox().center();
+	float3 to_target = sneaker.boundingBox().center() - observer.boundingBox().center();
 	float2 to_xz(to_target.x, to_target.z);
 	if(length(to_xz) > 0.001f) {
-		float2 fwd = observer->dir();
+		float2 fwd = observer.dir();
 		float c = clamp(dot(fwd, to_xz / length(to_xz)) / max(length(fwd), 0.001f), -1.0f, 1.0f);
 		p.facing_angle = std::acos(c) * 180.0f / 3.14159265f;
 	}
-	float d = distance(observer->boundingBox(), sneaker->boundingBox()) / retail_tile_units;
-	return !retailSneakDetected(p, d);
+	float d = distance(observer.boundingBox(), sneaker.boundingBox()) / retail_tile_units;
+	return retailSneakDetected(p, d);
 }
 
 const vector<string> &SinglePlayerMode::availablePerks() {
@@ -2942,6 +2951,54 @@ string SinglePlayerMode::repairVehicle(Actor *user, EntityRef zone) {
 		return line("log_repairFull", "<thing> was fully repaired.");
 	awardXP(retailSkillXP(amount), "Repair", user->ref());
 	return line("log_repair", "<thing> was repaired for <amount> points of damage.", amount);
+}
+
+// Retail item Repair (BOS.exe 0x5c2730, the +0x3d0 skill-use slot of every item class):
+// - not Broken (vfunc 0x1b0 = byte +0x18a) -> log_repairDoesntNeed;
+// - Repair skill roll (0x60fd60 with the raw skill, no difficulty, no tool kit needed or used);
+// - failure -> log_repairFail;
+// - success: vfunc 0x1b4 clears Broken, log_repair, and clamp(15, 15, 150) = 15 XP the first
+//   time the item is repaired (item byte +0x189; FreeFT's ItemState has no such flag, so
+//   every successful repair gives the 15 XP).
+string SinglePlayerMode::repairItem(Actor *user, const Item &item) {
+	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
+	if(!rpg || user->isDead() || item.isDummy())
+		return "";
+	auto line = [&](const char *key, const char *fallback) {
+		string text = locale::get(key, fallback);
+		auto sub = [&](const string &tag, const string &val) {
+			for(size_t pos; (pos = text.find(tag)) != string::npos;)
+				text.replace(pos, tag.size(), val);
+		};
+		sub("<user>", combat_text::actorName(user));
+		sub("<thing>", item.name());
+		sub("<amount>", "0");
+		return text;
+	};
+	if(!chargeSkillAP(*rpg, int(SkillId::repair)))
+		return "";
+	if(!item.isBroken())
+		return line("log_repairDoesntNeed", "<thing> does not need repairing.");
+	if(!retail::skillRollSucceeds(rpg->skills[int(SkillId::repair)], std::rand() % 100 + 1))
+		return line("log_repairFail", "<user> failed to repair that.");
+	Item fixed = item;
+	fixed.setBroken(false);
+	auto &inv = const_cast<ActorInventory &>(user->inventory());
+	bool done = false;
+	for(int hand = 0; hand < ActorInventory::num_hands && !done; hand++)
+		if(!inv.handEmpty(hand) && inv.handItem(hand) == item) {
+			inv.replaceHandItem(hand, fixed);
+			done = true;
+		}
+	if(!done) {
+		int id = inv.find(item);
+		if(id == -1)
+			return "";
+		inv.remove(id, 1);
+		inv.add(fixed, 1);
+	}
+	awardXP(retailSkillXP(15), "Repair", user->ref());
+	return line("log_repair", "<thing> was repaired for <amount> points of damage.");
 }
 
 string SinglePlayerMode::canonicalVehicleType(const string &name) {
@@ -3952,7 +4009,7 @@ void SinglePlayerMode::updateAutoAttacks(double time_diff) {
 			continue;
 		}
 		const auto &inv = actor->inventory();
-		if(inv.weapon().needAmmo() && inv.ammo().count == 0) {
+		if(inv.weapon().needAmmo() && !inv.weapon().hasMeleeAttack() && inv.ammo().count == 0) {
 			it = m_auto_attacks.erase(it);
 			continue;
 		}
@@ -4687,7 +4744,7 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 
 	auto &inv = const_cast<ActorInventory &>(actor->inventory());
 	int grenade_entry_id = -1;
-	string grenade_type;
+	string grenade_type, grenade_proto;
 	static const char *s_known_grenades[] = {
 		"frag_grenade", "plasma_grenade", "pulse_grenade",
 		"flash_grenade", "molotov",
@@ -4710,6 +4767,7 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 		if(matched) {
 			grenade_entry_id = idx;
 			grenade_type = id_lo;
+			grenade_proto = entry.item.id();
 			break;
 		}
 	}
@@ -4764,6 +4822,7 @@ bool SinglePlayerMode::throwGrenade(const float3 &target_pos) {
 	grenade.damage_mult = 1.0f;
 	grenade.source_ref = actor->ref();
 	grenade.grenade_type = grenade_type;
+	grenade.proto_id = grenade_proto;
 	m_grenades.push_back(grenade);
 
 	string label = "Frag grenade";
@@ -7380,6 +7439,20 @@ void SinglePlayerMode::tick(double time_diff) {
 					{Flags::wall_tile | Flags::door | Flags::occluding, ignore_ref});
 				return !hit || hit.distance() + 1.5f >= seg_len;
 			};
+			// Per-entity hit roll of the retail area attack (0x6138ff..0x613969): margin = the
+			// thrower's hit chance (0x615e80) against the entity - rand(0..100); < -50 no
+			// damage, -50..0 x (margin + 75) / 100 (retailBlastHitMult)
+			const Actor *thrower = m_world.refEntity<Actor>(g.source_ref);
+			Maybe<Weapon> thrown;
+			if(thrower && !g.proto_id.empty())
+				if(auto idx = findProto(g.proto_id, ProtoId::weapon); idx.isValid())
+					thrown = Weapon(idx);
+			auto entityRoll = [&](const Entity *target) {
+				if(!thrower || !thrown || target == thrower)
+					return 1.0f;
+				int chance = int(thrower->retailHitChance(*thrown, target, false, 0) * 100.0f + 0.5f);
+				return retailBlastHitMult(chance - int(m_world.random() * 100.0f));
+			};
 			for(int n = 0; n < m_world.entityCount(); n++) {
 				if(Actor *other = m_world.refEntity<Actor>(n)) {
 					if(other->isDead())
@@ -7393,7 +7466,9 @@ void SinglePlayerMode::tick(double time_diff) {
 						// Retail area falloff (0x613836): clamp(1.2 - d / R, 0.75, 1.2)
 						float falloff = retailBlastFalloff(distance(other->pos(), g.target_pos),
 														   blast_radius);
-						float dmg = grenade_damage * falloff;
+						float dmg = grenade_damage * falloff * entityRoll(other);
+						if(dmg <= 0.0f)
+							continue;
 						if(is_pulse) {
 							const SoldierRPG *target_rpg = soldierRPGForEntity(other->ref());
 							if(isRobotActor(other, target_rpg)) {
@@ -7414,7 +7489,10 @@ void SinglePlayerMode::tick(double time_diff) {
 					if(d <= blast_radius && hasBlastLOS(turret->pos(), turret->ref())) {
 						float falloff = retailBlastFalloff(distance(turret->pos(), g.target_pos),
 														   blast_radius);
-						float dmg = (is_pulse ? grenade_damage * 2.0f : grenade_damage) * falloff;
+						float dmg = (is_pulse ? grenade_damage * 2.0f : grenade_damage) * falloff *
+									entityRoll(turret);
+						if(dmg <= 0.0f)
+							continue;
 						turret->onImpact(dmg_type, dmg, float3(0.0f, 10.0f, 0.0f), source_ref);
 					}
 				}
@@ -8097,13 +8175,8 @@ void SinglePlayerMode::tick(double time_diff) {
 				}
 			}
 
-			// Lethal radiation sickness at >= 1000 rads (robots are immune)
-			if(rpg.radiation >= 1000 && !isRobotSoldier(rpg, actor) && !actor->isDead()) {
-				rpg.kia = true;
-				actor->setOrder(POrder(new DieOrder(DeathId::melt)), true);
-				pushToast(pc_entry.character().name() + " died from lethal radiation poisoning!");
-				continue;
-			}
+			// Retail has no instant radiation death: radiation kills only through the negative
+			// healRate of natural healing (0x57c770, tickNaturalHealing)
 
 			// Glowing One radioactive aura, BOS.exe 0x57cb90 (from the actor think 0x56c7aa, every
 			// 10000 ms of game time, first at once): a unit with the Glowing One trait
@@ -9064,10 +9137,26 @@ void SinglePlayerMode::tickNaturalHealing(double mission_seconds) {
 		if(!actor || actor->isDead() || actor->isDying() || actor->hitPoints() <= 0)
 			continue;
 		SoldierRPG &rpg = soldierRPG(pc_entry.character().name());
-		int gain = retail::naturalHealHP(retailDerivedStats(rpg).heal_rate, t);
+		int heal_rate = retailDerivedStats(rpg).heal_rate;
+		int gain = retail::naturalHealHP(heal_rate, t);
 		int missing = max(0, soldierMaxHP(actor, &rpg) - actor->hitPoints());
 		if(min(gain, missing) > 0)
 			adjustActorHP(actor, min(gain, missing)); // 0x56f040 clamps to max HP
+		// A negative healRate (radiation levels 2+, table 0x8a9110) takes HP:
+		// HP = trunc(HP + (healRate + 0.5) t); at 0 HP the unit dies, "radiationDeath" when
+		// irradiated (vfunc 0x608 = 0x57d470: radiation level > 0), else "genericHealDeath".
+		if(int loss = retail::naturalHealLoss(actor->hitPoints(), heal_rate, t); loss > 0) {
+			if(loss >= actor->hitPoints()) {
+				rpg.kia = true;
+				bool rad = retailRadiationLevel(rpg.radiation) > 0;
+				actor->setOrder(POrder(new DieOrder(rad ? DeathId::melt : DeathId::normal)), true);
+				// sys/retail_messages maps these to log_radiationDeath / log_genericHealDeath
+				pushToast(pc_entry.character().name() +
+						  (rad ? " died from lethal radiation poisoning!" : " has died."));
+				continue;
+			}
+			adjustActorHP(actor, -loss);
+		}
 		rpg.bandages = retail::naturalHealBandages(rpg.bandages, t);
 		actor->naturalHealInjuries(rpg.intel, retailDerivedStats(rpg).heal_rate,
 							retailPerkRank(rpg, "Cancerous Growth") > 0, t);
@@ -9080,6 +9169,22 @@ void SinglePlayerMode::tickRetailItems(Actor *actor, SoldierRPG &rpg, const stri
 	if(actor && !actor->isDead()) {
 		const auto &armour = actor->inventory().armour();
 		syncEquipmentEffects(rpg, armour.isDummy() ? nullptr : &armour.proto(), host);
+	}
+	// Radiation sickness level 0x57ba60: "radDamage_%d" combat message, modifiers 0x57bb50
+	if(int level = syncRadiationEffects(rpg, host); level > 0) {
+		static const char *fallback[6] = {
+			"", "<user> looks very nauseous.",
+			"<user> looks very nauseous, and after some mild vomiting, slightly fatigued.",
+			"<user> is very fatigued, the vomiting does not stop, and recovery time is impaired.",
+			"<user> is hemorrhaging violently, is very sick, and hair is falling out.",
+			"<user> is hemorrhaging violently and continuously. The vomitus is stained red from "
+			"their blood. Skin is falling off of bones."};
+		string text =
+			locale::get(("log_radDamage" + std::to_string(level)).c_str(), fallback[level]);
+		for(size_t p = text.find("<user>"); p != string::npos; p = text.find("<user>"))
+			text.replace(p, 6, name);
+		if(!text.empty())
+			pushToast(text);
 	}
 	advanceTimedEffects(rpg, game_seconds, host);
 
@@ -9284,15 +9389,29 @@ string SinglePlayerMode::useMedicalSkill(Actor *medic, Actor *target, int skill_
 
 string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 	SoldierRPG *rpg = user ? soldierRPGForEntity(user->ref()) : nullptr;
-	Door *door = dynamic_cast<Door *>(target);
-	Container *cont = dynamic_cast<Container *>(target);
-	if(!user || (!door && !cont))
+	if(!user || (!dynamic_cast<Door *>(target) && !dynamic_cast<Container *>(target)))
 		return "";
 	if(rpg && !chargeSkillAP(*rpg, int(SkillId::lockpick)))
 		return "";
-	string name = combat_text::actorName(user);
-	string thing = door ? "door" : "container";
 	int skill = (rpg ? rpg->skills[int(SkillId::lockpick)] : 30) + itemSkillBonus(user, "lockpick");
+	int xp_value = 0;
+	string msg = applyLockpick(target, skill, combat_text::actorName(user), xp_value);
+	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
+	// when the object's xpflag is already set, and the flag is set either way. Map objects start
+	// with 0, so the first successful pick of an object gives no XP and later ones do.
+	if(xp_value > 0 && takeObjectXPFlag(target->ref()))
+		awardXP(retailSkillXP(xp_value), "Lockpick", user->ref());
+	return msg;
+}
+
+string SinglePlayerMode::applyLockpick(Entity *target, int skill, const string &name,
+									   int &out_xp_value) {
+	out_xp_value = 0;
+	Door *door = dynamic_cast<Door *>(target);
+	Container *cont = dynamic_cast<Container *>(target);
+	if(!door && !cont)
+		return "";
+	string thing = door ? "door" : "container";
 	int diff = door ? door->lockDifficulty() : cont->lockDifficulty();
 	int eff = skill - diff; // "Chance to Unlock" is subtracted
 	bool locked = door ? door->isLocked() : cont->isLocked();
@@ -9310,10 +9429,6 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 		return eff < 10 ? line("log_lockpickImpossible",
 							   "<user> failed to pick the lock on the <thing>. It seems very difficult.") :
 						  line("log_lockpickFail", "<user> failed to pick the lock on the <thing>.");
-	// Retail xpflag quirk (doors 0x5ad6e9 / 0x5ad79b, containers 0x5b1eeb / 0x5b1fa0): XP only
-	// when the object's xpflag is already set, and the flag is set either way. Map objects start
-	// with 0, so the first successful pick of an object gives no XP and later ones do.
-	bool xpflag = takeObjectXPFlag(target->ref());
 	if(!locked) {
 		// Locking: Difficulty = max(D, 10), XP clamp(15, 15, 150) when xpflag
 		int new_diff = max(roll.margin, 10);
@@ -9324,16 +9439,14 @@ string SinglePlayerMode::useLockpick(Actor *user, Entity *target) {
 			cont->setLocked(true);
 			cont->setLockDifficulty(new_diff);
 		}
-		if(xpflag)
-			awardXP(retailSkillXP(15), "Lockpick", user->ref());
+		out_xp_value = 15;
 		return line("log_lockpickLocked", "<user> locked the <thing>.");
 	}
 	if(door)
 		door->setLocked(false);
 	else
 		cont->setLocked(false);
-	if(xpflag)
-		awardXP(retailSkillXP(diff), "Lockpick", user->ref()); // 0x5ad3f0
+	out_xp_value = max(diff, 1); // 0x5ad3f0: XP = lock difficulty (clamped by retailSkillXP)
 	return line("log_lockpickUnlocked", "<user> unlocked the <thing>.");
 }
 
