@@ -1547,6 +1547,49 @@ static vector<RetailRecruit> recruiterList(const CampaignState &state) {
 	return out;
 }
 
+// The recruit screen's pool: available recruits not in the squad and allowed by the
+// player's rank (retail hides the others)
+static vector<RetailRecruit> recruitPool(const CampaignState &state) {
+	vector<RetailRecruit> out;
+	auto *sp = SinglePlayerMode::activeInstance();
+	int rank = sp ? sp->brotherhoodRankIndex() : 99;
+	for(auto &rec : recruiterList(state)) {
+		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
+						state.squad_roster.end();
+		bool rank_ok = state.unlock_all_missions || recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) <= rank;
+		if(!in_squad && rank_ok)
+			out.push_back(rec);
+	}
+	return out;
+}
+
+// Retail recruit screen (back/RecruitSingle, r4_recruit1..3), offsets in the 800x600 frame:
+// the pool grid 4 portraits (75x100) a row from (40,100); the selected portrait at (464,93)
+// with the hire / dismiss arrows at (417,103) / (417,146) and VIEW (btn/small) at (437,64);
+// the name, a rule and the description from (427,201) in green; the squad 2 x 3 from
+// (625,92) stepping 80 / 130; DONE (btn/small) at (652,557). The selected portrait is
+// green, the others dim; hovering a pool portrait shows its name and rank.
+namespace {
+	struct RecruitLayout {
+		float2 o;
+		static constexpr int grid_cols = 4, grid_rows = 3;
+		FRect at(float x, float y, float w, float h) const {
+			return FRect(o + float2(x, y), o + float2(x + w, y + h));
+		}
+		FRect grid(int i) const { return at(40 + 75 * (i % grid_cols), 100 + 100 * (i / grid_cols), 75, 100); }
+		FRect squad(int j) const { return at(625 + 80 * (j % 2), 92 + 130 * (j / 2), 75, 100); }
+		FRect preview() const { return at(464, 93, 75, 100); }
+		FRect hire() const { return at(417, 103, 24, 20); }
+		FRect dismiss() const { return at(417, 146, 24, 20); }
+		FRect view() const { return at(437, 64, 125, 24); }
+		FRect done() const { return at(652, 557, 125, 24); }
+		FRect gridArea() const { return at(30, 82, 350, 368); }
+	};
+	RecruitLayout recruitLayout(float2 vp) {
+		return {float2(std::floor((vp.x - 800.0f) * 0.5f), std::floor((vp.y - 600.0f) * 0.5f))};
+	}
+}
+
 static const char *aimZoneShort(int zone) {
 	switch(zone) {
 	case 1:
@@ -1891,6 +1934,7 @@ void Controller::openHubModal(HubModal modal) {
 	}
 	if(modal == HubModal::recruit) {
 		m_recruit_scroll = 0;
+		m_recruit_sel = recruit_sel_squad; // the leader (r4_recruit1)
 	}
 	if(modal == HubModal::char_sheet) {
 		m_perk_scroll = 0;
@@ -2142,98 +2186,56 @@ void Controller::handleHubModalInput(const InputEvent &event) {
 	float2 vp_size = float2(m_gfx_device.window_ref->size());
 
 	if(m_hub_modal == HubModal::recruit) {
-		constexpr int rows_per_page = 6;
-		int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-		const auto recruits = recruiterList(state);
-		int max_scroll = max(0, (int)recruits.size() - rows_per_page);
+		// Retail recruit screen (see RecruitLayout): click a pool or squad portrait to select
+		// it, the right arrow hires the selected recruit, the left arrow dismisses the selected
+		// squad member (not the leader), DONE / Esc closes. Recruits are free (bos.cam).
+		const auto pool = recruitPool(state);
+		RecruitLayout lay = recruitLayout(vp_size);
+		int page = RecruitLayout::grid_cols * RecruitLayout::grid_rows;
+		int max_scroll = max(0, ((int)pool.size() - page + RecruitLayout::grid_cols - 1) /
+									RecruitLayout::grid_cols * RecruitLayout::grid_cols);
 		m_recruit_scroll = clamp(m_recruit_scroll, 0, max_scroll);
-
-		if(event.keyDown(InputKey::pageup) || event.keyDown(InputKey::left)) {
-			m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
-			return;
-		}
-		if(event.keyDown(InputKey::pagedown) || event.keyDown(InputKey::right)) {
-			m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
-			return;
-		}
 		if(event.isMouseOverEvent() && event.mouseWheel() != 0) {
-			int delta = event.mouseWheel() > 0 ? -3 : 3;
+			int delta = event.mouseWheel() > 0 ? -RecruitLayout::grid_cols : RecruitLayout::grid_cols;
 			m_recruit_scroll = clamp(m_recruit_scroll + delta, 0, max_scroll);
 			return;
 		}
-
-		auto toggleRecruit = [&](int idx) {
-			if(idx < 0 || idx >= (int)recruits.size())
-				return;
-			const auto &rec = recruits[idx];
-			bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(),
-									  rec.name) != state.squad_roster.end();
-			if(in_squad) {
-				if(sp->dismissMember(rec.name)) {
-					updatePC();
-					m_modal_status = stdFormat("Dismissed %s from squad.", rec.name.c_str());
-				}
-			} else {
-				int req_rank_idx = recruitMinRankToBrotherhoodIdx(rec.min_rank_idx);
-				if(req_rank_idx > sp->brotherhoodRankIndex() && !state.unlock_all_missions) {
-					m_modal_status = stdFormat("%s requires rank %s or higher.", rec.name.c_str(),
-											   recruitMinRankName(rec.min_rank_idx));
-					return;
-				}
-				bool rehired = state.hired_recruits.count(rec.name) > 0;
-				int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
-				if(sp->pcCount() >= 6) {
-					m_modal_status = "Squad is full (6/6).";
-				} else if(state.scrip < final_cost) {
-					m_modal_status = "Insufficient scrip.";
-				} else if(sp->recruitMember(rec.name, final_cost, rec.actor_proto)) {
-					updatePC();
-					m_modal_status =
-						final_cost > 0 ?
-							stdFormat("Recruited %s (%s) for %d scrip!", rec.name.c_str(),
-									  rec.race.c_str(), final_cost) :
-						rehired ?
-							stdFormat("Re-hired %s (%s) for free!", rec.name.c_str(),
-									  rec.race.c_str()) :
-							stdFormat("Recruited %s (%s)!", rec.name.c_str(), rec.race.c_str());
-				}
-			}
-		};
-
-		for(int i = 0; i < rows_per_page; i++) {
-			if(event.keyDown('1' + i)) {
-				toggleRecruit(m_recruit_scroll + i);
+		if(!event.mouseButtonDown(InputButton::left))
+			return;
+		float2 mpos = float2(event.mousePos());
+		for(int i = 0; i < page && m_recruit_scroll + i < (int)pool.size(); i++)
+			if(pointInRect(mpos, lay.grid(i))) {
+				m_recruit_sel = m_recruit_scroll + i;
 				return;
 			}
+		for(int j = 0; j < sp->pcCount() && j < 6; j++)
+			if(pointInRect(mpos, lay.squad(j))) {
+				m_recruit_sel = recruit_sel_squad + j;
+				return;
+			}
+		if(pointInRect(mpos, lay.hire()) && m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size()) {
+			const auto &rec = pool[m_recruit_sel];
+			if(sp->pcCount() < 6 && sp->recruitMember(rec.name, 0, rec.actor_proto)) {
+				updatePC();
+				m_recruit_sel = recruit_sel_squad + sp->pcCount() - 1;
+			}
+			return;
 		}
-		if(event.mouseButtonDown(InputButton::left)) {
-			float2 mpos = float2(event.mousePos());
-			FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
-			float nav_y = panel.ey() - 72.0f;
-			FRect btn_prev(float2(panel.x() + 20.0f, nav_y),
-						   float2(panel.x() + 110.0f, nav_y + 26.0f));
-			FRect btn_next(float2(panel.ex() - 110.0f, nav_y),
-						   float2(panel.ex() - 20.0f, nav_y + 26.0f));
-			if(pointInRect(mpos, btn_prev)) {
-				m_recruit_scroll = max(0, m_recruit_scroll - rows_per_page);
-				return;
+		if(pointInRect(mpos, lay.dismiss()) && m_recruit_sel > recruit_sel_squad) {
+			int j = m_recruit_sel - recruit_sel_squad; // the leader (0) stays
+			if(j < (int)state.squad_roster.size() && sp->dismissMember(state.squad_roster[j])) {
+				updatePC();
+				m_recruit_sel = -1;
 			}
-			if(pointInRect(mpos, btn_next)) {
-				m_recruit_scroll = min(max_scroll, m_recruit_scroll + rows_per_page);
-				return;
-			}
-
-			float row_y = panel.y() + 74.0f;
-			float row_h = 48.0f;
-			for(int i = 0; i < rows_per_page; i++) {
-				FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
-						  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
-				if(pointInRect(mpos, row)) {
-					toggleRecruit(m_recruit_scroll + i);
-					return;
-				}
-			}
+			return;
 		}
+		if(pointInRect(mpos, lay.view()) && m_recruit_sel >= recruit_sel_squad) {
+			retailSelectMember(m_recruit_sel - recruit_sel_squad, false);
+			openHubModal(HubModal::char_sheet);
+			return;
+		}
+		if(pointInRect(mpos, lay.done()))
+			closeHubModal();
 	} else if(m_hub_modal == HubModal::merchant) {
 		// Retail barter (WBarterTable): click an item to put its stack on (or take it off) the
 		// tables; OFFER swaps the tables when the soldier's side is worth at least the trader's,
@@ -7930,158 +7932,133 @@ void Controller::drawRecruitModal(Canvas2D &canvas) const {
 	if(!sp)
 		return;
 	const auto &state = SinglePlayerMode::campaignState();
-	auto &font = res::getFont("liberation_16");
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
-	FRect panel = centeredPanelRect(vp_size, 700.0f, 490.0f);
-
-	// Blended: the default material draws alpha colours opaque
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 0.52f));
-	canvas.setMaterial({});
-	drawRetailPanel(canvas, panel, "back/RecruitSingle", FColor(0.72f, 0.60f, 0.28f, 0.96f), 0.56f);
-
-	constexpr int rows_per_page = 6;
-	int bunker_tier = clamp(currentBunkerTier(m_world->mapName()) + state.recruit_pool_tier, 1, 5);
-	int player_rank = sp->brotherhoodRankIndex();
-	const auto recruits = recruiterList(state);
-	int total = (int)recruits.size();
-	int scroll = clamp(m_recruit_scroll, 0, max(0, total - rows_per_page));
-	int cur_page = (scroll / rows_per_page) + 1;
-	int total_pages = max(1, (total + rows_per_page - 1) / rows_per_page);
-
-	string title = stdFormat("%s (%s) - Squad (%d/6) | Scrip: %d | Roster: %d",
-							 locale::get("charSelectMenu_title", "CHARACTER SELECTION"),
-							 bunkerNameForTier(bunker_tier), sp->pcCount(), state.scrip, total);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 16.0f),
-			  {(IColor)FColor(1.0f, 0.86f, 0.35f, 1.0f), ColorId::black}, title);
+	RecruitLayout lay = recruitLayout(vp_size);
+	auto &crt_font = res::getFont("liberation_16");
+	const Color green(60, 248, 0), label(230, 200, 75);
 
 	canvas.setMaterial({});
-	canvas.addSegment(float2(panel.x() + 20.0f, panel.y() + 44.0f),
-					  float2(panel.ex() - 20.0f, panel.y() + 44.0f),
-					  FColor(0.65f, 0.58f, 0.28f, 0.8f));
-
-	string leader_note = stdFormat("Squad Leader: Rex (Permanent)  |  Page %d / %d", cur_page,
-								   total_pages);
-	font.draw(canvas, float2(panel.x() + 20.0f, panel.y() + 50.0f),
-			  {(IColor)FColor(0.65f, 0.85f, 0.65f, 0.95f), ColorId::black}, leader_note);
-
-	float row_y = panel.y() + 74.0f;
-	float row_h = 48.0f;
-	for(int i = 0; i < rows_per_page; i++) {
-		int idx = scroll + i;
-		if(idx >= total)
-			break;
-		const auto &rec = recruits[idx];
-		bool in_squad = std::find(state.squad_roster.begin(), state.squad_roster.end(), rec.name) !=
-						state.squad_roster.end();
-		bool bunker_locked = false;
-		bool rank_locked =
-			recruitMinRankToBrotherhoodIdx(rec.min_rank_idx) > player_rank &&
-			!state.unlock_all_missions;
-		bool locked = bunker_locked || rank_locked;
-		FRect row(float2(panel.x() + 20.0f, row_y + i * (row_h + 6.0f)),
-				  float2(panel.ex() - 20.0f, row_y + i * (row_h + 6.0f) + row_h));
-		bool hovered = pointInRect(mpos, row);
-
-		FColor row_bg = in_squad ? FColor(0.08f, 0.16f, 0.09f, 0.90f) :
-						locked	 ? FColor(0.05f, 0.05f, 0.06f, 0.82f) :
-						hovered	 ? FColor(0.11f, 0.14f, 0.12f, 0.92f) :
-								   FColor(0.06f, 0.08f, 0.07f, 0.85f);
-		FColor row_border = hovered	 ? FColor(0.95f, 0.84f, 0.38f, 0.95f) :
-							in_squad ? FColor(0.35f, 0.90f, 0.45f, 0.85f) :
-							locked	 ? FColor(0.35f, 0.28f, 0.28f, 0.65f) :
-									   FColor(0.35f, 0.42f, 0.38f, 0.75f);
-
-		canvas.setMaterial({});
-		canvas.addFilledRect(row, row_bg);
-		canvas.addRect(row, row_border);
-
-		bool rehired = state.hired_recruits.count(rec.name) > 0;
-		int final_cost = rehired ? 0 : sp->recruitCost(rec.cost);
-		string cost_str = rehired			  ? "Free (Re-hire)" :
-						  final_cost == 0	  ? "Free" :
-						  final_cost < rec.cost ?
-							  stdFormat("%d Sc (CHA -%d)", final_cost, rec.cost - final_cost) :
-							  stdFormat("%d Sc", final_cost);
-		string tag0 = rec.tag_skills[0] < 0 ? string("General") :
-												 string(SoldierRPG::skillName(rec.tag_skills[0]));
-		string left_text = stdFormat("[%d] %s [%s] - %s (%s)", i + 1, rec.name.c_str(),
-									 rec.race.c_str(), tag0.c_str(), cost_str.c_str());
-		// Retail recruit portrait (gui/char/CORE_rec_<ent>, 75x100) at the left of the row
-		float text_x = row.x() + 12.0f;
-		if(!rec.portrait.empty())
-			if(auto ptex = res::getGuiTexture("char/" + rec.portrait)) {
-				float ph = row.height() - 4.0f, pw = ph * 0.75f;
-				FRect pr(row.x() + 3.0f, row.y() + 2.0f, row.x() + 3.0f + pw, row.y() + 2.0f + ph);
-				canvas.setMaterial({ptex, locked ? IColor(140, 140, 140) : IColor(ColorId::white),
-									SimpleBlendingMode::normal});
-				canvas.addFilledRect(pr);
-				canvas.setMaterial({});
-				text_x = pr.ex() + 8.0f;
-			}
-		font.draw(canvas, float2(text_x, row.y() + 6.0f),
-				  {(IColor)(locked ? FColor(0.60f, 0.62f, 0.60f, 0.90f) :
-									 FColor(0.94f, 0.96f, 0.92f, 1.0f)),
-				   ColorId::black},
-				  left_text);
-
-		string sub_text =
-			stdFormat("S:%d P:%d E:%d C:%d I:%d A:%d L:%d | %s", rec.special[0], rec.special[1],
-					  rec.special[2], rec.special[3], rec.special[4], rec.special[5],
-					  rec.special[6], recruitMinRankName(rec.min_rank_idx));
-		font.draw(canvas, float2(text_x, row.y() + 26.0f),
-				  {(IColor)FColor(0.68f, 0.80f, 0.70f, 0.90f), ColorId::black}, sub_text);
-
-		string action_text = in_squad	   ? "[IN SQUAD: Dismiss]" :
-							 rank_locked   ? stdFormat("[Req: %s]",
-													   recruitMinRankName(rec.min_rank_idx)) :
-											 "[RECRUIT]";
-		float2 action_sz = float2(font.evalExtents(action_text).size());
-		FColor action_col = in_squad ? FColor(1.0f, 0.55f, 0.40f, 1.0f) :
-							locked	 ? FColor(0.75f, 0.52f, 0.42f, 0.88f) :
-									   FColor(0.45f, 1.0f, 0.55f, 1.0f);
-		font.draw(canvas, float2(row.ex() - action_sz.x - 12.0f, row.y() + 14.0f),
-				  {(IColor)action_col, ColorId::black}, action_text);
+	canvas.addFilledRect(FRect(float2(0.0f, 0.0f), vp_size), FColor(0.0f, 0.0f, 0.0f, 1.0f));
+	if(auto back = res::getGuiTexture("back/RecruitSingle")) {
+		canvas.setMaterial({back, ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(lay.o, lay.o + float2(back->size2D())));
 	}
+	canvas.setMaterial({});
+	res::getFont(res::retailFonts() ? "bos_large" : "transformers_30")
+		.draw(canvas, lay.at(0, 16, 800, 24), {label, ColorId::black, HAlign::center, VAlign::center},
+			  locale::get("singleMenu_recruit", "RECRUITS"));
 
-	float nav_y = panel.ey() - 72.0f;
-	auto drawRecruitNav = [&](const FRect &r, const char *lbl, bool enabled) {
-		bool hov = enabled && pointInRect(mpos, r);
-		canvas.setMaterial({});
-		canvas.addFilledRect(r, hov ? FColor(0.14f, 0.24f, 0.14f, 0.96f) :
-									  FColor(0.05f, 0.09f, 0.06f, 0.88f));
-		canvas.addRect(r, hov	  ? FColor(1.0f, 0.88f, 0.35f, 0.98f) :
-						  enabled ? FColor(0.40f, 0.65f, 0.42f, 0.88f) :
-									FColor(0.24f, 0.30f, 0.26f, 0.55f));
-		font.draw(canvas, float2(r.x() + 14.0f, r.y() + 5.0f),
-				  {(IColor)(enabled ? FColor(0.88f, 0.96f, 0.86f, 1.0f) :
-									  FColor(0.45f, 0.50f, 0.45f, 0.70f)),
-				   ColorId::black},
-				  lbl);
+	// Selected portraits are green, the others a dim grey-green, both with CRT scan lines:
+	// odd screen rows at ~45 % (r4_recruit1 / r4_recruit2: (80,187,47) / (44,83,26) selected,
+	// (104,149,90) / (47,64,40) not)
+	auto drawPortrait = [&](const string &name, const FRect &r, bool selected) {
+		if(name.empty())
+			return;
+		if(auto tex = res::getGuiTexture("char/" + name)) {
+			IColor tint = selected ? IColor(FColor(0.40f, 1.0f, 0.25f, 1.0f)) :
+									 IColor(FColor(0.52f, 0.70f, 0.44f, 1.0f));
+			canvas.setMaterial({tex, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(r);
+			canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+			for(float y = r.y() + float(int(r.y() - lay.o.y + 1) % 2); y < r.ey(); y += 2.0f)
+				canvas.addFilledRect(FRect(r.x(), y, r.ex(), y + 1.0f), FColor(0.0f, 0.0f, 0.0f, 0.55f));
+			canvas.setMaterial({});
+		}
 	};
-	FRect btn_prev(float2(panel.x() + 20.0f, nav_y), float2(panel.x() + 110.0f, nav_y + 26.0f));
-	FRect btn_next(float2(panel.ex() - 110.0f, nav_y), float2(panel.ex() - 20.0f, nav_y + 26.0f));
-	drawRecruitNav(btn_prev, "< Prev", scroll > 0);
-	drawRecruitNav(btn_next, "Next >", scroll + rows_per_page < total);
+	auto drawPlate = [&](const FRect &btn, const string &text) {
+		if(auto bar = res::getGuiTexture("btn/small/1")) {
+			canvas.setMaterial({bar, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(btn);
+		}
+		if(auto led = res::getGuiTexture("btn/small/up")) {
+			canvas.setMaterial({led, ColorId::white, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(btn.x(), btn.y(), btn.x() + 27.0f, btn.y() + 22.0f));
+		}
+		canvas.setMaterial({});
+		res::getFont(res::retailFonts() ? "bos_medium" : "transformers_20")
+			.draw(canvas, FRect(btn.x() + 32.0f, btn.y(), btn.ex(), btn.ey()),
+				  {label, ColorId::black, HAlign::left, VAlign::center}, text);
+	};
+	// Arrows are greyed while they can't act (r4_recruit2: dismiss grey with a pool pick)
+	auto drawArrow = [&](const FRect &r, const char *tex_name, bool enabled) {
+		if(auto tex = res::getGuiTexture(tex_name)) {
+			IColor tint = enabled ? IColor(ColorId::white) : IColor(FColor(0.45f, 0.45f, 0.45f, 1.0f));
+			canvas.setMaterial({tex, tint, SimpleBlendingMode::normal});
+			canvas.addFilledRect(FRect(r.min(), r.min() + float2(tex->size2D())));
+			canvas.setMaterial({});
+		}
+	};
 
-	string pg_info = stdFormat("Showing %d-%d of %d Recruits", total == 0 ? 0 : scroll + 1,
-							   min(total, scroll + rows_per_page), total);
-	float2 pg_sz = float2(font.evalExtents(pg_info).size());
-	FRect pg_pill(float2(panel.center().x - pg_sz.x * 0.5f - 10.0f, nav_y + 1.0f),
-				  float2(panel.center().x + pg_sz.x * 0.5f + 10.0f, nav_y + 25.0f));
-	canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
-	canvas.addFilledRect(pg_pill, FColor(0.02f, 0.05f, 0.03f, 0.85f));
-	canvas.addRect(pg_pill, FColor(0.28f, 0.45f, 0.30f, 0.75f));
-	font.draw(canvas, float2(panel.center().x - pg_sz.x * 0.5f, nav_y + 5.0f),
-			  {(IColor)FColor(0.82f, 0.94f, 0.82f, 0.98f), ColorId::black}, pg_info);
-
-	if(!m_modal_status.empty()) {
-		font.draw(canvas, float2(panel.x() + 20.0f, panel.ey() - 34.0f),
-				  {(IColor)FColor(0.95f, 0.90f, 0.45f, 1.0f), ColorId::black}, m_modal_status);
+	const auto pool = recruitPool(state);
+	int page = RecruitLayout::grid_cols * RecruitLayout::grid_rows;
+	int scroll = clamp(m_recruit_scroll, 0, max(0, (int)pool.size() - 1));
+	canvas.setScissorRect(IRect(lay.gridArea()));
+	int hovered = -1;
+	for(int i = 0; i < page && scroll + i < (int)pool.size(); i++) {
+		FRect r = lay.grid(i);
+		drawPortrait(pool[scroll + i].portrait, r, m_recruit_sel == scroll + i);
+		if(pointInRect(mpos, r))
+			hovered = scroll + i;
 	}
-	// FreeFT's "[1-6/Click] Hire | [PgUp/PgDn] Page | [ESC] Close" hint removed (retail
-	// screens carry no key hints)
+	canvas.setScissorRect(none);
+
+	int squad_n = min(6, sp->pcCount());
+	for(int j = 0; j < squad_n; j++)
+		if(const auto *pc = sp->pcAt(j))
+			drawPortrait(pc->character().iconName(), lay.squad(j), m_recruit_sel == recruit_sel_squad + j);
+
+	// Selection: portrait, name and description
+	string sel_name, sel_portrait, sel_desc;
+	if(m_recruit_sel >= 0 && m_recruit_sel < (int)pool.size()) {
+		const auto &rec = pool[m_recruit_sel];
+		sel_name = rec.name, sel_portrait = rec.portrait, sel_desc = rec.bio;
+	} else if(m_recruit_sel >= recruit_sel_squad && m_recruit_sel - recruit_sel_squad < squad_n) {
+		int j = m_recruit_sel - recruit_sel_squad;
+		if(const auto *pc = sp->pcAt(j)) {
+			sel_name = pc->character().name();
+			sel_portrait = pc->character().iconName();
+			for(const auto &rec : BunkerRoster::allRecruits())
+				if(rec.name == sel_name)
+					sel_desc = rec.bio;
+			if(sel_desc.empty())
+				sel_desc = lookupLocale("desc_" + sel_portrait, "");
+		}
+	}
+	drawArrow(lay.hire(), "btn/ArrowR_Up", squad_n < 6);
+	drawArrow(lay.dismiss(), "btn/ArrowL_Up", m_recruit_sel > recruit_sel_squad);
+	drawPlate(lay.view(), locale::get("char_view", "VIEW"));
+	drawPlate(lay.done(), locale::get("genericGui_done", "DONE"));
+	if(!sel_name.empty()) {
+		drawPortrait(sel_portrait, lay.preview(), true);
+		FRect t = lay.at(427, 201, 150, 240);
+		crt_font.draw(canvas, t.min(), {green, ColorId::black}, sel_name);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(FRect(t.x(), t.y() + 11, t.ex(), t.y() + 12), FColor(green));
+		canvas.setMaterial({});
+		float y = t.y() + 14.0f, lh = float(crt_font.lineHeight()) + 1.0f;
+		for(auto &line : msgWrapLines(crt_font, msgStripCodes(sel_desc), t.width()))
+			if(y + lh <= t.ey()) {
+				crt_font.draw(canvas, float2(t.x(), y), {green, ColorId::black}, line);
+				y += lh;
+			}
+	}
+
+	// Hover label: name and rank in a green-framed black box under the cursor (r4_recruit2)
+	if(hovered >= 0) {
+		const auto &rec = pool[hovered];
+		string l1 = rec.name, l2 = recruitMinRankName(rec.rank_idx);
+		float w = float(max(crt_font.evalExtents(l1).width(), crt_font.evalExtents(l2).width())) + 6.0f;
+		FRect box(mpos.x - 8.0f, mpos.y + 25.0f, mpos.x - 8.0f + w, mpos.y + 25.0f + 24.0f);
+		canvas.setMaterial({ColorId::white, SimpleBlendingMode::normal});
+		canvas.addFilledRect(box, FColor(0, 0, 0, 1));
+		canvas.addRect(box, FColor(green));
+		canvas.setMaterial({});
+		crt_font.draw(canvas, FRect(box.x(), box.y() + 1, box.ex(), box.y() + 12),
+					  {green, ColorId::black, HAlign::center, VAlign::top}, l1);
+		crt_font.draw(canvas, FRect(box.x(), box.y() + 12, box.ex(), box.y() + 23),
+					  {green, ColorId::black, HAlign::center, VAlign::top}, l2);
+	}
 }
 
 // Draws the item's small inventory sprite fitted into the left square of a list row and

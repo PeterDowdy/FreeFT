@@ -275,6 +275,9 @@ class Controller {
 	bool m_charsheet_has_snapshot = false;
 	vector<SkillAllocStep> m_charsheet_alloc_history;
 	int m_recruit_scroll = 0;
+	// Recruit screen selection: a pool index, or recruit_sel_squad + squad slot (-1: none)
+	static constexpr int recruit_sel_squad = 1000;
+	int m_recruit_sel = -1;
 	int m_perk_scroll = 0;
 	int m_trait_scroll = 0;
 	bool m_merchant_sell_mode = false;
