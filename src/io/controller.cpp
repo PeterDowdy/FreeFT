@@ -1681,7 +1681,9 @@ bool Controller::isBunkerMap() const {
 }
 
 void Controller::openHubModal(HubModal modal) {
-	if(!singlePlayerMode())
+	// MP: only the Skilldex (the server runs the skills)
+	if(!singlePlayerMode() &&
+	   !(modal == HubModal::skilldex && dynamic_cast<DeathMatchClient *>(m_game_mode)))
 		return;
 	m_dialogue_open = false;
 	m_pipboy_is_premission = false;
@@ -3544,12 +3546,27 @@ void Controller::dismissDialogue() {
 bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	auto *sp = singlePlayerMode();
 	Actor *actor = getActor();
-	if(!sp && actor && !actor->isDead() && (skill_id == 6 || skill_id == 7)) {
+	if(!sp && actor && !actor->isDead() && skill_id >= 6 && skill_id <= 13 && skill_id != 8) {
 		auto *dmc = dynamic_cast<DeathMatchClient *>(m_game_mode);
 		const Actor *patient = target && target->typeId() == EntityId::actor ?
 								   static_cast<const Actor *>(target) : nullptr;
 		if(!dmc)
 			return false;
+		if(skill_id != 6 && skill_id != 7) {
+			// Lockpick / Steal / Traps / Science / Repair: the server checks the target
+			if(!target)
+				return false;
+			if(target->ref() != actor->ref() &&
+			   distance(actor->boundingBox(), target->boundingBox()) > 24.0f) {
+				m_pending_skill_target_ref = target->ref();
+				m_pending_skill_id = skill_id;
+				m_world->sendOrder(new MoveOrder(int3(target->pos()), true), m_actor_ref);
+				showHudNotification("Moving into range to use skill...");
+				return true;
+			}
+			dmc->sendSkill(actor->ref(), target->ref(), skill_id);
+			return true;
+		}
 		if(!patient) {
 			showHudNotification("Select a soldier.");
 			return false;
@@ -5098,7 +5115,8 @@ void Controller::update(double time_diff) {
 			m_pipboy_tab = m_pending_pipboy_tab;
 		m_pending_pipboy_tab = -1;
 	}
-	if(m_hud->consumeSkilldexRequest() && singlePlayerMode()) {
+	if(m_hud->consumeSkilldexRequest() &&
+	   (singlePlayerMode() || dynamic_cast<DeathMatchClient *>(m_game_mode))) {
 		if(m_hub_modal == HubModal::skilldex)
 			closeHubModal();
 		else
@@ -8369,11 +8387,27 @@ void Controller::drawWorldMapModal(Canvas2D &canvas) const {
 
 void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 	const auto *sp = singlePlayerMode();
-	if(!sp)
-		return;
-	const auto *rpg = asPtr(sp->activeSoldierRPG());
-	if(!rpg)
-		return;
+	// Skill values and sneak state: the active SoldierRPG, or in MP the sheet this client sent
+	// for the selected soldier and its replicated sneak flag
+	int skill_values[SoldierRPG::skill_count] = {};
+	bool sneaking = false;
+	if(sp) {
+		const auto *rpg = asPtr(sp->activeSoldierRPG());
+		if(!rpg)
+			return;
+		for(int i = 0; i < SoldierRPG::skill_count; i++)
+			skill_values[i] = rpg->skills[i];
+		sneaking = rpg->sneaking;
+	} else {
+		const auto *dmc = dynamic_cast<const DeathMatchClient *>(m_game_mode);
+		const Actor *actor = m_world->refEntity<Actor>(m_actor_ref);
+		const CustomSoldierDef *def = dmc && actor ? dmc->ownSoldierDef(actor->ref()) : nullptr;
+		if(!def)
+			return;
+		for(int i = 0; i < CustomSoldierDef::kNumSkills && i < SoldierRPG::skill_count; i++)
+			skill_values[i] = def->skills[i];
+		sneaking = actor->mpSneaking();
+	}
 
 	float2 vp_size = float2(canvas.viewport().size());
 	float2 mpos = float2(m_last_mouse_pos);
@@ -8413,7 +8447,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 					  ry + rh);
 		FRect hit_box(name_box.x(), ry, val_box.ex(), ry + rh);
 		bool hovered = pointInRect(mpos, hit_box);
-		bool active = (i == 0 && rpg->sneaking) ||
+		bool active = (i == 0 && sneaking) ||
 					  (m_cursor_mode == CursorMode::skill_target &&
 					   m_active_skill_id == s_rows[i].skill_idx);
 		if(hovered || active) {
@@ -8426,7 +8460,7 @@ void Controller::drawSkilldexModal(Canvas2D &canvas) const {
 		font.draw(canvas, name_box, {label_col, ColorId::black, HAlign::center, VAlign::center},
 				  s_rows[i].label);
 		int pct = (s_rows[i].skill_idx >= 0 && s_rows[i].skill_idx < SoldierRPG::skill_count) ?
-					  rpg->skills[s_rows[i].skill_idx] :
+					  skill_values[s_rows[i].skill_idx] :
 					  0;
 		font.draw(canvas, val_box, {Color(235, 235, 220), ColorId::black, HAlign::center, VAlign::center},
 				  stdFormat("%03d", pct));

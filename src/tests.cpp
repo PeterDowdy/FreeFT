@@ -34,6 +34,7 @@
 #include "game/retail_campaign.h"
 #include "game/retail_formulas.h"
 #include "game/single_player_mode.h"
+#include "game/death_match.h"
 #include "game/save_info.h"
 #include "game/faction.h"
 #include "game/retail_entities.h"
@@ -3248,6 +3249,73 @@ static void testBurst9RetailBurstRules() {
 	CHECK_NEAR(retailConeDamageMultiplier(28.0f, 14.0f), 0.2f, 1e-6f);
 	g_passed++; printf("  PASS\n"); }
 
+static void testMp10SneakSkillsXp() {
+	printf("testMp10SneakSkillsXp\n");
+	// MP sneak (0x5a2120 / 0x54544f): the same deterministic range, doubled in MP
+	SneakDetectParams sp;
+	sp.sneak = 60;
+	sp.observer_per = 6;
+	float r = retailSneakDetectRange(sp);
+	sp.multiplayer = true;
+	CHECK_NEAR(retailSneakDetectRange(sp), 2.0f * r, 1e-3f);
+	CHECK(retailSneakDetected(sp, 1.5f * r) && !retailSneakDetected(sp, 2.0f * r + 0.1f));
+	sp.multiplayer = false;
+	CHECK(!retailSneakDetected(sp, 1.5f * r));
+	// Still the 60-tile observer cut-off, and running without Silent Running fails at once
+	sp.multiplayer = true;
+	sp.running = true;
+	CHECK(retailSneakDetected(sp, 59.0f) && !retailSneakDetected(sp, 61.0f));
+
+	// MP XP (net.allowXP): a soldier starts the game at the sheet's level
+	auto st = DeathMatchServer::newMpXpState(retail::xpForLevel(3));
+	CHECK(st.level == 3 && st.gained == 0 && st.level_hp == 0);
+	auto st1 = DeathMatchServer::newMpXpState(0);
+	CHECK(st1.level == 1);
+	SoldierRPG sheet;
+	sheet.end = 6;
+	// Not enough for a level: XP only
+	CHECK(DeathMatchServer::applyMpXP(st1, sheet, retail::xpForLevel(2) - 1) == 0);
+	CHECK(st1.level == 1 && st1.level_hp == 0);
+	// Crossing level 2 and 3 at once: two level-ups, retail HP per level each
+	int to_l3 = retail::xpForLevel(3) - st1.xp;
+	CHECK(DeathMatchServer::applyMpXP(st1, sheet, to_l3) == 2);
+	CHECK(st1.level == 3);
+	CHECK(st1.level_hp == 2 * retail::hpPerLevel(6, false, 0));
+	CHECK(st1.skill_points > 0);
+	CHECK(st1.gained == retail::xpForLevel(3));
+	// Kill XP: an MP soldier's XP Reward is 0, so max(0, 1) x 2^((level - 1) / 4)
+	CHECK(SinglePlayerMode::retailKillXP(0, 0) == 1);
+	CHECK(SinglePlayerMode::retailKillXP(0, retail::xpForLevel(5)) == 2);
+
+	// MP equip HAND 1 / HAND 2 hold any item (a kit in a hand: 0x548474 uses the hand item)
+	CustomSoldierDef kit;
+	kit.items = {"entities/weapons/Rifles/ak47Rifle.ent", "entities/items/Enhancers/firstAidKit.ent"};
+	kit.explicit_hands = true;
+	kit.hands[0] = 0;
+	kit.hands[1] = 1;
+	if(mpItemProto(kit.items[0]).isValid() && mpItemProto(kit.items[1]).isValid()) {
+		// Only with the protos loaded (data converted)
+		CustomSoldierDef premade = kit;
+		premade.explicit_hands = false;
+		auto hands = mpSoldierHands(premade);
+		CHECK(hands[0] == 0 && hands[1] == -1); // default: the weapons
+		hands = mpSoldierHands(kit);
+		CHECK(hands[0] == 0 && hands[1] == 1);
+		ActorInventory inv = mpSoldierInventory(kit, "male");
+		CHECK(!inv.handEmpty(1) && inv.handItem(1).type() == ItemType::other);
+		CHECK(inv.findSkillToolHand("firstAid") == 1);
+	} else {
+		printf("  hand inventory checks skipped: protos not loaded\n");
+	}
+	auto saver = memorySaver();
+	saveSoldier(saver, kit);
+	auto loader = memoryLoader(saver.data());
+	CustomSoldierDef got;
+	loadSoldier(loader, got);
+	CHECK(got.explicit_hands && got.hands[0] == 0 && got.hands[1] == 1);
+	mpEraseSoldierItem(got, 0); // the rifle goes: HAND 1 empty, the kit index shifts
+	CHECK(got.hands[0] == -1 && got.hands[1] == 0 && got.items.size() == 1);
+	g_passed++; printf("  PASS\n"); }
 // items9: retail per-instance item state and the hand AP cost (data-backed checks: sp_test --items)
 static void testItems9ItemStateAndHands() {
 	printf("testItems9ItemStateAndHands\n");
@@ -3330,6 +3398,7 @@ int main() {
 	testWorld9BloodFx();
 	testWorld9Ladders();
 	testRules9BinaryAnswers();
+	testMp10SneakSkillsXp();
 	testItems9ItemStateAndHands();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

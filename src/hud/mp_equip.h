@@ -5,9 +5,8 @@
 // WMultiEquipInv / WMultiEquipLoot panes, equipMenu_hand1 / hand2 / armor, genericGui_back).
 // 800x600: squad member column (portrait well + HAND 1 / HAND 2 / ARMOR slots), the
 // member's INVENTORY pane, a CRT with the selected item, and the MP store pane.
-// Double-click or drag moves items between the panes (buy / sell); dropping on a slot makes
-// the item the member's first / second weapon or armour (the server equips the first
-// weapon and the first armour, see mpSoldierInventory).
+// Double-click or drag moves items between the panes (buy / sell); dropping on a slot puts
+// the item in HAND 1 / HAND 2 (any item but armour) or ARMOR (see mpSoldierInventory).
 
 #pragma once
 
@@ -32,10 +31,11 @@ class MpEquipScreen {
 	bool changed() const { return m_changed; }
 
 	// Items of a kit in slot order: [0] HAND 1, [1] HAND 2, [2] ARMOR (index into items or -1)
-	static std::array<int, 3> slotItems(const vector<string> &items);
-	// Moves items[idx] so that it becomes the given slot (0/1 weapon, 2 armour); false if the
-	// item does not fit the slot
-	static bool placeInSlot(vector<string> &items, int idx, int slot);
+	static std::array<int, 3> slotItems(const game::CustomSoldierDef &);
+	// Puts items[idx] in the given slot: a hand takes any item but armour (retail Hand1 /
+	// Hand2 hold any stack: weapon, kit, stimpaks ...), ARMOR only armour; false if it does
+	// not fit
+	static bool placeInSlot(game::CustomSoldierDef &, int idx, int slot);
 
   private:
 	enum class Pane { none, inventory, store, slot };

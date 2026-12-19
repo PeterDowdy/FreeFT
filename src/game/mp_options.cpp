@@ -293,8 +293,69 @@ string mpInvalidItem(const CustomSoldierDef &def) {
 	return "";
 }
 
+std::array<int, 2> mpSoldierHands(const CustomSoldierDef &def) {
+	std::array<int, 2> out = {-1, -1};
+	int n_items = (int)def.items.size();
+	if(def.explicit_hands) {
+		for(int h = 0; h < 2; h++) {
+			int i = def.hands[h];
+			ProtoIndex idx = i >= 0 && i < n_items ? mpItemProto(def.items[i]) : ProtoIndex();
+			if(idx.isValid() && idx.type() != ProtoId::armour && (h == 0 || i != out[0]))
+				out[h] = i;
+		}
+		return out;
+	}
+	for(int n = 0, h = 0; n < n_items && h < 2; n++)
+		if(ProtoIndex idx = mpItemProto(def.items[n]); idx.isValid() && idx.type() == ProtoId::weapon)
+			out[h++] = n;
+	return out;
+}
+
+void mpEraseSoldierItem(CustomSoldierDef &def, int idx) {
+	if(idx < 0 || idx >= (int)def.items.size())
+		return;
+	def.items.erase(def.items.begin() + idx);
+	if(!def.explicit_hands)
+		return;
+	for(int &h : def.hands)
+		h = h == idx ? -1 : h > idx ? h - 1 : h;
+}
+
 ActorInventory mpSoldierInventory(const CustomSoldierDef &def, const string &actor_proto) {
 	ActorInventory out;
+	if(def.explicit_hands) {
+		// HAND 1 / HAND 2 as set on the equip screen; weapons get ammo of the kit loaded
+		auto hands = mpSoldierHands(def);
+		for(int n = 0; n < (int)def.items.size(); n++) {
+			int count = 1;
+			ProtoIndex idx = mpItemProto(def.items[n], &count);
+			if(idx.isValid())
+				out.add(Item(idx), count);
+		}
+		for(int h = 0; h < 2; h++) {
+			if(hands[h] == -1)
+				continue;
+			int count = 1;
+			ProtoIndex idx = mpItemProto(def.items[hands[h]], &count);
+			int id = idx.isValid() ? out.find(Item(idx)) : -1;
+			if(id == -1)
+				continue;
+			out.equipHand(id, h, idx.type() == ProtoId::weapon ? 1 : count);
+			if(idx.type() == ProtoId::weapon) {
+				Weapon weapon(out.handItem(h));
+				int ammo = out.findAmmo(weapon);
+				if(ammo != -1)
+					out.equipHand(ammo, h, out[ammo].count);
+			}
+		}
+		for(int n = 0; n < out.size(); n++)
+			if(out[n].item.type() == ItemType::armour &&
+			   retail::hasActorArmour(actor_proto, out[n].item.id())) {
+				out.equip(n);
+				break;
+			}
+		return out;
+	}
 	for(const auto &item : def.items) {
 		int count = 1;
 		ProtoIndex idx = mpItemProto(item, &count);

@@ -350,6 +350,11 @@ class SinglePlayerMode : public GameMode {
 	// True while `target` is a sneaking squad member that `observer` does not spot (retail
 	// sneak detection, BOS.exe 0x5a2120)
 	bool sneakHidden(const Entity *observer, EntityRef target) const;
+	// The detection test behind sneakHidden (BOS.exe 0x5a2120), shared with the MP server:
+	// true when `observer` spots `sneaker` (its sheet `srpg`; `orpg` the observer's sheet, null
+	// for NPCs). `night`: light level; `multiplayer`: the x2 range (world+0x7c9). No LOS test.
+	static bool sneakSpotted(const Entity &observer, const Actor &sneaker, const SoldierRPG &srpg,
+							 const SoldierRPG *orpg, bool night, bool multiplayer);
 	double worldTime() const;
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
@@ -487,6 +492,10 @@ class SinglePlayerMode : public GameMode {
 	// Retail Lockpick (BOS.exe 0x5ad3f0): 2 AP per attempt; success iff d100 <= min(skill -
 	// lock difficulty, 95); unlocks a locked door / container, locks an unlocked one.
 	string useLockpick(Actor *user, Entity *target);
+	// The roll and lock change of useLockpick (no AP, no XP), shared with the MP server: returns
+	// the log line; out_xp_value is the XP value of a success (before the xpflag test), else 0.
+	static string applyLockpick(Entity *target, int skill, const string &user_name,
+								int &out_xp_value);
 	// Retail xpflag test-and-set: returns the object's flag before setting it to 1
 	bool takeObjectXPFlag(EntityRef ref);
 	void endTurn();

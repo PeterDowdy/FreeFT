@@ -249,6 +249,8 @@ bool saveChrFile(const string &path, const CustomSoldierDef &s) {
 	}
 	if(s.xp > 0)
 		root.addAttrib("xp", s.xp);
+	if(s.explicit_hands)
+		root.addAttrib("hands", doc.own(format("% %", s.hands[0], s.hands[1])));
 	if(!s.colors.empty())
 		root.addAttrib("colors", doc.own(s.colors));
 	if(s.color_picks[0] >= 0 || s.color_picks[1] >= 0 || s.color_picks[2] >= 0)
@@ -284,6 +286,14 @@ bool loadChrNode(CXmlNode root, CustomSoldierDef &out) {
 	loaded.hp_bonus = clamp(root.tryAttrib<int>("hp_bonus", 0), 0, 999);
 	loaded.items = splitItemList(root.tryAttrib("retail_items", ""));
 	loaded.xp = clamp(root.tryAttrib<int>("xp", 0), 0, 10000000);
+	if(auto hands = root.tryAttrib("hands")) {
+		int h[2] = {-1, -1};
+		if(sscanf(string(hands).c_str(), "%d %d", &h[0], &h[1]) == 2) {
+			loaded.explicit_hands = true;
+			for(int i = 0; i < 2; i++)
+				loaded.hands[i] = h[i] >= 0 && h[i] < (int)loaded.items.size() ? h[i] : -1;
+		}
+	}
 	loaded.colors = root.tryAttrib("colors", "");
 	if(auto picks = root.tryAttrib("color_picks")) {
 		int p[3] = {-1, -1, -1};
@@ -369,6 +379,9 @@ void saveSoldier(MemoryStream &sr, const CustomSoldierDef &s) {
 	for(const auto &item : s.items)
 		sr << item;
 	encodeInt(sr, s.xp);
+	encodeInt(sr, s.explicit_hands ? 1 : 0);
+	encodeInt(sr, s.hands[0]);
+	encodeInt(sr, s.hands[1]);
 }
 
 void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
@@ -405,6 +418,14 @@ void loadSoldier(MemoryStream &sr, CustomSoldierDef &out) {
 		clampStr(item, 128);
 	}
 	s.xp = clamp(decodeInt(sr), 0, 10000000);
+	s.explicit_hands = decodeInt(sr) != 0;
+	for(int &h : s.hands) {
+		h = decodeInt(sr);
+		if(h < 0 || h >= (int)s.items.size())
+			h = -1;
+	}
+	if(s.explicit_hands && s.hands[0] != -1 && s.hands[0] == s.hands[1])
+		s.hands[1] = -1;
 	clampStr(s.name, 32);
 	clampStr(s.race, 32);
 	clampStr(s.actor_proto, 64);

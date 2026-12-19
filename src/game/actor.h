@@ -340,6 +340,11 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// does nothing until they are woken. Deactivated: only by a trigger's new Player Move State
 	// (BOS.exe 0x531850). Burrowed: also by damage or by seeing an enemy (ActorBrain).
 	enum class Dormancy : u8 { none, deactivated, burrowed };
+	// MP sneak state (the server's Skilldex Sneak; replicated). Enemy units do not see a
+	// sneaking actor (canSee) until the server's detection check reveals it. Single player
+	// keeps its sneak state in SoldierRPG::sneaking.
+	bool mpSneaking() const { return m_mp_sneaking; }
+	void setMpSneaking(bool on) { m_mp_sneaking = on; }
 	Dormancy dormancy() const { return m_dormancy; }
 	bool isDormant() const { return m_dormancy != Dormancy::none; }
 	void wakeUp();
@@ -459,6 +464,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	int m_faction_id, m_client_id;
 	int m_sound_variation;
 	Dormancy m_dormancy = Dormancy::none;
+	bool m_mp_sneaking = false;
 
 	ActorInventory m_inventory;
 
