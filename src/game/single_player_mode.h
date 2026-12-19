@@ -516,7 +516,9 @@ class SinglePlayerMode : public GameMode {
 	void customizeLeader(const string &name, int s, int p, int e, int c, int i, int a, int l,
 						 int tag0, int tag1, int tag2);
 	bool disarmNearbyTrap();
-	bool toggleNearbySwitch();
+	// science_skill: used through the Science skill (retail ScienceSwitch skill use 0x5baac0)
+	// rather than a plain Use
+	bool toggleNearbySwitch(bool science_skill = false);
 	bool disarmOrInteract();
 	bool lootNearbyContainer();
 	bool lootNearbyCorpse();

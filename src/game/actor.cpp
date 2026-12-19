@@ -1088,6 +1088,96 @@ bool Actor::isAttacking(EntityRef target) const {
 	return m_last_attack_target == target;
 }
 
+// Geometry inputs of the retail hit terms (combat_rules.h retailHitGeometryModifier), measured
+// with FreeFT's world: the attacker's eye is its feet + 0.9 x bbox height (0x6167af), the aim
+// point is the target's centre.
+void Actor::fillRetailHitGeometry(HitChanceParams &p, const Entity *target,
+								  float max_range_tiles) const {
+	const Actor &self = *this;
+	const FBox tbox = target->boundingBox(), sbox = self.boundingBox();
+	const Actor *tactor =
+		target->typeId() == EntityId::actor ? static_cast<const Actor *>(target) : nullptr;
+	bool target_unit = tactor && !tactor->isDead() && !tactor->isDying();
+	float3 eye(sbox.center().x, sbox.min().y + 0.9f * sbox.height(), sbox.center().z);
+	float3 aim = tbox.center();
+	p.max_range_tiles = max_range_tiles;
+	p.height_above = self.pos().y - aim.y;
+
+	auto blocked = [&](const float3 &to) {
+		if(distance(eye, to) < 1.0f)
+			return false;
+		Segment3F seg(eye, to);
+		Intersection isect =
+			trace(seg, {(Flags::all & ~Flags::walkable_tile) | Flags::colliding, self.ref()});
+		if(isect.empty())
+			return false;
+		if(isect.isEntity() && refEntity(ObjectRef(isect)) == target)
+			return false;
+		return isect.distance() + 1.0f < seg.length();
+	};
+
+	// Objects on the line of fire to the target's eye (a living unit) or the aim point
+	{
+		float3 to = target_unit ? float3(tbox.center().x, tbox.min().y + 0.9f * tbox.height(),
+										 tbox.center().z) :
+								  aim + float3(0.0f, 1.0f, 0.0f);
+		Segment3F seg(eye, to);
+		FBox seg_box(vmin(eye, to), vmax(eye, to));
+		vector<ObjectRef> objs;
+		findAll(objs, seg_box, {Flags::all | Flags::colliding, self.ref()});
+		int count = 0;
+		for(auto oref : objs) {
+			if(oref.isEntity() && refEntity(oref) == target)
+				continue;
+			if(const Tile *tile = refTile(oref);
+			   tile && isOneOf(tile->type(), TileId::floor, TileId::roof, TileId::stairs))
+				continue;
+			if(seg.isectParam(refBBox(oref)))
+				count++;
+		}
+		p.line_objects = count;
+	}
+
+	if(target_unit && std::abs(self.pos().x - target->pos().x) >= 3.0f * world_units_per_retail_tile) {
+		// 4 rays to the target's sides at 1/3 and 2/3 of its height
+		float3 dir = target->pos() - self.pos();
+		float3 side = normalize(float3(-dir.z, 0.0f, dir.x));
+		float half = 0.5f * max(tbox.width(), tbox.depth()) + 1.0f;
+		int count = 0;
+		for(float h : {1.0f / 3.0f, 2.0f / 3.0f})
+			for(float s : {-1.0f, 1.0f}) {
+				float3 pt(tbox.center().x, tbox.min().y + h * tbox.height(), tbox.center().z);
+				count += blocked(pt + side * (s * half)) ? 1 : 0;
+			}
+		p.cover_rays_blocked = count;
+	}
+
+	if(tactor) {
+		p.target_prone = tactor->stance() == Stance::prone;
+		float3 size = tbox.size();
+		p.target_large = int(size.x) * int(size.y) * int(size.z) > 81;
+		// Melee defence: the target's Unarmed / Melee Weapons skill for its hand weapon
+		const Weapon &tw = tactor->inventory().weapon();
+		bool unarmed = tw.isDummy() || tw.classId() == WeaponClass::unarmed;
+		bool melee = !unarmed && tw.hasMeleeAttack() && !tw.hasRangedAttack();
+		if(unarmed || melee) {
+			int skill_id = unarmed ? int(SkillId::unarmed) : int(SkillId::melee);
+			int skill = -1;
+			if(const auto *sp = SinglePlayerMode::activeInstance())
+				if(const SoldierRPG *rpg = sp->soldierRPGForEntity(tactor->ref()))
+					skill = rpg->skills[skill_id];
+			if(skill < 0) {
+				int npc = 0, npc_str = 0;
+				if(unarmed && tactor->retailNpcUnarmed(npc, npc_str))
+					skill = npc;
+				else if(tactor->retailNpcSkill(skill_id, npc))
+					skill = npc;
+			}
+			p.target_defence_skill = max(0, skill);
+		}
+	}
+}
+
 float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 							 int aim_zone) const {
 	if(!target)
@@ -1185,6 +1275,7 @@ float Actor::retailHitChance(const Weapon &weapon, const Entity *target, bool is
 		p.target_stance_penalty =
 			retailTargetStancePenalty(ts == Stance::crouch ? 1 : ts == Stance::prone ? 2 : 0);
 	}
+	fillRetailHitGeometry(p, target, wmode ? wmode->max_range : 0.0f);
 	// Retail sums additive terms only (BOS.exe 0x615e80): the FreeFT perk / chem / radiation /
 	// smoke / cripple multipliers are gone; perks and chems act through skills and stats.
 	float chance = float(game::retailHitChance(p));

@@ -240,7 +240,7 @@ int Actor::naturalHealInjuries(int bits, double t, bool cancerous_growth, int he
 							   int intelligence, float u) {
 	if(t <= 0.5)
 		return bits;
-	bits &= ~(injury_winded | injury_concussed);
+	bits &= ~(injury_winded_any | injury_concussed);
 	bool heal = cancerous_growth || double(heal_rate) * t > 1000.0 ||
 				double(intelligence) * 0.01 > double(u);
 	if(!heal)
@@ -300,7 +300,7 @@ int Actor::statusHitModifier(bool as_target) const {
 			mod += 40;
 		else if(bits & injury_legs)
 			mod += 20;
-		if(bits & (injury_winded | injury_concussed))
+		if(bits & (injury_winded_any | injury_concussed))
 			mod += 10;
 		return mod;
 	}
@@ -308,7 +308,7 @@ int Actor::statusHitModifier(bool as_target) const {
 		mod += 20;
 	if(bits & injury_blinded)
 		mod += 50;
-	if(bits & (injury_winded | injury_concussed))
+	if(bits & (injury_winded_any | injury_concussed))
 		mod += 30;
 	return -mod;
 }

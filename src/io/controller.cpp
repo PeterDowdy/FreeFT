@@ -3815,7 +3815,7 @@ bool Controller::executeTargetedSkill(int skill_id, Entity *target) {
 	if(skill_id == 12) { // SCIENCE
 		if(!spendSkillAP())
 			return false;
-		if(sp->toggleNearbySwitch())
+		if(sp->toggleNearbySwitch(true))
 			return true;
 		if((rand() % 100) < chance)
 			showHudNotification("Science scan complete: no active terminal nearby.");

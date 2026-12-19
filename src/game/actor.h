@@ -181,6 +181,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 		injury_left_arm = 16,
 		injury_right_leg = 32,
 		injury_left_leg = 64,
+		// Slot 6 is a second Winded slot (read by the same vfunc 0x440 as slot 1)
+		injury_winded2 = 128,
+		injury_winded_any = injury_winded | injury_winded2,
 		injury_arms = injury_right_arm | injury_left_arm,
 		injury_legs = injury_right_leg | injury_left_leg,
 	};
@@ -205,7 +208,7 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// "If both arms have been crippled, you cannot attack with weapons" (stat.txt desc_cripRArm)
 	bool canUseArms() const { return (injuries() & injury_arms) != injury_arms; }
 	// Winded: "cannot run" (stat.txt desc_winded)
-	bool isWinded() const { return injuries() & injury_winded; }
+	bool isWinded() const { return injuries() & injury_winded_any; }
 	// Retail Stunned status (special damage `stun`): "effects Perception and Agility"
 	bool isStunned() const { return m_stun_timer > 0.0f; }
 	void applyStun(float seconds);
@@ -337,6 +340,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// aim_zone < 0: use the attacker's current aim zone (non-burst modes only).
 	float retailHitChance(const Weapon &weapon, const Entity *target, bool is_burst,
 						  int aim_zone = -1) const;
+	// Geometry inputs of the retail hit terms (cover rays, objects on the line, height, ...)
+	void fillRetailHitGeometry(struct HitChanceParams &, const Entity *target,
+							   float max_range_tiles) const;
 
   private:
 	void think() override;
