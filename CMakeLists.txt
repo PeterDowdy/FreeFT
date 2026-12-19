@@ -121,6 +121,8 @@ set(HEADERS_freeft_game
     game/breakable.h
     game/sprite.h
     game/sprite_colors.h
+    game/blood_fx.h
+    game/ladders.h
     game/thinking_entity.h
     game/tile.h
     game/tile_map.h
@@ -189,6 +191,8 @@ set(SOURCES_freeft_game
     game/breakable.cpp
     game/sprite.cpp
     game/sprite_colors.cpp
+    game/blood_fx.cpp
+    game/ladders.cpp
     game/sprite_legacy.cpp
     game/sprites.cpp
     game/thinking_entity.cpp

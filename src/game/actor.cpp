@@ -79,6 +79,7 @@ Actor::Actor(CXmlNode node)
 	m_ai_nature = string(node.tryAttrib("ai_nature", ""));
 	m_ai_loot_proto = string(node.tryAttrib("ai_loot_proto", ""));
 	m_retail_ai = string(node.tryAttrib("retail_ai", ""));
+	m_retail_baseai = string(node.tryAttrib("retail_baseai", ""));
 	m_radiation = node.attrib<int>("radiation", 0);
 	m_trade_stats = string(node.tryAttrib("retail_trade_stats", ""));
 	if(auto colors = node.tryAttrib("colors"))
@@ -176,6 +177,7 @@ Actor::Actor(const Actor &rhs, const Proto &new_proto) : Actor(new_proto, rhs.m_
 	m_ai_nature = rhs.m_ai_nature;
 	m_ai_loot_proto = rhs.m_ai_loot_proto;
 	m_retail_ai = rhs.m_retail_ai;
+	m_retail_baseai = rhs.m_retail_baseai;
 	m_radiation = rhs.m_radiation;
 	m_rad_accum = rhs.m_rad_accum;
 	m_glow_accum = rhs.m_glow_accum;
@@ -216,6 +218,8 @@ XmlNode Actor::save(XmlNode parent) const {
 		node.addAttrib("ai_loot_proto", node.own(m_ai_loot_proto));
 	if(!m_retail_ai.empty())
 		node.addAttrib("retail_ai", node.own(m_retail_ai));
+	if(!m_retail_baseai.empty())
+		node.addAttrib("retail_baseai", node.own(m_retail_baseai));
 	if(m_radiation > 0)
 		node.addAttrib("radiation", m_radiation);
 	if(!m_trade_stats.empty())
@@ -481,6 +485,9 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		m_hit_points -= int(damage);
 		if(!isClient())
 			combat_text::reportDamage(refEntity<Actor>(source), this, int(damage), 0);
+		// Retail Actor::TakeDamage 0x54c910: hit spurt + blood drops (blood_fx.h)
+		if(!isClient() && world())
+			world()->bloodFx().onActorHit(*this, damage, force, world()->currentTime());
 	}
 
 	if(m_hit_points <= 0) {
@@ -766,8 +773,10 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 
 		float3 new_pos = path.pos(path_pos);
 		FBox bbox = (FBox)encloseIntegral(boundingBox() + new_pos - pos());
+		// On a ladder and stepping on / off it the unit passes the wall and roof edge
+		bool on_ladder = path.nearClimb(path_pos);
 
-		ObjectRef tile_ref = findAny(bbox, Flags::tile | Flags::colliding);
+		ObjectRef tile_ref = on_ladder ? ObjectRef() : findAny(bbox, Flags::tile | Flags::colliding);
 		if(tile_ref) {
 			const FBox tile_bbox = refBBox(tile_ref);
 			float diff = bbox.y() - tile_bbox.ey();
@@ -805,7 +814,8 @@ Actor::FollowPathResult Actor::followPath(const Path &path, PathPos &path_pos, b
 		}
 
 		m_move_vec = (new_pos - pos()) * speed / step;
-		lookAt(new_pos + bboxSize() * 0.5f);
+		if(std::abs(new_pos.x - pos().x) + std::abs(new_pos.z - pos().z) > 0.001f)
+			lookAt(new_pos + bboxSize() * 0.5f);
 		setPos(new_pos);
 	}
 
@@ -1074,7 +1084,8 @@ int Actor::armorClass() const {
 		base_agi_ac = retailDerivedStats(*sheet).armor_class;
 	else if(!m_retail_unarmed.empty() &&
 			sscanf(m_retail_unarmed.c_str(), "%d %d %d %d", &xp, &unarmed, &str, &agi) == 4)
-		base_agi_ac = max(0, agi); // converted NPC: AG from its retail Attributes (0x6088d0)
+		base_agi_ac = max(0, agi + retailRadiationPenalty(retailRadiationLevel(m_radiation)).special[5]);
+	// converted NPC: AG from its retail Attributes (0x6088d0), radiation AG penalty (0x57bb50)
 	return max(0, m_inventory.armour().proto().armor_class + m_bonus_ac + base_agi_ac);
 }
 

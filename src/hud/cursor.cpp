@@ -58,6 +58,10 @@ const char *tacticalCursorName(TacticalCursor mode) {
 		return "CANCEL";
 	case TacticalCursor::vehicle_out:
 		return "VEHICLE";
+	case TacticalCursor::climb_up:
+		return "CLIMB UP";
+	case TacticalCursor::climb_down:
+		return "CLIMB DOWN";
 	}
 	return "";
 }
@@ -163,6 +167,10 @@ RetailCursor retailCursorFor(TacticalCursor mode) {
 		return RetailCursor::vehicle_in;
 	case TacticalCursor::vehicle_out:
 		return RetailCursor::vehicle_out;
+	case TacticalCursor::climb_up:
+		return RetailCursor::climb_up;
+	case TacticalCursor::climb_down:
+		return RetailCursor::climb_down;
 	case TacticalCursor::exit_grid:
 		return RetailCursor::use;
 	case TacticalCursor::blocked:

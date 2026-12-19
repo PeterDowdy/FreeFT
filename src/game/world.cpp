@@ -62,6 +62,7 @@ World::World(string map_name, Mode mode)
 		mix(coords, sizeof(coords));
 	}
 	m_level_checksum = u32(hash ^ (hash >> 32)) | 1;
+	m_ladders.build(m_tile_map);
 }
 
 World::~World() {}
@@ -197,6 +198,8 @@ void World::simulate(double time_diff) {
 		replicate(index);
 	}
 	m_replace_list.clear();
+
+	m_blood_fx.tick(current_time, float(time_diff));
 
 	m_last_time = current_time;
 	updateNaviMap(false);
@@ -369,6 +372,10 @@ bool World::isVisible(const float3 &eye_pos, EntityRef target_ref, EntityRef ign
 	if(!target)
 		return false;
 	const FBox &box = target->boundingBox();
+	// An eye at the target's centre or on one of its sample points has nothing to trace (and a
+	// zero-length segment has no ray: Grid::traceCoherent would dereference an empty Maybe)
+	if(distanceSq(eye_pos, box.center()) < 1e-6f)
+		return true;
 
 	// An eye at (or inside) the target, or a non-finite position, gives degenerate segments that
 	// Grid::traceCoherent cannot turn into rays (fatal "Dereferencing empty Maybe")
@@ -436,7 +443,21 @@ bool World::findPath(Path &out, const int3 &start, const int3 &end, EntityRef ag
 		const NaviMap *navi_map = naviMap(agent->boundingBox());
 		if(navi_map) {
 			vector<int3> path;
+			// Retail: paths cross ladders (climbable tiles), for every unit; a ladder is
+			// taken when there is no other way or the way round is much longer
 			if(navi_map->findPath(path, start, end, agent_ref.index())) {
+				out = Path(path);
+				float direct = distance(float3(start), float3(end));
+				vector<int3> via_ladder;
+				if(m_ladders.columnCount() && out.length() > direct * 1.5f + 10.0f &&
+				   m_ladders.findPath(*navi_map, via_ladder, start, end, agent_ref.index())) {
+					Path ladder_path(via_ladder);
+					if(ladder_path.length() < out.length() * 0.75f)
+						out = ladder_path;
+				}
+				return true;
+			}
+			if(m_ladders.findPath(*navi_map, path, start, end, agent_ref.index())) {
 				out = Path(path);
 				return true;
 			}

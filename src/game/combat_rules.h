@@ -331,6 +331,88 @@ inline bool retailRecoils(int damage, int max_hp, bool idle) {
 // Aggression 10, Move Type Priority 0, Communicate 10.
 constexpr int ai_default_aggression = 10, ai_default_move_priority = 0, ai_default_communicate = 10;
 
+// ---------------------------------------------------------------------------
+// Retail demeanour execute bodies (BOS.exe base_ai_dem.cpp, ai10)
+// ---------------------------------------------------------------------------
+// BaseAI "Tactic" (serializer 0x513730 -> +0x1d1, parsed to +0x1cd by 0x512340)
+enum class AITactic { hold, advance, retreat, flank };
+// Attack movement modes (FUN_00515130 / 0x516310 / 0x515990): 0 = fire from here, 1 = approach,
+// 2 = back off (out of line of fire), 3 = flank, 4 = back off (too close), 5 = approach to
+// cover, 6 = flank to cover
+enum class AIAttackMove { fire, approach, retreat, flank, back_off, advance_cover, flank_cover };
+// Attack execute (0x519d50) mode choice. range/dist in retail tiles (dist between the units'
+// edges); in_range: the attack check (0x6115f0) reports no range problem; can_hit: line of fire
+// (0x5173c0); chance: hit chance %; reposition: BaseAI +0x21a (set with 80 % after every shot,
+// cleared by moves); roll in [0, 1).
+//   back-off = reposition && range > 5 && (Hold: dist < 5, Retreat: dist < 10)
+//   mode = fire if in range, chance > 29, line of fire and no back-off; else
+//          range >= 5 ? (back-off ? back_off : Retreat without line ? retreat : fire) : approach
+//   out of range and no line: advance_cover. Then by Tactic:
+//   Advance: out of range or (reposition and roll < 0.8): advance_cover; Advance / Hold: no line
+//   -> approach, else mode; Flank: no line -> approach, reposition and roll < 0.8 -> flank_cover,
+//   else flank (Flank units always try to move first); Retreat: mode.
+// The move (0x515130) is tried first; the unit fires when it did not start moving.
+AIAttackMove aiAttackMove(AITactic tactic, float weapon_range, float dist, bool in_range,
+						  bool can_hit, int chance, bool reposition, float roll);
+// 0x515130: step length of an attack move in tiles (< 0: no move). Back-off modes 10 tiles,
+// else min(10, dist - 5).
+inline float aiAttackStepTiles(AIAttackMove m, float dist) {
+	if(m == AIAttackMove::retreat || m == AIAttackMove::back_off)
+		return 10.0f;
+	return dist - 5.0f >= 10.0f ? 10.0f : dist - 5.0f;
+}
+// Cover spot picker 0x515990 (BaseAI "Use Cover", attack moves with dist > 10 tiles): among the
+// blocking objects in the search box, one qualifies when its top is >= the unit's feet + 0.3
+// (mode 7: + 20), its centre is >= 11 tiles from the target (16 for retreat), its distance to
+// the target differs from the unit's by >= 3 tiles, and (approach modes) it is not farther from
+// the unit than the target / (retreat modes) not nearer. The nearest qualifying object wins; the
+// spot is its side facing away from the target, pushed out by a quarter of the unit's size.
+// All values in retail tiles, y up. Returns false when nothing qualifies.
+struct AICoverBox {
+	float min[3], max[3];
+};
+bool aiPickCoverSpot(const float unit_pos[3], float unit_size, const float target_pos[3],
+					 AIAttackMove mode, const AICoverBox *boxes, int count, float out[3]);
+// MoveFlee (controller vfunc 0x264 = 0x52d790): flee 30 tiles straight away from the nearest
+// threat, if one is within sqrt(70000) tiles; otherwise there is nothing to flee from.
+constexpr float ai_flee_distance_tiles = 30.0f, ai_flee_threat_range_sq = 70000.0f;
+// MoveFlee execute (0x51b7c0): fleeing ends when the last threat is > 30 s old and the target
+// is more than sqrt(5000) tiles away.
+constexpr float ai_flee_calm_seconds = 30.0f, ai_flee_safe_dist_sq = 5000.0f;
+// Unit hit by an unseen attacker (0x518710): run 20 tiles along a random axis (front / back /
+// right / left), or 10 tiles if that fails.
+constexpr float ai_dodge_tiles = 20.0f, ai_dodge_short_tiles = 10.0f;
+// MiscInvestigate execute (0x51d910): give up when the investigated corpse is more than
+// weight * 50 tiles away or a target with threat > 0.2 appears.
+constexpr float ai_investigate_range_per_weight = 50.0f;
+// MoveWander wait between moves (controller vfunc 0x23c = 0x52b5b0): Stationary units wait a
+// random 10..30 s (x 0.1 with "Rand Move"), other move types 20 - 2 * Mobility s (or the
+// waypoint's Pause Time).
+float aiWanderWaitSeconds(bool stationary, int mobility, bool rand_move, float roll);
+// Stationary (0x52bc40): a unit within sqrt(2) tiles of its home spot stays; otherwise it walks
+// back.
+constexpr float ai_stationary_home_sq = 2.0f;
+// Sleeping units (BaseAI +0x1db, 0x512ec8 / 0x51fb1e): perception is a 3-tile sphere around the
+// unit and the unit acts only once its top demeanour weight is above 0.5 (then it wakes up).
+constexpr float ai_sleeping_sight_tiles = 3.0f;
+// Controller event log (0x52e270 / 0x52d6b0): the Attack floor holds while the controller's
+// latest tookDamage / seeTarget / hearCombat event from a living source is no older than
+// (Aggression - P + 10) * 1.5 s, and also when there is no such event.
+inline bool aiAttackFloorActive(bool has_event, double since_event, int aggression,
+								int move_priority) {
+	return !has_event || since_event <= double(aiAttackFloorSeconds(aggression, move_priority));
+}
+
+// Retail radiation level (0x57ba60): 0 < 100, 1 < 200, 2 < 400, 3 < 600, 4 < 1000, 5 >= 1000
+int retailRadiationLevel(int rads);
+// Stat modifiers of a radiation level (0x57bb50, table 0x8a9110): SPECIAL deltas (Luck never) and
+// healRate. The table's 7th column (-5 / -15 / -20 at levels 3..5) is never applied.
+struct RetailRadiationPenalty {
+	int special[7];
+	int heal_rate;
+};
+RetailRadiationPenalty retailRadiationPenalty(int level);
+
 // Retail "Player Priority - Aggression" (0..10, default 10): MoveFlee is blocked while the damage
 // fraction 1 - hp/max_hp is below aggression * 0.1 (0x51b3ea, 0x518cc3).
 inline bool aiFleeAllowedByAggression(int aggression, float hp, float max_hp) {

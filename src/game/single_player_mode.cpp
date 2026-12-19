@@ -8580,8 +8580,13 @@ void SinglePlayerMode::tick(double time_diff) {
 				continue;
 			if(overlaps(hostile->boundingBox(), mine_box)) {
 				int dmg = trigger->damage() > 0 ? trigger->damage() : 65;
-				hostile->onImpact(DamageType::explosive, float(dmg), float3(0.0f, 10.0f, 0.0f),
-								  trigger->ref());
+				// knock-back away from the mine centre (a purely vertical force has no fall
+				// direction: GetHitOrder normalises its xz part, as for map traps in 22c529f)
+				float3 away = hostile->pos() - mine_box.center();
+				away.y = 0.0f;
+				away = length(away) > 0.01f ? normalize(away) : float3(1.0f, 0.0f, 0.0f);
+				hostile->onImpact(DamageType::explosive, float(dmg),
+								  away * 10.0f + float3(0.0f, 5.0f, 0.0f), trigger->ref());
 				trigger->setActive(false);
 				pushToast("Enemy triggered Frag Mine!");
 				break;

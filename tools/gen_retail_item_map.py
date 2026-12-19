@@ -38,7 +38,8 @@ def read_fods(path):
 
 CLASS_TYPE = {'Weapon': 'weapon', 'Ammo': 'ammo', 'Armour': 'armour'}
 ITEM_CLASSES = ['Weapon', 'Ammo', 'Armour', 'Consumable', 'SkillConsumable', 'Lockpick', 'Book',
-                'GenericItem', 'Keys', 'Holodisk', 'Trap', 'Collectable', 'Geiger', 'RepairObject']
+                'GenericItem', 'Keys', 'Holodisk', 'Trap', 'Collectable', 'Geiger', 'RepairObject',
+                'TrapTrigger']
 
 # Retail file basename (lower case, no .ent) -> (proto_type, proto_id). Used where neither the sprite
 # nor the file name identifies the FreeFT proto. Keep minimal: every entry is a retail identity fact.

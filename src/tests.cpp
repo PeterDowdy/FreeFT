@@ -1,7 +1,12 @@
 // Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
 // This file is part of FreeFT. See license.txt for details.
 
+#include "game/blood_fx.h"
+#include "game/ladders.h"
+#include "game/path.h"
 #include "game/actor.h"
+#include <fwk/io/file_system.h>
+#include <set>
 #include "game/retail_barter.h"
 #include "game/trigger_vm.h"
 #include "game/breakable.h"
@@ -2587,6 +2592,50 @@ static void testMp9RetailMpRules() {
 	CHECK(got.options.time_of_day == 4);
 	g_passed++; printf("  PASS\n"); }
 
+static void testWorld9BloodFx() {
+	printf("World9 retail blood fx...\n");
+	using namespace game;
+	// 0x54cb34: n = clamp(int(ln(damage * 0.5)), 1, 10), x2 at Maximum Blood
+	CHECK(BloodFx::dropCount(3, 2) == 1);
+	CHECK(BloodFx::dropCount(10, 2) == 1);  // ln 5 = 1.6
+	CHECK(BloodFx::dropCount(20, 2) == 2);  // ln 10 = 2.3
+	CHECK(BloodFx::dropCount(50, 2) == 3);  // ln 25 = 3.2
+	CHECK(BloodFx::dropCount(50, 3) == 6);
+	CHECK(BloodFx::dropCount(100000, 2) == 10);
+	CHECK(BloodFx::dropCount(100000, 3) == 20);
+	// 0x5954d3: > 30 gushing, > 14 spraying, else spurting; robots spark
+	CHECK(string(BloodFx::hitSprite(31, false)) == "impactfx/BloodGushing");
+	CHECK(string(BloodFx::hitSprite(30, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(15, false)) == "impactfx/BloodSpraying");
+	CHECK(string(BloodFx::hitSprite(14, false)) == "impactfx/BloodSpurting");
+	CHECK(string(BloodFx::hitSprite(50, true)) == "impactfx/RobotSparks");
+	g_passed++; printf("  PASS\n"); }
+
+static void testWorld9Ladders() {
+	printf("World9 retail ladders...\n");
+	using namespace game;
+	// Instance flag 0x10 "Climbable" is set on exactly these tiles in the retail maps
+	CHECK(LadderMap::isLadderTileName(
+		"Generic tiles/Ladders/Generic_Object_Metal_Ladder Small Rusty_O1_1_NW"));
+	CHECK(LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_Ladder_O1_1_SE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Ruined City/Ruined city objects/FireEscape/City_Object_Metal_LadderFoldedUp_O3_1_NE"));
+	CHECK(!LadderMap::isLadderTileName(
+		"Wasteland/Wasteland OBJECTS/Pumping Station/Waste_Object_Metal_PumpLadder_O2_1_NE"));
+	// A climb is a vertical path segment
+	vector<int3> nodes = {{10, 5, 10}, {10, 5, 12}, {10, 20, 12}, {12, 20, 12}, {20, 20, 12}};
+	CHECK(!isClimbSegment(nodes[0], nodes[1]) && isClimbSegment(nodes[1], nodes[2]));
+	Path path(nodes);
+	PathPos pos;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos));
+	pos.node_id = 1;
+	CHECK(path.isClimb(pos) && path.climbDir(pos) == 1);
+	pos.node_id = 3;
+	CHECK(!path.isClimb(pos) && path.nearClimb(pos) && path.climbDir(pos) == 0);
+	CHECK(std::abs(path.length() - 2.0f - 15.0f - 10.0f) < 0.01f);
+	g_passed++; printf("  PASS\n"); }
+
 // save9: retail save header (<saveh>): description, leader, location, date, faces and the
 // 280x165 / 128x76 pictures stored in the save; date / size labels; save list file names
 static void testSave9SaveHeader() {
@@ -2875,6 +2924,66 @@ static void testRules9BinaryAnswers() {
 	CHECK(retail_stunt_man_mult == 0.75f);
 	g_passed++; printf("  PASS\n"); }
 
+void testArt9RetailActorSprites() {
+	printf("[TEST] art9: unique retail actor sprites, BOS.exe armour sprite combos, item maps...\n");
+	using namespace game::retail;
+
+	// Unique mission / encounter sprites get their own protos (Kerr is no citizen_male)
+	auto kerr = mapActorSprite("sprites/items/Mission Specific/Mission23/Wounded Merchant.spr");
+	CHECK(kerr && Str(kerr->proto_id) == "wounded_merchant");
+	auto ghost = mapActorSprite("sprites/items/Mission Specific/Random Encounters/BrahminGhost.spr");
+	CHECK(ghost && Str(ghost->proto_id) == "brahmin_ghost");
+	auto b1000 = mapActorSprite("sprites/items/Mission Specific/Random Encounters/BrahminTerminator.spr");
+	CHECK(b1000 && Str(b1000->proto_id) == "brahmin_terminator");
+	auto jar = mapActorSprite("sprites/items/Mission Specific/Mission25/BrainJarSW.spr");
+	CHECK(jar && Str(jar->proto_id) == "brain_jar");
+	CHECK(mapActorSprite("sprites/Tileset Sprites/Robotic/CryoMed Monitor 02 SW.spr"));
+	CHECK(retail_media::retailRaceIndex("wounded_merchant") == 45);
+	CHECK(retail_media::retailRaceIndex("mutant_test_subject") == 34);
+
+	// BOS.exe 0x628980: armour sprite per race; humans in Brahmin armour, ghouls in Power
+	CHECK(hasActorArmour("male", "brahmin_armour"));
+	CHECK(hasActorArmour("raider_male", "metal_armour"));
+	CHECK(hasActorArmour("reaver_female", "leather_armour_mk2"));
+	CHECK(hasActorArmour("ghoul", "power_armour_mk2"));
+	CHECK(hasActorArmour("ghoul", "environmental_armour"));
+	CHECK(!hasActorArmour("ghoul", "leather_armour"));
+	CHECK(!hasActorArmour("mutant", "metal_armour"));
+	CHECK(hasActorArmour("mutant", "diablo_plate"));
+
+	// The converter's Actor_armours list matches data/tables.fods
+	auto fods = fwk::loadFile("data/tables.fods");
+	CHECK(fods);
+	if(fods) {
+		string text(fods->begin(), fods->end());
+		auto begin = text.find("table:name=\"Actor_armours\"");
+		auto end = text.find("<table:table ", begin + 1);
+		CHECK(begin != string::npos);
+		std::set<string> sheet_ids;
+		for(auto pos = text.find("<text:p>", begin); pos < end; pos = text.find("<text:p>", pos + 1)) {
+			auto close = text.find("</text:p>", pos);
+			string value = text.substr(pos + 8, close - pos - 8);
+			if(value.find(':') != string::npos && value.find(' ') == string::npos)
+				sheet_ids.insert(value);
+		}
+		std::set<string> code_ids;
+		for(auto *row : actorArmourRows())
+			code_ids.insert(row);
+		CHECK(sheet_ids == code_ids);
+		CHECK(sheet_ids.size() >= 100);
+	}
+
+	// Brahmin armour and the Detonator (TrapTrigger: mission06 Gen_Det, mission11 Defcon_Detonator)
+	auto brahmin = mapItem("z19_brahminarmor", "");
+	CHECK(brahmin && Str(brahmin->proto_id) == "brahmin_armour");
+	auto det = mapItem("mis06_detonator", "");
+	CHECK(det && Str(det->proto_type) == "other" && Str(det->proto_id) == "detonator");
+	auto det11 = mapItem("mis11_defcon_detonator", "");
+	CHECK(det11 && Str(det11->proto_id) == "detonator");
+	auto uber = mapItem("mis26_uberweapon", "");
+	CHECK(uber && Str(uber->proto_id) == "barnaky_gun");
+	g_passed++; printf("  PASS\n"); }
+
 void testAi9DemeanourWeights() {
 	printf("[TEST] ai9: retail demeanour weights, Move State priority, Communicate, Recoil...\n");
 	using namespace game;
@@ -2957,6 +3066,86 @@ void testAi9DemeanourWeights() {
 		  ai_default_communicate == 10);
 	g_passed++; printf("  PASS\n"); }
 
+
+// ai10: retail demeanour bodies (attack moves, cover picker, wander wait, attack floor) and NPC
+// radiation levels
+static void testAi10DemeanourBodies() {
+	printf("[TEST] ai10: retail attack moves, cover spots, wander wait, floor, NPC radiation...\n");
+	using namespace game;
+	using M = AIAttackMove;
+	auto near = [](float a, float b) { return std::abs(a - b) < 1e-4f; };
+	// Attack execute 0x519d50: Hold with a good shot fires
+	CHECK(aiAttackMove(AITactic::hold, 20, 12, true, true, 60, false, 0.5f) == M::fire);
+	// no line of fire: Hold / Advance approach, out of range without line: advance to cover
+	CHECK(aiAttackMove(AITactic::hold, 20, 12, true, false, 60, false, 0.5f) == M::approach);
+	CHECK(aiAttackMove(AITactic::hold, 20, 30, false, false, 60, false, 0.5f) == M::advance_cover);
+	// Hold back-off: reposition, range > 5, closer than 5 tiles
+	CHECK(aiAttackMove(AITactic::hold, 20, 4, true, true, 60, true, 0.9f) == M::back_off);
+	CHECK(aiAttackMove(AITactic::hold, 20, 6, true, true, 60, true, 0.9f) == M::fire);
+	// Retreat: backs off within 10 tiles, retreats out of the line of fire
+	CHECK(aiAttackMove(AITactic::retreat, 20, 8, true, true, 60, true, 0.9f) == M::back_off);
+	CHECK(aiAttackMove(AITactic::retreat, 20, 8, true, false, 60, false, 0.9f) == M::retreat);
+	// Advance: with reposition and roll < 0.8 moves to cover, else fires
+	CHECK(aiAttackMove(AITactic::advance, 20, 12, true, true, 60, true, 0.5f) == M::advance_cover);
+	CHECK(aiAttackMove(AITactic::advance, 20, 12, true, true, 60, true, 0.9f) == M::fire);
+	CHECK(aiAttackMove(AITactic::advance, 20, 30, false, true, 60, false, 0.9f) == M::advance_cover);
+	// Flank always moves while it has a line of fire
+	CHECK(aiAttackMove(AITactic::flank, 20, 12, true, true, 60, false, 0.5f) == M::flank);
+	CHECK(aiAttackMove(AITactic::flank, 20, 12, true, true, 60, true, 0.5f) == M::flank_cover);
+	CHECK(aiAttackMove(AITactic::flank, 20, 12, true, false, 60, true, 0.5f) == M::approach);
+	// short range weapon: approach
+	CHECK(aiAttackMove(AITactic::retreat, 2, 3, false, true, 60, false, 0.5f) == M::approach);
+	// low chance (< 30): no fire, mode stays 0 for Hold (0x515130 then decides)
+	CHECK(aiAttackMove(AITactic::hold, 20, 12, true, true, 20, false, 0.5f) == M::fire);
+	// step: back-off 10 tiles, else min(10, dist - 5)
+	CHECK(near(aiAttackStepTiles(M::back_off, 3), 10.0f));
+	CHECK(near(aiAttackStepTiles(M::approach, 30), 10.0f));
+	CHECK(near(aiAttackStepTiles(M::approach, 8), 3.0f));
+	CHECK(aiAttackStepTiles(M::flank, 4) < 0.0f);
+	// Cover picker 0x515990: unit at x=0, target at x=30
+	float unit[3] = {0, 0, 0}, target[3] = {30, 0, 0}, out[3];
+	AICoverBox boxes[3] = {
+		{{9, 0, -1}, {11, 2, 1}},	 // between, 20 from the target: qualifies
+		{{4, 0, -1}, {6, 0.2f, 1}}, // too low
+		{{24, 0, -1}, {26, 2, 1}},	 // 5 from the target: too near it
+	};
+	CHECK(aiPickCoverSpot(unit, 1.0f, target, M::approach, boxes, 3, out));
+	// the side away from the target (min x), z centred (|dx| > 2 |dz|), pushed back by size / 4
+	CHECK(near(out[0], 9.0f - 0.25f) && near(out[2], 0.0f));
+	CHECK(!aiPickCoverSpot(unit, 1.0f, target, M::approach, boxes + 1, 2, out));
+	// retreat modes need cover not nearer to the unit than the target is
+	CHECK(!aiPickCoverSpot(unit, 1.0f, target, M::back_off, boxes, 1, out));
+	AICoverBox behind = {{-36, 0, -1}, {-34, 2, 1}}; // not nearer to the unit than the target
+	CHECK(aiPickCoverSpot(unit, 1.0f, target, M::back_off, &behind, 1, out) && near(out[0], -36.25f));
+	// Wander wait (0x52b5b0): Stationary 10..30 s (x 0.1 with Rand Move), else 20 - 2 Mobility
+	CHECK(near(aiWanderWaitSeconds(true, 10, false, 0.0f), 10.0f));
+	CHECK(near(aiWanderWaitSeconds(true, 10, false, 1.0f), 30.0f));
+	CHECK(near(aiWanderWaitSeconds(true, 10, true, 0.5f), 2.0f));
+	CHECK(near(aiWanderWaitSeconds(false, 3, false, 0.5f), 14.0f));
+	// Attack floor (0x52d6b0): no record keeps it; else (A - P + 10) * 1.5 s
+	CHECK(aiAttackFloorActive(false, 0.0, 10, 0));
+	CHECK(aiAttackFloorActive(true, 30.0, 10, 0));
+	CHECK(!aiAttackFloorActive(true, 30.5, 10, 0));
+	CHECK(!aiAttackFloorActive(true, 16.0, 0, 0));
+	// Radiation levels (0x57ba60) and penalties (0x8a9110)
+	CHECK(retailRadiationLevel(99) == 0 && retailRadiationLevel(100) == 1);
+	CHECK(retailRadiationLevel(199) == 1 && retailRadiationLevel(200) == 2);
+	CHECK(retailRadiationLevel(399) == 2 && retailRadiationLevel(400) == 3);
+	CHECK(retailRadiationLevel(599) == 3 && retailRadiationLevel(600) == 4);
+	CHECK(retailRadiationLevel(999) == 4 && retailRadiationLevel(1000) == 5);
+	auto p2 = retailRadiationPenalty(2), p4 = retailRadiationPenalty(4);
+	CHECK(p2.special[0] == -1 && p2.special[5] == -1 && p2.heal_rate == -3 && p2.special[2] == 0);
+	CHECK(p4.special[1] == -3 && p4.special[4] == -1 && p4.special[5] == -5 && p4.heal_rate == -10);
+	CHECK(retailRadiationPenalty(5).special[6] == 0 && retailRadiationPenalty(0).heal_rate == 0);
+	// NPC skills with radiation penalties: level 2 (AG -1), level 3 (ST -2, AG -2)
+	string npc = "6 7 6 4 6 6 5 25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0";
+	int v = -1;
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::small_guns, v, p2.special) &&
+		  v == 5 + 4 * 5 + 20);
+	auto p3 = retailRadiationPenalty(3);
+	CHECK(Actor::parseRetailSkills(npc, (int)SkillId::unarmed, v, p3.special) &&
+		  v == 30 + 2 * 8 + 20);
+	g_passed++; printf("  PASS\n"); }
 static void testBurst9RetailBurstRules() {
 	printf("testBurst9RetailBurstRules\n");
 	// Fire cone angle in half turns (acos / pi), quirk: cos < -1 -> 0
@@ -3151,8 +3340,12 @@ int main() {
 	testMp9RetailMpRules();
 	testSave9SaveHeader();
 	testLast10RetailTerms();
+	testArt9RetailActorSprites();
 	testAi9DemeanourWeights();
+	testAi10DemeanourBodies();
 	testBurst9RetailBurstRules();
+	testWorld9BloodFx();
+	testWorld9Ladders();
 	testRules9BinaryAnswers();
 	testMp10SneakSkillsXp();
 

@@ -68,7 +68,7 @@ struct ActorArmourProto : public ProtoImpl<ActorArmourProto, EntityProto, ProtoI
 
 	void link();
 
-	int climbAnimId(Action::Type);
+	int climbAnimId(Action::Type) const;
 	int attackAnimId(AttackMode, Stance, WeaponClass) const;
 	int deathAnimId(DeathId) const;
 	int simpleAnimId(Action::Type, Stance) const;
@@ -221,6 +221,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool tooCloseFor(const Weapon &weapon, AttackMode mode, const float3 &target_pos) const;
 	// Living target (retail vtable+0x100): not a robot, turret or vehicle
 	bool isOrganic() const;
+	// Retail death blood pool (blood_fx.h)
+	void spawnDeathPool() const;
 	// Retail critical hits (crit_table.h): rolls the general table (and the HtH table for
 	// melee / unarmed attacks) against `target`. Result has any() == false when no crit.
 	CritResult rollRetailCritical(const Actor &target, const Weapon &weapon, int aim_zone,
@@ -265,7 +267,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	bool retailNpcPerception(int &per) const;
 	// retail_skills = "S P E C I A L tagmask bought0..17 traits0 traits1": skill = 0x60f320 formula + 20 if
 	// tagged + bought points, clamped to 0..300
-	static bool parseRetailSkills(const string &retail_skills, int skill, int &value);
+	static bool parseRetailSkills(const string &retail_skills, int skill, int &value,
+								  const int *special_delta = nullptr);
 	// Retail trait bool of a converted NPC (BOS.exe trait order 0x8a42d0, stats+0x123+i)
 	static constexpr int retail_trait_jinxed = 9, retail_trait_targeting_computer = 24,
 						 retail_trait_fast_metabolism = 0, retail_trait_glowing_one = 16;
@@ -306,6 +309,13 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// Index): Aggression, Move Type Priority (Move State priority) and Communicate. False (and
 	// the Controller defaults 10 / 0 / 10) when the map has none.
 	bool retailAIController(int &aggression, int &move_priority, int &communicate) const;
+	// The same Controller's Mobility (+0x21f, default 10) and Controller Type (+0x1b1:
+	// Stationary (default), Waypoints, Follow, Deactivate, Flee, PerimeterZone, RandomWaypoints)
+	void retailAIMoveType(int &mobility, string &type) const;
+	// Retail BaseAI of this unit (.mis BaseAI attached to it): Tactic (0 Hold, 1 Advance,
+	// 2 Retreat, 3 Flank), Use Cover, Use Sneak, Sleeping. False (and Hold / true / false /
+	// false) when the map has none.
+	bool retailBaseAI(int &tactic, bool &use_cover, bool &use_sneak, bool &sleeping) const;
 
 	// Retail radiation level of the unit (stats radiation, every actor has one; squad members
 	// keep theirs in SoldierRPG::radiation). 0..1000.
@@ -465,7 +475,8 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	string m_retail_skills;
 	int m_xp_reward = 0;
 	int m_retail_npc = 0;
-	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto, m_retail_ai;
+	string m_click_speech, m_display_name, m_trade_stats, m_ai_nature, m_ai_loot_proto, m_retail_ai,
+		m_retail_baseai;
 	int m_radiation = 0;
 	EntityRef m_last_attacker;
 	bool m_kill_counted = false;

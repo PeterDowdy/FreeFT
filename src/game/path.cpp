@@ -2,6 +2,7 @@
 // This file is part of FreeFT. See license.txt for details.
 
 #include "game/path.h"
+#include "game/ladders.h"
 #include "gfx/scene_renderer.h"
 #include "net/socket.h"
 
@@ -27,7 +28,8 @@ Path::Path(const vector<int3> &path) : m_nodes(path) {
 	for(int n = 1; n < (int)path.size(); n++) {
 		MoveVector move(path[n].xz(), path[n - 1].xz());
 		int components = (move.dx ? 1 : 0) + (move.dy ? 1 : 0) + (move.ddiag ? 1 : 0);
-		DASSERT(components == 1);
+		// a ladder climb (ladders.h) is a vertical segment
+		DASSERT(components == 1 || (components == 0 && path[n].y != path[n - 1].y));
 	}
 #endif
 }
@@ -63,6 +65,25 @@ bool Path::follow(PathPos &path_pos, float step) const {
 	}
 
 	return false;
+}
+
+bool Path::isClimb(const PathPos &path_pos) const {
+	int n = path_pos.node_id;
+	return n >= 0 && n + 1 < (int)m_nodes.size() && isClimbSegment(m_nodes[n], m_nodes[n + 1]);
+}
+
+bool Path::nearClimb(const PathPos &path_pos) const {
+	int n = path_pos.node_id;
+	for(int i = max(0, n - 2); i <= n + 2 && i + 1 < (int)m_nodes.size(); i++)
+		if(isClimbSegment(m_nodes[i], m_nodes[i + 1]))
+			return true;
+	return false;
+}
+
+int Path::climbDir(const PathPos &path_pos) const {
+	if(!isClimb(path_pos))
+		return 0;
+	return m_nodes[path_pos.node_id + 1].y > m_nodes[path_pos.node_id].y ? 1 : -1;
 }
 
 float3 Path::pos(const PathPos &path_pos) const {
