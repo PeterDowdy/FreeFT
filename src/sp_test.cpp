@@ -159,11 +159,17 @@ MapResult testMap(const string &map_name, int total_ticks) {
 			sp_mode->setTurnBasedOptions(g_tb_option, false);
 		bool saw_combat = false, saw_tb = false, saw_enemy_turn = false, back_to_ctb = false;
 
+		// The front end plays a requested movie at once; retail holds trigger actions until it
+		// has played (TriggerVM::actionsHeld), so the harness takes it here
+		string played_movie;
 		auto stepTicks = [&](int count) {
 			int n = std::min(count, std::max(0, total_ticks - ticks_done));
 			for(int i = 0; i < n; i++) {
 				world.simulate(dt);
 				ticks_done++;
+				if(sp_mode)
+					if(string m = sp_mode->triggerVM().consumePendingMovie(); !m.empty())
+						played_movie = m;
 				if(sp_mode && g_tb_option >= 0) {
 					bool tb = sp_mode->combatMode() == CombatMode::turn_based ||
 							  sp_mode->combatMode() == CombatMode::itb;
@@ -263,6 +269,8 @@ MapResult testMap(const string &map_name, int total_ticks) {
 		// Scripted "Play Bink Movie" requests must resolve to a movie file (catalogue §6.13)
 		if(auto *sp = dynamic_cast<SinglePlayerMode *>(world.gameMode())) {
 			string movie = sp->triggerVM().consumePendingMovie();
+			if(movie.empty())
+				movie = played_movie;
 			if(!movie.empty()) {
 				// Reported, not failed: tut2a-c.bik need a re-run of `convert` to be present
 				for(const auto &name : retail_media::splitMoviePlaylist(movie)) {
@@ -1161,6 +1169,7 @@ int testMissionEnding(const string &map_name) {
 		for(int i = 0; i < int(secs * 60.0); i++) {
 			world->simulate(1.0 / 60.0);
 			sp->tick(1.0 / 60.0);
+			sp->triggerVM().consumePendingMovie(); // the front end plays it
 			if(sp->consumeSpeechTag() == "OPEN_WORLD_MAP" && is_bunker)
 				world_map_exit = true;
 			auto keep = [](Entity *e) {

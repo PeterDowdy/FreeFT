@@ -2479,6 +2479,30 @@ static void testUi8RetailBitmapFont() {
 	CHECK(!makeRetailBitmapFont(std::move(blank)));
 	g_passed++; printf("  PASS\n"); }
 
+static void testRules8NaturalHealInjuries() {
+	printf("testRules8NaturalHealInjuries\n");
+	using A = Actor;
+	int all = A::injury_winded | A::injury_concussed | A::injury_blinded | A::injury_arms |
+			  A::injury_legs;
+	// t <= 0.5: nothing
+	CHECK(A::naturalHealInjuries(all, 0.5, false, 1, 10, 0.0f) == all);
+	// slots 1/2/6 (Winded, Concussed) always; the roll u < IN*0.01 fails here
+	CHECK(A::naturalHealInjuries(all, 1.0, false, 1, 5, 0.9f) ==
+		  (all & ~(A::injury_winded | A::injury_concussed)));
+	// roll passes: one more slot in order 3 (blind), 4 (R arm), 5 (L arm), 7 (L leg), 8 (R leg)
+	CHECK(A::naturalHealInjuries(all, 1.0, false, 1, 5, 0.01f) ==
+		  (A::injury_arms | A::injury_legs));
+	CHECK(A::naturalHealInjuries(A::injury_legs, 1.0, false, 1, 5, 0.01f) == A::injury_right_leg);
+	// Cancerous Growth: no roll; t just above 1 heals two slots (quirk)
+	CHECK(A::naturalHealInjuries(A::injury_arms | A::injury_legs, 1.02, true, 1, 1, 0.99f) ==
+		  A::injury_legs);
+	CHECK(A::naturalHealInjuries(A::injury_arms, 1.0, true, 1, 1, 0.99f) == A::injury_left_arm);
+	// healRate * t > 1000 also heals
+	CHECK(A::naturalHealInjuries(A::injury_blinded, 1.0, false, 1001, 1, 0.99f) == 0);
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2526,6 +2550,7 @@ int main() {
 	testWorld7WorldMapAndVehicles();
 	testCombat7RetailTerms();
 	testUi8RetailBitmapFont();
+	testRules8NaturalHealInjuries();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

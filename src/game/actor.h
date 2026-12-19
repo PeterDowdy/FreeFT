@@ -187,6 +187,19 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	int injuries() const;
 	void addInjuries(int bits);
 	void clearInjuries();
+	// Clears only the given injury bits (keeps the PC's crippled_arm / crippled_leg in step)
+	void healInjuries(int bits);
+	// Retail natural heal of injuries (Actor 0x57c770, at 0x57c81e..0x57ca53). Injury slots are
+	// bytes actor+0xfb2+i: 1 and 6 Winded (both read by vfunc 0x440), 2 Concussed (0x448),
+	// 3 Blind (0x43c), 4 right arm (0x434), 5 left arm (0x438), 7 left leg (0x430), 8 right
+	// leg (0x42c). With t = elapsed / period (> 0.5): slots 1, 2 and 6 are always cleared. Then,
+	// if the unit has Cancerous Growth (perk 88, stats+0x2ad), or healRate * t > 1000, or
+	// u < IN * 0.01 (u = rand15 / 32768), the lowest injured slots are healed: one without
+	// Cancerous Growth, else while t > 0 (t -= 1 per slot; t just above 1 heals two, quirk).
+	// Returns the remaining bits.
+	static int naturalHealInjuries(int bits, double t, bool cancerous_growth, int heal_rate,
+								   int intelligence, float u);
+	void naturalHealInjuries(int intelligence, int heal_rate, bool cancerous_growth, double t);
 	// "If both legs have been crippled, you cannot walk" (stat.txt desc_cripRLeg): Immobile
 	bool isImmobile() const { return (injuries() & injury_legs) == injury_legs; }
 	// "If both arms have been crippled, you cannot attack with weapons" (stat.txt desc_cripRArm)

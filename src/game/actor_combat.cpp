@@ -225,6 +225,50 @@ void Actor::addInjuries(int bits) {
 	m_injuries |= bits;
 }
 
+void Actor::healInjuries(int bits) {
+	m_injuries &= ~bits;
+	if(auto *sp = SinglePlayerMode::activeInstance())
+		if(SoldierRPG *rpg = sp->soldierRPGForEntity(ref())) {
+			int left = injuries() & ~bits;
+			rpg->injuries = left;
+			rpg->crippled_arm = (left & injury_arms) != 0;
+			rpg->crippled_leg = (left & injury_legs) != 0;
+		}
+}
+
+int Actor::naturalHealInjuries(int bits, double t, bool cancerous_growth, int heal_rate,
+							   int intelligence, float u) {
+	if(t <= 0.5)
+		return bits;
+	bits &= ~(injury_winded | injury_concussed);
+	bool heal = cancerous_growth || double(heal_rate) * t > 1000.0 ||
+				double(intelligence) * 0.01 > double(u);
+	if(!heal)
+		return bits;
+	if(!cancerous_growth)
+		t = 1.0;
+	// Slot order 3, 4, 5, 7, 8 (1, 2 and 6 are already clear)
+	static const int order[] = {injury_blinded, injury_right_arm, injury_left_arm, injury_left_leg,
+								injury_right_leg};
+	for(int bit : order)
+		if((bits & bit) && t > 0.0) {
+			bits &= ~bit;
+			t -= 1.0;
+		}
+	return bits;
+}
+
+void Actor::naturalHealInjuries(int intelligence, int heal_rate, bool cancerous_growth, double t) {
+	int bits = injuries();
+	if(!bits)
+		return;
+	// 0x57c91f: (seed >> 16) & 0x7fff scaled by 1/32768
+	float u = float(std::rand() & 0x7fff) * (1.0f / 32768.0f);
+	int left = naturalHealInjuries(bits, t, cancerous_growth, heal_rate, intelligence, u);
+	if(left != bits)
+		healInjuries(bits & ~left);
+}
+
 void Actor::clearInjuries() {
 	m_injuries = 0;
 	if(auto *sp = SinglePlayerMode::activeInstance())

@@ -222,6 +222,7 @@ struct WorldDeltaState {
 	vector<int3> dead_actor_positions;
 	vector<int3> open_door_positions;
 	vector<int> unlocked_containers;
+	vector<int> xpflag_entities;
 	vector<ContainerDelta> container_deltas;
 	vector<int3> inactive_trigger_positions;
 	string trigger_vm_state;
@@ -470,6 +471,8 @@ class SinglePlayerMode : public GameMode {
 	// Retail Lockpick (BOS.exe 0x5ad3f0): 2 AP per attempt; success iff d100 <= min(skill -
 	// lock difficulty, 95); unlocks a locked door / container, locks an unlocked one.
 	string useLockpick(Actor *user, Entity *target);
+	// Retail xpflag test-and-set: returns the object's flag before setting it to 1
+	bool takeObjectXPFlag(EntityRef ref);
 	void endTurn();
 	void setCombatMode(CombatMode mode);
 	// Cycles the Turn Based preference Off (CTB) -> Individual -> Squad; while in combat the
@@ -754,6 +757,9 @@ class SinglePlayerMode : public GameMode {
 	string m_debrief_title;
 	vector<PatrolRoute> m_patrol_routes;
 	vector<PlacedMine> m_placed_mines;
+	// Retail per-object "xpflag" (entity+0x189): 0 for every map-placed object (Entity ctor
+	// 0x5e0963, no .mis stores it); entity indices whose flag is set
+	std::set<int> m_xpflag_entities;
 	SquadFormation m_squad_formation = SquadFormation::wedge;
 	SquadStance m_squad_stance = SquadStance::follow;
 };
