@@ -169,6 +169,13 @@ int mpCharacterValue(const CustomSoldierDef &s) {
 	return value + xp_term;
 }
 
+int retailActorPoints(const string &race, int xp, int items_value_base) {
+	CustomSoldierDef def;
+	def.race = race;
+	def.xp = xp;
+	return (mpCharacterValue(def) + max(0, items_value_base)) / 10;
+}
+
 int evaluatePointBuyCost(const CustomSoldierDef &s) {
 	// Retail character points = character value / 10 (Human 100 ... Robot 2000, plus the
 	// level term); the retail items (s.items) are priced by mpSoldierCost()

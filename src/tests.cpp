@@ -18,6 +18,7 @@
 #include <fwk/gfx/font.h>
 #include <fwk/gfx/image.h>
 #include "sys/retail_messages.h"
+#include "sys/retail_markup.h"
 #include "sys/locale.h"
 #include "game/mission_minimap.h"
 #include "game/combat_rules.h"
@@ -3923,6 +3924,114 @@ static void testVeh12RetailDamageRamPlacement() {
 	CHECK(cells[20] == std::make_pair(20, -20)); // B01 Buggy push (+5, -5) = last of side 1
 	g_passed++; printf("  PASS\n"); }
 
+// polish12: mission clock (0x4fc10b / 0x5074ee / 0x6adb60), light fade (0x4f24e0), Light
+// entity end of a one-shot intensity string (0x59cb40 -> 0x59c7c0), IntensityPos, tags
+static void testPolish12ClockAndLights() {
+	printf("Test: polish12 mission clock, light fade, one-shot intensity, light tags\n");
+	using namespace game;
+	// Turn-based: trunc(7 / groups x 1000) raw per turn pass, x3 on the calendar
+	CHECK(retailTurnPassClockRaw(1) == 7000);
+	CHECK(retailTurnPassClockRaw(2) == 3500);
+	CHECK(retailTurnPassClockRaw(3) == 2333);
+	CHECK(retailTurnPassClockRaw(0) == 0);
+	CHECK(retail_clock_calendar_scale * retailTurnPassClockRaw(1) == 21000); // 21 game s a round
+	// Campaign clock carry: ms -> minutes -> hours -> days
+	CampaignState cs;
+	cs.campaign_days = 1;
+	cs.campaign_hours = 23;
+	cs.campaign_minutes = 59;
+	cs.campaign_ms = 59000;
+	i64 before = retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes) +
+				 cs.campaign_ms;
+	addCampaignClockMs(cs, 3 * 1000); // one world second of real time
+	CHECK(cs.campaign_days == 2 && cs.campaign_hours == 0 && cs.campaign_minutes == 0 &&
+		  cs.campaign_ms == 2000);
+	CHECK(retailClockMs(cs.campaign_days, cs.campaign_hours, cs.campaign_minutes) +
+			  cs.campaign_ms - before ==
+		  3000);
+	addCampaignClockMs(cs, i64(25) * 3600000);
+	CHECK(cs.campaign_days == 3 && cs.campaign_hours == 1 && cs.campaign_minutes == 0);
+
+	// Fade (0x4f24e0): day -> dusk, steps of max(0.8, 1.5 x sum) x 0.01 along the difference
+	RetailTimeOfDay day = retailTimeOfDay(retailClockMs(3, 12, 0));
+	RetailTimeOfDay dusk;
+	dusk.flags = retail_tod_dusk;
+	dusk.ambient = float3(134, 115, 70) * (1.0f / 255.0f);
+	dusk.sun_factor = 0.45f;
+	RetailLightState st;
+	retailLightFadeStep(st, day); // first call: set at once
+	CHECK(st.valid && st.ambient == day.ambient && st.flags == day.flags);
+	float3 a0 = st.ambient;
+	retailLightFadeStep(st, dusk);
+	float step0 = max(0.8f, (a0.x + a0.y + a0.z) * 1.5f) * 0.01f;
+	CHECK(std::abs(distance(st.ambient, a0) - step0) < 1e-5f);
+	CHECK(st.flags == retail_tod_dusk); // the flags follow at once
+	CHECK(dot(st.ambient - a0, dusk.ambient - a0) > 0.0f);
+	int steps = 1;
+	while(st.ambient != dusk.ambient && steps < 1000) {
+		retailLightFadeStep(st, dusk);
+		steps++;
+	}
+	CHECK(steps > 10 && steps < 60 && st.ambient == dusk.ambient); // snaps when close
+	CHECK(distance(st.sun, dusk.ambient * 0.45f) < 1e-5f);
+	CHECK(std::abs(retail_light_update_seconds - 8.4) < 1e-9);
+
+	// One-shot intensity string: each letter for rate ms, then the light is removed
+	RetailPointLight l;
+	l.pos = float3(0, 0, 0);
+	l.radius = 40.0f;
+	l.color1 = float3(1, 1, 1);
+	l.intensity = "abc";
+	l.rate_ms = 100;
+	l.repeating = false;
+	CHECK(l.intensityIndex(0.05) == 0 && l.intensityIndex(0.25) == 2);
+	CHECK(!l.intensityIndex(0.35) && l.colorAt(float3(0, 0, 0), 0.35) == float3());
+	l.repeating = true;
+	CHECK(l.intensityIndex(0.35) == 0);
+	l.intensity_pos = 2; // "IntensityPos": first letter
+	CHECK(l.intensityIndex(0.05) == 2 && l.intensityIndex(0.15) == 0);
+	l.repeating = false;
+	CHECK(l.intensityIndex(0.05) == 2 && !l.intensityIndex(0.15));
+	// Tag and IntensityPos survive <retail_lighting>
+	l.tag = "light_generator_1";
+	RetailMapLighting map;
+	map.lights.push_back(l);
+	XmlDocument doc;
+	map.save(doc.addChild("retail_lighting"));
+	RetailMapLighting loaded;
+	loaded.load(doc.child("retail_lighting"));
+	CHECK(loaded.lights.size() == 1 && loaded.lights[0].tag == "light_generator_1" &&
+		  loaded.lights[0].intensity_pos == 2 && !loaded.lights[0].repeating);
+	g_passed++; printf("  PASS\n"); }
+
+// polish12: retail text-box tags (BOS.exe 0x720360) and their colours
+static void testPolish12MarkupColors() {
+	printf("Test: polish12 text-box colour tags (0x720360, 0x7087a0..)\n");
+	IColor box(60, 248, 0);
+	CHECK(retail_markup::tagColor("Cy", box) == IColor(255, 255, 0)); // r4_tut5
+	CHECK(retail_markup::tagColor("Cw", box) == IColor(255, 255, 255));
+	CHECK(retail_markup::tagColor("Cr", box) == IColor(255, 0, 0));
+	CHECK(retail_markup::tagColor("Cg", box) == IColor(0, 255, 0));
+	CHECK(retail_markup::tagColor("Cb", box) == IColor(0, 0, 255));
+	CHECK(retail_markup::tagColor("Cc", box) == IColor(0, 255, 255));
+	CHECK(retail_markup::tagColor("Cm", box) == IColor(255, 0, 255));
+	CHECK(retail_markup::tagColor("Ck", box) == IColor(0, 0, 0));
+	CHECK(retail_markup::tagColor("Co", box) == IColor(255, 127, 0));
+	CHECK(retail_markup::tagColor("Fg", box) == IColor(60, 248, 0));
+	CHECK(retail_markup::tagColor("Fy", box) == IColor(252, 252, 124));
+	CHECK(retail_markup::tagColor("C-", box) == box);
+	CHECK(!retail_markup::tagColor("Jc", box) && !retail_markup::tagColor("Cx", box));
+	string t = "a<Cy>b<Jc>c<img:x.zar>d<Cq>e";
+	CHECK(retail_markup::tagLength(t, 1) == 4 && retail_markup::tagLength(t, 6) == 4);
+	CHECK(retail_markup::tagLength(t, 11) == 11);
+	CHECK(retail_markup::tagLength(t, 23) == 0); // unknown tag: drawn as text
+	// Recruit VIEW points (r4_recruit3): Trevor, human, 1000 XP, bosLeather (ValueBase 450)
+	CHECK(retailActorPoints("human", 1000, 450) == 245);
+	CHECK(retailActorPoints("human", 0, 0) == 100);
+	// Rank insignia files (gui/rank/<id>.zar; ids 0x8a8f30 are the names without spaces)
+	CHECK(string(retail::rankName(game::retail::recruitRankIndex(1, 0, 0))) == "Initiate");
+	g_passed++; printf("  PASS\n"); }
+
 // mp11 (retail5 R5.6): with Custom Characters off a recruit keeps its own kit
 static void testMp11RecruitKit() {
 	printf("testMp11RecruitKit\n");
@@ -4016,6 +4125,8 @@ int main() {
 	testLight11RepairXpFlag();
 	testUi10RetailAmmoVariant();
 	testVeh12RetailDamageRamPlacement();
+	testPolish12ClockAndLights();
+	testPolish12MarkupColors();
 	testMp11RecruitKit();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);

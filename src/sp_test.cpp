@@ -478,6 +478,27 @@ static int testRetailHandsAndInstances(World &world, SinglePlayerMode &sp, Actor
 		check(ground && !ground->item().isBroken() && ground->item().xpFlag() &&
 				  rpg.xp > xp_before && msg.find("15") != string::npos,
 			  (string("Repair on a ground item: repaired in place, 15 XP (") + msg + ")").c_str());
+		// Ground items are in the world delta: the repaired item survives a mid-mission
+		// save / load (the delta replaces the map's ground items)
+		if(ground) {
+			float3 gpos = ground->pos();
+			sp.saveWorldDelta();
+			world.removeEntity(ground_ref);
+			Item fake = ground_item; // a broken copy that must be dropped by the restore
+			world.addNewEntity<ItemEntity>(gpos + float3(4, 0, 0), fake, 1);
+			sp.loadWorldDelta();
+			int found = 0, broken = 0;
+			for(int n = 0; n < world.entityCount(); n++)
+				if(auto *g = world.refEntity<ItemEntity>(n);
+				   g && g->item().id() == ground_item.id() && distance(g->pos(), gpos) < 8.0f) {
+					found++;
+					broken += g->item().isBroken() ? 1 : 0;
+					if(!g->item().xpFlag())
+						broken++;
+				}
+			check(found == 1 && broken == 0,
+				  "world delta: the repaired ground item is restored (repaired, xpflag)");
+		}
 		rpg.skills[int(SkillId::repair)] = old_repair;
 	}
 	return failures;
@@ -512,6 +533,27 @@ int testRetailItems(const string &map_name) {
 		actor = world.refEntity<Actor>(ref);
 	};
 	step(2);
+
+	// Mission clock (BOS.exe 0x4fc10b, 0x6adb60): real time runs the campaign clock at 3 game
+	// seconds per world second; the light colours follow it
+	{
+		i64 clock0 = sp->retailClock();
+		step(600); // 10 s of world time
+		i64 passed = sp->retailClock() - clock0;
+		check(passed >= 29800 && passed <= 30200,
+			  stdFormat("mission clock: 10 s of real time = 30 game s (%lld ms)", (long long)passed)
+				  .c_str());
+		check(world.retailLightState().valid, "the world's light colours are set");
+	}
+	// Recruit screen VIEW on a pool recruit (r4_recruit3): Trevor's sheet, 245 Pts., and no
+	// soldier entry is made for him
+	{
+		auto trevor = sp->recruitPreviewRPG("Trevor");
+		check(trevor && trevor->str == 9 && trevor->xp == 1000 &&
+				  sp->recruitPreviewPoints("Trevor") == 245 &&
+				  !SinglePlayerMode::campaignState().soldiers.count("Trevor"),
+			  "recruit VIEW: Trevor ST 9, 1000 XP, 245 Pts., not hired by viewing");
+	}
 
 	// Buffout: 1° STR +2 END +3 AGI +2 for 6 game hours
 	int str = rpg.str, end = rpg.end, agi = rpg.agi;

@@ -1104,6 +1104,10 @@ string TriggerVM::serializeState() const {
 		oss << "TO:" << escapeVmField(op.name) << ',' << escapeVmField(op.p1) << ','
 			<< escapeVmField(op.p2) << ',' << op.v;
 	}
+	for(const auto &[tag, on] : m_light_states) {
+		emitSep();
+		oss << "LS:" << escapeVmField(tag) << '=' << on;
+	}
 	for(const auto &[pos, st] : m_breakable_states) {
 		emitSep();
 		oss << "BK:" << pos[0] << ',' << pos[1] << ',' << pos[2] << ',' << st.first << ','
@@ -1126,6 +1130,7 @@ void TriggerVM::deserializeState(const string &data) {
 	m_debrief_lines.clear();
 	m_team_ops.clear();
 	m_breakable_states.clear();
+	m_light_states.clear();
 	m_pending_movie.clear();
 	m_fired_count = 0;
 	m_minimap_jammed = false;
@@ -1235,6 +1240,13 @@ void TriggerVM::deserializeState(const string &data) {
 				op.v = std::atoi(parts[3].c_str());
 				m_team_ops.push_back(std::move(op));
 			}
+		} else if(kind == "LS") {
+			size_t eq = payload.find('=');
+			if(eq != string::npos) {
+				string k = unescapeVmField(payload.substr(0, eq));
+				if(!k.empty())
+					m_light_states[std::move(k)] = std::atoi(payload.substr(eq + 1).c_str());
+			}
 		} else if(kind == "BK") {
 			auto parts = splitChar(payload, ',');
 			if(parts.size() >= 5) {
@@ -1325,6 +1337,8 @@ void TriggerVM::restoreBreakables(World &world) {
 
 void TriggerVM::reapplyTeamChanges(World &world, SinglePlayerMode *sp) {
 	restoreBreakables(world);
+	for(const auto &[tag, on] : m_light_states)
+		world.setRetailLightsOn(tag, on != 0);
 	auto ops = std::move(m_team_ops);
 	m_team_ops.clear();
 	for(const auto &op : ops)
@@ -1407,6 +1421,7 @@ void TriggerVM::loadForMap(ZStr map_name) {
 	m_ai_move_states.clear();
 	m_team_ops.clear();
 	m_breakable_states.clear();
+	m_light_states.clear();
 	m_pending_movie.clear();
 	m_ui_requests.clear();
 	m_leader_failure_started = false;
@@ -2509,6 +2524,9 @@ void TriggerVM::execAction(const TriggerOp &op, World &world, SinglePlayerMode &
 	}
 
 	if(lo == "set object script state") {
+		// Light entities with the tag: vfunc 0x7d4 = Light::setOn (0x59d430, +0x1d5)
+		if(!op.p1.empty() && world.setRetailLightsOn(op.p1, op.v != 0) > 0)
+			m_light_states[op.p1] = op.v != 0 ? 1 : 0;
 		// The action calls the entity's script-state setter (vfunc 0x7d4, 0x6830d6). A plain
 		// Switch (vtable 0x81ac64) inherits the empty base setter (0x50fd90), so its on flag
 		// (+0x1a6, read by Object Script State through 0x5bb620) only changes when a unit uses

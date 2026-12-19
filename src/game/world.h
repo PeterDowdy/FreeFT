@@ -47,6 +47,12 @@ class World {
 	const RetailMapLighting &retailLighting() const { return m_level.retail_lighting; }
 	void setRetailClock(i64 clock_ms) { m_retail_clock = clock_ms; }
 	Maybe<i64> retailClock() const { return m_retail_clock; }
+	// Faded colours (RetailLightState): the first call sets them at once (map start 0x4f2dc0),
+	// then a fade step every 120 frames (8.4 s) of the time passed in
+	void updateRetailLight(i64 clock_ms, double time_diff);
+	const RetailLightState &retailLightState() const { return m_retail_light; }
+	// "Set Object Script State" on Light entities (0x682fc0 -> 0x59d430): returns how many
+	int setRetailLightsOn(Str tag, bool on);
 
 	// Use safer versions (with EntityRef & ObjectRef)
 	Entity *refEntity(int index);
@@ -169,6 +175,8 @@ class World {
 	string m_map_name;
 	u32 m_level_checksum = 0;
 	Maybe<i64> m_retail_clock;
+	RetailLightState m_retail_light;
+	double m_retail_light_time = 0.0; // world time since the last fade step
 
 	double m_time_delta;
 	double m_current_time;

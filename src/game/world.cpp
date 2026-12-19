@@ -707,11 +707,57 @@ float retailLightAt(const World *world, const RetailMapLighting &lighting, i64 c
 	return retailLightLevel(tod, shadow, points);
 }
 
+float retailLightAt(const World *world, const RetailMapLighting &lighting,
+					const RetailLightState &state, const float3 &pos, double time) {
+	bool shadow = false;
+	if(world && length(lighting.sun_dir) > 0.0f) {
+		float3 from = pos - lighting.sun_dir * 240.0f, to = pos - lighting.sun_dir * 1.0f;
+		auto flags = Flags::wall_tile | Flags::object_tile | Flags::roof_tile;
+		shadow = !world->trace(Segment3F(from, to), FindFilter(flags)).empty();
+	}
+	float3 points;
+	bool lamps = state.lampsOn();
+	for(const auto &light : lighting.lights)
+		if(light.on || (light.night_only && lamps))
+			points += light.colorAt(pos, time);
+	return retailLightLevel(state, shadow, points);
+}
+
 float retailLightAt(const World &world, const Entity &entity, Maybe<i64> clock_ms) {
 	FBox box = entity.boundingBox();
 	float3 pos(box.center().x, box.y(), box.center().z);
+	// The world's faded colours once a game mode drives them (updateRetailLight)
+	if(world.retailLightState().valid)
+		return retailLightAt(&world, world.retailLighting(), world.retailLightState(), pos,
+							 world.currentTime());
 	i64 clock = clock_ms ? *clock_ms : world.retailClock().orElse(0);
 	return retailLightAt(&world, world.retailLighting(), clock, pos, world.currentTime());
+}
+
+void World::updateRetailLight(i64 clock_ms, double time_diff) {
+	const auto &lighting = m_level.retail_lighting;
+	if(!m_retail_light.valid) {
+		retailLightSet(m_retail_light, retailTimeOfDay(clock_ms, lighting.noDaylight()));
+		m_retail_light_time = 0.0;
+		return;
+	}
+	m_retail_light_time += max(0.0, time_diff);
+	while(m_retail_light_time >= retail_light_update_seconds) {
+		m_retail_light_time -= retail_light_update_seconds;
+		retailLightFadeStep(m_retail_light, retailTimeOfDay(clock_ms, lighting.noDaylight()));
+	}
+}
+
+int World::setRetailLightsOn(Str tag, bool on) {
+	int count = 0;
+	if(tag.empty())
+		return 0;
+	for(auto &light : m_level.retail_lighting.lights)
+		if(!light.tag.empty() && toLower(light.tag) == toLower(string(tag))) {
+			light.on = on;
+			count++;
+		}
+	return count;
 }
 
 }

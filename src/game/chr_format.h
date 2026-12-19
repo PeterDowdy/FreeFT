@@ -71,6 +71,10 @@ const char *specialStatShortName(int index);
 const char *skillName(int index);
 // Retail character value (BOS.exe 0x607e20, x10 the points): race base + level (XP) term
 int mpCharacterValue(const CustomSoldierDef &s);
+// Points of an actor (the "NNN Pts." under a portrait): trunc((character value 0x607e20 of the
+// race and XP + ValueBase of what it carries) / 10) (0x630a90 / 0x4d8230). r4_recruit3:
+// Trevor, human, 1000 XP, bosLeather (450) -> 245 Pts.
+int retailActorPoints(const string &race, int xp, int items_value_base);
 int evaluatePointBuyCost(const CustomSoldierDef &s);
 bool saveChrFile(const string &path, const CustomSoldierDef &s);
 bool loadChrFile(const string &path, CustomSoldierDef &out);
