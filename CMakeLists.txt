@@ -340,6 +340,7 @@ set(HEADERS_freeft_sys
     sys/aligned_allocator.h
     sys/config.h
     sys/data_sheet.h
+    sys/frame_capture.h
     sys/gfx_device.h
     sys/locale.h
     sys/retail_keys.h
@@ -348,6 +349,7 @@ set(HEADERS_freeft_sys
 set(SOURCES_freeft_sys
     sys/config.cpp
     sys/data_sheet.cpp
+    sys/frame_capture.cpp
     sys/gfx_device.cpp
     sys/locale.cpp
     sys/retail_keys.cpp
