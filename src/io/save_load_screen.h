@@ -43,7 +43,7 @@ class SaveLoadScreen {
 	void mouseDown(float2 pos, float2 vp_size);
 	void mouseUp();
 	void mouseMove(float2 pos, float2 vp_size);
-	void wheel(int delta);
+	void wheel(int notches, float2 pos);
 	void keyDown(int key);
 	void textChar(int ch);
 	void update(double time_diff);

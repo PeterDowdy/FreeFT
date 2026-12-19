@@ -3,6 +3,8 @@
 
 #include "io/save_load_screen.h"
 
+#include "game/retail_list_scroll.h"
+
 #include "res_manager.h"
 #include "sys/locale.h"
 
@@ -411,9 +413,15 @@ void SaveLoadScreen::mouseMove(float2 pos, float2 vp_size) {
 	scrollTo(int(t * maxScroll() + 0.5f));
 }
 
-void SaveLoadScreen::wheel(int delta) {
-	if(m_open && m_popup.kind == Popup::none && delta)
-		scrollTo(m_scroll + (delta > 0 ? -sl_arrow_step : sl_arrow_step));
+void SaveLoadScreen::wheel(int notches, float2 pos) {
+	// Retail WListBox wheel (0x6ce1d0, game/retail_list_scroll.h): 30 px per notch, only with
+	// the cursor over the list box (its scroll bar is part of it); WSaveLoad itself ignores it
+	if(!m_open || m_popup.kind != Popup::none || !notches)
+		return;
+	if(!slInRect(pos, px(sl_list_x0, sl_list_y0, sl_bar_x1, sl_list_y1)))
+		return;
+	m_scroll = retail_list::wheelScroll(m_scroll, notches, contentHeight(),
+										int(sl_list_y1 - sl_list_y0));
 }
 
 void SaveLoadScreen::update(double time_diff) {

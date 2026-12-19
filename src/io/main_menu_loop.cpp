@@ -2041,7 +2041,7 @@ class LoadSaveDialog : public ui::Window {
 			m_screen.mouseUp();
 		m_screen.mouseMove(mpos, vp);
 		if(state.mouseWheelMove())
-			m_screen.wheel(state.mouseWheelMove());
+			m_screen.wheel(state.mouseWheelMove(), mpos);
 		for(int key : {(int)InputKey::esc, (int)InputKey::enter, (int)InputKey::kp_enter,
 					   (int)InputKey::backspace})
 			if(state.isKeyDown(key))
