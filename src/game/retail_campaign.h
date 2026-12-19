@@ -44,6 +44,7 @@ struct ForceMember {
 	const char *armour;
 	int hit_points;
 	int xp_reward; // retail "XP Reward" (kill experience)
+	int endurance; // .ent Endurance (hit points per level-up 3 + EN / 2)
 };
 
 struct Force {
@@ -115,7 +116,10 @@ struct SpawnedUnit {
 	const ForceMember *member;
 	int level;
 };
-vector<SpawnedUnit> rollForceUnits(const Force &force, int rand_seed);
+// Retail force roll (BOS.exe 0x6adcb0): member count trunc(min + (max - min) x rand15 / 32768),
+// weighted member picks, level max(1, L + min(|L - P|, 6)) with P the main character's level
+// (retail_formulas.h).
+vector<SpawnedUnit> rollForceUnits(const Force &force, int rand_seed, int main_level = 10);
 const char *pickLandscape(int rand_value);
 
 // FreeFT actor proto for a retail sprite ("characters/RaiderMale"). Matches the actor and

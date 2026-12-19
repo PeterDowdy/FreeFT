@@ -259,9 +259,11 @@ struct CampaignState {
 	Difficulty difficulty = Difficulty::normal;
 	bool tough_guy = false;
 	std::map<string, int> global_vars;
+	// Retail clock (BOS.exe 0x6ad6a0): time 0 = 1 Jan 2197 06:29; campaign_days 1 = 1 Jan 2197
+	// (retailDate(campaign_days - 1)), 365-day years
 	int campaign_days = 1;
-	int campaign_hours = 8;
-	int campaign_minutes = 0; // retail clock runs in 20-minute world-map steps
+	int campaign_hours = 6;
+	int campaign_minutes = 29; // retail clock runs in 20-minute world-map steps
 	float world_map_return_x = -1.0f;
 	float world_map_return_y = -1.0f;
 	vector<string> seen_special_encounters;
@@ -331,13 +333,19 @@ class SinglePlayerMode : public GameMode {
 	SoldierRPG *soldierRPGForEntity(EntityRef ref);
 	const SoldierRPG *soldierRPGForEntity(EntityRef ref) const;
 	int soldierMaxHPForEntity(EntityRef ref) const;
+	// Adds rads (after resistance) to a squad member: Rad Child heals trunc(0.2 x rads) HP up to
+	// max HP (BOS.exe 0x57b630)
+	void addRadiation(Actor *actor, SoldierRPG &rpg, int amount);
 	float rpgDamageMultiplier(EntityRef ref, const Weapon &weapon, float rand01,
 							  bool &out_crit, bool allow_aimed = true) const;
 	float rpgDefenseMultiplier(EntityRef ref, DamageType dmg_type = DamageType::bullet) const;
 	// Retail difficulty factor f for an attack (combat_rules.h retailDifficultyFactor): damage
 	// x f, hit chance + trunc((f - 1) * 40); 1 unless squad <-> AI team.
 	float difficultyFactor(const Actor &attacker, const Actor &target) const;
-	float rpgSneakDetectionFactor(EntityRef ref) const;
+	// True while `target` is a sneaking squad member that `observer` does not spot (retail
+	// sneak detection, BOS.exe 0x5a2120)
+	bool sneakHidden(const Entity *observer, EntityRef target) const;
+	double worldTime() const;
 	static const vector<string> &availablePerks();
 	static const vector<string> &availableTraits();
 	bool canChoosePerk(const string &perk_name) const;
@@ -485,8 +493,8 @@ class SinglePlayerMode : public GameMode {
 	int turnBasedPreference() const { return m_tb_preference; }
 	bool fastTurnBased() const { return m_fast_tb; }
 	bool inCombat() const { return m_in_combat; }
-	// END CMBT (Manual p.18): ends combat if no hostile wants to continue, otherwise ends the
-	// current turn. Returns true if combat ended.
+	// END CMBT (Manual p.18): ends combat (retail never refuses; hostiles restart it only by
+	// attacking). Returns true if combat ended (false during the enemy turn).
 	bool requestEndCombat();
 	// True while any living hostile is engaged with the player side.
 	bool detectHostilities() const;

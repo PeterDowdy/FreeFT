@@ -1,0 +1,105 @@
+// Copyright (C) Krzysztof Jakubowski <nadult@fastmail.fm>
+// This file is part of FreeFT. See license.txt for details.
+
+#pragma once
+
+#include <string>
+
+// Retail Fallout Tactics 1.27 formulas read from BOS.exe (status/bin4.md), as pure functions so
+// they can be unit tested. Addresses are BOS.exe virtual addresses.
+
+namespace game {
+
+// Stunt Man (perk 68): Actor::ApplyImpact 0x54bb78..0x54bc7b scales an "explode" impact by 0.75.
+constexpr float retail_stunt_man_mult = 0.75f;
+
+// Knockover special damage (0x61a0b3): chance % = 100 x mode "KnockOver Multiplier" (default 1)
+// x target "Knock Down Chance" (ESH actor+0xfae, default 0.1), against rand(0..100).
+constexpr float retail_default_knock_down_chance = 0.1f;
+float retailKnockoverChance(float mode_mult, float target_chance);
+
+// Stun special damage (0x61a1b8 -> 0x551960): no roll; the stun end moves to
+// max(stun end, now) + damage x 1000 ms, so stuns stack. Returns the remaining stun seconds
+// after the hit, given the remaining seconds before it.
+float retailStunAfterHit(float remaining_seconds, float damage);
+
+// Area attack (0x613836..0x6139ad): falloff = clamp(1.2 - d / R, 0.75, 1.2) with d the 3-D
+// distance from the blast point to the entity (min 0.2) and R the weapon's blast radius.
+float retailBlastFalloff(float distance, float radius);
+// Per-entity hit roll of an area attack: margin = hit chance - rand(0..100); below -50 no
+// damage, -50..0 x (margin + 75) / 100, above 0 full damage.
+float retailBlastHitMult(int margin);
+
+// Sneak detection (0x5a2120): deterministic, no roll. Distances in retail tiles.
+struct SneakDetectParams {
+	int sneak = 0;				 // sneaker's Sneak skill; <= 0 always fails
+	bool ghost = false;			 // Ghost perk (x1.2 when light < 0.6)
+	int posture = 0;			 // 0 stand (x1), 1 crouch (x0.8), 2 prone (x0.6)
+	bool running = false;		 // "Run" fails at once without Silent Running
+	bool silent_running = false; //
+	bool walking = false;		 // "Walk" x1.5
+	float light = 1.0f;			 // light level L at the sneaker (0..1); factor (L + 0.5) x 2/3
+	int observer_per = 5;		 // observer's Perception
+	bool death_sense = false;	 // observer's Death Sense (x1.25 PE)
+	int observer_sneak = 0;		 // observer's Sneak skill
+	float facing_angle = 0.0f;	 // degrees between the observer's facing and the sneaker
+	bool burrowed = false;		 // burrowed observers notice only within 10 tiles
+	bool multiplayer = false;	 // x2 in MP (world+0x7c9)
+};
+constexpr float retail_sneak_observer_range = 60.0f; // tiles (0x4e3fd0)
+constexpr float retail_sneak_burrowed_range = 10.0f; // tiles (0x5a2a86)
+// Detection range R in tiles; < 0 when the sneak fails outright (detected at any range).
+float retailSneakDetectRange(const SneakDetectParams &);
+// True when the observer spots the sneaker at distance d (tiles, to the bbox edge).
+bool retailSneakDetected(const SneakDetectParams &, float distance);
+
+// Taunts (Controller vfunc 0x238 = 0x52ac10). Only Advance (0x51abce), Flee (0x51b787) and,
+// after an attack (0x54e101), Attack (attacker, damage > 0) / Missed (target) are raised.
+enum class RetailTaunt { advance, attack, missed, flee };
+float retailTauntBaseChance(RetailTaunt);
+// chance = clamp(p x 0.5 x (now - last taunt - 2 s), 0, 1), x 0.25 if the same unit taunted last
+// (per controller); p >= 1 always taunts.
+float retailTauntChance(float base, double seconds_since_last, bool same_unit);
+
+// Radiation special damage (0x619f9d -> vfunc 0x5e0 = 0x57b4c0): rad points = impact damage,
+// minus amount x trunc(resist / 100), so resistance only matters at 100 or more (quirk kept).
+int retailRadImpactPoints(int damage, int rad_resist);
+// Rad Child (0x57b630): rads added (after resist) heal trunc(0.2 x amount) HP, capped at max HP.
+int retailRadChildHeal(int rads_added);
+// Rabid (trait 22, 0x54daec): a kill gives min(2 + victim level / 3, 10) AP, unrounded.
+float retailRabidKillAP(int victim_level);
+
+// Random-encounter force member level (0x6ade4d..0x6adeb9): max(1, L + min(|L - P|, 6)), L the
+// force line level, P the main character's level. The code takes abs() before the clamp(-3, 6),
+// so a member is never below L (quirk kept).
+int retailForceMemberLevel(int line_level, int main_level);
+// Force member count (0x6add62..0x6add88): trunc(min + (max - min) x rand15 / 32768); max is
+// reached only when min == max (quirk kept). rand15 in 0..32767.
+int retailForceMemberCount(int min_units, int max_units, int rand15);
+
+// Type-2 ("long") skill AP in TB / CTB (0x548776, 0x5705f4..0x57067d, 0x55ec61): the cost is
+// pre-paid when the action starts but the pending cost is not cleared, so the skill takes it
+// again when it fires: AP >= cost leaves max(0, AP - 2 x cost) (quirk kept). With fewer AP the
+// action still runs and takes all AP (FINDINGS R3.7: "USE ON 10AP" with 9 AP).
+float retailLongSkillAPAfter(float ap, float cost);
+
+// Floating text lifetime (0x4a04a3..0x4a050e): clamp(400 ms x length, 1000, 6000) ms.
+float retailFloatingTextSeconds(int text_length);
+
+// Campaign calendar (0x6ad6a0 / 0x6ada90): time 0 = 1 Jan 2197 06:29, 365-day years (no leap
+// years). `day_index` counts days from the start (0 = 1 Jan 2197).
+struct RetailDate {
+	int day;   // 1..31
+	int month; // 1..12
+	int year;  // 2197..
+};
+RetailDate retailDate(int day_index);
+// World-map month image index (months/%02d): clamp(month, 0, 11), so December shows NOV (the
+// archive has months/01..12; quirk kept).
+int retailMonthImageIndex(int month);
+const char *retailMonthAbbrev(int month); // "JAN".."DEC" (1-based month)
+constexpr int retail_start_hour = 6, retail_start_minute = 29;
+// "Jan 1 2197" (locale misc.txt month_abbrev_N, 1-based; save list 0x6b50bf adds ". 06:51")
+std::string retailDateText(int day_index);
+
+}

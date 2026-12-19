@@ -6,6 +6,8 @@
 #include "game/ammo.h"
 #include "game/orders/get_hit.h"
 #include "game/single_player_mode.h"
+#include "game/character_rules.h"
+#include "game/retail_formulas.h"
 
 namespace game {
 
@@ -57,6 +59,7 @@ void Impact::applyDamage() {
 	DamageType damage_type = m_proto.damage_type;
 	SpecialDamage special_damage = SpecialDamage::none;
 	float armour_mult = 1.0f;
+	float knockover_mult = 1.0f; // attack mode "KnockOver Multiplier" (mode+0x32)
 	if(source && source->typeId() == EntityId::actor) {
 		const auto &inventory = static_cast<const Actor *>(source)->inventory();
 		const Weapon weapon = static_cast<const Actor *>(source)->attackWeapon();
@@ -71,6 +74,13 @@ void Impact::applyDamage() {
 		// Retail: weapon base / special damage type, overridden by the loaded ammo's;
 		// ammo variant armour multiplier scales the target's DT & DR.
 		if(matches_impact) {
+			const WeaponMode *wmode = nullptr;
+			if(const AttackMode *mode = static_cast<const Actor *>(source)->currentAttackMode())
+				wmode = wp.findMode(*mode);
+			if(!wmode && !wp.modes.empty())
+				wmode = &wp.modes.front();
+			if(wmode)
+				knockover_mult = wmode->knockover_mult;
 			if(wp.damage_type)
 				damage_type = *wp.damage_type;
 			special_damage = wp.special_damage;
@@ -114,7 +124,8 @@ void Impact::applyDamage() {
 		else
 			ent->onImpact(damage_type, dmg, force, m_source);
 		if(special_damage != SpecialDamage::none && ent->typeId() == EntityId::actor)
-			applySpecialDamage(static_cast<Actor *>(ent), special_damage, dmg, force);
+			applySpecialDamage(static_cast<Actor *>(ent), special_damage, dmg, force,
+							   knockover_mult);
 	};
 
 	if(m_proto.type == ImpactType::area || m_proto.type == ImpactType::area_safe) {
@@ -134,9 +145,25 @@ void Impact::applyDamage() {
 			float strength =
 				(dist < 0.0f || dist >= 1.0f) ? 0.0f : (1.0f - dist) * (1.0f - dist);
 
+			// Retail area attack (0x613836..0x6139ad): damage x clamp(1.2 - d / R, 0.75, 1.2), d
+			// the 3-D distance from the blast point to the entity origin; each entity gets its own
+			// hit roll (margin = hit chance - rand(0..100)); Hit the Deck x 0.5 is applied on
+			// impact (rpgDefenseMultiplier). `strength` only scales the push.
+			float falloff = retailBlastFalloff(distance(center, entity->pos()), m_proto.range);
+			if(strength > 0.0f && source && source->typeId() == EntityId::actor &&
+			   source != entity) {
+				const Actor *attacker = static_cast<const Actor *>(source);
+				int chance = int(attacker->retailHitChance(attacker->attackWeapon(), entity, false,
+														   0) * 100.0f + 0.5f);
+				int margin = chance - int(random() * 100.0f);
+				falloff *= retailBlastHitMult(margin);
+				if(falloff <= 0.0f)
+					continue;
+			}
+
 			if(strength > 0.0f) {
 				if(distance(center, entity->boundingBox().center()) < big_epsilon) {
-					deliver_impact(entity, strength * m_proto.damage * m_damage_mod, float3());
+					deliver_impact(entity, falloff * m_proto.damage * m_damage_mod, float3());
 				} else {
 					float3 los_origin = center + float3(0.0f, 0.25f, 0.0f);
 					Segment3F segment(los_origin, entity->boundingBox().center());
@@ -146,7 +173,7 @@ void Impact::applyDamage() {
 						//printf("dist: %f | damage: %f  | force: %f\n", dist, m_proto.damage * m_damage_mod * strength, m_proto.force * strength);
 						auto ray = *segment.asRay();
 						float3 force = ray.dir() * m_proto.force * strength * m_damage_mod;
-						deliver_impact(entity, strength * m_proto.damage * m_damage_mod, force);
+						deliver_impact(entity, falloff * m_proto.damage * m_damage_mod, force);
 					}
 				}
 			}
@@ -168,21 +195,32 @@ void Impact::applyDamage() {
 	}
 }
 
+// Retail "Knock Down Chance" (ESH actor+0xfae, default 0.1). Turrets, General Barnaky and the
+// mission 10 SM test subject have 0 (turrets are not FreeFT actors; the test subject has no
+// FreeFT actor).
+static float knockDownChance(const Actor &target) {
+	if(target.proto().id == "cyborg_general")
+		return 0.0f;
+	return retail_default_knock_down_chance;
+}
+
 void Impact::applySpecialDamage(Actor *target, SpecialDamage special, float damage,
-								const float3 &force) {
+								const float3 &force, float knockover_mult) {
 	if(target->isDead() || target->isDying())
 		return;
 
-	// Retail special damage (weapon "Default Special Damage Type" / ammo "Special Damage Type").
-	// The retail chance/magnitude formulas are unknown: knockover always knocks the target down,
-	// stun gives the Stunned status, poison / radiation add the rolled damage as poison / rad points.
+	// Retail special damage (weapon "Default Special Damage Type" / ammo "Special Damage Type"),
+	// dispatcher 0x619cb0 on every impact.
 	switch(special) {
 	case SpecialDamage::stun:
-		// Retail Stunned status (stat.txt: "effects Perception and Agility", log_stunned).
-		// Duration UNDOCUMENTED: 10 s.
-		target->applyStun(10.0f);
+		// 0x61a1b8 -> 0x551960: no roll; stun end = max(stun end, now) + damage x 1000 ms
+		target->applyStun(damage);
 		break;
 	case SpecialDamage::knockover: {
+		// 0x61a0b3: chance % = 100 x mode KnockOver Multiplier x target Knock Down Chance
+		float chance = retailKnockoverChance(knockover_mult, knockDownChance(*target));
+		if(chance <= 0.0f || float(std::rand() & 0x7fff) * (100.0f / 32768.0f) >= chance)
+			break;
 		float3 dir(force.x, 0.0f, force.z);
 		float len = length(dir);
 		float mag = 7.0f;
@@ -198,7 +236,8 @@ void Impact::applySpecialDamage(Actor *target, SpecialDamage special, float dama
 				if(special == SpecialDamage::poison)
 					rpg->poison += max(1, int(damage));
 				else
-					rpg->radiation += max(1, int(damage));
+					sp->addRadiation(target, *rpg, retailRadImpactPoints(int(damage),
+										retailDerivedStats(*rpg).rad_resist));
 			}
 		break;
 	default:

@@ -117,11 +117,7 @@ static bool isStealthHidden(const World &world, const ThinkingEntity &observer, 
 	const Actor *target_actor = const_cast<World &>(world).refEntity<Actor>(target);
 	if(!target_actor || target_actor->factionId() == observer.factionId())
 		return false;
-	float sneak_factor = sp->rpgSneakDetectionFactor(target);
-	if(sneak_factor >= 1.0f)
-		return false;
-	float d = distance(observer.boundingBox(), target_actor->boundingBox());
-	return d > 36.0f * sneak_factor;
+	return sp->sneakHidden(&observer, target);
 }
 
 bool selectBlockedAlternateTarget(const World &world, ThinkingEntity &entity,
