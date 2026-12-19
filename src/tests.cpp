@@ -2259,6 +2259,56 @@ static void testFinalMpCharCreateRules() {
 	}
 	g_passed++; printf("  PASS\n"); }
 
+// world7: bos.cam cells, specials / Explorer, landscape pick, terrain T, vehicle broken rule
+static void testWorld7WorldMapAndVehicles() {
+	printf("testWorld7WorldMapAndVehicles\n");
+	// Specials (0x6bad60): r = rand15 % min(sumW, 100); acc += w / 10 * F, F = 0.004 * S * 100
+	// (1.5 with Explorer); the first with acc > r fires
+	vector<Pair<int>> specials = {{3, 40}};
+	CHECK(retailSpecialRoll(specials, 0, 1.0f, false) == 3);	 // acc 1.6 > 0
+	CHECK(retailSpecialRoll(specials, 1, 1.0f, false) == 3);	 // r 1 < 1.6
+	CHECK(retailSpecialRoll(specials, 2, 1.0f, false) == -1);	 // r 2 > 1.6
+	CHECK(retailSpecialRoll(specials, 5, 1.0f, true) == 3);		 // Explorer: 6 > 5
+	CHECK(retailSpecialRoll(specials, 6, 1.0f, true) == -1);
+	CHECK(retailSpecialRoll({}, 0, 1.0f, true) == -1);
+	// Landscape pick (0x6bab20): r == 0 picks index 0 whatever the weights (quirk)
+	vector<Pair<int>> lands = {{4, 10}, {7, 30}};
+	CHECK(retailLandscapePick(lands, 42, 0) == 0);
+	CHECK(retailLandscapePick(lands, 42, 5) == 4);
+	CHECK(retailLandscapePick(lands, 42, 10) == 4);
+	CHECK(retailLandscapePick(lands, 42, 11) == 7);
+	// Forces: r = rand15 % sumW, first running sum > r
+	vector<Pair<int>> forces = {{0, 50}, {9, 50}};
+	auto all = [](int) { return true; };
+	CHECK(retailForcePick(forces, 49, all) == 0);
+	CHECK(retailForcePick(forces, 50, all) == 9);
+	CHECK(retailForcePick(forces, 10, [](int i) { return i == 9; }) == 9);
+	// Cells: column-major grid, 75 px per cell
+	RetailWorldData data;
+	CHECK(data.loadCells("grid 4 3 75\n1 2 F 5:20 S 0:40 L 3:10\n"));
+	const RetailWorldCell *cell = data.cell(float2(80.0f, 160.0f));
+	CHECK(cell && cell->forces.size() == 1 && cell->forces[0].first == 5 &&
+		  cell->forces[0].second == 20 && cell->specials.size() == 1 &&
+		  cell->landscapes[0].first == 3);
+	CHECK(data.cell(float2(10.0f, 10.0f)) && data.cell(float2(10.0f, 10.0f))->forces.empty());
+	CHECK(!data.cell(float2(400.0f, 10.0f)));
+	// Terrain T: pixel at half resolution / 255; 1 off the map
+	CHECK_NEAR(data.terrain(float2(5.0f, 5.0f)), 1.0f, 1e-6f);
+	data.setTerrain(int2(2, 2), {255, 0, 51, 255});
+	CHECK_NEAR(data.terrain(float2(2.0f, 0.0f)), 0.0f, 1e-6f);
+	CHECK_NEAR(data.terrain(float2(0.0f, 2.0f)), 0.2f, 1e-6f);
+	CHECK(data.terrain(float2(2.0f, 0.0f)) < retail_wm_impassable_terrain);
+	// Speed factor S = V * T * 1.75 (* 1.25 Pathfinder)
+	CHECK_NEAR(retailWorldMapSpeedFactor(1.0f, false, 0.5f), 0.875f, 1e-6f);
+	CHECK_NEAR(retailWorldMapSpeedFactor(2.0f, true, 1.0f), 4.375f, 1e-5f);
+	// Vehicle broken (0x588d00): flag, or HP < 20% of max (mission19 tank: 60 / 500)
+	CHECK(retail::vehicleBroken(60, 500, false));
+	CHECK(!retail::vehicleBroken(100, 500, false));
+	CHECK(retail::vehicleBroken(500, 500, true));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -2298,6 +2348,7 @@ int main() {
 	testRules6RetailRound3();
 	testFinalVehicleRepair();
 	testFinalMpCharCreateRules();
+	testWorld7WorldMapAndVehicles();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;
