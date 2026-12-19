@@ -968,10 +968,12 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 		const Item &item = inv.handItem(hand);
 		if(item.isDummy())
 			return true; // natural weapon (punch)
-		// FreeFT has no CanUseItem requirements (vfunc 0x570) for items already in a hand; a
-		// non-weapon in hand is left alone
+		// a non-weapon in hand is left alone
 		if(item.type() != ItemType::weapon)
 			return true;
+		// CanUseItem (vfunc 0x570): ST requirement, broken, the arm of that hand
+		if(actor.retailCanUse(item, hand) != RetailUseReason::ok)
+			return false;
 		Weapon w(item);
 		return !w.needAmmo() || inv.handAmmo(hand).count > 0 || spareAmmo(w) > 0;
 	};
@@ -1006,8 +1008,9 @@ bool ActorBrain::evaluateWeapons(Actor &actor, const Actor &target, bool budgete
 	int best = -1, best_chance = 0;
 	EntityRef best_ground;
 	auto consider = [&](const Item &item) {
-		if(item.type() != ItemType::weapon || !actor.canEquipItem(item))
-			return false;
+		if(item.type() != ItemType::weapon ||
+		   actor.retailCanUse(item, RetailUseParams::not_held) != RetailUseReason::ok)
+			return false; // 0x521f90 -> CanUseItem (vfunc 0x570)
 		Weapon w(item);
 		if(w.needAmmo() && spareAmmo(w) == 0)
 			return false; // 0x521f90 flag 0x8000000

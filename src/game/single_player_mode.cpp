@@ -2271,6 +2271,29 @@ EntityRef SinglePlayerMode::vehicleTargetOf(EntityRef ref) const {
 	return EntityRef();
 }
 
+void SinglePlayerMode::retailAlignmentEvent(EntityRef squad_ref, EntityRef unit_ref, int amount,
+											bool only_if_friendly) {
+	const auto &rel = m_world.factions();
+	if(!rel.isValid() || !isValidIndex(findPC(squad_ref)) || isValidIndex(findPC(unit_ref)))
+		return;
+	const Actor *unit = m_world.refEntity<Actor>(unit_ref);
+	// An AI player's unit (+0x163 valid, player state 1); not a Brain Jar (vfunc 0x12c)
+	if(!unit || unit->factionId() == neutral_faction_id ||
+	   unit->sprite().resourceName().find("BrainJar") != string::npos)
+		return;
+	Maybe<int> team = unit->retailTeam() >= 0 ? Maybe<int>(unit->retailTeam()) :
+					  unit->factionId() != 0	? rel.teamOf(unit->factionId()) :
+												  Maybe<int>();
+	if(!team || *team >= rel.teamCount() || *team == rel.squadTeam())
+		return;
+	int alignment = rel.alignmentTowards(*team, rel.squadTeam());
+	if(only_if_friendly && alignment <= 0)
+		return;
+	int value = retailAlignmentChange(alignment, amount);
+	if(value != alignment)
+		m_world.setTeamAlignment(*team, rel.squadTeam(), value, true);
+}
+
 bool SinglePlayerMode::isNight() const {
 	// Retail lighting is per mission; FreeFT uses the campaign clock (20:00-06:00, UNDOCUMENTED,
 	// same window as Night Vision).
@@ -8117,11 +8140,27 @@ void SinglePlayerMode::tick(double time_diff) {
 			continue;
 		// Retail Actor death (0x54cf60..0x54d06f): a squad kill of a unit whose team is not
 		// hostile to the squad (own side or neutral) costs the main character 100 reputation
-		// if it was the killer's target, else 10.
-		if(actor->factionId() == 0 || actor->factionId() <= FactionRelations::neutralFactionId(0)) {
+		// if it was the killer's target, else 10. Retail reads the base matrix (world+0x520),
+		// so in-game alignment changes (0x502200, e.g. the damage that killed it) do not count.
+		bool not_hostile =
+			actor->factionId() == 0 || actor->factionId() <= FactionRelations::neutralFactionId(0);
+		if(const auto &rel = m_world.factions(); rel.isValid() && actor->retailTeam() >= 0 &&
+												 actor->retailTeam() < rel.teamCount())
+			not_hostile = actor->retailTeam() == rel.squadTeam() ||
+						  rel.baseAlignment(actor->retailTeam(), rel.squadTeam()) >= 0;
+		if(not_hostile) {
 			const Actor *killer_actor = m_world.refEntity<Actor>(killer);
 			campaignState().karma -=
 				killer_actor && killer_actor->isAttacking(actor->ref()) ? 100 : 10;
+		}
+		// Retail Actor death 0x54d077..0x54d1a5 -> 0x502200 (after the karma): the victim's team alignment
+		// towards the squad drops by 4 if it was the killer's attack target, else by 2
+		{
+			const Actor *killer_actor = m_world.refEntity<Actor>(killer);
+			retailAlignmentEvent(killer, actor->ref(),
+								 killer_actor && killer_actor->isAttacking(actor->ref()) ?
+									 retail_alignment_kill_target :
+									 retail_alignment_kill_other);
 		}
 		// Squadmates count too (retail: "Gained 1 experience points." for killing one): a PC's
 		// XP Reward is the default 1 floor, scaled by its own level

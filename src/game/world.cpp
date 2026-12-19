@@ -659,11 +659,11 @@ void World::driftTeamAlignment(double time_diff) {
 	auto &relations = m_level.entity_map.factions();
 	if(!relations.isValid() || time_diff <= 0.0)
 		return;
-	m_alignment_drift_time += time_diff;
-	if(m_alignment_drift_time < FactionRelations::retail_alignment_drift_interval)
+	double time = relations.driftTime() + time_diff;
+	relations.setDriftTime(time < FactionRelations::retail_alignment_drift_interval ? time : 0.0);
+	if(time < FactionRelations::retail_alignment_drift_interval)
 		return;
 	// one step per call, like retail (the next due time is now + interval)
-	m_alignment_drift_time = 0.0;
 	if(relations.driftTowardsBase())
 		for(int n = 0; n < m_entity_map.size(); n++)
 			if(auto *entity = dynamic_cast<ThinkingEntity *>(m_entity_map[n].ptr))

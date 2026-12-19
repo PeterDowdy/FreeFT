@@ -383,6 +383,12 @@ void Actor::onImpact(DamageType damage_type, float damage, const float3 &force, 
 		}
 	}
 
+	// Retail Actor damage 0x54b720 -> 0x502200 (0x54bb73): a squad unit's hit on a living AI
+	// unit lowers that unit's team alignment towards the squad by 1 (current matrix only)
+	if(!isClient() && source && source != ref() && !isDead())
+		if(auto *spm = SinglePlayerMode::activeInstance())
+			spm->retailAlignmentEvent(source, ref(), retail_alignment_damage);
+
 	// Pyromaniac fire x 1.15 belongs to the weapon damage roll (0x5d9b9a), before armour.
 	const SoldierRPG *src_sheet = nullptr;
 	if(const auto *spm = SinglePlayerMode::activeInstance(); spm && source && source != ref())

@@ -188,8 +188,79 @@ bool retailBluffMasterRoll(int charisma, int rand15) {
 }
 
 int retailStealCaughtAlignment(int alignment) {
+	return retailAlignmentChange(alignment, retail_alignment_steal);
+}
+
+int retailAlignmentChange(int alignment, int amount) {
 	int a = alignment > 3 ? alignment / 2 : alignment;
-	return std::clamp(a - 5, -10, 10);
+	return std::clamp(a - amount, -10, 10);
+}
+
+RetailUseReason retailCanUseItem(const RetailUseParams &p) {
+	using R = RetailUseReason;
+	if(!p.allowed)
+		return R::item_not_allowed;
+	if(p.strength >= 0) {
+		int st = p.strength;
+		if(p.weapon) {
+			st += 3 * p.weapon_handling;
+			if(p.bracing && p.standing && p.big_or_energy_skill)
+				st += 2;
+		}
+		if(st < p.min_strength)
+			return R::bad_requirements;
+	}
+	if(p.broken)
+		return R::broken_item;
+	switch(p.slot) {
+	case RetailUseParams::hand1:
+	case RetailUseParams::punch:
+		return p.left_arm_crippled ? R::left_arm_broken : R::ok;
+	case RetailUseParams::hand2:
+		return p.right_arm_crippled ? R::right_arm_broken : R::ok;
+	case RetailUseParams::kick:
+		return p.leg_crippled ? R::leg_broken : R::ok;
+	}
+	return R::ok;
+}
+
+const char *retailUseReasonKey(RetailUseReason reason) {
+	switch(reason) {
+	case RetailUseReason::ok:
+		return "";
+	case RetailUseReason::item_not_allowed:
+		return "log_itemNotAllowed";
+	case RetailUseReason::bad_requirements:
+		return "log_badRequirements";
+	case RetailUseReason::broken_item:
+		return "log_brokenItem";
+	case RetailUseReason::left_arm_broken:
+		return "log_leftArmBroken";
+	case RetailUseReason::right_arm_broken:
+		return "log_rightArmBroken";
+	case RetailUseReason::leg_broken:
+		return "log_legBroken";
+	}
+	return "";
+}
+
+const char *retailUseReasonText(RetailUseReason reason) {
+	switch(reason) {
+	case RetailUseReason::ok:
+		return "";
+	case RetailUseReason::item_not_allowed:
+	case RetailUseReason::bad_requirements:
+		return "Cannot use that item.";
+	case RetailUseReason::broken_item:
+		return "That item is broken.";
+	case RetailUseReason::left_arm_broken:
+		return "Left arm broken.";
+	case RetailUseReason::right_arm_broken:
+		return "Right arm broken.";
+	case RetailUseReason::leg_broken:
+		return "Leg broken.";
+	}
+	return "";
 }
 
 }

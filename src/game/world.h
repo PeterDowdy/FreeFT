@@ -184,7 +184,6 @@ class World {
 	double m_retail_light_time = 0.0; // world time since the last fade step
 
 	double m_time_delta;
-	double m_alignment_drift_time = 0.0;
 	double m_current_time;
 	double m_last_time;
 

@@ -67,6 +67,15 @@ void AttackOrder::save(MemoryStream &sr) const {
 	}
 }
 
+// Retail attack 0x54dc40 -> 0x502200 (0x54eba0): when a squad unit attacks an AI unit whose team
+// still likes the squad's (alignment > 0, 0x5e6ac0), that alignment drops by 5
+void Actor::retailAttackAlignment(EntityRef target) {
+	if(isClient() || !target || !refEntity<Actor>(target))
+		return;
+	if(auto *sp = SinglePlayerMode::activeInstance())
+		sp->retailAlignmentEvent(ref(), target, retail_alignment_attack, true);
+}
+
 bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEventParams &params) {
 	const Entity *target = refEntity(order.m_target);
 	if(order.m_restore_hand >= 0 && m_attack_hand_restore < 0)
@@ -112,13 +121,14 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 				replicateSound(weapon.soundId(WeaponSoundType::out_of_ammo), pos());
 				return failOrder();
 			}
-			// Both arms crippled: "you cannot attack with weapons" (kicks still work)
-			if(!canUseArms() && mode != AttackMode::kick)
-				return failOrder();
-
 			order.m_is_kick_weapon = mode == AttackMode::kick;
 			order.m_mode = mode;
 		}
+		// Retail attack 0x54a980 -> CanUseItem (vfunc 0x570) on the active item: ST requirement,
+		// broken item, the arm of its hand (Hand1: left, Hand2: right, punch: left), the legs
+		// for a kick
+		if(retailCanAttackWith(order.m_is_kick_weapon, order.m_mode) != RetailUseReason::ok)
+			return failOrder();
 	}
 	DASSERT(order.m_mode);
 	auto mode = *order.m_mode;
@@ -231,6 +241,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 		};
 
 		if(event == EntityEvent::fire) {
+			retailAttackAlignment(order.m_target);
 			if(mode != AttackMode::single && mode != AttackMode::burst &&
 			   mode != AttackMode::throwing)
 				return true;
@@ -283,6 +294,7 @@ bool Actor::handleOrder(AttackOrder &order, EntityEvent event, const EntityEvent
 
 	} else {
 		if(event == EntityEvent::hit) {
+			retailAttackAlignment(order.m_target);
 			// Without the cells the swing lands but does no damage (FINDINGS R4.11)
 			if(weapon.needAmmo() && !m_inventory.useAmmo(max(1, weapon.proto().ammoUsage(mode))))
 				return true;
