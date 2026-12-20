@@ -2035,8 +2035,8 @@ void DeathMatchServer::tick(double time_diff) {
 		// net.squadSelectTime: RECRUITS runs out (0x4d8520): squad_outOfTime in a message box,
 		// the window closes with 0x10 and no squad is sent; the client does not load the map
 		// and goes back round its loop to the game setup lobby (0x637a5b -> 0x63778d), where
-		// it waits for the next game. Its record stays in this game (record+5), so it still
-		// holds the all-squads gate (updateStartGate).
+		// it waits for the next game. Its record stays in this game (record+5); retail bug P2
+		// (it held the all-squads gate) is fixed in mpStartGateStep.
 		if(!info.is_spectator && pcs.empty() && m_options.squad_select_time > 0) {
 			auto jt = m_client_join_time.find(client_id);
 			if(jt != m_client_join_time.end() &&

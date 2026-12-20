@@ -110,9 +110,11 @@ string mpConnectStatusText(MpConnectStatus status) {
 
 MpStartGate mpStartGateStep(MpStartGate gate, CSpan<MpGatePlayer> players) {
 	if(!gate.released) {
-		gate.released = true; // 0x63e090
+		// 0x63e090. Retail bug P2: a held player whose RECRUITS ran out (back in the lobby, no
+		// squad) held the release until he left or was kicked; fixed: he no longer holds it
+		gate.released = true;
 		for(const auto &p : players)
-			if(!p.has_squad)
+			if(!p.has_squad && !p.in_lobby)
 				gate.released = false;
 	}
 	if(gate.released && !gate.started) {

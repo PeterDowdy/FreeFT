@@ -2565,10 +2565,14 @@ static void testMp9RetailMpRules() {
 		CHECK(opt.lightingHour() == want[t]);
 	}
 	opt.time_of_day = 5;
+	bool seen23 = false;
 	for(int seed = 0; seed < 200; seed++) {
 		int h = opt.lightingHour(seed * 7919);
-		CHECK(h >= 0 && h <= 22);
+		CHECK(h >= 0 && h <= 23);
+		seen23 |= h == 23;
 	}
+	// retail bug P3 fixed: Random can give 23:00 (retail rand15 % 23 never did)
+	CHECK(seen23 && opt.lightingHour(23) == 23 && opt.lightingHour(24) == 0);
 
 	// Character value (0x607e20): race base + XP term; skills and perks cost nothing
 	CustomSoldierDef human;
@@ -4637,13 +4641,14 @@ static void testMp14ConnectingGate() {
 	players[1].spawned = true;
 	g = mpStartGateStep(g, players);
 	CHECK(g.released && g.started);
-	// A held player whose RECRUITS ran out (back in the lobby, no squad) still holds the release
+	// Retail bug P2 fixed: a held player whose RECRUITS ran out (back in the lobby, no squad)
+	// no longer holds the release (retail: until he left or was kicked)
 	vector<MpGatePlayer> timed_out(2);
 	timed_out[0].has_squad = true;
 	timed_out[1].in_lobby = true;
 	g = mpStartGateStep(held, timed_out);
-	CHECK(!g.released && !g.started);
-	timed_out.pop_back(); // he leaves (or is kicked): the gate opens (0x63da00)
+	CHECK(g.released && !g.started);
+	timed_out.pop_back(); // he leaves (or is kicked): nothing changes (0x63da00)
 	g = mpStartGateStep(g, timed_out);
 	CHECK(g.released && !g.started);
 	timed_out[0].spawned = true;

@@ -619,11 +619,12 @@ void MpGameSetup::sanitize() {
 
 int MpServerOptions::lightingHour(int random_seed) const {
 	// BOS.exe 0x48edf0 (jump table 0x48ee60) -> world+0x7a9, applied at 0x4f4ed2: Pre-Dawn 6,
-	// Day 12, Evening 17, Night 24 (= 0, midnight), Random rand15 % 23 (0..22). Default keeps
-	// the map's clock; FreeFT MP maps have none, so it stays at noon.
+	// Day 12, Evening 17, Night 24 (= 0, midnight), Random. Default keeps the map's clock;
+	// FreeFT MP maps have none, so it stays at noon. Retail bug P3: Random was rand15 % 23
+	// (0..22, never 23:00); fixed: % 24, any hour 0..23.
 	static const int s_hours[] = {12, 6, 12, 17, 0};
 	if(time_of_day == 5)
-		return (random_seed & 0x7fff) % 23;
+		return (random_seed & 0x7fff) % 24;
 	return s_hours[clamp(time_of_day, 0, 4)];
 }
 
