@@ -1775,6 +1775,7 @@ void DeathMatchServer::tick(double time_diff) {
 	m_server_clock += time_diff;
 	if(!m_turn_based)
 		tickCtbAP(time_diff);
+	tickCommandedTargets();
 	tickNaturalHealing(time_diff);
 	tickSneak();
 	tickMpTraps(time_diff);
@@ -2695,6 +2696,9 @@ void DeathMatchServer::onMessage(MemoryStream &sr, MessageId msg_type, int sourc
 			return;
 		for(const auto &pc : cit->second.pcs)
 			if(pc.entityRef() == actor_ref) {
+				// fin28: 0x546760 sets the commanded target before the attack is checked or paid
+				if(order->typeId() == OrderTypeId::attack)
+					setCommandedTarget(actor_ref, static_cast<const AttackOrder &>(*order));
 				if(payCtbAP(source_id, actor_ref, *order))
 					sendOrder(std::move(order), actor_ref);
 				break;
@@ -4248,6 +4252,136 @@ bool DeathMatchServer::payCtbAP(int client_id, EntityRef actor_ref, const Order 
 	}
 	it->second -= cost;
 	return true;
+}
+
+void DeathMatchServer::setCommandedTarget(EntityRef unit, const AttackOrder &order) {
+	const Actor *actor = m_world.refEntity<Actor>(unit);
+	// 0x546760 returns first when the unit is not alive (0x480), knocked out (0x450) or climbing
+	// (0x378); an attack on a spot (no unit) leaves no target
+	if(m_turn_based || !actor || actor->isDead() || actor->isDying() || actor->isClimbing() ||
+	   !order.m_target || !m_world.refEntity<ThinkingEntity>(order.m_target))
+		return;
+	MpCommanded cmd;
+	cmd.target = order.m_target;
+	cmd.aim_zone = max(0, order.m_aim_zone);
+	m_commanded[unit] = cmd; // 0x53ef20: next think at once
+}
+
+// fin28: SentryAI think 0x53df00 for a unit with a commanded target, the way the SP squad sentry
+// loop runs it: every 0.15 s (0.075 s once past the range / threshold gate), only when the unit
+// is idle; the target must be alive and seen (0x53f480 (1); mode Off: nothing else), the
+// active weapon ready (0x53fc80 / 0x53fed0); the attack check 0x6115f0 with the unit's CTB AP
+// decides (retailSentryShot, the commanded target counting as chance 100): walk up to a melee
+// target every 1 s, fire (vfunc 0x4a0, paid from the CTB AP) or only face the target.
+void DeathMatchServer::tickCommandedTargets() {
+	double now = m_world.currentTime();
+	for(auto it = m_commanded.begin(); it != m_commanded.end();) {
+		Actor *actor = m_world.refEntity<Actor>(it->first);
+		const ThinkingEntity *target = m_world.refEntity<ThinkingEntity>(it->second.target);
+		bool target_dead = !target || target->isDead() ||
+						   (target->typeId() == EntityId::actor &&
+							static_cast<const Actor *>(target)->isDying());
+		if(!actor || actor->isDead() || actor->isDying() || target_dead) {
+			it = m_commanded.erase(it);
+			continue;
+		}
+		MpCommanded &cmd = it->second;
+		++it;
+		if(m_turn_based || now < cmd.next_think)
+			continue;
+		cmd.next_think = now + retail_sentry_think_seconds;
+		if(actor->hasPendingOrders() ||
+		   (actor->currentOrder() != OrderTypeId::idle && !actor->isSentryWalkUp()))
+			continue;
+		if(!actor->canSee(cmd.target, false))
+			continue;
+		const ActorInventory &inv = actor->inventory();
+		{
+			int active = inv.activeHand();
+			const Item &held = inv.handItem(active);
+			bool held_weapon = !held.isDummy() && held.type() == ItemType::weapon;
+			bool ready = actor->retailSentryReady(*target, active);
+			bool other_ready =
+				!ready && active == 0 && held_weapon && actor->retailSentryReady(*target, 1);
+			auto swap = retailSentryHandSwap(ready, true, active, held_weapon, other_ready);
+			if(swap == RetailHandSwap::swap_back)
+				continue;
+			if(swap == RetailHandSwap::swap) {
+				actor->setOrder(POrder(EquipItemOrder::selectHand(1)), true);
+				continue;
+			}
+			if(!held.isDummy() && !held_weapon)
+				continue;
+		}
+		const Weapon w = inv.weapon();
+		auto ap_it = m_ctb_ap.find(actor->ref());
+		if(ap_it == m_ctb_ap.end())
+			ap_it = m_ctb_ap.emplace(actor->ref(), ctbMaxAP(*actor)).first;
+		if(w.needAmmo() && inv.ammo().count == 0) {
+			// 0x53fed0: flag 0x08 with compatible ammo orders the reload
+			for(int k = 0; k < inv.size(); k++)
+				if(w.canUseAmmo(inv[k].item)) {
+					float reload_ap = float(w.proto().ap_reload > 0 ? w.proto().ap_reload : 2);
+					if(ap_it->second >= reload_ap) {
+						ap_it->second -= reload_ap;
+						actor->setOrder(POrder(new EquipItemOrder(inv[k].item)), true);
+					}
+					break;
+				}
+			continue;
+		}
+		auto vmode = actor->validateAttackMode(none);
+		if(!vmode)
+			continue;
+		AttackMode mode = *vmode;
+		RetailAttackCheck check;
+		check.ap = ap_it->second;
+		int flags = actor->retailAttackFlags(mode, *target, -1, check);
+		FBox abox = actor->boundingBox(), tbox = target->boundingBox();
+		float gap = retailSurfaceDistanceTiles(
+			distance(abox.center(), tbox.center()),
+			retailBBoxRadiusTiles(abox.width(), abox.depth()) +
+				retailBBoxRadiusTiles(tbox.width(), tbox.depth()));
+		float range_tiles = w.range(mode) / world_units_per_retail_tile;
+		auto shot = retailSentryShot(flags, 100, retail_sentry_default_threshold, true, true,
+									 range_tiles, gap);
+		if(shot == RetailSentryShot::none)
+			continue;
+		cmd.next_think = now + retail_sentry_engaged_think_seconds;
+		if(shot == RetailSentryShot::pursue) {
+			if(now >= cmd.next_pursue) {
+				cmd.next_pursue = now + retail_sentry_pursue_seconds;
+				int3 dest;
+				if(m_world.findClosestPos(dest, (int3)actor->pos(), encloseIntegral(tbox),
+										  actor->ref())) {
+					auto *move = new MoveOrder(dest, actor->retailRunFlag());
+					move->m_sentry_walkup = true;
+					actor->setOrder(POrder(move), true);
+				}
+			}
+			continue;
+		}
+		if(shot == RetailSentryShot::face) {
+			if(length((tbox.center() - abox.center()).xz()) > 0.01f)
+				actor->faceAt(tbox.center());
+			continue;
+		}
+		if(!w.isDummy() && !actor->proto().canUseWeapon(w.classId(), actor->stance()))
+			continue;
+		// the aim location only when the weapon aims (Fast Shot, its mode's Can Call Shot)
+		const SoldierRPG *sheet = actor->combatSheet();
+		bool fast_shot = sheet && retailHasTrait(*sheet, "Fast Shot");
+		int zone = retailWeaponAimedShot(fast_shot, cmd.aim_zone != 0, w.proto().canCallShot(mode)) ?
+					   cmd.aim_zone :
+					   0;
+		float cost = float(w.proto().apCost(mode));
+		if(ap_it->second < cost)
+			continue;
+		ap_it->second -= cost;
+		auto *order = new AttackOrder(mode, cmd.target);
+		order->m_aim_zone = zone;
+		actor->setOrder(POrder(order), true);
+	}
 }
 
 }

@@ -209,6 +209,13 @@ void Entity::playSequence(int seq_idx, bool handle_events) {
 	}
 }
 
+void Entity::restartSequence(int seq_idx, bool handle_events) {
+	DASSERT(seq_idx >= 0 && seq_idx < m_sprite.size());
+	m_is_seq_looped = false; // (playSequence restarts a sequence that is not looped)
+	playSequence(seq_idx, handle_events);
+	m_is_seq_looped = m_sprite.isSequenceLooped(seq_idx);
+}
+
 void Entity::finishSequence() {
 	int frame_count = m_sprite.frameCount(m_seq_idx);
 	for(int idx = m_frame_idx + 1; idx < frame_count; idx++)

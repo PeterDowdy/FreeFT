@@ -16,8 +16,9 @@ says what that means, where the rules come from, and which known differences are
   free roaming / camping / terrain on the world map, the ending-choice dialog, the synthetic
   mission debrief, FreeFT's toolbar, hotkeys, key hints and overlay labels, options retail does
   not have, FreeFT-only items, explosion breaching, the force-based knockdown roll, the fumble
-  table, the Shift-click burst, the 60-unit hearing radius and the race choice in the
-  single-player character creator.
+  table, the Shift-click burst, the 60-unit hearing radius, FreeFT's own overwatch (nearest moving
+  enemy, AP charged, switched off again by the button; retail's overwatch is the SentryAI
+  shooting off the unit's turn) and the race choice in the single-player character creator.
 * **No invented content.** Where retail has no data (for example missing art), the port does not
   make something up.
 

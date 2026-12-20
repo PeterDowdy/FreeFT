@@ -3100,6 +3100,235 @@ int testMissionEnding(const string &map_name) {
 	return ok ? 0 : 1;
 }
 
+// fin28: the SentryAI commanded target (+0x1bd) outside CTB and retail overwatch. The attack
+// command sets it only in CTB (0x546760 -> 0x2e0 with world+0x427 == 0); in TB / ITB the think
+// 0x53df00 does nothing on the unit's turn (0x7fc) and runs off it only with overwatch armed
+// (0x80c): commanded target first (any sentry mode), else Aggressive (0x53edd0 / 0x53ee40 fail
+// while armed); the shot is free and disarms (0x54dc40); the next turn start disarms (0x509bd0);
+// arming ends the unit's turn (0x5072c0). Back in CTB the target is shot again.
+int testFin28CommandedTarget(const string &map_name) {
+	int failures = 0;
+	auto check = [&](bool ok, const string &what) {
+		printf("  %-70s %s\n", what.c_str(), ok ? "ok" : "FAILED");
+		failures += ok ? 0 : 1;
+	};
+	auto &state = SinglePlayerMode::campaignState();
+	auto saved_state = state;
+	state = CampaignState();
+	state.combat_mode = CombatMode::ctb;
+	auto world = make_shared<World>(map_name, World::Mode::single_player);
+	world->assignGameMode<SinglePlayerMode>(Character("Tester", "CORE_prefab2", "male"));
+	state.combat_mode = CombatMode::ctb;
+	auto *sp = dynamic_cast<SinglePlayerMode *>(world->gameMode());
+	const PlayableCharacter *pc = sp ? sp->pcAt(0) : nullptr;
+	Actor *actor = pc ? world->refEntity<Actor>(pc->entityRef()) : nullptr;
+	Actor *hostile = nullptr;
+	for(int n = 0; actor && n < world->entityCount(); n++) {
+		Actor *a = world->refEntity<Actor>(n);
+		if(a && !a->isDead() && !a->isDormant() && a->factionId() > 0 &&
+		   !sp->isValidIndex(sp->findPC(a->ref())) && dynamic_cast<ActorBrain *>(a->AI()) &&
+		   (!hostile || distance(a->pos(), actor->pos()) < distance(hostile->pos(), actor->pos())))
+			hostile = a;
+	}
+	if(!actor || !hostile) {
+		check(false, "a squad member and an AI unit");
+		state = saved_state;
+		return failures;
+	}
+	EntityRef ref = actor->ref(), href = hostile->ref();
+	for(int n = 0; n < world->entityCount(); n++)
+		if(Entity *e = world->refEntity(n); e && e != actor && e != hostile &&
+		   (dynamic_cast<Actor *>(e) || dynamic_cast<Turret *>(e)))
+			world->removeEntity(e->ref());
+	auto *brain = dynamic_cast<ActorBrain *>(hostile->AI());
+	brain->setNature(AINature::dummy);
+	hostile->setMaxHitPoints(100000);
+	hostile->setHitPoints(100000);
+	int hostile_faction = hostile->factionId();
+	// next to the squad member, facing it
+	{
+		int3 spot;
+		float3 want = actor->pos() + float3(1.5f, 0.0f, 0.0f) * world_units_per_retail_tile;
+		if(world->findClosestPos(spot, (int3)actor->pos(), IBox(int3(want), int3(want) + int3(1)),
+								 ref)) {
+			hostile->setPos(float3(spot));
+			hostile->fixPosition();
+		}
+	}
+	actor->faceAt(hostile->boundingBox().center());
+	auto &inv = const_cast<ActorInventory &>(actor->inventory());
+	inv.unequipHand(0);
+	inv.unequipHand(1);
+	inv.setActiveHand(0);
+	SoldierRPG &rpg = *sp->soldierRPGForEntity(ref);
+	sp->selectPC(0);
+	sp->setSentryMode(0, SentryMode::passive); // Off
+	sp->engageForTest(href);
+	auto step = [&](int n) {
+		for(int i = 0; i < n; i++)
+			world->simulate(1.0 / 60.0);
+		actor = world->refEntity<Actor>(ref);
+		hostile = world->refEntity<Actor>(href);
+	};
+	bool in_reach = false;
+	if(auto m = actor->validateAttackMode(none)) {
+		RetailAttackCheck chk;
+		in_reach = actor->retailAttackFlags(*m, *hostile, -1, chk) == 0 && actor->canSee(href, false);
+	}
+	check(in_reach, "the AI unit is next to the squad member, seen, punch in reach");
+	auto idle = [&]() {
+		actor->setOrder(POrder(new IdleOrder()), true);
+		step(2);
+	};
+	// waits up to `frames` for an attack order of the squad member on `t`; the AP when it started
+	auto waitAttack = [&](EntityRef t, int frames, float &ap_at, bool while_enemy_turn) {
+		for(int f = 0; f < frames; f++) {
+			if(while_enemy_turn && !sp->isEnemyTurn())
+				return false;
+			step(1);
+			if(actor->currentOrder() == OrderTypeId::attack && actor->lastAttackTarget() == t) {
+				ap_at = rpg.ap;
+				return true;
+			}
+		}
+		return false;
+	};
+	auto finishAttack = [&]() {
+		for(int f = 0; f < 600 && actor->currentOrder() == OrderTypeId::attack; f++)
+			step(1);
+	};
+
+	// 1. CTB attack command: the commanded target; TB keeps it
+	sp->setAutoAttack(ref, href, none, false, 1e6f); // (the re-attack itself never affordable)
+	check(sp->autoAttackTarget(ref) == href, "CTB attack command: commanded target set (0x2e0)");
+	sp->setCombatMode(CombatMode::turn_based);
+	step(2);
+	check(sp->combatMode() == CombatMode::turn_based && sp->isTurnBasedPlayerTurn(),
+		  "squad TB, the player's turn");
+	check(sp->autoAttackTarget(ref) == href, "TB: the commanded target is kept");
+	sp->setAutoAttack(ref, ref, none, false, 1.0f);
+	check(sp->autoAttackTarget(ref) == href,
+		  "TB attack command: the commanded target is not touched (0x427 != 0)");
+	// 2. On the unit's own turn the sentry does nothing (0x7fc), Off or not
+	float ap0 = rpg.ap;
+	bool fired = false;
+	for(int f = 0; f < 120 && !fired; f++) {
+		step(1);
+		fired = actor->currentOrder() == OrderTypeId::attack;
+	}
+	check(!fired && rpg.ap == ap0 && sp->autoAttackTarget(ref) == href,
+		  "TB, own turn: no shot at the commanded target, AP kept, target kept");
+	// 3. Overwatch: full AP, arms, ends the unit's turn (one-unit squad: the enemy turn starts)
+	rpg.ap = rpg.max_ap - 1.0f;
+	check(!sp->toggleOverwatch() && !rpg.overwatch, "overwatch refused without full AP");
+	rpg.ap = rpg.max_ap;
+	check(sp->toggleOverwatch() && rpg.overwatch, "overwatch armed with full AP (0x808(1))");
+	step(1);
+	check(sp->isEnemyTurn(), "arming ended the unit's (the squad's) turn: enemy turn (0x5072c0)");
+	// 4. Off the unit's turn, armed: the commanded target is shot first (mode Off), for free
+	float ap_before = rpg.ap, ap_at = -1.0f;
+	bool shot = waitAttack(href, 180, ap_at, true);
+	check(shot, "enemy turn, overwatch, sentry Off: shoots the commanded target (0x53f480 (1))");
+	check(shot && ap_at == ap_before, format("the overwatch shot is free (AP % -> %)", ap_before,
+											 ap_at));
+	finishAttack();
+	check(!rpg.overwatch, "the shot disarms overwatch (0x54dc40 -> 0x808(0))");
+	for(int f = 0; f < 60 * 20 && !sp->isTurnBasedPlayerTurn(); f++)
+		step(1);
+	check(sp->isTurnBasedPlayerTurn(), "the player's turn comes back");
+	// 5. Defensive with no attacker and no commanded target: armed searches as Aggressive
+	sp->clearAutoAttack(ref);
+	rpg.sentry_attackers.clear();
+	sp->setSentryMode(0, SentryMode::defensive);
+	idle();
+	rpg.ap = rpg.max_ap;
+	check(sp->toggleOverwatch() && rpg.overwatch, "overwatch armed again (Defensive)");
+	step(1);
+	shot = sp->isEnemyTurn() && waitAttack(href, 180, ap_at, true);
+	check(shot, "armed Defensive, no attacker: shoots the nearest seen enemy (0x53ee40 fails)");
+	finishAttack();
+	for(int f = 0; f < 60 * 20 && !sp->isTurnBasedPlayerTurn(); f++)
+		step(1);
+	// 6. The next turn start disarms (0x509bd0): no enemy near, so the squad's turn comes back
+	hostile->setFactionId(0);
+	idle();
+	rpg.ap = rpg.max_ap;
+	check(sp->toggleOverwatch() && sp->isTurnBasedPlayerTurn() && !rpg.overwatch,
+		  "no enemy: the squad's next turn starts at once and disarms (0x509bd0)");
+	hostile->setFactionId(hostile_faction);
+	sp->engageForTest(href);
+	// 7. ITB: arming ends the unit's own turn, the AI unit's comes; the commanded target set in
+	// CTB is shot
+	sp->setSentryMode(0, SentryMode::passive);
+	sp->setCombatMode(CombatMode::ctb);
+	step(1);
+	sp->setAutoAttack(ref, href, none, false, 1e6f);
+	sp->setCombatMode(CombatMode::itb);
+	step(2);
+	for(int f = 0; f < 60 * 20 && sp->isEnemyTurn(); f++)
+		step(1);
+	idle();
+	sp->selectPC(0);
+	rpg.ap = rpg.max_ap;
+	bool armed = sp->toggleOverwatch() && rpg.overwatch;
+	step(1);
+	check(armed && sp->isEnemyTurn(), "ITB: arming ends the unit's turn, the AI unit's turn starts");
+	shot = waitAttack(href, 180, ap_at, true);
+	check(shot && sp->autoAttackTarget(ref) == href,
+		  "ITB, off its turn: shoots the commanded target; the target stays");
+	finishAttack();
+	for(int f = 0; f < 60 * 20 && sp->isEnemyTurn(); f++)
+		step(1);
+	// 8. Back in CTB the commanded target is shot again (the sentry think, AP from the pool)
+	sp->setCombatMode(CombatMode::ctb);
+	idle();
+	rpg.ap = rpg.max_ap;
+	rpg.sentry_next_think = 0.0;
+	rpg.sentry_next_search = 0.0;
+	shot = waitAttack(href, 240, ap_at, false);
+	check(shot, "CTB again: the commanded target kept through TB / ITB is shot (0x53df00)");
+	finishAttack();
+	sp->clearAutoAttack(ref);
+	// 9. A weapon taken out of the hand mid-walk (0x554b90 -> 0x368 = 0x541430): the walk
+	// animation of the new active item (unarmed), from its first frame; the walk goes on
+	hostile->setFactionId(0);
+	ProtoIndex kidx = findProto("knife", ProtoId::weapon);
+	if(kidx.isValid()) {
+		idle();
+		int kid = inv.add(Item(kidx), 1);
+		inv.equipHand(kid, 0, 1);
+		inv.setActiveHand(0);
+		int3 dest = (int3)actor->pos();
+		Path path;
+		for(int d = 40; d >= 12 && dest == (int3)actor->pos(); d -= 4)
+			for(int3 off : {int3(d, 0, 0), int3(-d, 0, 0), int3(0, 0, d), int3(0, 0, -d)})
+				if(world->findPath(path, (int3)actor->pos(), (int3)actor->pos() + off, ref) &&
+				   !path.empty()) {
+					dest = (int3)actor->pos() + off;
+					break;
+				}
+		world->sendOrder(new MoveOrder(dest, false), ref);
+		for(int i = 0; i < 90 && (actor->currentOrder() != OrderTypeId::move || actor->frameIdx() < 4);
+			i++)
+			step(1);
+		int frame0 = actor->frameIdx();
+		bool walking = actor->currentOrder() == OrderTypeId::move;
+		world->sendOrder(new UnequipItemOrder(ItemType::weapon, 0), ref);
+		int unarmed_walk = actor->proto().animId(actor->action(), actor->stance(), WeaponClass::unarmed);
+		int frame1 = actor->frameIdx();
+		bool unarmed_seq = actor->seqIdx() == unarmed_walk;
+		step(6);
+		check(walking && frame0 >= 4 && frame1 <= 1 && unarmed_walk != -1 && unarmed_seq &&
+				  actor->currentOrder() == OrderTypeId::move,
+			  format("knife taken out mid-walk: walk animation restarts unarmed (frame % -> %), "
+					 "the walk goes on",
+					 frame0, frame1));
+	}
+	hostile->setFactionId(hostile_faction);
+	state = saved_state;
+	return failures;
+}
+
 // Retail ladders (ladders.h): a squad member climbs every ladder of the map up and back down
 // fin24: an AI unit's TB move pays each step from its enemy-turn AP as it is taken (0x55ba20
 // charges every actor, SinglePlayerMode::payMoveStep), stops when they are gone, and its turn
@@ -3871,6 +4100,10 @@ int testFin27Armour(World &world, SinglePlayerMode &sp, EntityRef ref, EntityRef
 			for(int i = 0; i < 60 && actor->currentOrder() != OrderTypeId::move; i++)
 				step(1);
 			step(6);
+			// fin28: well into the walk cycle, so the restart shows
+			for(int i = 0; i < 60 && actor->frameIdx() < 4; i++)
+				step(1);
+			int frame0 = actor->frameIdx();
 			bool walking = actor->currentOrder() == OrderTypeId::move && !actor->isClimbing();
 			Action::Type walk_action = actor->action();
 			bool taken = on ? world.sendOrder(new EquipItemOrder(armour), ref) :
@@ -3879,6 +4112,11 @@ int testFin27Armour(World &world, SinglePlayerMode &sp, EntityRef ref, EntityRef
 			step(1);
 			bool swapped = worn(on) && actor->currentOrder() == OrderTypeId::move &&
 						   actor->action() == walk_action;
+			// fin28: the walk animation starts again from its first frame (0x5bf690 -> vfunc
+			// 0xc -> 0x5df6d0); one 15 fps animation tick may have passed
+			check(frame0 >= 4 && actor->frameIdx() <= 2,
+				  format("% armour % mid-walk: the walk animation restarts (frame % -> %)", mname,
+						 on ? "on" : "off", frame0, actor->frameIdx()));
 			step(10);
 			bool goes_on = actor->currentOrder() == OrderTypeId::move &&
 						   distance(actor->pos(), at_equip) > 1.0f;
@@ -5196,6 +5434,7 @@ int main(int argc, char **argv) {
 			failures += testFin21AttackCommand(argv[a + 1]);
 			failures += testFin22MoveReserve(argv[a + 1]);
 			failures += testFin24AITurn(argv[a + 1]);
+			failures += testFin28CommandedTarget(argv[a + 1]);
 			printf("%d failures\n", failures);
 			return failures ? 1 : 0;
 		} else if(strcmp(argv[a], "--encounters") == 0 && a + 1 < argc) {

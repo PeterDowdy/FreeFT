@@ -6827,6 +6827,45 @@ static void testUi27ChrListAndTextCentring() {
 	printf("  retail font advances checked: %d of 6\n", fonts);
 	g_passed++; printf("  PASS\n"); }
 
+static void testFin28CommandedTargetOverwatch() {
+	printf("Testing fin28 commanded target outside CTB, overwatch through the SentryAI "
+		   "(0x546760, 0x53df00, 0x53f480, 0x54dc40)...\n");
+	using namespace game;
+	// Twitch Gamer (0x54dc40): rand15 * 3.0518e-5 < 0.02 keeps overwatch armed, the attack free
+	CHECK(retailTwitchGamerKeeps(0.0f));
+	CHECK(retailTwitchGamerKeeps(655.0f));	// 0.019989
+	CHECK(!retailTwitchGamerKeeps(656.0f)); // 0.020020
+	CHECK(!retailTwitchGamerKeeps(32767.0f));
+	// 0x53f480 while armed (+0xfe8): the commanded target first in every mode; then the Off /
+	// Defensive tests (0x53edd0 / 0x53ee40) fail and the search is Aggressive's
+	std::vector<RetailSentryUnit> none_att, enemies(2);
+	enemies[0].id = 7;
+	enemies[0].dist_sq = 9.0f;
+	enemies[1].id = 8;
+	enemies[1].dist_sq = 4.0f;
+	for(int mode = 0; mode < 3; mode++) {
+		auto cmd = retailSentrySearch(mode, true, 3, true, none_att, enemies);
+		CHECK(cmd.found && cmd.target == 3);
+		auto armed = retailSentrySearch(mode, true, -1, false, none_att, enemies);
+		CHECK(armed.found && armed.target == 8 && !armed.alert);
+	}
+	// unarmed: Off finds nothing, Defensive only raises the alert
+	CHECK(!retailSentrySearch(0, false, -1, false, none_att, enemies).found);
+	auto def = retailSentrySearch(1, false, -1, false, none_att, enemies);
+	CHECK(def.found && def.alert && def.target == -1);
+	// an unseen commanded target: armed still shoots the nearest seen enemy
+	CHECK(retailSentrySearch(0, true, 3, false, none_att, enemies).target == 8);
+	// the commanded target counts as chance 100 and fires with no flag; the AP flag (0x80)
+	// leaves only the facing (overwatch: nothing, it is not the unit's turn)
+	CHECK(retailSentryShot(0, 100, 33, true, true, 20.0f, 2.0f) == RetailSentryShot::fire);
+	CHECK(retailSentryShot(attack_bad_ap, 100, 33, true, true, 20.0f, 2.0f) ==
+		  RetailSentryShot::face);
+	// an attack command neither sets (outside CTB) nor clears the target: not a clearing command
+	CHECK(!commandClearsSentryTargets(OrderTypeId::attack));
+	g_passed++;
+	printf("  PASS\n");
+}
+
 int main() {
 	printf("Running FreeFT unit tests...\n");
 	testGridOutOfBounds();
@@ -6944,6 +6983,7 @@ int main() {
 	testFin27ArmourSentryCommands();
 	testUi27CreatorTraitSpecial();
 	testUi27ChrListAndTextCentring();
+	testFin28CommandedTargetOverwatch();
 
 	printf("FreeFT unit tests finished: %d passed, %d failed.\n", g_passed, g_failed);
 	return g_failed == 0 ? 0 : 1;

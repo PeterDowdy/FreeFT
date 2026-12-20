@@ -250,6 +250,17 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// fin26: a player's attack command dropped from the unit's queue before it ran (retail
 	// 0x545a10; retail only charges an attack when it runs): CTB AP paid by payCtbAP come back
 	void refundCtbAttackAP(EntityRef actor_ref, const Order &order);
+	// fin28: the SentryAI commanded target (+0x1bd) in MP. Retail gives every unit of a human
+	// squad a SentryAI (Squad 0x4e0130, +0x159 == 2, no MP test) with mode Off (0x53de60), and a
+	// CTB attack command sets the target (0x546760 -> 0x2e0 only with world+0x427 == 0); the
+	// think 0x53df00 then shoots it (commanded first in 0x53f480, before the Off test). A move,
+	// pick-up or use command clears it (0x576c8a -> 0x2c4); an attack replaces it.
+	void setCommandedTarget(EntityRef unit, const AttackOrder &);
+	void clearCommandedTarget(EntityRef unit) { m_commanded.erase(unit); }
+	EntityRef commandedTarget(EntityRef unit) const {
+		auto it = m_commanded.find(unit);
+		return it == m_commanded.end() ? EntityRef() : it->second.target;
+	}
 	// Max HP change of the live sheet's effects against the plain sheet (0 without effects)
 	int mpEffectMaxHPDelta(EntityRef) const;
 	// Player-set traps a client knows about: its own side's and those its units detected
@@ -535,6 +546,13 @@ class DeathMatchServer : public GameModeServer, public DeathMatch {
 	// Real-time (CTB) MP: per-soldier action points, regenerated at net ctbSpeed (ap_regen %)
 	std::map<EntityRef, float> m_ctb_ap;
 	void tickCtbAP(double time_diff);
+	struct MpCommanded {
+		EntityRef target;
+		int aim_zone = 0; // the command's aim location (0x2e0 -> +0x1b5 when non-zero)
+		double next_think = 0.0, next_pursue = 0.0;
+	};
+	std::map<EntityRef, MpCommanded> m_commanded;
+	void tickCommandedTargets();
 	// Retail natural healing in multiplayer (0x4fc84e: period 30 s when world+0x7c9 is set)
 	double m_natural_heal_clock = 0.0;
 	void tickNaturalHealing(double time_diff);

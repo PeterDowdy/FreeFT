@@ -870,6 +870,9 @@ inline bool aiReactionFireArms(bool attack_ready, float ap, float max_ap) {
 // only flag 0x10.
 AIAttackMove aiAttackMoveFlags(AITactic tactic, float weapon_range, float dist, int flags,
 							   bool can_hit, int chance, bool reposition, float roll);
+// fin28: 0x54dc40, Twitch Gamer (perk 98, +0xf22): the world-RNG draw (rand15) * 3.0518e-5
+// (0x808bb0) below 0.02 (0x7fd940), outside MP, keeps overwatch armed and makes the attack free
+inline bool retailTwitchGamerKeeps(float rand15) { return rand15 * 3.0518e-5f < 0.02f; }
 enum class AiReactionFire { disarm, hold, fire };
 AiReactionFire aiReactionFireStep(float ap, float max_ap, bool is_weapon, bool has_ammo,
 								  bool can_use, bool target_ok, int attack_flags);

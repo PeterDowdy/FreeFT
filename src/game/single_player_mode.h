@@ -610,6 +610,14 @@ class SinglePlayerMode : public GameMode {
 	// fin27: SentryAI 0x2c4 (0x53edb0) after a move / pick-up / use command: the commanded target
 	// (the persistent attack) and the current sentry target are dropped
 	void clearSentryTargets(EntityRef unit);
+	// fin28: SentryAI vfunc 0x7fc (0x570be0) for squad slot `pc_index`: always true outside TB /
+	// ITB; in TB / ITB the player side's turn (ITB: this unit's), and not after arming overwatch
+	bool sentryOwnTurn(int pc_index) const;
+	// fin28: retail overwatch (see toggleOverwatch): disarmed when the unit's side's turn starts
+	void disarmOverwatch(EntityRef unit);
+	// fin28: 0x54dc40 when a squad unit's attack fires: disarm (Twitch Gamer roll aside) and give
+	// back `charged_ap` on a Twitch Gamer free attack
+	void onRetailAttack(EntityRef unit, float charged_ap);
 	bool hasAutoAttack(EntityRef attacker) const { return m_auto_attacks.count(attacker) > 0; }
 	EntityRef autoAttackTarget(EntityRef attacker) const {
 		auto it = m_auto_attacks.find(attacker);
@@ -721,6 +729,7 @@ class SinglePlayerMode : public GameMode {
 
 	bool toggleSneak();
 	bool toggleOverwatch();
+	void endUnitTurnForOverwatch();
 	bool throwGrenade(const float3 &target_pos);
 	const vector<PendingGrenade> &activeGrenades() const { return m_grenades; }
 	int aimZone(const Actor *actor = nullptr) const;
