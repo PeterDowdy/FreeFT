@@ -355,7 +355,8 @@ int retailStimpakHeal(float roll);
 // Healing value of a consumable for the AI's choice (0x56e0e0 keeps the item with the highest
 // Consumable vfunc 0x32c = 0x5c5210): 0 unless the instant attribute is hitPoints; mean =
 // (min + max) / 2; mean <= missing HP: the HP fraction after use; else 1 - min(overflow / max HP,
-// 0.1)
+// 0.1). Retail bug I3: Actor::useStimpakOn passes a timed-stage heal (super stimpak) as
+// the roll; retail scored those items 0
 float aiHealItemValue(bool instant_hit_points, int instant_min, int instant_max, int hp, int max_hp);
 
 }

@@ -192,8 +192,9 @@ class Actor : public EntityImpl<Actor, ActorArmourProto, EntityId::actor, Thinki
 	// Retail 0x56e0e0 (actor vfunc 0x304): uses the item (backpack or hands) with the best
 	// healing value (Consumable vfunc 0x32c = 0x5c5210) on `patient`: any consumable whose
 	// instant effect is hitPoints (stimpak, healing powder, trauma kit, ultra stimpak, food).
-	// Items without an instant hitPoints roll score 0: the super stimpak (timed stages only) is
-	// never used (retail quirk).
+	// Retail bug I3 (fixed): retail scored items without an instant hitPoints roll 0, so the
+	// super stimpak (timed stages only) was never used; FreeFT scores and heals it by its first
+	// stage's hitPoints (+75). NPCs have no stat sheet, so its later -3 / -6 stages do not run.
 	bool useStimpakOn(Actor &patient);
 	void applyLegCripple(float duration) { m_leg_cripple_timer = max(m_leg_cripple_timer, duration); }
 

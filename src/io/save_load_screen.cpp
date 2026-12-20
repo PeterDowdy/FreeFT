@@ -41,8 +41,8 @@ namespace {
 	const Color sl_info_col(60, 248, 0), sl_info_sel_col(252, 252, 124);
 	const FColor sl_sel_bg(Color(9, 37, 0)), sl_sep_col(Color(45, 186, 0));
 	const FColor sl_bar_col(Color(36, 148, 0)), sl_track_col(Color(15, 62, 0));
-	// Faces: tinted by saveFaceTint (green; grey for dead members and world-map saves, r3_ld /
-	// r3_ld4 / r3_ld6 / r6_save_list2, decoded from 0x4bf640)
+	// Faces: tinted by saveFaceTint (green; grey for dead members; retail also greyed world-map
+	// saves, bug W5, fixed), r3_ld / r3_ld4 / r3_ld6 / r6_save_list2, decoded from 0x4bf640
 	// def_style.cfg misc_wallpaper "gui/misc/wallpaper.jpg" with misc_wallpaperTint 0.9: the
 	// 512x512 wallpaper, tiled from the panel's corner at 10% brightness, shows through the dark
 	// list area of back/saveload (r3_ld6 matches it with correlation 0.98, mean ratio 0.09-0.10)

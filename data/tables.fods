@@ -16924,8 +16924,8 @@
      <table:table-cell office:value-type="float" office:value="4">
       <text:p>4</text:p>
      </table:table-cell>
-     <table:table-cell office:value-type="float" office:value="1">
-      <text:p>1</text:p>
+     <table:table-cell office:value-type="float" office:value="3">
+      <text:p>3</text:p>
      </table:table-cell>
      <table:table-cell office:value-type="float" office:value="7000">
       <text:p>7000</text:p>

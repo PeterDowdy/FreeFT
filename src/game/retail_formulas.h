@@ -75,12 +75,14 @@ int retailRadChildHeal(int rads_added);
 // Rabid (trait 22, 0x54daec): a kill gives min(2 + victim level / 3, 10) AP, unrounded.
 float retailRabidKillAP(int victim_level);
 
-// Random-encounter force member level (0x6ade4d..0x6adeb9): max(1, L + min(|L - P|, 6)), L the
-// force line level, P the main character's level. The code takes abs() before the clamp(-3, 6),
-// so a member is never below L (quirk kept).
+// Random-encounter force member level (0x6ade4d..0x6adeb9): max(1, L + clamp(P - L, -3, 6)), L
+// the force line level, P the main character's level. Retail bug W1: retail took abs() before
+// the clamp(-3, 6) (max(1, L + min(|L - P|, 6))), so the -3 floor was dead and a member was
+// never below L; fixed: the signed difference, as the clamp's -3 floor intends.
 int retailForceMemberLevel(int line_level, int main_level);
-// Force member count (0x6add62..0x6add88): trunc(min + (max - min) x rand15 / 32768); max is
-// reached only when min == max (quirk kept). rand15 in 0..32767.
+// Force member count (0x6add62..0x6add88): trunc(min + (max - min + 1) x rand15 / 32768), min..max
+// evenly. Retail bug W2: retail used (max - min), so max was reached only when min == max;
+// fixed. rand15 in 0..32767.
 int retailForceMemberCount(int min_units, int max_units, int rand15);
 
 // Type-2 ("long") skill AP in TB / CTB (0x548776, 0x5705f4..0x57067d, 0x55ec61): the cost is
@@ -100,8 +102,9 @@ struct RetailDate {
 	int year;  // 2197..
 };
 RetailDate retailDate(int day_index);
-// World-map month image index (months/%02d): clamp(month, 0, 11), so December shows NOV (the
-// archive has months/01..12; quirk kept).
+// World-map month image index (months/%02d): clamp(month, 1, 12). Retail bug W4: retail used
+// clamp(month, 0, 11) with months/00..11 while the archive has months/01..12, so December
+// showed NOV; fixed: the 1-based month picks its own picture.
 int retailMonthImageIndex(int month);
 const char *retailMonthAbbrev(int month); // "JAN".."DEC" (1-based month)
 constexpr int retail_start_hour = 6, retail_start_minute = 29;

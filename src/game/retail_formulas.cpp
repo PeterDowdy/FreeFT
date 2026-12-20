@@ -116,12 +116,13 @@ float retailRabidKillAP(int victim_level) {
 }
 
 int retailForceMemberLevel(int line_level, int main_level) {
-	int diff = std::clamp(std::abs(line_level - main_level), -3, 6);
+	int diff = std::clamp(main_level - line_level, -3, 6);
 	return std::max(1, line_level + diff);
 }
 
 int retailForceMemberCount(int min_units, int max_units, int rand15) {
-	return int(float(min_units) + float(max_units - min_units) * float(rand15 & 0x7fff) / 32768.0f);
+	return int(float(min_units) +
+			   float(max_units - min_units + 1) * float(rand15 & 0x7fff) / 32768.0f);
 }
 
 float retailLongSkillAPAfter(float ap, float cost) {
@@ -147,7 +148,7 @@ RetailDate retailDate(int day_index) {
 	return out;
 }
 
-int retailMonthImageIndex(int month) { return std::clamp(month, 0, 11); }
+int retailMonthImageIndex(int month) { return std::clamp(month, 1, 12); }
 
 const char *retailMonthAbbrev(int month) {
 	static const char *names[12] = {"JAN", "FEB", "MAR", "APR", "MAY", "JUN",
